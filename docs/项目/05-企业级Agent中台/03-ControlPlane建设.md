@@ -292,8 +292,8 @@ package demo.demo05.controlplane.prompt.api;
 
 import java.util.List;
 
-/** 灰度实验登记：按桶区间映射版本内容（07 篇灰度发布的控制面落点）。 */
-public record Experiment(String id, List<BucketRule> bucketRules,
+/** 灰度实验登记：按桶区间映射版本内容（07 篇灰度发布的控制面落点）。promptId 指明实验作用于哪个 Prompt。 */
+public record Experiment(String id, String promptId, List<BucketRule> bucketRules,
                          int allocatedPercent, String status) {
 
     /** 桶规则："0-4"→v2 内容、"5-99"→对照组内容。 */
@@ -550,13 +550,13 @@ public class ExperimentRegistry {
 
     private final Map<String, Experiment> store = new ConcurrentHashMap<>();
 
-    public Mono<Experiment> create(String id, List<Experiment.BucketRule> bucketRules,
+    public Mono<Experiment> create(String id, String promptId, List<Experiment.BucketRule> bucketRules,
                                    int allocatedPercent) {
         return Mono.fromCallable(() -> {
             if (store.containsKey(id)) {
                 throw new IllegalStateException("实验已存在: " + id);
             }
-            Experiment exp = new Experiment(id, List.copyOf(bucketRules), allocatedPercent, "active");
+            Experiment exp = new Experiment(id, promptId, List.copyOf(bucketRules), allocatedPercent, "active");
             store.put(id, exp);
             return exp;
         });
@@ -569,7 +569,7 @@ public class ExperimentRegistry {
             if (exp == null) {
                 throw new IllegalArgumentException("实验不存在: " + id);
             }
-            Experiment rolled = new Experiment(exp.id(), exp.bucketRules(),
+            Experiment rolled = new Experiment(exp.id(), exp.promptId(), exp.bucketRules(),
                     exp.allocatedPercent(), "rolled_back");
             store.put(id, rolled);
             return rolled;
@@ -767,10 +767,10 @@ public class PromptAdminController {
         return adminService.auditTrail();
     }
 
-    /** 创建灰度实验：桶区间 → 版本内容映射（"0-4"→v2 内容、"5-99"→对照组内容）。 */
+    /** 创建灰度实验：作用于 promptId，桶区间 → 版本内容映射（"0-4"→v2 内容、"5-99"→对照组内容）。 */
     @PostMapping("/experiments")
     public Mono<Experiment> createExperiment(@RequestBody CreateExperimentRequest req) {
-        return experiments.create(req.id(), req.bucketRules(), req.allocatedPercent());
+        return experiments.create(req.id(), req.promptId(), req.bucketRules(), req.allocatedPercent());
     }
 
     @PostMapping("/experiments/{id}/rollback")
@@ -788,6 +788,7 @@ public class PromptAdminController {
     public record ActorRequest(String actor) {}
 
     public record CreateExperimentRequest(String id,
+                                          String promptId,
                                           List<Experiment.BucketRule> bucketRules,
                                           int allocatedPercent) {}
 }
