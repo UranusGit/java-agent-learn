@@ -502,7 +502,11 @@ public class TaskParser {
                 .map(n -> new DagNode(n.nodeId(), n.description(), n.requiredCapability(),
                         NodeStatus.PENDING, null, null, null, null))
                 .toList();
-        List<DagEdge> edges = plan.edges() != null ? plan.edges() : List.of();
+        List<DagEdge> edges = plan.edges() == null
+                ? List.<DagEdge>of()
+                : plan.edges().stream()
+                        .map(e -> new DagEdge(e.from(), e.to()))
+                        .toList();
         return new DagDefinition("dag-" + UUID.randomUUID().toString().substring(0, 8),
                 taskId, nodes, edges,
                 request.params() != null ? request.params() : Map.of());
@@ -796,6 +800,49 @@ INFO ... [MSG] from=human to=research-agent type=TASK_ASSIGN taskId=manual paylo
 
 **三问**：①干什么——把拆好的 DAG 真正跑起来：反复找出"所有前驱已 DONE 的 PENDING 节点"，并行执行它们，节点完成后重新调度，直到全部 DONE 或出现 FAILED。②为什么此刻——拆解（步骤 3）与通信（步骤 4）就绪，最后一块拼图是调度；至此"提交 → 拆解 → 并行执行 → 可查询"闭环。③为什么这么写——四个关键点：(a) **事件驱动而非同步拓扑排序**——`schedule` 找就绪节点用 `flatMap(…, MAX_CONCURRENCY)` 并行执行，每个节点完成后的回调里重新调度，引擎不阻塞等待任何 LLM；(b) **claimed 集合防重**——两条并行分支同时完成时，同一下游节点会被两次 `schedule` 看到，`claimed.add()` 的原子性保证它只被认领一次；(c) **路由内联最简版**——按能力取第一个匹配（`findByCapability(...).next()`），评分策略留给 04 篇的 `AgentRouter`；(d) 失败节点置 FAILED 后再调度一次收敛终态（下游永远无法就绪 + 无 RUNNING → TASK_FAILED），避免任务悬挂。
 
+引擎按能力路由前，先给 `AgentRegistry` 补一个按能力检索的方法（01 篇只有 `register`/`findById`/`findAll`——本步才被 DagEngine 消费，所以本步才出现，铁律五）。`demo/demo02/service/agent/AgentRegistry.java` **整类替换**（新增 `findByCapability`，其余不变）：
+
+```java
+package demo.demo02.service.agent;
+
+import demo.demo02.model.AgentDefinition;
+
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** Agent 注册中心（内存版）：本步新增 findByCapability——引擎按能力路由的最简查询。 */
+@Service
+public class AgentRegistry {
+
+    private final Map<String, AgentDefinition> agents = new ConcurrentHashMap<>();
+
+    public void register(AgentDefinition agent) {
+        agents.put(agent.agentId(), agent);
+    }
+
+    public Optional<AgentDefinition> findById(String agentId) {
+        return Optional.ofNullable(agents.get(agentId));
+    }
+
+    public List<AgentDefinition> findAll() {
+        return List.copyOf(agents.values());
+    }
+
+    /** 本步新增：按能力取候选（线性扫描即可，能力索引见 §7 生产态升级）。 */
+    public List<AgentDefinition> findByCapability(String capability) {
+        return agents.values().stream()
+                .filter(a -> a.capabilities().contains(capability))
+                .toList();
+    }
+}
+```
+
+> 以你工程里 01/02 篇终态的 `AgentDefinition` 字段名为准——若能力字段不叫 `capabilities()`（或类型不是 `List<String>`），只改 `findByCapability` 内这一行过滤。
+
 `demo/demo02/service/engine/DagEngine.java`（新建；本篇最大的类，分两段连续展示，先抄第一段）：
 
 第一段：类骨架、字段、调度循环与防重认领。
@@ -804,7 +851,7 @@ INFO ... [MSG] from=human to=research-agent type=TASK_ASSIGN taskId=manual paylo
 package demo.demo02.service.engine;
 
 import demo.demo02.model.AgentDefinition;
-import demo.demo02.model.AgentNotFoundException;
+import demo.demo02.exception.AgentNotFoundException;
 import demo.demo02.model.DagDefinition;
 import demo.demo02.model.DagEvent;
 import demo.demo02.model.DagNode;
