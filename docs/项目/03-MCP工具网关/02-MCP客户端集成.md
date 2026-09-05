@@ -1,46 +1,76 @@
-# 02-MCP 客户端集成
+# 02-MCP 客户端集成：多 Server 连接池与可观测
 
-> **定位**：在最小 Demo 基础上引入多 MCP Server 管理，构建 MCP Client 连接池、动态工具发现、全链路可观测性和审计日志，将网关从"单 Server 玩具"升级为"多 Server 生产级中间件"。本文给出**完整可手写代码**（一行不省略）——连接池、发现、健康检查、可观测、审计全部 Java 类 + `pom.xml` 新增依赖 + `application.yaml` + SQL DDL。
+> **定位**：把 01 篇的"单 Server 玩具"升级为**多 Server 生产级网关**——MCP Client 连接池、定时健康检查与故障隔离、工具动态发现、调用指标与审计日志。**本篇组织 = 步骤流**：7 个步骤，每步一小段代码 + `✅ 立即验证`（完整命令 + 预期输出原文 + 一行失败排查，内联本步）。抄完一步、跑一步、看到效果，再进下一步。所有类只在被使用的步骤出现；**学习态全程零新增 Maven 依赖**（审计/元数据内存实现，生产态升级见 §4.3）。
 >
-> **读者画像**：已完成最小 Demo，需要让网关同时管理多个 MCP Server 并具备生产级可观测能力。
+> **读者画像**：已完成 01 篇最小 Demo，需要让网关同时管理多个 MCP Server 并具备生产级可观测与审计能力。
 >
-> **前置阅读**：[01-最小 Demo 搭建](01-最小Demo搭建.md)、[教程 04-企业级架构主干/02-全链路可观测性](../../教程/04-企业级架构主干/02-全链路可观测性.md)、[教程 00-基础与核心/03-工具调用](../../教程/00-基础与核心/03-工具调用.md)。API 真实性以 [附录 05-SpringAI2-API基准](../../附录/05-SpringAI2-API基准/01-MCP真实API与坐标.md) 为准。
+> **前置阅读**：[01-最小 Demo 搭建](01-最小Demo搭建.md)、[00-需求分析与架构设计 §3/§6](00-需求分析与架构设计.md)、[教程 04-企业级架构主干/02-全链路可观测性](../../教程/04-企业级架构主干/02-全链路可观测性.md)、[教程 00-基础与核心/03-工具调用](../../教程/00-基础与核心/03-工具调用.md)。API 真实性以 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标](../../附录/05-SpringAI2-API基准/01-MCP真实API与坐标.md) 为准（客户端类型 `io.modelcontextprotocol.client.McpSyncClient`、`listTools()` 返回 `ListToolsResult` 解包、`callTool(new CallToolRequest(...))`，全部 javap 实证）。
+
+本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**；每个目录的一句话用途见行尾注释）：
+
+```
+demo.demo03
+├── controller/
+│   └── ToolGatewayController.java   # 步骤 6：/demo03/tools 清单+调用（改查动态注册中心，替换 01 篇版本）
+├── service/
+│   ├── pool/                        # 步骤 3/4/7：连接池域——连接状态机、池、启动注册、健康出口、定时巡检
+│   ├── registry/                    # 步骤 5：ToolDiscoveryService——定时拉 tools/list 的动态注册中心
+│   ├── router/                      # 步骤 6：ToolRouter v1 整类替换——注册中心→连接池→callTool+指标+审计
+│   └── audit/                       # 步骤 6：AuditService——学习态内存记录 + 结构化日志行
+├── config/
+│   ├── GatewayProperties.java       # 步骤 2：绑定 gateway.audit.* 配置
+│   ├── GatewayConfig.java           # 步骤 2/5：网关装配开关（属性绑定、定时调度）
+│   └── GatewayMetrics.java          # 步骤 6：Micrometer 指标定义
+└── model/                           # 01 篇已有：ToolInfo / ToolCallRequest / ToolCallResult，本篇零改动
+```
 
 ---
 
-## 1. 四问
+## 1. 四问（v1 迭代）
 
 | 问 | 答 |
 |----|----|
-| **新增了什么需求** | 同时管理 filesystem / postgres / github 三个 MCP Server；连接池生命周期管理；动态发现 + 健康检查；全链路可观测 + 审计日志 |
-| **影响了哪些模块** | `ToolRegistry`（拆为动态发现 `ToolDiscoveryService`）、`ToolRouter`（按 serverName 路由 + 埋点 + 审计）、新增 `pool/`、`audit/`、`config/GatewayMetrics` |
-| **架构如何演进** | 单 Client → Client 连接池；启动时一次性加载 → 定时轮询动态发现；无监控 → Micrometer Observation + Prometheus；无审计 → JPA 异步审计 |
-| **上一版痛点是什么** | ① 只支持单 Server（注入单个 `McpSyncClient` 多 Server 必失败）② 工具列表不刷新（Server 变更感知不到）③ 无监控无审计（调用参数/结果/耗时无从追溯）④ 无权限控制 |
+| **新增了什么需求** | 同时管理 filesystem / postgres / github 三个 MCP Server；连接池生命周期管理；定时健康检查与故障隔离；动态工具发现；调用指标 + 审计日志 |
+| **影响了哪些模块** | `ToolRegistry`（01 篇启动加载版）退役，换 `ToolDiscoveryService` 定时动态发现；`ToolRouter` 整类替换（按 serverName 路由 + 指标 + 审计）；新增 `service/pool/`、`service/audit/`、`config/GatewayProperties`、`config/GatewayMetrics` |
+| **架构如何演进** | 单 Client → Client 连接池；启动一次性加载 → 定时轮询动态发现；无监控 → `/actuator/metrics` 指标；无审计 → 内存记录 + 结构化日志行 |
+| **上一版痛点是什么** | ① 只支持单 Server（注入单个 `McpSyncClient`，多 Server 必失败）② 工具列表不刷新（Server 变更感知不到）③ 无监控无审计（调用参数/结果/耗时无从追溯）④ 无权限控制（留迭代二） |
 
 **一句话核对**：四问与 01 篇 §7 已知痛点 1–4 一一对应（痛点 4 留给迭代二）。
 
-## 2. 目标与量化验收
+## 2. 目标与量化验收（学习态验证出口）
 
-| # | 目标 | 验收 |
+| # | 目标 | 验收（接口三出口：curl / grep 日志 / actuator 指标） |
 |---|------|------|
-| 1 | 多 Server 管理 | 三个 Server 全部注册进连接池，`/actuator/health` 显示各自状态与工具数 |
-| 2 | 动态发现 | 新增 Server 工具后 60s 内被 `GET /tools` 感知 |
-| 3 | 健康检查 | 手动停掉某 Server，30s 内状态变 DEGRADED，连续 3 次后 DISCONNECTED 并被隔离 |
-| 4 | 全链路可观测 | `curl /actuator/prometheus \| grep mcp_tool` 能看到 `mcp_tool_calls_total` / `mcp_tool_duration_seconds` |
-| 5 | 审计日志 | 每次调用写入 `audit_logs` 表（参数 + 结果 + 状态 + 耗时），且不阻塞主调用链 |
-| 6 | 性能不回退 | 多 Server 后 P99 工具调用 < 200ms（不含 Server 执行时间） |
+| 1 | 多 Server 管理 | 三个 Server 全部注册进连接池，`/actuator/health` 显示各自状态（步骤 4） |
+| 2 | 动态发现 | 每个发现周期输出一条 `[discovery]` 日志行（步骤 5）；Server 侧工具增减的端到端演示在 03 篇（自建 Server 才能在线变工具集） |
+| 3 | 健康检查 | kill 掉某 Server：30s 级 ping 失败先降级（DEGRADED），连续 3 次后 DISCONNECTED 并被调用隔离（步骤 7） |
+| 4 | 调用可观测 | `curl /actuator/metrics/mcp.tool.calls`、`/actuator/metrics/mcp.tool.duration` 有计数与耗时（步骤 6） |
+| 5 | 审计日志 | 每次调用一条 `[audit]` 结构化日志行（参数 + 结果预览 + 状态 + 耗时），行数 = 调用次数（步骤 6） |
+| 6 | 性能不回退 | 多 Server 后 `mcp.tool.duration` 的 TOTAL_TIME/COUNT 均值 < 200ms（不含 Server 执行时间；Prometheus quantile 是生产态口径，见 §4.3） |
 
-**本迭代明确不做**：不做权限认证（迭代二做）、不做容错熔断（迭代二做）、不自建 MCP 服务端（迭代二做）。
+**本迭代明确不做**：不做权限认证（迭代二）、不做熔断重试（迭代二）、不自建 MCP 服务端（迭代二）、**不落地审计数据库**（学习态内存 + 日志，生产态 PostgreSQL 见 §4.3）。
 
 ### 2.1 本节核对（目标可验收性）
 
-- [ ] 六项目标的验收都可观察（health details / /tools 数量 / DEGRADED→DISCONNECTED 时间窗 / prometheus grep / audit 表行 / P99 口径）
-- [ ] "60s 内感知"、"30s 内 DEGRADED"、"连续 3 次隔离"与 §5 定时参数（discovery-interval / health-check-interval / FAILURE_THRESHOLD=3）一致
-- [ ] "明确不做"清单与 §11 已知痛点 1–3 对应
+- [ ] 六项目标的验收都可观察（health 详情 / `[discovery]` 日志行 / DEGRADED→DISCONNECTED 状态迁移 / metrics 计数 / `[audit]` 行数 / TOTAL_TIME 均值）
+- [ ] "连续 3 次隔离"与步骤 3 `McpConnection.FAILURE_THRESHOLD=3` 一致
+- [ ] "明确不做"清单与 §6 已知痛点 1–4 对应
 
-## 3. 多 MCP Server 配置
+---
 
-### 3.1 `mcp-servers.json`（扩展为三个 Server）
+## 3. 步骤流（抄一步、跑一步）
+
+启动方式统一（日志重定向到文件，方便 grep）：
+
+```bash
+mvn spring-boot:run > /tmp/demo03.log 2>&1 &
+```
+
+### 步骤 1：三 Server 线格式配置
+
+**为什么**：①`mcp-servers.json` 是什么——Spring AI MCP 客户端要求的**线格式配置文件**（不是代码内手写 JSON，不受"禁止手写 JSON"约束）：每个键是一个 Server 名，值告诉 starter 用什么命令拉起子进程。②为什么此刻需要——本迭代的目标就是多 Server 管理，三个 Server 才能验证连接池与故障隔离。③为什么选这三个——filesystem 零依赖（npx 即跑）、postgres 演示"依赖外部数据库的 Server"、github 演示"带环境变量凭证的 Server"，三种形态覆盖真实接入谱系。
+
+`src/main/resources/mcp-servers.json`（整文件替换；工作目录 `/tmp/mcp-workspace` 沿用 01 篇）：
 
 ```json
 {
@@ -72,98 +102,61 @@
 }
 ```
 
-三个 Server 的能力差异：
+三个 Server 的能力与依赖差异（用表格不用图——纯枚举对照表格信息密度更高）：
 
-```mermaid
-graph TB
-    subgraph MCP能力矩阵["三个 MCP Server 的能力"]
-        FS["filesystem<br/>read_file / write_file<br/>list_directory / search_files<br/>传输：stdio（本地）"]
-        PG["postgres<br/>query / execute<br/>list_tables / describe_table<br/>传输：stdio（本地）"]
-        GH["github<br/>create_issue / merge_pr<br/>search_code / list_prs<br/>传输：stdio（本地 + env）"]
-    end
+| Server | 典型工具 | 传输 | 接入前置条件 | 失联时的行为（本篇会验证） |
+|--------|---------|------|-------------|--------------------------|
+| filesystem | read_file / write_file / list_directory / search_files | stdio | 无（npx 即跑） | —— |
+| postgres | query / list_tables / describe_table | stdio | 本地 PG 5432 存在 `demo` 库 | 连不上 → 健康检查降级（正好当故障注入素材） |
+| github | create_issue / search_code / list_prs | stdio + env | `GITHUB_TOKEN` 有效 | token 失效 → 同上 |
 
-    style FS fill:#e3f2fd
-    style PG fill:#e8f5e9
-    style GH fill:#fff9c4
+> 没有本地 PG？把 `postgres` 条目先注释掉即可——故障隔离演练（步骤 7）用 github 失联演示同样成立。
+
+**✅ 立即验证**（重启应用，观察 starter 为每个 Server 各创建一个客户端——DEBUG 日志为辅助观察，主断言在步骤 3 自己代码打的日志行上）：
+
+```bash
+grep -E "client for server|filesystem|postgres|github" /tmp/demo03.log | head -6
 ```
 
-### 3.2 `pom.xml` 新增依赖
+预期输出（DEBUG 级连接日志，每个 Server 一条创建/连接记录；github 可能因 token 失效报错但**不影响启动**）：
 
-需在 pom.xml 中添加依赖：
-
-```xml
-<!-- 需在 pom.xml 中添加依赖：审计日志 JPA + H2（开发）+ Prometheus 指标 -->
-<dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-data-jpa</artifactId>
-</dependency>
-<!-- ⚠ 以下依赖需显式添加（本地未下载，未 javap 实证）：spring-boot-starter-data-jpa -->
-
-
-<dependency>
-    <groupId>com.h2database</groupId>
-    <artifactId>h2</artifactId>
-    <scope>runtime</scope>
-</dependency>
-
-<dependency>
-    <groupId>io.micrometer</groupId>
-    <artifactId>micrometer-registry-prometheus</artifactId>
-</dependency>
+```
+DEBUG o.s.ai.mcp.client - Starting MCP client for server: filesystem
+DEBUG o.s.ai.mcp.client - Starting MCP client for server: postgres
+DEBUG o.s.ai.mcp.client - Starting MCP client for server: github
 ```
 
-### 3.3 两段式配置：`application.yaml` + `application-mcp.yaml`
+失败排查：日志里只有 filesystem → `mcp-servers.json` 没整文件替换成功（核对三个键都在）。
 
-> **两段式约定**：`application.yaml` 只做 `.env` 引入与 profile 激活；业务配置在 `application-mcp.yaml`（端口 8081）。启动命令 `mvn -Dspring-boot.run.profiles=mcp spring-boot:run`。
+### 步骤 2：gateway 配置与属性绑定
+
+**为什么**：①这两个类是什么——`GatewayProperties` 是 `gateway.*` 配置的类型化绑定（record + `@ConfigurationProperties`，写错键名/值类型启动即报错，而不是运行期静默失效）；`GatewayConfig` 是网关自己的装配开关。②为什么此刻需要——后面步骤的定时发现/定时巡检要读间隔配置，审计要读记录开关，配置骨架必须先立。③为什么这么写——**只绑 `audit` 子配置**：两个间隔由 `@Scheduled` 的占位符直接从配置消费（注解属性无法引用 Bean 字段，学习态不重复建模）；启动类保持 01 篇的最小形态（统一形态锚点），装配开关收敛到 `config/` 包，`@ConfigurationProperties` record 需要显式 `@EnableConfigurationProperties` 才会发生绑定（常见翻车点：写了注解没开扫描，绑定静默不发生）。
+
+`src/main/resources/application-demo03.yaml`（整文件替换为 v1 全量形态；`gateway.*` 键在此刻引入，消费方在步骤 5/6/7 出现）：
 
 ```yaml
-# application.yaml（主配置：仅 .env 引入 + profile 激活）
-spring:
-  config:
-    import: optional:file:.env[.properties]   # .env 环境变量注入（密钥不进版本库）
-  profiles:
-    active: mcp                                # 激活业务配置 application-mcp.yaml
-```
-
-```yaml
-# application-mcp.yaml（业务配置，端口 8081）
 server:
   port: 8081
+  # Java 21 虚拟线程——McpSyncClient 的阻塞调用跑在虚拟线程而非 EventLoop（WebFlux 铁律兜底）
   threads:
     virtual:
       enabled: true
 
 spring:
   application:
-    name: mcp-tool-gateway
-
+    name: demo03
   ai:
     mcp:
       client:
-        # 通过 stdio 连接本地 MCP Server（三个）
+        # stdio 连接本地 MCP Server（清单见 mcp-servers.json）
         stdio:
           servers-configuration: classpath:mcp-servers.json
 
-  # 审计日志持久化（H2 开发库；生产换 PostgreSQL，建表 DDL 见 §6.4）
-  datasource:
-    url: jdbc:h2:mem:gateway;DB_CLOSE_DELAY=-1
-    driver-class-name: org.h2.Driver
-    username: sa
-    password: ""
-
-  jpa:
-    hibernate:
-      ddl-auto: update          # 开发期自动建表；生产用 §6.4 的 SQL DDL 手动建
-    show-sql: false
-    open-in-view: false
-
-# 网关自定义配置（由 GatewayProperties 绑定）
+# 网关自定义配置
 gateway:
-  tool-timeout: 30s
-  health-check-interval: 30s
-  discovery-interval: 60s
-  audit-enabled: true
-  audit:
+  health-check-interval: 30s     # 步骤 7 HealthChecker 的 @Scheduled 占位符消费
+  discovery-interval: 60s        # 步骤 5 ToolDiscoveryService 的 @Scheduled 占位符消费
+  audit:                         # 本步被 GatewayProperties 绑定，步骤 6 AuditService 消费
     log-arguments: true
     log-results: true
     max-result-length: 4096
@@ -172,205 +165,144 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus
+        include: health,info,metrics,configprops
+  endpoint:
+    health:
+      show-details: always       # 不开则 /actuator/health 不显示 components 详情（Boot 默认 never）
   metrics:
     tags:
-      application: mcp-tool-gateway
+      application: demo03
 
 logging:
   level:
     org.springframework.ai.mcp: DEBUG
-    com.example.mcp: DEBUG
+    demo.demo03: INFO
 ```
 
-### 3.4 网关配置类 `GatewayProperties.java`
+`demo/demo03/config/GatewayProperties.java`（新建）：
 
 ```java
-package com.example.mcp.gateway.config;
+package demo.demo03.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-import java.time.Duration;
-
 /**
- * 网关配置属性——绑定 application-mcp.yaml 的 gateway.* 前缀。
- * 需在启动类加 @ConfigurationPropertiesScan 才会生效（见 §3.5）。
+ * 网关配置属性——绑定 application-demo03.yaml 的 gateway 前缀。
+ * 学习态只绑 audit 子配置：两个 interval 键由 @Scheduled 占位符直接消费，
+ * 不重复建模（注解属性引用不了 Bean 字段，绑了也没人读）。
  */
 @ConfigurationProperties(prefix = "gateway")
-public record GatewayProperties(
-        Duration toolTimeout,          // 工具调用超时
-        Duration healthCheckInterval,  // 健康检查间隔
-        Duration discoveryInterval,    // 工具发现轮询间隔
-        boolean auditEnabled,          // 是否启用审计
-        AuditConfig audit              // 审计配置
-) {
-    public record AuditConfig(
-            boolean logArguments,      // 记录参数
-            boolean logResults,        // 记录结果
-            int maxResultLength        // 结果最大记录长度（截断）
+public record GatewayProperties(Audit audit) {
+
+    /** 审计记录开关与截断阈值（步骤 6 AuditService 消费）。 */
+    public record Audit(
+            boolean logArguments,     // 是否记录调用参数
+            boolean logResults,       // 是否记录结果预览
+            int maxResultLength       // 结果预览最大长度（超出截断）
     ) {}
 }
 ```
 
-### 3.5 启动类 `McpGatewayApplication.java`（启用扫描/调度/异步）
+`demo/demo03/config/GatewayConfig.java`（新建）：
 
 ```java
-package com.example.mcp.gateway;
+package demo.demo03.config;
 
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
-import org.springframework.scheduling.annotation.EnableAsync;
-import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Configuration;
 
-@SpringBootApplication
-@ConfigurationPropertiesScan   // 扫描 @ConfigurationProperties 记录（GatewayProperties）
-@EnableScheduling              // 启用 @Scheduled（ToolDiscoveryService / HealthChecker）
-@EnableAsync                   // 启用 @Async（AuditService）
-public class McpGatewayApplication {
-
-    public static void main(String[] args) {
-        SpringApplication.run(McpGatewayApplication.class, args);
-    }
+/**
+ * 网关装配开关：没有它，@ConfigurationProperties 的绑定静默不发生
+ * （写了注解但没开扫描 = 最常见的"配置怎么不生效"翻车点）。
+ */
+@Configuration
+@EnableConfigurationProperties(GatewayProperties.class)
+public class GatewayConfig {
 }
 ```
 
-### 3.6 本节测试与验证（三 Server 配置与启动）
-
-**前置条件**：Node.js v20+；github Server 需环境变量 `GITHUB_TOKEN` 已设置；postgres Server 需本地 PG 实例与 `demo` 库可连；§3.2 新增依赖已加入 pom.xml。
-
-**材料——启动与工具清点**：
+**✅ 立即验证**（重启，用 configprops 端点确认绑定组出现；值为 `******` 脱敏是默认行为，不影响"绑定成功"的结论）：
 
 ```bash
-export GITHUB_TOKEN=${GITHUB_TOKEN}
-mvn -Dspring-boot.run.profiles=mcp spring-boot:run
-curl http://localhost:8081/tools | jq '. | length'
+curl -s http://localhost:8081/actuator/configprops | grep -c gateway
+# 预期输出：1（≥1 即绑定组存在）
+
+curl -s http://localhost:8081/actuator/health | head -c 200
+# 预期输出（show-details 生效后能看到 components 字段）：
+# {"components":{"mcpPool":...（步骤 4 才有 mcpPool，此刻可能只有 ping/db 等内置组件）},"status":"UP"...
 ```
 
-**步骤与断言**：
+失败排查：`grep -c gateway` 为 0 → `GatewayConfig` 没被扫描到（启动类是否在 `demo.demo03` 包根）；启动直接报 `ConfigurationPropertiesBindException` → yaml 里 audit 值类型写错（`max-result-length` 必须是整数）。
 
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | `mvn clean compile` | 编译通过（GatewayProperties record + `@ConfigurationPropertiesScan` 生效，无绑定报错） |
-| 2 | 启动日志 | 出现三条 "Starting MCP client for server: ..."（filesystem / postgres / github） |
-| 3 | 材料 curl 工具总数 | ≥ 14（filesystem 4 + postgres 6 + github 若 token 有效再加；github 失联时也不影响启动） |
-| 4 | `curl /actuator/health` | status UP，components 含 mcpPool |
+### 步骤 3：连接池注册闭环（三个类一个主题）
 
-**失败排查**：①github Server 启动即断→`GITHUB_TOKEN` 未设置（该 Server 走 env 注入）；②postgres Server 报连接拒绝→`demo` 库不存在或 5432 未监听；③`GatewayProperties` 绑定失败→启动类漏加 `@ConfigurationPropertiesScan`（§3.5）。
+**为什么**：①连接池是什么——`serverName → 连接` 的进程内映射，外加每条连接的状态机；它是"多 Server 统一路由"的地基（路由引擎按 ToolInfo 里的 serverName 来这里取连接）。②为什么此刻需要——步骤 1 已有三个客户端实例，但它们是散落的 Bean，还没有"按名字取连接"的入口。③为什么这么写——三个类一个主题：`McpConnection` 是状态机（**初始即 CONNECTED**：starter 注入的客户端已完成 initialize 握手，不存在"正在握手"态，枚举里放 `CONNECTING` 是与真实时序不符的常见误区）；`McpClientPool` 用 `ConcurrentHashMap`（读多写少：每次调用都 `get`，注册只在启动时发生，无锁读正合适，ADR 03-05）；`PoolInitializer` 负责把 starter 创建的客户端按**权威名字**注册进池——名字不解析 `mcp-servers.json`，而是直接注入自动配置的 `NamedClientMcpTransport`（javap 实证：它正是 starter 创建客户端的同一份输入，`StdioTransportAutoConfiguration.stdioTransports` 产出、`mcpSyncClients` 按序消费，两个注入列表天然同序，ADR 03-06）。
 
----
-
-## 4. MCP Client 连接池
-
-### 4.1 连接池架构
-
-```mermaid
-graph TB
-    subgraph 连接池["MCP Client 连接池架构"]
-        direction TB
-        FACTORY["PoolInitializer<br/>启动时按配置创建 Client 实例"]
-        POOL["McpClientPool<br/>管理所有活跃连接"]
-        HEALTH["HealthChecker<br/>定时检测连接状态"]
-        DISCOVERY["ToolDiscoveryService<br/>定时拉取工具列表"]
-    end
-
-    subgraph 连接["活跃连接"]
-        C1["Client: filesystem<br/>status: CONNECTED<br/>tools: 4"]
-        C2["Client: postgres<br/>status: CONNECTED<br/>tools: 6"]
-        C3["Client: github<br/>status: DISCONNECTED<br/>tools: 0"]
-    end
-
-    FACTORY --> POOL
-    POOL --> C1
-    POOL --> C2
-    POOL --> C3
-    HEALTH --> POOL
-    DISCOVERY --> POOL
-
-    style 连接池 fill:#e3f2fd
-    style 连接 fill:#e8f5e9
-```
-
-### 4.2 连接描述符 `McpConnection.java`
-
-每个 Client 连接用 `McpConnection` 描述，封装连接元数据和状态。
+`demo/demo03/service/pool/McpConnection.java`（新建）：
 
 ```java
-package com.example.mcp.gateway.pool;
+package demo.demo03.service.pool;
 
-import com.example.mcp.gateway.model.ToolInfo;
-import io.modelcontextprotocol.client.McpSyncClient;   // ⚠ MCP SDK 真实类型（附录 05-01）
+import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（附录 05-01）
 
 import java.time.Instant;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * MCP Client 连接描述符。
- * 一个连接对应一个 MCP Server。
+ * MCP 连接描述符：一个 Server 一个连接，承载三态状态机。
+ * 初始即 CONNECTED——starter 注入前已完成 initialize 握手，没有"正在握手"态。
  */
 public class McpConnection {
 
-    public enum Status {
-        CONNECTING,    // 正在握手
-        CONNECTED,     // 已连接，可用
-        DEGRADED,      // 降级（健康检查失败但未断开）
-        DISCONNECTED   // 已断开
-    }
+    public enum Status { CONNECTED, DEGRADED, DISCONNECTED }
+
+    private static final int FAILURE_THRESHOLD = 3;   // 连续失败 3 次才判死（防瞬时抖动误杀）
 
     private final String serverName;
-    private final McpSyncClient client;   // ⚠ MCP SDK 类型（附录 05-01）
-    private volatile Status status;
-    private final Instant connectedAt;
-    private Instant lastHealthCheck;
-    private int consecutiveFailures;
+    private final McpSyncClient client;               // MCP SDK 真实类型
+    private volatile Status status = Status.CONNECTED;
+    private final Instant connectedAt = Instant.now();
+    private volatile Instant lastHealthCheck;
+    private volatile int consecutiveFailures;         // 健康巡检单线程写（@Scheduled 默认单线程调度器）
 
-    // 该 Server 暴露的工具列表（由 ToolDiscoveryService 维护）
-    private final List<ToolInfo> tools = new CopyOnWriteArrayList<>();
-
-    public McpConnection(String serverName, McpSyncClient client) {
+    McpConnection(String serverName, McpSyncClient client) {
         this.serverName = serverName;
         this.client = client;
-        this.status = Status.CONNECTING;
-        this.connectedAt = Instant.now();
     }
 
-    /** 标记健康检查结果 */
-    public void recordHealthCheck(boolean healthy) {
-        this.lastHealthCheck = Instant.now();
+    /** 记录一次健康检查：成功清零回 CONNECTED（自愈）；失败累计，满 3 次判 DISCONNECTED。 */
+    void recordHealthCheck(boolean healthy) {
+        lastHealthCheck = Instant.now();
         if (healthy) {
-            this.consecutiveFailures = 0;
-            this.status = Status.CONNECTED;
+            consecutiveFailures = 0;
+            status = Status.CONNECTED;
         } else {
-            this.consecutiveFailures++;
-            this.status = this.consecutiveFailures >= 3
+            consecutiveFailures++;
+            status = consecutiveFailures >= FAILURE_THRESHOLD
                     ? Status.DISCONNECTED
                     : Status.DEGRADED;
         }
     }
 
-    /** 连接是否可用 */
+    /** DEGRADED 仍可用（半开语义：宁可慢试一次，不直接拒）；只有 DISCONNECTED 被隔离。 */
     public boolean isAvailable() {
-        return status == Status.CONNECTED || status == Status.DEGRADED;
+        return status != Status.DISCONNECTED;
     }
 
-    // getter（完整，不省略）
     public String getServerName() { return serverName; }
-    public McpSyncClient getClient() { return client; }
+    McpSyncClient getClient() { return client; }
     public Status getStatus() { return status; }
-    public Instant getConnectedAt() { return connectedAt; }
-    public Instant getLastHealthCheck() { return lastHealthCheck; }
     public int getConsecutiveFailures() { return consecutiveFailures; }
-    public List<ToolInfo> getTools() { return tools; }
+    public Instant getLastHealthCheck() { return lastHealthCheck; }
 }
 ```
 
-### 4.3 连接池 `McpClientPool.java`
+`demo/demo03/service/pool/McpClientPool.java`（新建）：
 
 ```java
-package com.example.mcp.gateway.pool;
+package demo.demo03.service.pool;
 
-import io.modelcontextprotocol.client.McpSyncClient;   // ⚠ MCP SDK 真实类型（附录 05-01）
+import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（附录 05-01）
+
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -378,912 +310,129 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * MCP Client 连接池。
- *
- * 管理所有 MCP Server 的连接，提供：
- * - 按名称获取连接
- * - 动态注册新连接
- * - 移除断开的连接
+ * MCP Client 连接池：serverName → 连接。
+ * 读多写少（每次工具调用都 get，注册只在启动时），ConcurrentHashMap 无锁读。
  */
 @Component
 public class McpClientPool {
 
-    // serverName → McpConnection
     private final Map<String, McpConnection> connections = new ConcurrentHashMap<>();
 
-    /**
-     * 注册一个新连接。
-     */
+    /** 注册连接（PoolInitializer 在启动完成时调用）。 */
     public void register(String serverName, McpSyncClient client) {
         connections.put(serverName, new McpConnection(serverName, client));
     }
 
-    /**
-     * 按名称获取连接。
-     * 只返回可用状态的连接（CONNECTED 或 DEGRADED）。
-     */
+    /** 按名取连接：未知名抛 IllegalArgumentException，已隔离（DISCONNECTED）抛 IllegalStateException。 */
     public McpConnection get(String serverName) {
         McpConnection conn = connections.get(serverName);
         if (conn == null) {
             throw new IllegalArgumentException(
-                    "Unknown MCP server: " + serverName +
-                    ". Available: " + connections.keySet()
-            );
+                    "Unknown MCP server: " + serverName + ", available: " + connections.keySet());
         }
         if (!conn.isAvailable()) {
-            throw new IllegalStateException(
-                    "MCP server '" + serverName + "' is " + conn.getStatus()
-            );
+            throw new IllegalStateException("MCP server '" + serverName + "' is " + conn.getStatus());
         }
         return conn;
     }
 
-    /**
-     * 获取所有活跃连接（不可变快照）。
-     */
+    /** 全部连接快照（健康巡检与健康出口遍历用）。 */
     public Map<String, McpConnection> getAll() {
         return Map.copyOf(connections);
     }
 
-    /**
-     * 获取所有可用连接。
-     */
+    /** 可用连接（动态发现只刷新可用连接，隔离中的不浪费调用）。 */
     public List<McpConnection> getAvailable() {
         return connections.values().stream()
                 .filter(McpConnection::isAvailable)
                 .toList();
     }
-
-    /**
-     * 移除并关闭连接。
-     */
-    public void remove(String serverName) {
-        McpConnection conn = connections.remove(serverName);
-        if (conn != null) {
-            try {
-                conn.getClient().close();
-            } catch (Exception ignored) {
-                // 关闭时的异常可以忽略
-            }
-        }
-    }
 }
 ```
 
-### 4.4 连接初始化器 `PoolInitializer.java`
-
-Spring AI MCP Client Starter 会自动为每个配置的 Server 创建一个 `McpSyncClient` Bean。本类在启动时将客户端按 serverName 注册进连接池，serverName 从 `mcp-servers.json` 的键顺序读取（与注入顺序一致）。
+`demo/demo03/service/pool/PoolInitializer.java`（新建）：
 
 ```java
-package com.example.mcp.gateway.pool;
+package demo.demo03.service.pool;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import io.modelcontextprotocol.client.McpSyncClient;   // ⚠ MCP SDK 真实类型（附录 05-01）
-import lombok.extern.slf4j.Slf4j;
+import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（附录 05-01）
+
+import org.springframework.ai.mcp.client.common.autoconfigure.NamedClientMcpTransport;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.core.io.ClassPathResource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 启动时将注入的 List<McpSyncClient> 注册到连接池。
- *
- * ⚠ 修正（审计 2026-08-14）: 真实注入是 List<McpSyncClient>（每个 Server 一个），
- * 不是虚构的 Map<String, McpClient>（附录 05-01 §2.1）。
- * serverName 从 mcp-servers.json 的键顺序解析（与 starter 的注入顺序一致）。
+ * 启动完成时把 starter 创建的客户端注册进连接池。
+ * ⚠ 真实注入是 List<McpSyncClient>（每个 Server 一个，附录 05-01 §2.1），
+ * 不存在虚构的 Map<String, McpClient> 注册机制。
+ * serverName 权威来源 = NamedClientMcpTransport.name()：它是 starter 创建客户端的
+ * 同一份输入，两个注入列表天然同序，无需解析 mcp-servers.json（ADR 03-06）。
  */
-@Slf4j
 @Component
 public class PoolInitializer {
 
-    private final List<McpSyncClient> mcpClients;
-    private final McpClientPool pool;
-    private final ObjectMapper objectMapper;
+    private static final Logger log = LoggerFactory.getLogger(PoolInitializer.class);
 
-    public PoolInitializer(List<McpSyncClient> mcpClients,
-                           McpClientPool pool,
-                           ObjectMapper objectMapper) {
-        this.mcpClients = mcpClients;
+    private final List<McpSyncClient> clients;
+    private final List<NamedClientMcpTransport> transports;
+    private final McpClientPool pool;
+
+    public PoolInitializer(List<McpSyncClient> clients,
+                           List<NamedClientMcpTransport> transports,
+                           McpClientPool pool) {
+        this.clients = clients;
+        this.transports = transports;
         this.pool = pool;
-        this.objectMapper = objectMapper;
     }
 
+    /** ApplicationReadyEvent：此刻客户端握手已完成、Web 服务器已就绪（@PostConstruct 则都未必）。 */
     @EventListener(ApplicationReadyEvent.class)
-    public void initialize() {
-        List<String> serverNames = readServerNames();
-        for (int i = 0; i < mcpClients.size(); i++) {
-            String serverName = i < serverNames.size()
-                    ? serverNames.get(i)
-                    : "server-" + i;
-            pool.register(serverName, mcpClients.get(i));
-            log.info("注册 MCP Server '{}' 到连接池", serverName);
-        }
-        log.info("连接池初始化完成，共 {} 个连接", mcpClients.size());
-    }
-
-    /**
-     * 从 mcp-servers.json 读取 server 名称（键顺序即注入顺序）。
-     * 读取失败时退化为 server-i 命名，保证应用可启动。
-     */
-    private List<String> readServerNames() {
-        try {
-            JsonNode root = objectMapper.readTree(
-                    new ClassPathResource("mcp-servers.json").getInputStream()
-            );
-            List<String> names = new ArrayList<>();
-            root.path("mcpServers").fields().forEachRemaining(e -> names.add(e.getKey()));
-            return names;
-        } catch (Exception e) {
-            return List.of();
+    public void registerAll() {
+        for (int i = 0; i < clients.size(); i++) {
+            String name = i < transports.size() ? transports.get(i).name() : "server-" + i;
+            pool.register(name, clients.get(i));
+            log.info("[pool] registered MCP server '{}' ({}/{})", name, i + 1, clients.size());
         }
     }
 }
 ```
 
-### 4.5 本节测试与验证（连接池注册与路由取连接）
-
-**前置条件**：§3.6 启动验证已通过（三 Server 在池内）。
-
-**材料——跨 Server 调用探针**：
+**✅ 立即验证**（重启，grep 自己代码打的注册行——三行、名字与 `mcp-servers.json` 键序一致）：
 
 ```bash
-curl -X POST http://localhost:8081/tools/call \
-  -H "Content-Type: application/json" \
-  -d '{"toolName": "postgres.query", "arguments": {"sql": "SELECT 1"}}'
-
-curl -X POST http://localhost:8081/tools/call \
-  -H "Content-Type: application/json" \
-  -d '{"toolName": "filesystem.read_file", "arguments": {"path": "/tmp/mcp-workspace/hello.txt"}}'
+grep "\[pool\]" /tmp/demo03.log
+# 预期输出：
+# [pool] registered MCP server 'filesystem' (1/3)
+# [pool] registered MCP server 'postgres' (2/3)
+# [pool] registered MCP server 'github' (3/3)
 ```
 
-**步骤与断言**：
+失败排查：名字全是 `server-i` → `NamedClientMcpTransport` 注入列表与客户端列表数量不齐（是否混入了非 stdio 传输源；核对 `mcp-servers.json` 三个键都可解析）。
 
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 启动日志观察 `PoolInitializer` | 三条 register 日志，serverName 与 `mcp-servers.json` 键序一致（filesystem/postgres/github，非 server-0/1/2 兜底名） |
-| 2 | 材料 postgres.query | `success=true`，结果来自 postgres Server（跨池路由正确） |
-| 3 | 材料 filesystem.read_file | `success=true`（与 01 篇相同结果，证明多池未破坏旧链路） |
-| 4 | `PoolInitializerTest`（概念测试类）：模拟 `readServerNames` 读不到文件 | 返回空列表 → 连接退化为 `server-i` 命名，应用仍可启动 |
+### 步骤 4：连接池健康出口（先让池"看得见"再谈治理）
 
-**失败排查**：①serverName 全是 `server-i`→`mcp-servers.json` 不在 classpath 或 Jackson 解析失败（查 readServerNames catch 分支日志）；②`Unknown MCP server` → discovery 与 pool 的 serverName 不一致（核对键名拼写）；③单测注入 `List<McpSyncClient>` 为空→starter 未生效（核对 `spring.ai.mcp.client.stdio.servers-configuration`）。
+**为什么**：①它是什么——把池内每个连接的状态暴露到 `GET /actuator/health` 的自定义健康指示器。②为什么此刻需要——连接池此刻是"看不见的内存状态"，治理动作（降级/隔离/恢复）都要先有观察出口才可验证——这正是"内部状态看不到的能力先给接口可观察出口"的落地。③为什么这么写——Boot 4.1 把 `HealthIndicator` 移入独立模块 spring-boot-health，包路径 `org.springframework.boot.health.contributor`（javap 实证，区别于旧版 actuator 包路径）；Bean 名去掉 `HealthIndicator` 后缀就是 health 端点里的组件键（`mcpPoolHealthIndicator` → `components.mcpPool`）。
 
----
-
-## 5. 工具动态发现与健康检查
-
-### 5.1 工具发现服务 `ToolDiscoveryService.java`
+`demo/demo03/service/pool/McpPoolHealthIndicator.java`（新建）：
 
 ```java
-package com.example.mcp.gateway.registry;
+package demo.demo03.service.pool;
 
-import com.example.mcp.gateway.model.ToolInfo;
-import com.example.mcp.gateway.pool.McpClientPool;
-import com.example.mcp.gateway.pool.McpConnection;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Service;
-
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-
-/**
- * 工具动态发现服务。
- *
- * 定期从所有活跃 MCP Server 拉取工具列表，
- * 维护全局工具注册中心。
- */
-@Slf4j
-@Service
-public class ToolDiscoveryService {
-
-    private final McpClientPool pool;
-    // globalId → ToolInfo
-    private final Map<String, ToolInfo> globalRegistry = new ConcurrentHashMap<>();
-
-    public ToolDiscoveryService(McpClientPool pool) {
-        this.pool = pool;
-    }
-
-    /**
-     * 定时刷新工具列表。每 60 秒执行一次（可配）。
-     */
-    @Scheduled(fixedDelayString = "${gateway.discovery-interval:60s}")
-    public void discoverAll() {
-        for (McpConnection conn : pool.getAvailable()) {
-            try {
-                refreshConnection(conn);
-            } catch (Exception e) {
-                log.warn("从 '{}' 发现工具失败: {}",
-                        conn.getServerName(), e.getMessage());
-            }
-        }
-        log.debug("工具发现完成，共 {} 个工具", globalRegistry.size());
-    }
-
-    /**
-     * 刷新单个连接的工具列表。
-     */
-    private void refreshConnection(McpConnection conn) {
-        // ⚠ 修正: listTools() 返回 ListToolsResult，需解包 .tools()（附录 05-01 §2.2）
-        var tools = conn.getClient().listTools().tools();
-
-        // 先清除该 Server 的旧工具
-        globalRegistry.keySet().removeIf(
-                id -> id.startsWith(conn.getServerName() + ".")
-        );
-
-        // 再写入新工具
-        List<ToolInfo> toolInfos = new ArrayList<>();
-        for (var tool : tools) {
-            ToolInfo info = new ToolInfo(
-                    conn.getServerName(),
-                    tool.name(),
-                    tool.description(),
-                    tool.inputSchema()          // ToolInputSchema 原样透传
-            );
-            globalRegistry.put(info.globalId(), info);
-            toolInfos.add(info);
-        }
-
-        // 更新连接上的工具缓存
-        conn.getTools().clear();
-        conn.getTools().addAll(toolInfos);
-
-        log.info("Server '{}' provides {} tools", conn.getServerName(), toolInfos.size());
-    }
-
-    /**
-     * 获取所有已发现的工具。
-     */
-    public List<ToolInfo> listAll() {
-        return List.copyOf(globalRegistry.values());
-    }
-
-    /**
-     * 按全局 ID 或短名查找工具。
-     */
-    public ToolInfo find(String name) {
-        // 精确匹配：filesystem.read_file
-        ToolInfo exact = globalRegistry.get(name);
-        if (exact != null) {
-            return exact;
-        }
-        // 模糊匹配：read_file → 遍历查找后缀
-        for (ToolInfo tool : globalRegistry.values()) {
-            if (tool.name().equals(name)) {
-                return tool;
-            }
-        }
-        return null;
-    }
-}
-```
-
-### 5.2 健康检查服务 `HealthChecker.java`
-
-```java
-package com.example.mcp.gateway.pool;
-
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Service;
-
-/**
- * MCP Server 健康检查服务。
- *
- * 每 30 秒 ping 一次所有连接，
- * 连续 3 次失败标记为 DISCONNECTED。
- */
-@Slf4j
-@Service
-public class HealthChecker {
-
-    private static final int FAILURE_THRESHOLD = 3;
-
-    private final McpClientPool pool;
-
-    public HealthChecker(McpClientPool pool) {
-        this.pool = pool;
-    }
-
-    @Scheduled(fixedDelayString = "${gateway.health-check-interval:30s}")
-    public void checkAll() {
-        for (McpConnection conn : pool.getAll().values()) {
-            boolean healthy = ping(conn);
-            conn.recordHealthCheck(healthy);
-
-            if (!healthy) {
-                log.warn("'{}' 健康检查失败: 连续 {} 次",
-                        conn.getServerName(), conn.getConsecutiveFailures());
-            }
-        }
-    }
-
-    /**
-     * Ping MCP Server。
-     * 用 tools/list 作为 ping——如果 Server 能响应，说明连接正常。
-     */
-    private boolean ping(McpConnection conn) {
-        try {
-            conn.getClient().listTools();   // 返回 ListToolsResult，作为 ping 可忽略返回值
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-}
-```
-
-### 5.3 工具路由引擎升级 `ToolRouter.java`
-
-路由引擎从"工具名 → 单一 McpSyncClient"升级为"工具名 → 找到 ToolInfo → 从连接池取对应 Client → 执行调用"，并嵌入可观测与审计。
-
-```java
-package com.example.mcp.gateway.router;
-
-import com.example.mcp.gateway.audit.AuditService;
-import com.example.mcp.gateway.config.GatewayMetrics;
-import com.example.mcp.gateway.model.ToolCallRequest;
-import com.example.mcp.gateway.model.ToolCallResult;
-import com.example.mcp.gateway.model.ToolInfo;
-import com.example.mcp.gateway.pool.McpClientPool;
-import com.example.mcp.gateway.pool.McpConnection;
-import com.example.mcp.gateway.registry.ToolDiscoveryService;
-import io.micrometer.observation.Observation;
-import io.micrometer.observation.ObservationRegistry;
-import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;   // ⚠ MCP SDK 嵌套类型
+import org.springframework.boot.health.contributor.Health;            // Boot 4.1.0：spring-boot-health 模块（javap 实证）
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
-import java.util.Map;
-
-@Component
-public class ToolRouter {
-
-    private final ToolDiscoveryService discovery;
-    private final McpClientPool pool;
-    private final GatewayMetrics metrics;
-    private final AuditService auditService;
-    private final ObservationRegistry observationRegistry;
-
-    public ToolRouter(ToolDiscoveryService discovery,
-                      McpClientPool pool,
-                      GatewayMetrics metrics,
-                      AuditService auditService,
-                      ObservationRegistry observationRegistry) {
-        this.discovery = discovery;
-        this.pool = pool;
-        this.metrics = metrics;
-        this.auditService = auditService;
-        this.observationRegistry = observationRegistry;
-    }
-
-    /**
-     * 执行工具调用——用 Micrometer Observation 包裹整个调用链。
-     * observe() 自动创建 Span（mcp.tool.call）与计时，无需手动埋点。
-     */
-    public ToolCallResult call(ToolCallRequest request) {
-        return Observation.createNotStarted("mcp.tool.call", observationRegistry)
-                .lowCardinalityKeyValue("tool", request.toolName())
-                .observe(() -> doCall(request));
-    }
-
-    private ToolCallResult doCall(ToolCallRequest request) {
-        long start = System.currentTimeMillis();
-        String agentId = "anonymous";   // 迭代二由 AgentAuthService 填充真实 Agent
-
-        // 1. 查找工具
-        ToolInfo tool = discovery.find(request.toolName());
-        if (tool == null) {
-            ToolCallResult failure = ToolCallResult.failure(
-                    request.toolName(),
-                    "Tool not found: " + request.toolName(),
-                    System.currentTimeMillis() - start);
-            recordMetrics("unknown", request.toolName(), failure);
-            auditService.record(agentId, request.toolName(), request.arguments(),
-                    null, false, failure.durationMs(), failure.errorMessage());
-            return failure;
-        }
-
-        // 2. 从连接池取该 Server 的连接
-        McpConnection conn = pool.get(tool.serverName());
-        if (conn == null || !conn.isAvailable()) {
-            ToolCallResult failure = ToolCallResult.failure(
-                    tool.globalId(),
-                    "MCP Server '" + tool.serverName() + "' is not available",
-                    System.currentTimeMillis() - start);
-            recordMetrics(tool.serverName(), tool.name(), failure);
-            auditService.record(agentId, tool.globalId(), request.arguments(),
-                    null, false, failure.durationMs(), failure.errorMessage());
-            return failure;
-        }
-
-        try {
-            // 3. 通过对应的 MCP Client 调用工具（MCP SDK 真实签名）
-            var result = conn.getClient().callTool(
-                    new CallToolRequest(tool.name(), safeArguments(request)));
-
-            ToolCallResult success = ToolCallResult.success(
-                    tool.globalId(),
-                    result,
-                    System.currentTimeMillis() - start);
-
-            recordMetrics(tool.serverName(), tool.name(), success);
-            auditService.record(agentId, tool.globalId(), request.arguments(),
-                    result, true, success.durationMs(), null);
-            return success;
-
-        } catch (Exception e) {
-            ToolCallResult failure = ToolCallResult.failure(
-                    tool.globalId(),
-                    "Tool execution failed: " + e.getMessage(),
-                    System.currentTimeMillis() - start);
-
-            recordMetrics(tool.serverName(), tool.name(), failure);
-            auditService.record(agentId, tool.globalId(), request.arguments(),
-                    null, false, failure.durationMs(), failure.errorMessage());
-            return failure;
-        }
-    }
-
-    private void recordMetrics(String serverName, String toolName, ToolCallResult r) {
-        metrics.recordToolCall(serverName, toolName, r.success(),
-                Duration.ofMillis(r.durationMs()));
-    }
-
-    /** arguments 可能为 null，兜底为空 Map 避免 NPE */
-    private Map<String, Object> safeArguments(ToolCallRequest request) {
-        return request.arguments() != null ? Map.copyOf(request.arguments()) : Map.of();
-    }
-}
-```
-
-关键变化：不再是"工具名 → 单一 McpSyncClient"，而是"工具名 → 找到 ToolInfo → 从 ToolInfo 取出 serverName → 从连接池获取对应 Client → 执行调用"。
-
-### 5.4 本节测试与验证（动态发现与健康检查）
-
-**前置条件**：§4.5 已通过；`gateway.discovery-interval=60s`、`gateway.health-check-interval=30s` 生效。
-
-**材料——动态感知与故障注入剧本**：
-
-```bash
-# 等 60s 观察发现日志
-grep "provides" logs/gateway.log
-# 健康观察
-watch -n 5 'curl -s http://localhost:8081/actuator/health | jq ".components.mcpPool.details"'
-# 故障注入：直接 kill 掉 postgres Server 子进程
-pkill -f server-postgres
-```
-
-**步骤与断言**：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 启动后首个发现周期 | 每个可用 Server 一条 "Server 'x' provides N tools" 日志 |
-| 2 | 在 `mcp-servers.json` 外手动新增文件到工作区并等 60s | `GET /tools` 数量随发现周期更新（动态生效，非启动一次性） |
-| 3 | 材料 pkill postgres 后每 30s 观察 | 1–2 次失败期 status=DEGRADED（仍可调用）；第 3 次失败后 DISCONNECTED |
-| 4 | DISCONNECTED 后调 `postgres.query` | 返回 `success=false`，`errorMessage` 含 "is not available"（隔离生效，其余 Server 不受影响） |
-| 5 | `HealthCheckerTest`（概念测试类）：mock ping 三次失败 | `consecutiveFailures=3` 时 status 翻转为 DISCONNECTED |
-
-**失败排查**：①发现不执行→启动类漏 `@EnableScheduling`（§3.5）；②DEGRADED 期调用被拒→`isAvailable()` 误把 DEGRADED 判为不可用（核 §4.2）；③kill 后仍 CONNECTED→ping 异常被吞（核 §5.2 try/catch）。
-
----
-
-## 6. 全链路可观测性与审计日志
-
-### 6.1 可观测性架构
-
-> **全链路可观测性体系** → [教程 04-企业级架构主干/02-全链路可观测性](../../教程/04-企业级架构主干/02-全链路可观测性.md)：该教程详细讲解了 Spring AI 2.0 原生可观测性体系——Micrometer Observation、gen_ai 语义约定、OpenTelemetry 集成、Prometheus + Grafana 监控面板搭建。本项目的可观测性设计直接基于该教程的架构。
-
-```mermaid
-graph TB
-    subgraph 可观测层["网关可观测性架构"]
-        direction TB
-        subgraph 指标["Metrics（指标层）"]
-            M1["mcp.tool.calls.total<br/>工具调用总数（按 Server / 工具 / 状态）"]
-            M2["mcp.tool.duration<br/>工具调用耗时分布"]
-            M3["mcp.server.health<br/>Server 健康状态"]
-            M4["mcp.client.pool.size<br/>连接池大小"]
-        end
-
-        subgraph 链路["Traces（链路层）"]
-            T1["Span: mcp.gateway.request<br/>网关收到请求"]
-            T2["Span: mcp.tool.discover<br/>工具查找"]
-            T3["Span: mcp.tool.call<br/>工具调用（含 Server 名）"]
-        end
-
-        subgraph 日志["Logs（日志层）"]
-            L1["结构化日志<br/>每次调用的完整上下文"]
-            L2["审计日志<br/>全量参数和结果"]
-        end
-    end
-
-    指标 --> PROM["Prometheus"]
-    链路 --> OTEL["OpenTelemetry → Tempo"]
-    日志 --> LOKI["Loki / ELK"]
-
-    PROM --> GRAFANA["Grafana 统一面板"]
-    OTEL --> GRAFANA
-    LOKI --> GRAFANA
-
-    style 可观测层 fill:#e3f2fd
-    style GRAFANA fill:#c8e6c9
-```
-
-### 6.2 指标 `GatewayMetrics.java` 与配置 `ObservationConfig.java`
-
-```java
-package com.example.mcp.gateway.config;
-
-import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.Timer;
-import org.springframework.stereotype.Component;
-
-import java.time.Duration;
-
-/**
- * 网关核心指标定义。
- *
- * 注意：server / tool / result 都是低基数 Tag（Server 数、工具数、结果数有限），
- * 严禁把 orderId / userId 这类高基数值作为 Tag（会导致 Prometheus 时序爆炸）。
- */
-@Component
-public class GatewayMetrics {
-
-    private final MeterRegistry registry;
-
-    // 工具调用计时器（含百分位）
-    private final Timer toolCallTimer;
-    // 工具发现计数器
-    private final Counter discoveryCounter;
-
-    public GatewayMetrics(MeterRegistry registry) {
-        this.registry = registry;
-
-        this.toolCallTimer = Timer.builder("mcp.tool.duration")
-                .description("MCP tool call duration")
-                .publishPercentiles(0.5, 0.95, 0.99)
-                .register(registry);
-
-        this.discoveryCounter = Counter.builder("mcp.tool.discoveries")
-                .description("Total tool discovery cycles")
-                .register(registry);
-    }
-
-    /** 记录一次工具调用（按 Server / 工具 / 结果打 Tag） */
-    public void recordToolCall(String serverName, String toolName,
-                               boolean success, Duration duration) {
-        Counter.builder("mcp.tool.calls")
-                .tag("server", serverName)
-                .tag("tool", toolName)
-                .tag("result", success ? "success" : "failure")
-                .register(registry)
-                .increment();
-
-        toolCallTimer.record(duration);
-    }
-
-    /** 记录一次工具发现周期 */
-    public void recordDiscovery() {
-        discoveryCounter.increment();
-    }
-}
-```
-
-```java
-package com.example.mcp.gateway.config;
-
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.Tag;
-import io.micrometer.observation.Observation;
-import io.micrometer.observation.ObservationHandler;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.micrometer.metrics.autoconfigure.MeterRegistryCustomizer;  // Boot 4.1.0 实证
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-
-import java.util.List;
-
-/**
- * 可观测性配置——统一给所有指标打上应用标签，并注册工具调用 Observation 处理器。
- * GatewayMetrics 本身是 @Component（见上），不在本配置重复声明 Bean。
- */
-@Slf4j
-@Configuration
-public class ObservationConfig {
-
-    @Bean
-    public MeterRegistryCustomizer<MeterRegistry> commonTags() {
-        return registry -> registry.config().commonTags(
-                List.of(Tag.of("application", "mcp-tool-gateway")));
-    }
-
-    /**
-     * 工具调用 Observation 处理器——在 Span 开始/结束时打印中文日志，便于本地排障。
-     * 泛型用 ObservationHandler&lt;Observation.Context&gt;，supportsContext 按 name 匹配
-     * ToolRouter 创建的 "mcp.tool.call" Observation（正文 ToolRouter 用 createNotStarted 创建）。
-     */
-    @Bean
-    public ObservationHandler<Observation.Context> toolCallObservationHandler() {
-        return new ObservationHandler<>() {
-            @Override
-            public boolean supportsContext(Observation.Context context) {
-                return "mcp.tool.call".equals(context.getName());
-            }
-
-            @Override
-            public void onStart(Observation.Context context) {
-                log.info("工具调用开始: {}", context.getLowCardinalityKeyValues());
-            }
-
-            @Override
-            public void onStop(Observation.Context context) {
-                log.info("工具调用结束: {}", context.getLowCardinalityKeyValues());
-            }
-        };
-    }
-}
-```
-
-### 6.3 审计日志数据模型 `AuditLog.java` + `AuditRepository.java` + `AuditService.java`
-
-```java
-package com.example.mcp.gateway.audit;
-
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Index;
-import jakarta.persistence.Table;
-
-import java.time.Instant;
-
-/**
- * 审计日志实体——记录每次工具调用的完整信息。
- */
-@Entity
-@Table(name = "audit_logs", indexes = {
-        @Index(name = "idx_called_at", columnList = "calledAt"),
-        @Index(name = "idx_tool_name", columnList = "toolName"),
-        @Index(name = "idx_status", columnList = "status")
-})
-public class AuditLog {
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Column(nullable = false)
-    private String agentId;          // 调用方标识
-
-    @Column(nullable = false)
-    private String toolName;         // 工具全名
-
-    @Column(length = 4096)
-    private String inputParams;      // JSON 格式参数
-
-    @Column(length = 4096)
-    private String outputResult;     // JSON 格式结果
-
-    @Column(nullable = false)
-    private String status;           // SUCCESS / FAILED
-
-    @Column(nullable = false)
-    private long durationMs;         // 执行耗时
-
-    @Column(nullable = false)
-    private Instant calledAt;        // 调用时间
-
-    private String errorMessage;     // 失败原因
-
-    // getters / setters（完整，不省略）
-    public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
-
-    public String getAgentId() { return agentId; }
-    public void setAgentId(String agentId) { this.agentId = agentId; }
-
-    public String getToolName() { return toolName; }
-    public void setToolName(String toolName) { this.toolName = toolName; }
-
-    public String getInputParams() { return inputParams; }
-    public void setInputParams(String inputParams) { this.inputParams = inputParams; }
-
-    public String getOutputResult() { return outputResult; }
-    public void setOutputResult(String outputResult) { this.outputResult = outputResult; }
-
-    public String getStatus() { return status; }
-    public void setStatus(String status) { this.status = status; }
-
-    public long getDurationMs() { return durationMs; }
-    public void setDurationMs(long durationMs) { this.durationMs = durationMs; }
-
-    public Instant getCalledAt() { return calledAt; }
-    public void setCalledAt(Instant calledAt) { this.calledAt = calledAt; }
-
-    public String getErrorMessage() { return errorMessage; }
-    public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
-}
-```
-
-```java
-package com.example.mcp.gateway.audit;
-
-import org.springframework.data.jpa.repository.JpaRepository;   // ⚠ 需引入依赖 org.springframework.boot:spring-boot-starter-data-jpa（本地未下载，未 javap 实证；以引入依赖后 javap 输出为准）
-
-import java.util.List;
-
-/**
- * 审计日志仓库。
- */
-public interface AuditRepository extends JpaRepository<AuditLog, Long> {
-
-    List<AuditLog> findByAgentId(String agentId);
-
-    List<AuditLog> findByToolName(String toolName);
-}
-```
-
-```java
-package com.example.mcp.gateway.audit;
-
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Async;
-import org.springframework.stereotype.Service;
-
-import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 审计日志服务。
- *
- * 使用 @Async 异步写入，不阻塞主调用链。
- * Java 21 虚拟线程让 @Async 不再需要额外的线程池配置。
- */
-@Slf4j
-@Service
-public class AuditService {
-
-    private final AuditRepository repository;
-    private final ObjectMapper objectMapper;
-
-    public AuditService(AuditRepository repository, ObjectMapper objectMapper) {
-        this.repository = repository;
-        this.objectMapper = objectMapper;
-    }
-
-    /**
-     * 异步记录审计日志。
-     */
-    @Async
-    public void record(
-            String agentId,
-            String toolName,
-            Map<String, Object> inputParams,
-            Object outputResult,
-            boolean success,
-            long durationMs,
-            String errorMessage
-    ) {
-        try {
-            AuditLog entry = new AuditLog();
-            entry.setAgentId(agentId != null ? agentId : "anonymous");
-            entry.setToolName(toolName);
-            entry.setInputParams(truncate(toJson(inputParams), 4096));
-            entry.setOutputResult(truncate(toJson(outputResult), 4096));
-            entry.setStatus(success ? "SUCCESS" : "FAILED");
-            entry.setDurationMs(durationMs);
-            entry.setCalledAt(Instant.now());
-            entry.setErrorMessage(truncate(errorMessage, 1024));
-
-            repository.save(entry);
-        } catch (Exception e) {
-            // 审计日志写入失败不能影响主业务
-            log.error("写入工具 '{}' 的审计日志失败: {}",
-                    toolName, e.getMessage());
-        }
-    }
-
-    private String toJson(Object obj) {
-        try {
-            return objectMapper.writeValueAsString(obj);
-        } catch (JsonProcessingException e) {
-            return "{\"error\": \"serialization failed\"}";
-        }
-    }
-
-    private String truncate(String s, int maxLen) {
-        if (s == null) return null;
-        return s.length() > maxLen ? s.substring(0, maxLen) + "..." : s;
-    }
-}
-```
-
-关键设计：审计日志使用 `@Async` 异步写入。在 Java 21 虚拟线程模式下，Spring Boot 4.1 的 `@Async` 会自动使用虚拟线程执行——这意味着审计日志写入完全不会阻塞 HTTP 响应。
-
-> **审计与可观测性深度结合** → [教程 04-企业级架构主干/02-全链路可观测性](../../教程/04-企业级架构主干/02-全链路可观测性.md)：讲解了如何将审计日志与 Micrometer Traces 关联——每条审计日志携带 traceId，可以在 Grafana 中从审计日志直接跳转到对应的调用链路。
-
-### 6.4 审计日志 SQL DDL（PostgreSQL 生产建表）
-
-H2 开发库由 Hibernate `ddl-auto: update` 自动建表；生产 PostgreSQL 建议用以下 DDL 手动建：
-
-```sql
-CREATE TABLE audit_logs (
-    id            BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    agent_id      VARCHAR(64)   NOT NULL,
-    tool_name     VARCHAR(256)  NOT NULL,
-    input_params  VARCHAR(4096),
-    output_result VARCHAR(4096),
-    status        VARCHAR(16)   NOT NULL,
-    duration_ms   BIGINT        NOT NULL,
-    called_at     TIMESTAMP     NOT NULL,
-    error_message VARCHAR(1024)
-);
-
-CREATE INDEX idx_called_at ON audit_logs (called_at);
-CREATE INDEX idx_tool_name ON audit_logs (tool_name);
-CREATE INDEX idx_status    ON audit_logs (status);
-```
-
-### 6.5 本节测试与验证（指标与审计）
-
-**前置条件**：§5.4 已通过；actuator + prometheus 端点已暴露（§3.3 `include: health,info,prometheus`）。
-
-**材料——指标与审计核对命令**：
-
-```bash
-curl -s http://localhost:8081/actuator/prometheus | grep -E "^mcp_tool"
-# H2 控制台（开发库）：http://localhost:8081/h2-console，JDBC URL jdbc:h2:mem:gateway
-```
-
-```sql
-SELECT tool_name, status, duration_ms, called_at FROM audit_logs ORDER BY called_at DESC LIMIT 5;
-SELECT COUNT(*) FROM audit_logs;
-```
-
-**步骤与断言**：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 调 `filesystem.read_file` 5 次后材料 grep | 出现 `mcp_tool_calls_total{result="success",server="filesystem",tool="read_file"} 5.0` 与 `mcp_tool_duration_seconds_*`（含 0.5/0.95/0.99 分位） |
-| 2 | 调一个不存在工具 | 指标出现 `result="failure"`、`server="unknown"` 计数 |
-| 3 | 材料 H2 SQL COUNT | 行数 = 调用总次数（成功 + 失败都入库） |
-| 4 | 材料 H2 SQL LIMIT 抽查 | `input_params` 为 JSON 字符串、超 4096 截断；`status`/`duration_ms` 非空 |
-| 5 | 调用响应耗时 vs audit 行的 durationMs | 主响应不被审计写库阻塞（@Async 生效，响应先回） |
-| 6 | 生产 DDL：在 PG 执行 §6.4 建表并切数据源 | `audit_logs` 表结构与 JPA 实体字段一一对应（列名驼峰转下划线） |
-
-**失败排查**：①指标名无 `mcp_tool` 前缀→Meter 命名点号被 Prometheus 规范化为下划线，grep 用 `^mcp_tool`；②指标基数异常→Tag 混入高基数值（核 §6.2 注释纪律）；③审计 0 行→`@Async` 未生效（漏 `@EnableAsync`）或 save 异常被 catch 吞（查 error 日志）；④`MeterRegistryCustomizer` 包名报错→按 §6.2 注释以 Boot 4.1.0 实证包路径为准。
-
----
-
-## 7. 健康检查端点 `McpPoolHealthIndicator.java`
-
-利用 Spring Boot Actuator 暴露网关健康状态：
-
-```java
-package com.example.mcp.gateway.pool;
-
-import org.springframework.boot.health.contributor.Health;
-import org.springframework.boot.health.contributor.HealthIndicator  // Boot 4.1.0 实证;
-import org.springframework.stereotype.Component;
-
-import java.util.HashMap;
-import java.util.Map;
-
-/**
- * 自定义健康指标——报告 MCP Server 连接状态。
- * 通过 GET /actuator/health 暴露。
+ * 连接池健康出口：把每个 Server 的状态暴露到 GET /actuator/health 的 mcpPool 组件。
+ * 全部可用 → UP；任一被隔离 → DOWN（运维一眼看到网关降级）。
  */
 @Component
 public class McpPoolHealthIndicator implements HealthIndicator {
@@ -1296,240 +445,811 @@ public class McpPoolHealthIndicator implements HealthIndicator {
 
     @Override
     public Health health() {
-        var all = pool.getAll();
-        Map<String, Object> details = new HashMap<>();
-        boolean allHealthy = true;
-
-        for (var entry : all.entrySet()) {
-            String name = entry.getKey();
+        Map<String, Object> details = new LinkedHashMap<>();
+        boolean allAvailable = true;
+        for (var entry : pool.getAll().entrySet()) {
             McpConnection conn = entry.getValue();
+            Map<String, Object> one = new LinkedHashMap<>();
+            one.put("status", conn.getStatus().toString());
+            one.put("failures", conn.getConsecutiveFailures());
+            details.put(entry.getKey(), one);
+            allAvailable &= conn.isAvailable();
+        }
+        return allAvailable
+                ? Health.up().withDetails(details).build()
+                : Health.down().withDetails(details).build();
+    }
+}
+```
 
-            Map<String, Object> serverDetail = new HashMap<>();
-            serverDetail.put("status", conn.getStatus().toString());
-            serverDetail.put("tools", conn.getTools().size());
-            serverDetail.put("failures", conn.getConsecutiveFailures());
-            details.put(name, serverDetail);
+**✅ 立即验证**：
 
-            if (!conn.isAvailable()) {
-                allHealthy = false;
+```bash
+curl -s http://localhost:8081/actuator/health
+# 预期输出（mcpPool 组件含三个 Server；键序与注册顺序一致）：
+# {"components":{"mcpPool":{"details":{"filesystem":{"failures":0,"status":"CONNECTED"},
+#   "postgres":{"failures":0,"status":"CONNECTED"},"github":{"failures":1,"status":"DEGRADED"}},
+#   "status":"UP"},"diskSpace":{...},"ping":{...},"status":"UP"}
+```
+
+失败排查：health 里没有 `mcpPool` → 指示器没被扫描（启动类是否在 `demo.demo03` 包根）或 details 为空（启动后 `PoolInitializer` 未执行完，等 `ApplicationReadyEvent` 后再查）；`status` 字段不显示 → `management.endpoint.health.show-details: always` 没配（步骤 2）。
+
+### 步骤 5：工具动态发现（连接长出工具缓存 + 定时刷新注册中心）
+
+**为什么**：①它是什么——`ToolDiscoveryService` 定时对池内可用连接调 `tools/list`，把工具写入全局注册中心（`serverName.toolName` 命名空间隔离，ADR 03-02），同时把工具缓存到连接上。②为什么此刻需要——01 篇的 `ToolRegistry` 只在启动时拉一次，Server 侧工具变化永远感知不到；动态发现是"配置即接入"目标（NFR4）的主体。③为什么这么写——发现周期用 `@Scheduled` 占位符读配置（改配置文件即可调频，不用改代码）；`listTools()` 返回 `ListToolsResult`，必须 `.tools()` 解包（附录 05-01 §2.2）；`McpConnection` 用**整类替换**长出 `tools` 缓存字段（增量演化，本步才需要）；`GatewayConfig` 整类替换补上 `@EnableScheduling`——没有这个开关，`@Scheduled` 方法**静默不执行**（第二大常见翻车点）。同时 01 篇的 `ToolRegistry` 与 `GatewayInitializer` 从此退役：职责被发现服务接管，删除这两个类（下一步的 Controller 会改注入发现服务）。
+
+先做两处增量演化。
+
+`demo/demo03/config/GatewayConfig.java`（**整类替换**，本步新增 `@EnableScheduling`）：
+
+```java
+package demo.demo03.config;
+
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+/**
+ * 网关装配开关：属性绑定 + 定时调度。
+ * 本步新增 @EnableScheduling——@Scheduled 方法没有它就静默不执行（发现/巡检全失灵）。
+ */
+@Configuration
+@EnableConfigurationProperties(GatewayProperties.class)
+@EnableScheduling
+public class GatewayConfig {
+}
+```
+
+`demo/demo03/service/pool/McpConnection.java`（**整类替换**，本步新增 `tools` 缓存与 `getTools()`；其余与步骤 3 一致）：
+
+```java
+package demo.demo03.service.pool;
+
+import demo.demo03.model.ToolInfo;
+
+import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（附录 05-01）
+
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * MCP 连接描述符：一个 Server 一个连接，承载三态状态机 + 该 Server 的工具缓存。
+ */
+public class McpConnection {
+
+    public enum Status { CONNECTED, DEGRADED, DISCONNECTED }
+
+    private static final int FAILURE_THRESHOLD = 3;
+
+    private final String serverName;
+    private final McpSyncClient client;
+    private volatile Status status = Status.CONNECTED;
+    private final Instant connectedAt = Instant.now();
+    private volatile Instant lastHealthCheck;
+    private volatile int consecutiveFailures;
+
+    // 本步新增：该 Server 暴露的工具缓存（由 ToolDiscoveryService 定时刷新）
+    private final List<ToolInfo> tools = new CopyOnWriteArrayList<>();
+
+    McpConnection(String serverName, McpSyncClient client) {
+        this.serverName = serverName;
+        this.client = client;
+    }
+
+    /** 记录一次健康检查：成功清零回 CONNECTED（自愈）；失败累计，满 3 次判 DISCONNECTED。 */
+    void recordHealthCheck(boolean healthy) {
+        lastHealthCheck = Instant.now();
+        if (healthy) {
+            consecutiveFailures = 0;
+            status = Status.CONNECTED;
+        } else {
+            consecutiveFailures++;
+            status = consecutiveFailures >= FAILURE_THRESHOLD
+                    ? Status.DISCONNECTED
+                    : Status.DEGRADED;
+        }
+    }
+
+    public boolean isAvailable() {
+        return status != Status.DISCONNECTED;
+    }
+
+    public String getServerName() { return serverName; }
+    McpSyncClient getClient() { return client; }
+    public Status getStatus() { return status; }
+    public int getConsecutiveFailures() { return consecutiveFailures; }
+    public Instant getLastHealthCheck() { return lastHealthCheck; }
+    public List<ToolInfo> getTools() { return tools; }
+}
+```
+
+`demo/demo03/service/registry/ToolDiscoveryService.java`（新建）：
+
+```java
+package demo.demo03.service.registry;
+
+import demo.demo03.model.ToolInfo;
+import demo.demo03.service.pool.McpClientPool;
+import demo.demo03.service.pool.McpConnection;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 工具动态发现：定时对池内可用连接拉 tools/list，维护全局注册中心。
+ * 命名空间 = serverName.toolName（不同 Server 同名工具不冲突，ADR 03-02）。
+ */
+@Service
+public class ToolDiscoveryService {
+
+    private static final Logger log = LoggerFactory.getLogger(ToolDiscoveryService.class);
+
+    private final McpClientPool pool;
+    // globalId → ToolInfo
+    private final Map<String, ToolInfo> registry = new ConcurrentHashMap<>();
+
+    public ToolDiscoveryService(McpClientPool pool) {
+        this.pool = pool;
+    }
+
+    /** 发现周期（占位符读配置；fixedDelay = 上轮结束后再计时，首轮启动后立即执行）。 */
+    @Scheduled(fixedDelayString = "${gateway.discovery-interval:60s}")
+    public void discoverAll() {
+        for (McpConnection conn : pool.getAvailable()) {
+            try {
+                refresh(conn);
+            } catch (Exception e) {
+                log.warn("[discovery] '{}' 拉取工具列表失败: {}", conn.getServerName(), e.getMessage());
             }
         }
+    }
 
-        details.put("totalServers", all.size());
-        details.put("availableServers", pool.getAvailable().size());
+    private void refresh(McpConnection conn) {
+        // listTools() 返回 ListToolsResult，必须 .tools() 解包（附录 05-01 §2.2）
+        var tools = conn.getClient().listTools().tools();
 
-        if (allHealthy) {
-            return Health.up().withDetails(details).build();
-        } else {
-            return Health.down().withDetails(details).build();
+        // 先清该 Server 旧工具（Server 侧下线的工具不再残留），再写入新清单
+        registry.keySet().removeIf(id -> id.startsWith(conn.getServerName() + "."));
+        conn.getTools().clear();
+        for (var tool : tools) {
+            // 2.0.0 实证：Tool.inputSchema() 返回 Map<String,Object>，经 ToolInfo 的 Object 字段透传
+            ToolInfo info = new ToolInfo(conn.getServerName(),
+                    tool.name(), tool.description(), tool.inputSchema());
+            registry.put(info.globalId(), info);
+            conn.getTools().add(info);
+        }
+        log.info("[discovery] server '{}' provides {} tools", conn.getServerName(), tools.size());
+    }
+
+    /** 全量工具清单（管理端点用）。 */
+    public List<ToolInfo> listAll() {
+        return List.copyOf(registry.values());
+    }
+
+    /** 按全名（filesystem.read_file）精确查，再按短名（read_file）遍历查。 */
+    public ToolInfo find(String name) {
+        ToolInfo exact = registry.get(name);
+        if (exact != null) {
+            return exact;
+        }
+        return registry.values().stream()
+                .filter(t -> t.name().equals(name))
+                .findFirst()
+                .orElse(null);
+    }
+}
+```
+
+**✅ 立即验证**（重启后首轮发现立即执行；两个出口：自己的日志行 + health 里的工具数）：
+
+```bash
+grep "\[discovery\]" /tmp/demo03.log | head -3
+# 预期输出（数字因 Server 实际工具集而异，github 失联时只有 warn 行）：
+# [discovery] server 'filesystem' provides 11 tools
+# [discovery] server 'postgres' provides 6 tools
+
+curl -s http://localhost:8081/actuator/health | grep -o '"filesystem":{"failures":0,"status":"CONNECTED"}'
+# 预期输出：
+# {"filesystem":{"failures":0,"status":"CONNECTED"}}
+```
+
+失败排查：`[discovery]` 一条都没有 → `@EnableScheduling` 没加（步骤 5 的 `GatewayConfig` 是否整类替换）；日志有但 health 里工具数看不到 → 本步的 `McpConnection` 整类替换漏做（health 输出还没带 tools 计数则说明指示器版本是步骤 4 的）。
+
+### 步骤 6：路由 v1 + 指标 + 审计（一次到位的四个类）
+
+**为什么**：①这四个类各是什么——`GatewayMetrics`（Micrometer 计数与计时）、`AuditService`（学习态审计：内存列表 + 结构化日志行）、`ToolRouter` v1（注册中心查 ToolInfo → 连接池取连接 → `callTool`，并把四条路径——找不到/不可用/成功/失败——全部记指标与审计）、`ToolGatewayController`（改注入发现服务，`ToolRegistry` 退役）。②为什么放同一步——这四个类两两依赖（Router 消费 Metrics 与 Audit，Controller 消费 Discovery 与 Router），拆开必出现"提前建、后步才用"的代码，合并则每个类出现即被消费（铁律五）。③为什么这么写——审计**不落库**：学习态引入 JPA/数据库只会把"调用可追溯"拖进建表连库的泥潭，内存写入纳秒级天然不阻塞主链路，生产态升级（PostgreSQL + 异步批量）见 §4.3；结果内容**只提取 `TextContent` 文本**而不序列化整个 `CallToolResult`——`Content` 是接口（多态 SDK 对象，直接 JSON 序列化会踩反序列化坑，见附录 05 基准的序列化教训）；`agentId` 此刻统一 `anonymous`（迭代二由认证服务填真实身份，呼应痛点 4）。
+
+`demo/demo03/config/GatewayMetrics.java`（新建）：
+
+```java
+package demo.demo03.config;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+
+import org.springframework.stereotype.Component;
+
+import java.time.Duration;
+
+/**
+ * 网关指标：Counter 按 Tag 分桶计数 + Timer 记耗时分布。
+ * ⚠ 只允许 server/tool/result 这类有限枚举值做 Tag——把订单号等高基数值做 Tag
+ * 会造成指标时序爆炸（学习态不上 Prometheus，纪律从此刻养成）。
+ */
+@Component
+public class GatewayMetrics {
+
+    private final MeterRegistry registry;
+    private final Timer toolCallTimer;
+
+    public GatewayMetrics(MeterRegistry registry) {
+        this.registry = registry;
+        // 构造即注册：Bean 就绪后 /actuator/metrics/mcp.tool.duration 立即可见（计数为 0）
+        this.toolCallTimer = Timer.builder("mcp.tool.duration")
+                .description("MCP tool call duration")
+                .publishPercentiles(0.5, 0.95, 0.99)
+                .register(registry);
+    }
+
+    /** 记录一次工具调用（同名 Meter 重复 register 是幂等的，返回已注册实例）。 */
+    public void recordToolCall(String serverName, String toolName, boolean success, long durationMs) {
+        Counter.builder("mcp.tool.calls")
+                .tag("server", serverName)
+                .tag("tool", toolName)
+                .tag("result", success ? "success" : "failure")
+                .register(registry)
+                .increment();
+        toolCallTimer.record(Duration.ofMillis(durationMs));
+    }
+}
+```
+
+`demo/demo03/service/audit/AuditService.java`（新建）：
+
+```java
+package demo.demo03.service.audit;
+
+import tools.jackson.databind.ObjectMapper;   // Jackson 3（Boot 4.1）
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import demo.demo03.config.GatewayProperties;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 审计服务（学习态）：内存列表 + 结构化日志行，每次调用一条。
+ * 参数经 ObjectMapper 序列化 Map 产出（零手写 JSON 字符串）；结果预览截断，
+ * 不含凭证类字段（本地 stdio 无鉴权头，凭证纪律随 04 篇 OAuth 一起落地）。
+ */
+@Service
+public class AuditService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuditService.class);
+
+    /** 一条审计记录：谁在何时调了什么工具、传了什么、回了什么预览、多久。 */
+    public record AuditEntry(String agentId, String toolName, String arguments,
+                             String resultPreview, String status, long durationMs,
+                             Instant calledAt) {}
+
+    private final List<AuditEntry> entries = new ArrayList<>();
+    private final GatewayProperties properties;
+    private final ObjectMapper objectMapper;
+
+    public AuditService(GatewayProperties properties, ObjectMapper objectMapper) {
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+    }
+
+    /** 同步记录（内存写入纳秒级，不阻塞调用链；生产态换异步批量落库，§4.3）。 */
+    public synchronized void record(String agentId, String toolName, Object arguments,
+                                    Object result, boolean success, long durationMs) {
+        var cfg = properties.audit();
+        String args = cfg.logArguments() ? truncate(toJson(arguments), 1024) : "omitted";
+        String preview = cfg.logResults() ? truncate(String.valueOf(result), cfg.maxResultLength()) : "omitted";
+        entries.add(new AuditEntry(agentId, toolName, args, preview,
+                success ? "SUCCESS" : "FAILED", durationMs, Instant.now()));
+        log.info("[audit] agent={} tool={} status={} durationMs={} arguments={} result={}",
+                agentId, toolName, success ? "SUCCESS" : "FAILED", durationMs, args, preview);
+    }
+
+    private String toJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            return "serialize-failed: " + e.getMessage();
+        }
+    }
+
+    private String truncate(String s, int max) {
+        if (s == null) {
+            return null;
+        }
+        return s.length() > max ? s.substring(0, max) + "..." : s;
+    }
+}
+```
+
+`demo/demo03/service/router/ToolRouter.java`（**整类替换** 01 篇版本；新增连接池/指标/审计协作，`ToolRegistry` 引用换 `ToolDiscoveryService`）：
+
+```java
+package demo.demo03.service.router;
+
+import demo.demo03.config.GatewayMetrics;
+import demo.demo03.model.ToolCallRequest;
+import demo.demo03.model.ToolCallResult;
+import demo.demo03.model.ToolInfo;
+import demo.demo03.service.audit.AuditService;
+import demo.demo03.service.pool.McpClientPool;
+import demo.demo03.service.pool.McpConnection;
+import demo.demo03.service.registry.ToolDiscoveryService;
+
+import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;   // MCP SDK 嵌套类型（javap 实证）
+import io.modelcontextprotocol.spec.McpSchema.Content;
+import io.modelcontextprotocol.spec.McpSchema.TextContent;
+
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 工具路由 v1：工具名 → 注册中心查 ToolInfo → 连接池取该 Server 连接 → callTool。
+ * 四条路径（找不到/不可用/成功/失败）全部记指标与审计——失败同样要可追溯。
+ * agentId 迭代二由 AgentAuthService 填真实身份，此刻统一 anonymous。
+ */
+@Component
+public class ToolRouter {
+
+    private final ToolDiscoveryService discovery;
+    private final McpClientPool pool;
+    private final GatewayMetrics metrics;
+    private final AuditService audit;
+
+    public ToolRouter(ToolDiscoveryService discovery, McpClientPool pool,
+                      GatewayMetrics metrics, AuditService audit) {
+        this.discovery = discovery;
+        this.pool = pool;
+        this.metrics = metrics;
+        this.audit = audit;
+    }
+
+    public ToolCallResult call(ToolCallRequest request) {
+        long start = System.currentTimeMillis();
+        // 1. 查注册中心（全名或短名）
+        ToolInfo tool = discovery.find(request.toolName());
+        if (tool == null) {
+            return fail(request.toolName(), "unknown",
+                    "Tool not found: " + request.toolName(), start, request.arguments());
+        }
+        try {
+            // 2. 取该 Server 的连接（未知名/已隔离 → 异常进统一失败分支）
+            McpConnection conn = pool.get(tool.serverName());
+            // 3. callTool（MCP SDK 真实签名：CallToolRequest record）
+            var result = conn.getClient()
+                    .callTool(new CallToolRequest(tool.name(), safeArguments(request)));
+            boolean ok = !Boolean.TRUE.equals(result.isError());
+            String text = extractText(result.content());
+            long cost = System.currentTimeMillis() - start;
+            metrics.recordToolCall(tool.serverName(), tool.name(), ok, cost);
+            audit.record("anonymous", tool.globalId(), request.arguments(), text, ok, cost);
+            return ok
+                    ? ToolCallResult.success(tool.globalId(), text, cost)
+                    : ToolCallResult.failure(tool.globalId(), "tool isError=true, preview: " + text, cost);
+        } catch (Exception e) {
+            return fail(tool.globalId(), tool.serverName(),
+                    "Tool execution failed: " + e.getMessage(), start, request.arguments());
+        }
+    }
+
+    /** 失败也记账：指标（result=failure）+ 审计行，再返回统一失败结果。 */
+    private ToolCallResult fail(String toolName, String serverName, String message,
+                                long start, Map<String, Object> arguments) {
+        long cost = System.currentTimeMillis() - start;
+        metrics.recordToolCall(serverName, toolName, false, cost);
+        audit.record("anonymous", toolName, arguments, null, false, cost);
+        return ToolCallResult.failure(toolName, message, cost);
+    }
+
+    /** Content 是接口（多态 SDK 对象不整体序列化）——只提取 TextContent 的文本。 */
+    private String extractText(List<Content> contents) {
+        if (contents == null) {
+            return "";
+        }
+        var sb = new StringBuilder();
+        for (Content c : contents) {
+            if (c instanceof TextContent t) {
+                sb.append(t.text()).append("\n");
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private Map<String, Object> safeArguments(ToolCallRequest request) {
+        return request.arguments() != null ? Map.copyOf(request.arguments()) : Map.of();
+    }
+}
+```
+
+`demo/demo03/controller/ToolGatewayController.java`（**整类替换** 01 篇版本：`ToolRegistry` → `ToolDiscoveryService`，路由对齐统一前缀 `/demo03/tools`；删除 01 篇的 `ToolRegistry` 与 `GatewayInitializer` 两个类）：
+
+```java
+package demo.demo03.controller;
+
+import demo.demo03.model.ToolCallRequest;
+import demo.demo03.model.ToolCallResult;
+import demo.demo03.model.ToolInfo;
+import demo.demo03.service.registry.ToolDiscoveryService;
+import demo.demo03.service.router.ToolRouter;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * 工具网关 REST API（薄壳：参数接收与转发，业务全在 service）。
+ * GET  /demo03/tools        工具清单（对应 MCP tools/list，来自动态注册中心）
+ * POST /demo03/tools/call   调用工具（对应 MCP tools/call）
+ * GET  /demo03/tools/search 按关键词过滤
+ */
+@RestController
+@RequestMapping("/demo03/tools")
+public class ToolGatewayController {
+
+    private final ToolDiscoveryService discovery;
+    private final ToolRouter router;
+
+    public ToolGatewayController(ToolDiscoveryService discovery, ToolRouter router) {
+        this.discovery = discovery;
+        this.router = router;
+    }
+
+    @GetMapping
+    public List<ToolInfo> listTools() {
+        return discovery.listAll();
+    }
+
+    @PostMapping("/call")
+    public ToolCallResult callTool(@RequestBody ToolCallRequest request) {
+        return router.call(request);
+    }
+
+    @GetMapping("/search")
+    public List<ToolInfo> search(@RequestParam String keyword) {
+        return discovery.listAll().stream()
+                .filter(t -> t.name().contains(keyword)
+                        || (t.description() != null && t.description().contains(keyword)))
+                .toList();
+    }
+}
+```
+
+**✅ 立即验证**（重启，跨 Server 双调用 + 三个观察出口一次看全）：
+
+```bash
+curl -s -X POST http://localhost:8081/demo03/tools/call \
+  -H "Content-Type: application/json" \
+  -d '{"toolName":"filesystem.read_file","arguments":{"path":"/tmp/mcp-workspace/hello.txt"}}'
+# 预期输出（content 是提取后的纯文本；durationMs 因机器而异）：
+# {"toolName":"filesystem.read_file","success":true,"content":"Hello from MCP Gateway!","errorMessage":null,"durationMs":41}
+
+curl -s -X POST http://localhost:8081/demo03/tools/call \
+  -H "Content-Type: application/json" \
+  -d '{"toolName":"postgres.query","arguments":{"sql":"SELECT 1"}}'
+# 预期输出：success=true，content 为查询结果文本（本地 PG 需在跑；没跑 PG 则见下面失败排查）
+
+curl -s "http://localhost:8081/actuator/metrics/mcp.tool.calls?tag=server:filesystem"
+# 预期输出（字段顺序可能不同）：
+# {"name":"mcp.tool.calls","description":null,"baseUnit":null,
+#  "measurements":[{"statistic":"COUNT","value":1.0}],
+#  "availableTags":[{"tag":"result","values":["success"]},{"tag":"tool","values":["read_file"]}]}
+
+grep -c "\[audit\]" /tmp/demo03.log
+# 预期输出：2（每次调用一条，含失败路径）
+```
+
+失败排查：`Unknown MCP server` → 工具没被发现（先看 `[discovery]` 日志行是否存在该 Server）；调 404 → Controller 替换后路由是 `/demo03/tools/call`（还打旧路径 `/tools/call` 当然 404）。
+
+### 步骤 7：健康巡检与故障隔离（30 秒 ping、3 次判死、自动恢复）
+
+**为什么**：①它是什么——定时健康巡检：对池内**全部**连接（含已隔离的）发 SDK 原生 `ping()`，把结果写进连接状态机。②为什么此刻需要——步骤 4 已能看到状态，但状态还是"静态的"：没有巡检，Server 挂了状态也永远 CONNECTED，隔离与恢复都无从谈起。③为什么这么写——`ping()` 用 MCP SDK 原生方法（javap 实证 `McpSyncClient.ping()` 存在），比拿 `tools/list` 当探针更轻（不触发工具枚举）；巡检包含 DISCONNECTED 连接——ping 成功即清零回 CONNECTED，**自愈**不需要重启网关；连续 3 次失败才判死，防一次网络抖动误杀（ADR 03-05）。
+
+`demo/demo03/service/pool/HealthChecker.java`（新建）：
+
+```java
+package demo.demo03.service.pool;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+/**
+ * 健康巡检：定时 ping 全部连接（含 DISCONNECTED——ping 成功即自动恢复）。
+ * 巡检结果写入 McpConnection 状态机（DEGRADED → 连续 3 次 → DISCONNECTED）。
+ */
+@Component
+public class HealthChecker {
+
+    private static final Logger log = LoggerFactory.getLogger(HealthChecker.class);
+
+    private final McpClientPool pool;
+
+    public HealthChecker(McpClientPool pool) {
+        this.pool = pool;
+    }
+
+    @Scheduled(fixedDelayString = "${gateway.health-check-interval:30s}")
+    public void checkAll() {
+        for (McpConnection conn : pool.getAll().values()) {
+            boolean healthy;
+            try {
+                conn.getClient().ping();   // MCP SDK 原生 ping（返回 Object，忽略返回值）
+                healthy = true;
+            } catch (Exception e) {
+                healthy = false;
+            }
+            conn.recordHealthCheck(healthy);
+            if (!healthy) {
+                log.warn("[health] '{}' ping 失败，连续 {} 次，当前 {}",
+                        conn.getServerName(), conn.getConsecutiveFailures(), conn.getStatus());
+            }
         }
     }
 }
 ```
 
-访问 `GET /actuator/health` 即可看到所有 MCP Server 的实时状态：
+**✅ 立即验证**（故障注入：kill 掉 postgres 的 npx 子进程，每 31 秒看一次状态迁移）：
 
-```json
-{
-  "status": "UP",
-  "components": {
-    "mcpPool": {
-      "status": "UP",
-      "details": {
-        "filesystem": { "status": "CONNECTED", "tools": 4, "failures": 0 },
-        "postgres": { "status": "CONNECTED", "tools": 6, "failures": 0 },
-        "github": { "status": "DEGRADED", "tools": 8, "failures": 1 },
-        "totalServers": 3,
-        "availableServers": 3
-      }
-    }
-  }
-}
+```bash
+pkill -f server-postgres
+
+for i in 1 2 3; do sleep 31; curl -s http://localhost:8081/actuator/health \
+  | grep -o '"postgres":{"failures":[0-9]*,"status":"[A-Z]*"}'; done
+# 预期输出（巡检周期 30s，三次观察跨过三次失败）：
+# {"postgres":{"failures":1,"status":"DEGRADED"}}
+# {"postgres":{"failures":2,"status":"DEGRADED"}}
+# {"postgres":{"failures":3,"status":"DISCONNECTED"}}
+
+curl -s -X POST http://localhost:8081/demo03/tools/call \
+  -H "Content-Type: application/json" \
+  -d '{"toolName":"postgres.query","arguments":{"sql":"SELECT 1"}}'
+# 预期输出（隔离生效，其余 Server 不受影响）：
+# {"toolName":"postgres.query","success":false,"content":null,
+#  "errorMessage":"Tool execution failed: MCP server 'postgres' is DISCONNECTED","durationMs":1}
 ```
 
-### 7.1 本节测试与验证（健康端点）
-
-**前置条件**：网关已启动，三 Server 已注册进池。
-
-**步骤与断言**：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | `curl http://localhost:8081/actuator/health \| jq '.components.mcpPool.details'` | 每个 Server 一段 `{status, tools, failures}`，另有 totalServers=3 / availableServers 计数 |
-| 2 | 全部 CONNECTED 时 | 顶层 `status: UP`；`mcpPool` 组件 UP |
-| 3 | kill 一个 Server（复用 §5.4 剧本）等隔离完成 | 该 Server `status: DISCONNECTED`，整体 `mcpPool` 变 DOWN（`Health.down()` 分支） |
-
-**失败排查**：①health 无 mcpPool 组件→`McpPoolHealthIndicator` 未被扫描（包路径不在 `@SpringBootApplication` 子包）；②details 空→池在 health 首查时还没注册（`PoolInitializer` 走 `ApplicationReadyEvent`，等启动完成再查）。
+失败排查：kill 后状态一直 CONNECTED → 巡检没跑（`@EnableScheduling` 是否在步骤 5 已加；`gateway.health-check-interval` 键拼写核对）；隔离没拦住调用 → `isAvailable()` 是否漏改（DEGRADED 必须仍可用、DISCONNECTED 必须拒绝）。
 
 ---
 
-## 8. 多 Server 调用流程
+## 4. 多 Server 调用全流程
 
 ```mermaid
 sequenceDiagram
     participant Agent as AI Agent
-    participant Ctrl as Controller
+    participant Ctrl as ToolGatewayController
     participant Router as ToolRouter
-    participant Reg as DiscoveryService
+    participant Disc as ToolDiscoveryService
     participant Pool as McpClientPool
-    participant Audit as AuditService
-    participant MC1 as Client: postgres
-    participant MC2 as Client: filesystem
+    participant M as GatewayMetrics
+    participant A as AuditService
+    participant MC1 as 连接: postgres
+    participant MC2 as 连接: filesystem
 
-    Note over Agent,MC2: 场景：Agent 先查数据库再读文件
+    Note over Agent,MC2: 场景：先查数据库再读文件（两次调用走不同 Server）
 
-    Agent->>Ctrl: POST /tools/call {postgres.query, {sql}}
+    Agent->>Ctrl: POST /demo03/tools/call {postgres.query, {sql}}
     Ctrl->>Router: call(request)
-
-    Router->>Reg: find("postgres.query")
-    Reg-->>Router: ToolInfo{serverName=postgres}
+    Router->>Disc: find("postgres.query")
+    Disc-->>Router: ToolInfo{serverName=postgres}
     Router->>Pool: get("postgres")
     Pool-->>Router: McpConnection{CONNECTED}
-
-    Router->>MC1: callTool("query", {sql})
-    MC1-->>Router: 查询结果
-
-    Router->>Audit: record(agent, postgres.query, ...)
+    Router->>MC1: callTool(new CallToolRequest("query", {sql}))
+    MC1-->>Router: CallToolResult
+    Router->>M: recordToolCall(postgres, query, true, cost)
+    Router->>A: record(anonymous, postgres.query, ...)
     Router-->>Ctrl: ToolCallResult{success}
-    Ctrl-->>Agent: 查询结果
 
-    Agent->>Ctrl: POST /tools/call {read_file, {path}}
+    Agent->>Ctrl: POST /demo03/tools/call {read_file, {path}}
     Ctrl->>Router: call(request)
-    Router->>Reg: find("read_file")
-    Reg-->>Router: ToolInfo{serverName=filesystem}
+    Router->>Disc: find("read_file")
+    Disc-->>Router: ToolInfo{serverName=filesystem}
     Router->>Pool: get("filesystem")
     Pool-->>Router: McpConnection{CONNECTED}
-    Router->>MC2: callTool("read_file", {path})
-    MC2-->>Router: 文件内容
-    Router->>Audit: record(agent, read_file, ...)
+    Router->>MC2: callTool(new CallToolRequest("read_file", {path}))
+    MC2-->>Router: CallToolResult
+    Router->>M: recordToolCall(filesystem, read_file, true, cost)
+    Router->>A: record(anonymous, filesystem.read_file, ...)
     Router-->>Ctrl: ToolCallResult{success}
-    Ctrl-->>Agent: 文件内容
+    Ctrl-->>Agent: 两次结果
 ```
 
-### 8.1 本节核对（时序图与代码一致性）
+### 4.1 本节核对（时序图与代码一致性）
 
-- [ ] 图中 `find → pool.get → callTool` 三步与 §5.3 `doCall` 的 1/2/3 分支一一对应（含 not found 与 not available 两个失败分支）
-- [ ] 每次调用后 `Audit: record` 在图与代码中均出现（成功/失败路径都审计）
-- [ ] 两次调用走不同 Client（postgres / filesystem），验证"按 serverName 路由"核心结论
+- [ ] `find → pool.get → callTool` 三步与步骤 6 `call()` 的分支一一对应（not found 与不可用两个失败分支也在 `fail()` 中记账）
+- [ ] 每次调用后 `recordToolCall` 与 `record` 都出现（成功/失败路径都记指标与审计）
+- [ ] 两次调用走不同 Server 的连接，验证"按 serverName 路由"核心结论
+
+### 4.2 工具进出的过程可见（本篇形态与后续演进）
+
+过程可见是工业级标配：用户要看到"调了哪个 Server 的哪个方法、返回什么"。本篇以**审计日志行**形态落地——每次调用一条 `[audit]` 行，自带 `tool=serverName.toolName`（Server 维度）、`result=`（截断预览）、`durationMs`：
+
+| 方向 | 本篇可见形态 | 后续演进（事件协议） |
+|------|-------------|---------------------|
+| 出（消费下游） | `[audit] tool=filesystem.read_file status=SUCCESS result=...` | OutboundToolStart/End 事件流（前端推送，后续篇） |
+| 失败 | `[audit] tool=postgres.query status=FAILED ...` | McpToolError 事件 |
+| 预览纪律 | 结果预览经 `max-result-length` 截断；凭证字段不入行（本地 stdio 无鉴权头，OAuth 场景的凭证隔离随 05 篇落地） | callId 关联但不泄露凭证 |
+
+### 4.3 生产态升级（学习态不执行，先给完整蓝图）
+
+学习态的"内存 + 日志"覆盖开发验证；生产化时按需替换，**均需在 pom.xml 中添加依赖**（不实际修改 pom.xml）：
+
+**① 审计持久化（JPA + PostgreSQL）**——需添加依赖：
+
+```xml
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-data-jpa</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.postgresql</groupId>
+    <artifactId>postgresql</artifactId>
+    <scope>runtime</scope>
+</dependency>
+```
+
+对应 00 篇 §5.3 的 `audit_log` DDL（生产建表蓝图）；`AuditService.record` 换为 `@Async` 异步批量落库（Java 21 虚拟线程兜底，不阻塞调用链），内存列表与日志行降级为调试辅助。
+
+**② 指标后端（Prometheus + Grafana）**——需添加依赖：
+
+```xml
+<dependency>
+    <groupId>io.micrometer</groupId>
+    <artifactId>micrometer-registry-prometheus</artifactId>
+</dependency>
+```
+
+`mcp.tool.duration` 的 0.5/0.95/0.99 分位（`publishPercentiles` 已在步骤 6 声明）经 Prometheus 抓取后才可见为 `mcp_tool_duration_seconds{quantile="0.99"}`——00 篇 §8 的 P99 验收在生产态闭环。
+
+**③ 链路追踪（Observation → OpenTelemetry）**：`spring-boot-starter-micrometer-tracing-brave`（或 OTel 桥接）后，每次 `call()` 升级为 Micrometer Observation 包裹、产生 `gen_ai` 语义 Span，审计行携带 traceId 可在 Grafana 从日志跳转链路。体系讲解见 [教程 04-企业级架构主干/02-全链路可观测性](../../教程/04-企业级架构主干/02-全链路可观测性.md)。
+
+可观测三层蓝图（生产态全景；学习态落地的是 Metrics + Logs 两层的进程内最小集）：
+
+```mermaid
+graph TB
+    subgraph 可观测层["网关可观测性架构（生产态蓝图）"]
+        direction TB
+        subgraph 指标["Metrics 指标层（学习态已落地）"]
+            M1["mcp.tool.calls<br/>按 Server / 工具 / 结果分桶"]
+            M2["mcp.tool.duration<br/>耗时分布 + 分位"]
+        end
+
+        subgraph 链路["Traces 链路层（生产态）"]
+            T3["Span: gen_ai 工具调用<br/>含 Server 名与参数摘要"]
+        end
+
+        subgraph 日志["Logs 日志层（学习态已落地）"]
+            L2["[audit] 结构化行<br/>全量参数与结果预览"]
+        end
+    end
+
+    指标 --> PROM["Prometheus（生产态）"]
+    链路 --> OTEL["OpenTelemetry → Tempo（生产态）"]
+    日志 --> LOKI["Loki / ELK（生产态）"]
+
+    PROM --> GRAFANA["Grafana 统一面板"]
+    OTEL --> GRAFANA
+    LOKI --> GRAFANA
+
+    style 可观测层 fill:#e3f2fd
+    style GRAFANA fill:#c8e6c9
+```
 
 ---
 
-## 9. 全篇回归验证
+## 5. ADR 演进决策
 
-> 原「迭代验证」的材料已按主题上移：三 Server 工具清点 → §3.6；跨池路由调用 → §4.5；健康状态观察 → §7.1；指标 grep → §6.5。本节只做整体验收，不重复材料。
+### ADR 03-05：连接池用 `ConcurrentHashMap`，状态机 `volatile` + 渐进式失败计数
 
-### 9.1 回归断言（§3.6 / §4.5 / §5.4 / §6.5 / §7.1 均通过后）
+- **决策**：`McpClientPool` 用 `ConcurrentHashMap`（读近乎无锁）；`McpConnection.status` 等跨线程字段用 `volatile`；健康巡检**连续 3 次失败**才 DISCONNECTED，一次成功即清零自愈
+- **备选方案**：A. `HashMap + synchronized`（全局锁，`get()` 每次调用都执行，吞吐低）；B. 一次失败即断开（瞬时抖动误杀 healthy Server）
+- **取舍理由**：池是典型"读多写少"——注册只在启动时发生；三态里 DEGRADED 仍可用（半开语义），只有 DISCONNECTED 被隔离，兼顾隔离强度与误杀容忍
 
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 重启网关，重跑跨 Server 双调用（postgres.query + filesystem.read_file） | 两条链路均成功；重启后连接池重新注册、工具重新发现 |
-| 2 | 故障注入回归：kill postgres → 隔离 → 重启网关恢复 | postgres 恢复 CONNECTED，工具数回到原值 |
-| 3 | 连续 20 次混合调用后查审计 COUNT 与指标 | 审计行数 = 20；success/failure 计数与调用结果一致 |
-| 4 | 抽样 20 次调用的 durationMs | P99 < 200ms（不含 Server 执行时间的网关开销口径按 §2 目标 6 核对） |
+### ADR 03-06：serverName 以 `NamedClientMcpTransport` 为权威源，而非解析配置文件
 
-**失败排查**：①重启后工具丢失→发现周期未到（等 60s 或手动触发）；②审计计数不齐→异步写库延迟（H2 下等 1–2s 再 COUNT）。
+- **决策**：`PoolInitializer` 同时注入 `List<McpSyncClient>` 与 `List<NamedClientMcpTransport>`，名字取 `transport.name()`，两列表天然同序（starter 就是按同一份 transports 顺序创建客户端的——`McpClientAutoConfiguration.mcpSyncClients` 的输入即 `ObjectProvider<List<NamedClientMcpTransport>>`，javap 实证）
+- **备选方案**：A. 手动解析 `mcp-servers.json` 键序配对（多一次文件解析、与框架创建顺序脱钩，文件解析失败还要兜底改名）；B. 虚构 `Map<String, McpClient>` 注入（不存在的注册机制，附录 05-01 明确禁止）
+- **取舍理由**：权威名字来自框架自己的创建输入，顺序一致性由框架保证；退化名 `server-i` 仅防御"数量不齐"的异常配置，正常三 Server 场景不会触发
 
----
+### ADR 03-07：学习态可观测 = 指标 + 结构化日志行 + 健康端点三出口，审计不落库
 
-## 9.5 MCP 工具进出过程可见
+- **决策**：可观测学习态落地 `/actuator/metrics`（`mcp.tool.calls` / `mcp.tool.duration`）+ `[audit]` 结构化日志行 + `/actuator/health` 组件详情三个接口出口；审计存内存列表、同步写（纳秒级）；Observation/OTel/Prometheus/JPA 全部推迟到 §4.3 生产态
+- **备选方案**：A. 本迭代即引入 JPA + PostgreSQL 审计表（建表连库拖慢主线，且审计存储方式未定型）；B. 本迭代即包 Observation 自定义 Handler（无 tracer 后端时 Span 无处可去，只剩本地日志——与 `[audit]` 行重叠）
+- **取舍理由**：接口三出口已满足"每次调用可追溯"的验收；重依赖"能晚则晚"，升级蓝图完整保留在 §4.3，迭代二做认证时审计行才需要关联真实身份与持久化
 
-> 过程可见性是工业级标配。MCP 网关**消费外部工具**、也把能力暴露给外部，这两条方向的过程都要看得见——用户要看到"调了哪个 MCP 服务器的方法、去了哪、返回什么"。
+### 5.1 本节核对（ADR 与代码现状）
 
-网关 echo emit 工具进出事件：`{callId, 客户端/服务端方向, server, tool, 结果}`：
-
-| 方向 | 事件 | 用户看到 |
-|------|------|---------|
-| 出（消费） | OutboundToolStart{server,tool}` | "正在调 filesystem 服务器的 read_text" |
-| 出 | OutboundToolEnd{result-preview}` | "已返回："/workspace/hello.txt"" |
-| 进（被调） | InboundToolCalled{tool,caller}` | "外部调用了本网关的 echo 工具" |
-| 错误 | McpToolError{code,msg-preview}` | "工具调用失败：连接超时" |
-
-**四条纪律**：① 出入两个方向都发事件（网关是中转，双向可见）；② 结果 preview 截断且**不含凭证/鉴权头**（MCP 工具调用带 token 鉴权，事件绝不外泄）；③ 服务器维度展示，用户看到是哪个 MCP server 的哪个工具；④ 与 04 的凭证隔离衔接——事件可跟踪`callId`但查不到凭证。
-
-### 9.5.1 本节核对（过程可见事件）
-
-- [ ] 四类事件（OutboundToolStart/OutboundToolEnd/InboundToolCalled/McpToolError）均携带 `callId` 与 server 维度
-- [ ] 抽查一条 OutboundToolEnd 事件内容：结果 preview 已截断，且不含 `Authorization`/token 字段
-- [ ] 出入两方向各触发一次调用，均能收到对应事件（双向可见）
-
-## 10. ADR 演进决策
-
-### ADR 03-05：连接池用 `ConcurrentHashMap` 存连接，健康状态用 `volatile` + 渐进式失败计数
-
-- **决策**：`McpClientPool` 用 `ConcurrentHashMap`（多读少写，读近乎无锁）；`McpConnection.status` 用 `volatile`；健康检查连续 3 次失败才 DISCONNECTED
-- **备选方案**：A. `HashMap + synchronized`（全局锁，高并发 get() 吞吐低）；B. 一次失败即断开（网络瞬时抖动导致误判）
-- **取舍理由**：连接池是"多读少写"——`get()` 每次调用都执行，注册/移除只在启动和故障时发生，`ConcurrentHashMap` 无锁读完美匹配；渐进式失败给 Server 恢复机会，避免 GC 停顿/慢查询导致的误隔离
-
-### ADR 03-06：serverName 从 `mcp-servers.json` 键顺序解析，而非伪造注册机制
-
-- **决策**：`PoolInitializer` 注入 `List<McpSyncClient>`，serverName 从配置文件键顺序读取（与 starter 注入顺序一致），失败退化为 `server-i`
-- **备选方案**：A. 虚构 `Map<String, McpClient>` 注入（不存在的注册机制，附录 05-01 §2.3 明确禁止）；B. 直接注入聚合 `ToolCallbackProvider`（丢失按 Server 路由能力）
-- **取舍理由**：附录 05-01 基准确认真实注入形态是 `List<McpSyncClient>`；按配置键序配对是唯一不依赖框架内部命名的可行方案
-
-### 10.1 本节核对（ADR 与代码现状）
-
-- [ ] ADR 03-05 的实现细节在 §4.2/§4.3 代码中逐条兑现（ConcurrentHashMap / volatile / 阈值 3）
-- [ ] ADR 03-06 的注入形态与 §4.4 构造器签名（`List<McpSyncClient>`）一致，未出现虚构 `Map<String, McpClient>`
+- [ ] ADR 03-05 的实现细节在步骤 3/7 代码中逐条兑现（ConcurrentHashMap / volatile / 阈值 3 / 成功清零）
+- [ ] ADR 03-06 的注入形态与步骤 3 `PoolInitializer` 构造器签名一致，未出现解析 `mcp-servers.json` 的代码
+- [ ] ADR 03-07 的三个出口分别对应步骤 6（metrics + audit 行）与步骤 4（health 组件）
 
 ---
 
-## 11. 验收与已知痛点
-
-**验收**：六项目标全部达成——多 Server 管理、动态发现（60s 感知）、健康检查（30s 降级、3 次隔离）、可观测指标、审计日志、P99 < 200ms。
+## 6. 验收与已知痛点
 
 **验收对照**：
 
 | 验收项 | 达标标准 | 本迭代 |
 |--------|---------|--------|
-| 多 Server 管理 | 三 Server 全部注册进连接池，`/actuator/health` 显示各自状态与工具数 | ✅ |
-| 动态发现 | 新增 Server 工具后 60s 内被 `GET /tools` 感知 | ✅ |
-| 健康检查 | 手动停 Server：30s 内 DEGRADED，连续 3 次后 DISCONNECTED 并隔离 | ✅ |
-| 全链路可观测 | `curl /actuator/prometheus \| grep mcp_tool` 见 `mcp_tool_calls_total` / `mcp_tool_duration_seconds` | ✅ |
-| 审计日志 | 每次调用写 `audit_logs`（参数+结果+状态+耗时），不阻塞主调用链 | ✅ |
-| 性能不回退 | 多 Server 后 P99 工具调用 < 200ms（不含 Server 执行时间） | ✅ |
+| 多 Server 管理 | 三 Server 进池，`/actuator/health` 显示各自状态与失败计数（步骤 4） | ✅ |
+| 动态发现 | 每周期 `[discovery]` 行 + 注册中心随周期刷新（步骤 5；端到端工具变更演示在 03 篇） | ✅ |
+| 健康检查 | 30s 级 ping：失败先 DEGRADED，连续 3 次 DISCONNECTED 并隔离，恢复自愈（步骤 7） | ✅ |
+| 调用可观测 | `/actuator/metrics/mcp.tool.calls`、`mcp.tool.duration` 有计数与耗时（步骤 6） | ✅ |
+| 审计日志 | 每次调用一条 `[audit]` 行，行数 = 调用次数（步骤 6/7 验证） | ✅ |
+| 性能不回退 | `mcp.tool.duration` 的 TOTAL_TIME/COUNT 均值 < 200ms（不含 Server 执行时间） | ✅ |
 
-**已知痛点（供迭代二决策）**：
-1. 无权限认证——任何调用方都能调任何工具，`agentId` 硬编码为 `anonymous`
-2. 无容错——下游 Server 慢/挂时调用直接失败，没有熔断、重试、降级
-3. 网关只消费工具——自身业务能力（订单/工单/审批）尚未暴露为 MCP Server
-4. 审计无关联身份——需要 Agent 认证后才能做按租户/Agent 的成本与安全归因
-
-### 11.2 全篇回归验证（迭代一端到端）
-
-**回归断言**（§4.5 / §5.4 / §6.5 均通过后，最终整体验收）：
+### 6.1 全篇回归验证（接口三出口，各步骤验证通过后整体重跑）
 
 | # | 操作 | 预期（PASS 判据） |
 |---|------|------------------|
-| 1 | 重启网关，重跑 §3.6 工具清点 + §4.5 注册断言 | 三 Server 注册名与工具数稳定（注册幂等，重启不丢连接） |
-| 2 | 动态发现回归：向 filesystem 新增一个工具文件 | 60s 内 `GET /tools` 可见（增量刷新而非重启加载） |
-| 3 | 健康检查回归：停掉 postgres 再恢复 | 30s DEGRADED → 连续 3 次 DISCONNECTED → 恢复后回 CONNECTED |
-| 4 | 审计对账：记录调用次数后跑 10 次调用 | `audit_logs` 行数 = 调用次数（每条含参数/结果/状态/耗时） |
+| 1 | 重启网关，重跑步骤 6 双调用 | 两条链路均成功；`[pool]` 注册行 ×3、`[discovery]` 行重现（注册与发现幂等，重启自恢复） |
+| 2 | 调不存在的工具 `{"toolName":"nope"}` | `success=false`，errorMessage 含 `Tool not found`；`/actuator/metrics/mcp.tool.calls?tag=result:failure` 计数 +1（失败也记账） |
+| 3 | 连续 10 次混合调用后 `grep -c "\[audit\]"` | 行数增量 = 10（成功失败都审计） |
+| 4 | 抽查 `mcp.tool.duration` 的 TOTAL_TIME/COUNT | 均值 < 200ms（本地 stdio 口径） |
 
-**失败排查**：①重启后 Server 名退化为 `server-i`→`readServerNames` 解析失败（核 §4.4）；②审计少行→`@Async` 未生效或 save 异常被吞（查 error 日志）。
+**失败排查**：①重启后工具清单空 → 首轮发现周期未跑（看 `[discovery]` 行，@EnableScheduling 核对）；②审计计数不齐 → 日志文件重定向是否失效（重启后 `/tmp/demo03.log` 被 `>` 覆盖，计数要按本次启动后的增量算）。
 
-> **定位回顾**：迭代一把网关升级为多 Server 生产级中间件。下一站 [03-自定义 MCP 服务端](03-自定义MCP服务端.md)——解决痛点 1（认证）、痛点 2（容错）、痛点 3（自建 Server）。
+**人工核对清单**（验收前过一遍，违反任意一条即回改）：
 
-### 11.1 本节核对（验收与痛点闭环）
+- [ ] 所有 `@RestController` 类名以 `Controller` 结尾；所有业务端点带 `/demo03` 前缀
+- [ ] `controller/` 只有参数接收与转发，业务逻辑全在 `service/`；`service/` 无 interface+impl（单实现直接写类）
+- [ ] 代码中零手写 JSON 字符串（`mcp-servers.json` 是框架要求的线格式配置文件，不在约束内）；Jackson 全部 `tools.jackson` 3.x
+- [ ] 无 JUnit/Mockito/`src/test/`（验证全部走接口三出口）；无 JPA/H2/PostgreSQL 学习态落地（生产态蓝图仅在 §4.3）
+- [ ] 每个代码块前有完整文件路径标注；增量修改均为整类/整文件替换
 
-- [ ] 六项验收结论各有对应本节验证可回溯（§3.6 目标1 / §5.4 目标2、3 / §6.5 目标4、5 / §9.1 目标6）
-- [ ] 已知痛点 4 条与 §2 "明确不做"及 03 篇四问首行一致
+**已知痛点（供迭代二决策）**：
+
+1. **无权限认证**——任何调用方都能调任何工具，`agentId` 硬编码 `anonymous`
+2. **无容错**——下游慢/挂时调用直接失败等超时，没有熔断、重试、降级
+3. **网关只消费工具**——自身业务能力（订单/工单/审批）尚未暴露为 MCP Server
+4. **审计不持久、无身份**——内存列表重启即失，需认证 + 落库后才能做按 Agent 的成本与安全归因
+
+> **定位回顾**：迭代一把网关升级为多 Server、可观测、可审计的中间件。下一站 [03-自定义 MCP 服务端](03-自定义MCP服务端.md)——解决痛点 1（认证）、痛点 2（容错）、痛点 3（自建 Server）。
 
 ---
 
-## 12. 总结
+## 7. 总结
 
-本篇将网关从单 Server 升级为多 Server 生产级中间件：
+本篇将网关从单 Server 升级为多 Server 中间件：
 
-1. **多 Server 管理**：通过 `mcp-servers.json` 配置三个 MCP Server（filesystem + postgres + github），Spring AI 自动为每个 Server 创建独立的 `McpSyncClient`，`PoolInitializer` 按配置键序注册进连接池。
+1. **多 Server 配置与连接池**：`mcp-servers.json` 声明三个 Server，starter 为每个创建一个 `McpSyncClient`（真实注入 `List<McpSyncClient>`）；`PoolInitializer` 以 `NamedClientMcpTransport.name()` 为权威名注册进 `McpClientPool`（ADR 03-06）。
 
-2. **连接池设计**：`McpConnection` 封装连接状态（CONNECTING/CONNECTED/DEGRADED/DISCONNECTED），`McpClientPool` 提供按名称获取、动态注册、故障隔离能力。健康检查每 30 秒 ping 一次，连续 3 次失败自动隔离。
+2. **状态机与故障隔离**：`McpConnection` 承载 CONNECTED/DEGRADED/DISCONNECTED 三态，`HealthChecker` 每 30s 用 SDK 原生 `ping()` 巡检，连续 3 次失败隔离、一次成功自愈（ADR 03-05）；`McpPoolHealthIndicator` 把状态暴露到 `/actuator/health`（Boot 4.1 的 spring-boot-health 模块）。
 
-3. **动态发现**：`ToolDiscoveryService` 每 60 秒从所有活跃 Server 拉取工具列表，维护全局注册中心。新 Server 上线或工具变更都能自动感知。
+3. **动态发现**：`ToolDiscoveryService` 定期拉 `tools/list`（`ListToolsResult` 解包），以 `serverName.toolName` 命名空间维护全局注册中心；01 篇的 `ToolRegistry`/`GatewayInitializer` 退役。
 
-4. **全链路可观测**：`GatewayMetrics` 注册 `mcp.tool.calls`、`mcp.tool.duration` 等核心指标（低基数 Tag 控制），Micrometer Observation 为每次调用创建 Span。所有指标可通过 Prometheus 抓取，在 Grafana 可视化。
+4. **路由 v1 + 可观测 + 审计**：`ToolRouter` 按 ToolInfo.serverName 从池取连接执行 `callTool(new CallToolRequest(...))`，四条路径全部记账——`GatewayMetrics` 的计数/计时进 `/actuator/metrics`，`AuditService` 每调用一条 `[audit]` 结构化日志行（学习态内存 + 日志，ADR 03-07；生产态 JPA/Prometheus/Observation 蓝图在 §4.3）。
 
-5. **审计日志**：`AuditService` 使用 `@Async` + Java 21 虚拟线程异步写入 JPA 审计表，全量记录调用参数和结果，不阻塞主调用链。生产 PostgreSQL 建表 DDL 见 §6.4。
+5. **API 真实性**：客户端类型、调用签名、健康指示器包路径、`Tool.inputSchema()` 返回 `Map<String,Object>` 等全部按本地 jar javap 实证书写（[附录 05-01 MCP真实API与坐标](../../附录/05-SpringAI2-API基准/01-MCP真实API与坐标.md)）。
 
-迭代一完成后，网关具备了生产级的多 Server 管理和可观测能力。但还有一个缺口：网关目前只是工具消费者（Client），尚未将自己的业务能力暴露为 MCP Server。下一篇 [03-自定义 MCP 服务端](03-自定义MCP服务端.md) 将解决这个问题，并引入容错、安全和多模型策略。
+迭代一完成后，网关具备生产级多 Server 管理能力。但缺口仍在：它只是工具消费者，且无认证无容错。下一篇 [03-自定义 MCP 服务端](03-自定义MCP服务端.md) 将自建 MCP Server 暴露业务工具，并引入容错、安全与多模型策略。
 
-**一句话核对**：总结五点分别对应 §3.1/§4.2–4.3/§5.1/§6.2/§6.3–6.4，无新增结论。
+**一句话核对**：总结五点分别对应步骤 1+3 / 4+7 / 5 / 6 / 附录 05-01 基准，无新增结论。
