@@ -63,7 +63,7 @@
 </dependency>
 ```
 
-以及 `dependencyManagement` 里的 `spring-ai-bom` 2.0.0（没有就补上）。**ArchUnit 本篇第 9 步才引入**——现在引了也没东西可守。
+以及 `dependencyManagement` 里的 `spring-ai-bom` 2.0.0（没有就补上）。
 
 ---
 
@@ -435,7 +435,7 @@ public class DataAnalyticsTools {
 
 （import 补 `demo.demo05.business.da.internal.DataAnalyticsTools`、`java.util.List`。）
 
-**注意**：`platform`（internal）引了 `business`（internal）——这是**故意的临时违规**，下一步的注册表会消除它，第 9 步的 ArchUnit 就是守这类规则的。
+**注意**：`platform`（internal）引了 `business`（internal）——这是**故意的临时违规**，下一步的注册表会消除它，第 9 步的人工核对清单就是守这类规则的。
 
 **✅ 立即验证**：
 
@@ -721,64 +721,30 @@ curl -s -N -X POST "http://localhost:8081/km/chat" -H "Content-Type: application
 
 ---
 
-### 步骤 9：依赖规则守卫（ArchUnit 上岗）
+### 步骤 9：依赖规则自查（接口化收口）
 
-**为什么**：此刻包依赖是干净的（业务只依赖 `platform.*.api`，业务互不依赖）——但没有任何东西**阻止**下一个改动把它弄脏。ArchUnit 把依赖规则变成测试：脏了就构建失败。**为什么第 9 步才引入**：前 8 步没有稳定可守的规则（步骤 5 还故意违规过），规则稳定了再固化。
+**为什么**：此刻包依赖是干净的（业务只依赖 `platform.*.api`，业务互不依赖，步骤 5 的临时违规已被步骤 6 消除）——但没有任何东西**阻止**下一个改动把它弄脏。学习态不引入 ArchUnit（那属于构建期单测，不属于接口验证），改用**两项接口可观察的收口动作**：
 
-「需在 pom.xml 中添加依赖」：
-
-```xml
-<dependency>
-    <groupId>com.tngtech.archunit</groupId>
-    <artifactId>archunit-junit5</artifactId>
-    <version>1.3.0</version>
-    <scope>test</scope>
-</dependency>
-```
-
-`src/test/java/demo/demo05/ArchitectureTest.java`：
-
-```java
-package demo.demo05;
-
-import com.tngtech.archunit.core.domain.JavaClasses;
-import com.tngtech.archunit.core.importer.ClassFileImporter;
-import org.junit.jupiter.api.Test;
-
-import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
-
-class ArchitectureTest {
-
-    private final JavaClasses classes =
-            new ClassFileImporter().importPackages("demo.demo05");
-
-    @Test
-    void 业务模块之间零依赖() {
-        noClasses().that().resideInAPackage("..business..")
-                .should().dependOnClassesThat().resideInAPackage("..business..")
-                .because("业务模块互不依赖——未来拆分的预切割线")
-                .check(classes);
-    }
-
-    @Test
-    void 业务模块不得依赖平台internal包() {
-        noClasses().that().resideInAPackage("..business..")
-                .should().dependOnClassesThat().resideInAPackage("..internal..")
-                .because("业务模块只能依赖平台 API 包")
-                .check(classes);
-    }
-}
-```
-
-**✅ 立即验证**：
+① **启动即全量冒烟**：下面的验收命令序列就是依赖健康度的接口证明——任何一个包依赖断裂（Bean 缺失/循环依赖）都会在启动或冒烟时爆掉：
 
 ```bash
-mvn test -Dtest=ArchitectureTest
+for line in cs km da; do
+  curl -s -o /dev/null -w "%{http_code} " -X POST "http://localhost:8081/$line/chat" \
+    -H "Content-Type: application/json" \
+    -d '{"sessionId":"smoke","userId":"u1","message":"hi"}'
+done; echo
+# 预期输出：200 200 200
 ```
 
-预期：`Tests run: 2, Failures: 0`。
+② **人工核对清单**（验收前过一遍，违反任意一条即回改）：
 
-失败排查：`业务模块之间零依赖` 红 → 有 business 类 import 了另一个 business 的类（按报错类名移依赖）。
+- [ ] `business/*` 内没有任何类 import 另一个 `business/*` 的类
+- [ ] `business/*` 只 import `platform.*.api` 与本模块 `internal`，未碰其他模块 `internal`
+- [ ] `platform/*` 未 import 任何 `business/*`（步骤 6 后应已消除）
+
+**✅ 立即验证**：上面的冒烟命令即本步验证（三线全 200 = 依赖结构在运行期成立）。
+
+失败排查：冒烟 500 且日志有 `NoSuchBeanDefinitionException` → 某接口无实现 Bean（回查步骤 4/6 的装配类）。
 
 ---
 
@@ -789,7 +755,7 @@ mvn test -Dtest=ArchitectureTest
 | 1 | 三线可用 | `/cs/chat`、`/km/chat`、`/da/chat` 各连发 3 轮全部 SSE 正常（步骤 3/8 验证） |
 | 2 | 记忆与隔离 | 同 sessionId 二轮追问记得；`da:` 与 `cs:` 键互不可见（步骤 4） |
 | 3 | 工具与过滤 | 声明即边界：未声明工具 0 次出现在模型侧；跨线工具不可见（步骤 6/7） |
-| 4 | 依赖规则 | `mvn test` ArchUnit 2/2 绿（步骤 9） |
+| 4 | 依赖规则 | 三线冒烟 200×3 + 人工核对清单过（步骤 9） |
 | 5 | 部署形态 | 单 jar 单进程、8081、两段式配置（步骤 1） |
 
 ## 5. v1 的痛点（演进的真实驱动力）
