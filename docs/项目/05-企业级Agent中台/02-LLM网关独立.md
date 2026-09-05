@@ -47,7 +47,7 @@ flowchart LR
 
 **为什么要先讲清"同进程自环"**（本篇学习态的关键机制，也是最容易迷惑的点）：
 
-- **原理**：OpenAI 兼容协议的本质是"HTTP + 特定 JSON 结构"。`spring-ai-starter-model-openai` 只关心 base-url 指向谁，不关心对端是远端进程还是本进程——把 base-url 指向 `http://localhost:8081/demo05/gateway`（本应用自己的网关路由），请求就会经 loopback 网卡走一遍完整的 HTTP：客户端（OpenAI ChatModel）→ 服务端（网关 LlmGatewayController）→ 验签 → 路由 → WebClient 出网到真实供应商。
+- **原理**：OpenAI 兼容协议的本质是"HTTP + 特定 JSON 结构"。`spring-ai-starter-model-openai` 只关心 base-url 指向谁，不关心对端是远端进程还是本进程——把 base-url 指向 `http://localhost:8081/demo05/gateway`（本应用自己的网关路由），请求就会经 loopback 网卡走一遍完整的 HTTP：客户端（OpenAI ChatModel）→ 服务端（网关 LlmGatewayController）→ 验签 → 路由 → WebClient 出网到真实供应商。**路径怎么拼（本地 jar 实证）**：2.0.0 已改用官方 OpenAI Java SDK（openai-java-core 4.39.1），chat 请求路径是 SDK 内硬编码的相对段 `chat/completions`，直接拼在 base-url 后（sources 实证：`HttpRequest.url()` = append(baseUrl) 后逐段补 `/`；`OpenAiChatProperties` 无任何可配置路径属性）——所以网关端点是 `/demo05/gateway/chat/completions`（**无 /v1**），路径前缀由 base-url 承载。
 - **这样做的收益**：业务侧"零代码变更"的教学点原样保留；网关的透传、窥探、计量代码与生产态**逐字节相同**——你练的就是生产代码。
 - **不这样做会怎样**：如果把网关降级成"业务进程内的一个工具类"（直接方法调用），鉴权/透传/流式处理的教学点全部失真，v5 跨服务 Trace、v8 容灾演练也没有了物理承接点。
 - **WebFlux 安全性**：loopback 自调用是两个独立的 Netty socket（客户端连接池 → 服务端 EventLoop），不存在同线程自阻塞死锁；全程非阻塞，与生产态行为一致。
@@ -81,7 +81,7 @@ flowchart LR
 demo.demo05
 └── gateway/                                # LLM 网关模块：收口全部供应商调用（鉴权/计量/路由）
     ├── controller/                         # 网关对外 HTTP 壳：只做参数接收与转发，零业务逻辑
-    │   ├── LlmGatewayController.java       # 步骤 2：/demo05/gateway/v1/chat/completions 透传端点 → 6a 加 model 参数
+    │   ├── LlmGatewayController.java       # 步骤 2：/demo05/gateway/chat/completions 透传端点 → 6a 加 model 参数
     │   └── CredentialController.java       # 步骤 4：/demo05/gateway/credentials 凭证签发端点
     └── service/                            # 网关全部业务逻辑：验签/签发/转发/计量/路由
         ├── LlmGatewayService.java          # 步骤 2 骨架（透传）→ 3/4/6/7 增量演化（整方法替换）
@@ -169,7 +169,7 @@ import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-/** 网关透传端点：Spring AI OpenAI 客户端以 base-url + /v1/chat/completions 访问到这里。 */
+/** 网关透传端点：OpenAI 客户端 SDK 在 base-url 后拼接相对段 chat/completions 访问到这里。 */
 @RestController
 @RequestMapping("/demo05/gateway")
 public class LlmGatewayController {
@@ -180,7 +180,7 @@ public class LlmGatewayController {
         this.gateway = gateway;
     }
 
-    @PostMapping("/v1/chat/completions")
+    @PostMapping("/chat/completions")
     public Mono<ResponseEntity<Flux<DataBuffer>>> chat(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestBody Mono<String> body) {
@@ -241,7 +241,7 @@ public class LlmGatewayService {
 **✅ 立即验证**（业务侧 base-url 此时仍直连 DeepSeek，什么都不用改）：
 
 ```bash
-curl -s -N -X POST "http://localhost:8081/demo05/gateway/v1/chat/completions" \
+curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer $DEEPSEEK_API_KEY" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"你好"}],"stream":true}'
 ```
@@ -420,7 +420,7 @@ public class LlmGatewayController {
         this.gateway = gateway;
     }
 
-    @PostMapping("/v1/chat/completions")
+    @PostMapping("/chat/completions")
     public Mono<ResponseEntity<Flux<DataBuffer>>> chat(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestBody Mono<String> body) {
@@ -439,18 +439,18 @@ public class LlmGatewayController {
 
 ```bash
 # ① 格式错
-curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/v1/chat/completions" \
+curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer not-a-credential" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}'
 
 # ② 签名错（格式对、签名是编的；expiry 必须是数字，否则会走 NumberFormatException→500，v2 不展开）
-curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/v1/chat/completions" \
+curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer cs.99999999999999.deadbeef" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}'
 
 # ③ 过期（用 openssl 按同一 HMAC 算法手算合法签名，但时间戳是 1970 年）
 SIG=$(printf '%s' "cs.1000" | openssl dgst -sha256 -hmac "$GATEWAY_CREDENTIAL_SECRET" | awk '{print $NF}')
-curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/v1/chat/completions" \
+curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer cs.1000.$SIG" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}'
 ```
@@ -606,7 +606,7 @@ echo "$CRED_VALUE"
 #           expiry 与响应里的 expiresAt 为同一时刻 = 当前时间 + 15 分钟）
 
 # ③ 真凭证打网关 → SSE 正常（网关已换真实供应商 Key 出网）
-curl -s -N -X POST "http://localhost:8081/demo05/gateway/v1/chat/completions" \
+curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer $CRED_VALUE" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"你好"}],"stream":true}'
 # 预期输出：data:{"id":"e6f3a1...",...} ... data:[DONE]（与步骤 2 的原样回包一致）
@@ -618,7 +618,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/v1/chat/completions" \
 
 ### 步骤 5：业务侧接入（base-url 自环，零代码变更）
 
-**为什么**：业务侧只改配置、一行 Java 不动。原理：`spring-ai-starter-model-openai` 会把 api-key 作为 `Authorization: Bearer ...` 头发送——正好是网关凭证验签的读取位置；请求经 loopback 打到本应用 `/demo05/gateway/v1/chat/completions`（步骤 2 LlmGatewayController），被网关验签、（步骤 7 起）改写 model、注入真实供应商 Key 后出网。**生产态拆分 = 把 base-url 的 `localhost:8081` 换成网关进程地址（路径前缀不变），Java 代码一行不动**。本步 `chat.model` 暂保留 `deepseek-chat`（步骤 7 路由接管 model 改写后，这里写什么都行）。模块化单体内三条业务线各自持有独立凭证的细化（每个业务线一个 `ChatClient` Bean）留到 v6 命名空间强制注入时一并落地。
+**为什么**：业务侧只改配置、一行 Java 不动。原理：`spring-ai-starter-model-openai` 会把 api-key 作为 `Authorization: Bearer ...` 头发送——正好是网关凭证验签的读取位置；请求经 loopback 打到本应用 `/demo05/gateway/chat/completions`（步骤 2 LlmGatewayController），被网关验签、（步骤 7 起）改写 model、注入真实供应商 Key 后出网。**生产态拆分 = 把 base-url 的 `localhost:8081` 换成网关进程地址（路径前缀不变），Java 代码一行不动**。本步 `chat.model` 暂保留 `deepseek-chat`（步骤 7 路由接管 model 改写后，这里写什么都行）。模块化单体内三条业务线各自持有独立凭证的细化（每个业务线一个 `ChatClient` Bean）留到 v6 命名空间强制注入时一并落地。
 
 `src/main/resources/application-demo05.yaml` 修改原 `spring.ai.openai` 段：
 
@@ -643,7 +643,7 @@ export GATEWAY_SHORT_TERM_CREDENTIAL=$(curl -s -X POST http://localhost:8081/dem
   | sed -E 's/.*"value":"([^"]+)".*/\1/')
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-gw","userId":"u1","message":"用一句话介绍你自己"}'
+  -d '{"businessLine":"da","sessionId":"s-gw","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 ```
 
 预期输出（SSE 流，delta 内容因模型而异——这是"业务 Controller → ChatClient → 自环网关 → 验签 → DeepSeek"的完整链路）：
@@ -700,7 +700,7 @@ public final class GatewayContext {
 `demo/demo05/gateway/controller/LlmGatewayController.java` 的 `chat` 方法**整方法替换为**（新增 `model` 查询参数透传——OpenAI 协议的模型名在 body，这里仅作归因兜底）：
 
 ```java
-    @PostMapping("/v1/chat/completions")
+    @PostMapping("/chat/completions")
     public Mono<ResponseEntity<Flux<DataBuffer>>> chat(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestParam(value = "model", required = false) String model,
@@ -751,7 +751,7 @@ public final class GatewayContext {
 
 ```bash
 # 用步骤 4 的 CRED_VALUE 打一轮（过期就重签）
-curl -s -N -X POST "http://localhost:8081/demo05/gateway/v1/chat/completions" \
+curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer $CRED_VALUE" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"你好"}],"stream":true}' > /dev/null
 
@@ -1048,7 +1048,7 @@ export CRED_DA=$(curl -s -X POST http://localhost:8081/demo05/gateway/credential
   | sed -E 's/.*"value":"([^"]+)".*/\1/')
 
 # model 随便写——body 里的 model 已被路由改写（rewriteModel）
-curl -s -N -X POST "http://localhost:8081/demo05/gateway/v1/chat/completions" \
+curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer $CRED_DA" -H "Content-Type: application/json" \
   -d '{"model":"whatever","messages":[{"role":"user","content":"你好"}],"stream":true}' > /dev/null
 
@@ -1128,11 +1128,3 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 
 - 三条痛点与本篇实现一致：路由表确在网关本地（步骤 7 `AtomicReference` 本地表）、提示词确在业务侧 switch 常量（01 篇步骤 3/8）、配置确无版本化机制。
 - 三条痛点均能由 03 篇 Control Plane 解答（配置集中/版本化/灰度）；`applyRoutes` 接口缝（步骤 7）就是控制面下发路由表的落点。
-
-
-
-
-
-
-
-
