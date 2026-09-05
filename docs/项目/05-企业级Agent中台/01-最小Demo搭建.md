@@ -338,7 +338,7 @@ public class ChatService {
                 .user(message)
                 .stream()
                 .content()                                        // Flux<String> 增量 token
-                .map(AgentEvent.TokenDelta::new)
+                .<AgentEvent>map(AgentEvent.TokenDelta::new)
                 .concatWithValues(new AgentEvent.Done())
                 .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
     }
@@ -490,7 +490,7 @@ public class ChatService {
                 .user(message)
                 .stream()
                 .content()                                        // Flux<String> 增量 token
-                .map(AgentEvent.TokenDelta::new)
+                .<AgentEvent>map(AgentEvent.TokenDelta::new)
                 .concatWithValues(new AgentEvent.Done())
                 .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
     }
@@ -699,7 +699,7 @@ public class ChatService {
                 .user(message)
                 .stream()
                 .content()                                        // Flux<String> 增量 token
-                .map(AgentEvent.TokenDelta::new)
+                .<AgentEvent>map(AgentEvent.TokenDelta::new)
                 .concatWithValues(new AgentEvent.Done())
                 .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
     }
