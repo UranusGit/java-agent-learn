@@ -1,12 +1,14 @@
 # 08-ADR 架构决策记录：全项目决策资产
 
-> **定位**：把智能文档助手从 00 到 07 的所有**架构决策**汇集成统一 ADR（Architecture Decision Record）登记簿——每条记录**决策上下文 / 备选方案 / 取舍理由 / 后果 / 可回滚性**。这是本项目的"决策资产"：几个月后改架构时，能知道"当时为什么这么定"，而不是推倒重来。各迭代篇里的内联 ADR（ADR-001-004、ADR 001-01~11、ADR-05/06/07-xx）在本文统一收敛为 ADR-01~ADR-12 主登记簿。
+> **定位**：把智能文档助手从 00 到 07 的所有**架构决策**汇集成统一 ADR（Architecture Decision Record）登记簿——每条记录**决策上下文 / 备选方案 / 取舍理由 / 后果 / 可回滚性**。这是本项目的"决策资产"：几个月后改架构时，能知道"当时为什么这么定"，而不是推倒重来。各迭代篇里的内联 ADR（ADR-001-004、ADR 001-01~11、ADR-05/06/07-xx）在本文统一收敛为 ADR-01~ADR-13 主登记簿。
 >
 > **读者画像**：想理解本项目每个关键决策"为什么"的读者，以及把它当架构决策范式参考的读者。
 >
 > **前置阅读**：[00-需求分析与架构设计](00-需求分析与架构设计.md) 至 [07-文档多模态理解](07-文档多模态理解.md)。方法论依据 [附录 07-架构决策方法论/00-ADR架构决策记录](../../附录/07-架构决策方法论/00-ADR架构决策记录.md)。
 >
 > **铁律 0**：涉及 Spring AI 2.0 API 的决策均与 [附录 05-SpringAI2-API基准](../../附录/05-SpringAI2-API基准/00-Advisor与ChatMemory.md) 对齐（本地 jar javap 实证）。
+>
+> **落地形态备注（读全部 ADR 前必读）**：本项目实践采用**单工程学习态**（[00-需求分析与架构设计 §3.2/§10]）——包根 `demo.demo01`、启动类 `ApplicationDemo01` 放包根（组件扫描覆盖全部子包）、单应用、端口 8081、单 profile `demo01`（`application-demo01.yaml`，profile 名与配置文件名逐字自洽）；包内传统分层 `controller/` + `service/` + `config/`（挂 `@RestController` 的类一律命名 `XxxController`；service **单实现直接写真实业务类，禁止为"规范"建 interface+impl**）；REST 路由统一前缀 `/demo01/**`。凡 ADR 中出现"生产态组件"（PgVector / PostgreSQL / MinIO / Neo4j / MQ / 云 OCR）的语境，**学习态一律内存/本地实现先行**，真实组件在对应迭代篇的「生产态升级」小节讲解并标注「需在 pom.xml 中添加依赖」——ADR 的决策逻辑（上下文/备选/取舍）在两种形态下完全一致，差异只在存储与部署承载。每条 ADR 详解不再逐条重复此备注。
 
 ---
 
@@ -38,8 +40,6 @@ graph LR
 
 **ADR 四要素**（[附录 07-架构决策方法论/00-ADR架构决策记录](../../附录/07-架构决策方法论/00-ADR架构决策记录.md)）：上下文（当时的问题与约束）、决策（选了哪个）、后果（代价是什么）、可回滚性（怎么退）。本文统一再加一列**备选方案**——没有备选的决策不是决策，是默认。
 
-**ADR 四要素**（[附录 07-架构决策方法论/00-ADR架构决策记录](../../附录/07-架构决策方法论/00-ADR架构决策记录.md)）：上下文（当时的问题与约束）、决策（选了哪个）、后果（代价是什么）、可回滚性（怎么退）。本文统一再加一列**备选方案**——没有备选的决策不是决策，是默认。
-
 > **本节核对（ADR 价值理解）**：① 能说出"没有 ADR 的两种结局"（不敢改/瞎改）；② 能复述五要素中"备选方案"为何被本文升为必填（没有备选=不是决策，是默认）——两条通过即本节达标。
 
 ## 2. ADR 总览（13 条主决策）
@@ -47,18 +47,18 @@ graph LR
 | # | 决策 | 决策域 | 落地篇 | 原内联编号 | 状态 |
 |---|------|--------|--------|-----------|------|
 | ADR-01 | 技术路线选 RAG，弃 FAQ 库 / Fine-tuning / 搜索引擎 | 总体 | 00 | ADR-001 | ✅ 采纳 |
-| ADR-02 | 向量库选 PgVector，弃 Milvus / Chroma | 数据 | 00 | ADR-002 | ✅ 采纳 |
-| ADR-03 | 异步 ETL 用 @Async 线程池，弃同步 / MQ | 工程 | 00/02 | ADR-003、001-06 | ✅ 采纳 |
+| ADR-02 | 向量库选 PgVector，弃 Milvus / Chroma（生产态蓝图；学习态=内存向量实现先行） | 数据 | 00 | ADR-002 | ✅ 采纳 |
+| ADR-03 | 异步 ETL：进程内任务表 + boundedElastic，弃同步 / MQ | 工程 | 00/02 | ADR-003、001-06 | ✅ 采纳（2026-09 统一形态整改：由 @Async 线程池修订为 boundedElastic，见详解） |
 | ADR-04 | 解析器用 Tika + 策略模式路由，弃 if-else / 自研全栈 | 工程 | 02 | ADR-001-04 | ✅ 采纳 |
 | ADR-05 | 分块演进：段落感知 → 语义分块 + 三层摘要树 | 数据 | 02/06 | ADR-001-05、06-01 | ✅ 采纳 |
-| ADR-06 | 检索用混合双路召回 + Cross-Encoder 重排 | 检索 | 03 | ADR-001-07、001-08 | ✅ 采纳 |
+| ADR-06 | 检索用混合双路召回 + Cross-Encoder 重排 | 检索 | 00/03 | ADR-004、001-07、001-08 | ✅ 采纳 |
 | ADR-07 | RAG 检索 Advisor 化（HybridRagAdvisor 双接口） | 检索 | 03 | ADR-001-09 | ✅ 采纳 |
 | ADR-08 | 引用标注走 LLM 原生 citations + 结构化输出 | 检索 | 03/07 | — | ✅ 采纳 |
 | ADR-09 | GraphRAG 走查询路由 + 增量更新，弃全量/全图 | 检索 | 05 | ADR-05-01、05-02 | ✅ 采纳 |
 | ADR-10 | 冲突消解打标呈现，弃静默裁决 | 数据 | 06 | ADR-06-02 | ✅ 采纳 |
 | ADR-11 | 多模态走描述化入库 + 表格双通道 + 本地 OCR | 数据 | 07 | ADR-07-01~03 | ✅ 采纳 |
 | ADR-12 | 阻塞调用统一收敛 boundedElastic（WebFlux 铁律） | 工程 | 01~04 | ADR-001-11 | ✅ 采纳 |
-| ADR-13 | 包结构按文档助手业务分层命名，与 demo01 代码仓习惯（controller/tool）的差异为业务选择 | 工程 | 全篇 | — | ✅ 采纳 |
+| ADR-13 | 包结构统一传统分层 controller/service/config（单工程学习态 demo.demo01），推翻早期"api 业务分层"草案 | 工程 | 全篇 | — | ✅ 采纳（2026-09 统一形态裁定，取代原"保留 api 命名差异"决策，见详解） |
 
 **决策域分布**：检索域 4 条（ADR-06~09）、数据域 4 条（ADR-02/05/10/11）、工程域 4 条（ADR-03/04/12/13）、总体 1 条（ADR-01）——检索质量是 RAG 项目的核心矛盾，决策密度与之相称。
 
@@ -76,11 +76,11 @@ graph TB
         D3["ADR-10 冲突打标"]
         D4["ADR-11 多模态描述化"]
     end
-    subgraph 工程域["工程域（4+1 条）"]
-        E1["ADR-03 异步线程池"]
+    subgraph 工程域与总路线["工程域（4 条）+ 总路线（1 条）"]
+        E1["ADR-03 异步任务表+boundedElastic"]
         E2["ADR-04 策略路由"]
         E3["ADR-12 boundedElastic"]
-        E4["ADR-13 包结构业务分层"]
+        E4["ADR-13 包结构统一分层"]
         T["ADR-01 RAG 总路线"]
     end
 
@@ -106,7 +106,7 @@ timeline
     迭代一 (02) : ADR-04 Tika+策略路由 : ADR-05 自研段落感知分块
     迭代二 (03) : ADR-06 混合检索+重排 : ADR-07 Advisor 化 : ADR-08 原生 citations
     迭代三 (05) : ADR-09 GraphRAG 路由+增量更新
-    迭代四 (06) : ADR-05b 语义分块+摘要树 : ADR-10 冲突打标
+    迭代四 (06) : ADR-05 深化（语义分块+摘要树） : ADR-10 冲突打标
     迭代五 (07) : ADR-11 多模态描述化+双通道+OCR
 ```
 
@@ -136,15 +136,16 @@ timeline
 - **备选**：A：Milvus（亿级高性能专用库）；B：Chroma（轻量开发友好）；C：PgVector（PostgreSQL 扩展）。
 - **决策**：C。HNSW 索引在 50 万块规模完全够用；`WHERE department='研发' ORDER BY embedding <=> q` 联合过滤是同库免费的（A 需要外部元数据库拼接）；零新增中间件。
 - **取舍**：放弃 Milvus 的亿级扩展性——但 `VectorStore` 接口（`similaritySearch(SearchRequest)`）屏蔽了底层，真到亿级只需换实现 + 重导数据，代码零改动（Spring AI 抽象的直接红利）。Chroma 不考虑生产。
-- **后果与可回滚**：迭代二的关键词检索（tsvector 全文索引）正是"同库红利"的兑现——Milvus 方案下这条路不存在，得引入 Elasticsearch。回滚成本 = 数据迁移。
+- **学习态备注**：学习态全程**不引入 PgVector/PostgreSQL**——向量以进程内向量表（`ConcurrentHashMap` + 余弦相似度）承载；生产态切换只换 Bean 装配、业务代码零改动，`VectorStore` 统一抽象正是本次选型敢于"蓝图先行"的底气（[00 §3.3 决策一]）。真实组件在 03 篇「生产态升级」小节讲解并标注「需在 pom.xml 中添加依赖」。
+- **后果与可回滚**：迭代二的关键词检索（生产态 tsvector 全文索引）正是"同库红利"的兑现——Milvus 方案下这条路不存在，得引入 Elasticsearch。回滚成本 = 数据迁移。
 
-### ADR-03：异步 ETL 用 @Async 专用线程池，弃同步处理 / 消息队列
+### ADR-03：异步 ETL 用进程内任务表 + boundedElastic，弃同步处理 / 消息队列
 
-- **上下文**（00 §3.3 / 02 §6）：30 页 PDF 的解析+分块+批量 Embedding 需 8-15 秒，同步处理会把上传接口拖到超时。
-- **备选**：A：同步（Demo 阶段）；B：`@Async` + `ThreadPoolTaskExecutor`（核心 2/最大 4/队列 50/CallerRunsPolicy）；C：RabbitMQ/Kafka 消息队列。
-- **决策**：B。万级文档量线程池足够；CallerRunsPolicy 提供天然背压（队列满时降级为同步而不是拒绝）。
+- **上下文**（00 §3.3 / 02 §6）：30 页 PDF 的解析+分块+批量 Embedding 需 8-15 秒，同步处理会把上传接口拖到超时。上传接口必须立即返回（202 + taskId），ETL 在后台异步执行——且本项目是 WebFlux 工程，异步的承载方式必须与响应式栈一致。
+- **备选**：A：同步（Demo 阶段）❌ 上传接口被拖到超时；B：`@Async` + `ThreadPoolTaskExecutor`（核心 2/最大 4/队列 50/CallerRunsPolicy）——MVC 时代的异步惯用法，与响应式链路形成两套线程模型；C：RabbitMQ/Kafka 消息队列——万级文档量下过度设计；D：**进程内任务表（内存 Map）+ `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`** ✅。
+- **决策**：D。ETL 任务登记进内存任务表（状态机 UPLOADING → PROCESSING → READY/FAILED），执行体统一收敛到 Reactor 的 `boundedElastic` 调度器——与 ADR-12（阻塞调用收敛）同一承载，全项目只有一套"阻塞卸载"纪律。**修订记录（2026-09 统一形态整改）**：原决策为 B（`@Async` 专用线程池，CallerRunsPolicy 提供背压）；统一形态口径确认本项目 WebFlux 一致性铁律后修订为 D——`boundedElastic` 有界队列（默认 10 万任务）同样提供天然背压，且避免了 `@Async` 线程池与响应式链路的双轨线程模型。
 - **取舍**：放弃 MQ 的削峰填谷与跨进程消费——单体内属于过度设计。明确触发条件：需要故障恢复（应用重启不丢任务）、多消费者横向扩容时升级 MQ。
-- **后果与可回滚**：任务在内存队列，应用重启会丢（状态停在 PROCESSING，靠人工重跑）；这是当前规模下接受的代价。回滚到同步只需改注解。
+- **后果与可回滚**：任务在内存任务表，应用重启会丢（状态停在 PROCESSING，靠人工重跑）；这是当前规模下接受的代价。回滚到同步只需去掉 `subscribeOn`、上传线程内直接执行。
 
 ### ADR-04：解析器用 Tika + 策略模式路由，弃 if-else / 自研全栈
 
@@ -164,9 +165,9 @@ timeline
 
 ### ADR-06：检索用混合双路召回 + Cross-Encoder 重排，弃纯向量 / 纯关键词 / 纯分数融合
 
-- **上下文**（03 §2）：纯向量检索对专有名词（K8s PV）、精确编号（ISO 27001）、否定语义召回率低；Top-K 中最相关块不一定排第一。
+- **上下文**（00 §3.4 ADR-004 / 03 §2）：架构期 ADR-004 预录"先纯向量验证管线、迭代二升级混合检索+重排"——本条即其兑现。纯向量检索对专有名词（K8s PV）、精确编号（ISO 27001）、否定语义召回率低；Top-K 中最相关块不一定排第一。
 - **备选**：A：纯向量；B：纯关键词；C：双路召回 + RRF 分数融合；D：双路召回 + Cross-Encoder 重排（召回-精排两阶段）。
-- **决策**：D。向量 Top-10 + 关键词 Top-10（PostgreSQL tsvector，同库免费）→ 合并去重（双路命中标 HYBRID）→ BGE-Reranker-v2 精排取 Top-5。
+- **决策**：D。向量 Top-10 + 关键词 Top-10 → 合并去重（双路命中标 HYBRID）→ BGE-Reranker-v2 精排取 Top-5。关键词路承载：**生产态 = PostgreSQL tsvector 全文索引（与向量同库免费）；学习态 = 进程内倒排 Map 关键词匹配**（[00 §3.3 决策三]），两态检索语义一致、只换承载。
 - **取舍**：D 每次问答多一次重排推理（100-300ms）；换来 MRR +43%（0.51→0.73，100 题评估集实测）。C 的 RRF 融合无法理解语义相关性，只做加权。两阶段范式是搜索引擎验证过的正解。
 - **后果与可回滚**：重排是独立服务（`RerankService`），`app.rerank.endpoint` 不可达时可配置跳过重排退化为 C 模式（合并后按双路最大分排序）。
 
@@ -174,8 +175,8 @@ timeline
 
 - **上下文**（03 §7）：检索是横切关注点（所有问答都要过）；写在 QaService 里业务与检索耦合，新增记忆/日志/审计 Advisor 时互相纠缠。
 - **备选**：A：QaService 内联调用 `RetrievalService`；B：内置 `QuestionAnswerAdvisor`；C：自研 `HybridRagAdvisor implements CallAdvisor, StreamAdvisor`。
-- **决策**：C。同时实现双接口（`adviseCall`/`adviseStream` + `chain.nextCall`/`chain.nextStream`），call 与 stream 两种模式都经过检索；内置 B 无法承载双路召回+重排+引用标注+查询路由（迭代三/四/五的检索增强全部内聚在这一个 Advisor 里持续演进）。
-- **取舍**：Advisor 里改写请求须用 2.0 真实 API（`request.prompt().getInstructions()` 读消息、`request.mutate().prompt(newPrompt).build()` 改写——`ChatClientRequest` 是 record，无 1.x 的 `userText()/messages()`）；这是学习成本，也是 API 正确性的强制约束。
+- **决策**：C。同时实现双接口（`adviseCall`/`adviseStream` + `chain.nextCall`/`chain.nextStream`，javap 实证签名），call 与 stream 两种模式都经过检索；内置 B 无法承载双路召回+重排+引用标注+查询路由（迭代三/四/五的检索增强全部内聚在这一个 Advisor 里持续演进）。
+- **取舍**：Advisor 里改写请求须用 2.0 真实 API（`request.prompt().getInstructions()` 读消息列表、`request.mutate().prompt(newPrompt).build()` 改写——newPrompt 为重组后的 `Prompt` 实例，Builder 签名 `prompt(Prompt)`；`ChatClientRequest` 是 record，无 1.x 的 `userText()/messages()`）；这是学习成本，也是 API 正确性的强制约束。
 - **后果与可回滚**：迭代四挂 `MessageChatMemoryAdvisor` 时零冲突（Advisor 链天然组合）；摘除 Advisor 即回到无检索问答。**教训**：若只实现单接口，另一种调用模式会静默绕过检索——双接口必须成对实现。
 
 ### ADR-08：引用标注走 LLM 原生 citations + 结构化输出，弃后补 sources
@@ -191,7 +192,7 @@ timeline
 - **上下文**（05）：多跳问题（跨文档实体链）向量检索结构性答不了；但 80% 日常问题仍是单跳语义问题——全走图谱是为 20% 需求付 100% 成本。
 - **备选**：A：全部问题都过图谱；B：查询路由（LLM 分类 SEMANTIC/MULTI_HOP/GLOBAL）+ 图谱仅 ETL 建立与多跳路径使用；C：不做图谱。
 - **决策**：B + 增量更新（文档级子图拆除 + 实体引用计数 + 变更块重抽取）。单跳问题零图谱调用；文档换版抽取成本与变更面积成正比（30 块 → 平均 6 次调用）。
-- **取舍**：路由本身是一次 LLM 调用（200-400ms）——用轻量模型 + 缓存 + 规则短路缓解；Neo4j 是新增中间件（部署/运维成本），换取多跳题链条完整率 33%→87%。
+- **取舍**：路由本身是一次 LLM 调用（200-400ms）——用轻量模型 + 缓存 + 规则短路缓解；Neo4j 是新增中间件（部署/运维成本），换取多跳题链条完整率 33%→87%。**学习态备注**：学习态**不引入 Neo4j 服务器进程**——图谱以内存邻接表结构承载，`app.graph.enabled` 开关与路由语义不变；真实组件按统一形态放 [05] 篇「生产态升级」小节并标注「需在 pom.xml 中添加依赖」。
 - **后果与可回滚**：`app.graph.enabled` 开关关闭即回退纯向量系统，检索链路零改动；社区检测（GDS 插件）是可选层，不装则全局问题不可用但主链路不受影响。
 
 ### ADR-10：冲突消解打标呈现，弃静默裁决
@@ -213,18 +214,18 @@ timeline
 ### ADR-12：阻塞调用统一收敛 boundedElastic，弃 EventLoop 直接执行 / 全响应式重写
 
 - **上下文**（01~04）：WebFlux 铁律——Netty EventLoop 上禁止阻塞；但 Spring AI 的 `similaritySearch`/`chatClient.call()`/JPA/JDBC 都是阻塞 API。
-- **备选**：A：EventLoop 上直接调（灾难）；B：阻塞调用包 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` 或收敛到 `@Async` 线程池；C：全部用响应式实现（需要 R2DBC + 全响应式 Spring AI 生态，向量库/JPA 均需替换）。
+- **备选**：A：EventLoop 上直接调（灾难）；B：阻塞调用包 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` 统一收敛（ADR-03 的 ETL 异步同用此承载，全项目一套纪律）；C：全部用响应式实现（需要 R2DBC + 全响应式 Spring AI 生态，向量库/JPA 均需替换）。
 - **决策**：B。上传（FilePart + DataBufferUtils.join）、问答（QaService fromCallable）、流式（Flux.defer）三条链路统一模式。
 - **取舍**：B 是"隔离"而不是"消除"阻塞——线程切换有微秒级开销；C 是彻底方案但生态不成熟（PgVector 无 R2DBC 驱动），工程上不可行。
 - **后果与可回滚**：`boundedElastic` 队列有界（默认 10 万任务），极端积压时拒绝执行——比拖垮 EventLoop（全站不可用）好。此决策是全项目代码纪律（每个迭代篇的代码都遵循），无回滚概念（除非整体离开 WebFlux）。
 
-### ADR-13：包结构按文档助手业务分层命名（api/service/model），与 demo01 代码仓习惯的差异为业务选择
+### ADR-13：包结构统一传统分层 controller/service/config（单工程学习态 demo.demo01）——推翻早期"api 业务分层"草案
 
-- **上下文**（全篇代码）：本项目的包命名为 `api`（Controller + `api/dto`）、`service`、`model`、`advisor`/`repository`/`config`/`exception`/`graph` 等；而 demo01 代码仓的既有习惯是接入层命名 `controller`、工具类代码收在单数 `tool` 包（类型化 Handler Bean 等）。两套习惯并存时，读者容易把本项目的 `api` 命名与"缺 tool 包"误判为疏漏——需要在决策层面说清楚差异是有意为之。
-- **备选**：A：强制对齐代码仓习惯（`api`→`controller`、补建 `tool` 包）；B：保留 `api` 等业务分层命名并登记差异说明；C：双套并存渐进迁移。
-- **决策**：B。两点差异说明——① **`api` vs `controller`**：本项目把请求/响应契约（DTO）与 Controller 同放 `api` 包（`api/dto` 子包），"接入层 = 接口契约整体"的业务语义优先于代码仓的层名惯例；② **tool 包缺位**：文档助手的主链路（ETL 解析 / 混合检索 / 问答编排）没有 `@Tool` 工具调用面——版面分析、OCR 等能力以 `Service` 形态被 ETL 管线直接编排，不存在"LLM 自主选择的工具注册表"，因此没有需要独立 `tool` 包承载的代码。
-- **取舍**：放弃与代码仓习惯的字面一致，换来"包结构反映业务域"的自解释性。代价是跨项目阅读时需要这条 ADR 作映射说明。**当本项目引入 @Tool 工具调用面时**（如把版面分析 / OCR 暴露为 LLM 可调用的工具），应按代码仓习惯补 `tool` 单数包并以类型化 Handler Bean 方式注册——那时本决策的条件前提消失，按"推翻旧决策新增 ADR"流程演进。
-- **后果与可回滚**：包重命名是纯机械重构（IDE 一键迁移 + import 改写），无运行时风险；差异本身登记在案，后续维护者不再误判。
+- **上下文**（全篇代码 / 00 §3.2）：本项目早期草案曾按业务语义组织包——接入层命名 `api`（Controller 与请求/响应 DTO 同放 `api`/`api/dto`），并论证过"tool 包缺位"。2026-09 统一形态裁定（全 docs/项目 32 个项目生效）：多服务架构的代码实践 = **单一 Spring Boot 工程 + 包级模块**，包内传统分层 `controller/` + `service/` + `config/`——原草案与全项目统一阅读/整改口径冲突，本条 ADR 记录这次推翻。
+- **备选**：A：保留 `api` 业务分层命名（原决策）；B：对齐统一形态——包根 `demo.demo01`、`controller/service/config` 传统分层；C：双套并存渐进迁移。
+- **决策**：B。包根 `demo.demo01`（启动类 `ApplicationDemo01` 放包根）；`controller/` 只做参数转换并引用 service、挂 `@RestController` 的类一律命名 `XxxController`（`DocumentController`/`QaController`）；`service/` 单实现直接写真实业务类（`DocumentService`/`EtlService`/`RetrievalService`/`QaService`），禁止为"规范"建 interface+impl；`config/` 放该工程装配类；请求/响应契约（record）落 `model/` 包；REST 路由统一前缀 `/demo01/**`。
+- **取舍**：放弃"api 包 = 接口契约整体"的业务语义表达，换来 32 个项目统一的阅读口径与整改基线；契约语义由 `model/` 包的 record 类名承载。原决策中"tool 包缺位"的论证仍然成立：本项目主链路（ETL 解析 / 混合检索 / 问答编排）没有 `@Tool` 工具调用面——版面分析、OCR 等能力以 `Service` 形态被 ETL 管线直接编排，不存在"LLM 自主选择的工具注册表"，因此没有需要独立 `tool` 包承载的代码。**当 [09] 篇 F1 的 Agentic 演进落地时**（把 hybridSearch/multiHopSearch 暴露为 `@Tool`），再按代码仓习惯补单数 `tool` 包并以类型化 Handler Bean 注册——那时本条的条件前提消失，按"推翻旧决策新增 ADR"流程演进。
+- **后果与可回滚**：包重命名是纯机械重构（IDE 一键迁移 + import 改写），无运行时风险；"统一形态优先于局部业务语义"的裁定登记在案，后续维护者不再误判差异是疏漏。
 
 ### 3.1 本节核对（详解五要素完整性）
 
@@ -239,18 +240,21 @@ timeline
 13 条决策背后有三条反复出现的取舍模式，值得作为后续演进的判断框架：
 
 1. **先验证再加深**（ADR-01/05/06）：Demo 先用最简实现验证管线，每步用评估集量化增益后才升级——"先纯向量后混合检索"（Recall@5 +17pp 实测）而不是一步到位。
-2. **换接口先行**（ADR-03/04/05/06）：Demo 阶段就把"解析/分块/检索"收敛到具名接口（`DocumentParser`/`TextSplitter`/`RetrievalService`），后续五次升级全部零破坏替换。**接口名先立、实现后换**是演进式项目的第一纪律。
+2. **换接口先行**（ADR-03/04/05/06）：Demo 阶段就把"解析/分块/检索"收敛到具名收敛点（`DocumentParser` 策略接口、`TextSplitter` 抽象、`RetrievalService` 服务边界），后续五次升级全部零破坏替换。**收敛点先立、实现后换**是演进式项目的第一纪律（统一形态下单实现 service 直接写类，"接口"指的是能力边界先稳定，不是提前建 interface）。
 3. **降级可用，绝不丢失**（ADR-04/09/11）：每个新能力的失败路径都是"退回上一版行为"——图谱关闭回纯向量、重排不可达回 RRF、OCR 失败回空文本标注。分区错误的代价是"可用但差"而非"信息丢失"。
 
 ```mermaid
 flowchart LR
-    N["新决策触发<br/>（新需求/新痛点）"] --> C["写上下文：问题与约束"]
+    N["新决策触发<br/>（新需求/新痛点）"] --> REV{"可逆吗？"}
+    REV -->|"可逆且低成本"| TRY["快速试错<br/>（迭代篇内联记录即可）"]
+    REV -->|"不可逆或高成本"| C["写上下文：问题与约束"]
     C --> ALT["列备选：至少 2 个<br/>（没有备选=不是决策）"]
     ALT --> T["给取舍：量化证据优先<br/>（评估集/性能数字）"]
     T --> R["定可回滚：失败时退到哪"]
     R --> REG["登记 ADR 主表<br/>+ 落地篇内联编号"]
 
     style REG fill:#c8e6c9
+    style TRY fill:#e3f2fd
 ```
 
 ### 4.1 本节核对（元规律映射）
@@ -280,7 +284,7 @@ flowchart LR
 
 ## 6. 总结
 
-智能文档助手的 13 条 ADR 是它的"决策 DNA"：从"为什么选 RAG"（ADR-01）到"为什么阻塞要收敛 boundedElastic"（ADR-12）再到"包结构差异为什么是业务选择"（ADR-13），每条都有上下文、备选、取舍、可回滚性。三条元规律（先验证再加深 / 换接口先行 / 降级可用绝不丢失）贯穿始终——它们比任何单条决策更值得带走。
+智能文档助手的 13 条 ADR 是它的"决策 DNA"：从"为什么选 RAG"（ADR-01）到"为什么阻塞要收敛 boundedElastic"（ADR-12）再到"包结构为什么统一为传统分层"（ADR-13），每条都有上下文、备选、取舍、可回滚性。三条元规律（先验证再加深 / 换接口先行 / 降级可用绝不丢失）贯穿始终——它们比任何单条决策更值得带走。
 
 下一篇 [09-工业前沿与演进方向](09-工业前沿与演进方向.md) 站在 2026 年行业前沿对照本项目的缺口，给出下一阶段的演进方向，并为整个项目收官。
 
