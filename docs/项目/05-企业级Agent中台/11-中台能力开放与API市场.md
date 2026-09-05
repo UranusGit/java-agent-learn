@@ -1699,7 +1699,7 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=bu
 
 **人工核对清单**（依赖规则等纯静态纪律——验收前过一遍，违反任意一条即回改；学习态不引入 ArchUnit，那属于构建期单测，不属于接口验证）：
 
-- [ ] `business/hr` 只 import `open.sdk.api` / `platform.chat.api` / `toolhub.registry.api` 三个 api 面（"自助接入"的依赖证据，与既有 ArchUnit 规则口径一致）
+- [ ] `business/hr` 只 import `open.sdk.api` / `platform.chat.api` / `toolhub.registry.api` 三个 api 面（"自助接入"的依赖证据，与 01 篇步骤 9 依赖核对清单口径一致）
 - [ ] `business/*` 内没有任何类 import 另一个 `business/*` 的类
 - [ ] `open/gateway` 只依赖既有包的 api 层与 `gateway.security`，`open/sdk` 只被接入方依赖——依赖方向无环
 

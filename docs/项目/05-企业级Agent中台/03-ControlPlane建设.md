@@ -405,7 +405,7 @@ public class PromptResolver {
     }
 ```
 
-**为什么只改一处？**——01 篇"零分支原则"的红利：业务线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。易错点：PromptResolver 与本类同在 `platform.chat.internal`，internal 内部互引合法；若从 business 包直接调 PromptResolver 就违反 ArchUnit 铁律了。
+**为什么只改一处？**——01 篇"零分支原则"的红利：业务线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。易错点：PromptResolver 与本类同在 `platform.chat.internal`，internal 内部互引合法；若从 business 包直接调 PromptResolver 就违反平台依赖纪律了（见 01 篇步骤 9 人工核对清单）。
 
 **关键点解读（Pull 协议）**：
 - **进程内调用为什么还要 `@Scheduled` + 版本号比对？** 学习态里直接调 `resolve()` 不订阅缓存也行——但 Pull 协议（定时、版本比对、缓存、降级次序）是本篇的核心知识点，也是拆分缝的一部分：生产态把 `PromptPullChannel` 换成远程实现后，这同一套代码就是真实的 30 秒生效预算。**拆分时不该需要重写消费方**，所以现在就按生产态的形态写。
