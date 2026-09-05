@@ -411,7 +411,7 @@ data:{"delta":"助手。"}
 
 ### 步骤 4：会话记忆（连问两轮记得上一句）
 
-**为什么**：没有记忆，每轮对话都是失忆重启。Spring AI 2.0.0 的会话记忆三件套：`ChatMemory`（内存仓库 + 消息窗口，Bean 装配放记忆模块自己的 config）、`SessionMemory`（把"业务线命名空间"藏进会话键——`da:s1` 与 `cs:s1` 互不可见，这是未来 v6 隔离的雏形；chat 与 memory 同属 platform 这个服务，包内直注实现类）、ChatClient 的 `advisor` 挂接（`ChatMemory.CONVERSATION_ID` 参数告诉 advisor 本轮属于哪个会话）。
+**为什么**：没有记忆，每轮对话都是失忆重启。Spring AI 2.0.0 的会话记忆三件套：`ChatMemory`（内存仓库 + 消息窗口，Bean 装配放记忆模块自己的 config）、`SessionMemory`（把"业务线命名空间"藏进会话键——`da:s1` 与 `cs:s1` 互不可见，这是未来 v6 隔离的雏形；chat 与 memory 同属 platform 这个服务，包内直注实现类）、ChatClient 的 `advisor` 挂接（**必须显式挂 `MessageChatMemoryAdvisor`**——2.0.0 的自动配置只装配 `ChatMemory` Bean、不会自动挂 advisor（javap 实证）；`ChatMemory.CONVERSATION_ID` 参数告诉 advisor 本轮属于哪个会话）。
 
 `demo/demo05/platform/memory/service/SessionMemory.java`（单实现直接写类，不建接口）：
 
@@ -454,7 +454,7 @@ public class MemoryConfig {
 }
 ```
 
-在 `demo/demo05/platform/chat/service/ChatService.java` **整类替换为**（新增记忆：`SessionMemory` 注入 + `advisors` 挂接会话键；其余与步骤 3 一致）：
+在 `demo/demo05/platform/chat/service/ChatService.java` **整类替换为**（新增记忆：注入 `ChatMemory` + 显式挂 `MessageChatMemoryAdvisor` + 传会话键参数；其余与步骤 3 一致）：
 
 ```java
 package demo.demo05.platform.chat.service;
@@ -462,6 +462,7 @@ package demo.demo05.platform.chat.service;
 import demo.demo05.platform.memory.service.SessionMemory;
 
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
@@ -474,10 +475,13 @@ public class ChatService {
 
     private final ChatClient.Builder chatClientBuilder;
     private final SessionMemory sessionMemory;
+    private final ChatMemory chatMemory;
 
-    public ChatService(ChatClient.Builder chatClientBuilder, SessionMemory sessionMemory) {
+    public ChatService(ChatClient.Builder chatClientBuilder, SessionMemory sessionMemory,
+                       ChatMemory chatMemory) {
         this.chatClientBuilder = chatClientBuilder;
         this.sessionMemory = sessionMemory;
+        this.chatMemory = chatMemory;
     }
 
     public Flux<ServerSentEvent<AgentEvent>> chat(String businessLine, String sessionId,
@@ -485,8 +489,12 @@ public class ChatService {
         return chatClientBuilder.build()
                 .prompt()
                 .system(resolveSystemPrompt(businessLine))
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID,
-                        sessionMemory.conversationId(businessLine, sessionId)))
+                .advisors(a -> a
+                        // ⚠ 记忆 Advisor 必须显式挂载：2.0.0 的自动配置只装配 ChatMemory Bean，
+                        // 不会自动把 MessageChatMemoryAdvisor 挂到 ChatClient（javap 实证）
+                        .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                        .param(ChatMemory.CONVERSATION_ID,
+                                sessionMemory.conversationId(businessLine, sessionId)))
                 .user(message)
                 .stream()
                 .content()                                        // Flux<String> 增量 token
@@ -515,7 +523,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 
 预期：第二轮的 delta 里出现 `42`（第一轮被记住了）。
 
-失败排查：答不出 → `advisors(...)` 一行没加或键没带 `da:` 前缀。隔离性补测：换 `businessLine` 同 sessionId 再问，应答不出。
+失败排查：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `da:` 前缀。隔离性补测：换 `businessLine` 同 sessionId 再问，应答不出。
 
 ---
 
@@ -664,6 +672,7 @@ import demo.demo05.platform.memory.service.SessionMemory;
 import demo.demo05.platform.tool.service.ToolRegistry;
 
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
@@ -678,12 +687,14 @@ public class ChatService {
 
     private final ChatClient.Builder chatClientBuilder;
     private final SessionMemory sessionMemory;
+    private final ChatMemory chatMemory;
     private final ToolRegistry toolRegistry;
 
     public ChatService(ChatClient.Builder chatClientBuilder, SessionMemory sessionMemory,
-                       ToolRegistry toolRegistry) {
+                       ChatMemory chatMemory, ToolRegistry toolRegistry) {
         this.chatClientBuilder = chatClientBuilder;
         this.sessionMemory = sessionMemory;
+        this.chatMemory = chatMemory;
         this.toolRegistry = toolRegistry;
     }
 
@@ -693,8 +704,10 @@ public class ChatService {
         return chatClientBuilder.build()
                 .prompt()
                 .system(resolveSystemPrompt(businessLine))
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID,
-                        sessionMemory.conversationId(businessLine, sessionId)))
+                .advisors(a -> a
+                        .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build()) // 记忆 Advisor 显式挂载（见步骤 4 说明）
+                        .param(ChatMemory.CONVERSATION_ID,
+                                sessionMemory.conversationId(businessLine, sessionId)))
                 .tools(toolRegistry.resolve(businessLine, enabledTools))
                 .user(message)
                 .stream()

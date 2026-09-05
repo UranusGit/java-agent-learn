@@ -405,6 +405,7 @@ import demo.demo05.platform.memory.service.SessionMemory;
 import demo.demo05.platform.tool.service.ToolRegistry;
 
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
@@ -421,9 +422,10 @@ public class ChatService {
     private final PromptResolver prompts;   // v3 新增：提示词改由控制面下发
 
     public ChatService(ChatClient.Builder chatClientBuilder, SessionMemory sessionMemory,
-                       ToolRegistry toolRegistry, PromptResolver prompts) {
+                       ChatMemory chatMemory, ToolRegistry toolRegistry, PromptResolver prompts) {
         this.chatClientBuilder = chatClientBuilder;
         this.sessionMemory = sessionMemory;
+        this.chatMemory = chatMemory;
         this.toolRegistry = toolRegistry;
         this.prompts = prompts;
     }
@@ -434,13 +436,16 @@ public class ChatService {
         return chatClientBuilder.build()
                 .prompt()
                 .system(resolveSystemPrompt(businessLine))
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID,
-                        sessionMemory.conversationId(businessLine, sessionId)))
+                .advisors(a -> a
+                        // 记忆 Advisor 必须显式挂载（2.0.0 自动配置不挂载，见 01 篇步骤 4）
+                        .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                        .param(ChatMemory.CONVERSATION_ID,
+                                sessionMemory.conversationId(businessLine, sessionId)))
                 .tools(toolRegistry.resolve(businessLine, enabledTools))
                 .user(message)
                 .stream()
                 .content()                                        // Flux<String> 增量 token
-                .map(AgentEvent.TokenDelta::new)
+                .<AgentEvent>map(AgentEvent.TokenDelta::new)
                 .concatWithValues(new AgentEvent.Done())
                 .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
     }
