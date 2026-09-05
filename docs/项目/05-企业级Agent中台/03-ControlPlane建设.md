@@ -338,8 +338,11 @@ public class PromptResolver {
                 .uri("/demo05/controlplane/prompts/published")
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<List<PublishedPromptView>>() {})
-                .subscribe(this::merge,
-                        err -> log.warn("Prompt 拉取失败，沿用本地缓存/出厂文件兜底: {}", err.getMessage()));
+                .subscribe(list -> {
+                    merge(list);
+                    log.info("Prompt 全量同步完成，当前 {} 条", list.size());
+                },
+                err -> log.warn("Prompt 拉取失败，沿用本地缓存/出厂文件兜底: {}", err.getMessage()));
     }
 
     /** 版本号比对 + 原子整体替换（读侧永远拿到一致的快照）。 */
@@ -467,7 +470,7 @@ curl http://localhost:8081/demo05/controlplane/prompts/published
 
 # ② 数据面消费生效（≤30s 后）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-cp1","userId":"u1","message":"用一句话介绍你自己"}'
+  -d '{"businessLine":"da","sessionId":"s-cp1","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 ```
 
 ②的预期输出（SSE 流，delta 内容因模型而异；判据是标记出现）：
@@ -751,7 +754,7 @@ public class PromptAdminController {
 ```bash
 # ① 版本库为空时的降级验证：出厂文件兜底（无 CP-v3 标记 = 兜底生效）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-cp2","userId":"u1","message":"用一句话介绍你自己"}'
+  -d '{"businessLine":"da","sessionId":"s-cp2","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 # 预期：自述数据分析助手但【无】CP-v3 标记；日志"Prompt 全量同步完成，当前 0 条"
 
 # ② 提交草稿
@@ -1034,7 +1037,7 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v1id}/p
 ```bash
 # ② ≤30s 后数据面用上新提示词（Pull 生效预算 = 指针已移 + 一次轮询）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-cp3","userId":"u1","message":"用一句话介绍你自己"}'
+  -d '{"businessLine":"da","sessionId":"s-cp3","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 # 预期：delta 出现【DA-v1】；日志出现"Prompt 更新生效: da-main-system v1"
 
 # ③ v2 草稿 → review → publish（制造"可回滚的上一版"）
@@ -1053,7 +1056,7 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v2id}/r
 
 # ⑤ 数据面切回旧提示词（≤30s）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-cp4","userId":"u1","message":"用一句话介绍你自己"}'
+  -d '{"businessLine":"da","sessionId":"s-cp4","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 # 预期：delta 回到【DA-v1】；日志"Prompt 更新生效: da-main-system v1"
 
 # ⑥ 审计全查：da 线五次动作全留痕
@@ -1684,8 +1687,11 @@ public class ConfigResolver {
                 .uri("/demo05/controlplane/config")
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<Map<String, ConfigEntry>>() {})
-                .subscribe(this::merge,
-                        err -> log.warn("配置拉取失败，沿用本地缓存/默认值: {}", err.getMessage()));
+                .subscribe(all -> {
+                    merge(all);
+                    log.info("配置全量同步完成，当前 {} 个键", all.size());
+                },
+                err -> log.warn("配置拉取失败，沿用本地缓存/默认值: {}", err.getMessage()));
     }
 
     private void merge(Map<String, ConfigEntry> fresh) {
@@ -1802,7 +1808,7 @@ curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/prompts/
 
 # ④ 失联期间对话照常——缓存续命，控制面故障不传染数据面
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-drill1","userId":"u1","message":"用一句话介绍你自己"}'
+  -d '{"businessLine":"da","sessionId":"s-drill1","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 # 预期：正常出话，标记仍是【DA-v1】（最后一次成功拉取的缓存版本）
 
 # ⑤ 恢复
@@ -2096,18 +2102,3 @@ sequenceDiagram
 
 - 三条痛点与本篇及 01 篇实现一致：工具确在各业务线三件套内重复（01 篇步骤 2/7/8）、注册表确为内存 + 自注册（01 篇步骤 5/6）、工具执行确与对话同进程（01 篇步骤 5）。
 - 三条痛点均由 04 篇工具服务化 + 注册中心解答（toolhub 包承接目录/权限/工具组，`ToolRegistry` 远程化）。
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
