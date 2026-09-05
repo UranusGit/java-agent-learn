@@ -131,7 +131,7 @@ docs/
 
 - **实践项目整改规范（2026-09-05 用户规则汇总，全 docs/项目 32 个项目适用；项目 05 已全量落地为样板，06-31 待整改，进度与续做入口见 PLAN.md「全项目步骤流整改」进度表）**
 
-  **一、统一代码形态（单工程学习态）**：多服务架构的代码实践 = **单一 Spring Boot 工程 + 包级模块**——包根 `demo.demoXX`（XX=项目编号，如 05→`demo.demo05`）、启动类命名 `ApplicationDemoXX` 放包根（组件扫描覆盖全部子包）、单应用、端口 8081、单 profile `demoXX`（`application-demoXX.yaml`，profile 名必须与配置文件名逐字自洽）。不同"微服务"= 不同子包（gateway/controlplane/toolhub/ops 等），服务间调用走**本地 Java 接口缝**（接口在提供方 api 子包）；重依赖（MySQL/Redis/OTel/MQ/容器编排）**能晚则晚**，内存实现先行，真实组件完整知识放各篇「生产态升级」小节并标注「需在 pom.xml 添加依赖」。生产态蓝图（多进程/端口/部署物）保留为讲解，不落地为学习态代码。
+  **一、统一代码形态（单工程学习态）**：多服务架构的代码实践 = **单一 Spring Boot 工程 + 包级模块**——包根 `demo.demoXX`（XX=项目编号，如 05→`demo.demo05`）、启动类命名 `ApplicationDemoXX` 放包根（组件扫描覆盖全部子包）、单应用、端口 8081、单 profile `demoXX`（`application-demoXX.yaml`，profile 名必须与配置文件名逐字自洽）。不同"微服务"= 不同子包（gateway/controlplane/toolhub/ops 等）；**模块内部用传统分层结构**（2026-09-05 用户确认，全体系生效）——`controller/`（对外 REST，只做参数转换并引用 service）、`service/`（业务实现，**单实现直接写真实业务类，禁止为"规范"建 interface+impl**）、`config/`（该模块的装配/配置类，按需）；**跨"微服务"包调用才走本地 Java 接口缝**——接口定义在提供方 `service/` 包（如 `platform/chat/service/AgentChatService`），实现类同包 `DefaultXxx`；接口缝 = 未来拆分缝，是教学主线，模块内部一律直注实现类不建接口；组装根配置类放包根 `config/` 子包；重依赖（MySQL/Redis/OTel/MQ/容器编排）**能晚则晚**，内存实现先行，真实组件完整知识放各篇「生产态升级」小节并标注「需在 pom.xml 添加依赖」。生产态蓝图（多进程/端口/部署物）保留为讲解，不落地为学习态代码。
 
   **二、写作硬标准（三问 + 四铁律）**：
   1. **三问先行**：每个类/依赖/配置首次出现前，必须回答三问——①它是干什么的（架构角色）；②为什么此刻（本迭代/本步骤）需要、不引入会怎样；③为什么这么写（设计意图、初学者易错点）。禁止"直接甩 import + 代码"。
