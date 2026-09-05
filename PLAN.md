@@ -1584,7 +1584,7 @@ docs 总计 386 篇（项目 248）；README/checkpoint 同步。
 
 ## 2026-09-05 第十波：项目05 包结构传统化整改（用户口径，全体系规则变更）
 
-**用户裁定**：微服务子文件夹内部改传统结构——`controller/` + `service/`（单实现直接写真实业务类，禁止 interface+impl 仪式）+ `config/`；**跨"微服务"包调用保留 Java 接口缝**（教学主线），接口定义在提供方 `service/` 包，实现同包 `DefaultXxx`；组装根 `bootstrap/` → 包根 `config/`。已固化进 CLAUDE.md「实践项目整改规范·统一代码形态」。
+**用户裁定**：微服务子文件夹内部改传统结构——`controller/` + `service/`（单实现直接写真实业务类，禁止 interface+impl 仪式）+ `config/`；**跨"微服务"包调用保留 Java 接口缝**（教学主线），接口定义在提供方 `service/` 包，实现同包 `DefaultXxx`。**追加裁定（同日，11 篇样板重做时）**：① **禁止根级统一组装根 config/**——每个微服务包自带 `config/`；② **微服务间禁止互相引用任何代码**——不 import 别包实现类/配置类，只能注入对方 `service` 接口；③ 业务线能力用**自注册模式**经接口注入平台（如 `business/da/config/DataLineConfig` 经 `ToolRegistry.register` 注册工具）。已固化进 CLAUDE.md「实践项目整改规范·统一代码形态」。
 
 **影响**：项目 05 全 15 篇包路径从 `api/`+`internal/` 重排为 `controller/`+`service/`+`config/`（05 行改 🔵）；**批次 A-D 所有后续项目直接按新口径整改**，不再走 api/internal。
 
