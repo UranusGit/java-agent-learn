@@ -398,9 +398,25 @@ public class MemoryConfig {
 }
 ```
 
-在 `demo/demo05/platform/chat/service/ChatService.java` 追加/修改（新增字段与构造参数，chat 方法内 `.system(...)` 之后插一行）：
+在 `demo/demo05/platform/chat/service/ChatService.java` **整类替换为**（新增记忆：`SessionMemory` 注入 + `advisors` 挂接会话键；其余与步骤 3 一致）：
 
 ```java
+package demo.demo05.platform.chat.service;
+
+import demo.demo05.platform.memory.service.SessionMemory;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.stereotype.Service;
+
+import reactor.core.publisher.Flux;
+
+/** 对话业务：平台唯一的对话逻辑所在（Controller 只转发）。 */
+@Service
+public class ChatService {
+
+    private final ChatClient.Builder chatClientBuilder;
     private final SessionMemory sessionMemory;
 
     public ChatService(ChatClient.Builder chatClientBuilder, SessionMemory sessionMemory) {
@@ -408,12 +424,29 @@ public class MemoryConfig {
         this.sessionMemory = sessionMemory;
     }
 
-    // chat(...) 内，.system(...) 之后、.user(...) 之前插入：
+    public Flux<ServerSentEvent<AgentEvent>> chat(String businessLine, String sessionId,
+                                                  String userId, String message) {
+        return chatClientBuilder.build()
+                .prompt()
+                .system(resolveSystemPrompt(businessLine))
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID,
                         sessionMemory.conversationId(businessLine, sessionId)))
-```
+                .user(message)
+                .stream()
+                .content()                                        // Flux<String> 增量 token
+                .map(AgentEvent.TokenDelta::new)
+                .concatWithValues(new AgentEvent.Done())
+                .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
+    }
 
-（import 补 `demo.demo05.platform.memory.service.SessionMemory`、`org.springframework.ai.chat.memory.ChatMemory`。）
+    private String resolveSystemPrompt(String businessLine) {
+        return switch (businessLine) {
+            case "da" -> "你是数据分析助手，只执行只读 SQL 查询并解释结果。";
+            default -> "你是通用助手。";
+        };
+    }
+}
+```
 
 **✅ 立即验证**：
 
@@ -566,9 +599,29 @@ public class ToolhubController {
 }
 ```
 
-在 `demo/demo05/platform/chat/service/ChatService.java` 追加/修改（新增字段与构造参数；`chat(...)` 内 `.system(...)` 之后加 `.tools(...)`；方法签名追加 `List<String> enabledTools` 参数）：
+在 `demo/demo05/platform/chat/service/ChatService.java` **整类替换为**（新增工具注册表：`ToolRegistry` 注入 + `.tools(...)` 挂接 + `enabledTools` 参数；其余与步骤 4 一致）：
 
 ```java
+package demo.demo05.platform.chat.service;
+
+import demo.demo05.platform.memory.service.SessionMemory;
+import demo.demo05.platform.tool.service.ToolRegistry;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.stereotype.Service;
+
+import reactor.core.publisher.Flux;
+
+import java.util.List;
+
+/** 对话业务：平台唯一的对话逻辑所在（Controller 只转发）。 */
+@Service
+public class ChatService {
+
+    private final ChatClient.Builder chatClientBuilder;
+    private final SessionMemory sessionMemory;
     private final ToolRegistry toolRegistry;
 
     public ChatService(ChatClient.Builder chatClientBuilder, SessionMemory sessionMemory,
@@ -578,15 +631,39 @@ public class ToolhubController {
         this.toolRegistry = toolRegistry;
     }
 
-    // chat(...) 签名变为 (String businessLine, String sessionId, String userId,
-    //                     String message, List<String> enabledTools)
-    // 方法内 .system(...) 之后、.user(...) 之前插入：
+    public Flux<ServerSentEvent<AgentEvent>> chat(String businessLine, String sessionId,
+                                                  String userId, String message,
+                                                  List<String> enabledTools) {
+        return chatClientBuilder.build()
+                .prompt()
+                .system(resolveSystemPrompt(businessLine))
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID,
+                        sessionMemory.conversationId(businessLine, sessionId)))
                 .tools(toolRegistry.resolve(businessLine, enabledTools))
+                .user(message)
+                .stream()
+                .content()                                        // Flux<String> 增量 token
+                .map(AgentEvent.TokenDelta::new)
+                .concatWithValues(new AgentEvent.Done())
+                .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
+    }
+
+    private String resolveSystemPrompt(String businessLine) {
+        return switch (businessLine) {
+            case "da" -> "你是数据分析助手，只执行只读 SQL 查询并解释结果。";
+            default -> "你是通用助手。";
+        };
+    }
+}
 ```
 
-（import 补 `demo.demo05.platform.tool.service.ToolRegistry`、`java.util.List`。）
+同时 `demo/demo05/platform/chat/controller/ChatController.java` 的 `ChatRequest` record 增加 `java.util.List<String> enabledTools` 字段、`chat.chat(...)` 调用透传该参数（这是 `ChatRequest` 全量形态）：
 
-在 `demo/demo05/platform/chat/controller/ChatController.java` 修改（`ChatRequest` record 增加 `java.util.List<String> enabledTools` 字段，`chat.chat(...)` 调用透传）。
+```java
+    public record ChatRequest(String businessLine, String sessionId,
+                              String userId, String message,
+                              java.util.List<String> enabledTools) {}
+```
 
 **✅ 立即验证**（先手动注册 da 工具——第 6 步会把这一步自动化）：
 
@@ -724,15 +801,17 @@ curl http://localhost:8081/demo05/toolhub/tools
 
 `demo/demo05/business/km/controller/KmToolsController.java` 与 `demo/demo05/business/km/config/KmLineConfig.java` 同构（路由 `/demo05/business/km/tools`、`businessLine` 换 `"km"`）。
 
-在 `demo/demo05/platform/chat/service/ChatService.java` 的 `resolveSystemPrompt` 补两个分支（增量演化——本步才用到）：
+在 `demo/demo05/platform/chat/service/ChatService.java` 把 `resolveSystemPrompt` 方法**整方法替换为**（补 cs/km 两个分支——本步才用到，零提前）：
 
 ```java
+    private String resolveSystemPrompt(String businessLine) {
         return switch (businessLine) {
             case "da" -> "你是数据分析助手，只执行只读 SQL 查询并解释结果。";
             case "cs" -> "你是客服助手，处理咨询与工单。";
             case "km" -> "你是知识管理助手，基于内部文档回答。";
             default -> "你是通用助手。";
         };
+    }
 ```
 
 **✅ 立即验证**：
