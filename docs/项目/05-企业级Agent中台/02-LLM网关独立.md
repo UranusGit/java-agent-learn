@@ -1,6 +1,8 @@
 # 项目 05：企业级 Agent 中台 — 02-LLM 网关独立
 
-> **定位**：第一次物理拆分——LLM 调用从单体中剥离为独立的 `llm-gateway` 服务，统一计量、密钥收口、模型路由。这是三座烟囱合并后的第一次架构红利兑现。**网关代码完整可手写**。
+> **定位**：第一次拆分——LLM 调用从单体中剥离为独立的**网关模块**，统一计量、密钥收口、模型路由。这是三座烟囱合并后的第一次架构红利兑现。**网关代码完整可手写**。
+>
+> **学习态 vs 生产态**（对照 [00-需求分析与架构设计 §3.1]）：生产态中网关是独立进程（独立 Spring Boot 应用 + 独立端口）；本篇学习态把它落为 `demo.demo05.gateway` 包——**同一进程内的逻辑网关**，业务侧通过「同进程自环」（OpenAI 客户端 base-url 指向本应用自己的 `http://localhost:8081`）完成收口。凭证验签、模型路由、流式透传、usage 窥探计量等全部网关核心逻辑**一行不少**；拆分为独立进程时只需把 base-url 的主机端口改为网关进程，业务代码零变更——这正是本篇要让你亲手验证的"拆分缝"。
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/01-微服务拆分与Agent部署 §LLM 网关]、[教程 04-企业级架构主干/07-成本治理与Token计量 §指标体系]、[教程 04-企业级架构主干/12-模型路由与降级]、[教程 04-企业级架构主干/02-全链路可观测性 §gen_ai 语义约定]」
 
@@ -11,8 +13,8 @@
 | 问 | 答 |
 |----|----|
 | **新增了什么需求** | 所有 LLM 调用必须经过网关；每次调用可归因（业务线/用户/会话）；密钥三个月轮换；按业务线配置不同模型与预算 |
-| **影响了哪些模块** | 新增独立服务 `llm-gateway`；`chat-core` 的 ChatModel 从"直连供应商"改为"调网关" |
-| **架构如何演进** | 单体直连 → 网关收口：`agent-platform → llm-gateway → 供应商`；网关统一鉴权/计量/路由 |
+| **影响了哪些模块** | 新增 `demo.demo05.gateway` 网关包（学习态；生产态为独立 `llm-gateway` 服务）；`chat-core` 的 ChatModel 从"直连供应商"改为"经网关" |
+| **架构如何演进** | 单体直连 → 网关收口：`chat-core → llm-gateway → 供应商`；网关统一鉴权/计量/路由 |
 | **上一版痛点是什么** | 成本黑箱（账单无法按业务线拆分）、密钥散乱、供应商锁定、单进程故障域混合 |
 
 由于走 OpenAI 兼容协议，这一步业务侧**零代码变更**（只改 base-url 配置），这正是当初选择 OpenAI 兼容路线的远见（ADR-005）。
@@ -26,14 +28,14 @@
 ```mermaid
 flowchart LR
     subgraph BEFORE["v1：直连"]
-        APP1["agent-platform 单体<br/>cs/km/da 模块"] -->|各自持有 Key| L1["DeepSeek"] & L2["OpenAI"] & L3["vLLM 内部"]
+        APP1["chat-core<br/>cs/km/da 模块"] -->|各自持有 Key| L1["DeepSeek"] & L2["OpenAI"] & L3["vLLM 内部"]
     end
 
     subgraph AFTER["v2：网关收口"]
-        APP2["agent-platform"] -->|"OpenAI 兼容协议<br/>+短期凭证"| GW["llm-gateway<br/>鉴权/计量/路由"]
+        APP2["chat-core"] -->|"OpenAI 兼容协议<br/>+短期凭证"| GW["gateway 包（学习态同进程）<br/>鉴权/计量/路由"]
         GW --> L1 & L2 & L3
-        GW -- "metrics(business_line标签)" --> M["Prometheus"]
-        GW -- "audit log" --> DB["计量库"]
+        GW -- "metrics(business_line标签)" --> M["Actuator 指标端点"]
+        GW -- "audit log" --> DB["计量日志"]
     end
 
     BEFORE -->|拆分| AFTER
@@ -41,10 +43,20 @@ flowchart LR
     style AFTER fill:#e8f5e9
 ```
 
+**为什么要先讲清"同进程自环"**（本篇学习态的关键机制，也是最容易迷惑的点）：
+
+- **原理**：OpenAI 兼容协议的本质是"HTTP + 特定 JSON 结构"。`spring-ai-starter-model-openai` 只关心 base-url 指向谁，不关心对端是远端进程还是本进程——把 base-url 指向 `http://localhost:8081`（本应用自己），请求就会经 loopback 网卡走一遍完整的 HTTP：客户端（OpenAI ChatModel）→ 服务端（网关 RouterFunction）→ 验签 → 路由 → WebClient 出网到真实供应商。
+- **这样做的收益**：业务侧"零代码变更"的教学点原样保留；网关的透传、窥探、计量代码与生产态**逐字节相同**——你练的就是生产代码。
+- **不这样做会怎样**：如果把网关降级成"业务进程内的一个工具类"（直接方法调用），鉴权/透传/流式处理的教学点全部失真，v5 跨服务 Trace、v8 容灾演练也没有了物理承接点。
+- **WebFlux 安全性**：loopback 自调用是两个独立的 Netty socket（客户端连接池 → 服务端 EventLoop），不存在同线程自阻塞死锁；全程非阻塞，与生产态行为一致。
+- **生产态拆分**：把 `gateway` 包整体搬进独立工程、独立端口，业务侧把 base-url 改成 `http://gateway-host:port`——仅此而已。
+
+> **学习态**：网关 = `demo.demo05.gateway` 包 + 8081 自环；**生产态**：`llm-gateway` 独立进程独立端口。接口缝 = OpenAI 兼容 HTTP 契约。
+
 ### 2.1 本节核对（架构演进图）
 
-- AFTER 图中三供应商的箭头全部从 `llm-gateway` 出发（收口完整）；`agent-platform` 不再直连任何供应商。
-- 网关出边仅三条：供应商转发 + Prometheus metrics + 计量库 audit log，无多余职责边（与 §3.1 职责表一致）。
+- AFTER 图中三供应商的箭头全部从网关出发（收口完整）；`chat-core` 不再直连任何供应商。
+- 网关出边仅三条：供应商转发 + Actuator 指标 + 计量日志，无多余职责边（与 §3.1 职责表一致）。
 
 ## 3. 网关设计
 
@@ -61,104 +73,50 @@ flowchart LR
 
 **边界设计原则**：网关是"数据面基础设施"，保持薄与稳；策略（路由规则本身）由配置驱动，v3 起接受 Control Plane 下发。
 
-### 3.2 `pom.xml`（网关基线）
+### 3.2 依赖增量（学习态单工程，不再有独立 pom）
+
+**先答三问**：本篇要新增什么依赖、为什么？
+
+- **`spring-boot-starter-actuator`（本篇必需）**：它是干什么的？——暴露 `/actuator/health`、`/actuator/metrics` 等运维端点，让 `MeterRegistry` 里的计数器能被查出来。为什么此刻需要？——网关的本轮使命是"计量收口"，计了量却看不见等于没计；v1 没有任何计量需求所以没引它，这就是"按迭代引入"的边界。学习态验证用 `/actuator/metrics`（JSON）即可，零额外组件。
+- **`micrometer-registry-prometheus`（推迟）**：Prometheus 格式指标端点属"观测栈建设"，v5 才是它的主场——本篇不引入（能晚则晚），届时再给完整依赖片段。
+
+「需在 pom.xml 中添加依赖」：
 
 ```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
-    <modelVersion>4.0.0</modelVersion>
-    <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.0</version>
-        <relativePath/>
-    </parent>
-    <groupId>com.acme</groupId>
-    <artifactId>llm-gateway</artifactId>
-    <version>1.0.0</version>
-    <name>llm-gateway</name>
-
-    <properties>
-        <java.version>21</java.version>
-    </properties>
-
-    <dependencies>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-webflux</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-actuator</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>io.micrometer</groupId>
-            <artifactId>micrometer-registry-prometheus</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.projectlombok</groupId>
-            <artifactId>lombok</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
-</project>
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-actuator</artifactId>
+</dependency>
 ```
 
-### 3.3 配置（两段式：`application.yaml` + `application-llm-gateway.yaml`）
+### 3.3 配置（增量进 `application-demo05.yaml`，不再新增配置文件）
+
+**为什么**：单工程学习态只有一套两段式配置（`application.yaml` + `application-demo05.yaml`）；网关是包不是进程，自然没有自己的配置文件。新增三项——actuator 端点暴露（查计量）、指标应用标签（多维聚合时区分应用）、以及两个网关密钥环境变量占位（不落明文，硬性规则 9）：
 
 ```yaml
-# application.yaml（全局骨架：仅 .env 导入 + profile 激活）
-spring:
-  config:
-    import: optional:file:.env[.properties]
-  profiles:
-    active: agenthub
-```
-
-```yaml
-# application-llm-gateway.yaml（llm-gateway 业务配置）
-spring:
-  application:
-    name: llm-gateway
-server:
-  port: 9090
+# application-demo05.yaml 追加
 management:
   endpoints:
     web:
       exposure:
-        include: health,prometheus
+        include: health,metrics
   metrics:
     tags:
-      application: llm-gateway
+      application: demo05
+
+# 网关密钥走环境变量（.env），yaml 中不出现明文：
+#   GATEWAY_CREDENTIAL_SECRET  凭证签名密钥（HMAC）
+#   GATEWAY_ADMIN_KEY          换取短期凭证的长期密钥
 ```
 
-### 3.4 启动类与路由装配
+### 3.4 网关路由装配（不再有独立启动类）
+
+**先答三问**：为什么这里没有 `LlmGatewayApplication`？——学习态单工程只有 `Demo05Application` 一个启动类（01 篇 §3.3）；网关是包，其 `@Configuration`/`@Component` 由包根启动类的组件扫描自动发现——**"多一个服务 = 多一个包"，而不是多一个 main 方法**。为什么用函数式路由？——见下方代码注释，这是全项目对"注解式 Controller"约定的唯一刻意偏离：
 
 ```java
-package com.acme.gateway;
+package demo.demo05.gateway;
 
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
-
-@SpringBootApplication
-public class LlmGatewayApplication {
-    public static void main(String[] args) {
-        SpringApplication.run(LlmGatewayApplication.class, args);
-    }
-}
-```
-
-```java
-package com.acme.gateway.config;
-
-import com.acme.gateway.web.LlmGatewayHandler;
+import demo.demo05.gateway.web.LlmGatewayHandler;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -170,7 +128,8 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 /**
  * 项目统一约定注解式 Controller；网关是唯一刻意偏离——代理透传场景需要直接控制
  * ServerRequest/ServerResponse 的流式响应体（DataBuffer 透传），函数式路由表达更直接。
- * 业务侧 Controller（01 篇 §3.11、03 篇 PolicyController 等）一律注解式。
+ * 业务侧 Controller（01 篇 §3.11、03 篇 policy 下发监听等）一律注解式。
+ * 生产态：整个 gateway 包搬入独立工程，本类原样带走。
  */
 @Configuration
 public class GatewayRoutes {
@@ -185,12 +144,14 @@ public class GatewayRoutes {
 
 ### 3.5 请求上下文 `GatewayContext.java`
 
+**先答三问**：①它是干什么的？——一次网关调用要打上四个归因标签（业务线/模型/供应商/会话），这个类把这些标签收敛到一个对象里，贯穿转发与计量全程。②为什么此刻需要？——v1 里 LLM 调用散在三处，没有统一归因载体；网关收口后所有调用经过同一个入口，才第一次"有地方"放这些标签。③为什么这么写？——普通 Web MVC 里可以用 ThreadLocal 存请求级状态，但 **WebFlux 铁律禁止 ThreadLocal**（一个 EventLoop 线程交替处理多个请求），所以用**显式参数传递**的不可变上下文对象，随调用链一路传下去。
+
 一次调用要打上四个标签（业务线/模型/供应商/会话）并在流式场景下不丢——所有归因状态收敛到一个响应式安全的上下文对象：
 
 ```java
-package com.acme.gateway.web;
+package demo.demo05.gateway.web;
 
-import com.acme.gateway.route.ModelRoute;
+import demo.demo05.gateway.route.ModelRoute;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -244,8 +205,10 @@ public final class GatewayContext {
 
 ### 3.6 鉴权：`security/CredentialVerifier.java`
 
+**先答三问**：①它是干什么的？——验证调用方递来的短期凭证（格式 `businessLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**业务线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，业务线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——三个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）。
+
 ```java
-package com.acme.gateway.security;
+package demo.demo05.gateway.security;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -305,8 +268,10 @@ public class CredentialVerifier {
 
 ### 3.7 模型路由：`route/ModelRoute.java` 与 `route/ModelRouter.java`
 
+**先答三问**：①它们是干什么的？——`ModelRoute` 是"一次路由决策的结果"（供应商、模型名、端点、密钥四元组）；`ModelRouter` 是决策器，按业务线查路由表。②为什么此刻需要？——痛点三"供应商锁定"：v1 各模块写死 DeepSeek；有了路由表，"给数据线换便宜模型"变成改一行配置。③为什么这么写？——路由表放在 `AtomicReference<Map>` 里整体替换而不是逐项改：读侧永远拿到一致的完整快照（不会读到改了一半的路由表）；`applyRoutes` 的注释预告了 v3 控制面下发——这里就是 03 篇要接入的接口缝。
+
 ```java
-package com.acme.gateway.route;
+package demo.demo05.gateway.route;
 
 public record ModelRoute(
         String supplier,     // "deepseek" | "openai" | "vllm"
@@ -317,7 +282,7 @@ public record ModelRoute(
 ```
 
 ```java
-package com.acme.gateway.route;
+package demo.demo05.gateway.route;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -349,20 +314,24 @@ public class ModelRouter {
 }
 ```
 
+> **初学者实操提示**：路由表里的 `vllm/internal-chat`（数据线走内部自建模型）是生产态的示例。你本地多半没有 vLLM——学习态把 `da` 那行改成 DeepSeek 或另一个你真实持有 Key 的供应商即可（比如把 `endpoint` 换成 `https://api.deepseek.com/v1`、`modelName` 换成 `deepseek-chat`）。路由表的结构与替换机制才是知识点，表内容随你的真实资源而定。
+
 ### 3.8 核心转发：`web/LlmGatewayHandler.java`
+
+**先答三问**：①它是干什么的？——网关的主处理器：验签 → 路由 → 注入真实供应商密钥转发 → 在透传流上"窥探" usage 尾包完成计量。②为什么此刻需要？——它是 v2 四个痛点（成本黑箱/密钥散乱/锁定/故障域）的集中解法落点：归因标签在这里打、供应商 Key 只在这里出现、模型在这里改写。③为什么这么写？——最难的不是转发是**流式计量**：SSE 响应必须边收边转发（不能等收完再给客户端，那就不是流式了），而 usage 在**流的最后一帧**——解法是在透传流上挂一个"窥探"算子（`map` 里只看不消费 DataBuffer），`doOnComplete` 时落账、`doOnCancel`（客户端断连）时记"计量丢失"。**DataBuffer 是引用计数对象，绝不能 `read()` 消费**（会移动读指针导致下游拿不到数据），窥探用 `asByteBuffer().duplicate()` 共享副本。
 
 网关最难的不是转发，是**归因**——一次调用要打上四个标签并在流式场景下不丢：
 
 ```java
-package com.acme.gateway.web;
+package demo.demo05.gateway.web;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.acme.gateway.route.ModelRoute;
-import com.acme.gateway.route.ModelRouter;
-import com.acme.gateway.security.CredentialVerifier;
+import demo.demo05.gateway.route.ModelRoute;
+import demo.demo05.gateway.route.ModelRouter;
+import demo.demo05.gateway.security.CredentialVerifier;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -500,8 +469,10 @@ public class LlmGatewayHandler {
 
 ### 3.9 短期凭证签发：`security/CredentialIssuer.java` + `web/CredentialIssuerController.java`
 
+**先答三问**：①它们是干什么的？——`CredentialIssuer` 用长期密钥换取 15 分钟短期凭证（验签逻辑与 §3.6 复用同一个 HMAC）；`CredentialIssuerController` 把它暴露成 HTTP 端点。②为什么此刻需要？——密钥收口的最后一环：供应商 Key 从此只活在网关进程里，业务进程只持有短期凭证（泄漏窗口 ≤ 15 分钟）。③为什么这么写？——签发前对长期密钥同样做常量时间比较；TTL 是显式常量（15 分钟，ADR-007 权衡安全时效与签发开销）；学习态下这个 Controller 跑在本应用 8081 上，生产态随 gateway 包搬走——你 curl 它拿凭证、再拿凭证打网关，与生产态流程完全一致。
+
 ```java
-package com.acme.gateway.security;
+package demo.demo05.gateway.security;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -538,9 +509,9 @@ public class CredentialIssuer {
 ```
 
 ```java
-package com.acme.gateway.web;
+package demo.demo05.gateway.web;
 
-import com.acme.gateway.security.CredentialIssuer;
+import demo.demo05.gateway.security.CredentialIssuer;
 
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -585,30 +556,31 @@ sequenceDiagram
     Note over Biz,Auth: 与教程 02-SpringAI核心机制/07-MCP协议 §Credential Vault 的区别：<br/>本方案签发的是网关私有凭证<br/>（不要求供应商认 JWT——真实 Key 只在网关出网时注入）
 ```
 
-### 3.10 agent-platform 接入（零代码变更）
+### 3.10 chat-core 接入（零代码变更 + 同进程自环）
 
-业务侧只改配置，把 base-url 指向网关、api-key 换成网关签发的短期凭证：
+业务侧只改配置：base-url 指向**本应用自己**（学习态自环，原理见 §2）、api-key 换成网关签发的短期凭证：
 
 ```yaml
+# application-demo05.yaml 修改原 spring.ai.openai 段
 spring:
   ai:
     openai:
-      base-url: http://localhost:9090     # 从直连 DeepSeek 改为网关
+      base-url: http://localhost:8081     # 学习态自环：指向本应用的网关路由；生产态改为网关进程地址
       api-key: ${GATEWAY_SHORT_TERM_CREDENTIAL}   # 短期凭证（含业务线签名）
       chat:
         model: default          # Spring AI 2.0.0：无 options 中缀；具体模型由网关按业务线路由，body 里的 model 被改写
 ```
 
-`spring-ai-starter-model-openai` 会把 api-key 作为 `Authorization: Bearer ...` 头发送——正好是网关凭证验签的读取位置。模块化单体内三条业务线各自持有独立凭证的细化（每个业务线一个 `ChatClient` Bean）留到 v6 命名空间强制注入时一并落地。
+**原理**：`spring-ai-starter-model-openai` 会把 api-key 作为 `Authorization: Bearer ...` 头发送——正好是网关凭证验签的读取位置；请求经 loopback 打到本应用 `/v1/chat/completions`（§3.4 GatewayRoutes），被网关验签、改写 model、注入真实供应商 Key 后出网。**生产态拆分 = 把 base-url 的 `localhost:8081` 换成网关进程地址，Java 代码一行不动**。模块化单体内三条业务线各自持有独立凭证的细化（每个业务线一个 `ChatClient` Bean）留到 v6 命名空间强制注入时一并落地。
 
 ### 3.11 本节测试与验证（网关转发/鉴权/路由/流式计量）
 
-**前置条件**：`GATEWAY_CREDENTIAL_SECRET`、`GATEWAY_ADMIN_KEY`、对应供应商 Key（`DEEPSEEK_API_KEY` 等）已 export；网关按 §3.2–3.9 手写并启动于 9090。
+**前置条件**：`GATEWAY_CREDENTIAL_SECRET`、`GATEWAY_ADMIN_KEY`、对应供应商 Key（`DEEPSEEK_API_KEY` 等）已 export；网关按 §3.2–3.9 手写并启动于 8081（与应用同进程，mvn spring-boot:run 即是网关）。
 
 **材料 A——签发短期凭证**：
 
 ```bash
-curl -X POST http://localhost:9090/credentials \
+curl -X POST http://localhost:8081/credentials \
   -H "Content-Type: application/json" \
   -d '{"businessLine":"cs","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}'
 # → {"value":"cs.1785690000000.<hmac>","expiresAt":1785690000000}
@@ -618,12 +590,19 @@ curl -X POST http://localhost:9090/credentials \
 **材料 B——网关代理探针**：
 
 ```bash
-curl -N -X POST "http://localhost:9090/v1/chat/completions" \
+curl -N -X POST "http://localhost:8081/v1/chat/completions" \
   -H "Authorization: Bearer $CRED_VALUE" -H "Content-Type: application/json" \
   -d '{"model":"default","messages":[{"role":"user","content":"你好"}],"stream":true}'
 ```
 
-**材料 C——计量核对**：`curl http://localhost:9090/actuator/prometheus | grep -E 'gateway\.llm\.requests|gen_ai\.client\.token\.usage'`
+**材料 C——计量核对**（学习态用 Actuator JSON 端点，Prometheus 端点 v5 才引入）：
+
+```bash
+curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=business_line:cs"
+# → {"name":"gateway.llm.requests","measurements":[{"statistic":"COUNT","value":1.0}],...}
+curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=business_line:cs"
+# → input/output 两个 COUNT（按 gen_ai.token.type 标签区分），值 = 尾包 usage 帧的 token 数
+```
 
 **步骤与断言**：
 
@@ -633,7 +612,7 @@ curl -N -X POST "http://localhost:9090/v1/chat/completions" \
 | 2 | 材料A 用错误长期密钥重试 | 401/SecurityException「长期密钥错误」，不签发 |
 | 3 | 材料B 代理（cs 凭证） | SSE 流正常返回；body 内 model 被改写为 deepseek-chat（§3.5 rewriteBodyFor） |
 | 4 | 材料B 用伪造/过期凭证 | 验签失败拒绝转发（格式/签名/过期三分支，§3.6） |
-| 5 | 材料C 计量核对 | `gateway.llm.requests{business_line="cs",...}` +1；`gen_ai.client.token.usage` 的 input/output 计数增量 = 尾包 usage 帧值 |
+| 5 | 材料C 计量核对 | `gateway.llm.requests`（business_line=cs）COUNT +1；`gen_ai.client.token.usage` 的 input/output 计数增量 = 尾包 usage 帧值 |
 | 6 | 材料B 中途 Ctrl+C 断连且未收到 usage 尾包 | `gateway.llm.usage.missed{business_line="cs"}` +1（ADR-006：记丢失不估算） |
 | 7 | 换 `businessLine:"da"` 签发并代理 | 路由到 vllm/internal-chat（§3.7 路由表）；`model` 标签为 internal-chat |
 
@@ -663,7 +642,7 @@ curl -N -X POST "http://localhost:9090/v1/chat/completions" \
 | 1 | agent-platform 按 §3.10 改 yaml 指向网关，跑一轮 `/da/chat` | 端到端 SSE 正常；`gateway.llm.requests` 按 da 归因（业务侧零代码变更，验收项 1/5） |
 | 2 | 对比当日供应商账单与 `gen_ai.client.token.usage` 汇总 | 误差 < 1%；`usage.missed` 占比 < 0.1%（验收项 1/4） |
 | 3 | 检查业务进程环境与 heap | 无供应商 Key 明文（只有 15 分钟短期凭证，验收项 3） |
-| 4 | Grafana/PromQL 按三标签聚合日报 | business_line/model/supplier 三维均可出数（验收项 2） |
+| 4 | 按 business_line/model/supplier 三标签查 `/actuator/metrics` | 三维均可出数（验收项 2）；生产态接 Prometheus 后同样三标签聚合（v5） |
 
 **失败排查**：账单对不平 → 优先查 `usage.missed` 与非流式路径未计量；业务进程出现供应商 Key → 业务侧 yaml 未按 §3.10 替换 api-key。
 
