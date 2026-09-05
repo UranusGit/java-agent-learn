@@ -2207,7 +2207,7 @@ curl -X PUT http://localhost:8081/controlplane/policy/routes \
 
 | # | 操作 | 预期（PASS 判据） |
 |---|------|------------------|
-| 1 | `mvn clean package` | 编译通过（全项目验证纪律：验证走接口不走单测；01 篇 ArchUnit 依赖规则同时守卫——数据面只 import `controlplane.*.api`，无对 internal 的新增依赖） |
+| 1 | `mvn clean package` | 编译通过（全项目验证纪律：验证走接口不走单测；依赖纪律人工核对——数据面只 import `controlplane.*.api`，无对 internal 的新增依赖） |
 | 2 | 同时改 Prompt（发布新版，步骤 4）+ 策略（PUT 路由，步骤 7）+ 配置（PUT 开关，步骤 8），观察三个数据面组件 | 三通道各自按时效生效（Prompt/配置 ≤30s、策略即时），互不干扰 |
 | 3 | 发布新 Prompt 后立即发 da 线对话 | ≤30s 后对话使用新提示词（步骤 1 消费方改造生效）；策略 PUT 后网关日志即时确认走新路由（步骤 7 即时生效） |
 | 4 | 回滚 Prompt 版本 | <1 分钟内业务侧回到旧提示词（验收项 1） |

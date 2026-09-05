@@ -435,7 +435,7 @@ public class DataAnalyticsTools {
 
 （import 补 `demo.demo05.business.da.internal.DataAnalyticsTools`、`java.util.List`。）
 
-**注意**：`platform`（internal）引了 `business`（internal）——这是**故意的临时违规**，下一步的注册表会消除它，第 9 步的人工核对清单就是守这类规则的。
+**注意**：`platform`（internal）引了 `business`（internal）——这是**故意的临时违规**，下一步的注册表会消除它，第 9 步的人工核对清单守的就是这类规则。
 
 **✅ 立即验证**：
 
