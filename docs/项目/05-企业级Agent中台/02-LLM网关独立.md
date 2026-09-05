@@ -823,7 +823,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
     }
 ```
 
-（import 补 `com.fasterxml.jackson.core.JsonProcessingException`、`com.fasterxml.jackson.databind.JsonNode`、`com.fasterxml.jackson.databind.ObjectMapper`、`java.nio.ByteBuffer`、`java.nio.charset.StandardCharsets`、`java.util.concurrent.atomic.AtomicReference`。）
+（import 补 `tools.jackson.core.JacksonException`、`tools.jackson.databind.JsonNode`、`tools.jackson.databind.ObjectMapper`、`java.nio.ByteBuffer`、`java.nio.charset.StandardCharsets`、`java.util.concurrent.atomic.AtomicReference`。）
 
 类内追加三个私有方法：
 
@@ -849,7 +849,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
             if (usage.isMissingNode()) return null;
             return new Usage(usage.path("prompt_tokens").asLong(0),
                     usage.path("completion_tokens").asLong(0));
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             return null;
         }
     }
@@ -903,7 +903,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=bus
 
 ### 步骤 7：模型路由（换业务线 = 换供应商）
 
-**为什么**（三问）：①`ModelRoute`/`ModelRouter` 是干什么的？——前者是"一次路由决策的结果"（供应商、模型名、端点、密钥四元组）；后者是决策器，按业务线查路由表。②为什么此刻需要？——痛点三"供应商锁定"：v1 各模块写死 DeepSeek；有了路由表，"给数据线换便宜模型"变成改一行配置。③为什么这么写？——路由表放在 `AtomicReference<Map>` 里整体替换而不是逐项改：读侧永远拿到一致的完整快照（不会读到改了一半的路由表）；`applyRoutes` 的注释预告了 v3 控制面下发——这里就是 03 篇要接入的接口缝。
+**为什么**（三问）：①`ModelRoute`/`ModelRouter` 是干什么的？——前者是"一次路由决策的结果"（供应商、模型名、端点、密钥四元组）；后者是决策器，按业务线查路由表。②为什么此刻需要？——痛点三"供应商锁定"：v1 各模块写死 DeepSeek；有了路由表，"给数据线换便宜模型"变成改一行配置。③为什么这么写？——路由表放在 `AtomicReference<Map>` 里整体替换而不是逐项改：读侧永远拿到一致的完整快照（不会读到改了一半的路由表）；`applyRoutes` 的注释预告了 v3 控制面下发——这里就是 03 篇控制面 HTTP 下发路由表的落点。
 
 `demo/demo05/gateway/service/ModelRoute.java`：
 
@@ -1030,14 +1030,14 @@ public class ModelRouter {
                 ((ObjectNode) root).put("model", modelName);
                 return objectMapper.writeValueAsString(root);
             }
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             // 非 JSON（或空体）：原样透传，路由只换 endpoint/key
         }
         return originalBody;
     }
 ```
 
-（import 补 `com.fasterxml.jackson.databind.node.ObjectNode`。）
+（import 补 `tools.jackson.databind.node.ObjectNode`。）
 
 **✅ 立即验证**（按实操提示把 `da` 行改为真实持有的供应商后）：
 
@@ -1127,4 +1127,4 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 ### 8.1 本节核对（v2 痛点衔接）
 
 - 三条痛点与本篇实现一致：路由表确在网关本地（步骤 7 `AtomicReference` 本地表）、提示词确在业务侧 switch 常量（01 篇步骤 3/8）、配置确无版本化机制。
-- 三条痛点均能由 03 篇 Control Plane 解答（配置集中/版本化/灰度）；`applyRoutes` 接口缝（步骤 7）就是控制面下发路由表的落点。
+- 三条痛点均能由 03 篇 Control Plane 解答（配置集中/版本化/灰度）；`applyRoutes` 路由表写入点（步骤 7）就是控制面下发路由表的落点。
