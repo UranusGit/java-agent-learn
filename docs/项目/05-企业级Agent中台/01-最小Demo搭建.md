@@ -1,6 +1,8 @@
 # 项目 05：企业级 Agent 中台 — 01-最小 Demo：模块化单体
 
-> **定位**：把三条业务线的 Agent 能力装进**一个模块化单体**——用包边界与依赖规则代替服务边界，为后续拆分铺设"预切割线"。本篇刻意不引入任何分布式组件，**所有代码完整可手写（一行不省略）**。本篇同时是全项目「学习态」的锚点：全部代码在**一个包 `demo.demo05`** 内、单应用、端口 8081、单 profile `demo05`（与 [00-需求分析与架构设计 §3.1] 的学习态/生产态映射一致）。
+> **定位**：把三条业务线的 Agent 能力装进**一个模块化单体**——用包边界与依赖规则代替服务边界，为后续拆分铺设"预切割线"。本篇刻意不引入任何分布式组件。**本篇是全项目「学习态」的锚点：一个包 `demo.demo05`、单应用、端口 8081、单 profile `demo05`**（与 [00-需求分析与架构设计 §3.1] 一致）。
+>
+> **本篇组织 = 步骤流**：9 个步骤，每步一小段代码（≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现。
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/01-微服务拆分与Agent部署 §模块化单体]、[教程 00-基础与核心/01-Spring-AI框架入门]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 00-基础与核心/03-工具调用]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
@@ -12,174 +14,68 @@
 
 | 问 | 答 |
 |----|----|
-| **新增了什么需求** | 三条业务线的 Agent 能力合并进**一个模块化单体**，用包边界与依赖规则验证"预切割线"（为后续拆分铺路） |
+| **新增了什么需求** | 三条业务线的 Agent 能力合并进**一个模块化单体**，用包边界与依赖规则验证"预切割线" |
 | **影响了哪些模块** | 全新代码库（从三座烟囱起步，无既有模块可影响） |
 | **架构如何演进** | v0 三座烟囱 → v1 模块化单体（一个应用、三业务模块 + 平台模块 + 组装根） |
-| **上一版痛点是什么** | **首迭代豁免**——无上一版本；驱动力是三座烟囱现状（三份 Key、三套计量、工具重复、审计不过） |
+| **上一版痛点是什么** | **首迭代豁免**——驱动力是三座烟囱现状（三份 Key、三套计量、工具重复、审计不过） |
 
-### 1.2 演进策略：先模块化单体、后拆分
+### 1.2 演进策略：先模块化单体、后拆分（ADR-001）
 
-本项目的演进策略（ADR-001）：**边界先在单体内验证，再物理拆分**。理由：
-
-1. 三条业务线的边界此时只是 CTO 办公室的想象——哪个工具该共享、哪段 Prompt 该统一，只有代码跑起来才知道
+1. 三条业务线的边界此时只是想象——哪段 Prompt 该统一，只有代码跑起来才知道
 2. 单体内的边界重构成本是一次包结构调整；微服务间的边界重构成本是数据迁移+双写+回滚预案
-3. 模块化单体的"依赖规则"就是未来微服务的"调用契约"——投资不浪费
+3. 单体内的"依赖规则"就是未来微服务的"调用契约"——投资不浪费
 
-> 拆分时机的判断信号（何时必须拆）见 [教程 04-企业级架构主干/01-微服务拆分与Agent部署 §8.1 拆还是不拆？]，本项目的实际触发点在迭代二之前揭晓。
+> 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**）：
+>
+> ```
+> demo.demo05
+> ├── ApplicationDemo05.java   # 步骤 1
+> ├── platform/
+> │   ├── chat/api+internal/   # 步骤 3 起
+> │   ├── tool/api+internal/   # 步骤 6 起
+> │   └── memory/api+internal/ # 步骤 4 起
+> ├── business/
+> │   ├── da/api+internal/     # 步骤 2 起
+> │   ├── cs/api+internal/     # 步骤 7-8
+> │   └── km/api+internal/     # 步骤 8
+> └── bootstrap/               # 步骤 4 起（组装根）
+> ```
 
-### 1.3 本节核对（为什么是模块化单体）
+---
 
-- 三条理由与 ADR-001（[00-需求分析与架构设计 §4]）口径一致：边界先验证、重构成本对比、依赖规则即未来契约。
-- 拆分信号引用了 [教程 02-SpringAI核心机制/02-Agent状态管理 §8.1]，且本篇确实未引入任何分布式组件（无注册中心/远程调用）。
+## 2. 动手前：工程基线确认（2 分钟）
 
-## 2. 模块化单体设计
-
-### 2.1 模块划分与依赖规则
-
-```mermaid
-flowchart TB
-    subgraph APP["agent-platform（单体应用）"]
-        subgraph BIZ["业务模块（互不依赖）"]
-            CS["customer-service 客服"]
-            KM["knowledge-mgmt 知识"]
-            DA["data-analytics 数据"]
-        end
-        subgraph PLATFORM["平台模块（被业务依赖）"]
-            CHAT["chat-core<br/>ChatClient 封装"]
-            TOOLM["tool-core<br/>工具注册"]
-            MEM["memory-core<br/>会话记忆"]
-            VEC["vector-core<br/>RAG"]
-        end
-        subgraph INFRA["基础设施"]
-            OTEL["观测切面"]
-            LIMIT["限流兜底"]
-        end
-    end
-
-    CS --> CHAT & TOOLM & MEM
-    KM --> CHAT & VEC & MEM
-    DA --> CHAT & TOOLM
-    TOOLM --> INFRA
-    CHAT --> INFRA
-
-    style BIZ fill:#e3f2fd
-    style PLATFORM fill:#e8f5e9
-    style INFRA fill:#f5f5f5
-```
-
-**依赖铁律**（由 ArchUnit 在 CI 中强制）：
-1. 业务模块之间**零依赖**（CS 不能 import KM 的任何类）——未来拆分的预切割线
-2. 业务模块只能依赖平台模块的 **API 包**（`*.api`），不能依赖 `*.internal`
-3. 平台模块间单向依赖：chat-core → tool-core/mem-core（chat 编排工具与记忆，不反向）
-
-### 2.2 模块结构
-
-```
-demo.demo05
-├── ApplicationDemo05.java   # 启动类放在包根：@SpringBootApplication 默认扫描本包及全部子包
-├── platform/
-│   ├── chat/
-│   │   ├── api/       # AgentChatService（业务可用的门面）
-│   │   └── internal/  # ChatClient 构建细节
-│   ├── tool/api/      # ToolRegistry.register()/invoke()
-│   ├── memory/api/    # SessionMemory
-│   └── vector/api/    # KnowledgeBase
-├── business/
-│   ├── cs/api+internal/
-│   ├── km/api+internal/
-│   └── da/api+internal/
-└── bootstrap/         # 组装根：Spring 配置、模块装配（后续迭代的 gateway/、controlplane/ 等包按需新增）
-```
-
-### 2.3 本节核对（模块划分与依赖规则）
-
-| # | 核对项 | 判据 |
-|---|--------|------|
-| 1 | 模块图中业务模块（CS/KM/DA）之间无边 | 无任何 CS→KM 类箭头 |
-| 2 | 三条依赖铁律与 §3.12 ArchitectureTest 的两条测试可对应 | 铁律 1、2 有测试覆盖（铁律 3 靠 review/包结构） |
-| 3 | 包结构与铁律一致 | 业务代码只 import `platform.*.api`，未 import `*.internal` |
-
-## 3. 完整代码（照抄即可，一行不省略）
-
-### 3.1 `pom.xml`（v1 基线——后续迭代在此之上增量）
+你已有单工程仓库（pom 由 spring-boot-starter-parent 4.1.0 管理）。确认 `pom.xml` 中有：
 
 ```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
-    <modelVersion>4.0.0</modelVersion>
-    <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.0</version>
-        <relativePath/>
-    </parent>
-    <groupId>demo</groupId>
-    <artifactId>demo</artifactId>
-    <version>1.0.0</version>
-    <name>demo</name>
-    <description>企业级 Agent 中台 — 模块化单体（demo05）</description>
-
-    <properties>
-        <java.version>21</java.version>
-        <archunit.version>1.3.0</archunit.version>
-    </properties>
-
-    <dependencyManagement>
-        <dependencies>
-            <dependency>
-                <groupId>org.springframework.ai</groupId>
-                <artifactId>spring-ai-bom</artifactId>
-                <version>2.0.0</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
-
-    <dependencies>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-webflux</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-model-openai</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.projectlombok</groupId>
-            <artifactId>lombok</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>com.tngtech.archunit</groupId>
-            <artifactId>archunit-junit5</artifactId>
-            <version>${archunit.version}</version>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
-
-    <build>
-        <plugins>
-            <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-            </plugin>
-        </plugins>
-    </build>
-</project>
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-webflux</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.springframework.ai</groupId>
+    <artifactId>spring-ai-starter-model-openai</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.projectlombok</groupId>
+    <artifactId>lombok</artifactId>
+    <optional>true</optional>
+</dependency>
 ```
 
-### 3.2 配置（两段式：`application.yaml` + `application-demo05.yaml`）
+以及 `dependencyManagement` 里的 `spring-ai-bom` 2.0.0（没有就补上）。**ArchUnit 本篇第 9 步才引入**——现在引了也没东西可守。
+
+---
+
+## 3. 步骤流（抄一步、跑一步）
+
+### 步骤 1：应用骨架跑起来
+
+**为什么**：`application.yaml` 只放全局骨架（`.env` 导入 + profile 激活），业务配置放 `application-demo05.yaml`——**profile 名必须与配置文件名一致**，否则配置整份不生效（本项目曾踩过的真实缺陷）。启动类放包根，`@SpringBootApplication` 的组件扫描才能覆盖全部子包（放错层级 = 兄弟包 Bean 全失踪，单工程多包组织最常见翻车点）。
+
+`src/main/resources/application.yaml`（全局骨架）：
 
 ```yaml
-# application.yaml（全局骨架：仅 .env 导入 + profile 激活）
 spring:
   config:
     import: optional:file:.env[.properties]
@@ -187,8 +83,9 @@ spring:
     active: demo05
 ```
 
+`src/main/resources/application-demo05.yaml`（业务配置，新建）：
+
 ```yaml
-# application-demo05.yaml（demo05 业务配置）
 spring:
   application:
     name: demo05
@@ -202,9 +99,7 @@ server:
   port: 8081
 ```
 
-### 3.3 `ApplicationDemo05.java`（包根）
-
-**原理先讲一句**：`@SpringBootApplication` 内含 `@ComponentScan`，默认扫描**启动类所在包及其全部子包**。启动类放在 `demo.demo05` 根，则 `platform/`、`business/`、`bootstrap/` 下的所有 `@Component`/`@Service`/`@Configuration` 都会被自动发现——启动类放错层级（比如放进 `bootstrap/`）会导致兄弟包的 Bean 全部失踪，这是单工程多包组织最常见的启动翻车点。
+`demo/demo05/ApplicationDemo05.java`：
 
 ```java
 package demo.demo05;
@@ -220,183 +115,135 @@ public class ApplicationDemo05 {
 }
 ```
 
-### 3.4 平台门面：`platform/chat/api/AgentChatService.java`
+**✅ 立即验证**：
 
-业务模块唯一入口，`ChatCommand` 承载"命名空间的雏形"（businessLine）。
+```bash
+export DEEPSEEK_API_KEY=sk-xxx
+mvn spring-boot:run
+```
+
+预期启动日志出现（端口是 8081 而非默认 8080，说明 profile 生效）：
+
+```
+Started ApplicationDemo05 in 2.3 seconds
+Netty started on port 8081
+```
+
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo05` 与文件名 `application-demo05.yaml` 是否逐字一致。
+
+---
+
+### 步骤 2：数据线的第一个端点（不碰 AI）
+
+**为什么**：先建最薄的一层 HTTP 壳，把"请求能进来"验证掉，再谈 AI。`business/da` 是数据线（Text2SQL）的包，`api/` 放对外 Controller——Controller 依赖越少越好（薄到未来拆分时直接连壳搬走）。
+
+`demo/demo05/business/da/api/DataAnalyticsAgent.java`：
 
 ```java
-package demo.demo05.platform.chat.api;
+package demo.demo05.business.da.api;
 
 import java.util.List;
 
-import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
-import reactor.core.publisher.Flux;
+@RestController
+@RequestMapping("/da")
+public class DataAnalyticsAgent {
 
-/** chat-core 门面：业务模块唯一的对话入口。 */
-public interface AgentChatService {
-
-    Flux<ServerSentEvent<AgentEvent>> chat(ChatCommand command);
-
-    record ChatCommand(
-            String businessLine,        // "cs" | "km" | "da" —— 命名空间的雏形
-            String sessionId,
-            String userId,
-            String message,
-            List<String> enabledTools   // 业务声明的工具集
-    ) {}
+    /** 数据线声明的工具集（此刻只是静态清单，第 5 步才有真工具）。 */
+    @GetMapping("/tools")
+    public List<String> enabledTools() {
+        return List.of("sql.query", "schema.describe");
+    }
 }
 ```
 
-### 3.5 事件协议：`platform/chat/api/AgentEvent.java`
+**✅ 立即验证**（应用保持运行，改完等热加载或重启）：
+
+```bash
+curl http://localhost:8081/da/tools
+```
+
+预期输出：
+
+```
+["sql.query","schema.describe"]
+```
+
+---
+
+### 步骤 3：最小对话闭环（AI 回复，无工具无记忆）
+
+**为什么**：先用最少代码打通"HTTP → ChatClient → SSE 流"。三个小类各司其职：`AgentEvent` 是返回给前端的事件协议（sealed interface = 编译期穷尽所有事件类型）；`AgentChatService` 是业务模块唯一的对话门面（接口先行，未来记忆/工具都从实现类里长出来，接口不动）；`DefaultAgentChatService` 是它的实现。提示词本步只写 `da` 一条（`cs/km` 第 8 步用到时再加——零提前）。
+
+`demo/demo05/platform/chat/api/AgentEvent.java`：
 
 ```java
 package demo.demo05.platform.chat.api;
 
-/** Agent 事件协议（v1 最小形态：增量 token / 完成 / 错误）。 */
+/** Agent 事件协议（v1 最小形态：增量 token / 完成）。 */
 public sealed interface AgentEvent {
 
     record TokenDelta(String delta) implements AgentEvent {}
 
     record Done() implements AgentEvent {}
-
-    record Failed(String message) implements AgentEvent {}
 }
 ```
 
-### 3.6 工具注册 API：`platform/tool/api/ToolRegistry.java`
+`demo/demo05/platform/chat/api/AgentChatService.java`：
 
 ```java
-package demo.demo05.platform.tool.api;
+package demo.demo05.platform.chat.api;
 
-import java.util.List;
+import org.springframework.http.codec.ServerSentEvent;
 
-import org.springframework.ai.tool.ToolCallback;
+import reactor.core.publisher.Flux;
 
-/** tool-core 门面：按业务线解析可用工具（v1 进程内，v4 起改为远程 MCP 客户端）。 */
-public interface ToolRegistry {
+/** chat 门面：业务模块唯一的对话入口。 */
+public interface AgentChatService {
 
-    /** 按业务线 + 声明的工具集过滤出可调用的 ToolCallback。 */
-    List<ToolCallback> resolve(String businessLine, List<String> requestedTools);
+    Flux<ServerSentEvent<AgentEvent>> chat(ChatCommand command);
+
+    record ChatCommand(
+            String businessLine,        // "da"（cs/km 第 8 步启用）
+            String sessionId,
+            String userId,
+            String message
+    ) {}
 }
 ```
 
-### 3.7 记忆 API：`platform/memory/api/SessionMemory.java`
-
-```java
-package demo.demo05.platform.memory.api;
-
-import java.util.List;
-
-import org.springframework.ai.chat.messages.Message;
-
-/** memory-core 门面：会话记忆，按业务线命名空间隔离。 */
-public interface SessionMemory {
-
-    /** 生成带命名空间的会话键（v1 起就是 "cs:xxx" 形态，v6 改由 Context 强制注入）。 */
-    String conversationId(String businessLine, String sessionId);
-
-    void add(String businessLine, String sessionId, List<Message> messages);
-
-    List<Message> get(String businessLine, String sessionId, int lastN);
-
-    void clear(String businessLine, String sessionId);
-}
-```
-
-### 3.8 记忆实现：`platform/memory/internal/ChatMemorySessionMemory.java`
-
-```java
-package demo.demo05.platform.memory.internal;
-
-import java.util.List;
-
-import demo.demo05.platform.memory.api.SessionMemory;
-
-import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.stereotype.Component;
-
-/** 委托 Spring AI ChatMemory，会话键带命名空间前缀。 */
-@Component
-public class ChatMemorySessionMemory implements SessionMemory {
-
-    private final ChatMemory chatMemory;
-
-    public ChatMemorySessionMemory(ChatMemory chatMemory) {
-        this.chatMemory = chatMemory;
-    }
-
-    @Override
-    public String conversationId(String businessLine, String sessionId) {
-        return businessLine + ":" + sessionId;   // 命名空间隔离（同一 sessionId 跨业务线互不可见）
-    }
-
-    @Override
-    public void add(String businessLine, String sessionId, List<Message> messages) {
-        chatMemory.add(conversationId(businessLine, sessionId), messages);
-    }
-
-    @Override
-    public List<Message> get(String businessLine, String sessionId, int lastN) {
-        // ChatMemory.get(String) 单参（2.0 无 lastN 重载）；窗口裁剪由 MessageWindowChatMemory.maxMessages 完成
-        return chatMemory.get(conversationId(businessLine, sessionId));
-    }
-
-    @Override
-    public void clear(String businessLine, String sessionId) {
-        chatMemory.clear(conversationId(businessLine, sessionId));
-    }
-}
-```
-
-### 3.9 chat-core 实现：`platform/chat/internal/DefaultAgentChatService.java`
+`demo/demo05/platform/chat/internal/DefaultAgentChatService.java`：
 
 ```java
 package demo.demo05.platform.chat.internal;
 
-import java.util.List;
-
 import demo.demo05.platform.chat.api.AgentChatService;
 import demo.demo05.platform.chat.api.AgentEvent;
-import demo.demo05.platform.memory.api.SessionMemory;
-import demo.demo05.platform.tool.api.ToolRegistry;
 
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
 
 import reactor.core.publisher.Flux;
 
-/** Spring AI 2.0.0 —— ChatClient 编排：系统提示词/工具/记忆全部作为参数注入，代码零分支。
- *  项目约定：统一构造器注入（Spring 按构造器自动装配，无需 @Autowired）——本篇起全项目一致，不再逐处标注。 */
+/** 统一构造器注入（Spring 自动装配，无需 @Autowired）——全项目约定。 */
 @Service
 public class DefaultAgentChatService implements AgentChatService {
 
     private final ChatClient.Builder chatClientBuilder;
-    private final ToolRegistry toolRegistry;
-    private final SessionMemory sessionMemory;
 
-    public DefaultAgentChatService(ChatClient.Builder chatClientBuilder,
-                                   ToolRegistry toolRegistry,
-                                   SessionMemory sessionMemory) {
+    public DefaultAgentChatService(ChatClient.Builder chatClientBuilder) {
         this.chatClientBuilder = chatClientBuilder;
-        this.toolRegistry = toolRegistry;
-        this.sessionMemory = sessionMemory;
     }
 
     @Override
     public Flux<ServerSentEvent<AgentEvent>> chat(ChatCommand cmd) {
-        List<ToolCallback> tools = toolRegistry.resolve(cmd.businessLine(), cmd.enabledTools());
-
         return chatClientBuilder.build()
                 .prompt()
-                .system(resolveSystemPrompt(cmd.businessLine()))   // v1：本地常量；v3 起改由 prompt-service 下发
-                .tools(tools)
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID,
-                        sessionMemory.conversationId(cmd.businessLine(), cmd.sessionId())))
+                .system(resolveSystemPrompt(cmd.businessLine()))
                 .user(cmd.message())
                 .stream()
                 .content()                                        // Flux<String> 增量 token
@@ -408,25 +255,93 @@ public class DefaultAgentChatService implements AgentChatService {
     private String resolveSystemPrompt(String businessLine) {
         return switch (businessLine) {
             case "da" -> "你是数据分析助手，只执行只读 SQL 查询并解释结果。";
-            case "cs" -> "你是客服助手，处理咨询与工单。";
-            case "km" -> "你是知识管理助手，基于内部文档回答。";
             default -> "你是通用助手。";
         };
     }
 }
 ```
 
-**零分支原则**：业务线差异（系统提示词、工具集）全部作为参数注入——`if (businessLine.equals("cs"))` 是模块化单体最常见的腐蚀起点，本项目用 `switch` 表达式收敛到数据（提示词字符串），而非散落的控制流。
+`DataAnalyticsAgent` 追加对话端点（在类内新增，import 补 `demo.demo05.platform.chat.api.AgentChatService/AgentEvent`、`org.springframework.http.MediaType`、`web.bind.annotation.PostMapping/RequestBody`、`reactor.core.publisher.Flux`）：
 
-### 3.10 组装根：`bootstrap/PlatformConfig.java` 与 `bootstrap/ToolWiringConfig.java`
+```java
+    private final AgentChatService chat;
 
-平台基础设施装配（ChatMemory 内存实现 + 各业务线工具注册）。**工具装配必须在 bootstrap**——因为业务模块（`business/da`）不能依赖平台 internal，而平台 internal 也不该反向依赖业务模块，只有组装根能同时看见两者：
+    public DataAnalyticsAgent(AgentChatService chat) {
+        this.chat = chat;
+    }
+
+    @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
+        return chat.chat(new AgentChatService.ChatCommand(
+                "da", req.sessionId(), req.userId(), req.message()));
+    }
+
+    public record ChatRequest(String sessionId, String userId, String message) {}
+```
+
+**✅ 立即验证**：
+
+```bash
+curl -N -X POST "http://localhost:8081/da/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"sessionId":"s1","userId":"u1","message":"用一句话介绍你自己"}'
+```
+
+预期输出（SSE 流，delta 内容因模型而异）：
+
+```
+data:{"delta":"我是"}
+data:{"delta":"数据分析"}
+data:{"delta":"助手。"}
+```
+
+失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；连接被拒 → 应用没起；401/模型错误 → `DEEPSEEK_API_KEY` 未 export。
+
+---
+
+### 步骤 4：会话记忆（连问两轮记得上一句）
+
+**为什么**：没有记忆，每轮对话都是失忆重启。Spring AI 2.0.0 的会话记忆三件套：`ChatMemory`（内存仓库 + 消息窗口）、我们的 `SessionMemory` 门面（把"业务线命名空间"藏进会话键——`da:s1` 与 `cs:s1` 互不可见，这是未来 v6 隔离的雏形）、ChatClient 的 `advisor` 挂接（`ChatMemory.CONVERSATION_ID` 参数告诉 advisor 本轮属于哪个会话）。
+
+`demo/demo05/platform/memory/api/SessionMemory.java`：
+
+```java
+package demo.demo05.platform.memory.api;
+
+/** 会话记忆门面：按业务线命名空间隔离。 */
+public interface SessionMemory {
+
+    /** 生成带命名空间的会话键（"da:s1" 形态）。 */
+    String conversationId(String businessLine, String sessionId);
+}
+```
+
+`demo/demo05/platform/memory/internal/ChatMemorySessionMemory.java`：
+
+```java
+package demo.demo05.platform.memory.internal;
+
+import demo.demo05.platform.memory.api.SessionMemory;
+
+import org.springframework.stereotype.Component;
+
+/** 命名空间键；本步只暴露 conversationId，读写由 ChatMemory advisor 完成。 */
+@Component
+public class ChatMemorySessionMemory implements SessionMemory {
+
+    @Override
+    public String conversationId(String businessLine, String sessionId) {
+        return businessLine + ":" + sessionId;   // 同一 sessionId 跨业务线互不可见
+    }
+}
+```
+
+`demo/demo05/bootstrap/PlatformConfig.java`：
 
 ```java
 package demo.demo05.bootstrap;
 
 import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -436,70 +351,141 @@ public class PlatformConfig {
 
     @Bean
     public ChatMemory chatMemory() {
-        // Spring AI 2.0.0 官方自动装配仅提供 InMemoryChatMemoryRepository（Jdbc/Redis 仓库是更高版本才有的，
-        // 本地 2.0.0 jar 中不存在，见 [附录 05-SpringAI2-API基准 §2.2]）；v1 用内存
+        // Spring AI 2.0.0 官方仅内存仓库（Jdbc/Redis 仓库是更高版本才有，本地 jar 不存在）
         return MessageWindowChatMemory.builder()
-                .chatMemoryRepository(new InMemoryChatMemoryRepository())
                 .maxMessages(20)
                 .build();
     }
 }
 ```
 
+`DefaultAgentChatService` 改造（新增字段/构造参数，chat 方法内 `.system(...)` 之后插一行）：
+
 ```java
-package demo.demo05.bootstrap;
+    private final SessionMemory sessionMemory;
 
-import java.util.List;
-import java.util.Map;
-
-import demo.demo05.business.cs.internal.CustomerServiceTools;
-import demo.demo05.business.km.internal.KnowledgeMgmtTools;
-import demo.demo05.business.da.internal.DataAnalyticsTools;
-import demo.demo05.platform.tool.api.ToolRegistry;
-import demo.demo05.platform.tool.internal.DefaultToolRegistry;
-
-import org.springframework.ai.tool.method.MethodToolCallbackProvider;   // Spring AI 2.0.0 真实包
-import org.springframework.ai.tool.ToolCallbackProvider;   // Spring AI 2.0.0 真实包
-import org.springframework.ai.tool.ToolCallback;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-
-/** 把各业务线的 @Tool 对象装配进 ToolRegistry（bootstrap 专属职责）。 */
-@Configuration
-public class ToolWiringConfig {
-
-    @Bean
-    public ToolRegistry toolRegistry(CustomerServiceTools csTools,
-                                     KnowledgeMgmtTools kmTools,
-                                     DataAnalyticsTools daTools) {
-        return new DefaultToolRegistry(Map.of(
-                "cs", toCallbacks(csTools),
-                "km", toCallbacks(kmTools),
-                "da", toCallbacks(daTools)
-        ));
+    public DefaultAgentChatService(ChatClient.Builder chatClientBuilder,
+                                   SessionMemory sessionMemory) {
+        this.chatClientBuilder = chatClientBuilder;
+        this.sessionMemory = sessionMemory;
     }
 
-    private List<ToolCallback> toCallbacks(Object... toolObjects) {
-        ToolCallbackProvider provider = MethodToolCallbackProvider.builder()
-                .toolObjects(toolObjects)
-                .build();
-        return List.of(provider.getToolCallbacks());
+    // chat(cmd) 内，.system(...) 之后、.user(...) 之前插入：
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID,
+                        sessionMemory.conversationId(cmd.businessLine(), cmd.sessionId())))
+```
+
+（import 补 `demo.demo05.platform.memory.api.SessionMemory`、`org.springframework.ai.chat.memory.ChatMemory`。）
+
+**✅ 立即验证**：
+
+```bash
+curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application/json" \
+  -d '{"sessionId":"s-mem","userId":"u1","message":"记住数字 42"}' > /dev/null
+curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application/json" \
+  -d '{"sessionId":"s-mem","userId":"u1","message":"我刚才让你记住的数字是多少？"}'
+```
+
+预期：第二轮的 delta 里出现 `42`（第一轮被记住了）。
+
+失败排查：答不出 → `advisors(...)` 一行没加或键没带 `da:` 前缀。隔离性补测：换 `businessLine` 同 sessionId 再问，应答不出。
+
+---
+
+### 步骤 5：第一个工具（模型会查数了）
+
+**为什么**：提示词解决不了"实时数据"，必须让模型调你的 Java 方法。`@Tool` 注解把普通方法暴露给模型；`.tools(...)` 把工具对象挂进 ChatClient。**本步先用最直接的方式挂**（`switch` 返回工具对象列表）——下一步你会发现这样写的痛点，再重构出注册表。
+
+`demo/demo05/business/da/internal/DataAnalyticsTools.java`：
+
+```java
+package demo.demo05.business.da.internal;
+
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.stereotype.Component;
+
+@Component
+public class DataAnalyticsTools {
+
+    @Tool(name = "sql.query",
+          description = "对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。")
+    public String sqlQuery(@ToolParam(description = "只读 SQL 语句") String sql) {
+        // 真实实现接查询引擎（SQL 网关）；此处返回示意数据
+        return "[{\"month\":\"2026-07\",\"amount\":123456.0}]";
     }
 }
 ```
 
+`DefaultAgentChatService` 挂上工具（`.system(...)` 之后加一行 + 新增私有方法与字段注入）：
+
+```java
+    private final DataAnalyticsTools dataAnalyticsTools;   // 构造器注入
+
+    // chat(cmd) 内：.system(...) 之后加
+                .tools(toolsFor(cmd.businessLine()))
+
+    private List<Object> toolsFor(String businessLine) {
+        return switch (businessLine) {
+            case "da" -> List.of(dataAnalyticsTools);
+            default -> List.of();
+        };
+    }
+```
+
+（import 补 `demo.demo05.business.da.internal.DataAnalyticsTools`、`java.util.List`。）
+
+**注意**：`platform`（internal）引了 `business`（internal）——这是**故意的临时违规**，下一步的注册表会消除它，第 9 步的 ArchUnit 就是守这类规则的。
+
+**✅ 立即验证**：
+
+```bash
+curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application/json" \
+  -d '{"sessionId":"s-tool","userId":"u1","message":"查一下 2026-07 的销售额"}'
+```
+
+预期：delta 里出现 `123456`（模型调了 `sql.query` 并把示意数据讲给你）。
+
+失败排查：模型答"无法查询" → 工具没挂上（`.tools(...)` 行位置应在 `.user(...)` 之前）；挂上了但不调用 → message 里没有明确查询意图，换个更直接的问题。
+
+---
+
+### 步骤 6：工具注册表（消除 switch，支持按需过滤）
+
+**为什么（上一步的痛点）**：`toolsFor` 的 switch 让平台模块反向依赖业务模块，且每加一条业务线都要改 `DefaultAgentChatService`——依赖方向反了，也是"每线工具写死"烟囱病的开端。解法：**注册表**——业务线工具对象由组装根（`bootstrap`，唯一能同时看见平台与业务的层）装进表，平台只依赖表接口。同时 `ChatCommand` 增加 `enabledTools` 字段：调用方声明本轮要什么工具，注册表按名字过滤（**增量演化：record 加一个字段，不是重写**）。
+
+`demo/demo05/platform/tool/api/ToolRegistry.java`：
+
+```java
+package demo.demo05.platform.tool.api;
+
+import org.springframework.ai.tool.ToolCallback;
+
+import java.util.List;
+
+/** 工具注册表门面：按业务线解析可用工具（v4 起改为目录驱动/远程，接口不变）。 */
+public interface ToolRegistry {
+
+    /** 按业务线 + 声明的工具名过滤出可调用的 ToolCallback。 */
+    List<ToolCallback> resolve(String businessLine, List<String> requestedTools);
+}
+```
+
+`demo/demo05/platform/tool/internal/DefaultToolRegistry.java`：
+
 ```java
 package demo.demo05.platform.tool.internal;
+
+import demo.demo05.platform.tool.api.ToolRegistry;
+
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.method.MethodToolCallbackProvider;   // Spring AI 2.0.0 真实包
 
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import demo.demo05.platform.tool.api.ToolRegistry;
-
-import org.springframework.ai.tool.ToolCallback;
-
-/** 进程内工具注册表：按业务线过滤工具。v4 起重构为远程 MCP 客户端，接口不变。 */
+/** 进程内工具注册表：业务线 → 工具回调 → 按名过滤。 */
 public class DefaultToolRegistry implements ToolRegistry {
 
     private final Map<String, List<ToolCallback>> toolsByLine;
@@ -519,12 +505,83 @@ public class DefaultToolRegistry implements ToolRegistry {
                 .map(byName::get)
                 .toList();
     }
+
+    /** @Tool 对象 → ToolCallback 数组（显式转换，Spring AI 无自动注册）。 */
+    public static List<ToolCallback> toCallbacks(Object... toolObjects) {
+        return List.of(MethodToolCallbackProvider.builder()
+                .toolObjects(toolObjects)
+                .build()
+                .getToolCallbacks());
+    }
 }
 ```
 
-### 3.11 业务模块示例（三线工具对象 + 数据线薄壳 Controller）
+`demo/demo05/bootstrap/ToolWiringConfig.java`（本步只注册 da）：
 
-三线工具对象（`business/cs/internal/CustomerServiceTools.java` / `business/km/internal/KnowledgeMgmtTools.java` / `business/da/internal/DataAnalyticsTools.java`）：
+```java
+package demo.demo05.bootstrap;
+
+import demo.demo05.business.da.internal.DataAnalyticsTools;
+import demo.demo05.platform.tool.api.ToolRegistry;
+import demo.demo05.platform.tool.internal.DefaultToolRegistry;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.Map;
+
+/** 组装根：唯一能同时看见平台接口与业务实现的层。 */
+@Configuration
+public class ToolWiringConfig {
+
+    @Bean
+    public ToolRegistry toolRegistry(DataAnalyticsTools daTools) {
+        return new DefaultToolRegistry(Map.of(
+                "da", DefaultToolRegistry.toCallbacks(daTools)
+        ));
+    }
+}
+```
+
+`AgentChatService.ChatCommand` 增加字段（增量演化）：
+
+```java
+    record ChatCommand(
+            String businessLine,
+            String sessionId,
+            String userId,
+            String message,
+            java.util.List<String> enabledTools   // 步骤 6 新增：调用方声明的工具集
+    ) {}
+```
+
+`DefaultAgentChatService` 切换到注册表（删除 `toolsFor` switch 与 `DataAnalyticsTools` 依赖，构造器追加 `ToolRegistry toolRegistry`）：
+
+```java
+    // chat(cmd) 内 .tools(...) 一行改为：
+                .tools(toolRegistry.resolve(cmd.businessLine(), cmd.enabledTools()))
+```
+
+`DataAnalyticsAgent` 的 `/chat` 构造 `ChatCommand` 时补上 `List.of("sql.query")`。
+
+**✅ 立即验证**：
+
+```bash
+# 声明了 sql.query → 工具被调用，输出含示意数据
+curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application/json" \
+  -d '{"sessionId":"s-r1","userId":"u1","message":"查一下 2026-07 的销售额"}' | grep -c 123456
+# 预期输出：1
+```
+
+失败排查：过滤不生效 → `resolve` 的 `filter(byName::containsKey)` 漏了，或 `@Tool(name=...)` 与 `enabledTools` 名字不一致（静默过滤无报错——设计如此：声明即边界）。
+
+---
+
+### 步骤 7：跨线工具隔离（da 请求 cs 的工具 = 不可见）
+
+**为什么**：三座烟囱的痛点之一是"工具重复 + 越权使用"。注册表按业务线分组后，**跨线工具天然不可见**。现在用一个 cs 线工具验证这条边界（cs 的 Controller 下一步才有，但隔离性现在就能测）。
+
+`demo/demo05/business/cs/internal/CustomerServiceTools.java`：
 
 ```java
 package demo.demo05.business.cs.internal;
@@ -545,6 +602,32 @@ public class CustomerServiceTools {
 }
 ```
 
+`ToolWiringConfig` 注册 cs 组（构造器追加 `CustomerServiceTools csTools` 参数，Map 改为）：
+
+```java
+        return new DefaultToolRegistry(Map.of(
+                "da", DefaultToolRegistry.toCallbacks(daTools),
+                "cs", DefaultToolRegistry.toCallbacks(csTools)
+        ));
+```
+
+**✅ 立即验证**：
+
+```bash
+# da 线请求 cs 的工具 → 模型侧看不到该工具，不会创建工单
+curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application/json" \
+  -d '{"sessionId":"s-x","userId":"u1","message":"帮我建一张工单"}'
+# 预期：输出中没有 ticket- 开头的工单号（模型无工具可用，只能口头说明）
+```
+
+---
+
+### 步骤 8：三线齐活（cs/km 上线）
+
+**为什么**：复制数据线的模式铺满三条线——这一步你应该感觉到"只是填数据"：工具类、薄壳 Controller、提示词分支，**平台代码零改动**（步骤 6 注册表的红利）。
+
+`demo/demo05/business/km/internal/KnowledgeMgmtTools.java`：
+
 ```java
 package demo.demo05.business.km.internal;
 
@@ -563,37 +646,12 @@ public class KnowledgeMgmtTools {
 }
 ```
 
-```java
-package demo.demo05.business.da.internal;
+`ToolWiringConfig` 补 km（构造器追加 `KnowledgeMgmtTools kmTools`，Map 加一项 `"km", DefaultToolRegistry.toCallbacks(kmTools)`）。
 
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.stereotype.Component;
-
-@Component
-public class DataAnalyticsTools {
-
-    @Tool(name = "sql.query",
-          description = "对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。")
-    public String sqlQuery(@ToolParam(description = "只读 SQL 语句") String sql) {
-        // 真实实现接查询引擎（SQL 网关）；此处返回示意数据
-        return "[{\"month\":\"2026-07\",\"amount\":123456.0}]";
-    }
-
-    @Tool(name = "schema.describe",
-          description = "列出指定表的字段名与类型。")
-    public String schemaDescribe(@ToolParam(description = "表名") String table) {
-        return "columns: id:long, amount:decimal, created_at:datetime";
-    }
-}
-```
-
-薄壳 Controller（`business/da/api/DataAnalyticsAgent.java`）：
+`demo/demo05/business/cs/api/CustomerServiceAgent.java`（数据线壳的复制版，路由与工具集换掉）：
 
 ```java
-package demo.demo05.business.da.api;
-
-import java.util.List;
+package demo.demo05.business.cs.api;
 
 import demo.demo05.platform.chat.api.AgentChatService;
 import demo.demo05.platform.chat.api.AgentEvent;
@@ -606,41 +664,79 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 import reactor.core.publisher.Flux;
 
 @RestController
-@RequestMapping("/da")
-public class DataAnalyticsAgent {
+@RequestMapping("/cs")
+public class CustomerServiceAgent {
 
     private final AgentChatService chat;
 
-    public DataAnalyticsAgent(AgentChatService chat) {
+    public CustomerServiceAgent(AgentChatService chat) {
         this.chat = chat;
+    }
+
+    @GetMapping("/tools")
+    public List<String> enabledTools() {
+        return List.of("ticket.create");
     }
 
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
         return chat.chat(new AgentChatService.ChatCommand(
-                "da", req.sessionId(), req.userId(), req.message(),
-                List.of("sql.query", "schema.describe")      // 数据线专属工具集
-        ));
-    }
-
-    /** @GetMapping 隐式绑定样例：GET /da/tools → 200 返回 JSON 数组（方法级路由，query/路径参数绑定见 §3.14 材料）。 */
-    @GetMapping("/tools")
-    public List<String> enabledTools() {
-        return List.of("sql.query", "schema.describe");
+                "cs", req.sessionId(), req.userId(), req.message(),
+                List.of("ticket.create")));
     }
 
     public record ChatRequest(String sessionId, String userId, String message) {}
 }
 ```
 
-三条业务线的 Controller 都是这种薄壳——**薄到拆分时可以直接连壳搬走**（v2 网关拆分时业务 Controller 零改动）。
+`demo/demo05/business/km/api/KnowledgeAgent.java` 同构：包/类名换 km、路由 `/km`、`enabledTools = List.of("doc.search")`。
 
-### 3.12 依赖规则守卫：`src/test/java/demo/demo05/ArchitectureTest.java`
+`DefaultAgentChatService.resolveSystemPrompt` 补两个分支（增量演化——本步才用到）：
 
-把 2.1 的三条铁律变成 CI 强制（ArchUnit）：
+```java
+        return switch (businessLine) {
+            case "da" -> "你是数据分析助手，只执行只读 SQL 查询并解释结果。";
+            case "cs" -> "你是客服助手，处理咨询与工单。";
+            case "km" -> "你是知识管理助手，基于内部文档回答。";
+            default -> "你是通用助手。";
+        };
+```
+
+**✅ 立即验证**：
+
+```bash
+curl -s -N -X POST "http://localhost:8081/cs/chat" -H "Content-Type: application/json" \
+  -d '{"sessionId":"s8-cs","userId":"u1","message":"帮我建一张工单，描述：系统闪退"}'
+# 预期：出现 ticket- 开头的工单号
+
+curl -s -N -X POST "http://localhost:8081/km/chat" -H "Content-Type: application/json" \
+  -d '{"sessionId":"s8-km","userId":"u1","message":"帮我找一下关于向量数据库的文档"}'
+# 预期：出现"命中内部文档"字样（doc.search 被调用）
+```
+
+---
+
+### 步骤 9：依赖规则守卫（ArchUnit 上岗）
+
+**为什么**：此刻包依赖是干净的（业务只依赖 `platform.*.api`，业务互不依赖）——但没有任何东西**阻止**下一个改动把它弄脏。ArchUnit 把依赖规则变成测试：脏了就构建失败。**为什么第 9 步才引入**：前 8 步没有稳定可守的规则（步骤 5 还故意违规过），规则稳定了再固化。
+
+「需在 pom.xml 中添加依赖」：
+
+```xml
+<dependency>
+    <groupId>com.tngtech.archunit</groupId>
+    <artifactId>archunit-junit5</artifactId>
+    <version>1.3.0</version>
+    <scope>test</scope>
+</dependency>
+```
+
+`src/test/java/demo/demo05/ArchitectureTest.java`：
 
 ```java
 package demo.demo05;
@@ -665,7 +761,7 @@ class ArchitectureTest {
     }
 
     @Test
-    void 业务模块不得依赖任何internal包() {
+    void 业务模块不得依赖平台internal包() {
         noClasses().that().resideInAPackage("..business..")
                 .should().dependOnClassesThat().resideInAPackage("..internal..")
                 .because("业务模块只能依赖平台 API 包")
@@ -674,88 +770,35 @@ class ArchitectureTest {
 }
 ```
 
-### 3.13 运行
-
-```sh
-export DEEPSEEK_API_KEY=sk-xxx
-mvn spring-boot:run -Dspring-boot.run.profiles=demo05
-# 测试：
-# curl -N -X POST "http://localhost:8081/da/chat" \
-#   -H "Content-Type: application/json" \
-#   -d '{"sessionId":"s1","userId":"u1","message":"查一下 2026-07 的销售额"}'
-# 应收到 SSE 流：
-#   data:{"delta":"2026"}
-#   data:{"delta":"年"}
-#   data:{"delta":" "}
-#   data:{"delta":"7"}
-#   data:{"delta":"月"}
-#   data:{"delta":"销售额为1,280万元，同比+12%"}
-#   data:{"delta":"\n\n"}
-#   data:{"type":"Done"}
-```
-
-### 3.14 本节测试与验证（模块化单体跑通数据线）
-
-**前置条件**：`DEEPSEEK_API_KEY` 已 export；`pom.xml`（§3.1）依赖已拉取；全部类按 §3.3–3.12 手写完成。
-
-**材料——探针请求**（来自 §3.13）：
+**✅ 立即验证**：
 
 ```bash
-curl -N -X POST "http://localhost:8081/da/chat" \
-  -H "Content-Type: application/json" \
-  -d '{"sessionId":"s1","userId":"u1","message":"查一下 2026-07 的销售额"}'
+mvn test -Dtest=ArchitectureTest
 ```
 
-**步骤与断言**：
+预期：`Tests run: 2, Failures: 0`。
 
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | `mvn clean package`（含 §3.12 测试） | 编译通过；ArchUnit 两条测试绿（业务零互相依赖、internal 不可跨模块引用） |
-| 2 | `mvn spring-boot:run` 启动 | 无 `ChatMemory`/`ToolRegistry` bean 冲突；8081 端口监听 |
-| 3 | 材料探针请求 | 收到 SSE 流：多条 `data:{"delta":"..."}` 后以 `data:{"type":"Done"}` 结束（AgentEvent 序列化形态见 §3.5） |
-| 4 | 换 `message` 为"这张表有哪些字段" | 命中 `schema.describe` 工具，返回 §3.11 的示意字段串 |
-| 5 | 同一 sessionId 请求（二轮） | 会话记忆生效：`chatMemory.get("da:s1")` 有历史（§3.8 命名空间键） |
+失败排查：`业务模块之间零依赖` 红 → 有 business 类 import 了另一个 business 的类（按报错类名移依赖）。
 
-**失败排查**：
-- 步骤 3 无输出/立即 Failed → `DEEPSEEK_API_KEY` 未注入或 base-url/model 配错（§3.2）；
-- 步骤 1 ArchUnit 红 → 业务代码 import 了别的业务模块或 `*.internal` 包，按报错的类回查 §2.1 铁律；
-- 步骤 5 无记忆 → `advisors(a -> a.param(ChatMemory.CONVERSATION_ID, ...))` 参数没传或键未带 `da:` 前缀；
-- 工具不触发 → `ToolWiringConfig` 只注册了 `da` 线（§3.10），`enabledTools` 名与 `@Tool(name=...)` 不一致时被 `DefaultToolRegistry.resolve` 静默过滤。
+---
 
-## 4. 验收标准
+## 4. 验收标准（v1 收口）
 
-| # | 验收项 | 标准（量化） |
-|---|--------|--------------|
-| 1 | 三业务线 API | `POST /cs/chat`、`/km/chat`、`/da/chat` 各自可用：每线连发 5 轮，5/5 返回 SSE 流并以 `Done` 结束（成功率 100%）；三线系统提示词风格可区分（§3.9 switch） |
-| 2 | 工具隔离 | `da` 请求 `ticket.create` 100 次，0 次出现在模型侧可调工具集（registry 按 businessLine 过滤，§3.10） |
-| 3 | 依赖规则 | `mvn clean package` 通过；ArchUnit 2/2 测试绿（业务零互相依赖、internal 不可跨模块引用） |
-| 4 | 会话隔离 | 同一 sessionId 在 cs 与 da 各发一轮，第二轮互读历史为 0（memory 键带 businessLine 前缀，§3.8） |
-| 5 | 单一部署 | 单 jar、单进程（`ps` 一行）、`server.port=8081` 监听、两段式配置（application.yaml + application-demo05.yaml） |
-
-### 4.1 全篇回归验证（最小 Demo 整体验收）
-
-> 探针请求与工具/记忆断言材料已上移至 §3.14；本节只做跨验收项的整体回归，不重复材料。
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 在 §3.14 通过的同一进程内，分别以 `businessLine` 为 cs/km/da 各发一轮（cs/km Controller 就绪后） | 三线输出各自系统提示词风格；同一 sessionId 跨线互不可见（验收项 1、4） |
-| 2 | 让 da 请求 `ticket.create`（cs 工具） | 被 `DefaultToolRegistry` 过滤，模型侧无该工具可调（验收项 2） |
-| 3 | 检查部署形态 | 单 jar 单进程单配置（验收项 5），`ps`/端口核对 |
-
-**失败排查**：跨线串会话 → `conversationId` 未拼 `businessLine:` 前缀（§3.8）；工具跨线可用 → `ToolWiringConfig` 的 Map 键写错或 resolve 未过滤。
+| # | 验收项 | 标准 |
+|---|--------|------|
+| 1 | 三线可用 | `/cs/chat`、`/km/chat`、`/da/chat` 各连发 3 轮全部 SSE 正常（步骤 3/8 验证） |
+| 2 | 记忆与隔离 | 同 sessionId 二轮追问记得；`da:` 与 `cs:` 键互不可见（步骤 4） |
+| 3 | 工具与过滤 | 声明即边界：未声明工具 0 次出现在模型侧；跨线工具不可见（步骤 6/7） |
+| 4 | 依赖规则 | `mvn test` ArchUnit 2/2 绿（步骤 9） |
+| 5 | 部署形态 | 单 jar 单进程、8081、两段式配置（步骤 1） |
 
 ## 5. v1 的痛点（演进的真实驱动力）
 
-运行两周后的真实痛点（来自运维与财务的联合报告）：
+跑通之后真实痛点浮现：
 
-1. **成本黑箱**：三业务线共享一个进程，LLM 调用走各自的 Key，财务拿到的账单无法拆分到业务线——v2 的核心痛点
-2. **密钥散乱**：三个模块各自读环境变量里的 Key，安全审计无法通过——"谁的 Key、什么权限、何时轮换"说不清
-3. **LLM 供应商锁定**：客服线写死了 DeepSeek 的参数细节，模型团队想给数据线换更便宜的模型，牵一发动全身
-4. **单进程风险**：数据线的重查询把 CPU 打满，客服线的会话跟着抖——故障域没有隔离
+1. **成本黑箱**：三线共享进程、LLM 调用无计量，账单无法按线拆分
+2. **密钥散乱**：供应商 Key 直连业务进程，审计不过
+3. **供应商锁定**：模型参数写死，换模型要改业务代码
+4. **无故障域**：一个线的大查询拖累全部
 
-这四个痛点全部指向同一个解法：**LLM 调用收口到独立网关**。→ [02-LLM网关独立.md](02-LLM网关独立.md)
-
-### 5.1 本节核对（v1 痛点与下一迭代衔接）
-
-- 四条痛点各自在 02 篇有对应解法：成本黑箱→统一计量、密钥散乱→Key 收口、供应商锁定→网关抽象、单进程风险→故障域隔离（LLM 调用拆出）。
-- 痛点描述与本篇实际实现一致：v1 确实是单进程、Key 走环境变量、各线直连 DeepSeek（§3.2）。
+→ 这四条全部指向 **LLM 调用收口到网关**。[02-LLM网关独立.md](02-LLM网关独立.md)
