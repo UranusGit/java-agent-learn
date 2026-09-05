@@ -1552,3 +1552,13 @@ docs 总计 386 篇（项目 248）；README/checkpoint 同步。
 - 实证 11 篇新文章入站状态：3 篇零入站 + 4 篇仅 1 条 → 两路编织代理补 15 处语义入站引用（标注平台 3/SLA 审查 2/协作流程 3/金字塔 2/混沌 2/升级治理 1/多级缓存 2）
 - 复测：11 篇入站全部 2-3 个不同来源文件，孤岛清零；两代理主动放弃 7 个语义牵强或双向冗余的候选（含 MES 式误匹配纪律延续）
 - 终验：Mermaid 全仓 0 发现；未动任何既有节号
+
+## 2026-09-05 第七波：项目05「企业级Agent中台」全 15 篇单工程化重组（用户手动实践前置）
+
+- **动因**：用户手动实践该项目；原文档按真·多进程微服务写（10+ 独立 Spring Boot 应用/端口、com.acme 包根、MySQL/Redis/OTel 全家桶、toxiproxy/kubectl），与用户真实仓库形态（单一 Spring Boot 工程、每项目一个 `demo.demoXX` 包、8081、单 profile）零兼容；且用户反馈"直接给代码没有知识解释"
+- **统一口径**（已写入 00 §3.1/§8）：包根 `demo.demo05`、单应用 8081、profile `demo05`；微服务=子包（gateway/controlplane/toolhub/platform/business/ops/open）；服务间调用=本地接口缝（生产态映射对照表）；重依赖能晚则晚（内存实现先行，「生产态升级」小节保留完整真实组件知识）；**写作硬标准：每个类/依赖首现前必答三问（干什么的/为什么此刻需要/为什么这么写），原理+代码零省略**；验证一律 curl 接口探针
+- **改法分级**：重写 03/04/11（controlplane 三子包内存仓储 / toolhub 进程内注册表+MCP 降可选 / open 能力网关+sdk 风格包）；中改 02（8081 同进程自环）/05（OTel→Micrometer+Actuator，§3.6 生产态升级）/06（AtomicLong CAS 配额+QuotaService 接口缝）/08（新增 ops/fault FaultInjector+FaultController）/12（ops/chaos 并入+MetricQueryClient 接口缝+预算门 CAS）；轻改 00/01/07/09/10/13/14；14 免改
+- **新增接口缝资产**：`ops/fault.FaultInjector`（08 定义、12 复用）；`controlplane.policy.api.QuotaService`（06）；`ops.chaos.MetricQueryClient`（12）；Experiment 登记补 promptId（03）
+- **修复**：`agenthub` profile 与 `application-<service>.yaml` 文件名不匹配缺陷全清；启动类名对齐用户仓库习惯 `ApplicationDemo05`
+- **提交链**：3ca4513/dd02f7c/b677ae3/b2294ef/47171c5/87e46a0/20c15e6/e85318f/47171c5(13)/b058aac(03-04-11)/8754c0c(07)/eedfa8d(09)
+- **终验**：com.acme 0 命中；8080/9090/8101-9070 仅存于生产态语境；死链 0；Mermaid 0 发现
