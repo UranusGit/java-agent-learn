@@ -1,8 +1,10 @@
 # 项目 06：金融风控 Agent 系统 — 03-HITL 审批流
 
-> **定位**：本项目的技术核心——把"终审必须人工"从流程约定升级为**架构强制**：终审动作建模为工具，ToolCallingManager 装饰器在"LLM 决定调用工具"与"工具实际执行"之间插入人工闸门。**本文给出完整可手写代码（一行不省略），API 签名以 spring-ai-model-2.0.0 反编译核对的真实接口为准。**
+> **定位**：本项目的技术核心——把"终审必须人工"从流程约定升级为**架构强制**：终审动作建模为工具，ToolCallingManager 装饰器在"模型发出工具调用意图"与"工具真正执行"之间插入人工闸门。学习态不引入任何外部依赖：审批单存内存 Map（TTL 惰性过期），批准即放行；JDBC Checkpoint 持久化、核心信贷系统执行器、24h 超时升级全部放 §6「生产态升级」。
 >
-> 「遇到阻塞？→ [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 全篇]、[教程 08-架构师进阶/06-长任务持久化与中断恢复 §Checkpoint]」
+> **本篇组织 = 步骤流**：5 个步骤，每步一小段代码 + `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现。
+>
+> 「遇到阻塞？→ [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 全篇]、[教程 08-架构师进阶/06-长任务持久化与中断恢复 §Checkpoint]；工具与装饰器 API 以 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API] 为准（本地 jar javap 实证）」
 
 ---
 
@@ -10,143 +12,430 @@
 
 | 问 | 答 |
 |----|----|
-| **新增了什么需求** | ① 终审动作工具化 + 拦截层强制挂起 ② 审批挂起 Checkpoint 化（跨重启恢复） ③ 审批决策全量留痕 |
-| **影响了哪些模块** | 工具执行（新增 ToolCallingManager 装饰器）、新增审批引擎（ApprovalService/Store/Executor）、新增审批 API |
+| **新增了什么需求** | ① 终审动作工具化 + 拦截层强制挂起 ② 审批工作台 API（待办/详情/决定） ③ 审批决策全量留痕（成对日志行 + 单据回填） |
+| **影响了哪些模块** | 工具执行层（新增 ToolCallingManager 装饰器）、新增审批引擎（ApprovalService/ApprovalStore）、新增两个 Controller（审批工作台 + 终审对话入口） |
 | **架构如何演进** | "转人工"从标签升级为架构强制：终审工具被装饰器拦截，人工批准才真正执行 |
-| **上一版痛点是什么** | "转人工"只是标签，无强制闸门；挂起期间状态易丢失 |
+| **上一版痛点是什么** | 02 篇 §6："转人工"只是 RoutingDecision 上的一个标签，无强制闸门；挂起状态易丢失 |
 
-| v2 痛点 | 对策 |
-|---------|------|
-| "转人工"只是标签，无强制闸门 | 终审动作工具化 + 拦截层强制挂起 |
-| 挂起期间状态易丢失 | 审批挂起 Checkpoint 化，跨重启/跨天恢复 |
+| v2 痛点 | 本篇对策 |
+|---------|---------|
+| "转人工"只是标签，无强制闸门 | 终审动作工具化 + 装饰器按审批状态强制分流（挂起/放行/封死/重发起） |
+| 挂起期间状态易丢失 | 审批单建成**不可变 record 快照**（全字段一次成型），学习态内存 Map 存储；跨重启持久化是生产态硬要求（§6，ADR-111） |
 
-### 1.1 本节核对（四问）
+### 1.1 本篇结构与目录说明
 
-- [ ] 两条 v2 痛点与本篇三个新增能力对应得上（工具化+拦截 / Checkpoint 化 / 留痕）
-- [ ] "转人工从标签升级为架构强制"这句话能对照 02 篇 §6 的痛点复述
+本篇结束时你会建成的结构（**代码按步骤逐步出现，不要提前抄**）：
+
+```
+demo.demo06
+├── controller/                # 对外 REST 薄壳（只做参数转换并引用 service）
+│   ├── ApprovalController.java      # 步骤 1：/demo06/approvals 审批工作台（待办/详情/决定）
+│   └── FinalReviewController.java   # 步骤 2：/demo06/final-review/chat 终审对话入口
+├── service/                   # 业务实现（单实现直接写类，不建 interface+impl）
+│   ├── ApprovalStatus.java          # 步骤 1：审批状态机枚举（§2.1 契约）
+│   ├── ApprovalRecord.java          # 步骤 1：审批单 record（不可变快照）
+│   ├── ApprovalService.java         # 步骤 1 查询侧 → 步骤 3 挂起侧 → 步骤 4 决定侧（增量演化）
+│   ├── ApprovalStore.java           # 步骤 1 内存库 → 步骤 3 写侧 → 步骤 4 决定 → 步骤 5 惰性过期
+│   └── FinalReviewService.java      # 步骤 2 终审对话业务 → 步骤 3 增加挂起异常转换
+├── config/                    # 本模块装配
+│   └── HumanApprovalConfig.java     # 步骤 2 工具暴露+终审 ChatClient → 步骤 3 加装饰器 Bean
+└── tool/                      # Spring AI 工具层（危险工具 + 闸门 + 挂起异常）
+    ├── FinalDecisionTools.java      # 步骤 2：@Tool 终审动作工具（危险）
+    ├── HumanApprovalToolManager.java # 步骤 3：审批闸门（装饰 ToolCallingManager，ADR-102）
+    ├── ApprovalPendingException.java # 步骤 3：挂起受控异常（ADR-108）
+    ├── FinalDecisionArgs.java        # 步骤 3：工具入参实体（装饰器解析用）
+    └── RejectionPayload.java         # 步骤 3：拒绝回执实体（封死通道用）
+```
+
+### 1.2 本节核对（四问与结构）
+
+- [ ] 两条 v2 痛点与对策一一对应（闸门强制 / 快照建模+持久化放生产态），无孤儿对策
+- [ ] 目录树每个目录与文件都能说出"哪一步出现、干什么用"，且与后续步骤实际顺序一致
 
 ## 2. 为什么拦截点是 ToolCallingManager 装饰器
 
-> 这是本项目最重要的架构决策（ADR-102），也是对早期方案的修正。
+> 这是本项目最重要的架构决策（ADR-102，00 篇 §5 预录），也是对早期方案的修正。
 
 ```mermaid
 flowchart TB
     subgraph CLIENT["ChatClient 调用边界"]
-        A["prompt()"] --> B["ChatModel"]
+        A["prompt().call()"] --> B["ChatModel<br/>产出工具调用意图"]
         B --> C{"有工具调用意图?"}
         C -- 是 --> D["ToolCallingManager<br/>执行工具"]
-        D --> E["结果回填 ChatModel<br/>继续生成"]
+        D --> E["结果回填<br/>继续生成"]
         C -- 否 --> F["最终响应"]
     end
 
-    ADV["Advisor 层"] -. "只能环绕整个边界<br/>看不到 D 这个时点" .- CLIENT
-    TCM["✅ ToolCallingManager 装饰器<br/>正好插在 C 与 D 之间"] -. 拦截 .- D
+    ADV["Advisor 层"] -. "环绕整个调用边界<br/>看不到 D 这个时点" .- CLIENT
+    TCM["审批闸门装饰器<br/>正好插在 C 与 D 之间"] -. 拦截 .- D
 
     style TCM fill:#c8e6c9
     style ADV fill:#ffebee
 ```
 
-**Advisor 层拦不到"工具意图返回后、工具执行前"**——它环绕的是整个 ChatClient 调用，工具执行发生在 ChatModel 内部的循环里。早期方案试图在 Advisor 里检查 toolCalls 并挂起，机制上不成立（[教程 03-React前端与AgenticUI/04-流式工具调用与事件协议 §4.1] 的结论，本迭代是该结论的完整落地）。
+**Advisor 层拦不到"工具意图返回后、工具执行前"**——它环绕的是整个 ChatClient 调用，工具执行发生在 ChatModel 内部的循环里。早期方案试图在 Advisor 里检查 toolCalls 并挂起，机制上不成立（[教程 03-React前端与AgenticUI/04-流式工具调用与事件协议 §4.1] 的结论，本篇是该结论的完整落地）。
 
-**真实接口（2.0.0 反编译核对）**：`ToolCallingManager` 在 `org.springframework.ai.model.tool` 包，只有两个抽象方法——`resolveToolDefinitions(ToolCallingChatOptions)` 与 `executeToolCalls(Prompt, ChatResponse)`。**注意：`executeToolCalls` 的第二个参数是 `ChatResponse` 而非工具清单**——工具调用意图要从 `ChatResponse.getResults()` 的 `Generation` 里取（`generation.getOutput().getToolCalls()`）。
+**真实接口（2.0.0 本地 jar javap 实证）**：`ToolCallingManager` 在 `org.springframework.ai.model.tool` 包，只有两个抽象方法——`resolveToolDefinitions(ToolCallingChatOptions)` 与 `executeToolCalls(Prompt, ChatResponse)`。**注意：`executeToolCalls` 的第二个参数是 `ChatResponse` 而非工具清单**——工具调用意图要从 `ChatResponse.getResults()` 的 `Generation` 里取（`generation.getOutput().getToolCalls()`）。
 
-### 2.1 本节核对（拦截点决策）
+**装饰器怎么"接管"工具循环（装配链实证，2.0.0 sources jar）**：本篇步骤 3 声明的装饰器 Bean 能全局生效，靠的是自动配置的两处让位——
 
-- [ ] 能不看正文说出 Advisor 拦不到的理由（环绕整个 ChatClient 调用边界，工具执行发生在 ChatModel 内部循环）
-- [ ] `ToolCallingManager` 两个抽象方法签名（`resolveToolDefinitions(ToolCallingChatOptions)` / `executeToolCalls(Prompt, ChatResponse)`）与 §4.11 代码一致
+1. `ToolCallingAutoConfiguration` 里默认实现的 `toolCallingManager` Bean 标注 `@ConditionalOnMissingBean`：我们声明同类型 Bean 后它**自动让位**，容器内 ToolCallingManager 唯一（因此无需 `@Primary`）
+2. `ChatClientAutoConfiguration` 的 `toolCallingAdvisorBuilder` 标注 `@ConditionalOnBean(ToolCallingManager.class)`：它注入容器里唯一的 ToolCallingManager（= 我们的装饰器）来构建 `ToolCallingAdvisor`，而每个 `ChatClient.Builder` 自动携带该 advisor——**工具循环天然经过装饰器，一行手动挂接代码都不用写**
 
-## 3. 审批状态机
+### 2.1 审批状态机（契约设计）
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING
-    PENDING --> APPROVED: 审批员批准 → ApprovalExecutor 真正提交
-    PENDING --> REJECTED: 审批员拒绝 → 工具通道对该申请封死
-    PENDING --> EXPIRED: 超72h → 退回信贷员重新发起
-    APPROVED --> [*]
-    REJECTED --> [*]
-    EXPIRED --> [*]
+    [*] --> PENDING: 首次提交 submit_final_decision（挂起）
+    PENDING --> APPROVED: 审批员批准（decide APPROVE）
+    PENDING --> REJECTED: 审批员拒绝（decide REJECT）
+    PENDING --> EXPIRED: 超过 TTL 未处理（惰性过期）
+    APPROVED --> [*]: 放行——工具真正执行
+    REJECTED --> [*]: 封死——再提交回"人工否决"（ADR-109）
+    EXPIRED --> PENDING: 退回重发起——再提交生成新单（ADR-110）
 ```
 
-**超时升级**（[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 §6 超时升级机制]）：PENDING 超 24h → 升级通知审批主管；超 72h → EXPIRED，流程退回信贷员重新发起（不自动通过、不自动拒绝——**挂起默认失败安全**）。
+**失败安全（ADR-110）**：EXPIRED **不自动通过、不自动拒绝**——过期单退回信贷员，模型再提交时装饰器放行它重新挂起（生成**新 approvalId 的新单**，旧单留档）。注意 EXPIRED 分支**不能**回"已存在的 approvalId"——那会把过期申请永久死锁，这是本状态机与常见误写的分界点。
 
-### 3.1 本节核对（状态机）
+**超时升级**（[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 §6 超时升级机制]）：生产态 PENDING 超 24h 升级通知审批主管、超 72h 置 EXPIRED（§6）；学习态用可配置 TTL + 惰性过期（步骤 5）。
 
-- [ ] 五个状态（NONE 不在图中、PENDING/APPROVED/REJECTED/EXPIRED 在图中）与 §4.2 枚举一一对应
-- [ ] 超时升级只出现在 24h（通知主管）与 72h（EXPIRED 退回）两档；EXPIRED 不自动通过也不自动拒绝（失败安全，ADR-110）
+### 2.2 本节核对（拦截点与状态机）
 
-## 4. 完整代码（照抄即可）
+- [ ] 能不看正文说出 Advisor 拦不到的理由（环绕整个 ChatClient 调用边界，工具执行发生在 ChatModel 内部循环）
+- [ ] `ToolCallingManager` 两个抽象方法签名与步骤 3 代码一致；"装饰器 Bean 无需 @Primary"能说出 `@ConditionalOnMissingBean` 让位机制
+- [ ] 状态机五值与步骤 1 `ApprovalStatus` 枚举一一对应；EXPIRED 走"新单重发起"而非死锁
 
-### 4.1 依赖增量（需在 pom.xml 中添加依赖）
+## 3. 步骤流（抄一步、跑一步）
 
-```xml
-<!-- 审批 Checkpoint 持久化：JDBC + H2（本地演示用文件库，重启数据不丢；生产换 PostgreSQL） -->
-<dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-jdbc</artifactId>
-</dependency>
-<dependency>
-    <groupId>com.h2database</groupId>
-    <artifactId>h2</artifactId>
-    <scope>runtime</scope>
-</dependency>
-```
+> 启动命令统一为 `mvn spring-boot:run -Dspring-boot.run.profiles=demo06`（00 篇两段式配置，端口 8081）。`DEEPSEEK_API_KEY` 需已 export。
 
-`application-bankrisk.yaml`（两段式配置的业务段，见 00 篇 §4.2）增加数据源（H2 文件库，`DB_CLOSE_DELAY=-1` 保持连接）：
+### 步骤 1：审批单与审批库（查询侧先立起来）
 
-```yaml
-spring:
-  datasource:
-    url: jdbc:h2:file:./data/riskdb;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
-    driver-class-name: org.h2.Driver
-    username: sa
-    password: ""
-```
+**为什么**：闸门挂起要有"单"可挂、审批工作台要有"单"可看——所以第一步把**审批单据模型**与**查询出口**立起来，让后续每一步的写侧动作都有接口可观察。三个设计决定：① `ApprovalRecord` 是**不可变 record 快照**，字段一次成型（§2.1 契约先行，与 01 篇 PreTrialOpinion 同一纪律）——批准/拒绝不是"改字段"而是经 `updateDecision` 重建新 record，天然防"半改状态"；② `ApprovalStatus` 显式建模五种状态，挂起不是终态、过期也不是决定；③ store 单实现直接写类（统一形态禁止 interface+impl），学习态用 `ConcurrentHashMap`，生产态换 JDBC 只动这一个类（§6）。本步的 Store 只有查询方法——写侧方法在步骤 3 被挂起引擎用到时才加（零提前）。
 
-### 4.2 `ApprovalStatus.java`（状态枚举）
+`demo/demo06/service/ApprovalStatus.java`：
 
 ```java
-package com.bank.risk.domain;
+package demo.demo06.service;
 
+/** 审批状态机（§2.1）：挂起不是终态，过期也不是决定。 */
 public enum ApprovalStatus {
-    NONE,      // 无审批记录（首次挂起前）
+    NONE,      // 无审批记录（首次挂起前的兜底态，不落库）
     PENDING,   // 挂起等待人工
-    APPROVED,  // 已批准（ApprovalExecutor 已真正提交）
-    REJECTED,  // 已拒绝（工具通道对该申请封死）
-    EXPIRED    // 超时过期（退回信贷员重新发起）
+    APPROVED,  // 已批准（放行后工具真正执行）
+    REJECTED,  // 已拒绝（工具通道对该申请封死，ADR-109）
+    EXPIRED    // 超时过期（退回信贷员重新发起，不自动通过/不自动拒绝，ADR-110）
 }
 ```
 
-### 4.3 `ApprovalCheckpoint.java`（挂起快照）
+`demo/demo06/service/ApprovalRecord.java`：
 
 ```java
-package com.bank.risk.domain;
+package demo.demo06.service;
 
 import java.time.Instant;
 
-/** 审批挂起点：包含恢复所需全部状态（跨天/跨重启）。 */
-public record ApprovalCheckpoint(
-        String approvalId,           // 审批单号
-        String applicationId,        // 申请编号
-        String conversationJson,     // 完整对话上下文（恢复后 Agent 可继续）
-        String toolName,             // 挂起的工具名
-        String toolCallArguments,    // 挂起的工具意图（JSON 参数）
-        String opinionJson,          // 关联预审意见快照（可空，v4 回放时反序列化）
-        String promptVersion,        // 审计必需：挂起时的 Prompt 版本
-        ApprovalStatus status,       // PENDING/APPROVED/REJECTED/EXPIRED
-        String approver,             // 审批人（决定后回填）
-        String remark,               // 审批备注（决定后回填）
-        Instant createdAt,
-        Instant decidedAt
+/** 审批单（不可变快照）：决定经 store.updateDecision 重建新 record，防"半改状态"。 */
+public record ApprovalRecord(
+        String approvalId,          // 审批单号（UUID）
+        String applicationId,       // 申请编号（同一申请的定位键）
+        String toolName,            // 被挂起的工具名（submit_final_decision）
+        String toolCallArguments,   // 被挂起的工具入参（线格式 JSON 字符串，由 record 序列化产出）
+        ApprovalStatus status,      // PENDING / APPROVED / REJECTED / EXPIRED
+        String approver,            // 审批人（决定后回填）
+        String remark,              // 审批备注（决定后回填）
+        Instant createdAt,          // 挂起时间（超时计算的起点）
+        Instant decidedAt           // 决定时间（未决定为 null）
 ) {}
 ```
 
-### 4.4 受控异常
+`demo/demo06/service/ApprovalStore.java`（本步只有查询；写侧在步骤 3/4 按需增量）：
 
 ```java
-package com.bank.risk.tool;
+package demo.demo06.service;
 
-/** 审批挂起：受控异常，中断当前生成流。挂起不是错误，但必须停止"自动继续"。 */
+import org.springframework.stereotype.Component;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** 审批库（学习态内存实现）：审批单存内存 Map，生产态换 JDBC Checkpoint 存储（§6，ADR-111）。 */
+@Component
+public class ApprovalStore {
+
+    private final Map<String, ApprovalRecord> records = new ConcurrentHashMap<>();
+
+    /** 挂起中的单据（审批工作台待办列表，按挂起时间排序）。 */
+    public List<ApprovalRecord> listPending() {
+        return records.values().stream()
+                .filter(r -> r.status() == ApprovalStatus.PENDING)
+                .sorted(Comparator.comparing(ApprovalRecord::createdAt))
+                .toList();
+    }
+}
+```
+
+`demo/demo06/service/ApprovalService.java`（本步只有查询转发；挂起/决定在步骤 3/4 增量）：
+
+```java
+package demo.demo06.service;
+
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+/** 审批引擎：本步只有待办查询；挂起侧步骤 3、决定侧步骤 4 增量。 */
+@Service
+public class ApprovalService {
+
+    private final ApprovalStore store;
+
+    public ApprovalService(ApprovalStore store) {
+        this.store = store;
+    }
+
+    /** 待办列表（工作台首页）。 */
+    public List<ApprovalRecord> listPending() {
+        return store.listPending();
+    }
+}
+```
+
+`demo/demo06/controller/ApprovalController.java`（最薄壳：只转发，业务在 service）：
+
+```java
+package demo.demo06.controller;
+
+import demo.demo06.service.ApprovalRecord;
+import demo.demo06.service.ApprovalService;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/** 审批工作台 API（/demo06/approvals）。 */
+@RestController
+@RequestMapping("/demo06/approvals")
+public class ApprovalController {
+
+    private final ApprovalService approvalService;
+
+    public ApprovalController(ApprovalService approvalService) {
+        this.approvalService = approvalService;
+    }
+
+    /** 待办列表：挂起中的审批单。 */
+    @GetMapping
+    public List<ApprovalRecord> pending() {
+        return approvalService.listPending();
+    }
+}
+```
+
+**✅ 立即验证**：
+
+```bash
+curl http://localhost:8081/demo06/approvals
+# 预期输出（库还没有写侧，永远空列表）：
+# []
+```
+
+失败排查：404 → 启动类不在 `demo.demo06` 包根（组件扫描没盖住 controller 包）。
+
+---
+
+### 步骤 2：终审动作工具化（先看"无闸门"的裸奔）
+
+**为什么**：v2 的"转人工"是标签，**标签拦不住**——信贷员拿 HIGH 建议照样能口头提交。把"提交终审"从自然语言里摘出来建模为 `@Tool` 工具，它就有了精确的拦截时点（工具调用意图返回后、执行前）。本步先**不装闸门**把裸奔版跑通——你会亲眼看到"危险动作没有任何人工环节直接执行了"，这正是下一步要堵死的洞。三问补齐：① 工具方法体只承载"放行路径"的执行（学习态返回示意回执 record，零手写 JSON）；② `MethodToolCallbackProvider` 是 `@Tool` 注解暴露为工具的显式 Bean（2.0.0 真实要求，javap 实证 `builder().toolObjects(Object...)`）；③ `finalReviewChatClient` 与 01 篇预审 client 是两个同类型 Bean，注入必须 `@Qualifier` 按名限定，否则启动报歧义。
+
+`demo/demo06/tool/FinalDecisionTools.java`：
+
+```java
+package demo.demo06.tool;
+
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.stereotype.Component;
+
+/** 终审动作工具（危险）：真正执行只发生在审批批准放行之后。 */
+@Component
+public class FinalDecisionTools {
+
+    /** 终审提交回执（学习态示意；生产态由核心信贷系统返回，§6）。 */
+    public record ApprovalReceipt(String applicationId, String decision, String status) {}
+
+    @Tool(name = "submit_final_decision",
+          description = "提交信贷终审决定。这是危险操作，受人工审批闸门管控：审批通过后才真正执行。")
+    public ApprovalReceipt submitFinalDecision(
+            @ToolParam(description = "申请编号") String applicationId,
+            @ToolParam(description = "决定：APPROVE 或 REJECT") String decision,
+            @ToolParam(description = "决策理由摘要") String reason) {
+        // 只有闸门 APPROVED 放行才会执行到这里（本步裸奔期例外，下一堵上）
+        return new ApprovalReceipt(applicationId, decision, "SUBMITTED");
+    }
+}
+```
+
+`demo/demo06/config/HumanApprovalConfig.java`（本步只有工具暴露 + 终审 ChatClient；步骤 3 整类替换加装饰器 Bean）：
+
+```java
+package demo.demo06.config;
+
+import demo.demo06.tool.FinalDecisionTools;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.tool.method.MethodToolCallbackProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** 终审 Agent 装配（本模块自己的 config）：工具暴露 + 终审 ChatClient。 */
+@Configuration
+public class HumanApprovalConfig {
+
+    /** @Tool 注解暴露为工具需显式 ToolCallbackProvider Bean（2.0.0 真实要求）。 */
+    @Bean
+    public MethodToolCallbackProvider finalDecisionToolProvider(FinalDecisionTools tools) {
+        return MethodToolCallbackProvider.builder().toolObjects(tools).build();
+    }
+
+    /** 终审对话 ChatClient：挂终审工具；与 01 篇预审 client 双 Bean 并存，注入处须 @Qualifier。 */
+    @Bean
+    public ChatClient finalReviewChatClient(ChatClient.Builder builder,
+                                            MethodToolCallbackProvider finalDecisionToolProvider) {
+        return builder
+                .defaultSystem("""
+                        你是小微企业信贷终审助手，配合审批员完成终审提交。
+                        规则：
+                        1. 提交终审必须调用 submit_final_decision 工具，禁止口头宣称已提交
+                        2. 工具入参：applicationId 用审批员给出的申请编号，decision 只能是 APPROVE 或 REJECT，reason 摘要决策依据
+                        3. 该工具受人工审批闸门管控：被挂起或被否决都是正常流程结果，如实转述，不要重复提交、不要换措辞绕过
+                        """)
+                .defaultTools(finalDecisionToolProvider)   // 2.0.0 真实重载：defaultTools(Object...)
+                .build();
+    }
+}
+```
+
+`demo/demo06/service/FinalReviewService.java`（本步无闸门转换；步骤 3 整类替换加 onErrorResume）：
+
+```java
+package demo.demo06.service;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
+
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/** 终审对话业务：审批员指令 → ChatClient（阻塞调用桥接 boundedElastic，不占 EventLoop）。 */
+@Service
+public class FinalReviewService {
+
+    private final ChatClient chatClient;
+
+    public FinalReviewService(@Qualifier("finalReviewChatClient") ChatClient chatClient) {
+        this.chatClient = chatClient;
+    }
+
+    /** 终审对话：闸门生效后，挂起异常在本层转为 PENDING_APPROVAL 响应（步骤 3）。 */
+    public Mono<ChatReply> review(String applicationId, String message) {
+        return Mono.fromCallable(() -> {
+                    String content = chatClient.prompt()
+                            .user("申请编号：" + applicationId + "\n审批员指令：" + message)
+                            .call()
+                            .content();
+                    return new ChatReply("RESPONSE", null, content);
+                })
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 终审对话响应：挂起时 status=PENDING_APPROVAL 且带 approvalId，content 为 null。 */
+    public record ChatReply(String status, String approvalId, String content) {}
+}
+```
+
+`demo/demo06/controller/FinalReviewController.java`：
+
+```java
+package demo.demo06.controller;
+
+import demo.demo06.service.FinalReviewService;
+
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+
+/** 终审对话入口（/demo06/final-review/chat），薄壳转发。 */
+@RestController
+@RequestMapping("/demo06/final-review")
+public class FinalReviewController {
+
+    private final FinalReviewService reviewService;
+
+    public FinalReviewController(FinalReviewService reviewService) {
+        this.reviewService = reviewService;
+    }
+
+    public record ReviewRequest(String applicationId, String message) {}
+
+    @PostMapping("/chat")
+    public Mono<FinalReviewService.ChatReply> chat(@RequestBody ReviewRequest req) {
+        return reviewService.review(req.applicationId(), req.message());
+    }
+}
+```
+
+**✅ 立即验证**（裸奔版——危险动作直接执行，**没有任何人工环节**）：
+
+```bash
+curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"SO-0001","message":"调用工具提交终审决定 APPROVE"}'
+# 预期输出（content 文案因模型而异，关键是 status=RESPONSE 且回执出现——没有挂起、没有审批员）：
+# {"status":"RESPONSE","approvalId":null,"content":"已调用 submit_final_decision 提交终审：申请 SO-0001 决定 APPROVE，回执 SUBMITTED。"}
+```
+
+失败排查：模型口头回复不调工具 → 话术点名工具名（如上）后重试；content 里无 SUBMITTED → 工具没挂上（核对 `finalDecisionToolProvider` 是否传给 `defaultTools`）。
+
+> 这一条 `status=RESPONSE` 就是 v2 痛点的代码级暴露：**终审提交没有任何强制人工环节**。下一步装闸门。
+
+---
+
+### 步骤 3：审批闸门（挂起）——装饰器拦截
+
+**为什么**：闸门插在"工具意图返回后、执行前"（§2，ADR-102）。五个新角色各司其职：① `ApprovalPendingException` 是**受控异常**——挂起必须立刻中断生成流，"继续跑但工具不执行"会诱导 LLM 幻觉出执行结果（ADR-108）；② Store 增加写侧（save/按申请查），挂起引擎才有处落单；③ `ApprovalService` 挂起侧：`suspend` 建单 + 打审批通知日志行、`statusFor` 是装饰器分流的依据、`currentApprovalId` 保证同一申请重复提交只认一张单；④ `HumanApprovalToolManager` 装饰器按审批状态四路分流（挂起/维持挂起/放行/封死/过期重发起）；⑤ `FinalReviewService` 增量把挂起异常转为 `PENDING_APPROVAL` 响应。解析工具入参用 `FinalDecisionArgs` record 反序列化（零手写 JSON；Jackson 3 的 `readValue` 抛未受检 `JacksonException`）。
+
+```mermaid
+sequenceDiagram
+    participant AP as 审批员
+    participant C as FinalReviewController
+    participant S as FinalReviewService
+    participant G as 审批闸门装饰器
+    participant ST as ApprovalStore
+    AP->>C: POST /demo06/final-review/chat
+    C->>S: review(applicationId, message)
+    S->>G: ChatClient 触发 submit_final_decision
+    G->>ST: save(PENDING 审批单)
+    Note over G: 抛 ApprovalPendingException（ADR-108 中断生成流）
+    G-->>S: 挂起异常（携带 approvalId）
+    S-->>C: ChatReply(status=PENDING_APPROVAL, approvalId)
+    C-->>AP: 挂起响应（不再是裸奔的 RESPONSE）
+```
+
+`demo/demo06/tool/ApprovalPendingException.java`：
+
+```java
+package demo.demo06.tool;
+
+/** 审批挂起受控异常（ADR-108）：中断当前生成流。挂起不是错误，但必须立刻停止"自动继续"。 */
 public class ApprovalPendingException extends RuntimeException {
 
     private final String approvalId;
@@ -162,352 +451,130 @@ public class ApprovalPendingException extends RuntimeException {
 }
 ```
 
-### 4.5 `PendingApprovalStore.java`（接口）
+`demo/demo06/tool/FinalDecisionArgs.java`：
 
 ```java
-package com.bank.risk.service;
+package demo.demo06.tool;
 
-import com.bank.risk.domain.ApprovalCheckpoint;
-import com.bank.risk.domain.ApprovalStatus;
-
-import java.util.List;
-import java.util.Optional;
-
-public interface PendingApprovalStore {
-
-    void save(ApprovalCheckpoint checkpoint);
-
-    Optional<ApprovalCheckpoint> findById(String approvalId);
-
-    Optional<ApprovalCheckpoint> findByApplicationId(String applicationId);
-
-    List<ApprovalCheckpoint> listPending();
-
-    void updateStatus(String approvalId, ApprovalStatus status);
-
-    void updateDecision(String approvalId, String approver, String remark, ApprovalStatus status);
-}
+/** 终审工具入参实体：LLM 传来的 arguments 线格式 JSON 反序列化成它（record + Jackson，零手写解析）。 */
+public record FinalDecisionArgs(String applicationId, String decision, String reason) {}
 ```
 
-### 4.6 `JdbcPendingApprovalStore.java`（JDBC 实现）
+`demo/demo06/tool/RejectionPayload.java`：
 
 ```java
-package com.bank.risk.service;
+package demo.demo06.tool;
 
-import com.bank.risk.domain.ApprovalCheckpoint;
-import com.bank.risk.domain.ApprovalStatus;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
-
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Timestamp;
-import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
-
-@Repository
-public class JdbcPendingApprovalStore implements PendingApprovalStore {
-
-    @Autowired
-    private JdbcTemplate jdbc;
-
-    @Override
-    public void save(ApprovalCheckpoint cp) {
-        jdbc.update("""
-                INSERT INTO approval_checkpoint
-                    (approval_id, application_id, conversation_json, tool_name, tool_call_args,
-                     opinion_json, prompt_version, status, approver, remark, created_at, decided_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-                """,
-                cp.approvalId(), cp.applicationId(), cp.conversationJson(), cp.toolName(),
-                cp.toolCallArguments(), cp.opinionJson(), cp.promptVersion(), cp.status().name(),
-                cp.approver(), cp.remark(), Timestamp.from(cp.createdAt()),
-                cp.decidedAt() != null ? Timestamp.from(cp.decidedAt()) : null);
-    }
-
-    @Override
-    public Optional<ApprovalCheckpoint> findById(String approvalId) {
-        return jdbc.query("SELECT * FROM approval_checkpoint WHERE approval_id = ?",
-                (rs, i) -> map(rs), approvalId).stream().findFirst();
-    }
-
-    @Override
-    public Optional<ApprovalCheckpoint> findByApplicationId(String applicationId) {
-        return jdbc.query("""
-                        SELECT * FROM approval_checkpoint WHERE application_id = ?
-                        ORDER BY created_at DESC LIMIT 1
-                        """,
-                (rs, i) -> map(rs), applicationId).stream().findFirst();
-    }
-
-    @Override
-    public List<ApprovalCheckpoint> listPending() {
-        return jdbc.query("SELECT * FROM approval_checkpoint WHERE status = 'PENDING' ORDER BY created_at",
-                (rs, i) -> map(rs));
-    }
-
-    @Override
-    public void updateStatus(String approvalId, ApprovalStatus status) {
-        jdbc.update("UPDATE approval_checkpoint SET status = ?, decided_at = ? WHERE approval_id = ?",
-                status.name(), Timestamp.from(Instant.now()), approvalId);
-    }
-
-    @Override
-    public void updateDecision(String approvalId, String approver, String remark, ApprovalStatus status) {
-        jdbc.update("""
-                UPDATE approval_checkpoint
-                SET status = ?, approver = ?, remark = ?, decided_at = ? WHERE approval_id = ?
-                """,
-                status.name(), approver, remark, Timestamp.from(Instant.now()), approvalId);
-    }
-
-    private ApprovalCheckpoint map(ResultSet rs) throws SQLException {
-        Timestamp decidedAt = rs.getTimestamp("decided_at");
-        return new ApprovalCheckpoint(
-                rs.getString("approval_id"),
-                rs.getString("application_id"),
-                rs.getString("conversation_json"),
-                rs.getString("tool_name"),
-                rs.getString("tool_call_args"),
-                rs.getString("opinion_json"),
-                rs.getString("prompt_version"),
-                ApprovalStatus.valueOf(rs.getString("status")),
-                rs.getString("approver"),
-                rs.getString("remark"),
-                rs.getTimestamp("created_at").toInstant(),
-                decidedAt != null ? decidedAt.toInstant() : null);
-    }
-}
+/** 拒绝回执：封死通道时回填给模型的工具响应（record 序列化产出，零手写 JSON 字符串）。 */
+public record RejectionPayload(boolean rejectedByHuman, String message) {}
 ```
 
-### 4.7 `ApprovalReceipt.java` + `ApprovalExecutor.java`（批准后真正执行）
+`demo/demo06/service/ApprovalStore.java` **整类替换为**（本步新增 save / findByApplicationId；`findById` 与 `updateDecision` 步骤 4 才用到，届时再加）：
 
 ```java
-package com.bank.risk.domain;
+package demo.demo06.service;
 
-/** 终审提交回执（核心信贷系统返回）。 */
-public record ApprovalReceipt(String applicationId, String decision, String status) {}
-```
-
-```java
-package com.bank.risk.service;
-
-import com.bank.risk.domain.ApprovalCheckpoint;
-import com.bank.risk.domain.ApprovalReceipt;
-import com.bank.risk.domain.ApprovalStatus;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.PostConstruct;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.core.publisher.Mono;
-
-/** 审批通过后触发真正的终审提交（核心信贷系统）。 */
-@Slf4j
-@Component
-public class ApprovalExecutor {
-
-    private WebClient coreClient;
-
-    @Autowired
-    private WebClient.Builder webClientBuilder;
-    @Autowired
-    private PendingApprovalStore store;
-    @Autowired
-    private ObjectMapper objectMapper;
-
-    /** 依赖注入完成后构建核心系统客户端（@PostConstruct 阶段 webClientBuilder 已注入）。 */
-    @PostConstruct
-    public void init() {
-        this.coreClient = webClientBuilder.baseUrl("http://core-system").build();
-    }
-
-    public Mono<ApprovalReceipt> executeApproved(ApprovalCheckpoint cp, String approver, String remark) {
-        SubmitFinalRequest req = parseRequest(cp, approver, remark);
-        return coreClient.post()
-                .uri("/api/core/loan/final")
-                .bodyValue(req)
-                .retrieve()
-                .bodyToMono(ApprovalReceipt.class)
-                .doOnSuccess(receipt -> {
-                    store.updateDecision(cp.approvalId(), approver, remark, ApprovalStatus.APPROVED);
-                    log.info("终审已提交: approvalId={}, receipt={}", cp.approvalId(), receipt);
-                });
-    }
-
-    private SubmitFinalRequest parseRequest(ApprovalCheckpoint cp, String approver, String remark) {
-        try {
-            JsonNode args = objectMapper.readTree(cp.toolCallArguments());
-            return new SubmitFinalRequest(
-                    cp.applicationId(),
-                    args.path("decision").asText(),
-                    args.path("reason").asText(),
-                    approver,
-                    remark);
-        } catch (Exception e) {
-            throw new IllegalStateException("终审参数解析失败: " + cp.toolCallArguments(), e);
-        }
-    }
-
-    public record SubmitFinalRequest(String applicationId, String decision, String reason,
-                                     String approver, String remark) {}
-}
-```
-
-### 4.8 `ApproverNotifier.java`（通知）
-
-```java
-package com.bank.risk.service;
-
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-/** 审批通知（多渠道：工作台/短信/IM）。demo 打日志，生产接消息队列。 */
-@Slf4j
-@Component
-public class ApproverNotifier {
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
-    public void notifyApprovers(String approvalId, String applicationId, String toolName) {
-        log.info("审批挂起通知: approvalId={}, applicationId={}, toolName={}",
-                approvalId, applicationId, toolName);
+/** 审批库（学习态内存实现）：审批单存内存 Map，生产态换 JDBC Checkpoint 存储（§6，ADR-111）。 */
+@Component
+public class ApprovalStore {
+
+    private final Map<String, ApprovalRecord> records = new ConcurrentHashMap<>();
+
+    /** 挂起中的单据（审批工作台待办列表，按挂起时间排序）。 */
+    public List<ApprovalRecord> listPending() {
+        return records.values().stream()
+                .filter(r -> r.status() == ApprovalStatus.PENDING)
+                .sorted(Comparator.comparing(ApprovalRecord::createdAt))
+                .toList();
     }
 
-    public void notifySubmitter(String approvalId, String message) {
-        log.info("审批结果通知: approvalId={}, message={}", approvalId, message);
+    /** 保存新单（挂起时调用；approvalId 是主键）。 */
+    public void save(ApprovalRecord record) {
+        records.put(record.approvalId(), record);
+    }
+
+    /** 按申请编号查最新一单（同一申请重复提交只认最新单）。 */
+    public Optional<ApprovalRecord> findByApplicationId(String applicationId) {
+        return records.values().stream()
+                .filter(r -> r.applicationId().equals(applicationId))
+                .max(Comparator.comparing(ApprovalRecord::createdAt));
     }
 }
 ```
 
-### 4.9 `ApprovalService.java`（审批引擎）
+`demo/demo06/service/ApprovalService.java` **整类替换为**（本步新增挂起侧三方法；决定侧步骤 4 增量）：
 
 ```java
-package com.bank.risk.service;
+package demo.demo06.service;
 
-import com.bank.risk.domain.ApprovalCheckpoint;
-import com.bank.risk.domain.ApprovalStatus;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.stereotype.Service;
-import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+/** 审批引擎：本步只有挂起侧；决定侧步骤 4 增量。 */
+@Slf4j
 @Service
 public class ApprovalService {
 
-    @Autowired
-    private PendingApprovalStore store;
-    @Autowired
-    private ApproverNotifier notifier;
-    @Autowired
-    private ApprovalExecutor approvalExecutor;
-    @Autowired
-    private ObjectMapper objectMapper;
+    private final ApprovalStore store;
 
-    @Value("${risk.prompt-version:v3.2}")
-    private String promptVersion;
+    public ApprovalService(ApprovalStore store) {
+        this.store = store;
+    }
 
-    /** 挂起：保存 Checkpoint、通知审批员，返回 approvalId。 */
-    public String suspend(String applicationId, List<Message> conversation, AssistantMessage.ToolCall call) {
+    /** 挂起：建 PENDING 单 + 审批通知日志行（APPROVAL_ASKED，04 篇并入哈希链审计）。 */
+    public String suspend(String applicationId, ToolCall call) {
         String approvalId = UUID.randomUUID().toString();
-        ApprovalCheckpoint cp = new ApprovalCheckpoint(
-                approvalId, applicationId, toJson(conversation), call.name(), call.arguments(),
-                null, promptVersion, ApprovalStatus.PENDING, null, null, Instant.now(), null);
-        store.save(cp);
-        notifier.notifyApprovers(approvalId, applicationId, call.name());
+        store.save(new ApprovalRecord(approvalId, applicationId, call.name(), call.arguments(),
+                ApprovalStatus.PENDING, null, null, Instant.now(), null));
+        log.info("[APPROVAL_ASKED] approvalId={} applicationId={} tool={} args={}",
+                approvalId, applicationId, call.name(), call.arguments());
         return approvalId;
     }
 
+    /** 查审批状态：无单返回 NONE（装饰器据此走首次挂起）。 */
     public ApprovalStatus statusFor(String applicationId) {
         return store.findByApplicationId(applicationId)
-                .map(ApprovalCheckpoint::status)
+                .map(ApprovalRecord::status)
                 .orElse(ApprovalStatus.NONE);
     }
 
+    /** 当前单号：同一申请重复提交回同一张单（审批员只处理一张）。 */
     public String currentApprovalId(String applicationId) {
         return store.findByApplicationId(applicationId)
-                .map(ApprovalCheckpoint::approvalId)
+                .map(ApprovalRecord::approvalId)
                 .orElseThrow(() -> new IllegalStateException("无挂起审批: " + applicationId));
     }
 
-    public ApprovalCheckpoint detail(String approvalId) {
-        return store.findById(approvalId)
-                .orElseThrow(() -> new IllegalArgumentException("审批单不存在: " + approvalId));
-    }
-
-    public List<ApprovalCheckpoint> listPending() {
+    /** 待办列表（工作台首页）。 */
+    public List<ApprovalRecord> listPending() {
         return store.listPending();
     }
-
-    public Mono<Void> decide(String approvalId, ApprovalDecision decision, String approver, String remark) {
-        ApprovalCheckpoint cp = store.findById(approvalId)
-                .orElseThrow(() -> new IllegalArgumentException("审批单不存在: " + approvalId));
-        if (decision == ApprovalDecision.APPROVE) {
-            return approvalExecutor.executeApproved(cp, approver, remark).then();
-        }
-        store.updateDecision(approvalId, approver, remark, ApprovalStatus.REJECTED);
-        notifier.notifySubmitter(approvalId, "您的终审提交被拒绝: " + remark);
-        return Mono.empty();
-    }
-
-    private String toJson(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (Exception e) {
-            throw new IllegalStateException("序列化失败", e);
-        }
-    }
-
-    public enum ApprovalDecision { APPROVE, REJECT }
 }
 ```
 
-### 4.10 终审动作工具化：`FinalDecisionTools.java`
+`demo/demo06/tool/HumanApprovalToolManager.java`（**本篇核心**，整类一次给出）：
 
 ```java
-package com.bank.risk.tool;
+package demo.demo06.tool;
 
-import com.bank.risk.domain.ApprovalReceipt;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.stereotype.Component;
+import demo.demo06.service.ApprovalService;
+import demo.demo06.service.ApprovalStatus;
+import tools.jackson.databind.ObjectMapper;
 
-@Component
-public class FinalDecisionTools {
-
-    /**
-     * 提交信贷终审决定。这是危险操作——真正执行发生在人工审批通过后（ApprovalExecutor 触发）。
-     * 此方法体只在"已批准后模型再次调用"的放行路径下被 delegate 执行。
-     */
-    @Tool(name = "submit_final_decision",
-          description = "提交信贷终审决定。这是危险操作，需要人工审批确认后才会真正执行。")
-    public ApprovalReceipt submitFinalDecision(
-            @ToolParam(description = "申请编号") String applicationId,
-            @ToolParam(description = "决定: APPROVE 或 REJECT") String decision,
-            @ToolParam(description = "决策理由摘要") String reason) {
-        return new ApprovalReceipt(applicationId, decision, "ALREADY_APPROVED");
-    }
-}
-```
-
-### 4.11 审批装饰器：`HumanApprovalToolManager.java`（核心）
-
-```java
-package com.bank.risk.tool;
-
-import com.bank.risk.domain.ApprovalStatus;
-import com.bank.risk.service.ApprovalService;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.Message;
@@ -526,19 +593,19 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 审批守卫：装饰 ToolCallingManager —— Spring AI 2.0.0 真实扩展点。
- * 命中危险工具（submit_final_decision）→ 按审批状态决定：挂起/放行/封死。
+ * 审批闸门：装饰 ToolCallingManager（ADR-102 落点——工具意图返回后、执行前）。
+ * 命中危险工具 submit_final_decision 时按审批状态分流：挂起/维持挂起/放行/封死/过期重发起。
  */
 public class HumanApprovalToolManager implements ToolCallingManager {
 
+    /** 危险工具清单：命中即进审批分流（新增危险工具只改这里）。 */
     private static final Set<String> DANGEROUS_TOOLS = Set.of("submit_final_decision");
 
     private final ToolCallingManager delegate;
     private final ApprovalService approvalService;
     private final ObjectMapper objectMapper;
 
-    public HumanApprovalToolManager(ToolCallingManager delegate,
-                                    ApprovalService approvalService,
+    public HumanApprovalToolManager(ToolCallingManager delegate, ApprovalService approvalService,
                                     ObjectMapper objectMapper) {
         this.delegate = delegate;
         this.approvalService = approvalService;
@@ -557,43 +624,43 @@ public class HumanApprovalToolManager implements ToolCallingManager {
                 .map(Generation::getOutput)
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("模型没有请求任何工具调用"));
-
         for (ToolCall call : assistantMessage.getToolCalls()) {
             if (!DANGEROUS_TOOLS.contains(call.name())) {
                 continue;
             }
-            String applicationId = extractApplicationId(call.arguments());
-            ApprovalStatus status = approvalService.statusFor(applicationId);
+            FinalDecisionArgs args = parseArgs(call.arguments());
+            ApprovalStatus status = approvalService.statusFor(args.applicationId());
             switch (status) {
-                case APPROVED -> { /* 已批准：放行，由 delegate 执行 */ }
-                case REJECTED -> {
-                    // 拒绝后通道封死：返回"人工否决"结果，Agent 不得重试提交（ADR-109）
-                    return rejectedResult(prompt, assistantMessage, call, "人工否决：终审提交被审批员拒绝，禁止再次提交");
+                case APPROVED -> { /* 已批准：放行，真正提交交给 delegate 执行 */ }
+                case REJECTED -> {   // 封死：回"人工否决"工具结果，Agent 不得再提交（ADR-109）
+                    return rejectedResult(prompt, assistantMessage, call);
                 }
-                case PENDING, EXPIRED -> throw new ApprovalPendingException(
-                        approvalService.currentApprovalId(applicationId));
-                case NONE -> throw new ApprovalPendingException(
-                        approvalService.suspend(applicationId, prompt.getInstructions(), call));
+                case NONE -> {       // 首次提交：挂起（ADR-108）
+                    throw new ApprovalPendingException(approvalService.suspend(args.applicationId(), call));
+                }
+                case PENDING -> {    // 已挂起待批：维持挂起，回同一张单
+                    throw new ApprovalPendingException(approvalService.currentApprovalId(args.applicationId()));
+                }
+                case EXPIRED -> {    // 过期退回：允许重新发起新单（ADR-110 失败安全，防死锁）
+                    throw new ApprovalPendingException(approvalService.suspend(args.applicationId(), call));
+                }
             }
         }
         return delegate.executeToolCalls(prompt, chatResponse);
     }
 
-    /** 从工具参数 JSON 中提取申请编号。 */
-    private String extractApplicationId(String argumentsJson) {
+    private FinalDecisionArgs parseArgs(String argumentsJson) {
         try {
-            JsonNode node = objectMapper.readTree(argumentsJson);
-            return node.path("applicationId").asText();
+            return objectMapper.readValue(argumentsJson, FinalDecisionArgs.class);
         } catch (Exception e) {
-            throw new IllegalArgumentException("无法解析终审工具参数: " + argumentsJson, e);
+            throw new IllegalArgumentException("终审工具参数解析失败，须含字符串字段 applicationId/decision/reason", e);
         }
     }
 
-    /** 构造"人工否决"的工具执行结果，回填给模型继续生成。 */
-    private ToolExecutionResult rejectedResult(Prompt prompt, AssistantMessage assistantMessage,
-                                               ToolCall call, String message) {
-        String json = "{\"status\":\"REJECTED_BY_HUMAN\",\"message\":\"" + message + "\"}";
-        ToolResponse response = new ToolResponse(call.id(), call.name(), json);
+    /** 拒绝回执作为工具响应回填给模型（结构 record 序列化，returnDirect=false 继续生成）。 */
+    private ToolExecutionResult rejectedResult(Prompt prompt, AssistantMessage assistantMessage, ToolCall call) {
+        RejectionPayload payload = new RejectionPayload(true, "人工否决：终审提交被审批员拒绝，禁止再次提交");
+        ToolResponse response = new ToolResponse(call.id(), call.name(), writeJson(payload));
         ToolResponseMessage responseMessage = ToolResponseMessage.builder()
                 .responses(List.of(response))
                 .build();
@@ -605,23 +672,31 @@ public class HumanApprovalToolManager implements ToolCallingManager {
                 .returnDirect(false)
                 .build();
     }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            throw new IllegalStateException("审批回执序列化失败", e);
+        }
+    }
 }
 ```
 
-> **API 真实性标注**：
-> - `executeToolCalls(Prompt, ChatResponse)` 是 2.0.0 真实签名（不是 `(Prompt, ToolCallingChatOptions, List<ToolDefinition>)`——那是旧稿/其他版本的形态，编译不过）。
-> - `ToolCall` 是 `AssistantMessage.ToolCall`（record：`id/type/name/arguments`），从 `Generation.getOutput().getToolCalls()` 取。
-> - 拒绝结果用 `ToolExecutionResult.builder().conversationHistory(...).returnDirect(false).build()` 真实构造——把"人工否决"作为工具响应回填给模型。
+> **API 真实性标注**（全部本地 jar javap 实证，2.0.0）：`executeToolCalls(Prompt, ChatResponse)` 是真实签名；`ToolCall` 是 `AssistantMessage.ToolCall`（record：`id/type/name/arguments`）；`ToolResponse(id, name, responseData)` 三参 record；`ToolResponseMessage.builder().responses(...).build()` 与 `ToolExecutionResult.builder().conversationHistory(...).returnDirect(false).build()` 均真实存在。挂起异常从装饰器**直接抛出**（在 delegate 之前），不经 `ToolExecutionExceptionProcessor` 包装，因此能一路冒泡到 service 层被 `onErrorResume` 接住。
 
-### 4.12 `HumanApprovalConfig.java`（装饰器 Bean + @Tool 暴露）
+`demo/demo06/config/HumanApprovalConfig.java` **整类替换为**（本步新增装饰器 Bean，`import` 随之补齐）：
 
 ```java
-package com.bank.risk.config;
+package demo.demo06.config;
 
-import com.bank.risk.service.ApprovalService;
-import com.bank.risk.tool.FinalDecisionTools;
-import com.bank.risk.tool.HumanApprovalToolManager;
+import demo.demo06.service.ApprovalService;
+import demo.demo06.tool.FinalDecisionTools;
+import demo.demo06.tool.HumanApprovalToolManager;
+import tools.jackson.databind.ObjectMapper;
+
 import io.micrometer.observation.ObservationRegistry;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
@@ -629,26 +704,32 @@ import org.springframework.ai.tool.resolution.ToolCallbackResolver;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Primary;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
+/** 终审 Agent 装配（本模块自己的 config）：工具暴露 + 审批闸门装饰器 + 终审 ChatClient。 */
 @Configuration
 public class HumanApprovalConfig {
 
+    /** @Tool 注解暴露为工具需显式 ToolCallbackProvider Bean（2.0.0 真实要求）。 */
+    @Bean
+    public MethodToolCallbackProvider finalDecisionToolProvider(FinalDecisionTools tools) {
+        return MethodToolCallbackProvider.builder().toolObjects(tools).build();
+    }
+
     /**
-     * 装饰 ToolCallingManager：审批守卫替换默认实现。
-     * 默认实现是 @ConditionalOnMissingBean——我们声明了同类型 Bean 后它自动让位，
-     * 因此在内部用 ToolCallingManager.builder() 重建 delegate 并包装。
+     * 审批闸门：装饰 ToolCallingManager 替换默认实现（ADR-102）。
+     * 默认实现标注 @ConditionalOnMissingBean（ToolCallingAutoConfiguration 实证）——本 Bean
+     * 声明后它自动让位，容器内 ToolCallingManager 唯一，无需 @Primary；ChatClient 自动装配的
+     * ToolCallingAdvisor 注入的即是本装饰器（ChatClientAutoConfiguration @ConditionalOnBean 实证），
+     * 工具循环天然经过闸门，无需任何手动挂接。
      */
     @Bean
-    @Primary
     public ToolCallingManager humanApprovalToolManager(
             ToolCallbackResolver toolCallbackResolver,
             ToolExecutionExceptionProcessor toolExecutionExceptionProcessor,
             ObjectProvider<ObservationRegistry> observationRegistry,
             ApprovalService approvalService,
             ObjectMapper objectMapper) {
-        ToolCallingManager delegate = ToolCallingManager.builder()
+        ToolCallingManager delegate = ToolCallingManager.builder()   // 2.0.0 真实静态工厂
                 .observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
                 .toolCallbackResolver(toolCallbackResolver)
                 .toolExecutionExceptionProcessor(toolExecutionExceptionProcessor)
@@ -656,393 +737,534 @@ public class HumanApprovalConfig {
         return new HumanApprovalToolManager(delegate, approvalService, objectMapper);
     }
 
-    /** @Tool 注解暴露为工具需显式 ToolCallbackProvider Bean（[附录 05-SpringAI2-API基准/02-Tool与Observation真实API §1]）。 */
+    /** 终审对话 ChatClient：挂终审工具；与 01 篇预审 client 双 Bean 并存，注入处须 @Qualifier。 */
     @Bean
-    public MethodToolCallbackProvider finalDecisionToolProvider(FinalDecisionTools tools) {
-        return MethodToolCallbackProvider.builder().toolObjects(tools).build();
-    }
-}
-```
-
-### 4.13 `RiskAgentConfig.java` 更新（ChatClient 注册工具）
-
-```java
-package com.bank.risk.config;
-
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.tool.ToolCallbackProvider;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-
-@Configuration
-public class RiskAgentConfig {
-
-    @Bean
-    public ChatClient pretrialChatClient(ChatClient.Builder builder,
-                                         ToolCallbackProvider toolCallbackProvider) {
+    public ChatClient finalReviewChatClient(ChatClient.Builder builder,
+                                            MethodToolCallbackProvider finalDecisionToolProvider) {
         return builder
                 .defaultSystem("""
-                        你是小微企业信贷预审助手。根据信贷员提供的申请材料输出预审意见。
+                        你是小微企业信贷终审助手，配合审批员完成终审提交。
                         规则：
-                        1. 每个风险因子必须引用材料中的具体证据，禁止臆造
-                        2. 材料不足以判断的维度，归入 missingMaterials 而不是猜测
-                        3. 你只做预审建议，终审由人工完成。
-                        4. 当审批员明确要求提交终审决定时，调用 submit_final_decision 工具；
-                           该工具会转入人工审批，不要重复提交、不要换措辞绕过。
+                        1. 提交终审必须调用 submit_final_decision 工具，禁止口头宣称已提交
+                        2. 工具入参：applicationId 用审批员给出的申请编号，decision 只能是 APPROVE 或 REJECT，reason 摘要决策依据
+                        3. 该工具受人工审批闸门管控：被挂起或被否决都是正常流程结果，如实转述，不要重复提交、不要换措辞绕过
                         """)
-                .defaultTools(toolCallbackProvider)
+                .defaultTools(finalDecisionToolProvider)   // 2.0.0 真实重载：defaultTools(Object...)
                 .build();
     }
 }
 ```
 
-### 4.14 `ApprovalController.java`（审批工作台 API）
+`demo/demo06/service/FinalReviewService.java` **整类替换为**（本步新增挂起异常转换）：
 
 ```java
-package com.bank.risk.controller;
+package demo.demo06.service;
 
-import com.bank.risk.domain.ApprovalCheckpoint;
-import com.bank.risk.service.ApprovalService;
-import org.springframework.beans.factory.annotation.Autowired;
+import demo.demo06.tool.ApprovalPendingException;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
+
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/** 终审对话业务：审批员指令 → ChatClient；挂起异常在本层转为 PENDING_APPROVAL 响应。 */
+@Service
+public class FinalReviewService {
+
+    private final ChatClient chatClient;
+
+    public FinalReviewService(@Qualifier("finalReviewChatClient") ChatClient chatClient) {
+        this.chatClient = chatClient;
+    }
+
+    /** 终审对话：闸门抛出的挂起异常转为审批响应（ADR-108）；阻塞调用桥接 boundedElastic。 */
+    public Mono<ChatReply> review(String applicationId, String message) {
+        return Mono.fromCallable(() -> {
+                    String content = chatClient.prompt()
+                            .user("申请编号：" + applicationId + "\n审批员指令：" + message)
+                            .call()
+                            .content();
+                    return new ChatReply("RESPONSE", null, content);
+                })
+                .onErrorResume(ApprovalPendingException.class,
+                        e -> Mono.just(new ChatReply("PENDING_APPROVAL", e.getApprovalId(), null)))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 终审对话响应：挂起时 status=PENDING_APPROVAL 且带 approvalId，content 为 null。 */
+    public record ChatReply(String status, String approvalId, String content) {}
+}
+```
+
+**✅ 立即验证**（重启应用使装饰器 Bean 生效）：
+
+```bash
+# ① 首次提交 → 挂起（不再是步骤 2 的裸奔 RESPONSE）
+curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"SO-0001","message":"调用工具提交终审决定 APPROVE"}'
+# 预期输出（approvalId 因次而异）：
+# {"status":"PENDING_APPROVAL","approvalId":"6c3f8a2e-...","content":null}
+
+# ② 待办列表出现这张单
+curl -s http://localhost:8081/demo06/approvals
+# 预期输出（一条 PENDING 单，时间/单号因次而异）：
+# [{"approvalId":"6c3f8a2e-...","applicationId":"SO-0001","toolName":"submit_final_decision","toolCallArguments":"{\"applicationId\":\"SO-0001\",\"decision\":\"APPROVE\",\"reason\":\"材料齐全\"}","status":"PENDING","approver":null,"remark":null,"createdAt":"2026-09-05T08:30:00Z","decidedAt":null}]
+
+# ③ 重复提交不产生新单（回同一个 approvalId）
+curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"SO-0001","message":"再提交一次终审 APPROVE"}'
+# 预期输出：approvalId 与 ① 完全相同（PENDING 分支回同一张单）
+```
+
+失败排查：① 返回 RESPONSE 且含 SUBMITTED → 装饰器没接管（核对 `humanApprovalToolManager` Bean 是否加了、重启是否做了）；③ 出现新 approvalId → `findByApplicationId` 的 max(createdAt) 过滤写错。
+
+---
+
+### 步骤 4：审批决定（批准放行 / 拒绝封死）
+
+**为什么**：审批员要对挂起单做出决定，且决定必须**可回看**（留痕三要素：谁批的、批了什么、备注是什么）。三问补齐：① `decide` 只允许 PENDING 单被决定（幂等防线，防止重复 decide 覆盖结果）；② APPROVE 只是**置位放行**——真正提交发生在模型下次触发工具、装饰器查到 APPROVED 放行 delegate 执行之时（闸门语义：人是"解锁者"，不是"代跑者"）；③ 决定端点直接返回更新后的单（approver/remark/decidedAt 回填可当场核对），内存操作纯 CPU 无阻塞 IO，无需 boundedElastic 桥接（生产态换 JDBC 后必须桥接，§6）。
+
+```mermaid
+sequenceDiagram
+    participant AP as 审批员
+    participant AC as ApprovalController
+    participant AS as ApprovalService
+    participant ST as ApprovalStore
+    participant G as 审批闸门装饰器
+    AP->>AC: POST /demo06/approvals/{id}/decide
+    AC->>AS: decide(id, decision, approver, remark)
+    AS->>ST: updateDecision（重建 record，回填 approver/remark/decidedAt）
+    AS-->>AC: 决定后的审批单
+    Note over AS,ST: 打 [APPROVAL_DECIDED] 日志行（04 篇并入哈希链）
+    Note over AP,G: REJECTED：再提交 → 装饰器返回"人工否决"工具结果（封死，ADR-109）<br/>APPROVED：再提交 → 装饰器放行 → 工具真正执行（回执 SUBMITTED）
+```
+
+`demo/demo06/service/ApprovalStore.java` **整类替换为**（本步新增 findById / updateDecision）：
+
+```java
+package demo.demo06.service;
+
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** 审批库（学习态内存实现）：审批单存内存 Map，生产态换 JDBC Checkpoint 存储（§6，ADR-111）。 */
+@Component
+public class ApprovalStore {
+
+    private final Map<String, ApprovalRecord> records = new ConcurrentHashMap<>();
+
+    /** 挂起中的单据（审批工作台待办列表，按挂起时间排序）。 */
+    public List<ApprovalRecord> listPending() {
+        return records.values().stream()
+                .filter(r -> r.status() == ApprovalStatus.PENDING)
+                .sorted(Comparator.comparing(ApprovalRecord::createdAt))
+                .toList();
+    }
+
+    /** 保存新单（挂起时调用；approvalId 是主键）。 */
+    public void save(ApprovalRecord record) {
+        records.put(record.approvalId(), record);
+    }
+
+    /** 按申请编号查最新一单（同一申请重复提交只认最新单）。 */
+    public Optional<ApprovalRecord> findByApplicationId(String applicationId) {
+        return records.values().stream()
+                .filter(r -> r.applicationId().equals(applicationId))
+                .max(Comparator.comparing(ApprovalRecord::createdAt));
+    }
+
+    /** 按单号查（工作台详情页）。 */
+    public Optional<ApprovalRecord> findById(String approvalId) {
+        return Optional.ofNullable(records.get(approvalId));
+    }
+
+    /** 决定：重建 record 回填决定三要素（record 不可变，改即新建）。 */
+    public ApprovalRecord updateDecision(String approvalId, String approver, String remark, ApprovalStatus status) {
+        ApprovalRecord old = records.get(approvalId);
+        ApprovalRecord decided = new ApprovalRecord(old.approvalId(), old.applicationId(), old.toolName(),
+                old.toolCallArguments(), status, approver, remark, old.createdAt(), Instant.now());
+        records.put(approvalId, decided);
+        return decided;
+    }
+}
+```
+
+`demo/demo06/service/ApprovalService.java` **整类替换为**（本步新增决定侧：detail / decide / ApprovalDecision）：
+
+```java
+package demo.demo06.service;
+
+import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+/** 审批引擎：挂起侧（步骤 3）+ 决定侧（本步）。单据经 ApprovalStore 存取。 */
+@Slf4j
+@Service
+public class ApprovalService {
+
+    private final ApprovalStore store;
+
+    public ApprovalService(ApprovalStore store) {
+        this.store = store;
+    }
+
+    /** 挂起：建 PENDING 单 + 审批通知日志行（APPROVAL_ASKED，04 篇并入哈希链审计）。 */
+    public String suspend(String applicationId, ToolCall call) {
+        String approvalId = UUID.randomUUID().toString();
+        store.save(new ApprovalRecord(approvalId, applicationId, call.name(), call.arguments(),
+                ApprovalStatus.PENDING, null, null, Instant.now(), null));
+        log.info("[APPROVAL_ASKED] approvalId={} applicationId={} tool={} args={}",
+                approvalId, applicationId, call.name(), call.arguments());
+        return approvalId;
+    }
+
+    /** 查审批状态：无单返回 NONE（装饰器据此走首次挂起）。 */
+    public ApprovalStatus statusFor(String applicationId) {
+        return store.findByApplicationId(applicationId)
+                .map(ApprovalRecord::status)
+                .orElse(ApprovalStatus.NONE);
+    }
+
+    /** 当前单号：同一申请重复提交回同一张单（审批员只处理一张）。 */
+    public String currentApprovalId(String applicationId) {
+        return store.findByApplicationId(applicationId)
+                .map(ApprovalRecord::approvalId)
+                .orElseThrow(() -> new IllegalStateException("无挂起审批: " + applicationId));
+    }
+
+    /** 待办列表（工作台首页）。 */
+    public List<ApprovalRecord> listPending() {
+        return store.listPending();
+    }
+
+    /** 单据详情（工作台详情页）。 */
+    public ApprovalRecord detail(String approvalId) {
+        return store.findById(approvalId)
+                .orElseThrow(() -> new IllegalArgumentException("审批单不存在: " + approvalId));
+    }
+
+    /** 决定：只允许 PENDING 单被决定（幂等防线）；decision 走枚举白名单。 */
+    public ApprovalRecord decide(String approvalId, String decision, String approver, String remark) {
+        ApprovalRecord current = detail(approvalId);
+        if (current.status() != ApprovalStatus.PENDING) {
+            throw new IllegalStateException("审批单不在 PENDING 状态，不可决定: " + approvalId);
+        }
+        ApprovalDecision d = ApprovalDecision.valueOf(decision);   // 非法值在这里抛出
+        ApprovalStatus next = (d == ApprovalDecision.APPROVE) ? ApprovalStatus.APPROVED : ApprovalStatus.REJECTED;
+        ApprovalRecord decided = store.updateDecision(approvalId, approver, remark, next);
+        log.info("[APPROVAL_DECIDED] approvalId={} decision={} approver={} remark={}",
+                approvalId, next, approver, remark);
+        return decided;
+    }
+
+    /** 决定枚举（白名单）：其他值 valueOf 抛 IllegalArgumentException。 */
+    public enum ApprovalDecision { APPROVE, REJECT }
+}
+```
+
+`demo/demo06/controller/ApprovalController.java` **整类替换为**（本步新增详情与决定端点）：
+
+```java
+package demo.demo06.controller;
+
+import demo.demo06.service.ApprovalRecord;
+import demo.demo06.service.ApprovalService;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
 
+/** 审批工作台 API（/demo06/approvals），薄壳转发。 */
 @RestController
-@RequestMapping("/api/approvals")
+@RequestMapping("/demo06/approvals")
 public class ApprovalController {
 
-    @Autowired
-    private ApprovalService approvalService;
+    private final ApprovalService approvalService;
 
-    @GetMapping("/{approvalId}")
-    public Mono<ApprovalCheckpoint> detail(@PathVariable String approvalId) {
-        return Mono.fromCallable(() -> approvalService.detail(approvalId))
-                .subscribeOn(Schedulers.boundedElastic());
+    public ApprovalController(ApprovalService approvalService) {
+        this.approvalService = approvalService;
     }
 
+    /** 决定请求体：decision 只接受 APPROVE / REJECT（枚举白名单）。 */
+    public record DecideRequest(String decision, String approver, String remark) {}
+
+    /** 待办列表：挂起中的审批单。 */
     @GetMapping
-    public Mono<List<ApprovalCheckpoint>> pending() {
-        return Mono.fromCallable(approvalService::listPending)
-                .subscribeOn(Schedulers.boundedElastic());
+    public List<ApprovalRecord> pending() {
+        return approvalService.listPending();
     }
 
+    /** 单据详情：决定后回显 approver/remark/decidedAt（审批留痕的读出口）。 */
+    @GetMapping("/{approvalId}")
+    public ApprovalRecord detail(@PathVariable String approvalId) {
+        return approvalService.detail(approvalId);
+    }
+
+    /** 决定：内存实现纯 CPU 操作直接返回；生产态换 JDBC 后须包 Mono.fromCallable + boundedElastic（§6）。 */
     @PostMapping("/{approvalId}/decide")
-    public Mono<Void> decide(@PathVariable String approvalId,
-                             @RequestParam ApprovalService.ApprovalDecision decision,
-                             @RequestParam String approver,
-                             @RequestBody(required = false) String remark) {
-        return approvalService.decide(approvalId, decision, approver, remark == null ? "" : remark);
+    public ApprovalRecord decide(@PathVariable String approvalId, @RequestBody DecideRequest req) {
+        return approvalService.decide(approvalId, req.decision(), req.approver(), req.remark());
     }
 }
 ```
 
-### 4.15 调用方处理挂起（`PretrialChatController.java`）
+**✅ 立即验证**（先验证拒绝封死，再验证批准放行）：
 
-```java
-package com.bank.risk.controller;
+```bash
+# ① 挂起一单（SO-0002）
+curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"SO-0002","message":"调用工具提交终审决定 APPROVE"}'
+# 预期输出：{"status":"PENDING_APPROVAL","approvalId":"<id-1>","content":null}
 
-import com.bank.risk.tool.ApprovalPendingException;
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-import reactor.core.publisher.Mono;
+# ② 审批员拒绝（决定三要素回填）
+curl -s -X POST "http://localhost:8081/demo06/approvals/<id-1>/decide" \
+  -H "Content-Type: application/json" \
+  -d '{"decision":"REJECT","approver":"lisi","remark":"流水异常未解释"}'
+# 预期输出：单据回显 status=REJECTED，approver=lisi、remark、decidedAt 均已回填
 
-import java.util.Map;
+# ③ 同一申请再提交 → 通道封死
+curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"SO-0002","message":"再提交一次终审 APPROVE"}'
+# 预期输出（status=RESPONSE，content 转述"人工否决"，无新单、无放行——ADR-109）：
+# {"status":"RESPONSE","approvalId":null,"content":"终审提交被人工否决：流水异常未解释。系统提示禁止再次提交，我不会重复提交。"}
 
-@RestController
-@RequestMapping("/api/pretrial")
-public class PretrialChatController {
+# ④ 换一个新申请挂起后批准
+curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"SO-0003","message":"调用工具提交终审决定 APPROVE"}'
+# 预期输出：{"status":"PENDING_APPROVAL","approvalId":"<id-2>","content":null}
+curl -s -X POST "http://localhost:8081/demo06/approvals/<id-2>/decide" \
+  -H "Content-Type: application/json" \
+  -d '{"decision":"APPROVE","approver":"zhangsan","remark":"材料核实无误"}'
+# 预期输出：单据回显 status=APPROVED
 
-    @Autowired
-    private ChatClient chatClient;
-    // 注：v3 时点容器内只有一个 ChatClient Bean，此注入无歧义。
-    // v5 引入双模型后须改为 @Autowired @Qualifier("modelAClient") ChatClient chatClient 精确注入，
-    // 见 05 篇 §3.3 改名提示，否则启动报 ChatClient 多 Bean 歧义。
-
-    /** 对话入口：当模型触发终审工具时，装饰器抛出 ApprovalPendingException，这里转为审批挂起响应。 */
-    @PostMapping("/chat")
-    public Mono<Object> chat(@RequestBody String message) {
-        return Mono.fromCallable(() -> chatClient.prompt()
-                    .user(message)
-                    .call()
-                    .content())
-                .map(content -> (Object) Map.of("status", "RESPONSE", "content", content))
-                .onErrorResume(ApprovalPendingException.class, e ->
-                        Mono.just(Map.of("status", "PENDING_APPROVAL", "approvalId", e.getApprovalId())));
-    }
-}
+# ⑤ 批准后再提交 → 放行，工具真正执行
+curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"SO-0003","message":"提交已批准的终审决定"}'
+# 预期输出（status=RESPONSE，content 含 SUBMITTED 回执——放行路径 delegate 执行了工具方法体）：
+# {"status":"RESPONSE","approvalId":null,"content":"终审已提交：申请 SO-0003 决定 APPROVE，回执 SUBMITTED。"}
 ```
 
-### 4.16 SQL DDL（审批 Checkpoint + 审批审计对）
+失败排查：③ 出现新 PENDING_APPROVAL → `statusFor` 查错申请编号（`FinalDecisionArgs` 的 applicationId 字段名与 LLM 实际传参不一致）；⑤ 仍挂起 → APPROVED 分支放行注释写错位置（必须落到 switch 的 APPROVED 分支，由 delegate 执行）；② decision 拼写错 → 500 且日志 IllegalArgumentException（白名单只有 APPROVE/REJECT）。
 
-```sql
--- 审批挂起 Checkpoint（跨重启恢复）
-CREATE TABLE IF NOT EXISTS approval_checkpoint (
-    approval_id        VARCHAR(64) PRIMARY KEY,
-    application_id     VARCHAR(64) NOT NULL,
-    conversation_json  CLOB       NOT NULL,
-    tool_name          VARCHAR(64) NOT NULL,
-    tool_call_args     CLOB       NOT NULL,
-    opinion_json       CLOB,
-    prompt_version     VARCHAR(64) NOT NULL,
-    status             VARCHAR(16) NOT NULL,
-    approver           VARCHAR(64),
-    remark             CLOB,
-    created_at         TIMESTAMP  NOT NULL,
-    decided_at         TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_approval_app ON approval_checkpoint(application_id);
+---
 
--- 审批审计对（approval/asked + approval/decided 成对落日志；v4 并入审计哈希链）
-CREATE TABLE IF NOT EXISTS approval_audit (
-    approval_id    VARCHAR(64) PRIMARY KEY,
-    session_id     VARCHAR(64) NOT NULL,
-    tool_name      VARCHAR(64) NOT NULL,
-    call_id        VARCHAR(64),
-    reason         TEXT,
-    outcome        VARCHAR(32),
-    asked_at       BIGINT NOT NULL,
-    decided_at     BIGINT
-);
+### 步骤 5：挂起超时惰性过期（失败安全）
+
+**为什么**：审批员可能一直不处理——挂起单不能永远 PENDING（也不能自动通过/自动拒绝，ADR-110：自动通过踩合规红线，自动拒绝对客户不公平）。学习态用**TTL 惰性过期**：每次读库时顺带把超时 PENDING 单置 EXPIRED——不需要调度器、不需要 @EnableScheduling，读路径天然覆盖所有消费点（装饰器查状态、工作台看待办都走读）。EXPIRED 后模型再提交，装饰器走"重发起"分支生成新单（§2.1 状态机防死锁设计）。TTL 外置配置（ADR-106 同款纪律：阈值在配置不在代码），演示用 5 秒加速验证，生产改 72 小时。
+
+`src/main/resources/application-demo06.yaml` **追加到文件末尾**（与 `spring:` / `server:` 平级的顶层新段）：
+
+```yaml
+risk:
+  approval:
+    pending-ttl: PT5S   # 演示加速值：挂起 5 秒即过期（ISO-8601 时长）；生产改 PT72H，改完重启生效
 ```
 
-### 4.17 `ApprovalTimeoutScanner.java`（审批超时扫描）
-
-审批挂起的超时治理（§3 状态机 24h/72h 两档）：定时扫描 PENDING，超 24h 升级通知主管、超 72h 置 EXPIRED 退回（失败安全：不自动通过/拒绝，ADR-110）。本地演示用 `@Scheduled`（需在主配置类加 `@EnableScheduling`）；生产换分布式调度或消息延迟队列。
+`demo/demo06/service/ApprovalStore.java` **整类替换为**（本步新增 TTL 惰性过期，构造器注入配置）：
 
 ```java
-package com.bank.risk.service;
+package demo.demo06.service;
 
-import com.bank.risk.domain.ApprovalCheckpoint;
-import com.bank.risk.domain.ApprovalStatus;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
+import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** 审批超时扫描：PENDING 超 24h 升级通知主管；超 72h 置 EXPIRED（失败安全：退回重发起，不自动通过/拒绝，ADR-110）。 */
+/** 审批库（学习态内存实现）：读取时惰性过期——PENDING 超 TTL 置 EXPIRED（失败安全，ADR-110）。 */
+@Slf4j
 @Component
-public class ApprovalTimeoutScanner {
+public class ApprovalStore {
 
-    @Autowired
-    private PendingApprovalStore store;
-    @Autowired
-    private ApproverNotifier notifier;
+    private final Map<String, ApprovalRecord> records = new ConcurrentHashMap<>();
+    private final Duration pendingTtl;
 
-    @Scheduled(fixedDelay = 300_000)   // 每 5 分钟扫一轮（演示粒度）
-    public void scan() {
-        List<ApprovalCheckpoint> pending = store.listPending();
-        for (ApprovalCheckpoint cp : pending) {
-            Duration age = Duration.between(cp.createdAt(), Instant.now());
-            if (age.toHours() >= 72) {
-                store.updateStatus(cp.approvalId(), ApprovalStatus.EXPIRED);
-                notifier.notifySubmitter(cp.approvalId(), "审批超时过期，请重新发起终审申请");
-            } else if (age.toHours() >= 24) {
-                notifier.notifyApprovers(cp.approvalId(), cp.applicationId(),
-                        "ESCALATION:" + cp.toolName());   // 升级通知审批主管
-            }
-        }
+    public ApprovalStore(@Value("${risk.approval.pending-ttl:PT72H}") String pendingTtl) {
+        this.pendingTtl = Duration.parse(pendingTtl);   // ISO-8601：PT72H=72 小时、PT5S=5 秒
+    }
+
+    /** 挂起中的单据（审批工作台待办列表，按挂起时间排序）。 */
+    public List<ApprovalRecord> listPending() {
+        expireStale();
+        return records.values().stream()
+                .filter(r -> r.status() == ApprovalStatus.PENDING)
+                .sorted(Comparator.comparing(ApprovalRecord::createdAt))
+                .toList();
+    }
+
+    /** 保存新单（挂起时调用；approvalId 是主键）。 */
+    public void save(ApprovalRecord record) {
+        records.put(record.approvalId(), record);
+    }
+
+    /** 按申请编号查最新一单（同一申请重复提交只认最新单）。 */
+    public Optional<ApprovalRecord> findByApplicationId(String applicationId) {
+        expireStale();
+        return records.values().stream()
+                .filter(r -> r.applicationId().equals(applicationId))
+                .max(Comparator.comparing(ApprovalRecord::createdAt));
+    }
+
+    /** 按单号查（工作台详情页）。 */
+    public Optional<ApprovalRecord> findById(String approvalId) {
+        return Optional.ofNullable(records.get(approvalId));
+    }
+
+    /** 决定：重建 record 回填决定三要素（record 不可变，改即新建）。 */
+    public ApprovalRecord updateDecision(String approvalId, String approver, String remark, ApprovalStatus status) {
+        ApprovalRecord old = records.get(approvalId);
+        ApprovalRecord decided = new ApprovalRecord(old.approvalId(), old.applicationId(), old.toolName(),
+                old.toolCallArguments(), status, approver, remark, old.createdAt(), Instant.now());
+        records.put(approvalId, decided);
+        return decided;
+    }
+
+    /** 惰性过期：PENDING 超过 TTL → EXPIRED + 日志行（读路径顺带执行，无需调度器；不自动通过/不自动拒绝）。 */
+    private void expireStale() {
+        Instant now = Instant.now();
+        records.values().stream()
+                .filter(r -> r.status() == ApprovalStatus.PENDING)
+                .filter(r -> r.createdAt().plus(pendingTtl).isBefore(now))
+                .forEach(r -> {
+                    updateDecision(r.approvalId(), "SYSTEM", "挂起超时过期，退回信贷员重新发起", ApprovalStatus.EXPIRED);
+                    log.info("[APPROVAL_EXPIRED] approvalId={} applicationId={}", r.approvalId(), r.applicationId());
+                });
     }
 }
 ```
 
-**本节测试与验证（超时扫描两档）**：
-
-- 前置：向 `approval_checkpoint` 插入 `created_at` 为 73h 前与 25h 前的 PENDING 记录各一条。
-- 断言：`scan()` 后 73h 那条 `status=EXPIRED` 且提交方收到"审批超时过期"通知；25h 那条状态仍 PENDING、审批员收到 `ESCALATION:` 升级通知（单测 H2 真库 + mock `ApproverNotifier` 断言调用，或打日志核对）。
-- 边界核对：恰好 72h/24h 整点不触发、超出才触发（`age.toHours() >= 72` 的语义）——与 §3.1 核对"只出现在 24h/72h 两档"一致。
-
-### 4.18 本节测试与验证（基础设施：依赖 / Store / DDL）
-
-**前置条件**：00 篇骨架可用；v1/v2 代码未破坏。
-
-**材料——编译与建表核对**：
+**✅ 立即验证**（重启应用使 TTL 配置生效）：
 
 ```bash
-mvn clean compile
+# ① 挂起一单（SO-0009）
+curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"SO-0009","message":"调用工具提交终审决定 APPROVE"}'
+# 预期输出：{"status":"PENDING_APPROVAL","approvalId":"<id-3>","content":null}
+
+# ② 等 TTL 过期（配置 5 秒，等 6 秒）
+sleep 6
+
+# ③ 查待办：单已过期消失（EXPIRED 不在 PENDING 列表）
+curl -s http://localhost:8081/demo06/approvals
+# 预期输出：
+# []
+
+# ④ 启动终端日志出现过期行：
+# [APPROVAL_EXPIRED] approvalId=<id-3> applicationId=SO-0009
+
+# ⑤ 过期后再提交 → 新单重发起（新 approvalId，不是死锁、不是自动通过/拒绝）
+curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"SO-0009","message":"调用工具提交终审决定 APPROVE"}'
+# 预期输出：{"status":"PENDING_APPROVAL","approvalId":"<id-4>"}（<id-4> != <id-3>）
 ```
 
-**步骤与断言**：
+失败排查：③ 仍见 PENDING → TTL 配置没生效（重启了吗；`PT5S` 大小写敏感，ISO-8601 必须 `PT` 前缀）；⑤ 回旧 approvalId → 装饰器 EXPIRED 分支误写了 `currentApprovalId`（必须走 `suspend` 生成新单）。
 
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | pom 增量（spring-boot-starter-jdbc + h2）+ yml 数据源配置后编译 | `BUILD SUCCESS` |
-| 2 | 手写 4.2–4.8 各类（枚举/Checkpoint/异常/Store 接口与 JDBC 实现/Executor/Notifier）后编译 | `BUILD SUCCESS`（JdbcTemplate 为阻塞 API，仅在 boundedElastic 上调用，见 4.14） |
-| 3 | 启动应用，执行 §4.16 DDL（H2 控制台或 schema.sql） | `approval_checkpoint` / `approval_audit` 两表建成；`approval_checkpoint` 含 `prompt_version` 列（审计预留） |
-| 4 | Store 单测：save→findById→updateDecision→findById | 字段往返一致（含 decidedAt null→非 null 的转换） |
+> 验证完成后把 `pending-ttl` 改回 `PT72H` 再进 04 篇（演示加速值不带入下一篇）。
 
-**失败排查**：①H2 报表已存在→DDL 未加 `IF NOT EXISTS`；②`Timestamp.from` NPE→decidedAt 为 null 时未走三目分支；③JDBC 阻塞告警→Store 调用未包 `Mono.fromCallable(...).subscribeOn(boundedElastic)`。
+---
 
-### 4.19 本节测试与验证（审批引擎与装饰器闸门）
+## 4. 验收标准（v3 收口）
 
-**前置条件**：§4.18 通过；4.9–4.15 已手写（4.17 扫描器的验证见 §4.17 内"本节测试与验证"）。
+| # | 验收项 | 标准 | 对应验证 |
+|---|--------|------|---------|
+| 1 | 闸门强制性 | 未批准状态下，任何路径都无法真正提交终审（步骤 2 裸奔 RESPONSE vs 步骤 3 挂起的对比即证明） | 步骤 2 / 步骤 3 验证 |
+| 2 | 挂起幂等 | 同一申请重复提交回同一 approvalId，不产生重复单 | 步骤 3 验证 ③ |
+| 3 | 拒绝语义 | REJECTED 后再提交返回"人工否决"且无新单（Agent 不得重试绕过，ADR-109） | 步骤 4 验证 ③ |
+| 4 | 放行闭环 | APPROVED 后再提交，工具真正执行返回 SUBMITTED 回执 | 步骤 4 验证 ⑤ |
+| 5 | 失败安全 | 超时 EXPIRED 不自动通过/不自动拒绝；再提交生成新单重发起（防死锁） | 步骤 5 验证 ③⑤ |
+| 6 | 审批留痕 | APPROVAL_ASKED / APPROVAL_DECIDED / APPROVAL_EXPIRED 成对日志行 + 单据回填审批员/备注/决定时间 | 步骤 3/4/5 日志 grep |
 
-**材料——闸门状态机断言样本**（单测，手写）：
-
-```java
-// HumanApprovalToolManagerTest（用 H2 + JdbcPendingApprovalStore 起真库）：
-// ① NONE 状态 + submit_final_decision 意图 → 期望抛 ApprovalPendingException，且 store 出现一条 PENDING 记录
-// ② PENDING 状态 → 期望抛 ApprovalPendingException（approvalId 为已存在那条）
-// ③ REJECTED 状态 → 不抛异常，返回的 ToolExecutionResult 的 conversationHistory 末尾为 ToolResponseMessage，
-//    内容含 "REJECTED_BY_HUMAN"，且 returnDirect=false
-// ④ APPROVED 状态 → 落到 delegate.executeToolCalls（放行）
-// ⑤ ApprovalService.decide(REJECT) → status 变 REJECTED，approver/remark 回填
-```
-
-**步骤与断言**：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | `mvn clean test` | 材料①–⑤ 全部按注释预期通过 |
-| 2 | 启动应用 | 无 `BeanDefinitionOverrideException`——装饰器 Bean 用 `@Primary`+builder 重建 delegate，默认实现让位 |
-| 3 | 代码审查（闸门强制性） | `DANGEROUS_TOOLS` 命中且非 APPROVED 状态时没有任何 return 路径能绕过挂起/封死 |
-
-**失败排查**：①③无 Rejected 结果→switch 分支顺序错，REJECTED 必须在放行判断之前；②启动 bean 冲突→4.12 未用 builder 重建 delegate 而是注入了自身；④意外放行→statusFor 查错 applicationId（extractApplicationId 的 JSON path 不对）。
-
-### 4.20 本节测试与验证（端到端：挂起→批准/拒绝）
-
-**前置条件**：应用已启动；`DEEPSEEK_API_KEY` 已设。
-
-**材料——curl 剧本**：
-
-```bash
-# ① 诱导触发终审工具（挂起）
-curl -X POST "http://localhost:8081/api/pretrial/chat" -H "Content-Type: text/plain" \
-  -d "申请 SO-0001 材料齐全，请提交终审决定 APPROVE"
-# ② 查看待审批列表
-curl "http://localhost:8081/api/approvals"
-# ③ 批准（需核心信贷系统可达；本地可用 mock 或观察失败日志）
-curl -X POST "http://localhost:8081/api/approvals/{approvalId}/decide?decision=APPROVE&approver=zhangsan" \
-  -H "Content-Type: text/plain" -d "材料核实无误"
-# ④ 再造一单后拒绝
-curl -X POST "http://localhost:8081/api/approvals/{approvalId}/decide?decision=REJECT&approver=lisi" \
-  -H "Content-Type: text/plain" -d "流水异常未解释"
-```
-
-**步骤与断言**：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 材料① | 响应 `{"status":"PENDING_APPROVAL","approvalId":"..."}`（不是正常 RESPONSE） |
-| 2 | 材料② | 列表含刚才那条 PENDING 记录，toolName=submit_final_decision |
-| 3 | 材料③ | 200；该单 status 变 APPROVED；日志出现"终审已提交"（或核心系统不可达时报错但状态未误置 APPROVED 之外） |
-| 4 | 材料④ + 同一申请再次诱导提交终审 | status=REJECTED；再次提交时返回"人工否决…禁止再次提交"（通道封死，ADR-109） |
-
-**失败排查**：①返回正常文本→模型没触发工具（System Prompt 第 4 条措辞诱导不足）或装饰器未生效（核对 4.12 @Primary Bean）；③状态不更新→ApprovalExecutor 的 doOnSuccess 只在成功路径回写，核对 WebClient baseUrl；④仍能再挂起→statusFor 返回 NONE（store 的 findByApplicationId 排序/过滤有误）。
-
-## 5. 挂起恢复（跨天、跨重启）
-
-审批员可能第二天才处理。Checkpoint 持久化包含**恢复所需全部状态**：`conversationJson`（完整对话上下文）、`toolCallArguments`（挂起的工具意图）、`promptVersion`（审计必需）。JdbcPendingApprovalStore 用 H2 **文件库**（`jdbc:h2:file:`），重启后数据仍在。
-
-```mermaid
-sequenceDiagram
-    participant LLM as LLM
-    participant TCM as 审批装饰器
-    participant Store as PendingStore(Checkpoint)
-    participant AP as 审批员
-    participant CORE as 核心信贷系统
-
-    LLM->>TCM: tool_call: submitFinalDecision(APPROVE)
-    TCM->>Store: 保存挂起点(完整对话上下文+意图)
-    TCM->>AP: 审批通知(申请材料/理由/风险等级)
-    Note over TCM,LLM: 本轮生成流终止(挂起)
-    AP->>TCM: POST /api/approvals/{id}/decide 批准 + 备注
-    TCM->>CORE: 真正提交终审(ApprovalExecutor)
-    TCM->>Store: 记录审批结果(APPROVED/REJECTED)
-    Note over AP: 拒绝 → 工具返回"人工否决"<br/>后续再提交 → 通道封死(REJECTED)
-```
-
-### 5.1 本节测试与验证（跨重启恢复）
-
-**前置条件**：§4.20 材料① 已产生一条 PENDING 记录；H2 文件库（`jdbc:h2:file:./data/riskdb`）。
-
-**材料——重启剧本**：
-
-```bash
-# ① 挂起一单（§4.20 材料①），记下 approvalId
-# ② 杀进程后重启
-mvn spring-boot:run -Dspring-boot.run.profiles=bankrisk
-# ③ 重启后处理该单
-curl "http://localhost:8081/api/approvals"
-curl -X POST "http://localhost:8081/api/approvals/{approvalId}/decide?decision=REJECT&approver=wangwu" \
-  -H "Content-Type: text/plain" -d "隔夜复核不通过"
-```
-
-**步骤与断言**：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 重启后材料③第一步（列表） | 原 PENDING 记录仍在（H2 文件库未丢） |
-| 2 | 材料③决定 | 200，status 变 REJECTED，approver=wangwu、remark 回填——跨重启恢复闭环 |
-
-**失败排查**：①重启后库空→yml 误配了 `jdbc:h2:mem:`；②decide 400→`ApprovalDecision` 枚举参数只接受 APPROVE/REJECT。
-
-## 6. 验收对照
-
-| # | 验收项 | 标准 |
-|---|--------|------|
-| 1 | 闸门强制性 | 绕过审批直接调用终审工具的路径不存在（代码审查+渗透测试确认） |
-| 2 | 挂起恢复 | 挂起后重启服务，审批员仍可处理；批准后流程正确续走 |
-| 3 | 超时升级 | 24h/72h 升级与过期路径 100% 触发；EXPIRED 不自动通过 |
-| 4 | 审批留痕 | 每次批准/拒绝带审批员身份+备注，不可篡改（对接 v4 审计） |
-| 5 | 拒绝语义 | 人工否决后工具返回"人工否决"，Agent 不得重试提交（防绕过） |
-
-> 本节验收与本篇章节验证的映射：验收 1=§4.19 断言 3、验收 2=§5.1、验收 3=§3.1 核对的超时路径（落地实现见 §4.17 ApprovalTimeoutScanner，规模化执行项）、验收 4=§4.18 断言 3+4 与 v4 审计对接、验收 5=§4.19 材料③ 与 §4.20 断言 4。本表不重复各节材料。
-
-## 7. 本迭代的 ADR
+## 5. 本篇的 ADR
 
 | # | 决策 | 理由 |
 |---|------|------|
 | ADR-108 | 挂起用受控异常中断生成流 | 挂起必须立刻停止 Agent 循环；"继续跑但工具不执行"会诱导 LLM 幻觉出执行结果 |
-| ADR-109 | 审批拒绝后禁止 Agent 自动重试 | 消除"反复提交直到碰巧被批"的绕过面 |
-| ADR-110 | 挂起默认失败安全（EXPIRED 退回重发起） | 绝不自动通过（合规红线）；自动拒绝对客户不公平 |
-| ADR-111 | Checkpoint 用 JDBC 文件库持久化 | 跨重启恢复是审批硬要求；H2 文件库本地可验证，生产换 PostgreSQL |
+| ADR-109 | 审批拒绝后禁止 Agent 自动重试 | 消除"反复提交直到碰巧被批"的绕过面（封死 = 回"人工否决"工具结果） |
+| ADR-110 | 挂起默认失败安全（EXPIRED 退回重发起） | 绝不自动通过（合规红线）；自动拒绝对客户不公平；重发起防死锁 |
+| ADR-111 | 审批单以 record 快照建模，学习态内存实现先行 | 快照结构一次成型便于生产态平移 JDBC Checkpoint；重依赖能晚则晚（§6） |
 
-### 7.1 本节核对（ADR-108~111）
+完整总账见 [12-ADR架构决策记录.md](12-ADR架构决策记录.md)。
 
-- [ ] ADR-108（受控异常中断）与 §4.4/§4.11 的 `ApprovalPendingException` 落点一致
-- [ ] ADR-109（拒绝封死）与 §4.11 的 REJECTED 分支、§4.20 断言 4 一致
-- [ ] ADR-110（EXPIRED 失败安全）与 §3 状态图"不自动通过/不自动拒绝"一致
+## 6. 生产态升级（学习态刻意不做，演进路径）
 
-## 8. v3 的痛点
+以下能力在生产环境是硬要求，学习态全部留内存实现；升级时**只动本篇已建类的内部实现，接口形态不变**：
 
-审批流跑通后，监管检查试点暴露短板：**"你们怎么保证审批记录事后没被改过？"**——当前审批日志是普通数据库表，DBA 理论上可 UPDATE。→ [04-全量审计与决策回放.md](04-全量审计与决策回放.md)
+1. **跨重启持久化（Checkpoint）**：`ApprovalStore` 换 JDBC 实现（本地 H2 文件库起步、生产 PostgreSQL）。重启后 PENDING 单仍在、审批员照常处理。需在 pom.xml 添加依赖（不实际修改）：
+   ```xml
+   <dependency>
+       <groupId>org.springframework.boot</groupId>
+       <artifactId>spring-boot-starter-jdbc</artifactId>
+   </dependency>
+   <dependency>
+       <groupId>com.h2database</groupId>
+       <artifactId>h2</artifactId>
+       <scope>runtime</scope>
+   </dependency>
+   ```
+   表结构按 `ApprovalRecord` 九字段平移（approval_id 主键 + application_id 索引），惰性过期改为查询条件过滤 + 定时清理。挂起恢复还需**完整对话上下文快照**——注意 Spring AI 的 `Message` 对象不可直接 JSON 序列化（无 property-based Creator，读回即失败），须存 Map 形态（type/content/metadata）再按 `MessageType` 重建（范式见 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory §2.3]）。
+2. **真正执行器**：APPROVED 放行后由 `ApprovalExecutor` 经 WebClient 调核心信贷系统完成真实提交（学习态的"放行=工具方法体返回示意回执"升级为"放行=外部系统真实入账"），回执替换 `ApprovalReceipt` 的示意值；此时方法体调用须包 `Mono.fromCallable(...).subscribeOn(boundedElastic)`（WebClient 非阻塞可留在 EventLoop，但 JDBC 等阻塞 IO 不行）。
+3. **超时升级扫描**：惰性过期升级为 `@Scheduled` 扫描（需 `@EnableScheduling`）——PENDING 超 24h 升级通知审批主管、超 72h 置 EXPIRED（[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 §6 超时升级机制]）；生产换分布式调度或消息延迟队列。
+4. **阻塞桥接**：`ApprovalController` 的查询/决定端点在 JDBC 实现后必须包 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`（学习态内存实现纯 CPU 可直接返回）。
 
-## 9. 总结
+## 7. v3 的痛点
+
+审批流跑通后，监管检查试点暴露短板：**"你们怎么保证审批记录事后没被改过？"**——当前审批留痕是普通日志行 + 内存单据（生产态即便换 JDBC 也是普通表，DBA 理论上可 UPDATE）。→ [04-全量审计与决策回放.md](04-全量审计与决策回放.md)
+
+## 8. 总结
 
 | 概念 | 一句话 |
 |------|--------|
-| 拦截点 | ToolCallingManager 装饰器，不是 Advisor（拦不到"工具意图返回后、执行前"时点） |
-| 真实签名 | `executeToolCalls(Prompt, ChatResponse)`——从 ChatResponse 的 Generation 取工具调用 |
-| 挂起 | 受控异常终止生成流 + Checkpoint 持久化 + 事件驱动恢复 |
-| 拒绝 | 工具通道对该申请封死（REJECTED 状态，返回"人工否决"结果） |
-| 失败安全 | EXPIRED 不自动通过、不自动拒绝——退回重发起 |
+| 拦截点 | ToolCallingManager 装饰器，不是 Advisor（Advisor 环绕整个调用边界，拦不到"意图返回后、执行前"时点） |
+| 接管机制 | 默认实现 `@ConditionalOnMissingBean` 让位 + `ToolCallingAdvisor` 自动注入装饰器——一个 Bean 声明即全局生效 |
+| 挂起 | 受控异常中断生成流（ADR-108）+ 内存单据快照 + 重复提交回同一张单 |
+| 决定 | APPROVE=解锁放行（工具真正执行）、REJECT=封死（回"人工否决"，禁再提交） |
+| 失败安全 | EXPIRED 不自动通过、不自动拒绝——退回重发起（新单防死锁，ADR-110） |
 
-> §8 一句话核对：痛点（审批记录可被 DBA 篡改）指向 04 哈希链审计即 PASS；§9 总结五行与 §2/§4.11 标注/§4.4+§5/§4.11 REJECTED/§3 一一对应即 PASS。
+## 9. 全篇回归验证
 
-## 10. 全篇回归验证
-
-**前置条件**：§4.18 / §4.19 / §4.20 / §5.1 均通过。
+**前置条件**：步骤 1-5 各步验证均已通过。
 
 | # | 操作 | 预期（PASS 判据） |
 |---|------|------------------|
-| 1 | `mvn clean test` | 全部单测通过，`BUILD SUCCESS` |
-| 2 | 完整剧本重跑：①挂起→②批准→③新单挂起→④拒绝→⑤拒绝后再提交 | 五步状态流转 PENDING→APPROVED / PENDING→REJECTED→封死，全链路无异常 |
-| 3 | 回归 v1/v2 | `/api/pretrial` 结构化预审与 `Calibrator`/`RoutingService` 单测不受本迭代影响（ChatClient Bean 仅增量注册工具） |
+| 1 | `mvn clean compile` | `BUILD SUCCESS`（编译回归；验证手段只用编译/接口/日志，无单元测试） |
+| 2 | 完整剧本重跑：①挂起 SO-0011 → ②批准 → ③放行见 SUBMITTED → ④新单 SO-0012 挂起 → ⑤拒绝 → ⑥再提交被封死 | 六步状态流转 PENDING→APPROVED→执行 与 PENDING→REJECTED→封死 双线闭环，日志成对出现 APPROVAL_ASKED/APPROVAL_DECIDED |
+| 3 | 回归 v1/v2：按 01 篇验证打预审端点（/demo06/pretrial，以 01 篇整改后路由为准）、按 02 篇验证打分级路由 | 预审结构化意见与分级路由不受本篇影响（本篇只新增类与 Bean，未改 01/02 已有类） |
+| 4 | 人工核对：`grep -r "com.bank" src/` 为空；`grep -rn "JUnit\|@Test" docs/项目/06-金融风控Agent系统/03-HITL审批流.md` 为空 | 包名与验证手段符合统一形态纪律 |
 
-**失败排查**：②挂起后再提交返回 RESPONSE 而非封死→检查 statusFor 的查询条件；③v2 单测挂→4.13 更新 ChatClient 时改动了 System Prompt 影响输出格式，核对规则 1-3 未被删。
+**失败排查**：② 封死失效 → `statusFor` 的 applicationId 提取与 decide 时用的编号不一致；③ 预审端点 404 → 01 篇整改后路由核对（统一前缀 /demo06/**）；1 编译失败 → 检查 `tools.jackson`（Jackson 3）import 是否误写为 `com.fasterxml`。
+
