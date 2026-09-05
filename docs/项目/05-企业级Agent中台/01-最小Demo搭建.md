@@ -31,6 +31,7 @@
 > demo.demo05
 > ├── ApplicationDemo05.java        # 步骤 1：启动类，放包根让组件扫描覆盖全部子包
 > ├── platform/                     # 平台能力：只对外暴露 service 接口，不知道业务的存在
+> │   ├── chat/controller/          # 步骤 3 起：平台统一对话入口（/demo05/chat，任何调用方可直连）
 > │   ├── chat/service/             # 步骤 3 起：对话门面接口 + 事件协议 + 实现
 > │   ├── memory/                   # 步骤 4 起：service/ 会话记忆门面；config/ 记忆 Bean 装配
 > │   └── tool/                     # 步骤 6 起：service/ 注册表接口与实现；config/ 注册表 Bean 装配
@@ -148,7 +149,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/da")
+@RequestMapping("/demo05/business/da")
 public class DataAnalyticsAgent {
 
     /** 数据线声明的工具集（此刻只是静态清单，第 5 步才有真工具）。 */
@@ -162,7 +163,7 @@ public class DataAnalyticsAgent {
 **✅ 立即验证**（应用保持运行，改完等热加载或重启）：
 
 ```bash
-curl http://localhost:8081/da/tools
+curl http://localhost:8081/demo05/business/da/tools
 ```
 
 预期输出：
@@ -175,7 +176,7 @@ curl http://localhost:8081/da/tools
 
 ### 步骤 3：最小对话闭环（AI 回复，无工具无记忆）
 
-**为什么**：先用最少代码打通"HTTP → ChatClient → SSE 流"。三个小类各司其职：`AgentEvent` 是返回给前端的事件协议（sealed interface = 编译期穷尽所有事件类型）；`AgentChatService` 是业务模块唯一的对话门面（接口先行，未来记忆/工具都从实现类里长出来，接口不动）；`DefaultAgentChatService` 是它的实现。提示词本步只写 `da` 一条（`cs/km` 第 8 步用到时再加——零提前）。
+**为什么**：先用最少代码打通"HTTP → ChatClient → SSE 流"。四个小类各司其职：`AgentEvent` 是返回给前端的事件协议（sealed interface = 编译期穷尽所有事件类型）；`AgentChatService` 是平台唯一的对话门面（接口先行，未来记忆/工具都从实现类里长出来，接口不动）；`DefaultAgentChatService` 是它的实现；`ChatController` 是**平台自己的统一对话入口**（`/demo05/chat`，请求体自带 `businessLine`——业务线还没上线时，用这个入口就能直接对话调试）。接口路径全项目统一带 `/demo05` 前缀。提示词本步只写 `da` 一条（`cs/km` 第 8 步用到时再加——零提前）。
 
 `demo/demo05/platform/chat/service/AgentEvent.java`：
 
@@ -200,7 +201,7 @@ import org.springframework.http.codec.ServerSentEvent;
 
 import reactor.core.publisher.Flux;
 
-/** chat 门面：业务模块唯一的对话入口。 */
+/** chat 门面：平台对一切调用方（含业务线）的唯一对话入口。 */
 public interface AgentChatService {
 
     Flux<ServerSentEvent<AgentEvent>> chat(ChatCommand command);
@@ -260,6 +261,44 @@ public class DefaultAgentChatService implements AgentChatService {
 }
 ```
 
+`demo/demo05/platform/chat/controller/ChatController.java`（平台统一入口：路由 `/demo05/chat`，`businessLine` 由请求体携带，一个端点服务所有线）：
+
+```java
+package demo.demo05.platform.chat.controller;
+
+import demo.demo05.platform.chat.service.AgentChatService;
+import demo.demo05.platform.chat.service.AgentEvent;
+
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Flux;
+
+@RestController
+@RequestMapping("/demo05/chat")
+public class ChatController {
+
+    private final AgentChatService chat;
+
+    public ChatController(AgentChatService chat) {
+        this.chat = chat;
+    }
+
+    @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
+        return chat.chat(new AgentChatService.ChatCommand(
+                req.businessLine(), req.sessionId(), req.userId(), req.message()));
+    }
+
+    public record ChatRequest(String businessLine, String sessionId,
+                              String userId, String message) {}
+}
+```
+
 `DataAnalyticsAgent` 追加对话端点（在类内新增，import 补 `demo.demo05.platform.chat.service.AgentChatService/AgentEvent`、`org.springframework.http.MediaType`、`web.bind.annotation.PostMapping/RequestBody`、`reactor.core.publisher.Flux`）：
 
 ```java
@@ -281,7 +320,7 @@ public class DefaultAgentChatService implements AgentChatService {
 **✅ 立即验证**：
 
 ```bash
-curl -N -X POST "http://localhost:8081/da/chat" \
+curl -N -X POST "http://localhost:8081/demo05/business/da/chat" \
   -H "Content-Type: application/json" \
   -d '{"sessionId":"s1","userId":"u1","message":"用一句话介绍你自己"}'
 ```
@@ -379,9 +418,9 @@ public class MemoryConfig {
 **✅ 立即验证**：
 
 ```bash
-curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application/json" \
+curl -s -N -X POST "http://localhost:8081/demo05/business/da/chat" -H "Content-Type: application/json" \
   -d '{"sessionId":"s-mem","userId":"u1","message":"记住数字 42"}' > /dev/null
-curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application/json" \
+curl -s -N -X POST "http://localhost:8081/demo05/business/da/chat" -H "Content-Type: application/json" \
   -d '{"sessionId":"s-mem","userId":"u1","message":"我刚才让你记住的数字是多少？"}'
 ```
 
@@ -439,7 +478,7 @@ public class DataAnalyticsTools {
 **✅ 立即验证**：
 
 ```bash
-curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application/json" \
+curl -s -N -X POST "http://localhost:8081/demo05/business/da/chat" -H "Content-Type: application/json" \
   -d '{"sessionId":"s-tool","userId":"u1","message":"查一下 2026-07 的销售额"}'
 ```
 
@@ -574,11 +613,13 @@ public class DataLineConfig {
 
 在 `demo/demo05/business/da/controller/DataAnalyticsAgent.java` 的 `/chat` 构造 `ChatCommand` 时补上 `List.of("sql.query")`。
 
+在 `demo/demo05/platform/chat/controller/ChatController.java` 同步演化（`ChatRequest` record 增加 `java.util.List<String> enabledTools` 字段，`chat.chat(...)` 构造时透传——增量演化，不是重写）。
+
 **✅ 立即验证**：
 
 ```bash
 # 声明了 sql.query → 工具被调用，输出含示意数据
-curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application/json" \
+curl -s -N -X POST "http://localhost:8081/demo05/business/da/chat" -H "Content-Type: application/json" \
   -d '{"sessionId":"s-r1","userId":"u1","message":"查一下 2026-07 的销售额"}' | grep -c 123456
 # 预期输出：1
 ```
@@ -648,7 +689,7 @@ public class CustomerServiceLineConfig {
 
 ```bash
 # da 线请求 cs 的工具 → 模型侧看不到该工具，不会创建工单
-curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application/json" \
+curl -s -N -X POST "http://localhost:8081/demo05/business/da/chat" -H "Content-Type: application/json" \
   -d '{"sessionId":"s-x","userId":"u1","message":"帮我建一张工单"}'
 # 预期：输出中没有 ticket- 开头的工单号（模型无工具可用，只能口头说明）
 ```
@@ -702,7 +743,7 @@ import java.util.List;
 import reactor.core.publisher.Flux;
 
 @RestController
-@RequestMapping("/cs")
+@RequestMapping("/demo05/business/cs")
 public class CustomerServiceAgent {
 
     private final AgentChatService chat;
@@ -727,7 +768,7 @@ public class CustomerServiceAgent {
 }
 ```
 
-`demo/demo05/business/km/controller/KnowledgeAgent.java` 同构：包/类名换 km、路由 `/km`、`enabledTools = List.of("doc.search")`。
+`demo/demo05/business/km/controller/KnowledgeAgent.java` 同构：包/类名换 km、路由 `/demo05/business/km`、`enabledTools = List.of("doc.search")`。
 
 `DefaultAgentChatService.resolveSystemPrompt` 补两个分支（增量演化——本步才用到）：
 
@@ -743,11 +784,11 @@ public class CustomerServiceAgent {
 **✅ 立即验证**：
 
 ```bash
-curl -s -N -X POST "http://localhost:8081/cs/chat" -H "Content-Type: application/json" \
+curl -s -N -X POST "http://localhost:8081/demo05/business/cs/chat" -H "Content-Type: application/json" \
   -d '{"sessionId":"s8-cs","userId":"u1","message":"帮我建一张工单，描述：系统闪退"}'
 # 预期：出现 ticket- 开头的工单号
 
-curl -s -N -X POST "http://localhost:8081/km/chat" -H "Content-Type: application/json" \
+curl -s -N -X POST "http://localhost:8081/demo05/business/km/chat" -H "Content-Type: application/json" \
   -d '{"sessionId":"s8-km","userId":"u1","message":"帮我找一下关于向量数据库的文档"}'
 # 预期：出现"命中内部文档"字样（doc.search 被调用）
 ```
@@ -761,8 +802,8 @@ curl -s -N -X POST "http://localhost:8081/km/chat" -H "Content-Type: application
 ① **启动即全量冒烟**：下面的验收命令序列就是依赖健康度的接口证明——任何一个包依赖断裂（Bean 缺失/循环依赖）都会在启动或冒烟时爆掉：
 
 ```bash
-for line in cs km da; do
-  curl -s -o /dev/null -w "%{http_code} " -X POST "http://localhost:8081/$line/chat" \
+for line in business/cs business/km business/da; do
+  curl -s -o /dev/null -w "%{http_code} " -X POST "http://localhost:8081/demo05/$line/chat" \
     -H "Content-Type: application/json" \
     -d '{"sessionId":"smoke","userId":"u1","message":"hi"}'
 done; echo
