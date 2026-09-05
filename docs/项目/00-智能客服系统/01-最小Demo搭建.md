@@ -17,7 +17,7 @@
 | 问 | 答 |
 |----|----|
 | **新增了什么需求** | 一个最小可运行的客服 Agent 骨架：Spring Boot 4.1 + Spring AI 2.0 + WebFlux + SSE 流式对话，跑通「用户提问 → AI 流式回复」 |
-| **影响了哪些模块** | 全新代码库（这是地基，无历史包袱）：两段式配置 / `ChatConfig` / `ChatRequest` / `ChatService` / `ChatController` |
+| **影响了哪些模块** | 全新代码库（这是地基，无历史包袱）：两段式配置 / `ChatClientConfig` / `ChatRequest` / `ChatService` / `ChatController` |
 | **架构如何演进** | 从零起步：WebFlux 响应式骨架 + `ChatClient` 单链，不查库、不调工具、不做多轮记忆 |
 | **上一版痛点是什么** | **首迭代豁免**——驱动力是"还没有任何东西能跑"：先让用户能跟 AI 说上话。痛点是**将要暴露的**（不查库答不了业务、不调工具做不了事、无记忆接不住追问），见 §5 |
 
@@ -33,7 +33,7 @@
 > demo.demo00
 > ├── ApplicationDemo00.java        # 步骤 1：启动类，放包根让组件扫描覆盖全部子包（全项目唯一 main）
 > ├── config/
-> │   └── ChatConfig.java           # 步骤 2：ChatClient Bean 装配——对话客户端单点收口
+> │   └── ChatClientConfig.java           # 步骤 2：ChatClient Bean 装配——对话客户端单点收口
 > ├── model/
 > │   └── ChatRequest.java          # 步骤 2：对话请求契约 record（API 实体，零手解参数）
 > ├── service/
@@ -186,11 +186,11 @@ curl http://localhost:8081/actuator/health
 ### 步骤 2：同步对话闭环（ChatClient Bean → ChatService → ChatController）
 
 **三问**：
-- ① **它们是干什么的**：`ChatConfig` 把对话客户端装配成一个 Bean（单点收口）；`ChatService` 是全部对话业务逻辑所在；`ChatRequest` 是请求体契约实体；`ChatController` 是最薄壳（只做参数接收与转发）。
+- ① **它们是干什么的**：`ChatClientConfig` 把对话客户端装配成一个 Bean（单点收口）；`ChatService` 是全部对话业务逻辑所在；`ChatRequest` 是请求体契约实体；`ChatController` 是最薄壳（只做参数接收与转发）。
 - ② **为什么此刻需要**：骨架活了但"说不了话"——这一步接通 DeepSeek，让 `/demo00/chat` 能一问一答。四个类在**同一步**出现，因为它们互为消费方（Controller 消费 Service、Service 消费 ChatClient、请求体绑定消费 ChatRequest），少一个链路就不通。
 - ③ **为什么这么写**：Spring AI 2.0.0 自动装配的是 `ChatClient.Builder`（原型 Bean），我们 `build()` 出应用级单例 `ChatClient`——后续迭代（02 工具、03 RAG、04 记忆）都在这一个 Bean 上做增量，装配点永远只有一处。`call().content()` 是**阻塞**调用，WebFlux 铁律要求收敛到 `boundedElastic`（不占 EventLoop）。请求体用 record 而非手解字符串——字段即契约，反序列化交给 Boot 4.1 自动装配的 Jackson（应用代码零手解、零手写 JSON）。
 
-`demo/demo00/config/ChatConfig.java`：
+`demo/demo00/config/ChatClientConfig.java`：
 
 ```java
 package demo.demo00.config;
@@ -201,7 +201,7 @@ import org.springframework.context.annotation.Configuration;
 
 /** 对话客户端装配：全项目唯一 ChatClient Bean，后续工具/RAG/记忆都在这里增量挂接。 */
 @Configuration
-public class ChatConfig {
+public class ChatClientConfig {
 
     @Bean
     public ChatClient chatClient(ChatClient.Builder builder) {
@@ -426,7 +426,7 @@ graph TB
     end
 
     subgraph 装配契约["装配与契约 config/ + model/"]
-        K["ChatClient Bean<br/>ChatConfig 装配"]
+        K["ChatClient Bean<br/>ChatClientConfig 装配"]
         R["ChatRequest<br/>请求契约 record"]
     end
 
