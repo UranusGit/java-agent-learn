@@ -135,9 +135,9 @@ Netty started on port 8081
 
 ### 步骤 2：数据线的第一个端点（不碰 AI）
 
-**为什么**：先建最薄的一层 HTTP 壳，把"请求能进来"验证掉，再谈 AI。`business/da` 是数据线（Text2SQL）的包，`controller/` 放对外 REST——Controller 依赖越少越好（薄到未来拆分时直接连壳搬走）。
+**为什么**：先建最薄的一层 HTTP 壳，把"请求能进来"验证掉，再谈 AI。`business/da` 是数据线（Text2SQL）的包，`controller/` 放对外 REST——Controller 依赖越少越好（薄到未来拆分时直接连壳搬走）。命名纪律：**凡是挂 `@RestController` 对外暴露 HTTP 的类，一律叫 `XxxController`**（service 是被调用的业务实现，不直接暴露 HTTP；名字即角色，看类名就知道它在分层里的位置）。
 
-`demo/demo05/business/da/controller/DataAnalyticsAgent.java`：
+`demo/demo05/business/da/controller/DataAnalyticsController.java`：
 
 ```java
 package demo.demo05.business.da.controller;
@@ -150,7 +150,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/demo05/business/da")
-public class DataAnalyticsAgent {
+public class DataAnalyticsController {
 
     /** 数据线声明的工具集（此刻只是静态清单，第 5 步才有真工具）。 */
     @GetMapping("/tools")
@@ -299,12 +299,12 @@ public class ChatController {
 }
 ```
 
-`DataAnalyticsAgent` 追加对话端点（在类内新增，import 补 `demo.demo05.platform.chat.service.AgentChatService/AgentEvent`、`org.springframework.http.MediaType`、`web.bind.annotation.PostMapping/RequestBody`、`reactor.core.publisher.Flux`）：
+在 `demo/demo05/business/da/controller/DataAnalyticsController.java` 追加对话端点（import 补 `demo.demo05.platform.chat.service.AgentChatService/AgentEvent`、`org.springframework.http.MediaType`、`web.bind.annotation.PostMapping/RequestBody`、`reactor.core.publisher.Flux`）：
 
 ```java
     private final AgentChatService chat;
 
-    public DataAnalyticsAgent(AgentChatService chat) {
+    public DataAnalyticsController(AgentChatService chat) {
         this.chat = chat;
     }
 
@@ -397,7 +397,7 @@ public class MemoryConfig {
 }
 ```
 
-在 `demo/demo05/platform/chat/service/DefaultAgentChatService.java` 改造（新增字段/构造参数，chat 方法内 `.system(...)` 之后插一行）：
+在 `demo/demo05/platform/chat/service/DefaultAgentChatService.java` 追加/修改（新增字段/构造参数，chat 方法内 `.system(...)` 之后插一行）：
 
 ```java
     private final SessionMemory sessionMemory;
@@ -455,7 +455,7 @@ public class DataAnalyticsTools {
 }
 ```
 
-在 `demo/demo05/platform/chat/service/DefaultAgentChatService.java` 挂上工具（`.system(...)` 之后加一行 + 新增私有方法与字段注入）：
+在 `demo/demo05/platform/chat/service/DefaultAgentChatService.java` 追加/修改（`.system(...)` 之后加一行 + 新增私有方法与字段注入）：
 
 ```java
     private final DataAnalyticsTools dataAnalyticsTools;   // 构造器注入
@@ -592,7 +592,7 @@ public class DataLineConfig {
 }
 ```
 
-在 `demo/demo05/platform/chat/service/AgentChatService.java` 给 `ChatCommand` 增加字段（增量演化）：
+在 `demo/demo05/platform/chat/service/AgentChatService.java` 修改 `ChatCommand`（增量演化，加一个字段）：
 
 ```java
     record ChatCommand(
@@ -604,14 +604,14 @@ public class DataLineConfig {
     ) {}
 ```
 
-在 `demo/demo05/platform/chat/service/DefaultAgentChatService.java` 切换到注册表（删除 `toolsFor` switch 与 `DataAnalyticsTools` 依赖，构造器追加 `ToolRegistry toolRegistry`）：
+在 `demo/demo05/platform/chat/service/DefaultAgentChatService.java` 修改（删除 `toolsFor` switch 与 `DataAnalyticsTools` 依赖，构造器追加 `ToolRegistry toolRegistry`）：
 
 ```java
     // chat(cmd) 内 .tools(...) 一行改为：
                 .tools(toolRegistry.resolve(cmd.businessLine(), cmd.enabledTools()))
 ```
 
-在 `demo/demo05/business/da/controller/DataAnalyticsAgent.java` 的 `/chat` 构造 `ChatCommand` 时补上 `List.of("sql.query")`。
+在 `demo/demo05/business/da/controller/DataAnalyticsController.java` 的 `/chat` 构造 `ChatCommand` 时补上 `List.of("sql.query")`。
 
 在 `demo/demo05/platform/chat/controller/ChatController.java` 同步演化（`ChatRequest` record 增加 `java.util.List<String> enabledTools` 字段，`chat.chat(...)` 构造时透传——增量演化，不是重写）。
 
@@ -722,7 +722,7 @@ public class KnowledgeMgmtTools {
 
 `demo/demo05/business/km/config/KnowledgeLineConfig.java`（知识线自己的 config：同构自注册，构造注入换成 `KnowledgeMgmtTools`，注册名 `"km"`）。
 
-`demo/demo05/business/cs/controller/CustomerServiceAgent.java`（数据线壳的复制版，路由与工具集换掉）：
+`demo/demo05/business/cs/controller/CustomerServiceController.java`（数据线壳的复制版，路由与工具集换掉）：
 
 ```java
 package demo.demo05.business.cs.controller;
@@ -744,11 +744,11 @@ import reactor.core.publisher.Flux;
 
 @RestController
 @RequestMapping("/demo05/business/cs")
-public class CustomerServiceAgent {
+public class CustomerServiceController {
 
     private final AgentChatService chat;
 
-    public CustomerServiceAgent(AgentChatService chat) {
+    public CustomerServiceController(AgentChatService chat) {
         this.chat = chat;
     }
 
@@ -768,9 +768,9 @@ public class CustomerServiceAgent {
 }
 ```
 
-`demo/demo05/business/km/controller/KnowledgeAgent.java` 同构：包/类名换 km、路由 `/demo05/business/km`、`enabledTools = List.of("doc.search")`。
+`demo/demo05/business/km/controller/KnowledgeController.java` 同构：包/类名换 km、路由 `/demo05/business/km`、`enabledTools = List.of("doc.search")`。
 
-`DefaultAgentChatService.resolveSystemPrompt` 补两个分支（增量演化——本步才用到）：
+在 `demo/demo05/platform/chat/service/DefaultAgentChatService.java` 的 `resolveSystemPrompt` 补两个分支（增量演化——本步才用到）：
 
 ```java
         return switch (businessLine) {
