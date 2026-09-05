@@ -145,16 +145,39 @@ Netty started on port 8081
 
 **为什么**：本项目的架构里，**业务线的角色是"工具提供方"**——对话入口在平台（下一步建），业务线只负责两件事：告诉平台"我有哪些工具"（清单端点）、替平台执行工具（执行端点）。先建最薄的一层 HTTP 壳把"请求能进来"验证掉。命名纪律：**凡是挂 `@RestController` 对外暴露 HTTP 的类，一律叫 `XxxController`**（service 是被调用的业务实现，不直接暴露 HTTP；名字即角色）。`service/` 放全部业务逻辑，Controller 只做参数接收与转发。
 
-`demo/demo05/business/da/service/DaToolsService.java`（工具业务：此刻一个查询工具，执行逻辑全在这）：
+`demo/demo05/business/da/service/DaToolsService.java`（工具业务：执行逻辑全在这。**两个实体化要点**：① 工具入参不手解 JSON 字符串——定义 `SqlQueryArgs` record，让 Jackson 反序列化，取值有类型保障；② 工具的 JSON Schema 也不手写——定义 `JsonSchema` record 结构，用序列化生成（为什么：手写 JSON 字符串有转义地狱、无编译期检查、重构失效三个痛点，record + 序列化让结构错误在编译期暴露）。这两个 record 定义在 service，同包的 controller/config 直接复用）：
 
 ```java
 package demo.demo05.business.da.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Map;
 
 /** 数据线工具业务：按工具名执行，返回结果字符串。 */
 @Service
 public class DaToolsService {
+
+    /** JSON Schema 的实体化描述（record + 序列化生成，禁止手写 JSON 字符串）。 */
+    public record PropertySpec(String type) {}
+
+    public record JsonSchema(String type, Map<String, PropertySpec> properties, List<String> required) {}
+
+    /** sql.query 的入参 Schema：唯一权威定义，controller 清单与 config 自注册都从这里序列化。 */
+    public static final JsonSchema SQL_QUERY_SCHEMA = new JsonSchema(
+            "object", Map.of("sql", new PropertySpec("string")), List.of("sql"));
+
+    /** 工具入参实体：LLM 传来的 arguments JSON 反序列化成它。 */
+    public record SqlQueryArgs(String sql) {}
+
+    private final ObjectMapper objectMapper;
+
+    public DaToolsService(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
 
     /** 按名执行工具。arguments 是 JSON 字符串（与 LLM 侧工具入参同格式）。 */
     public String execute(String name, String arguments) {
@@ -165,16 +188,24 @@ public class DaToolsService {
     }
 
     private String sqlQuery(String arguments) {
-        // 真实实现接查询引擎（SQL 网关）；此处返回示意数据
-        return "[{\"month\":\"2026-07\",\"amount\":123456.0}]";
+        try {
+            SqlQueryArgs args = objectMapper.readValue(arguments, SqlQueryArgs.class);
+            // 真实实现接查询引擎（SQL 网关）；此处返回示意数据
+            return "[{\"month\":\"2026-07\",\"amount\":123456.0}]（执行的 SQL：" + args.sql() + "）";
+        } catch (Exception e) {
+            // 可行动错误信息：告诉调用方怎么修正，而不是裸抛异常
+            return "{\"error\":\"arguments 必须是 {\\\"sql\\\":\\\"...\\\"} 形态的 JSON\"}";
+        }
     }
 }
 ```
 
-`demo/demo05/business/da/controller/DaToolsController.java`（薄壳：只转发，业务在 service）：
+`demo/demo05/business/da/controller/DaToolsController.java`（薄壳：只转发，业务在 service。Schema 从 `DaToolsService.SQL_QUERY_SCHEMA` 序列化而来——业务代码里零手写 JSON）：
 
 ```java
 package demo.demo05.business.da.controller;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import demo.demo05.business.da.service.DaToolsService;
 
@@ -185,19 +216,20 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/demo05/business/da/tools")
 public class DaToolsController {
 
     private final DaToolsService tools;
+    private final ObjectMapper objectMapper;
 
-    public DaToolsController(DaToolsService tools) {
+    public DaToolsController(DaToolsService tools, ObjectMapper objectMapper) {
         this.tools = tools;
+        this.objectMapper = objectMapper;
     }
 
-    /** 工具清单：名字 + 给 LLM 看的描述 + 入参 JSON Schema（第 5 步平台自注册时拉取/提交的就是它）。 */
+    /** 工具清单条目：名字 + 给 LLM 看的描述 + 入参 JSON Schema（线格式是字符串，由 record 序列化而来）。 */
     public record ToolSpec(String name, String description, String inputSchema) {}
 
     @GetMapping
@@ -205,7 +237,15 @@ public class DaToolsController {
         return List.of(new ToolSpec(
                 "sql.query",
                 "对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。",
-                "{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\"}},\"required\":[\"sql\"]}"));
+                schema()));
+    }
+
+    private String schema() {
+        try {
+            return objectMapper.writeValueAsString(DaToolsService.SQL_QUERY_SCHEMA);
+        } catch (Exception e) {
+            throw new IllegalStateException("Schema 序列化失败", e);
+        }
     }
 
     public record ExecuteRequest(String name, String arguments) {}
@@ -228,7 +268,7 @@ curl -s -X POST "http://localhost:8081/demo05/business/da/tools/execute" \
   -H "Content-Type: application/json" \
   -d '{"name":"sql.query","arguments":"{\"sql\":\"SELECT * FROM sales WHERE month='2026-07'\"}"}'
 # 预期输出：
-# [{"month":"2026-07","amount":123456.0}]
+# [{"month":"2026-07","amount":123456.0}]（执行的 SQL：SELECT * FROM sales WHERE month='2026-07'）
 ```
 
 失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
@@ -691,10 +731,14 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 
 **为什么**：上一步手动 `curl` 注册能跑通，但"每条业务线上线都要人肉注册"就是烟囱病。解法：**自注册**——业务线自己的 config 在启动时，用 HTTP 把本线工具清单 POST 给平台注册端点。注意业务线**没有 import 平台任何类**（零 Java 依赖），它只知道一个 URL——这就是未来微服务的服务自注册模式（04 篇注册中心的前身）。
 
-`demo/demo05/business/da/config/DaLineConfig.java`（数据线自己的 config：只依赖一个 URL，不依赖平台任何类）：
+`demo/demo05/business/da/config/DaLineConfig.java`（数据线自己的 config：只依赖一个 URL，不依赖平台任何类。Schema 同样从 `DaToolsService.SQL_QUERY_SCHEMA` 序列化——同包复用，业务代码零手写 JSON）：
 
 ```java
 package demo.demo05.business.da.config;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import demo.demo05.business.da.service.DaToolsService;
 
 import java.util.List;
 import java.util.Map;
@@ -709,19 +753,28 @@ import jakarta.annotation.PostConstruct;
 public class DaLineConfig {
 
     private final RestClient http = RestClient.create();
+    private final ObjectMapper objectMapper;
+
+    public DaLineConfig(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
 
     @PostConstruct
     void registerTools() {
-        http.post()
-                .uri("http://localhost:8081/demo05/toolhub/register")
-                .body(Map.of(
-                        "businessLine", "da",
-                        "tools", List.of(Map.of(
-                                "name", "sql.query",
-                                "description", "对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。",
-                                "inputSchema", "{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\"}},\"required\":[\"sql\"]}"))))
-                .retrieve()
-                .toBodilessEntity();
+        try {
+            http.post()
+                    .uri("http://localhost:8081/demo05/toolhub/register")
+                    .body(Map.of(
+                            "businessLine", "da",
+                            "tools", List.of(Map.of(
+                                    "name", "sql.query",
+                                    "description", "对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。",
+                                    "inputSchema", objectMapper.writeValueAsString(DaToolsService.SQL_QUERY_SCHEMA)))))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (Exception e) {
+            throw new IllegalStateException("数据线工具自注册失败（启动时序坑见下方提示）", e);
+        }
     }
 }
 ```
