@@ -16,7 +16,7 @@
 |----|----|
 | **新增了什么需求** | 三条业务线的 Agent 能力合并进**一个模块化单体**，用包边界与依赖规则验证"预切割线" |
 | **影响了哪些模块** | 全新代码库（从三座烟囱起步，无既有模块可影响） |
-| **架构如何演进** | v0 三座烟囱 → v1 模块化单体（一个应用、三业务模块 + 平台模块 + 组装根） |
+| **架构如何演进** | v0 三座烟囱 → v1 模块化单体（一个应用、平台模块 + 三业务模块，**各自携带自己的 config**） |
 | **上一版痛点是什么** | **首迭代豁免**——驱动力是三座烟囱现状（三份 Key、三套计量、工具重复、审计不过） |
 
 ### 1.2 演进策略：先模块化单体、后拆分（ADR-001）
@@ -25,21 +25,19 @@
 2. 单体内的边界重构成本是一次包结构调整；微服务间的边界重构成本是数据迁移+双写+回滚预案
 3. 单体内的"依赖规则"就是未来微服务的"调用契约"——投资不浪费
 
-> 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**）：
+> 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**）。两条铁律贯穿始终：**① 每个微服务包自成一国**——自己的 `controller/service/config`，配置类放进自己包里，不存在根级"组装根"；**② 跨包只准走接口**——任何包都禁止 import 其他包的实现类，互相借力只能注入对方的 `service` 接口（未来拆成真微服务时，把接口实现换成远程调用即可，调用方零改动）：
 >
 > ```
 > demo.demo05
-> ├── ApplicationDemo05.java     # 步骤 1：启动类，放包根让组件扫描覆盖全部子包
-> ├── config/                    # 步骤 4 起：组装根配置——唯一允许同时看见平台与业务实现的层
-> ├── platform/                  # 平台能力层：跨包接口缝所在，业务只准依赖这里的 service 接口
-> │   ├── chat/service/          # 步骤 3 起：对话门面接口 + 事件协议 + 实现
-> │   ├── memory/service/        # 步骤 4 起：会话记忆门面（业务线命名空间）
-> │   └── tool/service/          # 步骤 6 起：工具注册表接口 + 实现
-> └── business/                  # 三条业务线：互不依赖，只 import 平台接口
->     ├── da/controller/         # 步骤 2 起：数据线对外 REST 壳（/da/**）
->     ├── da/service/            # 步骤 5 起：数据线工具实现
->     ├── cs/controller|service/ # 步骤 7-8：客服线 REST 壳与工具
->     └── km/controller|service/ # 步骤 8：知识线 REST 壳与工具
+> ├── ApplicationDemo05.java        # 步骤 1：启动类，放包根让组件扫描覆盖全部子包
+> ├── platform/                     # 平台能力：只对外暴露 service 接口，不知道业务的存在
+> │   ├── chat/service/             # 步骤 3 起：对话门面接口 + 事件协议 + 实现
+> │   ├── memory/                   # 步骤 4 起：service/ 会话记忆门面；config/ 记忆 Bean 装配
+> │   └── tool/                     # 步骤 6 起：service/ 注册表接口与实现；config/ 注册表 Bean 装配
+> └── business/                     # 三条业务线：互不依赖，只 import 平台接口；各自 config 向平台自注册
+>     ├── da/                       # 数据线（Text2SQL）：controller/ REST 壳（步2）+ service/ 工具（步5）+ config/ 自注册（步6）
+>     ├── cs/                       # 客服线：同构三件套（步7-8）
+>     └── km/                       # 知识线：同构三件套（步8）
 > ```
 
 ---
@@ -337,10 +335,10 @@ public class ChatMemorySessionMemory implements SessionMemory {
 }
 ```
 
-`demo/demo05/config/PlatformConfig.java`：
+`demo/demo05/platform/memory/config/MemoryConfig.java`（**记忆模块自己的 config**——配置类跟随所属微服务包，不存在根级统一 config；本 Bean 只被本模块及 chat 模块经 Spring 装配消费，不暴露任何业务类型）：
 
 ```java
-package demo.demo05.config;
+package demo.demo05.platform.memory.config;
 
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
@@ -348,7 +346,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
-public class PlatformConfig {
+public class MemoryConfig {
 
     @Bean
     public ChatMemory chatMemory() {
@@ -453,9 +451,9 @@ curl -s -N -X POST "http://localhost:8081/da/chat" -H "Content-Type: application
 
 ### 步骤 6：工具注册表（消除 switch，支持按需过滤）
 
-**为什么（上一步的痛点）**：`toolsFor` 的 switch 让平台模块反向依赖业务模块，且每加一条业务线都要改 `DefaultAgentChatService`——依赖方向反了，也是"每线工具写死"烟囱病的开端。解法：**注册表**——业务线工具对象由组装根（`config/`，唯一能同时看见平台与业务的层）装进表，平台只依赖表接口。同时 `ChatCommand` 增加 `enabledTools` 字段：调用方声明本轮要什么工具，注册表按名字过滤（**增量演化：record 加一个字段，不是重写**）。
+**为什么（上一步的痛点）**：`toolsFor` 的 switch 让平台模块反向依赖业务模块，且每加一条业务线都要改 `DefaultAgentChatService`——依赖方向反了，也是"每线工具写死"烟囱病的开端。解法：**注册表 + 自注册**——平台只提供 `ToolRegistry` 接口（可注册、可解析），**每条业务线用自己的 `config` 在启动时把工具注册进表**；平台从头到尾不知道任何业务类的存在，业务也只 import 平台接口——两个方向都只有接口在流动，这正是未来微服务"注册中心"的雏形（v4 篇会把它真正远程化）。同时 `ChatCommand` 增加 `enabledTools` 字段：调用方声明本轮要什么工具，注册表按名字过滤（**增量演化：record 加一个字段，不是重写**）。
 
-`demo/demo05/platform/tool/service/ToolRegistry.java`：
+`demo/demo05/platform/tool/service/ToolRegistry.java`（平台对外接口：`register` 给业务线用，`resolve` 给对话门面用）：
 
 ```java
 package demo.demo05.platform.tool.service;
@@ -464,8 +462,11 @@ import org.springframework.ai.tool.ToolCallback;
 
 import java.util.List;
 
-/** 工具注册表门面：按业务线解析可用工具（v4 起改为目录驱动/远程，接口不变）。 */
+/** 工具注册表门面：业务线自注册，按业务线解析可用工具（v4 起改为目录驱动/远程，接口不变）。 */
 public interface ToolRegistry {
+
+    /** 业务线启动时把自己的工具回调注册进表（自注册入口）。 */
+    void register(String businessLine, List<ToolCallback> callbacks);
 
     /** 按业务线 + 声明的工具名过滤出可调用的 ToolCallback。 */
     List<ToolCallback> resolve(String businessLine, List<String> requestedTools);
@@ -477,22 +478,25 @@ public interface ToolRegistry {
 ```java
 package demo.demo05.platform.tool.service;
 
-import demo.demo05.platform.tool.service.ToolRegistry;
-
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;   // Spring AI 2.0.0 真实包
+import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
-/** 进程内工具注册表：业务线 → 工具回调 → 按名过滤。 */
+/** 进程内工具注册表：业务线 → 工具回调 → 按名过滤。可变表：业务线启动时陆续 register。 */
+@Component
 public class DefaultToolRegistry implements ToolRegistry {
 
-    private final Map<String, List<ToolCallback>> toolsByLine;
+    private final Map<String, List<ToolCallback>> toolsByLine = new ConcurrentHashMap<>();
 
-    public DefaultToolRegistry(Map<String, List<ToolCallback>> toolsByLine) {
-        this.toolsByLine = toolsByLine;
+    @Override
+    public void register(String businessLine, List<ToolCallback> callbacks) {
+        toolsByLine.computeIfAbsent(businessLine, k -> new CopyOnWriteArrayList<>())
+                   .addAll(callbacks);
     }
 
     @Override
@@ -517,29 +521,34 @@ public class DefaultToolRegistry implements ToolRegistry {
 }
 ```
 
-`demo/demo05/config/ToolWiringConfig.java`（本步只注册 da）：
+`demo/demo05/business/da/config/DataLineConfig.java`（**数据线自己的 config**：唯一知道本线工具实现的地方，通过平台接口完成自注册）：
 
 ```java
-package demo.demo05.config;
+package demo.demo05.business.da.config;
 
 import demo.demo05.business.da.service.DataAnalyticsTools;
-import demo.demo05.platform.tool.service.ToolRegistry;
 import demo.demo05.platform.tool.service.DefaultToolRegistry;
+import demo.demo05.platform.tool.service.ToolRegistry;
 
-import org.springframework.context.annotation.Bean;
+import jakarta.annotation.PostConstruct;
+
 import org.springframework.context.annotation.Configuration;
 
-import java.util.Map;
-
-/** 组装根：唯一能同时看见平台接口与业务实现的层。 */
+/** 数据线装配：启动时把本线工具注册进平台注册表——业务对平台的唯一动作走接口。 */
 @Configuration
-public class ToolWiringConfig {
+public class DataLineConfig {
 
-    @Bean
-    public ToolRegistry toolRegistry(DataAnalyticsTools daTools) {
-        return new DefaultToolRegistry(Map.of(
-                "da", DefaultToolRegistry.toCallbacks(daTools)
-        ));
+    private final ToolRegistry toolRegistry;
+    private final DataAnalyticsTools daTools;
+
+    public DataLineConfig(ToolRegistry toolRegistry, DataAnalyticsTools daTools) {
+        this.toolRegistry = toolRegistry;
+        this.daTools = daTools;
+    }
+
+    @PostConstruct
+    void registerTools() {
+        toolRegistry.register("da", DefaultToolRegistry.toCallbacks(daTools));
     }
 }
 ```
@@ -603,13 +612,36 @@ public class CustomerServiceTools {
 }
 ```
 
-在 `demo/demo05/config/ToolWiringConfig.java` 注册 cs 组（构造器追加 `CustomerServiceTools csTools` 参数，Map 改为）：
+`demo/demo05/business/cs/config/CustomerServiceLineConfig.java`（客服线自己的 config：与数据线同构，自注册本线工具）：
 
 ```java
-        return new DefaultToolRegistry(Map.of(
-                "da", DefaultToolRegistry.toCallbacks(daTools),
-                "cs", DefaultToolRegistry.toCallbacks(csTools)
-        ));
+package demo.demo05.business.cs.config;
+
+import demo.demo05.business.cs.service.CustomerServiceTools;
+import demo.demo05.platform.tool.service.DefaultToolRegistry;
+import demo.demo05.platform.tool.service.ToolRegistry;
+
+import jakarta.annotation.PostConstruct;
+
+import org.springframework.context.annotation.Configuration;
+
+/** 客服线装配：启动时把本线工具注册进平台注册表。 */
+@Configuration
+public class CustomerServiceLineConfig {
+
+    private final ToolRegistry toolRegistry;
+    private final CustomerServiceTools csTools;
+
+    public CustomerServiceLineConfig(ToolRegistry toolRegistry, CustomerServiceTools csTools) {
+        this.toolRegistry = toolRegistry;
+        this.csTools = csTools;
+    }
+
+    @PostConstruct
+    void registerTools() {
+        toolRegistry.register("cs", DefaultToolRegistry.toCallbacks(csTools));
+    }
+}
 ```
 
 **✅ 立即验证**：
@@ -647,7 +679,7 @@ public class KnowledgeMgmtTools {
 }
 ```
 
-在 `demo/demo05/config/ToolWiringConfig.java` 补 km（构造器追加 `KnowledgeMgmtTools kmTools`，Map 加一项 `"km", DefaultToolRegistry.toCallbacks(kmTools)`）。
+`demo/demo05/business/km/config/KnowledgeLineConfig.java`（知识线自己的 config：同构自注册，构造注入换成 `KnowledgeMgmtTools`，注册名 `"km"`）。
 
 `demo/demo05/business/cs/controller/CustomerServiceAgent.java`（数据线壳的复制版，路由与工具集换掉）：
 
