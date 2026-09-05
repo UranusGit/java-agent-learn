@@ -1,6 +1,6 @@
 # 项目 05：企业级 Agent 中台 — 01-最小 Demo：模块化单体
 
-> **定位**：把三条业务线的 Agent 能力装进**一个模块化单体**——用包边界与依赖规则代替服务边界，为后续拆分铺设"预切割线"。本篇刻意不引入任何分布式组件，**所有代码完整可手写（一行不省略）**。
+> **定位**：把三条业务线的 Agent 能力装进**一个模块化单体**——用包边界与依赖规则代替服务边界，为后续拆分铺设"预切割线"。本篇刻意不引入任何分布式组件，**所有代码完整可手写（一行不省略）**。本篇同时是全项目「学习态」的锚点：全部代码在**一个包 `demo.demo05`** 内、单应用、端口 8081、单 profile `demo05`（与 [00-需求分析与架构设计 §3.1] 的学习态/生产态映射一致）。
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/01-微服务拆分与Agent部署 §模块化单体]、[教程 00-基础与核心/01-Spring-AI框架入门]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 00-基础与核心/03-工具调用]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
@@ -75,7 +75,8 @@ flowchart TB
 ### 2.2 模块结构
 
 ```
-com.acme.agent
+demo.demo05
+├── Demo05Application.java   # 启动类放在包根：@SpringBootApplication 默认扫描本包及全部子包
 ├── platform/
 │   ├── chat/
 │   │   ├── api/       # AgentChatService（业务可用的门面）
@@ -87,7 +88,7 @@ com.acme.agent
 │   ├── cs/api+internal/
 │   ├── km/api+internal/
 │   └── da/api+internal/
-└── bootstrap/         # 组装根：Spring 配置、模块装配
+└── bootstrap/         # 组装根：Spring 配置、模块装配（后续迭代的 gateway/、controlplane/ 等包按需新增）
 ```
 
 ### 2.3 本节核对（模块划分与依赖规则）
@@ -114,11 +115,11 @@ com.acme.agent
         <version>4.1.0</version>
         <relativePath/>
     </parent>
-    <groupId>com.acme</groupId>
-    <artifactId>agent-platform</artifactId>
+    <groupId>demo</groupId>
+    <artifactId>demo</artifactId>
     <version>1.0.0</version>
-    <name>agent-platform</name>
-    <description>企业级 Agent 中台 — 模块化单体</description>
+    <name>demo</name>
+    <description>企业级 Agent 中台 — 模块化单体（demo05）</description>
 
     <properties>
         <java.version>21</java.version>
@@ -175,7 +176,7 @@ com.acme.agent
 </project>
 ```
 
-### 3.2 配置（两段式：`application.yaml` + `application-agent-platform.yaml`）
+### 3.2 配置（两段式：`application.yaml` + `application-demo05.yaml`）
 
 ```yaml
 # application.yaml（全局骨架：仅 .env 导入 + profile 激活）
@@ -183,14 +184,14 @@ spring:
   config:
     import: optional:file:.env[.properties]
   profiles:
-    active: agenthub
+    active: demo05
 ```
 
 ```yaml
-# application-agent-platform.yaml（agent-platform 业务配置）
+# application-demo05.yaml（demo05 业务配置）
 spring:
   application:
-    name: agent-platform
+    name: demo05
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
@@ -198,21 +199,23 @@ spring:
       chat:
         model: deepseek-chat          # Spring AI 2.0.0：无 options 中缀，参数直挂
 server:
-  port: 8080
+  port: 8081
 ```
 
-### 3.3 `bootstrap/AgentPlatformApplication.java`
+### 3.3 `Demo05Application.java`（包根）
+
+**原理先讲一句**：`@SpringBootApplication` 内含 `@ComponentScan`，默认扫描**启动类所在包及其全部子包**。启动类放在 `demo.demo05` 根，则 `platform/`、`business/`、`bootstrap/` 下的所有 `@Component`/`@Service`/`@Configuration` 都会被自动发现——启动类放错层级（比如放进 `bootstrap/`）会导致兄弟包的 Bean 全部失踪，这是单工程多包组织最常见的启动翻车点。
 
 ```java
-package com.acme.agent.bootstrap;
+package demo.demo05;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
-public class AgentPlatformApplication {
+public class Demo05Application {
     public static void main(String[] args) {
-        SpringApplication.run(AgentPlatformApplication.class, args);
+        SpringApplication.run(Demo05Application.class, args);
     }
 }
 ```
@@ -222,7 +225,7 @@ public class AgentPlatformApplication {
 业务模块唯一入口，`ChatCommand` 承载"命名空间的雏形"（businessLine）。
 
 ```java
-package com.acme.agent.platform.chat.api;
+package demo.demo05.platform.chat.api;
 
 import java.util.List;
 
@@ -248,7 +251,7 @@ public interface AgentChatService {
 ### 3.5 事件协议：`platform/chat/api/AgentEvent.java`
 
 ```java
-package com.acme.agent.platform.chat.api;
+package demo.demo05.platform.chat.api;
 
 /** Agent 事件协议（v1 最小形态：增量 token / 完成 / 错误）。 */
 public sealed interface AgentEvent {
@@ -264,7 +267,7 @@ public sealed interface AgentEvent {
 ### 3.6 工具注册 API：`platform/tool/api/ToolRegistry.java`
 
 ```java
-package com.acme.agent.platform.tool.api;
+package demo.demo05.platform.tool.api;
 
 import java.util.List;
 
@@ -281,7 +284,7 @@ public interface ToolRegistry {
 ### 3.7 记忆 API：`platform/memory/api/SessionMemory.java`
 
 ```java
-package com.acme.agent.platform.memory.api;
+package demo.demo05.platform.memory.api;
 
 import java.util.List;
 
@@ -304,11 +307,11 @@ public interface SessionMemory {
 ### 3.8 记忆实现：`platform/memory/internal/ChatMemorySessionMemory.java`
 
 ```java
-package com.acme.agent.platform.memory.internal;
+package demo.demo05.platform.memory.internal;
 
 import java.util.List;
 
-import com.acme.agent.platform.memory.api.SessionMemory;
+import demo.demo05.platform.memory.api.SessionMemory;
 
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.Message;
@@ -350,14 +353,14 @@ public class ChatMemorySessionMemory implements SessionMemory {
 ### 3.9 chat-core 实现：`platform/chat/internal/DefaultAgentChatService.java`
 
 ```java
-package com.acme.agent.platform.chat.internal;
+package demo.demo05.platform.chat.internal;
 
 import java.util.List;
 
-import com.acme.agent.platform.chat.api.AgentChatService;
-import com.acme.agent.platform.chat.api.AgentEvent;
-import com.acme.agent.platform.memory.api.SessionMemory;
-import com.acme.agent.platform.tool.api.ToolRegistry;
+import demo.demo05.platform.chat.api.AgentChatService;
+import demo.demo05.platform.chat.api.AgentEvent;
+import demo.demo05.platform.memory.api.SessionMemory;
+import demo.demo05.platform.tool.api.ToolRegistry;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -420,7 +423,7 @@ public class DefaultAgentChatService implements AgentChatService {
 平台基础设施装配（ChatMemory 内存实现 + 各业务线工具注册）。**工具装配必须在 bootstrap**——因为业务模块（`business/da`）不能依赖平台 internal，而平台 internal 也不该反向依赖业务模块，只有组装根能同时看见两者：
 
 ```java
-package com.acme.agent.bootstrap;
+package demo.demo05.bootstrap;
 
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
@@ -433,7 +436,8 @@ public class PlatformConfig {
 
     @Bean
     public ChatMemory chatMemory() {
-        // 官方仅 InMemory / Jdbc 两类仓库（[附录 05-00 §2.2]）；v1 用内存
+        // Spring AI 2.0.0 官方自动装配仅提供 InMemoryChatMemoryRepository（Jdbc/Redis 仓库是更高版本才有的，
+        // 本地 2.0.0 jar 中不存在，见 [附录 05-SpringAI2-API基准 §2.2]）；v1 用内存
         return MessageWindowChatMemory.builder()
                 .chatMemoryRepository(new InMemoryChatMemoryRepository())
                 .maxMessages(20)
@@ -443,16 +447,16 @@ public class PlatformConfig {
 ```
 
 ```java
-package com.acme.agent.bootstrap;
+package demo.demo05.bootstrap;
 
 import java.util.List;
 import java.util.Map;
 
-import com.acme.agent.business.cs.internal.CustomerServiceTools;
-import com.acme.agent.business.km.internal.KnowledgeMgmtTools;
-import com.acme.agent.business.da.internal.DataAnalyticsTools;
-import com.acme.agent.platform.tool.api.ToolRegistry;
-import com.acme.agent.platform.tool.internal.DefaultToolRegistry;
+import demo.demo05.business.cs.internal.CustomerServiceTools;
+import demo.demo05.business.km.internal.KnowledgeMgmtTools;
+import demo.demo05.business.da.internal.DataAnalyticsTools;
+import demo.demo05.platform.tool.api.ToolRegistry;
+import demo.demo05.platform.tool.internal.DefaultToolRegistry;
 
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;   // Spring AI 2.0.0 真实包
 import org.springframework.ai.tool.ToolCallbackProvider;   // Spring AI 2.0.0 真实包
@@ -485,13 +489,13 @@ public class ToolWiringConfig {
 ```
 
 ```java
-package com.acme.agent.platform.tool.internal;
+package demo.demo05.platform.tool.internal;
 
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import com.acme.agent.platform.tool.api.ToolRegistry;
+import demo.demo05.platform.tool.api.ToolRegistry;
 
 import org.springframework.ai.tool.ToolCallback;
 
@@ -523,7 +527,7 @@ public class DefaultToolRegistry implements ToolRegistry {
 三线工具对象（`business/cs/internal/CustomerServiceTools.java` / `business/km/internal/KnowledgeMgmtTools.java` / `business/da/internal/DataAnalyticsTools.java`）：
 
 ```java
-package com.acme.agent.business.cs.internal;
+package demo.demo05.business.cs.internal;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -542,7 +546,7 @@ public class CustomerServiceTools {
 ```
 
 ```java
-package com.acme.agent.business.km.internal;
+package demo.demo05.business.km.internal;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -560,7 +564,7 @@ public class KnowledgeMgmtTools {
 ```
 
 ```java
-package com.acme.agent.business.da.internal;
+package demo.demo05.business.da.internal;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -587,12 +591,12 @@ public class DataAnalyticsTools {
 薄壳 Controller（`business/da/api/DataAnalyticsAgent.java`）：
 
 ```java
-package com.acme.agent.business.da.api;
+package demo.demo05.business.da.api;
 
 import java.util.List;
 
-import com.acme.agent.platform.chat.api.AgentChatService;
-import com.acme.agent.platform.chat.api.AgentEvent;
+import demo.demo05.platform.chat.api.AgentChatService;
+import demo.demo05.platform.chat.api.AgentEvent;
 
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
@@ -634,12 +638,12 @@ public class DataAnalyticsAgent {
 
 三条业务线的 Controller 都是这种薄壳——**薄到拆分时可以直接连壳搬走**（v2 网关拆分时业务 Controller 零改动）。
 
-### 3.12 依赖规则守卫：`src/test/java/com/acme/agent/ArchitectureTest.java`
+### 3.12 依赖规则守卫：`src/test/java/demo/demo05/ArchitectureTest.java`
 
 把 2.1 的三条铁律变成 CI 强制（ArchUnit）：
 
 ```java
-package com.acme.agent;
+package demo.demo05;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
@@ -650,7 +654,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 class ArchitectureTest {
 
     private final JavaClasses classes =
-            new ClassFileImporter().importPackages("com.acme.agent");
+            new ClassFileImporter().importPackages("demo.demo05");
 
     @Test
     void 业务模块之间零依赖() {
@@ -674,9 +678,9 @@ class ArchitectureTest {
 
 ```sh
 export DEEPSEEK_API_KEY=sk-xxx
-mvn spring-boot:run -Dspring-boot.run.profiles=agenthub
+mvn spring-boot:run -Dspring-boot.run.profiles=demo05
 # 测试：
-# curl -N -X POST "http://localhost:8080/da/chat" \
+# curl -N -X POST "http://localhost:8081/da/chat" \
 #   -H "Content-Type: application/json" \
 #   -d '{"sessionId":"s1","userId":"u1","message":"查一下 2026-07 的销售额"}'
 # 应收到 SSE 流：
@@ -697,7 +701,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=agenthub
 **材料——探针请求**（来自 §3.13）：
 
 ```bash
-curl -N -X POST "http://localhost:8080/da/chat" \
+curl -N -X POST "http://localhost:8081/da/chat" \
   -H "Content-Type: application/json" \
   -d '{"sessionId":"s1","userId":"u1","message":"查一下 2026-07 的销售额"}'
 ```
@@ -707,7 +711,7 @@ curl -N -X POST "http://localhost:8080/da/chat" \
 | # | 操作 | 预期（PASS 判据） |
 |---|------|------------------|
 | 1 | `mvn clean package`（含 §3.12 测试） | 编译通过；ArchUnit 两条测试绿（业务零互相依赖、internal 不可跨模块引用） |
-| 2 | `mvn spring-boot:run` 启动 | 无 `ChatMemory`/`ToolRegistry` bean 冲突；8080 端口监听 |
+| 2 | `mvn spring-boot:run` 启动 | 无 `ChatMemory`/`ToolRegistry` bean 冲突；8081 端口监听 |
 | 3 | 材料探针请求 | 收到 SSE 流：多条 `data:{"delta":"..."}` 后以 `data:{"type":"Done"}` 结束（AgentEvent 序列化形态见 §3.5） |
 | 4 | 换 `message` 为"这张表有哪些字段" | 命中 `schema.describe` 工具，返回 §3.11 的示意字段串 |
 | 5 | 同一 sessionId 请求（二轮） | 会话记忆生效：`chatMemory.get("da:s1")` 有历史（§3.8 命名空间键） |
@@ -726,7 +730,7 @@ curl -N -X POST "http://localhost:8080/da/chat" \
 | 2 | 工具隔离 | `da` 请求 `ticket.create` 100 次，0 次出现在模型侧可调工具集（registry 按 businessLine 过滤，§3.10） |
 | 3 | 依赖规则 | `mvn clean package` 通过；ArchUnit 2/2 测试绿（业务零互相依赖、internal 不可跨模块引用） |
 | 4 | 会话隔离 | 同一 sessionId 在 cs 与 da 各发一轮，第二轮互读历史为 0（memory 键带 businessLine 前缀，§3.8） |
-| 5 | 单一部署 | 单 jar、单进程（`ps` 一行）、`server.port=8080` 监听、两段式配置（application.yaml + application-agent-platform.yaml） |
+| 5 | 单一部署 | 单 jar、单进程（`ps` 一行）、`server.port=8081` 监听、两段式配置（application.yaml + application-demo05.yaml） |
 
 ### 4.1 全篇回归验证（最小 Demo 整体验收）
 
