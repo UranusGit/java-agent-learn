@@ -145,7 +145,7 @@ Netty started on port 8081
 
 **为什么**：本项目的架构里，**业务线的角色是"工具提供方"**——对话入口在平台（下一步建），业务线只负责两件事：告诉平台"我有哪些工具"（清单端点）、替平台执行工具（执行端点）。先建最薄的一层 HTTP 壳把"请求能进来"验证掉。命名纪律：**凡是挂 `@RestController` 对外暴露 HTTP 的类，一律叫 `XxxController`**（service 是被调用的业务实现，不直接暴露 HTTP；名字即角色）。`service/` 放全部业务逻辑，Controller 只做参数接收与转发。
 
-`demo/demo05/business/da/service/DaToolsService.java`（工具业务：执行逻辑全在这。**两个实体化要点**：① 工具入参不手解 JSON 字符串——定义 `SqlQueryArgs` record，让 Jackson 反序列化，取值有类型保障；② 工具的 JSON Schema 也不手写——定义 `JsonSchema` record 结构，用序列化生成（为什么：手写 JSON 字符串有转义地狱、无编译期检查、重构失效三个痛点，record + 序列化让结构错误在编译期暴露）。这两个 record 定义在 service，同包的 controller/config 直接复用）：
+`demo/demo05/business/da/service/DaToolsService.java`（工具业务：执行逻辑全在这。**实体化三要点**：① 工具入参不手解 JSON 字符串——定义 `SqlQueryArgs` record，让 Jackson 反序列化，取值有类型保障；② 工具的 JSON Schema 也不手写——定义 `JsonSchema` record 结构，用序列化生成；③ **工具返回值同样实体化**——成功返回 `SqlQueryResult`、失败返回 `ToolError`，全部经 `write()` 序列化（为什么：手写 JSON 字符串有转义地狱、无编译期检查、重构失效三个痛点，record + 序列化让结构错误在编译期暴露）。这些 record 定义在 service，同包的 controller/config 直接复用）：
 
 ```java
 package demo.demo05.business.da.service;
@@ -173,6 +173,13 @@ public class DaToolsService {
     /** 工具入参实体：LLM 传来的 arguments JSON 反序列化成它。 */
     public record SqlQueryArgs(String sql) {}
 
+    /** 查询结果实体：成功/失败都是 record 序列化，零手写 JSON。 */
+    public record SalesRow(String month, double amount) {}
+
+    public record SqlQueryResult(String sql, List<SalesRow> rows) {}
+
+    public record ToolError(String error, String fix) {}
+
     private final ObjectMapper objectMapper;
 
     public DaToolsService(ObjectMapper objectMapper) {
@@ -183,7 +190,7 @@ public class DaToolsService {
     public String execute(String name, String arguments) {
         return switch (name) {
             case "sql.query" -> sqlQuery(arguments);
-            default -> "未知工具：" + name;
+            default -> write(new ToolError("未知工具：" + name, "查看 GET /tools 的工具清单"));
         };
     }
 
@@ -191,10 +198,19 @@ public class DaToolsService {
         try {
             SqlQueryArgs args = objectMapper.readValue(arguments, SqlQueryArgs.class);
             // 真实实现接查询引擎（SQL 网关）；此处返回示意数据
-            return "[{\"month\":\"2026-07\",\"amount\":123456.0}]（执行的 SQL：" + args.sql() + "）";
+            var rows = List.of(new SalesRow("2026-07", 123456.0));
+            return write(new SqlQueryResult(args.sql(), rows));
         } catch (Exception e) {
-            // 可行动错误信息：告诉调用方怎么修正，而不是裸抛异常
-            return "{\"error\":\"arguments 必须是 {\\\"sql\\\":\\\"...\\\"} 形态的 JSON\"}";
+            // 可行动错误信息：error 说哪错了，fix 告诉怎么改
+            return write(new ToolError("arguments 反序列化失败", "传 {\"sql\": \"<SQL语句>\"} 形态的 JSON"));
+        }
+    }
+
+    private String write(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            throw new IllegalStateException("工具结果序列化失败", e);
         }
     }
 }
@@ -267,8 +283,8 @@ curl http://localhost:8081/demo05/business/da/tools
 curl -s -X POST "http://localhost:8081/demo05/business/da/tools/execute" \
   -H "Content-Type: application/json" \
   -d '{"name":"sql.query","arguments":"{\"sql\":\"SELECT * FROM sales WHERE month='2026-07'\"}"}'
-# 预期输出：
-# [{"month":"2026-07","amount":123456.0}]（执行的 SQL：SELECT * FROM sales WHERE month='2026-07'）
+# 预期输出（SqlQueryResult 实体序列化：sql 原样带回 + rows 数据）：
+# {"sql":"SELECT * FROM sales WHERE month='2026-07'","rows":[{"month":"2026-07","amount":123456.0}]}
 ```
 
 失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
