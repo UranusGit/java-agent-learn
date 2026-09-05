@@ -111,7 +111,7 @@ management:
 
 ### 3.4 网关路由装配（不再有独立启动类）
 
-**先答三问**：为什么这里没有 `LlmGatewayApplication`？——学习态单工程只有 `Demo05Application` 一个启动类（01 篇 §3.3）；网关是包，其 `@Configuration`/`@Component` 由包根启动类的组件扫描自动发现——**"多一个服务 = 多一个包"，而不是多一个 main 方法**。为什么用函数式路由？——见下方代码注释，这是全项目对"注解式 Controller"约定的唯一刻意偏离：
+**先答三问**：为什么这里没有 `LlmGatewayApplication`？——学习态单工程只有 `ApplicationDemo05` 一个启动类（01 篇 §3.3）；网关是包，其 `@Configuration`/`@Component` 由包根启动类的组件扫描自动发现——**"多一个服务 = 多一个包"，而不是多一个 main 方法**。为什么用函数式路由？——见下方代码注释，这是全项目对"注解式 Controller"约定的唯一刻意偏离：
 
 ```java
 package demo.demo05.gateway;

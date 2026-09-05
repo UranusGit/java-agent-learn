@@ -76,7 +76,7 @@ flowchart TB
 
 ```
 demo.demo05
-├── Demo05Application.java   # 启动类放在包根：@SpringBootApplication 默认扫描本包及全部子包
+├── ApplicationDemo05.java   # 启动类放在包根：@SpringBootApplication 默认扫描本包及全部子包
 ├── platform/
 │   ├── chat/
 │   │   ├── api/       # AgentChatService（业务可用的门面）
@@ -202,7 +202,7 @@ server:
   port: 8081
 ```
 
-### 3.3 `Demo05Application.java`（包根）
+### 3.3 `ApplicationDemo05.java`（包根）
 
 **原理先讲一句**：`@SpringBootApplication` 内含 `@ComponentScan`，默认扫描**启动类所在包及其全部子包**。启动类放在 `demo.demo05` 根，则 `platform/`、`business/`、`bootstrap/` 下的所有 `@Component`/`@Service`/`@Configuration` 都会被自动发现——启动类放错层级（比如放进 `bootstrap/`）会导致兄弟包的 Bean 全部失踪，这是单工程多包组织最常见的启动翻车点。
 
@@ -213,9 +213,9 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
-public class Demo05Application {
+public class ApplicationDemo05 {
     public static void main(String[] args) {
-        SpringApplication.run(Demo05Application.class, args);
+        SpringApplication.run(ApplicationDemo05.class, args);
     }
 }
 ```
