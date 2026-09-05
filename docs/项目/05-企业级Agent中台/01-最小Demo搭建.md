@@ -201,8 +201,8 @@ public class DaToolsService {
             var rows = List.of(new SalesRow("2026-07", 123456.0));
             return write(new SqlQueryResult(args.sql(), rows));
         } catch (Exception e) {
-            // 可行动错误信息：error 说哪错了，fix 告诉怎么改
-            return write(new ToolError("arguments 反序列化失败", "传 {\"sql\": \"<SQL语句>\"} 形态的 JSON"));
+            // 可行动错误信息：error 说哪错了，fix 告诉怎么改（文案用文字描述，不写 JSON 字面量）
+            return write(new ToolError("arguments 反序列化失败", "传 JSON 对象，含一个字符串字段 sql，取值为要执行的 SQL 语句；形态参考 GET /tools 返回的 inputSchema"));
         }
     }
 
