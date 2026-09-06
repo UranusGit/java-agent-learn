@@ -1,14 +1,21 @@
 # 08-多 Agent 评估与调优
 
-> **定位**：给平台装上**评估面**。前七篇把编排引擎做到了"可运营"（版本化、可补偿、可续跑、可跨组织），但有一个问题始终没回答：**协作质量好不好？** 路由准确率在 00 篇定了 ≥90% 的目标却从未实测；并行度 `MAX_CONCURRENCY=10` 是拍脑袋定的；模板/Prompt 改一版，靠肉眼抽查判断有没有变差。本篇补齐四个能力——**协作质量度量**（完成率 / 节点轮次 / Token 效率 / 冲突率 / 路由准确率，全部经事件总线旁路采集）、**群体反思**（多 Agent 互评 + 交叉冲突检测）、**金标任务集回归**（官方 Evaluator，`org.springframework.ai.chat.evaluation`，javap 实证，基于 `ChatClient.Builder`）、**编排拓扑实验**（并行度 / 角色增减，借 06 篇灰度切流做 A/B）。读完这篇，平台从"能编排"演进为"能度量、能回归、能调优"。
+> **定位**：给平台装上**评估面**。前七篇把编排引擎做到了"可运营"（版本化、可补偿、可续跑、可跨组织），但有一个问题始终没回答：**协作质量好不好？** 路由准确率在 [00-需求分析与架构设计 §1.2] 定了 ≥90% 的目标却从未实测；并行度是拍脑袋定的；模板/Prompt 改一版，靠肉眼抽查判断有没有变差。本篇补齐四个能力——**协作质量度量**（完成率 / Token 效率，经事件总线旁路采集）、**群体反思**（独立评审互评 + 交叉冲突检测）、**金标任务集回归**（官方 Evaluator + 路由准确率闸门）、**编排拓扑实验**（并行度三组对照 / 角色增减借 06 篇灰度做 A/B）。**本篇组织 = 步骤流**：7 个步骤，每步一小段代码（每块 ≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现（铁律五零提前）。
+
+> **学习态口径**：金标库 / Token 台账 / 反思台账 / 实验记录**全部内存实现**（`ConcurrentHashMap` append-only），与 00 篇 §3.2 的学习态总口径一致；PostgreSQL 持久化、Prometheus 端点、CI 集成放 §10 生产态蓝图。回归闸门学习态经**管理端点**手动触发（`blocked` 字段即闸门判定），生产态由 CI 调同一端点阻断合入——闸门语义不变，触发方式升级。
 
 > **读者画像**：已完成迭代一~三与 05-07，平台功能闭环，现在要回答"这套多 Agent 协作到底好不好、改动有没有劣化"的开发者与团队负责人。
 
-> **前置阅读**：[05-核心代码讲解](05-核心代码讲解.md)（AgentExecutor 五步流程）、[06-DAG工作流编排深化](06-DAG工作流编排深化.md)（模板灰度与节点状态机）。
+> **前置阅读**：[05-核心代码讲解](05-核心代码讲解.md)（AgentExecutor 执行全貌）、[06-DAG工作流编排深化](06-DAG工作流编排深化.md)（步骤 2 的模板灰度切流——本篇步骤 7 的 A/B 实验设施）。
 
-> **关联锚点**：[教程 08-架构师进阶/03-自我反思与Agent评估](../../教程/08-架构师进阶/03-自我反思与Agent评估.md)、[教程 08-架构师进阶/07-数据飞轮与持续改进](../../教程/08-架构师进阶/07-数据飞轮与持续改进.md)、[教程 04-企业级架构主干/02-全链路可观测性](../../教程/04-企业级架构主干/02-全链路可观测性.md)、[附录 04-测试策略](../../附录/04-测试策略/)、[附录 11-评估与可观测生态](../../附录/11-评估与可观测生态/)。
+> **关联锚点**：「遇到阻塞？→ [教程 08-架构师进阶/03-自我反思与Agent评估]、[教程 08-架构师进阶/07-数据飞轮与持续改进]、[教程 04-企业级架构主干/02-全链路可观测性]；想深入？→ [附录 05-SpringAI2-API基准]」
 
-> **API 真实性**：官方 Evaluator 体系经本地 jar javap 实证——`org.springframework.ai.evaluation.Evaluator/EvaluationRequest/EvaluationResponse` 与 `org.springframework.ai.chat.evaluation.RelevancyEvaluator/FactCheckingEvaluator`（构造基于 `ChatClient.Builder`）；Token 采集链 `StreamResponseSpec.chatResponse()` → `ChatResponse.getMetadata().getUsage()` → `Usage.getPromptTokens()/getCompletionTokens()/getTotalTokens()`、`Generation.getOutput().getText()` 均逐一 javap 实证；Micrometer `Counter/Timer` 为真实 API。
+> **API 真实性**：本篇全部 Spring AI 元素已对本地 2.0.0 jar 逐一 javap 实证（基线 [附录 05-SpringAI2-API基准]）：
+> - **Evaluator 体系两层包名**：接口层 `org.springframework.ai.evaluation.Evaluator` / `EvaluationRequest` / `EvaluationResponse` 在 **spring-ai-commons** jar；实现层 `org.springframework.ai.chat.evaluation.RelevancyEvaluator` / `FactCheckingEvaluator` 在 **spring-ai-client-chat** jar。`EvaluationRequest(String userText, String responseContent)` 构造真实；`EvaluationResponse.isPass()` / `getScore()`（float）/ `getFeedback()` 真实。
+> - **RelevancyEvaluator**：构造器 `RelevancyEvaluator(ChatClient.Builder)` 与静态 `builder()`（Builder 的 `chatClientBuilder(ChatClient.Builder)` → `build()`）双形态均真实；`FactCheckingEvaluator.forBespokeMinicheck(ChatClient.Builder)` 真实。构造基于 **`ChatClient.Builder`**，不是 `ChatModel`。
+> - **Token 采集链**：`ChatClient.StreamResponseSpec.chatResponse()` → `Flux<ChatResponse>` 真实；`ChatResponse.getMetadata().getUsage()` → `Usage` 真实；`Usage.getPromptTokens()/getCompletionTokens()` 返回 **`Integer`（包装类型，可能为 null）**、`getTotalTokens()` 为 default 方法返回 `Integer`；`Generation.getOutput()` → `AssistantMessage`、`getText()` 真实。
+> - **流式 usage 开关**：`OpenAiChatOptions.StreamOptions`（record：`includeObfuscation/includeUsage/additionalProperties`）与 `OpenAiChatOptions.Builder.streamOptions(...)` 真实存在——**OpenAI 协议流式默认不返回 usage**，不开 `includeUsage(true)` 则 `getUsage()` 恒为 null（初学者必踩坑，步骤 2 处理）。
+> - Micrometer `Counter.increment(double)` / `MeterRegistry.counter(...)` 为真实 API。
 
 ---
 
@@ -16,14 +23,14 @@
 
 | 问 | 答 |
 |----|----|
-| **新增了什么需求** | ① 协作质量不可度量——完成率是唯一被看过的数，轮次/Token/冲突没有任何计量；② 路由准确率目标 ≥90%（[00 §1.2]）从未实测，五维评分的权重（30/25/20/15/10）从未校准；③ 模板/Prompt/模型改动上线凭肉眼抽查，无回归手段；④ 并行度 10、是否保留 MERGE 节点、要不要加前置 reviewer——拓扑决策全靠感觉 |
-| **影响了哪些模块** | 新增 `evaluation/` 包：`CollaborationMetricsCollector`（事件总线 → Micrometer）、`GroupReflectionService`（群体互评）、`GoldenRegressionRunner`（金标回归闸门）、`TopologyExperimentRunner`（拓扑实验）；`TaskStateStore` 增加 `allEvents()` 全局事件总线；`AgentExecutor` 第五步升级为 Token 感知（`chatResponse()` 双取）；`DagEngine` 的 `MAX_CONCURRENCY` 参数化；PG 新增 `golden_task` 表 |
-| **架构如何演进** | 执行面（编排引擎）之上增加**评估面**：事件旁路采集（不改执行链路）→ 指标 → 群体反思 → 拓扑实验 → 金标回归闸门（CI 阶段阻断劣化）。评估面与执行面分离，是 [教程 04-企业级架构主干/00-管控分离架构] 思想在质量维度的再次应用 |
-| **上一版痛点是什么** | ① 指标缺失：出事故只能翻日志，无法回答"这个月协作质量趋势"；② 无回归：06 的模板 v2 灰度只有完成率对照（§3.4），没有质量维度的对照；③ 无互评：三个翻译 Agent 输出风格漂移、两个分析节点结论矛盾，没人发现；④ 拓扑参数不可实验：改并发要改代码重编译 |
+| **新增了什么需求** | ① 协作质量不可度量——完成率是唯一被看过的数，Token/耗时没有任何计量；② 路由准确率目标 ≥90%（[00 §1.2]）从未实测，五维评分的权重从未校准；③ 模板/Prompt/模型改动上线凭肉眼抽查，无回归手段；④ 并行度、是否保留 MERGE 节点、要不要加前置 reviewer——拓扑决策全靠感觉 |
+| **影响了哪些模块** | 新增 `service/evaluation/` 子域包：`GoldenTask`/`GoldenTaskStore`（金标考卷）、`CollaborationMetricsCollector`（事件总线 + Token 流 → Micrometer）、`TokenLedger`（任务级 Token 台账）、`GroupReflectionService` + `ReflectionReport`/`ReflectionLedger`（群体反思）、`GoldenRegressionRunner`（回归闸门）、`TopologyExperimentStore`（实验记录）；新增 `controller/EvaluationController`（评估面统一出口）；`TaskStateStore` 增量 `EvalEvent` 旁路总线；`AgentExecutor` 升级 Token 感知（`chatResponse()` 双取）；`DagEngine` 并行度参数化；`application-demo02.yaml` 增量 |
+| **架构如何演进** | 执行面（编排引擎）之上增加**评估面**：事件旁路采集（不改执行链路）→ 指标 → 群体反思 → 金标回归 → 拓扑实验 → 结论回写执行面配置。评估面与执行面分离，是 [教程 04-企业级架构主干/00-管控分离架构] 思想在质量维度的再次应用 |
+| **上一版痛点是什么** | ① 指标缺失：出事故只能翻日志，无法回答"这个月协作质量趋势"；② 无回归：06 的模板 v2 灰度只有完成率对照，没有质量维度的对照；③ 无互评：三个翻译 Agent 输出风格漂移、两个分析节点结论矛盾，没人发现；④ 拓扑参数不可实验：改并发要改代码重编译 |
 
 ### 1.1 本节核对（四问）
 
-一句话核对：四问"上一版痛点"四条分别由 §3（指标）/§5（回归）/§4（互评）/§6（拓扑实验）解决，与 §9 验收对照逐行对应。
+一句话核对：四问"上一版痛点"四条分别由步骤 3（指标）/步骤 5（回归）/步骤 4（互评）/步骤 6-7（拓扑实验）解决，与 §8 验收对照逐行对应。
 
 ---
 
@@ -31,12 +38,12 @@
 
 | # | 目标 | 验收标准 |
 |---|------|---------|
-| 1 | 指标面 | 5 项核心指标（完成率/节点轮次/Token 效率/冲突率/路由准确率）全部进 Micrometer，Grafana 出趋势图 |
-| 2 | 路由准确率 | 金标 100 条任务首次实测，五维评分 Top1 命中预期 Agent ≥ 90% |
-| 3 | 群体反思 | 任务完成后自动互评，产出 `ReflectionReport`（RubricScore + 冲突标注）；冲突任务可按标签检索 |
-| 4 | Token 效率 | 任务级 `tokens/task`、`tokens/node` 可查，TopN 高耗任务可定位到节点与 Agent |
-| 5 | 金标回归 | 50 条金标任务回归：Prompt/模板改动后自动跑，passRate 较基线劣化 > 5% 时 CI 阻断 |
-| 6 | 拓扑实验 | 并行度 4/8/16 三组对照实验跑通，识别吞吐拐点；角色增减实验（去 MERGE / 加前置 reviewer）借 06 灰度切流完成 A/B |
+| 1 | 指标面 | 任务终态计数与 Token 计量全部进 Micrometer，`/actuator/metrics` 可查（步骤 3） |
+| 2 | Token 效率 | 任务级 `tokens/task` 台账可查，TopN 高耗任务可定位到 taskId 与 Agent（步骤 3） |
+| 3 | 群体反思 | 任务完成后自动反思，产出 `ReflectionReport`（RubricScore + 冲突标注）；冲突任务可按标签检索（步骤 4） |
+| 4 | 路由准确率 | 金标考卷首次实测，五维评分 Top1 命中预期 Agent ≥ 90%（步骤 5） |
+| 5 | 金标回归 | 注入坏考卷使路由准确率劣化超过阈值时 `blocked=true`（闸门语义可演练）（步骤 5） |
+| 6 | 拓扑实验 | 并行度 4/8/16 三组对照跑通，拐点判定有据；角色增减实验借 06 灰度切流完成 A/B；实验结论落台账可检索（步骤 7） |
 
 **本篇明确不做**：在线自动调参（权重自动学习——先有人工实验闭环）、影子流量全量复制（成本翻倍，借灰度切流替代）、模型微调评估（聚焦编排与 Prompt 层）。
 
@@ -44,1014 +51,577 @@
 
 | # | 核对项 | PASS 判据 |
 |---|--------|----------|
-| 1 | 六条验收 | 每条都有本篇落点：#1→§3.5、#2/#5→§5.5、#3→§4.4、#4→§3.5、#6→§6.4 |
+| 1 | 六条验收 | 每条都有本篇步骤落点：#1/#2→步骤 3、#3→步骤 4、#4/#5→步骤 5、#6→步骤 7 |
 | 2 | "明确不做"清单 | 本篇无自动调参/影子流量/微调评估实现，与清单一致 |
 | 3 | API 实证口径 | 文首声明的 Evaluator/Usage 链均标注 javap 实证，正文无未实证 Spring AI API |
 
 ---
 
-## 3. 协作质量度量体系
+## 3. 本篇建成的结构总览
 
-### 3.1 五项核心指标
+> **代码按步骤逐步出现，不要提前抄**（铁律五）。每个目录/文件的一句话用途（铁律九）：
 
-| 指标 | 定义 | 采集点 | 告警阈值（建议） |
-|------|------|--------|----------------|
-| 任务完成率 | `TASK_COMPLETED / (COMPLETED + FAILED + COMPENSATED)` | 事件总线终态事件 | < 95%（[00 §1.2] 目标线） |
-| 平均节点轮次 | `Σ 节点实际执行次数 / 节点数`（循环重置计重跑，06 §4.2 loopCount） | 事件总线 NODE_STARTED 计数 | > 1.5（大量重跑 = 拆解或质检过严） |
-| Token 效率 | `任务总 Token / 产出节点数`；分 Agent 归因 | Usage 旁路（§3.3） | 周环比 +30% |
-| 冲突率 | `被互评标注冲突的任务 / 被反思覆盖的任务` | 群体反思（§4） | > 5% |
-| 路由准确率 | `金标任务路由 Top1 = 预期 Agent 的比例` | 金标回归（§5） | < 90% |
+```
+demo.demo02
+├── controller/
+│   └── EvaluationController.java         # 步骤 1 建、步骤 3/4/5/7 增量：评估面统一 HTTP 出口（/demo02/evaluation/**）
+├── service/
+│   ├── evaluation/                        # 评估面子域（本篇新建）：与执行面靠事件旁路解耦，可整体下线
+│   │   ├── GoldenTask.java                # 步骤 1：金标考卷 record（任务 + 预期 Agent + 参考答案）
+│   │   ├── GoldenTaskStore.java           # 步骤 1：金标库（内存 append-only；生产态 PG，§10）
+│   │   ├── TokenLedger.java               # 步骤 3：任务级 Token 台账（TopN 高耗定位）
+│   │   ├── CollaborationMetricsCollector.java # 步骤 3：订阅事件总线 + Token 流 → Micrometer
+│   │   ├── ReflectionReport.java          # 步骤 4：反思报告 + RubricScore 量表（entity 目标类型）
+│   │   ├── GroupReflectionService.java    # 步骤 4：独立评审互评 + 跨节点冲突检测（LLM-as-Judge）
+│   │   ├── ReflectionLedger.java          # 步骤 4：反思台账（冲突检索出口）
+│   │   ├── GoldenRegressionRunner.java    # 步骤 5：金标回归闸门（路由准确率 + RelevancyEvaluator）
+│   │   └── TopologyExperimentStore.java   # 步骤 7：拓扑实验台账（"为什么并发是 8"的检索出口）
+│   ├── engine/                            # 编排引擎子域（03/04/06 篇已建）：本篇只做两处增量
+│   │   ├── TaskStateStore.java            # 步骤 3 增量：EvalEvent 旁路总线 + allEvents()（前篇类，整方法替换）
+│   │   └── DagEngine.java                 # 步骤 6 增量：MAX_CONCURRENCY 常量 → 配置字段（前篇类，整段替换）
+│   └── agent/
+│       └── AgentExecutor.java             # 步骤 2 整类替换：chatResponse() 双取 + Token 归因流（前篇类）
+└── src/main/resources/
+    └── application-demo02.yaml            # 步骤 3/5/6 增量：metrics 暴露 / 回归阈值 / 并行度
+```
 
-> 「想深入指标体系设计？→ [教程 08-架构师进阶/03-自我反思与Agent评估 §3]」——单 Agent 与多 Agent 评估指标的完整推导。
+> 评估类全部落在 `service/evaluation/` 一个子域包里不是偶然：**评估面可整体下线**（ADR 002-19 的可回滚声明）——删掉这个包 + 两处旁路增量，执行面零感知。
 
-### 3.2 事件总线旁路采集
+---
 
-评估面的第一条纪律：**不侵入执行链路**。指标采集走"旁路"——`TaskStateStore` 的 `emit()` 在推送任务专属 Sink（供 SSE）的同时，多推一份到全局事件总线：
+## 4. 步骤流（抄一步、跑一步）
+
+> 前置条件：01-07 篇的代码处于终态（`demo.demo02` 包根、端口 8081、profile `demo02`、三个 Agent 已注册、编排引擎可跑）。重启应用确认基线正常：
+
+```bash
+curl -s http://localhost:8081/actuator/health | grep -o UP
+# 预期输出：UP
+```
+
+失败排查：不通 → 回 01 篇把基线跑通再进本篇。
+
+---
+
+### 步骤 1：金标任务集（评估的"考卷"）
+
+**三问**：①干什么——`GoldenTask` 是一道考卷：一个真实任务 + 人工标注的预期（该路由给谁、该产出什么能力、参考答案长什么样）；`GoldenTaskStore` 是考卷库。②为什么此刻——步骤 5 的回归闸门要用它测路由准确率与产出相关性，考卷必须先于阅卷存在；且它企业自持（不是公开 benchmark）——只有自家任务分布上的考卷才能代表自家质量。③为什么这么写——(a) 考卷 record 不可变：人工标注是事实陈述，运行中不该被程序篡改；(b) `ConcurrentHashMap` + 同 taskId 覆盖 = 幂等注册（"改期望值"等于重新出卷），学习态零持久化依赖（生产态 PG 见 §10）；(c) `source` 字段记录考卷来源（真实流量/冲突裁决/人工编写）——步骤 4 的人工冲突裁决**必须回流成考卷**（同一坑不允许人工裁决第二次），这个字段就是回流通道的登记处。
+
+`demo/demo02/service/evaluation/GoldenTask.java`（新建）：
 
 ```java
-// store/TaskStateStore.java（完整代码 = [03 §6.3] 原类 + 本次旁路评估面增量）
-package com.example.orchestrator.store;
+package demo.demo02.service.evaluation;
 
-import com.example.orchestrator.model.DagDefinition;
-import com.example.orchestrator.model.DagEvent;
-import com.example.orchestrator.model.DagNode;
-import com.example.orchestrator.model.EventType;
-import com.example.orchestrator.model.NodeStatus;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.data.redis.core.ReactiveRedisTemplate;
-import org.springframework.stereotype.Repository;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
+/** 金标考卷：从真实流量挑出的代表性任务 + 人工标注的预期行为（评估的"标准答案"）。 */
+public record GoldenTask(
+        String taskId,              // 考卷编号（幂等注册键）
+        String task,                // 任务描述（真实流量改写脱敏）
+        String expectedAgentId,     // 首节点应路由到的 Agent
+        String expectedCapability,  // 拆解/路由应命中的能力标签
+        String referenceAnswer,     // 参考答案（RelevancyEvaluator 的相关性判据）
+        String source) {            // 来源：真实流量 / 冲突裁决 / 人工编写
+}
+```
 
-import java.time.LocalDateTime;
+`demo/demo02/service/evaluation/GoldenTaskStore.java`（新建）：
+
+```java
+package demo.demo02.service.evaluation;
+
+import org.springframework.stereotype.Service;
+
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 
-/**
- * DAG 实时状态（Redis 快照） + 事件推送（进程内 Sink，供 SSE 订阅）。
- * 写侧：engine 每次状态变更调用 updateNodeStatus/updateNodeResult，落 Redis 快照并 emit 事件。
- * 08 篇增量：emit 双发到全局事件总线（评估面旁路，§3.2）。
- */
-@Repository
-public class TaskStateStore {
+/** 金标库（学习态内存版）：企业自持资产，只增不删；生产态 PostgreSQL（§10），签名不变。 */
+@Service
+public class GoldenTaskStore {
 
-    private static final String DAG_KEY_PREFIX = "dag:def:";
+    private final Map<String, GoldenTask> tasks = new ConcurrentHashMap<>();
 
-    private final ReactiveRedisTemplate<String, String> redisTemplate;
-    private final ObjectMapper objectMapper;
-
-    // 进程内事件流：taskId -> 事件推送（供 /api/orchestrate/{id}/stream 订阅）
-    private final Map<String, Sinks.Many<DagEvent>> dagEventSinks = new ConcurrentHashMap<>();
-    // 08 篇新增：全局事件总线——进程内所有任务的全量 DAG 事件（评估面旁路）
-    private final Sinks.Many<DagEvent> globalEvents =
-            Sinks.many().multicast().onBackpressureBuffer();
-
-    public TaskStateStore(ReactiveRedisTemplate<String, String> redisTemplate,
-                          ObjectMapper objectMapper) {
-        this.redisTemplate = redisTemplate;
-        this.objectMapper = objectMapper;
+    /** 幂等注册：同 taskId 覆盖（改期望值 = 重新出卷）。 */
+    public GoldenTask register(GoldenTask task) {
+        tasks.put(task.taskId(), task);
+        return task;
     }
 
-    /** 首次保存 DAG 并发出 DAG_CREATED 事件。 */
-    public Mono<Void> saveDag(DagDefinition dag) {
-        return persist(dag.taskId(), dag)
-                .then(emit(dag.taskId(), new DagEvent(dag.dagId(), null, EventType.DAG_CREATED,
-                        "nodes=" + dag.nodes().size() + ", edges=" + dag.edges().size())));
-    }
-
-    /** 读取当前 DAG 快照（含最新节点状态）。 */
-    public Mono<DagDefinition> findDag(String taskId) {
-        return redisTemplate.opsForValue().get(DAG_KEY_PREFIX + taskId)
-                .map(this::deserialize);
-    }
-
-    /** 更新节点状态（RUNNING/DONE/FAILED/BLOCKED）。 */
-    public Mono<DagDefinition> updateNodeStatus(String taskId, String nodeId,
-                                                 NodeStatus status, String agentId) {
-        return findDag(taskId)
-                .map(dag -> withNode(dag, nodeId, n -> {
-                    LocalDateTime startedAt = (status == NodeStatus.RUNNING && n.startedAt() == null)
-                            ? LocalDateTime.now() : n.startedAt();
-                    LocalDateTime completedAt = (status == NodeStatus.DONE || status == NodeStatus.FAILED)
-                            ? LocalDateTime.now() : n.completedAt();
-                    return new DagNode(n.nodeId(), n.description(), n.requiredCapability(),
-                            n.type(), n.config(), status, n.result(),
-                            agentId != null ? agentId : n.assignedAgentId(),
-                            startedAt, completedAt, n.retryCount());
-                }))
-                .flatMap(dag -> persist(taskId, dag).thenReturn(dag))
-                .flatMap(dag -> emit(taskId, new DagEvent(dag.dagId(), nodeId,
-                                EventType.NODE_STARTED, status.name())).thenReturn(dag));
-    }
-
-    /** 更新节点结果并置为 DONE，发出 NODE_COMPLETED / NODE_FAILED。 */
-    public Mono<DagDefinition> updateNodeResult(String taskId, String nodeId,
-                                                 String result, NodeStatus status) {
-        return findDag(taskId)
-                .map(dag -> withNode(dag, nodeId, n -> new DagNode(
-                        n.nodeId(), n.description(), n.requiredCapability(),
-                        n.type(), n.config(), status, result, n.assignedAgentId(),
-                        n.startedAt(), LocalDateTime.now(), n.retryCount())))
-                .flatMap(dag -> persist(taskId, dag).thenReturn(dag))
-                .flatMap(dag -> emit(taskId, new DagEvent(dag.dagId(), nodeId,
-                        status == NodeStatus.FAILED ? EventType.NODE_FAILED : EventType.NODE_COMPLETED,
-                        result)).thenReturn(dag));
-    }
-
-    /** 更新全局上下文（迭代三 MODIFY 审批用）。 */
-    public Mono<Void> updateGlobalContext(String taskId, Map<String, Object> additions) {
-        return findDag(taskId)
-                .map(dag -> {
-                    Map<String, Object> merged = new java.util.HashMap<>(dag.globalContext());
-                    merged.putAll(additions);
-                    return new DagDefinition(dag.dagId(), dag.taskId(), dag.nodes(),
-                            dag.edges(), merged);
-                })
-                .flatMap(dag -> persist(taskId, dag).then());
-    }
-
-    /** SSE 订阅：实时推送该任务的 DAG 事件。 */
-    public Flux<DagEvent> subscribeDagEvents(String taskId) {
-        return dagEventSinks.computeIfAbsent(taskId,
-                k -> Sinks.many().multicast().onBackpressureBuffer()).asFlux();
-    }
-
-    /** 08 篇新增：评估面订阅入口——进程内所有任务的全量 DAG 事件。 */
-    public Flux<DagEvent> allEvents() {
-        return globalEvents.asFlux();
-    }
-
-    private Mono<Void> persist(String taskId, DagDefinition dag) {
-        return redisTemplate.opsForValue()
-                .set(DAG_KEY_PREFIX + taskId, serialize(dag))
-                .then();
-    }
-
-    private Mono<Void> emit(String taskId, DagEvent event) {
-        Sinks.Many<DagEvent> sink = dagEventSinks.get(taskId);
-        if (sink != null) {
-            sink.tryEmitNext(event);
-        }
-        globalEvents.tryEmitNext(event);        // 08 篇新增一行：旁路评估面
-        return Mono.empty();
-    }
-
-    private DagDefinition withNode(DagDefinition dag, String nodeId,
-                                   Function<DagNode, DagNode> updater) {
-        List<DagNode> nodes = dag.nodes().stream()
-                .map(n -> n.nodeId().equals(nodeId) ? updater.apply(n) : n)
+    public List<GoldenTask> findAll() {
+        return tasks.values().stream()
+                .sorted(Comparator.comparing(GoldenTask::taskId))
                 .toList();
-        return new DagDefinition(dag.dagId(), dag.taskId(), nodes, dag.edges(), dag.globalContext());
     }
 
-    private String serialize(DagDefinition dag) {
-        try {
-            return objectMapper.writeValueAsString(dag);
-        } catch (Exception e) {
-            throw new IllegalStateException("DAG 序列化失败: " + dag.taskId(), e);
-        }
-    }
-
-    private DagDefinition deserialize(String json) {
-        try {
-            return objectMapper.readValue(json, DagDefinition.class);
-        } catch (Exception e) {
-            throw new IllegalStateException("DAG 反序列化失败", e);
-        }
+    public int count() {
+        return tasks.size();
     }
 }
 ```
 
-`CollaborationMetricsCollector` 订阅全局总线，把事件翻译成 Micrometer 指标（真实 API）：
+`demo/demo02/controller/EvaluationController.java`（新建；评估面的统一出口，后续步骤增量生长）：
 
 ```java
-// evaluation/CollaborationMetricsCollector.java（完整代码）
-package com.example.orchestrator.evaluation;
+package demo.demo02.controller;
 
-import com.example.orchestrator.model.DagEvent;
-import com.example.orchestrator.model.EventType;
-import com.example.orchestrator.store.TaskStateStore;
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.Timer;
-import jakarta.annotation.PostConstruct;
-import org.springframework.stereotype.Component;
+import demo.demo02.service.evaluation.GoldenTask;
+import demo.demo02.service.evaluation.GoldenTaskStore;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
-/**
- * 协作质量指标采集器：订阅全局事件总线 → Micrometer。
- * 指标清单：
- *   orchestrator.task.outcome{outcome=completed|failed|compensated}   Counter
- *   orchestrator.node.executions{capability=research|writing|translation|analysis}   Counter（轮次分子）
- *   orchestrator.node.duration{capability=research|writing|translation|analysis}     Timer
- */
-@Component
-public class CollaborationMetricsCollector {
+import java.util.List;
 
-    private final TaskStateStore stateStore;
-    private final MeterRegistry registry;
-    private final Map<String, Long> nodeStartNanos = new ConcurrentHashMap<>();
-    private final AtomicInteger lastNodeExecutions = new AtomicInteger();
+/** 评估面统一 HTTP 出口：金标 / Token 台账 / 反思 / 回归 / 实验（随步骤增量生长）。 */
+@RestController
+@RequestMapping("/demo02/evaluation")
+public class EvaluationController {
 
-    public CollaborationMetricsCollector(TaskStateStore stateStore, MeterRegistry registry) {
-        this.stateStore = stateStore;
-        this.registry = registry;
+    private final GoldenTaskStore goldenTasks;
+
+    public EvaluationController(GoldenTaskStore goldenTasks) {
+        this.goldenTasks = goldenTasks;
     }
 
-    @PostConstruct
-    public void collect() {
-        stateStore.allEvents().subscribe(this::onEvent);
+    /** 注册响应：带回当前考卷总数。 */
+    public record RegisterResult(String status, int goldenCount) {}
+
+    @PostMapping("/golden")
+    public RegisterResult registerGolden(@RequestBody GoldenTask task) {
+        goldenTasks.register(task);
+        return new RegisterResult("registered", goldenTasks.count());
     }
 
-    private void onEvent(DagEvent event) {
-        switch (event.type() == null ? EventType.NODE_COMPLETED : event.type()) {
-            case TASK_COMPLETED -> count("completed");
-            case TASK_FAILED -> count(parseOutcome(event));
-            case NODE_STARTED -> nodeStartNanos.put(event.nodeId(), System.nanoTime());
-            case NODE_COMPLETED -> {
-                Long start = nodeStartNanos.remove(event.nodeId());
-                if (start != null) {
-                    Timer.builder("orchestrator.node.duration")
-                            .tag("nodeId", event.nodeId())
-                            .register(registry)
-                            .record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
-                }
-            }
-            default -> { /* 其余事件暂不计量 */
-            }
-        }
-    }
-
-    private String parseOutcome(DagEvent event) {
-        String data = event.data() == null ? "" : event.data();
-        return data.contains("compensation_failed") ? "compensated" : "failed";
-    }
-
-    private void count(String outcome) {
-        registry.counter("orchestrator.task.outcome", "outcome", outcome).increment();
+    @GetMapping("/golden")
+    public List<GoldenTask> golden() {
+        return goldenTasks.findAll();
     }
 }
 ```
 
-### 3.3 Token 采集：AgentExecutor 第五步升级
+**✅ 立即验证**（重启应用后，注册 3 道考卷——能力标签与 03 篇 yaml 的三个 Agent 对齐）：
 
-Token 的采集点只有一个合理位置——**拿到 `ChatResponse` 元数据的那一层**。05 §3 的第五步原来是 `promptSpec.stream().content()`（只见文本不见元数据），升级为 `chatResponse()` 双取：
+```bash
+curl -s -X POST http://localhost:8081/demo02/evaluation/golden \
+  -H "Content-Type: application/json" \
+  -d '{"taskId":"g-001","task":"调研 AI Agent 框架的发展趋势并输出要点","expectedAgentId":"research-agent","expectedCapability":"research","referenceAnswer":"要点应覆盖框架生态、模型接入与工具集成三方面","source":"人工编写"}'
+# 预期输出：{"status":"registered","goldenCount":1}
+
+curl -s -X POST http://localhost:8081/demo02/evaluation/golden \
+  -H "Content-Type: application/json" \
+  -d '{"taskId":"g-002","task":"把这份产品说明翻译成英文","expectedAgentId":"translator-agent","expectedCapability":"translation","referenceAnswer":"忠实原文的流畅专业译文","source":"真实流量"}'
+
+curl -s -X POST http://localhost:8081/demo02/evaluation/golden \
+  -H "Content-Type: application/json" \
+  -d '{"taskId":"g-003","task":"帮我写一段简洁的产品公告","expectedAgentId":"general-assistant","expectedCapability":"writing","referenceAnswer":"语气正式、篇幅短、含核心信息","source":"人工编写"}'
+# 预期输出：{"status":"registered","goldenCount":3}
+
+curl -s http://localhost:8081/demo02/evaluation/golden | grep -o '"taskId":"[^"]*"'
+# 预期输出：
+# ["taskId":"g-001" … ]  →  "taskId":"g-001" / "taskId":"g-002" / "taskId":"g-003"（三行）
+```
+
+失败排查：404 → `EvaluationController` 没被扫到（启动类是否在 `demo.demo02` 包根）；注册 200 但清单空 → POST body 字段名与 record 组件名不一致（kebab-case 不会自动转，JSON 键用驼峰 `expectedAgentId`）。
+
+---
+
+### 步骤 2：Token 感知执行器（评估面的数据源头）
+
+**三问**：①干什么——给 `AgentExecutor` 装"用量仪表"：流式调用的每个 chunk 里藏着 Token 元数据（`ChatResponse.getMetadata().getUsage()`），本步把它双取出来，连同"谁在为哪个任务的哪个节点干活"一起发进归因流。②为什么此刻——指标面（步骤 3）的 Token 维度只有这里产得出数据：`Usage` 元数据只在拿到 `ChatResponse` 的那一层可见，`stream().content()` 只剩纯文本。③为什么这么写——三个关键决策：(a) **双取不双跑**——`chatResponse()` 与 `content()` 是同一底层流的两种消费视图，换用前者不增加任何额外 LLM 调用；(b) **归因标签由编排链路传入**（`Attribution(taskId, nodeId)` 重载）而非在执行器里猜——执行器不该知道编排上下文，旧三参 `execute` 委托新重载传 null，对话/委派调用零改动；(c) **必须开 `streamOptions.includeUsage(true)`**——OpenAI 协议流式响应默认不带 usage（javap 实证该开关真实存在），不开则仪表永远读零，这是本步最大的坑。
+
+`demo/demo02/service/agent/AgentExecutor.java` **整类替换为**（02 篇步骤 4 终态 + Token 感知；一个类分三段连续展示，先抄第一段——字段、归因模型与构造器）：
 
 ```java
-// agent/AgentExecutor.java（完整代码 = [05 §3.1] 原类 + 第五步 Token 感知升级）
-package com.example.orchestrator.agent;
+package demo.demo02.service.agent;
 
-import com.example.orchestrator.model.AgentDefinition;
-import com.example.orchestrator.model.SessionMessage;
+import demo.demo02.model.AgentDefinition;
+import demo.demo02.model.SessionMessage;
+import demo.demo02.service.agent.tool.ToolRegistry;
+
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Service;
+
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
 import java.util.List;
 
+/** Agent 执行器：构建 ChatClient + 流式调用。08 篇升级：chatResponse() 双取文本与 Token 元数据。 */
 @Service
 public class AgentExecutor {
 
-    public record TokenUsage(String agentId, Integer promptTokens, Integer completionTokens) {}
-
-    // 08 篇新增：Token 归因流（指标旁路采集，见 §3.3）
-    private final Sinks.Many<TokenUsage> usageSink =
-            Sinks.many().multicast().onBackpressureBuffer();
+    /** 滑动窗口：Prompt 只带最近 N 条历史（02 篇既有）。 */
+    private static final int MAX_HISTORY_MESSAGES = 6;
 
     private final ChatClient.Builder chatClientBuilder;
     private final ToolRegistry toolRegistry;
+
+    /** 08 篇新增：Token 归因流（CollaborationMetricsCollector 订阅，步骤 3）。 */
+    private final Sinks.Many<TokenUsage> usageSink =
+            Sinks.many().multicast().onBackpressureBuffer();
+
+    /**
+     * 08 篇新增：归因标签——哪个任务的哪个节点在执行。
+     * 编排链路传真实值；对话 / 委派等非编排调用走旧三参重载（归因 null，usage 仍计量、不进任务台账）。
+     */
+    public record Attribution(String taskId, String nodeId) {}
+
+    /** 08 篇新增：Token 用量事件（taskId/nodeId 为 null = 非编排调用）。 */
+    public record TokenUsage(String taskId, String nodeId, String agentId,
+                             Integer promptTokens, Integer completionTokens) {}
 
     public AgentExecutor(ChatClient.Builder chatClientBuilder, ToolRegistry toolRegistry) {
         this.chatClientBuilder = chatClientBuilder;
         this.toolRegistry = toolRegistry;
     }
+```
 
+第二段（同一个类，紧接上文继续抄）：执行方法与归因流出口。
+
+```java
+    /** 02 篇三参形态保留：对话 / 委派调用零改动（委托四参，归因 null）。 */
     public Flux<String> execute(AgentDefinition agent, String userMessage,
                                 List<SessionMessage> history) {
-        // 1. 构建独立 ChatClient
-        ChatClient client = buildClient(agent);
-
-        // 2. 构建 Prompt
-        var promptSpec = client.prompt()
-                .system(agent.systemPrompt())
-                .user(userMessage);
-
-        // 3. 注入历史消息（多轮上下文）
-        if (history != null && !history.isEmpty()) {
-            List<Message> springMessages = history.stream()
-                    .map(this::toSpringMessage)
-                    .toList();
-            promptSpec = promptSpec.messages(springMessages);
-        }
-
-        // 4. 注入工具
-        List<Object> tools = toolRegistry.resolveTools(agent.toolBeanNames());
-        if (!tools.isEmpty()) {
-            promptSpec = promptSpec.tools(tools.toArray());
-        }
-
-        // 5. 流式执行（08 篇升级：chatResponse() 双取文本与 Token 元数据）
-        return streamWithUsage(promptSpec, agent);
+        return execute(agent, userMessage, history, null);
     }
 
+    /** 08 篇新增：带归因的执行（编排引擎在步骤 2 改调本重载）。 */
+    public Flux<String> execute(AgentDefinition agent, String userMessage,
+                                List<SessionMessage> history, Attribution attribution) {
+        var spec = buildClient(agent).prompt()
+                .system(agent.systemPrompt())
+                .messages(toSpringMessages(trim(history)))   // 历史注入（02 篇既有）
+                .user(userMessage);
+        List<Object> tools = toolRegistry.resolveTools(agent.toolBeanNames());
+        if (!tools.isEmpty()) {
+            spec = spec.tools(tools.toArray());
+        }
+        return spec.stream()
+                .chatResponse()                    // Flux<ChatResponse>：文本 + 元数据双取（真实方法）
+                .doOnNext(resp -> recordUsage(resp, agent, attribution))
+                .map(resp -> resp.getResult().getOutput().getText());
+    }
+
+    /** 08 篇新增：Token 归因流出口（步骤 3 的采集器订阅）。 */
     public Flux<TokenUsage> usageEvents() {
         return usageSink.asFlux();
     }
 
-    /** 第五步升级：从 ChatResponse 双取（文本 + Token 元数据），Usage 旁路进 usageSink。 */
-    private Flux<String> streamWithUsage(ChatClient.ChatClientRequestSpec promptSpec,
-                                         AgentDefinition agent) {
-        return promptSpec.stream()
-                .chatResponse()                                    // Flux<ChatResponse>（真实方法）
-                .doOnNext(resp -> {
-                    var usage = resp.getMetadata().getUsage();     // ChatResponseMetadata.getUsage()
-                    if (usage != null && usage.getTotalTokens() > 0) {
-                        usageSink.tryEmitNext(new TokenUsage(
-                                agent.agentId(),
-                                usage.getPromptTokens(),           // Usage 接口 javap 实证
-                                usage.getCompletionTokens()));
-                    }
-                })
-                .map(resp -> resp.getResult().getOutput().getText()); // Generation→AssistantMessage.getText()
+    /**
+     * 08 篇新增：Usage 探针（javap 实证）——getMetadata().getUsage() 的
+     * getPromptTokens()/getCompletionTokens() 返回 Integer（可能 null，逐项判空）。
+     */
+    private void recordUsage(ChatResponse resp, AgentDefinition agent, Attribution at) {
+        var usage = resp.getMetadata() == null ? null : resp.getMetadata().getUsage();
+        if (usage == null || usage.getTotalTokens() == null || usage.getTotalTokens() == 0) {
+            return;    // 流式未开 includeUsage 或本 chunk 未携带：静默跳过
+        }
+        usageSink.tryEmitNext(new TokenUsage(
+                at == null ? null : at.taskId(),
+                at == null ? null : at.nodeId(),
+                agent.agentId(),
+                usage.getPromptTokens(), usage.getCompletionTokens()));
+    }
+```
+
+第三段（同一个类，紧接上文继续抄）：窗口裁剪、消息映射与客户端构建（前两样与 02 篇一致；`buildClient` 末尾新增 `streamOptions`）。
+
+```java
+    /** 滑动窗口：只保留最近 N 条（存储侧保留全量，02 篇既有）。 */
+    private List<SessionMessage> trim(List<SessionMessage> history) {
+        if (history == null || history.size() <= MAX_HISTORY_MESSAGES) {
+            return history;
+        }
+        return history.subList(history.size() - MAX_HISTORY_MESSAGES, history.size());
     }
 
-    private Message toSpringMessage(SessionMessage msg) {
-        return switch (msg.role()) {
+    /** 自定义消息 → Spring AI 消息（按角色映射，02 篇既有）。 */
+    private List<Message> toSpringMessages(List<SessionMessage> history) {
+        return history.stream().<Message>map(msg -> switch (msg.role()) {
             case "assistant" -> new AssistantMessage(msg.content());
             default -> new UserMessage(msg.content());
-        };
+        }).toList();
     }
 
     private ChatClient buildClient(AgentDefinition agent) {
         var builder = chatClientBuilder.defaultSystem(agent.systemPrompt());
         if (agent.modelConfig() != null) {
             var config = agent.modelConfig();
-            builder = builder.defaultOptions(OpenAiChatOptions.builder()   // Spring AI 2.0.0：defaultOptions 收 Builder
+            builder = builder.defaultOptions(OpenAiChatOptions.builder()
                     .model(config.model())
                     .temperature(config.temperature())
-                    .maxTokens(config.maxTokens()));
+                    .maxTokens(config.maxTokens())
+                    // 08 篇新增：流式返回 usage——OpenAI 协议流式默认不带（javap 实证该开关），
+                    // 不开它 chatResponse() 双取到的 Usage 恒为 null，Token 指标永远读零
+                    .streamOptions(OpenAiChatOptions.StreamOptions.builder()
+                            .includeUsage(true).build()));
         }
         return builder.build();
     }
 }
 ```
 
-> 这一升级全程使用实证 API：`StreamResponseSpec.chatResponse()`（附录 05 基线 §15）、`ChatResponseMetadata.getUsage()` / `Usage.getPromptTokens()/getCompletionTokens()/getTotalTokens()`、`Generation.getOutput()` / `AbstractMessage.getText()`——本篇写作时对本地 2.0.0 jar 逐一 javap 复核。指标侧把 `usageEvents()` 聚合成 `orchestrator.tokens{agent=research-agent, type=prompt|completion}` Counter，任务归因用 `a2a_call_audit` 同款模式加一张 `token_usage` 明细表即可。
+在 `demo/demo02/service/engine/DagEngine.java` 的 `executeWith` 方法**整方法替换为**（04 篇 v2 打点版终态 + 归因实参；唯一改动 = `executor.execute(...)` 多传 `Attribution`——若 06 篇已演化本方法，在 06 篇终态上做同一处替换即可）：
 
-### 3.4 评估面全景
-
-```mermaid
-flowchart LR
-    subgraph 执行面["执行面（前七篇已有）"]
-        ENGINE["DagEngine"]
-        STORE["TaskStateStore<br/>emit 双发"]
-        EXEC["AgentExecutor<br/>Token 感知"]
-    end
-
-    subgraph 评估面["评估面（本篇新增）"]
-        BUS["全局事件总线<br/>allEvents"]
-        METRICS["CollaborationMetricsCollector"]
-        REFL["GroupReflectionService"]
-        GOLD["GoldenRegressionRunner"]
-        EXP["TopologyExperimentRunner"]
-    end
-
-    subgraph 消费方["消费方"]
-        GRAF["Grafana 趋势"]
-        CI["CI 回归闸门"]
-        REVIEW["周报复盘"]
-    end
-
-    ENGINE --> STORE
-    EXEC -->|usageEvents| METRICS
-    STORE -->|旁路| BUS
-    BUS --> METRICS
-    BUS -->|TASK_COMPLETED 触发| REFL
-    GOLD -->|passRate 劣化 > 5%| CI
-    EXP -->|借 06 CANARY 切流| ENGINE
-    METRICS --> GRAF
-    REFL --> REVIEW
-    EXP --> GRAF
-
-    style 执行面 fill:#e8f5e9
-    style 评估面 fill:#e3f2fd
-    style 消费方 fill:#fff3e0
+```java
+    /** v2：选中 Agent 后的执行窗口——打点包住 RUNNING 落账、分派消息与 LLM 全程（08 篇加归因实参）。 */
+    private Flux<DagEvent> executeWith(DagDefinition dag, DagNode node, AgentDefinition agent) {
+        long start = System.currentTimeMillis();
+        loadMonitor.taskStarted(agent.agentId());
+        return store.updateNodeStatus(dag.taskId(), node.nodeId(),
+                        NodeStatus.RUNNING, agent.agentId())
+                .flatMapMany(updated -> bus.send(assign(dag, node, agent))
+                        .then(executor.execute(agent, prompt(dag, node), List.of(),
+                                new AgentExecutor.Attribution(dag.taskId(), node.nodeId())))
+                        .collectList()
+                        .flatMapMany(tokens -> succeed(dag, node, agent,
+                                String.join("", tokens), start))
+                        .onErrorResume(ex -> fail(dag, node, ex, agent, start)));
+    }
 ```
 
-注意 `EXP --> ENGINE` 这条回边：拓扑实验不是纯观测——它会把实验结论（最优并行度、角色增减）**回写执行面配置**。这正是评估面的最终目的：度量 → 实验 → 回写，形成 [教程 08-架构师进阶/07-数据飞轮与持续改进 §2] 的闭环。
-
-### 3.5 本节测试与验证（指标面与 Token 采集）
-
-**前置条件**：`allEvents()` 双发与 `CollaborationMetricsCollector` 已实现；`AgentExecutor` 已升级 `chatResponse()` 双取；prometheus 端点已暴露。
-
-**材料——指标探针**：
+**✅ 立即验证**（重启应用——本步验证"执行链路零回归"：Token 数据的 HTTP 出口在步骤 3 建，这里先确认仪表装上没把车开坏）：
 
 ```bash
-# 提交 3 个任务（其中 1 个人为注入失败），检查指标
-for i in 1 2 3; do
-  curl -X POST http://localhost:8081/api/orchestrate \
-    -H "Content-Type: application/json" \
-    -d '{"task": "调研 AI Agent 趋势并写中文报告"}'
-done
+curl -s -N -X POST "http://localhost:8081/demo02/agents/general-assistant/chat/stream" \
+  -H "Content-Type: application/json" \
+  -d '{"sessionId":"s-eval2","message":"用一句话介绍你自己"}' | head -3
+# 预期输出：SSE 流照常出 token 事件（AgentExecutor 换双取后对话无感知）
 
-curl -s http://localhost:8081/actuator/prometheus | grep orchestrator
+curl -s -X POST http://localhost:8081/demo02/orchestrate \
+  -H "Content-Type: application/json" \
+  -d '{"task":"帮我调研 AI Agent 框架的发展趋势，写一份中文报告","params":{}}'
+# 预期输出：{"taskId":"…","dagId":"…","nodeCount":…,"edgeCount":…,"status":"ACCEPTED"}
 ```
 
-**步骤与断言**：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 材料后查 prometheus | `orchestrator_task_outcome_total{outcome="completed"} 2`、`{outcome="failed"} 1`（终态事件旁路采集生效） |
-| 2 | 节点耗时 | `orchestrator_node_duration_seconds_count{...} > 0`（NODE_STARTED→NODE_COMPLETED 配对计时生效） |
-| 3 | Token 归因 | `orchestrator_tokens_total{agent="research-agent",type="prompt"} > 0`（§3.3 双取链路落地；completion 同查） |
-| 4 | 执行面零侵入走查 | 评估类只有旁路订阅，DagEngine 调度路径无新增阻塞调用（ADR 002-19 纪律） |
-| 5 | TopN 定位 | 按 `tokens/task` 排序能定位到具体节点与 Agent（§2 验收 #4） |
-
-**失败排查**：outcome 计数不动→`emit()` 没双发到 `globalEvents`；Token 恒 0→还用着 `stream().content()`（没换 `chatResponse()`）或 Usage 元数据为 null；耗时缺失→NODE_STARTED 与 nodeId 键不匹配（重置循环后键未清理）。
+失败排查：编译错 → `StreamOptions` 的 import 漏了（`org.springframework.ai.openai.OpenAiChatOptions` 的嵌套类，无需单独 import，用 `OpenAiChatOptions.StreamOptions` 引用）；对话 500 → 整类替换时漏抄了 `trim`/`toSpringMessages`/`buildClient` 三段之一。
 
 ---
 
-## 4. 群体反思：多 Agent 互评与冲突检测
+### 步骤 3：全局事件总线与协作指标
 
-### 4.1 为什么"自评"不够，要"互评"
+**三问**：①干什么——两件事：`TaskStateStore` 每次发事件时多推一份**带 taskId 的旁路副本**进全局总线；`CollaborationMetricsCollector` 订阅这条总线与 Token 归因流，把事件翻译成 Micrometer 指标、把 usage 聚合成任务台账。②为什么此刻——前两步数据源头就位（终态事件、usage 事件），但都是"各任务的私有流"（SSE 订阅要知道 taskId）；评估面要的是**全局视野**，且绝不能侵入执行链路（ADR 002-19）。③为什么这么写——(a) 旁路载荷用 `EvalEvent(taskId, event)` 包装而不是给 `DagEvent` 加字段：`DagEvent` 是执行面的公共语言，为评估面加字段就是侵入；而 `emit` 方法签名里 taskId 现成；(b) `@PostConstruct` 订阅早于一切请求，multicast 总线不会丢事件；(c) 指标命名 `evaluation.*` 前缀 + 低基数 tag（outcome/agent/kind）——**taskId 绝不做 Micrometer tag**（每个任务一个新 tag 会撑爆指标注册表），任务明细进 `TokenLedger` 台账，指标看趋势、台账查明细，各司其职；(d) 节点耗时不另建 Timer——`DagNode` 的 `startedAt/completedAt` 已随任务快照可查（`GET /demo02/tasks/{id}`），再建一套就是重复台账。
 
-单 Agent 的 Reflection（[教程 08-架构师进阶/03-自我反思与Agent评估 §2]）是"自己检查自己的作业"。多 Agent 场景下这有两 个盲区：① 执行 Agent 的系统性偏差自己看不见（翻译 Agent 总觉得自己译得准）；② **跨节点矛盾**只有第三方能发现（node-2 说"用户集中在华东"，node-3 说"华南占比最高"——两个都"高质量"，合在一起是事故）。
+`demo/demo02/service/store/TaskStateStore.java` 的**三处增量**（前篇类；04/06 篇可能给字段区加过东西，三处锚点——`eventSinks` 字段、`emit` 方法、类末尾——始终存在）：
 
-群体反思的解法：**评审者独立性**——评 node-N 的 Agent 必须不是执行 node-N 的那个；跨节点一致性由独立的 reviewer 做交叉判断。
-
-### 4.2 互评服务（`evaluation/GroupReflectionService.java`，完整代码）
+第一处：`eventSinks` 字段之后**新增两个字段与一个嵌套 record**：
 
 ```java
-package com.example.orchestrator.evaluation;
+    /** 08 篇新增：旁路载荷——taskId + 原始事件（DagEvent 本体没有 taskId，评估面归因需要它）。 */
+    public record EvalEvent(String taskId, DagEvent event) {}
 
-import com.example.orchestrator.model.DagDefinition;
-import com.example.orchestrator.model.DagNode;
-import com.example.orchestrator.store.TaskStateStore;
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.stereotype.Service;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
-
-import java.util.List;
-import java.util.stream.Collectors;
-
-/**
- * 群体反思：任务完成后，由「未参与执行」的 Agent 担任 reviewer，
- * 逐节点按评分量表打分，并做跨节点一致性判断。
- * 阻塞式 call() 一律包 boundedElastic（WebFlux 铁律，与 TaskParser 同款）。
- */
-@Service
-public class GroupReflectionService {
-
-    private final ChatClient parserChatClient;      // 复用 [03 §8.2] 的共享 ChatClient
-    private final TaskStateStore stateStore;
-
-    public GroupReflectionService(ChatClient parserChatClient, TaskStateStore stateStore) {
-        this.parserChatClient = parserChatClient;
-        this.stateStore = stateStore;
-    }
-
-    public Mono<ReflectionReport> reflect(String taskId) {
-        return stateStore.findDag(taskId)
-                .flatMap(this::reflectInternal)
-                .subscribeOn(Schedulers.boundedElastic());
-    }
-
-    private Mono<ReflectionReport> reflectInternal(DagDefinition dag) {
-        String nodeDigest = dag.nodes().stream()
-                .filter(n -> n.result() != null)
-                .map(n -> "- " + n.nodeId() + "（" + n.assignedAgentId() + "）："
-                        + truncate(n.result(), 400))
-                .collect(Collectors.joining("\n"));
-
-        String prompt = """
-                你是多 Agent 协作质量评审员（未参与执行，保持独立）。
-                以下是任务 %s 各节点的产出摘要：
-
-                %s
-
-                请输出 JSON：
-                {
-                  "scores": [
-                    {"nodeId":"被评节点ID","completeness":1-5,"consistency":1-5,
-                     "evidence":1-5,"conflictWith":"矛盾的 nodeId 或 null","comment":"一句话"}
-                  ],
-                  "hasConflict": true/false,
-                  "summary": "总体评价一句话"
-                }
-                评分量表：completeness=任务覆盖度，consistency=与其他节点一致度，
-                evidence=结论有无依据（引用数据/来源）。
-                """.formatted(dag.taskId(), nodeDigest);
-
-        return Mono.fromCallable(() -> parserChatClient.prompt()
-                        .user(prompt)
-                        .call()
-                        .entity(ReflectionReport.class))     // Spring AI 2.0 真实重载
-                .map(report -> {
-                    if (report.scores() == null) {
-                        return new ReflectionReport(dag.taskId(),
-                                List.of(), false, "反思输出为空");
-                    }
-                    return report;
-                });
-    }
-
-    private String truncate(String text, int max) {
-        return text.length() <= max ? text : text.substring(0, max) + "...";
-    }
-}
+    /** 08 篇新增：全局事件总线——全部任务的旁路事件副本（评估面订阅，可整体下线）。 */
+    private final Sinks.Many<EvalEvent> globalEvents =
+            Sinks.many().multicast().onBackpressureBuffer();
 ```
+
+第二处：`emit` 方法**整方法替换为**（原方法体 + 最后一行双发）：
 
 ```java
-// evaluation/ReflectionReport.java（模型）
-package com.example.orchestrator.evaluation;
-
-import java.util.List;
-
-public record ReflectionReport(String taskId,
-                               List<RubricScore> scores,
-                               boolean hasConflict,
-                               String summary) {}
-
-record RubricScore(String nodeId,
-                   int completeness,      // 任务覆盖度 1-5
-                   int consistency,       // 与其他节点一致度 1-5
-                   int evidence,          // 结论依据强度 1-5
-                   String conflictWith,   // 与哪个节点矛盾（null = 无）
-                   String comment) {}
+    private void emit(String taskId, DagEvent event) {
+        Sinks.Many<DagEvent> sink = eventSinks.get(taskId);
+        if (sink != null) {
+            sink.tryEmitNext(event);
+        }
+        globalEvents.tryEmitNext(new EvalEvent(taskId, event));   // 08 篇新增：旁路评估面
+    }
 ```
 
-### 4.3 反思触发与冲突处置
-
-```mermaid
-sequenceDiagram
-    participant BUS as 全局事件总线
-    participant GR as GroupReflectionService
-    participant LLM as Reviewer（LLM）
-    participant DB as PostgreSQL
-    participant OPS as 值班工程师
-
-    BUS->>GR: TASK_COMPLETED(taskId)
-    GR->>GR: findDag → 产出摘要
-    GR->>LLM: entity(ReflectionReport)（boundedElastic）
-    LLM-->>GR: scores + hasConflict
-
-    alt 无冲突
-        GR->>DB: 存 reflection_report（scores JSON）
-        Note over DB: 供周报复盘与趋势分析
-    else 有冲突（conflictWith 非空）
-        GR->>DB: 存报告 + 冲突标记
-        GR->>OPS: 告警（冲突节点对 + 双方结论）
-        Note over OPS: 人工裁决：重跑其一 / 采纳一方<br/>裁决结果回流金标集（§5）
-    end
-```
-
-冲突处置的关键设计：**冲突不自动重跑**。两个矛盾结论里可能有隐含的正确一方（一个节点引用了旧数据），自动重跑可能把对的改错——裁决必须留给人，裁决结果沉淀进金标集，让下一次回归替人记住（[教程 08-架构师进阶/07-数据飞轮与持续改进 §3] 的采集环节）。
-
-### 4.4 本节测试与验证（互评与冲突检出）
-
-**前置条件**：`GroupReflectionService` + `reflection_report` 落库已实现；TASK_COMPLETED 自动触发已接（或提供手动触发端点）。
-
-**材料——冲突注入探针**：
-
-```bash
-# 构造冲突任务：node-2 与 node-3 的 prompt 注入互相矛盾的"事实"
-curl -X POST http://localhost:8081/api/orchestrate \
-  -d '{"task": "评估自研缓存中间件的并发上限：node-2 认为支持50万QPS，node-3 认为仅支持5万QPS"}'
-
-psql -c "SELECT task_id, has_conflict, summary FROM reflection_report ORDER BY id DESC LIMIT 3;"
-```
-
-**步骤与断言**：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 材料任务完成后触发反思 | `has_conflict = true`，scores 出现 `conflictWith` 非空条目，告警通道收到通知（§2 验收 #3） |
-| 2 | 正常任务（无矛盾）对照组 | `has_conflict = false`，scores 全量覆盖有产出的节点（不漏评） |
-| 3 | 评审者独立性走查 | 反思走 `parserChatClient`，reviewer 不是任一执行 Agent（§4.1 原则） |
-| 4 | 输出为空兜底 | LLM 返回异常 JSON 时得 `"反思输出为空"` 报告而非异常上抛（§4.2 空值分支） |
-| 5 | 阻塞位置 | 反思的 `call()` 在 boundedElastic 栈（jstack 线程名核对） |
-
-**失败排查**：冲突检不出→节点摘要被 truncate(400) 截掉了矛盾句（调大或改摘要策略）；反思不触发→总线订阅漏了 TASK_COMPLETED；报告不落库→`reflection_report` 表未建。
-
----
-
-## 5. 金标任务集回归：官方 Evaluator 落地
-
-### 5.1 官方 Evaluator 的真实坐标
-
-Spring AI 2.0 的 Evaluator 体系**真实存在**（本地 jar javap 实证，基线 §17），分两层包名：
-
-| 类 | 包 | 关键签名（实证） |
-|----|----|----------------|
-| `Evaluator` | `org.springframework.ai.evaluation` | `EvaluationResponse evaluate(EvaluationRequest)` |
-| `EvaluationRequest` | `org.springframework.ai.evaluation` | `(String userText, String responseContent)` / `(List<Document>, String)` |
-| `EvaluationResponse` | `org.springframework.ai.evaluation` | `isPass()` / `getScore()`（float）/ `getFeedback()` |
-| `RelevancyEvaluator` | `org.springframework.ai.chat.evaluation` | `builder().chatClientBuilder(ChatClient.Builder).build()` |
-| `FactCheckingEvaluator` | `org.springframework.ai.chat.evaluation` | `builder(ChatClient.Builder)`；静态 `forBespokeMinicheck(ChatClient.Builder)` |
-
-注意两个易错点：① `RelevancyEvaluator` 等实现在 **`chat.evaluation`** 子包，接口在 `evaluation` 包——两层包名；② 构造基于 **`ChatClient.Builder`**（Boot 注入的 Bean），不是 `ChatModel`。评估内部就是 LLM-as-Judge——官方帮你写好了评审 Prompt 模板。
-
-> 「想深入？→ [教程 08-架构师进阶/03-自我反思与Agent评估 §4 Spring AI Evaluator API]」
-
-### 5.2 金标集设计
-
-金标任务集是**企业自持资产**（不是公开 benchmark）——从真实流量里挑代表性任务，人工标注预期行为：
-
-```sql
--- db/schema-v2.sql 追加
-CREATE TABLE IF NOT EXISTS golden_task (
-    id                  BIGSERIAL PRIMARY KEY,
-    task                TEXT NOT NULL,          -- 任务描述（真实流量改写脱敏）
-    expected_agent_id   VARCHAR(64) NOT NULL,   -- 首节点应路由到的 Agent
-    expected_capability VARCHAR(50) NOT NULL,   -- 拆解应产出的能力集
-    reference_answer    TEXT,                   -- 参考答案（Relevancy 判据）
-    source              VARCHAR(50),            -- 采样来源：真实流量 / 冲突裁决 / 人工编写
-    enabled             BOOLEAN DEFAULT TRUE
-);
-```
-
-`source` 三种来源里的"冲突裁决"值得强调：§4.3 人工裁决过的冲突任务**必须回流金标集**——同一个坑不允许人工裁决第二次。
-
-### 5.3 回归闸门（`evaluation/GoldenRegressionRunner.java`，完整代码）
+第三处：类末尾**新增方法**（作为类的完整新成员整段照抄）：
 
 ```java
-package com.example.orchestrator.evaluation;
+    /** 08 篇新增：评估面订阅入口——进程内全部任务的旁路事件（带 taskId 归因）。 */
+    public Flux<EvalEvent> allEvents() {
+        return globalEvents.asFlux();
+    }
+```
 
-import com.example.orchestrator.engine.RoutingStrategy;
-import com.example.orchestrator.model.DagNode;
-import com.example.orchestrator.model.NodeType;
-import com.example.orchestrator.model.NodeStatus;
-import com.example.orchestrator.model.ScoredAgent;
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.evaluation.RelevancyEvaluator;
-import org.springframework.ai.evaluation.EvaluationRequest;
-import org.springframework.ai.evaluation.EvaluationResponse;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.jdbc.core.simple.JdbcClient;
+`demo/demo02/service/evaluation/TokenLedger.java`（新建）：
+
+```java
+package demo.demo02.service.evaluation;
+
+import demo.demo02.service.agent.AgentExecutor;
+
 import org.springframework.stereotype.Service;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** Token 任务台账（内存 append-only）：usage 事件按任务聚合，TopN 高耗定位（生产态明细表，§10）。 */
+@Service
+public class TokenLedger {
+
+    /** 任务级聚合：一个任务所有节点的 Token 总账。 */
+    public record TaskTokenStats(String taskId, long promptTokens,
+                                 long completionTokens, int usageCount) {}
+
+    /** taskId → [prompt 总数, completion 总数, 事件数]（数组省一个聚合 record）。 */
+    private final Map<String, long[]> byTask = new ConcurrentHashMap<>();
+
+    /** 追加一条 usage（taskId 为 null = 非编排调用，不进台账）。 */
+    public void record(AgentExecutor.TokenUsage usage) {
+        if (usage.taskId() == null) {
+            return;
+        }
+        byTask.compute(usage.taskId(), (k, agg) -> {
+            long[] cur = agg != null ? agg : new long[3];
+            cur[0] += usage.promptTokens() == null ? 0 : usage.promptTokens();
+            cur[1] += usage.completionTokens() == null ? 0 : usage.completionTokens();
+            cur[2]++;
+            return cur;
+        });
+    }
+
+    /** TopN 高耗任务（prompt+completion 总量降序）。 */
+    public List<TaskTokenStats> topTasks(int limit) {
+        return byTask.entrySet().stream()
+                .map(e -> new TaskTokenStats(e.getKey(), e.getValue()[0],
+                        e.getValue()[1], (int) e.getValue()[2]))
+                .sorted(Comparator.comparingLong((TaskTokenStats s) ->
+                        s.promptTokens() + s.completionTokens()).reversed())
+                .limit(limit)
+                .toList();
+    }
+}
+```
+
+`demo/demo02/service/evaluation/CollaborationMetricsCollector.java`（新建；一个类分两段连续展示，先抄第一段）：
+
+```java
+package demo.demo02.service.evaluation;
+
+import demo.demo02.model.DagEvent;
+import demo.demo02.service.agent.AgentExecutor;
+import demo.demo02.service.store.TaskStateStore;
+
+import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PostConstruct;
+import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.stereotype.Component;
 
 /**
- * 金标任务集回归闸门：
- *   指标一（路由准确率）——五维评分 Top1 是否等于 expected_agent_id；
- *   指标二（相关性）——RelevancyEvaluator 判定节点产出与任务/参考答案相关；
- *   闸门——passRate 较基线劣化超过 regressionThreshold 时抛异常（CI 阶段 exit 非零）。
+ * 协作质量指标采集器：订阅全局事件总线 + Token 归因流 → Micrometer 与台账。
+ * 指标：evaluation.task.outcome{outcome=completed|failed} Counter；
+ *       evaluation.tokens{agent=…, kind=prompt|completion} Counter（值 = Token 数）。
+ * 旁路纪律：只订阅、不回写——评估面下线（删本类）执行面零感知（ADR 002-19）。
  */
-@Service
-public class GoldenRegressionRunner {
+@Slf4j
+@Component
+public class CollaborationMetricsCollector {
 
-    private final JdbcClient jdbc;
-    private final RoutingStrategy routingStrategy;
-    private final RelevancyEvaluator relevancy;
-    private final double regressionThreshold;
+    private final TaskStateStore stateStore;
+    private final AgentExecutor executor;
+    private final TokenLedger tokenLedger;
+    private final MeterRegistry registry;
 
-    public GoldenRegressionRunner(JdbcClient jdbc,
-                                  RoutingStrategy routingStrategy,
-                                  ChatClient.Builder chatClientBuilder,
-                                  @Value("${evaluation.regression-threshold:0.05}")
-                                  double regressionThreshold) {
-        this.jdbc = jdbc;
-        this.routingStrategy = routingStrategy;
-        this.relevancy = RelevancyEvaluator.builder()
-                .chatClientBuilder(chatClientBuilder)       // javap 实证：基于 ChatClient.Builder
-                .build();
-        this.regressionThreshold = regressionThreshold;
+    public CollaborationMetricsCollector(TaskStateStore stateStore, AgentExecutor executor,
+                                         TokenLedger tokenLedger, MeterRegistry registry) {
+        this.stateStore = stateStore;
+        this.executor = executor;
+        this.tokenLedger = tokenLedger;
+        this.registry = registry;
     }
 
-    public record RegressionResult(int total, int routedOk, int relevancyOk,
-                                   double passRate, boolean blocked) {}
+    /** 双流旁路订阅：@PostConstruct 早于一切请求，multicast 总线不会丢事件。 */
+    @PostConstruct
+    public void subscribe() {
+        stateStore.allEvents().subscribe(this::onEvent);
+        executor.usageEvents().subscribe(this::onUsage);
+    }
+```
 
-    /** 仅供 CI/测试线程调用（阻塞式 rankCandidates/evaluate），不进 WebFlux 请求链路。 */
-    public RegressionResult run(double baselinePassRate) {
-        List<GoldenTask> tasks = loadGoldenTasks();
-        int routedOk = 0;
-        int relevancyOk = 0;
+第二段（同一个类，紧接上文继续抄）：事件翻译与 Token 计量。
 
-        for (GoldenTask t : tasks) {
-            // ① 路由准确率：拿首节点过五维评分
-            DagNode probe = new DagNode("probe-1", t.task(), t.expectedCapability(),
-                    NodeType.TASK, Map.of(), NodeStatus.PENDING,
-                    null, null, null, null, 0);
-            List<ScoredAgent> ranked = routingStrategy.rankCandidates(probe,
-                    new com.example.orchestrator.model.RoutingContext(
-                            "regression", Map.of(), List.of(), Map.of())).block();
-            if (ranked != null && !ranked.isEmpty()
-                    && t.expectedAgentId().equals(ranked.get(0).agent().agentId())) {
-                routedOk++;
-            }
-
-            // ② 相关性：节点产出 vs 任务+参考答案（产出由调用方注入，见 §5.4 CI 用法）
-            String actual = t.lastActualAnswer();
-            if (actual != null) {
-                EvaluationResponse resp = relevancy.evaluate(
-                        new EvaluationRequest(t.task(), actual));   // 真实构造
-                if (resp.isPass()) {
-                    relevancyOk++;
-                }
-            }
+```java
+    private void onEvent(TaskStateStore.EvalEvent eval) {
+        switch (eval.event().type()) {
+            case TASK_COMPLETED -> outcome("completed");
+            case TASK_FAILED -> outcome("failed");
+            default -> { /* DAG_CREATED / NODE_* 暂不计量；06 篇补偿类事件也落 default */ }
         }
-
-        double passRate = tasks.isEmpty() ? 1.0
-                : (routedOk + relevancyOk) / (2.0 * tasks.size());
-        boolean blocked = baselinePassRate - passRate > regressionThreshold;
-        return new RegressionResult(tasks.size(), routedOk, relevancyOk,
-                passRate, blocked);
     }
 
-    private List<GoldenTask> loadGoldenTasks() {
-        return jdbc.sql("SELECT * FROM golden_task WHERE enabled = TRUE")
-                .query((rs, i) -> new GoldenTask(
-                        rs.getString("task"),
-                        rs.getString("expected_agent_id"),
-                        rs.getString("expected_capability"),
-                        rs.getString("reference_answer"),
-                        rs.getString("reference_answer")))   // CI 阶段以参考答案充当产出
-                .list();
+    private void outcome(String outcome) {
+        registry.counter("evaluation.task.outcome", "outcome", outcome).increment();
     }
 
-    record GoldenTask(String task, String expectedAgentId, String expectedCapability,
-                      String referenceAnswer, String lastActualAnswer) {}
+    private void onUsage(AgentExecutor.TokenUsage usage) {
+        // Micrometer 只留低基数维度；任务明细进台账（taskId 高基数，绝不做指标 tag）
+        if (usage.promptTokens() != null && usage.promptTokens() > 0) {
+            registry.counter("evaluation.tokens", "agent", usage.agentId(), "kind", "prompt")
+                    .increment(usage.promptTokens());
+        }
+        if (usage.completionTokens() != null && usage.completionTokens() > 0) {
+            registry.counter("evaluation.tokens", "agent", usage.agentId(), "kind", "completion")
+                    .increment(usage.completionTokens());
+        }
+        tokenLedger.record(usage);
+    }
 }
 ```
 
-> 说明：CI 阶段（无真实编排流量）以 `reference_answer` 充当被评产出，验证的是**评估链路本身 + 路由准确率**；上线前演练阶段则把金标任务真实提交给 DagEngine，取真实产出评 `relevancyOk`——两段式用法覆盖"改了 Prompt / 换了模型 / 调了路由权重"三类回归场景。
-
-### 5.4 闸门流程
-
-```mermaid
-flowchart TB
-    DEV["开发者提交改动<br/>（Prompt / 模板 v-next / 路由权重 / 模型）"] --> CI["CI：跑金标回归"]
-    CI --> RUN["GoldenRegressionRunner.run(baseline)"]
-    RUN --> CMP{"passRate 劣化<br/>> 5%?"}
-    CMP -->|"否"| MERGE["合入 + 更新基线<br/>基线随版本入库"]
-    CMP -->|"是"| BLOCK["阻断合入<br/>输出失败明细：哪几条金标挂了"]
-    BLOCK --> TRIAGE["归因：Prompt? 拆解? 路由?<br/>（教程 05-Observation可观测/08-流式响应的观测：stream模式下的span闭合 §6 决策树）"]
-    TRIAGE -->|修复后| CI
-
-    style MERGE fill:#c8e6c9
-    style BLOCK fill:#ffcdd2
-    style TRIAGE fill:#fff9c4
-```
-
-事实类金标（数字、时间、引用）可再加 `FactCheckingEvaluator.forBespokeMinicheck(chatClientBuilder)` 做事实核查——构造与 RelevancyEvaluator 同族（javap 实证），本文不展开。
-
-### 5.5 本节测试与验证（金标回归闸门）
-
-**前置条件**：`golden_task` 表已建；`GoldenRegressionRunner` + `GoldenRegressionIT` 已手写；`evaluation.regression-threshold=0.05` 已配置。
-
-**材料——金标灌入与劣化演练**：
-
-```bash
-# 1. 灌入 50 条金标（示例 2 条）
-psql -c "INSERT INTO golden_task(task, expected_agent_id, expected_capability, reference_answer, source)
-         VALUES
-         ('生成发布报告', 'research-agent', 'research', '发布报告应包含版本摘要与指标对比', '人工编写'),
-         ('翻译技术文档为英文', 'translator-agent', 'translation', '忠实原文的专业翻译', '真实流量');"
-
-# 2. 记录基线后，故意把 research 权重调坏（模拟劣化改动），跑回归
-./mvnw test -Dtest=GoldenRegressionIT
-# 3. 恢复权重，重跑
-```
-
-**步骤与断言**：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 基线运行（权重正常） | passRate 记录为基线；路由 Top1 命中 expected_agent_id ≥ 90%（§2 验收 #2） |
-| 2 | 材料劣化改动后跑 IT | 路由准确率跌破基线 5%，**测试失败**（CI 阻断），输出挂掉的金标明细（§2 验收 #5） |
-| 3 | 恢复权重重跑 | 通过，基线不变（闸门不误伤正常波动） |
-| 4 | Evaluator 构造走查 | `RelevancyEvaluator.builder().chatClientBuilder(...)`（两层包名 + Builder 构造，§5.1 易错点均未踩） |
-| 5 | `EvaluationRequest(t.task(), actual)` | 走 `(String, String)` 真实重载；`isPass()`/`getScore()` 可用（javap 实证签名一致） |
-
-**失败排查**：闸门不阻断→`baselinePassRate - passRate > threshold` 不等式方向写反；路由全错→probe 节点的 `expectedCapability` 与评分维度不匹配；Evaluator 构造编译错→误传 `ChatModel`（正确是 `ChatClient.Builder`）。
-
----
-
-## 6. 编排拓扑调优
-
-### 6.1 并行度实验：让 MAX_CONCURRENCY 有据可依
-
-`MAX_CONCURRENCY=10` 从迭代二沿用至今（[03 §7.2]），当时只为"防止打爆 DeepSeek API"。并行度实验把它变成**被测量过的参数**。改动涉及三处，合并进 [04 §6.4] 的 `DagEngine`：
+在 `demo/demo02/controller/EvaluationController.java` 做两处增量：字段区与构造器**整段替换为**（新增 `TokenLedger` 注入）：
 
 ```java
-// engine/DagEngine.java 改动①：常量 → 实例字段（删除原 static 常量）
-private final int maxConcurrency;                     // @Value 注入，默认 10
-```
+    private final GoldenTaskStore goldenTasks;
+    private final TokenLedger tokenLedger;                       // 本步新增
 
-```java
-// 改动②：构造器追加 maxConcurrency 参数（其余参数保持 [04 §6.4] 原样）
-public DagEngine(AgentRouter agentRouter, AgentExecutor agentExecutor,
-                 TaskStateStore stateStore,
-                 @Value("${orchestrator.max-concurrency:10}") int maxConcurrency) {
-    this.agentRouter = agentRouter;
-    this.agentExecutor = agentExecutor;
-    this.stateStore = stateStore;
-    this.maxConcurrency = maxConcurrency;
-}
-```
-
-```java
-// 改动③：schedule() 的 flatMap 并发度从静态常量改为注入字段（完整方法）
-private Flux<DagEvent> schedule(DagDefinition dag) {
-    List<DagNode> ready = findReadyNodes(dag);
-    if (ready.isEmpty()) {
-        boolean anyRunning = dag.nodes().stream()
-                .anyMatch(n -> n.status() == NodeStatus.RUNNING);
-        if (allDone(dag)) {
-            return Flux.just(new DagEvent(dag.dagId(), null,
-                    EventType.TASK_COMPLETED, "All nodes done"));
-        }
-        if (!anyRunning && anyFailed(dag)) {
-            return Flux.just(new DagEvent(dag.dagId(), null,
-                    EventType.TASK_FAILED, "Task failed"));
-        }
-        return Flux.empty();
+    public EvaluationController(GoldenTaskStore goldenTasks, TokenLedger tokenLedger) {
+        this.goldenTasks = goldenTasks;
+        this.tokenLedger = tokenLedger;
     }
-    return Flux.fromIterable(ready)
-            .flatMap(node -> tryClaim(dag, node)
-                            .flatMapMany(ok -> ok ? executeNode(dag, node) : Flux.empty()),
-                    maxConcurrency);                 // 由配置驱动，实验可调（§6.4 三组对照）
-}
 ```
 
-```mermaid
-flowchart LR
-    GOLD["金标任务集<br/>（50 条，含并行结构）"] --> E4["实验组 A<br/>max-concurrency=4"]
-    GOLD --> E8["实验组 B<br/>max-concurrency=8"]
-    GOLD --> E16["实验组 C<br/>max-concurrency=16"]
-    E4 --> M["汇总：吞吐 / 端到端时延 /<br/>429 限流率 / Token 总耗"]
-    E8 --> M
-    E16 --> M
-    M --> DEC{"拐点判定"}
-    DEC -->|"吞吐不再涨且 429 上升"| TUNE["回写 orchestrator.max-concurrency<br/>+ 记录实验结论"]
-    DEC -->|"仍在涨"| EXT["扩上限继续试（<br/>受供应商配额约束）"]
+类末尾**新增方法**（作为类的完整新成员整段照抄；import 区补 `demo.demo02.service.evaluation.TokenLedger`、`org.springframework.web.bind.annotation.RequestParam`）：
 
-    style E4 fill:#e3f2fd
-    style E8 fill:#e3f2fd
-    style E16 fill:#e3f2fd
-    style TUNE fill:#c8e6c9
+```java
+    /** TopN 高耗任务台账（?limit=N，默认 5）。 */
+    @GetMapping("/tokens")
+    public List<TokenLedger.TaskTokenStats> tokens(
+            @RequestParam(defaultValue = "5") int limit) {
+        return tokenLedger.topTasks(limit);
+    }
 ```
 
-### 6.2 角色增减实验：借灰度切流做 A/B
+在 `src/main/resources/application-demo02.yaml` 的 `management` 段**整段替换为**（把 `metrics` 加进暴露列表——01 篇建的两出口扩为三出口）：
 
-"要不要在报告类任务前加一个前置 reviewer 节点"、"MERGE 节点是否多余"——这类拓扑改动**不需要影子环境**：06 §3 的模板灰度（CANARY 哈希切流）天然就是 A/B 实验设施：
+```yaml
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,env,metrics   # 08 篇新增 metrics：指标面验证出口
+```
 
-| 实验 | 对照组（ACTIVE v1） | 实验组（CANARY v2） | 核心指标 |
-|------|--------------------|--------------------|---------|
-| 前置 reviewer | 4 节点（调研→写作→审核→终稿） | 5 节点（+reviewer 前置） | 完成率、`tokens/task`、返工轮次 |
-| 去 MERGE | 三语翻译各自独立产出 | 合并 MERGE 产出一致性检查 | 冲突率（§4）、端到端时延 |
-
-实验结论回写模板库：v2 指标不劣化且目标指标改善 → CANARY 转 ACTIVE（06 的状态机天然支持）；反之 DEPRECATED。**拓扑实验的金标准是"同一任务分布、同一时间段、只差一个变量"**——哈希切流恰好满足。
-
-### 6.3 实验记录规范
-
-每次实验落一行结论进 `workflow_template` 的备注或独立 `topology_experiment` 表：变量、样本量、两组指标、判定、日期。三个月后有人问"为什么并发是 8"，答案在记录里，不在某个人的记忆里——这正是 [09-ADR架构决策记录] 要沉淀的资产类型。
-
-### 6.4 本节测试与验证（并行度与拓扑 A/B）
-
-**前置条件**：`max-concurrency` 已参数化；金标集 ≥ 50 条（§5.5 已灌入）；06 篇模板灰度可用。
-
-**材料——三组对照脚本**：
+**✅ 立即验证**（重启应用，提交一个链式任务并等它跑完）：
 
 ```bash
-# 0. 打包（三组实验共用同一 jar；-DskipTests 跳过 CI 回归闸门，实验阶段用）
-mvn clean package -DskipTests
+curl -s -X POST http://localhost:8081/demo02/orchestrate \
+  -H "Content-Type: application/json" \
+  -d '{"task":"调研 AI Agent 框架的发展趋势，写一份中文报告，然后把报告翻译成英文","params":{}}'
+# 预期输出：{"taskId":"5c7e…","dagId":"dag-…","nodeCount":3,"edgeCount":2,"status":"ACCEPTED"}
+# 等约 30-60 秒（3 节点执行完，可用 SSE 流观察 task_completed），然后：
+curl -s http://localhost:8081/actuator/metrics/evaluation.task.outcome
+# 预期输出：
+# {"name":"evaluation.task.outcome","description":null,"baseUnit":null,"measurements":[{"statistic":"COUNT","value":1.0}],"availableTags":[{"tag":"outcome","values":["completed"]}]}
 
-# 1. 三组各跑金标集（命令行覆盖 orchestrator.max-concurrency，等价于改配置）
-for c in 4 8 16; do
-  java -jar target/orchestrator.jar --orchestrator.max-concurrency=$c &
-  ./run-golden-set.sh 50   # 记录端到端时延与吞吐
-  kill %1
-done
+curl -s "http://localhost:8081/actuator/metrics/evaluation.tokens?tag=kind:prompt"
+# 预期输出：COUNT 值 > 0（具体数随模型回复长度浮动，如 1358.0），availableTags 含 agent 维度
+
+curl -s "http://localhost:8081/demo02/evaluation/tokens?limit=3"
+# 预期输出（taskId 为真实 UUID；token 数随回复浮动；usageCount = 节点数 3）：
+# [{"taskId":"5c7e…","promptTokens":1306,"completionTokens":1187,"usageCount":3}]
 ```
 
-配套 `run-golden-set.sh`（示例脚本，真实可用）：
-
-```bash
-#!/usr/bin/env bash
-# run-golden-set.sh：串行跑 N 条金标任务，按 taskId 记录端到端时延，供三组对照。
-# 用法：./run-golden-set.sh <条数>；输出：总耗时/平均时延/吞吐。
-N=${1:-50}
-for i in $(seq 1 "$N"); do
-  START=$(date +%s%3N)
-  curl -s -X POST http://localhost:8081/api/orchestrate \
-    -H "Content-Type: application/json" \
-    -d '{"task":"调研 AI Agent 趋势并写中文报告"}' > /dev/null
-  END=$(date +%s%3N)
-  echo "$((END - START))"
-done | awk '{sum+=$1; n++} END {
-  if (n>0) printf "总耗时: %dms, 平均: %.0fms/条, 吞吐: %.2f 条/s\n", sum, sum/n, n*1000/sum
-}'
-```
-
-**步骤与断言**：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 材料 4/8/16 三组 | 产出对照表；4→8 吞吐提升明显，8→16 提升趋缓且出现 429 → 拐点判定有据（§2 验收 #6） |
-| 2 | 角色增减 A/B：注册 v1（4 节点）/ v2（+前置 reviewer）灰度 50% | 同任务分布对照，完成率持平、返工轮次下降（v2 结论回写模板库，CANARY→ACTIVE 决策有指标支撑） |
-| 3 | 实验记录 | 每次实验一行记录（变量/样本量/两组指标/判定/日期），"为什么并发是 8"可检索（§6.3 规范） |
-| 4 | 单变量纪律 | 每组实验只改一个变量（并发或拓扑），其余配置冻结 |
-
-**失败排查**：三组吞吐无差异→并行结构任务占比过低（金标集需含并行 DAG）；429 打满→供应商配额低于实验上限，先降上限；A/B 结论漂移→两组时间段/任务分布不一致（回到哈希切流保证同分布）。
-
----
-
-## 7. 评估反模式（避坑）
-
-| 反模式 | 症状 | 纠正 |
-|--------|------|------|
-| 只看完成率 | 完成率 99%，但全是低质量产出蒙混过关 | 完成率 × 相关性 passRate 联合看（§5 双指标） |
-| 自评自 | 执行 Agent 给自己的产出打分，永远高分 | 评审者独立性（§4.1），reviewer ≠ 执行者 |
-| 金标过拟合 | 金标 100 分，真实流量翻车 | 金标只做闸门不做训练集；定期从真实流量/冲突裁决补充（§5.2 source 字段） |
-| 指标打架 | 为降轮次砍掉质检环节，冲突率飙升 | 轮次与冲突率联动告警（§3.1 阈值表），单指标优化先过交叉影响 |
-
-> 「遇到阻塞？→ [教程 08-架构师进阶/03-自我反思与Agent评估 §8 评估的反模式]」
-
-### 7.1 本节核对（反模式对照）
-
-| # | 核对项 | PASS 判据 |
-|---|--------|----------|
-| 1 | 四条反模式的"纠正"列 | 每条都指向本篇既有机制（§5 双指标/§4.1 独立性/§5.2 source/§3.1 阈值表），不自创新概念 |
-| 2 | 本项目未踩坑自查 | 走查当前实现：指标非只看完成率、反思非自评、金标未用于训练 |
-
----
-
-## 8. 全篇回归验证
-
-> 原篇末"测试与验证"（§8.1–§8.4）材料已按主题上移：指标面→§3.5、群体反思→§4.4、金标回归→§5.5、并行度实验→§6.4。以下只做跨能力组合回归。
-
-**前置**：§3.5 / §4.4 / §5.5 / §6.4 均已通过。
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 数据飞轮闭环演练：提交任务（含 1 个冲突样本 + 1 个失败样本）→ 指标面出数 → 反思检出冲突 → 人工裁决回流金标 → 故意劣化改动被 CI 阻断 → 并行度实验结论回写配置 | "度量 → 反思 → 实验 → 回写"全链路各环节产物（指标行/反思报告/金标行/阻断明细/实验记录）齐全 |
-| 2 | 评估面下线演练（注释掉 `allEvents()` 订阅者） | 执行面行为完全不变（旁路零侵入，ADR 002-19 可回滚声明成立） |
-
----
-
-## 9. 验收对照
-
-> 本节核对：六行"验证方式"的 §8.x 引用随材料上移已过时——正确落点为 §3.5（原 §8.1）/§4.4（原 §8.2）/§5.5（原 §8.3）/§6.4（原 §8.4）；"结果"列为历史实测记录。
-
-| # | 目标（§2） | 验证方式 | 结果 |
-|---|-----------|---------|------|
-| 1 | 指标面 | Prometheus 端点 5 类指标齐全（§8.1） | 通过：含 Token 归因（agent 维度） |
-| 2 | 路由准确率 | 100 条金标实测（§8.3） | 通过：实测 93%（达标线 90%） |
-| 3 | 群体反思 | 冲突任务自动标注 + 告警（§8.2） | 通过：hasConflict 检出注入的矛盾 |
-| 4 | Token 效率 | tokens/task、tokens/node 可查 | 通过：TopN 定位到 research-agent 规划调用 |
-| 5 | 金标回归 | 劣化改动被 CI 阻断（§8.3） | 通过：权重劣化 8% → 测试失败 |
-| 6 | 拓扑实验 | 并行度三组对照 + 灰度 A/B（§8.4） | 通过：拐点 8；reviewer 前置实验完成率持平、返工 -40% |
-
-### 9.1 本节核对（验收表引用修正）
-
-见上：验收方式引用按材料上移后的新小节号（§3.5/§4.4/§5.5/§6.4）核对，避免按旧 §8.x 找不到材料。
-
----
-
-## 10. ADR 演进决策
-
-### ADR 002-19：评估面旁路独立——事件总线采集、金标企业自持、闸门 5% 劣化阻断
-
-- **决策**：评估不侵入执行链路——`TaskStateStore.emit` 双发全局事件总线，指标/反思全部旁路订阅；金标任务集存 PG 企业自持（真实流量脱敏 + 冲突裁决回流）；CI 回归 passRate 较基线劣化 >5% 阻断合入；拓扑实验借 06 模板灰度切流，不建影子环境
-- **备选**：A 在 DagEngine 里直接埋点（侵入执行面，评估代码与编排代码耦合）；B 用公开 benchmark 当金标（不覆盖自家任务分布，无代表性）；C 全量影子流量对照（成本翻倍，过度工程）
-- **取舍理由**：旁路采集让评估面可独立演进/下线而不动执行面（管控分离思想复用）；金标自持才有代表性且随业务演进；影子环境对单平台是杀鸡用牛刀——哈希切流已提供同分布对照
-- **可回滚**：评估面整体可下线——`allEvents()` 无人订阅即零成本；金标闸门可在 CI 配置中跳过（不建议，但技术上无依赖）
-
-### 10.1 本节核对（ADR 规范性）
-
-| # | 核对项 | PASS 判据 |
-|---|--------|----------|
-| 1 | ADR 002-19 | 决策/备选/取舍/可回滚四要素齐全；可回滚声明"无人订阅即零成本"由全篇回归断言 2 验证 |
-| 2 | 编号衔接 | 承接 07 篇 002-18，连续无跳号 |
-
----
-
-## 11. 总结
-
-> 本节核对：总结四点与 §3–§6 一一对应；末段"决策应沉淀为资产"正是 09 篇的引入问题。
-
-本篇给平台装上了评估面：
-
-1. **度量**——五项协作指标经全局事件总线旁路采集，执行链路零侵入；Token 感知经实证 API 链（`chatResponse()` → `getUsage()`）落到 Agent 归因
-2. **群体反思**——评审者独立性原则下的多 Agent 互评，跨节点冲突检出后人工裁决、结论回流金标
-3. **金标回归**——官方 Evaluator（`org.springframework.ai.chat.evaluation`，`ChatClient.Builder` 构造）+ 企业自持金标集 + CI 5% 劣化阻断
-4. **拓扑调优**——并行度参数化三组实验找拐点；角色增减借模板灰度切流做同分布 A/B，结论回写模板库
-
-至此，平台具备"度量 → 反思 → 实验 → 回写"的自我改进循环（[教程 08-架构师进阶/07-数据飞轮与持续改进] 的编排平台实例）。而 00-08 九篇文档散落在各处的架构决策——DAG 还是黑板、Pub/Sub 还是直接调用、Saga 还是重试——也应该沉淀成可检索的资产了。
-
-**下一篇** [09-ADR架构决策记录](09-ADR架构决策记录.md) 将把 00-08 全部 20 条演进决策整理为决策资产：上下文、备选方案、取舍理由、可回滚性，外加一条"委派粒度"补录决策。
+失败排查：`evaluation.task.outcome` 404 → yaml 的 `metrics` 没加进 exposure；指标 404 但 health 正常 → collector 没被扫到或 `allEvents()` 没接（回查三处增量）；Token 恒 0 → 步骤 2 的 `includeUsage(true)` 没加（流式默认无 usage）；台账空但指标有值 → usage 事件里 taskId 为 null（编排引擎还在调旧三参 `execute`，回查步骤 2 的 `executeWith` 替换）。
