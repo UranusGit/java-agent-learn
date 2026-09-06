@@ -134,29 +134,29 @@ Pull 兜底的意义：控制面整体不可用时，数据面用最后已知配
 ```
 demo.demo05
 ├── controlplane/                                   # ★ v3 新增：控制面（配置/策略/Prompt 集中治理）
-│   ├── controller/                                 # 三个域的端点壳（目录内全是 *Controller）：管理动作 + 数据面拉取契约
+│   ├── controller/                                 # 第一层：*Controller 固定后缀——治理端点壳：管理动作 + 数据面拉取契约
 │   │   ├── PromptAdminController.java              # 步骤 1（/demo05/controlplane/prompts/**）→ 2/3/5/9 增量
 │   │   ├── PolicyAdminController.java              # 步骤 6（/demo05/controlplane/policies/**）→ 9 增量演练端点
 │   │   └── ConfigAdminController.java              # 步骤 8（/demo05/controlplane/configs/**）
-│   ├── service/                                    # 编排主类（目录内全是 *Service；载荷 record 以嵌套类型随类定义）
+│   ├── service/                                    # 第一层：*Service 固定后缀——编排主类（载荷 record 以嵌套类型随类定义）
 │   │   ├── PromptService.java                      # 步骤 1（内置数据源 + 嵌套 PublishedPrompt）→ 2 版本库 → 3 状态机审计 → 9 演练开关
 │   │   └── PolicyService.java                      # 步骤 6：Sinks 广播流 + 变更编排转发（存储/审计下沉 PolicyStore）→ 9 增量演练
-│   ├── store/                                      # 内存仓储（目录内全是 *Store，无第一层固定后缀词；record 行类型嵌套在类体内）
+│   ├── store/                                      # 第二层·仓储域：内存仓储——目录内全 *Store（不带第一层固定后缀词），行类型嵌套类体内
 │   │   ├── PromptStore.java                        # 步骤 2：内存版本库（嵌套 PromptVersion 版本行）→ 步骤 3 审计增量（嵌套 PromptChange）
 │   │   ├── PolicyStore.java                        # 步骤 6：策略版本号+全表快照+审计账本（嵌套 RoutePolicy/PolicyUpdate/PolicyChange/PolicyView）
 │   │   └── ConfigStore.java                        # 步骤 8：内存配置表（嵌套 ConfigValue 键值行，写入递增版本）
-│   └── registry/                                   # 登记表仓储（目录内全是 *Registry）
+│   └── registry/                                   # 第一层：*Registry 固定后缀——登记表仓储
 │       └── ExperimentRegistry.java                 # 步骤 5：实验登记表（嵌套 Experiment 登记行）
 ├── gateway/                                        # v2 已建：LLM 网关（本篇只增一个订阅编排类）
-│   └── service/
+│   └── service/                                    # 第一层：*Service 固定后缀——网关编排主类（v2 建；本篇平铺追加订阅编排类）
 │       └── PolicyRouteRefreshService.java          # 步骤 7：网关订阅侧（SSE 订阅 + 版本单调 → ModelRouter；判定④动词角色挂 Service 后缀落 service/）
 └── platform/                                       # v1/v2 已建：平台服务（本篇增两个拉取器 + ChatService 受控化）
-    ├── config/
+    ├── config/                                     # 第一层：*Config 固定后缀——平台配置装配（调度激活）
     │   └── ChatSchedulingConfig.java               # 步骤 1：@EnableScheduling（两个 30s 拉取器依赖它）
-    ├── resolver/                                   # 拉取解析器（判定③多类聚集：两域共用 Pull 协议的角色目录，目录内全是 *Resolver）
+    ├── resolver/                                   # 第一层：*Resolver 固定后缀——控制面拉取解析器（HTTP 拉取+版本比对缓存+兜底）
     │   ├── PromptResolver.java                     # 步骤 1：HTTP 拉取 + 版本比对缓存 + 出厂文件兜底
     │   └── ConfigResolver.java                     # 步骤 8：HTTP 拉取 + 版本比对缓存 + fail-safe 默认值
-    └── service/
+    └── service/                                    # 第一层：*Service 固定后缀——平台编排主类（v1 建；本篇受控化整类替换）
         └── ChatService.java                        # 步骤 1 受控化：提示词数据源换 PromptResolver（整类替换）
 ```
 
