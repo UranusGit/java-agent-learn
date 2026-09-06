@@ -4,7 +4,7 @@
 >
 > 「遇到阻塞？→ [附录 07-架构决策方法论/00-ADR架构决策记录]（ADR 通用方法论与模板）」
 > **铁律 0**：涉及 Spring AI 2.0 API 的决策均以 [scripts/api-baseline-spring-ai-2.0.0.md] 与本地 jar javap 实证为准。
-> **落地形态备注（读全部 ADR 前必读）**：本项目实践采用**单工程学习态**（[00-需求分析与架构设计 §3.1]）——凡 ADR 中出现"独立部署/独立进程/独立服务"的语境，学习态落地时对应 `demo.demo05` 下的**包级模块**（单应用、端口 8081、单 profile `demo05`）。每个"微服务"包内统一传统分层 `controller/` + `service/` + `config/`（service **单实现直接写真实业务类，零 Java 接口对外暴露**）；**跨"微服务"包通信一律 HTTP 走对方 controller 端点**（学习态单进程 `localhost:8081` 自调用，包间零 Java 依赖——ADR 里的"服务间调用"在学习态就是这条 HTTP 端点契约，拆分时 URL 指向独立进程、调用方零改动）；**不存在根级组装根**（config 归各包自带）；业务线是**工具提供方**（暴露 tools 清单 + execute 端点，启动时 HTTP 自注册 `/demo05/toolhub/register`）；REST 路由统一 `/demo05` 前缀；`@RestController` 类一律命名 `XxxController`；**包内功能目录一级平铺、禁止业务域子包**——business 包三条业务线用 `Da`/`Cs`/`Km` 类名前缀区分、controlplane 包三域用 `Prompt*`/`Policy*`/`Config*` 前缀区分（2026-09-06 裁定，全项目统一形态）。ADR 的决策逻辑（上下文/备选/取舍）在两种形态下完全一致，差异只在物理承载。每条 ADR 详解不再逐条重复此备注。
+> **落地形态备注（读全部 ADR 前必读）**：本项目实践采用**单工程学习态**（[00-需求分析与架构设计 §3.1]）——凡 ADR 中出现"独立部署/独立进程/独立服务"的语境，学习态落地时对应 `demo.demo05` 下的**包级模块**（单应用、端口 8081、单 profile `demo05`）。每个"微服务"包内功能目录一级平铺：`controller/` + `service/` + `config/` 常备、**角色功能目录按需增加**（auth/route/metrics/catalog/credential/accessor/sla/store/registry…，目录名与类角色呼应，类名结尾与所在功能目录名逐字对应），`service/` **只放编排主类**（单实现直接写真实业务类，零 Java 接口对外暴露）；**跨"微服务"包通信一律 HTTP 走对方 controller 端点**（学习态单进程 `localhost:8081` 自调用，包间零 Java 依赖——ADR 里的"服务间调用"在学习态就是这条 HTTP 端点契约，拆分时 URL 指向独立进程、调用方零改动）；**不存在根级组装根**（config 归各包自带）；业务线是**工具提供方**（暴露 tools 清单 + execute 端点，启动时 HTTP 自注册 `/demo05/toolhub/register`）；REST 路由统一 `/demo05` 前缀；`@RestController` 类一律命名 `XxxController`；**包内功能目录一级平铺、禁止业务域子包**——business 包三条业务线用 `Da`/`Cs`/`Km` 类名前缀区分、controlplane 包三域用 `Prompt*`/`Policy*`/`Config*` 前缀区分（2026-09-06 裁定，全项目统一形态）。ADR 的决策逻辑（上下文/备选/取舍）在两种形态下完全一致，差异只在物理承载。每条 ADR 详解不再逐条重复此备注。
 
 ---
 
@@ -200,7 +200,7 @@ timeline
   - A：大一统控制面服务——❌ 变更频率与故障域不同（Prompt 高频、策略低频），任一模块发布影响全部；审批流的组织归属也不同（Prompt 归业务、策略归平台）
   - B：每类配置一个服务（过度拆分）——❌ 三个业务场景共享"版本化 + 审计 + Push/Pull"骨架，重复建设
   - C：按**变更频率与审批归属**拆三服务，共享协议骨架——✅
-- **决策与取舍**：C。registry 后续作为第四个控制面服务加入（v4），验证了"按职责归属拆"的可持续性。学习态落地形态（[03] 步骤流）：三个服务先落为 `controlplane` **一个包内的三个域**——`controller/` + `service/` 两功能目录、`Prompt*`/`Policy*`/`Config*` 域前缀类平铺（不建 prompt/policy/config 业务域子包），域的边界由类名前缀与 URL 资源（prompts/policies/configs）表达；拆三进程时按域搬类即可。
+- **决策与取舍**：C。registry 后续作为第四个控制面服务加入（v4），验证了"按职责归属拆"的可持续性。学习态落地形态（[03] 步骤流）：三个服务先落为 `controlplane` **一个包内的三个域**——`controller/` + `service/` + `store/` + `registry/` 四功能目录（后缀-目录逐字对应：全 `*Controller`/`*Service`/`*Store`/`*Registry`；store/ = 内存仓储、registry/ = 登记表仓储，均按角色自 service/ 分立；载荷 record 以嵌套类型随其生产者/仓储类定义）、`Prompt*`/`Policy*`/`Config*` 域前缀类平铺（不建 prompt/policy/config 业务域子包），域的边界由类名前缀与 URL 资源（prompts/policies/configs）表达；拆三进程时按域搬类即可。
 - **后果与可回滚性**：合并的成本远低于当初拆错再拆——方向安全。v8 给三个控制面统一上了"MySQL 主从 + 数据面免疫"的 HA 基线，证明拆分没有放大容灾复杂度（免疫纪律是按"数据面本地缓存"一处解决的）。
 
 ### ADR-011：权限判定在数据面本地、规则由控制面下发
@@ -211,7 +211,7 @@ timeline
   - B：权限写死在业务代码——❌ 权限变更要发版，口径回归各自为政（v3 痛点重现）
   - C：规则随目录订阅推送、agent-platform 本地判定（纳秒级）——✅
 - **决策与取舍**：C。代价：权限变更非即时（秒级推送 + 本地缓存）。对权限场景（分钟级容忍）完全够用；真正即时的需求（密钥吊销）走凭证 TTL 通道解决。
-- **后果与可回滚性**：判定逻辑内聚在 `PermissionPolicy`（规则判定）与 `ToolRegistryService` 的本地目录快照（同在 `platform/service/`，[04] 步骤 6/8），换判定引擎只动这一处。
+- **后果与可回滚性**：判定逻辑内聚在 `PermissionPolicy`（规则判定，`platform/registry/`——权限判定角色目录，[04] 步骤 6 落位说明"目录名=角色"）与 `ToolRegistryService` 的本地目录快照（`platform/service/`，[04] 步骤 6/8）——二者同属数据面"注册中心客户端域"但按角色分目录，换判定引擎只动这一处。
 
 ### ADR-014：工具服务化粒度 = 按工具组部署
 
