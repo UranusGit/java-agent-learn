@@ -93,25 +93,45 @@ flowchart TB
 
 ```
 demo.demo05
-├── open/                                # 开放能力包（本次新增的组件级一级包）：市场货架 + 开放网关 + 接入方治理；生产态整包搬出为 open-gateway 进程
-│   ├── controller/                      # 开放网关 REST 面：目录/对话/评分/凭证签发（/demo05/open/**）与密钥治理（/demo05/open/management）
-│   ├── filter/                           # 入口鉴权过滤器功能目录（*Filter 固定后缀即目录，本篇新增）：ApiKeyAuthWebFilter——双轨身份验证 + 受信头剥除
-│   ├── registry/                         # 接入方登记表仓储目录（*Registry 固定后缀即目录，本篇新增）：AccessorRegistry——双钥匙（API Key/长期密钥）哈希登记表
-│   ├── accessor/                         # 接入方身份功能目录（角色=接入方，本篇新增）：Accessor record（身份载体；登记表本体已按 *Registry 后缀分立 registry/）
-│   ├── catalog/                          # 能力目录功能目录（角色=市场货架，本篇新增）：CapabilityCard 契约 + CapabilityDirectory（上架元数据/观测统计/评分——目录名即业务名，Service 编造后缀已去）
-│   ├── service/                          # *Service 固定后缀收口：编排主类 OpenCapabilityService（订阅/目录校验 → 凭证交换 → 透传）+ 凭证签发 OpenCredentialService（回迁，Service 后缀须在此）
-│   └── config/                           # 本包装配：接入方登记种子 + 能力目录上架种子（学习态的"policy 下发"等价物）
-├── business/                             # 业务线包（Da/Cs/Km 已有，Hr 前缀类本篇平铺进既有功能目录——不建 hr 子包）
-│   ├── controller/                       # HrAssistantController 与 Da/Cs/Km Controller 同层并列（/demo05/business/hr/**）
-│   ├── client/                           # *Client 固定后缀即目录（本篇新增）：HrOpenAgentClient 对话门面（hr 线接入中台的编排主类）——生产态 = agent-sdk jar
-│   ├── credential/                       # 凭证续期角色目录（本篇新增）：HrCredentialRefresher——10 分钟主动换证，业务方不感知续期节奏
-│   ├── properties/                       # *Properties 固定后缀即目录（本篇新增）：HrSdkProperties 声明式接入配置（@ConfigurationProperties 绑定）——生产态 = agent-sdk jar
-│   ├── service/                          # Da/Cs/Km 既有业务服务（Hr 前缀类已全部撤出，本篇零改动其内容）
-│   └── config/                           # HrSdkConfig（声明式配置绑定）
-└── controlplane/                         # 控制面包（03 篇建的组件级一级包，本篇增补 SLA 分级三件）
-    ├── sla/                              # SLA 策略角色目录（本篇新增）：SlaTier 枚举 + SlaPolicy（目录名即业务名，Service 编造后缀已去）——SLA 是"策略"角色而非编排，按角色落独立目录
-    ├── service/                          # 03 篇既有（PromptService 等），本篇零改动
-    └── controller/                       # MarketPolicyController（SLA 参数巡检 + 容量压力开关）
+├── open/                                    # 开放能力包（本次新增的组件级一级包）：市场货架 + 开放网关 + 接入方治理；生产态整包搬出为 open-gateway 进程
+│   ├── controller/                          # 第一层：开放网关 HTTP 壳——只做参数接收与转发，零业务逻辑（/demo05/open/**）
+│   │   ├── OpenGatewayController.java       # 步骤 2：目录浏览 /catalog → 3 整类替换增对话端点 → 7 类内追加 feedback
+│   │   ├── OpenCredentialController.java    # 步骤 4：/demo05/open/credentials 开放凭证签发端点
+│   │   └── OpenAccessAdminController.java   # 步骤 6：/demo05/open/management API Key 单点吊销治理端点
+│   ├── filter/                              # 第一层：*Filter 固定后缀即目录——开放网关入口鉴权过滤器
+│   │   └── ApiKeyAuthWebFilter.java         # 步骤 1：API Key 轨（剥受信头 + 哈希查表）→ 4 整类替换加开放凭证轨
+│   ├── registry/                            # 第一层：*Registry 固定后缀即目录——接入方登记表仓储
+│   │   └── AccessorRegistry.java            # 步骤 1：双钥匙（API Key/长期密钥）哈希登记表 → 4 增量 byLongTermKey/byId → 6 增量 revokeApiKey
+│   ├── accessor/                            # 第二层·接入方域：接入方身份载体（登记表本体已按 *Registry 分立 registry/）
+│   │   └── Accessor.java                    # 步骤 1：接入方身份 record（身份/订阅集/映射 ns/密钥哈希 + Reactor Context 键）
+│   ├── catalog/                             # 第二层·市场货架域：能力卡 + 目录（上架元数据/存在性判定/评分回写）
+│   │   ├── CapabilityCard.java              # 步骤 2：能力卡契约 record（嵌套 PriceLine/HealthScore；目录基本单元）
+│   │   └── CapabilityDirectory.java         # 步骤 2：上架元数据 + 观测统计 + TOOL 型存在性 HTTP 判定 → 7 增量评分回写
+│   ├── service/                             # 第一层：*Service 固定后缀收口——开放网关两个服务类
+│   │   ├── OpenCapabilityService.java       # 步骤 3：开放编排主类（订阅/目录校验 → 凭证交换 → SSE 透传）
+│   │   └── OpenCredentialService.java       # 步骤 4：开放凭证编解码与签发（HMAC，密钥/格式/TTL 与 v2 凭证链同源）
+│   └── config/                              # 第一层：本包装配（每"微服务"包自带 config，无根级组装根）
+│       ├── OpenAccessConfig.java            # 步骤 1：接入方登记种子（partner-x）→ 4 整方法替换追加 hr 登记
+│       └── OpenCatalogConfig.java           # 步骤 2：目录上架种子（7 张卡）+ 观测示意值注入
+├── business/                                # 业务线包（Da/Cs/Km 已有，Hr 前缀类本篇平铺进既有功能目录——不建 hr 子包）
+│   ├── controller/                          # 第一层：业务线 HTTP 壳（与 Da/Cs/Km Controller 同层并列，/demo05/business/hr/**）
+│   │   └── HrAssistantController.java       # 步骤 5：hr 薄壳（chat/catalog）→ 7 类内追加 feedback
+│   ├── client/                              # 第一层：*Client 固定后缀即目录——SDK 对话门面（生产态 = agent-sdk jar）
+│   │   └── HrOpenAgentClient.java           # 步骤 5：门面主体（chat/catalog/启动自检）→ 7 类内追加 feedback
+│   ├── credential/                          # 第二层·凭证续期域：SDK 侧短期开放凭证自动续期
+│   │   └── HrCredentialRefresher.java       # 步骤 4：10 分钟主动换证（daemon 调度线程 + AtomicReference 原子替换）
+│   ├── properties/                          # 第一层：*Properties 固定后缀即目录——声明式接入配置
+│   │   └── HrSdkProperties.java             # 步骤 4：声明式接入配置 record（demo05.business.hr.sdk.*，紧凑构造器缺省归一）
+│   ├── service/                             # 第一层：Da/Cs/Km 既有业务服务类（[01-最小Demo搭建.md] 建；本篇 Hr 类已全撤出、零改动）
+│   └── config/                              # 第一层：本包装配
+│       └── HrSdkConfig.java                 # 步骤 4：@EnableConfigurationProperties 启用声明式配置绑定
+└── controlplane/                            # 控制面包（03 篇建的组件级一级包，本篇增补 SLA 分级三件）
+    ├── sla/                                 # 第二层·SLA 策略域：SLA 三档与映射策略（把档位翻译成既有机制参数）
+    │   ├── SlaTier.java                     # 步骤 6：SLA 三档枚举（GOLD/SILVER/BRONZE）
+    │   └── SlaPolicy.java                   # 步骤 6：SLA 策略——队列优先级/降级顺序/预算保护三组参数 + 容量压力开关
+    ├── service/                             # 第一层：03 篇既有编排类（PromptService/PolicyService 等），本篇零改动
+    └── controller/                          # 第一层：控制面治理端点壳
+        └── MarketPolicyController.java      # 步骤 6：SLA 参数巡检 + 容量压力开关（/demo05/controlplane/policy/**）
 ```
 
 **运行基线**（单应用、端口 8081、单 profile `demo05`；前四个变量 02 篇起即需，`DEMO05_HR_ACCESSOR_KEY` 步骤 4 才用）：
