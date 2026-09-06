@@ -1758,8 +1758,8 @@ curl http://localhost:8081/demo05/controlplane/configs/da.tools.enabled
 
 # ③ 同键重复写 → 版本单调递增
 curl -X PUT http://localhost:8081/demo05/controlplane/configs/da.tools.enabled \
-  -H "Content-Type: application/json" -d '["sql-query","schema.describe"]'
-# 预期：{"key":"da.tools.enabled","value":"[\"sql-query\",\"schema.describe\"]","version":2}
+  -H "Content-Type: application/json" -d '["sql-query","schema-describe"]'
+# 预期：{"key":"da.tools.enabled","value":"[\"sql-query\",\"schema-describe\"]","version":2}
 
 # ④ 不存在的键 → 显式 404
 curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/configs/no.such.key

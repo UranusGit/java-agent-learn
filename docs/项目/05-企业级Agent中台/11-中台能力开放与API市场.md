@@ -554,7 +554,7 @@ public class OpenCatalogConfig {
                         "只读 SQL 查询（SQL 工具组）",
                         "https://docs.internal/capabilities/sql-query", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 12.0))),
-                "schema.describe", new CapabilityDirectoryService.CardMeta(
+                "schema-describe", new CapabilityDirectoryService.CardMeta(
                         CapabilityCard.CapabilityType.TOOL, "da",
                         "数据表结构查询",
                         "https://docs.internal/capabilities/schema-describe", "SILVER",
@@ -1491,7 +1491,7 @@ curl -N -X POST "http://localhost:8081/demo05/business/hr/chat" \
 curl -s "http://localhost:8081/demo05/business/hr/catalog" \
   | python3 -c "import json,sys; print([c['capabilityId'] for c in json.load(sys.stdin)])"
 # 预期输出（7 个 capabilityId 全集；顺序随哈希桶序不保证，集合一致即可）：
-# ['agent.chat', 'order-query', 'ticket-create', 'doc-search', 'hr.policy-qa', 'sql-query', 'schema.describe']
+# ['agent.chat', 'order-query', 'ticket-create', 'doc-search', 'hr.policy-qa', 'sql-query', 'schema-describe']
 
 # ③ 启动日志应出现：能力目录校验通过：[agent.chat, hr.policy-qa, order-query]
 ```
