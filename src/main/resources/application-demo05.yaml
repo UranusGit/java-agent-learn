@@ -8,3 +8,11 @@ spring:
       chat:
         model: deepseek-v4-flash
         timeout: 600s
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  metrics:
+    tags:
+      application: demo05 # 多维聚合时区分应用
