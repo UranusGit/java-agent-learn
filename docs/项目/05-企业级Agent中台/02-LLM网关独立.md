@@ -360,18 +360,18 @@ public class LlmGatewayService {
     private static final String UPSTREAM_CHAT = "https://api.deepseek.com/v1/chat/completions";
 
     private final WebClient webClient;
-    private final CredentialVerifier credentialVerifier;
+    private final CredentialVerifier credentialVerifier;   // ★ 本步修改：原为无——验签器注入（auth/ 角色域，步骤 2 骨架无此字段）
 
     public LlmGatewayService(WebClient.Builder webClientBuilder,
-                             CredentialVerifier credentialVerifier) {
+                             CredentialVerifier credentialVerifier) {   // ★ 本步修改：原为 (WebClient.Builder) 单参构造器——追加验签器入参
         this.webClient = webClientBuilder.build();
-        this.credentialVerifier = credentialVerifier;
+        this.credentialVerifier = credentialVerifier;   // ★ 本步新增
     }
 
     public Mono<ResponseEntity<Flux<DataBuffer>>> proxy(String authorization, Mono<String> body) {
         String credential = authorization == null ? "" : authorization;
-        return body.flatMap(requestBody -> credentialVerifier.verify(credential)
-                .flatMap(bizLine -> passthrough(requestBody, authorization))   // bizLine：步骤 7 模型路由才消费
+        return body.flatMap(requestBody -> credentialVerifier.verify(credential)   // ★ 本步修改：原为 requestBody -> { 内联直发（步骤 2 无验签）——先验签再放行
+                .flatMap(bizLine -> passthrough(requestBody, authorization))   // ★ 本步新增：转发改道到独立 passthrough 方法（bizLine：步骤 7 模型路由才消费）
         );
     }
 
@@ -434,7 +434,7 @@ public class LlmGatewayController {
         return gateway.proxy(authorization, body);
     }
 
-    /** 验签失败 → 401（错误体与流式正常体分开处理，方法返回类型保持精确）。 */
+    /** 验签失败 → 401（错误体与流式正常体分开处理，方法返回类型保持精确）。★ 本步新增：既有类上增量加的异常处理器（步骤 2 版无此方法，整方法随类替换带出） */
     @ExceptionHandler(SecurityException.class)
     public ResponseEntity<GatewayError> unauthorized(SecurityException e) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new GatewayError(e.getMessage()));
@@ -562,10 +562,10 @@ public class CredentialController {
 `demo/demo05/gateway/service/LlmGatewayService.java` 的 `passthrough` 方法**整方法替换为**（密钥收口：出网只带供应商 Key，调用方递来的凭证到此为止；`authorization` 参数随之删除——它已无消费方）：
 
 ```java
-    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody) {
+    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody) {   // ★ 本步修改：原为 passthrough(String requestBody, String authorization)——凭证到此为止，authorization 参数删除
         Flux<DataBuffer> upstream = webClient.post()
                 .uri(UPSTREAM_CHAT)
-                .headers(h -> h.setBearerAuth(System.getenv("DEEPSEEK_API_KEY")))
+                .headers(h -> h.setBearerAuth(System.getenv("DEEPSEEK_API_KEY")))   // ★ 本步修改：原为 if (authorization != null) h.set("Authorization", authorization) 条件透传调用方凭证——现固定注入真实供应商 Key，出网只带 Key
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(requestBody)
                 .retrieve()
@@ -712,9 +712,9 @@ public final class GatewayContext {
     @PostMapping("/chat/completions")
     public Mono<ResponseEntity<Flux<DataBuffer>>> chat(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @RequestParam(value = "model", required = false) String model,
+            @RequestParam(value = "model", required = false) String model,   // ★ 本步新增：OpenAI 协议模型名在 body，此处 query model 仅作归因兜底参数
             @RequestBody Mono<String> body) {
-        return gateway.proxy(authorization, model, body);
+        return gateway.proxy(authorization, model, body);   // ★ 本步修改：原为 gateway.proxy(authorization, body)——model 透传进网关
     }
 ```
 
@@ -725,14 +725,14 @@ public final class GatewayContext {
 ```java
     private final WebClient webClient;
     private final CredentialVerifier credentialVerifier;
-    private final MeterRegistry meterRegistry;
+    private final MeterRegistry meterRegistry;   // ★ 本步新增：请求计数落账用（v2 版构造器无此字段）
 
     public LlmGatewayService(WebClient.Builder webClientBuilder,
                              CredentialVerifier credentialVerifier,
-                             MeterRegistry meterRegistry) {
+                             MeterRegistry meterRegistry) {   // ★ 本步修改：原为 (WebClient.Builder, CredentialVerifier) 双参——追加 MeterRegistry
         this.webClient = webClientBuilder.build();
         this.credentialVerifier = credentialVerifier;
-        this.meterRegistry = meterRegistry;
+        this.meterRegistry = meterRegistry;   // ★ 本步新增：MeterRegistry 装配进编排主类
     }
 ```
 
@@ -741,13 +741,13 @@ public final class GatewayContext {
 `proxy` 方法**整方法替换为**（验签通过后先计数再放行）：
 
 ```java
-    public Mono<ResponseEntity<Flux<DataBuffer>>> proxy(String authorization, String requestedModel,
+    public Mono<ResponseEntity<Flux<DataBuffer>>> proxy(String authorization, String requestedModel,   // ★ 本步修改：原为 proxy(String authorization, Mono<String> body)——新增 requestedModel 归因兜底参数
                                                         Mono<String> body) {
-        GatewayContext ctx = GatewayContext.from(authorization, requestedModel);
+        GatewayContext ctx = GatewayContext.from(authorization, requestedModel);   // ★ 本步新增：归因标签载体，验签/计数/转发的显式传参对象（WebFlux 禁 ThreadLocal）
         return body.flatMap(requestBody -> credentialVerifier.verify(ctx.credential())
                 .flatMap(bizLine -> {
-                    ctx.setBusinessLine(bizLine);
-                    meterRegistry.counter("gateway.llm.requests",
+                    ctx.setBusinessLine(bizLine);   // ★ 本步新增：验签还原的业务线写入计费标签
+                    meterRegistry.counter("gateway.llm.requests",   // ★ 本步新增：请求计数——归因标签从此有落地
                             "business_line", bizLine,   // 归因标签：从凭证还原，不可自报
                             "supplier", "deepseek")     // 步骤 7 路由接管前固定
                             .increment();
@@ -882,7 +882,7 @@ public class UsageMeter {
 计量算子就位，编排类只剩包一层。`demo/demo05/gateway/service/LlmGatewayService.java` 的 `passthrough` 方法**整方法替换为**（追加 `GatewayContext ctx` 参数，响应体交给 `UsageMeter.wrap`——窥探/解析/落账的细节全部不进编排类）：
 
 ```java
-    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody, GatewayContext ctx) {
+    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody, GatewayContext ctx) {   // ★ 本步修改：原为 passthrough(String requestBody)（步骤 4 版无 ctx）——追加计量上下文参数，供 UsageMeter.wrap 落账用
         Flux<DataBuffer> upstream = webClient.post()
                 .uri(UPSTREAM_CHAT)
                 .headers(h -> h.setBearerAuth(System.getenv("DEEPSEEK_API_KEY")))
@@ -909,11 +909,11 @@ public class UsageMeter {
     public LlmGatewayService(WebClient.Builder webClientBuilder,
                              CredentialVerifier credentialVerifier,
                              MeterRegistry meterRegistry,
-                             UsageMeter usageMeter) {
+                             UsageMeter usageMeter) {   // ★ 本步修改：原为 (WebClient.Builder, CredentialVerifier, MeterRegistry) 三参——追加 UsageMeter
         this.webClient = webClientBuilder.build();
         this.credentialVerifier = credentialVerifier;
         this.meterRegistry = meterRegistry;
-        this.usageMeter = usageMeter;
+        this.usageMeter = usageMeter;   // ★ 本步新增：计量算子随编排主链装配
     }
 ```
 
@@ -1020,14 +1020,14 @@ public class ModelRouter {
                              CredentialVerifier credentialVerifier,
                              MeterRegistry meterRegistry,
                              UsageMeter usageMeter,
-                             ObjectMapper objectMapper,
+                             ObjectMapper objectMapper,   // ★ 本步修改：原为四参构造器——追加 ObjectMapper（rewriteModel 用）+ ModelRouter
                              ModelRouter modelRouter) {
         this.webClient = webClientBuilder.build();
         this.credentialVerifier = credentialVerifier;
         this.meterRegistry = meterRegistry;
         this.usageMeter = usageMeter;
-        this.objectMapper = objectMapper;
-        this.modelRouter = modelRouter;
+        this.objectMapper = objectMapper;   // ★ 本步新增：Jackson 在本步才第一次进编排类（6b 解析归 UsageMeter）
+        this.modelRouter = modelRouter;   // ★ 本步新增：路由决策器装配
     }
 ```
 
@@ -1043,16 +1043,16 @@ public class ModelRouter {
                 .flatMap(bizLine -> {
                     ctx.setBusinessLine(bizLine);
                     // ① 路由：按业务线查路由表（v2 本地表；v3 起控制面下发）
-                    ModelRoute route = modelRouter.resolve(bizLine, ctx.requestedModel());
-                    ctx.setResolvedModel(route.modelName());
+                    ModelRoute route = modelRouter.resolve(bizLine, ctx.requestedModel());   // ★ 本步新增：路由决策（supplier/model/endpoint/key 四元组）
+                    ctx.setResolvedModel(route.modelName());   // ★ 本步新增：归因标签 model 以路由改写结果为准
                     // ② 计数：model 标签本步挂上（以路由改写结果为准）
                     meterRegistry.counter("gateway.llm.requests",
                             "business_line", bizLine,
-                            "model", route.modelName(),
-                            "supplier", route.supplier())
+                            "model", route.modelName(),   // ★ 本步新增：计数 model 标签——6a 版无此一行
+                            "supplier", route.supplier())   // ★ 本步修改：原为 "supplier","deepseek" 写死——供应商随路由走
                             .increment();
                     // ③ 转发：注入真实供应商密钥（业务侧永远拿不到）
-                    return Mono.just(ResponseEntity.ok()
+                    return Mono.just(ResponseEntity.ok()   // ★ 本步修改：原为单参 passthrough(requestBody)（本步方法已删除）——响应体在新方法里经路由改写 + 计量包装后返回
                             .contentType(MediaType.TEXT_EVENT_STREAM)
                             .body(usageMeter.wrap(
                                     fetchUpstream(route, rewriteModel(requestBody, route.modelName())),
@@ -1064,7 +1064,7 @@ public class ModelRouter {
 类内**追加**两个方法（`fetchUpstream` 接管转发、`rewriteModel` 承担模型名改写；`UPSTREAM_CHAT` 常量与 `passthrough` 方法在本步**整体删除**）：
 
 ```java
-    private Flux<DataBuffer> fetchUpstream(ModelRoute route, String body) {
+    private Flux<DataBuffer> fetchUpstream(ModelRoute route, String body) {   // ★ 本步新增：接管原 passthrough 的转发（路由感知版，endpoint/key 随 route）
         return webClient.post()
                 .uri(route.endpoint() + "/chat/completions")
                 .headers(h -> h.setBearerAuth(route.apiKey()))   // 供应商 Key 只在网关出网时出现
@@ -1075,7 +1075,7 @@ public class ModelRouter {
     }
 
     /** 路由可能把模型名改写成供应商侧的名字（如 whatever → deepseek-chat）；非 JSON 原样透传。 */
-    private String rewriteModel(String originalBody, String modelName) {
+    private String rewriteModel(String originalBody, String modelName) {   // ★ 本步新增：整方法——请求体 model 改写（v2 原样透传 body，无此逻辑）
         try {
             JsonNode root = objectMapper.readTree(originalBody);
             if (root.isObject()) {

@@ -413,7 +413,7 @@ public class ChatService {
     private final PromptResolver prompts;   // ★ 本步新增：Prompt 解析器——提示词从编译期常量改运行期数据，本步的受控化落点
 
     public ChatService(ChatClient client, SessionMemory sessionMemory,
-                       ChatMemory chatMemory, ToolRegistryService toolRegistry, PromptResolver prompts) {
+                       ChatMemory chatMemory, ToolRegistryService toolRegistry, PromptResolver prompts) {   // ★ 本步修改：原为 (ChatClient, SessionMemory, ChatMemory, ToolRegistryService) 四参构造器——追加 PromptResolver 入参
         this.client = client;
         this.sessionMemory = sessionMemory;
         this.chatMemory = chatMemory;
@@ -876,7 +876,7 @@ stateDiagram-v2
                     current.createdBy(), current.createdAt(), current.changeReason());
             versions.put(versionId, updated);
             // ★ 本步新增：状态变更与审计追加同方法完成（生产态对应同一事务——状态改了、审计丢了 = 合规事故）
-            auditLog.add(new PromptChange(changeSeq.incrementAndGet(), versionId,
+            auditLog.add(new PromptChange(changeSeq.incrementAndGet(), versionId,   // ★ 本步新增：审计追加行为行（原 2 参版无——步骤 3 起状态机动作一律留痕）
                     actor, action, diff, LocalDateTime.now()));
             return updated;
         });
@@ -1153,7 +1153,22 @@ public class ExperimentRegistry {
 }
 ```
 
-`demo/demo05/controlplane/controller/PromptAdminController.java` **类内追加**（构造器追加 `ExperimentRegistry experiments` 字段与参数；三端点与请求体 record 完整代码。为什么 GET 端点直接注入 ExperimentRegistry 而不是绕道 PromptService？——实验清单的权威来源就是登记表，管理核对与未来数据面拉取走同一契约，无需经手版本库服务）：
+`demo/demo05/controlplane/controller/PromptAdminController.java` **类内追加**（构造器追加 `ExperimentRegistry experiments` 字段与参数——既有 1 参构造器 `PromptAdminController(PromptService)` 扩为双参；三端点与请求体 record 完整代码。为什么 GET 端点直接注入 ExperimentRegistry 而不是绕道 PromptService？——实验清单的权威来源就是登记表，管理核对与未来数据面拉取走同一契约，无需经手版本库服务）：
+
+先改这一处装配缝（字段 + 2 参构造器；`PromptService promptService` 原样保留）：
+
+```java
+    private final PromptService promptService;
+    private final ExperimentRegistry experiments;   // ★ 本步新增：实验登记表（registry/ 角色域；本类前几版构造器只注 promptService）
+
+    public PromptAdminController(PromptService promptService,
+                                 ExperimentRegistry experiments) {   // ★ 本步修改：原为 (PromptService) 单参构造器——追加实验登记表入参
+        this.promptService = promptService;
+        this.experiments = experiments;   // ★ 本步新增
+    }
+```
+
+再类内追加三端点与请求体 record：
 
 ```java
     /** 创建灰度实验：作用于 promptId，桶区间 → 版本内容映射（"0-4"→v2 内容、"5-99"→对照组内容）。★ 本步新增。 */
@@ -1805,8 +1820,8 @@ curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/configs/
 
     /** 数据面 Pull 契约：全量已发布 Prompt（演练开关打开时真实返回 503）。★ 本步修改：原为直接查版本库返回（步骤 2 版），整方法替换——开头插入开关检查分支，注入的是 HTTP 错误而非空表。 */
     public Mono<List<PublishedPrompt>> published() {
-        if (failing.get()) {
-            return Mono.error(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+        if (failing.get()) {   // ★ 本步新增：开关检查分支（原方法开头即查库，无此短路）
+            return Mono.error(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,   // ★ 本步新增：注入 HTTP 503（失联错误体）而非空表
                     "控制面失联（演练注入）"));
         }
         return store.findPublishedAll().map(list -> list.stream()

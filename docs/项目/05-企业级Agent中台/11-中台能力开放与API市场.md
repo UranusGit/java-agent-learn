@@ -1822,10 +1822,10 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
 ```java
     private CapabilityCard toCard(String capabilityId, CardMeta meta) {   // ★ 本步修改：原满意度恒为 DEFAULT_SATISFACTION（步骤 2 版）——现评分表优先、默认值兜底
         MarketStats s = stats.getOrDefault(capabilityId, new MarketStats(0.0, 0.0));
-        double sat = satisfaction.getOrDefault(capabilityId, DEFAULT_SATISFACTION);
+        double sat = satisfaction.getOrDefault(capabilityId, DEFAULT_SATISFACTION);   // ★ 本步新增：评分表查得的当期满意度（原恒用默认值，无此行）
         return new CapabilityCard(capabilityId, meta.type(), meta.servedBy(), meta.description(),
                 meta.documentationUrl(), meta.defaultSla(), meta.pricing(),
-                new CapabilityCard.HealthScore(sat, s.errorRate(), s.trend30d()));
+                new CapabilityCard.HealthScore(sat, s.errorRate(), s.trend30d()));   // ★ 本步修改：原 HealthScore(DEFAULT_SATISFACTION, ...)——满意度换成查得的 sat
     }
 ```
 
