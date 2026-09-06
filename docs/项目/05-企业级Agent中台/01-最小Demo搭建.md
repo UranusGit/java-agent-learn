@@ -166,7 +166,7 @@ public class DaToolsService {
 
     // ★ 工具命名规范：工具名会原样作为 OpenAI 兼容 API 的 tools[].function.name 发给模型，
     //   各供应商普遍校验 ^[a-zA-Z0-9_-]+$（只允许字母/数字/下划线/中划线）——禁止用点号
-    //   （如 sql.query 会被 400 拒绝），层级分隔一律用中划线（sql-query）。
+    //   （如 sql-query 会被 400 拒绝），层级分隔一律用中划线（sql-query）。
 
     /** JSON Schema 的实体化描述（record + 序列化生成，禁止手写 JSON 字符串）。 */
     public record PropertySpec(String type) {}
@@ -853,10 +853,10 @@ import java.util.Map;
 
 import org.springframework.web.client.RestClient;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 
-import jakarta.annotation.PostConstruct;
-
-/** 数据线装配：启动时向平台自注册本线工具（HTTP，零 Java 依赖）。 */
+/** 数据线装配：应用就绪后向平台自注册本线工具（HTTP，零 Java 依赖）。 */
 @Configuration
 public class DaLineConfig {
 
@@ -867,7 +867,9 @@ public class DaLineConfig {
         this.objectMapper = objectMapper;
     }
 
-    @PostConstruct
+    // ★ 本步修改：原为 @PostConstruct——装配期执行时 Netty 还没监听 8081，自注册必然 Connection refused；
+    //   改为监听 ApplicationReadyEvent，应用完全就绪（端口已监听）后才发 HTTP 注册
+    @EventListener(ApplicationReadyEvent.class)
     void registerTools() {
         try {
             http.post()
@@ -881,7 +883,7 @@ public class DaLineConfig {
                     .retrieve()
                     .toBodilessEntity();
         } catch (Exception e) {
-            throw new IllegalStateException("数据线工具自注册失败（启动时序坑见下方提示）", e);
+            throw new IllegalStateException("数据线工具自注册失败", e);
         }
     }
 }
@@ -900,9 +902,9 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 # 预期输出：1
 ```
 
-失败排查：`/toolhub/tools` 为空 → 自注册没执行（`@PostConstruct` 方法是否被调用；启动日志有无连接拒绝——DaLineConfig 执行时应用可能还没监听 8081，见下方"时序坑"提示）。
+失败排查：`/toolhub/tools` 为空 → 自注册没执行（启动日志 grep `ApplicationReadyEvent` 或 `自注册` 确认方法被调用；若改动时不小心换回了 `@PostConstruct`，会复现下方"时序坑"的 Connection refused）。
 
-> **时序坑（初学者必看）**：`@PostConstruct` 执行时 Netty 可能尚未开始监听 8081，自注册可能连接被拒。如果遇到，把注册逻辑改到 `ApplicationReadyEvent` 之后再执行（`@EventListener(ApplicationReadyEvent.class)` 替换 `@PostConstruct`）——这个坑本身就是"进程内启动时序"的真实教训，生产态注册中心（04 篇）有重试机制兜底。
+> **时序坑原理（初学者必看——为什么是 `@EventListener(ApplicationReadyEvent)` 而不是 `@PostConstruct`）**：Spring 的启动顺序是"先装配 Bean、后启动 Web 服务器"——`@PostConstruct` 在 **Bean 初始化阶段**执行，此时 Netty 还没开始监听 8081，往 `localhost:8081` 发 HTTP 必然 `Connection refused`（100% 复现，不是概率）。`ApplicationReadyEvent` 在应用**完全就绪**（端口已监听）后才发布，此时自注册才能成功。这个坑本身就是"进程内启动时序"的真实教训；生产态注册中心（04 篇）在此之上还有重试机制兜底。
 
 ---
 
@@ -937,7 +939,7 @@ public class CsToolsService {
 
 `demo/demo05/business/controller/CsToolController.java`（薄壳，与 DaToolController 同构：路由 `/demo05/business/cs/tools`、清单 `ticket-create`、描述"创建一张客服工单并返回工单号。"、Schema `{"type":"object","properties":{"userId":{"type":"string"},"description":{"type":"string"}},"required":["userId","description"]}`）。
 
-`demo/demo05/business/config/CsLineConfig.java`（与 DaLineConfig 同构：`businessLine` 换 `"cs"`、工具清单换 `ticket-create`）。
+`demo/demo05/business/config/CsLineConfig.java`（与 DaLineConfig 同构：`businessLine` 换 `"cs"`、工具清单换 `ticket-create`；**同样用 `@EventListener(ApplicationReadyEvent.class)`**，不要退回 `@PostConstruct`）。
 
 **✅ 立即验证**：
 
