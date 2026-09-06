@@ -69,7 +69,7 @@ flowchart TB
 
 ### 2.2 学习态包拓扑（本篇实际要写的，HTTP 契约版）
 
-三个控制面服务 → `demo.demo05.controlplane` **一个包**：包内 `controller/` + `service/` + `store/` + `registry/` 四个功能目录一级平铺，Prompt/Policy/Config 三组域前缀类同层并列（`PromptAdminController`/`PolicyAdminController`/`ConfigAdminController`…），**不建 prompt/policy/config 业务域子包**（[00-需求分析与架构设计 §3.1] 的"组件级一级包 + 功能目录平铺"口径，域的区分交给类名前缀）。目录按**双层规则**组织：**第一层｜固定后缀词表（严格）**——Controller/Service/Config/Event/Mapper/Filter/Handler/Util/Tool/DTO/Entity/Repository/Registry/Client 等惯例后缀（开放集），类名结尾必须与所在目录名逐字对应，`service/` 只放 `Service` 结尾的编排主类；**第二层｜聚合角色目录（语义域）**——`store/` 这类目录按关注点聚合（同一组件不同角色可同住，命名=业务+角色），**硬约束：聚合目录里的类名禁止携带第一层固定后缀词**（`store/` 不出现 XxxService/XxxRepository——`PromptStore`/`PolicyStore`/`ConfigStore` 的 Store 是第二层角色词）。每个域两件套对称：**编排主类落 `service/` + 状态/审计落 `store/`**（PromptService+PromptStore、PolicyService+PolicyStore；config 域无编排——纯存取，故只有 ConfigStore）。**载荷 record 一律以嵌套类型定义在其唯一生产者/仓储类体内**（`PromptService.PublishedPrompt`；`PromptStore.PromptVersion`/`PromptChange`、`PolicyStore.RoutePolicy`/`PolicyUpdate`/`PolicyChange`/`PolicyView`、`ConfigStore.ConfigValue`、`ExperimentRegistry.Experiment`）——"record 载荷跟随其唯一消费者"的物理实现：嵌套类型就在消费者的文件里，顶层文件名因此全部角色后缀收口。**数据面与控制面之间零 Java 依赖**：数据面（platform/gateway 包）只调控制面 controller 暴露的 HTTP 端点（学习态 `localhost:8081` 自环）；管理动作走管理端点，数据面消费走拉取/订阅端点——两类端点同居一个 controller，但语义与生产态的网络归属不同：
+三个控制面服务 → `demo.demo05.controlplane` **一个包**：包内 `controller/` + `service/` + `store/` + `registry/` 四个功能目录一级平铺，Prompt/Policy/Config 三组域前缀类同层并列（`PromptAdminController`/`PolicyAdminController`/`ConfigAdminController`…），**不建 prompt/policy/config 业务域子包**（[00-需求分析与架构设计 §3.1] 的"组件级一级包 + 功能目录平铺"口径，域的区分交给类名前缀）。目录归属按**双层规则 + 四步判定顺序**组织——**第一层｜固定后缀词表（严格）**：Controller/Service/Config/Event/Mapper/Filter/Handler/Util/Tool/DTO/Entity/Repository/Registry/Client/Resolver 等惯例后缀（开放集），类名结尾必须与所在目录名逐字对应，`service/` 只放 `Service` 结尾的编排主类；**第二层｜聚合角色目录（语义域）**：`store/` 这类目录按关注点聚合（同一组件不同角色可同住，命名=业务+角色），**硬约束：聚合目录里的类名禁止携带第一层固定后缀词**（`store/` 不出现 XxxService/XxxRepository——`PromptStore`/`PolicyStore`/`ConfigStore` 的 Store 是第二层角色词）。**判定顺序（遇到新类依次过）**：① 有第一层惯例后缀可自然归位的 → 用惯例目录（`ExperimentRegistry`→`registry/`）；② **公共组件**（错误体/通用响应/全局常量等被多域共用的）→ 按公共角色建目录（`common/`、`error/`），禁止塞进任何业务域聚合目录；③ 角色确属独立域且会聚集多个类的 → 建聚合目录（platform 的 `PromptResolver`/`ConfigResolver` 同属 Pull 解析角色 → `resolver/`）；④ 单个动词型角色（Refresher/Watcher/Runner…）→ **优先改名挂靠惯例目录**（本篇 `PolicyRouteRefresher`→`PolicyRouteRefreshService` 落 `gateway/service/`），新建目录是最后手段。每个域两件套对称：**编排主类落 `service/` + 状态/审计落 `store/`**（PromptService+PromptStore、PolicyService+PolicyStore；config 域无编排——纯存取，故只有 ConfigStore）。**载荷 record 一律以嵌套类型定义在其唯一生产者/仓储类体内**（`PromptService.PublishedPrompt`；`PromptStore.PromptVersion`/`PromptChange`、`PolicyStore.RoutePolicy`/`PolicyUpdate`/`PolicyChange`/`PolicyView`、`ConfigStore.ConfigValue`、`ExperimentRegistry.Experiment`）——"record 载荷跟随其唯一消费者"的物理实现：嵌套类型就在消费者的文件里，顶层文件名因此全部角色后缀收口。**数据面与控制面之间零 Java 依赖**：数据面（platform/gateway 包）只调控制面 controller 暴露的 HTTP 端点（学习态 `localhost:8081` 自环）；管理动作走管理端点，数据面消费走拉取/订阅端点——两类端点同居一个 controller，但语义与生产态的网络归属不同：
 
 ```mermaid
 flowchart TB
@@ -88,7 +88,7 @@ flowchart TB
 
     subgraph DP["数据面（受控化改造，不新增端口）"]
         CHATP["platform 包<br/>PromptResolver / ConfigResolver<br/>+ ChatService 接入"]
-        GWP["gateway 包<br/>PolicyRouteRefresher → ModelRouter"]
+        GWP["gateway 包<br/>PolicyRouteRefreshService → ModelRouter"]
     end
 
     OPS["运营操作（学习态=同进程管理端点<br/>/demo05/controlplane/**）"] --> ADMIN
@@ -108,7 +108,7 @@ flowchart TB
 
 **为什么 URL 资源用复数（prompts/policies/configs）、不再映射包层级**：URL 是对外契约，只表达"能力前缀（controlplane）+ 资源集合（复数名词）"的 REST 惯例；包内三域的划分是**内部组织**（类名前缀 + 平铺目录）——两者解耦后，域内类怎么摆、未来怎么拆进程，URL 一概不动。
 
-**为什么消费方各自定义本地 DTO（不 import 控制面的类）**：跨包零 Java 依赖铁律下，契约就是 JSON 字段名。`PromptResolver` 自己定义 `PublishedPromptView` record、`PolicyRouteRefresher` 自己定义 `PolicySnapshot` record——字段与控制面 DTO 对齐即可。这正是微服务的真实形态：消费方持有自己的响应模型，服务端重构内部字段（不破坏契约）时消费方零感知；拆分时 URL 改个主机端口，代码一行不动。
+**为什么消费方各自定义本地 DTO（不 import 控制面的类）**：跨包零 Java 依赖铁律下，契约就是 JSON 字段名。`PromptResolver` 自己定义 `PublishedPromptView` record、`PolicyRouteRefreshService` 自己定义 `PolicySnapshot` record——字段与控制面 DTO 对齐即可。这正是微服务的真实形态：消费方持有自己的响应模型，服务端重构内部字段（不破坏契约）时消费方零感知；拆分时 URL 改个主机端口，代码一行不动。
 
 ### 2.3 Push+Pull 双通道（ADR-003 的落地）
 
@@ -147,15 +147,16 @@ demo.demo05
 │   │   └── ConfigStore.java                        # 步骤 8：内存配置表（嵌套 ConfigValue 键值行，写入递增版本）
 │   └── registry/                                   # 登记表仓储（目录内全是 *Registry）
 │       └── ExperimentRegistry.java                 # 步骤 5：实验登记表（嵌套 Experiment 登记行）
-├── gateway/                                        # v2 已建：LLM 网关（本篇只增一个订阅类）
+├── gateway/                                        # v2 已建：LLM 网关（本篇只增一个订阅编排类）
 │   └── service/
-│       └── PolicyRouteRefresher.java               # 步骤 7：网关订阅侧（SSE 订阅 + 版本单调 → ModelRouter）
+│       └── PolicyRouteRefreshService.java          # 步骤 7：网关订阅侧（SSE 订阅 + 版本单调 → ModelRouter；判定④动词角色挂 Service 后缀落 service/）
 └── platform/                                       # v1/v2 已建：平台服务（本篇增两个拉取器 + ChatService 受控化）
     ├── config/
     │   └── ChatSchedulingConfig.java               # 步骤 1：@EnableScheduling（两个 30s 拉取器依赖它）
+    ├── resolver/                                   # 拉取解析器（判定③多类聚集：两域共用 Pull 协议的角色目录，目录内全是 *Resolver）
+    │   ├── PromptResolver.java                     # 步骤 1：HTTP 拉取 + 版本比对缓存 + 出厂文件兜底
+    │   └── ConfigResolver.java                     # 步骤 8：HTTP 拉取 + 版本比对缓存 + fail-safe 默认值
     └── service/
-        ├── PromptResolver.java                     # 步骤 1：HTTP 拉取 + 版本比对缓存 + 出厂文件兜底
-        ├── ConfigResolver.java                     # 步骤 8：HTTP 拉取 + 版本比对缓存 + fail-safe 默认值
         └── ChatService.java                        # 步骤 1 受控化：提示词数据源换 PromptResolver（整类替换）
 ```
 
@@ -171,7 +172,7 @@ demo.demo05
 | 4 | 审批全流程贯通（纯验证，无新代码） | — | curl 全流程 draft→review→publish→rollback |
 | 5 | Experiment 登记：灰度的控制面落点 | Experiment / ExperimentRegistry / GET experiments 端点 | curl 创建实验 + GET 可见 |
 | 6 | policy 控制面：策略集中与 SSE 推送 | PolicyStore / PolicyService / PolicyAdminController（嵌套 RoutePolicy/PolicyUpdate/PolicyChange/PolicyView） | curl PUT routes 版本递增 + 审计 |
-| 7 | 网关订阅侧：SSE 订阅 + 版本单调接线 | PolicyRouteRefresher | curl 后网关日志确认生效 |
+| 7 | 网关订阅侧：SSE 订阅 + 版本单调接线 | PolicyRouteRefreshService | curl 后网关日志确认生效 |
 | 8 | config 域：Pull + 版本号 | config 域 4 个类 + ConfigResolver | curl 配置键版本单调 |
 | 9 | 失联与乱序演练（控制面故障不传染数据面） | failsafe 开关 + stale-push 演练端点 | curl 扳开关 + 日志观察 |
 
@@ -277,12 +278,12 @@ public class ChatSchedulingConfig {
 }
 ```
 
-**先答三问（PromptResolver）**：①它是干什么的？——数据面的 Prompt 解析器：30s 定时拉取 + 版本比对缓存 + 出厂文件兜底。②为什么此刻需要？——01 篇 `ChatService` 的 switch 常量就是"Prompt 散落"痛点本体：改提示词要发版业务应用；接上控制面后，提示词变更走审批+下发，应用零发版。③为什么这么写？——它**不 import controlplane 任何类**（跨包零 Java 依赖铁律）：响应结构用本地 record `PublishedPromptView` 承接，契约 = JSON 字段名对齐——生产态把 URL 改指 prompt-service 进程，本类零改动；拉取用 WebClient（WebFlux 全链路非阻塞），失败分支只记 warn 不重抛——**Pull 失败不是数据面的故障**，是它启用降级的信号。
+**先答三问（PromptResolver）**：①它是干什么的？——数据面的 Prompt 解析器：30s 定时拉取 + 版本比对缓存 + 出厂文件兜底。②为什么此刻需要？——01 篇 `ChatService` 的 switch 常量就是"Prompt 散落"痛点本体：改提示词要发版业务应用；接上控制面后，提示词变更走审批+下发，应用零发版。③为什么这么写？——它**不 import controlplane 任何类**（跨包零 Java 依赖铁律）：响应结构用本地 record `PublishedPromptView` 承接，契约 = JSON 字段名对齐——生产态把 URL 改指 prompt-service 进程，本类零改动；拉取用 WebClient（WebFlux 全链路非阻塞），失败分支只记 warn 不重抛——**Pull 失败不是数据面的故障**，是它启用降级的信号。落位：`platform/resolver/`——判定③多类聚集的独立角色域（与步骤 8 的 `ConfigResolver` 同属 Pull 解析角色、共用同一套协议形态），目录内全是 `*Resolver.java`；`ChatService`（`service/`）跨功能目录引用它需显式 import。
 
-`demo/demo05/platform/service/PromptResolver.java`（01 篇没有此类，本步新增）：
+`demo/demo05/platform/resolver/PromptResolver.java`（01 篇没有此类，本步新增）：
 
 ```java
-package demo.demo05.platform.service;
+package demo.demo05.platform.resolver;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -391,6 +392,7 @@ import java.util.List;
 
 import demo.demo05.platform.event.AgentEvent;
 import demo.demo05.platform.memory.SessionMemory;
+import demo.demo05.platform.resolver.PromptResolver;   // ★ 本步新增：拉取器下沉 resolver/ 子包，跨功能目录引用必须 import
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -447,7 +449,7 @@ public class ChatService {
 }
 ```
 
-**为什么只改一处消费点？**——01 篇"零分支原则"的红利：业务线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。`PromptResolver`、`ToolRegistryService` 与本类同在 `platform/service/` 目录（同包），包内直注无需 import；若从 business 包直接调 PromptResolver 就违反跨包纪律了（见 01 篇步骤 9 人工核对清单）。
+**为什么只改一处消费点？**——01 篇"零分支原则"的红利：业务线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。`ToolRegistryService` 与本类同在 `platform/service/` 目录（同包直注无需 import）；`PromptResolver` 落 `platform/resolver/`（判定③多类聚集的解析角色域），跨功能目录引用须显式 import（上方 import 区）；若从 business 包直接调 PromptResolver 就违反跨包纪律了（见 01 篇步骤 9 人工核对清单）。
 
 **关键点解读（Pull 协议）**：
 - **进程内自环为什么还要 `@Scheduled` + 版本号比对？** 学习态里 URL 是 loopback，但 Pull 协议（定时、版本比对、缓存、降级次序）是本篇的核心知识点，也是拆分缝的一部分：生产态把 URL 改指 prompt-service 进程后，这同一套代码就是真实的 30 秒生效预算。**拆分时不该需要重写消费方**，所以现在就按生产态的形态写。
@@ -1460,11 +1462,11 @@ curl -s -N --max-time 2 http://localhost:8081/demo05/controlplane/policies/strea
 
 失败排查：① version 不是 1 → 有历史操作未清（`AtomicLong` 从 0 起计数，重启即复位——学习态口径）；② `routes` 缺其他业务线 → `commitUpdate` 里 `next` 没从 `current.get()` 起底（丢了合并语义）；③ 收不到 SSE 帧 → produces 没设 `TEXT_EVENT_STREAM` 或 `ServerSentEvent.builder` 包装修漏写；④ 日志报编译错 `PolicyChange cannot find symbol` → `PolicyService`/controller 漏 import `store` 包嵌套类型（写全外层类名 `PolicyStore.PolicyChange`）。
 
-### 步骤 7：网关订阅侧——PolicyRouteRefresher 版本单调
+### 步骤 7：网关订阅侧——PolicyRouteRefreshService 版本单调
 
-**为什么**：02 篇 `ModelRouter.applyRoutes` 写好了却无人调用（注释里写着"v3 起由 policy 下发"）；本步的类就是那个"谁"。**先答三问（PolicyRouteRefresher）**：①它是干什么的？——Push 通道的数据面落点：SSE 订阅控制面的 `/policy/stream`，校验后把路由表交给 ModelRouter。它**不 import controlplane 任何类**——推送事件用本地 record `PolicySnapshot` 承接，契约 = JSON 字段名（`version`/`routes` + `RoutePolicy` 四字段与网关 `RouteSpec` 同名同序，Jackson 直接反序列化成 `RouteSpec`，零转换代码）。②为什么此刻需要？——步骤 6 控制面能发了，数据面还没人收——接缝的最后一块。③为什么这么写？——版本单调两道闸：先 `<=` 拒收旧推送（乱序/重放——生产态跨进程网络下必然出现，ADR-010；学习态订阅建立时 replay 缓冲补发的旧事件同样会被它按序消化），再 CAS 抢占防并发重复应用；两道都过才 `applyRoutes` 整体替换。易错点：把单调校验写进 ModelRouter 就错位了——路由器只管"按表路由"，下发协议的卫生归订阅者管。
+**为什么**：02 篇 `ModelRouter.applyRoutes` 写好了却无人调用（注释里写着"v3 起由 policy 下发"）；本步的类就是那个"谁"。**先答三问（PolicyRouteRefreshService）**：①它是干什么的？——Push 通道的数据面落点：SSE 订阅控制面的 `/policy/stream`，校验后把路由表交给 ModelRouter。它**不 import controlplane 任何类**——推送事件用本地 record `PolicySnapshot` 承接，契约 = JSON 字段名（`version`/`routes` + `RoutePolicy` 四字段与网关 `RouteSpec` 同名同序，Jackson 直接反序列化成 `RouteSpec`，零转换代码）。②为什么此刻需要？——步骤 6 控制面能发了，数据面还没人收——接缝的最后一块。③为什么这么写？——版本单调两道闸：先 `<=` 拒收旧推送（乱序/重放——生产态跨进程网络下必然出现，ADR-010；学习态订阅建立时 replay 缓冲补发的旧事件同样会被它按序消化），再 CAS 抢占防并发重复应用；两道都过才 `applyRoutes` 整体替换。易错点：把单调校验写进 ModelRouter 就错位了——路由器只管"按表路由"，下发协议的卫生归订阅者管。落位：原名 `PolicyRouteRefresher`——Refresher 是动词型角色后缀，为单个角色新建目录是最后手段（判定④），改名挂 `Service` 后缀落 `gateway/service/`（与 ModelRouter 同包）；注解随角色用 `@Service`（组件扫描等价，`@Component` 亦可）。
 
-`demo/demo05/gateway/service/PolicyRouteRefresher.java`（02 篇预埋的 `applyRoutes` 缝在此接通；gateway 与 platform/business 一样，对 controlplane 零 Java 依赖，只走 HTTP）：
+`demo/demo05/gateway/service/PolicyRouteRefreshService.java`（02 篇预埋的 `applyRoutes` 缝在此接通；gateway 与 platform/business 一样，对 controlplane 零 Java 依赖，只走 HTTP）：
 
 ```java
 package demo.demo05.gateway.service;
@@ -1478,17 +1480,18 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 
 /**
  * Push 通道数据面落点：SSE 订阅 + 版本单调拒收旧推送（ADR-010）+ ModelRouter 原子替换路由表。
  * 不 import controlplane 任何类——契约 = JSON 字段名（本地 PolicySnapshot record）。
+ * 命名：动词型角色 Refresher 挂 Service 后缀落 service/（判定④），订阅编排是网关的"业务动作"。
  */
-@Component
-public class PolicyRouteRefresher {
+@Service
+public class PolicyRouteRefreshService {
 
-    private static final Logger log = LoggerFactory.getLogger(PolicyRouteRefresher.class);
+    private static final Logger log = LoggerFactory.getLogger(PolicyRouteRefreshService.class);
 
     /** 控制面 /policy/stream 推送事件的本地 DTO（routes 值直接反序列化为同包 RouteSpec）。 */
     public record PolicySnapshot(long version, Map<String, ModelRouter.RouteSpec> routes) {}
@@ -1499,7 +1502,7 @@ public class PolicyRouteRefresher {
     /** 数据面已应用的最大版本号（单调防线：旧推送一律拒收）。 */
     private final AtomicLong lastVersion = new AtomicLong(0);
 
-    public PolicyRouteRefresher(WebClient.Builder webClientBuilder, ModelRouter modelRouter) {
+    public PolicyRouteRefreshService(WebClient.Builder webClientBuilder, ModelRouter modelRouter) {
         this.webClient = webClientBuilder.baseUrl("http://localhost:8081").build();
         this.modelRouter = modelRouter;
     }
@@ -1540,7 +1543,7 @@ public class PolicyRouteRefresher {
 sequenceDiagram
     participant OP as 运营（管理端点）
     participant PS as PolicyService<br/>(controlplane.policy)
-    participant L as PolicyRouteRefresher<br/>(gateway.service)
+    participant L as PolicyRouteRefreshService<br/>(gateway.service)
     participant MR as ModelRouter<br/>(gateway.service)
 
     OP->>PS: PUT /demo05/controlplane/policies/routes（da 线切新模型）
@@ -1551,7 +1554,7 @@ sequenceDiagram
     Note over MR: 进行中的请求用旧表跑完<br/>新请求用新表
 ```
 
-> **学习态**：Push = loopback SSE 订阅（同进程自环，毫秒级；`replay(100)` 让重启后的网关补发最近事件、按版本单调自动恢复路由表）。／**生产态**：同一订阅代码把 URL 改指 policy-service 进程，断线重连/重放/心跳对账机制见 §6.2。`PolicyRouteRefresher` 的单调校验与 `applyRoutes` 调用**一行不改**——变的只是"事件从哪个地址送来"。
+> **学习态**：Push = loopback SSE 订阅（同进程自环，毫秒级；`replay(100)` 让重启后的网关补发最近事件、按版本单调自动恢复路由表）。／**生产态**：同一订阅代码把 URL 改指 policy-service 进程，断线重连/重放/心跳对账机制见 §6.2。`PolicyRouteRefreshService` 的单调校验与 `applyRoutes` 调用**一行不改**——变的只是"事件从哪个地址送来"。
 
 **✅ 立即验证**（承接步骤 6 的 v1；应用需重启以装载本步新类）：
 
@@ -1573,7 +1576,7 @@ curl http://localhost:8081/demo05/controlplane/policies/routes
 # 预期："version":2 —— 与 ③ 的日志版本号一致
 ```
 
-失败排查：② 后无"更新生效"日志 → `PolicyRouteRefresher` 没注册为 Bean（检查 `@Component` 与包扫描根）或 `subscribe` 的 `@EventListener(ApplicationReadyEvent)` 漏写；版本没递增 → 步骤 6 的 `PolicyService`/`PolicyStore` Bean 未装配；日志报 JSON 反序列化错 → `PolicySnapshot` 字段名与 `PolicyUpdate` 的 JSON 键不一致（`version`/`routes` 逐字核对）。
+失败排查：② 后无"更新生效"日志 → `PolicyRouteRefreshService` 没注册为 Bean（检查 `@Service` 与包扫描根）或 `subscribe` 的 `@EventListener(ApplicationReadyEvent)` 漏写；版本没递增 → 步骤 6 的 `PolicyService`/`PolicyStore` Bean 未装配；日志报 JSON 反序列化错 → `PolicySnapshot` 字段名与 `PolicyUpdate` 的 JSON 键不一致（`version`/`routes` 逐字核对）。
 
 ### 步骤 8：config 域——Pull + 版本号
 
@@ -1677,12 +1680,12 @@ public class ConfigAdminController {
 }
 ```
 
-**先答三问（ConfigResolver）**：①它是干什么的？——配置的数据面消费端：30s 定时拉取 + 版本比对缓存 + fail-safe 读取。②为什么此刻需要？——运行时配置（限流参数、工具开关）01 篇起就有潜在需求但一直没有来源；控制面就位后第一个消费场景出现。③为什么这么写？——与 PromptResolver 同一套 Pull 协议但**不抽公共基类**：两者兜底语义不同（Prompt 缓存空了要看出厂文件、看不着就拒绝；配置缓存空了用调用方默认值）——为省一点重复而强行抽象，会把两种降级语义搅在一起；重复 30 行好过错误抽象。同样不 import controlplane 任何类——本地 record `ConfigEntry` 承接响应。易错点：`get` 的 fallback 是调用方声明的"键未配置时的合理默认"，不是控制面下发的默认值。
+**先答三问（ConfigResolver）**：①它是干什么的？——配置的数据面消费端：30s 定时拉取 + 版本比对缓存 + fail-safe 读取。②为什么此刻需要？——运行时配置（限流参数、工具开关）01 篇起就有潜在需求但一直没有来源；控制面就位后第一个消费场景出现。③为什么这么写？——与 PromptResolver 同一套 Pull 协议但**不抽公共基类**：两者兜底语义不同（Prompt 缓存空了要看出厂文件、看不着就拒绝；配置缓存空了用调用方默认值）——为省一点重复而强行抽象，会把两种降级语义搅在一起；重复 30 行好过错误抽象。同样不 import controlplane 任何类——本地 record `ConfigEntry` 承接响应。易错点：`get` 的 fallback 是调用方声明的"键未配置时的合理默认"，不是控制面下发的默认值。落位：`platform/resolver/`（与 PromptResolver 同判据——判定③多类聚集的解析角色域，目录内全是 `*Resolver.java`）。
 
-`demo/demo05/platform/service/ConfigResolver.java`（与 PromptResolver 同一套 Pull 协议）：
+`demo/demo05/platform/resolver/ConfigResolver.java`（与 PromptResolver 同一套 Pull 协议）：
 
 ```java
-package demo.demo05.platform.service;
+package demo.demo05.platform.resolver;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1852,7 +1855,7 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/failsafe/off
 
 （三层降级的第二层"出厂文件兜底"已在步骤 2 验证过——版本库为空时出厂顶上；第三层"拒绝"在出厂文件也缺失时触发：`resolve` 明着抛 `IllegalStateException`，不静默用错提示词。）
 
-**先答三问（旧推送重放出口）**：①为什么需要专门出口？——控制面版本号单调递增（`AtomicLong`），**正常操作永远发不出旧推送**；生产态乱序来自网络重排与断线重放（§6.2），学习态 loopback 又天然有序——拒收分支唯一的触发方式就是构造性注入。②为什么版本号置 0？——必然小于网关已应用的任何版本，等价于"最旧的乱序/重放推送"（replay 缓冲也不会保存它为"最新"，但已订阅的网关会实时收到它）。③演练断言是什么？——`PolicyRouteRefresher` 在拒收分支直接 return，`applyRoutes` 不被调用：网关日志出现"拒收"，`GET /routes` 的版本与路由内容**均不回退**，且后续正常推送（更大版本）照常生效。
+**先答三问（旧推送重放出口）**：①为什么需要专门出口？——控制面版本号单调递增（`AtomicLong`），**正常操作永远发不出旧推送**；生产态乱序来自网络重排与断线重放（§6.2），学习态 loopback 又天然有序——拒收分支唯一的触发方式就是构造性注入。②为什么版本号置 0？——必然小于网关已应用的任何版本，等价于"最旧的乱序/重放推送"（replay 缓冲也不会保存它为"最新"，但已订阅的网关会实时收到它）。③演练断言是什么？——`PolicyRouteRefreshService` 在拒收分支直接 return，`applyRoutes` 不被调用：网关日志出现"拒收"，`GET /routes` 的版本与路由内容**均不回退**，且后续正常推送（更大版本）照常生效。
 
 演练出口（`PolicyService` **类内追加**方法 → `PolicyAdminController` **类内追加**端点）：
 
@@ -1899,7 +1902,7 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 # 预期：返回 version=N+1；网关日志"路由策略更新生效: vN+1"
 ```
 
-失败排查：演练一 ④ 对话失败 → 降级分支把异常上抛了（检查 PromptResolver `refresh` 的 `err` 分支只记日志）或开关没生效（重复验证 ② 的 503）；演练一 ③ 无 warn 日志 → `@Scheduled` 未跑（查 `ChatSchedulingConfig`）；演练二 ② 无"拒收"日志 → `PolicyRouteRefresher` 未订阅或拒收判断用了 `<` 而非 `<=`（v0 < N 本就该被 `<=` 拦下）；演练二 ③ 版本回退 → 拒收分支漏写 `return`（旧推送被当成新推送应用了——ADR-010 防线失效，必须修复后再继续）。
+失败排查：演练一 ④ 对话失败 → 降级分支把异常上抛了（检查 PromptResolver `refresh` 的 `err` 分支只记日志）或开关没生效（重复验证 ② 的 503）；演练一 ③ 无 warn 日志 → `@Scheduled` 未跑（查 `ChatSchedulingConfig`）；演练二 ② 无"拒收"日志 → `PolicyRouteRefreshService` 未订阅或拒收判断用了 `<` 而非 `<=`（v0 < N 本就该被 `<=` 拦下）；演练二 ③ 版本回退 → 拒收分支漏写 `return`（旧推送被当成新推送应用了——ADR-010 防线失效，必须修复后再继续）。
 
 ## 4. 验收标准
 
@@ -1907,7 +1910,7 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 |---|--------|------|---------|
 | 1 | Prompt 治理 | 修改→审批→发布全流程留痕（audit 可查）；回滚 < 1 分钟生效（指针移动 + 一次轮询，无需重启） | 步骤 3/4 |
 | 2 | 下发时效 | 策略事件 SSE 推送毫秒级（loopback 即时）；配置 Pull ≤ 35s 生效 | 步骤 7/8 |
-| 3 | 版本一致性 | `GET /demo05/controlplane/policies/routes` 的版本号与网关 `PolicyRouteRefresher` 日志应用的最大版本一致（Prompt/Config 同理比对 `published`/`configs` 快照） | 步骤 7 |
+| 3 | 版本一致性 | `GET /demo05/controlplane/policies/routes` 的版本号与网关 `PolicyRouteRefreshService` 日志应用的最大版本一致（Prompt/Config 同理比对 `published`/`configs` 快照） | 步骤 7 |
 | 4 | 控制面容错 | 失联演练（步骤 9）通过：curl 开启失联开关后契约端点 503、日志出现降级 warn、对话照常（缓存/出厂文件/默认值兜底，ADR-009） | 步骤 9 |
 | 5 | 推送乱序防护 | 乱序演练（步骤 9）通过：curl 注入 v0 旧推送被网关拒收、路由表不回退、后续正常推送不受影响（ADR-010） | 步骤 9 |
 | 6 | 审计 | Prompt 与策略的全部变更可查 actor/action/时间（两个 audit 端点） | 步骤 3/6 |
@@ -1937,7 +1940,7 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 
 ### 5.1 本节核对（ADR）
 
-- 三条 ADR 可回指正文落点：ADR-008→§2.2 三域类平铺拓扑与 §6.3 拆分清单、ADR-009→步骤 1 三层降级与步骤 9 失联演练（curl + 日志）、ADR-010→步骤 7 `PolicyRouteRefresher` 版本单调 + 步骤 9 乱序演练（curl 注入 v0 旧推送）。
+- 三条 ADR 可回指正文落点：ADR-008→§2.2 三域类平铺拓扑与 §6.3 拆分清单、ADR-009→步骤 1 三层降级与步骤 9 失联演练（curl + 日志）、ADR-010→步骤 7 `PolicyRouteRefreshService` 版本单调 + 步骤 9 乱序演练（curl 注入 v0 旧推送）。
 
 ## 6. 生产态升级（学习态降级点的完整出口）
 
@@ -2090,7 +2093,7 @@ sequenceDiagram
 
 | 支柱 | 解决什么 | 机制 | 状态 |
 |------|---------|------|------|
-| 1. 版本单调 | 乱序/重放的旧推送覆盖新策略 | `if (v <= last) 拒收`——已在步骤 7 `PolicyRouteRefresher` 落地 | 学习态已落地 |
+| 1. 版本单调 | 乱序/重放的旧推送覆盖新策略 | `if (v <= last) 拒收`——已在步骤 7 `PolicyRouteRefreshService` 落地 | 学习态已落地 |
 | 2. 服务端重放缓冲 | 重连/重启后补发错过的事件 | `Sinks.many().replay().limit(100)`——已在步骤 6 落地（网关重启后订阅即补发，按单调校验自动恢复路由表） | 学习态已落地 |
 | 3. 断线重连 | 跨进程连接抖动后错过推送 | 订阅错误分支补 `retryWhen(Retry.backoff(...))` 指数退避重连（学习态 loopback 断连概率≈0，故只记 warn） | 生产态补齐 |
 | 4. 心跳对账 | 极端情况（事件全部丢失）下发现漂移 | 数据面定期上报"当前生效版本"（控制面 `currentView()` 已有），与本地 `lastVersion` 比对，不一致触发全量拉取 | 生产态补齐 |
@@ -2099,7 +2102,7 @@ sequenceDiagram
 - **为什么重放缓冲是 `limit(100)` 而不是全部**：策略事件只增不减地全量重放，几个月后重连一次要回放几万条；`limit(100)` 保证"短暂断线可无损补齐"，更长的缺口由**心跳对账**（支柱 4）用全量拉取兜底——快速路径 + 兜底路径分层，不追求单机制覆盖一切。
 - **SSE 没有消费确认**：与 MQ 不同，SSE 推完即忘。这不是缺陷而是取舍——策略下发的正确性不靠传输层确认，靠**版本对账**（最终一致），换来的是无需消息中间件（ADR-003 已否决为两位数日事件量引入 Kafka）。
 - **反向代理缓冲坑**：生产态网关（Nginx 等）默认会缓冲 SSE 流导致"秒级"变"分钟级"，需对 SSE 路径关闭缓冲（如 `X-Accel-Buffering: no`）——这是 SSE 上生产最常见的翻车点。
-- **心跳对账的频率**：分钟级即可（它是兜底不是主路径）；对账不一致的处理是全量拉取 + 版本单调校验后整体替换——`PolicyRouteRefresher` 无需为"拉取补齐"新增逻辑，快照式下发让它天然幂等。
+- **心跳对账的频率**：分钟级即可（它是兜底不是主路径）；对账不一致的处理是全量拉取 + 版本单调校验后整体替换——`PolicyRouteRefreshService` 无需为"拉取补齐"新增逻辑，快照式下发让它天然幂等。
 
 ### 6.3 拆分为三个独立进程的动作清单
 
@@ -2109,7 +2112,7 @@ sequenceDiagram
 |--------|---------------|-----------|
 | 进程 | 三域类同驻 8081 | 每域一个独立 Spring Boot 应用（prompt/policy/config-service），独立端口、独立部署与扩缩容 |
 | Prompt 拉取 | `PromptResolver` 轮询 `http://localhost:8081/demo05/controlplane/prompts/published` | URL 改指 prompt-service 进程，`PromptResolver` 零改动 |
-| 策略订阅 | `PolicyRouteRefresher` 订阅 loopback `/demo05/controlplane/policies/stream` | URL 改指 policy-service 进程 + §6.2 支柱 3/4（重连/对账），单调校验与替换逻辑零改动 |
+| 策略订阅 | `PolicyRouteRefreshService` 订阅 loopback `/demo05/controlplane/policies/stream` | URL 改指 policy-service 进程 + §6.2 支柱 3/4（重连/对账），单调校验与替换逻辑零改动 |
 | 配置拉取 | `ConfigResolver` 轮询 loopback `/demo05/controlplane/config` | URL 改指 config-service 进程，`ConfigResolver` 零改动 |
 | 管理端点 `/demo05/controlplane/**` | 同进程运营入口 | 随各控制面服务独立暴露，前面挂运营控制台 + 管理鉴权 |
 | 存储 | 内存 Map | MySQL（§6.1）；policy 审计落 `policy_change` 表 |
