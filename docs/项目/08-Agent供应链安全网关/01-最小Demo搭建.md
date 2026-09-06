@@ -300,21 +300,21 @@ public class ToolGatewayController {
 # A. 白名单命中的调用方
 curl -s -X POST "http://localhost:8081/demo08/tool/invoke" \
   -H "Content-Type: application/json" -H "X-Agent-Id: ops-agent" \
-  -d '{"sessionId":"s-001","toolId":"weather.query","args":{"city":"北京"}}'
+  -d '{"sessionId":"s-001","toolId":"weather-query","args":{"city":"北京"}}'
 # 预期输出：
 # {"success":true,"body":"身份确认：ops-agent（运维部/PRODUCTION）","error":null,"durationMs":0}
 
 # B. 不带头（匿名流量）
 curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo08/tool/invoke" \
   -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-002","toolId":"weather.query","args":{}}'
+  -d '{"sessionId":"s-002","toolId":"weather-query","args":{}}'
 # 预期输出：
 # 403
 
 # C. 带了头但不在白名单（伪造身份）
 curl -s -X POST "http://localhost:8081/demo08/tool/invoke" \
   -H "Content-Type: application/json" -H "X-Agent-Id: ghost-agent" \
-  -d '{"sessionId":"s-003","toolId":"weather.query","args":{}}'
+  -d '{"sessionId":"s-003","toolId":"weather-query","args":{}}'
 # 预期输出：
 # {"success":false,"body":null,"error":"身份未通过白名单，拒绝接入","durationMs":0}
 ```
@@ -470,18 +470,18 @@ public class ToolGatewayController {
 # 匿名调用被拒（同步骤 3 验证 B）
 curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo08/tool/invoke" \
   -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-anon","toolId":"weather.query","args":{}}'
+  -d '{"sessionId":"s-anon","toolId":"weather-query","args":{}}'
 # 预期输出：
 # 403
 
 # 台账里能看到这次拒绝（DENIED 一条，agentId=anonymous）
 curl -s http://localhost:8081/demo08/audit/events
 # 预期输出（1 条；traceId 是 UUID、ts 是时间戳，每次不同；eventId 恒为 0——主键由生产态数据库分配，内存台账不编号）：
-# [{"eventId":0,"traceId":"109d3a1e-7c4b-4f2a-9b1c-2d3e4f5a6b7c","sessionId":"s-anon","agentId":"anonymous","toolId":"weather.query","args":{},"resultPreview":null,"durationMs":0,"outcome":"DENIED","tags":["身份未通过白名单"],"ts":"2026-09-06T08:30:00.123456Z"}]
+# [{"eventId":0,"traceId":"109d3a1e-7c4b-4f2a-9b1c-2d3e4f5a6b7c","sessionId":"s-anon","agentId":"anonymous","toolId":"weather-query","args":{},"resultPreview":null,"durationMs":0,"outcome":"DENIED","tags":["身份未通过白名单"],"ts":"2026-09-06T08:30:00.123456Z"}]
 
 # 日志出口：应用启动终端里应出现结构化审计行（或 mvn spring-boot:run 2>&1 | grep AUDIT 重跑一次）
 # 预期日志行（traceId 每次不同）：
-# 2026-09-06T16:30:00.123+08:00  INFO 20000 --- [reactor-http-nio-2] demo.demo08.audit.AuditSink : AUDIT|outcome=DENIED|trace=109d3a1e-7c4b-4f2a-9b1c-2d3e4f5a6b7c|agent=anonymous|tool=weather.query|durationMs=0|tags=[身份未通过白名单]
+# 2026-09-06T16:30:00.123+08:00  INFO 20000 --- [reactor-http-nio-2] demo.demo08.audit.AuditSink : AUDIT|outcome=DENIED|trace=109d3a1e-7c4b-4f2a-9b1c-2d3e4f5a6b7c|agent=anonymous|tool=weather-query|durationMs=0|tags=[身份未通过白名单]
 ```
 
 失败排查：`/demo08/audit/events` 404 → `AuditController` 没被扫到（启动类是否在 `demo.demo08` 包根）；台账空 → 匿名请求没走到拒绝分支（回步骤 3 验证 B，确认返回 403）。
@@ -513,7 +513,7 @@ public class EndpointRegistry {
     private final Map<String, ToolEndpoint> endpoints = new ConcurrentHashMap<>();
 
     public EndpointRegistry() {
-        register(new ToolEndpoint("weather.query", "http://localhost:8081/demo08/tools/weather"));
+        register(new ToolEndpoint("weather-query", "http://localhost:8081/demo08/tools/weather"));
     }
 
     public void register(ToolEndpoint ep) {
@@ -662,7 +662,7 @@ public class ToolGatewayController {
 # A. 正常调用：网关 → 登记表 → 工具桩
 curl -s -X POST "http://localhost:8081/demo08/tool/invoke" \
   -H "Content-Type: application/json" -H "X-Agent-Id: ops-agent" \
-  -d '{"sessionId":"s-101","toolId":"weather.query","args":{"city":"北京"}}'
+  -d '{"sessionId":"s-101","toolId":"weather-query","args":{"city":"北京"}}'
 # 预期输出（body 是工具桩返回的原始 JSON 字符串——它是"不信任数据"，v5 注入检测的原料；durationMs 为本机小整数，每次不同）：
 # {"success":true,"body":"{\"city\":\"北京\",\"condition\":\"晴\",\"tempC\":26}","error":null,"durationMs":6}
 
@@ -700,7 +700,7 @@ for id in ops-agent data-agent ghost-agent ""; do
   echo -n "X-Agent-Id=[$id] -> "
   curl -s -o /dev/null -w "%{http_code}\n" -X POST "$GW/demo08/tool/invoke" \
     -H "Content-Type: application/json" -H "X-Agent-Id: $id" \
-    -d '{"sessionId":"acc","toolId":"weather.query","args":{"city":"上海"}}'
+    -d '{"sessionId":"acc","toolId":"weather-query","args":{"city":"上海"}}'
 done
 # 预期输出：
 # X-Agent-Id=[ops-agent] -> 200
@@ -710,7 +710,7 @@ done
 
 # 2. 代理闭环：登记的工具经网关拿到结果
 curl -s -X POST "$GW/demo08/tool/invoke" -H "Content-Type: application/json" -H "X-Agent-Id: ops-agent" \
-  -d '{"sessionId":"acc2","toolId":"weather.query","args":{"city":"深圳"}}' | grep -c tempC
+  -d '{"sessionId":"acc2","toolId":"weather-query","args":{"city":"深圳"}}' | grep -c tempC
 # 预期输出：
 # 1
 
@@ -724,7 +724,7 @@ curl -s $GW/demo08/audit/events | grep -o '"outcome":"[A-Z]*"' | sort | uniq -c
 # 4. 延迟基线（学习态粗测）：经网关 vs 直连桩，差值即网关新增延迟
 curl -s -o /dev/null -w "经网关 %{time_total}s\n" -X POST "$GW/demo08/tool/invoke" \
   -H "Content-Type: application/json" -H "X-Agent-Id: ops-agent" \
-  -d '{"sessionId":"lat","toolId":"weather.query","args":{"city":"广州"}}'
+  -d '{"sessionId":"lat","toolId":"weather-query","args":{"city":"广州"}}'
 curl -s -o /dev/null -w "直连桩 %{time_total}s\n" -X POST "$GW/demo08/tools/weather" \
   -H "Content-Type: application/json" -d '{"city":"广州"}'
 # 预期输出（量级示意，本机实测；两者差值 < 50ms 即合理——v1 无检测逻辑，生产态压测基线见 §5.3）：

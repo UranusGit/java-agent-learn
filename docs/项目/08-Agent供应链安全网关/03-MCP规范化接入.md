@@ -245,9 +245,9 @@ public class AgentScopedToolProvider {
         this.admissionService = admissionService;
         this.connections = connections;
         // 示例映射（v3；生产由发现服务填充）
-        serverByTool.put("weather.query", "saas-weather");
-        serverByTool.put("fs.read", "internal-fs");
-        serverByTool.put("web.search", "sandbox-community");
+        serverByTool.put("weather-query", "saas-weather");
+        serverByTool.put("fs-read", "internal-fs");
+        serverByTool.put("web-search", "sandbox-community");
     }
 
     public List<GatewayProxyTool> toolsFor(AgentPrincipal agent) {
@@ -433,7 +433,7 @@ curl -sk --cert ops-agent.pem --key ops-agent.key \
 curl -sk --cert ops-agent.pem --key ops-agent.key \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"weather.query","arguments":{"city":"北京"}}}' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"weather-query","arguments":{"city":"北京"}}}' \
   https://localhost:8443/mcp
 
 # K. 无 token / 过期 token / 错 scope 各一次
@@ -454,8 +454,8 @@ assertTrue(policy.fieldAllowed("city"));
 
 | # | 操作 | 预期（PASS 判据） |
 |---|------|------------------|
-| 1 | 材料 J 的 tools/list（PRODUCTION Agent） | 目录含 weather.query/fs.read/web.search（粗粒度授权放行的子集） |
-| 2 | 用 TESTING Agent 证书重复 tools/list | 目录**不含** C 级 web.search（`authorizationAllows` 生效，per-agent 差异） |
+| 1 | 材料 J 的 tools/list（PRODUCTION Agent） | 目录含 weather-query/fs-read/web-search（粗粒度授权放行的子集） |
+| 2 | 用 TESTING Agent 证书重复 tools/list | 目录**不含** C 级 web-search（`authorizationAllows` 生效，per-agent 差异） |
 | 3 | 材料 J 的 tools/call | 走 `GatewayProxyTool` → `McpSyncClient.callTool` 返回真实结果；审计表新增 STARTED+COMPLETED |
 | 4 | 材料 K | 无 token→401；过期 token→401；scope 缺 `tools:invoke`→403（OAuth 资源服务器生效） |
 | 5 | 上文单测 5 条 | 全部通过（默认拒绝 + 白名单 + DLP 字段） |
