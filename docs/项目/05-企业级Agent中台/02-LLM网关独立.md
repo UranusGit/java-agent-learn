@@ -85,10 +85,11 @@ demo.demo05
     │   └── CredentialController.java       # 步骤 4：/demo05/gateway/credentials 凭证签发端点
     ├── service/                            # 第一层：编排主类——把"验签→路由→计量→转发"串起来，只此一类
     │   └── LlmGatewayService.java          # 步骤 2 骨架（透传）→ 3/4/6/7 增量演化（整方法替换）
-    ├── auth/                               # 第二层·凭证域：验签/签发/鉴权错误体——围绕"一张凭证"的全部角色类
+    ├── auth/                               # 第二层·凭证域：验签与签发——围绕"一张凭证"的行为角色类
     │   ├── CredentialVerifier.java         # 步骤 3：短期凭证验签
-    │   ├── GatewayError.java               # 步骤 3：网关错误体（401 响应用）
     │   └── CredentialIssuer.java           # 步骤 4：凭证签发（15 分钟 TTL）
+    ├── error/                              # 公共目录：网关全域共用的错误响应体（不属任何业务域）
+    │   └── GatewayError.java               # 步骤 3：网关错误体（401 响应用，透传/凭证两端点共用）
     ├── route/                              # 第二层·路由域：按业务线选供应商/模型——决策器与决策结果
     │   ├── ModelRoute.java                 # 步骤 7：一次路由决策的结果
     │   └── ModelRouter.java                # 步骤 7：按业务线查路由表
@@ -97,7 +98,7 @@ demo.demo05
         └── UsageMeter.java                 # 步骤 6b：透传流窥探 + 尾帧解析 + 落账（计量域算子，Usage=业务+Meter=角色）
 ```
 
-> 三个口径先说清：①**包间**（gateway ↔ platform 等兄弟包）依旧零 Java 依赖——业务侧（platform 包）经 OpenAI 客户端 base-url **HTTP 自环**调用它，未来拆进程时 URL 改指网关进程即可，通信形态就是拆分后的真实形态；**包内**的功能目录之间是普通 Java 子包引用——`service/` 编排主类引用 auth/route/metrics 里的类时**跨子包必须显式 import**（每步代码块里会给齐）。②第二层聚合目录按语义域聚同类：一个域的角色类同住一个目录（auth/ 的验签+签发+错误体、metrics/ 的上下文+计量算子），类名=业务+角色、不带第一层固定后缀词。③本篇网关没有装配类，暂不建 `config/` 目录——功能目录按需出现（见 [00-需求分析与架构设计 §3.1]），后续迭代网关需要 Bean 装配时再建。
+> 四个口径先说清：①**包间**（gateway ↔ platform 等兄弟包）依旧零 Java 依赖——业务侧（platform 包）经 OpenAI 客户端 base-url **HTTP 自环**调用它，未来拆进程时 URL 改指网关进程即可，通信形态就是拆分后的真实形态；**包内**的功能目录之间是普通 Java 子包引用——`service/` 编排主类引用 auth/route/metrics 里的类时**跨子包必须显式 import**（每步代码块里会给齐）。②第二层聚合目录按语义域聚同类：一个域的角色类同住一个目录（auth/ 的验签+签发、metrics/ 的上下文+计量算子），类名=业务+角色、不带第一层固定后缀词。③**跨域共用的公共组件按公共角色建目录**（如 error/）——"错误响应"属网关全域而非任何业务域，公共类不塞进业务域聚合目录。④本篇网关没有装配类，暂不建 `config/` 目录——功能目录按需出现（见 [00-需求分析与架构设计 §3.1]），后续迭代网关需要 Bean 装配时再建。
 
 ---
 
@@ -264,7 +265,7 @@ data:[DONE]
 
 ### 步骤 3：验签（伪凭证一律拒之门外）
 
-**为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `businessLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**业务线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，业务线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**落位说明**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器、错误体一起落独立功能目录 `auth/`（目录名与类角色呼应），从本步起 `service/` 里的 LlmGatewayService 引用它就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
+**为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `businessLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**业务线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，业务线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**落位说明**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器同落凭证域目录 `auth/`（目录名与类角色呼应）；错误体 `GatewayError` 则**不进 auth/**——它被透传与凭证两端点跨域共用，"错误响应"属网关全域，按公共组件落 `error/` 目录（见下方该类块）。从本步起 `service/` 里的 LlmGatewayService 引用验签器就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
 
 `demo/demo05/gateway/auth/CredentialVerifier.java`（角色目录：凭证验签落 `auth/`）：
 
@@ -324,10 +325,10 @@ public class CredentialVerifier {
 }
 ```
 
-`demo/demo05/gateway/auth/GatewayError.java`（网关错误体：401 响应的 JSON 载荷，record 序列化生成，零手写 JSON；它表达的只有鉴权错误，落 `auth/` 角色目录）：
+`demo/demo05/gateway/error/GatewayError.java`（网关错误体：401 响应的 JSON 载荷，record 序列化生成，零手写 JSON。**落位判定：公共组件**——它被透传端点与凭证端点两个域共用作错误响应，"错误"语义属于网关全域而非凭证域，按公共角色建 `error/` 目录，不塞进任何业务域聚合目录）：
 
 ```java
-package demo.demo05.gateway.auth;
+package demo.demo05.gateway.error;
 
 /** 网关错误体（步骤 4 的凭证端点复用）。 */
 public record GatewayError(String error) {}
@@ -393,12 +394,12 @@ public class LlmGatewayService {
 }
 ```
 
-`demo/demo05/gateway/controller/LlmGatewayController.java` **整类替换为**（新增 `@ExceptionHandler`：SecurityException → 401 + GatewayError JSON；JSON 载荷由 record 经 Jackson 序列化，零手写字符串。注意 import 区：错误体已落 `auth/` 子包）：
+`demo/demo05/gateway/controller/LlmGatewayController.java` **整类替换为**（新增 `@ExceptionHandler`：SecurityException → 401 + GatewayError JSON；JSON 载荷由 record 经 Jackson 序列化，零手写字符串。注意 import 区：错误体落 `error/` 公共目录）：
 
 ```java
 package demo.demo05.gateway.controller;
 
-import demo.demo05.gateway.auth.GatewayError;   // ★ 本步新增：错误体落 auth/ 角色目录，controller 跨子包引用需显式 import
+import demo.demo05.gateway.error.GatewayError;   // ★ 本步新增：错误体是跨端点共用组件，落 error/ 公共目录，跨子包引用需显式 import
 import demo.demo05.gateway.service.LlmGatewayService;
 
 import org.springframework.core.io.buffer.DataBuffer;
@@ -515,13 +516,13 @@ public class CredentialIssuer {
 }
 ```
 
-`demo/demo05/gateway/controller/CredentialController.java`（端点薄壳落 `controller/`；签发器在 `auth/` 目录，controller → auth 跨子包引用、import 显式。有了这个端点，你就能用 curl 直接做接口级配额测试与并发压测，对齐接口测试习惯）：
+`demo/demo05/gateway/controller/CredentialController.java`（端点薄壳落 `controller/`；签发器在 `auth/`、错误体在 `error/`，两处跨子包引用、import 显式。有了这个端点，你就能用 curl 直接做接口级配额测试与并发压测，对齐接口测试习惯）：
 
 ```java
 package demo.demo05.gateway.controller;
 
 import demo.demo05.gateway.auth.CredentialIssuer;
-import demo.demo05.gateway.auth.GatewayError;
+import demo.demo05.gateway.error.GatewayError;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -1122,7 +1123,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 
 | # | 动作 | 说明 |
 |---|------|------|
-| 1 | `gateway` 包整体搬入独立工程 | controller/service/auth/route/metrics 五个子包全部原样带走（含包内 import），独立端口启动 |
+| 1 | `gateway` 包整体搬入独立工程 | controller/service/auth/error/route/metrics 六个子包全部原样带走（含包内 import），独立端口启动 |
 | 2 | 业务侧 base-url：`http://localhost:8081/demo05/gateway` → `http://gateway-host:port/demo05/gateway` | 只换主机端口，路径前缀不变；Java 代码零变更——ADR-005 的兑现（步骤 5 只改过一次 yaml，这次是第二次也是最后一次） |
 | 3 | 密钥分布收紧 | 业务进程 env 只剩 `GATEWAY_ADMIN_KEY`（+短期凭证）；供应商 Key 只在网关进程（验收标准 3） |
 | 4 | `/actuator/metrics` 改从网关进程查 | 计量端点随 gateway 包走；Prometheus 抓取 v5 引入 |
