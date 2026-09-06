@@ -75,28 +75,29 @@ flowchart LR
 
 ## 4. 步骤流（抄一步、跑一步）
 
-本篇结束时你会建成的 gateway 包（**代码按步骤逐步出现，不要提前抄**；目录按角色细分——`service/` 只放编排主类，角色鲜明的非编排类落独立功能目录、目录名与类角色呼应；record 载荷类跟随唯一消费者内嵌，不单独占目录）：
+本篇结束时你会建成的 gateway 包（**代码按步骤逐步出现，不要提前抄**；落位双层口径——第一层：固定后缀类后缀即目录（`XxxController`→`controller/`、`XxxService`→`service/`）；第二层：非固定后缀角色类按语义域聚合（类名=业务+角色，聚合目录内禁携固定后缀词））：
 
 ```
 demo.demo05
 └── gateway/                                # LLM 网关模块：收口全部供应商调用（鉴权/计量/路由）
-    ├── controller/                         # 网关对外 HTTP 壳：只做参数接收与转发，零业务逻辑
+    ├── controller/                         # 第一层：网关对外 HTTP 壳，只做参数接收与转发，零业务逻辑
     │   ├── LlmGatewayController.java       # 步骤 2：/demo05/gateway/chat/completions 透传端点 → 6a 加 model 参数
     │   └── CredentialController.java       # 步骤 4：/demo05/gateway/credentials 凭证签发端点
-    ├── service/                            # 编排主类：只放把"验签→路由→计量→转发"串起来的 LlmGatewayService，不再收留其他角色类
+    ├── service/                            # 第一层：编排主类——把"验签→路由→计量→转发"串起来，只此一类
     │   └── LlmGatewayService.java          # 步骤 2 骨架（透传）→ 3/4/6/7 增量演化（整方法替换）
-    ├── auth/                               # 凭证鉴权：验签/签发/错误体——围绕"一张凭证"的全部角色类
+    ├── auth/                               # 第二层·凭证域：验签/签发/鉴权错误体——围绕"一张凭证"的全部角色类
     │   ├── CredentialVerifier.java         # 步骤 3：短期凭证验签
     │   ├── GatewayError.java               # 步骤 3：网关错误体（401 响应用）
     │   └── CredentialIssuer.java           # 步骤 4：凭证签发（15 分钟 TTL）
-    ├── route/                              # 模型路由：按业务线选供应商/模型
+    ├── route/                              # 第二层·路由域：按业务线选供应商/模型——决策器与决策结果
     │   ├── ModelRoute.java                 # 步骤 7：一次路由决策的结果
     │   └── ModelRouter.java                # 步骤 7：按业务线查路由表
-    └── metrics/                            # 计量归因：归因标签的载体与算子
-        └── GatewayContext.java             # 步骤 6a：归因标签上下文（显式传参，禁 ThreadLocal）
+    └── metrics/                            # 第二层·计量归因域：归因标签载体 + 流式 usage 计量
+        ├── GatewayContext.java             # 步骤 6a：归因标签上下文（显式传参，禁 ThreadLocal）
+        └── UsageMeter.java                 # 步骤 6b：透传流窥探 + 尾帧解析 + 落账（计量域算子，Usage=业务+Meter=角色）
 ```
 
-> 两个口径先说清：①**包间**（gateway ↔ platform 等兄弟包）依旧零 Java 依赖——业务侧（platform 包）经 OpenAI 客户端 base-url **HTTP 自环**调用它，未来拆进程时 URL 改指网关进程即可，通信形态就是拆分后的真实形态；**包内**的角色目录之间是普通 Java 子包引用——`service/` 编排主类引用 auth/route/metrics 里的类时**跨子包必须显式 import**（每步代码块里会给齐）。②本篇网关没有装配类，暂不建 `config/` 目录——功能目录按需出现（见 [00-需求分析与架构设计 §3.1]），后续迭代网关需要 Bean 装配时再建。
+> 三个口径先说清：①**包间**（gateway ↔ platform 等兄弟包）依旧零 Java 依赖——业务侧（platform 包）经 OpenAI 客户端 base-url **HTTP 自环**调用它，未来拆进程时 URL 改指网关进程即可，通信形态就是拆分后的真实形态；**包内**的功能目录之间是普通 Java 子包引用——`service/` 编排主类引用 auth/route/metrics 里的类时**跨子包必须显式 import**（每步代码块里会给齐）。②第二层聚合目录按语义域聚同类：一个域的角色类同住一个目录（auth/ 的验签+签发+错误体、metrics/ 的上下文+计量算子），类名=业务+角色、不带第一层固定后缀词。③本篇网关没有装配类，暂不建 `config/` 目录——功能目录按需出现（见 [00-需求分析与架构设计 §3.1]），后续迭代网关需要 Bean 装配时再建。
 
 ---
 
@@ -514,7 +515,7 @@ public class CredentialIssuer {
 }
 ```
 
-`demo/demo05/gateway/controller/CredentialController.java`（注解式薄壳；签发器在 `auth/` 目录，controller → auth 跨子包引用、import 显式）：
+`demo/demo05/gateway/controller/CredentialController.java`（端点薄壳落 `controller/`；签发器在 `auth/` 目录，controller → auth 跨子包引用、import 显式。有了这个端点，你就能用 curl 直接做接口级配额测试与并发压测，对齐接口测试习惯）：
 
 ```java
 package demo.demo05.gateway.controller;
@@ -545,7 +546,9 @@ public class CredentialController {
     @PostMapping
     public Mono<ResponseEntity<?>> issue(@RequestBody IssueRequest req) {
         return issuer.issue(req.businessLine(), req.longTermKey())
-                .map(ResponseEntity::ok)
+                // 显式类型见证：成功分支（ResponseEntity<Credential>）与失败分支（ResponseEntity<GatewayError>）
+                // 统一到 ResponseEntity<?>——直接写 map(ResponseEntity::ok) 两分支泛型不兼容，编译不过
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
                 .onErrorResume(SecurityException.class, e -> Mono.just(
                         ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                                 .body(new GatewayError(e.getMessage()))));
@@ -663,9 +666,9 @@ data:{"delta":"助手。"}
 
 ### 步骤 6a：请求计数（归因标签从此有载体）
 
-**为什么**（三问）：①`GatewayContext` 是干什么的？——一次网关调用要打上归因标签（业务线/模型/供应商），这个类把这些标签收敛到一个对象里，贯穿转发与计量全程。②为什么此刻需要？——v1 里 LLM 调用散在三处，没有统一归因载体；网关收口后所有调用经过同一个入口，才第一次"有地方"放这些标签。③为什么这么写？——普通 Web MVC 里可以用 ThreadLocal 存请求级状态，但 **WebFlux 铁律禁止 ThreadLocal**（一个 EventLoop 线程交替处理多个请求），所以用**显式参数传递**的不可变上下文对象，随调用链一路传下去。`model` 标签本步先不挂——路由落地（步骤 7）后以改写结果为准，届时追加。
+**为什么**（三问）：①`GatewayContext` 是干什么的？——一次网关调用要打上归因标签（业务线/模型/供应商），这个类把这些标签收敛到一个对象里，贯穿转发与计量全程。②为什么此刻需要？——v1 里 LLM 调用散在三处，没有统一归因载体；网关收口后所有调用经过同一个入口，才第一次"有地方"放这些标签。③为什么这么写？——普通 Web MVC 里可以用 ThreadLocal 存请求级状态，但 **WebFlux 铁律禁止 ThreadLocal**（一个 EventLoop 线程交替处理多个请求），所以用**显式参数传递**的不可变上下文对象，随调用链一路传下去。**落位说明**：归因标签载体是计量域角色类——Context 非固定后缀词，落第二层聚合目录 `metrics/`（与 6b 的计量算子 `UsageMeter` 同域）。`model` 标签本步先不挂——路由落地（步骤 7）后以改写结果为准，届时追加。
 
-`demo/demo05/gateway/metrics/GatewayContext.java`（归因标签是计量口径的一部分，落 `metrics/` 角色目录；本篇的 usage 窥探算子是 service 内私有方法，若后续独立成类也落这里）：
+`demo/demo05/gateway/metrics/GatewayContext.java`（归因标签是计量口径的一部分，落 `metrics/` 角色目录；6b 的 usage 计量算子 `UsageMeter` 也落这里——同一计量语义域的两个角色类同住）：
 
 ```java
 package demo.demo05.gateway.metrics;
@@ -775,26 +778,45 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 
 ### 步骤 6b：usage 窥探（流式尾包帧捕获——网关最难点）
 
-**为什么**：最难的不是转发是**流式计量**：SSE 响应必须边收边转发（不能等收完再给客户端，那就不是流式了），而 usage 在**流的最后一帧**——解法是在透传流上挂一个"窥探"算子（`map` 里只看不消费 DataBuffer），`doOnComplete` 时落账、`doOnCancel`（客户端断连）时记"计量丢失"。**DataBuffer 是引用计数对象，绝不能 `read()` 消费**（会移动读指针导致下游拿不到数据），窥探用 `asByteBuffer().duplicate()` 共享副本。
+**为什么**（先答三问）：最难的不是转发是**流式计量**：SSE 响应必须边收边转发（不能等收完再给客户端，那就不是流式了），而 usage 在**流的最后一帧**——解法是在透传流上挂一个"窥探"算子（`map` 里只看不消费 DataBuffer），`doOnComplete` 时落账、`doOnCancel`（客户端断连）时记"计量丢失"。①`UsageMeter` 是干什么的？——计量域角色类：把"帧窥探、尾帧解析、落账"三件事收进一个类，编排主类只需把上游流包一层。②为什么是独立类而不是往 service 里加几个方法？——§3 职责表里"usage 流式计量"是与转发并列的独立职责域；编排主类的定义是把验签/路由/转发串成主链，塞进几十行计量实现会让 service 变成"什么都管"——按双层规则，非固定后缀角色类按语义域落聚合目录，窥探/解析/落账的语义域是计量 → `metrics/`（与 `GatewayContext` 同目录；类名 `UsageMeter` = 业务 Usage + 角色 Meter，Meter 非固定后缀词）。③为什么这么写？——**DataBuffer 是引用计数对象，绝不能 `read()` 消费**（会移动读指针导致下游拿不到数据），窥探用 `asByteBuffer().duplicate()` 共享副本；`ObjectMapper` 由 Boot 自动装配为单例 Bean，`UsageMeter`（解析尾帧）与编排类（步骤 7 的 model 改写）各自注入同一 Bean、互不共享状态。
 
-`demo/demo05/gateway/service/LlmGatewayService.java` 的 `passthrough` 方法**整方法替换为**（追加 `GatewayContext ctx` 参数，响应体包上窥探算子）：
+`demo/demo05/gateway/metrics/UsageMeter.java`（计量域算子类骨架：公开入口只有一个 `wrap`——把窥探/解析/落账全部收在自己身后）：
 
 ```java
-    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody, GatewayContext ctx) {
-        Flux<DataBuffer> upstream = webClient.post()
-                .uri(UPSTREAM_CHAT)
-                .headers(h -> h.setBearerAuth(System.getenv("DEEPSEEK_API_KEY")))
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(requestBody)
-                .retrieve()
-                .bodyToFlux(DataBuffer.class);
-        return Mono.just(ResponseEntity.ok()
-                .contentType(MediaType.TEXT_EVENT_STREAM)
-                .body(usageMeteringInterceptor(upstream, ctx)));
+package demo.demo05.gateway.metrics;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
+
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import io.micrometer.core.instrument.MeterRegistry;
+
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.stereotype.Component;
+
+import reactor.core.publisher.Flux;
+
+/**
+ * 流式 usage 计量（计量域角色类）：透传流上挂"帧窥探"，捕获流式尾包的 usage 帧并按
+ * gen_ai 语义约定落账。独立于转发编排——编排主类只需把上游流包一层。
+ */
+@Component
+public class UsageMeter {
+
+    private final MeterRegistry meterRegistry;
+    private final ObjectMapper objectMapper;
+
+    public UsageMeter(MeterRegistry meterRegistry, ObjectMapper objectMapper) {
+        this.meterRegistry = meterRegistry;
+        this.objectMapper = objectMapper;
     }
 
-    /** usage 计量：透传流上挂"帧窥探"，捕获流式尾包的 usage 帧（网关最难点）。 */
-    private Flux<DataBuffer> usageMeteringInterceptor(Flux<DataBuffer> body, GatewayContext ctx) {
+    /** 包装上游透传流：只窥探不消费；正常完成落账、断连记"计量丢失"（ADR-006）。 */
+    public Flux<DataBuffer> wrap(Flux<DataBuffer> body, GatewayContext ctx) {
         AtomicReference<Usage> usageRef = new AtomicReference<>();
         return body
                 .map(buffer -> {
@@ -806,33 +828,12 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
                 .doOnCancel(() -> recordUsage(ctx, usageRef.get(), false));    // 断连：没拿到 usage 记丢失
     }
 
+    /** 一次尾包 usage 帧的解析结果（嵌套 record，唯一消费者是本类）。 */
     record Usage(long promptTokens, long completionTokens) {}
+}
 ```
 
-同时 `proxy` 中的调用点同步改为 `passthrough(requestBody, ctx)`（步骤 6a 的版本里已构造 ctx，只是传参多一项）。
-
-`demo/demo05/gateway/service/LlmGatewayService.java` **类内追加三个方法与 ObjectMapper 注入**（`usage` 帧的 JSON 解析就是 ObjectMapper 的消费方，步骤 7 的 model 改写还会复用）——构造器块再次**整块替换为**：
-
-```java
-    private final WebClient webClient;
-    private final CredentialVerifier credentialVerifier;
-    private final MeterRegistry meterRegistry;
-    private final ObjectMapper objectMapper;
-
-    public LlmGatewayService(WebClient.Builder webClientBuilder,
-                             CredentialVerifier credentialVerifier,
-                             MeterRegistry meterRegistry,
-                             ObjectMapper objectMapper) {
-        this.webClient = webClientBuilder.build();
-        this.credentialVerifier = credentialVerifier;
-        this.meterRegistry = meterRegistry;
-        this.objectMapper = objectMapper;
-    }
-```
-
-（import 补 `tools.jackson.core.JacksonException`、`tools.jackson.databind.JsonNode`、`tools.jackson.databind.ObjectMapper`、`java.nio.ByteBuffer`、`java.nio.charset.StandardCharsets`、`java.util.concurrent.atomic.AtomicReference`。）
-
-类内追加三个私有方法：
+类内**追加三个私有方法**（窥探、解析、落账——`GatewayContext` 与本类同在 metrics/ 目录，同包互引无需 import）：
 
 ```java
     /** Buffer 窥探：DataBuffer 是引用计数对象，不得消费（read 会移动读指针）。 */
@@ -877,7 +878,47 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
     }
 ```
 
-**ADR-006**：usage 以流式尾包帧为准；断连拿不到 usage 时记"计量丢失"事件并告警——**不做估算兜底**（估算数据进入财务报表后无法审计）。gen_ai 语义约定详见 [教程 02-SpringAI核心机制/04-结构化输出 §gen_ai 语义约定详解] 与 [教程 03-React前端与AgenticUI/03-Agentic-UI设计 §Token 计量指标体系]；网关本地 `Usage` record 只归因 input/output，若需把前缀缓存命中纳入成本归因，可对接 Spring AI 的 `org.springframework.ai.chat.metadata.Usage`（`getCacheReadInputTokens()/getCacheWriteInputTokens()`）。
+计量算子就位，编排类只剩包一层。`demo/demo05/gateway/service/LlmGatewayService.java` 的 `passthrough` 方法**整方法替换为**（追加 `GatewayContext ctx` 参数，响应体交给 `UsageMeter.wrap`——窥探/解析/落账的细节全部不进编排类）：
+
+```java
+    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody, GatewayContext ctx) {
+        Flux<DataBuffer> upstream = webClient.post()
+                .uri(UPSTREAM_CHAT)
+                .headers(h -> h.setBearerAuth(System.getenv("DEEPSEEK_API_KEY")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(requestBody)
+                .retrieve()
+                .bodyToFlux(DataBuffer.class);
+        return Mono.just(ResponseEntity.ok()
+                .contentType(MediaType.TEXT_EVENT_STREAM)
+                .body(usageMeter.wrap(upstream, ctx)));   // ★ 本步修改：原为 .body(upstream) 原样直推——响应体换成计量包装后的流
+    }
+```
+
+同时 `proxy` 中的调用点同步改为 `passthrough(requestBody, ctx)`（步骤 6a 的版本里已构造 ctx，只是传参多一项）。
+
+`demo/demo05/gateway/service/LlmGatewayService.java` 的构造器块**整块替换为**（新增 `UsageMeter` 字段与参数——计量算子随编排主链注入）：
+
+```java
+    private final WebClient webClient;
+    private final CredentialVerifier credentialVerifier;
+    private final MeterRegistry meterRegistry;
+    private final UsageMeter usageMeter;   // ★ 本步新增：流式 usage 计量算子（metrics/ 角色目录）
+
+    public LlmGatewayService(WebClient.Builder webClientBuilder,
+                             CredentialVerifier credentialVerifier,
+                             MeterRegistry meterRegistry,
+                             UsageMeter usageMeter) {
+        this.webClient = webClientBuilder.build();
+        this.credentialVerifier = credentialVerifier;
+        this.meterRegistry = meterRegistry;
+        this.usageMeter = usageMeter;
+    }
+```
+
+（import 补 `demo.demo05.gateway.metrics.UsageMeter`——计量算子落 metrics/ 角色目录，service 跨子包引用需显式 import；Jackson 与 Buffer 窥探相关的 import 全部随 `UsageMeter` 走，编排类本步**不需要**任何新增 Jackson import。）
+
+**ADR-006**：usage 以流式尾包帧为准；断连拿不到 usage 时记"计量丢失"事件并告警——**不做估算兜底**（估算数据进入财务报表后无法审计）。gen_ai 语义约定详见 [教程 02-SpringAI核心机制/04-结构化输出 §gen_ai 语义约定详解] 与 [教程 03-React前端与AgenticUI/03-Agentic-UI设计 §Token 计量指标体系]；`UsageMeter` 的嵌套 `Usage` record 只归因 input/output，若需把前缀缓存命中纳入成本归因，可对接 Spring AI 的 `org.springframework.ai.chat.metadata.Usage`（`getCacheReadInputTokens()/getCacheWriteInputTokens()`）。
 
 **✅ 立即验证**：
 
@@ -962,31 +1003,34 @@ public class ModelRouter {
 
 > **初学者实操提示**：路由表里的 `vllm/internal-chat`（数据线走内部自建模型）是生产态的示例。你本地多半没有 vLLM——学习态把 `da` 那行改成 DeepSeek 或另一个你真实持有 Key 的供应商即可（比如把 `endpoint` 换成 `https://api.deepseek.com/v1`、`modelName` 换成 `deepseek-chat`、`keyEnvVar` 保持 `DEEPSEEK_API_KEY`）。路由表的结构与替换机制才是知识点，表内容随你的真实资源而定。
 
-`demo/demo05/gateway/service/LlmGatewayService.java` **最终改造**，按序三块（构造器块整块替换 → `proxy` 整方法替换 → 类内追加两个方法；同时**删除** `UPSTREAM_CHAT` 常量与 `passthrough`/`usageMeteringInterceptor` 之外的旧转发路径——固定上游被路由接管）：
+`demo/demo05/gateway/service/LlmGatewayService.java` **最终改造**，按序三块（构造器块整块替换 → `proxy` 整方法替换 → 类内追加两个方法；同时**删除** `UPSTREAM_CHAT` 常量与 `passthrough` 方法——固定上游被路由接管；`usageMeter.wrap` 的调用点随 `proxy` 替换同步更新，6b 的计量能力不回退）：
 
-构造器块**整块替换为**（新增 `ModelRouter` 字段与参数）：
+构造器块**整块替换为**（新增 `ObjectMapper` 与 `ModelRouter` 字段与参数——前者供 `rewriteModel` 改写请求体，后者是路由决策器；6b 起尾帧解析归 `UsageMeter`，编排类到本步才第一次需要 Jackson）：
 
 ```java
     private final WebClient webClient;
     private final CredentialVerifier credentialVerifier;
     private final MeterRegistry meterRegistry;
-    private final ObjectMapper objectMapper;
-    private final ModelRouter modelRouter;
+    private final UsageMeter usageMeter;
+    private final ObjectMapper objectMapper;      // ★ 本步新增：rewriteModel 改写请求体用
+    private final ModelRouter modelRouter;        // ★ 本步新增：路由决策器（route/ 角色目录）
 
     public LlmGatewayService(WebClient.Builder webClientBuilder,
                              CredentialVerifier credentialVerifier,
                              MeterRegistry meterRegistry,
+                             UsageMeter usageMeter,
                              ObjectMapper objectMapper,
                              ModelRouter modelRouter) {
         this.webClient = webClientBuilder.build();
         this.credentialVerifier = credentialVerifier;
         this.meterRegistry = meterRegistry;
+        this.usageMeter = usageMeter;
         this.objectMapper = objectMapper;
         this.modelRouter = modelRouter;
     }
 ```
 
-（import 补 `demo.demo05.gateway.route.ModelRouter` 与 `demo.demo05.gateway.route.ModelRoute`——路由两类落 route/ 角色目录，service 跨子包引用需显式 import。）
+（import 补 `demo.demo05.gateway.route.ModelRouter` 与 `demo.demo05.gateway.route.ModelRoute`——路由两类落 route/ 角色目录，service 跨子包引用需显式 import；另补 `tools.jackson.databind.ObjectMapper`、`tools.jackson.databind.JsonNode`、`tools.jackson.core.JacksonException`——Jackson 三件在本步才进编排类。）
 
 `proxy` 方法**整方法替换为**（请求体缓冲一次：改写 model 字段需要完整 body——响应仍是 SSE 流，不缓冲）：
 
@@ -1009,7 +1053,7 @@ public class ModelRouter {
                     // ③ 转发：注入真实供应商密钥（业务侧永远拿不到）
                     return Mono.just(ResponseEntity.ok()
                             .contentType(MediaType.TEXT_EVENT_STREAM)
-                            .body(usageMeteringInterceptor(
+                            .body(usageMeter.wrap(
                                     fetchUpstream(route, rewriteModel(requestBody, route.modelName())),
                                     ctx)));
                 }));
@@ -1093,7 +1137,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 | 3 | 密钥安全 | 业务进程（含其内存 dump）不含任何供应商 Key；Key 轮换不影响业务 |
 | 4 | 流式计量 | 流式调用（含中途断连）均有计量或计量丢失事件 |
 | 5 | 路由生效 | 数据线路由到廉价模型、客服线路由到 DeepSeek，按配置即时切换 |
-| 6 | 无阻塞 | 网关转发链路零 block（人工核对：`proxy`/`fetchUpstream`/窥探算子上无 `.block()`/`Thread.sleep()`；接口判据：curl 流式响应首个 delta 秒级可见、无整段聚合后一次性吐出） |
+| 6 | 无阻塞 | 网关转发链路零 block（人工核对：`proxy`/`fetchUpstream`/`UsageMeter.wrap` 上无 `.block()`/`Thread.sleep()`；接口判据：curl 流式响应首个 delta 秒级可见、无整段聚合后一次性吐出） |
 
 ### 6.1 全篇回归验证
 
@@ -1113,12 +1157,12 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 | # | 决策 | 理由 |
 |---|------|------|
 | ADR-005 | 网关对外暴露 OpenAI 兼容协议 | 业务侧（platform 包）零代码变更完成迁移（步骤 5 实证）；未来换网关实现（LiteLLM/Higress）也平滑 |
-| ADR-006 | usage 计量以"流式尾包帧"为准，缺失时记丢失事件并告警 | 不做估算兜底——估算数据进入财务报表后无法审计（步骤 6b 的 `usageMeteringInterceptor`） |
+| ADR-006 | usage 计量以"流式尾包帧"为准，缺失时记丢失事件并告警 | 不做估算兜底——估算数据进入财务报表后无法审计（步骤 6b 的 `UsageMeter`） |
 | ADR-007 | 短期凭证 15 分钟 | 与教程 02-SpringAI核心机制/07-MCP协议 的 Credential Vault 方案闭环（本版本网关侧换取真实 Key），权衡安全时效与签发开销（步骤 4 的 `TTL_MILLIS` 常量） |
 
 ### 7.1 本节核对（ADR）
 
-- 三条 ADR 各自可回指正文落点：ADR-005→步骤 5 零代码变更、ADR-006→步骤 6b `usageMeteringInterceptor`、ADR-007→步骤 4 TTL 常量 15 分钟。
+- 三条 ADR 各自可回指正文落点：ADR-005→步骤 5 零代码变更、ADR-006→步骤 6b `UsageMeter`、ADR-007→步骤 4 TTL 常量 15 分钟。
 - 编号 ADR-005~007 与 [13-ADR架构决策记录] 总索引不冲突。
 
 ## 8. v2 的痛点（驱动下一迭代）
