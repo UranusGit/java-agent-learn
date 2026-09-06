@@ -502,10 +502,12 @@ import reactor.core.publisher.Flux;
 @Service
 public class ChatService {
 
+    // ★ 本步新增：会话记忆两个依赖（步骤 3 的版本没有它们）
     private final ChatClient client;
     private final SessionMemory sessionMemory;
     private final ChatMemory chatMemory;
 
+    // ★ 本步修改：构造器参数增加 sessionMemory、chatMemory 两项（步骤 3 只有 client 一个参数）
     public ChatService(ChatClient client, SessionMemory sessionMemory, ChatMemory chatMemory) {
         this.client = client;
         this.sessionMemory = sessionMemory;
@@ -518,6 +520,7 @@ public class ChatService {
                 .prompt()
                 .system(resolveSystemPrompt(businessLine))
                 .advisors(a -> a
+                        // ★ 本步新增：以下 advisors(...) + param(...) 三行，把记忆 Advisor 挂到请求链（步骤 3 没有这个 advisors 块）
                         // ⚠ 记忆 Advisor 必须显式挂载：2.0.0 的自动配置只装配 ChatMemory Bean，
                         // 不会自动把 MessageChatMemoryAdvisor 挂到 ChatClient（javap 实证）
                         .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
@@ -718,6 +721,7 @@ import java.util.List;
 @Service
 public class ChatService {
 
+    // ★ 本步新增：toolRegistry 字段与构造器第 4 个参数（步骤 4 版本只有前三个）
     private final ChatClient client;
     private final SessionMemory sessionMemory;
     private final ChatMemory chatMemory;
@@ -731,6 +735,7 @@ public class ChatService {
         this.toolRegistry = toolRegistry;
     }
 
+    // ★ 本步修改：方法签名增加第 5 个参数 enabledTools（步骤 4 版本只有 4 个参数）
     public Flux<ServerSentEvent<AgentEvent>> chat(String businessLine, String sessionId,
                                                   String userId, String message,
                                                   List<String> enabledTools) {
@@ -741,6 +746,7 @@ public class ChatService {
                         .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build()) // 记忆 Advisor 显式挂载（见步骤 4 说明）
                         .param(ChatMemory.CONVERSATION_ID,
                                 sessionMemory.conversationId(businessLine, sessionId)))
+                // ★ 本步新增：挂接本线已注册的远程工具（步骤 4 版本没有这一行）
                 .tools(toolRegistry.resolve(businessLine, enabledTools))
                 .user(message)
                 .stream()
@@ -788,11 +794,13 @@ public class ChatController {
         this.chat = chat;
     }
 
+    // ★ 本步修改：ChatRequest 增加第 5 个字段 enabledTools（步骤 3 版本只有 4 个字段）
     public record ChatRequest(String businessLine, String sessionId,
                               String userId, String message,
                               List<String> enabledTools) {
     }
 
+    // ★ 本步修改：chat.chat(...) 调用末尾透传 req.enabledTools()（步骤 3 版本只传 4 个参数）
     @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
         return chat.chat(req.businessLine(), req.sessionId(), req.userId(),
@@ -956,6 +964,7 @@ curl http://localhost:8081/demo05/toolhub/tools
     private String resolveSystemPrompt(String businessLine) {
         return switch (businessLine) {
             case "da" -> "你是数据分析助手，只执行只读 SQL 查询并解释结果。";
+            // ★ 本步新增：cs、km 两个分支（此前只有 da + default）
             case "cs" -> "你是客服助手，处理咨询与工单。";
             case "km" -> "你是知识管理助手，基于内部文档回答。";
             default -> "你是通用助手。";
