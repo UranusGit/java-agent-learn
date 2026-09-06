@@ -48,6 +48,7 @@
 - **WebFlux 铁律**：禁止 ThreadLocal 传递请求上下文（用 Reactor Context）；禁止在 EventLoop 上 block/Thread.sleep；Redis 用 ReactiveRedisTemplate
 - **配置键基准**：`spring.ai.chat.observations.log-prompt|log-completion|include-error-logging`（无 `include-prompt-content`）；`spring.ai.tools.observations.include-content`；`spring.ai.mcp.client.streamable-http.connections.<name>.url`；无 `spring.ai.tool-calling.*`
 - **Observation 基准**：领域上下文是 `ToolCallingObservationContext`（非 `ToolObservationContext`）；`Observation.Context` 无 `getDuration()/getTraceId()`（时长用 `ctx.put/get(Object)` 计时，TraceId 用 `Tracer.currentSpan()`）
+- **工具命名规范（2026-09-06 400 实证）**：自定义工具名会原样作为 `tools[].function.name` 发给 OpenAI 兼容 API，各供应商普遍校验 `^[a-zA-Z0-9_-]+$`——**禁止点号**（`sql.query` 直接 400），层级分隔一律用中划线（`sql-query`/`final-review`）。Micrometer 指标名（`gateway.llm.requests`）与能力市场 capabilityId 不受此限
 - **结构化输出**：`entity(Class, Consumer<EntityParamSpec>)` + `useProviderStructuredOutput()/validateSchema()` 是真实 API
 - **非官方/示意代码必须显式标注**："概念代码"或"伪代码，真实 API 见附录 05-SpringAI2-API基准"
 - **多态/抽象 SDK 对象不可 JSON 直接序列化（2026-08-22 教训）**：Spring AI 的 `Message` 及子类（`UserMessage`/`AssistantMessage`…）字段 `private final`、无 `@JsonCreator`/`@JsonProperty`——Jackson 无 property-based Creator，**任何 `GenericJacksonJsonRedisSerializer` 直接持久化 `Message` 都会在读取时失败（读回 `LinkedHashMap` 或 `no property-based Creator`）**。正确范式 = 存可序列化的 `Map`（type/content/metadata）+ 读取时按 `MessageType` 用 `.builder()` 重建（详见附录 05-SpringAI2-API基准/00-Advisor与ChatMemory §2.3）。写"能否序列化某对象"方案前，必须对该**真实对象**做 round-trip，不能只 javap 看接口
