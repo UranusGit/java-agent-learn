@@ -1,4 +1,4 @@
-package demo.demo05.business.da.service;
+package demo.demo05.business.service;
 
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
@@ -27,7 +27,7 @@ public class DaToolsService {
      */
     public String execute(String name, String arguments) {
         return switch (name) {
-            case "sql.query" -> sqlQuery(arguments);
+            case "sql-query" -> sqlQuery(arguments);
             default -> write(new ToolError("未知工具: " + name, "查看 GET /tools 的工具清单"));
         };
     }

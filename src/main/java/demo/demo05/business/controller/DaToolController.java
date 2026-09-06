@@ -1,13 +1,15 @@
-package demo.demo05.business.da.controller;
+package demo.demo05.business.controller;
 
-import demo.demo05.business.da.service.DaToolsService;
+import demo.demo05.business.service.DaToolsService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
 
 @RestController
-@RequestMapping("/demo05/bussiness/da/tools")
+@RequestMapping("/demo05/business/da/tools")
+@Slf4j
 public class DaToolController {
 
     private final ObjectMapper objectMapper;
@@ -21,12 +23,13 @@ public class DaToolController {
 
     @GetMapping
     public List<ToolSpec> list() {
-        return List.of(new ToolSpec("sql.query", "对数据库仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作",
+        return List.of(new ToolSpec("sql-query", "对数据库仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作",
                 schema()));
     }
 
     @PostMapping("/execute")
     public String execute(@RequestBody ExecuteRequest req) {
+        log.info("现在正在执行:{}，参数为：{}", req.name(), req.arguments());
         return tools.execute(req.name(), req.arguments());
     }
 

@@ -1,4 +1,4 @@
-package demo.demo05.platform.chat.event;
+package demo.demo05.platform.event;
 
 /**
  * sealed 是 Java 17 引入的一个关键字，用于密封类（Sealed Classes）。
