@@ -69,7 +69,7 @@ flowchart TB
 
 ### 2.2 学习态包拓扑（本篇实际要写的，HTTP 契约版）
 
-三个控制面服务 → `demo.demo05.controlplane` **一个包**：包内 `controller/` + `service/` + `store/` + `registry/` 四个功能目录一级平铺，Prompt/Policy/Config 三组域前缀类同层并列（`PromptAdminController`/`PolicyAdminController`/`ConfigAdminController`…），**不建 prompt/policy/config 业务域子包**（[00-需求分析与架构设计 §3.1] 的"组件级一级包 + 功能目录平铺"口径，域的区分交给类名前缀）。目录按**类角色 + 后缀-目录一致性**细分（类名结尾必须与所在功能目录名逐字对应，口诀：看文件名结尾就知道它在哪个目录，看目录名就知道里面所有文件长什么样）：`controller/` 只放端点壳（全 `*Controller`）；`service/` 只放**编排主类**（全 `*Service`——`PromptService`/`PolicyService`，业务规则、状态机、版本流转、广播的编排所在）；`store/` 只放内存仓储（全 `*Store`——`PromptStore`/`ConfigStore`，重启即失的"内存表"，生产态 JDBC 替换点）；`registry/` 只放登记表仓储（全 `*Registry`——`ExperimentRegistry`）。**载荷 record 一律以嵌套类型定义在其唯一生产者/仓储类体内**（`PromptService.PublishedPrompt`、`PolicyService.RoutePolicy`/`PolicyUpdate`、`PromptStore.PromptVersion`/`PromptChange`、`ConfigStore.ConfigValue`、`ExperimentRegistry.Experiment`）——"record 载荷跟随其唯一消费者"的物理实现：嵌套类型就在消费者的文件里，顶层文件名因此全部角色后缀收口，没有"无后缀裸 record 文件"。落目录的判别法：给一个类起目录名时，你第一个想到的词如果不是"业务"而是一个具体角色（store/registry…），就以该角色命名功能目录——**禁止把"反正不是 controller 的类都塞进 service/"**。**数据面与控制面之间零 Java 依赖**：数据面（platform/gateway 包）只调控制面 controller 暴露的 HTTP 端点（学习态 `localhost:8081` 自环）；管理动作走管理端点，数据面消费走拉取/订阅端点——两类端点同居一个 controller，但语义与生产态的网络归属不同：
+三个控制面服务 → `demo.demo05.controlplane` **一个包**：包内 `controller/` + `service/` + `store/` + `registry/` 四个功能目录一级平铺，Prompt/Policy/Config 三组域前缀类同层并列（`PromptAdminController`/`PolicyAdminController`/`ConfigAdminController`…），**不建 prompt/policy/config 业务域子包**（[00-需求分析与架构设计 §3.1] 的"组件级一级包 + 功能目录平铺"口径，域的区分交给类名前缀）。目录按**双层规则**组织：**第一层｜固定后缀词表（严格）**——Controller/Service/Config/Event/Mapper/Filter/Handler/Util/Tool/DTO/Entity/Repository/Registry/Client 等惯例后缀（开放集），类名结尾必须与所在目录名逐字对应，`service/` 只放 `Service` 结尾的编排主类；**第二层｜聚合角色目录（语义域）**——`store/` 这类目录按关注点聚合（同一组件不同角色可同住，命名=业务+角色），**硬约束：聚合目录里的类名禁止携带第一层固定后缀词**（`store/` 不出现 XxxService/XxxRepository——`PromptStore`/`PolicyStore`/`ConfigStore` 的 Store 是第二层角色词）。每个域两件套对称：**编排主类落 `service/` + 状态/审计落 `store/`**（PromptService+PromptStore、PolicyService+PolicyStore；config 域无编排——纯存取，故只有 ConfigStore）。**载荷 record 一律以嵌套类型定义在其唯一生产者/仓储类体内**（`PromptService.PublishedPrompt`；`PromptStore.PromptVersion`/`PromptChange`、`PolicyStore.RoutePolicy`/`PolicyUpdate`/`PolicyChange`/`PolicyView`、`ConfigStore.ConfigValue`、`ExperimentRegistry.Experiment`）——"record 载荷跟随其唯一消费者"的物理实现：嵌套类型就在消费者的文件里，顶层文件名因此全部角色后缀收口。**数据面与控制面之间零 Java 依赖**：数据面（platform/gateway 包）只调控制面 controller 暴露的 HTTP 端点（学习态 `localhost:8081` 自环）；管理动作走管理端点，数据面消费走拉取/订阅端点——两类端点同居一个 controller，但语义与生产态的网络归属不同：
 
 ```mermaid
 flowchart TB
@@ -140,9 +140,10 @@ demo.demo05
 │   │   └── ConfigAdminController.java              # 步骤 8（/demo05/controlplane/configs/**）
 │   ├── service/                                    # 编排主类（目录内全是 *Service；载荷 record 以嵌套类型随类定义）
 │   │   ├── PromptService.java                      # 步骤 1（内置数据源 + 嵌套 PublishedPrompt）→ 2 版本库 → 3 状态机审计 → 9 演练开关
-│   │   └── PolicyService.java                      # 步骤 6：路由表+版本号+Sinks 广播+审计（嵌套 RoutePolicy/PolicyUpdate）→ 9 增量演练
-│   ├── store/                                      # 内存仓储（目录内全是 *Store；record"行"类型嵌套在类体内）
+│   │   └── PolicyService.java                      # 步骤 6：Sinks 广播流 + 变更编排转发（存储/审计下沉 PolicyStore）→ 9 增量演练
+│   ├── store/                                      # 内存仓储（目录内全是 *Store，无第一层固定后缀词；record 行类型嵌套在类体内）
 │   │   ├── PromptStore.java                        # 步骤 2：内存版本库（嵌套 PromptVersion 版本行）→ 步骤 3 审计增量（嵌套 PromptChange）
+│   │   ├── PolicyStore.java                        # 步骤 6：策略版本号+全表快照+审计账本（嵌套 RoutePolicy/PolicyUpdate/PolicyChange/PolicyView）
 │   │   └── ConfigStore.java                        # 步骤 8：内存配置表（嵌套 ConfigValue 键值行，写入递增版本）
 │   └── registry/                                   # 登记表仓储（目录内全是 *Registry）
 │       └── ExperimentRegistry.java                 # 步骤 5：实验登记表（嵌套 Experiment 登记行）
@@ -158,7 +159,7 @@ demo.demo05
         └── ChatService.java                        # 步骤 1 受控化：提示词数据源换 PromptResolver（整类替换）
 ```
 
-> 装配说明：全项目已废除根级"组装根"——本篇所有组件类直接 `@Service`/`@Component` 注册（01 篇 `DaToolsService` 同款），消费者构造器直注。控制面包内 `controller/` → `service/` / `store/` / `registry/` 四个功能目录即四个子包，**后缀-目录一致性**：目录内文件名后缀与目录逐字对应（controller/ 全 `*Controller`、service/ 全 `*Service`、store/ 全 `*Store`、registry/ 全 `*Registry`），载荷 record 不设顶层文件、以嵌套类型定义在生产者/仓储类体内。**跨功能目录的 Java 引用必须显式 import**（如 `PromptService` import `store` 包的 `PromptStore`，嵌套类型 import 写全 `PromptStore.PromptVersion`），Spring 注入照旧按类型装配不受影响；依赖严格单向——`store/`/`registry/` 不 import `service/` 与 `controller/`（仓储是被依赖的底座）。唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/config/`，与 ChatConfig/MemoryConfig 同目录，开调度开关）。platform/gateway 不 import controlplane 任何类——跨包只走 HTTP 端点。
+> 装配说明：全项目已废除根级"组装根"——本篇所有组件类直接 `@Service`/`@Component` 注册（01 篇 `DaToolsService` 同款），消费者构造器直注。控制面包内 `controller/` → `service/` / `store/` / `registry/` 四个功能目录即四个子包，**双层规则**：第一层固定后缀目录内类名结尾=目录名（controller/ 全 `*Controller`、service/ 全 `*Service`、registry/ 全 `*Registry`），第二层聚合目录 `store/` 内全 `*Store` 且禁止出现第一层固定后缀词；载荷 record 不设顶层文件、以嵌套类型定义在生产者/仓储类体内。**跨功能目录的 Java 引用必须显式 import**（如 `PromptService` import `store` 包的 `PromptStore`，嵌套类型 import 写全 `PromptStore.PromptVersion`），Spring 注入照旧按类型装配不受影响；依赖严格单向——`store/`/`registry/` 不 import `service/` 与 `controller/`（仓储是被依赖的底座）。唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/config/`，与 ChatConfig/MemoryConfig 同目录，开调度开关）。platform/gateway 不 import controlplane 任何类——跨包只走 HTTP 端点。
 
 步骤总览（序号 = 你的实际操作顺序，每步抄完立刻验证）：
 
@@ -169,7 +170,7 @@ demo.demo05
 | 3 | 状态机与审计：把"谁能发布"管起来 | PromptChange / transition / reject / rollback / 审计账本 | curl 非法转移被拒 + 审计可查 |
 | 4 | 审批全流程贯通（纯验证，无新代码） | — | curl 全流程 draft→review→publish→rollback |
 | 5 | Experiment 登记：灰度的控制面落点 | Experiment / ExperimentRegistry / GET experiments 端点 | curl 创建实验 + GET 可见 |
-| 6 | policy 控制面：策略集中与 SSE 推送 | policy 域 5 个类 | curl PUT routes 版本递增 + 审计 |
+| 6 | policy 控制面：策略集中与 SSE 推送 | PolicyStore / PolicyService / PolicyAdminController（嵌套 RoutePolicy/PolicyUpdate/PolicyChange/PolicyView） | curl PUT routes 版本递增 + 审计 |
 | 7 | 网关订阅侧：SSE 订阅 + 版本单调接线 | PolicyRouteRefresher | curl 后网关日志确认生效 |
 | 8 | config 域：Pull + 版本号 | config 域 4 个类 + ConfigResolver | curl 配置键版本单调 |
 | 9 | 失联与乱序演练（控制面故障不传染数据面） | failsafe 开关 + stale-push 演练端点 | curl 扳开关 + 日志观察 |
@@ -1212,26 +1213,105 @@ curl http://localhost:8081/demo05/controlplane/prompts/experiments
 
 ### 步骤 6：policy 控制面——策略集中与 SSE 推送（控制面侧）
 
-**先答三问（policy 域总起）**：①为什么策略要走 Push 而不是像配置那样 Pull？——策略里混着**安全与预算类规则**（某业务线配额烧穿了要立刻停），30 秒轮询窗口就是 30 秒的损失窗口；而策略变更频率低，Push 的常驻订阅成本可以接受——时效与频率的权衡就是 ADR-003。②Push 协议的命门是什么？——**版本单调**：乱序到达（先发后至）的旧推送必须被拒收，否则一次网络重排就能把新策略改回旧的。学习态 loopback 自环天然有序，但校验代码**现在就写**（步骤 7）——生产态换跨进程 SSE 后网络重排是必然事件（ADR-010），拆分时不该补写消费方逻辑。③怎么替换才安全？——路由表放 `AtomicReference` **整体替换**：进行中的请求用旧表跑完，新请求用新表，永远读不到"改了一半"的路由表（02 篇 `ModelRouter` 已预埋此结构）。
+**先答三问（policy 域总起）**：①为什么策略要走 Push 而不是像配置那样 Pull？——策略里混着**安全与预算类规则**（某业务线配额烧穿了要立刻停），30 秒轮询窗口就是 30 秒的损失窗口；而策略变更频率低，Push 的常驻订阅成本可以接受——时效与频率的权衡就是 ADR-003。②Push 协议的命门是什么？——**版本单调**：乱序到达（先发后至）的旧推送必须被拒收，否则一次网络重排就能把新策略改回旧的。学习态 loopback 自环天然有序，但校验代码**现在就写**（步骤 7）——生产态换跨进程 SSE 后网络重排是必然事件（ADR-010），拆分时不该补写消费方逻辑。③怎么替换才安全？——路由表放 `AtomicReference` **整体替换**：进行中的请求用旧表跑完，新请求用新表，永远读不到"改了一半"的路由表（02 篇 `ModelRouter` 已预埋此结构）。域内结构与 prompt 域对称两件套：**`PolicyStore`（store/，版本号+全表+审计账本+变更事件组装）+ `PolicyService`（service/，Sinks 广播流+编排）**——存储可替换（生产态换 JDBC）、广播通道稳定（Sinks），两个变更轴分开。
 
-本步建控制面侧（策略的存储、版本化、审计、SSE 推送端点）；网关订阅侧（消费端）步骤 7 接线——先让控制面能发，再让数据面来收。
+本步建控制面侧（`PolicyStore` 策略存储、`PolicyService` 广播编排、`PolicyAdminController` 管理与订阅端点）；网关订阅侧（消费端）步骤 7 接线——先让控制面能发，再让数据面来收。
 
-**先答三问（RoutePolicy + PolicyUpdate）**：①它们是干什么的？——`RoutePolicy` 是单条路由策略（某业务线"用哪家供应商的哪个模型、打到哪个端点、密钥在哪个环境变量"的四元组）；`PolicyUpdate` 是 SSE 通道上流动的下发事件（版本号 + 路由全表快照 + 时间戳）。②为什么此刻需要？——policy 域管理的对象就是它们；02 篇把路由表硬编码在网关内存（`ModelRouter` 初始化块），本迭代要让它变成"被下发的数据"。③为什么这么写？——`keyEnvVar` 而非明文 key：**密钥永不下发**，只下发"去哪拿"的指针（网关运行时读环境变量，02 篇步骤 7 已如此）；**全表快照而非单条增量**：运营改一条，控制面合并进全表再发——消费方整体替换、天然幂等（重放同版本无副作用）、无需感知"单条"语义；字段名与网关侧消费 DTO 对齐（步骤 7），消费方零转换。落位：两者以**嵌套 record** 定义在 `PolicyService` 类体内——唯一生产者/广播者是它，载荷不设顶层文件；policy 域没有独立仓储类（策略全表就存在 `PolicyService` 的 `AtomicReference` 里），故本域不建 `store/`。
+**先答三问（PolicyStore 及其嵌套 record）**：①它是干什么的？——policy 域的内存仓储：全局版本号、当前全表快照、审计账本三张"内存表"，外加一个**原子变更入口 `commitUpdate`**（发号→合并全表→落表→审计→组装下发事件，同一方法内完成——对称 `PromptStore.updateStatus` 的"状态+审计同方法"，生产态对应同一事务）。四个嵌套 record 与它同体：`RoutePolicy` 单条路由策略四元组（策略表的"行"，对称 `PromptVersion` 之于版本表）、`PolicyUpdate` SSE 下发事件（版本号+全表快照+时间戳，唯一组装点就是 commitUpdate）、`PolicyChange` 审计行（对称 PromptChange，生产态落 `policy_change` 表）、`PolicyView` 读视图（版本号+全表）。②为什么此刻需要？——"策略集中+审计"是本迭代明确需求（v2 痛点四）；存储与编排分家后，§6.1 生产态换 JDBC 时 `PolicyStore` 就是替换点（schema 已含 `policy_change` 表）。③为什么这么写？——`keyEnvVar` 而非明文 key：**密钥永不下发**，只下发"去哪拿"的指针（网关运行时读环境变量，02 篇步骤 7 已如此）；`AtomicLong` 版本只增不减（推送协议命门，ADR-010）；**全表快照而非单条增量**：运营改一条，控制面合并进全表再发——消费方整体替换、天然幂等（重放同版本无副作用）、无需感知"单条"语义；字段名与网关侧消费 DTO 对齐（步骤 7），消费方零转换。落位：`store/` 聚合目录（类名后缀 Store 是第二层角色词，不携带第一层固定后缀词）；四个嵌套 record 跟随其唯一所有者，不设顶层文件。
 
-**先答三问（PolicyService）**：①它是干什么的？——policy 域的心脏：版本号、当前全表、Sinks 广播流、审计账本四件套 + 变更即推送。②为什么此刻需要？——"策略集中+即时下发"本迭代的落点就是它；没有它，路由策略继续散在网关内存里（v2 痛点四）。③为什么这么写？——`AtomicLong` 版本只增不减（推送协议命门，ADR-010）；`AtomicReference` 持全表快照（读侧永远一致）；`Sinks.many().replay().limit(100)` 广播流——`limit(100)` 让新订阅者（含重启后的网关）自动补发最近 100 条，版本单调校验按序应用后路由表自动恢复，这正是 §6.2 生产态"服务端重放缓冲"支柱的学习态预演；`tryEmitNext` 推送无订阅者也不报错（广播安全空转）。
-
-`demo/demo05/controlplane/service/PolicyService.java`（`RoutePolicy`/`PolicyUpdate` 以嵌套 record 定义在类体头部——载荷跟随唯一生产者）：
+`demo/demo05/controlplane/store/PolicyStore.java`（内存策略仓储；`RoutePolicy`/`PolicyUpdate`/`PolicyChange`/`PolicyView` 以嵌套 record 定义在类体头部）：
 
 ```java
-package demo.demo05.controlplane.service;
+package demo.demo05.controlplane.store;
 
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+
+import org.springframework.stereotype.Component;
+
+import reactor.core.publisher.Mono;
+
+/**
+ * 策略内存仓储：版本号 + 全表快照 + 审计账本 + 变更事件组装。
+ * 生产态换 JDBC 实现时本类即替换点（§6.1，policy_change 表已在上文 schema）。
+ */
+@Component
+public class PolicyStore {
+
+    /** 单条路由策略：某业务线的模型供应商四元组（字段名与网关消费 DTO 对齐，SSE JSON 直读零转换）。
+     *  嵌套 record：策略表的"行"跟随表本身（对称 PromptStore.PromptVersion——store/ 只放 *Store.java）。 */
+    public record RoutePolicy(String supplier, String modelName, String endpoint, String keyEnvVar) {}
+
+    /** 下发事件：版本号 + 全表快照（不是单条增量——快照式下发无漂移，消费方整体替换）。
+     *  嵌套 record：唯一组装点是本仓储的 commitUpdate。 */
+    public record PolicyUpdate(long version, Map<String, RoutePolicy> routes, Instant at) {}
+
+    /** 审计记录：谁（actor）对哪条业务线策略做了什么（action）。与 Prompt 域 PromptChange 同构。
+     *  嵌套 record：审计行跟随账本所有者（生产态落 policy_change 表，§6.1）。 */
+    public record PolicyChange(long version, String businessLine, String actor,
+                               String action, RoutePolicy route, Instant at) {}
+
+    /** 读视图：版本号 + 全表（version 与 routes 在同一方法内读取 = 同一时刻一致快照）。 */
+    public record PolicyView(long version, Map<String, RoutePolicy> routes) {}
+
+    /** 全局版本号：单调递增，只增不减（推送协议的命门，ADR-010）。 */
+    private final AtomicLong version = new AtomicLong(0);
+
+    /** 当前生效全表（快照式维护）。 */
+    private final AtomicReference<Map<String, RoutePolicy>> current = new AtomicReference<>(Map.of());
+
+    /** 审计账本（内存；生产态落 policy_change 表，§6.1）。 */
+    private final CopyOnWriteArrayList<PolicyChange> auditLog = new CopyOnWriteArrayList<>();
+
+    /** 原子变更入口：发号 → 合并全表 → 落表 → 审计 → 组装快照事件（同一方法 = 生产态同一事务）。
+     *  单条更新合并进全表再快照下发（消费方整体替换，不感知"单条"概念）。 */
+    public Mono<PolicyUpdate> commitUpdate(String businessLine, RoutePolicy route, String actor) {
+        return Mono.fromCallable(() -> {
+            long v = version.incrementAndGet();
+            Map<String, RoutePolicy> next = new HashMap<>(current.get());
+            next.put(businessLine, route);
+            Map<String, RoutePolicy> snapshot = Map.copyOf(next);
+            current.set(snapshot);
+
+            Instant at = Instant.now();
+            auditLog.add(new PolicyChange(v, businessLine, actor, "update", route, at));
+            return new PolicyUpdate(v, snapshot, at);
+        });
+    }
+
+    /** 读视图（GET /routes 与心跳对账的数据源）。 */
+    public Mono<PolicyView> view() {
+        return Mono.fromCallable(() -> new PolicyView(version.get(), current.get()));
+    }
+
+    /** 全量审计记录查询。 */
+    public Mono<List<PolicyChange>> listChanges() {
+        return Mono.fromCallable(() -> List.copyOf(auditLog));
+    }
+}
+```
+
+**先答三问（PolicyService）**：①它是干什么的？——policy 域的编排主类：持有 SSE 广播流，把"策略变更"转成"即时推送"，并对 controller 提供唯一门面（变更/订阅/视图/审计四个入口）。②为什么此刻需要？——"策略集中+即时下发"本迭代的落点就是它；没有它，路由策略继续散在网关内存里（v2 痛点四）。③为什么它看起来"薄"（大部分方法一行转发 `PolicyStore`）？——**薄是设计出来的**：存储与审计已下沉 `PolicyStore`（可整体换 JDBC），本类只留**广播流**这个传输职责——`Sinks.many().replay().limit(100)` 让新订阅者（含重启后的网关）自动补发最近 100 条，版本单调校验按序应用后路由表自动恢复，这正是 §6.2 生产态"服务端重放缓冲"支柱的学习态预演；存储会换实现而广播通道稳定，两个变更轴分开后各自演化互不牵连。`tryEmitNext` 推送无订阅者也不报错（广播安全空转）。
+
+`demo/demo05/controlplane/service/PolicyService.java`（编排+广播；状态与审计全部经 `PolicyStore`）：
+
+```java
+package demo.demo05.controlplane.service;
+
+import java.time.Instant;
+import java.util.List;
+
+import demo.demo05.controlplane.store.PolicyStore;                     // 跨功能目录：策略仓储在 store/ 子包
+import demo.demo05.controlplane.store.PolicyStore.PolicyChange;        // 嵌套类型：审计行跟随账本所有者
+import demo.demo05.controlplane.store.PolicyStore.PolicyUpdate;        // 嵌套类型：下发事件（唯一组装点在仓储）
+import demo.demo05.controlplane.store.PolicyStore.PolicyView;          // 嵌套类型：读视图
+import demo.demo05.controlplane.store.PolicyStore.RoutePolicy;         // 嵌套类型：策略表的"行"
 
 import org.springframework.stereotype.Service;
 
@@ -1240,47 +1320,25 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
 /**
- * 路由策略服务：版本化 + 快照合并 + SSE 广播 + 审计。
+ * 路由策略编排：SSE 广播 + 变更/视图/审计门面（状态与审计全部下沉 PolicyStore）。
  * 学习态经 loopback SSE 推给网关（步骤 7）；生产态同一订阅代码改指 policy-service 进程（§6.2）。
  */
 @Service
 public class PolicyService {
 
-    /** 单条路由策略：某业务线的模型供应商四元组（字段名与网关消费 DTO 对齐，SSE JSON 直读零转换）。
-     *  嵌套 record：跟随唯一生产者（service/ 目录只放 *Service.java——后缀-目录一致性）。 */
-    public record RoutePolicy(String supplier, String modelName, String endpoint, String keyEnvVar) {}
-
-    /** 下发事件：版本号 + 全表快照（不是单条增量——快照式下发无漂移，消费方整体替换）。 */
-    public record PolicyUpdate(long version, Map<String, RoutePolicy> routes, Instant at) {}
-
-    /** 全局版本号：单调递增，只增不减（推送协议的命门，ADR-010）。 */
-    private final AtomicLong version = new AtomicLong(0);
-
-    /** 当前生效全表（快照式维护）。 */
-    private final AtomicReference<Map<String, RoutePolicy>> current = new AtomicReference<>(Map.of());
-
     /** SSE 广播流：replay(100) 让新订阅者补发最近事件（网关重启后按版本单调自动恢复）。 */
     private final Sinks.Many<PolicyUpdate> broadcast = Sinks.many().replay().limit(100);
 
-    /** 审计账本（内存；生产态落 policy_change 表，§6.1）。 */
-    private final CopyOnWriteArrayList<PolicyAuditEntry> auditLog = new CopyOnWriteArrayList<>();
+    private final PolicyStore store;
 
-    /** 运营侧改某业务线路由：版本单调递增 + 全表快照广播 + 审计。 */
+    public PolicyService(PolicyStore store) {
+        this.store = store;
+    }
+
+    /** 运营侧改某业务线路由：仓储原子提交（发号+合并+审计），变更事件即时广播。 */
     public Mono<PolicyUpdate> updateRoutes(String businessLine, RoutePolicy route, String actor) {
-        return Mono.fromCallable(() -> {
-            long v = version.incrementAndGet();
-            // 单条更新 → 合并进全表 → 快照下发（消费方整体替换，不感知"单条"概念）
-            Map<String, RoutePolicy> next = new HashMap<>(current.get());
-            next.put(businessLine, route);
-            Map<String, RoutePolicy> snapshot = Map.copyOf(next);
-            current.set(snapshot);
-
-            PolicyUpdate update = new PolicyUpdate(v, snapshot, Instant.now());
-            auditLog.add(new PolicyAuditEntry(v, businessLine, actor, "update", route, update.at()));
-
-            broadcast.tryEmitNext(update);
-            return update;
-        });
+        return store.commitUpdate(businessLine, route, actor)
+                .doOnNext(broadcast::tryEmitNext);
     }
 
     /** SSE 订阅端点的数据源（PolicyAdminController 的 GET /stream 契约）。 */
@@ -1288,21 +1346,15 @@ public class PolicyService {
         return broadcast.asFlux();
     }
 
-    /** 当前生效视图：版本号 + 全表，一次调用拿全（同一 fromCallable 内读取 = 同一时刻一致快照）。 */
+    /** 当前生效视图：版本号 + 全表一次拿全（组合逻辑下沉仓储——version 与 routes 同一方法内读取）。 */
     public Mono<PolicyView> currentView() {
-        return Mono.fromCallable(() -> new PolicyView(version.get(), current.get()));
+        return store.view();
     }
 
-    public Mono<List<PolicyAuditEntry>> auditTrail() {
-        return Mono.fromCallable(() -> List.copyOf(auditLog));
+    /** 全量审计记录（submit/publish 类操作各有 actor+时间）。 */
+    public Mono<List<PolicyChange>> auditTrail() {
+        return store.listChanges();
     }
-
-    /** 管理查询的组合视图（版本号 + 路由全表）。 */
-    public record PolicyView(long version, Map<String, RoutePolicy> routes) {}
-
-    /** 审计条目（生产态落 policy_change 表，§6.1）。 */
-    public record PolicyAuditEntry(long version, String businessLine, String actor,
-                                   String action, RoutePolicy route, Instant at) {}
 }
 ```
 
@@ -1314,10 +1366,10 @@ package demo.demo05.controlplane.controller;
 import java.util.List;
 
 import demo.demo05.controlplane.service.PolicyService;
-import demo.demo05.controlplane.service.PolicyService.PolicyAuditEntry;
-import demo.demo05.controlplane.service.PolicyService.PolicyUpdate;
-import demo.demo05.controlplane.service.PolicyService.PolicyView;
-import demo.demo05.controlplane.service.PolicyService.RoutePolicy;   // 嵌套类型：载荷跟随唯一生产者（service/ 只放 *Service 顶层文件）
+import demo.demo05.controlplane.store.PolicyStore.PolicyChange;    // 嵌套类型：审计行在 store/ 子包（跟随账本所有者）
+import demo.demo05.controlplane.store.PolicyStore.PolicyUpdate;    // 嵌套类型：下发事件在 store/ 子包（唯一组装点在仓储）
+import demo.demo05.controlplane.store.PolicyStore.PolicyView;      // 嵌套类型：读视图在 store/ 子包
+import demo.demo05.controlplane.store.PolicyStore.RoutePolicy;     // 嵌套类型：策略表的"行"在 store/ 子包
 
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
@@ -1365,7 +1417,7 @@ public class PolicyAdminController {
     }
 
     @GetMapping("/audit")
-    public Mono<List<PolicyAuditEntry>> audit() {
+    public Mono<List<PolicyChange>> audit() {
         return policyService.auditTrail();
     }
 
@@ -1374,7 +1426,7 @@ public class PolicyAdminController {
 }
 ```
 
-**关键点解读（为什么是 `currentView()` 组合 DTO，而不是在 Web 层拼）**：`GET /routes` 要同时返回"版本号 + 路由全表"两个信息。响应式的直觉陷阱是在控制器里拼装——先取路由表再单独取版本号，而把两个 Mono 的同步值拼到一起会诱使人写下 `block()`，这在 WebFlux EventLoop 上是铁律级禁止。正确解法是**把组合逻辑下沉到服务层**：`currentView()` 一次返回组合 DTO（`version` 与 `routes` 在同一个 `fromCallable` 里读取，天然是同一时刻的一致快照——比在 Web 层先后取两个值更正确，不是更将就）。以后写端点遇到"要同时返回两个来源的数据"，第一反应是组合 DTO（或 `Mono.zip`），永远不是 block。
+**关键点解读（为什么组合视图 `view()` 下沉在 `PolicyStore`，而不是在 Web 层拼）**：`GET /routes` 要同时返回"版本号 + 路由全表"两个信息。响应式的直觉陷阱是在控制器里拼装——先取路由表再单独取版本号，而把两个 Mono 的同步值拼到一起会诱使人写下 `block()`，这在 WebFlux EventLoop 上是铁律级禁止。正确解法是**把组合逻辑下沉到持有状态的仓储层**：`PolicyStore.view()` 一次返回组合 DTO（`version` 与 `routes` 在同一个 `fromCallable` 里读取，天然是同一时刻的一致快照——比在 Web 层先后取两个值更正确，不是更将就；`PolicyService.currentView()` 只做一行转发）。以后写端点遇到"要同时返回两个来源的数据"，第一反应是组合 DTO（或 `Mono.zip`），永远不是 block。
 
 **✅ 立即验证**（此刻网关侧还没有订阅者——SSE 广播应当**安全空转**，这本身就是断言）：
 
@@ -1406,7 +1458,7 @@ curl -s -N --max-time 2 http://localhost:8081/demo05/controlplane/policies/strea
 # ④ 应用日志：无"路由策略更新生效"——网关尚未订阅，广播空转（无订阅者也不报错）
 ```
 
-失败排查：① version 不是 1 → 有历史操作未清（`AtomicLong` 从 0 起计数，重启即复位——学习态口径）；② `routes` 缺其他业务线 → `next` 没从 `current.get()` 起底（丢了合并语义）；③ 收不到 SSE 帧 → produces 没设 `TEXT_EVENT_STREAM` 或 `ServerSentEvent.builder` 包装修漏写。
+失败排查：① version 不是 1 → 有历史操作未清（`AtomicLong` 从 0 起计数，重启即复位——学习态口径）；② `routes` 缺其他业务线 → `commitUpdate` 里 `next` 没从 `current.get()` 起底（丢了合并语义）；③ 收不到 SSE 帧 → produces 没设 `TEXT_EVENT_STREAM` 或 `ServerSentEvent.builder` 包装修漏写；④ 日志报编译错 `PolicyChange cannot find symbol` → `PolicyService`/controller 漏 import `store` 包嵌套类型（写全外层类名 `PolicyStore.PolicyChange`）。
 
 ### 步骤 7：网关订阅侧——PolicyRouteRefresher 版本单调
 
@@ -1521,7 +1573,7 @@ curl http://localhost:8081/demo05/controlplane/policies/routes
 # 预期："version":2 —— 与 ③ 的日志版本号一致
 ```
 
-失败排查：② 后无"更新生效"日志 → `PolicyRouteRefresher` 没注册为 Bean（检查 `@Component` 与包扫描根）或 `subscribe` 的 `@EventListener(ApplicationReadyEvent)` 漏写；版本没递增 → 步骤 6 的 `PolicyService` Bean 未装配；日志报 JSON 反序列化错 → `PolicySnapshot` 字段名与 `PolicyUpdate` 的 JSON 键不一致（`version`/`routes` 逐字核对）。
+失败排查：② 后无"更新生效"日志 → `PolicyRouteRefresher` 没注册为 Bean（检查 `@Component` 与包扫描根）或 `subscribe` 的 `@EventListener(ApplicationReadyEvent)` 漏写；版本没递增 → 步骤 6 的 `PolicyService`/`PolicyStore` Bean 未装配；日志报 JSON 反序列化错 → `PolicySnapshot` 字段名与 `PolicyUpdate` 的 JSON 键不一致（`version`/`routes` 逐字核对）。
 
 ### 步骤 8：config 域——Pull + 版本号
 
@@ -1808,9 +1860,9 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/failsafe/off
     // PolicyService 类内追加：
     /** 【演练出口，仅学习态】重放一条版本号置 0 的旧推送（模拟生产态网络重排/重放）。★ 本步新增。 */
     public Mono<PolicyUpdate> drillStalePush() {
-        return Mono.fromCallable(() -> {
-            // 版本号置 0：必然小于网关已应用的最大版本——乱序/重放推送的等价物
-            PolicyUpdate stale = new PolicyUpdate(0, current.get(), Instant.now());
+        return store.view().map(view -> {
+            // 版本号置 0：必然小于网关已应用的最大版本——乱序/重放推送的等价物（当前全表快照照常携带）
+            PolicyUpdate stale = new PolicyUpdate(0, view.routes(), Instant.now());
             broadcast.tryEmitNext(stale);
             return stale;
         });
@@ -2010,7 +2062,7 @@ public class PromptStore {
 
 升级要点：
 
-1. **契约不变、单类替换**：`PromptStore` 的类名与方法签名不变，内存表换 `JdbcClient`——`PromptService` 与 controller 零改动；替换点就是这一个类（没有接口层的"一行换绑"，也不需要：单实现场景下"换实现"天然就是"换类内实现"）。
+1. **契约不变、单类替换**：`PromptStore` 的类名与方法签名不变，内存表换 `JdbcClient`——`PromptService` 与 controller 零改动；替换点就是这一个类（没有接口层的"一行换绑"，也不需要：单实现场景下"换实现"天然就是"换类内实现"）。policy 域同理：`PolicyStore` 的 `commitUpdate`/`view`/`listChanges` 换 `JdbcClient`（审计落上文 `policy_change` 表）——`PolicyService` 只管广播、零改动，这正是"存储下沉仓储"换来的替换自由。
 2. **`subscribeOn(boundedElastic)` 是 JDBC 实现的义务**：内存实现不加（无阻塞），JDBC 实现必须加——契约不变不等于"实现同质"，各实现对自己的执行模型负责。控制面调用频率低，boundedElastic 足够；这也不违反 WebFlux 铁律：EventLoop 上不发生任何 block。
 3. **`UNIQUE KEY (prompt_id, version_no)` 兜底版本号**：学习态用 `AtomicInteger` 防重号（步骤 2），生产态并发提交时由数据库唯一索引兜底（撞号 → 插入失败 → 重试），两层防御对应两种实现形态。
 4. **datasource 配置**（生产态 `application-demo05.yaml` 追加；凭证走环境变量）：`spring.datasource.url/username/password` 三项，指向控制面专用库——控制面库与业务库分库，故障域隔离。
