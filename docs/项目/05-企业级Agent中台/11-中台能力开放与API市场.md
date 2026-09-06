@@ -15,7 +15,7 @@
 | **新增了什么需求** | 5 条新业务线（HR/法务/供应链/营销/行政）**自助**接入中台；能力有公开目录（搜得到、看得到 SLA 与价格）；调用方按 SLA 分级获得差异化保障；外部合作伙伴（供应商/经销商系统）经**受控通道**使用部分能力 |
 | **影响了哪些模块** | 新增 `open/` 包（能力目录 + 开放网关 + 接入方治理，生产态 = 独立进程 open-gateway）与 business 包新增 `Hr` 前缀类（首条"自助接入"试点线，平铺进 business 既有 controller/service/config 功能目录，其 service 层承载 SDK 风格客户端，生产态 = 业务侧依赖 jar agent-sdk）；`controlplane` 包增补 SLA 分级三件（SlaTier / SlaPolicyService / MarketPolicyController，平铺进既有 service/controller 目录）；`platform`、`toolhub`、`gateway` **零改动**——开放网关是新增入口，经 HTTP 复用既有能力；控制面 prompt 部分不变（能力市场只卖"入口"，不卖 Prompt 资产） |
 | **架构如何演进** | 中台入口从"内网直连 + 人肉对接"演进为"SDK 声明式 + 目录自助 + 开放网关分级鉴权"；治理对象从"业务线"泛化为"接入方"（内部业务线 + 外部合作伙伴同一模型） |
-| **上一版痛点是什么** | 接入靠中台 3 人团队人肉对接（每线两周起）；能力没有目录——新业务线不知道 order.query 能不能用、怎么用；无 SLA 承诺——故障时"谁先恢复"靠喊；对外没有受控通道，合作伙伴要走"内网穿透+共享 Key"的野路子 |
+| **上一版痛点是什么** | 接入靠中台 3 人团队人肉对接（每线两周起）；能力没有目录——新业务线不知道 order-query 能不能用、怎么用；无 SLA 承诺——故障时"谁先恢复"靠喊；对外没有受控通道，合作伙伴要走"内网穿透+共享 Key"的野路子 |
 
 | v9 痛点 | 本次迭代对策（落点 = 步骤） |
 |---------|-------------|
@@ -343,7 +343,7 @@ import java.util.List;
 
 /** 能力卡：目录的基本单元（对话能力/工具能力/检索能力统一编目，ADR-031）。 */
 public record CapabilityCard(
-        String capabilityId,        // "agent.chat" | "order.query" | "hr.policy-qa"
+        String capabilityId,        // "agent.chat" | "order-query" | "hr.policy-qa"
         CapabilityType type,        // CHAT / TOOL / RETRIEVAL
         String servedBy,            // 内部提供方："cs" | "km" | "da"（能力归属的命名空间/工具组）
         String description,         // 面向接入方的说明（市场展示）
@@ -524,17 +524,17 @@ public class OpenCatalogConfig {
                         "多业务线对话入口（含工具编排）",
                         "https://docs.internal/capabilities/agent-chat", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 8.0))),
-                "order.query", new CapabilityDirectoryService.CardMeta(
+                "order-query", new CapabilityDirectoryService.CardMeta(
                         CapabilityCard.CapabilityType.TOOL, "cs",
                         "订单查询（客服线共享工具组）",
                         "https://docs.internal/capabilities/order-query", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 2.0))),
-                "ticket.create", new CapabilityDirectoryService.CardMeta(
+                "ticket-create", new CapabilityDirectoryService.CardMeta(
                         CapabilityCard.CapabilityType.TOOL, "cs",
                         "客服工单创建",
                         "https://docs.internal/capabilities/ticket-create", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("次", 0.01))),
-                "doc.search", new CapabilityDirectoryService.CardMeta(
+                "doc-search", new CapabilityDirectoryService.CardMeta(
                         CapabilityCard.CapabilityType.RETRIEVAL, "km",
                         "内部文档检索",
                         "https://docs.internal/capabilities/doc-search", "SILVER",
@@ -549,7 +549,7 @@ public class OpenCatalogConfig {
                         "HR 政策问答（知识线检索能力打包）",
                         "https://docs.internal/capabilities/hr-policy-qa", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次问答", 3.0))),
-                "sql.query", new CapabilityDirectoryService.CardMeta(
+                "sql-query", new CapabilityDirectoryService.CardMeta(
                         CapabilityCard.CapabilityType.TOOL, "da",
                         "只读 SQL 查询（SQL 工具组）",
                         "https://docs.internal/capabilities/sql-query", "SILVER",
@@ -563,9 +563,9 @@ public class OpenCatalogConfig {
         // 观测统计示意值（生产态 = v5 观测聚合任务定时刷新，判定函数不变）
         directory.refreshStats(Map.of(
                 "agent.chat", new CapabilityDirectoryService.MarketStats(0.006, 0.02),
-                "order.query", new CapabilityDirectoryService.MarketStats(0.003, 0.05),
+                "order-query", new CapabilityDirectoryService.MarketStats(0.003, 0.05),
                 "hr.policy-qa", new CapabilityDirectoryService.MarketStats(0.008, -0.01),
-                "sql.query", new CapabilityDirectoryService.MarketStats(0.012, 0.00)
+                "sql-query", new CapabilityDirectoryService.MarketStats(0.012, 0.00)
         ));
     }
 }
@@ -803,20 +803,20 @@ public class OpenGatewayController {
 # ① 无 X-Api-Key → 401
 curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo05/open/v1/agent/chat" \
   -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-p1","userId":"u1","message":"查订单","capabilities":["agent.chat","order.query"]}'
+  -d '{"sessionId":"s-p1","userId":"u1","message":"查订单","capabilities":["agent.chat","order-query"]}'
 # 预期输出：401
 
 # ② 伪造 Key → 401
 curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo05/open/v1/agent/chat" \
   -H "X-Api-Key: wrong-key" -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-p1","userId":"u1","message":"查订单","capabilities":["agent.chat","order.query"]}'
+  -d '{"sessionId":"s-p1","userId":"u1","message":"查订单","capabilities":["agent.chat","order-query"]}'
 # 预期输出：401
 
 # ③ 有效 Key + 伪造内部头 → 200 且 SSE 正常（伪造头被剥除，身份按登记表还原）
 curl -N -X POST "http://localhost:8081/demo05/open/v1/agent/chat" \
   -H "X-Api-Key: ${DEMO05_PARTNER_API_KEY}" -H "X-Agent-Ns: hr" \
   -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-p1","userId":"u1","message":"查一下订单状态","capabilities":["agent.chat","order.query"]}'
+  -d '{"sessionId":"s-p1","userId":"u1","message":"查一下订单状态","capabilities":["agent.chat","order-query"]}'
 # 预期（SSE 流，delta 内容因模型而异）：
 # data:{"delta":"您"}
 # data:{"delta":"的订单"}
@@ -1091,7 +1091,7 @@ public class ApiKeyAuthWebFilter implements WebFilter {
         String hrKey = System.getenv("DEMO05_HR_ACCESSOR_KEY");   // ★ 本步新增：hr 登记（SDK 轨种子）
         if (hrKey != null) {
             registry.register(new Accessor("hr", "", "hr",
-                    List.of("agent.chat", "order.query", "hr.policy-qa"), ""),
+                    List.of("agent.chat", "order-query", "hr.policy-qa"), ""),
                     hrKey, hrKey);   // 学习态演示：长期密钥与 API Key 同源；生产态两者独立签发
         } else {
             LOG.warn("未配置 DEMO05_HR_ACCESSOR_KEY：hr 接入方未登记（SDK 轨不可用）");
@@ -1242,7 +1242,7 @@ demo05:
         capabilities:                         # 声明使用的能力（对应能力目录 capability id）
           - id: agent.chat
           - id: hr.policy-qa
-          - id: order.query
+          - id: order-query
 ```
 
 **✅ 立即验证**（`export DEMO05_HR_ACCESSOR_KEY=hr-ltk-2026` 后重启应用——SDK 轨不走人工 curl，本步的观察出口是启动日志）：
@@ -1491,9 +1491,9 @@ curl -N -X POST "http://localhost:8081/demo05/business/hr/chat" \
 curl -s "http://localhost:8081/demo05/business/hr/catalog" \
   | python3 -c "import json,sys; print([c['capabilityId'] for c in json.load(sys.stdin)])"
 # 预期输出（7 个 capabilityId 全集；顺序随哈希桶序不保证，集合一致即可）：
-# ['agent.chat', 'order.query', 'ticket.create', 'doc.search', 'hr.policy-qa', 'sql.query', 'schema.describe']
+# ['agent.chat', 'order-query', 'ticket-create', 'doc-search', 'hr.policy-qa', 'sql-query', 'schema.describe']
 
-# ③ 启动日志应出现：能力目录校验通过：[agent.chat, hr.policy-qa, order.query]
+# ③ 启动日志应出现：能力目录校验通过：[agent.chat, hr.policy-qa, order-query]
 ```
 
 fail-fast 实验（配置错误不放过夜）：

@@ -164,12 +164,16 @@ import java.util.Map;
 @Service
 public class DaToolsService {
 
+    // ★ 工具命名规范：工具名会原样作为 OpenAI 兼容 API 的 tools[].function.name 发给模型，
+    //   各供应商普遍校验 ^[a-zA-Z0-9_-]+$（只允许字母/数字/下划线/中划线）——禁止用点号
+    //   （如 sql.query 会被 400 拒绝），层级分隔一律用中划线（sql-query）。
+
     /** JSON Schema 的实体化描述（record + 序列化生成，禁止手写 JSON 字符串）。 */
     public record PropertySpec(String type) {}
 
     public record JsonSchema(String type, Map<String, PropertySpec> properties, List<String> required) {}
 
-    /** sql.query 的入参 Schema：唯一权威定义，controller 清单与 config 自注册都从这里序列化。 */
+    /** sql-query 的入参 Schema：唯一权威定义，controller 清单与 config 自注册都从这里序列化。 */
     public static final JsonSchema SQL_QUERY_SCHEMA = new JsonSchema(
             "object", Map.of("sql", new PropertySpec("string")), List.of("sql"));
 
@@ -192,7 +196,7 @@ public class DaToolsService {
     /** 按名执行工具。arguments 是 JSON 字符串（与 LLM 侧工具入参同格式）。 */
     public String execute(String name, String arguments) {
         return switch (name) {
-            case "sql.query" -> sqlQuery(arguments);
+            case "sql-query" -> sqlQuery(arguments);
             default -> write(new ToolError("未知工具：" + name, "查看 GET /tools 的工具清单"));
         };
     }
@@ -255,7 +259,7 @@ public class DaToolController {
     @GetMapping
     public List<ToolSpec> list() {
         return List.of(new ToolSpec(
-                "sql.query",
+                "sql-query",
                 "对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。",
                 schema()));
     }
@@ -283,11 +287,11 @@ public class DaToolController {
 ```bash
 curl http://localhost:8081/demo05/business/da/tools
 # 预期输出：
-# [{"name":"sql.query","description":"对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。","inputSchema":"{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\"}},\"required\":[\"sql\"]}"}]
+# [{"name":"sql-query","description":"对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。","inputSchema":"{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\"}},\"required\":[\"sql\"]}"}]
 
 curl -s -X POST "http://localhost:8081/demo05/business/da/tools/execute" \
   -H "Content-Type: application/json" \
-  -d '{"name":"sql.query","arguments":"{\"sql\":\"SELECT * FROM sales WHERE month='2026-07'\"}"}'
+  -d '{"name":"sql-query","arguments":"{\"sql\":\"SELECT * FROM sales WHERE month='2026-07'\"}"}'
 # 预期输出（SqlQueryResult 实体序列化：sql 原样带回 + rows 数据）：
 # {"sql":"SELECT * FROM sales WHERE month='2026-07'","rows":[{"month":"2026-07","amount":123456.0}]}
 ```
@@ -814,16 +818,16 @@ public class ChatController {
 ```bash
 curl -s -X POST "http://localhost:8081/demo05/toolhub/register" \
   -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","tools":[{"name":"sql.query","description":"对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。","inputSchema":"{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\"}},\"required\":[\"sql\"]}"}]}'
+  -d '{"businessLine":"da","tools":[{"name":"sql-query","description":"对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。","inputSchema":"{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\"}},\"required\":[\"sql\"]}"}]}'
 # 预期输出：
 # {"status":"registered","line":"da"}
 
 curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出：
-# {"lines":["da:sql.query"]}
+# {"lines":["da:sql-query"]}
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-tool","userId":"u1","message":"查一下 2026-07 的销售额","enabledTools":["sql.query"]}' | grep -c 123456
+  -d '{"businessLine":"da","sessionId":"s-tool","userId":"u1","message":"查一下 2026-07 的销售额","enabledTools":["sql-query"]}' | grep -c 123456
 # 预期输出：1（模型经 RemoteToolCallback → HTTP → DaToolsService 拿到示意数据）
 ```
 
@@ -871,7 +875,7 @@ public class DaLineConfig {
                     .body(Map.of(
                             "businessLine", "da",
                             "tools", List.of(Map.of(
-                                    "name", "sql.query",
+                                    "name", "sql-query",
                                     "description", "对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。",
                                     "inputSchema", objectMapper.writeValueAsString(DaToolsService.SQL_QUERY_SCHEMA)))))
                     .retrieve()
@@ -889,10 +893,10 @@ public class DaLineConfig {
 # 重启后不要手动 curl register，直接：
 curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出：
-# {"lines":["da:sql.query"]}
+# {"lines":["da:sql-query"]}
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-r2","userId":"u1","message":"查一下 2026-07 的销售额","enabledTools":["sql.query"]}' | grep -c 123456
+  -d '{"businessLine":"da","sessionId":"s-r2","userId":"u1","message":"查一下 2026-07 的销售额","enabledTools":["sql-query"]}' | grep -c 123456
 # 预期输出：1
 ```
 
@@ -919,7 +923,7 @@ public class CsToolsService {
 
     public String execute(String name, String arguments) {
         return switch (name) {
-            case "ticket.create" -> createTicket(arguments);
+            case "ticket-create" -> createTicket(arguments);
             default -> "未知工具：" + name;
         };
     }
@@ -931,21 +935,21 @@ public class CsToolsService {
 }
 ```
 
-`demo/demo05/business/controller/CsToolController.java`（薄壳，与 DaToolController 同构：路由 `/demo05/business/cs/tools`、清单 `ticket.create`、描述"创建一张客服工单并返回工单号。"、Schema `{"type":"object","properties":{"userId":{"type":"string"},"description":{"type":"string"}},"required":["userId","description"]}`）。
+`demo/demo05/business/controller/CsToolController.java`（薄壳，与 DaToolController 同构：路由 `/demo05/business/cs/tools`、清单 `ticket-create`、描述"创建一张客服工单并返回工单号。"、Schema `{"type":"object","properties":{"userId":{"type":"string"},"description":{"type":"string"}},"required":["userId","description"]}`）。
 
-`demo/demo05/business/config/CsLineConfig.java`（与 DaLineConfig 同构：`businessLine` 换 `"cs"`、工具清单换 `ticket.create`）。
+`demo/demo05/business/config/CsLineConfig.java`（与 DaLineConfig 同构：`businessLine` 换 `"cs"`、工具清单换 `ticket-create`）。
 
 **✅ 立即验证**：
 
 ```bash
 # da 的对话请求 cs 的工具 → 注册表解析不出，模型侧看不到
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-x","userId":"u1","message":"帮我建一张工单","enabledTools":["ticket.create"]}'
+  -d '{"businessLine":"da","sessionId":"s-x","userId":"u1","message":"帮我建一张工单","enabledTools":["ticket-create"]}'
 # 预期：输出中没有 ticket- 开头的工单号（模型无工具可用，只能口头说明）
 
 curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出（cs 自注册也生效了）：
-# {"lines":["da:sql.query","cs:ticket.create"]}
+# {"lines":["da:sql-query","cs:ticket-create"]}
 ```
 
 ---
@@ -954,7 +958,7 @@ curl http://localhost:8081/demo05/toolhub/tools
 
 **为什么**：复制数据线的模式铺满第三条线——这一步你应该感觉到"只是填数据"：工具 service、薄壳 Controller、自注册 config，**平台代码一行不改**（步骤 5 注册表的红利）。这正是中台"能力复用、业务自治"目标的第一次兑现。
 
-`demo/demo05/business/service/KmToolsService.java`（同构：工具 `doc.search`，描述"在内部文档库中检索与关键词相关的段落。"，Schema `{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"]}`，执行返回 `"命中内部文档：关于 " + 关键词 + " 的段落（v1 示意）。"`）。
+`demo/demo05/business/service/KmToolsService.java`（同构：工具 `doc-search`，描述"在内部文档库中检索与关键词相关的段落。"，Schema `{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"]}`，执行返回 `"命中内部文档：关于 " + 关键词 + " 的段落（v1 示意）。"`）。
 
 `demo/demo05/business/controller/KmToolController.java` 与 `demo/demo05/business/config/KmLineConfig.java` 同构（路由 `/demo05/business/km/tools`、`businessLine` 换 `"km"`）。
 
@@ -976,12 +980,12 @@ curl http://localhost:8081/demo05/toolhub/tools
 
 ```bash
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"cs","sessionId":"s8-cs","userId":"u1","message":"帮我建一张工单，描述：系统闪退","enabledTools":["ticket.create"]}'
+  -d '{"businessLine":"cs","sessionId":"s8-cs","userId":"u1","message":"帮我建一张工单，描述：系统闪退","enabledTools":["ticket-create"]}'
 # 预期：出现 ticket- 开头的工单号
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"km","sessionId":"s8-km","userId":"u1","message":"帮我找一下关于向量数据库的文档","enabledTools":["doc.search"]}'
-# 预期：出现"命中内部文档"字样（doc.search 经 HTTP 回调执行）
+  -d '{"businessLine":"km","sessionId":"s8-km","userId":"u1","message":"帮我找一下关于向量数据库的文档","enabledTools":["doc-search"]}'
+# 预期：出现"命中内部文档"字样（doc-search 经 HTTP 回调执行）
 ```
 
 ---
@@ -994,7 +998,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 
 ```bash
 curl http://localhost:8081/demo05/toolhub/tools
-# 预期输出：{"lines":["da:sql.query","cs:ticket.create","km:doc.search"]}
+# 预期输出：{"lines":["da:sql-query","cs:ticket-create","km:doc-search"]}
 
 for line in da cs km; do
   curl -s -o /dev/null -w "%{http_code} " -X POST "http://localhost:8081/demo05/chat" \
