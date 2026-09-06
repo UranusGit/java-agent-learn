@@ -417,7 +417,7 @@ public class ChatService {
     private final SessionMemory sessionMemory;
     private final ChatMemory chatMemory;
     private final ToolRegistryService toolRegistry;
-    private final PromptResolver prompts;   // v3 新增：提示词改由控制面下发
+    private final PromptResolver prompts;   // ★ 本步新增：Prompt 解析器——提示词从编译期常量改运行期数据，本步的受控化落点
 
     public ChatService(ChatClient client, SessionMemory sessionMemory,
                        ChatMemory chatMemory, ToolRegistryService toolRegistry, PromptResolver prompts) {
@@ -425,7 +425,7 @@ public class ChatService {
         this.sessionMemory = sessionMemory;
         this.chatMemory = chatMemory;
         this.toolRegistry = toolRegistry;
-        this.prompts = prompts;
+        this.prompts = prompts;   // ★ 本步新增：随新字段一并注入
     }
 
     public Flux<ServerSentEvent<AgentEvent>> chat(String businessLine, String sessionId,
@@ -449,7 +449,9 @@ public class ChatService {
     }
 
     private String resolveSystemPrompt(String businessLine) {
-        return prompts.resolve(businessLine, "main-system");   // v3 起由控制面下发，v1 的 switch 常量删除
+        // ★ 本步修改：原为 01 篇步骤 8 的 da/cs/km switch 常量（该方法体整段替换，switch 已删除），
+        //   改由 PromptResolver 解析控制面下发的提示词——"main-system" 是每线系统提示词的约定名
+        return prompts.resolve(businessLine, "main-system");
     }
 }
 ```
@@ -660,26 +662,26 @@ import reactor.core.publisher.Mono;
 @Service
 public class PromptService {
 
-    private final PromptStore store;
+    private final PromptStore store;   // ★ 本步新增：内存版本库（步骤 2 才建成）成为唯一数据源
 
-    public PromptService(PromptStore store) {
+    public PromptService(PromptStore store) {   // ★ 本步新增：构造器注入 store（步骤 1 无依赖构造器删除）
         this.store = store;
     }
 
-    /** 提交新草稿（draft）。 */
+    /** 提交新草稿（draft）。★ 本步新增：管理动作——版本化的入口。 */
     public Mono<PromptVersion> submitDraft(String promptId, String content,
                                            String createdBy, String changeReason) {
         return store.insertVersion(promptId, content, "draft", createdBy, changeReason);
     }
 
-    /** 本步直发版：draft 直接置为 published 并移指针（状态合法性校验步骤 3 引入）。 */
+    /** 本步直发版：draft 直接置为 published 并移指针（状态合法性校验步骤 3 引入）。★ 本步新增。 */
     public Mono<PromptVersion> publish(String versionId, String actor) {
         return store.updateStatus(versionId, "published")
                 .flatMap(v -> store.setCurrentVersion(v.promptId(), v.id())
                         .thenReturn(v));
     }
 
-    /** 数据面 Pull 契约：全量已发布 Prompt。 */
+    /** 数据面 Pull 契约：全量已发布 Prompt。★ 本步修改：原为 Mono.just(内置两条 Prompt)（步骤 1 临时数据源，已删除），改从版本库取。 */
     public Mono<List<PublishedPrompt>> published() {
         return store.findPublishedAll().map(list -> list.stream()
                 .map(v -> new PublishedPrompt(v.promptId(), v.content(), v.versionNo()))
@@ -696,13 +698,13 @@ package demo.demo05.controlplane.controller;
 import java.util.List;
 
 import demo.demo05.controlplane.service.PromptService;
-import demo.demo05.controlplane.service.PromptVersion;
+import demo.demo05.controlplane.service.PromptVersion;   // ★ 本步新增：草稿/发布端点的返回类型
 import demo.demo05.controlplane.service.PublishedPrompt;
 
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.PathVariable;   // ★ 本步新增
+import org.springframework.web.bind.annotation.PostMapping;   // ★ 本步新增
+import org.springframework.web.bind.annotation.RequestBody;   // ★ 本步新增
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -728,18 +730,21 @@ public class PromptAdminController {
         return promptService.published();
     }
 
+    /** ★ 本步新增：提交草稿端点。 */
     @PostMapping("/{promptId}/draft")
     public Mono<PromptVersion> submitDraft(@PathVariable String promptId,
                                            @RequestBody DraftRequest req) {
         return promptService.submitDraft(promptId, req.content(), req.createdBy(), req.changeReason());
     }
 
+    /** ★ 本步新增：发布端点（本步直发版，审批门槛步骤 3 再加）。 */
     @PostMapping("/versions/{versionId}/publish")
     public Mono<PromptVersion> publish(@PathVariable String versionId,
                                        @RequestBody ActorRequest actor) {
         return promptService.publish(versionId, actor.actor());
     }
 
+    /** ★ 本步新增：两个请求体 record。 */
     public record DraftRequest(String content, String createdBy, String changeReason) {}
 
     public record ActorRequest(String actor) {}
@@ -858,9 +863,10 @@ public record PromptChange(
     /** promptId → 当前发布版本 id（"移动指针"的落点）。 */
     private final Map<String, String> currentVersionByPrompt = new ConcurrentHashMap<>();
 
-    /** 审计账本（追加只写）。 */
+    /** ★ 本步新增：审计账本（追加只写）——"谁在何时对哪个版本做了什么"。 */
     private final List<PromptChange> auditLog = new CopyOnWriteArrayList<>();
 
+    /** ★ 本步新增：审计记录主键序列。 */
     private final AtomicLong changeSeq = new AtomicLong(0);
 ```
 
@@ -869,6 +875,7 @@ public record PromptChange(
 ```java
     public Mono<PromptVersion> updateStatus(String versionId, String status,
                                             String actor, String action, String diff) {
+        // ★ 本步修改：原 2 参签名 (versionId, status) 整方法替换为 5 参——追加审计参数 actor/action/diff
         return Mono.fromCallable(() -> {
             PromptVersion current = versions.get(versionId);
             if (current == null) {
@@ -879,13 +886,14 @@ public record PromptChange(
                     current.versionNo(), current.content(), status,
                     current.createdBy(), current.createdAt(), current.changeReason());
             versions.put(versionId, updated);
+            // ★ 本步新增：状态变更与审计追加同方法完成（生产态对应同一事务——状态改了、审计丢了 = 合规事故）
             auditLog.add(new PromptChange(changeSeq.incrementAndGet(), versionId,
                     actor, action, diff, LocalDateTime.now()));
             return updated;
         });
     }
 
-    /** 指定 Prompt 上一个 published 版本（回滚目标；排除正在被回滚的版本）。 */
+    /** ★ 本步新增：指定 Prompt 上一个 published 版本（回滚目标；排除正在被回滚的版本）。 */
     public Mono<PromptVersion> findPreviousPublished(String promptId, String excludeVersionId) {
         return Mono.fromCallable(() -> versions.values().stream()
                 .filter(v -> v.promptId().equals(promptId))
@@ -896,6 +904,7 @@ public record PromptChange(
                         "无可回滚版本: " + promptId + "（之前没有已发布版本）")));
     }
 
+    /** ★ 本步新增：全量审计记录查询（管理端点 /audit 的数据源）。 */
     public Mono<List<PromptChange>> listChanges() {
         return Mono.fromCallable(List::copyOf(auditLog));
     }
@@ -906,24 +915,27 @@ public record PromptChange(
 **演化 2——`PromptService` 状态机改造**（`transition` 把"状态合法性"收敛到一个方法：新增状态时只改一张转移矩阵。`publish` 方法**整方法替换**为走状态机的版本；`submitForReview`/`reject`/`rollback`/`auditTrail` 为类内**新增**；`transition` 为类内**新增**私有方法）：
 
 ```java
-    /** 提交审批：draft → in_review。 */
+    /** 提交审批：draft → in_review。★ 本步新增。 */
     public Mono<PromptVersion> submitForReview(String versionId, String actor) {
         return transition(versionId, "draft", "in_review", actor, "submit", "");
     }
 
-    /** 发布：需先过审批状态机（in_review → published）并移指针。 */
+    /**
+     * 发布：需先过审批状态机（in_review → published）并移指针。
+     * ★ 本步修改：原为步骤 2 直发版（draft 不经审批直接 updateStatus("published")），整方法替换为走状态机。
+     */
     public Mono<PromptVersion> publish(String versionId, String actor) {
         return transition(versionId, "in_review", "published", actor, "publish", "")
                 .flatMap(v -> store.setCurrentVersion(v.promptId(), v.id())
                         .thenReturn(v));
     }
 
-    /** 驳回：in_review → draft。 */
+    /** 驳回：in_review → draft。★ 本步新增。 */
     public Mono<PromptVersion> reject(String versionId, String actor) {
         return transition(versionId, "in_review", "draft", actor, "reject", "");
     }
 
-    /** 回滚：published → rolled_back，指针切回上一个 published 版本（秒级）。 */
+    /** 回滚：published → rolled_back，指针切回上一个 published 版本（秒级）。★ 本步新增。 */
     public Mono<PromptVersion> rollback(String versionId, String actor) {
         return transition(versionId, "published", "rolled_back", actor, "rollback", "")
                 .flatMap(v -> store.findPreviousPublished(v.promptId(), v.id())
@@ -931,12 +943,12 @@ public record PromptChange(
                                 .thenReturn(prev)));
     }
 
-    /** 全量审计记录（submit/publish/reject/rollback 各有 actor+时间）。 */
+    /** 全量审计记录（submit/publish/reject/rollback 各有 actor+时间）。★ 本步新增。 */
     public Mono<List<PromptChange>> auditTrail() {
         return store.listChanges();
     }
 
-    /** 状态机核心：只有 from 状态匹配才允许转移到 to（非法转移显式拒绝，见本步状态机图）。 */
+    /** 状态机核心：只有 from 状态匹配才允许转移到 to（非法转移显式拒绝，见本步状态机图）。★ 本步新增。 */
     private Mono<PromptVersion> transition(String versionId, String from, String to,
                                            String actor, String action, String diff) {
         return store.findVersion(versionId)
@@ -960,24 +972,28 @@ public record PromptChange(
 **演化 3——`PromptAdminController` 类内追加四端点**（每个方法完整代码；import 补 `demo.demo05.controlplane.service.PromptChange`）：
 
 ```java
+    /** ★ 本步新增：提交审批端点。 */
     @PostMapping("/versions/{versionId}/review")
     public Mono<PromptVersion> submitForReview(@PathVariable String versionId,
                                                @RequestBody ActorRequest actor) {
         return promptService.submitForReview(versionId, actor.actor());
     }
 
+    /** ★ 本步新增：驳回端点。 */
     @PostMapping("/versions/{versionId}/reject")
     public Mono<PromptVersion> reject(@PathVariable String versionId,
                                       @RequestBody ActorRequest actor) {
         return promptService.reject(versionId, actor.actor());
     }
 
+    /** ★ 本步新增：回滚端点。 */
     @PostMapping("/versions/{versionId}/rollback")
     public Mono<PromptVersion> rollback(@PathVariable String versionId,
                                         @RequestBody ActorRequest actor) {
         return promptService.rollback(versionId, actor.actor());
     }
 
+    /** ★ 本步新增：审计查询端点。 */
     @GetMapping("/audit")
     public Mono<List<PromptChange>> audit() {
         return promptService.auditTrail();
@@ -1158,23 +1174,25 @@ public class ExperimentRegistry {
 `demo/demo05/controlplane/controller/PromptAdminController.java` **类内追加**（构造器追加 `ExperimentRegistry experiments` 字段与参数；三端点与请求体 record 完整代码。为什么 GET 端点直接注入 ExperimentRegistry 而不是绕道 PromptService？——实验清单的权威来源就是登记表，管理核对与未来数据面拉取走同一契约，无需经手版本库服务）：
 
 ```java
-    /** 创建灰度实验：作用于 promptId，桶区间 → 版本内容映射（"0-4"→v2 内容、"5-99"→对照组内容）。 */
+    /** 创建灰度实验：作用于 promptId，桶区间 → 版本内容映射（"0-4"→v2 内容、"5-99"→对照组内容）。★ 本步新增。 */
     @PostMapping("/experiments")
     public Mono<Experiment> createExperiment(@RequestBody CreateExperimentRequest req) {
         return experiments.create(req.id(), req.promptId(), req.bucketRules(), req.allocatedPercent());
     }
 
+    /** ★ 本步新增：回滚实验端点（实验从 active 清单消失，数据面回到基线版本）。 */
     @PostMapping("/experiments/{id}/rollback")
     public Mono<Experiment> rollbackExperiment(@PathVariable String id) {
         return experiments.rollback(id);
     }
 
-    /** 生效中的实验清单（status=active；07 篇数据面将经 HTTP 消费同一契约，本篇仅登记与核对）。 */
+    /** 生效中的实验清单（status=active；07 篇数据面将经 HTTP 消费同一契约，本篇仅登记与核对）。★ 本步新增。 */
     @GetMapping("/experiments")
     public Mono<List<Experiment>> activeExperiments() {
         return experiments.active();
     }
 
+    /** ★ 本步新增：创建实验的请求体 record。 */
     public record CreateExperimentRequest(String id,
                                           String promptId,
                                           List<Experiment.BucketRule> bucketRules,
@@ -1762,14 +1780,15 @@ curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/configs/
 `demo/demo05/controlplane/service/PromptService.java` **类内追加**（字段块追加 `AtomicBoolean failing`；`published` 方法**整方法替换为**带开关检查的版本；import 补 `java.util.concurrent.atomic.AtomicBoolean`、`org.springframework.http.HttpStatus`、`org.springframework.web.server.ResponseStatusException`）：
 
 ```java
-    /** 失联演练开关（仅学习态）：true = GET /published 返回 503，模拟控制面失联。 */
+    /** 失联演练开关（仅学习态）：true = GET /published 返回 503，模拟控制面失联。★ 本步新增。 */
     private final AtomicBoolean failing = new AtomicBoolean(false);
 
+    /** ★ 本步新增：开关的写入入口（演练端点调用）。 */
     public void setFailing(boolean failing) {
         this.failing.set(failing);
     }
 
-    /** 数据面 Pull 契约：全量已发布 Prompt（演练开关打开时真实返回 503）。 */
+    /** 数据面 Pull 契约：全量已发布 Prompt（演练开关打开时真实返回 503）。★ 本步修改：原为直接查版本库返回（步骤 2 版），整方法替换——开头插入开关检查分支，注入的是 HTTP 错误而非空表。 */
     public Mono<List<PublishedPrompt>> published() {
         if (failing.get()) {
             return Mono.error(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
@@ -1784,7 +1803,7 @@ curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/configs/
 演练开关的 HTTP 出口——`PromptAdminController` **类内追加**（构造器无需改动：开关在已注入的 `promptService` 上）：
 
 ```java
-    /** 失联演练开关（仅学习态；生产态由网络故障自然触发同一分支）。 */
+    /** 失联演练开关（仅学习态；生产态由网络故障自然触发同一分支）。★ 本步新增。 */
     @PostMapping("/failsafe/{onOff}")
     public Mono<Void> failsafe(@PathVariable String onOff) {
         if (!"on".equals(onOff) && !"off".equals(onOff)) {
@@ -1827,7 +1846,7 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/failsafe/off
 
 ```java
     // PolicyService 类内追加：
-    /** 【演练出口，仅学习态】重放一条版本号置 0 的旧推送（模拟生产态网络重排/重放）。 */
+    /** 【演练出口，仅学习态】重放一条版本号置 0 的旧推送（模拟生产态网络重排/重放）。★ 本步新增。 */
     public Mono<PolicyUpdate> drillStalePush() {
         return Mono.fromCallable(() -> {
             // 版本号置 0：必然小于网关已应用的最大版本——乱序/重放推送的等价物
@@ -1840,7 +1859,7 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/failsafe/off
 
 ```java
     // PolicyAdminController 类内追加：
-    /** 乱序演练：构造 v0 旧推送 SSE 广播（网关应拒收，路由表不回退）。 */
+    /** 乱序演练：构造 v0 旧推送 SSE 广播（网关应拒收，路由表不回退）。★ 本步新增。 */
     @PostMapping("/drill/stale-push")
     public Mono<PolicyUpdate> drillStalePush() {
         return policyService.drillStalePush();
