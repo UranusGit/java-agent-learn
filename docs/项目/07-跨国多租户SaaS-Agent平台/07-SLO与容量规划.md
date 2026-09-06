@@ -8,7 +8,7 @@
 >
 > | 前篇产物 | 形态 | 本篇消费点 |
 > |---------|------|-----------|
-> | 05 篇终态 `ChatService` | `doFinally` 全信号收尾（归因/回账/落流水三口同点） | 步骤 1 整类替换：织入 SLI 埋点；步骤 2 再替换：织入连接 Gauge |
+> | 06 篇终态 `ChatService` | `doFinally` 全信号收尾（归因/回账/落流水/发布观测四口同点）+ Prompt 灰度 system + 三参 resolve | 步骤 1 整类替换：织入 SLI 埋点；步骤 2 再替换：织入连接 Gauge |
 > | 00/04 篇 actuator | `management.endpoints.web.exposure.include: health,metrics,configprops` | 全篇 SLI 读数的验证出口（`/actuator/metrics`） |
 > | 06 篇灰度 `ReleaseService` / `ReleaseController` | `demo.demo07.gray`：指针推进（`POST /demo07/gray/releases/advance`）+ 门禁评估 | 步骤 5 织入预算冻结门禁（`advance` 首行 `assertNotFrozen`） |
 > | 05 篇 `BillingExceptionHandler` | `@RestControllerAdvice` + `@Order(-1)` 的 409 映射 | 步骤 5 同款纪律：`SloExceptionHandler` |
@@ -87,15 +87,15 @@ flowchart LR
 本篇**零新依赖**。动手前先确认 05/06 篇终态在位（本篇在其上叠加）：
 
 ```bash
-# ① 05 篇终态 ChatService（步骤 1 的替换基线：doFinally 三口同点是它的既有结构）
-grep -n "usageLedger\|quotaGuard.complete" demo/demo07/chat/service/ChatService.java
+# ① 06 篇终态 ChatService（步骤 1 的替换基线：doFinally 四口同点 + Prompt 灰度 system + 三参 resolve）
+grep -n "prompts.effective\|releaseMonitor.record" demo/demo07/chat/service/ChatService.java
 # ② metrics 出口已暴露（04 篇配置；本篇全部 SLI 读数走这里）
 grep -n "include: health,metrics" src/main/resources/application-demo07.yaml
 # ③ 06 篇灰度推进（步骤 5 织入门禁的宿主；以 06 篇终态为准）
 grep -n "public void advance" demo/demo07/gray/service/ReleaseService.java
 ```
 
-预期：① 有 `usageLedger` 与 `quotaGuard.complete` 命中（SLI 收尾正是织在同一个 `doFinally`）；② 有命中；③ 能定位到 06 篇的推进方法。缺任何一条 → 先回到对应篇补齐再进本篇。
+预期：① 有 `prompts.effective` 与 `releaseMonitor.record` 命中（SLI 收尾正是织在同一个 `doFinally`）；② 有命中；③ 能定位到 06 篇的推进方法。缺任何一条 → 先回到对应篇补齐再进本篇。
 
 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**；每目录一句话用途）：
 
@@ -107,7 +107,7 @@ demo/demo07
 │   │                                 #   ErrorBudgetScheduler（分钟调度）、BudgetGate（发布门禁）
 │   └── controller/                   # SLO HTTP 壳：SloController（/demo07/slo 出口）+
 │                                     #   SloExceptionHandler（409 冻结映射，@Order(-1) 同 05 篇纪律）
-├── chat/service/ChatService.java     # 05 篇终态两步整类替换：步骤 1 织 SLI 埋点、步骤 2 织连接 Gauge
+├── chat/service/ChatService.java     # 06 篇终态两步整类替换：步骤 1 织 SLI 埋点、步骤 2 织连接 Gauge
 └── gray/service/ReleaseService.java  # 06 篇终态：步骤 5 在 advance 首行织入 assertNotFrozen
 ```
 
@@ -179,12 +179,15 @@ public class SliMeter {
 }
 ```
 
-在 `demo/demo07/chat/service/ChatService.java` **整类替换为**（05 篇终态为基线，织入 SLI 埋点。**基线声明**：①本类以 05 篇步骤 1 的整类替换版为准——配额闸门 → 路由 → 按池选模型 → `doFinally` 三口同点；②`doFinally` 里已有归因/回账/落流水三行，SLI 收尾**追加在同一个块内**，不另设收尾点。若你的 05 篇终态在细节上与此基线不同，以本类完整代码为准——SLI 埋点见注释「本步新增」行）：
+在 `demo/demo07/chat/service/ChatService.java` **整类替换为**（06 篇终态为基线，织入 SLI 埋点。**基线声明**：①本类以 06 篇终态为准——05 篇的配额闸门 → 路由 → 按池选模型 → `doFinally` 收尾之上，叠了 06 篇步骤 3 的 Prompt 灰度 system（`.system(prompts.effective(tenantId))`）、步骤 4 的发布观测上报（`releaseMonitor.record`）与 `TenantCanary` 注入、步骤 6 的三参 resolve（灰度覆盖按租户批次生效）；②`doFinally` 里已有归因/回账/落流水/发布观测四行，SLI 收尾**追加在同一个块内**，不另设收尾点。若你的 06 篇终态在细节上与此基线不同，以本类完整代码为准——SLI 埋点见注释「本步新增」行）：
 
 ```java
 package demo.demo07.chat.service;
 
 import demo.demo07.billing.service.UsageLedger;
+import demo.demo07.gray.service.PromptTemplateRegistry;
+import demo.demo07.gray.service.ReleaseMonitor;
+import demo.demo07.gray.service.TenantCanary;
 import demo.demo07.identity.Plan;
 import demo.demo07.quota.service.QuotaGuard;
 import demo.demo07.routing.ModelRoute;
@@ -207,7 +210,7 @@ import reactor.core.publisher.SignalType;
 
 import java.util.UUID;
 
-/** 对话业务：配额闸门 → 路由 → 按池选模型 → 归因/回账/落流水/SLI 收尾（Controller 只转发）。 */
+/** 对话业务：配额闸门 → 路由 → 按池选模型 → 归因/回账/落流水/发布观测/SLI 收尾。 */
 @Service
 public class ChatService {
 
@@ -217,18 +220,25 @@ public class ChatService {
     private final ModelPreferenceStore preferences;
     private final UsageAttributionMeter attribution;
     private final UsageLedger usageLedger;
+    private final PromptTemplateRegistry prompts;
+    private final TenantCanary canary;
+    private final ReleaseMonitor releaseMonitor;
     private final SliMeter sli;
 
     public ChatService(ChatClient.Builder chatClientBuilder, QuotaGuard quotaGuard,
                        TenantModelRouter router, ModelPreferenceStore preferences,
                        UsageAttributionMeter attribution, UsageLedger usageLedger,
-                       SliMeter sli) {
+                       PromptTemplateRegistry prompts, TenantCanary canary,
+                       ReleaseMonitor releaseMonitor, SliMeter sli) {
         this.chatClientBuilder = chatClientBuilder;
         this.quotaGuard = quotaGuard;
         this.router = router;
         this.preferences = preferences;
         this.attribution = attribution;
         this.usageLedger = usageLedger;
+        this.prompts = prompts;
+        this.canary = canary;
+        this.releaseMonitor = releaseMonitor;
         this.sli = sli;
     }
 
@@ -244,7 +254,8 @@ public class ChatService {
             return Mono.fromSupplier(() -> quotaGuard.authorize(
                             tenantUuid, plan, sessionId, estimated))
                     .flatMapMany(receipt -> router.resolve(
-                                    plan, preferences.preferenceOf(auth.tenantId()))
+                                    plan, auth.tenantId(),        // 06 篇步骤 6：三参——灰度覆盖按租户批次生效
+                                    preferences.preferenceOf(auth.tenantId()))
                             .flatMapMany(route -> route.degraded()
                                     ? Flux.error(new PeakDegradeException())
                                     : doChat(route, auth.tenantId(), tenantUuid, plan,
@@ -260,6 +271,7 @@ public class ChatService {
                 .defaultOptions(OpenAiChatOptions.builder().model(route.model()))
                 .build();
         return client.prompt()
+                .system(prompts.effective(tenantId))       // 06 篇步骤 3：system 行接 Prompt 灰度指针
                 .user(message)
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID,
                         tenantId + ":" + sessionId))       // 02/03 篇：租户前缀键隔离
@@ -273,14 +285,16 @@ public class ChatService {
                 })
                 .doOnNext(acc::append)
                 .doFinally(signal -> {
-                    // 全信号（完成/取消/错误）：归因（口①）→ 回账 → 落流水（口②）——同点、同一对数字
+                    // 全信号（完成/取消/错误）：归因（口①）→ 回账 → 落流水（口②）→ 发布观测——同点、同一对数字
                     long output = estimateTokens(acc.toString());
                     attribution.record(tenantId, plan.name(), route, estimated, output);
                     quotaGuard.complete(tenantUuid, sessionId, estimated, output);
                     // 计量事实落 append-only 流水；断连按已有拼接计量（complete=false 标记丢失）
                     usageLedger.append(tenantId, sessionId, route.model(),
                             estimated, output, signal == SignalType.ON_COMPLETE);
-                    // 本步新增：SLI 收尾——按 §2.1 记账矩阵，与上面三口同点
+                    releaseMonitor.record(tenantId, signal == SignalType.ON_COMPLETE,
+                            estimated + output);                 // 06 篇步骤 4：发布观测上报（门禁数据源）
+                    // 本步新增：SLI 收尾——按 §2.1 记账矩阵，与上面各口同点
                     if (signal == SignalType.ON_COMPLETE) {
                         sli.recordSuccess();
                     } else {
@@ -369,6 +383,9 @@ public class SseConnectionGauge {
 package demo.demo07.chat.service;
 
 import demo.demo07.billing.service.UsageLedger;
+import demo.demo07.gray.service.PromptTemplateRegistry;
+import demo.demo07.gray.service.ReleaseMonitor;
+import demo.demo07.gray.service.TenantCanary;
 import demo.demo07.identity.Plan;
 import demo.demo07.quota.service.QuotaGuard;
 import demo.demo07.routing.ModelRoute;
@@ -392,7 +409,7 @@ import reactor.core.publisher.SignalType;
 
 import java.util.UUID;
 
-/** 对话业务：配额闸门 → 路由 → 按池选模型 → 归因/回账/落流水/SLI 收尾（Controller 只转发）。 */
+/** 对话业务：配额闸门 → 路由 → 按池选模型 → 归因/回账/落流水/发布观测/SLI 收尾。 */
 @Service
 public class ChatService {
 
@@ -402,19 +419,27 @@ public class ChatService {
     private final ModelPreferenceStore preferences;
     private final UsageAttributionMeter attribution;
     private final UsageLedger usageLedger;
+    private final PromptTemplateRegistry prompts;
+    private final TenantCanary canary;
+    private final ReleaseMonitor releaseMonitor;
     private final SliMeter sli;
     private final SseConnectionGauge connections;
 
     public ChatService(ChatClient.Builder chatClientBuilder, QuotaGuard quotaGuard,
                        TenantModelRouter router, ModelPreferenceStore preferences,
                        UsageAttributionMeter attribution, UsageLedger usageLedger,
-                       SliMeter sli, SseConnectionGauge connections) {
+                       PromptTemplateRegistry prompts, TenantCanary canary,
+                       ReleaseMonitor releaseMonitor, SliMeter sli,
+                       SseConnectionGauge connections) {
         this.chatClientBuilder = chatClientBuilder;
         this.quotaGuard = quotaGuard;
         this.router = router;
         this.preferences = preferences;
         this.attribution = attribution;
         this.usageLedger = usageLedger;
+        this.prompts = prompts;
+        this.canary = canary;
+        this.releaseMonitor = releaseMonitor;
         this.sli = sli;
         this.connections = connections;
     }
@@ -431,7 +456,8 @@ public class ChatService {
             return Mono.fromSupplier(() -> quotaGuard.authorize(
                             tenantUuid, plan, sessionId, estimated))
                     .flatMapMany(receipt -> router.resolve(
-                                    plan, preferences.preferenceOf(auth.tenantId()))
+                                    plan, auth.tenantId(),        // 06 篇步骤 6：三参——灰度覆盖按租户批次生效
+                                    preferences.preferenceOf(auth.tenantId()))
                             .flatMapMany(route -> route.degraded()
                                     ? Flux.error(new PeakDegradeException())
                                     : doChat(route, auth.tenantId(), tenantUuid, plan,
@@ -447,6 +473,7 @@ public class ChatService {
                 .defaultOptions(OpenAiChatOptions.builder().model(route.model()))
                 .build();
         return client.prompt()
+                .system(prompts.effective(tenantId))       // 06 篇步骤 3：system 行接 Prompt 灰度指针
                 .user(message)
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID,
                         tenantId + ":" + sessionId))       // 02/03 篇：租户前缀键隔离
@@ -464,13 +491,15 @@ public class ChatService {
                 .doOnNext(acc::append)
                 .doFinally(signal -> {
                     connections.dec();                     // 本步新增：连接 -1（全信号出口，防泄漏）
-                    // 全信号（完成/取消/错误）：归因（口①）→ 回账 → 落流水（口②）——同点、同一对数字
+                    // 全信号（完成/取消/错误）：归因（口①）→ 回账 → 落流水（口②）→ 发布观测——同点、同一对数字
                     long output = estimateTokens(acc.toString());
                     attribution.record(tenantId, plan.name(), route, estimated, output);
                     quotaGuard.complete(tenantUuid, sessionId, estimated, output);
                     // 计量事实落 append-only 流水；断连按已有拼接计量（complete=false 标记丢失）
                     usageLedger.append(tenantId, sessionId, route.model(),
                             estimated, output, signal == SignalType.ON_COMPLETE);
+                    releaseMonitor.record(tenantId, signal == SignalType.ON_COMPLETE,
+                            estimated + output);           // 06 篇步骤 4：发布观测上报（门禁数据源）
                     // SLI 收尾——按 §2.1 记账矩阵，与上面各口同点
                     if (signal == SignalType.ON_COMPLETE) {
                         sli.recordSuccess();
