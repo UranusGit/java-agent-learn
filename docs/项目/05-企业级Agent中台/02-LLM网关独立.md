@@ -2,7 +2,7 @@
 
 > **定位**：第一次拆分——LLM 调用从单体中剥离为独立的**网关模块**，统一计量、密钥收口、模型路由。这是三座烟囱合并后的第一次架构红利兑现。**网关代码完整可手写**。
 >
-> **学习态 vs 生产态**（对照 [00-需求分析与架构设计 §3.1]）：生产态中网关是独立进程（独立 Spring Boot 应用 + 独立端口）；本篇学习态把它落为 `demo.demo05.gateway` 包（`controller/` + `service/` 传统分层）——**同一进程内的逻辑网关**，业务侧通过「同进程自环」（OpenAI 客户端 base-url 指向本应用自己的 `http://localhost:8081/demo05/gateway`）完成收口。凭证验签、签发、模型路由、流式透传、usage 窥探计量等网关核心逻辑**一行不少**；拆分为独立进程时只需把 base-url 的主机端口改为网关进程（路径前缀不变），业务代码零变更（迁移清单见 §5）——这正是本篇要让你亲手验证的"拆分缝"。
+> **学习态 vs 生产态**（对照 [00-需求分析与架构设计 §3.1]）：生产态中网关是独立进程（独立 Spring Boot 应用 + 独立端口）；本篇学习态把它落为 `demo.demo05.gateway` 包（`controller/` 薄壳 + `service/` 编排主类 + `auth/`/`route/`/`metrics/` 角色功能目录）——**同一进程内的逻辑网关**，业务侧通过「同进程自环」（OpenAI 客户端 base-url 指向本应用自己的 `http://localhost:8081/demo05/gateway`）完成收口。凭证验签、签发、模型路由、流式透传、usage 窥探计量等网关核心逻辑**一行不少**；拆分为独立进程时只需把 base-url 的主机端口改为网关进程（路径前缀不变），业务代码零变更（迁移清单见 §5）——这正是本篇要让你亲手验证的"拆分缝"。
 >
 > **本篇组织 = 步骤流**：7 个步骤，每步一小段代码（≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出）。**抄完一步、跑一步、看到效果，再进下一步**。验签（步骤 3）、签发（步骤 4）、计量（步骤 6）、路由（步骤 7）只在各自的步骤出现——连最小透传版 Service 里也绝不提前写它们。
 >
@@ -75,7 +75,7 @@ flowchart LR
 
 ## 4. 步骤流（抄一步、跑一步）
 
-本篇结束时你会建成的 gateway 包（**代码按步骤逐步出现，不要提前抄**；目录用途一句话说明）：
+本篇结束时你会建成的 gateway 包（**代码按步骤逐步出现，不要提前抄**；目录按角色细分——`service/` 只放编排主类，角色鲜明的非编排类落独立功能目录、目录名与类角色呼应；record 载荷类跟随唯一消费者内嵌，不单独占目录）：
 
 ```
 demo.demo05
@@ -83,17 +83,20 @@ demo.demo05
     ├── controller/                         # 网关对外 HTTP 壳：只做参数接收与转发，零业务逻辑
     │   ├── LlmGatewayController.java       # 步骤 2：/demo05/gateway/chat/completions 透传端点 → 6a 加 model 参数
     │   └── CredentialController.java       # 步骤 4：/demo05/gateway/credentials 凭证签发端点
-    └── service/                            # 网关全部业务逻辑：验签/签发/转发/计量/路由
-        ├── LlmGatewayService.java          # 步骤 2 骨架（透传）→ 3/4/6/7 增量演化（整方法替换）
-        ├── GatewayError.java               # 步骤 3：网关错误体（401 响应用）
-        ├── CredentialVerifier.java         # 步骤 3：短期凭证验签
-        ├── CredentialIssuer.java           # 步骤 4：凭证签发（15 分钟 TTL）
-        ├── GatewayContext.java             # 步骤 6a：归因标签上下文（显式传参，禁 ThreadLocal）
-        ├── ModelRoute.java                 # 步骤 7：一次路由决策的结果
-        └── ModelRouter.java                # 步骤 7：按业务线查路由表
+    ├── service/                            # 编排主类：只放把"验签→路由→计量→转发"串起来的 LlmGatewayService，不再收留其他角色类
+    │   └── LlmGatewayService.java          # 步骤 2 骨架（透传）→ 3/4/6/7 增量演化（整方法替换）
+    ├── auth/                               # 凭证鉴权：验签/签发/错误体——围绕"一张凭证"的全部角色类
+    │   ├── CredentialVerifier.java         # 步骤 3：短期凭证验签
+    │   ├── GatewayError.java               # 步骤 3：网关错误体（401 响应用）
+    │   └── CredentialIssuer.java           # 步骤 4：凭证签发（15 分钟 TTL）
+    ├── route/                              # 模型路由：按业务线选供应商/模型
+    │   ├── ModelRoute.java                 # 步骤 7：一次路由决策的结果
+    │   └── ModelRouter.java                # 步骤 7：按业务线查路由表
+    └── metrics/                            # 计量归因：归因标签的载体与算子
+        └── GatewayContext.java             # 步骤 6a：归因标签上下文（显式传参，禁 ThreadLocal）
 ```
 
-> gateway 包没有跨包 Java 依赖：业务侧（platform 包）经 OpenAI 客户端 base-url **HTTP 自环**调用它，未来拆进程时 URL 改指网关进程即可——通信形态就是拆分后的真实形态。本篇网关没有装配类，暂不建 `config/` 目录——功能目录按需出现（见 [00-需求分析与架构设计 §3.1]），后续迭代网关需要 Bean 装配时再建。
+> 两个口径先说清：①**包间**（gateway ↔ platform 等兄弟包）依旧零 Java 依赖——业务侧（platform 包）经 OpenAI 客户端 base-url **HTTP 自环**调用它，未来拆进程时 URL 改指网关进程即可，通信形态就是拆分后的真实形态；**包内**的角色目录之间是普通 Java 子包引用——`service/` 编排主类引用 auth/route/metrics 里的类时**跨子包必须显式 import**（每步代码块里会给齐）。②本篇网关没有装配类，暂不建 `config/` 目录——功能目录按需出现（见 [00-需求分析与架构设计 §3.1]），后续迭代网关需要 Bean 装配时再建。
 
 ---
 
@@ -260,12 +263,12 @@ data:[DONE]
 
 ### 步骤 3：验签（伪凭证一律拒之门外）
 
-**为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `businessLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**业务线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，业务线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
+**为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `businessLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**业务线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，业务线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**落位说明**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器、错误体一起落独立功能目录 `auth/`（目录名与类角色呼应），从本步起 `service/` 里的 LlmGatewayService 引用它就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
 
-`demo/demo05/gateway/service/CredentialVerifier.java`：
+`demo/demo05/gateway/auth/CredentialVerifier.java`（角色目录：凭证验签落 `auth/`）：
 
 ```java
-package demo.demo05.gateway.service;
+package demo.demo05.gateway.auth;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -320,19 +323,21 @@ public class CredentialVerifier {
 }
 ```
 
-`demo/demo05/gateway/service/GatewayError.java`（网关错误体：401 响应的 JSON 载荷，record 序列化生成，零手写 JSON）：
+`demo/demo05/gateway/auth/GatewayError.java`（网关错误体：401 响应的 JSON 载荷，record 序列化生成，零手写 JSON；它表达的只有鉴权错误，落 `auth/` 角色目录）：
 
 ```java
-package demo.demo05.gateway.service;
+package demo.demo05.gateway.auth;
 
 /** 网关错误体（步骤 4 的凭证端点复用）。 */
 public record GatewayError(String error) {}
 ```
 
-`demo/demo05/gateway/service/LlmGatewayService.java` **整类替换为**（新增验签：`CredentialVerifier` 注入 + `proxy` 先验签再转发；其余与步骤 2 一致。SecurityException 不在 service 捕获——传播给 Controller 的 `@ExceptionHandler` 转 401）：
+`demo/demo05/gateway/service/LlmGatewayService.java` **整类替换为**（新增验签：`CredentialVerifier` 注入 + `proxy` 先验签再转发；其余与步骤 2 一致。SecurityException 不在 service 捕获——传播给 Controller 的 `@ExceptionHandler` 转 401。注意 import 区：验签器已落 `auth/` 子包，跨子包引用必须显式 import）：
 
 ```java
 package demo.demo05.gateway.service;
+
+import demo.demo05.gateway.auth.CredentialVerifier;   // ★ 本步新增：验签器落 auth/ 角色目录，service 跨子包引用需显式 import
 
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.MediaType;
@@ -387,12 +392,12 @@ public class LlmGatewayService {
 }
 ```
 
-`demo/demo05/gateway/controller/LlmGatewayController.java` **整类替换为**（新增 `@ExceptionHandler`：SecurityException → 401 + GatewayError JSON；JSON 载荷由 record 经 Jackson 序列化，零手写字符串）：
+`demo/demo05/gateway/controller/LlmGatewayController.java` **整类替换为**（新增 `@ExceptionHandler`：SecurityException → 401 + GatewayError JSON；JSON 载荷由 record 经 Jackson 序列化，零手写字符串。注意 import 区：错误体已落 `auth/` 子包）：
 
 ```java
 package demo.demo05.gateway.controller;
 
-import demo.demo05.gateway.service.GatewayError;
+import demo.demo05.gateway.auth.GatewayError;   // ★ 本步新增：错误体落 auth/ 角色目录，controller 跨子包引用需显式 import
 import demo.demo05.gateway.service.LlmGatewayService;
 
 import org.springframework.core.io.buffer.DataBuffer;
@@ -470,10 +475,10 @@ curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat
 
 **为什么**（三问）：①`CredentialIssuer` + `CredentialController` 是干什么的？——前者用长期密钥换取 15 分钟短期凭证（验签逻辑与步骤 3 复用同一个 HMAC），后者把它暴露成 HTTP 端点。②为什么此刻需要？——密钥收口的最后一环：供应商 Key 从此只活在网关进程里，业务进程只持有短期凭证（泄漏窗口 ≤ 15 分钟）。**收口在本步一并完成**：签发上线后，Authorization 头的对外语义换成网关凭证，转发前必须替换成真实供应商 Key——否则真凭证透传给 DeepSeek 只会 401。③为什么这么写？——签发前对长期密钥同样做常量时间比较；TTL 是显式常量（15 分钟，ADR-007 权衡安全时效与签发开销）；学习态下这个 Controller 跑在本应用 8081 上，生产态随 gateway 包搬走——你 curl 它拿凭证、再拿凭证打网关，与生产态流程完全一致。
 
-`demo/demo05/gateway/service/CredentialIssuer.java`：
+`demo/demo05/gateway/auth/CredentialIssuer.java`（签发与验签是同一张凭证的两面，同落 `auth/` 目录——同包互引 `CredentialVerifier`，无需 import）：
 
 ```java
-package demo.demo05.gateway.service;
+package demo.demo05.gateway.auth;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -509,13 +514,13 @@ public class CredentialIssuer {
 }
 ```
 
-`demo/demo05/gateway/controller/CredentialController.java`（注解式薄壳；同包注入 service）：
+`demo/demo05/gateway/controller/CredentialController.java`（注解式薄壳；签发器在 `auth/` 目录，controller → auth 跨子包引用、import 显式）：
 
 ```java
 package demo.demo05.gateway.controller;
 
-import demo.demo05.gateway.service.CredentialIssuer;
-import demo.demo05.gateway.service.GatewayError;
+import demo.demo05.gateway.auth.CredentialIssuer;
+import demo.demo05.gateway.auth.GatewayError;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -660,10 +665,10 @@ data:{"delta":"助手。"}
 
 **为什么**（三问）：①`GatewayContext` 是干什么的？——一次网关调用要打上归因标签（业务线/模型/供应商），这个类把这些标签收敛到一个对象里，贯穿转发与计量全程。②为什么此刻需要？——v1 里 LLM 调用散在三处，没有统一归因载体；网关收口后所有调用经过同一个入口，才第一次"有地方"放这些标签。③为什么这么写？——普通 Web MVC 里可以用 ThreadLocal 存请求级状态，但 **WebFlux 铁律禁止 ThreadLocal**（一个 EventLoop 线程交替处理多个请求），所以用**显式参数传递**的不可变上下文对象，随调用链一路传下去。`model` 标签本步先不挂——路由落地（步骤 7）后以改写结果为准，届时追加。
 
-`demo/demo05/gateway/service/GatewayContext.java`：
+`demo/demo05/gateway/metrics/GatewayContext.java`（归因标签是计量口径的一部分，落 `metrics/` 角色目录；本篇的 usage 窥探算子是 service 内私有方法，若后续独立成类也落这里）：
 
 ```java
-package demo.demo05.gateway.service;
+package demo.demo05.gateway.metrics;
 
 /**
  * 网关请求上下文：验签还原的归因标签，贯穿转发与计量链路。
@@ -746,6 +751,8 @@ public final class GatewayContext {
                 }));
     }
 ```
+
+（本方法首次消费 `GatewayContext`，import 补 `demo.demo05.gateway.metrics.GatewayContext`——上下文落 metrics/ 角色目录，service 跨子包引用需显式 import。）
 
 **✅ 立即验证**：
 
@@ -903,12 +910,12 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=bus
 
 ### 步骤 7：模型路由（换业务线 = 换供应商）
 
-**为什么**（三问）：①`ModelRoute`/`ModelRouter` 是干什么的？——前者是"一次路由决策的结果"（供应商、模型名、端点、密钥四元组）；后者是决策器，按业务线查路由表。②为什么此刻需要？——痛点三"供应商锁定"：v1 各模块写死 DeepSeek；有了路由表，"给数据线换便宜模型"变成改一行配置。③为什么这么写？——路由表放在 `AtomicReference<Map>` 里整体替换而不是逐项改：读侧永远拿到一致的完整快照（不会读到改了一半的路由表）；`applyRoutes` 的注释预告了 v3 控制面下发——这里就是 03 篇控制面 HTTP 下发路由表的落点。
+**为什么**（三问）：①`ModelRoute`/`ModelRouter` 是干什么的？——前者是"一次路由决策的结果"（供应商、模型名、端点、密钥四元组）；后者是决策器，按业务线查路由表。②为什么此刻需要？——痛点三"供应商锁定"：v1 各模块写死 DeepSeek；有了路由表，"给数据线换便宜模型"变成改一行配置。③为什么这么写？——路由表放在 `AtomicReference<Map>` 里整体替换而不是逐项改：读侧永远拿到一致的完整快照（不会读到改了一半的路由表）；`applyRoutes` 的注释预告了 v3 控制面下发——这里就是 03 篇控制面 HTTP 下发路由表的落点。**落位说明**：路由是独立于编排的决策角色，两类同落 `route/` 角色目录（同包互引，无需 import）；`service/` 的编排主类消费它们时跨子包 import（见本步 LlmGatewayService 改造）。
 
-`demo/demo05/gateway/service/ModelRoute.java`：
+`demo/demo05/gateway/route/ModelRoute.java`：
 
 ```java
-package demo.demo05.gateway.service;
+package demo.demo05.gateway.route;
 
 public record ModelRoute(
         String supplier,     // "deepseek" | "openai" | "vllm"
@@ -918,10 +925,10 @@ public record ModelRoute(
 ) {}
 ```
 
-`demo/demo05/gateway/service/ModelRouter.java`：
+`demo/demo05/gateway/route/ModelRouter.java`（与 `ModelRoute` 同落 `route/`，同包互引无需 import）：
 
 ```java
-package demo.demo05.gateway.service;
+package demo.demo05.gateway.route;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -979,7 +986,7 @@ public class ModelRouter {
     }
 ```
 
-（`ModelRoute`/`ModelRouter` 与本类同在 `gateway/service` 包，无需 import——同包直注是本项目模块内部的统一形态。）
+（import 补 `demo.demo05.gateway.route.ModelRouter` 与 `demo.demo05.gateway.route.ModelRoute`——路由两类落 route/ 角色目录，service 跨子包引用需显式 import。）
 
 `proxy` 方法**整方法替换为**（请求体缓冲一次：改写 model 字段需要完整 body——响应仍是 SSE 流，不缓冲）：
 
@@ -1071,7 +1078,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 
 | # | 动作 | 说明 |
 |---|------|------|
-| 1 | `gateway` 包整体搬入独立工程 | 注解式 Controller + service 全部原样带走，独立端口启动 |
+| 1 | `gateway` 包整体搬入独立工程 | controller/service/auth/route/metrics 五个子包全部原样带走（含包内 import），独立端口启动 |
 | 2 | 业务侧 base-url：`http://localhost:8081/demo05/gateway` → `http://gateway-host:port/demo05/gateway` | 只换主机端口，路径前缀不变；Java 代码零变更——ADR-005 的兑现（步骤 5 只改过一次 yaml，这次是第二次也是最后一次） |
 | 3 | 密钥分布收紧 | 业务进程 env 只剩 `GATEWAY_ADMIN_KEY`（+短期凭证）；供应商 Key 只在网关进程（验收标准 3） |
 | 4 | `/actuator/metrics` 改从网关进程查 | 计量端点随 gateway 包走；Prometheus 抓取 v5 引入 |
