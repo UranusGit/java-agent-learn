@@ -37,19 +37,36 @@
 >
 > ```
 > demo.demo05
-> ├── ApplicationDemo05.java   # 步骤 1：启动类，放包根让组件扫描覆盖全部一级包
-> ├── platform/                # 平台服务：统一对话入口 + 记忆 + 工具注册表
-> │   ├── controller/          # ChatController（步骤 3，/demo05/chat SSE 入口）
-> │   │                        # ToolhubController（步骤 5，/demo05/toolhub 注册端点）
-> │   ├── service/             # ChatService（步骤 3，对话业务）+ ToolRegistryService（步骤 5，注册表）
-> │   ├── config/              # ChatConfig（步骤 3，ChatClient Bean）+ MemoryConfig（步骤 4，ChatMemory Bean）
-> │   ├── event/               # AgentEvent（步骤 3，返回给前端的事件协议）
-> │   ├── memory/              # SessionMemory（步骤 4，业务线命名空间会话键）
-> │   └── callback/            # RemoteToolCallback（步骤 5，远程工具回调）
-> └── business/                # 三条业务线：互不依赖、不 import 平台任何类，只走 HTTP
->     ├── controller/          # DaToolController（步骤 2，工具清单+执行端点）；Cs/Km 同构（步骤 7-8）
->     ├── service/             # DaToolsService（步骤 2，工具业务）；Cs/Km 同构（步骤 7-8）
->     └── config/              # DaLineConfig（步骤 6，启动自注册）；Cs/Km 同构（步骤 7-8）
+> ├── ApplicationDemo05.java      # 步骤 1：启动类，放包根让组件扫描覆盖全部一级包
+> ├── platform/                   # 平台服务：统一对话入口 + 记忆 + 工具注册表（功能目录一级平铺）
+> │   ├── controller/
+> │   │   ├── ChatController.java         # 步骤 3：/demo05/chat SSE 入口（薄壳）
+> │   │   └── ToolhubController.java      # 步骤 5：/demo05/toolhub 注册端点（平台内预留工具目录契约，04 拆 toolhub 包接管）
+> │   ├── service/
+> │   │   ├── ChatService.java            # 步骤 3：对话业务（HTTP → ChatService → SSE 流式）
+> │   │   └── ToolRegistryService.java    # 步骤 5：工具注册表（三线工具描述的内存注册）
+> │   ├── config/
+> │   │   ├── ChatConfig.java             # 步骤 3：ChatClient Bean 装配
+> │   │   └── MemoryConfig.java           # 步骤 4：ChatMemory Bean 装配
+> │   ├── event/
+> │   │   └── AgentEvent.java             # 步骤 3：返回给前端的事件协议
+> │   ├── memory/
+> │   │   └── SessionMemory.java          # 步骤 4：业务线命名空间会话键
+> │   └── callback/
+> │       └── RemoteToolCallback.java     # 步骤 5：远程工具回调（HTTP 打业务线 /tools/execute）
+> └── business/                   # 三条业务线：互不依赖、不 import 平台任何类，只走 HTTP（Da/Cs/Km 前缀类平铺）
+>     ├── controller/
+>     │   ├── DaToolController.java       # 步骤 2：da 线工具清单+执行端点（/demo05/business/da/tools）
+>     │   ├── CsToolController.java       # 步骤 7：cs 线工具端点（与 da 同构）
+>     │   └── KmToolController.java       # 步骤 8：km 线工具端点（与 da 同构）
+>     ├── service/
+>     │   ├── DaToolsService.java         # 步骤 2：da 线工具业务
+>     │   ├── CsToolsService.java         # 步骤 7：cs 线工具业务
+>     │   └── KmToolsService.java         # 步骤 8：km 线工具业务
+>     └── config/
+>         ├── DaLineConfig.java           # 步骤 6：da 线启动自注册（ApplicationReadyEvent）
+>         ├── CsLineConfig.java           # 步骤 7：cs 线启动自注册
+>         └── KmLineConfig.java           # 步骤 8：km 线启动自注册
 > ```
 
 ---
