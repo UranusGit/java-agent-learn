@@ -1087,7 +1087,7 @@ curl http://localhost:8081/demo05/controlplane/prompts/audit
 
 ### 步骤 5：Experiment 登记——灰度的控制面落点（消费在 07）
 
-**为什么此刻建**：07 篇灰度发布要"随 Pull 通道下发实验"——v3 先把**登记与下发**打通（现在不做，07 篇就得回头改控制面）。**红线（对照 [00-需求分析与架构设计 §8.1] 时间表 07 行）**：分桶**消费**类（按用户落桶、按桶取版本的 `ExperimentBucketer`、`PromptResolver` 升 3 参）属于 07 篇，本篇**零引入**——本步只到"实验可登记、GET /experiments 可见"为止。
+**为什么此刻建**：07 篇灰度发布要"随 Pull 通道下发实验"——v3 先把**登记与下发**打通（现在不做，07 篇就得回头改控制面）。**红线（对照 [00-需求分析与架构设计 §8.1] 时间表 07 行）**：分桶**消费**类（按用户落桶、按桶取版本的 `ExperimentBucketService`、`PromptResolver` 升 3 参）属于 07 篇，本篇**零引入**——本步只到"实验可登记、GET /experiments 可见"为止。
 
 **先答三问（Experiment + ExperimentRegistry）**：①它们是干什么的？——`Experiment` 是灰度实验登记（"哪些流量桶用哪个版本内容"的映射表，`promptId` 指明实验作用于哪个 Prompt）；`ExperimentRegistry` 是实验登记表（create/rollback/active 三个动作的内存存储）。②为什么此刻需要？——07 篇要经 HTTP 拉实验清单，控制面落点先行；`GET /experiments` 端点就是未来数据面拉取的同一契约。③为什么这么写？——桶规则用 `from-to` 闭区间映射版本内容（"0-4"→v2、"5-99"→对照组）而非逐桶列表：实验按比例粗分，区间表达紧凑且校验简单（区间连续即覆盖率 100%）；`active()` 在**读取侧**过滤 `status=active`：回滚实验立即从下发通道消失（数据面回到基线版本），回滚语义落在"查询过滤"而不是"删除数据"——数据永远只增不改状态之外的字段，审计可回放。实验登记为什么独立成类而不塞进 PromptService？——实验生命周期（创建/回滚）与 Prompt 版本状态机是两个变更轴，混在一起服务类会膨胀；独立后 07 篇灰度深化只动这一个类。落位：`ExperimentRegistry` 落 `controlplane/registry/`——后缀 Registry 与目录名逐字对应（仓储目录按后缀收口：版本/配置库进 `store/`、登记表进 `registry/`）；`Experiment` 是登记表的"行"，以**嵌套 record** 定义在 `ExperimentRegistry` 类体内（`registry/` 目录只放 `*Registry.java`——归档口诀），消费方经 `ExperimentRegistry.Experiment` 引用。
 
@@ -1211,7 +1211,7 @@ curl http://localhost:8081/demo05/controlplane/prompts/experiments
 
 失败排查：① 报"实验已存在" → 同 id 重复创建（幂等由调用方保证，换 id）；② 为空 → `active()` 的 `status` 过滤条件写错；③ 编译错误 → controller 没注入 `ExperimentRegistry`（构造器漏改）。
 
-**时间表自检（零提前）**：全篇到此为止，`ExperimentBucketer`、`PromptResolver` 的 3 参 `resolve`、按 userId 分桶的任何代码——0 命中。Experiment 的 `bucketRules` 只被**登记、下发、按 active 过滤**，从未被消费。
+**时间表自检（零提前）**：全篇到此为止，`ExperimentBucketService`、`PromptResolver` 的 3 参 `resolve`、按 userId 分桶的任何代码——0 命中。Experiment 的 `bucketRules` 只被**登记、下发、按 active 过滤**，从未被消费。
 
 ### 步骤 6：policy 控制面——策略集中与 SSE 推送（控制面侧）
 
@@ -1914,7 +1914,7 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 | 4 | 控制面容错 | 失联演练（步骤 9）通过：curl 开启失联开关后契约端点 503、日志出现降级 warn、对话照常（缓存/出厂文件/默认值兜底，ADR-009） | 步骤 9 |
 | 5 | 推送乱序防护 | 乱序演练（步骤 9）通过：curl 注入 v0 旧推送被网关拒收、路由表不回退、后续正常推送不受影响（ADR-010） | 步骤 9 |
 | 6 | 审计 | Prompt 与策略的全部变更可查 actor/action/时间（两个 audit 端点） | 步骤 3/6 |
-| 7 | 零提前纪律 | `ExperimentBucketer`/3 参 `resolve` 等时间表 07 行类目在本篇 0 命中（Experiment 只登记与下发，不消费） | §3 时间表自检 |
+| 7 | 零提前纪律 | `ExperimentBucketService`/3 参 `resolve` 等时间表 07 行类目在本篇 0 命中（Experiment 只登记与下发，不消费） | §3 时间表自检 |
 
 ### 4.1 全篇回归验证（控制面整体）
 
