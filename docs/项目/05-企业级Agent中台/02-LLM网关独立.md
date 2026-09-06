@@ -15,8 +15,8 @@
 | 问 | 答 |
 |----|----|
 | **新增了什么需求** | 所有 LLM 调用必须经过网关；每次调用可归因（业务线/用户/会话）；密钥三个月轮换；按业务线配置不同模型与预算 |
-| **影响了哪些模块** | 新增 `demo.demo05.gateway` 网关包（学习态；生产态为独立 `llm-gateway` 服务）；`platform/chat` 的 OpenAI 客户端从"直连供应商"改为"经网关"（步骤 5 只改 yaml） |
-| **架构如何演进** | 单体直连 → 网关收口：`platform/chat → gateway → 供应商`；网关统一鉴权/计量/路由 |
+| **影响了哪些模块** | 新增 `demo.demo05.gateway` 网关包（学习态；生产态为独立 `llm-gateway` 服务）；`platform` 包的 OpenAI 客户端（platform/config/ChatConfig 装配的 ChatClient Bean）从"直连供应商"改为"经网关"（步骤 5 只改 yaml） |
+| **架构如何演进** | 单体直连 → 网关收口：`platform → gateway → 供应商`；网关统一鉴权/计量/路由 |
 | **上一版痛点是什么** | 成本黑箱（账单无法按业务线拆分）、密钥散乱、供应商锁定、单进程故障域混合 |
 
 由于走 OpenAI 兼容协议，这一步业务侧**零代码变更**（只改 base-url 配置），这正是当初选择 OpenAI 兼容路线的远见（ADR-005）。
@@ -30,11 +30,11 @@
 ```mermaid
 flowchart LR
     subgraph BEFORE["v1：直连"]
-        APP1["platform/chat<br/>ChatClient 直连"] -->|各自持有 Key| L1["DeepSeek"] & L2["OpenAI"] & L3["vLLM 内部"]
+        APP1["platform 包<br/>ChatClient 直连"] -->|各自持有 Key| L1["DeepSeek"] & L2["OpenAI"] & L3["vLLM 内部"]
     end
 
     subgraph AFTER["v2：网关收口"]
-        APP2["platform/chat"] -->|"OpenAI 兼容协议<br/>+短期凭证"| GW["gateway 包（学习态同进程）<br/>鉴权/计量/路由"]
+        APP2["platform 包"] -->|"OpenAI 兼容协议<br/>+短期凭证"| GW["gateway 包（学习态同进程）<br/>鉴权/计量/路由"]
         GW --> L1 & L2 & L3
         GW -- "metrics(business_line标签)" --> M["Actuator 指标端点"]
         GW -- "audit log" --> DB["计量日志"]
@@ -57,7 +57,7 @@ flowchart LR
 
 ### 2.1 本节核对（架构演进图）
 
-- AFTER 图中三供应商的箭头全部从网关出发（收口完整）；`platform/chat` 不再直连任何供应商。
+- AFTER 图中三供应商的箭头全部从网关出发（收口完整）；`platform` 包不再直连任何供应商。
 - 网关出边仅三条：供应商转发 + Actuator 指标 + 计量日志，无多余职责边（与 §3 职责表一致）。
 
 ## 3. 网关职责边界（做什么/不做什么）
@@ -93,7 +93,7 @@ demo.demo05
         └── ModelRouter.java                # 步骤 7：按业务线查路由表
 ```
 
-> gateway 包没有跨包 Java 依赖：业务侧（platform）经 OpenAI 客户端 base-url **HTTP 自环**调用它，未来拆进程时 URL 改指网关进程即可——通信形态就是拆分后的真实形态。
+> gateway 包没有跨包 Java 依赖：业务侧（platform 包）经 OpenAI 客户端 base-url **HTTP 自环**调用它，未来拆进程时 URL 改指网关进程即可——通信形态就是拆分后的真实形态。本篇网关没有装配类，暂不建 `config/` 目录——功能目录按需出现（见 [00-需求分析与架构设计 §3.1]），后续迭代网关需要 Bean 装配时再建。
 
 ---
 
@@ -571,7 +571,7 @@ public class CredentialController {
 
 ```mermaid
 sequenceDiagram
-    participant Biz as platform.chat（业务侧）
+    participant Biz as platform 包（业务侧）
     participant Auth as CredentialController（网关包）
     participant GW as LlmGatewayService（网关包）
     participant Sup as LLM 供应商
@@ -1105,7 +1105,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 
 | # | 决策 | 理由 |
 |---|------|------|
-| ADR-005 | 网关对外暴露 OpenAI 兼容协议 | 业务侧（platform/chat）零代码变更完成迁移（步骤 5 实证）；未来换网关实现（LiteLLM/Higress）也平滑 |
+| ADR-005 | 网关对外暴露 OpenAI 兼容协议 | 业务侧（platform 包）零代码变更完成迁移（步骤 5 实证）；未来换网关实现（LiteLLM/Higress）也平滑 |
 | ADR-006 | usage 计量以"流式尾包帧"为准，缺失时记丢失事件并告警 | 不做估算兜底——估算数据进入财务报表后无法审计（步骤 6b 的 `usageMeteringInterceptor`） |
 | ADR-007 | 短期凭证 15 分钟 | 与教程 02-SpringAI核心机制/07-MCP协议 的 Credential Vault 方案闭环（本版本网关侧换取真实 Key），权衡安全时效与签发开销（步骤 4 的 `TTL_MILLIS` 常量） |
 
