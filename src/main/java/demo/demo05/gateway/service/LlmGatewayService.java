@@ -32,18 +32,14 @@ public class LlmGatewayService {
         String credential = authorization == null ? "" : authorization;
         return body.flatMap(requestBody ->
                 credentialVerifier.verify(credential)
-                        .flatMap(bizLine -> passthrough(requestBody, authorization))
+                        .flatMap(bizLine -> passthrough(requestBody))
         );
     }
 
-    public Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody, String authorization) {
+    public Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody) {
         Flux<DataBuffer> upstream = webClient.post()
                 .uri(UPSTREAM_CHAT)
-                .headers(h -> {
-                    if (authorization != null) {
-                        h.set("Authorization", authorization);
-                    }
-                })
+                .headers(h -> h.setBearerAuth(System.getenv("DEEPSEEK_API_KEY")))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(requestBody)
                 .retrieve()
