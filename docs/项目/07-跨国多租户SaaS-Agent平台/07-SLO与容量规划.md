@@ -67,7 +67,7 @@ flowchart LR
     SUB["调度每分钟采样<br/>(学习态: 内存快照差分)"] --> EVAL["燃烧率评估<br/>1h/6h 双窗口"]
     EVAL -->|"双窗口均低于判冻线"| NORMAL["正常发布节奏<br/>(灰度照常推进)"]
     EVAL -->|"任一窗口烧穿"| FREEZE["frozen = true<br/>冻结一切非紧急发布"]
-    FREEZE -->|"灰度推进请求"| GATE["assertNotFrozen<br/>409 BUDGET_FROZEN"]
+    FREEZE -->|"灰度推进请求"| GATE["assertNotFrozen<br/>409 RELEASE_FROZEN"]
     GATE -->|"窗口滚动<br/>燃烧率回落"| RECOVER["frozen = false<br/>自动解冻"] --> NORMAL
 
     style FREEZE fill:#ffebee
@@ -803,7 +803,7 @@ curl -s "http://localhost:8081/actuator/metrics/sli.availability?tag=outcome:fai
 
 ### 步骤 5：预算 = 发布许可证——BudgetGate 织入灰度推进
 
-**为什么**（三问）：①这是什么？——`BudgetGate`（冻结则抛异常的门禁）+ `SloExceptionHandler`（异常 → 409 的全局映射），以及 06 篇灰度推进方法首行的一行织入。②为什么此刻需要？——步骤 3/4 造出了"frozen 开关"，但**没有消费方的开关只是状态**：冻结的真实约束力来自发布链路——06 篇的灰度推进（指针推向下一批租户）必须先过这道门，"错误预算 = 发布许可证"才从口号变成机制（ADR-238）。③为什么这么写？——三个细节：**门禁在 service 首行而非 controller**（任何调用路径都绕不过——controller 只有一个入口，service 是唯一业务收口，同 05 篇 `InvoiceService.generate` 首行 `assertClean` 的先例）；**409 而非 403**（语义是"当前状态冲突——预算烧穿了，等恢复再试"，不是"你没权限"；带 `releaseId` 回显，运维一眼定位是哪条发布被拦）；**异常类型静态嵌套在 BudgetGate 内**（它是门禁语义的一部分，跟随门禁类走，同 03 篇闸门异常的归属习惯）。
+**为什么**（三问）：①这是什么？——`BudgetGate`（冻结则抛异常的门禁）+ `SloExceptionHandler`（异常 → 409 的全局映射），以及 06 篇灰度推进方法首行的一行织入。②为什么此刻需要？——步骤 3/4 造出了"frozen 开关"，但**没有消费方的开关只是状态**：冻结的真实约束力来自发布链路——06 篇的灰度推进（指针推向下一批租户）必须先过这道门，"错误预算 = 发布许可证"才从口号变成机制（ADR-238）。③为什么这么写？——三个细节：**门禁在 service 首行而非 controller**（任何调用路径都绕不过——controller 只有一个入口，service 是唯一业务收口，同 05 篇 `InvoiceService.generate` 首行 `assertClean` 的先例）；**409 而非 403**（语义是"当前状态冲突——预算烧穿了，等恢复再试"，不是"你没权限"；响应体带 `releaseId` 与双窗口燃烧率读数——被拒请求对照判冻线自证"为什么被冻"）；**异常类型静态嵌套在 BudgetGate 内**（它是门禁语义的一部分，跟随门禁类走，同 03 篇闸门异常的归属习惯）。
 
 `demo/demo07/slo/service/BudgetGate.java`（新文件）：
 
@@ -822,7 +822,7 @@ public class BudgetGate {
         this.budget = budget;
     }
 
-    /** 冻结则抛 BudgetFrozenException（由 SloExceptionHandler 映射 409 BUDGET_FROZEN）。 */
+    /** 冻结则抛 BudgetFrozenException（由 SloExceptionHandler 映射 409 RELEASE_FROZEN）。 */
     public void assertNotFrozen(String releaseId) {
         if (budget.isFrozen()) {
             throw new BudgetFrozenException(releaseId);
@@ -846,12 +846,13 @@ public class BudgetGate {
 }
 ```
 
-`demo/demo07/slo/controller/SloExceptionHandler.java`（新文件，409 全局映射；`@Order(-1)` 先于 Spring 默认错误处理，03/05 篇同款纪律）：
+`demo/demo07/slo/controller/SloExceptionHandler.java`（新文件，409 全局映射；`@Order(-1)` 先于 Spring 默认错误处理，03/05 篇同款纪律。**409（状态冲突——等预算恢复再试）而非 403（无权限）**；响应体带 releaseId 与双窗口燃烧率读数——被拒的请求能自证"为什么被冻"）：
 
 ```java
 package demo.demo07.slo.controller;
 
 import demo.demo07.slo.service.BudgetGate;
+import demo.demo07.slo.service.ErrorBudgetService;
 
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
@@ -859,17 +860,25 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-/** 预算冻结 409 映射：409（状态冲突——等预算恢复再试）而非 403（无权限）。 */
+/** 预算冻结 409 映射：携带双窗口燃烧率——被拒请求可对照判冻线（alert1h/alert6h，见 GET /budget）自证原因。 */
 @RestControllerAdvice
 @Order(-1)
 public class SloExceptionHandler {
 
-    public record FrozenRejection(String code, String releaseId, String message) {}
+    private final ErrorBudgetService budget;
+
+    public SloExceptionHandler(ErrorBudgetService budget) {
+        this.budget = budget;
+    }
+
+    public record FrozenRejection(String code, String releaseId,
+                                  double burn1h, double burn6h, String message) {}
 
     @ExceptionHandler(BudgetGate.BudgetFrozenException.class)
     public ResponseEntity<FrozenRejection> handleFrozen(BudgetGate.BudgetFrozenException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(new FrozenRejection("BUDGET_FROZEN", ex.releaseId(), ex.getMessage()));
+                .body(new FrozenRejection("RELEASE_FROZEN", ex.releaseId(),
+                        budget.burn1h(), budget.burn6h(), ex.getMessage()));
     }
 }
 ```
@@ -925,8 +934,8 @@ curl -s -o /dev/null -w "advance=%{http_code}\n" -X POST "http://localhost:8081/
 curl -s -X POST "http://localhost:8081/demo07/gray/releases/advance" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"releaseId":"prompt","version":"v2","batch":"PILOT"}'
-# 预期输出（409 响应体：错误码 + 被拦的 releaseId，运维一眼定位）：
-# {"code":"BUDGET_FROZEN","releaseId":"prompt","message":"error budget exhausted, release frozen: prompt"}
+# 预期输出（409 响应体：错误码 + 被拦的 releaseId + 双窗口燃烧率——对照 alert1h=14.4 自证"为什么被冻"）：
+# {"code":"RELEASE_FROZEN","releaseId":"prompt","burn1h":333.3,"burn6h":333.3,"message":"error budget exhausted, release frozen: prompt"}
 
 curl -s -X POST http://localhost:8081/demo07/slo/budget/reset | grep -o '"frozen":[a-z]*'
 # 预期输出："frozen":false
@@ -937,7 +946,7 @@ curl -s -o /dev/null -w "advance=%{http_code}\n" -X POST "http://localhost:8081/
 # 预期输出：advance=200（预算恢复，发布许可证重新生效；响应体为推进后的指针状态）
 ```
 
-失败排查：drill 后 advance 仍 200 → 织入行漏抄（回查 `advance` 首行）；409 但响应体非 BUDGET_FROZEN → 命中了别的 409（对账冻结 05 篇 `BILLING_FROZEN` 也走 409——看 code 字段区分）。
+失败排查：drill 后 advance 仍 200 → 织入行漏抄（回查 `advance` 首行）；409 但响应体非 RELEASE_FROZEN → 命中了别的 409（对账冻结 05 篇 `BILLING_FROZEN` 也走 409——看 code 字段区分）。
 
 ---
 
@@ -984,7 +993,7 @@ echo "预期：availability=1.0 / ttft COUNT=1.0 / broken=1.0 / frozen:true → 
 - [ ] `connections.inc()`（doOnSubscribe）与 `connections.dec()`（doFinally）同点对称
 - [ ] `BudgetWindow` 纯差分零业务判定；判冻线只集中在 `ErrorBudgetService` 常量
 - [ ] 灰度推进方法首行必过 `assertNotFrozen`（service 层收口，非 controller）
-- [ ] 冻结响应 409 + `BUDGET_FROZEN`（非 403）；`SloExceptionHandler` 带 `@Order(-1)`
+- [ ] 冻结响应 409 + `RELEASE_FROZEN`（非 403），响应体带双窗口燃烧率；`SloExceptionHandler` 带 `@Order(-1)`
 - [ ] 全部端点带 `/demo07` 前缀；pom.xml 与 06 篇终态一致（零新依赖）；无 JUnit 测试目录与 `mvn test` 步骤
 
 **✅ 立即验证**：上面的冒烟命令即本步验证（全绿 = 埋点、差分、冻结、门禁、恢复在运行期全部成立）。
