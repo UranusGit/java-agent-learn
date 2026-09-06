@@ -1,8 +1,8 @@
 # 项目 05：企业级 Agent 中台 — 03-Control Plane 建设
 
-> **定位**：本项目的架构制高点——把散落在三处的配置/提示词/策略收进**控制面**（`controlplane/` 包下 prompt / policy / config 三个逻辑模块），实现版本化、审批化、集中治理。[教程 04-企业级架构主干/00-管控分离架构] 的完整落地。本篇遵循全项目「学习态」口径（[00-需求分析与架构设计 §3.1]）：生产态中控制面是**三个独立微服务**（prompt-service / policy-service / config-service），本篇把它们落为**单应用内的三个子包**——服务边界 = 包边界 + **HTTP 契约**（数据面只调控制面 controller 暴露的端点，`localhost:8081` 自环；包间零 Java 依赖），端口仍为全局唯一的 8081。**所有代码完整可手写（一行不省略）**。
+> **定位**：本项目的架构制高点——把散落在三处的配置/提示词/策略收进**控制面**（`controlplane/` 包，Prompt/Policy/Config 三组域前缀类平铺），实现版本化、审批化、集中治理。[教程 04-企业级架构主干/00-管控分离架构] 的完整落地。本篇遵循全项目「学习态」口径（[00-需求分析与架构设计 §3.1]）：生产态中控制面是**三个独立微服务**（prompt-service / policy-service / config-service），本篇把它们落为**单应用内的一个 controlplane 包（三域类名前缀平铺）**——服务边界 = 域前缀 + **HTTP 契约**（数据面只调控制面 controller 暴露的端点，`localhost:8081` 自环；包间零 Java 依赖），端口仍为全局唯一的 8081。**所有代码完整可手写（一行不省略）**。
 >
-> **本篇组织 = 步骤流**：9 个步骤，按"每步一个可验证的最小闭环"推进——先让数据面用上控制面的提示词（步骤 1），再逐层长出版本化、状态机、审批全流程、实验登记（步骤 2-5），最后铺开 policy / config 两个子包并以故障演练收口（步骤 6-9）。每步一小段代码 + `✅ 立即验证`（完整 curl + 预期输出原文）。**所有类只在被使用的步骤出现**（零提前），后续需要时对已有类做**增量演化**（演化点显式标注"本步新增了什么"，一律整方法/整类替换）。
+> **本篇组织 = 步骤流**：9 个步骤，按"每步一个可验证的最小闭环"推进——先让数据面用上控制面的提示词（步骤 1），再逐层长出版本化、状态机、审批全流程、实验登记（步骤 2-5），最后铺开 policy / config 两个域并以故障演练收口（步骤 6-9）。每步一小段代码 + `✅ 立即验证`（完整 curl + 预期输出原文）。**所有类只在被使用的步骤出现**（零提前），后续需要时对已有类做**增量演化**（演化点显式标注"本步新增了什么"，一律整方法/整类替换）。
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/00-管控分离架构 全篇]、[附录 06-企业级架构模式/00-ControlPlane设计模式]、[教程 04-企业级架构主干/09-灰度发布与版本管理 §Prompt 版本控制]、[00-需求分析与架构设计 §3.1]」
 
@@ -13,7 +13,7 @@
 | 问 | 答 |
 |----|----|
 | **新增了什么需求** | 所有 Prompt 变更走审批+版本记录；配置变更 1 分钟内生效（Pull 通道）；策略变更即时生效（Push 通道）；策略与配置的变更有完整审计日志 |
-| **影响了哪些模块** | 新增 `demo.demo05.controlplane` 包（prompt / policy / config 三个子包）；`platform/chat` 的提示词与配置改为控制面拉取；`gateway` 的路由表改为 policy 下发 |
+| **影响了哪些模块** | 新增 `demo.demo05.controlplane` 包（prompt / policy / config 三个域）；`platform` 包的提示词与配置改为控制面拉取；`gateway` 的路由表改为 policy 下发 |
 | **架构如何演进** | 数据面组件从"自治"转为"受控"：`Push+Pull 双通道`；控制面成为新的高可用责任对象 |
 | **上一版痛点是什么** | 配置三处漂移、Prompt 无版本无回滚、变更全量即时生效、策略散落 |
 
@@ -26,12 +26,12 @@
 
 **这是管控分离的分水岭**——数据面从自治转受控；控制面故障不得传染数据面（Pull 兜底 + 本地缓存续命，步骤 9 演练验证）。
 
-学习态下"拆三个服务"先落为"拆三个子包"（ADR-008）：**变更频率与故障域的差异先用包边界表达**，物理拆分推迟到生产态（见 §6.3）——这正是 ADR-001"边界先在单体内验证"在控制面上的应用。
+学习态下"拆三个服务"先落为"包内分三域"（ADR-008）：**变更频率与故障域的差异先用域前缀与目录组织表达**，物理拆分推迟到生产态（见 §6.3）——这正是 ADR-001"边界先在单体内验证"在控制面上的应用。
 
 ### 1.1 本节核对（四问与痛点对策）
 
-- 四问完整；四行"痛点→对策"表每条对策在对应步骤有落点（prompt/policy/config 三子包、版本号下发、SSE 推送）。
-- "影响了哪些模块"与 01/02 篇既有代码对得上：01 篇 `platform/chat/service/ChatService` 里提示词的 switch 常量（步骤 3 引入、步骤 8 补分支）与 02 篇网关 `ModelRouter` 的本地路由表（初始化块硬编码）正是本篇要"受控化"的两处。
+- 四问完整；四行"痛点→对策"表每条对策在对应步骤有落点（prompt/policy/config 三域类前缀平铺、版本号下发、SSE 推送）。
+- "影响了哪些模块"与 01/02 篇既有代码对得上：01 篇 `platform/service/ChatService` 里提示词的 switch 常量（步骤 3 引入、步骤 8 补分支）与 02 篇网关 `ModelRouter` 的本地路由表（初始化块硬编码）正是本篇要"受控化"的两处。
 
 ## 2. 架构演进：双通道下发与包拓扑（动手前先看终局）
 
@@ -69,26 +69,26 @@ flowchart TB
 
 ### 2.2 学习态包拓扑（本篇实际要写的，HTTP 契约版）
 
-三个控制面服务 → `demo.demo05.controlplane` 包下三个子包，每个子包按全项目统一的 `controller/ + service/` 传统分层。**数据面与控制面之间零 Java 依赖**：数据面（platform/gateway）只调控制面 controller 暴露的 HTTP 端点（学习态 `localhost:8081` 自环）；管理动作走管理端点，数据面消费走拉取/订阅端点——两类端点同居一个 controller，但语义与生产态的网络归属不同：
+三个控制面服务 → `demo.demo05.controlplane` **一个包**：包内 `controller/` + `service/` 两个功能目录一级平铺，Prompt/Policy/Config 三组域前缀类同层并列（`PromptAdminController`/`PolicyAdminController`/`ConfigAdminController`…），**不建 prompt/policy/config 业务域子包**（[00-需求分析与架构设计 §3.1] 的"组件级一级包 + 功能目录平铺"口径，域的区分交给类名前缀）。**数据面与控制面之间零 Java 依赖**：数据面（platform/gateway 包）只调控制面 controller 暴露的 HTTP 端点（学习态 `localhost:8081` 自环）；管理动作走管理端点，数据面消费走拉取/订阅端点——两类端点同居一个 controller，但语义与生产态的网络归属不同：
 
 ```mermaid
 flowchart TB
-    subgraph CTRL["controlplane 包（本次新增：控制面逻辑）"]
-        PROMPT["prompt 子包<br/>controller + service<br/>版本化+审批+实验登记"]
-        POLICY["policy 子包<br/>controller + service<br/>路由策略+SSE 推送"]
-        CONFIG["config 子包<br/>controller + service<br/>运行时配置+版本号"]
+    subgraph CTRL["controlplane 包（本次新增：控制面逻辑，controller/ + service/ 两功能目录，域前缀类平铺）"]
+        PROMPT["Prompt* 域类<br/>版本化+审批+实验登记"]
+        POLICY["Policy* 域类<br/>路由策略+SSE 推送"]
+        CONFIG["Config* 域类<br/>运行时配置+版本号"]
     end
 
     subgraph SEAM["HTTP 契约（/demo05/controlplane/**——数据面唯一可见层）"]
         PULLP["GET /prompts/published"]
-        PUSHE["GET /policy/stream（SSE）"]
-        PULLC["GET /config（全量快照）"]
+        PUSHE["GET /policies/stream（SSE）"]
+        PULLC["GET /configs（全量快照）"]
         ADMIN["POST/PUT 管理端点（草稿/发布/审批/路由/配置）"]
     end
 
     subgraph DP["数据面（受控化改造，不新增端口）"]
-        CHATP["platform.chat<br/>PromptResolver / ConfigResolver<br/>+ ChatService 接入"]
-        GWP["gateway<br/>PolicyRouteRefresher → ModelRouter"]
+        CHATP["platform 包<br/>PromptResolver / ConfigResolver<br/>+ ChatService 接入"]
+        GWP["gateway 包<br/>PolicyRouteRefresher → ModelRouter"]
     end
 
     OPS["运营操作（学习态=同进程管理端点<br/>/demo05/controlplane/**）"] --> ADMIN
@@ -106,6 +106,8 @@ flowchart TB
 
 **为什么管理动作与数据面消费"同一个 controller 包、两类端点"**：GET 拉取/订阅端点是数据面契约（生产态随控制面服务暴露给数据面网络）；POST/PUT 管理端点是运营入口（生产态挂运营控制台 + 管理鉴权）。数据面代码只会写 `GET /demo05/controlplane/prompts/published` 这样的调用，审批/回滚等管理动作对它**不存在**——管控分离先在 URL 空间上成立，生产态再叠加进程与网络隔离。
 
+**为什么 URL 资源用复数（prompts/policies/configs）、不再映射包层级**：URL 是对外契约，只表达"能力前缀（controlplane）+ 资源集合（复数名词）"的 REST 惯例；包内三域的划分是**内部组织**（类名前缀 + 平铺目录）——两者解耦后，域内类怎么摆、未来怎么拆进程，URL 一概不动。
+
 **为什么消费方各自定义本地 DTO（不 import 控制面的类）**：跨包零 Java 依赖铁律下，契约就是 JSON 字段名。`PromptResolver` 自己定义 `PublishedPromptView` record、`PolicyRouteRefresher` 自己定义 `PolicySnapshot` record——字段与控制面 DTO 对齐即可。这正是微服务的真实形态：消费方持有自己的响应模型，服务端重构内部字段（不破坏契约）时消费方零感知；拆分时 URL 改个主机端口，代码一行不动。
 
 ### 2.3 Push+Pull 双通道（ADR-003 的落地）
@@ -113,7 +115,7 @@ flowchart TB
 | 通道 | 适用 | 机制（学习态 → 生产态） | 时效 |
 |------|------|------|------|
 | Pull + 版本号 | 配置/提示词（允许短暂滞后） | 30s 定时 GET 全量快照（学习态 loopback 自环 HTTP）→ 生产态 URL 改指独立进程 | ≤30s + 拉取耗时 |
-| Push 事件 | 策略（安全/预算类需即时） | SSE 订阅 `GET /policy/stream`（学习态 loopback 自环，WebFlux 原生支持、零新依赖）→ 生产态同一订阅代码改指 policy-service 进程 | 毫秒级（同进程 loopback）／秒级（跨进程） |
+| Push 事件 | 策略（安全/预算类需即时） | SSE 订阅 `GET /policies/stream`（学习态 loopback 自环，WebFlux 原生支持、零新依赖）→ 生产态同一订阅代码改指 policy-service 进程 | 毫秒级（同进程 loopback）／秒级（跨进程） |
 
 > **学习态 = 生产态同形态**：Pull 与 Push 都是真实 HTTP（自环），拆分时只改 base-url 的主机端口——通信形态就是拆分后的真实形态（§3.1 映射规则）。
 
@@ -122,7 +124,7 @@ Pull 兜底的意义：控制面整体不可用时，数据面用最后已知配
 ### 2.4 本节核对（双通道与包拓扑）
 
 - §2.1 图中两条下发边与 §2.3 双通道表逐行对应：Prompt/Config 走 Pull+版本号、Policy 走 Push；心跳上报是反向对账边（学习态先落地版本号，对账在 §6.2 讲解）。
-- §2.2 图中数据面（`platform.chat`/`gateway`）只与 HTTP 契约相连，与 controlplane 的 service 无边——数据面包**不 import controlplane 任何类**。
+- §2.2 图中数据面（`platform`/`gateway` 包）只与 HTTP 契约相连，与 controlplane 的 service 无边——数据面包**不 import controlplane 任何类**。
 - 端口唯一性：全篇仅 8081 一个端口（含管理端点），无第二端口。
 
 ## 3. 步骤流（先看地图，再抄代码）
@@ -132,41 +134,36 @@ Pull 兜底的意义：控制面整体不可用时，数据面用最后已知配
 ```
 demo.demo05
 ├── controlplane/                                   # ★ v3 新增：控制面（配置/策略/Prompt 集中治理）
-│   ├── prompt/                                     # Prompt 治理：版本化 + 审批 + 审计 + 实验登记
-│   │   ├── controller/                             # 对外端点壳：管理动作 + 数据面拉取契约
-│   │   │   └── PromptAdminController.java          # 步骤 1（/demo05/controlplane/prompts/**）→ 2/3/5/9 增量
-│   │   └── service/                                # Prompt 治理全部业务逻辑 + 其 DTO
-│   │       ├── PromptService.java                  # 步骤 1（内置数据源）→ 2 版本库 → 3 状态机审计 → 9 演练开关
-│   │       ├── PublishedPrompt.java                # 步骤 1：数据面拉取 DTO（GET /published 响应体）
-│   │       ├── PromptVersion.java                  # 步骤 2：版本记录（值对象）
-│   │       ├── PromptStore.java                    # 步骤 2：内存版本库 → 步骤 3 审计增量
-│   │       ├── PromptChange.java                   # 步骤 3：审计记录
-│   │       ├── Experiment.java                     # 步骤 5：实验登记 DTO
-│   │       └── ExperimentRegistry.java             # 步骤 5：实验登记表
-│   ├── policy/                                     # 路由策略治理：版本号 + SSE 推送 + 审计
-│   │   ├── controller/                             # 策略管理端点 + SSE 订阅端点
-│   │   │   └── PolicyAdminController.java          # 步骤 6（/demo05/controlplane/policy/**）→ 9 增量演练端点
-│   │   └── service/                                # 策略业务 + 其 DTO
-│   │       ├── PolicyService.java                  # 步骤 6：路由表+版本号+Sinks 广播+审计 → 9 增量演练
-│   │       ├── RoutePolicy.java                    # 步骤 6：单条路由策略
-│   │       └── PolicyUpdate.java                   # 步骤 6：SSE 下发事件
-│   └── config/                                     # 运行时配置治理：键值 + 每键版本号
-│       ├── controller/                             # 配置管理端点
-│       │   └── ConfigAdminController.java          # 步骤 8（/demo05/controlplane/config/**）
-│       └── service/                                # 配置业务 + 其 DTO
-│           ├── ConfigService.java                  # 步骤 8：内存配置表（写入递增版本）
-│           └── ConfigValue.java                    # 步骤 8：配置键值 DTO
-├── gateway/service/
-│   └── PolicyRouteRefresher.java                   # 步骤 7：网关订阅侧（SSE 订阅 + 版本单调 → ModelRouter）
-└── platform/chat/
+│   ├── controller/                                 # 三个域的端点壳（类名域前缀区分）：管理动作 + 数据面拉取契约
+│   │   ├── PromptAdminController.java              # 步骤 1（/demo05/controlplane/prompts/**）→ 2/3/5/9 增量
+│   │   ├── PolicyAdminController.java              # 步骤 6（/demo05/controlplane/policies/**）→ 9 增量演练端点
+│   │   └── ConfigAdminController.java              # 步骤 8（/demo05/controlplane/configs/**）
+│   └── service/                                    # 三个域的业务与 DTO（Prompt*/Policy*/Config* 前缀即域，平铺无业务域子包）
+│       ├── PromptService.java                      # 步骤 1（内置数据源）→ 2 版本库 → 3 状态机审计 → 9 演练开关
+│       ├── PublishedPrompt.java                    # 步骤 1：数据面拉取 DTO（GET /published 响应体）
+│       ├── PromptVersion.java                      # 步骤 2：版本记录（值对象）
+│       ├── PromptStore.java                        # 步骤 2：内存版本库 → 步骤 3 审计增量
+│       ├── PromptChange.java                       # 步骤 3：审计记录
+│       ├── Experiment.java                         # 步骤 5：实验登记 DTO
+│       ├── ExperimentRegistry.java                 # 步骤 5：实验登记表
+│       ├── RoutePolicy.java                        # 步骤 6：单条路由策略
+│       ├── PolicyUpdate.java                       # 步骤 6：SSE 下发事件
+│       ├── PolicyService.java                      # 步骤 6：路由表+版本号+Sinks 广播+审计 → 9 增量演练
+│       ├── ConfigValue.java                        # 步骤 8：配置键值 DTO
+│       └── ConfigService.java                      # 步骤 8：内存配置表（写入递增版本）
+├── gateway/                                        # v2 已建：LLM 网关（本篇只增一个订阅类）
+│   └── service/
+│       └── PolicyRouteRefresher.java               # 步骤 7：网关订阅侧（SSE 订阅 + 版本单调 → ModelRouter）
+└── platform/                                       # v1/v2 已建：平台服务（本篇增两个拉取器 + ChatService 受控化）
     ├── config/
     │   └── ChatSchedulingConfig.java               # 步骤 1：@EnableScheduling（两个 30s 拉取器依赖它）
     └── service/
         ├── PromptResolver.java                     # 步骤 1：HTTP 拉取 + 版本比对缓存 + 出厂文件兜底
-        └── ConfigResolver.java                     # 步骤 8：HTTP 拉取 + 版本比对缓存 + fail-safe 默认值
+        ├── ConfigResolver.java                     # 步骤 8：HTTP 拉取 + 版本比对缓存 + fail-safe 默认值
+        └── ChatService.java                        # 步骤 1 受控化：提示词数据源换 PromptResolver（整类替换）
 ```
 
-> 装配说明：全项目已废除根级"组装根"——本篇所有 service/组件类直接 `@Service`/`@Component` 注册（01 篇 `DaToolsService` 同款），同包消费者构造器直注；唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（开调度开关）。业务线/平台不 import controlplane 任何类——跨包只走 HTTP 端点。
+> 装配说明：全项目已废除根级"组装根"——本篇所有 service/组件类直接 `@Service`/`@Component` 注册（01 篇 `DaToolsService` 同款），同目录（同包）消费者构造器直注；唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/config/`，与 ChatConfig/MemoryConfig 同目录，开调度开关）。platform/gateway 不 import controlplane 任何类——跨包只走 HTTP 端点。
 
 步骤总览（序号 = 你的实际操作顺序，每步抄完立刻验证）：
 
@@ -177,9 +174,9 @@ demo.demo05
 | 3 | 状态机与审计：把"谁能发布"管起来 | PromptChange / transition / reject / rollback / 审计账本 | curl 非法转移被拒 + 审计可查 |
 | 4 | 审批全流程贯通（纯验证，无新代码） | — | curl 全流程 draft→review→publish→rollback |
 | 5 | Experiment 登记：灰度的控制面落点 | Experiment / ExperimentRegistry / GET experiments 端点 | curl 创建实验 + GET 可见 |
-| 6 | policy 控制面：策略集中与 SSE 推送 | policy 子包 5 个类 | curl PUT routes 版本递增 + 审计 |
+| 6 | policy 控制面：策略集中与 SSE 推送 | policy 域 5 个类 | curl PUT routes 版本递增 + 审计 |
 | 7 | 网关订阅侧：SSE 订阅 + 版本单调接线 | PolicyRouteRefresher | curl 后网关日志确认生效 |
-| 8 | config 子包：Pull + 版本号 | config 子包 4 个类 + ConfigResolver | curl 配置键版本单调 |
+| 8 | config 域：Pull + 版本号 | config 域 4 个类 + ConfigResolver | curl 配置键版本单调 |
 | 9 | 失联与乱序演练（控制面故障不传染数据面） | failsafe 开关 + stale-push 演练端点 | curl 扳开关 + 日志观察 |
 
 生产态升级（存储/SSE/拆分清单）整节保留在文末 §6。
@@ -194,21 +191,21 @@ demo.demo05
 
 本步的控制面数据源先用**内置两条 Prompt** 的最简版（版本库步骤 2 才建成）——先跑通"下发→缓存→生效"，再回头换真数据源。
 
-**先答三问（PromptService + PublishedPrompt）**：①它们是干什么的？——prompt 子包的业务服务与数据面拉取 DTO：`GET /published` 的响应就是一列 `PublishedPrompt`（promptId、content、versionNo 三个字段）。②为什么此刻需要？——PromptResolver 的缓存键与版本比对依据就是它；没有独立 DTO，响应结构就散在 controller 里没有权威定义。③为什么这么写？——**字段超发是缝泄漏**：status/createdBy/审计字段是管理面关注（步骤 2 的 `PromptVersion` 才有），数据面拉取契约永远不该看见——响应 DTO 只给三个字段；versionNo 是数据面比对增量的依据，一个都不能少。
+**先答三问（PromptService + PublishedPrompt）**：①它们是干什么的？——prompt 域的业务服务与数据面拉取 DTO：`GET /published` 的响应就是一列 `PublishedPrompt`（promptId、content、versionNo 三个字段）。②为什么此刻需要？——PromptResolver 的缓存键与版本比对依据就是它；没有独立 DTO，响应结构就散在 controller 里没有权威定义。③为什么这么写？——**字段超发是缝泄漏**：status/createdBy/审计字段是管理面关注（步骤 2 的 `PromptVersion` 才有），数据面拉取契约永远不该看见——响应 DTO 只给三个字段；versionNo 是数据面比对增量的依据，一个都不能少。
 
-`demo/demo05/controlplane/prompt/service/PublishedPrompt.java`：
+`demo/demo05/controlplane/service/PublishedPrompt.java`：
 
 ```java
-package demo.demo05.controlplane.prompt.service;
+package demo.demo05.controlplane.service;
 
 /** 数据面 Pull 通道 DTO：已发布 Prompt 的快照（含版本号，供数据面比对增量）。 */
 public record PublishedPrompt(String promptId, String content, int versionNo) {}
 ```
 
-`demo/demo05/controlplane/prompt/service/PromptService.java`（步骤 1 内置数据源版；步骤 2 整类替换为版本库版）：
+`demo/demo05/controlplane/service/PromptService.java`（步骤 1 内置数据源版；步骤 2 整类替换为版本库版）：
 
 ```java
-package demo.demo05.controlplane.prompt.service;
+package demo.demo05.controlplane.service;
 
 import java.util.List;
 
@@ -235,15 +232,15 @@ public class PromptService {
 }
 ```
 
-`demo/demo05/controlplane/prompt/controller/PromptAdminController.java`（本步 1 个端点；注意路由前缀 `/demo05/controlplane`——管理面与数据面在 URL 空间就分开）：
+`demo/demo05/controlplane/controller/PromptAdminController.java`（本步 1 个端点；注意路由前缀 `/demo05/controlplane`——管理面与数据面在 URL 空间就分开）：
 
 ```java
-package demo.demo05.controlplane.prompt.controller;
+package demo.demo05.controlplane.controller;
 
 import java.util.List;
 
-import demo.demo05.controlplane.prompt.service.PromptService;
-import demo.demo05.controlplane.prompt.service.PublishedPrompt;
+import demo.demo05.controlplane.service.PromptService;
+import demo.demo05.controlplane.service.PublishedPrompt;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -274,10 +271,10 @@ public class PromptAdminController {
 }
 ```
 
-`demo/demo05/platform/chat/config/ChatSchedulingConfig.java`（**平台对话模块自己的 config**——配置类跟随所属微服务包；`@EnableScheduling` 开启 `@Scheduled` 调度，本篇两个 30s 拉取器都依赖它）：
+`demo/demo05/platform/config/ChatSchedulingConfig.java`（**platform 包自己的 config**，与 ChatConfig/MemoryConfig 同目录——配置类跟随所属组件包，无根级统一 config；`@EnableScheduling` 开启 `@Scheduled` 调度，本篇两个 30s 拉取器都依赖它）：
 
 ```java
-package demo.demo05.platform.chat.config;
+package demo.demo05.platform.config;
 
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -291,10 +288,10 @@ public class ChatSchedulingConfig {
 
 **先答三问（PromptResolver）**：①它是干什么的？——数据面的 Prompt 解析器：30s 定时拉取 + 版本比对缓存 + 出厂文件兜底。②为什么此刻需要？——01 篇 `ChatService` 的 switch 常量就是"Prompt 散落"痛点本体：改提示词要发版业务应用；接上控制面后，提示词变更走审批+下发，应用零发版。③为什么这么写？——它**不 import controlplane 任何类**（跨包零 Java 依赖铁律）：响应结构用本地 record `PublishedPromptView` 承接，契约 = JSON 字段名对齐——生产态把 URL 改指 prompt-service 进程，本类零改动；拉取用 WebClient（WebFlux 全链路非阻塞），失败分支只记 warn 不重抛——**Pull 失败不是数据面的故障**，是它启用降级的信号。
 
-`demo/demo05/platform/chat/service/PromptResolver.java`（01 篇没有此类，本步新增）：
+`demo/demo05/platform/service/PromptResolver.java`（01 篇没有此类，本步新增）：
 
 ```java
-package demo.demo05.platform.chat.service;
+package demo.demo05.platform.service;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -392,17 +389,17 @@ public class PromptResolver {
 你是数据分析助手，只执行只读 SQL 查询并解释结果。
 ```
 
-数据面消费方——01 篇 `ChatService` 的提示词来源受控化，**整类替换为**（本步新增 `PromptResolver` 注入 + `resolveSystemPrompt` 方法体替换；01 篇的 switch 常量删除，其余与 01 篇步骤 5 终态一致）：
+数据面消费方——01 篇 `ChatService` 的提示词来源受控化，**整类替换为**（本步新增 `PromptResolver` 注入 + `resolveSystemPrompt` 方法体替换；01 篇的 switch 常量删除，其余与 01 篇步骤 8 终态一致——`ChatClient` 仍是 ChatConfig 装配的单例 Bean，注入即可，不重新 build）：
 
-`demo/demo05/platform/chat/service/ChatService.java`：
+`demo/demo05/platform/service/ChatService.java`：
 
 ```java
-package demo.demo05.platform.chat.service;
+package demo.demo05.platform.service;
 
 import java.util.List;
 
-import demo.demo05.platform.memory.service.SessionMemory;
-import demo.demo05.platform.tool.service.ToolRegistry;
+import demo.demo05.platform.event.AgentEvent;
+import demo.demo05.platform.memory.SessionMemory;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -416,14 +413,15 @@ import reactor.core.publisher.Flux;
 @Service
 public class ChatService {
 
-    private final ChatClient.Builder chatClientBuilder;
+    private final ChatClient client;
     private final SessionMemory sessionMemory;
-    private final ToolRegistry toolRegistry;
+    private final ChatMemory chatMemory;
+    private final ToolRegistryService toolRegistry;
     private final PromptResolver prompts;   // v3 新增：提示词改由控制面下发
 
-    public ChatService(ChatClient.Builder chatClientBuilder, SessionMemory sessionMemory,
-                       ChatMemory chatMemory, ToolRegistry toolRegistry, PromptResolver prompts) {
-        this.chatClientBuilder = chatClientBuilder;
+    public ChatService(ChatClient client, SessionMemory sessionMemory,
+                       ChatMemory chatMemory, ToolRegistryService toolRegistry, PromptResolver prompts) {
+        this.client = client;
         this.sessionMemory = sessionMemory;
         this.chatMemory = chatMemory;
         this.toolRegistry = toolRegistry;
@@ -433,7 +431,7 @@ public class ChatService {
     public Flux<ServerSentEvent<AgentEvent>> chat(String businessLine, String sessionId,
                                                   String userId, String message,
                                                   List<String> enabledTools) {
-        return chatClientBuilder.build()
+        return client
                 .prompt()
                 .system(resolveSystemPrompt(businessLine))
                 .advisors(a -> a
@@ -456,7 +454,7 @@ public class ChatService {
 }
 ```
 
-**为什么只改一处消费点？**——01 篇"零分支原则"的红利：业务线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。`PromptResolver` 与本类同在 `platform.chat.service` 包，包内直注合法；若从 business 包直接调 PromptResolver 就违反跨包纪律了（见 01 篇步骤 9 人工核对清单）。
+**为什么只改一处消费点？**——01 篇"零分支原则"的红利：业务线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。`PromptResolver`、`ToolRegistryService` 与本类同在 `platform/service/` 目录（同包），包内直注无需 import；若从 business 包直接调 PromptResolver 就违反跨包纪律了（见 01 篇步骤 9 人工核对清单）。
 
 **关键点解读（Pull 协议）**：
 - **进程内自环为什么还要 `@Scheduled` + 版本号比对？** 学习态里 URL 是 loopback，但 Pull 协议（定时、版本比对、缓存、降级次序）是本篇的核心知识点，也是拆分缝的一部分：生产态把 URL 改指 prompt-service 进程后，这同一套代码就是真实的 30 秒生效预算。**拆分时不该需要重写消费方**，所以现在就按生产态的形态写。
@@ -538,10 +536,10 @@ erDiagram
 
 **先答三问（PromptVersion + PromptStore）**：①它们是干什么的？——`PromptVersion` 是一次 Prompt 变更的完整快照（内容、版本号、状态、谁提的、为什么改），版本化/审批/回滚全部围绕它流转；`PromptStore` 是内存版本库（版本序列、版本表、当前指针三张"内存表"）。②为什么此刻需要？——本迭代的核心需求就是"Prompt 变更走审批+版本记录"，没有它们，diff、审计、回滚都没有载体（v2 痛点二）。③为什么这么写？——`record` 值对象不可变：状态流转不改字段而是**替换实例**，天然线程安全（易错点是习惯性地想"原地 setStatus"，并发下会造出半更新的记录）；发号用每 Prompt 一个 `AtomicInteger`（"查最大值+1"在并发提交时会重号）；`Mono.fromCallable` 惰性执行——副作用时机归订阅者管。
 
-`demo/demo05/controlplane/prompt/service/PromptVersion.java`：
+`demo/demo05/controlplane/service/PromptVersion.java`：
 
 ```java
-package demo.demo05.controlplane.prompt.service;
+package demo.demo05.controlplane.service;
 
 import java.time.LocalDateTime;
 
@@ -558,10 +556,10 @@ public record PromptVersion(
 ) {}
 ```
 
-`demo/demo05/controlplane/prompt/service/PromptStore.java`（内存版本库；本步三张表，审计账本步骤 3 增量加入——生产态换成 JDBC 实现时本类即替换点，见 §6.1）：
+`demo/demo05/controlplane/service/PromptStore.java`（内存版本库；本步三张表，审计账本步骤 3 增量加入——生产态换成 JDBC 实现时本类即替换点，见 §6.1）：
 
 ```java
-package demo.demo05.controlplane.prompt.service;
+package demo.demo05.controlplane.service;
 
 import java.time.LocalDateTime;
 import java.util.Comparator;
@@ -644,10 +642,10 @@ public class PromptStore {
 }
 ```
 
-`demo/demo05/controlplane/prompt/service/PromptService.java` **整类替换为**（步骤 1 的内置数据源退役——`published()` 改从版本库取，新增草稿/发布两个管理动作；本步直发版无状态校验，步骤 3 引入状态机）：
+`demo/demo05/controlplane/service/PromptService.java` **整类替换为**（步骤 1 的内置数据源退役——`published()` 改从版本库取，新增草稿/发布两个管理动作；本步直发版无状态校验，步骤 3 引入状态机）：
 
 ```java
-package demo.demo05.controlplane.prompt.service;
+package demo.demo05.controlplane.service;
 
 import java.util.List;
 
@@ -690,16 +688,16 @@ public class PromptService {
 }
 ```
 
-`demo/demo05/controlplane/prompt/controller/PromptAdminController.java` **整类替换为**（新增草稿/发布两个管理端点；薄壳只转发，业务全在 service）：
+`demo/demo05/controlplane/controller/PromptAdminController.java` **整类替换为**（新增草稿/发布两个管理端点；薄壳只转发，业务全在 service）：
 
 ```java
-package demo.demo05.controlplane.prompt.controller;
+package demo.demo05.controlplane.controller;
 
 import java.util.List;
 
-import demo.demo05.controlplane.prompt.service.PromptService;
-import demo.demo05.controlplane.prompt.service.PromptVersion;
-import demo.demo05.controlplane.prompt.service.PublishedPrompt;
+import demo.demo05.controlplane.service.PromptService;
+import demo.demo05.controlplane.service.PromptVersion;
+import demo.demo05.controlplane.service.PublishedPrompt;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -820,10 +818,10 @@ stateDiagram-v2
 
 **先答三问（PromptChange）**：①审计记录——谁（actor）何时（at）对哪个版本（versionId）做了什么（action）。②为什么此刻需要？——"策略与配置的变更有完整审计日志"是本迭代明确需求（§1 四问表）；没有它，回滚后无法回答"上一个生效版本是谁发布的"。③为什么这么写？——`diff` 本篇以空串占位（diff 计算属生产态能力，§6.1 的 `diff JSON` 列已预留）；action 用字符串而非枚举，让审计记录可读可导出（人查日志不用反查枚举表）。
 
-`demo/demo05/controlplane/prompt/service/PromptChange.java`：
+`demo/demo05/controlplane/service/PromptChange.java`：
 
 ```java
-package demo.demo05.controlplane.prompt.service;
+package demo.demo05.controlplane.service;
 
 import java.time.LocalDateTime;
 
@@ -903,7 +901,7 @@ public record PromptChange(
     }
 ```
 
-（import 补 `demo.demo05.controlplane.prompt.service` 同包无需——`PromptChange` 与 `PromptStore` 同包。）
+（`PromptChange` 与 `PromptStore` 平铺后同在 `controlplane/service/` 目录，同包无需 import。）
 
 **演化 2——`PromptService` 状态机改造**（`transition` 把"状态合法性"收敛到一个方法：新增状态时只改一张转移矩阵。`publish` 方法**整方法替换**为走状态机的版本；`submitForReview`/`reject`/`rollback`/`auditTrail` 为类内**新增**；`transition` 为类内**新增**私有方法）：
 
@@ -959,7 +957,7 @@ public record PromptChange(
 - `rollback` 是两段式：先把本版本置为 `rolled_back`，再把指针移到**上一个 published 版本**。注意顺序——如果先移指针再改状态，中间态会同时有两个"当前版本"；生产态这两步在同一事务里。
 - `findPreviousPublished` 把回滚目标查找下沉到存储类——SQL 里一个 ORDER BY + LIMIT 的事（§6.1），不该在服务层全量拉回来过滤。
 
-**演化 3——`PromptAdminController` 类内追加四端点**（每个方法完整代码；import 补 `demo.demo05.controlplane.prompt.service.PromptChange`）：
+**演化 3——`PromptAdminController` 类内追加四端点**（每个方法完整代码；import 补 `demo.demo05.controlplane.service.PromptChange`）：
 
 ```java
     @PostMapping("/versions/{versionId}/review")
@@ -1088,10 +1086,10 @@ curl http://localhost:8081/demo05/controlplane/prompts/audit
 
 **先答三问（Experiment + ExperimentRegistry）**：①它们是干什么的？——`Experiment` 是灰度实验登记（"哪些流量桶用哪个版本内容"的映射表，`promptId` 指明实验作用于哪个 Prompt）；`ExperimentRegistry` 是实验登记表（create/rollback/active 三个动作的内存存储）。②为什么此刻需要？——07 篇要经 HTTP 拉实验清单，控制面落点先行；`GET /experiments` 端点就是未来数据面拉取的同一契约。③为什么这么写？——桶规则用 `from-to` 闭区间映射版本内容（"0-4"→v2、"5-99"→对照组）而非逐桶列表：实验按比例粗分，区间表达紧凑且校验简单（区间连续即覆盖率 100%）；`active()` 在**读取侧**过滤 `status=active`：回滚实验立即从下发通道消失（数据面回到基线版本），回滚语义落在"查询过滤"而不是"删除数据"——数据永远只增不改状态之外的字段，审计可回放。实验登记为什么独立成类而不塞进 PromptService？——实验生命周期（创建/回滚）与 Prompt 版本状态机是两个变更轴，混在一起服务类会膨胀；独立后 07 篇灰度深化只动这一个类。
 
-`demo/demo05/controlplane/prompt/service/Experiment.java`：
+`demo/demo05/controlplane/service/Experiment.java`：
 
 ```java
-package demo.demo05.controlplane.prompt.service;
+package demo.demo05.controlplane.service;
 
 import java.util.List;
 
@@ -1104,10 +1102,10 @@ public record Experiment(String id, String promptId, List<BucketRule> bucketRule
 }
 ```
 
-`demo/demo05/controlplane/prompt/service/ExperimentRegistry.java`：
+`demo/demo05/controlplane/service/ExperimentRegistry.java`：
 
 ```java
-package demo.demo05.controlplane.prompt.service;
+package demo.demo05.controlplane.service;
 
 import java.util.List;
 import java.util.Map;
@@ -1157,7 +1155,7 @@ public class ExperimentRegistry {
 }
 ```
 
-`demo/demo05/controlplane/prompt/controller/PromptAdminController.java` **类内追加**（构造器追加 `ExperimentRegistry experiments` 字段与参数；三端点与请求体 record 完整代码。为什么 GET 端点直接注入 ExperimentRegistry 而不是绕道 PromptService？——实验清单的权威来源就是登记表，管理核对与未来数据面拉取走同一契约，无需经手版本库服务）：
+`demo/demo05/controlplane/controller/PromptAdminController.java` **类内追加**（构造器追加 `ExperimentRegistry experiments` 字段与参数；三端点与请求体 record 完整代码。为什么 GET 端点直接注入 ExperimentRegistry 而不是绕道 PromptService？——实验清单的权威来源就是登记表，管理核对与未来数据面拉取走同一契约，无需经手版本库服务）：
 
 ```java
     /** 创建灰度实验：作用于 promptId，桶区间 → 版本内容映射（"0-4"→v2 内容、"5-99"→对照组内容）。 */
@@ -1183,7 +1181,7 @@ public class ExperimentRegistry {
                                           int allocatedPercent) {}
 ```
 
-（import 补 `demo.demo05.controlplane.prompt.service.Experiment`。）
+（import 补 `demo.demo05.controlplane.service.Experiment` 与 `demo.demo05.controlplane.service.ExperimentRegistry`——controller 与 service 平铺后不同目录，需显式 import。）
 
 **✅ 立即验证**：
 
@@ -1217,25 +1215,25 @@ curl http://localhost:8081/demo05/controlplane/prompts/experiments
 
 ### 步骤 6：policy 控制面——策略集中与 SSE 推送（控制面侧）
 
-**先答三问（policy 子包总起）**：①为什么策略要走 Push 而不是像配置那样 Pull？——策略里混着**安全与预算类规则**（某业务线配额烧穿了要立刻停），30 秒轮询窗口就是 30 秒的损失窗口；而策略变更频率低，Push 的常驻订阅成本可以接受——时效与频率的权衡就是 ADR-003。②Push 协议的命门是什么？——**版本单调**：乱序到达（先发后至）的旧推送必须被拒收，否则一次网络重排就能把新策略改回旧的。学习态 loopback 自环天然有序，但校验代码**现在就写**（步骤 7）——生产态换跨进程 SSE 后网络重排是必然事件（ADR-010），拆分时不该补写消费方逻辑。③怎么替换才安全？——路由表放 `AtomicReference` **整体替换**：进行中的请求用旧表跑完，新请求用新表，永远读不到"改了一半"的路由表（02 篇 `ModelRouter` 已预埋此结构）。
+**先答三问（policy 域总起）**：①为什么策略要走 Push 而不是像配置那样 Pull？——策略里混着**安全与预算类规则**（某业务线配额烧穿了要立刻停），30 秒轮询窗口就是 30 秒的损失窗口；而策略变更频率低，Push 的常驻订阅成本可以接受——时效与频率的权衡就是 ADR-003。②Push 协议的命门是什么？——**版本单调**：乱序到达（先发后至）的旧推送必须被拒收，否则一次网络重排就能把新策略改回旧的。学习态 loopback 自环天然有序，但校验代码**现在就写**（步骤 7）——生产态换跨进程 SSE 后网络重排是必然事件（ADR-010），拆分时不该补写消费方逻辑。③怎么替换才安全？——路由表放 `AtomicReference` **整体替换**：进行中的请求用旧表跑完，新请求用新表，永远读不到"改了一半"的路由表（02 篇 `ModelRouter` 已预埋此结构）。
 
 本步建控制面侧（策略的存储、版本化、审计、SSE 推送端点）；网关订阅侧（消费端）步骤 7 接线——先让控制面能发，再让数据面来收。
 
-**先答三问（RoutePolicy + PolicyUpdate）**：①它们是干什么的？——`RoutePolicy` 是单条路由策略（某业务线"用哪家供应商的哪个模型、打到哪个端点、密钥在哪个环境变量"的四元组）；`PolicyUpdate` 是 SSE 通道上流动的下发事件（版本号 + 路由全表快照 + 时间戳）。②为什么此刻需要？——policy 子包管理的对象就是它们；02 篇把路由表硬编码在网关内存（`ModelRouter` 初始化块），本迭代要让它变成"被下发的数据"。③为什么这么写？——`keyEnvVar` 而非明文 key：**密钥永不下发**，只下发"去哪拿"的指针（网关运行时读环境变量，02 篇步骤 7 已如此）；**全表快照而非单条增量**：运营改一条，控制面合并进全表再发——消费方整体替换、天然幂等（重放同版本无副作用）、无需感知"单条"语义；字段名与网关侧消费 DTO 对齐（步骤 7），消费方零转换。
+**先答三问（RoutePolicy + PolicyUpdate）**：①它们是干什么的？——`RoutePolicy` 是单条路由策略（某业务线"用哪家供应商的哪个模型、打到哪个端点、密钥在哪个环境变量"的四元组）；`PolicyUpdate` 是 SSE 通道上流动的下发事件（版本号 + 路由全表快照 + 时间戳）。②为什么此刻需要？——policy 域管理的对象就是它们；02 篇把路由表硬编码在网关内存（`ModelRouter` 初始化块），本迭代要让它变成"被下发的数据"。③为什么这么写？——`keyEnvVar` 而非明文 key：**密钥永不下发**，只下发"去哪拿"的指针（网关运行时读环境变量，02 篇步骤 7 已如此）；**全表快照而非单条增量**：运营改一条，控制面合并进全表再发——消费方整体替换、天然幂等（重放同版本无副作用）、无需感知"单条"语义；字段名与网关侧消费 DTO 对齐（步骤 7），消费方零转换。
 
-`demo/demo05/controlplane/policy/service/RoutePolicy.java`：
+`demo/demo05/controlplane/service/RoutePolicy.java`：
 
 ```java
-package demo.demo05.controlplane.policy.service;
+package demo.demo05.controlplane.service;
 
 /** 单条路由策略：某业务线的模型供应商四元组（字段名与网关消费 DTO 对齐，SSE JSON 直读零转换）。 */
 public record RoutePolicy(String supplier, String modelName, String endpoint, String keyEnvVar) {}
 ```
 
-`demo/demo05/controlplane/policy/service/PolicyUpdate.java`：
+`demo/demo05/controlplane/service/PolicyUpdate.java`：
 
 ```java
-package demo.demo05.controlplane.policy.service;
+package demo.demo05.controlplane.service;
 
 import java.time.Instant;
 import java.util.Map;
@@ -1244,12 +1242,12 @@ import java.util.Map;
 public record PolicyUpdate(long version, Map<String, RoutePolicy> routes, Instant at) {}
 ```
 
-**先答三问（PolicyService）**：①它是干什么的？——policy 子包的心脏：版本号、当前全表、Sinks 广播流、审计账本四件套 + 变更即推送。②为什么此刻需要？——"策略集中+即时下发"本迭代的落点就是它；没有它，路由策略继续散在网关内存里（v2 痛点四）。③为什么这么写？——`AtomicLong` 版本只增不减（推送协议命门，ADR-010）；`AtomicReference` 持全表快照（读侧永远一致）；`Sinks.many().replay().limit(100)` 广播流——`limit(100)` 让新订阅者（含重启后的网关）自动补发最近 100 条，版本单调校验按序应用后路由表自动恢复，这正是 §6.2 生产态"服务端重放缓冲"支柱的学习态预演；`tryEmitNext` 推送无订阅者也不报错（广播安全空转）。
+**先答三问（PolicyService）**：①它是干什么的？——policy 域的心脏：版本号、当前全表、Sinks 广播流、审计账本四件套 + 变更即推送。②为什么此刻需要？——"策略集中+即时下发"本迭代的落点就是它；没有它，路由策略继续散在网关内存里（v2 痛点四）。③为什么这么写？——`AtomicLong` 版本只增不减（推送协议命门，ADR-010）；`AtomicReference` 持全表快照（读侧永远一致）；`Sinks.many().replay().limit(100)` 广播流——`limit(100)` 让新订阅者（含重启后的网关）自动补发最近 100 条，版本单调校验按序应用后路由表自动恢复，这正是 §6.2 生产态"服务端重放缓冲"支柱的学习态预演；`tryEmitNext` 推送无订阅者也不报错（广播安全空转）。
 
-`demo/demo05/controlplane/policy/service/PolicyService.java`：
+`demo/demo05/controlplane/service/PolicyService.java`：
 
 ```java
-package demo.demo05.controlplane.policy.service;
+package demo.demo05.controlplane.service;
 
 import java.time.Instant;
 import java.util.HashMap;
@@ -1325,18 +1323,18 @@ public class PolicyService {
 }
 ```
 
-`demo/demo05/controlplane/policy/controller/PolicyAdminController.java`（策略管理端点 + SSE 订阅契约端点；生产态 = policy-service 的 HTTP API，路径与语义不变）：
+`demo/demo05/controlplane/controller/PolicyAdminController.java`（策略管理端点 + SSE 订阅契约端点；生产态 = policy-service 的 HTTP API，路径与语义不变）：
 
 ```java
-package demo.demo05.controlplane.policy.controller;
+package demo.demo05.controlplane.controller;
 
 import java.util.List;
 
-import demo.demo05.controlplane.policy.service.PolicyService;
-import demo.demo05.controlplane.policy.service.PolicyService.PolicyAuditEntry;
-import demo.demo05.controlplane.policy.service.PolicyService.PolicyView;
-import demo.demo05.controlplane.policy.service.PolicyUpdate;
-import demo.demo05.controlplane.policy.service.RoutePolicy;
+import demo.demo05.controlplane.service.PolicyService;
+import demo.demo05.controlplane.service.PolicyService.PolicyAuditEntry;
+import demo.demo05.controlplane.service.PolicyService.PolicyView;
+import demo.demo05.controlplane.service.PolicyUpdate;
+import demo.demo05.controlplane.service.RoutePolicy;
 
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
@@ -1354,7 +1352,7 @@ import reactor.core.publisher.Mono;
  * （生产态随 policy-service 独立进程暴露，路径与语义不变，见 §6.3）。
  */
 @RestController
-@RequestMapping("/demo05/controlplane/policy")
+@RequestMapping("/demo05/controlplane/policies")
 public class PolicyAdminController {
 
     private final PolicyService policyService;
@@ -1399,7 +1397,7 @@ public class PolicyAdminController {
 
 ```bash
 # ① 修改 da 线路由策略（触发 Push：版本+1、快照组装、审计入账、SSE 广播）
-curl -X PUT http://localhost:8081/demo05/controlplane/policy/routes \
+curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
   -H "Content-Type: application/json" \
   -d '{"businessLine":"da","supplier":"vllm","modelName":"internal-chat-2","endpoint":"http://llm-internal:8000/v1","keyEnvVar":"VLLM_API_KEY","actor":"op-bob"}'
 ```
@@ -1412,13 +1410,13 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policy/routes \
 
 ```bash
 # ② 核对当前生效全表与审计
-curl http://localhost:8081/demo05/controlplane/policy/routes
+curl http://localhost:8081/demo05/controlplane/policies/routes
 # 预期：{"version":1,"routes":{"da":{…同上…}}}
-curl http://localhost:8081/demo05/controlplane/policy/audit
+curl http://localhost:8081/demo05/controlplane/policies/audit
 # 预期：[{"version":1,"businessLine":"da","actor":"op-bob","action":"update","route":{…},"at":"…"}]
 
 # ③ SSE 契约端点冒烟（手动订阅一次，2 秒后 Ctrl+C；replay 缓冲会把 v1 事件补发出来）
-curl -s -N --max-time 2 http://localhost:8081/demo05/controlplane/policy/stream
+curl -s -N --max-time 2 http://localhost:8081/demo05/controlplane/policies/stream
 # 预期输出（SSE 帧）：
 # data:{"version":1,"routes":{"da":{…}},"at":"2026-09-05T10:10:00.123456Z"}
 
@@ -1474,7 +1472,7 @@ public class PolicyRouteRefresher {
     @EventListener(ApplicationReadyEvent.class)
     public void subscribe() {
         webClient.get()
-                .uri("/demo05/controlplane/policy/stream")
+                .uri("/demo05/controlplane/policies/stream")
                 .retrieve()
                 .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<PolicySnapshot>>() {})
                 .map(ServerSentEvent::data)
@@ -1510,7 +1508,7 @@ sequenceDiagram
     participant L as PolicyRouteRefresher<br/>(gateway.service)
     participant MR as ModelRouter<br/>(gateway.service)
 
-    OP->>PS: PUT /demo05/controlplane/policy/routes（da 线切新模型）
+    OP->>PS: PUT /demo05/controlplane/policies/routes（da 线切新模型）
     PS->>PS: 版本+1 + 合并全表快照 + 审计入账
     PS-->>L: SSE 推送 PolicyUpdate(v=42)——loopback 长连接
     L->>L: 版本单调校验（42 > 41 通过）+ CAS 抢占
@@ -1527,7 +1525,7 @@ sequenceDiagram
 #   路由策略更新生效: v1，覆盖 1 条业务线路由
 
 # ② 再改一次路由（km 线）→ Push 即时生效
-curl -X PUT http://localhost:8081/demo05/controlplane/policy/routes \
+curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
   -H "Content-Type: application/json" \
   -d '{"businessLine":"km","supplier":"openai","modelName":"gpt-4o-mini","endpoint":"https://api.openai.com/v1","keyEnvVar":"OPENAI_API_KEY","actor":"op-alice"}'
 # 预期（同步返回）：{"version":2,"routes":{"da":{…},"km":{…}},"at":"…"}
@@ -1536,31 +1534,31 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policy/routes \
 #   路由策略更新生效: v2，覆盖 2 条业务线路由
 
 # ④ 版本一致性核对（验收口径）：控制面视图的 version 与网关日志应用的最大版本一致
-curl http://localhost:8081/demo05/controlplane/policy/routes
+curl http://localhost:8081/demo05/controlplane/policies/routes
 # 预期："version":2 —— 与 ③ 的日志版本号一致
 ```
 
 失败排查：② 后无"更新生效"日志 → `PolicyRouteRefresher` 没注册为 Bean（检查 `@Component` 与包扫描根）或 `subscribe` 的 `@EventListener(ApplicationReadyEvent)` 漏写；版本没递增 → 步骤 6 的 `PolicyService` Bean 未装配；日志报 JSON 反序列化错 → `PolicySnapshot` 字段名与 `PolicyUpdate` 的 JSON 键不一致（`version`/`routes` 逐字核对）。
 
-### 步骤 8：config 子包——Pull + 版本号
+### 步骤 8：config 域——Pull + 版本号
 
-**先答三问（config 子包总起）**：①配置为什么用 Pull 不用 Push？——运行时配置（工具开关、限流参数）允许秒级~30 秒级滞后，不值得为它维持常驻推送通道；量小、频低，30s 轮询的成本可以忽略——**时效要求决定通道选型**（与步骤 6 的策略正好相反，两相对照才好记）。②版本号为什么长在每个键上？——数据面比对用：新拉到的键版本 **更大才替换**，防止任何形式的旧值覆盖。③控制面挂了怎么办？——`get(key, fallback)`：缓存有值用缓存，没有用调用方给的默认值——配置拉取失败**绝不抛给业务**。
+**先答三问（config 域总起）**：①配置为什么用 Pull 不用 Push？——运行时配置（工具开关、限流参数）允许秒级~30 秒级滞后，不值得为它维持常驻推送通道；量小、频低，30s 轮询的成本可以忽略——**时效要求决定通道选型**（与步骤 6 的策略正好相反，两相对照才好记）。②版本号为什么长在每个键上？——数据面比对用：新拉到的键版本 **更大才替换**，防止任何形式的旧值覆盖。③控制面挂了怎么办？——`get(key, fallback)`：缓存有值用缓存，没有用调用方给的默认值——配置拉取失败**绝不抛给业务**。
 
 **先答三问（ConfigValue + ConfigService）**：①它们是干什么的？——`ConfigValue` 是运行时配置的键值单元（key、value、version 三元组）；`ConfigService` 是内存配置表 + 写入递增版本的业务。②为什么此刻需要？——配置 Pull 协议的比对依据就是每键版本号；没有版本号，"变了才替换"退化为"每次全量覆盖"。③为什么这么写？——version 长在**键**上而非全局：数据面按键比对，一个键的旧值永远不会覆盖另一个键的新值；put 的版本号"读旧值+1"：同键重复写单调递增、永不复位（学习态 ConcurrentHashMap 下读-改-写有竞态，并发写同键可能同号，生产态由 DB 自增/乐观锁兜底——接口语义先行钉死）；value 用字符串（开关、JSON 数组、阈值都能装），类型解析留给消费方——配置消费频率低，解析一次缓存即可。
 
-`demo/demo05/controlplane/config/service/ConfigValue.java`：
+`demo/demo05/controlplane/service/ConfigValue.java`：
 
 ```java
-package demo.demo05.controlplane.config.service;
+package demo.demo05.controlplane.service;
 
 /** 运行时配置键值（版本号单调递增，数据面比对用）。 */
 public record ConfigValue(String key, String value, long version) {}
 ```
 
-`demo/demo05/controlplane/config/service/ConfigService.java`：
+`demo/demo05/controlplane/service/ConfigService.java`：
 
 ```java
-package demo.demo05.controlplane.config.service;
+package demo.demo05.controlplane.service;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1592,15 +1590,15 @@ public class ConfigService {
 }
 ```
 
-`demo/demo05/controlplane/config/controller/ConfigAdminController.java`（配置管理端点；GET 走 `ConfigService.all()`——管理写入、读出核对，一条链路验证到底）：
+`demo/demo05/controlplane/controller/ConfigAdminController.java`（配置管理端点；GET 走 `ConfigService.all()`——管理写入、读出核对，一条链路验证到底）：
 
 ```java
-package demo.demo05.controlplane.config.controller;
+package demo.demo05.controlplane.controller;
 
 import java.util.Map;
 
-import demo.demo05.controlplane.config.service.ConfigService;
-import demo.demo05.controlplane.config.service.ConfigValue;
+import demo.demo05.controlplane.service.ConfigService;
+import demo.demo05.controlplane.service.ConfigValue;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -1615,7 +1613,7 @@ import reactor.core.publisher.Mono;
 
 /** 配置端点（学习态运营入口，8081）。生产态 = config-service 的 HTTP API（§6.3）。 */
 @RestController
-@RequestMapping("/demo05/controlplane/config")
+@RequestMapping("/demo05/controlplane/configs")
 public class ConfigAdminController {
 
     private final ConfigService configService;
@@ -1651,10 +1649,10 @@ public class ConfigAdminController {
 
 **先答三问（ConfigResolver）**：①它是干什么的？——配置的数据面消费端：30s 定时拉取 + 版本比对缓存 + fail-safe 读取。②为什么此刻需要？——运行时配置（限流参数、工具开关）01 篇起就有潜在需求但一直没有来源；控制面就位后第一个消费场景出现。③为什么这么写？——与 PromptResolver 同一套 Pull 协议但**不抽公共基类**：两者兜底语义不同（Prompt 缓存空了要看出厂文件、看不着就拒绝；配置缓存空了用调用方默认值）——为省一点重复而强行抽象，会把两种降级语义搅在一起；重复 30 行好过错误抽象。同样不 import controlplane 任何类——本地 record `ConfigEntry` 承接响应。易错点：`get` 的 fallback 是调用方声明的"键未配置时的合理默认"，不是控制面下发的默认值。
 
-`demo/demo05/platform/chat/service/ConfigResolver.java`（与 PromptResolver 同一套 Pull 协议）：
+`demo/demo05/platform/service/ConfigResolver.java`（与 PromptResolver 同一套 Pull 协议）：
 
 ```java
-package demo.demo05.platform.chat.service;
+package demo.demo05.platform.service;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1689,7 +1687,7 @@ public class ConfigResolver {
     @Scheduled(fixedDelay = 30_000)
     public void refresh() {
         webClient.get()
-                .uri("/demo05/controlplane/config")
+                .uri("/demo05/controlplane/configs")
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<Map<String, ConfigEntry>>() {})
                 .subscribe(all -> {
@@ -1725,7 +1723,7 @@ public class ConfigResolver {
 
 ```bash
 # ① 写入配置（版本从 1 起）
-curl -X PUT http://localhost:8081/demo05/controlplane/config/da.tools.enabled \
+curl -X PUT http://localhost:8081/demo05/controlplane/configs/da.tools.enabled \
   -H "Content-Type: application/json" -d '["sql.query"]'
 ```
 
@@ -1737,16 +1735,16 @@ curl -X PUT http://localhost:8081/demo05/controlplane/config/da.tools.enabled \
 
 ```bash
 # ② GET 单键（读出核对——管理写入、读出一致，一条链路）
-curl http://localhost:8081/demo05/controlplane/config/da.tools.enabled
+curl http://localhost:8081/demo05/controlplane/configs/da.tools.enabled
 # 预期：同上 JSON
 
 # ③ 同键重复写 → 版本单调递增
-curl -X PUT http://localhost:8081/demo05/controlplane/config/da.tools.enabled \
+curl -X PUT http://localhost:8081/demo05/controlplane/configs/da.tools.enabled \
   -H "Content-Type: application/json" -d '["sql.query","schema.describe"]'
 # 预期：{"key":"da.tools.enabled","value":"[\"sql.query\",\"schema.describe\"]","version":2}
 
 # ④ 不存在的键 → 显式 404
-curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/config/no.such.key
+curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/configs/no.such.key
 # 预期：404（fail-safe 的 HTTP 证据：消费方对缺失键走 fallback，不炸）
 
 # ⑤ 数据面侧观察（≤30s，30s 轮询节奏）
@@ -1761,7 +1759,7 @@ curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/config/n
 
 **先答三问（失联开关）**：①它是干什么的？——让 `GET /published` 真实地返回 503，模拟"控制面失联"。②为什么注入在控制面端点而不是改 PromptResolver？——故障必须发生在**HTTP 调用链上**（生产态网络故障发生的位置），消费方的降级分支保持原样被测；改消费方等于"为了考试改题目"，测出来的不是生产行为。③为什么这么写？——开关是 `AtomicBoolean`（演练端点线程与拉取线程并发读写）；注入的是 **HTTP 错误**（503）而不是返回空表——**错误与"无数据"是两种故障**：降级分支对错误的反应是 warn + 沿用缓存，对空表是清空缓存走出厂文件；注入错一种就测不到真实分支。
 
-`demo/demo05/controlplane/prompt/service/PromptService.java` **类内追加**（字段块追加 `AtomicBoolean failing`；`published` 方法**整方法替换为**带开关检查的版本；import 补 `java.util.concurrent.atomic.AtomicBoolean`、`org.springframework.http.HttpStatus`、`org.springframework.web.server.ResponseStatusException`）：
+`demo/demo05/controlplane/service/PromptService.java` **类内追加**（字段块追加 `AtomicBoolean failing`；`published` 方法**整方法替换为**带开关检查的版本；import 补 `java.util.concurrent.atomic.AtomicBoolean`、`org.springframework.http.HttpStatus`、`org.springframework.web.server.ResponseStatusException`）：
 
 ```java
     /** 失联演练开关（仅学习态）：true = GET /published 返回 503，模拟控制面失联。 */
@@ -1853,18 +1851,18 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/failsafe/off
 
 ```bash
 # ① 注入一条 v0 旧推送（当前全表快照 + 版本号 0）
-curl -X POST http://localhost:8081/demo05/controlplane/policy/drill/stale-push
+curl -X POST http://localhost:8081/demo05/controlplane/policies/drill/stale-push
 # 预期（同步返回）：{"version":0,"routes":{…当前全表…},"at":"…"}
 
 # ② 网关日志即时出现拒收记录（N 为当前真实版本号）
 #   拒收旧版本策略推送: v0（当前 vN）——乱序防护（ADR-010）
 
 # ③ 路由表不回退：版本仍为 N、内容不变
-curl http://localhost:8081/demo05/controlplane/policy/routes
+curl http://localhost:8081/demo05/controlplane/policies/routes
 # 预期："version":N —— 与注入前一致
 
 # ④ 拒收不影响后续正常推送：再正常 PUT 一次
-curl -X PUT http://localhost:8081/demo05/controlplane/policy/routes \
+curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
   -H "Content-Type: application/json" \
   -d '{"businessLine":"da","supplier":"vllm","modelName":"internal-chat-3","endpoint":"http://llm-internal:8000/v1","keyEnvVar":"VLLM_API_KEY","actor":"op-bob"}'
 # 预期：返回 version=N+1；网关日志"路由策略更新生效: vN+1"
@@ -1878,7 +1876,7 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policy/routes \
 |---|--------|------|---------|
 | 1 | Prompt 治理 | 修改→审批→发布全流程留痕（audit 可查）；回滚 < 1 分钟生效（指针移动 + 一次轮询，无需重启） | 步骤 3/4 |
 | 2 | 下发时效 | 策略事件 SSE 推送毫秒级（loopback 即时）；配置 Pull ≤ 35s 生效 | 步骤 7/8 |
-| 3 | 版本一致性 | `GET /demo05/controlplane/policy/routes` 的版本号与网关 `PolicyRouteRefresher` 日志应用的最大版本一致（Prompt/Config 同理比对 `published`/`config` 快照） | 步骤 7 |
+| 3 | 版本一致性 | `GET /demo05/controlplane/policies/routes` 的版本号与网关 `PolicyRouteRefresher` 日志应用的最大版本一致（Prompt/Config 同理比对 `published`/`configs` 快照） | 步骤 7 |
 | 4 | 控制面容错 | 失联演练（步骤 9）通过：curl 开启失联开关后契约端点 503、日志出现降级 warn、对话照常（缓存/出厂文件/默认值兜底，ADR-009） | 步骤 9 |
 | 5 | 推送乱序防护 | 乱序演练（步骤 9）通过：curl 注入 v0 旧推送被网关拒收、路由表不回退、后续正常推送不受影响（ADR-010） | 步骤 9 |
 | 6 | 审计 | Prompt 与策略的全部变更可查 actor/action/时间（两个 audit 端点） | 步骤 3/6 |
@@ -1902,13 +1900,13 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policy/routes \
 
 | # | 决策 | 理由 |
 |---|------|------|
-| ADR-008 | 控制面拆三个模块（prompt/policy/config）而非一个"大一统"控制面 | 变更频率与故障域不同（Prompt 高频/策略低频）；一统则任一模块发布影响全部。学习态先落为三子包（包边界预切割），生产态拆三进程（§6.3） |
+| ADR-008 | 控制面拆三个模块（prompt/policy/config）而非一个"大一统"控制面 | 变更频率与故障域不同（Prompt 高频/策略低频）；一统则任一模块发布影响全部。学习态先落为同包三域（类名前缀预切割），生产态拆三进程（§6.3） |
 | ADR-009 | Prompt 降级三层（控制面→出厂文件→拒绝） | 控制面 SLA 低于数据面是被允许的，前提是数据面有底线 |
 | ADR-010 | 推送协议强制版本单调 +（生产态）断线重连 + 心跳对账 | 网络重排与推送丢失是必然事件，不是异常事件；学习态先落版本单调（loopback 有序，校验防的是未来的跨进程传输层）+ replay 缓冲（网关重启自动补齐），重连/对账随跨进程 SSE 在 §6.2 讲解 |
 
 ### 5.1 本节核对（ADR）
 
-- 三条 ADR 可回指正文落点：ADR-008→§2.2 三子包拓扑与 §6.3 拆分清单、ADR-009→步骤 1 三层降级与步骤 9 失联演练（curl + 日志）、ADR-010→步骤 7 `PolicyRouteRefresher` 版本单调 + 步骤 9 乱序演练（curl 注入 v0 旧推送）。
+- 三条 ADR 可回指正文落点：ADR-008→§2.2 三域类平铺拓扑与 §6.3 拆分清单、ADR-009→步骤 1 三层降级与步骤 9 失联演练（curl + 日志）、ADR-010→步骤 7 `PolicyRouteRefresher` 版本单调 + 步骤 9 乱序演练（curl 注入 v0 旧推送）。
 
 ## 6. 生产态升级（学习态降级点的完整出口）
 
@@ -1984,7 +1982,7 @@ CREATE TABLE IF NOT EXISTS policy_change (
 
 ```java
 // 生产态示意代码（需先添加上文依赖并完成 schema 初始化后按此模式实证）：
-// demo.demo05.controlplane.prompt.service.PromptStore（替换内部实现，方法签名不变）
+// demo.demo05.controlplane.service.PromptStore（替换内部实现，方法签名不变）
 public class PromptStore {
 
     private final JdbcClient jdbcClient;   // Spring Boot 自带，spring-boot-starter-jdbc 提供
@@ -2041,7 +2039,7 @@ public class PromptStore {
 
 ### 6.2 策略下发生产态升级：同进程 SSE → 跨进程 + 重连/对账
 
-> **学习态**：网关经 loopback SSE 订阅 `GET /demo05/controlplane/policy/stream`（`replay(100)` 缓冲 + 版本单调已落地）。／**生产态**：policy-service 独立进程，网关订阅同一端点（URL 换主机端口），补齐**断线重连**与**心跳对账**两块生产态专属机制。
+> **学习态**：网关经 loopback SSE 订阅 `GET /demo05/controlplane/policies/stream`（`replay(100)` 缓冲 + 版本单调已落地）。／**生产态**：policy-service 独立进程，网关订阅同一端点（URL 换主机端口），补齐**断线重连**与**心跳对账**两块生产态专属机制。
 
 ```mermaid
 sequenceDiagram
@@ -2074,13 +2072,13 @@ sequenceDiagram
 
 ### 6.3 拆分为三个独立进程的动作清单
 
-包 → 进程的拆分是**部署动作**，不是设计动作——设计（HTTP 契约、版本化、状态机、单调校验、replay 缓冲）已全部就位。逐子包拆分动作：
+包 → 进程的拆分是**部署动作**，不是设计动作——设计（HTTP 契约、版本化、状态机、单调校验、replay 缓冲）已全部就位。逐域拆分动作：
 
 | 拆分项 | 学习态（本篇） | 生产态动作 |
 |--------|---------------|-----------|
-| 进程 | 三子包同驻 8081 | 每子包一个独立 Spring Boot 应用（prompt/policy/config-service），独立端口、独立部署与扩缩容 |
+| 进程 | 三域类同驻 8081 | 每域一个独立 Spring Boot 应用（prompt/policy/config-service），独立端口、独立部署与扩缩容 |
 | Prompt 拉取 | `PromptResolver` 轮询 `http://localhost:8081/demo05/controlplane/prompts/published` | URL 改指 prompt-service 进程，`PromptResolver` 零改动 |
-| 策略订阅 | `PolicyRouteRefresher` 订阅 loopback `/demo05/controlplane/policy/stream` | URL 改指 policy-service 进程 + §6.2 支柱 3/4（重连/对账），单调校验与替换逻辑零改动 |
+| 策略订阅 | `PolicyRouteRefresher` 订阅 loopback `/demo05/controlplane/policies/stream` | URL 改指 policy-service 进程 + §6.2 支柱 3/4（重连/对账），单调校验与替换逻辑零改动 |
 | 配置拉取 | `ConfigResolver` 轮询 loopback `/demo05/controlplane/config` | URL 改指 config-service 进程，`ConfigResolver` 零改动 |
 | 管理端点 `/demo05/controlplane/**` | 同进程运营入口 | 随各控制面服务独立暴露，前面挂运营控制台 + 管理鉴权 |
 | 存储 | 内存 Map | MySQL（§6.1）；policy 审计落 `policy_change` 表 |
@@ -2098,7 +2096,7 @@ sequenceDiagram
 控制面就位后，能力复用的矛盾浮上水面：
 
 1. **工具重复实现**：各业务线工具是"三件套"复制的（01 篇步骤 2 的 da 与步骤 7/8 的 cs/km，同构 service/controller/config 各写一遍）——下一条业务线要"查订单"就得再抄一份。重复是其次，**权限口径不一致**才是风险（谁说了这条线能用哪个工具？）
-2. **工具治理缺位**：注册表是纯内存（01 篇步骤 5 `ToolRegistry`），靠启动自注册兜底还踩过时序坑（01 篇步骤 6）；工具没有目录、版本与分级管理，可用工具全靠请求体 `enabledTools` 手工约定
+2. **工具治理缺位**：注册表是纯内存（01 篇步骤 5 `ToolRegistryService`），靠启动自注册兜底还踩过时序坑（01 篇步骤 6）；工具没有目录、版本与分级管理，可用工具全靠请求体 `enabledTools` 手工约定
 3. **工具无法独立扩缩容**：重 IO 的 SQL 工具和轻量的 FAQ 工具挤在同一进程（01 篇步骤 5 的 `RemoteToolCallback` 经 loopback 回调也在本进程内），一个慢查询拖累全部
 
 → [04-工具服务化与注册中心.md](04-工具服务化与注册中心.md)
@@ -2106,4 +2104,4 @@ sequenceDiagram
 ### 7.1 本节核对（v3 痛点衔接）
 
 - 三条痛点与本篇及 01 篇实现一致：工具确在各业务线三件套内重复（01 篇步骤 2/7/8）、注册表确为内存 + 自注册（01 篇步骤 5/6）、工具执行确与对话同进程（01 篇步骤 5）。
-- 三条痛点均由 04 篇工具服务化 + 注册中心解答（toolhub 包承接目录/权限/工具组，`ToolRegistry` 远程化）。
+- 三条痛点均由 04 篇工具服务化 + 注册中心解答（toolhub 包承接目录/权限/工具组，`ToolRegistryService` 远程化）。
