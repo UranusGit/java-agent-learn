@@ -13,7 +13,7 @@
 | 问 | 答 |
 |----|----|
 | **新增了什么需求** | 5 条新业务线（HR/法务/供应链/营销/行政）**自助**接入中台；能力有公开目录（搜得到、看得到 SLA 与价格）；调用方按 SLA 分级获得差异化保障；外部合作伙伴（供应商/经销商系统）经**受控通道**使用部分能力 |
-| **影响了哪些模块** | 新增 `open/` 包（能力目录 + 开放网关 + 接入方治理，生产态 = 独立进程 open-gateway）与 business 包新增 `Hr` 前缀类（首条"自助接入"试点线，平铺进 business 既有 controller/service/config 功能目录，其 service 层承载 SDK 风格客户端，生产态 = 业务侧依赖 jar agent-sdk）；`controlplane` 包增补 SLA 分级三件（SlaTier / SlaPolicyService 落新增 `sla/` 策略角色目录，MarketPolicyController 进既有 controller/ 目录）；`platform`、`toolhub`、`gateway` **零改动**——开放网关是新增入口，经 HTTP 复用既有能力；控制面 prompt 部分不变（能力市场只卖"入口"，不卖 Prompt 资产） |
+| **影响了哪些模块** | 新增 `open/` 包（能力目录 + 开放网关 + 接入方治理，生产态 = 独立进程 open-gateway）与 business 包新增 `Hr` 前缀类（首条"自助接入"试点线，平铺进 business 既有 controller/service/config 功能目录并新增 `credential/` 角色目录，门面与配置在 service/、凭证续期器在 credential/，生产态 = 业务侧依赖 jar agent-sdk）；`controlplane` 包增补 SLA 分级三件（SlaTier / SlaPolicyService 落新增 `sla/` 策略角色目录，MarketPolicyController 进既有 controller/ 目录）；`platform`、`toolhub`、`gateway` **零改动**——开放网关是新增入口，经 HTTP 复用既有能力；控制面 prompt 部分不变（能力市场只卖"入口"，不卖 Prompt 资产） |
 | **架构如何演进** | 中台入口从"内网直连 + 人肉对接"演进为"SDK 声明式 + 目录自助 + 开放网关分级鉴权"；治理对象从"业务线"泛化为"接入方"（内部业务线 + 外部合作伙伴同一模型） |
 | **上一版痛点是什么** | 接入靠中台 3 人团队人肉对接（每线两周起）；能力没有目录——新业务线不知道 order-query 能不能用、怎么用；无 SLA 承诺——故障时"谁先恢复"靠喊；对外没有受控通道，合作伙伴要走"内网穿透+共享 Key"的野路子 |
 
@@ -38,7 +38,7 @@
 ```mermaid
 flowchart TB
     subgraph OUTER["接入方（生产态 = 独立进程/外部系统）"]
-        HR["business 包 Hr 前缀类（示意接入方）<br/>service 层 SDK 风格客户端"]
+        HR["business 包 Hr 前缀类（示意接入方）<br/>service/ 门面 + credential/ 续期器"]
         PART["合作伙伴系统（外部）"]
     end
     subgraph APP["demo.demo05 单应用（学习态，端口 8081）"]
@@ -75,7 +75,7 @@ flowchart TB
 | 生产态元素 | 学习态等价物 | 为什么等价 |
 |-----------|-------------|-----------|
 | open-gateway 独立进程（公网入口，独立端口） | `open/` 包（同进程 8081，`/demo05/open/**` 路径） | 包边界 + WebFilter 路径门槛 = 进程边界的预切割线；生产态整包搬出即可 |
-| agent-sdk 独立依赖 jar（业务方 pom 引入） | business 包 `service/` 里的 SDK 风格客户端三件套（`Hr` 前缀类平铺） | SDK 的本质 = "门面 + 凭证续期 + 声明式配置"，三件都在 hr 线（Hr 前缀类）名下完整演练；jar 化的自动装配机制（@AutoConfiguration + imports 文件）保留完整讲解与「生产态升级」（步骤 5），学习态不造 jar |
+| agent-sdk 独立依赖 jar（业务方 pom 引入） | business 包 `service/`（门面+配置）与 `credential/`（续期器）里的 SDK 风格客户端三件套（`Hr` 前缀类平铺） | SDK 的本质 = "门面 + 凭证续期 + 声明式配置"，三件都在 hr 线（Hr 前缀类）名下完整演练；jar 化的自动装配机制（@AutoConfiguration + imports 文件）保留完整讲解与「生产态升级」（步骤 5），学习态不造 jar |
 | 开放网关与 SDK 分进程（SDK 走公网/内网 HTTP） | 学习态同为 localhost:8081 自调用（HTTP 形态不变） | 调用协议线上就是 HTTP；拆分只改部署物，代码零改动（与 ToolRegistryService"01 篇进程内、04 篇 HTTP 目录客户端"同一范式的 HTTP 版） |
 | 密钥表由 policy-service 下发、加密存储 | `open/config/` 启动种子（环境变量注入） | 登记动作的学习态等价物；密钥同样不落明文（硬性规则 9） |
 | 开放凭证由 policy-service 签发/验签 | `OpenCredentialService` 自包含 HMAC（密钥与 v2 网关同源） | 跨包零 Java 依赖铁律下不 import gateway 类：凭证格式（`accessorId.expiry.signature`）、HMAC 密钥（`GATEWAY_CREDENTIAL_SECRET`）、TTL（15 分钟）三样全部与 v2 同源——"复用凭证链"复用的是**协议与密钥**，不是 Java 类 |
@@ -85,7 +85,7 @@ flowchart TB
 ### 2.1 本节核对（开放架构全景）
 
 - 全景图中开放网关与内部网关（gateway 包）职责分离；能力目录的存在性判定复用 toolhub（ADR-031），无第二个"真相源"——`CapabilityDirectoryService.contains()` 的工具型能力判定直接 HTTP 查 `GET /demo05/toolhub/tools/{id}`（步骤 2 代码可证）。
-- open 包对既有包只有 HTTP 消费（toolhub / gateway / platform 三个端点），无任何跨包 import；business 包（Hr 前缀类）只经自己的 service 层 HTTP 调 open 包端点——依赖方向无环（与 §4 人工核对清单口径一致）。
+- open 包对既有包只有 HTTP 消费（toolhub / gateway / platform 三个端点），无任何跨包 import；business 包（Hr 前缀类）只经自己的 service/credential 功能目录 HTTP 调 open 包端点——依赖方向无环（与 §4 人工核对清单口径一致）。
 
 ## 3. 步骤流（关键实现：抄一步、跑一步）
 
@@ -103,7 +103,8 @@ demo.demo05
 │   └── config/                          # 本包装配：接入方登记种子 + 能力目录上架种子（学习态的"policy 下发"等价物）
 ├── business/                            # 业务线包（Da/Cs/Km 已有，Hr 前缀类本篇平铺进既有功能目录——不建 hr 子包）
 │   ├── controller/                      # HrAssistantController 与 Da/Cs/Km Controller 同层并列（/demo05/business/hr/**）
-│   ├── service/                         # Hr 前缀 SDK 风格客户端三件套（声明式配置 + 凭证续期 + 门面）——生产态 = agent-sdk jar
+│   ├── service/                         # HrOpenAgentClient 对话门面（hr 线编排主类）+ HrSdkProperties 声明式配置——生产态 = agent-sdk jar
+│   ├── credential/                      # 凭证续期角色目录（本篇新增）：HrCredentialRefresher——10 分钟主动换证，业务方不感知续期节奏
 │   └── config/                          # HrSdkConfig（声明式配置绑定）
 └── controlplane/                        # 控制面包（03 篇建的组件级一级包，本篇增补 SLA 分级三件）
     ├── sla/                             # SLA 策略角色目录（本篇新增）：SlaTier 枚举 + SlaPolicyService——SLA 是"策略"角色而非编排，按角色落独立目录
@@ -1109,7 +1110,7 @@ public class ApiKeyAuthWebFilter implements WebFilter {
     }
 ```
 
-hr 线的 SDK 风格客户端从这里开始（类平铺在 business 包的功能目录、用 `Hr` 前缀与 Da/Cs/Km 区分——**不 import open 包任何类**，全部契约用本包镜像 record，这就是"接入方与中台之间只有 JSON 契约"的代码证据）：
+hr 线的 SDK 风格客户端从这里开始（类平铺在 business 包的功能目录、用 `Hr` 前缀与 Da/Cs/Km 区分——门面与配置落 `service/`，续期器按"凭证续期"角色落 `credential/`；**不 import open 包任何类**，全部契约用本包镜像 record，这就是"接入方与中台之间只有 JSON 契约"的代码证据）：
 
 `demo/demo05/business/service/HrSdkProperties.java`（声明式接入配置——**这就是 hr 线"全部的接入代码"的配置面**。record 的**紧凑构造器**在字段赋值前运行，是属性类做"缺省归一"的最佳位置：一处归一 vs 消费方 N 处防御，构造完成即合法）：
 
@@ -1136,16 +1137,18 @@ public record HrSdkProperties(
 }
 ```
 
-`demo/demo05/business/service/HrCredentialRefresher.java`（上半：凭证自动续期——15 分钟 TTL 的前 2/3 处主动换新。同步 `RestClient` 只出现在**启动主线程**（构造期首签）与 **SDK 守护线程**（定时续期），两类线程都不是 WebFlux EventLoop——"EventLoop 禁 block"铁律的边界论证：禁的是事件循环线程上的阻塞调用，不是所有后台线程）。**可观察出口**（后台组件没有 HTTP 面，结构化日志行就是它的接口——铁律六之一形态②）：首签成功打一行 `INFO`、续期成功打一行 `DEBUG`：
+`demo/demo05/business/credential/HrCredentialRefresher.java`（上半：凭证自动续期——15 分钟 TTL 的前 2/3 处主动换新。它是"凭证续期"角色而非编排，按功能目录角色细分落独立目录 `credential/`（`Hr` 前缀保留，与业务线平铺纪律一致；`HrSdkProperties` 留 `service/` 门面处，本类跨目录 import 它）。同步 `RestClient` 只出现在**启动主线程**（构造期首签）与 **SDK 守护线程**（定时续期），两类线程都不是 WebFlux EventLoop——"EventLoop 禁 block"铁律的边界论证：禁的是事件循环线程上的阻塞调用，不是所有后台线程）。**可观察出口**（后台组件没有 HTTP 面，结构化日志行就是它的接口——铁律六之一形态②）：首签成功打一行 `INFO`、续期成功打一行 `DEBUG`：
 
 ```java
-package demo.demo05.business.service;
+package demo.demo05.business.credential;
 
 import java.time.Duration;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+
+import demo.demo05.business.service.HrSdkProperties;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -1185,7 +1188,7 @@ public class HrCredentialRefresher {
     }
 ```
 
-`demo/demo05/business/service/HrCredentialRefresher.java`（下半：换证与节律。**原子替换、永不空窗**——`AtomicReference.set` 是单次原子写，读侧要么拿到旧凭证要么新凭证；**失败静默降级**——续期失败只记日志、沿用旧凭证，SDK 的容错原则是"我的失败不能变成业务的失败"）：
+`demo/demo05/business/credential/HrCredentialRefresher.java`（下半：换证与节律。**原子替换、永不空窗**——`AtomicReference.set` 是单次原子写，读侧要么拿到旧凭证要么新凭证；**失败静默降级**——续期失败只记日志、沿用旧凭证，SDK 的容错原则是"我的失败不能变成业务的失败"）：
 
 ```java
     /** 当前有效凭证（业务代码不感知续期节奏）。 */
@@ -1281,7 +1284,7 @@ unset DEMO05_HR_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=d
 
 **为什么（原理先行——SDK 凭什么把接入周期从两周压到一天）**：两周去哪了？人肉对接模式下，每一周都耗在"约定"上：端点地址、鉴权方式、请求体字段、事件协议、降级语义……SDK 的做法是**把约定固化成代码**：端点/身份/能力声明收敛为一份配置（`demo05.business.hr.sdk.*`，步骤 4），鉴权与续期收敛为一个后台组件（步骤 4 的续期器），调用收敛为一个门面类（本步 `HrOpenAgentClient`）。业务方写的每一行代码都只剩"业务"。门面把三类参数各归其位——**身份**来自配置（accessorId），**凭证**来自续期器（业务方不可见、不可错），**能力集**来自声明（每次对话都带上，网关据此做订阅校验）。业务方调用签名里只有 `(sessionId, userId, message)` 三个业务参数——这就是"SDK 体验"的字面含义。
 
-**先答三问（SDK 风格客户端三件套）**：①它是干什么的？——业务线接入中台的"遥控器"：声明式配置 + 凭证自动续期 + 对话门面。②为什么此刻需要？——痛点是接入靠人肉对接；SDK 把"约定"固化为"代码与配置"，中台团队从对接中解放。③为什么放在 business 包的 `service/`（`Hr` 前缀类平铺）而不是 `open/` 包？——**消费方在自己 service 层写 HTTP 客户端**是全项目的跨包纪律（[00-需求分析与架构设计 §8]）：hr 线不 import open 包任何类，三件套全是 business 包自己的 `Hr` 前缀类 + 镜像 record（与 Da/Cs/Km 前缀平铺同一纪律）。生产态它们整体搬进独立 jar `agent-sdk`（任意业务线引依赖即用），学习态放在接入方所在包内演练全部分层——包边界已能表达"SDK 代码与业务代码是两个发布物"。
+**先答三问（SDK 风格客户端三件套）**：①它是干什么的？——业务线接入中台的"遥控器"：声明式配置 + 凭证自动续期 + 对话门面。②为什么此刻需要？——痛点是接入靠人肉对接；SDK 把"约定"固化为"代码与配置"，中台团队从对接中解放。③为什么放 business 包而不是 `open/` 包？——**消费方在自己 service 层写 HTTP 客户端**是全项目的跨包纪律（[00-需求分析与架构设计 §8]）：hr 线不 import open 包任何类，三件套全是 business 包自己的 `Hr` 前缀类 + 镜像 record（与 Da/Cs/Km 前缀平铺同一纪律）。三件套按角色分目录落位：门面 `HrOpenAgentClient` 是 hr 线的编排主类，落 `service/`；续期器 `HrCredentialRefresher` 是"凭证续期"角色而非编排，落 `credential/`；配置 `HrSdkProperties` 随门面在 `service/`。生产态它们整体搬进独立 jar `agent-sdk`（任意业务线引依赖即用——两个功能子目录随生产态整体打包，不影响部署物边界），学习态放在接入方所在包内演练全部分层——包边界已能表达"SDK 代码与业务代码是两个发布物"。
 
 **自动装配（生产态 jar 化的机制讲解）**是压垮最后一公里的一环：业务方连"创建客户端 Bean"都不用写——引依赖即得门面。这件事在 Spring Boot 里的标准机制是**自动配置类 + 注册文件**：
 
@@ -1289,13 +1292,15 @@ unset DEMO05_HR_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=d
 - **注册文件**：真正的魔法在 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`——一行一个自动配置类的全限定名。Boot 启动时由 `ImportCandidates.load` 读取这个文件加载装配（这是 Boot 2.7+ 的机制；Boot 2.6 及以前走 `spring.factories` 文件，Boot 3 起该旧机制对自动配置已失效——所以今天只写 imports 文件）。**接入方应用根本不扫描 SDK 的包**，装配照样发生：这就是"引依赖即用"的机制本质。
 - **学习态不造 jar，为什么还要讲**：hr 线的 `HrSdkConfig`（`@Configuration` + `@EnableConfigurationProperties`）与生产态的 `@AutoConfiguration` 是同一件事的两种登记方式——学习态被组件扫描发现，生产态被 imports 文件发现。机制看懂了，jar 化只是"搬文件 + 加一行登记"。
 
-`demo/demo05/business/service/HrOpenAgentClient.java`（上半：门面主体。SSE 流经 `bodyToFlux(ServerSentEvent<String>)` **原样透传**——delta 载荷是字符串世界，SDK 不解析也不强类型化，业务方拿到什么就给前端什么。**启动自检放在装配后而不是第一次调用时**——声明了一个目录里不存在的能力（拼错 id、能力已下线）属于配置错误，必须在启动时爆炸（fail-fast），而不是等到线上第一个请求 404——SDK 产品化的基本功）：
+`demo/demo05/business/service/HrOpenAgentClient.java`（上半：门面主体——hr 线的编排主类，留 `service/`；续期器已落 `credential/`，跨目录 import。SSE 流经 `bodyToFlux(ServerSentEvent<String>)` **原样透传**——delta 载荷是字符串世界，SDK 不解析也不强类型化，业务方拿到什么就给前端什么。**启动自检放在装配后而不是第一次调用时**——声明了一个目录里不存在的能力（拼错 id、能力已下线）属于配置错误，必须在启动时爆炸（fail-fast），而不是等到线上第一个请求 404——SDK 产品化的基本功）：
 
 ```java
 package demo.demo05.business.service;
 
 import java.time.Duration;
 import java.util.List;
+
+import demo.demo05.business.credential.HrCredentialRefresher;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -1386,7 +1391,7 @@ public class HrOpenAgentClient {
 }
 ```
 
-`demo/demo05/business/controller/HrAssistantController.java`（薄壳——hr 线对外的全部 HTTP 面。只依赖本包 service，与 open 包零 import：拆分时这三件套 + 一个薄壳随 agent-sdk 依赖整体搬走）：
+`demo/demo05/business/controller/HrAssistantController.java`（薄壳——hr 线对外的全部 HTTP 面。只依赖本包 `service/` 门面，与 open 包零 import：拆分时这三件套 + 一个薄壳随 agent-sdk 依赖整体搬走）：
 
 ```java
 package demo.demo05.business.controller;
@@ -1436,7 +1441,7 @@ public class HrAssistantController {
 ```mermaid
 sequenceDiagram
     participant HR as business 包 Hr 前缀类（接入方示意）
-    participant SDK as business/service SDK 风格客户端
+    participant SDK as business SDK 风格客户端（service/ 门面 + credential/ 续期器）
     participant OG as open 包（开放网关）
     participant TH as toolhub（注册中心）
     participant GW as gateway（凭证端点）
@@ -1463,7 +1468,7 @@ sequenceDiagram
 ```
 
 **生产态升级（agent-sdk 独立 jar + SPI 自动装配完整原理）**：
-- **发布形态**：business 包 `service/` 里的三件套（`Hr` 前缀类）整体搬入独立工程 `agent-sdk`（`HrSdkProperties`→`AgentSdkProperties`、`HrCredentialRefresher`→`AgentCredentialRefresher`、`HrOpenAgentClient`→`OpenAgentClient`），`mvn deploy` 到集团仓库；接入方 pom 引依赖即得门面（学习态不造 jar，无需此步）：
+- **发布形态**：business 包 `service/` 与 `credential/` 里的三件套（`Hr` 前缀类）整体搬入独立工程 `agent-sdk`（两个功能子目录随生产态整体打包，不影响部署物边界；`HrSdkProperties`→`AgentSdkProperties`、`HrCredentialRefresher`→`AgentCredentialRefresher`、`HrOpenAgentClient`→`OpenAgentClient`），`mvn deploy` 到集团仓库；接入方 pom 引依赖即得门面（学习态不造 jar，无需此步）：
 
 ```xml
 <dependency>
@@ -1907,7 +1912,7 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=bu
 
 **人工核对清单**（依赖规则等纯静态纪律——验收前过一遍，违反任意一条即回改；学习态不引入 ArchUnit，那属于构建期单测，不属于接口验证）：
 
-- [ ] `business` 包（含 Hr 前缀类）不 import `open/*` 任何类——SDK 三件套是 business 自己 service 层的 HTTP 客户端 + 本包镜像 record（"自助接入"的依赖证据，与 01 篇步骤 9 依赖核对清单口径一致）
+- [ ] `business` 包（含 Hr 前缀类）不 import `open/*` 任何类——SDK 三件套是 business 自己的 HTTP 客户端（门面/配置在 service/、续期器在 credential/）+ 本包镜像 record（"自助接入"的依赖证据，与 01 篇步骤 9 依赖核对清单口径一致）
 - [ ] `business/*` 内没有任何类 import 另一个 `business/*` 的类
 - [ ] `open/*` 不 import `toolhub` / `gateway` / `platform` / `controlplane` / `business` 任何类——存在性判定、凭证交换、会话透传全部 HTTP + 镜像 record
 - [ ] `controlplane` 包本篇新增三件（SlaTier/SlaPolicyService/MarketPolicyController）不 import `open/*`（SLA 与开放包只共享档名词表，不共享类型）
