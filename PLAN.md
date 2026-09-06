@@ -103,7 +103,7 @@ graph TB
 
 | 项目 | 篇数 | 状态 | 已完成 | 续做入口 |
 |------|------|------|--------|---------|
-| 05-企业级Agent中台 | 15 | 🔵 包结构返工进行中（2026-09-06 用户裁定：组件级一级包+功能目录平铺，CLAUDE.md 规范已同步） | 00/01 篇已按新包结构返工完成（01 篇全篇重写：platform/{controller,service,config,event,memory,callback}+business/{controller,service,config}，Da/Cs/Km 前缀平铺、ChatClient Bean 形态、修复 3 处 package 目录不一致） | 02-14 篇级联返工（旧三层路径 chat/controller、business/da/config → 新功能目录平铺） |
+| 05-企业级Agent中台 | 15 | ✅ 完成（新包结构返工全量落地，2026-09-06） | 00-14 共 15 篇按「组件级一级包+功能目录平铺」返工完成：platform/gateway/controlplane/toolhub/ops/open 全平铺、Da/Cs/Km/Hr 前缀类平铺、ToolRegistryService 改名、ChatClient Bean 形态、跨篇基线链归一（10 篇曾误定位 07 基线，打回重定位 08 终态 d736734）、★ 改动点行内注释全批次落地（01:7/03:41/04:69/05:11/06:9/07:33/08:33/10:35/11:17/12:13 处）；终验：旧三层路径+裸类名全项目清零、单测残留 0、mermaid 0 发现 | — |
 | 00-智能客服系统 | 11 | ✅ 完成（终版规则全量落地） | 11 篇全改：demo.demo00 统一形态/步骤流/接口验证/内存先行/记忆挂载铁律修正（mermaid 0 发现 + grep 清零） | — |
 | 01-智能文档助手 | 10 | ✅ 完成（终版规则全量落地） | 10 篇全改：demo.demo01 统一形态/步骤流/QaService 显式三步编排/接口验证（mermaid 0 发现 + grep 清零） | — |
 | 02-多Agent协作平台 | 11 | ✅ 完成（终版规则全量落地） | 00-10 共 11 篇完成（08 篇半成品补全至 7 步+群体反思/回归闸门/拓扑实验+ADR 002-19；09 篇 ADR 总账 21 条对齐；10 篇口径锁定；mermaid 0 发现 + grep 清零） | — |
