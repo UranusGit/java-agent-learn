@@ -1613,7 +1613,7 @@ docs 总计 386 篇（项目 248）；README/checkpoint 同步。
 | 02-多Agent协作平台 | 11 | ✅ 完成（终版规则全量落地） | 00-10 共 11 篇完成（08 篇半成品补全至 7 步+群体反思/回归闸门/拓扑实验+ADR 002-19；09 篇 ADR 总账 21 条对齐；10 篇口径锁定；mermaid 0 发现 + grep 清零） | — |
 | 03-MCP工具网关 | 10 | ✅ 完成（终版规则全量落地） | 10 篇全改：demo.demo03/学习态起步 pom/教学替身授权服务/Map 透传 inputSchema（commit c8f8e6a） | — |
 | 04-React-Agent控制台 | 11 | ✅ 完成（终版规则全量落地） | 00-10 共 11 篇完成（AgentEvent @JsonTypeInfo round-trip 实测/08 篇半成品补全 9 步/09 篇 ADR 台账死链修正/10 篇教程死链换锚；mermaid 0 发现 + grep 清零） | — |
-| 06-金融风控Agent系统 | 14 | 🔵 进行中 | 01-08 篇完成（AuditHashChain 统一/04 篇孤儿 Bean 修复 b9a57cf/05 篇死代码清理 4dddad4） | 09-实时流式风控（代理在改）；后余 10-13 |
+| 06-金融风控Agent系统 | 14 | ✅ 完成（终版规则全量落地） | 00-13 共 14 篇完成（AuditHashChain 唯一审计门面/Builder 现取现建；09 篇实时流式 9 步骤流；10 篇五驳回 curl 剧本；11 篇 11 步协同含 3 处 javap 实证修正；12 篇 ADR 36 条对齐+重号修复；13 篇收官；mermaid 0 发现 + grep 清零。已知瑕疵：06 篇终态 ChatService 注入 canary 无类内使用点，属冗余无害） | — |
 | 07-跨国多租户SaaS-Agent平台 | 17 | ✅ 完成（终版规则全量落地） | 00-16 共 17 篇完成（06→07→08→09 ChatService 基线链归一：三参 resolve/Prompt 灰度/观测上报；SOC2 AES-GCM 自检端点替代单测；DR 双进程两区 fencing；多币种裁定 3 项；ADR 总账 54 编号核对；mermaid 0 发现 + grep 清零。遗留待办：ADR-235 一号两用需 03/04 篇重编号根治） | — |
 | 08-Agent供应链安全网关 | 15 | 🔵 进行中 | 00-01 篇完成（可信头蓝图/审计哈希链 List tags） | 02-工具准入与签名校验；后余 03-14 |
 | 09-智能运维AIOps平台 | 15 | 🔵 进行中 | 00 篇完成 | 01-最小Demo搭建；后余 02-14 |
