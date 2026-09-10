@@ -634,7 +634,7 @@ curl -s http://localhost:8081/demo08/dependency/reviews | grep -o '"status":"[A-
 
 ### 步骤 4：沙箱联动——C 级工具的 SBOM 快照与上线闸门
 
-**为什么**（三问）：①沙箱工具和 SBOM 有什么关系？——C 级沙箱工具是"带依赖进门的客人"：它自己的构建产物里藏着什么组件，网关在 v2 登记时一无所知；本步把"登记时提交 SBOM 快照引用"变成 C 级工具上线的**前置条件**。②为什么改 `ToolRegistration` 和 `goLive` 两处、而不是新建一个校验类？——SBOM 引用是登记实体的**属性**（跟描述、Schema 同级的登记材料），落实体字段；"上线前材料齐不齐"是上线闸门的**判定**，落 `goLive`——02 篇已立"PINNED 状态闸门在 goLive"的先例，同类判定进同一方法，不散落。③为什么无 SBOM 的处置是拒绝而不是降级？——与 02 篇评级规则同构：来源不可溯（连清单都拿不出来）的工具没有行为基线可谈（04 篇基线按参数形态建模，依赖黑盒会让漂移检测失去锚点）——**视同来源不可溯，降为 R 拒绝**。
+**为什么**（三问）：①沙箱工具和 SBOM 有什么关系？——C 级沙箱工具是"带依赖进门的客人"：它自己的构建产物里藏着什么组件，网关在 v2 登记时一无所知；本步把"登记时提交 SBOM 快照引用"变成 C 级工具上线的**前置条件**。②为什么改 `ToolRegistration` 和 `goLive` 两处、而不是新建一个校验类？——SBOM 引用是登记实体的**属性**（跟描述、Schema 同级的登记材料），落实体字段；"上线前材料齐不齐"是上线闸门的**判定**，落 `goLive`——02 篇已立"PINNED 状态闸门在 goLive"的先例，同类判定进同一方法，不散落。③为什么无 SBOM 的处置是拒绝而不是降级？——与 02 篇评级规则同构：来源不可溯（连清单都拿不出来）的工具没有行为基线可谈（04 篇基线按参数形态建模，依赖黑盒会让漂移检测失去锚点）——**视同来源不可溯，409 拒绝**（与 PINNED 闸门同款 fail-close 语义）。
 
 **增量 1——`ToolRegistration` 追加 `sbomRef` 字段**（02 篇既有类，**整类替换**；附旧形态兼容构造器——02 篇 `ToolSubmitRequest`→`submit` 与全部 `with*` 调用点逐字不变。`ToolSubmitRequest` 的 `sbomRef` 为可空字段，Jackson 对缺省字段给 null，02 篇 curl 样例不受影响）：
 
@@ -692,32 +692,33 @@ public record ToolRegistration(
 }
 ```
 
-**增量 2——`AdmissionService.goLive` 追加 SBOM 校验分支**（02 篇既有类，`goLive` **整方法替换**；其余方法与字段不动。02 篇终态的 PINNED 闸门保留在先——SBOM 校验是同一闸门上的**追加材料检查**，C 级无快照 → 降 R 拒绝）：
+**增量 2——`AdmissionService.goLive` 追加 SBOM 校验分支**（02 篇既有类，04 篇终态 `goLive(String toolId, String uri)` 为基线，`goLive` **整方法替换**；其余方法与字段不动。04 篇终态的 PINNED 闸门、`endpointRegistry.register` 写入与 egressAllowed 评级推导**全部保留**——SBOM 校验是同一闸门上追加的**材料检查**，插在 PINNED 判定之后、登记写入之前，C 级无快照 → 409 拒绝（fail-close，与 PINNED 闸门同语义））：
 
 ```java
-    /** 上线：PINNED 状态闸门（02 篇步骤 5）+ SBOM 材料闸门（v9 步骤 4）。整方法替换。 */
-    public ToolRegistration goLive(String toolId) {
+    /** ⑤ 上线：PINNED 状态闸门（02 篇步骤 5）+ SBOM 材料闸门（v9 步骤 4）→ 写端点表（评级决定出网能力，04 篇终态）。整方法替换。 */
+    public ToolEndpoint goLive(String toolId, String uri) {   // ★ 本步修改：基线为 04 篇终态两参签名（返回 ToolEndpoint、写 endpointRegistry）——本步在其闸门段追加 SBOM 材料校验
         ToolRegistration reg = mustFind(toolId);
-        if (reg.status() != ToolRegistration.Status.PINNED) {   // ★ 本步修改：原为 PINNED 闸门单独成 method 尾段——本步在其前追加 SBOM 校验段，闸门判定逻辑本身不变
-            throw new IllegalStateException("只有 PINNED 状态可上线: " + toolId);
+        if (reg.status() != ToolRegistration.Status.PINNED) {
+            throw new IllegalStateException("工具未到 PINNED 状态，禁止上线: " + toolId
+                    + "（当前 " + reg.status() + "）");
         }
-        // ★ 本步新增：C 级工具无 SBOM 快照 → 视同来源不可溯，降 R 拒绝（v9 沙箱联动；
+        // ★ 本步新增：C 级工具无 SBOM 快照 → 视同来源不可溯，409 拒绝（v9 沙箱联动；
         //   非 C 级不强制——INTERNAL/SAAS 工具的依赖由其所属构建的 SBOM 覆盖，见 §4.2 归档链）
         if (reg.rating() == ToolRegistration.Rating.C
                 && (reg.sbomRef() == null || reg.sbomRef().isBlank())) {
-            ToolRegistration rejected = reg.withStatus(Status.REJECTED);   // ★ 本步新增：降 R 拒绝并落状态（拒绝理由进 ADMISSION 日志行）
-            registrations.put(toolId, rejected);
             log.info("ADMISSION| goLive-reject toolId={} reason=no-sbom（C 级无依赖快照，视同来源不可溯）", toolId);
-            return rejected;
+            throw new IllegalStateException("C 级工具缺少 SBOM 快照，禁止上线: " + toolId);
         }
-        ToolRegistration live = reg.withStatus(Status.LIVE);
-        registrations.put(toolId, live);
-        log.info("ADMISSION| goLive toolId={} rating={} status=LIVE", toolId, reg.rating());
-        return live;
+        boolean egressAllowed = reg.rating() != ToolRegistration.Rating.C;   // ★ 保留：04 篇终态——出网能力是评级的函数
+        endpointRegistry.register(new ToolEndpoint(toolId, uri, egressAllowed));   // ★ 保留：04 篇终态——准入产出写入端点表
+        registrations.put(toolId, reg.withStatus(ToolRegistration.Status.LIVE));
+        log.info("ADMISSION|action=goLive|tool={}|rating={}|uri={}|egressAllowed={}",
+                toolId, reg.rating(), uri, egressAllowed);
+        return new ToolEndpoint(toolId, uri, egressAllowed);   // ★ 保留：04 篇终态——返回体带出网能力
     }
 ```
 
-> 说明：`withStatus(REJECTED)` 复用 02 篇既有换实例方法——本步对 `AdmissionService` 的改动**只有 goLive 一个方法**（★ 标注两处：闸门注释行与方法体内新增的校验段），`submit/screen/approve/pin/freeze` 等方法保持 02/07 篇终态逐字不变。
+> 说明：本步对 `AdmissionService` 的改动**只有 goLive 一个方法**（★ 新增 = SBOM 校验段，★ 修改 = 方法签名注记；04 篇终态的 egressAllowed 推导/端点表写入/日志三行按字节保留），`submit/screen/approve/pin/freeze` 等方法保持 02/07 篇终态逐字不变。拒绝语义与 PINNED 闸门同构（`IllegalStateException` → 409），拒绝理由进 ADMISSION 日志行。
 
 **✅ 立即验证**（正反两例：C 级无快照被拒 / C 级带快照上线成功。按 02 篇流程走到 PINNED 再验）：
 
@@ -731,9 +732,11 @@ curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart/appro
   -H "Content-Type: application/json" -d '{"rating":"C"}'                            # 预期 status=APPROVED
 curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart/pin       # 预期 status=PINNED
 
-# ② 无快照上线 → 被拒（REJECTED + ADMISSION 日志拒绝行）
-curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart/go-live
-# 预期输出："status":"REJECTED"
+# ② 无快照上线 → 被拒（409 fail-close + ADMISSION 日志拒绝行；PINNED 闸门同款语义）
+curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart/goLive \
+  -H "Content-Type: application/json" -d '{"uri":"http://localhost:8081/demo08/tools/chart"}'
+# 预期输出（409 错误体，含 IllegalStateException 消息）：
+# {"error":"C 级工具缺少 SBOM 快照，禁止上线: sandbox-chart"}
 # 应用日志出现：ADMISSION| goLive-reject toolId=sandbox-chart reason=no-sbom（C 级无依赖快照，视同来源不可溯）
 
 # ③ 带快照重新走流程（sbomRef 由登记时提交；syft 对工具镜像扫描的产物引用）
@@ -744,13 +747,15 @@ curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart-v2/sc
 curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart-v2/approve \
   -H "Content-Type: application/json" -d '{"rating":"C"}' > /dev/null
 curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart-v2/pin > /dev/null
-curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart-v2/go-live
-# 预期输出："status":"LIVE"（C 级 + sbomRef 在 → 上线放行）
+curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart-v2/goLive \
+  -H "Content-Type: application/json" -d '{"uri":"http://localhost:8081/demo08/tools/chart"}'
+# 预期输出（C 级 + sbomRef 在 → 上线放行，egressAllowed=false 是 04 篇终态的评级推导）：
+# {"toolId":"sandbox-chart-v2","uri":"http://localhost:8081/demo08/tools/chart","egressAllowed":false}
 
 # ④ 既有工具不受影响：02 篇的 weather-query（非 C 级）直接 goLive 仍成功（兼容构造器生效的证据）
 ```
 
-失败排查：② 未拒绝 → goLive 替换块里 SBOM 校验段漏写或 rating 判定条件写错；③ 仍 REJECTED → 登记请求体 `sbomRef` 字段名拼写不对（Jackson 按字段名映射，`sbomRef` 逐字）；④ 老工具 goLive 报错 → 兼容构造器没加（02 篇 11 参调用点被新 12 参规范构造器破坏，编译期即暴露）。
+失败排查：② 未拒绝 → goLive 替换块里 SBOM 校验段漏写或 rating 判定条件写错；③ 仍 409 → 登记请求体 `sbomRef` 字段名拼写不对（Jackson 按字段名映射，`sbomRef` 逐字）；④ 报 `工具未到 PINNED` → 流水线没走完（screen/approve(C)/pin 少一步）；⑤ 编译错 `goLive(String)` 找不到 → 替换块没按 04 篇终态两参签名整方法替换（controller 的 `goLive(toolId, req.uri())` 调用点要求两参）。
 
 ---
 
