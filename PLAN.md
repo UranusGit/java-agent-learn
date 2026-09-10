@@ -114,7 +114,7 @@ graph TB
 | 06-金融风控Agent系统 | 14 | ✅ 完成（终版规则全量落地） | 00-13 共 14 篇完成（AuditHashChain 唯一审计门面/Builder 现取现建；09 篇实时流式 9 步骤流；10 篇五驳回 curl 剧本；11 篇 11 步协同含 3 处 javap 实证修正；12 篇 ADR 36 条对齐+重号修复；13 篇收官；mermaid 0 发现 + grep 清零。已知瑕疵：06 篇终态 ChatService 注入 canary 无类内使用点，属冗余无害） | — |
 | 07-跨国多租户SaaS-Agent平台 | 17 | ✅ 完成（终版规则全量落地） | 00-16 共 17 篇完成（06→07→08→09 ChatService 基线链归一：三参 resolve/Prompt 灰度/观测上报；SOC2 AES-GCM 自检端点替代单测；DR 双进程两区 fencing；多币种裁定 3 项；ADR 总账 54 编号核对；mermaid 0 发现 + grep 清零。遗留待办：ADR-235 一号两用需 03/04 篇重编号根治） | — |
 | 08-Agent供应链安全网关 | 15 | ✅ 完成（归档口径返工全量落地，2026-09-11） | 00-14 共 15 篇完成（02-08/10-12 步骤流化：gateway 下 14 语义域 admission/mcp/behavior/inject/policy/incident/ha/dependency/mesh/aisupply 等+12 controller/4 service；goLive 基线链归一 02→04→10→11（ToolEndpoint 两参→egressAllowed→SBOM 校验→SPIFFE 锚定）；ADR 总账 32 条 301-332 对账无重号空号（322/323 顺延史+332 补录）；09 篇按 05-09 样板重写代码地图；14 篇收官盘点含终态全景树+12 行全链路回归验收；单测/curl 三出口替换 0 残留；★ 标注 02:25/03:21/04:18/05:22/06:17/07:30/08:22/10:21/11:51/12:29；mermaid 0 发现+死链 0+半成品检测全过。收官回填 commit 441ef48） | — |
-| 09-智能运维AIOps平台 | 15 | ⏸ 已暂停（无进行中任务） | 00 篇完成 | 01-最小Demo搭建；后余 02-14 |
+| 09-智能运维AIOps平台 | 15 | ✅ 完成（归档口径返工全量落地，2026-09-11） | 00-14 共 15 篇完成（00 篇返工为 aiops/ 单包+10 语义域+~100 类 v11 终态树+§5.4 时间表步级细分；01-08/10-12 步骤流化：alert/rca/remediate/inspection/knowledge/capacity/resilience/topology/elasticity/selfheal 十域；03 篇 sampleRunbooks→06 篇 HTTP 检索接缝兑现、10 篇 graphTriage 整方法替换接缝、跨域 HTTP 零 Java 依赖+嵌套视图承接全链贯彻；ADR 总账 35 条 400-434 对账（10 篇 427 误占顺延 434 入账）；09 篇按 05-09 样板七域代码地图；14 篇收官盘点十域全景树+11 行回归验收；mermaid 0 发现+死链 0+半成品检测全过+跨域 import 0。收官回填 commit b3969bb） | — |
 | 10-数据智能分析平台 | 16 | ⏸ 未开工（00 篇已完成统一形态+铁律+账本） | 00 篇完成 | 01 篇 |
 | 11-工业质检与预测性维护 | 15 | ⏸ 未开工（00 篇已完成统一形态+铁律+账本） | 00 篇完成 | 01 篇 |
 | 12-研发效能DevOps平台 | 15 | ⏸ 未开工（00 篇已完成统一形态+铁律+账本） | 00 篇完成 | 01 篇 |
