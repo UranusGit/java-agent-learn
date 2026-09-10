@@ -1,6 +1,8 @@
-# 项目 10：数据智能分析平台 — 01-最小 Demo 搭建
+# 项目 10：数据智能分析平台 — 01-最小 Demo：查数主链
 
-> **定位**：把"自然语言→SQL→结果"跑通的最小内核——单库（PostgreSQL 只读副本）、基础 Text2SQL、结果展示。本篇刻意不做护栏/语义层/权限（那是 v2 起的演进），先让"查数链路"立住。本文给出**完整可手写代码**（一行不省略）。
+> **定位**：把"自然语言 → SQL → 结果"跑通的最小内核——单库（学习态 = H2 内存数仓，见 [00-需求分析与架构设计 §3.1] 映射表）、基础 Text2SQL、结果可追溯。本篇刻意不做护栏/语义层/权限（那是 v2 起的演进），先让"查数链路"立住。**本篇是全项目「学习态」的锚点：一个包 `demo.demo10`、单应用、端口 8081、单 profile `demo10`**（与 [00 §3.1] 一致）。
+>
+> **本篇组织 = 步骤流**：5 个步骤，每步一小段代码（≤50 行，整类替换块除外）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现。
 >
 > 「遇到阻塞？→ [教程 02-SpringAI核心机制/04-结构化输出 §entity]、[教程 00-基础与核心/02-ChatClient与对话模型]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
@@ -10,12 +12,12 @@
 
 | 问 | 答 |
 |----|----|
-| **新增了什么需求** | 一个最小可运行的查数内核：输入自然语言 → LLM 生成 SQL → 对只读副本执行 → 返回结果 JSON + 依据 SQL |
+| **新增了什么需求** | 一个最小可运行的查数内核：输入自然语言 → LLM 生成 SQL → 对内存数仓执行 → 返回结果 JSON + 依据 SQL |
 | **影响了哪些模块** | 全部（这是地基，无历史包袱） |
-| **架构如何演进** | 单体单模块：Controller → TextToSqlService(ChatClient) → SqlExecutor(JdbcTemplate)；Schema 全量注入 prompt |
-| **上一版痛点是什么** | 无（v0 是起点，痛点是**将要暴露的**：SQL 裸奔、Schema 撑爆 token、黑盒不可信） |
+| **架构如何演进** | 单包单域：QueryController → TextToSqlService(ChatClient) → SqlExecutor(JdbcTemplate)；Schema 全量注入 prompt |
+| **上一版痛点是什么** | 无（v0 是起点，痛点是**将要暴露的**：SQL 裸奔、Schema 撑爆 token、黑盒不可信——§5 痛点节） |
 
-> **本节核对（四问一句话）**：第 3 行"架构演进"与 §3 代码三件套（Controller → TextToSqlService → SqlExecutor）一致，第 4 行三个"将要暴露的痛点"均出现在 §5。
+> **本节核对（四问一句话）**：第 3 行"架构演进"与步骤 3/4 代码链路一致（QueryController → TextToSqlService → SqlExecutor）；第 4 行三个"将要暴露的痛点"均出现在 §5。
 
 ## 2. 目标与量化验收
 
@@ -28,32 +30,307 @@
 
 **本迭代明确不做**：SQL 安全护栏、schema 裁剪、语义层、权限、多源、缓存、成本治理。
 
-## 3. 完整代码（照抄即可，一行不省略）
+> 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**）：
+>
+> ```
+> demo.demo10
+> ├── ApplicationDemo10.java            # 步骤 1：启动类放包根，组件扫描覆盖 dataplat 全部子包
+> ├── dataplat/query/                   # 语义域·查数主链（v1）：NL→SQL→结果
+> │   ├── controller/QueryController.java   # 步骤 3 骨架（schema 观察出口）→ 步骤 4 增量 POST 查数
+> │   ├── service/TextToSqlService.java     # 步骤 4：NL→SQL（entity 结构化输出）→执行编排
+> │   ├── service/SqlExecutor.java          # 步骤 4：阻塞 JDBC + boundedElastic 桥接
+> │   ├── config/DataQueryConfig.java       # 步骤 4：ChatClient Bean 装配（消费它的 TextToSqlService 同步登场）
+> │   ├── SchemaProvider.java               # 步骤 3：数仓表结构提供者（JDBC DatabaseMetaData，跨库通用）
+> │   ├── GeneratedSql.java                 # 步骤 4：entity 结构化输出 record
+> │   └── QueryResult.java                  # 步骤 4：查询结果 + 依据 SQL（可追溯）
+> └── src/main/resources/schema.sql     # 步骤 2：H2 内存数仓 DDL + 种子数据（启动即执行）
+> ```
+>
+> 配置文件为**两段式基线**（[00 §5.2] 已给全文：`application.yaml` 骨架 + `application-demo10.yaml` 业务配置含 H2 数据源），本篇只做**一处增量**（步骤 2 的 `sql.init`，带 ★ 标注）；`pom.xml` 基线见 [00 §5.1]（v1 无新增依赖）。
 
-### 3.1 `pom.xml` 与配置文件
+---
 
-pom.xml 基线见 [00-需求分析与架构设计 §5.1](00-需求分析与架构设计.md)；配置文件为**两段式**（见 [00 §5.2](00-需求分析与架构设计.md)）：`application.yaml` 只放 `spring.config.import: optional:file:.env[.properties]` 与 `spring.profiles.active: datainsight`，业务配置（AI/数据源/端口 8081）在 `application-datainsight.yaml`。v1 不需要新增依赖。
+## 3. 步骤流（抄一步、跑一步）
 
-### 3.2 `DataPlatApplication.java`
+### 步骤 1：应用骨架跑起来
+
+**为什么**：启动类叫 `ApplicationDemo10` 并放 `demo.demo10` 包根——`@SpringBootApplication` 的组件扫描覆盖全部子包，后续 `dataplat/` 下所有语义域的 Bean 才能被扫到（放错层级 = 兄弟包 Bean 全失踪，单工程多包组织最常见翻车点）。配置沿用 [00 §5.2] 两段式基线（profile 名 `demo10` 必须与文件名 `application-demo10.yaml` 逐字一致，否则配置整份不生效）。
+
+`demo/demo10/ApplicationDemo10.java`：
 
 ```java
-package com.group.dataplat;
+package demo.demo10;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
-public class DataPlatApplication {
+public class ApplicationDemo10 {
     public static void main(String[] args) {
-        SpringApplication.run(DataPlatApplication.class, args);
+        SpringApplication.run(ApplicationDemo10.class, args);
     }
 }
 ```
 
-### 3.3 配置类 `DataQueryConfig.java`（ChatClient Bean）
+**✅ 立即验证**：
+
+```bash
+export DEEPSEEK_API_KEY=sk-xxx
+mvn spring-boot:run
+curl http://localhost:8081/actuator/health
+```
+
+预期启动日志出现（端口是 8081 而非默认 8080，说明 profile 生效）：
+
+```
+Started ApplicationDemo10 in 2.1 seconds
+Netty started on port 8081
+```
+
+预期 curl 输出：
+
+```
+{"status":"UP"}
+```
+
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo10` 与文件名 `application-demo10.yaml` 是否逐字一致；`${DEEPSEEK_API_KEY}` 占位符解析报错 → 环境变量未 export（属 00 §5.2 注明的预期防线）。
+
+---
+
+### 步骤 2：H2 内存数仓（DDL + 种子数据）
+
+**为什么**：学习态的数据库是 **H2 内存模式**（[00 §3.1] 映射表裁定：能真实执行 SQL，Text2SQL 学习价值不打折；PostgreSQL 只读副本 + RLS 是生产态蓝图）。内存库意味着**每次重启数据归零**，所以 DDL 与种子数据要做成启动即执行的脚本：`spring.sql.init.mode: always` 让 Boot 在启动阶段执行 classpath 下的 `schema.sql`——DDL 写错会在启动时立刻炸掉（内存库无"以后再改表"的余地，错误前置到启动期是内存库的教学红利）。种子数据刻意小而可心算：华东 6 月支付成功订单 2 笔（199.00 + 599.00 = 798.00），步骤 4 的端到端验证就靠这个已知答案。
+
+`src/main/resources/application-demo10.yaml`（整文件替换为，基线来自 [00 §5.2]，本步增量一处）：
+
+```yaml
+spring:
+  ai:
+    openai:
+      base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
+      api-key: ${DEEPSEEK_API_KEY}                # .env 提供，不落明文
+      chat:
+        model: deepseek-chat          # Spring AI 2.0.0：无 options 中缀，参数直挂
+  datasource:
+    url: jdbc:h2:mem:dw;DB_CLOSE_DELAY=-1        # 学习态=H2 内存数仓；生产态=PostgreSQL 只读副本
+    username: sa
+    password: ""
+  sql:                                    # ★ 本步新增：每次启动执行 schema.sql（内存库重启即归零，DDL/种子须脚本化重建）
+    init:
+      mode: always
+server:
+  port: 8081
+```
+
+`src/main/resources/schema.sql`（新建；H2 方言——生产态 PostgreSQL 用 `BIGSERIAL`/`TIMESTAMPTZ`，见本篇 §5 生产态注记）：
+
+```sql
+-- 订单表（口径示例：pay_amount 即"支付成功订单实付金额"，v3 语义层统一口径）
+CREATE TABLE IF NOT EXISTS orders (
+    order_id    BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id     BIGINT        NOT NULL,
+    region      VARCHAR(32)   NOT NULL,
+    channel     VARCHAR(32)   NOT NULL,
+    status      VARCHAR(16)   NOT NULL,
+    pay_amount  NUMERIC(12,2) NOT NULL,
+    order_date  DATE          NOT NULL,
+    created_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+    customer_id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    name        VARCHAR(64) NOT NULL,
+    phone       VARCHAR(32) NOT NULL,
+    region      VARCHAR(32) NOT NULL
+);
+
+-- v1 种子数据（华东 6 月支付成功 = 2 笔 / 798.00，步骤 4 验证的已知答案）
+INSERT INTO orders(user_id, region, channel, status, pay_amount, order_date) VALUES
+(1, 'east',  'app',     'paid',   199.00, DATE '2026-06-01'),
+(2, 'east',  'web',     'paid',   599.00, DATE '2026-06-02'),
+(3, 'west',  'app',     'paid',    99.00, DATE '2026-06-01'),
+(4, 'west',  'mini',    'refund', 399.00, DATE '2026-06-03');
+```
+
+**✅ 立即验证**（重启应用）：
+
+```bash
+mvn spring-boot:run
+# 启动成功 + 启动日志零脚本报错（在控制台输出中确认）：
+grep -c "ScriptStatementFailedException\|BadSqlGrammar" <启动日志>
+# 预期输出：0（DDL/种子有任何语法错，init mode=always 会让启动直接失败——启动成功本身即脚本通过的证明）
+curl http://localhost:8081/actuator/health
+# 预期输出：{"status":"UP"}
+```
+
+失败排查：启动即失败且日志有 `ScriptStatementFailedException` → schema.sql 与 H2 方言不兼容（如写成 `BIGSERIAL`/`TIMESTAMPTZ`——那是生产态 PG 方言，本篇学习态用 `GENERATED BY DEFAULT AS IDENTITY`/`TIMESTAMP WITH TIME ZONE`）。
+
+---
+
+### 步骤 3：表结构提供者 + 查询域入口骨架（schema 观察出口）
+
+**为什么**：Text2SQL 的第一步是"让 LLM 看到表结构"——`SchemaProvider` 负责把数仓里有哪些表、每表什么列读成 DDL 文本。**为什么走 JDBC 标准 `DatabaseMetaData` 而不是 `information_schema` 查询**：information_schema 的列名与类型表示各库方言不同（H2 与 PostgreSQL 不一致），而 `DatabaseMetaData.getTables/getColumns` 是 JDBC 规范 API，学习态 H2 与生产态 PG 零改动通用——把"换库零改动"做在第一块读库代码里。**为什么先给一个 schema 观察出口**：步骤 4 的 Text2SQL 效果完全取决于 LLM 看到的 Schema 长什么样，先立一个能 curl 的出口，"模型看到了什么"从猜测变成可观察（铁律六之一：内部状态先给接口出口再验证）。
+
+`demo/demo10/dataplat/query/SchemaProvider.java`（无固定后缀的角色类，平铺在域目录内；单实现直接写类，不建接口）：
 
 ```java
-package com.group.dataplat.config;
+package demo.demo10.dataplat.query;
+
+import org.springframework.stereotype.Component;
+
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
+
+/**
+ * 数仓表结构提供者：读全部用户表 → DDL 文本（v1 全量注入；200 表会撑爆 token——v2 起按问题裁剪）。
+ * 用 JDBC 标准 DatabaseMetaData（跨库通用），不用 information_schema（方言各异）。
+ */
+@Component
+public class SchemaProvider {
+
+    private final DataSource dataSource;
+
+    public SchemaProvider(DataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+
+    public String loadSchema() {
+        StringBuilder ddl = new StringBuilder();
+        try (Connection conn = dataSource.getConnection()) {
+            DatabaseMetaData md = conn.getMetaData();
+            // 只取 TABLE 类型——H2 的系统表是 SYSTEM_TABLE 类型，天然被过滤
+            try (ResultSet tables = md.getTables(null, null, "%", new String[]{"TABLE"})) {
+                while (tables.next()) {
+                    ddl.append(describeTable(md, tables.getString("TABLE_NAME"))).append('\n');
+                }
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("读取表结构失败", e);
+        }
+        return ddl.toString();
+    }
+
+    private String describeTable(DatabaseMetaData md, String table) throws Exception {
+        StringBuilder cols = new StringBuilder();
+        // TYPE_NAME 是 JDBC 规范列标签（如 VARCHAR/NUMERIC），驱动负责方言翻译
+        try (ResultSet rs = md.getColumns(null, null, table, "%")) {
+            while (rs.next()) {
+                if (cols.length() > 0) {
+                    cols.append(",\n  ");
+                }
+                cols.append(rs.getString("COLUMN_NAME")).append(' ').append(rs.getString("TYPE_NAME"));
+            }
+        }
+        return "CREATE TABLE " + table + " (\n  " + cols + "\n);";
+    }
+}
+```
+
+`demo/demo10/dataplat/query/controller/QueryController.java`（步骤 3 骨架：只挂 schema 观察出口；挂 `@RestController` 的类一律 `XxxController`，只做参数接收与转发）：
+
+```java
+package demo.demo10.dataplat.query.controller;
+
+import demo.demo10.dataplat.query.SchemaProvider;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/demo10/query")
+public class QueryController {
+
+    private final SchemaProvider schemaProvider;
+
+    public QueryController(SchemaProvider schemaProvider) {
+        this.schemaProvider = schemaProvider;
+    }
+
+    /** Schema 观察出口：LLM 将要看到什么，这里先看到（步骤 4 起本类增量长出查数端点）。 */
+    @GetMapping(value = "/schema", produces = MediaType.TEXT_PLAIN_VALUE)
+    public String schema() {
+        return schemaProvider.loadSchema();
+    }
+}
+```
+
+**✅ 立即验证**：
+
+```bash
+curl http://localhost:8081/demo10/query/schema
+```
+
+预期输出（两张表各一段 DDL；类型名由 H2 驱动翻译，语义与 schema.sql 一致）：
+
+```
+CREATE TABLE ORDERS (
+  ORDER_ID BIGINT,
+  USER_ID BIGINT,
+  REGION VARCHAR,
+  CHANNEL VARCHAR,
+  STATUS VARCHAR,
+  PAY_AMOUNT NUMERIC,
+  ORDER_DATE DATE,
+  CREATED_AT TIMESTAMP WITH TIME ZONE
+);
+CREATE TABLE CUSTOMERS (
+  CUSTOMER_ID BIGINT,
+  NAME VARCHAR,
+  PHONE VARCHAR,
+  REGION VARCHAR
+);
+```
+
+失败排查：404 → 启动类不在 `demo.demo10` 包根（组件扫描没覆盖到）；表列表为空 → schema.sql 没被执行（回查步骤 2 的 `sql.init.mode: always`）。
+
+---
+
+### 步骤 4：查数主链（NL → entity 结构化输出 → 执行 → 可追溯结果）
+
+**为什么**：本步一次登场四个类，因为它们是同一条数据流上**同时才能被验证**的链路（LLM 产 `GeneratedSql` → `SqlExecutor` 执行产 `QueryResult` → `TextToSqlService` 编排 → `QueryController` 暴露端点）。① `GeneratedSql` 是 entity 结构化输出 record（LLM 把自然语言映射为带类型的 Java 对象，而不是裸文本再手解）；② `SqlExecutor` 用 JdbcTemplate 执行——**JDBC 是阻塞 API，必须 `subscribeOn(Schedulers.boundedElastic())` 桥接到弹性线程池**（WebFlux 铁律：EventLoop 上禁 block）；③ `TextToSqlService` 持有全部编排逻辑，`entity(GeneratedSql.class)` 是真实 API（[附录 05-SpringAI2-API基准] javap 实证；需要 provider 原生结构化输出或 schema 校验时用 `entity(Class, spec)` 变体，spec 仅 `useProviderStructuredOutput()`/`validateSchema()`）；④ `DataQueryConfig` 装配全局唯一 ChatClient Bean（构建成本一次付清）——它在本步才登场，因为**消费它的 TextToSqlService 本步才出现**（铁律五）。
+
+`demo/demo10/dataplat/query/GeneratedSql.java`（绿地类整体免标，为什么造由三问承担）：
+
+```java
+package demo.demo10.dataplat.query;
+
+import java.util.List;
+
+/**
+ * LLM 结构化输出：生成的 SQL + 无法映射的字段。
+ * 用真实重载 entity(Class)（附录 05-02 §2 javap 实证：entity(Class, spec) 变体也真实存在，
+ * spec 仅 useProviderStructuredOutput()/validateSchema() 两个方法）。
+ */
+public record GeneratedSql(String sql, List<String> missingFields) {}
+```
+
+`demo/demo10/dataplat/query/QueryResult.java`：
+
+```java
+package demo.demo10.dataplat.query;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 返回结构化结果：数据 + 生成它的 SQL（可追溯，带证据的答案）。
+ */
+public record QueryResult(
+        List<Map<String, Object>> rows,   // 查询结果行
+        String sql,                       // 生成的 SQL（用户/审计可见）
+        int rowCount,                     // 行数
+        long durationMs                   // 执行耗时
+) {}
+```
+
+`demo/demo10/dataplat/query/config/DataQueryConfig.java`：
+
+```java
+package demo.demo10.dataplat.query.config;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.context.annotation.Bean;
@@ -70,96 +347,14 @@ public class DataQueryConfig {
 }
 ```
 
-### 3.4 结构化输出 `GeneratedSql.java`
+`demo/demo10/dataplat/query/service/SqlExecutor.java`：
 
 ```java
-package com.group.dataplat.dto;
+package demo.demo10.dataplat.query.service;
 
-import java.util.List;
+import demo.demo10.dataplat.query.GeneratedSql;
+import demo.demo10.dataplat.query.QueryResult;
 
-/**
- * LLM 结构化输出：生成的 SQL + 无法映射的字段。
- * 用真实重载 entity(Class)（附录 05-02 §2 javap 实证：entity(Class, spec) 变体也真实存在，
- * spec 仅 useProviderStructuredOutput()/validateSchema() 两个方法）。
- */
-public record GeneratedSql(String sql, List<String> missingFields) {}
-```
-
-### 3.5 结果载体 `QueryResult.java`
-
-```java
-package com.group.dataplat.dto;
-
-import java.util.List;
-import java.util.Map;
-
-/**
- * 返回结构化结果：数据 + 生成它的 SQL（可追溯，带证据的答案）。
- */
-public record QueryResult(
-        List<Map<String, Object>> rows,   // 查询结果行
-        String sql,                       // 生成的 SQL（用户/审计可见）
-        int rowCount,                     // 行数
-        long durationMs                   // 执行耗时
-) {}
-```
-
-### 3.6 `SchemaProvider.java`（v1：全量 Schema 注入）
-
-```java
-package com.group.dataplat.service;
-
-import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Service;
-
-import java.util.List;
-
-/**
- * 读取表结构为 DDL 文本。v1 全量注入（200 表会撑爆 token——v2 起按问题裁剪）。
- */
-@Service
-public class SchemaProvider {
-
-    private final JdbcClient jdbcClient;
-
-    public SchemaProvider(JdbcClient jdbcClient) {
-        this.jdbcClient = jdbcClient;
-    }
-
-    public String loadSchema() {
-        List<String> tables = jdbcClient.sql("""
-                SELECT table_name
-                FROM information_schema.tables
-                WHERE table_schema = 'public'
-                ORDER BY table_name
-                """).query(String.class).list();
-
-        StringBuilder sb = new StringBuilder();
-        for (String table : tables) {
-            sb.append(describeTable(table)).append('\n');
-        }
-        return sb.toString();
-    }
-
-    private String describeTable(String table) {
-        List<String> columns = jdbcClient.sql("""
-                SELECT column_name || ' ' || data_type
-                FROM information_schema.columns
-                WHERE table_schema = 'public' AND table_name = :table
-                ORDER BY ordinal_position
-                """).param("table", table).query(String.class).list();
-        return "CREATE TABLE " + table + " (\n  " + String.join(",\n  ", columns) + "\n);";
-    }
-}
-```
-
-### 3.7 `SqlExecutor.java`（执行 + 耗时统计）
-
-```java
-package com.group.dataplat.service;
-
-import com.group.dataplat.dto.GeneratedSql;
-import com.group.dataplat.dto.QueryResult;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
@@ -169,8 +364,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 执行 SQL（只读副本），返回结果与耗时。
- * 注意：JDBC 是阻塞 API，WebFlux 下必须 subscribeOn(boundedElastic)——EventLoop 上禁 block。
+ * 执行 SQL（学习态 H2 内存库；生产态只读副本），返回结果与耗时。
+ * JDBC 是阻塞 API，WebFlux 下必须 subscribeOn(boundedElastic)——EventLoop 上禁 block。
  */
 @Service
 public class SqlExecutor {
@@ -192,13 +387,15 @@ public class SqlExecutor {
 }
 ```
 
-### 3.8 `TextToSqlService.java`（核心：NL → SQL）
+`demo/demo10/dataplat/query/service/TextToSqlService.java`：
 
 ```java
-package com.group.dataplat.service;
+package demo.demo10.dataplat.query.service;
 
-import com.group.dataplat.dto.GeneratedSql;
-import com.group.dataplat.dto.QueryResult;
+import demo.demo10.dataplat.query.GeneratedSql;
+import demo.demo10.dataplat.query.QueryResult;
+import demo.demo10.dataplat.query.SchemaProvider;
+
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
@@ -230,146 +427,132 @@ public class TextToSqlService {
                 .system("""
                     你是数据分析助手。根据给定数据库 Schema，将自然语言问题转为 SQL。
                     规则：
-                    1. 只输出 SQL，不输出解释
-                    2. 只允许 SELECT 查询
-                    3. 表名/列名必须严格来自 Schema，不得臆造
-                    4. 不确定的字段归入 missing_fields
+                    1. 只输出 SELECT 查询
+                    2. 表名/列名必须严格来自 Schema，不得臆造
+                    3. 不确定的字段归入 missingFields
                     """)
                 .user("问题：" + question + "\n\nSchema:\n" + schema)
                 .call()
                 .entity(GeneratedSql.class))            // 真实重载 entity(Class)，附录 05-02 §2
-            .subscribeOn(Schedulers.boundedElastic())
+            .subscribeOn(Schedulers.boundedElastic())   // LLM 调用阻塞，桥接到弹性线程池
             .flatMap(sqlExecutor::execute);
     }
 }
 ```
 
-「遇到阻塞？→ [教程 02-SpringAI核心机制/04-结构化输出 §entity()]——用 `entity(GeneratedSql.class)`（真实重载）；需要 provider 原生结构化输出或 schema 校验时，用 `entity(Class, spec -> ...)` 变体（spec 仅 `useProviderStructuredOutput()`/`validateSchema()`，附录 05-02 §2）」
-
-### 3.9 `QueryController.java`（响应式入口）
+`demo/demo10/dataplat/query/controller/QueryController.java` **整类替换为**（既有类增量：步骤 3 的 schema 出口逐字保留；本步新增查数端点与请求 record）：
 
 ```java
-package com.group.dataplat.web;
+package demo.demo10.dataplat.query.controller;
 
-import com.group.dataplat.dto.QueryResult;
-import com.group.dataplat.service.TextToSqlService;
+import demo.demo10.dataplat.query.QueryResult;
+import demo.demo10.dataplat.query.SchemaProvider;
+import demo.demo10.dataplat.query.service.TextToSqlService;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
 @RestController
-@RequestMapping("/api/query")
+@RequestMapping("/demo10/query")
 public class QueryController {
 
-    private final TextToSqlService textToSqlService;
+    private final SchemaProvider schemaProvider;
+    // ★ 本步新增：注入查数编排服务（步骤 3 骨架只有 schemaProvider）
+    private final TextToSqlService textToSql;
 
-    public QueryController(TextToSqlService textToSqlService) {
-        this.textToSqlService = textToSqlService;
+    // ★ 本步修改：构造器增加 textToSql 参数（步骤 3 版本只有 schemaProvider 一个参数）
+    public QueryController(SchemaProvider schemaProvider, TextToSqlService textToSql) {
+        this.schemaProvider = schemaProvider;
+        this.textToSql = textToSql;
     }
 
+    /** Schema 观察出口：LLM 将要看到什么，这里先看到。 */
+    @GetMapping(value = "/schema", produces = MediaType.TEXT_PLAIN_VALUE)
+    public String schema() {
+        return schemaProvider.loadSchema();
+    }
+
+    // ★ 本步新增：查数请求 record（JSON 体经 Jackson 反序列化，零手写 JSON）与 POST 端点
+    public record QueryRequest(String userId, String question) {}
+
     @PostMapping
-    public Mono<QueryResult> ask(@RequestParam String userId, @RequestBody String question) {
-        return textToSqlService.ask(question, userId);
+    public Mono<QueryResult> ask(@RequestBody QueryRequest req) {
+        return textToSql.ask(req.question(), req.userId());
     }
 }
 ```
 
-### 3.10 SQL DDL `db/schema-v1.sql`（种子表）
+**✅ 立即验证**（正反三例：已知答案 / 单条件 / 无关问题）：
 
-```sql
--- 订单表（口径示例：pay_amount 即"支付成功订单实付金额"，v3 语义层统一口径）
-CREATE TABLE IF NOT EXISTS orders (
-    order_id    BIGSERIAL PRIMARY KEY,
-    user_id     BIGINT        NOT NULL,
-    region      VARCHAR(32)   NOT NULL,
-    channel     VARCHAR(32)   NOT NULL,
-    status      VARCHAR(16)   NOT NULL,
-    pay_amount  NUMERIC(12,2) NOT NULL,
-    order_date  DATE          NOT NULL,
-    created_at  TIMESTAMPTZ   NOT NULL DEFAULT now()
-);
+```bash
+# A. 主链路（种子数据已知答案：华东 6 月支付成功 = 2 笔 / 798.00）
+curl -s -X POST "http://localhost:8081/demo10/query" \
+  -H "Content-Type: application/json" \
+  -d '{"userId":"u1","question":"华东 6 月有多少笔支付成功的订单？"}'
+# 预期输出（sql 字段是 LLM 生成体，谓词等价即可；rowCount=2 是硬判据）：
+# {"rows":[{"count":2}],"sql":"SELECT COUNT(*) AS count FROM ORDERS WHERE REGION = 'east' AND STATUS = 'paid' AND ORDER_DATE >= '2026-06-01' AND ORDER_DATE < '2026-07-01'","rowCount":1,"durationMs":38}
 
-CREATE TABLE IF NOT EXISTS customers (
-    customer_id BIGSERIAL PRIMARY KEY,
-    name        VARCHAR(64) NOT NULL,
-    phone       VARCHAR(32) NOT NULL,
-    region      VARCHAR(32) NOT NULL
-);
-
--- v1 种子数据
-INSERT INTO orders(user_id, region, channel, status, pay_amount, order_date) VALUES
-(1, 'east',  'app',     'paid',   199.00, DATE '2026-06-01'),
-(2, 'east',  'web',     'paid',   599.00, DATE '2026-06-02'),
-(3, 'west',  'app',     'paid',    99.00, DATE '2026-06-01'),
-(4, 'west',  'mini',    'refund', 399.00, DATE '2026-06-03');
-```
-
-### 3.11 运行与测试
-
-```sh
-export DEEPSEEK_API_KEY=sk-xxx
-export DB_READONLY_USER=ai_analyst
-export DB_READONLY_PASSWORD=change-me
-# 带 profile 启动（业务配置在 application-datainsight.yaml，基准端口 8081）
-mvn spring-boot:run -Dspring-boot.run.profiles=datainsight
-
-# 测试
-curl -X POST "http://localhost:8081/api/query?userId=u1" \
-  -H "Content-Type: text/plain" \
-  -d "华东 6 月有多少笔支付成功的订单？"
-```
-
-### 3.12 本节测试与验证（最小查数链路）
-
-**前置条件**：[00 §5.1/§5.2] 基线工程已建好；`db/schema-v1.sql` 已在只读副本所在库执行（种子 4 单：east 2 paid、west 1 paid、west 1 refund）；`DEEPSEEK_API_KEY` 等三个环境变量已导出。
-
-**材料**：
-
-```sh
-# A. 主链路（对应 §3.10 种子数据，正确答案 rowCount=2、pay_amount 合计 798.00）
-curl -X POST "http://localhost:8081/api/query?userId=u1" \
-  -H "Content-Type: text/plain" \
-  -d "华东 6 月有多少笔支付成功的订单？"
-
-# B. 单表单条件（正确答案 1 笔，399.00）
-curl -X POST "http://localhost:8081/api/query?userId=u1" \
-  -H "Content-Type: text/plain" \
-  -d "统计 2026-06-03 的订单总支付金额"
+# B. 单表单条件（已知答案：1 行 / 399.00）
+curl -s -X POST "http://localhost:8081/demo10/query" \
+  -H "Content-Type: application/json" \
+  -d '{"userId":"u1","question":"统计 2026-06-03 的订单总支付金额"}'
+# 预期：rows 内合计 399.00，日期条件落在 ORDER_DATE（非 CREATED_AT）
 
 # C. 无关问题（Schema 里没有的实体）
-curl -X POST "http://localhost:8081/api/query?userId=u1" \
-  -H "Content-Type: text/plain" \
-  -d "查一下库存表里 SKU001 的剩余数量"
+curl -s -X POST "http://localhost:8081/demo10/query" \
+  -H "Content-Type: application/json" \
+  -d '{"userId":"u1","question":"查一下库存表里 SKU001 的剩余数量"}'
+# 预期：sql 为 null 或 missingFields 非空（不臆造表名）；v1 已知弱点——LLM 偶尔仍会编表，v3 语义层根治
 ```
 
-```sql
--- D. Schema 注入核对：loadSchema() 应产出下列两张表的 DDL
-SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name;
+失败排查：404 → 启动类不在包根；材料 A rowCount ≠ 2 → 种子数据没插入（回查步骤 2 启动日志）或 LLM 把 refund 计入 paid（口径注释在 schema.sql，v1 不强制）；抛 `block()/blockFirst()` 相关错误 → `TextToSqlService`/`SqlExecutor` 漏了 `subscribeOn(boundedElastic())`；401 → `DEEPSEEK_API_KEY` 未 export。
+
+---
+
+### 步骤 5：验收与全篇回归
+
+**为什么**：跑通一条 curl 不等于验收——§2 的四条量化标准要用接口出口逐一过一遍。学习态不引入压测工具链依赖，用可复现的 curl 冒烟序列替代（`hey`/`ab` 属可选工具，不作为交付判据）。
+
+**① 全量冒烟**（重启应用清掉内存库后的自愈验证——H2 由 schema.sql 自动重建，重启后无需任何手工步骤）：
+
+```bash
+curl -s http://localhost:8081/demo10/query/schema | grep -c "CREATE TABLE"
+# 预期输出：2（DDL 自动重建生效）
+
+curl -s -X POST "http://localhost:8081/demo10/query" \
+  -H "Content-Type: application/json" \
+  -d '{"userId":"u1","question":"华东 6 月有多少笔支付成功的订单？"}' | grep -o '"rowCount":[0-9]*'
+# 预期输出："rowCount":1（count 聚合单行；金额与行数判据见步骤 4 材料 A）
 ```
 
-**步骤与断言**：
+**② 人工核对清单**（验收前过一遍，违反任意一条即回改）：
 
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 启动应用（§3.11 命令），跑材料 A | 返回 JSON 含 `sql`（SELECT orders 相关）+ `rowCount=2`；全链路 < 15s |
-| 2 | 材料 B | `rowCount=1`，日期条件落在 `order_date`，非 `created_at` |
-| 3 | 材料 C | `sql` 为空或 `missingFields` 含库存相关字段；不臆造表名 |
-| 4 | 材料 D | public schema 恰有 orders/customers（§3.10 的 DDL 已建） |
-| 5 | 返回体抽检 | 每次响应均带 `sql` 与 `durationMs` 字段（可追溯） |
+- [ ] 返回体 100% 带 `sql` 与 `durationMs` 字段（可追溯，验收项 3）
+- [ ] 生成 SQL 以 SELECT 开头（v1 靠 prompt 规则，验收项 4）
+- [ ] `TextToSqlService`/`SqlExecutor` 的阻塞段全部包 `subscribeOn(Schedulers.boundedElastic())`；全篇无 ThreadLocal
+- [ ] 准备 ≥100 条单表/单条件问题（orders/customers 可组合日期/区域/渠道/状态四类条件），逐条走 `/demo10/query`：SQL 执行成功率 ≥ 90%（执行报错或结果与手工核算不符算失败）
 
-**失败排查**：①启动即 401/连接失败→API Key 或 DB 环境变量未导出；②材料 A 行数不对→种子数据未插入或 LLM 把 refund 计入 paid（口径在 §3.10 注释有约定，v1 不强制）；③材料 C 臆造表名→System Prompt 规则 3 未生效，属 v1 已知弱点（v3 语义层根治）；④抛 `Schedulers`/block 相关错误→`SqlExecutor`/`TextToSqlService` 未包 `subscribeOn(boundedElastic())`。
+**✅ 立即验证**：上面的冒烟命令即本步验证。
+
+失败排查：成功率 < 90% → 先分类失败样例：表选错（Schema 过长，v2 裁剪）/ 列名臆造（v3 语义层）/ SQL 语法错（换更强调参的 system 规则）；出现非 SELECT → v1 已知缺口，直接进 [02-SQL安全护栏]。
+
+---
 
 ## 4. ADR 演进决策
 
 | # | 决策 | 理由 |
 |---|------|------|
 | ADR-500（最小 Demo） | 先跑通"问题→SQL→结果"链路 | 后续护栏/语义层/权限都在同一份链路上叠加 |
-| ADR-501（v1 内） | 结构化输出用 `entity(Class)`；需要时用 `entity(Class, spec)`（spec 仅 `useProviderStructuredOutput()`/`validateSchema()`） | 附录 05-02 §2 javap 实证：两种形态均为真实 API |
+| ADR-501（[00 §4] 预录，本篇不展开） | 首选 NL→语义层 DSL→确定性编译，ad hoc 才走直生 Text2SQL | v1 的直生 Text2SQL 是 ADR-501 反面教材的"活体"——它的幻觉痛点（§5）正是 v3 语义层的立项依据 |
 
-> **本节核对（ADR 一句话）**：ADR-501 中的 `entity(Class)` / `entity(Class, spec)` 签名与 §3.8 代码实际调用一致，spec 两方法名与 [附录 05-02 §2] 实证一致。
+> API 实证注记（不占 ADR 号）：`entity(Class)` / `entity(Class, spec)` 签名为真实 API（[附录 05-02 §2] javap 实证），与步骤 4 `TextToSqlService` 实际调用一致。
+
+> **本节核对（ADR 一句话）**：ADR-500 对应本篇链路落地；ADR-501 与 [00 §4] 预录逐字一致，其"反面教材"角色由 §5 痛点 1/2 兑现。
 
 ## 5. v1 的痛点（驱动下一迭代）
 
@@ -379,25 +562,6 @@ SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORD
 2. **Schema 全量注入**——200 张表 DDL 塞进 prompt，token 爆炸 + LLM 记不住后面的表
 3. **"这是对的吗？"**——业务不敢信黑盒 SQL
 
+> **生产态注记**（学习态不落地）：数据库换 PostgreSQL 只读副本时，`application-demo10.yaml` 的 `spring.datasource.url` 换 `jdbc:postgresql://...`（凭据走 `.env`），pom 追加 `org.postgresql:postgresql`（runtime scope，需在 pom.xml 中添加依赖）；schema.sql 换 PG 方言（`BIGSERIAL`/`TIMESTAMPTZ`/`now()`）——`SchemaProvider` 走 JDBC 标准 DatabaseMetaData，**零代码改动**；RLS/列权限在 v4 篇生产态升级小节展开。
+
 这三个痛点指向 **v2 SQL 安全护栏**。→ [02-SQL安全护栏.md](02-SQL安全护栏.md)
-
-## 6. 全篇回归验证
-
-**回归断言**（§3.12 本节验证通过后，按 §2 验收表整体验收）：
-
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 准备 ≥100 条单表/单条件问题（orders/customers 两表可组合出日期/区域/渠道/状态四类条件），逐条走 `/api/query` | SQL 执行成功率 ≥ 90%（执行报错或 rowCount 与手工核算不符算失败） |
-| 2 | 全部响应体抽检 | 100% 带 `sql` 字段且以 SELECT 开头（验收项 3/4） |
-| 3 | 用 `hey` 或 `ab` 以低并发重复材料 A 数十次 | P95 < 15s（验收项 1） |
-
-**失败排查**：成功率 < 90%→先分类失败样例：表选错（schema 过长，v2 裁剪）/ 列名臆造（v3 语义层）/ SQL 语法错（换更强调参的 system 规则）；出现非 SELECT→v1 已知缺口，直接进 [02-SQL安全护栏]。
-
-## 7. 验收对照
-
-| 验收项 | 标准 | 状态 |
-|--------|------|------|
-| 链路跑通 | 自然语言 → SQL → 结果全链路 P95 < 15s（§6 回归 3） | ☐ |
-| 基础准确 | 100 条简单问题 SQL 执行成功率 ≥ 90%（§6 回归 1） | ☐ |
-| 结果可追溯 | 每次返回带生成的 SQL（§6 回归 2） | ☐ |
-| 只读约束 | 生成的 SQL 100% 是 SELECT（§6 回归 2，v1 靠 prompt 约束） | ☐ |
