@@ -493,7 +493,7 @@ public class MultiSourceRouter {
                 .user(question)
                 .tools(catalogTools)                    // Spring AI 2.0.0 真实重载 tools(Object...)（javap 实证）
                 .call()
-                .entity(RoutingPlan.class))             // 真实重载 entity(Class)，附录 05-02 §2
+                .entity(RoutingPlan.class))             // 真实重载 entity(Class)，附录 附录 05-SpringAI2-API基准/02-Tool与Observation真实API §2
             .subscribeOn(Schedulers.boundedElastic())   // LLM 调用阻塞，桥接弹性线程池
             .doOnNext(plan -> auditStore.record(question, userId, plan));   // ★ 决策 trace（ADR-517）
     }

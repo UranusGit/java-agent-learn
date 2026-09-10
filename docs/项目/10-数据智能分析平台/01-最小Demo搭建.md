@@ -302,7 +302,7 @@ import java.util.List;
 
 /**
  * LLM 结构化输出：生成的 SQL + 无法映射的字段。
- * 用真实重载 entity(Class)（附录 05-02 §2 javap 实证：entity(Class, spec) 变体也真实存在，
+ * 用真实重载 entity(Class)（附录 附录 05-SpringAI2-API基准/02-Tool与Observation真实API §2 javap 实证：entity(Class, spec) 变体也真实存在，
  * spec 仅 useProviderStructuredOutput()/validateSchema() 两个方法）。
  */
 public record GeneratedSql(String sql, List<String> missingFields) {}
@@ -433,7 +433,7 @@ public class TextToSqlService {
                     """)
                 .user("问题：" + question + "\n\nSchema:\n" + schema)
                 .call()
-                .entity(GeneratedSql.class))            // 真实重载 entity(Class)，附录 05-02 §2
+                .entity(GeneratedSql.class))            // 真实重载 entity(Class)，附录 附录 05-SpringAI2-API基准/02-Tool与Observation真实API §2
             .subscribeOn(Schedulers.boundedElastic())   // LLM 调用阻塞，桥接到弹性线程池
             .flatMap(sqlExecutor::execute);
     }
@@ -550,7 +550,7 @@ curl -s -X POST "http://localhost:8081/demo10/query" \
 | ADR-500（最小 Demo） | 先跑通"问题→SQL→结果"链路 | 后续护栏/语义层/权限都在同一份链路上叠加 |
 | ADR-501（[00 §4] 预录，本篇不展开） | 首选 NL→语义层 DSL→确定性编译，ad hoc 才走直生 Text2SQL | v1 的直生 Text2SQL 是 ADR-501 反面教材的"活体"——它的幻觉痛点（§5）正是 v3 语义层的立项依据 |
 
-> API 实证注记（不占 ADR 号）：`entity(Class)` / `entity(Class, spec)` 签名为真实 API（[附录 05-02 §2] javap 实证），与步骤 4 `TextToSqlService` 实际调用一致。
+> API 实证注记（不占 ADR 号）：`entity(Class)` / `entity(Class, spec)` 签名为真实 API（[附录 附录 05-SpringAI2-API基准/02-Tool与Observation真实API §2] javap 实证），与步骤 4 `TextToSqlService` 实际调用一致。
 
 > **本节核对（ADR 一句话）**：ADR-500 对应本篇链路落地；ADR-501 与 [00 §4] 预录逐字一致，其"反面教材"角色由 §5 痛点 1/2 兑现。
 
