@@ -64,16 +64,30 @@ sequenceDiagram
 
 ```
 demo.demo08
-├── ApplicationDemo08.java        # 00 篇已建：启动类放包根，组件扫描覆盖全部子包
-├── api/                          # 00 篇已建：跨层标准 record——ToolCallContext（检测层标准输入）/ ToolResponse（网关统一响应）
-├── security/                     # 00 篇已建：AgentPrincipal（Agent 身份模型）
-├── audit/                        # 00 篇已建 + 步骤 4：AuditEvent/AuditEvents（事件模型）+ AuditSink（内存台账）
-├── gateway/                      # 步骤 3 起新建：网关模块——v1 的收口/身份/审计三件事全住这里
-│   ├── controller/               # 步骤 3/4/5：ToolGatewayController（唯一调用入口）+ AuditController（台账查询出口）
-│   └── service/                  # 步骤 3/5：AgentWhitelist（身份白名单）+ EndpointRegistry（端点登记表）+ ToolForwardService（透传）
-└── toolstub/                     # 步骤 2 新建：内置工具桩——模拟"网关对面的工具端点"（学习态替身）
-    ├── controller/               # 步骤 2：ToolStubController（/demo08/tools/weather）
-    └── service/                  # 步骤 2：ToolStubService（示意数据业务）
+├── ApplicationDemo08.java              # 00 篇 §5.2 已建：启动类放包根，组件扫描覆盖全部子包
+├── gateway/                            # 网关主体（tool-sec-gateway 学习态）：v1 的收口/身份/审计全住这里；后续迭代按语义域渐进长出（00·§3.1 终态树）
+│   ├── controller/                     # 第一层：网关对外端点薄壳（只收参调 service，零业务逻辑）
+│   │   ├── ToolGatewayController.java  # 步骤 3 骨架（身份闸门）→ 4 拒绝留痕 → 5 透传闭环（整类替换，改动点见 ★ 标注）
+│   │   └── AuditController.java        # 步骤 4：/demo08/audit/events 台账查询出口（验证三出口之一）
+│   ├── service/                        # 第一层：编排主类（只放 *Service 结尾类）
+│   │   └── ToolForwardService.java     # 步骤 5：透传（网关身份调工具，失败折叠 ToolResponse.fail）
+│   ├── identity/                       # 第二层·身份域：Agent 身份的载体与解析
+│   │   ├── AgentPrincipal.java         # 00·§5.4 已建：身份模型（生产态由 mTLS CN 解析消费）
+│   │   └── AgentWhitelist.java         # 步骤 3：可信头白名单（生产态由 mTLS 证书解析替换，判定逻辑不变）
+│   ├── contract/                       # 第二层·调用契约域：贯穿全部检测层的标准输入/输出
+│   │   ├── ToolCallContext.java        # 00·§5.4 已建：一次工具调用的上下文
+│   │   └── ToolResponse.java           # 00·§5.4 已建：网关统一响应（成功失败同构）
+│   ├── audit/                          # 第二层·审计域：事件模型 + 台账
+│   │   ├── AuditEvent.java             # 00·§5.4 已建：审计事件（Outcome 七态全字段）
+│   │   ├── AuditEvents.java            # 00·§5.4 已建：事件构造助手
+│   │   └── AuditSink.java              # 步骤 4：内存台账 + AUDIT 结构化日志行（生产态 R2DBC 落库）
+│   └── registry/                       # 第一层：*Registry 固定后缀（端点登记表）
+│       └── EndpointRegistry.java       # 步骤 5：toolId→端点 URL 手工静态登记（v2 起由准入流程产出，表结构不变）
+└── toolstub/                           # 替身工具服务：扮演"网关对面的工具端点"（学习态独立端点）
+    ├── controller/                     # 第一层：工具桩端点（形态与真实工具服务一致，只收 POST）
+    │   └── ToolStubController.java     # 步骤 2：/demo08/tools/weather
+    └── service/                        # 第一层：示意数据业务
+        └── ToolStubService.java        # 步骤 2：天气示意数据（真实实现=调用天气供应商 API）
 ```
 
 ## 4. 步骤流（抄一步、跑一步）
@@ -215,12 +229,10 @@ curl -s -X POST "http://localhost:8081/demo08/tools/weather" \
 
 **为什么**：收口之后第一件事是"流量不再匿名"——网关必须能回答"**谁**在调"。学习态身份用「可信头 + 白名单」承载：调用方带 `X-Agent-Id` 头，网关在白名单里解析出 `AgentPrincipal`（00 篇 §5.4 身份模型，本步首次消费）。三个要点：① 头里只有 agentId——**部门与信任级不信任调用方自报**，一律以网关侧白名单为准；② 白名单未命中一律 403——"没登记 = 不存在"，这是 ADR-303 默认拒绝的雏形（v6 零信任全面化）；③ 头凭什么"可信"——学习态单进程无网络边界，curl 直接带头等于模拟"已通过前置认证的请求"；生产态该头由 TLS 终结层从 mTLS 客户端证书解析注入（§5.1），业务 Agent 无法伪造，因为直连网关之外的网络路径被 egress 策略阻断。命名纪律：对外暴露 HTTP 的类一律叫 `XxxController`，业务在 service。
 
-`demo/demo08/gateway/service/AgentWhitelist.java`（单实现直接写类，不建 interface+impl）：
+`demo/demo08/gateway/identity/AgentWhitelist.java`（第二层·身份域角色类，单实现直接写类，不建 interface+impl；不落 service/——Whitelist 非固定后缀，按语义主域归身份域）：
 
 ```java
-package demo.demo08.gateway.service;
-
-import demo.demo08.security.AgentPrincipal;
+package demo.demo08.gateway.identity;
 
 import org.springframework.stereotype.Component;
 
@@ -251,9 +263,9 @@ public class AgentWhitelist {
 ```java
 package demo.demo08.gateway.controller;
 
-import demo.demo08.api.ToolResponse;
-import demo.demo08.gateway.service.AgentWhitelist;
-import demo.demo08.security.AgentPrincipal;
+import demo.demo08.gateway.contract.ToolResponse;
+import demo.demo08.gateway.identity.AgentWhitelist;
+import demo.demo08.gateway.identity.AgentPrincipal;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -327,10 +339,10 @@ curl -s -X POST "http://localhost:8081/demo08/tool/invoke" \
 
 **为什么**：安全网关的一切后续能力（v4 行为基线、v7 攻击回放）都以审计为原料，所以 v1 就把事件**打全字段**（ADR-305-初：args 与 resultPreview 进事件，埋点设计决定后续能力上限）。学习态审计 = **内存台账 + 结构化日志行**：本步先把"拒绝"接进台账，身份闸门从此有了可观察出口（铁律六之一：看不到的能力先给查询端点）。两个实现细节：① `AuditEvents`（00 篇的构造助手）负责把上下文折叠成事件，Controller 只管"何时埋"；② 白名单未命中时也构造一个「未登记 UNTRUSTED」身份——DENIED 事件的 agentId 要能回答"是谁在试图闯入"。生产态把台账换成 R2DBC 落库，`emit` 的调用方代码不变（§5.2）。
 
-`demo/demo08/audit/AuditSink.java`（单实现直接写类，不建接口；与 AuditEvent/AuditEvents 同住 audit 包——审计能力 = 事件模型 + 台账）：
+`demo/demo08/gateway/audit/AuditSink.java`（单实现直接写类，不建接口；与 AuditEvent/AuditEvents 同住 audit 域——审计能力 = 事件模型 + 台账）：
 
 ```java
-package demo.demo08.audit;
+package demo.demo08.gateway.audit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -367,8 +379,8 @@ public class AuditSink {
 ```java
 package demo.demo08.gateway.controller;
 
-import demo.demo08.audit.AuditEvent;
-import demo.demo08.audit.AuditSink;
+import demo.demo08.gateway.audit.AuditEvent;
+import demo.demo08.gateway.audit.AuditSink;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -399,13 +411,13 @@ public class AuditController {
 ```java
 package demo.demo08.gateway.controller;
 
-import demo.demo08.api.ToolCallContext;
-import demo.demo08.api.ToolResponse;
-import demo.demo08.audit.AuditEvent;
-import demo.demo08.audit.AuditEvents;
-import demo.demo08.audit.AuditSink;
-import demo.demo08.gateway.service.AgentWhitelist;
-import demo.demo08.security.AgentPrincipal;
+import demo.demo08.gateway.audit.AuditEvent;
+import demo.demo08.gateway.audit.AuditEvents;
+import demo.demo08.gateway.audit.AuditSink;
+import demo.demo08.gateway.contract.ToolCallContext;
+import demo.demo08.gateway.contract.ToolResponse;
+import demo.demo08.gateway.identity.AgentPrincipal;
+import demo.demo08.gateway.identity.AgentWhitelist;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -427,9 +439,9 @@ import java.util.UUID;
 public class ToolGatewayController {
 
     private final AgentWhitelist whitelist;
-    private final AuditSink auditSink;
+    private final AuditSink auditSink;   // ★ 本步新增：注入审计台账——拒绝也要留痕（步骤 4 之前网关无台账可写）
 
-    public ToolGatewayController(AgentWhitelist whitelist, AuditSink auditSink) {
+    public ToolGatewayController(AgentWhitelist whitelist, AuditSink auditSink) {   // ★ 本步修改：构造器追加 auditSink 参数
         this.whitelist = whitelist;
         this.auditSink = auditSink;
     }
@@ -443,21 +455,22 @@ public class ToolGatewayController {
             @RequestBody ToolInvokeRequest req) {
 
         Optional<AgentPrincipal> admitted = whitelist.resolve(agentId);
-        // 未命中也构造「未登记 UNTRUSTED」身份：台账里要能看到是谁在试图闯入
+        // ★ 本步新增：未命中也构造「未登记 UNTRUSTED」身份——台账里要能看到是谁在试图闯入
         AgentPrincipal agent = admitted.orElseGet(() -> new AgentPrincipal(
                 agentId == null || agentId.isBlank() ? "anonymous" : agentId,
                 "未登记", AgentPrincipal.TrustLevel.UNTRUSTED));
+        // ★ 本步新增：请求体折叠成 ToolCallContext（检测层标准输入，后续迭代全部消费它）
         ToolCallContext ctx = new ToolCallContext(UUID.randomUUID().toString(),
                 req.sessionId(), agent, req.toolId(), req.args(), Instant.now());
 
-        if (admitted.isEmpty()) {   // 白名单未命中：拒绝 + DENIED 留痕（匿名流量 0）
+        if (admitted.isEmpty()) {   // ★ 本步修改：原为直接返回 403——现在拒绝前先落 DENIED 台账（匿名流量 0）
             auditSink.emit(AuditEvents.flagged(ctx, AuditEvent.Outcome.DENIED,
                     List.of("身份未通过白名单"), null));
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(ToolResponse.fail("身份未通过白名单，拒绝接入", 0));
         }
 
-        return ResponseEntity.ok(ToolResponse.ok(
+        return ResponseEntity.ok(ToolResponse.ok(   // ★ 本步修改：原为 map 内联构造——现在统一用折叠好的 ctx 衍生的 agent（行为不变，来源统一）
                 "身份确认：" + agent.agentId() + "（" + agent.department()
                         + "/" + agent.trustLevel() + "）", 0));
     }
@@ -492,10 +505,10 @@ curl -s http://localhost:8081/demo08/audit/events
 
 **为什么**：入口有了身份、拒绝有留痕，补上最后一块——**代理**。网关需要一张**登记表**回答"调什么工具、去哪调"（toolId → 端点 URL；v1 手工静态登记，v2 起准入流程产出的条目仍然进这张表，表结构不变），再由**透传 service** 把调用转发到对端。三个设计点：① **网关身份调工具**——透传只带 args，不透传 Agent 的任何内部头（凭证最小化；生产态工具凭证由网关统一持有，见 §5.3）；② **异常折叠成 `ToolResponse.fail`**——对端不可达/超时不许炸穿 WebFlux 链，调用方永远拿到结构化失败，审计也统一走 FAILED；③ **args 原样透传**——Map 交 Jackson 序列化（零手写 JSON），网关 v1 不理解参数内容（理解参数是 v4 行为分析的事）。
 
-`demo/demo08/gateway/service/EndpointRegistry.java`（单实现直接写类；`ToolEndpoint` 是登记条目——v1 只有"调什么 + 在哪"，`credentialRef`/`egressAllowed` 等字段等 v4 消费时再增量扩展）：
+`demo/demo08/gateway/registry/EndpointRegistry.java`（第一层：Registry 固定后缀即目录，单实现直接写类；`ToolEndpoint` 是登记条目——v1 只有"调什么 + 在哪"，`credentialRef`/`egressAllowed` 等字段等 v4 消费时再增量扩展）：
 
 ```java
-package demo.demo08.gateway.service;
+package demo.demo08.gateway.registry;
 
 import org.springframework.stereotype.Component;
 
@@ -531,8 +544,9 @@ public class EndpointRegistry {
 ```java
 package demo.demo08.gateway.service;
 
-import demo.demo08.api.ToolCallContext;
-import demo.demo08.api.ToolResponse;
+import demo.demo08.gateway.contract.ToolCallContext;
+import demo.demo08.gateway.contract.ToolResponse;
+import demo.demo08.gateway.registry.EndpointRegistry;
 
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -543,7 +557,7 @@ import reactor.core.publisher.Mono;
 @Service
 public class ToolForwardService {
 
-    private final EndpointRegistry registry;
+    private final EndpointRegistry registry;   // registry 是 gateway 包内第一层固定后缀目录（包内普通 Java 引用，跨目录显式 import）
     private final WebClient http = WebClient.create();
 
     public ToolForwardService(EndpointRegistry registry) {
@@ -575,14 +589,14 @@ public class ToolForwardService {
 ```java
 package demo.demo08.gateway.controller;
 
-import demo.demo08.api.ToolCallContext;
-import demo.demo08.api.ToolResponse;
-import demo.demo08.audit.AuditEvent;
-import demo.demo08.audit.AuditEvents;
-import demo.demo08.audit.AuditSink;
-import demo.demo08.gateway.service.AgentWhitelist;
+import demo.demo08.gateway.audit.AuditEvent;
+import demo.demo08.gateway.audit.AuditEvents;
+import demo.demo08.gateway.audit.AuditSink;
+import demo.demo08.gateway.contract.ToolCallContext;
+import demo.demo08.gateway.contract.ToolResponse;
+import demo.demo08.gateway.identity.AgentPrincipal;
+import demo.demo08.gateway.identity.AgentWhitelist;
 import demo.demo08.gateway.service.ToolForwardService;
-import demo.demo08.security.AgentPrincipal;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -607,10 +621,10 @@ public class ToolGatewayController {
 
     private final AgentWhitelist whitelist;
     private final AuditSink auditSink;
-    private final ToolForwardService forwardService;
+    private final ToolForwardService forwardService;   // ★ 本步新增：注入透传 service——代理闭环的最后一块
 
     public ToolGatewayController(AgentWhitelist whitelist, AuditSink auditSink,
-                                 ToolForwardService forwardService) {
+                                 ToolForwardService forwardService) {   // ★ 本步修改：构造器追加 forwardService 参数
         this.whitelist = whitelist;
         this.auditSink = auditSink;
         this.forwardService = forwardService;
@@ -620,7 +634,7 @@ public class ToolGatewayController {
     public record ToolInvokeRequest(String sessionId, String toolId, Map<String, Object> args) {}
 
     @PostMapping("/invoke")
-    public Mono<ResponseEntity<ToolResponse>> invoke(
+    public Mono<ResponseEntity<ToolResponse>> invoke(   // ★ 本步修改：返回类型 ResponseEntity → Mono<ResponseEntity>——透传是响应式链
             @RequestHeader(value = "X-Agent-Id", required = false) String agentId,
             @RequestBody ToolInvokeRequest req) {
 
@@ -631,19 +645,19 @@ public class ToolGatewayController {
         ToolCallContext ctx = new ToolCallContext(UUID.randomUUID().toString(),
                 req.sessionId(), agent, req.toolId(), req.args(), Instant.now());
 
-        if (admitted.isEmpty()) {   // 身份闸门：白名单未命中 → 拒绝 + DENIED 留痕
+        if (admitted.isEmpty()) {   // ★ 本步修改：拒绝分支包进 Mono.just（返回类型变化的连带改动，语义与步骤 4 一致）
             auditSink.emit(AuditEvents.flagged(ctx, AuditEvent.Outcome.DENIED,
                     List.of("身份未通过白名单"), null));
             return Mono.just(ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(ToolResponse.fail("身份未通过白名单，拒绝接入", 0)));
         }
 
-        auditSink.emit(AuditEvents.started(ctx));   // STARTED 先落：透传失败也留痕
-        return forwardService.forward(ctx)
-                .doOnCancel(() ->                   // 调用方中途断连：CANCELLED 也留痕（07 篇取证消费）
+        auditSink.emit(AuditEvents.started(ctx));   // ★ 本步新增：STARTED 先落——透传失败也留痕（埋点在转发之前）
+        return forwardService.forward(ctx)   // ★ 本步新增：透传链（步骤 4 之前到此直接返回身份确认文案）
+                .doOnCancel(() ->                   // ★ 本步新增：调用方中途断连 CANCELLED 也留痕（07 篇取证消费）
                         auditSink.emit(AuditEvents.flagged(ctx,
                                 AuditEvent.Outcome.CANCELLED, List.of("调用方取消"), null)))
-                .map(resp -> {
+                .map(resp -> {   // ★ 本步新增：完成态成对落账 + 失败折叠为 200 结构化响应
                     AuditEvent done = resp.success()
                             ? AuditEvents.completed(ctx, resp, resp.durationMs())
                             : AuditEvents.flagged(ctx, AuditEvent.Outcome.FAILED,
@@ -735,7 +749,7 @@ curl -s -o /dev/null -w "直连桩 %{time_total}s\n" -X POST "$GW/demo08/tools/w
 **人工核对清单**（静态纪律，验收前过一遍，违反任意一条即回改）：
 
 - [ ] 所有 `@RestController` 类名以 `Controller` 结尾；所有端点带 `/demo08` 前缀
-- [ ] Controller 里没有业务逻辑（身份在 `AgentWhitelist`、透传在 `ToolForwardService`、台账在 `AuditSink`）
+- [ ] Controller 里没有业务逻辑（身份在 identity/`AgentWhitelist`、透传在 service/`ToolForwardService`、台账在 audit/`AuditSink`）
 - [ ] 业务类全部单实现直接写类，无 interface+impl
 - [ ] 代码里零手写 JSON 字符串（线格式全部由 record 经 Jackson 序列化产出）
 - [ ] 无 ThreadLocal、无 EventLoop 上的 block（透传用 WebClient 响应式，审计是内存写）
