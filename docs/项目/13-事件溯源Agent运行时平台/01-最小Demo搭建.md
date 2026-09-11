@@ -1,118 +1,129 @@
 # 项目 13：事件溯源 Agent 运行时平台 — 01-最小 Demo 搭建
 
-> **定位**：v0——从零搭一个能跑通的 Spring AI 2.0 单体：一个 `ChatClient`、一个工具、内存会话。本迭代**故意不做任何「正确架构」**——先让主链路通，让痛点暴露。本文给出**完整可手写代码**（一行不省略）。前置阅读：[00-需求分析与架构设计]。
+> **定位**：v0——从零搭一个能跑通的 Spring AI 2.0 单体：一个 `ChatClient`、一个工具、内存会话。本迭代**故意不做任何「正确架构」**——先让主链路通，让痛点暴露。本篇是全项目「学习态」的锚点：**一个包 `demo.demo13.runtime`、单应用、端口 8081、单 profile `demo13`**（与 [00-需求分析与架构设计 §3.1] 一致），本篇代码全部落在 `runtime/chat/` 语义域（单体起点域）。
+>
+> **本篇组织 = 步骤流**：6 个步骤，每步一小段代码（每块 ≤50 行，整类替换块除外）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现。
+>
 > 「遇到阻塞？→ [教程 00-基础与核心/01-Spring-AI框架入门]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 00-基础与核心/03-工具调用]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
 ---
 
-## 1. 四问
+## 1. 四问与演进策略
+
+### 1.1 四问（首迭代豁免）
 
 | 问 | 答 |
 |----|----|
 | **新增了什么需求** | 一个最小可运行的 Agent：能对话、能调一个工具（查订单）、会话结束不崩溃 |
 | **影响了哪些模块** | 全部（这是地基，无历史包袱） |
-| **架构如何演进** | 单体单模块：Controller → ChatClient → @Tool；会话存内存 Map |
+| **架构如何演进** | 单体单模块：Controller → ChatClient → @Tool；会话存内存 |
 | **上一版痛点是什么** | 无（v0 是起点，痛点是**将要暴露的**） |
 
-### 1.1 本节核对（四问）
+### 1.2 演进策略：v0 允许「正确架构缺席」，但必须埋下三个换接口（ADR 013-03）
 
-- [ ] 四问（新增需求/影响模块/架构演进/上一版痛点）能在 30 秒内对不上号即 FAIL；v0 架构演进是"单体单模块"没有更高级形态
-- [ ] 能说出 v0 的三大换接口（ChatMemory / @Tool+ToolCallbackProvider / ChatClient）各自被后续哪版替换（v1/v3/v6）
+- **决策**：v0 用最直白实现，但三个换接口在代码里留名——① 会话收敛到 `ChatMemory` 接口（v1 换事件溯源实现）② 工具收敛到 `@Tool` + `ToolCallbackProvider`（v3 加 `ToolCallingManager` 装饰器）③ LLM 收敛到 `ChatClient`（v6 拆 LLM 网关）
+- **取舍理由**：接口名先立、实现后换——让后续迭代有抓手又不破坏最小 demo
 
-## 2. 目标与量化验收
+**本节核对**：三条换接口（ChatMemory / @Tool+ToolCallbackProvider / ChatClient）读完全篇要能在代码里确凿指认（import 与字段类型），并说得出后续替换者与所在迭代（事件溯源实现/v1、ToolCallingManager 装饰器/v3、LLM 网关/v6）。
+
+### 1.3 目标与量化验收
 
 | # | 目标 | 验收 |
 |---|------|------|
-| 1 | 对话 + 工具 | 一次「查订单」对话正确返回订单数据 |
-| 2 | 会话连续 | 第二问「刚才那个订单金额多少」能答对 |
-| 3 | 工具注册 | 模型在「查订单」意图下正确触发工具 |
-| 4 | 流式 | 前端收到增量 token |
+| 1 | 对话 + 工具 | 一次「查订单」对话正确返回订单数据（金额 199.0/已发货） |
+| 2 | 会话连续 | 第二问「刚才那个订单状态呢」能答对 |
+| 3 | 工具注册 | 模型在「查订单」意图下正确触发 `query_order` 工具 |
+| 4 | 流式 | 前端收到增量 token（SSE 多段） |
 
-**本迭代明确不做**：不做会话持久化、安全审批、可观测、多模型、多租户。
+**本迭代明确不做**：不做会话持久化、安全审批、可观测、多模型、多租户（02-08 篇逐个解决）。
 
-### 2.1 本节核对（目标与量化验收）
+> 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**；落位与 [00 §3.1 终态树] chat 域行逐字一致）：
+>
+> ```
+> demo.demo13
+> ├── ApplicationDemo13.java        # 步骤 1：启动类放包根，组件扫描覆盖全部子包
+> └── runtime/                      # 事件溯源运行时主体（v0 只长出 chat 域）
+>     └── chat/                     # 语义域·最小对话（01 v0）：单体起点，故意暴露"内存会话"痛点
+>         ├── config/
+>         │   └── AgentConfig.java          # 步骤 3：ChatMemory/ChatClient 装配（三个换接口中的两个在这里留名）
+>         ├── controller/
+>         │   └── ChatController.java       # 步骤 4 骨架（一次性对话）→ 步骤 5 增量流式：/demo13/chat 入口
+>         ├── service/
+>         │   └── ChatService.java          # 步骤 4 对话业务（call）→ 步骤 5 增量 stream（整类替换演化）
+>         ├── tools/
+>         │   └── OrderTools.java           # 步骤 2：样例 @Tool 订单工具（换接口② 留名）
+>         ├── repository/
+>         │   └── OrderRepository.java      # 步骤 2：样例订单库（内存；v2 换能力缝）
+>         └── OrderInfo.java                # 步骤 2：订单 record
+> ```
 
-- [ ] 四条验收（对话+工具/会话连续/工具注册/流式）各能对应 §3 的某个代码组件（OrderTools/MessageChatMemoryAdvisor/@Tool+Prompt/SSE）
-- [ ] "本迭代明确不做"的清单与后续迭代篇（02-08 分别做持久化/审批/观测/多租户）对得上
+v0 主链一次「查订单」请求的角色协作（步骤 4-5 建成后成立）：
 
-## 3. 完整代码（照抄即可，一行不省略）
-
-### 3.1 `pom.xml`（依赖）
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
-    <modelVersion>4.0.0</modelVersion>
-    <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.0</version>
-        <relativePath/>
-    </parent>
-    <groupId>com.group</groupId>
-    <artifactId>agent-runtime</artifactId>
-    <version>0.1.0</version>
-    <name>agent-runtime</name>
-
-    <properties>
-        <java.version>21</java.version>
-    </properties>
-
-    <dependencyManagement>
-        <dependencies>
-            <dependency>
-                <groupId>org.springframework.ai</groupId>
-                <artifactId>spring-ai-bom</artifactId>
-                <version>2.0.0</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
-
-    <dependencies>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-webflux</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-model-openai</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.projectlombok</groupId>
-            <artifactId>lombok</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
-</project>
+```mermaid
+sequenceDiagram
+    participant U as 业务线调用方
+    participant C as ChatController
+    participant S as ChatService
+    participant L as ChatClient(DeepSeek)
+    participant T as OrderTools
+    U->>C: POST /demo13/chat (sessionId+message)
+    C->>S: ask(sessionId, message)
+    S->>L: prompt().user(...).call() 携带 CONVERSATION_ID
+    L->>T: query_order("ORD-001") 模型发起工具调用
+    T-->>L: OrderInfo(199.0, 已发货)
+    L-->>S: 模型整合后的回答
+    S-->>C: String 回答
+    C-->>U: 回答文本（流式版为 SSE 增量）
 ```
 
-### 3.2 配置文件（两段式）
+---
 
-`application.yaml`（主配置，只做环境装载与 profile 激活）：
+## 2. 动手前：工程基线确认（2 分钟）
+
+你已有单工程仓库（pom 由 spring-boot-starter-parent 4.1.0 管理）。确认 `pom.xml` 中有：
+
+```xml
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-webflux</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.springframework.ai</groupId>
+    <artifactId>spring-ai-starter-model-openai</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.projectlombok</groupId>
+    <artifactId>lombok</artifactId>
+    <optional>true</optional>
+</dependency>
+```
+
+以及 `dependencyManagement` 里的 `spring-ai-bom` 2.0.0（没有就补上）。**注意不放 `spring-boot-starter-test`**——本项目验证一律走 curl / grep 日志 / `/actuator/metrics` 三出口，测试类不是验证手段（[00 §7 铁律 3]）。
+
+---
+
+## 3. 步骤流（抄一步、跑一步）
+
+### 步骤 1：应用骨架跑起来
+
+**为什么**（三问）：①启动类与配置是干什么的？——`ApplicationDemo13` 放 `demo.demo13` 包根，`@SpringBootApplication` 的组件扫描才能覆盖 `runtime/` 下全部语义域包（放错层级 = 兄弟包 Bean 全失踪，单工程多包组织最常见翻车点）。②为什么此刻需要？——没有骨架一切都无从谈起；且 profile 名与配置文件名必须逐字一致，否则配置整份不生效。③为什么这么写？——`application.yaml` 只放全局骨架（`.env` 导入 + profile 激活），业务配置全在 `application-demo13.yaml`（两段式；旧稿 `eventsrc` profile 已正名为 `demo13`，与 [00 §4 统一形态] 逐字对齐）。
+
+`src/main/resources/application.yaml`（全局骨架）：
 
 ```yaml
 spring:
   config:
     import: optional:file:.env[.properties]   # 环境变量从 .env 装载（可选文件，缺失不报错）
   profiles:
-    active: eventsrc
+    active: demo13
 ```
 
-`application-eventsrc.yaml`（业务配置，eventsrc profile 专属）：
+`src/main/resources/application-demo13.yaml`（业务配置，新建）：
 
 ```yaml
 spring:
   application:
-    name: agent-runtime
+    name: demo13
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
@@ -123,67 +134,89 @@ server:
   port: 8081
 ```
 
-> 启动命令统一 `mvn spring-boot:run -Dspring-boot.run.profiles=eventsrc -Dspring-boot.run.profiles=eventsrc`；后续各迭代的 yaml 增量一律追加到 `application-eventsrc.yaml`（v5 拆分后为各服务的 `application-eventsrc.yaml`，见 [06 §3.2] 端口矩阵），不动主配置。
-
-### 3.3 `AgentRuntimeApplication.java`
+`demo/demo13/ApplicationDemo13.java`：
 
 ```java
-package com.group.agent;
+package demo.demo13;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
-public class AgentRuntimeApplication {
+public class ApplicationDemo13 {
     public static void main(String[] args) {
-        SpringApplication.run(AgentRuntimeApplication.class, args);
+        SpringApplication.run(ApplicationDemo13.class, args);
     }
 }
 ```
 
-### 3.4 配置类 `AgentConfig.java`（ChatClient + 会话记忆）
+**✅ 立即验证**：
+
+```bash
+export DEEPSEEK_API_KEY=sk-xxx
+mvn spring-boot:run
+```
+
+预期启动日志出现（端口是 8081 而非默认 8080，说明 profile 生效）：
+
+```
+Started ApplicationDemo13 in 2.3 seconds
+Netty started on port 8081
+```
+
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo13` 与文件名 `application-demo13.yaml` 是否逐字一致。
+
+---
+
+### 步骤 2：chat 域·样例订单工具三件（工具换接口留名）
+
+**为什么**（三问）：①这三件是干什么的？——`OrderInfo` 是订单实体（不可变 record，禁手写 JSON 纪律下的标准载荷形态）；`OrderRepository` 是内存订单库（v0 用内存 map 模拟数据源，v2 换能力缝可切远程）；`OrderTools` 是 `@Tool` 门面（模型唯一能看到的工具入口）。②为什么此刻需要？——v0 验收第 1/3 条（对话+工具/工具注册）的执行侧；先建工具，步骤 3 的 ChatClient 才有工具可挂。③为什么这么写？——工具名 `query_order` 原样作为 OpenAI 兼容 API 的 `tools[].function.name` 发给模型，各供应商校验 `^[a-zA-Z0-9_-]+$`，下划线合法（禁点号）；`@ToolParam` 的 description 让模型知道传什么——工具描述就是给模型的 API 文档。三件都落 `chat/` 域目录：`OrderTools` 带 `@Component` 平铺进 `tools/`（后缀=目录）、`OrderRepository` 带 `@Repository` 进 `repository/`、无后缀的 record `OrderInfo` 平铺域根（双层落位口径，与 [00 §3.1 树] chat 域行逐字一致）。
+
+`demo/demo13/runtime/chat/OrderInfo.java`：
 
 ```java
-package com.group.agent.config;
+package demo.demo13.runtime.chat;
 
-import com.group.agent.tool.OrderTools;
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
-import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.chat.memory.MessageWindowChatMemory;
-import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
-import org.springframework.ai.tool.ToolCallbackProvider;   // Spring AI 2.0.0 真实包
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
+// 订单信息（不可变 record；record+Jackson 是本项目载荷的唯一形态，禁手写 JSON 字符串）
+public record OrderInfo(String orderId, double amount, String status) {}
+```
 
-@Configuration
-public class AgentConfig {
+`demo/demo13/runtime/chat/repository/OrderRepository.java`：
 
-    @Bean
-    public ChatMemory chatMemory() {
-        // 官方仅 InMemory / Jdbc 两类仓库；v0 用内存，v1 换成事件溯源
-        return MessageWindowChatMemory.builder()
-                .chatMemoryRepository(new InMemoryChatMemoryRepository())
-                .build();
+```java
+package demo.demo13.runtime.chat.repository;
+
+import demo.demo13.runtime.chat.OrderInfo;
+
+import org.springframework.stereotype.Repository;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+@Repository
+public class OrderRepository {
+
+    // v0 用内存 map 模拟数据源，v2 换成能力缝（可切远程）
+    private final Map<String, OrderInfo> store = new ConcurrentHashMap<>();
+
+    public OrderRepository() {
+        store.put("ORD-001", new OrderInfo("ORD-001", 199.0, "已发货"));
+        store.put("ORD-002", new OrderInfo("ORD-002", 599.0, "待支付"));
     }
 
-    @Bean
-    public ChatClient chatClient(ChatClient.Builder builder,
-                                 ChatMemory memory,
-                                 ToolCallbackProvider toolCallbackProvider) {
-        return builder
-                .defaultSystem("你是订单助手，只能回答订单相关问题。")
-                .defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())   // Spring AI 2.0.0：无 public 构造器
-                .defaultToolCallbacks(toolCallbackProvider)   // ToolCallbackProvider 走 defaultToolCallbacks（javap 实证 Builder 方法）
-                .build();
+    public OrderInfo findById(String orderId) {
+        return store.get(orderId);
     }
 }
 ```
 
-### 3.5 工具 `OrderTools.java` + `OrderInfo.java` + `OrderRepository.java`
+`demo/demo13/runtime/chat/tools/OrderTools.java`：
 
 ```java
-package com.group.agent.tool;
+package demo.demo13.runtime.chat.tools;
+
+import demo.demo13.runtime.chat.OrderInfo;
+import demo.demo13.runtime.chat.repository.OrderRepository;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -205,71 +238,194 @@ public class OrderTools {
 }
 ```
 
-```java
-package com.group.agent.tool;
+**✅ 立即验证**（重启应用，确认三个 Bean 都被扫描注册）：
 
-// 订单信息（不可变 record）
-public record OrderInfo(String orderId, double amount, String status) {}
+```bash
+curl -s http://localhost:8081/actuator/beans | grep -o 'orderTools\|orderRepository' | sort -u
+# 预期输出：
+# orderRepository
+# orderTools
 ```
 
+失败排查：grep 无输出 → Bean 没被扫到（启动类是否在 `demo.demo13` 包根；`runtime/chat/tools`、`repository` 目录名与包名是否逐字一致）。
+
+---
+
+### 步骤 3：chat 域·装配（ChatMemory + ChatClient，换接口①③留名）
+
+**为什么**（三问）：①`AgentConfig` 是干什么的？——chat 域自己的装配类（配置类跟随所属域的 `config/`，不存在根级统一 config），装配两样东西：`ChatMemory`（会话记忆仓库，**换接口①**：v1 整个换掉它的事件溯源实现）与 `ChatClient`（模型调用单例，**换接口③**：v6 拆 LLM 网关时业务侧只换 URL 不换它）。②为什么此刻需要？——步骤 4 的 ChatService 即将消费 ChatClient；记忆 Bean 也必须在 ChatClient 装配前就绪（构造参数注入）。③为什么这么写？——三个 API 细节都是 javap 实证过的真实形态：`MessageWindowChatMemory.builder().chatMemoryRepository(new InMemoryChatMemoryRepository())` 显式内存仓库（官方 2.0.0 仅内存仓库，PG/Redis 仓库是更高版本才有，本地 jar 不存在）；`MessageChatMemoryAdvisor.builder(memory).build()`（2.0.0 无 public 构造器）；`defaultToolCallbacks(toolCallbackProvider)`（`ToolCallbackProvider` 走 Builder 的 defaultToolCallbacks 方法）——**换接口②**（`@Tool` 经 Provider 收敛）在这里留名，v3 在工具与模型之间插入 `ToolCallingManager` 装饰器。
+
+`demo/demo13/runtime/chat/config/AgentConfig.java`：
+
 ```java
-package com.group.agent.tool;
+package demo.demo13.runtime.chat.config;
 
-import org.springframework.stereotype.Repository;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import demo.demo13.runtime.chat.tools.OrderTools;
 
-@Repository
-public class OrderRepository {
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.ai.tool.ToolCallbackProvider;   // Spring AI 2.0.0 真实包
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
-    // v0 用内存 map 模拟数据源，v2 换成能力缝（可切远程）
-    private final Map<String, OrderInfo> store = new ConcurrentHashMap<>();
+@Configuration
+public class AgentConfig {
 
-    public OrderRepository() {
-        store.put("ORD-001", new OrderInfo("ORD-001", 199.0, "已发货"));
-        store.put("ORD-002", new OrderInfo("ORD-002", 599.0, "待支付"));
+    @Bean
+    public ChatMemory chatMemory() {
+        // 官方仅 InMemory 仓库（Jdbc/Redis 仓库是更高版本才有，本地 jar 不存在）；v0 用内存，v1 换事件溯源
+        return MessageWindowChatMemory.builder()
+                .chatMemoryRepository(new InMemoryChatMemoryRepository())
+                .build();
     }
 
-    public OrderInfo findById(String orderId) {
-        return store.get(orderId);
+    @Bean
+    public ChatClient chatClient(ChatClient.Builder builder,
+                                 ChatMemory memory,
+                                 ToolCallbackProvider toolCallbackProvider) {
+        return builder
+                .defaultSystem("你是订单助手，只能回答订单相关问题。")
+                .defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())   // Spring AI 2.0.0：无 public 构造器
+                .defaultToolCallbacks(toolCallbackProvider)   // ToolCallbackProvider 走 defaultToolCallbacks（javap 实证 Builder 方法）
+                .build();
     }
 }
 ```
 
-### 3.6 `ChatController.java`（对话 + 流式）
+> `ToolCallbackProvider` 参数由 Spring 自动装配：`OrderTools` 上的 `@Tool` 方法会被自动配置收集为一个 `ToolCallbackProvider` Bean——这就是「`@Tool` 暴露需显式 Provider」纪律在 Boot 自动配置下的零代码兑现；v3 篇接管工具执行时会在它外面包一层 `ToolCallingManager`。
+
+**✅ 立即验证**（重启应用，确认两个 Bean 就位）：
+
+```bash
+curl -s http://localhost:8081/actuator/beans | grep -o 'chatMemory\|chatClient' | sort -u
+# 预期输出：
+# chatClient
+# chatMemory
+```
+
+失败排查：grep 无 chatClient → `ChatClient.Builder` 注入失败（spring-ai-starter-model-openai 依赖或 yaml 的 `spring.ai.openai.*` 段缺失，启动日志会有明确报错）。
+
+---
+
+### 步骤 4：chat 域·对话闭环（HTTP → ChatService → ChatClient）
+
+**为什么**（三问）：①两件是干什么的？——`ChatService` 持有对话业务（组 Prompt、传会话键、调模型），`ChatController` 是最薄壳（只做参数接收与转发；挂 `@RestController` 的类一律 `XxxController`）。②为什么此刻需要？——v0 主链的最后两块：没有它们，模型能力无法被 curl 触达。③为什么这么写？——请求体用 record `ChatRequest`（Jackson 反序列化，禁手写 JSON）；会话键经 `advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))` 随请求绑定——记忆 Advisor 已在步骤 3 `defaultAdvisors` 全局挂好，这里只需告诉它"本轮属于哪个会话"；本步先做一次性对话（`call()`），流式留给步骤 5 增量（一个类一次只长一段，每步都有可验证的产出）。
+
+`demo/demo13/runtime/chat/service/ChatService.java`：
 
 ```java
-package com.group.agent.web;
+package demo.demo13.runtime.chat.service;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.web.bind.annotation.*;
-import reactor.core.publisher.Flux;
+import org.springframework.stereotype.Service;
 
-@RestController
-@RequestMapping("/api")
-public class ChatController {
+/** 对话业务：v0 的全部对话逻辑所在（Controller 只转发）。 */
+@Service
+public class ChatService {
 
-    private final ChatClient chatClient;
+    private final ChatClient client;
 
-    public ChatController(ChatClient chatClient) {
-        this.chatClient = chatClient;
+    public ChatService(ChatClient client) {
+        this.client = client;
     }
 
-    // 一次性对话
-    @PostMapping("/chat")
-    public String chat(@RequestParam String sessionId, @RequestBody String message) {
-        return chatClient.prompt()
+    /** 一次性对话：CONVERSATION_ID 把本轮绑定到会话（记忆 Advisor 全局已挂，见 AgentConfig）。 */
+    public String ask(String sessionId, String message) {
+        return client.prompt()
+                .user(message)
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))
+                .call()
+                .content();
+    }
+}
+```
+
+`demo/demo13/runtime/chat/controller/ChatController.java`：
+
+```java
+package demo.demo13.runtime.chat.controller;
+
+import demo.demo13.runtime.chat.service.ChatService;
+
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/demo13/chat")
+public class ChatController {
+
+    private final ChatService chat;
+
+    public ChatController(ChatService chat) {
+        this.chat = chat;
+    }
+
+    public record ChatRequest(String sessionId, String message) {}
+
+    @PostMapping
+    public String chat(@RequestBody ChatRequest req) {
+        return chat.ask(req.sessionId(), req.message());
+    }
+}
+```
+
+**✅ 立即验证**：
+
+```bash
+curl -s -X POST "http://localhost:8081/demo13/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"sessionId":"s1","message":"订单 ORD-001 金额多少"}'
+# 预期输出（模型经 query_order 工具拿到 OrderRepository 数据后作答，措辞因模型而异）：
+# 订单 ORD-001 的金额是 199.0 元，目前状态为"已发货"。
+```
+
+失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo13` 包根）；回答里没有金额 → 模型没触发工具（确认 `/actuator/beans` 里有 chatClient，且 `defaultToolCallbacks` 已挂；观察日志中的工具调用记录）。
+
+---
+
+### 步骤 5：流式对话 + 会话连续（ChatService/ChatController 增量演化）
+
+**为什么**（三问）：①增量是干什么的？——`stream` 方法（`Flux<String>` 增量 token）与 `/stream` SSE 端点，兑现 v0 验收第 2/4 条（会话连续/流式）。②为什么此刻需要？——一次性对话已验证模型与工具链路正确，流式与连续性是**同一链路上的两种消费形态**，放一步验证不打断节奏。③为什么这么写？——`.stream().content()` 天然产出 `Flux<String>` 增量，SSE 由 `produces = TEXT_EVENT_STREAM_VALUE` 兑现（WebFlux 原生，无需额外封装）；两法共用同一段 `advisors(param(CONVERSATION_ID))` 会话绑定——第二问不带订单号也能答对，靠的就是同一个 sessionId 让记忆 Advisor 取回第一轮历史。
+
+`demo/demo13/runtime/chat/service/ChatService.java` **整类替换为**（新增 stream 方法；ask 与既有逻辑逐字保留）：
+
+```java
+package demo.demo13.runtime.chat.service;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.stereotype.Service;
+
+import reactor.core.publisher.Flux;
+
+/** 对话业务：v0 的全部对话逻辑所在（Controller 只转发）。 */
+@Service
+public class ChatService {
+
+    private final ChatClient client;
+
+    public ChatService(ChatClient client) {
+        this.client = client;
+    }
+
+    /** 一次性对话：CONVERSATION_ID 把本轮绑定到会话（记忆 Advisor 全局已挂，见 AgentConfig）。 */
+    public String ask(String sessionId, String message) {
+        return client.prompt()
                 .user(message)
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))
                 .call()
                 .content();
     }
 
-    // 流式对话（SSE）
-    @PostMapping(value = "/chat/stream", produces = "text/event-stream")
-    public Flux<String> chatStream(@RequestParam String sessionId, @RequestBody String message) {
-        return chatClient.prompt()
+    // ★ 本步新增：流式对话方法（步骤 4 版本只有 ask）——与 ask 同一段会话绑定，消费形态从 call 换 stream
+    public Flux<String> stream(String sessionId, String message) {
+        return client.prompt()
                 .user(message)
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))
                 .stream()
@@ -278,85 +434,108 @@ public class ChatController {
 }
 ```
 
-> ⚠️ `ChatMemory.CONVERSATION_ID` 由 `import org.springframework.ai.chat.memory.ChatMemory;` 提供（已并入上文 import；若你的包结构拆分文件，按需保留该 import）。
+`demo/demo13/runtime/chat/controller/ChatController.java` **整类替换为**（新增 `/stream` SSE 端点；chat 端点逐字保留）：
 
-### 3.7 运行
+```java
+package demo.demo13.runtime.chat.controller;
 
-```sh
-export DEEPSEEK_API_KEY=sk-xxx
-mvn spring-boot:run -Dspring-boot.run.profiles=eventsrc
-# 测试：
-# curl -X POST "http://localhost:8081/api/chat?sessionId=s1" -H "Content-Type: text/plain" -d "订单 ORD-001 金额多少"
-# curl -X POST "http://localhost:8081/api/chat/stream?sessionId=s1" -H "Content-Type: text/plain" -d "刚才那个订单状态呢"
+import demo.demo13.runtime.chat.service.ChatService;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Flux;
+
+@RestController
+@RequestMapping("/demo13/chat")
+public class ChatController {
+
+    private final ChatService chat;
+
+    public ChatController(ChatService chat) {
+        this.chat = chat;
+    }
+
+    public record ChatRequest(String sessionId, String message) {}
+
+    @PostMapping
+    public String chat(@RequestBody ChatRequest req) {
+        return chat.ask(req.sessionId(), req.message());
+    }
+
+    // ★ 本步新增：SSE 流式端点（步骤 4 版本只有 chat）
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> chatStream(@RequestBody ChatRequest req) {
+        return chat.stream(req.sessionId(), req.message());
+    }
+}
 ```
 
-### 3.8 本节测试与验证（完整代码：对话 / 工具 / 流式）
-
-**前置条件**：按 §3.1~§3.7 手写 pom / yml / 启动类 / AgentConfig / OrderTools+OrderInfo+OrderRepository / ChatController；`DEEPSEEK_API_KEY` 已 export；应用 `mvn spring-boot:run -Dspring-boot.run.profiles=eventsrc` 启动成功（无 `BeanDefinitionOverrideException`）。
-
-**材料——两个叠加测试的 curl**：
+**✅ 立即验证**（流式 + 会话连续：第二问不带订单号）：
 
 ```bash
-# A：一次性对话（会话 s1）
-curl -X POST "http://localhost:8081/api/chat?sessionId=s1" -H "Content-Type: text/plain" -d "订单 ORD-001 金额多少"
-# B：流式 + 会话连续（同 sessionId=s1，第二问不带订单号）
-curl -X POST "http://localhost:8081/api/chat/stream?sessionId=s1" -H "Content-Type: text/plain" -d "刚才那个订单状态呢"
+curl -N -X POST "http://localhost:8081/demo13/chat/stream" \
+  -H "Content-Type: application/json" \
+  -d '{"sessionId":"s1","message":"刚才那个订单状态呢"}'
+# 预期输出（SSE 增量多段，内容因模型而异；关键是"已发货"被分多段送达——流式+上下文双兑现）：
+# data:它
+# data:目前
+# data:处于
+# data:"已发货"
+# data:状态。
 ```
 
-**步骤与断言**：
+失败排查：答不出状态 → sessionId 与步骤 4 的 `s1` 不一致（记忆按会话键隔离，换键即失忆）；不是 SSE 多段而是一次整段 → `produces` 漏了 `TEXT_EVENT_STREAM_VALUE`，或 curl 没加 `-N`（禁缓冲）。
 
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 启动运行（§3.7 材料命令） | `spring-boot:run` 无启动异常；日志无 `BeanDefinitionOverrideException`（无手写同名 bean） |
-| 2 | 材料 A：一次性对话「订单 ORD-001 金额多少」 | 返回订单金额 199 元与状态「已发货」（`OrderRepository` 已预置 ORD-001） |
-| 3 | 材料 B：`/chat/stream` 第二问「刚才那个订单状态呢」 | 模型能结合上下文答出 ORD-001 状态（会话连续，靠 `MessageChatMemoryAdvisor` + 同 sessionId） |
-| 4 | 材料 B 响应 | 流式返回增量 token（SSE 多段 output，非一次性整体返回） |
-| 5 | 观测意图 | 说「查订单」时模型触发 `query_order` 工具（日志/流式过程可见工具调用） |
+---
 
-**失败排查**：①启动 `BeanDefinitionOverrideException`→§3.4 手写了 `vectorStore`/`chatMemory` 等与自动配置同名 bean，删掉手写 bean 或核对命名；②ORD-001 查不到→`OrderRepository` 构造里未 put ORD-001，或 `queryOrder` 的 `@ToolParam` 描述让模型没传对单号；③第二问答不对→sessionId 没统一（`ChatMemory.CONVERSATION_ID` 未随请求绑定），或 §3.6 `ChatController` 两端点 sessionId 传递不一致；④不流式→`/chat/stream` 未用 `produces = "text/event-stream"` 或 `@RequestBody` 取不到 message。
+### 步骤 6：验收矩阵与 v0 收口
 
-## 4. ADR 演进决策
+**为什么**（三问）：①这步是干什么的？——把 §1.3 四条验收逐条对着 curl 出口勾掉，再跑一遍重启回归（内存会话重启即失是**预期行为**，它正是 v1 事件溯源要解决的第一痛点）。②为什么此刻需要？——铁律六"每迭代先跑量化验收再进下一步"；v0 的痛点清单是 v1-v6 迭代的需求输入。③为什么这么写？——验收只走 curl/日志/actuator 三出口，外加两项人工核对清单（换接口留名 + 依赖规则，静态纪律放清单人工核对）。
 
-### ADR 013-03：v0 允许「正确架构缺席」，但必须埋下三个换接口
-- **决策**：v0 用最直白实现，但三个换接口在代码里留名——① 会话收敛到 `ChatMemory` 接口（v1 换事件溯源实现）② 工具收敛到 `@Tool` + `ToolCallbackProvider`（v3 加 `ToolCallingManager` 装饰器）③ LLM 收敛到 `ChatClient`（v6 拆 LLM 网关）
-- **取舍理由**：接口名先立、实现后换——让后续迭代有抓手又不破坏最小 demo
+| # | 验收项 | 标准 | 验证出口 |
+|---|--------|------|---------|
+| 1 | 对话 + 工具 | 「订单 ORD-001 金额多少」返回 199.0 与已发货 | 步骤 4 curl |
+| 2 | 工具注册 | 「查订单」意图触发 `query_order`（日志/流式过程可见工具调用） | 步骤 4/5 |
+| 3 | 会话连续 | 同 sessionId 第二问「刚才那个订单状态呢」答对 | 步骤 5 curl |
+| 4 | 流式 | `/stream` 返回 SSE 多段增量 | 步骤 5 curl |
+| 5 | 重启回归 | 重启后重跑步骤 4/5 仍 PASS（会话清空属预期——痛点 1） | 本步回归 |
 
-### 4.1 本节核对（ADR 013-03）
+**✅ 立即验证**（重启应用后回归抽检）：
 
-- [ ] 三条换接口（ChatMemory / @Tool+ToolCallbackProvider / ChatClient）能在代码里确凿指认（import 与字段类型），找不到即 FAIL
-- [ ] 三个换接口分别说得出后续替换者（事件溯源实现 / ToolCallingManager 装饰器 / LLM 网关）与其所在迭代（v1/v3/v6）
+```bash
+curl -s -X POST "http://localhost:8081/demo13/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"sessionId":"s-r","message":"订单 ORD-002 多少钱"}'
+# 预期输出（重启后工具链路不受影响；会话从零开始）：
+# 订单 ORD-002 的金额是 599.0 元，状态为"待支付"。
+```
 
-### 4.2 全篇回归（轻量）——再对照 §2 四条验收一键抽查
+**人工核对清单**（验收前过一遍，违反任意一条即回改）：
 
-| # | 操作 | 预期（PASS 判据） |
-|---|------|------------------|
-| 1 | 重启应用，重跑 §3.8 材料 A | 对话 + 工具仍一次答对（入库幂等不报错；v0 无持久化，重启后会话清空属预期） |
-| 2 | 重跑 §3.8 材料 B（流式 + 会话连续） | 流式增量 token 可见；同 sessionId 第二问仍能续上下文 |
+- [ ] 三个换接口在代码里确凿可指认：`ChatMemory`（AgentConfig Bean，v1 替换）、`@Tool` + `ToolCallbackProvider`（OrderTools + AgentConfig 注入，v3 加装饰器）、`ChatClient`（AgentConfig Bean，v6 拆网关）
+- [ ] `chat/` 域内无跨域 import（v0 只有 chat 一个域）；所有类落位与 [00 §3.1 树] chat 域行逐字一致
+- [ ] `grep -rn "@Test\|junit" src/` 零命中（验证只走 curl / grep 日志 / actuator 三出口）
+- [ ] 所有 `@RestController` 类名以 `Controller` 结尾、业务类以 `Service` 结尾、装配类以 `Config` 结尾；端点带 `/demo13` 前缀
 
-> 至此 v0 验收闭环：对话/工具/会话连续/流式四条（§2）已被 §3.8 本节验证覆盖，此处仅做重启后再验的回归抽检。
+失败排查：回归 500 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 3 装配）；`/actuator/beans` 404 → pom 缺 actuator 端点暴露配置（boot 4.1 默认仅 health，验证用可临时加 `management.endpoints.web.exposure.include: beans` 到 `application-demo13.yaml`，收口后删除）。
 
-## 5. 验收与已知痛点
+---
 
-**验收**：对话正确、会话连续、工具触发、流式可见。
+## 4. v0 的痛点（演进的真实驱动力）
 
-**已知痛点（供 v1 决策）**：
-1. 会话在内存，重启即失，审计无法回放
-2. 工具直连内存 map，换后端要改工具代码
-3. 工具执行无策略位——`ToolCallingManager` 是 v3 要包装的拦截点
-4. Token 用量无从得知
+跑通之后真实痛点浮现：
 
-### 5.1 本节核对（验收与已知痛点）
+1. **会话在内存，重启即失**——审计无法回放，崩溃后上下文丢失（→ v1 事件溯源，02 篇）
+2. **工具直连内存 map**——换后端要改工具代码（→ v3 能力缝，03 篇）
+3. **工具执行无策略位**——审批/超时/沙箱没有统一拦截点（`ToolCallingManager` 是 v4 要包装的位置，05 篇）
+4. **Token 用量无从得知**——成本说不清（→ v6 计量归因，07 篇）
 
-- [ ] 验收四条（对话正确/会话连续/工具触发/流式可见）与 §2 验收表一致；已知痛点四条与 §2 的"明确不做"和 ADR 013-03 的三个换接口呼应（痛点 1→v1、痛点 2→v3、痛点 3→ToolCallingManager、痛点 4→v6）
-- [ ] 能说出每个痛点分别被哪篇迭代解决（02/03/05/07）
+这四条与 §1.2 的三个换接口一一呼应（痛点 1↔ChatMemory、痛点 2↔@Tool、痛点 3↔ToolCallingManager、痛点 4↔ChatClient 收口）。
 
-## 6. 验收对照
-
-| 验收项 | 标准 | 状态 |
-|--------|------|------|
-| 对话 + 工具 | 一次「查订单」对话正确返回订单数据（§3.8 材料 A） | ☐ |
-| 会话连续 | 第二问「刚才那个订单金额多少」能答对（§3.8 材料 B） | ☐ |
-| 工具注册 | 「查订单」意图下正确触发 `@Tool`（§3.8 材料 A 含工具调用） | ☐ |
-| 流式 | 前端收到增量 token（§3.8 材料 B SSE） | ☐ |
+**本节核对**：验收四条（对话+工具/工具注册/会话连续/流式）与 §1.3 表一致；痛点四条能分别指出解决篇目（02/03/05/07）。
 
 > **定位回顾**：v0 是「故意不完美」的地基。下一站 [02-事件溯源会话日志]——用事件溯源解决痛点 1。
