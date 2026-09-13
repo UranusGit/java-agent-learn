@@ -2,7 +2,7 @@
 
 > **定位**：从零搭起参考后端 + agent-console 前端两套工程，跑通第一条"输入 → SSE → 打字机输出"链路。本篇只有单会话、无历史、无工具可视化——**刻意保持最小**，为后续迭代留足演进空间。**本篇是全项目「学习态」的锚点：后端一个包 `demo.demo04`、单应用、端口 8081、单 profile `demo04`**（与 [00-需求分析与架构设计 §6.2] 一致）。
 >
-> **本篇组织 = 步骤流**：8 个步骤，每步一小段代码（每块 ≤50 行）+ `✅ 立即验证`（后端 curl + 预期输出；前端 tsc 编译 + 浏览器操作）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现。
+> **本篇组织 = 后端步骤流（步骤 1-3，手抄）+ 前端生成提示词（v1，复制投喂大模型）**（2026-09-13 前端分工裁定：前端不由用户手抄，[CLAUDE.md 前端分工铁律]）。后端每步 ≤50 行代码 + `✅ 立即验证`；前端以提示词生成后按验收清单核对。
 >
 > 「遇到阻塞？→ [教程 03-React前端与AgenticUI/00-React入门与现代前端工程 §4 Vite 工程]、[教程 03-React前端与AgenticUI/02-React与SSE流式UI §1 fetch+ReadableStream]、[教程 02-SpringAI核心机制/06-SSE流式通信]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
@@ -41,15 +41,9 @@ agent-console-backend/                        # 参考后端：独立 Maven 工�
         ├── application-demo04.yaml           # 步骤 1：业务配置（8081 + DeepSeek + file: static-locations）
         └── static/demo04/                    # 步骤 1 产生（**构建产物目录，非手写**）：npm run build 直出于此，
                                               #   Boot 同源托管 http://localhost:8081/demo04/（方案 B，见 vite outDir）
-agent-console/                                # 前端：Vite + React 19 + TS（产物直出 ../agent-console-backend，自身无 dist/）
-└── src/
-    ├── types/events.ts                       # 步骤 2：事件契约 TS 侧（与 Java 逐一对齐）
-    ├── services/sse.ts                       # 步骤 4：fetch+RS 消费 SSE + 帧解析
-    ├── hooks/useChatStream.ts                # 步骤 5：本地流式层（rAF 批量缓冲 + 取消）
-    ├── components/                           # 步骤 6：ChatInput / LiveOutput / ErrorBanner
-    ├── App.tsx                               # 步骤 7：根组件接线
-    └── main.tsx                              # 步骤 7：应用入口
 ```
+
+> **前端不手抄（2026-09-13 裁定，[CLAUDE.md 前端分工铁律]）**：`agent-console/` 前端工程由大模型结合你手写的后端逻辑生成——本篇及后续各篇的"前端步骤"定位是**生成契约 + 验收清单**（契约 = 后端真实端点与事件协议；架构要求见各篇"为什么"；验收 = 各步浏览器判据），前端源码结构由生成方决定，**本体系文档不再给出前端手抄目录树**。
 
 ## 2. 动手前：工程基线确认（2 分钟）
 
@@ -228,60 +222,7 @@ record TokenUsage(int promptTokens, int completionTokens) {}
 
 > 注：Jackson 3（Boot 4.1 的 `tools.jackson`）的多态注解仍在 `com.fasterxml.jackson.annotation` 包（本地 jackson-annotations 2.21 jar 实证；databind 3.1.4 的 pom 注释原文"Annotations remain at Jackson 2.x group id"）。`include()` 默认 `As.PROPERTY`，所以只需显式给 `use` 与 `property`。
 
-`agent-console/src/types/events.ts`（TS 侧契约，完整文件照抄——与上面 12 个 record 逐一对齐）：
-
-```ts
-// types/events.ts —— 前后端事件契约的 TypeScript 侧（单一来源）
-// 与后端 AgentEvent sealed interface 一一映射；id 单调递增，供断点恢复去重。
-
-export interface BaseEvent {
-  id: number;      // 会话级单调递增
-  ts: number;      // 毫秒时间戳
-}
-
-export type AgentEvent =
-  // —— Agent 生命周期 ——
-  | (BaseEvent & { type: 'round_start'; roundId: string })
-  // —— 思考过程（默认折叠渲染，迭代二接入）——
-  | (BaseEvent & { type: 'thought_start'; thoughtId: string })
-  | (BaseEvent & { type: 'thought_delta'; thoughtId: string; content: string })
-  | (BaseEvent & { type: 'thought_end'; thoughtId: string })
-  // —— 工具调用（迭代二接入）——
-  | (BaseEvent & {
-      type: 'tool_start';
-      toolCallId: string;
-      name: string;
-      args: Record<string, unknown>;        // 后端已脱敏
-      parallelGroup?: number;               // 同组并行工具，前端排成一行
-    })
-  | (BaseEvent & { type: 'tool_progress'; toolCallId: string; message: string })
-  | (BaseEvent & {
-      type: 'tool_end';
-      toolCallId: string;
-      status: 'success' | 'error';
-      resultPreview?: string;               // 截断的结果摘要，不是完整数据
-      durationMs: number;
-    })
-  // —— HITL 审批（迭代二/三接入）——
-  | (BaseEvent & {
-      type: 'approval_request';
-      approvalId: string;
-      toolCallId: string;
-      action: string;
-      reason: string;
-      riskLevel: 'medium' | 'high';
-    })
-  | (BaseEvent & { type: 'approval_resolved'; approvalId: string; approved: boolean })
-  // —— 输出与终结（v1 消费）——
-  | (BaseEvent & { type: 'token'; content: string })
-  | (BaseEvent & {
-      type: 'round_end';
-      roundId: string;
-      usage: { promptTokens: number; completionTokens: number };
-      finishReason: 'stop' | 'tool_loop_budget' | 'cancelled' | 'awaiting_approval' | 'error';
-    })
-  | (BaseEvent & { type: 'error'; code: string; message: string; recoverable: boolean });
-```
+> **TS 侧契约不手抄**（[CLAUDE.md 前端分工铁律]）：TS 可辨识联合由前端生成时**直接从下方 Java sealed 契约推导**（12 record 与 permits 一一对应、`id`/`ts` 两翼都有），本篇提示词（见步骤 3 之后）已把该要求写进生成规格——契约的单一来源就是 `AgentEvent.java`。
 
 **✅ 立即验证**：
 
@@ -447,399 +388,48 @@ data:{"type":"round_end","id":8,"ts":1757150001200,"roundId":"r-3f2a81c0","usage
 
 ---
 
-### 步骤 4：前端 SSE 消费封装（fetch + ReadableStream）
+### 前端生成提示词 v1（复制即用——连同你的后端 `AgentEvent.java`、`ChatController.java` 一起投喂给大模型）
 
-**为什么**：浏览器原生 `EventSource` 只支持 GET、不能带 POST body 与自定义头——对话请求必须 POST，所以用 `fetch` + `ReadableStream` 自研封装（ADR 见 [00 §2 选型表]）。`services/sse.ts` 是**架构角色**为"连接层"的唯一文件（**为什么此刻**：后端 SSE 已通，前端需要一个不依赖 React 的纯函数层把它读进来）；**为什么这么写**：① `TextDecoder(stream: true)` 处理跨 chunk 的多字节中文——一个"你"字的两半落在两个 chunk 里也能正确解码；② `parseSSE` 按"空行分隔帧、`data:` 行拼接"解析，**半条事件留到下一个 chunk**（remainder 缓冲）——这是流解析最常见的翻车点；③ 单帧 JSON 解析失败只跳过该帧，流不整体崩溃；④ 帧解析是模块内私有函数，外界只认识 `streamChat`——暴露面最小。
+```text
+你是资深 React 前端工程师。为我生成一个 Agent 控制台前端工程 agent-console/（Vite + React 19 + TypeScript strict），对接我手写的 WebFlux 后端（代码附后）。要求如下：
 
-`agent-console/src/services/sse.ts`（完整文件）：
+【工程形态（必须逐条满足）】
+1. vite.config.ts：plugins=[react()]；base:'/demo04/'；build.outDir='../agent-console-backend/src/main/resources/static/demo04'，emptyOutDir:true。不用 dev server/代理。
+2. 路由与入口：index.html 的 lang="zh-CN"、标题"Agent 控制台"；main.tsx 用 StrictMode + createRoot。
+3. 发布节奏：npm run build 产物直出后端 static，浏览器访问 http://localhost:8081/demo04/。
 
-```ts
-// services/sse.ts —— fetch + ReadableStream 消费 SSE
-import type { AgentEvent } from '../types/events';
+【后端契约（唯一后端端点）】
+POST /demo04/chat，请求体 {"sessionId":string,"message":string}，响应 text/event-stream。
+每帧 SSE：id 行 = 事件 id（单调递增）；data 行 = 事件 JSON，type 字段取值 12 种
+（round_start/thought_start/thought_delta/thought_end/tool_start/tool_progress/tool_end/
+approval_request/approval_resolved/token/round_end/error）——以我附的 AgentEvent.java 为准，
+在 src/types/events.ts 写出与之一一对应的 TS 可辨识联合（BaseEvent 含 id:number、ts:number）。
+v1 只需消费 token/round_end/error 三种，其余类型必须能安全跳过（switch 穷尽）。
 
-export interface StreamHandlers {
-  onEvent: (event: AgentEvent) => void;
-  onDone: () => void;
-  onError: (error: Error) => void;
-}
+【架构约束】
+1. 连接层 src/services/sse.ts：用 fetch + ReadableStream 消费（禁止 EventSource——它不支持 POST）；
+   TextDecoder stream:true 处理跨 chunk 多字节中文；按空行分帧、半条事件留缓冲到下一 chunk；
+   单帧坏 JSON 跳过不崩流；帧解析为模块内私有函数，对外只暴露 streamChat(request, handlers, signal)。
+2. 本地流式层 hooks/useChatStream.ts：token 先进 ref 缓冲，requestAnimationFrame 每帧最多合并
+   一次 setState（禁止逐 token setState）；AbortController 放 ref 支持取消；onError 里
+   err.name==='AbortError' 直接 return（主动取消不是错误）；卸载时 abort + 冲刷缓冲。
+3. 组件三件套（纯展示、不认识 fetch）：ChatInput（受控输入，Enter 发送/Shift+Enter 换行，
+   流式中"发送"变"停止"，空内容守卫）、LiveOutput（流式时渲染光标）、ErrorBanner（role="alert"，
+   带重试按钮，重试重发上一条消息——上一条存 ref 不是 state）。
+4. App.tsx 只做接线。组件零直接 fetch（fetch 只许出现在 services/）。
 
-export async function streamChat(
-  request: { sessionId: string; message: string },
-  handlers: StreamHandlers,
-  signal: AbortSignal,
-): Promise<void> {
-  const response = await fetch('/demo04/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
-    body: JSON.stringify(request),          // 契约对象经序列化产出，不手写 JSON 字符串
-    signal,
-  });
-  if (!response.ok || !response.body) {
-    throw new Error(`HTTP ${response.status}`);
-  }
+【验收清单（生成后我逐条核对，全部要过）】
+1. npm run build 零错误；http://localhost:8081/demo04/ 打开无 Console 报错。
+2. 发"你好"：打字机逐组输出；Network 里 demo04/chat 为 POST，末帧 round_end。
+3. 空内容连按 Enter 不发送。
+4. 流式中点"停止"：立即定格、无错误横幅、请求状态 canceled。
+5. 长中文输出无乱码字符。
+6. 停后端再发消息：错误横幅 + 重试；重启后端点重试：重发的是上一条原话。
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8'); // stream:true 处理跨 chunk 多字节中文
-  let buffer = '';
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const { parsed, remainder } = parseSSE(buffer);
-    buffer = remainder;                     // 半条事件留到下一个 chunk
-    for (const event of parsed) handlers.onEvent(event);
-  }
-  handlers.onDone();
-}
-
-/** SSE 帧切分：事件以空行分隔；data: 行拼接后反序列化为 AgentEvent。 */
-function parseSSE(buffer: string): { parsed: AgentEvent[]; remainder: string } {
-  const parsed: AgentEvent[] = [];
-  const frames = buffer.split('\n\n');
-  const remainder = frames.pop() ?? '';     // 最后一段可能不完整，留待下个 chunk
-  for (const frame of frames) {
-    let data = '';
-    for (const line of frame.split('\n')) {
-      if (line.startsWith(':')) continue;               // 心跳注释行
-      if (line.startsWith('data:')) data += line.slice(5).trim();
-    }
-    if (data) {
-      try {
-        parsed.push(JSON.parse(data) as AgentEvent);
-      } catch {
-        // 单帧坏数据忽略——流不能因一帧坏数据整体崩溃
-      }
-    }
-  }
-  return { parsed, remainder };
-}
+生成完整可运行代码，文件路径标注清楚。
 ```
 
-**✅ 立即验证**：
-
-```bash
-npx tsc -b
-# 预期：无任何输出（零类型错误）
-```
-
-失败排查：tsc 报 `parseSSE` 未使用 → 函数签名或调用处抄漏；报 fetch 类型错误 → `lib` 缺 `"DOM"`（tsconfig 按 [00 §6.4] 配置）。
-
----
-
-### 步骤 5：useChatStream Hook（本地流式层）
-
-**为什么**：组件不该直接认识 fetch——需要一个 Hook 把"连接事件流"翻译成"UI 状态"。**架构角色**：本地流式层（`text`/`status`/`error` 三态 + 发送/取消两个动作）。**为什么此刻**：连接层（步骤 4）就绪，渲染组件（步骤 6）需要状态来源，Hook 是两者的翻译官。**为什么这么写**：① token 高频到达，若每个 token 都 setState 一次，React 会按 token 频率连坐渲染——先攒进 `pendingRef`，`requestAnimationFrame` 每帧最多 flush 一次渲染（这是迭代一"三层状态"中本地层的雏形）；② 取消用 `AbortController` 存 ref，`AbortError` 在 `onError` 里静默分流——主动取消是正常操作路径，不是故障（ADR 04-02）；③ 卸载时 abort 连接 + 冲刷缓冲——StrictMode 双挂载下不泄漏连接；④ `sessionId` 写死 `'demo'` 是 v1 刻意最小，痛点在 §6 兑现。
-
-`agent-console/src/hooks/useChatStream.ts`（完整文件）：
-
-```ts
-// hooks/useChatStream.ts —— v1：本地 useState 版；迭代一升级 reducer
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { streamChat } from '../services/sse';
-import type { AgentEvent } from '../types/events';
-
-type Status = 'idle' | 'streaming' | 'done' | 'error';
-
-export function useChatStream() {
-  const [text, setText] = useState('');
-  const [status, setStatus] = useState<Status>('idle');
-  const [error, setError] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-
-  // rAF 批量缓冲：token 先进 ref，每帧最多一次渲染（防逐 token 连坐渲染）
-  const pendingRef = useRef<string[]>([]);
-  const rafRef = useRef<number | null>(null);
-
-  const flush = useCallback(() => {
-    if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
-    const chunk = pendingRef.current.join('');
-    pendingRef.current = [];
-    if (chunk) setText(prev => prev + chunk);
-  }, []);
-
-  const handleEvent = useCallback((e: AgentEvent) => {
-    switch (e.type) {
-      case 'token':
-        pendingRef.current.push(e.content);
-        if (rafRef.current === null) rafRef.current = requestAnimationFrame(flush);
-        break;
-      case 'round_end':
-        flush();
-        setStatus('done');
-        break;
-      case 'error':
-        flush();
-        setStatus('error');
-        setError(e.message);
-        break;
-      // thought/tool/approval 等事件 v1 不渲染（迭代二/三接入），此处安全跳过
-    }
-  }, [flush]);
-
-  const send = useCallback(async (message: string) => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setText(''); setStatus('streaming'); setError(null);
-    try {
-      await streamChat(
-        { sessionId: 'demo', message },       // v1 单会话写死，迭代一引入多会话
-        {
-          onEvent: handleEvent,
-          onDone: () => flush(),
-          onError: err => {
-            if (err.name === 'AbortError') return;   // 主动取消不是错误，静默分流
-            flush(); setStatus('error'); setError(err.message);
-          },
-        },
-        controller.signal,
-      );
-    } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-    }
-  }, [handleEvent, flush]);
-
-  // 卸载清理：abort 连接 + 冲刷缓冲
-  useEffect(() => () => { abortRef.current?.abort(); flush(); }, [flush]);
-
-  return { text, status, error, send, cancel: () => abortRef.current?.abort() };
-}
-```
-
-**✅ 立即验证**：
-
-```bash
-npx tsc -b
-# 预期：无任何输出（零类型错误）
-```
-
-失败排查：tsc 报 switch 不可达/类型收窄错 → `e.type` 的 case 值与 events.ts 联合不一致（契约先行：先改契约再改消费）。
-
----
-
-### 步骤 6：组件三件套（输入 / 输出 / 错误横幅）
-
-**为什么**：UI 拆成三个纯展示组件（**架构角色**：只消费 props 渲染、只通过回调上报，不认识 fetch）。**为什么此刻**：状态层（步骤 5）就绪，只差渲染出口。**为什么这么写**：① `ChatInput` 受控输入 + Enter 发送、Shift+Enter 换行，流式中"发送"换位为"停止"——同一输入区承载两种状态，避免布局跳动；② 空内容守卫在组件层（`!input.trim()` 直接 return）；③ `LiveOutput` 流式时渲染光标 span；`ErrorBanner` 挂 `role="alert"`——错误必须可被读屏播报（a11y 的最小实践，进阶篇 08 展开）。
-
-`agent-console/src/components/ChatInput.tsx`：
-
-```tsx
-import { useState } from 'react';
-
-interface ChatInputProps {
-  onSend: (text: string) => void;
-  streaming: boolean;
-  onCancel: () => void;
-}
-
-function ChatInput({ onSend, streaming, onCancel }: ChatInputProps) {
-  const [input, setInput] = useState('');
-
-  const submit = () => {
-    if (!input.trim()) return;
-    onSend(input.trim());
-    setInput('');
-  };
-
-  return (
-    <div className="chat-input">
-      <textarea
-        value={input}
-        onChange={e => setInput(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
-        }}
-        placeholder="输入你的问题，Enter 发送，Shift+Enter 换行"
-      />
-      {streaming
-        ? <button className="btn-stop" onClick={onCancel}>停止</button>
-        : <button onClick={submit}>发送</button>}
-    </div>
-  );
-}
-export default ChatInput;
-```
-
-`agent-console/src/components/LiveOutput.tsx`：
-
-```tsx
-interface LiveOutputProps {
-  text: string;
-  status: 'idle' | 'streaming' | 'done' | 'error';
-}
-
-function LiveOutput({ text, status }: LiveOutputProps) {
-  if (status === 'idle') return null;
-  return (
-    <div className="live-output">
-      <pre className="answer-text">{text}</pre>
-      {status === 'streaming' && <span className="caret" aria-hidden="true" />}
-    </div>
-  );
-}
-export default LiveOutput;
-```
-
-`agent-console/src/components/ErrorBanner.tsx`：
-
-```tsx
-interface ErrorBannerProps {
-  message: string;
-  onRetry: () => void;
-}
-
-function ErrorBanner({ message, onRetry }: ErrorBannerProps) {
-  return (
-    <div className="error-banner" role="alert">
-      <span>{message}</span>
-      <button onClick={onRetry}>重试</button>
-    </div>
-  );
-}
-export default ErrorBanner;
-```
-
-前端数据流（事件如何变成像素，步骤 7 联调时对照看）：
-
-```mermaid
-flowchart LR
-    subgraph Net["连接层 services/sse.ts"]
-        FETCH["fetch POST /demo04/chat"]
-        PARSE["parseSSE<br/>帧切分 + 反序列化"]
-    end
-    subgraph Hook["本地流式层 useChatStream"]
-        PEND["pendingRef token 缓冲"]
-        RAF["requestAnimationFrame<br/>每帧最多一次 flush"]
-        STATE["text / status / error"]
-    end
-    subgraph UI["组件层"]
-        LIVE["LiveOutput 打字机"]
-        BANNER["ErrorBanner"]
-        INPUT["ChatInput"]
-    end
-
-    INPUT -- "send / cancel" --> FETCH
-    FETCH --> PARSE
-    PARSE -- "token 事件" --> PEND
-    PARSE -- "error 事件 / HTTP 错误" --> BANNER
-    PEND --> RAF --> STATE --> LIVE
-
-    style Net fill:#e3f2fd
-    style Hook fill:#fff9c4
-    style UI fill:#e8f5e9
-```
-
-**✅ 立即验证**：
-
-```bash
-npx tsc -b
-# 预期：无任何输出（零类型错误）
-```
-
-失败排查：tsc 抛 props 类型错 → `LiveOutputProps.status` 联合与 Hook 的 `Status` 字面量不一致（统一抄同一份字面量）。
-
----
-
-### 步骤 7：页面接线与浏览器首次流式
-
-**为什么**：把三件套接上 Hook（**架构角色**：`App` 是唯一认识 Hook 与组件两边的地方；`main.tsx` 挂载入口）。**为什么此刻**：所有零件就绪，只差装配。**为什么这么写**：① `lastMessageRef` 记住上一条消息——重试重发的是**用户原话**，从 state 里取会被新一轮流清空；② `main.tsx` 整文件替换模板版本、去掉 `index.css` 引用（模板自带的 `App.css`/`index.css`/`assets` 无人引用，可留可删，不进打包）；③ `index.html` 改语言与标题——`lang="zh-CN"` 是浏览器渲染与读屏的语言依据。
-
-`agent-console/src/App.tsx`（整文件替换模板默认内容——相对脚手架基线整块全新，免逐行★，绿地口径）：
-
-```tsx
-import { useCallback, useRef } from 'react';
-import ChatInput from './components/ChatInput';
-import ErrorBanner from './components/ErrorBanner';
-import LiveOutput from './components/LiveOutput';
-import { useChatStream } from './hooks/useChatStream';
-
-function App() {
-  const { text, status, error, send, cancel } = useChatStream();
-  const lastMessageRef = useRef('');
-
-  const handleSend = useCallback((message: string) => {
-    lastMessageRef.current = message;   // 记住上一条，供错误重试
-    send(message);
-  }, [send]);
-
-  return (
-    <div className="chat-page">
-      <LiveOutput text={text} status={status} />
-      {error && <ErrorBanner message={error} onRetry={() => send(lastMessageRef.current)} />}
-      <ChatInput onSend={handleSend} streaming={status === 'streaming'} onCancel={cancel} />
-    </div>
-  );
-}
-export default App;
-```
-
-`agent-console/src/main.tsx`（整文件替换模板默认内容——绿地口径，免逐行★）：
-
-```tsx
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-import App from './App';
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
-```
-
-`agent-console/index.html`（改两处：`lang` 与 `<title>`——其余行与脚手架模板逐字一致）：
-
-```html
-<!doctype html>
-<html lang="zh-CN">              <!-- ★ 本步修改：原为模板的 lang="en"——渲染与读屏的中文依据 -->
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Agent 控制台</title>   <!-- ★ 本步修改：原为模板的 "Vite + React + TS" -->
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
-</html>
-```
-
-**✅ 立即验证**（后端在跑即可——前端改动的发布节奏 = `npm run build` → 刷新浏览器）：
-
-```bash
-cd agent-console && npm run build   # 产物直出后端 static（yaml 的 file: static-locations 让改产物免重启后端）
-```
-
-1. 浏览器打开 `http://localhost:8081/demo04/`（强刷 Ctrl/Cmd+Shift+R 防旧缓存）：Vite 欢迎页被替换为 Agent 控制台（一个输入框 + 发送按钮），Console 无红色报错。
-2. 在输入框连按 Enter（空内容）：不触发发送（`submit` 守卫生效）。
-3. 输入"你好"发送：打字机逐组 token 出现；DevTools → Network → `demo04/chat` 显示为 POST 请求（页面与 API 同源直连，EventStream/流式响应面板可逐帧看到 `type":"token"` 数据），最后一帧 `round_end`，无错误横幅。
-
-失败排查：页面空白 → `main.tsx` 挂载 id 与 `index.html` 的 `#root` 不一致；请求 404 → fetch 路径不是相对的 `/demo04/chat`；页面还是旧版 → 忘了重新 build 或浏览器缓存（强刷）；curl 通但页面不通 → 产物没落到 static/demo04（核对 vite outDir）。
-
----
-
-### 步骤 8：v1 收口（取消 / 乱码 / 失败重试）
-
-**为什么**：验收标准 §4 的后三条都依赖"异常路径"正确——正常路径通了只算一半。三项逐一操作确认（**为什么此刻**：这三条依赖步骤 5 的 `AbortError` 分流、步骤 4 的 `TextDecoder stream:true`、步骤 7 的 `lastMessageRef`，全部零件就位后才能收口）。
-
-**✅ 立即验证**（三项浏览器操作序列）：
-
-1. **取消生效**：发送一个长问题，输出中途点"停止"——输出立即定格，**无**错误横幅（AbortError 被静默分流）；Network 面板该请求状态变为 canceled。
-2. **无乱码**：发送"请用三段话介绍向量数据库的原理"（长中文），输出完整无 `�` 乱码字符（跨 chunk 多字节解码正确）。
-3. **失败可重试**：停掉后端进程（Ctrl+C），再发一条消息——出现错误横幅 + 重试按钮；重启后端（`mvn spring-boot:run`），点"重试"——重新流式输出，且发出的是**上一条**消息（`lastMessageRef` 生效）。
-
-**人工核对清单**（验收前过一遍，违反任意一条即回改）：
-
-- [ ] 所有后端端点带 `/demo04` 前缀；前端 fetch 路径走相对 `/demo04/chat`（同源直连，无代理）；前端改动经 `npm run build` 发布到后端 static
-- [ ] 后端包根 `demo.demo04`，启动类 `ApplicationDemo04` 在包根；`@RestController` 类名以 Controller 结尾
-- [ ] 代码中零手写 JSON 字符串（请求体经 `JSON.stringify`、事件经 Jackson 序列化产出）
-- [ ] `types/events.ts` 与 `AgentEvent` 契约逐字段一致（改协议先改契约两翼）
-- [ ] 前端组件零直接 fetch（连接细节只在 `services/sse.ts`）
-
-失败排查：点"停止"却弹错误横幅 → `AbortError` 分流分支漏抄（`err.name` 判断）；重试发出空消息 → 重试用的是 state 而非 `lastMessageRef`。
-
----
+> 提示词里的架构约束来自原步骤 4-8 的设计决策（fetch+RS/rAF 批量/AbortError 分流/lastMessageRef），完整决策论证见 §5 ADR 与 [05-核心代码讲解]；验收清单即原各步 ✅ 验证与 §4 验收表的合并。
 
 ## 4. 验收标准（v1 收口）
 
