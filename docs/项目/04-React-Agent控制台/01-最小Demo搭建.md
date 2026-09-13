@@ -116,7 +116,7 @@ Started ApplicationDemo04 in 2.3 seconds
 Netty started on port 8081
 ```
 
-```失败排查：端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致。
 
 ---
 
@@ -171,7 +171,7 @@ record TokenUsage(int promptTokens, int completionTokens) {}
 mvn compile
 # 预期输出末行：
 # BUILD SUCCESS
-
+```
 
 失败排查：Java 编译找不到 `JsonSubTypes` → 注解 import 写成了 `tools.jackson.*`（多态注解在 `com.fasterxml.jackson.annotation`）。
 
