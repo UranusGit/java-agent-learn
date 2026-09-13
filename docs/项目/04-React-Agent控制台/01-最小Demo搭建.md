@@ -28,13 +28,13 @@
 ```
 agent-console-backend/                        # 参考后端：独立 Maven 工程（00 §6.1 的 pom）
 └── src/main/
-    ├── java/demo/demo04/
+    ├── java/demo/demo04/                     # 单包根（归档口径双层落位，终态树见 00 §6.2.1）
     │   ├── ApplicationDemo04.java            # 步骤 1：启动类，放包根让组件扫描覆盖全部子包
-    │   ├── event/
-    │   │   └── AgentEvent.java               # 步骤 2：事件契约（sealed 12 事件，单一来源）
-    │   ├── service/
+    │   ├── event/                            # 第二层·事件域：前后端事件协议单一来源
+    │   │   └── AgentEvent.java               # 步骤 2：事件契约（sealed 12 事件 + record 载荷同文件收口）
+    │   ├── service/                          # 第一层：*Service 固定后缀（编排主类）
     │   │   └── ChatService.java              # 步骤 3：对话业务（构造 Prompt、包事件流）
-    │   └── controller/
+    │   └── controller/                       # 第一层：*Controller 固定后缀（端点薄壳）
     │       └── ChatController.java           # 步骤 3：/demo04/chat SSE 入口（最薄壳）
     └── resources/
         ├── application.yaml                  # 步骤 1：全局骨架（.env 导入 + profile 激活）
@@ -110,7 +110,7 @@ npm create vite@latest agent-console -- --template react-ts
 cd agent-console && npm install
 ```
 
-`agent-console/vite.config.ts`（整文件替换模板默认内容）：
+`agent-console/vite.config.ts`（整文件替换模板默认内容——绿地口径，免逐行★）：
 
 ```ts
 import { defineConfig } from 'vite';
@@ -742,7 +742,7 @@ npx tsc -b
 
 **为什么**：把三件套接上 Hook（**架构角色**：`App` 是唯一认识 Hook 与组件两边的地方；`main.tsx` 挂载入口）。**为什么此刻**：所有零件就绪，只差装配。**为什么这么写**：① `lastMessageRef` 记住上一条消息——重试重发的是**用户原话**，从 state 里取会被新一轮流清空；② `main.tsx` 整文件替换模板版本、去掉 `index.css` 引用（模板自带的 `App.css`/`index.css`/`assets` 无人引用，可留可删，不进打包）；③ `index.html` 改语言与标题——`lang="zh-CN"` 是浏览器渲染与读屏的语言依据。
 
-`agent-console/src/App.tsx`（整文件替换模板默认内容）：
+`agent-console/src/App.tsx`（整文件替换模板默认内容——相对脚手架基线整块全新，免逐行★，绿地口径）：
 
 ```tsx
 import { useCallback, useRef } from 'react';
@@ -771,7 +771,7 @@ function App() {
 export default App;
 ```
 
-`agent-console/src/main.tsx`（整文件替换）：
+`agent-console/src/main.tsx`（整文件替换模板默认内容——绿地口径，免逐行★）：
 
 ```tsx
 import { StrictMode } from 'react';
@@ -785,15 +785,15 @@ createRoot(document.getElementById('root')!).render(
 );
 ```
 
-`agent-console/index.html`（改两处：`lang` 与 `<title>`）：
+`agent-console/index.html`（改两处：`lang` 与 `<title>`——其余行与脚手架模板逐字一致）：
 
 ```html
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN">              <!-- ★ 本步修改：原为模板的 lang="en"——渲染与读屏的中文依据 -->
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Agent 控制台</title>
+    <title>Agent 控制台</title>   <!-- ★ 本步修改：原为模板的 "Vite + React + TS" -->
   </head>
   <body>
     <div id="root"></div>
