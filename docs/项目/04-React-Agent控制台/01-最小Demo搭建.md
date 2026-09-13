@@ -12,16 +12,16 @@
 
 | 问 | 答 |
 |----|----|
-| **新增了什么需求** | 一条能跑的流式对话链路：输入消息 → 后端调 LLM → 前端逐 token 打字机输出、可取消、失败可重试 |
+| **新增了什么需求** | 一条能跑的对话链路：HTTP 进消息 → 后端调 LLM → SSE 事件流出（curl 逐帧可验） |
 | **影响了哪些模块** | 全部（这是地基，无历史包袱） |
-| **架构如何演进** | 参考后端：`ChatController`（薄壳）→ `ChatService`（业务）→ `ChatClient.stream()` → SSE；前端：`services/sse.ts`（fetch+RS）→ `useChatStream`（useState）→ 组件 |
+| **架构如何演进** | `ChatController`（薄壳）→ `ChatService`（业务）→ `ChatClient.stream()` → SSE 事件流 |
 | **上一版痛点是什么** | **首迭代豁免**——v0 是起点，痛点是**将要暴露的**（§6） |
 
 **本篇两条纪律**（贯穿全项目）：
 
-① **契约先行**：`types/events.ts`（TS 联合）与 `demo.demo04.event.AgentEvent`（Java sealed）是同一份事件协议的两面（定义见 [00 §6.5]），v1 就按事件协议解析每一帧——迭代二接 thought/tool 事件时前端解析层**零改动**（ADR 04-01）。
+① **契约单一来源 + 增量长出**：`demo.demo04.event.AgentEvent`（Java sealed）是事件协议唯一来源（增量路线见 [00 §6.5]）——只定义被消费的事件，扩员由编译器穷尽兜底（ADR 04-01 修订版）。
 
-② **零提前**：v1 只写 v1 用到的——不预装 react-router/zustand/query（迭代一才装）、不建空占位组件、后端不接记忆与工具。后续需要的，到那一步再加。
+② **零提前**：v1 只写 v1 用到的——后端不接记忆与工具、契约只定义三种事件。后续需要的，到那一步再加。
 
 **本篇结束时你会建成的结构总览**（**代码按步骤逐步出现，不要提前抄**）：
 
@@ -332,12 +332,7 @@ data:{"type":"round_end","id":8,"ts":1757150001200,"roundId":"r-3f2a81c0","usage
 |---|--------|------|---------|
 | 1 | 后端可启动 | `mvn spring-boot:run` 后 Netty 监听 8081 | 步骤 1 |
 | 2 | 后端 SSE | curl POST `/demo04/chat` 逐帧吐事件，每帧含 `type` 字段，末帧 `round_end` | 步骤 3 |
-| 3 | 前端可构建发布 | `npm run build` 零错误，`http://localhost:8081/demo04/` 打开无 Console 报错 | 步骤 1 / 7 |
-| 4 | 流式可见 | 发送"你好"打字机逐组出现（成组 token，非每字符一次） | 步骤 7 |
-| 5 | 契约完整 | `mvn compile` 零错误；sealed 三事件与 permits/JsonSubTypes 一致 | 步骤 2 |
-| 6 | 取消生效 | 流式中点"停止"立即定格、无错误横幅 | 步骤 8 |
-| 7 | 无乱码 | 长中文完整输出（`TextDecoder stream:true` 生效） | 步骤 8 |
-| 8 | 失败可重试 | 后端停掉 → 错误横幅 + 重试按钮；重试重发上一条消息 | 步骤 8 |
+| 3 | 契约完整 | `mvn compile` 零错误；sealed 三事件与 permits/JsonSubTypes 一致 | 步骤 2 |
 
 **本迭代明确不做**：会话持久化、多会话、工具可视化、断线恢复、用量展示（v1 的 `usage` 是占位 0，迭代三接真实计量）。
 
@@ -347,28 +342,20 @@ data:{"type":"round_end","id":8,"ts":1757150001200,"roundId":"r-3f2a81c0","usage
 - **决策**：`AgentEvent`（sealed）是事件协议唯一来源；**只定义被消费的事件**，每种事件在第一个消费它的迭代扩员进联合（01·步2 三事件 → 03·步2 七事件 → 03·步4/5 审批两事件）；接口级 `@JsonTypeInfo` 自动产出 type 字段
 - **取舍理由**：契约也是代码，提前铺满 9 种没人消费的事件违反铁律五（2026-09-13 用户裁定）；sealed + permits 保证扩员时编译器强制穷尽（漏改一处编译不过），增量扩员与"单一来源"并不冲突——演进安全性由编译器兜底，不靠提前量
 
-### ADR 04-02：取消用 AbortController + ref，AbortError 静默分流
-- **决策**：`abortRef` 存控制器；`onError` 里 `err.name === 'AbortError'` 直接 return
-- **取舍理由**：主动取消是正常操作路径，不是故障；进错误态会吓到用户（[教程 01-WebFlux与响应式编程/07-WebFlux测试与性能调优 §2]）
+### ADR 04-02：取消语义 = AbortError 静默分流（前端——已移交统一生成，废止式保留）
 
 ## 6. v1 的痛点（驱动迭代一）
 
-跑通之后立刻能感到的痛：
+跑通之后立刻能感到的痛（后端侧）：
 
-1. **刷新即失忆**——对话全在内存 state，没有会话概念
-2. **单会话枷锁**——`sessionId` 写死 `'demo'`，用户提第二个不相关的问题，上下文互相污染
-3. **useState 拥挤**——再加两个状态（工具、审批）这个 Hook 就会失控
-4. **消息区裸奔**——只有"本轮"输出区，没有历史列表、没有 TanStack Query 的缓存与分页
+1. **对话无服务端形态**——sessionId 只是透传参数，服务端不记得任何会话，同一会话第二轮也失忆
+2. **无历史**——消息不落任何地方，`GET` 历史无从谈起
 
-这些痛点正是迭代一"多会话 + 三层状态"的需求来源。→ [02-流式对话界面.md](02-流式对话界面.md)
+这些痛点正是迭代一"会话模型 + 记忆 + 落库"的需求来源。→ [02-流式对话界面.md](02-流式对话界面.md)
 
 ## 7. 总结
 
 | 模块 | 交付物 | 关键点 |
 |------|--------|--------|
-| 后端契约 | `demo/demo04/event/AgentEvent.java` | sealed 12 事件 + `@JsonTypeInfo` 自动 type（round-trip 实测） |
+| 后端契约 | `demo/demo04/event/AgentEvent.java` | sealed 三事件起步（增量长出）+ `@JsonTypeInfo` 自动 type（round-trip 实测） |
 | 后端业务 | `ChatService` + `ChatController` | `stream().content()` → `.<AgentEvent>map` 类型见证 → SSE id 行 = 事件 id |
-| 前端契约 | `src/types/events.ts` | 与 Java 契约逐字段对齐，改协议先改两翼 |
-| 前端连接 | `services/sse.ts` | fetch+RS、parseSSE + remainder 缓冲、单帧坏数据不崩流 |
-| 前端流式层 | `hooks/useChatStream.ts` | rAF 批量缓冲（每帧一次渲染）、AbortError 分流、卸载清理 |
-| 前端组件 | ChatInput / LiveOutput / ErrorBanner / App | 受控输入 + 流式取消 + 错误重试 |
