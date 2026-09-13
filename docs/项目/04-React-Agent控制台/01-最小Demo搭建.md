@@ -30,8 +30,12 @@ agent-console-backend/                        # 参考后端：独立 Maven 工�
 └── src/main/
     ├── java/demo/demo04/                     # 单包根（归档口径双层落位，终态树见 00 §6.2.1）
     │   ├── ApplicationDemo04.java            # 步骤 1：启动类，放包根让组件扫描覆盖全部子包
-    │   ├── event/                            # 第二层·事件域：前后端事件协议单一来源
-    │   │   └── AgentEvent.java               # 步骤 2：事件契约 v1（3 事件起步，03 篇扩员至 12）
+    │   ├── event/                            # 第二层·事件域：前后端事件协议单一来源（一类型一文件）
+    │   │   ├── AgentEvent.java               # 步骤 2：sealed 接口 + 注解 + permits（3 事件起步，03 篇扩员至 12）
+    │   │   ├── Token.java                    # 步骤 2：增量文本（下表四个 record 各占一文件）
+    │   │   ├── RoundEnd.java                 # 步骤 2：轮次收尾 + finishReason
+    │   │   ├── ErrorEvent.java               # 步骤 2：协议内错误（前端不必认连接层错误）
+    │   │   └── TokenUsage.java               # 步骤 2：用量载荷（非事件，被 RoundEnd 嵌套）
     │   ├── service/                          # 第一层：*Service 固定后缀（编排主类）
     │   │   └── ChatService.java              # 步骤 3：对话业务（构造 Prompt、包事件流）
     │   └── controller/                       # 第一层：*Controller 固定后缀（端点薄壳）
@@ -88,16 +92,19 @@ spring:
 ```java
 package demo.demo04;
 
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.SpringApplication;                  // 入口装置：起容器、起 Netty
+import org.springframework.boot.autoconfigure.SpringBootApplication;  // 三合一注解的来源包（自动配置+组件扫描+配置类）
 
-@SpringBootApplication
-public class ApplicationDemo04 {
+@SpringBootApplication   // 打在包根上 = 组件扫描覆盖 demo.demo04 全子树（放错包 = 所有 Bean 失踪）
+public class ApplicationDemo04 {       // 命名规则 ApplicationDemoXX：包根 + 类名是全项目的两条命名锚点
+    /** 整个进程的起点：run() 返回时应用已就绪（Netty 已监听 8081）。 */
     public static void main(String[] args) {
-        SpringApplication.run(ApplicationDemo04.class, args);
-    }
+        SpringApplication.run(ApplicationDemo04.class, args);   // 传类对象：Spring 据此推断出扫描根 = demo.demo04
+    }                                                           // 主方法到这结束——启动类不写任何业务
 }
 ```
+
+> 放错层级会怎样：把本类挪进 `demo.demo04.config` 之类的子包，扫描根就缩成那个子包，`controller/`、`service/` 下的 Bean 全部失踪——报错却是"找不到 ChatService"，很容易查错方向。
 
 > 前端工程（agent-console/）不在此步出现——前端在项目收官（08 篇）统一生成一次（2026-09-13 裁定）。
 
@@ -122,9 +129,11 @@ Netty started on port 8081
 
 ### 步骤 2：事件契约落地（v1 三事件，随迭代增量长出）
 
-**为什么**：SSE 链路的每一帧 `data` 都是一段事件 JSON——没有契约，前后端就各拼各的字符串，协议漂移无法在编译期发现。`AgentEvent` 就是干这个的（**架构角色**：事件协议的单一来源，Java sealed 闭合联合）。**为什么此刻**：步骤 3 的 SSE 流每一帧都要发它，契约必须先于流存在。**为什么这么写**：① **契约也守零提前（2026-09-13 裁定）**——v1 只定义本步被消费的三种事件（Token/RoundEnd/ErrorEvent），thought/tool/approval 等九种在 03 篇第一个消费它们的步骤里才扩员进联合（扩员 = permits 增名 + `@JsonSubTypes` 增行 + 新 record，见 [00 §6.5] 增量路线）；② `sealed` + `permits` 让编译器强制穷尽——扩员时漏改一处编译不过；③ record **不带** `type` 字段，接口级 `@JsonTypeInfo(property = "type")` 序列化自动插入（注解一处生效）。注解方案已对本地 jar 做 round-trip 实测：序列化产出 `{"type":"token","id":1,...}`、读回按 type 正确分派。
+**为什么**：SSE 链路的每一帧 `data` 都是一段事件 JSON——没有契约，前后端就各拼各的字符串，协议漂移无法在编译期发现。`AgentEvent` 就是干这个的（**架构角色**：事件协议的单一来源，Java sealed 闭合联合）。**为什么此刻**：步骤 3 的 SSE 流每一帧都要发它，契约必须先于流存在。**为什么这么写**：① **契约也守零提前（2026-09-13 裁定）**——v1 只定义本步被消费的三种事件（Token/RoundEnd/ErrorEvent），thought/tool/approval 等九种在 03 篇第一个消费它们的步骤里才扩员进联合（扩员 = 新建 record 文件 + permits 增名 + `@JsonSubTypes` 增行，见 [00 §6.5] 增量路线）；② `sealed` + `permits` 让编译器强制穷尽——扩员时漏改一处编译不过；③ record **不带** `type` 字段，接口级 `@JsonTypeInfo(property = "type")` 序列化自动插入（注解一处生效）。注解方案已对本地 jar 做 round-trip 实测：序列化产出 `{"type":"token","id":1,...}`、读回按 type 正确分派。
 
-`demo/demo04/event/AgentEvent.java`（Java 侧契约 v1——只含本篇消费的三种事件，完整文件照抄；03 篇扩员）：
+**为什么是 5 个文件（不是 1 个）**：Java 规定**一个 `.java` 文件最多只能有一个 `public` 顶层类型，且文件名必须与它同名**。契约要跨包被 `service/` 消费，每个类型都得是 `public`——所以 `Token`/`RoundEnd`/`ErrorEvent`/`TokenUsage` 必须各自出文件（把它们全塞进 `AgentEvent.java` 并标 `public` 会直接编译不过；不标 `public` 则跨包不可见，`ChatService` 里 `new Token(...)` 报"找不到符号"）。代价是 5 个文件，换来的是**单事件单文件、加事件只需新建文件**，没有任何间接层。
+
+`demo/demo04/event/AgentEvent.java`（**唯一定义注解与 permits 的文件**——它不认识 record 的实现细节，只声明"联合里有哪些成员"）：
 
 ```java
 package demo.demo04.event;
@@ -136,29 +145,80 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
  * 事件契约 v1（单一来源）。sealed + permits：扩员时编译器强制穷尽所有 switch。
  * @JsonTypeInfo：序列化自动带 type 字段，id 单调递增供断点恢复（04 篇启用）。
  */
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
-@JsonSubTypes({
-        @JsonSubTypes.Type(name = "token", value = Token.class),
-        @JsonSubTypes.Type(name = "round_end", value = RoundEnd.class),
-        @JsonSubTypes.Type(name = "error", value = ErrorEvent.class)
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")   // 接口级注解一处生效：所有实现 record 序列化自动多一个 type 字段
+@JsonSubTypes({                                                // 建立 type 值 → record 类的映射（发的时候写 type，收的时候按 type 还原）
+        @JsonSubTypes.Type(name = "token", value = Token.class),         // ① 增量文本：流式回答的主体
+        @JsonSubTypes.Type(name = "round_end", value = RoundEnd.class),  // ② 一轮收尾：带用量与结束原因
+        @JsonSubTypes.Type(name = "error", value = ErrorEvent.class)     // ③ 失败也进协议：前端不必区分"连接错"与"业务错"
 })
-public sealed interface AgentEvent permits
-        Token, RoundEnd, ErrorEvent {
+// 名义上"接口 + 实现"要写两份名单（permit 与各个 record 的 implements），这是 sealed 的代价；
+// 换来的是：任何 switch(event) 漏掉一种事件都编译不过——协议演进的安全性由编译器兜底。
+public sealed interface AgentEvent permits                     // sealed：实现类只能是 permit 名单里的这几个
+        Token, RoundEnd, ErrorEvent {                          // 名单在这里再列一遍——与上面 @JsonSubTypes 必须一致
 
+    // 两个接口方法 = 所有事件都必须携带的公共字段，靠它们保证"任何一帧都能被定位与排序"
     long id();   // 会话级单调递增：断线恢复去重依据（迭代三启用）
 
-    long ts();   // 毫秒时间戳
+    long ts();   // 毫秒时间戳（04 篇游标分页与事件追赶都靠它排序）
 }
-
-record Token(long id, long ts, String content) implements AgentEvent {}
-
-record RoundEnd(long id, long ts, String roundId,
-                TokenUsage usage, String finishReason) implements AgentEvent {}
-
-record ErrorEvent(long id, long ts, String code, String message, boolean recoverable) implements AgentEvent {}
-
-record TokenUsage(int promptTokens, int completionTokens) {}
 ```
+
+`demo/demo04/event/Token.java`（增量文本事件——流式回答的主体）：
+
+```java
+package demo.demo04.event;
+
+/**
+ * 增量文本事件：一条 = 模型吐出的一个片段（不是整段回答）。
+ * id/ts 由生产者赋值；前端按 id 去重、按到达顺序 append。
+ */
+public record Token(long id, long ts, String content) implements AgentEvent {}
+// content 是增量片段而非全量：前端 append 而非替换（与 03 篇的 ThoughtDelta 同语义）。
+// 注意本文件没有 type 字段——type 由接口上的 @JsonTypeInfo 在序列化时插入，不用手写。
+```
+
+`demo/demo04/event/RoundEnd.java`（一轮收尾——带用量与结束原因）：
+
+```java
+package demo.demo04.event;
+
+/**
+ * 轮次结束事件：一轮对话的最后一个事件（前端据此收起"生成中"状态）。
+ * finishReason 是"这轮为什么结束"的唯一权威字段。
+ */
+public record RoundEnd(long id, long ts, String roundId,
+                       TokenUsage usage, String finishReason) implements AgentEvent {}
+// roundId 把"这一轮"的所有事件串起来：同一轮的 token/thought/tool 都带同一个 roundId。
+// finishReason：stop=正常结束（03 篇会加 awaiting_approval、04 篇加 length 截断）。
+```
+
+`demo/demo04/event/ErrorEvent.java`（失败也进协议——前端不必区分"连接错"与"业务错"）：
+
+```java
+package demo.demo04.event;
+
+/**
+ * 错误事件：把异常也变成协议内的一条事件，前端只需认事件、不必认连接层错误。
+ * recoverable 决定前端自救策略（自动重连 vs 提示用户重发）。
+ */
+public record ErrorEvent(long id, long ts, String code, String message, boolean recoverable) implements AgentEvent {}
+// code 供前端做分支（比 RATE_LIMITED / AGENT_ERROR 这类稳定标识），message 仅供展示、不做判断依据。
+```
+
+`demo/demo04/event/TokenUsage.java`（用量载荷——**不是事件**，被 RoundEnd 嵌套携带）：
+
+```java
+package demo.demo04.event;
+
+/**
+ * 用量载荷：不是事件，因此不实现 AgentEvent，也不出现在 permits 名单里。
+ * 它只是 RoundEnd 的一个字段类型，单独出文件是因为 RoundEnd 的公开签名引用到它。
+ */
+public record TokenUsage(int promptTokens, int completionTokens) {}
+// v1 的 round_end 里两个值都是 0（占位）；04 篇接真实计量（measure() 单点出数）。
+```
+
+> 这五个文件里**只有 `AgentEvent.java` 带注解**——`@JsonTypeInfo`/`@JsonSubTypes` 挂在接口上，对全部实现一次性生效；四个 record 各自保持"纯数据"，不重复写注解。
 
 > 注：Jackson 3（Boot 4.1 的 `tools.jackson`）的多态注解仍在 `com.fasterxml.jackson.annotation` 包（本地 jackson-annotations 2.21 jar 实证）。`include()` 默认 `As.PROPERTY`，所以只需显式给 `use` 与 `property`。
 
@@ -206,60 +266,75 @@ sequenceDiagram
 ```java
 package demo.demo04.service;
 
-import demo.demo04.event.AgentEvent;
-import demo.demo04.event.ErrorEvent;
-import demo.demo04.event.RoundEnd;
-import demo.demo04.event.Token;
-import demo.demo04.event.TokenUsage;
+// ── 本项目契约：这五个类就是步骤 2 刚建的那个 sealed 联合（事件是这一层的"产品"）──
+// 注意每个类型都要单独 import：Java 不跨包自动找类，漏一个就报"找不到符号"（不是包不存在）
+import demo.demo04.event.AgentEvent;    // 流元素的静态类型：方法签名里那个 AgentEvent
+import demo.demo04.event.ErrorEvent;    // 异常兜底时 new 它
+import demo.demo04.event.RoundEnd;      // 流末尾拼它
+import demo.demo04.event.Token;         // 每个增量 new 它
+import demo.demo04.event.TokenUsage;    // 被 RoundEnd 嵌套（不单独 new，但签名里出现）
+// ↑ 上面五行 = 本节要 new/return 的全部事件类型；没用到的事件类这里一个都不该出现
 
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.stereotype.Service;
+// ── 框架与响应式基础 ──
+import org.springframework.ai.chat.client.ChatClient;          // 入口门面：ChatClient 是 Spring AI 的使用起点
+import org.springframework.http.codec.ServerSentEvent;        // SSE 帧类型：一个 data 载荷 + 可选 id/event/retry 行
+import org.springframework.stereotype.Service;                // @Service：声明为业务组件由组件扫描装配（不写它就只是个普通类）
 
+// 响应式两类容器：Flux=0..N（一条对话流）、Mono=0..1（错误兜底时"吐一条事件"）
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+// JDK 基础：UUID 生成轮次标识；AtomicLong 做并发安全计数器
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLong;                 // 多个请求共享同一个 service 实例，普通 long 会丢更新
 
 /** 对话业务：v1 全部对话逻辑所在（Controller 只转发）。 */
 @Service
 public class ChatService {
 
+    /** 系统提示词：v1 写死为常量——因为它此刻只有一个调用点。后续迭代要按场景变化时，再上提到配置。 */
     private static final String SYSTEM_PROMPT = "你是企业内部知识助手，用中文简洁、准确地回答用户问题。";
 
+    /** 注入的是 Builder 而不是 ChatClient：Builder 是单例可复用的，真正的 client 每次构造（下面 chat() 里 build()）。 */
     private final ChatClient.Builder chatClientBuilder;
 
     public ChatService(ChatClient.Builder chatClientBuilder) {
-        this.chatClientBuilder = chatClientBuilder;
+        this.chatClientBuilder = chatClientBuilder;           // 构造器注入：字段 final，构造完就不会再变
     }
 
+    /** 一轮对话 = 一条 SSE 事件流（返回 Flux 而非阻塞式结果：WebFlux 里请求线程即 EventLoop，不能等）。 */
+    // sessionId 此刻只是透传参数（v1 不落地会话）——它的真正用途到 02 篇才兑现
     public Flux<ServerSentEvent<AgentEvent>> chat(String sessionId, String message) {
-        AtomicLong seq = new AtomicLong(0);                       // 本轮事件 id：单调递增
-        String roundId = "r-" + UUID.randomUUID().toString().substring(0, 8);
-        return chatClientBuilder.build()
-                .prompt()
-                .system(SYSTEM_PROMPT)
-                .user(message)
-                .stream()
-                .content()                                        // Flux<String> 逐 token 增量
-                .<AgentEvent>map(text -> new Token(seq.incrementAndGet(),
-                        System.currentTimeMillis(), text))        // 类型见证：后面要拼 RoundEnd
-                .concatWithValues(new RoundEnd(seq.incrementAndGet(), System.currentTimeMillis(),
-                        roundId, new TokenUsage(0, 0), "stop"))   // v1 用量占位，迭代三接真实计量
-                .onErrorResume(e -> Mono.just(new ErrorEvent(seq.incrementAndGet(),
+        // 先备好两样"每轮专属"的状态，再进模型调用链
+        AtomicLong seq = new AtomicLong(0);                       // 本轮事件 id：单调递增（04 篇升级为会话级，跨轮连续）
+        String roundId = "r-" + UUID.randomUUID().toString().substring(0, 8);   // 轮次标识：截 8 位够用且日志可读
+        // ↓↓↓ 以下一整条链都是"声明式"的：只是把加工流程描述出来，没有任何一行真正开始调模型 ↓↓↓
+        return chatClientBuilder.build()                          // 每次请求现调 build()：client 不做成字段，避免把有状态对象单例化
+                .prompt()                                         // 进入提示词构建链：下面每行都是往这轮请求上加材料
+                .system(SYSTEM_PROMPT)                            // 系统提示词：定义助手人设，每轮都要带
+                .user(message)                                    // 用户消息：本轮真正要回答的问题
+                .stream()                                         // v1 的灵魂：换成 .call() 就变阻塞式一次性返回
+                .content()                                        // Flux<String> 逐 token 增量（不是整段回答）
+                // ↓↓↓ 从这里开始是"转换"：把模型吐的文本包成协议事件 ↓↓↓
+                .<AgentEvent>map(text -> new Token(seq.incrementAndGet(),   // 每个增量包成一条 Token 事件
+                        System.currentTimeMillis(), text))        // 类型见证：后面要拼 RoundEnd，元素类型必须提前提升
+                .concatWithValues(new RoundEnd(seq.incrementAndGet(), System.currentTimeMillis(),  // 收尾事件拼在流末尾
+                        roundId, new TokenUsage(0, 0), "stop"))   // 用量 v1 占位 0；finishReason="stop"=正常收尾
+                // 兜底：把异常也变成协议内的一条事件——前端只认事件，不必认连接层错误
+                .onErrorResume(e -> Mono.just(new ErrorEvent(seq.incrementAndGet(),   // 异常 → 一条 ErrorEvent
                         System.currentTimeMillis(), "AGENT_ERROR",
-                        String.valueOf(e.getMessage()), true)))
-                .map(this::toSse);
-    }
+                        String.valueOf(e.getMessage()), true)))   // recoverable=true：这类错重发一次往往就好了
+                .map(this::toSse);                                // 最后一步：统一包成 SSE 帧（把 id 行补上）
+    }   // 方法返回时流还没跑：真正开始执行在框架订阅它的那一刻（响应式的"声明/执行分离"）
 
     /** SSE 包装：id 行 = 事件 id（迭代三断线恢复 Last-Event-ID 的依据）。 */
     private ServerSentEvent<AgentEvent> toSse(AgentEvent event) {
-        return ServerSentEvent.<AgentEvent>builder(event)
-                .id(String.valueOf(event.id()))
-                .build();
+        return ServerSentEvent.<AgentEvent>builder(event)         // 泛型显式指定为 AgentEvent：序列化时会带上 type 字段
+                .id(String.valueOf(event.id()))                   // id 行独立于 data：浏览器 EventSource 断线重连会自动带上它
+                .build();                                         // 不写 .data(event)：构造器已把 event 作为载荷传入
     }
-}
+    // ↑ 上面三行是 SSE 包装的全部：序列化后就是前端看到的那两行 id: / data:
+}                                                                 // 类结束：v1 的 ChatService 一共两个方法
 ```
 
 `demo/demo04/controller/ChatController.java`（薄壳：只转发，业务在 service）：
@@ -267,33 +342,40 @@ public class ChatService {
 ```java
 package demo.demo04.controller;
 
+// 薄壳只认识两个 demo 包下的东西：契约（做方法返回类型）与被调用的业务类——只出现这两个就对了
 import demo.demo04.event.AgentEvent;
 import demo.demo04.service.ChatService;
 
-import org.springframework.http.MediaType;
-import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+// Spring Web 四件套 + 一个常量：类级路由 / 方法级路由 / 请求体绑定 / 控制器标识
+import org.springframework.http.MediaType;                        // produces 引用它的常量 TEXT_EVENT_STREAM_VALUE
+import org.springframework.http.codec.ServerSentEvent;            // 每个流元素包成它，才带得上 id 行
+import org.springframework.web.bind.annotation.PostMapping;      // POST 语义：发消息是有副作用的写操作，不用 GET
+import org.springframework.web.bind.annotation.RequestBody;      // 请求体绑定：JSON → ChatRequest record
+import org.springframework.web.bind.annotation.RequestMapping;    // 类级路由前缀
+import org.springframework.web.bind.annotation.RestController;   // 声明为 REST 控制器（返回值即响应体）
+// ↑ 四个注解同包不同职：路由(类/方法) + 绑定(请求体) + 控制器角色
 
+// 返回值也是 Flux：Controller 不阻塞、不 collect，直接把流交还框架
 import reactor.core.publisher.Flux;
 
 /** 对话入口：最薄壳，只做参数接收与转发。 */
-@RestController
-@RequestMapping("/demo04/chat")
+@RestController                                       // = @Controller + @ResponseBody：返回值直接序列化进响应体
+@RequestMapping("/demo04/chat")                      // 路由前缀统一带项目号，与前端同源部署时不会撞车
 public class ChatController {
 
+    // 构造器注入而非字段注入：依赖不可变、可替换；WebFlux 的单例 Bean 建议一律如此
     private final ChatService chatService;
 
     public ChatController(ChatService chatService) {
-        this.chatService = chatService;
+        this.chatService = chatService;               // 只有这一个依赖——多了就该怀疑业务漏在壳里
     }
 
+    /** 请求体 record：字段名即 JSON 字段名，靠 Jackson 反序列化——比手解 Map 多一层编译期保障。 */
     public record ChatRequest(String sessionId, String message) {}
 
-    @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)   // 声明产出 text/event-stream：客户端据此按 SSE 解析
     public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest request) {
+        // 只转发：返回的是尚未订阅的 Flux（此处没有阻塞、没有等模型返回任何字节）
         return chatService.chat(request.sessionId(), request.message());
     }
 }
