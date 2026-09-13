@@ -31,7 +31,7 @@ agent-console-backend/                        # 参考后端：独立 Maven 工�
     ├── java/demo/demo04/                     # 单包根（归档口径双层落位，终态树见 00 §6.2.1）
     │   ├── ApplicationDemo04.java            # 步骤 1：启动类，放包根让组件扫描覆盖全部子包
     │   ├── event/                            # 第二层·事件域：前后端事件协议单一来源
-    │   │   └── AgentEvent.java               # 步骤 2：事件契约（sealed 12 事件 + record 载荷同文件收口）
+    │   │   └── AgentEvent.java               # 步骤 2：事件契约 v1（3 事件起步，03 篇扩员至 12）
     │   ├── service/                          # 第一层：*Service 固定后缀（编排主类）
     │   │   └── ChatService.java              # 步骤 3：对话业务（构造 Prompt、包事件流）
     │   └── controller/                       # 第一层：*Controller 固定后缀（端点薄壳）
@@ -120,11 +120,11 @@ Netty started on port 8081
 
 ---
 
-### 步骤 2：事件契约双面落地（12 事件单一来源）
+### 步骤 2：事件契约落地（v1 三事件，随迭代增量长出）
 
-**为什么**：SSE 链路的每一帧 `data` 都是一段事件 JSON——没有契约，前后端就各拼各的字符串，协议漂移无法在编译期发现。`AgentEvent` 就是干这个的（**架构角色**：前后端事件协议的单一来源，Java sealed 闭合联合与 TS 可辨识联合同构）。**为什么此刻**：步骤 3 的 SSE 流每一帧都要发它，契约必须先于流存在。**为什么这么写**：① `sealed` + `permits` 让编译器强制穷尽所有事件类型——新增事件漏改一处编译不过；② 每个事件 record **不带** `type` 字段，而是接口级 `@JsonTypeInfo(property = "type")`——序列化时自动插入 type（12 个 record 手写 type 是重复且易漏，注解一处生效）；③ v1 只发 token/round_end/error 三种，但契约**一次写全 12 种**（契约文件是"单一来源"，一次落地、按迭代消费，见 [00 §8.2] 账本）。注解方案已对本地 jar 做 round-trip 实测：序列化产出 `{"type":"token","id":1,...}`、读回按 type 正确分派。
+**为什么**：SSE 链路的每一帧 `data` 都是一段事件 JSON——没有契约，前后端就各拼各的字符串，协议漂移无法在编译期发现。`AgentEvent` 就是干这个的（**架构角色**：事件协议的单一来源，Java sealed 闭合联合）。**为什么此刻**：步骤 3 的 SSE 流每一帧都要发它，契约必须先于流存在。**为什么这么写**：① **契约也守零提前（2026-09-13 裁定）**——v1 只定义本步被消费的三种事件（Token/RoundEnd/ErrorEvent），thought/tool/approval 等九种在 03 篇第一个消费它们的步骤里才扩员进联合（扩员 = permits 增名 + `@JsonSubTypes` 增行 + 新 record，见 [00 §6.5] 增量路线）；② `sealed` + `permits` 让编译器强制穷尽——扩员时漏改一处编译不过；③ record **不带** `type` 字段，接口级 `@JsonTypeInfo(property = "type")` 序列化自动插入（注解一处生效）。注解方案已对本地 jar 做 round-trip 实测：序列化产出 `{"type":"token","id":1,...}`、读回按 type 正确分派。
 
-`demo/demo04/event/AgentEvent.java`（Java 侧契约，完整文件照抄）：
+`demo/demo04/event/AgentEvent.java`（Java 侧契约 v1——只含本篇消费的三种事件，完整文件照抄；03 篇扩员）：
 
 ```java
 package demo.demo04.event;
@@ -132,32 +132,17 @@ package demo.demo04.event;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
-import java.util.Map;
-
 /**
- * 事件契约（单一来源，与前端 types/events.ts 一一映射，定义见 00 §6.5）。
- * sealed + permits：新增事件类型时编译器强制穷尽所有 switch——与 TS 可辨识联合同构。
- * @JsonTypeInfo：序列化自动带 type 字段（前端可辨识联合的依据），id 单调递增供断点恢复。
+ * 事件契约 v1（单一来源）。sealed + permits：扩员时编译器强制穷尽所有 switch。
+ * @JsonTypeInfo：序列化自动带 type 字段，id 单调递增供断点恢复（04 篇启用）。
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
 @JsonSubTypes({
-        @JsonSubTypes.Type(name = "round_start", value = RoundStart.class),
-        @JsonSubTypes.Type(name = "thought_start", value = ThoughtStart.class),
-        @JsonSubTypes.Type(name = "thought_delta", value = ThoughtDelta.class),
-        @JsonSubTypes.Type(name = "thought_end", value = ThoughtEnd.class),
-        @JsonSubTypes.Type(name = "tool_start", value = ToolStart.class),
-        @JsonSubTypes.Type(name = "tool_progress", value = ToolProgress.class),
-        @JsonSubTypes.Type(name = "tool_end", value = ToolEnd.class),
-        @JsonSubTypes.Type(name = "approval_request", value = ApprovalRequest.class),
-        @JsonSubTypes.Type(name = "approval_resolved", value = ApprovalResolved.class),
         @JsonSubTypes.Type(name = "token", value = Token.class),
         @JsonSubTypes.Type(name = "round_end", value = RoundEnd.class),
         @JsonSubTypes.Type(name = "error", value = ErrorEvent.class)
 })
 public sealed interface AgentEvent permits
-        RoundStart, ThoughtStart, ThoughtDelta, ThoughtEnd,
-        ToolStart, ToolProgress, ToolEnd,
-        ApprovalRequest, ApprovalResolved,
         Token, RoundEnd, ErrorEvent {
 
     long id();   // 会话级单调递增：断线恢复去重依据（迭代三启用）
@@ -165,28 +150,19 @@ public sealed interface AgentEvent permits
     long ts();   // 毫秒时间戳
 }
 
-record RoundStart(long id, long ts, String roundId) implements AgentEvent {}
-record ThoughtStart(long id, long ts, String thoughtId) implements AgentEvent {}
-record ThoughtDelta(long id, long ts, String thoughtId, String content) implements AgentEvent {}
-record ThoughtEnd(long id, long ts, String thoughtId) implements AgentEvent {}
-record ToolStart(long id, long ts, String toolCallId, String name,
-                 Map<String, Object> args, Integer parallelGroup) implements AgentEvent {}
-record ToolProgress(long id, long ts, String toolCallId, String message) implements AgentEvent {}
-record ToolEnd(long id, long ts, String toolCallId, String status,
-               String resultPreview, long durationMs) implements AgentEvent {}
-record ApprovalRequest(long id, long ts, String approvalId, String toolCallId,
-                       String action, String reason, String riskLevel) implements AgentEvent {}
-record ApprovalResolved(long id, long ts, String approvalId, boolean approved) implements AgentEvent {}
 record Token(long id, long ts, String content) implements AgentEvent {}
+
 record RoundEnd(long id, long ts, String roundId,
                 TokenUsage usage, String finishReason) implements AgentEvent {}
+
 record ErrorEvent(long id, long ts, String code, String message, boolean recoverable) implements AgentEvent {}
+
 record TokenUsage(int promptTokens, int completionTokens) {}
 ```
 
-> 注：Jackson 3（Boot 4.1 的 `tools.jackson`）的多态注解仍在 `com.fasterxml.jackson.annotation` 包（本地 jackson-annotations 2.21 jar 实证；databind 3.1.4 的 pom 注释原文"Annotations remain at Jackson 2.x group id"）。`include()` 默认 `As.PROPERTY`，所以只需显式给 `use` 与 `property`。
+> 注：Jackson 3（Boot 4.1 的 `tools.jackson`）的多态注解仍在 `com.fasterxml.jackson.annotation` 包（本地 jackson-annotations 2.21 jar 实证）。`include()` 默认 `As.PROPERTY`，所以只需显式给 `use` 与 `property`。
 
-> **TS 侧由前端统一生成时从下方 Java sealed 契约推导**（要求已写入 08 篇统一提示词）——契约的单一来源就是 `AgentEvent.java`。
+> **TS 侧由前端统一生成时从上方 Java sealed 契约推导**（要求已写入 08 篇统一提示词）——契约的单一来源就是 `AgentEvent.java`。
 
 **✅ 立即验证**：
 
@@ -358,7 +334,7 @@ data:{"type":"round_end","id":8,"ts":1757150001200,"roundId":"r-3f2a81c0","usage
 | 2 | 后端 SSE | curl POST `/demo04/chat` 逐帧吐事件，每帧含 `type` 字段，末帧 `round_end` | 步骤 3 |
 | 3 | 前端可构建发布 | `npm run build` 零错误，`http://localhost:8081/demo04/` 打开无 Console 报错 | 步骤 1 / 7 |
 | 4 | 流式可见 | 发送"你好"打字机逐组出现（成组 token，非每字符一次） | 步骤 7 |
-| 5 | 契约双面 | `tsc -b` 与 `mvn compile` 双零错误；12 事件两翼逐一对齐 | 步骤 2 |
+| 5 | 契约完整 | `mvn compile` 零错误；sealed 三事件与 permits/JsonSubTypes 一致 | 步骤 2 |
 | 6 | 取消生效 | 流式中点"停止"立即定格、无错误横幅 | 步骤 8 |
 | 7 | 无乱码 | 长中文完整输出（`TextDecoder stream:true` 生效） | 步骤 8 |
 | 8 | 失败可重试 | 后端停掉 → 错误横幅 + 重试按钮；重试重发上一条消息 | 步骤 8 |
@@ -367,9 +343,9 @@ data:{"type":"round_end","id":8,"ts":1757150001200,"roundId":"r-3f2a81c0","usage
 
 ## 5. ADR 演进决策
 
-### ADR 04-01：契约先行——v1 即全量 12 事件双面落地，而非只写用到的三种
-- **决策**：`AgentEvent`（sealed）与 `types/events.ts`（联合）v1 就写全 12 种事件；Java 侧用接口级 `@JsonTypeInfo` 自动产出 type 字段，Controller 从第一天返回 `Flux<ServerSentEvent<AgentEvent>>`
-- **取舍理由**：事件 record 不手写 type 字段（12 处重复易漏），注解一处生效、序列化实测产出 `{"type":"token",...}`；迭代二接 thought/tool 事件时**前端解析层零改动**。若 v1 只写三种，迭代二要同时补契约两翼并重测解析，违背"契约单一来源"（[00 §6.5]）
+### ADR 04-01：契约单一来源 + 增量长出（2026-09-13 修订——取代早期"v1 一次写全 12 种"）
+- **决策**：`AgentEvent`（sealed）是事件协议唯一来源；**只定义被消费的事件**，每种事件在第一个消费它的迭代扩员进联合（01·步2 三事件 → 03·步2 七事件 → 03·步4/5 审批两事件）；接口级 `@JsonTypeInfo` 自动产出 type 字段
+- **取舍理由**：契约也是代码，提前铺满 9 种没人消费的事件违反铁律五（2026-09-13 用户裁定）；sealed + permits 保证扩员时编译器强制穷尽（漏改一处编译不过），增量扩员与"单一来源"并不冲突——演进安全性由编译器兜底，不靠提前量
 
 ### ADR 04-02：取消用 AbortController + ref，AbortError 静默分流
 - **决策**：`abortRef` 存控制器；`onError` 里 `err.name === 'AbortError'` 直接 return

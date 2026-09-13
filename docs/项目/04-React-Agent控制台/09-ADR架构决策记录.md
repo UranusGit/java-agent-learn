@@ -105,10 +105,10 @@ stateDiagram-v2
 - **取舍**：本项目数据流**单向下行为主**（上行只有用户消息与审批，低频，REST 足够）；SSE 复用整个 HTTP 基建（网关、鉴权头、Nginx、代理、压缩策略），WebSocket 需要独立的升级链路与心跳/重连语义（且经过企业代理常被掐）；事件本就是 JSON 文本，不需要二进制帧的省带宽优势。**"不需要双向"是决定性判据**——一旦需要服务端读中断信号或客户端心跳帧，就要重新评估（见 §7 演练）。
 - **可回滚**：传输被封装在 `streamChat()` 单一函数内，上层 `ConnectionManager`/reducer 只认 `onEvent/onDone/onError` 回调——换 WebSocket 只改这一层实现，契约（AgentEvent）不变。
 
-### 卡 2｜契约先行：事件协议是单一事实源 —— ADR 04-01（+04-18 的错误码）
+### 卡 2｜契约单一来源 + 增量长出：事件协议 —— ADR 04-01（2026-09-13 修订）（+04-18 的错误码）
 
 - **上下文**：v1 只需要 token，最直觉的做法是后端吐裸文本、前端当字符串渲染。
-- **决策**：从 v1 起后端返回 `Flux<ServerSentEvent<AgentEvent>>`（sealed interface，00 §6.5），前端按 `type` 可辨识联合解析；Java 侧用接口级 `@JsonTypeInfo` 序列化时自动产出 type 字段；`ErrorEvent` 只含机器 `code`，文案本地化归前端（04-18，映射表在 `services/errorMapper.ts`）。**验证锚点**：01 篇步骤 2（`mvn compile` 与 `npx tsc -b` 双零错误，12 事件两翼逐一对齐）+ 步骤 3 curl（每帧 data 第一个字段即 `type`）。
+- **决策**：从 v1 起后端返回 `Flux<ServerSentEvent<AgentEvent>>`（sealed interface，00 §6.5 增量路线）；契约**只定义被消费的事件**（01·步2 三事件 → 03·步2 扩七种 → 03·步4/5 扩审批两种=12；扩员三处同步 permits/JsonSubTypes/record，编译器穷尽兜底——2026-09-13 修订，取代早期"v1 一次写全 12 种"）；Java 侧用接口级 `@JsonTypeInfo` 序列化时自动产出 type 字段；`ErrorEvent` 只含机器 `code`，文案本地化归前端生成物（04-18）。**验证锚点**：01 篇步骤 2（`mvn compile` 零错误，三事件契约一致）+ 步骤 3 curl（每帧 data 第一个字段即 `type`）。
 - **备选**：v1 吐裸文本、迭代二再升级协议；前端各自定义事件类型。
 - **取舍**：01 篇 §5（ADR 04-01）取舍理由的原话——迭代二接 thought/tool 事件时**前端解析层零改动**；TS 联合类型 + Java sealed 双端穷尽检查，协议漂移在编译期暴露。错误码同构：机器契约与人类文案分离，两端独立演进（08 篇 §3.3）。
 - **可回滚**：协议变更走 `protocolVersion` 协商（04 篇步骤 7 生产化演进项的 426 方案已是回滚的一半）——旧前端拒绝新事件类型的降级路径在 [教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压 §6]。
