@@ -59,7 +59,7 @@ agent-console/                                # 前端：Vite + React 19 + TS
 
 ### 步骤 1：两套工程骨架跑起来
 
-**为什么**：后端配置用**两段式**——`application.yaml` 只放全局骨架（`.env` 导入 + profile 激活），业务配置放 `application-demo04.yaml`。**profile 名必须与配置文件名逐字一致**，否则配置整份不生效。启动类放包根 `demo.demo04`，`@SpringBootApplication` 的组件扫描才能覆盖全部子包（放错层级 = Bean 全失踪，单工程多包组织最常见翻车点）。前端此刻只需要 Vite 脚手架 + 一条 `/demo04` 代理——react-router/zustand/query 迭代一才用，现在装了就是违反零提前。
+**为什么**：后端配置用**两段式**——`application.yaml` 只放全局骨架（`.env` 导入 + profile 激活），业务配置放 `application-demo04.yaml`。**profile 名必须与配置文件名逐字一致**，否则配置整份不生效。启动类放包根 `demo.demo04`，`@SpringBootApplication` 的组件扫描才能覆盖全部子包（放错层级 = Bean 全失踪，单工程多包组织最常见翻车点）。前端此刻只需要 Vite 脚手架 + 产物直出后端 static 的构建配置——react-router/zustand/query 迭代一才用，现在装了就是违反零提前。**本项目不用 Vite dev server**（无 HMR）：前端验证节奏一律 = `npm run build`（tsc 检查 + 产物直出）→ 浏览器刷新 `http://localhost:8081/demo04/`。
 
 `src/main/resources/application.yaml`（全局骨架）：
 
@@ -110,18 +110,19 @@ npm create vite@latest agent-console -- --template react-ts
 cd agent-console && npm install
 ```
 
-`agent-console/vite.config.ts`（整文件替换模板默认内容——绿地口径，免逐行★）：
+`agent-console/vite.config.ts`（整文件替换模板默认内容——绿地口径，免逐行★；**方案 B 形态**：产物直出后端 static，无 dev server/无代理，配置出处见 [00 §6.4]）：
 
 ```ts
+// vite.config.ts —— 产物直出后端 static（单进程同源）
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
-  server: {
-    proxy: {
-      '/demo04': { target: 'http://localhost:8081', changeOrigin: true },
-    },
+  base: '/demo04/',   // 资源引用前缀——产物挂在 /demo04/ 路径下，不设则 js/css 404
+  build: {
+    outDir: '../agent-console-backend/src/main/resources/static/demo04',
+    emptyOutDir: true,   // 每次构建自动清旧产物
   },
 });
 ```
@@ -142,20 +143,20 @@ Netty started on port 8081
 ```
 
 ```bash
-# 终端 2（前端）：
-npm run dev
+# 终端 2（前端，agent-console 目录）——首次构建，产物直出后端 static/demo04/：
+npm install && npm run build
 ```
 
-预期输出：
+预期输出（末尾）：
 
 ```
-  VITE v6.3.5  ready in 480 ms
-  ➜  Local:   http://localhost:5173/
+  vite v6.3.5 building for production...
+  ✓ built in 1.2s
 ```
 
-浏览器打开 `http://localhost:5173` 能看到 Vite 欢迎页（App 还是模板默认内容，步骤 7 替换）。
+浏览器打开 `http://localhost:8081/demo04/` 能看到 Vite 模板欢迎页（App 还是模板默认内容，步骤 7 替换）——页面由后端 8081 托管，这就是方案 B 的"单进程同源"形态。
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致；前端 dev 起不来 → Node 版本低于 18。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致；`/demo04/` 打开 404 → vite 的 `base` 或 `outDir` 抄错（产物应出现在 `agent-console-backend/src/main/resources/static/demo04/index.html`）；构建报 Node 版本错 → Node 低于 18。
 
 ---
 
@@ -802,13 +803,17 @@ createRoot(document.getElementById('root')!).render(
 </html>
 ```
 
-**✅ 立即验证**（前后端都在跑；Vite 会热更新，无需重启）：
+**✅ 立即验证**（后端在跑即可——前端改动的发布节奏 = `npm run build` → 刷新浏览器）：
 
-1. 浏览器打开 `http://localhost:5173`：Vite 欢迎页被替换为 Agent 控制台（一个输入框 + 发送按钮），Console 无红色报错。
+```bash
+cd agent-console && npm run build   # 产物直出后端 static（yaml 的 file: static-locations 让改产物免重启后端）
+```
+
+1. 浏览器打开 `http://localhost:8081/demo04/`（强刷 Ctrl/Cmd+Shift+R 防旧缓存）：Vite 欢迎页被替换为 Agent 控制台（一个输入框 + 发送按钮），Console 无红色报错。
 2. 在输入框连按 Enter（空内容）：不触发发送（`submit` 守卫生效）。
-3. 输入"你好"发送：打字机逐组 token 出现；DevTools → Network → `demo04/chat` 显示为 POST 请求（走 Vite 代理，EventStream/流式响应面板可逐帧看到 `type":"token"` 数据），最后一帧 `round_end`，无错误横幅。
+3. 输入"你好"发送：打字机逐组 token 出现；DevTools → Network → `demo04/chat` 显示为 POST 请求（页面与 API 同源直连，EventStream/流式响应面板可逐帧看到 `type":"token"` 数据），最后一帧 `round_end`，无错误横幅。
 
-失败排查：页面空白 → `main.tsx` 挂载 id 与 `index.html` 的 `#root` 不一致；请求 404 → fetch 路径不是 `/demo04/chat`（写成绝对 `http://localhost:8081/...` 会绕过 Vite 代理产生跨域）；curl 通但页面不通 → 后端与前端谁没起（先 curl 步骤 3 的命令分锅）。
+失败排查：页面空白 → `main.tsx` 挂载 id 与 `index.html` 的 `#root` 不一致；请求 404 → fetch 路径不是相对的 `/demo04/chat`；页面还是旧版 → 忘了重新 build 或浏览器缓存（强刷）；curl 通但页面不通 → 产物没落到 static/demo04（核对 vite outDir）。
 
 ---
 
@@ -824,7 +829,7 @@ createRoot(document.getElementById('root')!).render(
 
 **人工核对清单**（验收前过一遍，违反任意一条即回改）：
 
-- [ ] 所有后端端点带 `/demo04` 前缀；前端 fetch 路径走相对 `/demo04/chat`（经 Vite 代理）
+- [ ] 所有后端端点带 `/demo04` 前缀；前端 fetch 路径走相对 `/demo04/chat`（同源直连，无代理）；前端改动经 `npm run build` 发布到后端 static
 - [ ] 后端包根 `demo.demo04`，启动类 `ApplicationDemo04` 在包根；`@RestController` 类名以 Controller 结尾
 - [ ] 代码中零手写 JSON 字符串（请求体经 `JSON.stringify`、事件经 Jackson 序列化产出）
 - [ ] `types/events.ts` 与 `AgentEvent` 契约逐字段一致（改协议先改契约两翼）
@@ -840,7 +845,7 @@ createRoot(document.getElementById('root')!).render(
 |---|--------|------|---------|
 | 1 | 后端可启动 | `mvn spring-boot:run` 后 Netty 监听 8081 | 步骤 1 |
 | 2 | 后端 SSE | curl POST `/demo04/chat` 逐帧吐事件，每帧含 `type` 字段，末帧 `round_end` | 步骤 3 |
-| 3 | 前端可启动 | `npm run dev` 打开页面无编译错误，Vite 欢迎页被替换 | 步骤 1 / 7 |
+| 3 | 前端可构建发布 | `npm run build` 零错误，`http://localhost:8081/demo04/` 打开无 Console 报错 | 步骤 1 / 7 |
 | 4 | 流式可见 | 发送"你好"打字机逐组出现（成组 token，非每字符一次） | 步骤 7 |
 | 5 | 契约双面 | `tsc -b` 与 `mvn compile` 双零错误；12 事件两翼逐一对齐 | 步骤 2 |
 | 6 | 取消生效 | 流式中点"停止"立即定格、无错误横幅 | 步骤 8 |
