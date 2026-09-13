@@ -1,8 +1,8 @@
 # 项目 04：React Agent 控制台 — 01-最小 Demo 搭建：第一条流式链路
 
-> **定位**：从零搭起参考后端 + agent-console 前端两套工程，跑通第一条"输入 → SSE → 打字机输出"链路。本篇只有单会话、无历史、无工具可视化——**刻意保持最小**，为后续迭代留足演进空间。**本篇是全项目「学习态」的锚点：后端一个包 `demo.demo04`、单应用、端口 8081、单 profile `demo04`**（与 [00-需求分析与架构设计 §6.2] 一致）。
+> **定位**：从零搭起**参考后端**，跑通第一条"消息进 → SSE 事件流出"链路（curl 逐帧验证）。本篇只有单会话、无历史、无工具可视化——**刻意保持最小**。**本篇是全项目「学习态」的锚点：后端一个包 `demo.demo04`、单应用、端口 8081、单 profile `demo04`**（与 [00-需求分析与架构设计 §6.2] 一致）。前端由 08 篇统一生成，不进本篇。
 >
-> **本篇组织 = 后端步骤流（步骤 1-3，手抄）+ 前端生成提示词（v1，复制投喂大模型）**（2026-09-13 前端分工裁定：前端不由用户手抄，[CLAUDE.md 前端分工铁律]）。后端每步 ≤50 行代码 + `✅ 立即验证`；前端以提示词生成后按验收清单核对。
+> **本篇组织 = 纯后端步骤流（步骤 1-3，手抄）**——每步 ≤50 行代码 + `✅ 立即验证`，验证一律 **curl 打接口看真实表现**（SSE 逐帧/JSON 字段），单元测试不作为验证手段；前端由 08 篇统一生成（[CLAUDE.md 前端分工铁律]）。
 >
 > 「遇到阻塞？→ [教程 03-React前端与AgenticUI/00-React入门与现代前端工程 §4 Vite 工程]、[教程 03-React前端与AgenticUI/02-React与SSE流式UI §1 fetch+ReadableStream]、[教程 02-SpringAI核心机制/06-SSE流式通信]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
@@ -43,7 +43,7 @@ agent-console-backend/                        # 参考后端：独立 Maven 工�
                                               #   Boot 同源托管 http://localhost:8081/demo04/（方案 B，见 vite outDir）
 ```
 
-> **前端不手抄（2026-09-13 裁定，[CLAUDE.md 前端分工铁律]）**：`agent-console/` 前端工程由大模型结合你手写的后端逻辑生成——本篇及后续各篇的"前端步骤"定位是**生成契约 + 验收清单**（契约 = 后端真实端点与事件协议；架构要求见各篇"为什么"；验收 = 各步浏览器判据），前端源码结构由生成方决定，**本体系文档不再给出前端手抄目录树**。
+> **前端不在本篇**（[CLAUDE.md 前端分工铁律]）：前端在 08 篇收官统一生成一次；本结构树只含你手写的后端——**你手写的每一步都用 curl 立即看到它的表现**。
 
 ## 2. 动手前：工程基线确认（2 分钟）
 
@@ -55,7 +55,7 @@ agent-console-backend/                        # 参考后端：独立 Maven 工�
 
 ### 步骤 1：两套工程骨架跑起来
 
-**为什么**：后端配置用**两段式**——`application.yaml` 只放全局骨架（`.env` 导入 + profile 激活），业务配置放 `application-demo04.yaml`。**profile 名必须与配置文件名逐字一致**，否则配置整份不生效。启动类放包根 `demo.demo04`，`@SpringBootApplication` 的组件扫描才能覆盖全部子包（放错层级 = Bean 全失踪，单工程多包组织最常见翻车点）。前端此刻只需要 Vite 脚手架 + 产物直出后端 static 的构建配置——react-router/zustand/query 迭代一才用，现在装了就是违反零提前。**本项目不用 Vite dev server**（无 HMR）：前端验证节奏一律 = `npm run build`（tsc 检查 + 产物直出）→ 浏览器刷新 `http://localhost:8081/demo04/`。
+**为什么**：后端配置用**两段式**——`application.yaml` 只放全局骨架（`.env` 导入 + profile 激活），业务配置放 `application-demo04.yaml`。**profile 名必须与配置文件名逐字一致**，否则配置整份不生效。启动类放包根 `demo.demo04`，`@SpringBootApplication` 的组件扫描才能覆盖全部子包（放错层级 = Bean 全失踪，单工程多包组织最常见翻车点）。前端工程整体推迟到 08 篇统一生成（零提前的极致形态）。
 
 `src/main/resources/application.yaml`（全局骨架）：
 
@@ -99,29 +99,7 @@ public class ApplicationDemo04 {
 }
 ```
 
-前端脚手架（在仓库同级目录执行）：
-
-```bash
-npm create vite@latest agent-console -- --template react-ts
-cd agent-console && npm install
-```
-
-`agent-console/vite.config.ts`（整文件替换模板默认内容——绿地口径，免逐行★；**方案 B 形态**：产物直出后端 static，无 dev server/无代理，配置出处见 [00 §6.4]）：
-
-```ts
-// vite.config.ts —— 产物直出后端 static（单进程同源）
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-
-export default defineConfig({
-  plugins: [react()],
-  base: '/demo04/',   // 资源引用前缀——产物挂在 /demo04/ 路径下，不设则 js/css 404
-  build: {
-    outDir: '../agent-console-backend/src/main/resources/static/demo04',
-    emptyOutDir: true,   // 每次构建自动清旧产物
-  },
-});
-```
+> 前端工程（agent-console/）不在此步出现——前端在项目收官（08 篇）统一生成一次（2026-09-13 裁定）。
 
 **✅ 立即验证**：
 
@@ -138,21 +116,7 @@ Started ApplicationDemo04 in 2.3 seconds
 Netty started on port 8081
 ```
 
-```bash
-# 终端 2（前端，agent-console 目录）——首次构建，产物直出后端 static/demo04/：
-npm install && npm run build
-```
-
-预期输出（末尾）：
-
-```
-  vite v6.3.5 building for production...
-  ✓ built in 1.2s
-```
-
-浏览器打开 `http://localhost:8081/demo04/` 能看到 Vite 模板欢迎页（App 还是模板默认内容，步骤 7 替换）——页面由后端 8081 托管，这就是方案 B 的"单进程同源"形态。
-
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致；`/demo04/` 打开 404 → vite 的 `base` 或 `outDir` 抄错（产物应出现在 `agent-console-backend/src/main/resources/static/demo04/index.html`）；构建报 Node 版本错 → Node 低于 18。
+```失败排查：端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致。
 
 ---
 
@@ -222,7 +186,7 @@ record TokenUsage(int promptTokens, int completionTokens) {}
 
 > 注：Jackson 3（Boot 4.1 的 `tools.jackson`）的多态注解仍在 `com.fasterxml.jackson.annotation` 包（本地 jackson-annotations 2.21 jar 实证；databind 3.1.4 的 pom 注释原文"Annotations remain at Jackson 2.x group id"）。`include()` 默认 `As.PROPERTY`，所以只需显式给 `use` 与 `property`。
 
-> **TS 侧契约不手抄**（[CLAUDE.md 前端分工铁律]）：TS 可辨识联合由前端生成时**直接从下方 Java sealed 契约推导**（12 record 与 permits 一一对应、`id`/`ts` 两翼都有），本篇提示词（见步骤 3 之后）已把该要求写进生成规格——契约的单一来源就是 `AgentEvent.java`。
+> **TS 侧由前端统一生成时从下方 Java sealed 契约推导**（要求已写入 08 篇统一提示词）——契约的单一来源就是 `AgentEvent.java`。
 
 **✅ 立即验证**：
 
@@ -232,12 +196,8 @@ mvn compile
 # 预期输出末行：
 # BUILD SUCCESS
 
-# 前端（agent-console 目录）：
-npx tsc -b
-# 预期：无任何输出（零类型错误即成功）
-```
 
-失败排查：Java 编译找不到 `JsonSubTypes` → 注解 import 写成了 `tools.jackson.*`（多态注解在 `com.fasterxml.jackson.annotation`）；TS 报联合类型错误 → 字段名大小写抄错（`toolCallId` 驼峰）或 `parallelGroup` 可空性漏 `?`。
+失败排查：Java 编译找不到 `JsonSubTypes` → 注解 import 写成了 `tools.jackson.*`（多态注解在 `com.fasterxml.jackson.annotation`）。
 
 ---
 
@@ -388,48 +348,7 @@ data:{"type":"round_end","id":8,"ts":1757150001200,"roundId":"r-3f2a81c0","usage
 
 ---
 
-### 前端生成提示词 v1（复制即用——连同你的后端 `AgentEvent.java`、`ChatController.java` 一起投喂给大模型）
-
-```text
-你是资深 React 前端工程师。为我生成一个 Agent 控制台前端工程 agent-console/（Vite + React 19 + TypeScript strict），对接我手写的 WebFlux 后端（代码附后）。要求如下：
-
-【工程形态（必须逐条满足）】
-1. vite.config.ts：plugins=[react()]；base:'/demo04/'；build.outDir='../agent-console-backend/src/main/resources/static/demo04'，emptyOutDir:true。不用 dev server/代理。
-2. 路由与入口：index.html 的 lang="zh-CN"、标题"Agent 控制台"；main.tsx 用 StrictMode + createRoot。
-3. 发布节奏：npm run build 产物直出后端 static，浏览器访问 http://localhost:8081/demo04/。
-
-【后端契约（唯一后端端点）】
-POST /demo04/chat，请求体 {"sessionId":string,"message":string}，响应 text/event-stream。
-每帧 SSE：id 行 = 事件 id（单调递增）；data 行 = 事件 JSON，type 字段取值 12 种
-（round_start/thought_start/thought_delta/thought_end/tool_start/tool_progress/tool_end/
-approval_request/approval_resolved/token/round_end/error）——以我附的 AgentEvent.java 为准，
-在 src/types/events.ts 写出与之一一对应的 TS 可辨识联合（BaseEvent 含 id:number、ts:number）。
-v1 只需消费 token/round_end/error 三种，其余类型必须能安全跳过（switch 穷尽）。
-
-【架构约束】
-1. 连接层 src/services/sse.ts：用 fetch + ReadableStream 消费（禁止 EventSource——它不支持 POST）；
-   TextDecoder stream:true 处理跨 chunk 多字节中文；按空行分帧、半条事件留缓冲到下一 chunk；
-   单帧坏 JSON 跳过不崩流；帧解析为模块内私有函数，对外只暴露 streamChat(request, handlers, signal)。
-2. 本地流式层 hooks/useChatStream.ts：token 先进 ref 缓冲，requestAnimationFrame 每帧最多合并
-   一次 setState（禁止逐 token setState）；AbortController 放 ref 支持取消；onError 里
-   err.name==='AbortError' 直接 return（主动取消不是错误）；卸载时 abort + 冲刷缓冲。
-3. 组件三件套（纯展示、不认识 fetch）：ChatInput（受控输入，Enter 发送/Shift+Enter 换行，
-   流式中"发送"变"停止"，空内容守卫）、LiveOutput（流式时渲染光标）、ErrorBanner（role="alert"，
-   带重试按钮，重试重发上一条消息——上一条存 ref 不是 state）。
-4. App.tsx 只做接线。组件零直接 fetch（fetch 只许出现在 services/）。
-
-【验收清单（生成后我逐条核对，全部要过）】
-1. npm run build 零错误；http://localhost:8081/demo04/ 打开无 Console 报错。
-2. 发"你好"：打字机逐组输出；Network 里 demo04/chat 为 POST，末帧 round_end。
-3. 空内容连按 Enter 不发送。
-4. 流式中点"停止"：立即定格、无错误横幅、请求状态 canceled。
-5. 长中文输出无乱码字符。
-6. 停后端再发消息：错误横幅 + 重试；重启后端点重试：重发的是上一条原话。
-
-生成完整可运行代码，文件路径标注清楚。
-```
-
-> 提示词里的架构约束来自原步骤 4-8 的设计决策（fetch+RS/rAF 批量/AbortError 分流/lastMessageRef），完整决策论证见 §5 ADR 与 [05-核心代码讲解]；验收清单即原各步 ✅ 验证与 §4 验收表的合并。
+> **前端不在本篇生成**：前端在项目收官（08 篇末「前端统一生成提示词」）一次性生成——本篇提示词要求已并入该统一提示词的"v1 基础链路"部分。
 
 ## 4. 验收标准（v1 收口）
 
