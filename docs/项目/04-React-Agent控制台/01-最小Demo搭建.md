@@ -38,8 +38,10 @@ agent-console-backend/                        # 参考后端：独立 Maven 工�
     │       └── ChatController.java           # 步骤 3：/demo04/chat SSE 入口（最薄壳）
     └── resources/
         ├── application.yaml                  # 步骤 1：全局骨架（.env 导入 + profile 激活）
-        └── application-demo04.yaml           # 步骤 1：业务配置（8081 + DeepSeek）
-agent-console/                                # 前端：Vite + React 19 + TS
+        ├── application-demo04.yaml           # 步骤 1：业务配置（8081 + DeepSeek + file: static-locations）
+        └── static/demo04/                    # 步骤 1 产生（**构建产物目录，非手写**）：npm run build 直出于此，
+                                              #   Boot 同源托管 http://localhost:8081/demo04/（方案 B，见 vite outDir）
+agent-console/                                # 前端：Vite + React 19 + TS（产物直出 ../agent-console-backend，自身无 dist/）
 └── src/
     ├── types/events.ts                       # 步骤 2：事件契约 TS 侧（与 Java 逐一对齐）
     ├── services/sse.ts                       # 步骤 4：fetch+RS 消费 SSE + 帧解析
