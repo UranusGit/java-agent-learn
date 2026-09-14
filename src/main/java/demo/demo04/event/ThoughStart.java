@@ -1,4 +1,4 @@
 package demo.demo04.event;
 
-public record ThroughStart() {
+public record ThoughStart(long id, long ts, String thoughId) implements AgentEvent {
 }
