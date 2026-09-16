@@ -390,6 +390,132 @@ flowchart TB
 
 **路线三：专业推送基础设施**（超大规模）——业务集群（无状态）与长连接彻底分离：帧进 Kafka，独立的**推送网关集群**（连接层）持有百万长连接、负责按序下发与断连重连；协同文档类再加 OT/CRDT 做多端编辑一致性。业务发版不再牵连百万连接断线。
 
+**三条路线的核心代码骨架**（前两条可直接落到 test20；第三条是超大规模基建，给结构伪代码）：
+
+**路线一核心：进程内连接注册表 + 写路径顺手推**——关键认知是"实时帧不经过任何中间件，就是写线程把帧直接写进本进程的连接"：
+
+```java
+// demo/test20/push/LocalConnectionHub.java —— 路线一的进程内注册表（单实例即可用）
+package demo.test20.push;
+
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.FluxSink;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * 本进程的连接注册表：sessionId → 挂在本实例上的推送出口。
+ * FluxSink 是 WebFlux SSE 的"写入端句柄"——拿到它就能往那条连接里塞数据。
+ * 注意：这张 Map 只在本进程内存里（连接是进程资源），实例重启即空——
+ * 这没关系：帧的真相在 Stream，连接断了前端重连拉日志即可（§8.3 状态归宿）。
+ */
+@Component
+public class LocalConnectionHub {
+
+    // CopyOnWriteArrayList：注册/断开高频、遍历推送低频——写时复制避免推送时被并发修改
+    private final Map<String, List<FluxSink<String>>> hub = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 前端连上（订阅 SSE 端点）时登记：拿到写入句柄挂进注册表。 */
+    public void register(String sessionId, FluxSink<String> sink) {
+        hub.computeIfAbsent(sessionId, k -> new CopyOnWriteArrayList<>()).add(sink);
+        // 连接断开时自动摘除：不摘就是内存泄漏 + 给已死连接推数据
+        sink.onDispose(() -> hub.getOrDefault(sessionId, List.of()).remove(sink));
+    }
+
+    /** 写路径落流成功后调用：把帧塞给本实例上该会话的所有连接（多端各有一份 sink）。 */
+    public void push(String sessionId, String chunk) {
+        for (FluxSink<String> sink : hub.getOrDefault(sessionId, List.of())) {
+            sink.next(chunk);   // 本进程内直写——零中间件、零网络，这就是路线一"顺手推"的本体
+        }
+    }
+}
+```
+
+```java
+// demo/test20/controller/ChatWriteController.java —— 路线一的写路径：落流成功才推（推与写同链）
+@GetMapping(value = "/test20/chat", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+public Flux<String> chat(@RequestParam String sessionId, @RequestParam String message) {
+    return client.prompt().user(message).stream().content()
+            // concatMap = 上一帧落流成功才处理下一帧：写失败整条流报错，不存在"没出生的帧"
+            .concatMap(chunk -> redis.opsForStream()
+                    .add("test20:stream:chat:" + sessionId, Map.of("chunk", chunk))
+                    // 落流成功（拿到 RecordId 回执）→ 顺手推本进程连接——帧与日志记录一一对应
+                    .doOnSuccess(id -> hub.push(sessionId, chunk))
+                    .thenReturn(chunk));
+}
+```
+
+**路线二核心：跨实例信号 + 本地过滤**——写实例和连接不在同一进程，通知过不去，就全实例常驻听频道、各自过滤：
+
+```java
+// demo/test20/push/NotifyBridge.java —— 路线二的跨实例信号桥（每个实例启动时常驻一份）
+package demo.test20.push;
+
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.stereotype.Component;
+
+import jakarta.annotation.PostConstruct;
+
+/**
+ * 跨实例信号桥：① 写端落流成功后 convertAndSend 只发 sessionId（零载荷）；
+ * ② 本类常驻订阅频道，收到信号查本地注册表——连接在我这才去日志读增量推。
+ * 频道消息丢了的兜底：本类另挂一个慢轮询定时查 Stream 长度（信号只是加速器）。
+ */
+@Component
+public class NotifyBridge {
+
+    public static final String CHANNEL = "test20:chan:chat-notify";
+    // private final LocalConnectionHub hub; private final ReactiveStringRedisTemplate redis;（示意收拢）
+
+    @PostConstruct
+    void subscribe() {
+        redis.listenToChannel(CHANNEL)
+                // 消息体就是 sessionId 字符串：没有业务载荷——丢了只是慢，不会丢帧
+                .map(msg -> msg.getMessage())
+                // 本地过滤 O(1)：该会话的连接不在我这个实例上 → 忽略，广播成本到此为止
+                .doOnNext(sid -> { if (hub.hasSession(sid)) hub.pushNewest(sid); })
+                .doOnError(e -> System.err.println("notify bridge broken: " + e))
+                .subscribe();   // 常驻订阅：启动一次活到进程结束（§2 的正确姿势，不是每请求订一条）
+    }
+
+    /** 写端在另一实例上落流成功后调用：只吼一声会话 ID。 */
+    public void notify(String sessionId) {
+        redis.convertAndSend(CHANNEL, sessionId).subscribe();
+    }
+}
+```
+
+```java
+// 写路径的改动只有一行：落流成功后，"顺手推本进程"之外再多吼一声（给别的实例听）
+.concatMap(chunk -> redis.opsForStream()
+        .add(key, Map.of("chunk", chunk))
+        .doOnSuccess(id -> {
+            // 本实例的连接直接推（路线一那步不丢）——同一帧先落地、再推送，顺序不可反
+            hub.push(sessionId, chunk);
+            // ★ 跨实例信号：别的实例上可能挂着该会话的连接——听吼后各自读日志推，载荷不过频道
+            bridge.notify(sessionId);
+        })
+        .thenReturn(chunk));
+```
+
+**路线三核心：业务与连接层分离**（超大规模基建，结构伪代码——学习态不落地，看懂分工即可）：
+
+```text
+【概念代码：组件级伪代码，真实形态是独立部署的接入层集群】
+
+业务集群（无状态，可随时发版）：
+    for chunk in llmStream:                     # 每帧
+        eventLog.append(chunk)                  # ① 落地（DB/日志服务）
+        kafka.send("chat-events", chunk)        # ② 进消息队列（分区、保留、可重放）
+
+推送网关集群（连接层，独立扩容，百万长连接）：
+    kafka.consume("chat-events") -> chunk       # ③ 网关从队列消费帧
+    conn = registry.route(chunk.sessionId)      # ④ 查"哪个连接挂在哪个网关节点"
+    conn.write(chunk)                           # ⑤ 按序下发；断连由网关负责重连与补拉
+```
+
 **三条路线的公共铁律**：① 每帧下行都可溯源到落地存储的一条记录；② 实时性靠"顺手推 + 信号"，正确性靠"存储 + 重连拉取"，两套机制分工明确；③ 通道判定口诀——频道消息里有内容 → 不及格，只有 ID/信号 → 及格。
 
 ### 8.3 状态归宿：刷新 / 多实例 / 实例宕机为什么都能恢复
