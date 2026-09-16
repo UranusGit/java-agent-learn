@@ -41,7 +41,7 @@ docs/
 │   ├── 04-测试策略/      05-SpringAI2-API基准/  06-企业级架构模式/  07-架构决策方法论/
 │   ├── 08-Agent安全深度/ 09-语义缓存与性能/ 10-知识图谱工程/ 11-评估与可观测生态/
 │   ├── 12-AI治理与合规/  13-Agent交互设计/ 14-开源代码深度分析/ 15-AIInfra与推理部署/
-│   └── 16-Agent沙箱与执行环境/ 17-路由与推理策略/ 18-可观测平台实践/ 19-向量数据库与检索工程/ 20-RedisReactive与Stream技术/
+│   └── 16-Agent沙箱与执行环境/ 17-路由与推理策略/ 18-可观测平台实践/ 19-向量数据库与检索工程/ 20-RedisReactive技术/
 │
 └── 前沿/                                ← 17 篇（00-16），最后扩展视野
     ├── 00-A2A协议.md ~ 10-边缘Agent与端云协同.md
@@ -262,7 +262,7 @@ docs/
 | [17-路由与推理策略（路由与推理策略）](附录/17-路由与推理策略/00-路由表与语义路由.md) | 路由表/多级语义路由/阈值标定、推理模型与思考预算编程（reasoning-effort/extraBody/reasoning_content 回传陷阱） | 2 |
 | [18-可观测平台实践（可观测平台实践）](附录/18-可观测平台实践/00-OTel管道与gen_ai语义.md) | OTel Collector 管道、gen_ai 语义约定、尾部采样、AI 事件响应工程（四形态/P0-P3 分级/Runbook 处置卡） | 2 |
 | [19-向量数据库与检索工程（向量数据库与检索工程）](附录/19-向量数据库与检索工程/00-索引与检索工程深度.md) | HNSW/IVF/量化索引、延迟-召回曲线、分片、混合重排、重排序与 Rerank 工程（两阶段管线/三路线选型/nDCG 评估）、检索权限与文档级裁剪（filter-during/翻译层/失效模式）、嵌入模型升级与索引迁移（三策略/回填管线/回滚） | 4 |
-| [20-RedisReactive与Stream技术（Redis 响应式与 Stream）](附录/20-RedisReactive与Stream技术/00-ReactiveRedisTemplate与Stream操作.md) | ReactiveRedisTemplate、序列化器定制、Stream 读写原语、消费者组语义、项目 04 落地对照 | 3 |
+| [20-RedisReactive技术（Redis 响应式客户端）](附录/20-RedisReactive技术/00-总览与环境搭建.md) | ReactiveRedisTemplate 机制与序列化、五种数据类型（test20 Agent 场景实战）、Stream 事件流与消费者组、Pub/Sub 与键空间管理（TTL/SCAN/Lua）；四篇各自独立从零学 | 4 |
 
 ---
 
