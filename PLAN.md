@@ -99,7 +99,37 @@ graph TB
 5. **篇级完成判据**（**五项全过才算完**——2026-09-13 增补第 ⑤ 项）：① 正文为步骤流，每步 ≤50 行代码且类只在被用步骤出现（零提前）；② 每步有 ✅ 立即验证（完整 curl + 预期输出原文 + 失败排查），验证只走 curl/日志/actuator 三出口，**单测/ArchUnit 验证 0 残留**；③ 该项目 00 篇有代码引入时间表（若 00 篇未整改，先改 00）；④ `python3 scripts/check-mermaid-audit.py --dir docs/项目/<项目目录>` 0 发现；⑤ `python3 scripts/check-md-structure.py --dir docs/项目/<项目目录>` 0 发现——含四判据 + **java 代码块注释密度 ≥ 25%**（CLAUDE.md「代码注释充实铁律 5.1」：学习文档的注释一定不能少，这是**待回补的存量欠账**）
 6. 大项目（14+ 篇）可拆多会话：以"篇"为最小完成单元，提交粒度宁细勿粗
 
-## 进度表（状态释读 + 范围：全 32 项目 00-31 均待按**归档口径**返工；当前无进行中任务，续做时从"续做入口"篇名接续）
+## 进度表（状态释读 + 范围：全 32 项目 00-31 均待按**归档口径**返工；当前进行中任务 = 项目 04「生产态基线全面重构」批次，见下方批次卡）
+
+### ★ 活跃批次卡：项目 04「生产态基线全面重构」（2026-09-16 启动，用户指令）
+
+**背景**：项目 04 于 2026-09-13/14 完成归档口径返工 + 习惯重生成 + 架构复审（F1-F5）。用户（2026-09-16）提出四项技术升级想法并裁定**全面重构**：① **Redis 做管控分离**；② **预取/预消费链路**（用户原话"冷链提前消费"，经确认=预取/预消费）；③ **Micrometer Observation/OTel 可观测**；④ **PG/H2 + MyBatis-Flex 结构化数据**。明确"想法由 Claude 自行完善设计"。
+
+**设计定稿（Claude 完善后口径）**：
+1. **Redis 管控分离**：单工程内以 **key 空间分离 + 服务无状态**表达——控制面 `demo04:control:*`（会话索引/配额 INCR/审批挂起 TTL），数据面 `demo04:chat:*`（事件流）；断线重放源由内存 `SessionBufferStore` → **Redis Stream**（`ReactiveStreamOperations.add(key, Map)` → `Mono<RecordId>`，Stream ID 天然单调游标，javap 实证 spring-data-redis 4.1.0）；架构讲解控制面/数据面分离，真正多进程拆分保留生产态升级小节并指向项目 05（避免与 05 的组件级拆分主题重复）。依赖 `spring-boot-starter-data-redis-reactive:4.1.0`（本地实证 ✓），04 篇引入。
+2. **PG/H2 + MyBatis-Flex**：学习态 **H2 文件模式**（零安装；com.h2database:h2 本机未下载，文档标注「首次 mvn 联网拉取」）；PG `org.postgresql:postgresql:42.7.11`（本地实证 ✓）走各篇「生产态升级」小节；`com.mybatis-flex:mybatis-flex-spring-boot4-starter:1.11.8`（本地实证 ✓ 含 sources；javap 实证 `BaseMapper.insert/deleteById/updateByQuery/selectOneByQuery`、`@Table(value,camelToUnderline)`、`@Id(keyType=KeyType.Auto)`、`QueryWrapper.create().select/where/orderBy/limit`、`Page.of`、自动装配类 `com.mybatisflex.spring.boot.v4.MybatisFlexAutoConfiguration`，@Mapper 自动扫描）。**WebFlux 铁律重点**：MyBatis-Flex 是同步 JDBC，DAO 调用一律 `.subscribeOn(Schedulers.boundedElastic())`。表：`demo04_session`/`demo04_message`（02）、`demo04_approval`（03）、`demo04_usage`（04）；新增目录 `entity/`（@Table 实体）+ `mapper/`（BaseMapper）。02 篇引入。
+3. **预取/预消费**：新增 `service/PrefetchService`（04 篇）——① 启动预热（Redis 连接 + 热会话上下文）；② 会话切换历史预取；③ 对话前预消费（记忆窗口预组装 + 工具结果缓存先查）；④ 首 token 延迟掩盖（RoundStart 提前发 + prompt 预构建）。工具结果缓存雏形 03 篇先落（OrderTools 结果 Redis 缓存 TTL 60s——**改为 03 只落内存 Map 缓存雏形、04 篇随 Redis 引入迁 Redis**，守零提前）。
+4. **Observation/OTel**：`org.springframework.boot:spring-boot-micrometer-tracing-opentelemetry:4.1.0`（本地实证 ✓）+ `spring-boot-starter-actuator`（本机未下载，标注）；ChatClient 原生 observation（配置键基准 `spring.ai.chat.observations.log-prompt|log-completion|include-error-logging`）；自定义 Observation：预取命中率/重放帧数/审批等待时长；生产态 OTel Collector（标注需部署）。02 篇接入。
+5. **依赖节奏（守铁律五）**：01 只含 webflux+AI+lombok；02 +flex+h2+observation 三件；04 +redis-reactive。**工程骨架 pom 分迭代增量展示**（推翻旧 00 §6.1"一次给全 pom"——00 篇 pom 段改为分迭代依赖清单表）。
+
+**范围与口径**：全 11 篇重写（含 11-全景默写手册终态全码重生成）；既有 F1-F5 修订 baked-in；用户盘上 demo04 代码（25 行最小实现）保持不动（文档先行，用户按新篇重写）；每篇 git commit（`项目04步骤流：`前缀）；三件套自检（md-structure/mermaid/死链）每篇全绿。**序：00 → 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 11 → PLAN.md 收官更新**。
+
+| 篇 | 状态 |
+|----|------|
+| 00-需求分析与架构设计（新主线：生产态基线） | ✅ 本批次首轮 |
+| 01-最小Demo搭建 | ⏳ |
+| 02-会话模型与记忆（+Flex/H2/Observation） | ⏳ |
+| 03-工具调用可视化（+审批落库/结果缓存） | ⏳ |
+| 04-多会话管理与断线恢复（+Redis Stream/配额/Prefetch） | ⏳ |
+| 05-核心代码讲解 | ⏳ |
+| 06-前端性能与虚拟化 | ⏳ |
+| 07-多端协同与离线 | ⏳ |
+| 08-可访问性与国际化（前端统一生成提示词） | ⏳ |
+| 09-ADR架构决策记录 | ⏳ |
+| 10-工业前沿与演进方向 | ⏳ |
+| 11-全景默写手册 | ⏳ |
+
+
 
 > ⚠️ **00-04 的范围释读（重要）**：00-04 的 ✅ 标注记录的是**早期"终版规则/三层 controller-service-config 口径"全量落地**，**不代表已合 2026-09-06 归档口径**（双层结构/角色聚合目录如 auth/store/route 等 + tree 树语法）。**00-04 五出（11/10/11/10/11 篇）后续仍需按归档口径重做**，只在接到启动指令后开工；06-31 同理。05 已封板、为新口径样板。
 
