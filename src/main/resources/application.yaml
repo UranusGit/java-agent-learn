@@ -2,4 +2,9 @@ spring:
   config:
     import: optional:file:.env[.properties]
   profiles:
-    active: test20
+    active: demo04
+  data:
+    redis:
+      host: localhost
+      password: root
+      port: 6379
