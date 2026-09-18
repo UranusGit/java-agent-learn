@@ -8,3 +8,8 @@ spring:
       chat:
         model: deepseek-v4-flash
         timeout: 600s
+  data:
+    redis:
+      port: 6379
+      host: localhost
+      password: root
