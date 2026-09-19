@@ -25,7 +25,6 @@ public class ObservationConfig {
                 String result = context.getToolCallResult();
                 String name = context.getToolDefinition().name();
                 log.info("name {}, arguments {},result {}", name, args, result);
-
             }
         };
     }
