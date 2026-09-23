@@ -529,7 +529,7 @@ mcp-ticket-server/
 // McpServerApplication.java
 @SpringBootApplication
 public class McpServerApplication {
-    public static void main(String[] args) {
+    static void main(String[] args) {
         SpringApplication.run(McpServerApplication.class, args);
     }
 }

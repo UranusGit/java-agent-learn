@@ -72,7 +72,7 @@ import reactor.core.publisher.Hooks;
 @SpringBootApplication
 public class ApplicationDemo01 {
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         Hooks.enableAutomaticContextPropagation();   // Reactor Context ↔ ThreadLocal 自动桥接（trace 跨线程不断）
         SpringApplication.run(ApplicationDemo01.class, args);
     }
@@ -143,7 +143,7 @@ public class AgentEventCollector implements ObservationHandler<Observation.Conte
         if (context instanceof ChatClientObservationContext) {
             accept(new AgentEvent("CHAT_CLIENT", "chat-client", "请求参数已送入", traceId, Instant.now()));
         } else if (context instanceof ChatModelObservationContext cm) {
-            String prompt = String.valueOf(cm.getRequest().getContents());
+            String prompt = cm.getRequest().getContents();
             accept(new AgentEvent("LLM", "chat-model",
                     "prompt摘要: " + prompt.substring(0, Math.min(80, prompt.length())), traceId, Instant.now()));
         } else if (context instanceof ToolCallingObservationContext tc) {

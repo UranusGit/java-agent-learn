@@ -92,10 +92,12 @@ A2A 的协议栈：**JSON-RPC 2.0 over HTTP(S)**（请求/响应）+ **SSE**（�
 
 ```java
 // 概念代码：A2A 消息三实体的 Java 建模（协议无官方 Java SDK，自研适配层）
+// 用 sealed 而非开放 interface：Part 的合法实现须在本工程内穷尽声明，下游 switch 做模式匹配时才能免 default 兜底
 public sealed interface Part permits TextPart, FilePart, DataPart {}
 public record TextPart(String text) implements Part {}
 public record FilePart(String mimeType, URI uri) implements Part {}
 public record DataPart(Map<String, Object> data) implements Part {}   // 结构化载荷
+// AgentMessage 与 Artifact 必须分家：消息随会话流转、用完即弃，产物则要独立持久化、事后可回查可审计
 public record AgentMessage(String role, List<Part> parts) {}
 public record Artifact(String artifactId, String name, List<Part> parts) {}
 ```

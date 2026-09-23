@@ -99,7 +99,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
 public class ApplicationDemo11 {
-    public static void main(String[] args) {
+    static void main(String[] args) {
         SpringApplication.run(ApplicationDemo11.class, args);
     }
 }
@@ -588,7 +588,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @SpringBootApplication
 @EnableScheduling   // ★ 本步新增：开启 @Scheduled 调度（步骤 4 模拟器需要；步骤 1 版本没有此注解）
 public class ApplicationDemo11 {
-    public static void main(String[] args) {
+    static void main(String[] args) {
         SpringApplication.run(ApplicationDemo11.class, args);
     }
 }

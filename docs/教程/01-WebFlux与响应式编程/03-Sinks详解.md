@@ -82,8 +82,8 @@ public final class Sinks {
 
 ```java
 public interface Sinks.One<T> extends Sinks.Empty<T> {
-    public Sinks.EmitResult tryEmitValue(T value);                       // 非抛出版
-    public void emitValue(T value, Sinks.EmitFailureHandler handler);   // 可重试版
+    public Sinks.EmitResult tryEmitValue(T value)// 非抛出版
+    public void emitValue(T value, Sinks.EmitFailureHandler handler)// 可重试版
 }
 // 继承自 Empty：tryEmitEmpty()/tryEmitError()/emitEmpty()/emitError()/currentSubscriberCount()/asMono()
 ```
@@ -215,12 +215,12 @@ timeline
 
 ```java
 public interface Sinks.Many<T> extends Scannable {
-    Sinks.EmitResult tryEmitNext(T t);
+    Sinks.EmitResult tryEmitNext(T t)
     Sinks.EmitResult tryEmitComplete();
-    Sinks.EmitResult tryEmitError(Throwable e);
-    void emitNext(T t, Sinks.EmitFailureHandler handler);
-    void emitComplete(Sinks.EmitFailureHandler handler);
-    void emitError(Throwable e, Sinks.EmitFailureHandler handler);
+    Sinks.EmitResult tryEmitError(Throwable e)
+    void emitNext(T t, Sinks.EmitFailureHandler handler)
+    void emitComplete(Sinks.EmitFailureHandler handler)
+    void emitError(Throwable e, Sinks.EmitFailureHandler handler)
     int  currentSubscriberCount();
     Flux<T> asFlux();
 }
@@ -254,8 +254,8 @@ graph TD
 ```java
 public interface Sinks.EmitFailureHandler {
     public static final Sinks.EmitFailureHandler FAIL_FAST;      // 失败立刻抛 EmissionException
-    public static Sinks.EmitFailureHandler busyLooping(Duration timeout); // 忙等重试直至超时
-    public boolean onEmitFailure(SignalType signal, EmitResult result);   // 自定义：返回 true 继续重试
+    public static Sinks.EmitFailureHandler busyLooping(Duration timeout)// 忙等重试直至超时
+    public boolean onEmitFailure(SignalType signal, EmitResult result)// 自定义：返回 true 继续重试
 }
 ```
 

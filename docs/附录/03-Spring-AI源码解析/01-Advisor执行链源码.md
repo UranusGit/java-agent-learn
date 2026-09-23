@@ -571,7 +571,7 @@ public ChatClientResponse adviseCall(ChatClientRequest request,
 ```java
 // 错误：阻塞 Event Loop
 @Override
-protected ChatClientRequest before(ChatClientRequest request) {
+private ChatClientRequest before(ChatClientRequest request) {
     Thread.sleep(5000); // ← 在 Event Loop 上阻塞
     return request;
 }

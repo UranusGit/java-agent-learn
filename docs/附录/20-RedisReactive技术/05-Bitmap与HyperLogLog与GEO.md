@@ -102,13 +102,13 @@ public class DailyCheckInService {
      */
     public Mono<Boolean> checkIn(long userId, LocalDate day) {
         // offset 用用户 ID：数字紧凑是 Bitmap 的前提（见类注释的误用警告）
-        return redis.<String, String>opsForValue()
+        return redis.opsForValue()
                 .setBit(key(day), userId, true);
     }
 
     /** 查某人某天是否签到：getBit 直读，不存在的 key 位读一律返回 false（位阵列无"空 key"错误） */
     public Mono<Boolean> checkedIn(long userId, LocalDate day) {
-        return redis.<String, String>opsForValue()
+        return redis.opsForValue()
                 .getBit(key(day), userId);
     }
 

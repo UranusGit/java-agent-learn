@@ -922,7 +922,7 @@ ChatResponse chatResponse = chatClient.prompt()
         .chatResponse();
 
 @SuppressWarnings("unchecked")
-List<Document> hitDocuments = (List<Document>) chatResponse.getMetadata()
+List<Document> hitDocuments = chatResponse.getMetadata()
         .get(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT);
 ```
 
@@ -988,7 +988,7 @@ public class QaController {
 
         String answer = call.content();
         @SuppressWarnings("unchecked")
-        java.util.List<org.springframework.ai.document.Document> hits = (java.util.List<org.springframework.ai.document.Document>) call
+        java.util.List<org.springframework.ai.document.Document> hits = call
                 .chatResponse()
                 .getMetadata()
                 .get(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT);

@@ -112,7 +112,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class ApplicationDemo04 {
 
     /** 整个进程的起点：run() 返回时应用已就绪（Netty 已监听 8081）。 */
-    public static void main(String[] args) {
+    static void main(String[] args) {
         // 传类对象：Spring 据此推断出扫描根 = demo.demo04
         SpringApplication.run(ApplicationDemo04.class, args);
         // 主方法到这结束——启动类不写任何业务

@@ -144,7 +144,7 @@ public class ChatEventStream {
                 ? Range.unbounded()
                 : Range.just(afterStreamId);    // just = 从这个 ID 起（配合业务端"严格大于"语义按需调整开闭）
         return redis.opsForStream()
-                .<String, String>range(key(sessionId), range)
+                .range(key(sessionId), range)
                 // getValue() 拿字段对（Record 接口实证），data 列即事件 JSON
                 .map(r -> r.getValue().get("data"));
     }
@@ -161,9 +161,7 @@ public class ChatEventStream {
     /** 流长度（冒烟对账：应等于已推送给前端的事件帧数）。 */
     public Mono<Long> size(String sessionId) {
         // XLEN 是 O(1)：Stream 头部记着长度，不像 List 要遍历——对账可以放心高频调
-        return redis.opsForStream().size(key(sessionId));
-    }
-}
+        return redis.opsForStream().size(key(sess
 ```
 
 ```java

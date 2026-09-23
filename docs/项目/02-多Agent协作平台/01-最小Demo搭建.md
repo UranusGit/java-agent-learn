@@ -140,7 +140,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
 public class ApplicationDemo02 {
-    public static void main(String[] args) {
+    static void main(String[] args) {
         SpringApplication.run(ApplicationDemo02.class, args);
     }
 }
@@ -237,7 +237,7 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 @SpringBootApplication
 @ConfigurationPropertiesScan
 public class ApplicationDemo02 {
-    public static void main(String[] args) {
+    static void main(String[] args) {
         SpringApplication.run(ApplicationDemo02.class, args);
     }
 }

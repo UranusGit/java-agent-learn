@@ -1072,7 +1072,7 @@ public class GovernedToolCallingManager implements ToolCallingManager {
         // ② 审计 + 审批前置检查：对每个待执行的工具调用逐个判断
         for (AssistantMessage.ToolCall toolCall : assistantMessage.getToolCalls()) {
             auditSink.record(Map.of("event", "TOOL_CALL_REQUEST", "tenantId", tenantId,
-                    "tool", toolCall.name(), "arguments", String.valueOf(toolCall.arguments()),
+                    "tool", toolCall.name(), "arguments", toolCall.arguments(),
                     "round", String.valueOf(rounds)));
 
             if (dangerousTools.contains(toolCall.name())) {

@@ -127,7 +127,7 @@ import reactor.core.publisher.Hooks;
 @SpringBootApplication
 public class ApplicationDemo01 {
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         Hooks.enableAutomaticContextPropagation();   // ★ Reactor Context ↔ ThreadLocal 桥，baggage 跨算子不断
         SpringApplication.run(ApplicationDemo01.class, args);
     }

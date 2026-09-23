@@ -94,7 +94,7 @@ public class AgentEventCollector implements ObservationHandler<Observation.Conte
         if (context instanceof ChatClientObservationContext) {
             accept(new AgentEvent("CHAT_CLIENT", "chat-client", "请求参数已送入", Instant.now()));
         } else if (context instanceof ChatModelObservationContext cm) {
-            String prompt = String.valueOf(cm.getRequest().getContents());
+            String prompt = cm.getRequest().getContents();
             accept(new AgentEvent("LLM", "chat-model", "prompt摘要: " + prompt.substring(0, Math.min(80, prompt.length())), Instant.now()));
         } else if (context instanceof ToolCallingObservationContext tc) {
             accept(new AgentEvent("TOOL", tc.getToolDefinition().name(),

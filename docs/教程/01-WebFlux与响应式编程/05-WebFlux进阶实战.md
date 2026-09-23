@@ -30,8 +30,8 @@ graph TD
 Reactor Context 是**随订阅沿管道向上游传播的只读键值对**（实现 `ContextView`），随流的执行自动带到每一站，与线程无关。实证签名（reactor-core 3.8.6，`Flux` 上）：
 
 ```java
-public final Flux<T> contextWrite(ContextView);                              // 写入/合并
-public final Flux<T> contextWrite(Function<Context, Context>);              // 基于现有改造
+public Flux<T> contextWrite(ContextView);                              // 写入/合并
+public Flux<T> contextWrite(Function<Context, Context>);              // 基于现有改造
 public static Flux<T> deferContextual(Function<ContextView, ? extends Publisher<T>>);  // 读取
 ```
 

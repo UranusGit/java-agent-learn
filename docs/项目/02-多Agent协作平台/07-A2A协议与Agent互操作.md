@@ -1262,7 +1262,7 @@ public class A2aAdminController {
 
 ```java
     /** 最近一次收到的委托文本（inbox 查询端点的数据源；DLP 验证窗口）。 */
-    private volatile String latestPrompt = "（尚无委托）";
+    private final String latestPrompt = "（尚无委托）";
 
     public String latestPrompt() {
         return latestPrompt;

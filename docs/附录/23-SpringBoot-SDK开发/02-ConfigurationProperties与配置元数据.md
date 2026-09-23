@@ -24,22 +24,22 @@
 ```java
 // org.springframework.boot.context.properties.ConfigurationProperties（spring-boot jar）
 public interface ConfigurationProperties {
-  public abstract String value();              // 前缀（与 prefix 互为别名，一般用 prefix 更可读）
-  public abstract String prefix();
-  public abstract boolean ignoreInvalidFields();   // 默认可忽略类型不匹配等非法字段
-  public abstract boolean ignoreUnknownFields();   // 默认 true：yaml 里多写的未知键不报错
+  String value();              // 前缀（与 prefix 互为别名，一般用 prefix 更可读）
+  String prefix();
+  boolean ignoreInvalidFields();   // 默认可忽略类型不匹配等非法字段
+  boolean ignoreUnknownFields();   // 默认 true：yaml 里多写的未知键不报错
 }
 
 // org.springframework.boot.context.properties.EnableConfigurationProperties（同 jar）
 public interface EnableConfigurationProperties {
-  public static final String VALIDATOR_BEAN_NAME;
-  public abstract Class<?>[] value();          // 要启用绑定的 Properties 类名单
+  String VALIDATOR_BEAN_NAME;
+  Class<?>[] value();          // 要启用绑定的 Properties 类名单
 }
 
 // org.springframework.boot.context.properties.bind.DefaultValue —— 注意！
 // @Target 实测 = [PARAMETER]（javap -v 实证 ElementType.PARAMETER）
 public interface DefaultValue {
-  public abstract String[] value();            // 字符串形态的默认值（绑定器负责转换成目标类型）
+  String[] value();            // 字符串形态的默认值（绑定器负责转换成目标类型）
 }
 
 // org.springframework.boot.context.properties.NestedConfigurationProperty
@@ -47,7 +47,7 @@ public interface NestedConfigurationProperty { }   // 标记注解：提示 APT"
 
 // org.springframework.boot.convert.DurationUnit（同在 spring-boot jar）
 public interface DurationUnit {
-  public abstract ChronoUnit value();          // 给 Duration 字段声明缺省单位，如 ChronoUnit.SECONDS
+  ChronoUnit value();          // 给 Duration 字段声明缺省单位，如 ChronoUnit.SECONDS
 }
 ```
 

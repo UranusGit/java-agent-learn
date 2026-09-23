@@ -888,7 +888,9 @@ spring:
   cloud:
     nacos:
       config:
-        server-addr: ${NACOS_HOST:nacos}:8848
+        server-addr: ${
+    nacos
+}:8848
         namespace: ai-platform
         group: AGENT_CONFIG
         file-extension: yaml

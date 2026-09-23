@@ -116,9 +116,8 @@ public class TextWatermarker {
 
     /** 从文本提取溯源码（平台侧核查接口用）。 */
     public String extract(String text) {
-        StringBuilder code = new StringBuilder();
         // 逆向：零宽字符序列 → 原码
-        return code.toString();
+        return "";
     }
 
     private String encodeToZeroWidth(char c) { return "​‌"; /* 概念：位编码示意 */ }

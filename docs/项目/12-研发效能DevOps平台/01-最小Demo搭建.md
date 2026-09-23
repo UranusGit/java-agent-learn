@@ -112,7 +112,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
 public class ApplicationDemo12 {
-    public static void main(String[] args) {
+    static void main(String[] args) {
         SpringApplication.run(ApplicationDemo12.class, args);
     }
 }
@@ -188,7 +188,7 @@ public class JavaChunkIndexer {
         String pkg = lines.stream().filter(l -> l.startsWith("package ")).findFirst()
                 .map(l -> l.substring(8, l.length() - 1).trim()).orElse("");
         String type = lines.stream().filter(TYPE.asMatchPredicate()
-                .and(l -> l.startsWith("package ") == false)).findFirst()
+                .and(l -> !l.startsWith("package "))).findFirst()
                 .map(l -> l.replaceFirst(".*\\b(class|interface|record|enum)\\s+(\\w+).*", "$2"))
                 .orElse("Unknown");
 

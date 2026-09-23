@@ -451,7 +451,7 @@ class DiagnosisObservationConfig {
                 board.record(AttributionBoard.Stage.TOOL,
                         System.currentTimeMillis() - start,
                         Map.of("toolCallId", tool.getToolCallId(),
-                               "arguments", String.valueOf(tool.getToolCallArguments()),
+                               "arguments", tool.getToolCallArguments(),
                                "result", String.valueOf(tool.getToolCallResult())),
                         ctx.getError() == null ? "-" : ctx.getError().toString());
             }

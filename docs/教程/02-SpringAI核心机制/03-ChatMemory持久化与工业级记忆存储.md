@@ -301,7 +301,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 public class MessageRoundTripCheck {
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         MessageMapCodec codec = new MessageMapCodec(JsonMapper.builder().build());
         Message original = UserMessage.builder()
                 .text("查询上月订单")

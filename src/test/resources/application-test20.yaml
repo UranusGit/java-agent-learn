@@ -1,0 +1,20 @@
+server:
+  port: 8081
+spring:
+  # DataSource 自动配置关掉：test20 工程未配 spring.datasource.*（无 url → Boot 猜不出驱动），
+  # 而 mybatis-flex-starter 在类路径上会触发 Hikari 建 DataSource → 上下文启动失败。
+  # 本工程练的是 Redis，先关掉它；将来真接数据库时，配好 spring.datasource.url 后删掉这行即可。
+  autoconfigure:
+    exclude: org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+  ai:
+    openai:
+      base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
+      api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文
+      chat:
+        model: deepseek-v4-flash
+        timeout: 600s
+  data:
+    redis:
+      host: localhost
+      password: root
+      port: 6379

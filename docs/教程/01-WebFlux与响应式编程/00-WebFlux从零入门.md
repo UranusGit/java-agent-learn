@@ -96,7 +96,7 @@ import reactor.core.publisher.Mono;
 
 @SpringBootApplication
 public class Demo01Application {
-    public static void main(String[] args) {
+    static void main(String[] args) {
         SpringApplication.run(Demo01Application.class, args);
     }
 }

@@ -505,20 +505,20 @@ graph TB
 
 ```java
 // Flux 上的入口
-public final ConnectableFlux<T> publish();            // 挂起订阅，等 connect()
-public final ConnectableFlux<T> replay();             // publish + 重放全部历史
-public final ConnectableFlux<T> replay(int history);  // 重放最近 n 条
-public final ConnectableFlux<T> replay(Duration ttl); // 重放 TTL 内历史
-public final Flux<T> share();                         // publish().refCount(1)：最常用
-public final Flux<T> cache();                         // 订阅前预取并缓存全部
-public final Flux<T> cache(int history);
-public final Flux<T> cache(Duration ttl);
+public ConnectableFlux<T> publish();            // 挂起订阅，等 connect()
+public ConnectableFlux<T> replay();             // publish + 重放全部历史
+public ConnectableFlux<T> replay(int history);  // 重放最近 n 条
+public ConnectableFlux<T> replay(Duration ttl); // 重放 TTL 内历史
+public Flux<T> share();                         // publish().refCount(1)：最常用
+public Flux<T> cache();                         // 订阅前预取并缓存全部
+public Flux<T> cache(int history);
+public Flux<T> cache(Duration ttl);
 
 // ConnectableFlux 上的控制（实证）
-public final Disposable connect();                    // 手动点火：从此刻开始，后来的订阅者只能收到之后的数据
-public final Flux<T> autoConnect(int n);              // 第 n 个订阅者到达时自动点火
-public final Flux<T> refCount();                      // 订阅者归零 → 断开上游；再来 → 重新订阅（重新生产！）
-public final Flux<T> refCount(int n, Duration grace); // 归零后宽限期内不断开
+public Disposable connect();                    // 手动点火：从此刻开始，后来的订阅者只能收到之后的数据
+public Flux<T> autoConnect(int n);              // 第 n 个订阅者到达时自动点火
+public Flux<T> refCount();                      // 订阅者归零 → 断开上游；再来 → 重新订阅（重新生产！）
+public Flux<T> refCount(int n, Duration grace); // 归零后宽限期内不断开
 ```
 
 三档选型：

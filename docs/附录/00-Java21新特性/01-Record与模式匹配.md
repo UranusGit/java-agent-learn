@@ -16,24 +16,7 @@
 
 ```java
 // 传统写法：70+ 行只为描述一个简单的数据结构
-public class AgentDecision {
-    private final String action;
-    private final Map<String, Object> parameters;
-    private final String reasoning;
-    private final double confidence;
-
-    public AgentDecision(String action, Map<String, Object> parameters,
-                        String reasoning, double confidence) {
-        this.action = action;
-        this.parameters = parameters;
-        this.reasoning = reasoning;
-        this.confidence = confidence;
-    }
-
-    public String getAction() { return action; }
-    public Map<String, Object> getParameters() { return parameters; }
-    public String getReasoning() { return reasoning; }
-    public double getConfidence() { return confidence; }
+public record AgentDecision(String action, Map<String, Object> parameters, String reasoning, double confidence) {
 
     @Override
     public boolean equals(Object o) { /* 30 行 */ }
@@ -150,14 +133,12 @@ Agent 系统中经常需要处理不同类型的消息。传统写法：
 ```java
 // 传统写法：冗余的类型转换
 public String handleMessage(Object message) {
-    if (message instanceof UserMessage) {
-        UserMessage um = (UserMessage) message;  // 显式转型
+    if (message instanceof UserMessage um) {
+        // 显式转型
         return "用户: " + um.getText();
-    } else if (message instanceof SystemMessage) {
-        SystemMessage sm = (SystemMessage) message;
+    } else if (message instanceof SystemMessage sm) {
         return "系统: " + sm.getText();
-    } else if (message instanceof AssistantMessage) {
-        AssistantMessage am = (AssistantMessage) message;
+    } else if (message instanceof AssistantMessage am) {
         return "AI: " + am.getText();
     }
     return "未知消息";

@@ -215,7 +215,7 @@ import reactor.core.publisher.Hooks;
 @SpringBootApplication
 public class ApplicationDemo01 {
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         Hooks.enableAutomaticContextPropagation();   // 06 关：Reactor Context ↔ ThreadLocal 桥接
         SpringApplication.run(ApplicationDemo01.class, args);
     }
@@ -457,7 +457,7 @@ public class ObservationContextHandler {
                     return;
                 }
                 Usage usage = context.getResponse().getMetadata().getUsage();
-                String contents = String.valueOf(context.getRequest().getContents());
+                String contents = context.getRequest().getContents();
                 log.info("观测点2 ChatModel：streaming：{}，prompt 内容：{}，inputTokens：{}，outputTokens：{}，totalTokens：{}",
                         context.isStreaming(),
                         contents.substring(0, Math.min(60, contents.length())),

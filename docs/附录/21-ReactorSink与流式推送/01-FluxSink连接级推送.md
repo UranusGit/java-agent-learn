@@ -95,7 +95,7 @@ public class ChatCancellableController {
      */
     @GetMapping(value = "/test20/chat-cancel", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<String> chat(@RequestParam String message) {
-        return Flux.<String>create(sink -> {
+        return Flux.create(sink -> {
             // 亲手订阅模型流（脱钩动作本身）：拿到取消句柄 Disposable，逐帧灌进写入端
             Disposable modelSub = chatClient.prompt()
                     .user(message)
@@ -157,7 +157,7 @@ public class TaskProgressController {
     public Flux<String> progress() {
         // 场景契约先说清：前端断开 = 任务照跑（结果会落库），断的只是"看"的那条流——
         // 所以这里刻意不挂 onCancel（要"断开即取消"照 §2 的焊点模式挂上即可）
-        return Flux.<String>create(sink -> {
+        return Flux.create(sink -> {
             // 任务调度到 boundedElastic（模拟阻塞型后台工作：工具调用/文档解析都属此类）——
             // EventLoop 上绝不跑阻塞活，调度出去是为了不卡其他请求
             Schedulers.boundedElastic().schedule(() -> {
