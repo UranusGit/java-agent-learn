@@ -188,6 +188,14 @@ graph TB
 3. 逐篇步骤流化：小步代码 + ✅接口验证内联 + 单测清零 + 生产态升级小节保留
 4. 每篇一 commit；项目完成后 mermaid audit + 死链扫描 + 进度表更新
 
+## 附录批次：20-RedisReactive技术（2026-09-23 收官，00-21 共 22 篇全落盘）
+
+- **范围**：`docs/附录/20-RedisReactive技术/`——00 总览 / 01-03 基础（数据类型·Stream·PubSub）/ 04-11 进阶应用（阻塞消费·扩展结构·锁·缓存三防·韧性·限流·过期事件·仓储）/ 12-14 性能运维与综合实战 / 15-17 深化专题（连接工程·脚本工程·信号量）/ 18 Boot 整合主线 / **19-21 企业化收束三篇（上生产三步：配得对→拆得清→看得见止得住）**
+- **本会话补完（2026-09-23）**：19-企业级生产化基线（四基线 + 三份 yaml 模板 + read-from yaml 入口实证，修正 15 篇 §5 蓝图结论）、20-企业级场景架构与容量规划（十场景矩阵 + 三实例制 + 三条容量公式 + 拓扑决策树）、21-生产监控与故障处置手册（两条指标路线 + 告警阈值表 + 五类故障剧本）
+- **实证基线（Boot 4.1.0 / lettuce-core 7.5.2，/tmp/test20 实测）**：① `LettuceObservationAutoConfiguration` 在 starter 的 AutoConfiguration.imports 内，方法体只做 `ClientResources.Builder.tracing(new MicrometerTracing(registry,"Redis"))`——零配置即有 `lettuce`/`lettuce.active` 指标，标签为 OTel 语义约定（db.system/db.operation/net.sock.peer.*/error）；② 命令级细分 `lettuce.command.completion`/`.firstresponse`（+`.percentile`）**需手动**挂 `MicrometerCommandLatencyRecorder`（经 `ClientResourcesBuilderCustomizer`，由 `LettuceConnectionConfiguration.lettuceClientResources()` 收集）；③ `DataRedisProperties$Lettuce` 只有 shutdownTimeout/readFrom/pool/cluster——**无任何 metrics 配置项**；④ INFO clients/stats/memory/replication 四 section 字段原文（含 `blocked_clients`=BLOCK 消费占用、`rejected_connections`=连接耗尽证据、命中率看增量）
+- **状态**：✅ 完成（2026-09-23，21 篇全落盘；commit ff0cd80 / a12e9ba；mermaid audit + check-md-structure 22 文件 0 发现；00 总览与 18 篇已联动至二十一篇口径与"上生产三步"地图）
+- **样板留存**：`/tmp/test20`（Boot 4.1 实证工程：actuator + 指标开关 `demo.redis.command-metrics` + Observation 探针 + `/test20/probe/info/{section}`），用完即清
+
 ## 附录批次：24-补三（2026-09-23，用户选 A + 点名要求 multiagent/agent teams 使用说明）
 
 - **范围**：`docs/附录/24-Agent工程工具实战/` 续写 08-指尖操作与诊断面板 / 09-多Agent与AgentTeams实操
