@@ -278,7 +278,7 @@ stateDiagram-v2
     end note
 ```
 
-**SSE 重放场景刻意不用消费者组**：每帧"写成功就推给当前连接"，重放走 XRANGE 按坐标补——没有"消费确认"的业务语义，引入 PEL 只添复杂度。**什么时候你会需要它**：后台任务分发（多 worker 领任务、失败重投）——javap 实证的响应式 API 全套在 `ReactiveStreamOperations`：`createGroup(K, ReadOffset, String)` / `read(Consumer, StreamOffset...)` / `acknowledge(K, String, RecordId...)` / `pending(K, String, Range, long)` / `claim(...)` / `destroyGroup`。场景真落到那一步再回来拼装。
+**SSE 重放场景刻意不用消费者组**：每帧"写成功就推给当前连接"，重放走 XRANGE 按坐标补——没有"消费确认"的业务语义，引入 PEL 只添复杂度。**什么时候你会需要它**：后台任务分发（多 worker 领任务、失败重投）——javap 实证的响应式 API 全套在 `ReactiveStreamOperations`：`createGroup(K, ReadOffset, String)` / `read(Consumer, StreamOffset...)` / `acknowledge(K, String, RecordId...)` / `pending(K, String, Range, long)` / `claim(...)` / `destroyGroup`。场景真落到那一步再回来拼装。想深入 BLOCK 阻塞读的实现机制、与 Pub/Sub 的正面对决、多实例广播扇出 → [附录 20/04-Stream阻塞消费与多实例扇出]。
 
 ## 7. 生产态升级（预埋路径）
 
