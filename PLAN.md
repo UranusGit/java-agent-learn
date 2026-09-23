@@ -190,9 +190,9 @@ graph TB
 
 ## 附录批次：24-补三（2026-09-23，用户选 A + 点名要求 multiagent/agent teams 使用说明）
 
-- **范围**：`docs/附录/24-Agent工程工具实战/` 续写 08-指尖操作与诊断面板 / 09-多Agent与agent-teams实操
+- **范围**：`docs/附录/24-Agent工程工具实战/` 续写 08-指尖操作与诊断面板 / 09-多Agent与AgentTeams实操
 - **口径**：08 收指尖级操作（!/@@/Esc双击/图片粘贴/诊断面板 /context /cost /doctor/statusline/IDE 扩展），版本敏感操作标注；09 分层讲多 Agent（会话内子代理→自定义子代理→agent teams 实验特性→headless 编排→Agent SDK），实验特性如实标注状态与官方文档指针
-- **状态**：⏳ 写作中 → 完成即提交（前缀 `附录24补三：`），双自检验收
+- **状态**：✅ 完成（2026-09-23，2 篇落盘 commit b7f4a43；结构自检 + mermaid audit 10 文件 0 发现；全夹终态 00-09 共 10 篇；09 篇 agent teams 按实验特性如实标注：心智模型给足、开启方式指向官方文档）
 
 ## 附录批次：24-补二（2026-09-23，用户选 B/C/D，强调实际操作经验与好用配置）
 
@@ -202,7 +202,7 @@ graph TB
 
 ## 附录批次：24-Agent工程工具实战（2026-09-23 立项，用户点名"工程使用角度总结 Agent 工具实用方法/经验/心得 + 高阶配置"）
 
-- **范围**：新建 `docs/附录/24-Agent工程工具实战/`（Claude Code CLI + Claude Desktop 双端），00-总览与双端定位 / 01-上下文工程与CLAUDE.md / 02-权限模型与settings分层 / 03-MCP与hooks高阶自动化 / 04-headless工程化与多端协同，共 5 篇
+- **范围**：新建 `docs/附录/24-Agent工程工具实战/`（Claude Code CLI + Claude Desktop 双端），00-总览与双端定位 / 01-上下文工程与CLAUDE规则 / 02-权限模型与settings分层 / 03-MCP与hooks高阶自动化 / 04-headless工程化与多端协同（后经补二/补三扩至 00-09 共 10 篇，终态篇名见目录）
 - **口径**：经验心得导向（非手册复读）；行为性结论优先本机实证（如 fullscreen 滚轮插曲→/tui default、CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN）；hooks 事件名/settings 分层/技能与子代理机制等为通用稳定面，版本敏感处标注「以官方 changelog 为准」；与附录 14/02-claude-code 源码架构夹互补（那边讲实现原理，本夹讲工程用法）
 - **状态**：✅ 完成（2026-09-23，5 篇全落盘，commit ea91aba；物理命名主题名无内部连字符歧义；结构自检 + mermaid audit 5 文件 0 发现；字数 3741/2852/3205/3721/3171 字符；含实测沉淀：滚轮插曲→/tui default、权限分层泄露半径复盘、headless 三闭包模板、四件套组合流水线）
 
