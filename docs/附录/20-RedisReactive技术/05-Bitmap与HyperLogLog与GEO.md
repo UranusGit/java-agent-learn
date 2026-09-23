@@ -380,7 +380,9 @@ import reactor.core.publisher.Mono;
 
 import java.time.LocalDate;
 
-/** 三种扩展结构的验证端点：签到(Bitmap) / 访客(HLL) / 边缘节点(GEO)，路径三段互不重叠。 */
+/** 三种扩展结构的验证端点：签到(Bitmap) / 访客(HLL) / 边缘节点(GEO)，路径三段互不重叠。
+ *  为什么收进一个类：三者都是"扩展结构的验证壳"，单独建三个 Controller 会让 demo 目录碎成三份——
+ *  收口边界是"验证用途"，不是数据结构；真实业务的 Controller 按业务域拆，不按数据结构拆。 */
 @RestController
 @RequestMapping("/test20")
 public class ExtTypesController {
@@ -401,6 +403,7 @@ public class ExtTypesController {
     }
 
     // —— Bitmap：签到三件套 ——（日期取当天：演示口径固定，真实场景由客户端时区决定）
+    // 三条路径故意全用名词（checkin/count/streak）：端点名跟资源走，动词藏在 HTTP method 里
     @PostMapping("/checkin/{userId}")
     public Mono<String> checkIn(@PathVariable long userId) {
         // "first-time" 是 setBit 旧值的直接翻译：调用方不改代码就能演示防重复计数语义
@@ -418,11 +421,12 @@ public class ExtTypesController {
     @GetMapping("/checkin/{userId}/streak")
     public Mono<String> streak(@PathVariable long userId) {
         // 三日连签 = 三次独立位读的与运算：读并发出（Mono.zip）而非串行依赖，时延等于一次位读
+        // ——连签这类"多天与"需求是 Bitmap 分桶（按天 key）后唯一的组合成本，换 Set 同样要做
         return checkIn.checkedThreeDaysRow(userId, LocalDate.now())
                 .map(b -> "three-days-row: " + b);
     }
 
-    // —— HLL：来访与估算 ——
+    // —— HLL：来访与估算 ——（注意 URL 是 /visit 不是 /hll：端点按业务命名，结构选择留在 store 层）
     @PostMapping("/visit/{visitorId}")
     public Mono<String> visit(@PathVariable String visitorId) {
         // 故意把估算增量暴露出来：多刷几次会看到同访客的 delta 在 0/1 间波动——
@@ -438,7 +442,7 @@ public class ExtTypesController {
                 .map(n -> "daily-unique: " + n);
     }
 
-    // —— GEO：注册/半径检索/两点距离 ——
+    // —— GEO：注册/半径检索/两点距离 ——（经纬度从 query 传入：演示直收坐标，真实场景来自节点注册表）
     @PostMapping("/edge/register")
     public Mono<String> register(@RequestParam String node,
                                  @RequestParam double lon,
@@ -453,6 +457,7 @@ public class ExtTypesController {
                                @RequestParam double lat,
                                @RequestParam double km) {
         // GeoResult 自带距离：map 出"节点 @ 距离"文本，就近排序已由检索完成
+        // ——Flux 直返：检索结果流式序列化给调用方，WebFlux 的 SSE/JSON 流都吃这一形态
         return nearby.withinKm(lon, lat, km)
                 .map(n -> n.nodeId() + " @ " + n.km() + " km");
     }
@@ -460,6 +465,7 @@ public class ExtTypesController {
     @GetMapping("/edge/distance")
     public Mono<String> distance(@RequestParam String from, @RequestParam String to) {
         // 与 search 的自带距离同源（同一 geohash 编码）：两个端点的数字可以互相印证
+        // distance 对不存在的 member 返回空 Mono：map 不执行、HTTP 层表现为空体——空态语义由底层透传
         return nearby.distanceKm(from, to)
                 .map(d -> from + " -> " + to + ": " + d + " km");
     }
