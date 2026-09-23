@@ -188,6 +188,12 @@ graph TB
 3. 逐篇步骤流化：小步代码 + ✅接口验证内联 + 单测清零 + 生产态升级小节保留
 4. 每篇一 commit；项目完成后 mermaid audit + 死链扫描 + 进度表更新
 
+## 附录批次：24-Agent工程工具实战（2026-09-23 立项，用户点名"工程使用角度总结 Agent 工具实用方法/经验/心得 + 高阶配置"）
+
+- **范围**：新建 `docs/附录/24-Agent工程工具实战/`（Claude Code CLI + Claude Desktop 双端），00-总览与双端定位 / 01-上下文工程与CLAUDE.md / 02-权限模型与settings分层 / 03-MCP与hooks高阶自动化 / 04-headless工程化与多端协同，共 5 篇
+- **口径**：经验心得导向（非手册复读）；行为性结论优先本机实证（如 fullscreen 滚轮插曲→/tui default、CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN）；hooks 事件名/settings 分层/技能与子代理机制等为通用稳定面，版本敏感处标注「以官方 changelog 为准」；与附录 14/02-claude-code 源码架构夹互补（那边讲实现原理，本夹讲工程用法）
+- **状态**：⏳ 写作中 → 完成即 git 提交（前缀 `附录24：`），全部完成后双自检
+
 ## 附录批次：23-SpringBoot-SDK开发（2026-09-23 立项，用户点名"从零学习 Spring Boot 4.1.0 SDK 开发"）
 
 - **范围**：新建 `docs/附录/23-SpringBoot-SDK开发/`（自定义 Starter/自动装配 SDK 口径，用户已确认），00-总览与SDK形态 / 01-自动配置机制 / 02-ConfigurationProperties与配置元数据 / 03-自定义Starter实战，共 4 篇
