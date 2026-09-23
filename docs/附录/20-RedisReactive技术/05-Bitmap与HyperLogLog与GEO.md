@@ -386,10 +386,12 @@ import java.time.LocalDate;
 public class ExtTypesController {
 
     // 三个 Service 各管一类结构：控制器不掺结构语义，只把 HTTP 参数翻译成 Service 调用
+    // ——结构选型的"为什么"在 §5 速查表，端点存在的意义只是让每个判据都能 curl 出来
     private final DailyCheckInService checkIn;
     private final VisitorStatService visitor;
     private final NearbyNodeService nearby;
 
+    // 构造器注入三件套：字段 final + 参数同名，新增结构时编译器强制补齐装配（不可变装配的常规形态）
     public ExtTypesController(DailyCheckInService checkIn,
                               VisitorStatService visitor,
                               NearbyNodeService nearby) {
