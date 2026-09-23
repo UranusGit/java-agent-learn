@@ -187,3 +187,9 @@ graph TB
 2. 重写 01 篇为步骤流样板（后续篇可派代理并行，代理必读：05 项目 01 篇样板 + 本项目 00 篇时间表）
 3. 逐篇步骤流化：小步代码 + ✅接口验证内联 + 单测清零 + 生产态升级小节保留
 4. 每篇一 commit；项目完成后 mermaid audit + 死链扫描 + 进度表更新
+
+## 附录批次：23-SpringBoot-SDK开发（2026-09-23 立项，用户点名"从零学习 Spring Boot 4.1.0 SDK 开发"）
+
+- **范围**：新建 `docs/附录/23-SpringBoot-SDK开发/`（自定义 Starter/自动装配 SDK 口径，用户已确认），00-总览与SDK形态 / 01-自动配置机制 / 02-ConfigurationProperties与配置元数据 / 03-自定义Starter实战，共 4 篇
+- **实证基线（2026-09-23，本地 4.1.0 jar）**：@AutoConfiguration(before/after/afterName/beforeName)、@ConditionalOnClass/OnMissingBean/OnProperty(havingValue/matchIfMissing)、imports SPI 文件 `META-INF/spring/…AutoConfiguration.imports`（jar 内实证）、配置键 `spring.boot.enableautoconfiguration`/`spring.autoconfigure.exclude`（字节码实证）、@DefaultValue **@Target=PARAMETER 仅限构造参数/record 组件（字段标它编译报错——/tmp 实编译踩中）**；最小 Greeter starter 已 /tmp 编译+打包+运行全链路验证（imports 加载→条件→属性绑定 uppercase/retries 生效）。样板工程留存 `/tmp/sdklab/`
+- **状态**：✅ 完成（2026-09-23，4 篇全落盘；mermaid 0 发现 + check-md-structure 0 发现；字数 6852/10050/7725/9340 字符均超 3000 字标准；01 篇两处 javap 块注释密度按脚本回补至 ≥25%）
