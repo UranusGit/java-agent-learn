@@ -429,4 +429,4 @@ sequenceDiagram
 | 旧04 §10 四方案对比表 / 分级组合 / 决策树 / 降级条件 | **裁撤**（产品化选型内容：RESP3 Tracking/Nacos/Kafka）；判据一句保留 §8 |
 | 旧04 demo 独立组件三件套（publisher/consumer/controller + curl） | §6 测试 demo + 生产形态组件（curl 验证改测试验证） |
 
-**延伸阅读**：Pub/Sub 用法与 TTL/SCAN/Lua → [附录 20/05-PubSub与键空间管理]；BLOCK 消费的连接独占问题与独立工厂 → [附录 20/15-深化专题]；跨服务流与背压 → [教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]；Redis 官方语义原文 → [XREAD 命令页](https://redis.io/docs/latest/commands/xread/) 与 [Redis Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)。
+**延伸阅读**：Pub/Sub 用法与 TTL/SCAN/Lua → [附录 20/05-PubSub与键空间管理]；BLOCK 消费的连接独占问题与独立工厂 → [附录 20/15-深化专题（选读）：连接·脚本·信号量]；跨服务流与背压 → [教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]；Redis 官方语义原文 → [XREAD 命令页](https://redis.io/docs/latest/commands/xread/) 与 [Redis Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)。
