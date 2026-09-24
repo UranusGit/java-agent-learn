@@ -198,7 +198,7 @@ graph TB
 - **写作形态**：对齐附录20 样板（定位块五要素/从零说起/完整测试类代码块/✅立即验证=实跑输出原文+失败排查三条/回归验证表+生产态提示+Agent落点+延伸阅读）；验证三闸门 = check-md-structure 0 发现 + check-mermaid-audit 0 error + /tmp 实跑输出逐字比对。
 - **实测发现的语义细节（已写入对应篇）**：concatMap 只声明在 Flux 上；timeout 在 block 处抛 Exceptions$ReactiveException 包装 TimeoutException；share/refCount 对同步瞬间完成的流形同虚设（引用随完成归零）；cache 连 error 信号都缓存重放；publishOn 紧贴 fromCallable 时源可能直接在目标调度器执行（内部调度优化，勿依赖默认线程假设）；fromCallable 返回 null → 空 Mono → 下游全静默跳过。
 - **联动改动（全部完成）**：附录20 四篇（00/03/12/14）加「想深入」反向引用；README 三处（L6 规模 665→677/附录72→84、L44 目录树、L265 索引表补 23/24/25 三行——23/24 为历史遗漏顺带补全）；教程 01-Reactor核心 篇尾加配套实操入口；附录21/00 版本口径修正。
-- **状态**：✅ 收官（2026-09-25，12 篇全落盘；12 个测试类 61 个 @Test 方法全部在 /tmp/test25-lab 实跑通过；scripts 双自检 0 发现；用户可从 00 篇按序学习，把文档测试类抄到主工程 src/test/java/test/test25/ 即跑——yaml 需一并抄 application-test25.yaml；注意命令行 mvn 需 JDK 21，JDK 23+ 会因隐式注解处理禁用导致 lombok 失效，IDE 不受影响）
+- **状态**：✅ 收官（2026-09-25，12 篇全落盘；12 个测试类 79 个 @Test 方法全部在 /tmp/test25-lab 实跑通过；scripts 双自检 0 发现；用户可从 00 篇按序学习，把文档测试类抄到主工程 src/test/java/test/test25/ 即跑——yaml 需一并抄 application-test25.yaml；注意命令行 mvn 需 JDK 21，JDK 23+ 会因隐式注解处理禁用导致 lombok 失效，IDE 不受影响）
 
 ## 附录批次：20-RedisReactive技术·全量重构（2026-09-24 立项，22 篇 → 17 篇）
 
