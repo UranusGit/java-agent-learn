@@ -117,7 +117,7 @@ public class Test03 {
         Mono<Boolean> d0 = redis.opsForValue().getBit(key(today), uid);
         Mono<Boolean> d1 = redis.opsForValue().getBit(key(today.minusDays(1)), uid);
         Mono<Boolean> d2 = redis.opsForValue().getBit(key(today.minusDays(2)), uid);
-        Boolean row = Mono.zip(d0, d1, d2)          // zip 并发读三天，时延≈一次位读；串行 concat 是三倍
+        Boolean row = b         // zip 并发读三天，时延≈一次位读；串行 concat 是三倍
                 .map(t -> t.getT1() && t.getT2() && t.getT3())
                 .block();
         System.out.println("三日连签 = " + row);
@@ -206,21 +206,26 @@ GEO 把**经纬度编码成 52 bit 分数**塞进有序集合：member 是资源
 // Mono<Long> add(K key, Point point, M member)
 // Mono<Distance> distance(K key, M member1, M member2, Metric metric)
 // Mono<Point> position(K key, M member)
-// Flux<GeoResult<GeoLocation<M>>> search(K key, GeoReference<M> ref, Distance radius)  // 半径检索（新形态）
+// Flux<GeoResult<GeoLocation<M>>> search(K key, GeoReference<M> ref, Distance radius)          // 不带 args：不发 WITHDIST
+// Flux<GeoResult<GeoLocation<M>>> search(K key, GeoReference<M> ref, Distance radius,
+//         RedisGeoCommands.GeoSearchCommandArgs args)                                          // 带 args：可要距离与排序
+// 实证（GeoReference）：方法名是 fromCoordinate(Point)/fromCoordinate(lon,lat)/fromMember(T)——没有 fromPoint
+// 实证（GeoSearchCommandArgs）：newGeoSearchArgs() + includeDistance() + sortAscending()/sortDescending()/limit(n)
 ```
 
-`search` 的返回 `GeoResult` **自带 distance 字段**——检索结果每个成员都附带与参考点的距离，就近排序零成本。
+`search` 的距离与排序**都要显式要**：不带 args 的重载不发 WITHDIST（Redis 端不算距离），`GeoResult.getDistance()` 恒为 0——实测复现：同一份数据不带 WITHDIST 返回"仅 member、顺序不按距离"，带 WITHDIST 才返回真实距离。就近检索的标准形态 = `includeDistance()` + `sortAscending()`。
 
 ### 4.2 动手：附近的门店
 
 ```java
 // src/test/java/test/test20/controller/Test03.java —— 类体内新增
-import org.springframework.data.geo.Distance;        // ★ 本步新增 import（四个 geo 类型）
+import org.springframework.data.geo.Distance;        // ★ 本步新增 import（五个 geo 类型）
 import org.springframework.data.geo.Metric;
 import org.springframework.data.geo.Point;
+import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.domain.geo.GeoReference;
 
-    // ★ 门店登记 + 半径检索"附近的门店"：结果自带距离、按近到远排好
+    // ★ 门店登记 + 半径检索"附近的门店"：带距离、按近到远排好
     @Test
     void test06() {
         String key = "test20:geo:stores";
@@ -229,27 +234,35 @@ import org.springframework.data.redis.domain.geo.GeoReference;
         redis.opsForGeo().add(key, new Point(121.47, 31.23), "store-sh").block();
         redis.opsForGeo().add(key, new Point(113.26, 23.13), "store-gz").block();
         redis.opsForGeo()   // 以北京坐标为参考点，1500km 半径内找门店
-                .search(key, GeoReference.<String>fromPoint(new Point(116.40, 39.90)),
-                        new Distance(1500, Metric.KILOMETERS))
+                .search(key,
+                        // 参考点：GeoReference 没有 fromPoint——正确方法是 fromCoordinate（javap 实证）
+                        GeoReference.<String>fromCoordinate(new Point(116.40, 39.90)),
+                        new Distance(1500, Metric.KILOMETERS),
+                        // ★ 必须带 args：不带时 Redis 不算距离，GeoResult.getDistance() 恒为 0（实测复现）
+                        RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
+                                .includeDistance()      // 要距离：GEOSEARCH 才发 WITHDIST
+                                .sortAscending())       // 要排序：按近到远，就近检索的本意
                 .doOnNext(r -> System.out.println(
                         r.getContent().getName() + " @ " + r.getDistance().getValue() + " km"))
                 .blockLast();
-        // 两 member 距离：与检索的自带距离同一 geohash 计算源，数字可互相印证
+        // 两 member 距离：GEODIST 独立命令，与 WITHDIST 同一 geohash 计算源，数字可互相印证
         Double d = redis.opsForGeo().distance(key, "store-bj", "store-sh", Metric.KILOMETERS)
                 .map(Distance::getValue).block();
         System.out.println("bj -> sh = " + d + " km");
     }
 ```
 
-**验证**：跑 test06，预期输出（按距离升序）：
+**验证**：跑 test06，预期输出（按距离升序；gz 距京约 1889km 超出半径被排除）：
 
 ```
-store-bj @ 0.0 km
-store-sh @ 约1068 km
-bj -> sh = 约1068.xx km
+store-bj @ 0.0001 km
+store-sh @ 1067.3787 km
+bj -> sh = 1067.3788 km
 ```
 
-失败排查：search 结果为空 → 经纬度写反（中国境内纬度约 20-50、经度约 73-135）；距离数值大 1000 倍 → `Metric.KILOMETERS` 漏传默认是米。
+（bj 不是精确 0.0 而是 0.0001：geohash 把坐标量化到 52 bit 分数，编码点与原坐标有亚米级偏差——正常。）
+
+失败排查：**距离全是 0.0** → search 没带 `GeoSearchCommandArgs.newGeoSearchArgs().includeDistance()`——Redis 端不算距离（实测复现：不带 WITHDIST 时只回 member 且顺序不按距离，`bj -> sh` 的 GEODIST 却正常，两处矛盾正是这个坑的指纹）；**编译找不到 `fromPoint`** → GeoReference 上没有这个方法，正确名是 `fromCoordinate`（javap 实证）；search 结果为空 → 经纬度写反（中国境内纬度约 20-50、经度约 73-135）；距离数值大 1000 倍 → `Metric.KILOMETERS` 漏传默认是米。
 
 ## 5. 三种结构选型速查
 
@@ -283,7 +296,7 @@ bj -> sh = 约1068.xx km
 | 3 | bitCount 在哪、怎么够到 | 模板层没有；`execute(ReactiveRedisCallback)` → 底座 `stringCommands().bitCount()`（§2.2） |
 | 4 | HLL 的 add 返回值能不能当"首次"判据 | 不能——估算增量有波动；首次判定归 Bitmap/Set（§3.1） |
 | 5 | "报表/名单/防重"三个岗位怎么分 | 报表 HLL、名单 Set、防重 Bitmap（§3.2/§5） |
-| 6 | GEO 的 Point 参数顺序与自带距离 | `Point(经度, 纬度)`；search 结果按近到远（§4） |
+| 6 | GEO 的 Point 顺序、args 与距离/排序 | `Point(经度, 纬度)`；不带 `includeDistance()` 距离恒 0、`sortAscending()` 才按近到远（§4） |
 | 7 | Test03 六个方法全部可跑且输出符合预期 | §2.3 / §3.3 / §4.2 |
 
 **延伸阅读**：五种基础结构与去重 Set → [附录 20/02-五种数据类型操作]；Redis 官方语义 → [HyperLogLog 教程](https://redis.io/docs/latest/develop/data-types/hyperloglogs/) 与 [GEO 教程](https://redis.io/docs/latest/develop/data-types/geospatial/)。
