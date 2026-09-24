@@ -38,6 +38,27 @@ public class TestController01 {
 
     @Test
     void test03() {
-        redis.opsForList()          .leftPush("test03","1")          .block();
+        redis.opsForList().leftPush("test03", "1").block();
+        redis.opsForList().leftPush("test03", "2").block();
+
+        String value = redis.opsForList().rightPop("test03").block();
+        System.out.println(value);
+    }
+
+    @Test
+    void test04() {
+        redis.opsForSet().add("test04", "1", "2", "1").block();
+
+        System.out.println(redis.opsForSet().isMember("test04", "2").block());
+        System.out.println(redis.opsForSet().isMember("test04", "3").block());
+    }
+
+    @Test
+    void test05() {
+        redis.opsForZSet().add("test05", "1", 1).block();
+        redis.opsForZSet().add("test05", "2", 0.9).block();
+
+        redis.opsForZSet().scan("test05").doOnNext(c -> System.out.println(c))
+                .blockLast();
     }
 }
