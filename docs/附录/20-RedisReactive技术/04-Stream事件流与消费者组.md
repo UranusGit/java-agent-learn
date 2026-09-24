@@ -1,0 +1,432 @@
+# 附录 20：Redis Reactive 技术 — 04-Stream事件流与消费者组
+
+> **定位**：Redis **Stream** 全套——为什么"重放"需要它、写读裁剪三组原语、事件留底与断线重放的最小落地、消费者组的至少一次投递语义（组间广播/组内分摊）、BLOCK 阻塞消费为什么是"毫秒级"、以及与 Pub/Sub 的正面对决。合并了旧版"02-Stream事件流"与"04-阻塞消费与多实例扇出"两篇。**前置**：[00-总览与环境搭建]、[02-五种数据类型操作]。
+>
+> **API 口径**：spring-data-redis 4.1.0，javap 实证处逐条标注；Redis 服务端机制引官方文档原文（[XREAD 命令页](https://redis.io/docs/latest/commands/xread/)、[Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)），不冒充实测。
+> **demo**：新建 `src/test/java/test/test20/controller/Test04.java`（test01-test05）。
+
+---
+
+## 1. 从零说起：为什么"重放"需要一个专门的队列结构
+
+**场景**：一轮对话是一串事件（开始 → 逐帧内容 → 结束），推给前端。前端网络一抖断线 30 秒——**断线期间的帧去哪了**？三个候选：
+
+| 结构 | 断线补发 | 一票否决项 |
+|------|---------|-----------|
+| 内存 List | 要自己记账 + 进程重启全丢 | 无单调 ID、无落地 |
+| Pub/Sub | ❌ 即发即失，断线期间消息永久丢失 | 广播场景一票否决 |
+| **Stream** | ✓ 落地日志流 + **ID 天然单调** + 区间读原生支持 | ——本篇主角 |
+
+**Stream 的本体（一句话）**：一个 key 之下按 **ID 严格单调**排列的条目序列；每个 entry = **一个 ID + 一组 field-value 对**（Hash 形态）。ID 由 Redis 自动生成，格式 `毫秒时间戳-序号`（如 `1767620600000-0`），同毫秒内用序号保证**全序严格递增**。
+
+```mermaid
+flowchart TB
+    subgraph K["key：test20:stream:chat:s-1（一个会话一条流）"]
+        direction TB
+        E1["entry 1767620600000-0<br/>type=round, content=start"]
+        E2["entry 1767620600001-0<br/>type=token, content=你好"]
+        E3["entry 1767620600002-0<br/>type=round, content=end"]
+        E1 -->|"ID 严格递增<br/>（毫秒-序号，Redis 保证）"| E2 --> E3
+    end
+    W["XADD 追加<br/>只进队尾"] --> E3
+    R1["XRANGE 正序区间读<br/>（重放/追赶）"] -.-> K
+    R2["XREVRANGE 倒序读<br/>（取最新一条）"] -.-> K
+    T["XTRIM / MAXLEN / TTL<br/>有界回收"] -.-> K
+```
+
+**"天然单调"就是重放的全部秘密**："把断点之后补给我" = 一次区间读；"处理到哪了" = 最新一条的 ID。不需要自己发明游标。
+
+## 2. 写：XADD 的完整旅程（Java → 线协议 → 单调 ID）
+
+javap 实证签名（`ReactiveStreamOperations<K,HK,HV>`）：
+
+```java
+// 实证签名：
+// Mono<RecordId> add(K key, Map<HK,HV> map)                     // 最常用：key + 字段对，ID 自动生成
+// Mono<RecordId> add(MapRecord<K,HK,HV> record)                 // 带记录对象（可自定义 ID）
+// Mono<RecordId> add(K key, Map<HK,HV> map, XAddOptions opts)   // 带选项
+// Flux<RecordId> add(K key, Publisher<Map<HK,HV>>)              // 批量：上游逐条 XADD
+// XAddOptions（javap 实证）：maxlen(long) / trim(TrimOptions) / makeNoStream() —— 写入侧顺手裁剪（有界流）
+```
+
+一行 `add` 背后是四步：① **组装**——Lettuce 翻译成 RESP 线协议 `XADD <key> * field value...`，第二个参数 `*` 告诉 Redis "ID 由你生成"；② **传输**——命令字节经 TCP 长连接写出；③ **执行**——Redis 追加条目并生成 `毫秒-序号` ID，**全流严格单调**（官方文档：Every new ID will be monotonically increasing；时钟回拨时用前一条的时间戳兜底）；④ **回执**——`Mono<RecordId>` 发射，`getValue()` 就是写成功的凭证。
+
+**两个关键认知**：① 返回 `Mono<RecordId>` **不是 `Mono<Void>`**——你靠它编链"**写成功才通知下游**"（事件先落流，再推给前端）；② **保序责任在调用方**——"逐事件写流"若用 `flatMap` 并发订阅，写入顺序就乱；保序用 `concatMap`（§9 纪律）。另外事件字段是**扁平 field-value 对**，不要塞嵌套大 JSON 进单个字段——字段对是 Stream 原生形态，`redis-cli` 眼见即所得。
+
+## 3. 读：XRANGE / XREVRANGE 与元信息
+
+```java
+// 实证签名：
+// Flux<MapRecord<K,HK,HV>> range(K key, Range<String>)            // 正序区间读
+// Flux<MapRecord<K,HK,HV>> range(K key, Range<String>, Limit)     // 带 count 上限
+// Flux<MapRecord<K,HK,HV>> reverseRange(K key, Range<String>)     // 倒序（最新在前）
+// Mono<Long> size(K key)                // XLEN 条目数（头部记长度，O(1)，对账可放心高频调）
+// Mono<XInfoStream> info(K key)         // XINFO STREAM 诊断
+// Mono<Long> trim(K key, long maxlen)   // XTRIM 裁剪
+// Mono<Long> delete(K key, RecordId...) // XDEL（打删除标记，内存回收靠 trim/TTL）
+
+// Range：org.springframework.data.domain.Range —— unbounded() 全量 / just(id) 精确起点（含起点！）
+// Limit：org.springframework.data.redis.connection.Limit —— Limit.limit().count(n)
+// MapRecord 实证：implements Record<K, Map<HK,HV>> —— getId() 拿 RecordId、getValue() 拿字段对
+```
+
+**两个语义要点**：① 区间参数是 **Stream ID 坐标**（`"0"` 到 `"+"` 全量，也可传精确 ID）——量大后"断点之后"传精确起点直扫，不全量过滤；② `reverseRange + next()` 是"取最新一条"惯用句式。
+
+## 4. 动手：事件留底与断线重放
+
+最小闭环三动作：**写**（每个事件先落流）→ **补发**（断线重连按游标区间读）→ **坐标**（最新 ID 初始化游标）。真实系统里事件由 record + `JsonMapper`（Boot 4.1 自动装配 `tools.jackson.databind.json.JsonMapper`）序列化；学习态用 `Map.of` 造事件，不影响机制演示。
+
+```java
+// src/test/java/test/test20/controller/Test04.java
+package test.test20.controller;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Range;
+import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
+import org.springframework.data.redis.connection.stream.Consumer;
+import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.ReadOffset;
+import org.springframework.data.redis.connection.stream.StreamOffset;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.stream.StreamReceiver;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestConstructor;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+@SpringBootTest
+@ActiveProfiles("test20")
+@TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
+public class Test04 {
+    private final ReactiveStringRedisTemplate redis;
+    private final ReactiveRedisConnectionFactory factory;   // StreamReceiver 只收工厂：自管连接做阻塞读（test05）
+
+    public Test04(ReactiveStringRedisTemplate redis, ReactiveRedisConnectionFactory factory) {
+        this.redis = redis;
+        this.factory = factory;
+    }
+
+    private static final String KEY = "test20:stream:chat:s-1";   // 一个会话一条流：流粒度 = 重放粒度
+
+    // ★ 写：XADD——ID 自动生成，返回 RecordId 回执（"已写入"的凭证，不是 Void）
+    @Test
+    void test01() {
+        for (String[] e : new String[][]{{"round", "start"}, {"token", "你好"}, {"round", "end"}}) {
+            RecordId id = redis.<String, String>opsForStream()
+                    .add(KEY, Map.of("type", e[0], "content", e[1])).block();
+            System.out.println("写入回执 ID = " + id.getValue());   // 形如 1767xxxxxxxx-0（毫秒-序号，严格递增）
+        }
+    }
+
+    // ★ 读：全量回放 + 断点补发——"把断点之后补给我" = 一次区间读
+    @Test
+    void test02() {
+        System.out.println("—— 全量回放（新设备首次进入）——");
+        redis.<String, String>opsForStream().range(KEY, Range.unbounded())
+                .doOnNext(r -> System.out.println(r.getId().getValue() + " " + r.getValue()))
+                .blockLast();
+        // 断点补发：游标 = 前端"最后收到的 ID"。演示现场取第二条当游标
+        List<MapRecord<String, String, String>> all = redis.<String, String>opsForStream()
+                .range(KEY, Range.unbounded()).collectList().block();
+        String cursor = all.get(1).getId().getValue();
+        System.out.println("—— Range.just(" + cursor + ") 之后的补发 ——");
+        redis.<String, String>opsForStream().range(KEY, Range.just(cursor))
+                .doOnNext(r -> System.out.println(r.getId().getValue() + " " + r.getValue()))
+                .blockLast();
+        // 注意：just 是【含起点】区间——第二条会再出现一次。业务要"严格大于"时，
+        // 传下一条的 ID（append 返回的 RecordId 逐帧记下来）或在业务侧过滤
+    }
+
+    // ★ 元信息：最新 ID（重连游标初始化）+ XLEN 对账
+    @Test
+    void test03() {
+        String latest = redis.<String, String>opsForStream()
+                .reverseRange(KEY, Range.unbounded())   // 倒序：最新在前
+                .next()                                  // 取第一条即最新——"取最新一条"惯用句式
+                .map(r -> r.getId().getValue())
+                .defaultIfEmpty("")                      // 空流显式接住：key 不存在不报错，返回空 Mono
+                .block();
+        Long len = redis.<String, String>opsForStream().size(KEY).block();   // XLEN：与 redis-cli 同源对账
+        System.out.println("最新 ID = " + latest + "，流长度 = " + len);
+    }
+}
+```
+
+**验证**：依次跑 test01 → test02 → test03。test01 预期三行递增 ID；test02 预期全量三帧 + 补发两帧（游标含起点，活体演示这个坑）；test03 预期 `最新 ID = <第三条>`、`流长度 = 3`。对账：`docker exec redis redis-cli -a root XLEN test20:stream:chat:s-1`。**重启应用再跑 test02/test03——结果不变**（真相在 Redis 不在 JVM，这就是"重启可重放"）。
+
+失败排查：补发把游标那条也回了 → `Range.just` 含起点（代码内注释的处理法）；`latest` 空 → 流没数据（先跑 test01）；写入乱序 → 真实事件链上用了 `flatMap` 并发 add（§9 纪律 1）。
+
+## 5. 消费者组：至少一次投递（组间广播，组内分摊）
+
+**Stream 与 List 的分水岭是消费者组（Consumer Group）**：消息投给组内某消费者后进 **pending 列表（PEL）**，`XACK` 确认才算消费完成；消费者宕机，pending 消息可 `XAUTOCLAIM` 转移。这是"**至少一次投递 + 显式确认**"，代价是业务必须幂等。
+
+```mermaid
+stateDiagram-v2
+    [*] --> in_stream : XADD（新事件落流）
+    in_stream --> delivered : XREADGROUP<br/>（组内某消费者领取）
+    delivered --> acked : XACK（业务处理成功）
+    acked --> [*]
+    delivered --> claimed : 消费者宕机/超时<br/>XAUTOCLAIM 转移
+    claimed --> delivered : 新消费者重新处理
+    note right of delivered
+        卡在 delivered 的 = pending
+        至少一次投递 → 业务必须幂等
+    end note
+```
+
+**多实例的两层语义**（官方教程原文：each entry is delivered to **all the stream's consumer groups**; within each consumer group, consumers handle a portion of the entries collaboratively）——一句话记牢：**组间是广播，组内是负载均衡**。
+
+| 场景 | 语义需求 | 正确拓扑 | 用错的后果 |
+|---|---|---|---|
+| **配置/策略下发** | 每个实例都要**全量**收到（广播） | **每个实例一个专属组**（组名带实例标识 `g-gw1`/`g-gw2`） | 共用一个组 → 每条变更只有 1/N 实例消费到——"时灵时不灵" |
+| **计量/审计上行** | 每条消息只需**一个**处理者（分摊） | 所有 worker **共用一个组**，组内多消费者领任务 | 每实例一个组 → 同一条被处理 N 遍，账目翻倍 |
+
+**配套细节**：① 消费者名是组内身份，断线重连报同名即恢复原身份与 Pending（官方：the stream consumer group retains all the state）；② 崩溃恢复靠 `XAUTOCLAIM` 把死消费者的 Pending 转移（Redis 6.2+，`claim` 系列在 `ReactiveStreamOperations` 在册）；③ 缩容 `XGROUP DESTROY` 清死组（`destroyGroup`）；④ `XREADGROUP` 是**写命令**（副作用是推进组位移、写 Pending），只能打到主节点。
+
+**SSE 重放场景刻意不用消费者组**：每帧"写成功就推给当前连接"，重放走 XRANGE 按坐标补——没有"消费确认"的业务语义，引入 PEL 只添复杂度。**需要它的时刻**：任务分发（多 worker 领任务、失败重投）。
+
+javap 实证的组 API 全套（`ReactiveStreamOperations`）：`createGroup(K, ReadOffset, String)` / `read(Consumer, StreamReadOptions, StreamOffset...)` / `acknowledge(K, String, RecordId...)` / `pending(K, String, Range, long)` / `claim(...)` / `destroyGroup(K, String)`。
+
+## 6. 动手：组消费三步 + BLOCK 的"挂住-唤醒"
+
+```java
+// src/test/java/test/test20/controller/Test04.java —— 类体内新增
+import org.springframework.data.redis.connection.stream.StreamReadOptions;   // ★ 新增 import
+import java.util.concurrent.atomic.AtomicLong;
+
+    // ★ 消费者组：建组 → 组内读（推进位移、进 Pending）→ ACK 签收
+    @Test
+    void test04() {
+        String group = "g-demo";
+        // 建组：ReadOffset.from("0") = 组位移从流首，历史消息也收；组已存在报 BUSYGROUP——幂等忽略
+        redis.<String, String>opsForStream()
+                .createGroup(KEY, ReadOffset.from("0"), group)
+                .onErrorResume(e -> Mono.empty())
+                .block();
+        // 组内读：count(10) 一次最多取 10 条；ReadOffset.lastConsumed = 从"组已消费到的位置"继续
+        List<MapRecord<String, String, String>> batch = redis.<String, String>opsForStream()
+                .read(Consumer.from(group, "c1"),
+                      StreamReadOptions.empty().count(10),
+                      StreamOffset.create(KEY, ReadOffset.lastConsumed()))
+                .collectList().block();
+        for (MapRecord<String, String, String> r : batch) {
+            System.out.println("消费并签收 " + r.getId().getValue());
+            redis.<String, String>opsForStream().acknowledge(KEY, group, r.getId()).block();  // 处理成功才 ACK
+        }
+        System.out.println("本次组消费 " + batch.size() + " 条；再跑一次本方法：0 条——"
+                + "位移在组上，已 ACK 的不重放（对比 test02 的 range 全量）");
+    }
+
+    // ★ BLOCK 的"挂住-唤醒"：先挂一条 BLOCK 读，1 秒后 XADD——看它立即醒来（非轮询）
+    @Test
+    void test05() throws InterruptedException {
+        String key = "test20:stream:block-demo";
+        String group = "g-block";
+        redis.<String, String>opsForStream()
+                .createGroup(key, ReadOffset.from("0"), group)
+                .onErrorResume(e -> Mono.empty()).block();
+        // StreamReceiver = 永续"读到即再挂下一条"的循环；它自管专属连接——
+        // 千万别用 opsForStream().read(BLOCK) 做这件事：BLOCK 会卡死 Lettuce 共享连接上的其他命令（15 篇伏笔）
+        Flux<MapRecord<String, String, String>> flux = StreamReceiver.create(factory)
+                .receive(Consumer.from(group, "c1"),
+                         StreamOffset.create(key, ReadOffset.lastConsumed()));
+        Disposable sub = flux.doOnNext(r -> System.out.println("BLOCK 读醒来：" + r.getId().getValue()))
+                .subscribe();
+        Thread.sleep(500);                        // 让 BLOCK 命令先在服务端挂上（悬而未决）
+        long t0 = System.currentTimeMillis();
+        redis.<String, String>opsForStream().add(key, Map.of("ping", "1")).block();   // XADD：服务端写时唤醒
+        Thread.sleep(300);                        // 等消费回调打印
+        sub.dispose();                            // 学习态收尾：取消订阅（生产形态见下）
+        System.out.println("从 XADD 到醒来的墙钟 ≈ " + (System.currentTimeMillis() - t0)
+                + " ms（含 300ms 人为等待）——感知就是'挂住的命令收到响应'，没有第二个机制");
+    }
+```
+
+**验证**：跑 test04 预期"消费并签收"三行 + 最后一句"再跑一次：0 条"（**再真跑一次验证它**——位移在组上，这就是"已 ACK 不重放"的活体证据）；跑 test05 预期先 `BLOCK 读醒来：...` 再 `墙钟 ≈ 800 ms（含人为等待）`——真正的服务端唤醒是毫秒级（官方多生产者-多消费者压测：**99.9% 的消息从 XADD 到消费者拿到 ≤ 2 毫秒**）。对账：`docker exec redis redis-cli -a root XINFO GROUPS <key>` 能看到组与位移。
+
+**生产形态组件（讲解代码，学习态不必落盘）**——把 test05 的一次性读扩成永续循环，补上幂等与兜底：
+
+```java
+// src/test/java/test/test20/config/PolicyEventConsumer.java（生产形态讲解：永续循环 + 幂等 + ACK + 启动回源）
+package test.test20.config;
+
+import org.springframework.boot.context.event.ApplicationReadyEvent;      // ★ 以下 import 略举关键
+import org.springframework.context.event.EventListener;
+import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
+import org.springframework.data.redis.connection.stream.*;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.stream.StreamReceiver;
+import org.springframework.stereotype.Component;
+import reactor.core.Disposable;
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicLong;
+
+/** 变更事件消费循环：进程即"一个实例"，组名带实例标识（多实例广播铁律：每实例一个组）。 */
+@Component
+public class PolicyEventConsumer {
+
+    private static final String KEY = "test20:stream:policy-events";
+    private static final String GROUP = "g-test20";      // 生产多实例：g- + 实例 ID，组间广播
+    private static final String CONSUMER = "c1";         // 组内身份：重启报同名即恢复 Pending
+
+    private final ReactiveRedisConnectionFactory factory;
+    private final ReactiveStringRedisTemplate redis;
+    private final AtomicLong appliedVersion = new AtomicLong(0);   // 幂等闸门的比对坐标
+
+    public PolicyEventConsumer(ReactiveRedisConnectionFactory factory, ReactiveStringRedisTemplate redis) {
+        this.factory = factory;   // 工厂给 StreamReceiver（自管连接做 BLOCK），模板管建组与 ACK
+        this.redis = redis;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void start() {
+        // 启动回源（防"重启归零"）：先从权威快照拉一次全量，再进循环收增量——已 ACK 的消息不会重放
+        redis.opsForValue().get("test20:policy:route")
+                .doOnNext(v -> appliedVersion.set(Long.parseLong(v)))
+                .then(redis.<String, String>opsForStream()
+                        // 建组幂等：二次启动组已存在，BUSYGROUP 忽略即可
+                        .createGroup(KEY, ReadOffset.from("0"), GROUP))
+                .onErrorResume(e -> Mono.empty())
+                .then(Mono.fromRunnable(this::loop))
+                .subscribe();
+    }
+
+    private void loop() {
+        Disposable d = StreamReceiver.create(factory)
+                .receive(Consumer.from(GROUP, CONSUMER),
+                         StreamOffset.create(KEY, ReadOffset.lastConsumed()))
+                .subscribe(this::handle);
+        Runtime.getRuntime().addShutdownHook(new Thread(d::dispose));   // 优雅停机：取消订阅
+    }
+
+    /** 每条事件四步：解析 → 版本比对（幂等闸门）→ 替换本地缓存 → ACK 签收。 */
+    private void handle(MapRecord<String, String, String> record) {
+        // getOrDefault 兜底为 0：字段缺失按"最旧"丢弃，而不是让异常炸掉整个消费循环（循环死 = 感知死）
+        long incoming = Long.parseLong(record.getValue().getOrDefault("version", "0"));
+        if (incoming <= appliedVersion.get()) {   // 旧消息/重复投递：至少一次投递的代价由幂等挡掉
+            ack(record);
+            return;
+        }
+        appliedVersion.set(incoming);             // 真实系统此处：回源 Store 拉全量快照，原子整体替换本地缓存
+        ack(record);                              // 位置就是纪律：替换完成才签收（先 ACK 后处理 = 孤儿消息）
+    }
+
+    private void ack(MapRecord<String, String, String> record) {
+        redis.<String, String>opsForStream().acknowledge(KEY, GROUP, record.getId()).subscribe();
+    }
+}
+```
+
+**一个诚实的边界（活教材）**：如果组件只做"内存版本号"而不做启动回源，重启后一切归零——已 ACK 的消息不会重放（组位移已前移），内存变量重启即丢。这正是上面 `start()` 里"**先回源权威快照、再进循环收增量**"存在的意义：权威在 Store（value），Stream 只承载变更事件；Push 求快、Pull 求稳，双通道互为保险。
+
+## 7. BLOCK 为什么是"毫秒级"（机制小节）
+
+先立一个反直觉的事实：**Redis 从来没有"服务端主动推"**——纯请求-响应协议，所有数据都是对某条命令的回应。所谓"实时"，是客户端**把一条读命令挂在服务端不放手**，新数据到达时 Redis 把答案写回这条挂着的命令。三层拆开：
+
+1. **客户端层**：`StreamReadOptions.empty().block(Duration.ofSeconds(30))` 生成协议层 `BLOCK 30000` 参数。命令发出后 Flux 处于"悬而未决"状态——**没有任何线程被阻塞**（发起命令的 EventLoop 早已去处理别的请求），所以一个进程可以同时挂几十条读而零线程成本。
+2. **服务端层**（官方文档 "How serving blocked consumers works" 模型）：有新消息就直接返回（与不带 BLOCK 一样）；没有就把客户端登记进"等待该 key 的列表"，**命令不返回、事件循环继续处理下一条命令**；之后某条 `XADD` 执行时 `signalKeyAsReady()` 标记 key，在本轮循环收尾前（beforeSleep 阶段）把新消息写进等待者输出缓冲刷出。
+3. **超时语义**：`BLOCK 30000` 到期无消息返回 **nil**（空流）——消费循环立刻发起下一条 BLOCK，**无缝续挂**。稳态：空闲成本 = 每 30 秒一次往返，有消息毫秒级醒来。
+
+```mermaid
+sequenceDiagram
+    participant P as 发布方 add()
+    participant R as Redis 事件循环（单线程）
+    participant C as 消费循环（StreamReceiver）
+    C->>R: XREADGROUP BLOCK 30000（无新消息）
+    R->>R: 登记进 key 的等待者列表<br/>事件循环继续处理其他命令
+    P->>R: XADD * ...（写条目 + 单调 ID）
+    R->>R: signalKeyAsReady → beforeSleep 阶段
+    R-->>C: 新消息写回等待中客户端的输出缓冲
+    C->>C: Flux 发射，handle 执行
+    Note over C: 感知完成——挂住的命令收到响应
+```
+
+## 8. 与 Pub/Sub 的分界（最容易混淆的一对）
+
+**`XREAD BLOCK` 确定不是 Pub/Sub 吗？**——确定。但它们"看起来像"有原因：**连接层用了同一个"挂住-回写"设施**（Redis 从 `BLPOP` 就有的通用阻塞机制：登记等待者、写时唤醒）。**连接层同源，数据层与语义层完全分家**——这是混淆的根源，也是分辨的钥匙。
+
+| 层面 | Pub/Sub（SUBSCRIBE/PUBLISH） | Stream BLOCK 消费 |
+|---|---|---|
+| **协议层** | `SUBSCRIBE` 进入**持久订阅模式**，命令不"结束" | `XREAD BLOCK` 是**普通读命令带参数**；超时回 nil、命令正常结束、续发下一条 |
+| **数据层** | 消息**不落在任何数据结构**——PUBLISH 遍历订阅者连接直接写帧，发完即焚 | 消息是 `XADD` 写入的**真实条目**，读不改数据、读后仍在 |
+| **送达语义** | fire-and-forget：断连期间**永久丢失**，无确认、无位移 | 断线重连从**组位移续读**一条不漏；未确认消息躺在 Pending，`XACK` 签收、`XAUTOCLAIM` 转移 |
+| **典型失手** | "用 Pub/Sub 下发策略，实例重启 10 秒，期间的变更全丢了" | 至少一次投递 → 业务必须**幂等**（§6 组件） |
+
+**一句话分辨**：Pub/Sub 是**大厅广播**——人不在场那句就永远错过，也没人记录广播过什么；Stream BLOCK 是**取餐叫号**——有你的号、有记录（位移 + Pending），没听见可以按号补拿。
+
+**往通知通道上放东西前的一句话判据**：**这条消息丢了，正在进行的请求会失败吗？** 会（预算硬扣/封禁执法）→ 不走通知通道，同步找权威源；不会 → 通知通道随便选，越异步越好。Pub/Sub 的正确岗位：丢失可接受的纯通知（05 篇展开用法）。
+
+## 9. 纪律合辑（响应式三条 + 生产五条）
+
+**响应式三条（Stream 场景特有）**：
+1. **保序用 `concatMap` 不用 `flatMap`**——"落流 → 推前端"必须按序，`flatMap` 并发订阅会乱序。
+2. **不旁路订阅**——`doOnNext(x -> add(...).subscribe())` 是 fire-and-forget：写失败你不知道。"写成功才算数"就把 Mono **编进链**；只有"失败不影响主流程"才允许独立 `.subscribe()` 且带 `doOnError`。
+3. **空流显式接住**——对不存在的 key，`range/reverseRange` 返回**空 Flux**（不报错）：用 `defaultIfEmpty` 把"没建过流"翻译成明确语义。
+
+**生产五条（变更分发场景）**：
+1. **先写权威源，再发事件**——事件只是"加速通知"，权威真相永远在 Store；顺序颠倒 = 消费方拿到 Store 里不存在的版本。
+2. **幂等是入场券**——至少一次投递意味着重复与乱序必然出现；版本比对（只收比自己新的）是最小实现。
+3. **事件可丢，请求不可丢**——发布失败记日志降级，因为消费侧有定期比对权威版本的 Pull 兜底；Push 求快、Pull 求稳。
+4. **处理成功才 ACK**——先 ACK 后处理 = 处理中途崩溃的消息成"已签收未处理"的孤儿，任何恢复机制都救不回。
+5. **不要用 Redis 管理启动期静态配置**——`server.port` 这类配置在 Redis 连接建立**之前**就装配完了，改 Redis 同名键毫无效果；"启动时先读 Redis 再起服务"是死锁式设计。下发通道只承载**运行时可变**参数（开关/阈值/路由表）。
+
+## 10. 适用与不适用
+
+**适用**：事件/日志的追加写 + 按位置重放（SSE 断线补发、审计流水、增量同步）；需要"毫秒级感知变更 + 断线不丢 + 可确认"的分发场景（配置下发、任务分发、事件总线）。
+**不适用**：按任意字段过滤的查询（Stream 只有时间序——用数据库）；即发即失广播（Pub/Sub 更轻）；强事务台账（真相放关系库）；单条 MB 级大消息（先落对象存储，流里放引用）。
+
+**生产态提示（≤3 行）**：流长控内存用 `add(..., XAddOptions.maxlen(n))` 写入侧裁剪；重放游标（RecordId 字符串）由调用方持久化；Cluster 部署时流 key 用 hash tag `{sessionId}` 保同槽。
+
+## 11. 在 Spring AI Agent 系统里的落点
+
+本篇是 Agent 系统两件大事的地基：**对话事件留底与断线重放**——SSE 逐帧推送的每一帧先落流，前端断线按游标补发（写成功才推 = `append` 编链）；**配置/策略毫秒级生效**——Agent 中台的管控分离里，控制面改路由/配额，各网关实例靠"每实例独立组 + BLOCK 循环 + 幂等替换"实时收敛（完整架构 → [项目 05-企业级Agent中台]；SSE 推送形态 → [教程 01-WebFlux与响应式编程]系列）。
+
+## 12. 回归验证
+
+| # | 核对项 | 判据 |
+|---|--------|------|
+| 1 | 三兄弟选型一票否决项 | Pub/Sub 丢消息 / 内存 List 无落地（§1 表） |
+| 2 | XADD 四变体、`*` 参数与 RecordId 意义 | ID = 消费坐标；回执编链"写成功才通知"（§2） |
+| 3 | `Range.just` 含不含起点 | 含——补发游标要"严格大于"时的两个处理法（§4 test02） |
+| 4 | 组间广播与组内分摊各自用在哪 | 下发每实例一组；计量共享组分摊（§5 表） |
+| 5 | "已 ACK 不重放"亲眼验证过 | test04 连跑两次第二次 0 条（§6） |
+| 6 | BLOCK 三层行为 + 为什么不用 opsForStream 做 BLOCK 消费 | 悬而未决不占线程 / 登记-唤醒 / nil 续挂；BLOCK 卡共享连接 → StreamReceiver（§6/§7） |
+| 7 | 与 Pub/Sub 四层差异 + 一句话分辨 | 广播 vs 取餐叫号；连接层同源（§8） |
+| 8 | 响应式三条 + 生产五条可复述 | §9 |
+| 9 | 重启归零的原因与补法 | 已 ACK 不重放 + 内存归零 → 启动先回源 Store（§6 组件） |
+
+## 附：旧→新知识点落点核对表（合并篇对账）
+
+来源：旧 02-Stream事件流、旧 04-Stream阻塞消费与多实例扇出。
+
+| 旧篇知识点 | 新落点 |
+|---|---|
+| 旧02 三兄弟选型表 / Stream 本体 / 结构图 | §1 |
+| 旧02 XADD 四变体 + XAddOptions / RecordId 回执 / 保序 | §2 / §9 |
+| 旧02 XRANGE 族签名 / Range-Limit-MapRecord 实证 / reverseRange+next | §3 / §4 test03 |
+| 旧02 ChatEventStream 三动作（append/replayAfter/latestId） | §4 test01-03（门面拆为测试方法） |
+| 旧02 五步验证（含重启不变） | §4 验证 + test04 再跑验证 |
+| 旧02 响应式纪律三条 | §9 响应式三条 |
+| 旧02 消费者组概念 / PEL 状态机图 / SSE 不用组 / 组 API 全套 | §5 |
+| 旧02 JsonMapper（Boot 4.1 自动装配） | §4 开场说明 |
+| 旧04 实时生效三线（变更/请求/兜底） | §6 组件 + §9 生产五条 1/3 |
+| 旧04 XADD 完整旅程（RESP/`*`/单调 ID/回执） | §2 |
+| 旧04 BLOCK 三层 / beforeSleep 模型 / 99.9%≤2ms / nil 续挂 / 时序图 | §7 |
+| 旧04 与 Pub/Sub 四层对决 / 广播 vs 叫号 / 连接层同源 | §8 |
+| 旧04 组间广播组内分摊 / 拓扑铁律表 / 消费者名恢复 / XAUTOCLAIM / DESTROY / XREADGROUP 写命令 | §5 |
+| 旧04 发布门面"先权威后事件" / 幂等比对 / 处理成功才 ACK | §6 组件 + §9 生产五条 |
+| 旧04 重启归零活教材 / 启动回源 | §6 组件 start() + 活教材段 |
+| 旧04 五条生产纪律（含启动期静态配置红线） | §9 生产五条 |
+| 旧04 一句话判据（丢了会出事吗） | §8 收尾 |
+| 旧04 §10 四方案对比表 / 分级组合 / 决策树 / 降级条件 | **裁撤**（产品化选型内容：RESP3 Tracking/Nacos/Kafka）；判据一句保留 §8 |
+| 旧04 demo 独立组件三件套（publisher/consumer/controller + curl） | §6 测试 demo + 生产形态组件（curl 验证改测试验证） |
+
+**延伸阅读**：Pub/Sub 用法与 TTL/SCAN/Lua → [附录 20/05-PubSub与键空间管理]；BLOCK 消费的连接独占问题与独立工厂 → [附录 20/15-深化专题]；跨服务流与背压 → [教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]；Redis 官方语义原文 → [XREAD 命令页](https://redis.io/docs/latest/commands/xread/) 与 [Redis Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)。
