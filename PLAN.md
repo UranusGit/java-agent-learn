@@ -188,6 +188,18 @@ graph TB
 3. 逐篇步骤流化：小步代码 + ✅接口验证内联 + 单测清零 + 生产态升级小节保留
 4. 每篇一 commit；项目完成后 mermaid audit + 死链扫描 + 进度表更新
 
+## 附录批次：25-Reactor响应式实操（2026-09-25 立项，用户读附录20 遇 `Mono.zip(d0,d1,d2)` 自觉 WebFlux 未系统学过，点名"成体系附录教程，参考附录20 和 test20"）
+
+- **动机与定位**：附录 00-24 无 Reactor 操作符成体系系列（`zipWhen` 全附录 0 命中；21-ReactorSink 是 Sink 窄专题）；教程 01-WebFlux 系列是概念教材但 zipWhen/zipWith/collectList/reduce/scan/window 零覆盖。新系列定位 = **Reactor 操作符实操演练场**：教程答"是什么/为什么"，本系列答"我写了这行代码它实际会怎样"——每篇一个 TestNN 测试类跑真代码看真实输出，核心资产 20 条反直觉行为实验。
+- **用户两项裁定（2026-09-25 AskUserQuestion）**：① 12 篇完整版；② 配套测试类由 Claude 直接生成到 src/test/test25/ → **随后用户中途改口"不许生成 src 下任何代码，代码只放文档中"（以最新指令为准）**——实际执行为：代码全部写入文档块，验证在 /tmp/test25-lab 最小工程实跑（webflux/redis-reactive/spring-ai/actuator 与主工程同依赖面），预期输出全部来自真实运行。
+- **技术基线（javap 实证）**：reactor-core **3.8.6**（reactor-bom 2025.0.6，Boot 4.1.0 所带；jar+sources 在本地仓库）；注意 collectList/reduce/scan/window/buffer 声明在 Flux 类上（javap 目标类写 Flux）；附录21/00 旧口径 3.7.0 已顺带修正为 3.8.6。
+- **篇目（00-11 共 12 篇）**：00总览与环境搭建 / 01创建与惰性求值 / 02变换与flatMap三兄弟 / 03组合上zip家族与短路（用户痛点入口）/ 04组合下merge·concat·combineLatest / 05聚合与规约（教程零覆盖区）/ 06错误处理家族 / 07时间与超时 / 08调度器与线程实操（block死锁+EventLoop冻结实验）/ 09冷热流与多订阅者 / 10Reactor Context实操 / 11综合实战迷你工具编排。
+- **批次进度**：批次1 00+01+02 ✅ → 批次2 03+04（痛点优先）✅ → 批次3 05+06 ✅ → 批次4 07+08 ✅ → 批次5 09+10 ✅ → 批次6 11+联动收尾 ✅。
+- **写作形态**：对齐附录20 样板（定位块五要素/从零说起/完整测试类代码块/✅立即验证=实跑输出原文+失败排查三条/回归验证表+生产态提示+Agent落点+延伸阅读）；验证三闸门 = check-md-structure 0 发现 + check-mermaid-audit 0 error + /tmp 实跑输出逐字比对。
+- **实测发现的语义细节（已写入对应篇）**：concatMap 只声明在 Flux 上；timeout 在 block 处抛 Exceptions$ReactiveException 包装 TimeoutException；share/refCount 对同步瞬间完成的流形同虚设（引用随完成归零）；cache 连 error 信号都缓存重放；publishOn 紧贴 fromCallable 时源可能直接在目标调度器执行（内部调度优化，勿依赖默认线程假设）；fromCallable 返回 null → 空 Mono → 下游全静默跳过。
+- **联动改动（全部完成）**：附录20 四篇（00/03/12/14）加「想深入」反向引用；README 三处（L6 规模 665→677/附录72→84、L44 目录树、L265 索引表补 23/24/25 三行——23/24 为历史遗漏顺带补全）；教程 01-Reactor核心 篇尾加配套实操入口；附录21/00 版本口径修正。
+- **状态**：✅ 收官（2026-09-25，12 篇全落盘；12 个测试类 61 个 @Test 方法全部在 /tmp/test25-lab 实跑通过；scripts 双自检 0 发现；用户可从 00 篇按序学习，把文档测试类抄到主工程 src/test/java/test/test25/ 即跑——yaml 需一并抄 application-test25.yaml；注意命令行 mvn 需 JDK 21，JDK 23+ 会因隐式注解处理禁用导致 lombok 失效，IDE 不受影响）
+
 ## 附录批次：20-RedisReactive技术·全量重构（2026-09-24 立项，22 篇 → 17 篇）
 
 - **动机（用户确认）**：① demo 形态错位——文档假设不存在的 `demo/test20` 主工程（Controller+curl），用户实际实践是 `src/test/java/test/test20/` 测试类（Test01 五种类型已写完、Test02 Stream 进行中），15-17/21 篇验证段失效；② 场景包装过重；③ 19-21 企业化铺陈过重；④ 六处内容缺陷（02§4 截断代码、13 `keys=?` 占位、16 warmUp 硬伤、15↔19 副本读口径矛盾、08 验证输出笔误、10 用 KEYS 自毁禁令）。

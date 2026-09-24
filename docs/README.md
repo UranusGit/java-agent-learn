@@ -3,7 +3,7 @@
 >
 > **定位**：一套面向中高级 Java 开发者的 AI Agent 架构师完整教程体系——从核心概念到前沿研究，从教程到实战项目，覆盖 Agent 开发的全生命周期。
 >
-> **文档规模**：约 665 篇文档（教程 111 + 附录 72 + 项目 467 + 前沿 17）。**2026-08-29 整改**：教程 101 篇归入 10 个分类子文件夹（文件夹 00-09、篇目各自从 00 计数），WebFlux、Observation、TraceId、Kafka 四个支撑教材系列自附录升入，附录重编号 00-19（2026-09-16 新增 20-RedisReactive技术、21-ReactorSink与流式推送、22-流式推送三路线最小Demo）；全体系交叉引用已同步改写。
+> **文档规模**：约 677 篇文档（教程 111 + 附录 84 + 项目 467 + 前沿 17）。**2026-08-29 整改**：教程 101 篇归入 10 个分类子文件夹（文件夹 00-09、篇目各自从 00 计数），WebFlux、Observation、TraceId、Kafka 四个支撑教材系列自附录升入，附录重编号 00-19（2026-09-16 新增 20-RedisReactive技术、21-ReactorSink与流式推送、22-流式推送三路线最小Demo；2026-09-23 新增 23-SpringBoot-SDK开发、24-Agent工程工具实战；2026-09-25 新增 25-Reactor响应式实操）；全体系交叉引用已同步改写。
 
 ---
 
@@ -41,7 +41,7 @@ docs/
 │   ├── 04-测试策略/      05-SpringAI2-API基准/  06-企业级架构模式/  07-架构决策方法论/
 │   ├── 08-Agent安全深度/ 09-语义缓存与性能/ 10-知识图谱工程/ 11-评估与可观测生态/
 │   ├── 12-AI治理与合规/  13-Agent交互设计/ 14-开源代码深度分析/ 15-AIInfra与推理部署/
-│   └── 16-Agent沙箱与执行环境/ 17-路由与推理策略/ 18-可观测平台实践/ 19-向量数据库与检索工程/ 20-RedisReactive技术/ 21-ReactorSink与流式推送/ 22-流式推送三路线最小Demo/
+│   └── 16-Agent沙箱与执行环境/ 17-路由与推理策略/ 18-可观测平台实践/ 19-向量数据库与检索工程/ 20-RedisReactive技术/ 21-ReactorSink与流式推送/ 22-流式推送三路线最小Demo/ 23-SpringBoot-SDK开发/ 24-Agent工程工具实战/ 25-Reactor响应式实操/
 │
 └── 前沿/                                ← 17 篇（00-16），最后扩展视野
     ├── 00-A2A协议.md ~ 10-边缘Agent与端云协同.md
@@ -265,6 +265,9 @@ docs/
 | [20-RedisReactive技术（Redis 响应式客户端）](附录/20-RedisReactive技术/00-总览与环境搭建.md) | ReactiveRedisTemplate 机制与序列化、Boot 整合底座（starter/自动装配/配置项）、五种数据类型与扩展结构（Bitmap/HLL/GEO，test20 测试类实战）、Stream 事件流与消费者组、Pub/Sub 与键空间管理（TTL/SCAN/Lua）、锁/缓存三防/韧性/限流/通知/仓储/批量/诊断专题、综合实战、深化专题（选读）、上生产最小集；00-16 共 17 篇按学习顺序递进 | 17 |
 | [21-ReactorSink与流式推送（Reactor Sink 技术）](附录/21-ReactorSink与流式推送/00-总览与判断清单.md) | Sink 总览与六问判断清单、FluxSink 连接级推送（可中断 AI 回答/长任务进度）、Sinks.Many 多端广播（一场回答多端同看/replay 回放）、工程纪律与边界（取消语义/背压全景/与落地日志分工）；四篇独立从零学，全场景对准 Spring AI 2.0 + Boot 4.1 | 4 |
 | [22-流式推送三路线最小Demo（企业级流式推送思想）](附录/22-流式推送三路线最小Demo/00-路线一进程内直推.md) | 三条企业级路线各一个最小可跑 demo：路线一进程内直推+落地日志兜底（startWith 补历史）、路线二落地日志+跨实例信号（Pub/Sub 传令兵，双实例验证）、路线三业务与连接层分离（两包零 Java 依赖只经队列通信）；不依赖 LLM Key，curl 即验 | 3 |
+| [23-SpringBoot-SDK开发（自定义 Starter 工程）](附录/23-SpringBoot-SDK开发/00-总览与SDK形态.md) | SDK 形态盘点、自动配置机制、ConfigurationProperties 与配置元数据、自定义 Starter 实战、条件装配进阶与启动加速、配置校验与绑定、可观测与自测、SpringAI 生态 SDK 化收官、发布与多项目复用 | 9 |
+| [24-Agent工程工具实战（ClaudeCode 双端实操）](附录/24-Agent工程工具实战/00-总览与双端定位.md) | CC CLI+Desktop 配置机制、上下文工程与 CLAUDE 规则、权限模型与 settings 分层、MCP 与 hooks 高阶自动化、headless 工程化、实战剧本与 prompt 模板库、长任务与断点续做、安全红线、指尖操作与诊断面板、多 Agent 与 AgentTeams | 10 |
+| [25-Reactor响应式实操（Reactor 操作符实验场）](附录/25-Reactor响应式实操/00-总览与环境搭建.md) | Reactor 操作符全谱真代码实验（reactor-core 3.8.6 javap 实证、零外部依赖、每篇一个 TestNN 测试类跑真实输出看行为）：创建与惰性求值、flatMap 三兄弟计时对比、zip 家族与空短路（附录20 Mono.zip 痛点入口）、merge·concat·combineLatest、聚合与规约、错误处理家族、时间与超时、调度器与线程（block 死锁/EventLoop 冻结实验）、冷热流与多订阅者、Reactor Context、迷你工具编排综合实战 | 12 |
 
 ---
 

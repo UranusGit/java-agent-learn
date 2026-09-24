@@ -300,3 +300,6 @@ bj -> sh = 1067.3788 km
 | 7 | Test03 六个方法全部可跑且输出符合预期 | §2.3 / §3.3 / §4.2 |
 
 **延伸阅读**：五种基础结构与去重 Set → [附录 20/02-五种数据类型操作]；Redis 官方语义 → [HyperLogLog 教程](https://redis.io/docs/latest/develop/data-types/hyperloglogs/) 与 [GEO 教程](https://redis.io/docs/latest/develop/data-types/geospatial/)。
+
+
+**想深入？`Mono.zip` 三天并发判连续签到的那行代码，其完整语义（并发对齐/空短路/最慢者）→ [附录 25/03-组合上：zip家族与短路]**。

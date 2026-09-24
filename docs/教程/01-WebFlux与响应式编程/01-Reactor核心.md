@@ -777,3 +777,5 @@ Reactor 是 Spring WebFlux 和 Spring AI 流式 API 的基石。掌握 Mono / Fl
 7. **调度器**：publishOn 切换下游线程，subscribeOn 切换上游线程
 
 Spring AI 2.0 的 `ChatClient.stream()` 返回 `Flux<String>`，所有流式 Agent 交互——SSE 推送、多 Agent 并行、工具流式调用——都建立在这些操作符之上。
+
+**配套实操（2026-09-25 新增）**：本篇全部操作符的真代码实验场 → [附录 25-Reactor响应式实操]（每篇一个测试类跑真实输出，含 zip 空短路/flatMap 三兄弟计时/block 死锁等反直觉实验）。
