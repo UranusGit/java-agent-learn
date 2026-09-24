@@ -56,6 +56,8 @@
 
 **为什么这条暗线重要**：模板层是"常用命令的便捷封装"，不是全量 API 镜像。遇到"Redis 有、模板没有"的命令，标准姿势不是绕开 Redis，而是 `execute(callback)` 直连底座——底座同样返回 Mono/Flux，响应式纪律一条不破。判断顺序：**先查模板 → 没有 → 查底座 commands 接口 → execute 包起来**（13 篇诊断同理）。
 
+**一个真实踩过的坑（javap 实证）**：给 bitCount 传 key 需要序列化成 `ByteBuffer`——网上常见写法 `redis.getStringSerializer().serialize(key)` **在响应式模板上编译不过**：`getStringSerializer()` 是同步版 `RedisTemplate` 的方法，`ReactiveRedisTemplate` 上没有。响应式的正确链是走序列化上下文（三步都已 javap 实证）：`redis.getSerializationContext().getKeySerializationPair().write(key)`——口径与模板自己的 key 序列化完全一致。这正是本夹"先 jar tf / javap 再信教程"纪律的又一次兑现。
+
 ### 2.3 动手：签到三件套
 
 ```java
@@ -69,7 +71,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestConstructor;
 import reactor.core.publisher.Mono;
 
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 
 // 底座骨架与 Test01 相同（00 篇 §2.4）
@@ -86,7 +87,7 @@ public class Test03 {
     // ★ 签到：setBit 返回旧值 = 是否首次——写入与判重一次完成
     @Test
     void test01() {
-        String key = "test20:bitmap:checkin:" + LocalDate.now().replace("-", "");  // 一天一把 bit 阵列
+        String key = "test20:bitmap:checkin:" + LocalDate.now().toString().replace("-", "");  // 一天一把 bit 阵列
         Boolean first = redis.opsForValue().setBit(key, 1001, true).block();  // offset = 用户 ID（数字紧凑是前提）
         System.out.println("1001 首次签到？" + !first);                        // 旧值 false → 本次是首次
         Boolean again = redis.opsForValue().setBit(key, 1001, true).block();
@@ -96,11 +97,14 @@ public class Test03 {
     // ★ 当日签到总数：bitCount 不在模板层——execute 逃生口直连底座（本篇核心暗线）
     @Test
     void test02() {
-        String key = "test20:bitmap:checkin:" + LocalDate.now().replace("-", "");
+        String key = "test20:bitmap:checkin:" + LocalDate.now().toString().replace("-", "");
         Long count = redis.execute(connection ->
-                        // 底座同是响应式：直接编链；key 用模板的 serializer 序列化成字节（口径与模板一致）
                         connection.stringCommands()
-                                .bitCount(redis.getStringSerializer().serialize(key)))
+                                // key 序列化走模板自己的口径：序列化上下文 → key 的序列化对 → write 成 ByteBuffer
+                                // （注意：响应式模板没有 getStringSerializer()——那是同步版 RedisTemplate 的方法，javap 实证）
+                                .bitCount(redis.getSerializationContext()
+                                        .getKeySerializationPair()
+                                        .write(key)))
                 .blockLast();   // execute 返回 Flux，单值命令取第一个元素即结果
         System.out.println("今日签到总数 = " + count);
     }
