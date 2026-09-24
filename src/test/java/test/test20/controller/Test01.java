@@ -3,17 +3,19 @@ package test.test20.controller;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestConstructor;
 
 import java.util.Map;
 import java.util.Objects;
 
 @SpringBootTest
+@ActiveProfiles("test20")
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-public class TestController01 {
+public class Test01 {
     private final ReactiveStringRedisTemplate redis;
 
-    public TestController01(ReactiveStringRedisTemplate redis) {
+    public Test01(ReactiveStringRedisTemplate redis) {
         this.redis = redis;
     }
 
