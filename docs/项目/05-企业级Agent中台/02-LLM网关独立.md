@@ -1002,6 +1002,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class ModelRouter {
 
+    // 路由 = 按"业务线"选供应商/模型/端点：归因标签（步骤 6）与路由共用 businessLine 键，
+    // 计量口径天然一致——这是"网关统一收口"带来的第二个红利（第一个是密钥）
     private final AtomicReference<Map<String, RouteSpec>> routes = new AtomicReference<>(Map.of(
             // AtomicReference 整表替换：读侧无锁 get()，写侧整表原子换新——不出现"半新半旧"的路由表
             "cs", new RouteSpec("deepseek", "deepseek-chat", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY"),
