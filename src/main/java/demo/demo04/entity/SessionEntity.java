@@ -14,6 +14,10 @@ public class SessionEntity {
     private String id;
     @Column("title")
     private String title;
+    @Column("status")
+    private String status;
+    @Column("run_id")
+    private String runId;
     @Column(value = "create_time", onInsertValue = "now()")
     private LocalDateTime createTime;
     @Column(value = "update_time", onInsertValue = "now()", onUpdateValue = "now()")

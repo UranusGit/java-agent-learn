@@ -14,7 +14,7 @@ spring:
       host: ${REDIS_HOST}
       password: ${REDIS_PASSWORD}
   datasource:
-    url: jdbc:postgresql://localhost:5432/your_database
+    url: jdbc:postgresql://localhost:5432/demo?currentSchema=demo04
     username: postgres
     password: ${POSTGRES_PASSWORD}
     driver-class-name: org.postgresql.Driver

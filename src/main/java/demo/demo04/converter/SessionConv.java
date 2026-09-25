@@ -1,0 +1,15 @@
+package demo.demo04.converter;
+
+import demo.demo04.dto.SessionResp;
+import demo.demo04.entity.SessionEntity;
+import org.mapstruct.Mapper;
+import org.mapstruct.Mapping;
+
+@Mapper
+public interface SessionConv {
+    @Mapping(source = "id", target = "id")
+    @Mapping(source = "title", target = "title")
+    @Mapping(source = "status", target = "status")
+    @Mapping(source = "runId", target = "runId")
+    SessionResp entity2Resp(SessionEntity entity);
+}
