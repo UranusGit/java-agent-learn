@@ -323,6 +323,7 @@ public class PromptResolver {
     /** Pull 通道：每 30s 拉全量 + 版本号比对，变了才替换（本地缓存续命）。 */
     @Scheduled(fixedDelay = 30_000)
     public void refresh() {
+        // fixedDelay：上一轮结束后再计时——控制面慢也不叠加并发拉取
         webClient.get()
                 .uri("/demo05/controlplane/prompts/published")
                 .retrieve()
@@ -331,11 +332,13 @@ public class PromptResolver {
                     merge(list);
                     log.info("Prompt 全量同步完成，当前 {} 条", list.size());
                 },
+                // 失败只 warn 不重抛：定时任务的异常会被调度器吞掉，显式日志是它唯一的出口
                 err -> log.warn("Prompt 拉取失败，沿用本地缓存/出厂文件兜底: {}", err.getMessage()));
     }
 
     /** 版本号比对 + 原子整体替换（读侧永远拿到一致的快照）。 */
     private void merge(List<PublishedPromptView> fresh) {
+        // 先拷贝再改，最后一次性 set：resolve 读到的要么旧表要么新表，绝不看到中间态
         Map<String, VersionedPrompt> merged = new ConcurrentHashMap<>(cache.get());
         for (PublishedPromptView p : fresh) {
             VersionedPrompt existing = merged.get(p.promptId());
@@ -381,7 +384,7 @@ public class PromptResolver {
 你是数据分析助手，只执行只读 SQL 查询并解释结果。
 ```
 
-数据面消费方——01 篇 `ChatService` 的提示词来源受控化，**整类替换为**（本步新增 `PromptResolver` 注入 + `resolveSystemPrompt` 方法体替换；01 篇的 switch 常量删除，其余与 01 篇步骤 8 终态一致——`ChatClient` 仍是 ChatConfig 装配的单例 Bean，注入即可，不重新 build）：
+数据面消费方——01 篇 `ChatService` 的提示词来源受控化，**整类替换为**（本步新增 `PromptResolver` 注入 + `resolveSystemPrompt` 方法体替换；01 篇步骤 6 的"注册表取提示词"升级为"控制面版本库下发"，其余与 01 篇终态一致——`ChatClient` 仍是 ChatConfig 装配的单例 Bean，注入即可，不重新 build）：
 
 `demo/demo05/platform/service/ChatService.java`：
 
@@ -442,8 +445,9 @@ public class ChatService {
     }
 
     private String resolveSystemPrompt(String businessLine) {
-        // ★ 本步修改：原为 01 篇步骤 8 的 da/cs/km switch 常量（该方法体整段替换，switch 已删除），
-        //   改由 PromptResolver 解析控制面下发的提示词——"main-system" 是每线系统提示词的约定名
+        // ★ 本步修改：原为 01 篇步骤 6 的 registry.resolveSystemPrompt（该方法体整段替换），
+        //   改由 PromptResolver 解析控制面版本库下发的提示词——"main-system" 是每线系统提示词的约定名。
+        //   演进语义：提示词的所有权从"线自注册的一次性声明"升级为"控制面可版本化/可审批/可灰度的资产"
         return prompts.resolve(businessLine, "main-system");
     }
 }
@@ -577,9 +581,11 @@ public class PromptStore {
     public Mono<PromptVersion> insertVersion(String promptId, String content, String status,
                                              String createdBy, String changeReason) {
         return Mono.fromCallable(() -> {
+            // fromCallable 惰性包装：内存操作虽快，但保持"每个仓库方法都返回 Mono"的统一契约，
+            // 生产态换 JDBC 时消费方（service 层）不需要改调用形态
             int versionNo = versionSeqByPrompt
                     .computeIfAbsent(promptId, k -> new AtomicInteger(0))
-                    .incrementAndGet();
+                    .incrementAndGet();   // 同 Prompt 的版本号严格递增：v3 一定晚于 v2，回滚后重新发布也继续涨（不复用旧号）
             PromptVersion v = new PromptVersion(
                     UUID.randomUUID().toString(), promptId, versionNo, content, status,
                     createdBy, LocalDateTime.now(), changeReason);
@@ -592,6 +598,7 @@ public class PromptStore {
         return Mono.fromCallable(() -> {
             PromptVersion v = versions.get(versionId);
             if (v == null) {
+                // 查无此版本显式报错：审批/发布流程拿错 id 必须立刻暴露，不能静默返回 null 往下走
                 throw new IllegalStateException("版本不存在: " + versionId);
             }
             return v;
@@ -1122,9 +1129,11 @@ public class ExperimentRegistry {
     public Mono<Experiment> create(String id, String promptId, List<Experiment.BucketRule> bucketRules,
                                    int allocatedPercent) {
         return Mono.fromCallable(() -> {
+            // 同 id 拒绝：实验 id 是灰度生效判据，重名 = 数据面行为不可预测
             if (store.containsKey(id)) {
                 throw new IllegalStateException("实验已存在: " + id);
             }
+            // List.copyOf 固化入参：登记后的桶规则不可被调用方绕过登记表篡改
             Experiment exp = new Experiment(id, promptId, List.copyOf(bucketRules), allocatedPercent, "active");
             store.put(id, exp);
             return exp;
@@ -1138,6 +1147,7 @@ public class ExperimentRegistry {
             if (exp == null) {
                 throw new IllegalArgumentException("实验不存在: " + id);
             }
+            // 回滚 = 状态翻转，规则保留：留痕（审计要能查"曾经灰度过什么"），不是物理删除
             Experiment rolled = new Experiment(exp.id(), exp.promptId(), exp.bucketRules(),
                     exp.allocatedPercent(), "rolled_back");
             store.put(id, rolled);
@@ -1672,6 +1682,7 @@ public class ConfigAdminController {
 
     @PutMapping("/{key}")
     public Mono<ConfigValue> put(@PathVariable String key, @RequestBody String value) {
+        // PUT 幂等：同值重复写只是版本号 +1，数据面按版本比对会跳过无变化替换
         return configStore.put(key, value);
     }
 
@@ -1734,6 +1745,7 @@ public class ConfigResolver {
 
     @Scheduled(fixedDelay = 30_000)
     public void refresh() {
+        // 与 PromptResolver 同节奏：数据面统一 30s Pull——控制面不进热路径，配置秒级时效已够
         webClient.get()
                 .uri("/demo05/controlplane/configs")
                 .retrieve()
@@ -1742,10 +1754,12 @@ public class ConfigResolver {
                     merge(all);
                     log.info("配置全量同步完成，当前 {} 个键", all.size());
                 },
+                // 拉取失败沿用缓存：配置中心不可达绝不能拖垮数据面（fail-safe 的第一层）
                 err -> log.warn("配置拉取失败，沿用本地缓存/默认值: {}", err.getMessage()));
     }
 
     private void merge(Map<String, ConfigEntry> fresh) {
+        // 拷贝-改-整体替换：版本号只增不减，乱序到达的旧版本不会覆盖新配置
         Map<String, ConfigEntry> merged = new ConcurrentHashMap<>(cache.get());
         fresh.forEach((key, incoming) -> {
             ConfigEntry existing = merged.get(key);
@@ -1759,6 +1773,7 @@ public class ConfigResolver {
 
     /** 读取运行时配置；控制面不可达 → 本地缓存；缓存也空 → 调用方默认值（绝不抛给业务）。 */
     public String get(String key, String fallback) {
+        // 注意 fallback 是"调用方声明的合理默认"，不是控制面的值——键未配置时业务自己最清楚该退到哪
         ConfigEntry v = cache.get().get(key);
         return v != null ? v.value() : fallback;
     }
@@ -2043,12 +2058,14 @@ public class PromptStore {
     public Mono<PromptVersion> insertVersion(String promptId, String content, String status,
                                              String createdBy, String changeReason) {
         return Mono.fromCallable(() -> {
+            // 版本号用 MAX+1：生产态由 (prompt_id, version_no) 唯一索引兜底并发冲突
             Integer versionNo = jdbcClient.sql(
                     "SELECT COALESCE(MAX(version_no), 0) + 1 FROM prompt_version WHERE prompt_id = :pid")
                     .param("pid", promptId)
                     .query(Integer.class).single();
             String id = UUID.randomUUID().toString();
             LocalDateTime now = LocalDateTime.now();
+            // 参数全部走 .param 绑定：拼 SQL 字符串是注入入口，绝不出现
             jdbcClient.sql("""
                     INSERT INTO prompt_version
                         (id, prompt_id, version_no, content, status, created_by, created_at, change_reason)

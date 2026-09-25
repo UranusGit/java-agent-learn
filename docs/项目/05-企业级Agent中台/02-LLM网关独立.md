@@ -187,8 +187,12 @@ public class LlmGatewayController {
 
     @PostMapping("/chat/completions")
     public Mono<ResponseEntity<Flux<DataBuffer>>> chat(
+            // required=false：缺凭证先放进来——401 的判定权在 service 的验签器（单一裁决点），
+            // controller 不提前拦截，否则步骤 6 的计量就拿不到"无凭证被拒"这个事件
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            // 请求体收 Mono<String> 而不是 String：不阻塞等完整报文，声明式把它编进转发链
             @RequestBody Mono<String> body) {
+        // 薄壳纪律：验签/转发/计量全在 service，这里只做搬运
         return gateway.proxy(authorization, body);
     }
 }
@@ -225,6 +229,7 @@ public class LlmGatewayService {
     }
 
     public Mono<ResponseEntity<Flux<DataBuffer>>> proxy(String authorization, Mono<String> body) {
+        // flatMap 而不是 block：请求体到达才触发转发——EventLoop 线程绝不等待 IO
         return body.flatMap(requestBody -> {
             Flux<DataBuffer> upstream = webClient.post()
                     .uri(UPSTREAM_CHAT)
@@ -235,6 +240,7 @@ public class LlmGatewayService {
                     .bodyValue(requestBody)
                     .retrieve()
                     .bodyToFlux(DataBuffer.class);          // SSE 透传拿原始字节流（不解析不重组）
+            // 响应体直接挂 upstream：字节块到一块推一块——首 token 延迟不受网关影响
             return Mono.just(ResponseEntity.ok()
                     .contentType(MediaType.TEXT_EVENT_STREAM)
                     .body(upstream));
@@ -290,6 +296,8 @@ public class CredentialVerifier {
     private static final String SECRET_ENV = "GATEWAY_CREDENTIAL_SECRET";
 
     public Mono<String> verify(String credential) {
+        // fromCallable 把验签包成惰性 Mono：验签里有环境变量读取与 HMAC 计算，
+        // 不订阅不执行——签名逻辑本身轻量，留在 EventLoop 可接受（重活才需 boundedElastic）
         return Mono.fromCallable(() -> {
             String[] parts = credential.replaceFirst("(?i)^Bearer ", "").split("\\.");
             if (parts.length != 3) { throw new SecurityException("非法凭证格式"); }
@@ -314,11 +322,13 @@ public class CredentialVerifier {
 
     private byte[] signBytes(String payload) {
         try {
+            // HMAC 密钥从环境变量读：Key 不落代码/配置明文（硬性规则 9）
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(
                     System.getenv(SECRET_ENV).getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             return mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
+            // 密钥未配置（getenv 返回 null → NPE）也归到这里：启动/首个请求即暴露，不带病运行
             throw new IllegalStateException("HMAC 初始化失败", e);
         }
     }
@@ -332,6 +342,7 @@ package demo.demo05.gateway.error;
 
 /** 网关错误体（步骤 4 的凭证端点复用）。 */
 public record GatewayError(String error) {}
+// record 载荷经 Jackson 序列化生成响应 JSON——错误体也是契约，不手写字符串
 ```
 
 `demo/demo05/gateway/service/LlmGatewayService.java` **整类替换为**（新增验签：`CredentialVerifier` 注入 + `proxy` 先验签再转发；其余与步骤 2 一致。SecurityException 不在 service 捕获——传播给 Controller 的 `@ExceptionHandler` 转 401。注意 import 区：验签器已落 `auth/` 子包，跨子包引用必须显式 import）：
@@ -437,6 +448,7 @@ public class LlmGatewayController {
     /** 验签失败 → 401（错误体与流式正常体分开处理，方法返回类型保持精确）。★ 本步新增：既有类上增量加的异常处理器（步骤 2 版无此方法，整方法随类替换带出） */
     @ExceptionHandler(SecurityException.class)
     public ResponseEntity<GatewayError> unauthorized(SecurityException e) {
+        // SecurityException 只在这里被翻译成 HTTP 语义：service 层保持"抛领域异常"，不做 HTTP 拼装
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new GatewayError(e.getMessage()));
     }
 }
@@ -501,6 +513,7 @@ public class CredentialIssuer {
     }
 
     public Mono<Credential> issue(String businessLine, String longTermKey) {
+        // 长期密钥同样常量时间比较：签发端点暴露在 HTTP 上，逐字节比较会泄漏"第几位对了"
         String adminKey = System.getenv("GATEWAY_ADMIN_KEY");
         if (adminKey == null
                 || !MessageDigest.isEqual(longTermKey.getBytes(StandardCharsets.UTF_8),
@@ -508,10 +521,12 @@ public class CredentialIssuer {
             return Mono.error(new SecurityException("长期密钥错误"));
         }
         long expiresAt = System.currentTimeMillis() + TTL_MILLIS;
+        // 凭证 = payload(businessLine.expiry) + HMAC 签名：签名把身份与过期时间绑死，改任何一段都验不过
         String payload = businessLine + "." + expiresAt;
         return Mono.just(new Credential(payload + "." + verifier.sign(payload), expiresAt));
     }
 
+    /** 签发结果：value 是给调用方的凭证串，expiresAt 供调用方安排提前换发。 */
     public record Credential(String value, long expiresAt) {}
 }
 ```
@@ -839,10 +854,11 @@ public class UsageMeter {
 ```java
     /** Buffer 窥探：DataBuffer 是引用计数对象，不得消费（read 会移动读指针）。 */
     private Usage peekUsageFrame(DataBuffer buffer) {
-        ByteBuffer bb = buffer.asByteBuffer().duplicate();   // 共享读指针副本
+        ByteBuffer bb = buffer.asByteBuffer().duplicate();   // 共享读指针副本：窥探不移动原指针，透传链路零感知
         byte[] bytes = new byte[bb.remaining()];
         bb.get(bytes);
         String frame = new String(bytes, StandardCharsets.UTF_8);
+        // 双条件过滤：只有带 usage 字段的尾帧才值得走解析——普通 content 帧直接返回 null，零开销放行
         if (frame.contains("\"usage\"") && frame.contains("prompt_tokens")) {
             return parseUsage(frame);
         }
@@ -852,6 +868,7 @@ public class UsageMeter {
     /** SSE 尾帧形如：data: {"choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":34}} */
     private Usage parseUsage(String frame) {
         try {
+            // 剥掉 SSE 的 "data:" 前缀再交给 Jackson：尾帧是唯一手工解析点（供应商流式协议无实体可直接映射）
             int idx = frame.indexOf("data:");
             String json = idx >= 0 ? frame.substring(idx + 5).trim() : frame;
             JsonNode usage = objectMapper.readTree(json).path("usage");
@@ -859,6 +876,7 @@ public class UsageMeter {
             return new Usage(usage.path("prompt_tokens").asLong(0),
                     usage.path("completion_tokens").asLong(0));
         } catch (JacksonException e) {
+            // 解析失败按"无 usage"处理：计量缺失可容忍，绝不能因计量把透传流打断
             return null;
         }
     }
@@ -866,6 +884,8 @@ public class UsageMeter {
     /** gen_ai 语义约定（锚点见本步正文）；断连且无 usage → 记"计量丢失"，不估算（ADR-006）。 */
     private void recordUsage(GatewayContext ctx, Usage usage, boolean complete) {
         if (usage != null) {
+            // input/output 两条计数分开设 series：按 gen_ai.token.type 维度拆分是语义约定要求，
+            // 这样成本归因（input 计价 vs output 计价不同）不用解析计数名就能拉出来
             meterRegistry.counter("gen_ai.client.token.usage",
                     "business_line", ctx.businessLine(),
                     "gen_ai.token.type", "input").increment(usage.promptTokens());
@@ -873,6 +893,7 @@ public class UsageMeter {
                     "business_line", ctx.businessLine(),
                     "gen_ai.token.type", "output").increment(usage.completionTokens());
         } else if (!complete) {
+            // 只在"非正常结束且没拿到 usage"时记丢失：正常 [DONE] 但无 usage 不算丢失（供应商可能不回传）
             meterRegistry.counter("gateway.llm.usage.missed",
                     "business_line", ctx.businessLine()).increment();
         }
@@ -982,12 +1003,14 @@ import org.springframework.stereotype.Component;
 public class ModelRouter {
 
     private final AtomicReference<Map<String, RouteSpec>> routes = new AtomicReference<>(Map.of(
+            // AtomicReference 整表替换：读侧无锁 get()，写侧整表原子换新——不出现"半新半旧"的路由表
             "cs", new RouteSpec("deepseek", "deepseek-chat", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY"),
             "km", new RouteSpec("openai", "gpt-4o-mini", "https://api.openai.com/v1", "OPENAI_API_KEY"),
             "da", new RouteSpec("vllm", "internal-chat", "http://llm-internal:8000/v1", "VLLM_API_KEY")
     ));
 
     public ModelRoute resolve(String businessLine, String requestedModel) {
+        // 未注册线兜底到 km 条目：网关永远给得出一条路由，"没有路由"不是可暴露状态
         RouteSpec spec = routes.get().getOrDefault(businessLine, routes.get().get("km"));
         return new ModelRoute(spec.supplier(), spec.modelName(), spec.endpoint(),
                 System.getenv(spec.keyEnvVar()));   // 密钥运行时读环境变量，不落配置/代码
@@ -995,6 +1018,7 @@ public class ModelRouter {
 
     /** v3 起由 policy-service 调用：版本单调 + 原子引用替换。 */
     public void applyRoutes(Map<String, RouteSpec> newRoutes) {
+        // Map.copyOf 固化快照：下发方后续改动不会渗入已发布的路由表
         routes.set(Map.copyOf(newRoutes));
     }
 
@@ -1066,6 +1090,7 @@ public class ModelRouter {
 ```java
     private Flux<DataBuffer> fetchUpstream(ModelRoute route, String body) {   // ★ 本步新增：接管原 passthrough 的转发（路由感知版，endpoint/key 随 route）
         return webClient.post()
+                // endpoint 来自路由表：网关对"上游是谁"零硬编码——换供应商只改路由数据
                 .uri(route.endpoint() + "/chat/completions")
                 .headers(h -> h.setBearerAuth(route.apiKey()))   // 供应商 Key 只在网关出网时出现
                 .contentType(MediaType.APPLICATION_JSON)
