@@ -183,14 +183,16 @@ graph TB
   - 结构/图表闸门全清：00 篇 ADR 表 3 行补列（check-md-structure 0 发现）；mermaid 4 处同行多级链拆行（00/12/14 篇，audit 0 error 0 warn）
   - **01 篇重写为注册制基线（45746fb）**：business 侧 = 公共宿主三件（`LineToolController` 泛化端点 `/demo05/business/{line}/tools/**`、`LineToolService` 执行分发、`LinePublishService` 公共自注册）+ `definition/` 目录每线一个声明类（`LineDefinition` record 契约 + `Da/Cs/KmLineDefinition`，执行器用方法引用挂接）+ `schema/JsonSchemas`（Schema 实体化构造）；platform 注册载荷携带 `systemPrompt`，`ChatService.resolveSystemPrompt` 的 switch 在步骤 6 删除改为注册表取——提示词从代码变注册数据；步骤 7/8 从"三件套手抄"改为"一份声明类"，新增验收项 6「注册制红利」；注释密度 28% 达标
   - **02 篇 ✅ 25%**、09 篇 ✅ 38%；03 篇基线口径修正（ChatService 提示词来源 = "01 步骤 6 注册表 → 03 控制面版本库"）+ 注释回补至 22%（进行中）
-- **续做清单（按序）**：
-  1. 03 篇密度补到 ≥25%（差 ~22 行；缺口块：ConfigAdminController/提交审批端点/步骤8 类块）
-  2. **04 篇基线改写（最重）**：9 处旧三件套引用——"三线 config 契约同步升级"（L283-299 DaLineConfig.registerTools → 改为 LinePublishService 一处升级，注册制红利点）；L287/L739/L880 "删除 cs/da/km 三件套" → 改为"从对应 XxLineDefinition 声明中删除该工具条目（实现上收 toolhub）"；L604/785/826 "v3 位于 business 的 XxToolsService" → "v3 位于 XxLineDefinition 的执行器方法"；密度 18%→25%
-  3. 05 篇密度 15%→25%（差 ~13 行）；06 篇 21%→25%（差 ~14）；07 篇 19%→25%（差 ~29）；08 篇 17%→25%（差 ~46）
-  4. 10 篇 18%→25%（差 ~60）；11 篇 16%→25%（差 ~97，注意 hr 线/open 域与新基线的一致性检查）；12 篇 14%→25%（差 ~50）
-  5. 00 篇 §3.1 目录树（L258）与三条纪律（L277）改注册制口径（`DaToolController 等三件套` → `LineToolController 公共宿主 + definition/ 声明`）；§8 时间表 L373/L377 行同步；11 篇 Hr 前缀接入表述核对
-  6. 09 篇代码地图与 §2 决策复盘补"注册制/公共宿主 vs 复制"一节；13/14 篇交叉引用核对
-  7. 每篇完成即 commit（前缀 `项目05注册制：`）；全部完成后双自检 + 密度终测 + 本卡收口
+- **续做清单（按序，2026-09-25 深夜更新进度）**：
+  1. ~~03 篇密度~~ / ~~05 篇~~（24%，差 2 行）/ ~~06 篇 ✅ 25%~~ / 00 结构 / 04 基线 / 09 地图 —— 均完成（commit 45746fb、f222e63、e70d0c0 及后续）
+  2. **07 篇密度 19%→25%**（差 ~29 行；缺口块：BucketRouter L110/resolve L367/doChat L409/指标门禁 L565/回滚编排 L728/查桶客户端 L175）
+  3. **08 篇密度 17%→25%**（差 ~46 行；缺口块：FaultController L133/RouteHealthTracker L241/主动探活 L848/tryRoute L648）
+  4. **10 篇密度 18%→25%**（差 ~60 行；缺口块：TaskTier 分档器 L131/SupplierKeys L502/KeySlot L722/tryRoute L1424）
+  5. **11 篇密度 16%→25%**（差 ~97 行，工作量最大；缺口块：CapabilityDirectory 种子 L526/L575/verifyAccess L699/开放凭证 L875+/SDK 门面 L1368；同时核对 hr 线表述与注册制基线一致性）
+  6. **12 篇密度 14%→25%**（差 ~50 行；缺口块：Scenario/Loader L209-275/ChaosController L324/watchdog L668）
+  7. 09 篇 §2 决策复盘补一条"为什么公共宿主+声明制而非按线复制"（代码地图已更新，复盘文字未加）
+  8. 每篇完成即 commit（前缀 `项目05注册制：`）；全部完成后双自检 + 密度终测 + 本卡收口 + 更新 CLAUDE.md 若有口径沉淀
+- **密度口径工具**：`/tmp/density05.py`（会话级，丢失重建：排除 package/import 行、行尾 `//` 计入、per-file + 合计）
 - **验收门槛（每篇）**：check-md-structure 0 发现 + check-mermaid-audit 0 发现 + java 注释密度 ≥25%（排除 package/import 行、含行尾注释的口径，/tmp/density05.py）+ ★ 标注与铁律八既有口径不变。
 - **状态**：🟡 进行中——01/02/09 达标，00 结构修复完成；续做从上清单第 1 项开始。
 
