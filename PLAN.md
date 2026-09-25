@@ -208,6 +208,7 @@ graph TB
 - **批次进度**：批次1 骨架（新00+新01+本卡）✅ → 批次2 新02+新03 ✅ → 批次3 新04合并 ✅ → 批次4 新05+新06 ✅ → 批次5 新07-09 ✅ → 批次6 新10-13 ✅ → 批次7 新14 ✅ → 批次8 新15三合一 ✅ → 批次9 新16三合一 ✅ → 批次10 切换收尾 ✅（删旧13文件、README L6篇数/L265索引、附录23/00 引用改新01 §1、附录22 两处改新04/新05、本卡收官）
 - **统一规范**：demo=测试类形态（@SpringBootTest+@ActiveProfiles("test20")+@TestConstructor+构造器注入+.block()+System.out）；验证=跑测试看控制台输出/redis-cli/actuator；场景朴素化；篇末「Agent 落点」小节；「生产态升级」砍至 ≤3 行；注释 ≥25% 只留"为什么"；API 只沿用已实证签名；依赖限用户 pom 真实清单（新依赖标「需在 pom.xml 添加」）。
 - **状态**：✅ 收官（2026-09-24，22→17 篇；终态 00-16：00总览 / 01Boot整合底座 / 02五种类型 / 03扩展结构 / 04Stream与消费者组 / 05PubSub与键空间 / 06锁 / 07缓存三防 / 08韧性 / 09限流 / 10通知 / 11仓储 / 12批量 / 13诊断 / 14综合实战 / 15深化选读 / 16上生产最小集；三份合并/缩编篇均附旧→新知识点落点核对表；scripts 双自检 0 发现；用户可从新 00 篇重新按序学习，TestNN 测试类逐篇递增）
+- **增补（2026-09-25 陪学实证回填，04 篇五处）**：① §2.1 写入侧裁剪——TrimOptions 全面迁移（`approximateTrimming` @Deprecated since 4.0 javadoc 实证；`maxLen/minId × approximate/exact` javap 实证）+ `~ 1` 一条不裁活体案例（XLEN=8 / max-deleted-entry-id=0-0 / radix-tree-keys=1，Redis 8.8.0 实测；验证用 exact、生产 approximate + 业务大值）+ 有界化四手段与可重放窗口；② §5 组名/消费者名稳定性——随机三坑（死账/僵尸组/位移丢失），正解 = 前缀 + 实例固有标识；③ §6.1 无组直读——`read(StreamReadOptions,...)` / `receive(StreamOffset)` 非组重载 javap 实证、自管游标三策略、无组 vs 专属组对比表 + test06 对照实验 + Disposable import 补漏；④ §12 回归表补 10-12 三行；⑤ 头部 demo 计数 test01-06。双自检 0 发现。
 
 ## 附录批次：20-RedisReactive技术（2026-09-23 收官，00-21 共 22 篇全落盘；已被 2026-09-24 全量重构取代，见上卡）
 

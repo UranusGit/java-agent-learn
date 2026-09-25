@@ -3,7 +3,7 @@
 > **定位**：Redis **Stream** 全套——为什么"重放"需要它、写读裁剪三组原语、事件留底与断线重放的最小落地、消费者组的至少一次投递语义（组间广播/组内分摊）、BLOCK 阻塞消费为什么是"毫秒级"、以及与 Pub/Sub 的正面对决。合并了旧版"02-Stream事件流"与"04-阻塞消费与多实例扇出"两篇。 **前置**：[00-总览与环境搭建]、[02-五种数据类型操作]。
 >
 > **API 口径**：spring-data-redis 4.1.0，javap 实证处逐条标注；Redis 服务端机制引官方文档原文（[XREAD 命令页](https://redis.io/docs/latest/commands/xread/)、[Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)），不冒充实测。
-> **demo**：新建 `test`（test01-test05）。
+> **demo**：新建 `test`（test01-test06）。
 
 ---
 
@@ -52,6 +52,39 @@ javap 实证签名（`ReactiveStreamOperations<K,HK,HV>`）：
 一行 `add` 背后是四步：① **组装**——Lettuce 翻译成 RESP 线协议 `XADD <key> * field value...`，第二个参数 `*` 告诉 Redis "ID 由你生成"；② **传输**——命令字节经 TCP 长连接写出；③ **执行**——Redis 追加条目并生成 `毫秒-序号` ID，**全流严格单调**（官方文档：Every new ID will be monotonically increasing；时钟回拨时用前一条的时间戳兜底）；④ **回执**——`Mono<RecordId>` 发射，`getValue()` 就是写成功的凭证。
 
 **两个关键认知**：① 返回 `Mono<RecordId>` **不是 `Mono<Void>`**——你靠它编链"**写成功才通知下游**"（事件先落流，再推给前端）；② **保序责任在调用方**——"逐事件写流"若用 `flatMap` 并发订阅，写入顺序就乱；保序用 `concatMap`（§9 纪律）。另外事件字段是**扁平 field-value 对**，不要塞嵌套大 JSON 进单个字段——字段对是 Stream 原生形态，`redis-cli` 眼见即所得。
+
+### 2.1 写入侧裁剪：TrimOptions 与 ~ 的懒惰语义
+
+流"落地可重放"的代价是**内存自己管**——Redis 对条目没有任何 entry 级过期（TTL 只能整 key），你不裁它就只增不减。裁剪 API 在 spring-data-redis 4.x 已全面迁到 `TrimOptions`（javap 实证）：
+
+```java
+// 实证签名（RedisStreamCommands，4.1.0）：
+// XAddOptions.trim(TrimOptions)                            // 推荐入口：裁剪策略 + 开关一体
+// TrimOptions.maxLen(long) / TrimOptions.minId(RecordId)   // 策略：按条数裁 / 按"起点 ID 之前"裁
+//          .approximate() / .exact()                       // 开关：~ 宁多勿少懒裁 / = 逐条精裁
+//          .limit(long) / .deletionPolicy(...)             // 另有裁剪步长与删除策略（进阶，用到再 javap）
+// 已废弃：XAddOptions.approximateTrimming(boolean) —— @Deprecated(since = "4.0")，javadoc 理由：
+// "callers must specify a concrete trim strategy (MAXLEN or MINID) via TrimOptions;
+//  do not use this method to only toggle approximate/exact"
+```
+
+生产形态——test01 的 `add` 换成带选项的三参形态，写入顺手把流裁到约 1 万条：
+
+```java
+// src/test/java/test/test20/controller/Test04.java —— test01 的 add 换成三参形态
+import org.springframework.data.redis.connection.RedisStreamCommands;   // ★ TrimOptions 是它的嵌套类
+
+RecordId id = redis.<String, String>opsForStream()
+        .add(KEY, Map.of("type", e[0], "content", e[1]),
+             // maxLen(10000) 定策略，approximate() 开 ~：按节点粒度懒裁，写入侧近乎 O(1)
+             RedisStreamCommands.XAddOptions.trim(
+                     RedisStreamCommands.TrimOptions.maxLen(10000).approximate()))
+        .block();
+```
+
+**一个实测过的坑（Redis 8.8.0 活体案例）**：拿 `maxLen(1).approximate()` 连写 8 条——`XLEN = 8`、`XINFO STREAM` 显示 `max-deleted-entry-id = 0-0`（**一次都没裁**）、`radix-tree-keys = 1`（8 条全住在同一个节点）。机理：`~` 是"按节点粒度批量裁、允许结果略超上限"的懒惰语义（官方口径），上限 1 远小于一个节点的容量时，"删整节点 = 裁过头"永不成立——它**正确地**一条不裁。由此两条纪律：**验证裁剪用 `exact()`**（XLEN 精确等于上限，立刻见效）；**生产用 `approximate()` + 远大于节点容量的业务值**（几千几万），节点粒度的锯齿相对可忽略。上限写 1 是实验设计错误，不是 API 失效。
+
+**有界化工具箱**（防"只增不减"的完整手段）：① 写入侧 `maxLen/minId`（首选，上面）；② 独立 `trim(key, maxlen)`（§3 已实证，写入方不配合时）；③ **会话流整 key 过期/归档删除**——"一个会话一条流"的流粒度 = 生命周期粒度，会话死流死，"只增不减"真正威胁的是全局一条的长命流（配置事件、审计流水）；④ 大消息外移（§10）。收尾记住**可重放窗口**：裁剪只删数据、不动组状态——位移指向已裁区间的落后消费者读不到那些条目，可重放 ≠ 永远可重放，窗口就是你的 maxlen/时间窗。低频流算笔账就安心：配置事件流 `maxLen(10000)` 的内存上界只有几百 KB。
 
 ## 3. 读：XRANGE / XREVRANGE 与元信息
 
@@ -185,11 +218,14 @@ stateDiagram-v2
 
 javap 实证的组 API 全套（`ReactiveStreamOperations`）：`createGroup(K, ReadOffset, String)` / `read(Consumer, StreamReadOptions, StreamOffset...)` / `acknowledge(K, String, RecordId...)` / `pending(K, String, Range, long)` / `claim(...)` / `destroyGroup(K, String)`。
 
+**组名与消费者名的稳定性（两个名字都禁止随机）**：组位移与 PEL 都**挂在组上**——每次重启随机换组名，等于每次都是一个失忆的新组，三个后果：① 未 ACK 的消息成**死账**（躺在旧组 PEL，`XAUTOCLAIM` 是组内操作，别的组永远够不到）；② **僵尸组堆积**（旧组不会自动消失，`XINFO GROUPS` 一次重启多一行，需显式 `destroyGroup` 清理）；③ **位移丢失**（新组用 `from("0")` 建组 = 全量重放靠幂等硬挡；用 `$` = 停机期间的变更全部跳过）。正解：组名 = 前缀 + **实例固有标识**（hostname / K8s POD_NAME / 配置编号，如 `g-${HOSTNAME}`）——**稳定且互不相同**，重启同名续读、旧账能继续还。分摊拓扑的消费者名同理：各实例 `c-<实例标识>`——全实例报同一个消费者名会共享一个 PEL 视角，无法按实例定位死账、`XAUTOCLAIM` 也转移不出去。
+
 ## 6. 动手：组消费三步 + BLOCK 的"挂住-唤醒"
 
 ```java
 // src/test/java/test/test20/controller/Test04.java —— 类体内新增
 import org.springframework.data.redis.connection.stream.StreamReadOptions;   // ★ 新增 import
+import reactor.core.Disposable;                                              // ★ 新增 import：test05/test06 订阅收尾
 import java.util.concurrent.atomic.AtomicLong;
 
     // ★ 消费者组：建组 → 组内读（推进位移、进 Pending）→ ACK 签收
@@ -319,6 +355,57 @@ public class PolicyEventConsumer {
 
 **一个诚实的边界（活教材）**：如果组件只做"内存版本号"而不做启动回源，重启后一切归零——已 ACK 的消息不会重放（组位移已前移），内存变量重启即丢。这正是上面 `start()` 里"**先回源权威快照、再进循环收增量**"存在的意义：权威在 Store（value），Stream 只承载变更事件；Push 求快、Pull 求稳，双通道互为保险。
 
+### 6.1 无组直读：不用消费者的实时收新数据
+
+BLOCK 挂住-唤醒**不是组的专利**。无 Consumer 的两个重载（javap 实证）走 `XREAD` 直读，同样支持 BLOCK：
+
+```java
+// 实证签名（ReactiveStreamOperations，4.1.0）：
+// Flux<MapRecord<K,HK,HV>> read(StreamReadOptions, StreamOffset<K>...)   // 无 Consumer：XREAD 直读，可带 block
+// 实证签名（StreamReceiver）：
+// Flux<V> receive(StreamOffset<K>)                                       // 无 Consumer：XREAD 版永续循环
+// Flux<V> receiveAutoAck(Consumer, StreamOffset<K>)                      // 组读但读了即 ACK——要位移不要 PEL 的中间形态
+```
+
+直读与组读的分水岭：**XREAD 是纯旁观者**——不建组、不推进位移、不写 PEL。两个直接后果：
+
+- **多实例广播天然成立**：N 个实例各挂各的 BLOCK 读，每条新消息**每个实例都被独立唤醒、都拿到全量**——不需要"每实例一个组"的拓扑配置（组的组内互斥在广播场景反而是要绕开的东西）。
+- **组的两样东西要自己管**：位移（服务端持久化）→ 你内存里的 `lastId` 游标；PEL（未确认记账）→ 没有了。实例重启游标归零，三种初始化策略：
+  1. `ReadOffset.from("0")`——从流首全量重放，幂等挡重复；
+  2. `ReadOffset.lastConsumed()`（非组语境 = `$`，只收挂上之后的新消息）+ **启动回源**——停机期间的变更靠回源权威 Store 补（上面组件 `start()` 的思想原样适用）；
+  3. 游标持久化到 DB/Redis——最重，一般用不上。
+
+对照实验——test05 的直读版：
+
+```java
+// src/test/java/test/test20/controller/Test04.java —— 类体内新增
+    // ★ 非组直读：无 Consumer 的 receive = XREAD 版挂住-唤醒——无建组、无 ACK、旁观者广播
+    @Test
+    void test06() throws InterruptedException {
+        String key = "test20:stream:direct-demo";
+        Disposable sub = StreamReceiver.create(factory)
+                .receive(StreamOffset.create(key, ReadOffset.from("0")))   // 无 Consumer 重载：直读，从流首收
+                .doOnNext(r -> System.out.println("直读醒来：" + r.getId().getValue()))
+                .subscribe();
+        Thread.sleep(500);                        // 等直读在服务端挂上（悬而未决）
+        redis.<String, String>opsForStream().add(key, Map.of("ping", "1")).block();
+        Thread.sleep(300);
+        sub.dispose();                            // 学习态收尾
+        System.out.println("与 test05 的组版表现一致——挂住-唤醒在连接层，组只管记账");
+    }
+```
+
+**选型判据**：
+
+| | 无组直读（XREAD BLOCK） | 每实例专属组（XREADGROUP） |
+|---|---|---|
+| 停机期间的变更 | 会跳过 → **必须配启动回源** | 组位移在服务端，续读不漏 |
+| 处理失败 | 无重投 → 靠幂等 + 回源自愈 | PEL + XAUTOCLAIM 自动转移 |
+| 拓扑管理 | 零配置 | 建组 / BUSYGROUP / 僵尸组清理 |
+| 适用判据 | **可回源、可幂等**（配置下发、缓存失效） | **不可丢、必须有人接**（任务分发） |
+
+一句话：配置下发这类"可回源 + 可幂等"场景，无组直读 + 启动回源完全成立（连接层最简，没有组生命周期负担）；任务分发那种"处理失败必须有人接"的才必须上组。**热流吞吐细节**：`StreamReadOptions.empty().block(d).count(n)` 一次批量取 n 条再续挂，写入密集时减少往返。**连接纪律与 test05 相同**：永续消费必须 `StreamReceiver`（自管专属连接）——一次性 `read(BLOCK)` 卡 Lettuce 共享连接（15 篇展开），只用于学习态单步。
+
 ## 7. BLOCK 为什么是"毫秒级"（机制小节）
 
 先立一个反直觉的事实：**Redis 从来没有"服务端主动推"**——纯请求-响应协议，所有数据都是对某条命令的回应。所谓"实时"，是客户端**把一条读命令挂在服务端不放手**，新数据到达时 Redis 把答案写回这条挂着的命令。三层拆开：
@@ -394,6 +481,9 @@ sequenceDiagram
 | 7 | 与 Pub/Sub 四层差异 + 一句话分辨 | 广播 vs 取餐叫号；连接层同源（§8） |
 | 8 | 响应式三条 + 生产五条可复述 | §9 |
 | 9 | 重启归零的原因与补法 | 已 ACK 不重放 + 内存归零 → 启动先回源 Store（§6 组件） |
+| 10 | ~ 与 = 的语义分界 + 为什么 `~ 1` 一条不裁 | 宁多勿少按节点懒裁 vs 逐条精裁；上限小于节点容量永不触发——验证用 exact、生产 approximate + 业务大值（§2.1） |
+| 11 | 组名/消费者名的稳定性 | 前缀 + 实例固有标识（`g-${HOSTNAME}`）；随机三坑 = 死账/僵尸组/位移丢失（§5） |
+| 12 | 无组直读的两个重载与选型判据 | `read(StreamReadOptions, StreamOffset...)` / `receive(StreamOffset)`；可回源可幂等 → 无组 + 回源，必须重投 → 组（§6.1） |
 
 ## 附：旧→新知识点落点核对表（合并篇对账）
 
