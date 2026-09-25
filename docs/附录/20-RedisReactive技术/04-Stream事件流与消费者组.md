@@ -1,9 +1,9 @@
 # 附录 20：Redis Reactive 技术 — 04-Stream事件流与消费者组
 
-> **定位**：Redis **Stream** 全套——为什么"重放"需要它、写读裁剪三组原语、事件留底与断线重放的最小落地、消费者组的至少一次投递语义（组间广播/组内分摊）、BLOCK 阻塞消费为什么是"毫秒级"、以及与 Pub/Sub 的正面对决。合并了旧版"02-Stream事件流"与"04-阻塞消费与多实例扇出"两篇。 **前置**：[00-总览与环境搭建]、[02-五种数据类型操作]。
+> **定位**：Redis **Stream** 全套——为什么"重放"需要它、写读裁剪三组原语、事件留底与断线重放的最小落地、消费者组的至少一次投递语义（组间广播/组内分摊）、**无组直读（XREAD BLOCK）**的实时消费、**配置下发完整闭环**（策略快照 + 双写 + 回源收敛）、BLOCK 阻塞消费为什么是"毫秒级"、以及与 Pub/Sub 的正面对决。合并了旧版"02-Stream事件流"与"04-阻塞消费与多实例扇出"两篇。 **前置**：[00-总览与环境搭建]、[02-五种数据类型操作]。
 >
 > **API 口径**：spring-data-redis 4.1.0，javap 实证处逐条标注；Redis 服务端机制引官方文档原文（[XREAD 命令页](https://redis.io/docs/latest/commands/xread/)、[Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)），不冒充实测。
-> **demo**：新建 `test`（test01-test06）。
+> **demo**：新建 `test`（test01-test08）。
 
 ---
 
@@ -46,7 +46,11 @@ javap 实证签名（`ReactiveStreamOperations<K,HK,HV>`）：
 // Mono<RecordId> add(MapRecord<K,HK,HV> record)                 // 带记录对象（可自定义 ID）
 // Mono<RecordId> add(K key, Map<HK,HV> map, XAddOptions opts)   // 带选项
 // Flux<RecordId> add(K key, Publisher<Map<HK,HV>>)              // 批量：上游逐条 XADD
-// XAddOptions（javap 实证）：maxlen(long) / trim(TrimOptions) / makeNoStream() —— 写入侧顺手裁剪（有界流）
+// XAddOptions（javap 实证）：
+// maxlen(long)                  —— 便捷形态（4.1.0 内部即 TrimOptions.maxLen(n)），默认【精确】裁剪
+// trim(TrimOptions)             —— 正路：TrimOptions.maxLen(n).approximate() = MAXLEN ~ n（近似裁剪）
+// makeNoStream()                —— key 不存在时不建流
+// approximateTrimming(boolean)  —— 【@Deprecated since 4.0】只切近似/精确开关、不定策略，勿用（见下坑点）
 ```
 
 一行 `add` 背后是四步：① **组装**——Lettuce 翻译成 RESP 线协议 `XADD <key> * field value...`，第二个参数 `*` 告诉 Redis "ID 由你生成"；② **传输**——命令字节经 TCP 长连接写出；③ **执行**——Redis 追加条目并生成 `毫秒-序号` ID，**全流严格单调**（官方文档：Every new ID will be monotonically increasing；时钟回拨时用前一条的时间戳兜底）；④ **回执**——`Mono<RecordId>` 发射，`getValue()` 就是写成功的凭证。
@@ -406,6 +410,137 @@ BLOCK 挂住-唤醒**不是组的专利**。无 Consumer 的两个重载（javap
 
 一句话：配置下发这类"可回源 + 可幂等"场景，无组直读 + 启动回源完全成立（连接层最简，没有组生命周期负担）；任务分发那种"处理失败必须有人接"的才必须上组。**热流吞吐细节**：`StreamReadOptions.empty().block(d).count(n)` 一次批量取 n 条再续挂，写入密集时减少往返。**连接纪律与 test05 相同**：永续消费必须 `StreamReceiver`（自管专属连接）——一次性 `read(BLOCK)` 卡 Lettuce 共享连接（15 篇展开），只用于学习态单步。
 
+### 6.2 综合闭环：配置下发（策略快照 + 双写 + 回源收敛）
+
+前面把"读流"的三条路都走通了（range 旁观 / 组消费 / 直读），本节把一个完整的生产场景从头搭到尾：**控制面改一笔策略（路由/配额/开关），所有数据面实例毫秒级收敛到最新版**——§6 组件的消费侧加上本节的发布侧，就是 Agent 中台管控分离的最小模型。
+
+**策略怎么组织：一份快照 + 单调版本号。** 三类配置的组织核心是**一个 record 承载整份快照，序列化成单个 value**——§6 组件里 `get("test20:policy:route")` 那个 value 的真身就是它：
+
+```java
+// src/test/java/test/test20/controller/Test04.java —— 类体内新增
+    /** 一份"当前生效策略"快照：三类配置同框，version 单调递增（record 即契约，内嵌 private 不跨包）。 */
+    private record PolicySnapshot(
+            long version,
+            Map<String, String> routes,      // 路由：业务线 -> 模型标识
+            Map<String, Long> quotas,        // 配额：租户 -> 每日调用上限（设定值）
+            Map<String, Boolean> switches    // 开关：功能名 -> 开/关
+    ) {}
+```
+
+三个决策各有为什么：① **整份快照、整体替换**——改一个开关也是"version+1、发布整份新快照"，消费方整体原子替换本地缓存，**永不出现"路由是新的、开关是旧的"半新半旧中间态**（按字段 patch，两次写之间崩溃就留下混合态）；② **version 内嵌快照**——回源一次 GET 拿到"全量 + 版本"，没有"GET 配置 + GET 版本"的对齐问题；③ **变更历史不进这个 key**——`test20:policy:current` 永远只有"现在生效什么"，历史审计归数据库（§10 强事务台账口径），Stream 只跑轻信号。两个边界辨析：**配额**在配置里是"额度设定值"（tenant-a → 1000），运行时逐次扣减是另一条线（02 篇 increment 台账、09 篇限流——设定与扣减两套结构两个岗位）；**三类同框**是因为它们同属"控制面下发给数据面的策略集"，变更节奏一致、消费方同一套收敛逻辑。序列化用 Boot 4.1 自动装配的 `JsonMapper`（§4 开场口径：禁手写 JSON，record + JsonMapper），测试类构造器追加注入 `private final JsonMapper jsonMapper;`。
+
+**发布方：双写——value 的修改不会通知任何人。** `SET` 改掉一个 value，Redis 改完就完（§7"从来没有服务端主动推"对 value 同样成立）——所以发布方必须在同一业务动作里写两笔，顺序不能反（§9 生产纪律 1）：
+
+```java
+// src/test/java/test/test20/controller/Test04.java —— 类体内新增
+import static org.springframework.data.redis.connection.RedisStreamCommands.TrimOptions;   // ★ 新增 import
+import static org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;   // ★ 新增 import
+
+    private static final String POLICY_KEY = "test20:policy:current";           // 权威：永远只有最新一份快照
+    private static final String POLICY_STREAM = "test20:stream:policy-events";  // 事件：只跑轻信号 version
+
+    // ★ 控制面发布：改策略 = 版本+1 → 先写权威（SET 整份覆盖）→ 后发事件（轻信号 + 写入侧裁剪）
+    @Test
+    void test07() throws Exception {
+        PolicySnapshot v1 = new PolicySnapshot(1,
+                Map.of("da", "deepseek-chat", "cs", "qwen-max"),
+                Map.of("tenant-a", 1000L),
+                Map.of("llm-fallback", true));
+        // 只改一个开关，但仍然"整份"发布——整体原子替换是这套组织方式的灵魂
+        PolicySnapshot v2 = new PolicySnapshot(2, v1.routes(), v1.quotas(), Map.of("llm-fallback", false));
+
+        for (PolicySnapshot p : List.of(v1, v2)) {
+            // ① 先权威：回源方一次 GET 拿到"最新全量 + 版本"，不依赖事件流
+            redis.opsForValue().set(POLICY_KEY, jsonMapper.writeValueAsString(p)).block();
+            // ② 后事件：载荷只有 version（数据在权威里）；写入侧顺手裁剪（§2.1 正路形态）——旧事件滚出窗口
+            redis.<String, String>opsForStream()
+                    .add(POLICY_STREAM, Map.of("version", String.valueOf(p.version())),
+                            XAddOptions.trim(TrimOptions.maxLen(10000).approximate()))
+                    .block();
+            System.out.println("已发布 v" + p.version());
+        }
+    }
+```
+
+事件载荷刻意**只带 version（轻信号）**：数据本体在权威 value 里，事件只当"叫醒"——事件可丢可裁，顶多延迟到回源收敛；把全量配置压进事件 = 制造第二份真相，两份真相必然漂移。
+
+**实例侧：回源收敛闭环（回源 → 收增量 → 比对 → 替换）。** 消费路线用 §6.1 的无组直读（可回源可幂等场景的正选）：
+
+```java
+// src/test/java/test/test20/controller/Test04.java —— 类体内新增
+import tools.jackson.databind.json.JsonMapper;                        // ★ 新增 import（构造器注入，Boot 自动装配）
+import java.util.concurrent.atomic.AtomicReference;                   // ★ 新增 import
+
+    // ★ 实例侧收敛：回源拿最新 → 挂 BLOCK 收增量 → 版本比对 → 整体替换 → 旧版拒绝
+    @Test
+    void test08() throws InterruptedException {
+        AtomicLong appliedVersion = new AtomicLong(0);                    // 已应用到的版本（幂等闸门坐标）
+        AtomicReference<PolicySnapshot> local = new AtomicReference<>();  // 本地策略缓存（lambda 内改，用引用容器）
+
+        // ① 启动回源：GET 权威——一次往返拿到最新终态，历史事件一条不用重放
+        PolicySnapshot latest = jsonMapper.readValue(
+                redis.opsForValue().get(POLICY_KEY).block(), PolicySnapshot.class);
+        local.set(latest);
+        appliedVersion.set(latest.version());
+        System.out.println("回源完成：本地 = v" + appliedVersion.get()
+                + "，开关 llm-fallback = " + local.get().switches().get("llm-fallback"));
+
+        // ② 无组直读（§6.1）：从"现在"开始只收新事件——XREAD 旁观者，多实例各挂各的互不干扰
+        Disposable sub = StreamReceiver.create(factory)
+                .receive(StreamOffset.create(POLICY_STREAM, ReadOffset.lastConsumed()))
+                .subscribe(event -> {
+                    long incoming = Long.parseLong(event.getValue().getOrDefault("version", "0"));
+                    if (incoming <= appliedVersion.get()) {   // 旧版/重复投递：幂等闸门拒绝
+                        System.out.println("事件 v" + incoming + " ≤ 本地 v" + appliedVersion.get() + "，跳过");
+                        return;
+                    }
+                    // 事件只是"版本变了"的叫醒——应用前回源拉权威全量，整体替换（Push 告知、Pull 取数）
+                    PolicySnapshot p = jsonMapper.readValue(
+                            redis.opsForValue().get(POLICY_KEY).block(), PolicySnapshot.class);
+                    local.set(p);
+                    appliedVersion.set(p.version());
+                    System.out.println("已应用 v" + p.version() + "，开关 llm-fallback = "
+                            + p.switches().get("llm-fallback"));
+                });
+        Thread.sleep(500);   // 等 BLOCK 在服务端挂上（悬而未决）
+
+        // ③ 控制面再发 v3 + 故意补发旧版 v2（模拟乱序/重复投递）——看"新版被应用、旧版被拒"
+        PolicySnapshot v3 = new PolicySnapshot(3, latest.routes(), latest.quotas(), Map.of("llm-fallback", true));
+        redis.opsForValue().set(POLICY_KEY, jsonMapper.writeValueAsString(v3)).block();
+        redis.<String, String>opsForStream().add(POLICY_STREAM, Map.of("version", "3")).block();
+        redis.<String, String>opsForStream().add(POLICY_STREAM, Map.of("version", "2")).block();
+        Thread.sleep(500);   // 等消费回调打印
+        sub.dispose();       // 学习态收尾
+    }
+```
+
+**验证**：先跑 test07 再跑 test08，预期输出：
+
+```
+已发布 v1
+已发布 v2
+——
+回源完成：本地 = v2，开关 llm-fallback = false
+已应用 v3，开关 llm-fallback = true
+事件 v2 ≤ 本地 v3，跳过
+```
+
+三行输出三个知识点：回源拿到的是**最新终态**（不是从 v1 重放）；新事件**应用前回源取数**（事件只当叫醒——Push 告知、Pull 取数）；旧版事件被**幂等闸门拒绝**（至少一次投递的重复由版本比对挡掉）。失败排查：回源显示 v3 而非 v2 → 已跑过一遍 test08（权威被 v3 覆盖），再跑时回源 v3、后续事件全部"跳过"——不是错，恰是幂等闸门第二次上岗；收不到事件 → 发布早于 BLOCK 挂上（加大 sleep）；`readValue` 报错 → record 字段类型与写入不一致（quotas 写成 int 而非 Long）。
+
+**版本越堆越多怎么办：分账。** 三样东西只有一样在堆积：配置本体（权威 value）**永不堆积**——每次变更覆盖式 SET，永远只有最新一份；版本号只是递增的 long 计数器；真正堆积的是事件条目——§2.1 的写入侧裁剪收口（滚动窗口），裁掉旧事件不影响正确性：消费方实时收实时应用，重放窗口只服务"短暂落后"，落后的极限兜底是回源不是重放。**重启恢复 = 回源，不是重放**：test08 第 ① 步 GET 已把终态拿在手上，第 ② 步游标从"现在"起——历史事件无论"还在"还是"被裁了"，对正确性零影响。技术上可从头重放（`from("0")` + 幂等挡），但全面劣于回源：贵（流越长越慢 vs 一次往返拿终态）、脆（依赖流没被裁）、绕（逐条应用 N 版终点一样）。全量重放只属于"事件即真相、没有权威快照"的场景（审计回放/事件溯源）。
+
+**通知 vs 状态复制：本篇与 05 篇的分水岭概念。** 通知（notification）只传"有事"这个事实，丢了由回源兜底；状态复制（state replication）要求本地状态逐条追平权威，必须落地通道。配置下发是状态复制，正统形态是三件套（Pub/Sub 只是可选的第四件加速）：
+
+```mermaid
+flowchart LR
+    CP["控制面<br/>改路由/配额/开关"] -->|"① 权威先落地<br/>SET 整份快照"| Store["Store（权威 value）<br/>唯一真相源·只存最新"]
+    CP -->|"② Stream 发轻信号<br/>Push 求快"| DP["数据面各实例<br/>BLOCK 收增量 + 幂等替换"]
+    DP -.->|"③ 启动回源/版本比对<br/>Pull 求稳（兜底）"| Store
+    CP -.->|"④ 可选：Pub/Sub 叫醒<br/>只加速感知·可丢"| DP
+```
+
+一句话判据（可迁移到一切通道选型）：**这条消息丢了，正在进行的请求会失败吗？** 会（状态复制：配置必须收敛、预算硬扣、封禁执法）→ 落地通道 + 回源兜底；不会（纯通知：缓存失效、有事喊一嗓子）→ Pub/Sub 随便选，越异步越好。05 篇 §1"配置广播是 Pub/Sub 甜区"的隐含前提正是"丢了有旧配置顶着 + 重启会重读"——满足即是合法的纯通知档；管控分离的正统答案是本节三件套（Pub/Sub 的岗位分工 → [附录 20/05-PubSub与键空间管理] §9）。
+
 ## 7. BLOCK 为什么是"毫秒级"（机制小节）
 
 先立一个反直觉的事实：**Redis 从来没有"服务端主动推"**——纯请求-响应协议，所有数据都是对某条命令的回应。所谓"实时"，是客户端**把一条读命令挂在服务端不放手**，新数据到达时 Redis 把答案写回这条挂着的命令。三层拆开：
@@ -462,7 +597,7 @@ sequenceDiagram
 **适用**：事件/日志的追加写 + 按位置重放（SSE 断线补发、审计流水、增量同步）；需要"毫秒级感知变更 + 断线不丢 + 可确认"的分发场景（配置下发、任务分发、事件总线）。
 **不适用**：按任意字段过滤的查询（Stream 只有时间序——用数据库）；即发即失广播（Pub/Sub 更轻）；强事务台账（真相放关系库）；单条 MB 级大消息（先落对象存储，流里放引用）。
 
-**生产态提示（≤3 行）**：流长控内存用 `add(..., XAddOptions.maxlen(n))` 写入侧裁剪；重放游标（RecordId 字符串）由调用方持久化；Cluster 部署时流 key 用 hash tag `{sessionId}` 保同槽。
+**生产态提示**：流长控内存用写入侧裁剪 `XAddOptions.trim(TrimOptions.maxLen(n).approximate())`（§2.1 正路形态，阈值给业务级数值——`~` 对小阈值失灵）；重放游标（RecordId 字符串）由调用方持久化；Cluster 部署时流 key 用 hash tag `{sessionId}` 保同槽。
 
 ## 11. 在 Spring AI Agent 系统里的落点
 
@@ -484,6 +619,8 @@ sequenceDiagram
 | 10 | ~ 与 = 的语义分界 + 为什么 `~ 1` 一条不裁 | 宁多勿少按节点懒裁 vs 逐条精裁；上限小于节点容量永不触发——验证用 exact、生产 approximate + 业务大值（§2.1） |
 | 11 | 组名/消费者名的稳定性 | 前缀 + 实例固有标识（`g-${HOSTNAME}`）；随机三坑 = 死账/僵尸组/位移丢失（§5） |
 | 12 | 无组直读的两个重载与选型判据 | `read(StreamReadOptions, StreamOffset...)` / `receive(StreamOffset)`；可回源可幂等 → 无组 + 回源，必须重投 → 组（§6.1） |
+| 13 | 配置下发的组织方式与闭环三动作 | 快照 record + 单调版本（整份原子替换）；先权威后事件双写；回源 → 收增量 → 比对 → 替换（§6.2 test07/test08） |
+| 14 | 通知 vs 状态复制的判据与三件套 | 丢了请求会失败吗；Store 权威 + Stream Push + 回源 Pull，Pub/Sub 可选加速（§6.2） |
 
 ## 附：旧→新知识点落点核对表（合并篇对账）
 
