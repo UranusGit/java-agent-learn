@@ -26,12 +26,10 @@ import java.util.UUID;
 @Slf4j
 public class Test03 {
     private static final String key = "test20:stream:chat:s-1";
-    private final ReactiveStringRedisTemplate redis;
     private final ReactiveRedisConnectionFactory factory;
     private final ReactiveStreamOperations<String, String, String> stream;
 
     public Test03(ReactiveStringRedisTemplate redis, ReactiveRedisConnectionFactory factory) {
-        this.redis = redis;
         this.stream = redis.opsForStream();
         this.factory = factory;
     }
