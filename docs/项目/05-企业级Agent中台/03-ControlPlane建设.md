@@ -160,7 +160,7 @@ demo.demo05
         └── ChatService.java                        # 步骤 1 受控化：提示词数据源换 PromptResolver（整类替换）
 ```
 
-> 装配说明：全项目已废除根级"组装根"——本篇所有组件类直接 `@Service`/`@Component` 注册（01 篇 `DaToolsService` 同款），消费者构造器直注。控制面包内 `controller/` → `service/` / `store/` / `registry/` 四个功能目录即四个子包，**双层规则**：第一层固定后缀目录内类名结尾=目录名（controller/ 全 `*Controller`、service/ 全 `*Service`、registry/ 全 `*Registry`），第二层聚合目录 `store/` 内全 `*Store` 且禁止出现第一层固定后缀词；载荷 record 不设顶层文件、以嵌套类型定义在生产者/仓储类体内。**跨功能目录的 Java 引用必须显式 import**（如 `PromptService` import `store` 包的 `PromptStore`，嵌套类型 import 写全 `PromptStore.PromptVersion`），Spring 注入照旧按类型装配不受影响；依赖严格单向——`store/`/`registry/` 不 import `service/` 与 `controller/`（仓储是被依赖的底座）。唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/config/`，与 ChatConfig/MemoryConfig 同目录，开调度开关）。platform/gateway 不 import controlplane 任何类——跨包只走 HTTP 端点。
+> 装配说明：全项目已废除根级"组装根"——本篇所有组件类直接 `@Service`/`@Component` 注册（01 篇 `LineToolService` 同款），消费者构造器直注。控制面包内 `controller/` → `service/` / `store/` / `registry/` 四个功能目录即四个子包，**双层规则**：第一层固定后缀目录内类名结尾=目录名（controller/ 全 `*Controller`、service/ 全 `*Service`、registry/ 全 `*Registry`），第二层聚合目录 `store/` 内全 `*Store` 且禁止出现第一层固定后缀词；载荷 record 不设顶层文件、以嵌套类型定义在生产者/仓储类体内。**跨功能目录的 Java 引用必须显式 import**（如 `PromptService` import `store` 包的 `PromptStore`，嵌套类型 import 写全 `PromptStore.PromptVersion`），Spring 注入照旧按类型装配不受影响；依赖严格单向——`store/`/`registry/` 不 import `service/` 与 `controller/`（仓储是被依赖的底座）。唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/config/`，与 ChatConfig/MemoryConfig 同目录，开调度开关）。platform/gateway 不 import controlplane 任何类——跨包只走 HTTP 端点。
 
 步骤总览（序号 = 你的实际操作顺序，每步抄完立刻验证）：
 
@@ -184,7 +184,7 @@ demo.demo05
 
 ### 步骤 1：控制面第一条缝——最小 Prompt 下发闭环
 
-**为什么**：本迭代价值最快兑现的一刀——把 01 篇 `ChatService` 里写死的提示词 switch 常量，换成"从控制面拉取的运行期数据"。数据面怎么拿到控制面的 Prompt？——Pull 协议三件套：**定时拉全量 + 版本号比对 + 本地缓存续命**。为什么要缓存？——控制面 SLA 低于数据面是被允许的（ADR-009）：控制面抖一下，数据面不能跟着抖，用最后一次成功的结果继续服务。降级次序为什么是"控制面 → 缓存 → 出厂文件 → 拒绝"？——越靠后的来源越稳定、也越陈旧：缓存比控制面旧但比出厂文件新；出厂文件是打包时固定的"最后防线"；三者都没有说明这个 Prompt 从未存在过——**这时必须拒绝**（宁可明着失败，不可静默用错提示词）。
+**为什么**：本迭代价值最快兑现的一刀——把 01 篇步骤 6 起从注册表取的提示词（线自注册的一次性声明），换成"从控制面版本库拉取的运行期数据"。数据面怎么拿到控制面的 Prompt？——Pull 协议三件套：**定时拉全量 + 版本号比对 + 本地缓存续命**。为什么要缓存？——控制面 SLA 低于数据面是被允许的（ADR-009）：控制面抖一下，数据面不能跟着抖，用最后一次成功的结果继续服务。降级次序为什么是"控制面 → 缓存 → 出厂文件 → 拒绝"？——越靠后的来源越稳定、也越陈旧：缓存比控制面旧但比出厂文件新；出厂文件是打包时固定的"最后防线"；三者都没有说明这个 Prompt 从未存在过——**这时必须拒绝**（宁可明着失败，不可静默用错提示词）。
 
 本步的控制面数据源先用**内置两条 Prompt** 的最简版（版本库步骤 2 才建成）——先跑通"下发→缓存→生效"，再回头换真数据源。
 
@@ -2161,7 +2161,7 @@ sequenceDiagram
 
 控制面就位后，能力复用的矛盾浮上水面：
 
-1. **工具重复实现**：各业务线工具是"三件套"复制的（01 篇步骤 2 的 da 与步骤 7/8 的 cs/km，同构 service/controller/config 各写一遍）——下一条业务线要"查订单"就得再抄一份。重复是其次，**权限口径不一致**才是风险（谁说了这条线能用哪个工具？）
+1. **工具实现锁死在单线声明里**：工具执行器是各线 `XxLineDefinition` 的私有方法（01 篇步骤 2/7/8）——下一条业务线要"查订单"，只能把执行器抄进自己的声明（两份实现两种口径）。重复是其次，**权限口径不一致**才是风险（谁说了这条线能用哪个工具？）
 2. **工具治理缺位**：注册表是纯内存（01 篇步骤 5 `ToolRegistryService`），靠启动自注册兜底还踩过时序坑（01 篇步骤 6）；工具没有目录、版本与分级管理，可用工具全靠请求体 `enabledTools` 手工约定
 3. **工具无法独立扩缩容**：重 IO 的 SQL 工具和轻量的 FAQ 工具挤在同一进程（01 篇步骤 5 的 `RemoteToolCallback` 经 loopback 回调也在本进程内），一个慢查询拖累全部
 
@@ -2169,5 +2169,5 @@ sequenceDiagram
 
 ### 7.1 本节核对（v3 痛点衔接）
 
-- 三条痛点与本篇及 01 篇实现一致：工具确在各业务线三件套内重复（01 篇步骤 2/7/8）、注册表确为内存 + 自注册（01 篇步骤 5/6）、工具执行确与对话同进程（01 篇步骤 5）。
+- 三条痛点与本篇及 01 篇实现一致：工具执行器确在各线声明类内私有（01 篇步骤 2/7/8，跨线只能复制）、注册表确为内存 + 自注册（01 篇步骤 5/6）、工具执行确与对话同进程（01 篇步骤 5）。
 - 三条痛点均由 04 篇工具服务化 + 注册中心解答（toolhub 包承接目录/权限/工具组，`ToolRegistryService` 远程化）。
