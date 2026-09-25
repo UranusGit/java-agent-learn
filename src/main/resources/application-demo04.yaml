@@ -11,7 +11,7 @@ spring:
   data:
     redis:
       port: 6379
-      host: localhost
+      host: ${REDIS_HOST}
       password: ${REDIS_PASSWORD}
   datasource:
     url: jdbc:postgresql://localhost:5432/your_database

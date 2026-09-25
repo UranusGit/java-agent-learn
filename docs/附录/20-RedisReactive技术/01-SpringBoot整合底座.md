@@ -85,7 +85,7 @@ flowchart LR
 spring:
   data:
     redis:
-      host: localhost
+      host: ${REDIS_HOST}
       password: root
       port: 6379
 ```

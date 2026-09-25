@@ -5,6 +5,6 @@ spring:
     active: demo04
   data:
     redis:
-      host: localhost
+      host: ${REDIS_HOST}
       password: root
       port: 6379

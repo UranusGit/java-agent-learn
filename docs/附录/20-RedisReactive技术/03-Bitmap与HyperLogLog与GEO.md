@@ -1,9 +1,9 @@
 # 附录 20：Redis Reactive 技术 — 03-Bitmap、HyperLogLog 与 GEO
 
-> **定位**：五种基础结构（02 篇）之外的三类"位与估算"结构——**Bitmap**（一个 bit 存一个布尔，1 亿用户每天签到只占约 12MB）、**HyperLogLog**（12KB 恒定内存估算上亿基数，标准误差约 0.81%）、**GEO**（位置存取与半径检索，底层是有序集合）。本篇还有一条比三个结构本身更值钱的暗线：**响应式 API 覆盖不全时怎么办**——`bitCount` 不在模板层，用 `execute(ReactiveRedisCallback)` 逃生口直连底座。**前置**：[00-总览与环境搭建]、[02-五种数据类型操作]。
+> **定位**：五种基础结构（02 篇）之外的三类"位与估算"结构—— **Bitmap**（一个 bit 存一个布尔，1 亿用户每天签到只占约 12MB）、 **HyperLogLog**（12KB 恒定内存估算上亿基数，标准误差约 0.81%）、 **GEO**（位置存取与半径检索，底层是有序集合）。本篇还有一条比三个结构本身更值钱的暗线： **响应式 API 覆盖不全时怎么办**——`bitCount` 不在模板层，用 `execute(ReactiveRedisCallback)` 逃生口直连底座。 **前置**：[00-总览与环境搭建]、[02-五种数据类型操作]。
 >
 > **API 口径**：spring-data-redis 4.1.0，javap 实证处逐条标注；Redis 语义（HLL 误差等）引官方文档口径。
-> **demo**：新建 `src/test/java/test/test20/controller/Test03.java`，方法 test01-test06。
+> **demo**：新建 `test`，方法 test01-test06。
 
 ---
 
@@ -62,7 +62,7 @@
 
 ```java
 // src/test/java/test/test20/controller/Test03.java
-package test.test20.controller;
+package test.test20.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;

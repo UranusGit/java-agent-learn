@@ -1,9 +1,9 @@
 # 附录 20：Redis Reactive 技术 — 13-大key与慢查询诊断
 
-> **定位**：前面各篇讲"怎么用对"，本篇讲"用错了怎么查"——Redis 的三类常见病灶：**大 key**（一个 key 装了太多数据，删除/迁移/读取全卡）、**慢命令**（`KEYS` 全库扫、超大集合的范围读）、**内存压力**（逼近 maxmemory 后开始淘汰你以为是台账的数据）。诊断走统一的三出口：**redis-cli 命令、应用日志、应用诊断端点**——本篇还用 `ReactiveServerCommands`（javap 实证）把服务端状态拉进自己的诊断代码，让"Redis 健康度"成为可编程读取的接口。**前置**：[00-总览与环境搭建]、[03-Bitmap与HyperLogLog与GEO] §2.2（execute 逃生口）、[05-PubSub与键空间管理] §5（SCAN 与 KEYS 的禁令出处）。
+> **定位**：前面各篇讲"怎么用对"，本篇讲"用错了怎么查"——Redis 的三类常见病灶： **大 key**（一个 key 装了太多数据，删除/迁移/读取全卡）、 **慢命令**（`KEYS` 全库扫、超大集合的范围读）、 **内存压力**（逼近 maxmemory 后开始淘汰你以为是台账的数据）。诊断走统一的三出口： **redis-cli 命令、应用日志、应用诊断端点**——本篇还用 `ReactiveServerCommands`（javap 实证）把服务端状态拉进自己的诊断代码，让"Redis 健康度"成为可编程读取的接口。 **前置**：[00-总览与环境搭建]、[03-Bitmap与HyperLogLog与GEO] §2.2（execute 逃生口）、[05-PubSub与键空间管理] §5（SCAN 与 KEYS 的禁令出处）。
 >
 > **API 口径**：spring-data-redis 4.1.0，javap 实证逐条标注；诊断命令为 redis-cli 侧（SLOWLOG/MEMORY/--bigkeys），引官方文档口径。
-> **demo**：新建 `src/test/java/test/test20/controller/Test13.java`（test01-test02）。
+> **demo**：新建 `test`（test01-test02）。
 
 ---
 
@@ -93,7 +93,7 @@ javap 实证（`ReactiveServerCommands`，经 `execute(ReactiveRedisCallback)` �
 
 ```java
 // src/test/java/test/test20/controller/Test13.java
-package test.test20.controller;
+package test.test20.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;

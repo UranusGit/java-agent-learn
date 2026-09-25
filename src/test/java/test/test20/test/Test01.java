@@ -1,4 +1,4 @@
-package test.test20.controller;
+package test.test20.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;

@@ -1,9 +1,9 @@
 # 附录 20：Redis Reactive 技术 — 04-Stream事件流与消费者组
 
-> **定位**：Redis **Stream** 全套——为什么"重放"需要它、写读裁剪三组原语、事件留底与断线重放的最小落地、消费者组的至少一次投递语义（组间广播/组内分摊）、BLOCK 阻塞消费为什么是"毫秒级"、以及与 Pub/Sub 的正面对决。合并了旧版"02-Stream事件流"与"04-阻塞消费与多实例扇出"两篇。**前置**：[00-总览与环境搭建]、[02-五种数据类型操作]。
+> **定位**：Redis **Stream** 全套——为什么"重放"需要它、写读裁剪三组原语、事件留底与断线重放的最小落地、消费者组的至少一次投递语义（组间广播/组内分摊）、BLOCK 阻塞消费为什么是"毫秒级"、以及与 Pub/Sub 的正面对决。合并了旧版"02-Stream事件流"与"04-阻塞消费与多实例扇出"两篇。 **前置**：[00-总览与环境搭建]、[02-五种数据类型操作]。
 >
 > **API 口径**：spring-data-redis 4.1.0，javap 实证处逐条标注；Redis 服务端机制引官方文档原文（[XREAD 命令页](https://redis.io/docs/latest/commands/xread/)、[Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)），不冒充实测。
-> **demo**：新建 `src/test/java/test/test20/controller/Test04.java`（test01-test05）。
+> **demo**：新建 `test`（test01-test05）。
 
 ---
 
@@ -78,25 +78,17 @@ javap 实证签名（`ReactiveStreamOperations<K,HK,HV>`）：
 
 ```java
 // src/test/java/test/test20/controller/Test04.java
-package test.test20.controller;
+package test.test20.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
-import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
-import org.springframework.data.redis.connection.stream.ReadOffset;
-import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
-import org.springframework.data.redis.stream.StreamReceiver;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestConstructor;
-import reactor.core.Disposable;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 

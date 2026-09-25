@@ -1,9 +1,9 @@
 # 附录 20：Redis Reactive 技术 — 05-PubSub与键空间管理
 
-> **定位**：四件事——Pub/Sub 广播（`listenToChannel` 常驻订阅 / `convertAndSend` 发布）、TTL 三条纪律与"永生 key"自检、SCAN 渐进扫键（替代 `KEYS` 的正确姿势）、Lua 脚本把"判+加"两步合成原子（02 篇去重竞态的终点方案）。**前置**：[00-总览与环境搭建]、[02-五种数据类型操作]（Set 去重的竞态现场）。
+> **定位**：四件事——Pub/Sub 广播（`listenToChannel` 常驻订阅 / `convertAndSend` 发布）、TTL 三条纪律与"永生 key"自检、SCAN 渐进扫键（替代 `KEYS` 的正确姿势）、Lua 脚本把"判+加"两步合成原子（02 篇去重竞态的终点方案）。 **前置**：[00-总览与环境搭建]、[02-五种数据类型操作]（Set 去重的竞态现场）。
 >
 > **API 口径**：spring-data-redis 4.1.0，javap 实证处逐条标注。
-> **demo**：新建 `src/test/java/test/test20/controller/Test05.java`（test01-test03）。
+> **demo**：新建 `test`（test01-test03）。
 
 ---
 
@@ -45,20 +45,16 @@ javap 实证签名（`ReactiveRedisOperations`，4.1.0）：
 
 ```java
 // src/test/java/test/test20/controller/Test05.java
-package test.test20.controller;
+package test.test20.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.connection.ReactiveSubscription;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
-import org.springframework.data.redis.core.ScanOptions;
-import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestConstructor;
 import reactor.core.Disposable;
-import reactor.core.publisher.Flux;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
