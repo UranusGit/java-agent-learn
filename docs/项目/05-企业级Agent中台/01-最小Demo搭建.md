@@ -2,6 +2,8 @@
 
 > **定位**：把三条业务线的 Agent 能力装进**一个模块化单体**——用包边界与依赖规则代替服务边界，为后续拆分铺设"预切割线"。本篇刻意不引入任何分布式组件。**本篇是全项目「学习态」的锚点：一个包 `demo.demo05`、单应用、端口 8081、单 profile `demo05`**（与 [00-需求分析与架构设计 §3.1] 一致）。
 >
+> **本篇的另一条主线：注册制**。三条业务线 90% 的代码是相同的（工具端点壳、执行分发、自注册）——真正不同的只有**系统提示词**和**工具集**。所以 business 包不按线复制三件套，而是**一份公共宿主组件 + 每线一个声明类**：线是什么（提示词、工具描述、执行函数）是**数据**，启动时经 HTTP **注册**给平台，由平台统一运维。后续加第四条线 = 新增一份声明，零公共代码复制。这也是 03 篇 controlplane、04 篇 toolhub 独立演进的种子。
+>
 > **本篇组织 = 步骤流**：9 个步骤，每步一小段代码（≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现。
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/01-微服务拆分与Agent部署 §模块化单体]、[教程 00-基础与核心/01-Spring-AI框架入门]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 00-基础与核心/03-工具调用]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
@@ -14,10 +16,10 @@
 
 | 问 | 答 |
 |----|----|
-| **新增了什么需求** | 三条业务线的 Agent 能力合并进**一个模块化单体**，用包边界与依赖规则验证"预切割线" |
+| **新增了什么需求** | 三条业务线的 Agent 能力合并进**一个模块化单体**，用包边界与依赖规则验证"预切割线"；且以**注册制**组织业务线——公共能力一份、每线只声明差异 |
 | **影响了哪些模块** | 全新代码库（从三座烟囱起步，无既有模块可影响） |
-| **架构如何演进** | v0 三座烟囱 → v1 模块化单体（一个应用、平台组件 + 业务线组件，各自携带自己的功能目录） |
-| **上一版痛点是什么** | **首迭代豁免**——驱动力是三座烟囱现状（三份 Key、三套计量、工具重复、审计不过） |
+| **架构如何演进** | v0 三座烟囱（每线一个独立应用、公共逻辑三份拷贝）→ v1 模块化单体（一个应用、平台组件 + 业务线宿主组件，每线一个声明类） |
+| **上一版痛点是什么** | **首迭代豁免**——驱动力是三座烟囱现状（三份 Key、三套计量、工具重复、审计不过；以及"加一条线要抄一整套脚手架"） |
 
 ### 1.2 演进策略：先模块化单体、后拆分（ADR-001）
 
@@ -29,9 +31,9 @@
 >
 > ① **组件级一级包 + 功能目录平铺**：每个"微服务"是 `demo.demo05` 下的**一个一级包**（本篇：`platform/` 平台、`business/` 业务线；后续篇目：`gateway/`、`controlplane/`、`toolhub/`、`ops/`、`open/`）。包内功能目录**一级平铺、按需出现**：`controller/`（对外 REST，只做参数接收与校验、调 service、返回——最薄壳）+ `service/`（全部业务逻辑，单实现直接写类不建接口）+ `config/`（本包装配类，按需）+ 其他功能目录（如 `event/` 事件协议、`memory/` 会话键、`callback/` 回调——**目录名与其中类的角色呼应**）；**不存在根级"组装根"，也不存在包内再分层级的子域包**。
 >
-> ② **类名后缀与目录呼应、业务线用前缀区分**：挂 `@RestController` 的类一律 `XxxController`、业务类一律 `XxxService`、装配类一律 `XxxConfig`；business 包内三条业务线**不建子包**，用类名前缀区分（`DaToolController`/`CsToolController`/`KmToolController` 同层并列），路由仍带线名（`/demo05/business/da/tools`）。
+> ② **类名后缀与目录呼应、业务线靠声明而非复制**：挂 `@RestController` 的类一律 `XxxController`、业务类一律 `XxxService`、装配类一律 `XxxConfig`；business 包内**公共宿主只有一份**（`LineToolController`/`LineToolService`/`LinePublishService`，`Line` 前缀标业务线域），每条业务线**只写一个声明类**（`DaLineDefinition`/`CsLineDefinition`/`KmLineDefinition`，放 `definition/`——"声明这条线是什么"的角色目录），路由按线名参数化（`/demo05/business/{line}/tools`），三条线共用同一组端点。
 >
-> ③ **跨包只走 HTTP**：包间**零 Java 依赖**（禁止 import 别包任何类），互相借力一律调对方 **controller 暴露的 HTTP 端点**（学习态单进程也走 `localhost:8081` 自调用，与真实微服务唯一区别是部署形态）。业务线是**工具提供方**：暴露工具清单与执行端点，启动时向平台自注册。
+> ③ **跨包只走 HTTP**：包间**零 Java 依赖**（禁止 import 别包任何类），互相借力一律调对方 **controller 暴露的 HTTP 端点**（学习态单进程也走 `localhost:8081` 自调用，与真实微服务唯一区别是部署形态）。业务线是**工具提供方**：公共宿主暴露工具清单与执行端点，启动时向平台**自注册**线声明（系统提示词 + 工具清单）。
 
 > 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**）：
 >
@@ -41,10 +43,10 @@
 > ├── platform/                   # 平台服务：统一对话入口 + 记忆 + 工具注册表（功能目录一级平铺）
 > │   ├── controller/
 > │   │   ├── ChatController.java         # 步骤 3：/demo05/chat SSE 入口（薄壳）
-> │   │   └── ToolhubController.java      # 步骤 5：/demo05/toolhub 注册端点（平台内预留工具目录契约，04 拆 toolhub 包接管）
+> │   │   └── ToolhubController.java      # 步骤 5：/demo05/toolhub 注册端点（平台内预留注册契约，03 拆 controlplane / 04 拆 toolhub 包接管）
 > │   ├── service/
-> │   │   ├── ChatService.java            # 步骤 3：对话业务（HTTP → ChatService → SSE 流式）
-> │   │   └── ToolRegistryService.java    # 步骤 5：工具注册表（三线工具描述的内存注册）
+> │   │   ├── ChatService.java            # 步骤 3：对话业务（HTTP → ChatService → SSE 流式）；步骤 6 起提示词改从注册表取
+> │   │   └── ToolRegistryService.java    # 步骤 5：线注册表（各线的提示词 + 工具描述，内存注册）
 > │   ├── config/
 > │   │   ├── ChatConfig.java             # 步骤 3：ChatClient Bean 装配
 > │   │   └── MemoryConfig.java           # 步骤 4：ChatMemory Bean 装配
@@ -53,20 +55,20 @@
 > │   ├── memory/
 > │   │   └── SessionMemory.java          # 步骤 4：业务线命名空间会话键
 > │   └── callback/
-> │       └── RemoteToolCallback.java     # 步骤 5：远程工具回调（HTTP 打业务线 /tools/execute）
-> └── business/                   # 三条业务线：互不依赖、不 import 平台任何类，只走 HTTP（Da/Cs/Km 前缀类平铺）
+> │       └── RemoteToolCallback.java     # 步骤 5：远程工具回调（HTTP 打业务线宿主 /tools/execute）
+> └── business/                   # 业务线：公共宿主一份 + 每线一个声明类（不按线复制脚手架）
 >     ├── controller/
->     │   ├── DaToolController.java       # 步骤 2：da 线工具清单+执行端点（/demo05/business/da/tools）
->     │   ├── CsToolController.java       # 步骤 7：cs 线工具端点（与 da 同构）
->     │   └── KmToolController.java       # 步骤 8：km 线工具端点（与 da 同构）
+>     │   └── LineToolController.java     # 步骤 2：泛化工具端点 /demo05/business/{line}/tools（一条路由服务全部线）
 >     ├── service/
->     │   ├── DaToolsService.java         # 步骤 2：da 线工具业务
->     │   ├── CsToolsService.java         # 步骤 7：cs 线工具业务
->     │   └── KmToolsService.java         # 步骤 8：km 线工具业务
->     └── config/
->         ├── DaLineConfig.java           # 步骤 6：da 线启动自注册（ApplicationReadyEvent）
->         ├── CsLineConfig.java           # 步骤 7：cs 线启动自注册
->         └── KmLineConfig.java           # 步骤 8：km 线启动自注册
+>     │   ├── LineToolService.java        # 步骤 2：通用执行分发（按线找声明、按名找执行器）
+>     │   └── LinePublishService.java     # 步骤 6：公共自注册（应用就绪后把全部线声明 POST 给平台）
+>     ├── definition/
+>     │   ├── LineDefinition.java         # 步骤 2：线声明契约 record（线名/系统提示词/工具清单）
+>     │   ├── DaLineDefinition.java       # 步骤 2：da 线声明（提示词 + sql-query 工具）
+>     │   ├── CsLineDefinition.java       # 步骤 7：cs 线声明（ticket-create 工具）
+>     │   └── KmLineDefinition.java       # 步骤 8：km 线声明（doc-search 工具）
+>     └── schema/
+>         └── JsonSchemas.java            # 步骤 2：工具入参 Schema 实体（record + 序列化，禁止手写 JSON）
 > ```
 
 ---
@@ -161,95 +163,221 @@ Netty started on port 8081
 
 ---
 
-### 步骤 2：数据线的工具端点（业务线 = 工具提供方）
+### 步骤 2：业务线宿主 + da 线声明（业务线 = 注册进来的数据，不是抄出来的代码）
 
-**为什么**：本项目的架构里，**业务线的角色是"工具提供方"**——对话入口在平台（下一步建），业务线只负责两件事：告诉平台"我有哪些工具"（清单端点）、替平台执行工具（执行端点）。先建最薄的一层 HTTP 壳把"请求能进来"验证掉。命名纪律：挂 `@RestController` 的类叫 `DaToolController`（`Da` 前缀 = 数据线，`Controller` 后缀 = 角色），放进 `business/controller/`；业务全在 `business/service/DaToolsService`，Controller 只做参数接收与转发。
+**为什么**：本项目的架构里，**业务线的角色是"工具提供方"**——对话入口在平台（下一步建），业务线负责：告诉平台"我有哪些工具"（清单端点）、替平台执行工具（执行端点）。三条线干这两件事的**代码一模一样**，不同的只有**提示词和工具内容**。所以不按线复制脚手架：**公共宿主一份**（`LineToolController` 泛化端点 + `LineToolService` 分发 + 公共自注册在步骤 6），**每线只写一个声明类**（`DaLineDefinition`：线名、系统提示词、工具描述与执行函数）。命名纪律：宿主类 `Line` 前缀标业务线域、后缀标角色；声明类放 `definition/`（"声明这条线是什么"的角色目录，类名后缀与目录逐字呼应）。
 
-`demo/demo05/business/service/DaToolsService.java`（工具业务：执行逻辑全在这。**实体化三要点**：① 工具入参不手解 JSON 字符串——定义 `SqlQueryArgs` record，让 Jackson 反序列化，取值有类型保障；② 工具的 JSON Schema 也不手写——定义 `JsonSchema` record 结构，用序列化生成；③ **工具返回值同样实体化**——成功返回 `SqlQueryResult`、失败返回 `ToolError`，全部经 `write()` 序列化（为什么：手写 JSON 字符串有转义地狱、无编译期检查、重构失效三个痛点，record + 序列化让结构错误在编译期暴露）。这些 record 定义在 service，同包的 controller/config 直接复用）：
+`demo/demo05/business/definition/LineDefinition.java`（**为什么它自己一个文件**：线声明契约要跨目录被宿主与平台消费，Java 硬规则一个 `.java` 只能有一个 public 顶层类型且文件名逐字同名——每个 public 顶层类型单独成文件）：
+
+```java
+package demo.demo05.business.definition;
+
+import java.util.List;
+
+/**
+ * 线声明契约：一条业务线"是什么"的全部数据——线名、系统提示词、工具清单。
+ * 设计意图：把"线与线的差异"压成纯数据，公共宿主对线的全部认知都来自这个 record，
+ * 新增业务线 = 新增一份声明，宿主代码零改动（开闭原则落在数据边界上）。
+ */
+public record LineDefinition(String lineId, String systemPrompt, List<LineTool> tools) {
+
+    /**
+     * 线内一个工具：前三个字段是给模型和注册表看的"说明书"，
+     * executor 是真正干活的函数——只在业务包内被调用，不跨包传输（跨包只传说明书）。
+     */
+    public record LineTool(String toolId, String description, String inputSchema,
+                           ToolExecutor executor) {}
+
+    /**
+     * 执行器函数接口：入参是模型生成的 arguments JSON，返回结果 JSON 字符串。
+     * 用函数接口而不是类继承：声明类里一个方法引用就能当一个工具，零样板。
+     */
+    @FunctionalInterface
+    public interface ToolExecutor {
+        String execute(String arguments);
+    }
+}
+```
+
+`demo/demo05/business/schema/JsonSchemas.java`（工具入参 Schema 的实体化构造——record + Jackson 序列化产出线格式字符串，禁止手写 JSON 字符串）：
+
+```java
+package demo.demo05.business.schema;
+
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Schema 实体与序列化出口：声明类用它把"参数长什么样"表达成 record，
+ * 序列化后的字符串就是注册载荷里的 inputSchema（线格式，与 GET /tools 返回完全同源）。
+ */
+public final class JsonSchemas {
+
+    private JsonSchemas() {}
+
+    /** 单个属性的类型描述（只用到 string/object 两种，够学习态表达）。 */
+    public record Prop(String type) {}
+
+    /** JSON Schema 的对象形态：type=object + 属性表 + 必填列表。 */
+    public record Schema(String type, Map<String, Prop> properties, List<String> required) {}
+
+    /** 一步到位：构造 object 形态 Schema 并序列化成字符串（声明类只调这一个方法）。 */
+    public static String object(ObjectMapper mapper, Map<String, Prop> properties, List<String> required) {
+        return mapper.writeValueAsString(new Schema("object", properties, required));
+    }
+}
+```
+
+`demo/demo05/business/definition/DaLineDefinition.java`（da 线的全部代码——一个声明类，第一段：Bean 定义）：
+
+```java
+package demo.demo05.business.definition;
+
+import demo.demo05.business.schema.JsonSchemas;
+
+import tools.jackson.databind.ObjectMapper;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 数据线声明：da 线是什么（提示词）+ 有什么工具（sql-query）+ 工具怎么执行（方法引用）。
+ * 这一个类就是"da 线接入中台"的全部工作——没有 controller、没有自注册样板。
+ */
+@Configuration
+public class DaLineDefinition {
+
+    /** da 线声明 Bean：宿主 LineToolService 收集所有 LineDefinition Bean 组成全量线表。 */
+    @Bean
+    public LineDefinition daLine(ObjectMapper mapper) {
+        return new LineDefinition(
+                "da",
+                // 系统提示词跟着线走：注册时上报平台，平台对话时按线取用（步骤 6 收口）
+                "你是数据分析助手，只执行只读 SQL 查询并解释结果。",
+                List.of(new LineDefinition.LineTool(
+                        // 工具名会原样作为 tools[].function.name 发给供应商 API，
+                        // 供应商校验 ^[a-zA-Z0-9_-]+$——禁止点号，层级用中划线
+                        "sql-query",
+                        "对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。",
+                        // Schema 由 record 序列化生成，与线格式永远同源
+                        JsonSchemas.object(mapper, Map.of("sql", new JsonSchemas.Prop("string")),
+                                List.of("sql")),
+                        // 执行器用方法引用挂接：声明与实现同文件，一眼看完一条线
+                        this::sqlQuery)));
+    }
+}
+```
+
+`demo/demo05/business/definition/DaLineDefinition.java`（同文件第二段：sql-query 执行器，加到类体内）：
+
+```java
+    /**
+     * sql-query 执行器：解析模型生成的 arguments → 执行查询 → 结果 record 序列化返回。
+     * 错误也要以可行动的 ToolError 返回（不抛异常）：错误回到模型手里它才能自我纠正，
+     * 抛异常只会断掉整条 SSE 流。
+     */
+    private String sqlQuery(String arguments) {
+        try {
+            // 反序列化而非手解字符串：格式错时 Jackson 报错，被 catch 转成可行动的提示
+            SqlQueryArgs args = MAPPER.readValue(arguments, SqlQueryArgs.class);
+            // 真实实现接查询引擎（SQL 网关）；此处返回示意数据
+            var rows = List.of(new SalesRow("2026-07", 123456.0));
+            return MAPPER.writeValueAsString(new SqlQueryResult(args.sql(), rows));
+        } catch (Exception e) {
+            return MAPPER.writeValueAsString(new ToolError("arguments 反序列化失败",
+                    "传 JSON 对象，含一个字符串字段 sql，取值为要执行的 SQL 语句；形态参考 GET /tools 返回的 inputSchema"));
+        }
+    }
+
+    // ---- 以下 record 是执行器的入参/出参实体（本步才用到，零提前） ----
+
+    /** 工具入参实体：arguments JSON 反序列化成它。 */
+    record SqlQueryArgs(String sql) {}
+
+    record SalesRow(String month, double amount) {}
+
+    record SqlQueryResult(String sql, List<SalesRow> rows) {}
+
+    /** 失败实体：error 说哪错了，fix 告诉怎么改。 */
+    record ToolError(String error, String fix) {}
+```
+
+同文件还需一个静态字段（加到类顶部，供执行器序列化/反序列化）：
+
+```java
+    // 执行器里直接用 Jackson：声明类不是 Bean 生命周期核心，静态常量比构造注入少一层样板；
+    // Boot 的 ObjectMapper 与这里 new 的行为一致（纯 record 映射无定制）
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+```
+
+`demo/demo05/business/service/LineToolService.java`（公共宿主的执行分发：所有线共用，新增线不改它）：
 
 ```java
 package demo.demo05.business.service;
 
-import tools.jackson.databind.ObjectMapper;
+import demo.demo05.business.definition.LineDefinition;
 
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
-/** 数据线工具业务：按工具名执行，返回结果字符串。 */
+/**
+ * 线宿主服务：收集全部 LineDefinition Bean → 按线名分发清单与执行。
+ * 单实现直接写类不建接口。新增业务线 = 新增声明 Bean，本类零改动。
+ */
 @Service
-public class DaToolsService {
+public class LineToolService {
 
-    // ★ 工具命名规范：工具名会原样作为 OpenAI 兼容 API 的 tools[].function.name 发给模型，
-    //   各供应商普遍校验 ^[a-zA-Z0-9_-]+$（只允许字母/数字/下划线/中划线）——禁止用点号
-    //   （如 sql-query 会被 400 拒绝），层级分隔一律用中划线（sql-query）。
+    // 线表不可变：声明 Bean 在装配期全部就位，运行期只读（并发安全）
+    private final Map<String, LineDefinition> lines;
 
-    /** JSON Schema 的实体化描述（record + 序列化生成，禁止手写 JSON 字符串）。 */
-    public record PropertySpec(String type) {}
-
-    public record JsonSchema(String type, Map<String, PropertySpec> properties, List<String> required) {}
-
-    /** sql-query 的入参 Schema：唯一权威定义，controller 清单与 config 自注册都从这里序列化。 */
-    public static final JsonSchema SQL_QUERY_SCHEMA = new JsonSchema(
-            "object", Map.of("sql", new PropertySpec("string")), List.of("sql"));
-
-    /** 工具入参实体：LLM 传来的 arguments JSON 反序列化成它。 */
-    public record SqlQueryArgs(String sql) {}
-
-    /** 查询结果实体：成功/失败都是 record 序列化，零手写 JSON。 */
-    public record SalesRow(String month, double amount) {}
-
-    public record SqlQueryResult(String sql, List<SalesRow> rows) {}
-
-    public record ToolError(String error, String fix) {}
-
-    private final ObjectMapper objectMapper;
-
-    public DaToolsService(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
+    // Spring 注入 List<LineDefinition>：所有该类型 Bean 的集合——这就是"注册"在单体里的形态
+    public LineToolService(List<LineDefinition> definitions) {
+        this.lines = definitions.stream()
+                .collect(Collectors.toUnmodifiableMap(LineDefinition::lineId, Function.identity()));
     }
 
-    /** 按名执行工具。arguments 是 JSON 字符串（与 LLM 侧工具入参同格式）。 */
-    public String execute(String name, String arguments) {
-        return switch (name) {
-            case "sql-query" -> sqlQuery(arguments);
-            default -> write(new ToolError("未知工具：" + name, "查看 GET /tools 的工具清单"));
-        };
-    }
-
-    private String sqlQuery(String arguments) {
-        try {
-            SqlQueryArgs args = objectMapper.readValue(arguments, SqlQueryArgs.class);
-            // 真实实现接查询引擎（SQL 网关）；此处返回示意数据
-            var rows = List.of(new SalesRow("2026-07", 123456.0));
-            return write(new SqlQueryResult(args.sql(), rows));
-        } catch (Exception e) {
-            // 可行动错误信息：error 说哪错了，fix 告诉怎么改（文案用文字描述，不写 JSON 字面量）
-            return write(new ToolError("arguments 反序列化失败", "传 JSON 对象，含一个字符串字段 sql，取值为要执行的 SQL 语句；形态参考 GET /tools 返回的 inputSchema"));
+    /** 按线名取声明：找不到就抛 404 语义的异常（controller 层转响应）。 */
+    public LineDefinition line(String lineId) {
+        LineDefinition def = lines.get(lineId);
+        if (def == null) {
+            throw new IllegalArgumentException("未注册的业务线：" + lineId);
         }
+        return def;
     }
 
-    private String write(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (Exception e) {
-            throw new IllegalStateException("工具结果序列化失败", e);
-        }
+    /** 按线名 + 工具名找执行器并调用（宿主唯一需要"聪明"的地方就这一个方法）。 */
+    public String execute(String lineId, String toolId, String arguments) {
+        // fail-closed：线不存在/工具不存在都走同一出口，不猜、不兜底执行
+        return line(lineId).tools().stream()
+                .filter(t -> t.toolId().equals(toolId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "线 " + lineId + " 未声明工具：" + toolId))
+                .executor()
+                .execute(arguments);
     }
 }
 ```
 
-`demo/demo05/business/controller/DaToolController.java`（薄壳：只转发，业务在 service。Schema 从 `DaToolsService.SQL_QUERY_SCHEMA` 序列化而来——业务代码里零手写 JSON）：
+`demo/demo05/business/controller/LineToolController.java`（泛化端点：一条路由 `{line}` 服务全部线，平台侧 RemoteToolCallback 调的就是它）：
 
 ```java
 package demo.demo05.business.controller;
 
-import tools.jackson.databind.ObjectMapper;
-
-import demo.demo05.business.service.DaToolsService;
+import demo.demo05.business.definition.LineDefinition;
+import demo.demo05.business.service.LineToolService;
 
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -257,44 +385,37 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/**
+ * 线工具端点（泛化版）：/demo05/business/{line}/tools。
+ * 按线各写一份 controller 是三座烟囱的老路——路径变量让全部线共用这一个薄壳。
+ */
 @RestController
-@RequestMapping("/demo05/business/da/tools")
-public class DaToolController {
+@RequestMapping("/demo05/business/{line}/tools")
+public class LineToolController {
 
-    private final DaToolsService tools;
-    private final ObjectMapper objectMapper;
+    private final LineToolService host;
 
-    public DaToolController(DaToolsService tools, ObjectMapper objectMapper) {
-        this.tools = tools;
-        this.objectMapper = objectMapper;
+    public LineToolController(LineToolService host) {
+        this.host = host;
     }
 
-    /** 工具清单条目：名字 + 给 LLM 看的描述 + 入参 JSON Schema（线格式是字符串，由 record 序列化而来）。 */
-    public record ToolSpec(String name, String description, String inputSchema) {
-    }
+    /** 工具清单条目：跨包能传的三样（名字/描述/入参 Schema），执行器不外传。 */
+    public record ToolSpec(String name, String description, String inputSchema) {}
 
     @GetMapping
-    public List<ToolSpec> list() {
-        return List.of(new ToolSpec(
-                "sql-query",
-                "对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。",
-                schema()));
+    public List<ToolSpec> list(@PathVariable String line) {
+        // description 直接给模型看：写得好坏直接影响模型调不调、调得对不对
+        return host.line(line).tools().stream()
+                .map(t -> new ToolSpec(t.toolId(), t.description(), t.inputSchema()))
+                .toList();
     }
 
-    private String schema() {
-        try {
-            return objectMapper.writeValueAsString(DaToolsService.SQL_QUERY_SCHEMA);
-        } catch (Exception e) {
-            throw new IllegalStateException("Schema 序列化失败", e);
-        }
-    }
-
-    public record ExecuteRequest(String name, String arguments) {
-    }
+    public record ExecuteRequest(String name, String arguments) {}
 
     @PostMapping("/execute")
-    public String execute(@RequestBody ExecuteRequest req) {
-        return tools.execute(req.name(), req.arguments());
+    public String execute(@PathVariable String line, @RequestBody ExecuteRequest req) {
+        // 薄壳纪律：只转发；未知线/未知工具的 IllegalArgumentException 由全局兜底转 4xx
+        return host.execute(line, req.name(), req.arguments());
     }
 }
 ```
@@ -311,9 +432,12 @@ curl -s -X POST "http://localhost:8081/demo05/business/da/tools/execute" \
   -d '{"name":"sql-query","arguments":"{\"sql\":\"SELECT * FROM sales WHERE month='2026-07'\"}"}'
 # 预期输出（SqlQueryResult 实体序列化：sql 原样带回 + rows 数据）：
 # {"sql":"SELECT * FROM sales WHERE month='2026-07'","rows":[{"month":"2026-07","amount":123456.0}]}
+
+curl http://localhost:8081/demo05/business/nope/tools
+# 预期输出：500（未注册的业务线：nope——失败也是可观察出口；08 篇统一异常体后转 404 语义）
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
+失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；`da/tools` 空数组 → `DaLineDefinition` 的 `@Bean` 方法没生效（确认类上有 `@Configuration`）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
 
 ---
 
@@ -329,8 +453,10 @@ package demo.demo05.platform.event;
 /** Agent 事件协议（v1 最小形态：增量 token / 完成）。 */
 public sealed interface AgentEvent {
 
+    /** 增量 token 事件：SSE 流的主载体，一个 delta 是模型吐出的一小段文本。 */
     record TokenDelta(String delta) implements AgentEvent {}
 
+    /** 流结束标记：前端收到它才知道这轮回答完了（连接关闭只是兜底信号）。 */
     record Done() implements AgentEvent {}
 }
 ```
@@ -350,6 +476,8 @@ public class ChatConfig {
     /** 全局唯一 ChatClient：模型参数来自 application-demo05.yaml，构建一次、全部对话复用。 */
     @Bean
     public ChatClient chatClient(ChatClient.Builder builder) {
+        // Builder 是 Boot 自动装配的（读了 spring.ai.openai.* 配置）；build() 内部较重，
+        // 放 Bean 只构建一次——比每次请求 new 快，也保证所有对话用同一份模型参数
         return builder.build();
     }
 }
@@ -380,18 +508,24 @@ public class ChatService {
 
     public Flux<ServerSentEvent<AgentEvent>> chat(String businessLine, String sessionId,
                                                   String userId, String message) {
+        // 整条链是声明式的：方法返回时 HTTP 请求还没发出，Netty 订阅（收到 SSE 连接）后才逐段执行
         return client
                 .prompt()
                 .system(resolveSystemPrompt(businessLine))
                 .user(message)
                 .stream()
                 .content()                                        // Flux<String> 增量 token
+                // 类型见证 .<AgentEvent>map 必须写：map(TokenDelta::new) 推断不出目标类型，编译器报歧义
                 .<AgentEvent>map(AgentEvent.TokenDelta::new)
+                // Done 追加在 content 流末尾：前端靠它判断"流结束"，否则只能靠连接关闭猜
                 .concatWithValues(new AgentEvent.Done())
+                // 每个事件包一层 SSE 帧（data: 行）；不包则前端 EventSource 解析不了
                 .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
     }
 
     private String resolveSystemPrompt(String businessLine) {
+        // v1 临时形态：提示词硬编码在 switch 里——da 分支的文案与 DaLineDefinition 声明的是同一句
+        // （此刻是两份数据，步骤 6 注册上线后本方法整体替换为"从注册表取"，双份归一）
         return switch (businessLine) {
             case "da" -> "你是数据分析助手，只执行只读 SQL 查询并解释结果。";
             default -> "你是通用助手。";
@@ -427,12 +561,16 @@ public class ChatController {
         this.chat = chat;
     }
 
+    // record 请求体：Jackson 反序列化自动映射字段；跨包消费不了它——只在本 controller 用
     public record ChatRequest(String businessLine, String sessionId,
                               String userId, String message) {
     }
 
+    // produces 声明 SSE：前端用 EventSource/fetch 流式读；返回 Flux 直接被 WebFlux 流式写回，
+    // 不攒完整响应——首 token 延迟 = 模型首 token 延迟，不是"全部生成完才回"
     @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
+        // 薄壳纪律：只做字段拆包转发，业务全在 ChatService
         return chat.chat(req.businessLine(), req.sessionId(), req.userId(), req.message());
     }
 }
@@ -475,6 +613,8 @@ public class SessionMemory {
 
     /** 生成带命名空间的会话键（"da:s1" 形态）。 */
     public String conversationId(String businessLine, String sessionId) {
+        // 前缀拼装看似多此一举，实则是 v6 隔离的根：记忆存储按这个键分区，
+        // 键不同 = 记忆不共享——隔离在数据布局层成立，不靠上层检查
         return businessLine + ":" + sessionId;
     }
 }
@@ -496,6 +636,7 @@ public class MemoryConfig {
     @Bean
     public ChatMemory chatMemory() {
         // Spring AI 2.0.0 官方仅内存仓库（Jdbc/Redis 仓库是更高版本才有，本地 jar 不存在）
+        // maxMessages(20)：滑动窗口截断，防长会话把上下文撑爆（每轮全量历史会随 token 计费）
         return MessageWindowChatMemory.builder()
                 .maxMessages(20)
                 .build();
@@ -525,6 +666,7 @@ public class ChatService {
 
     // ★ 本步新增：会话记忆两个依赖（步骤 3 的版本没有它们）
     private final ChatClient client;
+    // 命名空间门面：把 "da:s1" 这种键的拼装收敛到一处——所有要会话键的地方都问它，不自己拼字符串
     private final SessionMemory sessionMemory;
     private final ChatMemory chatMemory;
 
@@ -537,6 +679,7 @@ public class ChatService {
 
     public Flux<ServerSentEvent<AgentEvent>> chat(String businessLine, String sessionId,
                                                   String userId, String message) {
+        // userId 参数本步暂未消费（预留做用户级归因）——是接口契约的一部分，不是提前实现
         return client
                 .prompt()
                 .system(resolveSystemPrompt(businessLine))
@@ -545,6 +688,8 @@ public class ChatService {
                         // ⚠ 记忆 Advisor 必须显式挂载：2.0.0 的自动配置只装配 ChatMemory Bean，
                         // 不会自动把 MessageChatMemoryAdvisor 挂到 ChatClient（javap 实证）
                         .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                        // CONVERSATION_ID 是 advisor 间约定的参数名：记忆 Advisor 按它存取历史，
+                        // 不传 = 每轮都是新会话（记忆静默失效，不报错——这也是常见踩坑点）
                         .param(ChatMemory.CONVERSATION_ID,
                                 sessionMemory.conversationId(businessLine, sessionId)))
                 .user(message)
@@ -581,7 +726,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 
 ### 步骤 5：工具注册表与远程工具回调（平台接住业务线的工具）
 
-**为什么**：模型解决不了"实时数据"，要让模型调**业务线的工具**——但业务线与平台之间**没有 Java 依赖**（跨包零依赖铁律），工具对象传不过来，能传的只有三样：名字、描述、入参 Schema（JSON 字符串）。所以平台侧需要两样东西：**注册表**（`ToolRegistryService`，记住每条线注册了哪些工具描述，放 `platform/service/`）与**远程工具回调**（`RemoteToolCallback` 实现 Spring AI 的 `ToolCallback` 接口，放 `platform/callback/`——模型发起工具调用时，它通过 HTTP 调业务线的 `/tools/execute` 端点拿结果。这正是真实微服务工具服务的通信形态，04 篇会把注册表独立成 toolhub 组件包）。
+**为什么**：模型解决不了"实时数据"，要让模型调**业务线的工具**——但业务线与平台之间**没有 Java 依赖**（跨包零依赖铁律），工具对象传不过来，能传的只有"说明书"：名字、描述、入参 Schema，以及**系统提示词**。所以平台侧需要两样东西：**线注册表**（`ToolRegistryService`，记住每条线注册的提示词与工具描述——注册制下"线是什么"的平台侧唯一事实源，放 `platform/service/`）与**远程工具回调**（`RemoteToolCallback` 实现 Spring AI 的 `ToolCallback` 接口，放 `platform/callback/`——模型发起工具调用时，它通过 HTTP 调业务线宿主的 `/tools/execute` 端点拿结果。这正是真实微服务工具服务的通信形态，04 篇会把注册表独立成 toolhub 组件包）。注意执行器函数不跨包——跨包传输的永远是声明数据。
 
 `demo/demo05/platform/service/ToolRegistryService.java`（单实现直接写类，不建接口；platform 内部 chat 同包跨功能目录直注）：
 
@@ -597,35 +742,53 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** 工具注册表：业务线（经注册端点）→ 工具描述；按线 + 名字解析出可调用的 ToolCallback。 */
+/** 线注册表：业务线（经注册端点）→ 线声明（提示词 + 工具描述）；按线解析出可调用的 ToolCallback。 */
 @Service
 public class ToolRegistryService {
 
     /** 工具描述（跨包能传的三样东西：名字、描述、入参 Schema）。 */
     public record ToolSpec(String name, String description, String inputSchema) {}
 
-    private record Registration(String businessLine, ToolSpec spec) {}
+    /** 注册条目：线身份 + 提示词 + 工具集——"线是什么"在平台侧的唯一事实源。 */
+    private record Registration(String businessLine, String systemPrompt, List<ToolSpec> tools) {}
 
+    // CopyOnWriteArrayList：注册是极低频写、resolve/resolveSystemPrompt 是每请求读——写时复制让读无锁
     private final List<Registration> registrations = new CopyOnWriteArrayList<>();
 
-    /** 注册：业务线启动时（或手动 curl）调用。 */
-    public void register(String businessLine, List<ToolSpec> specs) {
-        specs.forEach(spec -> registrations.add(new Registration(businessLine, spec)));
+    /** 注册：业务线启动时（或手动 curl）调用。重复注册以最后一次为准（重启自注册幂等语义）。 */
+    public void register(String businessLine, String systemPrompt, List<ToolSpec> tools) {
+        // 先删后加：同一线重复注册覆盖旧条目——重启/重复上线不会堆积脏数据
+        registrations.removeIf(r -> r.businessLine().equals(businessLine));
+        registrations.add(new Registration(businessLine, systemPrompt, tools));
+    }
+
+    /** 按线取系统提示词（步骤 6 起 ChatService 的提示词来源——治理收口：提示词是数据不是代码）。 */
+    public String resolveSystemPrompt(String businessLine) {
+        return registrations.stream()
+                .filter(r -> r.businessLine().equals(businessLine))
+                .findFirst()
+                .map(Registration::systemPrompt)
+                // 线没注册时给通用兜底：对话可用但无线特色——比 500 更合理的降级
+                .orElse("你是通用助手。");
     }
 
     /** 按业务线 + 声明的工具名过滤，产出真正可执行的远程回调。 */
     public List<ToolCallback> resolve(String businessLine, List<String> requestedTools) {
+        // 双重过滤即"声明即边界"：线不匹配/名字没在请求里声明，都不进模型视野——
+        // 未授权工具对模型是"不存在"，而不是"存在但被拒"（不给她诱惑）
         return registrations.stream()
                 .filter(r -> r.businessLine().equals(businessLine))
-                .filter(r -> requestedTools.contains(r.spec().name()))
-                .map(r -> (ToolCallback) new RemoteToolCallback(businessLine, r.spec()))
+                .flatMap(r -> r.tools().stream())
+                .filter(spec -> requestedTools.contains(spec.name()))
+                .map(spec -> (ToolCallback) new RemoteToolCallback(businessLine, spec))
                 .toList();
     }
 
     /** 查询已注册的全部线:工具名（管理端点用，验证注册是否成功）。 */
     public Map<String, List<String>> registeredToolNames() {
+        // distinct 去重兜底：覆盖式注册后理论上无重复，保留 distinct 让展示永远稳定
         return Map.of("lines", registrations.stream()
-                .map(r -> r.businessLine() + ":" + r.spec().name())
+                .flatMap(r -> r.tools().stream().map(spec -> r.businessLine() + ":" + spec.name()))
                 .distinct()
                 .toList());
     }
@@ -648,8 +811,10 @@ import java.util.Map;
 /** 远程工具回调：模型发起工具调用 → HTTP 打业务线的 /tools/execute 拿结果。 */
 public class RemoteToolCallback implements ToolCallback {
 
+    // 这两个字段是回调的"身份"：闭包携带，执行期不需要回查注册表——回调自包含
     private final String businessLine;
     private final ToolRegistryService.ToolSpec spec;
+    // RestClient.create() 每回调实例一份：学习态图省事；生产态应注入共享实例（连接池复用）
     private final RestClient http = RestClient.create();
 
     public RemoteToolCallback(String businessLine, ToolRegistryService.ToolSpec spec) {
@@ -659,6 +824,7 @@ public class RemoteToolCallback implements ToolCallback {
 
     @Override
     public ToolDefinition getToolDefinition() {
+        // 模型看到的工具三要素直接来自注册的 spec：平台不加工、不翻译，声明什么就是什么
         return ToolDefinition.builder()
                 .name(spec.name())
                 .description(spec.description())
@@ -669,6 +835,7 @@ public class RemoteToolCallback implements ToolCallback {
     @Override
     public String call(String toolInput) {
         // 学习态：同步 HTTP 自调用 localhost:8081；生产态 = 独立 tool-service + 超时/重试/熔断（04/08 篇）
+        // 注意：toolInput 是模型生成的 arguments JSON 原样透传——格式对错由业务线 service 的反序列化兜底
         return http.post()
                 .uri("http://localhost:8081/demo05/business/{line}/tools/execute", businessLine)
                 .body(Map.of("name", spec.name(), "arguments", toolInput))
@@ -704,11 +871,14 @@ public class ToolhubController {
         this.registry = registry;
     }
 
-    public record RegisterRequest(String businessLine, List<ToolRegistryService.ToolSpec> tools) {}
+    // 请求载荷 record：线身份 + 系统提示词 + 工具描述清单——这就是"跨包只传声明不传实现"的线格式
+    public record RegisterRequest(String businessLine, String systemPrompt,
+                                  List<ToolRegistryService.ToolSpec> tools) {}
 
     @PostMapping("/register")
     public Map<String, String> register(@RequestBody RegisterRequest req) {
-        registry.register(req.businessLine(), req.tools());
+        // 覆盖式注册（注册表先删后加）：重启重复上线幂等，不堆积脏数据
+        registry.register(req.businessLine(), req.systemPrompt(), req.tools());
         return Map.of("status", "registered", "line", req.businessLine());
     }
 
@@ -746,6 +916,7 @@ public class ChatService {
     private final ChatClient client;
     private final SessionMemory sessionMemory;
     private final ChatMemory chatMemory;
+    // 工具注册表：resolve 出的回调列表每请求现算（注册表可变，不能启动时缓存）
     private final ToolRegistryService toolRegistry;
 
     public ChatService(ChatClient client, SessionMemory sessionMemory,
@@ -760,6 +931,7 @@ public class ChatService {
     public Flux<ServerSentEvent<AgentEvent>> chat(String businessLine, String sessionId,
                                                   String userId, String message,
                                                   List<String> enabledTools) {
+        // 由谁声明用哪些工具是产品决策：v1 前端显式传；04 篇后演进为权限策略按线自动下发
         return client
                 .prompt()
                 .system(resolveSystemPrompt(businessLine))
@@ -768,6 +940,8 @@ public class ChatService {
                         .param(ChatMemory.CONVERSATION_ID,
                                 sessionMemory.conversationId(businessLine, sessionId)))
                 // ★ 本步新增：挂接本线已注册的远程工具（步骤 4 版本没有这一行）
+                // tools(...) 接受 ToolCallback 列表：这些回调的 name/description/inputSchema
+                // 会作为 tools[].function 发给模型——模型决定何时调，执行由 Spring AI 框架接住
                 .tools(toolRegistry.resolve(businessLine, enabledTools))
                 .user(message)
                 .stream()
@@ -824,6 +998,8 @@ public class ChatController {
     // ★ 本步修改：chat.chat(...) 调用末尾透传 req.enabledTools()（步骤 3 版本只传 4 个参数）
     @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
+        // 前端传 null 时 Jackson 映射为 null——resolve 侧 filter 对 null 名单会 NPE，
+        // 调用方约定：不启用工具就传空数组 []（curl 验证里就是这么传的）
         return chat.chat(req.businessLine(), req.sessionId(), req.userId(),
                 req.message(), req.enabledTools());
     }
@@ -835,7 +1011,7 @@ public class ChatController {
 ```bash
 curl -s -X POST "http://localhost:8081/demo05/toolhub/register" \
   -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","tools":[{"name":"sql-query","description":"对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。","inputSchema":"{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\"}},\"required\":[\"sql\"]}"}]}'
+  -d '{"businessLine":"da","systemPrompt":"你是数据分析助手，只执行只读 SQL 查询并解释结果。","tools":[{"name":"sql-query","description":"对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。","inputSchema":"{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\"}},\"required\":[\"sql\"]}"}]}'
 # 预期输出：
 # {"status":"registered","line":"da"}
 
@@ -845,68 +1021,86 @@ curl http://localhost:8081/demo05/toolhub/tools
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
   -d '{"businessLine":"da","sessionId":"s-tool","userId":"u1","message":"查一下 2026-07 的销售额","enabledTools":["sql-query"]}' | grep -c 123456
-# 预期输出：1（模型经 RemoteToolCallback → HTTP → DaToolsService 拿到示意数据）
+# 预期输出：1（模型经 RemoteToolCallback → HTTP → DaLineDefinition 的执行器拿到示意数据）
 ```
 
-失败排查：`grep -c` 为 0 → 注册没成功（先查 `/demo05/toolhub/tools`）；有注册但不调用 → `enabledTools` 漏传或与注册名不一致（静默过滤是设计：声明即边界）。
+失败排查：`grep -c` 为 0 → 注册没成功（先查 `/demo05/toolhub/tools`；注意注册载荷现在带 `systemPrompt` 字段，漏传会让步骤 6 前的对话拿不到 da 提示词）；有注册但不调用 → `enabledTools` 漏传或与注册名不一致（静默过滤是设计：声明即边界）。
 
 ---
 
-### 步骤 6：业务线自注册（干掉手动 curl）
+### 步骤 6：公共自注册 + 提示词收口（干掉手动 curl，一份代码服务所有线）
 
-**为什么**：上一步手动 `curl` 注册能跑通，但"每条业务线上线都要人肉注册"就是烟囱病。解法：**自注册**——业务线自己的装配类在启动时，用 HTTP 把本线工具清单 POST 给平台注册端点（装配类放 `business/config/`，命名 `DaLineConfig`——`Da` 前缀标线、`Config` 后缀标角色）。注意业务线**没有 import 平台任何类**（零 Java 依赖），它只知道一个 URL——这就是未来微服务的服务自注册模式（04 篇注册中心的前身）。
+**为什么**：上一步手动 `curl` 注册能跑通，但"每条业务线上线都要人肉注册"就是烟囱病。注册制的回答不是"给每条线写一个自注册 Config"（那还是复制），而是**公共的 `LinePublishService` 一份**：应用就绪后遍历全部 `LineDefinition` Bean，把每条线的声明 POST 给平台注册端点。同一时刻把步骤 3 的 `resolveSystemPrompt` switch **整体替换**为"从注册表取"——da 提示词的数据源从 ChatService 代码回归 `DaLineDefinition` 声明，**双份归一**：提示词从此是注册数据，改提示词不改平台代码（03 篇 controlplane / 07 篇灰度版本化都在这个收口上生长）。
 
-`demo/demo05/business/config/DaLineConfig.java`（数据线自己的 config：只依赖一个 URL，不依赖平台任何类。Schema 同样从 `DaToolsService.SQL_QUERY_SCHEMA` 序列化——同包复用，业务代码零手写 JSON）：
+`demo/demo05/business/service/LinePublishService.java`（公共自注册：所有线共用，新增线零改动）：
 
 ```java
-package demo.demo05.business.config;
+package demo.demo05.business.service;
 
-import tools.jackson.databind.ObjectMapper;
+import demo.demo05.business.definition.LineDefinition;
 
-import demo.demo05.business.service.DaToolsService;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.web.client.RestClient;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
+/**
+ * 线自注册服务（公共宿主件）：应用就绪后把全部线声明 POST 给平台。
+ * 所有线共用这一个方法——自注册是公共能力，不是每条线的私有样板。
+ */
+@Service
+public class LinePublishService {
 
-/** 数据线装配：应用就绪后向平台自注册本线工具（HTTP，零 Java 依赖）。 */
-@Configuration
-public class DaLineConfig {
-
+    // 学习态：同步 HTTP 自调用 localhost:8081；生产态 = 独立注册中心 + 失败重试（03/04 篇）
     private final RestClient http = RestClient.create();
-    private final ObjectMapper objectMapper;
+    private final List<LineDefinition> lines;
 
-    public DaLineConfig(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
+    // 注入全部线声明 Bean：Spring 的 List 注入就是单体里的"服务发现"
+    public LinePublishService(List<LineDefinition> lines) {
+        this.lines = lines;
     }
 
-    // ★ 本步修改：原为 @PostConstruct——装配期执行时 Netty 还没监听 8081，自注册必然 Connection refused；
-    //   改为监听 ApplicationReadyEvent，应用完全就绪（端口已监听）后才发 HTTP 注册
+    // ★ 时序关键：用 ApplicationReadyEvent 而不是 @PostConstruct——装配期 Netty 还没监听 8081，
+    // 自注册必然 Connection refused；应用完全就绪（端口已监听）后才能发 HTTP
     @EventListener(ApplicationReadyEvent.class)
-    void registerTools() {
-        try {
+    void publishAllLines() {
+        for (LineDefinition line : lines) {
+            // 载荷由 record/Map 序列化（禁止手写 JSON 字符串）；inputSchema 原样转发声明里生成好的线格式
             http.post()
                     .uri("http://localhost:8081/demo05/toolhub/register")
                     .body(Map.of(
-                            "businessLine", "da",
-                            "tools", List.of(Map.of(
-                                    "name", "sql-query",
-                                    "description", "对集团数据仓库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。",
-                                    "inputSchema", objectMapper.writeValueAsString(DaToolsService.SQL_QUERY_SCHEMA)))))
+                            "businessLine", line.lineId(),
+                            "systemPrompt", line.systemPrompt(),
+                            "tools", line.tools().stream()
+                                    .map(t -> Map.of("name", t.toolId(),
+                                            "description", t.description(),
+                                            "inputSchema", t.inputSchema()))
+                                    .toList()))
                     .retrieve()
                     .toBodilessEntity();
-        } catch (Exception e) {
-            throw new IllegalStateException("数据线工具自注册失败", e);
         }
     }
 }
 ```
 
-**✅ 立即验证**（重启应用——清掉进程内存的注册表，验证自注册生效）：
+在 `demo/demo05/platform/service/ChatService.java` 把 `resolveSystemPrompt` 方法**整方法替换为**（注入 `ToolRegistryService`——本步才用到；switch 硬编码就此删除，提示词回归注册数据）：
+
+```java
+    // ★ 本步新增：注册表依赖（此前 ChatService 不认识它）；构造器同步加第 N 个参数 this.registry
+    private final ToolRegistryService registry;
+
+    // ★ 本步修改：整个方法体从 switch 硬编码替换为注册表查询——
+    // 删掉了原 switch 的全部行；da/cs/km 提示词改由各线声明类经注册上送
+    private String resolveSystemPrompt(String businessLine) {
+        // 提示词是"线是什么"的一部分：跟线注册进来，按线取用——改提示词不再动平台代码
+        return registry.resolveSystemPrompt(businessLine);
+    }
+```
+
+**✅ 立即验证**（重启应用——清掉进程内存的注册表，验证自注册 + 提示词收口生效）：
 
 ```bash
 # 重启后不要手动 curl register，直接：
@@ -914,51 +1108,74 @@ curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出：
 # {"lines":["da:sql-query"]}
 
+# 提示词收口的行为证据：da 对话的自我介绍应体现数据分析助手角色（提示词来自 DaLineDefinition 注册）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-r2","userId":"u1","message":"查一下 2026-07 的销售额","enabledTools":["sql-query"]}' | grep -c 123456
+  -d '{"businessLine":"da","sessionId":"s-r2","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
+# 预期：delta 内容是"数据分析助手"角色描述；把 businessLine 换成未注册的 "xx" 再问，应答"通用助手"（兜底降级）
+
+curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
+  -d '{"businessLine":"da","sessionId":"s-r2b","userId":"u1","message":"查一下 2026-07 的销售额","enabledTools":["sql-query"]}' | grep -c 123456
 # 预期输出：1
 ```
 
-失败排查：`/toolhub/tools` 为空 → 自注册没执行（启动日志 grep `ApplicationReadyEvent` 或 `自注册` 确认方法被调用；若改动时不小心换回了 `@PostConstruct`，会复现下方"时序坑"的 Connection refused）。
+失败排查：`/toolhub/tools` 为空 → 自注册没执行（启动日志 grep `ApplicationReadyEvent` 确认方法被调用；若改动时不小心换回了 `@PostConstruct`，会复现下方"时序坑"的 Connection refused）；自我介绍不像数据分析师 → `resolveSystemPrompt` 的 switch 没删干净（还在用硬编码分支）。
 
 > **时序坑原理（初学者必看——为什么是 `@EventListener(ApplicationReadyEvent)` 而不是 `@PostConstruct`）**：Spring 的启动顺序是"先装配 Bean、后启动 Web 服务器"——`@PostConstruct` 在 **Bean 初始化阶段**执行，此时 Netty 还没开始监听 8081，往 `localhost:8081` 发 HTTP 必然 `Connection refused`（100% 复现，不是概率）。`ApplicationReadyEvent` 在应用**完全就绪**（端口已监听）后才发布，此时自注册才能成功。这个坑本身就是"进程内启动时序"的真实教训；生产态注册中心（04 篇）在此之上还有重试机制兜底。
 
 ---
 
-### 步骤 7：跨线工具隔离（da 请求 cs 的工具 = 不可见）
+### 步骤 7：跨线隔离 = 再写一份声明（cs 线上线）
 
-**为什么**：三座烟囱的痛点之一是"工具重复 + 越权使用"。注册表按业务线分组后，`resolve` 的过滤让**跨线工具天然不可见**——da 的对话只能解析出 `da:` 前缀注册的工具。现在建 cs 线（与 da 同构三件套：service + controller + config，类名前缀换 `Cs`，平铺进 business 的同名功能目录）验证这条边界。
+**为什么**：三座烟囱的痛点之一是"工具重复 + 越权使用"。注册表按业务线分组后，`resolve` 的过滤让**跨线工具天然不可见**——da 的对话只能解析出 da 注册的工具。现在接 cs 线：**只写一个声明类**（没有 controller、没有自注册 config——公共宿主在步骤 2/6 已经全部就位，这就是注册制的直接红利），重启即完成"cs 线上线"。
 
-`demo/demo05/business/service/CsToolsService.java`（与 DaToolsService 同构：执行逻辑在 service）：
+`demo/demo05/business/definition/CsLineDefinition.java`（与 DaLineDefinition 同构的声明类——同构的只是"形状"，内容全是 cs 线自己的）：
 
 ```java
-package demo.demo05.business.service;
+package demo.demo05.business.definition;
 
-import org.springframework.stereotype.Service;
+import demo.demo05.business.schema.JsonSchemas;
 
-/** 客服线工具业务：按工具名执行。 */
-@Service
-public class CsToolsService {
+import tools.jackson.databind.ObjectMapper;
 
-    public String execute(String name, String arguments) {
-        return switch (name) {
-            case "ticket-create" -> createTicket(arguments);
-            default -> "未知工具：" + name;
-        };
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 客服线声明：提示词 + ticket-create 工具。与 da 线没有共享代码——
+ * 共享的是宿主（controller/service/publish），声明之间本来就互不相干。
+ */
+@Configuration
+public class CsLineDefinition {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    @Bean
+    public LineDefinition csLine() {
+        return new LineDefinition(
+                "cs",
+                "你是客服助手，处理咨询与工单。",
+                List.of(new LineDefinition.LineTool(
+                        "ticket-create",
+                        "创建一张客服工单并返回工单号。",
+                        JsonSchemas.object(MAPPER,
+                                Map.of("userId", new JsonSchemas.Prop("string"),
+                                        "description", new JsonSchemas.Prop("string")),
+                                List.of("userId", "description")),
+                        this::createTicket)));
     }
 
     private String createTicket(String arguments) {
         // 真实实现接工单系统；此处返回示意工单号
+        // hashCode 只为演示生成稳定假单号：同参数重复调用返回同一单号（幂等演示），不要当真实 ID 用
         return "ticket-" + Integer.toHexString(arguments.hashCode());
     }
 }
 ```
 
-`demo/demo05/business/controller/CsToolController.java`（薄壳，与 DaToolController 同构：路由 `/demo05/business/cs/tools`、清单 `ticket-create`、描述"创建一张客服工单并返回工单号。"、Schema `{"type":"object","properties":{"userId":{"type":"string"},"description":{"type":"string"}},"required":["userId","description"]}`）。
-
-`demo/demo05/business/config/CsLineConfig.java`（与 DaLineConfig 同构：`businessLine` 换 `"cs"`、工具清单换 `ticket-create`；**同样用 `@EventListener(ApplicationReadyEvent.class)`**，不要退回 `@PostConstruct`）。
-
-**✅ 立即验证**：
+**✅ 立即验证**（重启，自注册自动带上 cs 线）：
 
 ```bash
 # da 的对话请求 cs 的工具 → 注册表解析不出，模型侧看不到
@@ -975,27 +1192,11 @@ curl http://localhost:8081/demo05/toolhub/tools
 
 ### 步骤 8：三线齐活（km 上线，平台代码零改动）
 
-**为什么**：复制数据线的模式铺满第三条线——这一步你应该感觉到"只是填数据"：工具 service、薄壳 Controller、自注册 config，**平台代码一行不改**（步骤 5 注册表的红利）。这正是中台"能力复用、业务自治"目标的第一次兑现。
+**为什么**：铺第三条线——这一步你应该感觉到"只是填数据"：一个声明类，**平台与宿主代码一行不改**（步骤 2 宿主 + 步骤 6 公共自注册的红利）。这正是中台"能力复用、业务自治"目标的第一次兑现：**新增一条线的成本 = 一份声明的字数**。
 
-`demo/demo05/business/service/KmToolsService.java`（同构：工具 `doc-search`，描述"在内部文档库中检索与关键词相关的段落。"，Schema `{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"]}`，执行返回 `"命中内部文档：关于 " + 关键词 + " 的段落（v1 示意）。"`）。
+`demo/demo05/business/definition/KmLineDefinition.java`（与 cs 线同构声明：提示词"你是知识管理助手，基于内部文档回答。"；工具 `doc-search`，描述"在内部文档库中检索与关键词相关的段落。"，Schema 属性 `keyword:string` 必填，执行返回 `"命中内部文档：关于 " + 关键词 + " 的段落（v1 示意）。"`——照抄 CsLineDefinition 的形状，替换这五处内容即可）。
 
-`demo/demo05/business/controller/KmToolController.java` 与 `demo/demo05/business/config/KmLineConfig.java` 同构（路由 `/demo05/business/km/tools`、`businessLine` 换 `"km"`）。
-
-在 `demo/demo05/platform/service/ChatService.java` 把 `resolveSystemPrompt` 方法**整方法替换为**（补 cs/km 两个分支——本步才用到，零提前）：
-
-```java
-    private String resolveSystemPrompt(String businessLine) {
-        return switch (businessLine) {
-            case "da" -> "你是数据分析助手，只执行只读 SQL 查询并解释结果。";
-            // ★ 本步新增：cs、km 两个分支（此前只有 da + default）
-            case "cs" -> "你是客服助手，处理咨询与工单。";
-            case "km" -> "你是知识管理助手，基于内部文档回答。";
-            default -> "你是通用助手。";
-        };
-    }
-```
-
-**✅ 立即验证**：
+**✅ 立即验证**（重启，三线全部自注册）：
 
 ```bash
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
@@ -1005,13 +1206,17 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
   -d '{"businessLine":"km","sessionId":"s8-km","userId":"u1","message":"帮我找一下关于向量数据库的文档","enabledTools":["doc-search"]}'
 # 预期：出现"命中内部文档"字样（doc-search 经 HTTP 回调执行）
+
+curl http://localhost:8081/demo05/toolhub/tools
+# 预期输出：
+# {"lines":["da:sql-query","cs:ticket-create","km:doc-search"]}
 ```
 
 ---
 
 ### 步骤 9：依赖规则自查（接口化收口）
 
-**为什么**：此刻包依赖是干净的——business 包内部三条线靠类名前缀区分、互不依赖；business 不 import platform 任何类（工具注册与执行全走 HTTP）；platform 内部各功能目录同属平台组件直注实现类。但没有任何东西**阻止**下一个改动把它弄脏。学习态不引入 ArchUnit（那属于构建期单测，不属于接口验证），改用**两项接口可观察的收口动作**：
+**为什么**：此刻包依赖是干净的——business 包内部公共宿主与各线声明互不纠缠（声明类之间零 import，宿主只认识 `LineDefinition` 契约）；business 不 import platform 任何类（注册与执行全走 HTTP）；platform 内部各功能目录同属平台组件直注实现类。但没有任何东西**阻止**下一个改动把它弄脏。学习态不引入 ArchUnit（那属于构建期单测，不属于接口验证），改用**两项接口可观察的收口动作**：
 
 ① **启动即全量冒烟**：重启应用（自注册自动完成），下面的命令序列就是依赖健康度的接口证明——任何一个包依赖断裂（Bean 缺失/循环依赖）都会在启动或冒烟时爆掉：
 
@@ -1029,14 +1234,14 @@ done; echo
 
 ② **人工核对清单**（验收前过一遍，违反任意一条即回改）：
 
-- [ ] `business/*` 内部没有任何跨线 import（Da/Cs/Km 三线只靠类名前缀区分）；`business/*` 不 import `platform/*` 的任何类（跨包只准 HTTP）
-- [ ] `business/*` 的 Controller 只做参数接收与转发，业务逻辑全部在 `service/`
-- [ ] `platform/*` 内部不 import `business/*`（工具经注册表 + HTTP 回调，平台不知道业务类存在）
-- [ ] 所有 `@RestController` 类名以 `Controller` 结尾、业务类以 `Service` 结尾、装配类以 `Config` 结尾；所有端点带 `/demo05` 前缀；business 包内没有 Da/Cs/Km 子包（前缀平铺）
+- [ ] `business/*` 不 import `platform/*` 的任何类（注册与执行只准 HTTP）；`platform/*` 不 import `business/*`（平台只认注册载荷与 HTTP 端点，不知道 `LineDefinition` 存在）
+- [ ] `business/definition/` 里 Da/Cs/Km 三个声明类互相零 import；宿主三件（Controller/Service/PublishService）对新线零 if/switch 分支
+- [ ] `business/*` 的 Controller 只做参数接收与转发，分发逻辑在 `LineToolService`
+- [ ] 所有 `@RestController` 类名以 `Controller` 结尾、业务类以 `Service` 结尾、声明契约类以 `Definition` 结尾；所有端点带 `/demo05` 前缀；business 包内没有按线划分子包（`definition/` 一层平铺，靠类名前缀区分线）
 
 **✅ 立即验证**：上面的冒烟命令即本步验证（三线全 200 = 依赖结构在运行期成立）。
 
-失败排查：冒烟 500 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 4/5 的装配）；`/toolhub/tools` 缺线 → 对应 config 自注册失败（回查步骤 6 的时序坑）。
+失败排查：冒烟 500 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 2/4 的装配）；`/toolhub/tools` 缺线 → 对应声明 Bean 没被扫到或自注册失败（回查步骤 6 的时序坑）。
 
 ---
 
@@ -1047,9 +1252,10 @@ done; echo
 | 1 | 三线可用 | `/demo05/chat` 以 da/cs/km 各连发 3 轮全部 SSE 正常（步骤 3/8 验证） |
 | 2 | 记忆与隔离 | 同 sessionId 二轮追问记得；`da:` 与 `cs:` 键互不可见（步骤 4） |
 | 3 | 工具与过滤 | 声明即边界：未声明工具 0 次出现在模型侧；跨线工具不可见（步骤 5/7） |
-| 4 | 自注册 | 重启后 `/demo05/toolhub/tools` 显示三线工具，无手动注册（步骤 6/9） |
+| 4 | 自注册与提示词收口 | 重启后 `/demo05/toolhub/tools` 显示三线工具，无手动注册；提示词由声明类经注册下发（switch 已删，步骤 6/9） |
 | 5 | 依赖规则 | 三线冒烟 200×3 + 人工核对清单过（步骤 9） |
-| 6 | 部署形态 | 单 jar 单进程、8081、两段式配置（步骤 1） |
+| 6 | 注册制红利 | 新增一条线的改动 = 一个声明类文件（步骤 7/8 实证：cs/km 上线零宿主/平台改动） |
+| 7 | 部署形态 | 单 jar 单进程、8081、两段式配置（步骤 1） |
 
 ## 5. v1 的痛点（演进的真实驱动力）
 
