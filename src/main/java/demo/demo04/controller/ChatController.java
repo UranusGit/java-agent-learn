@@ -1,0 +1,32 @@
+package demo.demo04.controller;
+
+import demo.demo04.dto.ChatReq;
+import demo.demo04.dto.Result;
+import demo.demo04.service.ChatService;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
+
+@RestController
+@RequestMapping("/demo04/chat")
+public class ChatController {
+    private final ChatService service;
+
+    public ChatController(ChatService service) {
+        this.service = service;
+    }
+
+    @PostMapping
+    private Result<String> chat(@RequestBody ChatReq req) {
+        String sessionId = req.sessionId();
+        String content = req.content();
+        return Result.success(service.chat(sessionId, content));
+    }
+
+    @GetMapping("/stream")
+    public Flux<ServerSentEvent<String>> stream(@RequestParam("sessionId") String sessionId, @RequestParam("runId") String runId) {
+        return service.stream(sessionId, runId)
+                .map(chunk -> ServerSentEvent.<String>builder()
+                        .data(chunk).build());
+    }
+}

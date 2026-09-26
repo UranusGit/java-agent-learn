@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>demo04 · Agent 对话</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+
+    <!-- 左侧边栏：会话管理 -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-mark">✳</span>
+          <h1 class="brand-title">Agent 对话</h1>
+        </div>
+        <button id="btn-new-session" class="btn-new" type="button">
+          <span class="btn-new-icon">＋</span>新建会话
+        </button>
+      </div>
+
+      <!-- 会话列表由 app.js 渲染 -->
+      <nav class="session-list" id="session-list" aria-label="会话列表"></nav>
+
+      <div class="sidebar-footer">demo04 · 会话与历史记录</div>
+    </aside>
+
+    <!-- 主区：历史消息与输入 -->
+    <main class="main">
+      <header class="chat-header">
+        <button id="btn-toggle" class="btn-toggle" type="button"
+                title="收起/展开侧栏">☰</button>
+        <h2 class="chat-title" id="chat-title">选择一个会话</h2>
+        <span class="chat-status" id="chat-status" hidden></span>
+      </header>
+
+      <section class="chat-body" id="chat-body">
+        <div class="empty-state" id="empty-state">
+          <p class="empty-greeting" id="empty-greeting">有什么可以帮忙的？</p>
+          <p class="empty-hint" id="empty-hint">从左侧选择一个会话查看历史，或新建一个会话。</p>
+        </div>
+        <!-- 历史消息由 app.js 渲染 -->
+        <div class="message-list content-col" id="message-list" hidden></div>
+      </section>
+
+      <footer class="chat-input">
+        <div class="content-col">
+          <div class="input-box">
+          <textarea id="input-textarea" rows="1" disabled
+                    placeholder="对话能力开发中，敬请期待…"></textarea>
+          <button id="btn-send" class="btn-send" type="button" disabled
+                  title="对话能力开发中">↑</button>
+        </div>
+          <p class="input-note">对话能力尚未接入后端，当前支持会话管理与历史记录。</p>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- 新建会话模态 -->
+  <div class="modal-mask" id="modal-mask" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h3 class="modal-title" id="modal-title">新建会话</h3>
+      <input id="modal-input" class="modal-input" type="text" maxlength="50"
+             placeholder="给会话起个名字，例如：排查 Redis 阻塞" autocomplete="off">
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn-ghost" type="button">取消</button>
+        <button id="modal-confirm" class="btn-primary" type="button">创建</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全局提示 -->
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <!-- 相对路径引用：页面挂在 /demo04/ 前缀下也能正确加载 -->
+  <script src="app.js"></script>
+</body>
+</html>

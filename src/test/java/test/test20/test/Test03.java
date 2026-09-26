@@ -155,7 +155,7 @@ public class Test03 {
         String key = "test20:stream:direct-test20";
         // 从头开始消费，然后开始继续监听
         Disposable sub = StreamReceiver.create(factory)
-                .receive(StreamOffset.latest(key))
+                .receive(StreamOffset.fromStart(key))
                 .doOnNext(record -> log.info("{} ======= {}", record.getId().getValue(), record.getValue()))
                 .subscribe();
 

@@ -1,4 +1,6 @@
 package demo.demo04.dto;
 
-public record SessionResp(String id, String title, String status, String runId) {
+import java.time.LocalDateTime;
+
+public record SessionResp(String id, String title, String status, String runId, LocalDateTime createTime) {
 }

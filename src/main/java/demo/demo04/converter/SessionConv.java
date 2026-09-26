@@ -11,5 +11,6 @@ public interface SessionConv {
     @Mapping(source = "title", target = "title")
     @Mapping(source = "status", target = "status")
     @Mapping(source = "runId", target = "runId")
+    @Mapping(source = "createTime", target = "createTime")
     SessionResp entity2Resp(SessionEntity entity);
 }
