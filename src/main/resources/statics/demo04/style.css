@@ -495,3 +495,41 @@ body {
   .sidebar { width: 210px; }
   .app.side-collapsed .sidebar { margin-left: -210px; }
 }
+
+/* ---------- 流式对话（联调阶段新增） ---------- */
+
+/* 流式输出中的闪烁光标 */
+.bubble .cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  background: var(--accent);
+  vertical-align: -0.15em;
+  margin-left: 2px;
+  animation: blink 0.9s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% { opacity: 0; }
+}
+
+/* 侧栏会话项的"进行中"绿点 */
+.live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7A9B57;
+  margin-right: 6px;
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% { opacity: 0.35; }
+}
+
+/* 发送失败的本地 user 气泡标记 */
+.msg.user .bubble.send-fail {
+  border-color: #C98A6B;
+  opacity: 0.75;
+}

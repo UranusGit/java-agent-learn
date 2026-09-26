@@ -17,7 +17,7 @@
           <h1 class="brand-title">Agent 对话</h1>
         </div>
         <button id="btn-new-session" class="btn-new" type="button">
-          <span class="btn-new-icon">＋</span>新建会话
+          <span class="btn-new-icon">＋</span>新对话
         </button>
       </div>
 
@@ -41,35 +41,22 @@
           <p class="empty-greeting" id="empty-greeting">有什么可以帮忙的？</p>
           <p class="empty-hint" id="empty-hint">从左侧选择一个会话查看历史，或新建一个会话。</p>
         </div>
-        <!-- 历史消息由 app.js 渲染 -->
+        <!-- 历史消息与流式消息都由 app.js 渲染 -->
         <div class="message-list content-col" id="message-list" hidden></div>
       </section>
 
       <footer class="chat-input">
         <div class="content-col">
           <div class="input-box">
-          <textarea id="input-textarea" rows="1" disabled
-                    placeholder="对话能力开发中，敬请期待…"></textarea>
-          <button id="btn-send" class="btn-send" type="button" disabled
-                  title="对话能力开发中">↑</button>
+          <textarea id="input-textarea" rows="1"
+                    placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
+          <button id="btn-send" class="btn-send" type="button"
+                  title="发送">↑</button>
         </div>
-          <p class="input-note">对话能力尚未接入后端，当前支持会话管理与历史记录。</p>
+          <p class="input-note">对话经 Redis Stream 流式转发；会话进行中请等待完成后继续。</p>
         </div>
       </footer>
     </main>
-  </div>
-
-  <!-- 新建会话模态 -->
-  <div class="modal-mask" id="modal-mask" hidden>
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      <h3 class="modal-title" id="modal-title">新建会话</h3>
-      <input id="modal-input" class="modal-input" type="text" maxlength="50"
-             placeholder="给会话起个名字，例如：排查 Redis 阻塞" autocomplete="off">
-      <div class="modal-actions">
-        <button id="modal-cancel" class="btn-ghost" type="button">取消</button>
-        <button id="modal-confirm" class="btn-primary" type="button">创建</button>
-      </div>
-    </div>
   </div>
 
   <!-- 全局提示 -->

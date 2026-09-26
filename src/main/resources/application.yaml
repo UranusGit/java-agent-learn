@@ -3,8 +3,3 @@ spring:
     import: optional:file:.env[.properties]
   profiles:
     active: demo04
-  data:
-    redis:
-      host: ${REDIS_HOST}
-      password: root
-      port: 6379

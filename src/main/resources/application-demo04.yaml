@@ -1,6 +1,9 @@
 server:
   port: 8081
 spring:
+  web:
+    resources:
+      static-locations: classpath:/statics/demo04/
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议

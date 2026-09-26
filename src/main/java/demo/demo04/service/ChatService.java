@@ -12,6 +12,7 @@ import org.springframework.data.redis.stream.StreamReceiver;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
+import java.time.Duration;
 import java.util.Map;
 
 @Service
@@ -82,10 +83,10 @@ public class ChatService {
                     return chunk.getValue().get("chunk");
                 })
                 .takeUntil(KeyContent.END_KEY::equals)
-                .filter(chunk -> !KeyContent.END_KEY.equals(chunk));
+                .filter(chunk -> !KeyContent.END_KEY.equals(chunk))
+                .timeout(Duration.ofSeconds(30),Flux.error(new Exception("30s 内没有接口响应")));
 
-        return redis.hasKey(chunkKey)
-                .flatMapMany(exists -> exists ? chunks : Flux.empty());
+        return chunks;
     }
 
     private String getChunkKey(String sessionId, String runId) {
