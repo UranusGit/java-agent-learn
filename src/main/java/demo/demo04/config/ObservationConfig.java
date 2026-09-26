@@ -6,10 +6,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.observation.ChatClientObservationContext;
 import org.springframework.ai.tool.observation.ToolCallingObservationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
-//@Configuration
+@Configuration
 @Slf4j
 public class ObservationConfig {
+
     @Bean
     public ObservationHandler<ToolCallingObservationContext> toolCallingObservationContextObservationHandler() {
         return new ObservationHandler<>() {
@@ -28,7 +30,6 @@ public class ObservationConfig {
         };
     }
 
-    @Bean
     public ObservationHandler<ChatClientObservationContext> chatClientObservationContextObservationHandler() {
         return new ObservationHandler<>() {
             @Override

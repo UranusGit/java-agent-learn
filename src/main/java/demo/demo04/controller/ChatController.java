@@ -1,5 +1,6 @@
 package demo.demo04.controller;
 
+import demo.demo04.dto.AgentEvent;
 import demo.demo04.dto.ChatReq;
 import demo.demo04.dto.Result;
 import demo.demo04.service.ChatService;
@@ -24,9 +25,9 @@ public class ChatController {
     }
 
     @GetMapping("/stream")
-    public Flux<ServerSentEvent<String>> stream(@RequestParam("sessionId") String sessionId, @RequestParam("runId") String runId) {
+    public Flux<ServerSentEvent<AgentEvent>> stream(@RequestParam("sessionId") String sessionId, @RequestParam("runId") String runId) {
         return service.stream(sessionId, runId)
-                .map(chunk -> ServerSentEvent.<String>builder()
-                        .data(chunk).build());
+                .map(event -> ServerSentEvent.<AgentEvent>builder()
+                        .data(event).build());
     }
 }

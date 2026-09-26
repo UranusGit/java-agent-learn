@@ -255,7 +255,14 @@ async function openStream(sessionId, runId) {
           .filter((line) => line.startsWith('data:'))
           .map((line) => line.replace(/^data:\s?/, ''))
           .join('\n');
-        if (data) appendChunk(bubble, data);
+        if (!data) continue;
+        /* 新契约：data 为 AgentEvent JSON（{content, type}），JSON 序列化保证单行 */
+        try {
+          const event = JSON.parse(data);
+          appendChunk(bubble, event.content ?? '');
+        } catch (err) {
+          toast('收到无法解析的数据帧');
+        }
       }
     }
     /* reader.done：服务器关流 = 对话结束（END 帧被后端过滤，关闭即结束信号） */
