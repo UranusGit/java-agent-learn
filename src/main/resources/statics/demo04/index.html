@@ -62,6 +62,19 @@
   <!-- 全局提示 -->
   <div class="toast" id="toast" role="status" hidden></div>
 
+  <!-- 重命名会话模态 -->
+  <div class="modal-mask" id="rename-mask" hidden>
+    <div class="modal">
+      <h3 class="modal-title">重命名会话</h3>
+      <input class="modal-input" id="rename-input" type="text" maxlength="50"
+             placeholder="输入新的会话名称">
+      <div class="modal-actions">
+        <button class="btn-ghost" id="btn-rename-cancel" type="button">取消</button>
+        <button class="btn-primary" id="btn-rename-ok" type="button">保存</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 相对路径引用：页面挂在 /demo04/ 前缀下也能正确加载 -->
   <script src="app.js"></script>
 </body>

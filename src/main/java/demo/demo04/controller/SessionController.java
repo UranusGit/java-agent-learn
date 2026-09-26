@@ -34,6 +34,7 @@ public class SessionController {
 
     @PostMapping("/rename")
     public Result<String> sessionRename(@RequestBody SessionRenameReq req) {
+        System.out.println("req = " + req);
         return Result.success(service.updateTitle(req.id(), req.title()));
     }
 }

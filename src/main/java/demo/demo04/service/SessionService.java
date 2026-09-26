@@ -53,6 +53,7 @@ public class SessionService {
 
     public String updateTitle(String sessionId, String title) {
         SessionEntity sessionEntity = new SessionEntity();
+        sessionEntity.setId(sessionId);
         sessionEntity.setTitle(title);
         mapper.update(sessionEntity);
         return sessionId;

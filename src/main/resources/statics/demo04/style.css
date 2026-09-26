@@ -533,3 +533,116 @@ body {
   border-color: #C98A6B;
   opacity: 0.75;
 }
+/* ---------- 工具调用可视化（event / tool_call / tool） ---------- */
+
+/* 状态事件行（event）：居中小字，两侧渐隐横线 */
+.event-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px auto;
+  font-size: 12px;
+  color: var(--text-2);
+  padding: 0 24px;
+  max-width: 52rem;
+}
+
+.event-line::before,
+.event-line::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* 工具折叠条（tool_call=调用意图 / tool=返回结果） */
+.tool-card {
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--white);
+  overflow: hidden;
+}
+
+.tool-card summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  font-size: 13px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.tool-card summary::-webkit-details-marker { display: none; }
+
+.tool-card summary:hover {
+  background: var(--bg-main);
+}
+
+.tool-icon {
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.tool-name {
+  flex: 1;
+  color: var(--text);
+}
+
+.tool-toggle {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.tool-card[open] .tool-toggle {
+  color: var(--accent);
+}
+
+.tool-payload {
+  margin: 0;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+  background: #FCFBF7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+/* ---------- 会话重命名 ---------- */
+
+/* 侧栏会话项：标题行弹性布局，重命名按钮悬停浮现 */
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-item .session-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn-rename {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-2);
+  opacity: 0;
+  padding: 0 2px;
+  transition: opacity 0.15s, color 0.15s;
+}
+
+.session-item:hover .btn-rename {
+  opacity: 1;
+}
+
+.btn-rename:hover {
+  color: var(--accent-hover);
+}

@@ -3,11 +3,19 @@
 /* ============================================================
  * demo04 前端 · 完整对话联调
  * 后端契约（demo.demo04）：
- *   GET  /demo04/sessions                     -> 会话列表
- *   POST /demo04/sessions {title}             -> 新建会话（返回 sessionId）
- *   GET  /demo04/history?sessionId=           -> 历史记录
- *   POST /demo04/chat {sessionId, content}    -> 发起对话（返回 runId）
+ *   GET  /demo04/sessions                      -> 会话列表
+ *   POST /demo04/sessions {title}              -> 新建会话（返回 sessionId）
+ *   POST /demo04/sessions/rename {id, title}   -> 重命名会话
+ *   GET  /demo04/history?sessionId=            -> 历史记录（5 种 role）
+ *   POST /demo04/chat {sessionId, content}     -> 发起对话（返回 runId）
  *   GET  /demo04/chat/stream?sessionId=&runId= -> SSE 流式响应
+ *
+ * SSE 帧 data 为 AgentEvent JSON {content, type}，type 取值（RoleContent）：
+ *   assistant  正文分片 -> 追加到当前流式气泡
+ *   event      状态事件（如"开始调用工具"）-> 居中状态行
+ *   tool_call  工具调用意图（JSON 数组）-> 工具折叠条
+ *   tool       工具返回结果（JSON 数组）-> 工具折叠条
+ *   （user 与 ##END## 帧不会出现在流中：END 被后端 takeUntil 过滤）
  *
  * 核心状态机：
  *   idle（可发送）--POST /chat--> streaming --流关闭--> idle
@@ -20,7 +28,8 @@ const state = {
   streaming: false,      // 是否有打开的 SSE 流
   currentRunId: null,
   streamAbort: null,     // AbortController：切换会话时中断旧流
-  streamBubble: null,    // 当前流式气泡 DOM
+  streamBubble: null,    // 当前流式正文气泡 DOM（工具/状态帧会置空，正文帧再开新气泡）
+  renameId: null,        // 重命名模态当前操作的会话 id
 };
 
 /* ---------- 工具函数 ---------- */
@@ -75,19 +84,22 @@ function setSendingEnabled(enabled) {
 
 /* ---------- 渲染 ---------- */
 
-/* 侧栏列表：running 会话带呼吸绿点 */
+/* 侧栏列表：running 会话带呼吸绿点；悬停出现重命名按钮 */
 function renderSessions() {
   const list = document.getElementById('session-list');
   if (state.sessions.length === 0) {
-    list.innerHTML = '<div class="session-empty">还没有会话<br>点上方「新建会话」开始</div>';
+    list.innerHTML = '<div class="session-empty">还没有会话<br>点上方「新对话」开始</div>';
     return;
   }
   list.innerHTML = state.sessions.map((s) => (
     '<button class="session-item' + (s.id === state.currentId ? ' active' : '') + '" '
     + 'data-id="' + escapeHtml(s.id) + '" type="button">'
+    + '<span class="session-row">'
     + '<span class="session-title">'
     + (s.status === 'running' && s.runId ? '<span class="live-dot"></span>' : '')
     + escapeHtml(s.title || '未命名会话')
+    + '</span>'
+    + '<span class="btn-rename" data-rename="' + escapeHtml(s.id) + '" title="重命名">✎</span>'
     + '</span>'
     + '<span class="session-time">' + escapeHtml(formatTime(s.createTime) || '刚刚') + '</span>'
     + '</button>'
@@ -102,9 +114,60 @@ function renderEmptyState(greeting, hint) {
   document.getElementById('empty-hint').textContent = hint;
 }
 
-/* 历史记录渲染：user 右侧气泡 / assistant 左侧全文 */
+/* 单条 user 气泡（历史与本地发送共用；timeText 传空显示"刚刚"） */
+function buildUserBubble(content, timeText) {
+  const div = document.createElement('div');
+  div.className = 'msg user';
+  const meta = timeText ? ('用户 · ' + escapeHtml(timeText)) : '用户 · 刚刚';
+  div.innerHTML = '<div class="msg-meta">' + meta + '</div><div class="bubble"></div>';
+  div.querySelector('.bubble').textContent = content;
+  return div;
+}
+
+/* 单条 assistant 全文（历史用；流式气泡另由 createStreamBubble 构建） */
+function buildAssistantBubble(content, timeText) {
+  const div = document.createElement('div');
+  div.className = 'msg assistant';
+  const meta = timeText ? ('助手 · ' + escapeHtml(timeText)) : '助手';
+  div.innerHTML = '<div class="msg-meta">' + meta + '</div><div class="bubble"></div>';
+  div.querySelector('.bubble').textContent = content;
+  return div;
+}
+
+/* 状态事件行（event）：居中小字，不打断对话主线 */
+function buildEventLine(text) {
+  const div = document.createElement('div');
+  div.className = 'event-line';
+  div.textContent = text;
+  return div;
+}
+
+/* 工具折叠条（tool_call=调用意图 / tool=返回结果）：
+ * 标题取 JSON 里的工具名，展开为格式化 JSON；content 非 JSON 时原样展示 */
+function buildToolCard(kind, content) {
+  const isCall = kind === 'call';
+  let name = '';
+  let pretty = content;
+  try {
+    const arr = JSON.parse(content);
+    if (Array.isArray(arr) && arr.length) {
+      name = String(arr[0].name || '');
+      pretty = JSON.stringify(arr, null, 2);
+    }
+  } catch (err) { /* content 非 JSON：保留原文 */ }
+  const title = (isCall ? '调用工具' : '工具返回') + (name ? '：' + name : '');
+  const details = document.createElement('details');
+  details.className = 'tool-card';
+  details.innerHTML = '<summary><span class="tool-icon">' + (isCall ? '⚙' : '✓')
+    + '</span><span class="tool-name">' + escapeHtml(title) + '</span>'
+    + '<span class="tool-toggle">详情</span></summary>'
+    + '<pre class="tool-payload"></pre>';
+  details.querySelector('.tool-payload').textContent = pretty;
+  return details;
+}
+
+/* 历史记录渲染：按 role 分发（user/assistant 照旧；event=状态行；tool_call/tool=工具折叠条） */
 function renderMessages(histories) {
-  const body = document.getElementById('chat-body');
   const list = document.getElementById('message-list');
   if (!histories.length) {
     renderEmptyState('这个会话还没有消息', '发送第一条消息开始对话。');
@@ -112,14 +175,19 @@ function renderMessages(histories) {
   }
   document.getElementById('empty-state').hidden = true;
   list.hidden = false;
-  list.innerHTML = histories.map((h) => {
-    const isUser = h.role === 'user';
-    const label = isUser ? '用户' : (h.role === 'assistant' ? '助手' : String(h.role || '助手'));
-    return '<div class="msg ' + (isUser ? 'user' : 'assistant') + '">'
-      + '<div class="msg-meta">' + label + ' · ' + escapeHtml(formatTime(h.createTime)) + '</div>'
-      + '<div class="bubble">' + escapeHtml(h.content) + '</div>'
-      + '</div>';
-  }).join('');
+  list.innerHTML = '';
+  histories.forEach((h) => list.appendChild(renderHistoryItem(h)));
+  scrollBottom();
+}
+
+/* 单条历史按 role 分发（与流式帧共用同一套形态） */
+function renderHistoryItem(h) {
+  const time = formatTime(h.createTime);
+  if (h.role === 'user') return buildUserBubble(h.content, time);
+  if (h.role === 'event') return buildEventLine(h.content);
+  if (h.role === 'tool_call') return buildToolCard('call', h.content);
+  if (h.role === 'tool') return buildToolCard('result', h.content);
+  return buildAssistantBubble(h.content, time);   // assistant 及未知 role 兜底
 }
 
 /* 滚动到底部 */
@@ -133,12 +201,7 @@ function appendLocalUser(content) {
   const list = document.getElementById('message-list');
   document.getElementById('empty-state').hidden = true;
   list.hidden = false;
-  const div = document.createElement('div');
-  div.className = 'msg user';
-  div.innerHTML = '<div class="msg-meta">用户 · 刚刚</div>'
-    + '<div class="bubble"></div>';
-  div.querySelector('.bubble').textContent = content;
-  list.appendChild(div);
+  list.appendChild(buildUserBubble(content, ''));
   scrollBottom();
 }
 
@@ -229,8 +292,8 @@ async function openStream(sessionId, runId) {
   state.currentRunId = runId;
   setSendingEnabled(false);
   updateSessionLive(sessionId, runId);
-  const bubble = createStreamBubble();
-  state.streamBubble = bubble;
+  /* 正文气泡由帧驱动创建：首帧 assistant 时才建，工具/状态帧会置空换新 */
+  state.streamBubble = null;
   const abort = new AbortController();
   state.streamAbort = abort;
 
@@ -256,10 +319,9 @@ async function openStream(sessionId, runId) {
           .map((line) => line.replace(/^data:\s?/, ''))
           .join('\n');
         if (!data) continue;
-        /* 新契约：data 为 AgentEvent JSON（{content, type}），JSON 序列化保证单行 */
+        /* data 为 AgentEvent JSON（{content, type}），按 type 分流渲染 */
         try {
-          const event = JSON.parse(data);
-          appendChunk(bubble, event.content ?? '');
+          handleStreamEvent(JSON.parse(data));
         } catch (err) {
           toast('收到无法解析的数据帧');
         }
@@ -285,6 +347,33 @@ function appendChunk(bubble, text) {
   scrollBottom();
 }
 
+/* 流式帧分发：assistant=正文追加到当前气泡；
+ * event/tool_call/tool=插入独立节点并断开当前气泡（移除光标），
+ * 下一帧 assistant 到来时再开新气泡（工具调用后的新一轮正文） */
+function handleStreamEvent(evt) {
+  const type = evt.type || 'assistant';
+  if (type === 'assistant') {
+    if (!state.streamBubble) state.streamBubble = createStreamBubble();
+    appendChunk(state.streamBubble, evt.content ?? '');
+    return;
+  }
+  removeCursor();
+  state.streamBubble = null;
+  const list = document.getElementById('message-list');
+  document.getElementById('empty-state').hidden = true;
+  list.hidden = false;
+  if (type === 'event') {
+    list.appendChild(buildEventLine(evt.content ?? ''));
+  } else if (type === 'tool_call') {
+    list.appendChild(buildToolCard('call', evt.content ?? ''));
+  } else if (type === 'tool') {
+    list.appendChild(buildToolCard('result', evt.content ?? ''));
+  } else {
+    return;   // 未知 type：不渲染（留待后端扩展）
+  }
+  scrollBottom();
+}
+
 /* 创建流式 assistant 气泡（带闪烁光标） */
 function createStreamBubble() {
   const list = document.getElementById('message-list');
@@ -307,7 +396,7 @@ function removeCursor() {
   }
 }
 
-/* 流结束（正常关闭）：本地置为已完成，恢复输入，不重拉历史 */
+/* 流结束（正常关闭）：本地置为已完成，恢复输入；随后重拉历史对齐后端最终真相 */
 function finishStream(sessionId) {
   removeCursor();
   state.streaming = false;
@@ -322,8 +411,21 @@ function finishStream(sessionId) {
   if (state.currentId === sessionId) {
     setHeaderStatus({ status: 'compile' });
     setSendingEnabled(true);
+    /* assistant 全文与工具轨迹此刻已在库中，重渲染消除流式期间的临时形态
+     * （及断线重连时 fromStart 重放产生的重复条目） */
+    refreshHistory(sessionId);
   }
   renderSessions();
+}
+
+/* 重新拉取并渲染会话历史（流结束后对齐最终态；静默失败，保留流式渲染结果兜底） */
+async function refreshHistory(sessionId) {
+  try {
+    const data = await api('/demo04/history?sessionId=' + encodeURIComponent(sessionId));
+    /* 等待响应期间用户可能已切走或开了新流，此时放弃渲染，避免串会话 */
+    if (state.currentId !== sessionId || state.streaming) return;
+    renderMessages((data && data.histories) || []);
+  } catch (err) { /* 保留本地流式渲染 */ }
 }
 
 /* 切会话/重开流前，中断进行中的流 */
@@ -345,6 +447,53 @@ function updateSessionLive(sessionId, runId) {
     s.runId = runId;
   }
   renderSessions();
+}
+
+/* ---------- 会话重命名 ---------- */
+
+/* 打开重命名模态：预填当前标题并全选，方便直接输入覆盖 */
+function openRenameModal(id) {
+  const s = state.sessions.find((x) => x.id === id);
+  if (!s) return;
+  state.renameId = id;
+  const input = document.getElementById('rename-input');
+  input.value = s.title || '';
+  document.getElementById('rename-mask').hidden = false;
+  input.focus();
+  input.select();
+}
+
+function closeRenameModal() {
+  document.getElementById('rename-mask').hidden = true;
+  state.renameId = null;
+}
+
+/* 提交重命名：POST /demo04/sessions/rename，成功后同步本地列表与顶栏标题 */
+async function submitRename() {
+  const input = document.getElementById('rename-input');
+  const title = input.value.trim();
+  if (!title) {
+    toast('会话名称不能为空');
+    return;
+  }
+  const id = state.renameId;
+  if (!id) return;
+  try {
+    await api('/demo04/sessions/rename', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, title: title }),
+    });
+    const s = state.sessions.find((x) => x.id === id);
+    if (s) s.title = title;
+    renderSessions();
+    if (state.currentId === id) {
+      document.getElementById('chat-title').textContent = title;
+    }
+    closeRenameModal();
+  } catch (err) {
+    toast('重命名失败：' + err.message);
+  }
 }
 
 /* ---------- 新对话（草稿态） ---------- */
@@ -370,10 +519,26 @@ function bindEvents() {
     document.querySelector('.app').classList.toggle('side-collapsed');
   });
 
-  /* 侧栏点击（事件委托） */
+  /* 侧栏点击（事件委托）：先判重命名按钮，再判会话项 */
   document.getElementById('session-list').addEventListener('click', (e) => {
+    const ren = e.target.closest('.btn-rename');
+    if (ren) {
+      openRenameModal(ren.dataset.rename);
+      return;
+    }
     const item = e.target.closest('.session-item');
     if (item) selectSession(item.dataset.id);
+  });
+
+  /* 重命名模态 */
+  document.getElementById('btn-rename-ok').addEventListener('click', submitRename);
+  document.getElementById('btn-rename-cancel').addEventListener('click', closeRenameModal);
+  document.getElementById('rename-mask').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeRenameModal();   // 点遮罩空白处关闭
+  });
+  document.getElementById('rename-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitRename();
+    if (e.key === 'Escape') closeRenameModal();
   });
 
   /* 发送：按钮 + Enter（Shift+Enter 换行） */
