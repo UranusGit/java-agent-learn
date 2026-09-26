@@ -11,7 +11,6 @@ import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.stream.StreamReceiver;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 
 import java.util.Map;
 
@@ -38,9 +37,13 @@ public class ChatService {
     public String chat(String sessionId, String content) {
         String runId = IdUtils.createId();
         String chunkKey = getChunkKey(sessionId, runId);
-
+        // 数据库中增加历史记录
+        history.addHistory(sessionId, content, RoleContent.user.name());
+        // 修改会话状态
+        session.updateStatus(sessionId, SessionStatus.running.name(), runId);
 
         chat.prompt()
+                .advisors(spec -> spec.param("sessionId", sessionId))
                 .user(content)
                 .stream()
                 .content()
@@ -50,9 +53,8 @@ public class ChatService {
                 .doOnComplete(() -> {
                     // 写入结束标记
                     redis.opsForStream().add(chunkKey, Map.of("chunk", KeyContent.END_KEY)).subscribe();
-                    // 数据库中增加历史记录
-                    history.addHistory(sessionId, content, RoleContent.user.name());
                     // redis中删除stream
+//                    redis.expire(chunkKey, Duration.ofMinutes(10)).subscribe();
                     redis.delete(chunkKey).subscribe();
                     // 修改会话状态
                     session.updateStatus(sessionId, SessionStatus.compile.name(), "");
@@ -61,10 +63,6 @@ public class ChatService {
                     // 修改会话状态
                     session.updateStatus(sessionId, SessionStatus.error.name(), "");
                 })
-                .then(Mono.fromRunnable(() -> {
-                    // 修改会话状态
-                    session.updateStatus(sessionId, SessionStatus.running.name(), runId);
-                }))
                 .subscribe();
 
         return runId;
