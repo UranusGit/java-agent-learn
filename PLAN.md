@@ -99,9 +99,42 @@ graph TB
 5. **篇级完成判据**（**五项全过才算完**——2026-09-13 增补第 ⑤ 项）：① 正文为步骤流，每步 ≤50 行代码且类只在被用步骤出现（零提前）；② 每步有 ✅ 立即验证（完整 curl + 预期输出原文 + 失败排查），验证只走 curl/日志/actuator 三出口，**单测/ArchUnit 验证 0 残留**；③ 该项目 00 篇有代码引入时间表（若 00 篇未整改，先改 00）；④ `python3 scripts/check-mermaid-audit.py --dir docs/项目/<项目目录>` 0 发现；⑤ `python3 scripts/check-md-structure.py --dir docs/项目/<项目目录>` 0 发现——含四判据 + **java 代码块注释密度 ≥ 25%**（CLAUDE.md「代码注释充实铁律 5.1」：学习文档的注释一定不能少，这是**待回补的存量欠账**）
 6. 大项目（14+ 篇）可拆多会话：以"篇"为最小完成单元，提交粒度宁细勿粗
 
-## 进度表（状态释读 + 范围：全 32 项目 00-31 均待按**归档口径**返工；当前进行中任务 = 项目 04「生产态基线全面重构」批次，见下方批次卡）
+## 进度表（状态释读 + 范围：全 32 项目 00-31 均待按**归档口径**返工；当前进行中任务 = 项目 04「B 路线实码对齐重构」批次，见下方批次卡）
 
-### ★ 活跃批次卡：项目 04「生产态基线全面重构」（2026-09-16 启动，用户指令）
+### ★ 活跃批次卡：项目 04「B 路线实码对齐重构」（2026-09-27 启动，用户指令）
+
+**背景**：用户盘上 demo04 已完成事件契约整改并评审通过（`mvn clean compile` 0 错误 + 契约 round-trip 6/6 PASS）。用户实码落定**方案②变体契约**（与 2026-09-16 文档 v2 的结构化事件流口径不同代），并裁定 **B 路线**（保持 role+chunk 形态演进，不向文档结构化帧对齐）+ **HITL 用 TimeTools 替身先走流程**（OrderTools 后补）。用户指令（2026-09-27）："根据我的代码实现，还有我的分析重新修改项目04的文档"。前一批次「生产态基线全面重构」的 12 篇 ✅ 状态只代表 v2 口径完稿，不代表实码对齐。
+
+**口径裁定清单（全部经对话确认，写文档照此执行）**：
+1. **契约形态（实码事实源）**：`dto/` 包 `AgentEvent` 空接口（无 sealed、无 @JsonTypeInfo/@JsonSubTypes）+ 6 record（UserAgentEvent/AssistantAgentEvent/StopAgentEvent/ErrorAgentEvent/ToolCallAgentEvent/ToolAgentEvent）各带 `toMessage()`；**判别器外置**——DB `role` 列 + Redis Stream `role` 字段做单态反序列化/信封分发，chunk JSON 不带 type；线格式 = `StreamEvent(content, type)` 信封（content=纯文本或契约 JSON 串，type=role 字符串）；无 id/ts/roundId（B 路线：04/07 动手时补 SSE id 行，坐标=Redis Stream entry id）。03 篇扩员 `ApprovalRequestEvent(approvalId, action, riskLevel, reason)`（不喂模型，无 toMessage）。
+2. **契约纪律改写**：废止 v2"sealed+10 record 一次建满+注解自动 type"口径；新口径 = 空接口 + record 被用到才建 + 判别器外置；`getMessages` 六角色白名单 filter + 枚举 switch 单态反序列化 → toMessage（approval/event 白名单挡掉）。
+3. **存储**：学习态直接 **PostgreSQL**（localhost:5432/demo currentSchema=demo04，H2 移除）；表 `history`/`session`（用户已建，无 demo04_ 前缀、schema 隔离）+ `approval`（03 新建 9 列：id/session_id/run_id/action/args/status/comment/create_time/resolve_time）。
+4. **Redis 形态（实码）**：`utils/RedisUtils`（ReactiveStringRedisTemplate + StreamReceiver）；key 无 demo04: 前缀（`chunk:%s:%s` / `runner:%s:%s`（本地 Map 键非 Redis key）/ `semaphore:control:stop`（Pub/Sub）/ END=`##END##`）；write(role,chunk 双字段)/writeEnd(END 帧+10min TTL)/subscribe(fromStart+takeUntil END+filter+timeout 30s+doOnComplete 删 key)/stopRunner Pub/Sub/@PostConstruct 监听 + @PreDestroy 收尾。v2 的 `demo04:chat:*`/`demo04:control:*` key 空间表与 `store/SessionStreamStore` 废止（实码无此类）。
+5. **工具与 HITL（B 路线，03 篇全重写）**：学习态只用 `TimeTools`（@Component）；ChatConfig 摘 defaultTools+ToolCallingAdvisor（模型管道纯对话；ToolCallingHistoryManager 装饰器 bean 闲置不删、生产态升级回归）；演示规则关键词分线（含"退款"→挂起 / 含"时间"→低危直通 runToolAndContinue）；审批三段式：**挂起**=落台账 pending + 发挂起帧(role=approval) + 状态 awaiting_approval + writeEnd 流终止（不启动生成流）/ **裁决**=POST /demo04/chat/approval 盖章 → @ResponseStatus 202 + ResumeResp(status, resumeEndpoint)/ **恢复**=GET /demo04/chat/resume CAS markResumed（updateByQuery where status in approved,rejected）→ 新 runId 新流 → executeAction 映射缝（action=refund_order 占位、getCurrentTime 替身、Mono.fromCallable+boundedElastic）→ tool_call/tool 成对双写 → continueChat（.messages 带 getMessages 历史重建、不带 .user）续写；状态机 pending→approved/rejected→resumed(+expired 惰性 30min)；GONE 统一文案（Result.error 410 需把 Result.error 改 public / 恢复流内 error 帧）。
+6. **会话/历史现状（02 篇对齐）**：SessionService 全量列表+status+rename（游标分页+DELETE 为后续迭代保留教学）；HistoryService 全量 histories+addHistory（TODO 缓存=用户自留）；HistoryController 缺前导 `/`、ObservationConfig 的 ChatClient handler 缺 @Bean、ChatService default 与注释矛盾、SessionController System.out.println、createSession 死 runId/初始 running —— 均列 02 篇「盘上对齐清单」。
+7. **观测**：tracing 依赖 / 日志 pattern traceId / management 暴露 = 02 篇增量教学（现状未接）。
+8. **04/06/07/08 篇**：功能教学保留（重放/配额/预取/造数/幂等/追赶/RATE_LIMITED），按 B 路线形态重述；断线重放坐标 = SSE id 行（届时补）。**MyBatis-Flex 实证补充（javap 1.11.8）**：`BaseMapper.updateByQuery(T,QueryWrapper)`/`QueryWrapper.and(QueryCondition)` 存在；**`QueryConditionBuilder.in(Object...)` 为可变参数**——CAS 写法 `.in("approved", "rejected")`，禁 `.in(List.of(...))`（编译不过）。
+
+**范围与口径**：改写篇序 **00 → 03 → 01 → 02 → 04 → 06 → 07 → 08 → 05 → 09 → 11 → 10 → PLAN.md 收官**（03 优先：用户正按 B 路线细案手写 HITL）；每篇 git commit（`项目04步骤流：`前缀）；三件套自检（md-structure/mermaid/死链）每篇全绿；各篇锚点编号（§6.5/§6.2.1/§8.2 等）保持不变、内容按新口径改写；09 篇补 ADR（B 路线契约 / 演示规则接管工具触发 / 挂起=结束流+落台账）。
+
+| 篇 | 状态 |
+|----|------|
+| 00-需求分析与生产态架构（B 路线实码口径全量改写） | 🔄 进行中 |
+| 03-工具可视化与审批落库（B 路线 HITL 全重写） | ⬜ |
+| 01-最小Demo与流式链路（契约 dto 形态 + 信封流对齐） | ⬜ |
+| 02-会话模型记忆与落库观测（PG/实码对齐 + 盘上对齐清单） | ⬜ |
+| 04-断线恢复配额与预取（SSE id 行重放坐标 B 路线化） | ⬜ |
+| 06-性能基线与造数（形态核对） | ⬜ |
+| 07-多端同步与离线幂等（幂等回放=该轮坐标 B 路线化） | ⬜ |
+| 08-可访问性国际化与前端统一生成（提示词按新契约改） | ⬜ |
+| 05-核心代码讲解（按实码重写） | ⬜ |
+| 09-ADR架构决策记录（补 B 路线 ADR） | ⬜ |
+| 11-全景默写手册（终态全码按实码重生成） | ⬜ |
+| 10-工业前沿与演进方向（联动核对，预计小改） | ⬜ |
+
+**续做入口**：新会话读本卡口径清单 → 从状态表首个 ⬜ 篇开始（03 篇可直接以本卡第 5 条 + 对话 B 路线细案为底稿）。
+
+### 批次卡（已完成）：项目 04「生产态基线全面重构」（2026-09-16 启动，用户指令）
 
 **背景**：项目 04 于 2026-09-13/14 完成归档口径返工 + 习惯重生成 + 架构复审（F1-F5）。用户（2026-09-16）提出四项技术升级想法并裁定**全面重构**：① **Redis 做管控分离**；② **预取/预消费链路**（用户原话"冷链提前消费"，经确认=预取/预消费）；③ **Micrometer Observation/OTel 可观测**；④ **PG/H2 + MyBatis-Flex 结构化数据**。明确"想法由 Claude 自行完善设计"。
 
