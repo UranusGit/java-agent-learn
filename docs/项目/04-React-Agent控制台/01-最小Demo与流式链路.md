@@ -1,10 +1,10 @@
-# 项目 04：React Agent 控制台 — 01-最小 Demo 搭建：第一条流式链路
+# 项目 04：React Agent 控制台 — 01-最小 Demo 搭建：双通道流式链路
 
-> **定位**：从零搭起**参考后端**，跑通第一条"消息进 → SSE 事件流出"链路（curl 逐帧验证）。本篇只有单会话、无历史、无工具可视化——**刻意保持最小**（v2 的四项生产态升级——落库/Redis/观测/预取——都不在本篇，按 [00 §6.1] 依赖节奏分别于 02/04 篇引入）。**本篇是全项目「学习态」的锚点：后端一个包 `demo.demo04`、单应用、端口 8081、单 profile `demo04`**（与 [00-需求分析与生产态架构 §6.2] 一致）。前端由 08 篇统一生成，不进本篇。
+> **定位**：从零搭起**参考后端**，跑通本项目最核心的骨架——**双通道流式链路**：`POST /demo04/chat` 冷流启动（立即返回 runId）+ `GET /demo04/chat/stream` 观看流（Redis Stream 逐帧订阅）。本篇只有单会话、无历史、无落库、无工具——**刻意保持最小**（落库/记忆/观测在 02 篇，审批在 03 篇，按 [00 §6.1] 依赖节奏引入）。**本篇是全项目「学习态」的锚点：后端一个包 `demo.demo04`、单应用、端口 8081、单 profile `demo04`**（与 [00-需求分析与生产态架构 §6.2] 一致）。前端由 08 篇统一生成，不进本篇。
 >
-> **本篇组织 = 纯后端步骤流（步骤 1-3，手抄）**——每步 ≤50 行代码 + `✅ 立即验证`，验证一律 **curl 打接口看真实表现**（SSE 逐帧/JSON 字段），单元测试不作为验证手段；前端由 08 篇统一生成（[CLAUDE.md 前端分工铁律]）。
+> **★ 盘上已有声明（v3 B 路线）**：你的 demo04 已写完本篇全部内容并评审通过（编译 0 错 + 双通道闭环）——本篇对你的价值是**回看对照**：每段代码前的讲解说明"为什么当初这么写"；「盘上已有」的类不要重写。从零跟走的新读者则按步骤逐抄。
 >
-> 「遇到阻塞？→ [教程 03-React前端与AgenticUI/00-React入门与现代前端工程 §4 Vite 工程]、[教程 03-React前端与AgenticUI/02-React与SSE流式UI §1 fetch+ReadableStream]、[教程 02-SpringAI核心机制/06-SSE流式通信]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 01-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 02-SpringAI核心机制/06-SSE流式通信]、[教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
 ---
 
@@ -12,57 +12,56 @@
 
 | 问 | 答 |
 |----|----|
-| **新增了什么需求** | 一条能跑的对话链路：HTTP 进消息 → 后端调 LLM → SSE 事件流出（curl 逐帧可验） |
+| **新增了什么需求** | 一条能跑的对话链路：HTTP 进消息 → 后端调 LLM → SSE 事件流出（curl 逐帧可验），且**能停止** |
 | **影响了哪些模块** | 全部（这是地基，无历史包袱） |
-| **架构如何演进** | `ChatConfig`（装配）→ `ChatController`（薄壳）→ `ChatService`（业务）→ `ChatClient.stream()` → SSE 事件流 |
+| **架构如何演进** | 双通道：`ChatController`（三端点薄壳）→ `ChatService`（编排）→ `ChatClient.stream()` 冷流写入 `RedisUtils` → 观看流订阅端逐帧读出 |
 | **上一版痛点是什么** | **首迭代豁免**——v0 是起点，痛点是**将要暴露的**（§6） |
+
+**为什么是双通道，而不是 POST 直接回 SSE**：生成是一段分钟级的长任务，POST 连接挂着等有三个死穴——连接超时被掐、断线后内容全丢、无法第二个窗口看同一轮进度。拆成两通道后：POST 只负责"启动"，立即返回 runId；观看流是 Redis Stream 的订阅端——**写入即持久**，断线重连从头读不丢帧，停止信号也有了抓手（dispose 冷流句柄）。
 
 **本篇两条纪律**（贯穿全项目）：
 
-① **契约单一来源 + 一次建满**：`demo.demo04.event.AgentEvent`（Java sealed）是事件协议唯一来源。事件契约在步骤 2 **一次建满 11 个文件**（接口 + 10 个 record——2026-09-13 用户终版裁定，[00 §6.5]）：纯数据协议先于消费存在，唯一例外是审批两种事件在 03 篇步骤 4 扩员，正好演示 sealed 扩员机制。
+① **契约先于消费**：`demo.demo04.dto` 契约域在步骤 2 **一次建满 9 个文件**（`AgentEvent` 空接口 + 6 事件 record + `StreamEvent` 信封 + `ChatReq` + `Result`，[00 §6.5]）——事件 record 是纯数据协议，一次定盘让"改协议"成为显式设计决策；唯一扩员是 03 篇的 `ApprovalRequestEvent`。
 
-② **零提前（代码）+ 契约豁免（协议）**：除事件契约外，类/字段/依赖只在被用到的那一步出现。本篇后端不接记忆与工具——记忆是 02 篇的事，工具是 03 篇的事。
+② **零提前（代码）**：除契约外，类/字段/依赖只在被用到的那一步出现。本篇后端不接记忆与工具——记忆是 02 篇的事，工具是 03 篇的事。
 
-**本篇结束时你会建成的结构总览**（**代码按步骤逐步出现，不要提前抄**）：
+**本篇结束时你会建成的结构总览**（代码按步骤逐步出现，不要提前抄）：
 
 ```
-agent-console-backend/                        # 参考后端：独立 Maven 工程（00 §6.1 的 pom）
-└── src/main/
-    ├── java/demo/demo04/                     # 单包根（归档口径双层落位，终态树见 00 §6.2.1）
-    │   ├── ApplicationDemo04.java            # 步骤 1：启动类，放包根让组件扫描覆盖全部子包
-    │   ├── event/                            # 第二层·事件域：前后端事件协议单一来源（一类型一文件）
-    │   │   ├── AgentEvent.java               # 步骤 2：sealed 接口 + 注解 + permits（声明中心，本步只放它认识的 10 个成员）
-    │   │   ├── Token.java                    # 步骤 2：增量文本（v1 即消费）
-    │   │   ├── RoundEnd.java                 # 步骤 2：轮次收尾 + finishReason（v1 即消费）
-    │   │   ├── ErrorEvent.java               # 步骤 2：协议内错误（v1 即消费）
-    │   │   ├── TokenUsage.java               # 步骤 2：用量载荷（非事件，被 RoundEnd 嵌套）
-    │   │   ├── RoundStart.java               # 步骤 2：轮次开始（03 篇编排消费）
-    │   │   ├── ThoughtStart.java             # 步骤 2：思考三连（03 篇编排消费）
-    │   │   ├── ThoughtDelta.java             # 步骤 2：思考三连（03 篇编排消费）
-    │   │   ├── ThoughtEnd.java               # 步骤 2：思考三连（03 篇编排消费）
-    │   │   ├── ToolStart.java                # 步骤 2：工具三连（03 篇编排消费）
-    │   │   ├── ToolProgress.java             # 步骤 2：工具三连（03 篇编排消费）
-    │   │   └── ToolEnd.java                  # 步骤 2：工具三连（03 篇编排消费）
-    │   ├── config/                           # 第一层：*Config 固定后缀（装配）
-    │   │   └── ChatConfig.java               # 步骤 3：ChatClient Bean 统一装配点（02 篇在此挂记忆 advisor）
-    │   ├── service/                          # 第一层：*Service 固定后缀（编排主类）
-    │   │   └── ChatService.java              # 步骤 3：对话业务（构造 Prompt、包事件流）
-    │   └── controller/                       # 第一层：*Controller 固定后缀（端点薄壳）
-    │       └── ChatController.java           # 步骤 3：/demo04/chat SSE 入口（最薄壳）
-    └── resources/
-        ├── application.yaml                  # 步骤 1：全局骨架（.env 导入 + profile 激活）
-        ├── application-demo04.yaml           # 步骤 1：业务配置（8081 + DeepSeek + file: static-locations）
-        └── static/demo04/                    # 步骤 1 产生（**构建产物目录，非手写**）：npm run build 直出于此，
-                                              #   Boot 同源托管 http://localhost:8081/demo04/（方案 B，见 vite outDir）
+demo.demo04/
+├── ApplicationDemo04.java       # 步骤 1：启动类，放包根让组件扫描覆盖全部子包（盘上已有）
+├── controller/                  # 第一层：*Controller 固定后缀（端点薄壳）
+│   └── ChatController.java      # 步骤 3：POST chat / GET stream / GET stop 三端点（盘上已有）
+├── service/                     # 第一层：*Service 固定后缀（编排主类）
+│   └── ChatService.java         # 步骤 3：chat/stream/stop + doChat 冷流写入（盘上已有 → 02/03 增量演化）
+├── config/                      # 第一层：*Config 固定后缀（装配）
+│   └── ChatConfig.java          # 步骤 3：ChatClient Bean 统一装配点（盘上已有 → 02 挂 advisor / 03 摘工具）
+├── dto/                         # 第二层·契约域：一类型一文件（步骤 2，全部盘上已有）
+│   ├── AgentEvent.java          # 空接口——事件族标记（判别器外置，无 sealed 无注解）
+│   ├── UserAgentEvent.java      # record(content) + toMessage()（02 篇起消费）
+│   ├── AssistantAgentEvent.java # 同上
+│   ├── StopAgentEvent.java      # 半截兜底（02 篇起消费）
+│   ├── ErrorAgentEvent.java     # 异常兜底（02 篇起消费）
+│   ├── ToolCallAgentEvent.java  # record(calls) + toMessage()（02 篇起消费）
+│   ├── ToolAgentEvent.java      # record(responses) + toMessage()（02 篇起消费）
+│   ├── StreamEvent.java         # SSE 信封 record(content, type)
+│   ├── ChatReq.java             # 请求体 record(sessionId, content)
+│   └── Result.java              # 统一响应体（code/message/data）
+├── content/                     # 第二层·常量域：key 模板 + 角色枚举（步骤 2）
+│   ├── KeyContent.java          # chunk/runner key 模板 + 停止频道 + END 哨兵
+│   └── RoleContent.java         # role 判别器词汇表（user/assistant/tool/event/stop/error/tool_call）
+└── utils/                       # 第一层：*Utils 固定后缀
+    ├── IdUtils.java             # 步骤 3：去横线 UUID
+    └── RedisUtils.java          # 步骤 3：观看流写读 + 停止信号 + 句柄表（本篇的枢纽）
 ```
 
 > **前端不在本篇**（[CLAUDE.md 前端分工铁律]）：前端在 08 篇收官统一生成一次；本结构树只含你手写的后端——**你手写的每一步都用 curl 立即看到它的表现**。
 
 ## 2. 动手前：工程基线确认（2 分钟）
 
-- 本机已装 Node ≥ 18 与 JDK 21，Maven 可用
-- 参考后端工程已按 [00 §6.1] 建好 `pom.xml`（spring-boot-starter-parent 4.1.0 + spring-ai-bom 2.0.0 + spring-boot-starter-webflux + spring-ai-starter-model-openai）
-- `DEEPSEEK_API_KEY` 已准备（不落明文，走 `.env` 或环境变量）
+- 本机已装 JDK 21，Maven 可用；Redis 已在 6379 运行（`docker ps` 查容器，或本机服务）
+- 参考后端工程已按 [00 §6.1] 建好 `pom.xml`（spring-boot-starter-parent 4.1.0 + spring-ai-bom 2.0.0 + webflux + spring-ai-starter-model-openai + **data-redis-reactive**——观看流依赖在起步即引入）
+- `DEEPSEEK_API_KEY`、`REDIS_HOST`、`REDIS_PASSWORD` 已准备（不落明文，走 `.env`）
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -75,25 +74,35 @@ agent-console-backend/                        # 参考后端：独立 Maven 工�
 ```yaml
 spring:
   config:
-    import: optional:file:.env[.properties]
+    import: optional:file:.env[.properties]   # 密钥走 .env，不落明文
   profiles:
-    active: demo04
+    active: demo04                            # 与 application-demo04.yaml 文件名逐字自洽
 ```
 
-`src/main/resources/application-demo04.yaml`（业务配置，新建）：
+`src/main/resources/application-demo04.yaml`（业务配置，新建——01 形态：AI 段 + Redis 段；datasource 段 02 篇增量）：
 
 ```yaml
 server:
   port: 8081
 spring:
+  web:
+    resources:
+      # 前端构建产物直出此目录（08 篇统一生成后 build 到这里），Boot 单进程同源托管；
+      # 学习态直读 classpath 内目录，改产物后重启即生效
+      static-locations: classpath:/statics/demo04/
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
       api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文
       chat:
-        model: deepseek-chat                      # Spring AI 2.0.0：无 options 中缀，参数直挂
+        model: deepseek-v4-flash
         # 注意：OpenAiChatProperties 没有 timeout 属性（本地 2.0.0 jar javap 实证），
-        # 超时属于客户端级配置，v1 不引入
+        # 写了也会被 Boot 静默忽略——不要在这里配超时
+  data:
+    redis:                                        # 观看流与停止信号的存储（本篇起步即用）
+      port: 6379
+      host: ${REDIS_HOST}
+      password: ${REDIS_PASSWORD}
 ```
 
 `demo/demo04/ApplicationDemo04.java`：
@@ -122,13 +131,9 @@ public class ApplicationDemo04 {
 
 > 放错层级会怎样：把本类挪进 `demo.demo04.config` 之类的子包，扫描根就缩成那个子包，`controller/`、`service/` 下的 Bean 全部失踪——报错却是"找不到 ChatService"，很容易查错方向。
 
-> 前端工程（agent-console/）不在此步出现——前端在项目收官（08 篇）统一生成一次（2026-09-13 裁定）。
-
 **✅ 立即验证**：
 
 ```bash
-# 终端 1（后端）：
-export DEEPSEEK_API_KEY=sk-xxx
 mvn spring-boot:run
 ```
 
@@ -139,261 +144,454 @@ Started ApplicationDemo04 in 2.3 seconds
 Netty started on port 8081
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致；Redis 连接报错 → 检查容器与 `.env` 占位。
 
 ---
 
-### 步骤 2：事件契约一次建满（sealed 接口 + 10 个 record = 11 文件）
+### 步骤 2：事件契约一次建满（dto 契约域 9 文件）+ 判别器词汇表（content 2 文件）
 
-**为什么**：SSE 链路的每一帧 `data` 都是一段事件 JSON——没有契约，前后端就各拼各的字符串，协议漂移无法在编译期发现。`AgentEvent` 就是干这个的（**架构角色**：事件协议的单一来源，Java sealed 闭合联合）。**为什么此刻**：步骤 3 的 SSE 流每一帧都要发它，契约必须先于流存在。**为什么一次建满而不是随迭代扩员**（2026-09-13 用户终版裁定）：事件 record 是**纯数据协议**——没有逻辑、没有依赖，它的形态由"一轮 Agent 对话有哪些过程值得看见"这个设计问题决定，而这个问题现在就有完整答案（思考流/工具流/轮次/错误）；一次定盘让"改协议"从迭代内的隐式动作变成显式设计决策，也免去了三次扩员的重复机械劳动。**唯一例外**：审批两种事件（ApprovalRequest/ApprovalResolved）在 03 篇步骤 4 随挂起流扩员——保留一次真实的扩员操作，正好完整演示 sealed 契约的演进机制（[00 §6.5]）。
+**为什么**：双通道里流动的每一帧都要回答两个问题——"这是什么内容"与"它是什么角色"。前者是**载荷**（chunk：纯文本或契约 JSON），后者是**判别器**（role）。没有契约，前后端就各拼各的字符串，协议漂移无法发现。**为什么此刻**：步骤 3 的流写读两端都要消费信封与角色枚举，契约必须先于流存在。
 
-**为什么是 11 个文件（不是 1 个）**：Java 规定**一个 `.java` 文件最多只能有一个 `public` 顶层类型，且文件名必须与它同名**。契约要跨包被 `service/` 消费，每个类型都得是 `public`——所以 10 个 record 必须各自出文件（把它们全塞进 `AgentEvent.java` 并标 `public` 会直接编译不过；不标 `public` 则跨包不可见，`ChatService` 里 `new Token(...)` 报"找不到符号"）。代价是 11 个文件，换来的是**单事件单文件、加事件只需新建文件**，没有任何间接层。
+**★ v3 契约形态（判别器外置，[00 §6.5] ADR-3）**：`AgentEvent` 是**空接口**——没有 sealed、没有 `@JsonTypeInfo`。核心认知：这套体系里**不存在跨进程的多态反序列化**——
 
-`demo/demo04/event/AgentEvent.java`（**唯一定义注解与 permits 的文件**——它不认识 record 的实现细节，只声明"联合里有哪些成员"）：
+- **流读路径**：Redis Stream 每帧自带 `role` 字段，订阅端按它分发（信封的 `type`）；
+- **DB 读路径**（02 篇起）：`history.role` 列就是判别器，重建时按 role 单态反序列化再 `toMessage()`；
+- 所以 Jackson 多态注解与 sealed 穷尽在本体系**没有消费方**——判别信息天然外置在 role 上，契约 JSON 本体不需要携带 type。
+
+**为什么是 9 个文件（不是 1 个）**：Java 规定**一个 `.java` 文件最多只能有一个 `public` 顶层类型，且文件名必须与它同名**（[00 §6.2.1] 落位说明③）。契约要跨包被 `service/` 消费，每个类型都得是 `public`——全塞一个文件要么编译不过（都 public），要么跨包不可见（降包私有，消费方报"找不到符号"，报错还很有误导性）。代价是多几个文件，换来的是单类型单文件、加类型只新建文件。
+
+**① 新建 `demo/demo04/dto/AgentEvent.java`**（绿地类）：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.dto;
 
-import com.fasterxml.jackson.annotation.JsonSubTypes;
-import com.fasterxml.jackson.annotation.JsonTypeInfo;
-
-/**
- * 事件契约（单一来源）。sealed + permits：扩员时编译器强制穷尽所有 switch。
- * @JsonTypeInfo：序列化自动带 type 字段，id 单调递增供断点恢复（04 篇启用）。
- * v1 消费 token/round_end/error 三种；其余七种在 03 篇事件编排中被消费（契约先行，消费随后）。
- */
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
-// ↑ 接口级注解一处生效：所有实现 record 序列化自动多一个 type 字段
-@JsonSubTypes({
-        // ↑ 建立 type 值 → record 类的映射（发的时候写 type，收的时候按 type 还原）
-        // ── 对话基本事件（v1 即消费）──
-        @JsonSubTypes.Type(name = "token", value = Token.class),
-        //   token = 增量文本：流式回答的主体
-        @JsonSubTypes.Type(name = "error", value = ErrorEvent.class),
-        //   error = 失败也进协议：前端不必区分"连接错"与"业务错"
-        // ── 轮次事件（一轮的护栏起点与收尾）──
-        @JsonSubTypes.Type(name = "round_start", value = RoundStart.class),
-        //   round_start = 一轮的开始：前端据此重置上一轮临时状态
-        @JsonSubTypes.Type(name = "round_end", value = RoundEnd.class),
-        //   round_end = 一轮收尾：带用量与结束原因
-        // ── 思考三连（thoughtId 串成一条完整思考）──
-        @JsonSubTypes.Type(name = "thought_start", value = ThoughtStart.class),
-        @JsonSubTypes.Type(name = "thought_delta", value = ThoughtDelta.class),
-        @JsonSubTypes.Type(name = "thought_end", value = ThoughtEnd.class),
-        // ── 工具三连（toolCallId 串成一次工具调用）──
-        @JsonSubTypes.Type(name = "tool_start", value = ToolStart.class),
-        @JsonSubTypes.Type(name = "tool_progress", value = ToolProgress.class),
-        @JsonSubTypes.Type(name = "tool_end", value = ToolEnd.class)
-})
-// 名义上"接口 + 实现"要写两份名单（permit 与各个 record 的 implements），这是 sealed 的代价；
-// 换来的是：任何 switch(event) 漏掉一种事件都编译不过——协议演进的安全性由编译器兜底。
-public sealed interface AgentEvent permits
-        // sealed：实现类只能是 permit 名单里的这几个；名单与上面 @JsonSubTypes 必须逐行对应
-        Token, ErrorEvent,
-        // ── 轮次 + 思考 + 工具：01 建满、03 编排消费 ──
-        RoundStart, RoundEnd,
-        // 思考/工具各自成对：Start-Delta-End / Start-Progress-End
-        ThoughtStart, ThoughtDelta, ThoughtEnd,
-        ToolStart, ToolProgress, ToolEnd {
-
-    // 两个接口方法 = 所有事件都必须携带的公共字段，靠它们保证"任何一帧都能被定位与排序"
-    // id = 会话级单调递增：断线恢复去重依据（迭代三启用）
-    long id();
-
-    // ts = 毫秒时间戳（04 篇游标分页与事件追赶都靠它排序）
-    long ts();
+// 事件契约的族标记：一个空接口。
+// 它不声明任何方法、不带任何注解——判别器外置在 role 列/字段上（见本步骤开头），
+// 每个 record 用 implements 它的方式声明"我属于事件族"。
+// 为什么还留着它：零成本的可读性标记 + 将来若出现真正的多态序列化需求，
+// 演进路径是在这里加 @JsonTypeInfo 而不是改 6 个 record（接口级注解一处生效）
+public interface AgentEvent {
 }
 ```
 
-**10 个事件 record，各自一个文件**（每个都是 `public record` 单文件；命名成对：每种"开始"必有"结束"，前端据此开/闭折叠块，不必自己维护状态机）。
+**② 六个事件 record，各自一个文件**（绿地类；每个自带 `toMessage()`——**契约自己知道怎么变回 SDK 消息**，重建逻辑跟着数据走；02 篇历史重建时逐个消费）：
 
-`demo/demo04/event/Token.java`（增量文本事件——流式回答的主体）：
-
-```java
-package demo.demo04.event;
-
-/**
- * 增量文本事件：一条 = 模型吐出的一个片段（不是整段回答）。
- * id/ts 由生产者赋值；前端按 id 去重、按到达顺序 append。
- */
-public record Token(long id, long ts, String content) implements AgentEvent {}
-// content 是增量片段而非全量：前端 append 而非替换（与 ThoughtDelta 同语义）。
-// 注意本文件没有 type 字段——type 由接口上的 @JsonTypeInfo 在序列化时插入，不用手写。
-```
-
-`demo/demo04/event/ErrorEvent.java`（失败也进协议——前端不必区分"连接错"与"业务错"）：
+`demo/demo04/dto/UserAgentEvent.java`：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.dto;
 
-/**
- * 错误事件：把异常也变成协议内的一条事件，前端只需认事件、不必认连接层错误。
- * recoverable 决定前端自救策略（自动重连 vs 提示用户重发）。
- */
-public record ErrorEvent(long id, long ts, String code, String message, boolean recoverable) implements AgentEvent {}
-// code 供前端做分支（比 RATE_LIMITED / AGENT_ERROR 这类稳定标识），message 仅供展示、不做判断依据。
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
+
+// 用户消息事件：role=user。content 是用户原话。
+// toMessage() 用 builder 重建 SDK 消息——record 是"可序列化形态"，
+// SDK Message 是"模型可消费形态"，两者靠 toMessage() 单向转换
+public record UserAgentEvent(String content) implements AgentEvent {
+    public Message toMessage() {
+        return UserMessage.builder()
+                .text(content)
+                .build();
+    }
+}
 ```
 
-`demo/demo04/event/RoundStart.java`（一轮的护栏起点）：
+`demo/demo04/dto/AssistantAgentEvent.java`：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.dto;
 
-/**
- * 轮次开始事件：一轮对话的第一个事件，护栏起点——
- * 前端收到它才清空上一轮的"生成中"临时状态，避免断流残影。
- */
-public record RoundStart(long id, long ts, String roundId) implements AgentEvent {}
-// roundId 把"这一轮"的所有事件串起来：同一轮的 token/thought/tool 都带同一个 roundId。
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+
+// 模型回复事件：role=assistant。content 是聚合后的完整回答（不是增量）。
+// 与流上的纯文本增量是两个形态：流给前端拼字，库里的 JSON 给历史重建——各读各的
+public record AssistantAgentEvent(String content) implements AgentEvent {
+    public Message toMessage() {
+        return AssistantMessage.builder()
+                .content(content)
+                .build();
+    }
+}
 ```
 
-`demo/demo04/event/RoundEnd.java`（一轮收尾——带用量与结束原因）：
+`demo/demo04/dto/StopAgentEvent.java`：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.dto;
 
-/**
- * 轮次结束事件：一轮对话的最后一个事件（前端据此收起"生成中"状态）。
- * finishReason 是"这轮为什么结束"的唯一权威字段。
- */
-public record RoundEnd(long id, long ts, String roundId,
-                       TokenUsage usage, String finishReason) implements AgentEvent {}
-// finishReason：stop=正常结束（03 篇会加 awaiting_approval、04 篇加 length 截断）。
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+
+// 停止半截事件：role=stop。用户主动停止时已生成的半截话，
+// 重建为 AssistantMessage 喂回模型——模型知道"自己之前说到哪"，续答不突兀
+public record StopAgentEvent(String content) implements AgentEvent {
+    public Message toMessage() {
+        return AssistantMessage.builder()
+                .content(content)
+                .build();
+    }
+}
 ```
 
-`demo/demo04/event/ThoughtStart.java`（思考流的开头）：
+`demo/demo04/dto/ErrorAgentEvent.java`：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.dto;
 
-/**
- * 思考开始事件：与 ThoughtDelta/ThoughtEnd 靠同一个 thoughtId 串成一条完整思考。
- */
-public record ThoughtStart(long id, long ts, String thoughtId) implements AgentEvent {}
-// 同轮可能有多条思考，所以必须成对标记——只靠"下一条 thought_start"来断句会出错。
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+
+// 异常半截事件：role=error。生成中抛错时已生成的半截话，
+// 与 StopAgentEvent 同语义：半截也是历史，模型有权知道
+public record ErrorAgentEvent(String content) implements AgentEvent {
+    public Message toMessage() {
+        return AssistantMessage.builder()
+                .content(content)
+                .build();
+    }
+}
 ```
 
-`demo/demo04/event/ThoughtDelta.java`（思考的增量文本）：
+`demo/demo04/dto/ToolCallAgentEvent.java`：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.dto;
 
-/**
- * 思考增量事件：content 是片段而非全量，前端 append 而非替换（与 Token 同语义）。
- */
-public record ThoughtDelta(long id, long ts, String thoughtId, String content) implements AgentEvent {}
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+
+import java.util.List;
+
+// 工具调用请求事件：role=tool_call。模型想调什么工具（意图侧）。
+// ★ 组件 List<AssistantMessage.ToolCall> 直接复用 SDK 类型：
+//   ToolCall(id, type, name, arguments) 四字段与协议逐字段 1:1——
+//   尤其 type="function" 绝不能丢，丢了 DeepSeek 直接 400 拒收整个消息列表（历史教训）
+public record ToolCallAgentEvent(List<AssistantMessage.ToolCall> calls) implements AgentEvent {
+    public Message toMessage() {
+        return AssistantMessage.builder()
+                .toolCalls(calls)
+                .build();
+    }
+}
 ```
 
-`demo/demo04/event/ThoughtEnd.java`（思考流收尾）：
+`demo/demo04/dto/ToolAgentEvent.java`：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.dto;
 
-/**
- * 思考结束事件：前端据此把该 thoughtId 的折叠块从"生成中"切换为"已完成"。
- */
-public record ThoughtEnd(long id, long ts, String thoughtId) implements AgentEvent {}
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+
+import java.util.List;
+
+// 工具执行结果事件：role=tool。工具跑完的返回（结果侧）。
+// 与 tool_call 靠 callId 配对：二者必须成对入库，历史重建才合法
+public record ToolAgentEvent(List<ToolResponseMessage.ToolResponse> responses) implements AgentEvent {
+    public Message toMessage() {
+        return ToolResponseMessage.builder()
+                .responses(responses)
+                .build();
+    }
+}
 ```
 
-`demo/demo04/event/ToolStart.java`（工具调用发起——**注意它引入了 `java.util.Map`**）：
+**③ 新建 `demo/demo04/dto/StreamEvent.java`**（SSE 信封——双通道流上真正飞的东西）：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.dto;
 
-import java.util.Map;                                          // 工具事件要带结构化参数
-
-/**
- * 工具调用发起事件：一次工具调用的开头，带参数与并行组标记。
- */
-public record ToolStart(long id, long ts, String toolCallId, String name,
-                        Map<String, Object> args, Integer parallelGroup) implements AgentEvent {}
-// toolCallId 是这次工具调用的唯一键：tool_progress/tool_end 靠它归位到同一张工具卡片。
-// args 由后端产出（脱敏责任在后端单点，见 03 篇验收）；
-// parallelGroup 为 null 表示串行，非 null 时同组工具在前端分行展示（本项目演示均为 null）。
+// SSE 信封：观看流每一帧的线格式 = {"content":"<载荷>","type":"<role>"}。
+// content = 载荷字符串（assistant 帧是纯文本增量；tool_call/tool/审批帧是契约 JSON 串）；
+// type    = 判别器（RoleContent 的 name），前端按它分发渲染。
+// ★ 组件顺序即构造器位置传参顺序——new StreamEvent(chunk, role)，别写反
+public record StreamEvent(String content, String type) {
+}
 ```
 
-`demo/demo04/event/ToolProgress.java`（执行期的中间态推送）：
+**④ 新建 `demo/demo04/dto/ChatReq.java` 与 `demo/demo04/dto/Result.java`**（绿地类）：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.dto;
 
-/**
- * 工具执行进展事件：真实系统里用它报告"已翻到第 3 页"这类进展，避免长任务看着像卡死。
- */
-public record ToolProgress(long id, long ts, String toolCallId, String message) implements AgentEvent {}
+// 发起对话的请求体：sessionId 是流 key 的命名空间（本篇不落库，02 篇才长出会话实体）
+public record ChatReq(String sessionId, String content) {
+}
 ```
-
-`demo/demo04/event/ToolEnd.java`（工具执行完毕——带后端实测耗时）：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.dto;
 
-/**
- * 工具执行结束事件：status 为 success/failed，durationMs 由后端实测（不靠前端估）。
- */
-public record ToolEnd(long id, long ts, String toolCallId, String status,
-                      String resultPreview, long durationMs) implements AgentEvent {}
-// durationMs 用 System.nanoTime 差值算出：工具耗时的真相源在服务端，前端只负责展示。
-// resultPreview 是截断后的预览（完整结果不进事件流，避免大载荷刷屏）。
+import com.fasterxml.jackson.annotation.JsonInclude;
+import lombok.Data;
+
+// 统一响应体：code=200 成功；非 200 看 message。
+// NON_NULL：data 为 null 时不出现在 JSON 里，响应更干净
+@Data
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public class Result<T> {
+    private int code;
+    private String message;
+    private T data;
+
+    public static <T> Result<T> success(T data) {
+        Result<T> r = new Result<>();
+        r.setCode(200);
+        r.setData(data);
+        return r;
+    }
+
+    public static <T> Result<T> success(int code, T data) {
+        Result<T> r = new Result<>();
+        r.setCode(code);
+        r.setData(data);
+        return r;
+    }
+
+    // private：本篇还没有错误出口；03 篇审批裁决端点需要 410 时改 public
+    private static <T> Result<T> error(int code, String message) {
+        Result<T> r = new Result<>();
+        r.setCode(code);
+        r.setMessage(message);
+        return r;
+    }
+}
 ```
 
-`demo/demo04/event/TokenUsage.java`（用量载荷——**不是事件**，被 RoundEnd 嵌套携带）：
+**⑤ 新建 `demo/demo04/content/KeyContent.java` 与 `demo/demo04/content/RoleContent.java`**（判别器词汇表与 key 模板——常量域）：
 
 ```java
-package demo.demo04.event;
+package demo.demo04.content;
 
-/**
- * 用量载荷：不是事件，因此不实现 AgentEvent，也不出现在 permits 名单里。
- * 它只是 RoundEnd 的一个字段类型，单独出文件是因为 RoundEnd 的公开签名引用到它。
- */
-public record TokenUsage(int promptTokens, int completionTokens) {}
-// v1 的 round_end 里两个值都是 0（占位）；04 篇接真实计量（measure() 单点出数）。
+// Redis key 模板与协议哨兵：集中一处，杜绝散落的字符串拼接
+public class KeyContent {
+    // 观看流 key：chunk:{sessionId}:{runId}——一轮一条流，互不串台
+    public static final String CHUNK_KEY = "chunk:%s:%s";
+    // 句柄表 key（本地 Map 的键格式，不是 Redis key）：停止链按它定位 Disposable
+    public static final String RUNNER_KEY = "runner:%s:%s";
+    // 停止信号的 Pub/Sub 频道：值 = runner key，跨连接广播停止意图
+    public static final String STOP_SEMAPHORE = "semaphore:control:stop";
+    // 结束哨兵：观看流读到 content==它即收口（哨兵帧本身被 filter 剔除，不到前端）
+    public static final String END_KEY = "##END##";
+}
 ```
 
-> 这十一个文件里**只有 `AgentEvent.java` 带注解**——`@JsonTypeInfo`/`@JsonSubTypes` 挂在接口上，对全部实现一次性生效；十个 record 各自保持"纯数据"，不重复写注解。
+```java
+package demo.demo04.content;
 
-> 注：Jackson 3（Boot 4.1 的 `tools.jackson`）的多态注解仍在 `com.fasterxml.jackson.annotation` 包（本地 jackson-annotations 2.21 jar 实证）。`include()` 默认 `As.PROPERTY`，所以只需显式给 `use` 与 `property`。
-
-> **TS 侧由前端统一生成时从上方 Java sealed 契约推导**（要求已写入 08 篇统一提示词）——契约的单一来源就是 `AgentEvent.java`。
+// role 判别器词汇表：Redis Stream 帧的 role 字段与 DB history 表的 role 列共用这一套值。
+// 一次定盘的理由与契约相同：判别词表是协议的一部分，随迭代扩员（03 篇 +approval）是显式决策。
+// 本篇消费 assistant（正文帧）与 assistant（END 哨兵的载体角色）；
+// 其余值随各自迭代消费：user/tool_call/tool 在 02/03，stop/error 在 02 半截兜底，event 在 03
+public enum RoleContent {
+    user,
+    assistant,
+    tool,
+    event,
+    stop,
+    error,
+    tool_call
+}
+```
 
 **✅ 立即验证**：
 
 ```bash
-# 后端（agent-console-backend 目录）：
 mvn compile
 # 预期输出末行：
 # BUILD SUCCESS
 ```
 
-失败排查：Java 编译找不到 `JsonSubTypes` → 注解 import 写成了 `tools.jackson.*`（多态注解在 `com.fasterxml.jackson.annotation`）；sealed 编译错 → `permits` 名单与 record 文件名/`@JsonSubTypes` 三处任一不一致（新建 record 时三处同步）。
+失败排查：`AgentEvent` 相关报"找不到符号" → 哪个 record 忘了 `implements AgentEvent`；`Message`/`AssistantMessage` 编译错 → spring-ai-starter-model-openai 依赖没进 pom（[00 §6.1]）。
 
 ---
 
-### 步骤 3：后端对话闭环（ChatConfig 装配 → ChatService 业务 → ChatController 薄壳 → SSE）
+### 步骤 3：双通道对话闭环（RedisUtils 枢纽 + ChatConfig 装配 + ChatService 编排 + ChatController 薄壳）
 
-**为什么**：平台要先把"一条消息进、一串事件出"跑通。四个角色各司其职：`ChatConfig` 是 **ChatClient 的统一装配点**（**为什么单独建它**：ChatClient 怎么造——挂哪些 advisor、挂哪些工具、用哪个模型——是全应用级的装配决策，收在一个 `@Bean` 方法里，后续每轮迭代往这一个方法里加东西，业务类只管注入现成的 `ChatClient` 用）；`ChatService` 持有全部对话业务（**架构角色**：构造 Prompt、调模型、把 token 流包装成事件流）；`ChatController` 是最薄壳（只做参数接收与转发，`/demo04/chat`）；`AgentEvent` 上一步已就位，这一步真正被消费。**为什么这么写**：① 业务类注入 `ChatClient` 而不是 `ChatClient.Builder`——装配的事归 `ChatConfig`，业务类拿到的是"配好的客户端"，不在业务里散落 `build()`；② `wrap()` 私有助手统一把事件包成 SSE 帧——它顺带解决了类型提升问题：`wrap` 的返回类型是 `ServerSentEvent<AgentEvent>`，所以 `map(text -> wrap(new Token(...)))` 产出的就是目标流类型，与 `concatWithValues` 拼接不需要显式类型见证；③ `onErrorResume` 把异常也变成一条 `error` 事件——前端拿到的是**协议内**的失败，而不是连接层报错。
+**为什么**：四个角色各司其职——`RedisUtils` 是双通道的**枢纽**（写端把 chunk 追加进 Redis Stream，读端从流头订阅到 END 哨兵；句柄表让停止信号有抓手）；`ChatConfig` 是 ChatClient 的统一装配点（**为什么单独建它**：怎么造 client 是全应用级决策，收在一个 `@Bean` 方法里，后续迭代只改这一处）；`ChatService` 持有编排业务（启动冷流、转发订阅、转发停止）；`ChatController` 是最薄壳（只做参数接收与转发）。**为什么这么写**：① 业务类注入 `ChatClient` 而不是 `Builder`——装配决策归 `ChatConfig`；② `write` 里 `add(...).subscribe()` 是**写端自订阅**——冷流在后台跑，没人等它的返回值，写流是副作用；③ 读端 `takeUntil(END)` + `filter(非 END)`——哨兵负责"何时收口"，但哨兵本身不该到前端。
 
 链路全景（本步验证的就是这条线）：
 
 ```mermaid
 sequenceDiagram
-    participant FE as 前端（浏览器）
+    participant FE as 前端（观看流）
     participant C as ChatController
     participant S as ChatService
-    participant M as DeepSeek（OpenAI 协议）
+    participant R as RedisUtils
+    participant M as DeepSeek
 
-    FE->>C: POST /demo04/chat（sessionId + message）
-    C->>S: chat(sessionId, message) 纯转发
-    S->>M: client.prompt().stream().content()
-    loop 逐 token 增量
-        M-->>S: 增量文本（Flux<String>）
-        S-->>FE: SSE id:n + data 含 type=token 事件
+    FE->>C: POST /demo04/chat {sessionId, content}
+    C->>S: chat(sessionId, content)
+    S->>S: runId = IdUtils.createId()
+    S->>M: prompt().user(content).stream().content()
+    Note over S: 冷流后台运行，subscribe() 立即返回
+    S->>R: addRunner(runId, disposable 句柄)
+    S-->>FE: {"code":200,"data":"<runId>"}
+    FE->>C: GET /demo04/chat/stream?sessionId&runId
+    C->>R: subscribe(fromStart + END 哨兵)
+    loop 逐增量
+        M-->>S: chunk 文本
+        S->>R: write(chunk, role=assistant)
+        R-->>FE: data:{"content":"你","type":"assistant"}
     end
-    S-->>FE: SSE id:n+1 + data 含 type=round_end 事件
-    Note over FE: 流结束，flush 缓冲定格输出
+    S->>R: writeEnd(END 哨兵 + TTL 10 分钟)
+    R-->>FE: END → 流正常终止
 ```
 
-`demo/demo04/config/ChatConfig.java`（新建——v1 只有"造出 client"一件事；02 篇在此挂记忆 advisor）：
+`demo/demo04/utils/IdUtils.java`（绿地类）：
+
+```java
+package demo.demo04.utils;
+
+import java.util.UUID;
+
+// id 工厂：去横线 UUID——32 位定长、URL 安全、做 Redis key 片段无转义负担
+public class IdUtils {
+    public static String createId() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
+}
+```
+
+`demo/demo04/utils/RedisUtils.java`（绿地类，本篇枢纽——整类一次落盘；`JsonUtils` 02 篇才引入，本类不依赖它）：
+
+```java
+package demo.demo04.utils;
+
+import demo.demo04.content.KeyContent;
+import demo.demo04.content.RoleContent;
+import demo.demo04.dto.StreamEvent;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
+import org.springframework.data.redis.connection.ReactiveSubscription;
+import org.springframework.data.redis.connection.stream.StreamOffset;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.stream.StreamReceiver;
+import org.springframework.stereotype.Component;
+import org.springframework.util.ObjectUtils;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+import reactor.util.retry.Retry;
+
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+// 双通道枢纽：写端（write/writeEnd）、读端（subscribe）、停止链（stopRunner/listenStop/句柄表）。
+// 为什么 ConcurrentHashMap：多个请求共享本单例，普通 HashMap 并发写会丢更新甚至死循环
+@Component
+public class RedisUtils {
+    private final ReactiveStringRedisTemplate redis;
+    private final ReactiveRedisConnectionFactory factory;
+    // 运行中生成流的句柄表：key=runner:{sessionId}:{runId}，value=Disposable。
+    // 这是"执行中"的瞬时状态——进程没了它就该消失，控制面真相（会话/台账）在 DB，不在这里
+    private final Map<String, Disposable> runners = new ConcurrentHashMap<>();
+
+    public RedisUtils(ReactiveStringRedisTemplate redis, ReactiveRedisConnectionFactory factory) {
+        this.redis = redis;
+        this.factory = factory;
+    }
+
+    @PostConstruct
+    public void listenStop() {
+        // 开始监听停止信号：Pub/Sub 频道收到 runner key → 找到句柄并 dispose
+        redis.listenToChannel(KeyContent.STOP_SEMAPHORE)
+                .map(ReactiveSubscription.Message::getMessage)
+                // 断连后指数退避无限重试重订阅——订阅断了停止链就聋了，必须自愈
+                .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(3)))
+                .subscribe(this::removeRunner);
+    }
+
+    /**
+     * 优雅关机收尾：进程退出前，对本实例所有运行中的生成流做与"用户停止"等价的收尾。
+     *
+     * @PreDestroy 跑在容器关闭线程上（不是 EventLoop），这里 block() 合法且必要——
+     * 必须确保 END 帧落盘后进程才退出；日常请求路径仍然禁止 block
+     */
+    @PreDestroy
+    public void onShutdown() {
+        runners.values().forEach(Disposable::dispose);
+    }
+
+    // 写端：把一帧追加进观看流。add(...).subscribe() 是写端自订阅——
+    // 冷流在后台跑没人等返回值，写流是副作用；帧只带 role+chunk 两个字段（信封的原料）
+    public void write(String chunk, String role, String sessionId, String runId) {
+        String key = getChunkKey(sessionId, runId);
+        redis.opsForStream()
+                .add(key, Map.of("role", role, "chunk", chunk))
+                .subscribe();
+    }
+
+    // 写端收口：END 哨兵帧（role 借 assistant 载体，读端只认 content）+ 10 分钟 TTL。
+    // TTL 是防泄漏：观看者断线没读完，流 key 也不能永远躺在 Redis 里
+    public void writeEnd(String sessionId, String runId) {
+        String key = getChunkKey(sessionId, runId);
+        redis.opsForStream()
+                .add(key, Map.of("role", RoleContent.assistant.name(), "chunk", KeyContent.END_KEY))
+                .subscribe();
+        // redis中删除stream
+        redis.expire(key, Duration.ofMinutes(10)).subscribe();
+    }
+
+    // 读端：从流头订阅到 END 收口。fromStart=断线重连也能完整重放（写入即持久）；
+    // takeUntil(END)=读到哨兵即正常完成；filter=哨兵帧本身不透传给前端；
+    // timeout=冷流崩了没写 END 时读端不至于永远挂着；读完删 key=最后一个观看者负责收尸
+    public Flux<StreamEvent> subscribe(String sessionId, String runId) {
+        String key = getChunkKey(sessionId, runId);
+        return StreamReceiver.create(factory)
+                .receive(StreamOffset.fromStart(key))
+                .map(chunk -> new StreamEvent(chunk.getValue().get("chunk"), chunk.getValue().get("role")))
+                .takeUntil(event -> KeyContent.END_KEY.equals(event.content()))
+                .filter(event -> !KeyContent.END_KEY.equals(event.content()))
+                .doOnComplete(() -> redis.delete(key).subscribe())
+                .timeout(Duration.ofSeconds(30), Flux.error(new Exception("30s 内没有接口响应")));
+    }
+
+    /**
+     * 添加到本地队列中
+     */
+    public void addRunner(String sessionId, String runId, Disposable disposable) {
+        runners.put(getRunnerKey(sessionId, runId), disposable);
+    }
+
+    /**
+     * 发送停止信号：不直接 dispose——信号走 Pub/Sub 广播，
+     * 哪个实例持有句柄哪个实例执行（多实例部署下用户不一定连着同一个节点）
+     */
+    public void stopRunner(String sessionId, String runId) {
+        redis.convertAndSend(KeyContent.STOP_SEMAPHORE, getRunnerKey(sessionId, runId)).subscribe();
+    }
+
+    // 停止链终点：移除并 dispose。isDisposed 复查防重复 dispose 抛异常
+    public void removeRunner(String key) {
+        Disposable disposable = runners.remove(key);
+        if (ObjectUtils.isEmpty(disposable) || disposable.isDisposed()) {
+            return;
+        }
+        disposable.dispose();
+    }
+
+    public void removeRunner(String sessionId, String runId) {
+        Disposable disposable = runners.remove(getRunnerKey(sessionId, runId));
+        if (ObjectUtils.isEmpty(disposable) || disposable.isDisposed()) {
+            return;
+        }
+        disposable.dispose();
+    }
+
+    private String getRunnerKey(String sessionId, String runId) {
+        return String.format(KeyContent.RUNNER_KEY, sessionId, runId);
+    }
+
+    private String getChunkKey(String sessionId, String runId) {
+        return String.format(KeyContent.CHUNK_KEY, sessionId, runId);
+    }
+}
+```
+
+`demo/demo04/config/ChatConfig.java`（新建——v1 只有"造出 client"一件事；02 篇在此挂 advisor，03 篇摘工具）：
 
 ```java
 package demo.demo04.config;
@@ -414,100 +612,92 @@ public class ChatConfig {
     /**
      * 参数注入的是自动配置好的 Builder（Spring AI 2.0.0 自动装配提供），拿它产出单例 client。
      * v1 零定制：默认模型/默认参数（模型名来自 application-demo04.yaml）；
-     * 02 篇步骤 3 会在这里挂记忆 advisor——装配增量只改这一个方法。
+     * 02 篇步骤 4 会在这里挂 HistoryAdvisor——装配增量只改这一个方法
      */
-    // @Bean：把返回值注册为容器单例——ChatService 注入的就是它
     @Bean
-    public ChatClient client(ChatClient.Builder builder) {
-        // v1 零定制直接产出；02 篇在这里挂记忆 advisor
+    public ChatClient chatClient(ChatClient.Builder builder) {
+        // v1 零定制直接产出；02 篇在这里挂 advisor
         return builder.build();
     }
 }
 ```
 
-`demo/demo04/service/ChatService.java`（单实现直接写类，不建接口）：
+`demo/demo04/service/ChatService.java`（单实现直接写类；v1 无历史无落库——02 篇增量加查历史/存 user/状态推进）：
 
 ```java
 package demo.demo04.service;
 
-// ── 本项目契约：步骤 2 刚建的那个 sealed 联合（事件是这一层的"产品"）──
-// 事件包用通配 import：这一层的"产品"就是全部事件类型，逐个罗列没有信息量
-import demo.demo04.event.*;
-
-// ── 框架与响应式基础：ChatClient=注入装配好的客户端（装配决策在 ChatConfig）、
-//    ServerSentEvent=SSE 帧类型（一个 data 载荷 + 可选 id/event/retry 行）、
-//    @Service=声明为业务组件由组件扫描装配 ──
+import demo.demo04.content.RoleContent;
+import demo.demo04.dto.StreamEvent;
+import demo.demo04.utils.IdUtils;
+import demo.demo04.utils.RedisUtils;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
-
-// 响应式两类容器：Flux=0..N（一条对话流）、Mono=0..1（错误兜底时"吐一条事件"）
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 
-// JDK 基础：UUID 生成轮次标识；AtomicLong 做并发安全计数器（多个请求共享 service 实例，普通 long 会丢更新）
-import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
-
-/** 对话业务：v1 全部对话逻辑所在（Controller 只转发）。 */
+/** 对话编排：v1 全部对话逻辑所在（Controller 只转发）。 */
 @Service
+@Slf4j
 public class ChatService {
 
-    /** 系统提示词：v1 写死为常量——因为它此刻只有一个调用点。后续迭代要按场景变化时，再上提到配置。 */
-    private static final String SYSTEM_PROMPT = "你是企业内部知识助手，用中文简洁、准确地回答用户问题。";
+    private final ChatClient chat;
+    private final RedisUtils redis;
 
-    private final ChatClient client;
-
-    // 构造器注入：字段 final，构造完就不会再变
-    public ChatService(ChatClient client) {
-        this.client = client;
+    // 构造器注入：字段 final，构造完就不会再变；手写构造器不用 Lombok（全项目习惯）
+    public ChatService(ChatClient chat, RedisUtils redis) {
+        this.chat = chat;
+        this.redis = redis;
     }
 
-    /** 一轮对话 = 一条 SSE 事件流（返回 Flux 而非阻塞式结果：WebFlux 里请求线程即 EventLoop，不能等）。 */
-    // sessionId 此刻只是透传参数（v1 不落地会话）——它的真正用途到 02 篇才兑现
-    public Flux<ServerSentEvent<AgentEvent>> chat(String sessionId, String message) {
-        // 先备好两样"每轮专属"的状态，再进模型调用链：
-        // seq = 本轮事件 id，单调递增（04 篇升级为会话级，跨轮连续）
-        AtomicLong seq = new AtomicLong(0);
-        // roundId = 轮次标识：UUID 截 8 位够用且日志可读
-        String roundId = "r-" + UUID.randomUUID().toString().substring(0, 8);
-        // ↓↓↓ 以下一整条链都是"声明式"的：只是把加工流程描述出来，没有任何一行真正开始调模型 ↓↓↓
-        return client.prompt()
-                // 进入提示词构建链：系统提示词定义助手人设，每轮都要带
-                .system(SYSTEM_PROMPT)
-                // 用户消息：本轮真正要回答的问题
-                .user(message)
-                // v1 的灵魂：换成 .call() 就变阻塞式一次性返回
+    /**
+     * 冷流启动：只负责"点火"并立即返回 runId——生成在后台跑，
+     * 前端拿 runId 去 GET /stream 订阅观看流（双通道的分界线就在这行 return）
+     */
+    public String chat(String sessionId, String content) {
+        String runId = IdUtils.createId();
+        doChat(sessionId, content, runId);
+        return runId;
+    }
+
+    /** 观看流转发：直接把 RedisUtils 的订阅 Flux 交给框架，本层不加逻辑 */
+    public Flux<StreamEvent> stream(String sessionId, String runId) {
+        return redis.subscribe(sessionId, runId);
+    }
+
+    /** 停止转发：真正的 dispose 在 RedisUtils 的停止链里 */
+    public String stop(String sessionId, String runId) {
+        redis.stopRunner(sessionId, runId);
+        return runId;
+    }
+
+    /**
+     * 冷流本体：声明式链——只是把"调模型→写流→收口"的流程描述出来，
+     * subscribe() 被调用的那一刻才真正开始执行（响应式的"声明/执行分离"）
+     */
+    private void doChat(String sessionId, String content, String runId) {
+        Disposable disposable = chat.prompt()
+                // v1 无历史：只有本轮用户消息；02 篇在此前插入 .messages(getMessages(histories))
+                .user(content)
                 .stream()
                 // Flux<String> 逐 token 增量（不是整段回答）
                 .content()
-                // ↓↓↓ 从这里开始是"转换"：把模型吐的文本包成协议事件 ↓↓↓
-                // 滤掉空增量：有些供应商会推空串帧，前端没必要见到
-                .filter(text -> !text.isEmpty())
-                // 每个增量包成一条 Token 事件——wrap 的返回类型已是 ServerSentEvent<AgentEvent>，
-                // 所以这里不需要显式类型见证（旧写法 .<AgentEvent>map 是没有 wrap 时的补偿）
-                .map(text -> wrap(new Token(seq.incrementAndGet(),
-                        System.currentTimeMillis(), text)))
-                // 收尾事件拼在流末尾：用量 v1 占位 0；finishReason="stop"=正常收尾
-                .concatWithValues(wrap(new RoundEnd(seq.incrementAndGet(),
-                        System.currentTimeMillis(), roundId,
-                        new TokenUsage(0, 0), "stop")))
-                // 兜底：把异常也变成协议内的一条事件——前端只认事件，不必认连接层错误
-                .onErrorResume(e -> Mono.just(wrap(new ErrorEvent(seq.incrementAndGet(),
-                        System.currentTimeMillis(), "AGENT_ERROR",
-                        // String.valueOf：message 可能为 null，转成 "null" 保协议字段完整
-                        String.valueOf(e.getMessage()), true))));
-        // 方法返回时流还没跑：真正开始执行在框架订阅它的那一刻（响应式的"声明/执行分离"）
-    }
+                // 每个增量写进观看流：role=assistant——前端按信封 type 渲染正文
+                .doOnNext(chunk -> redis.write(chunk, RoleContent.assistant.name(), sessionId, runId))
+                .doOnCancel(() -> log.info("生成被停止，runId={}", runId))
+                .doOnComplete(() -> log.info("生成完成，runId={}", runId))
+                .doOnError(error -> log.error("生成失败，runId={}", runId, error))
+                .doFinally(signal -> {
+                    // 无论正常/停止/异常都要收口：END 哨兵让观看流不至于挂到 30s 超时
+                    redis.writeEnd(sessionId, runId);
+                    // 句柄出表：停止链的终点，防重复 dispose
+                    redis.removeRunner(sessionId, runId);
+                })
+                .subscribe();
 
-    /** SSE 包装：id 行 = 事件 id（迭代三断线恢复 Last-Event-ID 的依据）。 */
-    private ServerSentEvent<AgentEvent> wrap(AgentEvent event) {
-        // 载荷直接进 builder：序列化时带上 type 字段
-        return ServerSentEvent.<AgentEvent>builder(event)
-                // id 行独立于 data：浏览器 EventSource 断线重连会自动带上它
-                .id(String.valueOf(event.id()))
-                // 不写 .data(event)：构造器已把 event 作为载荷传入
-                .build();
+        // 点火后立刻登记句柄：stop 端点按 runner key 找到它
+        redis.addRunner(sessionId, runId, disposable);
     }
 }
 ```
@@ -517,107 +707,116 @@ public class ChatService {
 ```java
 package demo.demo04.controller;
 
-// 薄壳只认识两个 demo 包下的东西：契约（做方法返回类型）与被调用的业务类——只出现这两个就对了
-import demo.demo04.event.AgentEvent;
+// 薄壳只认识三样：请求体、信封、被调用的业务类——出现第四样就该怀疑逻辑漏在壳里
+import demo.demo04.dto.ChatReq;
+import demo.demo04.dto.Result;
+import demo.demo04.dto.StreamEvent;
 import demo.demo04.service.ChatService;
-
-// Spring Web 四件套 + 一个常量：类级路由 / 方法级路由 / 请求体绑定 / 控制器标识
-// MediaType=produces 引用它的常量 TEXT_EVENT_STREAM_VALUE；ServerSentEvent=每个流元素包成它才带得上 id 行；
-// PostMapping=POST 语义（发消息是有副作用的写操作，不用 GET）；RequestBody=请求体绑定（JSON → ChatRequest record）
-import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
-// 注解同包不同职：方法级路由 + 请求体绑定
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-// RequestMapping=类级路由前缀；RestController=返回值直接序列化进响应体
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-
-// 返回值也是 Flux：Controller 不阻塞、不 collect，直接把流交还框架
+import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 
 /** 对话入口：最薄壳，只做参数接收与转发。 */
 @RestController
-// 路由前缀统一带项目号，与前端同源部署时不会撞车
+// 路由前缀统一带项目号（含前导斜杠），与同源托管的前端不撞车
 @RequestMapping("/demo04/chat")
 public class ChatController {
+    private final ChatService service;
 
-    // 构造器注入而非字段注入：依赖不可变、可替换；字段名收短为 chat（调用处读起来是"聊天服务.chat(...)"）
-    private final ChatService chat;
-
-    public ChatController(ChatService chat) {
-        // 只有这一个依赖——多了就该怀疑业务漏在壳里
-        this.chat = chat;
+    public ChatController(ChatService service) {
+        this.service = service;
     }
 
-    // 声明产出 text/event-stream：客户端据此按 SSE 解析
-    @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest request) {
-        // 只转发：返回的是尚未订阅的 Flux（此处没有阻塞、没有等模型返回任何字节）
-        return chat.chat(request.sessionId(), request.message());
+    // 冷流启动端点：返回 runId（Result 包装），不返回 SSE——流从观看通道走
+    @PostMapping
+    public Result<String> chat(@RequestBody ChatReq req) {
+        String sessionId = req.sessionId();
+        String content = req.content();
+        return Result.success(service.chat(sessionId, content));
     }
 
-    /** 请求体 record 内嵌本类收尾：只被本类用作 JSON 绑定，private 收窄可见性——
-     *  Jackson 3 对 private 嵌套 record 反序列化实测可用（compact 构造器反射可达）。 */
-    private record ChatRequest(String sessionId, String message) {
+    // 观看流端点：每个 StreamEvent 包成 SSE 帧（只带 data 行，id 行 04 篇才引入）
+    @GetMapping("/stream")
+    public Flux<ServerSentEvent<StreamEvent>> stream(@RequestParam("sessionId") String sessionId, @RequestParam("runId") String runId) {
+        return service.stream(sessionId, runId)
+                .map(event -> ServerSentEvent.<StreamEvent>builder()
+                        .data(event).build());
+    }
 
+    // 停止端点：POST 语义上是写操作，但停止链走 Pub/Sub 用 GET 透传参数更直观（学习态取舍）
+    @GetMapping("/stop")
+    public Result<String> stop(String sessionId, String runId) {
+        service.stop(sessionId, runId);
+        return Result.success(runId);
     }
 }
 ```
 
-**✅ 立即验证**（后端已在跑，改完代码重启一次）：
+**✅ 立即验证**（三连）：
 
 ```bash
-curl -N -X POST "http://localhost:8081/demo04/chat" \
-  -H "Content-Type: application/json" \
-  -d '{"sessionId":"demo","message":"你好"}'
+curl -s -X POST http://localhost:8081/demo04/chat -H 'Content-Type: application/json' -d '{"sessionId":"s-1","content":"用一句话介绍你自己"}'
+```
+预期：`{"code":200,"message":null,"data":"<runId>"}`（32 位无横线十六进制）
+
+```bash
+curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
+```
+预期 SSE 逐帧（内容因模型而异，**每帧两字段就是信封**），末帧后流终止：
+```
+data:{"content":"我","type":"assistant"}
+
+data:{"content":"是","type":"assistant"}
+
+data:{"content":"一个","type":"assistant"}
 ```
 
-预期输出（SSE 流逐帧吐出；token 内容因模型而异，**每帧 data 的第一个字段就是 `type`**）：
-
+```bash
+# 停止链验证：再发起一轮长回答，2 秒后停止
+curl -s -X POST http://localhost:8081/demo04/chat -H 'Content-Type: application/json' -d '{"sessionId":"s-1","content":"写一篇 500 字的散文"}'
+curl -s "http://localhost:8081/demo04/chat/stop?sessionId=s-1&runId=<runId>"
+curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 ```
-id:1
-data:{"type":"token","id":1,"ts":1757150000000,"content":"你"}
+预期：stop 返回 `{"code":200,"message":null,"data":"<runId>"}`；最后这次订阅只吐出**已生成的半截帧**后流提前终止（启动终端同时出现 `生成被停止` 日志行）。
 
-id:2
-data:{"type":"token","id":2,"ts":1757150000012,"content":"好"}
-
-id:8
-data:{"type":"round_end","id":8,"ts":1757150001200,"roundId":"r-3f2a81c0","usage":{"promptTokens":0,"completionTokens":0},"finishReason":"stop"}
-```
-
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo04` 包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export；data 里没有 `type` 字段 → `@JsonTypeInfo` 注解漏抄（无注解时 record 序列化不带 type，前端将无法辨识事件）；注入报"找不到 ChatClient Bean" → `ChatConfig` 不在 `demo.demo04.config` 包（没被扫描）。
+失败排查：订阅 30 秒超时报 `30s 内没有接口响应` → 冷流没起来（`DEEPSEEK_API_KEY` 未 export 或模型名错），查启动终端错误栈；404 → 启动类不在 `demo.demo04` 包根；Redis 报 `WRONGTYPE` → 该 key 被其他类型占用（换 sessionId 重试并 `DEL` 旧 key）。
 
 ---
 
-> **前端不在本篇生成**：前端在项目收官（08 篇末「前端统一生成提示词」）一次性生成——本篇提示词要求已并入该统一提示词的"v1 基础链路"部分。
+> **前端不在本篇生成**：前端在项目收官（08 篇末「前端统一生成提示词」）一次性生成——本篇信封契约已写入该统一提示词的"v1 基础链路"部分。
 
 ## 4. 验收标准（v1 收口）
 
 | # | 验收项 | 标准 | 验证步骤 |
 |---|--------|------|---------|
 | 1 | 后端可启动 | `mvn spring-boot:run` 后 Netty 监听 8081 | 步骤 1 |
-| 2 | 后端 SSE | curl POST `/demo04/chat` 逐帧吐事件，每帧含 `type` 字段，末帧 `round_end` | 步骤 3 |
-| 3 | 契约完整 | `mvn compile` 零错误；sealed 10 事件的 permits/JsonSubTypes/record 文件三处一致 | 步骤 2 |
+| 2 | 双通道闭环 | POST 返回 runId；GET stream 逐帧吐 `{"content","type"}` 信封；END 后流终止 | 步骤 3 |
+| 3 | 停止链 | stop 后观看流提前终止，启动终端有"生成被停止"日志 | 步骤 3 |
+| 4 | 契约完整 | `mvn compile` 零错误；dto 9 文件 + content 2 文件与 [00 §6.2.1] 树一致 | 步骤 2 |
 
-**本迭代明确不做**：会话持久化（02 篇 MyBatis-Flex + H2）、Redis 事件流与配额（04 篇）、观测接入（02 篇）、预取/预消费（04 篇）、多会话、工具可视化、断线恢复、用量展示（v1 的 `usage` 是占位 0，04 篇接真实计量）。依赖也守零提前：本篇 pom 只有起步三件套（[00 §6.1]）。
+**本迭代明确不做**：会话落库与历史重建（02 篇 MyBatis-Flex + PG）、半截兜底（02 篇 HistoryAdvisor）、工具与审批（03 篇）、SSE id 行与配额（04 篇）、观测接入（02 篇）。依赖也守零提前：本篇 pom 只有起步四件套（[00 §6.1]）。
 
 ## 5. ADR 演进决策
 
-### ADR 04-01：契约单一来源 + 一次建满（2026-09-13 用户终版裁定）
-- **决策**：`AgentEvent`（sealed）是事件协议唯一来源；事件契约**一次建满 11 文件**（接口 + 10 record，[00 §6.5]），审批两种事件 03·步4 扩员（保留一次真实扩员演示 sealed 演进机制）；接口级 `@JsonTypeInfo` 自动产出 type 字段
-- **修订史**：v1 一次写全 12 种（早期方案）→ 增量长出、只定义被消费的事件（2026-09-13 上午裁定）→ **一次建满、审批随 03 篇扩员（2026-09-13 用户终版裁定，与手写代码实证一致）**。终版理由：事件 record 是纯数据协议（无逻辑无依赖），形态由"一轮 Agent 对话有哪些过程值得看见"这个设计问题决定，而答案现在就完整；协议一次定盘让改协议成为显式设计决策。演进安全性仍由编译器兜底（sealed + permits 穷尽），与"一次建满"不冲突
-- **取舍理由（对被放弃的"增量长出"）**：增量长出的收益是"没人消费的代码不出现"（铁律五），代价是三次扩员的机械劳动 + 契约文件数在迭代间反复变动；对纯数据契约，这份收益小于代价——豁免的边界也因此在 [00 §6.5] 写死：**只有事件契约豁免，业务代码零豁免**
+### ADR 04-01：事件契约形态（三次演进，终版 = 判别器外置 B 路线）
+- **决策**：`AgentEvent` 空接口 + 6 record（各带 `toMessage()`）+ `StreamEvent(content, type)` 信封；判别器外置——Redis Stream 帧的 `role` 字段与 DB `history.role` 列承担类型判别，契约 JSON 不带 type，不用 sealed/`@JsonTypeInfo`
+- **修订史**：v1 一次写全 12 种事件（早期方案）→ 增量长出 → 一次建满 11 文件（sealed + 注解自动 type，2026-09-13 裁定）→ **判别器外置（2026-09-27 用户实码终版裁定）**。终版理由：本体系**不存在跨进程多态反序列化**——流读与 DB 读都天然携带 role 判别信息，注解与 sealed 穷尽没有消费方；契约 record 自带 `toMessage()` 让"重建逻辑跟着数据走"。扩员机制同样简单：新建 record 文件 + `RoleContent` 加值 + 消费方接线（03 篇 `ApprovalRequestEvent` 演示）
+- **取舍理由（对被放弃的 sealed+注解方案）**：注解方案的收益是"任何 switch 漏一种事件编译不过"与"协议自描述"；代价是注解心智 + permits 三处同步。在本体系中该收益没有落点（重建走白名单 filter + 枚举 switch，`RoleContent` 加值时编译器同样强制处理新分支）；故按"最简单的能用形态"落定
 
-### ADR 04-02：取消语义 = AbortError 静默分流（前端——已移交统一生成，废止式保留）
+### ADR 04-02：双通道（冷流启动 + Redis Stream 观看流）
+- **决策**：POST 只点火并返回 runId；观看走 Redis Stream 订阅端（fromStart + END 哨兵 + TTL）
+- **备选**：POST 直接回 SSE（否——连接超时/断线丢内容/无法多端看同一轮）；内存缓冲（否——重启即丢）
+- **取舍**：写入即持久，断线重连从头重放；停止信号有句柄表抓手；代价是多一次往返（POST→GET），学习态可接受
+
+### ADR 04-03：取消语义 = AbortError 静默分流（前端——已移交统一生成，废止式保留）
 
 ## 6. v1 的痛点（驱动迭代一）
 
 跑通之后立刻能感到的痛（后端侧）：
 
-1. **对话无服务端形态**——sessionId 只是透传参数，服务端不记得任何会话，同一会话第二轮也失忆
-2. **无历史**——消息不落任何地方，`GET` 历史无从谈起；重启进程一切归零（[00 §3.1] 管控分离的"状态外置"还没影子）
-3. **链路不可查**——一条 curl 出问题，日志里没有 traceId 可 grep；模型/Token 观测为零（02 篇接 Observation 后 `[traceId,spanId]` 进日志）
+1. **对话无服务端形态**——sessionId 只是流 key 的命名空间，服务端不记得任何会话，同一会话第二轮也失忆
+2. **无历史**——消息不落任何地方，`GET` 历史无从谈起；停止/异常时的半截话直接丢失（[00 §3.1] 管控分离的"控制面真相在 DB"还没影子）
+3. **链路不可查**——一条 curl 出问题，日志里没有 traceId 可 grep；模型/Token 观测为零
 
 这些痛点正是迭代一"会话模型 + 记忆 + 落库"的需求来源。→ [02-会话模型记忆与落库观测.md](02-会话模型记忆与落库观测.md)
 
@@ -625,6 +824,7 @@ data:{"type":"round_end","id":8,"ts":1757150001200,"roundId":"r-3f2a81c0","usage
 
 | 模块 | 交付物 | 关键点 |
 |------|--------|--------|
-| 后端契约 | `demo/demo04/event/`（11 文件） | sealed 10 事件一次建满 + `@JsonTypeInfo` 自动 type（round-trip 实测）；审批 2 事件 03·步4 扩员 |
-| 后端装配 | `demo/demo04/config/ChatConfig.java` | ChatClient Bean 统一装配点——装配决策收一处，02 篇起逐轮增量 |
-| 后端业务 | `ChatService` + `ChatController` | `stream().content()` → `wrap()` 统一包帧（顺带解决类型提升）→ SSE id 行 = 事件 id |
+| 契约域 | `demo/demo04/dto/`（9 文件） | 空接口 + 6 record + 信封；判别器外置（ADR 04-01 终版）；一 public 类型一文件 |
+| 常量域 | `content/`（KeyContent/RoleContent） | key 模板集中 + 判别词表一次定盘（03 扩员 approval） |
+| 枢纽 | `utils/RedisUtils` | 写端自订阅 / 读端哨兵收口 / 停止链 Pub/Sub + 句柄表 / @PreDestroy 收尾 |
+| 闭环 | `ChatConfig` + `ChatService` + `ChatController` | 双通道三端点；声明式冷流；薄壳只转发 |
