@@ -209,8 +209,10 @@ public class PromptService {
      *  嵌套 record：载荷跟随唯一生产者（service/ 目录只放 *Service.java——后缀-目录一致性）。 */
     public record PublishedPrompt(String promptId, String content, int versionNo) {}
 
-    /** 步骤 1 临时内置：版本库（PromptStore）建成前，先让"下发→生效"链路可验证。 */
+    /** 步骤 1 临时内置：版本库（PromptStore）建成前，先让"下发→生效"链路可验证。
+     *  返回 Mono 是刻意的：方法签名即数据面契约的形态——步骤 2 换版本库实现时消费方一行不改。 */
     public Mono<List<PublishedPrompt>> published() {
+        // List.of 不可变：缓存快照从源头就不可变，下游误改会立即暴露而非静默污染
         return Mono.just(List.of(
                 new PublishedPrompt("da-main-system",
                         "你是数据分析助手（提示词标记 CP-v3，由控制面下发），只执行只读 SQL 查询并解释结果。"
@@ -271,7 +273,11 @@ package demo.demo05.platform.config;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-/** 开启 @Scheduled 调度：PromptResolver / ConfigResolver 的 30s Pull 依赖此开关。 */
+/**
+ * 开启 @Scheduled 调度：PromptResolver / ConfigResolver 的 30s Pull 依赖此开关。
+ * 独立成类而非塞进业务配置：调度开关是一个独立的装配决策——关掉它 = 关掉全部 Pull，
+ * 不必去别的配置类里翻找；落位 platform/config/——配置类跟随所属组件包（归档口径）。
+ */
 @Configuration
 @EnableScheduling
 public class ChatSchedulingConfig {
@@ -314,9 +320,11 @@ public class PromptResolver {
     public record PublishedPromptView(String promptId, String content, int versionNo) {}
 
     private final WebClient webClient;
+    /** AtomicReference 包整张表而非逐键 volatile：读侧一次 get 拿到整表快照，替换时整体切换（见 merge）。 */
     private final AtomicReference<Map<String, VersionedPrompt>> cache = new AtomicReference<>(Map.of());
 
     public PromptResolver(WebClient.Builder webClientBuilder) {
+        // 学习态自环：URL 指向本进程（单工程同跑控制面与数据面）；生产态改指 prompt-service，仅此一行
         this.webClient = webClientBuilder.baseUrl("http://localhost:8081").build();
     }
 
@@ -354,8 +362,9 @@ public class PromptResolver {
     public String resolve(String businessLine, String name) {
         VersionedPrompt p = cache.get().get(businessLine + "-" + name);
         if (p != null) {
-            return p.content();
+            return p.content();   // 缓存命中：数据面主路径，控制面不可用时靠它续命
         }
+        // 缓存未命中（新 Prompt 未拉到/控制面从未发布）→ 落出厂文件；两级都没有才抛异常（宁可明着失败）
         return fallbackFromLocalFile(businessLine, name);
     }
 
@@ -429,7 +438,7 @@ public class ChatService {
                                                   List<String> enabledTools) {
         return client
                 .prompt()
-                .system(resolveSystemPrompt(businessLine))
+                .system(resolveSystemPrompt(businessLine))   // 提示词 = 控制面版本库下发的运行期数据（本步受控化落点）
                 .advisors(a -> a
                         // 记忆 Advisor 必须显式挂载（2.0.0 自动配置不挂载，见 01 篇步骤 4）
                         .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
@@ -439,8 +448,8 @@ public class ChatService {
                 .user(message)
                 .stream()
                 .content()                                        // Flux<String> 增量 token
-                .<AgentEvent>map(AgentEvent.TokenDelta::new)
-                .concatWithValues(new AgentEvent.Done())
+                .<AgentEvent>map(AgentEvent.TokenDelta::new)      // 类型见证：泛型方法推断需显式锚定目标类型，不写则编译歧义
+                .concatWithValues(new AgentEvent.Done())          // 尾帧 Done：SSE 流的结束标记，消费方靠它判定回答完整
                 .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
     }
 
@@ -859,7 +868,8 @@ stateDiagram-v2
     /** promptId → 当前发布版本 id（"移动指针"的落点）。 */
     private final Map<String, String> currentVersionByPrompt = new ConcurrentHashMap<>();
 
-    /** ★ 本步新增：审计账本（追加只写）——"谁在何时对哪个版本做了什么"。 */
+    /** ★ 本步新增：审计账本（追加只写）——"谁在何时对哪个版本做了什么"。
+     *  CopyOnWriteArrayList：审计只追加不修改，/audit 遍历拿不可变快照免锁；写极少的场景 COW 无复制抖动。 */
     private final List<PromptChange> auditLog = new CopyOnWriteArrayList<>();
 
     /** ★ 本步新增：审计记录主键序列。 */
@@ -895,7 +905,7 @@ stateDiagram-v2
                 .filter(v -> v.promptId().equals(promptId))
                 .filter(v -> "published".equals(v.status()))
                 .filter(v -> !v.id().equals(excludeVersionId))
-                .max(Comparator.comparingInt(PromptVersion::versionNo))
+                .max(Comparator.comparingInt(PromptVersion::versionNo))   // 版本号严格递增 → max = 距今最近的一次发布
                 .orElseThrow(() -> new IllegalStateException(
                         "无可回滚版本: " + promptId + "（之前没有已发布版本）")));
     }
@@ -923,7 +933,7 @@ stateDiagram-v2
     public Mono<PromptVersion> publish(String versionId, String actor) {
         return transition(versionId, "in_review", "published", actor, "publish", "")
                 .flatMap(v -> store.setCurrentVersion(v.promptId(), v.id())
-                        .thenReturn(v));
+                        .thenReturn(v));   // setCurrentVersion 返回 Mono<Void>：移完指针原样交回版本对象给调用方
     }
 
     /** 驳回：in_review → draft。★ 本步新增。 */
@@ -1155,6 +1165,7 @@ public class ExperimentRegistry {
         });
     }
 
+    /** 生效中的实验清单（status=active）：回滚的实验从这里消失——数据面拉不到即回到基线版本（读取侧过滤的回滚语义）。 */
     public Mono<List<Experiment>> active() {
         return Mono.fromCallable(() -> store.values().stream()
                 .filter(e -> "active".equals(e.status()))
@@ -1532,6 +1543,7 @@ public class PolicyRouteRefreshService {
         this.modelRouter = modelRouter;
     }
 
+    /** 应用就绪后才建立订阅：避开启动早期控制面尚未就绪的连接失败（失败分支有 warn，断开由 §6.2 重连语义接管）。 */
     @EventListener(ApplicationReadyEvent.class)
     public void subscribe() {
         webClient.get()
@@ -1699,11 +1711,11 @@ public class ConfigAdminController {
                 });
     }
 
+    /** 全量快照端点：与 GET /{key} 同源（ConfigStore.all()），供数据面拉取比对与管理端核对。 */
     @GetMapping
     public Mono<Map<String, ConfigValue>> all() {
         return configStore.all();
     }
-}
 ```
 
 **先答三问（ConfigResolver）**：①它是干什么的？——配置的数据面消费端：30s 定时拉取 + 版本比对缓存 + fail-safe 读取。②为什么此刻需要？——运行时配置（限流参数、工具开关）01 篇起就有潜在需求但一直没有来源；控制面就位后第一个消费场景出现。③为什么这么写？——与 PromptResolver 同一套 Pull 协议但**不抽公共基类**：两者兜底语义不同（Prompt 缓存空了要看出厂文件、看不着就拒绝；配置缓存空了用调用方默认值）——为省一点重复而强行抽象，会把两种降级语义搅在一起；重复 30 行好过错误抽象。同样不 import controlplane 任何类——本地 record `ConfigEntry` 承接响应。易错点：`get` 的 fallback 是调用方声明的"键未配置时的合理默认"，不是控制面下发的默认值。落位：`platform/resolver/`（与 PromptResolver 同判据——判定③多类聚集的解析角色域，目录内全是 `*Resolver.java`）。
@@ -2079,6 +2091,7 @@ public class PromptStore {
         }).subscribeOn(Schedulers.boundedElastic());   // 阻塞 JDBC 移出 EventLoop（响应式铁律）
     }
 
+    // 学习态 findPreviousPublished 的"内存 stream max 比较"在这里下沉为一条 ORDER BY + LIMIT（存储类同签名换实现，服务层零改动）
     public Mono<PromptVersion> findPreviousPublished(String promptId, String excludeVersionId) {
         return Mono.fromCallable(() -> jdbcClient.sql("""
                 SELECT id, prompt_id, version_no, content, status,
