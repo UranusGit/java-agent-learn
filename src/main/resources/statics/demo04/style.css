@@ -233,6 +233,20 @@ body {
   margin-right: 6px;
 }
 
+/* 已停止（用户主动 /chat/stop）：琥珀色中性提示 */
+.chat-status[data-status="stop"] {
+  color: #8A6D3B;
+  border-color: #E8DCC3;
+  background: #F7F1E3;
+}
+
+/* 出错（后端生成流异常）：暖红提示 */
+.chat-status[data-status="error"] {
+  color: #A3492F;
+  border-color: #E7C7B8;
+  background: #F9EDE6;
+}
+
 /* ---------- 消息流：居中宽内容列 ---------- */
 
 .chat-body {
@@ -378,6 +392,15 @@ body {
 .btn-send:disabled {
   background: #D8D5CC;
   cursor: not-allowed;
+}
+
+/* 停止态（流式进行中，发送键同位切换为 ■）：深炭色与发送的橙色区分 */
+.btn-send.stopping {
+  background: #33322F;
+}
+
+.btn-send.stopping:hover:not(:disabled) {
+  background: #4A4844;
 }
 
 .input-note {

@@ -9,6 +9,9 @@
  *   GET  /demo04/history?sessionId=            -> 历史记录（5 种 role）
  *   POST /demo04/chat {sessionId, content}     -> 发起对话（返回 runId）
  *   GET  /demo04/chat/stream?sessionId=&runId= -> SSE 流式响应
+ *   GET  /demo04/chat/stop?sessionId=&runId=   -> 停止生成（后端 dispose 生成流，
+ *                                                 置会话状态 stop，写 END 帧关流）
+ *   GET  /demo04/sessions/status?sessionId=   -> 查会话真实状态 {id,status,runId}
  *
  * SSE 帧 data 为 AgentEvent JSON {content, type}，type 取值（RoleContent）：
  *   assistant  正文分片 -> 追加到当前流式气泡
@@ -17,8 +20,12 @@
  *   tool       工具返回结果（JSON 数组）-> 工具折叠条
  *   （user 与 ##END## 帧不会出现在流中：END 被后端 takeUntil 过滤）
  *
- * 核心状态机：
- *   idle（可发送）--POST /chat--> streaming --流关闭--> idle
+ * 核心状态机（SessionStatus）：
+ *   running（生成中）--自然完成--> compile（已完成）
+ *   running --点停止 /stop--> stop（已停止：dispose 生成流，END 帧随后关掉 SSE）
+ *   running --后端异常--> error（出错：同样经 END 帧正常关流）
+ *   注意：stop/error 时 SSE 也是"正常关闭"（END 帧 -> takeUntil 完成），
+ *   前端无法从连接关闭方式区分结局，故流结束后用 /sessions/status 校准。
  *   点击会话时若 status=running 且有 runId：先拉历史，再自动接流（断线重连）
  * ========================================================= */
 
@@ -29,7 +36,16 @@ const state = {
   currentRunId: null,
   streamAbort: null,     // AbortController：切换会话时中断旧流
   streamBubble: null,    // 当前流式正文气泡 DOM（工具/状态帧会置空，正文帧再开新气泡）
+  stopRequested: false,  // 已点停止且后端已受理：流关闭时按 stop（而非 compile）收尾
   renameId: null,        // 重命名模态当前操作的会话 id
+};
+
+/* 会话状态（SessionStatus）-> 顶栏徽标中文文案 */
+const STATUS_LABEL = {
+  running: '生成中',
+  compile: '已完成',
+  stop: '已停止',
+  error: '出错',
 };
 
 /* ---------- 工具函数 ---------- */
@@ -76,10 +92,28 @@ function toast(message) {
   toast._timer = setTimeout(() => { el.hidden = true; }, 2600);
 }
 
-/* 输入区启用/禁用：未选会话或流式进行中不可发送 */
+/* 输入区启用/禁用：未选会话或流式进行中不可再提问。
+ * 只管 textarea 和"发送态"的按钮——流式态的按钮已变成"停止"，始终可点 */
 function setSendingEnabled(enabled) {
   document.getElementById('input-textarea').disabled = !enabled;
-  document.getElementById('btn-send').disabled = !enabled;
+  if (!state.streaming) {
+    document.getElementById('btn-send').disabled = !enabled;
+  }
+}
+
+/* 发送按钮两态：idle=↑ 发送（随输入区联动禁用）；
+ * streaming=■ 停止生成（ChatGPT 式同位切换，必须保持可点） */
+function setStreamUI(streaming) {
+  const btn = document.getElementById('btn-send');
+  btn.classList.toggle('stopping', streaming);
+  btn.textContent = streaming ? '■' : '↑';
+  btn.title = streaming ? '停止生成' : '发送';
+  if (streaming) {
+    btn.disabled = false;
+  } else {
+    /* 恢复发送态时跟随 textarea 的可用性（running 会话仍禁发） */
+    btn.disabled = document.getElementById('input-textarea').disabled;
+  }
 }
 
 /* ---------- 渲染 ---------- */
@@ -231,12 +265,12 @@ async function selectSession(id) {
   }
 }
 
-/* 顶栏状态徽标 */
+/* 顶栏状态徽标：中文文案 + data-status 供配色（running 绿 / stop 琥珀 / error 红） */
 function setHeaderStatus(s) {
   const el = document.getElementById('chat-status');
   const status = s ? (s.status || '') : '';
   el.hidden = !status;
-  el.textContent = status;
+  el.textContent = STATUS_LABEL[status] || status;
   el.dataset.status = status;
 }
 
@@ -290,7 +324,9 @@ async function openStream(sessionId, runId) {
   stopStream();
   state.streaming = true;
   state.currentRunId = runId;
-  setSendingEnabled(false);
+  state.stopRequested = false;
+  setStreamUI(true);        // 按钮切为"停止生成"
+  setSendingEnabled(false); // 生成中不允许继续提问
   updateSessionLive(sessionId, runId);
   /* 正文气泡由帧驱动创建：首帧 assistant 时才建，工具/状态帧会置空换新 */
   state.streamBubble = null;
@@ -396,26 +432,79 @@ function removeCursor() {
   }
 }
 
-/* 流结束（正常关闭）：本地置为已完成，恢复输入；随后重拉历史对齐后端最终真相 */
-function finishStream(sessionId) {
+/* 流结束（END 帧触发后端关流，前端表现为 reader.done）：
+ * reason='stopped'（主动停止）乐观置 stop，否则置 compile；
+ * 随后重拉历史 + 用 /sessions/status 校准真实状态——后端 error 也走
+ * END 帧正常关流，前端无法从关闭方式区分，只能靠状态接口纠正 */
+function finishStream(sessionId, reason) {
+  const stopped = reason === 'stopped';
   removeCursor();
   state.streaming = false;
   state.currentRunId = null;
   state.streamAbort = null;
   state.streamBubble = null;
+  state.stopRequested = false;
   const s = state.sessions.find((x) => x.id === sessionId);
   if (s) {
-    s.status = 'compile';
+    s.status = stopped ? 'stop' : 'compile';
     s.runId = '';
   }
   if (state.currentId === sessionId) {
-    setHeaderStatus({ status: 'compile' });
+    setHeaderStatus({ status: stopped ? 'stop' : 'compile' });
+    setStreamUI(false);
     setSendingEnabled(true);
     /* assistant 全文与工具轨迹此刻已在库中，重渲染消除流式期间的临时形态
      * （及断线重连时 fromStart 重放产生的重复条目） */
     refreshHistory(sessionId);
+    refreshSessionStatus(sessionId);
   }
   renderSessions();
+}
+
+/* 停止生成：GET /chat/stop 让后端 dispose 生成流（会话置 stop、写 END 帧关 SSE）。
+ * 停止后 HistoryAdvisor 会把已生成的部分内容存入历史，故收尾时同样重拉历史 */
+async function stopGeneration() {
+  const sessionId = state.currentId;
+  const runId = state.currentRunId;
+  if (!sessionId || !runId || !state.streaming || state.stopRequested) return;
+  state.stopRequested = true;
+  document.getElementById('btn-send').disabled = true;   // 防重复点击，等流关闭
+  try {
+    await api('/demo04/chat/stop?sessionId=' + encodeURIComponent(sessionId)
+      + '&runId=' + encodeURIComponent(runId));
+  } catch (err) {
+    state.stopRequested = false;
+    document.getElementById('btn-send').disabled = false;
+    toast('停止失败：' + err.message);
+    return;
+  }
+  /* 指令已受理：SSE 流会随后端写 END 帧正常关闭，finishStream('stopped')
+   * 在 reader.done 处自然触发。兜底：3 秒仍未关（pub/sub 异常等）本地强制收尾 */
+  setTimeout(() => {
+    if (!state.stopRequested || state.currentRunId !== runId) return;   // 已正常收尾
+    state.stopRequested = false;
+    const s = state.sessions.find((x) => x.id === sessionId);
+    if (s && s.status === 'running') { s.status = 'stop'; s.runId = ''; }
+    if (state.streaming && state.currentId === sessionId) {
+      finishStream(sessionId, 'stopped');
+    } else {
+      renderSessions();   // 用户已切走（流被 abort）：只落定侧栏状态
+    }
+  }, 3000);
+}
+
+/* 流结束后向 /sessions/status 校准会话真实状态（compile/stop/error 以后端为准） */
+async function refreshSessionStatus(sessionId) {
+  try {
+    const st = await api('/demo04/sessions/status?sessionId=' + encodeURIComponent(sessionId));
+    if (!st) return;
+    const s = state.sessions.find((x) => x.id === sessionId);
+    if (!s) return;
+    s.status = st.status || s.status;
+    s.runId = st.status === 'running' ? (st.runId || '') : '';
+    if (state.currentId === sessionId) setHeaderStatus(s);
+    renderSessions();
+  } catch (err) { /* 校准失败保留乐观状态 */ }
 }
 
 /* 重新拉取并渲染会话历史（流结束后对齐最终态；静默失败，保留流式渲染结果兜底） */
@@ -428,7 +517,7 @@ async function refreshHistory(sessionId) {
   } catch (err) { /* 保留本地流式渲染 */ }
 }
 
-/* 切会话/重开流前，中断进行中的流 */
+/* 切会话/重开流前，中断进行中的流（仅断开本地 SSE 显示；后端生成流不受影响） */
 function stopStream() {
   if (state.streamAbort) {
     state.streamAbort.abort();
@@ -437,6 +526,7 @@ function stopStream() {
   removeCursor();
   state.streaming = false;
   state.streamBubble = null;
+  setStreamUI(false);   // 按钮从"停止"恢复为"发送"
 }
 
 /* 更新本地会话为进行中并刷新侧栏 */
@@ -541,8 +631,15 @@ function bindEvents() {
     if (e.key === 'Escape') closeRenameModal();
   });
 
-  /* 发送：按钮 + Enter（Shift+Enter 换行） */
-  document.getElementById('btn-send').addEventListener('click', sendMessage);
+  /* 发送/停止同位按钮：流式进行中点击 = 停止生成，否则 = 发送。
+   * Enter 键仅触发发送——生成中输入框已禁用，键盘不会误触停止 */
+  document.getElementById('btn-send').addEventListener('click', () => {
+    if (state.streaming) {
+      stopGeneration();
+      return;
+    }
+    sendMessage();
+  });
   document.getElementById('input-textarea').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
