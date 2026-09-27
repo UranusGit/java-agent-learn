@@ -12,7 +12,34 @@
 
 接下来的每一句生成，都从后厨穿过传菜口（Redis Stream）端到你面前的屏幕上——你看着字一个个蹦出来，像盯着出餐口的叫号屏。哪怕你中途刷新页面、断网三十秒，订单号还在：传菜口装了录像（**写入即持久**），重开屏幕能把你看漏的每一帧从头补给你。吃到一半不想吃了？按一下退单铃（停止链），后厨立刻熄火。
 
-本篇的任务：把这条"点单—后厨—传菜口"的链路从零搭起来。
+本篇的任务：把这条"点单—后厨—传菜口"的链路从零搭起来。先看一眼全景——三块场地、七个角色、六步旅程：
+
+```mermaid
+flowchart LR
+    subgraph TABLE["你的餐桌 · 前端"]
+        U["点单<br/>POST /demo04/chat"]
+        SCREEN["出餐口叫号屏<br/>GET /demo04/chat/stream"]
+    end
+    subgraph SHOP["餐厅 · demo.demo04（8081）"]
+        WC["前台 ChatController<br/>收单 · 秒回小票"]
+        S["调度 ChatService<br/>登记订单 · 点火"]
+        K["后厨 DeepSeek<br/>冷流后台生成"]
+    end
+    subgraph PASS["传菜口 · Redis Stream"]
+        BELT["传菜带 chunk:{sessionId}:{runId}<br/>逐帧上菜 · 写入即持久"]
+        BELL["退单铃<br/>semaphore:control:stop"]
+    end
+    U -->|"① 点单，秒回小票 runId"| WC
+    WC --> S
+    S -->|"② 点火冷流"| K
+    K -->|"③ 每出一句话写一帧"| BELT
+    BELT -->|"④ 逐帧端上桌"| SCREEN
+    U -.->|"⑤ 不想吃，按退单铃"| BELL
+    BELL -.->|"⑥ 句柄表定位，熄火"| K
+    style TABLE fill:#e3f2fd
+    style SHOP fill:#fff9c4
+    style PASS fill:#e8f5e9
+```
 
 **角色对照表**（故事里的每样东西都是真实组件——通读一遍，后文代码里的名字就都不陌生了）：
 
@@ -193,6 +220,24 @@ Netty started on port 8081
 - 所以 Jackson 多态注解与 sealed 穷尽在本体系**没有消费方**——判别信息天然外置在 role 上，契约 JSON 本体不需要携带 type。
 
 **为什么是 9 个文件（不是 1 个）**：Java 规定**一个 `.java` 文件最多只能有一个 `public` 顶层类型，且文件名必须与它同名**（[00 §6.2.1] 落位说明③）。契约要跨包被 `service/` 消费，每个类型都得是 `public`——全塞一个文件要么编译不过（都 public），要么跨包不可见（降包私有，消费方报"找不到符号"，报错还很有误导性）。代价是多几个文件，换来的是单类型单文件、加类型只新建文件。
+
+"判别器外置"用一张图看谁携带判别信息——契约本体素净，两条读路径各从身边拿判别器：
+
+```mermaid
+flowchart LR
+    C["契约 JSON 素净<br/>record 只装业务字段，不带 type"]
+    S["流读路径（本篇）<br/>Redis Stream 每帧自带 role 字段"]
+    D["库读路径（02 篇）<br/>history 表每行自带 role 列"]
+    FE["信封 type<br/>前端按 type 分发渲染"]
+    TM["单态反序列化<br/>→ toMessage() 重建 SDK 消息"]
+    C --> S
+    C --> D
+    S -->|"role 喂给信封 type"| FE
+    D -->|"role 判别角色"| TM
+    style C fill:#fff9c4
+    style FE fill:#e3f2fd
+    style TM fill:#e3f2fd
+```
 
 **① 新建 `demo/demo04/dto/AgentEvent.java`**（绿地类）：
 
@@ -451,6 +496,25 @@ mvn compile
 
 往下读 `RedisUtils` 代码前，先点破一句只活在注释里的妙处：读端 `doOnComplete` 里有一行 `redis.delete(key)`——**最后一个观看者负责收尸**。流读到 END 就算散场，这条 key 再没人需要，谁读到收口谁顺手把它删掉，Redis 里不留一地瓜子皮。没有这行，每个看过的流 key 都会躺到 TTL 过期才被清，白白占着内存。
 
+停止链也先在脑子里放一遍再读代码——它的精髓是**广播而不是点对点**：多实例部署下，按退单铃的你不一定连着持有句柄的那个节点，所以信号进 Pub/Sub 频道喊一嗓子，谁拿着句柄谁动手：
+
+```mermaid
+sequenceDiagram
+    participant U as 你（退单）
+    participant C as ChatController
+    participant P as Pub/Sub 频道 semaphore:control:stop
+    participant L as RedisUtils 监听者
+    participant G as 后厨冷流
+
+    U->>C: ① GET /demo04/chat/stop?sessionId&runId
+    C->>P: ② stopRunner：publish runner key（广播）
+    P-->>L: ③ 谁持有这个句柄谁收到
+    L->>L: ④ 句柄出表（防重复 dispose）
+    L->>G: ⑤ dispose()：后厨熄火
+    G-->>L: ⑥ doFinally：writeEnd(END) + 收尾
+    Note over P,G: 订阅断了停止链就聋了——listenStop 带<br/>指数退避无限重试，必须自愈
+```
+
 链路全景（本步验证的就是这条线）：
 
 ```mermaid
@@ -461,21 +525,21 @@ sequenceDiagram
     participant R as RedisUtils
     participant M as DeepSeek
 
-    FE->>C: POST /demo04/chat {sessionId, content}
-    C->>S: chat(sessionId, content)
+    FE->>C: ① POST /demo04/chat {sessionId, content}
+    C->>S: ② chat(sessionId, content)
     S->>S: runId = IdUtils.createId()
-    S->>M: prompt().user(content).stream().content()
+    S->>M: ③ prompt().user(content).stream().content()（点火）
     Note over S: 冷流后台运行，subscribe() 立即返回
     S->>R: addRunner(runId, disposable 句柄)
     S-->>FE: {"code":200,"data":"<runId>"}
-    FE->>C: GET /demo04/chat/stream?sessionId&runId
+    FE->>C: ④ GET /demo04/chat/stream?sessionId&runId
     C->>R: subscribe(fromStart + END 哨兵)
-    loop 逐增量
+    loop ⑤ 逐增量（后厨出餐，传菜员写帧）
         M-->>S: chunk 文本
         S->>R: write(chunk, role=assistant)
         R-->>FE: data:{"content":"你","type":"assistant"}
     end
-    S->>R: writeEnd(END 哨兵 + TTL 10 分钟)
+    S->>R: ⑥ writeEnd(END 哨兵 + TTL 10 分钟)
     R-->>FE: END → 流正常终止
 ```
 
