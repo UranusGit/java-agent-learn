@@ -6,18 +6,25 @@
  *   GET  /demo04/sessions                      -> 会话列表
  *   POST /demo04/sessions {title}              -> 新建会话（返回 sessionId）
  *   POST /demo04/sessions/rename {id, title}   -> 重命名会话
- *   GET  /demo04/history?sessionId=            -> 历史记录（5 种 role）
+ *   GET  /demo04/history?sessionId=            -> 历史记录（7 种 role，content 为 JSON 串）
  *   POST /demo04/chat {sessionId, content}     -> 发起对话（返回 runId）
  *   GET  /demo04/chat/stream?sessionId=&runId= -> SSE 流式响应
  *   GET  /demo04/chat/stop?sessionId=&runId=   -> 停止生成（后端 dispose 生成流，
  *                                                 置会话状态 stop，写 END 帧关流）
  *   GET  /demo04/sessions/status?sessionId=   -> 查会话真实状态 {id,status,runId}
  *
- * SSE 帧 data 为 AgentEvent JSON {content, type}，type 取值（RoleContent）：
+ * 历史记录 content 不是纯文本，而是后端 AgentEvent record 的 JSON 序列化串
+ * （HistoryService.addHistory(JsonUtils.json(...))），按 role 解包：
+ *   user/assistant/stop/error -> {"content":"..."}            取 .content 渲染
+ *   tool_call                 -> {"calls":[{id,type,name,arguments}]}
+ *   tool                      -> {"responses":[{id,name,responseData}]}
+ *   event                     -> 纯文本（如"开始调用工具"）
+ *
+ * SSE 帧 data 为 StreamEvent JSON {content, type}，type 取值（RoleContent）：
  *   assistant  正文分片 -> 追加到当前流式气泡
  *   event      状态事件（如"开始调用工具"）-> 居中状态行
- *   tool_call  工具调用意图（JSON 数组）-> 工具折叠条
- *   tool       工具返回结果（JSON 数组）-> 工具折叠条
+ *   tool_call  工具调用意图 {"calls":[...]} -> 工具折叠条
+ *   tool       工具返回结果 {"responses":[...]} -> 工具折叠条
  *   （user 与 ##END## 帧不会出现在流中：END 被后端 takeUntil 过滤）
  *
  * 核心状态机（SessionStatus）：
@@ -26,7 +33,12 @@
  *   running --后端异常--> error（出错：同样经 END 帧正常关流）
  *   注意：stop/error 时 SSE 也是"正常关闭"（END 帧 -> takeUntil 完成），
  *   前端无法从连接关闭方式区分结局，故流结束后用 /sessions/status 校准。
- *   点击会话时若 status=running 且有 runId：先拉历史，再自动接流（断线重连）
+ *   点击会话时若 status=running 且有 runId 且已有历史：先拉历史，再自动接流
+ *   （断线重连，stream 的 fromStart 会重放整段）。
+ *   ⚠ 后端 createSession 会把新会话直接置为 running 并塞一个随机 runId——
+ *   从未发过消息的"空占位会话"也是 running 形态。判别依据：真在生成的会话
+ *   必然已写入至少一条 user 历史（chat() 先存历史再置 running），故
+ *   "running 且历史为空" = 空占位，前端清掉 running（不加绿点/禁输入/接流）。
  * ========================================================= */
 
 const state = {
@@ -140,8 +152,10 @@ function renderSessions() {
   )).join('');
 }
 
-/* 空态文案切换 */
+/* 空态文案切换。必须同时清空消息列表：hidden 只藏不清，之后发送消息
+ * 重新显示列表时，上一个会话的消息节点会整体"复活"（实跑踩到的真 bug） */
 function renderEmptyState(greeting, hint) {
+  document.getElementById('message-list').innerHTML = '';
   document.getElementById('empty-state').hidden = false;
   document.getElementById('message-list').hidden = true;
   document.getElementById('empty-greeting').textContent = greeting;
@@ -176,15 +190,29 @@ function buildEventLine(text) {
   return div;
 }
 
-/* 工具折叠条（tool_call=调用意图 / tool=返回结果）：
- * 标题取 JSON 里的工具名，展开为格式化 JSON；content 非 JSON 时原样展示 */
+/* 工具折叠条（tool_call=调用意图 / tool=返回结果）。
+ * content 是 AgentEvent 的 JSON 串：tool_call 为 {"calls":[...]}、tool 为
+ * {"responses":[...]}（字段经 javap 实证：ToolCall{id,type,name,arguments} /
+ * ToolResponse{id,name,responseData}）；arguments/responseData 本身还是内嵌
+ * JSON 字符串，展开为对象再打印，可读性更好。解析失败时原样展示文本 */
 function buildToolCard(kind, content) {
   const isCall = kind === 'call';
   let name = '';
   let pretty = content;
   try {
-    const arr = JSON.parse(content);
+    const obj = JSON.parse(content);
+    /* 兼容两种形态：对象包装 {calls|responses:[...]}；裸数组（防御性兜底） */
+    const arr = Array.isArray(obj) ? obj : (obj && (obj.calls || obj.responses));
     if (Array.isArray(arr) && arr.length) {
+      arr.forEach((item) => {
+        if (item && typeof item === 'object') {
+          ['arguments', 'responseData'].forEach((k) => {
+            if (typeof item[k] === 'string' && item[k]) {
+              try { item[k] = JSON.parse(item[k]); } catch (err) { /* 非 JSON 保留原串 */ }
+            }
+          });
+        }
+      });
       name = String(arr[0].name || '');
       pretty = JSON.stringify(arr, null, 2);
     }
@@ -214,14 +242,40 @@ function renderMessages(histories) {
   scrollBottom();
 }
 
+/* 历史 content 解包：user/assistant/stop/error 入库时是
+ * {"content":"..."} 的 JSON 串（UserAgentEvent 等 record 的序列化产物），
+ * 取出内层文本；event 等纯文本内容解析失败时原样返回 */
+function unwrapText(content) {
+  try {
+    const obj = JSON.parse(content);
+    if (obj && typeof obj.content === 'string') return obj.content;
+  } catch (err) { /* 非 JSON（如 event 纯文本）：原样返回 */ }
+  return content;
+}
+
+/* 停止/出错的半截回复气泡：与正常 assistant 同构，meta 标注终态并按状态着色
+ * （后端 HistoryAdvisor 在用户停止/异常时把已生成的部分内容存为 stop/error 历史） */
+function buildEndedBubble(content, timeText, kind) {
+  const div = document.createElement('div');
+  div.className = 'msg assistant ended';
+  div.dataset.kind = kind;
+  const label = kind === 'stop' ? '已停止' : '出错';
+  const meta = '助手 · ' + label + (timeText ? ' · ' + escapeHtml(timeText) : '');
+  div.innerHTML = '<div class="msg-meta">' + meta + '</div><div class="bubble"></div>';
+  div.querySelector('.bubble').textContent = content;
+  return div;
+}
+
 /* 单条历史按 role 分发（与流式帧共用同一套形态） */
 function renderHistoryItem(h) {
   const time = formatTime(h.createTime);
-  if (h.role === 'user') return buildUserBubble(h.content, time);
+  if (h.role === 'user') return buildUserBubble(unwrapText(h.content), time);
   if (h.role === 'event') return buildEventLine(h.content);
   if (h.role === 'tool_call') return buildToolCard('call', h.content);
   if (h.role === 'tool') return buildToolCard('result', h.content);
-  return buildAssistantBubble(h.content, time);   // assistant 及未知 role 兜底
+  if (h.role === 'stop') return buildEndedBubble(unwrapText(h.content), time, 'stop');
+  if (h.role === 'error') return buildEndedBubble(unwrapText(h.content), time, 'error');
+  return buildAssistantBubble(unwrapText(h.content), time);   // assistant 及未知 role 兜底
 }
 
 /* 滚动到底部 */
@@ -241,7 +295,23 @@ function appendLocalUser(content) {
 
 /* ---------- 会话选择 ---------- */
 
-/* 点选会话：拉历史渲染；若该会话有进行中的流则自动接上（断线重连） */
+/* 空占位会话修正：后端 createSession 直接把新会话置 running + 随机 runId，
+ * 而"真在生成"的会话必然已有 user 历史（chat() 先存历史再置 running）。
+ * 故 running 且历史为空 = 空占位：本地清掉 running，避免绿点/禁输入/误接流 */
+function syncPlaceholder(s, histories) {
+  if (!s) return;
+  if (s.status === 'running' && !(histories && histories.length)) {
+    s.status = '';
+    s.runId = '';
+    s.placeholder = true;   // 挡住 refreshSessionStatus 把后端误置的 running 拉回来
+  } else if (histories && histories.length) {
+    s.placeholder = false;
+  }
+}
+
+/* 点选会话：拉历史渲染；若该会话确有进行中的流则自动接上（断线重连）。
+ * 接流必须以"历史非空"为前提——空占位会话（见 syncPlaceholder）虽然
+ * status=running 且带 runId，但后端并无真实生成流，接流只会干等 30s 超时 */
 async function selectSession(id) {
   if (state.streaming && state.currentId === id) return;   // 防重入
   stopStream();
@@ -249,18 +319,21 @@ async function selectSession(id) {
   renderSessions();
   const s = state.sessions.find((x) => x.id === id);
   document.getElementById('chat-title').textContent = s ? (s.title || '未命名会话') : '未命名会话';
-  setHeaderStatus(s);
-  /* 按目标会话状态重置输入区：仅 running 禁止提问，compile/stop/error/空 均可发 */
-  setSendingEnabled(!(s && s.status === 'running'));
+  let histories = [];
   try {
     const data = await api('/demo04/history?sessionId=' + encodeURIComponent(id));
-    renderMessages((data && data.histories) || []);
+    histories = (data && data.histories) || [];
   } catch (err) {
-    renderMessages([]);
     toast(err.message);
   }
+  syncPlaceholder(s, histories);
+  setHeaderStatus(s);
+  renderMessages(histories);
+  /* 输入区默认放开：真生成中的会话马上会被 openStream 重新禁掉，
+   * 空占位/已结束的会话则保持可发（僵尸 running 残留也不卡用户） */
+  setSendingEnabled(true);
   /* 断线重连：对话仍在进行（后端 stream 的 fromStart 会重放整段） */
-  if (s && s.status === 'running' && s.runId) {
+  if (s && s.status === 'running' && s.runId && histories.length) {
     openStream(id, s.runId);
   }
 }
@@ -286,8 +359,9 @@ async function sendMessage() {
   const input = document.getElementById('input-textarea');
   const content = input.value.trim();
   if (!content) return;
-  const s = state.sessions.find((x) => x.id === state.currentId);
-  if (s && s.status === 'running') {
+  /* 拦截只看本地是否有活跃流：status=running 可能是后端残留
+   * （僵尸会话/空占位），以它为拦会永久卡死该会话的发言 */
+  if (state.streaming) {
     toast('当前会话对话进行中，请等待完成后继续');
     return;
   }
@@ -363,11 +437,14 @@ async function openStream(sessionId, runId) {
         }
       }
     }
-    /* reader.done：服务器关流 = 对话结束（END 帧被后端过滤，关闭即结束信号） */
-    finishStream(sessionId);
+    /* reader.done：服务器关流 = 对话结束（END 帧被后端过滤，关闭即结束信号）。
+     * 主动停止时后端同样走 END 关流，用 stopRequested 区分乐观终态，
+     * 免得徽标先闪"已完成"再被状态接口校准回"已停止" */
+    finishStream(sessionId, state.stopRequested ? 'stopped' : undefined);
   } catch (err) {
     if (err.name === 'AbortError') return;   // 切会话主动中断，不置结束态
-    toast('流式连接失败：' + err.message);
+    /* 后端 30s 无数据会主动断流（残留 runId 恢复失败等），错误详情不跨 SSE 传递 */
+    toast('流式连接已断开，可直接重新发送消息');
     finishStream(sessionId);
   }
 }
@@ -493,13 +570,16 @@ async function stopGeneration() {
   }, 3000);
 }
 
-/* 流结束后向 /sessions/status 校准会话真实状态（compile/stop/error 以后端为准） */
+/* 流结束后向 /sessions/status 校准会话真实状态（compile/stop/error 以后端为准）。
+ * 空占位会话（placeholder=true）后端永远报 running——那正是误置的初始状态，
+ * 不校准，保留本地清空后的干净形态 */
 async function refreshSessionStatus(sessionId) {
   try {
     const st = await api('/demo04/sessions/status?sessionId=' + encodeURIComponent(sessionId));
     if (!st) return;
     const s = state.sessions.find((x) => x.id === sessionId);
     if (!s) return;
+    if (s.placeholder && st.status === 'running') return;
     s.status = st.status || s.status;
     s.runId = st.status === 'running' ? (st.runId || '') : '';
     if (state.currentId === sessionId) setHeaderStatus(s);
@@ -529,12 +609,13 @@ function stopStream() {
   setStreamUI(false);   // 按钮从"停止"恢复为"发送"
 }
 
-/* 更新本地会话为进行中并刷新侧栏 */
+/* 更新本地会话为进行中并刷新侧栏（真实开流即证明非空占位） */
 function updateSessionLive(sessionId, runId) {
   const s = state.sessions.find((x) => x.id === sessionId);
   if (s) {
     s.status = 'running';
     s.runId = runId;
+    s.placeholder = false;
   }
   renderSessions();
 }
@@ -648,6 +729,21 @@ function bindEvents() {
   });
 }
 
+/* 页面加载后对侧栏 running 会话做一次校准：并发拉历史区分
+ * "真在生成"（保留绿点）与"空占位"（清 running，不加绿点）。
+ * 只查 running 会话，通常 0~1 个，开销可忽略；静默失败保留原状态 */
+async function calibrateRunningSessions() {
+  const running = state.sessions.filter((s) => s.status === 'running');
+  if (!running.length) return;
+  await Promise.all(running.map(async (s) => {
+    try {
+      const data = await api('/demo04/history?sessionId=' + encodeURIComponent(s.id));
+      syncPlaceholder(s, (data && data.histories) || []);
+    } catch (err) { /* 校准失败保留原状态 */ }
+  }));
+  renderSessions();
+}
+
 async function init() {
   bindEvents();
   setSendingEnabled(true);   // 草稿态（未选会话）即可直接输入，发送时自动创建会话
@@ -659,6 +755,7 @@ async function init() {
     toast(err.message);
   }
   renderSessions();
+  calibrateRunningSessions();   // 后台校准，完成后自行重绘侧栏
 }
 
 init();

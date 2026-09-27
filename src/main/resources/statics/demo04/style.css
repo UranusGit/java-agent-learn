@@ -556,6 +556,23 @@ body {
   border-color: #C98A6B;
   opacity: 0.75;
 }
+
+/* 已停止/出错的半截回复气泡：meta 与左缘条按终态着色，
+ * 配色与顶栏状态徽标一致（stop 琥珀 / error 暖红） */
+.msg.assistant.ended[data-kind="stop"] .msg-meta { color: #8A6D3B; }
+
+.msg.assistant.ended[data-kind="stop"] .bubble {
+  border-left: 3px solid #E8DCC3;
+  padding-left: 12px;
+}
+
+.msg.assistant.ended[data-kind="error"] .msg-meta { color: #A3492F; }
+
+.msg.assistant.ended[data-kind="error"] .bubble {
+  border-left: 3px solid #E7C7B8;
+  padding-left: 12px;
+}
+
 /* ---------- 工具调用可视化（event / tool_call / tool） ---------- */
 
 /* 状态事件行（event）：居中小字，两侧渐隐横线 */
