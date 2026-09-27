@@ -183,18 +183,19 @@ graph TB
   - 结构/图表闸门全清：00 篇 ADR 表 3 行补列（check-md-structure 0 发现）；mermaid 4 处同行多级链拆行（00/12/14 篇，audit 0 error 0 warn）
   - **01 篇重写为注册制基线（45746fb）**：business 侧 = 公共宿主三件（`LineToolController` 泛化端点 `/demo05/business/{line}/tools/**`、`LineToolService` 执行分发、`LinePublishService` 公共自注册）+ `definition/` 目录每线一个声明类（`LineDefinition` record 契约 + `Da/Cs/KmLineDefinition`，执行器用方法引用挂接）+ `schema/JsonSchemas`（Schema 实体化构造）；platform 注册载荷携带 `systemPrompt`，`ChatService.resolveSystemPrompt` 的 switch 在步骤 6 删除改为注册表取——提示词从代码变注册数据；步骤 7/8 从"三件套手抄"改为"一份声明类"，新增验收项 6「注册制红利」；注释密度 28% 达标
   - **02 篇 ✅ 25%**、09 篇 ✅ 38%；03 篇基线口径修正（ChatService 提示词来源 = "01 步骤 6 注册表 → 03 控制面版本库"）+ 注释回补至 22%（进行中）
-- **续做清单（按序，2026-09-25 深夜更新进度）**：
-  1. ~~03 篇密度~~ / ~~05 篇~~（24%，差 2 行）/ ~~06 篇 ✅ 25%~~ / 00 结构 / 04 基线 / 09 地图 —— 均完成（commit 45746fb、f222e63、e70d0c0 及后续）
-  2. **07 篇密度 19%→25%**（差 ~29 行；缺口块：BucketRouter L110/resolve L367/doChat L409/指标门禁 L565/回滚编排 L728/查桶客户端 L175）
-  3. **08 篇密度 17%→25%**（差 ~46 行；缺口块：FaultController L133/RouteHealthTracker L241/主动探活 L848/tryRoute L648）
-  4. **10 篇密度 18%→25%**（差 ~60 行；缺口块：TaskTier 分档器 L131/SupplierKeys L502/KeySlot L722/tryRoute L1424）
-  5. **11 篇密度 16%→25%**（差 ~97 行，工作量最大；缺口块：CapabilityDirectory 种子 L526/L575/verifyAccess L699/开放凭证 L875+/SDK 门面 L1368；同时核对 hr 线表述与注册制基线一致性）
-  6. **12 篇密度 14%→25%**（差 ~50 行；缺口块：Scenario/Loader L209-275/ChaosController L324/watchdog L668）
-  7. 09 篇 §2 决策复盘补一条"为什么公共宿主+声明制而非按线复制"（代码地图已更新，复盘文字未加）
-  8. 每篇完成即 commit（前缀 `项目05注册制：`）；全部完成后双自检 + 密度终测 + 本卡收口 + 更新 CLAUDE.md 若有口径沉淀
-- **密度口径工具**：`/tmp/density05.py`（会话级，丢失重建：排除 package/import 行、行尾 `//` 计入、per-file + 合计）
+- **续做清单（2026-09-27 全部完成，本卡收口）**：
+  1. ~~03/05/06/00/04 基线/09 地图~~ ✅（commit 45746fb、f222e63、e70d0c0 及后续）
+     - 2026-09-27 密度复测曾修正：03=22%/04=19%/05=24% 未达——均已回补至 ≥25%
+  2. ~~07 篇~~ ✅ 25%（commit 25aef71，注册制基线链核查通过）；~~03~~ ✅（132ce48）；~~05~~ ✅（256abeb）
+  3. ~~08 篇~~ ✅ **27%**（2026-09-27 续补：FaultController record 契约/幂等清除/RouteHealthTracker 三态判定与滑窗/探活自限性/tryRoute 候选链/doForward 三动作同帧/simulateFault 2KB 断言锚/RecoverableStreamException）
+  4. ~~10 篇~~ ✅ **27%**（2026-09-27 续补：TaskTierClassifier 嗅探/proxy 归因上下文/两级路由 applyRoutes 拷贝合并/KeyPool 全套（轮询游标/滑窗读写分离/摘除退避/半开复位/借出轨迹）/候选链 v9/CostLongTailMonitor 长尾口径/continueChain 429 分叉）
+  5. ~~11 篇~~ ✅ **29%**（2026-09-27 补 ~118 行：AccessorRegistry 哈希查表/ApiKeyAuthWebFilter 双轨汇合/OpenAccessConfig 种子/CapabilityDirectory 存在性判定与卡片组装/7 卡种子角色注释/OpenCapabilityService 三段编排（校验→换证→透传）/OpenCredentialService HMAC 与 fail-closed 验签/SDK 三件套/HrAssistantController/SlaPolicy 三档/治理面吊销/评分闭环五出口）；**hr 过时对照已修**：L116/L117/L125 三处（"与 Da/Cs/Km Controller 同层并列"→ 注册制下无独立 Controller、公共宿主泛化承接；"Da/Cs/Km 既有业务服务类"→ LineToolService/LinePublishService 公共宿主）——其余 4 处"前缀纪律"类引用经核对与注册制基线一致，保留
+  6. ~~12 篇~~ ✅ **25%**（commit ed1828b + 2026-09-27 续补 4 行精确达线：染色边界约定/取数替换缝/watchdog 依赖面/容量门薄壳）
+  7. ~~09 篇 §2 复盘~~ ✅ 补 §2.8「为什么业务线用公共宿主+声明制而非按线复制」（锚 ADR-001 + 01 篇注册制基线；原核对节顺移 §2.9"八个决策"并同步 §2 标题/收尾/验收表三处"七个"→"八个"）
+  8. ~~双自检 + 密度终测~~ ✅（2026-09-27）：密度 **15 篇全部 ≥25%、整体 26.8%**（01=29/02=27/03=25/04=26/05=26/06=26/07=26/08=27/09=44/10=27/11=29/12=25）；check-md-structure 15 文件 **0 发现**；check-mermaid-audit 15 文件 **0 error/0 warning**。**提交方式变更：用户手动提交（2026-09-27 指令"最后我要自己手动提交到代码仓"），本会话遗留改动全部停在工作区未 commit**
+- **密度口径工具**：`/tmp/density05.py`（会话级，丢失重建：排除 package/import 行、行尾 `//` 计入、per-file + 合计；**精确匹配 ` ```java ` 围栏——前缀匹配会误吞 ` ```javascript ` 块（12 篇 k6 脚本曾误计）**）
 - **验收门槛（每篇）**：check-md-structure 0 发现 + check-mermaid-audit 0 发现 + java 注释密度 ≥25%（排除 package/import 行、含行尾注释的口径，/tmp/density05.py）+ ★ 标注与铁律八既有口径不变。
-- **状态**：🟡 进行中——01/02/09 达标，00 结构修复完成；续做从上清单第 1 项开始。
+- **状态**：✅ **收官（2026-09-27）**——15 篇密度全部 ≥25% + 双自检 0 发现 + 基线链核查完成（11 篇过时对照已修）+ 09 篇复盘补齐。改动停在工作区待用户手动提交（建议 commit message 前缀沿用 `项目05注册制：`）。用户可继续按 01 篇起步实践 demo05。
 
 ## 批次规划（建议执行顺序，可按用户指令跳批）
 

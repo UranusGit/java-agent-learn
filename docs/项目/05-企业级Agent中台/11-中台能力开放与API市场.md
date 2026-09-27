@@ -113,8 +113,8 @@ demo.demo05
 │   └── config/                              # 第一层：本包装配（每"微服务"包自带 config，无根级组装根）
 │       ├── OpenAccessConfig.java            # 步骤 1：接入方登记种子（partner-x）→ 4 整方法替换追加 hr 登记
 │       └── OpenCatalogConfig.java           # 步骤 2：目录上架种子（7 张卡）+ 观测示意值注入
-├── business/                                # 业务线包（Da/Cs/Km 已有，Hr 前缀类本篇平铺进既有功能目录——不建 hr 子包）
-│   ├── controller/                          # 第一层：业务线 HTTP 壳（与 Da/Cs/Km Controller 同层并列，/demo05/business/hr/**）
+├── business/                                # 业务线包（Da/Cs/Km 声明类 + 公共宿主已有，Hr 前缀类本篇平铺进既有功能目录——不建 hr 子包）
+│   ├── controller/                          # 第一层：业务线 HTTP 壳（Da/Cs/Km 无独立 Controller——公共宿主 LineToolController 泛化承接；hr 走 SDK 门面才需专属薄壳，/demo05/business/hr/**）
 │   │   └── HrAssistantController.java       # 步骤 5：hr 薄壳（chat/catalog）→ 7 类内追加 feedback
 │   ├── client/                              # 第一层：*Client 固定后缀即目录——SDK 对话门面（生产态 = agent-sdk jar）
 │   │   └── HrOpenAgentClient.java           # 步骤 5：门面主体（chat/catalog/启动自检）→ 7 类内追加 feedback
@@ -122,7 +122,7 @@ demo.demo05
 │   │   └── HrCredentialRefresher.java       # 步骤 4：10 分钟主动换证（daemon 调度线程 + AtomicReference 原子替换）
 │   ├── properties/                          # 第一层：*Properties 固定后缀即目录——声明式接入配置
 │   │   └── HrSdkProperties.java             # 步骤 4：声明式接入配置 record（demo05.business.hr.sdk.*，紧凑构造器缺省归一）
-│   ├── service/                             # 第一层：Da/Cs/Km 既有业务服务类（[01-最小Demo搭建.md] 建；本篇 Hr 类已全撤出、零改动）
+│   ├── service/                             # 第一层：公共宿主编排类（LineToolService/LinePublishService，[01-最小Demo搭建.md] 建；本篇 Hr 类零改动、不进此目录）
 │   └── config/                              # 第一层：本包装配
 │       └── HrSdkConfig.java                 # 步骤 4：@EnableConfigurationProperties 启用声明式配置绑定
 └── controlplane/                            # 控制面包（03 篇建的组件级一级包，本篇增补 SLA 分级三件）
@@ -209,17 +209,21 @@ public class AccessorRegistry {
 ```java
     /** HTTP 轨：API Key → 身份（先哈希再查表，比较成本与 Key 无关）。 */
     public Optional<Accessor> byApiKey(String apiKey) {
+        // 无头/匿名请求统一空 Optional：调用方（过滤器）把空值当"鉴权失败"一种形态处理
         if (apiKey == null) {
             return Optional.empty();
         }
+        // 两次 Map 跳转 O(1)：Key → 哈希 → id → 身份
         return Optional.ofNullable(accessors.get(accessorIdByApiKeyHash.get(sha256(apiKey))));
     }
 
+    /** SHA-256 十六进制摘要：注册表里只存哈希不存 Key 明文——表被日志/堆转储泄露也不泄钥。 */
     static String sha256(String value) {
         try {
             return HexFormat.of().formatHex(
                     MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception e) {
+            // 摘要失败 = 基础设施故障：直接炸而不是返回可碰撞的空/默认哈希
             throw new IllegalStateException(e);
         }
     }
@@ -271,6 +275,7 @@ public class ApiKeyAuthWebFilter implements WebFilter {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         String path = exchange.getRequest().getPath().value();
+        // 路径门槛：开放网关只拦 /demo05/open/**（业务口/管理口走各自的鉴权设施）
         if (!path.startsWith("/demo05/open/")) {
             return chain.filter(exchange);   // 非开放路径零干预
         }
@@ -278,14 +283,17 @@ public class ApiKeyAuthWebFilter implements WebFilter {
         ServerHttpRequest stripped = exchange.getRequest().mutate()
                 .headers(headers -> headers.remove(NS_HEADER))
                 .build();
+        // 不可变重建 exchange：WebFlux 的 request 不能原地改头，只能 mutate 出新实例替换
         ServerWebExchange cleanExchange = exchange.mutate().request(stripped).build();
         // ② API Key 鉴权（哈希查表，常量时间语义）；有效则身份进 Reactor Context（铁律：禁 ThreadLocal）
         Optional<Accessor> accessor = registry.byApiKey(
                 cleanExchange.getRequest().getHeaders().getFirst("X-Api-Key"));
+        // 验过才放行：身份进 Context 与链续传绑定（一次 contextWrite 完成）
         return accessor
                 .map(found -> chain.filter(cleanExchange)
                         .contextWrite(ctx -> ctx.put(Accessor.CONTEXT_KEY, found)))
                 .orElseGet(() -> {
+                    // 401 直接短路回写：不进任何下游 handler（fail-closed，不降级放行）
                     cleanExchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
                     return cleanExchange.getResponse().setComplete();
                 });
@@ -318,16 +326,21 @@ public class OpenAccessConfig {
     private final AccessorRegistry registry;
 
     public OpenAccessConfig(AccessorRegistry registry) {
+        // 只握登记表：本类是"种子数据播种器"，不做任何运行期鉴权
         this.registry = registry;
     }
 
+    /** 启动期播种接入方：学习态把"密钥表下发"固化为启动动作（生产态走控制面下发热更新）。 */
     @PostConstruct
     void seedAccessors() {
+        // 密钥只从环境变量读（硬性规则 9）：不进代码、不进配置文件、不进日志
         String partnerKey = System.getenv("DEMO05_PARTNER_API_KEY");
+        // 有密钥才登记：空配置 = 该接入方不存在（而非登记一个空身份）
         if (partnerKey != null) {
             registry.register(new Accessor("partner-x", "供应商X", "cs",
                     List.of("agent.chat"), ""), partnerKey, partnerKey);
         } else {
+            // 告警不炸：无密钥应用照常启动（开放轨缺席是可观测状态，不阻塞其他能力）
             LOG.warn("未配置 DEMO05_PARTNER_API_KEY：partner-x 接入方未登记（开放 HTTP 轨不可用）");
         }
     }
@@ -419,9 +432,9 @@ public class CapabilityDirectory {
 
     private static final double DEFAULT_SATISFACTION = 4.2;
 
-    private final Map<String, CardMeta> metas = new ConcurrentHashMap<>();
+    private final Map<String, CardMeta> metas = new ConcurrentHashMap<>();   // 两表并行：元数据与统计生命周期不同（市场维护 vs 观测刷新）
     private final Map<String, MarketStats> stats = new ConcurrentHashMap<>();
-    private final WebClient http = WebClient.create("http://localhost:8081");
+    private final WebClient http = WebClient.create("http://localhost:8081");   // 自环直查 toolhub：生产态换 registry-service 地址
 
     /** config 装配专用：上架种子。 */
     public void seed(Map<String, CardMeta> seed) {
@@ -439,6 +452,7 @@ public class CapabilityDirectory {
 ```java
     /** 全量上架能力（只含通过存在性校验的卡片）。 */
     public Mono<List<CapabilityCard>> market() {
+        // flatMap 并发查存在性再 collectList：TOOL 型要过 HTTP，同步 for 循环会 block EventLoop
         return Flux.fromIterable(metas.keySet())
                 .flatMap(this::cardIfListable)
                 .collectList();
@@ -447,15 +461,18 @@ public class CapabilityDirectory {
     /** 能力存在性：TOOL 型以注册中心为准（registry 说无，市场就不可见）；其余类型本地元数据即真相。 */
     public Mono<Boolean> contains(String capabilityId) {
         CardMeta meta = metas.get(capabilityId);
+        // 未上架：目录里没有直接 false（不用问注册中心）
         if (meta == null) {
             return Mono.just(false);
         }
+        // 非 TOOL 型：本地元数据即真相（CHAT/RETRIEVAL 没有注册中心可查）
         if (meta.type() != CapabilityCard.CapabilityType.TOOL) {
             return Mono.just(true);
         }
+        // 单查端点判定：404 映射 false（业务"无此物"）；连接拒绝走异常 fail-closed（注册中心挂了市场不误报有货）
         return http.get().uri("/demo05/toolhub/tools/{id}", capabilityId)
                 .retrieve()
-                .toBodilessEntity()
+                .toBodilessEntity()   // 只要状态码不要体：存在性判定只关心 200/404
                 .map(resp -> true)
                 .onErrorResume(WebClientResponseException.NotFound.class, e -> Mono.just(false));
     }
@@ -463,15 +480,17 @@ public class CapabilityDirectory {
     /** 是否 TOOL 型能力（本地元数据判定，步骤 3 组装 enabledTools 用）。 */
     public boolean isToolType(String capabilityId) {
         CardMeta meta = metas.get(capabilityId);
-        return meta != null && meta.type() == CapabilityCard.CapabilityType.TOOL;
+        return meta != null && meta.type() == CapabilityCard.CapabilityType.TOOL;   // 本地判定不过 HTTP：enabledTools 过滤是热路径（每对话都调）
     }
 
+    /** 存在性过滤 + 组卡：不可见能力在这里被丢弃（market 的谓词环节）。 */
     private Mono<CapabilityCard> cardIfListable(String capabilityId) {
         return contains(capabilityId)
                 .filter(Boolean::booleanValue)
                 .map(ok -> toCard(capabilityId, metas.get(capabilityId)));
     }
 
+    /** 元数据 + 观测统计 → 市场卡片（满意度本步默认值，评分回写步骤 7 才登场）。 */
     private CapabilityCard toCard(String capabilityId, CardMeta meta) {
         MarketStats s = stats.getOrDefault(capabilityId, new MarketStats(0.0, 0.0));
         return new CapabilityCard(capabilityId, meta.type(), meta.servedBy(), meta.description(),
@@ -507,6 +526,7 @@ import reactor.core.publisher.Mono;
 @RequestMapping("/demo05/open")
 public class OpenGatewayController {
 
+    /** 身份已在 ApiKeyAuthWebFilter 进 Reactor Context：端点零鉴权代码（横切收在过滤器）。 */
     private final CapabilityDirectory directory;
 
     public OpenGatewayController(CapabilityDirectory directory) {
@@ -516,7 +536,7 @@ public class OpenGatewayController {
     /** 能力目录（市场货架全景）。 */
     @GetMapping("/catalog")
     public Mono<List<CapabilityCard>> catalog() {
-        return directory.market();
+        return directory.market();   // 直通目录读路径：排序/过滤在 service（薄壳不加工）
     }
 }
 ```
@@ -542,27 +562,34 @@ public class OpenCatalogConfig {
     private final CapabilityDirectory directory;
 
     public OpenCatalogConfig(CapabilityDirectory directory) {
+        // 只握目录：本类是"上架播种器"，不做运行期存在性判定（那在 CapabilityDirectory.contains）
         this.directory = directory;
     }
 
+    /** 启动上架：市场元数据播种——此处只管"货架上有什么"，工具型在不在货运行时才判。 */
     @PostConstruct
     void seedCatalog() {
+        // 7 张卡与 04 篇注册种子同名：市场货架 = 注册中心工具组的商品化视图（同一批工具的两个视角）
+        // Map.of 上限 10 键值对：7 张卡恰好放得下，第 8 张起换 Map.ofEntries
         directory.seed(Map.of(
+                // CHAT 型：servedBy = 编排所在业务线；SILVER = 默认 SLA 档（步骤 6 起可被订阅覆盖）
                 "agent.chat", new CapabilityDirectory.CardMeta(
                         CapabilityCard.CapabilityType.CHAT, "cs",
-                        "多业务线对话入口（含工具编排）",
+                        "多业务线对话入口（含工具编排）",   // 货架文案面向接入方，不是内部注释
                         "https://docs.internal/capabilities/agent-chat", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 8.0))),
+                // TOOL 型：servedBy = 工具注册的业务线（在不在货运行时查 toolhub，此处不判）
                 "order-query", new CapabilityDirectory.CardMeta(
                         CapabilityCard.CapabilityType.TOOL, "cs",
                         "订单查询（客服线共享工具组）",
                         "https://docs.internal/capabilities/order-query", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 2.0))),
-                "ticket-create", new CapabilityDirectory.CardMeta(
+                "ticket-create", new CapabilityDirectory.CardMeta(   // 0.01/次 = 高频小动作定价（调用量最大、单价最低）
                         CapabilityCard.CapabilityType.TOOL, "cs",
                         "客服工单创建",
                         "https://docs.internal/capabilities/ticket-create", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("次", 0.01))),
+                // RETRIEVAL 型：编目概念（对话编排间接消费，不直接变工具参数）
                 "doc-search", new CapabilityDirectory.CardMeta(
                         CapabilityCard.CapabilityType.RETRIEVAL, "km",
                         "内部文档检索",
@@ -573,16 +600,19 @@ public class OpenCatalogConfig {
 同文件下半（种子的后三张卡 + 观测示意值注入）：
 
 ```java
+                // hr 线借 km 检索能力上架：servedBy 是能力宿主线，不是消费线（能力与业务线解耦）
                 "hr.policy-qa", new CapabilityDirectory.CardMeta(
                         CapabilityCard.CapabilityType.RETRIEVAL, "km",
                         "HR 政策问答（知识线检索能力打包）",
                         "https://docs.internal/capabilities/hr-policy-qa", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次问答", 3.0))),
+                // 12.0 千次 = 数据类能力最贵档：定价反映 SQL 上下文组装与审批成本（成本归因对账见 v6）
                 "sql-query", new CapabilityDirectory.CardMeta(
                         CapabilityCard.CapabilityType.TOOL, "da",
                         "只读 SQL 查询（SQL 工具组）",
                         "https://docs.internal/capabilities/sql-query", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 12.0))),
+                // 1.0 千次 = 元数据查询最便宜档：价格梯度本身是市场的产品决策
                 "schema-describe", new CapabilityDirectory.CardMeta(
                         CapabilityCard.CapabilityType.TOOL, "da",
                         "数据表结构查询",
@@ -590,10 +620,11 @@ public class OpenCatalogConfig {
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 1.0)))
         ));
         // 观测统计示意值（生产态 = v5 观测聚合任务定时刷新，判定函数不变）
+        // 只覆盖 4 个代表能力：未列出的能力取 0/0 默认（toCard 的 getOrDefault 兜底）
         directory.refreshStats(Map.of(
-                "agent.chat", new CapabilityDirectory.MarketStats(0.006, 0.02),
-                "order-query", new CapabilityDirectory.MarketStats(0.003, 0.05),
-                "hr.policy-qa", new CapabilityDirectory.MarketStats(0.008, -0.01),
+                "agent.chat", new CapabilityDirectory.MarketStats(0.006, 0.02),   // 0.006 = 0.6% 错误率（失败调用/总调用）
+                "order-query", new CapabilityDirectory.MarketStats(0.003, 0.05),   // trend30d 带符号：正值 = 调用上升趋势
+                "hr.policy-qa", new CapabilityDirectory.MarketStats(0.008, -0.01),   // 唯一负趋势示意：trend30d 是带符号的 30 天变化率
                 "sql-query", new CapabilityDirectory.MarketStats(0.012, 0.00)
         ));
     }
@@ -661,6 +692,7 @@ public class OpenCapabilityService {
             String message,
             List<String> capabilities   // 本次对话使用的能力（SDK = 声明集；HTTP 轨 = 请求方声明）
     ) {
+        // 紧凑构造器防御性处理：null 容错 + 不可变拷贝（契约类自己保证不变量，不依赖调用方自觉）
         public OpenChatRequest {
             capabilities = capabilities == null ? List.of() : List.copyOf(capabilities);
         }
@@ -673,10 +705,10 @@ public class OpenCapabilityService {
     /** gateway 凭证端点的请求/响应镜像（[02-LLM网关独立.md 步骤 4] CredentialController 契约）。 */
     record CredentialIssueRequest(String businessLine, String longTermKey) {}
 
-    record GatewayCredential(String value, long expiresAt) {}
+    record GatewayCredential(String value, long expiresAt) {}   // 镜像三件套之三：字段与被调方契约逐字对齐（不 import 对方类）
 
     private final CapabilityDirectory directory;
-    private final WebClient http = WebClient.create("http://localhost:8081");
+    private final WebClient http = WebClient.create("http://localhost:8081");   // 自环直调 platform/gateway：生产态换独立服务地址
 
     public OpenCapabilityService(CapabilityDirectory directory) {
         this.directory = directory;
@@ -688,6 +720,7 @@ public class OpenCapabilityService {
 ```java
     /** 已验身份的公共路径（两轨身份都经过滤器写入 Reactor Context 后由控制器调用）。 */
     public Flux<ServerSentEvent<String>> chatFor(Accessor accessor, OpenChatRequest request) {
+        // thenMany 串接三段：校验（Mono）通过才触发凭证交换与转发——校验失败短路，零副作用
         return verifyAccess(accessor, request)
                 .thenMany(issueInternalCredential(accessor.mappedLine())
                         .flatMapMany(credential -> forward(accessor, request, credential)));
@@ -699,14 +732,16 @@ public class OpenCapabilityService {
 ```java
     /** ① 订阅 + 目录校验（fail-closed）：声明能力 ⊆ 登记订阅，且目录（注册中心）认领。 */
     private Mono<Void> verifyAccess(Accessor accessor, OpenChatRequest request) {
+        // concatMap 逐个串行校验：第一个失败立即短路，不做无意义的后续查询
         return Flux.fromIterable(request.capabilities())
                 .concatMap(capabilityId -> {
+                    // 订阅校验先行：越权（403 FORBIDDEN）与不在目录（404 NOT_FOUND）语义分开
                     if (!accessor.allowedCapabilities().contains(capabilityId)) {
                         return Mono.error(new ResponseStatusException(
                                 HttpStatus.FORBIDDEN, "能力未订阅: " + capabilityId));
                     }
                     return directory.contains(capabilityId)
-                            .filter(Boolean::booleanValue)
+                            .filter(Boolean::booleanValue)   // filter(false) 变空：Mono 空语义复用为"业务不存在"
                             .switchIfEmpty(Mono.error(new ResponseStatusException(
                                     HttpStatus.NOT_FOUND, "能力不在目录: " + capabilityId)))
                             .then();
@@ -718,17 +753,20 @@ public class OpenCapabilityService {
     private Mono<GatewayCredential> issueInternalCredential(String mappedLine) {
         return http.post().uri("/demo05/gateway/credentials")
                 .contentType(MediaType.APPLICATION_JSON)
+                // 管理密钥现场从环境变量读：不落字段、不进日志
                 .bodyValue(new CredentialIssueRequest(mappedLine, System.getenv("GATEWAY_ADMIN_KEY")))
                 .retrieve()
-                .bodyToMono(GatewayCredential.class);
+                .bodyToMono(GatewayCredential.class);   // 镜像 record 接响应：字段对齐 02 篇签发契约
     }
 
     /** ③ 透传：Bearer 内部凭证 + 接入方前缀改写，SSE 流原样返回（delta 载荷不解析——网关是协议转发层）。 */
     private Flux<ServerSentEvent<String>> forward(Accessor accessor, OpenChatRequest request,
                                                   GatewayCredential credential) {
         return http.post().uri("/demo05/chat")
+                // 内部凭证放 Authorization：对内这就是一次普通平台调用（06 篇验签链自动生效）
                 .headers(h -> h.setBearerAuth(credential.value()))
                 .contentType(MediaType.APPLICATION_JSON)
+                // 会话键/用户键带接入方前缀：多接入方共用内部线时不串会话（06 篇 ns 隔离的开放版）
                 .bodyValue(new ChatRequestBody(
                         accessor.mappedLine(),
                         accessor.accessorId() + ":" + request.sessionId(),
@@ -742,7 +780,7 @@ public class OpenCapabilityService {
     /** 只有 TOOL 型能力进入 enabledTools（CHAT/RETRIEVAL 是编目概念，不直接变工具参数）。 */
     private List<String> enabledTools(OpenChatRequest request) {
         return request.capabilities().stream()
-                .filter(directory::isToolType)
+                .filter(directory::isToolType)   // 能力 ≠ 工具：CHAT/RETRIEVAL 由对话编排间接消费
                 .toList();
     }
 }
@@ -805,6 +843,7 @@ public class OpenGatewayController {
     /** 开放对话：HTTP 轨（X-Api-Key）与 SDK 轨（Bearer 开放凭证）在此汇合。★ 本步新增端点。 */
     @PostMapping(value = "/v1/agent/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> chat(@RequestBody OpenCapabilityService.OpenChatRequest body) {
+        // deferContextual：订阅时才读 Context（装配时读是空的——Context 是订阅时的链路属性）
         return Flux.deferContextual(ctx -> {
             Accessor accessor = ctx.getOrDefault(Accessor.CONTEXT_KEY, null);
             if (accessor == null) {
@@ -895,7 +934,7 @@ public class OpenCredentialService {
 
     private static final long TTL_MILLIS = 15 * 60 * 1000L;   // 与 v2 凭证同 TTL（ADR-007）
 
-    private final byte[] secret;
+    private final byte[] secret;   // HMAC 密钥字节串：构造器 requireNonNull 启动 fail-fast——无密钥不带病开轨
     private final AccessorRegistry registry;
 
     public OpenCredentialService(AccessorRegistry registry) {
@@ -911,7 +950,9 @@ public class OpenCredentialService {
     /** HMAC-SHA256 签名（十六进制——与 v2 CredentialVerifier 同手法）。 */
     private String sign(String payload) {
         try {
+            // 每次新建 Mac 实例：Mac 非线程安全，共享实例会串签名状态
             Mac mac = Mac.getInstance("HmacSHA256");
+            // 密钥只进 Mac：byte[] 无 toString 泄露面
             mac.init(new SecretKeySpec(secret, "HmacSHA256"));
             return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
         } catch (GeneralSecurityException e) {
@@ -928,18 +969,22 @@ public class OpenCredentialService {
         if (credential == null) {
             return java.util.Optional.empty();
         }
+        // 三段式拆解：accessorId.expiry.signature（点号分隔，段数不对即畸形）
         String[] parts = credential.split("\\.");
         if (parts.length != 3) {
             return java.util.Optional.empty();
         }
         String accessorId = parts[0];
         String expiry = parts[1];
+        // 先验签后看时间：被篡改的凭证不告诉它"你过期了"（不向伪造者泄露任何校验顺序信息）
         boolean signatureOk = MessageDigest.isEqual(
                 sign(accessorId + "." + expiry).getBytes(StandardCharsets.UTF_8),
                 parts[2].getBytes(StandardCharsets.UTF_8));
+        // 两种失败返回同一种空：验签方无法从响应区分"伪造"还是"过期"（防探测）
         if (!signatureOk || System.currentTimeMillis() > Long.parseLong(expiry)) {
             return java.util.Optional.empty();
         }
+        // 最小还原：凭证里只有 id，权限/订阅在登记表（凭证不背业务数据）
         return java.util.Optional.of(accessorId);
     }
 
@@ -947,7 +992,9 @@ public class OpenCredentialService {
     public OpenCredential issue(String accessorId, String longTermKey) {
         Accessor accessor = registry.byLongTermKey(accessorId, longTermKey)
                 .orElseThrow(() -> new SecurityException("接入方未登记或长期密钥错误"));
+        // TTL 从签发时刻起算：死线写进凭证本体，验签方无状态（不需要存储"签发过什么"）
         long expiresAt = System.currentTimeMillis() + TTL_MILLIS;
+        // 载荷最小化：只含 id + 死线，不塞权限/订阅（那些在登记表）
         String payload = accessor.accessorId() + "." + expiresAt;
         return new OpenCredential(payload + "." + sign(payload), expiresAt);
     }
@@ -960,9 +1007,11 @@ public class OpenCredentialService {
     /** SDK 轨：接入方 id + 长期密钥 → 身份（哈希字节常量时间比较，防时序侧信道）。★ 本步新增方法。 */
     public Optional<Accessor> byLongTermKey(String accessorId, String longTermKey) {
         Accessor accessor = accessors.get(accessorId);
+        // id 缺失与 key 为空同样返回空：不区分（防账号枚举探测）
         if (accessor == null || longTermKey == null) {
             return Optional.empty();
         }
+        // 双方都转字节再比：MessageDigest.isEqual 是常量时间比较——普通 equals 首字节命中即短路，会泄露"猜对几位"
         byte[] given = HexFormat.of().parseHex(sha256(longTermKey));
         byte[] stored = HexFormat.of().parseHex(accessor.longTermKeyHash());
         return MessageDigest.isEqual(given, stored)
@@ -972,7 +1021,7 @@ public class OpenCredentialService {
 
     /** 开放凭证验签后的身份回查（principal = accessorId）。★ 本步新增方法。 */
     public Optional<Accessor> byId(String accessorId) {
-        return Optional.ofNullable(accessors.get(accessorId));
+        return Optional.ofNullable(accessors.get(accessorId));   // 直接 get：登记表是唯一真相（无缓存/无二级表）
     }
 ```
 
@@ -1000,20 +1049,24 @@ public class OpenCredentialController {
     private final OpenCredentialService credentials;
 
     public OpenCredentialController(OpenCredentialService credentials) {
+        // 签发逻辑全在 service：controller 只做"SecurityException → 401"的 HTTP 映射
         this.credentials = credentials;
     }
 
     @PostMapping("/credentials")
     public Mono<ResponseEntity<?>> issue(@RequestBody IssueCredentialRequest req) {
+        // issue 是同步 HMAC 计算：fromCallable 适配成 Mono——订阅时才执行，不占 EventLoop
         return Mono.fromCallable(() -> credentials.issue(req.accessorId(), req.longTermKey()))
-                .map(ResponseEntity::ok)
+                .map(ResponseEntity::ok)   // 200 + 凭证体：SDK 拿到即用（无额外握手）
                 .onErrorResume(SecurityException.class, e -> Mono.just(
                         ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                                 .body(new OpenError(e.getMessage()))));
     }
 
+    /** 换证请求：长期密钥在此自证身份（本端点被过滤器白名单放行，不要求已持凭证）。 */
     public record IssueCredentialRequest(String accessorId, String longTermKey) {}
 
+    /** 错误体与正常体分开：401 语义在类型上可辨（接入方 SDK 好解析）。 */
     public record OpenError(String error) {}
 }
 ```
@@ -1071,6 +1124,7 @@ public class ApiKeyAuthWebFilter implements WebFilter {
             return chain.filter(stripped(exchange));   // 换证端点以长期密钥自证，白名单放行
         }
         ServerWebExchange cleanExchange = stripped(exchange);
+        // 白名单过完先剥头：换证端点也要干净（白名单 ≠ 免剥头）
         // ① API Key 轨（公网合作伙伴）：先哈希再查表
         Optional<Accessor> byKey = registry.byApiKey(
                 cleanExchange.getRequest().getHeaders().getFirst("X-Api-Key"));
@@ -1081,8 +1135,9 @@ public class ApiKeyAuthWebFilter implements WebFilter {
         // ② 开放凭证轨（内部业务线 SDK）：验签 → 还原 accessorId → 查登记表
         Optional<Accessor> byCredential = credentials
                 .verify(bearerToken(cleanExchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION)))
-                .flatMap(registry::byId);
+                .flatMap(registry::byId);   // 验签得 id 再查表：verify 只信签名，身份以登记表为准
         if (byCredential.isPresent()) {
+            // 两轨汇合点：无论从哪轨来，进 Context 的都是同一个 Accessor——下游零分叉
             return chain.filter(cleanExchange)
                     .contextWrite(ctx -> ctx.put(Accessor.CONTEXT_KEY, byCredential.get()));
         }
@@ -1099,14 +1154,14 @@ public class ApiKeyAuthWebFilter implements WebFilter {
         ServerHttpRequest request = exchange.getRequest().mutate()
                 .headers(headers -> headers.remove(NS_HEADER))
                 .build();
-        return exchange.mutate().request(request).build();
+        return exchange.mutate().request(request).build();   // 不可变重建：WebFlux 请求不能原地改头
     }
 
     /** "Bearer <token>" 取 token 段；无头/畸形返回 null（verify 对 null 一律 Optional.empty）。 */
     private String bearerToken(String authorization) {
         return authorization != null && authorization.startsWith("Bearer ")
                 ? authorization.substring("Bearer ".length())
-                : null;
+                : null;   // null 交给 verify 统一吞：畸形与缺失同语义
     }
 }
 ```
@@ -1125,10 +1180,12 @@ public class ApiKeyAuthWebFilter implements WebFilter {
         }
         String hrKey = System.getenv("DEMO05_HR_ACCESSOR_KEY");   // ★ 本步新增：hr 登记（SDK 轨种子）
         if (hrKey != null) {
+            // 第二参空串 = 不走 API Key 轨：hr 是内部业务线，只走 SDK 凭证轨
             registry.register(new Accessor("hr", "", "hr",
                     List.of("agent.chat", "order-query", "hr.policy-qa"), ""),
                     hrKey, hrKey);   // 学习态演示：长期密钥与 API Key 同源；生产态两者独立签发
         } else {
+            // 与 partner 同纪律：缺配置告警不炸（SDK 轨缺席可观测）
             LOG.warn("未配置 DEMO05_HR_ACCESSOR_KEY：hr 接入方未登记（SDK 轨不可用）");
         }
     }
@@ -1146,12 +1203,13 @@ import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** 声明式接入配置（前缀 demo05.business.hr.sdk）。生产态前缀由 SDK 品牌定（如 agent.sdk），机制相同。 */
-@ConfigurationProperties(prefix = "demo05.business.hr.sdk")
+@ConfigurationProperties(prefix = "demo05.business.hr.sdk")   // 声明式三行 yaml 接入：业务代码零硬编码
 public record HrSdkProperties(
         String accessorId,                  // 接入方身份（"hr"），对应开放网关登记表
         String longTermKey,                 // 长期密钥（换开放凭证用；业务代码永远不直接拿它调能力）
         List<CapabilityRef> capabilities    // 声明使用的能力（对应能力目录 capability id）
 ) {
+    /** 能力引用只带 id：声明最小契约，未来加参数不动行格式。 */
     public record CapabilityRef(String id) {}
 
     /** 紧凑构造器：缺省值在属性侧归一，消费方永远拿到合法对象。 */
@@ -1194,19 +1252,21 @@ public class HrCredentialRefresher {
     public record OpenCredentialView(String value, long expiresAt) {}
 
     private final HrSdkProperties props;
-    private final RestClient http = RestClient.create();
+    private final RestClient http = RestClient.create();   // 同步客户端只在启动线程/守护线程用（EventLoop 禁 block 的边界，见上方论证）
+    /** 凭证持有：AtomicReference 原子换新——读侧永不空窗（要么旧要么新）。 */
     private final AtomicReference<OpenCredentialView> current =
             new AtomicReference<>(new OpenCredentialView("", 0L));
 
     public HrCredentialRefresher(HrSdkProperties props) {
         this.props = props;
         try {
-            issue();
+            issue();   // 构造期首签：启动即持证（失败不炸——定时器 10 分钟后自动补签）
             LOG.info("开放凭证已签发 accessorId={} expiresAt={}",
                     props.accessorId(), current.get().expiresAt());   // 可观察出口①
         } catch (Exception e) {
             LOG.warn("首次凭证签发失败（10 分钟后自动重试）: {}", e.getMessage());
         }
+        // 固定频率调度：续期偶发变慢也不漂移节律（scheduleAtFixedRate 按"计划点"排程）
         REFRESHER.scheduleAtFixedRate(this::refreshSafe,
                 RENEW_EVERY.toMillis(), RENEW_EVERY.toMillis(), TimeUnit.MILLISECONDS);
     }
@@ -1217,7 +1277,7 @@ public class HrCredentialRefresher {
 ```java
     /** 当前有效凭证（业务代码不感知续期节奏）。 */
     public OpenCredentialView current() {
-        return current.get();
+        return current.get();   // 普通读即可：引用不可变，读到旧版/新版都是合法完整凭证
     }
 
     /** 换证：长期密钥 → 短期凭证，成功后原子替换。 */
@@ -1225,17 +1285,20 @@ public class HrCredentialRefresher {
         OpenCredentialView credential = http.post()
                 .uri("http://localhost:8081/demo05/open/credentials")
                 .contentType(MediaType.APPLICATION_JSON)
+                // 响应只取声明字段（镜像 record）：开放契约加字段不破坏旧 SDK
                 .body(new IssueRequest(props.accessorId(), props.longTermKey()), IssueRequest.class)
                 .retrieve()
                 .body(OpenCredentialView.class);
-        current.set(credential);
+        current.set(credential);   // 单次原子写：无"删旧再放新"的中间空窗
     }
 
+    /** 定时续期入口：异常全吞——调度线程的异常逃逸会终止后续所有调度。 */
     private void refreshSafe() {
         try {
             issue();
-            LOG.debug("开放凭证已续期 expiresAt={}", current.get().expiresAt());
+            LOG.debug("开放凭证已续期 expiresAt={}", current.get().expiresAt());   // 可观察出口②
         } catch (Exception e) {
+            // 失败沿用旧凭证：SDK 的失败不能变成业务的失败（距过期还有 5 分钟余量）
             LOG.warn("凭证续期失败，沿用旧凭证: {}", e.getMessage());
         }
     }
@@ -1262,7 +1325,7 @@ import org.springframework.context.annotation.Configuration;
 
 /** hr 线 SDK 客户端装配：声明式配置绑定（生产态 = agent-sdk jar 的 @AutoConfiguration）。 */
 @Configuration
-@EnableConfigurationProperties(HrSdkProperties.class)
+@EnableConfigurationProperties(HrSdkProperties.class)   // 显式启用绑定：学习态手开，生产态 jar 自动装配自带
 public class HrSdkConfig {
 }
 ```
@@ -1355,7 +1418,7 @@ public class HrOpenAgentClient {
 
     private final HrSdkProperties props;
     private final HrCredentialRefresher refresher;
-    private final WebClient http = WebClient.create("http://localhost:8081");
+    private final WebClient http = WebClient.create("http://localhost:8081");   // 学习态自环直连；生产态 base-url 走 properties 可配
 
     public HrOpenAgentClient(HrSdkProperties props, HrCredentialRefresher refresher) {
         this.props = props;
@@ -1373,16 +1436,21 @@ public class HrOpenAgentClient {
             return Flux.error(new IllegalStateException(
                     "尚无有效开放凭证（签发失败待重试）——检查接入方登记与长期密钥配置"));
         }
+        // 走开放网关协议入口（不是内部 /demo05/chat）：合作伙伴视角的同一条路径
         return http.post().uri("/demo05/open/v1/agent/chat")
+                // 每次请求读当前凭证：续期在 SDK 内部节律里，业务零感知
                 .headers(h -> h.setBearerAuth(refresher.current().value()))
                 .contentType(MediaType.APPLICATION_JSON)
+                // 能力声明由 SDK 从配置转译：业务方只给对话三要素，不拼 capabilities
                 .bodyValue(new HrChatRequest(sessionId, userId, message, declaredIds()))
                 .retrieve()
+                // SSE 流直通：SDK 不解析 delta（与网关同一转发纪律）
                 .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {});
     }
 
     /** 能力目录（市场自助：搜得到、看得到 SLA 与价格）。 */
     public Mono<List<CapabilityCardView>> catalog() {
+        // 镜像 record 反序列化：接入方只见自己的类型（不 import open 包任何类）
         return http.get().uri("/demo05/open/catalog")
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<List<CapabilityCardView>>() {});
@@ -1397,17 +1465,20 @@ public class HrOpenAgentClient {
                         .map(HrOpenAgentClient.CapabilityCardView::capabilityId)
                         .take(SELF_CHECK_TIMEOUT)
                         .collectList()
+                        // 启动主线程 block 且有界（5s 上限）：不碰 EventLoop、不无限等
                         .block(SELF_CHECK_TIMEOUT)
                         .stream()
                         .noneMatch(realId -> realId.equals(id)))
                 .toList();
         if (!unknown.isEmpty()) {
+            // 抛错沿 ApplicationReadyEvent 传播出 run()：应用直接退出——fail-fast，错误信息直指拼写/上架
             throw new IllegalStateException(
                     "声明的能力不在能力目录: " + unknown + "（capability id 拼写不一致或能力未上架）");
         }
-        LOG.info("能力目录校验通过：{}", declaredIds());
+        LOG.info("能力目录校验通过：{}", declaredIds());   // 观察出口：启动日志可证自检真跑过
     }
 
+    /** 声明能力 id 列表（CapabilityRef → String 投影，chat 与自检共用）。 */
     private List<String> declaredIds() {
         return props.capabilities().stream()
                 .map(HrSdkProperties.CapabilityRef::id)
@@ -1438,7 +1509,7 @@ import reactor.core.publisher.Mono;
 
 /** hr 线助手：经 SDK 风格客户端接入中台（薄壳——拆分时随 agent-sdk 依赖整体搬走）。 */
 @RestController
-@RequestMapping("/demo05/business/hr")
+@RequestMapping("/demo05/business/hr")   // 业务线统一路由前缀（/demo05/business/<线>）
 public class HrAssistantController {
 
     private final HrOpenAgentClient openAgent;   // 只用本包 service——新业务线的接入形态
@@ -1447,16 +1518,19 @@ public class HrAssistantController {
         this.openAgent = openAgent;
     }
 
+    /** SSE 对话端点：直接透传 SDK 的流（薄壳不加工——拆 SDK 时本类零改动）。 */
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> chat(@RequestBody ChatRequest req) {
         return openAgent.chat(req.sessionId(), req.userId(), req.message());
     }
 
+    /** 目录端点：hr 侧也能自助查货架（市场"搜得到"承诺的接入方视角）。 */
     @GetMapping("/catalog")
     public Mono<List<HrOpenAgentClient.CapabilityCardView>> catalog() {
         return openAgent.catalog();
     }
 
+    /** hr 线自己的请求契约：与 open 包契约解耦（跨包零 Java 依赖）。 */
     public record ChatRequest(String sessionId, String userId, String message) {}
 }
 ```
@@ -1612,8 +1686,9 @@ public class SlaPolicy {
     /** 网关排队优先级（越大越先出队；铜牌高峰时降为负值即可被抢占）。 */
     public int queuePriority(String ns, SlaTier tier) {
         return switch (tier) {
-            case GOLD -> 100;
+            case GOLD -> 100;   // 金牌最高优先：switch 是 SLA 承诺的字面表达
             case SILVER -> 50;
+            // 铜牌动态：容量紧张时负优先级 = 排队末位让行（SLA 分级的核心数值）
             case BRONZE -> underCapacityPressure() ? -10 : 10;
         };
     }
@@ -1633,6 +1708,7 @@ public class SlaPolicy {
     /** 容量压力开关：单写多读的 volatile 最简正确形态（治理面写入；生产态 = 订阅 v5 观测指标自动翻转）。 */
     private volatile boolean capacityPressure = false;
 
+    /** 压力开关写入：唯一写入口（学习态经 MarketPolicyController，生产态由压力探测器翻转）。 */
     public void setCapacityPressure(boolean on) {
         this.capacityPressure = on;
     }
@@ -1641,6 +1717,7 @@ public class SlaPolicy {
         return capacityPressure;
     }
 
+    /** 语义化读名：策略方法读"是否压力中"而不是裸字段（可读性缝，与 capacityPressure() 同值）。 */
     private boolean underCapacityPressure() {
         return capacityPressure;
     }
@@ -1673,6 +1750,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/demo05/controlplane/policy")
 public class MarketPolicyController {
 
+    /** 只依赖本包 sla/：与 open 包解耦在包边界成立（不 import open 类）。 */
     private final SlaPolicy slaPolicy;
 
     public MarketPolicyController(SlaPolicy slaPolicy) {
@@ -1682,8 +1760,9 @@ public class MarketPolicyController {
     /** 三档参数巡检（运维核对 / 接入方自助查询"我买的档位享什么"）。 */
     @GetMapping("/market/sla")
     public Map<String, Object> sla(@RequestParam SlaTier tier, @RequestParam String ns) {
+        // 五元组一次看全：巡检端点 = 策略参数 + 当前压力的快照（演练断言逐项对照它）
         return Map.of(
-                "tier", tier,
+                "tier", tier,   // 原样回显档位：调用方核对服务端解析正确
                 "queuePriority", slaPolicy.queuePriority(ns, tier),
                 "shouldDegradeTier", slaPolicy.shouldDegradeTier(ns, tier),
                 "quotaGuards", slaPolicy.quotaGuards(ns, tier),
@@ -1693,7 +1772,7 @@ public class MarketPolicyController {
     /** 容量压力开关（生产态：订阅 v5 观测指标自动翻转——12 篇容量模型的数据源）。 */
     @PostMapping("/market/sla/pressure/{onOff}")
     public Map<String, Boolean> pressure(@PathVariable String onOff) {
-        slaPolicy.setCapacityPressure("on".equals(onOff));
+        slaPolicy.setCapacityPressure("on".equals(onOff));   // on/off 路径参数：运维 curl 友好，不用构造 JSON 体
         return Map.of("capacityPressure", slaPolicy.capacityPressure());
     }
 }
@@ -1706,6 +1785,7 @@ public class MarketPolicyController {
 ```java
     /** 吊销 API Key：哈希表摘除，下一次请求即 401（<1min 生效，验收口径）。★ 本步新增方法。 */
     public void revokeApiKey(String apiKey) {
+        // 按 Key 哈希摘除：O(1) 且不遍历整表（不暴露"哪把 Key 属于谁"）
         accessorIdByApiKeyHash.remove(sha256(apiKey));
     }
 ```
@@ -1730,6 +1810,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/demo05/open/management")
 public class OpenAccessAdminController {
 
+    /** 登记表直握：吊销就是表操作（学习态无缓存层，摘除即生效）。 */
     private final AccessorRegistry accessors;
 
     public OpenAccessAdminController(AccessorRegistry accessors) {
@@ -1740,10 +1821,11 @@ public class OpenAccessAdminController {
     @PostMapping("/accessors/{accessorId}/revoke-key")
     public Map<String, String> revoke(@PathVariable String accessorId,
                                       @RequestBody RevokeRequest req) {
-        accessors.revokeApiKey(req.apiKey());
+        accessors.revokeApiKey(req.apiKey());   // 摘除即 401：下一次请求验证（验收口径 <1min）
         return Map.of("revoked", accessorId);
     }
 
+    /** Key 走请求体不进 URL：URL 会进访问日志（泄露面控制）。 */
     public record RevokeRequest(String apiKey) {}
 }
 ```
@@ -1811,6 +1893,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
         if (meta == null) {
             throw new IllegalArgumentException("能力不在目录: " + capabilityId);
         }
+        // merge + 指数滑动：新评分权重 0.1——单条评价打不穿历史（4.2 分一次点踩约跌到 3.88）
         satisfaction.merge(capabilityId, upvote ? 5.0 : 1.0,
                 (oldValue, fresh) -> oldValue * (1 - FEEDBACK_ALPHA) + fresh * FEEDBACK_ALPHA);
         return toCard(capabilityId, meta);
@@ -1839,6 +1922,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
     /** 能力评价（HTTP 轨点赞/点踩透传——市场评分闭环的数据源之一）。★ 本步新增方法与 record。 */
     @PostMapping("/v1/feedback")
     public Mono<Void> feedback(@RequestBody FeedbackRequest req) {
+        // fromRunnable 适配同步副作用：包成 Mono（订阅才执行，链路里可组合）
         return Mono.fromRunnable(() -> directory.recordFeedback(req.capabilityId(), req.upvote()));
     }
 
@@ -1855,7 +1939,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
                 .bodyValue(new HrFeedbackRequest(capabilityId, upvote))
                 .retrieve()
                 .toBodilessEntity()
-                .then();
+                .then();   // 只关心送达不关心响应体：打分是火后不管
     }
 
     /** 评价请求的镜像 record（/demo05/open/v1/feedback 契约）。 */
@@ -1868,7 +1952,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
     /** hr 轨评分透传端点。★ 本步新增方法与 record。 */
     @PostMapping("/feedback")
     public Mono<Void> feedback(@RequestBody FeedbackRequest req) {
-        return openAgent.feedback(req.capabilityId(), req.upvote());
+        return openAgent.feedback(req.capabilityId(), req.upvote());   // 透传门面：薄壳不加工
     }
 
     public record FeedbackRequest(String capabilityId, boolean upvote) {}
