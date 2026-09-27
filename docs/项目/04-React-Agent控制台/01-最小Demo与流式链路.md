@@ -17,25 +17,25 @@
 ```mermaid
 flowchart LR
     subgraph TABLE["你的餐桌 · 前端"]
-        U["点单<br/>POST /demo04/chat"]
-        SCREEN["出餐口叫号屏<br/>GET /demo04/chat/stream"]
+        U["你：点单"]
+        SCREEN["出餐口叫号屏<br/>盯着看菜一步步做好"]
     end
-    subgraph SHOP["餐厅 · demo.demo04（8081）"]
-        WC["前台 ChatController<br/>收单 · 秒回小票"]
-        S["调度 ChatService<br/>登记订单 · 点火"]
-        K["后厨 DeepSeek<br/>冷流后台生成"]
+    subgraph SHOP["餐厅 · 后端"]
+        WC["前台 ChatController<br/>接单 · 秒发小票"]
+        S["调度 ChatService<br/>登记订单 · 点火后厨"]
+        K["后厨 DeepSeek<br/>照单做菜（慢工细活）"]
     end
-    subgraph PASS["传菜口 · Redis Stream"]
-        BELT["传菜带 chunk:{sessionId}:{runId}<br/>逐帧上菜 · 写入即持久"]
-        BELL["退单铃<br/>semaphore:control:stop"]
+    subgraph PASS["传菜口 · 中转台"]
+        BELT["传菜带 Redis Stream<br/>每好一道上一道 · 全程留档可回看"]
+        BELL["退单铃 Pub/Sub<br/>一响全店都听得见"]
     end
-    U -->|"① 点单，秒回小票 runId"| WC
+    U -->|"① 点单，秒拿小票"| WC
     WC --> S
-    S -->|"② 点火冷流"| K
-    K -->|"③ 每出一句话写一帧"| BELT
-    BELT -->|"④ 逐帧端上桌"| SCREEN
-    U -.->|"⑤ 不想吃，按退单铃"| BELL
-    BELL -.->|"⑥ 句柄表定位，熄火"| K
+    S -->|"② 点火后厨，不等菜"| K
+    K -->|"③ 每好一道就上"| BELT
+    BELT -->|"④ 逐道端上桌"| SCREEN
+    U -.->|"⑤ 不想要了，按铃"| BELL
+    BELL -.->|"⑥ 找到那口灶，熄火"| K
     style TABLE fill:#e3f2fd
     style SHOP fill:#fff9c4
     style PASS fill:#e8f5e9
@@ -225,11 +225,11 @@ Netty started on port 8081
 
 ```mermaid
 flowchart LR
-    C["契约 JSON 素净<br/>record 只装业务字段，不带 type"]
-    S["流读路径（本篇）<br/>Redis Stream 每帧自带 role 字段"]
-    D["库读路径（02 篇）<br/>history 表每行自带 role 列"]
-    FE["信封 type<br/>前端按 type 分发渲染"]
-    TM["单态反序列化<br/>→ toMessage() 重建 SDK 消息"]
+    C["契约 JSON：素净<br/>只装业务字段，不背身份标签"]
+    S["流读路径（本篇）<br/>每一帧自带 role 字段"]
+    D["库读路径（02 篇）<br/>每一行自带 role 列"]
+    FE["信封 type<br/>前端照 type 分发渲染"]
+    TM["按 role 认出角色<br/>重建为 SDK 消息"]
     C --> S
     C --> D
     S -->|"role 喂给信封 type"| FE
@@ -496,23 +496,23 @@ mvn compile
 
 往下读 `RedisUtils` 代码前，先点破一句只活在注释里的妙处：读端 `doOnComplete` 里有一行 `redis.delete(key)`——**最后一个观看者负责收尸**。流读到 END 就算散场，这条 key 再没人需要，谁读到收口谁顺手把它删掉，Redis 里不留一地瓜子皮。没有这行，每个看过的流 key 都会躺到 TTL 过期才被清，白白占着内存。
 
-停止链也先在脑子里放一遍再读代码——它的精髓是**广播而不是点对点**：多实例部署下，按退单铃的你不一定连着持有句柄的那个节点，所以信号进 Pub/Sub 频道喊一嗓子，谁拿着句柄谁动手：
+停止链也先在脑子里放一遍再读代码——它的精髓是**广播而不是点对点**：多实例部署下，按退单铃的你不一定连着持有句柄的那个节点，所以信号进 Pub/Sub 频道喊一嗓子，谁拿着句柄谁动手。另外，听广播的耳朵必须打不聋——订阅一旦断了停止链就全店失聪，所以监听端带指数退避无限重试自愈（你读代码时会看到那行 `retryWhen`）：
 
 ```mermaid
 sequenceDiagram
-    participant U as 你（退单）
-    participant C as ChatController
-    participant P as Pub/Sub 频道 semaphore:control:stop
-    participant L as RedisUtils 监听者
-    participant G as 后厨冷流
+    participant U as 你（想撤单）
+    participant W as 前台（stop 端点）
+    participant P as 店内广播（Pub/Sub）
+    participant L as 经理（句柄持有者）
+    participant K as 后厨（冷流）
 
-    U->>C: ① GET /demo04/chat/stop?sessionId&runId
-    C->>P: ② stopRunner：publish runner key（广播）
-    P-->>L: ③ 谁持有这个句柄谁收到
-    L->>L: ④ 句柄出表（防重复 dispose）
-    L->>G: ⑤ dispose()：后厨熄火
-    G-->>L: ⑥ doFinally：writeEnd(END) + 收尾
-    Note over P,G: 订阅断了停止链就聋了——listenStop 带<br/>指数退避无限重试，必须自愈
+    U->>W: ① 报小票号：这道菜不做了
+    W->>P: ② 广播全店：这单撤了
+    P-->>L: ③ 登记簿里有这单的经理响应
+    L->>L: ④ 登记销号（防重复撤单）
+    L->>K: ⑤ 熄火停菜
+    K-->>L: ⑥ 传菜口宣布"本单到此"，收尾
+    Note over P,K: 为什么广播不点对点：你不知道这单<br/>在哪家分店做——广播保证喊得应
 ```
 
 链路全景（本步验证的就是这条线）：
