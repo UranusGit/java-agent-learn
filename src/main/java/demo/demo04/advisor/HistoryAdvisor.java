@@ -1,7 +1,11 @@
 package demo.demo04.advisor;
 
 import demo.demo04.content.RoleContent;
+import demo.demo04.dto.AssistantAgentEvent;
+import demo.demo04.dto.ErrorAgentEvent;
+import demo.demo04.dto.StopAgentEvent;
 import demo.demo04.service.HistoryService;
+import demo.demo04.utils.JsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClientMessageAggregator;
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -36,12 +40,12 @@ public class HistoryAdvisor implements StreamAdvisor {
                 })
                 .doOnCancel(() -> {
                     if (!buffer.isEmpty()) {
-                        history.addHistory(sessionId, buffer.toString(), RoleContent.assistant.name());
+                        history.addHistory(sessionId, JsonUtils.json(new StopAgentEvent(buffer.toString())), RoleContent.stop.name());
                     }
                 })
                 .doOnError(error -> {
                     if (!buffer.isEmpty()) {
-                        history.addHistory(sessionId, buffer.toString(), RoleContent.assistant.name());
+                        history.addHistory(sessionId, JsonUtils.json(new ErrorAgentEvent(buffer.toString())), RoleContent.error.name());
                     }
                 });
 
@@ -49,7 +53,7 @@ public class HistoryAdvisor implements StreamAdvisor {
             String result = resp.chatResponse().getResult().getOutput().getText();
             if (!resp.chatResponse().hasToolCalls()) {
                 log.info("开始存入数据库，模型的响应结果   {}", result);
-                history.addHistory(sessionId, result, RoleContent.assistant.name());
+                history.addHistory(sessionId, JsonUtils.json(new AssistantAgentEvent(result)), RoleContent.assistant.name());
             }
         });
     }

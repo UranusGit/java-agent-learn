@@ -2,7 +2,7 @@ package demo.demo04.utils;
 
 import demo.demo04.content.KeyContent;
 import demo.demo04.content.RoleContent;
-import demo.demo04.dto.AgentEvent;
+import demo.demo04.dto.StreamEvent;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
@@ -68,14 +68,11 @@ public class RedisUtils {
         redis.expire(key, Duration.ofMinutes(10)).subscribe();
     }
 
-    public Flux<AgentEvent> subscribe(String sessionId, String runId) {
+    public Flux<StreamEvent> subscribe(String sessionId, String runId) {
         String key = getChunkKey(sessionId, runId);
         return StreamReceiver.create(factory)
                 .receive(StreamOffset.fromStart(key))
-                .map(chunk -> AgentEvent.builder()
-                        .type(chunk.getValue().get("role"))
-                        .content(chunk.getValue().get("chunk"))
-                        .build())
+                .map(chunk -> new StreamEvent(chunk.getValue().get("chunk"), chunk.getValue().get("role")))
                 .takeUntil(event -> KeyContent.END_KEY.equals(event.content()))
                 .filter(event -> !KeyContent.END_KEY.equals(event.content()))
                 .doOnComplete(() -> redis.delete(key).subscribe())

@@ -1,10 +1,13 @@
 package demo.demo04.advisor;
 
 import demo.demo04.content.RoleContent;
+import demo.demo04.dto.ToolAgentEvent;
+import demo.demo04.dto.ToolCallAgentEvent;
 import demo.demo04.service.HistoryService;
 import demo.demo04.utils.JsonUtils;
 import demo.demo04.utils.RedisUtils;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -46,15 +49,15 @@ public class ToolCallingHistoryManager implements ToolCallingManager {
         sendEvent("开始调用工具", RoleContent.event.name(), sessionId, runId);
 
         // 存"工具调用请求"意图（请求侧）——与下面的 tool 结果靠 id 配对
-        sendEvent(JsonUtils.json(chatResponse.getResult().getOutput().getToolCalls()),
-                RoleContent.tool_call.name(), sessionId, runId);
+        List<AssistantMessage.ToolCall> calls = chatResponse.getResult().getOutput().getToolCalls();
+        sendEvent(JsonUtils.json(new ToolCallAgentEvent(calls)), RoleContent.tool_call.name(), sessionId, runId);
 
         ToolExecutionResult toolExecutionResult = manager.executeToolCalls(prompt, chatResponse);
 
         // 只取末尾本轮新产生的 ToolResponseMessage，
         //   不再 for 全量遍历 conversationHistory（多轮循环时会重复入库旧结果）
         if (toolExecutionResult.conversationHistory().getLast() instanceof ToolResponseMessage resp) {
-            sendEvent(JsonUtils.json(resp.getResponses()), RoleContent.tool.name(), sessionId, runId);
+            sendEvent(JsonUtils.json(new ToolAgentEvent(resp.getResponses())), RoleContent.tool.name(), sessionId, runId);
         }
         return toolExecutionResult;
     }

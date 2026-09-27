@@ -1,8 +1,8 @@
 package demo.demo04.controller;
 
-import demo.demo04.dto.AgentEvent;
 import demo.demo04.dto.ChatReq;
 import demo.demo04.dto.Result;
+import demo.demo04.dto.StreamEvent;
 import demo.demo04.service.ChatService;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.*;
@@ -18,16 +18,16 @@ public class ChatController {
     }
 
     @PostMapping
-    private Result<String> chat(@RequestBody ChatReq req) {
+    public Result<String> chat(@RequestBody ChatReq req) {
         String sessionId = req.sessionId();
         String content = req.content();
         return Result.success(service.chat(sessionId, content));
     }
 
     @GetMapping("/stream")
-    public Flux<ServerSentEvent<AgentEvent>> stream(@RequestParam("sessionId") String sessionId, @RequestParam("runId") String runId) {
+    public Flux<ServerSentEvent<StreamEvent>> stream(@RequestParam("sessionId") String sessionId, @RequestParam("runId") String runId) {
         return service.stream(sessionId, runId)
-                .map(event -> ServerSentEvent.<AgentEvent>builder()
+                .map(event -> ServerSentEvent.<StreamEvent>builder()
                         .data(event).build());
     }
 

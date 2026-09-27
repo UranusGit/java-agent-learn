@@ -5,5 +5,7 @@ public enum RoleContent {
     assistant,
     tool,
     event,
+    stop,
+    error,
     tool_call
 }

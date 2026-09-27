@@ -2,21 +2,16 @@ package demo.demo04.service;
 
 import demo.demo04.content.RoleContent;
 import demo.demo04.content.SessionStatus;
-import demo.demo04.dto.AgentEvent;
-import demo.demo04.dto.HistoriesResp;
+import demo.demo04.dto.*;
 import demo.demo04.utils.IdUtils;
 import demo.demo04.utils.JsonUtils;
 import demo.demo04.utils.RedisUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.ToolResponseMessage;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.stereotype.Service;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
-import tools.jackson.core.type.TypeReference;
 
 import java.util.List;
 import java.util.Map;
@@ -46,7 +41,7 @@ public class ChatService {
         HistoriesResp histories = history.histories(sessionId);
 
         // 数据库中增加历史记录
-        history.addHistory(sessionId, content, RoleContent.user.name());
+        history.addHistory(sessionId, JsonUtils.json(new UserAgentEvent(content)), RoleContent.user.name());
         log.info("开始存入数据库，用户的问题");
         // 修改会话状态
         session.updateStatus(sessionId, SessionStatus.running.name(), runId);
@@ -60,7 +55,7 @@ public class ChatService {
     /**
      * 流式获取正在输出的结果
      */
-    public Flux<AgentEvent> stream(String sessionId, String runId) {
+    public Flux<StreamEvent> stream(String sessionId, String runId) {
         return redis.subscribe(sessionId, runId);
     }
 
@@ -74,29 +69,25 @@ public class ChatService {
                 .stream()
                 .filter(history -> RoleContent.user.name().equals(history.role())
                         || RoleContent.assistant.name().equals(history.role())
+                        || RoleContent.stop.name().equals(history.role())
+                        || RoleContent.error.name().equals(history.role())
                         || RoleContent.tool.name().equals(history.role())
                         || RoleContent.tool_call.name().equals(history.role())
                 )
                 .map(history -> {
-                    if (RoleContent.tool.name().equals(history.role())) {
-                        return ToolResponseMessage.builder()
-                                .responses(JsonUtils.getObj(history.content(), new TypeReference<>() {
-                                }))
-                                .build();
-                    } else if (RoleContent.user.name().equals(history.role())) {
-                        return UserMessage.builder()
-                                .text(history.content())
-                                .build();
-                    } else if (RoleContent.tool_call.name().equals(history.role())) {
-                        return AssistantMessage.builder()
-                                .toolCalls(JsonUtils.getObj(history.content(), new TypeReference<>() {
-                                }))
-                                .build();
-                    } else {
-                        return (Message) AssistantMessage.builder()
-                                .content(history.content())
-                                .build();
-                    }
+                    // String 转回枚举；switch 的选择器是枚举后，case 就能写常量名
+                    RoleContent role = RoleContent.valueOf(history.role());
+                    return switch (role) {
+                        case user -> JsonUtils.getObj(history.content(), UserAgentEvent.class).toMessage();
+                        case assistant -> JsonUtils.getObj(history.content(), AssistantAgentEvent.class).toMessage();
+                        case stop -> JsonUtils.getObj(history.content(), StopAgentEvent.class).toMessage();
+                        case error -> JsonUtils.getObj(history.content(), ErrorAgentEvent.class).toMessage();
+                        case tool -> JsonUtils.getObj(history.content(), ToolAgentEvent.class).toMessage();
+                        case tool_call -> JsonUtils.getObj(history.content(), ToolCallAgentEvent.class).toMessage();
+                        // case event 不可能出现：上面 filter 已把 event 挡掉；
+                        // 枚举 switch 表达式覆盖全部常量即视为穷尽，无需 default
+                        default -> throw new IllegalStateException("event 不喂模型");
+                    };
                 })
                 .toList();
     }
