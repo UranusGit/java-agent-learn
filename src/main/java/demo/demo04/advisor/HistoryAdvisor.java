@@ -23,7 +23,28 @@ public class HistoryAdvisor implements StreamAdvisor {
     public Flux<ChatClientResponse> adviseStream(ChatClientRequest request, StreamAdvisorChain chain) {
         String sessionId = (String) request.context().get("sessionId");
 
-        Flux<ChatClientResponse> inner = chain.nextStream(request);
+        // 每次请求调用一次本方法：buffer 是方法局部变量，随请求新建，
+        // 单例 bean 也不会串请求
+        StringBuilder buffer = new StringBuilder();
+
+        Flux<ChatClientResponse> inner = chain.nextStream(request)
+                .doOnNext(resp -> {
+                    String chunk = resp.chatResponse().getResult().getOutput().getText();
+                    if (chunk != null) {
+                        buffer.append(chunk);
+                    }
+                })
+                .doOnCancel(() -> {
+                    if (!buffer.isEmpty()) {
+                        history.addHistory(sessionId, buffer.toString(), RoleContent.assistant.name());
+                    }
+                })
+                .doOnError(error -> {
+                    if (!buffer.isEmpty()) {
+                        history.addHistory(sessionId, buffer.toString(), RoleContent.assistant.name());
+                    }
+                });
+
         return new ChatClientMessageAggregator().aggregateChatClientResponse(inner, resp -> {
             String result = resp.chatResponse().getResult().getOutput().getText();
             if (!resp.chatResponse().hasToolCalls()) {

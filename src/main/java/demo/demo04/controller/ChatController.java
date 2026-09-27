@@ -30,4 +30,10 @@ public class ChatController {
                 .map(event -> ServerSentEvent.<AgentEvent>builder()
                         .data(event).build());
     }
+
+    @GetMapping("/stop")
+    public Result<String> stop(String sessionId, String runId) {
+        service.stop(sessionId, runId);
+        return Result.success(runId);
+    }
 }

@@ -14,6 +14,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.stereotype.Service;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import tools.jackson.core.type.TypeReference;
 
@@ -50,25 +51,8 @@ public class ChatService {
         // 修改会话状态
         session.updateStatus(sessionId, SessionStatus.running.name(), runId);
 
-        chat.prompt()
-                .advisors(spec -> spec.param("sessionId", sessionId))
-                .toolContext(Map.of("sessionId", sessionId, "runId", runId))
-                .messages(getMessages(histories))
-                .user(content)
-                .stream()
-                .content()
-                .doOnNext(chunk -> redis.write(chunk, RoleContent.assistant.name(), sessionId, runId))
-                .doOnComplete(() -> {
-                    // 写入结束标记
-                    redis.writeEnd(sessionId, runId);
-                    // 修改会话状态
-                    session.updateStatus(sessionId, SessionStatus.compile.name(), "");
-                })
-                .doOnError(error -> {
-                    // 修改会话状态
-                    session.updateStatus(sessionId, SessionStatus.error.name(), "");
-                })
-                .subscribe();
+        // 开始冷流，往redis stream中进行写入
+        doChat(sessionId, content, runId, getMessages(histories));
 
         return runId;
     }
@@ -78,6 +62,11 @@ public class ChatService {
      */
     public Flux<AgentEvent> stream(String sessionId, String runId) {
         return redis.subscribe(sessionId, runId);
+    }
+
+    public String stop(String sessionId, String runId) {
+        redis.stopRunner(sessionId, runId);
+        return runId;
     }
 
     private List<Message> getMessages(HistoriesResp histories) {
@@ -110,5 +99,41 @@ public class ChatService {
                     }
                 })
                 .toList();
+    }
+
+    /**
+     * 开始执行方法
+     */
+    private void doChat(String sessionId, String content, String runId, List<Message> messages) {
+        Disposable disposable = chat.prompt()
+                .advisors(spec -> spec.param("sessionId", sessionId))
+                .toolContext(Map.of("sessionId", sessionId, "runId", runId))
+                .messages(messages)
+                .user(content)
+                .stream()
+                .content()
+                .doOnNext(chunk -> redis.write(chunk, RoleContent.assistant.name(), sessionId, runId))
+                .doOnCancel(() -> {
+                    // 修改会话状态
+                    session.updateStatus(sessionId, SessionStatus.stop.name(), "");
+                })
+                .doOnComplete(() -> {
+                    // 修改会话状态
+                    session.updateStatus(sessionId, SessionStatus.compile.name(), "");
+                })
+                .doOnError(error -> {
+                    // 修改会话状态
+                    session.updateStatus(sessionId, SessionStatus.error.name(), "");
+                })
+                .doFinally(signal -> {
+                    // 写入结束标记
+                    redis.writeEnd(sessionId, runId);
+                    // 移除句柄
+                    redis.removeRunner(sessionId, runId);
+                })
+                .subscribe();
+
+        // 添加到队列中
+        redis.addRunner(sessionId, runId, disposable);
     }
 }
