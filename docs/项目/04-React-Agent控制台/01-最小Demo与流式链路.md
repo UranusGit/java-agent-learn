@@ -716,7 +716,7 @@ public class ChatConfig {
     /**
      * 参数注入的是自动配置好的 Builder（Spring AI 2.0.0 自动装配提供），拿它产出单例 client。
      * v1 零定制：默认模型/默认参数（模型名来自 application-demo04.yaml）；
-     * 02 篇步骤 4 会在这里挂 HistoryAdvisor——装配增量只改这一个方法
+     * 02 篇步骤 9 会在这里挂 HistoryAdvisor——装配增量只改这一个方法
      */
     @Bean
     public ChatClient chatClient(ChatClient.Builder builder) {
