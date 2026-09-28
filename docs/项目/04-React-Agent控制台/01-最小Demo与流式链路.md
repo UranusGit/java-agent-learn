@@ -4,6 +4,11 @@
 >
 > **本篇体量预告**：3 个步骤、4 次动手验证，专注约 25 分钟——每步抄完立刻 curl 看到表现，不会让你干读超过 5 分钟。
 >
+> **路线预告**（步骤 = 产出 → 验证出口；只读这一条线即可直接开工，卡住了再回正文细读）：
+> - 步骤 1 建工程骨架 → 启动日志看到 `Netty started on port 8081`
+> - 步骤 2 契约 11 文件定盘 → `mvn compile` 看到 `BUILD SUCCESS`
+> - 步骤 3 双通道四件套接线（枢纽/装配/编排/薄壳）→ curl 三连：POST 秒回 runId、GET 逐帧吐信封、stop 后流提前终止
+>
 > 「遇到阻塞？→ [教程 01-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 02-SpringAI核心机制/06-SSE流式通信]、[教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
 ## 开场：一单外卖的旅程——本篇到底是做什么的
@@ -122,7 +127,7 @@ demo.demo04/
 
 ## 3. 步骤流（抄一步、跑一步）
 
-### 步骤 1：工程骨架跑起来（进度 1/3——先把店开起来）
+### 步骤 1：工程骨架跑起来——启动日志看到 Netty started on port 8081（进度 1/3——先把店开起来）
 
 你已经完成了：读了开场故事，知道要建什么。现在动第一锹。
 
@@ -207,7 +212,7 @@ Netty started on port 8081
 
 ---
 
-### 步骤 2：先定菜单——事件契约一次建满（dto 契约域 9 文件）+ 判别器词汇表（content 2 文件）（进度 2/3）
+### 步骤 2：契约菜单一次定盘——mvn compile 看到 BUILD SUCCESS（进度 2/3）
 
 你已经完成了：店开张了（8081 在监听）。但菜单还没定——前后端各拼各的字符串，谁也不认识谁。这一步把 11 个契约文件一次定盘。
 
@@ -260,6 +265,7 @@ public interface AgentEvent {
 ```java
 package demo.demo04.dto;
 
+import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 
@@ -280,6 +286,7 @@ public record UserAgentEvent(String content) implements AgentEvent {
 ```java
 package demo.demo04.dto;
 
+import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 
@@ -299,6 +306,7 @@ public record AssistantAgentEvent(String content) implements AgentEvent {
 ```java
 package demo.demo04.dto;
 
+import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 
@@ -318,6 +326,7 @@ public record StopAgentEvent(String content) implements AgentEvent {
 ```java
 package demo.demo04.dto;
 
+import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 
@@ -337,6 +346,7 @@ public record ErrorAgentEvent(String content) implements AgentEvent {
 ```java
 package demo.demo04.dto;
 
+import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 
@@ -360,6 +370,7 @@ public record ToolCallAgentEvent(List<AssistantMessage.ToolCall> calls) implemen
 ```java
 package demo.demo04.dto;
 
+import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 
@@ -476,7 +487,7 @@ public enum RoleContent {
 }
 ```
 
-**✅ 立即验证**——**考考菜单的合法性**：11 个文件全落盘后编译，看到 `BUILD SUCCESS` 就意味着这份前后端共用的菜单定盘了（顺便，这也是今天第一次可以合理地喝口水）：
+**✅ 立即验证**——**让契约自证清白**：11 个文件全落盘后编译，看到 `BUILD SUCCESS` 就意味着这份前后端共用的菜单定盘了（顺便，这也是今天第一次可以合理地喝口水）：
 
 ```bash
 mvn compile
@@ -488,11 +499,13 @@ mvn compile
 
 ---
 
-### 步骤 3：开火——双通道对话闭环（RedisUtils 枢纽 + ChatConfig 装配 + ChatService 编排 + ChatController 薄壳）（进度 3/3）
+### 步骤 3：双通道对话闭环——curl 三连看到 runId 秒回、SSE 逐帧、退单即停（进度 3/3）
 
 你已经完成了：店开了（步骤 1）、菜单定了（步骤 2）。这一步把后厨、传菜口、前台、薄壳门面一次性接起来，然后立刻点第一单。
 
 **为什么**：四个角色各司其职——`RedisUtils` 是双通道的**枢纽**（写端把 chunk 追加进 Redis Stream，读端从流头订阅到 END 哨兵；句柄表让停止信号有抓手）；`ChatConfig` 是 ChatClient 的统一装配点（**为什么单独建它**：怎么造 client 是全应用级决策，收在一个 `@Bean` 方法里，后续迭代只改这一处）；`ChatService` 持有编排业务（启动冷流、转发订阅、转发停止）；`ChatController` 是最薄壳（只做参数接收与转发）。**为什么这么写**：① 业务类注入 `ChatClient` 而不是 `Builder`——装配决策归 `ChatConfig`；② `write` 里 `add(...).subscribe()` 是**写端自订阅**——冷流在后台跑，没人等它的返回值，写流是副作用；③ 读端 `takeUntil(END)` + `filter(非 END)`——哨兵负责"何时收口"，但哨兵本身不该到前端。
+
+读码前先猜一处：流读到 END 收口后，这条 `chunk:{sessionId}:{runId}` 在 Redis 里的下场是什么？谁负责清理？——心里有答案了再往下读，对照你的猜想和代码是否同一行。
 
 往下读 `RedisUtils` 代码前，先点破一句只活在注释里的妙处：读端 `doOnComplete` 里有一行 `redis.delete(key)`——**最后一个观看者负责收尸**。流读到 END 就算散场，这条 key 再没人需要，谁读到收口谁顺手把它删掉，Redis 里不留一地瓜子皮。没有这行，每个看过的流 key 都会躺到 TTL 过期才被清，白白占着内存。
 
@@ -565,7 +578,7 @@ package demo.demo04.utils;
 
 import demo.demo04.content.KeyContent;
 import demo.demo04.content.RoleContent;
-import demo.demo04.dto.StreamEvent;
+import demo.demo04.content.dto.StreamEvent;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
@@ -732,9 +745,9 @@ public class ChatConfig {
 package demo.demo04.service;
 
 import demo.demo04.content.RoleContent;
-import demo.demo04.dto.StreamEvent;
-import demo.demo04.utils.IdUtils;
-import demo.demo04.utils.RedisUtils;
+import demo.demo04.content.dto.StreamEvent;
+import demo.demo04.content.utils.IdUtils;
+import demo.demo04.content.utils.RedisUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Service;
@@ -812,9 +825,10 @@ public class ChatService {
 package demo.demo04.controller;
 
 // 薄壳只认识三样：请求体、信封、被调用的业务类——出现第四样就该怀疑逻辑漏在壳里
-import demo.demo04.dto.ChatReq;
-import demo.demo04.dto.Result;
-import demo.demo04.dto.StreamEvent;
+
+import demo.demo04.content.dto.ChatReq;
+import demo.demo04.content.dto.Result;
+import demo.demo04.content.dto.StreamEvent;
 import demo.demo04.service.ChatService;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.*;
@@ -865,7 +879,7 @@ curl -s -X POST http://localhost:8081/demo04/chat -H 'Content-Type: application/
 ```
 预期：`{"code":200,"message":null,"data":"<runId>"}`（32 位无横线十六进制）——注意这条命令**秒回**，后厨还在颠勺。
 
-**第二连，考考传菜口**：拿着小票去屏幕前，看字是不是一个个蹦出来：
+**第二连，来验验传菜口**。先猜：POST 秒回时后厨才刚开火，此刻凑到屏幕前，前几帧已经出锅了吗？这次订阅会不会扑空？——拿着小票去屏幕前，看字是不是一个个蹦出来：
 
 ```bash
 curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
@@ -879,7 +893,7 @@ data:{"content":"是","type":"assistant"}
 data:{"content":"一个","type":"assistant"}
 ```
 
-**第三连，考考它的服从性**：再点一单长任务，2 秒后按退单铃，看后厨是否立刻熄火：
+**第三连，考考它的服从性**：再点一单长任务，2 秒后按退单铃。先猜：已经生成的半截帧，会被一并撤走吗？——按铃，看后厨是否立刻熄火：
 
 ```bash
 # 停止链验证：再发起一轮长回答，2 秒后停止
@@ -892,6 +906,8 @@ curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 失败排查：订阅 30 秒超时报 `30s 内没有接口响应` → 冷流没起来（`DEEPSEEK_API_KEY` 未 export 或模型名错），查启动终端错误栈；404 → 启动类不在 `demo.demo04` 包根；Redis 报 `WRONGTYPE` → 该 key 被其他类型占用（换 sessionId 重试并 `DEL` 旧 key）。
 
 **一问自查**（步骤流收官）：`subscribe()` 读到 END 收口后，为什么还要 `delete(key)`？不删会怎样？（答不上 → 回看本步骤开头 RedisUtils 讲解：最后一个观看者负责收尸——不删的话，看过的流 key 都要躺满 10 分钟 TTL 才消失，全占着内存。）
+
+**生成小任务**（改一个参数，先预测再看结果）：把 `writeEnd` 里的 `Duration.ofMinutes(10)` 临时改成 `Duration.ofSeconds(20)`，重启后再点一单；等这单出完餐、再晾 20 秒，拿同一个 runId 重新订阅。先猜：还能从头重看这一单吗？——对照：订阅端只能干等，直到报 `30s 内没有接口响应`——END 落盘后流 key 靠 TTL 续命，过期即蒸发，"写入即持久"也有保质期，保质期就是这条 TTL。验完记得改回 10 分钟（04 篇会把重放窗口升级为显式契约）。
 
 ---
 
@@ -960,3 +976,4 @@ curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 - **v3 B 路线（2026-09-27）**：按用户实码终版对齐——契约 = `AgentEvent` 空接口 + 6 record（各带 `toMessage()`）+ `StreamEvent(content, type)` 信封，判别器外置（Redis Stream `role` 字段 + DB `role` 列），无 sealed/`@JsonTypeInfo`。**盘上已有声明**：你的 demo04 已写完本篇全部内容并评审通过（编译 0 错 + 双通道闭环）——本篇对你的价值是**回看对照**：每段代码前的讲解说明"为什么当初这么写"；「盘上已有」的类不要重写。从零跟走的新读者按步骤逐抄。
 - **行文生动化（2026-09-27）**：按 [WRITING-STYLE.md](../../../WRITING-STYLE.md) 重档·场景故事改版——新增开场外卖故事与角色对照表、4 张业务流程横版图（全景/判别器外置/停止链/链路时序）、各验证步"考考它"场景句、中场与节末一问自查、篇末合上书自测；代码块、curl、验收标准、ADR 零改动。
 - **特性驱动排序核验（2026-09-28，铁律六之二）**：本篇为**绿地首迭代**（从零起步，无既有骨架可挂）——按铁律六之二边界条款，agent 判断"地基先行"合理：步骤 1 工程骨架、步骤 2 契约一次建满（用户实码裁定 ADR 04-01，优先于本条）、步骤 3 特性入口（双通道三端点）即本篇唯一特性——全篇就是一个特性的地基+入口+闭环，无跨特性组件铺法。维持原 3 步结构，零改动。
+- **快读六律对齐（2026-09-29）**：按 [WRITING-STYLE.md](../../../WRITING-STYLE.md) S22-S27 增量对齐——定位块升级**路线预告**（步骤=产出→验证出口，S26①）、3 个步骤标题改**产出式**（步号冻结，S26②）、验证块新增 3 处先猜/预测与 1 处生成小任务（S25）、2 处验证句式变形且双出口结构保留（S09 新规）、三分钟通道五问自检（S27）；代码块、curl、预期输出、图表、验收表、ADR 零改动。
