@@ -2,10 +2,10 @@ package demo.demo04.service;
 
 import demo.demo04.content.RoleContent;
 import demo.demo04.content.SessionStatus;
-import demo.demo04.dto.*;
-import demo.demo04.utils.IdUtils;
-import demo.demo04.utils.JsonUtils;
-import demo.demo04.utils.RedisUtils;
+import demo.demo04.content.dto.*;
+import demo.demo04.content.utils.IdUtils;
+import demo.demo04.content.utils.JsonUtils;
+import demo.demo04.content.utils.RedisUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;

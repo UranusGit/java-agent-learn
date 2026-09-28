@@ -1,7 +1,7 @@
 package demo.demo04.controller;
 
-import demo.demo04.dto.HistoriesResp;
-import demo.demo04.dto.Result;
+import demo.demo04.content.dto.HistoriesResp;
+import demo.demo04.content.dto.Result;
 import demo.demo04.service.HistoryService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;

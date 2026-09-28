@@ -1,8 +1,8 @@
 package demo.demo04.controller;
 
-import demo.demo04.dto.ChatReq;
-import demo.demo04.dto.Result;
-import demo.demo04.dto.StreamEvent;
+import demo.demo04.content.dto.ChatReq;
+import demo.demo04.content.dto.Result;
+import demo.demo04.content.dto.StreamEvent;
 import demo.demo04.service.ChatService;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.*;

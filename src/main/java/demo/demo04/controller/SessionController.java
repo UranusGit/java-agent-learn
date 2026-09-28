@@ -1,6 +1,6 @@
 package demo.demo04.controller;
 
-import demo.demo04.dto.*;
+import demo.demo04.content.dto.*;
 import demo.demo04.service.SessionService;
 import org.springframework.web.bind.annotation.*;
 

@@ -1,12 +1,12 @@
 package demo.demo04.service;
 
 import com.mybatisflex.core.query.QueryWrapper;
-import demo.demo04.converter.HistoryConv;
-import demo.demo04.dto.HistoriesResp;
-import demo.demo04.dto.HistoryResp;
-import demo.demo04.entity.HistoryEntity;
+import demo.demo04.content.converter.HistoryConv;
+import demo.demo04.content.dto.HistoriesResp;
+import demo.demo04.content.dto.HistoryResp;
+import demo.demo04.content.entity.HistoryEntity;
+import demo.demo04.content.utils.IdUtils;
 import demo.demo04.mapper.HistoryMapper;
-import demo.demo04.utils.IdUtils;
 import org.mapstruct.factory.Mappers;
 import org.springframework.stereotype.Service;
 

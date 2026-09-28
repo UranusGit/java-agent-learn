@@ -1,9 +1,9 @@
 package demo.demo04.config;
 
-import demo.demo04.advisor.HistoryAdvisor;
-import demo.demo04.advisor.ToolCallingHistoryManager;
+import demo.demo04.config.advisor.HistoryAdvisor;
+import demo.demo04.config.advisor.ToolCallingHistoryManager;
+import demo.demo04.content.tools.TimeTools;
 import demo.demo04.service.HistoryService;
-import demo.demo04.tools.TimeTools;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.context.annotation.Bean;

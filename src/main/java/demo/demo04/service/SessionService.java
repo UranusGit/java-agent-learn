@@ -2,12 +2,12 @@ package demo.demo04.service;
 
 import com.mybatisflex.core.query.QueryWrapper;
 import demo.demo04.content.SessionStatus;
-import demo.demo04.converter.SessionConv;
-import demo.demo04.dto.SessionResp;
-import demo.demo04.dto.SessionStatusResp;
-import demo.demo04.entity.SessionEntity;
+import demo.demo04.content.converter.SessionConv;
+import demo.demo04.content.dto.SessionResp;
+import demo.demo04.content.dto.SessionStatusResp;
+import demo.demo04.content.entity.SessionEntity;
+import demo.demo04.content.utils.IdUtils;
 import demo.demo04.mapper.SessionMapper;
-import demo.demo04.utils.IdUtils;
 import org.mapstruct.factory.Mappers;
 import org.springframework.stereotype.Service;
 
