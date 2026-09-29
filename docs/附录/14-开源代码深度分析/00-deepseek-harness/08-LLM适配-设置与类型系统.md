@@ -103,6 +103,20 @@ sequenceDiagram
 - **思考模式**：`thinking:'enabled'|'disabled'` + `reasoningEffort:'off'|'high'|'max'`；`resolveThinking` 处理 `purpose==='session-title'`→disabled。
 - 配置字段（config-catalog.md:854）：`apiKeyEnv`（`role('credential-ref')`）、`baseURL`、`thinking`、`reasoningEffort`（默认 high）、`maxTokens`（默认 256000）、`defaultContextWindow`（默认 1,000,000）、`models`、`streamIdleTimeoutMs`（默认 300000）、`retryPolicy`。
 
+上面行内的字段清单展开成配置键表，便于接入时逐项核对（配置键 | 默认值 | 作用）——取值全部以上文为据：
+
+| 配置键 | 默认值 | 作用 |
+|---|---|---|
+| `apiKeyEnv` | —（`role('credential-ref')`） | 凭证引用（环境变量名），经 `ctx.credentials.resolve` 每请求解析 |
+| `baseURL` | `config.baseURL ?? $DEEPSEEK_BASE_URL(仅受信层) ?? https://api.deepseek.com` | API 基址回退链 |
+| `thinking` | —（`'enabled'\|'disabled'`） | 思考模式开关 |
+| `reasoningEffort` | `high` | 思考力度（`'off'\|'high'\|'max'`；session-title 用途强制 disabled） |
+| `maxTokens` | `256000` | 单请求最大生成 token |
+| `defaultContextWindow` | `1,000,000` | 默认上下文窗口（压力判定输入） |
+| `models` | 目录默认 `deepseek-v4-flash` / `deepseek-v4-pro` | 模型目录配置 |
+| `streamIdleTimeoutMs` | `300000` | 流空闲超时 |
+| `retryPolicy` | —（交给 `llm-retry` 上层） | provider 重试策略 |
+
 ## 四、llm-retry：把重试做成持久化的
 
 **重试是持久化的（durable attempt boundary）**：不能包 `llm/stream` 中间件（发过 chunk 后无持久边界），必须挂在 agent loop 的 `agent/request-error` 失败恢复扩展点（`index.ts:210`）。
@@ -256,6 +270,22 @@ Typert 是本框架的「跨进程类型系统」——把 TS 源码分析成编
 | `llm/retry`、`llm/retry-started` | 落盘 SessionEvent | `llm-retry/src/index.ts:150` | 生产 |
 | `agent-preset/selected` | emit + SessionEvent | `agent-presets` | 生产 |
 
+§二-§八 各节行文中散落的错误码、常量与启发式参数，聚成一张规格表便于排查（名称 | 类别 | 值/语义 | 所在节）——全部取自上文已交代的事实：
+
+| 名称 | 类别 | 值/语义 | 所在节 |
+|---|---|---|---|
+| `PROVIDER` | 常量 | `'deepseek-official'`（单 route） | §三 |
+| `MISSING_CREDENTIAL` | 错误码 | 凭证解析缺失时抛出 | §三 |
+| `EMPTY_RESPONSE` | 错误码 | SSE `stop` 且无任何块时以 error finish 报告 | §三 |
+| `INVALID_PREPARED_CALL` | 错误码 | `PreparedLlmCall` 复用或改字段（一次性 dispatch 被破坏） | §二 |
+| `DUPLICATE_ADAPTER` | 错误码 | `registerAdapter` 全有或全无（重复注册拒绝） | §二 |
+| `SETTINGS_CONFLICT` | 错误码 | revision `expected/actual` 不符，写入拒绝 | §六 |
+| 默认可重试码 | 错误码集合 | `EMPTY_RESPONSE \| RATE_LIMIT \| SERVER \| TIMEOUT \| TRANSPORT` | §四 |
+| `maxRetries` | 默认值 | `2` | §四 |
+| `CHARS_PER_TOKEN` / `BLOCK_OVERHEAD` / `ROLE_OVERHEAD` | 启发式常量 | `4` / `4` / `4`（无 provider usage 时的回退定价） | §五 |
+| 三个 token projections | 投影注册 | `tokenUsageProjection` / `contextPressureProjection` / `contextBreakdownProjection` | §五 |
+| `x-deepseek-harness-user-id` | HTTP 头 | DeepSeek 适配器携带匿名用户 id | §八 |
+
 ## 十二、设计决策（Why / 代价 / 选择依据）
 
 **D1. 适配器只产良构 chunk，折叠归共享实现**
@@ -317,3 +347,14 @@ Typert 是本框架的「跨进程类型系统」——把 TS 源码分析成编
 - 无构建流水线可挂生成器（Typert 四件套依赖生成器闭环才有编译期保障）。
 
 **Spring AI Java 项目应优先抄哪一条**：优先抄「持久化重试边界」——重试只挂在「请求未产出任何流」处、计数落库而非内存，进程重启语义不归零；其次是「path-op 脱敏写」，给看过脱敏视图的调用方一个 `{op,path}` 级写通道，杜绝整体 replace 静默删 secret。
+
+### 合上书自测
+
+不看正文，试着回答以下问题——答不出的点回对应章节复读（题后括号给出处）：
+
+1. 「单 provider 调用 = 单 provider 尝试」——适配器为什么不做库级重试？重试边界必须落在哪里才成立？（§一哲学 1、§四、§十二 D2）
+2. `LlmAdapter` 唯一必写的方法是什么？`llm/stream` waterfall 在哪个点才解析 adapter，这给 listener 留了什么能力？（§2.2）
+3. `llm-retry` 的重试计数存在哪里？为什么不存内存？恢复/重放后计数语义为什么能一致？（§四）
+4. token-meter 在 provider usage 不可信时怎么定价？三个启发式常量是多少？`token-meter` 发射 OTel `gen_ai.*` 指标吗？（§五）
+5. settings 三层解析的顺序是什么？脱敏调用者为什么不能用整体 replace，给它的是什么写通道？（§六、§十二 D4）
+6. agent-preset 的 standing mount 解决什么问题？`PresetTree.write()` 为什么是空实现？persona 为什么禁止全局挂载？（§7.1、§7.2）

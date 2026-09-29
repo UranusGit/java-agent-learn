@@ -192,6 +192,25 @@ flowchart LR
     P3 --> C
 ```
 
+§二-§四 三大块读下来，wire 方法、环境变量映射、syscall 号与默认值散在行文中，聚成一张规格表便于对接与排障时对照（名称 | 类别 | 值/语义 | 所在节）——全部取自上文已交代的事实：
+
+| 名称 | 类别 | 值/语义 | 所在节 |
+|---|---|---|---|
+| `initialize` / `session/prompt` / `shutdown` | wire 方法 | SDK→运行时的三个请求（payload 分别为 cwd/provider/model/maxTokens；sessionId/contentBlocks；—） | §2.3/§2.4 |
+| `session.event` / `session.status` / `subagent.started` / `subagent.finished` | wire 通知 | 运行时→SDK 的四个通知（`HarnessSdkNotificationMap`） | §2.4 |
+| `DSH_SESSION_ROOT` / `DSH_CORDIS_CONFIG` / `DSH_CWD` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_API_KEY` | 环境变量注入 | `__init__` 把 session_root/cordis/cwd/base_url/api_key 映射进子进程环境 | §2.2 |
+| `DSH_RUNTIME_MODE` | 环境变量 | 运行时载体模式选择（显式参数 > 环境变量 > 自动只找 exe） | §三 |
+| `provider` / `model` 默认值 | 配置默认 | `deepseek-official` / `deepseek-v4-flash` | §2.2 |
+| `shutdown_timeout_seconds` | 配置默认 | `1.0` | §2.2 |
+| Python/依赖版本要求 | 版本约束 | Python ≥ 3.10；`pydantic>=2.12,<3`；node 载体要求 Node ≥ 22.19 | §2.1/§三 |
+| stderr 保留行数 | 诊断常量 | 最近 `400` 行（stderr 线程） | §2.3 |
+| `workspaceContext` | 配置值 | `65536` 字节（agent-core 插件） | §三 |
+| `__NR_landlock_create_ruleset` / `add_rule` / `restrict_self` | syscall 号（本地兜底） | `444` / `445` / `446` | §4.1 |
+| `MAX_ABI` | Landlock 常量 | `5`（探测 ABI 低于它即 partial） | §4.2 |
+| `EXIT_LAUNCHER_FAILURE` | 退出码 | `125`（launcher 级失败；exec 成功后子进程状态原样透传） | §4.2 |
+| landlockProfileArgs | profile 规则 | read-write 根默认 `['/dev/null']`；workspace-write 加 `['/tmp', workspaceRoot]`；read-only 根 `['/']` | §4.3 |
+| `DENIAL_SIGNATURES.landlock` | stderr 方言 | `['permission denied']` | §4.3 |
+
 ## 五、示例工程全景
 
 ### 5.1 叶子示例（`examples/`）
@@ -271,3 +290,14 @@ flowchart LR
 - 非 Linux 平台指望 Landlock（macOS 走 Seatbelt、Windows 走 windows-acl 且只限写）。
 
 **Spring AI Java 项目应优先抄哪一条**：优先抄「运行区间定义」——自动化调用方的活动区间是「从 durable inbox 收据到整 agent 空闲」，而非某条消息的因果完成，这一条直接消灭异步竞态；其次是「真强制探测」：能力探测用真执行（`--probe` 真 restrict）而非版本号判断，防「有 syscall 但拒绝强制」的内核漏网。
+
+### 合上书自测
+
+不看正文，试着回答以下问题——答不出的点回对应章节复读（题后括号给出处）：
+
+1. Python SDK 与 TS SDK 的关系是什么（design twin）？为什么说「协议优先」能防跨语言 SDK 的头号风险？（§一哲学 1、§2.4、§六 D1）
+2. `Session.run()` 定义的「运行区间」是从哪个事件到哪个状态？为什么不是「发出 prompt → 收到一条回复」？（§2.2）
+3. SDK 怎么判定一条子代理通知「属于本会话树」？血缘记录存在哪里、判定算法沿什么回溯？（§2.3）
+4. 「zero-config」是运行时的隐藏回退吗？配置实际由谁注入、注入到哪个环境变量？（§三、§六 D2）
+5. landlock-run 为什么本地自定义 UAPI 结构体而不 include `<linux/landlock.h>`？`--probe` 为什么要「真 restrict」而不是读内核版本号？（§4.1、§4.2、§六 D5）
+6. 上层怎么区分「命令被 Landlock 拒绝」与「landlock-run 根本没跑成」？exit 125 能单独证明后者吗，还要什么证据？（§4.3）

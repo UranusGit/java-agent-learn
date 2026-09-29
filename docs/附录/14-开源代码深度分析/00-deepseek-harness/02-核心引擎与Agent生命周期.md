@@ -216,6 +216,19 @@ flowchart TD
 
 `run_code` 是保留传输名（`code-mode.ts:20`）。`code` 模式只贡献 `run_code` schema + 生成的 `tools:sdk` section（order 150）+ `tools:code-only` 规则。bridge（`code-mode.ts:294`）把 SDK 子调用串行化：确定性 `subCallId = <parent>:code:<n>`（`:470`），记 `tool/code-dispatch-start` / `tool/code-dispatch`（log-only），子调用带 `parent` token，仅带 parent 的调用可执行原生工具名；`tools/code-dispatch-log` waterfall 可改 durable 日志副本的 content（spill 预览）。
 
+§4 各小节读下来，管线里的保留名、常量与错误码散在行文中，聚成一张规格表便于排查时对照（名称 | 类别 | 值/格式 | 语义）——全部取自上文已交代的事实并附 file:line：
+
+| 名称 | 类别 | 值/格式 | 语义 |
+|---|---|---|---|
+| `run_code` | 保留工具名 | —（`code-mode.ts:20`、`tools/src/index.ts:1054-1055`） | code 模式唯一传输名，注册表在任何模式下都为其保留 |
+| `maxParallelToolCalls` | 调度常量 | 默认 `10`（`constants.ts:6`） | parallel 工具有界滚动池的并发上限 |
+| `UNKNOWN_TOOL` | collapse 终结码 | —（`:1380-1444`） | code 模式下模型直呼非 `run_code` 工具时直接终结，pre-execute/approval/guard 均不可见 |
+| `reachableFrom` | 错误提示字段 | — | `ToolNotFoundError` 携带，提示模型应改走 `run_code` |
+| `ABORTED_BEFORE_DISPATCH` | 取消码 | — | 工具 body 尚未启动即被取消（调度前） |
+| `ABORTED` | 取消码 | — | 工具 body 已启动后被取消（区别于上一行） |
+| `subCallId` | 确定性 ID 格式 | `<parent>:code:<n>`（`code-mode.ts:470`） | code mode bridge 子调用的串行化坐标 |
+| `tools:sdk` | prompt section（order 150） | — | code 模式生成的 SDK 使用指引 section |
+
 ## 五、agent：Agent 接口、inbox 与注册表
 
 `Agent` 是**唯一面向插件（UI/hooks/orchestrator）的句柄**（`agent/src/runtime-types.ts:64`）。具体实现 `ReactLoopAgent` 包内私有（`agent-loop/src/agent.ts:64`），外部零 loop 依赖——**可换驱动**。
@@ -412,3 +425,14 @@ stateDiagram-v2
 - 团队无力维护运行时不变式（invariants 失守后「日志即真相」只剩口号）。
 
 **Spring AI Java 项目应优先抄哪一条**：优先抄「Model-visible means logged」——用 `session_event` 追加表做唯一写入口，模型历史从日志投影重建；其次是工具执行的三阶段 waterfall（对应 Advisor 链），把审批与审计从工具实现里剥出来，做到「治理不污染执行」。
+
+### 合上书自测
+
+不看正文，试着回答以下问题——答不出的点回对应章节复读（题后括号给出处）：
+
+1. 「Model-visible means logged」的准确含义是什么？它由哪两类机制共同保障（写侧与守护侧）？向日志 append 一个非 JSON 可序列化的值会发生什么？（§一、§2.2、§八）
+2. surface 层为什么要把「模型看到的」与「用户看过的」分开？`replace` 操作会改哪条读线、`tool/result` 的 replace 有什么额外限制？（§2.3、§十 D3）
+3. 一次工具调用要穿过执行管线的哪些扩展点？`ToolGuard` 为什么被设计成「没有 allow 结果」？approval 缺省时走 deny 还是 allow，这体现了哪条全局哲学？（§4.2、§十 D5、§一）
+4. code 模式下模型直呼非 `run_code` 工具会发生什么？为什么说 collapse 判定「在 policy 之前」，策略监听器连看到它的机会都没有意味着什么？（§4.2、§4 管线规格表）
+5. `agent/*` 事件与 `session/event` 的分工是什么？为什么 SDK 重放读后者、实时协调用前者——混用一条会发生什么？（§九、§十 D4）
+6. scope 的 shadowing 与 restriction 有什么区别？被 restriction 过滤的工具在模型视角下处于什么状态？（§七）

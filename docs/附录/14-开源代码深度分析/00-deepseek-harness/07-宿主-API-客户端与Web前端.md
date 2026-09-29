@@ -117,6 +117,21 @@ sequenceDiagram
     end
 ```
 
+§三-§五 读下来，接入面的路由、事件帧名与安全围栏散在行文中，聚成一张规格表便于对接时对照（名称 | 类别 | 值/语义）——全部取自上文已交代的事实：
+
+| 名称 | 类别 | 值/语义 |
+|---|---|---|
+| `POST /api/<method>` | unary 上行路由 | 业务错误永远 `200 + ServerResponse`，不靠 HTTP 状态码区分业务错误 |
+| `GET /api/events.mux` / `GET /api/host` | SSE 事件下行 | 分别泵送 MuxFrame / HostFrame 流 |
+| 非 `application/json` 媒体类型 | 跨站写围栏 | 强制 `415` |
+| `MuxFrame` | 会话事件帧 | `session/event`、`approval/requested\|resolved`、`question/requested\|resolved`、`session/queue`、`session/jobs`、`session/projection` 等 |
+| `HostFrame` | 宿主事件帧 | `host/session-added\|removed\|status`、`host/remote-event`（allowlist 逐字转发） |
+| `UNARY_ROUTES` | 编译期路由锁 | 以 `RpcMethodMap` 键锁 route/schema/invoke 三件套 |
+| `PRIVILEGED_METHODS` | 特权围栏 | settings/credentials/host.pickDirectory/host.openPath/agentPreset 读写钉在 loopback（有 trustedHosts 也一样） |
+| WebSocket 客户端上行 | 协议违规 | close `1008`（'downlink only'） |
+| 浏览器重连退避 | 参数 | 500ms 起步、2 倍递增、10s 封顶 |
+| `assertChannel` | 保留名围栏 | 拒绝 `/api` 保留 channel 名 |
+
 ## 六、client modules + HMR
 
 - **Node 半**（`client/modules/src/index.ts:184`）：`ClientModuleRegistry` 扫描 host Loader entries 里声明 `dsh.client`（platform:'web'）且 `exports["./client"]` 的包；**增量扫描**：`internal/plugin` 发射→标脏→微任务 flush；`injectBootManifest` 把 `window.__DSH_BOOT__` 注入 `<head>` 首个脚本（`<` 转义防突破）；`/plugins/<id>/client.js` 路由（未知 id 大声 404 而非 SPA fallback HTML）。
@@ -165,6 +180,22 @@ sequenceDiagram
 - `tool-cordis` 模型面对工具：`cordis_inspect_list`/`cordis_inspect_query`/`cordis_define`/`cordis_run`——**模型可以动态定义并运行 Cordis 插件**。
 
 > **动态扩展姿态**：sandbox「可合作、不防逃逸」是明示信任姿态——`vmTimeoutMs` 只限同步段，防的是误伤而非恶意逃逸。
+
+§二、§六、§九-§十 各节的启动模板、浏览器全局注入、SDK 方法与事件映射散在行文中，同样聚成一张规格表（名称 | 类别 | 值/语义）——全部取自上文已交代的事实：
+
+| 名称 | 类别 | 值/语义 |
+|---|---|---|
+| `PROFILE_TEMPLATES` | 启动模板 | `web: [dsh-base, dsh-web-app]`；`headless: [dsh-base, dsh-headless]` |
+| CLI 三模式 | 命令形态 | `profile`（boot 命名 profile）/ `dump-config`（打印树）/ `plugin`（转发 pnpm）；`web` 是 `--profile web` 硬别名 |
+| `window.__DSH_BOOT__` | 浏览器全局 | boot manifest 注入 `<head>` 首个脚本（`<` 转义防突破） |
+| `window.__DSH_MODULES__` | 浏览器全局 | 内核预构建模块，提供为 `ctx.modules`（模块系统在 cordis 存在前构建） |
+| HMR statSync 轮询 | 默认值 | 500ms（网络挂载无 inotify 事件） |
+| `/plugins/<id>/client.js` | 路由 | 未知 id 大声 404 而非 SPA fallback HTML |
+| JSON-RPC 错误码 | SDK 错误 | `-32601` / `-32603` |
+| SDK 方法 | 方法集 | `initialize` / `prompt` / `shutdown` |
+| SDK 事件映射 | 事件桥 | `session/event`→`session.event`；`agent/status`→`session.status`；`session/created`(有 parent)→`subagent.started`；`subagent/end`(local only)→`subagent.finished` |
+| `cordis_inspect_list` / `cordis_inspect_query` / `cordis_define` / `cordis_run` | 模型工具 | 模型可动态检查/定义/运行 Cordis 插件 |
+| `NODE_API_REDIRECTS` | vm 陷阱 | require/setTimeout/fetch 等调用即抛，指到 cordis 服务 |
 
 ## 十一、设计决策（Why / 代价 / 选择依据）
 
@@ -231,3 +262,14 @@ sequenceDiagram
 - 单体单进程、无跨进程 RPC（Typert 生成器 + 构建集成的成本无从摊销）。
 
 **Spring AI Java 项目应优先抄哪一条**：优先抄「事件下行、unary 上行」——WebFlux SSE 下行 + REST 上行正好对应，「业务错误永远 200 + ServerResponse」避免传输层误判；其次是「冷会话从日志解析恢复、不信 header」（`storedPreset` 从日志来），与「日志即真相」一脉相承。
+
+### 合上书自测
+
+不看正文，试着回答以下问题——答不出的点回对应章节复读（题后括号给出处）：
+
+1. 「传输无关的宿主网关 + 多种物理载体」是怎么分工的？四象限消息模型是哪四个？为什么说契约层必须零 Node 依赖？（§一、§三、§十一 D1）
+2. 为什么 WebSocket 是 downlink-only、上行走 unary POST？浏览器在上行通道发消息会发生什么？这个约束避免了什么架构病？（§一哲学 2、§五、§十一 D6）
+3. 「dump = 实际 boot」靠什么机制保证？patch 层叠顺序是什么？patch 命中是 deep-merge 还是整行替换？（§二、§十一 D2）
+4. 冷会话恢复时 `storedPreset` 从哪里解析？为什么不信任 header？（§三、§十一 D3）
+5. mux 连接打开时推什么基线？断线重连后 pending 的审批/问题靠什么机制恢复？（§三）
+6. 动态 Cordis 运行器的 sandbox「可合作、不防逃逸」是什么意思？`vmTimeoutMs` 防的是什么、不防的是什么？（§十）
