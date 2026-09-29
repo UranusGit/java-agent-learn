@@ -113,6 +113,14 @@ public class ChatCancellableController {
 }
 ```
 
+> **⚠ 实证警示**：上面代码块里的 `import reactor.core.publisher.Disposable;` 是**错误 import，照抄编译不过**。本地仓库实证（reactor-core 3.7.0 与 3.8.6 两个版本 `jar tf` 均确认）：`Disposable` 的唯一真实位置是 **`reactor.core.Disposable`**（接口，成员 `dispose()` / `isDisposed()`），`reactor.core.publisher` 包下不存在此类。正确写法对照：
+>
+> ```java
+> import reactor.core.Disposable;   // ★ 正确：Disposable 在 reactor.core 根包，不在 publisher 子包
+> ```
+>
+> 同一块还有一处版本口径说明：本篇 javap 注释块标注"reactor-core 3.7.0"，而本地实测 jar 为 **3.8.6**（reactor-bom 2025.0.6 随 Boot 4.1.0 所带，与本夹 00 篇口径一致）；`FluxSink` 全部成员签名在 3.7.0 → 3.8.6 间一致（两版本 jar 分别 javap 复核），不影响照写。
+
 **为什么这里是 `create` 不是 `push`**：`create` 允许多线程并发调写入端（内部做串行化，模型回调线程/WebFlux 线程都可能触达）；`push` 声明"只有一个线程产数"更轻量，但你的 subscribe 回调来自 reactor 的调度体系，**拿不准线程归属时一律 `create`**（安全优先）。
 
 **验证**（观察日志烧钱停止）：
@@ -207,5 +215,13 @@ curl -N "localhost:8081/test20/task-progress" --max-time 1
 | 4 | 背压五档与场景对应 | BUFFER 聊天 / LATEST 进度 / DROP 可丢 / ERROR 严格（§2 表、§3） |
 | 5 | 取消语义是设计决策 | 挂不挂 onCancel = 前端断开是否停任务（§3） |
 | 6 | 两个场景 curl 可复跑 | §2 验证（max-time 断开停止吐字）、§3 验证（进度逐条推进） |
+
+### 合上书自测
+
+1. §1 的标准形态为什么不需要 Sink？三个理由分别对应流的什么性质？
+2. `create` 和 `push` 的选择依据一句话是什么？拿不准线程归属时选哪个、为什么？
+3. 可中断回答的"焊点"由哪三件东西组成？漏掉 `onCancel(modelSub::dispose)` 会出现什么后果（提示：和钱有关）？
+4. `LATEST` 和 `DROP` 都是"丢"，丢的东西有什么不同？进度百分比该用哪个？
+5. 前端断开时"任务照跑、进度流断"——这个产品行为靠挂什么、不挂什么实现的？
 
 **延伸阅读（可选，非前置）**：一份数据多端接收（Sinks.Many 广播与回放）是独立专题；跨实例分发与断线补发（Redis Stream）是另一个独立专题。

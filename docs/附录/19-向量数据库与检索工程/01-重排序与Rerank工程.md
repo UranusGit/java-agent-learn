@@ -150,6 +150,38 @@ score(d) = α · norm(vec_score(d)) + (1-α) · norm(bm25_score(d))    # norm �
 
 ## 3. 工程管线：两阶段检索的完整实现
 
+### 基础案例：SearchRequest 最小召回闭环
+
+先摸一次最简召回——两行核心代码就是召回阶段的全部（`vectorStore` 为任一 `VectorStore` 实现；全部签名经本地 2.0.0 jar javap 实证）：
+
+```java
+// Spring AI 2.0.0 —— 最小召回：builder 三参 + 一次 similaritySearch
+import org.springframework.ai.document.Document;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
+
+List<Document> hits = vectorStore.similaritySearch(          // 实证：VectorStoreRetriever.similaritySearch(SearchRequest)
+        SearchRequest.builder()                              // 实证：builder() 静态工厂
+                .query("注销账号的退订流程")                   // 语义查询文本（内部走 embedding）
+                .topK(50)                                    // 召回阶段宁多勿漏
+                .similarityThresholdAll()                    // 阈值放开为全接受（等价 similarityThreshold(0.0)）
+                .build());
+hits.forEach(d -> System.out.println(d.getScore() + " | " + d.getText()));   // getScore() 返回 Double
+```
+
+`SearchRequest.Builder` 完整规格（`SearchRequest.builder()` 返回，javap 实证）：
+
+| 方法 | 参数类型 | 必填 | 默认值 | 含义 |
+|------|----------|------|--------|------|
+| `query(String)` | String | 是 | 无（不设则 query 为 null） | 语义查询文本，检索时被 embedding 后做 ANN |
+| `topK(int)` | int | 否 | `DEFAULT_TOP_K = 4`（常量实证） | 返回的最大文档数 |
+| `similarityThreshold(double)` | double | 否 | `SIMILARITY_THRESHOLD_ACCEPT_ALL = 0.0`（常量实证） | 相似度下界，低于该分的文档丢弃 |
+| `similarityThresholdAll()` | —（无参） | — | — | 把阈值重置为全接受（0.0 的语义化写法） |
+| `filterExpression(Filter.Expression)` | Filter.Expression | 否 | null（**全库不过滤**） | 元数据谓词（本夹 02 篇的权限裁剪主力） |
+| `filterExpression(String)` | String 文本 DSL | 否 | null | 同上，文本式写法（经 `FilterExpressionTextParser.parse`） |
+
+`build()` 返回不可变 `SearchRequest`；读取侧配套 `getQuery()/getTopK()/getSimilarityThreshold()/getFilterExpression()/hasFilterExpression()`（均实证）。异常面：`topK <= 0` 等非法值在 store 实现层被 `Assert` 拒绝（`VectorStoreDocumentRetriever` 实证为 `IllegalArgumentException`）。
+
 ### 3.1 目标管线拓扑
 
 生产管线的核心不是"加一个 rerank 调用"，而是**把降级路径和开关设计进管线**：
@@ -300,6 +332,18 @@ public final class RerankingRetriever implements DocumentRetriever {
 }
 ```
 
+分数回写用到的 `Document.mutate()` 与 `Document.Builder` 规格（javap 实证，`spring-ai-commons-2.0.0.jar`）：
+
+| 成员 | 签名 | 返回值/空值 | 含义 |
+|------|------|-------------|------|
+| `Document.getScore()` | 无参 | `java.lang.Double`，**未计分时为 null** | 读召回/精排分数（拆箱判空先于比较） |
+| `Document.mutate()` | 无参 | `Document.Builder`（每次新实例） | 以当前文档为底稿开一个可变 Builder |
+| `Builder.score(Double)` | Double | Builder（链式） | 覆写分数——rerank 分数原生回写入口 |
+| `Builder.id(String)` / `Builder.text(String)` | String | Builder（链式） | 覆写 id / 正文 |
+| `Builder.metadata(Map)` / `Builder.metadata(String, Object)` | Map / 键值对 | Builder（链式） | 覆写 / 单键追加 metadata |
+| `Builder.media(Media)` / `Builder.idGenerator(IdGenerator)` | Media / IdGenerator | Builder（链式） | 多模态内容 / 自定义 id 生成器 |
+| `Builder.build()` | 无参 | 新 `Document` | 收口（mutate → 改 → build 三拍） |
+
 装配进 Spring AI 原生 RAG 组件链（各 API 实证见文首表格）：
 
 ```java
@@ -332,6 +376,18 @@ ChatClient ragChatClient(ChatClient.Builder builder, DocumentRetriever reranking
 ```
 
 注意 `similarityThreshold(0.0)` 的取舍：**召回阶段放宽阈值，把"过滤"的责任移交给精排**——rerank 后取 top-5 天然完成了筛选。召回端阈值收紧 + 精排取 5，等于用两把刀各砍一次，第一刀砍掉的候选精排永远看不到。
+
+`VectorStoreDocumentRetriever.builder()` 完整规格（`spring-ai-rag-2.0.0.jar` javap 实证，含默认值——默认值从构造逻辑 sources 实证）：
+
+| 方法 | 参数类型 | 默认值 | 含义 |
+|------|----------|--------|------|
+| `vectorStore(VectorStore)` | VectorStore | 无（必填，build 时校验） | 检索目标 store |
+| `topK(Integer)` | Integer | `SearchRequest.DEFAULT_TOP_K` = **4** | 召回条数；**约束 > 0**（否则 `IllegalArgumentException`） |
+| `similarityThreshold(Double)` | Double | `SearchRequest.SIMILARITY_THRESHOLD_ACCEPT_ALL` = **0.0** | 分数下界；**约束 >= 0.0** |
+| `filterExpression(Filter.Expression)` | Filter.Expression | null（等价 `() -> null`，不过滤） | 静态谓词（权限场景见本夹 02 篇） |
+| `filterExpression(Supplier<Filter.Expression>)` | Supplier | 同上 | 惰性谓词——每次检索时才求值（适合随上下文变化的条件） |
+
+与 `SearchRequest` 的关系一句话：`VectorStoreDocumentRetriever` 内部就是把这两个参数装进 `SearchRequest` 再调 `similaritySearch`——所以默认值与 `SearchRequest` 常量同源（topK=4 / 阈值=0.0）。
 
 ### 3.4 挂接方式 B：全响应式检索服务，编排层直接消费
 
@@ -547,3 +603,11 @@ HitRate@50 高、MRR 低  → 问题在排序：rerank 的正确战场，预期�
 3. **Spring AI 2.0.0 无内置 rerank**（jar 实证零命中），自研路径为 `SearchRequest` 召回 → WebClient 批量精排 → `Document.mutate().score()` 回写，挂接从装饰 `DocumentRetriever`（方式 A）起步，平台化后演进到独立检索服务（方式 B）；
 4. **降级是一等公民**：timeout + 原排序 + `degraded` 指标告警，rerank 挂了检索不能挂；
 5. **先测召回再上精排**：HitRate@50 低先修召回——**rerank 不能修复召回**，这是本篇必须带走的铁律。
+
+### 合上书自测
+
+1. bi-encoder 与 cross-encoder 的结构性差异一句话是什么？为什么 cross-encoder 无法预计算、无法建索引？
+2. 召回阶段为什么把 `similarityThreshold` 放宽到 0.0？"两把刀各砍一次"砍掉的东西一样吗？
+3. rerank 降级有三档策略，分别是什么？为什么 `degraded` 计数必须进指标——静默降级会伪装成什么病？
+4. HitRate@50 只有 70% 时该不该上 rerank？诊断顺序是什么？
+5. 为什么"循环逐条调 rerank"是反模式？每候选截断 300-500 字的依据是什么？

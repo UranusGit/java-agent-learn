@@ -49,6 +49,27 @@ flowchart LR
 // EmitFailureHandler 实证：FAIL_FAST（静态常量）/ busyLooping(Duration)
 ```
 
+三大支的全重载规格落表（javap 实证，reactor-core 3.8.6；全部方法返回 `Sinks.Many<T>`）：
+
+| Spec | 方法（全重载） | 语义 |
+|------|----------------|------|
+| `unicast()` | `onBackpressureBuffer()` / `onBackpressureBuffer(Queue)` / `onBackpressureBuffer(Queue, Disposable)` / `onBackpressureError()` | **单订阅者**（第二个订阅者直接被拒）；自带缓冲可换自定义队列 |
+| `multicast()` | `onBackpressureBuffer()` / `onBackpressureBuffer(int)` / `onBackpressureBuffer(int, boolean)` / `directAllOrNothing()` / `directBestEffort()` | 多订阅者直播；`onBackpressureBuffer(int, boolean)` 的 boolean = 自动取消（缓冲溢出时是否取消上游） |
+| `replay()` | `all()` / `all(int)` / `latest()` / `latestOrDefault(T)` / `limit(int)` / `limit(Duration)` / `limit(Duration, Scheduler)` / `limit(int, Duration)` / `limit(int, Duration, Scheduler)` | 广播 + 新订阅者先回放历史（缓存上限由重载指定） |
+
+`Sinks.Many` 接口成员规格（与上面 API 地图逐条对应）：
+
+| 成员 | 签名 | 返回值/空值 | 失败语义 |
+|------|------|-------------|----------|
+| `tryEmitNext(T)` | T | `EmitResult` 结果码 | **不抛异常**，成败由你判 |
+| `tryEmitComplete()` / `tryEmitError(Throwable)` | — / Throwable | `EmitResult` | 同上 |
+| `emitNext(T, EmitFailureHandler)` | T + 处理器 | void | handler 返回 false（不重试）时**抛 `EmissionException`**（javadoc 实证 `@throws`） |
+| `emitComplete(EmitFailureHandler)` / `emitError(Throwable, EmitFailureHandler)` | 同上 | void | 同上 |
+| `currentSubscriberCount()` | 无参 | int（可为 0） | 在线订阅者数——健康监控出口 |
+| `asFlux()` | 无参 | `Flux<T>`（每次订阅都是新接收者） | 下游订阅端 |
+
+`EmitResult` 除六个枚举常量外还有四个实证成员：`isSuccess()` / `isFailure()` / `orThrow()` / `orThrowWithCause(Throwable)`——后两个把"判码-抛错"一步做掉，逐个判断的场景可直接用。`EmitFailureHandler.FAIL_FAST` 的真身是 `(signalType, emission) -> false`（sources 实证：任何失败立即返回不重试）→ 触发 `emit*` 抛 `EmissionException`；`busyLooping(Duration)` 则对 `FAIL_NON_SERIALIZED` 忙等重试到截止时间。
+
 **tryEmitNext vs emitNext 的选择**：`tryEmitNext` 返回结果码**由你决定失败怎么办**（适合"弱端拒收不影响别人"的循环里逐个推）；`emitNext` 传 `EmitFailureHandler` 由策略处理（`FAIL_FAST` = 失败当场抛异常）。**大多数业务场景用 `emitNext + FAIL_FAST`**——失败可见好过静默吞。
 
 **multicast 两个 direct 变体的分界**：
@@ -59,6 +80,22 @@ flowchart LR
 | `directAllOrNothing()` | 任一订阅者消费不动 → 全体一起失败 | 所有端步调必须一致（协同标注同价行情类） |
 
 **replay 族的回放语义**：新订阅者加入时先**回放历史**再接直播——`all()` 全量、`latest()` 最后一帧、`limit(n)`/`limit(Duration)` 窗口。"半路加入看已播内容"的进程内实现就是它。
+
+### 基础案例：最小广播三步（与 Agent 工程无关，纯看机制）
+
+读懂上面规格后，先用与业务无关的三步把广播机制跑通（可直接贴进任意 main/测试方法观察输出）：
+
+```java
+// reactor-core 3.8.6 —— 最小广播：建阀门 → 订阅两次 → 灌帧
+Sinks.Many<String> sink = Sinks.many().multicast().directBestEffort();   // ① 造阀门
+sink.asFlux().subscribe(v -> System.out.println("A 收到: " + v));        // ② 观众 A 上线
+sink.asFlux().subscribe(v -> System.out.println("B 收到: " + v));        // ② 观众 B 上线
+sink.tryEmitNext("hello");                                               // ③ 灌一帧：A、B 同时收到
+System.out.println(sink.tryEmitNext("world"));                           // 再灌一帧并看结果码：打印 OK
+System.out.println(sink.currentSubscriberCount());                       // 在线观众数：打印 2
+```
+
+把这个基础案例改两处就能看到失败语义：先 `tryEmitComplete()` 再 `tryEmitNext("x")` 会返回 `FAIL_TERMINATED`；把 `directBestEffort()` 换成 `replay().all()` 再加一个迟到的第三订阅者，它会先收到 hello/world 再接直播——§3 的直播间就是这套机制套上 Agent 语境。
 
 ## 3. 完整实现：Agent 直播间（提问一次，多端同看）
 
@@ -205,5 +242,14 @@ Sinks.Many<String> sink = Sinks.many().replay().all();
 | 4 | tryEmitNext vs emitNext 的取舍 | 结果码自查 vs FAIL_FAST 当场抛；多数场景后者（§2） |
 | 5 | replay 族的回放语义与边界 | 半路加入补历史；进程内存级，跨重启失效（§4） |
 | 6 | 双终端 curl 可复跑 | §3 验证：逐字相同、进度同步、只烧一份钱 |
+
+### 合上书自测
+
+1. 冷流为什么做不了"多端同看一场"？三个症状分别对应冷流的哪条语义？
+2. 广播的铁前提是什么？违反它的代码长什么样、后果是什么？
+3. `directBestEffort` 与 `directAllOrNothing` 各押注了什么？慢端拒收时两个变体各自的行为？
+4. `tryEmitNext` 返回 `FAIL_ZERO_SUBSCRIBER` 时帧去哪了？这在你的直播场景里算故障还是正常分支？
+5. 房间为什么"答完必须清房"？`FAIL_TERMINATED` 是在什么操作之后必然出现的？
+6. 半路加入想"从头看"，建房处改哪一行？它的内存边界是什么？
 
 **延伸阅读（可选，非前置）**：连接级一对一推送与取消控制（FluxSink）是独立专题；跨实例分发与断线补发（Redis Stream + 落地日志）是另一个独立专题。
