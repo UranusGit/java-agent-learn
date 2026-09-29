@@ -655,6 +655,17 @@ public class PrivacyProtectionAdvisor implements CallAdvisor {
 }
 ```
 
+> **本节 Advisor SPI 规格**（`org.springframework.ai:spring-ai-client-chat:2.0.0`，javap 实证）：
+
+| API | 完整签名 | 语义与约束 |
+|-----|---------|-----------|
+| `CallAdvisor` | `interface CallAdvisor extends Advisor`；唯一方法 `ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain)` | 同步链**环绕式单方法**——前置逻辑写在 `chain.nextCall(request)` 之前，后置写在之后；短路 = 不调 chain 直接返回自己的响应 |
+| `StreamAdvisor` | `Flux<ChatClientResponse> adviseStream(ChatClientRequest request, StreamAdvisorChain chain)` | 流式链同构，`chain.nextStream(request)` 放行 |
+| `Advisor` 基接口 | `String getName()`；继承 `org.springframework.core.Ordered`（`int getOrder()`） | 链按 `getOrder()` 升序执行，越小越靠前——本节脱敏 Advisor 用 `Ordered.HIGHEST_PRECEDENCE + 100` 抢最前 |
+| `ChatClientRequest` | `record ChatClientRequest(Prompt prompt, Map<String, Object> context)`；`prompt()` / `context()` / `mutate()` / `builder()` | 不可变 record——改写消息必须 `mutate()` 产出新实例再 `build()` |
+| `ChatClientResponse` | `record ChatClientResponse(ChatResponse chatResponse, Map<String, Object> context)` | 同为 record，`chatResponse()` 取模型响应 |
+| `Prompt`（改写相关） | `Prompt augmentUserMessage(String newText)`；另有 `augmentUserMessage(Function<UserMessage, UserMessage>)` / `augmentSystemMessage(String)` / `augmentSystemMessage(Function<SystemMessage, SystemMessage>)` | 重建"替换用户消息后"的 Prompt——脱敏改写的落点；`getUserMessage()` 取当前用户消息 |
+
 流式场景（`chatClient.prompt().stream()`）要另实现 `StreamAdvisor`——同一个类可以同时实现两个接口：
 
 ```java
@@ -1490,6 +1501,14 @@ stateDiagram-v2
 | **事件响应** | P0-P3 分级 + 发现→遏制→评估→通报→复盘五步 + 72 小时通报时钟 |
 | **资产台账与下线** | 未登记不部署、影子收编、下线五阶段——展开见附录 12-05 |
 | **上线检查清单** | 合规 / 安全 / 透明 / 审计 / 运营 五大类检查项 |
+
+### 合上书自测
+
+1. EU AI Act 的"提供者"与"部署者"义务差在哪？把自研 Agent 平台 SaaS 化卖给别家企业后，你的角色会发生什么变化？
+2. 被遗忘权请求到达时，向量库三个删除方案各拿什么换什么？墓碑方案为什么必须配"embedding 无法从模型中撤回"的诚实声明？
+3. 偏见统计判定的双重门槛是哪两条？为什么 p<0.05 单独不构成"业务上显著"？
+4. `PrivacyProtectionAdvisor.getOrder()` 为什么必须排在链最前？如果日志 Advisor 排在它前面，会造成什么合规事故？
+5. "审计留存"与"隐私最小化"的调和模式是什么？为什么删掉 PII 映射表能同时满足两个义务？
 
 治理不是上线前的"最后一道手续"，而是与 Agent 能力同生共长的运营体系：本篇的审计层与事件响应衔接 [教程 08-架构师进阶/07-数据飞轮与持续改进] 的监控闭环，数据主体权利能力（§4.6）则会在每一次监管问询和用户行权请求中被反复调用。
 

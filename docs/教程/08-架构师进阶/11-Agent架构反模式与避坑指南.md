@@ -423,6 +423,18 @@ public class BudgetedAgent {
 }
 ```
 
+> **代码里取 Token 用量的 `Usage` 接口规格**（`org.springframework.ai:spring-ai-model:2.0.0`，javap 实证；§13.3 成本归因用的是同一接口）：
+
+| 方法 | 完整签名 | 返回值 | 语义与约束 |
+|------|---------|--------|-----------|
+| `getPromptTokens()` | `Integer getPromptTokens()` | `Integer`（可空） | 输入 Token |
+| `getCompletionTokens()` | `Integer getCompletionTokens()` | `Integer`（可空） | 输出 Token |
+| `getTotalTokens()` | `Integer getTotalTokens()`（default 方法） | `Integer`（可空） | 总 Token——预算累加用；供应商未上报时可能为 `null`，累加前判空 |
+| `getNativeUsage()` | `Object getNativeUsage()` | `Object` | 供应商原生用量对象（结构因供应商而异，勿直接依赖） |
+| `getCacheReadInputTokens()` / `getCacheWriteInputTokens()` | `Long getCacheReadInputTokens()` / `Long getCacheWriteInputTokens()`（default） | `Long`（可空） | 缓存命中 / 缓存写入 Token——支持 Prompt Cache 的模型才有值 |
+
+获取链：`chatClient.prompt()...call().chatResponse().getMetadata().getUsage()`。
+
 三层预算防护的协作关系：
 
 ```mermaid
@@ -1297,6 +1309,15 @@ public class ObservableAgent {
 }
 ```
 
+> **`Observation` 链式 API 规格**（`io.micrometer:micrometer-observation:1.17.0`，javap 实证）：
+
+| API | 完整签名 | 语义与约束 |
+|-----|---------|-----------|
+| `createNotStarted` | `static Observation createNotStarted(String name, ObservationRegistry registry)`；另有带 Convention / Context Supplier 的 4 个重载 | 创建**未启动**的 Observation——先链式配置再 `observe()` 启动，避免配置期间就产生空 span |
+| `observationConvention` | `Observation observationConvention(ObservationConvention<?> convention)` | 挂自定义命名与键值约定（模型名、sessionId 等） |
+| `lowCardinalityKeyValue` / `highCardinalityKeyValue` | `Observation lowCardinalityKeyValue(String key, String value)`（另有 KeyValue 对象形态）；high 同构 | 低基数 = 可枚举值（进指标 tag 聚合）；高基数 = 唯一值如 userId / traceId（进 span 不进 tag，防指标基数爆炸） |
+| `observe` | `<T> T observe(Supplier<T> supplier)` / `void observe(Runnable runnable)` | 启动 → 执行 → 停止的包裹执行，Supplier 形态返回业务结果 |
+
 全链路可观测的指标体系：
 
 ```mermaid
@@ -1707,6 +1728,14 @@ graph LR
 7. **避免反模式**比追求最佳实践更重要——一个反模式可以摧毁整个系统。
 
 希望这个教程体系能帮助你构建出**可靠、安全、高效、可进化**的企业级 Agent 系统。
+
+### 合上书自测
+
+1. 十二大反模式里哪四个被标为"极高"严重度？各自的一句话正确做法是什么？
+2. `Usage.getTotalTokens()` 返回什么类型？把它直接累加进预算前必须做哪一步检查？
+3. Observation 里低基数与高基数字段的去向差异是什么？`userId` 该放哪一类？放错了会出什么问题？
+4. "反模式雪崩"中，无持久化会连锁触发哪个反模式造成数据错误？打断这条链的最小改动是什么？
+5. §15.2 的架构健康度自检与 09 篇的上线治理检查清单分别在什么时间点跑？两者为什么不互相替代？
 
 ---
 
