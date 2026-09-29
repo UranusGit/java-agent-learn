@@ -44,6 +44,32 @@ String json = chatClient.prompt(new Prompt(userMessage))
         .entity(InvoiceInfo.class);                     // 与结构化输出组合（教程 01-WebFlux与响应式编程/03-Sinks详解）
 ```
 
+上面三段链的真实规格如下（`spring-ai-commons` / `spring-ai-model` / `spring-ai-client-chat` 2.0.0 jar javap 实证——即开头"版本基准"要的确定形态）：
+
+**Media（`org.springframework.ai.content.Media`）构造器与 Builder**
+
+| 形态 | 签名 | 说明 |
+|------|------|------|
+| 构造器 | `Media(MimeType, URI)` | 线上资源按 URI 引用 |
+| 构造器 | `Media(MimeType, Resource)` | classpath / 文件系统资源（本例） |
+| Builder | `mimeType(MimeType)` | 链式起点 |
+| Builder | `data(Resource)` / `data(Object)` / `data(URI)` | 三重载；`byte[]` 走 `data(Object)` |
+| Builder | `id(String)` / `name(String)` | 可选标识与名称 |
+| 取值 | `getMimeType()` / `getData()`（返回 `Object`）/ `getDataAsByteArray()` | 字节内容用 `getDataAsByteArray()` |
+
+**UserMessage.Builder**（`UserMessage.builder()`）：`text(String|Resource)` → `media(Media...)` 或 `media(List<Media>)` → 可选 `metadata(Map)` → `build()`。
+
+**entity() 六重载（`ChatClient.CallResponseSpec`）**
+
+| 重载 | 适用 |
+|------|------|
+| `entity(Class<T>)` | 简单类型映射（本例） |
+| `entity(Class<T>, Consumer<EntityParamSpec>)` | 定制结构化输出行为 |
+| `entity(ParameterizedTypeReference<T>)`（及 +Consumer 版） | 泛型集合，如 `List<InvoiceInfo>` |
+| `entity(StructuredOutputConverter<T>)`（及 +Consumer 版） | 自定义 Converter 完全接管格式与解析 |
+
+`EntityParamSpec` 只有两个开关方法：`useProviderStructuredOutput()`（走供应商原生结构化输出）与 `validateSchema()`。注意流式侧 `StreamResponseSpec` **没有** `entity()`——流式要自行聚合文本后再解析。
+
 三条工程纪律：
 
 1. **多模态与结构化输出天然组合**——"看图→回 JSON"是多模态 Agent 最常用的闭环（表单抽取、质检判定），`entity()` 链路照常工作。
@@ -96,6 +122,8 @@ public String inspectScreen(
             .call().content();                          // 行动判断回主循环
 }
 ```
+
+> `@Tool` / `@ToolParam` 注解的全部属性与默认值已在 [教程 09-前沿专题/01-ComputerUse与浏览器Agent §3.2] 给出全表（`@Tool` 4 属性、`@ToolParam` 仅 `required()`/`description()`），此处不重复；`.user(Consumer<PromptUserSpec>)` 里的 `.text(String)` 与 `.media(Media...)` 也各有重载（`media` 共 3 个：`Media...` / `(MimeType, URL)` / `(MimeType, Resource)`），lambda 形态与 §2 的 `UserMessage.builder().media(...)` 等价。
 
 要点：**VLM 子调用作为工具**而不是主对话切多模态——主循环保持文本（便宜、快），视觉按需唤起（[教程 08-架构师进阶/00-上下文工程] 上下文预算的多模态纪律：截图结果摘要进历史，原始图不入记忆）；观测上该工具就是一个 `spring.ai.tool` Span（[教程 04-企业级架构主干/03-工具执行可观测与审计]），成本/延迟照常进账（[教程 04-企业级架构主干/07-成本治理与Token计量]）。
 
@@ -155,3 +183,11 @@ sequenceDiagram
 多模态 Agent 的工程骨架：**感知层打底（解析/缩放/关键帧决定上限）→ 消息层组合（Media + entity() 闭环）→ 理解层分层（确定性组件 + VLM 漏斗）→ 检索层双通道（描述索引务实起步）→ 成本与安全显式化（tile 计费、图内注入）**。视觉 Agentic 循环的完整形态见 [教程 09-前沿专题/01-ComputerUse与浏览器Agent]；趋势与模型生态见 [前沿 02-多模态Agent]；跨模态嵌入原理见 [附录 01-LLM基础理论/01-Embedding原理]。
 
 **外部来源**：[Spring AI – Multimodal Messages（以版本文档为准）](https://docs.spring.io/spring-ai/reference/api/multimodality.html) · [OpenAI Vision 定价（tile 模型）](https://openai.com/api/pricing/) · [CLIP: Learning Transferable Visual Models (Radford et al., 2021)](https://arxiv.org/abs/2103.00020) · [OWASP LLM Top 10（间接注入）](https://genai.owasp.org/llm-top-10/)
+
+### 合上书自测
+
+1. `Media` 有哪两个构造器？`byte[]` 数据应走 Builder 的哪个方法？
+2. `entity()` 的六个重载里，`List<InvoiceInfo>` 这种泛型该用哪个？流式侧为什么没有 `entity()`？
+3. `EntityParamSpec` 的两个开关方法是什么？各自干什么？
+4. 为什么 VLM 子调用要做成工具，而不是把主对话切成多模态？（提示：上下文预算与成本）
+5. 三层漏斗是什么？全量直送 VLM 为什么是多模态第一大成本反模式？

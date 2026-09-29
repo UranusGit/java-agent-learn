@@ -112,6 +112,19 @@ spring:
               args: ["@playwright/mcp@latest", "--headless"]
 ```
 
+这段 yaml 触及的配置键真实规格如下（`spring-ai-autoconfigure-mcp-client-common-2.0.0` 的配置属性类与 spring-configuration-metadata 实证）：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|--------|------|--------|------|
+| `spring.ai.mcp.client.enabled` | `Boolean` | `true` | MCP 客户端总开关 |
+| `spring.ai.mcp.client.request-timeout` | `Duration` | `20s` | 同步客户端单次请求超时 |
+| `spring.ai.mcp.client.type` | `ClientType` 枚举 | `sync` | `sync`（`McpSyncClient`）/ `async` |
+| `spring.ai.mcp.client.stdio.connections.<name>.command` | `String` | 无 | stdio 启动命令（如 `npx`） |
+| `spring.ai.mcp.client.stdio.connections.<name>.args` | `List<String>` | 空 | 命令参数，对应 record `Parameters(command, args, env)` 的 `args` |
+| `spring.ai.mcp.client.stdio.connections.<name>.env` | `Map<String,String>` | 空 | 注入子进程的环境变量 |
+
+`<name>` 即连接名（上例 `playwright`），运行时按它组装 `McpSyncClient`；客户端 12 个配置键全表见 [教程 02-SpringAI核心机制/07-MCP协议]。
+
 `@Tool` 包一层业务语义与护栏（MCP 工具本身由 `ToolCallbackProvider` 自动从 MCP Server 同步）：
 
 ```java
@@ -140,6 +153,24 @@ public class BrowserTaskService {
 ```
 
 > ⚠️ 概念代码：`BrowserGuard` 为自研组件（见 §4），MCP 工具的真实暴露方式见 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标]。
+
+上面两个注解的全部属性（`spring-ai-model-2.0.0` jar javap 实证，含默认值）：
+
+**`@Tool`（`org.springframework.ai.tool.annotation.Tool`，4 属性全表）**
+
+| 属性 | 类型 | 默认值 | 作用 |
+|------|------|--------|------|
+| `name()` | `String` | `""`（缺省取方法名） | 工具名；发给 OpenAI 兼容 API 时须匹配 `^[a-zA-Z0-9_-]+$`，禁点号 |
+| `description()` | `String` | `""` | 给模型看的说明书，直接决定调用质量 |
+| `returnDirect()` | `boolean` | `false` | `true` 时返回值直接作为最终答复，不再回模型 |
+| `resultConverter()` | `Class` | `DefaultToolCallResultConverter.class` | 返回值→工具结果的转换器 |
+
+**`@ToolParam`（仅 2 属性；无 `value()`，参数名取形参名）**
+
+| 属性 | 类型 | 默认值 | 作用 |
+|------|------|--------|------|
+| `required()` | `boolean` | `true` | 参数是否必填（`false` 时模型可省略） |
+| `description()` | `String` | `""` | 参数说明书 |
 
 ### 3.3 流式反馈循环
 
@@ -216,3 +247,11 @@ Demo 与生产的差距全在治理。浏览器 Agent 上生产必须过四道�
 ## 6. 小结
 
 Computer Use 与浏览器 Agent 是 Agent 从"能说"到"能做"的关键一跃。工程主线：**优先结构化浏览器工具（Playwright MCP + Spring AI 工具调用），仅在非 Web 场景用截图循环**；生产四闸门（护栏/沙箱/审计/预算）缺一不可，其中间接注入防御是安全设计的重心。下一步可深入 [前沿 07-ComputerUse与AgenticBrowser]（协议与生态全景）与 [前沿 08-Agent技能包Skills]（把浏览器技能打包成可复用资产），再用 [附录 14-开源代码深度分析/00-deepseek-harness/12-Java工程师借鉴手册] 的视角审视开源实现。
+
+### 合上书自测
+
+1. 截图循环与结构化浏览器工具在 Token 成本、可审计性、安全边界三个维度各差在哪？选型结论是什么？
+2. `@Tool` 的四个属性分别是什么？`returnDirect = true` 意味着什么？
+3. `@ToolParam` 有哪几个属性？`required` 的默认值是什么？
+4. `spring.ai.mcp.client.stdio.connections.playwright.args` 是什么类型？对应属性类 record 的哪个组件？`request-timeout` 默认多少？
+5. 生产四道闸门是哪四道？间接 Prompt 注入的核心防御原则是什么？

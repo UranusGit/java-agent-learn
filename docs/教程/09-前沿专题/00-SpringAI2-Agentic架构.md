@@ -93,6 +93,30 @@ var agent = ChatClient.builder(chatModel)                    // 已实证
 // 内部已含工具调用往返；超额防护仍需自研（框架不管预算——第 4 项清单）
 ```
 
+骨架五行的真实签名如下（本地 `spring-ai-client-chat-2.0.0` jar javap 实证，即 §2.1 清单第 2 项"签名核对"的现成材料，亦为附录 05 基准节选）：
+
+**ChatClient 静态工厂（重载全表）**
+
+| 签名 | 说明 |
+|------|------|
+| `ChatClient.builder(ChatModel)` | 常用形态，返回可定制的 `Builder` |
+| `ChatClient.builder(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention)` | 4 参：定制观测 |
+| `ChatClient.builder(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention, ToolCallingAdvisor.Builder<?>)` | 5 参：再定制工具执行 Advisor |
+| `ChatClient.create(ChatModel)`（另有 2/4 参重载） | 不需定制时一步构建 |
+
+> 重载陷阱：**不存在两参的 `builder`**——`builder(model, registry)` 编译不过；两参形态是 `create(model, observationRegistry)`。
+
+**Builder 链方法（骨架用到的四个，含全部重载）**
+
+| 方法 | 重载数 | 参数形态与语义 |
+|------|--------|---------------|
+| `defaultSystem` | 4 | `String` 字面模板 / `Resource`（可加 `Charset`）/ `Consumer<PromptSystemSpec>` |
+| `defaultTools` | 1 | `Object...`——传 `@Tool` 注解对象，注解方法成为默认工具 |
+| `defaultAdvisors` | 3 | `Advisor...` / `List<Advisor>` / `Consumer<AdvisorSpec>` |
+| `build` | — | 终结构建不可变 `ChatClient` |
+
+第 5 行 `MessageChatMemoryAdvisor.builder(ChatMemory)` 是该 final 类的唯一静态工厂重载，返回内部 `Builder` 后接 `.build()`。
+
 对照结论通常落在三行表里：
 
 | 维度 | 手写循环 | ChatClient 骨架 |
@@ -190,3 +214,11 @@ flowchart TB
 | 同构对照骨架 | 两天跑完手写 vs 框架，代码量/拦截点/可预测性三行定案 |
 | 迁移决策记录 | 含退出条件的 ADR 模板，防 18 个月后变历史包袱 |
 | 本教程体系定位 | 手写篇教你原理，本篇教你回到生产时的选型判断 |
+
+### 合上书自测
+
+1. `ChatClient.builder` 有哪几个重载？`builder(model, registry)` 两参写法为什么编译不过？
+2. 四象限决策框架的第四象限警告是什么？"自认为特殊"的场景应该先做什么再下结论？
+3. 混合策略的原则是什么？治理（审计/审批/脱敏）为什么必须自研而不能塞进框架回调？
+4. 迁移 ADR 模板中"退出条件"为什么是必填项？
+5. §2.1 实证选型清单的五个检查项是什么？`javap` 签名核对对应其中哪一项？

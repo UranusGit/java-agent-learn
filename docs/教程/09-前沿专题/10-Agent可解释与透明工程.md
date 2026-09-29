@@ -59,6 +59,29 @@ record EvidenceRef(EvidenceType type,      // RETRIEVAL_CHUNK / TOOL_OUTPUT / ME
 // 校验时：引用的证据id必须真实存在于本次上下文（防编造归因）
 ```
 
+**基础案例**：归因抽取的最小可用形态（`call().entity(Class)` 一行出结构化实体）：
+
+```java
+// Spring AI 2.0.0（CallResponseSpec.entity() 六重载经本地 jar javap 实证）
+AttributionView view = chatClient.prompt()      // AttributionView：承载"结论+证据id列表"的 record
+        .user(conclusionText + "\n请标注：本结论依据了哪些证据 id？")
+        .call()
+        .entity(AttributionView.class);         // 模型输出 → 目标类型实体
+```
+
+`entity()` 完整规格（`ChatClient.CallResponseSpec` 接口，`org.springframework.ai.chat.client`，spring-ai-client-chat-2.0.0.jar javap 实证，Spring AI 2.0.0）——六个重载：
+
+| 重载签名 | 参数 | 返回值 | 适用 |
+|---------|------|--------|------|
+| `<T> T entity(Class<T> type)` | type：目标实体 Class，必填 | T：转换后的实体实例 | 最简形态，record/POJO 直转 |
+| `<T> T entity(Class<T> type, Consumer<EntityParamSpec> spec)` | type 同上 + spec：字段映射细粒度配置 | T | 需自定义字段映射 |
+| `<T> T entity(ParameterizedTypeReference<T> type)` | type：泛型目标（如 `List<X>`），必填 | T | 泛型集合/嵌套类型 |
+| `<T> T entity(ParameterizedTypeReference<T> type, Consumer<EntityParamSpec> spec)` | type 同上 + spec | T | 泛型 + 细粒度配置 |
+| `<T> T entity(StructuredOutputConverter<T> converter)` | converter：自定义结构化转换器，必填 | T | 自控输出格式约定 |
+| `<T> T entity(StructuredOutputConverter<T> converter, Consumer<EntityParamSpec> spec)` | 同上 + spec | T | 自定义转换 + 细粒度配置 |
+
+异常与空值：签名无 `throws` 声明，转换失败（模型输出不合目标结构）抛**非受检异常**而非返回 null——所以归因抽取后仍须做证据 id 存在性校验兜底（下文纪律）。同接口还有 `responseEntity(...)` 六重载（返回 `ResponseEntity<ChatResponse, T>`，实体与完整 ChatResponse 双载）与 `content()`（纯文本）。上文归因表 + 校验纪律即 entity 的**经典案例**形态。
+
 **纪律**：归因要**可校验**——模型声称"依据了文档#3"，系统核对 #3 是否真在上下文中且内容相关。**编造的归因比没有归因更糟**（伪解释）。
 
 ## 5. 置信度与不确定性
@@ -106,5 +129,13 @@ Agent 可解释工程的本质：**让每个决策有证据链、每个结论有
 3. **置信度触发行为**：低置信显式降级或转 HITL，不是装饰数字。
 4. **反事实**：高风险决策记录"差多少会翻转"。
 5. **与治理联动**：解释链是合规义务交付物 + 信任分维度 + 排障入口。
+
+### 合上书自测
+
+1. 可解释三维度各回答什么问题、工程载体各是什么？为什么说"检索结果是证据、工具输出是事实来源、模型调用只是推理步骤"？
+2. 归因为什么必须可校验？模型声称"依据了文档#3"时系统要核对什么？为什么编造的归因比没有归因更糟？
+3. `entity()` 六个重载里，抽 `List<EvidenceRef>` 该选哪个？它转换失败时返回 null 还是抛异常——这个语义对归因校验兜底意味着什么？
+4. 置信度为什么分来源标注而非单一数字？低置信结论的两种行为出口是什么？
+5. 反事实解释（"差多少会翻转"）对规则项与模型项分别怎么算？哪类场景不该上可解释工程？
 
 > **实操建议**：先把 [教程 04-企业级架构主干/02-全链路可观测性](../04-企业级架构主干/02-全链路可观测性.md) 的 Trace 投影成解释时间线（成本最低），再给高风险结论加归因表，最后做置信校准。落地完整平台 → [项目30-企业级Agent可解释与透明平台](../../项目/30-企业级Agent可解释与透明平台/00-需求分析与架构设计.md)。

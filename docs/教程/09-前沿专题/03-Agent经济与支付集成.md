@@ -75,6 +75,17 @@ public PurchaseResult purchaseToolCredit(
 }
 ```
 
+`ToolContext` 的真实规格（`spring-ai-model-2.0.0` jar javap 实证）——它就是"身份走 ToolContext"这条铁律的机制依据：
+
+| 元素 | 签名 | 说明 |
+|------|------|------|
+| 类 | `final class ToolContext` | 不可变 `Map` 载体 |
+| 构造器 | `ToolContext(Map<String, Object>)` | 请求入口处由**你的代码**构造注入 |
+| 读取 | `Map<String, Object> getContext()` | 工具方法内取回；键不存在时 `get` 返回 `null`，消费前判空 |
+| 挂载 | `ChatClientRequestSpec.toolContext(Map)` | 经 ChatClient 调用时挂载（Builder 侧另有 `defaultToolContext(Map)` 全局默认） |
+
+它的载荷**不出现在工具 schema 里**、LLM 既看不到也无法伪造——这正是用户身份、幂等键从 `ctx` 取而不让模型传参的原因（模型传参可被注入篡改）。`@Tool`/`@ToolParam` 注解全属性表见 [教程 09-前沿专题/01-ComputerUse与浏览器Agent §3.2]。
+
 四条铁律：**幂等键贯穿**（LLM 会重试工具调用——同一 request_id 的重复购买必须返回原结果，[教程 07-Kafka事件骨干/03-投递语义与事务] §5] 的资金版，幂等表落库不是 Redis）；**身份走 ToolContext**（用户/额度上下文从请求注入，LLM 传参可被注入篡改，[附录 05 §1.1]）；**审计先于成功返回**（资金动作的审计是合规要件，[教程 04-企业级架构主干/03-工具执行可观测与审计] 的哈希链/WORM 在此适用）；**失败语义显式**（pending/success/declined 三态返回给 LLM，让它能向用户解释而不是无限重试）。
 
 ## 5. 交易时序：一次带审批的购买
@@ -137,5 +148,13 @@ sequenceDiagram
 ## 9. 总结
 
 Agent 支付的工程结构一句话：**LLM 只表达意图，钱由确定性原语走**——三道闸（预算内自动/超限 HITL/硬熔断）、三轨道按对手方选（PSP/配额后结/加密微支付）、四铁律（幂等贯穿/身份走 ToolContext/审计先行/三态返回）。协议与生态的动态（x402、MCP 支付原语）见 [前沿 09-Agent经济与支付]；审批挂起机制回看 [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]；成本计量体系回看 [教程 04-企业级架构主干/07-成本治理与Token计量]。
+
+### 合上书自测
+
+1. 预算三道闸分别在哪触发？各自的处理动作是什么？
+2. 为什么用户身份必须走 `ToolContext` 而不能让 LLM 传参？`ToolContext` 的构造器与读取方法分别是什么？
+3. 幂等键为什么不能只靠支付网关？业务侧幂等表应该落在哪里、以什么为键？
+4. 失败语义为什么要给 LLM pending/success/declined 三态返回？只返回布尔会怎样？
+5. 三条支付轨道按"对手方是谁"怎么选？企业内工具生态今天就能上线的是哪条？
 
 **外部来源**：[x402 协议](https://www.x402.org/) · [MCP 规范（含付费生态讨论）](https://modelcontextprotocol.io/) · [Stripe Idempotency Keys（幂等设计参照）](https://docs.stripe.com/api/idempotent_requests) · [OWASP LLM Top 10](https://genai.owasp.org/llm-top-10/)

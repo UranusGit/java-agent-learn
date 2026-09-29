@@ -44,6 +44,15 @@ spring.ai.openai:
   api-key: ${ENV_LOCAL_KEY}
 ```
 
+这两个键属于 `spring.ai.openai` 前缀下的连接属性（`OpenAiCommonProperties`，`@ConfigurationProperties("spring.ai.openai")`，本地 jar javap 实证，Spring AI 2.0.0）：
+
+| 配置键 | 类型 | 必填性 | 作用 |
+|--------|------|--------|------|
+| `spring.ai.openai.base-url` | String | 否（缺省连官方端点） | 推理服务根地址——**边缘接入的关键键**：指到 `http://localhost:11434` 即走本地 Ollama，指到边缘机房 vLLM 即走私有推理，OpenAI 兼容端点不改任何代码 |
+| `spring.ai.openai.api-key` | String | 是 | 鉴权密钥，走环境变量注入（禁止硬编码）；Ollama 不校验但仍需非空占位 |
+
+同一前缀同族属性还有 `model`/`timeout`/`max-retries`/`organization-id`/`custom-headers` 等（绑定 `AbstractOpenAiProperties` 的字段族）——边缘弱网场景 `timeout` 与 `max-retries` 常需按本地链路调。
+
 ## 4. 断网自治与降级
 
 边缘自治的核心是**分层降级**（呼应 [30-容错](../04-企业级架构主干/10-容错与弹性设计.md)）：
@@ -89,3 +98,11 @@ spring.ai.openai:
 ## 总结
 
 边缘 Agent 部署 = **五形态选型（断网/延迟/合规三问）+ 推理栈（Ollama/vLLM/量化）+ 分层降级自治 + 模型分发灰度 + 端云分工（记忆/上下文）+ TCO 经济账**。核心纪律：断网降级显式告知；模型更新当变更管理（灰度+回滚）；能用云不硬边。落地完整平台 → [项目29-企业级边缘Agent部署平台](../../项目/29-企业级边缘Agent部署平台/00-需求分析与架构设计.md)。
+
+### 合上书自测
+
+1. 端云五形态的选型三问是哪三问？三问的答案分别怎么映射到形态（比如"断网必须可用"排除哪些形态）？
+2. 断网分层降级表里，意图路由/推理/检索/上下文/云依赖能力五层断网时各走什么？"显式告知用户"为什么不能省——静默装正常会出什么事故？
+3. `spring.ai.openai.base-url` 在边缘接入里扮演什么角色？为什么"不改任何代码"就能把推理从云切到本地？
+4. 模型分发的三条纪律（分层分发/灰度/回滚）各防什么风险？模型包更新为什么还要做带宽预算？
+5. TCO 决策公式：什么负载特征下边缘自建划算、什么情况下云 API 划算？哪类节点规模下边缘反而失控？
