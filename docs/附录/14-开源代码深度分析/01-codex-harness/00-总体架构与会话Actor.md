@@ -59,6 +59,8 @@ flowchart TB
 
 ## 三、会话 Actor：单写者 + 双通道
 
+**会话 Actor 是什么**：把一个会话的全部可变状态收敛给唯一一个执行流（单写者）、会话与外界的全部交互只经过两条通道的并发模型。与相邻方案辨析：它不是"给共享状态加一把锁"——锁管理的是被允许的多写者，Actor 消灭的是多写者这个错误类本身；也不是普通的消息队列消费者——它的命令/事件双通道在容量与容错语义上刻意不对称（见下）。
+
 `Session::spawn`（`session/mod.rs:466`）的三步：
 
 ```mermaid
@@ -128,6 +130,23 @@ sequenceDiagram
 
 三条纪律：**全链路 await 点套 or_cancel**（否则协作取消形同虚设）；**AbortOnDropHandle** 防任务泄漏；**持久化先于终态事件**——崩溃后重放转录时不会出现"被中止了却查无此事"的不一致。
 
+本篇散落各节的源码符号与常量聚成一表备查（行号以分析时版本为准）：
+
+| 符号 / 常量 | 位置 | 签名或取值 | 一句话职责 |
+|------------|------|-----------|-----------|
+| `Session::spawn` | `session/mod.rs:466` | 三步建立会话 | 会话 Actor 的出生点 |
+| `SessionIo` | `mod.rs:367` | `Sender<Submission> + Receiver<Event>` | 前端唯一握有的会话把手，封装边界即并发边界 |
+| `submission_loop` | `handlers.rs:515` | 串行 match 分发 | 唯一写者：读 active_turn → 决定 start/steer → 写状态 |
+| `Op` 枚举 | — | Interrupt / UserInput / 各类审批应答 / Compact / Rollback / Shutdown… | 命令契约全集 |
+| `SessionTask` trait | `tasks/mod.rs:187` | `kind()/run()/abort(reason)` | 对话/压缩/Review/UserShell 四类异构任务的统一生命周期 |
+| `on_task_finished` | `tasks/mod.rs:571` | 单点收尾 | 统计/历史落盘/终态事件/idle 钩子零遗漏 |
+| 命令通道容量 | — | 有界 512 | 提交过快 `send().await` 挂起而非 OOM，天然反压 |
+| 事件通道 | — | 无界 | UI 状态不缺块，事件绝不因背压丢失 |
+| `TurnState.pending_input` | `session/turn_input.rs:141` | steering 队列 | 采样间隙原子合并注入，不打断也不丢失 |
+| `MailboxDeliveryPhase` | `state/turn.rs` | CurrentTurn / NextTurn | 裁决迟到消息归属（已展示给用户归下轮） |
+| 自动唤醒 | `tasks/mod.rs:490+` | 空闲会话 + 带 trigger 的队列消息 | 自动开新 turn |
+| `interrupt_task` | `session/mod.rs:4149` | cancel → 100ms 宽限 → abort | 三段式取消的完整实现 |
+
 ## 七、转译到 Spring AI / Java 生态
 
 | codex 机制 | Java/Spring AI 对应 | 转译要点 |
@@ -161,3 +180,11 @@ sequenceDiagram
 **代价**：单消费者串行封顶了吞吐，一个 turn 卡住会阻塞后续 Op（Interrupt 靠 cancellation_token 旁路存活）；无界事件通道在消费端死亡时可能积压内存。省掉的锁换成了必须守住的纪律——全链路 await 点套 or_cancel、AbortOnDropHandle 防泄漏，纪律一破，协作取消形同虚设。
 
 **适用边界**：交互式流式对话、需要取消/steering 的长会话引擎——必学；纯批处理管道（无中途输入、无取消需求、失败即重跑）用普通队列消费者即可，actor 骨架属于过度设计；若会话内还需多任务真并行，则要引入任务内并发模型，本骨架只管会话级串行。
+
+### 合上书自测
+
+1. 单写者 Actor 为什么能让"锁"从系统中消失？它为此牺牲了什么？
+2. 命令通道有界（512）、事件通道无界——两条通道的容量策略为什么刻意不对称？"反压只加在能等的一侧"各指哪侧？
+3. 三段式取消的三段分别是什么？"持久化先于终态事件"这条纪律防的是崩溃重放时的哪一种账实不符？
+4. 用户在模型思考中途补充输入时，Steering 如何做到"不打断也不丢失"？相比"打断重开"与"排队忽略"各避免了什么损失？
+5. 给会话引擎加一种新任务类型时，SessionTask 的单点收尾（`on_task_finished`）让你"免费"获得了什么保证？
