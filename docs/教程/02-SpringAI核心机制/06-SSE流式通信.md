@@ -180,6 +180,16 @@ Flux<ChatResponse> stream = chatClient.prompt()
 | `.call()` | 同步结果 | 阻塞直到 LLM 生成完毕 |
 | `.stream()` | `Flux<ChatResponse>` | 每个 chunk 是一个 ChatResponse |
 
+精确到签名：`.stream()` 本身返回的是一个链式中间接口 `ChatClient.StreamResponseSpec`（javap 实证，`spring-ai-client-chat-2.0.0`），**三个出口方法**决定你拿到哪种流——这张表回答「`.stream()` 之后能接什么、各产出什么类型」：
+
+| 出口方法 | 返回类型 | 语义 |
+|---------|---------|------|
+| `.content()` | `Flux<String>` | 只取文本增量（本文主线，直接喂 SSE） |
+| `.chatResponse()` | `Flux<ChatResponse>` | 完整响应对象——token 用量、metadata、每 chunk 的 finishReason 都在 |
+| `.chatClientResponse()` | `Flux<ChatClientResponse>` | 最全形态：含 Advisor 链上下文，自定义 StreamAdvisor 处理时用 |
+
+后文 §4.2 用 `.content()`（纯文本打字机）、§4.1 用 `.chatResponse()`（要看完整对象）——选哪个出口，取决于你要不要 metadata。
+
 ### 4.2 基本流式 Controller
 
 ```java
@@ -237,6 +247,23 @@ public Flux<ServerSentEvent<String>> stream(@RequestParam String message) {
             ));
 }
 ```
+
+`ServerSentEvent` 与其 Builder 的完整规格（javap 实证，`spring-web 7.0.8`）——这张表回答「SSE 事件的每个协议字段对应 Builder 上哪个方法、不设会怎样」：
+
+**`ServerSentEvent.builder()` 返回的 `Builder<T>`（5 个字段方法 + 构建）**：
+
+| 方法 | 参数类型 | 对应 SSE 协议字段 | 不设置时 |
+|------|---------|------------------|---------|
+| `id(String)` | `String` | `id:` ——断线重连时浏览器自动放进 `Last-Event-ID` 头（§7 续传的锚点） | 事件无 id，重连从头开始 |
+| `event(String)` | `String` | `event:` ——前端 `addEventListener` 按它分发 | 走默认通道，前端只能用 `onmessage` 收 |
+| `data(T)` | `T`（泛型即载荷类型） | `data:` ——事件正文 | 纯注释/控制事件（配 `comment` 用） |
+| `retry(Duration)` | `Duration` | `retry:` ——建议浏览器的重连间隔 | 浏览器用自己默认的退避策略 |
+| `comment(String)` | `String` | `:` 开头的注释行——前端不处理，做心跳用（§10.3） | 无注释行 |
+| `build()` | —— | —— | 构建 `ServerSentEvent<T>` |
+
+**`ServerSentEvent<T>` 本体**（`final` 类）：访问器 `id()` / `event()` / `retry()` / `comment()` / `data()` 与字段一一对应，另有 `format()` 输出协议文本形态；静态工厂 `builder()` 与 `builder(T)`（带初始 data）两个重载。
+
+> Spring Boot / WebFlux 侧**没有** SSE 专属配置键——`Content-Type: text/event-stream` 只由 `produces = MediaType.TEXT_EVENT_STREAM_VALUE` 声明（§4.2），流的行为治理（心跳、超时、缓冲）全部是代码层与反代层的事（§10）。找不到 `spring.sse.*` 之类的键是正常的，别去找。
 
 前端可以根据 `event` 字段区分不同事件类型：
 
@@ -1380,6 +1407,16 @@ flowchart TB
 | **背压透传** | 纯中继下 `request(n)` 端到端天然传导；`cache()`/聚合/扇出切断传导——`onBackpressureDrop` 放每个下游分支，放共享上游会全局丢帧 |
 | **扇出分工** | 网关层 `share()` 无状态复制省上游配额（迟到无损失场景）；断线回放/多实例/事件语义归应用层（要历史的去应用层） |
 | **vs WebSocket** | SSE 适合单向推送（LLM 输出），WebSocket 适合双向频繁通信 |
+
+### 合上书自测
+
+不看正文，试着回答（前两问直接出自规格表）：
+
+1. `.stream()` 返回的 `StreamResponseSpec` 有哪三个出口方法？要拿 token 用量该用哪个、要直接喂 SSE 该用哪个？
+2. `ServerSentEvent.Builder` 的 5 个字段方法分别对应 SSE 协议的哪个字段？哪个字段在浏览器断线重连时自动进 `Last-Event-ID` 请求头？
+3. `delayElements` 为什么不是背压？真正的背压在 SSE 链路上由什么充当"消费者信号"？
+4. 客户端点了"停止"之后，服务端这轮回复的记忆写入会发生吗？要保住已生成的部分内容，代码该写在哪两个回调里？
+5. Nginx 反代下 SSE 流"卡住直到生成完才一次性吐出"，最可能漏配的是哪一行？网关层中继为什么不能用"收完再转"？
 
 **下一篇**：[07-MCP协议](07-MCP协议.md) — 用标准化协议把工具生态接入 Agent。
 

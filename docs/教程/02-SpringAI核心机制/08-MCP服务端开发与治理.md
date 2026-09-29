@@ -197,14 +197,55 @@ class McpToolExposureConfig {
 
 ### 2.3 路径 B：`@McpTool` 注解（服务端专用 DSL）
 
-`spring-ai-mcp-annotations` jar 提供了一组**服务端专用**注解（javap 实证属性），由 `McpServerAnnotationScannerAutoConfiguration` 自动扫描（配置键 `spring.ai.mcp.server.annotation-scanner.enabled`，默认 `true`）：
+`spring-ai-mcp-annotations` jar 提供了一组**服务端专用**注解（javap 实证属性），由 `McpServerAnnotationScannerAutoConfiguration` 自动扫描（配置键 `spring.ai.mcp.server.annotation-scanner.enabled`，默认 `true`）。
 
-| 注解 | 属性（javap 实证） | 用途 |
-|------|-------------------|------|
-| `@McpTool` | `name`、`description`、`title`、`annotations`（`McpAnnotations`）、`generateOutputSchema`、`metaProvider` | 方法级，直接成为 MCP 工具 |
-| `@McpToolParam` | `required`、`description` | 参数级 Schema 描述 |
-| `@McpArg` | `name`、`description`、`required` | Prompt 参数 |
-| `@McpResource` | —（URI/名称/mimeType 系列） | 资源读取方法 |
+**`@McpTool`**（方法级，直接成为 MCP 工具）——全部属性与默认值（javap 常量池 + 源码双重实证）：
+
+| 属性 | 类型 | 默认值 | 含义 |
+|------|------|--------|------|
+| `name()` | `String` | `""`（空则用方法名） | 协议面工具名（`tools/list` 原样下发，命名规范见 §4.1） |
+| `description()` | `String` | `""` | 模型决策调用与否的唯一依据 |
+| `title()` | `String` | `""` | 人类可读的展示名（客户端 UI 用） |
+| `annotations()` | `McpAnnotations`（嵌套注解） | `@McpAnnotations` 全默认 | 语义提示族——见下方嵌套规格表 |
+| `generateOutputSchema()` | `boolean` | `false` | 是否从返回类型生成 `outputSchema`（结构化输出协商，配合 §4.1 的 tool-response-mime-type） |
+| `metaProvider()` | `Class<? extends MetaProvider>` | `DefaultMetaProvider.class` | 为 `_meta` 字段供给数据的提供者类 |
+
+**嵌套注解 `@McpTool.McpAnnotations`**（协议 `ToolAnnotations` 的注解侧形态，即 §1.3 那组语义提示）：
+
+| 属性 | 类型 | 默认值 | 含义 |
+|------|------|--------|------|
+| `title()` | `String` | `""` | 工具用途的人类可读标题 |
+| `readOnlyHint()` | `boolean` | `false` | 只读提示——不声明就按"可能有副作用"对待 |
+| `destructiveHint()` | `boolean` | **`true`** | 破坏性提示——**默认按有破坏性处理**：不显式声明 `readOnlyHint=true`/`destructiveHint=false`，客户端（及其背后的人）就该弹人工确认框。保守默认是刻意的：语义提示漏报的代价（误删数据）远大于误报（多一次确认） |
+| `idempotentHint()` | `boolean` | `false` | 幂等提示——重复调用是否安全 |
+| `openWorldHint()` | `boolean` | `true` | 是否与开放世界实体交互（查外部系统 = true） |
+
+**`@McpToolParam`**（参数级 Schema 描述，与 `@ToolParam` 同构——同样**没有 `value()`**）：
+
+| 属性 | 类型 | 默认值 | 含义 |
+|------|------|--------|------|
+| `required()` | `boolean` | `true` | 参数是否必填，写入 inputSchema 的 `required` |
+| `description()` | `String` | `""` | 参数语义说明 |
+
+**`@McpArg`**（Prompt 模板的参数声明）：
+
+| 属性 | 类型 | 默认值 | 含义 |
+|------|------|--------|------|
+| `name()` | `String` | `""` | 模板参数名 |
+| `description()` | `String` | `""` | 参数说明（用户填模板时可见） |
+| `required()` | `boolean` | `false` | 模板参数是否必填——注意与 `@McpToolParam` 的默认值**相反**：工具参数默认必填，模板参数默认可省 |
+
+**`@McpResource`**（资源读取方法，7 个属性——javap 实证补全）：
+
+| 属性 | 类型 | 默认值 | 含义 |
+|------|------|--------|------|
+| `name()` | `String` | `""` | 程序化/逻辑名称（无 `title` 时的展示回退） |
+| `title()` | `String` | `""` | 人类可读展示名 |
+| `uri()` | `String` | `""` | 资源 URI（`doc://...` 式寻址；支持 URI 模板做动态清单，§1.3） |
+| `description()` | `String` | `""` | 资源内容说明 |
+| `mimeType()` | `String` | `"text/plain"` | 资源 MIME 类型 |
+| `annotations()` | `McpAnnotations`（`McpResource.McpAnnotations`） | `@McpAnnotations(audience={Role.USER}, priority=0.5)` | 资源语义提示：`audience()`（`Role[]`，无默认，用注解时必填）/`lastModified()`（String，默认 `""`）/`priority()`（double，0-1 重要度） |
+| `metaProvider()` | `Class<? extends MetaProvider>` | `DefaultMetaProvider.class` | `_meta` 数据提供者 |
 
 `@Tool` 与 `@McpTool` 的分工：`@Tool` 定义的是**进程内通用工具**（给 ChatClient 用），`@McpTool` 定义的是**协议面工具**（只给 MCP 客户端用）。当某个能力你只想走协议暴露、不想进进程内工具池（比如内部运维工具只开放给公司 Agent 网关），用 `@McpTool` 天然隔离了两个暴露面——这本身就是一种命名空间/准入治理手段（呼应 §4.2）。
 
@@ -233,6 +274,27 @@ public class OpsDiagnosisTools {
     public record DiagnosisReport(String instanceId, long checkedAt, String status) { }
 }
 ```
+
+**经典案例变体：把语义注解标对**（§1.3 说 `ToolAnnotations` 是"给客户端看的语义提示"——落到注解上就是 `annotations` 属性；注意默认值的方向：不写 `readOnlyHint`，`destructiveHint` 按 `true` 处理，客户端就该弹确认框）：
+
+```java
+// tools/SemanticsTools.java —— Spring AI 2.0.0（annotations 属性经 javap 实证）
+@McpTool(
+        name = "ops_restart_instance",
+        description = "重启指定服务实例（有副作用，客户端应提示用户确认）",
+        annotations = @McpTool.McpAnnotations(
+                title = "实例重启",
+                readOnlyHint = false,       // 显式声明：写操作
+                destructiveHint = true,     // 其实是默认值——写出来是给评审者看的，语义自文档化
+                idempotentHint = true)      // 重复重启同一实例是安全的
+)
+public String restartInstance(
+        @McpToolParam(required = true, description = "实例 ID，形如 i-123456") String instanceId) {
+    return opsService.restart(instanceId);
+}
+```
+
+对照着删属性试一遍：把 `readOnlyHint` 标成 `true`（或漏标只读查询工具的注解），客户端确认策略就建立在错误语义上——注解是协议契约的一部分，不是代码注释，标错比不标更糟。
 
 注意 `@McpToolParam` 的属性是 `required()` / `description()`——与 `@ToolParam` 一样**没有 `value()`**，名称靠方法参数名（编译需 `-parameters`，Spring Boot 4.1 默认开启）。
 
@@ -681,3 +743,14 @@ flowchart TB
 5. **网关化**：聚合/裁剪/审计/限流的统一接入面，裁剪前移到清单层收缩攻击面；工程演进全量落地在 [项目 03-MCP工具网关/00-需求分析与架构设计.md]。
 
 下一步学习建议：动手按 §2 跑通一个 ASYNC + streamable 的最小 Server，再读 [项目 03-MCP工具网关/01-最小Demo搭建.md] 对照工程化差距；想深入鉴权体系读 [附录 08-Agent安全深度/03-Agent机器身份与OAuth]，想深入观测对齐读 [教程 05-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]。
+
+### 合上书自测
+
+不看正文，试着回答（前三问直接出自 §2.3 规格表）：
+
+1. `@McpTool` 有哪 6 个属性？`generateOutputSchema` 默认开还是关？它配合 §4.1 的哪个配置键做结构化输出？
+2. `destructiveHint` 不显式声明时按什么处理？这个保守默认为什么是刻意的——漏报和误报各自的代价是什么？
+3. `@McpArg` 的 `required()` 默认值与 `@McpToolParam` 相同吗？`@McpResource` 的 `mimeType()` 默认值是什么？
+4. `SyncToolSpecification` 和 `SyncResourceSpecification` 的构建方式有什么差异？哪种有 Builder、哪种只能双参构造器？
+5. mcp-core 2.0.0 自带服务端观测埋点吗？自建观测的三个挂点分别是什么、内容级审计为什么不进 span？
+6. `type: SYNC` 的 Server 跑在 WebFlux 应用里会发生什么？两个服务端 starter 各自带不带 web 容器？

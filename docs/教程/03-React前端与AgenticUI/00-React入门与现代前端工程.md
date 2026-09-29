@@ -171,6 +171,21 @@ function ChatInput({ onSend }: { onSend: (text: string) => void }) {
 
 注意：`setInput` 是异步批处理的——同一事件处理器里多次 setState 会被合并为一次渲染（React 18+ 自动批处理，包括异步回调里）。这与 Java 世界的"方法调用立即生效"不同，是新手最大坑点之一。
 
+**规格参考：useState**（来源：[react.dev/reference/react/useState](https://react.dev/reference/react/useState)）
+
+```tsx
+const [state, setState] = useState(initialState)   // 返回 [当前状态, 更新函数] 二元组
+```
+
+这张表回答：`useState` 的参数形态、返回值与关键行为约定各是什么？
+
+| 项 | 形态 | 说明 |
+|---|---|---|
+| `initialState` 参数 | 值 \| `() => initialValue` | 初始状态。传**函数**时是惰性初始化：只在首次渲染调用一次（昂贵初始计算别写成普通值白白重算） |
+| 返回值 `[state, setState]` | 二元组 | `state` 是本次渲染的状态快照（整个渲染期间读到的都是同一个值）；`setState` 是更新函数 |
+| `setState(nextState)` | 两种形态 | 直接传新值；或传 `(prev) => nextState` 纯函数基于上一状态计算——多次 setState 会在队列里依次应用（上文"批处理"的正式语义） |
+| 异常 / 边界 | — | 渲染期间读到的 `state` 永远是旧快照，更新要在下次渲染才可见；StrictMode 开发模式下初始化函数会被双调用（暴露不纯的初始化，勿在其中做副作用） |
+
 ### 3.2 useEffect：副作用与外部系统同步
 
 ```tsx
@@ -184,6 +199,22 @@ useEffect(() => {
 ```
 
 useEffect 的心智模型是**同步**而非生命周期：它把组件状态与外部系统（浏览器、网络、订阅）保持同步。依赖数组是"声明这个 effect 依赖哪些值"。
+
+**规格参考：useEffect**（来源：[react.dev/reference/react/useEffect](https://react.dev/reference/react/useEffect)）
+
+```tsx
+useEffect(setup, dependencies?)   // setup 可返回一个清理函数
+```
+
+这张表回答：`setup`/`dependencies` 怎么传、effect 何时执行、清理函数何时执行？
+
+| 项 | 形态 | 说明 |
+|---|---|---|
+| `setup` | `() => void \| (() => void)` | 副作用函数；返回的清理函数负责释放本次 effect 占用的外部资源（连接/定时器/订阅），语义类似 try-with-resources |
+| `dependencies` | 依赖数组，可省略 | 省略 → 每次渲染后都执行（几乎不用）；`[]` → 仅首次挂载后执行；`[a, b]` → a 或 b 引用变化时执行 |
+| 执行时机 | 渲染提交后 | 不阻塞浏览器绘制 |
+| 清理时机 | 三处 | 组件卸载前；依赖变化时（先跑上一轮清理，再跑新一轮 setup）；React 18+ StrictMode 开发模式模拟"挂载→卸载→再挂载"——清理缺失的 bug 会在开发期暴露 |
+| 异常 / 边界 | — | 依赖数组长度必须每次渲染恒定；漏写依赖 = effect 读到旧值（闭包陷阱）；依赖里的对象/函数字面量每次渲染都是新引用，会反复触发——先 useMemo/useCallback 稳定再入数组 |
 
 **Agent 前端的高频坑**：在 useEffect 里建 SSE 连接时，依赖数组写错会导致连接反复创建/销毁：
 
@@ -225,6 +256,22 @@ function MessageList({ messages }: { messages: Message[] }) {
 
 `useRef` 的两个用途：访问 DOM；保存**不需要触发重渲染**的可变值（如 AbortController 实例、上一次的值）。后者在管理 SSE 取消连接时是关键工具。
 
+**规格参考：useRef**（来源：[react.dev/reference/react/useRef](https://react.dev/reference/react/useRef)）
+
+```tsx
+const ref = useRef(initialValue)   // 返回 { current: initialValue }，同一对象跨渲染复用
+```
+
+这张表回答：`useRef` 的返回值结构、与 useState 的分界、使用边界各是什么？
+
+| 项 | 形态 | 说明 |
+|---|---|---|
+| 返回值 | `{ current: T }` | 每次渲染返回**同一个** ref 对象；修改 `current` 不会触发重渲染 |
+| `initialValue` 参数 | 任意值 | 首次渲染时放入 `current`；后续渲染的传入值被忽略 |
+| DOM 接入 | `ref={ref}` 挂到 JSX 元素 | React 在提交阶段把真实 DOM 节点写进 `ref.current`（上文"滚动到底部"正是这条通道） |
+| 与 useState 分界 | — | 影响 UI 的数据用 state；只是"跨渲染的记号"（定时器句柄、AbortController、上一次的值）用 ref——改它不渲染，渲染它没意义 |
+| 异常 / 边界 | — | 渲染函数体内不要读写 `ref.current`（初始化除外）——渲染必须保持纯；React 19 中函数组件可直接接收 `ref` 作为 prop，不再需要 `forwardRef` 包装 |
+
 ### 3.4 自定义 Hook：逻辑复用的正统
 
 React 没有 mixins、没有 HOC 继承链（那些是历史包袱），逻辑复用靠自定义 Hook——一个以 `use` 开头、内部调用其他 Hook 的函数：
@@ -245,9 +292,9 @@ function useChatStream(sessionId: string) {
     messages,
     status,
     send: (text: string) => {
-      // 真实发送:写入本地消息并通过 SSE 上传(此处补全为可运行的最小发送)
+      // 真实发送:写入本地消息并 POST 到后端(流式响应的消费见 [教程 03-React前端与AgenticUI/02-React与SSE流式UI §1.2])
       setMessages((prev) => [...prev, { role: 'user', content: text }]);
-      eventSource.postMessage(text);
+      fetch('/api/chat', { method: 'POST', body: JSON.stringify({ sessionId, message: text }) });
     },
   };
 }
@@ -324,6 +371,16 @@ function renderEvent(event: AgentEvent): JSX.Element {
 
 `AgentEvent` 这种可辨识联合类型正是前后端事件协议的 TS 表达，与后端的 sealed interface 遥相呼应（协议设计详见 [教程 03-React前端与AgenticUI/03-Agentic-UI设计 §2]、[教程 03-React前端与AgenticUI/04-流式工具调用与事件协议]）。
 
+**规格参考：本段用到的 TypeScript 类型工具**（来源：[TypeScript Handbook: Utility Types](https://www.typescriptlang.org/docs/handbook/utility-types/)）
+
+这张表回答：上面事件类型定义里出现的 `Record`、`|` 联合与可辨识联合各自是什么、怎么用？
+
+| 工具 | 签名 | 含义 |
+|---|---|---|
+| `Record<K, V>` | `Record<string, unknown>` | 构造"键类型 K、值类型 V"的对象类型——`args: Record<string, unknown>` 即任意字符串键、值类型未知的 JSON 对象（工具参数在协议层的真实形态） |
+| 联合 `\|` | `'user' \| 'assistant' \| 'tool'` | 值只能取列举成员之一——比 Java 枚举更轻的字面量收窄 |
+| 可辨识联合 | 多个带公共判别字段的对象联合 | 判别字段（此处 `type`）让 `switch` 自动收窄到具体成员并做穷尽检查，漏 case 编译报错（与 Java 21 sealed + switch 同理） |
+
 ### 4.3 React 19 要点
 
 React 19（2024 年底发布，2026 年已是成熟主流）相对旧版的关键变化：
@@ -379,6 +436,16 @@ const handleSend = useCallback((text: string) => {
   sendMessage(text);
 }, [sendMessage]);
 ```
+
+**规格参考：memo / useMemo / useCallback**（来源：[react.dev/reference/react/memo](https://react.dev/reference/react/memo)、[react.dev/reference/react/useMemo](https://react.dev/reference/react/useMemo)、[react.dev/reference/react/useCallback](https://react.dev/reference/react/useCallback)）
+
+这张表回答：三件套各自的签名、缓存的对象、以及什么时候会失效？
+
+| API | 签名 | 缓存什么 | 关键约定 |
+|---|---|---|---|
+| `React.memo` | `memo(Component, arePropsEqual?)` | **组件的渲染结果** | props 浅比较，全等则整棵子树跳过重渲染；自身 state / Context 变化仍会重渲染；第二参数自定义比较，返回 `true` 表示跳过 |
+| `useMemo` | `useMemo(factory, deps)` | **计算结果** | deps 不变时直接返回上次结果；React **不保证缓存一定保留**（可能主动丢弃），勿把正确性押在"只算一次"上，它只是性能优化 |
+| `useCallback` | `useCallback(fn, deps)` | **函数引用** | 语义等价 `useMemo(() => fn, deps)`；deps 不变时返回同一函数引用——这正是 memo 子组件的函数 props 不失效的前提 |
 
 ### 5.3 正确的姿势：让高频状态"下沉"
 
@@ -485,5 +552,15 @@ flowchart TB
 | 不可变更新 | 新数组新对象，引用相等性驱动 diff |
 | Vite + TS + React 19 | 现代工程的默认起点，SPA 与 WebFlux API 解耦 |
 | memo/useMemo/useCallback | 渲染优化三层防御，但状态下沉优先 |
+
+## 10. 合上书自测
+
+先别翻回去——下面 5 问凭记忆作答，再对照前文核查：
+
+1. `useState` 的初始化参数什么时候应该传函数而不是值？这个函数会被执行几次？
+2. `useEffect` 依赖数组写 `[]` 时，清理函数会在哪些时机执行？StrictMode 开发模式下 effect 为什么会"跑两次"，这暴露的是什么 bug？
+3. 为什么修改 `useRef` 返回对象的 `.current` 不触发重渲染？哪些数据必须走 state 而不能塞进 ref？
+4. `React.memo`、`useMemo`、`useCallback` 各自缓存的是什么？memo 了子组件它仍全量重渲染，最常见的原因是什么？
+5. `messages.push(msg)` 之后 UI 不更新，根因是什么？正确的更新写法是什么？
 
 **下一篇**：[25-React状态管理.md](01-React状态管理.md) — 组件本地状态之外的世界：Context、Zustand、TanStack Query，以及 Agent 前端的三层状态模型。

@@ -93,6 +93,66 @@ public interface StreamAdvisor extends Advisor {
 
 > **真实 API 基准**：完整对照表与常见错误形态见 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory]——本体系所有 Advisor 代码以该基准为准。**短路**的实现是"不调用 `chain.nextCall()` 直接返回"；执行顺序由 Spring 的 `@Order` / `getOrder()` 控制（越小越先执行）。
 
+接口族还差三块拼图（javap 实证），补齐后才算看全 2.0.0 的 Advisor 体系。
+
+**其一，链接口**。这张表回答：`chain.` 点出来的方法到底有哪些、各自返回什么：
+
+| 接口 | 方法（2.0.0 实证签名） | 语义 |
+|------|----------------------|------|
+| `AdvisorChain`（公共父接口） | `default ObservationRegistry getObservationRegistry()` | 链级观测注册表 |
+| `CallAdvisorChain` | `ChatClientResponse nextCall(ChatClientRequest)` | 同步责任链调用点（短路 = 不调它） |
+| `CallAdvisorChain` | `List<CallAdvisor> getCallAdvisors()` | 查看链上全部同步 Advisor |
+| `CallAdvisorChain` | `CallAdvisorChain copy(CallAdvisor)` | 复制链（替换/增删场景用，低频） |
+| `StreamAdvisorChain` | `Flux<ChatClientResponse> nextStream(ChatClientRequest)` | 流式责任链调用点 |
+| `StreamAdvisorChain` | `List<StreamAdvisor> getStreamAdvisors()` | 查看链上全部流式 Advisor |
+| `StreamAdvisorChain` | `StreamAdvisorChain copy(StreamAdvisor)` | 同 `copy`，流式版 |
+
+**其二，`BaseAdvisor`——before/after 成对加工的快捷基类**。它同时继承 `CallAdvisor` 与 `StreamAdvisor`，把两种调用模式的样板代码都用 default 方法包掉了，你只实现业务差量（javap 实证签名）：
+
+```java
+// Spring AI 2.0.0 — BaseAdvisor 真实签名（javap 实证）
+public interface BaseAdvisor extends CallAdvisor, StreamAdvisor {
+    Scheduler DEFAULT_SCHEDULER;   // 静态常量：默认调度器（阻塞操作挪离 EventLoop）
+
+    // 两个抽象方法——子类唯一要写的业务差量（注意：都是双参，第二参是 AdvisorChain）
+    ChatClientRequest before(ChatClientRequest request, AdvisorChain chain);
+    ChatClientResponse after(ChatClientResponse response, AdvisorChain chain);
+
+    // 三个 default 方法——框架已替你实现，一般不覆写
+    default ChatClientResponse adviseCall(ChatClientRequest, CallAdvisorChain) { /* before→链→after */ }
+    default Flux<ChatClientResponse> adviseStream(ChatClientRequest, StreamAdvisorChain) { /* 同语义流式版 */ }
+    default String getName() { /* 默认返回类名 */ }
+    default Scheduler getScheduler() { /* 默认 DEFAULT_SCHEDULER */ }
+}
+```
+
+为什么这么设计：before/after 语义把"前置改请求 + 后置改响应"的成对加工收敛成两个纯函数，`adviseCall`/`adviseStream` 的洋葱样板（拿链、传递、包装）由框架统一——好处是一个实现同时获得同步与流式两种调用模式的支持（§4.2 的 `MessageChatMemoryAdvisor`、§4.3.1 的 `QuestionAnswerAdvisor` 都是经由 `BaseChatMemoryAdvisor`/`BaseAdvisor` 路线实现的）；**不选它的场景**：只需要单向监听、短路或轻量加工的 Advisor（如 §5.1 日志、§5.2 缓存），直接实现 `CallAdvisor` 更薄——不必为一条 `adviseCall` 背上流式的 default 包袱。
+
+**其三，StreamAdvisor 的最小可用形态**（基础案例——只观察、不加工，五行核心逻辑）：
+
+```java
+// Spring AI 2.0.0 — 最小 StreamAdvisor：透传 + 生命周期日志
+@Component
+public class PassthroughStreamAdvisor implements StreamAdvisor {
+
+    private static final Logger log = LoggerFactory.getLogger(PassthroughStreamAdvisor.class);
+
+    @Override
+    public Flux<ChatClientResponse> adviseStream(ChatClientRequest request, StreamAdvisorChain chain) {
+        // 流式的责任链调用点是 nextStream（不是 nextCall）——返回的 Flux 直接向下游传递
+        return chain.nextStream(request)
+                .doOnSubscribe(s -> log.info("流开始"))
+                .doOnComplete(() -> log.info("流结束"));   // 需要在分片上加工时用 doOnNext/map
+    }
+
+    @Override
+    public String getName() { return "PassthroughStreamAdvisor"; }
+
+    @Override
+    public int getOrder() { return 0; }
+}
+```
+
 ### 2.2 ChatClientRequest 和 ChatClientResponse
 
 这两个对象是 Advisor 操作的核心——它们封装了请求和响应的完整信息，且支持不可变修改（mutate）。
@@ -260,6 +320,12 @@ public class LoggingAdvisor implements CallAdvisor {
 }
 ```
 
+### 3.4 Order 与短路的常见误区
+
+- **误区一：`defaultAdvisors(...)` 里的书写顺序 = 执行顺序**。不是——链按 `getOrder()` 排序执行，与传参顺序无关（§6.1 的组合示例刻意按 Order 排列只为可读）。两个 Advisor 的 Order 相同时次序不保证，需要稳定先后就给不同的 Order。
+- **误区二：短路只影响本 Advisor**。短路（不调 `chain.nextCall()` 直接返回）会把洋葱从中剪断——排在被短路 Advisor **内层**的所有 Advisor 的前置与后置逻辑都不会执行。因此"必须收尾"的逻辑（审计落库、指标上报）应放外层（小 Order），而不是指望内层 Advisor 的后置段总能跑到。
+- **误区三：从旧博客抄 1.x 签名**。`adviseRequest`、`chain.next()`、`AdvisedRequest`、单参 `before(...)`/`after(...)` 都是 1.x 形态，2.0.0 编译不过；2.0 的责任链调用点是 `chain.nextCall(...)`/`chain.nextStream(...)`，before/after（BaseAdvisor 路线）是双参。§2.1 与 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory] 是核对基准。
+
 ---
 
 ## 4. 内置 Advisor 全览
@@ -305,6 +371,17 @@ String answer = client.prompt()
         .call()
         .content();
 ```
+
+Builder 的全部可调项（javap 实证）。这张表回答：`MessageChatMemoryAdvisor.builder(chatMemory)` 之后还能点出什么、各自管什么：
+
+| 方法 | 签名 | 说明 |
+|------|------|------|
+| `builder(ChatMemory)`（静态入口） | `static Builder builder(ChatMemory chatMemory)` | 绑定记忆门面（必填） |
+| `order(int)` | `Builder order(int order)` | 覆盖默认 Order（`HIGHEST_PRECEDENCE+200`，§3.1） |
+| `scheduler(Scheduler)` | `Builder scheduler(Scheduler scheduler)` | 记忆读写（阻塞 I/O）的调度线程，默认已用专用 Scheduler，EventLoop 不被占用 |
+| `build()` | `MessageChatMemoryAdvisor build()` | 产出 final Advisor 实例 |
+
+类本身是 final、实现 `BaseChatMemoryAdvisor`（其 `getConversationId(Map)` 默认从 Advisor 上下文读 `CONVERSATION_ID` 键）——所以会话号的传入方式只有 §4.2 示例这一种：`.param(ChatMemory.CONVERSATION_ID, ...)`。
 
 它的内部工作流程：
 
@@ -945,6 +1022,16 @@ graph LR
 | **SafeGuardAdvisor** | 敏感词过滤和内容安全——可能短路调用 |
 | **短路调用** | `adviseCall/adviseStream` 阶段不调用 `chain.nextCall()` 直接返回结果（如缓存命中） |
 | **vs Filter/Interceptor** | Advisor 作用于 LLM 调用链，Filter/Interceptor 作用于 HTTP 请求链——各司其职 |
+
+---
+
+## 10. 合上书自测
+
+1. 同步与流式的责任链调用点各叫什么？"短路"在代码上怎么写？（§2.1——`chain.nextCall(...)` / `chain.nextStream(...)`；短路 = 不调它直接返回 `ChatClientResponse`）
+2. `BaseAdvisor` 需要自己实现哪两个抽象方法？`adviseCall`/`adviseStream` 要不要自己写？（§2.1——`before(ChatClientRequest, AdvisorChain)` 与 `after(ChatClientResponse, AdvisorChain)` 双参；调用模式由 default 方法包掉，不用写）
+3. 前置阶段 Order 从小到大、后置阶段从大到小——那外层 Advisor 的 Order 是大还是小？（§2.3/§2.4——小；Order 小先拦截请求、最后处理响应）
+4. `MessageChatMemoryAdvisor` 的 Builder 有哪三个方法？默认 Order 是多少？（§4.2——`order`/`scheduler`/`build`；`HIGHEST_PRECEDENCE+200`）
+5. 缓存 Advisor（Order=-100）短路命中时，Order=50 的日志 Advisor 的"记录 LLM 输出"还会执行吗？为什么？（§3.4——不会，短路剪断了洋葱，内层前后置都不执行）
 
 ---
 

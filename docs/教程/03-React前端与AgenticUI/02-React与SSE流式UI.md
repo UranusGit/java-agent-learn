@@ -28,6 +28,18 @@ es.onerror = () => { /* 浏览器会自动重连 */ };
 
 Agent 场景的对话请求几乎必然是 POST（携带长 prompt、上下文、会话 ID、租户头），且企业级系统要求 Authorization 头——**所以 Agent 前端的事实标准是 fetch + ReadableStream**。EventSource 仅适合"无需鉴权的简单通知流"。
 
+**规格参考：EventSource**（浏览器接口，来源：[MDN EventSource](https://developer.mozilla.org/en-US/docs/Web/API/EventSource)）
+
+这张表回答：EventSource 的构造参数、readyState 取值、自动重连行为、以及上面对比表里那些"❌"的边界细节？
+
+| 项 | 形态 | 说明 |
+|---|---|---|
+| 构造 | `new EventSource(url, options?)` | `options` 仅一个成员 `{ withCredentials?: boolean }`——跨域时带 cookie/凭证，服务端须回对应 CORS 凭证头 |
+| `readyState` | `0 CONNECTING` / `1 OPEN` / `2 CLOSED` | 连接中 / 已建立 / 已关闭；`onerror` 触发时先看它——仍是 `CONNECTING` 说明浏览器在自动重连，不是致命失败 |
+| 事件接收 | `onmessage` / `addEventListener(自定义 type, ...)` | `MessageEvent` 上取 `e.data`（字符串）与 `e.lastEventId`（服务端 `id:` 字段） |
+| 自动重连 | 内建 | 断开后按服务端 `retry:` 间隔自动重连，并携带 `Last-Event-ID` 请求头（断点续传的"免费"能力，§3 的 fetch 方案要手写） |
+| 硬边界 | — | **只支持 GET**、不能设任何自定义请求头（Authorization 无门）、参数只能拼 URL、不支持二进制；调用 `close()` 后不再重连 |
+
 ### 1.2 fetch + ReadableStream：完整骨架
 
 ```ts
@@ -80,6 +92,31 @@ async function streamChat(
 1. **跨 chunk 拆分**：TCP 分块不保证对齐 SSE 事件边界，一个 `"data: {\"type\":\"to"` 可能断在 JSON 中间——必须用 buffer 暂存，凑齐完整事件再解析。
 2. **多字节字符**：中文 UTF-8 一个字符 3 字节，chunk 可能截断在字节中间——`TextDecoder` 的 `{ stream: true }` 专门解决这个问题，漏掉会产生乱码。
 3. **AbortController**：用户切换会话/关闭页签时调用 `controller.abort()`，同时后端 `Flux.doOnCancel()` 会感知断开（[教程 02-SpringAI核心机制/06-SSE流式通信 §5.5 取消传播]）。
+
+**规格参考：fetch / ReadableStream / TextDecoder**（浏览器接口，来源：[MDN fetch](https://developer.mozilla.org/en-US/docs/Web/API/Window/fetch)、[MDN ReadableStream.getReader](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream/getReader)、[MDN TextDecoder.decode](https://developer.mozilla.org/en-US/docs/Web/API/TextDecoder/decode)）
+
+这张表回答：骨架代码里三个浏览器对象的签名、返回值与失败形态？
+
+| 对象 | 签名 / 关键成员 | 返回值与行为 |
+|---|---|---|
+| `fetch` | `fetch(url, init?)`，init 关键字段 `method` / `headers` / `body` / `signal` | `Promise<Response>`；**4xx/5xx 不 reject**——必须自查 `response.ok`（200-299）与 `response.status`（骨架里的 `if (!response.ok)` 正是为此） |
+| `Response.body` | `ReadableStream \| null` | 主体字节流；`getReader()` 取 reader，`read()` 返回 `Promise<{ done, value }>`，`value` 是 `Uint8Array` 原始字节（还不是字符串） |
+| `TextDecoder` | `new TextDecoder('utf-8')`；`decode(bytes, { stream: true })` | 字节 → 字符串；`stream: true` 表示"后面还有续包"，暂存不完整的跨 chunk 多字节序列；流结束时再调一次无参 `decode()` 做收尾冲洗 |
+| 失败形态 | — | 网络失败 / CORS 拦截 → `TypeError`；被 abort → `DOMException` 且 `name === 'AbortError'`（§2 按此分流，规格见下） |
+
+**基础案例**（最小可跑，先看懂 reader 循环的形态）：
+
+```ts
+const res = await fetch('/api/heartbeat');
+const reader = res.body!.getReader();   // 示意最简;生产代码先判 response.ok 与 body 非空(见 §1.2)
+while (true) {
+  const { done, value } = await reader.read();
+  if (done) break;
+  console.log(new TextDecoder().decode(value));
+}
+```
+
+上文 `streamChat` 是它的经典形态：在骨架之上加鉴权头、abort 信号、跨 chunk 缓冲与 SSE 帧解析。
 
 ### 1.3 SSE 帧解析器
 
@@ -194,6 +231,17 @@ export function useChatStream(sessionId: string) {
 - **依赖数组只有 sessionId**——send 的重建只随会话切换，输入内容变化不会导致 send 重建（对应 [教程 01-WebFlux与响应式编程/05-WebFlux进阶实战 §3.2 的 SSE 依赖坑]）
 - **主动取消与失败分流**——AbortError 是正常操作路径，不进错误态
 
+**规格参考：AbortController / AbortSignal**（浏览器接口，来源：[MDN AbortController](https://developer.mozilla.org/en-US/docs/Web/API/AbortController)）
+
+这张表回答：取消机制的两个对象各管什么、fetch 侧怎么感知、abort 之后的异常形态？
+
+| 对象 | 签名 / 关键成员 | 说明 |
+|---|---|---|
+| `AbortController` | `new AbortController()` | 一次取消的**控制端**：`.signal` 是只读信号对象，`.abort(reason?)` 触发取消 |
+| `AbortSignal` | `.aborted` / `.onabort` / `.throwIfAborted()` | **观察端**：布尔位 + 事件；fetch 的 init 里传入 signal 后，`abort()` 即令请求中断 |
+| fetch 侧感知 | 请求以 `DOMException` reject | `name === 'AbortError'`（若 `abort(reason)` 带了 reason 则直接 reject 该 reason）——按 `e.name` 分流正是上文"主动取消不进错误态"的实现依据 |
+| 边界 / 惯用法 | — | signal 不可复用（abort 后永久 aborted）；每次请求配一个新 controller，用 ref 持有（上文 `abortRef` 模式）；一行超时取消可用 `AbortSignal.timeout(ms)` |
+
 ---
 
 ## 3. 断线重连与 Last-Event-ID
@@ -304,6 +352,17 @@ export function useChatStream(sessionId: string) {
 
 效果：渲染频率从"每 token 一次"降到"每帧一次"（60Hz 屏幕上 ≤ 60 次/秒），且视觉上 token 是成组出现的——反而更接近人类打字的自然节奏。这是"流式 UI 的背压"——与后端 Reactor 的 buffer/bample 缓冲操作符（[教程 01-WebFlux与响应式编程/02-背压与流量控制 §缓冲策略]）是同一个问题在两端的解法。
 
+**规格参考：requestAnimationFrame / cancelAnimationFrame**（浏览器接口，来源：[MDN requestAnimationFrame](https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame)）
+
+这张表回答：rAF 的回调时机、返回值、以及页面隐藏时它的行为（§5.3 "hidden 时可停刷新"纪律的机制依据）？
+
+| 项 | 形态 | 说明 |
+|---|---|---|
+| 签名 | `requestAnimationFrame(callback)` | 返回长整数句柄；`callback(timestamp)` 在浏览器**下次重绘前**执行——天然与渲染节拍对齐，每帧最多跑一次 |
+| 取消 | `cancelAnimationFrame(handle)` | 取消尚未执行的回调（上文 `flushNow` 流结束时的强制收尾） |
+| 隐藏页签 | 浏览器暂停 rAF | 后台页签不重绘，回调挂起——刷新自动"免费暂停"，但连接不必断（§5.3 的纪律依据） |
+| 边界 | — | 回调要循环就必须在其中重新登记下一轮；句柄用 ref 持有才能取消（上文 `rafRef` 模式） |
+
 ### 4.3 配套：状态下沉 + memo
 
 批量缓冲解决"频率"，还要解决"范围"（[教程 01-WebFlux与响应式编程/05-WebFlux进阶实战 §5.3 状态下沉]、[教程 01-WebFlux与响应式编程/06-线程模型与调度器 §4.3]）：
@@ -409,5 +468,15 @@ function ChatPage({ sessionId }: { sessionId: string }) {
 | rAF 批量缓冲 | 流式 UI 的前端背压：每帧最多一次渲染 |
 | 清理配对 | 每条逃逸资源（连接/rAF/订阅）都要有 finally 清理 |
 | 状态隔离 | 高频流式状态只存在于流式组件内部 |
+
+## 9. 合上书自测
+
+先别翻回去——下面 5 问凭记忆作答，再对照前文核查：
+
+1. `EventSource` 的 `readyState` 有哪三种取值？它的默认 GET 请求能带自定义 Authorization 头吗？
+2. `TextDecoder.decode` 的 `{ stream: true }` 解决什么问题？不加它，中文流式输出会遇到什么症状？
+3. 用户点"停止"后 `fetch` 抛出的异常叫什么名字？为什么必须按异常名分流而不是一律进错误态？
+4. token 为什么先攒进 ref 缓冲区再由 rAF flush，而不是每 token 直接 `dispatch`？
+5. 断线重连后为什么要丢弃 `event.id <= lastEventId` 的重放事件？这个 id 的单调性由谁保证（后端哪个部件）？
 
 **下一篇**：[27-Agentic-UI设计.md](03-Agentic-UI设计.md) — 从"消费文本流"到"渲染 Agent 的思考与行动"：事件协议设计、工具透明化、生成式 UI 与 HITL 交互。

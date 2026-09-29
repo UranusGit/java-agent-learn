@@ -249,6 +249,18 @@ public class SessionController {
 }
 ```
 
+上面代码用到的 `ChatMemory` 门面全量签名（javap 实证）。这张表回答：**会话状态的三对读写操作各收什么参数、返回什么**：
+
+| 成员 | 签名（2.0.0 实证） | 说明 |
+|------|-------------------|------|
+| `add`（单条） | `default void add(String conversationId, Message message)` | 便捷重载，逐条追加 |
+| `add`（批量） | `void add(String conversationId, List<Message> messages)` | 会话创建用它一次注入 System Message（§3.2） |
+| `get` | `List<Message> get(String conversationId)` | **单参**——只传会话号；返回当前窗口内的消息（窗口大小由 `MessageWindowChatMemory.maxMessages` 决定，默认 20） |
+| `clear` | `void clear(String conversationId)` | 清空会话（§3.4 过期清理用） |
+| 常量 | `String CONVERSATION_ID` | Advisor 参数键，会话号的标准传入通道 |
+
+窗口门面 `MessageWindowChatMemory` 的 Builder 只有三个方法（`chatMemoryRepository(ChatMemoryRepository)` / `maxMessages(int)` / `build()`），全量签名与窗口行为详见 [教程 02-SpringAI核心机制/03-ChatMemory持久化与工业级记忆存储 §2]。
+
 ### 3.3 会话恢复
 
 用户可能离开后回来，需要恢复之前的会话上下文：
@@ -268,6 +280,17 @@ public String resumeSession(
     // MessageChatMemoryAdvisor 自动从存储中加载历史消息
 }
 ```
+
+`.advisors(a -> a.param(...))` 这个 lambda 的类型是 `Consumer<ChatClient.AdvisorSpec>`。这张表回答：**lambda 里能调什么、参数写进去之后去哪了**（javap 实证；四个方法全部返回 `AdvisorSpec` 自身、可链式）：
+
+| 方法 | 签名 | 说明 |
+|------|------|------|
+| `param` | `AdvisorSpec param(String key, Object value)` | 逐个写入本次请求的 Advisor 上下文 |
+| `params` | `AdvisorSpec params(Map<String, Object> params)` | 批量写入 |
+| `advisors` | `AdvisorSpec advisors(Advisor... advisors)` | 在本次请求上嵌套补充 Advisor |
+| `advisors` | `AdvisorSpec advisors(List<Advisor> advisors)` | 同上，List 形态 |
+
+参数的去向：写入的键值对进入 `ChatClientRequest.context()`，链上 Advisor 用 `request.context().get(key)` 读回。`CONVERSATION_ID` 是记忆 Advisor 的**必传键**——不给会话号，记忆注入无从寻址。Advisor 挂载层级与执行机制本体见 [教程 02-SpringAI核心机制/01-Advisor链与拦截器 §2]。
 
 ### 3.4 会话过期与清理
 
@@ -954,6 +977,16 @@ flowchart TB
 | **任务状态模型** | TaskRecord（状态机 + 步骤 + 中间结果），会话一对多任务，快照注入 Prompt |
 | **长任务持久化** | 检查点机制，每步完成后保存状态，支持中断恢复 |
 | **并发与集群** | 会话级串行化/乐观锁治竞态，分布式锁治 @Scheduled 重复执行，共享存储治多实例记忆一致性 |
+
+---
+
+## 10. 合上书自测
+
+1. Agent 状态的三个层次各是什么？分别由 Spring AI 的什么机制承载？（§1.2——会话状态 `CONVERSATION_ID`、对话状态 `ChatMemory`、任务状态 Advisor 上下文/外部存储）
+2. `ChatMemory.get` 收几个参数？`add` 有哪两个重载？（§3.2——单参；`add(String, Message)` default 与 `add(String, List<Message>)`）
+3. 为什么说 conversationId 是"寻址键不是凭证"？调用前必须做什么校验？（§5.3——归属校验；它可被客户端伪造/替换，谁拿到键谁就能读会话）
+4. WebFlux 下 userId 这类请求元数据用什么载体传给 Advisor？为什么禁止 ThreadLocal/MDC？（§5.5——Reactor Context；EventLoop 线程共享、切线程即丢且污染他人请求）
+5. 双通道记忆怎么分工？"继续之前的任务"这类中间状态为什么不能只靠 ChatMemory？（§6.3——ChatMemory 管对话怎么说，任务表管事做到哪；窗口有限、细节被淹没，快照注入 System Prompt 才可靠）
 
 **下一篇**：[04-结构化输出](04-结构化输出.md) — entity() 映射、BeanOutputConverter 原理与 Schema 治理。
 

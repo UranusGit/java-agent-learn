@@ -119,6 +119,16 @@ flowchart TB
 
 **注意 builder 的一个实证差异**：`UserMessage$Builder` 与 `SystemMessage$Builder` 的元数据方法是 `metadata(Map)`，而 `AssistantMessage$Builder` 的同名能力叫 **`properties(Map)`**（javap 实证：`content`/`properties`/`toolCalls`/`media`/`build`）——重建代码里两类 builder 不能复制粘贴，这是最容易踩的静默坑（IDE 补全会帮你选错也不会报错，直到 `getMetadata()` 返回空）。
 
+三个 builder 的方法全集一次录齐（javap 实证）。这张表回答：**按 `MessageType` 分发重建时，每个 builder 到底有哪些方法可点**：
+
+| Builder | 方法全集（2.0.0 实证） | 重建要点 |
+|---------|----------------------|---------|
+| `UserMessage$Builder`（`UserMessage.builder()`，final） | `text(String)` / `text(Resource)` / `media(List<Media>)` / `media(Media...)` / `metadata(Map)` / `build()` | 元数据方法名 `metadata`；文本也接受 Resource 重载 |
+| `SystemMessage$Builder`（`SystemMessage.builder()`，final） | `text(String)` / `text(Resource)` / `metadata(Map)` / `build()` | 同为 `metadata`；无 media（系统消息不带媒体） |
+| `AssistantMessage$Builder<B>`（`AssistantMessage.builder()`，泛型自返回） | `content(String)` / `properties(Map)` / `toolCalls(List<ToolCall>)` / `media(List<Media>)` / `build()` | 元数据方法名 **`properties`**；`ToolCall` 是 record（`id`/`type`/`name`/`arguments` 四访问器，直接 `new` 重建） |
+
+旁注：三个实体类也各有带元数据的**构造器直造路径**——`UserMessage(String)`/`SystemMessage(String)` 是 public 单参构造，但都不收 metadata；`AssistantMessage` 收全字段的四参构造器是 `protected`。所以"带 metadata/toolCalls 的重建"只有 builder 一条路——这正是本篇范式锚定 builder 的原因。
+
 ### 3.3 两条路线的失败形态对照
 
 | 维度 | 路线 A：直接序列化 Message（错误） | 路线 B：Map 中间格式 + builder 重建（本篇范式） |
@@ -1099,3 +1109,15 @@ public class MemoryCostMeter {
 5. **成本可计量**：回复成本 + 记忆携带成本 = 单轮真实成本，`maxMessages` 与压缩阈值是调节阀，调优看数据不看感觉。
 
 下一步建议：带着本篇的全量真相表读 [教程 08-架构师进阶/05-高级记忆架构]，把滚动摘要升级为带语义检索的长期记忆层——那才是记忆架构的完全体。
+
+---
+
+## 12. 合上书自测
+
+1. `Message` 直接 JSON 序列化，为什么"第一次请求不炸、第二次才炸"？炸出什么形态？（§3.1——读回只在有历史时发生；`LinkedHashMap` 劣化或 `no property-based Creator`）
+2. `UserMessage`/`SystemMessage` 与 `AssistantMessage` 的 builder 元数据方法名分别是什么？（§3.2——前者 `metadata(Map)`，后者 `properties(Map)`）
+3. `ChatMemoryRepository` 有哪四个方法？为什么说它是"自研落库的唯一实现缝"？（§2——四方法全阻塞签名；自动配置 `@ConditionalOnMissingBean` 让位，自研 Bean 一注册即替换）
+4. `saveAll` 为什么必须是"全量快照（或等价 diff）"而不能增量 append？（§2.2/§9——窗口淘汰后入参里已没有出窗消息，append 会残留、读回≠窗口视图）
+5. GDPR 删除为什么先清热层再删真相层？Redis 的 TTL 过期为什么不算删除？（§8.2——反序会出"热层残影回写"脏读窗口；TTL 过期只是回源信号，数据还在真相层）
+
+---

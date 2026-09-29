@@ -60,6 +60,29 @@ public Flux<MapRecord<K, HK, HV>> claim(K key, String group, String consumer,
                                         Duration minIdleTime, RecordId... ids);   // 认领僵尸消息
 ```
 
+**规格参考**（spring-data-redis 4.1.0 javap 实证）——这张表回答：核心五方法各传什么参数、返回什么、Redis 命令是什么：
+
+| 方法 | 参数 | 返回值 | 对应命令/语义 |
+|---|---|---|---|
+| `read(Consumer, StreamReadOptions, StreamOffset<K>...)` | 消费者（组名+消费者名）/ 读选项 / 流+起始偏移（可多流） | `Flux<MapRecord<K,HK,HV>>` | XREADGROUP 消费组拉取；另有 7 个重载（无选项版/独立消费版/`ObjectRecord` 映射版） |
+| `add(K, Map<HK,HV>, XAddOptions)` | 流 key / 字段体 / 追加选项 | `Mono<RecordId>` | XADD；无选项版 `add(K, Map)`；批量直灌 `add(K, Publisher<Map>)` 返回 `Flux<RecordId>` |
+| `acknowledge(K, String group, String... recordIds)` | 流 / 组 / 记录 id（另有 `RecordId...` 变体） | `Mono<Long>`（确认条数） | XACK：从 PEL 移除 |
+| `claim(K, String group, String consumer, Duration minIdleTime, RecordId...)` | 组 / 接手消费者 / 闲置阈值 / 目标记录 | `Flux<MapRecord<K,HK,HV>>` | 认领闲置超时的 pending 消息（另有 `XClaimOptions` 变体） |
+| `size(K)` | 流 key | `Mono<Long>` | XLEN |
+
+消费组管理同接口已实证：`createGroup(K, String)` / `createGroup(K, ReadOffset, String)` / `destroyGroup(K, String)`（返回 `Mono<String>`）、`pending(...)` 四重载查 PEL。
+
+辅助类型速查（同批 javap 实证）：
+
+| 类型 | 工厂/链式方法 | 说明 |
+|---|---|---|
+| `StreamReadOptions` | `.empty()` 起步 → `.count(long)` / `.block(Duration)` / `.noack()` / `.autoAcknowledge()` | `count`=单次拉取量；`noack`=读完不进 PEL（丢失确认语义，慎用） |
+| `StreamOffset` | `.create(K, ReadOffset)`；快捷 `.latest(K)` / `.fromStart(K)` | "流 + 从哪读"定位 |
+| `ReadOffset` | `.lastConsumed()` / `.latest()` / `.from(String)` / `.from(RecordId)` | `lastConsumed()`=消费组场景"只读未投递过的新消息" |
+| `Consumer` | `.from(String group, String consumerName)` | 消费组 + 组内消费者名 |
+| `XAddOptions` | `.maxlen(long)` / `.approximateTrimming(boolean)` / `.nomkstream(boolean)` | 追加选项；`approximateTrimming`=近似裁剪（不精确到 n 但省去全扫描，更快） |
+| `MapRecord` | `.getId()` → `RecordId`、`.getValue()` → `Map<HK,HV>` | 单条记录的字段访问（继承自 `Record` 接口） |
+
 ```mermaid
 graph LR
     P["生产者 Pod A<br/>XADD"] --> R[("Redis Stream<br/>agent:events<br/>持久日志")]
@@ -191,7 +214,7 @@ class CrossPodSseController {
 }
 ```
 
-（标注：消费组生命周期管理按会话创建/销毁是简化示意——生产实现应在会话建立时 `XGROUP CREATE`（`StreamOperations` 的 `createGroup` 系 API，本机未逐个 javap，落地前实证），结束时 `XGROUP DESTROY`，并配合 TTL 兜底清理。）
+（标注：消费组生命周期管理按会话创建/销毁是简化示意——生产实现应在会话建立时 `XGROUP CREATE`（`ReactiveStreamOperations.createGroup(K, ReadOffset, String)`，spring-data-redis 4.1.0 已 javap 实证），结束时 `XGROUP DESTROY`（`destroyGroup(K, String)`，同批实证），并配合 TTL 兜底清理。）
 
 **适用场景**：无状态多实例部署、SSE 连接与生产 Pod 天然分离、事件流需多组消费（SSE 网关 + 审计 + 评估采样）。
 **不适用场景**：单实例或粘性路由已解决——多一跳 Redis 纯属增加延迟与故障面；超大流量事件（token 级 × 万级会话）应评估 Kafka（分区并行、磁盘顺序写）而非 Redis（内存成本、单节点吞吐上限）。
@@ -215,5 +238,13 @@ class CrossPodSseController {
 - "Redis 的背压"不是配置项而是**消费模式**：`COUNT + 有界 flatMap + ACK 驱动` 三件套就是手工版 `request(n)`；生产端用 `MAXLEN` + 滞后告警；端到端背压（信用计数器/RSocket）多数场景属于"能做但不该做"
 - 决策主线始终是数据性质：可丢→裁剪+最新值；不可丢→档位 1；不可丢且必须反压生产者→档位 3 或换协议
 - 横向口诀：EventBus=通知，Sinks=通知+契约+组合（进程内），Streams/Kafka=跨进程持久流（背压手工合成），RSocket=唯一协议级背压
+
+### 合上书自测（先答再翻，规格细节优先从 §3 的规格表里找）
+
+1. 多实例部署下进程内 Sinks 的裂缝是什么？粘性路由与跨实例广播各自的代价、升级信号是什么？
+2. `read(Consumer, StreamReadOptions, StreamOffset...)` 三个参数各决定什么？`ReadOffset.lastConsumed()` 在消费组场景读的是哪些消息？
+3. "Redis 的背压"三件套是哪三个旋钮？各自对应 Reactor 的什么概念？
+4. 为什么失败路径不能 ACK？不 ACK 的消息去了哪里、由谁在什么时机认领？
+5. `XAddOptions.maxlen(10_000).approximateTrimming(true)` 两个设置各防什么？生产端为什么不靠"让 Redis 反压生产者"？
 
 本系列 00-08 九篇至此收官：从单进程的"会用（00-01）、会控（02-03）、会选（04）、会调（05-07）"，到跨进程的"会扩（08）"——响应式流的完整能力地图闭合。

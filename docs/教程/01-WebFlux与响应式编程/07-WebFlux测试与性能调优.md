@@ -1,6 +1,6 @@
 # WebFlux 测试与性能调优：从 StepVerifier 到压测调参
 
-> **定位**：本系列收官篇（前置：[教程 01-WebFlux与响应式编程/05-WebFlux进阶实战]、[教程 01-WebFlux与响应式编程/06-线程模型与调度器]）。前六篇建的"时序敏感、线程敏感"的管道，靠肉眼读代码测不住——本文给出**测试三板斧（StepVerifier/WebTestClient/Sinks 时序测试）**与**调优四层（Netty/连接池/背压/观测指标）**。API：reactor-core 3.8.6、reactor-netty 1.3.6（实证）；`WebTestClient` 所在的 spring-boot-starter-test 本地仓库暂无 jar，标注「需添加依赖」。「通用测试策略？→ [附录 04-测试策略]」
+> **定位**：本系列收官篇（前置：[教程 01-WebFlux与响应式编程/05-WebFlux进阶实战]、[教程 01-WebFlux与响应式编程/06-线程模型与调度器]）。前六篇建的"时序敏感、线程敏感"的管道，靠肉眼读代码测不住——本文给出**测试三板斧（StepVerifier/WebTestClient/Sinks 时序测试）**与**调优四层（Netty/连接池/背压/观测指标）**。API：reactor-core 3.8.6、reactor-netty 1.3.6（实证）；`WebTestClient` 所在 spring-test 7.0.8 本地已有 jar（javap 实证，starter 需在 pom.xml 添加）；reactor-test 本地暂无 jar，相关 API 标注「需添加依赖」。「通用测试策略？→ [附录 04-测试策略]」
 
 ---
 
@@ -97,7 +97,7 @@ probe.assertWasSubscribed();    // 断言确实发生过订阅
 
 ## 4. WebTestClient：端到端响应式测试
 
-需添加依赖（本地仓库暂无 spring-boot-starter-test jar，需在 pom.xml 中添加后实证）：
+需添加依赖（本项目 pom.xml 未声明 starter；本地 Maven 仓库已有 `spring-boot-starter-test-4.1.0.jar` 与 `spring-test-7.0.8.jar`，下文 WebTestClient 用法已对本地 jar javap 实证）：
 
 ```xml
 <dependency>
@@ -107,7 +107,7 @@ probe.assertWasSubscribed();    // 断言确实发生过订阅
 </dependency>
 ```
 
-两种绑定方式——**优先 `bindToController`**（不起真实端口，快；`bindToServer` 用于集成）：
+两种绑定方式——**优先 `bindToController`**（不起真实端口，快；`bindToServer` 用于集成）。规格已用本地 spring-test 7.0.8 jar javap 实证（starter 本身仍需在 pom.xml 添加）：
 
 ```java
 // Spring Boot 4.1.0（WebTestClient 属 spring-test 体系，需上述依赖）
@@ -135,6 +135,19 @@ class ChatSseTest {
 }
 ```
 
+**规格参考**（spring-test 7.0.8 javap 实证）——这张表回答：示例里每个链式调用属于哪个接口、传什么、返回什么：
+
+| 方法 | 所属 | 参数 | 返回值 |
+|---|---|---|---|
+| `bindToController(Object...)` / `bindToServer()` / `bindToRouterFunction(...)` / `bindToApplicationContext(...)` | `WebTestClient` 静态工厂 | 被测对象/连接器 | `Builder`（bindToServer）或对应 Spec |
+| `Builder.build()` | 构建 | — | `WebTestClient` |
+| `get()` / `post()` / ... | 请求入口 | — | `RequestHeadersUriSpec<?>` |
+| `uri(String, Object...)` | `UriSpec` | 路径模板 + URI 变量（另有 `URI`/`Map`/`Function<UriBuilder,URI>` 重载） | 请求规格（可继续链） |
+| `accept(MediaType...)` | `RequestHeadersSpec` | 可变参 MediaType | 请求规格（另有 `header`/`cookie` 等） |
+| `exchange()` | `RequestHeadersSpec` | — | `ResponseSpec` |
+| `expectStatus()` | `ResponseSpec` | — | `StatusAssertions`（`.isOk()` 等，经 `AbstractStatusAssertions` 实证） |
+| `returnResult(Class<T>)` | `ResponseSpec` | 响应体元素类型 | `FluxExchangeResult<T>`：`.getResponseBody()` 返回 `Flux<T>`，可接 StepVerifier 断言流式前缀 |
+
 **SSE 测试要点**：流可能永不 complete（长连接语义），必须 `thenCancel()` 主动收尾，否则测试挂到超时。这本身就是一次"取消传播"的实战（[15-WebFlux进阶实战 §4.3]）。
 
 ## 5. 调优第 1 层：reactor-netty 连接池
@@ -153,11 +166,26 @@ WebClient llmWebClient() {
     var httpClient = reactor.netty.http.client.HttpClient.create(provider)
             .responseTimeout(Duration.ofSeconds(120));      // 实证方法：单响应超时
     return WebClient.builder()
-            .clientConnector(new org.springframework.http.client.ReactorClientHttpConnector(httpClient))
+            .clientConnector(new org.springframework.http.client.reactive.ReactorClientHttpConnector(httpClient))  // 包路径经 spring-web 7.0.8 javap 实证：在 http.client.reactive 下
             .baseUrl("https://api.deepseek.com")
             .build();
 }
 ```
+
+**规格参考**（reactor-netty 1.3.6 javap 实证）——这张表回答：`ConnectionProvider` 有哪些工厂、Builder 上每个池参数管什么：
+
+| 方法 | 参数 | 作用 |
+|---|---|---|
+| `ConnectionProvider.builder(String name)` | `name`：池名（亦作指标前缀） | 构造器入口；快捷工厂另有 `create(name)` / `create(name, maxConnections)` / `create(name, maxConnections, metricsEnabled)` |
+| `.maxConnections(int)` | 单池连接上限 | ≈ 对该上游的并发上限；`create(name, n)` 路线下排队上限默认 **2×maxConnections**（javadoc 实证） |
+| `.pendingAcquireMaxCount(int)` | 获取连接的排队上限 | 超限立即失败，防无限堆积 |
+| `.pendingAcquireTimeout(Duration)` | 排队等待时限 | 排队超时立即失败（快速失败可降级）；默认 **45s**（源码常量 `DEFAULT_POOL_ACQUIRE_TIMEOUT` 实证） |
+| `.maxIdleTime(Duration)` / `.maxLifeTime(Duration)` | 空闲回收阈 / 连接最长寿命 | 连接健康度治理（对端防火墙掐空闲连接时配 maxIdleTime） |
+| `.metrics(boolean)` | 是否上报 Micrometer | 打开后池指标可查 |
+| `.evictInBackground(Duration)` | 后台清理周期 | 周期驱逐失效连接 |
+| `.build()` | — | 产出 `ConnectionProvider`（方法在 Builder 继承的 `ConnectionPoolSpec` 上） |
+
+配套 `HttpClient`（reactor-netty-http 1.3.6 实证）：`HttpClient.create(ConnectionProvider)` 绑池；`.responseTimeout(Duration)` 单响应超时（从收到请求头起算的响应级上限，与连接池排队超时是两回事）。
 
 **为什么 maxConnections 是第一调优项**：默认连接池对单一 host 的上限较低，Agent 高并发下会出现"管道排队等连接"——表现为 P99 飙高但上游毫无压力。把 `pendingAcquireTimeout` 压到 5s 让过载**显式失败**（可降级），好过隐性排队拖垮全部请求。
 
@@ -170,6 +198,18 @@ server:
     # 连接保活：SSE 长连接多时重点关注
     connection-timeout: 30s
 ```
+
+**配置键规格**（Boot 4.1.0 实证：`server.netty` 前缀绑定类为 spring-boot-reactor-netty 模块的 `org.springframework.boot.reactor.netty.autoconfigure.NettyServerProperties`，`@ConfigurationProperties("server.netty")`，since Boot 4.0）——这张表回答：这个前缀下还有哪些键、什么类型、默认值：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|---|---|---|---|
+| `server.netty.connection-timeout` | `Duration` | 未设置（不启用） | Netty channel 连接超时 |
+| `server.netty.idle-timeout` | `Duration` | 未设置（无限） | channel 空闲超时——**SSE 长连接防掐线的主旋钮** |
+| `server.netty.max-keep-alive-requests` | `Integer` | 未设置（每连接不限请求数） | 单连接最大请求数 |
+| `server.netty.max-initial-line-length` | `DataSize` | 4KB | 请求行最大解码长度 |
+| `server.netty.initial-buffer-size` | `DataSize` | 128B | 请求解码初始缓冲 |
+| `server.netty.h2c-max-content-length` | `DataSize` | 0B | H2C 升级请求最大内容长度 |
+| `server.netty.validate-headers` | `boolean` | `true` | 解码时是否校验请求头 |
 
 服务端 EventLoop 数默认 = CPU 核数，**通常不要动**；容器 CPU limit 是 2 核就只有 2 个 EventLoop——K8s 部署时 limit 给太低是"WebFlux 莫名卡顿"的头号原因。改池优先级：先看出站连接池（§5）与业务隔离池（[16-线程模型与调度器 §7]），最后才考虑 EventLoop。
 
@@ -232,5 +272,13 @@ flowchart TD
 - 调优四层顺序固定：出站连接池（maxConnections/pendingAcquireTimeout）→ Netty 与线程（先查 CPU limit）→ 背压缓冲有界化 → EventLoop 最后动
 - SSE 压测口径换轨：RPS → 并发连接数 + TTFT + 流内 token 间隔
 - 观测闭环：`Schedulers.enableMetrics()` + 背压指标 + ConnectionProvider 指标 + Observation 业务层计时
+
+### 合上书自测（先答再翻，规格细节优先从 §4/§5/§6 的规格表里找）
+
+1. SSE 流式测试为什么必须 `thenCancel()` 收尾？它锻炼的是哪一篇讲的什么机制？
+2. `pendingAcquireMaxCount` 与 `pendingAcquireTimeout` 分别防什么？`create(name, n)` 路线下的默认值各是多少？
+3. `server.netty.idle-timeout` 与 `server.netty.connection-timeout` 各管什么、默认值是什么？绑定到 Boot 4.1 的哪个类？
+4. K8s 里 WebFlux 服务"莫名卡顿"的头号原因是什么？调优的正确顺序是？
+5. SSE 压测为什么 RPS 口径失真？三个替代口径是什么、各反映什么瓶颈？
 
 本篇四层调优讲完，单进程的"会用、会控、会选、会查、会调"全部齐备——但 Sinks 和这些手段都有一个隐含前提：**同一个 JVM**。多实例部署的边界与 Redis Streams 跨服务方案，见最后一篇 [教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]。

@@ -394,6 +394,21 @@ public class JudgeModelRouting {
 }
 ```
 
+`ChatOptions.Builder` 方法全量（javap 实证，`spring-ai-model`）——这张表回答"裁判 Builder 上能配哪些生成参数、各自的类型是什么"；本篇只动其中两个，其余保持默认：
+
+| 方法 | 参数类型 | 本篇用法 |
+|------|---------|---------|
+| `model(String)` | `String` | 裁判档位降级（如 `gpt-4o-mini`），评估成本与生产解耦 |
+| `temperature(Double)` | `Double` | `0.0` 保证判定可复现——YES/NO 解析协议下的硬要求（§3.3） |
+| `topP(Double)` / `topK(Integer)` | `Double` / `Integer` | 采样参数，评估场景保持默认 |
+| `maxTokens(Integer)` | `Integer` | 需要限制裁判输出长度时可用（二值协议下输出极短，一般不必配） |
+| `frequencyPenalty(Double)` / `presencePenalty(Double)` | `Double` | 评估场景保持默认 |
+| `stopSequences(List<String>)` | `List<String>` | 评估场景保持默认 |
+| `combineWith(ChatOptions.Builder<?>)` | `ChatOptions.Builder<?>` | 合并两组选项（框架内部合并默认选项与运行时选项的机制） |
+| `build()` | — | 产出不可变 `ChatOptions` |
+
+各参数的完整语义与生效优先级见 [教程 00-基础与核心/02-ChatClient与对话模型]——本篇聚焦它们在"裁判模型路由"里的两个关键取值。
+
 裁判模型的**能力下限**也要守住：太小的模型会丢失长文档的关键信息（核查提示词的 document 段被截断而不自知），表现为「长上下文用例全 fail」。选型时用回归集里最长的上下文跑一遍通读性验证，再上线守门。
 
 三原则的优先级：**温度 0 与遵循度是硬性的**（违反直接导致门禁不可用），价格是弹性的（按预算选档）——顺序不要倒。
@@ -911,6 +926,16 @@ public class StructuredFeedbackEvaluator implements Evaluator {
 | **阈值是业务决策** | 0.7 这类分界线要从历史分布里取，不拍脑袋 |
 
 评估体系的建立顺序建议：先用内置评估器 + 小回归集把门禁跑通（一周内可落地），再按 §7 的四件套逐步规模化——跳过门禁直接上复杂评估平台，是最常见的过度工程。
+
+## 合上书自测
+
+不看正文回答，答不出的回对应小节重读：
+
+1. `EvaluationRequest` 三个构造器的参数序是什么？两参版传反（先回答后问题）会在裁判提示词里造成什么后果？（§2.2）
+2. `RelevancyEvaluator` 判 pass 的解析逻辑是什么？裁判模型多回一句 `"YES, because..."` 会判定为多少分、feedback 是什么？（§3.3）
+3. `RelevancyEvaluator` 与 `FactCheckingEvaluator` 的分工边界是什么？"回答与语料一字不差但语料本身错了"时两者各判什么？（§3.1、§4）
+4. `doGetSupportingData` 的默认实现做什么？dataList 有二十个片段而裁判模型上下文有限时，覆盖它能换来什么？（§2.1）
+5. 门禁失败为什么不能自动重跑到通过？区分"代码坏了还是裁判变了"依赖哪个版本化机制？（§7.3、§7.4）
 
 **下一篇**：[12-多模态与媒体能力](12-多模态与媒体能力.md) — 图像、音频等媒体输入的模型调用。
 

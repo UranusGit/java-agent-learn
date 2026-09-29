@@ -117,6 +117,19 @@ public class ChatClientConfig {
 
 `ChatCompletionService` 的完整实现在 §12。**为什么 Controller 不直接注入 ChatClient**：观测埋点、租户上下文、成本归因这些横切逻辑都发生在 Service 层，Controller 直接持有 ChatClient 会把 Advisor/参数拼接散落到端点里，无法统一治理；Web 层只剩一行 `chatCompletionService.complete(message)`（完整流式端点形态见 [教程 02-SpringAI核心机制/06-SSE流式通信 §9]）。
 
+自动配置之外，`ChatClient` 的手工获取路径共六条重载（javap 实证）。这张表回答的问题：**抛开自动配置，ChatClient 从哪里 new 出来、`create` 与 `builder` 两条路线差在哪**：
+
+| 静态工厂 | 完整签名（2.0.0 实证） | 返回 | 适用 |
+|---------|----------------------|------|------|
+| `create(ChatModel)` | 单参 | `ChatClient` 成品 | demo/脚本：零默认值、无观测 |
+| `create(ChatModel, ObservationRegistry)` | 两参 | `ChatClient` 成品 | 手工装配 + 请求级观测（§2.3 用它） |
+| `create(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention)` | 四参 | `ChatClient` 成品 | 观测键名定制（无工具 Advisor 槽位） |
+| `builder(ChatModel)` | 单参 | `Builder` 半成品 | 生产默认：先挂 `default*` 再 `build()` |
+| `builder(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention)` | 四参 | `Builder` 半成品 | 同五参但缺工具 Advisor 槽 |
+| `builder(四参…, ToolCallingAdvisor.Builder<?>)` | 五参 | `Builder` 半成品 | 精确复刻自动配置装配（槽位表见 §2.3） |
+
+选型一句话：要挂默认值（defaultSystem/defaultOptions/defaultAdvisors，§4–§8 全是）就走 `builder`，`create` 只是" builder 零默认值直接 build"的快捷方式——后续章节的 `default*` 一律指 `builder` 路径。
+
 ### 2.2 单模型多 ChatClient Bean（官网样例的隐性坑）
 
 官网原样例：
@@ -210,10 +223,10 @@ public class MultiModelClientConfig {
     @Primary
     public ChatClient openAiChatClient(ChatModel openAiChatModel,
                                        ObjectProvider<ObservationRegistry> observationRegistry) {
-        // create 两参重载：ChatModel + ObservationRegistry（实证存在）
-        return ChatClient.builder(openAiChatModel,
-                        observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
-                .build();
+        // create 两参重载：ChatModel + ObservationRegistry（实证存在）。
+        // 注意：builder 只有 1/4/5 参重载，两参的是 create——直接返回 ChatClient，后面没有 .build()
+        return ChatClient.create(openAiChatModel,
+                observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP));
     }
 
     @Bean
@@ -710,6 +723,8 @@ public class TemplatePathService {
 
 **两条路径的分工**：路径一走 ChatClient 全链（Advisor、观测、结构化都生效），生产 Agent 一律走它；路径二**绕过 ChatClient**，Advisor 与观测全部失效，只适合离线批处理脚本。
 
+顺带把 `PromptTemplate` 的出口方法一次录全（javap 实证）：`create` 四个重载——`create()` / `create(ChatOptions)` / `create(Map)` / `create(Map, ChatOptions)`，后两个先渲染模板变量再包成 `Prompt`，带 `ChatOptions` 的版本同时携带运行时参数；另有 `createMessage()` / `createMessage(List<Media>)` / `createMessage(Map)` 三个消息级出口（渲染出单条 `Message`，§5.5 的 `SystemPromptTemplate` 走的正是这类）。全部返回值：`create*` 出 `Prompt`，`createMessage*` 出 `Message`。
+
 ### 5.3 List/Map 嵌套渲染（官网未展开，本篇补全）
 
 ST4 支持把 `List`/`Map` 直接作为参数传入。两个确定性语法（ST4 4.3.4 官方语义）：
@@ -1145,7 +1160,7 @@ public class TicketScreeningService {
 
 ### 8.1 两个挂载入口与参数传递
 
-Advisor 有两个挂载层级（实证签名）：Builder 级 `defaultAdvisors(...)`（三种重载）与请求级 `advisors(...)`（三种重载，其中 `Consumer<AdvisorSpec>` 形态还能传参）。官网样例的核心信息是 `AdvisorSpec` 四方法：`param(k, v)` / `params(Map)` / `advisors(...)`（嵌套补充）。会话记忆的标准挂法：
+Advisor 有两个挂载层级（实证签名）：Builder 级 `defaultAdvisors(...)`（三种重载）与请求级 `advisors(...)`（三种重载，其中 `Consumer<AdvisorSpec>` 形态还能传参）。官网样例的核心信息是 `AdvisorSpec` 的四个方法（javap 实证，**全部返回 `AdvisorSpec` 自身、可链式**）：`param(String, Object)`（逐个加参）/ `params(Map)`（批量加参）/ `advisors(Advisor...)` 与 `advisors(List<Advisor>)`（嵌套补充 Advisor）。param 写入的键值对进入本次请求的 Advisor 上下文（`ChatClientRequest.context()`），链上 Advisor 用 `request.context().get(key)` 读回。会话记忆的标准挂法：
 
 ```java
 // Spring AI 2.0.0
@@ -1794,3 +1809,15 @@ public class EnterpriseChatFacade {
 3. **出口即观测**：默认用 `chatResponse()`/`chatClientResponse()` 而非 `content()`，成本、审计、降级才有数据可依。
 
 下一步建议：带着本篇的装配骨架读 [教程 02-SpringAI核心机制/05-工具调用进阶与ToolCallingManager]，把 §8.3 预留的 HITL 开关真正落地。
+
+---
+
+## 18. 合上书自测
+
+先自己答，再回正文对答案——答不上来的那条，括号里给了回看位置。
+
+1. `ChatClientRequestSpec.options(...)` 与 `OpenAiChatModel.Builder.options(...)` 各接收什么？为什么说两处语义相反？（§6.1——一个收 Builder 不调 `build()`，一个收 `build()` 之后的对象）
+2. `defaultSystem` 有哪四种重载？模板文件是 GBK 编码时该选哪个？（§4.1——`(String)` / `(Resource)` / `(Resource, Charset)` / `(Consumer<PromptSystemSpec>)`；GBK 用 `(Resource, Charset)`）
+3. `stream()` 之后只有哪三个出口？流式路径为什么必须聚合终帧才能拿总 Usage？（§3.5 + §9.2——分片 Usage 是增量/空值）
+4. 租户号要让**工具执行时**拿到，应该放 message metadata 还是 toolContext？为什么？（§4.4——metadata 是消息级溯源、服务端消费，工具上下文走 `toolContext(Map)`）
+5. `NonTransientAiException` 与 `TransientAiException` 的降级策略差在哪？谁已经历过框架重试？（§11.1——4xx 语义立即切备、5xx 语义重试耗尽后再切备）

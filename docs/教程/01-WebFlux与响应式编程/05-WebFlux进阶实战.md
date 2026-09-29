@@ -50,6 +50,24 @@ Flux.just("data")
         .subscribe(System.out::println);
 ```
 
+**规格参考**（reactor-core 3.8.6 javap 实证）——这张表回答：三个方法各传什么参数、返回什么、键不存在时会发生什么：
+
+| 方法 | 参数 | 返回值 | 异常/空值 |
+|---|---|---|---|
+| `Flux#contextWrite(ContextView)` | `contextToAppend`：待合并的上下文（通常由 `Context.of(...)` 构造） | 新 `Flux<T>`（原流不变） | — |
+| `Flux#contextWrite(Function<Context, Context>)` | `contextModifier`：接收当前 `Context`，返回改造后的新 `Context` | 新 `Flux<T>` | modifier 返回 `null` 立即失败（`NullPointerException`） |
+| `Flux#deferContextual(Function<ContextView, ? extends Publisher<T>>)`（静态） | `contextAccessor`：接收只读 `ContextView`，返回续接的 Publisher | `Flux<T>`（`Mono` 同名方法返回 `Mono<T>`） | — |
+| `Context.of(k1, v1, ...)` | 键值成对出现；javap 实证 7 个重载：2/4/6/8/10 参 + `Map` 变体 + `ContextView` 变体 | 不可变 `Context` | — |
+
+`ContextView` 读取侧（javap 实证）：
+
+| 方法 | 返回值 | 键不存在时 |
+|---|---|---|
+| `get(Object key)` | `T` | 抛 `NoSuchElementException`（源码 javadoc 实证） |
+| `getOrDefault(Object key, T fallback)` | `T` | 返回 `fallback` |
+| `getOrEmpty(Object key)` | `Optional<T>` | 空 `Optional` |
+| `hasKey(Object key)` | `boolean` | 返回 `false` |
+
 **关键反直觉点：Context 是从下游往上游传播的**（订阅信号从下往上走，Context 搭便车），所以 `contextWrite` 写在代码"下面"（靠近订阅端），代码"上面"（靠近数据源）的 `deferContextual` 反而读得到：
 
 ```mermaid
@@ -181,6 +199,20 @@ class WebSocketConfig {
 }
 ```
 
+**规格参考**（spring-webflux 7.0.8 javap 实证）——这张表回答：`WebSocketHandler`/`WebSocketSession` 接口里每个方法传什么、返回什么：
+
+| 方法 | 参数 | 返回值 | 说明 |
+|---|---|---|---|
+| `WebSocketHandler.handle(session)` | 每连接一个 `WebSocketSession` | `Mono<Void>`（会话生命周期） | 函数式接口唯一抽象方法；Mono 完成即连接关闭 |
+| `session.send(Publisher<WebSocketMessage>)` | 出站消息流 | `Mono<Void>` | Publisher 完成时发送关闭帧 |
+| `session.receive()` | — | `Flux<WebSocketMessage>` | 入站消息流 |
+| `session.textMessage(String)` | 文本载荷 | `WebSocketMessage` | 消息对象**只能**由持有连接的 session 工厂方法创建（`binaryMessage`/`pingMessage`/`pongMessage` 同族） |
+| `session.close()` / `close(CloseStatus)` | 状态码可选 | `Mono<Void>` | 服务端主动关闭 |
+| `session.isOpen()` / `session.getId()` | — | `boolean` / `String` | 连接状态与标识 |
+| `msg.getPayloadAsText()` | 无参（默认 UTF-8）/ `Charset`（重载） | `String` | 入站消息解码 |
+
+接线层（同批实证）：`SimpleUrlHandlerMapping(Map<String,?> urlMap, int order)` 两参构造器（url→handler 映射 + 排序）；`WebSocketHandlerAdapter` 有无参与 `(WebSocketService)` 两个构造器，注册为 Bean 后负责把 handler 适配进 WebFlux 分发体系。
+
 测试：`wscat -c ws://localhost:8080/ws/chat`，输入任意文本收到 `echo: ...`，输入 `stop` 连接关闭。
 
 **SSE vs WebSocket 选型**：
@@ -211,6 +243,19 @@ Flux<T> onBackpressureDrop(Consumer<? super T>);                 // 丢时回调
 Flux<T> onBackpressureLatest();                                  // 只留最新，中间全丢
 ```
 
+**规格参考**（reactor-core 3.8.6 javap 实证）——这张表回答：每个重载传什么参数、溢出时到底发生什么：
+
+| 重载 | 关键参数 | 溢出/丢弃行为（源码实证） |
+|---|---|---|
+| `onBackpressureBuffer()` | — | 全缓冲无上限（OOM 风险自负） |
+| `onBackpressureBuffer(int maxSize)` | `maxSize`：缓冲容量 | 满即 `onError(IllegalStateException)`（`Exceptions.failWithOverflow()`） |
+| `onBackpressureBuffer(int, Consumer<? super T>)` | `+ onOverflow`：溢出先逐个回调被丢元素（监控/落盘），随后同样 error | 同上 |
+| `onBackpressureBuffer(int, Consumer, BufferOverflowStrategy)` | `+ strategy`：满后按策略处理而非报错 | `DROP_OLDEST`/`DROP_LATEST` 丢元素继续；`ERROR` 同上报错 |
+| `onBackpressureBuffer(int, BufferOverflowStrategy)` | 上一行的无回调精简版 | 同上 |
+| `onBackpressureBuffer(Duration, int, Consumer[, Scheduler])` | `+ maxDuration`：缓冲时限 | 超时/满即回调丢弃并 error |
+| `onBackpressureDrop()` / `drop(Consumer)` | 回调版在丢弃瞬间逐个通知 | 丢新到者，永不报错 |
+| `onBackpressureLatest()` | — | 只保留最新值覆盖旧值，永不报错 |
+
 四策略对比：
 
 | 算子 | 行为 | Agent 场景 |
@@ -226,6 +271,17 @@ Flux<T> onBackpressureLatest();                                  // 只留最新
 progressSink.asFlux()
         .onBackpressureLatest()      // 慢消费者只收最新进度
         .map(p -> sse("progress: " + p));
+```
+
+经典案例变体（企业级审计管道）：审计流"一条不能丢"但也不能无界吃内存——三参 `buffer` 给出受保护形态。为什么不选 `DROP_LATEST`：审计要保住**最新**上下文（出事时最近发生了什么才关键），旧事件价值随时间衰减；也不选无界 `buffer()`：过载时宁可丢最老也要守住内存红线。
+
+```java
+auditSink.asFlux()
+        .onBackpressureBuffer(
+                10_000,                                  // 有界：最多暂存 1 万条
+                dropped -> auditDroppedCounter.increment(), // 溢出回调：被丢元素过这里（先计数告警）
+                BufferOverflowStrategy.DROP_OLDEST)      // 满后丢最老、保最新
+        .concatMap(auditService::persist);               // 串行落库：依赖顺序、不可并发写
 ```
 
 「背压请求语义 request(n)/Subscription 细节？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制]」
@@ -250,6 +306,17 @@ chatClient.prompt().user(q).stream()
 Flux<String> capped = tokenFlux.take(Duration.ofMinutes(2));   // 2 分钟后自动 complete
 ```
 
+**规格参考**（reactor-core 3.8.6 javap 实证）——这张表回答：`timeout`/`take` 各有哪几个重载、超时后发生的是 error 还是 complete：
+
+| 方法（已实证重载） | 超时/到时行为 |
+|---|---|
+| `Flux#timeout(Duration)` | 两个信号间隔超时 → `onError(TimeoutException)`（源码实证：直接发射 `java.util.concurrent.TimeoutException`） |
+| `timeout(Duration, Publisher<? extends T> fallback)` | 超时**不报错**，切换订阅 fallback |
+| `timeout(Duration, Scheduler)` / `timeout(Duration, Publisher, Scheduler)` | 定时器跑在指定 Scheduler，其余同上 |
+| `timeout(Publisher<U>)` 及 `(Publisher, Function)` / `(Publisher, Function, Publisher)` 变体 | 每个元素的闹钟由 Publisher 动态给出 |
+| `Flux#take(Duration)` / `take(Duration, Scheduler)` | 到时**正常 complete 并取消上游**（不是 error） |
+| `take(long n)` / `take(long n, boolean limitRequest)` | 数量上限；`limitRequest=true` 时只向上游请求 n 个 |
+
 ### 4.2 retryWhen：指数退避 + 谨慎重试
 
 ```java
@@ -260,6 +327,18 @@ tokenFlux
                 .jitter(0.5)                                    // 抖动防雪崩
                 .filter(e -> e instanceof java.io.IOException)) // 只重试可恢复错误
 ```
+
+**规格参考**（reactor-core 3.8.6 javap + 源码实证）——这张表回答：`Retry.backoff` 工厂与 builder 每个环节的默认值是什么：
+
+| 环节 | API | 默认值（源码实证） |
+|---|---|---|
+| 工厂 | `Retry.backoff(long maxAttempts, Duration minBackoff)` | 指数因子固定 2；退避从 `minBackoff` 起步 |
+| 退避上限 | `.maxBackoff(Duration)` | 无上限（`Duration.ofMillis(Long.MAX_VALUE)`） |
+| 抖动 | `.jitter(double)` | `0.5` |
+| 过滤 | `.filter(Predicate<Throwable>)` | 全部重试（`t -> true`） |
+| 瞬时错误 | `.transientErrors(boolean)` | `false`（开启后连击失败计数按"一阵"算） |
+| 耗尽异常 | `.onRetryExhaustedThrow(BiFunction)` | `Exceptions.retryExhausted`（消息 `Retries exhausted: n/max`，cause 为最后一次失败） |
+| 兄弟工厂 | `Retry.fixedDelay(maxAttempts, Duration)` | 退避=固定间隔、无抖动 |
 
 **铁律：带副作用的流不要盲目重试。** 若上游已消费了 500 个 token，retry 会**重新订阅整条流**（LLM 重新计费）。LLM 调用重试只适合：请求尚未发出、或幂等且业务允许。
 
@@ -365,5 +444,14 @@ Flux<String> advancedChat(@RequestParam String q) {
 - **消费侧背压四策略**：无界 buffer（审计）、有界 buffer+丢弃策略（受保护队列）、drop（指标）、latest（进度条）
 - **弹性三件套**：`timeout`（间隔）/`take(Duration)`（总时长）/`retryWhen(backoff+jitter+filter)`（谨慎重试副作用流）
 - **取消传播是免费红利**：客户端断开 → 全链路取消 → LLM 请求中断止损；自定义清理挂 `doFinally`
+
+### 合上书自测（先答再翻，规格细节优先从 §1.2/§3/§4 的规格表里找）
+
+1. `contextWrite` 写在管道**靠下游**的代码位置，为什么更上游的 `deferContextual` 反而读得到？
+2. `ContextView.get(key)` 在键不存在时抛什么异常？想兜底默认值该换哪个方法？
+3. WebSocket 的 `WebSocketMessage` 为什么必须由 `session.textMessage(...)` 创建，不能自己 `new`？
+4. `onBackpressureBuffer(10_000, callback, BufferOverflowStrategy.DROP_OLDEST)` 三个参数各在什么时机生效？不传 `strategy` 满了会怎样？
+5. `timeout(Duration)` 与 `take(Duration)` 谁报错、谁正常结束？"LLM 总响应时长上限 2 分钟"该用哪个？
+6. `Retry.backoff(3, Duration.ofMillis(500))` 的默认抖动系数、默认退避上限、耗尽时抛什么？
 
 至此本篇四个硬骨头（Context/WebSocket/背压策略/弹性）讲完，但"这条管道到底跑在哪个线程、怎么测、怎么调优"还没打开——继续 [教程 01-WebFlux与响应式编程/06-线程模型与调度器] 与 [教程 01-WebFlux与响应式编程/07-WebFlux测试与性能调优]。

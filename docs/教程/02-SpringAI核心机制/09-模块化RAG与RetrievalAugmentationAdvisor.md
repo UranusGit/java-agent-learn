@@ -253,6 +253,14 @@ Query compressedQuery = queryTransformer.transform(
 // compressedQuery.text() ≈ "What is the second largest city in Denmark?"
 ```
 
+`CompressionQueryTransformer.Builder` 完整参数（javap 实证）——这张表回答"除了 `chatClientBuilder` 还能配什么、漏配/多配会怎样"：
+
+| 方法 | 参数类型 | 必填性 | 默认值 | 说明 |
+|------|---------|--------|--------|------|
+| `chatClientBuilder(ChatClient.Builder)` | `ChatClient.Builder` | 必填（源码 `Assert.notNull` 校验） | 无 | 内嵌压缩 LLM 调用的客户端构建器 |
+| `promptTemplate(PromptTemplate)` | `PromptTemplate` | 可选 | 源码 `DEFAULT_PROMPT_TEMPLATE` | 覆盖默认模板；占位符必须保留 `{history}` 与 `{query}`（构造期 `PromptAssert` 校验，缺占位符直接抛异常） |
+| `build()` | — | — | — | 产出 `CompressionQueryTransformer` |
+
 默认模板使用 `{history}` 与 `{query}` 两个占位符；`history` 由源码内部的 `formatConversationHistory(query.history())` 从 `Query.history` 渲染——**这就是 Query 为什么要把消息历史带在身上**。它也是三个 Transformer 中唯一消费 `history` 字段的实现。
 
 多轮会话场景的标准接入：`RetrievalAugmentationAdvisor.before()` 自动把 `chatClientRequest.prompt().getInstructions()` 填入 `Query.history`（源码第 114 行），**与 ChatMemory 组合零额外代码**。
@@ -278,6 +286,15 @@ Query translatedQuery = queryTransformer.transform(new Query(" bonjour, comment 
 
 // translatedQuery.text() ≈ "hello, how are you?"
 ```
+
+`TranslationQueryTransformer.Builder` 完整参数（javap + sources 实证）——这张表回答"三个方法各自必不必填、漏设 `targetLanguage` 会怎样"：
+
+| 方法 | 参数类型 | 必填性 | 默认值 | 说明 |
+|------|---------|--------|--------|------|
+| `chatClientBuilder(ChatClient.Builder)` | `ChatClient.Builder` | 必填 | 无 | 内嵌翻译 LLM 调用的客户端构建器 |
+| `promptTemplate(PromptTemplate)` | `PromptTemplate` | 可选 | 源码 `DEFAULT_PROMPT_TEMPLATE` | 覆盖默认模板；占位符必须保留 `{targetLanguage}` 与 `{query}`（`PromptAssert` 构造期校验） |
+| `targetLanguage(String)` | `String` | **必填**（`Assert.hasText` + build 时 `Assert.state` 双重校验，未设置抛 `IllegalStateException`） | 无 | 知识库主导语言（如 `"english"`），渲染时填入模板 `{targetLanguage}` |
+| `build()` | — | — | — | 产出 `TranslationQueryTransformer` |
 
 默认模板对"已是目标语言"与"语言未知"两种情况都要求**原样返回**——中文查询打英文知识库会被翻译，英文查询零成本通过。企业级姿势——目标语言做成配置：
 
@@ -1366,3 +1383,13 @@ Spring AI 2.0 的模块化 RAG 把"检索增强生成"从一坨胶水代码升�
 - **超低延迟对话**——全量 Pre-Retrieval 的 4 次辅助 LLM 调用会显著抬高首字节延迟；
 - **纯 LLM 问答（无知识库）**——硬套本流水线只会增加空上下文兜底的无效分支；
 - **GraphRAG / 多跳知识图谱推理**——官方流水线不提供图遍历语义，需自建检索层再以自定义 DocumentRetriever 接入。
+
+## 合上书自测
+
+不看正文回答，答不出的回对应小节重读：
+
+1. `Query` 的三个字段（text/history/context）各被哪些子模块消费？为什么三个 Transformer 里只有 `CompressionQueryTransformer` 需要 history？（§2、§3.3）
+2. `VectorStoreDocumentRetriever.FILTER_EXPRESSION` 常量的值是什么？context 里放 `Filter.Expression` 对象与放字符串各走哪条处理路径？（§5.3）
+3. `ContextualQueryAugmenter` 的 `allowEmptyContext` 默认值是 true 还是 false？默认档下知识库查不到相关内容时，主模型收到的 user 消息是什么？（§8.2）
+4. 全量 Pre-Retrieval（压缩 + 翻译 + 改写 + 扩展 3 变体）配置下，一次提问共产生几次 LLM 调用、几次向量检索？高频简单问答应该砍掉哪些环节？（§12.1）
+5. `ConcatenationDocumentJoiner` 去重与排序各以什么为依据？为什么异构检索系统（向量分 + BM25 分）合并时它不够用、要自定义 Joiner？（§6.1）

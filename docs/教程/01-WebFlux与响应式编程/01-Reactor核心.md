@@ -79,6 +79,19 @@ Mono<String> m6 = Mono.fromFuture(CompletableFuture.supplyAsync(() -> "result"))
 Mono<String> m7 = Mono.from(flux);  // 取 Flux 的第一个元素
 ```
 
+**Mono 创建方法规格**（reactor-core 3.8.6，javap 实证）：
+
+| 方法 | 参数 | 返回值 | 语义与陷阱 |
+|---|---|---|---|
+| `Mono.just(T data)` | data：要发射的值 | `Mono<T>` | **组装期立即捕获值**——`just(expensiveCall())` 在组装行就执行了昂贵调用；延迟计算用 `fromSupplier/fromCallable` |
+| `Mono.empty()` | — | `Mono<T>` | 只发完成信号不带值；下游拿到"空完成"而非 null |
+| `Mono.error(Throwable)` | 异常实例或 `Supplier<Throwable>`（延迟构造） | `Mono<T>` | 订阅时发射 error 信号 |
+| `Mono.fromSupplier(Supplier<? extends T>)` | supplier：订阅时执行 | `Mono<T>` | 订阅才执行；supplier 返回 null = 空完成 |
+| `Mono.fromCallable(Callable<? extends T>)` | callable：订阅时执行 | `Mono<T>` | 订阅才执行；**包阻塞调用的正解**（配 `subscribeOn(boundedElastic)`） |
+| `Mono.fromFuture(CompletableFuture<? extends T>)` | future；另有 `Supplier<CompletableFuture>` 延迟版与 boolean 取消开关重载 | `Mono<T>` | 桥接 Future 世界；future 完成即发射 |
+| `Mono.from(Publisher<? extends T>)` | 任意 Publisher | `Mono<T>` | 取第一个元素转 Mono，多元素 Publisher 只收 1 个 |
+| `Mono.zip(Mono, Mono)` | 2~8 个 Mono 或 `Iterable` + 组装函数 | `Mono<Tuple2<T1,T2>>` 等 | 并行等待全部就绪后组元组；**任一源空完成则整体空完成** |
+
 ### 2.2 Spring AI 中的 Mono
 
 Spring AI 的 `ChatClient.call()` 返回 `Mono`（在 WebFlux 模式下）：
@@ -140,6 +153,16 @@ graph LR
     style flatMap fill:#e8f5e9
 ```
 
+**变换三件套规格**（javap 实证，Mono/Flux 同名同签名）：
+
+| 方法 | 签名 | 返回类型约束 | 语义 |
+|---|---|---|---|
+| `map` | `map(Function<? super T, ? extends V>)` | mapper 返回**普通值** | 逐元素同步变换；在 mapper 里返回 Mono 会得到"Mono 里套 Mono"的嵌套错误 |
+| `flatMap` | Flux 版 `flatMap(Function<? super T, ? extends Publisher<? extends R>>)` / Mono 版 `flatMap(Function<? super T, ? extends Mono<? extends R>>)` | mapper 返回 **Publisher/Mono** | 逐元素展开异步子流；Flux 版默认并发 256、**无序**，另有 `(Function, int concurrency)`、`(Function, int, int prefetch)` 重载 |
+| `handle` | `handle(BiConsumer<? super T, SynchronousSink<R>>)` | 经 sink 发 0~1 个值 | 同步 map+filter 合体：`sink.next(v)` 发、不发即过滤、`sink.error(e)` 可中止 |
+
+`flatMap` 的并发度参数就是 §3.3 三个"兄弟"的调度旋钮：`concatMap` 串行（内部并发 1）、`flatMapSequential` 并发但按原顺序重排输出。
+
 ### 2.4 Mono 错误处理
 
 ```java
@@ -167,6 +190,17 @@ Mono<String> safe = chatClient.prompt()
     .doOnError(e -> log.error("LLM调用失败", e))
     .doFinally(signal -> log.info("请求结束: {}", signal));
 ```
+
+**错误处理操作符规格**（javap 实证，Mono/Flux 同名同签名；重载变体一律含 `Class<E>` 按类型 / `Predicate<Throwable>` 按条件两个过滤版）：
+
+| 方法 | 签名要点 | 触发时机 | 语义 |
+|---|---|---|---|
+| `timeout` | `timeout(Duration)`；另有 `(Duration, Publisher fallback)` 超时换备用流、`(Duration, Scheduler)` 换计时器 | 任意两信号间隔超时 | 抛 `TimeoutException` 使流转 error——**是间隔超时不是总时长** |
+| `onErrorReturn` | `(T fallbackValue)` | error 时 | 固定值完成，异常被消费——先 `doOnError` 记录再降级 |
+| `onErrorResume` | `(Function<Throwable, ? extends Publisher<T>>)` | error 时 | 切备用流；`(Class<E>, Function<E,...>)` 版只对特定异常降级，其余继续传播 |
+| `retryWhen` | `(reactor.util.retry.Retry)` | error 时 | **重新订阅整段上游**，不是只重做出错元素 |
+
+`Retry.backoff(long maxAttempts, Duration minBackoff)` → `RetryBackoffSpec`，链式微调（javap 实证）：`minBackoff/maxBackoff(Duration)`、`jitter(double)`（0~1，默认 0.5）、`transientErrors(boolean)`、`filter(Predicate<Throwable>)`。重试耗尽抛 `Exceptions.retryExhausted` 产物（`isRetryExhausted(Throwable)` 可判）。
 
 ---
 
@@ -203,6 +237,19 @@ Flux<String> f8 = Flux.fromStream(() -> Files.lines(Path.of("file.txt")));
 // 6. 合并多个源
 Flux<String> f9 = Flux.concat(mono1, mono2);  // 顺序连接
 ```
+
+**Flux 创建方法规格**（reactor-core 3.8.6，javap 实证）：
+
+| 方法 | 参数 | 返回值 | 语义与陷阱 |
+|---|---|---|---|
+| `Flux.just(T...)` | 可变参数值 | `Flux<T>` | 同 `Mono.just`：组装期已捕获全部值 |
+| `Flux.range(int start, int count)` | 起始值与个数 | `Flux<Integer>` | 同步产生 count 个递增整数 |
+| `Flux.fromIterable(Iterable)` / `fromArray(T[])` | 已有集合/数组 | `Flux<T>` | 订阅后逐个发射 |
+| `Flux.interval(Duration period)` | 间隔；另有 `(initialDelay, period)`、`(…, Scheduler)` 重载 | `Flux<Long>` | 订阅时起每 period 发 0,1,2…**无限流**，跑在 parallel 调度器 |
+| `Flux.fromStream(Stream)` / `fromStream(Supplier<Stream>)` | 流或流工厂 | `Flux<T>` | Stream 只能消费一次——**多订阅场景必须用 Supplier 版** |
+| `Flux.generate(Callable<S>, BiFunction<S, SynchronousSink<T>, S>)` | 初始状态 + `(state, sink) -> newState` | `Flux<T>` | 同步逐个生成，每轮只许 `sink.next` 一次；另有单 Consumer 简版 |
+| `Flux.empty()` | — | `Flux<T>` | 空完成 |
+| `Flux.concat(Publisher...)` | 多个源 | `Flux<T>` | 顺序连接：等前一个 complete 才订下一个 |
 
 ### 3.2 Spring AI 中的 Flux
 
@@ -305,6 +352,18 @@ Mono<Integer> end = Flux.range(1, 10)
     .last();  // Mono(10)
 ```
 
+**过滤操作符规格**（javap 实证）：
+
+| 方法 | 签名要点 | 返回值 | 语义与陷阱 |
+|---|---|---|---|
+| `filter` | `filter(Predicate<? super T>)` | `Flux<T>` | 谓词不过关的元素被丢弃，流继续 |
+| `distinct` | `distinct()`；另有 `(Function keyExtractor)` 按键去重 | `Flux<T>` | 内部缓存见过的 key——**无限流会内存膨胀** |
+| `take` | `take(long n)`；另有 `(long, boolean)` 取到谓词前/后、`(Duration)` 时间窗版 | `Flux<T>` | 取够即向上游 cancel |
+| `takeUntil` | `takeUntil(Predicate)` | `Flux<T>` | **谓词首次为真的那个元素包含在内**，之后全弃 |
+| `takeUntilOther` | `takeUntilOther(Publisher<?>)` | `Flux<T>` | 另一源发来首个信号（含完成）即停——§3.6 用它接完成信号 |
+| `skip` | `skip(long n)`；另有 `(Duration)` 时间版 | `Flux<T>` | 跳过前 n 个 |
+| `next` / `last` | 无参（`last(T defaultValue)` 空流兜底版） | `Mono<T>` | `next` 取首元素后取消上游；`last` 必须等流完才能给值 |
+
 ### 3.5 Flux 组合操作符
 
 ```java
@@ -338,6 +397,18 @@ Flux<String> latest = Flux.combineLatest(
 );
 // 每当任一源发出，就组合最新的值
 ```
+
+**组合操作符规格**（javap 实证）：
+
+| 方法 | 签名要点 | 输出顺序 | 关键差异 |
+|---|---|---|---|
+| `merge` | `merge(Publisher...)`；另有 `(int concurrency, Publisher...)` | **交错**，按实际到达顺序 | 各源同时被订阅并发生产；`(Publisher<Publisher>, int, int)` 版可控并发与预取 |
+| `concat` | `concat(Publisher...)` / `(Iterable)` / `(Publisher<Publisher<T>>)` | 严格按源顺序 | 等前一个 complete 才订下一个——**慢源会阻塞后面的源** |
+| `zip` | `zip(Publisher, Publisher[, BiFunction])`；8 元封顶 | 按位置一一配对 | **最短的源耗尽即整体完成**（空短路），多余元素被丢 |
+| `combineLatest` | `(Publisher, Publisher, BiFunction)`；另有数组/预取重载 | 任一源更新就发一次 | 每次用**各源最新值**组合；任一源空完成则整体空完成 |
+| 实例版 `mergeWith` / `concatWith` | `(Publisher<? extends T>)` | 同 merge/concat | 在已有管线上追加源，等价于静态版二元形式 |
+
+§3.6 会用到的 `takeUntilOther(Publisher<?>)` 也属组合家族：完成信号源发来首个信号即终止主流。
 
 ### 3.6 SSE 流式输出中的组合实战
 
@@ -400,6 +471,21 @@ Mono<String> llmCall = Mono.fromCallable(() ->
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
+**调度器与切换操作符规格**（reactor-core 3.8.6，javap 实证）：
+
+| 工厂（`Schedulers` 静态方法） | 线程画像 | 典型用途 |
+|---|---|---|
+| `parallel()` | CPU 核数条常驻（`DEFAULT_POOL_SIZE` 实测 = 核数） | 纯计算变换 |
+| `boundedElastic()` | 上限 10 × CPU 核数、队列 100k（实测常量），默认平台线程 | **隔离阻塞调用** |
+| `single()` | 全局单线程复用（另有 `single(Scheduler)` 包装版） | 严格串行 |
+| `immediate()` | 不切线程，当前线程直跑 | 测试/关闭切换 |
+| `fromExecutorService(ExecutorService)` | 包装自建池 | 对接遗留线程池 |
+
+| 切换操作符 | 签名 | 影响范围 |
+|---|---|---|
+| `subscribeOn` | `(Scheduler)`；另有 `(Scheduler, boolean)` | 源头发射线程；放链条任意位置效果相同，多次出现时**最靠近源头者生效** |
+| `publishOn` | `(Scheduler)`；另有 `(Scheduler, int prefetch)` | 它之后所有操作符的线程；`prefetch` = 下游向上游预取量，默认 256 |
+
 ### 4.2 时间操作符
 
 ```java
@@ -425,6 +511,15 @@ Flux<String> withTime = Flux.just("A", "B", "C")
     .elapsed()  // 变成 Flux<Tuple2<Long, String>>，Long 是距上一元素的毫秒数
     .map(t -> t.getT2() + " (+" + t.getT1() + "ms)");
 ```
+
+**时间操作符规格**（javap 实证）：
+
+| 方法 | 签名要点 | 语义 |
+|---|---|---|
+| `delayElements` | `delayElements(Duration)`；另有 `(Duration, Scheduler)` | 每元素延迟后发射——天然限速器，跑在 parallel 调度器的定时器上 |
+| `interval` | `interval(Duration)`；另有初始延迟版 | 固定速率无限流（§3.1 已列） |
+| `timeout` | `timeout(Duration)`；另有 `(Duration, Publisher fallback)` 超时换备用流 | 信号间隔超限即 error（`TimeoutException`），是间隔不是总时长 |
+| `elapsed` | `elapsed()`；另有 `(Scheduler)` | `Flux<Tuple2<Long, T>>`：`getT1()` = 距上一元素的毫秒数 |
 
 ---
 
@@ -475,6 +570,20 @@ graph LR
 
     style 生命周期 fill:#e3f2fd
 ```
+
+**副作用操作符规格**（javap 实证，Mono/Flux 同名同签名；都返回原流、不改数据）：
+
+| 方法 | 签名要点 | 触发时机 |
+|---|---|---|
+| `doOnSubscribe` | `(Consumer<? super Subscription>)` | 订阅建立时 |
+| `doOnRequest` | `(LongConsumer)` | 下游每次 `request(n)`——**观察背压供需差的唯一钩子**（n 是本次请求量） |
+| `doOnNext` | `(Consumer<? super T>)` | 每个元素到达时 |
+| `doOnComplete` | `(Runnable)` | 正常完成时 |
+| `doOnError` | `(Consumer<? super Throwable>)`；另有 `(Class<E>, Consumer<E>)` 按类型版 | 出错时 |
+| `doOnCancel` | `(Runnable)` | 被取消时（页面关闭、`take` 取够） |
+| `doFinally` | `(Consumer<SignalType>)` | 终止后（含取消），无论成败必达 |
+
+`SignalType` 全部取值（javap 实证）：`SUBSCRIBE / REQUEST / CANCEL / ON_SUBSCRIBE / ON_NEXT / ON_ERROR / ON_COMPLETE / AFTER_TERMINATE / CURRENT_CONTEXT / ON_CONTEXT`——`doFinally` 常见收到的是后六者中的终止类信号。
 
 ---
 
@@ -779,3 +888,11 @@ Reactor 是 Spring WebFlux 和 Spring AI 流式 API 的基石。掌握 Mono / Fl
 Spring AI 2.0 的 `ChatClient.stream()` 返回 `Flux<String>`，所有流式 Agent 交互——SSE 推送、多 Agent 并行、工具流式调用——都建立在这些操作符之上。
 
 **配套实操（2026-09-25 新增）**：本篇全部操作符的真代码实验场 → [附录 25-Reactor响应式实操]（每篇一个测试类跑真实输出，含 zip 空短路/flatMap 三兄弟计时/block 死锁等反直觉实验）。
+
+### 合上书自测
+
+1. `flatMap` 与 `map` 的返回类型约束差在哪？什么时候 map 会产出"Mono 里套 Mono"的嵌套错误？
+2. `Flux.zip` 两个源长度不等时输出几个元素？`merge` 与 `concat` 的输出顺序差异背后，订阅时机差在哪？
+3. `retryWhen(Retry.backoff(3, ...))` 重试时重新执行的是"出错的那个元素"还是"整段上游"？对非幂等的 LLM 计费调用意味着什么？
+4. `publishOn` 与 `subscribeOn` 同时出现在一条链上，各影响哪一段？多个 `subscribeOn` 谁说了算？
+5. 同一次 LLM 调用要给 SSE、日志、缓存三个消费者共享：`share()`、`replay(n)+connect()`、`cache(ttl)` 三档各适合什么场景？判断依据是什么？

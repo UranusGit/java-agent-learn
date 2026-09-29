@@ -143,6 +143,8 @@ Sinks.Many<T> onBackpressureBuffer(Queue<T> queue, Disposable onCancel);
 Sinks.Many<T> onBackpressureError();                                   // 不缓冲，订阅者跟不上直接报错
 ```
 
+重载参数语义：`Queue<T> queue` 让你自选队列实现——把无界默认换成 `ArrayBlockingQueue` 就在这一步做有界化；`Disposable onCancel` 在订阅被取消时触发（清资源钩子）。`onBackpressureError()` 不缓冲：订阅者没 request 的数据直接让流报错，适合"跟不上就失败"的强一致消费。
+
 第二个订阅者订阅 `asFlux()` 会立刻收到 `ErrorCallbackNotImplemented` 式的 `IllegalStateException`（"Unicast Sinks allow only a single Subscriber"）。**用途**：把一个回调式 SDK 包装成 Flux 且明确只有一个消费者。
 
 ```java
@@ -609,3 +611,11 @@ Sinks 相关 OOM/泄漏，按顺序检查四项：
 - StepVerifier 验证时序与 EmitResult 分支；内存泄漏四查：Map 无 remove、无界缓冲、无界 replay、漏 complete
 
 「Sinks 排队的元素如何被下游按需拉取？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制]」
+
+### 合上书自测
+
+1. `multicast().directBestEffort()` 与 `multicast().onBackpressureBuffer()` 在慢订阅者场景下行为差在哪？LLM token 流选哪个，为什么？
+2. `tryEmitNext` 返回 `FAIL_ZERO_SUBSCRIBER` 和 `FAIL_CANCELLED` 该当错误抛出吗？两者在生命周期上差在哪？
+3. "线程安全版" sink 在两个线程同时 emit 时为什么仍可能返回 `FAIL_NON_SERIALIZED`？标准处理是什么？
+4. 用户刷新页面要看到之前的输出，一行改动是什么？为什么 replay 系列不需要 `autoCancel`？
+5. 每会话 sink 的 `ConcurrentHashMap` 要防哪几类泄漏？各自的清理钩子挂在哪里？

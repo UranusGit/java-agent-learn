@@ -117,6 +117,17 @@ class HelloController {
 
 `curl http://localhost:8080/hello` 返回 `Hello, WebFlux!`。
 
+本节代码里出现的 Reactor API，真实规格如下（reactor-core 3.8.6，本地 jar `javap` 实证；后文不再重复）：
+
+| 方法 | 参数 | 返回值 | 语义与陷阱 |
+|---|---|---|---|
+| `Mono.just(T data)` | data：要发射的值 | `Mono<T>` | **组装期立即捕获值**——写 `just(expensiveCall())` 时昂贵调用在组装行就执行了，与"订阅才执行"矛盾，延迟计算用 `fromSupplier` |
+| `Mono.fromCallable(Callable<? extends T>)` | callable：订阅时执行的回调 | `Mono<T>` | 订阅才执行；**包阻塞调用的正解**（配 `subscribeOn` 切线程） |
+| `Flux.fromIterable(Iterable<? extends T>)` | it：已有集合 | `Flux<T>` | 订阅后逐个发射集合元素 |
+| `Flux.interval(Duration period)` | period：发射间隔 | `Flux<Long>` | 订阅时起每 period 发一个从 0 递增的数，**无限流**，跑在 parallel 调度器上——忘加 `take` 永不结束 |
+| `Flux.take(long n)` | n：最多取的元素数 | `Flux<T>` | 取够 n 个即向上游发 cancel，流正常完成 |
+| `Flux.map(Function<? super T,? extends V>)` | mapper：同步变换函数（入参元素、返回普通值） | `Flux<V>` | 逐元素同步变换；mapper 里禁止再返回 Mono/Flux（包错了用 flatMap） |
+
 ### 2.3 关键心智模型：Mono/Flux 是"待办清单"，不是"结果"
 
 刚从 MVC 转过来的最大思维陷阱：
@@ -198,6 +209,20 @@ class AgentController {
 | `Flux<T>` | `application/json` | 收到一个 JSON **数组**（默认聚合） |
 | `Flux<T>` | `application/x-ndjson` 或 `text/event-stream` | **逐条流式**收到，先到先显示 |
 
+**本节用到的 Spring 注解属性**（spring-web 7.0.8 sources 实证，以 `@GetMapping` 为例，`@PostMapping/@RequestMapping` 同族）：
+
+| 属性 | 类型 | 默认值 | 作用 |
+|---|---|---|---|
+| `value` / `path` | `String[]` | `{}` | 映射路径，二者互为 `@AliasFor`（写哪个等价） |
+| `produces` | `String[]` | `{}` | 声明响应媒体类型——**上表"流式还是聚合"就是由它决定的** |
+| `params` | `String[]` | `{}` | 请求参数过滤条件（如 `"type=chat"` 才命中） |
+| `headers` | `String[]` | `{}` | 请求头过滤条件 |
+| `consumes` | `String[]` | `{}` | 请求体媒体类型过滤（POST 常用） |
+| `name` | `String` | `""` | 映射名（仅监控/文档标识用） |
+| `version` | `String` | `""` | **Spring Framework 7 新增**：API 版本协商 |
+
+`@RestController` = `@Controller` + `@ResponseBody`：方法返回值直接写响应体，`Mono/Flux` 交给响应式编解码器异步产出（而不是走视图解析）。
+
 ### 3.2 函数式（RouterFunction）
 
 不写注解，用 Lambda 组合"路由 + 处理器"：
@@ -241,6 +266,19 @@ class AgentRouter {
 | 小型网关/工具类端点 | 啰嗦 | 简洁 |
 
 **本系列 Agent 项目主线用注解式**，函数式了解即可。
+
+**函数式端点的核心 API 规格**（spring-webflux 7.0.8，javap 实证）：
+
+| API | 签名要点 | 语义 |
+|---|---|---|
+| `RouterFunctions.route()` | 静态工厂，返回 `Builder` | 组合式路由入口（另有 `route(predicate, handler)` 单条注册、`nest()` 嵌套前缀） |
+| `Builder.GET(String, HandlerFunction)` | 可再加 `RequestPredicate` 参数共 4 个重载 | 注册 GET 路由；`POST/PUT/DELETE` 同款 |
+| `Builder.build()` | 返回 `RouterFunction<ServerResponse>` | 收口为交给 Spring 的路由定义 |
+| `ServerResponse.ok().bodyValue(Object)` | `BodyBuilder.bodyValue` 返回 `Mono<ServerResponse>` | 200 + 响应体；`status(HttpStatusCode)` 换状态码 |
+| `RequestPredicates.accept(MediaType...)` | 返回 `RequestPredicate` | 按 Accept 头过滤；`contentType/path/method` 同族 |
+| `req.pathVariable(String)` / `req.bodyToMono(Class)` | `ServerRequest` 实例方法 | 取路径变量 / 请求体解成 Mono |
+
+**为什么主线不选函数式（决策三问）**：注解式的价值在 MVC 迁移零成本、与 Spring AI 的 `Flux<String>` 返回即 SSE 直接兼容；函数式的独有价值是**运行时动态增删路由**（网关式场景）——Agent 控制台没有这个需求，为它引入函数式风格只增加团队阅读成本，所以"了解即可"。
 
 ---
 
@@ -311,6 +349,23 @@ graph LR
         B2["调下游B 300ms"] --> B3
     end
 ```
+
+**WebClient 关键方法规格**（spring-webflux 7.0.8，javap 实证）：
+
+| 方法 | 所属 | 签名要点 | 语义 |
+|---|---|---|---|
+| `builder()` / `create()` | `WebClient` 静态 | `create(String)` 带根地址 | 定制入口；无定制用 `create()` |
+| `baseUrl(String)` | `Builder` | 链式返回 Builder | 相对 `uri()` 的补全基准 |
+| `defaultHeader(String, String...)` | `Builder` | 每次请求自动携带 | 鉴权头放这里，别每个请求手写 |
+| `get()` / `post()` | `WebClient` | 返回 `RequestHeadersUriSpec` / `RequestBodyUriSpec` | 选 HTTP 方法并进入 uri 声明 |
+| `uri(String, Object...)` | `UriSpec` | 支持 `{placeholder}` 占位符，另有 URI/Map/Function 重载 | 声明目标地址——**此时仍未发请求** |
+| `bodyValue(Object)` | `RequestBodySpec` | POJO 由 Jackson 编码为请求体 | POST/PUT 载荷（流式载荷用 `body(Publisher, Class)`） |
+| `retrieve()` | `RequestHeadersSpec` | 返回 `ResponseSpec` | 声明"拿到响应后…"；4xx/5xx 默认抛 `WebClientResponseException` |
+| `bodyToMono(Class)` / `bodyToFlux(Class)` | `ResponseSpec` | Class 或 `ParameterizedTypeReference` 泛型版 | 响应体解码；SSE 流用 bodyToFlux 逐条产出 |
+
+按状态码定制错误：`ResponseSpec.onStatus(Predicate<HttpStatusCode>, Function<ClientResponse, Mono<? extends Throwable>>)`。
+
+上面聚合例子里 `Mono.zip` 的真实签名：`zip(Mono<? extends T1>, Mono<? extends T2>)` 返回 `Mono<Tuple2<T1,T2>>`（8 元重载封顶；**任一源为空则整体空完成**，不抛错——空流会静默吞掉整个聚合结果）。
 
 ---
 
@@ -387,6 +442,17 @@ chatClient.prompt().user(q).stream()
             java.time.Duration.ofMillis(500)));
 ```
 
+**错误处理四件套规格**（reactor-core 3.8.6，javap 实证；Mono/Flux 同名同签名）：
+
+| 方法 | 签名要点（重载变体） | 触发时机 | 语义 |
+|---|---|---|---|
+| `onErrorMap` | `(Function<Throwable, ? extends Throwable>)`；另有 `(Class<E>, Function<E,...>)` 按类型过滤 | 上游 error 时 | 异常翻译成业务异常，**不吞错** |
+| `onErrorResume` | `(Function<Throwable, ? extends Publisher<T>>)`；另有 Class/Predicate 变体 | 上游 error 时 | 切换到备用流（可再调下游），异常被消费 |
+| `onErrorReturn` | `(T fallbackValue)`；另有 Class/Predicate 变体 | 上游 error 时 | 固定值完成，异常被消费——**慎用**，会吞掉根因 |
+| `retryWhen` | `(reactor.util.retry.Retry)` | 上游 error 时 | 按策略**重新订阅整段上游**——非幂等调用会重复副作用（重复计费） |
+
+`Retry.backoff(long maxAttempts, Duration minBackoff)` 返回 `RetryBackoffSpec`，链式微调：`maxBackoff(Duration)` 封顶、`jitter(double)`（0~1，默认 0.5）、`transientErrors(boolean)`、`filter(Predicate<Throwable>)` 只重试特定异常。重试耗尽后向下游抛 `Exceptions.retryExhausted(...)` 产物（原始异常作 cause，`Exceptions.isRetryExhausted(Throwable)` 可判）。
+
 ### 6.2 @ExceptionHandler（全局兜底，MVC 同款）
 
 ```java
@@ -442,7 +508,16 @@ Mono<String> good() {
 }
 ```
 
-**铁律 2：`subscribeOn` 管"从哪开始"，`publishOn` 管"在哪继续"。** 想深入了解调度器与背压？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制 §2]。
+**铁律 2：`subscribeOn` 管"从哪开始"，`publishOn` 管"在哪继续"。** 两者的真实签名与行为差异（reactor-core 3.8.6，javap 实证）：
+
+| 方法 | 签名 | 影响范围 |
+|---|---|---|
+| `subscribeOn(Scheduler)` | 另有 `(Scheduler, boolean requestOnSeparateThread)` | **源头发射线程**——放链条任意位置效果相同，出现多次时最靠近源头者生效 |
+| `publishOn(Scheduler)` | 另有 `(Scheduler, int prefetch)` | **它之后所有操作符**的执行线程；`prefetch` 控制下游向上游预取量（默认 256） |
+
+调度器工厂速查（`reactor.core.scheduler.Schedulers` 静态方法）：`parallel()`（CPU 核数条，纯计算）、`boundedElastic()`（上限 10 × CPU 核数、队列 100k，**阻塞隔离专用**；实测常量 `DEFAULT_BOUNDED_ELASTIC_SIZE/QUEUESIZE`，默认平台线程，虚拟线程需系统属性显式开）、`single()`（单线程串行）、`immediate()`（不切线程）、`fromExecutorService(ExecutorService)`（包装自建池）。
+
+想深入了解调度器与背压？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制 §2]。
 
 **铁律 3：不要自己 subscribe 业务流。** WebFlux 框架是唯一订阅者；你在 Controller 里手动 subscribe 等于绕过响应链，日志/错误处理全部失控。
 
@@ -470,3 +545,13 @@ Mono<String> good() {
 - 三条线程铁律：不阻塞 EventLoop、阻塞段进 `boundedElastic`、不手动 subscribe
 
 下一步：本文只用到 Mono/Flux 的皮毛（just/map/flatMap/interval）。操作符全解（组合、过滤、时间、调度器）见下一篇 [教程 01-WebFlux与响应式编程/01-Reactor核心]；而"如何**主动向流里塞数据**"（进度推送、多页面共享 LLM 输出）则要等 [教程 01-WebFlux与响应式编程/03-Sinks详解]。
+
+---
+
+## 10. 合上书自测
+
+1. `Mono.just(expensiveCall())` 与 `Mono.fromSupplier(() -> expensiveCall())`，哪个在组装期就执行了昂贵调用？依据是哪条心智模型？
+2. 同一个 `Flux<T>` 返回值，`produces = application/json` 与 `text/event-stream` 下客户端分别收到什么？这个开关挂在注解的哪个属性上？
+3. 管道里必须调一个阻塞的 JDBC 查询：正确写法是哪两个操作符的组合？直接写在 `map` 里会发生什么？
+4. `subscribeOn` 与 `publishOn` 各管链条上哪一段的线程？一条链同时出现时谁说了算？
+5. SSE 流式中途 LLM 报错，为什么 `@ExceptionHandler` 收不回已推送的内容？正确做法是什么？

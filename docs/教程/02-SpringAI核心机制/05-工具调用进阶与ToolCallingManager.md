@@ -94,6 +94,8 @@ graph TB
 | `chat.model.ToolContext` | 构造器 `(Map<String, Object>)` + `getContext()` |
 | `support.ToolCallbacks` | `static from(Object...)` → `ToolCallback[]` |
 
+> 上表是**类级索引**；下文在各 API 首次使用处给出**完整规格**（参数表/默认值/返回值/异常）：`ToolCallingChatOptions.Builder` 见 §2.2，`DefaultToolCallingManager.Builder` 见 §3.1，`ToolExecutionResult` 见 §4.2，`@Tool`/`@ToolParam` 全属性见 §6.3。
+
 > **真实 API 基准**：完整对照表与常见错误形态见 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API]。
 
 ---
@@ -163,6 +165,22 @@ public String ask(ChatClient chatClient, List<ToolCallback> runtimeTools, String
 ```
 
 与便捷写法的等价关系：`.toolCallbacks(runtimeTools)` 等价于把 `runtimeTools` 交给装配链塞进 options；区别在于 options 写法还能**同时**携带 `temperature`、`maxTokens` 等采样参数，一次合并、一次构建。
+
+`ToolCallingChatOptions.Builder` 的完整方法面（javap 实证，`spring-ai-model-2.0.0`；均非必填、不设则继承模型默认 options 的值）——这张表回答「builder 上到底能配什么、参数是什么类型」：
+
+| 方法 | 参数类型 | 含义 |
+|------|---------|------|
+| `toolCallbacks(List<ToolCallback>)` / `toolCallbacks(ToolCallback...)` | 列表 / 可变参（两个重载） | 本次请求可用的工具池——两套写法殊途同归 |
+| `toolContext(Map<String,Object>)` / `toolContext(String, Object)` | Map / 单键值（两个重载） | 传给工具的调用方上下文（§6 详解） |
+| `model(String)` | `String` | 覆盖 ChatModel 默认模型 |
+| `temperature(Double)` | `Double` | 采样温度，越低越确定 |
+| `maxTokens(Integer)` | `Integer` | 单次生成 Token 上限 |
+| `topP(Double)` / `topK(Integer)` | `Double` / `Integer` | 核采样截断参数 |
+| `frequencyPenalty(Double)` / `presencePenalty(Double)` | `Double` | 重复惩罚（频率/存在） |
+| `stopSequences(List<String>)` | `List<String>` | 命中即提前终止生成 |
+| `build()` | —— | 构建 `ToolCallingChatOptions`；注意 §2.1 的结论——`.options()` 入参要 Builder 本身，这条链上**不要**调用它 |
+
+> 采样参数族（`model` 到 `stopSequences`）声明自父接口 `ChatOptions.Builder`，`ToolCallingChatOptions.Builder<B>` 以抽象方法重声明后返回自身类型——所以可以链式连续调用。
 
 ### 2.3 企业级样例①：按租户装配工具池
 
@@ -286,6 +304,15 @@ toolCallingAdvisorBuilder = Objects.requireNonNullElse(toolCallingAdvisorBuilder
 也就是说：默认 `ToolCallingManager` 是 `DefaultToolCallingManager`，共用你传给 ChatClient 的 `ObservationRegistry`。这个默认值解释了「为什么我没配任何东西，工具也能循环执行」。
 
 顺带澄清一个迁移陷阱：`ToolCallAdvisor` 在 2.0.0 已标记 `@Deprecated(since = "2.0.0", forRemoval = true)`（javap 实证），新名字就是 `ToolCallingAdvisor`，二者同构。
+
+`ToolCallingManager` 接口本身只有两个抽象方法加一个静态工厂（javap 实证）——`resolveToolDefinitions(ToolCallingChatOptions)` 返回 `List<ToolDefinition>`、`executeToolCalls(Prompt, ChatResponse)` 返回 `ToolExecutionResult`；`static builder()` 返回的就是 `DefaultToolCallingManager.Builder`（接口上没有独立的 Builder 嵌套类型）。Builder 的完整方法面（javap 实证）——这张表回答「接管默认 Manager 时，三个配置位各管什么」：
+
+| 方法 | 参数类型 | 默认行为 | 含义 |
+|------|---------|---------|------|
+| `observationRegistry(ObservationRegistry)` | Micrometer 观测注册表 | 不设则无观测 | `TOOL_CALL` Observation 的挂点（§4.2 第 6 步） |
+| `toolCallbackResolver(ToolCallbackResolver)` | 工具解析器 | `DelegatingToolCallbackResolver(List.of())` 空链 | 两级查找的兜底位——动态注册就挂这（§8） |
+| `toolExecutionExceptionProcessor(ToolExecutionExceptionProcessor)` | 异常处理器 | `DefaultToolExecutionExceptionProcessor`（默认回填路径） | 「错误回填 vs 硬抛」的开关（§4.4） |
+| `build()` | —— | —— | 构建 `DefaultToolCallingManager` |
 
 ### 3.2 adviseCall 循环逐段精读
 
@@ -442,6 +469,16 @@ public List<ToolDefinition> resolveToolDefinitions(ToolCallingChatOptions chatOp
 7. **重建对话历史**：`conversationHistory = 原始消息 + 本轮 AssistantMessage + ToolResponseMessage`。`ToolResponseMessage.ToolResponse` 是 record `(id, name, responseData)`——id 对应模型给的 tool_call id，回传时模型靠它配对。
 
 `ToolExecutionResult` 就是第 6、7 步产物 plus 短路标志的打包：`conversationHistory()` 给循环续接用，`returnDirect()` 给 Advisor 短路判断用，静态 `buildGenerations(...)` 把工具响应包装成 `Generation`（metadata 里带 `FINISH_REASON = "returnDirect"`）供直接返回。
+
+`ToolExecutionResult` 的完整规格（javap 实证：接口 + 默认实现 Builder）——这张表回答「这个返回值有哪些成员、什么时候你会亲手构造它」：
+
+| 成员 | 签名 | 返回值 / 语义 |
+|------|------|-------------|
+| `conversationHistory()` | 无参 → `List<Message>` | 重建后的完整对话历史（原消息 + 本轮 AssistantMessage + ToolResponseMessage），循环续接的下一轮指令 |
+| `returnDirect()` | 无参 → `boolean`（default 方法） | 本轮是否短路直返（多工具 AND 语义在第 5 步已算好） |
+| `buildGenerations(result)` | `static`，入参 `ToolExecutionResult` → `List<Generation>` | 工具响应 → `Generation`（metadata 带 `FINISH_REASON`），供 returnDirect 短路时直接返回 |
+| 常量 | `FINISH_REASON` / `METADATA_TOOL_ID` / `METADATA_TOOL_NAME` | Generation metadata 的键名 |
+| `builder()` | `static` → Builder：`conversationHistory(List<Message>)` / `returnDirect(boolean)` / `build()` | 手工构造执行结果——§9.2 审批拒绝回填正是用它拼出「拒绝说明历史」 |
 
 ### 4.3 手工执行循环：不经过 ChatClient 的裸管线
 
@@ -654,6 +691,24 @@ public class RefundToolFactory {
 
 两个细节值得记住：**工具名在 `builder()` 第一个参数传入，Builder 上没有 `.name()` 方法**；泛型容器类型（如 `List<Order>`）作输入时用 `.inputType(new ParameterizedTypeReference<List<Order>>() {})` 防 erasure——`inputType(Type)` 重载就是为它准备的。`Supplier` 与 `Consumer` 形态的工具没有输入类型，`DefaultToolCallResultConverter` 遇到 `Void.TYPE` 返回固定串 `"Done"`（源码实证）——**无返回值的工具也要给模型一个约定应答**，`"Done"` 就是那个约定。
 
+**基础案例：最小 Supplier 工具**（上面的 `RefundToolFactory` 是携带 toolContext 的经典形态，这里先看最小可运行形态——无输入、无上下文，两行核心）：
+
+```java
+import java.time.LocalDateTime;
+
+import org.springframework.ai.tool.ToolCallback;
+// Spring AI 2.0.0
+import org.springframework.ai.tool.function.FunctionToolCallback;
+
+/** 最小编程式工具：运行时注册的"服务器当前时间"查询 */
+ToolCallback clockTool = FunctionToolCallback
+        .builder("currentClock", () -> LocalDateTime.now().toString())  // Supplier<O>：无输入形态
+        .description("获取服务器当前时间，ISO-8601 格式")
+        .build();   // 不需要 .inputType(...)——Supplier 重载源码已自动 .inputType(Void.class)
+```
+
+一个容易猜错的源码行为：四种重载里**只有 `Supplier` 重载自动设置输入类型**（`builder(String, Supplier<O>)` 源码：`return builder(name, function).inputType(Void.class)`），`Function`/`BiFunction`/`Consumer` 形态仍然必须显式 `.inputType(...)`，漏了会在 `build()` 被 `Assert.notNull` 拦下。
+
 ### 5.2 MethodToolCallback：手工反射装配
 
 `MethodToolCallback` 是 `@Tool` 注解机制的底层载体：`ToolCallbacks.from` 扫描注解方法后，构建的就是它。手工构建一条工具的完整要素（Builder 方法全部 javap 实证）：
@@ -709,6 +764,33 @@ private static ToolContext buildToolContext(Prompt prompt, AssistantMessage assi
 | options 级 | `ToolCallingChatOptions.builder().toolContext(k, v)` 或 `.toolContext(Map)` | 单次请求（与便捷方法殊途同归） |
 
 同 key 冲突时用 `ToolCallingChatOptions.mergeToolContext(defaults, runtime)` 的语义：**运行时值覆盖默认值**。多租户网关的推荐分层是：Client 级放常量（服务名、环境标识），请求级放身份（租户、用户、会话）。
+
+**基础案例：传递与读取的最小闭环**（先看通道本身，§6.3 再看 WebFlux 身份贯通的经典形态）：
+
+```java
+import java.util.Map;
+
+import org.springframework.ai.chat.client.ChatClient;
+// Spring AI 2.0.0
+import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.tool.annotation.Tool;
+
+/** 请求侧塞入 → 工具侧读取，全程不经过模型 */
+String answer = chatClient.prompt()
+        .user("查一下我的订单")
+        .toolContext(Map.of("tenantId", "t-1001"))   // 请求级塞入（Client 级 defaultToolContext 同理）
+        .call()
+        .content();
+
+static class MinimalTools {
+    @Tool(description = "查询当前租户的订单数")
+    public String orderCount(ToolContext ctx) {      // 声明 ToolContext 参数，框架自动注入
+        return "租户 " + ctx.getContext().get("tenantId") + " 共 42 笔订单";
+    }
+}
+```
+
+两个规格点：工具方法**不声明** `ToolContext` 参数也完全合法（不需要上下文的工具零负担）；声明了而调用方没传任何 toolContext，执行时抛 `IllegalArgumentException`（§6.3 末尾的硬校验）。
 
 ### 6.3 企业级样例②：租户与用户身份全链贯通
 
@@ -769,6 +851,26 @@ public class TenantAwareChatController {
 ```
 
 > 若你的工程已引入 Spring Security（`spring-boot-starter-security`，pom 未声明时需先添加依赖），把上面从两个 Header 取身份改为在订阅链上游 `ReactiveSecurityContextHolder.getContext()` 提取后再放进 `toolContext` 即可——提取时机纪律不变：必须在还有 Reactor Context 的位置完成提取。
+
+`@Tool` 与 `@ToolParam` 的全部属性与默认值（javap + 注解常量池实证，`spring-ai-model-2.0.0`）——本篇正文先后用到 `description`/`returnDirect`/`resultConverter` 三个属性，规格一次给全，回答「这个注解除了 description 还能配什么、不配时默认是什么」：
+
+**`@Tool`**（方法级，4 个属性）：
+
+| 属性 | 类型 | 默认值 | 含义 |
+|------|------|--------|------|
+| `name()` | `String` | `""`（javadoc 明确：不填则用方法名） | 工具名——自定义名会原样发往 API 的 `tools[].function.name`，供应商普遍校验 `^[a-zA-Z0-9_-]+$`，**禁止点号**，层级分隔用中划线 |
+| `description()` | `String` | `""` | 模型决策「何时调用、怎么传参」的唯一依据 |
+| `returnDirect()` | `boolean` | `false` | 结果跳过模型润色直返（§7.4） |
+| `resultConverter()` | `Class<? extends ToolCallResultConverter>` | `DefaultToolCallResultConverter.class` | 返回值转换器（§7.2 自定义挂点） |
+
+**`@ToolParam`**（参数级，仅 2 个属性——没有 `value()`，参数名取方法形参名，编译需 `-parameters`，Spring Boot 4.1 默认开启）：
+
+| 属性 | 类型 | 默认值 | 含义 |
+|------|------|--------|------|
+| `required()` | `boolean` | `true` | 参数是否必填——写入 inputSchema 的 `required` 数组，模型据此决定是否必须传 |
+| `description()` | `String` | `""` | 参数语义与格式说明（单位、格式、取值范围写在这里） |
+
+> `@Tool` 的声明式用法基础（扫描机制、`ToolCallbacks.from` 反射路径）见 [教程 00-基础与核心/03-工具调用]；本表是属性级规格速查。
 
 这段代码里有两条值得写进团队规范的纪律：**身份只从 toolContext 读，绝不接受模型提供的身份参数**——提示注入的典型攻击就是诱导模型调用 `listOrders(tenantId="其他租户")`；**提取时机在订阅链上游**——身份必须在还有上下文的位置提取并固化进 toolContext，往下传的唯一载体就是这个显式参数。
 
@@ -1234,6 +1336,16 @@ stateDiagram-v2
 | **动态工具** | `ToolCallbackResolver` 挂 DefaultToolCallingManager 兜底位；先摘流量再注销 |
 | **HITL 落点** | 装饰 `ToolCallingManager`（单一执行入口），不是 Advisor；拒绝回填而非抛异常 |
 | **轮次熔断** | 框架无内建上限——装饰器或手工循环必须自带熔断 |
+
+### 合上书自测
+
+不看正文，试着回答（前两问直接出自规格表）：
+
+1. `@Tool` 有哪 4 个属性？`@ToolParam` 只有哪 2 个属性、各自默认值是什么？为什么自定义工具名不能带点号？
+2. `ToolCallingManager.builder()` 返回的是哪个类型？它的 Builder 有哪三个配置位、各自默认行为是什么？
+3. `executeToolCalls(Prompt, ChatResponse)` 在什么条件下抛 `IllegalStateException`（共两种触发场景）？工具执行抛出的 `RuntimeException` 默认去了哪里？
+4. 工具方法声明了 `ToolContext` 参数但调用方没传任何 toolContext，运行时会发生什么？这算设计缺陷还是安全特性，为什么？
+5. 本轮模型并行调用了 3 个工具，其中 1 个是 `returnDirect=true`，其余为 `false`——最终结果会短路直返吗？依据是哪条语义？
 
 **下一篇**：[09-模块化RAG与RetrievalAugmentationAdvisor](09-模块化RAG与RetrievalAugmentationAdvisor.md) — 检索增强的模块化装配与 Advisor 化落地。
 

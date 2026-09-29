@@ -239,6 +239,25 @@ spring:
               url: https://tools.internal/mcp
 ```
 
+**MCP 客户端配置键全表**（javap + 属性类源码实证：`spring-ai-autoconfigure-mcp-client-common-2.0.0` 的三个 `@ConfigurationProperties` 类）——这张表回答「客户端有哪些键可配、不配时默认是什么」：
+
+| 配置键 | 类型 | 默认值 | 含义 |
+|--------|------|--------|------|
+| `spring.ai.mcp.client.enabled` | `boolean` | `true` | 客户端自动装配总开关 |
+| `spring.ai.mcp.client.name` | `String` | `spring-ai-mcp-client` | 握手时上报的客户端名（`Implementation.name`） |
+| `spring.ai.mcp.client.version` | `String` | `1.0.0` | 握手时上报的客户端版本 |
+| `spring.ai.mcp.client.initialized` | `boolean` | `true` | 是否自动完成 `initialize` 握手 |
+| `spring.ai.mcp.client.request-timeout` | `Duration` | `20s` | 单请求超时（§7.1 的客户端级默认值） |
+| `spring.ai.mcp.client.type` | 枚举 `SYNC`/`ASYNC` | `SYNC` | 组装同步/异步客户端 |
+| `spring.ai.mcp.client.root-change-notification` | `boolean` | `true` | roots 变更时通知 Server |
+| `spring.ai.mcp.client.toolcallback.enabled` | `boolean` | `true` | 是否把 Server 工具转成 `ToolCallback` 注入容器 |
+| `spring.ai.mcp.client.stdio.servers-configuration` | `Resource` | 无 | stdio 模式的 Server 清单文件（上面的 `mcp-servers.json`） |
+| `spring.ai.mcp.client.stdio.connections.<name>.command` / `.args` / `.env` | `String` / `List<String>` / `Map` | 无 | stdio 子进程的启动命令、参数与环境变量 |
+| `spring.ai.mcp.client.streamable-http.connections.<name>.url` | `String`（可空） | 无 | Streamable HTTP 连接地址（上面的 `tools-internal`） |
+| `spring.ai.mcp.client.streamable-http.connections.<name>.endpoint` | `String`（可空） | 无 | 连接端点覆盖（一般不设，用 Server 默认 `/mcp`） |
+
+> 同族的 `spring.ai.mcp.client.sse.connections.<name>.{url,sse-endpoint}` 服务于已废弃的 HTTP+SSE 旧传输（§2.3），新代码不要用。
+
 ### 3.3 将 MCP 工具接入 ChatClient
 
 **先立铁律**：自动配置注入的是 **MCP SDK 的 `McpSyncClient`**（包 `io.modelcontextprotocol.client`，MCP SDK 2.0，随 starter 传递引入）——不是 `org.springframework.ai.mcp.McpClient`（这个类不存在）。多 Server 场景注入 `List<McpSyncClient>`；更推荐直接注入框架组装好的 `ToolCallbackProvider`（自动聚合全部已连接 Server 的工具）：
@@ -318,6 +337,19 @@ sequenceDiagram
     CC-->>U: "config.yml 的内容是..."
 ```
 
+`McpSyncClient` 的方法面规格（javap 实证，`mcp-core-2.0.0.jar`，`io.modelcontextprotocol.client` 包）——这张表回答「注入到手的这个 Client 到底能调什么、返回什么类型」（同类方法的重载合并为一行；`listTools/listResources/listPrompts` 均有三重载：无参 / 带分页 cursor / cursor+附加 metadata，`readResource` 接受 `Resource` 或 `ReadResourceRequest` 两个重载）：
+
+| 分组 | 方法 | 返回类型（`McpSchema` 嵌套类型） |
+|------|------|-------------------------------|
+| 生命周期 | `initialize()` / `close()` / `closeGracefully()` / `ping()` | `InitializeResult` / `void` / `boolean` / `Object` |
+| 能力查询 | `getServerCapabilities()` / `getServerInfo()` / `getServerInstructions()` / `getCurrentInitializationResult()` / `isInitialized()` | `ServerCapabilities` / `Implementation` / `String` / `InitializeResult` / `boolean` |
+| 工具 | `callTool(CallToolRequest)` / `listTools()`（×3 重载） | `CallToolResult` / `ListToolsResult` |
+| 资源 | `listResources()`（×3） / `readResource(...)`（×2） / `listResourceTemplates()`（×3） / `subscribeResource(SubscribeRequest)` / `unsubscribeResource(UnsubscribeRequest)` | `ListResourcesResult` / `ReadResourceResult` / `ListResourceTemplatesResult` / `void` |
+| 提示模板 | `listPrompts()`（×3） / `getPrompt(GetPromptRequest)` | `ListPromptsResult` / `GetPromptResult` |
+| 反向能力 | `addRoot(Root)` / `removeRoot(String)` / `rootsListChangedNotification()` / `setLoggingLevel(LoggingLevel)` / `completeCompletion(CompleteRequest)` | `void` / `void` / `void` / `void` / `CompleteResult` |
+
+> `listResources`/`readResource`/`getPrompt` 正是 §3.5 要手动消费的三个入口；`addRoot`/`setLoggingLevel`/`completeCompletion` 对应 §3.6 三个"反向能力"的客户端配合面。
+
 ### 3.4 连接远程 MCP Server（Streamable HTTP）
 
 远程 Server 场景**优先走 §3.2 的配置方式**（starter 自动建立 Streamable HTTP 连接、管理 Mcp-Session-Id 与重连），尽量少手写传输类——SDK 传输类的类名随版本演进，手写代码的维护成本高于配置。确需编程式定制（如自定义鉴权拦截器）时的形态：
@@ -333,6 +365,18 @@ McpSyncClient client = McpClient.sync(transport)     // transport = Streamable H
         .build();
 client.initialize();
 ```
+
+`McpClient.sync(transport)` 返回的 `McpClient.SyncSpec` 构建方法面（javap 实证，`mcp-core-2.0.0`）——这张表回答「编程式建 Client 时能配什么」，也把 §3.6 三个"反向能力"落到了具体方法上：
+
+| 方法 | 参数类型 | 含义 |
+|------|---------|------|
+| `requestTimeout(Duration)` / `initializationTimeout(Duration)` | `Duration` | 单请求 / `initialize` 握手的超时（配置键 `spring.ai.mcp.client.request-timeout` 的编程式对应） |
+| `clientInfo(Implementation)` / `capabilities(ClientCapabilities)` | `McpSchema` 嵌套类型 | 握手时上报的客户端身份与能力声明 |
+| `roots(Root...)` / `roots(List<Root>)` | 可变参 / 列表 | 声明暴露给 Server 的文件系统根（§3.6 Roots） |
+| `sampling(Function<CreateMessageRequest, CreateMessageResult>)` | 函数 | **放行** Server 反向请求补全的处理器——不设即拒绝（§3.6 Sampling 的开关） |
+| `elicitation(Function<ElicitFormRequest, ElicitResult>)` / `urlElicitation(...)` | 函数 | Server 向用户要补充输入的处理器（§3.6 Elicitation 的开关） |
+| `toolsChangeConsumer` / `resourcesChangeConsumer` / `promptsChangeConsumer` / `loggingConsumer` / `progressConsumer`（各有 `...s(List)` 复数变体） | `Consumer<T>` | 五类服务端通知的订阅口——工具热上下线感知就挂这 |
+| `build()` | —— | 构建 `McpSyncClient`（随后手动 `initialize()`） |
 
 ### 3.5 兑现承诺：消费 MCP 的 Resources 与 Prompts
 
@@ -481,6 +525,15 @@ public class McpServerConfig {
     }
 }
 ```
+
+两个注解的属性级规格（全部属性 + 默认值）已随 [教程 02-SpringAI核心机制/05-工具调用进阶与ToolCallingManager §6.3] 的规格表给出——`@Tool` 有 `name/description/returnDirect/resultConverter` 四属性，`@ToolParam` 只有 `required/description` 两属性（无 `value()`）；服务端专用注解 `@McpTool` 的属性表见 [教程 02-SpringAI核心机制/08-MCP服务端开发与治理 §2.3]。
+
+`MethodToolCallbackProvider.Builder` 的完整方法面（javap 实证，`spring-ai-model-2.0.0`）——只有两个方法，没有多余的：
+
+| 方法 | 参数类型 | 含义 |
+|------|---------|------|
+| `toolObjects(Object...)` | 可变参工具对象 | 扫描每个对象的 `@Tool` 方法生成 `ToolCallback`；传容器 Bean 时由 Spring 解包 |
+| `build()` | —— | 构建 Provider（实现 `ToolCallbackProvider`，`getToolCallbacks()` 返回 `ToolCallback[]`） |
 
 声明后，Spring AI 为每个 `@Tool` 方法生成 JSON Schema、包装成工具规格，内建 MCP Server 把它们暴露出去——外部 MCP 客户端连接后通过 `tools/list` 自动发现，通过 `tools/call` 调用。
 
@@ -704,6 +757,65 @@ MCP 把"错了"分成两层，处理策略完全不同：
 
 最常见的反模式就是把"工具执行错误"当协议异常抛出并重试——LLM 明明一句"订单不存在"就能优雅收场，却变成了一次注定失败的重试风暴。规范原文见 [Tools §Error Handling](https://modelcontextprotocol.io/specification/2025-06-18/server/tools#error-handling)。
 
+**经典案例变体：把错误两层的分界写进工具实现**（原理落成代码——用编程式规格 Bean 声明一个工具，业务失败回 `isError=true`，全部签名经 mcp-core 2.0.0 javap 实证；这类 Bean 投放容器后会被服务端自动装配收拢，机制详见 [教程 02-SpringAI核心机制/08-MCP服务端开发与治理 §2.1]）：
+
+```java
+// config/ErrorSemanticsTools.java —— Spring AI 2.0.0 / MCP SDK mcp-core 2.0.0
+// （refundService 为你自己的业务 Service，注入方式与普通 Bean 相同）
+import java.util.List;
+import java.util.Map;
+
+import io.modelcontextprotocol.server.McpServerFeatures;
+import io.modelcontextprotocol.spec.McpSchema;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+// CallToolResult：record(content, isError, structuredContent, meta)，
+// builder() 提供 addTextContent/isError 等方法——错误语义的落点就在 isError 上
+@Configuration
+class ErrorSemanticsTools {
+
+@Bean
+McpServerFeatures.SyncToolSpecification refundQueryTool() {
+    McpSchema.Tool tool = McpSchema.Tool.builder("refund_query_status")
+            .description("按退款单号查询退款处理状态")
+            .inputSchema(Map.of(                       // inputSchema 用 Map 构建，不手写 JSON 串
+                    "type", "object",
+                    "properties", Map.of(
+                            "refundId", Map.of("type", "string",
+                                    "description", "退款单号，RF-开头 12 位")),
+                    "required", List.of("refundId")))
+            .build();
+
+    return McpServerFeatures.SyncToolSpecification.builder()
+            .tool(tool)
+            .callHandler((exchange, request) -> {
+                String refundId = String.valueOf(request.arguments().get("refundId"));
+                try {
+                    String status = refundService.queryStatus(refundId);
+                    // 业务成功：isError 缺省 false，结果作为正常工具输出回传
+                    return McpSchema.CallToolResult.builder()
+                            .addTextContent("退款单 " + refundId + " 状态：" + status)
+                            .build();
+                }
+                catch (RefundNotFoundException e) {
+                    // 业务失败 → isError=true：这不是"调用出错"，而是"调用成功、结果是失败"——
+                    // 正是该交给 LLM 的那层错误：模型读到可行动的描述后会向用户解释或引导修正
+                    return McpSchema.CallToolResult.builder()
+                            .isError(true)
+                            .addTextContent("退款单 " + refundId + " 不存在。"
+                                    + "请核对单号格式（RF-开头 12 位）后重试。")
+                            .build();
+                }
+                // 数据库连接池耗尽这类基础设施失败不在这里 catch——直接抛出，
+                // 由协议层转成 JSON-RPC error（协议错误），走重试/告警而不是喂给模型
+            })
+            .build();
+}
+```
+
+判据一句话：**这个失败要不要让模型知道？要 → `isError(true)` 回填可行动描述；不要（基础设施/协议层故障）→ 抛出去走 JSON-RPC error**。把两者写反，要么模型拿着一堆 HTTP 500 文本胡乱猜测，要么"订单不存在"被重试机制放大成重试风暴。
+
 ### 7.3 多 Server 工具名冲突与命名空间
 
 接三个 Server，两个都有 `search` 工具，LLM 的工具列表就撞名了。MCP 协议本身不做全局命名管控，冲突消解在客户端装配层：Spring AI 的 MCP 工具桥接会按**连接名给工具名加前缀**（形如 `filesystem__read_file`，具体拼接形式以所引版本实现为准）——这也是 §3.2 配置里连接名（`tools-internal`）的第二个作用：它就是命名空间前缀。实践建议：连接名用稳定的业务语义命名（不用 `server1`），避免把前缀变成新的魔法字符串。
@@ -799,6 +911,16 @@ graph TB
 | **Sampling / Roots / Elicitation** | 三个"反向能力"（Server 请求 Host 配合），默认不开——开了才叫承诺 |
 | **错误两层** | JSON-RPC error 是协议错误（走重试/熔断）；`isError=true` 是工具业务错误（交给 LLM 理解） |
 | **MCP vs @Tool** | @Tool 是进程内调用（高性能），MCP 是跨进程协议（高复用性）——混合使用是最佳实践 |
+
+### 合上书自测
+
+不看正文，试着回答（前两问直接出自规格表）：
+
+1. `spring.ai.mcp.client.request-timeout` 的默认值是多少？`streamable-http.connections.<name>` 下有哪两个子键、各自什么类型？
+2. `McpClient.sync(transport)` 返回什么类型？要在编程式构建时放行 Sampling 反向能力，该调 SyncSpec 的哪个方法？不调会发生什么？
+3. `McpSyncClient` 上消费 Resources、Prompts 各用哪两个方法？为什么 Spring AI 不把它们自动接入 ChatClient？
+4. 工具执行返回了"订单不存在"，这该走 JSON-RPC error 还是 `isError=true`？判据是哪一句话？
+5. 两个 MCP Server 都有名为 `search` 的工具，接入后靠什么机制消解冲突？这个机制里"连接名"扮演什么角色？
 
 **下一篇**：[02-Agent状态管理](02-Agent状态管理.md) — 状态机、会话生命周期、上下文管理与并发一致性。
 

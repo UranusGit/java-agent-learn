@@ -125,7 +125,7 @@ reactor.core.publisher$FluxMap$MapSubscriber.onNext(FluxMap.java:106)
     ...（50 行 Reactor 内部）
 ```
 
-需要启用 `Hooks.onOperatorDebug()` 或使用 `checkpoint()` 才能定位。
+需要启用 `Hooks.onOperatorDebug()` 或使用 `checkpoint()` 才能定位。两个定位工具的取舍（reactor-core 3.8.6，javap 实证）：`Hooks.onOperatorDebug()` 全局开启后**每个操作符都记录装配点栈**——定位精准但开销全局性，只用于本地排障；`checkpoint(String)` 是 `Mono/Flux` 实例方法（`Flux<T> checkpoint(String message)`，另有无参与 `(String, boolean forceStackTrace)` 重载），只在怀疑点单独标记，生产环境可承受。
 
 ### 3.3 阻塞库的兼容性陷阱
 
@@ -156,6 +156,8 @@ WebFlux 提供 `BlockHound` 工具检测意外阻塞：
 // 集成测试中启用
 BlockHound.install();
 ```
+
+> BlockHound 非 Reactor 自带：坐标 `io.projectreactor.tools:blockhound`，**需在 pom.xml 中添加依赖**（本机 Maven 仓库暂无该 jar，签名待引入后 javap 实证）。
 
 ---
 
@@ -195,6 +197,14 @@ spring.threads.virtual.enabled=true
 // 阻塞 LLM 调用时，虚拟线程挂起，载体线程释放
 // 代码风格仍然是同步命令式，但性能接近 WebFlux
 ```
+
+**配置键规格**（spring-boot 4.1.0 sources 实证——`Threading.VIRTUAL` 的激活条件即此键）：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|---|---|---|---|
+| `spring.threads.virtual.enabled` | `boolean` | `false` | 置 `true` 后 Boot 按 `Threading.VIRTUAL` 装配虚拟线程自动配置——Tomcat 执行器换虚拟线程，阻塞调用不再占平台线程 |
+
+对照键（第 0 篇提过）：`spring.main.web-application-type`（枚举 `SERVLET`/`REACTIVE`/`NONE`，`org.springframework.boot.WebApplicationType` javap 实证）——两个 starter 共存时用它强制响应式容器。
 
 ```mermaid
 graph LR
@@ -359,3 +369,11 @@ WebFlux 与 MVC 不是"谁取代谁"的关系，而是**不同场景下的最优
 4. **不要为了 WebFlux 而 WebFlux**——如果全链路没有真正的非阻塞驱动（如 JDBC），WebFlux 的优势会大打折扣，反而增加复杂度。
 
 选型的本质是在**性能、团队成本、生态兼容性**三者之间找到平衡点。没有银弹，只有最合适的权衡。
+
+### 合上书自测
+
+1. 10000 并发 × 20s 的 LLM 调用，MVC 与 WebFlux 的线程数/内存账各是多少？哪一项是 MVC 的致命伤？
+2. `spring.threads.virtual.enabled=true` 后，MVC 的并发模型变成了什么？"接近 WebFlux"接近在哪、仍然差在哪（提示：SSE 与生态）？
+3. 两个 starter 共存时 Boot 默认按哪种模式启动？强制 WebFlux 要改哪个配置键、取什么值？
+4. 给出三个"不该选 WebFlux"的信号，并各配一条本文依据（§3.x/§4.x）。
+5. 混合架构中，哪类端点用 WebFlux、哪类用 MVC + 虚拟线程？判定的一票否决项是什么？

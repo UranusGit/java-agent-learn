@@ -370,6 +370,19 @@ public class SearchService {
 }
 ```
 
+`SearchRequest.Builder` 方法全量（javap 实证）——这张表回答"builder 一共能配什么、某个方法不调用时检索行为退化成什么样"：
+
+| 方法 | 参数类型 | 不调用时的生效行为 | 说明 |
+|------|---------|------------------|------|
+| `query(String)` | `String` | 空查询 | 查询文本，嵌入后参与相似度计算 |
+| `topK(int)` | `int` | `DEFAULT_TOP_K = 4` | 返回条数上限 |
+| `similarityThreshold(double)` | `double` | `SIMILARITY_THRESHOLD_ACCEPT_ALL = 0.0`（全收） | 相似度下限，pgvector 内部换算为距离上限 |
+| `similarityThresholdAll()` | — | — | 便捷方法（源码即 `similarityThreshold = 0.0`），显式表达"全收"语义，替代裸的 0.0 魔法数 |
+| `filterExpression(Filter.Expression)` | `Filter.Expression` | 无过滤（全库检索） | 类型安全写法，Builder/程序化构造（§5.2） |
+| `filterExpression(String)` | `String` | 同上 | 文本表达式，内部经 `FilterExpressionTextParser` 解析（§5.3）；只承载静态配置 |
+
+另有静态方法 `SearchRequest.from(SearchRequest)`（实证），以既有请求为模板派生新 Builder。
+
 两个默认值要记住：`DEFAULT_TOP_K = 4`（不设 topK 时只返回 4 条——很多「检索结果太少」的困惑源于此）与 `SIMILARITY_THRESHOLD_ACCEPT_ALL = 0.0`（不设阈值时全收，噪音会直接进上下文）。
 
 ### 4.3 相似度阈值调优：语义与换算
@@ -937,6 +950,16 @@ Embedding 与 VectorStore 都有原生观测：`EmbeddingModelObservationContext
 | **过滤性能** | JSON 路径条件不走索引；高频过滤键提升为物理列是上规模后的优化项 |
 
 把本文的管线跑通只是起点：检索质量的持续水位要靠评估闭环守住——金标准问题集、召回率指标、badcase 回流，正是下一篇的主题。本文的阈值测量（§4.3）、缓存命中率（§2.6）、维度守卫（§6.5）为评估提供了可量化的抓手，两篇合读才是完整的检索工程。
+
+## 合上书自测
+
+不看正文回答，答不出的回对应小节重读：
+
+1. `EmbeddingModel` 接口只有哪两个 abstract 方法？这个分界为什么决定了"缓存装饰器实现接口即可对全部调用形态生效"？（§2.1）
+2. `similarityThreshold = 0.75` 在 pgvector 源码里被换算成什么？不设 topK 时最多返回几条——很多"检索结果太少"的困惑源于哪个默认值？（§4.2、§4.3）
+3. 2.0.0 的过滤 DSL 为什么没有 LIKE / BETWEEN？区间查询与前缀匹配分别怎么表达？（§5.2）
+4. 为什么不能在 `vectorStore.add()` 之前手动 `embed()`？需要自定义嵌入参数（如降维）时正解是什么？（§6.4）
+5. 换嵌入模型时"原地改配置"会导致什么后果？安全的迁移流程是哪四步？（§6.5）
 
 **下一篇**：[11-评估测试Evaluation](11-评估测试Evaluation.md) — 检索质量与回答质量的量化评估。
 

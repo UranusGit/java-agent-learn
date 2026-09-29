@@ -302,12 +302,32 @@ function GenerativeBlock({ spec }: { spec: UISpec }) {
 }
 ```
 
+**规格参考：本节用到的 TypeScript 类型工具**（来源：[TypeScript Handbook: Utility Types](https://www.typescriptlang.org/docs/handbook/utility-types/)、[Mapped Types](https://www.typescriptlang.org/docs/handbook/2/mapped-types.html)）
+
+这张表回答：registry 那一行复杂类型签名里的每个部件是什么、组合起来保证了什么？
+
+| 工具 | 签名 | 含义 |
+|---|---|---|
+| 索引访问 | `UISpec['kind']` | 取联合所有成员 `kind` 字段的字面量联合（`'order_table' \| 'metric' \| ...`）——注册表的键域直接从协议推导，不手工重抄 |
+| `Extract<T, U>` | `Extract<UISpec, { kind: K }>` | 从联合 `T` 中筛出可赋给 `U` 的成员——按 `kind` 精确取出该组件对应的 Spec 类型，使每个 `React.FC<...>` 的 props 逐组件精确 |
+| 映射类型 | `{ [K in Keys]: ValueType }` | 对键域每个成员生成一个属性——registry 的每个 `kind` 都**必须**有对应组件，漏注册编译报错 |
+
 ### 4.3 安全红线（为什么必须是受限 DSL）
 
 **永远不要让 LLM 输出 HTML/JSX 直接渲染**（`dangerouslySetInnerHTML`）。间接 Prompt 注入（[附录 08-Agent安全深度/00-Prompt注入分类与案例 §间接注入]）可以让 RAG 文档内容污染 LLM 输出——若输出可直接变成可执行 UI，等于把 XSS 的钥匙交给攻击者。受限 DSL + 白名单注册表是唯一安全形态：
 - LLM 只能选择**已注册的组件类型**和**数据**，不能注入代码
 - 数据经 `JsonViewer` 级别的只读渲染，无脚本执行面
 - 组件内部对数据做二次校验（数值范围、枚举值）
+
+**规格参考：dangerouslySetInnerHTML**（React DOM 特殊 prop，来源：[react.dev 通用组件参考](https://react.dev/reference/react-dom/components/common#dangerously-set-inner-html)）
+
+这张表回答：这个逃生舱的签名、语义、以及为什么本体系对它亮红灯？
+
+| 项 | 形态 | 说明 |
+|---|---|---|
+| 签名 | `dangerouslySetInnerHTML={{ __html: string }}` | 以原始 HTML 注入节点的唯一 React 通道（`innerHTML` 的声明式形态）；与 `children` **二选一**，同时用会报错 |
+| 关键行为 | React **不做任何净化** | `__html` 里的 `<script>`、事件属性原样生效——净化责任完全在使用者，名字里的 "dangerously" 就是免责声明 |
+| 本体系边界 | 禁止用于渲染 LLM 输出 | LLM 输出可能被间接注入污染（上文红线），一切生成内容走受限 DSL + 注册表的只读渲染 |
 
 ---
 
@@ -387,5 +407,15 @@ sequenceDiagram
 | 挂起恢复 | 流终止于挂起点，审批走 REST，恢复开新流（Checkpoint 支撑） |
 | 3 秒规则 | 静默超过 3 秒必须有可感知进度信号 |
 | 协议版本化 | version + 未知 type 安全跳过，前后端独立演进 |
+
+## 9. 合上书自测
+
+先别翻回去——下面 5 问凭记忆作答，再对照前文核查：
+
+1. 事件协议里每条事件的单调 `id` 服务于什么能力？用时间戳做 id 为什么被否决？
+2. 工具结果为什么不整份进事件流？`resultPreview` 与"详情按需拉取"各自承担什么？
+3. `dangerouslySetInnerHTML` 的 `{ __html }` 意味着什么责任？生成式 UI 为什么必须改走受限 DSL + 白名单注册表？
+4. HITL 挂起时为什么让 SSE 流正常终止、审批走 REST，而不是让连接挂着等？用户刷新页面后靠什么接口找回挂起中的轮次？
+5. 注册表类型 `{ [K in UISpec['kind']]: React.FC<Extract<UISpec, { kind: K }>> }` 里，索引访问与 `Extract` 分别保证了什么？漏注册一个 `kind` 会发生什么？
 
 **React 路线到此完成**。下一步进入实践：[项目/04-React-Agent控制台](../../项目/04-React-Agent控制台/00-需求分析与架构设计.md) — 把教程 00-基础与核心/03-工具调用 的全部知识组合成一个完整的 Agent 前端项目。后端配套深化见 [教程 03-React前端与AgenticUI/04-流式工具调用与事件协议]。
