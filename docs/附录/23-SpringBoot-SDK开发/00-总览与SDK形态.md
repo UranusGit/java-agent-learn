@@ -142,3 +142,11 @@ javap -classpath /Volumes/data/software/maven/repository/org/springframework/boo
 - starter 的消费者体验是"加依赖 → 写 yaml → 注入即用"，判定一条：**能不能只写 yaml**；
 - Boot 4.1 模块细分化，但 SDK 三坐标（autoconfigure / spring-boot / configuration-processor）未变，一切类名以 `jar tf` + `javap` 本地实证为准；
 - 全链路 = imports SPI → 条件评估 → Bean 注册，接下来两篇分别拆开这两个环节，03 篇动手串起来。
+
+### 合上书自测
+
+1. 三种 SDK 形态的判定口诀是什么？消费者"只写 yaml"对应哪一种？（→ §2）
+2. starter 为什么要拆 autoconfigure 与 starter 两个模块？学习态单模块合并时，靠什么心智保证以后拆分零成本？（→ §3）
+3. `@AutoConfiguration`、`@ConfigurationProperties`、配置元数据生成器在 Boot 4.1 里各住在哪个 jar？（→ §4）
+4. 自动配置类为什么不走组件扫描？它靠什么文件被找到、文件路径逐字是什么？（→ §5）
+5. "做一个 starter"的最小闭环是哪两样东西？（→ §5）

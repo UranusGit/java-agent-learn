@@ -73,6 +73,16 @@ public class BizToolsAutoConfiguration {
 
 > **实证边界声明**：`MethodToolCallbackProvider` 的 builder 方法名以本地 `spring-ai-model`/`spring-ai-client-chat` jar 为准（写入正式代码前先 `javap -classpath <jar> org.springframework.ai.tool.method.MethodToolCallbackProvider` 核对 `builder()/toolObjects(...)` 签名）——这正是本体系铁律 0 的执行样例：机制篇可以先行，API 名一律实证后落码。
 
+> **✅ 实证补全（增量整改时对本地 `spring-ai-model-2.0.0.jar` javap 完成，上段声明核对落定）**：
+
+| 类 / 方法 | javap 原文 | 对照上块代码 |
+|-----------|-----------|--------------|
+| `MethodToolCallbackProvider` | `public final class … implements ToolCallbackProvider`（包路径 `org.springframework.ai.tool.method`，jar tf 实证所在 jar = spring-ai-model） | 类真实存在，import 路径与代码一致 |
+| `builder()` | `public static Builder builder()` | 静态工厂真实存在 |
+| `Builder.toolObjects` | `public Builder toolObjects(Object...)` | 可变参数——`.toolObjects(orderTools, notifyTools)` 两参写法合法 |
+| `Builder.build` | `public Builder build()` | 链式收尾，返回 provider |
+| `getToolCallbacks()` | `public ToolCallback[] getToolCallbacks()` | provider 对 Spring AI 暴露工具数组的出口 |
+
 ## 4. 三个生态级设计决策（对着 Spring AI 样本抄作业）
 
 ```mermaid
@@ -107,3 +117,11 @@ flowchart TB
 - 一切 Spring AI 侧 API 名落码前过本地 2.0.0 jar 的 javap——生态在快跑，铁律 0 是唯一的防错网。
 
 最后一篇（08）：发布、版本与多项目复用的工程收尾。
+
+### 合上书自测
+
+1. `spring-ai-starter-model-openai` 的 jar 里为什么没有任何 class 和 imports 文件？它聚合了什么、装配逻辑住哪？（→ §1）
+2. 它聚合的是 `spring-boot-starter-webclient`/`restclient` 而非整个 web——这条"HTTP 栈点单"决策对你的工具包 starter 意味着什么？（→ §1、§4）
+3. `BizToolsAutoConfiguration` 里 `@ConditionalOnClass(MethodToolCallbackProvider.class)` 挡的是什么环境？（→ §3）
+4. `MethodToolCallbackProvider$Builder.toolObjects` 的参数形态是什么（实证）？传两个工具类对象合法吗？（→ §3 实证补全表）
+5. 生态级三决策是什么？每条分别回答了架构上的哪个问题？（→ §4）

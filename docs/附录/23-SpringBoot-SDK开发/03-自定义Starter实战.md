@@ -97,6 +97,15 @@ public class GreeterProperties {
 }
 ```
 
+这个 starter 对消费者的**完整配置键契约**（`enabled` 为步骤 3 引入的总开关键，一并列入便于查阅全貌）：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|--------|------|--------|------|
+| `demo.greeter.prefix` | `String` | `hello`（字段初始化） | 问候语前缀 |
+| `demo.greeter.uppercase` | `boolean` | `false`（字段初始化） | 输出整体转大写 |
+| `demo.greeter.retries` | `int` | `3`（字段初始化） | 重试次数（示例字段） |
+| `demo.greeter.enabled` | `boolean` | 缺省 = 开启（`matchIfMissing = true`） | starter 总开关，设 `false` 整体不装 |
+
 ✅ **立即验证**：`javap -classpath out demo.sdk.GreeterProperties` 能看到 `getPrefix/setPrefix` 等访问器——绑定器全靠它们工作，缺一个 setter 对应键就绑不上。
 
 ## 步骤 3：GreeterAutoConfiguration——装配入口
@@ -245,3 +254,11 @@ flowchart LR
 ## 总结
 
 七个步骤走完了一条完整的 SDK 生产线：能力库（纯 Java）→ 配置契约（强类型绑定）→ 装配入口（条件化注册）→ SPI 报名 → 打包 → 消费者三态验证 → 发布。本篇全部代码在 Boot 4.1.0 上编译、打包、运行三重实证通过，三态输出原文即验收基准。**下一步建议**：把 00-03 四篇合起来重走一遍"不抄代码只看注释"的精读，然后给自己业务里某个手动装配的工具做一次 starter 化改造。
+
+### 合上书自测
+
+1. Greeter 能力类为什么一个 Spring 的 import 都不能有？这为消费者换环境/换框架买到了什么？（→ 步骤 1）
+2. `@ConditionalOnMissingBean` 靠什么机制保证"消费者自定义 Bean 时 starter 让路"？判定时机发生在哪个阶段？（→ 步骤 3）
+3. 三态验证矩阵里，态③ `demo.greeter.enabled=false` 抛出的异常证明了哪个注解在哪个阶段拦下了配置类？（→ 步骤 6）
+4. 打包后怎么用两条命令验证 SPI 文件真的在 jar 里且内容逐字正确？（→ 步骤 4-5）
+5. 非官方 starter 命名为什么不能叫 `spring-boot-starter-xxx`？版本号三段各自变化的发布纪律是什么？（→ 步骤 7）

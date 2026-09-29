@@ -51,6 +51,20 @@ public interface DurationUnit {
 }
 ```
 
+各注解的**属性默认值与标注位置**规格（javap -v AnnotationDefault 逐属性实证，spring-boot 4.1.0 jar）：
+
+| 注解 | 属性 | 类型 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `@ConfigurationProperties` | `value` / `prefix` | `String` | `""` | 前缀，两属性互为别名（推荐 `prefix`） |
+| `@ConfigurationProperties` | `ignoreInvalidFields` | `boolean` | `false` | **不**忽略非法字段——类型不匹配等绑定失败会上报 |
+| `@ConfigurationProperties` | `ignoreUnknownFields` | `boolean` | `true` | yaml 里多写的未知键不报错 |
+| `@EnableConfigurationProperties` | `value` | `Class<?>[]` | `{}` | 要启用绑定的 Properties 类名单 |
+| `@DefaultValue` | `value` | `String[]` | `{}` | 空数组 = 取目标类型默认值（`false`/`0`/`null`） |
+| `@DurationUnit` | `value` | `ChronoUnit` | 无默认（必填） | 缺省单位声明；`@Target = [FIELD, PARAMETER]` |
+| `@NestedConfigurationProperty` | —（标记注解） | — | — | 无属性，仅提示 APT 为嵌套字段生成元数据 |
+
+> **⚠ 实证更正**：上块代码注释"ignoreInvalidFields 默认可忽略类型不匹配等非法字段"与 javap -v AnnotationDefault 实证（默认 `false`）不符——`false` = **不**忽略非法字段（配错类型会绑定失败），`true` 才是忽略。以本表为准；上方代码块按"零回退"纪律保留原文，读者抄代码时以注释为线索、以本表为准绳。`ignoreUnknownFields` 的注释（默认 true，未知键不报错）与本表一致无误。
+
 > **`@DefaultValue` 的坑（本地编译实测踩中，勿踩第二遍）**：它的 `@Target` **只有 `PARAMETER`**——只能标在**构造参数 / record 组件**上。写在 setter 风格的字段上直接编译报错：`批注接口不适用于此类型的声明`。setter 形态的默认值一律用**字段初始化表达式**（§3 对照）。
 
 ## 3. 两种绑定形态：setter 类 vs record
@@ -194,3 +208,11 @@ PROPS=3              ← retries 未配置，字段初始化默认 3 生效
 - 两种形态：setter 类（默认值 = 字段初始化）与 record 构造绑定（`@DefaultValue` 唯一合法之地——`@Target=PARAMETER`，标字段编译报错，本地实证）；
 - IDE 补全来自 `spring-boot-configuration-processor` 生成的 `META-INF/spring-configuration-metadata.json`，`optional` 引入不传染消费者；`@NestedConfigurationProperty`/`@DurationUnit` 打磨元数据；
 - 绑定行为已端到端实证：配置在 Bean 创建前生效、缺省回落默认值。下一步：03 篇把 01+02 两篇的全部零件装配成一个可发布的 starter。
+
+### 合上书自测
+
+1. setter 形态与 record 形态各自的默认值写在哪？`@DefaultValue` 标在字段上为什么会直接编译报错？（→ §2-3）
+2. `ignoreUnknownFields` 与 `ignoreInvalidFields` 的默认值分别是什么？消费者多写一个键、配错一个类型，两种默认下各发生什么？（→ §2）
+3. IDE 补全提示来自 jar 里哪个文件？由什么组件在什么阶段生成？为什么依赖要 `optional=true`？（→ §4）
+4. `@DurationUnit(ChronoUnit.SECONDS)` 标注后，yaml 写 `9` 和写 `9s` 分别怎么解释？（→ §4；运行实证见 05 篇 §5）
+5. Properties 类里写的 javadoc 最终去了哪里、以什么形式被消费者看见？（→ §4）
