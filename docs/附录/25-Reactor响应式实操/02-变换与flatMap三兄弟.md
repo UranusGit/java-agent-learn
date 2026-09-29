@@ -16,6 +16,27 @@
 
 先看 1→1（无坑），再进入 flatMap 三兄弟（坑王）。
 
+**1→1 加工族规格**（javap 实证自 3.8.6；`map`/`mapNotNull`/`cast`/`filter` 在 Mono 上有同签名版本，以 Flux 视角列）：
+
+| 操作符 | 实证签名（节选） | 返回值 | 关键语义 |
+|--------|-----------------|--------|---------|
+| `map` | `map(Function<? super T, ? extends V>)` | `Flux<V>` / `Mono<V>` | 1→1 同步加工；**Lambda 返回 null → NPE 炸链**（实验一） |
+| `mapNotNull` | `mapNotNull(Function<? super T, ? extends V>)` | 同上 | 签名与 map 全同，唯一差异：**返回 null → 转成空信号**（1→0，实验一） |
+| `cast` | `cast(Class<E>)` | `Flux<E>` / `Mono<E>` | 等价于 `map(v -> (E) v)`，类型不符在流过时抛 `ClassCastException` |
+| `filter` | `filter(Predicate<? super T>)` | `Flux<T>` | 谓词 false 即丢弃（1→0）；**谓词里抛的异常转 error 信号**（Reactor 对所有 Lambda 的统一行为） |
+| `take` | `take(long)` / `take(long, boolean)` / `take(Duration)` / `take(Duration, Scheduler)` | `Flux<T>` | 取前 N 个 / 限时取；`take(n)` ≡ `take(n, true)`，布尔位 `limitRequest=false` 时对上游发完成但**不取消**（让上游自然跑完） |
+| `distinct` | `distinct()` / `distinct(keyFn)` 等 4 重载 | `Flux<T>` | 按元素本身或提取键去重，保留首次出现序 |
+
+**flatMap 三兄弟规格**（javap 实证自 3.8.6；重载中的两个 `int` 参数控制并发与预取，默认值取自字节码实证）：
+
+| 操作符 | 公开重载 | 关键参数 | 执行语义（对应实验） |
+|--------|---------|---------|---------------------|
+| `flatMap` | `flatMap(fn)` / `flatMap(fn, maxConcurrency)` / `flatMap(fn, maxConcurrency, prefetch)` / `flatMap(fn, onErrorFn, onCompleteSupplier)` | `maxConcurrency` 默认 `Queues.SMALL_BUFFER_SIZE`=256（系统属性 `reactor.bufferSize.small` 可调）；`prefetch` 默认 `Queues.XS_BUFFER_SIZE`=32 | 全部并发订阅子流，输出**完成序**（实验四） |
+| `concatMap` | `concatMap(fn)` / `concatMap(fn, prefetch)` | 单参版实现为 `FluxConcatMapNoPrefetch`（无预取） | **串行**：前一个子流完成后才订阅下一个（实验五） |
+| `flatMapSequential` | `flatMapSequential(fn)` / `(fn, maxConcurrency)` / `(fn, maxConcurrency, prefetch)` | 默认值与 flatMap 相同（256/32） | 并发执行 + **按源序重放出队**（实验五） |
+
+Mono 侧的 `flatMap(fn)` 只有单参版（唯一元素只展开一条子流，无并发可言）——"并发调 N 个"是 Flux.flatMap 的世界。
+
 ## 2. 1→1 加工与过滤（test01 / test02 / test03）
 
 本篇完整测试类如下：
@@ -259,7 +280,17 @@ flatMapSequential 序=[a, b, c] 耗时=307ms
 
 ## 6. Flux.create / push：多值手动发射与一次真实的挂死（test07）
 
-`FluxSink`（javap 实证 3.8.6：`next(T)` / `complete()` / `error(Throwable)` / `currentContext()`）与 01 篇 `MonoSink` 的关键差异：`next` 可反复调用。但**手动发射的收尾责任在你**——本篇 test07 的初版曾只 `next` 不 `complete`，`blockLast()` 永远等不到完成信号，**测试挂死到超时**（这是真实踩坑，特此保留教训）。
+`FluxSink`（javap 实证 3.8.6：`next(T)` / `complete()` / `error(Throwable)` / `currentContext()`）与 01 篇 `MonoSink` 的关键差异：`next` 可反复调用。但**手动发射的收尾责任在你**——本篇 test07 的初版曾只 `next` 不 `complete`，`blockLast()` 永远等不到完成信号，**测试挂死到超时**（这是真实踩坑，特此保留教训）。完整方法面（javap 实证自 3.8.6，接口共 11 个成员）：
+
+| 角色 | 方法 | 签名与语义 |
+|------|------|-----------|
+| 发值 | `next(T)` | 发射一个值，**可反复调用**（返回 `FluxSink<T>` 可链式）——与 `MonoSink.success` 只能一次相对 |
+| 收尾 | `complete()` / `error(Throwable)` | 宣告流正常结束 / 以错误终止——二选一，**不发收尾流永不结束**（上面那次挂死的根源） |
+| 读状态 | `currentContext()` / `contextView()` | 读订阅级 Reactor Context（10 篇） |
+| 读状态 | `requestedFromDownstream()` / `isCancelled()` | 下游已请求量 / 是否已被取消（背压感知，08-09 篇的世界） |
+| 挂回调 | `onRequest(LongConsumer)` / `onCancel(Disposable)` / `onDispose(Disposable)` | 需求/取消/销毁三个时机的挂钩，返回 `FluxSink<T>` 可链式 |
+
+`create` 与 `push` 各有第二个重载 `create(Consumer<FluxSink>, OverflowStrategy)`——溢出策略枚举 `IGNORE / ERROR / DROP / LATEST / BUFFER` 五值（javap 实证），管的是"生产快过消费时未请求的发射怎么办"；单参版等价于默认 `OverflowStrategy.BUFFER`（字节码实证：`create(fn)` 直接转发 `create(fn, BUFFER)`）。
 
 **✅ 立即验证**：跑 `test07`。预期控制台输出：
 
@@ -293,5 +324,13 @@ push 也行
 | 6 | create 与 push 的一条差异 | 多线程发射用 create；push 限单线程（§6） |
 
 **生产态提示**：flatMap 默认并发度 = 256（`Queues.SMALL_BUFFER_SIZE`），并发打满下游时用 `flatMap(fn, n)` 显式限流；concatMap 的"串行"包含前序的**全部信号**（onComplete 之后才轮到下一个），慢前序会拖死整链——这两点在压测前先想清楚。
+
+### 合上书自测
+
+1. 并发调三个检索源做结果融合、逐条写审计日志、并发调三个模型再按 query 序呈现——三个场景各选三兄弟中的哪一个？（判据：§4 选型口诀）
+2. `map` 与 `mapNotNull` 的签名完全相同，返回 null 时各自的结局是什么？（判据：§1 规格表 + 实验一）
+3. flatMap 的 Lambda 里返回 `Mono.empty()`，这个源元素在输出里怎样？这种形态等价于哪个操作符的"异步加强版"？（判据：§5——1→0 展开）
+4. `Flux.create` 的 sink 只 `next` 不 `complete`，`blockLast()` 会怎样？`create` 与 `push` 的唯一契约差异是什么？（判据：§6——永不结束；多线程 vs 单线程发射）
+5. `flatMap(fn)` 的默认 `maxConcurrency` 和 `prefetch` 各是多少？分别对应哪个 `Queues` 常量、哪个系统属性可调？（判据：§1 三兄弟规格表——256/32，`reactor.bufferSize.small`）
 
 **延伸阅读（可选，非前置）**：操作符概念全解 → [教程 01-WebFlux与响应式编程/01-Reactor核心] §3；并发调度细节 → [教程 01-WebFlux与响应式编程/06-线程模型与调度器]；批量编链实战 → [附录 20/12-响应式批量与管道]。

@@ -20,6 +20,17 @@ zip 把 N 个 Mono 等齐配对，但生产里更多场景是**多值流合流**
 
 一个易踩的认知陷阱先排掉：即时值（无延迟）的 `merge(a, b)` 输出恰好等于 `[A1, A2, B1, B2]`——看起来"保序"，其实只是"订阅与发射快到没有时间差"。**延迟场景才见真章**，这正是本篇全部实验都带 `delayElement` 的原因。
 
+四个合流操作符的重载规格（javap 实证自 3.8.6；各重载里的 `int` 参数是并发/预取控制，`DelayError` 变体的语义在 06 篇错误处理家族）：
+
+| 操作符 | 公开重载（3.8.6） | 一句话形态 |
+|--------|-------------------|-----------|
+| `merge` | `merge(Publisher...)` / `merge(int, Publisher...)` / `merge(Iterable)` / `merge(Publisher<? extends Publisher>)` 及 `(int)`、`(int, int)` 变体 / `mergeDelayError(int, Publisher...)` | 静态方法 6 个主形态 + 1 个 delayError；实例方法版是 `flux.mergeWith(other)` |
+| `mergeSequential` | `mergeSequential(Publisher...)` / `mergeSequential(int, Publisher...)` / `mergeSequential(Iterable)` / `mergeSequential(Publisher<? extends Publisher>)` 及 `(int, int)`、`mergeSequential(Iterable, int, int)` 变体 / `mergeSequentialDelayError` 3 个 | 重载数量与 merge 同构，全部多 3 个 DelayError 变体 |
+| `concat` | `concat(Publisher...)` / `concat(Iterable)` / `concat(Publisher<? extends Publisher<T>>)` / `concat(Publisher<? extends Publisher<T>>, int)` | 实例方法版是 `flux.concatWith(other)`（单参，与 `startWith` 对偶） |
+| `combineLatest` | `combineLatest(a, b, BiFunction)` / `combineLatest(Function<Object[],V>, Publisher...)` 及带 `int` 版 / Tuple3-Tuple6 版（`Function<Object[],V>`）/ `combineLatest(Iterable, Function)` 及带 `int` 版 | 共 10 个公开重载；组合函数要么 `BiFunction`（两源）要么收 `Object[]`（多源，同 zip varargs 版的代价） |
+
+顺带一个版本差异注记：3.8.x 在 `merge` 家族里新增了 `mergePriority` / `mergeComparing` / `mergeOrdered` 三组操作符（javap 实证存在于 3.8.6——"到货序"与"点名序"之外的第三条路：按值比较排序合流），本系列实验不涉及，知道有即可。
+
 ## 2. 完整测试类
 
 ```java
@@ -238,6 +249,18 @@ firstWithValue 赢家 = 回源太慢
 
 `firstWithValue` 是"赛跑"：第一个出值的源赢，其余被取消——**缓存竞速**（缓存与回源同时起跑，谁快用谁）与**多供应商冗余**（主源 3 秒没吐字就切备源）的标准写法。注意语义边界：它比的是"**第一个值**"不是"完成"——多值流场景用 `takeUntilOther` 组合或 07 篇的 `timeout` 更贴切。
 
+三个头尾修饰 / 赛跑操作符的规格（javap 实证自 3.8.6）：
+
+| 操作符 | 实证签名 | 返回值 | 语义 |
+|--------|---------|--------|------|
+| `startWith` | `startWith(T...)` / `startWith(Iterable<? extends T>)` / `startWith(Publisher<? extends T>)` | `Flux<T>` | 三重载：把常量 / 集合 / **另一条流**插到头部先发——第三个重载意味着 startWith 本身就是"前插版 concat" |
+| `concatWith` | `concatWith(Publisher<? extends T>)` | `Flux<T>` | 把另一条流接在尾部（与 `startWith` 对偶；Flux 上**没有** `endWith`——见下方实证警示） |
+| `Mono.firstWithValue` | `firstWithValue(Mono<? extends T>, Mono<? extends T>...)` / `firstWithValue(Iterable<? extends Mono<? extends T>>)` | `Mono<T>` | 赛跑：第一个出值的源赢，其余被取消；varargs 版首参之外任意多个源，Iterable 版源数量运行时才知 |
+
+> **⚠ 实证警示（3.8.6 javap）**：本节失败排查顺带提到的 `endWith` 在 reactor-core 3.8.6 的 `Flux` / `Mono` 上**并不存在**（`javap` 全表零命中）——尾部追加只有 `concatWith(Publisher)` 一个形态，尾部接常量要先包成流：`flux.concatWith(Flux.just("尾值"))`。写代码时以 `concatWith` 为准。
+
+实验里写 `startWith("【会话开始】")` 用的是 varargs 单值便利形态，它与传 `Publisher` 的重载共享同一语义。
+
 ## 7. 在 Spring AI Agent 系统里的落点
 
 | 操作符 | Agent 链上的岗位 |
@@ -261,5 +284,13 @@ firstWithValue 赢家 = 回源太慢
 | 6 | 即时值 merge "像保序"的迷惑点 | 只是没时间差，延迟场景必交错（§1） |
 
 **生产态提示**：`merge` 的并发订阅数没有默认上限（多少源同时订阅），源多且重时改用 `merge(n)` 限流版；`concat` 串在长链尾部的重 IO 流会整体拖长尾延迟——压测时单独盯 concat 的位置。
+
+### 合上书自测
+
+1. 四个合流操作符的"顺序 × 执行方式"矩阵：merge / mergeSequential / concat / combineLatest 各自输出什么序、并发还是串行？（判据：§1 矩阵表）
+2. concat 饿死尾流的机理是什么？"独立的三个检索源"为什么不该用它？（判据：§3——订阅串行，前流不 onComplete 后流不订阅）
+3. mergeSequential 的内部行为与 02 篇哪个操作符完全同构？它和 concat 的总耗时差异是？（判据：§4——并发订阅+按源序重放出队；≈最慢流 vs 各流之和）
+4. combineLatest 的配对时间线里哪类组合永远不会出现？它是"全组合遍历"吗？（判据：§5——非各源最新值的历史组合）
+5. `firstWithValue` 比的是"第一个值"还是"先完成"？`startWith` 插在头部还是尾部、尾部接流该用什么？（判据：§6 规格表——concatWith；注意 `endWith` 不存在）
 
 **延伸阅读（可选，非前置）**：合流后的收口（collectList/reduce/scan/buffer/window） → [附录 25/05-聚合与规约]；zip 家族 → [附录 25/03-组合上：zip家族与短路]；操作符概念全解 → [教程 01-WebFlux与响应式编程/01-Reactor核心] §3。

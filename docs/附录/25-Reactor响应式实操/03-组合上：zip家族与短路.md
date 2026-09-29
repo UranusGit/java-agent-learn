@@ -210,6 +210,15 @@ d2 为空时 zip 的结果 = null（注意：不是报错，是 null！）
 1. 参与 zip 的每个源，**想清楚空值语义**：合法的空 → 先 `defaultIfEmpty(兜底值)` 再进 zip；"空就是异常" → 先 `switchIfEmpty(Mono.error(...))`（06 篇）；
 2. 响应式链的出口处对"null"保持警惕——`block()` 得 null 而没报错，八成是哪层空短路了。
 
+`defaultIfEmpty` 的完整规格（javap 实证自 3.8.6）——它是"空值兜底"的最小工具，规格里有一条容易误判的边界：
+
+| 项 | 内容 |
+|----|------|
+| 签名 | `public final Mono<T> defaultIfEmpty(T defaultValue)`（单重载，final） |
+| 返回值 | `Mono<T>`：有值时原样发射各值；**仅当上游空完成（直接 onComplete）时**发射 `defaultValue` 后完成 |
+| 不生效场景 | **对 error 信号不生效**——错误照常沿链传播，不会被换成兜底值（兜错误是 06 篇 `onErrorReturn`/`onErrorResume` 的职责） |
+| 与 zip 的配合 | 兜底值加在**进 zip 之前的源上**（实验那样写 `d2.defaultIfEmpty("无评分")`），加在 zip 结果上救不了空短路——zip 已经整体空了 |
+
 ## 4. 实验八：以最慢者为准（test04）
 
 **✅ 立即验证**：跑 `test04`。预期控制台输出（毫秒数你的机器会不同，判据是 ≈300 不是 ≈410）：
@@ -234,6 +243,15 @@ zipWith = 左 配 右
 失败排查：`zipWhen` 的 Lambda 拿不到前值 → 检查函数签名是 `Function<T, Mono<? extends T2>>`（入参是前值、返回 Mono）；想要"只留后值不要前值" → 那是 `flatMap` 的活（02 篇），zipWhen 的特征恰恰是**两个都留**。
 
 三兄弟分工：**zip = 已知的 N 个流对齐**；**zipWhen = 看到前值才能造下一个流，但两个结果都留**；**flatMap = 看到前值造下一个流，只留新流**。`zipWhen` 返回 `Mono<Tuple2<前值,后值>>`——这不是后值本身，类型系统会替你记住（写错直接编译不过）。
+
+`zipWhen` / `zipWith` 的完整规格（javap 实证自 3.8.6，各两个重载）：
+
+| 操作符 | 实证签名（节选） | 返回值 | 空值行为 |
+|--------|-----------------|--------|---------|
+| `zipWhen` | `zipWhen(Function<T, Mono<? extends T2>>)`；`zipWhen(fn, BiFunction<T, T2, O>)` | 单参版 `Mono<Tuple2<T, T2>>`；双参版 `Mono<O>` | **前值空 → 后路永不触发**，整体空完成（实验九） |
+| `zipWith` | `zipWith(Mono<? extends T2>)`；`zipWith(Mono, BiFunction<T, T2, O>)` | 同上 | 任一源空 → 整体空（与 `Mono.zip` 同一语义） |
+
+双参重载的 `BiFunction` 让你免拆 Tuple 直接把两值合成最终值——与 zip 的组合函数版同理；前值可能为空的场景先 `defaultIfEmpty`（§3）再 zipWhen，或者换成 `switchIfEmpty` 分支（§6 的"缓存回源"正解）。
 
 ## 6. 实验九：zipWhen 前值空 → 后路永不触发（test06）
 
@@ -286,5 +304,13 @@ zip 整体失败，异常 = 风控接口超时
 | 6 | "缓存 miss 回源"的正确写法 | `switchIfEmpty(Mono.defer(() -> loadFromDb(id)))`，不是 zipWhen（§6） |
 
 **生产态提示**：zip 的各源是并发订阅的，某源内部跑在阻塞 IO 上时（08 篇）它会拖住整体——zip 前先给阻塞源 `subscribeOn(boundedElastic)`；varargs 版拿 `Object[]` 丢类型，源数固定时永远优先 Tuple 版或组合函数版。
+
+### 合上书自测
+
+1. zip 的三态行为表：全部有值 / 任一源空 / 任一源报错，整体各是什么？（判据：§7 表）
+2. "缓存 miss 就回源"为什么不能用 `zipWhen` 写？正确的响应式写法长什么样？（判据：§6——前值空后路永不触发；`switchIfEmpty(Mono.defer(...))`）
+3. `zipWhen` 的返回类型是什么？"只要后值不要前值"该换成哪个操作符？（判据：§5——`Mono<Tuple2<前值,后值>>`；flatMap）
+4. `defaultIfEmpty` 对 error 信号生效吗？"合法的空"与"空就是异常"分别用什么操作符兜？（判据：§3 规格表——不生效；`defaultIfEmpty` vs `switchIfEmpty(Mono.error(...))`）
+5. varargs 版 zip 里 `parts[i]` 是什么类型、要额外做什么才能 `String.join`？源数量在编译期已知时优先哪种重载？（判据：§2 失败排查 + §1 表）
 
 **延伸阅读（可选，非前置）**：多流合流的另一半（merge/concat/combineLatest） → [附录 25/04-组合下：merge·concat·combineLatest]；空与错误的完整处理家族 → [附录 25/06-错误处理家族]；Redis 语境的 zip 实战 → [附录 20/14-综合实战：迷你状态后端]。
