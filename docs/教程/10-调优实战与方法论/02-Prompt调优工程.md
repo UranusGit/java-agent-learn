@@ -155,7 +155,18 @@ Agent 场景最常见的结构性错误，是把**工具的语义**写进 System
 | 调用失败的重试/放弃/升级策略 | System Prompt 第 3 层 | 全局一致性策略 |
 | 多工具冲突时的优先级 | System Prompt 第 3 层 | 只能全局裁决 |
 
-正反例对照（注解 API 已实证：`@Tool` 属性为 `name()/description()/returnDirect()/resultConverter()`，`@ToolParam` 属性为 `required()/description()`，无 `value()`）：
+先把两个注解的完整属性规格钉在这里（2.0.0 注解字节码 `AnnotationDefault` 实证，含默认值；正反例要用到的每个属性都在表内）：
+
+| 注解属性 | 类型 | 默认值 | 作用 |
+|---|---|---|---|
+| `@Tool.name()` | String | `""`（为空时框架回退为方法名，`ToolUtils.getToolName(Method)` 实证） | 发给模型的工具名 |
+| `@Tool.description()` | String | `""` | 工具功能描述——模型"调不调"的第一依据 |
+| `@Tool.returnDirect()` | boolean | `false` | 结果是否直接回给用户、跳过模型加工 |
+| `@Tool.resultConverter()` | `Class<? extends ToolCallResultConverter>` | `DefaultToolCallResultConverter.class` | 结果对象 → 文本的转换器 |
+| `@ToolParam.required()` | boolean | **`true`** | 是否进 JSON Schema 的 required 数组——**漏写即必填**，事实上可空的参数必须显式 `false` |
+| `@ToolParam.description()` | String | `""` | 参数格式、单位、取值域说明 |
+
+`@ToolParam` 只有这两个属性，没有 `value()`。正反例对照：
 
 ```java
 // Spring AI 2.0.0（javap 实证：org.springframework.ai.tool.annotation.Tool / ToolParam）
@@ -436,7 +447,7 @@ flowchart TD
     K -->|"正常"| M["全量发布 v8<br/>v7 归档保留"]
 ```
 
-跑分的执行侧用 Spring AI 2.0.0 官方 `Evaluator` 体系（javap 实证：`org.springframework.ai.evaluation.Evaluator#evaluate(EvaluationRequest)` 返回 `EvaluationResponse`，含 `isPass()/getScore()/getFeedback()`）。生产上通常官方评估器（相关性、事实性）不够用，需要**任务特定的 Judge**——即用另一个 LLM 按"该 case 类型的评分细则"打分，Judge 本身的 Prompt 也在版本管理之内：
+跑分的执行侧用 Spring AI 2.0.0 官方 `Evaluator` 体系（javap 实证：`org.springframework.ai.evaluation.Evaluator#evaluate(EvaluationRequest)` 返回 `EvaluationResponse`，含 `isPass()/getScore()/getFeedback()`）。完整规格表（含 `EvaluationResponse` 四参构造器、`EvaluationRequest` 三构造器与 jar 归属）已在 [教程 10-调优实战与方法论/00-Agent病理总论 §6.3] 给出，本例 `ContractComplianceEvaluator` 消费的 `request.getUserText()` / `request.getResponseContent()` 亦在其列，此处不重复。生产上通常官方评估器（相关性、事实性）不够用，需要**任务特定的 Judge**——即用另一个 LLM 按"该 case 类型的评分细则"打分，Judge 本身的 Prompt 也在版本管理之内：
 
 ```java
 // Spring AI 2.0.0（javap 实证：Evaluator / EvaluationRequest / EvaluationResponse，
@@ -729,6 +740,14 @@ Prompt 调优工程的本质，是把"改 Prompt"从手艺变成**受控的工�
 5. **前缀稳定性**（§5）让结构服务于性能——稳定在前易变在后，动态段下沉，命中监控反向探测 Prompt 污染。
 
 四层的排列顺序同时服务三个目标：指令遵从、变更分级、缓存命中——这正是"架构"一词在 Prompt 工程上的含义：一组互相约束、共同演进的结构决策，而不是一段写得漂亮的文本。
+
+### 合上书自测
+
+1. 四层 System Prompt 各自的失效模式是什么？"规则互相冲突"发生在哪一层，归因时靠什么证据定位冲突规则对？（§1.1、§4.1）
+2. "参数格式、单位、取值范围"与"何时该调用工具"分别写在哪里？为什么作用域不同？（§1.3 分工边界）
+3. 示例与规则矛盾时模型通常跟谁走？三条示例腐化检测机制分别卡住哪种腐化？（§2.1、§2.4）
+4. 回归门禁的两条判定规则是什么？为什么"绝对分达标"还不够，必须有"基线通过的 case 无一转失败"这条硬闸门？（§3.2）
+5. 有人在 System Prompt 开头拼了当前时间戳，除了成本，这个习惯会连带破坏什么？动态内容正确的落点在哪？（§5.1、§5.2）
 
 ---
 

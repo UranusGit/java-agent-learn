@@ -337,9 +337,18 @@ spring:
         include-content: true         # Spring AI 2.0.0 实证配置键：工具入参/出参进观测
 ```
 
+这四个键的完整规格如下（Spring AI 2.0.0 本地 jar 实证；四个键默认全部为 `false`——不显式打开，内容证据就根本不会被采集）：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|---|---|---|---|
+| `spring.ai.chat.observations.log-prompt` | boolean | false | 模型观测记录完整 prompt 文本——细定位上下文环节"组装与污染"的输入证据 |
+| `spring.ai.chat.observations.log-completion` | boolean | false | 记录完整补全文本——对照"答案 vs 证据" |
+| `spring.ai.chat.observations.include-error-logging` | boolean | false | 调用报错时把内容写进日志/观测 |
+| `spring.ai.tools.observations.include-content` | boolean | false | 工具入参/出参进入观测标签——参数幻觉的直接证据 |
+
 ### 6.2 环节体检单：把五个环节的信号聚合成一张诊断视图
 
-下面的示例把"消费信号"变成代码：注册三个 `ObservationHandler`，分别拦截模型、工具、检索三个环节的观测上下文，把环节信号写入一张按 traceId 聚合的**归因信号板**；诊断时按 conversationId 打印"环节体检单"，直接对照第四章的病因池。所有 SDK 元素均经过本地 2.0.0 jar 实证（见 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API]）。
+下面的示例把"消费信号"变成代码：注册三个 `ObservationHandler`，分别拦截模型、工具、检索三个环节的观测上下文，把环节信号写入一张按 traceId 聚合的**归因信号板**；诊断时按 conversationId 打印"环节体检单"，直接对照第四章的病因池。所有 SDK 元素均经过本地 2.0.0 jar 实证（见 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API]）。阅读阶梯：先只看 `modelStageHandler` 一个 Handler（`supportsContext` 判型 + `onStart` 计时 + `onStop` 记录，**基础案例**——任何环节的信号采集都是这三步），再看三个 Handler 与 `AttributionBoard` 聚合出的环节体检单（**经典案例**——生产形态要补齐聚合、traceKey 注入与空值防御）。
 
 ```java
 // 环节枚举与信号记录（概念代码之外的骨架，均为真实可编译 API）
@@ -493,6 +502,18 @@ class DiagnosisObservationConfig {
 
 > 说明：`ObservationHandler` 是 Micrometer Observation（`io.micrometer.observation`，本地 1.17.0 jar 实证：抽象方法仅 `supportsContext`，`onStart/onStop/onError` 均为 default）；注册为 Bean 后由 Boot 装配进 `ObservationRegistry` 的机制详见 [教程 05-Observation可观测/02-组件交互：Registry、Handler、Convention、Filter协作]。`Observation.Context.put/get` 计时而非"取 duration"是因为观测上下文上没有时长 getter（实证结论，见 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API]）。上下文与编排两个环节的信号（prompt 组装、Advisor 链事件）不在此展开——分别为 [教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流] 与 [教程 08-架构师进阶/00-上下文工程] 的主题。
 
+三个环节上下文的诊断 getter 规格如下（Spring AI 2.0.0 javap 实证），是本节代码的参考基准：
+
+| 上下文类 | 诊断 getter（签名） | 返回与空值 | 体检用途 |
+|---|---|---|---|
+| `ChatModelObservationContext` | `getResponse()`（继承自 `ModelObservationContext<Prompt, ChatResponse>`） | `ChatResponse`，流式早期可能为 `null` | 模型段耗时 + `Usage` token 分解 |
+| `ToolCallingObservationContext` | `getToolCallId()` / `getToolCallArguments()` / `getToolCallResult()` | 均为 `String`（原始入参 JSON / 结果文本） | 参数幻觉与结果异常的直接证据 |
+| | `getToolDefinition()` | `ToolDefinition` | 拿工具名/Schema 做契约对照 |
+| `VectorStoreObservationContext` | `getQueryRequest()` | `SearchRequest`（`getQuery()` / `getTopK()`），可能为 `null` | 查询词漂移与 topK 判断 |
+| | `getQueryResponse()` | `List<Document>`，可能为 `null` 或空 | 逐篇 `getScore()`（返回 `Double`，可空必须判） |
+
+配套的 token 取数面：`Usage.getPromptTokens()` / `getCompletionTokens()` 返回 `Integer`（供应商未返回时可能为 null），另有 `getTotalTokens()` 与缓存读/写 `getCacheReadInputTokens()` / `getCacheWriteInputTokens()`（default 方法，返回 `Long`，供应商支持缓存计量时才有值）——成本类归因的输入侧分解直接消费它们。
+
 有了体检单，4.2 的粗定位动作就从"人工读 span 树"变成"跑一个打印命令"：质量类症状先看 `RETRIEVAL` 行的 scores——全是低分即进检索病因池；分数健康再看 `TOOL` 行的 arguments——参数与预期不符即进工具病因池；两环皆健康才做裸模型隔离对照。**方法论先行，代码只是把方法论固化。**
 
 ### 6.3 回归验证的落地：用官方 Evaluator 跑评估集
@@ -533,6 +554,17 @@ public class RegressionGate {
     }
 }
 ```
+
+Evaluator 体系的完整规格如下（2.0.0 javap 实证）。注意 jar 归属：`Evaluator` / `EvaluationRequest` / `EvaluationResponse` 在 **spring-ai-commons** 的 `org.springframework.ai.evaluation`，而 `RelevancyEvaluator` / `FactCheckingEvaluator` 在 **spring-ai-client-chat** 的 `org.springframework.ai.chat.evaluation`——两个包名只差一层，import 时容易拿错：
+
+| API | 签名（实证） | 说明 |
+|---|---|---|
+| `Evaluator#evaluate` | `EvaluationResponse evaluate(EvaluationRequest)`（抽象）；另有 default `doGetSupportingData(EvaluationRequest)` | 评估唯一入口，自研 Judge 实现此接口即可接入门禁 |
+| `EvaluationRequest` 构造 | `(String userText, List<Document> dataList, String responseContent)`；另有 `(String, String)` 与 `(List<Document>, String)` 两参重载 | 三段：用户问题 / 检索证据 / 被测回答 |
+| `EvaluationRequest` 取值 | `getUserText()` / `getDataList()` / `getResponseContent()` | Judge Prompt 组装时逐段取用 |
+| `RelevancyEvaluator` | `new RelevancyEvaluator(ChatClient.Builder)` 或 `builder().chatClientBuilder(...).promptTemplate(...).build()` | `Builder.promptTemplate` 可替换默认评审模板 |
+| `EvaluationResponse` 构造 | `(boolean pass, float score, String feedback, Map<String,Object> metadata)`；另有三参重载（无 score） | 自研 Judge 解析完 LLM 结论后构造它回传 |
+| `EvaluationResponse` 取值 | `isPass()` / `getScore()`（`float`）/ `getFeedback()` / `getMetadata()` | 回归门禁判定的四个读数 |
 
 单条样本的相关性通过只是回归验证的**下界**；完整的回归门禁还需覆盖事实性（`FactCheckingEvaluator`，同包实证）与业务自定义 Judge（LLM-as-Judge 工程化见 [附录 11-评估与可观测生态/01-LLM-as-Judge工程化]，评估集的版本管理见 [附录 11-评估与可观测生态/02-评估数据集管理与版本化]，测试分层见 [附录 04-测试策略/02-Eval评估]）。
 
@@ -581,3 +613,11 @@ public class RegressionGate {
 5. **观测是燃料，方法论是引擎**：本篇消费 05/06 系列产出的 span、分数、token、traceId 信号；环节体检单与回归门禁的代码展示了"信号 → 病因证据链"的固化方式。
 
 下一篇 [教程 10-调优实战与方法论/01-五环节体检手册] 将把 4.2/4.3 两步逐环节展开：每个环节查什么项、读什么信号、健康阈值定多少。
+
+### 合上书自测
+
+1. 用户投诉"回答不准"，同样的症状可能落在哪五个环节？每个环节用哪个判别信号区分？（§一、§三）
+2. 质量类症状的体检顺序为什么固定为"先检索、再工具、再做隔离对照"？如果先做隔离对照且裸模型恰好答对了，会误判成什么病因？（§4.7 近因谬误）
+3. "改完之后它回答对了"为什么不构成修复成功的证据？回归验证需要补齐哪两个证据？（铁律一、§4.6）
+4. `Observation.Context` 上为什么没有直接取耗时的方法？本篇的环节体检单用什么方式计时？（§6.2）
+5. 性能基线、成本基线、质量基线分别对应什么数据？对照你的系统：三类里现在缺哪一类，拿什么补？（铁律三）

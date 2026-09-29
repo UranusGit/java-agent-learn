@@ -327,6 +327,15 @@ public class PolicyDocumentIngestJob {
 }
 ```
 
+本例用到的切块与入库 API 规格如下（2.0.0 javap 实证；`TokenTextSplitter`/`DocumentTransformer` 在 spring-ai-commons，`VectorStore` 在 spring-ai-vector-store）：
+
+| API | 签名（实证） | 说明 |
+|---|---|---|
+| `TokenTextSplitter.builder()` | Builder 共七方法：`withEncodingType(EncodingType)` / `withChunkSize(int)` / `withMinChunkSizeChars(int)` / `withMinChunkLengthToEmbed(int)` / `withMaxNumChunks(int)` / `withKeepSeparator(boolean)` / `withPunctuationMarks(List<Character>)` → `build()` | 本例只取中间三个；切块参数属检索基线的一部分，变更需走评审（处方纪律） |
+| `TokenTextSplitter` 即 `DocumentTransformer` | `DocumentTransformer extends Function<List<Document>, List<Document>>`——`splitter.apply(List.of(document))` 返回切块列表 | RAG 入库管道的标准变形接口 |
+| `VectorStore.add` | `void add(List<Document>)` | 写入切块（含嵌入） |
+| `VectorStore.delete` | `void delete(List<String> idList)`（抽象）；另有 `delete(Filter.Expression)` 与 `delete(String id)` 重载 | 本例按 sourceId 先删旧版本块，防新旧并存 |
+
 两个工程决策值得说明。其一，**为什么本次不加重排、不换嵌入模型**——这正是 [教程 10-调优实战与方法论/05-架构调优] 的"调优阶梯"判据的现场应用：本病例的检索病是 0/1 问题（文档在不在库里），不是排序问题（在库里的排序健康，R1 的崩塌纯粹因为库里只剩旧文档）。单环调优（把管道修好）即可痊愈时升维，只会引入新的变量与成本。留了一条升维判据给未来：若管道修复后 R1 恢复、但金标准的政策类排序题（预期文档应排 top1）仍不达标，再按 05 篇的阶梯升维加重排。其二，`vectorStore.delete/add` 的"先删后加"对应 03 篇上线的检索质量要求——旧版本块不清理，新旧文档同时命中，"过时"会以另一种形式复发（此坑的检索原理见 [教程 00-基础与核心/05-RAG检索增强生成] 与 [附录 19-向量数据库与检索工程/00-索引与检索工程深度]）。
 
 ### 4.2 处方 Rx-2（工具）：schema 改造，把"猜"从参数里赶出去
@@ -747,6 +756,15 @@ flowchart LR
 ```
 
 建议的使用方式：**00-01 是案头手册**（每次排障都要翻的决策树与阈值表）；**02-05 是专科处方集**（病灶确认后按环节跳读）；**06 是战例复盘**（读方法感觉抽象时回来重读本文，每个抽象条目在这里都有血肉）。当你的 Agent 也出现"说不清哪里不对劲"的那天——先建尺子，再开处方。祝诊断顺利。
+
+### 合上书自测
+
+1. 本病例的治愈第一周为什么"一行代码都不改"？如果第一周就直接开改，后续哪些对照数字会失去意义？（§2.1）
+2. S1"回答过时"出现时，团队用什么实验排除了"模型环节"的嫌疑？这个排除动作防住了哪条最贵的歧路？（§3.1）
+3. 病因一"查询对、分数健康、内容旧"的组合为什么唯一指向语料过期，而不是检索算法病？（§3.2）
+4. `create_ticket` 的三个 schema 设计错误分别违反了 03 篇的哪条设计规则？它们如何连锁放大成轮次与成本病？（§3.3）
+5. `maxMessages` 从 20 改 500 与改回 20 都被证明是错的——正确的窗口值应该从哪来？（§3.4、§5.2）
+6. 三张处方串行上线的纪律，换来了 §5.1 对照表里的什么能力？如果三包同时上，哪一格数字会变得无法解释？（§4.0、§5.1）
 
 ---
 
