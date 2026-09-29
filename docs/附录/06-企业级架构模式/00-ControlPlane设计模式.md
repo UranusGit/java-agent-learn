@@ -251,6 +251,12 @@ public class ControlPlaneInterceptor implements Advisor {
 }
 ```
 
+> **⚠ 实证警示（javap 复核 `spring-ai-client-chat-2.0.0.jar`，2026-09-30）**：上面示意代码有两处相对 2.0.0 真实 API 的**失实**，照抄会编译失败——
+> ① `implements Advisor` 收不到 `adviseCall`：根接口 `Advisor` 只有 `getName()`（外加 `Ordered` 的 `getOrder()`）；`adviseCall(ChatClientRequest, CallAdvisorChain)` 定义在 **`CallAdvisor`** 上（流式对应 `StreamAdvisor.adviseStream`）。正确写法：`implements CallAdvisor`（需兼顾流式时同时实现 `StreamAdvisor`，见 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory §1]）。
+> ② `request.agentId()` / `request.action()` / `request.tenantId()` **不存在**：`ChatClientRequest` 是两组件 record，只有 `prompt()` 与 `context()`。租户/动作等治理输入应从上下文取：`(String) request.context().get("tenant_id")`（写入侧见本篇 §5.2 的 `QuotaEnforcementAdvisor`）。
+>
+> 其余 API 逐项实证为真：`ChatResponse.builder().generations(...)`、`ChatClientResponse.builder().chatResponse(...).context(...)`、`request.mutate().prompt(new Prompt(instructions, options)).build()`、`OpenAiChatOptions.builder().model(...)`（`model(String)` 在 `ChatOptions.Builder` 接口上）、`Usage.getTotalTokens()`（default 方法）、`request.prompt().getContents()`。
+
 ### 3.2 Data Plane 的关键设计原则
 
 ```mermaid
@@ -511,3 +517,11 @@ Control Plane 设计模式是 Agent 系统从"能跑"走向"企业级可治理"�
 6. **可观测性三支柱**——Metrics（指标监控）、Traces（分布式追踪）、Logs（结构化日志）统一采集，支持全链路审计。
 
 在 [教程 02-SpringAI核心机制/07-MCP协议] 中，这些架构模式被应用于具体的 Agent 编排场景，本文提供了设计原则和组件级实现的完整蓝图。
+
+### 合上书自测
+
+1. 管控分离后，Control Plane 与 Data Plane 在职责、变更频率、状态、部署密度、延迟要求五个维度上各有什么差异？
+2. Data Plane 的四条设计原则（无状态优先/快速失败/可观测/优雅降级）中，哪一条决定了"策略检查必须 < 5ms"？
+3. 策略同步的三种方式（WebSocket 推送/共享缓存/变更日志）各承担什么角色？Control Plane 不可用时 Data Plane 靠什么兜底？
+4. 在 Advisor 里做配额执行时，短路返回自定义 `ChatClientResponse` 的正确构造方式是什么？估算 Token 与实际消耗的差异怎么回补？
+5. 本篇 §3.1 的示意代码有哪两处相对 Spring AI 2.0.0 真实 API 的失实？各自的正解是什么？

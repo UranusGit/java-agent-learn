@@ -23,6 +23,24 @@ public class WeatherTools {
 }
 ```
 
+两个注解的完整属性规格（javap 复核 `spring-ai-model-2.0.0.jar` 于 2026-09-30，全部属性，一个不漏）：
+
+**`@Tool`（方法级，`org.springframework.ai.tool.annotation`）**
+
+| 属性 | 类型 | 必填 | 默认值 | 作用 |
+|------|------|------|--------|------|
+| `name()` | `String` | 否 | 方法名 | 工具名——原样作为 `tools[].function.name` 发给 OpenAI 兼容 API，各供应商普遍校验 `^[a-zA-Z0-9_-]+$`，**禁止点号** |
+| `description()` | `String` | 建议必写 | `""` | LLM 判断"何时用这个工具"的唯一依据 |
+| `returnDirect()` | `boolean` | 否 | `false` | `true` 时该工具的结果直接作为最终答复返回，不再交回 LLM 二次加工 |
+| `resultConverter()` | `Class<? extends ToolCallResultConverter>` | 否 | 默认转换器 | 工具返回值 → 文本的转换器 |
+
+**`@ToolParam`（参数级，同包）**
+
+| 属性 | 类型 | 必填 | 默认值 | 作用 |
+|------|------|------|--------|------|
+| `required()` | `boolean` | 否 | `true` | 该参数是否必填（进入工具 inputSchema 的约束） |
+| `description()` | `String` | 建议必写 | `""` | 参数含义说明 |
+
 **审计发现的虚构注解**：`@ToolMethod`（教程 05-Observation可观测/07-指标治理：Token计量、SLO与基数熔断 旧稿通篇）**不存在**——只有 `@Tool`（方法级）与 `@ToolParam`（参数级）。`returnDirect` 是 `@Tool` 的属性而非独立注解。
 
 ### 1.2 ToolCallback 手工构建（真实形态）
@@ -118,6 +136,25 @@ public Result execute(String toolName, Map<String, Object> args) {
 }
 ```
 
+观测配置键规格表（默认值经 sources jar 实证，四键默认全 `false`）：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|--------|------|--------|------|
+| `spring.ai.chat.observations.log-prompt` | `boolean` | `false` | 观测记录中记录 Prompt 内容（生产慎开：体积与隐私） |
+| `spring.ai.chat.observations.log-completion` | `boolean` | `false` | 观测记录中记录补全内容 |
+| `spring.ai.chat.observations.include-error-logging` | `boolean` | `false` | 观测中包含错误日志 |
+| `spring.ai.tools.observations.include-content` | `boolean` | `false` | 工具调用观测中记录参数/结果内容 |
+
+> 真实属性类：`org.springframework.ai.model.chat.observation.autoconfigure.ChatObservationProperties`（`spring-ai-autoconfigure-model-chat-observation-2.0.0.jar`，`CONFIG_PREFIX = "spring.ai.chat.observations"`）。
+
+`@Observed`（`io.micrometer.observation.annotation.Observed`，javap 实证本地 1.15/1.17 双版本一致）的全部 3 个属性：
+
+| 属性 | 类型 | 作用 |
+|------|------|------|
+| `name()` | `String` | Observation 名称（进入指标名与 Span 名） |
+| `contextualName()` | `String` | 上下文细化显示名（Span 上的低基数别名） |
+| `lowCardinalityKeyValues()` | `String[]` | 附加低基数键值对（`"k=v"` 形式的数组）——**没有单值 `lowCardinalityKeyValue` 属性** |
+
 **审计发现的虚构项**：`ObservationContextHolder.get()`、`Observation.Context#getKeyValue(String)`、`ObservationHandlerGrouping`、`@Observed(lowCardinalityKeyValue = {...})` 单值属性、`context.getTraceId()`/`getSpanId()`——均非真实 API。TraceId 的真实获取：`tracer.currentSpan().context().traceId()`（Micrometer Tracing 的 `Tracer` Bean）。
 
 ### 3.2 与 javaagent 的配合纪律
@@ -198,3 +235,11 @@ List<Document> docs = reader.get();   // DocumentReader 是 Supplier<List<Docume
 | 检索/分块 | SearchRequest.builder() / TokenTextSplitter.builder() 新式统一 |
 | Reader | `DocumentReader` 是 `Supplier<List<Document>>`，读取用 `get()`；资源在构造器传入，无 `read(Resource)` |
 | 纪律 | 存疑必标注「概念代码」，javaagent 与手写 SDK 二选一 |
+
+### 合上书自测
+
+1. `@Tool` 的全部四个属性是什么？`@ToolParam` 为什么只有两个属性、没有 `value()`？
+2. `entity()` 在 2.0.0 共几种重载形态？`StreamResponseSpec` 上有 `entity()` 吗？
+3. 为什么 Spring AOP `@Around("@annotation(Tool)")` 拦不到工具执行？HITL 审批的正确落点在哪一层？
+4. `Observation.Context` 上取 TraceId 的真实链路是什么？为什么没有 `getTraceId()`？
+5. `TokenTextSplitter` 的 5 参构造器自哪个版本起处于什么状态？唯一基准写法是什么？

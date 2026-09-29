@@ -62,6 +62,25 @@ public class TenantTaggingAdvisor implements CallAdvisor, StreamAdvisor {
 
 > **javap 实证**（`spring-ai-client-chat-2.0.0.jar`）：`ChatClientRequest.Builder` 的真实方法只有 `prompt(Prompt)`、`context(Map)`、`context(String, Object)`、`build()`——**没有 `from()` / `contextEntry()`**；正确的复制改写是 `request.mutate().context(k, v).build()`。流式下 Reactor Context 写法是 `contextWrite(ctx -> ctx.put(...))`，**没有 `ReactorContext.of(...)`** 这种 API。
 
+上面模板用到的两个请求/响应类型，规格就地给全（record 两组件 + Builder，javap 复核于 2026-09-30）：
+
+**`ChatClientRequest`**（record）
+
+| 成员 | 签名 | 含义 |
+|------|------|------|
+| 组件 | `Prompt prompt()` | 携带的 Prompt（消息列表 + Options） |
+| 组件 | `Map<String, Object> context()` | 请求级上下文，跨 Advisor 传递键值对 |
+| 复制改写 | `Builder mutate()`；另有 `builder()` 与 `copy()` | `mutate()` 是"复制并改写"入口，`copy()` 是逐字复制 |
+| Builder | `prompt(Prompt)` / `context(Map)` / `context(String, Object)` / `build()` | **仅此 4 个方法**，无 `from()` |
+
+**`ChatClientResponse`**（record）
+
+| 成员 | 签名 | 含义 |
+|------|------|------|
+| 组件 | `ChatResponse chatResponse()` | 模型响应（generations + metadata） |
+| 组件 | `Map<String, Object> context()` | 与请求同源的上下文 Map |
+| Builder | `chatResponse(ChatResponse)` / `context(Map)` / `context(String, Object)` / `build()` | 静态 `ChatClientResponse.builder()` 创建；Advisor 短路返回自定义响应时用它（实例见 [附录 06-企业级架构模式/00-ControlPlane设计模式 §5]） |
+
 ### 1.3 错误写法对照表（审计发现的全部形态）
 
 | 错误形态 | 出现位置（审计） | 为什么错 | 正确写法 |
@@ -107,6 +126,35 @@ ChatMemory memory = MessageWindowChatMemory.builder()
 ```
 
 > **javap 实证**：`ChatMemory.get` 是**单参** `get(String)`，**没有 `lastN` 第二参数**（窗口裁剪由 `MessageWindowChatMemory` 的 `maxMessages` 负责）。`MessageWindowChatMemory.Builder` 真实方法：`chatMemoryRepository(ChatMemoryRepository)`、`maxMessages(int)`、`build()`。
+
+三个核心类型的方法级规格就地表（`spring-ai-model-2.0.0.jar` javap 复核于 2026-09-30）：
+
+**`ChatMemory` 接口**
+
+| 方法 | 签名 | 语义 |
+|------|------|------|
+| `add`（单条） | `default void add(String conversationId, Message message)` | 追加一条消息（default，委托给列表版） |
+| `add`（批量） | `void add(String conversationId, List<Message> messages)` | 批量追加（抽象） |
+| `get` | `List<Message> get(String conversationId)` | 取窗口内全量消息；**单参**，无 `lastN` 重载 |
+| `clear` | `void clear(String conversationId)` | 清空该会话 |
+| 常量 | `String CONVERSATION_ID = "chat_memory_conversation_id"` | 会话 ID 参数键（sources jar 实证字面值；代码中仍须引用常量，禁抄字面量） |
+
+**`ChatMemoryRepository` 接口（自研持久化即实现这 4 个方法）**
+
+| 方法 | 签名 | 语义 |
+|------|------|------|
+| `findConversationIds` | `List<String> findConversationIds()` | 全部会话 ID |
+| `findByConversationId` | `List<Message> findByConversationId(String conversationId)` | 该会话的全部存量消息；无历史返回空列表 |
+| `saveAll` | `void saveAll(String conversationId, List<Message> messages)` | 全量覆盖保存（不是增量 append） |
+| `deleteByConversationId` | `void deleteByConversationId(String conversationId)` | 删除会话 |
+
+**`MessageWindowChatMemory.Builder`**
+
+| 方法 | 签名 | 必填 | 默认 |
+|------|------|------|------|
+| `chatMemoryRepository` | `Builder chatMemoryRepository(ChatMemoryRepository)` | 是 | — |
+| `maxMessages` | `Builder maxMessages(int)` | 否 | 20（窗口默认保留最近 20 条） |
+| `build` | `MessageWindowChatMemory build()` | — | — |
 
 ### 2.2 官方仓库实现（本地 2.0.0 只有 InMemory）
 
@@ -218,3 +266,11 @@ flowchart LR
 | Message 持久化 | 禁止 Jackson 直存 Message（无 property-based Creator）；存 Map + 按 type 用 builder 重建（§2.3） |
 | 自研仓库存储载体 | 用 StringRedisTemplate 存 JSON 字符串（勿自定义 GenericJacksonJsonRedisSerializer 存对象） |
 | 存疑写法 | 标注"概念代码"并指向本基准 |
+
+### 合上书自测
+
+1. `CallAdvisor` 与 `BaseAdvisor` 的抽象方法各是什么？只想在调用前后改写请求/响应、不关心 call/stream 差异时，实现哪个更省？
+2. `ChatClientRequest.mutate()` 返回的 Builder 有哪几个方法？为什么没有 `from()`？
+3. 为什么 `ChatMemory.get(String)` 没有 `lastN` 第二参数？窗口裁剪由谁负责、默认多少条？
+4. 自研 `ChatMemoryRepository` 时，为什么不能把 `Message` 直接用 Jackson 序列化进 Redis？"第一次成功、第二次 500"的完整机制是什么？
+5. 流式调用下 `MessageChatMemoryAdvisor` 会写入记忆吗？什么情况下不会？

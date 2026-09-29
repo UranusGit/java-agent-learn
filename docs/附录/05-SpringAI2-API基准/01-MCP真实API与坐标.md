@@ -39,6 +39,17 @@ CallToolResult result = mcpSyncClient.callTool(
         new CallToolRequest("order.query", Map.of("orderId", "SO-123")));  // ❌虚构: callTool(String, Map) 裸签名
 ```
 
+`McpSyncClient` 常用方法规格就地给全（`io.modelcontextprotocol.sdk:mcp-core:2.0.0` javap 复核于 2026-09-30）：
+
+| 方法 | 返回类型 | 语义 |
+|------|---------|------|
+| `initialize()` | `McpSchema.InitializeResult` | 握手并交换能力（starter 自动配置已代劳） |
+| `ping()` | `Object` | 心跳探活 |
+| `listTools()` | `McpSchema.ListToolsResult` | 首页工具清单；返回值是 record，`tools()` 取列表、`nextCursor()` 判断是否还有下一页 |
+| `listTools(String cursor)` | `McpSchema.ListToolsResult` | 按游标翻页（工具数超过一页时必须分页拉全） |
+| `listTools(String cursor, Map extra)` | `McpSchema.ListToolsResult` | 翻页 + 请求级附加元数据 |
+| `callTool(CallToolRequest)` | `McpSchema.CallToolResult` | 调用工具；`CallToolRequest` 是 record，构造器 `(String name, Map args)` / `(String name, Map args, Map meta)`，另有静态 `builder()` |
+
 ### 2.3 聚合多 Server 的正确方式
 
 ```java
@@ -54,6 +65,8 @@ public ToolCallbackProvider tools(List<McpSyncClient> clients) {
 chatClient.prompt().toolCallbacks(mcpToolProvider)      // ❌虚构: defaultTools(toolProvider) 混写
 // （.tools(...) 用于 @Tool 对象；ToolCallbackProvider 有专门入口，写法以所引版本为准）
 ```
+
+> **javap 实证**（`spring-ai-mcp-2.0.0.jar`）：`SyncMcpToolCallbackProvider` 共 4 个公开构造器——`(List<McpSyncClient>)`、`(McpSyncClient...)`、`(McpToolFilter, List<McpSyncClient>)`、`(McpToolFilter, McpToolNamePrefixGenerator, McpSyncClient...)`，另有静态 `builder()` 与静态 `syncToolCallbacks(List)`；`MethodToolCallbackProvider.builder().toolObjects(Object...)` 是 `@Tool` 工具对象装配为 Provider 的唯一入口（`spring-ai-model-2.0.0.jar`，`org.springframework.ai.tool.method` 包）。
 
 ## 3. 服务端：@Tool 暴露为 MCP 工具
 
@@ -136,3 +149,11 @@ spring:
 | 坐标 | `spring-ai-starter-mcp-*` 家族 |
 | 传输 | Streamable HTTP 是现行标准，HTTP+SSE 已废弃 |
 | 存疑写法 | 以 starter 自动配置优先，手写传输类需对照 SDK 版本 |
+
+### 合上书自测
+
+1. 自动配置注入的 MCP 客户端类型是什么？为什么不能注入 `Map<String, McpClient>`？
+2. `mcpSyncClient.listTools()` 的返回类型是什么？工具数量超过一页时怎么拿全？
+3. `@Component + @Tool` 为什么不会自动注册为 MCP 工具？缺的那一环是什么 Bean？
+4. WebFlux 技术栈下客户端传输层该引哪个依赖？`spring-ai-starter-mcp-client-webflux` 存在吗？
+5. HTTP+SSE 与 Streamable HTTP 在 MCP 规范里各处于什么状态？
