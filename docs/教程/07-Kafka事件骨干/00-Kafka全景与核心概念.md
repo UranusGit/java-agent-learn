@@ -188,6 +188,16 @@ timeline
 对架构师的两点直接影响：
 
 1. **新集群一律 KRaft**（`process.roles=broker,controller`，无 ZK 依赖）。网上大量 2.x/3.x 时代的 ZK 部署教程已经过时——元数据、ACL、SCRAM 凭证全部改由 `__cluster_metadata` 与 Broker 内部主题承载。
+
+   这里用到的 `process.roles` 是 Broker 侧配置键，规格如下：
+
+   **这张表回答的问题**：声明一台 Kafka 节点扮演什么角色，KRaft 时代部署的第一行配置。
+
+   | 配置键 | 作用域 | 类型与取值 | 含义 |
+   |--------|--------|-----------|------|
+   | `process.roles` | Broker 级（服务端配置） | STRING 列表，合法值 `broker` / `controller`（可组合，逗号分隔） | 声明该节点角色：组合值 = 同进程混合部署；只写 `broker` = 数据节点；只写 `controller` = 纯仲裁节点 |
+
+   > 该键属服务端配置，本机 Maven 仓库无 Kafka server jar，**类型与取值需引入 server 依赖后 javap 实证**；取值以官方文档为准：[KRaft 文档](https://kafka.apache.org/documentation/#kraft)。
 2. **KIP-848（4.0 GA）改变了再平衡的心智模型**：Broker 侧 Group Coordinator 直接管理成员心跳与分配，移除了经典协议的"全体停止-重新入组"屏障。对频繁发布的 Agent 服务来说，滚动重启的抖动大幅降低（机制详见 [教程 07-Kafka事件骨干/02-消费者与消费组 §4]）。
 
 ---
@@ -204,6 +214,18 @@ timeline
 | `agent.tool.audit` | sessionId | delete, 400d + 分层存储 | 合规审计（→ [教程 04-企业级架构主干/03-工具执行可观测与审计]、[教程 04-企业级架构主干/05-历史记录持久化与合规]） |
 | `agent.commands` | agentId | delete, 3d | Agent 工作机群（消费组） |
 | `kb.change.events`（CDC） | docId | compact | 知识库→向量库同步（→ [教程 07-Kafka事件骨干/07-Connect与数据生态 §5]） |
+
+上表"保留策略"一列对应的是主题级配置键，规格如下（键名经本地 kafka-clients jar 内 `TopicConfig` 实证）：
+
+**这张表回答的问题**：建主题时怎么把 §5.1 表里的"保留策略"落到真实配置。
+
+| 配置键 | 类型与取值 | 含义 |
+|--------|-----------|------|
+| `cleanup.policy` | STRING，合法值 `delete` / `compact`（可组合 `delete,compact`；空串=无限保留） | 日志清理策略；javadoc 实证 `delete` 为默认；`compact` 即"每 key 保留最新值" |
+| `retention.ms` | LONG，`-1` 表示不限时 | `delete` 策略下老段的保留时长上限；表中的 `30d`/`3d` 即落到此键 |
+| `retention.bytes` | LONG，`-1` 表示不限大小 | 分区容量的保留上限，超限删老段；与 `retention.ms` 任一触发即删 |
+
+> 这三个键的**数字默认值**（如 `retention.ms` 默认 7 天）由 Broker 侧决定，本机无 server jar 未实证，以官方文档为准：[Topic Configs](https://kafka.apache.org/documentation/#topicconfigs)。压实侧的配套键（`min.cleanable.dirty.ratio` 等）在 [教程 07-Kafka事件骨干/04-日志存储与高可用复制 §2] 展开。
 
 ### 5.2 设计原则
 
@@ -272,3 +294,11 @@ timeline
 ## 9. 总结
 
 Kafka 的心智模型是**提交日志**，不是队列：分区是并行与顺序的单元，位移是消费者的游标，ISR 是可靠性的地基，回放是它区别于一切传统 MQ 的灵魂属性。对 Agent 架构师而言，Kafka 是事件驱动架构的物理载体——[附录 06-企业级架构模式/02-事件驱动Agent架构] 讲的 Event Sourcing/Saga/CQRS 落到生产，最终都要回答"事件怎么可靠地流动与留存"，本主题 10 篇就是对这个问题的完整回答。下一篇进入第一条主干：[教程 07-Kafka事件骨干/01-生产者机制与调优]。
+
+### 合上书自测
+
+1. `cleanup.policy` 有哪些合法取值？`agent.session.snapshots`（崩溃恢复快照）该配哪个值，为什么它要求记录必须有 key？
+2. "Kafka 保证消息不丢"错在哪三个环节？`acks=all` 的"all"指的是所有副本还是特定集合？
+3. Offset 由谁生产、由谁存储？为什么说 Broker 不维护"谁读到哪"的应用语义？
+4. 会话快照要"每键最新值"、审计流要"完整事件序列"——同一集群靠什么配置同时服务这两种形态？
+5. KIP-848 改变了再平衡的什么心智模型？它解决"处理太慢被踢出组"的问题吗？
