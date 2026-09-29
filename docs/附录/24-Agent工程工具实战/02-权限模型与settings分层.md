@@ -14,6 +14,8 @@
 | acceptEdits | 自动接受文件编辑，命令仍询问 | 信任度建立后的日常开发（主流工作档） |
 | bypassPermissions（YOLO） | 全部放行 | **仅限**：一次性脚本仓、容器/VM 内、可整体丢弃的环境 |
 
+> **规格来源**（code.claude.com 官方文档，2026-09-30 核对）：官方 `--permission-mode` 全集为 `default`/`acceptEdits`/`plan`/`auto`/`dontAsk`/`bypassPermissions`（[CLI 参考](https://code.claude.com/docs/en/cli-reference)），本表取工程常用三档展开、plan mode 见心得二。一个官方细节：`permissions.defaultMode` 设为 `auto`/`bypassPermissions` **只在用户层及以上生效**，项目层与本地层写了不生效（[settings 文档](https://code.claude.com/docs/en/settings)）——「bypass 只给可丢弃环境」在配置层同样是硬约束。
+
 **心得一：模式是动态的，不是站队**。成熟工作流是在仓内用 acceptEdits 起步，任务涉及危险操作（改 CI、动依赖、碰数据）时临时降档或切 plan mode 先审计划。全程 default 的人效率低，全程 bypass 的人在等一次代价高昂的信任教训。
 
 **心得二：plan mode 是"第五种权限"**。Shift+Tab 切入的 plan mode 本质是"只读 + 审批门"：Agent 可以探索（读文件、跑只读命令）但动手前必须过你这一关。大改、批量整改、架构变更，先进 plan mode 拿方案——批准的就是终态蓝图，执行阶段你只需要看 diff。
@@ -29,6 +31,8 @@
   ↓ .claude/settings.json              # 项目内团队（随 git 提交）
   ↓ ~/.claude/settings.json            # 用户全局
 ```
+
+> **规格来源**（code.claude.com 官方文档，2026-09-30 核对）：上方优先级序列与官方逐层一致（[settings 文档](https://code.claude.com/docs/en/settings)）。两条官方现行行为补充：① `settings.local.json` 由 Claude Code **首次代写时自动加入全局 git excludes**，手工创建的才需要自己进 `.gitignore`——本节「必须加进 .gitignore」是对两类来源都安全的保守口径；② 同一列表键（如 `permissions.allow`）跨层是**合并不是覆盖**——团队层与个人层的 allow 规则会同时生效。
 
 **分工纪律（踩坑沉淀）**：
 - **团队层（settings.json）放共性**：本仓通用 allow 规则、项目级 hooks——随 git 走，全组一致；
@@ -57,6 +61,8 @@
 }
 ```
 
+> **⚠ 来源核对**（code.claude.com 官方文档，2026-09-30）：官方明确 **settings 文件是严格 JSON——`//` 注释与尾逗号都是语法错误**，下次启动会报 Settings Error（[settings 文档](https://code.claude.com/docs/en/settings)）。上例 `//` 注释仅为讲解示意，**落盘时必须去掉**。规则语法本身与官方一致：`工具(匹配模式)`，`Bash(git diff:*)` 的 `:*` 是结尾通配的官方等价写法；「deny 优先于 allow」亦为官方明文——allow 规则无法在 deny 规则中豁免出例外（[权限文档](https://code.claude.com/docs/en/permissions)）。
+
 **三条判断准则**（什么该 allow 什么该 deny）：
 1. **只读默认松，外发/删除默认紧**——读文件、编译、跑测试放行；push、rm、改 CI、装依赖必须过人；
 2. **deny 优先于 allow，且用于"绝对红线"**——密钥文件、生产配置；普通"不希望它做"的事用 CLAUDE.md 规则表达（软约束）而不是 deny（硬拦截），两套机制别混用；
@@ -82,5 +88,13 @@
 - 模式按信任度动态切：default → acceptEdits → 危险操作降档/plan mode；bypass 只给可丢弃环境；
 - settings 四层各管一段，团队共性随 git、个人私有进 local（并进 .gitignore）、全局层保持纯净；
 - 规则写法三准则：只读松外发紧、deny 只给红线、持久豁免要克制；与 CLAUDE.md 的分工 = 硬拦事故、软管质量。
+
+### 合上书自测
+
+1. settings 四层加企业策略的优先级顺序是什么？`settings.local.json` 的 gitignore 现行官方行为是「谁写谁负责」——怎么理解？
+2. 三档权限模式加 plan mode 各自适用什么场景？`defaultMode` 设为 `bypassPermissions` 在项目层生效吗（官方细节）？
+3. allow/deny 三准则是什么？「事故级 → deny 硬拦、质量级 → CLAUDE.md 规则、口味级 → 不配置」各举一例。
+4. 权限事故复盘的三环链条与三道防线分别是什么？分层配置的本质是在控制什么？
+5. 审批弹窗点「不再询问」把规则写到了哪一层？为什么点了之后要定期 `/permissions` 审一遍？
 
 下一步：03 篇讲扩展层——MCP、skills、子代理与 hooks 自动化。

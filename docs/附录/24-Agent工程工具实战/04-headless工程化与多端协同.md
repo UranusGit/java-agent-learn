@@ -19,6 +19,17 @@ cat error.log | claude -p "归因这个报错，给出最小修复建议，不�
 claude -p "统计本仓 TODO 数量" --output-format json
 ```
 
+本篇用到的 flag 就地给齐规格（全部为官方在列项，2026-09-30 对官方 CLI 参考核对），后文不再重复解释：
+
+| flag | 官方语义 | 本篇用法 |
+|------|---------|---------|
+| `-p` / `--print` | 非交互模式：打印响应后退出，不进交互 REPL | headless 的总开关，①②③全部基于它 |
+| `--output-format` | 打印模式的输出格式，取值 `text` / `json` / `stream-json` | 脚本消费用 `json`，人工阅读用 `text`（§4.5 复盘的教训③） |
+| `--continue` / `-c` | 接续当前目录**最近一次**会话 | §4 失败恢复：会话崩了救场 |
+| `--resume` / `-r` | 按 ID 或名字恢复指定会话，无参则弹会话选择器 | 隔天/换机的续做入口 |
+
+> 完整 flag 集（`--model`、`--max-turns`、`--worktree`、`--allowedTools` 等）见[官方 CLI 参考](https://code.claude.com/docs/en/cli-reference)；落地时以本机 `claude --help` 为准。
+
 **② CI/流水线里的自动评审**：PR 钩子里跑 `claude -p "按 .claude/评审清单.md 审查这次 diff，输出问题列表" --output-format text`——评审标准沉淀在仓里（01 篇的规则层），执行标准化且每次口径一致。
 
 **③ 定时任务**：cron 触发 headless 任务（夜间依赖升级检查、文档结构自检修复）。**心得**：headless 任务的 prompt 要比交互式更"闭合"——明确输入、明确输出格式、明确禁区（"不要修改文件，只输出报告"），因为没有人盯梢，闭合性就是安全性。配合 02 篇：headless 场景权限走仓内 settings，绝不为自动化临时放宽。
@@ -32,6 +43,8 @@ git worktree add ../demo01-taskA feature-a   # 会话 A：cd ../demo01-taskA 后
 git worktree add ../demo01-taskB feature-b   # 会话 B：另一目录另一分支
 # 各自完成后按分支正常 merge/review
 ```
+
+> **规格来源**（2026-09-30 核对）：除手工 `git worktree add` 外，官方 CLI 还内置 `claude --worktree <名字>`（`-w`）——自动在 `<仓库>/.claude/worktrees/<名字>` 建 worktree 并在其中启动会话（[CLI 参考](https://code.claude.com/docs/en/cli-reference)），与本节手工法等价；批量脚本建树时手工法更直接。
 
 **分工心得**：
 1. **并行任务要"正交"**——改不同模块/不同文件集的两个任务才适合并行；两个任务都要动 ChatService，并行只会制造冲突。并行前先花两分钟划文件边界，省两小时合并冲突；
@@ -79,3 +92,11 @@ git worktree list                   # 并行前检查现存 worktree
 - worktree 并行两路为甜点，任务正交是前提，主会话当 tech lead；
 - 多端协同传结论不传状态，跨端产出落盘为文件；
 - 成本控制 = 模型分档 + 上下文纪律 + 批处理 + 进度落盘。全夹终：工具配置化的厚度，决定你使用 Agent 的段位。
+
+### 合上书自测
+
+1. `-p` 与 `--output-format` 怎么组合让 Agent 变成管道命令？三种输出格式各给谁消费？
+2. headless prompt 的「三闭包」（范围/判据/输出）是什么？§4.5 复盘里的三个失配各对应哪一闭？
+3. `--continue` 与 `--resume` 的语义差别是什么？为什么「隔天续做」不能依赖 resume？
+4. worktree 并行为什么要求任务正交？并行度甜点是多少，瓶颈在工具还是在人？
+5. 多端协同「传结论不传状态」——回传前应在 Desktop 端完成哪个转化步骤？
