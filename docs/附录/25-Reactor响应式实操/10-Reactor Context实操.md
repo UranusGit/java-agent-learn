@@ -26,6 +26,25 @@
 | `Context` | `Context.empty()/of(k,v,…)`、`put/delete` | 不可变键值容器（写=生成新 Context） |
 | `ContextView` | `get(key)` / `getOrDefault` / `hasKey` | 只读视图（读取点拿到的是它） |
 
+读写两侧的完整规格（javap 实证自 reactor-core 3.8.6；`Context` 是**不可变容器**——每个"写"都生成新实例）：
+
+**写入侧**：
+
+| API | 完整签名 | 约束 |
+|-----|---------|------|
+| `contextWrite` | `contextWrite(ContextView)` / `contextWrite(Function<Context, Context>)` | Function 版对累积中的 Context 做变换，**必须返回新 Context**（对入参 `put` 后返回即可） |
+| `Context` 静态工厂 | `empty()`；`of(k, v)` 到 5 对键值共 5 个重载；`of(Map)` / `of(ContextView)` | 超过 5 对改用 `of(Map)` |
+| `Context` 写方法 | `put(k, v)` / `putNonNull(k, v)` / `delete(k)` / `putAll(ContextView)` | 全部返回新 Context；`putNonNull` 在值为 null 时原样返回不写入 |
+
+**读取侧**（读取点拿到的是只读 `ContextView`）：
+
+| 方法 | 完整签名 | key 不存在时 |
+|------|---------|-------------|
+| `get` | `<T> T get(Object key)`；另有按类型版 `get(Class<T>)` | 抛 `NoSuchElementException`（§3 失败排查的坑） |
+| `getOrDefault` | `<T> T getOrDefault(Object key, T defaultValue)` | 返回默认值 |
+| `getOrEmpty` | `<T> Optional<T> getOrEmpty(Object key)` | 返回 `Optional.empty()` |
+| `hasKey` / `isEmpty` / `size` | `boolean hasKey(Object)` / `isEmpty()` / `size()` | —（防御性检查用） |
+
 ## 2. 完整测试类
 
 ```java
@@ -199,5 +218,13 @@ Context 的隔离粒度是**订阅**：同一根链组装一次，每个订阅�
 | 6 | key 不存在的防御读取 | `getOrDefault`/`getOrEmpty`，裸 `get` 抛 NoSuchElementException（§3 排查） |
 
 **生产态提示**：Context 的 key 用专用常量类收口（散落的字符串 key 是拼写事故温床）；value 放不可变小对象（Context 每层写入都是复制，放大对象有开销）；Spring 的 `micrometer-context-propagation` 能把 Context 桥接到线程池场景——自研链先用纯 Reactor Context 建立心智，再上桥接。
+
+### 合上书自测
+
+1. 数据沿链下行、Context 沿订阅上行——`contextWrite` 要写在读取点的哪一侧（更靠源头还是更靠订阅端），上游的读取点才读得到？
+2. 多层 `contextWrite` 写同一个 key，读取点最终看到谁？用 test03 的"内层/外层"复述覆盖规则。
+3. ThreadLocal 与 Context 的本质差异是什么（跟什么走）？链跨线程后两者的命运分别如何？
+4. `ctx.get("key")` 在 key 不存在时会发生什么？两种防御性读法（默认值版 / Optional 版）的完整签名是？
+5. 同一根链两次订阅带出 admin/guest 两种身份——这说明 Context 的隔离粒度是什么？它与 09 篇 `cache()` 叠加时会发生什么？
 
 **延伸阅读（可选，非前置）**：Context 概念篇 → [教程 01-WebFlux与响应式编程/05-WebFlux进阶实战]；Advisor 链上的 Context 实战 → [附录 05/00-Advisor与ChatMemory]；traceId 全链路传导 → [教程 06-TraceId全链路追踪]系列。
