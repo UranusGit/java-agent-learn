@@ -200,4 +200,12 @@ python benchmarks/benchmark_serving.py \
 
 vLLM 调优一句话：**显存账本决定并发，PagedAttention+连续批处理把并发变吞吐，prefix caching 把 Agent 的共享前缀变成免费加速**。量化一句话：**量化动的是权重不是参数——动它之前先过金标准门禁（§3.3），动它之后按档分级路由（§3.4）**。容量规划一句话：**需求侧 tokens/s ÷ 实测单卡吞吐 × 1.5 冗余，取吞吐与并发口径的 max，先租后买**。与 [00 篇]（部署）、[教程 08-架构师进阶/10-多模型协作与供应策略]（供应决策）、[教程 04-企业级架构主干/12-模型路由与降级]（路由）合成自建推理的完整决策链。
 
+### 合上书自测
+
+1. 显存账本的三笔开销是什么？为什么说「并发数由剩余显存能容纳的 KV Cache 决定」？
+2. 吞吐优先与延迟优先两档参数表里，`enable-prefix-caching` 为什么对 Agent 场景收益极大？代价或边界是什么？
+3. FP8 与 GPTQ/AWQ（weight-only）的本质区别是什么？为什么 FP8 需要特定硬件？
+4. 容量公式的吞吐口径 N₁ 与并发口径 N₂ 各怎么算？为什么最终取 max 且要乘 1.5 冗余？
+5. 量化准入的「三项 Agent 命门指标」是哪三个？为什么通用困惑度不能替代它们？
+
 **外部来源**：[vLLM 文档](https://docs.vllm.ai/) · [Efficient Memory Management for LLM Serving with PagedAttention (Kwon et al., 2023)](https://arxiv.org/abs/2309.06180) · [vLLM benchmarks](https://github.com/vllm-project/vllm/tree/main/benchmarks) · [NVIDIA L40S 白皮书](https://www.nvidia.com/en-us/data-center/l40s/)

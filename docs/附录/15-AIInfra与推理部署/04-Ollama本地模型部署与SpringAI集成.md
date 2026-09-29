@@ -235,6 +235,15 @@ spring:
           temperature: 0.3
 ```
 
+这四个键的完整规格如下（铁律 0 实测，来源 spring-ai-autoconfigure-model-openai 2.0.0：`OpenAiCommonProperties.CONFIG_PREFIX = "spring.ai.openai"`、`OpenAiChatProperties.CONFIG_PREFIX = "spring.ai.openai.chat"`；`base-url`/`api-key` 的 getter/setter 挂在 `AbstractOpenAiProperties`，`chat.options.*` 由其嵌套 `Options` 类的 `getModel()/getTemperature()` 绑定）：
+
+| 配置键 | 类型 | 默认值 | 作用与约束 |
+|--------|------|--------|-----------|
+| `spring.ai.openai.base-url` | String | null（未配置即无端点，必填） | 推理服务根地址；指向本地 Ollama 即 `http://localhost:11434` |
+| `spring.ai.openai.api-key` | String | null（必填） | Ollama 本地无鉴权，任意非空占位串即可；`AbstractOpenAiProperties` 底层持有 OpenAI 官方 SDK 的 `Credential` 凭证类型 |
+| `spring.ai.openai.chat.options.model` | String | null（不设则请求不带 model 字段） | 值必须是 Ollama 的完整 tag（如 `agent-qwen3:8b`），写商用模型名会找不到模型 |
+| `spring.ai.openai.chat.options.temperature` | Double | null（不设则用服务端默认采样温度） | 采样温度；Modelfile `PARAMETER temperature` 是模型级默认，本键是请求级覆盖 |
+
 两个坑位提前指出：
 
 - **`model` 的值是 Ollama tag**（如 `agent-qwen3:8b`），写 OpenAI 模型名会直接 404/找不到模型——多环境部署时这个键通常要按环境覆盖。
@@ -295,7 +304,18 @@ this.chatClient.prompt()
         .content();
 ```
 
-**关于 2.0.0 的一个底层变化**：javap `AbstractOpenAiProperties` 时可见其持有 `com.openai.credential.Credential` 类型的字段——2.0.0 的 openai 模块底层已切换到 OpenAI 官方 Java SDK 的凭证体系。这解释了一个集成现象：鉴权相关的高级配置（自定义凭证、Azure 路径等）在 2.0 里走的是官方 SDK 的类型，而不是 1.x 的 Spring 自有类型。对 Ollama 场景无感（本地无鉴权），但在做「同一 starter 多后端」的网关层设计时要知道这层存在。
+本节两个代码块用到的 Spring AI 方法，完整规格如下（铁律 0 实测，来源 spring-ai-client-chat 2.0.0 与 spring-ai-openai 2.0.0）：
+
+| 方法 | 完整签名 | 语义与约束 |
+|------|---------|-----------|
+| `ChatClient.Builder.defaultSystem` | `Builder defaultSystem(String)`（另有 `Resource` / `Resource+Charset` / `Consumer<PromptSystemSpec>` 共 4 个重载） | 请求级系统指令的默认值，与 Modelfile 固化的模型级人设分层叠加（§2.3） |
+| `ChatClient.Builder.build` | `ChatClient build()` | 终结 Builder 出不可变 ChatClient |
+| `OpenAiChatOptions.builder` | `public static OpenAiChatOptions.Builder builder()` | 无参静态工厂；`Builder` 继承自 `OpenAiChatOptions$AbstractBuilder`，而后者继承 `DefaultToolCallingChatOptions$Builder` |
+| `model(String)` | `B model(String model)` | **声明在 `ChatOptions.Builder` 通用契约、由 `DefaultChatOptionsBuilder` 实现**（javap 实证继承链），所以 OpenAI/DeepSeek 等所有 options 的 Builder 都能链 `.model("...")`；值在此场景是 Ollama tag |
+| `temperature(Double)` | `B temperature(Double temperature)` | 同样来自通用契约；传 null 表示清除覆盖回落默认 |
+| `build()` | `OpenAiChatOptions build()` | 出不可变选项对象，交给 `.options(...)` 做请求级覆盖 |
+
+关于 2.0.0 的一个底层变化：javap `AbstractOpenAiProperties` 时可见其持有 `com.openai.credential.Credential` 类型的字段——2.0.0 的 openai 模块底层已切换到 OpenAI 官方 Java SDK 的凭证体系。这解释了一个集成现象：鉴权相关的高级配置（自定义凭证、Azure 路径等）在 2.0 里走的是官方 SDK 的类型，而不是 1.x 的 Spring 自有类型。对 Ollama 场景无感（本地无鉴权），但在做「同一 starter 多后端」的网关层设计时要知道这层存在。
 
 ### 3.3 方案 B（概念代码）：原生 Ollama starter
 
@@ -384,6 +404,17 @@ public class OrderQueryTool {
     }
 }
 ```
+
+示例用到的两个注解的全属性规格如下（铁律 0 实测，来源 spring-ai-model 2.0.0，`org.springframework.ai.tool.annotation` 包；默认值经 `javap -v` 常量池 AnnotationDefault 解码）：
+
+| 注解属性 | 类型 | 默认值 | 作用与约束 |
+|---------|------|--------|-----------|
+| `@Tool.name` | String | `""`（空串，运行时回落为方法名） | 工具暴露给模型的名称；自定义时受 `^[a-zA-Z0-9_-]+$` 校验（禁点号） |
+| `@Tool.description` | String | `""` | 工具功能描述——模型决定"何时调它"的唯一依据，小模型场景写清使用条件 |
+| `@Tool.returnDirect` | boolean | `false` | true 时该工具返回值直接作为最终回答、不再回传模型 |
+| `@Tool.resultConverter` | `Class<? extends ToolCallResultConverter>` | `DefaultToolCallResultConverter.class` | 返回值序列化器；返回非 String 类型时可自定义 |
+| `@ToolParam.required` | boolean | **`true`** | 参数是否必填——注意默认就是必填，可选参数必须显式 `required = false` |
+| `@ToolParam.description` | String | `""` | 参数约束描述（格式、枚举、示例），对抗小模型参数幻觉的第一道防线 |
 
 **验收必须用评测集而不是手感**：把「该调工具的输入 + 期望工具名 + 期望参数」整理成几十条用例，换量化档/换模型/改工具描述后跑回归——工具调用成功率就是本地模型选型的第一指标（评测闭环方法见 [教程 08-架构师进阶/03-自我反思与Agent评估]）。
 
@@ -476,3 +507,11 @@ Ollama 的三个调优轴，全部有明确的工程含义：
 ## 总结
 
 Ollama 在架构师工具箱里的位置是「**模型供应的开发与边缘端点**」：它把本地推理的部署成本压到两行命令，用 OpenAI 兼容层让 Spring AI 应用**零代码切换**后端——base-url 一改，商用 API、vLLM、本地小模型就是同一条 Advisor 链上的三个可路由节点。三件事决定用得好不好：一是**选型不越界**（并发与 SLA 上来了就迁 vLLM，演进路径已实证平滑）；二是**分层固化**（人设进 Modelfile、指令进请求、上下文长度显式设）；三是**小模型工具调用当评测题做**（schema 收敛 + 评测集回归，不靠手感）。与 vLLM 系列合读，自建路线的「开发-边缘-生产」三个形态就齐了。
+
+### 合上书自测
+
+1. 「Ollama 之于大模型 ≈ Docker 之于应用」这个类比的三层对应是什么？它的能力边界（为哪两种诉求优化、不为哪三种优化）由此怎么推？
+2. 为什么 `num_ctx` 不显式调大时 Agent 会出现「模型突然失忆」？调大它的内存代价由什么决定？
+3. 模型级人设与请求级指令的分层原则是什么？全部烧进 Modelfile 或全部放请求侧各有什么代价？
+4. 接入本地 Ollama 为什么推荐走 OpenAI 兼容层而不是原生 starter？`chat.options.model` 的值应该写什么？
+5. 本地小模型工具调用的三个典型失败模式是什么？各自的第一道工程对策是什么？

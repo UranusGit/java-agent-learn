@@ -57,6 +57,15 @@ spring:
           temperature: 0.7
 ```
 
+上面四个配置键的完整规格如下（铁律 0 实证：`OpenAiCommonProperties.CONFIG_PREFIX` 实测为 `"spring.ai.openai"`，`base-url`/`api-key` 挂在 `AbstractOpenAiProperties` 的 `getBaseUrl()/getApiKey()` 上；`chat.options.*` 由 `OpenAiChatProperties`（`CONFIG_PREFIX = "spring.ai.openai.chat"`）的嵌套 `Options` 类绑定，`getModel()/getTemperature()` 均 javap 实测，来源 spring-ai-autoconfigure-model-openai 2.0.0）：
+
+| 配置键 | 类型 | 默认值 | 作用与约束 |
+|--------|------|--------|-----------|
+| `spring.ai.openai.base-url` | String | null（未配置即无端点，必填） | 推理服务根地址——接入自建 vLLM 只需把商用 API 地址换成本行 |
+| `spring.ai.openai.api-key` | String | null（必填） | 鉴权 Key；vLLM 启动时设置的鉴权 Key，本地无鉴权时占位非空串即可 |
+| `spring.ai.openai.chat.options.model` | String | null（不设则请求不带 model 字段） | 必须与 vLLM 已加载的模型名一致，写商用模型名会直接找不到模型 |
+| `spring.ai.openai.chat.options.temperature` | Double | null（不设则用服务端默认采样温度） | 采样温度，请求级可被 `OpenAiChatOptions` 覆盖 |
+
 ```java
 // Spring AI 2.0.0 —— 与调商用 API 完全同构
 import org.springframework.ai.chat.client.ChatClient;
@@ -106,6 +115,26 @@ public class SelfHostedChatController {
 - **量化换质量**：INT8/INT4 量化省显存但伤推理质量，先在评测集上量化对比再上生产（评测方法见 [教程 08-架构师进阶/03-自我反思与Agent评估]）
 - **流式背压**：vLLM 流式输出速度可能快于前端消费，WebFlux 侧要有背压策略「想深入？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制]」
 
+## 适用场景
+
+- 数据不能出域的金融/政企/医疗私有化部署——推理全程在自有 GPU 域内完成
+- 日均千万 Token 级、负载平稳的高频调用——自建单位成本低于按 Token 计费
+- 需要 KV Cache 策略、量化版本、批参数完全控制权的定制场景
+- 混合编排里的基线流量档：自建 vLLM 承接基线，商用 API 承接溢出
+
+## 不适用场景
+
+- 负载尖刺明显且均值低——卡闲着也在烧钱，直接用商用 API
+- 低 QPS 长尾应用——自建的运维成本（GPU 驱动/调度/压测）远超账单
+- 追求极致低延迟（<200ms TTFT）的在线主路径——大 batch 推理引擎的调度哲学与此冲突
+
 ## 6. 小结
 
 vLLM 自建的本质是把「模型供应」从采购问题变成架构问题：PD 分离对应微服务按负载拆分、OpenAI 兼容对应防腐层、混合编排对应降级链——全部是你已有的架构武器。GPU 调度与 K8s 部署实操见下一篇 [01-GPU调度与K8s部署]。
+
+### 合上书自测
+
+1. PD 分离为什么能提升整体效率？Prefill 与 Decode 各自的负载特征是什么？
+2. Spring AI 接入自建 vLLM 时，应用层代码需要改动几处？关键配置键是哪两个？
+3. 「成本拐点」通常在什么负载形态下出现？负载尖刺明显时为什么不建议自建？
+4. 长上下文请求为什么会压低 vLLM 的并发能力？量化带来什么代价、上生产前必须做什么？

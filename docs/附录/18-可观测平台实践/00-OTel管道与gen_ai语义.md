@@ -46,6 +46,15 @@ Observation.createNotStarted("chat.completion", registry)
 // 配置 spring.ai.chat.observations.log-prompt 等, 见 CLAUDE.md 配置键基准)
 ```
 
+上面注释提到的内容观测配置键，完整规格如下（铁律 0 实测：`ChatObservationProperties.CONFIG_PREFIX = "spring.ai.chat.observations"`、`ToolCallingProperties.CONFIG_PREFIX = "spring.ai.tools"`（嵌套 `Observations` 类绑定 `observations.include-content`），来源 spring-ai-autoconfigure-model-chat-observation 2.0.0 与 spring-ai-autoconfigure-model-tool 2.0.0；四个键均为 boolean、默认全 `false`——内容默认**不进**遥测）：
+
+| 配置键 | 类型 | 默认值 | 作用与约束 |
+|--------|------|--------|-----------|
+| `spring.ai.chat.observations.log-prompt` | boolean | `false` | 把 Prompt 原文写进 Chat Span 属性——开之前先想清楚 §1 的脱敏 processor 链路 |
+| `spring.ai.chat.observations.log-completion` | boolean | `false` | 把补全原文写进 Span 属性 |
+| `spring.ai.chat.observations.include-error-logging` | boolean | `false` | 错误时附带日志内容——排障收益最高、敏感面最小的一键 |
+| `spring.ai.tools.observations.include-content` | boolean | `false` | 工具调用 Span 携带入参/返回内容 |
+
 **价值**：语义统一后，"所有服务的 Token 消耗""所有工具 P95 延迟"可以**跨服务聚合查询**——这是项目28 单一玻璃板的地基。
 
 ## 3. tail_sampling（Agent 遥测的取舍）
@@ -63,8 +72,29 @@ Agent 一次会话几十个 Span，全量留存成本高。**尾部采样**策�
 3. 语义：LLM/工具/检索 Span 按 gen_ai 约定命名（自定义扩展用自有前缀避免冲突）。
 4. 采样：错误/慢全留 + 正常按比；usage 走指标不采样。
 
+## 适用场景
+
+- 多服务/多团队 Agent 平台要建统一遥测管道，避免"每接一个后端改一次应用"
+- 跨厂商 LLM/工具/检索 Span 要做聚合查询与成本归因——语义必须统一到 gen_ai 约定
+- 全量 Trace 存储成本失控，需要尾部采样但绝不能丢错误与慢调用证据
+
+## 不适用场景
+
+- 单机 Demo/原型——直连后端即可，Collector 三段是纯开销
+- 只看指标不看 Trace 的纯指标监控——tail_sampling 与 gen_ai Span 语义用不上
+- 已有成熟 APM 且不涉 LLM 的传统微服务——本篇的 gen_ai 约定只服务 AI 链路
+
 ---
 
 ## 总结
 
 Agent 可观测的管道工程 = **Collector 三段（接收/处理/导出）+ gen_ai 统一语义 + 尾部采样取舍**。三条纪律：脱敏在 processor 统一做；语义按 gen_ai 约定说标准话；错误 trace 永不全采样。完整平台落地（单一玻璃板/成本归因/告警根因）→ [项目28-企业级Agent统一可观测平台](../../项目/28-企业级Agent统一可观测平台/00-需求分析与架构设计.md)。
+
+### 合上书自测
+
+1. 应用直连观测后端的三个问题是什么？Collector 三段管道各自解决什么？
+2. 为什么脱敏要放 processor 层统一做，而不是每个应用自己脱敏？
+3. gen_ai 语义约定解决什么问题？LLM 调用 Span 的四个关键属性分别是什么？
+4. 尾部采样的取舍规则是什么？为什么 usage 类指标不走采样也不受采样影响？
+
+**外部来源**：[OpenTelemetry 文档](https://opentelemetry.io/docs/) · [OTel Collector 管道](https://opentelemetry.io/docs/collector/) · [gen_ai 语义约定](https://opentelemetry.io/docs/specs/semconv/gen-ai/) · [Prometheus](https://prometheus.io/docs/) · [Grafana Tempo](https://grafana.com/docs/tempo/) · [Langfuse](https://langfuse.com/docs)
