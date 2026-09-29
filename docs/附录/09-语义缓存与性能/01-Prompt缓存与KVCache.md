@@ -10,6 +10,8 @@
 
 ## 1. 什么是 Prompt Caching
 
+先与语义缓存划清边界：**Prompt Caching 不是应用侧的语义缓存**——语义缓存（本夹 00 篇，L3）在应用层用相似度判断"要不要发这次请求"，省掉的是**整次 LLM 调用**；Prompt Cache（本篇，L4）在**推理服务内部**复用重复前缀的 KV 计算，省不掉调用（请求照发、照常计费入口 token），省的是计算时间和部分费用。两者作用层不同、命中判据不同（语义相似 vs 前缀逐字节一致），生产上叠加使用。
+
 ### 1.1 问题：重复计算的开销
 
 ```mermaid
@@ -153,6 +155,21 @@ double cachedCost = cachedTokens * 0.00000125;                   // 半价
 double totalCost = inputCost + cachedCost;
 ```
 
+上面读缓存命中数的两个方法来自 `Usage` 接口，规格如下（已对本地 `spring-ai-model/2.0.0` jar javap 实证；获取入口 `ChatResponse.getMetadata().getUsage()` 同样实证存在）。
+
+**`org.springframework.ai.chat.metadata.Usage`（接口）**：
+
+| 方法 | 返回类型 | 默认方法 | 含义 |
+|---|---|---|---|
+| `getPromptTokens()` | `Integer` | 否（抽象） | 总输入 Token 数（含缓存命中部分） |
+| `getCompletionTokens()` | `Integer` | 否（抽象） | 输出 Token 数 |
+| `getTotalTokens()` | `Integer` | 是 | 输入+输出总数 |
+| `getCacheReadInputTokens()` | `Long` | 是 | **前缀缓存命中**的输入 Token 数（本节主角） |
+| `getCacheWriteInputTokens()` | `Long` | 是 | 写入缓存的输入 Token 数（Anthropic 写入价 1.25x 就按它计） |
+| `getNativeUsage()` | `Object` | 否（抽象） | 供应商原生 usage 对象（各家结构不同） |
+
+注意返回类型是**包装类型**（`Integer`/`Long`）：赋给 `int`/`long` 靠自动拆箱，若供应商未上报缓存维度（如未启用缓存的请求），`getCacheReadInputTokens()` 可能为 `null`——直接参与算术运算会 NPE，生产代码判空后再运算。
+
 ---
 
 ## 4. Anthropic Prompt Caching
@@ -242,6 +259,8 @@ graph LR
 ```
 
 ### 5.2 分层 Prompt 装配器
+
+§3.1 是只有一个固定 System Prompt 的基础案例；真实 Agent 的 Prompt 由六层内容拼成，缓存友好的装配顺序是企业级形态——下面这个装配器把 §5.1 的原则固化成代码。
 
 ```java
 @Service
@@ -534,3 +553,11 @@ Prompt Caching 是降低 Agent 成本和延迟的高效手段：
 6. **盈亏平衡**——同一前缀被复用 13 次以上才值得缓存写入。
 
 下一篇讨论批量推理与请求合并——进一步降低成本的策略。
+
+### 合上书自测
+
+1. 语义缓存（本夹 00 篇）和 Prompt Cache（本篇）分别省掉的是什么？一个请求命中了 Prompt Cache，还会产生输入 Token 费用吗？
+2. 为什么把"今天的日期"放进 System Prompt 会摧毁缓存命中？正确做法是什么？
+3. `Usage.getCacheReadInputTokens()` 的返回类型是什么？生产代码直接拿它做减法会有什么隐患？
+4. OpenAI 和 Anthropic 在缓存触发方式上的核心差异是什么？这个差异如何影响 Prompt 结构设计？
+5. Few-shot 示例"每次随机选 N 条"错在哪里？§5.3 的确定性选择用什么保证了同主题查询的示例稳定？

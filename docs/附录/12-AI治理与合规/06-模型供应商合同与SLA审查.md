@@ -345,6 +345,15 @@ public class SupplierSliRecorder {
 }
 ```
 
+采集器用到的 Micrometer Timer API 规格（javap 实证，micrometer-core-1.15.12.jar）：
+
+| API | 签名（javap 实证） | 本节角色 |
+|-----|-------------------|---------|
+| `Timer.builder(String)` | `static Timer.Builder builder(String name)` | 建表入口（另有 `builder(Timed, String)` 注解驱动重载） |
+| `Timer.Builder` 链式方法 | `description(String)` / `tag(String, String)` / `publishPercentiles(double...)` / `register(MeterRegistry)` | 供应商维度低基数标签 + 声明客户端百分位；`register` 后才可 record |
+| `Timer.record` | `void record(Duration)`（default）/ `void record(long, TimeUnit)` | 记一次调用时延 |
+| `Timer.count` / `percentile` | `long count()` / `double percentile(double, TimeUnit)` | 月度对账数字来源——`percentile` 读进程内环形缓冲，只配实时告警 |
+
 两个实现要点：**其一**，`percentile()` 读的是进程内环形缓冲，只适合实时告警，不能直接当证据——月度报告的真实可用性要从**台账**（分钟级事件流落盘）重算，上面 `monthlyReport` 的注释即为此而写；**其二**，TTFT 的起算点要在合同对账时与供应商对齐（从"请求离开己方出口"还是"到达供应商网关"起算，两边时钟要做过 NTP 校验说明），否则 P95 数字对不上。
 
 ### 5.3 举证封装
@@ -417,6 +426,15 @@ stateDiagram-v2
 | **退出杠杆** | 调价通知期、导出格式/耗时义务、微调权重归属、可自动取数的解约触发器 |
 
 合同审查的产出不是"签/不签"一个字，而是三份可执行的资产：**承诺推导表**（进对外 SLA 决策）、**SLI 台账**（进监控系统需求）、**退出预案**（进模型注册表与年度演练计划）。做到这三份，合同才真正从法务的抽屉走进了架构的运行时。
+
+### 合上书自测
+
+1. SLA / SLO / SLI 三层各由谁定、违反后果差在哪？为什么合同审查的第一个动作是审 SLI 测法而不是审百分比数字？
+2. 对外承诺的推导公式是什么？三个必扣预算项分别是什么？
+3. 供应商与你的 SLI 账本对不上的四个测量分歧点是什么？合同里对应的对策条款是什么？
+4. DPA 里 controller 与 processor 各是谁？供应商"用你的输入改进服务"时角色争议出在哪（EDPB 立场）？
+5. SLI 台账的四个设计要求是什么？Micrometer 客户端百分位（环形缓冲）为什么当不了索赔证据？
+6. 退出预案要靠哪四类合同杠杆兑现？"解约权触发器"为什么要写成可自动取数的条件？
 
 ---
 

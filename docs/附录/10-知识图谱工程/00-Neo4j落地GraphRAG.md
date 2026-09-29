@@ -14,6 +14,8 @@
 4. 增量更新（文档变了图谱怎么变？）
 5. 质量评估（图谱可信吗？）
 
+这五个问题构成本篇主线。而"**该不该上** GraphRAG"（适用/不适用场景判定、成本前置校验）属于选型问题，集中在 [附录 10-知识图谱工程/01-GraphRAG工程化落地 §6]，本篇不重复——先默认你已判定要用，聚焦"怎么落地"。
+
 ## 2. 图谱 Schema 设计
 
 > 需在 pom.xml 中添加依赖：
@@ -58,6 +60,19 @@ ExtractionResult r = chatClient.prompt()
         .call()
         .entity(ExtractionResult.class);
 ```
+
+抽取能一步拿到强类型 record，靠的是 `.call()` 返回的 `CallResponseSpec` 上的 `entity()`——六个重载清单如下（已对本地 `spring-ai-client-chat/2.0.0` jar javap 实证；**`entity()` 仅在 `CallResponseSpec` 上，流式 `StreamResponseSpec` 没有**）：
+
+| 重载 | 参数类型 | 返回值 | 说明 |
+|---|---|---|---|
+| `entity(Class<T>)` | 目标类型 Class | `T` | 本篇用法：按 record 类型结构化转换 |
+| `entity(Class<T>, Consumer<EntityParamSpec>)` | Class + 参数规格 | `T` | 转换同时向 LLM 补充参数说明 |
+| `entity(ParameterizedTypeReference<T>)` | 泛型类型引用 | `T` | 目标带泛型（如 `List<Xxx>`）时必用 |
+| `entity(ParameterizedTypeReference<T>, Consumer<EntityParamSpec>)` | 泛型引用 + 参数规格 | `T` | 同上，带参数说明 |
+| `entity(StructuredOutputConverter<T>)` | 自定义转换器 | `T` | 自带格式指令与解析逻辑 |
+| `entity(StructuredOutputConverter<T>, Consumer<EntityParamSpec>)` | 转换器 + 参数规格 | `T` | 同上，带参数说明 |
+
+六个重载都**同步阻塞**返回转换后的 `T`；LLM 输出无法转换为目标类型时会抛运行时异常——本篇的防御（类型受控 + 低置信标注 + §5 的失败重试纪律）都是为了降低这个分支的触发率，转换器细节见 [教程 02-SpringAI核心机制/04-结构化输出]。
 
 ### 3.2 消歧（"苹果"问题的三层解法）
 
@@ -138,3 +153,13 @@ flowchart LR
 | 增量更新 | chunk 幂等 + 溯源精准失效 |
 | 社区摘要 | Leiden 分层摘要，全局问题的钥匙，成本高按需启用 |
 | 质量门禁 | 对照评估无增益不上线 |
+
+### 合上书自测
+
+1. 为什么实体类型和关系类型必须用受控词表，而不能让 LLM 自由发明？"放任"三个月后图谱会变成什么样？
+2. 消歧三层的顺序为什么是"规则→向量→LLM"？把 LLM 判定放在第一层会出什么成本问题？
+3. `source_chunk_ids` 溯源字段在文档更新时承担什么职责？没有它，增量更新只能怎么做？
+4. `.entity(ExtractionResult.class)` 依赖 `entity()` 的哪个重载？如果要抽的是 `List<ExtractedEntity>`，该换哪个重载、为什么？
+5. 图谱的"上线门禁"用什么指标判定？没有增益时正确的决策是什么？
+
+**外部来源**：[Neo4j Cypher 约束语法（CREATE CONSTRAINT）](https://neo4j.com/docs/cypher-manual/current/constraints/) · [Neo4j Graph Data Science（Leiden 社区检测）](https://neo4j.com/docs/graph-data-science/) · [Spring Data Neo4j 参考文档](https://docs.spring.io/spring-data/neo4j/reference/) · [Microsoft GraphRAG 论文 (Edge et al., 2024)](https://arxiv.org/abs/2404.16130)

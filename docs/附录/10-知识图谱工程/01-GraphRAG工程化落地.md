@@ -114,4 +114,12 @@ LIMIT 50
 
 GraphRAG 工程化五件套：**本体先行（类型封闭）→ 抽取管线（结构化输出 + 幂等 MERGE + 成本先验）→ 局部/全局双模式（默认混合）→ 增量更新（source_doc 可回溯 + CDC 触发）→ 多跳评估与治理回路**。它贵，且只为多跳问题贵得值——定位清楚再上，上了就把这五件套配齐。
 
+### 合上书自测
+
+1. GraphRAG 的溢价来源为什么"只有多跳问题"？拿什么测试集在上线前验证这个溢价真实存在？
+2. 抽取 Token 为什么是文档 Token 的 3-10 倍？先用多大比例的样本验证问答提升才该全量抽取？
+3. 增量更新靠每条边/节点上的哪三个属性？各自回答"删除按什么找、审计按什么查、旧质量数据按什么定位"中的哪一问？
+4. Cypher `MERGE` 的幂等语义如何对冲抽取管线天生 at-least-once 的重复风险？
+5. 全局模式（社区摘要）的成本发生在"索引时"还是"查询时"？文档变更后社区摘要该怎么维护？
+
 **外部来源**：[Microsoft GraphRAG 论文 (Edge et al., 2024)](https://arxiv.org/abs/2404.16130) · [Neo4j GraphRAG 指南](https://neo4j.com/labs/genai-ecosystem/) · [Leiden 算法（社区检测）](https://en.wikipedia.org/wiki/Leiden_algorithm) · [Spring Data Neo4j](https://docs.spring.io/spring-data/neo4j/reference/)

@@ -85,7 +85,44 @@ JudgePrompt prompt = JudgePrompt.builder()
     .build();
 ```
 
+> ⚠ **实证警示（铁律 0 / javap 口径）**：`JudgePrompt` 及其 builder **不是 Spring AI 2.0.0 的真实 API**——上块为概念代码，只演示裁判请求的字段组织。真实的结构化输出落点是 `ChatClient` 调用链的 `entity(...)`：`chatClient.prompt().system(rubric 指令).user(候选答案).call().entity(Verdict.class)`，由框架把模型输出直接绑定为 `Verdict` record。规格如下表。
+
+**`entity(...)` 规格表（Spring AI 2.0.0，javap 实证于 spring-ai-client-chat-2.0.0.jar；六个重载全部只在 `CallResponseSpec` 上）**：
+
+| 重载签名 | 参数 | 返回值 | 适用 |
+|---------|------|--------|------|
+| `<T> T entity(Class<T> type)` | 目标 record/POJO 类型 | 绑定后的 `T` 实例 | 最常用：record 直绑（裁判 Verdict 场景） |
+| `<T> T entity(Class<T>, Consumer<EntityParamSpec>)` | 同上 + schema 定制器 | `T` | 需微调发给模型的结构化 schema |
+| `<T> T entity(StructuredOutputConverter<T>)` | 自带转换器（自控格式与解析） | `T` | 非默认 JSON 格式 |
+| `<T> T entity(StructuredOutputConverter<T>, Consumer<EntityParamSpec>)` | 转换器 + schema 定制 | `T` | 两者皆需 |
+| `<T> T entity(ParameterizedTypeReference<T>)` | 泛型类型引用（如 `List<Verdict>`） | `T` | 集合/泛型绑定 |
+| `<T> T entity(ParameterizedTypeReference<T>, Consumer<EntityParamSpec>)` | 泛型 + schema 定制 | `T` | 集合/泛型 + 定制 |
+
+错误处理：模型输出无法按目标类型解析时抛非受检异常（转换层包装）——裁判管道对单条样本要捕获降级为"该条裁判失败"，不能让一条毒样本炸掉整批评测。
+
 模板设计四要点：**先理由后分数**（rationale 字段在前）；**锚定描述**（"3 分 = 部分正确但有关键遗漏"）比裸数字稳定；**判据条目化**（rubricHits 可审计）；**参考答案可选**（无参考时改评 helpfulness/coherence，并在结果里区分维度——混合口径是常见事故）。
+
+**Spring AI 2.0.0 自带的裁判基件（javap 实证）**——§6 自建管道之外，框架内置了两个现成裁判类，适合起步与冒烟（基础案例）：
+
+| API | 签名（javap 实证） | 说明 |
+|-----|-------------------|------|
+| `Evaluator`（接口，spring-ai-commons，`org.springframework.ai.evaluation`） | `EvaluationResponse evaluate(EvaluationRequest)`；另有 default `doGetSupportingData(EvaluationRequest)` | 唯一抽象方法，自研裁判实现它即可接入统一契约 |
+| `EvaluationRequest` | 构造器 ×3：`(String userText, String responseContent)` / `(List<Document> dataList, String responseContent)` / `(String userText, List<Document> dataList, String responseContent)`；getter：`getUserText()` / `getDataList()` / `getResponseContent()` | 检索场景用带 `dataList` 的重载，纯质量评用两参重载 |
+| `EvaluationResponse` | `isPass()` / `getScore()`（float）/ `getFeedback()` / `getMetadata()`；构造器 ×2：`(boolean, float, String, Map)` 全参 / `(boolean, String, Map)` 无分值 | 裁判结论的统一载体 |
+| `RelevancyEvaluator`（**spring-ai-client-chat，包路径 `org.springframework.ai.chat.evaluation`**） | 构造 `(ChatClient.Builder)`；静态 `builder()`，Builder 链：`chatClientBuilder(...)` / `promptTemplate(...)` / `build()` | 评"回答是否切题于检索数据"——相关性维度；注意实现类与接口**不同包**，import 别想当然 |
+| `FactCheckingEvaluator`（同包） | protected 构造；静态 `forBespokeMinicheck(ChatClient.Builder)` 与 `builder(ChatClient.Builder)` | 评"陈述是否被检索内容支持"——忠实度维度，内置 Minicheck 判别式 Prompt |
+
+```java
+// 基础案例：RelevancyEvaluator 最小用法（Spring AI 2.0.0，javap 实证）
+Evaluator evaluator = RelevancyEvaluator.builder()
+        .chatClientBuilder(chatClientBuilder)   // 裁判用的 ChatClient.Builder
+        .build();
+EvaluationResponse verdict = evaluator.evaluate(
+        new EvaluationRequest(question, List.of(retrievedDocs), answer));
+// verdict.isPass() / verdict.getScore() / verdict.getFeedback()
+```
+
+内置类的边界恰好是 §6 自建管道的存在理由：双序评两次、多采样投票、rubric 版本化、裁判成本记账这些偏差对抗能力内置类都没有——**生产评估用 §6 管道，内置类适合快速起步、冒烟验证与"相关性/忠实度"两个标准维度的低成本回归**（经典案例即 §6）。
 
 ## 6. 裁判服务化：Java 管道
 
@@ -128,5 +165,13 @@ graph LR
 ## 9. 总结
 
 LLM-as-Judge 工程化 = **偏差对抗（双序/异构/锚定）+ 校准（kappa 对人工，漂移周期抽检）+ 范式选择（pointwise 门槛 / pairwise 决胜）+ 服务化（版本可复现、成本进账、边界进金标）**。它接在 [教程 08-架构师进阶/03-自我反思与Agent评估] 的评估框架与 [教程 08-架构师进阶/07-数据飞轮与持续改进] 的飞轮之间，把"分数"变成可运营的指标。下一篇讲它的地基——数据：[附录 11-评估与可观测生态/02-评估数据集管理与版本化]。
+
+### 合上书自测
+
+1. `entity(...)` 的六个重载全部挂在哪个接口上？要把裁判输出绑定为 `List<Verdict>` 该用哪个重载？
+2. `RelevancyEvaluator` 与 `FactCheckingEvaluator` 各评什么维度？它们在哪个 jar 的哪个包（注意与 `Evaluator` 接口不同包）？
+3. `EvaluationRequest` 的三个构造器怎么选？评"检索相关性"与评"纯回答质量"分别用哪个？
+4. 位置偏差与自我偏好偏差的对抗手段分别是什么？为什么 pairwise 只评一次等于没消偏差？
+5. 裁判可信度公式的三个因子是什么？kappa 门槛是多少、为什么裸一致率不行？
 
 **外部来源**：[Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena (Zheng et al., 2023)](https://arxiv.org/abs/2306.05685) · [G-Eval (Liu et al., 2023)](https://arxiv.org/abs/2303.16634) · [Cohen's kappa (Wikipedia)](https://en.wikipedia.org/wiki/Cohen%27s_kappa) · [Langfuse LLM-as-Judge](https://langfuse.com/docs/scores/llm-as-judge)

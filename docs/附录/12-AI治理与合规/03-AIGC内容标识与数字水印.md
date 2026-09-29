@@ -128,6 +128,19 @@ flowchart TB
 
 以下代码基于 Spring AI 2.0.0，所有 Advisor/响应对象签名均经本地 jar `javap` 实证：`CallAdvisor.adviseCall(ChatClientRequest, CallAdvisorChain)`、`StreamAdvisor.adviseStream(ChatClientRequest, StreamAdvisorChain)`、`ChatClientResponse.builder().chatResponse(...).context(...).build()`、`ChatResponse.builder().from(...).generations(...).build()`、`Generation(AssistantMessage)` 与 `AssistantMessage.getText()`。
 
+先把这些 API 的完整规格钉死（javap 实证，spring-ai-client-chat-2.0.0.jar / spring-ai-model-2.0.0.jar），再读实现：
+
+| API | 签名（javap 实证） | 本节角色 |
+|-----|-------------------|---------|
+| `CallAdvisor`（接口） | `ChatClientResponse adviseCall(ChatClientRequest, CallAdvisorChain)` | 非流式打标入口 |
+| `StreamAdvisor`（接口） | `Flux<ChatClientResponse> adviseStream(ChatClientRequest, StreamAdvisorChain)` | 流式打标入口；一个类可同时实现两者 |
+| `Advisor`（父接口） | `String getName()`；`int getOrder()`（继承 `org.springframework.core.Ordered`） | 洋葱模型排序——order 越小越早进链、越晚离链 |
+| `CallAdvisorChain` / `StreamAdvisorChain` | `nextCall(req)` → ChatClientResponse / `nextStream(req)` → `Flux<ChatClientResponse>` | 放行到下一环 |
+| `ChatClientResponse`（record） | 访问器 `chatResponse()` / `context()`；Builder：`chatResponse(...)` / `context(Map)` / `build()` | 重建响应并透传上下文 |
+| `ChatResponse` | 实例：`hasToolCalls()` / `getResult()` / `getMetadata()`；Builder：`from(ChatResponse)` / `generations(List<Generation>)` / `build()` | 判工具轮、保留 metadata 重建 |
+| `Generation` | 构造 `(AssistantMessage)`（另有 `(AssistantMessage, ChatGenerationMetadata)` 重载）；`getOutput()` | 承载打标后的文本 |
+| `AssistantMessage` | 公开构造 `(String)`；`getText()` 继承自 `AbstractMessage` | 取正文 / 构造标识尾包 |
+
 ```java
 // src/main/java/com/demo/agent/compliance/AiLabelProperties.java
 package com.demo.agent.compliance;
@@ -599,6 +612,14 @@ AIGC 内容标识的工程主线可以压缩成一张双层结构：
 4. **Agent 特殊性**：工具生成内容责任在平台侧（装饰工具管线统一打标）；导出必须保标、入站需要核验、未成年人模式要额外增强。
 
 监管的时间线（中国 2025-09-01、欧盟 2026-08-02）已经把这条链路从"最佳实践"推成"上线前提"。对本体系读者，建议的落地区间是 [项目 14-企业级多微服务管控Agent平台/29-AIGC内容标识与适龄合规.md]——本文的 Advisor、元数据与溯源链设计在其中以管控平台的工程形态实现。
+
+### 合上书自测
+
+1. 显式标识与隐式标识分别解决什么问题？为什么显式标识必须做在 Advisor 层而不是前端？
+2. 流式打标的尾包为什么恰好落在最终输出末尾（`concatWith` 与编排流 `onComplete` 的关系）？`Mono.fromSupplier` 在这里防的是什么？
+3. 工具生成的图片内容，标识义务归谁？工程上在管线哪一层统一打标？
+4. 文本 token 水印为什么不能单独作为归责依据？它的三个关键性质中哪个决定了检测端形态？
+5. 溯源闭环的三件套是什么？三者缺一时分别断在哪一环？
 
 ---
 

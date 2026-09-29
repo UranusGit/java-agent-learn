@@ -366,6 +366,19 @@ public class AIRmfManageAdvisor implements CallAdvisor {
 }
 ```
 
+上块代码涉及的 Spring AI 2.0.0 API 规格速查（全部经本地 jar `javap` 实证，来源 spring-ai-client-chat-2.0.0.jar 与 spring-ai-model-2.0.0.jar）——治理代码要写对，先认准这套 SPI 的真实形态：
+
+| API | 签名（javap 实证） | 在本节代码中的角色 |
+|-----|-------------------|-------------------|
+| `CallAdvisor`（接口） | `ChatClientResponse adviseCall(ChatClientRequest, CallAdvisorChain)` | 非流式拦截主接口（2.0 式，禁止 1.x 的 `adviseRequest`） |
+| `Advisor`（父接口） | `String getName()`；`getOrder()` 继承自 `org.springframework.core.Ordered` | 两个实现类必须给链名与排序 |
+| `CallAdvisorChain` | `ChatClientResponse nextCall(ChatClientRequest)` | 放行到下一环（洋葱模型） |
+| `ChatClientRequest`（record） | 组件：`prompt`（Prompt）/ `context`（`Map<String,Object>`）；访问器 `prompt()` / `context()` | `tenantId`/`useCaseId` 从 context 读取 |
+| `ChatClientResponse`（record） | 组件：`chatResponse` / `context`；Builder：`chatResponse(...)` / `context(...)` / `build()` | 拒答时重建响应，context 原样透传 |
+| `ChatResponse` 及其 Builder | `builder()`；Builder：`from(ChatResponse)` / `generations(List<Generation>)` / `build()`；实例：`hasToolCalls()` / `getResult()` / `getMetadata()` | 组装/检查响应 |
+| `Generation` / `AssistantMessage` | `new Generation(AssistantMessage)`；`new AssistantMessage(String)` | 拒答文案的载体 |
+| `Usage` | `Integer getPromptTokens()` / `getCompletionTokens()`；default `Integer getTotalTokens()` | Token 计量入口（注意返回包装类型） |
+
 **落地要点**：
 
 1. **`AIRmfContext`（上下文表）** 是 AI RMF MAP 阶段的产物，每个 AI 用例对应一条记录，存入数据库或配置中心。
@@ -385,6 +398,11 @@ public class AIRmfManageAdvisor implements CallAdvisor {
 - **红队发现数**：每季度红队测试发现的高危问题数（趋势应下降）。
 - **事件响应时间**：线上 AI 事件从告警到介入的平均时间（目标：<15 分钟）。
 
+## 适用场景与不适用场景
+
+- **适用**：5~20 人以上、多个 Agent 用例并行的团队需要一套跨部门共同语言时（架构师/安全/法务/产品在同一语义层讨论风险）；有多地区合规诉求、需要与 EU AI Act / ISO 42001 做交叉映射时；高风险用例占比高、需要评审委员会卡点的业务。
+- **不适用**：一两个人的原型期——GOVERN 全套（委员会/RACI/策略基线）此时是纯税，先做轻量 MAP + MEASURE，规模化后再补；已通过 ISO/IEC 42001 认证、有成熟管理体系的企业——把 AI RMF 当映射词典用，不要再建一套并行流程；纯离线研究、不面向用户的模型实验。
+
 ---
 
 ## 八、总结
@@ -397,4 +415,20 @@ NIST AI RMF 的价值不在于它是一份"标准答案"，而在于它提供了
 2. **嵌入而非叠加**：把 AI RMF 的检查点嵌入到现有的 SDLC、CI/CD、发布审批流程中，而不是另起炉灶做一套并行体系。
 3. **闭环而非开环**：MANAGE 阶段的反馈要回流到 GOVERN 和 MAP，形成持续改进的循环。风险登记册不是档案，而是活文档。
 
+### 合上书自测
+
+1. 四大职能中哪一个是"横切"职能？它横切的是什么？
+2. 权限矩阵里为什么"AI 可为 R、不可为 A"？评审委员会审查自动化审批提案时的固定判据是什么？
+3. 上节 Advisor 代码里，`@Order(200)` 与 `@Order(300)` 的数值大小和"进入链条早晚"是什么关系？重建 `ChatClientResponse` 时为什么必须透传原 `context()`？
+4. MEASURE 的三层评估体系分别是什么？各自的典型产出？
+5. "文档两层皮"陷阱的对策是什么？风险登记册怎么避免"填完就归档"？
+
 下一篇 `01-模型卡片与数据卡片.md` 将进入"证件"层面，讲解如何用 Model Card 和 Data Card 把 Agent 的关键信息结构化地暴露给干系人。
+
+## 参考来源
+
+- [NIST AI Risk Management Framework（AI RMF）官方页](https://www.nist.gov/itl/ai-risk-management-framework)
+- [NIST AI 100-1: AI Risk Management Framework (AI RMF 1.0) 全文 PDF](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf)
+- [ISO/IEC 42001:2023 AI 管理体系标准页](https://www.iso.org/standard/81230.html)
+- [Regulation (EU) 2024/1689 (EU AI Act) 官方文本（EUR-Lex）](https://eur-lex.europa.eu/eli/reg/2024/1689/oj)
+- [GDPR 官方文本（EUR-Lex）](https://eur-lex.europa.eu/eli/reg/2016/679/oj)

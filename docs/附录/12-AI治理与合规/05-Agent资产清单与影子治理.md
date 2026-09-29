@@ -148,6 +148,15 @@ public class RegistrationGateFilter implements WebFilter {
 }
 ```
 
+补一张过滤器用到的 WebFlux 标准 API 规格（javap 实证，spring-web-7.0.8.jar，Spring Boot 4.1 对应版本）：
+
+| API | 签名（javap 实证） | 说明 |
+|-----|-------------------|------|
+| `WebFilter`（接口） | `Mono<Void> filter(ServerWebExchange, WebFilterChain)` | 全局过滤器主方法；实现 Bean 加 `@Order` 控制过滤器链顺序 |
+| `WebFilterChain` | `Mono<Void> filter(ServerWebExchange)` | 放行到链上下一环；拒绝路径不调它，直接 `setStatusCode` + `setComplete()` |
+
+名字形态与 Spring AI 的 AdvisorChain 相似，但两者互不相干：WebFilter 拦的是 HTTP 请求进 Controller 之前，Advisor 拦的是请求进模型之前——闸门用前者，护栏用后者。
+
 ## 五、影子 Agent 治理：发现与收编
 
 ### 5.1 影子的四种形态
@@ -332,6 +341,14 @@ public class DecommissionService {
 | agentId 永不复用 | RETIRED 是状态不是删除，避免观测与审计中的新旧混叠 |
 
 资产清单是治理体系里最不起眼、又最被反复依赖的一张表：上线闸门查它、影子识别对它、监管问询翻它、下线退役靠它反查依赖。它把散落在教程各篇的治理能力（灰度门禁、成本计量、留存策略、备案台账）用 `agentId` 一个键串起来——这也是治理从"每篇各自为战"走向"体系化运营"的那颗钉子。
+
+### 合上书自测
+
+1. 判断一张资产清单是不是"活的"判据是什么？三个自动化消费方分别消费它做什么？
+2. 为什么清单只存引用不复制字段？"模型/Prompt 版本/数据/备案"四个字段的权威源各是哪个设施？
+3. 双闸门分别卡在哪条路径上？流水线闸门可以被怎样绕过、兜底闸门怎么补？
+4. 影子发现的四个信号源中，哪个不依赖"对方写代码"？为什么它置信度高？
+5. 流量归零的判定为什么看观测数据而不是看代码删没删？`agentId` 为什么永不复用？
 
 ---
 

@@ -87,6 +87,23 @@ flowchart TB
 
 这就是 [教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流 §飞轮] 的工具化版本：飞轮的每一环都有标准工具承接，自研部分只剩"业务判断"（什么指标达标、如何改）——**把工程留给工具，把判断留给自己**。
 
+## 适用场景与不适用场景
+
+上面选型表回答"选什么"，这里回答"什么场景才值得选"。
+
+### 适用场景
+
+- 合规敏感团队搭评估闭环：三件工具全开源可自托管，评估数据不出内网
+- 已有 Spring AI Observation 基建，想把 gen_ai Span 直通评估平台做 Trace 级数据集（§2 零代码路径）
+- RAG 服务需要 faithfulness/context_recall 这类检索专项指标（Java 侧无等价物，Ragas 侧车）
+- Prompt 高频迭代需要 CI 回归门禁（promptfoo 进流水线，接教程灰度的影子验证）
+
+### 不适用场景
+
+- 原型探索期：随手 20 条 + 脚本评估就够，三件套的平台化运维是过早优化
+- 强合规环境却用 SaaS 版 Langfuse：评估数据（含用户对话）出域，必须自托管或改自研
+- 进程内实时评估（如单请求的即时质检）：Ragas 是 Python 离线侧车，进程内用 Spring AI 自带 Evaluator（见 [01-LLM-as-Judge工程化 §5]）
+
 ## 6. 陷阱
 
 | 陷阱 | 纠正 |
@@ -105,3 +122,21 @@ flowchart TB
 | 零代码观测 | Spring AI 原生 OTel Span 直通 Langfuse |
 | 四指标 | faithfulness/precision/recall/relevancy 各暴露一类问题 |
 | 飞轮工具化 | 工程环节用工具，业务判断留给自己 |
+
+### 合上书自测
+
+1. OpenLLMetry 路线下接 Langfuse 为什么零代码改动？是 Spring AI 的哪一层机制产出了 gen_ai 语义 Span？
+2. Ragas 四个核心指标各暴露哪类问题？faithfulness 与 context_recall 的测点差在哪（一个管答案、一个管检索）？
+3. "评估集污染"陷阱的成因是什么？为什么生产 trace 直接当评估集等于用当前答案自我验证？
+4. Ragas 侧车进程要进 CI 与告警体系——为什么"一次性脚本"形态的侧车是陷阱？
+5. 双写 Trace（OTel 导出 + SDK 手动埋点）为什么必须二选一？
+
+**下一站**：工具给的是"能评"，评得可信是另一门工程——裁判的偏差与校准见 [01-LLM-as-Judge工程化]。
+
+## 参考来源
+
+- [Langfuse 官方文档（自托管/OTel 集成）](https://langfuse.com/docs)
+- [Ragas 官方文档（RAG 评估指标）](https://docs.ragas.io/)
+- [promptfoo 官方文档（提示词回归测试）](https://www.promptfoo.dev/docs/intro/)
+- [OpenLLMetry（traceloop，OTel 语义约定扩展）](https://github.com/traceloop/openllmetry)
+- [OpenTelemetry OTLP 协议规范](https://opentelemetry.io/docs/specs/otlp/)

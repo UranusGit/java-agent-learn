@@ -507,6 +507,29 @@ data: {}
 - **工具事件通过 `ToolEventBus` 解耦**：Advisor 不直接操作 SSE 流，而是发布事件，由控制器层订阅并转发。
 - **`onBackpressureBuffer`**：WebFlux 背压处理，避免慢客户端导致内存溢出。
 
+上面 SSE 事件的载体 `ServerSentEvent` 是 Spring 的响应式 SSE 类型，规格如下（已对本地 `spring-web/7.0.8` jar javap 实证——**注意它位于 `spring-web` 模块的 `org.springframework.http.codec` 包，不在 `spring-webflux` 里**，import 时别找错 jar）。
+
+**`org.springframework.http.codec.ServerSentEvent<T>`（final 类）**：
+
+| 成员 | 签名 | 说明 |
+|---|---|---|
+| 静态工厂 | `static <T> Builder<T> builder()` | 创建构建器（本节用法） |
+| 静态工厂 | `static <T> Builder<T> builder(T data)` | 带初始 data 的便捷构建器 |
+| 访问器 | `T data()` | 事件负载（`data:` 行） |
+| 访问器 | `String event()` | 事件类型名（`event:` 行，前端据此分派渲染） |
+| 访问器 | `String id()` | 事件 id（`id:` 行，断线重连时浏览器经 `Last-Event-ID` 回传） |
+| 访问器 | `Duration retry()` | 重连建议间隔（`retry:` 行） |
+| 访问器 | `String comment()` | 注释行（`: ` 开头，可用作心跳保活） |
+
+**`ServerSentEvent.Builder<T>`**：
+
+| 方法 | 说明 |
+|---|---|
+| `id(String)` / `event(String)` / `retry(Duration)` / `comment(String)` / `data(T)` | 逐字段设置（可链式） |
+| `build()` | 构建不可变 `ServerSentEvent` |
+
+§7.3 只用了 `event()` + `data()` 两个字段；生产级流式（断线重连、心跳）还需要 `id()` 与 `comment()`——它们正是 [教程 04-企业级架构主干/04-多页面流式响应与会话管理] 断线恢复机制的协议基础。
+
 ---
 
 ## 八、总结
@@ -523,3 +546,12 @@ Agent UX 的核心理念可以用一句话概括：**让 AI 的每一步都被�
 这四个主题的共同底层逻辑是：**Agent 不是魔法，它是会思考、会使用工具、也会犯错的系统。好的 UX 不掩饰这一点，而是让这种不确定性变得可控、可理解。**
 
 最终目标是一个看似矛盾的双重追求：一方面让用户感觉 Agent"像一个聪明的同事"，另一方面让用户始终清楚"这是一个需要监督的 AI 工具"。在拟人化和透明化之间找到平衡，是 Agent UX 设计者最核心的功课。
+
+### 合上书自测
+
+1. Agent UX 的核心任务不是美化界面，是什么？不确定性体现在哪四个方面？
+2. 流式打字效果解决的是哪三种问题？如果 LLM 首 token 延迟很长，交互上先推什么？
+3. 透明度四个等级（隐形/摘要/详情/原始）分别适合什么用户？为什么"详情"级要展示 SQL 却要脱敏 WHERE 条件？
+4. 瞬时错误、逻辑错误、能力错误、安全错误的交互策略各是什么？为什么"能力错误"必须诚实而不是硬答？
+5. HITL 确认弹窗的默认按钮为什么应该是"取消"而不是"确认执行"？除了批准/拒绝，还应提供什么选项？
+6. SSE 事件流里 `event:` 字段的作用是什么？前端拿到 `event: tool` 和 `event: token` 分别该怎么渲染？
