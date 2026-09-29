@@ -150,6 +150,15 @@ public class OrderAnalysisWorkflow {
 
 > **并发提示**：Java 21 的虚拟线程让 `CompletableFuture.supplyAsync` 的线程池开销大幅降低，详见 [38-Agent 性能优化](04-Agent性能优化.md)。
 
+**方法规格 · `CompletableFuture`（本篇用到的方法）**（JDK 21，`java.util.concurrent.CompletableFuture`，javap 实证）——DAG 并行节点与汇合的最小工具集：
+
+| 方法 | 签名 | 语义 / 返回值 |
+|------|------|--------------|
+| `supplyAsync(Supplier<U>)` | 静态，另有 `(Supplier<U>, Executor)` 重载 | 把一个节点提交到 ForkJoinPool.commonPool 异步执行，返回 `CompletableFuture<U>` |
+| `allOf(CompletableFuture<?>...)` | 静态，可变参数 | 汇合点：全部完成才完成，返回 `CompletableFuture<Void>`（不携带结果，结果要逐个再取） |
+| `join()` | 实例方法 | 阻塞取结果；失败抛**非受检**的 `CompletionException`——上面代码"汇合后逐个 join"的写法依赖它免 try-catch |
+| `get(long, TimeUnit)` | 实例方法，抛 3 个受检异常 | 带超时阻塞取结果，超时抛 `TimeoutException`——需要超时保护时用它替代 `join()`（见 [38-Agent 性能优化 §4.3]） |
+
 ---
 
 ## 3. 条件分支与循环
@@ -546,6 +555,14 @@ public class WorkflowTracingAspect {
 | **选型原则** | 长生命周期 + 事件驱动 → 状态机；短流程 + 数据依赖 → DAG |
 | **混合模式** | 外层状态机 + 内层 DAG 是生产常见架构 |
 | **容错** | 重试 + 降级 + 补充（Saga） |
+
+### 合上书自测
+
+1. DAG 的"无环"约束下，工程上用什么手段实现"质量不达标就重来"的循环语义？三个必备终止条件是什么？
+2. 状态机与 DAG 工作流在"驱动方式"和"生命周期"两个维度上的差异是什么？订单场景为什么是"外层状态机 + 内层 DAG"而不是二选一？
+3. `join()` 和 `get(long, TimeUnit)` 在异常模型上的区别是什么？工作流节点需要超时保护时该选哪个？
+4. Saga 补偿按什么顺序执行？为什么补偿必须做成"逆向幂等"操作？
+5. "80% 用工作流、20% 用 Agent 自主决策"这条经验法则，判断一条流水线归属的关键问题是什么？
 
 **下一篇**：[37-自我反思与 Agent 评估](03-自我反思与Agent评估.md) — Reflection 模式、评估指标体系、A/B 测试与回归测试。
 

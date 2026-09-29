@@ -146,6 +146,18 @@ public class BatchEmbeddingService {
 }
 ```
 
+**方法规格 · `EmbeddingModel` 全部方法**（javap 实证：spring-ai-model-2.0.0，`org.springframework.ai.embedding.EmbeddingModel`）——批量化优化的主角，注意哪些是 default、哪个方法不许覆盖：
+
+| 方法 | 返回类型 | 语义 |
+|------|---------|------|
+| `embed(String text)` | `float[]` | 单条向量化（default）——上面注释里"❌ 慢"的逐条路径就是它 |
+| `embed(List<String> texts)` | `List<float[]>` | **批量**向量化（default），一次 API 调用返回全部向量——本节优化点 |
+| `embed(Document document)` | `float[]` | 对文档向量化（abstract，实现类决定是否利用文档元数据） |
+| `embed(List<Document>, EmbeddingOptions, BatchingStrategy)` | `List<float[]>` | 带选项与分批策略的文档批量向量化（default） |
+| `embedForResponse(List<String>)` | `EmbeddingResponse` | 批量向量化并保留每个向量的索引元信息（default） |
+| `dimensions()` | `int` | 向量维度，实现类通常缓存结果（default） |
+| `call(EmbeddingRequest)` | `EmbeddingResponse` | 底层统一入口（abstract）——上面所有 default 方法最终都收口到这里 |
+
 ### 3.4 批量推理微批次器
 
 对于需要聚合的独立请求，可以用微批次器在短时间窗口内收集请求后统一发送：
@@ -214,6 +226,22 @@ public class MicroBatcher<T, R> {
     }
 }
 ```
+
+**注解规格 · `@Scheduled` 全部属性**（javap 实证：spring-context-7.0.8，含各属性 AnnotationDefault 默认值）——微批次器的定时兜底靠它；注意 `@EnableScheduling` 是无属性的标记注解，缺了它 `@Scheduled` 不生效：
+
+| 属性 | 类型 | 默认值 | 含义 |
+|------|------|--------|------|
+| `fixedDelay` | long | `-1L`（未启用） | 上次执行**完成**到下次开始的固定间隔毫秒——批次器用它避免上批未消化又叠新批 |
+| `fixedDelayString` | String | `""` | 同上，支持占位符配置化 |
+| `fixedRate` | long | `-1L` | 上次**开始**到下次开始的固定间隔——批次堆积时会追赶执行 |
+| `fixedRateString` | String | `""` | 同上，支持占位符 |
+| `cron` | String | `""` | cron 表达式（6 域），[05-高级记忆架构] 的凌晨遗忘清理用它 |
+| `zone` | String | `""`（取系统默认时区） | cron 的生效时区 |
+| `initialDelay` / `initialDelayString` | long / String | `-1L` / `""` | 首次执行前的延迟（只配 fixedRate/fixedDelay 时有效） |
+| `timeUnit` | `TimeUnit` | `TimeUnit.MILLISECONDS` | fixedDelay/fixedRate/initialDelay 的时间单位 |
+| `scheduler` | String | `""` | 指定调度器 Bean 名，缺省用本地单线程默认调度器 |
+
+> 约定：空串或 `-1` 都表示"该属性未启用"，同一时刻 `fixedRate`/`fixedDelay`/`cron` 只能生效一个。
 
 > **权衡**：批量越大吞吐越高，但单请求延迟也越高。需要根据 SLA 调整 `batchWindow`（通常 50-200ms）。
 
@@ -356,6 +384,16 @@ public Flux<String> chatStream(@RequestParam String question) {
 }
 ```
 
+**方法规格 · `ChatClient.StreamResponseSpec`（流式出口）**（javap 实证：spring-ai-client-chat-2.0.0，`ChatClient` 的嵌套接口）——`.stream()` 后能接的出口只有三个：
+
+| 方法 | 返回类型 | 语义 |
+|------|---------|------|
+| `content()` | `Flux<String>` | 只吐文本内容，逐 Token——前端 SSE 直出的首选 |
+| `chatResponse()` | `Flux<ChatResponse>` | 吐完整响应分片，可读 metadata（usage、finishReason）——计费统计走它 |
+| `chatClientResponse()` | `Flux<ChatClientResponse>` | 连 Advisor context 一起吐——需要在流式链路透传上下文时用 |
+
+> **版本差异**：流式出口**没有 `entity()`**（结构化实体只在 `.call()` 出口提供，javap 实证）——流式场景要结构化结果，只能攒齐分片后自行反序列化。
+
 ### 5.3 流式 + Prompt Cache 组合
 
 ```mermaid
@@ -421,6 +459,17 @@ OrderStatus result = chatClient.prompt()
     .call()
     .entity(OrderStatus.class);  // 直接反序列化为对象
 ```
+
+**方法规格 · `ChatClient.CallResponseSpec.entity()` 重载族**（javap 实证：spring-ai-client-chat-2.0.0）——上面 `.entity(OrderStatus.class)` 是六重载之一：
+
+| 重载 | 参数 | 适用场景 |
+|------|------|---------|
+| `entity(Class<T>)` | 目标类型 | 最常用，字段名与 JSON 对齐即可——本节示例 |
+| `entity(Class<T>, Consumer<EntityParamSpec>)` | 类型 + 参数 spec | 目标类型带泛型字段需要辅助说明 |
+| `entity(ParameterizedTypeReference<T>)` | 类型引用 | `List<OrderStatus>` 这类泛型集合 |
+| `entity(ParameterizedTypeReference<T>, Consumer<EntityParamSpec>)` | 类型引用 + spec | 泛型集合 + 辅助说明 |
+| `entity(StructuredOutputConverter<T>)` / `entity(StructuredOutputConverter<T>, Consumer<EntityParamSpec>)` | 自定义转换器 | 完全接管"格式指令 + 解析" |
+| 非 entity 出口 | `content()` / `chatResponse()` / `chatClientResponse()` / `responseEntity(...)` 六重载 | 分别取纯文本 / 带元数据 / 带 Advisor 上下文 / "响应+实体"组合 |
 
 ### 6.3 模型降级
 
@@ -497,6 +546,12 @@ spring:
     virtual:
       enabled: true   # 一行开启虚拟线程
 ```
+
+**配置键规格 · 虚拟线程开关**（实证：spring-boot-4.1.0，`org.springframework.boot.thread.Threading$VIRTUAL.isActive` 字节码读取该键）：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|--------|------|--------|------|
+| `spring.threads.virtual.enabled` | boolean | `false` | 置 `true` 后 `Threading.VIRTUAL` 生效，`@ConditionalOnThreading(Threading.VIRTUAL)` 的自动装配（Tomcat 请求处理等）切换到虚拟线程 |
 
 开启后，Spring MVC（Servlet 容器如 Tomcat）的请求处理会自动使用虚拟线程。**本项目是 WebFlux（响应式事件循环），请求处理本身不走虚拟线程**——虚拟线程的价值在于承载 Agent 流程中的阻塞式调用（JDBC 查询、同步工具 SDK、LLM 同步客户端），让它们运行在独立执行器上而不阻塞事件循环。Agent 场景大量"等 LLM / 等工具 API 返回"的 I/O 等待正是虚拟线程的理想场景。
 
@@ -629,6 +684,15 @@ graph TB
 | **Token 优化** | Prompt 压缩 + 结构化输出 + 模型降级 |
 | **虚拟线程** | Java 21 轻量级并发，Agent I/O 密集场景的理想选择 |
 | **模型降级** | 80% 请求用小模型，成本降 60%+ |
+
+### 合上书自测
+
+1. `EmbeddingModel.embed(String)` 与 `embed(List<String>)` 的成本差异来自哪里？`embed(Document)` 为什么是 abstract 而其余是 default？
+2. 微批次器的 `@Scheduled(fixedDelay = 100)` 里，`fixedDelay` 与 `fixedRate` 的语义差异是什么？为什么批次器场景必须用前者？`@Scheduled` 缺了哪个标记注解会完全不生效？
+3. `.stream()` 出口为什么没有 `entity()`？需要流式 + 结构化结果时你的兜底方案是什么？
+4. `join()` 与 `get(3, TimeUnit.SECONDS)` 在超时与受检异常上的差异是什么？并行工具调用的部分结果降级为什么不能用 `join()` 裸等？
+5. `spring.threads.virtual.enabled` 在本项目 WebFlux 架构下改变了什么、不改变什么？虚拟线程的价值落点在哪类调用上？
+6. 模型降级路由 `strongModel.call(question)` 里 `call(String)` 是 `ChatModel` 的哪个方法形态？它和 `call(Prompt)` 谁是 abstract？
 
 **下一篇**：[82-高级记忆架构](05-高级记忆架构.md) — 三层记忆、语义 vs 情景记忆、记忆演化与衰减。
 

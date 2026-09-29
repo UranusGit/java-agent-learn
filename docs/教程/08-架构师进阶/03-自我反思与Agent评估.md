@@ -233,6 +233,19 @@ graph TB
 
 Spring AI 2.0 提供了评估抽象 `Evaluator`（`org.springframework.ai.evaluation`），以及两个内置评估器 `RelevancyEvaluator`、`FactCheckingEvaluator`（包坐标 `org.springframework.ai.chat.evaluation`）。**它们的底层都是 LLM-as-Judge**——基于注入的 `ChatClient.Builder` 构造专门的"评审 Prompt"调用 LLM 打分。自定义评估既可实现 `Evaluator` 接口，也可以直接用普通 `ChatClient` 调用。
 
+**接口与数据规格 · `Evaluator` 体系**（javap 实证：`Evaluator` / `EvaluationRequest` / `EvaluationResponse` 在 spring-ai-commons-2.0.0）。这张表回答"接口长什么样、请求怎么构造、响应里有什么"——后面 §4.1/§4.2 两个内置评估器都长在这副骨架上：
+
+| 类型 | 成员 | 签名 / 语义 |
+|------|------|------------|
+| `Evaluator`（接口） | `evaluate(EvaluationRequest)` | 返回 `EvaluationResponse`——唯一抽象方法；另有 default `doGetSupportingData(EvaluationRequest)` 提取上下文文本 |
+| `EvaluationRequest`（类） | 构造器 ① `(String userText, String responseContent)` | 无检索上下文时用（纯对话评估） |
+| | 构造器 ② `(List<Document> dataList, String responseContent)` | 只关心上下文一致性时用 |
+| | 构造器 ③ `(String userText, List<Document> dataList, String responseContent)` | **最常用**——问题 + 检索上下文 + Agent 回答，本篇全部示例用它；getter 对应 `getUserText()` / `getDataList()` / `getResponseContent()` |
+| `EvaluationResponse`（类） | 构造器 `(boolean pass, float score, String feedback, Map<String,Object> metadata)`（另有不含 metadata 的三参重载） | 自定义评估器用它包装结果 |
+| | `isPass()` | `boolean`——是否通过（二值结论） |
+| | `getScore()` | `float`——0.0 ~ 1.0 分值；内置评估器返回的分数本质是 LLM 判断的量化 |
+| | `getFeedback()` | `String`——不通过时的原因描述，进日志/报告的主字段 |
+
 ### 4.1 Relevancy Evaluator（相关性评估）
 
 评估回答是否与问题和检索上下文相关：
@@ -262,6 +275,16 @@ float score = result.getScore();   // 0.0 - 1.0
 String feedback = result.getFeedback();
 ```
 
+**方法规格 · `RelevancyEvaluator`**（javap 实证：spring-ai-client-chat-2.0.0）——上面 builder 链的完整方法集：
+
+| 成员 | 签名 | 语义 |
+|------|------|------|
+| `builder()` | 静态方法，无参 | 返回 `RelevancyEvaluator$Builder` |
+| `Builder.chatClientBuilder(ChatClient.Builder)` | 必填 | 注入用于 LLM-as-Judge 评审的客户端构建器 |
+| `Builder.promptTemplate(PromptTemplate)` | 可选 | 替换内置评审 Prompt 模板（内置模板含 `question`/`context` 变量）——校准 Judge 偏差的抓手 |
+| `Builder.build()` | — | 构建评估器；另有直连构造器 `new RelevancyEvaluator(ChatClient.Builder)` 等价于只设 chatClientBuilder |
+| `evaluate(EvaluationRequest)` | 继承 `Evaluator` | 返回 `EvaluationResponse` |
+
 ### 4.2 FactChecking Evaluator（事实核查）
 
 评估回答是否忠实于检索上下文（检测幻觉）：
@@ -287,6 +310,17 @@ if (!factResult.isPass()) {
     logger.warn("检测到幻觉: {}", factResult.getFeedback());
 }
 ```
+
+**方法规格 · `FactCheckingEvaluator`**（javap 实证：spring-ai-client-chat-2.0.0）——与 `RelevancyEvaluator` 同族但入口不同，注意它的 `builder` 是**带参静态工厂**、构造器是 protected：
+
+| 成员 | 签名 | 语义 |
+|------|------|------|
+| `builder(ChatClient.Builder)` | 静态工厂（带参） | 唯一推荐入口，返回 `FactCheckingEvaluator$Builder` |
+| `Builder.chatClientBuilder(ChatClient.Builder)` | 与工厂参数等价 | 同上，链上可再覆盖 |
+| `Builder.evaluationPrompt(String)` | 可选 | 自定义逐句核对用的评估 Prompt（默认为内置 minicheck 风格模板） |
+| `Builder.build()` | — | 构建评估器 |
+| `forBespokeMinicheck(ChatClient.Builder)` | 静态工厂 | 按定制 minicheck 模板直建（内部走 protected 双参构造器） |
+| `evaluate(EvaluationRequest)` | 继承 `Evaluator` | 返回 `EvaluationResponse` |
 
 ### 4.3 批量评估管线
 
@@ -422,6 +456,15 @@ public class AgentMonitoringAspect {
     }
 }
 ```
+
+**方法规格 · `MeterRegistry` 在线监控两件套**（javap 实证：micrometer-core-1.17.0，`io.micrometer.core.instrument.MeterRegistry`）——上面 AOP 切面记延迟与错误用的方法：
+
+| 调用链 | 签名 | 语义 |
+|--------|------|------|
+| `timer(String name, String... tags)` | 返回 `Timer` | 按名字 + 标签键值对取（或建）计时器；`timer("agent.request", "endpoint", endpoint)` 即 2 个 tag |
+| `Timer.record(long, TimeUnit)` | void（另有 `record(Duration)` / `record(Runnable)` 重载） | 记一次耗时样本，产出 P99/均值等分布统计 |
+| `counter(String name, String... tags)` | 返回 `Counter` | 按名字 + 标签取（或建）计数器 |
+| `Counter.increment()` | void（另有 `increment(double)`） | 计数 +1 |
 
 ### 5.2 离线评估报告
 
@@ -710,6 +753,14 @@ graph TB
 | **A/B 测试** | 确定性分流 + 统计显著性检验 |
 | **回归测试** | 固定测试集 + CI 集成 |
 | **评测集资产治理** | 版本化 + badcase 入集闸门 + 漂移监控 + 标注治理 |
+
+### 合上书自测
+
+1. `EvaluationRequest` 的三参构造器参数顺序是什么？`EvaluationResponse.getScore()` 的返回类型是 `float` 还是 `Float`——这决定了自定义评估器包装结果时怎么传值？
+2. 三种反思策略（Self-Critique / Cross-Review / Tool-Verified）的成本倍数与可靠性排序是什么？"改进递减"停止条件解决的是哪两种条件都拦不住的什么问题？
+3. `RelevancyEvaluator$Builder` 与 `FactCheckingEvaluator$Builder` 各自的可选方法是什么？想自定义 Judge 的评审 Prompt，两个类分别调哪个方法？
+4. 评测集为什么必须进 Git 版本化？没有版本号时，回归门禁的阈值会遭遇什么"说不清"？
+5. badcase 入集的两条铁律（只增不减 / 先修后入）各防的是哪种真实作弊或失效场景？
 
 **下一篇**：[38-Agent 性能优化](04-Agent性能优化.md) — 批量推理、并行工具调用、流式 + 缓存、虚拟线程。
 

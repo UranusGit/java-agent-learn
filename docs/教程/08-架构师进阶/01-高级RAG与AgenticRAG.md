@@ -167,6 +167,16 @@ public class GraphRagRetriever {
 }
 ```
 
+> ⚠ **实证警示**：上面第 2 步的 `graph.findRelated(entity, maxHops=3)` 是**不合法的 Java 写法**——Java 没有具名参数，`maxHops=3` 是赋值表达式，若局部未声明 `maxHops` 变量会直接编译报错。真实写法就是把 `3` 作为普通实参传入：`graph.findRelated(entity, 3)`（`GraphRepository` 为本篇自建的接口，方法签名自定）。照抄时请按此修正。
+
+**方法规格 · `SearchRequest.Builder`（本篇用到的方法）**（javap 实证：spring-ai-vector-store-2.0.0）——§2.4 与 §3.4 都用它构建向量检索请求；完整六方法表与默认值见 [00-上下文工程 §2.2]：
+
+| 方法 | 参数类型 | 本篇用法 |
+|------|---------|---------|
+| `query(String)` | String | 用户 Query 或重写后的检索 Query |
+| `topK(int)` | int | §2.4 取 5；§3.4 取 `candidateK`（finalTopK × 4，给 Reranker 留余量） |
+| `build()` | — | 构建不可变请求；`similaritySearch` 返回 `List<Document>`，无命中为空列表 |
+
 ### 2.5 GraphRAG 适用边界
 
 | 场景 | 是否推荐 GraphRAG | 原因 |
@@ -390,6 +400,19 @@ public class AgenticRagConfig {
     }
 }
 ```
+
+**注解规格 · `@Tool` / `@ToolParam` 全部属性**（javap 实证：spring-ai-model-2.0.0，`org.springframework.ai.tool.annotation.Tool` / `ToolParam`）——上面三个检索工具类的方法将标注这两个注解，属性一个不多一个不少：
+
+| 注解属性 | 类型 | 默认值 | 含义 |
+|---------|------|--------|------|
+| `@Tool.name()` | String | `""`（缺省时取方法名） | 工具名，原样作为 `tools[].function.name` 发给 API——只允许字母数字下划线中划线，禁止点号 |
+| `@Tool.description()` | String | `""` | 工具描述，LLM 靠它决定何时调用——Agentic RAG 中多工具并存时，描述质量直接决定路由准确率 |
+| `@Tool.returnDirect()` | boolean | `false` | `true` 时该工具返回值直接作为最终回复，不再回传 LLM 二次加工 |
+| `@Tool.resultConverter()` | `Class<? extends ToolCallResultConverter>` | 默认转换器 | 工具返回值到文本的转换器，自定义返回格式时替换 |
+| `@ToolParam.required()` | boolean | `true` | `false` 时该参数从 JSON Schema 的 required 列表移除，LLM 可省略 |
+| `@ToolParam.description()` | String | `""` | 参数描述，与工具描述同理喂给 LLM |
+
+顺带印证上面注释里的说法：`defaultTools(Object...)` 真实存在（`ChatClient.Builder`，javap 实证），负责把 `@Tool` 对象扫描注册为 `ToolCallback`；真正驱动"多轮工具执行循环"的是 `ToolCallingAdvisor`（真实类，`org.springframework.ai.chat.client.advisor` 包，同时实现 `CallAdvisor` 与 `StreamAdvisor`）——两段机制合起来才是 Agentic RAG 的"自主调用检索工具"。
 
 ### 4.4 Agentic RAG 的反思机制
 
@@ -639,6 +662,14 @@ graph LR
 | **Agentic RAG** | Agent 自主决策检索策略，反思 + 多轮 |
 | **自适应检索** | 按 Query 复杂度路由到不同管线 |
 | **调优顺序** | 召回 → 排序 → 多跳 → 自适应 |
+
+### 合上书自测
+
+1. RRF 融合公式 `score(d) = Σ 1/(k + rank_i(d))` 中，`k=60` 起什么作用？把 k 调成 1，头部文档和尾部文档的分差会怎么变？
+2. Bi-Encoder 与 Cross-Encoder 的分工边界是什么？为什么"先粗筛后精排"而不是全量 Cross-Encoder？
+3. `@Tool` 的四个属性分别是什么？`returnDirect()` 设为 `true` 对 Agentic RAG 的反思循环意味着什么（提示：答案不再回 LLM，就没有"评估充分性"的机会了）？
+4. Agentic RAG 的反思循环里，哪三个终止条件缺一不可？漏掉 `MAX_ITERATIONS` 会发生什么？
+5. 调优路径为什么规定"召回 → 排序 → 多跳 → 自适应"的顺序？跳过前两步直接上 GraphRAG 会掩盖什么问题？
 
 **下一篇**：[36-Agent 工作流编排](02-Agent工作流编排.md) — DAG 工作流、条件分支与循环、状态机 vs 工作流选型。
 
