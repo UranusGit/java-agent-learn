@@ -105,6 +105,14 @@ Redis 是内存库——没有过期时间的 key 是**潜在内存泄漏**。�
 2. **"周期性归零"用"日期进 key + 过期自然归零"替代定时任务**——配额 key 拼 `yyyymmdd`（02 篇 test06），跨天新 key 自然从零开始，旧 key 过期自动回收；
 3. **永生 key 只留给"真真相源"**——需要永久保存的数据，真相在数据库，Redis 里只放带 TTL 的缓存副本；Redis 里一个永生 key 都没有，才是健康形态。
 
+纪律 1 举手的那三个 TTL 方法，完整规格在此备查（`ReactiveRedisOperations`，javap + sources javadoc 实证）：
+
+| 方法签名 | 返回类型 | 语义与边界 |
+|---|---|---|
+| `expire(K, Duration)` | `Mono<Boolean>` | 对**已存在**的 key 设相对过期；key 不存在 = false（02 篇 §4 排查"先 add 再 expire"即此） |
+| `expireAt(K, Instant)` | `Mono<Boolean>` | 绝对时间点过期（"当天 23:59 失效"类需求） |
+| `getExpire(K)` | `Mono<Duration>` | 查剩余 TTL；**无 TTL = `Duration.ZERO`、key 不存在 = 空 Mono**（javadoc 实证）——注意不是数字秒，转换用 `map(Duration::toSeconds)` |
+
 **"永生 key" 自检**（线上巡检命令，逐个盘问：这个 key 凭什么永生？）：
 
 ```bash

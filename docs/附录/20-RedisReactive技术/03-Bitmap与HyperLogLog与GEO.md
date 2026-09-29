@@ -45,6 +45,8 @@
 // 另有 bitField / bitOp / bitPos 同在底座、同不在模板层
 ```
 
+> **⚠ 实证警示（javap 复核修正，原文保留）**：上行注释把 bitField 一并归入"同不在模板层"——对 4.1.0 jar 复核后 **bitField 是例外**：`ReactiveValueOperations` 上**有** `Mono<List<Long>> bitField(K key, BitFieldSubCommands subCommands)`（BITFIELD 在模板层直用，无需逃生口；参数组装类 `BitFieldSubCommands` 的链式 API 用前请照铁律 0 先 javap）。**bitCount / bitPos 确实不在模板层**——正文"逃生口"路线对这两个命令完全成立。
+
 从模板到底座的桥就是逃生口（javap 实证）：
 
 ```java

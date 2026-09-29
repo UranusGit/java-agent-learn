@@ -76,6 +76,18 @@ flowchart LR
 | `sentinel.*` / `cluster.*` | — | 哨兵/集群拓扑（§5），平时留空 |
 | `lettuce.pool.*` | — | 连接池参数（默认**共享连接不池化**，15 篇深化专题展开） |
 
+上表的**键名与字段类型**（javap + sources 实证 `DataRedisProperties`；yaml 键名 = 字段名的中划线形式，`Duration` 型字段 yaml 直接写 `2s`/`500ms` 字面量）：
+
+| 配置项（`spring.data.redis.*`） | 类型 | 默认 |
+|---|---|---|
+| `host` / `port` | `String` / `int` | `"localhost"` / `6379`（sources 字段初始化值实证） |
+| `database` | `int` | `0` |
+| `username` / `password` / `client-name` | `String` | — |
+| `url` | `String` | — |
+| `timeout` / `connect-timeout` | `java.time.Duration` | —（`timeout` 未配时命令超时落 Lettuce 默认 60s，08 篇 §3 展开） |
+| `sentinel.*` / `cluster.*` / `masterreplica.*` / `ssl.*` | 嵌套配置类（`Sentinel` / `Cluster` / `Masterreplica` / `Ssl`） | — |
+| `lettuce.shutdown-timeout` / `lettuce.pool.*` | `java.time.Duration` / `Pool` 嵌套类 | 15 篇展开 |
+
 其余字段（`ssl`/`client-name`/`cluster.refresh` 等）以本地实证为准：`javap -classpath spring-boot-data-redis-4.1.0.jar org.springframework.boot.data.redis.autoconfigure.DataRedisProperties`——网上教程罗列的键名，对不上的都是别的版本的东西。
 
 **对照你盘上的真实配置**（[00 篇 §2.3] 的 application-test20.yaml）：
