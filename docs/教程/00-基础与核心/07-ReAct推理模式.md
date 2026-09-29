@@ -181,6 +181,24 @@ public class TravelTools {
 }
 ```
 
+**`@Tool` / `@ToolParam` 注解全部属性**（`org.springframework.ai.tool.annotation`，javap 实证含注解默认值）——这张表回答"两个注解一共有哪些属性、不写时默认是什么"：
+
+`@Tool`（标在方法上，声明一个可被 LLM 调用的工具）：
+
+| 属性 | 类型 | 默认值 | 作用 |
+|------|------|--------|------|
+| `name()` | `String` | `""`（空则取 Java 方法名） | 工具名，原样作为 `tools[].function.name` 发给模型；各供应商普遍校验 `^[a-zA-Z0-9_-]+$`，**禁止点号**，层级分隔用中划线 |
+| `description()` | `String` | `""` | 工具描述——LLM 选择工具的唯一依据，ReAct 循环选错工具多半是它没写清 |
+| `returnDirect()` | `boolean` | `false` | `true` 时该工具返回值直接作为最终回复，不再回喂 LLM（结束循环） |
+| `resultConverter()` | `Class<? extends ToolCallResultConverter>` | `DefaultToolCallResultConverter.class` | 工具返回值 → 文本的转换器 |
+
+`@ToolParam`（标在工具方法参数上，2.0.0 只有以下两个属性——没有 `value()`）：
+
+| 属性 | 类型 | 默认值 | 作用 |
+|------|------|--------|------|
+| `description()` | `String` | `""` | 参数描述，进入工具 JSON Schema 的参数说明 |
+| `required()` | `boolean` | `true` | 参数是否必填（默认必填；可选参数显式标 `required = false`） |
+
 ```java
 // Spring AI 2.0.0 — 注册工具后，ToolCallingAdvisor 自动实现 ReAct 循环
 @Bean
@@ -272,6 +290,14 @@ spring:
 
 > **注意**：2.0.0 没有 `max-iterations` 配置键——工具循环由 `ToolCallingAdvisor`（持 `ToolCallingManager`）驱动，一直执行到模型不再返回工具调用为止。要**硬性限制轮次**，需要在系统提示里约定尝试上限（如上例），或自定义一个守卫 Advisor（见 §3.5），或在 `ToolCallingAdvisor.builder().toolCallingManager(...)` 处注入带轮次上限的自定义 `ToolCallingManager`。
 
+**`spring.ai.chat.client` 配置键规格**（绑定类 `ChatClientBuilderProperties`，前缀与默认值经 javap 字节码实证）——这张表回答"这三个键的类型、默认值、生效位置"：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|--------|------|--------|------|
+| `spring.ai.chat.client.enabled` | `boolean` | `false` | 顶层开关：是否自动装配 `ChatClient.Builder` |
+| `spring.ai.chat.client.tool-calling.enabled` | `boolean` | `true` | 自动把 `ToolCallingAdvisor` 挂进每个 ChatClient 的 Advisor 链（ReAct 循环的来源，默认就开着） |
+| `spring.ai.chat.client.tool-calling.advisor-order` | `int` | `-2147483348`（=`Ordered.HIGHEST_PRECEDENCE + 100`，接近最优先） | 自动装配的 `ToolCallingAdvisor` 在链中的顺序 |
+
 ### 3.5 自定义 ReAct Advisor
 
 如果需要更细粒度地控制 ReAct 循环（比如在每一步加入日志、审批、条件终止），可以实现自定义 Advisor：
@@ -334,6 +360,29 @@ public class ReActControlAdvisor implements CallAdvisor {
     }
 }
 ```
+
+上面示例涉及的三个 API 规格（javap 实证）——这张表回答"自定义 CallAdvisor 到底要实现什么、ChatClientRequest 能改哪些"：
+
+**`CallAdvisor` 接口**（`org.springframework.ai.chat.client.advisor.api`）：
+
+| 成员 | 签名 | 来源 | 语义 |
+|------|------|------|------|
+| `adviseCall` | `ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain)` | `CallAdvisor` 声明（唯一抽象方法） | 拦截一次调用：处理 `request` 后必须 `chain.nextCall(request)` 把控制权交给链上下一个 Advisor |
+| `getName` | `String getName()` | 父接口 `Advisor` | Advisor 名称（观测/日志标识） |
+| `getOrder` | `int getOrder()` | 父接口 `Ordered`（Spring 核心） | 链中顺序，值越小越先执行 |
+
+**`ChatClientRequest`**（`record`，`org.springframework.ai.chat.client`，两个成员就是 `prompt` 与 `context`）：
+
+| 方法 | 签名 | 语义 |
+|------|------|------|
+| `prompt()` | `Prompt prompt()` | 读取当前 Prompt（含 system/user 消息） |
+| `context()` | `Map<String, Object> context()` | 请求级上下文——跨 Advisor 传状态就放这里（WebFlux 下禁止用 ThreadLocal 的替代品） |
+| `builder()` / `mutate()` | `ChatClientRequest.Builder` | 以当前值为初值开一个构建器，改完 `build()` 出新实例（record 不可变，改写必经此路） |
+| `copy()` | `ChatClientRequest copy()` | 复制一份 |
+
+`ChatClientRequest.Builder` 的方法：`prompt(Prompt)`、`context(Map<String,Object>)`、`context(String key, Object value)`（单键写入，示例中步数计数用的就是它）、`build()`。
+
+配套用到的 `Prompt` 方法：`augmentSystemMessage(Function<SystemMessage, SystemMessage>)`（对系统消息做函数式改写，返回新 `Prompt`）与 `getContents()`（把 Prompt 内容拼为字符串）；`SystemMessage.mutate().text(...).build()` 是构建新系统消息的链式写法。
 
 > **遇到阻塞？→ [教程 01-WebFlux与响应式编程/03-Sinks详解 链与拦截器]**：Advisor 的完整生命周期、order 机制、自定义 Advisor 的详细写法。
 
@@ -694,6 +743,15 @@ public class CustomerServiceController {
 | **循环终止** | LLM 输出 Final Answer / 达到最大步数 / Token 超限 |
 | **成本控制** | 限制最大步数（§3.4/§3.5）、优化 Prompt 减少不必要循环、批量化工具调用 |
 | **vs Plan-and-Execute** | ReAct 适合探索性任务，Plan-and-Execute 适合可预知的线性任务 |
+
+### 合上书自测
+
+1. `@Tool` 注解一共有几个属性？`returnDirect()` 设为 `true` 对 ReAct 循环意味着什么？
+2. `@ToolParam` 有哪两个属性？哪个控制"这个参数是否必填"，默认值是什么？
+3. `spring.ai.chat.client.tool-calling.enabled` 不配置时的默认值是什么？这解释了为什么"不挂任何 Advisor 也有 ReAct 循环"——为什么？
+4. 为什么 2.0.0 没有硬性限制工具循环轮次的配置键？三种替代限制手段分别是什么？
+5. `ChatClientRequest` 的步数计数为什么必须放 `context()` 而不能用 ThreadLocal？`context(String, Object)` 这个方法在哪个类上？
+6. 自定义 `CallAdvisor` 必须实现哪三个方法？各自来自哪个接口？
 
 **下一篇**：[08-Plan-and-Execute 模式](08-Plan-and-Execute模式.md) — 先规划再执行，适合步骤明确的复杂任务。
 

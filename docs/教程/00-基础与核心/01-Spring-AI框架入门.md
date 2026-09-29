@@ -142,6 +142,21 @@ spring:
 | `model` | 模型名称，DeepSeek 用 `deepseek-chat`，OpenAI 用 `gpt-4o` 等 |
 | `temperature` | 0=最确定（适合代码生成），1=最随机（适合创意写作） |
 
+**配置键规格表**（javap 实证：`OpenAiCommonProperties.CONFIG_PREFIX = "spring.ai.openai"`、`OpenAiChatProperties.CONFIG_PREFIX = "spring.ai.openai.chat"`，spring-ai-autoconfigure-model-openai-2.0.0）。这张表回答"这两个前缀下还有哪些键、类型与默认值是什么、不配会怎样"：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|--------|------|--------|------|
+| `spring.ai.openai.api-key` | String | 无默认（字段 nullable） | API 密钥；缺失时请求在鉴权阶段失败，必须 `${ENV_VAR}` 注入 |
+| `spring.ai.openai.base-url` | String | 无默认（字段 nullable） | 服务地址；接 DeepSeek 等兼容端点必须显式设置 |
+| `spring.ai.openai.timeout` | Duration | `60s`（常量 `DEFAULT_TIMEOUT`） | HTTP 请求超时 |
+| `spring.ai.openai.max-retries` | int | `3`（常量 `DEFAULT_MAX_RETRIES`） | 传输层自动重试次数 |
+| `spring.ai.openai.chat.model` | String | OpenAI SDK 的 `ChatModel.GPT_5_MINI`（源码 `DEFAULT_CHAT_MODEL`） | 模型名 |
+| `spring.ai.openai.chat.temperature` | Double | null（不发送该参数，由服务端默认行为生效） | 采样温度 |
+| `spring.ai.openai.chat.max-tokens` | Integer | null | 最大输出 Token |
+| `spring.ai.openai.chat.top-p` | Double | null | 核采样阈值 |
+
+> 前缀 `spring.ai.openai` 下还有 `credential`/`organization-id`/`proxy`/`custom-headers`/`connection-pool-metrics-enabled` 等连接项，`spring.ai.openai.chat` 下还有 `n`/`seed`/`stop`/`user`/`parallel-tool-calls`/`reasoning-effort` 等 20 余个选项键——均可在 `OpenAiChatProperties`（javap）中核对，用到时再查。
+
 ### 2.3 第一个 AI 应用
 
 ```java
@@ -180,6 +195,22 @@ public class ChatController {
     }
 }
 ```
+
+**规格卡 · `ChatClient.Builder`**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"Builder 上能配哪些默认值、每个方法有几种重载"——上面代码用到的 `defaultSystem`/`build` 只是其中两个：
+
+| 方法 | 重载数 | 作用 |
+|------|--------|------|
+| `defaultSystem(...)` | 4：`String` / `Resource` / `Resource, Charset` / `Consumer<PromptSystemSpec>` | 默认 System Message |
+| `defaultUser(...)` | 4：同上四种形态 | 默认 User Message |
+| `defaultOptions(ChatOptions.Builder)` | 1 | 默认模型选项（2.0.0 收 Builder，如 `OpenAiChatOptions.builder()`，不带 `.build()`） |
+| `defaultAdvisors(...)` | 3：`Advisor...` / `Consumer<AdvisorSpec>` / `List<Advisor>` | 默认 Advisor 链 |
+| `defaultTools(Object...)` | 1 | 默认工具（挂 `@Tool` 的对象） |
+| `defaultToolCallbacks(...)` | 3：`ToolCallback...` / `List` / `ToolCallbackProvider...` | 默认 ToolCallback |
+| `defaultToolContext(Map)` | 1 | 默认工具上下文数据 |
+| `defaultTemplateRenderer(TemplateRenderer)` | 1 | 默认模板渲染器（默认 StringTemplate） |
+| `build()` | — | 构建 `ChatClient`（之后不可再改 Builder） |
+
+`ChatClient` 还有静态工厂 `create(chatModel)`（1/2/4 参，裸创建）与 `builder(chatModel)`（1/4/5 参，可指定 ObservationRegistry 等）——自动配置注入的 `ChatClient.Builder` 已带可观测性，业务代码统一走注入这条路。
 
 启动后测试：
 
@@ -287,6 +318,23 @@ Flux<String> stream = chatClient.prompt()
     .content();
 ```
 
+**规格卡 · `prompt()` 调用链**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"`prompt()` 返回的规格对象上能挂哪些东西"——上面 6 段示例覆盖了其中 5 个：
+
+`chatClient.prompt()` 返回 `ChatClient.ChatClientRequestSpec`，链上可用方法：
+
+| 方法 | 作用 | 终止/继续 |
+|------|------|-----------|
+| `user(...)` / `system(...)` | 追加 user / system 消息（各 4 种重载） | 继续链 |
+| `tools(Object...)` / `toolCallbacks(...)` | 注册工具（`@Tool` 对象 / `ToolCallback`） | 继续链 |
+| `advisors(Consumer<AdvisorSpec>)` | 调用级 Advisor 与参数（如 Memory 的 `CONVERSATION_ID`） | 继续链 |
+| `options(ChatOptions.Builder)` | 调用级覆盖模型选项 | 继续链 |
+| `messages(Message...)` | 直接追加消息对象 | 继续链 |
+| `templateRenderer(TemplateRenderer)` | 替换本次调用的模板渲染器 | 继续链 |
+| `call()` | 同步执行 → 返回 `CallResponseSpec`（`.content()`/`.chatResponse()`/`.entity(...)`） | **终止** |
+| `stream()` | 流式执行 → 返回 `StreamResponseSpec`（`.content()`/`.chatResponse()`） | **终止** |
+
+`call()` 与 `stream()` 是链上唯二的"出口"——之后取值方法的完整参数表见 [教程 00-基础与核心/02-ChatClient与对话模型 §5]。
+
 ### 3.3 Advisor 链：一切增强的基石
 
 Advisor 是 Spring AI 最核心的架构模式。所有增强能力（记忆、RAG、工具调用、日志、审计）都通过 Advisor 实现。
@@ -370,7 +418,105 @@ spring:
           log-completion: true   # 记录回复内容（生产环境慎用）
 ```
 
+两个键**默认都是 `false`**（javap 实证：`ChatClientBuilderProperties.Observations`，配置前缀 `spring.ai.chat.client.observations`）——只有显式设为 `true` 才把 Prompt/回复全文记入观测数据，生产环境开启前先评估敏感信息合规风险。
+
 > **遇到阻塞？→ [教程 04-企业级架构主干/02-全链路可观测性]**：全链路 Trace、gen_ai 语义约定、OTel 集成。
+
+### 3.5 经典案例：从 demo 到企业形态（§2.3 的进化）
+
+§2.3 的 `ChatController` 把 client 装配、system 提示、端点全挤在一个类里——demo 够用，企业里会撞上三堵墙：client 配置散落难维护、LLM 调用必遇 429/超时却无兜底、多个场景共用一个 client 互相污染。经典形态是把**装配收口到配置类、端点只做参数转换与流式输出**：
+
+```java
+// src/main/java/com/example/ai/config/AgentClientConfig.java
+// 为什么集中装配：client 的 system/options 是全局策略，收口到配置类 = 策略一处可改、多场景互不污染
+package com.example.ai.config;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+
+@Configuration
+public class AgentClientConfig {
+
+    // 面向用户对话的 client：@Primary 让"直接注入 ChatClient"拿到它
+    @Bean
+    @Primary
+    ChatClient chatClient(ChatClient.Builder builder) {
+        return builder
+                .defaultSystem("你是企业知识助手，只基于公司文档回答，不确定时明确告知用户。")
+                .build();
+    }
+
+    // 面向审查场景的 client：温度 0 保证判定稳定——同一 Builder 注入两次，各自 build 互不影响
+    @Bean
+    ChatClient reviewClient(ChatClient.Builder builder) {
+        return builder
+                .defaultSystem("你是代码审查官，只输出问题清单，按严重程度排序。")
+                .defaultOptions(OpenAiChatOptions.builder()
+                        .temperature(0.0))   // 2.0.0：defaultOptions 收 Builder，不带 .build()
+                .build();
+    }
+}
+```
+
+```java
+// src/main/java/com/example/ai/controller/AgentController.java
+// 端点职责收敛：只做参数转换 + SSE 输出；稳定性策略（重试/兜底）在流上声明
+package com.example.ai.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.util.retry.Retry;               // ★ 本步新增：限流退避重试
+
+import java.time.Duration;
+
+@RestController
+public class AgentController {
+
+    private final ChatClient chatClient;
+
+    // 注入 @Primary 的对话 client；审查端点另注入 reviewClient（参数名匹配 Bean 名）
+    public AgentController(ChatClient chatClient) {
+        this.chatClient = chatClient;
+    }
+
+    // SSE 流式 + 指数退避重试 + 兜底文案：生产里 429/网络抖动是必答题不是选修
+    @GetMapping(value = "/agent/stream", produces = "text/event-stream")
+    public Flux<ServerSentEvent<String>> stream(@RequestParam String question) {
+        return chatClient.prompt()
+                .user(question)
+                .stream()
+                .content()
+                // 429/503 类瞬时错误退避重试 2 次（1s 起步翻倍），耗尽后才走兜底
+                .retryWhen(Retry.backoff(2, Duration.ofSeconds(1)))
+                .map(chunk -> ServerSentEvent.<String>builder().data(chunk).build())
+                // 兜底文案替代异常堆栈：用户看到的是"稍后重试"，不是 500 白页
+                .onErrorResume(e -> Flux.just(ServerSentEvent.<String>builder()
+                        .data("（服务繁忙，请稍后重试）").build()));
+    }
+}
+```
+
+✅ 立即验证（替换 §2.3 的类后重启）：
+
+```bash
+curl -N "http://localhost:8080/agent/stream?question=一句话介绍Spring AI"
+# 预期输出（SSE 逐帧，data: 后每帧一小段文本）：
+# data:Spring
+# data: AI
+# data: 是
+# data: Spring
+# data: 官方的
+# ...
+```
+
+一行失败排查：连不上报 `401` → 环境变量 `DEEPSEEK_API_KEY` 没生效（`echo $DEEPSEEK_API_KEY` 检查）；报 404 → `base-url` 少了或多了 `/v1` 路径。
 
 ---
 
@@ -417,6 +563,18 @@ spring:
 | **抽象层** | ChatModel / VectorStore / EmbeddingModel 等接口，切换实现改配置 |
 | **WebFlux** | 流式响应的基石，`Flux<String>` 逐 token 推送 |
 | **可观测性** | Micrometer 原生，Metrics + Traces + gen_ai 语义约定 |
+
+---
+
+## 7. 合上书自测
+
+不看正文，口头回答（答不上来就翻回对应小节）：
+
+1. `spring.ai.openai.timeout` 和 `spring.ai.openai.max-retries` 不配置时默认是多少？（§2.2 配置键规格表）
+2. `ChatClient.Builder` 的 `defaultSystem(...)` 一共有几种重载？要从 classpath 文件加载 system 提示该用哪个？（§2.3 规格卡）
+3. `prompt()` 返回的链式规格上，哪两个方法是"出口"？它们各自返回什么？（§3.2 规格卡）
+4. 为什么企业形态要把 client 装配收口到 `@Configuration` 类，而不是在 Controller 里现场 build？（§3.5）
+5. `spring.ai.chat.client.observations.log-prompt` 默认开还是关？生产环境开它要权衡什么？（§3.4）
 
 **下一篇**：[02-ChatClient 与对话模型](02-ChatClient与对话模型.md) — 深入 ChatClient API、Prompt 工程、SystemMessage。
 

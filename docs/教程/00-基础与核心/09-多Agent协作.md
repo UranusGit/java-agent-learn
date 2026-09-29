@@ -290,6 +290,16 @@ String answer = techAgent.prompt()
         .content();
 ```
 
+**请求级 `options(...)` 规格**（javap 实证）——这张表回答"options 到底收什么类型、与 defaultOptions 差在哪"：
+
+| 方法 | 签名 | 语义 |
+|------|------|------|
+| 请求级覆盖 | `ChatClientRequestSpec options(B optionsBuilder)`（`B extends ChatOptions.Builder`，声明在 `ChatClient.ChatClientRequestSpec`） | **收 Builder**（如 `OpenAiChatOptions.builder().model(...)`，不 `.build()`）；只作用于本次请求 |
+| 客户端默认 | `Builder defaultOptions(ChatOptions.Builder optionsBuilder)`（声明在 `ChatClient.Builder`） | 同样收 Builder；作用于该 ChatClient 的所有请求 |
+| 模型名 | `OpenAiChatOptions$Builder model(String model)`（继承自 `DefaultChatOptionsBuilder`，返回 Builder 支持链式） | 覆盖本次请求使用的模型名——Router/专家分档的落点 |
+
+合并机制：请求级 options 与客户端/模型默认 options 在调用期经 `combineWith(ChatOptions.Builder)`（`ChatOptions` 构建器上的契约方法，javap 实证）合并——工程上只需把"要覆盖的字段"（如 `model`）显式写进请求级 Builder，未覆盖字段沿用默认。
+
 **组合方式二：双 Provider、双 ChatClient**（Router 与专家分属不同供应商，如 Router 走本地小模型、专家走云端强模型）。此时要手工构建第二个 `ChatModel`，两个 `ChatClient` 各自绑定：
 
 ```java
@@ -312,6 +322,21 @@ ChatClient routerClient(OpenAIClient lowCostClient) {   // 本地/便宜供应�
     return ChatClient.builder(cheapModel).build();
 }
 ```
+
+第二个 `ChatModel` 构建链涉及的 API 规格（javap 实证）——这张表回答"手工造第二个模型/客户端时各构建器吃什么"：
+
+**`OpenAiChatModel.Builder`**（`org.springframework.ai.openai`，全部方法）：
+
+| 方法 | 参数类型 | 作用 |
+|------|---------|------|
+| `openAiClient(OpenAIClient)` | `com.openai.client.OpenAIClient` | 同步官方 SDK 客户端（必填其一） |
+| `openAiClientAsync(OpenAIClientAsync)` | `com.openai.client.OpenAIClientAsync` | 异步形态客户端（与上面二选一） |
+| `options(OpenAiChatOptions)` | `OpenAiChatOptions` **完整实例** | 该模型的默认选项——注意这里收 `.build()` 之后的实例，与 ChatClient 链上收 Builder 的 `options(...)` 不同 |
+| `toolCallingManager(ToolCallingManager)` | `ToolCallingManager` | 工具执行管理器（不设用默认实现） |
+| `observationRegistry(...)` / `meterRegistry(...)` | 观测/指标注册表 | 可观测性装配 |
+| `build()` | — | 构建 `OpenAiChatModel` |
+
+**`ChatClient.builder(ChatModel)`**：静态方法（同族还有 `create(ChatModel)` 直接建不经过 Builder、以及带 `ObservationRegistry`/观测约定的重载）——返回 `ChatClient.Builder` 后接 `.defaultSystem(...)`/`.defaultTools(...)`/`.build()`，与自动装配注入的 `ChatClient.Builder` 用法完全一致。starter 只自动装配**一个** `ChatClient.Builder`；第二个起要么像这样手工构建，要么自己声明多个 Bean 用 `@Qualifier` 区分。
 
 注意 starter 只自动装配一个 `ChatClient.Builder`；第二个起需要自己构建（或用 `@Qualifier` 区分多个 Bean）。多模型编排的完整企业版（供应池、故障切换、按租户选型）在 [教程 08-架构师进阶/10-多模型协作与供应策略] 展开。
 
@@ -990,6 +1015,16 @@ public class MultiAgentMemory {
 }
 ```
 
+上面"独立记忆空间"涉及的 API 规格（javap 实证）——这张表回答"conversationId 从哪传、键名常量到底叫什么"：
+
+| API | 签名/定义 | 语义 |
+|-----|----------|------|
+| `ChatMemory.CONVERSATION_ID` | `public static final String CONVERSATION_ID = "chat_memory_conversation_id"`（`org.springframework.ai.chat.memory.ChatMemory` 常量） | 请求参数里传递会话 ID 的**约定键名**——记忆 Advisor 从请求 context 读这个键来区分会话 |
+| 请求级传参 | `ChatClientRequestSpec advisors(Consumer<AdvisorSpec> consumer)` | 链式调用 `.advisors(spec -> spec.param(...))` 的入口 |
+| 参数写入 | `AdvisorSpec param(String key, Object value)`（同接口还有 `params(Map)`） | 把键值对放进请求 context——`ChatMemory.CONVERSATION_ID` 就是典型的 key |
+
+所以 `"sales-" + sessionId` 这样的值拼出的是**会话 ID 的值**，而键名固定用 `ChatMemory.CONVERSATION_ID` 常量（手写字符串 `"chat_memory_conversation_id"` 能跑但失去编译期检查）。
+
 > → [教程 00-基础与核心/04-记忆与会话管理]：ChatMemory 的完整机制、短期 vs 长期记忆。
 
 ---
@@ -1369,6 +1404,15 @@ public class TravelOrchestrator {
 | **多模型组合** | Router 用便宜模型按请求切换，专家用强模型——ChatOptions 分档 |
 | **安全边界** | 消息标界防间接注入、Agent 信任分级、工具权限构建期定死 |
 | **管控分离** | 管理面（策略/监控/注册）与数据面（Agent执行）分离 |
+
+### 合上书自测
+
+1. `ChatClient.prompt().options(...)` 收的是 Builder 还是完整实例？`OpenAiChatModel.builder().options(...)` 呢？两者为什么不同？
+2. 多 Agent 场景用 `ChatMemory.CONVERSATION_ID` 传会话 ID 时，键名常量的字面值是什么？为什么推荐用常量而不是手写字符串？
+3. 中心化编排的 Router 输出意料之外的部门名时，系统的最后防线是什么？路由不确定的兜底如何分级？
+4. 事件驱动的"请求-应答配对"靠什么字段完成？发起方等待结果有哪两种模式、各自适用什么主链路？
+5. 三个协作拓扑各自最致命的短板是什么（单点故障/不可控/延迟高）？选型决策树的第一个判据是什么？
+6. `DelegationContext` 为什么要"入口创建、随链传递"而不用 ThreadLocal？两道循环检测闸门分别查什么？
 
 **下一篇**：[10-SSE 流式通信](../02-SpringAI核心机制/06-SSE流式通信.md) — WebFlux + ChatClient.stream() 的流式响应实现。
 

@@ -180,6 +180,24 @@ sequenceDiagram
 
 LLM 自己**不执行**工具——它只是"决定"调用哪个工具、传什么参数。实际执行由你的 Java 代码完成，结果再发回给 LLM 做最终总结。
 
+**规格卡 · `@Tool` / `@ToolParam`**（javap 实证，spring-ai-model-2.0.0）。这张表回答"这两个注解一共有哪几个属性、不写会怎样"——概念篇先给全貌，逐属性的设计细节在 [教程 00-基础与核心/03-工具调用 §3] 展开：
+
+`@Tool`（标注在工具方法上），全部 4 个属性：
+
+| 属性 | 类型 | 默认值 | 作用 |
+|------|------|--------|------|
+| `name()` | String | `""` | 工具名；**缺省时取 Java 方法名**。该值会原样作为 `tools[].function.name` 发给 LLM API，多数供应商校验 `^[a-zA-Z0-9_-]+$`（点号实测 400，空格等特殊字符官方警告有兼容风险，层级分隔用中划线） |
+| `description()` | String | `""` | 工具功能描述；**缺省时同样取方法名**。这是 LLM 判断"要不要调用"的唯一依据，建议永远显式写清 |
+| `returnDirect()` | boolean | `false` | `true` = 工具结果直接作为最终回复返回给用户，不再送回 LLM 总结 |
+| `resultConverter()` | Class | `DefaultToolCallResultConverter.class` | 把工具返回值转换为字符串的转换器，特殊返回类型才需要替换 |
+
+`@ToolParam`（标注在工具参数上），全部 2 个属性：
+
+| 属性 | 类型 | 默认值 | 作用 |
+|------|------|--------|------|
+| `required()` | boolean | `true` | 参数是否必填；设 `false` 时 LLM 可以省略该参数 |
+| `description()` | String | `""` | 参数含义，LLM 据此决定传什么值。注意它**没有** `name`/`value` 属性——参数名直接取 Java 形参名 |
+
 > **遇到阻塞？→ [教程 00-基础与核心/03-工具调用]**：深入 Function Calling、工具注册与发现、@Tool 注解全解。
 
 ### 2.3 Memory（记忆）——Agent 的短期和长期记忆
@@ -227,6 +245,16 @@ ChatClient client = ChatClient.builder(chatModel)
     )
     .build();
 ```
+
+**规格卡 · `MessageWindowChatMemory.Builder`**（javap 实证，spring-ai-model-2.0.0）。这张表回答"上面这条 builder 链每个方法是什么、不写会怎样"：
+
+| 方法 | 参数 | 不调用时（默认） | 作用 |
+|------|------|------------------|------|
+| `chatMemoryRepository(ChatMemoryRepository)` | 存储仓库实现 | `InMemoryChatMemoryRepository`（内存，重启即丢） | 切换 JDBC/Redis 等持久化仓库 |
+| `maxMessages(int)` | 窗口条数 | `20`（源码常量 `DEFAULT_MAX_MESSAGES`） | 滑动窗口大小；必须大于 0，否则抛 `IllegalArgumentException` |
+| `build()` | — | — | 构建 `MessageWindowChatMemory` 实例 |
+
+`MessageWindowChatMemory` 实现的是 `ChatMemory` 接口（`add`/`get`/`clear` 三个操作），接口的完整方法规格与滑动窗口裁剪规则见 [教程 00-基础与核心/04-记忆与会话管理 §2]。
 
 Memory 不只是"存聊天记录"这么简单。一个成熟的 Agent 系统有三层记忆：
 
@@ -551,6 +579,18 @@ graph LR
 | **Advisor** | Spring AI 的拦截器模式，像中间件一样增强 Agent |
 | **确定性变了** | Agent 是概率性的，测试/监控/错误处理都要适配 |
 | **成本变了** | 每次 LLM 调用都花钱，架构师必须做成本治理 |
+
+---
+
+## 8. 合上书自测
+
+不看正文，口头回答（答不上来就翻回对应小节）：
+
+1. `@Tool` 注解一共有 4 个属性，`description()` 不写时默认值是什么？`@ToolParam` 有哪两个属性？（§2.2 规格卡）
+2. `MessageWindowChatMemory.builder()` 一个方法都不调、直接 `build()`，得到的是什么存储、多大窗口？（§2.3 规格卡）
+3. LLM 自己会执行你的 Java 工具方法吗？它和你的代码各自负责哪一半？（§2.2）
+4. ReAct 和 Plan-and-Execute 两种规划模式各适合什么场景？（§2.4）
+5. 为什么 Agent 不能用"断言固定输出"的传统方式测试？架构师要新增监控哪三类指标？（§4.1）
 
 **下一篇**：[01-Spring-AI框架入门](01-Spring-AI框架入门.md) — 从零搭建第一个 Spring AI 2.0 项目。
 

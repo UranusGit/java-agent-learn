@@ -78,6 +78,28 @@ public class ChatClientConfig {
 }
 ```
 
+**规格卡 · `defaultSystem` / `defaultOptions`**（javap 实证，spring-ai-client-chat-2.0.0 / spring-ai-openai-2.0.0）。这张表回答"这两个配置方法各有几种写法、模型选项能调哪些"：
+
+`defaultSystem(...)` 共 4 个重载（调用期的 `system(...)` 与之同构，见 §3.1）：
+
+| 重载 | 适用场景 |
+|------|----------|
+| `defaultSystem(String)` | 直接给文本，最常用 |
+| `defaultSystem(Resource)` | 从 classpath/文件加载模板（§7.1 外部化 Prompt 即此形态） |
+| `defaultSystem(Resource, Charset)` | 加载时指定字符编码 |
+| `defaultSystem(Consumer<PromptSystemSpec>)` | Lambda 内 `text(...)` + `param(...)` 组合（§3.2 形态） |
+
+`defaultOptions(ChatOptions.Builder)` 收的是 **Builder**——这是 2.0.0 与 1.x 的签名差异（1.x 收成品对象）。`OpenAiChatOptions.Builder` 常用 setter（标"通用"的继承自 `ChatOptions.Builder`，全模型可移植；其余为 OpenAI 专有）：
+
+| setter | 参数类型 | 归属 | 作用 |
+|--------|----------|------|------|
+| `model(String)` | String | 通用 | 覆盖模型名（如切 `deepseek-reasoner`） |
+| `temperature(Double)` | Double | 通用 | 采样温度 |
+| `topP(Double)` | Double | 通用 | 核采样阈值 |
+| `maxTokens(Integer)` | Integer | OpenAI | 最大输出 Token |
+| `stop(List<String>)` | List | OpenAI | 停止序列 |
+| `seed(Integer)` | Integer | OpenAI | 随机种子（追求可复现时用） |
+
 设置了 `defaultSystem` 后，后续每次调用只需提供 user 消息：
 
 ```java
@@ -140,6 +162,15 @@ String answer = chatClient.prompt()
         .content();
 ```
 
+**规格卡 · `system(...)` / `user(...)` 的重载**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"给一次调用设置 system/user 消息共有几种写法"——`ChatClientRequestSpec` 上的 `system`/`user` 各 4 个重载，且与 Builder 上的 `defaultSystem`/`defaultUser` 完全同构（一个设默认、一个每次覆盖）：
+
+| 重载 | 适用场景 |
+|------|----------|
+| `(String)` | 纯文本，最常用 |
+| `(Resource)` | 从文件/classpath 加载模板 |
+| `(Resource, Charset)` | 加载时指定编码 |
+| `(Consumer<PromptSystemSpec>)` / `(Consumer<PromptUserSpec>)` | Lambda 内组合模板文本与变量（§3.2 / §4.2 形态） |
+
 ### 3.2 带参数的 System Message
 
 ```java
@@ -161,6 +192,17 @@ String answer = chatClient.prompt()
         .call()
         .content();
 ```
+
+**规格卡 · `PromptSystemSpec`**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"上面 Lambda 里的 `s` 还能调哪些方法"：
+
+| 方法 | 参数 | 作用 |
+|------|------|------|
+| `text(...)` | `String` / `Resource` / `Resource, Charset` | 设置模板文本（三种重载） |
+| `param(String, Object)` | 变量名、值 | 填充单个模板变量 |
+| `params(Map<String, Object>)` | 变量表 | 一次填充多个变量 |
+| `metadata(String, Object)` / `metadata(Map)` | 元数据 | 附加元数据（不进 Prompt 文本） |
+
+注意 `PromptSystemSpec` **没有** `media(...)`——多模态附件只在 `PromptUserSpec` 上（§4.2 的对比表）。
 
 ### 3.3 System Message 最佳实践
 
@@ -212,6 +254,15 @@ String answer = chatClient.prompt()
         .content();
 ```
 
+**规格卡 · `PromptUserSpec` 与 `PromptSystemSpec` 的差异**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"user 侧的 `u` 比 system 侧的 `s` 多什么"——文本/变量/元数据方法完全一致，user 侧独有多模态附件：
+
+| 方法 | System 侧 | User 侧 | 说明 |
+|------|-----------|---------|------|
+| `text(...)` / `param(...)` / `params(...)` / `metadata(...)` | 有 | 有 | 语义一致 |
+| `media(MimeType, URL)` | 无 | 有 | 按 URL 附加图片/音频 |
+| `media(MimeType, Resource)` | 无 | 有 | 按 classpath/文件附加 |
+| `media(Media...)` | 无 | 有 | 直接给 `Media` 对象 |
+
 ### 4.3 处理 JSON 内容
 
 当 Prompt 中需要包含 JSON 数据时，`{}` 语法会和 JSON 的花括号冲突。解决方案是自定义分隔符：
@@ -230,6 +281,17 @@ String answer = chatClient.prompt()
         .call()
         .content();
 ```
+
+**规格卡 · `StTemplateRenderer.Builder`**（javap 实证，spring-ai-template-st-2.0.0）。这张表回答"换分隔符之外还能配什么、各方法默认值是什么"：
+
+| 方法 | 参数类型 | 默认值 | 作用 |
+|------|----------|--------|------|
+| `startDelimiterToken(char)` | char | `'{'` | 模板变量起始分隔符（含 JSON 时换 `'<` 外的其他字符） |
+| `endDelimiterToken(char)` | char | `'}'` | 模板变量结束分隔符 |
+| `validationMode(ValidationMode)` | 枚举 | `THROW` | 变量未填充时的行为：`THROW` 抛异常（尽早暴露漏传参数） |
+| `validateStFunctions()` | — | `false` | 校验 StringTemplate 函数调用合法性 |
+
+> 上面示例用 `<` `>` 做分隔符后，`.param("data", json)` 的 JSON 里的 `{}` 不再被当作模板变量——这就是"换分隔符"要解决的问题。
 
 ---
 
@@ -261,6 +323,20 @@ System.out.println("输入 Token: " + usage.getPromptTokens());
 System.out.println("输出 Token: " + usage.getCompletionTokens());
 ```
 
+**规格卡 · `call()` 的取值出口 `CallResponseSpec`**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"`.call()` 之后能接什么"：
+
+| 方法 | 返回类型 | 语义与空值情况 |
+|------|----------|----------------|
+| `content()` | `String` | 只取正文文本；LLM 无返回时可能为 `null` |
+| `chatResponse()` | `ChatResponse` | 完整响应（含 `getMetadata()` 的 Usage/finishReason、`getResults()` 多候选） |
+| `chatClientResponse()` | `ChatClientResponse` | 最全：含 Advisor 链上下文数据 |
+| `entity(Class)` / `entity(Class, Consumer<EntityParamSpec>)` | `T` | 结构化输出映射（§6 详述） |
+| `entity(ParameterizedTypeReference<T>)` / `(…, Consumer)` | `T` | 泛型集合目标类型 |
+| `entity(StructuredOutputConverter<T>)` / `(…, Consumer)` | `T` | 自定义转换器 |
+| `responseEntity(Class)` 等同构 6 重载 | `ResponseEntity<ChatResponse, T>` | 正文对象 + 完整响应一起拿（要 Token 计量又要对象时用） |
+
+`Usage` 还有两个 default 方法 `getCacheReadInputTokens()`/`getCacheWriteInputTokens()`（缓存命中计量，供应商支持时才有值）。
+
 ### 5.2 流式调用（`stream()`）
 
 ```java
@@ -276,6 +352,16 @@ Flux<ChatResponse> stream = chatClient.prompt()
         .stream()
         .chatResponse();
 ```
+
+**规格卡 · `stream()` 的取值出口 `StreamResponseSpec`**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"流式侧能接什么、与同步侧差在哪"：
+
+| 方法 | 返回类型 | 语义 |
+|------|----------|------|
+| `content()` | `Flux<String>` | 逐 chunk 正文文本，最常用 |
+| `chatResponse()` | `Flux<ChatResponse>` | 逐 chunk 完整响应（含每个 chunk 的 metadata） |
+| `chatClientResponse()` | `Flux<ChatClientResponse>` | 逐 chunk 含 Advisor 上下文 |
+
+**与 `call()` 侧的关键差异：`StreamResponseSpec` 上没有 `entity(...)`**——结构化输出只支持同步一次性解析；需要"流式展示 + 结构化落库"时，流式渲染给前端、同时聚合完整文本后自行反序列化（见 §6.4 经典案例）。
 
 ### 5.3 流式 + 前端 SSE 对接
 
@@ -358,6 +444,19 @@ Spring AI 在底层自动做了三件事：
 2. 将 Schema 作为指令追加到 Prompt 中
 3. 将 LLM 返回的 JSON 字符串反序列化为 Java 对象
 
+**规格卡 · `entity(...)` 全部重载**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"结构化输出共有几种写法、各自什么时候用"——`CallResponseSpec` 上共 6 个 `entity` 重载：
+
+| 重载 | 参数 | 何时用 |
+|------|------|--------|
+| `entity(Class<T>)` | 目标类 | 单对象映射，最常用 |
+| `entity(Class<T>, Consumer<EntityParamSpec>)` | 目标类 + 规格回调 | 需要 Schema 校验/供应商原生结构化输出时（§6.3） |
+| `entity(ParameterizedTypeReference<T>)` | 泛型类型引用 | `List<Xxx>`、`Map<String, Xxx>` 等泛型目标 |
+| `entity(ParameterizedTypeReference<T>, Consumer<EntityParamSpec>)` | 同上 + 规格回调 | 泛型目标 + 校验 |
+| `entity(StructuredOutputConverter<T>)` | 自定义转换器 | 自控 Schema 生成与反序列化（如 BeanOutputConverter 定制） |
+| `entity(StructuredOutputConverter<T>, Consumer<EntityParamSpec>)` | 同上 + 规格回调 | 自定义转换 + 校验 |
+
+`entity()` 转换失败（模型输出不是合法 JSON、字段对不上）会抛转换异常——三种失败形态与防护见 §8.5 误区清单。
+
 ### 6.2 返回集合
 
 ```java
@@ -394,7 +493,100 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
+**规格卡 · `EntityParamSpec` 与 `StructuredOutputValidationAdvisor.Builder`**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"两个规格对象的全部方法与默认行为"：
+
+`entity(Class, spec -> ...)` 回调里的 `EntityParamSpec`（两个方法都返回自身，可链式）：
+
+| 方法 | 作用 |
+|------|------|
+| `validateSchema()` | 按 `outputType` 生成 JSON Schema 并校验模型输出；不调用则跳过校验 |
+| `useProviderStructuredOutput()` | 改用供应商原生结构化输出能力（response_format），而非 Prompt 注入 Schema |
+
+`StructuredOutputValidationAdvisor.Builder`（全属性）：
+
+| 方法 | 参数类型 | 作用 |
+|------|----------|------|
+| `outputType(...)` | `Type` / `TypeReference<T>` / `ParameterizedTypeReference<T>`（三种重载） | 目标类型，用于生成校验用 Schema |
+| `outputJsonSchema(String)` | String | 直接给 JSON Schema 字符串（与 `outputType` 二选一） |
+| `maxRepeatAttempts(int)` | int | 校验失败自动重试上限 |
+| `advisorOrder(int)` | int | Advisor 链位置 |
+| `jsonMapper(JsonMapper)` | JsonMapper | 自定义 JSON 解析器 |
+| `build()` | — | 构建（该 Advisor 同时实现 CallAdvisor 与 StreamAdvisor，同步/流式都可挂） |
+
 > **遇到阻塞？→ [教程 02-SpringAI核心机制/04-结构化输出]**：JSON Schema、BeanOutputConverter、Provider Native Structured Output。
+
+### 6.4 经典案例：生产级结构化输出服务
+
+把 §6.1–6.3 的三块积木（entity 映射 + Schema 校验重试 + §5.5 的失效处置）拼成一个企业级形态——信息抽取服务：流式场景之外，同步抽取才是结构化输出的主战场，生产上要补三件事：**校验重试挡住格式抖动、finishReason 检查挡住截断、业务断言挡住"格式对但语义错"**：
+
+```java
+// src/main/java/com/example/ai/service/ExtractionService.java
+// 经典形态：entity + 校验重试 Advisor + finishReason 检查 + 业务断言四层防护
+package com.example.ai.service;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.ResponseEntity;
+import org.springframework.ai.chat.client.advisor.StructuredOutputValidationAdvisor;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
+
+@Service
+public class ExtractionService {
+
+    private final ChatClient chatClient;
+
+    public ExtractionService(ChatClient.Builder builder) {
+        // 校验重试 Advisor 挂 client 级：Schema 校验失败自动重试 2 次，挡住模型的格式抖动
+        this.chatClient = builder
+                .defaultAdvisors(StructuredOutputValidationAdvisor.builder()
+                        .outputType(ExtractedOrder.class)
+                        .maxRepeatAttempts(2)
+                        .build())
+                .build();
+    }
+
+    public Mono<ExtractedOrder> extractOrder(String rawText) {
+        return Mono.fromCallable(() ->
+                chatClient.prompt()
+                        .system("从文本中抽取订单信息，缺失字段填 null，不要编造")
+                        .user(rawText)
+                        .call()
+                        // responseEntity(Class)：一次调用同时拿到完整 ChatResponse 和 entity 对象
+                        // （javap 实证：ResponseEntity 是 record，访问器 response()/entity()）
+                        .responseEntity(ExtractedOrder.class))
+                .map(resp -> {
+                    ChatResponse chatResp = resp.response();
+                    String finish = chatResp.getResult().getMetadata().getFinishReason();
+                    if ("length".equals(finish)) {
+                        // 输出被 maxTokens 截断：JSON 必然残缺，重试也救不回，直接失败
+                        throw new IllegalStateException("输出被截断（finishReason=length），请缩小抽取范围");
+                    }
+                    return resp.entity();
+                })
+                // 第三层：Schema 校验抓不住"格式合法但语义错"——业务断言兜底
+                .map(order -> {
+                    if (order.orderId() == null || order.orderId().isBlank()) {
+                        throw new IllegalStateException("模型未抽到订单号，需人工复核原文");
+                    }
+                    return order;
+                });
+    }
+}
+
+// 抽取结果 record：字段即 Schema——字段名与类型同时决定 Prompt 里注入的 JSON Schema
+record ExtractedOrder(String orderId, java.math.BigDecimal amount, String status) {}
+```
+
+✅ 立即验证：
+
+```bash
+curl "http://localhost:8080/extract/order?text=订单ORD-88923，金额399.00元，已发货"
+# 预期输出（JSON）：
+# {"orderId":"ORD-88923","amount":399.00,"status":"已发货"}
+```
+
+一行失败排查：报 `IllegalStateException: 输出被截断` → 输入文本太长导致抽取字段被挤出 `maxTokens`，缩小输入或调大 `maxTokens`。
 
 ---
 
@@ -505,6 +697,19 @@ String answer = client.prompt()
 | **默认配置** | `default*` 系列方法设置默认值，运行时可覆盖 |
 | **失效模式** | 限流退避/超时/截断检查/流中断保部分/降级路由五类各有处置 |
 | **无状态** | 多轮记忆靠 Memory Advisor，框架不自动记历史 |
+
+---
+
+## 11. 合上书自测
+
+不看正文，口头回答（答不上来就翻回对应小节）：
+
+1. `entity()` 一共有 6 个重载；`stream()` 侧能直接接 `entity(...)` 吗？为什么？（§5.2 / §6.1 规格卡）
+2. `entity(Filmography.class, spec -> ...)` 里 `spec.validateSchema()` 和 `spec.useProviderStructuredOutput()` 各干什么？（§6.3 规格卡）
+3. `system(...)` 有几种重载？要从 classpath 加载带变量的模板该用哪种？（§3.1 规格卡）
+4. `StTemplateRenderer` 默认的起止分隔符是什么？`validationMode` 默认值是什么、意味着什么？（§4.3 规格卡）
+5. 一次调用想同时拿 Token 用量和结构化对象，该接 `.call()` 后的哪个方法？（§5.1 / §6.4）
+6. temperature 设成 0.0 能保证输出 100% 确定吗？要确定性输出正确姿势是什么？（§8.5）
 
 **下一篇**：[03-工具调用](03-工具调用.md) — Function Calling、@Tool 注解、工具注册与发现。
 

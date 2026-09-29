@@ -298,6 +298,21 @@ public class PlanGenerator {
 }
 ```
 
+**`entity(...)` 结构化输出规格**（`ChatClient.CallResponseSpec` 上的方法，javap 实证）——这张表回答"entity 一共有哪些重载、转换失败抛什么"：
+
+| 重载签名 | 适用场景 |
+|----------|---------|
+| `<T> T entity(Class<T> type)` | 目标是简单类型/record（本篇用法），内部用 `BeanOutputConverter` 生成 JSON Schema 约束并反序列化 |
+| `<T> T entity(Class<T> type, Consumer<EntityParamSpec> consumer)` | 同上，且需要微调字段描述/属性名（`EntityParamSpec`） |
+| `<T> T entity(ParameterizedTypeReference<T> type)` | 目标带泛型（如 `List<PlanStep>`），`Class` 表达不了泛型参数时用 |
+| `<T> T entity(ParameterizedTypeReference<T> type, Consumer<EntityParamSpec> consumer)` | 同上 + 字段微调 |
+| `<T> T entity(StructuredOutputConverter<T> converter)` | 完全接管格式转换策略（自备 converter） |
+| `<T> T entity(StructuredOutputConverter<T> converter, Consumer<EntityParamSpec> consumer)` | 同上 + 字段微调 |
+
+- **返回值**：目标类型 `T` 的实例；模型输出经过 JSON Schema 约束，正常路径直接得到可用对象，不返回 null。
+- **异常**：模型输出无法反序列化为 `T` 时，底层 Jackson 反序列化抛**非受检**异常（`tools.jackson.core.JacksonException` 及其子类，如 `DatabindException`）——Plan-and-Execute 中 Planner 是第一环，建议对 `generatePlan` 做 try-catch 兜底或重试，否则整条流水线在第一步就断。
+- 同族的 `responseEntity(...)` 重载在拿到 `T` 之外还保留原始 `ChatResponse`（要看 token 用量/finishReason 时用）。
+
 当用户发送 "帮我生成 Q3 季度销售分析报告，需要和 Q2 对比" 时，Planner 输出：
 
 ```json
@@ -685,6 +700,10 @@ public class ReportTools {
 }
 ```
 
+`@Tool` / `@ToolParam` 属性速查（javap 实证）：`@Tool` 四属性——`name()`（默认取方法名）、`description()`（LLM 选工具的依据）、`returnDirect()`（默认 `false`）、`resultConverter()`；`@ToolParam` 两属性——`description()`、`required()`（默认 `true`）。完整属性表与命名规范见 [07-ReAct 推理模式 §3.2]。
+
+> 这里五个工具的 `description` 同时服务两个读者：Executor 的 LLM 靠它选工具（§4.4），Planner 也靠系统提示里的同名工具清单生成 `toolName` 字段（§4.3）——两处清单不一致是 §8.1 "计划质量差"的常见根因。
+
 ```java
 // Spring AI 2.0.0 — 完整编排
 import org.springframework.ai.chat.client.ChatClient;
@@ -777,6 +796,15 @@ public class ReportAgentConfig {
 | **混合模式** | Plan-and-Execute 做全局规划 + ReAct 做复杂子步骤 |
 | **vs ReAct** | P&E 适合可预知任务（可追踪/可并行/可预算），ReAct 适合探索性任务 |
 | **可观测性** | 结构化计划可以直接渲染为进度条、甘特图 |
+
+### 合上书自测
+
+1. `entity(ExecutionPlan.class)` 一共有几类重载（按参数划分）？目标类型带泛型（如 `List<T>`）时该用哪个？
+2. `entity(...)` 转换失败时抛的是受检还是非受检异常？在 Plan-and-Execute 流水线里应该在哪个环节兜底？
+3. Planner 的 ChatClient 为什么不绑定工具，而 Executor 的必须绑定？这对应 §2.2 表格里哪个组件职责？
+4. `dependsOn` 为空列表意味着什么？Executor 用什么数据结构支撑并行执行与结果合并？
+5. `${step1.result}` 占位符解析失败属于 §8 的哪个陷阱？三招缓解手段分别是什么？
+6. 混合模式（§5.4）中，什么样的步骤交给 ReAct Agent、什么样的步骤直接调工具？判据是什么？
 
 **下一篇**：[09-多 Agent 协作](09-多Agent协作.md) — 多个 Agent 如何协作完成复杂任务。
 

@@ -91,6 +91,26 @@ class ToolObservationTest {
 
 > 断言 API 以本地 `micrometer-observation-test` 1.17.0 jar 实证为准（`hasObservationWithNameEqualTo`/`hasLowCardinalityKeyValue` 等在 `TestObservationRegistryAssert` 及其内部类上）；Builder 细节（`ToolDefinition.builder()` 的参数集）写码时 javap 复核一次——测试代码同样守铁律 0。
 
+**TestObservationRegistry 与断言链规格**——这张表回答：10.2 测试代码里每个 API 的真实签名、返回值和断言链怎么接（1.17.0 jar javap 实证；`io.micrometer.observation.tck` 包）：
+
+| API | 完整签名 | 返回值 / 语义 |
+|---|---|---|
+| 建注册表 | `static TestObservationRegistry create()`（另有 `static builder()` 自定义） | 内存版 `ObservationRegistry`，同时实现 `AssertProvider<TestObservationRegistryAssert>`——所有观测存内部队列供断言 |
+| 断言入口 | `static TestObservationRegistryAssert assertThat(TestObservationRegistry)`（static，别名 `then(...)`） | Registry 级断言链起点 |
+| 按名找观测 | `hasObservationWithNameEqualTo(String)` / `hasObservationWithNameEqualToIgnoringCase(String)` | 命中即返回 `That` 中转对象（找不到直接断言失败） |
+| 进入单条观测 | `That` 上的 `that()` | `ObservationContextAssert`（断言对象是 `Observation.ContextView`） |
+| 上下文断言 | `hasLowCardinalityKeyValue(String key, String value)` / `hasHighCardinalityKeyValue(String, String)` / `hasNameEqualTo(String)` / `hasError()` / `hasBeenStarted()` / `hasBeenStopped()` / `hasEvent(String)` 等 | 逐条 boolean 语义断言，失败时打印实际 KeyValues |
+| 数量与遍历 | `hasNumberOfObservationsEqualTo(int)` / `hasNumberOfObservationsWithNameEqualTo(String, int)` / `doesNotHaveAnyObservation()` / `forAllObservationsWithNameEqualTo(String, Consumer<ObservationContextAssert>)` | Registry 级收口；多条观测间复位用 `reg.clear()` |
+
+**测试夹具规格**——这张表回答：构造 `ToolCallingObservationContext` 与挂默认 Convention 的真实签名（2.0.0 jar javap 实证；上文尾注要求的 Builder 复核即此表）：
+
+| API | 完整签名 | 返回值 / 语义 |
+|---|---|---|
+| 建上下文 | `static ToolCallingObservationContext.Builder builder()` | `Builder`（final 内部类），`ToolCallingObservationContext` 为 final 类、继承 `Observation.Context` |
+| Builder 方法 | `toolDefinition(ToolDefinition)` / `toolMetadata(ToolMetadata)` / `toolType(String)` / `toolCallId(String)` / `toolCallArguments(String)` / `toolCallResult(String)` / `build()` | 链式返回 Builder，`build()` 产出 Context；不调的方法保持 null（`collectorNeverThrowsOnNullResult` 的 null 场景正靠这个构造出来） |
+| 工具定义 | `static ToolDefinition.builder()`（实现在 `DefaultToolDefinition$Builder`） | Builder 只有三个方法：`name(String)` / `description(String)` / `inputSchema(String)` / `build()` → `ToolDefinition`（接口方法是 `name()/description()/inputSchema()`） |
+| 默认 Convention | `new DefaultToolCallingObservationConvention()`（另有 `(String name)` 重载；常量 `DEFAULT_NAME`） | 从 `ToolDefinition` 生成 `spring.ai.tool.*` 标签——单测里它就是"标签算对了"的被测对象 |
+
 **另一个层次的测试**：集成测试用 `@SpringBootTest` + 注入真实 `ObservationRegistry`，替换为 TestObservationRegistry Bean（`@TestConfiguration`），跑一次 `/chat` 后断言时间线里 `LLM → TOOL → LLM` 顺序——**把"事件顺序"当契约固化**，谁改坏了 Advisor/工具编排，测试先红。
 
 ## 10.3 跨服务 trace 传播：W3C traceparent
@@ -123,12 +143,33 @@ if (span != null) {
 
 下游从 `traceparent` 头恢复父上下文的写法**依赖 tracing bridge 的具体实现**（Brave/OTel 各有 extractor），本机仓库当前只有 `micrometer-tracing-bom`、bridge jar 未下载，无法 javap 实证——按铁律 0 此处不给未实证代码。落地路径：引入 `micrometer-tracing-bridge-brave` 后，对 `io.micrometer.tracing.Tracer` 与 `io.micrometer.tracing.propagation.Propagator`（`extract`/`inject`）做 javap 实证，再写"头 → TraceContext → `tracer.nextSpan(parent)` → `start()`"的抽取链。
 
+> **实证更新**：本机仓库现已有 `micrometer-tracing 1.7.0` 与 `micrometer-tracing-bridge-brave 1.7.0`（上文"bridge jar 未下载"的保守前提已过时），下表的传播 API 已按 javap/字节码实证补齐；"抽取 → 开 span"的完整下游示例代码仍留待引入依赖实跑后固化（铁律 0）。
+
+**跨服务传播 API 规格**——这张表回答：手动注入/自动抽取 `traceparent` 各用到哪些类型、什么签名（1.7.0 jar javap 实证）：
+
+| 类型 | 关键方法（完整签名） | 返回值 / 语义 |
+|---|---|---|
+| `io.micrometer.tracing.Tracer` | `Span currentSpan()` / `Span nextSpan(Span parent)` | `currentSpan()` 无活跃 span 时返回 null（10.3 手动注入先判空的依据）；`nextSpan(Span)` 以指定父 span 接续同一 trace |
+| `io.micrometer.tracing.Span` | `TraceContext context()`（另有 `name/tag/error/end`） | `context()` 取 `TraceContext`——手动拼头的两个值来源 |
+| `io.micrometer.tracing.TraceContext` | `String traceId()` / `String spanId()` / `String parentId()` | `00-{traceId}-{spanId}-01` 三个字段里的前两个 |
+| `io.micrometer.tracing.propagation.Propagator` | `List<String> fields()` / `<C> void inject(TraceContext, C, Propagator.Setter<C>)` / `<C> Span.Builder extract(C, Propagator.Getter<C>)` | 注入/抽取的抽象接口；`Setter.set(C, String, String)` 写头、`Getter.get(C, String)` 读头（carrier 即 HTTP 请求对象） |
+| bridge 实现（bridge-brave 1.7.0） | `io.micrometer.tracing.brave.bridge.BravePropagator` / `BraveTracer` | W3C 编解码由 bridge 提供真实实现——引 `micrometer-tracing-bridge-brave` 后 Boot 自动装配 |
+| 下游零代码依据 | `PropagatingReceiverTracingObservationHandler<T extends ReceiverContext>`，构造 `(Tracer, Propagator)` | 字节码实证：`onStart` 内调 `Propagator.extract(carrier, ReceiverContext.getGetter())`——下游服务装好 bridge 后服务端观测自动抽取 traceparent，无需手写 |
+
 ## 10.4 进程内传播的坑：@Async 与线程池
 
 除跨服务外，进程内换线程也断链。两条规则（呼应 02 关 WebFlux 铁律）：
 
 - **@Async/自建线程池**：给 Executor 包 `ContextExecutorService.wrap(...)`（micrometer context-propagation 提供，按 1.17.0 jar 实证可用性复核）或用 Boot 自动配置的 `applicationTaskExecutor`（已包装）；
 - **Reactor 链**：`Hooks.enableAutomaticContextPropagation()`（06 关已开）覆盖。
+
+**ContextExecutorService 规格**——这张表回答：包线程池防断链的 `wrap` 有哪几种调法、各自差在哪（context-propagation 1.2.1 jar javap 实证；`io.micrometer.context.ContextExecutorService` implements `ExecutorService`，包装后经它提交的任务自动捕获/恢复上下文快照）：
+
+| 方法（均 static） | 语义 |
+|---|---|
+| `ExecutorService wrap(ExecutorService delegate)` | 最短形态：每次提交任务时捕获当前线程上下文快照、在执行线程恢复 |
+| `ExecutorService wrap(ExecutorService delegate, Supplier<ContextSnapshot> snapshotSupplier)` | 快照来源自定（如主线程统一捕获一份复用） |
+| `ExecutorService wrap(ExecutorService delegate, ContextSnapshotFactory factory)` | 指定快照工厂（自定义 ThreadLocalAccessor 场景） |
 
 ## 10.5 测试与传播的 Postman/运维验证
 
@@ -183,5 +224,13 @@ if (span != null) {
 | 零代码传播 | RestClient/WebClient 观测装饰自动注入/抽取，前提是下游也装同样 tracing 依赖 |
 | 手动注入场景 | 绕过标准客户端的 SDK：span.context().traceId()/spanId() 拼 traceparent 头 |
 | 进程内传播 | @Async/线程池用 ContextExecutorService 或 Boot 托管 Executor；Reactor 靠 Hooks 自动传播 |
+
+**合上书自测**（先答再翻回对答案）：
+
+1. `assertThat(reg).hasObservationWithNameEqualTo("spring.ai.tool")` 之后想断言**这一条**观测的标签，中间接哪个方法、它返回什么类型？（`.that()`——返回 `ObservationContextAssert`，断言对象是 `Observation.ContextView`，链上才有 `hasLowCardinalityKeyValue(key, value)`）
+2. 观测 Handler 抛异常时主业务为什么不受影响？由此推出测试要守住什么？（Registry 吞掉 Handler 异常——观测 bug 静默失效，所以 span 名/标签/顺序必须由 TestObservationRegistry 断言固化）
+3. 跨服务传播里标准 RestClient/WebClient 为什么零代码，手写 SDK 却要手动注入？手动拼的三个字段从哪来？（框架的 Sender 观测 Handler 自动 `inject` 头，手写 SDK 绕过了装饰——用 `span.context().traceId()/spanId()` 拼 `00-{traceId}-{spanId}-01`）
+4. 下游服务恢复 trace 的抽取工作由谁完成？（bridge 实现的 `Propagator`（Brave 即 `BravePropagator`）+ `PropagatingReceiverTracingObservationHandler`——认领 `ReceiverContext` 后在 `onStart` 自动 `extract`）
+5. `@Async` 线程池断链怎么修？Reactor 链呢？（`ContextExecutorService.wrap(...)` 包装或换 Boot 托管 Executor；Reactor 靠 `Hooks.enableAutomaticContextPropagation()`）
 
 **下一篇**：[教程 05-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]——实战前的完整地图：观测点/配置键/装配链/替换点全景。

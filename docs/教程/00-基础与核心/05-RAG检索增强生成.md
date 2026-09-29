@@ -102,6 +102,18 @@ List<Document> mdDocs = new MarkdownDocumentReader("classpath:docs/guide.md").ge
 
 > **需在 pom.xml 中添加依赖**（PDF 读取）：`spring-ai-pdf-document-reader`；（Markdown 读取）：`spring-ai-markdown-document-reader`
 
+**Reader 家族规格**（以下签名均经本地 2.0.0 jar javap 实证）——这张表回答"每种 Reader 怎么构造、读出来每个文档长什么样"：
+
+统一接口 `DocumentReader`（`org.springframework.ai.document`，继承 `Supplier<List<Document>>`）只有两个方法：`List<Document> get()`（从 `Supplier` 继承，执行读取）与 `default List<Document> read()`（转调 `get()` 的别名）。三个实现类：
+
+| 实现类 | 构造器（重载清单） | 读取行为与自动写入的元数据 |
+|--------|-------------------|---------------------------|
+| `TextReader` | `(String 资源路径)`、`(Resource)` | 全文聚合为**一个** `Document`；自动写入 `SOURCE_METADATA`（来源标识）与 `CHARSET_METADATA`（字符集，可用 `setCharset` 调整）；`getCustomMetadata()` 返回可注入自定义键值的 Map |
+| `PagePdfDocumentReader` | `(String)`、`(Resource)`、`(String, PdfDocumentReaderConfig)`、`(Resource, PdfDocumentReaderConfig)` | 每页一个 `Document`；自动写入 `METADATA_START_PAGE_NUMBER` / `METADATA_END_PAGE_NUMBER` / `METADATA_FILE_NAME` |
+| `MarkdownDocumentReader` | `(String)`、`(String, MarkdownDocumentReaderConfig)`、`(Resource, MarkdownDocumentReaderConfig)`、`(List<Resource>, MarkdownDocumentReaderConfig)` | 按 Markdown 结构（标题/段落）拆分为多个 `Document`；`MarkdownDocumentReaderConfig.builder()` 提供 `horizontalRuleCreateDocument` / `includeCodeBlock` / `includeBlockquote` / `additionalMetadata` 四个开关 |
+
+返回值统一为 `List<Document>`；三个 `get()` 均不声明受检异常——资源缺失等失败以非受检异常抛出，调用处按运行时异常处理。
+
 ### 3.2 文本分块
 
 文档通常很长，不能整个塞进向量数据库。需要分块（Splitting）：
@@ -120,6 +132,20 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 
 List<Document> chunks = splitter.apply(documents);
 ```
+
+**`TokenTextSplitter.builder()` 参数规格**（javap 实证，括号内为不设置时的默认值）——这张表回答"每个 with* 方法调什么类型、默认行为是什么"：
+
+| builder 方法 | 参数类型 | 默认值 | 作用 |
+|--------------|---------|--------|------|
+| `withChunkSize` | `int` | `800` | 每个 chunk 的目标 token 数 |
+| `withMinChunkSizeChars` | `int` | `350` | chunk 内文本的最小字符数（上文示例设 100 是自定义收紧值） |
+| `withMinChunkLengthToEmbed` | `int` | `5` | 短于该字符数的 chunk 跳过嵌入 |
+| `withMaxNumChunks` | `int` | `10000` | 单文档最大 chunk 数 |
+| `withKeepSeparator` | `boolean` | `true` | 切分时保留分隔符 |
+| `withPunctuationMarks` | `List<Character>` | 内置默认标点集 | 断句用的标点集合 |
+| `withEncodingType` | `EncodingType`（jtokkit） | `CL100K_BASE` | token 计数使用的分词编码 |
+
+`splitter.apply(documents)` 的 `apply` 来自 `DocumentTransformer`（即 `Function<List<Document>, List<Document>>`）；同族便捷方法还有 `split(List<Document>)` 与 `split(Document)`。
 
 **注意：`TokenTextSplitter` 并没有「重叠」参数**——`withMinChunkSizeChars(100)` 表示 chunk 内段落最小字符数，不是相邻块的重叠窗口。重叠是分块领域的通用策略（下图为通用示意），Spring AI 内置的 `TokenTextSplitter` 不提供；若业务确需重叠切分，需要自定义 `DocumentTransformer`。
 
@@ -161,6 +187,20 @@ List<float[]> vectors = embeddingModel.embed(List.of(
     "响应式编程"
 ));
 ```
+
+**`EmbeddingModel` 方法规格**（`org.springframework.ai.embedding`，javap 实证）——这张表回答"同一个接口有哪些向量化入口、各自吃什么返回什么"：
+
+| 方法签名 | 返回值 | 说明 |
+|----------|--------|------|
+| `float[] embed(String text)` | `float[]` | 单文本向量化（本篇用法） |
+| `List<float[]> embed(List<String> texts)` | `List<float[]>` | 批量向量化（本篇用法） |
+| `float[] embed(Document document)` | `float[]` | 直接向量化一个 `Document` 对象 |
+| `List<float[]> embed(List<Document> documents, EmbeddingOptions options, BatchingStrategy batchingStrategy)` | `List<float[]>` | 批量向量化 + 显式选项与分批策略 |
+| `EmbeddingResponse embedForResponse(List<String> texts)` | `EmbeddingResponse` | 批量向量化并返回完整响应对象（含每条向量索引） |
+| `int dimensions()` | `int` | 该模型的向量维度——校验"向量库 dimensions 配置是否与模型一致"就用它 |
+| `EmbeddingResponse call(EmbeddingRequest request)` | `EmbeddingResponse` | 底层通用入口（`Model` 接口方法，自动装配路径用它） |
+
+前两个 `embed` 重载是 default 方法；`embed(Document)` 与 `call(...)` 是抽象方法，由具体模型实现（如 OpenAI 的嵌入模型）提供。
 
 **Embedding 的原理**：语义相近的文本，在向量空间中距离也近。
 
@@ -242,6 +282,16 @@ vectorStore.add(chunks);
 List<Document> results = vectorStore.similaritySearch("虚拟线程怎么用");
 ```
 
+**`VectorStore` 本篇用到的两个方法**（javap 实证；完整接口方法清单见 [06-向量数据库选型 §5.2]）：
+
+| 方法签名 | 说明 |
+|----------|------|
+| `void add(List<Document> documents)` | 写入文档——各实现内部先调 `EmbeddingModel` 向量化，再连同原文与元数据落库；抽象方法，必须由具体向量库实现 |
+| `List<Document> similaritySearch(SearchRequest request)` | 相似度检索（抽象方法，声明在 `VectorStoreRetriever` 父接口） |
+| `List<Document> similaritySearch(String query)` | 便捷重载（default 方法）：内部等价于 `similaritySearch(SearchRequest.builder().query(query).build())`，即 topK=4、相似度阈值 0.0、无元数据过滤 |
+
+上例 `similaritySearch("虚拟线程怎么用")` 走的正是第三行的 String 重载——能跑通，但检索参数全是默认值；要控制 `topK` 与阈值，用 §5.3 的 `SearchRequest` 形态。
+
 ---
 
 ## 5. 检索增强：QuestionAnswerAdvisor
@@ -273,6 +323,20 @@ String answer = client.prompt()
 >     <artifactId>spring-ai-vector-store-advisor</artifactId>
 > </dependency>
 > ```
+
+**`QuestionAnswerAdvisor` 构建规格**（`org.springframework.ai.chat.client.advisor.vectorstore`，javap 实证；实现 `BaseAdvisor`）——这张表回答"builder 上每个方法调什么、不调时默认行为是什么"：
+
+静态入口 `QuestionAnswerAdvisor.builder(VectorStore vectorStore)`：`vectorStore` 必填（为 null 直接抛 `IllegalArgumentException`），**没有无参 builder**。
+
+| Builder 方法 | 参数类型 | 不调用时的默认值 | 作用 |
+|--------------|---------|-----------------|------|
+| `searchRequest(SearchRequest)` | `SearchRequest` | `SearchRequest.builder().build()`（即 topK=4、阈值 0.0） | 控制检索行为，见 §5.3 |
+| `promptTemplate(PromptTemplate)` | `PromptTemplate` | 内置默认模板（占位符 `{query}` 与 `{question_answer_context}`） | 自定义"检索结果如何拼进用户消息"的文案 |
+| `protectFromBlocking(boolean)` | `boolean` | `false` | 是否把检索调度到非 EventLoop 线程以防阻塞 |
+| `scheduler(Scheduler)` | `Scheduler` | `BaseAdvisor.DEFAULT_SCHEDULER` | 执行检索用的 Reactor 调度器 |
+| `order(int)` | `int` | `0` | Advisor 在链中的顺序 |
+
+两个公开常量（context 键名）：`QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS = "qa_retrieved_documents"`（检索到的文档列表放入此键）、`QuestionAnswerAdvisor.FILTER_EXPRESSION = "qa_filter_expression"`（检索过滤表达式的键）。§7 的元数据过滤走的就是 `SearchRequest.filterExpression(...)`。
 
 ### 5.2 Advisor 内部做了什么
 
@@ -319,6 +383,22 @@ ChatClient client = ChatClient.builder(chatModel)
 |------|------|------|
 | `topK` | 检索多少条结果 | 3-5 条，太多会浪费 Token |
 | `similarityThreshold` | 相似度过滤阈值 | 0.6-0.8，太低会引入无关内容 |
+
+**`SearchRequest` 完整规格**（`org.springframework.ai.vectorstore`，javap 实证）——这张表回答"builder 全部方法、默认值与读取侧 getter"：
+
+常量：`SearchRequest.DEFAULT_TOP_K = 4`、`SearchRequest.SIMILARITY_THRESHOLD_ACCEPT_ALL = 0.0`。
+
+| Builder 方法 | 参数类型 | 不调用时的默认值 | 作用 |
+|--------------|---------|-----------------|------|
+| `query(String)` | `String` | `""`（空串） | 检索查询文本；经 `QuestionAnswerAdvisor` 使用时会自动填入用户消息 |
+| `topK(int)` | `int` | `4` | 返回最相似的 K 条 |
+| `similarityThreshold(double)` | `double` | `0.0`（接受全部） | 相似度下限，低于该值的结果被丢弃 |
+| `similarityThresholdAll()` | 无参 | — | 便捷方法：把阈值设回 0.0，关闭阈值过滤 |
+| `filterExpression(String)` | `String` | `null` | 文本 DSL 过滤表达式（如 `category == 'after-sales'`，见 §7） |
+| `filterExpression(Filter.Expression)` | `Filter.Expression` | `null` | 类型化过滤表达式（程序化构建，两个重载二选一） |
+| `build()` | 无参 | — | 构建不可变的 `SearchRequest` |
+
+读取侧（自定义检索组件时用）：`getQuery()` / `getTopK()` / `getSimilarityThreshold()` / `getFilterExpression()`；`hasFilterExpression()` 判断是否设置了过滤。另有静态方法 `SearchRequest.from(SearchRequest)` 复制一份现有请求再修改。
 
 ---
 
@@ -496,6 +576,15 @@ LLM 可能无视检索到的上下文，自己编造答案。缓解策略：
 | **QuestionAnswerAdvisor** | 自动完成"检索→注入→生成"的 RAG Advisor |
 | **topK + similarityThreshold** | 控制检索结果数量和质量的核心参数 |
 | **元数据过滤** | 按类别/权限/租户过滤检索范围 |
+
+### 合上书自测
+
+1. `SearchRequest.builder()` 一个参数都不设时，`topK` 和 `similarityThreshold` 的默认值分别是多少？对应什么检索行为？
+2. `TokenTextSplitter.builder()` 的哪个参数控制"短于它的 chunk 跳过嵌入"？它不设置时的默认值是多少？
+3. `QuestionAnswerAdvisor.builder(vectorStore)` 不调用 `searchRequest(...)` 时，实际生效的检索参数是什么？`builder(...)` 能不传 `vectorStore` 吗？
+4. `similaritySearch(String)` 与 `similaritySearch(SearchRequest)` 两个重载的行为差异是什么？
+5. `vectorStore.add(chunks)` 内部会不会做向量化？依据是什么？
+6. 为什么"先检索、再用权限筛结果"在生产上是结构性错误？正确做法是什么？
 
 **下一篇**：[07-ReAct 推理模式](07-ReAct推理模式.md) — Thought-Action-Observation 循环，Agent 的核心推理引擎。
 

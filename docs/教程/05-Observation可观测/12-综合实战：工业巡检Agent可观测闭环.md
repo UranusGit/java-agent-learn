@@ -296,3 +296,11 @@ sequenceDiagram
 - 把 HITL 塞进 Advisor——铁律：人工审批落点是 `ToolCallingManager`/`ToolCallback` 包装层，不是 Advisor；
 - demo 简写直接出门——结构化日志审计、内存档案在故障态第一次翻车就是生产事故，按 12.6 演进路线升级再上量；
 - 工具面继续膨胀——本系列工具刻意精简（TimeTool 两方法），观测面才是主角，加工具前先想观测成本。
+
+**合上书自测**（先答再翻回对答案）：
+
+1. 12.5 用例 3 的"三处同一 traceId"是哪三处？如果审计 AUDIT 行有 traceId 而 Zipkin 上查不到，先排查什么？（console 日志行 / 审计 AUDIT 行 / Zipkin span 树；先查是否手写 HTTP 客户端绕过了观测装饰——traceparent 没注入，即 10 篇手动注入场景）
+2. 事件流 Handler 与审计 Handler 数据同源，为什么拆成两个而不是一个加开关？（SLA 不同：事件流给实时看（会过期、可截断），审计给事后查（不丢、带责任字段）——拆开后各自的存储介质可独立演进）
+3. V1 → V2 多实例时 Handler 代码要改吗？（不改——只换"广播通道"实现：事件走 Redis Pub/Sub 聚合、审计走 MQ，Handler 契约不动）
+4. HITL 的正确落点为什么不是 Advisor？本篇观测为它备齐了什么？（落点在 `ToolCallingManager`/`ToolCallback` 包装层（铁律）；观测备齐了"哪次调用该审批"的信号——工具名 + 参数 + traceId）
+5. `agent.token.cost` 指标的增量怎么核对？（调用前后各查一次 `GET /actuator/metrics/agent.token.cost`，TOTAL 差值 ≈ 2 次 LLM 调用 token 之和，`availableTags` 含 `type` 维度）

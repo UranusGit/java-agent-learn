@@ -594,4 +594,12 @@ public class ObservationContextHandler {
 | 替换点规则 | Convention 同类型 Bean 替换（必要时 @Primary）；Handler/Filter/Predicate @Bean 即挂 |
 | 选型口诀 | 改标签找 Convention、拿数据找 Handler、改内容找 Filter、砍流量找 Predicate、保指标找 MeterFilter |
 
+**合上书自测**（先答再翻回对答案）：
+
+1. `spring.ai.chat.observations.log-prompt` 与 `spring.ai.chat.client.observations.log-prompt` 各控制哪一层？只开前者，ChatClient 层 span 上能看到 prompt 吗？（前者管 ChatModel 层、后者管 ChatClient 层，两层互相独立——只开前者时 ChatClient 层没有 prompt）
+2. 内容键默认全 false 不是偷懒，是什么设计？打开前必须配套什么？（合规设计：内容是高基数 + 潜在敏感数据；先做 04 关脱敏再开）
+3. `USAGE_INPUT_TOKENS` 这类枚举出自哪套 KeyNames？落标签是低基数还是高基数？对成本治理意味着什么？（`ChatModelObservationDocumentation`；高基数只进 trace；这是 Handler 从 `ChatResponse` usage 取数时的框架原生命名约定，对齐即可与生态工具互通）
+4. classpath 里引一个 tracing bridge，错误日志就自动带 traceId——装配层的机制是什么？（`ChatObservationAutoConfiguration` 的 TracerPresent/TracerNotPresent 双分支：按依赖在场与否选带 `Tracer` 的 `ErrorLoggingObservationHandler` 构造）
+5. 想替换默认 ChatModel Convention，动作是什么？为什么框架代码一行不用改？（容器放同类型 Convention Bean（必要时 `@Primary`）——自动装配 `@ConditionalOnMissingBean` 退位；埋点层只依赖 `ObservationRegistry` 一个接口，消费层替换框架零感知）
+
 **下一篇**：[教程 05-Observation可观测/12-综合实战：工业巡检Agent可观测闭环]——带着地图进入总装配，收尾成完整闭环。
