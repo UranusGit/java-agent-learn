@@ -171,4 +171,14 @@ Agent 状态后端是 Redis 的重度用户，三类病灶在 Agent 场景的高
 | 5 | 应用侧出口怎么建 | `ReactiveServerCommands.info/getConfig/dbSize` + execute 逃生口；key 数归 dbSize（§5/§6） |
 | 6 | 两个测试方法 + 确诊流程全过 | 水位 / 配置回读 / 采样-精测-慢日志（§6） |
 
+### 合上书自测
+
+先不看正文口头回答；答不上再回括号内的节核对。
+
+1. SLOWLOG 抓到 `ZRANGE big-key 0 -1` 耗时 200ms——接下来两步动作的先后顺序与理由？（§2/纪律①）
+2. `mem_fragmentation_ratio = 1.8` 说明什么？什么时机才处理它？（§4）
+3. 台账实例为什么绝不能配 `allkeys-lru`？配了会发生哪类资损事故？（§4）
+4. 想在应用代码里看"当前 key 总数"——INFO memory 分节里有吗？该调哪个方法、为什么它便宜？（§5）
+5. `--bigkeys` 为什么算"生产安全"的扫描？`-i 0.01` 不配会怎样？（§2）
+
 **延伸阅读**：execute 逃生口的机制 → [附录 20/03-Bitmap与HyperLogLog与GEO] §2.2；KEYS 的禁令与 SCAN → [附录 20/05-PubSub与键空间管理] §5；可丢分级与实例拆分 → [附录 20/07-缓存模式与三防] §8 与 [附录 20/08-线程模型与韧性] §5；Redis 官方慢日志文档 → [SLOWLOG](https://redis.io/docs/latest/commands/slowlog-get/)。
