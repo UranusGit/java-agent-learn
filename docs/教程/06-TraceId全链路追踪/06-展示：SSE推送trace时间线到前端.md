@@ -137,6 +137,33 @@ public class TraceEventCollector implements ObservationHandler<Observation.Conte
 }
 ```
 
+> **规格速查（本关新登场的两组 API，就地给全）**：这张表回答两个问题——实现 `ObservationHandler` 时每个回调什么时候被调、哪个必须写；把事件挤进 SSE 管道的 `Sinks` 与心跳 `Flux` 各自的签名、返回值与陷阱（micrometer-observation 1.17.0 / reactor-core 3.8.6，javap 与源码实证）。
+>
+> **`io.micrometer.observation.ObservationHandler<T extends Observation.Context>`**——八个回调，七个是 `default` 空实现，`supportsContext` 是唯一抽象方法（不写编译不过）：
+>
+> | 方法签名 | 触发时机 | 本关用法 |
+> |---|---|---|
+> | `boolean supportsContext(Observation.Context)` | 每个 Observation 启动前判定一次，返回 false 则后续回调一概不达 | 只放行 ChatClient/ChatModel/Tool 三段 |
+> | `void onStart(T)` | Observation 启动 | 记 `startNanos` 起点 |
+> | `void onStop(T)` | Observation 正常结束 | 算耗时、发 `TraceEvent` |
+> | `void onError(T)` | Observation 以异常收场 | 未覆写 |
+> | `void onEvent(Observation.Event, T)` | 生命周期中任意命名事件点 | 未覆写 |
+> | `void onScopeOpened(T)` / `onScopeClosed(T)` / `onScopeReset(T)` | scope 开 / 关 / 重置 | 未覆写 |
+>
+> `ObservationPredicate` 则是 `extends BiPredicate<String, Observation.Context>` 的空壳接口（无自有抽象方法）——上面 lambda `(name, context) -> true` 实现的就是继承来的 `test`。
+>
+> **`reactor.core.publisher.Sinks` 事件管道**——`Sinks.many()` 进 `ManySpec`，`.multicast()` 进 `MulticastSpec`，`onBackpressureBuffer(int)` 落地为 `Many<TraceEvent>`：
+>
+> | 签名 | 返回值 | 要点 |
+> |---|---|---|
+> | `MulticastSpec.onBackpressureBuffer()` / `(int bufferSize)` / `(int, boolean autoCancel)` | `Sinks.Many<T>` | 多播；`bufferSize` 即缓冲上限（本关 256）；首订阅者到达前是 **warm-up** 语义：先缓冲至多 `bufferSize` 条不丢；`autoCancel` 控制"最后一个订阅者取消后 sink 是否整体关闭" |
+> | `Many<T>.tryEmitNext(T)` | `Sinks.EmitResult` | **永不抛异常**，成功 `OK`；失败枚举：`FAIL_OVERFLOW`（缓冲满且有订阅者）、`FAIL_ZERO_SUBSCRIBER`（缓冲满且零订阅）、`FAIL_CANCELLED`、`FAIL_TERMINATED`、`FAIL_NON_SERIALIZED`（并发写冲突）。本关代码未判返回值——失败即**静默丢一条**（6.6"断线后事件丢失"的底层机制） |
+> | `Many<T>.asFlux()` | `Flux<T>` | 把 sink 接回响应式流（`stream()` 方法体就这一行） |
+> | `Flux.interval(Duration)` | `Flux<Long>` | 无限递增计数序列——15s 心跳的载体（另有 `(+initialDelay)`、`(+Scheduler)` 变体，共四个重载） |
+> | `Flux.mergeWith(Publisher)` | `Flux<T>` | 把心跳流与事件流合流（6.4 端点里使用） |
+>
+> 要"订阅者补看加入之前的事件"时不用 multicast——换 `Sinks.many().replay()` 家族；本关重连补偿走档案（6.6），不引入 replay。
+
 注册 Handler（完整文件）：
 
 ```java
@@ -237,8 +264,16 @@ data:{"phase":"TOOL","name":"getCurrentTime","elapsedMillis":450,"traceId":"64f8
 | 阶段时间线 | AGENT/LLM/TOOL 顺序事件 |
 | 心跳保活 | 15s PING |
 
+### 合上书自测
+
+1. `supportsContext` 返回 false 时，后续回调还会来吗？完全不实现它行不行？
+2. `tryEmitNext` 为什么从不抛异常？"缓冲已满且一个订阅者都没有"对应哪个失败枚举？
+3. `onBackpressureBuffer(256)` 的 256 是什么的上限？首个订阅者到达之前发出的事件去哪了？
+4. `Observation.Context` 上取不到现成的耗时（缺哪个方法），本关靠什么补出 `elapsedMillis`？
+5. `Flux.interval(Duration.ofSeconds(15))` 发射的是什么类型的什么序列？靠哪个操作符与事件流合并？
+
 下一关 [教程 06-TraceId全链路追踪/07-管控分离微服务落地：traceId架构]：**管控分离微服务落地**——网关/控制面/数据面三角色下的 traceId 架构、采样与留存策略、跨服务排障 SOP——进入架构师主战场。
 
 ---
 
-**实证基线**：`ObservationHandler`/`ObservationPredicate` 自动挂载机制与三 ObservationContext 类型（教程 05-Observation可观测 系列 javap 实证沿用）；`Sinks.many().multicast().onBackpressureBuffer(int)`（Reactor 3.x 真实 API）；本关无未实证 API。
+**实证基线**：`ObservationHandler`/`ObservationPredicate` 自动挂载机制与三 ObservationContext 类型（教程 05-Observation可观测 系列 javap 实证沿用）；`Sinks.many().multicast().onBackpressureBuffer(int)`（Reactor 3.x 真实 API）；本关无未实证 API。本关新增规格块逐条复核：`ObservationHandler` 八回调与 `supportsContext` 唯一抽象（micrometer-observation 1.17.0 javap）、`Sinks.EmitResult` 六枚举与 warm-up/`FAIL_ZERO_SUBSCRIBER` 语义（reactor-core 3.8.6 javap + 源码）、`Flux.interval(Duration)` 四重载（同上）、`MediaType.TEXT_EVENT_STREAM_VALUE` 常量（spring-web 7.0.8 javap）。

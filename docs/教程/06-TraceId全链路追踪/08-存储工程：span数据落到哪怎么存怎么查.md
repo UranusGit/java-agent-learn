@@ -50,13 +50,25 @@ management:
   tracing:
     sampling:
       probability: 1.0          # 学习期全采；生产回到 07 关分级策略
-  zipkin:
-    tracing:
-      endpoint: http://localhost:9411/api/v2/spans   # 默认值即此（实证）
-      connect-timeout: 1s       # 默认 1s
-      read-timeout: 10s         # 默认 10s
-      encoding: json            # 默认 json
+    export:                     # ★ 键名修正：zipkin 四键 3.2.0 起 error 级废弃，现挂 export 下（旧 management.zipkin.tracing.* 在 4.1.0 不再绑定，自定义值会静默失效）
+      zipkin:
+        endpoint: http://localhost:9411/api/v2/spans   # 默认值即此（实证）
+        connect-timeout: 1s       # 默认 1s
+        read-timeout: 10s         # 默认 10s
+        encoding: json            # 默认 json
 ```
+
+> **路线 A 配置键规格**：这张表回答"五个键各是什么类型、默认多少、什么时候要动它"（spring-boot-zipkin 4.1.0 / spring-boot-micrometer-tracing 4.1.0 配置元数据逐键实证）。
+>
+> | 配置键 | 类型 | 默认值 | 作用 |
+> |---|---|---|---|
+> | `management.tracing.sampling.probability` | Float | `0.1` | 头部采样率，0.0~1.0；学习期写 1.0 全采 |
+> | `management.tracing.export.zipkin.endpoint` | String | `http://localhost:9411/api/v2/spans` | Zipkin 上报地址（v2 JSON API） |
+> | `management.tracing.export.zipkin.connect-timeout` | Duration | `1s` | 建连超时——后端不可达时每次上报最多拖 1s |
+> | `management.tracing.export.zipkin.read-timeout` | Duration | `10s` | 读超时 |
+> | `management.tracing.export.zipkin.encoding` | Encoding 枚举 | `json` | 上报体编码，取值仅 `json` / `proto3` |
+>
+> 历史键辨析：`management.zipkin.tracing.*` 四键自 3.2.0 起 **error 级废弃**（replacement 即上表 export 路径）——4.1.0 中旧键不再绑定，写旧键不报错但**自定义值静默失效**（本组恰好默认值相同才看不出异常）；上面 yaml 的 ★ 注释即此修正。
 
 ### 路线 B：OTLP 协议（已定 OTel 栈/要用 Collector 时选）
 
@@ -73,6 +85,8 @@ management:
 </dependency>
 ```
 
+> 坐标注：`micrometer-tracing-bridge-otel` 已由 micrometer-tracing-bom 1.7.0 管理版本（坐标真实，但本机未下载该 jar，桥接类需引入依赖后 javap 实证）；`spring-boot-micrometer-tracing-opentelemetry` 4.1.0 的传递依赖为 `spring-boot-opentelemetry`（OTel SDK 1.62.0）+ `spring-boot-micrometer-tracing`（pom 实证）。
+
 ```yaml
 management:
   opentelemetry:
@@ -88,6 +102,20 @@ management:
         max-attributes: 128       # 默认（实证）：单 span 属性上限——防脏 span 撑爆存储
       sampler: parent-based-trace-id-ratio   # 默认（实证）：继承上游采样决策
 ```
+
+> **路线 B 配置键规格**：这张表回答"OTLP 路线七个键的类型、默认值与相互约束"（spring-boot-micrometer-tracing-opentelemetry 4.1.0 配置元数据逐键实证）。
+>
+> | 配置键 | 类型 | 默认值 | 作用 |
+> |---|---|---|---|
+> | `management.opentelemetry.tracing.export.otlp.endpoint` | String | 无默认（**必填**） | OTel Collector 的 HTTP API 地址 |
+> | `management.opentelemetry.tracing.export.otlp.compression` | Compression 枚举 | `none` | 载荷压缩（可 `gzip`，跨网段建议开） |
+> | `management.opentelemetry.tracing.export.max-queue-size` | Integer | `2048` | 应用侧待导出 span 队列上限，满了即丢 |
+> | `management.opentelemetry.tracing.export.max-batch-size` | Integer | `512` | 每批导出的上限，**须 ≤ max-queue-size** |
+> | `management.opentelemetry.tracing.export.schedule-delay` | Duration | `5s` | 两次导出之间的间隔 |
+> | `management.opentelemetry.tracing.limits.max-attributes` | Integer | `128` | 单 span 属性条数上限——防脏 span 撑爆存储 |
+> | `management.opentelemetry.tracing.sampler` | Sampler 枚举 | `parent-based-trace-id-ratio` | 六个取值之一（ALWAYS_ON / ALWAYS_OFF / TRACE_ID_RATIO / PARENT_BASED_* 三变体） |
+>
+> 同族相邻键（同一元数据源，按需再取）：`...otlp.connect-timeout`、`...otlp.timeout`（均默认 10s）、`...export.timeout`（30s，超时取消整批）、`...export.include-unsampled`（false）、`...limits.max-events`（128）、`...limits.max-attribute-value-length`（无默认）。注意 4.0.0 起旧前缀 `management.otlp.tracing.*` 与 `management.tracing.opentelemetry.export.*` 均为 error 级废弃（replacement 即本表现名）。
 
 > 路线 A/B 二选一：brave 桥与 otel 桥不要同时上（两个 Tracer 实现打架）。
 
@@ -253,8 +281,16 @@ curl -s "http://localhost:8080/trace-api/$TID" | python3 -m json.tool | head -20
 | 选型三问+建模铁律 | 过一次 ADR（[附录 08]） |
 | 点查/组合查路径 | /trace-api/{traceId} 返回整链 JSON |
 
+### 合上书自测
+
+1. 路线 A 的四个 zipkin 键现在的完整前缀是什么？继续写旧前缀 `management.zipkin.tracing.*` 会有什么后果？
+2. `max-batch-size` 与 `max-queue-size` 之间有什么硬约束？队列满时 span 的下场是什么？
+3. `management.opentelemetry.tracing.sampler` 的默认值是哪个采样器？它如何对待"上游已决定不采样"的链路？
+4. span 查询只有哪两种形态？这个二分法如何把 Tempo 和 ES/ClickHouse 排进不同的格子？
+5. ClickHouse 宽表里 `tenant_id` 用 LowCardinality、`work-order-id` 只能住 attributes——判据是哪一条建模铁律？
+
 下一关 [教程 06-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮]：**使用运营**——存起来的 traceId 怎么"用出价值"：告警（SLO/错误预算）、容量规划、按租户成本归因、评估飞轮与治理看板。
 
 ---
 
-**实证基线**：`management.zipkin.tracing.{endpoint,connect-timeout,read-timeout,encoding}`、`management.opentelemetry.tracing.export.{otlp.endpoint,otlp.compression,max-queue-size,max-batch-size,schedule-delay,timeout}`、`...limits.max-attributes`、`...sampler`（默认 parent-based-trace-id-ratio）均出自 `spring-boot-zipkin` 4.1.0 与 `spring-boot-micrometer-tracing-opentelemetry` 4.1.0 配置元数据；Zipkin REST `/api/v2/trace/{id}`、`/api/v2/traces` 为该工具公开 API 契约；ClickHouse DDL 与 Collector 配置显式标注教学示意/查阅官方文档。
+**实证基线**：路线 A 四键按 4.1.0 现名 `management.tracing.export.zipkin.{endpoint,connect-timeout,read-timeout,encoding}` 实证（`spring-boot-zipkin` 4.1.0 配置元数据；旧名 `management.zipkin.tracing.*` 系 3.2.0 起 error 级废弃，yaml 已随 ★ 注释修正）；`management.opentelemetry.tracing.export.{otlp.endpoint,otlp.compression,max-queue-size,max-batch-size,schedule-delay,timeout}`、`...limits.max-attributes`、`...sampler`（默认 parent-based-trace-id-ratio）出自 `spring-boot-micrometer-tracing-opentelemetry` 4.1.0 配置元数据（旧 `management.otlp.tracing.*` / `management.tracing.opentelemetry.export.*` 前缀均为 4.0.0 起 error 级废弃）；`micrometer-tracing-bridge-otel` 坐标经 micrometer-tracing-bom 1.7.0 核实、本机未下载 jar（需引入依赖后 javap 实证）；Zipkin REST `/api/v2/trace/{id}`、`/api/v2/traces` 为该工具公开 API 契约；ClickHouse DDL 与 Collector 配置显式标注教学示意/查阅官方文档。

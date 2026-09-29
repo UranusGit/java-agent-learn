@@ -117,6 +117,33 @@ public class TraceRootFilter implements WebFilter {
 }
 ```
 
+> **规格速查（网关过滤器的全部新登场 API，就地给全）**：这张表回答三件事——实现一个 `WebFilter` 要写什么签名、`createBaggageInScope` 凭什么能塞进 try-with-resources、注释里提到的传播配置键长什么样（spring-web 7.0.8 / spring-core 7.0.8 / micrometer-tracing 1.7.0 javap 与 Boot 4.1.0 配置元数据实证）。
+>
+> **WebFilter 接口对 + 排序注解**：
+>
+> | 签名 | 返回值 | 要点 |
+> |---|---|---|
+> | `WebFilter.filter(ServerWebExchange, WebFilterChain)` | `Mono<Void>` | 接口唯一抽象方法；必须调 `chain.filter(exchange)` 放行，漏调 = 请求在本过滤器断头 |
+> | `WebFilterChain.filter(ServerWebExchange)` | `Mono<Void>` | 交给下一个过滤器 / 最终处理器的接力棒 |
+> | `@Order` 注解 | `int value()` | 唯一属性；数值越小越靠外，`-300` 保证先于框架过滤器链执行 |
+>
+> **Baggage 三件套**（`Tracer extends BaggageManager`，创建/读取方法多在父接口上）：
+>
+> | 签名 | 返回值 | 要点 |
+> |---|---|---|
+> | `Tracer.createBaggageInScope(String name, String value)` | `BaggageInScope` | default 方法；建行李**并打开其 scope**。`BaggageInScope extends BaggageView, Closeable`——所以能进 try-with-resources，`close()` 即关 scope |
+> | `BaggageManager.createBaggage(String name[, String value])` | `Baggage` | 只建行李不进 scope；跨方法读写需再 `makeCurrent()`（返回 `BaggageInScope`）。请求内即用即弃选 inScope 版 |
+> | `BaggageView.name()` / `get()` / `get(TraceContext)` | `String` | 读行李字段；`get(TraceContext)` 可脱离当前线程 scope 按指定上下文读 |
+> | `Span.context()` → `TraceContext.traceId()/parentId()/spanId()/sampled()` | `String` / `Boolean` | 三 id + 采样决策都挂 `TraceContext`——X-Trace-Id 回写的唯一取值点 |
+>
+> **注释里提到的传播配置键**（spring-boot-micrometer-tracing 4.1.0 配置元数据；采样键见 01 关）：
+>
+> | 配置键 | 类型（默认值） | 作用 |
+> |---|---|---|
+> | `management.tracing.propagation.produce` | List（默认 `[W3C]`） | 出站注入哪些传播格式 |
+> | `management.tracing.propagation.consume` | List（默认 `[W3C, B3, B3_MULTI]`） | 入站接受哪些格式——从中剔除 W3C 即"终结外部旧链"的框架级实现 |
+> | `management.tracing.propagation.type` | List（无默认） | 一键同时定 produce + consume，覆盖上面两个细粒度键 |
+
 ## 7.3 采样与留存：分级策略（成本治理主战场）
 
 全采样是学习态（01 关），生产的 trace 体积 = 请求数 × span 数 × 字节数，必须分级：
@@ -180,8 +207,16 @@ flowchart TD
 | 分级采样策略表 | 错误链 100% 可查，正常链 5% |
 | 六步跨服务排障 SOP | 拿报障号走完全程 |
 
+### 合上书自测
+
+1. `WebFilter.filter` 的返回类型是什么？忘调 `chain.filter(exchange)` 会发生什么？
+2. `createBaggageInScope` 凭什么能写进 try-with-resources？`close()` 关掉的是什么？
+3. `createBaggage("k","v")` 与 `createBaggageInScope("k","v")` 差在哪一步？后者帮调用方省了什么？
+4. 想让网关"不接受外部 W3C 头"该动哪个配置键？它在 Boot 4.1 的默认值列表是什么？
+5. `TraceRootFilter` 的 `@Order(-300)` 中，`@Order` 唯一属性的类型是什么？数值大小与过滤器位置什么关系？
+
 下一关 [教程 06-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查]：**存储工程**——span 数据落到哪（后端选型）、怎么建模（traceId 索引 vs 标签索引）、怎么查（查询路径与 TTL）；随后 [教程 06-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮]（使用运营）与 [教程 06-TraceId全链路追踪/10-综合实战：工业巡检Agent的traceId闭环]（综合实战收官）。
 
 ---
 
-**实证基线**：本关新增 API 仅网关过滤器（03/04 关已实证设施复用）；`resolveTenantFromToken` 显式标注概念代码；采样/传播配置键出处同 01/05 关。
+**实证基线**：本关新增 API 仅网关过滤器（03/04 关已实证设施复用）；`resolveTenantFromToken` 显式标注概念代码；采样/传播配置键出处同 01/05 关。本关新增规格块逐条复核：`WebFilter.filter(ServerWebExchange, WebFilterChain)` / `WebFilterChain.filter(ServerWebExchange)`（spring-web 7.0.8 javap）、`@Order` 唯一 `int value()`（spring-core 7.0.8 javap）、`Tracer.createBaggageInScope(String,String)` 返回 `BaggageInScope extends BaggageView, Closeable` 与 `TraceContext.traceId/parentId/spanId/sampled`（micrometer-tracing 1.7.0 javap）、propagation 三键及其默认值（spring-boot-micrometer-tracing 4.1.0 配置元数据）。
