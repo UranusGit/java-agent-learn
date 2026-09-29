@@ -344,6 +344,24 @@ public class TicketAgentService {
 }
 ```
 
+这条"结构化旁路"的两个 API，完整规格（`javap` 实证，来源 `spring-ai-client-chat-2.0.0.jar` / `spring-ai-model-2.0.0.jar`）：
+
+**`ChatClientRequestSpec.toolContext`**（`ChatClient.prompt()` 返回的规格接口上的方法）：
+
+| 成员 | 签名 | 说明 |
+|------|------|------|
+| 注入 | `ChatClientRequestSpec toolContext(Map<String,Object>)` | 整表注入请求级旁路数据；与 `user(...)`/`toolCallbacks(...)` 等链式并用 |
+| 挂工具 | `toolCallbacks(ToolCallback...)` / `toolCallbacks(List)` / `toolCallbacks(ToolCallbackProvider...)` | 本轮工具池（§4 的每 turn 过滤就作用在这里） |
+
+**`ToolContext`**（`org.springframework.ai.chat.model`，**final 类**）：
+
+| 成员 | 签名 | 说明 |
+|------|------|------|
+| 构造器 | `ToolContext(Map<String,Object>)` | 框架内部由 `toolContext(Map)` 构造后传入工具方法 |
+| 读取 | `Map<String,Object> getContext()` | 工具方法签名里追加 `ToolContext` 形参即可收到（如正文 `queryTickets`） |
+
+**边界规格（本节立规的技术根据）**：`toolContext` 载荷**不出现在** `ToolDefinition.inputSchema()` 生成的 JSON Schema 里（schema 只由 `@Tool`/`@ToolParam` 声明的方法签名决定），因此 LLM 既看不见它、也无法伪造它——凭证以它传递时，注入攻击只能劫持"怎么用 token"，造不出"假 token"。反过来，这也意味着 `ToolContext` 里的数据**不会**被 LLM 引用或复述，适合携带凭证、内部端点等"工具需要但模型不该知道"的数据。
+
 配套的两条纪律：其一，工具返回值、异常消息、Observation 标签（如 `spring.ai.tool.call.arguments` / `spring.ai.tool.call.result`，高基数标签会记录内容）都要过脱敏过滤器，防止凭证经可观测链路落盘（见 [教程 05-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏]）；其二，对话记忆持久化层同样按 [附录 08-Agent安全深度/02-数据泄露防护] 的 DLP 策略做出口扫描，双保险。
 
 ### 5.2 令牌存储：ReactiveStringRedisTemplate
@@ -522,6 +540,14 @@ spring:
 3. **Spring AI 2.0.0 的 MCP 客户端不内置 OAuth**（本地 jar 实证无任何 auth 配置键），凭证注入走 MCP SDK 传输层实证扩展点：`httpRequestCustomizer`（同步 void，凭证须预先驻留内存）+ `authorizationErrorHandler`（401 触发刷新重试）。
 4. **工程四件套**：凭证只走 `ToolContext` 结构化旁路、永不进 Prompt；token 用 `ReactiveStringRedisTemplate` 共享缓存并留安全余量；WebClient 用 `ExchangeFilterFunction` 注入（`bearerAuth` 在 WebClient 上不存在，实证）；Spring Security Reactive 托管凭证生命周期，安全上下文走 Reactor Context 而非 ThreadLocal。
 5. **威胁模型的公分母是委托链**：令牌泄露靠撤销止血、混淆代理靠 act 校验拦截、权限蔓延靠 scope 审计发现——三者都要求"每次调用可回答 sub/act/scope/同意来源"。
+
+### 合上书自测
+
+1. "用户身份 ≠ Agent 身份"的三个不可妥协理由是什么？机器身份粒度演进的三阶段里，生产底线是哪一档？
+2. Token Exchange 换回的 token 里 `sub` 与 `act.sub` 分别是谁？"混淆代理（Confused Deputy）"攻击被哪条机制正面拦住？
+3. Spring AI 2.0.0 的 MCP 客户端自动装配内置 OAuth 配置键吗（本地 jar 实证结论）？给 MCP 请求注入 Bearer 头的实证扩展点是哪两个接口、各自挂在哪里？
+4. `McpSyncHttpClientRequestCustomizer.customize(...)` 是同步 void——为什么不能在里面等 Redis 里的新 token？正确姿势是什么？
+5. `ToolContext.getContext()` 返回什么类型？为什么说 `toolContext` 旁路里的凭证"LLM 无法伪造"？`WebClient` 上存在 `bearerAuth(String)` 方法吗（实证结论）？
 
 ## 延伸阅读
 

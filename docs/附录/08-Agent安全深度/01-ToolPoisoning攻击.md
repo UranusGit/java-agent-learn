@@ -156,6 +156,15 @@ public class ToolDescriptionValidator {
 }
 ```
 
+`ToolDefinition` 是描述审查读到的"工具身份证"，完整规格（`org.springframework.ai.tool.definition`，`javap` 实证自 `spring-ai-model-2.0.0.jar`）：
+
+| 成员 | 签名 | 说明 |
+|------|------|------|
+| `name()` | `String` | 工具名——record 风格访问器（**没有 `getName()`**）；发给 LLM 的 `tools[].function.name`，须匹配 `^[a-zA-Z0-9_-]+$` |
+| `description()` | `String` | 工具描述——**本篇全部攻击向量的载体**，LLM 把它当可信"使用说明" |
+| `inputSchema()` | `String` | 参数的 JSON Schema 字符串，同样进入模型上下文 |
+| `static builder()` | `DefaultToolDefinition.Builder` | 编程式构建（自定义包装器转发定义时常用） |
+
 ### 4.2 策略二：工具白名单（运行时）
 
 只允许预审核的工具注册。所有工具必须在部署前经过安全评审，运行时禁止动态添加。
@@ -222,6 +231,24 @@ private boolean isAllowedDomain(String email) {
 }
 ```
 
+参数校验发生在 `@Tool`/`@ToolParam` 声明的方法体内——两者的**全部属性**规格如下（`javap` 实证自 `spring-ai-model-2.0.0.jar`）：
+
+**`@Tool`**（4 个属性）：
+
+| 属性 | 类型 | 默认值 | 作用 |
+|------|------|--------|------|
+| `name()` | `String` | `""`（取方法名） | 工具名，原样发给 LLM，须匹配 `^[a-zA-Z0-9_-]+$` |
+| `description()` | `String` | `""` | 描述——描述劫持（§2.1）的争夺对象；写"何时该用"而非堆砌指令 |
+| `returnDirect()` | `boolean` | `false` | 结果是否直接作为最终回复、不再回模型 |
+| `resultConverter()` | `Class<? extends ToolCallResultConverter>` | 默认转换器 | 返回值 → 文本的转换器 |
+
+**`@ToolParam`**（2 个属性，无 `value()`/`name()`——参数名取形参名）：
+
+| 属性 | 类型 | 默认值 | 作用 |
+|------|------|--------|------|
+| `required()` | `boolean` | `true` | 是否必填——写进 inputSchema 供 LLM 判断 |
+| `description()` | `String` | `""` | 参数说明——诱导"参数注入"（§2.2）的另一个载体，别在描述里写业务规则 |
+
 ### 4.4 策略四：工具调用审计与行为基线
 
 记录每次工具调用的完整信息，建立正常行为基线，偏离基线触发告警。
@@ -268,6 +295,25 @@ public class ToolAuditCallback implements ToolCallback {
     }
 }
 ```
+
+**⚠ 实证警示（照抄必卡点）**：上块 `ToolAuditCallback` 的构造器只赋值了 `delegate`，而 `meters`/`logger` 是 `final` 字段——**照抄会编译失败（final 字段未初始化）**。正确写法是构造器三参齐注入：
+
+```java
+public ToolAuditCallback(ToolCallback delegate, MeterRegistry meters, AuditLogger logger) {
+    this.delegate = delegate;
+    this.meters = meters;
+    this.logger = logger;
+}
+```
+
+包装器挂靠的 `ToolCallback` 接口完整规格（`org.springframework.ai.tool`，`javap` 实证自 `spring-ai-model-2.0.0.jar`）：
+
+| 成员 | 签名 | 说明 |
+|------|------|------|
+| `getToolDefinition()` | `ToolDefinition`（abstract） | 唯一必转发的定义入口——包装器不做审计时原样委托即可 |
+| `getToolMetadata()` | `ToolMetadata`（default，返回 null） | 可选扩展元数据 |
+| `call(String)` | `String`（abstract） | 工具执行主入口；入参是 **LLM 生成的参数 JSON 字符串**（§4.4 日志里看到的即它） |
+| `call(String, ToolContext)` | `String`（default） | 带上下文入口。**default 行为（字节码实证）：context 非空时仅打一条 info 日志，随后丢弃 ToolContext、委托 `call(String)`**——所以"用了 toolContext 的调用 + 只重写单参 call 的工具"= 上下文被静默丢弃。包装器必须**两个 call 都重写**并转发到 delegate 的同一重载，审计/拦截才在两种入口下都不缺位 |
 
 ### 4.5 策略五：工具来源签名
 
@@ -379,6 +425,16 @@ public class ToolPoisoningTestCases {
 }
 ```
 
+### 常见误区与反模式
+
+| 误区 | 为什么错 | 正确姿势 |
+|------|---------|---------|
+| 只审计自家 `@Tool` 方法，MCP 动态工具免检 | §2.1 描述劫持恰恰主要发生在 MCP 动态注册的工具上——自家代码反而最难被投毒 | 描述审查/白名单覆盖**所有**进工具池的来源（MCP 经 `SyncMcpToolCallbackProvider` 暴露的同样过闸） |
+| 白名单只比对工具名 | §2.4 的混淆攻击就是冲着名字来的（`sendEmail_v2`/`SendEmail`） | 名字白名单 + 大小写/下划线归一后的防混淆比对 + 描述 diff（§4.2 正文已给实现） |
+| 用 LLM 判断"这个工具描述是否恶意" | 检测器本身成为新的注入面，且误报无法解释、不可回归 | 注册时静态正则 + 长度上限（确定性、可 CI 回归）；语义审查只作辅助人审输入 |
+| 高危工具只靠 Prompt 写"请勿调用" | Prompt 约束对被劫持的 LLM 无强制力——这正是 §3"LLM 信任工具描述"难点的推论 | 强制力只能落在代码：HITL 审批、参数白名单（§4.3/§4.6） |
+| 工具返回值不过 DLP 直接回模型 | §2.5 返回值投毒 + [02-数据泄露防护] 的外传通道从这里打开 | 返回值视同外部内容：沙箱化封装 + 出站审查 |
+
 ## 8. 与其他安全章节的关系
 
 | 章节 | 关注点 | 与本文的关系 |
@@ -401,3 +457,11 @@ Tool Poisoning 是 Agent 安全体系中**最易被忽视、却最致命**的攻
 > 来源参考：[企业级 Agent 落地，绕不开的 4 个工程问题](https://www.infoq.cn/article/qKW5Yu1ORiqMmX6mlLJ6) — 报告指出 94% 的 Agent 平台可被工具投毒攻击。这个数字本身就是对"工具安全必须作为头等大事"的最强警告。
 
 把上述防御策略落地到 Spring AI 2.0 的 `ToolCallbackProvider` 工具注册、`ToolCallback` 包装层（审计/签名/HITL 的挂载点）、以及 `ToolCallingAdvisor` + `ToolCallingManager` 驱动的工具循环上，工具投毒的风险就能被压缩到可接受的范围。但记住——安全永远是过程而非终点，新的攻击手法会持续出现，红队用例库必须随之更新。
+
+### 合上书自测
+
+1. Tool Poisoning 与 Prompt 注入的本质区别是什么？为什么"输入层防御完美"挡不住工具投毒？
+2. `ToolCallback` 的 `call(String, ToolContext)` 是 default 方法——它的 default 实现对传入的 ToolContext 做了什么？这对写包装器意味着必须重写哪几个方法？
+3. `ToolDefinition` 取工具名的方法是 `getName()` 还是 `name()`？工具名里能用点号吗？
+4. §2.4 的工具名混淆攻击（`sendEmail_v2`、`SendEmail`）应该由哪一层防御策略拦截？拦截判定需要做什么归一？
+5. 为什么"用 LLM 判断工具描述是否恶意"是反模式？注册时静态审查的两个确定性信号是什么？

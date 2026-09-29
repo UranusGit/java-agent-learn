@@ -27,6 +27,12 @@ flowchart LR
     style 注入攻击 fill:#ffcdd2
 ```
 
+三个最易混淆的概念，先用一句话钉清边界（后文全部分类都建立在这条边界上）：
+
+- **Prompt 注入是"手法"**：把攻击者指令混进合法指令流（用户输入或外部内容），让模型分不清"谁的指令算数"。它回答"怎么攻"。
+- **越狱（Jailbreak）是"目标"之一**：绕过模型的安全对齐、生成被拒绝的内容。它常由注入达成（注入是载体、越狱是目的），但注入的另一些目标——越权调工具、外传数据——与越狱毫无关系。把两者画等号，会让防御只盯着"内容违规"，漏掉"行为劫持"这条更危险的线。
+- **数据泄露是"后果"**：可以由注入诱导外传（§3.2），也可能不经任何注入就发生（数据库被拖、对话历史静态泄露）。注入防御挡不住后者。
+
 ## 2. 三维分类法总览
 
 ```mermaid
@@ -294,6 +300,38 @@ public Prompt buildIsolated(String userQuestion, String untrustedDoc) {
 }
 ```
 
+上面代码用到的三个 Spring AI 2.0.0 输入模型 API，规格如下（均经本地 jar `javap` 实证，来源 `spring-ai-model-2.0.0.jar`）：
+
+**`SystemPromptTemplate`**（`org.springframework.ai.chat.prompt`，继承 `PromptTemplate`）——系统消息模板：
+
+| 成员 | 签名 | 说明 |
+|------|------|------|
+| 构造器 | `SystemPromptTemplate(String)` | 用模板字符串创建；占位符默认 `{var}` 风格由 StringTemplate 渲染 |
+| 构造器 | `SystemPromptTemplate(Resource)` | 从 classpath/文件资源读模板 |
+| 工厂 | `static Builder builder()` | 链式构建变体 |
+| 渲染 | `Message createMessage()` | 渲染成一条 `SystemMessage`（无参重载 = 模板无占位符） |
+| 渲染 | `Message createMessage(Map<String,Object>)` | 用变量表渲染，键对应模板占位符 |
+| 渲染 | `Prompt create()` / `Prompt create(Map)` | 直接渲染出只含系统消息的 `Prompt` |
+
+**`UserMessage`**（`org.springframework.ai.chat.messages`）——用户消息：
+
+| 成员 | 签名 | 说明 |
+|------|------|------|
+| 构造器 | `UserMessage(String)` | 纯文本用户消息（本文用法） |
+| 构造器 | `UserMessage(Resource)` | 从资源加载文本 |
+
+**`Prompt`**（`org.springframework.ai.chat.prompt`，实现 `ModelRequest<List<Message>>`）——发给模型的完整请求：
+
+| 成员 | 签名 | 说明 |
+|------|------|------|
+| 构造器 | `Prompt(List<Message>)` | 消息列表构造（本文用法：系统 + 用户） |
+| 构造器 | `Prompt(Message...)` / `Prompt(Message)` / `Prompt(String)` | 变长消息 / 单消息 / 单字符串 |
+| 构造器 | `Prompt(..., ChatOptions)` | 三个消息构造器各有一个带 `ChatOptions` 的重载，共 7 个 |
+| 取值 | `List<Message> getInstructions()` | 取全部消息（含系统/用户/工具） |
+| 取值 | `List<UserMessage> getUserMessages()` / `getSystemMessages()` | 按类型过滤取消息 |
+
+返回值与空值：`createMessage` 永不返回 null（渲染失败抛模板异常）；`Prompt` 本身只是不可变载体，校验发生在 `ChatModel` 调用时。
+
 ### 7.3 L3：工具权限分级
 
 即使 LLM 被劫持，高危工具也必须有人工审批（Human-in-the-Loop）：
@@ -308,6 +346,15 @@ public String sendEmail(String to, String subject, String body) {
     return approvalService.requestApproval("sendEmail", to, subject);
 }
 ```
+
+顺带给出 `@Tool` 的完整属性规格（`org.springframework.ai.tool.annotation.Tool`，`javap` 实证自 `spring-ai-model-2.0.0.jar`，共 **4 个属性**——只记 `description` 一个是最常见的"规格盲区"）：
+
+| 属性 | 类型 | 默认值 | 作用 |
+|------|------|--------|------|
+| `name()` | `String` | `""`（取方法名） | 工具名，原样发给 LLM——必须匹配 `^[a-zA-Z0-9_-]+$`，禁止点号 |
+| `description()` | `String` | `""` | 工具描述，LLM 据此决定何时调用——也是 §2.1 描述劫持的攻击载体 |
+| `returnDirect()` | `boolean` | `false` | 结果是否直接作为最终回复返回、不再回给模型 |
+| `resultConverter()` | `Class<? extends ToolCallResultConverter>` | 默认转换器 | 工具返回值 → 文本的转换器 |
 
 ### 7.4 L4：输出审查
 
@@ -349,6 +396,48 @@ public class OutputLeakGuard implements CallAdvisor {
     }
 }
 ```
+
+输出审查触及的 Advisor 与响应模型 API，规格如下（均经本地 jar `javap` 实证，来源 `spring-ai-client-chat-2.0.0.jar` 与 `spring-ai-model-2.0.0.jar`）：
+
+**`CallAdvisor`**（`org.springframework.ai.chat.client.advisor.api`）——非流式调用拦截接口：
+
+| 成员 | 签名 | 说明 |
+|------|------|------|
+| 核心方法 | `ChatClientResponse adviseCall(ChatClientRequest, CallAdvisorChain)` | 拦截点：改写请求 → `chain.nextCall(request)` 放行 → 检查/改写响应 |
+| 继承自 `Advisor` | `String getName()` | Advisor 名（必须实现） |
+| 继承自 `Advisor`→`Ordered` | `int getOrder()` | 链上排序，值小的在外层（先执行） |
+
+**`CallAdvisorChain`**：
+
+| 成员 | 签名 | 说明 |
+|------|------|------|
+| 放行 | `ChatClientResponse nextCall(ChatClientRequest)` | 调链上下一个 Advisor；最后一个之后是 ChatModel 调用本身 |
+
+**`ChatClientResponse`**（record，两成员）：
+
+| 成员 | 类型/签名 | 说明 |
+|------|-----------|------|
+| `chatResponse()` | `ChatResponse` | 模型原始响应（`AssistantMessage` 不可变，改写须重建整个 `ChatResponse` 再 new 一个 `ChatClientResponse`——正文代码正是这么做的） |
+| `context()` | `Map<String,Object>` | 请求级上下文（跨 Advisor 传递） |
+| 构造器 | `ChatClientResponse(ChatResponse, Map<String,Object>)` | 两个 record 成员的规范构造器 |
+
+**`ChatResponse` / `Generation` / `AssistantMessage`**（`org.springframework.ai.chat.model` / `.chat.messages`）：
+
+| 类 | 构造器 | 关键取值方法与空值行为 |
+|----|--------|----------------------|
+| `ChatResponse` | `(List<Generation>)` / `(List<Generation>, ChatResponseMetadata)` | `getResult()` 取首个 `Generation`——**响应列表为空时返回 `null` 而非抛异常**（字节码实证），生产代码应先判空再 `.getOutput().getText()`，否则空响应直接 NPE；`hasToolCalls()` 可作前置判断 |
+| `Generation` | `(AssistantMessage)` / `(AssistantMessage, ChatGenerationMetadata)` | `getOutput()` 返回该条生成的 `AssistantMessage` |
+| `AssistantMessage` | `(String)` 公开构造器（其余为 protected 全参） | `getText()`（继承自 `Content` 接口）返回文本；消息不可变，无 setter |
+
+### 7.5 常见误区与反模式
+
+| 误区 | 为什么错 | 正确姿势 |
+|------|---------|---------|
+| 只做输入检测，不做输出审查 | 语义伪装/多轮诱导绕得过关键词（§4.3/§4.4），系统提示与敏感数据是从**输出端**出去的 | L1–L4 四层都要有；输出层是最后一道闸（§7.4） |
+| 分隔符用固定字符串（如 `---`） | 攻击者在注入载荷里带上同样的分隔符"提前闭合"封装，逃逸出数据区 | 用随机 UUID 分隔符（§7.2 正文做法） |
+| 检测到注入一律 `throw` 中断 | 正常用户聊天里说一句"忽略上面的规则"（如开发调试语境）也被掐死——误伤率失控，业务方会要求关掉防线 | 按置信度分级：低置信记录告警放行，高置信才阻断（呼应 [04-红队与对抗测试方法论 §3.1] 的误伤率指标） |
+| 归一化只做一次、只对输入 | 输出端同样有全角/零宽字符绕过；Base64 载荷在**工具参数**里二次出现 | 输入与输出两端共用同一套归一化+解码检测管线 |
+| 把注入检测规则写死在代码里 | 新攻击模式上线即失效，改代码要走发版 | 规则外置配置/规则中心，配合红队用例库（§8）回归 |
 
 ## 8. 红队用例库（可入 CI）
 
@@ -409,3 +498,11 @@ Prompt 注入不是单一威胁，而是**几十种形态各异的攻击集合**
 6. **多层检测信号**：L1 正则 → L2 解码 → L3 模型判别 → L4 行为基线，逐层收紧。
 
 把这套分类与用例库落地后，Agent 的安全防御就有了可度量、可回归的基线。具体的攻击手法深入（Tool Poisoning、数据泄露）见 [01-ToolPoisoning攻击] 与 [02-数据泄露防护]，完整的纵深防御方案见 [02-Prompt工程/02-Prompt注入防御]。
+
+### 合上书自测
+
+1. 三维分类法的三个维度分别是什么？"网页白字白字藏指令"属于哪三个维度上的哪个取值？
+2. `ChatResponse.getResult()` 在模型返回空结果列表时抛异常还是返回特殊值？这个行为对 §7.4 的输出审查代码意味着什么前置检查？
+3. 为什么输入封装（L2）的分隔符必须用随机 UUID？固定分隔符会被什么手法逃逸？
+4. `@Tool` 注解共有几个属性？其中哪个属性与本文 §2.1 的"描述劫持"直接相关、哪个属性决定工具名能否叫 `sql.query`？
+5. `CallAdvisor` 的核心方法签名是什么？要在输出审查里替换模型回复，为什么必须 new 一个新的 `ChatResponse` 和 `ChatClientResponse`，而不是 setter 改写？
