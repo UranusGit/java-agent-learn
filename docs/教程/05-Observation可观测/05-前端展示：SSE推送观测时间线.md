@@ -130,6 +130,16 @@ public class AgentEventCollector implements ObservationHandler<Observation.Conte
 
 > 注意：`tryEmitNext` 在**多线程并发写**时会返回失败（`FAIL_NON_SERIALIZED`）。demo 单实例低并发下回调近似串行；若多请求并发明显，改用 `Sinks.many().multicast().onBackpressureBuffer()` 并对 emit 结果做 `EmitResult` 判断重试，或用 `sink.asFlux().publishOn(scheduler)` 收敛写入侧——这是 Reactor 的经典坑，工业落地时按实际并发模型选型。
 
+规格卡：`Sinks.Many` 方法面（javap 实证，reactor-core 3.8.6）——这张表回答"广播通道的三个方法各管什么、并发抢占时能拿到什么"：
+
+| 方法 | 签名 | 返回值 | 说明 |
+|---|---|---|---|
+| tryEmitNext | `tryEmitNext(T)` | `Sinks.EmitResult` | 非阻塞投递一条数据；不抛异常，成败看返回值——并发写时返回 `FAIL_NON_SERIALIZED` |
+| emitNext | `emitNext(T, EmitFailureHandler)` | void | 投递并让失败策略交给 `EmitFailureHandler` 回调决定（重试/终止/兜底） |
+| asFlux | `asFlux()` | `Flux<T>` | 取出订阅视图——SSE 端点返回的就是它 |
+
+`EmitResult` 常量（javap 实证）：`OK`、`FAIL_NON_SERIALIZED`（并发抢占）、`FAIL_OVERFLOW`（背压溢出）、`FAIL_ZERO_SUBSCRIBER`、`FAIL_CANCELLED`、`FAIL_TERMINATED`。`Sinks.many().replay().limit(64)` 的语义：新订阅者先回放最近 ≤64 条再接实时，上限滚动淘汰——"断线重连不丢上下文"就是靠它实现的。
+
 ## 5.3 SSE 端点：`ChatController` v3 完整文件
 
 ```java
@@ -178,6 +188,18 @@ public class ChatController {
     }
 }
 ```
+
+规格卡：`ServerSentEvent`（javap 实证，spring-web 7.0.8）——这张表回答"Builder 能配哪几个 SSE 帧字段、各自进报文的哪一行"：
+
+| Builder 方法 | 签名 | 对应 SSE 帧字段 | 说明 |
+|---|---|---|---|
+| data | `data(T)` | `data:` 行 | 事件载荷，本关放 AgentEvent 序列化结果 |
+| event | `event(String)` | `event:` 行 | 事件类型名——前端 `addEventListener` 按它分流（`agent-event`/`delta`/`done`） |
+| id | `id(String)` | `id:` 行 | 帧序号，配合请求头 `Last-Event-ID` 可做精确续传 |
+| retry | `retry(Duration)` | `retry:` 行 | 告知浏览器断线后的重连等待间隔 |
+| comment | `comment(String)` | `:` 开头注释行 | 常作心跳保活，防中间代理掐空闲连接 |
+
+静态工厂两个重载：`builder()`（空帧）与 `builder(T data)`（带载荷，本关用法）；构建产物只读，帧字段经 `id()/event()/retry()/comment()/data()` 访问器读出。版本差异：Spring Framework 6.x 此类在 spring-webflux jar，7.0 起挪入 spring-web jar——包名 `org.springframework.http.codec` 不变，import 与代码零改动。
 
 ## 5.4 前端（React 19，讲解用，源码你手写）
 
@@ -265,5 +287,13 @@ curl 等价：`curl -N "http://localhost:8081/demo01/observe/stream"`（`-N` 关
 | 两条流分离 | /observe/stream 推观测事件，/chat/stream 推内容 token，绝不为每 token 发观测 |
 | 合规链路 | Filter 脱敏 → Handler 抽取 → SSE 推送，出前端前层层收口 |
 | 三层解耦不变式 | Handler → 广播通道 → SSE；换 Redis 不改 Handler，加大屏不改 SSE 协议 |
+
+### 合上书自测（先答再回正文核对）
+
+1. `replay().limit(64)` 与 `multicast()` 的差异是什么？大屏断线重连场景为什么选前者？
+2. 两个线程同时调 `tryEmitNext`，失败的那个拿到什么返回值？注记里给的两条工业出路分别是什么？
+3. `ServerSentEvent.builder(e)` 与 `ServerSentEvent.builder()` 各在什么场景用？Builder 共能配几个帧字段？
+4. 前端 `addEventListener("agent-event", ...)` 是靠 SSE 帧里哪个字段对上的？`produces = "text/event-stream"` 删掉会怎样？
+5. "实时看"与"事后查"双受众为什么要求 sink 与 buffer 并存？只留 sink，审计时损失了什么？
 
 **下一篇**：[教程 05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]——把所有观测用 traceId 串成一条跨阶段链路。

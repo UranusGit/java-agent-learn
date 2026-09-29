@@ -430,6 +430,32 @@ public class ApprovalToolCallback implements ToolCallback {
 }
 ```
 
+**工具子系统三接口规格**（javap 实证 spring-ai-model 2.0.0）——这张表回答"包装层 override / 调用的每个方法，真实签名与默认行为是什么"：
+
+`org.springframework.ai.tool.ToolCallback`（包装层实现的接口）：
+
+| 方法 | 抽象性 | 语义 |
+|------|--------|------|
+| `ToolDefinition getToolDefinition()` | abstract | 工具对 LLM 的呈现——包装层原样返回 delegate 的定义，LLM 感知不到包装 |
+| `String call(String toolInput)` | abstract | 单参执行。**实现类必须提供**——上面的示例聚焦双参路径未展示它，落地时补一行委托 `delegate.call(toolInput)` 即可编译 |
+| `String call(String toolInput, ToolContext toolContext)` | default | 带上下文执行（default 实现对 null/空 context 直接委托单参版）——包装层 override 的是这个：命中策略挂起，未命中委托 delegate |
+| `ToolMetadata getToolMetadata()` | default | 附加元数据（如 returnDirect），审批场景可不管 |
+
+`org.springframework.ai.tool.definition.ToolDefinition`（工具呈现三件套）：
+
+| 方法 | 语义 |
+|------|------|
+| `String name()` | 工具名——触发引擎按它匹配审批规则；命名须满足 `^[a-zA-Z0-9_-]+$`（点号会被供应商 API 400 拒收，层级用中划线） |
+| `String description()` | 工具描述——给 LLM 看的用途说明，透传不改 |
+| `String inputSchema()` | 参数 JSON Schema 字符串——线格式，由框架从 `@ToolParam` 等元数据生成 |
+
+`org.springframework.ai.chat.model.ToolContext`（final 类，会话身份进工具的载体）：
+
+| 成员 | 语义 |
+|------|------|
+| 构造器 `ToolContext(Map<String, Object>)` | 由框架从调用侧 `.toolContext(Map.of(...))` 装配后传入 |
+| `Map<String, Object> getContext()` | 取上下文 Map——没有类型化取值方法，统一单参 get + 强转（见包装层 `(String) toolContext.getContext().get("sessionId")`） |
+
 **线程模型说明（WebFlux 铁律）**：响应式 ChatModel 的内部工具执行由框架调度到 boundedElastic 弹性线程池执行（阻塞式 ToolCallingManager 被包装后脱离 EventLoop），因此 `call()` 内允许 `ticketWriter` 做少量同步 JDBC 落库；但如果你把工具执行改成应用侧自循环（4.1 节的备选方案），就必须自行确认 `call()` 不在 EventLoop 上执行。线程调度的真实实现以官方代码为准：「真实 API 见 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API]」。
 
 装配：把所有工具回调全量包一层，未命中策略的在包装层内直接放行——**粒度是"每个工具"，而不是"维护一份危险工具名单"**，新增工具天然被覆盖：
@@ -914,6 +940,16 @@ public class HumanInTheLoopAdvisor implements CallAdvisor {
 | **世界变化** | 批准 ≠ 重放：执行前重校验前提（汇率/库存/价格），失效转 STALE 请用户重新发起 |
 | **流式行为** | 挂起时流正常 complete 不挂死；恢复轮次是新流，经会话流 fan-out 断线重连可见 |
 | **反模式** | HumanInTheLoopAdvisor：时点不存在 + 签名虚构 + 篡改响应，见第 8 节 |
+
+### 合上书自测
+
+不看正文，口头回答（答不上来就翻回对应小节）：
+
+1. 为什么 Advisor 拦不到"工具意图已定、尚未执行"的时点？这个时点在框架里的唯一稳定落点是哪两处？（§4.1）
+2. `ToolCallback.call(String)` 与 `call(String, ToolContext)` 哪个是 abstract、哪个是 default？包装层为什么 override 双参版？（§4.2 规格表）
+3. 挂起时为什么不"挂死"这次调用等审批，而是把 APPROVAL_REQUIRED 当作工具结果返回？流和模型各自如何收尾？（§4.2 / §5.5）
+4. 防重与 maker-checker 为什么必须写进 SQL 的 WHERE 条件，而不能只做应用层判断？approve 被第二个人重复调用时返回什么？（§5.2）
+5. 批准 ≠ 重放：`executeApprovedTicket` 在真正执行工具之前先做哪一步？校验失败后工单迁移到哪个状态、用户看到什么？（§5.1 / §5.3）
 
 ---
 

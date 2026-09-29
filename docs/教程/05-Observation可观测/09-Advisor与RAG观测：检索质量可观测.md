@@ -113,6 +113,20 @@ public class ChatConfig {
 }
 ```
 
+规格卡：`QuestionAnswerAdvisor` 与 `SearchRequest`（javap 实证，spring-ai-vector-store-advisor 2.0.0 / spring-ai-vector-store 2.0.0）——这张表回答"RAG 挂载链上每个 builder 能配什么、不配时默认是什么"：
+
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| QuestionAnswerAdvisor.builder | `builder(VectorStore)` | 静态工厂；产物实现 `BaseAdvisor`，进 `defaultAdvisors` 即挂载 |
+| Builder.searchRequest | `searchRequest(SearchRequest)` | 检索参数整体注入；不配时用 `SearchRequest` 默认值（topK=4、阈值 0.0） |
+| Builder.order | `order(int)` | Advisor 链序，多 Advisor 共存时定执行先后；**默认 0**（构造器字节码实证） |
+| Builder.promptTemplate | `promptTemplate(PromptTemplate)` | 命中文档注入 prompt 的模板，默认"问题+上下文"形态 |
+| Builder.protectFromBlocking | `protectFromBlocking(boolean)` | scheduler 便捷开关（字节码实证）：`true` → 用 `BaseAdvisor.DEFAULT_SCHEDULER`（boundedElastic，检索不堵 EventLoop）；`false` → `Schedulers.immediate()`；与 `scheduler(...)` 二选一 |
+| SearchRequest.Builder.topK | `topK(int)` | 召回条数，**默认 4**（构造器字节码实证） |
+| SearchRequest.Builder.similarityThreshold | `similarityThreshold(double)` | 相似度门槛，**2.0.0 默认 0.0 即不过滤**（构造器字节码实证）——与 1.x 的 0.75 不同，跨版本务必显式配 |
+| SearchRequest.Builder.similarityThresholdAll | `similarityThresholdAll()` | 语义化写法：阈值设 0 全量召回 |
+| SearchRequest.Builder.filterExpression | `filterExpression(String)` | 元数据过滤表达式（如按设备类型筛文档），另有 `Filter.Expression` 形态 |
+
 `ChatController` 本关**零改动**（仍是 08 关 v4）——Advisor 是 ChatClient 的默认配置，挂载对使用方完全透明；这也是"RAG 是 Advisor"这个设计的第一层红利。
 
 ```java
@@ -260,6 +274,27 @@ public class RagObservationHandlers {
 }
 ```
 
+规格卡：两个观测 Context（javap 实证，spring-ai-client-chat 2.0.0 / spring-ai-vector-store 2.0.0）——这张表回答"Handler 里能从上下文取到哪些字段、哪些可能为 null"：
+
+`AdvisorObservationContext`（继承 `Observation.Context`）：
+
+| 方法 | 返回值 | 说明 |
+|---|---|---|
+| getAdvisorName | `String` | Advisor 名（如 `QuestionAnswerAdvisor`），时间线 name 列取它 |
+| getOrder | `int` | 链序号，多 Advisor 排障时定位执行顺序 |
+| getChatClientRequest | `ChatClientRequest` | 进入该 Advisor 时的请求快照 |
+| getChatClientResponse | `ChatClientResponse` | 离开时的响应快照——**onStart 阶段为 null**，stop 后才有值 |
+
+`VectorStoreObservationContext`（继承 `Observation.Context`）：
+
+| 方法 | 返回值 | 空值/边界 |
+|---|---|---|
+| getOperationName | `String` | `QUERY` / `ADD` 等操作名 |
+| getQueryRequest | `SearchRequest` | 查询参数（topK/阈值）——**ADD 操作无查询，可为 null** |
+| getQueryResponse | `List<Document>` | 命中文档列表——**QUERY 完成前 / ADD 时为 null**（正文说的"真实状态机"就是它） |
+| getDimensions | `Integer` | 向量维度，由具体实现填，可 null |
+| getSimilarityMetric | `String` | 相似度度量名（如 cosine），可 null |
+
 两个工程细节：
 
 - `collector.accept(...)` 是 03 关就留下的公共入口（05 关接 SSE 也在它里面）——本关两个 Handler 直接复用，前端时间线不用区分事件来自哪个 Handler。**注意**：若你未做 06 关（没引 tracing bridge），去掉 `Tracer` 相关字段即可，traceId 传 `"no-trace"`。
@@ -330,5 +365,13 @@ timeline
 | RETRIEVAL 事件判读 | 命中=0 或命中无关文档 = 检索问题；命中正常仍答错 = 模型/上下文问题 |
 | Embedding 观测 | query 向量化常是检索耗时大头，事件先于 RETRIEVAL 出现 |
 | QuestionAnswerAdvisor | RAG 即 Advisor：挂 ChatClient 默认配置，controller 零改动、对使用方透明 |
+
+### 合上书自测（先答再回正文核对）
+
+1. "这次回答检索了吗"看哪个事件？命中数从 `VectorStoreObservationContext` 的哪个方法取？
+2. `getQueryRequest()` 与 `getQueryResponse()` 各自什么时候为 null？哪种操作形态会踩到？
+3. `SearchRequest` 不配 `similarityThreshold` 时 2.0.0 默认是多少？与 1.x 的差异意味着什么风险？
+4. 内置 `VectorStoreQueryResponseObservationHandler` 生产慎用的两条理由是什么？自建 Handler 怎么避开？
+5. RETRIEVAL 事件"命中=1 但答案仍错"时，下一步该怀疑检索还是模型？黄金路径怎么走？
 
 **下一篇**：[教程 05-Observation可观测/10-观测测试与跨服务传播：TestObservationRegistry与trace透传]——观测代码自己怎么测、trace 怎么跨服务传。

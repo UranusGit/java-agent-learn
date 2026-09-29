@@ -17,6 +17,8 @@ javap 实证：`ChatModelObservationContext` 有 `isStreaming()` 方法——框
 | usage（token） | response 携带 | 流末 chunk 携带，中断则缺失 |
 | 中断场景 | 少（同步） | 常见：前端关页面、网络断 |
 
+`isStreaming()` 规格（javap 实证，spring-ai-model 2.0.0）：`public boolean isStreaming()`——无参，返回该次 ChatModel 调用是否处于流式模式；框架埋点用它区分 `.call()` / `.stream()` 两形态，你的 Handler 也能在 `supportsContext` 判型后向下转型调用它分流（比如流式跳过 token 计量，中断/完成照常记录）。
+
 ```mermaid
 sequenceDiagram
     participant C as 前端/Postman
@@ -116,6 +118,17 @@ public class ChatController {
 }
 ```
 
+规格卡：`Observation.createNotStarted` 与链式配置（javap 实证，micrometer-observation 1.17.0）——这张表回答"中断观测这条链每环的签名、返回值，以及为什么传 `Context::new`"：
+
+| 方法 | 签名 | 返回值 | 说明 |
+|---|---|---|---|
+| createNotStarted | `createNotStarted(String name, Supplier<Context> ctxSupplier, ObservationRegistry registry)` | `Observation` | 创建**但不 start** 的观测——start 时机交给 `observe()`；`Observation.Context::new` 给它一个裸 Context 工厂 |
+| createNotStarted | `createNotStarted(String name, ObservationRegistry registry)` | `Observation` | 两参简版，Context 固定为 `Observation.Context`；重载共 5 个（含 Convention 变体） |
+| lowCardinalityKeyValue | `lowCardinalityKeyValue(String k, String v)` | `Observation`（链式） | 低基数键值，进指标标签——只放可枚举值（07 关纪律） |
+| highCardinalityKeyValue | `highCardinalityKeyValue(String k, String v)` | `Observation`（链式） | 高基数键值，只进 trace/事件流——`stream.req` 流水号放这里 |
+| error | `error(Throwable)` | `Observation`（链式） | **实例方法**，把异常记进 Context——Handler 的 `onError` 回调才收得到（无 `error(e, registry)` 静态形态） |
+| observe | `observe(Runnable)` | void | 立即 start → 执行 → stop；本关传空体 `() -> { }`，要的就是"开了马上关"的事件型 span |
+
 原来的 `AgentEventCollector`、04 关 Convention/Filter、07 关指标 Handler **全部零改动**——这就是 02 关"生产者不认识消费者"架构的红利：埋点从 call 换 stream，消费侧原样工作。
 
 ## 8.3 中断与部分结果：观测的"如实记录"
@@ -190,5 +203,13 @@ graph LR
 | 部分结果 | 中断前已见 token 由前端上报回存，审计层 traceId 拼回完整现场（断点续看基础） |
 | 双 EventSource 并联 | /chat/stream 推 delta/done，/observe/stream 推 agent-event，时间线与打字机并轨 |
 | 消费侧零改动 | 换 stream() 后 Handler/Convention/Filter 原样工作——"生产者不认识消费者"的直接验证 |
+
+### 合上书自测（先答再回正文核对）
+
+1. stream 模式下 ChatModel span 的 stop 时机是什么？usage 与 completion 为什么在中断时缺失？
+2. `Observation.createNotStarted` 创建后为什么不会自动产生 span？`observe(() -> { })` 在这里扮演什么角色？
+3. `highCardinalityKeyValue("stream.req", reqId)` 为什么不能放进指标标签？放了的后果对应 07 关哪条纪律？
+4. cancel 与 error 在业务语义、事件流表现上各有什么不同？混记为什么会污染错误告警？
+5. `error(e)` 为什么必须是实例方法链上调用——异常是从哪条路径到达 Handler 的 `onError` 的？
 
 **下一篇**：[教程 05-Observation可观测/09-Advisor与RAG观测：检索质量可观测]——把 Advisor 链与向量检索纳入观测面。

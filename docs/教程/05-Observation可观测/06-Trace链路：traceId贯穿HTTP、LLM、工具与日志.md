@@ -57,6 +57,17 @@ management:
         include: health,metrics,traces   # metrics 给 07 关用（Actuator 自带，零额外安装）
 ```
 
+配置键表（Boot 4.1.0 javap 实证：默认值取自属性类构造器字节码）——这张表回答"这几个键不配时框架的默认行为是什么、为什么本关必须显式配"：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|---|---|---|---|
+| `management.tracing.sampling.probability` | float | `0.1` | 采样率 0.0~1.0；默认只采 10%——demo 要全链路可见，必须显式设 1.0 |
+| `management.zipkin.tracing.endpoint` | String | `http://localhost:9411/api/v2/spans` | span 上报地址；默认值恰好指向本地 Zipkin，不配也能上报 |
+| `management.endpoints.web.exposure.include` | Set\<String> | 仅 health | 暴露哪些 actuator 端点：`traces` 给本关、`metrics` 给 07 关 |
+| `logging.pattern.level` | String | 不含链路占位 | 在 level 段追加 MDC 占位 `%X{traceId:-}`/`%X{spanId:-}`，日志行免费带链路号（见 6.3 ④） |
+
+（Boot 4.1 起前两个属性的类在 `spring-boot-micrometer-tracing` / `spring-boot-zipkin` 模块——配置键名不变，记住键名即可。）
+
 ## 6.3 代码改动：三个 Java 文件 + 一段 yaml
 
 **① `ApplicationDemo01`**（完整文件：main 里加一行 Reactor 自动传播，WebFlux 铁律的正解，02 关埋的伏笔）：
@@ -78,6 +89,8 @@ public class ApplicationDemo01 {
     }
 }
 ```
+
+`Hooks.enableAutomaticContextPropagation()` 规格（javap 实证，reactor-core 3.8.6）：`public static void enableAutomaticContextPropagation()`——无参无返回的全局开关，让 Reactor 在算子间切换时自动把 Reactor Context ↔ ThreadLocal（trace 的 MDC 就住在 ThreadLocal 里）互相搬运；配对关闭方法 `disableAutomaticContextPropagation()`。开关只影响**开启之后**创建的订阅，所以必须放 main 第一行、赶在任何请求进来之前。
 
 **② `AgentEvent` 加 traceId 字段**（完整文件 v2）：
 
@@ -187,6 +200,18 @@ public class AgentEventCollector implements ObservationHandler<Observation.Conte
 
 > javap 实证补充：`Tracer.currentSpan()` 返回 `io.micrometer.tracing.Span`，`span.context().traceId()` 真实存在。**不要**试图从 `Observation.Context` 取 traceId——CLAUDE.md 铁律：`Observation.Context` 没有这个方法，链路身份只从 Tracer 取。
 
+规格卡：Tracing 三件套（javap 实证，micrometer-tracing 1.7.0）——这张表回答"取链路号这条调用链每一环长什么样、哪一环可能为 null"：
+
+| 方法 | 签名 | 返回值 | 空值/边界 |
+|---|---|---|---|
+| Tracer.currentSpan | `currentSpan()` | `Span` | **无当前 span（未采样/无观测）时返回 null**——必须判空 |
+| Span.context | `context()` | `TraceContext` | 当前 span 的上下文句柄 |
+| TraceContext.traceId | `traceId()` | `String` | 链路号；同一条链路的所有 span 共享同一个值 |
+| TraceContext.spanId | `spanId()` | `String` | 当前 span 号，一链路内逐 span 不同 |
+| Span.isNoop | `isNoop()` | `boolean` | 采样关闭时拿到可能是 noop span——不抛错但数据不落任何后端 |
+
+`Tracer` 的其余能力（本关只用 `currentSpan()` 读）：`nextSpan()` 从当前 span 派生子 span、`withSpan(Span)` 返回 `SpanInScope`（try-with-resources 把 span 挂进当前作用域）、`startScopedSpan(String)` 一步开带作用域的 span。
+
 **④ 日志带 traceId**（零代码，application-demo01.yaml 追加；与 6.2 的 management 段同文件）：
 
 ```yaml
@@ -265,5 +290,13 @@ sequenceDiagram
 | %X{traceId} 日志占位 | logging.pattern.level 一行配置，日志行免费带 [traceId,spanId] |
 | 采样率策略 | Agent 服务高采样（单请求价值高）；生产常规 0.05~0.2；0.0 → 全部 no-trace |
 | traceId 落库 | 巡检/审计记录存 traceId——质量问题时反查链路与 prompt 的钥匙（合规刚需） |
+
+### 合上书自测（先答再回正文核对）
+
+1. `tracer.currentSpan()` 什么时候返回 null？`currentGroup()` 里如果不判空，采样关闭时会在哪一行出什么问题？
+2. 为什么"从 `Observation.Context` 拿 traceId"是死路？正确的三层调用链是什么？
+3. `management.tracing.sampling.probability` 不配时默认多少？设成 0.0 后事件流与日志各自变成什么样？
+4. `Hooks.enableAutomaticContextPropagation()` 为什么必须放 main 第一行？放到第一个请求进来之后才调用会怎样？
+5. Brave 桥与 OTel 桥的选型判据是什么？为什么两套混用没有意义？
 
 **下一篇**：[教程 05-Observation可观测/07-指标治理：Token计量、SLO与基数熔断]——观测变指标，补上聚合视角。

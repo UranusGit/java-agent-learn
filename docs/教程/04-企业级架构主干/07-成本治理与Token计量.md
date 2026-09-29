@@ -85,6 +85,17 @@ spring:
         log-completion: false   # 出于隐私，不记录补全内容
 ```
 
+**配置键规格**（`ChatObservationProperties` 默认值经本地 sources 实证，前缀 `spring.ai.chat.observations`）——这张表回答"上面 yaml 里每个键是什么类型、不配会怎样"：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|--------|------|--------|------|
+| `management.endpoints.web.exposure.include` | Set\<String\> | 仅 `health` | 暴露哪些 Actuator 端点——不配 `metrics,prometheus`，Token 指标就没有查询出口 |
+| `management.metrics.distribution.percentiles-histogram.gen_ai.client.token.usage` | Boolean | `false` | 为 Token 指标开启百分位直方图；不开则只有总量，无法算 P95/P99 分位 |
+| `management.metrics.tags.application` | String | 无 | 全局公共 tag；多应用共享一套 Prometheus 时用于区分数据来源 |
+| `spring.ai.chat.observations.log-prompt` | Boolean | `false` | 把 Prompt 原文记入观测数据（隐私敏感，成本治理场景保持默认即可） |
+| `spring.ai.chat.observations.log-completion` | Boolean | `false` | 把补全原文记入观测数据（同上） |
+| `spring.ai.chat.observations.include-error-logging` | Boolean | `false` | 出错时在观测数据中附带错误日志（排障时临时打开） |
+
 ### 2.3 从 ChatResponse 中读取 Token 用量
 
 除了 Micrometer 自动暴露的指标，每次 LLM 调用的 `ChatResponse` 也携带精确的 Token 用量：
@@ -107,6 +118,19 @@ public class TokenUsageExample {
     }
 }
 ```
+
+**`Usage` 接口规格**（javap 实证 spring-ai-model 2.0.0，`org.springframework.ai.chat.metadata.Usage`）——这张表回答"每个方法返回什么类型、什么情况下会拿到 null"：
+
+| 方法 | 返回类型 | 语义 | 空值情况 |
+|------|---------|------|---------|
+| `getPromptTokens()` | `Integer` | 输入（Prompt）Token 数 | 供应商未返回时可能为 null——直接赋给 `long` 会拆箱 NPE，计费代码须判空 |
+| `getCompletionTokens()` | `Integer` | 输出（补全）Token 数 | 同上 |
+| `getTotalTokens()` | `Integer`（default 方法） | 默认实现 = prompt + completion（任一为 null 按 0 计，javap 字节码确认）；部分供应商实现会覆盖为服务端真实 total | — |
+| `getNativeUsage()` | `Object` | 供应商原生用量对象（形态随供应商各异） | 可能返回 null，仅调试用，勿用于计费 |
+| `getCacheReadInputTokens()` | `Long`（default 方法） | 命中 Prompt Cache 的输入 Token 数（如 Anthropic cache read）——§6.2 的缓存成本核算取这个值 | 不支持的供应商无数据（null） |
+| `getCacheWriteInputTokens()` | `Long`（default 方法） | 写入 Prompt Cache 的输入 Token 数（如 Anthropic cache write） | 同上 |
+
+注意返回类型是**包装类型**而不是 `long`：上面的示例代码能跑，是因为当前供应商总会填充数值；一旦换成不回传用量的供应商（或流式中间 chunk），`usage.getPromptTokens()` 返回 null，`long promptTokens = ...` 一行就会抛 NPE。生产计费路径一律先判空再拆箱。
 
 ### 2.4 流式响应的 Token 计量
 
@@ -698,6 +722,16 @@ sum by (gen_ai_request_model) (rate(gen_ai_client_token_usage_total[5m]))
 | **优雅降级** | 预算超限时自动切换便宜模型或返回友好提示 |
 | **Prompt Caching** | 相同前缀只计费一次，长 System Message 的成本降低 90% |
 | **Token 效率优化** | 窗口调优 + 结构化输出 + Prompt 压缩 |
+
+### 合上书自测
+
+不看正文，口头回答（答不上来就翻回对应小节）：
+
+1. `Usage.getPromptTokens()` 的返回类型是 `long` 还是 `Integer`？这个差异在哪种供应商行为下会让计费代码抛 NPE？（§2.3 规格表）
+2. 流式响应里 Token 用量出现在哪个 chunk？聚合时用什么条件判定"这条 chunk 携带了用量"？（§2.4）
+3. 预算三级告警的阈值与动作分别是什么？对照 §4.3 的三档评估结果说明：系统在什么情况下降级到小模型、什么情况下才彻底拒绝？（§4.1 / §4.3）
+4. 模型路由为什么要先用小模型做一次复杂度分类？这次分类自身怎么做到"几乎免费"？（§5.2）
+5. 想在 Grafana 里算单次调用 Token 数的 P95，yaml 里必须打开哪个配置键？不开的话损失了什么能力？（§2.2 配置键表）
 
 ---
 

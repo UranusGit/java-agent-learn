@@ -70,6 +70,18 @@ public class TokenCostHandler implements ObservationHandler<ChatModelObservation
 }
 ```
 
+规格卡：`MeterRegistry.counter` 与 `Counter`（javap 实证，micrometer-core 1.17.0）——这张表回答"`counter(...)` 有几种配标签的方式、increment 累加的是什么"：
+
+| 方法 | 签名 | 返回值 | 说明 |
+|---|---|---|---|
+| counter | `counter(String name, String... tags)` | `Counter` | 键值对平铺（本关 `"type","prompt"` 形态）；同名同标签组合复用同一 Meter，不会重复注册 |
+| counter | `counter(String name, Iterable<Tag> tags)` | `Counter` | 标签多时用 `Tag.of(k, v)` 列表形态 |
+| increment | `increment()` | void | 计数 +1 |
+| increment | `increment(double v)` | void | 累加任意量——token 数、字节数这类"非次数"的量都用它 |
+| count | `count()` | double | 读当前累计值 |
+
+取数侧 `Usage`（javap 实证，spring-ai-model 2.0.0）：`getPromptTokens()` / `getCompletionTokens()` 均返回 `Integer`（**可 null**——上面代码先判空正是为此）；另有 `getTotalTokens()` 与缓存命中专用 `getCacheReadInputTokens()` / `getCacheWriteInputTokens()`（返回 `Long`）。
+
 要点：`type=prompt/completion` 是**低基数**标签（两种取值）；按班次归因时用 04 关的 `shift`（3 值可枚举）也安全——**但绝不能把完整时间戳/设备编号当标签**，引出 7.5。
 
 ## 7.4 SLO 分桶：给工具耗时定达标线
@@ -131,6 +143,18 @@ public class ToolLatencyHandler implements ObservationHandler<ToolCallingObserva
 }
 ```
 
+规格卡：`Timer.Builder` 方法面（javap 实证，micrometer-core 1.17.0）——这张表回答"SLO 计时器这条 builder 链的每环各发布了什么、register 为什么只能跑一回"：
+
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| publishPercentileHistogram | `publishPercentileHistogram()` | 发布直方图桶，`/actuator/metrics` 里才能看到分桶计数（可算近似分位数）；另有 `publishPercentileHistogram(Boolean)` 显式开关形态 |
+| serviceLevelObjectives | `serviceLevelObjectives(Duration... slos)` | 按 SLO 阈值插桶（本关 0.5s / 2s 两档），"达标线内/外"计数一眼可查 |
+| minimumExpectedValue / maximumExpectedValue | `(Duration)` | 直方图统计范围的预期两端，影响桶精度 |
+| tag | `tag(String k, String v)` | 建 Timer 时预置低基数标签（还有 `tags` 批量形态） |
+| register | `register(MeterRegistry)` | 完成注册——**同名+同标签组合重复注册会抛错**，所以放 `@PostConstruct` 只执行一回 |
+
+记录与读取侧（javap 实证）：`record(Duration)`（本关用法）、`record(long, TimeUnit)`、`record(Runnable)` / `record(Supplier<T>)`（包住一段代码自动计时）、`recordCallable(Callable)`（可抛异常版）；读取用 `count()` / `totalTime(TimeUnit)`。
+
 （`getCurrentTime` 这类快工具天然落在 `le=0.5` 桶内——时间工具成了天然的"对照组"。）
 
 SLO 的意义不在看数字，在**把质量要求变成可告警的契约**：P99 超 2s → 告警；达标率 < 95% → 触发排查。这一步在本系列用 `/actuator/metrics` 肉眼验证即可，生产配 Grafana 告警规则——同样的指标，不同的展示端。
@@ -172,6 +196,15 @@ public class ObsGovernanceConfig {
     }
 }
 ```
+
+规格卡：`MeterFilter` 与 `ObservationPredicate`（javap 实证，micrometer-core 1.17.0 / micrometer-observation 1.17.0）——这张表回答"两层保险丝各自的入参形态与挂载方式"：
+
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| maximumAllowableTags | `maximumAllowableTags(String meterNamePrefix, String tagKey, int maximumTagValues, MeterFilter onMaxReached)` | 同名指标下某标签取值数超上限后，新组合交给第 4 参处置——传 `deny()` 拒掉、传 `allow()` 放行（放行 = 只告警不拦截） |
+| deny | `deny()` | 无条件拒绝的现成过滤器，作 `onMaxReached` 用 |
+| deny | `deny(Predicate<Meter.Id> p)` | 条件拒绝——本关 `id.getTag("device.id") != null` 即"见高基数标签就掐" |
+| ObservationPredicate | `test(String name, Observation.Context context)` | 函数式接口（继承 `BiPredicate<String, Context>`），返回 false = 该观测从源头不产生；Boot 自动收集所有 `ObservationPredicate` Bean |
 
 两层分工：**Predicate 掐源头（编码规约挡不住所有手滑）**，**MeterFilter 兜登记（基数爆炸的最后防线）**。工业系统两级都要。
 
@@ -250,5 +283,13 @@ graph LR
 | MeterFilter | 第二层熔断：maximumAllowableTags 基数天花板 + deny 高基数 meter |
 | Context 计时范式 | ctx.put(START_NANOS) / ctx.get() 差值——Context 无 getDuration()（铁律） |
 | 四条出口 | console 看单次、事件流看过程、trace 查因果、指标做治理——同一套 Handler 机制的四种投影 |
+
+### 合上书自测（先答再回正文核对）
+
+1. `meters.counter("agent.token.cost", "type", "prompt")` 连调两次，会注册两个 Meter 还是一个？判断依据是什么？
+2. `serviceLevelObjectives` 与 `publishPercentileHistogram` 各自解决什么问题？只配前者，`/actuator/metrics` 里还能看到分桶吗？
+3. `maximumAllowableTags` 的四个参数各是什么？第 4 参传 `deny()` 与传 `allow()` 的行为差异？
+4. 计时为什么用 `ctx.put(START_NANOS, ...)` 而不是在 Handler 里存成员变量？多请求并发时成员变量会出什么事？
+5. `ObservationPredicate` 与 `MeterFilter` 都能"掐"——省 CPU 的是哪层？为什么工业系统两层都要？
 
 **下一篇**：[教程 05-Observation可观测/08-流式响应的观测：stream模式下的span闭合]——前端要打字机效果，流式下观测怎么闭合。
