@@ -101,7 +101,30 @@ graph TB
 
 **迟到与宽限**：窗口在"流时间"（该任务见到的最大事件时间戳）推进 `grace.ms` 后关闭；迟到超过宽限的事件被丢弃并计数（`late-record-drop` 指标）。`suppress(Suppressed.untilWindowCloses(...))` 用于"窗口关闭时只发最终值"——实时看板上"每分钟成本"的最终精确值就靠它，避免中间值闪烁。多输入流乱序时 `max.task.idle.ms` 控制是否等待缓冲中的数据再推进时间——默认 0 会放大乱序副作用，调到几百 ms 是常见权衡。
 
+**规格与实证状态**——这张表列出本节与 §5 代码用到的窗口/抑制 API 入口。kafka-streams 运行时 jar 本地 Maven 仓库缺失（仅有 kafka-clients），以下**均未 javap 实证**，签名以官方 [Streams 开发文档](https://kafka.apache.org/documentation/streams/) 为准，引入依赖后复核：
+
+| API（正文使用处） | 正文用法 | 实证状态 |
+|------------------|---------|---------|
+| `TimeWindows.ofSizeAndGrace(size, grace)` | §5 分钟级成本窗口 | 未实证——官方 javadoc 为准 |
+| `TimeWindows.ofSize(size).advanceBy(step)` | §5 滑动错误率窗口 | 未实证——同上 |
+| `Suppressed.untilWindowCloses(...)` | 窗口关闭只发最终值 | 未实证——同上 |
+| `SessionWindows` / `SlidingWindows` | §4 窗口表的两类窗口 | 未实证——同上 |
+| `max.task.idle.ms`（StreamsConfig 键） | 多输入乱序等待决策 | 未实证——另见 §7 实证状态 |
+
 ## 5. DSL 速览（Spring 集成形态）
+
+**基础案例（词频统计）**——最小可独立运行的拓扑：进一条流、按词分组、计数、写回主题。kafka-streams 本地无 jar，本例为**概念代码**（展示 DSL 最小骨架，未 javap 实证；引入依赖后以真实签名核对）：
+
+```java
+KStream<String, String> words = builder.stream("words");
+words.flatMapValues((k, line) -> List.of(line.split(" ")))
+     .groupBy((k, word) -> word)
+     .count()
+     .toStream()
+     .to("words-count");
+```
+
+**经典案例（企业级：双管道拓扑）**——同一事件源挂两条计算管道，窗口聚合 + 交互式查询 + 异常检测：
 
 ```java
 @Configuration
@@ -142,6 +165,20 @@ class StreamsConfig {
 
 要点：`Materialized.as(...)` 命名的状态存储可用于交互式查询；拓扑里每个有状态算子都要**显式想到恢复成本**（changelog 重放）。
 
+**规格参考（Spring 侧，本地实证）**——这张表回答"上面代码块的 Spring 集成点各是什么、由谁装配"；逐项 javap 自本地 spring-kafka 4.1.0 / spring-boot-kafka 4.1.0：
+
+| 元素 | 实测规格 | 作用 |
+|------|---------|------|
+| `@EnableKafkaStreams` | 标记注解，**零属性**，`@Import(KafkaStreamsDefaultConfiguration.class)` | 开启 Streams 默认装配 |
+| `KafkaStreamsConfiguration` | 构造器 `(Map<String, Object>)`，`asProperties()` 转 Properties | Streams 配置的 Spring 载体 |
+| `StreamsBuilderFactoryBean` | `org.springframework.kafka.config` 包 | 工厂 Bean，托管 KafkaStreams 生命周期 |
+| `spring.kafka.streams.application-id` | `KafkaProperties$Streams.applicationId`，String | 拓扑应用 ID（承担消费组语义） |
+| `spring.kafka.streams.bootstrap-servers` | List\<String\> | 集群地址 |
+| `spring.kafka.streams.replication-factor` | Integer | 内部主题副本因子 |
+| `spring.kafka.streams.state-dir` | String | RocksDB 状态目录 |
+
+实证来源：spring-kafka-4.1.0.jar 反编译（EnableKafkaStreams / KafkaStreamsConfiguration / StreamsBuilderFactoryBean）+ spring-boot-kafka-4.1.0.jar（KafkaProperties$Streams）。
+
 ## 6. 交互式查询（IQ）：把状态直接暴露成查询服务
 
 Streams 的状态不只为聚合服务——它可以是**查询接口背后的存储**：`KafkaStreams.store(StoreQueryParameters.fromNameAndType("tenant-minute-cost", QueryableStoreTypes.keyValueStore()))` 直接点查任意 key 的当前值。多实例时，某 key 的权威状态可能落在别的实例——通过 `metadataForAllStreamsClients()` 定位持有者，RPC 转发到目标实例。**效果：免 DB 的轻量实时查询服务**（活跃会话状态、分钟级成本），落盘长表仍交给投影服务。
@@ -149,6 +186,8 @@ Streams 的状态不只为聚合服务——它可以是**查询接口背后的�
 ## 7. exactly_once_v2：流处理的 EOS
 
 `processing.guarantee=exactly_once_v2`（2.5+，v2 基于 KIP-447）：框架自动把"消费位移 + 状态 changelog 写入 + 输出消息"包进事务——崩溃恢复后状态与进度一致，**下游看不到重复输出**（机制即 [教程 07-Kafka事件骨干/03-投递语义与事务] §4] 的 consume-transform-produce，框架化）。代价：吞吐约降 10~30%（commit 间隔内缓存 + 事务开销）、`commit.interval.ms` 在 EOS 语义下默认 100ms~（有状态任务）——对成本聚合/异常检测这类场景通常值得；对无状态纯转发拓扑不必开。
+
+> **实证状态**：`processing.guarantee`、`commit.interval.ms`、`num.standby.replicas`、`state.dir`、`max.task.idle.ms` 均为 kafka-streams 的 `StreamsConfig` 配置键——本地 Maven 仓库无 kafka-streams jar，**无法 javap 实证**，正文取值需引入依赖后复核。权威清单见 [Kafka 官方配置文档](https://kafka.apache.org/documentation/)。
 
 ## 8. 适用场景与不适用场景
 
@@ -177,5 +216,15 @@ Streams 的状态不只为聚合服务——它可以是**查询接口背后的�
 ## 10. 总结
 
 Kafka Streams 用"库"的形态给了你一套**与分区同构并行、本地状态 + changelog 自愈、可 EOS** 的持续计算能力——Agent 平台的实时成本、会话状态、异常检测这三类计算刚好落在它的甜区。数据如何进出 Kafka 生态（CDC、Schema 演化、跨集群）是下一篇的主题：[教程 07-Kafka事件骨干/07-Connect与数据生态]。
+
+### 合上书自测
+
+不看正文，口头回答（答不上来就翻回对应小节）：
+
+1. KStream 与 KTable 的对偶性：聚合 KStream 得到什么？KTable 的变更日志 toStream 回到什么？（§2）
+2. `@EnableKafkaStreams` 有几个属性、靠什么机制生效？`spring.kafka.streams.application-id` 承担了哪套既有语义？（§5 规格表）
+3. join 触发自动重分区主题的条件是什么？代价出现在哪条链路上？（§3）
+4. `exactly_once_v2` 的代价是什么、什么拓扑不必开？（§7）
+5. 窗口的 `grace.ms` 与 `Suppressed.untilWindowCloses` 各管什么？迟到超宽限的事件去哪了？（§4）
 
 **外部来源**：[Kafka Streams Developer Guide](https://kafka.apache.org/documentation/streams/) · [KIP-447: EOS v2](https://cwiki.apache.org/confluence/display/KAFKA/KIP-447%3A+Producer+scalability+for+exactly_once_semantics) · [Flink 官网（对比基准）](https://nightlies.apache.org/flink/flink-docs-stable/)

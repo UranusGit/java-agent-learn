@@ -44,7 +44,35 @@ graph TB
 
 核心概念四件：**Connector**（声明"怎么连"，配置 JSON）定义作业；**Task**（作业的并行分片，source 按表/分区切、sink 按 topic 分区切）执行搬运；**Converter**（key/value 的字节格式，JSON/Avro/Protobuf）决定线格式；**SMT**（Single Message Transform，管道上的轻量变换，如重命名/过滤字段）。管理走 REST API（`PUT /connectors`），运行状态与位移持久化在 Kafka 内部主题——**Connect 自己也是事件驱动的**，Worker 挂了任务自动迁移（又是消费组逻辑的复用）。
 
+**规格参考**——这张表回答"上面说的 REST 管理面到底有哪些端点、各自干什么"。Connect 运行时与 connect-api 模块**本地 Maven 仓库无 jar**，下表**未 javap 实证**，以 [Kafka 官方 Connect 文档](https://kafka.apache.org/documentation/#connect_rest) 为准，部署后可用 `GET /` 自描述端点核对：
+
+| 端点 | 作用 |
+|------|------|
+| `GET /connectors` | 列出全部连接器 |
+| `POST /connectors` | 新建连接器（body 含 name 与 config） |
+| `GET /connectors/{name}` | 查看连接器配置 |
+| `GET /connectors/{name}/status` | 运行状态（CONNECTOR/TASK 各自的 RUNNING/FAILED） |
+| `PUT /connectors/{name}/config` | 更新已有连接器的配置 |
+| `POST /connectors/{name}/restart` | 重启连接器 |
+| `DELETE /connectors/{name}` | 删除连接器 |
+
 选型直觉：一次性/简单搬运用 Kafka MirrorMaker 或自写消费者；**持续性、多表、需要断点续传的集成**用 Connect——它替你处理了位移管理、并行、失败恢复这三个最烦的部分。
+
+**基础案例（内置 demo 连接器）**——用 Kafka 自带的 FileStreamSource 把一个文件搬进主题：声明 → POST → 看状态。该连接器随发行版提供、仅用于教学验证（生产连接器走 Confluent Hub / Debezium 等）：
+
+```bash
+# 1) 声明并创建连接器（Connect 默认 REST 端口 8083）
+curl -X POST http://localhost:8083/connectors \
+  -H "Content-Type: application/json" \
+  -d '{"name":"local-file-source",
+       "config":{"connector.class":"org.apache.kafka.connect.file.FileStreamSource",
+                 "file":"/tmp/input.txt","topic":"connect-demo"}}'
+
+# 2) 观察运行状态（期望 CONNECTOR 与 TASK 均 RUNNING）
+curl http://localhost:8083/connectors/local-file-source/status
+```
+
+> **实证状态**：Connect 运行时不在本地 Maven 仓库，上述端点与配置键**未 javap 实证**，以 [官方 Connect 文档](https://kafka.apache.org/documentation/#connect_rest) 为准。
 
 ## 2. Debezium CDC：变更数据的正源
 
@@ -61,6 +89,8 @@ Debezium 事件结构（PG 例）：`before`（变更前）、`after`（变更�
 1. **快照 + 增量**：首次启动先一致性快照（`snapshot.mode=initial`），再追日志；重启从 `__connect-offsets` 记录的位点续读——**全程 at-least-once，下游必须幂等**。
 2. **Schema History**：表结构变更与日志位点绑定存储（DDL 历史主题），避免"用新 schema 解旧数据"的漂移。
 3. **每表一主题**（默认 `server.schema.table`）+ 按主键分区 → 同行变更有序，天然契合压实（changelog 语义）。
+
+**规格注记（Debezium 配置键）**——Debezium 是独立项目、本地 Maven 仓库无 jar：正文使用的 `snapshot.mode=initial` 与主题命名模式 `server.schema.table` 的完整取值域/键名清单，以 [Debezium 官方文档](https://debezium.io/documentation/) 各连接器的配置参考为准（含快照模式各取值的语义差异），引入依赖后实证。
 
 ## 3. Agent 平台杀手级落地：知识库自动同步
 
@@ -141,5 +171,15 @@ MM2 是 Connect 框架上的内置应用，做**集群间主题复制**：
 ## 8. 总结
 
 Connect/Debezium/Schema Registry/MM2 四件套把 Kafka 从"消息管道"升级为"数据平台"：CDC 给了事件驱动**可靠的数据正源**（Outbox 的实现通道），Agent 平台用它打通知识库→向量库的自动同步；注册中心把事件契约从口头约定变成 CI 级强制；MM2 承载 DR 与多区域。下一篇转向运维面——部署拓扑、安全（SASL/ACL/配额）、监控与故障处置：[教程 07-Kafka事件骨干/08-运维监控与安全]。
+
+### 合上书自测
+
+不看正文，口头回答（答不上来就翻回对应小节）：
+
+1. Connect 四件套（Connector/Task/Converter/SMT）各管什么？Task 的并行分片在 source 与 sink 两侧分别怎么切？（§1）
+2. 轮询、双写、日志 CDC 三方案各自的致命缺陷是什么？CDC 的 tombstone 解决了哪类事件的传播？（§2）
+3. 知识库同步方案里 `contentHash` 比对省下的是什么成本？删除传播从业务库到向量库走的是哪条链？（§3）
+4. `BACKWARD` 兼容允许什么、拦截什么？平台立场建议的起步级别是哪个？（§4）
+5. MM2 的位移翻译（checkpoint）解决什么问题？数据驻留要求下为什么反而禁用 MM2？（§5）
 
 **外部来源**：[Debezium Documentation](https://debezium.io/documentation/) · [Kafka Connect Guide](https://kafka.apache.org/documentation/#connect) · [Confluent Schema Registry 兼容性](https://docs.confluent.io/platform/current/schema-registry/avro.html) · [MirrorMaker 2](https://kafka.apache.org/documentation/#georeplication)
