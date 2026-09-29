@@ -136,6 +136,18 @@ public abstract class BaseAdvisor implements CallAdvisor, StreamAdvisor {
 }
 ```
 
+**真实接口规格表**（javap 实证 `spring-ai-client-chat-2.0.0.jar`，包 `org.springframework.ai.chat.client.advisor.api`）：
+
+| 接口 | 继承自 | 方法（种类） | 说明 |
+|------|--------|-------------|------|
+| `Advisor` | `org.springframework.core.Ordered` | `String getName()`（abstract）；`int getOrder()`（继承 Ordered）；常量 `DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER` | 顶层标记接口——**order 语义来自 Spring 的 Ordered，不是自定义** |
+| `CallAdvisor` | `Advisor` | `ChatClientResponse adviseCall(ChatClientRequest, CallAdvisorChain)`（abstract） | 同步拦截 |
+| `StreamAdvisor` | `Advisor` | `Flux<ChatClientResponse> adviseStream(ChatClientRequest, StreamAdvisorChain)`（abstract） | 流式拦截 |
+| `AdvisorChain` | — | `ObservationRegistry getObservationRegistry()`（default） | 两类链的共同父接口 |
+| `CallAdvisorChain` | `AdvisorChain` | `ChatClientResponse nextCall(ChatClientRequest)`（abstract）；`List<CallAdvisor> getCallAdvisors()`；`CallAdvisorChain copy(CallAdvisor)` | `copy` 用于运行期增删 Advisor |
+| `StreamAdvisorChain` | `AdvisorChain` | `Flux<ChatClientResponse> nextStream(ChatClientRequest)`（abstract）；`List<StreamAdvisor> getStreamAdvisors()`；`StreamAdvisorChain copy(StreamAdvisor)` | 同上，流式侧 |
+| `BaseAdvisor` | `CallAdvisor, StreamAdvisor` | `before(ChatClientRequest, AdvisorChain)` / `after(ChatClientResponse, AdvisorChain)`（**双参 abstract**）；`adviseCall`/`adviseStream`/`getName`（default）；`getScheduler()`（default）；常量 `DEFAULT_SCHEDULER` | **是 interface 不是抽象类**；before/after 各带 `AdvisorChain` 参数（上文示意代码是单参简化版） |
+
 ---
 
 ## 3. AdvisorChain 的责任链实现
@@ -247,6 +259,15 @@ public class ChatClientRequest {
     }
 }
 ```
+
+**真实类型规格**（javap 实证）——`ChatClientRequest` 与 `ChatClientResponse` 在 2.0.0 中都是 **record**（上方是简化示意）：
+
+| 类型 | record 组件 | 访问器 | 派生方法 |
+|------|------------|--------|---------|
+| `ChatClientRequest` | `(Prompt prompt, Map<String, Object> context)` | `prompt()` / `context()` | `copy()`（同值新实例）；`mutate()` → `ChatClientRequest.Builder`（方法：`prompt(Prompt)` / `context(Map)` / `context(String, Object)` / `build()`）；静态 `builder()` |
+| `ChatClientResponse` | `(ChatResponse chatResponse, Map<String, Object> context)` | `chatResponse()` / `context()` | `copy()`；`mutate()` → `ChatClientResponse.Builder`（`chatResponse(...)` / `context(...)` ×2 / `build()`）；静态 `builder()` |
+
+注意 record 访问器是 `prompt()` 而非 `getPrompt()`；`context()` 返回的 Map 在 Advisor 间共享同一实例（这是 §4.2 借 context 通信的前提）。
 
 ### 4.2 Advisor 间通过 context 通信
 
@@ -631,5 +652,12 @@ Advisor 是 Spring AI 最强大的扩展机制，掌握它等于掌握了 Agent 
 4. **同步与流式需要分别实现**——`adviseCall` 和 `adviseStream` 逻辑不同。
 5. 本文的 `BaseAdvisor` 是讲解用的简化示意模型——2.0 真实接口是直接实现 `CallAdvisor`/`StreamAdvisor` 并通过 `chain.nextCall()`/`nextStream()` 传递控制（权威口径见 [附录 05-SpringAI2-API基准/00]）。
 6. **生产级 Advisor 必须考虑**——短路、错误处理、流式聚合、上下文清理。
+
+### 合上书自测
+
+1. `BaseAdvisor` 在 2.0.0 中是抽象类还是接口？它的 `before`/`after` 各有几个参数、参数类型是什么？
+2. `Advisor` 接口继承自 Spring Framework 的哪个接口？不写 `getOrder()` 时 Advisor 的 order 值从哪来？
+3. `CallAdvisorChain` 除 `nextCall` 外还有哪两个方法？`copy(CallAdvisor)` 的用途是什么？
+4. `ChatClientRequest` 是普通类还是 record？想"基于旧请求改 Prompt 得到新请求"，`mutate()` 与 `copy()` 各返回什么、各适合什么场景？
 
 下一篇我们转向测试策略——如何在不需要真实 LLM 的情况下测试 Agent。

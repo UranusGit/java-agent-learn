@@ -275,6 +275,17 @@ graph LR
 
 > **框架内置评估器**（javap 实证 2026-08-16）：Spring AI 2.0.0 官方存在 Evaluator 体系——`org.springframework.ai.evaluation.Evaluator`/`EvaluationRequest`/`EvaluationResponse`（spring-ai-commons）+ `org.springframework.ai.chat.evaluation.RelevancyEvaluator`/`FactCheckingEvaluator`（spring-ai-client-chat，基于 `ChatClient.Builder`，内部即 LLM-as-Judge）。下方自研 Judge 是可定制写法；标准场景可直接用官方 Evaluator。
 
+**Evaluator 体系规格表**（javap 实证 `spring-ai-commons-2.0.0.jar` / `spring-ai-client-chat-2.0.0.jar`）：
+
+| 类型 | 方法/构造器 | 种类 | 说明 |
+|------|------------|------|------|
+| `Evaluator`（接口） | `EvaluationResponse evaluate(EvaluationRequest)` | abstract | 唯一必实现方法 |
+| `Evaluator`（接口） | `String doGetSupportingData(EvaluationRequest)` | default | 提供给 Judge 的支撑数据（默认取 dataList 文本） |
+| `EvaluationRequest` | `(String userText, String responseContent)` / `(List<Document> dataList, String responseContent)` / `(String userText, List<Document> dataList, String responseContent)` | 构造器×3 | 访问器 `getUserText()` / `getDataList()` / `getResponseContent()` |
+| `EvaluationResponse` | `(boolean pass, float score, String feedback, Map<String, Object> metadata)` / `(boolean pass, String feedback, Map<String, Object> metadata)` | 构造器×2 | 访问器 `isPass()` / `getScore()` / `getFeedback()` / `getMetadata()`；**无 data 的重载 score 为 0.0** |
+| `RelevancyEvaluator` | `(ChatClient.Builder)` 公开构造器；静态 `builder()` | — | 相关性 Judge——回答是否回应了用户问题 |
+| `FactCheckingEvaluator` | 构造器 **protected**；静态 `forBespokeMinicheck(ChatClient.Builder)`；静态 `builder(ChatClient.Builder)` | — | 事实性 Judge——公开获取只能走两个静态工厂 |
+
 ### 4.1 LLM 评分模式
 
 ```java
@@ -632,3 +643,11 @@ Agent 评估是一个多维度、持续性的工程：
 6. **评估驱动的迭代**——每次 Prompt/模型变更都跑 Eval，用数据说话。
 
 评估不是一次性的验收，而是 Agent 系统的**持续健康检查机制**。
+
+### 合上书自测
+
+1. 官方 `Evaluator` 接口的两个方法，哪个是 abstract、哪个是 default？自研质量维度 Judge 应该实现谁？
+2. `EvaluationResponse` 的四参构造器与两参构造器差在哪个字段？不传 `score` 时它是多少？
+3. `FactCheckingEvaluator` 的构造器能直接 new 吗？公开获取它的两条路径是什么？
+4. LLM-as-Judge 的四种已知偏差分别是什么？各自的标准缓解手段？
+5. 金标准集 200 条、每条"被测调用 + Judge 调用"，一轮全量评估要花几次 LLM 调用？这个数字解释了 L3 成本的什么特征？

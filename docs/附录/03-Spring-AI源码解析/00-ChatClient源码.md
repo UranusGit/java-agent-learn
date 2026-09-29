@@ -82,6 +82,45 @@ classDiagram
     ChatClientRequestSpec --> Advisor
 ```
 
+**真实接口规格速查**（javap 实证 `spring-ai-client-chat-2.0.0.jar`，与上方类图的简化示意对照阅读）：
+
+`ChatClient` 顶层接口——工厂方法全部 static：
+
+| 方法 | 重载签名 | 返回 | 说明 |
+|------|---------|------|------|
+| `create` | `(ChatModel)` / `(ChatModel, ObservationRegistry)` / `(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention)` | `ChatClient` | 快捷创建；**两参形态在这里**（Model + ObservationRegistry），不在 builder |
+| `builder` | `(ChatModel)` / `(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention)` / `(…同 4 参…, ToolCallingAdvisor.Builder)` | `ChatClient.Builder` | 可继续配 defaultSystem/defaultTools；只有 **1/4/5 参**三种重载 |
+| `prompt` | `()` / `(String)` / `(Prompt)` | `ChatClientRequestSpec` | 每次调用产生一个新的请求规格对象 |
+| `mutate` | `()` | `ChatClient.Builder` | 从已有 client 派生可改配置的新 Builder |
+
+`ChatClientRequestSpec`（链式中途的每个方法都返回自身，可继续链）：
+
+| 方法 | 重载签名 | 返回 | 说明 |
+|------|---------|------|------|
+| `system` | `(String)` / `(Resource)` / `(Resource, Charset)` / `(Consumer<PromptSystemSpec>)` | 自身 | 系统提示，多次调用覆盖 |
+| `user` | `(String)` / `(Resource)` / `(Resource, Charset)` / `(Consumer<PromptUserSpec>)` | 自身 | 用户消息 |
+| `tools` | `(Object...)` | 自身 | 挂 **`@Tool` 注解对象**——注意参数不是 ToolCallback |
+| `toolCallbacks` | `(ToolCallback...)` / `(List<ToolCallback>)` / `(ToolCallbackProvider...)` | 自身 | 直接挂已构建的回调 |
+| `advisors` | `(Advisor...)` / `(List<Advisor>)` / `(Consumer<AdvisorSpec>)` | 自身 | 本请求挂 Advisor |
+| `messages` | `(Message...)` / `(List<Message>)` | 自身 | 直接追加消息（绕过 system/user 模板） |
+| `options` | `<B extends ChatOptions.Builder<?>> (B)` | 自身 | 本次请求的模型参数 |
+| `toolContext` | `(Map<String, Object>)` | 自身 | 传给工具的上下文 |
+| `templateRenderer` | `(TemplateRenderer)` | 自身 | 替换默认的 StTemplateRenderer |
+| `call` | `()` | `CallResponseSpec` | 进入同步响应规格 |
+| `stream` | `()` | `StreamResponseSpec` | 进入流式响应规格 |
+
+`CallResponseSpec`（entity 六重载，体系 javap 实证）：
+
+| 方法 | 重载签名 | 返回 | 空值情况 |
+|------|---------|------|---------|
+| `content` | `()` | `String` | 无结果时返回 `null` |
+| `entity` | `(Class<T>)` / `(Class<T>, Consumer<EntityParamSpec>)` / `(ParameterizedTypeReference<T>)` / `(ParameterizedTypeReference<T>, Consumer<EntityParamSpec>)` / `(StructuredOutputConverter<T>)` / `(StructuredOutputConverter<T>, Consumer<EntityParamSpec>)` | `T` | 解析失败抛异常而非返回 null；**六重载仅存在于 CallResponseSpec**（StreamResponseSpec 无 entity） |
+| `responseEntity` | 与 entity 同样的六种重载 | `ResponseEntity<ChatResponse, T>` | 原始响应 + 实体双通道 |
+| `chatResponse` | `()` | `ChatResponse` | 原始响应对象 |
+| `chatClientResponse` | `()` | `ChatClientResponse` | 含 Advisor context 的响应 |
+
+`StreamResponseSpec` 仅三个方法，全部返回 `Flux`：`content()` → `Flux<String>`、`chatResponse()` → `Flux<ChatResponse>`、`chatClientResponse()` → `Flux<ChatClientResponse>`。
+
 ---
 
 ## 2. 第一阶段：Prompt 装配
@@ -145,6 +184,27 @@ private String renderTemplate(String template, Map<String, Object> variables) {
 ```
 
 **关键点**：`{variable}` 在 Spring AI 2.0 中实际上是通过 StringTemplate 4 渲染的，支持条件判断、循环等高级语法。
+
+> **⚠ 实证警示**（javap `spring-ai-template-st-2.0.0.jar`）：上方示意代码里的 `.groupDelimiterChar('$')` **在真实 API 中不存在**——`StTemplateRenderer.Builder` 没有该方法。真实的分隔符配置是两个方法：`startDelimiterToken(char)`（起始定界符，默认 `{`）与 `endDelimiterToken(char)`（结束定界符，默认 `}`）。正确写法对照：
+>
+> ```java
+> // 真实 API（javap 实证）
+> StTemplateRenderer renderer = StTemplateRenderer.builder()
+>     .startDelimiterToken('{')   // 起始定界符（示意代码误写的 groupDelimiterChar 不存在）
+>     .endDelimiterToken('}')     // 结束定界符
+>     .build();
+> ```
+
+`StTemplateRenderer` 规格参考（javap 实证）：
+
+| 元素 | 签名 | 说明 |
+|------|------|------|
+| `apply` | `String apply(String template, Map<String, ?> variables)` | 渲染模板；实现 `TemplateRenderer` 接口 |
+| Builder.`startDelimiterToken` | `(char)` | 起始定界符，默认 `{` |
+| Builder.`endDelimiterToken` | `(char)` | 结束定界符，默认 `}` |
+| Builder.`validationMode` | `(ValidationMode)` | 模板校验模式（如 THROW/ELEMENT） |
+| Builder.`validateStFunctions` | `()` | 启用 ST 函数白名单校验 |
+| Builder.`build` | `()` | 构建（不可变对象） |
 
 ---
 
@@ -265,6 +325,19 @@ public interface ChatModel extends Model {
     }
 }
 ```
+
+**真实接口规格**（javap 实证 `spring-ai-model-2.0.0.jar`；上方示意中的 `internalCall` 等方法名是讲解模型，不在真实接口上）——`ChatModel extends Model<Prompt, ChatResponse>, StreamingChatModel`：
+
+| 方法 | 种类 | 签名 | 说明 |
+|------|------|------|------|
+| `call` | abstract | `ChatResponse call(Prompt prompt)` | 唯一必须实现的核心调用 |
+| `call` | default | `String call(String message)` | 文本快捷重载 |
+| `call` | default | `String call(Message... messages)` | 消息变参快捷重载 |
+| `stream` | default | `Flux<ChatResponse> stream(Prompt prompt)` | **默认抛 `UnsupportedOperationException("streaming is not supported")`**（javap -c 字节码实证）——支持流式的模型必须覆写 |
+| `getOptions` | default | `ChatOptions getOptions()` | 运行时合并后的选项 |
+| `getDefaultOptions` | default | `ChatOptions getDefaultOptions()` | 模型默认选项 |
+
+另注意包路径：2.0.0 中 `ChatResponse`/`Generation` 在 `org.springframework.ai.chat.model` 包（1.x 的 `chat.response` 包已不存在）。
 
 ### 4.2 OpenAI ChatModel 的实现
 
@@ -533,6 +606,14 @@ logging:
     org.springframework.ai.openai: TRACE
 ```
 
+配置键参考（Spring Boot 通用 `logging.level.*` 前缀，值为日志级别）：
+
+| 配置键 | 覆盖范围 | 建议级别 |
+|--------|---------|---------|
+| `logging.level.org.springframework.ai` | Spring AI 全部组件 | `DEBUG` |
+| `logging.level.org.springframework.ai.chat.client` | ChatClient 装配与 Advisor 链 | `TRACE` |
+| `logging.level.org.springframework.ai.openai` | OpenAI 模型 HTTP 交互 | `TRACE` |
+
 ### 9.2 请求/响应拦截
 
 ```java
@@ -566,5 +647,13 @@ ChatClient 的源码揭示了 Spring AI 的设计哲学——**分层、管道�
 5. **流式模式有额外的聚合逻辑**——分散在多个 chunk 中的 `tool_call` 需要先聚合。
 
 理解这些内部机制，才能在需要时正确扩展 ChatClient——例如添加自定义缓存、多模型路由、或特殊的工具调用策略。
+
+### 合上书自测
+
+1. `ChatClient` 的两个静态工厂 `create` 与 `builder`，哪个才有"Model + ObservationRegistry"的两参重载？`builder` 一共有几种参数个数的重载？
+2. 链式 API 里 `.tools(obj)` 与 `.toolCallbacks(cb)` 的参数类型差在哪？想挂一个 `@Tool` 注解的对象该用哪个？
+3. `entity(Class)` 一共有几个重载？除 `Class` 外还接受哪两类首参？这套六重载在 `StreamResponseSpec` 上找得到吗？
+4. 真实 `ChatModel` 接口的 `stream(Prompt)` 是 abstract 还是 default？不覆写它会发生什么？
+5. `StTemplateRenderer.Builder` 配置模板定界符的两个真实方法名是什么？默认定界符是哪一对字符？
 
 下一篇我们将更深入地分析 Advisor 执行链的拦截原理。
