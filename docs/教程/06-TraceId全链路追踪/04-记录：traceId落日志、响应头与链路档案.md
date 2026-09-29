@@ -84,6 +84,18 @@ logging:
     console: "%d{HH:mm:ss.SSS} %-40.40logger{39} ${LOG_LEVEL_PATTERN:%5p} %m%n${LOG_EXCEPTION_CONVERSION_WORD:%wEx}"
 ```
 
+**pattern 配置与占位符规格**（spring-boot 4.1.0 配置元数据 + logback-classic 1.5.34 字节码实证）——这张表回答"上面 yaml 里每个键、每个占位符是什么、默认值是什么、动了 traceId 会怎样"：
+
+| 元素 | 类型/转换字 | 默认值 | 作用 |
+|------|------------|--------|------|
+| `logging.pattern.level` | 配置键 | `%5p`（仅级别） | **Boot 追加 traceId 的挂载点**：tracing 在 classpath 时自动把它扩成 `%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]`（00 关 0.3）——一旦自定义，必须手动带全两个 `%X` 占位 |
+| `logging.pattern.console` | 配置键 | Boot 默认控制台格式 | 整行骨架；`${LOG_LEVEL_PATTERN:%5p}` 引用上面的 level pattern，避免重复写 |
+| `%X{traceId:-}` / `%X{spanId:-}` | MDC 转换字 `X`（别名 `mdc`） | MDC 无值时输出空（`:-` 后可写缺省文本） | 从 MDC 取链路号——traceId 进日志的唯一出口 |
+| `%d{HH:mm:ss.SSS}` | date 转换字 `d`（别名 `date`） | — | 时间戳，花括号内自定义格式 |
+| `%-40.40logger{39}` | logger 转换字 | — | logger 名左对齐 40 列、超长截断到 39 段 |
+| `%5p` | level 转换字 `p`（别名 `level`） | — | 5 列对齐的日志级别 |
+| `%m%n` / `%wEx` | message+换行 / 异常转换字 `ex` | — | 正文、换行、异常堆栈（`%wEx` 经 Boot 的 `LOG_EXCEPTION_CONVERSION_WORD` 注入） |
+
 输出变成可解析的稳定格式（`{tenant-id=...}` 由 03 关 correlation 附加）：
 
 ```text
@@ -252,6 +264,14 @@ graph LR
 | /archive/list 查询 | 按 traceId 命中 |
 
 下一关 [教程 06-TraceId全链路追踪/05-跨服务传播：traceparent穿透WebClient]：**跨服务传播**——traceId + Baggage 如何坐上 `traceparent` 头穿过 WebClient 调用的下游服务，两服务拼接同一棵树；这是 07 关微服务架构的直接前置。
+
+### 合上书自测
+
+1. 自定义 `logging.pattern.level` 后必须手动保留哪两个占位符？它们的值从哪来（MDC 是谁写进去的）？
+2. `X-Trace-Id` 回写为什么用 `transformDeferred` + `deferContextual`，而不是在 filter 开头直接读 span？
+3. 响应头、结构化日志、链路档案三条记录通道靠哪个字段串成"同一个号"？
+4. 档案里 `userMessage` 为什么存摘要不存全文？这与哪条留存红线呼应？
+5. `record()` 里读 span 拿到 `no-trace` 的可能原因是什么？两种修法分别是什么？
 
 ---
 

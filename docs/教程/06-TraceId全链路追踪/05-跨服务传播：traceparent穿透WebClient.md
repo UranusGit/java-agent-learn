@@ -124,6 +124,16 @@ public class TimeTool {
 }
 ```
 
+**本关用到的 WebClient 链式 API 规格**（javap 实证，spring-webflux 7.0.8）——这张表回答"`webClient.get().uri(...).retrieve().bodyToMono(...).block()` 每一环的真实签名与返回"：
+
+| 调用 | 声明 | 返回 | 说明 |
+|------|------|------|------|
+| `webClient.get()` | `WebClient.get()`（POST 是 `post()`） | `RequestHeadersUriSpec<?>` | GET 请求起点；**实例必须来自自动装配的 `Builder.build()`**，传播设施才在链上 |
+| `.uri(String, Object...)` | `UriSpec.uri` 共 4 个重载（`URI` 版 / `String+变量` 版 / `String+Map` 版 / `UriBuilder` 函数版） | `RequestHeadersSpec<?>`（自类型，可继续链） | URI 模板 + 占位变量 |
+| `.retrieve()` | `RequestHeadersSpec.retrieve()` | `ResponseSpec` | 进入响应解码阶段 |
+| `.bodyToMono(Class<T>)` | `ResponseSpec.bodyToMono`（另有 `ParameterizedTypeReference` 重载处理泛型） | `Mono<T>` | 响应体解码；`Map.class` 因泛型擦除只能拿裸 `Map` |
+| `.block()` | `Mono.block()`（另有 `block(Duration)` 带超时重载） | `T` | 阻塞取值——仅限工具同步签名 demo，**EventLoop 上禁止**（代码内注释已标） |
+
 ChatConfig 注入 `WebClient.Builder`（完整文件）：
 
 ```java
@@ -192,6 +202,14 @@ graph TD
 
 配置实证（Boot 4.1 默认值）：`consume=['W3C','B3','B3_MULTI']`、`produce=['W3C']`——**默认就是收编策略**：听得懂老家话，出门只说标准话。多团队联调时的对齐动作：把各服务的 consume/produce 打在协作 wiki 首页。
 
+**propagation 配置键规格**（spring-boot-micrometer-tracing 4.1.0 配置元数据实证）——这张表回答"三个传播键的类型、默认值与分工"：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|--------|------|--------|------|
+| `management.tracing.propagation.type` | `List<PropagationType>` | 空（未设） | 传播格式总开关；未设时按 produce/consume 各自默认走 |
+| `management.tracing.propagation.produce` | `List<PropagationType>` | `[W3C]` | 出站注入哪些格式 |
+| `management.tracing.propagation.consume` | `List<PropagationType>` | `[W3C, B3, B3_MULTI]` | 入站解析哪些格式——收编 Zipkin 老服务就往这里加 |
+
 适用场景：任何 ≥2 个服务的系统；SSE 流式链路（06 关在传播之上做展示）；消息中间件传播（Kafka 场景同思路，header 换成 record header，[教程 07-Kafka事件骨干/00-Kafka全景与核心概念] 结合处）。
 
 不适用场景：进程内调用（白白多一层 header 处理）；调用不可信第三方时**不要**透传全部 baggage（03 关安全红线，只带必要字段或干脆终结链路）。
@@ -206,6 +224,14 @@ graph TD
 | 断链排障 SOP | 5.5 表五症状五修法 |
 
 下一关 [教程 06-TraceId全链路追踪/06-展示：SSE推送trace时间线到前端]：**展示**——把 traceId 时间线用 SSE 推到前端页面，用户看得见"Agent 正在干什么 + 这一步的链路号"，报警体验闭环到 UI。
+
+### 合上书自测
+
+1. 自己 `new` 的 WebClient 为什么丢 `traceparent`？正确的获取方式是哪一个 Bean？
+2. B 服务收到了 `traceparent` 但起了全新 traceId——最可能缺什么？对照 5.5 排障表哪一行？
+3. `produce` 与 `consume` 的默认值各是什么？"听得懂老家话、出门只说标准话"分别指哪个键？
+4. B 侧首个 server span 的 `parentId` 等于谁？`traceparent` 的哪一段就是它？
+5. 调用不可信的第三方时，baggage 该怎么处理？为什么不能整头透传？
 
 ---
 

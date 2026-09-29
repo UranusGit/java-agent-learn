@@ -127,6 +127,23 @@ stateDiagram-v2
 - **onError 独立于 onStop**——出错时先 `onError` 再 `onStop`，异常对象通过 `ctx.getError()` 可取。
 - **Context 是"状态袋"**——`Observation.Context` 本质是个线程安全的 Map + 领域字段。Spring AI 的五类观测点各把自己的领域字段放进去（如 `ToolCallingObservationContext.getToolCallArguments()`），Handler 用 `supportsContext()` 认领。
 
+生命周期落到 API 上的方法规格如下（micrometer-observation 1.17.0 javap 实证——这张表回答"1.5 代码里每个方法的真实签名、返回什么、漏调/错序会怎样"）：
+
+| 方法 | 签名 | 返回值 | 语义 / 边界 |
+|---|---|---|---|
+| start（静态工厂·带 Context 供给） | `static <T extends Observation.Context> Observation start(String name, Supplier<T> contextSupplier, ObservationRegistry registry)` | Observation（**已开启**） | 字节码实证等价于 `createNotStarted(...).start()`；registry 为 NOOP 或该观测被 Predicate 掐掉时返回 Noop 观测（零开销） |
+| createNotStarted（静态工厂） | `static <T extends Observation.Context> Observation createNotStarted(String name, Supplier<T> contextSupplier, ObservationRegistry registry)` | Observation（**未开启**） | 创建但不开启：Supplier 在创建时执行、父观测此时已绑定，何时 `start()` 由你控制 |
+| start（实例） | `Observation start()` | 自身（链式） | 开启观测并回调 Handler.onStart |
+| openScope | `Observation.Scope openScope()` | Scope（`AutoCloseable`） | 当前观测入栈建立父子；try-with-resources 自动 `close()` 出栈并恢复上一个观测 |
+| error | `Observation error(Throwable error)` | 自身（链式） | 记录异常并触发 Handler.onError；`Context.getError()` 可取，无错误时为 `null` |
+| stop | `void stop()` | `void` | 闭合观测触发 onStop；**不调 = 永不闭合**（无 stop 事件、无指标计数） |
+| getContext | `Observation.Context getContext()` | 创建时的 Context 实例 | 拿回 Supplier 产出的那个对象做回填（03 关范式） |
+| observe（一步式） | `default <T> T observe(Supplier<T> action)` / `default void observe(Runnable action)` | Supplier 的返回值 / `void` | 自动 start → 执行 →（异常时 error）→ stop，替代手写 try/finally |
+| lowCardinalityKeyValue / highCardinalityKeyValue | `Observation lowCardinalityKeyValue(String key, String value)`（另有 `KeyValue` 单参重载，互为便捷形式） | 自身（链式） | 埋点侧直接追加键值；低基数可进指标维度，高基数只进 trace（§1.3 分界） |
+| contextualName | `Observation contextualName(String contextualName)` | 自身（链式） | 在 name 之外补一个"业务语境名" |
+
+注：还有一族显式传 `ObservationConvention` 的 `start(...)` / `createNotStarted(...)` 重载（javap 同列，含全局+局部双 Convention 变体），本系列手动埋点用不到，不展开。
+
 ## 1.5 实践：手动埋一个"业务阶段"观测
 
 框架观测点只知道"有个工具被调了"，不知道你的业务阶段语义（如"班次判定要走排班表"）。给 `TimeTool` 长出第二个方法 `getCurrentShift`（当前班次），并给它的内部业务逻辑手动埋观测。本关后 `TimeTool` 的**完整文件**如下（v2：新增 `ObservationRegistry` 注入 + `getCurrentShift`）：
@@ -259,5 +276,13 @@ public class TimeTool {
 | 低/高基数分界 | 可枚举且总数有限 → 低基数可进指标；流水号/自由文本 → 高基数只进 trace/日志 |
 | 行为指纹 | span 树 = 一次请求的行为指纹；对照实验（问/不问班次）验证观测不撒谎 |
 | 恰好 stop 一次 | try/catch + finally 结构保证，不靠查询状态（Observation 无 isStopped()） |
+
+**合上书自测**（卡住再回对应小节，规格细节优先自查）：
+
+1. span 的四要素是什么？Trace / Span / Event 的数量关系？（§1.1）
+2. `Observation.start(String, Supplier, Registry)` 静态工厂返回的观测是已开启还是未开启？与 `createNotStarted` 的差别一句话说清。（§1.4 规格表）
+3. `openScope()` 返回的对象为什么推荐 try-with-resources？`Scope` 实现了哪个接口、`close()` 做什么？（§1.4/§1.5）
+4. `stop()` 漏调的后果是什么？"恰好 stop 一次"为什么不能靠查询状态保证？（§1.4/§1.5）
+5. `deviceId`（上万取值）该进低基数还是高基数通道？判据一句话。（§1.3）
 
 **下一篇**：[教程 05-Observation可观测/02-组件交互：Registry、Handler、Convention、Filter协作]——看懂系统内部怎么转，知道该在哪个环节插自己的代码。

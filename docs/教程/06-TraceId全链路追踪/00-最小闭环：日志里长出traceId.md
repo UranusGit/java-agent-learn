@@ -186,6 +186,16 @@ public class ChatConfig {
 
 > 依赖注入语义说明：`@Bean` 方法返回的对象（这里是 `ChatClient` 内部持有的 `TimeTool`）其构造由你手动完成，所以 Tracer 走 `chatClient` Bean 方法的参数注入——这正是教程 05-Observation可观测 系列"工具不挂 @Component、new 后经 @Bean 注册"风格的延续。
 
+**本关 API 规格**（javap 实证，micrometer-tracing 1.7.0）——这张表回答"上面代码里每个链路读取方法的真实签名、返回什么、什么时候是 `null`"：
+
+| API | 签名 | 返回值 | 空值语义 |
+|-----|------|--------|---------|
+| 读当前 span | `Span Tracer.currentSpan()` | 当前线程/Reactor 链上的活跃 span | **无活跃 span 时返回 `null`**（不抛异常）——所以代码先判空再取 id |
+| 拿 id 载体 | `TraceContext Span.context()` | 该 span 的链路上下文 | span 非 `null` 时恒非 `null` |
+| 全链路号 | `String TraceContext.traceId()` | 32 位 hex | 恒非空 |
+| 当前操作号 | `String TraceContext.spanId()` | 16 位 hex | 恒非空 |
+| 父操作号 | `String TraceContext.parentId()` | 16 位 hex | **根 span 时为 `null`**——01 关判"根"就靠它 |
+
 再跑一次 0.3 的 curl，你会看到工具日志里打印的 traceId 与方括号里的完全一致——**日志侧和代码侧拿到的是同一个链路号**，最小闭环完成。
 
 ## 0.6 常见误区
@@ -202,6 +212,14 @@ public class ChatConfig {
 | 代码读出 traceId | `TimeTool` 日志输出与方括号一致 |
 
 下一关 [教程 06-TraceId全链路追踪/01-读懂族谱：traceId、spanId与span树]：把方括号里那串 16 进制**读透**——traceId/spanId/parentId 的族谱关系、W3C `traceparent` 报文格式、采样位怎么读、span 树怎么在脑中成像。
+
+### 合上书自测
+
+1. `tracer.currentSpan()` 在没有活跃 span 的线程上调用，返回什么？会抛异常吗？
+2. `TraceContext` 三件套是哪三个方法？其中哪个的返回值可能为 `null`，什么时候？
+3. 你自定义了 `logging.pattern.level` 之后日志里的 traceId 消失了——原因是什么？一行配置怎么救回来？
+4. "traceId 是 Micrometer Tracing 的功能，不是 Spring AI 的"——两者各自负责什么？
+5. Boot 4.1 让日志长出 traceId，哪两个依赖坐标缺一不可？只加第一个会发生什么？
 
 ---
 

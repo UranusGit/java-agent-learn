@@ -57,6 +57,16 @@ classDiagram
 | `tracer.nextSpan()` + `span.start()` | `Span` | 只想要 span 对象、暂不占 scope（如跨线程携带，本关 2.5） |
 | `tracer.withSpan(span)` | `SpanInScope` | 把一个已 start 的 span 设为当前（配合 nextSpan 用）；**必须 close** |
 
+**方法级规格**（javap 实证，micrometer-tracing 1.7.0）——这张表回答"三兄弟各自收什么参数、吐什么回来、谁来收尾"：
+
+| 方法签名 | 参数 | 返回值 | 收尾责任 |
+|---------|------|--------|---------|
+| `startScopedSpan(String name)` | `name`：span 名，小写点分层级（如 `time.format`） | `ScopedSpan`（独立接口，**不是** `Span` 的子类型） | 调 `end()` 收尾（同时收 span 与 scope）；**接口未实现 `AutoCloseable`**（见 2.2 实证警示） |
+| `nextSpan()` | 无参：自动以当前 span 为父 | `Span` | `start()`/`end()` 都由你调 |
+| `nextSpan(Span parent)` | `parent`：显式指定的父 span（跨线程传父，2.5） | `Span` | 同上 |
+| `withSpan(Span span)` | `span`：已 start 的 span | `SpanInScope`（**`implements Closeable`**，唯一方法 `close()`） | `close()` 必须调——try-with-resources 天然适配 |
+| `spanBuilder()` | 无参 | `Span.Builder`（`setParent`/`setNoParent`/`kind`/`remoteServiceName` 等细粒度定制后 `start()`） | 同裸 `Span` |
+
 **scope 是什么**：span 是"记录"，scope 是"当前线程/Reactor 链上谁在场"。MDC 里的 traceId 来自 scope，不是来自 span 对象本身——所以**没进 scope 的 span 不会让日志带号**。
 
 ## 2.2 最小手动 span：给 TimeTool 记一次"业务子段"
@@ -97,6 +107,20 @@ public class TimeTool {
     }
 }
 ```
+
+> **⚠ 实证警示（铁律 0，javac 对 micrometer-tracing 1.7.0 实测）**：`ScopedSpan` 接口**未实现 `AutoCloseable`**（javac 报错：`ScopedSpan无法转换为AutoCloseable`），上面代码块的 try-with-resources 写法**在当前锁定版本编译不过**。可编译的等价形态是 try/finally + `end()`——"离开这段必须收尾"的纪律不变：
+
+```java
+        ScopedSpan scoped = tracer.startScopedSpan("time.format");
+        try {
+            log.info("进入业务子段 time.format");
+            return LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        } finally {
+            scoped.end();   // ★ 离开子段必须调：闭合 span 记录 + 恢复父级 scope（MDC 的 spanId 回到 spring.ai.tool）
+        }
+```
+
+> 真正能塞进 try-with-resources 的是 `withSpan` 返回的 `SpanInScope`（`implements Closeable`，2.5 范式）——`ScopedSpan.end()` 与 `SpanInScope.close()` 是两类收尾，别混用。
 
 请求一次，日志可见 spanId 在子段内变化、退出后复原；族谱上 `time.format` 挂在 `spring.ai.tool` 下面（01 关的树多了一层）。**推荐用 try-with-resources 形式的 startScopedSpan**——它是唯一"忘了也安全"的写法。
 
@@ -180,6 +204,14 @@ flowchart TD
 | 跨线程范式 | 2.5 概念片段 + 05 关完整落地 |
 
 下一关 [教程 06-TraceId全链路追踪/03-Baggage：业务属性随链路传播]：**Baggage**——tenantId 这类业务属性如何挂在 traceId 上、随整条链路（含跨服务）自动流动、并进 MDC 与日志同行——这是多租户架构（07 关）的关键地基。
+
+### 合上书自测
+
+1. `startScopedSpan` 与 `nextSpan + withSpan` 各适合什么场景？两者的收尾动作分别是什么？
+2. `ScopedSpan` 和 `Tracer.SpanInScope` 哪个实现了 `Closeable`？try-with-resources 只能套住哪一个？
+3. 忘记收尾 scope 的后果是什么？为什么 WebFlux 下后果更重（想想 EventLoop 上跑着谁的请求）？
+4. tag、event、error 三支笔各自的工业语义是什么？给"首 token 到达时刻"打点该用哪支？
+5. `nextSpan(Span parent)` 的 `parent` 从哪来？为什么提交任务前要先抓 `currentSpan()`？
 
 ---
 

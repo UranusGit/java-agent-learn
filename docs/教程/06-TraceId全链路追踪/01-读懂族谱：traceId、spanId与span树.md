@@ -70,6 +70,15 @@ public class TimeTool {
 }
 ```
 
+**`TraceContext` 接口规格**（javap 实证，micrometer-tracing 1.7.0）——这张表回答"`span.context().xxx()` 四个读法的真实签名与空值语义"：
+
+| 方法 | 返回类型 | 空值语义 |
+|------|---------|---------|
+| `traceId()` | `String` | 恒非空（有 span 就有链路号） |
+| `spanId()` | `String` | 恒非空 |
+| `parentId()` | `String` | **根 span 时为 `null`**——判"根"就靠它（上面三元表达式正是此用途） |
+| `sampled()` | `Boolean` | 包装类型；对应 1.3 `traceparent` 末段采样位的 API 侧读法 |
+
 请求 `curl -X POST http://localhost:8080/chat -d "message=现在几点了"` 后，把日志里出现的**所有** `[app,traceId,spanId]` 抄下来画树（traceId 相同的行才算同一条链路！）。你会得到类似 1.1 图的结构：工具 span 的 parentId 正是 `spring.ai.chat.client` 那个 span 的 spanId——**工具是 ChatClient 的孩子**，这就是 Spring AI 观测点之间的真实父子关系（span 名实证见 [教程 02-SpringAI核心机制/07-MCP协议]）。
 
 ## 1.3 W3C Trace Context：`traceparent` 报文逐位读
@@ -100,6 +109,15 @@ management:
     sampling:
       probability: 1.0   # ★ demo 全采样；生产常用 0.05~0.2，07 关讲采样策略
 ```
+
+**本关配置键规格**（spring-boot-micrometer-tracing 4.1.0 配置元数据实证）——这张表回答"这几个 tracing 键的类型、默认值、动了影响什么"：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|--------|------|--------|------|
+| `management.tracing.enabled` | `boolean` | `true` | tracing 自动装配总开关，置 `false` 回到没有 traceId 的世界 |
+| `management.tracing.sampling.probability` | `float` | `0.1` | 采样概率 0.0~1.0；决定 span 是否**导出**——日志侧 MDC 里的 traceId 不受它影响（1.6 第三条误区） |
+| `management.tracing.propagation.consume` | `List<String>` | `[W3C, B3, B3_MULTI]` | 入站可解析的传播格式白名单（05 关展开） |
+| `management.tracing.propagation.produce` | `List<String>` | `[W3C]` | 出站注入的传播格式（05 关展开） |
 
 ## 1.4 spanId 复用 traceId 前缀？（16 vs 32 的视觉陷阱）
 
@@ -134,6 +152,14 @@ flowchart LR
 你已经能：读懂三件套分工、手拼 span 树、逐位读 `traceparent`、识别采样位与"根 span 复用前缀"惯例。
 
 下一关 [教程 06-TraceId全链路追踪/02-Tracer编程模型：手动开span]：不再只"读"span，而是**用 Tracer 编程创建**——`startScopedSpan`/`withSpan`/`SpanInScope` 三兄弟的正确用法、tag/event/error 的工业语义、try-with-resources 为什么是铁律。
+
+### 合上书自测
+
+1. `parentId()` 返回 `null` 意味着什么？微服务全链路里哪些 span 才有资格为 `null`？
+2. `traceparent` 报文四段各是什么？末段 `01` 与 `00` 的差别会在哪个环节表现出来？
+3. 日志里明明有 traceId，Zipkin 里却搜不到这条链——第一反应该查什么、用什么键？
+4. "根 span 的 spanId 等于 traceId 前 16 位"是谁的惯例？子 span 的 spanId 与 traceId 有关吗？
+5. `sampled()` 的返回类型为什么是 `Boolean` 而不是 `boolean`？它和 `traceparent` 的哪一段对应？
 
 ---
 

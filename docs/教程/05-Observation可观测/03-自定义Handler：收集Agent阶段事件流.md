@@ -276,6 +276,18 @@ public class ShiftResolveObservationConvention implements ObservationConvention<
 
 > 装配说明：Boot 的 Observation 自动配置会把容器里所有 `ObservationHandler` 与 `GlobalObservationConvention` Bean 注册进 `ObservationRegistry`（javap 实证 `ObservationConfig.observationHandler(...)/observationConvention(GlobalObservationConvention)`）。注意 Convention 要被全局注册必须实现 **`GlobalObservationConvention`** 子接口（上面的类为教学清晰实现的是 `ObservationConvention`——按 04 关的 `@Bean` 定制风格挂到具体观测时无需 Global；若要全局生效把 implements 换成 `GlobalObservationConvention`，两者方法签名完全一致）。
 
+> **`ObservationConvention<T>` 接口规格**（micrometer-observation 1.17.0 javap 实证——这张表回答"Convention 共五个方法、② 为什么只覆写三个、剩下两个不写会怎样"）：
+
+| 方法 | 必须实现？ | 不实现时的默认行为（字节码实证） | 语义 |
+|---|---|---|---|
+| supportsContext | **是**（唯一抽象方法） | 无 | 类型路由：只对返回 true 的 Context 出标签（与 Handler 的认领同机制） |
+| getLowCardinalityKeyValues | 否 | 返回 `KeyValues.empty()`（空标签集） | 低基数标签（可进指标维度） |
+| getHighCardinalityKeyValues | 否 | 返回 `KeyValues.empty()` | 高基数标签（只进 trace） |
+| getName | 否 | 返回 `null` | 事件名 |
+| getContextualName | 否 | 返回 `null` | 语境名 |
+
+泛型上界 `T extends Observation.Context`。两个亲缘接口一句话辨析：`GlobalObservationConvention<T>` 是**纯标记子接口**（javap 实证无任何新增方法）——"全局生效"的资格证；`ObservationPredicate` 是另一族（`BiPredicate<String, Observation.Context>`，SAM 为 `test(String name, Observation.Context context)`），管掐不管标，07 关登场。
+
 **③ Handler 消费——AgentEventCollector 加一个认领分支**（v2 增量，加在类内即可）：
 
 ```java
@@ -344,7 +356,7 @@ public class TimeTool {
 }
 ```
 
-`ChatConfig` 不变（v2 已在 `new TimeTool(registry)` 时把 `ObservationRegistry` 传入）。`Observation.start(String, Supplier<T>, ObservationRegistry)` 与 `obs.getContext()` 均已 javap 实证存在。
+`ChatConfig` 不变（v2 已在 `new TimeTool(registry)` 时把 `ObservationRegistry` 传入）。`Observation.start(String, Supplier<T>, ObservationRegistry)` 与 `obs.getContext()` 均已 javap 实证存在。`getContext()` 的规格：`Observation.Context getContext()`——返回 start 时由 Supplier 创建的那个 Context 实例（本例即 `ShiftResolveObservationContext`，向下强转安全）；回填必须在 `stop()` 之前完成（3.5.3 的时机纪律），回填晚了 Handler 与 Convention 都看不见。
 
 ### 3.5.3 关键机制与易错点
 
@@ -410,5 +422,13 @@ public class TimeTool {
 | 自定义 Context 范式 | 领域字段进 Context 子类 + Supplier 闭包喂初值 + 结果 stop 前回填 |
 | 结果回填时机 | Handler onStop 与 Convention 标签都在 stop 边界触发，stop 后 set 无人看见 |
 | 一源多消费者 | 埋点与消费解耦：buffer 换 Redis/MQ、drain 换 SSE，类边界不动 |
+
+**合上书自测**（卡住再回对应小节，规格细节优先自查）：
+
+1. 为什么不能把框架 `Observation.Context` 直接塞给前端？正解是先做什么？（§3.1）
+2. 一个 Handler 认领三类 Context，代码上靠什么分派？在 Registry 的广播语义下 `supportsContext` 扮演什么角色？（§3.2）
+3. 自定义 Context 范式四问：字段放哪、初值怎么进来、结果何时回填、Handler/Convention 靠什么路由？（§3.5）
+4. `ObservationConvention` 的 `getLowCardinalityKeyValues` 不覆写时默认返回什么？`supportsContext` 不实现会怎样？（§3.5.2 规格表）
+5. `accept()` 为什么必须是唯一入口？它为 05/09 关预留了什么？（§3.2）
 
 **下一篇**：[教程 05-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏]——给事件带上班次等业务标签，并统一做收尾加工。

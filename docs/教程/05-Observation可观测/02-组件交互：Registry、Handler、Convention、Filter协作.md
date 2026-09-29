@@ -88,7 +88,41 @@ public class IndustrialToolConvention extends DefaultToolCallingObservationConve
 }
 ```
 
+`DefaultToolCallingObservationConvention` 完整方法布局规格（spring-ai-model 2.0.0 javap 实证——这张表回答"继承它时每个方法长什么样、可见性如何、覆写哪个影响哪类标签"）：
+
+| 方法 | 可见性 | 签名形态（2.0.0 实测） | 职责 |
+|---|---|---|---|
+| getName | public | `String getName()` | 事件名（常量池实证：`spring.ai.tool`） |
+| getContextualName | public | `String getContextualName(ToolCallingObservationContext ctx)` | 语境名 |
+| getLowCardinalityKeyValues | public | `KeyValues getLowCardinalityKeyValues(ToolCallingObservationContext ctx)` | 汇总低基数标签，内部逐个调下列 protected 方法 |
+| toolType / aiOperationType / aiProvider / springAiKind / toolDefinitionName | protected | `KeyValue 方法名(ToolCallingObservationContext ctx)`（单参，上例覆写的形态） | 工具类型 / 操作类型 / 供应商 / spring.ai.kind / 工具名 |
+| getHighCardinalityKeyValues | public | `KeyValues getHighCardinalityKeyValues(ToolCallingObservationContext ctx)` | 汇总高基数标签 |
+| toolDefinitionDescription / toolDefinitionSchema / toolCallId | protected | `KeyValues 方法名(KeyValues existing, ToolCallingObservationContext ctx)`（**双参"往已有 KeyValues 追加"形态**，2.0.0 实测） | 工具描述 / Schema / 调用 id |
+
+覆写守则一行：覆写 public 汇总方法要 `super` 开头再追加（04 关姿势）；覆写 protected 单件方法（单参）直接替换返回值即可——上例就是后者的最小形态。
+
 > **注册方式**：`@Bean` 即可。Boot 的 `ObservationAutoConfiguration` 会把容器里所有 `ObservationHandler`/`ObservationFilter`/`GlobalObservationConvention` 自动挂到 Registry——这就是 00 关你只声明一个 Bean 就生效的原因。
+
+把"注册方式"再往下钻一层：Registry 侧的手工注册入口与 Boot 自动装配的实证如下（micrometer-observation 1.17.0 / spring-boot-micrometer-observation 4.1.0 javap 实证——这张表回答"不靠 Boot 自动装配、手工挂扩展点该调什么"）：
+
+| 注册入口（`registry.observationConfig()` 返回的配置对象） | 签名 | 挂载的扩展点 |
+|---|---|---|
+| observationHandler | `ObservationConfig observationHandler(ObservationHandler<?> handler)` | 消费方 Handler（可多个，广播） |
+| observationFilter | `ObservationConfig observationFilter(ObservationFilter filter)` | 收尾加工 Filter（可多个） |
+| observationConvention | `ObservationConfig observationConvention(GlobalObservationConvention<?> convention)` | 全局命名约定——**参数类型是 Global 子接口**，普通 `ObservationConvention` 收不进 |
+| observationPredicate | `ObservationConfig observationPredicate(ObservationPredicate predicate)` | 放行/掐断判定（`ObservationPredicate extends BiPredicate<String, Observation.Context>`，SAM 即 `test(String name, Observation.Context)`） |
+
+每个方法返回 `ObservationConfig` 自身（链式）。Boot 4.1 的自动装配类在 `org.springframework.boot.micrometer.observation.autoconfigure.ObservationAutoConfiguration`（Boot 4 模块化后的新家，已不在 actuator 包下）——其工厂方法签名（javap 摘录）显示它收集容器里全部 `ObservationPredicate` / `GlobalObservationConvention<?>` / `ObservationHandler<?>` / `ObservationFilter` Bean，经 `ObservationRegistryPostProcessor` 挂进 Registry：比 2.1 的四组件多收一类 **`ObservationPredicate`**，正对应 §2.9 总结表里的"降噪方"。
+
+纯配置侧的开关（`management.observations.*`，spring-boot-micrometer-observation 4.1.0 的 spring-configuration-metadata.json 实证——这张表回答"不动代码、纯配置能对观测做什么"）：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|---|---|---|---|
+| `management.observations.key-values` | Map<String,String> | 无 | 给**所有**观测统一追加公共 KeyValues（如 `env=prod`）——Convention 之外的全局标签通道 |
+| `management.observations.enable` | Map<String,Boolean> | 无 | 按观测名开关（如把 `http.server.requests` 置 `false` 即源头掐掉该观测）——内置 `PropertiesObservationFilterPredicate` 消费 |
+| `management.observations.http.server.requests.name` | String | `http.server.requests` | HTTP 服务端入口观测的事件名 |
+| `management.observations.http.client.requests.name` | String | `http.client.requests` | HTTP 客户端观测的事件名 |
+| `management.observations.annotations.enabled` | Boolean | `false` | 启用 `@Observed` 注解式观测支撑 |
 
 ## 2.4 WebFlux 下的特殊性（工业落地必读）
 
@@ -194,5 +228,13 @@ public class ToolCountHandler {
 | 广播机制 | 事件广播给所有 Handler，各自 supportsContext 判断认领，互不干扰 |
 | 自动装配 | Boot 收集容器里所有 Handler/Filter/GlobalConvention Bean 挂进 Registry，@Bean 即生效 |
 | 生产者不认识消费者 | 埋点只管发事件，消费方式可插拔——一行埋点不改换消费端 |
+
+**合上书自测**（卡住再回对应小节，规格细节优先自查）：
+
+1. 改标签、拿数据、改内容、掐流量——分别该找哪个组件？（§2.1）
+2. Registry 手工注册的四个 `observationXxx(...)` 方法各挂什么？为什么全局 Convention 的参数类型是 `GlobalObservationConvention`？（§2.3 规格表）
+3. Boot 自动装配比手工注册多收集哪类 Bean？它对应总结表里的哪个角色？（§2.3）
+4. `management.observations.key-values` 与 `management.observations.enable` 各管什么？哪个是"加标签"、哪个是"掐观测"？（§2.3）
+5. 脱敏为什么必须放 Filter 而不能放 Handler？用时序回答。（§2.2）
 
 **下一篇**：[教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流]——正式把各阶段输出收集成结构化事件流。

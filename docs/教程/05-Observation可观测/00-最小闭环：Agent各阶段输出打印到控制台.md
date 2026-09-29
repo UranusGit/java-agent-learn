@@ -204,6 +204,19 @@ public class ObservationContextHandler {
 >
 > **为什么泛型要写具体 Context 类型**：`ObservationHandler<T>` 的 `T` 决定了回调里拿到的就是该类型（无需 `instanceof` 强转），而 Spring 会把**所有** `ObservationHandler` Bean 注册进同一个 `ObservationRegistry`——所以每个 Handler 仍要在 `supportsContext` 里自己声明"我只处理这一类"。一个 Bean 管一类 Context，是"观测谁"与"怎么打日志"内聚在一处的最小结构。
 
+> **`ObservationHandler<T>` 接口规格**（micrometer-observation 1.17.0 javap 实证——这张表回答"Handler 一共有哪些回调、哪个必须写、其余不写会怎样"）：
+
+| 成员 | 签名 | 必须实现？ | 不实现时的默认行为 |
+|---|---|---|---|
+| supportsContext | `boolean supportsContext(Observation.Context context)` | **是**（接口唯一抽象方法，不写编译不过） | 无 |
+| onStart | `void onStart(T context)` | 否 | 空实现（default 方法） |
+| onStop | `void onStop(T context)` | 否（消费数据的 Handler 基本都写它） | 空实现 |
+| onError | `void onError(T context)`（异常对象经 `context.getError()` 取） | 否 | 空实现 |
+| onEvent | `void onEvent(Observation.Event event, T context)` | 否 | 空实现 |
+| onScopeOpened / onScopeClosed / onScopeReset | `void onScopeOpened(T)` / `void onScopeClosed(T)` / `void onScopeReset(T)` | 否 | 空实现 |
+
+泛型上界 `T extends Observation.Context`：写具体 Context 类型（如上例的 `ToolCallingObservationContext`），回调入参即是该类型、免强转。要点只有一条：**supportsContext 认领 + 按需覆写 default 回调**——不写的回调就是声明"我不消费这个事件"。
+
 四类 Context 的"执行阶段 × 可取信息 × 何时信息最全"对照总表：
 
 | Context | start 时机（创建） | 可取信息（响应侧何时可取） | 最典型的用途 |
@@ -214,6 +227,15 @@ public class ObservationContextHandler {
 | `AdvisorObservationContext` | 每个 Advisor 被调用前 | `setChatClientResponse()` 在该 Advisor 的链路返回后写入 | Advisor 顺序/耗时排查、编排调试 |
 
 > **注意闭合顺序**：观测是栈式嵌套的——console 里 stop 事件按"工具 → 模型 → Advisor → ChatClient → HTTP"**由内向外**打出。看到一行 `spring.ai.chat.client` 停止时，它内部的所有子观测早已各自打印完毕。
+
+> **四类 Context 取值访问器规格**（spring-ai-model / spring-ai-client-chat 2.0.0 javap 实证——这张表回答"0.2.2 代码里那些 getter/setter 的真实签名、返回类型与空值情况"）：
+
+| Context（真实类） | 访问器 | 返回类型 | 语义与空值 |
+|---|---|---|---|
+| `ToolCallingObservationContext` | `getToolDefinition()` / `getToolCallArguments()` / `getToolCallResult()` / `setToolCallResult(String)` | `ToolDefinition` / `String` / `String` / `void` | definition 创建即可取；参数与结果分别在工具执行前/后才写入，未到时机为 `null`（02 关 Postman 实测"参数为 null 属实"） |
+| `ChatModelObservationContext` | `getRequest()` / `getResponse()`（继承自 `ModelObservationContext<Prompt, ChatResponse>`） | `Prompt` / `ChatResponse` | request 构造即有；response 在模型返回、框架 `setResponse` 后才有 |
+| `ChatClientObservationContext` | `getRequest()` / `getResponse()` / `isStream()` / `getAdvisors()` / `getFormat()` | `ChatClientRequest` / `ChatClientResponse` / `boolean` / `List<? extends Advisor>` / `String` | response 在 Advisor 链走完后 `setResponse` 写入；advisors/stream 构造即定 |
+| `AdvisorObservationContext` | `getAdvisorName()` / `getOrder()` / `getChatClientRequest()` / `getChatClientResponse()` | `String` / `int` / `ChatClientRequest` / `ChatClientResponse` | response 由 `setChatClientResponse(...)` 在该 Advisor 链路返回后写入 |
 
 ### 0.2.3 样例里的类从哪个依赖来？（零新增依赖）
 
@@ -365,6 +387,17 @@ spring:
 
 > **为什么没有 observations 配置键也能看到全部观测内容**：本地 console 观测走的是"自研 Handler 直接读 Context 对象"这条路，内容进 Context 是框架执行的无条件动作（`DefaultToolCallingManager` 字节码实证，见 11 关 §11.6.2 的三层结论）；`spring.ai.*.observations.*` 开关门控的是**内容导出到 span 属性/观测后端**的出口。学习期全关即可；要接 Jaeger/OTel 看正文时再开（全键版见 11 关）。
 
+上面说的"开关"，本系列主线涉及的四个键规格如下（键名/类型/默认值经 spring-ai-autoconfigure-model-chat-observation 与 spring-ai-autoconfigure-model-tool 2.0.0 的 spring-configuration-metadata.json 实证——这张表回答"每个开关管什么内容、默认为什么是关"）：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|---|---|---|---|
+| `spring.ai.chat.observations.log-prompt` | Boolean | `false` | 把发给 LLM 的 Prompt 内容导出到观测（span 属性/日志出口） |
+| `spring.ai.chat.observations.log-completion` | Boolean | `false` | 把模型返回的 Completion 内容导出到观测 |
+| `spring.ai.chat.observations.include-error-logging` | Boolean | `false` | 观测链路出错时是否记录错误日志 |
+| `spring.ai.tools.observations.include-content` | Boolean | `false` | 工具调用的入参/结果内容注入观测（`ToolCallingContentObservationFilter` 的开关，即 02 关全家桶里的那个 Filter） |
+
+四个键全为 Boolean、默认全关是合规设计（Prompt/工具参数可能含敏感数据，生产打开前先过 04 关脱敏）；它们不影响本关自研 Handler 直接读 Context。
+
 ## 0.7 Step 4：跑起来，亲眼看
 
 ```bash
@@ -445,5 +478,12 @@ mvn spring-boot:run -Dspring-boot.run.profiles=demo01
 | ObservationRegistry | Actuator 自动装配的事件总线，Handler/Filter/Convention 的挂载点 |
 | 内容开关门控出口 | `spring.ai.*.observations.*` 门控"内容向 span 属性/后端导出"，本地 Handler 读 Context 不受它影响 |
 | hasToolCalls() 分流 | 工具轮模型响应 content 为空串是协议正常表现，分流打印避免"假 bug" |
+
+**合上书自测**（卡住再回对应小节，规格细节优先自查）：
+
+1. 一次 `.prompt().call()` 触发工具时，ChatClient 层与 ChatModel 层观测各产生几个？做 Token 成本统计为什么必须取 ChatModel 层再相加？（§0.2.1）
+2. `ObservationHandler` 接口唯一必须实现的方法是哪个？为什么审计类 Handler 的取数代码都写在 `onStop`？（§0.2.2）
+3. `ToolCallingObservationContext` 的 `getToolCallResult()` 在什么时机之前取到的是 `null`？这解释了 02 关 Postman 实测的什么现象？（§0.2.2）
+4. `spring.ai.chat.observations.log-prompt` 默认开还是关？它门控的"出口"和自研 Handler 直接读 Context 有什么区别？（§0.6）
 
 **下一篇**：[教程 05-Observation可观测/01-读懂输出：span树与观测生命周期]——逐行读懂这些输出，拆开一次观测的一生。

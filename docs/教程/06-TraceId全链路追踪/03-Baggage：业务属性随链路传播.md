@@ -51,6 +51,17 @@ management:
           - tenant-id
 ```
 
+**baggage 配置键规格**（spring-boot-micrometer-tracing 4.1.0 配置元数据实证；表中 `…` 前缀均为 `management.tracing`）——这张表回答"五个 baggage 键各管什么、默认开还是关"：
+
+| 配置键 | 类型 | 默认值 | 作用 |
+|--------|------|--------|------|
+| `…baggage.enabled` | `Boolean` | `true` | baggage 能力总开关 |
+| `…baggage.remote-fields` | `List<String>` | 空 | 跨服务白名单：列出的字段才随 HTTP header 出门 |
+| `…baggage.local-fields` | `List<String>` | 空 | 仅本服务内流动、不出网关的字段 |
+| `…baggage.correlation.enabled` | `Boolean` | `true` | baggage ↔ MDC 关联总开关（进日志的前提） |
+| `…baggage.correlation.fields` | `List<String>` | 空 | 哪些字段写入 MDC（进日志） |
+| `…baggage.tag-fields` | `List<String>` | 空 | 哪些字段同时作为 tag 落到每个 span 上（3.4 展开） |
+
 三个易错点：
 
 - **`correlation.fields` 不配则日志里看不见**：`correlation.enabled=true` 只是总开关，哪些字段进 MDC 由 `fields` 枚举。想"处处可见"就显式列出。
@@ -104,6 +115,16 @@ public class TenantBaggageFilter implements WebFilter {
     }
 }
 ```
+
+**Baggage API 规格**（javap 实证，micrometer-tracing 1.7.0；`Tracer extends BaggageManager`，所以 tracer 直接就是行李管理员）——这张表回答"写入/读取方法的真实签名、返回类型、什么时候是 `null`"：
+
+| 方法签名 | 返回值 | 空值/作用域语义 |
+|---------|--------|---------------|
+| `createBaggageInScope(String name, String value)` | `BaggageInScope`（**`implements Closeable`**，所以 try-with-resources 能包住它） | 写入并当场生效于当前作用域，离开 scope 前可读 |
+| `getBaggage(String name)` | `Baggage` | **字段不存在时返回 `null`**——读取前必须判空（下面 TimeTool 的读法正是这个形态） |
+| `BaggageView.get()` | `String` | 字段在但没有值时为 `null` |
+| `BaggageView.name()` | `String` | 字段名回读 |
+| `Baggage.set(String value)` | `Baggage`（可链式） | 对已存在的 baggage 字段改值 |
 
 下游任意位置读取（TimeTool 里加读法；完整文件 = 02 关 2.2 版本 + 下面这行日志）：
 
@@ -184,6 +205,14 @@ management:
 | tenant-id 进每个 span | `tag-fields` 后导出可见（04 关导出后复查） |
 
 下一关 [教程 06-TraceId全链路追踪/04-记录：traceId落日志、响应头与链路档案]：**记录与持久化**——traceId 回写响应头（前端报警有号可查）、结构化日志、以及把"链路档案"落库做审计——展示与记录的存储侧。
+
+### 合上书自测
+
+1. `createBaggageInScope` 的返回类型是什么？它为什么能被 try-with-resources 包住？
+2. `tracer.getBaggage("xxx")` 在字段不存在时返回什么？不判空直接 `.get()` 会发生什么？
+3. `remote-fields`、`correlation.fields`、`tag-fields` 三组各管什么？只想"日志可见但不跨服务"该配哪组？
+4. tag 与 Baggage 的本质区别是什么？"每个 span 都要打 tenant" 这种需求该用谁？
+5. 哪三类数据绝不能放进 Baggage？`internal-debug-flag` 为什么不能进 `remote-fields`？
 
 ---
 

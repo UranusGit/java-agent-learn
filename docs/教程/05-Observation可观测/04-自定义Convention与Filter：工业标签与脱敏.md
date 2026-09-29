@@ -71,6 +71,16 @@ public class ObsConventionConfig {
 
 `@Bean` 一个 Convention 即完成替换：Boot 自动装配发现容器里有 `ToolCallingObservationConvention` 类型的 Bean，`Default` 退位（同一类型取你的是否生效取决于装配覆盖规则——实测时若两者并存，用 `@Primary` 明确优先）。
 
+> **`DefaultChatModelObservationConvention` 方法布局**（spring-ai-model 2.0.0 javap 实证——这张表回答"`ShiftChatModelConvention` 只覆写一个方法为什么够用、被 `super...` 保住的默认标签从哪来"）：
+
+| 方法 | 可见性 | 签名形态（2.0.0 实测） | 职责 |
+|---|---|---|---|
+| getName / getContextualName | public | `String getName()` / `String getContextualName(ChatModelObservationContext ctx)` | 事件名（`gen_ai.client.operation`，00 关实测）与语境名——本关未动 |
+| getLowCardinalityKeyValues | public | `KeyValues getLowCardinalityKeyValues(ChatModelObservationContext ctx)` | 汇总低基数标签（内部逐个调下列 protected 方法）——`ShiftChatModelConvention` 覆写它做 `super` + 追加 |
+| aiOperationType / aiProvider / requestModel / responseModel | protected | `KeyValue 方法名(ChatModelObservationContext ctx)`（单参） | 操作类型 / 供应商 / 请求模型 / 响应模型 |
+| getHighCardinalityKeyValues | public | `KeyValues getHighCardinalityKeyValues(ChatModelObservationContext ctx)` | 汇总高基数标签 |
+| request* / response* / usage* 系列 | protected | `KeyValues 方法名(KeyValues existing, ChatModelObservationContext ctx)`（**双参"往已有 KeyValues 追加"形态**） | 采样参数（温度/topP/maxTokens 等）、finishReasons、响应 id、usage 五组 Token 数（含缓存读/写）——07 关 Token 指标的取数源头 |
+
 ## 4.3 Filter：stop 前的收尾加工（审计标记与脱敏范式）
 
 Filter 是**所有 Handler 收到 stop 事件前的最后一道加工口**。TimeTool 的时间/班次结果没有敏感字段，所以本关演示它最典型的另一种用法——**给 Context 附加审计标记**，供下游 Handler 统一消费；敏感字段脱敏是同一个结构（在 Filter 里对 `setToolCallResult(...)` 改写一次，处处生效），范式一并写清。本关新增文件 `ObsFilterConfig`（完整文件）：
@@ -104,6 +114,18 @@ public class ObsFilterConfig {
     }
 }
 ```
+
+> **`ObservationFilter` 与 `Observation.Context` 存取规格**（micrometer-observation 1.17.0 javap 实证——这张表回答"Filter 为什么能写成 lambda、put/get 的返回与空值契约是什么"）：
+
+| 成员 | 签名 | 语义 / 契约 |
+|---|---|---|
+| `ObservationFilter.map`（SAM） | `Observation.Context map(Observation.Context context)` | stop 前最后加工；**返回值就是后续管线拿到的 Context**——`toolAuditFilter` 原地改完返回同一实例，是最常用形态 |
+| `Context.put` | `<T> Observation.Context put(Object key, T value)` | 写入附加字段，返回 Context 自身（链式） |
+| `Context.get` | `<T> T get(Object key)` | 读取；**键不存在返回 `null`**——Handler 端读取要做判空 |
+| `Context.getRequired` | `<T> T getRequired(Object key)` | 读取；键不存在抛 `IllegalArgumentException`（字节码实证） |
+| `Context.containsKey` / `remove` | `boolean containsKey(Object key)` / `Object remove(Object key)` | 存在性判断 / 删除 |
+
+`ObservationFilter` 是单抽象方法接口，所以上面能用 `context -> {...}` lambda 直接当实现；`@Bean` 声明即被 Boot 自动挂载（02 关 §2.3 规格表），同一 Registry 可叠加多个 Filter。
 
 三个决策说明：
 
@@ -191,5 +213,13 @@ flowchart TD
 | 业务传值通道 | WebFlux 禁 ThreadLocal：领域数据解析（本关）/ ToolContext（生产推荐）/ Reactor Context（仅全响应式链路） |
 | 一次加工处处生效 | Filter 层 setToolCallResult 改写一次，console/事件流/SSE/审计全部拿到改写后内容 |
 | 增量式覆写 | super.getLowCardinalityKeyValues().and(...) 保留默认标签再追加，别推翻生态共识 |
+
+**合上书自测**（卡住再回对应小节，规格细节优先自查）：
+
+1. Convention 与 Filter 的职责边界一句话；脱敏为什么放 Handler 就"晚了"？（§4.1/§4.3）
+2. `@Primary` 在本关解决什么问题？什么情况下必须加？（§4.2）
+3. `ObservationFilter.map` 的返回值意味着什么？`Context.get` 与 `getRequired` 的空值契约差别？（§4.3 规格表）
+4. `shift` 进低基数安全、完整时间戳永远进高基数——判据是什么？（§4.2）
+5. `super.getLowCardinalityKeyValues(context).and(shift())` 保住了什么、追加了什么？推翻式重写会丢掉哪些默认标签？（§4.2 规格表）
 
 **下一篇**：[教程 05-Observation可观测/05-前端展示：SSE推送观测时间线]——把合规的事件流实时推给前端页面。
