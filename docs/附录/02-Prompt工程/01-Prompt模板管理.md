@@ -79,6 +79,20 @@ Prompt prompt = template.create(Map.of(
 String result = chatClient.prompt(prompt).call().content();
 ```
 
+这张表回答：`PromptTemplate` 的公开构造、渲染与 Prompt 产出的全部重载——在它外面包装版本化/缓存逻辑之前，先看清它的全貌（spring-ai-model 2.0.0 `javap` 实证）。
+
+| 成员 | 签名 | 说明 |
+|------|------|------|
+| 构造 | `PromptTemplate(String)` | 模板文本；默认渲染器为 `StTemplateRenderer`（字节码实证：静态常量 `DEFAULT_TEMPLATE_RENDERER = StTemplateRenderer.builder().build()`） |
+| 构造 | `PromptTemplate(Resource)` | 从 classpath 文件加载（§2.2 即此形态） |
+| 渲染 | `render()` / `render(Map<String, Object>)` | 只做变量替换，返回 `String` |
+| 产出 | `create()` / `create(ChatOptions)` / `create(Map)` / `create(Map, ChatOptions)` | 渲染并包装为 `Prompt` |
+| 产出 | `createMessage()` / `createMessage(Map)` / `createMessage(List<Media>)` | 渲染并包装为单条 `Message` |
+| 组装 | `add(String, Object)` / `getTemplate()` | 追加变量 / 读原始模板文本 |
+| 工厂 | `builder()` / `mutate()` | 链式构建 / 从现有模板派生修改 |
+
+`chatClient.prompt(prompt)` 走的是 `ChatClient.prompt(Prompt)` 重载——它与 `prompt()`、`prompt(String)` 三个并列（`javap` 实证）。
+
 ### 2.2 从外部文件加载
 
 ```java
@@ -286,6 +300,16 @@ public class CompositePromptBuilder {
     }
 }
 ```
+
+这张表回答：`Prompt.builder()` 的全部配置方法——组合模板的最终拼装就这五项可调（spring-ai-model 2.0.0 `javap` 实证）。
+
+| 方法 | 参数类型 | 作用 |
+|------|---------|------|
+| `messages(Message...)` | 可变参数 | 一次传入多条消息（正文用法） |
+| `messages(List<Message>)` | 列表 | 同上，集合形态 |
+| `content(String)` | `String` | 快捷设置单条用户文本 |
+| `chatOptions(ChatOptions)` | `ChatOptions` | 挂模型参数 |
+| `build()` | — | 产出 `Prompt` |
 
 ### 4.3 条件化模板
 
@@ -498,5 +522,13 @@ Prompt 模板管理的核心是把 Prompt 当作**有版本、有审计、可回
 3. **组合复用**——System Prompt、Format 约束等共享部分拆分复用。
 4. **A/B 测试**——基于稳定分桶进行实验，用数据驱动 Prompt 迭代。
 5. **安全注入**——永远不要直接拼接用户输入，使用模板变量和边界标记。
+
+### 合上书自测
+
+1. `new PromptTemplate(String)` 用的是哪个渲染器？2.0 的占位符语法与 1.x 的 `{var}` 有什么不同？
+2. `render(Map)` 与 `create(Map)` 的返回类型差异是什么？各适合什么场景？
+3. `Prompt.builder()` 有哪几个配置方法？`messages` 有哪两种重载形态？
+4. 数据库版本管理方案里，模板缓存为什么选"发布时主动 invalidate"而不是只靠短 TTL 过期？
+5. Prompt 模板变量直接拼用户输入的风险是什么？边界标记为什么必须配合 System Prompt 里的声明才有效？
 
 下一篇我们将深入 Prompt 注入防御——这是 Agent 安全的**第一道也是最重要的防线**。

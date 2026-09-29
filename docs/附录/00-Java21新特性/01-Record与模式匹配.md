@@ -43,6 +43,17 @@ public record AgentDecision(
 
 一行代码，编译器自动生成：构造方法、访问器（`action()` 而非 `getAction()`）、`equals()`、`hashCode()`、`toString()`。
 
+这张表回答：编译器到底替你生成了哪些成员、各自长什么样——写 Record 时这些不许手写、也别重复造（JDK 21 `javap` 实证）。
+
+| 编译器生成的成员 | 形态 | 约束与说明 |
+|------------------|------|-----------|
+| 全参构造器 | `public AgentDecision(...)` | 参数顺序 = 组件声明顺序；紧凑构造器的验证逻辑就写进它体内 |
+| 访问器 | `action()`、`parameters()` … | 命名 = 组件名（**不是** `getAction()`），返回类型 = 组件类型 |
+| `equals()` / `hashCode()` | 基于全部组件值 | 任一组件不同即不等 |
+| `toString()` | 含类名与全部组件 | 自动拼接所有组件——敏感字段（密钥/令牌）会原样输出 |
+
+类型系统的锚点：所有 Record 隐式继承 `java.lang.Record`（`javap` 实证：`public abstract class java.lang.Record`，仅含抽象的 `equals`/`hashCode`/`toString` 与 `protected` 构造器）——这正是 Record 不能再 `extends` 任何类的原因（Java 单继承）。
+
 ### 1.3 Record 在 Agent 结构化输出中的实战
 
 Spring AI 的结构化输出（Structured Output）天然契合 Record。LLM 返回 JSON，Spring AI 直接反序列化为 Record：
@@ -511,4 +522,14 @@ Java 21 的 Record、Pattern Matching 和 Switch 表达式三者协同，为 Age
 2. **Pattern Matching** 消除了类型检查后的冗余转型，Record 解构模式让数据提取一步到位
 3. **Switch 表达式 + Pattern Switch** 让 Agent 消息路由、决策处理更加清晰安全，穷举性检查提供编译时保障
 
-这三者的组合不是"语法糖"——它们改变了 Agent 领域模型的设计方式。在结构化输出（教程 02-SpringAI核心机制/04-结构化输出 状态管理（教程 02-SpringAI核心机制/02-Agent状态管理 Agent 协作（教程 00-基础与核心/09-多Agent协作 + Pattern Matching 都是代码简洁性和类型安全性的基石。
+这三者的组合不是"语法糖"——它们改变了 Agent 领域模型的设计方式。在结构化输出（教程 02-SpringAI核心机制/04-结构化输出）、状态管理（教程 02-SpringAI核心机制/02-Agent状态管理）、多 Agent 协作（教程 00-基础与核心/09-多Agent协作）中，Record + Pattern Matching 都是代码简洁性和类型安全性的基石。
+
+---
+
+### 合上书自测
+
+1. Record 的访问器命名规则是什么？为什么它天然避免了 `getAction()` 这类样板方法名？
+2. `java.lang.Record` 是类还是接口？它对"Record 不能继承其他类"这条限制负什么责任？
+3. 紧凑构造器里 `Map.copyOf(parameters)` 这类防御性拷贝解决什么问题？不拷贝会有什么风险？
+4. Record 解构模式 `case AgentDecision(String action, ..., double conf) when conf > 0.8` 中的 `when` 子句叫什么？多个 `when` 分支的求值顺序对分支设计有什么约束？
+5. 什么场景应该放弃 Record 改用传统类？（提示：可变性与继承两个维度）

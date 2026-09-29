@@ -229,6 +229,34 @@ public class EmbeddingService {
 }
 ```
 
+> **⚠ 实证警示（javap spring-ai-model 2.0.0）**：`EmbeddingModel` 接口**不存在** `embed(List<String>, EmbeddingOptions)` 重载——上面 `embedBatch` 的两参写法无法编译（接口上与 `EmbeddingOptions` 相关的重载只有 `embed(List<Document>, EmbeddingOptions, BatchingStrategy)` 三参形态，入参是 `Document` 不是 `String`）。可编译的等价写法：
+
+```java
+// 写法一：批量嵌入用默认选项（embed(List<String>) 为 default 方法，javap 实证）
+public List<float[]> embedBatch(List<String> texts) {
+    return embeddingModel.embed(texts);
+}
+
+// 写法二：需要自定义选项时，走统一入口 call(EmbeddingRequest)
+// EmbeddingRequest(List<String>, EmbeddingOptions) 公开构造，javap 实证
+public EmbeddingResponse embedBatchWithOptions(List<String> texts, EmbeddingOptions options) {
+    return embeddingModel.call(new EmbeddingRequest(texts, options));
+}
+```
+
+这张表回答：`EmbeddingModel` 全部方法的真实签名——选重载、分清哪些是接口抽象哪些是 default（spring-ai-model 2.0.0 `javap` 实证）。
+
+| 方法签名 | 抽象性 | 语义 |
+|----------|--------|------|
+| `EmbeddingResponse call(EmbeddingRequest)` | abstract | 底层统一入口，选项经 `EmbeddingRequest(List<String>, EmbeddingOptions)` 传入 |
+| `float[] embed(String)` | default | 单文本嵌入，最常用 |
+| `float[] embed(Document)` | abstract | 文档对象嵌入 |
+| `List<float[]> embed(List<String>)` | default | 批量文本嵌入 |
+| `List<float[]> embed(List<Document>, EmbeddingOptions, BatchingStrategy)` | default | 批量文档嵌入，可指定选项与分批策略 |
+| `String getEmbeddingContent(Document)` | default | 取文档的可嵌入文本 |
+| `EmbeddingResponse embedForResponse(List<String>)` | default | 批量嵌入，保留完整响应结构 |
+| `int dimensions()` | default | 返回向量维度 |
+
 ### 4.2 与向量数据库结合
 
 ```java
@@ -256,6 +284,16 @@ public class DocumentIndexService {
     }
 }
 ```
+
+这张表回答：`SearchRequest.builder()` 的全部配置方法与默认值——`similaritySearch` 调参时对照排查（spring-ai-vector-store 2.0.0 `javap` 实证；包路径是 `org.springframework.ai.vectorstore.SearchRequest`）。
+
+| Builder 方法 | 参数类型 | 默认值 | 作用 |
+|--------------|---------|--------|------|
+| `query(String)` | `String` | 默认 `null` | 查询文本 |
+| `topK(int)` | `int` | `4`（常量 `DEFAULT_TOP_K`） | 返回的最大条数 |
+| `similarityThreshold(double)` | `double` | `0.0`（常量 `SIMILARITY_THRESHOLD_ACCEPT_ALL`） | 相似度下限 |
+| `similarityThresholdAll()` | — | — | 阈值重设回 0 的便捷方法 |
+| `filterExpression(String)` / `filterExpression(Filter.Expression)` | `String` / 表达式 | 默认无 | 元数据过滤 |
 
 ### 4.3 Embedding 模型配置
 
@@ -346,6 +384,18 @@ public class DocumentChunkingService {
 }
 ```
 
+这张表回答：`TokenTextSplitter.builder()` 全部 `with*` 方法的签名与省略时的默认值——分块调参先看默认再决定覆盖哪项（spring-ai-commons 2.0.0 `javap` 实证，默认值取自无参构造字节码 `sipush/iconst` 常量）。
+
+| Builder 方法 | 类型 | 默认值 | 作用 |
+|--------------|------|--------|------|
+| `withChunkSize(int)` | int | `800` | 每个 chunk 的目标 token 数 |
+| `withMinChunkSizeChars(int)` | int | `350` | chunk 内最小字符数 |
+| `withMinChunkLengthToEmbed(int)` | int | `5` | 短于该长度的 chunk 跳过嵌入 |
+| `withMaxNumChunks(int)` | int | `10000` | 单文档最大 chunk 数 |
+| `withKeepSeparator(boolean)` | boolean | `true` | 切分时保留分隔符 |
+| `withEncodingType(EncodingType)` | 枚举 | — | 指定 jtokkit 分词编码 |
+| `withPunctuationMarks(List<Character>)` | List | 常量 `DEFAULT_PUNCTUATION_MARKS` | 断句标点集合 |
+
 ### 5.2 查询优化
 
 ```java
@@ -427,6 +477,16 @@ public EmbeddingModel embeddingModel() {
     );
 }
 ```
+
+这张表回答：`OpenAiEmbeddingModel` 全部 9 个真实构造器——2.0 已无 1.x 的 `OpenAiApi` 类型，OpenAI 官方 SDK 客户端是 `com.openai.client.OpenAIClient`（spring-ai-openai 2.0.0 `javap` 实证）。上面三参构造成立的前提是首参为 `OpenAIClient`。
+
+| 构造器族 | 适用 |
+|----------|------|
+| `(OpenAIClient)` / `(OpenAIClient, MetadataMode)` / `(OpenAIClient, MetadataMode, OpenAiEmbeddingOptions)` / `(OpenAIClient, MetadataMode, OpenAiEmbeddingOptions, ObservationRegistry)` | 自行构建官方 SDK 客户端时使用（三参形态即此族） |
+| `(OpenAiEmbeddingOptions)` / `(MetadataMode, OpenAiEmbeddingOptions)` / `(OpenAiEmbeddingOptions, ObservationRegistry)` / `(MetadataMode, OpenAiEmbeddingOptions, ObservationRegistry)` | 客户端由 Boot 自动装配提供、只定制选项时使用（§4.3 即此族的单参形态） |
+| `()` | 全默认（测试/原型用） |
+
+配套的 `OpenAiEmbeddingOptions.Builder`（`javap` 实证）：`model(String)`（继承自 `AbstractOpenAiOptions.AbstractBuilder`）、`dimensions(Integer)`、`user(String)`、`encodingFormat(EncodingFormat)`、`build()`。
 
 ---
 
@@ -610,3 +670,13 @@ Embedding 是 RAG 和语义搜索的数学基础。理解它的工作原理，�
 7. **质量评估**：用 Recall@K 和 MRR 量化检索质量
 
 在教程 00-基础与核心/05-RAG检索增强生成（RAG 检索增强生成）中，`VectorStore.similaritySearch()` 底层就是 Embedding + ANN 搜索。理解 Embedding 原理，才能优化分块策略、选择合适维度、调试检索质量问题。
+
+---
+
+### 合上书自测
+
+1. `EmbeddingModel` 有 `embed(List<String>, EmbeddingOptions)` 重载吗？批量嵌入且要自定义选项的正确写法是什么？
+2. `SearchRequest` 的 `topK` 与 `similarityThreshold` 默认值各是多少？对应哪两个常量？
+3. `TokenTextSplitter` 不做任何配置时，每个 chunk 的目标大小是多少 token？`withKeepSeparator` 默认是开还是关？
+4. 余弦相似度与点积在什么条件下等价？这解释了"大多数 Embedding 模型输出可直接用点积"的什么前提？
+5. Spring AI 2.0 里 OpenAI 官方 SDK 客户端的类型是什么？1.x 的 `OpenAiApi` 还存在吗？

@@ -332,6 +332,22 @@ public class CodeAgentService {
 }
 ```
 
+这张表回答：`OpenAiChatOptions.Builder` 上解码相关方法的真实签名与参数类型——写 profile 前先对表，2.0 的 Builder 方法全部无 1.x 的 `with` 前缀（spring-ai-openai 2.0.0 `javap` 实证）。
+
+继承链：`OpenAiChatOptions.Builder` → `DefaultToolCallingChatOptions.Builder` → `ChatOptions.Builder`——解码参数声明在顶层 `ChatOptions.Builder` 接口上，OpenAI 子类只做协变收窄。
+
+| Builder 方法 | 参数类型 | 语义 |
+|--------------|---------|------|
+| `temperature(Double)` | `Double` | 缩放 logits 的温度系数；`null` = 不设置（透传模型默认） |
+| `topP(Double)` | `Double` | 核采样概率截断 |
+| `maxTokens(Integer)` | `Integer` | 生成长度上限 |
+| `frequencyPenalty(Double)` | `Double` | 按出现频次惩罚，抑制重复用词 |
+| `presencePenalty(Double)` | `Double` | 按"是否出现过"惩罚，鼓励新主题 |
+| `seed(Integer)` | `Integer` | 固定随机种子，配 `temperature=0` 提升可复现性 |
+| `model(String)` | `String` | 模型名（解码 profile 常与模型绑定一并预设） |
+
+消费入口：`ChatClient.ChatClientRequestSpec` 只有一个泛型重载 `options(B optionsBuilder)`（`B extends ChatOptions.Builder<?>`）——**传 Builder，不传构建好的实例**（`javap` 实证：无 `options(ChatOptions)` 重载）。顶层接口上还有 `topK(Integer)`、`stopSequences(List<String>)` 等，签名形态与上表一致。
+
 | Profile | temperature | top_p | 适用 |
 |---------|-------------|-------|------|
 | codeGeneration | 0.2 | 0.9 | 代码、工具调用、SQL |
@@ -353,3 +369,13 @@ Transformer 的核心是**多头自注意力**，它让序列中每个位置都�
 6. **训练谱系决定能力边界**：Base / Instruct / Chat 三档对应不同可用性，Agent 必须用 Chat 模型。
 
 这些知识会在 [01-Embedding原理]（向量表示的几何性质）和 [02-上下文窗口与Token]（token 计数与窗口管理）继续延伸，并在 [教程 00-基础与核心/05-RAG检索增强生成] 中被反复印证。理解了 Transformer，再回到 Spring AI 的 `ChatModel.call(prompt)` 时，那行代码背后发生的事情就有了形状。
+
+---
+
+### 合上书自测
+
+1. `.options(...)` 接收的是构建好的 `ChatOptions` 实例还是 Builder？2.0 与 1.x 在这一点上有什么差异？
+2. `temperature` 与 `maxTokens` 在 Builder 上的参数类型分别是什么？这对你从配置文件读值再传入时意味着什么？
+3. `seed(42)` 解决什么问题？为什么评估场景必须配 `temperature=0` 才有效？
+4. 生产环境的三个参数禁忌是什么？各自的症状是什么？
+5. RoPE 的"外推性"能解释哪两个工程现象？（提示：最大上下文长度、长上下文 ≠ 好效果）

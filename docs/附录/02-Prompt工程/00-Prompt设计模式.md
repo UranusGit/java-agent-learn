@@ -315,6 +315,28 @@ String answer = chatClient.prompt()
     .content();
 ```
 
+这张表回答：`FunctionToolCallback` 四个静态工厂重载与 Builder 的全部配置方法——本节 Weather 工具用到的每个环节都能在表里对上（spring-ai-model 2.0.0 `javap` 实证）。
+
+静态工厂（按函数形态四选一）：
+
+| 工厂方法 | 函数形态 | 适用 |
+|----------|---------|------|
+| `builder(String name, Function<I, O>)` | 单参函数 | 常规工具（本节 `getWeather`） |
+| `builder(String name, BiFunction<I, ToolContext, O>)` | 双参函数 | 需要读 `ToolContext`（会话级上下文透传） |
+| `builder(String name, Consumer<I>)` | 消费者 | 无返回值的动作型工具 |
+| `builder(String name, Supplier<O>)` | 供给者 | 无入参的取数型工具 |
+
+Builder 配置方法：
+
+| 方法 | 参数类型 | 作用 |
+|------|---------|------|
+| `description(String)` | `String` | 工具描述——模型靠它决定何时调用，建议必填 |
+| `inputSchema(String)` | `String` | 显式给定 JSON Schema 字符串 |
+| `inputType(Type)` / `inputType(ParameterizedTypeReference<?>)` | 反射类型 | 以 Java 类型表达入参形态 |
+| `toolMetadata(ToolMetadata)` | — | 附加元数据 |
+| `toolCallResultConverter(ToolCallResultConverter)` | — | 自定义结果转换器 |
+| `build()` | — | 产出 `FunctionToolCallback<I, O>` |
+
 ### 5.3 ReAct 的 Prompt 设计
 
 在 System Prompt 中明确 ReAct 的推理格式：
@@ -545,5 +567,13 @@ Prompt 设计模式不是"记住哪个公式"，而是**理解每种模式解决
 4. **ReAct 用于工具调用**——Spring AI 的 Tool Calling 天然支持。
 5. **Plan-and-Execute 用于复杂编排**——先全局规划，再并行执行。
 6. **Self-Critique 用于质量提升**——让模型自己批评自己，多轮精炼。
+
+### 合上书自测
+
+1. `FunctionToolCallback.builder` 的四个静态工厂分别对应什么函数形态？需要读 `ToolContext` 时选哪个？
+2. Few-shot 示例数从 5 增到 20，准确率与成本分别怎么变化？"性价比最高"的区间是？
+3. 哪两类任务不该加 CoT？判定流程的第一问是什么？
+4. Self-Consistency 用成本换准确率，它的适用前提是什么？为什么并行采样时延迟不随采样数线性增长？
+5. 同一个任务，什么信号提示你该从 ReAct 换成 Plan-and-Execute？
 
 下一篇我们将讨论**Prompt 模板管理**——如何版本化、A/B 测试、动态组装 Prompt。

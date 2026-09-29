@@ -297,6 +297,18 @@ public ChatMemory chatMemory() {
 }
 ```
 
+这张表回答：自研记忆策略（`implements ChatMemory`）到底要实现哪几个方法、`MessageWindowChatMemory` 有哪些定制点——上面 `SlidingWindowMemory` 的三个 `@Override` 在表里一一对应（spring-ai-model 2.0.0 `javap` 实证）。
+
+| 成员 | 签名 | 抽象性 | 语义 |
+|------|------|--------|------|
+| 常量 | `ChatMemory.CONVERSATION_ID` | — | 会话 ID 的建议 key：`"chat_memory_conversation_id"` |
+| 新增 | `void add(String, List<Message>)` | abstract | 向会话追加消息（核心方法） |
+| 新增 | `void add(String, Message)` | default | 单条消息便捷方法 |
+| 读取 | `List<Message> get(String)` | abstract | 取该会话全部消息 |
+| 清除 | `void clear(String)` | abstract | 清空该会话 |
+
+`MessageWindowChatMemory.builder()` 的两个定制点（`javap` 实证）：`maxMessages(int)`（默认 **20** 条，裁剪时对齐 USER 消息边界）与 `chatMemoryRepository(ChatMemoryRepository)`（消息存放处；本地 2.0 自动装配的只有 `InMemoryChatMemoryRepository`）。
+
 ### 4.3 策略二：Token 级别的窗口管理
 
 ```java
@@ -640,6 +652,35 @@ public ChatClient chatClient(ChatClient.Builder builder) {
 }
 ```
 
+> **⚠ 实证警示（javap spring-ai-client-chat 2.0.0 + spring-core）**：上面 `TokenCountingAdvisor` 少实现了一个方法，**无法编译**——`Advisor` 接口继承了 `org.springframework.core.Ordered`，其 `getOrder()` 是抽象方法且无默认实现；只实现 `adviseCall`/`getName` 会报 `is not abstract and does not override abstract method getOrder()`。补上即可：
+
+```java
+// TokenCountingAdvisor 内补一个方法
+@Override
+public int getOrder() { return 0; }  // 实现自 Ordered 接口，数值越小优先级越高
+```
+
+这张表回答：实现一个 `CallAdvisor` 必须提供哪些方法、`Usage` 能读出哪些字段——写 Advisor 前先按表核对方法清单（spring-ai-client-chat / spring-ai-model 2.0.0 `javap` 实证）。
+
+| 接口方法 | 声明接口 | 抽象性 | 语义 |
+|----------|----------|--------|------|
+| `adviseCall(ChatClientRequest, CallAdvisorChain)` | `CallAdvisor` | abstract | 拦截点：`chain.nextCall(request)` 放行，前后加逻辑 |
+| `String getName()` | `Advisor` | abstract | Advisor 名字 |
+| `int getOrder()` | `Ordered`（经 `Advisor` 继承） | abstract | 排序——**最常被漏实现导致编译失败** |
+| `DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER` | `Advisor` 常量 | — | `-2147483448`，记忆 Advisor 的默认座次 |
+
+`Usage`（`org.springframework.ai.chat.metadata`）：
+
+| 方法 | 返回类型 | 抽象性 | 语义 |
+|------|---------|--------|------|
+| `getPromptTokens()` | `Integer` | abstract | 输入 token 数 |
+| `getCompletionTokens()` | `Integer` | abstract | 输出 token 数 |
+| `getTotalTokens()` | `Integer` | default | 合计 |
+| `getNativeUsage()` | `Object` | abstract | 供应商原生 usage 对象 |
+| `getCacheReadInputTokens()` / `getCacheWriteInputTokens()` | `Long` | default | 缓存读/写 token 数 |
+
+注意：`Usage` 的数值方法是包装类型 `Integer`，直接赋给 `int` 是自动拆箱——个别供应商字段缺失返回 `null` 时会 NPE，计数前判空更稳。
+
 ### 7.2 Memory Advisor 的上下文管理
 
 ```java
@@ -707,3 +748,13 @@ public class TokenMonitorController {
 6. **监控**：Token 消耗需要实时监控和预算告警
 
 在教程 04-企业级架构主干/00-管控分离架构（上下文工程）中，这些概念是 Agent 系统设计的核心约束。Agent 的记忆管理、RAG 检索量、工具数量、Prompt 设计，都需要在上下文窗口的边界内做出权衡。
+
+---
+
+### 合上书自测
+
+1. `ChatMemory` 接口有哪四个方法？其中哪个是 default 便捷形态？
+2. `MessageWindowChatMemory` 默认保留多少条消息？裁剪时以哪种消息类型对齐？
+3. 为什么实现 `CallAdvisor` 必须写 `getOrder()`？这个方法声明继承自哪个接口？
+4. `Usage.getPromptTokens()` 的返回类型是什么？把它直接赋给 `int` 有什么风险？
+5. 上下文管理四策略（滑动窗口 / Token 级裁剪 / 摘要压缩 / 选择性保留）各自的前提与代价是什么？

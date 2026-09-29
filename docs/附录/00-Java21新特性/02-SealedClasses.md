@@ -93,6 +93,15 @@ public record Failed(String error, boolean retryable) implements AgentState {
 | `sealed` | 密封，继续限制子类 | 能，但子类必须指定（permits） |
 | `non-sealed` | 非密封，回到开放继承 | 能，任何类都可以继承它 |
 
+这张表回答：`permits` 子句怎么写、什么时候能省——这是 sealed 语法里最容易写错的位置（规则来源：Java SE 21 JLS §8.1.1.2，链接：https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.1.1.2 ）。
+
+| permits 规则 | 说明 |
+|--------------|------|
+| 同文件可省略 | 密封类与全部直接子类声明在**同一个编译单元**（同一 `.java` 文件）时，`permits` 子句可整体省略，编译器以同文件子类清单为准 |
+| 跨文件必须显式 | 子类分布在其他文件时必须显式 `permits`，跨包时需写全限定名 |
+| 书写位置 | `permits` 在 `extends`/`implements` 之后：`sealed class A extends Base permits B, C` |
+| 子类可访问性 | 直接子类必须位于同一模块（具名模块下）或同包（未命名模块下），且可访问性不得低于密封类 |
+
 ```java
 sealed interface Event permits LoginEvent, LogoutEvent, SystemEvent
     // sealed → 子类必须继续声明 final/sealed/non-sealed
@@ -674,6 +683,28 @@ public sealed interface ExtractionResult
     permits PersonExtraction, OrganizationExtraction, EventExtraction {}
 ```
 
+这张表回答：`@JsonTypeInfo` 与 `@JsonSubTypes` 每个属性的类型与默认值——多态反序列化配错属性时按表排查（jackson-annotations 2.21 `javap` 反汇编注解 `AnnotationDefault` 实证）。
+
+**`@JsonTypeInfo`**（标在密封接口上，告诉 Jackson 用什么字段区分子类型）：
+
+| 属性 | 类型 | 必填 | 默认值 | 作用 |
+|------|------|------|--------|------|
+| `use` | `JsonTypeInfo.Id` | 是 | —（无默认） | 类型标识形态；`Id.NAME` = 人类可读名字（配合 `@JsonSubTypes` 的 `name`），`Id.CLASS` = 全限定类名 |
+| `include` | `JsonTypeInfo.As` | 否 | `As.PROPERTY` | 标识放哪；`As.PROPERTY` = 作为 JSON 属性（正文即此形态） |
+| `property` | `String` | 否 | `""` | 属性名；正文显式指定为 `"@type"` |
+| `visible` | `boolean` | 否 | `false` | 反序列化时类型标识是否也参与目标类型的属性绑定 |
+| `defaultImpl` | `Class<?>` | 否 | 不启用兜底 | 未匹配任何子类型时的兜底实现类 |
+| `requireTypeIdForSubtypes` | `OptBoolean` | 否 | `OptBoolean.DEFAULT` | 是否强制子类型必须携带类型标识（jackson-annotations 2.21 实证存在） |
+
+**`@JsonSubTypes`**（列出全部允许的子类型）与其嵌套注解 **`@JsonSubTypes.Type`**（每个子类型一行）：
+
+| 注解属性 | 类型 | 必填 | 默认值 | 作用 |
+|----------|------|------|--------|------|
+| `@JsonSubTypes.value` | `Type[]` | 是 | — | 子类型清单 |
+| `@JsonSubTypes.failOnRepeatedNames` | `boolean` | 否 | `false` | 子类型名重复是否报错 |
+| `Type.value` | `Class<?>` | 是 | — | 子类型的 Class 对象 |
+| `Type.name` | `String` | 否 | `""` | 该子类型的标识名（`Id.NAME` 时即写进 `@type` 字段的值） |
+
 ---
 
 ## 6. 密封类的设计原则
@@ -741,3 +772,13 @@ public double area(Shape shape) {
 3. **消息协议完整性**：Agent 间通信消息用密封类层级，路由器层层解构，保证消息处理不遗漏
 
 密封类 + Record + Pattern Switch 是 Java 21 提供的"三位一体"——它们不是孤立的新特性，而是**代数数据类型（ADT）**在 Java 中的完整实现。在 Agent 系统的每一层——状态、事件、消息、配置——这套组合都能带来编译时类型安全和运行时可靠性。
+
+---
+
+### 合上书自测
+
+1. `final`、`sealed`、`non-sealed` 三个修饰符分别给子类留下多大的扩展空间？
+2. 什么时候 `permits` 子句可以省略？子类跨文件/跨包时必须怎么写？
+3. `@JsonTypeInfo` 的哪个属性必填、没有默认值？`include` 的默认值是什么？
+4. 为什么"面向用户的插件接口"和"开源库的核心 SPI"不适合 sealed？判断标准是什么？
+5. sealed interface + record 的组合对应函数式编程里的什么概念？它给 switch 带来哪项编译期保障？
