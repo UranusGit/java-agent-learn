@@ -211,6 +211,13 @@ public record ChatRequest(String sessionId, String message) {}
 public record ChatResponse(String conversationId, String reply) {}
 ```
 
+**这两个陌生符号是什么**——`.advisors(a -> a.param(...))` 是给 Advisor 传参的标准写法（2.0.0 实证）：
+
+| 元素 | 签名 | 说明 |
+|------|------|------|
+| `ChatMemory.CONVERSATION_ID` | `static final String`，值 `"chat_memory_conversation_id"` | 记忆类 Advisor 约定的上下文键：值放会话 ID，Advisor 据此读写该会话历史 |
+| `ChatClient.AdvisorSpec.param` | `AdvisorSpec param(String key, Object value)` | 链式给本次请求的 Advisor 上下文塞键值；另有 `params(Map)` 批量塞 |
+
 **Agent Service 的扩展策略**：水平扩展。每个实例是无状态的（会话状态存储在 Redis 中），通过负载均衡分发请求。根据并发 LLM 调用数来决定实例数。
 
 ### 3.2 Tool Service（工具执行服务）
@@ -446,6 +453,19 @@ public class RagController {
 public record SearchResult(String content, Map<String, Object> metadata, double score) {}
 ```
 
+**这张表回答「检索请求每个参数是什么、不设会怎样」**（`SearchRequest` 与其 builder 均 2.0.0 实证）：
+
+| Builder 方法 | 签名 | 必填 | 默认 | 含义 |
+|------|------|------|------|------|
+| `query` | `query(String)` | 是 | 无 | 查询文本 |
+| `topK` | `topK(int)` | 否 | `DEFAULT_TOP_K = 4` | 返回的最相似文档数 |
+| `similarityThreshold` | `similarityThreshold(double)` | 否 | `0.0`（常量 `SIMILARITY_THRESHOLD_ACCEPT_ALL`） | 相似度下限，低于该分数的文档被过滤 |
+| `filterExpression` | `filterExpression(String)` / `filterExpression(Filter.Expression)` | 否 | `null`（不过滤） | 元数据过滤表达式，字符串版内部解析为表达式对象 |
+| `similarityThresholdAll` | `similarityThresholdAll()` | — | — | 阈值重置回 0.0 的便捷方法 |
+| `build` | `SearchRequest build()` | — | — | 产出不可变请求；执行用 `vectorStore.similaritySearch(request)`，返回 `List<Document>`（检索不到时为空列表，不抛异常） |
+
+> 需要基于已有请求派生时（如强制叠加租户过滤），用静态工厂 `SearchRequest.from(existing)` 复制后再改——用法见 06 篇 TenantGuardVectorStore。
+
 ### 3.5 Embedding Service（向量化服务）
 
 **拆分理由**：Embedding 计算可能使用 GPU 或专用模型服务。将其独立可以按需部署在 GPU 机器上。
@@ -479,6 +499,15 @@ public class EmbeddingController {
 public record EmbeddingRequest(String text) {}
 public record EmbeddingResponse(float[] vector, int dimensions) {}
 ```
+
+**`EmbeddingModel` 的 embed 家族**（2.0.0 实证）：
+
+| 方法 | 签名 | 语义 |
+|------|------|------|
+| `embed(String)` | `float[] embed(String text)` | 单文本向量化（default），最常用 |
+| `embed(List<String>)` | `List<float[]> embed(List<String> texts)` | 批量向量化（default）——内部按 BatchingStrategy 分批，吞吐远高于逐条调用 |
+| `embed(Document)` | `float[] embed(Document doc)` | 抽取文档文本后向量化（唯一 abstract 方法，模型实现必须提供） |
+| `dimensions()` | `int dimensions()` | 向量维度，建向量表/索引时定列宽 |
 
 ---
 
@@ -615,6 +644,26 @@ public class RemoteToolCallback implements ToolCallback {
     }
 }
 ```
+
+**把远程工具包成本地工具，靠的是这两个接口**（`org.springframework.ai.tool`，2.0.0 实证）：
+
+**`ToolCallback`**——Spring AI 执行工具的统一回调接口，`RemoteToolCallback` 正是它的实现：
+
+| 方法 | 签名 | 默认实现 | 语义 |
+|------|------|---------|------|
+| `getToolDefinition` | `ToolDefinition getToolDefinition()` | 无（必须实现） | 告诉 LLM 这个工具叫什么、干什么、入参 schema 是什么 |
+| `call` | `String call(String toolInput)` | 无（必须实现） | 执行工具：入参是 LLM 生成的 JSON 字符串，返回值作为工具结果回传 LLM |
+| `call` | `String call(String toolInput, ToolContext toolContext)` | default | 需要透传请求级上下文（traceId/租户）时的重载 |
+| `getToolMetadata` | `ToolMetadata getToolMetadata()` | default | 附加元数据，一般不用覆盖 |
+
+**`ToolDefinition`**——只读接口，三个访问器 `name()` / `description()` / `inputSchema()`；构建用 `ToolDefinition.builder()`（返回 `DefaultToolDefinition.Builder`）：
+
+| Builder 方法 | 说明 |
+|------|------|
+| `name(String)` | 工具名会原样作为 `tools[].function.name` 发给 API——各供应商普遍校验 `^[a-zA-Z0-9_-]+$`，**禁止点号**，层级分隔一律用中划线 |
+| `description(String)` | 给 LLM 看的功能描述，质量直接决定模型会不会选对工具 |
+| `inputSchema(String)` | 入参 JSON Schema 字符串；注解式 `@Tool` 工具由框架自动生成，手写回调才需要自己给 |
+| `build()` | 产出 ToolDefinition |
 
 ### 4.3 异步消息队列通信
 
@@ -1135,6 +1184,14 @@ graph TB
 | **Spring Cloud** | 服务注册发现（Nacos）+ 配置中心 + 熔断降级（Resilience4j）|
 | **HPA** | 水平自动扩展——按 CPU + 自定义指标（如活跃对话数）动态扩展 |
 | **拆分原则** | 变更频率不同、资源需求不同、安全边界不同时才拆分 |
+
+### 合上书自测
+
+1. Agent Service 把工具做成远程服务时，本地靠哪个类桥接？它必须实现 `ToolCallback` 的哪两个方法、各自吃什么吐什么？
+2. `SearchRequest.builder()` 不设 `topK` 和 `similarityThreshold`，实际生效值分别是多少？
+3. 工具名为什么禁止点号？工具名最终出现在发给模型 API 的哪个字段里？
+4. "Agent Service → LLM Gateway 用 REST+SSE，Agent Service → Tool Service 用 gRPC"——这道通信选型题的判据是哪两问？
+5. Agent Service 的 HPA 为什么用「CPU + 活跃对话数」双指标？只用 CPU 指标会在什么场景失效？
 
 ---
 
