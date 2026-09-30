@@ -149,6 +149,21 @@ graph TB
 4. 教程07 夹 09 篇：DLT 主题命名正文注释 `<topic>.dlt`（点号）与实测 `DEFAULT_DESTINATION_RESOLVER = cr.topic() + "-dlt"`（中划线）不符；§8"反序列化错误无限重试"与实测默认 9 次后跳过有出入；
 5. 教程08 夹 08 篇 §2.2：`onErrorStop` 概览表语义描述与源码不符（实为限制上游 onErrorContinue 作用范围；篇内代码未用该操作符）。
 
+### 批次卡（进行中）：项目 04「实码事实源重整改」（2026-09-30 立项）
+
+**背景**：用户 2026-09-30 裁定："04项目给我重新整改，我的demo04代码中只有time的工具，你让使用退款去做HITL，这个明显不合适啊，你要根据我的实际组织代码需求，不要想当然"。实证核实：demo04 实码 = **管道工具调用形态**（`ChatConfig.defaultTools(new TimeTools())` + `ToolCallingAdvisor` + `ToolCallingHistoryManager` 装饰器双写），**无审批系统、无退款业务、无演示规则分线**；而文档 03 篇整条"演示规则关键词分线 + HITL 三段式 + 审批台账 + 摘管道"线为文档编造（2026-09-27 B 路线批次固化），且 00/04/05/07/08/09/10/11 各篇以它为基线连环失步。本批次按 CLAUDE.md「用户实写代码=文档代码口径的事实源」条文全项目重整改。
+
+**口径**：
+1. **03 篇整篇重写 + 文件改名**：`03-工具可视化与审批落库.md` → `03-工具执行机制与拦截预案.md`；主题改为「工具执行机制深潜 + HITL 生产态预案」——**零新增代码**（实码即 03 终态），旧稿的演示规则/挂起/裁决/恢复/审批台账/摘管道全部撤下；三段式压缩为预案小节（挂起=结束流+落台账核心转念保留，指向教程 08，不给落地代码步骤、不绑定任何编造业务案例）
+2. **演示规则线全局撤下**：`content.contains("退款")`/`"时间"` 分线、suspend/approve/resume/runToolAndContinue/continueChat/executeAction、ApprovalService/ApprovalEntity/ApprovalMapper/approval 表/ApprovalReq/ResumeResp/ApprovalRequestEvent、awaiting_approval 状态、RoleContent approval 角色、TimeTools `@Component` 化、Result.error 改 public——全部从学习态落地线清除；**07/08 篇的 startRound 分线代码块改回实码 chat 形态**（限流演示分支保留——它是 08 错误本地化的真实教学增量）
+3. **ADR 台账重构（09 篇）**：04-24/25/26/27 撤账入空缺名单；新增 **ADR 04-28「工具触发维持管道形态，高危管控走装饰器拦截预案（2026-09-30 用户裁定）」**；决策地图主线三改写、依赖图/时间线/对照表同步
+4. **包路径 77 处失步遗留项一并清零**：全部对齐实码结构——`demo.demo04.dto`→`content.dto`、`utils`→`content.utils`、`entity`→`content.entity`、`tools`→`content.tools`、`converter`→`content.converter`；目录树改实码聚合形态（content/ 语义域 + config/（含 advisor/）+ controller/service/mapper 一级）；04/06/07/08 新增类落位：UsageEntity→content/entity、UsageMapper→mapper/、ErrorNoticeEvent→content/dto、QuotaService→service/、QuotaAdvisor→config/advisor/、QuotaExceededException→exception/、QuotaController/DevSeedController→controller/
+5. **04/07 的 ChatService 基线改回实码形态**（4 参构造器 session/history/chat/redis，无 approval/timeTools）；04 篇 ChatConfig 增量基于实码装配（保留 defaultTools+ToolCallingAdvisor，追加 QuotaAdvisor）；04 篇跨篇锚点（GONE id="0" 连带修正块、suspend 插入位置、审批闭环基线确认）全部改写；扩员示例 ApprovalRequestEvent → **ErrorNoticeEvent**（08 篇真实扩员）；OrderTools 编造工具全项目清除
+6. **02 篇 getMessages 呈现实码形态**（`default -> throw` + 用户原注释）并把"注释说无需 default 代码却留 default"入对齐清单；02 篇全部"03 摘管道/闲置"指针反转为"03 机制复盘+预案"
+7. **叙述层不回退**：快读六律/S28 成果在改动处按同档保持（开场故事可保留框架、涉及审批的桥段按新主题改写）；每篇改动后跑 md-structure + mermaid 双自检；11 手册逐文件全码按实码+04/07/08 教学增量重印（StreamEvent 三参/ChatReq 三参/KeyContent+MSG_KEY 为教学增量保留并标注引入篇）
+8. **Result.error 保持 private**（唯一消费方审批 410 撤下后无出口需求）；05/11 的 §1.1 grep 断言、"松子皮"级引用逐处核改
+9. 执行：03 篇主会话亲写（口径载体）；00/01/02/04/05/07/08/09/10/11 共 10 篇 subagent 并行（口径卡见本卡+各篇派单 prompt）；主会话逐篇复验（数量核对+diff 抽查+双自检复跑）+ pathspec 提交，前缀 `项目04实码重整改：`
+
 ### 批次卡（已完成）：项目 04「快读六律全量整改」（2026-09-28 立项；2026-09-29 启动即收官——subagent 五批全量整改 12 篇）
 
 **背景**：用户 2026-09-28 裁定"重新整改 04 和 05，之前整改的那些都不算"——规则体系升级至快读六律（S22-S27）+ 22 项自检 + 双轨十步序列后，项目 04 全 12 篇按新全量口径重新整改；此前的行文改版/特性驱动排序/核心逻辑开步验收**不作为终态**。技术层零回退原则照旧（B 路线实码对齐成果与全部代码块/★标注/curl 保留），本批次是叙述层向新规则体系的全量对齐。

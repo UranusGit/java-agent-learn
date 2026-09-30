@@ -1,6 +1,6 @@
 # 项目 04：React Agent 控制台 — 01-最小 Demo 搭建：双通道流式链路
 
-> **定位**：从零搭起**参考后端**，跑通本项目最核心的骨架——**双通道流式链路**（一个通道只管"点火"启动生成并立即返回编号，另一个通道从 Redis Stream 逐帧读出文字）：`POST /demo04/chat` 冷流启动 + `GET /demo04/chat/stream` 观看流。本篇只有单会话、无历史、无落库、无工具——**刻意保持最小**（落库/记忆/观测在 02 篇，审批在 03 篇，按 [00 §6.1] 依赖节奏引入）。**本篇是全项目「学习态」的锚点：后端一个包 `demo.demo04`、单应用、端口 8081、单 profile `demo04`**（profile = 一套运行配置套餐，名字与配置文件名逐字绑定；[00-需求分析与生产态架构 §6.2]）。前端由 08 篇统一生成，不进本篇。
+> **定位**：从零搭起**参考后端**，跑通本项目最核心的骨架——**双通道流式链路**（一个通道只管"点火"启动生成并立即返回编号，另一个通道从 Redis Stream 逐帧读出文字）：`POST /demo04/chat` 冷流启动 + `GET /demo04/chat/stream` 观看流。本篇只有单会话、无历史、无落库、无工具——**刻意保持最小**（落库/记忆/观测在 02 篇，工具执行机制与拦截预案在 03 篇——零新增代码，按 [00 §6.1] 依赖节奏引入）。**本篇是全项目「学习态」的锚点：后端一个包 `demo.demo04`、单应用、端口 8081、单 profile `demo04`**（profile = 一套运行配置套餐，名字与配置文件名逐字绑定；[00-需求分析与生产态架构 §6.2]）。前端由 08 篇统一生成，不进本篇。
 >
 > **本篇体量预告**：3 个步骤、4 次动手验证，专注约 25 分钟——每步抄完立刻 curl 看到表现，不会让你干读超过 5 分钟。
 >
@@ -58,7 +58,7 @@ flowchart LR
 | "出餐完毕"的铃 | END 哨兵（`##END##`） | 屏幕读到它，就知道这一单结束了 |
 | 前台登记簿 | 句柄表（`runners` Map） | 记着哪些单还在做，退单铃响了好找人 |
 | 退单铃 | 停止链（Pub/Sub `semaphore:control:stop`） | 广播"别做了"，谁拿着句柄谁熄火 |
-| 菜单 | 契约（`dto/` 9 文件 + `content/` 2 文件） | 前后端都认的字段格式，一次定盘 |
+| 菜单 | 契约（`content/dto/` 9 文件 + `content/` 常量 2 文件） | 前后端都认的字段格式，一次定盘 |
 
 > **类比到此为止**：外卖单号丢了就取不了餐，runId 丢了却能凭会话查回；餐厅的叫号屏看一眼就过，Redis Stream 是带录像的——这两处，我们要建的系统比餐厅更可靠，而这正是本篇要亲手做出来的部分。
 
@@ -79,11 +79,11 @@ flowchart LR
 
 **为什么是双通道，而不是 POST 直接回 SSE**：生成是一段分钟级的长任务，POST 连接挂着等有三个死穴——连接超时被掐、断线后内容全丢、无法第二个窗口看同一轮进度。拆成两通道后：POST 只负责"启动"，立即返回 runId；观看流是 Redis Stream 的订阅端——**写入即持久**，断线重连从头读不丢帧，停止信号也有了抓手（dispose 冷流句柄）。观看端为什么非得是 Redis Stream 这种持久结构，而不是后端攒个内存队列等前端来取？——内存攒的帧进程一重启就蒸发，断线补看立刻成空话，"写入即持久"四个字就是它入选的核心理由（完整备选清单见 ADR 04-02）。这就是开场故事的转念：后厨不能站在你桌边颠勺——把易碎的连接解放出来，让带录像的屏幕承担展示，服务员（连接）也就不用站到腿软了。
 
-**顺带定下观看通道的传输形态——为什么是 SSE 而不是 WebSocket**：观看是纯单向推送（服务端→前端逐帧下发），SSE 借 HTTP 原生流就能表达，断线重连还是浏览器白送的能力；WebSocket 的全双工在这里没有消费方，却要多背一层连接管理与协议升级。哪天真出现"服务端要向所有在线页面主动推审批结果"这类双向需求，再按 [09-ADR架构决策记录 演练 2] 的路径升级不迟。
+**顺带定下观看通道的传输形态——为什么是 SSE 而不是 WebSocket**：观看是纯单向推送（服务端→前端逐帧下发），SSE 借 HTTP 原生流就能表达，断线重连还是浏览器白送的能力；WebSocket 的全双工在这里没有消费方，却要多背一层连接管理与协议升级。哪天真出现"服务端要向所有在线页面主动推实时事件"这类双向需求，再按 [09-ADR架构决策记录 演练 2] 的路径升级不迟。
 
 **本篇两条纪律**（贯穿全项目）：
 
-① **契约先于消费**：`demo.demo04.dto` 契约域在步骤 2 **一次建满 9 个文件**（`AgentEvent` 空接口 + 6 事件 record + `StreamEvent` 信封 + `ChatReq` + `Result`，[00 §6.5]）——事件 record 是纯数据协议，一次定盘让"改协议"成为显式设计决策；唯一扩员是 03 篇的 `ApprovalRequestEvent`。
+① **契约先于消费**：`demo.demo04.content.dto` 契约域在步骤 2 **一次建满 9 个文件**（`AgentEvent` 空接口 + 6 事件 record + `StreamEvent` 信封 + `ChatReq` + `Result`，[00 §6.5]）——事件 record 是纯数据协议，一次定盘让"改协议"成为显式设计决策；唯一扩员是 08 篇的 `ErrorNoticeEvent`（role 复用 error）。
 
 ② **零提前（代码）**：除契约外，类/字段/依赖只在被用到的那一步出现。本篇后端不接记忆与工具——记忆是 02 篇的事，工具是 03 篇的事。
 
@@ -95,26 +95,26 @@ demo.demo04/
 ├── controller/                  # 第一层：*Controller 固定后缀（端点薄壳）
 │   └── ChatController.java      # 步骤 3：POST chat / GET stream / GET stop 三端点（盘上已有）
 ├── service/                     # 第一层：*Service 固定后缀（编排主类）
-│   └── ChatService.java         # 步骤 3：chat/stream/stop + doChat 冷流写入（盘上已有 → 02/03 增量演化）
+│   └── ChatService.java         # 步骤 3：chat/stream/stop + doChat 冷流写入（盘上已有 → 02/04/07/08 增量演化）
 ├── config/                      # 第一层：*Config 固定后缀（装配）
-│   └── ChatConfig.java          # 步骤 3：ChatClient Bean 统一装配点（盘上已有 → 02 挂 advisor / 03 摘工具）
-├── dto/                         # 第二层·契约域：一类型一文件（步骤 2，全部盘上已有）
-│   ├── AgentEvent.java          # 空接口——事件族标记（判别器外置，无 sealed 无注解）
-│   ├── UserAgentEvent.java      # record(content) + toMessage()（02 篇起消费）
-│   ├── AssistantAgentEvent.java # 同上
-│   ├── StopAgentEvent.java      # 半截兜底（02 篇起消费）
-│   ├── ErrorAgentEvent.java     # 异常兜底（02 篇起消费）
-│   ├── ToolCallAgentEvent.java  # record(calls) + toMessage()（02 篇起消费）
-│   ├── ToolAgentEvent.java      # record(responses) + toMessage()（02 篇起消费）
-│   ├── StreamEvent.java         # SSE 信封 record(content, type)
-│   ├── ChatReq.java             # 请求体 record(sessionId, content)
-│   └── Result.java              # 统一响应体（code/message/data）
-├── content/                     # 第二层·常量域：key 模板 + 角色枚举（步骤 2）
+│   ├── ChatConfig.java          # 步骤 3：ChatClient Bean 统一装配点（盘上已有 → 02 挂 advisor 与工具管道）
+│   └── advisor/                 # 第二层：ChatClient 管道附件（02 篇）
+│       ├── HistoryAdvisor.java          # 聚合入库 + 半截兜底（02·步9）
+│       └── ToolCallingHistoryManager.java  # 工具事件双写装饰器（02·步10）
+├── content/                     # 语义域聚合：常量 + 契约 + 工具类（步骤 2）
 │   ├── KeyContent.java          # chunk/runner key 模板 + 停止频道 + END 哨兵
-│   └── RoleContent.java         # role 判别器词汇表（user/assistant/tool/event/stop/error/tool_call）
-└── utils/                       # 第一层：*Utils 固定后缀
-    ├── IdUtils.java             # 步骤 3：去横线 UUID
-    └── RedisUtils.java          # 步骤 3：观看流写读 + 停止信号 + 句柄表（本篇的枢纽）
+│   ├── RoleContent.java         # role 判别器词汇表（user/assistant/tool/event/stop/error/tool_call）
+│   ├── dto/                     # 契约域：一类型一文件（步骤 2，全部盘上已有）
+│   │   ├── AgentEvent.java      # 空接口——事件族标记（判别器外置，无 sealed 无注解）
+│   │   ├── UserAgentEvent.java  # record(content) + toMessage()（02 篇起消费）
+│   │   ├── AssistantAgentEvent.java / StopAgentEvent.java / ErrorAgentEvent.java
+│   │   ├── ToolCallAgentEvent.java / ToolAgentEvent.java
+│   │   ├── StreamEvent.java     # SSE 信封 record(content, type)
+│   │   ├── ChatReq.java         # 请求体 record(sessionId, content)
+│   │   └── Result.java          # 统一响应体（code/message/data）
+│   └── utils/                   # 第一层：*Utils 固定后缀
+│       ├── IdUtils.java         # 步骤 3：去横线 UUID
+│       └── RedisUtils.java      # 步骤 3：观看流写读 + 停止信号 + 句柄表（本篇的枢纽）
 ```
 
 > **前端不在本篇**（[CLAUDE.md 前端分工铁律]）：前端在 08 篇收官统一生成一次；本结构树只含你手写的后端——**你手写的每一步都用 curl 立即看到它的表现**。
@@ -246,10 +246,10 @@ flowchart LR
     style TM fill:#e3f2fd
 ```
 
-**① 新建 `demo/demo04/dto/AgentEvent.java`**（绿地类）：
+**① 新建 `demo/demo04/content/dto/AgentEvent.java`**（绿地类）：
 
 ```java
-package demo.demo04.dto;
+package demo.demo04.content.dto;
 
 // 事件契约的族标记：一个空接口。
 // 它不声明任何方法、不带任何注解——判别器外置在 role 列/字段上（见本步骤开头），
@@ -262,10 +262,10 @@ public interface AgentEvent {
 
 **② 六个事件 record，各自一个文件**（绿地类；每个自带 `toMessage()`——**契约自己知道怎么变回 SDK 消息**，重建逻辑跟着数据走；02 篇历史重建时逐个消费）：
 
-`demo/demo04/dto/UserAgentEvent.java`：
+`demo/demo04/content/dto/UserAgentEvent.java`：
 
 ```java
-package demo.demo04.dto;
+package demo.demo04.content.dto;
 
 import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.Message;
@@ -283,10 +283,10 @@ public record UserAgentEvent(String content) implements AgentEvent {
 }
 ```
 
-`demo/demo04/dto/AssistantAgentEvent.java`：
+`demo/demo04/content/dto/AssistantAgentEvent.java`：
 
 ```java
-package demo.demo04.dto;
+package demo.demo04.content.dto;
 
 import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -303,10 +303,10 @@ public record AssistantAgentEvent(String content) implements AgentEvent {
 }
 ```
 
-`demo/demo04/dto/StopAgentEvent.java`：
+`demo/demo04/content/dto/StopAgentEvent.java`：
 
 ```java
-package demo.demo04.dto;
+package demo.demo04.content.dto;
 
 import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -323,10 +323,10 @@ public record StopAgentEvent(String content) implements AgentEvent {
 }
 ```
 
-`demo/demo04/dto/ErrorAgentEvent.java`：
+`demo/demo04/content/dto/ErrorAgentEvent.java`：
 
 ```java
-package demo.demo04.dto;
+package demo.demo04.content.dto;
 
 import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -343,10 +343,10 @@ public record ErrorAgentEvent(String content) implements AgentEvent {
 }
 ```
 
-`demo/demo04/dto/ToolCallAgentEvent.java`：
+`demo/demo04/content/dto/ToolCallAgentEvent.java`：
 
 ```java
-package demo.demo04.dto;
+package demo.demo04.content.dto;
 
 import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -367,10 +367,10 @@ public record ToolCallAgentEvent(List<AssistantMessage.ToolCall> calls) implemen
 }
 ```
 
-`demo/demo04/dto/ToolAgentEvent.java`：
+`demo/demo04/content/dto/ToolAgentEvent.java`：
 
 ```java
-package demo.demo04.dto;
+package demo.demo04.content.dto;
 
 import demo.demo04.content.dto.AgentEvent;
 import org.springframework.ai.chat.messages.Message;
@@ -389,13 +389,13 @@ public record ToolAgentEvent(List<ToolResponseMessage.ToolResponse> responses) i
 }
 ```
 
-**③ 新建 `demo/demo04/dto/StreamEvent.java`**（SSE 信封——双通道流上真正飞的东西）：
+**③ 新建 `demo/demo04/content/dto/StreamEvent.java`**（SSE 信封——双通道流上真正飞的东西）：
 
 ```java
-package demo.demo04.dto;
+package demo.demo04.content.dto;
 
 // SSE 信封：观看流每一帧的线格式 = {"content":"<载荷>","type":"<role>"}。
-// content = 载荷字符串（assistant 帧是纯文本增量；tool_call/tool/审批帧是契约 JSON 串）；
+// content = 载荷字符串（assistant 帧是纯文本增量；tool_call/tool/event 帧是契约 JSON 串）；
 // type    = 判别器（RoleContent 的 name），前端按它分发渲染。
 // ★ 组件顺序即构造器位置传参顺序——new StreamEvent(chunk, role)，别写反
 public record StreamEvent(String content, String type) {
@@ -404,10 +404,10 @@ public record StreamEvent(String content, String type) {
 
 **中场歇口气，一问自查**：为什么 `AgentEvent` 是个空接口、连一个方法都不声明？（答不上 → 回看本步骤开头"★ v3 契约形态"：判别信息由 role 外置承担，接口只当"族标记"；真出现多态序列化需求时，它才是 `@JsonTypeInfo` 的落点。）
 
-**④ 新建 `demo/demo04/dto/ChatReq.java` 与 `demo/demo04/dto/Result.java`**（绿地类）：
+**④ 新建 `demo/demo04/content/dto/ChatReq.java` 与 `demo/demo04/content/dto/Result.java`**（绿地类）：
 
 ```java
-package demo.demo04.dto;
+package demo.demo04.content.dto;
 
 // 发起对话的请求体：sessionId 是流 key 的命名空间（本篇不落库，02 篇才长出会话实体）
 public record ChatReq(String sessionId, String content) {
@@ -415,7 +415,7 @@ public record ChatReq(String sessionId, String content) {
 ```
 
 ```java
-package demo.demo04.dto;
+package demo.demo04.content.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
@@ -443,7 +443,7 @@ public class Result<T> {
         return r;
     }
 
-    // private：本篇还没有错误出口；03 篇审批裁决端点需要 410 时改 public
+    // private：本项目学习态尚无对外错误出口（保持 private）
     private static <T> Result<T> error(int code, String message) {
         Result<T> r = new Result<>();
         r.setCode(code);
@@ -475,9 +475,9 @@ public class KeyContent {
 package demo.demo04.content;
 
 // role 判别器词汇表：Redis Stream 帧的 role 字段与 DB history 表的 role 列共用这一套值。
-// 一次定盘的理由与契约相同：判别词表是协议的一部分，随迭代扩员（03 篇 +approval）是显式决策。
-// 本篇消费 assistant（正文帧）与 assistant（END 哨兵的载体角色）；
-// 其余值随各自迭代消费：user/tool_call/tool 在 02/03，stop/error 在 02 半截兜底，event 在 03
+// 一次定盘的理由与契约相同：判别词表是协议的一部分，后续若新增 role 属显式决策。
+// 本篇消费 assistant（正文帧与 END 哨兵载体）；
+// 其余值随各自迭代消费：user/tool_call/tool/stop/error 在 02，event 在 02/04
 public enum RoleContent {
     user,
     assistant,
@@ -558,10 +558,10 @@ sequenceDiagram
     R-->>FE: END → 流正常终止
 ```
 
-`demo/demo04/utils/IdUtils.java`（绿地类）：
+`demo/demo04/content/utils/IdUtils.java`（绿地类）：
 
 ```java
-package demo.demo04.utils;
+package demo.demo04.content.utils;
 
 import java.util.UUID;
 
@@ -573,10 +573,10 @@ public class IdUtils {
 }
 ```
 
-`demo/demo04/utils/RedisUtils.java`（绿地类，本篇枢纽——整类一次落盘；`JsonUtils` 02 篇才引入，本类不依赖它）：
+`demo/demo04/content/utils/RedisUtils.java`（绿地类，本篇枢纽——整类一次落盘；`JsonUtils` 02 篇才引入，本类不依赖它）：
 
 ```java
-package demo.demo04.utils;
+package demo.demo04.content.utils;
 
 import demo.demo04.content.KeyContent;
 import demo.demo04.content.RoleContent;
@@ -710,7 +710,7 @@ public class RedisUtils {
 }
 ```
 
-`demo/demo04/config/ChatConfig.java`（新建——v1 只有"造出 client"一件事；02 篇在此挂 advisor，03 篇摘工具）：
+`demo/demo04/config/ChatConfig.java`（新建——v1 只有"造出 client"一件事；02 篇在此挂 advisor 与工具管道）：
 
 ```java
 package demo.demo04.config;
@@ -731,7 +731,7 @@ public class ChatConfig {
     /**
      * 参数注入的是自动配置好的 Builder（Spring AI 2.0.0 自动装配提供），拿它产出单例 client。
      * v1 零定制：默认模型/默认参数（模型名来自 application-demo04.yaml）；
-     * 02 篇步骤 9 会在这里挂 HistoryAdvisor——装配增量只改这一个方法
+     * 02 篇步骤 9/11 会在这里挂 HistoryAdvisor 与工具管道——装配增量只改这一个方法
      */
     @Bean
     public ChatClient chatClient(ChatClient.Builder builder) {
@@ -922,15 +922,15 @@ curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 | 1 | 后端可启动 | `mvn spring-boot:run` 后 Netty 监听 8081 | 步骤 1 |
 | 2 | 双通道闭环 | POST 返回 runId；GET stream 逐帧吐 `{"content","type"}` 信封；END 后流终止 | 步骤 3 |
 | 3 | 停止链 | stop 后观看流提前终止，启动终端有"生成被停止"日志 | 步骤 3 |
-| 4 | 契约完整 | `mvn compile` 零错误；dto 9 文件 + content 2 文件与 [00 §6.2.1] 树一致 | 步骤 2 |
+| 4 | 契约完整 | `mvn compile` 零错误；content/dto 9 文件 + content 常量 2 文件与 [00 §6.2.1] 树一致 | 步骤 2 |
 
-**本迭代明确不做**：会话落库与历史重建（02 篇 MyBatis-Flex + PG）、半截兜底（02 篇 HistoryAdvisor）、工具与审批（03 篇）、SSE id 行与配额（04 篇）、观测接入（02 篇）。依赖也守零提前：本篇 pom 只有起步四件套（[00 §6.1]）。
+**本迭代明确不做**：会话落库与历史重建（02 篇 MyBatis-Flex + PG）、半截兜底（02 篇 HistoryAdvisor）、工具执行机制与拦截预案（03 篇，零新增代码）、SSE id 行与配额（04 篇）、观测接入（02 篇）。依赖也守零提前：本篇 pom 只有起步四件套（[00 §6.1]）。
 
 ## 5. ADR 演进决策
 
 ### ADR 04-01：事件契约形态（三次演进，终版 = 判别器外置 B 路线）
 - **决策**：`AgentEvent` 空接口 + 6 record（各带 `toMessage()`）+ `StreamEvent(content, type)` 信封；判别器外置——Redis Stream 帧的 `role` 字段与 DB `history.role` 列承担类型判别，契约 JSON 不带 type，不用 sealed/`@JsonTypeInfo`
-- **修订史**：v1 一次写全 12 种事件（早期方案）→ 增量长出 → 一次建满 11 文件（sealed + 注解自动 type，2026-09-13 裁定）→ **判别器外置（2026-09-27 用户实码终版裁定）**。终版理由：本体系**不存在跨进程多态反序列化**——流读与 DB 读都天然携带 role 判别信息，注解与 sealed 穷尽没有消费方；契约 record 自带 `toMessage()` 让"重建逻辑跟着数据走"。扩员机制同样简单：新建 record 文件 + `RoleContent` 加值 + 消费方接线（03 篇 `ApprovalRequestEvent` 演示）
+- **修订史**：v1 一次写全 12 种事件（早期方案）→ 增量长出 → 一次建满 11 文件（sealed + 注解自动 type，2026-09-13 裁定）→ **判别器外置（2026-09-27 用户实码终版裁定）**。终版理由：本体系**不存在跨进程多态反序列化**——流读与 DB 读都天然携带 role 判别信息，注解与 sealed 穷尽没有消费方；契约 record 自带 `toMessage()` 让"重建逻辑跟着数据走"。扩员机制同样简单：新建 record 文件 +（新增 role 时）`RoleContent` 加值 + 消费方接线（08 篇 `ErrorNoticeEvent` 演示——role 复用 error 时枚举零改动）
 - **取舍理由（对被放弃的 sealed+注解方案）**：注解方案的收益是"任何 switch 漏一种事件编译不过"与"协议自描述"；代价是注解心智 + permits 三处同步。在本体系中该收益没有落点（重建走白名单 filter + 枚举 switch，`RoleContent` 加值时编译器同样强制处理新分支）；故按"最简单的能用形态"落定
 
 ### ADR 04-02：双通道（冷流启动 + Redis Stream 观看流）
@@ -954,12 +954,12 @@ curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 
 | 模块 | 交付物 | 关键点 |
 |------|--------|--------|
-| 契约域 | `demo/demo04/dto/`（9 文件） | 空接口 + 6 record + 信封；判别器外置（ADR 04-01 终版）；一 public 类型一文件 |
-| 常量域 | `content/`（KeyContent/RoleContent） | key 模板集中 + 判别词表一次定盘（03 扩员 approval） |
-| 枢纽 | `utils/RedisUtils` | 写端自订阅 / 读端哨兵收口 / 停止链 Pub/Sub + 句柄表 / @PreDestroy 收尾 |
+| 契约域 | `demo/demo04/content/dto/`（9 文件） | 空接口 + 6 record + 信封；判别器外置（ADR 04-01 终版）；一 public 类型一文件 |
+| 常量域 | `content/`（KeyContent/RoleContent） | key 模板集中 + 判别词表一次定盘 |
+| 枢纽 | `content/utils/RedisUtils` | 写端自订阅 / 读端哨兵收口 / 停止链 Pub/Sub + 句柄表 / @PreDestroy 收尾 |
 | 闭环 | `ChatConfig` + `ChatService` + `ChatController` | 双通道三端点；声明式冷流；薄壳只转发 |
 
-这一篇你把一套**不相信连接**的架构立了起来：**连接会死，写入即持久——点火归 POST，观看归流。** 后面的审批挂起（03 篇）、断线恢复（04 篇）、多端同步（07 篇），全都长在这一句转念上——它是整个项目的第一块承重墙。
+这一篇你把一套**不相信连接**的架构立了起来：**连接会死，写入即持久——点火归 POST，观看归流。** 后面的断线恢复（04 篇）、多端同步（07 篇），全都长在这一句转念上——工具执行链路的机制深潜在 03 篇等你——它是整个项目的第一块承重墙。
 
 **合上书自测**（先答再看锚点；答错不丢人，不回看才丢人）：
 
@@ -979,3 +979,4 @@ curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 - **行文生动化（2026-09-27）**：按 [WRITING-STYLE.md](../../../WRITING-STYLE.md) 重档·场景故事改版——新增开场外卖故事与角色对照表、4 张业务流程横版图（全景/判别器外置/停止链/链路时序）、各验证步"考考它"场景句、中场与节末一问自查、篇末合上书自测；代码块、curl、验收标准、ADR 零改动。
 - **特性驱动排序核验（2026-09-28，铁律六之二）**：本篇为**绿地首迭代**（从零起步，无既有骨架可挂）——按铁律六之二边界条款，agent 判断"地基先行"合理：步骤 1 工程骨架、步骤 2 契约一次建满（用户实码裁定 ADR 04-01，优先于本条）、步骤 3 特性入口（双通道三端点）即本篇唯一特性——全篇就是一个特性的地基+入口+闭环，无跨特性组件铺法。维持原 3 步结构，零改动。
 - **快读六律对齐（2026-09-29）**：按 [WRITING-STYLE.md](../../../WRITING-STYLE.md) S22-S27 增量对齐——定位块升级**路线预告**（步骤=产出→验证出口，S26①）、3 个步骤标题改**产出式**（步号冻结，S26②）、验证块新增 3 处先猜/预测与 1 处生成小任务（S25）、2 处验证句式变形且双出口结构保留（S09 新规）、三分钟通道五问自检（S27）；代码块、curl、预期输出、图表、验收表、ADR 零改动。
+- **实码事实源重整改（2026-09-30）**：包路径全量对齐实码 content/ 聚合结构（dto/utils 树与 package/import 改 content.dto/content.utils）；清除"03 篇审批/摘工具/approval 扩员"全部指针（03 篇已重写为工具执行机制与拦截预案）；Result.error 保持 private（实码形态）；扩员示例改 08 篇 ErrorNoticeEvent。
