@@ -79,7 +79,7 @@ stateDiagram-v2
 | 04-07 | 记忆 = 自研重建（getMessages 白名单+枚举 switch+toMessage） | Accepted | 02 §7 | 低（换 MessageWindowChatMemory 需先解决 tool 配对） |
 | 04-08 | 工具事件双写挂 ToolCallingManager 装饰器（持续工作；生产态升级高危拦截） | Accepted | 02 §7 | 低（bean 保留未删） |
 | 04-09 | 重放坐标 = Redis Stream entry id（SSE id 行 + afterId） | Accepted | 04 §7 | 低（坐标字段封装在 StreamEvent.id） |
-| 04-10 | 配额双账本：Redis INCR 当日键 + DB usage 台账 | Accepted | 04 §7 | 低（QuotaService 一个类收口） |
+| 04-10 | 配额双账本：Redis INCR 当日键 + DB quota 台账（实体 UsageEntity） | Accepted | 04 §7 | 低（QuotaService 一个类收口） |
 | 04-11 | 预取最小形态 = 接收帧 + 首 token 延迟度量 | Accepted | 04 §7 | 低（四链路在生产态升级） |
 | 04-19 | 长列表虚拟化 + 大 delta 分帧 | 废止式保留（前端） | 06 §5 | 低 |
 | 04-19b | 造数批量特权走原生 @Insert（onInsertValue 实证回避） | Accepted | 06 §5 | 低（仅造数场景） |
@@ -149,7 +149,7 @@ stateDiagram-v2
 ### 卡 6｜配额与预取：双账本 + 最小预取 —— ADR 04-10 + 04-11
 
 - **上下文**：配额读多写少要原子但 Redis 可丢；预取思想需要立得住的载体。
-- **决策**：`INCR quota:{date}:{sessionId}` 快账本 + `usage` 表慢账本（04-10）；预取最小形态=接收帧（黑洞期掩盖）+ 首 token 延迟日志（收益度量）（04-11），四链路归生产态升级。**验证锚点**：04 篇水位 curl + usage 表行 + 延迟日志。
+- **决策**：`INCR quota:{date}:{sessionId}` 快账本 + `quota` 表慢账本（04-10，实体 UsageEntity/@Table("quota")）；预取最小形态=接收帧（黑洞期掩盖）+ 首 token 延迟日志（收益度量）（04-11），四链路归生产态升级。**验证锚点**：04 篇水位 curl + quota 表行 + 延迟日志。
 - **备选**：纯 DB 配额（热路径聚合查询）；纯 Redis 配额（丢明细无法对账）；学习态直接上四链路（启动预热单进程无意义，缓存链依赖 OrderTools）。
 - **取舍**："热进 Redis、真进 DB"的教科书分工；度量尺先立，四链路上线后才有"快了多少"的判据。
 - **可回滚**：QuotaService 一个类收口；接收帧删除即回退。
