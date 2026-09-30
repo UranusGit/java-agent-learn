@@ -68,7 +68,7 @@
 >     │   ├── CsLineDefinition.java       # 步骤 7：cs 线声明（ticket-create 工具）
 >     │   └── KmLineDefinition.java       # 步骤 8：km 线声明（doc-search 工具）
 >     └── schema/
-> │   │   └── JsonSchemas.java            # 步骤 2：工具入参 Schema 实体（record + 序列化，禁止手写 JSON）
+>     │   └── JsonSchemas.java            # 步骤 2：工具入参 Schema 实体（record + 序列化，禁止手写 JSON）
 > ```
 
 ### 1.3 一场战前推演：三座烟囱合并进一座大营（本篇剧情预览）
@@ -1239,17 +1239,15 @@ public class LinePublishService {
 
 号兵上岗之外，另一头同步收口：参谋不再背诵 da 线台词（switch 硬编码删除），念的每句专长都来自登记处的编制表——提示词从代码回归数据。
 
-在 `demo/demo05/platform/service/ChatService.java` 把 `resolveSystemPrompt` 方法**整方法替换为**（注入 `ToolRegistryService`——本步才用到；switch 硬编码就此删除，提示词回归注册数据）：
+在 `demo/demo05/platform/service/ChatService.java` 把 `resolveSystemPrompt` 方法**整方法替换为**（复用步骤 5 已注入的 `toolRegistry` 字段——注册表依赖早就到位，本步零新增字段、构造器零改动；switch 硬编码就此删除，提示词回归注册数据）：
 
 ```java
-    // ★ 本步新增：注册表依赖（此前 ChatService 不认识它）；构造器同步加第 N 个参数 this.registry
-    private final ToolRegistryService registry;
-
     // ★ 本步修改：整个方法体从 switch 硬编码替换为注册表查询——
-    // 删掉了原 switch 的全部行；da/cs/km 提示词改由各线声明类经注册上送
+    // 删掉了原 switch 的全部行；da/cs/km 提示词改由各线声明类经注册上送。
+    // 调用的 toolRegistry 就是步骤 5 构造器注入的那个字段，无需任何新依赖
     private String resolveSystemPrompt(String businessLine) {
         // 提示词是"线是什么"的一部分：跟线注册进来，按线取用——改提示词不再动平台代码
-        return registry.resolveSystemPrompt(businessLine);
+        return toolRegistry.resolveSystemPrompt(businessLine);
     }
 ```
 
@@ -1347,6 +1345,8 @@ curl http://localhost:8081/demo05/toolhub/tools
 # {"lines":["da:sql-query","cs:ticket-create"]}
 ```
 
+失败排查：`/toolhub/tools` 缺 `cs:ticket-create` → 重启没执行（自注册挂在 `ApplicationReadyEvent`，回看步骤 6 的时序坑）；da 侧输出里出现了 `ticket-` 工单号 → 不应发生（`resolve` 双重过滤失效，回查步骤 5 的按线过滤逻辑）。
+
 ---
 
 ### 步骤 8：三线齐活（km 上线，平台代码零改动）
@@ -1355,7 +1355,68 @@ curl http://localhost:8081/demo05/toolhub/tools
 
 **为什么**：铺第三条线——这一步你应该感觉到"只是填数据"：一个声明类，**平台与宿主代码一行不改**（步骤 2 宿主 + 步骤 6 公共自注册的红利）。这正是中台"能力复用、业务自治"目标的第一次兑现：**新增一条线的成本 = 一份声明的字数**。
 
-`demo/demo05/business/definition/KmLineDefinition.java`（与 cs 线同构声明：提示词"你是知识管理助手，基于内部文档回答。"；工具 `doc-search`，描述"在内部文档库中检索与关键词相关的段落。"，Schema 属性 `keyword:string` 必填，执行返回 `"命中内部文档：关于 " + 关键词 + " 的段落（v1 示意）。"`——照抄 CsLineDefinition 的形状，替换这五处内容即可）。
+`demo/demo05/business/definition/KmLineDefinition.java`（与 cs 线同构的声明类：类骨架——`@Configuration` + 静态 `MAPPER` + `@Bean` 方法 + 私有执行器——照抄 CsLineDefinition，五处内容换成 km 自己的：提示词"你是知识管理助手，基于内部文档回答。"、工具 `doc-search`、描述"在内部文档库中检索与关键词相关的段落。"、Schema 属性 `keyword:string` 必填、执行返回拼关键词的示意命中串。完整代码如下，可整文件直接抄——执行器比 cs 多一步关键词解析（返回串要把关键词拼回去），错误处理沿用 da 线的 ToolError 纪律）：
+
+```java
+package demo.demo05.business.definition;
+
+import demo.demo05.business.schema.JsonSchemas;
+
+import tools.jackson.databind.ObjectMapper;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 知识线声明：提示词 + doc-search 工具。与 da/cs 线没有共享代码——
+ * 共享的是宿主（controller/service/publish），声明之间本来就互不相干。
+ */
+@Configuration
+public class KmLineDefinition {
+
+    // 执行器里直接用 Jackson（与 Da/Cs 线同一形态：静态常量比构造注入少一层样板）
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    @Bean
+    public LineDefinition kmLine() {
+        return new LineDefinition(
+                "km",
+                "你是知识管理助手，基于内部文档回答。",
+                List.of(new LineDefinition.LineTool(
+                        "doc-search",
+                        "在内部文档库中检索与关键词相关的段落。",
+                        // Schema 由 record 序列化生成，与线格式永远同源（同 da/cs 线）
+                        JsonSchemas.object(MAPPER,
+                                Map.of("keyword", new JsonSchemas.Prop("string")),
+                                List.of("keyword")),
+                        this::searchDoc)));
+    }
+
+    /**
+     * doc-search 执行器：解析关键词 → 拼示意命中返回；真实实现接文档检索引擎。
+     * 错误以可行动的 ToolError 返回（不抛异常断流）——与 da 线 sqlQuery 同一纪律。
+     */
+    private String searchDoc(String arguments) {
+        try {
+            // 反序列化拿关键词：格式错时 Jackson 报错，被 catch 转成可行动的提示
+            DocSearchArgs args = MAPPER.readValue(arguments, DocSearchArgs.class);
+            return "命中内部文档：关于 " + args.keyword() + " 的段落（v1 示意）。";
+        } catch (Exception e) {
+            return MAPPER.writeValueAsString(new ToolError("arguments 反序列化失败",
+                    "传 JSON 对象，含一个字符串字段 keyword，取值为要检索的关键词"));
+        }
+    }
+
+    /** 工具入参实体：arguments JSON 反序列化成它（与 da 线 SqlQueryArgs 同一套路）。 */
+    record DocSearchArgs(String keyword) {}
+
+    /** 失败实体：error 说哪错了，fix 告诉怎么改（与 da 线同构，声明类零 import 各自内嵌）。 */
+    record ToolError(String error, String fix) {}
+}
+```
 
 **考考合练成色**：三支队伍各递一句话、各点各的装备——三线都能各自跑通吗？
 
@@ -1374,6 +1435,8 @@ curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出：
 # {"lines":["da:sql-query","cs:ticket-create","km:doc-search"]}
 ```
+
+失败排查：`/toolhub/tools` 缺 `km:doc-search` → 声明 Bean 没被扫到或重启自注册没跑（对照步骤 7 排查）；km 对话无"命中"字样 → `enabledTools` 漏传或与声明的工具名/Schema 不一致（不一致会被静默过滤——声明即边界，回查五处替换是否逐处对上）。
 
 ---
 
@@ -1457,5 +1520,7 @@ done; echo
 ---
 
 ## 变更史
+
+- 2026-09-30 代码完整性与实现顺序核查整改（6 处，技术层零回退）：① 步骤 8 KmLineDefinition 由"照抄形状替换五处"文字描述展开为完整代码块（代码一行不准省略；实现形态复用 da 线解析+ToolError 纪律与 cs 线类骨架，五处内容仍为原文声明）；② 步骤 6 resolveSystemPrompt 替换块修正——删"新增字段 registry + 构造器加第 N 个参数"错指引（步骤 5 整类版已注入 toolRegistry 且每请求消费，照抄会得两个同类型字段），改为复用既有字段、零构造器改动；③ §1 结构总览树 JsonSchemas.java 行缩进错位修复（误用 platform 层前缀）；④⑤ 步骤 7/8 验证补失败排查行（铁律六组成，其余步骤均有）；⑥ 本条变更记录。核查结论：A1 省略号 0（4 处 `...` 均为注释方法指代豁免）、A2 软省略 0（整类替换块"其余与步骤 X 一致"系差异说明且块完整）、A4 路径标注全覆盖、B1-B5 顺序合规未重排（绿地骨架先行豁免适用步骤 1）。
 
 - 2026-09-28 生动化改版（重档·场景故事档位，主线题材：军事战争宇宙——参谋部与前线）：新增 §1.3 战前推演故事章（角色对照表 + 核心转念"线是编制表上的一行数据，不是营区里的三栋楼" + 开场全景 Mermaid 横版图）与两张中段图（步骤 2 三烟囱→大营结构对比图、步骤 5 注册/调用双旅程时序图）；步骤流节拍化（9 步进度锚点 + 9 处考考它场景句 + 三处一问自查 + 步骤 2/3/4/5 中段节拍断句）；§5 痛点症状句化 + 篇末三件套（金句/自测 5 问/下一钩子）。技术层零回退：代码块/★标注/curl/预期输出/文件路径标注/验收表/交叉引用锚点与改版前逐字节一致。特性驱动排序核验（铁律六之二）：9 步顺序合格未重排——绿地首迭代骨架先行（步骤 1）适用绿地边界；每步均为可独立验证场景（curl 即验证），无"基建开步"与"组件分层铺"。

@@ -204,7 +204,7 @@ public class AccessorRegistry {
     }
 ```
 
-同文件下半（查询与哈希工具）：
+`demo/demo05/open/registry/AccessorRegistry.java`（同文件下半：查询与哈希工具）：
 
 ```java
     /** HTTP 轨：API Key → 身份（先哈希再查表，比较成本与 Key 无关）。 */
@@ -269,7 +269,7 @@ public class ApiKeyAuthWebFilter implements WebFilter {
     }
 ```
 
-同文件下半（filter 方法——先剥头、再鉴权、身份进 Context）：
+`demo/demo05/open/filter/ApiKeyAuthWebFilter.java`（同文件下半：filter 方法——先剥头、再鉴权、身份进 Context）：
 
 ```java
     @Override
@@ -337,8 +337,9 @@ public class OpenAccessConfig {
         String partnerKey = System.getenv("DEMO05_PARTNER_API_KEY");
         // 有密钥才登记：空配置 = 该接入方不存在（而非登记一个空身份）
         if (partnerKey != null) {
+            // 订阅集 = 可声明能力上限：chat + order-query（步骤 3 探针③的订单对话依赖 order-query 在订阅内）
             registry.register(new Accessor("partner-x", "供应商X", "cs",
-                    List.of("agent.chat"), ""), partnerKey, partnerKey);
+                    List.of("agent.chat", "order-query"), ""), partnerKey, partnerKey);
         } else {
             // 告警不炸：无密钥应用照常启动（开放轨缺席是可观测状态，不阻塞其他能力）
             LOG.warn("未配置 DEMO05_PARTNER_API_KEY：partner-x 接入方未登记（开放 HTTP 轨不可用）");
@@ -597,7 +598,7 @@ public class OpenCatalogConfig {
                         java.util.List.of(new CapabilityCard.PriceLine("千次检索", 1.5))),
 ```
 
-同文件下半（种子的后三张卡 + 观测示意值注入）：
+`demo/demo05/open/config/OpenCatalogConfig.java`（同文件下半：种子的后三张卡 + 观测示意值注入）：
 
 ```java
                 // hr 线借 km 检索能力上架：servedBy 是能力宿主线，不是消费线（能力与业务线解耦）
@@ -638,10 +639,16 @@ public class OpenCatalogConfig {
 curl -s "http://localhost:8081/demo05/open/catalog" -H "X-Api-Key: ${DEMO05_PARTNER_API_KEY}"
 ```
 
-预期输出（7 张卡，节选首卡，其余 6 张同构）：
+预期输出（7 张卡全集；`curl -s` 原始输出为单行 JSON，下为按卡片拆行的阅读形态，字段逐字一致；顺序随哈希桶序不保证，集合一致即可）：
 
 ```json
-[{"capabilityId":"agent.chat","type":"CHAT","servedBy":"cs","description":"多业务线对话入口（含工具编排）","documentationUrl":"https://docs.internal/capabilities/agent-chat","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":8.0}],"score":{"satisfaction":4.2,"errorRate":0.006,"trend30d":0.02}}, …]
+[{"capabilityId":"agent.chat","type":"CHAT","servedBy":"cs","description":"多业务线对话入口（含工具编排）","documentationUrl":"https://docs.internal/capabilities/agent-chat","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":8.0}],"score":{"satisfaction":4.2,"errorRate":0.006,"trend30d":0.02}},
+ {"capabilityId":"order-query","type":"TOOL","servedBy":"cs","description":"订单查询（客服线共享工具组）","documentationUrl":"https://docs.internal/capabilities/order-query","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":2.0}],"score":{"satisfaction":4.2,"errorRate":0.003,"trend30d":0.05}},
+ {"capabilityId":"ticket-create","type":"TOOL","servedBy":"cs","description":"客服工单创建","documentationUrl":"https://docs.internal/capabilities/ticket-create","defaultSla":"SILVER","pricing":[{"unit":"次","internalTransferPrice":0.01}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}},
+ {"capabilityId":"doc-search","type":"RETRIEVAL","servedBy":"km","description":"内部文档检索","documentationUrl":"https://docs.internal/capabilities/doc-search","defaultSla":"SILVER","pricing":[{"unit":"千次检索","internalTransferPrice":1.5}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}},
+ {"capabilityId":"hr.policy-qa","type":"RETRIEVAL","servedBy":"km","description":"HR 政策问答（知识线检索能力打包）","documentationUrl":"https://docs.internal/capabilities/hr-policy-qa","defaultSla":"SILVER","pricing":[{"unit":"千次问答","internalTransferPrice":3.0}],"score":{"satisfaction":4.2,"errorRate":0.008,"trend30d":-0.01}},
+ {"capabilityId":"sql-query","type":"TOOL","servedBy":"da","description":"只读 SQL 查询（SQL 工具组）","documentationUrl":"https://docs.internal/capabilities/sql-query","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":12.0}],"score":{"satisfaction":4.2,"errorRate":0.012,"trend30d":0.0}},
+ {"capabilityId":"schema-describe","type":"TOOL","servedBy":"da","description":"数据表结构查询","documentationUrl":"https://docs.internal/capabilities/schema-describe","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":1.0}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}}]
 ```
 
 巡检形态（卡片数 + 货架四要素非空校验，§4 回归复用）：
@@ -715,7 +722,7 @@ public class OpenCapabilityService {
     }
 ```
 
-同文件下半（编排入口——`chatFor` 的响应式链 = 校验（Mono）→ 凭证交换（Mono）→ SSE 透传（Flux），三段拼接：校验不过根本不发生凭证交换与转发）：
+`demo/demo05/open/service/OpenCapabilityService.java`（同文件下半：编排入口——`chatFor` 的响应式链 = 校验（Mono）→ 凭证交换（Mono）→ SSE 透传（Flux），三段拼接：校验不过根本不发生凭证交换与转发）：
 
 ```java
     /** 已验身份的公共路径（两轨身份都经过滤器写入 Reactor Context 后由控制器调用）。 */
@@ -837,7 +844,7 @@ public class OpenGatewayController {
     }
 ```
 
-同文件下半（开放对话端点——两轨在此汇合）：
+`demo/demo05/open/controller/OpenGatewayController.java`（同文件下半：开放对话端点——两轨在此汇合）：
 
 ```java
     /** 开放对话：HTTP 轨（X-Api-Key）与 SDK 轨（Bearer 开放凭证）在此汇合。★ 本步新增端点。 */
@@ -908,6 +915,30 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo05/o
 ### 步骤 4：开放凭证签发与自动续期（SDK 轨的地基）
 
 **为什么（三问）**：①`OpenCredentialService` 把"长期密钥"换成一个 15 分钟 TTL 的 HMAC 短期开放凭证（格式 `accessorId.expiry.signature`），过滤器凭它认出 SDK 轨身份；hr 线的 `HrCredentialRefresher`（SDK 风格客户端的第一个组件）让业务代码**永远接触不到"过期凭证"这个概念**——它在 10 分钟处主动换新。②为什么此刻需要？——内部业务线（SDK 轨）从公网语义里借道 `/demo05/open/**`，必须持可验签的短期凭证；步骤 5 的门面消费的正是这两个组件。③为什么这么写？——**签名密钥、凭证格式、TTL 三样全部与 v2 网关凭证链同源**（同一个 `GATEWAY_CREDENTIAL_SECRET`、同一种 HMAC-SHA256、同为 15 分钟，ADR-007/ADR-033）——但**不 import gateway 包的任何类**（跨包零 Java 依赖铁律）：`OpenCredentialService` 是 open 包内的自包含最小实现，"复用凭证链"复用的是**协议与密钥**，不是 Java 类；生产态签发/验签收口到 policy-service 或独立 open-gateway 进程，代码形态不变。
+
+`AccessorRegistry` 增量（本步新增两个方法：SDK 轨的长期密钥校验——哈希字节常量时间比较，防时序侧信道；凭证验签后的身份回查。**先于 `OpenCredentialService` 给出**——紧随其后的 `issue()` 签发要用 `byLongTermKey` 校验长期密钥，本步后面过滤器的凭证轨要用 `byId` 回查身份，先补齐被依赖的方法再上新类）：
+
+```java
+    /** SDK 轨：接入方 id + 长期密钥 → 身份（哈希字节常量时间比较，防时序侧信道）。★ 本步新增方法。 */
+    public Optional<Accessor> byLongTermKey(String accessorId, String longTermKey) {
+        Accessor accessor = accessors.get(accessorId);
+        // id 缺失与 key 为空同样返回空：不区分（防账号枚举探测）
+        if (accessor == null || longTermKey == null) {
+            return Optional.empty();
+        }
+        // 双方都转字节再比：MessageDigest.isEqual 是常量时间比较——普通 equals 首字节命中即短路，会泄露"猜对几位"
+        byte[] given = HexFormat.of().parseHex(sha256(longTermKey));
+        byte[] stored = HexFormat.of().parseHex(accessor.longTermKeyHash());
+        return MessageDigest.isEqual(given, stored)
+                ? Optional.of(accessor)
+                : Optional.empty();
+    }
+
+    /** 开放凭证验签后的身份回查（principal = accessorId）。★ 本步新增方法。 */
+    public Optional<Accessor> byId(String accessorId) {
+        return Optional.ofNullable(accessors.get(accessorId));   // 直接 get：登记表是唯一真相（无缓存/无二级表）
+    }
+```
 
 `demo/demo05/open/service/OpenCredentialService.java`（上半：字段、构造、签名。HMAC 密钥构造期从环境变量加载——缺失直接启动失败，与 v2 网关同一 fail-fast 口径）：
 
@@ -1001,30 +1032,6 @@ public class OpenCredentialService {
 }
 ```
 
-`AccessorRegistry` 增量（本步新增两个方法：SDK 轨的长期密钥校验——哈希字节常量时间比较，防时序侧信道；凭证验签后的身份回查）：
-
-```java
-    /** SDK 轨：接入方 id + 长期密钥 → 身份（哈希字节常量时间比较，防时序侧信道）。★ 本步新增方法。 */
-    public Optional<Accessor> byLongTermKey(String accessorId, String longTermKey) {
-        Accessor accessor = accessors.get(accessorId);
-        // id 缺失与 key 为空同样返回空：不区分（防账号枚举探测）
-        if (accessor == null || longTermKey == null) {
-            return Optional.empty();
-        }
-        // 双方都转字节再比：MessageDigest.isEqual 是常量时间比较——普通 equals 首字节命中即短路，会泄露"猜对几位"
-        byte[] given = HexFormat.of().parseHex(sha256(longTermKey));
-        byte[] stored = HexFormat.of().parseHex(accessor.longTermKeyHash());
-        return MessageDigest.isEqual(given, stored)
-                ? Optional.of(accessor)
-                : Optional.empty();
-    }
-
-    /** 开放凭证验签后的身份回查（principal = accessorId）。★ 本步新增方法。 */
-    public Optional<Accessor> byId(String accessorId) {
-        return Optional.ofNullable(accessors.get(accessorId));   // 直接 get：登记表是唯一真相（无缓存/无二级表）
-    }
-```
-
 `demo/demo05/open/controller/OpenCredentialController.java`（SDK 轨的换证入口；过滤器对 `/demo05/open/credentials` 白名单放行——它以长期密钥自证身份，不要求已持凭证。错误体 `OpenError` 与正常体分开，401 语义清晰）：
 
 ```java
@@ -1111,7 +1118,7 @@ public class ApiKeyAuthWebFilter implements WebFilter {
     }
 ```
 
-同文件中段（filter 主流程——换证端点白名单、API Key 轨优先、开放凭证轨兜底）：
+`demo/demo05/open/filter/ApiKeyAuthWebFilter.java`（同文件中段：filter 主流程——换证端点白名单、API Key 轨优先、开放凭证轨兜底）：
 
 ```java
     @Override
@@ -1146,7 +1153,7 @@ public class ApiKeyAuthWebFilter implements WebFilter {
     }
 ```
 
-同文件末段（两个私有工具方法）：
+`demo/demo05/open/filter/ApiKeyAuthWebFilter.java`（同文件末段：两个私有工具方法）：
 
 ```java
     /** 先剥内部受信头再鉴权：失败路径也不能让伪造头流进任何下游。 */
@@ -1173,8 +1180,9 @@ public class ApiKeyAuthWebFilter implements WebFilter {
     void seedAccessors() {   // ★ 本步修改：原仅 partner-x 登记（步骤 1 版）——追加 hr 的长期密钥轨登记
         String partnerKey = System.getenv("DEMO05_PARTNER_API_KEY");
         if (partnerKey != null) {
+            // 订阅集 = 可声明能力上限：chat + order-query（步骤 3 探针③的订单对话依赖 order-query 在订阅内）
             registry.register(new Accessor("partner-x", "供应商X", "cs",
-                    List.of("agent.chat"), ""), partnerKey, partnerKey);
+                    List.of("agent.chat", "order-query"), ""), partnerKey, partnerKey);
         } else {
             LOG.warn("未配置 DEMO05_PARTNER_API_KEY：partner-x 接入方未登记（开放 HTTP 轨不可用）");
         }
@@ -1893,9 +1901,10 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
         if (meta == null) {
             throw new IllegalArgumentException("能力不在目录: " + capabilityId);
         }
-        // merge + 指数滑动：新评分权重 0.1——单条评价打不穿历史（4.2 分一次点踩约跌到 3.88）
-        satisfaction.merge(capabilityId, upvote ? 5.0 : 1.0,
-                (oldValue, fresh) -> oldValue * (1 - FEEDBACK_ALPHA) + fresh * FEEDBACK_ALPHA);
+        // compute 原子滑动：无历史评分以 DEFAULT_SATISFACTION 为基线——首次点踩 = 4.2×0.9 + 1.0×0.1 ≈ 3.88，单条评价打不穿历史
+        satisfaction.compute(capabilityId, (id, previous) ->
+                (previous == null ? DEFAULT_SATISFACTION : previous) * (1 - FEEDBACK_ALPHA)
+                        + (upvote ? 5.0 : 1.0) * FEEDBACK_ALPHA);
         return toCard(capabilityId, meta);
     }
 ```
@@ -1912,7 +1921,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
     }
 ```
 
-**关键点解读**：`merge` + 指数滑动（新评分权重 0.1）让评分对近期反馈更敏感又不会被单条评价打穿——4.2 分的卡片一次点踩只跌到约 3.88，连续点踩才逼近 1.0。满意度维度是本类唯一计算的分数；errorRate/trend30d 仍是观测输入（步骤 2 的纪律不变）。
+**关键点解读**：`compute` + 指数滑动（新评分权重 0.1）让评分对近期反馈更敏感又不会被单条评价打穿——4.2 分的卡片一次点踩只跌到约 3.88，连续点踩才逼近 1.0。满意度维度是本类唯一计算的分数；errorRate/trend30d 仍是观测输入（步骤 2 的纪律不变）。
 
 两个 HTTP 出口（评分本就是"调用方"的反馈——两轨都该能打分）：
 
@@ -1929,7 +1938,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
     public record FeedbackRequest(String capabilityId, boolean upvote) {}
 ```
 
-`HrOpenAgentClient` **类内追加**（SDK 轨打分入口——业务方的点赞点踩透传给开放网关；import 补 `org.springframework.http.ResponseEntity`）：
+`HrOpenAgentClient` **类内追加**（SDK 轨打分入口——业务方的点赞点踩透传给开放网关；无新增 import——`toBodilessEntity()` 的返回类型不经简单名出现，无需 import `ResponseEntity`）：
 
 ```java
     /** 能力评价（点赞/点踩透传——市场评分闭环的数据源之一）。★ 本步新增方法与 record。 */
@@ -1997,7 +2006,9 @@ curl -s -X POST "http://localhost:8081/demo05/open/v1/feedback" \
 curl -s -N -X POST "http://localhost:8081/demo05/business/hr/chat" -H "Content-Type: application/json" \
   -d '{"sessionId":"s-bill","userId":"emp-42","message":"用一句话说明销售额口径"}' > /dev/null
 curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=business_line:hr"
-# 预期输出（节选）：{"name":"gen_ai.client.token.usage",...,"measurements":[{"statistic":"COUNT","value":2.0},{"statistic":"TOTAL","value":N},...],"availableTags":[...]}
+# 预期输出（字段结构同源 [05-全链路可观测.md 步骤 5/6] 的实测形态——description/baseUnit 为 null、测量项 COUNT/TOTAL 两项）：
+# {"name":"gen_ai.client.token.usage","description":null,"baseUnit":null,"measurements":[{"statistic":"COUNT","value":2.0},{"statistic":"TOTAL","value":N}],"availableTags":[{"tag":"model","values":["deepseek-chat"]},{"tag":"gen_ai.token.type","values":["input","output"]}]}
+# COUNT=2.0：一次对话记两笔（gen_ai.token.type=input/output 各一笔）；TOTAL=N 为本次对话 token 总量（动态值，随对话长度而异）；model 标签值 = hr 流量实际路由到的模型（单供应商基线为 deepseek-chat，按 10 篇路由引向别家则随之变化）；被 ?tag= 钉死的 business_line 不再列入 availableTags（该字段只列可继续下钻的标签）
 # COUNT/TOTAL 出现增量 = hr 线（ns=hr，经开放凭证交换归因）的调用已按线落账——月度转账单 = 该计数 × agent.chat 价格线（千次调用 8.0）
 ```
 
@@ -2014,7 +2025,7 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=bu
 | 1 | 计费对账（月度演练） | `/actuator/metrics/gen_ai.client.token.usage` 按 business_line 聚合 × 能力卡价格线逐笔核对（学习态脚本形态：对每条线 curl 取数 × 步骤 2 种子价格线），差异 < 0.5%（与 v6 三方对账同一口径纪律） |
 | 2 | hr 线试点全流程计时 | 申请到首条对话 ≤ 1 个工作日（本机演练：写 yaml 配置 + 重启 + `/demo05/business/hr/chat` 打通，对照原两周人肉对接） |
 | 3 | 目录巡检 | `GET /demo05/open/catalog` 全部能力 100% 有能力卡（文档/SLA/价格/评分四要素非空——步骤 2 的 python 巡检命令复用，输出 `7 True`） |
-| 4 | 评分闭环演练 | 对 `hr.policy-qa` 连续 `POST /demo05/business/hr/feedback` 点踩（约 8 次后满意度跌破 3.0：4.2→3.88→3.59→…）→ 结合 `refreshStats` 注入的劣化统计（trend30d 为负）满足 DEPRECATING 候选判定条件（步骤 7 生命周期图 `ga → deprecating` 迁移；判定函数生产态由定时任务按观测数据驱动，与学习态同一份） |
+| 4 | 评分闭环演练 | 对 `hr.policy-qa` 连续 `POST /demo05/business/hr/feedback` 点踩（约 5 次后满意度跌破 3.0：4.2→3.88→3.59→3.33→3.10→2.89）→ 结合 `refreshStats` 注入的劣化统计（trend30d 为负）满足 DEPRECATING 候选判定条件（步骤 7 生命周期图 `ga → deprecating` 迁移；判定函数生产态由定时任务按观测数据驱动，与学习态同一份） |
 | 5 | 存在性判定权移交 | 下线 toolhub 里某 TOOL 型工具（`retired`）后，`GET /demo05/open/catalog` 不再出现该卡（ADR-031：注册中心说无，市场就不可见——步骤 2 `contains` 的运行期证明） |
 
 **失败排查**：对账差异大 → 价格线或档位映射错（回查步骤 7 计费视图与步骤 2 目录种子）；接入超时 → 目录校验/凭证签发链路卡点定位（步骤 4/5 的日志与 fail-fast 实验）；巡检缺卡 → 步骤 2 `contains` 判定（工具未注册）。

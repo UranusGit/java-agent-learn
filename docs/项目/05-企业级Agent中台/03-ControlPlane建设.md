@@ -1716,6 +1716,7 @@ public class ConfigAdminController {
     public Mono<Map<String, ConfigValue>> all() {
         return configStore.all();
     }
+}
 ```
 
 **先答三问（ConfigResolver）**：①它是干什么的？——配置的数据面消费端：30s 定时拉取 + 版本比对缓存 + fail-safe 读取。②为什么此刻需要？——运行时配置（限流参数、工具开关）01 篇起就有潜在需求但一直没有来源；控制面就位后第一个消费场景出现。③为什么这么写？——与 PromptResolver 同一套 Pull 协议但**不抽公共基类**：两者兜底语义不同（Prompt 缓存空了要看出厂文件、看不着就拒绝；配置缓存空了用调用方默认值）——为省一点重复而强行抽象，会把两种降级语义搅在一起；重复 30 行好过错误抽象。同样不 import controlplane 任何类——本地 record `ConfigEntry` 承接响应。易错点：`get` 的 fallback 是调用方声明的"键未配置时的合理默认"，不是控制面下发的默认值。落位：`platform/resolver/`（与 PromptResolver 同判据——判定③多类聚集的解析角色域，目录内全是 `*Resolver.java`）。
@@ -1899,7 +1900,7 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/failsafe/off
 
 **先答三问（旧推送重放出口）**：①为什么需要专门出口？——控制面版本号单调递增（`AtomicLong`），**正常操作永远发不出旧推送**；生产态乱序来自网络重排与断线重放（§6.2），学习态 loopback 又天然有序——拒收分支唯一的触发方式就是构造性注入。②为什么版本号置 0？——必然小于网关已应用的任何版本，等价于"最旧的乱序/重放推送"（replay 缓冲也不会保存它为"最新"，但已订阅的网关会实时收到它）。③演练断言是什么？——`PolicyRouteRefreshService` 在拒收分支直接 return，`applyRoutes` 不被调用：网关日志出现"拒收"，`GET /routes` 的版本与路由内容**均不回退**，且后续正常推送（更大版本）照常生效。
 
-演练出口（`PolicyService` **类内追加**方法 → `PolicyAdminController` **类内追加**端点）：
+演练出口（`PolicyService` **类内追加**方法 → `PolicyAdminController` **类内追加**端点；controller 侧 import 补 `org.springframework.web.bind.annotation.PostMapping`——步骤 6 初版只有 GET/PUT 端点，无 POST）：
 
 ```java
     // PolicyService 类内追加：
