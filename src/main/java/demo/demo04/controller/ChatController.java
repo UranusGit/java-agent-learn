@@ -25,9 +25,12 @@ public class ChatController {
     }
 
     @GetMapping("/stream")
-    public Flux<ServerSentEvent<StreamEvent>> stream(@RequestParam("sessionId") String sessionId, @RequestParam("runId") String runId) {
-        return service.stream(sessionId, runId)
+    public Flux<ServerSentEvent<StreamEvent>> stream(@RequestParam("sessionId") String sessionId,
+                                                     @RequestParam("runId") String runId,
+                                                     @RequestParam(value = "afterId", required = false) String afterId) {
+        return service.stream(sessionId, runId,afterId)
                 .map(event -> ServerSentEvent.<StreamEvent>builder()
+                        .id(event.id())
                         .data(event).build());
     }
 

@@ -7,6 +7,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
 import org.springframework.data.redis.connection.ReactiveSubscription;
+import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.stream.StreamReceiver;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.ObjectUtils;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 
 import java.time.Duration;
@@ -25,6 +27,8 @@ public class RedisUtils {
     private final ReactiveStringRedisTemplate redis;
     private final ReactiveRedisConnectionFactory factory;
     private final Map<String, Disposable> runners = new ConcurrentHashMap<>();
+    private static final long DAILY_LIMIT = 1_200_000L;
+
 
     public RedisUtils(ReactiveStringRedisTemplate redis, ReactiveRedisConnectionFactory factory) {
         this.redis = redis;
@@ -34,7 +38,7 @@ public class RedisUtils {
     @PostConstruct
     public void listenStop() {
         // 开始监听停止信号
-        redis.listenToChannel(KeyContent.STOP_SEMAPHORE)
+        redis.listenToChannel(KeyContent.getStopSemaphore())
                 .map(ReactiveSubscription.Message::getMessage)
                 // 断连后指数退避无限重试重订阅（Retry.indefinitely() 也真实存在）
                 .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(3)))
@@ -53,28 +57,34 @@ public class RedisUtils {
     }
 
     public void write(String chunk, String role, String sessionId, String runId) {
-        String key = getChunkKey(sessionId, runId);
+        String key = KeyContent.getChunkKey(sessionId, runId);
         redis.opsForStream()
                 .add(key, Map.of("role", role, "chunk", chunk))
                 .subscribe();
     }
 
     public void writeEnd(String sessionId, String runId) {
-        String key = getChunkKey(sessionId, runId);
+        String key = KeyContent.getChunkKey(sessionId, runId);
         redis.opsForStream()
-                .add(key, Map.of("role", RoleContent.assistant.name(), "chunk", KeyContent.END_KEY))
+                .add(key, Map.of("role", RoleContent.assistant.name(), "chunk", KeyContent.getEndKey()))
                 .subscribe();
         // redis中删除stream
         redis.expire(key, Duration.ofMinutes(10)).subscribe();
     }
 
-    public Flux<StreamEvent> subscribe(String sessionId, String runId) {
-        String key = getChunkKey(sessionId, runId);
+    public Flux<StreamEvent> subscribe(String sessionId, String runId, String afterId) {
+        String key = KeyContent.getChunkKey(sessionId, runId);
+
+        StreamOffset<String> offset = (afterId == null || afterId.isEmpty())
+                ?
+                StreamOffset.fromStart(key)
+                : StreamOffset.create(key, ReadOffset.from(afterId));
+
         return StreamReceiver.create(factory)
-                .receive(StreamOffset.fromStart(key))
-                .map(chunk -> new StreamEvent(chunk.getValue().get("chunk"), chunk.getValue().get("role")))
-                .takeUntil(event -> KeyContent.END_KEY.equals(event.content()))
-                .filter(event -> !KeyContent.END_KEY.equals(event.content()))
+                .receive(offset)
+                .map(chunk -> new StreamEvent(chunk.getId().getValue(), chunk.getValue().get("chunk"), chunk.getValue().get("role")))
+                .takeUntil(event -> KeyContent.getEndKey().equals(event.content()))
+                .filter(event -> !KeyContent.getEndKey().equals(event.content()))
                 .doOnComplete(() -> redis.delete(key).subscribe())
                 .timeout(Duration.ofSeconds(30), Flux.error(new Exception("30s 内没有接口响应")));
     }
@@ -83,14 +93,14 @@ public class RedisUtils {
      * 添加到本地队列中
      */
     public void addRunner(String sessionId, String runId, Disposable disposable) {
-        runners.put(getRunnerKey(sessionId, runId), disposable);
+        runners.put(KeyContent.getRunnerKey(sessionId, runId), disposable);
     }
 
     /**
      * 发送停止信号
      */
     public void stopRunner(String sessionId, String runId) {
-        redis.convertAndSend(KeyContent.STOP_SEMAPHORE, getRunnerKey(sessionId, runId)).subscribe();
+        redis.convertAndSend(KeyContent.getStopSemaphore(), KeyContent.getRunnerKey(sessionId, runId)).subscribe();
     }
 
     public void removeRunner(String key) {
@@ -102,18 +112,29 @@ public class RedisUtils {
     }
 
     public void removeRunner(String sessionId, String runId) {
-        Disposable disposable = runners.remove(getRunnerKey(sessionId, runId));
+        Disposable disposable = runners.remove(KeyContent.getRunnerKey(sessionId, runId));
         if (ObjectUtils.isEmpty(disposable) || disposable.isDisposed()) {
             return;
         }
         disposable.dispose();
     }
 
-    private String getRunnerKey(String sessionId, String runId) {
-        return String.format(KeyContent.RUNNER_KEY, sessionId, runId);
+    public Mono<Boolean> checkQuota(String key) {
+        return redis.opsForValue()
+                .get(key)
+                .map(v -> v == null ? 0L : Long.parseLong(v))
+                .defaultIfEmpty(0L)
+                .map(used -> used < DAILY_LIMIT);
     }
 
-    private String getChunkKey(String sessionId, String runId) {
-        return String.format(KeyContent.CHUNK_KEY, sessionId, runId);
+    public void increment(String key, long value) {
+        redis.opsForValue().increment(key, value).subscribe();
+    }
+
+    public Mono<Map<String, Long>> getQuota(String key) {
+        return redis.opsForValue().get(key)
+                .map(v -> v == null ? 0L : Long.parseLong(v))
+                .defaultIfEmpty(0L)
+                .map(used -> Map.of("limit", DAILY_LIMIT, "used", used));
     }
 }

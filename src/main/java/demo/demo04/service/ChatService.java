@@ -1,5 +1,6 @@
 package demo.demo04.service;
 
+import demo.demo04.config.exceptions.QuotaException;
 import demo.demo04.content.RoleContent;
 import demo.demo04.content.SessionStatus;
 import demo.demo04.content.dto.*;
@@ -9,6 +10,7 @@ import demo.demo04.content.utils.RedisUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Service;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
@@ -46,6 +48,7 @@ public class ChatService {
         // 修改会话状态
         session.updateStatus(sessionId, SessionStatus.running.name(), runId);
 
+        redis.write("已接收，开始开始生成", RoleContent.event.name(), sessionId, runId);
         // 开始冷流，往redis stream中进行写入
         doChat(sessionId, content, runId, getMessages(histories));
 
@@ -55,8 +58,8 @@ public class ChatService {
     /**
      * 流式获取正在输出的结果
      */
-    public Flux<StreamEvent> stream(String sessionId, String runId) {
-        return redis.subscribe(sessionId, runId);
+    public Flux<StreamEvent> stream(String sessionId, String runId, String afterId) {
+        return redis.subscribe(sessionId, runId, afterId);
     }
 
     public String stop(String sessionId, String runId) {
@@ -97,7 +100,10 @@ public class ChatService {
      */
     private void doChat(String sessionId, String content, String runId, List<Message> messages) {
         Disposable disposable = chat.prompt()
-                .advisors(spec -> spec.param("sessionId", sessionId))
+                .advisors(spec -> spec.params(Map.of("sessionId", sessionId, "runId", runId)))
+                // 开流式 usage 回包
+                .options(OpenAiChatOptions.builder()
+                        .streamOptions(OpenAiChatOptions.StreamOptions.builder().includeUsage(true).build()))
                 .toolContext(Map.of("sessionId", sessionId, "runId", runId))
                 .messages(messages)
                 .user(content)
@@ -121,6 +127,12 @@ public class ChatService {
                     redis.writeEnd(sessionId, runId);
                     // 移除句柄
                     redis.removeRunner(sessionId, runId);
+                })
+                // 拒绝路径 -- QuotaAdvisor 的闸门信号以 Flux.error 从管道冒出，在这里接住
+                // 位置在 onerror 之外，拒绝轮的状态已有 doOnError 推成 error
+                .onErrorResume(QuotaException.class, error -> {
+                    redis.write("今日配额已用尽，明天再来", RoleContent.error.name(), sessionId, runId);
+                    return Flux.empty();
                 })
                 .subscribe();
 
