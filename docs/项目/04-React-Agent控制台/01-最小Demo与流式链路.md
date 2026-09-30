@@ -1,6 +1,6 @@
 # 项目 04：React Agent 控制台 — 01-最小 Demo 搭建：双通道流式链路
 
-> **定位**：从零搭起**参考后端**，跑通本项目最核心的骨架——**双通道流式链路**（一个通道只管"点火"启动生成并立即返回编号，另一个通道从 Redis Stream 逐帧读出文字）：`POST /demo04/chat` 冷流启动 + `GET /demo04/chat/stream` 观看流。本篇只有单会话、无历史、无落库、无工具——**刻意保持最小**（落库/记忆/观测在 02 篇，工具执行机制与拦截预案在 03 篇——零新增代码，按 [00 §6.1] 依赖节奏引入）。**本篇是全项目「学习态」的锚点：后端一个包 `demo.demo04`、单应用、端口 8081、单 profile `demo04`**（profile = 一套运行配置套餐，名字与配置文件名逐字绑定；[00-需求分析与生产态架构 §6.2]）。前端由 08 篇统一生成，不进本篇。
+> **定位**：从零搭起**参考后端**，跑通本项目最核心的骨架——**双通道流式链路**（一个通道只管"点火"启动生成并立即返回编号，另一个通道从 Redis Stream 逐帧读出文字）：`POST /demo04/chat` 冷流启动 + `GET /demo04/chat/stream` 观看流。本篇只有单会话、无历史、无落库、无工具——**刻意保持最小**（落库/记忆/观测在 02 篇，工具接入与拦截预案在 03 篇（TimeTools → 装饰器 → 挂管道三步），按 [00 §6.1] 依赖节奏引入）。**本篇是全项目「学习态」的锚点：后端一个包 `demo.demo04`、单应用、端口 8081、单 profile `demo04`**（profile = 一套运行配置套餐，名字与配置文件名逐字绑定；[00-需求分析与生产态架构 §6.2]）。前端由 08 篇统一生成，不进本篇。
 >
 > **本篇体量预告**：3 个步骤、4 次动手验证，专注约 25 分钟——每步抄完立刻 curl 看到表现，不会让你干读超过 5 分钟。
 >
@@ -100,7 +100,7 @@ demo.demo04/
 │   ├── ChatConfig.java          # 步骤 3：ChatClient Bean 统一装配点（盘上已有 → 02 挂 advisor 与工具管道）
 │   └── advisor/                 # 第二层：ChatClient 管道附件（02 篇）
 │       ├── HistoryAdvisor.java          # 聚合入库 + 半截兜底（02·步9）
-│       └── ToolCallingHistoryManager.java  # 工具事件双写装饰器（02·步10）
+│       └── ToolCallingHistoryManager.java  # 工具事件双写装饰器（03·步2）
 ├── content/                     # 语义域聚合：常量 + 契约 + 工具类（步骤 2）
 │   ├── KeyContent.java          # chunk/runner key 模板 + 停止频道 + END 哨兵
 │   ├── RoleContent.java         # role 判别器词汇表（user/assistant/tool/event/stop/error/tool_call）
@@ -710,7 +710,7 @@ public class RedisUtils {
 }
 ```
 
-`demo/demo04/config/ChatConfig.java`（新建——v1 只有"造出 client"一件事；02 篇在此挂 advisor 与工具管道）：
+`demo/demo04/config/ChatConfig.java`（新建——v1 只有"造出 client"一件事；02 篇在此挂记忆 advisor、03 篇挂工具管道）：
 
 ```java
 package demo.demo04.config;
@@ -731,7 +731,7 @@ public class ChatConfig {
     /**
      * 参数注入的是自动配置好的 Builder（Spring AI 2.0.0 自动装配提供），拿它产出单例 client。
      * v1 零定制：默认模型/默认参数（模型名来自 application-demo04.yaml）；
-     * 02 篇步骤 9/11 会在这里挂 HistoryAdvisor 与工具管道——装配增量只改这一个方法
+     * 02 篇步骤 9 挂 HistoryAdvisor、03 篇步骤 3 挂工具管道——装配增量只改这一个方法
      */
     @Bean
     public ChatClient chatClient(ChatClient.Builder builder) {
@@ -924,7 +924,7 @@ curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 | 3 | 停止链 | stop 后观看流提前终止，启动终端有"生成被停止"日志 | 步骤 3 |
 | 4 | 契约完整 | `mvn compile` 零错误；content/dto 9 文件 + content 常量 2 文件与 [00 §6.2.1] 树一致 | 步骤 2 |
 
-**本迭代明确不做**：会话落库与历史重建（02 篇 MyBatis-Flex + PG）、半截兜底（02 篇 HistoryAdvisor）、工具执行机制与拦截预案（03 篇，零新增代码）、SSE id 行与配额（04 篇）、观测接入（02 篇）。依赖也守零提前：本篇 pom 只有起步四件套（[00 §6.1]）。
+**本迭代明确不做**：会话落库与历史重建（02 篇 MyBatis-Flex + PG）、半截兜底（02 篇 HistoryAdvisor）、工具接入与拦截预案（03 篇）、SSE id 行与配额（04 篇）、观测接入（02 篇）。依赖也守零提前：本篇 pom 只有起步四件套（[00 §6.1]）。
 
 ## 5. ADR 演进决策
 
