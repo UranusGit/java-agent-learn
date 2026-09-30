@@ -14,6 +14,7 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Service;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Map;
@@ -38,7 +39,7 @@ public class ChatService {
     /**
      * 使用冷流获取最终的信息
      */
-    public String chat(String sessionId, String content) {
+    public Mono<String> chat(String sessionId, String content) {
         String runId = IdUtils.createId();
 
         HistoriesResp histories = history.histories(sessionId);
@@ -53,7 +54,7 @@ public class ChatService {
         // 开始冷流，往redis stream中进行写入
         doChat(sessionId, content, runId, getMessages(histories));
 
-        return runId;
+        return Mono.just(runId);
     }
 
     /**
@@ -102,6 +103,7 @@ public class ChatService {
     private void doChat(String sessionId, String content, String runId, List<Message> messages) {
         long startNanos = System.nanoTime();
         AtomicBoolean firstScreen = new AtomicBoolean(false);
+        redis.sessionRunning(sessionId, runId);
         Disposable disposable = chat.prompt()
                 .advisors(spec -> spec.params(Map.of("sessionId", sessionId, "runId", runId)))
                 // 开流式 usage 回包
@@ -147,5 +149,9 @@ public class ChatService {
 
         // 添加到队列中
         redis.addRunner(sessionId, runId, disposable);
+    }
+
+    public Mono<String> getRunId(String sessionId) {
+        return redis.getRunId(sessionId);
     }
 }

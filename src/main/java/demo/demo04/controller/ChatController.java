@@ -7,6 +7,7 @@ import demo.demo04.service.ChatService;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 @RestController
 @RequestMapping("/demo04/chat")
@@ -18,17 +19,22 @@ public class ChatController {
     }
 
     @PostMapping
-    public Result<String> chat(@RequestBody ChatReq req) {
+    public Mono<Result<String>> chat(@RequestBody ChatReq req) {
         String sessionId = req.sessionId();
         String content = req.content();
-        return Result.success(service.chat(sessionId, content));
+        return service.chat(sessionId, content).map(Result::success);
+    }
+
+    @GetMapping
+    public Mono<Result<String>> getRunId(String sessionId) {
+        return service.getRunId(sessionId).map(Result::success);
     }
 
     @GetMapping("/stream")
     public Flux<ServerSentEvent<StreamEvent>> stream(@RequestParam("sessionId") String sessionId,
                                                      @RequestParam("runId") String runId,
                                                      @RequestParam(value = "afterId", required = false) String afterId) {
-        return service.stream(sessionId, runId,afterId)
+        return service.stream(sessionId, runId, afterId)
                 .map(event -> ServerSentEvent.<StreamEvent>builder()
                         .id(event.id())
                         .data(event).build());

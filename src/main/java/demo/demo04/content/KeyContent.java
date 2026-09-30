@@ -5,8 +5,8 @@ import java.time.format.DateTimeFormatter;
 
 public class KeyContent {
     private static final String CHUNK_KEY = "chunk:%s:%s";
+    private static final String SESSION_RUN_KEY = "session:run:%s";
     private static final String RUNNER_KEY = "runner:%s:%s";
-    private static final String CHANNEL_KEY = "channel:%s:%s";
     private static final String QUOTA_KEY = "quota:%s:%s";
     private static final String STOP_SEMAPHORE = "semaphore:control:stop";
     private static final String END_KEY = "##END##";
@@ -20,8 +20,8 @@ public class KeyContent {
         return String.format(RUNNER_KEY, sessionId, runId);
     }
 
-    public static String getChannelKey(String sessionId, String runId) {
-        return String.format(CHANNEL_KEY, sessionId, runId);
+    public static String getSessionRunKey(String sessionId) {
+        return String.format(SESSION_RUN_KEY, sessionId);
     }
 
     public static String getQuotaKey(String sessionId) {

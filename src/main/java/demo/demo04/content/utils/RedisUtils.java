@@ -69,7 +69,20 @@ public class RedisUtils {
                 .add(key, Map.of("role", RoleContent.assistant.name(), "chunk", KeyContent.getEndKey()))
                 .subscribe();
         // redis中删除stream
-        redis.expire(key, Duration.ofMinutes(10)).subscribe();
+        expire(sessionId, runId);
+    }
+
+    public void expire(String sessionId, String runId) {
+        expire(sessionId, runId, 10);
+    }
+
+    public void expire(String sessionId, String runId, int time) {
+        String pattern = KeyContent.getChunkKey(sessionId, "*");
+        String key = KeyContent.getChunkKey(sessionId, runId);
+        redis.keys(pattern)
+                .filter(oldKey -> !key.equals(oldKey))
+                .doOnNext(redis::delete).subscribe();
+        redis.expire(key, Duration.ofMinutes(time)).subscribe();
     }
 
     public Flux<StreamEvent> subscribe(String sessionId, String runId, String afterId) {
@@ -93,7 +106,13 @@ public class RedisUtils {
      * 添加到本地队列中
      */
     public void addRunner(String sessionId, String runId, Disposable disposable) {
+        sessionRunning(sessionId, runId);
         runners.put(KeyContent.getRunnerKey(sessionId, runId), disposable);
+    }
+
+    public Mono<String> sessionRunning(String sessionId, String runId) {
+        redis.opsForValue().set(KeyContent.getSessionRunKey(sessionId), runId).subscribe();
+        return Mono.just(runId);
     }
 
     /**
@@ -136,5 +155,9 @@ public class RedisUtils {
                 .map(v -> v == null ? 0L : Long.parseLong(v))
                 .defaultIfEmpty(0L)
                 .map(used -> Map.of("limit", DAILY_LIMIT, "used", used));
+    }
+
+    public Mono<String> getRunId(String sessionId) {
+        return redis.opsForValue().get(KeyContent.getSessionRunKey(sessionId));
     }
 }
