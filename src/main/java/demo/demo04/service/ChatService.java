@@ -17,6 +17,7 @@ import reactor.core.publisher.Flux;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 @Slf4j
@@ -99,6 +100,8 @@ public class ChatService {
      * 开始执行方法
      */
     private void doChat(String sessionId, String content, String runId, List<Message> messages) {
+        long startNanos = System.nanoTime();
+        AtomicBoolean firstScreen = new AtomicBoolean(false);
         Disposable disposable = chat.prompt()
                 .advisors(spec -> spec.params(Map.of("sessionId", sessionId, "runId", runId)))
                 // 开流式 usage 回包
@@ -108,8 +111,14 @@ public class ChatService {
                 .messages(messages)
                 .user(content)
                 .stream()
-                .content()
-                .doOnNext(chunk -> redis.write(chunk, RoleContent.assistant.name(), sessionId, runId))
+                .chatResponse()
+                .doOnNext(chunk -> {
+                    if (firstScreen.compareAndSet(false, true)) {
+                        log.info("首 token 延迟 {} ms，runId={}", (System.nanoTime() - startNanos) / 1_000_000, runId);
+                    }
+                    String text = chunk.getResult().getOutput().getText();
+                    redis.write(text, RoleContent.assistant.name(), sessionId, runId);
+                })
                 .doOnCancel(() -> {
                     // 修改会话状态
                     session.updateStatus(sessionId, SessionStatus.stop.name(), "");
