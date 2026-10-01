@@ -1,6 +1,6 @@
 # 项目 05：企业级 Agent 中台 — 11-中台能力开放与 API 市场
 
-> **定位**：中台从"三业务线定制承接"转向"能力商品化"——业务线**自助接入**（声明式配置 + SDK 风格客户端，接入周期从两周压到一天）、能力**目录化**（API 市场：有什么能力、SLA 几级、怎么计费、评分如何）、对外**受控开放**（开放网关：API Key / 短期开放凭证双轨）。v3 的注册中心、v6 的配额归因在本迭代被重新组装成"市场"。本篇遵循全项目「学习态」口径（[00-需求分析与架构设计 §3.1]）：生产态的双新增（独立进程 **open-gateway** + 独立依赖 jar **agent-sdk**）在学习态落为**同一个 `demo.demo05` 工程里的 `open/` 包**（组件级一级包，包内 `controller/` + `filter/` + `registry/` + `accessor/` + `catalog/` + `service/` + `config/` 功能目录一级平铺，按**双层落位口径**组织：第一层固定后缀即目录——`*Service` 收 `service/`（编排主类 `OpenCapabilityService` + 凭证签发 `OpenCredentialService`）、`*Registry` 收 `registry/`（`AccessorRegistry`）、`*Filter` 收 `filter/`（`ApiKeyAuthWebFilter`）；第二层非固定后缀角色类按语义域聚合——`accessor/`（身份 `Accessor`）、`catalog/`（市场货架 `CapabilityCard` + `CapabilityDirectory`）。同进程 8081，路由 `/demo05/open/**`）与 **business 包新增的 `Hr` 前缀 SDK 风格客户端类**（平铺进既有功能目录并新增 `client/`/`credential/`/`properties/` 角色目录：门面 `HrOpenAgentClient` 落 `client/`、续期器 `HrCredentialRefresher` 落 `credential/`、声明式配置 `HrSdkProperties` 落 `properties/`，与 Da/Cs/Km 同一前缀纪律；生产态 = 独立 jar agent-sdk，学习态不造 jar，自动装配机制完整讲解见步骤 5）。**SDK 门面 / 凭证续期 / SLA 策略 / 开放网关鉴权代码完整可手写（一行不省略）**；OAuth 轨保留概念讲解并按铁律 0 标注（本地仓库未下载相关 jar，不得写成真实 API）。
+> **定位**：中台从"三业务线定制承接"转向"能力商品化"——业务线**自助接入**（声明式配置 + SDK 风格客户端，接入周期从两周压到一天）、能力**目录化**（API 市场：有什么能力、SLA 几级、怎么计费、评分如何）、对外**受控开放**（开放网关：API Key / 短期开放凭证双轨）。v3 的注册中心、v6 的配额归因在本迭代被重新组装成"市场"。本篇遵循全项目「学习态」口径（[00-需求分析与架构设计 §3.1]）：生产态的双新增（独立进程 **open-gateway** + 独立依赖 jar **agent-sdk**）在学习态落为**同一个 `demo.demo05` 工程里的 `open/` 包**（组件级一级包，包内 `controller/` + `filter/` + `registry/` + `accessor/` + `catalog/` + `service/` + `config/` 功能目录一级平铺，按**"类名后缀定目录"的包组织约定**分两层组织：第一层固定后缀即目录——`*Service` 收 `service/`（编排主类 `OpenCapabilityService` + 凭证签发 `OpenCredentialService`）、`*Registry` 收 `registry/`（`AccessorRegistry`）、`*Filter` 收 `filter/`（`ApiKeyAuthWebFilter`）；第二层非固定后缀角色类按语义域聚合——`accessor/`（身份 `Accessor`）、`catalog/`（市场货架 `CapabilityCard` + `CapabilityDirectory`）。同进程 8081，路由 `/demo05/open/**`）与 **business 包新增的 `Hr` 前缀 SDK 风格客户端类**（平铺进既有功能目录并新增 `client/`/`credential/`/`properties/` 角色目录：门面 `HrOpenAgentClient` 落 `client/`、续期器 `HrCredentialRefresher` 落 `credential/`、声明式配置 `HrSdkProperties` 落 `properties/`，与 Da/Cs/Km 同一前缀纪律；生产态 = 独立 jar agent-sdk，学习态不造 jar，自动装配机制完整讲解见步骤 5）。**SDK 门面 / 凭证续期 / SLA 策略 / 开放网关鉴权代码完整可手写（一行不省略）**；OAuth 轨保留概念讲解并按铁律 0 标注（本地仓库未下载相关 jar，不得写成真实 API）。
 >
 > **本篇组织 = 步骤流**：7 个步骤，每步一小段代码（单块 ≤50 行）+ `✅ 立即验证`（完整 curl / 日志 grep + 预期输出原文 + 一行失败排查）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现；已有类的增量演化（如 `AccessorRegistry` 随轨道逐次加方法）都显式标注"本步新增"。**跨"微服务"包通信一律 HTTP**（open → toolhub/gateway/platform 全部走对方 controller 端点，消费方在自己 service 层写 WebClient + 镜像 record，包间零 Java 依赖）。
 >
@@ -9,6 +9,8 @@
 ---
 
 ## 1. 需求与上一版痛点（四问）
+
+v10 一句话：中台开张——能力摆上货架、接入改成自助、对外开放装上门禁。四问照例先答：
 
 | 问 | 答 |
 |----|----|
@@ -33,7 +35,7 @@
 
 ## 2. 开放架构全景（学习态）
 
-**原理先行——为什么开放网关是"新增入口"而不是改造 llm-gateway**：llm-gateway 的存在意义是"数据面薄网关"（[02-LLM网关独立.md §3] 的边界纪律：鉴权、计量、路由三件事，不做语义）。而"开放语义"要处理的是另一族问题：鉴权形态不同（API Key/开放凭证对外，短期凭证对内）、配额口径不同（开放配额按接入方而非业务线）、审计深度不同（对外审计要求可追溯到具体合作伙伴合同）。把开放语义塞进 llm-gateway，薄网关立刻变厚——每一层安全边界都应该有自己的门。所以 open 包是**新增的第二道门**，它鉴权之后**以内网身份**复用既有能力：替接入方向 [02-LLM网关独立.md 步骤 4] 的凭证端点换取内部短期凭证，再带着凭证把对话透传给 `/demo05/chat`（[06-业务线隔离与资源治理.md 步骤 2] 的受信头链路原样复用，ns 归因到 mappedLine）。
+**原理先行——为什么开放网关是"新增入口"而不是改造 llm-gateway**：先亮结论——开放语义装不进薄网关的编制，另起新门、不改旧门。llm-gateway 的存在意义是"数据面薄网关"（[02-LLM网关独立.md §3] 的边界纪律：鉴权、计量、路由三件事，不做语义）。而"开放语义"要处理的是另一族问题：鉴权形态不同（API Key/开放凭证对外，短期凭证对内）、配额口径不同（开放配额按接入方而非业务线）、审计深度不同（对外审计要求可追溯到具体合作伙伴合同）。把开放语义塞进 llm-gateway，薄网关立刻变厚——每一层安全边界都应该有自己的门。所以 open 包是**新增的第二道门**，它鉴权之后**以内网身份**复用既有能力：替接入方向 [02-LLM网关独立.md 步骤 4] 的凭证端点换取内部短期凭证，再带着凭证把对话透传给 `/demo05/chat`（[06-业务线隔离与资源治理.md 步骤 2] 的受信头链路原样复用，ns 归因到 mappedLine）。
 
 ```mermaid
 flowchart TB
@@ -150,7 +152,9 @@ mvn spring-boot:run -Dspring-boot.run.profiles=demo05
 
 **为什么（先答"为什么是双轨"）**：接入方两类、信任域两重：内部业务线（SDK 轨）在内网，拿**长期密钥换 15 分钟短期开放凭证**（步骤 4 建，泄漏窗口有界）；外部合作伙伴（HTTP 轨）在公网，拿**长期有效的 API Key**（简单、可单点吊销；泄漏风险用"只存哈希 + 即时吊销"对冲，吊销治理面在步骤 6）。两轨的鉴权强度、凭证形态、吊销语义都不同，但**下游数据路径只有一条**（验身份 → 校验订阅 → 映射命名空间 → 透传会话编排，步骤 3）——双轨只发生在"身份从哪来"，不发生在"身份来了之后怎么办"。
 
-**为什么第一道门是过滤器（三问）**：①`Accessor` 是"接入方身份"的不可变载体（身份、订阅集、映射命名空间、长期密钥哈希），`AccessorRegistry` 是双钥匙（API Key、长期密钥）的登记表，`ApiKeyAuthWebFilter` 拦下所有 `/demo05/open/**` 请求：无 Key/伪造 Key 一律 401，有效 Key 则把身份放进 Reactor Context 放行。②为什么此刻需要？——开放网关的一切判定（订阅校验、SLA、命名空间映射）都依赖"这个调用者是谁"，而身份在开放语义下必须来自**登记表 + 凭证**，不能来自请求自报（v6 防伪造纪律的开放版）；合作伙伴从公网进来，这是第一道也是唯一一道"认人"的机会。③为什么这么写？——四个安全细节：**只存哈希**（表泄露不泄露 Key 本体）；**常量时间比较**（先哈希再查表/比较哈希字节，比较成本与输入无关，防时序侧信道——与 [02-LLM网关独立.md 步骤 3] 同一手法）；**先剥头再鉴权**（失败路径也不能让伪造的内部受信头进下游）；**Context 而非 ThreadLocal**（WebFlux 铁律，一个 EventLoop 线程交替处理多个请求，ThreadLocal 必串）。
+**为什么第一道门是过滤器（三问）**：①`Accessor` 是"接入方身份"的不可变载体（身份、订阅集、映射命名空间、长期密钥哈希），`AccessorRegistry` 是双钥匙（API Key、长期密钥）的登记表，`ApiKeyAuthWebFilter` 拦下所有 `/demo05/open/**` 请求：无 Key/伪造 Key 一律 401，有效 Key 则把身份放进 Reactor Context 放行。
+
+②为什么此刻需要？——开放网关的一切判定（订阅校验、SLA、命名空间映射）都依赖"这个调用者是谁"，而身份在开放语义下必须来自**登记表 + 凭证**，不能来自请求自报（v6 防伪造纪律的开放版）；合作伙伴从公网进来，这是第一道也是唯一一道"认人"的机会。③为什么这么写？——四个安全细节：**只存哈希**（表泄露不泄露 Key 本体）；**常量时间比较**（先哈希再查表/比较哈希字节，比较成本与输入无关，防时序侧信道——与 [02-LLM网关独立.md 步骤 3] 同一手法）；**先剥头再鉴权**（失败路径也不能让伪造的内部受信头进下游）；**Context 而非 ThreadLocal**（WebFlux 铁律，一个 EventLoop 线程交替处理多个请求，ThreadLocal 必串）。
 
 `demo/demo05/open/accessor/Accessor.java`（身份字段本步全量给出：订阅集、映射命名空间、密钥哈希都是登记表的既有消费方——`sla` 档位**刻意不加**：本篇没有任何运行时逻辑读它，等真实消费方出现再增量，铁律五）：
 
@@ -230,7 +234,7 @@ public class AccessorRegistry {
 }
 ```
 
-`demo/demo05/open/filter/ApiKeyAuthWebFilter.java`（本步只有 API Key 轨；Bearer 开放凭证分支步骤 4 随 `OpenCredentialService` 一起整方法替换进来。类名以 `Filter` 结尾——`Filter` 是固定后缀，**后缀即目录**（第一层口径），故落 `filter/` 而非 `security/` 这类聚合目录；它拦所有 `/demo05/open/**` 请求，是开放网关的入口鉴权基础设施）：
+`demo/demo05/open/filter/ApiKeyAuthWebFilter.java`（本步只有 API Key 轨；Bearer 开放凭证分支步骤 4 随 `OpenCredentialService` 一起整方法替换进来。类名以 `Filter` 结尾——`Filter` 是固定后缀，**后缀即目录**（包组织约定的第一层），故落 `filter/` 而非 `security/` 这类聚合目录；它拦所有 `/demo05/open/**` 请求，是开放网关的入口鉴权基础设施）：
 
 ```java
 package demo.demo05.open.filter;
@@ -348,7 +352,7 @@ public class OpenAccessConfig {
 }
 ```
 
-**✅ 立即验证**（应用启动后，四连观察过滤器的完整行为谱）：
+**✅ 立即验证**（应用启动后，四连 curl 考考这位门卫的脾气：无证者、持假证者、真证走错门者、真证却揣伪造工牌者——四种人四种待遇，一次看全）：
 
 ```bash
 # ① 无 X-Api-Key → 401（过滤器在 404 之前拦下——/demo05/open/catalog 此刻根本不存在）
@@ -375,7 +379,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/noth
 
 ### 步骤 2：能力目录——CapabilityCard 与市场货架（/demo05/open/catalog）
 
-**为什么（原理先行——目录是市场的"货架"）**：市场成立的前提是买家**不看代码就能决定买不买**：有什么能力（描述/文档）、SLA 几级（承诺什么）、怎么计费（价格线）、别人用得怎么样（评分）。这四件事合起来就是**能力卡（Capability Card）**。而 ADR-031 的决策是：**能力市场复用 toolhub 注册中心，不另建市场服务**——目录的本质就是注册中心的"消费者视图"：工具型能力的存在性、健康位已经在 toolhub 的目录里（[04-工具服务化与注册中心.md 步骤 1a]），市场只是在其上叠加"卖"的元数据（定价、文档、评分）并换个面向消费者的读法。另建市场服务 = 两个"真相源"必然漂移（市场说有、注册中心说无），这是所有"目录型系统"的头号事故源。**跨包零 Java 依赖下的"复用"形态**：存在性判定不 import toolhub 的类，而是 HTTP 查它的单查端点 `GET /demo05/toolhub/tools/{id}`（200 = 存在 / 404 = 不存在）——复用不是数据同步，是**判定权移交**。
+**为什么（原理先行——目录是市场的"货架"）**：市场成立的前提是买家**不看代码就能决定买不买**：有什么能力（描述/文档）、SLA 几级（承诺什么）、怎么计费（价格线）、别人用得怎么样（评分）。这四件事合起来就是**能力卡（Capability Card）**。而 ADR-031 的决策是：**能力市场复用 toolhub 注册中心，不另建市场服务**——目录的本质就是注册中心的"消费者视图"：工具型能力的存在性、健康位已经在 toolhub 的目录里（[04-工具服务化与注册中心.md 步骤 1a]），市场只是在其上叠加"卖"的元数据（定价、文档、评分）并换个面向消费者的读法。另建市场服务 = 两个"真相源"必然漂移（市场说有、注册中心说无），这是所有"目录型系统"的头号事故源——维护过"两份名单哪份才是真的"的人都懂：漂移不需要理由，只需要时间。**跨包零 Java 依赖下的"复用"形态**：存在性判定不 import toolhub 的类，而是 HTTP 查它的单查端点 `GET /demo05/toolhub/tools/{id}`（200 = 存在 / 404 = 不存在）——复用不是数据同步，是**判定权移交**。
 
 `demo/demo05/open/catalog/CapabilityCard.java`（全篇的目录契约 record；`defaultSla` 用字符串档名——SLA 枚举属 policy 包（步骤 6），跨包不 import，词表靠注释对齐）：
 
@@ -632,7 +636,7 @@ public class OpenCatalogConfig {
 }
 ```
 
-**✅ 立即验证**：
+**✅ 立即验证**（货架铺好没有，一眼验货——七张能力卡各就各位）：
 
 ```bash
 # 目录浏览（货架全景）
@@ -875,7 +879,7 @@ public class OpenGatewayController {
 // }
 ```
 
-**✅ 立即验证**（四类请求一次打全——鉴权/防伪造/订阅边界全覆盖）：
+**✅ 立即验证**（四类请求一次打全，让网关自证清白——鉴权/防伪造/订阅边界全覆盖）：
 
 ```bash
 # ① 无 X-Api-Key → 401
@@ -1379,7 +1383,7 @@ unset DEMO05_HR_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=d
 
 **为什么（原理先行——SDK 凭什么把接入周期从两周压到一天）**：两周去哪了？人肉对接模式下，每一周都耗在"约定"上：端点地址、鉴权方式、请求体字段、事件协议、降级语义……SDK 的做法是**把约定固化成代码**：端点/身份/能力声明收敛为一份配置（`demo05.business.hr.sdk.*`，步骤 4），鉴权与续期收敛为一个后台组件（步骤 4 的续期器），调用收敛为一个门面类（本步 `HrOpenAgentClient`）。业务方写的每一行代码都只剩"业务"。门面把三类参数各归其位——**身份**来自配置（accessorId），**凭证**来自续期器（业务方不可见、不可错），**能力集**来自声明（每次对话都带上，网关据此做订阅校验）。业务方调用签名里只有 `(sessionId, userId, message)` 三个业务参数——这就是"SDK 体验"的字面含义。
 
-**先答三问（SDK 风格客户端三件套）**：①它是干什么的？——业务线接入中台的"遥控器"：声明式配置 + 凭证自动续期 + 对话门面。②为什么此刻需要？——痛点是接入靠人肉对接；SDK 把"约定"固化为"代码与配置"，中台团队从对接中解放。③为什么放 business 包而不是 `open/` 包？——**消费方在自己包内写 HTTP 客户端**是全项目的跨包纪律（[00-需求分析与架构设计 §8]）：hr 线不 import open 包任何类，三件套全是 business 包自己的 `Hr` 前缀类 + 镜像 record（与 Da/Cs/Km 前缀平铺同一纪律）。三件套按后缀-角色双层口径分目录落位：门面 `HrOpenAgentClient` 以 `Client` 固定后缀落 `client/`；续期器 `HrCredentialRefresher` 是"凭证续期"角色而非编排，落 `credential/`；配置 `HrSdkProperties` 以 `Properties` 后缀落 `properties/`（Spring Boot 配置属性类的业界目录形态）。生产态它们整体搬进独立 jar `agent-sdk`（任意业务线引依赖即用——三个功能子目录随生产态整体打包，不影响部署物边界），学习态放在接入方所在包内演练全部分层——包边界已能表达"SDK 代码与业务代码是两个发布物"。
+**先答三问（SDK 风格客户端三件套）**：①它是干什么的？——业务线接入中台的"遥控器"：声明式配置 + 凭证自动续期 + 对话门面。②为什么此刻需要？——痛点是接入靠人肉对接；SDK 把"约定"固化为"代码与配置"，中台团队从对接中解放。③为什么放 business 包而不是 `open/` 包？——**消费方在自己包内写 HTTP 客户端**是全项目的跨包纪律（[00-需求分析与架构设计 §8]）：hr 线不 import open 包任何类，三件套全是 business 包自己的 `Hr` 前缀类 + 镜像 record（与 Da/Cs/Km 前缀平铺同一纪律）。三件套按"类名后缀定目录、非固定后缀按角色归目录"的包组织约定各就各位：门面 `HrOpenAgentClient` 以 `Client` 固定后缀落 `client/`；续期器 `HrCredentialRefresher` 是"凭证续期"角色而非编排，落 `credential/`；配置 `HrSdkProperties` 以 `Properties` 后缀落 `properties/`（Spring Boot 配置属性类的业界目录形态）。生产态它们整体搬进独立 jar `agent-sdk`（任意业务线引依赖即用——三个功能子目录随生产态整体打包，不影响部署物边界），学习态放在接入方所在包内演练全部分层——包边界已能表达"SDK 代码与业务代码是两个发布物"。
 
 **自动装配（生产态 jar 化的机制讲解）**是压垮最后一公里的一环：业务方连"创建客户端 Bean"都不用写——引依赖即得门面。这件事在 Spring Boot 里的标准机制是**自动配置类 + 注册文件**：
 
@@ -1597,7 +1601,7 @@ sequenceDiagram
 
 > 学习态无需转译：三段链路（hr→open→chat）全是 `Flux<ServerSentEvent<String>>` 同构透传；上表的价值在写真实 jar SDK 时——**线上协议是字符串世界，转译层是 SDK 的防腐层**。
 
-**✅ 立即验证**（`export DEMO05_HR_ACCESSOR_KEY=hr-ltk-2026` 已就位、应用重启后）：
+**✅ 立即验证**（`export DEMO05_HR_ACCESSOR_KEY=hr-ltk-2026` 已就位、应用重启后——考考 SDK 的成色："一天自助接入"到底是不是吹的）：
 
 ```bash
 # ① SDK 栈首条对话（hr 线的全部接入代码就是一份 yaml + 一个薄壳）
@@ -1838,7 +1842,7 @@ public class OpenAccessAdminController {
 }
 ```
 
-**✅ 立即验证**（应用带新 Bean 重启后）：
+**✅ 立即验证**（应用带新 Bean 重启后。验验金/银/铜到底是承诺还是口号——注入压力，看铜牌先降、金牌纹丝不动）：
 
 ```bash
 # ① 巡检三档参数（金/银/铜各一次——注意 GOLD 与 BRONZE 的差异位）
@@ -1983,7 +1987,7 @@ stateDiagram-v2
 
 > 「市场机制只是"有人来用"的一半：Golden Path、采纳度量与平台团队运营模式 → [附录 07-架构决策方法论/01-平台工程与组织采纳 §2-§4]」
 
-**✅ 立即验证**（评分闭环 + 计费对账，两条 curl 链）：
+**✅ 立即验证**（评分闭环 + 计费对账，两条 curl 链——先压评分看滑落，再跑流量对账本）：
 
 ```bash
 # ① 评分闭环：hr 轨对 hr.policy-qa 点踩 → 目录健康分滑落
@@ -2079,4 +2083,10 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=bu
 ### 7.1 本节核对（v10 痛点衔接）
 
 - 痛点与本篇一致：v10 只解决"商品化接入"（鉴权/目录/SLA/计费），演练仍是 v8 的季度手工剧本、扩容无容量模型；常态化演练与容量治理由 12 篇承接，SLA 的容量压力开关（步骤 6 `capacityPressure`）将由 12 篇的容量模型供给真实数据源。
+
+---
+
+## 变更史
+
+- 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
 
