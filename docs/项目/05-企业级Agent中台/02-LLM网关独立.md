@@ -346,12 +346,75 @@ data:[DONE]
 ```
 
 失败排查：502/连接被拒 → `DEEPSEEK_API_KEY` 无效或网络不通；404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）。
-
 ### 步骤 3：验签（伪凭证一律拒之门外）
 
 **战场进度 · 步骤 3/7**：**署门哨兵**上岗。有个时序要说破：签证窗口（步骤 4）还没开张，此刻谁手里都没有真通行证——所以本步只考哨兵的"三条死路"：格式不对、签名是编的、证已过期，一把都别想进门；"签了证能进门"的完整闭环，下一步马上接上。
 
 **为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `businessLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**业务线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，业务线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**它该住哪个目录**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器干的是同一张凭证的两面，所以一起住 `auth/`（目录名与类角色呼应）；错误体 `GatewayError` 则**不进 auth/**——它被透传与凭证两个端点共用作错误响应，"错误"语义属于网关全域而不是凭证域，所以单独住 `error/`（见下方该类块）。从本步起 `service/` 里的 LlmGatewayService 引用验签器就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
+
+哨兵上岗的第一行代码不在哨兵身上，而在编排主链——先改 `LlmGatewayService`（整类替换，★ 标注逐行指给你）：`proxy` 从"直发"改为"先验签再放行"。它引用的 `CredentialVerifier` 还不存在——红着，下一步补。
+
+`demo/demo05/gateway/service/LlmGatewayService.java` **整类替换为**（新增验签：`CredentialVerifier` 注入 + `proxy` 先验签再转发；其余与步骤 2 一致。SecurityException 不在 service 捕获——传播给 Controller 的 `@ExceptionHandler` 转 401。注意 import 区：验签器已落 `auth/` 子包，跨子包引用必须显式 import）：
+
+```java
+package demo.demo05.gateway.service;
+
+import demo.demo05.gateway.auth.CredentialVerifier;   // ★ 本步新增：验签器落 auth/ 角色目录，service 跨子包引用需显式 import
+
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
+import org.springframework.web.reactive.function.client.WebClient;
+
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+/**
+ * 网关核心业务（WebFlux，全链路非阻塞）。验签/收口/计量/路由在步骤 3/4/6/7 逐个长出。
+ */
+@Service
+public class LlmGatewayService {
+
+    /** 学习态固定上游（步骤 2）；步骤 7 由 ModelRouter 接管后删除。 */
+    private static final String UPSTREAM_CHAT = "https://api.deepseek.com/v1/chat/completions";
+
+    private final WebClient webClient;
+    private final CredentialVerifier credentialVerifier;   // ★ 本步修改：原为无——验签器注入（auth/ 角色域，步骤 2 骨架无此字段）
+
+    public LlmGatewayService(WebClient.Builder webClientBuilder,
+                             CredentialVerifier credentialVerifier) {   // ★ 本步修改：原为 (WebClient.Builder) 单参构造器——追加验签器入参
+        this.webClient = webClientBuilder.build();
+        this.credentialVerifier = credentialVerifier;   // ★ 本步新增
+    }
+
+    public Mono<ResponseEntity<Flux<DataBuffer>>> proxy(String authorization, Mono<String> body) {
+        String credential = authorization == null ? "" : authorization;
+        return body.flatMap(requestBody -> credentialVerifier.verify(credential)   // ★ 本步修改：原为 requestBody -> { 内联直发（步骤 2 无验签）——先验签再放行
+                .flatMap(bizLine -> passthrough(requestBody, authorization))   // ★ 本步新增：转发改道到独立 passthrough 方法（bizLine：步骤 7 模型路由才消费）
+        );
+    }
+
+    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody, String authorization) {
+        Flux<DataBuffer> upstream = webClient.post()
+                .uri(UPSTREAM_CHAT)
+                .headers(h -> {
+                    // 步骤 3 调用方递来的仍是供应商 Key（步骤 4 才换网关凭证），此处原样透传；
+                    // 步骤 4 收口：本行整方法替换为注入真实供应商 Key
+                    if (authorization != null) h.set("Authorization", authorization);
+                })
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(requestBody)
+                .retrieve()
+                .bodyToFlux(DataBuffer.class);
+        return Mono.just(ResponseEntity.ok()
+                .contentType(MediaType.TEXT_EVENT_STREAM)
+                .body(upstream));
+    }
+}
+```
+
+**被编译器推着补：哨兵本尊**。
 
 `demo/demo05/gateway/auth/CredentialVerifier.java`（角色目录：凭证验签落 `auth/`）：
 
@@ -415,75 +478,7 @@ public class CredentialVerifier {
 }
 ```
 
-`demo/demo05/gateway/error/GatewayError.java`（网关错误体：401 响应的 JSON 载荷，record 序列化生成，零手写 JSON。它被透传与凭证两个端点共用作错误响应——"错误"语义属于网关全域而不是凭证域，所以单独建 `error/` 目录，不塞进任何业务域目录）：
-
-```java
-package demo.demo05.gateway.error;
-
-/** 网关错误体（步骤 4 的凭证端点复用）。 */
-public record GatewayError(String error) {}
-// record 载荷经 Jackson 序列化生成响应 JSON——错误体也是契约，不手写字符串
-```
-
-`demo/demo05/gateway/service/LlmGatewayService.java` **整类替换为**（新增验签：`CredentialVerifier` 注入 + `proxy` 先验签再转发；其余与步骤 2 一致。SecurityException 不在 service 捕获——传播给 Controller 的 `@ExceptionHandler` 转 401。注意 import 区：验签器已落 `auth/` 子包，跨子包引用必须显式 import）：
-
-```java
-package demo.demo05.gateway.service;
-
-import demo.demo05.gateway.auth.CredentialVerifier;   // ★ 本步新增：验签器落 auth/ 角色目录，service 跨子包引用需显式 import
-
-import org.springframework.core.io.buffer.DataBuffer;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.stereotype.Service;
-import org.springframework.web.reactive.function.client.WebClient;
-
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-
-/**
- * 网关核心业务（WebFlux，全链路非阻塞）。验签/收口/计量/路由在步骤 3/4/6/7 逐个长出。
- */
-@Service
-public class LlmGatewayService {
-
-    /** 学习态固定上游（步骤 2）；步骤 7 由 ModelRouter 接管后删除。 */
-    private static final String UPSTREAM_CHAT = "https://api.deepseek.com/v1/chat/completions";
-
-    private final WebClient webClient;
-    private final CredentialVerifier credentialVerifier;   // ★ 本步修改：原为无——验签器注入（auth/ 角色域，步骤 2 骨架无此字段）
-
-    public LlmGatewayService(WebClient.Builder webClientBuilder,
-                             CredentialVerifier credentialVerifier) {   // ★ 本步修改：原为 (WebClient.Builder) 单参构造器——追加验签器入参
-        this.webClient = webClientBuilder.build();
-        this.credentialVerifier = credentialVerifier;   // ★ 本步新增
-    }
-
-    public Mono<ResponseEntity<Flux<DataBuffer>>> proxy(String authorization, Mono<String> body) {
-        String credential = authorization == null ? "" : authorization;
-        return body.flatMap(requestBody -> credentialVerifier.verify(credential)   // ★ 本步修改：原为 requestBody -> { 内联直发（步骤 2 无验签）——先验签再放行
-                .flatMap(bizLine -> passthrough(requestBody, authorization))   // ★ 本步新增：转发改道到独立 passthrough 方法（bizLine：步骤 7 模型路由才消费）
-        );
-    }
-
-    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody, String authorization) {
-        Flux<DataBuffer> upstream = webClient.post()
-                .uri(UPSTREAM_CHAT)
-                .headers(h -> {
-                    // 步骤 3 调用方递来的仍是供应商 Key（步骤 4 才换网关凭证），此处原样透传；
-                    // 步骤 4 收口：本行整方法替换为注入真实供应商 Key
-                    if (authorization != null) h.set("Authorization", authorization);
-                })
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(requestBody)
-                .retrieve()
-                .bodyToFlux(DataBuffer.class);
-        return Mono.just(ResponseEntity.ok()
-                .contentType(MediaType.TEXT_EVENT_STREAM)
-                .body(upstream));
-    }
-}
-```
+验签失败的 `SecurityException` 要在 Controller 层翻译成 401——给 `LlmGatewayController` 加异常处理器（整类替换）。它引用的错误体 `GatewayError` 还不存在。
 
 `demo/demo05/gateway/controller/LlmGatewayController.java` **整类替换为**（新增 `@ExceptionHandler`：SecurityException → 401 + GatewayError JSON；JSON 载荷由 record 经 Jackson 序列化，零手写字符串。注意 import 区：错误体落 `error/` 公共目录）：
 
@@ -534,6 +529,18 @@ public class LlmGatewayController {
 }
 ```
 
+**最后补错误体**——它被透传与凭证两个端点共用作错误响应，"错误"语义属于网关全域，所以单独住 `error/`。
+
+`demo/demo05/gateway/error/GatewayError.java`（网关错误体：401 响应的 JSON 载荷，record 序列化生成，零手写 JSON。它被透传与凭证两个端点共用作错误响应——"错误"语义属于网关全域而不是凭证域，所以单独建 `error/` 目录，不塞进任何业务域目录）：
+
+```java
+package demo.demo05.gateway.error;
+
+/** 网关错误体（步骤 4 的凭证端点复用）。 */
+public record GatewayError(String error) {}
+// record 载荷经 Jackson 序列化生成响应 JSON——错误体也是契约，不手写字符串
+```
+
 **考考哨兵的眼力**：拿三把假口令轮番闯门——歪格式的、编签名的、过期一千年的。三次 `401` 各带各的错误体 = 门禁纪律成立；返回 SSE 而不是 401 = 哨兵睡着了（异常处理器挂错了地方，看下方失败排查）。
 
 **✅ 立即验证**（拒绝三分支，全部真实可复现）：
@@ -564,56 +571,14 @@ curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat
 ```
 
 失败排查：500 而非 401 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`HMAC 初始化失败`）；返回 SSE 而非 401 → `@ExceptionHandler(SecurityException.class)` 没写在 LlmGatewayController 里（异常处理器只对所在 Controller 生效）。
-
 ---
-
 ### 步骤 4：凭证签发 + 密钥收口（供应商 Key 从此只活在网关）
 
 **战场进度 · 步骤 4/7**：**签证窗口**开张，**密电本入柜**——收口的最后一块拼图。从这一步起，军团手里的密电本全部作废：换通行证走签证窗口，出网请智囊由署里亲手装上真密电本。
 
 **为什么**（三问）：①`CredentialIssuer` + `CredentialController` 是干什么的？——前者用长期密钥换取 15 分钟短期凭证（验签逻辑与步骤 3 复用同一个 HMAC），后者把它暴露成 HTTP 端点。②为什么此刻需要？——密钥收口的最后一环：供应商 Key 从此只活在网关进程里，业务进程只持有短期凭证（泄漏窗口 ≤ 15 分钟）。**收口在本步一并完成**：签发上线后，Authorization 头的对外语义换成网关凭证，转发前必须替换成真实供应商 Key——否则真凭证透传给 DeepSeek 只会 401。③为什么这么写？——签发前对长期密钥同样做常量时间比较；TTL 是显式常量（15 分钟，ADR-007 权衡安全时效与签发开销）；学习态下这个 Controller 跑在本应用 8081 上，生产态随 gateway 包搬走——你 curl 它拿凭证、再拿凭证打网关，与生产态流程完全一致。
 
-`demo/demo05/gateway/auth/CredentialIssuer.java`（签发与验签是同一张凭证的两面，同落 `auth/` 目录——同包互引 `CredentialVerifier`，无需 import）：
-
-```java
-package demo.demo05.gateway.auth;
-
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-
-import org.springframework.stereotype.Component;
-
-import reactor.core.publisher.Mono;
-
-/** 签发网关私有凭证（15 分钟 TTL，ADR-007）。业务进程内存中永远没有供应商 Key。 */
-@Component
-public class CredentialIssuer {
-
-    private static final long TTL_MILLIS = 15 * 60 * 1000L;
-    private final CredentialVerifier verifier;
-
-    public CredentialIssuer(CredentialVerifier verifier) {
-        this.verifier = verifier;
-    }
-
-    public Mono<Credential> issue(String businessLine, String longTermKey) {
-        // 长期密钥同样常量时间比较：签发端点暴露在 HTTP 上，逐字节比较会泄漏"第几位对了"
-        String adminKey = System.getenv("GATEWAY_ADMIN_KEY");
-        if (adminKey == null
-                || !MessageDigest.isEqual(longTermKey.getBytes(StandardCharsets.UTF_8),
-                        adminKey.getBytes(StandardCharsets.UTF_8))) {
-            return Mono.error(new SecurityException("长期密钥错误"));
-        }
-        long expiresAt = System.currentTimeMillis() + TTL_MILLIS;
-        // 凭证 = payload(businessLine.expiry) + HMAC 签名：签名把身份与过期时间绑死，改任何一段都验不过
-        String payload = businessLine + "." + expiresAt;
-        return Mono.just(new Credential(payload + "." + verifier.sign(payload), expiresAt));
-    }
-
-    /** 签发结果：value 是给调用方的凭证串，expiresAt 供调用方安排提前换发。 */
-    public record Credential(String value, long expiresAt) {}
-}
-```
+签证窗口先开张——**端点先行**：`CredentialController`（长期密钥换通行证的 HTTP 入口）。它引用的签发器 `CredentialIssuer` 还不存在——红着，下一步补。
 
 `demo/demo05/gateway/controller/CredentialController.java`（端点薄壳落 `controller/`；签发器在 `auth/`、错误体在 `error/`，两处跨子包引用、import 显式。有了这个端点，你就能用 curl 直接做接口级配额测试与并发压测，对齐接口测试习惯）：
 
@@ -657,6 +622,52 @@ public class CredentialController {
     public record IssueRequest(String businessLine, String longTermKey) {}
 }
 ```
+
+**被推着补：签发器**。
+
+`demo/demo05/gateway/auth/CredentialIssuer.java`（签发与验签是同一张凭证的两面，同落 `auth/` 目录——同包互引 `CredentialVerifier`，无需 import）：
+
+```java
+package demo.demo05.gateway.auth;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+
+import org.springframework.stereotype.Component;
+
+import reactor.core.publisher.Mono;
+
+/** 签发网关私有凭证（15 分钟 TTL，ADR-007）。业务进程内存中永远没有供应商 Key。 */
+@Component
+public class CredentialIssuer {
+
+    private static final long TTL_MILLIS = 15 * 60 * 1000L;
+    private final CredentialVerifier verifier;
+
+    public CredentialIssuer(CredentialVerifier verifier) {
+        this.verifier = verifier;
+    }
+
+    public Mono<Credential> issue(String businessLine, String longTermKey) {
+        // 长期密钥同样常量时间比较：签发端点暴露在 HTTP 上，逐字节比较会泄漏"第几位对了"
+        String adminKey = System.getenv("GATEWAY_ADMIN_KEY");
+        if (adminKey == null
+                || !MessageDigest.isEqual(longTermKey.getBytes(StandardCharsets.UTF_8),
+                        adminKey.getBytes(StandardCharsets.UTF_8))) {
+            return Mono.error(new SecurityException("长期密钥错误"));
+        }
+        long expiresAt = System.currentTimeMillis() + TTL_MILLIS;
+        // 凭证 = payload(businessLine.expiry) + HMAC 签名：签名把身份与过期时间绑死，改任何一段都验不过
+        String payload = businessLine + "." + expiresAt;
+        return Mono.just(new Credential(payload + "." + verifier.sign(payload), expiresAt));
+    }
+
+    /** 签发结果：value 是给调用方的凭证串，expiresAt 供调用方安排提前换发。 */
+    public record Credential(String value, long expiresAt) {}
+}
+```
+
+**收口动作**：签发上线后，出网转发必须换成真实供应商 Key——`passthrough` 整方法替换。
 
 `demo/demo05/gateway/service/LlmGatewayService.java` 的 `passthrough` 方法**整方法替换为**（密钥收口：出网只带供应商 Key，调用方递来的凭证到此为止；`authorization` 参数随之删除——它已无消费方）：
 
@@ -723,9 +734,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
 ```
 
 失败排查：③ 502 → `DEEPSEEK_API_KEY` 未 export 或失效（此刻收口后的 Key 来源是它）；签发报 `HMAC 初始化失败` → `GATEWAY_CREDENTIAL_SECRET` 未 export。
-
 ---
-
 ### 步骤 5：业务侧接入（base-url 自环，零代码变更）
 
 **战场进度 · 步骤 5/7**：军团改道递电报。业务侧只换门牌号（base-url 指向院内军情处），一行 Java 不动——这一步跑通，开场故事里说的**拆分缝**就被你亲手验过了。
@@ -769,12 +778,49 @@ data:{"delta":"助手。"}
 ```
 
 失败排查：401 → 短期凭证过了 15 分钟 TTL（重签再 export 即可）；业务侧仍直连 DeepSeek（改 yaml 不生效）→ 检查缩进层级 `spring.ai.openai`。
-
 ### 步骤 6a：请求计数（归因标签从此有载体）
 
 **战场进度 · 步骤 6/7（上）**：**战报登记室**开张，先记最粗的一笔——每封电报一条计数，按业务线归因。归因标签从此有了载体（`GatewayContext`），"谁发的"不再是猜的。
 
 **为什么**（三问）：①`GatewayContext` 是干什么的？——一次网关调用要打上归因标签（业务线/模型/供应商），这个类把这些标签收敛到一个对象里，贯穿转发与计量全程。②为什么此刻需要？——v1 里 LLM 调用散在三处，没有统一归因载体；网关收口后所有调用经过同一个入口，才第一次"有地方"放这些标签。③为什么这么写？——普通 Web MVC 里可以用 ThreadLocal 存请求级状态，但 **WebFlux 铁律禁止 ThreadLocal**（一个 EventLoop 线程交替处理多个请求），所以用**显式参数传递**的不可变上下文对象，随调用链一路传下去。**它该住哪个目录**：归因标签载体是计量域的角色类——Context 这个名字不带 Controller/Service 那类约定后缀，就按它管的业务归进 `metrics/`（与 6b 的计量算子 `UsageMeter` 同住一处）。它虽同时被编排链与计量落账两处消费，但字段全是归因标签，语义上天生属于计量记账——目录跟着语义走，不跟着"谁在用"走。`model` 标签本步先不挂——路由落地（步骤 7）后以改写结果为准，届时追加。
+
+从入口开写：`chat` 方法加 `model` 归因兜底参数（整方法替换）。
+
+`demo/demo05/gateway/controller/LlmGatewayController.java` 的 `chat` 方法**整方法替换为**（新增 `model` 查询参数透传——OpenAI 协议的模型名在 body，这里仅作归因兜底）：
+
+```java
+    @PostMapping("/chat/completions")
+    public Mono<ResponseEntity<Flux<DataBuffer>>> chat(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestParam(value = "model", required = false) String model,   // ★ 本步新增：OpenAI 协议模型名在 body，此处 query model 仅作归因兜底参数
+            @RequestBody Mono<String> body) {
+        return gateway.proxy(authorization, model, body);   // ★ 本步修改：原为 gateway.proxy(authorization, body)——model 透传进网关
+    }
+```
+
+（import 补 `org.springframework.web.bind.annotation.RequestParam`。）
+
+端点多传的 `model` 要一路进 service——先补构造器（`MeterRegistry` 计数落账用）。
+
+`demo/demo05/gateway/service/LlmGatewayService.java` 的构造器块**整块替换为**（新增 `MeterRegistry` 字段与参数）：
+
+```java
+    private final WebClient webClient;
+    private final CredentialVerifier credentialVerifier;
+    private final MeterRegistry meterRegistry;   // ★ 本步新增：请求计数落账用（v2 版构造器无此字段）
+
+    public LlmGatewayService(WebClient.Builder webClientBuilder,
+                             CredentialVerifier credentialVerifier,
+                             MeterRegistry meterRegistry) {   // ★ 本步修改：原为 (WebClient.Builder, CredentialVerifier) 双参——追加 MeterRegistry
+        this.webClient = webClientBuilder.build();
+        this.credentialVerifier = credentialVerifier;
+        this.meterRegistry = meterRegistry;   // ★ 本步新增：MeterRegistry 装配进编排主类
+    }
+```
+
+（import 补 `io.micrometer.core.instrument.MeterRegistry`。）
+
+`proxy` 里先出场的是归因标签载体 `GatewayContext`——它还不存在，建它。
 
 `demo/demo05/gateway/metrics/GatewayContext.java`（归因标签是计量口径的一部分，放 `metrics/` 目录；6b 的 usage 计量算子 `UsageMeter` 也放这里——同管一摊计量记账的两个角色类同住）：
 
@@ -812,38 +858,6 @@ public final class GatewayContext {
     public void setResolvedModel(String resolvedModel) { this.resolvedModel = resolvedModel; }
 }
 ```
-
-`demo/demo05/gateway/controller/LlmGatewayController.java` 的 `chat` 方法**整方法替换为**（新增 `model` 查询参数透传——OpenAI 协议的模型名在 body，这里仅作归因兜底）：
-
-```java
-    @PostMapping("/chat/completions")
-    public Mono<ResponseEntity<Flux<DataBuffer>>> chat(
-            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @RequestParam(value = "model", required = false) String model,   // ★ 本步新增：OpenAI 协议模型名在 body，此处 query model 仅作归因兜底参数
-            @RequestBody Mono<String> body) {
-        return gateway.proxy(authorization, model, body);   // ★ 本步修改：原为 gateway.proxy(authorization, body)——model 透传进网关
-    }
-```
-
-（import 补 `org.springframework.web.bind.annotation.RequestParam`。）
-
-`demo/demo05/gateway/service/LlmGatewayService.java` 的构造器块**整块替换为**（新增 `MeterRegistry` 字段与参数）：
-
-```java
-    private final WebClient webClient;
-    private final CredentialVerifier credentialVerifier;
-    private final MeterRegistry meterRegistry;   // ★ 本步新增：请求计数落账用（v2 版构造器无此字段）
-
-    public LlmGatewayService(WebClient.Builder webClientBuilder,
-                             CredentialVerifier credentialVerifier,
-                             MeterRegistry meterRegistry) {   // ★ 本步修改：原为 (WebClient.Builder, CredentialVerifier) 双参——追加 MeterRegistry
-        this.webClient = webClientBuilder.build();
-        this.credentialVerifier = credentialVerifier;
-        this.meterRegistry = meterRegistry;   // ★ 本步新增：MeterRegistry 装配进编排主类
-    }
-```
-
-（import 补 `io.micrometer.core.instrument.MeterRegistry`。）
 
 `proxy` 方法**整方法替换为**（验签通过后先计数再放行）：
 
@@ -908,6 +922,50 @@ flowchart LR
     class STASH,BOOK ok
     class MISS warn
 ```
+
+编排先行：`passthrough` 整方法替换——响应体交给 `UsageMeter.wrap`。
+
+计量算子就位，编排类只剩包一层。`demo/demo05/gateway/service/LlmGatewayService.java` 的 `passthrough` 方法**整方法替换为**（追加 `GatewayContext ctx` 参数，响应体交给 `UsageMeter.wrap`——窥探/解析/落账的细节全部不进编排类）：
+
+```java
+    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody, GatewayContext ctx) {   // ★ 本步修改：原为 passthrough(String requestBody)（步骤 4 版无 ctx）——追加计量上下文参数，供 UsageMeter.wrap 落账用
+        Flux<DataBuffer> upstream = webClient.post()
+                .uri(UPSTREAM_CHAT)
+                .headers(h -> h.setBearerAuth(System.getenv("DEEPSEEK_API_KEY")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(requestBody)
+                .retrieve()
+                .bodyToFlux(DataBuffer.class);
+        return Mono.just(ResponseEntity.ok()
+                .contentType(MediaType.TEXT_EVENT_STREAM)
+                .body(usageMeter.wrap(upstream, ctx)));   // ★ 本步修改：原为 .body(upstream) 原样直推——响应体换成计量包装后的流
+    }
+```
+
+同时 `proxy` 中的调用点同步改为 `passthrough(requestBody, ctx)`（步骤 6a 的版本里已构造 ctx，只是传参多一项）。
+
+`demo/demo05/gateway/service/LlmGatewayService.java` 的构造器块**整块替换为**（新增 `UsageMeter` 字段与参数——计量算子随编排主链注入）：
+
+```java
+    private final WebClient webClient;
+    private final CredentialVerifier credentialVerifier;
+    private final MeterRegistry meterRegistry;
+    private final UsageMeter usageMeter;   // ★ 本步新增：流式 usage 计量算子（metrics/ 角色目录）
+
+    public LlmGatewayService(WebClient.Builder webClientBuilder,
+                             CredentialVerifier credentialVerifier,
+                             MeterRegistry meterRegistry,
+                             UsageMeter usageMeter) {   // ★ 本步修改：原为 (WebClient.Builder, CredentialVerifier, MeterRegistry) 三参——追加 UsageMeter
+        this.webClient = webClientBuilder.build();
+        this.credentialVerifier = credentialVerifier;
+        this.meterRegistry = meterRegistry;
+        this.usageMeter = usageMeter;   // ★ 本步新增：计量算子随编排主链装配
+    }
+```
+
+（import 补 `demo.demo05.gateway.metrics.UsageMeter`——计量算子落 metrics/ 角色目录，service 跨子包引用需显式 import；Jackson 与 Buffer 窥探相关的 import 全部随 `UsageMeter` 走，编排类本步**不需要**任何新增 Jackson import。）
+
+编排类引用的 `usageMeter` 字段还没有类型——计量算子登场（先搭骨架，三个私有方法随后补齐）。
 
 `demo/demo05/gateway/metrics/UsageMeter.java`（计量域算子类骨架：公开入口只有一个 `wrap`——把窥探/解析/落账全部收在自己身后）：
 
@@ -1013,46 +1071,6 @@ public class UsageMeter {
     }
 ```
 
-计量算子就位，编排类只剩包一层。`demo/demo05/gateway/service/LlmGatewayService.java` 的 `passthrough` 方法**整方法替换为**（追加 `GatewayContext ctx` 参数，响应体交给 `UsageMeter.wrap`——窥探/解析/落账的细节全部不进编排类）：
-
-```java
-    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody, GatewayContext ctx) {   // ★ 本步修改：原为 passthrough(String requestBody)（步骤 4 版无 ctx）——追加计量上下文参数，供 UsageMeter.wrap 落账用
-        Flux<DataBuffer> upstream = webClient.post()
-                .uri(UPSTREAM_CHAT)
-                .headers(h -> h.setBearerAuth(System.getenv("DEEPSEEK_API_KEY")))
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(requestBody)
-                .retrieve()
-                .bodyToFlux(DataBuffer.class);
-        return Mono.just(ResponseEntity.ok()
-                .contentType(MediaType.TEXT_EVENT_STREAM)
-                .body(usageMeter.wrap(upstream, ctx)));   // ★ 本步修改：原为 .body(upstream) 原样直推——响应体换成计量包装后的流
-    }
-```
-
-同时 `proxy` 中的调用点同步改为 `passthrough(requestBody, ctx)`（步骤 6a 的版本里已构造 ctx，只是传参多一项）。
-
-`demo/demo05/gateway/service/LlmGatewayService.java` 的构造器块**整块替换为**（新增 `UsageMeter` 字段与参数——计量算子随编排主链注入）：
-
-```java
-    private final WebClient webClient;
-    private final CredentialVerifier credentialVerifier;
-    private final MeterRegistry meterRegistry;
-    private final UsageMeter usageMeter;   // ★ 本步新增：流式 usage 计量算子（metrics/ 角色目录）
-
-    public LlmGatewayService(WebClient.Builder webClientBuilder,
-                             CredentialVerifier credentialVerifier,
-                             MeterRegistry meterRegistry,
-                             UsageMeter usageMeter) {   // ★ 本步修改：原为 (WebClient.Builder, CredentialVerifier, MeterRegistry) 三参——追加 UsageMeter
-        this.webClient = webClientBuilder.build();
-        this.credentialVerifier = credentialVerifier;
-        this.meterRegistry = meterRegistry;
-        this.usageMeter = usageMeter;   // ★ 本步新增：计量算子随编排主链装配
-    }
-```
-
-（import 补 `demo.demo05.gateway.metrics.UsageMeter`——计量算子落 metrics/ 角色目录，service 跨子包引用需显式 import；Jackson 与 Buffer 窥探相关的 import 全部随 `UsageMeter` 走，编排类本步**不需要**任何新增 Jackson import。）
-
 **ADR-006**：usage 以流式尾包帧为准；断连拿不到 usage 时记"计量丢失"事件并告警——**不做估算兜底**（估算数据进入财务报表后无法审计）。gen_ai 语义约定详见 [教程 02-SpringAI核心机制/04-结构化输出 §gen_ai 语义约定详解] 与 [教程 03-React前端与AgenticUI/03-Agentic-UI设计 §Token 计量指标体系]；`UsageMeter` 的嵌套 `Usage` record 只归因 input/output，若需把前缀缓存命中纳入成本归因，可对接 Spring AI 的 `org.springframework.ai.chat.metadata.Usage`（`getCacheReadInputTokens()/getCacheWriteInputTokens()`）。
 
 **考考登记室的细账**：完整跑完一轮，账上有没有 prompt/completion 两个数？再故意中途 Ctrl+C——丢掉的那笔，它记不记"战报遗失"？
@@ -1091,6 +1109,38 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=bus
 **战场进度 · 步骤 7/7**：收官——**译电房**开张。译电簿（路由表）按业务线定智囊：从此"给数据线换便宜模型" = 译电簿改一行，三个军团代码一行不动。这也是署衙的最后一间房，至此满编。
 
 **为什么**（三问）：①`ModelRoute`/`ModelRouter` 是干什么的？——前者是"一次路由决策的结果"（供应商、模型名、端点、密钥四元组）；后者是决策器，按业务线查路由表。②为什么此刻需要？——痛点三"供应商锁定"：v1 各模块写死 DeepSeek；有了路由表，"给数据线换便宜模型"变成改一行配置。③为什么这么写？——路由表放在 `AtomicReference<Map>` 里整体替换而不是逐项改：读侧永远拿到一致的完整快照（不会读到改了一半的路由表）；`applyRoutes` 的注释预告了 v3 控制面下发——这里就是 03 篇控制面 HTTP 下发路由表的落点。**它该住哪个目录**：路由是独立于编排的决策角色，两类一起住 `route/` 目录（同包互引，无需 import）；`service/` 的编排主类消费它们时跨子包 import（见本步 LlmGatewayService 改造）。
+
+`proxy` 整方法替换先行——请求体缓冲一次、路由决策、计数挂 model 标签、转发改道；它引用的路由类与构造器字段随后逐个补上。
+
+`proxy` 方法**整方法替换为**（请求体缓冲一次：改写 model 字段需要完整 body——响应仍是 SSE 流，不缓冲）：
+
+```java
+    public Mono<ResponseEntity<Flux<DataBuffer>>> proxy(String authorization, String requestedModel,
+                                                        Mono<String> body) {
+        GatewayContext ctx = GatewayContext.from(authorization, requestedModel);
+        return body.flatMap(requestBody -> credentialVerifier.verify(ctx.credential())
+                .flatMap(bizLine -> {
+                    ctx.setBusinessLine(bizLine);
+                    // ① 路由：按业务线查路由表（v2 本地表；v3 起控制面下发）
+                    ModelRoute route = modelRouter.resolve(bizLine, ctx.requestedModel());   // ★ 本步新增：路由决策（supplier/model/endpoint/key 四元组）
+                    ctx.setResolvedModel(route.modelName());   // ★ 本步新增：归因标签 model 以路由改写结果为准
+                    // ② 计数：model 标签本步挂上（以路由改写结果为准）
+                    meterRegistry.counter("gateway.llm.requests",
+                            "business_line", bizLine,
+                            "model", route.modelName(),   // ★ 本步新增：计数 model 标签——6a 版无此一行
+                            "supplier", route.supplier())   // ★ 本步修改：原为 "supplier","deepseek" 写死——供应商随路由走
+                            .increment();
+                    // ③ 转发：注入真实供应商密钥（业务侧永远拿不到）
+                    return Mono.just(ResponseEntity.ok()   // ★ 本步修改：原为单参 passthrough(requestBody)（本步方法已删除）——响应体在新方法里经路由改写 + 计量包装后返回
+                            .contentType(MediaType.TEXT_EVENT_STREAM)
+                            .body(usageMeter.wrap(
+                                    fetchUpstream(route, rewriteModel(requestBody, route.modelName())),
+                                    ctx)));
+                }));
+    }
+```
+
+`proxy` 引用的 `ModelRouter` 还不存在——路由两类登场。
 
 `demo/demo05/gateway/route/ModelRoute.java`：
 
@@ -1147,7 +1197,7 @@ public class ModelRouter {
 
 > **初学者实操提示**：路由表里的 `vllm/internal-chat`（数据线走内部自建模型）是生产态的示例。你本地多半没有 vLLM——学习态把 `da` 那行改成 DeepSeek 或另一个你真实持有 Key 的供应商即可（比如把 `endpoint` 换成 `https://api.deepseek.com/v1`、`modelName` 换成 `deepseek-chat`、`keyEnvVar` 保持 `DEEPSEEK_API_KEY`）。路由表的结构与替换机制才是知识点，表内容随你的真实资源而定。
 
-`demo/demo05/gateway/service/LlmGatewayService.java` **最终改造**，按序三块（构造器块整块替换 → `proxy` 整方法替换 → 类内追加两个方法；同时**删除** `UPSTREAM_CHAT` 常量与 `passthrough` 方法——固定上游被路由接管；`usageMeter.wrap` 的调用点随 `proxy` 替换同步更新，6b 的计量能力不回退）：
+`demo/demo05/gateway/service/LlmGatewayService.java` **最终改造**，按序四块（`proxy` 整方法替换 → 路由两类补建 → 构造器块整块替换 → 类内追加两个方法；同时**删除** `UPSTREAM_CHAT` 常量与 `passthrough` 方法——固定上游被路由接管；`usageMeter.wrap` 的调用点随 `proxy` 替换同步更新，6b 的计量能力不回退）：
 
 构造器块**整块替换为**（新增 `ObjectMapper` 与 `ModelRouter` 字段与参数——前者供 `rewriteModel` 改写请求体，后者是路由决策器；6b 起尾帧解析归 `UsageMeter`，编排类到本步才第一次需要 Jackson）：
 
@@ -1175,34 +1225,6 @@ public class ModelRouter {
 ```
 
 （import 补 `demo.demo05.gateway.route.ModelRouter` 与 `demo.demo05.gateway.route.ModelRoute`——路由两类落 route/ 角色目录，service 跨子包引用需显式 import；另补 `tools.jackson.databind.ObjectMapper`、`tools.jackson.databind.JsonNode`、`tools.jackson.core.JacksonException`——Jackson 三件在本步才进编排类。）
-
-`proxy` 方法**整方法替换为**（请求体缓冲一次：改写 model 字段需要完整 body——响应仍是 SSE 流，不缓冲）：
-
-```java
-    public Mono<ResponseEntity<Flux<DataBuffer>>> proxy(String authorization, String requestedModel,
-                                                        Mono<String> body) {
-        GatewayContext ctx = GatewayContext.from(authorization, requestedModel);
-        return body.flatMap(requestBody -> credentialVerifier.verify(ctx.credential())
-                .flatMap(bizLine -> {
-                    ctx.setBusinessLine(bizLine);
-                    // ① 路由：按业务线查路由表（v2 本地表；v3 起控制面下发）
-                    ModelRoute route = modelRouter.resolve(bizLine, ctx.requestedModel());   // ★ 本步新增：路由决策（supplier/model/endpoint/key 四元组）
-                    ctx.setResolvedModel(route.modelName());   // ★ 本步新增：归因标签 model 以路由改写结果为准
-                    // ② 计数：model 标签本步挂上（以路由改写结果为准）
-                    meterRegistry.counter("gateway.llm.requests",
-                            "business_line", bizLine,
-                            "model", route.modelName(),   // ★ 本步新增：计数 model 标签——6a 版无此一行
-                            "supplier", route.supplier())   // ★ 本步修改：原为 "supplier","deepseek" 写死——供应商随路由走
-                            .increment();
-                    // ③ 转发：注入真实供应商密钥（业务侧永远拿不到）
-                    return Mono.just(ResponseEntity.ok()   // ★ 本步修改：原为单参 passthrough(requestBody)（本步方法已删除）——响应体在新方法里经路由改写 + 计量包装后返回
-                            .contentType(MediaType.TEXT_EVENT_STREAM)
-                            .body(usageMeter.wrap(
-                                    fetchUpstream(route, rewriteModel(requestBody, route.modelName())),
-                                    ctx)));
-                }));
-    }
-```
 
 类内**追加**两个方法（`fetchUpstream` 接管转发、`rewriteModel` 承担模型名改写；`UPSTREAM_CHAT` 常量与 `passthrough` 方法在本步**整体删除**）：
 
@@ -1264,7 +1286,6 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 失败排查：502 → 供应商 endpoint/Key 环境变量名与 `RouteSpec.keyEnvVar` 不一致；model 标签仍为空 → proxy 没换到带 `requestedModel` 参数的新签名或 `setResolvedModel` 漏调。
 
 **一问自查**：路由表为什么用 `AtomicReference` 整表替换，而不是逐项改？（答不上 → 回看步骤 7 三问：读侧永远拿到一致的完整快照，不会读到改了一半的表——这也是 v3 控制面下发的落点）
-
 ## 5. 学习态 → 生产态迁移清单
 
 步骤流里每一步的代码与生产态逐字节相同——搬家那天最重的体力活，是改配置里的门牌号。拆分只有五个动作：
@@ -1347,6 +1368,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 
 ## 变更史
 
+- 2026-10-01 步骤内特性驱动重排（铁律六之二整改，2026-10-01 用户裁定"步骤内也要入口先行"）：步骤 3/4/6a/6b/7 代码块顺序反转为"入口先行 → 被编译器推着补依赖"（3：Service 整类替换→Verifier→Controller 替换→GatewayError；4：CredentialController→CredentialIssuer→passthrough 收口；6a：chat 方法替换→构造器→GatewayContext→proxy；6b：passthrough 替换→构造器→UsageMeter 骨架→三私有方法；7：proxy 替换→路由两类→构造器→追加两方法，导语"按序三块"改四块），每处补"缺什么下一步补什么"衔接句。技术层零回退：全部代码块（含 36 处 ★ 标注）/curl/预期输出/时序图逐字节不变，双自检 0 发现
 - 2026-09-28 生动化改版（重档·场景故事档位，主线题材：军事战争宇宙——参谋部与前线）：新增 §1.1 军情处交接仪式故事章（角色对照表 + 核心转念"署设营内，军令异门——今天绕的一跳，就是明天拆分时省下的全部" + 开场全景 Mermaid 横版图 + 类比失效声明）与步骤 6b 窥探分支图（中段补图，S21）；定位块术语律瘦身 + 时长预告（7 步 8 验）；§1 痛点行与 §8 痛点症状句化；步骤流节拍化（8 处战场进度锚点 + 8 处考考它场景句 + 7 处一问自查 + 步骤 6b 金注释上提，S11/S16/S18）；篇末三件套（金句/自测 5 问/下一钩子，S17），原四处"本节核对"按 S08 并入一问自查。技术层零回退：代码块（含 36 处 ★ 标注）/curl/预期输出原文/文件路径标注/验收表/ADR 卡/交叉引用锚点与改版前逐字节一致。特性驱动排序核验（铁律六之二）：7 步（6a/6b）顺序合格未重排——透传入口先行，验签/签发/计量/路由只在各自步骤出现，actuator 基建随第一个计量特性引入（步骤 1），无"基建开步"与"组件分层铺"；步骤切分维持原状，仅补场景归属标注（进度锚点）与本核验条目。
 - 三条痛点均能由 03 篇 Control Plane 解答（配置集中/版本化/灰度）；`applyRoutes` 路由表写入点（步骤 7）就是控制面下发路由表的落点。
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
