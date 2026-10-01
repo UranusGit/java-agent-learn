@@ -2,7 +2,7 @@
 
 > **定位**：中台从"三业务线定制承接"转向"能力商品化"——业务线**自助接入**（声明式配置 + SDK 风格客户端，接入周期从两周压到一天）、能力**目录化**（API 市场：有什么能力、SLA 几级、怎么计费、评分如何）、对外**受控开放**（开放网关：API Key / 短期开放凭证双轨）。v3 的注册中心、v6 的配额归因在本迭代被重新组装成"市场"。本篇遵循全项目「学习态」口径（[00-需求分析与架构设计 §3.1]）：生产态的双新增（独立进程 **open-gateway** + 独立依赖 jar **agent-sdk**）在学习态落为**同一个 `demo.demo05` 工程里的 `open/` 包**（组件级一级包，包内 `controller/` + `filter/` + `registry/` + `accessor/` + `catalog/` + `service/` + `config/` 功能目录一级平铺，按**"类名后缀定目录"的包组织约定**分两层组织：第一层固定后缀即目录——`*Service` 收 `service/`（编排主类 `OpenCapabilityService` + 凭证签发 `OpenCredentialService`）、`*Registry` 收 `registry/`（`AccessorRegistry`）、`*Filter` 收 `filter/`（`ApiKeyAuthWebFilter`）；第二层非固定后缀角色类按语义域聚合——`accessor/`（身份 `Accessor`）、`catalog/`（市场货架 `CapabilityCard` + `CapabilityDirectory`）。同进程 8081，路由 `/demo05/open/**`）与 **business 包新增的 `Hr` 前缀 SDK 风格客户端类**（平铺进既有功能目录并新增 `client/`/`credential/`/`properties/` 角色目录：门面 `HrOpenAgentClient` 落 `client/`、续期器 `HrCredentialRefresher` 落 `credential/`、声明式配置 `HrSdkProperties` 落 `properties/`，与 Da/Cs/Km 同一前缀纪律；生产态 = 独立 jar agent-sdk，学习态不造 jar，自动装配机制完整讲解见步骤 5）。**SDK 门面 / 凭证续期 / SLA 策略 / 开放网关鉴权代码完整可手写（一行不省略）**；OAuth 轨保留概念讲解并按铁律 0 标注（本地仓库未下载相关 jar，不得写成真实 API）。
 >
-> **本篇组织 = 步骤流**：7 个步骤，每步一小段代码（单块 ≤50 行）+ `✅ 立即验证`（完整 curl / 日志 grep + 预期输出原文 + 一行失败排查）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现；已有类的增量演化（如 `AccessorRegistry` 随轨道逐次加方法）都显式标注"本步新增"。**跨"微服务"包通信一律 HTTP**（open → toolhub/gateway/platform 全部走对方 controller 端点，消费方在自己 service 层写 WebClient + 镜像 record，包间零 Java 依赖）。
+> **本篇组织 = 步骤流**：7 个步骤，每步一小段代码（单块 ≤50 行）+ `✅ 立即验证`（完整 curl / 日志 grep + 预期输出原文 + 一行失败排查）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现；已有类的增量演化（如 `AccessorRegistry` 随轨道逐次加方法）都显式标注"本步新增"。**跨"微服务"包通信一律 HTTP**（open → toolhub/gateway/platform 全部走对方 controller 端点，消费方用声明式 `@HttpExchange` 客户端接口 + 镜像 record，包间零 Java 依赖）。
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/11-安全与权限控制 §API Key 与 OAuth]、[教程 04-企业级架构主干/00-管控分离架构 §控制面职责]、[教程 04-企业级架构主干/06-多租户隔离与资源治理 §配额分级]；凭证链前置见 [02-LLM网关独立.md 步骤 3/4]，目录前置见 [04-工具服务化与注册中心.md 步骤 1a]，受信头链路见 [06-业务线隔离与资源治理.md 步骤 2]」
 
@@ -112,21 +112,30 @@ demo.demo05
 │   ├── service/                             # 第一层：*Service 固定后缀收口——开放网关两个服务类
 │   │   ├── OpenCapabilityService.java       # 步骤 3：开放编排主类（订阅/目录校验 → 凭证交换 → SSE 透传）
 │   │   └── OpenCredentialService.java       # 步骤 4：开放凭证编解码与签发（HMAC，密钥/格式/TTL 与 v2 凭证链同源）
+│   ├── client/                              # 第一层：*Client 固定后缀即目录——跨包声明式 HTTP 接口（@HttpExchange）
+│   │   ├── ToolhubProbeClient.java          # 步骤 2：注册中心存在性探针（open → toolhub，Mono<Void> 404 映射语义）
+│   │   ├── GatewayCredentialClient.java     # 步骤 3：凭证签发接口（open → gateway，镜像 record 随接口走）
+│   │   └── PlatformChatClient.java          # 步骤 3：平台对话 SSE 接口（open → platform，@RequestHeader 带凭证）
 │   └── config/                              # 第一层：本包装配（每"微服务"包自带 config，无根级组装根）
 │       ├── OpenAccessConfig.java            # 步骤 1：接入方登记种子（partner-x）→ 4 整方法替换追加 hr 登记
-│       └── OpenCatalogConfig.java           # 步骤 2：目录上架种子（7 张卡）+ 观测示意值注入
+│       ├── OpenCatalogConfig.java           # 步骤 2：目录上架种子（7 张卡）+ 观测示意值注入
+│       └── OpenClientConfig.java            # 步骤 3：三个客户端接口集中装配（WebClientAdapter，唯一知道对端在哪）
 ├── business/                                # 业务线包（Da/Cs/Km 声明类 + 公共宿主已有，Hr 前缀类本篇平铺进既有功能目录——不建 hr 子包）
 │   ├── controller/                          # 第一层：业务线 HTTP 壳（Da/Cs/Km 无独立 Controller——公共宿主 LineToolController 泛化承接；hr 走 SDK 门面才需专属薄壳，/demo05/business/hr/**）
 │   │   └── HrAssistantController.java       # 步骤 5：hr 薄壳（chat/catalog）→ 7 类内追加 feedback
-│   ├── client/                              # 第一层：*Client 固定后缀即目录——SDK 对话门面（生产态 = agent-sdk jar）
-│   │   └── HrOpenAgentClient.java           # 步骤 5：门面主体（chat/catalog/启动自检）→ 7 类内追加 feedback
+│   ├── client/                              # 第一层：*Client 固定后缀即目录——SDK 门面 + 跨包声明式 HTTP 接口（@HttpExchange）
+│   │   ├── HrOpenAgentClient.java           # 步骤 5：门面主体（chat/catalog/启动自检）→ 7 类内追加 feedback（HTTP 细节已下沉 OpenGatewayApi）
+│   │   ├── OpenGatewayApi.java              # 步骤 5：开放网关对话/目录声明式接口（SSE 流直通）
+│   │   └── OpenCredentialApi.java           # 步骤 4：换证声明式接口（同步——启动线程/守护线程专用）
 │   ├── credential/                          # 第二层·凭证续期域：SDK 侧短期开放凭证自动续期
 │   │   └── HrCredentialRefresher.java       # 步骤 4：10 分钟主动换证（daemon 调度线程 + AtomicReference 原子替换）
 │   ├── properties/                          # 第一层：*Properties 固定后缀即目录——声明式接入配置
 │   │   └── HrSdkProperties.java             # 步骤 4：声明式接入配置 record（demo05.business.hr.sdk.*，紧凑构造器缺省归一）
 │   ├── service/                             # 第一层：公共宿主编排类（LineToolService/LinePublishService，[01-最小Demo搭建.md] 建；本篇 Hr 类零改动、不进此目录）
 │   └── config/                              # 第一层：本包装配
-│       └── HrSdkConfig.java                 # 步骤 4：@EnableConfigurationProperties 启用声明式配置绑定
+│       ├── HrSdkConfig.java                 # 步骤 4：@EnableConfigurationProperties 启用声明式配置绑定
+│       ├── OpenGatewayClientConfig.java     # 步骤 5：对话/目录客户端装配（WebClientAdapter，HR_OPEN_BASE_URL 可配）
+│       └── OpenCredentialClientConfig.java  # 步骤 4：换证客户端装配（RestClientAdapter 同步）
 └── controlplane/                            # 控制面包（03 篇建的组件级一级包，本篇增补 SLA 分级三件）
     ├── sla/                                 # 第二层·SLA 策略域：SLA 三档与映射策略（把档位翻译成既有机制参数）
     │   ├── SlaTier.java                     # 步骤 6：SLA 三档枚举（GOLD/SILVER/BRONZE）
@@ -457,8 +466,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import demo.demo05.open.client.ToolhubProbeClient;
+
 import org.springframework.stereotype.Service;
-import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import reactor.core.publisher.Flux;
@@ -480,7 +490,13 @@ public class CapabilityDirectory {
 
     private final Map<String, CardMeta> metas = new ConcurrentHashMap<>();   // 两表并行：元数据与统计生命周期不同（市场维护 vs 观测刷新）
     private final Map<String, MarketStats> stats = new ConcurrentHashMap<>();
-    private final WebClient http = WebClient.create("http://localhost:8081");   // 自环直查 toolhub：生产态换 registry-service 地址
+    // ★ 本步修改：原为 WebClient.create("http://localhost:8081") 内联字段——换注入的声明式客户端（跨包通信一律 @HttpExchange，装配在 OpenClientConfig）
+    private final ToolhubProbeClient toolhub;
+
+    // ★ 本步新增：探针客户端构造注入（原无构造器，字段内联自建）
+    public CapabilityDirectory(ToolhubProbeClient toolhub) {
+        this.toolhub = toolhub;
+    }
 
     /** config 装配专用：上架种子。 */
     public void seed(Map<String, CardMeta> seed) {
@@ -492,6 +508,32 @@ public class CapabilityDirectory {
         stats.putAll(fresh);
     }
 ```
+
+`CapabilityDirectory` 注入的 `ToolhubProbeClient` 还不存在——open → toolhub 的**声明式存在性探针**（`@HttpExchange`）：开放包不 import toolhub 任何类，目录判定权移交只过 HTTP 契约。
+
+`demo/demo05/open/client/ToolhubProbeClient.java`（绿地类）：
+
+```java
+package demo.demo05.open.client;
+
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.service.annotation.GetExchange;
+
+import reactor.core.publisher.Mono;
+
+/**
+ * 注册中心探针客户端：open → toolhub 的声明式 HTTP 接口（ADR-031 判定权移交的通道）。
+ * 只要状态码不要体：Mono<Void> 空完成 = 200，404 由代理原样抛 NotFound 给消费方映射业务语义。
+ */
+public interface ToolhubProbeClient {
+
+    /** 探测一个工具是否在注册中心目录（404 = 无此物）。 */
+    @GetExchange("/demo05/toolhub/tools/{id}")
+    Mono<Void> toolExists(@PathVariable String id);
+}
+```
+
+（装配集中在 `open/config/OpenClientConfig`——本篇三个客户端接口共用一处，见 `OpenCapabilityService` 三件套之后。）
 
 `demo/demo05/open/catalog/CapabilityDirectory.java`（下半：目录读路径——同一类的成员方法。`market()`/`contains()` 返回 `Mono`——TOOL 型存在性要过一次 HTTP，同步方法在 WebFlux 里会 block EventLoop，必须响应式）：
 
@@ -516,10 +558,9 @@ public class CapabilityDirectory {
             return Mono.just(true);
         }
         // 单查端点判定：404 映射 false（业务"无此物"）；连接拒绝走异常 fail-closed（注册中心挂了市场不误报有货）
-        return http.get().uri("/demo05/toolhub/tools/{id}", capabilityId)
-                .retrieve()
-                .toBodilessEntity()   // 只要状态码不要体：存在性判定只关心 200/404
-                .map(resp -> true)
+        // ★ 本步修改：原为 http.get().uri(...).retrieve().toBodilessEntity().map(resp -> true)... 手写调用链——换接口方法调用
+        return toolhub.toolExists(capabilityId)
+                .thenReturn(true)   // Mono<Void> 空完成 = 200：映射为存在
                 .onErrorResume(WebClientResponseException.NotFound.class, e -> Mono.just(false));
     }
 
@@ -744,7 +785,7 @@ public class OpenGatewayController {
 
 **被推着补：开放执行体**——契约与依赖、编排入口、三个私有方法，三段按序抄。
 
-`demo/demo05/open/service/OpenCapabilityService.java`（上半：契约与依赖——请求契约、对 platform 与 gateway 的镜像 record、WebClient。单类直写无接口；它是开放网关的**编排主类**，与回迁的 `OpenCredentialService` 同收 `service/`（`*Service` 固定后缀即目录）；目录/登记/鉴权组件已按角色落 `catalog/`、`registry/`、`accessor/`、`filter/`，本类跨目录 import 它们）：
+`demo/demo05/open/service/OpenCapabilityService.java`（上半：契约与依赖。单类直写无接口；它是开放网关的**编排主类**，与回迁的 `OpenCredentialService` 同收 `service/`（`*Service` 固定后缀即目录）；目录/登记/鉴权组件已按角色落 `catalog/`、`registry/`、`accessor/`、`filter/`，本类跨目录 import 它们。对 platform/gateway 的调用收进两个声明式客户端接口——镜像 record 随各自的接口走，本类不再持有 WebClient）：
 
 ```java
 package demo.demo05.open.service;
@@ -753,13 +794,12 @@ import java.util.List;
 
 import demo.demo05.open.accessor.Accessor;
 import demo.demo05.open.catalog.CapabilityDirectory;
+import demo.demo05.open.client.GatewayCredentialClient;
+import demo.demo05.open.client.PlatformChatClient;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Service;
-import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.server.ResponseStatusException;
 
 import reactor.core.publisher.Flux;
@@ -782,20 +822,18 @@ public class OpenCapabilityService {
         }
     }
 
-    /** platform 对话端点（ChatController）的请求体镜像（字段与 [01-最小Demo搭建.md 步骤 5] ChatRequest 对齐）。 */
-    record ChatRequestBody(String businessLine, String sessionId, String userId,
-                           String message, List<String> enabledTools) {}
-
-    /** gateway 凭证端点的请求/响应镜像（[02-LLM网关独立.md 步骤 4] CredentialController 契约）。 */
-    record CredentialIssueRequest(String businessLine, String longTermKey) {}
-
-    record GatewayCredential(String value, long expiresAt) {}   // 镜像三件套之三：字段与被调方契约逐字对齐（不 import 对方类）
-
     private final CapabilityDirectory directory;
-    private final WebClient http = WebClient.create("http://localhost:8081");   // 自环直调 platform/gateway：生产态换独立服务地址
+    // ★ 本步修改：原为 WebClient.create("http://localhost:8081") 内联字段——换注入的两个声明式客户端（装配在 OpenClientConfig）
+    private final GatewayCredentialClient gateway;
+    private final PlatformChatClient platform;
 
-    public OpenCapabilityService(CapabilityDirectory directory) {
+    // ★ 本步修改：原单参构造器——追加两个跨包客户端
+    public OpenCapabilityService(CapabilityDirectory directory,
+                                 GatewayCredentialClient gateway,
+                                 PlatformChatClient platform) {
         this.directory = directory;
+        this.gateway = gateway;
+        this.platform = platform;
     }
 ```
 
@@ -834,31 +872,26 @@ public class OpenCapabilityService {
     }
 
     /** ② 凭证交换：mappedLine → 内部短期凭证（管理密钥来自环境变量，硬性规则 9）。 */
-    private Mono<GatewayCredential> issueInternalCredential(String mappedLine) {
-        return http.post().uri("/demo05/gateway/credentials")
-                .contentType(MediaType.APPLICATION_JSON)
-                // 管理密钥现场从环境变量读：不落字段、不进日志
-                .bodyValue(new CredentialIssueRequest(mappedLine, System.getenv("GATEWAY_ADMIN_KEY")))
-                .retrieve()
-                .bodyToMono(GatewayCredential.class);   // 镜像 record 接响应：字段对齐 02 篇签发契约
+    private Mono<GatewayCredentialClient.GatewayCredential> issueInternalCredential(String mappedLine) {
+        // ★ 本步修改：原为 http.post().uri(...).contentType(...).bodyValue(...).retrieve().bodyToMono(...) 手写调用链——换接口方法调用
+        return gateway.issue(new GatewayCredentialClient.CredentialIssueRequest(
+                mappedLine, System.getenv("GATEWAY_ADMIN_KEY")));   // 管理密钥现场从环境变量读：不落字段、不进日志
     }
 
     /** ③ 透传：Bearer 内部凭证 + 接入方前缀改写，SSE 流原样返回（delta 载荷不解析——网关是协议转发层）。 */
     private Flux<ServerSentEvent<String>> forward(Accessor accessor, OpenChatRequest request,
-                                                  GatewayCredential credential) {
-        return http.post().uri("/demo05/chat")
+                                                  GatewayCredentialClient.GatewayCredential credential) {
+        // ★ 本步修改：原为 http.post().uri(...).headers(...).bodyValue(...).retrieve().bodyToFlux(...) 手写调用链——换接口方法调用
+        return platform.chat(
                 // 内部凭证放 Authorization：对内这就是一次普通平台调用（06 篇验签链自动生效）
-                .headers(h -> h.setBearerAuth(credential.value()))
-                .contentType(MediaType.APPLICATION_JSON)
-                // 会话键/用户键带接入方前缀：多接入方共用内部线时不串会话（06 篇 ns 隔离的开放版）
-                .bodyValue(new ChatRequestBody(
+                "Bearer " + credential.value(),
+                new PlatformChatClient.ChatRequestBody(
                         accessor.mappedLine(),
+                        // 会话键/用户键带接入方前缀：多接入方共用内部线时不串会话（06 篇 ns 隔离的开放版）
                         accessor.accessorId() + ":" + request.sessionId(),
                         accessor.accessorId() + ":" + request.userId(),
                         request.message(),
-                        enabledTools(request)))
-                .retrieve()
-                .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {});
+                        enabledTools(request)));
     }
 
     /** 只有 TOOL 型能力进入 enabledTools（CHAT/RETRIEVAL 是编目概念，不直接变工具参数）。 */
@@ -866,6 +899,120 @@ public class OpenCapabilityService {
         return request.capabilities().stream()
                 .filter(directory::isToolType)   // 能力 ≠ 工具：CHAT/RETRIEVAL 由对话编排间接消费
                 .toList();
+    }
+}
+```
+
+`OpenCapabilityService` 注入的两个客户端接口还不存在——镜像 record 随各自的接口走（契约跟着消费它的客户端，不再散落在编排类体内）。
+
+`demo/demo05/open/client/GatewayCredentialClient.java`（绿地类：open → gateway 凭证签发的声明式接口）：
+
+```java
+package demo.demo05.open.client;
+
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.service.annotation.PostExchange;
+
+import reactor.core.publisher.Mono;
+
+/**
+ * 网关凭证客户端：open → gateway 凭证端点的声明式 HTTP 接口。
+ * 嵌套镜像 record 字段与 [02-LLM网关独立.md 步骤 4] CredentialController 契约逐字对齐（不 import 对方类）。
+ */
+public interface GatewayCredentialClient {
+
+    /** gateway 凭证端点的请求/响应镜像。 */
+    record CredentialIssueRequest(String businessLine, String longTermKey) {}
+
+    /** 镜像三件套之三：字段与被调方契约逐字对齐（不 import 对方类）。 */
+    record GatewayCredential(String value, long expiresAt) {}
+
+    /** 以管理密钥换一条业务线内部短期凭证（Token Exchange 的换取半程）。 */
+    @PostExchange("/demo05/gateway/credentials")
+    Mono<GatewayCredential> issue(@RequestBody CredentialIssueRequest request);
+}
+```
+
+`demo/demo05/open/client/PlatformChatClient.java`（绿地类：open → platform 对话端点的声明式 SSE 接口）：
+
+```java
+package demo.demo05.open.client;
+
+import java.util.List;
+
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.service.annotation.PostExchange;
+
+import reactor.core.publisher.Flux;
+
+/**
+ * 平台对话客户端：open → platform /demo05/chat 的声明式 HTTP 接口。
+ * 返回 Flux<ServerSentEvent<String>>——SSE 流直通（WebClientAdapter 的 exchangeForBodyFlux 承接）；
+ * 请求体镜像 record 字段与 [01-最小Demo搭建.md 步骤 5] ChatRequest 对齐。
+ */
+public interface PlatformChatClient {
+
+    /** platform 对话端点（ChatController）的请求体镜像。 */
+    record ChatRequestBody(String businessLine, String sessionId, String userId,
+                           String message, List<String> enabledTools) {}
+
+    /**
+     * 以内部身份发起一次会话（SSE 流式）。
+     * @param authorization 完整凭证头值（"Bearer xxx"——open 包换来的内部短期凭证）
+     */
+    @PostExchange("/demo05/chat")
+    Flux<ServerSentEvent<String>> chat(@RequestHeader("Authorization") String authorization,
+                                       @RequestBody ChatRequestBody body);
+}
+```
+
+`demo/demo05/open/config/OpenClientConfig.java`（绿地类：本篇三个客户端接口的集中装配——唯一知道"对端在哪"的地方，生产态换独立进程只改这里的 baseUrl）：
+
+```java
+package demo.demo05.open.config;
+
+import demo.demo05.open.client.GatewayCredentialClient;
+import demo.demo05.open.client.PlatformChatClient;
+import demo.demo05.open.client.ToolhubProbeClient;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.support.WebClientAdapter;
+import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+
+/**
+ * 开放包客户端装配：toolhub 探针 / gateway 凭证 / platform 对话三件一次装配。
+ * 全部 WebClientAdapter 响应式——三个客户端都跑在响应式链上（contains/chatFor 转发链），必须非阻塞。
+ */
+@Configuration
+public class OpenClientConfig {
+
+    @Bean
+    public ToolhubProbeClient toolhubProbeClient() {
+        return build(ToolhubProbeClient.class);
+    }
+
+    @Bean
+    public GatewayCredentialClient gatewayCredentialClient() {
+        return build(GatewayCredentialClient.class);
+    }
+
+    @Bean
+    public PlatformChatClient platformChatClient() {
+        return build(PlatformChatClient.class);
+    }
+
+    // 三个接口同一对端地址与适配器：收敛一个私有工厂，装配声明只留"谁是谁"
+    private static <S> S build(Class<S> type) {
+        WebClient webClient = WebClient.builder()
+                .baseUrl("http://localhost:8081")   // 学习态单进程自环；生产态 = 各独立服务地址
+                .build();
+        return HttpServiceProxyFactory.builderFor(WebClientAdapter.create(webClient))
+                .build()
+                .createClient(type);
     }
 }
 ```
@@ -1242,7 +1389,7 @@ public record HrSdkProperties(
 }
 ```
 
-`demo/demo05/business/credential/HrCredentialRefresher.java`（上半：凭证自动续期——15 分钟 TTL 的前 2/3 处主动换新。它是"凭证续期"角色而非编排，按功能目录角色细分落独立目录 `credential/`（`Hr` 前缀保留，与业务线平铺纪律一致；`HrSdkProperties` 落 `properties/`，本类跨目录 import 它）。同步 `RestClient` 只出现在**启动主线程**（构造期首签）与 **SDK 守护线程**（定时续期），两类线程都不是 WebFlux EventLoop——"EventLoop 禁 block"铁律的边界论证：禁的是事件循环线程上的阻塞调用，不是所有后台线程）。**可观察出口**（后台组件没有 HTTP 面，结构化日志行就是它的接口——铁律六之一形态②）：首签成功打一行 `INFO`、续期成功打一行 `DEBUG`：
+`demo/demo05/business/credential/HrCredentialRefresher.java`（上半：凭证自动续期——15 分钟 TTL 的前 2/3 处主动换新。它是"凭证续期"角色而非编排，按功能目录角色细分落独立目录 `credential/`（`Hr` 前缀保留，与业务线平铺纪律一致；`HrSdkProperties` 落 `properties/`，本类跨目录 import 它）。换证走声明式接口 `OpenCredentialApi`（同步 `RestClientAdapter` 装配），调用只出现在**启动主线程**（构造期首签）与 **SDK 守护线程**（定时续期），两类线程都不是 WebFlux EventLoop——"EventLoop 禁 block"铁律的边界论证：禁的是事件循环线程上的阻塞调用，不是所有后台线程）。**可观察出口**（后台组件没有 HTTP 面，结构化日志行就是它的接口——铁律六之一形态②）：首签成功打一行 `INFO`、续期成功打一行 `DEBUG`：
 
 ```java
 package demo.demo05.business.credential;
@@ -1257,9 +1404,9 @@ import demo.demo05.business.properties.HrSdkProperties;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
+
+import demo.demo05.business.client.OpenCredentialApi;
 
 /** 短期开放凭证续期器：10 分钟主动换新（15 分钟 TTL 的前 2/3），失败沿用旧凭证并退避重试。 */
 @Component
@@ -1268,20 +1415,20 @@ public class HrCredentialRefresher {
     private static final Logger LOG = LoggerFactory.getLogger(HrCredentialRefresher.class);
     private static final Duration RENEW_EVERY = Duration.ofMinutes(10);   // TTL 15min 的 2/3 节律
 
-    /** 换证请求的镜像 record（/demo05/open/credentials 契约）。 */
-    record IssueRequest(String accessorId, String longTermKey) {}
-
     /** 开放凭证的镜像 record（只声明消费方字段：value/expiresAt）。 */
     public record OpenCredentialView(String value, long expiresAt) {}
 
     private final HrSdkProperties props;
-    private final RestClient http = RestClient.create();   // 同步客户端只在启动线程/守护线程用（EventLoop 禁 block 的边界，见上方论证）
+    // ★ 本步修改：原为 RestClient.create() 内联字段——换注入的声明式接口（跨包通信一律 @HttpExchange，装配在 OpenCredentialClientConfig）
+    private final OpenCredentialApi openApi;
     /** 凭证持有：AtomicReference 原子换新——读侧永不空窗（要么旧要么新）。 */
     private final AtomicReference<OpenCredentialView> current =
             new AtomicReference<>(new OpenCredentialView("", 0L));
 
-    public HrCredentialRefresher(HrSdkProperties props) {
+    // ★ 本步修改：原单参构造器——追加声明式接口入参（调用仍只在启动线程/守护线程，EventLoop 禁 block 的边界论证见上方正文）
+    public HrCredentialRefresher(HrSdkProperties props, OpenCredentialApi openApi) {
         this.props = props;
+        this.openApi = openApi;
         try {
             issue();   // 构造期首签：启动即持证（失败不炸——定时器 10 分钟后自动补签）
             LOG.info("开放凭证已签发 accessorId={} expiresAt={}",
@@ -1305,13 +1452,10 @@ public class HrCredentialRefresher {
 
     /** 换证：长期密钥 → 短期凭证，成功后原子替换。 */
     private void issue() {
-        OpenCredentialView credential = http.post()
-                .uri("http://localhost:8081/demo05/open/credentials")
-                .contentType(MediaType.APPLICATION_JSON)
-                // 响应只取声明字段（镜像 record）：开放契约加字段不破坏旧 SDK
-                .body(new IssueRequest(props.accessorId(), props.longTermKey()), IssueRequest.class)
-                .retrieve()
-                .body(OpenCredentialView.class);
+        // ★ 本步修改：原为 http.post().uri(...).contentType(...).body(...).retrieve().body(...) 手写调用链——换接口方法调用
+        // 响应只取声明字段（镜像 record 随接口走）：开放契约加字段不破坏旧 SDK
+        OpenCredentialView credential =
+                openApi.issue(new OpenCredentialApi.IssueRequest(props.accessorId(), props.longTermKey()));
         current.set(credential);   // 单次原子写：无"删旧再放新"的中间空窗
     }
 
@@ -1333,6 +1477,61 @@ public class HrCredentialRefresher {
                 t.setDaemon(true);
                 return t;
             });
+}
+```
+
+`demo/demo05/business/client/OpenCredentialApi.java`（绿地类：换证的声明式接口——镜像 record 随接口走；调用只在启动线程/守护线程，同步 `RestClientAdapter` 装配）：
+
+```java
+package demo.demo05.business.client;
+
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.service.annotation.PostExchange;
+
+/**
+ * 开放凭证客户端：业务线 SDK → open 包换证端点的声明式 HTTP 接口。
+ * 同步返回——消费方在启动主线程与守护线程调用（EventLoop 禁 block 的边界：禁的是事件循环，不是后台线程）。
+ */
+public interface OpenCredentialApi {
+
+    /** 换证请求的镜像 record（/demo05/open/credentials 契约）。 */
+    record IssueRequest(String accessorId, String longTermKey) {}
+
+    /** 长期密钥换一条短期开放凭证（镜像 record 只声明消费方字段）。 */
+    @PostExchange("/demo05/open/credentials")
+    HrCredentialRefresher.OpenCredentialView issue(@RequestBody IssueRequest request);
+}
+```
+
+`demo/demo05/business/config/OpenCredentialClientConfig.java`（绿地类）：
+
+```java
+package demo.demo05.business.config;
+
+import demo.demo05.business.client.OpenCredentialApi;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.support.RestClientAdapter;
+import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+
+/**
+ * 开放凭证客户端装配：同步 RestClientAdapter——调用方是启动线程/SDK 守护线程，同步接口即可；
+ * 学习态自环 8081；生产态 = 开放网关独立地址（与 OpenGatewayClientConfig 同址可配）。
+ */
+@Configuration
+public class OpenCredentialClientConfig {
+
+    @Bean
+    public OpenCredentialApi openCredentialApi() {
+        RestClient http = RestClient.builder()
+                .baseUrl("http://localhost:8081")   // 学习态单进程自环；生产态 = 开放网关独立地址
+                .build();
+        return HttpServiceProxyFactory.builderFor(RestClientAdapter.create(http))
+                .build()
+                .createClient(OpenCredentialApi.class);
+    }
 }
 ```
 
@@ -1452,7 +1651,7 @@ public class HrAssistantController {
 
 **被推着补：SDK 门面**（上半主体 + 下半对话/目录/自检，两段按序抄）。
 
-`demo/demo05/business/client/HrOpenAgentClient.java`（上半：门面主体——以 `Client` 固定后缀落 `client/`；续期器在 `credential/`、配置在 `properties/`，跨目录 import。SSE 流经 `bodyToFlux(ServerSentEvent<String>)` **原样透传**——delta 载荷是字符串世界，SDK 不解析也不强类型化，业务方拿到什么就给前端什么。**启动自检放在装配后而不是第一次调用时**——声明了一个目录里不存在的能力（拼错 id、能力已下线）属于配置错误，必须在启动时爆炸（fail-fast），而不是等到线上第一个请求 404——SDK 产品化的基本功）：
+`demo/demo05/business/client/HrOpenAgentClient.java`（上半：门面主体——以 `Client` 固定后缀落 `client/`；续期器在 `credential/`、配置在 `properties/`，跨目录 import。SSE 流经声明式接口 `OpenGatewayApi` 返回 `Flux<ServerSentEvent<String>>` **原样透传**——delta 载荷是字符串世界，SDK 不解析也不强类型化，业务方拿到什么就给前端什么。**启动自检放在装配后而不是第一次调用时**——声明了一个目录里不存在的能力（拼错 id、能力已下线）属于配置错误，必须在启动时爆炸（fail-fast），而不是等到线上第一个请求 404——SDK 产品化的基本功）：
 
 ```java
 package demo.demo05.business.client;
@@ -1467,11 +1666,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -1491,11 +1687,14 @@ public class HrOpenAgentClient {
 
     private final HrSdkProperties props;
     private final HrCredentialRefresher refresher;
-    private final WebClient http = WebClient.create("http://localhost:8081");   // 学习态自环直连；生产态 base-url 走 properties 可配
+    // ★ 本步修改：原为 WebClient.create("http://localhost:8081") 内联字段——换注入的声明式接口（同包 client/ 目录，装配在 OpenGatewayClientConfig）
+    private final OpenGatewayApi openApi;
 
-    public HrOpenAgentClient(HrSdkProperties props, HrCredentialRefresher refresher) {
+    // ★ 本步修改：原双参构造器——追加声明式接口入参
+    public HrOpenAgentClient(HrSdkProperties props, HrCredentialRefresher refresher, OpenGatewayApi openApi) {
         this.props = props;
         this.refresher = refresher;
+        this.openApi = openApi;
     }
 ```
 
@@ -1509,24 +1708,20 @@ public class HrOpenAgentClient {
             return Flux.error(new IllegalStateException(
                     "尚无有效开放凭证（签发失败待重试）——检查接入方登记与长期密钥配置"));
         }
+        // ★ 本步修改：原为 http.post().uri(...).headers(...).bodyValue(...).retrieve().bodyToFlux(...) 手写调用链——换接口方法调用
         // 走开放网关协议入口（不是内部 /demo05/chat）：合作伙伴视角的同一条路径
-        return http.post().uri("/demo05/open/v1/agent/chat")
+        return openApi.chat(
                 // 每次请求读当前凭证：续期在 SDK 内部节律里，业务零感知
-                .headers(h -> h.setBearerAuth(refresher.current().value()))
-                .contentType(MediaType.APPLICATION_JSON)
+                "Bearer " + refresher.current().value(),
                 // 能力声明由 SDK 从配置转译：业务方只给对话三要素，不拼 capabilities
-                .bodyValue(new HrChatRequest(sessionId, userId, message, declaredIds()))
-                .retrieve()
-                // SSE 流直通：SDK 不解析 delta（与网关同一转发纪律）
-                .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {});
+                new HrChatRequest(sessionId, userId, message, declaredIds()));
     }
 
     /** 能力目录（市场自助：搜得到、看得到 SLA 与价格）。 */
     public Mono<List<CapabilityCardView>> catalog() {
+        // ★ 本步修改：原为 http.get().uri(...).retrieve().bodyToMono(...) 手写调用链——换接口方法调用
         // 镜像 record 反序列化：接入方只见自己的类型（不 import open 包任何类）
-        return http.get().uri("/demo05/open/catalog")
-                .retrieve()
-                .bodyToMono(new ParameterizedTypeReference<List<CapabilityCardView>>() {});
+        return openApi.catalog();
     }
 
     /** 启动自检（ApplicationReadyEvent 触发）：声明的能力必须全部在目录——配置错误不放过夜。 */
@@ -1556,6 +1751,78 @@ public class HrOpenAgentClient {
         return props.capabilities().stream()
                 .map(HrSdkProperties.CapabilityRef::id)
                 .toList();
+    }
+}
+```
+
+`HrOpenAgentClient` 注入的 `OpenGatewayApi` 是业务线 → 开放网关的**声明式接口**——同包 `client/` 目录（record 镜像就在隔壁 `HrOpenAgentClient` 类体内，同包直接可见）；SDK 门面的价值不变（凭证节律/能力转译/自检），HTTP 细节下沉到接口注解。
+
+`demo/demo05/business/client/OpenGatewayApi.java`（绿地类）：
+
+```java
+package demo.demo05.business.client;
+
+import java.util.List;
+
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.service.annotation.GetExchange;
+import org.springframework.web.service.annotation.PostExchange;
+
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+/**
+ * 开放网关客户端：业务线 SDK → open 包端点的声明式 HTTP 接口。
+ * 学习态自环直连；生产态 base-url 走 properties 可配（装配处 @Value）。
+ */
+public interface OpenGatewayApi {
+
+    /**
+     * 开放对话（合作伙伴协议入口 /demo05/open/v1/agent/chat，SSE 流直通——SDK 不解析 delta）。
+     * @param authorization 完整凭证头值（"Bearer xxx"，由 HrCredentialRefresher 供给）
+     */
+    @PostExchange("/demo05/open/v1/agent/chat")
+    Flux<ServerSentEvent<String>> chat(@RequestHeader("Authorization") String authorization,
+                                       @RequestBody HrOpenAgentClient.HrChatRequest request);
+
+    /** 能力目录（市场自助：搜得到、看得到 SLA 与价格）。 */
+    @GetExchange("/demo05/open/catalog")
+    Mono<List<HrOpenAgentClient.CapabilityCardView>> catalog();
+}
+```
+
+`demo/demo05/business/config/OpenGatewayClientConfig.java`（绿地类）：
+
+```java
+package demo.demo05.business.config;
+
+import demo.demo05.business.client.OpenGatewayApi;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.support.WebClientAdapter;
+import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+
+/**
+ * 开放网关客户端装配：唯一知道"开放网关在哪"的地方。
+ * WebClientAdapter 响应式——chat 返回 SSE 流、catalog 挂在自检的响应式链上；
+ * HR_OPEN_BASE_URL 可配：学习态零配置回退 loopback，生产态只改配置不改代码。
+ */
+@Configuration
+public class OpenGatewayClientConfig {
+
+    @Bean
+    public OpenGatewayApi openGatewayApi(@Value("${HR_OPEN_BASE_URL:http://localhost:8081}") String baseUrl) {
+        WebClient webClient = WebClient.builder()
+                .baseUrl(baseUrl)   // 学习态自环 8081；生产态 = 开放网关独立地址（properties 可配）
+                .build();
+        return HttpServiceProxyFactory.builderFor(WebClientAdapter.create(webClient))
+                .build()
+                .createClient(OpenGatewayApi.class);
     }
 }
 ```
@@ -2102,5 +2369,6 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=bu
 
 ## 变更史
 
+- 2026-10-01 跨包通信 @HttpExchange 化（2026-10-01 用户裁定，API 经 javap 实证 spring-web 7.0.8）：open 包新增三声明式接口 `ToolhubProbeClient`/`GatewayCredentialClient`/`PlatformChatClient`（镜像 record 随接口迁入）+ 集中装配 `config/OpenClientConfig`；`CapabilityDirectory`/`OpenCapabilityService` 手写 WebClient 全部删除改注客户端（★）。business 包新增 `OpenGatewayApi`/`OpenCredentialApi` 两接口 + 两装配 Config（同步换证走 RestClientAdapter）；`HrOpenAgentClient`/`HrCredentialRefresher` 手写 WebClient/RestClient 删除改注接口（★）。§2 目录树补 10 文件行、篇头口径与 §2.1 核对同步。curl/预期输出/验证零变更。
 - 2026-10-01 步骤内特性驱动重排（铁律六之二整改，2026-10-01 用户裁定"步骤内也要入口先行"；本篇为全项目契约先行最重灾篇，七步全排）：每步反转为"入口 HTTP 面先行 → 被编译器推着补依赖"（1：Filter→Accessor→Registry→Config；2：Catalog 端点→CapabilityCard→Directory→Config；3：chat 端点整类替换→OpenCapabilityService 三段；4：换证端点→签发器→Registry 增量→Filter 双轨替换→hr 三件套（顺序不变）；5：HrAssistantController→门面两段；6：MarketPolicyController→SlaTier/SlaPolicy、AdminController→revokeApiKey；7：Assistant→Client→Gateway→Directory 沿调用链四级），每处补"缺什么下一步补什么"衔接句；Registry 增量导语"先于 OpenCredentialService 给出"随新顺序改写。技术层零回退：全部代码块/★标注/curl/预期输出/图逐字节不变，双自检 0 发现
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
