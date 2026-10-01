@@ -99,9 +99,9 @@ graph TB
 5. **篇级完成判据**（**五项全过才算完**——2026-09-13 增补第 ⑤ 项）：① 正文为步骤流，每步 ≤50 行代码且类只在被用步骤出现（零提前）；② 每步有 ✅ 立即验证（完整 curl + 预期输出原文 + 失败排查），验证只走 curl/日志/actuator 三出口，**单测/ArchUnit 验证 0 残留**；③ 该项目 00 篇有代码引入时间表（若 00 篇未整改，先改 00）；④ `python3 scripts/check-mermaid-audit.py --dir docs/项目/<项目目录>` 0 发现；⑤ `python3 scripts/check-md-structure.py --dir docs/项目/<项目目录>` 0 发现——含四判据 + **java 代码块注释密度 ≥ 25%**（CLAUDE.md「代码注释充实铁律 5.1」：学习文档的注释一定不能少，这是**待回补的存量欠账**）
 6. 大项目（14+ 篇）可拆多会话：以"篇"为最小完成单元，提交粒度宁细勿粗
 
-### 批次卡（规则登记，待用户裁定是否回改存量）：跨"微服务"通信一律 @HttpExchange（2026-10-01 用户裁定）
+### 批次卡（已完成）：项目 05 跨"微服务"通信 @HttpExchange 化（2026-10-01 用户裁定"一次性改好，不要返工"，当日收官）
 
-CLAUDE.md「命名顺序纪律」已改：消费方调别包能力，HTTP 客户端**一律用声明式 HTTP 接口（`@HttpExchange` + `HttpServiceProxyFactory.createClient`）**，禁止手写 WebClient/RestClient 内联调用、禁止方法引用/别包 Service 直注。API 已 javap 实证（spring-web 7.0.8 真实存在）。**存量待裁定**：项目 05 现有文档的跨包调用均为手写 WebClient/RestClient 形态，是否回改各篇对齐新规，等用户指令。
+CLAUDE.md「命名顺序纪律」已改（同日早）：消费方调别包能力，HTTP 客户端**一律用声明式 HTTP 接口（`@HttpExchange` + `HttpServiceProxyFactory.createClient`）**，禁止手写 WebClient/RestClient 内联调用、禁止方法引用/别包 Service 直注。API 全部 javap 实证（spring-web 7.0.8：四 Exchange 注解 / WebClinetAdapter / RestClientAdapter / UrlArgumentResolver 的 URI 参数覆盖）。**存量回改收官（用户裁定后当批完成）**：9 篇 11 commits——01（BusinessToolClient/ToolhubClient+2 Config）、03（ControlPlaneClient 步8增量/PolicyStreamClient SSE+2 Config）、04（ToolhubCatalogClient/RegistryClient+URI 重载+步骤6/7/8/10 连锁对齐+version()）、06（QuotaClient 类→接口+Config，POLICY_SERVICE_URL 迁装配 @Value）、07（BucketClient/ExperimentRollbackClient+2 Config，PromptResolver 对齐 03 基线）、08（ChaosFaultClient 镜像 record 随接口+Config，LlmGatewayService 9→10 参）、10（四构造器块连锁补 chaosFaults+tryConsume 签名同步）、11（open 三客户端+OpenClientConfig、business 两接口+2 Config）、12（FaultReleaseClient+Config）、00（§3.1/§8.1 账本补 8 行/§8.2/目录树）。**范围裁定**：LlmGatewayService 供应商出网、ModelHealthChecker 探活、Prometheus 查询等**对外**调用不属"微服务之间"，保持 WebClient 不改。统一口径：反应式消费方 WebClientAdapter、同步消费方（启动线程/守护线程）RestClientAdapter；镜像 record 随客户端接口走；装配处是唯一知道对端在哪的地方。全部双自检 0 发现。
 
 ### 批次卡（进行中 → 收官）：项目 05 步骤内特性驱动重排（2026-10-01 用户裁定，当日收官）
 
