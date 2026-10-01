@@ -237,7 +237,6 @@ Netty started on port 8081
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo05` 与文件名 `application-demo05.yaml` 是否逐字一致。
 
 ---
-
 ### 步骤 2：业务线宿主 + da 线声明（业务线 = 注册进来的数据，不是抄出来的代码）
 
 **战场进度 · 步骤 2/9**：营门立好，第一支队伍入营——数据分析队（da）来交编制表；大营同时搭起接待全部队伍的公共柜台。本步对比着看最清楚：
@@ -263,6 +262,117 @@ flowchart LR
 ```
 
 **为什么**：本项目的架构里，**业务线的角色是"工具提供方"**——对话入口在平台（下一步建），业务线负责：告诉平台"我有哪些工具"（清单端点）、替平台执行工具（执行端点）。三条线干这两件事的**代码一模一样**，不同的只有**提示词和工具内容**。所以不按线复制脚手架：**公共宿主一份**（`LineToolController` 泛化端点 + `LineToolService` 分发 + 公共自注册在步骤 6），**每线只写一个声明类**（`DaLineDefinition`：线名、系统提示词、工具描述与执行函数）。命名纪律：宿主类 `Line` 前缀标业务线域、后缀标角色；声明类放 `definition/`（"声明这条线是什么"的角色目录，类名后缀与目录逐字呼应）。
+
+照真实开发的样子动笔：**先把对外的端点立起来**（`LineToolController`），再被编译器和调用链推着，把它的依赖一件件补出来——此刻它引用的 `LineToolService` 还不存在，IDE 是红的，红着就对了，缺什么下一步补什么。
+
+`demo/demo05/business/controller/LineToolController.java`（泛化端点：一条路由 `{line}` 服务全部线，平台侧 RemoteToolCallback 调的就是它）：
+
+```java
+package demo.demo05.business.controller;
+
+import demo.demo05.business.definition.LineDefinition;
+import demo.demo05.business.service.LineToolService;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * 线工具端点（泛化版）：/demo05/business/{line}/tools。
+ * 按线各写一份 controller 是三座烟囱的老路——路径变量让全部线共用这一个薄壳。
+ */
+@RestController
+@RequestMapping("/demo05/business/{line}/tools")
+public class LineToolController {
+
+    private final LineToolService host;
+
+    public LineToolController(LineToolService host) {
+        this.host = host;
+    }
+
+    /** 工具清单条目：跨包能传的三样（名字/描述/入参 Schema），执行器不外传。 */
+    public record ToolSpec(String name, String description, String inputSchema) {}
+
+    @GetMapping
+    public List<ToolSpec> list(@PathVariable String line) {
+        // description 直接给模型看：写得好坏直接影响模型调不调、调得对不对
+        return host.line(line).tools().stream()
+                .map(t -> new ToolSpec(t.toolId(), t.description(), t.inputSchema()))
+                .toList();
+    }
+
+    public record ExecuteRequest(String name, String arguments) {}
+
+    @PostMapping("/execute")
+    public String execute(@PathVariable String line, @RequestBody ExecuteRequest req) {
+        // 薄壳纪律：只转发；未知线/未知工具的 IllegalArgumentException 由全局兜底转 4xx
+        return host.execute(line, req.name(), req.arguments());
+    }
+}
+```
+
+端点把活全交给宿主服务——公共宿主是大营的"接收办"：Spring 把全部编制表 Bean 收进一张不可变线表——"注册"在单体里的形态，就是一次 `List` 注入。
+
+`demo/demo05/business/service/LineToolService.java`（公共宿主的执行分发：所有线共用，新增线不改它）：
+
+```java
+package demo.demo05.business.service;
+
+import demo.demo05.business.definition.LineDefinition;
+
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * 线宿主服务：收集全部 LineDefinition Bean → 按线名分发清单与执行。
+ * 单实现直接写类不建接口。新增业务线 = 新增声明 Bean，本类零改动。
+ */
+@Service
+public class LineToolService {
+
+    // 线表不可变：声明 Bean 在装配期全部就位，运行期只读（并发安全）
+    private final Map<String, LineDefinition> lines;
+
+    // Spring 注入 List<LineDefinition>：所有该类型 Bean 的集合——这就是"注册"在单体里的形态
+    public LineToolService(List<LineDefinition> definitions) {
+        this.lines = definitions.stream()
+                .collect(Collectors.toUnmodifiableMap(LineDefinition::lineId, Function.identity()));
+    }
+
+    /** 按线名取声明：找不到就抛 404 语义的异常（controller 层转响应）。 */
+    public LineDefinition line(String lineId) {
+        LineDefinition def = lines.get(lineId);
+        if (def == null) {
+            throw new IllegalArgumentException("未注册的业务线：" + lineId);
+        }
+        return def;
+    }
+
+    /** 按线名 + 工具名找执行器并调用（宿主唯一需要"聪明"的地方就这一个方法）。 */
+    public String execute(String lineId, String toolId, String arguments) {
+        // fail-closed：线不存在/工具不存在都走同一出口，不猜、不兜底执行
+        return line(lineId).tools().stream()
+                .filter(t -> t.toolId().equals(toolId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "线 " + lineId + " 未声明工具：" + toolId))
+                .executor()
+                .execute(arguments);
+    }
+}
+```
+
+**第二步补依赖：编制表契约**。上面构造器注入的 `List<LineDefinition>` 指向一份还不存在的契约——现在建它。
 
 `demo/demo05/business/definition/LineDefinition.java`（**为什么它自己一个文件**：线声明契约要跨目录被宿主与平台消费，Java 硬规则一个 `.java` 只能有一个 public 顶层类型且文件名逐字同名——每个 public 顶层类型单独成文件）：
 
@@ -330,6 +440,8 @@ public final class JsonSchemas {
 ```
 
 装备说明书不允许手写 JSON 字符串：用 record 表达、Jackson 序列化产出——说明书格式永远与代码同源，改字段不会出现"文档与线格式两张皮"。
+
+**最后补数据本身：da 线的声明**——`List<LineDefinition>` 里的第一张真表。
 
 `demo/demo05/business/definition/DaLineDefinition.java`（da 线的全部代码——一个声明类，第一段：Bean 定义）：
 
@@ -418,113 +530,6 @@ public class DaLineDefinition {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 ```
 
-编制表交上来了，得有人收。公共宿主就是大营的"接收办"：Spring 把全部编制表 Bean 收进一张不可变线表——"注册"在单体里的形态，就是一次 `List` 注入。
-
-`demo/demo05/business/service/LineToolService.java`（公共宿主的执行分发：所有线共用，新增线不改它）：
-
-```java
-package demo.demo05.business.service;
-
-import demo.demo05.business.definition.LineDefinition;
-
-import org.springframework.stereotype.Service;
-
-import java.util.List;
-import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
-
-/**
- * 线宿主服务：收集全部 LineDefinition Bean → 按线名分发清单与执行。
- * 单实现直接写类不建接口。新增业务线 = 新增声明 Bean，本类零改动。
- */
-@Service
-public class LineToolService {
-
-    // 线表不可变：声明 Bean 在装配期全部就位，运行期只读（并发安全）
-    private final Map<String, LineDefinition> lines;
-
-    // Spring 注入 List<LineDefinition>：所有该类型 Bean 的集合——这就是"注册"在单体里的形态
-    public LineToolService(List<LineDefinition> definitions) {
-        this.lines = definitions.stream()
-                .collect(Collectors.toUnmodifiableMap(LineDefinition::lineId, Function.identity()));
-    }
-
-    /** 按线名取声明：找不到就抛 404 语义的异常（controller 层转响应）。 */
-    public LineDefinition line(String lineId) {
-        LineDefinition def = lines.get(lineId);
-        if (def == null) {
-            throw new IllegalArgumentException("未注册的业务线：" + lineId);
-        }
-        return def;
-    }
-
-    /** 按线名 + 工具名找执行器并调用（宿主唯一需要"聪明"的地方就这一个方法）。 */
-    public String execute(String lineId, String toolId, String arguments) {
-        // fail-closed：线不存在/工具不存在都走同一出口，不猜、不兜底执行
-        return line(lineId).tools().stream()
-                .filter(t -> t.toolId().equals(toolId))
-                .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "线 " + lineId + " 未声明工具：" + toolId))
-                .executor()
-                .execute(arguments);
-    }
-}
-```
-
-`demo/demo05/business/controller/LineToolController.java`（泛化端点：一条路由 `{line}` 服务全部线，平台侧 RemoteToolCallback 调的就是它）：
-
-```java
-package demo.demo05.business.controller;
-
-import demo.demo05.business.definition.LineDefinition;
-import demo.demo05.business.service.LineToolService;
-
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
-
-/**
- * 线工具端点（泛化版）：/demo05/business/{line}/tools。
- * 按线各写一份 controller 是三座烟囱的老路——路径变量让全部线共用这一个薄壳。
- */
-@RestController
-@RequestMapping("/demo05/business/{line}/tools")
-public class LineToolController {
-
-    private final LineToolService host;
-
-    public LineToolController(LineToolService host) {
-        this.host = host;
-    }
-
-    /** 工具清单条目：跨包能传的三样（名字/描述/入参 Schema），执行器不外传。 */
-    public record ToolSpec(String name, String description, String inputSchema) {}
-
-    @GetMapping
-    public List<ToolSpec> list(@PathVariable String line) {
-        // description 直接给模型看：写得好坏直接影响模型调不调、调得对不对
-        return host.line(line).tools().stream()
-                .map(t -> new ToolSpec(t.toolId(), t.description(), t.inputSchema()))
-                .toList();
-    }
-
-    public record ExecuteRequest(String name, String arguments) {}
-
-    @PostMapping("/execute")
-    public String execute(@PathVariable String line, @RequestBody ExecuteRequest req) {
-        // 薄壳纪律：只转发；未知线/未知工具的 IllegalArgumentException 由全局兜底转 4xx
-        return host.execute(line, req.name(), req.arguments());
-    }
-}
-```
-
 **考考编制表的效力**：da 队报到后报得出自己的装备清单吗？编外的"nope 队"来点名，柜台会放行吗？
 
 **✅ 立即验证**：
@@ -545,54 +550,58 @@ curl http://localhost:8081/demo05/business/nope/tools
 ```
 
 失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；`da/tools` 空数组 → `DaLineDefinition` 的 `@Bean` 方法没生效（确认类上有 `@Configuration`）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
-
 ---
-
 ### 步骤 3：平台对话闭环（HTTP → ChatService → SSE 流）
 
 **战场进度 · 步骤 3/9**：军团片区就位，现在盖司令部——对话前台开门接客，作战参谋开始理事。递进来的第一句话，能拿到一帧一帧流出的战报（SSE）。
 
 **为什么**：平台是**统一对话入口**——`/demo05/chat`，请求体自带 `businessLine`，一个端点服务所有线。四个类各司其职、各进自己的功能目录：`AgentEvent` 是返回给前端的事件协议（sealed interface = 编译期穷尽所有事件类型，放 `platform/event/`）；`ChatConfig` 装配一个全局 `ChatClient` 单例 Bean（放 `platform/config/`——构建成本一次付清，所有对话复用同一份模型参数）；`ChatService` 持有全部对话业务（构造 Prompt、调模型、包装事件流，放 `platform/service/`）；`ChatController` 是最薄壳（只做参数接收与转发，放 `platform/controller/`）。
 
-`demo/demo05/platform/event/AgentEvent.java`：
+照人写代码的顺序：先把入口端点立起来（`ChatController`），再顺着调用链把缺的东西一件件补上。此刻它引用的 `ChatService` 还不存在——红着，正常。
+
+`demo/demo05/platform/controller/ChatController.java`：
 
 ```java
-package demo.demo05.platform.event;
+package demo.demo05.platform.controller;
 
-/** Agent 事件协议（v1 最小形态：增量 token / 完成）。 */
-public sealed interface AgentEvent {
+import demo.demo05.platform.event.AgentEvent;
+import demo.demo05.platform.service.ChatService;
 
-    /** 增量 token 事件：SSE 流的主载体，一个 delta 是模型吐出的一小段文本。 */
-    record TokenDelta(String delta) implements AgentEvent {}
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
-    /** 流结束标记：前端收到它才知道这轮回答完了（连接关闭只是兜底信号）。 */
-    record Done() implements AgentEvent {}
-}
-```
+import reactor.core.publisher.Flux;
 
-`demo/demo05/platform/config/ChatConfig.java`：
+@RestController
+@RequestMapping("/demo05/chat")
+public class ChatController {
 
-```java
-package demo.demo05.platform.config;
+    private final ChatService chat;
 
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
+    public ChatController(ChatService chat) {
+        this.chat = chat;
+    }
 
-@Configuration
-public class ChatConfig {
+    // record 请求体：Jackson 反序列化自动映射字段；跨包消费不了它——只在本 controller 用
+    public record ChatRequest(String businessLine, String sessionId,
+                              String userId, String message) {
+    }
 
-    /** 全局唯一 ChatClient：模型参数来自 application-demo05.yaml，构建一次、全部对话复用。 */
-    @Bean
-    public ChatClient chatClient(ChatClient.Builder builder) {
-        // Builder 是 Boot 自动装配的（读了 spring.ai.openai.* 配置）；build() 内部较重，
-        // 放 Bean 只构建一次——比每次请求 new 快，也保证所有对话用同一份模型参数
-        return builder.build();
+    // produces 声明 SSE：前端用 EventSource/fetch 流式读；返回 Flux 直接被 WebFlux 流式写回，
+    // 不攒完整响应——首 token 延迟 = 模型首 token 延迟，不是"全部生成完才回"
+    @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
+        // 薄壳纪律：只做字段拆包转发，业务全在 ChatService
+        return chat.chat(req.businessLine(), req.sessionId(), req.userId(), req.message());
     }
 }
 ```
 
-专线在装配期一次到位：`ChatClient` 全局唯一，构建成本一次付清，全部对话复用同一份模型参数。下一块是真正的作战参谋。
+**顺着调用链下一格：参谋**。
 
 `demo/demo05/platform/service/ChatService.java`（单实现直接写类，不建接口）：
 
@@ -645,44 +654,44 @@ public class ChatService {
 }
 ```
 
-`demo/demo05/platform/controller/ChatController.java`：
+service 的返回类型 `Flux<ServerSentEvent<AgentEvent>>` 指向一份还不存在的事件协议——被编译器推着，建它。
+
+`demo/demo05/platform/event/AgentEvent.java`：
 
 ```java
-package demo.demo05.platform.controller;
+package demo.demo05.platform.event;
 
-import demo.demo05.platform.event.AgentEvent;
-import demo.demo05.platform.service.ChatService;
+/** Agent 事件协议（v1 最小形态：增量 token / 完成）。 */
+public sealed interface AgentEvent {
 
-import org.springframework.http.MediaType;
-import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+    /** 增量 token 事件：SSE 流的主载体，一个 delta 是模型吐出的一小段文本。 */
+    record TokenDelta(String delta) implements AgentEvent {}
 
-import reactor.core.publisher.Flux;
+    /** 流结束标记：前端收到它才知道这轮回答完了（连接关闭只是兜底信号）。 */
+    record Done() implements AgentEvent {}
+}
+```
 
-@RestController
-@RequestMapping("/demo05/chat")
-public class ChatController {
+**最后一块：参谋构造器要的 `ChatClient` Bean**，还没有装配来源——补上装配。
 
-    private final ChatService chat;
+`demo/demo05/platform/config/ChatConfig.java`：
 
-    public ChatController(ChatService chat) {
-        this.chat = chat;
-    }
+```java
+package demo.demo05.platform.config;
 
-    // record 请求体：Jackson 反序列化自动映射字段；跨包消费不了它——只在本 controller 用
-    public record ChatRequest(String businessLine, String sessionId,
-                              String userId, String message) {
-    }
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
-    // produces 声明 SSE：前端用 EventSource/fetch 流式读；返回 Flux 直接被 WebFlux 流式写回，
-    // 不攒完整响应——首 token 延迟 = 模型首 token 延迟，不是"全部生成完才回"
-    @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
-        // 薄壳纪律：只做字段拆包转发，业务全在 ChatService
-        return chat.chat(req.businessLine(), req.sessionId(), req.userId(), req.message());
+@Configuration
+public class ChatConfig {
+
+    /** 全局唯一 ChatClient：模型参数来自 application-demo05.yaml，构建一次、全部对话复用。 */
+    @Bean
+    public ChatClient chatClient(ChatClient.Builder builder) {
+        // Builder 是 Boot 自动装配的（读了 spring.ai.openai.* 配置）；build() 内部较重，
+        // 放 Bean 只构建一次——比每次请求 new 快，也保证所有对话用同一份模型参数
+        return builder.build();
     }
 }
 ```
@@ -706,60 +715,14 @@ data:{"delta":"助手。"}
 ```
 
 失败排查：404 → Controller 没被扫到（启动类是否在包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export。
-
 ---
-
 ### 步骤 4：会话记忆（连问两轮记得上一句）
 
 **战场进度 · 步骤 4/9**：司令部能接客了，但参谋患了失忆症——每轮对话都是初见。给司令部建作战日志室，且日志按军团分柜（`da:s1` 与 `cs:s1` 互不可见）。
 
 **为什么**：没有记忆，每轮对话都是失忆重启。Spring AI 2.0.0 的会话记忆三件套：`ChatMemory`（内存仓库 + 消息窗口，Bean 装配放 `platform/config/MemoryConfig`）、`SessionMemory`（把"业务线命名空间"藏进会话键——`da:s1` 与 `cs:s1` 互不可见，这是未来 v6 隔离的雏形；放 `platform/memory/`，目录名即功能，chat 与 memory 同属 platform 组件，包内直注实现类）、ChatClient 的 `advisor` 挂接（**必须显式挂 `MessageChatMemoryAdvisor`**——2.0.0 的自动配置只装配 `ChatMemory` Bean、不会自动挂 advisor（javap 实证）；`ChatMemory.CONVERSATION_ID` 参数告诉 advisor 本轮属于哪个会话）。
 
-`demo/demo05/platform/memory/SessionMemory.java`（单实现直接写类，不建接口）：
-
-```java
-package demo.demo05.platform.memory;
-
-import org.springframework.stereotype.Component;
-
-/** 会话记忆门面：按业务线命名空间隔离，同一 sessionId 跨业务线互不可见。 */
-@Component
-public class SessionMemory {
-
-    /** 生成带命名空间的会话键（"da:s1" 形态）。 */
-    public String conversationId(String businessLine, String sessionId) {
-        // 前缀拼装看似多此一举，实则是 v6 隔离的根：记忆存储按这个键分区，
-        // 键不同 = 记忆不共享——隔离在数据布局层成立，不靠上层检查
-        return businessLine + ":" + sessionId;
-    }
-}
-```
-
-`demo/demo05/platform/config/MemoryConfig.java`（**记忆模块自己的 Bean 装配**——配置类跟随所属组件包的 `config/`，不存在根级统一 config）：
-
-```java
-package demo.demo05.platform.config;
-
-import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.chat.memory.MessageWindowChatMemory;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-
-@Configuration
-public class MemoryConfig {
-
-    @Bean
-    public ChatMemory chatMemory() {
-        // Spring AI 2.0.0 官方仅内存仓库（Jdbc/Redis 仓库是更高版本才有，本地 jar 不存在）
-        // maxMessages(20)：滑动窗口截断，防长会话把上下文撑爆（每轮全量历史会随 token 计费）
-        return MessageWindowChatMemory.builder()
-                .maxMessages(20)
-                .build();
-    }
-}
-```
-
-两件家具就位：日志本（`ChatMemory`，滑动窗口只留最近 20 条，防长会话把上下文撑爆）与分柜钥匙（`SessionMemory`）。但家具不会自己上岗——下一块把 advisor 显式挂上链，★ 标注会逐行指给你改动点。
+这次改动的主战场就是对话链路本身——先改 `ChatService`（整类替换，★ 标注逐行指给你改动点），再把它新引用的两件家具补出来。
 
 在 `demo/demo05/platform/service/ChatService.java` **整类替换为**（新增记忆：注入 `ChatMemory` + 显式挂 `MessageChatMemoryAdvisor` + 传会话键参数；其余与步骤 3 一致）：
 
@@ -826,6 +789,56 @@ public class ChatService {
 }
 ```
 
+编译红：`SessionMemory` 还不存在——建它。
+
+`demo/demo05/platform/memory/SessionMemory.java`（单实现直接写类，不建接口）：
+
+```java
+package demo.demo05.platform.memory;
+
+import org.springframework.stereotype.Component;
+
+/** 会话记忆门面：按业务线命名空间隔离，同一 sessionId 跨业务线互不可见。 */
+@Component
+public class SessionMemory {
+
+    /** 生成带命名空间的会话键（"da:s1" 形态）。 */
+    public String conversationId(String businessLine, String sessionId) {
+        // 前缀拼装看似多此一举，实则是 v6 隔离的根：记忆存储按这个键分区，
+        // 键不同 = 记忆不共享——隔离在数据布局层成立，不靠上层检查
+        return businessLine + ":" + sessionId;
+    }
+}
+```
+
+还差 `ChatMemory` Bean 的装配来源——建它。
+
+`demo/demo05/platform/config/MemoryConfig.java`（**记忆模块自己的 Bean 装配**——配置类跟随所属组件包的 `config/`，不存在根级统一 config）：
+
+```java
+package demo.demo05.platform.config;
+
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class MemoryConfig {
+
+    @Bean
+    public ChatMemory chatMemory() {
+        // Spring AI 2.0.0 官方仅内存仓库（Jdbc/Redis 仓库是更高版本才有，本地 jar 不存在）
+        // maxMessages(20)：滑动窗口截断，防长会话把上下文撑爆（每轮全量历史会随 token 计费）
+        return MessageWindowChatMemory.builder()
+                .maxMessages(20)
+                .build();
+    }
+}
+```
+
+**两件家具就位**：日志本（`ChatMemory`，滑动窗口只留最近 20 条）与分柜钥匙（`SessionMemory`）——记忆链路到此闭环。
+
 **考考作战日志的记忆力**：让 da 线记住数字 42，下一轮再问——参谋翻日志柜还翻得到吗？
 
 **✅ 立即验证**：
@@ -840,9 +853,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 预期：第二轮的 delta 里出现 `42`（第一轮被记住了）。
 
 失败排查：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `da:` 前缀。隔离性补测：换 `businessLine` 同 sessionId 再问，应答不出。
-
 ---
-
 ### 步骤 5：工具注册表与远程工具回调（平台接住业务线的工具）
 
 **战场进度 · 步骤 5/9**：参谋会记事了，但智囊解决不了"实时数据"——该让它动用军团的真实装备了。军务登记处开张受理编制表，传令兵就位。本步牵出注册制的两条旅程：
@@ -872,6 +883,55 @@ sequenceDiagram
 ```
 
 **为什么**：模型解决不了"实时数据"，要让模型调**业务线的工具**——但业务线与平台之间**没有 Java 依赖**（§1.2 围栏规矩的直接推论），工具对象传不过来，能传的只有"说明书"：名字、描述、入参 Schema，以及**系统提示词**。所以平台侧需要两样东西：**线注册表**（`ToolRegistryService`，记住每条线注册的提示词与工具描述——注册制下"线是什么"的平台侧唯一事实源，放 `platform/service/`）与**远程工具回调**（`RemoteToolCallback` 实现 Spring AI 的 `ToolCallback` 接口，放 `platform/callback/`——模型发起工具调用时，它通过 HTTP 调业务线宿主的 `/tools/execute` 端点拿结果。这正是真实微服务工具服务的通信形态，04 篇会把注册表独立成 toolhub 组件包）。注意执行器函数不跨包——跨包传输的永远是声明数据。
+
+旅程一从入口开写：注册端点。
+
+`demo/demo05/platform/controller/ToolhubController.java`（注册端点，薄壳转发）：
+
+```java
+package demo.demo05.platform.controller;
+
+import demo.demo05.platform.service.ToolRegistryService;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/demo05/toolhub")
+public class ToolhubController {
+
+    private final ToolRegistryService registry;
+
+    public ToolhubController(ToolRegistryService registry) {
+        this.registry = registry;
+    }
+
+    // 请求载荷 record：线身份 + 系统提示词 + 工具描述清单——这就是"跨包只传声明不传实现"的线格式
+    public record RegisterRequest(String businessLine, String systemPrompt,
+                                  List<ToolRegistryService.ToolSpec> tools) {}
+
+    @PostMapping("/register")
+    public Map<String, String> register(@RequestBody RegisterRequest req) {
+        // 覆盖式注册（注册表先删后加）：重启重复上线幂等，不堆积脏数据
+        registry.register(req.businessLine(), req.systemPrompt(), req.tools());
+        return Map.of("status", "registered", "line", req.businessLine());
+    }
+
+    /** 查询端点：注册表内容接口可观察（验证自注册是否成功的出口）。 */
+    @GetMapping("/tools")
+    public Map<String, List<String>> tools() {
+        return registry.registeredToolNames();
+    }
+}
+```
+
+端点把注册动作委托给 `ToolRegistryService`——建它。
 
 `demo/demo05/platform/service/ToolRegistryService.java`（单实现直接写类，不建接口；platform 内部 chat 同包跨功能目录直注）：
 
@@ -940,6 +1000,8 @@ public class ToolRegistryService {
 }
 ```
 
+`resolve(...)` 的返回列表里装着 `RemoteToolCallback`——它还不存在，建它。
+
 `demo/demo05/platform/callback/RemoteToolCallback.java`：
 
 ```java
@@ -986,53 +1048,6 @@ public class RemoteToolCallback implements ToolCallback {
                 .body(Map.of("name", spec.name(), "arguments", toolInput))
                 .retrieve()
                 .body(String.class);
-    }
-}
-```
-
-登记处还差一扇对外的窗口：注册端点（军团上报编制表的窗口）+ 查询端点（验证注册是否成功的可观察出口——注册制"看得见"就在这）。
-
-`demo/demo05/platform/controller/ToolhubController.java`（注册端点，薄壳转发）：
-
-```java
-package demo.demo05.platform.controller;
-
-import demo.demo05.platform.service.ToolRegistryService;
-
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
-import java.util.Map;
-
-@RestController
-@RequestMapping("/demo05/toolhub")
-public class ToolhubController {
-
-    private final ToolRegistryService registry;
-
-    public ToolhubController(ToolRegistryService registry) {
-        this.registry = registry;
-    }
-
-    // 请求载荷 record：线身份 + 系统提示词 + 工具描述清单——这就是"跨包只传声明不传实现"的线格式
-    public record RegisterRequest(String businessLine, String systemPrompt,
-                                  List<ToolRegistryService.ToolSpec> tools) {}
-
-    @PostMapping("/register")
-    public Map<String, String> register(@RequestBody RegisterRequest req) {
-        // 覆盖式注册（注册表先删后加）：重启重复上线幂等，不堆积脏数据
-        registry.register(req.businessLine(), req.systemPrompt(), req.tools());
-        return Map.of("status", "registered", "line", req.businessLine());
-    }
-
-    /** 查询端点：注册表内容接口可观察（验证自注册是否成功的出口）。 */
-    @GetMapping("/tools")
-    public Map<String, List<String>> tools() {
-        return registry.registeredToolNames();
     }
 }
 ```
@@ -1178,7 +1193,6 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 ```
 
 失败排查：`grep -c` 为 0 → 注册没成功（先查 `/demo05/toolhub/tools`；注意注册载荷现在带 `systemPrompt` 字段，漏传会让步骤 6 前的对话拿不到 da 提示词）；有注册但不调用 → `enabledTools` 漏传或与注册名不一致（静默过滤是设计：声明即边界）。
-
 ---
 
 ### 步骤 6：公共自注册 + 提示词收口（干掉手动 curl，一份代码服务所有线）
@@ -1525,6 +1539,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-01 步骤内特性驱动重排（铁律六之二整改，2026-10-01 用户裁定"步骤内也要入口先行"）：步骤 2/3/4/5 代码块顺序由"契约/Config → Service → Controller"自底向上反转为"入口端点先立 → 被编译器推着补依赖"（2：Controller→Service→契约→声明类；3：ChatController→ChatService→AgentEvent→ChatConfig；4：ChatService 整类替换→SessionMemory→MemoryConfig；5：ToolhubController→ToolRegistryService→RemoteToolCallback→ChatService/Controller），每处补一句"缺什么下一步补什么"衔接句、步 2 开头补"照真实开发的样子动笔"引导。技术层零回退：全部代码块/★标注/curl/预期输出逐字节不变，双自检 0 发现
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
 - 2026-09-30 代码完整性与实现顺序核查整改（6 处，技术层零回退）：① 步骤 8 KmLineDefinition 由"照抄形状替换五处"文字描述展开为完整代码块（代码一行不准省略；实现形态复用 da 线解析+ToolError 纪律与 cs 线类骨架，五处内容仍为原文声明）；② 步骤 6 resolveSystemPrompt 替换块修正——删"新增字段 registry + 构造器加第 N 个参数"错指引（步骤 5 整类版已注入 toolRegistry 且每请求消费，照抄会得两个同类型字段），改为复用既有字段、零构造器改动；③ §1 结构总览树 JsonSchemas.java 行缩进错位修复（误用 platform 层前缀）；④⑤ 步骤 7/8 验证补失败排查行（铁律六组成，其余步骤均有）；⑥ 本条变更记录。核查结论：A1 省略号 0（4 处 `...` 均为注释方法指代豁免）、A2 软省略 0（整类替换块"其余与步骤 X 一致"系差异说明且块完整）、A4 路径标注全覆盖、B1-B5 顺序合规未重排（绿地骨架先行豁免适用步骤 1）。
 
