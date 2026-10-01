@@ -1,6 +1,6 @@
 # 项目 05：企业级 Agent 中台 — 03-Control Plane 建设
 
-> **定位**：本项目的架构制高点——把散落在三处的配置/提示词/策略收进**控制面**（`controlplane/` 包，Prompt/Policy/Config 三组域前缀类平铺），实现版本化、审批化、集中治理。[教程 04-企业级架构主干/00-管控分离架构] 的完整落地。本篇遵循全项目「学习态」口径（[00-需求分析与架构设计 §3.1]）：生产态中控制面是**三个独立微服务**（prompt-service / policy-service / config-service），本篇把它们落为**单应用内的一个 controlplane 包（三域类名前缀平铺）**——服务边界 = 域前缀 + **HTTP 契约**（数据面只调控制面 controller 暴露的端点，`localhost:8081` 自环；包间零 Java 依赖），端口仍为全局唯一的 8081。**所有代码完整可手写（一行不省略）**。
+> **定位**：本项目的架构制高点——把散落在三处的配置/提示词/策略收进**控制面**（`controlplane/` 包，Prompt/Policy/Config 三组域前缀类平铺），实现版本化、审批化、集中治理。[教程 04-企业级架构主干/00-管控分离架构] 的完整落地。本篇遵循全项目「学习态」约定（[00-需求分析与架构设计 §3.1]）：生产态中控制面是**三个独立微服务**（prompt-service / policy-service / config-service），本篇把它们落为**单应用内的一个 controlplane 包（三域类名前缀平铺）**——服务边界 = 域前缀 + **HTTP 契约**（数据面只调控制面 controller 暴露的端点，`localhost:8081` 自环；包间零 Java 依赖），端口仍为全局唯一的 8081。**所有代码完整可手写（一行不省略）**。
 >
 > **本篇组织 = 步骤流**：9 个步骤，按"每步一个可验证的最小闭环"推进——先让数据面用上控制面的提示词（步骤 1），再逐层长出版本化、状态机、审批全流程、实验登记（步骤 2-5），最后铺开 policy / config 两个域并以故障演练收口（步骤 6-9）。每步一小段代码 + `✅ 立即验证`（完整 curl + 预期输出原文）。**所有类只在被使用的步骤出现**（零提前），后续需要时对已有类做**增量演化**（演化点显式标注"本步新增了什么"，一律整方法/整类替换）。
 >
@@ -24,7 +24,7 @@
 | 变更全量即时生效 | 配置下发带版本号，支持灰度分批（完整灰度在迭代七深化） | 步骤 5 |
 | 策略散落（路由表在网关内存） | policy 模块集中策略，网关只执行 | 步骤 6-7 |
 
-**这是管控分离的分水岭**——数据面从自治转受控；控制面故障不得传染数据面（Pull 兜底 + 本地缓存续命，步骤 9 演练验证）。
+**这是管控分离的分水岭**——数据面从自治转受控：以前每支业务队自己揣着提示词和路由表、想改就改，现在"改主意"的权力上交参谋部。但权力上交不等于生死上交——控制面故障不得传染数据面（Pull 兜底 + 本地缓存续命，步骤 9 演练时我们会亲手"拔线"验证）。
 
 学习态下"拆三个服务"先落为"包内分三域"（ADR-008）：**变更频率与故障域的差异先用域前缀与目录组织表达**，物理拆分推迟到生产态（见 §6.3）——这正是 ADR-001"边界先在单体内验证"在控制面上的应用。
 
@@ -69,7 +69,9 @@ flowchart TB
 
 ### 2.2 学习态包拓扑（本篇实际要写的，HTTP 契约版）
 
-三个控制面服务 → `demo.demo05.controlplane` **一个包**：包内 `controller/` + `service/` + `store/` + `registry/` 四个功能目录一级平铺，Prompt/Policy/Config 三组域前缀类同层并列（`PromptAdminController`/`PolicyAdminController`/`ConfigAdminController`…），**不建 prompt/policy/config 业务域子包**（[00-需求分析与架构设计 §3.1] 的"组件级一级包 + 功能目录平铺"口径，域的区分交给类名前缀）。目录归属按**双层规则 + 四步判定顺序**组织——**第一层｜固定后缀词表（严格）**：Controller/Service/Config/Event/Mapper/Filter/Handler/Util/Tool/DTO/Entity/Repository/Registry/Client/Resolver 等惯例后缀（开放集），类名结尾必须与所在目录名逐字对应，`service/` 只放 `Service` 结尾的编排主类；**第二层｜聚合角色目录（语义域）**：`store/` 这类目录按关注点聚合（同一组件不同角色可同住，命名=业务+角色），**硬约束：聚合目录里的类名禁止携带第一层固定后缀词**（`store/` 不出现 XxxService/XxxRepository——`PromptStore`/`PolicyStore`/`ConfigStore` 的 Store 是第二层角色词）。**判定顺序（遇到新类依次过）**：① 有第一层惯例后缀可自然归位的 → 用惯例目录（`ExperimentRegistry`→`registry/`）；② **公共组件**（错误体/通用响应/全局常量等被多域共用的）→ 按公共角色建目录（`common/`、`error/`），禁止塞进任何业务域聚合目录；③ 角色确属独立域且会聚集多个类的 → 建聚合目录（platform 的 `PromptResolver`/`ConfigResolver` 同属 Pull 解析角色 → `resolver/`）；④ 单个动词型角色（Refresher/Watcher/Runner…）→ **优先改名挂靠惯例目录**（本篇 `PolicyRouteRefresher`→`PolicyRouteRefreshService` 落 `gateway/service/`），新建目录是最后手段。每个域两件套对称：**编排主类落 `service/` + 状态/审计落 `store/`**（PromptService+PromptStore、PolicyService+PolicyStore；config 域无编排——纯存取，故只有 ConfigStore）。**载荷 record 一律以嵌套类型定义在其唯一生产者/仓储类体内**（`PromptService.PublishedPrompt`；`PromptStore.PromptVersion`/`PromptChange`、`PolicyStore.RoutePolicy`/`PolicyUpdate`/`PolicyChange`/`PolicyView`、`ConfigStore.ConfigValue`、`ExperimentRegistry.Experiment`）——"record 载荷跟随其唯一消费者"的物理实现：嵌套类型就在消费者的文件里，顶层文件名因此全部角色后缀收口。**数据面与控制面之间零 Java 依赖**：数据面（platform/gateway 包）只调控制面 controller 暴露的 HTTP 端点（学习态 `localhost:8081` 自环）；管理动作走管理端点，数据面消费走拉取/订阅端点——两类端点同居一个 controller，但语义与生产态的网络归属不同：
+三个控制面服务 → `demo.demo05.controlplane` **一个包**：包内 `controller/` + `service/` + `store/` + `registry/` 四个功能目录一级平铺，Prompt/Policy/Config 三组域前缀类同层并列（`PromptAdminController`/`PolicyAdminController`/`ConfigAdminController`…），**不建 prompt/policy/config 业务域子包**（[00-需求分析与架构设计 §3.1] 的"组件级一级包 + 功能目录平铺"约定，域的区分交给类名前缀）。目录归属按**两层规则**组织——**第一层｜固定后缀词表（严格）**：Controller/Service/Config/Event/Mapper/Filter/Handler/Util/Tool/DTO/Entity/Repository/Registry/Client/Resolver 等惯例后缀（开放集），类名结尾必须与所在目录名逐字对应，`service/` 只放 `Service` 结尾的编排主类；**第二层｜聚合角色目录（语义域）**：`store/` 这类目录按关注点聚合（同一组件不同角色可同住，命名=业务+角色），**硬约束：聚合目录里的类名禁止携带第一层固定后缀词**（`store/` 不出现 XxxService/XxxRepository——`PromptStore`/`PolicyStore`/`ConfigStore` 的 Store 是第二层角色词）。
+
+那遇到一个新类，目录怎么定？顺着"后缀优先"的直觉走：类名带着惯例后缀的，直接住进同名目录（`ExperimentRegistry`→`registry/`）——后缀就是它的身份证，不用纠结；被多个域共用的公共组件（错误体/通用响应/全局常量）谁的家都不是，按公共角色单建目录（`common/`、`error/`），塞进任何业务域聚合目录都会让别的域借住时碍手碍脚；同一个域里确实聚集了多个类的，才值得建聚合目录（platform 的 `PromptResolver`/`ConfigResolver` 同属 Pull 解析角色 → `resolver/`）——目录是给"会扎堆的角色"准备的，不是给独行侠开的；至于单个动词型角色（Refresher/Watcher/Runner…），优先给它改个名挂靠惯例目录（本篇 `PolicyRouteRefresher`→`PolicyRouteRefreshService` 落 `gateway/service/`）——为一个类单开目录是最后手段。每个域两件套对称：**编排主类落 `service/` + 状态/审计落 `store/`**（PromptService+PromptStore、PolicyService+PolicyStore；config 域无编排——纯存取，故只有 ConfigStore）。**载荷 record 一律以嵌套类型定义在其唯一生产者/仓储类体内**（`PromptService.PublishedPrompt`；`PromptStore.PromptVersion`/`PromptChange`、`PolicyStore.RoutePolicy`/`PolicyUpdate`/`PolicyChange`/`PolicyView`、`ConfigStore.ConfigValue`、`ExperimentRegistry.Experiment`）——"record 载荷跟随其唯一消费者"的物理实现：嵌套类型就在消费者的文件里，顶层文件名因此全部角色后缀收口。**数据面与控制面之间零 Java 依赖**：数据面（platform/gateway 包）只调控制面 controller 暴露的 HTTP 端点（学习态 `localhost:8081` 自环）；管理动作走管理端点，数据面消费走拉取/订阅端点——两类端点同居一个 controller，但语义与生产态的网络归属不同：
 
 ```mermaid
 flowchart TB
@@ -184,7 +186,7 @@ demo.demo05
 
 ### 步骤 1：控制面第一条缝——最小 Prompt 下发闭环
 
-**为什么**：本迭代价值最快兑现的一刀——把 01 篇步骤 6 起从注册表取的提示词（线自注册的一次性声明），换成"从控制面版本库拉取的运行期数据"。数据面怎么拿到控制面的 Prompt？——Pull 协议三件套：**定时拉全量 + 版本号比对 + 本地缓存续命**。为什么要缓存？——控制面 SLA 低于数据面是被允许的（ADR-009）：控制面抖一下，数据面不能跟着抖，用最后一次成功的结果继续服务。降级次序为什么是"控制面 → 缓存 → 出厂文件 → 拒绝"？——越靠后的来源越稳定、也越陈旧：缓存比控制面旧但比出厂文件新；出厂文件是打包时固定的"最后防线"；三者都没有说明这个 Prompt 从未存在过——**这时必须拒绝**（宁可明着失败，不可静默用错提示词）。
+**为什么**：本迭代价值最快兑现的一刀——把 01 篇步骤 6 起从注册表取的提示词（线自注册的一次性声明），换成"从控制面版本库拉取的运行期数据"。数据面怎么拿到控制面的 Prompt？——Pull 协议三件套：**定时拉全量 + 版本号比对 + 本地缓存续命**。为什么要缓存？——控制面 SLA 低于数据面是被允许的（ADR-009）：控制面抖一下，数据面不能跟着抖，用最后一次成功的结果继续服务。降级次序为什么是"控制面 → 缓存 → 出厂文件 → 拒绝"？——越靠后的来源越稳定、也越陈旧，就像断网查资料：先翻聊天记录（缓存），再翻打印出来的手册（出厂文件），都没有就只能明说"查不到"。缓存比控制面旧但比出厂文件新；出厂文件是打包时固定的"最后防线"；三者都没有说明这个 Prompt 从未存在过——**这时必须拒绝**（宁可明着失败，不可静默用错提示词）。
 
 本步的控制面数据源先用**内置两条 Prompt** 的最简版（版本库步骤 2 才建成）——先跑通"下发→缓存→生效"，再回头换真数据源。
 
@@ -284,7 +286,7 @@ public class ChatSchedulingConfig {
 }
 ```
 
-**先答三问（PromptResolver）**：①它是干什么的？——数据面的 Prompt 解析器：30s 定时拉取 + 版本比对缓存 + 出厂文件兜底。②为什么此刻需要？——01 篇 `ChatService` 的 switch 常量就是"Prompt 散落"痛点本体：改提示词要发版业务应用；接上控制面后，提示词变更走审批+下发，应用零发版。③为什么这么写？——它**不 import controlplane 任何类**（跨包零 Java 依赖铁律）：响应结构用本地 record `PublishedPromptView` 承接，契约 = JSON 字段名对齐——生产态把 URL 改指 prompt-service 进程，本类零改动；拉取用 WebClient（WebFlux 全链路非阻塞），失败分支只记 warn 不重抛——**Pull 失败不是数据面的故障**，是它启用降级的信号。落位：`platform/resolver/`——判定③多类聚集的独立角色域（与步骤 8 的 `ConfigResolver` 同属 Pull 解析角色、共用同一套协议形态），目录内全是 `*Resolver.java`；`ChatService`（`service/`）跨功能目录引用它需显式 import。
+**先答三问（PromptResolver）**：①它是干什么的？——数据面的 Prompt 解析器：30s 定时拉取 + 版本比对缓存 + 出厂文件兜底。②为什么此刻需要？——01 篇 `ChatService` 的 switch 常量就是"Prompt 散落"痛点本体：改提示词要发版业务应用；接上控制面后，提示词变更走审批+下发，应用零发版。③为什么这么写？——它**不 import controlplane 任何类**（跨包零 Java 依赖铁律）：响应结构用本地 record `PublishedPromptView` 承接，契约 = JSON 字段名对齐——生产态把 URL 改指 prompt-service 进程，本类零改动；拉取用 WebClient（WebFlux 全链路非阻塞），失败分支只记 warn 不重抛——**Pull 失败不是数据面的故障**，是它启用降级的信号。落位：`platform/resolver/`——它与步骤 8 的 `ConfigResolver` 同属 Pull 解析角色、共用同一套协议形态，这样的同域角色后面只会越聚越多，索性给它们一个专属目录，目录内全是 `*Resolver.java`；`ChatService`（`service/`）跨功能目录引用它需显式 import。
 
 `demo/demo05/platform/resolver/PromptResolver.java`（01 篇没有此类，本步新增）：
 
@@ -462,7 +464,7 @@ public class ChatService {
 }
 ```
 
-**为什么只改一处消费点？**——01 篇"零分支原则"的红利：业务线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。`ToolRegistryService` 与本类同在 `platform/service/` 目录（同包直注无需 import）；`PromptResolver` 落 `platform/resolver/`（判定③多类聚集的解析角色域），跨功能目录引用须显式 import（上方 import 区）；若从 business 包直接调 PromptResolver 就违反跨包纪律了（见 01 篇步骤 9 人工核对清单）。
+**为什么只改一处消费点？**——01 篇"零分支原则"的红利：业务线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。`ToolRegistryService` 与本类同在 `platform/service/` 目录（同包直注无需 import）；`PromptResolver` 落 `platform/resolver/`（Pull 解析角色的聚集目录），跨功能目录引用须显式 import（上方 import 区）；若从 business 包直接调 PromptResolver 就违反跨包纪律了（见 01 篇步骤 9 人工核对清单）。
 
 **关键点解读（Pull 协议）**：
 - **进程内自环为什么还要 `@Scheduled` + 版本号比对？** 学习态里 URL 是 loopback，但 Pull 协议（定时、版本比对、缓存、降级次序）是本篇的核心知识点，也是拆分缝的一部分：生产态把 URL 改指 prompt-service 进程后，这同一套代码就是真实的 30 秒生效预算。**拆分时不该需要重写消费方**，所以现在就按生产态的形态写。
@@ -506,7 +508,7 @@ Prompt 更新生效: cs-main-system v1
 
 ### 步骤 2：Prompt 版本化——从硬编码到版本库
 
-**为什么**：内置数据源的痛点立刻浮现——改提示词要改 Java 代码、重启应用，这就是"Prompt 是源代码"的翻版。Prompt 是 Agent 的"源代码级"行为开关：一个字改错，全线上翻车。没有版本管理，改坏了既不知道"改了什么、谁改的"，也回不去（回滚 = 凭记忆重打一遍）。核心思路：**发布不删旧版本，回滚 = 移动指针**——发布动作只是把"当前版本"指针指向新版本，回滚就是把指针移回去——秒级生效、无需重新部署。
+**为什么**：内置数据源的痛点立刻浮现——改提示词要改 Java 代码、重启应用，这就是"Prompt 是源代码"的翻版：运营每提一个措辞建议，后端就得陪着重启一次，这不是治理，是人肉发版。Prompt 是 Agent 的"源代码级"行为开关：一个字改错，全线上翻车。没有版本管理，改坏了既不知道"改了什么、谁改的"，也回不去（回滚 = 凭记忆重打一遍）。核心思路：**发布不删旧版本，回滚 = 移动指针**——发布动作只是把"当前版本"指针指向新版本，回滚就是把指针移回去——秒级生效、无需重新部署。
 
 本步先建"版本库 + 最短发布路径"（draft 直发 published，审批门槛步骤 3 再加）——先让数据能存、能发、能查版本号，再收紧治理。
 
@@ -542,7 +544,7 @@ erDiagram
     }
 ```
 
-**先答三问（PromptVersion + PromptStore）**：①它们是干什么的？——`PromptVersion` 是一次 Prompt 变更的完整快照（内容、版本号、状态、谁提的、为什么改），版本化/审批/回滚全部围绕它流转；`PromptStore` 是内存版本库（版本序列、版本表、当前指针三张"内存表"）。②为什么此刻需要？——本迭代的核心需求就是"Prompt 变更走审批+版本记录"，没有它们，diff、审计、回滚都没有载体（v2 痛点二）。③为什么这么写？——`record` 值对象不可变：状态流转不改字段而是**替换实例**，天然线程安全（易错点是习惯性地想"原地 setStatus"，并发下会造出半更新的记录）；发号用每 Prompt 一个 `AtomicInteger`（"查最大值+1"在并发提交时会重号）；`Mono.fromCallable` 惰性执行——副作用时机归订阅者管。落位：两者同落 `controlplane/store/`——`PromptStore` 后缀 Store 与目录名逐字对应；`PromptVersion` 是版本库的"行"，以**嵌套 record** 定义在 `PromptStore` 类体内（`store/` 目录里只能出现 `*Store.java`——归档口诀"看目录名就知道里面所有文件长什么样"），消费方经 `PromptStore.PromptVersion` 引用；`service/` 只放编排主类，不收仓储。
+**先答三问（PromptVersion + PromptStore）**：①它们是干什么的？——`PromptVersion` 是一次 Prompt 变更的完整快照（内容、版本号、状态、谁提的、为什么改），版本化/审批/回滚全部围绕它流转；`PromptStore` 是内存版本库（版本序列、版本表、当前指针三张"内存表"）。②为什么此刻需要？——本迭代的核心需求就是"Prompt 变更走审批+版本记录"，没有它们，diff、审计、回滚都没有载体（v2 痛点二）。③为什么这么写？——`record` 值对象不可变：状态流转不改字段而是**替换实例**，天然线程安全（易错点是习惯性地想"原地 setStatus"，并发下会造出半更新的记录）；发号用每 Prompt 一个 `AtomicInteger`（"查最大值+1"在并发提交时会重号）；`Mono.fromCallable` 惰性执行——副作用时机归订阅者管。落位：两者同落 `controlplane/store/`——`PromptStore` 后缀 Store 与目录名逐字对应；`PromptVersion` 是版本库的"行"，以**嵌套 record** 定义在 `PromptStore` 类体内（`store/` 目录里只能出现 `*Store.java`——看目录名就知道里面所有文件长什么样），消费方经 `PromptStore.PromptVersion` 引用；`service/` 只放编排主类，不收仓储。
 
 `demo/demo05/controlplane/store/PromptStore.java`（内存版本库；本步三张表，审计账本步骤 3 增量加入——生产态换成 JDBC 实现时本类即替换点，见 §6.1。`PromptVersion` 版本行以嵌套 record 定义在类体头部）：
 
@@ -812,7 +814,7 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/cs-main-system/dr
 
 ### 步骤 3：状态机与审计——把"谁能发布"管起来
 
-**为什么（上一步的痛点）**：步骤 2 的直发版没有审批——"写 Prompt 的人"和"承担线上后果的人"是同一个人，风险不对等无从制衡；回滚之后也回答不了"上一个生效版本是谁发布的"。本迭代四问的明确需求就是"所有 Prompt 变更走审批 + 变更有完整审计日志"。**状态机显式化的理由**：如果"能不能发布"散落在各处的 `if` 里，新增一种状态（如灰度中的 `canary`）就要重新人肉排查所有分支；显式状态机把合法性收敛为"转移表"，非法转移一律拒绝。
+**为什么（上一步的痛点）**：步骤 2 的直发版没有审批——"写 Prompt 的人"和"承担线上后果的人"是同一个人，相当于自己写的代码自己 review、自己 merge、自己上线，出了事连个第二双眼睛都没有，风险不对等无从制衡；回滚之后也回答不了"上一个生效版本是谁发布的"。本迭代四问的明确需求就是"所有 Prompt 变更走审批 + 变更有完整审计日志"。**状态机显式化的理由**：如果"能不能发布"散落在各处的 `if` 里，新增一种状态（如灰度中的 `canary`）就要重新人肉排查所有分支；显式状态机把合法性收敛为"转移表"，非法转移一律拒绝。
 
 发布流（简版状态机）：
 
@@ -1106,7 +1108,7 @@ curl http://localhost:8081/demo05/controlplane/prompts/audit
 
 **为什么此刻建**：07 篇灰度发布要"随 Pull 通道下发实验"——v3 先把**登记与下发**打通（现在不做，07 篇就得回头改控制面）。**红线（对照 [00-需求分析与架构设计 §8.1] 时间表 07 行）**：分桶**消费**类（按用户落桶、按桶取版本的 `ExperimentBucketService`、`PromptResolver` 升 3 参）属于 07 篇，本篇**零引入**——本步只到"实验可登记、GET /experiments 可见"为止。
 
-**先答三问（Experiment + ExperimentRegistry）**：①它们是干什么的？——`Experiment` 是灰度实验登记（"哪些流量桶用哪个版本内容"的映射表，`promptId` 指明实验作用于哪个 Prompt）；`ExperimentRegistry` 是实验登记表（create/rollback/active 三个动作的内存存储）。②为什么此刻需要？——07 篇要经 HTTP 拉实验清单，控制面落点先行；`GET /experiments` 端点就是未来数据面拉取的同一契约。③为什么这么写？——桶规则用 `from-to` 闭区间映射版本内容（"0-4"→v2、"5-99"→对照组）而非逐桶列表：实验按比例粗分，区间表达紧凑且校验简单（区间连续即覆盖率 100%）；`active()` 在**读取侧**过滤 `status=active`：回滚实验立即从下发通道消失（数据面回到基线版本），回滚语义落在"查询过滤"而不是"删除数据"——数据永远只增不改状态之外的字段，审计可回放。实验登记为什么独立成类而不塞进 PromptService？——实验生命周期（创建/回滚）与 Prompt 版本状态机是两个变更轴，混在一起服务类会膨胀；独立后 07 篇灰度深化只动这一个类。落位：`ExperimentRegistry` 落 `controlplane/registry/`——后缀 Registry 与目录名逐字对应（仓储目录按后缀收口：版本/配置库进 `store/`、登记表进 `registry/`）；`Experiment` 是登记表的"行"，以**嵌套 record** 定义在 `ExperimentRegistry` 类体内（`registry/` 目录只放 `*Registry.java`——归档口诀），消费方经 `ExperimentRegistry.Experiment` 引用。
+**先答三问（Experiment + ExperimentRegistry）**：①它们是干什么的？——`Experiment` 是灰度实验登记（"哪些流量桶用哪个版本内容"的映射表，`promptId` 指明实验作用于哪个 Prompt）；`ExperimentRegistry` 是实验登记表（create/rollback/active 三个动作的内存存储）。②为什么此刻需要？——07 篇要经 HTTP 拉实验清单，控制面落点先行；`GET /experiments` 端点就是未来数据面拉取的同一契约。③为什么这么写？——桶规则用 `from-to` 闭区间映射版本内容（"0-4"→v2、"5-99"→对照组）而非逐桶列表：实验按比例粗分，区间表达紧凑且校验简单（区间连续即覆盖率 100%）；`active()` 在**读取侧**过滤 `status=active`：回滚实验立即从下发通道消失（数据面回到基线版本），回滚语义落在"查询过滤"而不是"删除数据"——数据永远只增不改状态之外的字段，审计可回放。实验登记为什么独立成类而不塞进 PromptService？——实验生命周期（创建/回滚）与 Prompt 版本状态机是两个变更轴，混在一起服务类会膨胀；独立后 07 篇灰度深化只动这一个类。落位：`ExperimentRegistry` 落 `controlplane/registry/`——后缀 Registry 与目录名逐字对应（仓储目录按后缀收口：版本/配置库进 `store/`、登记表进 `registry/`）；`Experiment` 是登记表的"行"，以**嵌套 record** 定义在 `ExperimentRegistry` 类体内（`registry/` 目录只放 `*Registry.java`——目录名即清单，点开就知道里面全是登记表），消费方经 `ExperimentRegistry.Experiment` 引用。
 
 `demo/demo05/controlplane/registry/ExperimentRegistry.java`（实验登记表；`Experiment` 登记行以嵌套 record 定义在类体头部）：
 
@@ -1466,7 +1468,7 @@ public class PolicyAdminController {
 
 **关键点解读（为什么组合视图 `view()` 下沉在 `PolicyStore`，而不是在 Web 层拼）**：`GET /routes` 要同时返回"版本号 + 路由全表"两个信息。响应式的直觉陷阱是在控制器里拼装——先取路由表再单独取版本号，而把两个 Mono 的同步值拼到一起会诱使人写下 `block()`，这在 WebFlux EventLoop 上是铁律级禁止。正确解法是**把组合逻辑下沉到持有状态的仓储层**：`PolicyStore.view()` 一次返回组合 DTO（`version` 与 `routes` 在同一个 `fromCallable` 里读取，天然是同一时刻的一致快照——比在 Web 层先后取两个值更正确，不是更将就；`PolicyService.currentView()` 只做一行转发）。以后写端点遇到"要同时返回两个来源的数据"，第一反应是组合 DTO（或 `Mono.zip`），永远不是 block。
 
-**✅ 立即验证**（此刻网关侧还没有订阅者——SSE 广播应当**安全空转**，这本身就是断言）：
+**✅ 立即验证**（此刻网关侧还没有订阅者——参谋部对着空气广播，应当**安全空转**：不报错、不堆积、不阻塞，这本身就是断言）：
 
 ```bash
 # ① 修改 da 线路由策略（触发 Push：版本+1、快照组装、审计入账、SSE 广播）
@@ -1496,11 +1498,11 @@ curl -s -N --max-time 2 http://localhost:8081/demo05/controlplane/policies/strea
 # ④ 应用日志：无"路由策略更新生效"——网关尚未订阅，广播空转（无订阅者也不报错）
 ```
 
-失败排查：① version 不是 1 → 有历史操作未清（`AtomicLong` 从 0 起计数，重启即复位——学习态口径）；② `routes` 缺其他业务线 → `commitUpdate` 里 `next` 没从 `current.get()` 起底（丢了合并语义）；③ 收不到 SSE 帧 → produces 没设 `TEXT_EVENT_STREAM` 或 `ServerSentEvent.builder` 包装修漏写；④ 日志报编译错 `PolicyChange cannot find symbol` → `PolicyService`/controller 漏 import `store` 包嵌套类型（写全外层类名 `PolicyStore.PolicyChange`）。
+失败排查：① version 不是 1 → 有历史操作未清（`AtomicLong` 从 0 起计数，重启即复位——学习态的约定，生产态落库后不复位）；② `routes` 缺其他业务线 → `commitUpdate` 里 `next` 没从 `current.get()` 起底（丢了合并语义）；③ 收不到 SSE 帧 → produces 没设 `TEXT_EVENT_STREAM` 或 `ServerSentEvent.builder` 包装修漏写；④ 日志报编译错 `PolicyChange cannot find symbol` → `PolicyService`/controller 漏 import `store` 包嵌套类型（写全外层类名 `PolicyStore.PolicyChange`）。
 
 ### 步骤 7：网关订阅侧——PolicyRouteRefreshService 版本单调
 
-**为什么**：02 篇 `ModelRouter.applyRoutes` 写好了却无人调用（注释里写着"v3 起由 policy 下发"）；本步的类就是那个"谁"。**先答三问（PolicyRouteRefreshService）**：①它是干什么的？——Push 通道的数据面落点：SSE 订阅控制面的 `/policy/stream`，校验后把路由表交给 ModelRouter。它**不 import controlplane 任何类**——推送事件用本地 record `PolicySnapshot` 承接，契约 = JSON 字段名（`version`/`routes` + `RoutePolicy` 四字段与网关 `RouteSpec` 同名同序，Jackson 直接反序列化成 `RouteSpec`，零转换代码）。②为什么此刻需要？——步骤 6 控制面能发了，数据面还没人收——接缝的最后一块。③为什么这么写？——版本单调两道闸：先 `<=` 拒收旧推送（乱序/重放——生产态跨进程网络下必然出现，ADR-010；学习态订阅建立时 replay 缓冲补发的旧事件同样会被它按序消化），再 CAS 抢占防并发重复应用；两道都过才 `applyRoutes` 整体替换。易错点：把单调校验写进 ModelRouter 就错位了——路由器只管"按表路由"，下发协议的卫生归订阅者管。落位：原名 `PolicyRouteRefresher`——Refresher 是动词型角色后缀，为单个角色新建目录是最后手段（判定④），改名挂 `Service` 后缀落 `gateway/service/`（与 ModelRouter 同包）；注解随角色用 `@Service`（组件扫描等价，`@Component` 亦可）。
+**为什么**：02 篇 `ModelRouter.applyRoutes` 写好了却无人调用（注释里写着"v3 起由 policy 下发"）；本步的类就是那个"谁"。**先答三问（PolicyRouteRefreshService）**：①它是干什么的？——Push 通道的数据面落点：SSE 订阅控制面的 `/policy/stream`，校验后把路由表交给 ModelRouter。它**不 import controlplane 任何类**——推送事件用本地 record `PolicySnapshot` 承接，契约 = JSON 字段名（`version`/`routes` + `RoutePolicy` 四字段与网关 `RouteSpec` 同名同序，Jackson 直接反序列化成 `RouteSpec`，零转换代码）。②为什么此刻需要？——步骤 6 控制面能发了，数据面还没人收——接缝的最后一块。③为什么这么写？——版本单调两道闸：先 `<=` 拒收旧推送（乱序/重放——生产态跨进程网络下必然出现，ADR-010；学习态订阅建立时 replay 缓冲补发的旧事件同样会被它按序消化），再 CAS 抢占防并发重复应用；两道都过才 `applyRoutes` 整体替换。易错点：把单调校验写进 ModelRouter 就错位了——路由器只管"按表路由"，下发协议的卫生归订阅者管。落位：原名 `PolicyRouteRefresher`——Refresher 是动词型角色后缀，为一个角色单开目录不如给它改个名：挂上 `Service` 后缀落 `gateway/service/`（与 ModelRouter 同包）；注解随角色用 `@Service`（组件扫描等价，`@Component` 亦可）。
 
 `demo/demo05/gateway/service/PolicyRouteRefreshService.java`（02 篇预埋的 `applyRoutes` 缝在此接通；gateway 与 platform/business 一样，对 controlplane 零 Java 依赖，只走 HTTP）：
 
@@ -1619,7 +1621,7 @@ curl http://localhost:8081/demo05/controlplane/policies/routes
 
 **先答三问（config 域总起）**：①配置为什么用 Pull 不用 Push？——运行时配置（工具开关、限流参数）允许秒级~30 秒级滞后，不值得为它维持常驻推送通道；量小、频低，30s 轮询的成本可以忽略——**时效要求决定通道选型**（与步骤 6 的策略正好相反，两相对照才好记）。②版本号为什么长在每个键上？——数据面比对用：新拉到的键版本 **更大才替换**，防止任何形式的旧值覆盖。③控制面挂了怎么办？——`get(key, fallback)`：缓存有值用缓存，没有用调用方给的默认值——配置拉取失败**绝不抛给业务**。
 
-**先答三问（ConfigValue + ConfigStore）**：①它们是干什么的？——`ConfigValue` 是运行时配置的键值单元（key、value、version 三元组）；`ConfigStore` 是内存配置表 + 写入递增版本——体内只有一张 Map 与 put/all 两个存取方法，**它是仓储不是编排**，类名从习惯性的 Service 正名为 Store（与 `PromptStore` 同构）。②为什么此刻需要？——配置 Pull 协议的比对依据就是每键版本号；没有版本号，"变了才替换"退化为"每次全量覆盖"。③为什么这么写？——version 长在**键**上而非全局：数据面按键比对，一个键的旧值永远不会覆盖另一个键的新值；put 的版本号"读旧值+1"：同键重复写单调递增、永不复位（学习态 ConcurrentHashMap 下读-改-写有竞态，并发写同键可能同号，生产态由 DB 自增/乐观锁兜底——接口语义先行钉死）；value 用字符串（开关、JSON 数组、阈值都能装），类型解析留给消费方——配置消费频率低，解析一次缓存即可。落位：两者同落 `controlplane/store/`——`ConfigStore` 后缀 Store 与目录名逐字对应（判别法：给这个类起目录名，第一个想到的词是"内存配置表"（store）不是业务）；`ConfigValue` 是配置表的"行"，以**嵌套 record** 定义在 `ConfigStore` 类体内（`store/` 目录只放 `*Store.java`——归档口诀）。
+**先答三问（ConfigValue + ConfigStore）**：①它们是干什么的？——`ConfigValue` 是运行时配置的键值单元（key、value、version 三元组）；`ConfigStore` 是内存配置表 + 写入递增版本——体内只有一张 Map 与 put/all 两个存取方法，**它是仓储不是编排**，类名从习惯性的 Service 正名为 Store（与 `PromptStore` 同构）。②为什么此刻需要？——配置 Pull 协议的比对依据就是每键版本号；没有版本号，"变了才替换"退化为"每次全量覆盖"。③为什么这么写？——version 长在**键**上而非全局：数据面按键比对，一个键的旧值永远不会覆盖另一个键的新值；put 的版本号"读旧值+1"：同键重复写单调递增、永不复位（学习态 ConcurrentHashMap 下读-改-写有竞态，并发写同键可能同号，生产态由 DB 自增/乐观锁兜底——接口语义先行钉死）；value 用字符串（开关、JSON 数组、阈值都能装），类型解析留给消费方——配置消费频率低，解析一次缓存即可。落位：两者同落 `controlplane/store/`——`ConfigStore` 后缀 Store 与目录名逐字对应（判别法：给这个类起目录名，第一个想到的词是"内存配置表"（store）不是业务）；`ConfigValue` 是配置表的"行"，以**嵌套 record** 定义在 `ConfigStore` 类体内（`store/` 目录只放 `*Store.java`——目录名即清单），消费方与配置读取方都按 `ConfigStore.ConfigValue` 引用。
 
 `demo/demo05/controlplane/store/ConfigStore.java`（`ConfigValue` 键值行以嵌套 record 定义在类体头部）：
 
@@ -1719,7 +1721,7 @@ public class ConfigAdminController {
 }
 ```
 
-**先答三问（ConfigResolver）**：①它是干什么的？——配置的数据面消费端：30s 定时拉取 + 版本比对缓存 + fail-safe 读取。②为什么此刻需要？——运行时配置（限流参数、工具开关）01 篇起就有潜在需求但一直没有来源；控制面就位后第一个消费场景出现。③为什么这么写？——与 PromptResolver 同一套 Pull 协议但**不抽公共基类**：两者兜底语义不同（Prompt 缓存空了要看出厂文件、看不着就拒绝；配置缓存空了用调用方默认值）——为省一点重复而强行抽象，会把两种降级语义搅在一起；重复 30 行好过错误抽象。同样不 import controlplane 任何类——本地 record `ConfigEntry` 承接响应。易错点：`get` 的 fallback 是调用方声明的"键未配置时的合理默认"，不是控制面下发的默认值。落位：`platform/resolver/`（与 PromptResolver 同判据——判定③多类聚集的解析角色域，目录内全是 `*Resolver.java`）。
+**先答三问（ConfigResolver）**：①它是干什么的？——配置的数据面消费端：30s 定时拉取 + 版本比对缓存 + fail-safe 读取。②为什么此刻需要？——运行时配置（限流参数、工具开关）01 篇起就有潜在需求但一直没有来源；控制面就位后第一个消费场景出现。③为什么这么写？——与 PromptResolver 同一套 Pull 协议但**不抽公共基类**：两者兜底语义不同（Prompt 缓存空了要看出厂文件、看不着就拒绝；配置缓存空了用调用方默认值）——为省一点重复而强行抽象，会把两种降级语义搅在一起；重复 30 行好过错误抽象。同样不 import controlplane 任何类——本地 record `ConfigEntry` 承接响应。易错点：`get` 的 fallback 是调用方声明的"键未配置时的合理默认"，不是控制面下发的默认值。落位：`platform/resolver/`（与 PromptResolver 同一个道理——两者都是 Pull 解析角色，扎堆住在同一个目录，目录内全是 `*Resolver.java`）。
 
 `demo/demo05/platform/resolver/ConfigResolver.java`（与 PromptResolver 同一套 Pull 协议）：
 
@@ -2169,13 +2171,13 @@ sequenceDiagram
 ### 6.4 本节核对（生产态升级）
 
 - 四处学习态降级（内存仓储、loopback SSE、同进程端点、内存配置）在本节均有出口：6.1 存储、6.2 推送生产态支柱、6.3 拆分清单（URL/进程/存储）。
-- 6.2 四支柱中"版本单调"与"重放缓冲"已在本篇落地并经接口演练验证（步骤 6 SSE 冒烟 / 步骤 7 订阅补发 / 步骤 9 curl 注入 v0 旧推送、日志确认拒收、路由表不回退），与 ADR-010 的"学习态先落"口径一致。
+- 6.2 四支柱中"版本单调"与"重放缓冲"已在本篇落地并经接口演练验证（步骤 6 SSE 冒烟 / 步骤 7 订阅补发 / 步骤 9 curl 注入 v0 旧推送、日志确认拒收、路由表不回退），与 ADR-010 的"学习态先落"决策一致。
 
 ## 7. v3 的痛点（驱动下一迭代）
 
 控制面就位后，能力复用的矛盾浮上水面：
 
-1. **工具实现锁死在单线声明里**：工具执行器是各线 `XxLineDefinition` 的私有方法（01 篇步骤 2/7/8）——下一条业务线要"查订单"，只能把执行器抄进自己的声明（两份实现两种口径）。重复是其次，**权限口径不一致**才是风险（谁说了这条线能用哪个工具？）
+1. **工具实现锁死在单线声明里**：工具执行器是各线 `XxLineDefinition` 的私有方法（01 篇步骤 2/7/8）——下一条业务线要"查订单"，只能把执行器抄进自己的声明（两份实现两套标准）。重复是其次，**权限标准不一致**才是风险（谁说了这条线能用哪个工具？）
 2. **工具治理缺位**：注册表是纯内存（01 篇步骤 5 `ToolRegistryService`），靠启动自注册兜底还踩过时序坑（01 篇步骤 6）；工具没有目录、版本与分级管理，可用工具全靠请求体 `enabledTools` 手工约定
 3. **工具无法独立扩缩容**：重 IO 的 SQL 工具和轻量的 FAQ 工具挤在同一进程（01 篇步骤 5 的 `RemoteToolCallback` 经 loopback 回调也在本进程内），一个慢查询拖累全部
 
@@ -2185,3 +2187,7 @@ sequenceDiagram
 
 - 三条痛点与本篇及 01 篇实现一致：工具执行器确在各线声明类内私有（01 篇步骤 2/7/8，跨线只能复制）、注册表确为内存 + 自注册（01 篇步骤 5/6）、工具执行确与对话同进程（01 篇步骤 5）。
 - 三条痛点均由 04 篇工具服务化 + 注册中心解答（toolhub 包承接目录/权限/工具组，`ToolRegistryService` 远程化）。
+
+## 变更史
+
+- 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
