@@ -28,11 +28,6 @@
 
 学习态下"拆三个服务"先落为"包内分三域"（ADR-008）：**变更频率与故障域的差异先用域前缀与目录组织表达**，物理拆分推迟到生产态（见 §6.3）——这正是 ADR-001"边界先在单体内验证"在控制面上的应用。
 
-### 1.1 本节核对（四问与痛点对策）
-
-- 四问完整；四行"痛点→对策"表每条对策在对应步骤有落点（prompt/policy/config 三域类前缀平铺、版本号下发、SSE 推送）。
-- "影响了哪些模块"与 01/02 篇既有代码对得上：01 篇 `platform/service/ChatService` 里提示词的 switch 常量（步骤 3 引入、步骤 8 补分支）与 02 篇网关 `ModelRouter` 的本地路由表（初始化块硬编码）正是本篇要"受控化"的两处。
-
 ## 2. 架构演进：双通道下发与包拓扑（动手前先看终局）
 
 ### 2.1 生产态蓝图（先看终局再落地）
@@ -123,12 +118,6 @@ flowchart TB
 
 Pull 兜底的意义：控制面整体不可用时，数据面用最后已知配置继续运行（控制面故障**不传染**数据面——这是管控分离的生存纪律）。学习态里这条纪律同样成立且**可验证**（步骤 9 的故障演练）。
 
-### 2.4 本节核对（双通道与包拓扑）
-
-- §2.1 图中两条下发边与 §2.3 双通道表逐行对应：Prompt/Config 走 Pull+版本号、Policy 走 Push；心跳上报是反向对账边（学习态先落地版本号，对账在 §6.2 讲解）。
-- §2.2 图中数据面（`platform`/`gateway` 包）只与 HTTP 契约相连，与 controlplane 的 service 无边——数据面包**不 import controlplane 任何类**。
-- 端口唯一性：全篇仅 8081 一个端口（含管理端点），无第二端口。
-
 ## 3. 步骤流（先看地图，再抄代码）
 
 **先答三问（为什么先看文件总览）**：①这张树是干什么的？——本迭代全部新增/改造文件的终态一览与出现步骤。②为什么此刻先看它？——十几个新文件逐个讲完再看全景，"位置感"就丢了；先有地图，后面每抄一个类都知道它站在哪。③为什么这么组织？——树就是 §2.2 包拓扑图的文件级投影，每个文件标注它**在哪一步出现**——**代码按步骤逐步出现，不要提前抄**。
@@ -151,7 +140,7 @@ demo.demo05
 │       └── ExperimentRegistry.java                 # 步骤 5：实验登记表（嵌套 Experiment 登记行）
 ├── gateway/                                        # v2 已建：LLM 网关（本篇只增一个订阅编排类）
 │   └── service/                                    # 第一层：*Service 固定后缀——网关编排主类（v2 建；本篇平铺追加订阅编排类）
-│       └── PolicyRouteRefreshService.java          # 步骤 7：网关订阅侧（SSE 订阅 + 版本单调 → ModelRouter；判定④动词角色挂 Service 后缀落 service/）
+│       └── PolicyRouteRefreshService.java          # 步骤 7：网关订阅侧（SSE 订阅 + 版本单调 → ModelRouter；动词型角色 Refresher 改挂业界惯例的 Service 后缀，落 service/）
 └── platform/                                       # v1/v2 已建：平台服务（本篇增两个拉取器 + ChatService 受控化）
     ├── config/                                     # 第一层：*Config 固定后缀——平台配置装配（调度激活）
     │   └── ChatSchedulingConfig.java               # 步骤 1：@EnableScheduling（两个 30s 拉取器依赖它）
@@ -278,7 +267,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 /**
  * 开启 @Scheduled 调度：PromptResolver / ConfigResolver 的 30s Pull 依赖此开关。
  * 独立成类而非塞进业务配置：调度开关是一个独立的装配决策——关掉它 = 关掉全部 Pull，
- * 不必去别的配置类里翻找；落位 platform/config/——配置类跟随所属组件包（归档口径）。
+ * 不必去别的配置类里翻找；落位 platform/config/——配置类跟随所属组件包，不建根级统一 config。
  */
 @Configuration
 @EnableScheduling
@@ -1524,7 +1513,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 /**
  * Push 通道数据面落点：SSE 订阅 + 版本单调拒收旧推送（ADR-010）+ ModelRouter 原子替换路由表。
  * 不 import controlplane 任何类——契约 = JSON 字段名（本地 PolicySnapshot record）。
- * 命名：动词型角色 Refresher 挂 Service 后缀落 service/（判定④），订阅编排是网关的"业务动作"。
+ * 命名：动词型角色 Refresher 改挂业界惯例的 Service 后缀落 service/，订阅编排是网关的"业务动作"。
  */
 @Service
 public class PolicyRouteRefreshService {
@@ -1610,7 +1599,7 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 # ③ 网关日志即时确认（loopback SSE，毫秒级，无 30s 轮询）
 #   路由策略更新生效: v2，覆盖 2 条业务线路由
 
-# ④ 版本一致性核对（验收口径）：控制面视图的 version 与网关日志应用的最大版本一致
+# ④ 版本一致性核对：控制面视图的 version 应与网关日志应用的最大版本一致
 curl http://localhost:8081/demo05/controlplane/policies/routes
 # 预期："version":2 —— 与 ③ 的日志版本号一致
 ```
@@ -1983,10 +1972,6 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 | ADR-009 | Prompt 降级三层（控制面→出厂文件→拒绝） | 控制面 SLA 低于数据面是被允许的，前提是数据面有底线 |
 | ADR-010 | 推送协议强制版本单调 +（生产态）断线重连 + 心跳对账 | 网络重排与推送丢失是必然事件，不是异常事件；学习态先落版本单调（loopback 有序，校验防的是未来的跨进程传输层）+ replay 缓冲（网关重启自动补齐），重连/对账随跨进程 SSE 在 §6.2 讲解 |
 
-### 5.1 本节核对（ADR）
-
-- 三条 ADR 可回指正文落点：ADR-008→§2.2 三域类平铺拓扑与 §6.3 拆分清单、ADR-009→步骤 1 三层降级与步骤 9 失联演练（curl + 日志）、ADR-010→步骤 7 `PolicyRouteRefreshService` 版本单调 + 步骤 9 乱序演练（curl 注入 v0 旧推送）。
-
 ## 6. 生产态升级（学习态降级点的完整出口）
 
 本篇共四处学习态降级，本节给出每一处的生产态完整方案。**升级动作的共同特征：HTTP 契约不变、实现替换、调用方零改动**——这就是把拆分缝做进 HTTP 端点的价值。
@@ -2168,11 +2153,6 @@ sequenceDiagram
 
 **拆分的判据**（何时值得拆）：控制面与数据面的**发布节奏**开始互相牵制（改 Prompt 要重启网关）、**故障域**开始互相传染（控制面 OOM 拖垮数据面）、或**合规**要求变更系统物理隔离——三者出现其一才拆。学习态阶段它们都不成立，这正是"包边界先行"的依据（呼应 ADR-001 与 [00-需求分析与架构设计 §3.1] 的映射规则）。
 
-### 6.4 本节核对（生产态升级）
-
-- 四处学习态降级（内存仓储、loopback SSE、同进程端点、内存配置）在本节均有出口：6.1 存储、6.2 推送生产态支柱、6.3 拆分清单（URL/进程/存储）。
-- 6.2 四支柱中"版本单调"与"重放缓冲"已在本篇落地并经接口演练验证（步骤 6 SSE 冒烟 / 步骤 7 订阅补发 / 步骤 9 curl 注入 v0 旧推送、日志确认拒收、路由表不回退），与 ADR-010 的"学习态先落"决策一致。
-
 ## 7. v3 的痛点（驱动下一迭代）
 
 控制面就位后，能力复用的矛盾浮上水面：
@@ -2182,11 +2162,6 @@ sequenceDiagram
 3. **工具无法独立扩缩容**：重 IO 的 SQL 工具和轻量的 FAQ 工具挤在同一进程（01 篇步骤 5 的 `RemoteToolCallback` 经 loopback 回调也在本进程内），一个慢查询拖累全部
 
 → [04-工具服务化与注册中心.md](04-工具服务化与注册中心.md)
-
-### 7.1 本节核对（v3 痛点衔接）
-
-- 三条痛点与本篇及 01 篇实现一致：工具执行器确在各线声明类内私有（01 篇步骤 2/7/8，跨线只能复制）、注册表确为内存 + 自注册（01 篇步骤 5/6）、工具执行确与对话同进程（01 篇步骤 5）。
-- 三条痛点均由 04 篇工具服务化 + 注册中心解答（toolhub 包承接目录/权限/工具组，`ToolRegistryService` 远程化）。
 
 ## 变更史
 
