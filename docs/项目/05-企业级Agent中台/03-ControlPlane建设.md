@@ -139,11 +139,18 @@ demo.demo05
 │   └── registry/                                   # 第一层：*Registry 固定后缀——登记表仓储
 │       └── ExperimentRegistry.java                 # 步骤 5：实验登记表（嵌套 Experiment 登记行）
 ├── gateway/                                        # v2 已建：LLM 网关（本篇只增一个订阅编排类）
-│   └── service/                                    # 第一层：*Service 固定后缀——网关编排主类（v2 建；本篇平铺追加订阅编排类）
-│       └── PolicyRouteRefreshService.java          # 步骤 7：网关订阅侧（SSE 订阅 + 版本单调 → ModelRouter；动词型角色 Refresher 改挂业界惯例的 Service 后缀，落 service/）
+│   ├── service/                                    # 第一层：*Service 固定后缀——网关编排主类（v2 建；本篇平铺追加订阅编排类）
+│   │   └── PolicyRouteRefreshService.java          # 步骤 7：网关订阅侧（SSE 订阅 + 版本单调 → ModelRouter；动词型角色 Refresher 改挂业界惯例的 Service 后缀，落 service/）
+│   ├── client/                                     # 第一层：*Client 固定后缀——跨包声明式 HTTP 接口（@HttpExchange）
+│   │   └── PolicyStreamClient.java                 # 步骤 7：策略 SSE 订阅接口（gateway → controlplane，包间零 Java 依赖）
+│   └── config/
+│       └── PolicyClientConfig.java                 # 步骤 7：订阅客户端 Bean 装配（WebClientAdapter，唯一知道 controlplane 在哪）
 └── platform/                                       # v1/v2 已建：平台服务（本篇增两个拉取器 + ChatService 受控化）
     ├── config/                                     # 第一层：*Config 固定后缀——平台配置装配（调度激活）
-    │   └── ChatSchedulingConfig.java               # 步骤 1：@EnableScheduling（两个 30s 拉取器依赖它）
+    │   ├── ChatSchedulingConfig.java               # 步骤 1：@EnableScheduling（两个 30s 拉取器依赖它）
+    │   └── ControlPlaneClientConfig.java           # 步骤 1：控制面客户端 Bean 装配（WebClientAdapter；步骤 8 增量注册 configs 端点）
+    ├── client/                                     # 第一层：*Client 固定后缀——跨包声明式 HTTP 接口（@HttpExchange）
+    │   └── ControlPlaneClient.java                 # 步骤 1：控制面拉取接口（步骤 8 增量加 configs 方法；platform → controlplane 零 Java 依赖）
     ├── resolver/                                   # 第一层：*Resolver 固定后缀——控制面拉取解析器（HTTP 拉取+版本比对缓存+兜底）
     │   ├── PromptResolver.java                     # 步骤 1：HTTP 拉取 + 版本比对缓存 + 出厂文件兜底
     │   └── ConfigResolver.java                     # 步骤 8：HTTP 拉取 + 版本比对缓存 + fail-safe 默认值
@@ -151,20 +158,20 @@ demo.demo05
         └── ChatService.java                        # 步骤 1 受控化：提示词数据源换 PromptResolver（整类替换）
 ```
 
-> 装配说明：全项目已废除根级"组装根"——本篇所有组件类直接 `@Service`/`@Component` 注册（01 篇 `LineToolService` 同款），消费者构造器直注。控制面包内 `controller/` → `service/` / `store/` / `registry/` 四个功能目录即四个子包，**双层规则**：第一层固定后缀目录内类名结尾=目录名（controller/ 全 `*Controller`、service/ 全 `*Service`、registry/ 全 `*Registry`），第二层聚合目录 `store/` 内全 `*Store` 且禁止出现第一层固定后缀词；载荷 record 不设顶层文件、以嵌套类型定义在生产者/仓储类体内。**跨功能目录的 Java 引用必须显式 import**（如 `PromptService` import `store` 包的 `PromptStore`，嵌套类型 import 写全 `PromptStore.PromptVersion`），Spring 注入照旧按类型装配不受影响；依赖严格单向——`store/`/`registry/` 不 import `service/` 与 `controller/`（仓储是被依赖的底座）。唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/config/`，与 ChatConfig/MemoryConfig 同目录，开调度开关）。platform/gateway 不 import controlplane 任何类——跨包只走 HTTP 端点。
+> 装配说明：全项目已废除根级"组装根"——本篇所有组件类直接 `@Service`/`@Component` 注册（01 篇 `LineToolService` 同款），消费者构造器直注。控制面包内 `controller/` → `service/` / `store/` / `registry/` 四个功能目录即四个子包，**双层规则**：第一层固定后缀目录内类名结尾=目录名（controller/ 全 `*Controller`、service/ 全 `*Service`、registry/ 全 `*Registry`），第二层聚合目录 `store/` 内全 `*Store` 且禁止出现第一层固定后缀词；载荷 record 不设顶层文件、以嵌套类型定义在生产者/仓储类体内。**跨功能目录的 Java 引用必须显式 import**（如 `PromptService` import `store` 包的 `PromptStore`，嵌套类型 import 写全 `PromptStore.PromptVersion`），Spring 注入照旧按类型装配不受影响；依赖严格单向——`store/`/`registry/` 不 import `service/` 与 `controller/`（仓储是被依赖的底座）。唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/config/`，与 ChatConfig/MemoryConfig 同目录，开调度开关）加上跨包客户端装配 `ControlPlaneClientConfig`/`PolicyClientConfig`（`@HttpExchange` 接口 → `HttpServiceProxyFactory` 动态代理，装配处是唯一知道"对端在哪"的地方）。platform/gateway 不 import controlplane 任何类——跨包只走声明式 HTTP 客户端端点。
 
 步骤总览（序号 = 你的实际操作顺序，每步抄完立刻验证）：
 
 | 步骤 | 目标 | 新增/演化 | 验证 |
 |------|------|----------|------|
-| 1 | 控制面第一条缝：提示词从编译期常量变运行期数据 | PromptService（内置版）/ PublishedPrompt / PromptAdminController / ChatSchedulingConfig / PromptResolver / ChatService 受控化 | curl `/demo05/chat` 控制面提示词生效 |
+| 1 | 控制面第一条缝：提示词从编译期常量变运行期数据 | PromptService（内置版）/ PublishedPrompt / PromptAdminController / ChatSchedulingConfig / ControlPlaneClient / ControlPlaneClientConfig / PromptResolver / ChatService 受控化 | curl `/demo05/chat` 控制面提示词生效 |
 | 2 | Prompt 版本化：从硬编码到版本库 | PromptVersion / PromptStore / PromptService 版本库版 / 管理端点 | curl 发布新版本 + 版本号递增 |
 | 3 | 状态机与审计：把"谁能发布"管起来 | PromptChange / transition / reject / rollback / 审计账本 | curl 非法转移被拒 + 审计可查 |
 | 4 | 审批全流程贯通（纯验证，无新代码） | — | curl 全流程 draft→review→publish→rollback |
 | 5 | Experiment 登记：灰度的控制面落点 | Experiment / ExperimentRegistry / GET experiments 端点 | curl 创建实验 + GET 可见 |
 | 6 | policy 控制面：策略集中与 SSE 推送 | PolicyStore / PolicyService / PolicyAdminController（嵌套 RoutePolicy/PolicyUpdate/PolicyChange/PolicyView） | curl PUT routes 版本递增 + 审计 |
-| 7 | 网关订阅侧：SSE 订阅 + 版本单调接线 | PolicyRouteRefreshService | curl 后网关日志确认生效 |
-| 8 | config 域：Pull + 版本号 | config 域 4 个类 + ConfigResolver | curl 配置键版本单调 |
+| 7 | 网关订阅侧：SSE 订阅 + 版本单调接线 | PolicyRouteRefreshService / PolicyStreamClient / PolicyClientConfig | curl 后网关日志确认生效 |
+| 8 | config 域：Pull + 版本号 | config 域 4 个类 + ConfigResolver（ControlPlaneClient 增量加 configs） | curl 配置键版本单调 |
 | 9 | 失联与乱序演练（控制面故障不传染数据面） | failsafe 开关 + stale-push 演练端点 | curl 扳开关 + 日志观察 |
 
 生产态升级（存储/SSE/拆分清单）整节保留在文末 §6。
@@ -275,7 +282,7 @@ public class ChatSchedulingConfig {
 }
 ```
 
-**先答三问（PromptResolver）**：①它是干什么的？——数据面的 Prompt 解析器：30s 定时拉取 + 版本比对缓存 + 出厂文件兜底。②为什么此刻需要？——01 篇 `ChatService` 的 switch 常量就是"Prompt 散落"痛点本体：改提示词要发版业务应用；接上控制面后，提示词变更走审批+下发，应用零发版。③为什么这么写？——它**不 import controlplane 任何类**（跨包零 Java 依赖铁律）：响应结构用本地 record `PublishedPromptView` 承接，契约 = JSON 字段名对齐——生产态把 URL 改指 prompt-service 进程，本类零改动；拉取用 WebClient（WebFlux 全链路非阻塞），失败分支只记 warn 不重抛——**Pull 失败不是数据面的故障**，是它启用降级的信号。落位：`platform/resolver/`——它与步骤 8 的 `ConfigResolver` 同属 Pull 解析角色、共用同一套协议形态，这样的同域角色后面只会越聚越多，索性给它们一个专属目录，目录内全是 `*Resolver.java`；`ChatService`（`service/`）跨功能目录引用它需显式 import。
+**先答三问（PromptResolver）**：①它是干什么的？——数据面的 Prompt 解析器：30s 定时拉取 + 版本比对缓存 + 出厂文件兜底。②为什么此刻需要？——01 篇 `ChatService` 的 switch 常量就是"Prompt 散落"痛点本体：改提示词要发版业务应用；接上控制面后，提示词变更走审批+下发，应用零发版。③为什么这么写？——它**不 import controlplane 任何类**（跨包零 Java 依赖铁律）：响应结构用本地 record `PublishedPromptView` 承接，契约 = JSON 字段名对齐——生产态把地址改指 prompt-service 进程，装配处一行零改动，本类零改动；拉取走声明式 `@HttpExchange` 客户端 `ControlPlaneClient`（WebClientAdapter，WebFlux 全链路非阻塞），失败分支只记 warn 不重抛——**Pull 失败不是数据面的故障**，是它启用降级的信号。落位：`platform/resolver/`——它与步骤 8 的 `ConfigResolver` 同属 Pull 解析角色、共用同一套协议形态，这样的同域角色后面只会越聚越多，索性给它们一个专属目录，目录内全是 `*Resolver.java`；`ChatService`（`service/`）跨功能目录引用它需显式 import。
 
 `demo/demo05/platform/resolver/PromptResolver.java`（01 篇没有此类，本步新增）：
 
@@ -292,15 +299,15 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
+
+import demo.demo05.platform.client.ControlPlaneClient;
 
 /**
  * Prompt 解析三层来源（ADR-009）：控制面 HTTP 拉取 → 本地缓存 → 出厂文件。
  * 不 import controlplane 任何类——契约 = JSON 字段名（本地 DTO record）；
- * 生产态把 URL 改指 prompt-service 进程，本类零改动（见 §6.3）。
+ * 生产态把地址改指 prompt-service 进程，装配处一行改动，本类零改动（见 §6.3）。
  */
 @Component
 public class PromptResolver {
@@ -310,23 +317,22 @@ public class PromptResolver {
     /** 控制面 /published 响应的本地 DTO：只取数据面需要的三个字段（窄契约）。 */
     public record PublishedPromptView(String promptId, String content, int versionNo) {}
 
-    private final WebClient webClient;
+    // ★ 本步修改：原为 WebClient webClient 字段——换注入的声明式客户端（跨包通信一律 @HttpExchange，装配在 ControlPlaneClientConfig）
+    private final ControlPlaneClient controlPlane;
     /** AtomicReference 包整张表而非逐键 volatile：读侧一次 get 拿到整表快照，替换时整体切换（见 merge）。 */
     private final AtomicReference<Map<String, VersionedPrompt>> cache = new AtomicReference<>(Map.of());
 
-    public PromptResolver(WebClient.Builder webClientBuilder) {
-        // 学习态自环：URL 指向本进程（单工程同跑控制面与数据面）；生产态改指 prompt-service，仅此一行
-        this.webClient = webClientBuilder.baseUrl("http://localhost:8081").build();
+    // ★ 本步修改：原为 (WebClient.Builder) 构造器（内部 baseUrl 自建）——换直注现成客户端 Bean
+    public PromptResolver(ControlPlaneClient controlPlane) {
+        this.controlPlane = controlPlane;
     }
 
     /** Pull 通道：每 30s 拉全量 + 版本号比对，变了才替换（本地缓存续命）。 */
     @Scheduled(fixedDelay = 30_000)
     public void refresh() {
         // fixedDelay：上一轮结束后再计时——控制面慢也不叠加并发拉取
-        webClient.get()
-                .uri("/demo05/controlplane/prompts/published")
-                .retrieve()
-                .bodyToMono(new ParameterizedTypeReference<List<PublishedPromptView>>() {})
+        // ★ 本步修改：原为 webClient.get().uri(...).retrieve().bodyToMono(...) 手写调用链——换接口方法调用
+        controlPlane.publishedPrompts()
                 .subscribe(list -> {
                     merge(list);
                     log.info("Prompt 全量同步完成，当前 {} 条", list.size());
@@ -375,6 +381,80 @@ public class PromptResolver {
 
     /** 数据面本地版本化缓存条目。 */
     record VersionedPrompt(String content, int versionNo) {}
+}
+```
+
+`PromptResolver` 注入的 `ControlPlaneClient` 还不存在——它是 platform → controlplane 的**声明式 HTTP 接口**（`@HttpExchange`）：URL/方法/返回类型全部收进接口注解与方法签名，Spring 在装配期用 `HttpServiceProxyFactory` 生成动态代理，业务代码调接口方法 = 发 HTTP。这个接口会随后续步骤**增量演化**（步骤 8 加 `configs()`）——跨包客户端按提供方分包，一个 controlplane 一个接口，方法跟消费场景长。
+
+`demo/demo05/platform/client/ControlPlaneClient.java`（步骤 1 建的接口**整类替换**——步骤 8 消费场景出现，接口跟着长一个方法；这就是"一个提供方一个客户端接口、方法跟消费场景增量生长"）：
+
+```java
+package demo.demo05.platform.client;
+
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.web.service.annotation.GetExchange;
+
+import demo.demo05.platform.resolver.ConfigResolver;
+import demo.demo05.platform.resolver.PromptResolver;
+
+import reactor.core.publisher.Mono;
+
+/**
+ * 控制面客户端：platform → controlplane 的声明式 HTTP 接口。
+ * 不 import controlplane 任何类——返回类型用 platform 自己的本地 DTO（窄契约），
+ * 契约 = JSON 字段名对齐；方法跟消费场景增量生长。
+ */
+public interface ControlPlaneClient {
+
+    /**
+     * 拉取全部已发布 Prompt 的当前版本。
+     * @return 本地窄 DTO 列表（泛型参数由代理内部转 ParameterizedTypeReference，嵌套泛型安全）
+     */
+    @GetExchange("/demo05/controlplane/prompts/published")
+    Mono<List<PromptResolver.PublishedPromptView>> publishedPrompts();
+
+    // ★ 本步新增：config 域全量快照端点——ConfigResolver 的 30s Pull 通道
+    /** 拉取全部运行时配置（键 → 本地窄 DTO）。 */
+    @GetExchange("/demo05/controlplane/configs")
+    Mono<Map<String, ConfigResolver.ConfigEntry>> configs();
+}
+```
+
+接口只是说明书，代理要人装配——在 `config/` 里造（这是唯一知道"对端在哪"的地方，生产态换进程只改 baseUrl）：
+
+`demo/demo05/platform/config/ControlPlaneClientConfig.java`（绿地类）：
+
+```java
+package demo.demo05.platform.config;
+
+import demo.demo05.platform.client.ControlPlaneClient;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.support.WebClientAdapter;
+import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+
+/**
+ * 控制面客户端装配：唯一知道"controlplane 在哪"的地方。
+ * 用 WebClientAdapter（响应式）——拉取器跑在 @Scheduled 线程但 subscribe 即返回不阻塞，
+ * 全链路非阻塞；生产态拆独立进程只改下面这一个 baseUrl。
+ */
+@Configuration
+public class ControlPlaneClientConfig {
+
+    @Bean
+    public ControlPlaneClient controlPlaneClient() {
+        WebClient webClient = WebClient.builder()
+                .baseUrl("http://localhost:8081")   // 学习态单进程自环；生产态 = prompt-service/config-service 独立地址
+                .build();
+        // createClient 生成接口的动态代理：方法调用 → 读注解元数据 → 组装 HTTP 请求发出去
+        return HttpServiceProxyFactory.builderFor(WebClientAdapter.create(webClient))
+                .build()
+                .createClient(ControlPlaneClient.class);
+    }
 }
 ```
 
@@ -1505,10 +1585,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
-import org.springframework.web.reactive.function.client.WebClient;
+
+import demo.demo05.gateway.client.PolicyStreamClient;
+import reactor.core.publisher.Flux;
 
 /**
  * Push 通道数据面落点：SSE 订阅 + 版本单调拒收旧推送（ADR-010）+ ModelRouter 原子替换路由表。
@@ -1523,24 +1604,24 @@ public class PolicyRouteRefreshService {
     /** 控制面 /policy/stream 推送事件的本地 DTO（routes 值直接反序列化为同包 RouteSpec）。 */
     public record PolicySnapshot(long version, Map<String, ModelRouter.RouteSpec> routes) {}
 
-    private final WebClient webClient;
+    // ★ 本步修改：原为 WebClient webClient 字段——换注入的声明式客户端（跨包通信一律 @HttpExchange，装配在 PolicyClientConfig）
+    private final PolicyStreamClient policyStream;
     private final ModelRouter modelRouter;
 
     /** 数据面已应用的最大版本号（单调防线：旧推送一律拒收）。 */
     private final AtomicLong lastVersion = new AtomicLong(0);
 
-    public PolicyRouteRefreshService(WebClient.Builder webClientBuilder, ModelRouter modelRouter) {
-        this.webClient = webClientBuilder.baseUrl("http://localhost:8081").build();
+    // ★ 本步修改：原为 (WebClient.Builder, ModelRouter) 构造器（内部 baseUrl 自建）——换直注现成客户端 Bean
+    public PolicyRouteRefreshService(PolicyStreamClient policyStream, ModelRouter modelRouter) {
+        this.policyStream = policyStream;
         this.modelRouter = modelRouter;
     }
 
     /** 应用就绪后才建立订阅：避开启动早期控制面尚未就绪的连接失败（失败分支有 warn，断开由 §6.2 重连语义接管）。 */
     @EventListener(ApplicationReadyEvent.class)
     public void subscribe() {
-        webClient.get()
-                .uri("/demo05/controlplane/policies/stream")
-                .retrieve()
-                .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<PolicySnapshot>>() {})
+        // ★ 本步修改：原为 webClient.get().uri(...).retrieve().bodyToFlux(...) 手写调用链——换接口方法调用
+        policyStream.stream()
                 .map(ServerSentEvent::data)
                 .subscribe(this::apply,
                         err -> log.warn("策略订阅断开（生产态由重连+fromVersion 补齐，§6.2）: {}",
@@ -1561,6 +1642,65 @@ public class PolicyRouteRefreshService {
         }
         modelRouter.applyRoutes(update.routes());   // 原子引用整体替换：进行中的请求用旧表跑完
         log.info("路由策略更新生效: v{}，覆盖 {} 条业务线路由", update.version(), update.routes().size());
+    }
+}
+```
+
+`PolicyRouteRefreshService` 注入的 `PolicyStreamClient` 还不存在——gateway 与 platform 各有各的跨包客户端（各自包内 `client/` 目录，互不共享），这是 gateway → controlplane 的 SSE 订阅接口。返回类型 `Flux<ServerSentEvent<PolicySnapshot>>` 由 `WebClientAdapter` 的 `exchangeForBodyFlux` 支撑——声明式接口对 SSE 流式订阅零妥协。
+
+`demo/demo05/gateway/client/PolicyStreamClient.java`（绿地类）：
+
+```java
+package demo.demo05.gateway.client;
+
+import demo.demo05.gateway.service.PolicyRouteRefreshService;
+
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.service.annotation.GetExchange;
+
+import reactor.core.publisher.Flux;
+
+/**
+ * 策略推送订阅客户端：gateway → controlplane 的声明式 SSE 接口。
+ * 返回 Flux<ServerSentEvent<T>>——长连接订阅，事件一条条到达（非一次性响应）；
+ * 本地 DTO 嵌套在消费方类体内（PolicySnapshot），契约 = JSON 字段名对齐。
+ */
+public interface PolicyStreamClient {
+
+    /** 订阅策略快照推送流：控制面每发布一版推一条，断开时 Flux onError 结束（重连语义见 §6.2）。 */
+    @GetExchange("/demo05/controlplane/policies/stream")
+    Flux<ServerSentEvent<PolicyRouteRefreshService.PolicySnapshot>> stream();
+}
+```
+
+`demo/demo05/gateway/config/PolicyClientConfig.java`（绿地类）：
+
+```java
+package demo.demo05.gateway.config;
+
+import demo.demo05.gateway.client.PolicyStreamClient;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.support.WebClientAdapter;
+import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+
+/**
+ * 策略订阅客户端装配：gateway 包内唯一知道"controlplane 在哪"的地方。
+ * WebClientAdapter 响应式——SSE 长连接订阅天然是 Flux 管道；生产态改指 policy-service 只换 baseUrl。
+ */
+@Configuration
+public class PolicyClientConfig {
+
+    @Bean
+    public PolicyStreamClient policyStreamClient() {
+        WebClient webClient = WebClient.builder()
+                .baseUrl("http://localhost:8081")   // 学习态单进程自环；生产态 = policy-service 独立地址
+                .build();
+        return HttpServiceProxyFactory.builderFor(WebClientAdapter.create(webClient))
+                .build()
+                .createClient(PolicyStreamClient.class);
     }
 }
 ```
@@ -1723,10 +1863,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
+
+import demo.demo05.platform.client.ControlPlaneClient;
 
 /**
  * 运行时配置拉取：与 PromptResolver 同一套 Pull 协议（30s 比对版本号、本地缓存续命、fail-safe 默认值）。
@@ -1740,20 +1880,20 @@ public class ConfigResolver {
     /** 控制面 /config 响应值的本地 DTO（字段名与控制面 ConfigValue 对齐）。 */
     public record ConfigEntry(String key, String value, long version) {}
 
-    private final WebClient webClient;
+    // ★ 本步修改：原为 WebClient webClient 字段——复用步骤 1 的 ControlPlaneClient（本步接口加 configs 方法，装配零改动）
+    private final ControlPlaneClient controlPlane;
     private final AtomicReference<Map<String, ConfigEntry>> cache = new AtomicReference<>(Map.of());
 
-    public ConfigResolver(WebClient.Builder webClientBuilder) {
-        this.webClient = webClientBuilder.baseUrl("http://localhost:8081").build();
+    // ★ 本步修改：原为 (WebClient.Builder) 构造器（内部 baseUrl 自建）——换直注现成客户端 Bean
+    public ConfigResolver(ControlPlaneClient controlPlane) {
+        this.controlPlane = controlPlane;
     }
 
     @Scheduled(fixedDelay = 30_000)
     public void refresh() {
         // 与 PromptResolver 同节奏：数据面统一 30s Pull——控制面不进热路径，配置秒级时效已够
-        webClient.get()
-                .uri("/demo05/controlplane/configs")
-                .retrieve()
-                .bodyToMono(new ParameterizedTypeReference<Map<String, ConfigEntry>>() {})
+        // ★ 本步修改：原为 webClient.get().uri(...).retrieve().bodyToMono(...) 手写调用链——换接口方法调用
+        controlPlane.configs()
                 .subscribe(all -> {
                     merge(all);
                     log.info("配置全量同步完成，当前 {} 个键", all.size());
@@ -1962,7 +2102,7 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 | 4 | 回滚 Prompt 版本 | <1 分钟内业务侧回到旧提示词（验收项 1） |
 | 5 | 检查端口与部署形态 | 全程仅 8081 一个端口（管理端点与业务端点同进程）；单 jar 单进程单 profile（application-demo05.yaml） |
 
-**失败排查**：三通道互相拖慢 → 三个 Resolver 共用了同一个阻塞资源（学习态不应有：都是非阻塞 WebClient）；演练时业务失败 → 某组件把控制面异常抛给了业务（检查 err 分支只记日志）。
+**失败排查**：三通道互相拖慢 → 三个消费场景共用了同一个阻塞资源（学习态不应有：跨包客户端全是非阻塞 WebClientAdapter 代理）；演练时业务失败 → 某组件把控制面异常抛给了业务（检查 err 分支只记日志）。
 
 ## 5. 本迭代的 ADR
 
@@ -2165,5 +2305,6 @@ sequenceDiagram
 
 ## 变更史
 
+- 2026-10-01 跨包通信 @HttpExchange 化（2026-10-01 用户裁定"微服务之间交互一律 httpexchange"，API 经 javap 实证 spring-web 7.0.8）：① 步骤 1 新增 `platform/client/ControlPlaneClient.java`（@GetExchange，步骤 8 整类替换增量加 configs 方法）+ `platform/config/ControlPlaneClientConfig.java`（WebClientAdapter 装配）；`PromptResolver`/`ConfigResolver` 手写 WebClient 调用链删除改注客户端（字段/构造器/refresh 带 ★ 修改）。② 步骤 7 新增 `gateway/client/PolicyStreamClient.java`（SSE 订阅接口，Flux<ServerSentEvent<T>> 返回）+ `gateway/config/PolicyClientConfig.java`；`PolicyRouteRefreshService` 手写 WebClient 删除改注客户端（★）。③ §2 目录树补 4 文件行、装配说明与步骤总览表同步。curl/预期输出/验证零变更。
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
 - 2026-10-01 遗留清零：围栏内 4 处注释措辞改自然语言、5 张「本节核对」自证小节清理（上文「代码块零变更」以本条为准）
