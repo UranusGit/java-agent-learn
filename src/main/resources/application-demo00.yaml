@@ -1,0 +1,23 @@
+server:
+  port: 8081
+spring:
+  web:
+    resources:
+      static-locations: classpath:/statics/demo04/
+  ai:
+    openai:
+      base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
+      api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文
+      chat:
+        model: deepseek-v4-flash
+        timeout: 600s
+  data:
+    redis:
+      port: 6379
+      host: ${REDIS_HOST}
+      password: ${REDIS_PASSWORD}
+  datasource:
+    url: jdbc:postgresql://localhost:5432/demo?currentSchema=demo
+    username: postgres
+    password: ${POSTGRES_PASSWORD}
+    driver-class-name: org.postgresql.Driver

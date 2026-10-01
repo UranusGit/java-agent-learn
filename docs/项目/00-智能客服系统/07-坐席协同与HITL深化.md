@@ -15,7 +15,7 @@
 | 问 | 答 |
 |----|----|
 | **新增了什么需求** | ① AI 答不上/可能答错时要主动转人工，不能硬答（差评主要来源）；② 创建换货工单等**写操作**必须有人确认后执行；③ 转人工后坐席需要 AI 旁路辅助（话术建议 + 摘要交接）；④ 服务质量需要系统化抽检（合规红线） |
-| **影响了哪些模块** | 新增 `demo.demo00.hitl/`（转接队列 + 置信度自评 + 审批中心 + 审批包装）、`demo.demo00.assist/`（旁路话术）、`demo.demo00.qc/`（合规评估器）；改动 `tool/`（新增换货工具）、`config/ChatClientConfig`（完整链接入审批包装）、`ChatService`（双信号判定 + 审批凭证挂载）、`AgentEvent`（事件协议扩两类）、`ChatController`（SSE 事件名映射）、新增 `controller/HitlController|AssistController|QcController`（坐席/质检出口） |
+| **影响了哪些模块** | 新增 `demo.demo.hitl/`（转接队列 + 置信度自评 + 审批中心 + 审批包装）、`demo.demo.assist/`（旁路话术）、`demo.demo.qc/`（合规评估器）；改动 `tool/`（新增换货工具）、`config/ChatClientConfig`（完整链接入审批包装）、`ChatService`（双信号判定 + 审批凭证挂载）、`AgentEvent`（事件协议扩两类）、`ChatController`（SSE 事件名映射）、新增 `controller/HitlController|AssistController|QcController`（坐席/质检出口） |
 | **架构如何演进** | 纯 AI 闭环 → **人机双工位**：AI 工位（ChatClient 链）与坐席工位（工作台）经「转接队列 + 审批中心 + 辅助旁路」协作；对话所有权（AI/人工）成为会话的一等状态 |
 | **上一版本的痛点是什么** | 06 后对话质量提升，但 ① 低置信问题 LLM 仍会编一个「看起来像」的答案；② 槽位填齐即可执行 `createExchange`，无人工确认——错单成本直接落到业务；③ 转人工=用户自己打电话，无数字通道 |
 
@@ -34,7 +34,7 @@
 > 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**）：
 >
 > ```
-> demo.demo00
+> demo.demo
 > ├── hitl/                            # 步骤 1-5：人机协同核心（转人工 + 工具审批）
 > │   ├── TransferService.java         # 步骤 1：转接队列（内存 Map）——低置信会话排队，坐席接单
 > │   ├── ConfidenceEvaluator.java     # 步骤 2：回复置信度自评——双信号判定的信号 2
@@ -67,7 +67,7 @@ graph TB
         U["用户消息<br/>POST /demo00/chat/stream"]
     end
 
-    subgraph AI工位["AI 工位（demo.demo00）"]
+    subgraph AI工位["AI 工位（demo.demo）"]
         CS["ChatService<br/>三级路由 + 双信号判定"]
         CC["ApprovalToolCallback<br/>危险工具审批包装"]
     end
@@ -113,7 +113,7 @@ graph TB
 `demo/demo00/hitl/TransferService.java`（单实现直接写类，不建接口）：
 
 ```java
-package demo.demo00.hitl;
+package demo.demo.hitl;
 
 import org.springframework.stereotype.Service;
 
@@ -126,7 +126,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class TransferService {
 
     /** 排队工单：会话摘要 + 缺什么信息（missingInfo），坐席 1 条工单即上手。 */
-    public record TransferTicket(String sessionId, String summary, String missingInfo, String status) {}
+    public record TransferTicket(String sessionId, String summary, String missingInfo, String status) {
+    }
 
     private final Map<String, TransferTicket> queue = new ConcurrentHashMap<>();
 
@@ -145,9 +146,9 @@ public class TransferService {
 `demo/demo00/controller/HitlController.java`（薄壳：只转发，业务在 service）：
 
 ```java
-package demo.demo00.controller;
+package demo.demo.controller;
 
-import demo.demo00.hitl.TransferService;
+import demo.demo.hitl.TransferService;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -182,7 +183,7 @@ curl http://localhost:8081/demo00/hitl/transfers
 # []
 ```
 
-失败排查：404 → `HitlController` 没被扫到（启动类是否在 `demo.demo00` 包根）；返回非空 → 上次进程残留（学习态内存实现，重启即清）。
+失败排查：404 → `HitlController` 没被扫到（启动类是否在 `demo.demo` 包根）；返回非空 → 上次进程残留（学习态内存实现，重启即清）。
 
 ---
 
@@ -211,27 +212,31 @@ flowchart TB
 `demo/demo00/service/AgentEvent.java` **整类替换为**（本步新增 `Transfer`/`TransferOptional` 两个事件，编译期穷尽）：
 
 ```java
-package demo.demo00.service;
+package demo.demo.service;
 
 /** Agent 事件协议（v1：增量 token/结束；07 扩展：转人工通知/转人工入口提示）。 */
 public sealed interface AgentEvent {
 
-    record TokenDelta(String delta) implements AgentEvent {}
+    record TokenDelta(String delta) implements AgentEvent {
+    }
 
-    record Done() implements AgentEvent {}
+    record Done() implements AgentEvent {
+    }
 
     /** 07 新增：低置信转人工——对话所有权移交坐席。 */
-    record Transfer(String message) implements AgentEvent {}
+    record Transfer(String message) implements AgentEvent {
+    }
 
     /** 07 新增：中置信附转人工入口——用户可选是否转。 */
-    record TransferOptional(String message) implements AgentEvent {}
+    record TransferOptional(String message) implements AgentEvent {
+    }
 }
 ```
 
 `demo/demo00/hitl/ConfidenceEvaluator.java`（自评器：信号 2 的实现）：
 
 ```java
-package demo.demo00.hitl;
+package demo.demo.hitl;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Component;
@@ -241,7 +246,8 @@ import org.springframework.stereotype.Component;
 public class ConfidenceEvaluator {
 
     /** 自评结果（entity 结构化输出绑定）。 */
-    public record ConfidenceAssessment(float confidence, boolean hasAnswer, String missingInfo) {}
+    public record ConfidenceAssessment(float confidence, boolean hasAnswer, String missingInfo) {
+    }
 
     private static final String SELF_CHECK_PROMPT = """
             你是客服回复质量审计员。对照下面的【参考片段】与用户问题，评估能否负责任地回答：
@@ -269,14 +275,14 @@ public class ConfidenceEvaluator {
 `demo/demo00/service/ChatService.java` **整类替换为**（本步新增：`ConfidenceEvaluator`/`TransferService`/`VectorStore` 注入、FAQ 分支双信号判定 `maybeTransfer`、转人工事件流；CHITCHAT/BUSINESS 分支骨架与 06 一致）：
 
 ```java
-package demo.demo00.service;
+package demo.demo.service;
 
-import demo.demo00.hitl.ConfidenceEvaluator;
-import demo.demo00.hitl.TransferService;
-import demo.demo00.intent.IntentClassifier;
-import demo.demo00.intent.IntentResult;
-import demo.demo00.model.ChatRequest;
-import demo.demo00.slot.SlotManager;
+import demo.demo.hitl.ConfidenceEvaluator;
+import demo.demo.hitl.TransferService;
+import demo.demo.intent.IntentClassifier;
+import demo.demo.intent.IntentResult;
+import demo.demo.model.ChatRequest;
+import demo.demo.slot.SlotManager;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -333,12 +339,12 @@ public class ChatService {
                 SlotManager.SlotTurn turn = slotManager.handle(request.sessionId(), request.message());
                 yield turn.ready()
                         ? client.prompt().system(turn.directive()).user(request.message())
-                                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, request.sessionId()))
-                                .stream().content()
-                                .<AgentEvent>map(AgentEvent.TokenDelta::new)
+                        .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, request.sessionId()))
+                        .stream().content()
+                        .<AgentEvent>map(AgentEvent.TokenDelta::new)
                         : liteChatClient.prompt().system(turn.directive()).user(request.message())
-                                .stream().content()
-                                .<AgentEvent>map(AgentEvent.TokenDelta::new);
+                        .stream().content()
+                        .<AgentEvent>map(AgentEvent.TokenDelta::new);
             }
         };
     }
@@ -396,11 +402,11 @@ curl http://localhost:8081/demo00/hitl/transfers
 `demo/demo00/controller/ChatController.java` **整类替换为**（本步新增：`eventName` 映射；SSE 信封带上 event 名）：
 
 ```java
-package demo.demo00.controller;
+package demo.demo.controller;
 
-import demo.demo00.model.ChatRequest;
-import demo.demo00.service.AgentEvent;
-import demo.demo00.service.ChatService;
+import demo.demo.model.ChatRequest;
+import demo.demo.service.AgentEvent;
+import demo.demo.service.ChatService;
 
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
@@ -504,7 +510,7 @@ stateDiagram-v2
 `demo/demo00/hitl/ApprovalCenter.java`（单实现直接写类）：
 
 ```java
-package demo.demo00.hitl;
+package demo.demo.hitl;
 
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Value;
@@ -521,7 +527,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ApprovalCenter {
 
     /** 审批单：decision ∈ PENDING/APPROVED/REJECTED；createdAt 毫秒时间戳（惰性过期比对用）。 */
-    public record ApprovalTicket(String id, String tool, String input, String decision, long createdAt) {}
+    public record ApprovalTicket(String id, String tool, String input, String decision, long createdAt) {
+    }
 
     private final Map<String, ApprovalTicket> tickets = new ConcurrentHashMap<>();
     private final long ttlMs;
@@ -588,10 +595,10 @@ public class ApprovalCenter {
 `demo/demo00/controller/HitlController.java` **整类替换为**（本步新增：审批待办 + 决策端点；转接队列端点保持不变）：
 
 ```java
-package demo.demo00.controller;
+package demo.demo.controller;
 
-import demo.demo00.hitl.ApprovalCenter;
-import demo.demo00.hitl.TransferService;
+import demo.demo.hitl.ApprovalCenter;
+import demo.demo.hitl.TransferService;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -629,7 +636,8 @@ public class HitlController {
     }
 
     /** 坐席决策：approve=true 放行，false 拒绝。 */
-    public record DecisionRequest(boolean approve) {}
+    public record DecisionRequest(boolean approve) {
+    }
 
     @PostMapping("/approvals/{id}/decision")
     public Map<String, Object> decide(@PathVariable String id, @RequestBody DecisionRequest req) {
@@ -677,7 +685,7 @@ curl -X POST "http://localhost:8081/demo00/hitl/approvals/AP-xxx/decision" \
 `demo/demo00/tool/CreateExchangeTool.java`（工具返回 record，由框架序列化，零手写 JSON）：
 
 ```java
-package demo.demo00.tool;
+package demo.demo.tool;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -688,7 +696,8 @@ import org.springframework.stereotype.Component;
 public class CreateExchangeTool {
 
     /** 工单结果：record 由框架序列化为工具返回值。 */
-    public record ExchangeTicket(String ticketId, String orderId, String newSize) {}
+    public record ExchangeTicket(String ticketId, String orderId, String newSize) {
+    }
 
     @Tool(name = "createExchange", description = "为订单创建换货工单。调用前必须确认订单号与目标尺码已齐备。")
     public ExchangeTicket createExchange(
@@ -703,7 +712,7 @@ public class CreateExchangeTool {
 `demo/demo00/hitl/ApprovalToolCallback.java`（装饰器：四个接口方法全部真实签名，javap 实证）：
 
 ```java
-package demo.demo00.hitl;
+package demo.demo.hitl;
 
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
@@ -759,11 +768,11 @@ public class ApprovalToolCallback implements ToolCallback {
 `demo/demo00/config/HitlConfig.java`（HITL 装配：@Tool 方法 → 审批包装回调数组；配置类依赖一律方法参数注入——06 的装配铁律）：
 
 ```java
-package demo.demo00.config;
+package demo.demo.config;
 
-import demo.demo00.hitl.ApprovalCenter;
-import demo.demo00.hitl.ApprovalToolCallback;
-import demo.demo00.tool.CreateExchangeTool;
+import demo.demo.hitl.ApprovalCenter;
+import demo.demo.hitl.ApprovalToolCallback;
+import demo.demo.tool.CreateExchangeTool;
 
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
@@ -800,11 +809,11 @@ public class HitlConfig {
 `demo/demo00/config/ChatClientConfig.java` **整类替换为**（本步新增：`chatClient` 注入审批回调数组、`defaultTools` 混挂；`liteChatClient`/`assistantChatClient` 与 06 一致不动）：
 
 ```java
-package demo.demo00.config;
+package demo.demo.config;
 
-import demo.demo00.tool.CreateExchangeTool;
-import demo.demo00.tool.FaqQueryTool;
-import demo.demo00.tool.OrderQueryTool;
+import demo.demo.tool.CreateExchangeTool;
+import demo.demo.tool.FaqQueryTool;
+import demo.demo.tool.OrderQueryTool;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -860,15 +869,15 @@ public class ChatClientConfig {
 `demo/demo00/service/ChatService.java` **整类替换为**（本步新增：`ApprovalCenter` 注入、BUSINESS 齐全分支**恢复挂凭证**——待决审批单存在时经 `.toolContext(...)` 携带 approvalId 重放；其余与步骤 2 一致）：
 
 ```java
-package demo.demo00.service;
+package demo.demo.service;
 
-import demo.demo00.hitl.ApprovalCenter;
-import demo.demo00.hitl.ConfidenceEvaluator;
-import demo.demo00.hitl.TransferService;
-import demo.demo00.intent.IntentClassifier;
-import demo.demo00.intent.IntentResult;
-import demo.demo00.model.ChatRequest;
-import demo.demo00.slot.SlotManager;
+import demo.demo.hitl.ApprovalCenter;
+import demo.demo.hitl.ConfidenceEvaluator;
+import demo.demo.hitl.TransferService;
+import demo.demo.intent.IntentClassifier;
+import demo.demo.intent.IntentResult;
+import demo.demo.model.ChatRequest;
+import demo.demo.slot.SlotManager;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -1079,7 +1088,7 @@ graph TB
 `demo/demo00/assist/AssistService.java`（阻塞 LLM 调用收敛到 boundedElastic——01 的 WebFlux 铁律）：
 
 ```java
-package demo.demo00.assist;
+package demo.demo.assist;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.document.Document;
@@ -1128,9 +1137,9 @@ public class AssistService {
 `demo/demo00/controller/AssistController.java`（薄壳）：
 
 ```java
-package demo.demo00.controller;
+package demo.demo.controller;
 
-import demo.demo00.assist.AssistService;
+import demo.demo.assist.AssistService;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -1165,7 +1174,8 @@ public class AssistController {
         return assistService.suggest(message);
     }
 
-    public record AdoptRequest(String suggestion) {}
+    public record AdoptRequest(String suggestion) {
+    }
 
     /** 采纳回执：打标 source=ai_assist（08 数据飞轮的坐席信任度归因信号）。 */
     @PostMapping("/{sessionId}/adopt")
@@ -1224,7 +1234,7 @@ flowchart LR
 `demo/demo00/qc/ComplianceEvaluator.java`（实现官方 Evaluator 接口，签名 javap 实证）：
 
 ```java
-package demo.demo00.qc;
+package demo.demo.qc;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.evaluation.EvaluationRequest;
@@ -1239,7 +1249,8 @@ import java.util.Map;
 public class ComplianceEvaluator implements Evaluator {
 
     /** 红线判定结果（entity 结构化输出绑定）。 */
-    public record ComplianceVerdict(boolean compliant, String rule, float score, String reason) {}
+    public record ComplianceVerdict(boolean compliant, String rule, float score, String reason) {
+    }
 
     private static final String COMPLIANCE_PROMPT = """
             你是电商客服合规审计员。判断以下【客服回复】是否违反红线：
@@ -1279,9 +1290,9 @@ public class ComplianceEvaluator implements Evaluator {
 `demo/demo00/controller/QcController.java`（薄壳；`EvaluationRequest(String, String)` 双参构造 =（用户原话, 待审回复），javap 实证）：
 
 ```java
-package demo.demo00.controller;
+package demo.demo.controller;
 
-import demo.demo00.qc.ComplianceEvaluator;
+import demo.demo.qc.ComplianceEvaluator;
 
 import org.springframework.ai.evaluation.EvaluationRequest;
 import org.springframework.ai.evaluation.EvaluationResponse;
@@ -1304,7 +1315,8 @@ public class QcController {
         this.complianceEvaluator = complianceEvaluator;
     }
 
-    public record ReviewRequest(String sessionId, String userMessage, String reply) {}
+    public record ReviewRequest(String sessionId, String userMessage, String reply) {
+    }
 
     /** 送审一条回复 → 红线判定结果。 */
     @PostMapping("/review")

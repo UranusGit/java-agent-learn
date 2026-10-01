@@ -67,7 +67,7 @@ sequenceDiagram
 ### 1.4 本篇结束时的结构（只新增 `rag/` 三件 + 1 个 Controller + 1 次配置替换）
 
 ```
-demo.demo00/
+demo.demo/
 ├── ApplicationDemo00.java        # 01·步1：全项目唯一 main（已有，不动）
 ├── controller/
 │   ├── ChatController.java       # 01：对话双端点（已有，不动）
@@ -103,7 +103,7 @@ demo.demo00/
 `demo/demo00/rag/HashEmbeddingModel.java`（新建 `rag/` 目录；**教学替身**：无语义泛化能力，生产态换真实嵌入模型见 §5.1）：
 
 ```java
-package demo.demo00.rag;
+package demo.demo.rag;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -182,7 +182,7 @@ public class HashEmbeddingModel implements EmbeddingModel {
 `demo/demo00/rag/RagConfig.java`（RAG 自己的装配类）：
 
 ```java
-package demo.demo00.rag;
+package demo.demo.rag;
 
 import org.springframework.ai.vectorstore.SimpleVectorStore;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -208,9 +208,8 @@ public class RagConfig {
 `demo/demo00/rag/KnowledgeBase.java`（检索门面；入库方法步骤 2 才消费、步骤 2 才出现）：
 
 ```java
-package demo.demo00.rag;
+package demo.demo.rag;
 
-import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.stereotype.Component;
@@ -222,7 +221,8 @@ import java.util.List;
 public class KnowledgeBase {
 
     /** 检索命中条目（调试端点输出契约：来源/分数（4 位小数）/正文预览）。 */
-    public record Hit(String source, double score, String text) {}
+    public record Hit(String source, double score, String text) {
+    }
 
     private final VectorStore vectorStore;
 
@@ -259,9 +259,9 @@ public class KnowledgeBase {
 `demo/demo00/controller/RagController.java`（薄壳：参数转换 + 调 KnowledgeBase）：
 
 ```java
-package demo.demo00.controller;
+package demo.demo.controller;
 
-import demo.demo00.rag.KnowledgeBase;
+import demo.demo.rag.KnowledgeBase;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -305,7 +305,7 @@ curl -s -G "http://localhost:8081/demo00/rag/search" --data-urlencode "query=退
 ... INFO ... c.d.d.rag.HashEmbeddingModel  : EMBED dim=64 chars=4
 ```
 
-失败排查：启动报 `NoUniqueBeanDefinitionException`（EmbeddingModel）→ 替身类漏了 `@Primary`；启动即 `StackOverflowError` → `embed(String)` 没覆写（default 实现与 `call()` 互相调用）；`search` 404 → `RagController` 没被扫到（启动类是否在 `demo.demo00` 包根）；日志无 EMBED 行 → 端点没真正调到 KnowledgeBase（查 URL 参数名拼写）。
+失败排查：启动报 `NoUniqueBeanDefinitionException`（EmbeddingModel）→ 替身类漏了 `@Primary`；启动即 `StackOverflowError` → `embed(String)` 没覆写（default 实现与 `call()` 互相调用）；`search` 404 → `RagController` 没被扫到（启动类是否在 `demo.demo` 包根）；日志无 EMBED 行 → 端点没真正调到 KnowledgeBase（查 URL 参数名拼写）。
 
 ---
 
@@ -321,7 +321,7 @@ curl -s -G "http://localhost:8081/demo00/rag/search" --data-urlencode "query=退
 `demo/demo00/rag/RagConfig.java`（**整类替换**——本步新增：`tokenTextSplitter` Bean）：
 
 ```java
-package demo.demo00.rag;
+package demo.demo.rag;
 
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import org.springframework.ai.vectorstore.SimpleVectorStore;
@@ -356,7 +356,7 @@ public class RagConfig {
 `demo/demo00/rag/KnowledgeBase.java`（**整类替换**——本步新增：语料常量、`IngestReport`、`ingest()` 方法与切分器注入；`search` 及其辅助方法与步骤 1 一致）：
 
 ```java
-package demo.demo00.rag;
+package demo.demo.rag;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -376,10 +376,12 @@ public class KnowledgeBase {
     private static final Logger log = LoggerFactory.getLogger(KnowledgeBase.class);
 
     /** 检索命中条目（调试端点输出契约：来源/分数（4 位小数）/正文预览）。 */
-    public record Hit(String source, double score, String text) {}
+    public record Hit(String source, double score, String text) {
+    }
 
     /** 入库统计：读了几个文档、切了几块。 */
-    public record IngestReport(int documents, int chunks) {}
+    public record IngestReport(int documents, int chunks) {
+    }
 
     /** 学习态语料：产品手册全文（生产态换文档 Reader，见 §5.3）。§4 的分数矩阵以此语料实测。 */
     static final String MANUAL = """
@@ -437,9 +439,9 @@ public class KnowledgeBase {
 `demo/demo00/controller/RagController.java`（**整类替换**——本步新增：`/ingest` 端点）：
 
 ```java
-package demo.demo00.controller;
+package demo.demo.controller;
 
-import demo.demo00.rag.KnowledgeBase;
+import demo.demo.rag.KnowledgeBase;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -524,10 +526,10 @@ curl -s -G "http://localhost:8081/demo00/rag/search" \
 `demo/demo00/config/ChatClientConfig.java`（**整类替换**——本步新增：`VectorStore` 注入、`QuestionAnswerAdvisor` 挂接、System Prompt 升级为双依据版）：
 
 ```java
-package demo.demo00.config;
+package demo.demo.config;
 
-import demo.demo00.tool.FaqQueryTool;
-import demo.demo00.tool.OrderQueryTool;
+import demo.demo.tool.FaqQueryTool;
+import demo.demo.tool.OrderQueryTool;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;

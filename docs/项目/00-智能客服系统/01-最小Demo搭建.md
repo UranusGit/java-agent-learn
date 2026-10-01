@@ -1,6 +1,6 @@
 # 项目 00：智能客服系统 — 01-最小 Demo 搭建
 
-> **定位**：把"智能客服"的最小闭环跑起来——**一个包 `demo.demo00`、单应用、端口 8081、单 profile `demo00`**（与 [00-需求分析与架构设计 §3.1/§7] 一致），实现「用户提问 → AI 回复」的完整链路：同步对话 + SSE 流式双出口。本篇是全项目「学习态」的锚点。**本篇组织 = 步骤流**：3 个步骤，每步一小段代码（≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出 + 一行失败排查，内联在本步）。抄完一步、跑一步、看到效果，再进下一步，所有类只在被使用的步骤出现。
+> **定位**：把"智能客服"的最小闭环跑起来——**一个包 `demo.demo`、单应用、端口 8081、单 profile `demo00`**（与 [00-需求分析与架构设计 §3.1/§7] 一致），实现「用户提问 → AI 回复」的完整链路：同步对话 + SSE 流式双出口。本篇是全项目「学习态」的锚点。**本篇组织 = 步骤流**：3 个步骤，每步一小段代码（≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出 + 一行失败排查，内联在本步）。抄完一步、跑一步、看到效果，再进下一步，所有类只在被使用的步骤出现。
 >
 > **读者画像**：刚读完需求分析，准备动手写代码的开发者。
 >
@@ -23,14 +23,14 @@
 
 ### 1.2 本篇的两条铁律（贯穿后续全部迭代）
 
-① **分层各司其职**：`controller/` 是最薄壳（只做参数接收与转发，零业务逻辑，类名一律 `XxxController`）；`service/` 是全部业务逻辑所在（单实现直接写类，**禁止 interface+impl**）；`config/` 是装配类。启动类放包根 `demo.demo00`、全项目唯一 main，组件扫描覆盖全部子包。
+① **分层各司其职**：`controller/` 是最薄壳（只做参数接收与转发，零业务逻辑，类名一律 `XxxController`）；`service/` 是全部业务逻辑所在（单实现直接写类，**禁止 interface+impl**）；`config/` 是装配类。启动类放包根 `demo.demo`、全项目唯一 main，组件扫描覆盖全部子包。
 
 ② **WebFlux 阻塞纪律**：EventLoop 上禁止阻塞调用——`chatClient.prompt().call()` 是阻塞 HTTP 调用，必须收敛到 `Schedulers.boundedElastic()`；流式走 `.stream()` 天然非阻塞。「遇到阻塞？→ [教程 01-WebFlux与响应式编程/06-线程模型与调度器]」
 
 > 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**）：
 >
 > ```
-> demo.demo00
+> demo.demo
 > ├── ApplicationDemo00.java        # 步骤 1：启动类，放包根让组件扫描覆盖全部子包（全项目唯一 main）
 > ├── config/
 > │   └── ChatClientConfig.java           # 步骤 2：ChatClient Bean 装配——对话客户端单点收口
@@ -135,7 +135,7 @@ server:
 `demo/demo00/ApplicationDemo00.java`：
 
 ```java
-package demo.demo00;
+package demo.demo;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -193,7 +193,7 @@ curl http://localhost:8081/actuator/health
 `demo/demo00/config/ChatClientConfig.java`：
 
 ```java
-package demo.demo00.config;
+package demo.demo.config;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.context.annotation.Bean;
@@ -214,18 +214,19 @@ public class ChatClientConfig {
 `demo/demo00/model/ChatRequest.java`：
 
 ```java
-package demo.demo00.model;
+package demo.demo.model;
 
 /** 对话请求契约（与 00 篇 §5.2 API 设计一致）；sessionId/userId 在 04 篇记忆与个性化时消费。 */
-public record ChatRequest(String sessionId, String message, String userId) {}
+public record ChatRequest(String sessionId, String message, String userId) {
+}
 ```
 
 `demo/demo00/service/ChatService.java`（单实现直接写类，不建接口）：
 
 ```java
-package demo.demo00.service;
+package demo.demo.service;
 
-import demo.demo00.model.ChatRequest;
+import demo.demo.model.ChatRequest;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Service;
@@ -257,10 +258,10 @@ public class ChatService {
 `demo/demo00/controller/ChatController.java`：
 
 ```java
-package demo.demo00.controller;
+package demo.demo.controller;
 
-import demo.demo00.model.ChatRequest;
-import demo.demo00.service.ChatService;
+import demo.demo.model.ChatRequest;
+import demo.demo.service.ChatService;
 
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -297,7 +298,7 @@ curl -X POST "http://localhost:8081/demo00/chat" \
 # 你好，我是电商平台的智能客服助手小智，很高兴为你服务。
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo00` 包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export；日志报 `block()/blockFirst()/blockLast() are blocking` → `subscribeOn(Schedulers.boundedElastic())` 那行没抄。
+失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo` 包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export；日志报 `block()/blockFirst()/blockLast() are blocking` → `subscribeOn(Schedulers.boundedElastic())` 那行没抄。
 
 ---
 
@@ -311,23 +312,25 @@ curl -X POST "http://localhost:8081/demo00/chat" \
 `demo/demo00/service/AgentEvent.java`：
 
 ```java
-package demo.demo00.service;
+package demo.demo.service;
 
 /** Agent 事件协议（v1 最小形态：增量 token / 结束信号；后续迭代扩展工具通知/来源事件）。 */
 public sealed interface AgentEvent {
 
-    record TokenDelta(String delta) implements AgentEvent {}
+    record TokenDelta(String delta) implements AgentEvent {
+    }
 
-    record Done() implements AgentEvent {}
+    record Done() implements AgentEvent {
+    }
 }
 ```
 
 `demo/demo00/service/ChatService.java` **整类替换为**（本步新增：`chatStream` 流式方法——增量 token → TokenDelta → 尾部补 Done → SSE 信封；`chat` 同步方法保持不变）：
 
 ```java
-package demo.demo00.service;
+package demo.demo.service;
 
-import demo.demo00.model.ChatRequest;
+import demo.demo.model.ChatRequest;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.http.codec.ServerSentEvent;
@@ -372,11 +375,11 @@ public class ChatService {
 `demo/demo00/controller/ChatController.java` **整类替换为**（本步新增：`/chat/stream` SSE 端点；`chat` 同步端点保持不变）：
 
 ```java
-package demo.demo00.controller;
+package demo.demo.controller;
 
-import demo.demo00.model.ChatRequest;
-import demo.demo00.service.AgentEvent;
-import demo.demo00.service.ChatService;
+import demo.demo.model.ChatRequest;
+import demo.demo.service.AgentEvent;
+import demo.demo.service.ChatService;
 
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
