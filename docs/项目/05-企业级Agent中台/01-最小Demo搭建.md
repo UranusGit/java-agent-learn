@@ -51,7 +51,10 @@
 > │   │   └── ToolRegistryService.java    # 步骤 5：线注册表（各线的提示词 + 工具描述，内存注册）
 > │   ├── config/
 > │   │   ├── ChatConfig.java             # 步骤 3：ChatClient Bean 装配
-> │   │   └── MemoryConfig.java           # 步骤 4：ChatMemory Bean 装配
+> │   │   ├── MemoryConfig.java           # 步骤 4：ChatMemory Bean 装配
+> │   │   └── ToolClientConfig.java       # 步骤 5：远程工具执行客户端 Bean 装配（@HttpExchange 接口 → 动态代理）
+> │   ├── client/
+> │   │   └── BusinessToolClient.java     # 步骤 5：业务线工具执行的声明式 HTTP 接口（跨包零 Java 依赖，只认 JSON 契约）
 > │   ├── event/
 > │   │   └── AgentEvent.java             # 步骤 3：返回给前端的事件协议
 > │   ├── memory/
@@ -64,6 +67,10 @@
 >     ├── service/
 >     │   ├── LineToolService.java        # 步骤 2：通用执行分发（按线找声明、按名找执行器）
 >     │   └── LinePublishService.java     # 步骤 6：公共自注册（应用就绪后把全部线声明 POST 给平台）
+>     ├── client/
+>     │   └── ToolhubClient.java          # 步骤 6：注册端点的声明式 HTTP 接口（业务线 → 平台，跨包零 Java 依赖）
+>     ├── config/
+>     │   └── ToolhubClientConfig.java    # 步骤 6：注册客户端 Bean 装配（启动线程同步调用，走 RestClientAdapter）
 >     ├── definition/
 >     │   ├── LineDefinition.java         # 步骤 2：线声明契约 record（线名/系统提示词/工具清单）
 >     │   ├── DaLineDefinition.java       # 步骤 2：da 线声明（提示词 + sql-query 工具）
@@ -938,6 +945,7 @@ public class ToolhubController {
 ```java
 package demo.demo05.platform.service;
 
+import demo.demo05.platform.client.BusinessToolClient;
 import demo.demo05.platform.callback.RemoteToolCallback;
 
 import org.springframework.ai.tool.ToolCallback;
@@ -959,6 +967,13 @@ public class ToolRegistryService {
 
     // CopyOnWriteArrayList：注册是极低频写、resolve/resolveSystemPrompt 是每请求读——写时复制让读无锁
     private final List<Registration> registrations = new CopyOnWriteArrayList<>();
+
+    // ★ 本步新增：工具执行客户端字段与构造器——resolve 产出的远程回调执行时要靠它打业务线的 HTTP 端点
+    private final BusinessToolClient toolClient;
+
+    public ToolRegistryService(BusinessToolClient toolClient) {
+        this.toolClient = toolClient;
+    }
 
     /** 注册：业务线启动时（或手动 curl）调用。重复注册以最后一次为准（重启自注册幂等语义）。 */
     public void register(String businessLine, String systemPrompt, List<ToolSpec> tools) {
@@ -985,7 +1000,7 @@ public class ToolRegistryService {
                 .filter(r -> r.businessLine().equals(businessLine))
                 .flatMap(r -> r.tools().stream())
                 .filter(spec -> requestedTools.contains(spec.name()))
-                .map(spec -> (ToolCallback) new RemoteToolCallback(businessLine, spec))
+                .map(spec -> (ToolCallback) new RemoteToolCallback(businessLine, spec, toolClient))   // ★ 本步修改：原为 new RemoteToolCallback(businessLine, spec)——补传执行客户端
                 .toList();
     }
 
@@ -1007,11 +1022,11 @@ public class ToolRegistryService {
 ```java
 package demo.demo05.platform.callback;
 
+import demo.demo05.platform.client.BusinessToolClient;
 import demo.demo05.platform.service.ToolRegistryService;
 
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
-import org.springframework.web.client.RestClient;
 
 import java.util.Map;
 
@@ -1021,12 +1036,16 @@ public class RemoteToolCallback implements ToolCallback {
     // 这两个字段是回调的"身份"：闭包携带，执行期不需要回查注册表——回调自包含
     private final String businessLine;
     private final ToolRegistryService.ToolSpec spec;
-    // RestClient.create() 每回调实例一份：学习态图省事；生产态应注入共享实例（连接池复用）
-    private final RestClient http = RestClient.create();
+    // ★ 本步修改：原为 RestClient.create() 内联字段——换注入的声明式客户端（跨包通信一律 @HttpExchange，
+    // 装配在 ToolClientConfig；执行链是模型工具调用的同步方法，同步 RestClientAdapter 即可）
+    private final BusinessToolClient toolClient;
 
-    public RemoteToolCallback(String businessLine, ToolRegistryService.ToolSpec spec) {
+    // ★ 本步修改：原为 (String, ToolSpec) 双参构造器——追加客户端入参（由 ToolRegistryService 注入传导）
+    public RemoteToolCallback(String businessLine, ToolRegistryService.ToolSpec spec,
+                              BusinessToolClient toolClient) {
         this.businessLine = businessLine;
         this.spec = spec;
+        this.toolClient = toolClient;
     }
 
     @Override
@@ -1043,11 +1062,76 @@ public class RemoteToolCallback implements ToolCallback {
     public String call(String toolInput) {
         // 学习态：同步 HTTP 自调用 localhost:8081；生产态 = 独立 tool-service + 超时/重试/熔断（04/08 篇）
         // 注意：toolInput 是模型生成的 arguments JSON 原样透传——格式对错由业务线 service 的反序列化兜底
-        return http.post()
-                .uri("http://localhost:8081/demo05/business/{line}/tools/execute", businessLine)
-                .body(Map.of("name", spec.name(), "arguments", toolInput))
-                .retrieve()
-                .body(String.class);
+        // ★ 本步修改：原为 http.post().uri(...).body(...).retrieve().body(String.class) 手写调用链——
+        // 换接口方法调用（HTTP 细节收进接口注解，这里只剩业务语义）
+        return toolClient.execute(businessLine, Map.of("name", spec.name(), "arguments", toolInput));
+    }
+}
+```
+
+`RemoteToolCallback` 引用的 `BusinessToolClient` 还不存在——它就是"平台 → 业务线"的**声明式 HTTP 接口**（`@HttpExchange`）。这里把跨包通信的口径一次讲透：平台不 import 业务线任何类（包间零 Java 依赖），也不在业务代码里手写 WebClient/RestClient 调用链——HTTP 的 URL、方法、参数绑定全部收进一个接口的注解里，Spring 在装配期用 `HttpServiceProxyFactory` 给接口生成动态代理，业务代码调用接口方法 = 发 HTTP。**生产态把 tool-service 拆成独立进程时，改的只有装配处那一个 baseUrl，接口和业务代码零改动**——通信形态就是拆分后的真实形态。
+
+`demo/demo05/platform/client/BusinessToolClient.java`（绿地类：跨包消费的声明式接口自己一个文件——一个 `.java` 只能有一个 public 顶层类型）：
+
+```java
+package demo.demo05.platform.client;
+
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.service.annotation.PostExchange;
+
+import java.util.Map;
+
+/**
+ * 业务线工具执行客户端：平台 → 业务线宿主的声明式 HTTP 接口。
+ * 跨包只传 JSON 契约——方法签名（参数名/类型/返回类型）就是契约本身，
+ * 与业务线 LineToolController 的端点定义逐字对齐（{line} 占位符 ↔ @PathVariable）。
+ */
+public interface BusinessToolClient {
+
+    /**
+     * 同步执行一次工具调用。
+     * @param line 业务线标识，绑定 URL 模板的 {line} 占位符
+     * @param body 载荷 record 序列化产物：name=工具名、arguments=模型生成的入参 JSON
+     * @return 业务线执行结果文本，原样回给模型
+     */
+    @PostExchange("/demo05/business/{line}/tools/execute")
+    String execute(@PathVariable String line, @RequestBody Map<String, Object> body);
+}
+```
+
+接口只是"说明书"，代理没人造就不会动——在 `config/` 里装配（这就是唯一知道"对端在哪"的地方）：
+
+`demo/demo05/platform/config/ToolClientConfig.java`（绿地类）：
+
+```java
+package demo.demo05.platform.config;
+
+import demo.demo05.platform.client.BusinessToolClient;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.support.RestClientAdapter;
+import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+
+/**
+ * 远程工具执行客户端装配：唯一知道"对端在哪"的地方。
+ * 用同步 RestClientAdapter——模型工具执行是同步方法（ToolCallback.call 返回 String），
+ * 学习态回调链不走响应式管道；生产态拆独立进程只改下面这一个 baseUrl。
+ */
+@Configuration
+public class ToolClientConfig {
+
+    @Bean
+    public BusinessToolClient businessToolClient() {
+        RestClient http = RestClient.builder()
+                .baseUrl("http://localhost:8081")   // 学习态单进程自环；生产态 = tool-service 独立地址
+                .build();
+        // createClient 生成接口的动态代理：方法调用 → 读注解元数据 → 组装 HTTP 请求发出去
+        return HttpServiceProxyFactory.builderFor(RestClientAdapter.create(http))
+                .build()
+                .createClient(BusinessToolClient.class);
     }
 }
 ```
@@ -1206,12 +1290,12 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 ```java
 package demo.demo05.business.service;
 
+import demo.demo05.business.client.ToolhubClient;
 import demo.demo05.business.definition.LineDefinition;
 
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestClient;
 
 import java.util.List;
 import java.util.Map;
@@ -1223,12 +1307,15 @@ import java.util.Map;
 @Service
 public class LinePublishService {
 
-    // 学习态：同步 HTTP 自调用 localhost:8081；生产态 = 独立注册中心 + 失败重试（03/04 篇）
-    private final RestClient http = RestClient.create();
+    // ★ 本步修改：原为 RestClient.create() 内联字段——换注入的声明式客户端（跨包通信一律 @HttpExchange，
+    // 接口与装配见下方两个新文件；生产态 = 独立注册中心 + 失败重试（03/04 篇））
+    private final ToolhubClient toolhub;
     private final List<LineDefinition> lines;
 
+    // ★ 本步修改：原为 (List<LineDefinition>) 单参构造器——追加注册客户端入参
     // 注入全部线声明 Bean：Spring 的 List 注入就是单体里的"服务发现"
-    public LinePublishService(List<LineDefinition> lines) {
+    public LinePublishService(ToolhubClient toolhub, List<LineDefinition> lines) {
+        this.toolhub = toolhub;
         this.lines = lines;
     }
 
@@ -1238,19 +1325,75 @@ public class LinePublishService {
     void publishAllLines() {
         for (LineDefinition line : lines) {
             // 载荷由 record/Map 序列化（禁止手写 JSON 字符串）；inputSchema 原样转发声明里生成好的线格式
-            http.post()
-                    .uri("http://localhost:8081/demo05/toolhub/register")
-                    .body(Map.of(
-                            "businessLine", line.lineId(),
-                            "systemPrompt", line.systemPrompt(),
-                            "tools", line.tools().stream()
-                                    .map(t -> Map.of("name", t.toolId(),
-                                            "description", t.description(),
-                                            "inputSchema", t.inputSchema()))
-                                    .toList()))
-                    .retrieve()
-                    .toBodilessEntity();
+            // ★ 本步修改：原为 http.post().uri(...).body(...).retrieve().toBodilessEntity() 手写调用链——
+            // 换接口方法调用（URL/方法收进 ToolhubClient 注解）
+            toolhub.register(Map.of(
+                    "businessLine", line.lineId(),
+                    "systemPrompt", line.systemPrompt(),
+                    "tools", line.tools().stream()
+                            .map(t -> Map.of("name", t.toolId(),
+                                    "description", t.description(),
+                                    "inputSchema", t.inputSchema()))
+                            .toList()));
         }
+    }
+}
+```
+
+`LinePublishService` 引用的 `ToolhubClient` 是"业务线 → 平台注册端点"的声明式接口——与步骤 5 的 `BusinessToolClient` 同一套口径，不再赘述；差异只有一处值得看：自注册跑在**启动线程**（`ApplicationReadyEvent` 回调），不是 WebFlux EventLoop，所以装配走**同步** `RestClientAdapter`，接口方法直接写同步返回类型 `void`。
+
+`demo/demo05/business/client/ToolhubClient.java`（绿地类）：
+
+```java
+package demo.demo05.business.client;
+
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.service.annotation.PostExchange;
+
+import java.util.Map;
+
+/**
+ * 注册中心客户端：业务线 → 平台注册端点的声明式 HTTP 接口。
+ * 方法签名即契约：载荷字段（businessLine/systemPrompt/tools）与
+ * ToolhubController.RegisterRequest 的字段逐字对齐——跨包只传 JSON，不传类型。
+ */
+public interface ToolhubClient {
+
+    /** 覆盖式注册一条线的声明（重复注册以最后一次为准，重启幂等）。 */
+    @PostExchange("/demo05/toolhub/register")
+    void register(@RequestBody Map<String, Object> payload);
+}
+```
+
+`demo/demo05/business/config/ToolhubClientConfig.java`（绿地类）：
+
+```java
+package demo.demo05.business.config;
+
+import demo.demo05.business.client.ToolhubClient;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.support.RestClientAdapter;
+import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+
+/**
+ * 注册客户端装配：唯一知道"平台在哪"的地方。
+ * 同步 RestClientAdapter——自注册跑在启动线程（ApplicationReadyEvent），同步接口即可；
+ * 生产态注册中心拆独立进程，只改这里一个 baseUrl。
+ */
+@Configuration
+public class ToolhubClientConfig {
+
+    @Bean
+    public ToolhubClient toolhubClient() {
+        RestClient http = RestClient.builder()
+                .baseUrl("http://localhost:8081")   // 学习态单进程自环；生产态 = registry-service 独立地址
+                .build();
+        return HttpServiceProxyFactory.builderFor(RestClientAdapter.create(http))
+                .build()
+                .createClient(ToolhubClient.class);
     }
 }
 ```
@@ -1538,6 +1681,8 @@ done; echo
 ---
 
 ## 变更史
+
+- 2026-10-01 跨包通信 @HttpExchange 化（2026-10-01 用户裁定"微服务之间交互一律 httpexchange，不要方法引用/手写调用链"，API 经 javap 实证 spring-web 7.0.8）：① 步骤 5 新增 `platform/client/BusinessToolClient.java`（@PostExchange 声明式接口）+ `platform/config/ToolClientConfig.java`（RestClientAdapter + HttpServiceProxyFactory 装配）；`RemoteToolCallback` 内联 RestClient 删除改注客户端（字段/构造器/call 方法体带 ★ 修改）；`ToolRegistryService` 构造器注入客户端并传导给回调（★）。② 步骤 6 新增 `business/client/ToolhubClient.java` + `business/config/ToolhubClientConfig.java`（同步启动线程走 RestClientAdapter）；`LinePublishService` 内联 RestClient 删除改注客户端（★）。③ §1 结构总览树补 4 个新文件行。curl/预期输出/验证步骤零变更。
 
 - 2026-10-01 步骤内特性驱动重排（铁律六之二整改，2026-10-01 用户裁定"步骤内也要入口先行"）：步骤 2/3/4/5 代码块顺序由"契约/Config → Service → Controller"自底向上反转为"入口端点先立 → 被编译器推着补依赖"（2：Controller→Service→契约→声明类；3：ChatController→ChatService→AgentEvent→ChatConfig；4：ChatService 整类替换→SessionMemory→MemoryConfig；5：ToolhubController→ToolRegistryService→RemoteToolCallback→ChatService/Controller），每处补一句"缺什么下一步补什么"衔接句、步 2 开头补"照真实开发的样子动笔"引导。技术层零回退：全部代码块/★标注/curl/预期输出逐字节不变，双自检 0 发现
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
