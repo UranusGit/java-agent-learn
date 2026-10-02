@@ -33,6 +33,155 @@ v10 一句话：平台开张——能力摆上货架、接入改成自助、对�
 - 四问完整；对策落点全部对应本篇步骤：SDK→步骤 4-5、目录/SLA→步骤 2/6、开放网关→步骤 1/3/4、市场运营→步骤 7。
 - 「影响了哪些模块」的包名与本工程实际结构一致：`toolhub`（[04-工具服务化与注册中心.md 步骤 1a]）、`controlplane`（[03-ControlPlane建设.md]、[06-多助手隔离与资源治理.md 步骤 3]，SlaTier/SlaPolicy 落其新增 `sla/` 角色目录、MarketPolicyController 进既有 controller/ 目录）。
 
+### 1.1 本篇接口与数据流转全景（动手前先扫一眼）
+
+本节两张图回答动手前你最想先知道的两件事：**平台对外开了哪些市场端点**、**一次三方调用怎么从 open 层穿到内部能力**。本篇把平台从"自用"变成"可被接入"：**能力目录**（有什么可卖）、**接入方注册**（谁在买）、**开放凭证**（凭什么调）、**SLA 分级**（服务到什么程度）。
+
+**图 ① 接口时序图**——一次三方调用的完整往返，外加市场与治理两条支线：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor E as 外部接入方
+    participant AKF as ApiKeyAuthWebFilter
+    participant OGC as OpenGatewayController
+    participant AR as AccessorRegistry
+    participant CD as CapabilityDirectory
+    participant OCS as OpenCapabilityService
+    participant OCV as OpenCredentialService
+    participant PC as PlatformChatClient
+    participant GW as GatewayCredentialClient
+    participant ACT as Actuator
+
+    Note over E,ACT: 阶段 ① 装配期：能力目录、接入方注册表、三个 @HttpExchange 客户端就位（一次性）
+    E->>OGC: 阶段 ② 逛市场 GET /demo05/open/catalog
+    OGC->>CD: catalog()
+    CD-->>OGC: List⟨CapabilityCard⟩（能力类型 / 服务方 / 计价 / 健康分）
+    OGC-->>E: 能力卡片清单
+    E->>OCV: 阶段 ③ 换开放凭证 POST /demo05/open/credentials（accessorId + longTermKey）
+    OCV-->>E: OpenCredential(value, expiresAt)
+    E->>AKF: 阶段 ④ 调用能力 POST /demo05/open/v1/agent/chat（API Key 头 + 消息体）
+    AKF->>AR: find(apiKey)
+    AR-->>AKF: Accessor（有效 / 已吊销）
+    Note over AKF: 未注册或已吊销 → 401；正常 → 放行
+    AKF->>OGC: 放行
+    OGC->>OCS: chat(OpenChatRequest)
+    OCS->>GW: 换内部网关凭证（@PostExchange /gateway/credentials）
+    GW-->>OCS: 内部短期凭证
+    OCS->>PC: 转发到内部对话入口（@PostExchange /demo05/chat）
+    PC-->>OCS: SSE 帧
+    OCS-->>OGC: SSE 帧
+    OGC-->>E: SSE 帧（逐段透传）
+    E->>OGC: 阶段 ⑤ 反馈 POST /demo05/open/v1/feedback
+    OGC-->>E: 受理（反馈进入能力健康分计算）
+    Note over E,AR: 阶段 ⑥ 管理面：POST /demo05/open/management/accessors/{id}/revoke-key 吊销后立即失效
+    Note over OGC,ACT: 阶段 ⑦ SLA 分级（GOLD/SILVER/BRONZE）影响准入与限流档位，压力演练开关在控制面
+```
+
+四段读法：
+
+- **open 包是唯一对三方暴露的一层**：`/demo05/open/**` 之外的所有端点（`/demo05/chat`、`/toolhub/**`、`/controlplane/**`）对三方一概不可见。**这不是靠约定，是靠路径空间**——将来 open 层独立部署时，网关只放行这一个前缀即可。
+- **一次调用要换两次凭证**：三方先用自己的长期密钥换 `OpenCredential`（开放凭证），open 层再拿它换**内部网关凭证**（`GatewayCredentialClient`）才能调 platform。**两次换证不是多余**：外部凭证的信任域是"接入方 ↔ 平台"，内部凭证的信任域是"服务 ↔ 服务"，混用会让三方凭证长驱直入到内部链路（痛点二）。
+- **转发而不是直连**：open 层调 `/demo05/chat` 走的是**和普通用户完全相同的入口**（`PlatformChatClient` → `POST /demo05/chat`）。**为什么不让 open 层直接调 `ChatService`**：一旦直连，open 层就会绕过 06 篇的命名空间隔离、配额与准入——**内部治理必须在同一条链路上生效**。
+- **阶段 ⑥⑦ 是市场治理的两端**：管理面吊销 Key（立即失效），控制面调 SLA 档位（`GOLD`/`SILVER`/`BRONZE` 影响准入与限流）。**先有市场、后有治理**——这是本迭代的顺序，也是真实平台化的顺序。
+
+本篇新增或消费的端点共八组：
+
+| # | 接口组 | 归属 | 入参 | 出参 | 作用 |
+|---|---|---|---|---|---|
+| ① | `GET /demo05/open/catalog` | open（三方可见） | 无 | 能力卡片清单（类型 / 服务方 / `PriceLine` / `HealthScore`） | **能力市场目录** |
+| ② | `POST /demo05/open/v1/agent/chat`（SSE） | open（三方可见） | API Key + `OpenChatRequest` | SSE 帧（逐段透传） | 开放对话端点 |
+| ③ | `POST /demo05/open/v1/feedback` | open（三方可见） | `FeedbackRequest`（`capabilityId` + `upvote`） | — | 反馈，进 `HealthScore` 计算 |
+| ④ | `POST /demo05/open/credentials` | open（三方可见） | `IssueCredentialRequest`（`accessorId` + `longTermKey`） | `OpenCredential(value, expiresAt)` | 换开放凭证 |
+| ⑤ | `POST /demo05/open/management/accessors/{accessorId}/revoke-key` | open（管理面） | `RevokeRequest`（`apiKey`） | — | **吊销 API Key**，立即失效 |
+| ⑥ | `POST /demo05/assistant/rc/chat`、`GET /demo05/assistant/rc/catalog` | assistant/rc（接入方示例） | `ChatRequest`（`sessionId` / `userId` / `message`） | SSE 帧 | 接入方示例线（SDK 用法示范） |
+| ⑦ | `GET /demo05/controlplane/policy/market/sla`、`POST /market/sla/pressure/{onOff}` | controlplane | — / 压力开关 | SLA 分级视图 | 市场 SLA 与压力演练 |
+| ⑧ | 内部三客户端：`/gateway/credentials`、`/demo05/chat`、`/toolhub/tools` | open → 内部 | 各端点的原生入参 | 各端点的原生出参 | **开放层到内部能力的 HTTP 缝**（`@HttpExchange` 声明） |
+
+**图 ② 数据流转因果图** —— 时序图答"谁跟谁说话"，这张答"**三方请求的数据怎么从外到内穿过去**"。读法同前：**一个节点就是一次调用**（服务名 · 方法名(入参) → 返回值），**一根箭头就是一次交接**。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 320, "nodeSpacing": 12, "rankSpacing": 20}}}%%
+flowchart TB
+    EXT["外部接入方（三方 Agent / 应用）"]
+    Q1["痛点一·平台能力只能自己用"]
+    Q2["痛点二·人情接入没有门槛与账"]
+    Q3["痛点三·服务质量没有分级"]
+    EXT ~~~ Q1 ~~~ Q2 ~~~ Q3
+
+    subgraph ZONE["单应用 demo.demo05 · 端口 8081"]
+        direction TB
+        subgraph OPEN["open 包（能力开放面：唯一对三方暴露的一层）"]
+            direction TB
+            AKF["ApiKeyAuthWebFilter<br/>filter(exchange, chain)<br/>→ 校验 API Key 与接入方状态"]
+            OGC["OpenGatewayController<br/>GET /demo05/open/catalog<br/>POST /demo05/open/v1/agent/chat（SSE）<br/>POST /demo05/open/v1/feedback<br/>POST /demo05/open/credentials"]
+            OCS["OpenCapabilityService<br/>chat(OpenChatRequest) → SSE 帧"]
+            CD["CapabilityDirectory<br/>catalog() → List⟨CapabilityCard⟩<br/>CapabilityType：CHAT / TOOL / RETRIEVAL"]
+            AR["AccessorRegistry<br/>find(apiKey) → Accessor<br/>revoke(accessorId)"]
+            OCSV["OpenCredentialService<br/>issue(accessorId, longTermKey)<br/>→ OpenCredential"]
+            OAC["OpenAccessAdminController<br/>POST /demo05/open/management<br/>/accessors/{id}/revoke-key"]
+        end
+        subgraph RC["assistant/rc 包（接入方示例 SDK）"]
+            direction TB
+            RCC["RcAssistantController<br/>POST /demo05/assistant/rc/chat（SSE）<br/>GET /demo05/assistant/rc/catalog"]
+            RCR["RcCredentialRefresher<br/>@Scheduled 到期前换新凭证"]
+            RCO["RcOpenAgentClient<br/>经 OpenGatewayApi 调开放端点"]
+        end
+        subgraph INNER["内部能力面（被 open 层调用）"]
+            direction TB
+            GWC["GatewayCredentialClient<br/>@PostExchange /gateway/credentials"]
+            PCC["PlatformChatClient<br/>@PostExchange /demo05/chat"]
+            THP["ToolhubProbeClient<br/>@GetExchange /toolhub/tools"]
+        end
+        subgraph SLA["controlplane 包（市场 SLA）"]
+            direction TB
+            MPC["MarketPolicyController<br/>GET /controlplane/policy/market/sla<br/>POST /market/sla/pressure/{onOff}"]
+            SLP["SlaPolicy<br/>SlaTier：GOLD / SILVER / BRONZE"]
+        end
+    end
+
+    NEXT["下一步：12 混沌工程与容量治理"]
+
+    EXT <-->|"① API Key + 能力调用（SSE）"| AKF
+    AKF -. "② 鉴权通过" .-> OGC
+    OGC -. "查接入方" .-> AR
+    OGC <-->|"③ catalog() · 能力卡片"| CD
+    OGC <-->|"④ chat(request) · SSE 帧"| OCS
+    OGC <-->|"⑤ issue(...) · OpenCredential"| OCSV
+    OAC -. "⑥ 吊销 Key" .-> AR
+    RC <-->|"⑦ 示例接入"| OGC
+    RCC -. "经 RCO 调用" .-> RCO
+    RCR -. "定时换凭证" .-> OCSV
+    OCS <-->|"⑧ 转发到内部对话入口"| PCC
+    OCS <-->|"⑨ 换内部网关凭证"| GWC
+    CD -. "⑩ 探测工具能力" .-> THP
+    MPC <-->|"⑪ SLA 分级查询 / 压力演练开关"| SLP
+    SLP -. "⑫ 影响准入与限流档位" .-> AKF
+    Q1 -. "逼出：能力目录 + 开放端点" .-> OGC
+    Q2 -. "逼出：API Key + 接入方注册" .-> AR
+    Q3 -. "逼出：SLA 分级" .-> SLP
+    CD -. "收官" .-> NEXT
+
+    style ZONE fill:#f7f9f4
+    style OPEN fill:#eef3fb
+    style RC fill:#f3f9ff
+    style INNER fill:#fdf6e8
+    style SLA fill:#fdeaea
+    style Q1 fill:#f5e8e8
+    style Q2 fill:#f5e8e8
+    style Q3 fill:#f5e8e8
+    style NEXT fill:#eef3fb
+    OAC ~~~ AR
+```
+读这张图抓四处：
+
+- **三层结构一目了然**：蓝框 open（对外开放面）、浅蓝框 rc（接入方示例）、黄框内部能力、红框 SLA 治理。**数据只能从外往里穿过 open 层**，没有第二条通路。
+- **鉴权在过滤器里，不在控制器里**：`ApiKeyAuthWebFilter` 统一拦 `/demo05/open/**`，控制器只管业务。**为什么用 WebFilter 而不是在每个方法里判**：鉴权是横切关注点，且将来换成 OAuth/JWT（§步骤里给了 `OAuthResourceServerConfig` 的注释形态）时，只换这一个类。
+- **能力目录的数据有三个来源**：`CapabilityDirectory` 汇总本地声明的能力卡片、`ToolhubProbeClient` 探测工具服务的实时能力、反馈折算的健康分。**目录不是静态表，是聚出来的视图**——这也是它必须独立成组件的原因。
+- **痛点 → 组件的因果**：左侧三个粉框各逼出一个机制——能力只能自己用 → 能力目录 + 开放端点、人情接入没门槛 → API Key + 接入方注册、服务质量没分级 → SLA 分级。
+
+**一问自查**：三方调 `/demo05/open/v1/agent/chat` 之后，请求最终是从哪个内部端点进的对话主链？（答不上 → 回看图 ② 的 `OCS → PCC`：`@PostExchange /demo05/chat`，即**与普通用户同一个入口**——开放层不绕过内部治理）
+
 ## 2. 开放架构全景（学习态）
 
 **原理先行——为什么开放网关是"新增入口"而不是改造 llm-gateway**：先亮结论——开放语义装不进薄网关的编制，另起新门、不改旧门。llm-gateway 的存在意义是"数据面薄网关"（[02-LLM网关独立.md §3] 的边界纪律：鉴权、计量、路由三件事，不做语义）。而"开放语义"要处理的是另一族问题：鉴权形态不同（API Key/开放凭证对外，短期凭证对内）、配额口径不同（开放配额按接入方而非助手线）、审计深度不同（对外审计要求可追溯到具体合作伙伴合同）。把开放语义塞进 llm-gateway，薄网关立刻变厚——每一层安全边界都应该有自己的门。所以 open 包是**新增的第二道门**，它鉴权之后**以内网身份**复用既有能力：替接入方向 [02-LLM网关独立.md 步骤 4] 的凭证端点换取内部短期凭证，再带着凭证把对话透传给 `/demo05/chat`（[06-多助手隔离与资源治理.md 步骤 2] 的受信头链路原样复用，ns 归因到 mappedLine）。
@@ -2391,6 +2540,8 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 ---
 
 ## 变更史
+
+- 2026-10-03 新增 §1.1「本篇接口与数据流转全景」（全景双图规范推广）：① **图①接口时序图**（3073×1393）——七阶段：装配 / 逛市场（catalog）/ 换开放凭证 / 三方调用（过滤器鉴权 → 换内部凭证 → 转发内部对话入口）/ 反馈 / 管理面吊销 / SLA 分级。② **图②数据流转因果图**（2529×1256，比例 2.01）——14 节点四层：open 包（`ApiKeyAuthWebFilter`/`OpenGatewayController`/`OpenCapabilityService`/`CapabilityDirectory`/`AccessorRegistry`/`OpenCredentialService`/`OpenAccessAdminController`）+ assistant/rc 示例 SDK（`RcAssistantController`/`RcCredentialRefresher`/`RcOpenAgentClient`）+ 内部三客户端（`GatewayCredentialClient`/`PlatformChatClient`/`ToolhubProbeClient`）+ controlplane SLA（`MarketPolicyController`/`SlaPolicy`）；`OAC ~~~ AR` + ⑦ 标签精简消掉 90×45 的相碰（**在 textContent 路径下复验**）。③ 新增**八组端点速查表**（市场目录 / 开放对话 / 反馈 / 开放凭证 / 吊销 / 接入方示例线 / SLA / 内部三客户端）。④ 读法段点明三处设计取舍：open 是唯一对三方暴露的一层（靠路径空间而非约定）、一次调用换两次凭证（外部与内部信任域分离）、转发而非直连（内部治理必须在同一链路生效）。签名逐条回本文代码块核对（`CapabilityCard`/`CapabilityType`/`Accessor`/`OpenCredential` 等）。结构自检 + mermaid 审计双 0。
 
 - 2026-10-02 案例素材本土化 + 货架与真实工具集对齐（用户指令「检查并修改案例与 mock 数据，使用中国特色案例」）：① **能力卡修正**——`attraction-search` 描述由"只读 SQL 查询（attraction 工具组）"改为"热门景点查询（个人景点库）"（定价注释同步改写，挂 ADR-014 重 IO 依据）；② **已删工具下架**——货架上的 `schema-describe`（04 篇步骤 5 已裁定「SQL/schema-describe 故事不回归」，权限种子与注册目录均已移除）替换为真实存在的 `time-query` 卡（TOOL 型、servedBy=general、1.0 千次轻量档），**7 张卡总数不变**（所有计数引用与巡检预期 `7 True` 无需改动）；同步步骤 2 导语工具组枚举（补 time-tools）、目录预期 JSON 两行、SDK 门面目录 capabilityId 全集；③ **rc 线（菜谱 bot）话术归位**——"查一下员工差旅政策"/"查员工政策"/"用一句话说明销售额口径"→"红烧肉怎么做"/"宫保鸡丁怎么做"，SSE 预期 delta 同步。技术层零回退：其余卡片、价格、SLA、评分与全部验证命令原样。
 - 2026-10-02 图表增强批次（用户指令「看图为主」）：步骤 3 补双轨汇合图（API Key 轨/SDK 凭证轨→同一开放端点→内部能力）。叙述与代码零变更，纯增图。
