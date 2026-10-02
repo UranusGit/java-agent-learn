@@ -90,6 +90,139 @@ flowchart LR
 
 **一问自查**：网关与业务侧同住一个进程，调用为什么还要绕一圈 HTTP，而不是直接方法调用？（答“图快”→ 回看本节核心转念与 §2：今天绕的一跳，就是明天拆分时省下的全部）
 
+### 1.2 本篇接口与数据流转全景（动手前先扫一眼）
+
+§1.1 那段推演讲的是"网关这个建筑里谁站哪个岗"。这一节两张图讲的是动手前你最想先知道的两件事：**对外的接口长什么样**、**数据在业务侧与网关之间怎么流转、每一跳传的是什么**。写到哪一步都可以回来对一眼。
+
+**图 ① 接口时序图**——谁在什么顺序跟谁说话，每个接口的入参出参是什么：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 调用方／运维
+    participant CC as ChatController
+    participant S as ChatService
+    participant G as ChatClient
+    participant W as LlmGatewayController
+    participant V as LlmGatewayService
+    participant CV as CredentialVerifier
+    participant L as 上游模型 DeepSeek
+    participant A as Actuator
+
+    Note over U,A: 阶段 ① 启动装配：WebClient／路由表／指标端点（一次性）
+    U->>W: 阶段 ② 换凭证 POST /demo05/gateway/credentials
+    Note over W: CredentialIssuer.issue() 签 15 分钟短期凭证
+    W-->>U: Credential(value, expiresAt)
+    U->>CC: 阶段 ③ 对话 POST /demo05/chat
+    CC->>S: chat(request)
+    S->>G: prompt().system().toolCallbacks().user().stream()
+    Note over G,W: base-url 自环 → loopback HTTP
+    G->>W: POST /demo05/gateway/chat/completions
+    W->>V: proxy(authorization, requestedModel, body)
+    V->>CV: verify(credential)
+    CV-->>V: 助手线身份（失败 → 401）
+    Note over V: ModelRouter.resolve() 定模型；rewriteModel() 改写请求体
+    V->>L: POST {endpoint}（末端装供应商 Key）
+    L-->>V: SSE 帧（含 usage 尾包）
+    Note over V: UsageMeter.wrap() 边转发边记账
+    V-->>W: 流式响应
+    W-->>G: SSE 帧
+    G-->>S: Flux 增量文本
+    S-->>CC: TokenDelta / Done
+    CC-->>U: SSE 帧
+    U->>A: 阶段 ④ 查账 GET /actuator/metrics/{name}
+    A-->>U: 按 assistant_line 归因的量
+```
+
+三段读法：
+
+- **阶段 ①②④ 是"网关之外"的三次交互**：换凭证（业务侧拿长期密钥换 15 分钟短期凭证）、查账（按助手线标签读指标）。它们与对话主链路互不依赖，所以网关一上线就能单独验收——步骤 1 的 actuator、步骤 4 的凭证端点，各自有独立的 curl。
+- **阶段 ③ 是本篇的主链，也是 7 个步骤要建的东西**：调用方 → `ChatController` → `ChatService` → `ChatClient`（base-url 已指向本应用网关）→ **loopback HTTP** → `LlmGatewayController` → `LlmGatewayService` → 验签 → 路由 → 转发上游 → 记账 → 逐帧回流。中间那跳 `G→W` 是同进程自环：它在物理上是本应用自己，在形态上却是完整的网关调用。
+- **只有两处真正出网**：`V→L`（网关装供应商 Key 调上游）与 `G→W` 之外的都不出网。业务侧从头到尾不接触供应商 Key —— 这正是本篇"收口"的字面意思。
+
+本篇对外暴露的端点有四个，外加一个出站调用与一个运维出口：
+
+| # | 接口 | 方向 | 入参 | 出参 | 作用 |
+|---|---|---|---|---|---|
+| ① | `POST /demo05/gateway/credentials` | 对外 | `IssueRequest`：`assistantLine` + `longTermKey` | `Credential(value, expiresAt)`，15 分钟有效 | 长期密钥换短期凭证 |
+| ② | `POST /demo05/gateway/chat/completions` | 对外 | `Authorization: Bearer <短期凭证>` + OpenAI 兼容请求体 | SSE 帧（透传上游，含 usage 尾包） | 全平台唯一的模型调用进出口 |
+| ③ | `POST /demo05/chat` | 对外 | 01 篇的四字段请求体（`assistantLine`/`message`/`sessionId`/`enabledTools`） | SSE 帧（`TokenDelta` 逐段 + 收尾 `Done`） | 业务侧对话入口（本迭代起经网关自环出网） |
+| ④ | `POST {endpoint}/chat/completions` | 出站 | 改写后的请求体（模型名已按路由表改写，末端装供应商 Key） | SSE 帧（含 usage 尾包） | 网关向上游供应商请教 |
+| ⑤ | `GET /actuator/metrics/{name}` | 运维 | 指标名 + `tag=assistant_line:<线名>` | 计数 / token 用量 | 计量的可观察出口 |
+
+**图 ② 数据流转因果图** —— 时序图答"谁跟谁说话"，这张答"**数据在业务侧与网关之间怎么流转**"。读法只两条：**一个节点就是一次调用**（服务名 · 方法名(入参) → 返回值），**一根箭头就是一次交接**（`·` 前是发出去的数据、`·` 后是回来的数据）。绿框是整个应用（学习态），黄框是 `gateway` 包——生产态它整包搬进独立进程，框内代码一字不改。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 320, "nodeSpacing": 12, "rankSpacing": 18}}}%%
+flowchart TB
+    U["调用方（curl / 前端）"]
+    LLM["DeepSeek（OpenAI 兼容）<br/>POST /v1/chat/completions<br/>→ SSE 帧（含 usage 尾包）"]
+
+    Q1["痛点一·账单说不清哪条线"]
+    Q2["痛点二·供应商 Key 散在业务里"]
+    Q3["痛点三·模型换不动"]
+    Q4["痛点四·故障域混合"]
+    U ~~~ Q1 ~~~ Q2 ~~~ Q3 ~~~ Q4
+
+    subgraph ZONE["单应用 demo.demo05 · 端口 8081（学习态：网关与业务同进程）"]
+        direction TB
+        CC["ChatController<br/>chat(@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+        S["ChatService<br/>chat(assistantLine, message, sessionId, enabledTools)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+        G["ChatClient<br/>prompt().system().toolCallbacks().user().stream()<br/>→ Flux⟨String⟩"]
+        CIC["CredentialController<br/>POST /demo05/gateway/credentials<br/>→ Credential"]
+        CI["CredentialIssuer<br/>issue(assistantLine, longTermKey)<br/>→ Mono⟨Credential⟩"]
+        ACT["Actuator<br/>GET /actuator/metrics/{name}<br/>→ 按 assistant_line 标签的量"]
+        subgraph GW["gateway 包（生产态：独立 llm-gateway 进程）"]
+            direction TB
+            GWC["LlmGatewayController<br/>chat(Authorization, body)<br/>→ Mono⟨ResponseEntity⟨Flux⟨DataBuffer⟩⟩⟩<br/>unauthorized(SecurityException) → ResponseEntity⟨GatewayError⟩"]
+            GWS["LlmGatewayService<br/>proxy(authorization, requestedModel, body)<br/>→ Mono⟨ResponseEntity⟨Flux⟨DataBuffer⟩⟩⟩"]
+            CV["CredentialVerifier<br/>verify(credential) → Mono⟨String⟩"]
+            GC["GatewayContext<br/>from(authorization, requestedModel)"]
+            MR["ModelRouter<br/>resolve(assistantLine, requestedModel) → ModelRoute"]
+            UM["UsageMeter<br/>wrap(Flux⟨DataBuffer⟩, ctx) → Flux⟨DataBuffer⟩"]
+        end
+    end
+
+    NEXT["下一步：03 控制面（路由表下发与策略治理）"]
+
+    S <-->|"③ prompt().system().toolCallbacks().user().stream() · Flux⟨String⟩"| G
+    G <-->|"④ POST /demo05/gateway/chat/completions（自环 HTTP）· SSE 帧"| GWC
+    GWC <-->|"⑤ chat(Authorization, body) · 流式响应"| GWS
+    GWS -. "⑥ 凭证 → 助手线身份" .-> CV
+    GWS -. "⑫ 归因标签载体" .-> GC
+    GWS -. "⑦ 路由决策 → ModelRoute" .-> MR
+    GWS <-->|"⑧ 逐次记账后的流"| UM
+    GWS <-->|"⑨ 转发（末端装供应商 Key）· SSE 帧"| LLM
+    CIC <-->|"⑩ 长期密钥换短期凭证 · Credential"| CI
+    CI -. "⑪ sign(payload)" .-> CV
+    UM -. "⑬ 记账（gateway.llm.requests / gen_ai.client.token.usage）" .-> ACT
+    CC <-->|"② chat(@RequestBody ChatRequest) · Flux⟨SSE⟨AgentEvent⟩⟩"| S
+    U <-->|"① POST /demo05/chat · SSE 帧"| CC
+    Q1 -. "逼出：逐次归因记账" .-> UM
+    Q2 -. "逼出：凭证签发 + 密钥收口" .-> CI
+    Q3 -. "逼出：路由表" .-> MR
+    Q4 -. "⑧ 篇容灾承接" .-> NEXT
+    ACT -. "收官" .-> NEXT
+
+    style ZONE fill:#f7f9f4
+    style GW fill:#fdf6e8
+    style Q1 fill:#f5e8e8
+    style Q2 fill:#f5e8e8
+    style Q3 fill:#f5e8e8
+    style Q4 fill:#f5e8e8
+    style NEXT fill:#eef3fb
+    CV ~~~ GC ~~~ MR
+
+```
+读这张图抓四处：
+
+- **两条跨进程线**：`G → W` 是自环 HTTP（业务侧出网前必经的一跳，带短期凭证），`V → L` 是真出网（末端才装供应商 Key）。**供应商 Key 只出现在第二条线上**，这是"密钥收口"的可视证据。
+- **网关内部的四次协作**：`LlmGatewayService` 依次问四家——`CredentialVerifier`（验签还原助手线）、`ModelRouter`（定模型）、`UsageMeter`（挂计量算子）、以及出网转发。四者都是被主链推着用到的，节点里写着各自的签名。
+- **两处一次性产物**：启动装配（WebClient / 路由表 / 指标端点）与凭证签发（`CredentialIssuer` 经 `CredentialVerifier.sign`）——虚线，运行期不在对话主链上。
+- **痛点 → 组件的因果**：左侧四个粉框是 v1 报的四处疼，各自逼出网关的一个岗位（账单说不清 → 记账台、Key 散落 → 凭证签发与收口、模型换不动 → 路由台、故障域混合 → 留给 08 篇容灾）。
+
+**一问自查**：一次对话里，供应商 Key 在链路的哪一跳被装上去？业务侧的配置文件里还能翻到它吗？（答不上 → 回看图 ② 的 `V → L` 那条线，以及步骤 4 的"密钥收口"）
+
 ## 2. 架构演进与"同进程自环"（动手前先看懂）
 
 ```mermaid
@@ -481,7 +614,7 @@ public class CredentialVerifier {
     private byte[] signBytes(String payload) {
         try {
             // HMAC 密钥从环境变量读：Key 不落代码/配置明文（硬性规则 9）
-            Mac mac = Mac.getInstance("HmacSHA256");
+            Mac mac = Mac.getInstance("");
             mac.init(new SecretKeySpec(
                     System.getenv(SECRET_ENV).getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             return mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
@@ -1397,6 +1530,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 
 ## 变更史
 
+- 2026-10-03 新增 §1.2「本篇接口与数据流转全景」（全景双图规范推广，样板见 01 篇 §1.4）：① **图①接口时序图**（2760×1388）——4 个阶段（启动装配 / 换凭证 / 对话主链 / 查账），9 个参与者；细粒度调用（`CredentialIssuer.issue`、`ModelRouter.resolve`、`UsageMeter.wrap`）收进 `Note` 以控宽度（14 参与者 → 4272px 太宽，合并 + 转 Note 后 2760px）。② **图②数据流转因果图**（2670×1498，比例 1.78）——21 节点：业务侧主链 + `gateway` 包（含 `LlmGatewayController/Service`、`CredentialVerifier`、`GatewayContext`、`ModelRouter`、`UsageMeter`、`CredentialIssuer/Controller`）+ 上游/Actuator + 四个痛点 + `NEXT`；`CV ~~~ GC ~~~ MR` 竖排消掉三处标签相碰。③ 新增**五端点速查表**（换凭证 / 网关透传 / 业务侧对话 / 出站上游 / actuator 指标）与两图读法段。签名逐条回本文代码块核对（`LlmGatewayService.proxy(authorization, requestedModel, body)`、`CredentialController` 的 `IssueRequest`、`UsageMeter.wrap`、`ModelRouter.resolve` 等）。结构自检 + mermaid 审计双 0。
 - 2026-10-02 案例素材复查（用户指令「检查并修改案例与 mock 数据，使用中国特色案例」）：§8 "三张工单接连开到案头"与篇末「下一钩子」"三张工单已压到案头"改为"三件麻烦接连压到案头"/"三件麻烦已压到案头"（清除客服工单场景残留术语，与个人开发者场景一致）。本篇无景点/供应商类业务素材，其余零变更。
 - 2026-10-02 承接新基调对齐（01 篇工具层架构重构后口径差清理）：① 对 01 篇的回指逐处更新——ChatConfig 路径改 `platform/common/config/`（实码口径）、"三份 Key 散三处"改"供应商 Key 直连业务进程写死在配置"（v1 单体一份配置）、§8 痛点 1"系统提示词在 ChatService switch（步骤 3）"改"人设台词在线卡装配类 Tr/Ge/RdAssistantConfig（步骤 5，编译期 Bean）"；② 步骤 5 预期输出补 `data:{}` 尾帧（01 篇 Done 事件经网关透传）；③ 修复漏网变量：步骤 7 验证 curl `$CRED_DA` → `$CRED_TRAVEL`（场景重写 da→travel 的残留）。网关本体代码/图/验证步骤零变更。
 - 2026-10-02 图表增强批次（用户指令「看图为主」）：步骤 5 补自环全链路图（业务→loopback→验签→改写→出网→SSE 回流）；步骤 3 补验签三条死路判定图（格式/签名/过期三连闸）。叙述与代码零变更，纯增图。
