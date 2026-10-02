@@ -256,7 +256,7 @@ import reactor.core.publisher.Mono;
 public class LlmGatewayController {
 
     private final LlmGatewayService gateway;
-
+    
     public LlmGatewayController(LlmGatewayService gateway) {
         this.gateway = gateway;
     }
