@@ -1219,7 +1219,7 @@ public class ChatService {
 }
 ```
 
-参谋这头会把工具挂进请求，前台那头也得同步——`ChatRequest` 加上 `enabledTools` 点单栏并透传。契约是两边的：只改一头，另一头就在运行期用 NPE 给你表演节目。
+编排这头会把工具挂进请求，前台那头也得同步——`ChatRequest` 加上 `enabledTools` 点单栏并透传。契约是两边的：只改一头，另一头就在运行期用 NPE 给你表演节目。
 
 在 `demo/demo05/platform/controller/ChatController.java` **整类替换为**（`ChatRequest` 增加 `enabledTools` 字段并透传——本步才用到，零提前；其余与步骤 2 一致）：
 
