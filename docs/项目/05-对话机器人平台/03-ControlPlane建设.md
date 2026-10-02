@@ -1,4 +1,4 @@
-# 项目 05：企业级 Agent 中台 — 03-Control Plane 建设
+# 项目 05：对话机器人平台 — 03-Control Plane 建设
 
 > **定位**：本项目的架构制高点——把散落在三处的配置/提示词/策略收进**控制面**（`controlplane/` 包，Prompt/Policy/Config 三组域前缀类平铺），实现版本化、审批化、集中治理。[教程 04-企业级架构主干/00-管控分离架构] 的完整落地。本篇遵循全项目「学习态」约定（[00-需求分析与架构设计 §3.1]）：生产态中控制面是**三个独立微服务**（prompt-service / policy-service / config-service），本篇把它们落为**单应用内的一个 controlplane 包（三域类名前缀平铺）**——服务边界 = 域前缀 + **HTTP 契约**（数据面只调控制面 controller 暴露的端点，`localhost:8081` 自环；包间零 Java 依赖），端口仍为全局唯一的 8081。**所有代码完整可手写（一行不省略）**。
 >
@@ -158,7 +158,7 @@ demo.demo05
         └── ChatService.java                        # 步骤 1 受控化：提示词数据源换 PromptResolver（整类替换）
 ```
 
-> 装配说明：全项目已废除根级"组装根"——本篇所有组件类直接 `@Service`/`@Component` 注册（01 篇 `LineToolService` 同款），消费者构造器直注。控制面包内 `controller/` → `service/` / `store/` / `registry/` 四个功能目录即四个子包，**双层规则**：第一层固定后缀目录内类名结尾=目录名（controller/ 全 `*Controller`、service/ 全 `*Service`、registry/ 全 `*Registry`），第二层聚合目录 `store/` 内全 `*Store` 且禁止出现第一层固定后缀词；载荷 record 不设顶层文件、以嵌套类型定义在生产者/仓储类体内。**跨功能目录的 Java 引用必须显式 import**（如 `PromptService` import `store` 包的 `PromptStore`，嵌套类型 import 写全 `PromptStore.PromptVersion`），Spring 注入照旧按类型装配不受影响；依赖严格单向——`store/`/`registry/` 不 import `service/` 与 `controller/`（仓储是被依赖的底座）。唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/config/`，与 ChatConfig/MemoryConfig 同目录，开调度开关）加上跨包客户端装配 `ControlPlaneClientConfig`/`PolicyClientConfig`（`@HttpExchange` 接口 → `HttpServiceProxyFactory` 动态代理，装配处是唯一知道"对端在哪"的地方）。platform/gateway 不 import controlplane 任何类——跨包只走声明式 HTTP 客户端端点。
+> 装配说明：全项目已废除根级"组装根"——本篇所有组件类直接 `@Service`/`@Component` 注册（01 篇 `AssistantToolService` 同款），消费者构造器直注。控制面包内 `controller/` → `service/` / `store/` / `registry/` 四个功能目录即四个子包，**双层规则**：第一层固定后缀目录内类名结尾=目录名（controller/ 全 `*Controller`、service/ 全 `*Service`、registry/ 全 `*Registry`），第二层聚合目录 `store/` 内全 `*Store` 且禁止出现第一层固定后缀词；载荷 record 不设顶层文件、以嵌套类型定义在生产者/仓储类体内。**跨功能目录的 Java 引用必须显式 import**（如 `PromptService` import `store` 包的 `PromptStore`，嵌套类型 import 写全 `PromptStore.PromptVersion`），Spring 注入照旧按类型装配不受影响；依赖严格单向——`store/`/`registry/` 不 import `service/` 与 `controller/`（仓储是被依赖的底座）。唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/config/`，与 ChatConfig/MemoryConfig 同目录，开调度开关）加上跨包客户端装配 `ControlPlaneClientConfig`/`PolicyClientConfig`（`@HttpExchange` 接口 → `HttpServiceProxyFactory` 动态代理，装配处是唯一知道"对端在哪"的地方）。platform/gateway 不 import controlplane 任何类——跨包只走声明式 HTTP 客户端端点。
 
 步骤总览（序号 = 你的实际操作顺序，每步抄完立刻验证）：
 
@@ -356,26 +356,26 @@ public class PromptResolver {
     }
 
     /** promptId 约定 = 业务线前缀 + "-" + 名称（如 cs-main-system）。 */
-    public String resolve(String businessLine, String name) {
-        VersionedPrompt p = cache.get().get(businessLine + "-" + name);
+    public String resolve(String assistantLine, String name) {
+        VersionedPrompt p = cache.get().get(assistantLine + "-" + name);
         if (p != null) {
             return p.content();   // 缓存命中：数据面主路径，控制面不可用时靠它续命
         }
         // 缓存未命中（新 Prompt 未拉到/控制面从未发布）→ 落出厂文件；两级都没有才抛异常（宁可明着失败）
-        return fallbackFromLocalFile(businessLine, name);
+        return fallbackFromLocalFile(assistantLine, name);
     }
 
     /** 第二层兜底：类路径永远保留一份"出厂版本"作为最后防线。 */
-    private String fallbackFromLocalFile(String businessLine, String name) {
+    private String fallbackFromLocalFile(String assistantLine, String name) {
         try (InputStream in = getClass().getResourceAsStream(
-                "/prompts/" + businessLine + "/" + name + ".txt")) {
+                "/prompts/" + assistantLine + "/" + name + ".txt")) {
             if (in == null) {
                 throw new IllegalStateException(
-                        "Prompt 无任何可用来源（控制面未拉到 + 出厂文件缺失）: " + businessLine + "/" + name);
+                        "Prompt 无任何可用来源（控制面未拉到 + 出厂文件缺失）: " + assistantLine + "/" + name);
             }
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException e) {
-            throw new IllegalStateException("出厂 Prompt 读取失败: " + businessLine + "/" + name, e);
+            throw new IllegalStateException("出厂 Prompt 读取失败: " + assistantLine + "/" + name, e);
         }
     }
 
@@ -504,18 +504,18 @@ public class ChatService {
         this.prompts = prompts;   // ★ 本步新增：随新字段一并注入
     }
 
-    public Flux<ServerSentEvent<AgentEvent>> chat(String businessLine, String sessionId,
+    public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String sessionId,
                                                   String userId, String message,
                                                   List<String> enabledTools) {
         return client
                 .prompt()
-                .system(resolveSystemPrompt(businessLine))   // 提示词 = 控制面版本库下发的运行期数据（本步受控化落点）
+                .system(resolveSystemPrompt(assistantLine))   // 提示词 = 控制面版本库下发的运行期数据（本步受控化落点）
                 .advisors(a -> a
                         // 记忆 Advisor 必须显式挂载（2.0.0 自动配置不挂载，见 01 篇步骤 4）
                         .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
                         .param(ChatMemory.CONVERSATION_ID,
-                                sessionMemory.conversationId(businessLine, sessionId)))
-                .tools(toolRegistry.resolve(businessLine, enabledTools))
+                                sessionMemory.conversationId(assistantLine, sessionId)))
+                .tools(toolRegistry.resolve(assistantLine, enabledTools))
                 .user(message)
                 .stream()
                 .content()                                        // Flux<String> 增量 token
@@ -524,23 +524,23 @@ public class ChatService {
                 .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
     }
 
-    private String resolveSystemPrompt(String businessLine) {
+    private String resolveSystemPrompt(String assistantLine) {
         // ★ 本步修改：原为 01 篇步骤 6 的 registry.resolveSystemPrompt（该方法体整段替换），
         //   改由 PromptResolver 解析控制面版本库下发的提示词——"main-system" 是每线系统提示词的约定名。
         //   演进语义：提示词的所有权从"线自注册的一次性声明"升级为"控制面可版本化/可审批/可灰度的资产"
-        return prompts.resolve(businessLine, "main-system");
+        return prompts.resolve(assistantLine, "main-system");
     }
 }
 ```
 
-**为什么只改一处消费点？**——01 篇"零分支原则"的红利：业务线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。`ToolRegistryService` 与本类同在 `platform/service/` 目录（同包直注无需 import）；`PromptResolver` 落 `platform/resolver/`（Pull 解析角色的聚集目录），跨功能目录引用须显式 import（上方 import 区）；若从 business 包直接调 PromptResolver 就违反跨包纪律了（见 01 篇步骤 9 人工核对清单）。
+**为什么只改一处消费点？**——01 篇"零分支原则"的红利：业务线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。`ToolRegistryService` 与本类同在 `platform/service/` 目录（同包直注无需 import）；`PromptResolver` 落 `platform/resolver/`（Pull 解析角色的聚集目录），跨功能目录引用须显式 import（上方 import 区）；若从 assistant 包直接调 PromptResolver 就违反跨包纪律了（见 01 篇步骤 9 人工核对清单）。
 
 **关键点解读（Pull 协议）**：
 - **进程内自环为什么还要 `@Scheduled` + 版本号比对？** 学习态里 URL 是 loopback，但 Pull 协议（定时、版本比对、缓存、降级次序）是本篇的核心知识点，也是拆分缝的一部分：生产态把 URL 改指 prompt-service 进程后，这同一套代码就是真实的 30 秒生效预算。**拆分时不该需要重写消费方**，所以现在就按生产态的形态写。
 - **`merge` 里"只接受更大版本号"** 与步骤 7 的版本单调一脉相承：Pull 场景下两次拉取之间不会有"旧覆盖新"（每次都是全量最新），但防御式判断让两套协议的语义对齐——版本号是唯一的真相，不是到达顺序。
 - `cache.set(Map.copyOf(merged))` 整体原子替换而非逐键更新：读侧（对话请求线程）要么看到旧全量、要么看到新全量，不会读到"改了一半"的混合状态。
 - 订阅的 `err` 分支只记日志不重抛：把异常抛出去反而会把控制面的故障传染给数据面（步骤 9 演练验证这条纪律）。
-- `PublishedPromptView` 只取三个字段：数据面缓存键就是 promptId（约定 = 业务线前缀 + "-" + 名称），解析约定写在 `PromptResolver`；生产态把 promptId 拆为 `business_line`/`name` 两列存储（§6.1 DDL），DTO 不需要跟着变。
+- `PublishedPromptView` 只取三个字段：数据面缓存键就是 promptId（约定 = 业务线前缀 + "-" + 名称），解析约定写在 `PromptResolver`；生产态把 promptId 拆为 `assistant_line`/`name` 两列存储（§6.1 DDL），DTO 不需要跟着变。
 
 **✅ 立即验证**（应用重启装载新类；首次同步在启动后 30s 内完成）：
 
@@ -552,7 +552,7 @@ curl http://localhost:8081/demo05/controlplane/prompts/published
 
 # ② 数据面消费生效（≤30s 后）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-cp1","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
+  -d '{"assistantLine":"da","sessionId":"s-cp1","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 ```
 
 ②的预期输出（SSE 流，delta 内容因模型而异；判据是标记出现）：
@@ -589,7 +589,7 @@ erDiagram
     PROMPT_VERSION ||--o{ PROMPT_CHANGE : "audited_by"
     PROMPT {
         string id PK "如 cs-main-system（业务线前缀-名称）"
-        string business_line
+        string assistant_line
         string name "如 main-system"
         string current_version "指向已发布版本"
     }
@@ -842,7 +842,7 @@ public class PromptAdminController {
 ```bash
 # ① 版本库为空时的降级验证：出厂文件兜底（无 CP-v3 标记 = 兜底生效）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-cp2","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
+  -d '{"assistantLine":"da","sessionId":"s-cp2","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 # 预期：自述数据分析助手但【无】CP-v3 标记；日志"Prompt 全量同步完成，当前 0 条"
 
 # ② 提交草稿
@@ -1133,7 +1133,7 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v1id}/p
 ```bash
 # ② ≤30s 后数据面用上新提示词（Pull 生效预算 = 指针已移 + 一次轮询）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-cp3","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
+  -d '{"assistantLine":"da","sessionId":"s-cp3","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 # 预期：delta 出现【DA-v1】；日志出现"Prompt 更新生效: da-main-system v1"
 
 # ③ v2 草稿 → review → publish（制造"可回滚的上一版"）
@@ -1152,7 +1152,7 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v2id}/r
 
 # ⑤ 数据面切回旧提示词（≤30s）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-cp4","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
+  -d '{"assistantLine":"da","sessionId":"s-cp4","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 # 预期：delta 回到【DA-v1】；日志"Prompt 更新生效: da-main-system v1"
 
 # ⑥ 审计全查：da 线五次动作全留痕
@@ -1363,7 +1363,7 @@ public class PolicyStore {
 
     /** 审计记录：谁（actor）对哪条业务线策略做了什么（action）。与 Prompt 域 PromptChange 同构。
      *  嵌套 record：审计行跟随账本所有者（生产态落 policy_change 表，§6.1）。 */
-    public record PolicyChange(long version, String businessLine, String actor,
+    public record PolicyChange(long version, String assistantLine, String actor,
                                String action, RoutePolicy route, Instant at) {}
 
     /** 读视图：版本号 + 全表（version 与 routes 在同一方法内读取 = 同一时刻一致快照）。 */
@@ -1380,16 +1380,16 @@ public class PolicyStore {
 
     /** 原子变更入口：发号 → 合并全表 → 落表 → 审计 → 组装快照事件（同一方法 = 生产态同一事务）。
      *  单条更新合并进全表再快照下发（消费方整体替换，不感知"单条"概念）。 */
-    public Mono<PolicyUpdate> commitUpdate(String businessLine, RoutePolicy route, String actor) {
+    public Mono<PolicyUpdate> commitUpdate(String assistantLine, RoutePolicy route, String actor) {
         return Mono.fromCallable(() -> {
             long v = version.incrementAndGet();
             Map<String, RoutePolicy> next = new HashMap<>(current.get());
-            next.put(businessLine, route);
+            next.put(assistantLine, route);
             Map<String, RoutePolicy> snapshot = Map.copyOf(next);
             current.set(snapshot);
 
             Instant at = Instant.now();
-            auditLog.add(new PolicyChange(v, businessLine, actor, "update", route, at));
+            auditLog.add(new PolicyChange(v, assistantLine, actor, "update", route, at));
             return new PolicyUpdate(v, snapshot, at);
         });
     }
@@ -1445,8 +1445,8 @@ public class PolicyService {
     }
 
     /** 运营侧改某业务线路由：仓储原子提交（发号+合并+审计），变更事件即时广播。 */
-    public Mono<PolicyUpdate> updateRoutes(String businessLine, RoutePolicy route, String actor) {
-        return store.commitUpdate(businessLine, route, actor)
+    public Mono<PolicyUpdate> updateRoutes(String assistantLine, RoutePolicy route, String actor) {
+        return store.commitUpdate(assistantLine, route, actor)
                 .doOnNext(broadcast::tryEmitNext);
     }
 
@@ -1507,7 +1507,7 @@ public class PolicyAdminController {
 
     @PutMapping("/routes")
     public Mono<PolicyUpdate> updateRoutes(@RequestBody UpdateRequest req) {
-        return policyService.updateRoutes(req.businessLine(),
+        return policyService.updateRoutes(req.assistantLine(),
                 new RoutePolicy(req.supplier(), req.modelName(), req.endpoint(), req.keyEnvVar()),
                 req.actor());
     }
@@ -1530,7 +1530,7 @@ public class PolicyAdminController {
         return policyService.auditTrail();
     }
 
-    public record UpdateRequest(String businessLine, String supplier, String modelName,
+    public record UpdateRequest(String assistantLine, String supplier, String modelName,
                                 String endpoint, String keyEnvVar, String actor) {}
 }
 ```
@@ -1543,7 +1543,7 @@ public class PolicyAdminController {
 # ① 修改 da 线路由策略（触发 Push：版本+1、快照组装、审计入账、SSE 广播）
 curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
   -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","supplier":"vllm","modelName":"internal-chat-2","endpoint":"http://llm-internal:8000/v1","keyEnvVar":"VLLM_API_KEY","actor":"op-bob"}'
+  -d '{"assistantLine":"da","supplier":"vllm","modelName":"internal-chat-2","endpoint":"http://llm-internal:8000/v1","keyEnvVar":"VLLM_API_KEY","actor":"op-bob"}'
 ```
 
 预期输出（JSON 原文——**同步**返回，版本化与广播即时完成，无轮询延迟）：
@@ -1557,7 +1557,7 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 curl http://localhost:8081/demo05/controlplane/policies/routes
 # 预期：{"version":1,"routes":{"da":{…同上…}}}
 curl http://localhost:8081/demo05/controlplane/policies/audit
-# 预期：[{"version":1,"businessLine":"da","actor":"op-bob","action":"update","route":{…},"at":"…"}]
+# 预期：[{"version":1,"assistantLine":"da","actor":"op-bob","action":"update","route":{…},"at":"…"}]
 
 # ③ SSE 契约端点冒烟（手动订阅一次，2 秒后 Ctrl+C；replay 缓冲会把 v1 事件补发出来）
 curl -s -N --max-time 2 http://localhost:8081/demo05/controlplane/policies/stream
@@ -1573,7 +1573,7 @@ curl -s -N --max-time 2 http://localhost:8081/demo05/controlplane/policies/strea
 
 **为什么**：02 篇 `ModelRouter.applyRoutes` 写好了却无人调用（注释里写着"v3 起由 policy 下发"）；本步的类就是那个"谁"。**先答三问（PolicyRouteRefreshService）**：①它是干什么的？——Push 通道的数据面落点：SSE 订阅控制面的 `/policy/stream`，校验后把路由表交给 ModelRouter。它**不 import controlplane 任何类**——推送事件用本地 record `PolicySnapshot` 承接，契约 = JSON 字段名（`version`/`routes` + `RoutePolicy` 四字段与网关 `RouteSpec` 同名同序，Jackson 直接反序列化成 `RouteSpec`，零转换代码）。②为什么此刻需要？——步骤 6 控制面能发了，数据面还没人收——接缝的最后一块。③为什么这么写？——版本单调两道闸：先 `<=` 拒收旧推送（乱序/重放——生产态跨进程网络下必然出现，ADR-010；学习态订阅建立时 replay 缓冲补发的旧事件同样会被它按序消化），再 CAS 抢占防并发重复应用；两道都过才 `applyRoutes` 整体替换。易错点：把单调校验写进 ModelRouter 就错位了——路由器只管"按表路由"，下发协议的卫生归订阅者管。落位：原名 `PolicyRouteRefresher`——Refresher 是动词型角色后缀，为一个角色单开目录不如给它改个名：挂上 `Service` 后缀落 `gateway/service/`（与 ModelRouter 同包）；注解随角色用 `@Service`（组件扫描等价，`@Component` 亦可）。
 
-`demo/demo05/gateway/service/PolicyRouteRefreshService.java`（02 篇预埋的 `applyRoutes` 缝在此接通；gateway 与 platform/business 一样，对 controlplane 零 Java 依赖，只走 HTTP）：
+`demo/demo05/gateway/service/PolicyRouteRefreshService.java`（02 篇预埋的 `applyRoutes` 缝在此接通；gateway 与 platform/assistant 一样，对 controlplane 零 Java 依赖，只走 HTTP）：
 
 ```java
 package demo.demo05.gateway.service;
@@ -1733,7 +1733,7 @@ sequenceDiagram
 # ② 再改一次路由（km 线）→ Push 即时生效
 curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
   -H "Content-Type: application/json" \
-  -d '{"businessLine":"km","supplier":"openai","modelName":"gpt-4o-mini","endpoint":"https://api.openai.com/v1","keyEnvVar":"OPENAI_API_KEY","actor":"op-alice"}'
+  -d '{"assistantLine":"km","supplier":"openai","modelName":"gpt-4o-mini","endpoint":"https://api.openai.com/v1","keyEnvVar":"OPENAI_API_KEY","actor":"op-alice"}'
 # 预期（同步返回）：{"version":2,"routes":{"da":{…},"km":{…}},"at":"…"}
 
 # ③ 网关日志即时确认（loopback SSE，毫秒级，无 30s 轮询）
@@ -2019,7 +2019,7 @@ curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/prompts/
 
 # ④ 失联期间对话照常——缓存续命，控制面故障不传染数据面
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-drill1","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
+  -d '{"assistantLine":"da","sessionId":"s-drill1","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 # 预期：正常出话，标记仍是【DA-v1】（最后一次成功拉取的缓存版本）
 
 # ⑤ 恢复
@@ -2072,7 +2072,7 @@ curl http://localhost:8081/demo05/controlplane/policies/routes
 # ④ 拒收不影响后续正常推送：再正常 PUT 一次
 curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
   -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","supplier":"vllm","modelName":"internal-chat-3","endpoint":"http://llm-internal:8000/v1","keyEnvVar":"VLLM_API_KEY","actor":"op-bob"}'
+  -d '{"assistantLine":"da","supplier":"vllm","modelName":"internal-chat-3","endpoint":"http://llm-internal:8000/v1","keyEnvVar":"VLLM_API_KEY","actor":"op-bob"}'
 # 预期：返回 version=N+1；网关日志"路由策略更新生效: vN+1"
 ```
 
@@ -2142,10 +2142,10 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 ```sql
 CREATE TABLE IF NOT EXISTS prompt (
     id                   VARCHAR(64)  PRIMARY KEY,
-    business_line        VARCHAR(16)  NOT NULL,
+    assistant_line        VARCHAR(16)  NOT NULL,
     name                 VARCHAR(64)  NOT NULL,
     current_version_id   VARCHAR(64)  NULL,
-    UNIQUE KEY uk_prompt_line_name (business_line, name)
+    UNIQUE KEY uk_prompt_line_name (assistant_line, name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS prompt_version (
@@ -2174,7 +2174,7 @@ CREATE TABLE IF NOT EXISTS prompt_change (
 CREATE TABLE IF NOT EXISTS policy_change (
     id            BIGINT AUTO_INCREMENT PRIMARY KEY,
     version_no    BIGINT       NOT NULL,
-    business_line VARCHAR(16)  NOT NULL,
+    assistant_line VARCHAR(16)  NOT NULL,
     action        VARCHAR(16)  NOT NULL,
     route_json    TEXT         NULL,
     at            DATETIME(6)  NOT NULL,
@@ -2297,7 +2297,7 @@ sequenceDiagram
 
 控制面就位后，能力复用的矛盾浮上水面：
 
-1. **工具实现锁死在单线声明里**：工具执行器是各线 `XxLineDefinition` 的私有方法（01 篇步骤 2/7/8）——下一条业务线要"查订单"，只能把执行器抄进自己的声明（两份实现两套标准）。重复是其次，**权限标准不一致**才是风险（谁说了这条线能用哪个工具？）
+1. **工具实现锁死在单线声明里**：工具执行器是各线 `XxAssistantDefinition` 的私有方法（01 篇步骤 2/7/8）——下一条业务线要"查订单"，只能把执行器抄进自己的声明（两份实现两套标准）。重复是其次，**权限标准不一致**才是风险（谁说了这条线能用哪个工具？）
 2. **工具治理缺位**：注册表是纯内存（01 篇步骤 5 `ToolRegistryService`），靠启动自注册兜底还踩过时序坑（01 篇步骤 6）；工具没有目录、版本与分级管理，可用工具全靠请求体 `enabledTools` 手工约定
 3. **工具无法独立扩缩容**：重 IO 的 SQL 工具和轻量的 FAQ 工具挤在同一进程（01 篇步骤 5 的 `RemoteToolCallback` 经 loopback 回调也在本进程内），一个慢查询拖累全部
 

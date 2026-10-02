@@ -1,4 +1,4 @@
-# 项目 05：企业级 Agent 中台 — 02-LLM 网关独立
+# 项目 05：对话机器人平台 — 02-LLM 网关独立
 
 > **定位**：第一次拆分红利兑现——给战区立一座**通信枢纽**（**LLM 网关**：全战区所有大模型调用必经的收发室），把 LLM 调用从单体中剥离为独立的**网关模块**：统一**计量**（每次调用记账，能按业务线对账）、**密钥收口**（供应商 API Key 只活在网关一处）、**模型路由**（换业务线 = 换供应商模型）。这是三座烟囱合并后的第一次架构红利兑现。**网关代码完整可手写**。
 >
@@ -101,7 +101,7 @@ flowchart LR
     subgraph AFTER["v2：网关收口"]
         APP2["platform 包"] -->|"OpenAI 兼容协议<br/>+短期凭证"| GW["gateway 包（学习态同进程）<br/>鉴权/计量/路由"]
         GW --> L1 & L2 & L3
-        GW -- "metrics(business_line标签)" --> M["Actuator 指标端点"]
+        GW -- "metrics(assistant_line标签)" --> M["Actuator 指标端点"]
         GW -- "audit log" --> DB["计量日志"]
     end
 
@@ -350,7 +350,7 @@ data:[DONE]
 
 **战场进度 · 步骤 3/7**：**署门哨兵**上岗。有个时序要说破：签证窗口（步骤 4）还没开张，此刻谁手里都没有真通行证——所以本步只考哨兵的"三条死路"：格式不对、签名是编的、证已过期，一把都别想进门；"签了证能进门"的完整闭环，下一步马上接上。
 
-**为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `businessLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**业务线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，业务线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**它该住哪个目录**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器干的是同一张凭证的两面，所以一起住 `auth/`（目录名与类角色呼应）；错误体 `GatewayError` 则**不进 auth/**——它被透传与凭证两个端点共用作错误响应，"错误"语义属于网关全域而不是凭证域，所以单独住 `error/`（见下方该类块）。从本步起 `service/` 里的 LlmGatewayService 引用验签器就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
+**为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `assistantLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**业务线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，业务线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**它该住哪个目录**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器干的是同一张凭证的两面，所以一起住 `auth/`（目录名与类角色呼应）；错误体 `GatewayError` 则**不进 auth/**——它被透传与凭证两个端点共用作错误响应，"错误"语义属于网关全域而不是凭证域，所以单独住 `error/`（见下方该类块）。从本步起 `service/` 里的 LlmGatewayService 引用验签器就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
 
 哨兵上岗的第一行代码不在哨兵身上，而在编排主链——先改 `LlmGatewayService`（整类替换，★ 标注逐行指给你）：`proxy` 从"直发"改为"先验签再放行"。它引用的 `CredentialVerifier` 还不存在——红着，下一步补。
 
@@ -432,7 +432,7 @@ import org.springframework.stereotype.Component;
 
 import reactor.core.publisher.Mono;
 
-/** 短期凭证验签：格式 businessLine.expiry.signature（HMAC-SHA256）。 */
+/** 短期凭证验签：格式 assistantLine.expiry.signature（HMAC-SHA256）。 */
 @Component
 public class CredentialVerifier {
 
@@ -454,7 +454,7 @@ public class CredentialVerifier {
             if (System.currentTimeMillis() > expiry) {
                 throw new SecurityException("凭证已过期");
             }
-            return parts[0];   // businessLine 从凭证还原，不可自报
+            return parts[0];   // assistantLine 从凭证还原，不可自报
         });
     }
 
@@ -610,7 +610,7 @@ public class CredentialController {
 
     @PostMapping
     public Mono<ResponseEntity<?>> issue(@RequestBody IssueRequest req) {
-        return issuer.issue(req.businessLine(), req.longTermKey())
+        return issuer.issue(req.assistantLine(), req.longTermKey())
                 // 显式类型见证：成功分支（ResponseEntity<Credential>）与失败分支（ResponseEntity<GatewayError>）
                 // 统一到 ResponseEntity<?>——直接写 map(ResponseEntity::ok) 两分支泛型不兼容，编译不过
                 .<ResponseEntity<?>>map(ResponseEntity::ok)
@@ -619,7 +619,7 @@ public class CredentialController {
                                 .body(new GatewayError(e.getMessage()))));
     }
 
-    public record IssueRequest(String businessLine, String longTermKey) {}
+    public record IssueRequest(String assistantLine, String longTermKey) {}
 }
 ```
 
@@ -648,7 +648,7 @@ public class CredentialIssuer {
         this.verifier = verifier;
     }
 
-    public Mono<Credential> issue(String businessLine, String longTermKey) {
+    public Mono<Credential> issue(String assistantLine, String longTermKey) {
         // 长期密钥同样常量时间比较：签发端点暴露在 HTTP 上，逐字节比较会泄漏"第几位对了"
         String adminKey = System.getenv("GATEWAY_ADMIN_KEY");
         if (adminKey == null
@@ -657,8 +657,8 @@ public class CredentialIssuer {
             return Mono.error(new SecurityException("长期密钥错误"));
         }
         long expiresAt = System.currentTimeMillis() + TTL_MILLIS;
-        // 凭证 = payload(businessLine.expiry) + HMAC 签名：签名把身份与过期时间绑死，改任何一段都验不过
-        String payload = businessLine + "." + expiresAt;
+        // 凭证 = payload(assistantLine.expiry) + HMAC 签名：签名把身份与过期时间绑死，改任何一段都验不过
+        String payload = assistantLine + "." + expiresAt;
         return Mono.just(new Credential(payload + "." + verifier.sign(payload), expiresAt));
     }
 
@@ -696,9 +696,9 @@ sequenceDiagram
     participant Sup as LLM 供应商
 
     Biz->>Auth: POST /demo05/gateway/credentials (业务线身份 + 长期密钥)
-    Auth->>Biz: 短期凭证（15min TTL，签名含 business_line）
+    Auth->>Biz: 短期凭证（15min TTL，签名含 assistant_line）
     Biz->>GW: LLM 请求 + 短期凭证
-    GW->>GW: 验签 → 还原 business_line
+    GW->>GW: 验签 → 还原 assistant_line
     GW->>Sup: 注入真实供应商 Key 转发
     Note over GW: 业务进程内存中永远没有供应商 Key
 
@@ -712,7 +712,7 @@ sequenceDiagram
 ```bash
 # ① 错误长期密钥 → 拒绝签发
 curl -s -w "\n%{http_code}\n" -X POST http://localhost:8081/demo05/gateway/credentials \
-  -H "Content-Type: application/json" -d '{"businessLine":"cs","longTermKey":"wrong"}'
+  -H "Content-Type: application/json" -d '{"assistantLine":"cs","longTermKey":"wrong"}'
 # 预期输出：
 # {"error":"长期密钥错误"}
 # 401
@@ -720,10 +720,10 @@ curl -s -w "\n%{http_code}\n" -X POST http://localhost:8081/demo05/gateway/crede
 # ② 正确长期密钥 → 三段式凭证（sed 提取 value，没装 jq 的等价写法）
 export CRED_VALUE=$(curl -s -X POST http://localhost:8081/demo05/gateway/credentials \
   -H "Content-Type: application/json" \
-  -d '{"businessLine":"cs","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
+  -d '{"assistantLine":"cs","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
   | sed -E 's/.*"value":"([^"]+)".*/\1/')
 echo "$CRED_VALUE"
-# 预期输出：cs.1785690000000.9f2ac3b4...（businessLine.expiry.signature；
+# 预期输出：cs.1785690000000.9f2ac3b4...（assistantLine.expiry.signature；
 #           expiry 与响应里的 expiresAt 为同一时刻 = 当前时间 + 15 分钟）
 
 # ③ 真凭证打网关 → SSE 正常（网关已换真实供应商 Key 出网）
@@ -762,11 +762,11 @@ spring:
 ```bash
 export GATEWAY_SHORT_TERM_CREDENTIAL=$(curl -s -X POST http://localhost:8081/demo05/gateway/credentials \
   -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
+  -d '{"assistantLine":"da","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
   | sed -E 's/.*"value":"([^"]+)".*/\1/')
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","sessionId":"s-gw","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
+  -d '{"assistantLine":"da","sessionId":"s-gw","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
 ```
 
 预期输出（SSE 流，delta 内容因模型而异——这是"业务 Controller → ChatClient → 自环网关 → 验签 → DeepSeek"的完整链路）：
@@ -835,7 +835,7 @@ public final class GatewayContext {
 
     private final String credential;        // 短期凭证原文（仅用于验签）
     private final String requestedModel;    // 业务侧请求的模型名（OpenAI 协议在 body，query 仅兜底）
-    private String businessLine;            // 验签后还原 → 写入所有计量标签
+    private String assistantLine;            // 验签后还原 → 写入所有计量标签
     private String resolvedModel;           // 路由最终选定的模型名（步骤 7 才有路由写入）
 
     private GatewayContext(String credential, String requestedModel) {
@@ -850,8 +850,8 @@ public final class GatewayContext {
 
     public String credential() { return credential; }
     public String requestedModel() { return requestedModel; }
-    public String businessLine() { return businessLine; }
-    public void setBusinessLine(String businessLine) { this.businessLine = businessLine; }
+    public String assistantLine() { return assistantLine; }
+    public void setBusinessLine(String assistantLine) { this.assistantLine = assistantLine; }
 
     /** 未走路由（步骤 7 前）即请求的模型名；路由落地后返回路由改写结果。 */
     public String model() { return resolvedModel != null ? resolvedModel : requestedModel; }
@@ -869,7 +869,7 @@ public final class GatewayContext {
                 .flatMap(bizLine -> {
                     ctx.setBusinessLine(bizLine);   // ★ 本步新增：验签还原的业务线写入计费标签
                     meterRegistry.counter("gateway.llm.requests",   // ★ 本步新增：请求计数——归因标签从此有落地
-                            "business_line", bizLine,   // 归因标签：从凭证还原，不可自报
+                            "assistant_line", bizLine,   // 归因标签：从凭证还原，不可自报
                             "supplier", "deepseek")     // 步骤 7 路由接管前固定
                             .increment();
                     return passthrough(requestBody);
@@ -889,7 +889,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer $CRED_VALUE" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"你好"}],"stream":true}' > /dev/null
 
-curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=business_line:cs"
+curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assistant_line:cs"
 ```
 
 预期输出（Actuator JSON，measurements.COUNT 即计数）：
@@ -1058,15 +1058,15 @@ public class UsageMeter {
             // input/output 两条计数分开设 series：按 gen_ai.token.type 维度拆分是语义约定要求，
             // 这样成本归因（input 计价 vs output 计价不同）不用解析计数名就能拉出来
             meterRegistry.counter("gen_ai.client.token.usage",
-                    "business_line", ctx.businessLine(),
+                    "assistant_line", ctx.assistantLine(),
                     "gen_ai.token.type", "input").increment(usage.promptTokens());
             meterRegistry.counter("gen_ai.client.token.usage",
-                    "business_line", ctx.businessLine(),
+                    "assistant_line", ctx.assistantLine(),
                     "gen_ai.token.type", "output").increment(usage.completionTokens());
         } else if (!complete) {
             // 只在"非正常结束且没拿到 usage"时记丢失：正常 [DONE] 但无 usage 不算丢失（供应商可能不回传）
             meterRegistry.counter("gateway.llm.usage.missed",
-                    "business_line", ctx.businessLine()).increment();
+                    "assistant_line", ctx.assistantLine()).increment();
         }
     }
 ```
@@ -1079,7 +1079,7 @@ public class UsageMeter {
 
 ```bash
 # 完整跑完一轮（不中断），再查：
-curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=business_line:cs"
+curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=assistant_line:cs"
 ```
 
 预期输出（COUNT = input 120 + output 34 的合并总量，值 = 尾包 usage 帧的 token 数）：
@@ -1091,14 +1091,14 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=bu
 分 token 类型核对（应分别等于尾包帧里的两个数字）：
 
 ```bash
-curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=business_line:cs&tag=gen_ai.token.type:input"
+curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=assistant_line:cs&tag=gen_ai.token.type:input"
 # 预期：COUNT = 120.0（prompt_tokens）
 ```
 
 断连断言（打一轮，看到首个 delta 后 Ctrl+C，再查）：
 
 ```bash
-curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=business_line:cs"
+curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=assistant_line:cs"
 # 预期：COUNT ≥ 1.0（ADR-006：记丢失，不估算）
 ```
 
@@ -1126,7 +1126,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=bus
                     ctx.setResolvedModel(route.modelName());   // ★ 本步新增：归因标签 model 以路由改写结果为准
                     // ② 计数：model 标签本步挂上（以路由改写结果为准）
                     meterRegistry.counter("gateway.llm.requests",
-                            "business_line", bizLine,
+                            "assistant_line", bizLine,
                             "model", route.modelName(),   // ★ 本步新增：计数 model 标签——6a 版无此一行
                             "supplier", route.supplier())   // ★ 本步修改：原为 "supplier","deepseek" 写死——供应商随路由走
                             .increment();
@@ -1169,7 +1169,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class ModelRouter {
 
-    // 路由 = 按"业务线"选供应商/模型/端点：归因标签（步骤 6）与路由共用 businessLine 键，
+    // 路由 = 按"业务线"选供应商/模型/端点：归因标签（步骤 6）与路由共用 assistantLine 键，
     // 计量口径天然一致——这是"网关统一收口"带来的第二个红利（第一个是密钥）
     private final AtomicReference<Map<String, RouteSpec>> routes = new AtomicReference<>(Map.of(
             // AtomicReference 整表替换：读侧无锁 get()，写侧整表原子换新——不出现"半新半旧"的路由表
@@ -1178,9 +1178,9 @@ public class ModelRouter {
             "da", new RouteSpec("vllm", "internal-chat", "http://llm-internal:8000/v1", "VLLM_API_KEY")
     ));
 
-    public ModelRoute resolve(String businessLine, String requestedModel) {
+    public ModelRoute resolve(String assistantLine, String requestedModel) {
         // 未注册线兜底到 km 条目：网关永远给得出一条路由，"没有路由"不是可暴露状态
-        RouteSpec spec = routes.get().getOrDefault(businessLine, routes.get().get("km"));
+        RouteSpec spec = routes.get().getOrDefault(assistantLine, routes.get().get("km"));
         return new ModelRoute(spec.supplier(), spec.modelName(), spec.endpoint(),
                 System.getenv(spec.keyEnvVar()));   // 密钥运行时读环境变量，不落配置/代码
     }
@@ -1264,7 +1264,7 @@ public class ModelRouter {
 ```bash
 export CRED_DA=$(curl -s -X POST http://localhost:8081/demo05/gateway/credentials \
   -H "Content-Type: application/json" \
-  -d '{"businessLine":"da","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
+  -d '{"assistantLine":"da","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
   | sed -E 's/.*"value":"([^"]+)".*/\1/')
 
 # model 随便写——body 里的 model 已被路由改写（rewriteModel）
@@ -1272,7 +1272,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer $CRED_DA" -H "Content-Type: application/json" \
   -d '{"model":"whatever","messages":[{"role":"user","content":"你好"}],"stream":true}' > /dev/null
 
-curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=business_line:da"
+curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assistant_line:da"
 ```
 
 预期输出（`model`/`supplier` 标签 = 路由表指定值，即"换业务线 = 换供应商"已生效）：
@@ -1319,10 +1319,10 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=busines
 
 | # | 操作 | 预期（PASS 判据） |
 |---|------|------------------|
-| 1 | 按步骤 5 改 yaml 指向网关，跑一轮 `/demo05/chat`（businessLine=da） | 端到端 SSE 正常；`gateway.llm.requests` 按 da 归因（业务侧零代码变更，验收项 1/5） |
+| 1 | 按步骤 5 改 yaml 指向网关，跑一轮 `/demo05/chat`（assistantLine=da） | 端到端 SSE 正常；`gateway.llm.requests` 按 da 归因（业务侧零代码变更，验收项 1/5） |
 | 2 | 对比当日供应商账单与 `gen_ai.client.token.usage` 汇总 | 误差 < 1%；`usage.missed` 占比 < 0.1%（验收项 1/4） |
 | 3 | 检查业务进程环境与 heap | 无供应商 Key 明文（只有 15 分钟短期凭证，验收项 3；对照 §5 迁移清单第 3 条） |
-| 4 | 按 business_line/model/supplier 三标签查 `/actuator/metrics` | 三维均可出数（验收项 2）；生产态接 Prometheus 后同样三标签聚合（v5） |
+| 4 | 按 assistant_line/model/supplier 三标签查 `/actuator/metrics` | 三维均可出数（验收项 2）；生产态接 Prometheus 后同样三标签聚合（v5） |
 
 **失败排查**：账单对不平 → 优先查 `usage.missed` 与非流式路径未计量；业务进程出现供应商 Key → 业务侧 yaml 未按步骤 5 替换 api-key。
 
