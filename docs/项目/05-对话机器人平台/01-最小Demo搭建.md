@@ -798,9 +798,9 @@ public class AttractionTools {
 
     // 示意景点库：真实实现换数据库查询；本篇只认"直接返回示意 JSON"
     private static final List<AttractionRow> ATTRACTIONS = List.of(
-            new AttractionRow("东京", "浅草寺", 4.6),
-            new AttractionRow("东京", "明治神宫", 4.5),
-            new AttractionRow("大阪", "大阪城", 4.4));
+            new AttractionRow("北京", "故宫博物院", 4.6),
+            new AttractionRow("北京", "八达岭长城", 4.5),
+            new AttractionRow("西安", "秦始皇兵马俑", 4.4));
 
     /**
      * 查询指定城市的热门景点。
@@ -808,7 +808,7 @@ public class AttractionTools {
      */
     @Tool(name = "attraction-search", description = "查询指定城市的热门景点，返回景点名与评分")
     public String searchAttractions(
-            @ToolParam(description = "要查询的城市名，例如：东京") String city) {
+            @ToolParam(description = "要查询的城市名，例如：北京") String city) {
         // 按城市过滤示意库
         List<AttractionRow> hits = ATTRACTIONS.stream()
                 .filter(r -> r.city().equals(city))
@@ -817,7 +817,7 @@ public class AttractionTools {
         // 模型能据此自我纠正（换个收录城市重问，或如实告知用户），整条 SSE 流不断
         if (hits.isEmpty()) {
             throw new IllegalArgumentException(
-                    "景点库未收录城市 " + city + "，当前收录：东京、大阪");
+                    "景点库未收录城市 " + city + "，当前收录：北京、西安");
         }
         return MAPPER.writeValueAsString(hits);
     }
@@ -828,7 +828,7 @@ public class AttractionTools {
 }
 ```
 
-错误自纠这条纪律值得单独点名：工具出错**不要 try-catch 后返回一句"操作失败"**，要抛**带行动指引的异常**——Spring AI 的默认异常处理器（`DefaultToolExecutionExceptionProcessor`）会把异常消息回给模型，模型拿着"当前收录：东京、大阪"这句话就知道下一步该干什么。错误信息是写给模型看的提示词，不是写给日志的遗言。
+错误自纠这条纪律值得单独点名：工具出错**不要 try-catch 后返回一句"操作失败"**，要抛**带行动指引的异常**——Spring AI 的默认异常处理器（`DefaultToolExecutionExceptionProcessor`）会把异常消息回给模型，模型拿着"当前收录：北京、西安"这句话就知道下一步该干什么。错误信息是写给模型看的提示词，不是写给日志的遗言。
 
 接着是线卡契约——一次建满（三个字段登场当步就都有消费者）：
 
@@ -1083,7 +1083,7 @@ public record ChatRequest(String assistantLine, String message, String sessionId
     }
 ```
 
-**考考线卡盒的供给与过滤**：travel 线点 `attraction-search` 查东京——模型能拿到示意景点吗？没点单的线来借工具——盒子会给吗？
+**考考线卡盒的供给与过滤**：travel 线点 `attraction-search` 查北京——模型能拿到示意景点吗？没点单的线来借工具——盒子会给吗？
 
 **✅ 立即验证**：
 
@@ -1093,16 +1093,16 @@ curl http://localhost:8081/demo05/lines
 # 预期输出：
 # {"travel":["attraction-search"]}
 
-# ② travel 线点名查东京
+# ② travel 线点名查北京
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","message":"查一下东京的热门景点","sessionId":"s-attr","enabledTools":["attraction-search"]}' \
-  | grep -c 浅草寺
-# 预期输出：1（模型经工具墙拿到示意 JSON，把浅草寺写进了回答）
+  -d '{"assistantLine":"travel","message":"查一下北京的热门景点","sessionId":"s-attr","enabledTools":["attraction-search"]}' \
+  | grep -c 故宫
+# 预期输出：1（模型经工具墙拿到示意 JSON，把故宫写进了回答）
 
-# ③ 错误自纠：问一个没收录的城市
+# ③ 错误自纠：问一个没收录的城市（示意库只收录国内两城）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","message":"查一下巴黎的景点","sessionId":"s-attr2","enabledTools":["attraction-search"]}'
-# 预期：回答里出现"东京""大阪"字样（模型拿到工具的异常消息后自我纠正，向用户如实说明收录范围）
+  -d '{"assistantLine":"travel","message":"查一下东京的景点","sessionId":"s-attr2","enabledTools":["attraction-search"]}'
+# 预期：回答里出现"北京""西安"字样（模型拿到工具的异常消息后自我纠正，向用户如实说明收录范围）
 ```
 
 **失败排查**：`/demo05/lines` 为空或 404 → `TrAssistantConfig` 没被扫到（启动类是否在包根、类上是否有 `@Configuration`）；`grep -c` 为 0 → `enabledTools` 漏传或与 `@Tool(name=...)` 不一致（静默过滤是设计：声明即边界）；报 NPE → 请求没传 `enabledTools`（约定：不启用工具也要传 `[]`）。
@@ -1367,6 +1367,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-02 案例素材本土化（用户指令「检查并修改案例与 mock 数据，使用中国特色案例」）：示意景点库由日本素材（东京/浅草寺 4.6、东京/明治神宫 4.5、大阪/大阪城 4.4）换为中国素材（北京/故宫博物院 4.6、北京/八达岭长城 4.5、西安/秦始皇兵马俑 4.4）；逐处同步 `@ToolParam` 示例城市（东京→北京）、查无此城异常收录范围（东京、大阪→北京、西安）、正文引述该异常、curl ②（查北京 + `grep -c 故宫`）、curl ③ 未收录反例（巴黎→东京，明确「示意库只收录国内两城」+ 预期「北京」「西安」）。评分数字与断言结构逐字保留（4.6/4.5/4.4，4.5 分数线语义不变），技术层零回退。
 - 2026-10-02 工具层架构重构（用户裁定「工具直接返回 mock string/JSON、零三方组件；@Tool 声明式才是企业标准形态；不写做完就要删的冗余代码」）：① 9 步→7 步——步骤 4/5/6 的助手线宿主（AssistantToolController/AssistantToolService）、线声明 record（AssistantDefinition + Tr/Ge/RdAssistantDefinition + JsonSchemas）、注册端点（ToolhubController）、远程回调（RemoteToolCallback）、@HttpExchange 客户端（AssistantToolClient/ToolhubClient 及两份 Config）、公共自注册（AssistantPublishService）整体移出本篇（注册制/远程回调机制归 04 篇工具服务化，届时引入即为拆分本体、不再有废弃脚手架）；② 工具改 @Tool 声明式（TimeTools/AttractionTools/TodoTools/BookSearchTools 落 `tools/`，MethodToolCallbackProvider 装配，javap 实证 `@Tool(name/description)`、`@ToolParam(required/description)`、`ChatClientRequestSpec.tools(Object...)/toolCallbacks(List)`、`MethodToolCallbackProvider.toolObjects(...)`、`DefaultToolExecutionExceptionProcessor` 错误回模型）；③ 线卡制：AssistantLine 契约（一次建满）+ Tr/Ge/RdAssistantConfig 装配 + ToolRegistryService 线卡盒（resolveSystemPrompt/resolveTools 双重过滤）+ LineController 可观察出口；④ 工具 mock 化：attraction-search 去 SQL 化（入参 sql→city、示意景点库按城市过滤、查无抛可行动异常自纠）、todo-create/book-search 保持 mock、TimeTools 零依赖样例；⑤ 实码对齐（实码事实源）：契约落 `common/content/` 一类型一文件（AgentEvent 普通接口 + TokenDelta/Done）、装配集中 `common/config/ChatConfig`（ChatClient+ChatMemory）、会话键 `common/utils/MemoryUtils` 静态工具、controller 路由 `/demo05`+`/chat` 两段、ChatService 参数序与 SSE builder 形态跟实码、ChatRequest 字段序跟实码；事件契约一次建满（Done 当步消费）；⑥ 全部 curl/预期输出/验收表/自测/痛点/§1 推演与全景图随新架构重写；变更后结构自检与 mermaid 审计 0 发现。
 - 2026-10-02 图表增强批次（用户指令「看图为主」）：§1.2 补三岔路口决策图；步骤 3 补会话记忆分格图；步骤 6 补自注册全链图。叙述与代码零变更，纯增图。（注：步骤 6 自注册图已随本批架构重构移除，自注册机制归 04 篇。）
 - 2026-10-02 步骤 3 编译断点修复（用户实抄发现：ChatService.chat 加 sessionId 但入口契约没同步）：补 ChatRequest 整 record 替换与 chat 方法整方法替换（透传 sessionId），衔接句点破「契约是两边的，编译器替你盯住」。技术层零回退。
