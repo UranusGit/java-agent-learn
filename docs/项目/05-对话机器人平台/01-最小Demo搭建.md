@@ -25,6 +25,19 @@
 
 ### 1.2 演进策略：先模块化单体、后拆分（ADR-001）
 
+
+```mermaid
+flowchart LR
+    GOAL["目标：三个脚本合并、边界先立"] --> A["方案 A<br/>直接拆三个微服务"]
+    GOAL --> B["方案 B<br/>永久单体不拆"]
+    GOAL --> C["方案 C<br/>模块化单体：包边界预切割"]
+    A -->|"❌ 边界只是想象<br/>没有运行数据支撑"| NO1["拆错方向再合回来<br/>代价最大"]
+    B -->|"❌ 故障域混合<br/>边界永远立不起来"| NO2["三座烟囱换了个目录住"]
+    C -->|"✅ 包边界 = 未来进程边界<br/>先验证边界再拆"| YES["ADR-001 采纳"]
+    style NO1 fill:#ffebee
+    style NO2 fill:#ffebee
+    style YES fill:#e8f5e9
+```
 1. 三条助手线的边界此时只是想象——哪段 Prompt 该统一，只有代码跑起来才知道
 2. 单体内的边界重构成本是一次包结构调整；微服务间的边界重构成本是数据迁移+双写+回滚预案
 3. 单体内的"通信方式"就是未来微服务的"调用契约"——本篇用 **HTTP 端点**表达跨组件调用，拆分时 URL 不变、部署变进程，调用方零改动
@@ -431,6 +444,21 @@ data:{"delta":"助手。"}
 ### 步骤 3：会话记忆（连问两轮记得上一句）
 
 **步骤进度 · 步骤 3/9**：平台能接客了，但编排患了失忆症——每轮对话都是初见。给平台建会话记忆，且记忆按助手线分格（`travel:s1` 与 `general:s1` 互不可见）。
+
+```mermaid
+flowchart LR
+    subgraph MEM["ChatMemory（按会话键分格存取）"]
+        direction LR
+        G1["格子 travel:s1<br/>『记住 42』"]
+        G2["格子 general:s1<br/>（另一格，互不可见）"]
+    end
+    Q1["travel 线追问<br/>刚才的数字？"] -->|"键 travel:s1 命中"| G1
+    Q2["general 线同 sessionId 追问"] -->|"键 general:s1"| G2
+    G1 --> A1["答出 42"]
+    G2 --> A2["答不出——格与格不通"]
+    style A1 fill:#e8f5e9
+    style A2 fill:#fff3e0
+```
 
 **为什么**：没有记忆，每轮对话都是失忆重启。Spring AI 2.0.0 的会话记忆三件套：`ChatMemory`（内存仓库 + 消息窗口，Bean 装配放 `platform/config/MemoryConfig`）、`SessionMemory`（把"助手线命名空间"藏进会话键——`travel:s1` 与 `general:s1` 互不可见，这是未来 v6 隔离的雏形；放 `platform/memory/`，目录名即功能，chat 与 memory 同属 platform 组件，包内直注实现类）、ChatClient 的 `advisor` 挂接（**必须显式挂 `MessageChatMemoryAdvisor`**——2.0.0 的自动配置只装配 `ChatMemory` Bean、不会自动挂 advisor（javap 实证）；`ChatMemory.CONVERSATION_ID` 参数告诉 advisor 本轮属于哪个会话）。
 
@@ -1318,6 +1346,15 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 
 **步骤进度 · 步骤 6/9**：接入还要人肉跑腿（上一步的手动 curl），就是烟囱病换了个姿势。设自动注册：应用就绪一响自动上报全部声明；编排从此照声明念人设，不再背台词。
 
+```mermaid
+flowchart LR
+    START["应用启动完成<br/>ApplicationReadyEvent"] --> PUB["AssistantPublishService<br/>收齐三份声明"]
+    PUB -->|"HTTP POST /demo05/toolhub/register<br/>（此刻 8081 已在监听）"| REG["ToolRegistryService<br/>声明进注册表"]
+    REG --> READY["平台认识全部助手线<br/>手动 curl 注册成为历史"]
+    style START fill:#e3f2fd
+    style READY fill:#e8f5e9
+```
+
 **为什么**：上一步手动 `curl` 注册能跑通，但"每条助手线上线都要人肉注册"就是烟囱病。注册制的回答不是"给每条线写一个自注册 Config"（那还是复制），而是**公共的 `AssistantPublishService` 一份**：应用就绪后遍历全部 `AssistantDefinition` Bean，把每条线的声明 POST 给平台注册端点。同时本步还是**契约的收网时刻**——前五步你将就了两处"明知是两份数据"：`resolveSystemPrompt` 的 switch 台词，和声明里缺席的人设字段。现在人设有了消费者（平台要按线取提示词），于是按"契约跟着需要长"的规矩，本步四件事顺着一条链走：**声明长出 systemPrompt 字段 → 自注册把它报上去 → 注册表存下并提供查询 → 编排删掉 switch 改从注册表念**。提示词的数据源从 ChatService 代码回归 `TrAssistantDefinition` 声明，**双份归一**：改提示词不改平台代码（03 篇 controlplane / 07 篇灰度版本化都在这个收口上生长）。
 
 **第一件事：契约长字段。** `demo/demo05/assistant/definition/AssistantDefinition.java` **整类替换为**（唯一改动 = record 头多一个字段）：
@@ -1899,6 +1936,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-02 图表增强批次（用户指令「看图为主」）：§1.2 补三岔路口决策图（方案 A/B/C 取舍）；步骤 3 补会话记忆分格图（travel:s1 与 general:s1 互不可见）；步骤 6 补自注册全链图（启动→声明→注册表）。叙述与代码零变更，纯增图。
 - 2026-10-02 步骤 3 编译断点修复（用户实抄发现：ChatService.chat 加 sessionId 但入口契约没同步，照抄编译不过）：补 ChatRequest 整 record 替换（三字段版）与 chat 方法整方法替换（透传 req.sessionId()），衔接句点破「契约是两边的，编译器替你盯住」；修两处指代错误（步骤 3 advisors 注释的基线应为步骤 2、步骤 5 enabledTools 应为第 4 个字段）。技术层零回退：ChatService/SessionMemory/MemoryConfig 代码块原样（MemoryConfig 的 MessageWindowChatMemory.builder() 已 javap 实证）。
 - 2026-10-02 步骤序重排（用户质询 TrAssistantDefinition「为什么这么早」成立：旧步 2 的助手线包直到步 5 才被平台消费）：对话闭环提前为**步骤 2**（读者第二步即见 SSE 回答）、会话记忆为步骤 3、助手线包移至**步骤 4**（恰在被消费前一步，开场补缺口钩子）、注册表步骤 5 不变；全部交叉引用同步（契约生长图/角色表/结构树/验收表/自测/★注释基线号/00 篇时间表）；修漏网（switch 注释 da 分支残留+提前引用声明类、冒烟 curl 循环裸 da/cs/km、预期输出文案）。技术层零回退：代码逻辑/curl 形态/验证步骤不变，仅步骤序与参照号。
 - 2026-10-02 零提前整改（用户裁定「当下需要什么写什么，读者体验优先」）：① AssistantDefinition 步 2 缩为最小契约（线名+工具清单），systemPrompt 步 6 五段式收口（声明长字段→travel 补实参→publish 载荷→注册端点/注册表→ChatService 删 switch），每段 ★ 标注；② ChatRequest 契约增量演化：步 3 只 assistantLine+message（新增「契约生长图」Mermaid 预告两个契约的生长路径），sessionId 步 4 增、enabledTools 步 5 增、userId 全篇移除（06 篇随配额归因引入）；③ 步 5 注册载荷/注册表去 systemPrompt（resolveSystemPrompt 方法移至步 6）；④ 注册响应键 lines→assistants；⑤ 全部 curl 同步（去 userId 等）。技术层零回退：类结构/依赖注入形态/验证步骤不变，仅字段出现时机与载荷形态随消费点重排。

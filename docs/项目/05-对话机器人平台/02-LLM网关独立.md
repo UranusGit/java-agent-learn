@@ -350,6 +350,21 @@ data:[DONE]
 
 **步骤进度 · 步骤 3/7**：**门禁验签**上岗。有个时序要说破：凭证签发（步骤 4）还没开张，此刻谁手里都没有真凭证——所以本步只考验签的“三条死路”：格式不对、签名是编的、证已过期，一把都别想进门；“签了证能进门”的完整闭环，下一步马上接上。
 
+```mermaid
+flowchart LR
+    IN["Authorization 头里的凭证"] --> F{"格式<br/>三段式？"}
+    F -->|"否"| R1["401 非法凭证格式"]
+    F -->|"是"| S{"HMAC 签名<br/>对得上？"}
+    S -->|"编的"| R2["401 签名校验失败"]
+    S -->|"对"| T{"过期了吗？<br/>（验签之后才看时间）"}
+    T -->|"过期"| R3["401 凭证已过期"]
+    T -->|"有效"| OK["还原助手线放行"]
+    style R1 fill:#ffebee
+    style R2 fill:#ffebee
+    style R3 fill:#ffebee
+    style OK fill:#e8f5e9
+```
+
 **为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `assistantLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**助手线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，助手线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**它该住哪个目录**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器干的是同一张凭证的两面，所以一起住 `auth/`（目录名与类角色呼应）；错误体 `GatewayError` 则**不进 auth/**——它被透传与凭证两个端点共用作错误响应，"错误"语义属于网关全域而不是凭证域，所以单独住 `error/`（见下方该类块）。从本步起 `service/` 里的 LlmGatewayService 引用验签器就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
 
 验签上岗的第一行代码不在验签器身上，而在编排主链——先改 `LlmGatewayService`（整类替换，★ 标注逐行指给你）：`proxy` 从"直发"改为"先验签再放行"。它引用的 `CredentialVerifier` 还不存在——红着，下一步补。
@@ -740,6 +755,17 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
 ### 步骤 5：业务侧接入（base-url 自环，零代码变更）
 
 **步骤进度 · 步骤 5/7**：业务侧改道走网关。只换门牌号（base-url 指向本应用的网关端点），一行 Java 不动——这一步跑通，开场推演里说的**拆分缝**就被你亲手验过了。
+
+```mermaid
+flowchart LR
+    CC["业务侧 ChatClient<br/>base-url 指向自己"] -->|"① HTTP 打到<br/>localhost:8081 自己的网关端点"| GW["LlmGatewayController<br/>全平台唯一入口"]
+    GW -->|"② 验签还原助手线"| V["CredentialVerifier"]
+    V -->|"③ 路由查表改写 model"| R["ModelRouter"]
+    R -->|"④ 装真实供应商 Key 出网"| DS["DeepSeek<br/>外部模型"]
+    DS -->|"⑤ SSE 原路流回<br/>网关只是字节管道"| CC
+    style GW fill:#e3f2fd
+    style DS fill:#f7f0e4
+```
 
 **为什么**：业务侧只改配置、一行 Java 不动。原理：`spring-ai-starter-model-openai` 会把 api-key 作为 `Authorization: Bearer ...` 头发送——正好是网关凭证验签的读取位置；请求经 loopback 打到本应用 `/demo05/gateway/chat/completions`（步骤 2 LlmGatewayController），被网关验签、（步骤 7 起）改写 model、注入真实供应商 Key 后出网。**生产态拆分 = 把 base-url 的 `localhost:8081` 换成网关进程地址（路径前缀不变），Java 代码一行不动**。本步 `chat.model` 暂保留 `deepseek-chat`（步骤 7 路由接管 model 改写后，这里写什么都行）。模块化单体内三条助手线各自持有独立凭证的细化（每条助手线一个 `ChatClient` Bean）留到 v6 命名空间强制注入时一并落地。
 
@@ -1370,6 +1396,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 
 ## 变更史
 
+- 2026-10-02 图表增强批次（用户指令「看图为主」）：步骤 5 补自环全链路图（业务→loopback→验签→改写→出网→SSE 回流）；步骤 3 补验签三条死路判定图（格式/签名/过期三连闸）。叙述与代码零变更，纯增图。
 - 2026-10-02 场景整体重写（批 2，用户裁定「个人开发者的对话机器人平台」）：§1.1 交接仪式故事章重写为「收口改造：全平台的模型调用，从此只走网关」（岗位对照表/核心转念/全景图全量白话直叙化，军事隐喻清零）；三条业务线→三条助手线（curl 值/路由表键/归因标签值 da→travel、cs→general、km→reading）；路由表生产态示例 vllm/internal-chat→ollama/qwen2.5:7b（localhost:11434，Key=OLLAMA_API_KEY），兜底条目 km→general；步骤 5 预期输出「数据分析助手」→「旅游助手」，curl 去除 userId（06 篇才引入）；补结构名场景化漏网：setBusinessLine→setAssistantLine、局部变量 bizLine→assistantLine；§8 痛点与篇末三件套白话化。技术层零回退：代码逻辑/36 处 ★ 标注/验证步骤/ADR/验收表结构原样（除上述命名漏网补齐与路由表场景值）
 
 - 2026-10-01 步骤内特性驱动重排（铁律六之二整改，2026-10-01 用户裁定"步骤内也要入口先行"）：步骤 3/4/6a/6b/7 代码块顺序反转为"入口先行 → 被编译器推着补依赖"（3：Service 整类替换→Verifier→Controller 替换→GatewayError；4：CredentialController→CredentialIssuer→passthrough 收口；6a：chat 方法替换→构造器→GatewayContext→proxy；6b：passthrough 替换→构造器→UsageMeter 骨架→三私有方法；7：proxy 替换→路由两类→构造器→追加两方法，导语"按序三块"改四块），每处补"缺什么下一步补什么"衔接句。技术层零回退：全部代码块（含 36 处 ★ 标注）/curl/预期输出/时序图逐字节不变，双自检 0 发现
