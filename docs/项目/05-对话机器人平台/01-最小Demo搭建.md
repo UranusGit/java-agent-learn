@@ -241,7 +241,7 @@ Started ApplicationDemo05 in 2.3 seconds
 Netty started on port 8081
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo05` 与文件名 `application-demo05.yaml` 是否逐字一致。
+**失败排查**：端口还是 8080 → profile 没生效，检查 `active: demo05` 与文件名 `application-demo05.yaml` 是否逐字一致。
 
 ---
 ### 步骤 2：平台对话闭环（HTTP → ChatService → SSE 流）
@@ -425,7 +425,7 @@ data:{"delta":"旅游"}
 data:{"delta":"助手。"}
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export。
+**失败排查**：404 → Controller 没被扫到（启动类是否在包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export。
 
 ---
 ### 步骤 3：会话记忆（连问两轮记得上一句）
@@ -564,7 +564,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 
 预期：第二轮的 delta 里出现 `42`（第一轮被记住了）。
 
-失败排查：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `travel:` 前缀。隔离性补测：换 `assistantLine` 同 sessionId 再问，应答不出。
+**失败排查**：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `travel:` 前缀。隔离性补测：换 `assistantLine` 同 sessionId 再问，应答不出。
 
 ---
 ### 步骤 4：助手线宿主 + travel 线声明（助手线 = 注册进来的数据，不是抄出来的代码）
@@ -880,7 +880,7 @@ curl http://localhost:8081/demo05/assistant/nope/tools
 # 预期输出：500（未注册的助手线：nope——失败也是可观察出口；08 篇统一异常体后转 404 语义）
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；`travel/tools` 空数组 → `TrAssistantDefinition` 的 `@Bean` 方法没生效（确认类上有 `@Configuration`）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
+**失败排查**：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；`travel/tools` 空数组 → `TrAssistantDefinition` 的 `@Bean` 方法没生效（确认类上有 `@Configuration`）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
 
 ---
 ### 步骤 5：工具注册表与远程工具回调（平台接住助手线的工具）
@@ -1290,7 +1290,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 # 预期输出：1（模型经 RemoteToolCallback → HTTP → TrAssistantDefinition 的执行器拿到示意数据）
 ```
 
-失败排查：`grep -c` 为 0 → 注册没成功（先查 `/demo05/toolhub/tools`）；有注册但不调用 → `enabledTools` 漏传或与注册名不一致（静默过滤是设计：声明即边界）。
+**失败排查**：`grep -c` 为 0 → 注册没成功（先查 `/demo05/toolhub/tools`）；有注册但不调用 → `enabledTools` 漏传或与注册名不一致（静默过滤是设计：声明即边界）。
 
 ---
 
@@ -1629,7 +1629,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 # 预期输出：1
 ```
 
-失败排查：`/toolhub/tools` 为空 → 自注册没执行（启动日志 grep `ApplicationReadyEvent` 确认方法被调用；若改动时不小心换回了 `@PostConstruct`，会复现下方"时序坑"的 Connection refused）；自我介绍不像旅游助手 → `resolveSystemPrompt` 的 switch 没删干净（还在用硬编码分支）。
+**失败排查**：`/toolhub/tools` 为空 → 自注册没执行（启动日志 grep `ApplicationReadyEvent` 确认方法被调用；若改动时不小心换回了 `@PostConstruct`，会复现下方"时序坑"的 Connection refused）；自我介绍不像旅游助手 → `resolveSystemPrompt` 的 switch 没删干净（还在用硬编码分支）。
 
 > **时序坑原理（初学者必看——为什么是 `@EventListener(ApplicationReadyEvent)` 而不是 `@PostConstruct`）**：Spring 的启动顺序是"先装配 Bean、后启动 Web 服务器"——`@PostConstruct` 在 **Bean 初始化阶段**执行，此时 Netty 还没开始监听 8081，往 `localhost:8081` 发 HTTP 必然 `Connection refused`（100% 复现，不是概率）。`ApplicationReadyEvent` 在应用**完全就绪**（端口已监听）后才发布，此时自注册才能成功。这个坑本身就是"进程内启动时序"的真实教训；生产态注册中心（04 篇）在此之上还有重试机制兜底。
 
@@ -1703,7 +1703,7 @@ curl http://localhost:8081/demo05/toolhub/tools
 # {"assistants":["travel:attraction-search","general:todo-create"]}
 ```
 
-失败排查：`/toolhub/tools` 缺 `general:todo-create` → 重启没执行（自注册挂在 `ApplicationReadyEvent`，回看步骤 6 的时序坑）；travel 侧输出里出现了 `todo-` 待办号 → 不应发生（`resolve` 双重过滤失效，回查步骤 5 的按线过滤逻辑）。
+**失败排查**：`/toolhub/tools` 缺 `general:todo-create` → 重启没执行（自注册挂在 `ApplicationReadyEvent`，回看步骤 6 的时序坑）；travel 侧输出里出现了 `todo-` 待办号 → 不应发生（`resolve` 双重过滤失效，回查步骤 5 的按线过滤逻辑）。
 
 ---
 
@@ -1794,7 +1794,7 @@ curl http://localhost:8081/demo05/toolhub/tools
 # {"assistants":["travel:attraction-search","general:todo-create","reading:book-search"]}
 ```
 
-失败排查：`/toolhub/tools` 缺 `reading:book-search` → 声明 Bean 没被扫到或重启自注册没跑（对照步骤 7 排查）；reading 对话无"命中"字样 → `enabledTools` 漏传或与声明的工具名/Schema 不一致（不一致会被静默过滤——声明即边界，回查五处替换是否逐处对上）。
+**失败排查**：`/toolhub/tools` 缺 `reading:book-search` → 声明 Bean 没被扫到或重启自注册没跑（对照步骤 7 排查）；reading 对话无"命中"字样 → `enabledTools` 漏传或与声明的工具名/Schema 不一致（不一致会被静默过滤——声明即边界，回查五处替换是否逐处对上）。
 
 ---
 
@@ -1829,7 +1829,7 @@ done; echo
 
 **✅ 立即验证**：上面的冒烟命令即本步验证（三条助手线全 200 = 依赖结构在运行期成立）。
 
-失败排查：冒烟 500 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 2/4 的装配）；`/toolhub/tools` 缺线 → 对应声明 Bean 没被扫到或自注册失败（回查步骤 6 的时序坑）。
+**失败排查**：冒烟 500 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 2/4 的装配）；`/toolhub/tools` 缺线 → 对应声明 Bean 没被扫到或自注册失败（回查步骤 6 的时序坑）。
 
 **一问自查**：跨包调用为什么走 HTTP 而不是 Java 接口？（答不上 → 回看 §1.3 规矩一：边界之间只通 HTTP——今天的 HTTP URL，就是明天微服务的调用契约）
 
