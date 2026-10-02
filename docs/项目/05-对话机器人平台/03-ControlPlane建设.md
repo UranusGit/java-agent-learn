@@ -114,6 +114,23 @@ flowchart TB
 | Pull + 版本号 | 配置/提示词（允许短暂滞后） | 30s 定时 GET 全量快照（学习态 loopback 自环 HTTP）→ 生产态 URL 改指独立进程 | ≤30s + 拉取耗时 |
 | Push 事件 | 策略（安全/预算类需即时） | SSE 订阅 `GET /policies/stream`（学习态 loopback 自环，WebFlux 原生支持、零新依赖）→ 生产态同一订阅代码改指 policy-service 进程 | 毫秒级（同进程 loopback）／秒级（跨进程） |
 
+```mermaid
+flowchart LR
+    subgraph PULL["Pull 通道：配置 / 提示词（允许秒级滞后）"]
+        direction LR
+        P1["数据面<br/>@Scheduled 每 30s"] -->|"GET 全量快照<br/>带版本号比对"| P2["控制面<br/>config / prompt 端点"]
+        P2 -->|"变了才替换本地缓存"| P1
+    end
+    subgraph PUSH["Push 通道：策略（安全/预算类需即时）"]
+        direction LR
+        S1["运营改路由<br/>PUT /routes"] --> S2["控制面 policy<br/>版本+1 组装快照"]
+        S2 -->|"SSE 推送<br/>毫秒级"| S3["网关订阅<br/>版本单调校验后替换"]
+    end
+    PULL ~~~ PUSH
+    style PULL fill:#e3f2fd
+    style PUSH fill:#fff3e0
+```
+
 > **学习态 = 生产态同形态**：Pull 与 Push 都是真实 HTTP（自环），拆分时只改 base-url 的主机端口——通信形态就是拆分后的真实形态（§3.1 映射规则）。
 
 Pull 兜底的意义：控制面整体不可用时，数据面用最后已知配置继续运行（控制面故障**不传染**数据面——这是管控分离的生存纪律）。学习态里这条纪律同样成立且**可验证**（步骤 9 的故障演练）。
@@ -184,7 +201,20 @@ demo.demo05
 
 **为什么**：本迭代价值最快兑现的一刀——把 01 篇步骤 6 起从注册表取的提示词（线自注册的一次性声明），换成"从控制面版本库拉取的运行期数据"。数据面怎么拿到控制面的 Prompt？——Pull 协议三件套：**定时拉全量 + 版本号比对 + 本地缓存续命**。为什么要缓存？——控制面 SLA 低于数据面是被允许的（ADR-009）：控制面抖一下，数据面不能跟着抖，用最后一次成功的结果继续服务。降级次序为什么是"控制面 → 缓存 → 出厂文件 → 拒绝"？——越靠后的来源越稳定、也越陈旧，就像断网查资料：先翻聊天记录（缓存），再翻打印出来的手册（出厂文件），都没有就只能明说"查不到"。缓存比控制面旧但比出厂文件新；出厂文件是打包时固定的"最后防线"；三者都没有说明这个 Prompt 从未存在过——**这时必须拒绝**（宁可明着失败，不可静默用错提示词）。
 
-本步的控制面数据源先用**内置两条 Prompt** 的最简版（版本库步骤 2 才建成）——先跑通"下发→缓存→生效"，再回头换真数据源。
+本步的控制面数据源先用**内置两条 Prompt** 的最简版（版本库步骤 2 才建成）——先跑通"下发→缓存→生效"，再回头换真数据源。降级次序先看图——越靠后的来源越稳定、也越陈旧：
+
+```mermaid
+flowchart LR
+    NEED["ChatService 要一条提示词"] --> L1{"① 控制面缓存<br/>30s 内拉到的最新版"}
+    L1 -->|"命中（主路径）"| OK["用缓存内容"]
+    L1 -->|"未命中"| L2{"② 出厂文件<br/>classpath 打包时固定"}
+    L2 -->|"有"| OK2["用出厂版<br/>旧但可用，无 CP 标记"]
+    L2 -->|"也没有"| REJ["③ 显式拒绝<br/>IllegalStateException<br/>宁可失败不用错提示词"]
+    style OK fill:#e8f5e9
+    style OK2 fill:#fff9c4
+    style REJ fill:#ffebee
+```
+
 
 **先答三问（PromptService + PublishedPrompt）**：①它们是干什么的？——prompt 域的业务服务与数据面拉取 DTO：`GET /published` 的响应就是一列 `PublishedPrompt`（promptId、content、versionNo 三个字段）。②为什么此刻需要？——PromptResolver 的缓存键与版本比对依据就是它；没有独立 DTO，响应结构就散在 controller 里没有权威定义。③为什么这么写？——**字段超发是缝泄漏**：status/createdBy/审计字段是管理面关注（步骤 2 的 `PromptVersion` 才有），数据面拉取契约永远不该看见——响应 DTO 只给三个字段；versionNo 是数据面比对增量的依据，一个都不能少。落位：`PublishedPrompt` 以**嵌套 record** 定义在 `PromptService` 类体内——它是唯一生产者的直接产出（record 载荷跟随消费者）；同时守住**后缀-目录一致性**：`service/` 目录里只能出现 `*Service.java`，裸 record 不设顶层文件。
 
@@ -1964,6 +1994,17 @@ curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/configs/
 
 **为什么此刻必须有演练**：学习态控制面与数据面同进程，物理上"kill 控制面"做不到；不演练，"控制面故障不传染数据面"就只是口号，直到生产态第一次故障才被验证。**演练手段 = 接口可观察出口**（全项目验证纪律：验证一律走接口——curl 打端点、看应用日志；单元测试不作为验证手段）：给被测能力装一个**注入开关**，用 curl 扳动开关，用日志与对话行为观察结果——与 08 篇 `FaultInjector` 同一思想，这里先小规模落地。学习态里这两个开关是"演练基建"；生产态它们可以被原样保留（定期故障演练），也可以删除——网络故障会天然触发同一条代码分支。
 
+```mermaid
+flowchart LR
+    ON["curl 扳下失联开关"] --> F["GET /published 返回 503<br/>注入的是 HTTP 错误而非空表"]
+    F --> W["拉取失败只记 warn<br/>不重试风暴、不上抛"]
+    W --> CACHE["对话照常：本地缓存续命<br/>控制面故障不传染数据面"]
+    CACHE --> OFF["curl 扳回开关"]
+    OFF --> REC["≤30s 拉取恢复<br/>Prompt 全量同步完成"]
+    style CACHE fill:#e8f5e9
+    style F fill:#ffebee
+```
+
 **先答三问（失联开关）**：①它是干什么的？——让 `GET /published` 真实地返回 503，模拟"控制面失联"。②为什么注入在控制面端点而不是改 PromptResolver？——故障必须发生在**HTTP 调用链上**（生产态网络故障发生的位置），消费方的降级分支保持原样被测；改消费方等于"为了考试改题目"，测出来的不是生产行为。③为什么这么写？——开关是 `AtomicBoolean`（演练端点线程与拉取线程并发读写）；注入的是 **HTTP 错误**（503）而不是返回空表——**错误与"无数据"是两种故障**：降级分支对错误的反应是 warn + 沿用缓存，对空表是清空缓存走出厂文件；注入错一种就测不到真实分支。
 
 `demo/demo05/controlplane/service/PromptService.java` **类内追加**（字段块追加 `AtomicBoolean failing`；`published` 方法**整方法替换为**带开关检查的版本；import 补 `java.util.concurrent.atomic.AtomicBoolean`、`org.springframework.http.HttpStatus`、`org.springframework.web.server.ResponseStatusException`）：
@@ -2305,6 +2346,7 @@ sequenceDiagram
 
 ## 变更史
 
+- 2026-10-02 图表增强批次（用户指令「看图为主」）：§2.3 补 Push+Pull 双通道对比图（两泳道：30s 拉取 vs SSE 即时）；步骤 1 补提示词三层降级阶梯图（控制面→缓存→出厂文件→拒绝）；步骤 9 补失联演练五拍图（开关→503→warn→缓存续命→恢复）。叙述与代码零变更，纯增图。
 - 2026-10-02 场景整体重写（批 3，用户裁定「个人开发者的对话机器人平台」）：三条业务线→三条助手线（promptId da/cs-main-system→travel/general-main-system、curl 值与路由策略键 da/km→travel/reading、实验 exp-cs-greet→exp-general-greet、标记【DA-v*】→【TR-v*】）；内置提示词/草稿内容按 01 篇人设重写（旅游助手=只读 SQL 查景点库、通用助手=日常问答与待办）；路由策略生产态示例 vllm/internal-chat→ollama/qwen2.5:7b（localhost:11434，OLLAMA_API_KEY）；步骤 8 配置示例 da.tools.enabled[sql-query]→travel.rate-limit.per-minute（限流参数示例，配置域职责自带）；步骤 2 补单人开发 op-alice/op-bob 两顶帽子说明；ChatService.chat 签名去 userId（对齐 01 篇基线：userId 06 篇才引入，本篇 curls 同步不带）。技术层零回退：类结构/状态机/SSE 推送/演练开关/62 处 ★ 标注/验证步骤原样（除签名对齐项）。 @HttpExchange 化（2026-10-01 用户裁定"微服务之间交互一律 httpexchange"，API 经 javap 实证 spring-web 7.0.8）：① 步骤 1 新增 `platform/client/ControlPlaneClient.java`（@GetExchange，步骤 8 整类替换增量加 configs 方法）+ `platform/config/ControlPlaneClientConfig.java`（WebClientAdapter 装配）；`PromptResolver`/`ConfigResolver` 手写 WebClient 调用链删除改注客户端（字段/构造器/refresh 带 ★ 修改）。② 步骤 7 新增 `gateway/client/PolicyStreamClient.java`（SSE 订阅接口，Flux<ServerSentEvent<T>> 返回）+ `gateway/config/PolicyClientConfig.java`；`PolicyRouteRefreshService` 手写 WebClient 删除改注客户端（★）。③ §2 目录树补 4 文件行、装配说明与步骤总览表同步。curl/预期输出/验证零变更。
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
 - 2026-10-01 遗留清零：围栏内 4 处注释措辞改自然语言、5 张「本节核对」自证小节清理（上文「代码块零变更」以本条为准）
