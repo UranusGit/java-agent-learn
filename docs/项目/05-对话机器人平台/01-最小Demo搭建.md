@@ -202,49 +202,56 @@ sequenceDiagram
 
 还有一个不在这张表里的组件：**`ChatMemory`**。它不对外暴露端点，只在每轮对话里被记忆 advisor 按会话键读写——所以它的正确性没法"直接查"，只能通过"第二轮还记不记得"来验证（步骤 3 的两条 curl 就是这么设计的）。
 
-**图 ② 数据流转因果图**（横排：从调用方一路向右到模型再回来）——时序图答"谁跟谁说话"，这张答"**数据在组件之间怎么传、每一跳传的到底是什么东西**"：
+**图 ② 数据流转因果图**（横排）——时序图答"谁跟谁说话"，这张换三个视角看同一件事：**每个组件因哪处疼而生（粉框 + 虚线）、数据在组件之间怎么传（实线双向，`▶` 进 `◀` 回）、装配期的数据从哪来（虚线）**。
 
 ```mermaid
 flowchart LR
-    U(["调用方<br/>curl / 前端"])
-    L(["模型 DeepSeek<br/>OpenAI 兼容协议"])
+    Q1["失忆·每轮初见（步骤 3 之前）<br/>同一会话追问答不上"]
+    Q2["工具全局一把抓（步骤 5 之前）<br/>travel 看得见 general 的待办工具"]
+    Q3["人设硬编码在 switch（步骤 5 之前）<br/>改一句文案要改平台代码"]
 
-    subgraph PLATFORM["平台进程 · 单应用 demo05（端口 8081）"]
-        C["ChatController<br/>POST /demo05/chat<br/>GET /demo05/lines"]
-        S["ChatService<br/>对话编排 · 数据枢纽"]
-        R["ToolRegistryService<br/>线卡盒"]
-        MM["MessageChatMemoryAdvisor<br/>+ ChatConfig 的 ChatMemory"]
-        G["ChatClient<br/>Spring AI 工具框架"]
-        T["工具类 @Tool<br/>TimeTools / AttractionTools<br/>TodoTools / BookSearchTools"]
-        TBL["装配期产出<br/>@Tool 方法 → ToolCallback<br/>线卡 Bean → 只读线表"]
+    U["用户 / 接入方<br/>curl 或前端"]
+    LLM["模型供应商<br/>DeepSeek（OpenAI 兼容）"]
+
+    subgraph ZONE["平台：个人对话机器人平台（demo.demo05 单进程 8081）"]
+        direction TB
+        C["ChatController（步骤 2）<br/>对话入口，只拆包转发"]
+        S["ChatService（步骤 2 起，3/4/5 演化）<br/>对话编排 · 数据枢纽"]
+        M["ChatMemory + 记忆 Advisor（步骤 3）<br/>按 线:会话 分格 · MemoryUtils 拼键"]
+        G["ChatClient（步骤 2）<br/>Spring AI 工具框架 · ChatConfig 装配"]
+        subgraph TOOLG["工具：声明出来，造册管起来"]
+            direction LR
+            T["工具类 @Tool（步骤 4/5/6）<br/>time-query · attraction-search<br/>todo-create · book-search"]
+            R["ToolRegistryService（步骤 5）<br/>线卡盒 · 兼 GET /demo05/lines 出口"]
+        end
     end
 
-    U <-->|"① ▶ 请求体四字段 JSON（HTTP 跨进程）<br/>assistantLine / message / sessionId / enabledTools<br/>◀ SSE 帧：delta 逐段 → Done 空帧"| C
-    C <-->|"② ▶ 四个 Java 入参<br/>◀ Flux ServerSentEvent AgentEvent"| S
-    S <-->|"③ ▶ 线名 → 人设；线名 + 点单 → 工具<br/>◀ 人设 String / 工具回调清单"| R
-    S <-->|"④ ▶ 会话键 travel:s1（MemoryUtils 拼出）<br/>◀ 历史消息；答完整轮写回"| MM
-    S <-->|"⑤ ▶ system 人设 + toolCallbacks 工具 + user 话<br/>◀ Flux 增量文本"| G
-    G <-->|"⑥ ▶ messages + tools[].function<br/>（工具名 / 描述 / 入参 Schema · HTTPS 跨进程）<br/>◀ 工具调用意图 / 增量 token"| L
-    G <-->|"⑦ ▶ 反射执行 @Tool 方法（入参按 Schema 反序列化）<br/>◀ 示意 string 或 JSON（查无数据 → 带指引的异常）"| T
-    TBL -.->|"⑧ 按线名查线表"| R
+    Q1 -. "逼出：按会话键分格存取" .-> M
+    Q2 -. "逼出：线卡声明 + 点单双重过滤" .-> R
+    Q3 -. "逼出：人设搬进线卡，平台零改动" .-> R
 
-    classDef ext fill:#fff3e0,stroke:#e6a23c,stroke-width:2px
-    classDef inner fill:#e8eef7,stroke:#8fa8c8
-    classDef asm fill:#f4f1fb,stroke:#a99bd0,stroke-dasharray:5 3
-    class U,L ext
-    class C,S,R,MM,G,T inner
-    class TBL asm
-    style PLATFORM fill:#f7faff,stroke:#9fb3cc,stroke-width:1.5px
-    linkStyle 0 stroke:#e6a23c,stroke-width:2.5px
-    linkStyle 5 stroke:#e6a23c,stroke-width:2.5px
+    U <-->|"① ▶ 请求体四字段 JSON<br/>assistantLine / message / sessionId / enabledTools<br/>◀ SSE 帧：delta 逐段 + 收尾 Done"| C
+    C <-->|"② ▶ 四个 Java 入参<br/>◀ Flux ServerSentEvent AgentEvent"| S
+    S <-->|"③ ▶ 线名 → 人设；线名 + 点单 → 工具清单"| R
+    S <-->|"④ ▶ 会话键 → 历史消息；答完写回"| M
+    S <-->|"⑤ ▶ system 人设 + tools 工具 + user 话<br/>◀ Flux 增量文本"| G
+    G <-->|"⑥ ▶ messages + tools[].function<br/>◀ 工具调用意图 / 增量 token"| LLM
+    G <-->|"⑦ ▶ 反射执行 @Tool<br/>◀ 示意 string / JSON"| T
+    T -. "装配期：@Tool → ToolCallback（名/描述/Schema）；三张线卡 Bean 入盒" .-> R
+
+    style ZONE fill:#f7f9f4
+    style TOOLG fill:#fdf6e8
+    style Q1 fill:#f5e8e8
+    style Q2 fill:#f5e8e8
+    style Q3 fill:#f5e8e8
 ```
 
-读法：**每个双向箭头都是一条数据交接线，`▶` 是请求方向、`◀` 是返回方向，各自写明这一程真正跑的数据**——图上每个框都对应盘上一个类，每条 `▶/◀` 都能在代码里找到对应的一行调用。①-⑧ 是阅读顺序。
+读这张图抓三处：
 
-- **虚线大框 = 进程边界**：框外只有两样东西——左下的**调用方**和右下的**模型**。仅有的两条"服务之间"通道就是这两条加粗标橙的线（HTTP 进、HTTPS 出）；出了框只能跑 **JSON 线格式**，框内则全是 Java 对象（record / String / `Flux`）。
-- **灰底框 = 进程内组件**；**紫虚线框 = 装配期的一次性产物**（`@Tool` 方法 → `ToolCallback`、三张线卡 Bean → 只读线表），运行期只读不写——这正是"加一条线 = 加一张卡"能成立的底气。
-- **`ChatService` 是数据枢纽**：③④⑤ 三条线从它出去（要人设、要工具、开记忆格、请教模型），答案又都回到它手里，再沿 ① 的 `◀` 方向发回调用方。
-- **两处回环**：⑥⑦ 之间（模型要工具 → 框架执行 → 结果回填 → 再请教模型，可连走好几轮）；④（记忆每轮先读历史、答完成对写回）。
+- **粉框是每个组件的"出生证明"**——记忆格与线卡盒不是规划出来的，是被三处疼逼出来的：失忆逼出"按会话键分格存取"、工具全局一把抓逼出"线卡声明 + 点单双重过滤"、人设硬编码逼出"人设搬进线卡、平台零改动"。
+- **`ChatService` 是全图唯一枢纽**——① 请求进来后，③④⑤ 三条实线从它出去（要人设、要工具、开记忆格、请教模型），答案又都回到它手里，再沿 ① 的 `◀` 方向发回调用方。每条线都写明了 `▶ / ◀` 两程真正跑的数据。
+- **绿框是进程边界，黄框是工具三件套**——框外只有两样东西：左边调用方、右下模型供应商，这两条是仅有的"服务之间"通道（HTTP 进、HTTPS 出），出了框就只能跑 JSON 线格式，框内则全是 Java 对象。`@Tool → ToolCallback`、三张线卡 Bean 入盒这两条虚线是装配期的一次性产物，运行期只读不写——"加一条线 = 加一张卡"的底气就在这。
+- **回环也是数据**：⑥ 走完一程后工具结果会回填进消息、再请教一次模型（一轮对话可连走好几轮）；④ 每轮先读历史、答完成对写回。
 
 一句话收束：**整条链的原始输入只有一份（请求体四字段），其余全是它在各组件手里换形态。**
 
@@ -1475,6 +1482,7 @@ done; echo
 
 - 2026-10-02 接口全景批次（用户指令「每个文档补一张时序图 + 一张数据流转因果图，读完就知道全篇涉及哪些接口、参数、响应体、与哪些组件交互、起什么作用」）：01 篇新增 §1.4「本篇接口与数据流转全景」——① 接口时序图（7 参与者：调用方/ChatController/ChatService/ToolRegistryService/ChatClient 调用链/模型/工具类；三段 = 启动装配期、一次对话全往返、线清单查询；标注 `resolveSystemPrompt`/`resolveTools`/`lineToolNames` 三个方法级调用点与 `resolve(...)` 入参）+ 接口速查表（`POST /demo05/chat`、`GET /demo05/lines`、出站 `chat/completions` 三行：入参字段、出参形态、作用）+ `ChatMemory` 无端点的说明；② 数据流转因果图（**横排 LR**：调用方 → 平台各组件 → 模型 → 回程；组件间一律 `<-->` 双向箭头，每条线写明「去 / 回」两程实际传的数据——请求体四字段 JSON → ChatRequest 四参 → 人设 String / 工具回调清单 → `Flux ServerSentEvent AgentEvent` → `messages + tools[].function` → 工具调用意图 / 增量 token → 示意 string/JSON；跨进程两条线（调用方↔平台 HTTP、平台↔模型 HTTPS）加粗标橙，进程内为灰底；装配期「@Tool 方法 → ToolCallback、三张线卡 Bean → 只读线表」以虚线汇入线表；含 `ChatService` 数据枢纽与两处回环说明）。§定位块补指向 §1.4。技术层零回退：代码块、curl、★标注、验收表、ADR 逐字未动。
 - 2026-10-02 图②返工（用户裁定「数据流转因果图太简陋、要横屏、要能看出数据在服务内部与服务之间怎么流转传递、要兼顾美观」）：v1 竖排 13 节点「数据形态变形链」整体废弃，重做为**横排组件间数据流图**（9 节点 / 8 条双向线 / 2 条跨进程高亮线 / 1 条装配期虚线）；时序图上 `ChatConfig`（ChatClient + ChatMemory 装配）与 `MemoryUtils`（会话键拼装）补进 Note。渲染基线：mermaid@11.13.0 实测 3168×713，`<-->` 双向箭头 marker-start/end 成对已核。
+- 2026-10-02 图②改用 00 篇视觉语言（用户指令「数据流转因果图要使用这个风格」并贴出 [00-需求分析与架构设计 §七个包各管什么] 的风格样例）：对齐该图五项约定——① **节点标签 = `名称（出现时点）<br/>一句话职责 · 职责`**（如 `ChatController（步骤 2）<br/>对话入口，只拆包转发`），组件覆盖 `ChatController/ChatService/ChatMemory+记忆 Advisor/ChatClient/工具类 @Tool/ToolRegistryService`，路由与工具名收进节点标签；② **分区 subgraph + `style` 上色**：`ZONE[平台…]` → `fill:#f7f9f4`、嵌套 `TOOLG[工具：声明出来，造册管起来]` → `fill:#fdf6e8`，痛点节点 → `fill:#f5e8e8`；③ **痛点 → 组件用 `-. "逼出：..." .->` 虚线因果边**（失忆→记忆格、工具全局一把抓→线卡盒、人设硬编码→线卡），即 00 篇「虚线因果边是每个模块的出生证明」的口径；④ 出入合并为 `<-->` 双向线（`▶` 进 / `◀` 回），去掉原「⑧ 长回程边」；⑤ 读法段由"虚线大框/灰底/紫虚线"改写为"粉框=出生证明 / ChatService=唯一枢纽 / 绿框=进程边界、黄框=工具三件套"。方向仍取 `flowchart LR`（实测 2528×865，约 2.9:1 横向；同题 `flowchart TB` 实测 2513×1486 过方，已弃）。
 - 2026-10-02 图②精修（用户裁定「继续修改，更好看、结构更清晰、中间描述更好看」）：① 加**进程边界虚线大框**（`subgraph PLATFORM["平台进程 · 单应用 demo05（端口 8081）"]`）——框外只剩调用方与模型，一眼分出"服务之间/服务内部"；② 边标签由 `去：/回：` 改为 `① ▶ / ◀` 编号 + 方向符号（①-⑧ 即阅读顺序），跨进程两条仍加粗标橙并在标签内注明 `（HTTP 跨进程）/（HTTPS 跨进程）`；③ 调用方与模型改圆角 `(["..."])` 区别于组件方块；④ 配色分层——橙边=跨进程、蓝底=进程内组件、紫虚线=装配期产物、`style PLATFORM` 给边界框；⑤ `linkStyle` 索引随边序重排修正为 0/5（原误指 0/6）；⑥ `ChatController` 节点补两条真实路由、工具类节点补四个工具组名。读法段同步改写。渲染基线 3168×713（约 4.4:1，宽屏友好）。
 - 2026-10-02 案例素材本土化（用户指令「检查并修改案例与 mock 数据，使用中国特色案例」）：示意景点库由日本素材（东京/浅草寺 4.6、东京/明治神宫 4.5、大阪/大阪城 4.4）换为中国素材（北京/故宫博物院 4.6、北京/八达岭长城 4.5、西安/秦始皇兵马俑 4.4）；逐处同步 `@ToolParam` 示例城市（东京→北京）、查无此城异常收录范围（东京、大阪→北京、西安）、正文引述该异常、curl ②（查北京 + `grep -c 故宫`）、curl ③ 未收录反例（巴黎→东京，明确「示意库只收录国内两城」+ 预期「北京」「西安」）。评分数字与断言结构逐字保留（4.6/4.5/4.4，4.5 分数线语义不变），技术层零回退。
 - 2026-10-02 工具层架构重构（用户裁定「工具直接返回 mock string/JSON、零三方组件；@Tool 声明式才是企业标准形态；不写做完就要删的冗余代码」）：① 9 步→7 步——步骤 4/5/6 的助手线宿主（AssistantToolController/AssistantToolService）、线声明 record（AssistantDefinition + Tr/Ge/RdAssistantDefinition + JsonSchemas）、注册端点（ToolhubController）、远程回调（RemoteToolCallback）、@HttpExchange 客户端（AssistantToolClient/ToolhubClient 及两份 Config）、公共自注册（AssistantPublishService）整体移出本篇（注册制/远程回调机制归 04 篇工具服务化，届时引入即为拆分本体、不再有废弃脚手架）；② 工具改 @Tool 声明式（TimeTools/AttractionTools/TodoTools/BookSearchTools 落 `tools/`，MethodToolCallbackProvider 装配，javap 实证 `@Tool(name/description)`、`@ToolParam(required/description)`、`ChatClientRequestSpec.tools(Object...)/toolCallbacks(List)`、`MethodToolCallbackProvider.toolObjects(...)`、`DefaultToolExecutionExceptionProcessor` 错误回模型）；③ 线卡制：AssistantLine 契约（一次建满）+ Tr/Ge/RdAssistantConfig 装配 + ToolRegistryService 线卡盒（resolveSystemPrompt/resolveTools 双重过滤）+ LineController 可观察出口；④ 工具 mock 化：attraction-search 去 SQL 化（入参 sql→city、示意景点库按城市过滤、查无抛可行动异常自纠）、todo-create/book-search 保持 mock、TimeTools 零依赖样例；⑤ 实码对齐（实码事实源）：契约落 `common/content/` 一类型一文件（AgentEvent 普通接口 + TokenDelta/Done）、装配集中 `common/config/ChatConfig`（ChatClient+ChatMemory）、会话键 `common/utils/MemoryUtils` 静态工具、controller 路由 `/demo05`+`/chat` 两段、ChatService 参数序与 SSE builder 形态跟实码、ChatRequest 字段序跟实码；事件契约一次建满（Done 当步消费）；⑥ 全部 curl/预期输出/验收表/自测/痛点/§1 推演与全景图随新架构重写；变更后结构自检与 mermaid 审计 0 发现。
