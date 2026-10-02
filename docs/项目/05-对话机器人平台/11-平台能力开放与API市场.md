@@ -1,6 +1,6 @@
-# 项目 05：对话机器人平台 — 11-中台能力开放与 API 市场
+# 项目 05：对话机器人平台 — 11-平台能力开放与 API 市场
 
-> **定位**：中台从"三业务线定制承接"转向"能力商品化"——业务线**自助接入**（声明式配置 + SDK 风格客户端，接入周期从两周压到一天）、能力**目录化**（API 市场：有什么能力、SLA 几级、怎么计费、评分如何）、对外**受控开放**（开放网关：API Key / 短期开放凭证双轨）。v3 的注册中心、v6 的配额归因在本迭代被重新组装成"市场"。本篇遵循全项目「学习态」口径（[00-需求分析与架构设计 §3.1]）：生产态的双新增（独立进程 **open-gateway** + 独立依赖 jar **agent-sdk**）在学习态落为**同一个 `demo.demo05` 工程里的 `open/` 包**（组件级一级包，包内 `controller/` + `filter/` + `registry/` + `accessor/` + `catalog/` + `service/` + `config/` 功能目录一级平铺，按**"类名后缀定目录"的包组织约定**分两层组织：第一层固定后缀即目录——`*Service` 收 `service/`（编排主类 `OpenCapabilityService` + 凭证签发 `OpenCredentialService`）、`*Registry` 收 `registry/`（`AccessorRegistry`）、`*Filter` 收 `filter/`（`ApiKeyAuthWebFilter`）；第二层非固定后缀角色类按语义域聚合——`accessor/`（身份 `Accessor`）、`catalog/`（市场货架 `CapabilityCard` + `CapabilityDirectory`）。同进程 8081，路由 `/demo05/open/**`）与 **assistant 包新增的 `Hr` 前缀 SDK 风格客户端类**（平铺进既有功能目录并新增 `client/`/`credential/`/`properties/` 角色目录：门面 `RcOpenAgentClient` 落 `client/`、续期器 `RcCredentialRefresher` 落 `credential/`、声明式配置 `RcSdkProperties` 落 `properties/`，与 Tr/Ge/Rd 同一前缀纪律；生产态 = 独立 jar agent-sdk，学习态不造 jar，自动装配机制完整讲解见步骤 5）。**SDK 门面 / 凭证续期 / SLA 策略 / 开放网关鉴权代码完整可手写（一行不省略）**；OAuth 轨保留概念讲解并按铁律 0 标注（本地仓库未下载相关 jar，不得写成真实 API）。
+> **定位**：平台从"三助手线定制承接"转向"能力商品化"——助手线**自助接入**（声明式配置 + SDK 风格客户端，接入周期从两周压到一天）、能力**目录化**（API 市场：有什么能力、SLA 几级、怎么计费、评分如何）、对外**受控开放**（开放网关：API Key / 短期开放凭证双轨）。v3 的注册中心、v6 的配额归因在本迭代被重新组装成"市场"。本篇遵循全项目「学习态」口径（[00-需求分析与架构设计 §3.1]）：生产态的双新增（独立进程 **open-gateway** + 独立依赖 jar **agent-sdk**）在学习态落为**同一个 `demo.demo05` 工程里的 `open/` 包**（组件级一级包，包内 `controller/` + `filter/` + `registry/` + `accessor/` + `catalog/` + `service/` + `config/` 功能目录一级平铺，按**"类名后缀定目录"的包组织约定**分两层组织：第一层固定后缀即目录——`*Service` 收 `service/`（编排主类 `OpenCapabilityService` + 凭证签发 `OpenCredentialService`）、`*Registry` 收 `registry/`（`AccessorRegistry`）、`*Filter` 收 `filter/`（`ApiKeyAuthWebFilter`）；第二层非固定后缀角色类按语义域聚合——`accessor/`（身份 `Accessor`）、`catalog/`（市场货架 `CapabilityCard` + `CapabilityDirectory`）。同进程 8081，路由 `/demo05/open/**`）与 **assistant 包新增的 `Rc` 前缀 SDK 风格客户端类**（平铺进既有功能目录并新增 `client/`/`credential/`/`properties/` 角色目录：门面 `RcOpenAgentClient` 落 `client/`、续期器 `RcCredentialRefresher` 落 `credential/`、声明式配置 `RcSdkProperties` 落 `properties/`，与 Tr/Ge/Rd 同一前缀纪律；生产态 = 独立 jar agent-sdk，学习态不造 jar，自动装配机制完整讲解见步骤 5）。**SDK 门面 / 凭证续期 / SLA 策略 / 开放网关鉴权代码完整可手写（一行不省略）**；OAuth 轨保留概念讲解并按铁律 0 标注（本地仓库未下载相关 jar，不得写成真实 API）。
 >
 > **本篇组织 = 步骤流**：7 个步骤，每步一小段代码（单块 ≤50 行）+ `✅ 立即验证`（完整 curl / 日志 grep + 预期输出原文 + 一行失败排查）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现；已有类的增量演化（如 `AccessorRegistry` 随轨道逐次加方法）都显式标注"本步新增"。**跨"微服务"包通信一律 HTTP**（open → toolhub/gateway/platform 全部走对方 controller 端点，消费方用声明式 `@HttpExchange` 客户端接口 + 镜像 record，包间零 Java 依赖）。
 >
@@ -10,23 +10,23 @@
 
 ## 1. 需求与上一版痛点（四问）
 
-v10 一句话：中台开张——能力摆上货架、接入改成自助、对外开放装上门禁。四问照例先答：
+v10 一句话：平台开张——能力摆上货架、接入改成自助、对外开放装上门禁。四问照例先答：
 
 | 问 | 答 |
 |----|----|
-| **新增了什么需求** | 5 条新业务线（HR/法务/供应链/营销/行政）**自助**接入中台；能力有公开目录（搜得到、看得到 SLA 与价格）；调用方按 SLA 分级获得差异化保障；外部合作伙伴（供应商/经销商系统）经**受控通道**使用部分能力 |
-| **影响了哪些模块** | 新增 `open/` 包（能力目录 + 开放网关 + 接入方治理，生产态 = 独立进程 open-gateway）与 assistant 包新增 `Hr` 前缀类（首条"自助接入"试点线，平铺进既有 controller/service/config 功能目录并按角色新增 `client/`（门面 `RcOpenAgentClient`）/`credential/`（续期器 `RcCredentialRefresher`）/`properties/`（声明式配置 `RcSdkProperties`），生产态 = 业务侧依赖 jar agent-sdk）；`controlplane` 包增补 SLA 分级三件（SlaTier / SlaPolicy 落新增 `sla/` 策略角色目录，MarketPolicyController 进既有 controller/ 目录）；`platform`、`toolhub`、`gateway` **零改动**——开放网关是新增入口，经 HTTP 复用既有能力；控制面 prompt 部分不变（能力市场只卖"入口"，不卖 Prompt 资产） |
-| **架构如何演进** | 中台入口从"内网直连 + 人肉对接"演进为"SDK 声明式 + 目录自助 + 开放网关分级鉴权"；治理对象从"业务线"泛化为"接入方"（内部业务线 + 外部合作伙伴同一模型） |
-| **上一版痛点是什么** | 接入靠中台 3 人团队人肉对接（每线两周起）；能力没有目录——新业务线不知道 order-query 能不能用、怎么用；无 SLA 承诺——故障时"谁先恢复"靠喊；对外没有受控通道，合作伙伴要走"内网穿透+共享 Key"的野路子 |
+| **新增了什么需求** | 5 个新助手（旅行攻略/日常记账/法务查询/健身打卡/学习督工）**自助**接入平台；能力有公开目录（搜得到、看得到 SLA 与价格）；调用方按 SLA 分级获得差异化保障；朋友的系统（rc 菜谱 bot 等）经**受控通道**使用部分能力 |
+| **影响了哪些模块** | 新增 `open/` 包（能力目录 + 开放网关 + 接入方治理，生产态 = 独立进程 open-gateway）与 assistant 包新增 `Rc` 前缀类（首条"自助接入"试点线，平铺进既有 controller/service/config 功能目录并按角色新增 `client/`（门面 `RcOpenAgentClient`）/`credential/`（续期器 `RcCredentialRefresher`）/`properties/`（声明式配置 `RcSdkProperties`），生产态 = 业务侧依赖 jar agent-sdk）；`controlplane` 包增补 SLA 分级三件（SlaTier / SlaPolicy 落新增 `sla/` 策略角色目录，MarketPolicyController 进既有 controller/ 目录）；`platform`、`toolhub`、`gateway` **零改动**——开放网关是新增入口，经 HTTP 复用既有能力；控制面 prompt 部分不变（能力市场只卖"入口"，不卖 Prompt 资产） |
+| **架构如何演进** | 平台入口从"内网直连 + 人肉对接"演进为"SDK 声明式 + 目录自助 + 开放网关分级鉴权"；治理对象从"助手线"泛化为"接入方"（内部助手线 + 外部朋友接入同一模型） |
+| **上一版痛点是什么** | 接入靠人肉对接（每个一周起）；能力没有目录——新助手线不知道 todo-query 能不能用、怎么用；无 SLA 承诺——故障时"谁先恢复"靠喊；对外没有受控通道，合作伙伴要走"内网穿透+共享 Key"的野路子 |
 
 | v9 痛点 | 本次迭代对策（落点 = 步骤） |
 |---------|-------------|
-| 接入周期两周起、中台团队成瓶颈 | SDK 风格客户端：声明式配置 + 凭证自动续期，一天自助接入（步骤 4-5） |
+| 接入周期一周起、人肉对接成瓶颈 | SDK 风格客户端：声明式配置 + 凭证自动续期，一天自助接入（步骤 4-5） |
 | 能力不可见、重复问询 | 能力目录：市场货架视图（能力/SLA/价格/评分，步骤 2） |
 | 无 SLA 承诺、故障互相扯皮 | 金/银/铜三级 SLA，映射到资源保障策略（步骤 6） |
-| 对外开放无受控通道 | 开放网关：API Key（简单场景）+ 短期开放凭证（内部业务线）（步骤 1/3/4） |
+| 对外开放无受控通道 | 开放网关：API Key（简单场景）+ 短期开放凭证（内部助手线）（步骤 1/3/4） |
 
-**先答三问（整个 open 包）**：①它是干什么的？——中台的"前台"：把 v2-v9 沉淀的能力（对话/工具/检索）包装成**可被发现的商品**（目录）、**可被自助消费的商品**（SDK 风格客户端）、**可被受控售卖的商品**（开放网关鉴权与配额）。②为什么此刻才需要？——v9 之前中台只有 3 条"亲生"业务线，接不接入、怎么接入都是中台团队和业务团队一对一谈判的事，"商品化"没有对象；v9 之后能力分层（任务档位）、成本可归因（计量）、工具有目录（注册中心），商品化的**原材料**才齐了。③为什么是"网关 + SDK"两个东西？——因为接入方有两类且诉求相反：内部业务线要的是**开发体验**（一份配置、一个门面类就能用），外部合作伙伴要的是**安全边界**（不能进内网、只能调订阅的能力、密钥可单点吊销）。一个组件同时讨好两类人必然两头不讨好，所以拆成 SDK 风格客户端（对内体验）与开放网关（对外边界），生产态它们甚至不在同一信任域里。
+**先答三问（整个 open 包）**：①它是干什么的？——平台的"前台"：把 v2-v9 沉淀的能力（对话/工具/检索）包装成**可被发现的商品**（目录）、**可被自助消费的商品**（SDK 风格客户端）、**可被受控售卖的商品**（开放网关鉴权与配额）。②为什么此刻才需要？——v9 之前平台只有 3 条"亲生"助手线，接不接入、怎么接入都是平台团队和业务团队一对一谈判的事，"商品化"没有对象；v9 之后能力分层（任务档位）、成本可归因（计量）、工具有目录（注册中心），商品化的**原材料**才齐了。③为什么是"网关 + SDK"两个东西？——因为接入方有两类且诉求相反：内部助手线要的是**开发体验**（一份配置、一个门面类就能用），外部合作伙伴要的是**安全边界**（不能进内网、只能调订阅的能力、密钥可单点吊销）。一个组件同时讨好两类人必然两头不讨好，所以拆成 SDK 风格客户端（对内体验）与开放网关（对外边界），生产态它们甚至不在同一信任域里。
 
 ### 1.1 本节核对（四问）
 
@@ -35,12 +35,12 @@ v10 一句话：中台开张——能力摆上货架、接入改成自助、对�
 
 ## 2. 开放架构全景（学习态）
 
-**原理先行——为什么开放网关是"新增入口"而不是改造 llm-gateway**：先亮结论——开放语义装不进薄网关的编制，另起新门、不改旧门。llm-gateway 的存在意义是"数据面薄网关"（[02-LLM网关独立.md §3] 的边界纪律：鉴权、计量、路由三件事，不做语义）。而"开放语义"要处理的是另一族问题：鉴权形态不同（API Key/开放凭证对外，短期凭证对内）、配额口径不同（开放配额按接入方而非业务线）、审计深度不同（对外审计要求可追溯到具体合作伙伴合同）。把开放语义塞进 llm-gateway，薄网关立刻变厚——每一层安全边界都应该有自己的门。所以 open 包是**新增的第二道门**，它鉴权之后**以内网身份**复用既有能力：替接入方向 [02-LLM网关独立.md 步骤 4] 的凭证端点换取内部短期凭证，再带着凭证把对话透传给 `/demo05/chat`（[06-多助手隔离与资源治理.md 步骤 2] 的受信头链路原样复用，ns 归因到 mappedLine）。
+**原理先行——为什么开放网关是"新增入口"而不是改造 llm-gateway**：先亮结论——开放语义装不进薄网关的编制，另起新门、不改旧门。llm-gateway 的存在意义是"数据面薄网关"（[02-LLM网关独立.md §3] 的边界纪律：鉴权、计量、路由三件事，不做语义）。而"开放语义"要处理的是另一族问题：鉴权形态不同（API Key/开放凭证对外，短期凭证对内）、配额口径不同（开放配额按接入方而非助手线）、审计深度不同（对外审计要求可追溯到具体合作伙伴合同）。把开放语义塞进 llm-gateway，薄网关立刻变厚——每一层安全边界都应该有自己的门。所以 open 包是**新增的第二道门**，它鉴权之后**以内网身份**复用既有能力：替接入方向 [02-LLM网关独立.md 步骤 4] 的凭证端点换取内部短期凭证，再带着凭证把对话透传给 `/demo05/chat`（[06-多助手隔离与资源治理.md 步骤 2] 的受信头链路原样复用，ns 归因到 mappedLine）。
 
 ```mermaid
 flowchart TB
     subgraph OUTER["接入方（生产态 = 独立进程/外部系统）"]
-        HR["assistant 包 Rc 前缀类（示意接入方）<br/>client/ 门面 + credential/ 续期器"]
+        RC["assistant 包 Rc 前缀类（示意接入方）<br/>client/ 门面 + credential/ 续期器"]
         PART["合作伙伴系统（外部）"]
     end
     subgraph APP["demo.demo05 单应用（学习态，端口 8081）"]
@@ -49,7 +49,7 @@ flowchart TB
             SVC["service/<br/>开放网关执行体<br/>订阅/目录校验 + 凭证交换 + 透传"]
             DIR["catalog/<br/>能力目录<br/>卡片 + 评分"]
         end
-        subgraph INNER["中台既有能力（02-08 包，零改动）"]
+        subgraph INNER["平台既有能力（02-08 包，零改动）"]
             TOOLS["toolhub<br/>GET /demo05/toolhub/tools/{id}"]
             CHAT["platform<br/>POST /demo05/chat（SSE）"]
             GW["gateway<br/>POST /demo05/gateway/credentials"]
@@ -58,7 +58,7 @@ flowchart TB
     end
 
     PART -->|"公网 + X-Api-Key"| FILTER
-    HR -->|"Bearer 开放凭证<br/>（SDK 风格客户端走 HTTP）"| FILTER
+    RC -->|"Bearer 开放凭证<br/>（SDK 风格客户端走 HTTP）"| FILTER
     FILTER -->|"验身份→Reactor Context"| SVC
     SVC -->|"TOOL 型存在性判定"| TOOLS
     SVC -->|"凭证换凭证（Token Exchange）<br/>Bearer 内部凭证 + SSE 透传"| CHAT
@@ -77,7 +77,7 @@ flowchart TB
 | 生产态元素 | 学习态等价物 | 为什么等价 |
 |-----------|-------------|-----------|
 | open-gateway 独立进程（公网入口，独立端口） | `open/` 包（同进程 8081，`/demo05/open/**` 路径） | 包边界 + WebFilter 路径门槛 = 进程边界的预切割线；生产态整包搬出即可 |
-| agent-sdk 独立依赖 jar（业务方 pom 引入） | assistant 包 `client/`（门面）+ `credential/`（续期器）+ `properties/`（声明式配置）里的 SDK 风格客户端三件套（`Hr` 前缀类平铺） | SDK 的本质 = "门面 + 凭证续期 + 声明式配置"，三件都在 hr 线（Rc 前缀类）名下完整演练；jar 化的自动装配机制（@AutoConfiguration + imports 文件）保留完整讲解与「生产态升级」（步骤 5），学习态不造 jar |
+| agent-sdk 独立依赖 jar（业务方 pom 引入） | assistant 包 `client/`（门面）+ `credential/`（续期器）+ `properties/`（声明式配置）里的 SDK 风格客户端三件套（`Rc` 前缀类平铺） | SDK 的本质 = "门面 + 凭证续期 + 声明式配置"，三件都在 rc 线（Rc 前缀类）名下完整演练；jar 化的自动装配机制（@AutoConfiguration + imports 文件）保留完整讲解与「生产态升级」（步骤 5），学习态不造 jar |
 | 开放网关与 SDK 分进程（SDK 走公网/内网 HTTP） | 学习态同为 localhost:8081 自调用（HTTP 形态不变） | 调用协议线上就是 HTTP；拆分只改部署物，代码零改动（与 ToolRegistryService"01 篇进程内、04 篇 HTTP 目录客户端"同一范式的 HTTP 版） |
 | 密钥表由 policy-service 下发、加密存储 | `open/config/` 启动种子（环境变量注入） | 登记动作的学习态等价物；密钥同样不落明文（硬性规则 9） |
 | 开放凭证由 policy-service 签发/验签 | `OpenCredentialService` 自包含 HMAC（密钥与 v2 网关同源） | 跨包零 Java 依赖铁律下不 import gateway 类：凭证格式（`accessorId.expiry.signature`）、HMAC 密钥（`GATEWAY_CREDENTIAL_SECRET`）、TTL（15 分钟）三样全部与 v2 同源——"复用凭证链"复用的是**协议与密钥**，不是 Java 类 |
@@ -117,12 +117,12 @@ demo.demo05
 │   │   ├── GatewayCredentialClient.java     # 步骤 3：凭证签发接口（open → gateway，镜像 record 随接口走）
 │   │   └── PlatformChatClient.java          # 步骤 3：平台对话 SSE 接口（open → platform，@RequestHeader 带凭证）
 │   └── config/                              # 第一层：本包装配（每"微服务"包自带 config，无根级组装根）
-│       ├── OpenAccessConfig.java            # 步骤 1：接入方登记种子（partner-x）→ 4 整方法替换追加 hr 登记
+│       ├── OpenAccessConfig.java            # 步骤 1：接入方登记种子（partner-x）→ 4 整方法替换追加 rc 登记
 │       ├── OpenCatalogConfig.java           # 步骤 2：目录上架种子（7 张卡）+ 观测示意值注入
 │       └── OpenClientConfig.java            # 步骤 3：三个客户端接口集中装配（WebClientAdapter，唯一知道对端在哪）
-├── assistant/                                # 业务线包（Tr/Ge/Rd 声明类 + 公共宿主已有，Rc 前缀类本篇平铺进既有功能目录——不建 hr 子包）
-│   ├── controller/                          # 第一层：业务线 HTTP 壳（Tr/Ge/Rd 无独立 Controller——公共宿主 AssistantToolController 泛化承接；hr 走 SDK 门面才需专属薄壳，/demo05/assistant/hr/**）
-│   │   └── RcAssistantController.java       # 步骤 5：hr 薄壳（chat/catalog）→ 7 类内追加 feedback
+├── assistant/                                # 助手线包（Tr/Ge/Rd 声明类 + 公共宿主已有，Rc 前缀类本篇平铺进既有功能目录——不建 rc 子包）
+│   ├── controller/                          # 第一层：助手线 HTTP 壳（Tr/Ge/Rd 无独立 Controller——公共宿主 AssistantToolController 泛化承接；rc 走 SDK 门面才需专属薄壳，/demo05/assistant/rc/**）
+│   │   └── RcAssistantController.java       # 步骤 5：rc 薄壳（chat/catalog）→ 7 类内追加 feedback
 │   ├── client/                              # 第一层：*Client 固定后缀即目录——SDK 门面 + 跨包声明式 HTTP 接口（@HttpExchange）
 │   │   ├── RcOpenAgentClient.java           # 步骤 5：门面主体（chat/catalog/启动自检）→ 7 类内追加 feedback（HTTP 细节已下沉 OpenGatewayApi）
 │   │   ├── OpenGatewayApi.java              # 步骤 5：开放网关对话/目录声明式接口（SSE 流直通）
@@ -131,10 +131,10 @@ demo.demo05
 │   │   └── RcCredentialRefresher.java       # 步骤 4：10 分钟主动换证（daemon 调度线程 + AtomicReference 原子替换）
 │   ├── properties/                          # 第一层：*Properties 固定后缀即目录——声明式接入配置
 │   │   └── RcSdkProperties.java             # 步骤 4：声明式接入配置 record（demo05.assistant.rc.sdk.*，紧凑构造器缺省归一）
-│   ├── service/                             # 第一层：公共宿主编排类（AssistantToolService/AssistantPublishService，[01-最小Demo搭建.md] 建；本篇 Hr 类零改动、不进此目录）
+│   ├── service/                             # 第一层：公共宿主编排类（AssistantToolService/AssistantPublishService，[01-最小Demo搭建.md] 建；本篇 Rc 类零改动、不进此目录）
 │   └── config/                              # 第一层：本包装配
 │       ├── RcSdkConfig.java                 # 步骤 4：@EnableConfigurationProperties 启用声明式配置绑定
-│       ├── OpenGatewayClientConfig.java     # 步骤 5：对话/目录客户端装配（WebClientAdapter，HR_OPEN_BASE_URL 可配）
+│       ├── OpenGatewayClientConfig.java     # 步骤 5：对话/目录客户端装配（WebClientAdapter，RC_OPEN_BASE_URL 可配）
 │       └── OpenCredentialClientConfig.java  # 步骤 4：换证客户端装配（RestClientAdapter 同步）
 └── controlplane/                            # 控制面包（03 篇建的组件级一级包，本篇增补 SLA 分级三件）
     ├── sla/                                 # 第二层·SLA 策略域：SLA 三档与映射策略（把档位翻译成既有机制参数）
@@ -145,7 +145,7 @@ demo.demo05
         └── MarketPolicyController.java      # 步骤 6：SLA 参数巡检 + 容量压力开关（/demo05/controlplane/policy/**）
 ```
 
-**运行基线**（单应用、端口 8081、单 profile `demo05`；前四个变量 02 篇起即需，`DEMO05_HR_ACCESSOR_KEY` 步骤 4 才用）：
+**运行基线**（单应用、端口 8081、单 profile `demo05`；前四个变量 02 篇起即需，`DEMO05_RC_ACCESSOR_KEY` 步骤 4 才用）：
 
 ```sh
 export DEEPSEEK_API_KEY=sk-xxx
@@ -158,7 +158,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=demo05
 ---
 ### 步骤 1：开放之门——接入方登记与 API Key 鉴权过滤器
 
-**为什么（先答"为什么是双轨"）**：接入方两类、信任域两重：内部业务线（SDK 轨）在内网，拿**长期密钥换 15 分钟短期开放凭证**（步骤 4 建，泄漏窗口有界）；外部合作伙伴（HTTP 轨）在公网，拿**长期有效的 API Key**（简单、可单点吊销；泄漏风险用"只存哈希 + 即时吊销"对冲，吊销治理面在步骤 6）。两轨的鉴权强度、凭证形态、吊销语义都不同，但**下游数据路径只有一条**（验身份 → 校验订阅 → 映射命名空间 → 透传会话编排，步骤 3）——双轨只发生在"身份从哪来"，不发生在"身份来了之后怎么办"。
+**为什么（先答"为什么是双轨"）**：接入方两类、信任域两重：内部助手线（SDK 轨）在内网，拿**长期密钥换 15 分钟短期开放凭证**（步骤 4 建，泄漏窗口有界）；外部合作伙伴（HTTP 轨）在公网，拿**长期有效的 API Key**（简单、可单点吊销；泄漏风险用"只存哈希 + 即时吊销"对冲，吊销治理面在步骤 6）。两轨的鉴权强度、凭证形态、吊销语义都不同，但**下游数据路径只有一条**（验身份 → 校验订阅 → 映射命名空间 → 透传会话编排，步骤 3）——双轨只发生在"身份从哪来"，不发生在"身份来了之后怎么办"。
 
 **为什么第一道门是过滤器（三问）**：①`Accessor` 是"接入方身份"的不可变载体（身份、订阅集、映射命名空间、长期密钥哈希），`AccessorRegistry` 是双钥匙（API Key、长期密钥）的登记表，`ApiKeyAuthWebFilter` 拦下所有 `/demo05/open/**` 请求：无 Key/伪造 Key 一律 401，有效 Key 则把身份放进 Reactor Context 放行。
 
@@ -249,8 +249,8 @@ import java.util.List;
 /** 接入方身份（学习态内存登记；生产态身份/密钥表由 policy-service 下发并加密存储）。 */
 public record Accessor(
         String accessorId,                  // 全局唯一："rc" | "partner-x"
-        String partner,                     // 外部合作伙伴名称；内部业务线为空串
-        String mappedLine,                  // 映射的内部命名空间："rc"（自有）/ "cs"（合作方挂靠既有线）
+        String partner,                     // 外部合作伙伴名称；内部助手线为空串
+        String mappedLine,                  // 映射的内部命名空间："rc"（自有）/ "general"（合作方挂靠既有线）
         List<String> allowedCapabilities,   // 订阅的能力（能力目录 capability id）
         String longTermKeyHash              // sha256(长期密钥)——明文密钥永不进内存表
 ) {
@@ -333,7 +333,7 @@ import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
 
-/** 接入方登记种子（学习态的"policy 下发密钥表"等价物）；hr 登记步骤 4 增量。 */
+/** 接入方登记种子（学习态的"policy 下发密钥表"等价物）；rc 登记步骤 4 增量。 */
 @Component
 public class OpenAccessConfig {
 
@@ -353,9 +353,9 @@ public class OpenAccessConfig {
         String partnerKey = System.getenv("DEMO05_PARTNER_API_KEY");
         // 有密钥才登记：空配置 = 该接入方不存在（而非登记一个空身份）
         if (partnerKey != null) {
-            // 订阅集 = 可声明能力上限：chat + order-query（步骤 3 探针③的订单对话依赖 order-query 在订阅内）
-            registry.register(new Accessor("partner-x", "供应商X", "cs",
-                    List.of("agent.chat", "order-query"), ""), partnerKey, partnerKey);
+            // 订阅集 = 可声明能力上限：chat + todo-query（步骤 3 探针③的待办对话依赖 todo-query 在订阅内）
+            registry.register(new Accessor("partner-x", "供应商X", "general",
+                    List.of("agent.chat", "todo-query"), ""), partnerKey, partnerKey);
         } else {
             // 告警不炸：无密钥应用照常启动（开放轨缺席是可观测状态，不阻塞其他能力）
             LOG.warn("未配置 DEMO05_PARTNER_API_KEY：partner-x 接入方未登记（开放 HTTP 轨不可用）");
@@ -381,7 +381,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/noth
 
 # ④ 有效 Key + 伪造内部受信头 → 仍 404（伪造头已被剥除，不产生任何效果）
 curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/nothing" \
-  -H "X-Api-Key: ${DEMO05_PARTNER_API_KEY}" -H "X-Agent-Ns: hr"
+  -H "X-Api-Key: ${DEMO05_PARTNER_API_KEY}" -H "X-Agent-Ns: rc"
 # 预期输出：404
 ```
 
@@ -440,9 +440,9 @@ import java.util.List;
 
 /** 能力卡：目录的基本单元（对话能力/工具能力/检索能力统一编目，ADR-031）。 */
 public record CapabilityCard(
-        String capabilityId,        // "agent.chat" | "order-query" | "recipe-qa"
+        String capabilityId,        // "agent.chat" | "todo-query" | "recipe-qa"
         CapabilityType type,        // CHAT / TOOL / RETRIEVAL
-        String servedBy,            // 内部提供方："cs" | "km" | "da"（能力归属的命名空间/工具组）
+        String servedBy,            // 内部提供方："general" | "reading" | "travel"（能力归属的命名空间/工具组）
         String description,         // 面向接入方的说明（市场展示）
         String documentationUrl,    // 接入文档
         String defaultSla,          // 目录默认 SLA 档名（"GOLD"/"SILVER"/"BRONZE"，与 policy 包 SLA 三档同词表）
@@ -592,7 +592,7 @@ public interface ToolhubProbeClient {
 - **errorRate/trend30d 是"观测输入"不是本类计算**——学习态由 config 注入示意值并显式标注，生产态来自 v5 观测聚合；把"计算"与"来源"分开，切换数据源时零改动。满意度本步固定为默认值，评分回写（滚动均值）步骤 7 才登场。
 - **`seed`/`refreshStats` 刻意留在实现类、不设接口**：装配特权收在目录实现类内部，消费者（open 包 config）跨目录 import 实现类直接注入——没有"接口小拆分缝"的需求就没有接口。
 
-`demo/demo05/open/config/OpenCatalogConfig.java`（目录上架种子——open 包 config 的第二项装配职责。7 张卡对齐既有工具组：cs 的 order-tools/km 的 km-tools/da 的 sql-tools，与 [04-工具服务化与注册中心.md 步骤 1a/4] 的注册种子同名）：
+`demo/demo05/open/config/OpenCatalogConfig.java`（目录上架种子——open 包 config 的第二项装配职责。7 张卡对齐既有工具组：general 的 todo-tools/reading 的 book-tools/travel 的 attraction-tools，与 [04-工具服务化与注册中心.md 步骤 1a/4] 的注册种子同名）：
 
 ```java
 package demo.demo05.open.config;
@@ -623,49 +623,49 @@ public class OpenCatalogConfig {
         // 7 张卡与 04 篇注册种子同名：市场货架 = 注册中心工具组的商品化视图（同一批工具的两个视角）
         // Map.of 上限 10 键值对：7 张卡恰好放得下，第 8 张起换 Map.ofEntries
         directory.seed(Map.of(
-                // CHAT 型：servedBy = 编排所在业务线；SILVER = 默认 SLA 档（步骤 6 起可被订阅覆盖）
+                // CHAT 型：servedBy = 编排所在助手线；SILVER = 默认 SLA 档（步骤 6 起可被订阅覆盖）
                 "agent.chat", new CapabilityDirectory.CardMeta(
-                        CapabilityCard.CapabilityType.CHAT, "cs",
-                        "多业务线对话入口（含工具编排）",   // 货架文案面向接入方，不是内部注释
+                        CapabilityCard.CapabilityType.CHAT, "general",
+                        "多助手线对话入口（含工具编排）",   // 货架文案面向接入方，不是内部注释
                         "https://docs.internal/capabilities/agent-chat", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 8.0))),
-                // TOOL 型：servedBy = 工具注册的业务线（在不在货运行时查 toolhub，此处不判）
-                "order-query", new CapabilityDirectory.CardMeta(
-                        CapabilityCard.CapabilityType.TOOL, "cs",
-                        "订单查询（客服线共享工具组）",
-                        "https://docs.internal/capabilities/order-query", "SILVER",
+                // TOOL 型：servedBy = 工具注册的助手线（在不在货运行时查 toolhub，此处不判）
+                "todo-query", new CapabilityDirectory.CardMeta(
+                        CapabilityCard.CapabilityType.TOOL, "general",
+                        "待办查询（general 线共享工具组）",
+                        "https://docs.internal/capabilities/todo-query", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 2.0))),
-                "ticket-create", new CapabilityDirectory.CardMeta(   // 0.01/次 = 高频小动作定价（调用量最大、单价最低）
-                        CapabilityCard.CapabilityType.TOOL, "cs",
-                        "客服工单创建",
-                        "https://docs.internal/capabilities/ticket-create", "SILVER",
+                "todo-create", new CapabilityDirectory.CardMeta(   // 0.01/次 = 高频小动作定价（调用量最大、单价最低）
+                        CapabilityCard.CapabilityType.TOOL, "general",
+                        "待办创建",
+                        "https://docs.internal/capabilities/todo-create", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("次", 0.01))),
                 // RETRIEVAL 型：编目概念（对话编排间接消费，不直接变工具参数）
-                "doc-search", new CapabilityDirectory.CardMeta(
-                        CapabilityCard.CapabilityType.RETRIEVAL, "km",
-                        "内部文档检索",
-                        "https://docs.internal/capabilities/doc-search", "SILVER",
+                "book-search", new CapabilityDirectory.CardMeta(
+                        CapabilityCard.CapabilityType.RETRIEVAL, "reading",
+                        "书摘笔记检索",
+                        "https://docs.internal/capabilities/book-search", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次检索", 1.5))),
 ```
 
 `demo/demo05/open/config/OpenCatalogConfig.java`（同文件下半：种子的后三张卡 + 观测示意值注入）：
 
 ```java
-                // hr 线借 km 检索能力上架：servedBy 是能力宿主线，不是消费线（能力与业务线解耦）
+                // rc 线的检索能力直接上架：servedBy 是能力宿主线，不是消费线（能力与助手线解耦）
                 "recipe-qa", new CapabilityDirectory.CardMeta(
-                        CapabilityCard.CapabilityType.RETRIEVAL, "km",
-                        "HR 政策问答（知识线检索能力打包）",
-                        "https://docs.internal/capabilities/hr-policy-qa", "SILVER",
+                        CapabilityCard.CapabilityType.RETRIEVAL, "reading",
+                        "菜谱问答（rc 线检索能力打包）",
+                        "https://docs.internal/capabilities/rc-policy-qa", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次问答", 3.0))),
                 // 12.0 千次 = 数据类能力最贵档：定价反映 SQL 上下文组装与审批成本（成本归因对账见 v6）
-                "sql-query", new CapabilityDirectory.CardMeta(
-                        CapabilityCard.CapabilityType.TOOL, "da",
-                        "只读 SQL 查询（SQL 工具组）",
-                        "https://docs.internal/capabilities/sql-query", "SILVER",
+                "attraction-search", new CapabilityDirectory.CardMeta(
+                        CapabilityCard.CapabilityType.TOOL, "travel",
+                        "只读 SQL 查询（attraction 工具组）",
+                        "https://docs.internal/capabilities/attraction-search", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 12.0))),
                 // 1.0 千次 = 元数据查询最便宜档：价格梯度本身是市场的产品决策
                 "schema-describe", new CapabilityDirectory.CardMeta(
-                        CapabilityCard.CapabilityType.TOOL, "da",
+                        CapabilityCard.CapabilityType.TOOL, "travel",
                         "数据表结构查询",
                         "https://docs.internal/capabilities/schema-describe", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 1.0)))
@@ -674,9 +674,9 @@ public class OpenCatalogConfig {
         // 只覆盖 4 个代表能力：未列出的能力取 0/0 默认（toCard 的 getOrDefault 兜底）
         directory.refreshStats(Map.of(
                 "agent.chat", new CapabilityDirectory.MarketStats(0.006, 0.02),   // 0.006 = 0.6% 错误率（失败调用/总调用）
-                "order-query", new CapabilityDirectory.MarketStats(0.003, 0.05),   // trend30d 带符号：正值 = 调用上升趋势
+                "todo-query", new CapabilityDirectory.MarketStats(0.003, 0.05),   // trend30d 带符号：正值 = 调用上升趋势
                 "recipe-qa", new CapabilityDirectory.MarketStats(0.008, -0.01),   // 唯一负趋势示意：trend30d 是带符号的 30 天变化率
-                "sql-query", new CapabilityDirectory.MarketStats(0.012, 0.00)
+                "attraction-search", new CapabilityDirectory.MarketStats(0.012, 0.00)
         ));
     }
 }
@@ -692,13 +692,13 @@ curl -s "http://localhost:8081/demo05/open/catalog" -H "X-Api-Key: ${DEMO05_PART
 预期输出（7 张卡全集；`curl -s` 原始输出为单行 JSON，下为按卡片拆行的阅读形态，字段逐字一致；顺序随哈希桶序不保证，集合一致即可）：
 
 ```json
-[{"capabilityId":"agent.chat","type":"CHAT","servedBy":"cs","description":"多业务线对话入口（含工具编排）","documentationUrl":"https://docs.internal/capabilities/agent-chat","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":8.0}],"score":{"satisfaction":4.2,"errorRate":0.006,"trend30d":0.02}},
- {"capabilityId":"order-query","type":"TOOL","servedBy":"cs","description":"订单查询（客服线共享工具组）","documentationUrl":"https://docs.internal/capabilities/order-query","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":2.0}],"score":{"satisfaction":4.2,"errorRate":0.003,"trend30d":0.05}},
- {"capabilityId":"ticket-create","type":"TOOL","servedBy":"cs","description":"客服工单创建","documentationUrl":"https://docs.internal/capabilities/ticket-create","defaultSla":"SILVER","pricing":[{"unit":"次","internalTransferPrice":0.01}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}},
- {"capabilityId":"doc-search","type":"RETRIEVAL","servedBy":"km","description":"内部文档检索","documentationUrl":"https://docs.internal/capabilities/doc-search","defaultSla":"SILVER","pricing":[{"unit":"千次检索","internalTransferPrice":1.5}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}},
- {"capabilityId":"recipe-qa","type":"RETRIEVAL","servedBy":"km","description":"HR 政策问答（知识线检索能力打包）","documentationUrl":"https://docs.internal/capabilities/hr-policy-qa","defaultSla":"SILVER","pricing":[{"unit":"千次问答","internalTransferPrice":3.0}],"score":{"satisfaction":4.2,"errorRate":0.008,"trend30d":-0.01}},
- {"capabilityId":"sql-query","type":"TOOL","servedBy":"da","description":"只读 SQL 查询（SQL 工具组）","documentationUrl":"https://docs.internal/capabilities/sql-query","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":12.0}],"score":{"satisfaction":4.2,"errorRate":0.012,"trend30d":0.0}},
- {"capabilityId":"schema-describe","type":"TOOL","servedBy":"da","description":"数据表结构查询","documentationUrl":"https://docs.internal/capabilities/schema-describe","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":1.0}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}}]
+[{"capabilityId":"agent.chat","type":"CHAT","servedBy":"general","description":"多助手线对话入口（含工具编排）","documentationUrl":"https://docs.internal/capabilities/agent-chat","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":8.0}],"score":{"satisfaction":4.2,"errorRate":0.006,"trend30d":0.02}},
+ {"capabilityId":"todo-query","type":"TOOL","servedBy":"general","description":"待办查询（general 线共享工具组）","documentationUrl":"https://docs.internal/capabilities/todo-query","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":2.0}],"score":{"satisfaction":4.2,"errorRate":0.003,"trend30d":0.05}},
+ {"capabilityId":"todo-create","type":"TOOL","servedBy":"general","description":"待办创建","documentationUrl":"https://docs.internal/capabilities/todo-create","defaultSla":"SILVER","pricing":[{"unit":"次","internalTransferPrice":0.01}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}},
+ {"capabilityId":"book-search","type":"RETRIEVAL","servedBy":"reading","description":"书摘笔记检索","documentationUrl":"https://docs.internal/capabilities/book-search","defaultSla":"SILVER","pricing":[{"unit":"千次检索","internalTransferPrice":1.5}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}},
+ {"capabilityId":"recipe-qa","type":"RETRIEVAL","servedBy":"rc","description":"菜谱问答（rc 线检索能力打包）","documentationUrl":"https://docs.internal/capabilities/rc-policy-qa","defaultSla":"SILVER","pricing":[{"unit":"千次问答","internalTransferPrice":3.0}],"score":{"satisfaction":4.2,"errorRate":0.008,"trend30d":-0.01}},
+ {"capabilityId":"attraction-search","type":"TOOL","servedBy":"travel","description":"只读 SQL 查询（attraction 工具组）","documentationUrl":"https://docs.internal/capabilities/attraction-search","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":12.0}],"score":{"satisfaction":4.2,"errorRate":0.012,"trend30d":0.0}},
+ {"capabilityId":"schema-describe","type":"TOOL","servedBy":"travel","description":"数据表结构查询","documentationUrl":"https://docs.internal/capabilities/schema-describe","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":1.0}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}}]
 ```
 
 巡检形态（卡片数 + 货架四要素非空校验，§4 回归复用）：
@@ -927,7 +927,7 @@ public interface GatewayCredentialClient {
     /** 镜像三件套之三：字段与被调方契约逐字对齐（不 import 对方类）。 */
     record GatewayCredential(String value, long expiresAt) {}
 
-    /** 以管理密钥换一条业务线内部短期凭证（Token Exchange 的换取半程）。 */
+    /** 以管理密钥换一条助手线内部短期凭证（Token Exchange 的换取半程）。 */
     @PostExchange("/demo05/gateway/credentials")
     Mono<GatewayCredential> issue(@RequestBody CredentialIssueRequest request);
 }
@@ -1018,7 +1018,7 @@ public class OpenClientConfig {
 ```
 
 **关键点解读**：
-- **会话键带接入方前缀**（`accessorId + ":" + sessionId`）：内部 `ChatService` 的会话键是 `ns:sessionId`（[06-多助手隔离与资源治理.md 步骤 1]），partner-x 与 cs 线自己共用 `cs:` 命名空间时不加前缀必串会话——开放层的改写让隔离不依赖内部契约变更。
+- **会话键带接入方前缀**（`accessorId + ":" + sessionId`）：内部 `ChatService` 的会话键是 `ns:sessionId`（[06-多助手隔离与资源治理.md 步骤 1]），partner-x 与 general 线自己共用 `general:` 命名空间时不加前缀必串会话——开放层的改写让隔离不依赖内部契约变更。
 - **SSE 载荷不解析**：`bodyToFlux(ServerSentEvent<String>)` 拿到的 data 就是 `{"delta":"..."}` 原始文本，原样透传给调用方——开放网关是协议转发层，强类型解析既多余又把 open 包焊死在 `AgentEvent` 的 Java 类型上（那正是跨包 Java 依赖的变体）。
 - **每次对话签发一次内部凭证**：签发是本地 HMAC 计算（HTTP 自调用，无网络开销），15 分钟 TTL 每次新签最简单且不引入缓存失效问题；生产态换独立进程后此处加凭证缓存（TTL 内复用），接口不变。
 
@@ -1039,25 +1039,25 @@ public class OpenClientConfig {
 # ① 无 X-Api-Key → 401
 curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo05/open/v1/agent/chat" \
   -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-p1","userId":"u1","message":"查订单","capabilities":["agent.chat","order-query"]}'
+  -d '{"sessionId":"s-p1","userId":"u1","message":"查待办","capabilities":["agent.chat","todo-query"]}'
 # 预期输出：401
 
 # ② 伪造 Key → 401
 curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo05/open/v1/agent/chat" \
   -H "X-Api-Key: wrong-key" -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-p1","userId":"u1","message":"查订单","capabilities":["agent.chat","order-query"]}'
+  -d '{"sessionId":"s-p1","userId":"u1","message":"查待办","capabilities":["agent.chat","todo-query"]}'
 # 预期输出：401
 
 # ③ 有效 Key + 伪造内部头 → 200 且 SSE 正常（伪造头被剥除，身份按登记表还原）
 curl -N -X POST "http://localhost:8081/demo05/open/v1/agent/chat" \
-  -H "X-Api-Key: ${DEMO05_PARTNER_API_KEY}" -H "X-Agent-Ns: hr" \
+  -H "X-Api-Key: ${DEMO05_PARTNER_API_KEY}" -H "X-Agent-Ns: rc" \
   -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-p1","userId":"u1","message":"查一下订单状态","capabilities":["agent.chat","order-query"]}'
+  -d '{"sessionId":"s-p1","userId":"u1","message":"查一下待办状态","capabilities":["agent.chat","todo-query"]}'
 # 预期（SSE 流，delta 内容因模型而异）：
 # data:{"delta":"您"}
-# data:{"delta":"的订单"}
+# data:{"delta":"的待办"}
 # data:{"delta":"状态是…"}
-# 且 cs 线系统提示词生效（mappedLine=cs，而非伪造头声称的 hr）
+# 且 general 线系统提示词生效（mappedLine=general，而非伪造头声称的 rc）
 
 # ④ 有效 Key + 未订阅能力 → 403（市场只卖订阅内的能力）
 curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo05/open/v1/agent/chat" \
@@ -1066,11 +1066,11 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo05/o
 # 预期输出：403
 ```
 
-失败排查：③中伪造头生效（hr 线系统提示词出现）→ 内部头未被剥除（受信头纪律破坏，查 `ApiKeyAuthWebFilter` 剥除顺序是否在鉴权之前）；④返回 200 → 订阅校验漏做；③ 500 且日志有 401 回包 → `GATEWAY_ADMIN_KEY` 与 02 篇网关凭证端点校验值不一致（凭证交换被拒，逐字核对环境变量）；总耗时明显高于直连 `/demo05/chat` → 正常（首次调用含模型首 token 延迟，属模型侧而非网关侧）。
+失败排查：③中伪造头生效（rc 线系统提示词出现）→ 内部头未被剥除（受信头纪律破坏，查 `ApiKeyAuthWebFilter` 剥除顺序是否在鉴权之前）；④返回 200 → 订阅校验漏做；③ 500 且日志有 401 回包 → `GATEWAY_ADMIN_KEY` 与 02 篇网关凭证端点校验值不一致（凭证交换被拒，逐字核对环境变量）；总耗时明显高于直连 `/demo05/chat` → 正常（首次调用含模型首 token 延迟，属模型侧而非网关侧）。
 ---
 ### 步骤 4：开放凭证签发与自动续期（SDK 轨的地基）
 
-**为什么（三问）**：①`OpenCredentialService` 把"长期密钥"换成一个 15 分钟 TTL 的 HMAC 短期开放凭证（格式 `accessorId.expiry.signature`），过滤器凭它认出 SDK 轨身份；hr 线的 `RcCredentialRefresher`（SDK 风格客户端的第一个组件）让业务代码**永远接触不到"过期凭证"这个概念**——它在 10 分钟处主动换新。②为什么此刻需要？——内部业务线（SDK 轨）从公网语义里借道 `/demo05/open/**`，必须持可验签的短期凭证；步骤 5 的门面消费的正是这两个组件。③为什么这么写？——**签名密钥、凭证格式、TTL 三样全部与 v2 网关凭证链同源**（同一个 `GATEWAY_CREDENTIAL_SECRET`、同一种 HMAC-SHA256、同为 15 分钟，ADR-007/ADR-033）——但**不 import gateway 包的任何类**（跨包零 Java 依赖铁律）：`OpenCredentialService` 是 open 包内的自包含最小实现，"复用凭证链"复用的是**协议与密钥**，不是 Java 类；生产态签发/验签收口到 policy-service 或独立 open-gateway 进程，代码形态不变。
+**为什么（三问）**：①`OpenCredentialService` 把"长期密钥"换成一个 15 分钟 TTL 的 HMAC 短期开放凭证（格式 `accessorId.expiry.signature`），过滤器凭它认出 SDK 轨身份；rc 线的 `RcCredentialRefresher`（SDK 风格客户端的第一个组件）让业务代码**永远接触不到"过期凭证"这个概念**——它在 10 分钟处主动换新。②为什么此刻需要？——内部助手线（SDK 轨）从公网语义里借道 `/demo05/open/**`，必须持可验签的短期凭证；步骤 5 的门面消费的正是这两个组件。③为什么这么写？——**签名密钥、凭证格式、TTL 三样全部与 v2 网关凭证链同源**（同一个 `GATEWAY_CREDENTIAL_SECRET`、同一种 HMAC-SHA256、同为 15 分钟，ADR-007/ADR-033）——但**不 import gateway 包的任何类**（跨包零 Java 依赖铁律）：`OpenCredentialService` 是 open 包内的自包含最小实现，"复用凭证链"复用的是**协议与密钥**，不是 Java 类；生产态签发/验签收口到 policy-service 或独立 open-gateway 进程，代码形态不变。
 
 换证入口先行——`OpenCredentialController`（SDK 轨的长期密钥换证 HTTP 面）。它委托的 `OpenCredentialService` 还不存在——红着，下一步补。
 
@@ -1301,7 +1301,7 @@ public class ApiKeyAuthWebFilter implements WebFilter {
             return chain.filter(cleanExchange)
                     .contextWrite(ctx -> ctx.put(Accessor.CONTEXT_KEY, byKey.get()));
         }
-        // ② 开放凭证轨（内部业务线 SDK）：验签 → 还原 accessorId → 查登记表
+        // ② 开放凭证轨（内部助手线 SDK）：验签 → 还原 accessorId → 查登记表
         Optional<Accessor> byCredential = credentials
                 .verify(bearerToken(cleanExchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION)))
                 .flatMap(registry::byId);   // 验签得 id 再查表：verify 只信签名，身份以登记表为准
@@ -1335,35 +1335,35 @@ public class ApiKeyAuthWebFilter implements WebFilter {
 }
 ```
 
-`demo/demo05/open/config/OpenAccessConfig.java` 的 `seedAccessors()` 方法**整方法替换为**（追加 hr 登记——**长期密钥轨**的种子；注意 hr 的 API Key 与长期密钥学习态同源演示，生产态两者独立签发）：
+`demo/demo05/open/config/OpenAccessConfig.java` 的 `seedAccessors()` 方法**整方法替换为**（追加 rc 登记——**长期密钥轨**的种子；注意 rc 的 API Key 与长期密钥学习态同源演示，生产态两者独立签发）：
 
 ```java
     @PostConstruct
-    void seedAccessors() {   // ★ 本步修改：原仅 partner-x 登记（步骤 1 版）——追加 hr 的长期密钥轨登记
+    void seedAccessors() {   // ★ 本步修改：原仅 partner-x 登记（步骤 1 版）——追加 rc 的长期密钥轨登记
         String partnerKey = System.getenv("DEMO05_PARTNER_API_KEY");
         if (partnerKey != null) {
-            // 订阅集 = 可声明能力上限：chat + order-query（步骤 3 探针③的订单对话依赖 order-query 在订阅内）
-            registry.register(new Accessor("partner-x", "供应商X", "cs",
-                    List.of("agent.chat", "order-query"), ""), partnerKey, partnerKey);
+            // 订阅集 = 可声明能力上限：chat + todo-query（步骤 3 探针③的待办对话依赖 todo-query 在订阅内）
+            registry.register(new Accessor("partner-x", "供应商X", "general",
+                    List.of("agent.chat", "todo-query"), ""), partnerKey, partnerKey);
         } else {
             LOG.warn("未配置 DEMO05_PARTNER_API_KEY：partner-x 接入方未登记（开放 HTTP 轨不可用）");
         }
-        String hrKey = System.getenv("DEMO05_HR_ACCESSOR_KEY");   // ★ 本步新增：hr 登记（SDK 轨种子）
+        String hrKey = System.getenv("DEMO05_RC_ACCESSOR_KEY");   // ★ 本步新增：rc 登记（SDK 轨种子）
         if (hrKey != null) {
-            // 第二参空串 = 不走 API Key 轨：hr 是内部业务线，只走 SDK 凭证轨
+            // 第二参空串 = 不走 API Key 轨：rc 是内部助手线，只走 SDK 凭证轨
             registry.register(new Accessor("rc", "", "rc",
-                    List.of("agent.chat", "order-query", "recipe-qa"), ""),
+                    List.of("agent.chat", "todo-query", "recipe-qa"), ""),
                     hrKey, hrKey);   // 学习态演示：长期密钥与 API Key 同源；生产态两者独立签发
         } else {
             // 与 partner 同纪律：缺配置告警不炸（SDK 轨缺席可观测）
-            LOG.warn("未配置 DEMO05_HR_ACCESSOR_KEY：hr 接入方未登记（SDK 轨不可用）");
+            LOG.warn("未配置 DEMO05_RC_ACCESSOR_KEY：rc 接入方未登记（SDK 轨不可用）");
         }
     }
 ```
 
-hr 线的 SDK 风格客户端从这里开始（类平铺在 assistant 包的功能目录、用 `Hr` 前缀与 Tr/Ge/Rd 区分——门面 `RcOpenAgentClient` 以 `Client` 固定后缀落 `client/`，续期器 `RcCredentialRefresher` 按"凭证续期"角色落 `credential/`，声明式配置 `RcSdkProperties` 以 `Properties` 后缀落 `properties/`；**不 import open 包任何类**，全部契约用本包镜像 record，这就是"接入方与中台之间只有 JSON 契约"的代码证据）：
+rc 线的 SDK 风格客户端从这里开始（类平铺在 assistant 包的功能目录、用 `Rc` 前缀与 Tr/Ge/Rd 区分——门面 `RcOpenAgentClient` 以 `Client` 固定后缀落 `client/`，续期器 `RcCredentialRefresher` 按"凭证续期"角色落 `credential/`，声明式配置 `RcSdkProperties` 以 `Properties` 后缀落 `properties/`；**不 import open 包任何类**，全部契约用本包镜像 record，这就是"接入方与平台之间只有 JSON 契约"的代码证据）：
 
-`demo/demo05/assistant/properties/RcSdkProperties.java`（声明式接入配置——**这就是 hr 线"全部的接入代码"的配置面**。record 的**紧凑构造器**在字段赋值前运行，是属性类做"缺省归一"的最佳位置：一处归一 vs 消费方 N 处防御，构造完成即合法）：
+`demo/demo05/assistant/properties/RcSdkProperties.java`（声明式接入配置——**这就是 rc 线"全部的接入代码"的配置面**。record 的**紧凑构造器**在字段赋值前运行，是属性类做"缺省归一"的最佳位置：一处归一 vs 消费方 N 处防御，构造完成即合法）：
 
 ```java
 package demo.demo05.assistant.properties;
@@ -1389,7 +1389,7 @@ public record RcSdkProperties(
 }
 ```
 
-`demo/demo05/assistant/credential/RcCredentialRefresher.java`（上半：凭证自动续期——15 分钟 TTL 的前 2/3 处主动换新。它是"凭证续期"角色而非编排，按功能目录角色细分落独立目录 `credential/`（`Hr` 前缀保留，与业务线平铺纪律一致；`RcSdkProperties` 落 `properties/`，本类跨目录 import 它）。换证走声明式接口 `OpenCredentialApi`（同步 `RestClientAdapter` 装配），调用只出现在**启动主线程**（构造期首签）与 **SDK 守护线程**（定时续期），两类线程都不是 WebFlux EventLoop——"EventLoop 禁 block"铁律的边界论证：禁的是事件循环线程上的阻塞调用，不是所有后台线程）。**可观察出口**（后台组件没有 HTTP 面，结构化日志行就是它的接口——铁律六之一形态②）：首签成功打一行 `INFO`、续期成功打一行 `DEBUG`：
+`demo/demo05/assistant/credential/RcCredentialRefresher.java`（上半：凭证自动续期——15 分钟 TTL 的前 2/3 处主动换新。它是"凭证续期"角色而非编排，按功能目录角色细分落独立目录 `credential/`（`Rc` 前缀保留，与助手线平铺纪律一致；`RcSdkProperties` 落 `properties/`，本类跨目录 import 它）。换证走声明式接口 `OpenCredentialApi`（同步 `RestClientAdapter` 装配），调用只出现在**启动主线程**（构造期首签）与 **SDK 守护线程**（定时续期），两类线程都不是 WebFlux EventLoop——"EventLoop 禁 block"铁律的边界论证：禁的是事件循环线程上的阻塞调用，不是所有后台线程）。**可观察出口**（后台组件没有 HTTP 面，结构化日志行就是它的接口——铁律六之一形态②）：首签成功打一行 `INFO`、续期成功打一行 `DEBUG`：
 
 ```java
 package demo.demo05.assistant.credential;
@@ -1473,7 +1473,7 @@ public class RcCredentialRefresher {
     /** 单线程守护调度器：SDK 内部唯一的后台线程；daemon 不阻塞 JVM 退出。 */
     private static final ScheduledExecutorService REFRESHER =
             Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "hr-sdk-credential-refresher");
+                Thread t = new Thread(r, "rc-sdk-credential-refresher");
                 t.setDaemon(true);
                 return t;
             });
@@ -1489,7 +1489,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.service.annotation.PostExchange;
 
 /**
- * 开放凭证客户端：业务线 SDK → open 包换证端点的声明式 HTTP 接口。
+ * 开放凭证客户端：助手线 SDK → open 包换证端点的声明式 HTTP 接口。
  * 同步返回——消费方在启动主线程与守护线程调用（EventLoop 禁 block 的边界：禁的是事件循环，不是后台线程）。
  */
 public interface OpenCredentialApi {
@@ -1535,7 +1535,7 @@ public class OpenCredentialClientConfig {
 }
 ```
 
-`demo/demo05/assistant/config/RcSdkConfig.java`（hr 线自己的 config：启用声明式配置绑定。生产态这一步由 agent-sdk jar 的自动装配替代——步骤 5「生产态升级」）：
+`demo/demo05/assistant/config/RcSdkConfig.java`（rc 线自己的 config：启用声明式配置绑定。生产态这一步由 agent-sdk jar 的自动装配替代——步骤 5「生产态升级」）：
 
 ```java
 package demo.demo05.assistant.config;
@@ -1545,63 +1545,63 @@ import demo.demo05.assistant.properties.RcSdkProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
-/** hr 线 SDK 客户端装配：声明式配置绑定（生产态 = agent-sdk jar 的 @AutoConfiguration）。 */
+/** rc 线 SDK 客户端装配：声明式配置绑定（生产态 = agent-sdk jar 的 @AutoConfiguration）。 */
 @Configuration
 @EnableConfigurationProperties(RcSdkProperties.class)   // 显式启用绑定：学习态手开，生产态 jar 自动装配自带
 public class RcSdkConfig {
 }
 ```
 
-`src/main/resources/application-demo05.yaml` **追加**（v10 增量：hr 线声明式接入。`long-term-key` 默认空串——未配置时启动不炸，走 fail-safe 告警）：
+`src/main/resources/application-demo05.yaml` **追加**（v10 增量：rc 线声明式接入。`long-term-key` 默认空串——未配置时启动不炸，走 fail-safe 告警）：
 
 ```yaml
 demo05:
   assistant:
-    hr:
+    rc:
       sdk:
-        accessor-id: hr                       # 接入方身份（对应开放网关登记的 accessorId）
-        long-term-key: ${DEMO05_HR_ACCESSOR_KEY:}   # 长期密钥（换证用，非调用凭证）
+        accessor-id: rc                       # 接入方身份（对应开放网关登记的 accessorId）
+        long-term-key: ${DEMO05_RC_ACCESSOR_KEY:}   # 长期密钥（换证用，非调用凭证）
         capabilities:                         # 声明使用的能力（对应能力目录 capability id）
           - id: agent.chat
           - id: recipe-qa
-          - id: order-query
+          - id: todo-query
 ```
 
-**✅ 立即验证**（`export DEMO05_HR_ACCESSOR_KEY=hr-ltk-2026` 后重启应用——SDK 轨不走人工 curl，本步的观察出口是启动日志）：
+**✅ 立即验证**（`export DEMO05_RC_ACCESSOR_KEY=rc-ltk-2026` 后重启应用——SDK 轨不走人工 curl，本步的观察出口是启动日志）：
 
 ```bash
 # 启动日志中出现（成功路径——INFO 行）：
-#   开放凭证已签发 accessorId=hr expiresAt=1725513600000
+#   开放凭证已签发 accessorId=rc expiresAt=1725513600000
 # 且不出现「首次凭证签发失败」。expiresAt 减当前时间 ≈ 900000 毫秒（15 分钟 TTL）
 ```
 
 对照实验（fail-safe：缺密钥不炸启动）：
 
 ```bash
-unset DEMO05_HR_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=demo05
+unset DEMO05_RC_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=demo05
 # 预期：应用照常启动（yaml 默认空串 + 登记跳过 + 签发失败仅 WARN），日志出现两条告警——
-#   未配置 DEMO05_HR_ACCESSOR_KEY：hr 接入方未登记（SDK 轨不可用）
+#   未配置 DEMO05_RC_ACCESSOR_KEY：rc 接入方未登记（SDK 轨不可用）
 #   首次凭证签发失败（10 分钟后自动重试）: 接入方未登记或长期密钥错误
 # 演练后重新 export 并重启，恢复成功路径。
 ```
 
-失败排查：无「开放凭证已签发」且无 WARN → 装配没生效（`@Component`/`@EnableConfigurationProperties` 缺失或启动类不在 `demo.demo05` 包根）；签发一直失败但 hr 已登记 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`OpenCredentialService` 构造期直接启动失败，见不到 WARN）或与 02 篇网关不一致；日志报 401 → 换证请求的长期密钥与登记值不一致（环境变量逐字核对）。
+失败排查：无「开放凭证已签发」且无 WARN → 装配没生效（`@Component`/`@EnableConfigurationProperties` 缺失或启动类不在 `demo.demo05` 包根）；签发一直失败但 rc 已登记 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`OpenCredentialService` 构造期直接启动失败，见不到 WARN）或与 02 篇网关不一致；日志报 401 → 换证请求的长期密钥与登记值不一致（环境变量逐字核对）。
 ---
-### 步骤 5：SDK 风格客户端门面——hr 线一天自助接入
+### 步骤 5：SDK 风格客户端门面——rc 线一天自助接入
 
 **为什么（原理先行——SDK 凭什么把接入周期从两周压到一天）**：两周去哪了？人肉对接模式下，每一周都耗在"约定"上：端点地址、鉴权方式、请求体字段、事件协议、降级语义……SDK 的做法是**把约定固化成代码**：端点/身份/能力声明收敛为一份配置（`demo05.assistant.rc.sdk.*`，步骤 4），鉴权与续期收敛为一个后台组件（步骤 4 的续期器），调用收敛为一个门面类（本步 `RcOpenAgentClient`）。业务方写的每一行代码都只剩"业务"。门面把三类参数各归其位——**身份**来自配置（accessorId），**凭证**来自续期器（业务方不可见、不可错），**能力集**来自声明（每次对话都带上，网关据此做订阅校验）。业务方调用签名里只有 `(sessionId, userId, message)` 三个业务参数——这就是"SDK 体验"的字面含义。
 
-**先答三问（SDK 风格客户端三件套）**：①它是干什么的？——业务线接入中台的"遥控器"：声明式配置 + 凭证自动续期 + 对话门面。②为什么此刻需要？——痛点是接入靠人肉对接；SDK 把"约定"固化为"代码与配置"，中台团队从对接中解放。③为什么放 assistant 包而不是 `open/` 包？——**消费方在自己包内写 HTTP 客户端**是全项目的跨包纪律（[00-需求分析与架构设计 §8]）：hr 线不 import open 包任何类，三件套全是 assistant 包自己的 `Hr` 前缀类 + 镜像 record（与 Tr/Ge/Rd 前缀平铺同一纪律）。三件套按"类名后缀定目录、非固定后缀按角色归目录"的包组织约定各就各位：门面 `RcOpenAgentClient` 以 `Client` 固定后缀落 `client/`；续期器 `RcCredentialRefresher` 是"凭证续期"角色而非编排，落 `credential/`；配置 `RcSdkProperties` 以 `Properties` 后缀落 `properties/`（Spring Boot 配置属性类的业界目录形态）。生产态它们整体搬进独立 jar `agent-sdk`（任意业务线引依赖即用——三个功能子目录随生产态整体打包，不影响部署物边界），学习态放在接入方所在包内演练全部分层——包边界已能表达"SDK 代码与业务代码是两个发布物"。
+**先答三问（SDK 风格客户端三件套）**：①它是干什么的？——助手线接入平台的"遥控器"：声明式配置 + 凭证自动续期 + 对话门面。②为什么此刻需要？——痛点是接入靠人肉对接；SDK 把"约定"固化为"代码与配置"，平台团队从对接中解放。③为什么放 assistant 包而不是 `open/` 包？——**消费方在自己包内写 HTTP 客户端**是全项目的跨包纪律（[00-需求分析与架构设计 §8]）：rc 线不 import open 包任何类，三件套全是 assistant 包自己的 `Rc` 前缀类 + 镜像 record（与 Tr/Ge/Rd 前缀平铺同一纪律）。三件套按"类名后缀定目录、非固定后缀按角色归目录"的包组织约定各就各位：门面 `RcOpenAgentClient` 以 `Client` 固定后缀落 `client/`；续期器 `RcCredentialRefresher` 是"凭证续期"角色而非编排，落 `credential/`；配置 `RcSdkProperties` 以 `Properties` 后缀落 `properties/`（Spring Boot 配置属性类的业界目录形态）。生产态它们整体搬进独立 jar `agent-sdk`（任意助手线引依赖即用——三个功能子目录随生产态整体打包，不影响部署物边界），学习态放在接入方所在包内演练全部分层——包边界已能表达"SDK 代码与业务代码是两个发布物"。
 
 **自动装配（生产态 jar 化的机制讲解）**是压垮最后一公里的一环：业务方连"创建客户端 Bean"都不用写——引依赖即得门面。这件事在 Spring Boot 里的标准机制是**自动配置类 + 注册文件**：
 
 - **自动配置类**：一个标注 `@AutoConfiguration` 的配置类，用 `@Bean` 方法把门面、续期器、属性类装配成 Bean。它等价于普通 `@Configuration`，只是语义上声明"我是给别的工程用的装配件"。
 - **注册文件**：真正的魔法在 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`——一行一个自动配置类的全限定名。Boot 启动时由 `ImportCandidates.load` 读取这个文件加载装配（这是 Boot 2.7+ 的机制；Boot 2.6 及以前走 `spring.factories` 文件，Boot 3 起该旧机制对自动配置已失效——所以今天只写 imports 文件）。**接入方应用根本不扫描 SDK 的包**，装配照样发生：这就是"引依赖即用"的机制本质。
-- **学习态不造 jar，为什么还要讲**：hr 线的 `RcSdkConfig`（`@Configuration` + `@EnableConfigurationProperties`）与生产态的 `@AutoConfiguration` 是同一件事的两种登记方式——学习态被组件扫描发现，生产态被 imports 文件发现。机制看懂了，jar 化只是"搬文件 + 加一行登记"。
+- **学习态不造 jar，为什么还要讲**：rc 线的 `RcSdkConfig`（`@Configuration` + `@EnableConfigurationProperties`）与生产态的 `@AutoConfiguration` 是同一件事的两种登记方式——学习态被组件扫描发现，生产态被 imports 文件发现。机制看懂了，jar 化只是"搬文件 + 加一行登记"。
 
-入口先行——`RcAssistantController`（hr 线对外的全部 HTTP 面，业务方"全部接入代码"的另一半薄壳）。它依赖的门面 `RcOpenAgentClient` 还不存在——红着，下一步补。
+入口先行——`RcAssistantController`（rc 线对外的全部 HTTP 面，业务方"全部接入代码"的另一半薄壳）。它依赖的门面 `RcOpenAgentClient` 还不存在——红着，下一步补。
 
-`demo/demo05/assistant/controller/RcAssistantController.java`（薄壳——hr 线对外的全部 HTTP 面。只依赖本包 `service/` 门面，与 open 包零 import：拆分时这三件套 + 一个薄壳随 agent-sdk 依赖整体搬走）：
+`demo/demo05/assistant/controller/RcAssistantController.java`（薄壳——rc 线对外的全部 HTTP 面。只依赖本包 `service/` 门面，与 open 包零 import：拆分时这三件套 + 一个薄壳随 agent-sdk 依赖整体搬走）：
 
 ```java
 package demo.demo05.assistant.controller;
@@ -1621,12 +1621,12 @@ import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-/** hr 线助手：经 SDK 风格客户端接入中台（薄壳——拆分时随 agent-sdk 依赖整体搬走）。 */
+/** rc 线助手：经 SDK 风格客户端接入平台（薄壳——拆分时随 agent-sdk 依赖整体搬走）。 */
 @RestController
-@RequestMapping("/demo05/assistant/hr")   // 业务线统一路由前缀（/demo05/assistant/<线>）
+@RequestMapping("/demo05/assistant/rc")   // 助手线统一路由前缀（/demo05/assistant/<线>）
 public class RcAssistantController {
 
-    private final RcOpenAgentClient openAgent;   // 只用本包 service——新业务线的接入形态
+    private final RcOpenAgentClient openAgent;   // 只用本包 service——新助手线的接入形态
 
     public RcAssistantController(RcOpenAgentClient openAgent) {
         this.openAgent = openAgent;
@@ -1638,13 +1638,13 @@ public class RcAssistantController {
         return openAgent.chat(req.sessionId(), req.userId(), req.message());
     }
 
-    /** 目录端点：hr 侧也能自助查货架（市场"搜得到"承诺的接入方视角）。 */
+    /** 目录端点：rc 侧也能自助查货架（市场"搜得到"承诺的接入方视角）。 */
     @GetMapping("/catalog")
     public Mono<List<RcOpenAgentClient.CapabilityCardView>> catalog() {
         return openAgent.catalog();
     }
 
-    /** hr 线自己的请求契约：与 open 包契约解耦（跨包零 Java 依赖）。 */
+    /** rc 线自己的请求契约：与 open 包契约解耦（跨包零 Java 依赖）。 */
     public record ChatRequest(String sessionId, String userId, String message) {}
 }
 ```
@@ -1755,7 +1755,7 @@ public class RcOpenAgentClient {
 }
 ```
 
-`RcOpenAgentClient` 注入的 `OpenGatewayApi` 是业务线 → 开放网关的**声明式接口**——同包 `client/` 目录（record 镜像就在隔壁 `RcOpenAgentClient` 类体内，同包直接可见）；SDK 门面的价值不变（凭证节律/能力转译/自检），HTTP 细节下沉到接口注解。
+`RcOpenAgentClient` 注入的 `OpenGatewayApi` 是助手线 → 开放网关的**声明式接口**——同包 `client/` 目录（record 镜像就在隔壁 `RcOpenAgentClient` 类体内，同包直接可见）；SDK 门面的价值不变（凭证节律/能力转译/自检），HTTP 细节下沉到接口注解。
 
 `demo/demo05/assistant/client/OpenGatewayApi.java`（绿地类）：
 
@@ -1774,7 +1774,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * 开放网关客户端：业务线 SDK → open 包端点的声明式 HTTP 接口。
+ * 开放网关客户端：助手线 SDK → open 包端点的声明式 HTTP 接口。
  * 学习态自环直连；生产态 base-url 走 properties 可配（装配处 @Value）。
  */
 public interface OpenGatewayApi {
@@ -1810,13 +1810,13 @@ import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 /**
  * 开放网关客户端装配：唯一知道"开放网关在哪"的地方。
  * WebClientAdapter 响应式——chat 返回 SSE 流、catalog 挂在自检的响应式链上；
- * HR_OPEN_BASE_URL 可配：学习态零配置回退 loopback，生产态只改配置不改代码。
+ * RC_OPEN_BASE_URL 可配：学习态零配置回退 loopback，生产态只改配置不改代码。
  */
 @Configuration
 public class OpenGatewayClientConfig {
 
     @Bean
-    public OpenGatewayApi openGatewayApi(@Value("${HR_OPEN_BASE_URL:http://localhost:8081}") String baseUrl) {
+    public OpenGatewayApi openGatewayApi(@Value("${RC_OPEN_BASE_URL:http://localhost:8081}") String baseUrl) {
         WebClient webClient = WebClient.builder()
                 .baseUrl(baseUrl)   // 学习态自环 8081；生产态 = 开放网关独立地址（properties 可配）
                 .build();
@@ -1827,39 +1827,39 @@ public class OpenGatewayClientConfig {
 }
 ```
 
-**接入时序**（hr 线视角的"一天"——此刻 SDK 栈完整，回看全景）：
+**接入时序**（rc 线视角的"一天"——此刻 SDK 栈完整，回看全景）：
 
 ```mermaid
 sequenceDiagram
-    participant HR as assistant 包 Rc 前缀类（接入方示意）
+    participant RC as assistant 包 Rc 前缀类（接入方示意）
     participant SDK as assistant SDK 风格客户端（client/ + credential/ + properties/）
     participant OG as open 包（开放网关）
     participant TH as toolhub（注册中心）
     participant GW as gateway（凭证端点）
     participant PL as platform（ChatController）
 
-    Note over HR,SDK: 上午：市场自助（写一份 yaml + 一个薄壳）
-    HR->>SDK: 注入 RcOpenAgentClient（装配即续期器就绪）
+    Note over RC,SDK: 上午：市场自助（写一份 yaml + 一个薄壳）
+    RC->>SDK: 注入 RcOpenAgentClient（装配即续期器就绪）
     SDK->>OG: POST /demo05/open/credentials（长期密钥换证）
     OG->>OG: byLongTermKey 校验 → HMAC 签发
     OG-->>SDK: 开放凭证（15min TTL，此后每 10 分钟续期）
     SDK->>OG: GET /demo05/open/catalog（启动自检）
     OG-->>SDK: 目录校验通过（日志「能力目录校验通过」）
-    Note over HR,PL: 下午：首条对话
-    HR->>SDK: POST /demo05/assistant/hr/chat（业务方只见对话流）
+    Note over RC,PL: 下午：首条对话
+    RC->>SDK: POST /demo05/assistant/rc/chat（业务方只见对话流）
     SDK->>OG: POST /demo05/open/v1/agent/chat（Bearer 开放凭证）
     OG->>TH: TOOL 型能力逐个 GET /demo05/toolhub/tools/{id}
     TH-->>OG: 存在性确认（ADR-031 判定权移交）
     OG->>GW: POST /demo05/gateway/credentials（Token Exchange）
-    GW-->>OG: 内部短期凭证（assistantLine=hr）
+    GW-->>OG: 内部短期凭证（assistantLine=rc）
     OG->>PL: POST /demo05/chat（Bearer 内部凭证 + 接入方前缀会话键）
-    PL-->>OG: SSE 流（ns=hr 受信归因）
+    PL-->>OG: SSE 流（ns=rc 受信归因）
     OG-->>SDK: SSE 原样透传
-    SDK-->>HR: SSE 原样透传
+    SDK-->>RC: SSE 原样透传
 ```
 
 **生产态升级（agent-sdk 独立 jar + SPI 自动装配完整原理）**：
-- **发布形态**：assistant 包 `client/`/`credential/`/`properties/` 里的三件套（`Hr` 前缀类）整体搬入独立工程 `agent-sdk`（三个功能子目录随生产态整体打包，不影响部署物边界；`RcSdkProperties`→`AgentSdkProperties`、`RcCredentialRefresher`→`AgentCredentialRefresher`、`RcOpenAgentClient`→`OpenAgentClient`），`mvn deploy` 到集团仓库；接入方 pom 引依赖即得门面（学习态不造 jar，无需此步）：
+- **发布形态**：assistant 包 `client/`/`credential/`/`properties/` 里的三件套（`Rc` 前缀类）整体搬入独立工程 `agent-sdk`（三个功能子目录随生产态整体打包，不影响部署物边界；`RcSdkProperties`→`AgentSdkProperties`、`RcCredentialRefresher`→`AgentCredentialRefresher`、`RcOpenAgentClient`→`OpenAgentClient`），`mvn deploy` 到私有 Maven 仓库；接入方 pom 引依赖即得门面（学习态不造 jar，无需此步）：
 
 ```xml
 <dependency>
@@ -1879,41 +1879,41 @@ sequenceDiagram
 > | `event: recoverable-error` | 可恢复错误事件家族 | 提示用户"重试"而非重头再来（v8 ADR-026 语义） |
 > | `event: error` | 终态错误事件 | 展示错误 |
 
-> 学习态无需转译：三段链路（hr→open→chat）全是 `Flux<ServerSentEvent<String>>` 同构透传；上表的价值在写真实 jar SDK 时——**线上协议是字符串世界，转译层是 SDK 的防腐层**。
+> 学习态无需转译：三段链路（rc→open→chat）全是 `Flux<ServerSentEvent<String>>` 同构透传；上表的价值在写真实 jar SDK 时——**线上协议是字符串世界，转译层是 SDK 的防腐层**。
 
-**✅ 立即验证**（`export DEMO05_HR_ACCESSOR_KEY=hr-ltk-2026` 已就位、应用重启后——考考 SDK 的成色："一天自助接入"到底是不是吹的）：
+**✅ 立即验证**（`export DEMO05_RC_ACCESSOR_KEY=rc-ltk-2026` 已就位、应用重启后——考考 SDK 的成色："一天自助接入"到底是不是吹的）：
 
 ```bash
-# ① SDK 栈首条对话（hr 线的全部接入代码就是一份 yaml + 一个薄壳）
-curl -N -X POST "http://localhost:8081/demo05/assistant/hr/chat" \
+# ① SDK 栈首条对话（rc 线的全部接入代码就是一份 yaml + 一个薄壳）
+curl -N -X POST "http://localhost:8081/demo05/assistant/rc/chat" \
   -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-hr-1","userId":"emp-42","message":"查一下员工差旅政策"}'
+  -d '{"sessionId":"s-rc-1","userId":"emp-42","message":"查一下员工差旅政策"}'
 # 预期（SSE 流，delta 内容因模型而异）：
 # data:{"delta":"员工"}
 # data:{"delta":"差旅政策…"}
 # recipe-qa / agent.chat 能力被使用
 
 # ② SDK 门面的目录（业务方视角同一货架）
-curl -s "http://localhost:8081/demo05/assistant/hr/catalog" \
+curl -s "http://localhost:8081/demo05/assistant/rc/catalog" \
   | python3 -c "import json,sys; print([c['capabilityId'] for c in json.load(sys.stdin)])"
 # 预期输出（7 个 capabilityId 全集；顺序随哈希桶序不保证，集合一致即可）：
-# ['agent.chat', 'order-query', 'ticket-create', 'doc-search', 'recipe-qa', 'sql-query', 'schema-describe']
+# ['agent.chat', 'todo-query', 'todo-create', 'book-search', 'recipe-qa', 'attraction-search', 'schema-describe']
 
-# ③ 启动日志应出现：能力目录校验通过：[agent.chat, recipe-qa, order-query]
+# ③ 启动日志应出现：能力目录校验通过：[agent.chat, recipe-qa, todo-query]
 ```
 
 fail-fast 实验（配置错误不放过夜）：
 
 ```bash
-# 把 yaml 里 capability id 故意改成 hr.policy 再重启
-# 预期：启动失败，错误信息「声明的能力不在能力目录: [hr.policy]」
+# 把 yaml 里 capability id 故意改成 rc.policy 再重启
+# 预期：启动失败，错误信息「声明的能力不在能力目录: [rc.policy]」
 ```
 
 缺凭证实验（可读错误，不裸栈）：
 
 ```bash
-unset DEMO05_HR_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=demo05
-# 应用启动成功（fail-safe），探针 /demo05/assistant/hr/chat 失败，但错误体可读到
+unset DEMO05_RC_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=demo05
+# 应用启动成功（fail-safe），探针 /demo05/assistant/rc/chat 失败，但错误体可读到
 # 「尚无有效开放凭证（签发失败待重试）——检查接入方登记与长期密钥配置」——指向排查方向，而非模糊 500
 # 演练后重新 export 并重启。
 ```
@@ -1922,7 +1922,7 @@ unset DEMO05_HR_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=d
 ---
 ### 步骤 6：SLA 分级与市场治理面（SLA 参数 / 压力开关 / 密钥吊销）
 
-**为什么（原理先行——SLA 是"映射"不是"隔离"）**：市场承诺了 SLA，就要回答"金/银/铜差别在哪"。ADR-032 的答案是：**SLA 翻译成三组既有机制的参数**——队列优先级（v2 网关排队）、降级顺序（v9 降档链的插入点）、预算保护（v6 配额的守卫参数）——**用治理参数实现分级，而不是用物理资源实现隔离**。金牌的 99.95% 承诺**不要求**专属集群：中台的故障大头在供应商与模型层（v8/v9 的教训），物理隔离的集群救不了供应商级故障，却让成本翻倍、金铜峰谷互补的利用率红利消失。
+**为什么（原理先行——SLA 是"映射"不是"隔离"）**：市场承诺了 SLA，就要回答"金/银/铜差别在哪"。ADR-032 的答案是：**SLA 翻译成三组既有机制的参数**——队列优先级（v2 网关排队）、降级顺序（v9 降档链的插入点）、预算保护（v6 配额的守卫参数）——**用治理参数实现分级，而不是用物理资源实现隔离**。金牌的 99.95% 承诺**不要求**专属集群：平台的故障大头在供应商与模型层（v8/v9 的教训），物理隔离的集群救不了供应商级故障，却让成本翻倍、金铜峰谷互补的利用率红利消失。
 
 | SLA 档 | 可用性承诺 | 资源保障（映射到既有迭代能力） | 被降级顺序 |
 |--------|-----------|------------------------------|-----------|
@@ -2128,19 +2128,19 @@ public class OpenAccessAdminController {
 
 ```bash
 # ① 巡检三档参数（金/银/铜各一次——注意 GOLD 与 BRONZE 的差异位）
-curl -s "http://localhost:8081/demo05/controlplane/policy/market/sla?tier=GOLD&ns=cs"
+curl -s "http://localhost:8081/demo05/controlplane/policy/market/sla?tier=GOLD&ns=general"
 # 预期输出：{"tier":"GOLD","queuePriority":100,"shouldDegradeTier":false,"quotaGuards":{"protected":"true"},"capacityPressure":false}
-curl -s "http://localhost:8081/demo05/controlplane/policy/market/sla?tier=SILVER&ns=cs"
+curl -s "http://localhost:8081/demo05/controlplane/policy/market/sla?tier=SILVER&ns=general"
 # 预期输出：{"tier":"SILVER","queuePriority":50,"shouldDegradeTier":false,"quotaGuards":{},"capacityPressure":false}
-curl -s "http://localhost:8081/demo05/controlplane/policy/market/sla?tier=BRONZE&ns=cs"
+curl -s "http://localhost:8081/demo05/controlplane/policy/market/sla?tier=BRONZE&ns=general"
 # 预期输出：{"tier":"BRONZE","queuePriority":10,"shouldDegradeTier":false,"quotaGuards":{},"capacityPressure":false}
 
 # ② 注入容量压力 → 铜牌先降档，金牌纹丝不动（SLA 分级的核心断言）
 curl -s -X POST "http://localhost:8081/demo05/controlplane/policy/market/sla/pressure/on"
 # 预期输出：{"capacityPressure":true}
-curl -s "http://localhost:8081/demo05/controlplane/policy/market/sla?tier=BRONZE&ns=cs" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['queuePriority'], d['shouldDegradeTier'])"
+curl -s "http://localhost:8081/demo05/controlplane/policy/market/sla?tier=BRONZE&ns=general" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['queuePriority'], d['shouldDegradeTier'])"
 # 预期输出：-10 True（铜牌降为负优先级、进入降档链）
-curl -s "http://localhost:8081/demo05/controlplane/policy/market/sla?tier=GOLD&ns=cs" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['queuePriority'], d['shouldDegradeTier'], d['quotaGuards'])"
+curl -s "http://localhost:8081/demo05/controlplane/policy/market/sla?tier=GOLD&ns=general" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['queuePriority'], d['shouldDegradeTier'], d['quotaGuards'])"
 # 预期输出：100 False {'protected': 'true'}（金牌零降档 + 预算保护）
 
 # ③ 解除压力
@@ -2160,11 +2160,11 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
 ---
 ### 步骤 7：计费计量与评分闭环（市场运营的双引擎）
 
-**为什么（原理先行——计费为什么是"视图"而不是"系统"，ADR-034）**：计量（每次调用记了多少 Token、哪个 ns、哪条能力）在 v2/v6 已经逐笔落账；计费只是**计量 × 价格线的一次聚合投影**。另建计费系统 = 第二套口径，月末对账必然对不上（v6 三方对账纪律的直接推论）。价格线维护在能力卡上（`CapabilityCard.pricing`，步骤 2 已上架），价格调整 = 改卡片元数据，不碰计量链路。开放链路的归因闭环：hr 经开放网关的调用被交换成 `assistantLine=hr` 的内部凭证 → [06-多助手隔离与资源治理.md 步骤 2] 的受信链路注入 `ns=hr` → 计量 tag `assistant_line=hr`——**开放调用在既有计量体系里不留盲区**。
+**为什么（原理先行——计费为什么是"视图"而不是"系统"，ADR-034）**：计量（每次调用记了多少 Token、哪个 ns、哪条能力）在 v2/v6 已经逐笔落账；计费只是**计量 × 价格线的一次聚合投影**。另建计费系统 = 第二套口径，月末对账必然对不上（v6 三方对账纪律的直接推论）。价格线维护在能力卡上（`CapabilityCard.pricing`，步骤 2 已上架），价格调整 = 改卡片元数据，不碰计量链路。开放链路的归因闭环：rc 经开放网关的调用被交换成 `assistantLine=rc` 的内部凭证 → [06-多助手隔离与资源治理.md 步骤 2] 的受信链路注入 `ns=rc` → 计量 tag `assistant_line=rc`——**开放调用在既有计量体系里不留盲区**。
 
 | 运营能力 | 数据来源（复用） | 产出 |
 |---------|----------------|------|
-| 计费 | v2/v6 的 `gen_ai.client.token.usage` 按 ns×能力聚合 × 能力卡价格线（学习态：`curl /actuator/metrics/...` 取数，[05-全链路可观测.md 步骤 5/6]；生产态：Prometheus 聚合月度批处理） | 月度内部转账单（业务线预算 ↔ 中台收入） |
+| 计费 | v2/v6 的 `gen_ai.client.token.usage` 按 ns×能力聚合 × 能力卡价格线（学习态：`curl /actuator/metrics/...` 取数，[05-全链路可观测.md 步骤 5/6]；生产态：Prometheus 聚合月度批处理） | 月度内部转账单（助手线预算 ↔ 平台收入） |
 | 配额 | v6 配额服务（学习态进程内原子扣减；生产态 Redis Lua，见 [06-多助手隔离与资源治理.md §5 生产态升级]）按 SLA 档分级：金牌预扣保护、铜牌共享池 | 超限行为：金牌告警+人工、铜牌自动降档（v9） |
 | 评分 | v5 观测（错误率/P99）+ 调用方点赞点踩反馈（`feedback` 透传链，本步打通） | 能力健康分 → 反哺注册中心健康位（v4 的 deprecating 决策有了数据依据） |
 
@@ -2172,14 +2172,14 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
 
 本步把评分链路从头到尾接通（四处增量演化——每处都是既有类加一个方法）：
 
-沿调用链开写——hr 轨端点 → SDK 门面 → 网关端点 → 目录回写，四级依次补齐（每级都引用下一级还不存在的方法，红着往下走）。
+沿调用链开写——rc 轨端点 → SDK 门面 → 网关端点 → 目录回写，四级依次补齐（每级都引用下一级还不存在的方法，红着往下走）。
 
 两个 HTTP 出口（评分本就是"调用方"的反馈——两轨都该能打分）：
 
-`RcAssistantController` **类内追加**（hr 轨 HTTP 面；import 补 `org.springframework.web.bind.annotation.PostMapping/RequestBody` 已有、无新增）：
+`RcAssistantController` **类内追加**（rc 轨 HTTP 面；import 补 `org.springframework.web.bind.annotation.PostMapping/RequestBody` 已有、无新增）：
 
 ```java
-    /** hr 轨评分透传端点。★ 本步新增方法与 record。 */
+    /** rc 轨评分透传端点。★ 本步新增方法与 record。 */
     @PostMapping("/feedback")
     public Mono<Void> feedback(@RequestBody FeedbackRequest req) {
         return openAgent.feedback(req.capabilityId(), req.upvote());   // 透传门面：薄壳不加工
@@ -2272,8 +2272,8 @@ stateDiagram-v2
 **✅ 立即验证**（评分闭环 + 计费对账，两条 curl 链——先压评分看滑落，再跑流量对账本）：
 
 ```bash
-# ① 评分闭环：hr 轨对 recipe-qa 点踩 → 目录健康分滑落
-curl -s -X POST "http://localhost:8081/demo05/assistant/hr/feedback" \
+# ① 评分闭环：rc 轨对 recipe-qa 点踩 → 目录健康分滑落
+curl -s -X POST "http://localhost:8081/demo05/assistant/rc/feedback" \
   -H "Content-Type: application/json" \
   -d '{"capabilityId":"recipe-qa","upvote":false}' -o /dev/null -w "%{http_code}\n"
 # 预期输出：200
@@ -2289,16 +2289,16 @@ curl -s -X POST "http://localhost:8081/demo05/open/v1/feedback" \
 # agent.chat 满意度：4.2×0.9 + 5.0×0.1 = 4.28
 
 # ③ 计费对账（ADR-034：计量 × 价格线的聚合投影——先产生一笔真实用量，再看账本）
-curl -s -N -X POST "http://localhost:8081/demo05/assistant/hr/chat" -H "Content-Type: application/json" \
+curl -s -N -X POST "http://localhost:8081/demo05/assistant/rc/chat" -H "Content-Type: application/json" \
   -d '{"sessionId":"s-bill","userId":"emp-42","message":"用一句话说明销售额口径"}' > /dev/null
-curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=assistant_line:hr"
+curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=assistant_line:rc"
 # 预期输出（字段结构同源 [05-全链路可观测.md 步骤 5/6] 的实测形态——description/baseUnit 为 null、测量项 COUNT/TOTAL 两项）：
 # {"name":"gen_ai.client.token.usage","description":null,"baseUnit":null,"measurements":[{"statistic":"COUNT","value":2.0},{"statistic":"TOTAL","value":N}],"availableTags":[{"tag":"model","values":["deepseek-chat"]},{"tag":"gen_ai.token.type","values":["input","output"]}]}
-# COUNT=2.0：一次对话记两笔（gen_ai.token.type=input/output 各一笔）；TOTAL=N 为本次对话 token 总量（动态值，随对话长度而异）；model 标签值 = hr 流量实际路由到的模型（单供应商基线为 deepseek-chat，按 10 篇路由引向别家则随之变化）；被 ?tag= 钉死的 assistant_line 不再列入 availableTags（该字段只列可继续下钻的标签）
-# COUNT/TOTAL 出现增量 = hr 线（ns=hr，经开放凭证交换归因）的调用已按线落账——月度转账单 = 该计数 × agent.chat 价格线（千次调用 8.0）
+# COUNT=2.0：一次对话记两笔（gen_ai.token.type=input/output 各一笔）；TOTAL=N 为本次对话 token 总量（动态值，随对话长度而异）；model 标签值 = rc 流量实际路由到的模型（单供应商基线为 deepseek-chat，按 10 篇路由引向别家则随之变化）；被 ?tag= 钉死的 assistant_line 不再列入 availableTags（该字段只列可继续下钻的标签）
+# COUNT/TOTAL 出现增量 = rc 线（ns=rc，经开放凭证交换归因）的调用已按线落账——月度转账单 = 该计数 × agent.chat 价格线（千次调用 8.0）
 ```
 
-失败排查：①satisfaction 仍 4.2 → `recordFeedback` 没接到（透传链四处增量漏一处：目录实现→网关端点→SDK 门面→hr 端点，逐段 curl 定位）；点踩报 500「能力不在目录」→ capabilityId 与步骤 2 种子不一致（逐字核对）；③metrics 无 assistant_line:hr 标签 → 凭证交换的 `assistantLine` 不是 `mappedLine`（回查步骤 3 `issueInternalCredential`——计量 tag 源自凭证链注入的受信 ns）；对账差异大 → 价格线或档位映射错（回查步骤 2 种子与 [05-全链路可观测.md 步骤 5/6] 指标口径）。
+失败排查：①satisfaction 仍 4.2 → `recordFeedback` 没接到（透传链四处增量漏一处：目录实现→网关端点→SDK 门面→rc 端点，逐段 curl 定位）；点踩报 500「能力不在目录」→ capabilityId 与步骤 2 种子不一致（逐字核对）；③metrics 无 assistant_line:rc 标签 → 凭证交换的 `assistantLine` 不是 `mappedLine`（回查步骤 3 `issueInternalCredential`——计量 tag 源自凭证链注入的受信 ns）；对账差异大 → 价格线或档位映射错（回查步骤 2 种子与 [05-全链路可观测.md 步骤 5/6] 指标口径）。
 ---
 
 ## 4. 全篇回归验证（v10 端到端）
@@ -2308,9 +2308,9 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 | # | 操作 | 预期（PASS 判据） |
 |---|------|------------------|
 | 1 | 计费对账（月度演练） | `/actuator/metrics/gen_ai.client.token.usage` 按 assistant_line 聚合 × 能力卡价格线逐笔核对（学习态脚本形态：对每条线 curl 取数 × 步骤 2 种子价格线），差异 < 0.5%（与 v6 三方对账同一口径纪律） |
-| 2 | hr 线试点全流程计时 | 申请到首条对话 ≤ 1 个工作日（本机演练：写 yaml 配置 + 重启 + `/demo05/assistant/hr/chat` 打通，对照原两周人肉对接） |
+| 2 | rc 线试点全流程计时 | 申请到首条对话 ≤ 1 个工作日（本机演练：写 yaml 配置 + 重启 + `/demo05/assistant/rc/chat` 打通，对照原两周人肉对接） |
 | 3 | 目录巡检 | `GET /demo05/open/catalog` 全部能力 100% 有能力卡（文档/SLA/价格/评分四要素非空——步骤 2 的 python 巡检命令复用，输出 `7 True`） |
-| 4 | 评分闭环演练 | 对 `recipe-qa` 连续 `POST /demo05/assistant/hr/feedback` 点踩（约 5 次后满意度跌破 3.0：4.2→3.88→3.59→3.33→3.10→2.89）→ 结合 `refreshStats` 注入的劣化统计（trend30d 为负）满足 DEPRECATING 候选判定条件（步骤 7 生命周期图 `ga → deprecating` 迁移；判定函数生产态由定时任务按观测数据驱动，与学习态同一份） |
+| 4 | 评分闭环演练 | 对 `recipe-qa` 连续 `POST /demo05/assistant/rc/feedback` 点踩（约 5 次后满意度跌破 3.0：4.2→3.88→3.59→3.33→3.10→2.89）→ 结合 `refreshStats` 注入的劣化统计（trend30d 为负）满足 DEPRECATING 候选判定条件（步骤 7 生命周期图 `ga → deprecating` 迁移；判定函数生产态由定时任务按观测数据驱动，与学习态同一份） |
 | 5 | 存在性判定权移交 | 下线 toolhub 里某 TOOL 型工具（`retired`）后，`GET /demo05/open/catalog` 不再出现该卡（ADR-031：注册中心说无，市场就不可见——步骤 2 `contains` 的运行期证明） |
 
 **失败排查**：对账差异大 → 价格线或档位映射错（回查步骤 7 计费视图与步骤 2 目录种子）；接入超时 → 目录校验/凭证签发链路卡点定位（步骤 4/5 的日志与 fail-fast 实验）；巡检缺卡 → 步骤 2 `contains` 判定（工具未注册）。
@@ -2328,7 +2328,7 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 
 | 验收项 | 目标 | 实测口径 |
 |--------|------|---------|
-| 自助接入 | 新业务线从申请到首条对话 ≤ 1 个工作日 | hr 线试点实测（§4 步骤 2；原两周） |
+| 自助接入 | 新助手线从申请到首条对话 ≤ 1 个工作日 | rc 线试点实测（§4 步骤 2；原两周） |
 | 能力目录 | 全部能力 100% 有能力卡（文档/SLA/价格/评分） | 目录巡检（步骤 2 + §4 步骤 3） |
 | SLA 分级可验证 | 容量压力注入下金牌零降级、铜牌先降 | 步骤 6 curl ②（-10/True vs 100/False/protected） |
 | 开放鉴权 | API Key 泄露可单点吊销（哈希表摘除 < 1min 生效） | 吊销演练（步骤 6 curl ④——实测即时生效） |
@@ -2370,5 +2370,5 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 ## 变更史
 
 - 2026-10-01 跨包通信 @HttpExchange 化（2026-10-01 用户裁定，API 经 javap 实证 spring-web 7.0.8）：open 包新增三声明式接口 `ToolhubProbeClient`/`GatewayCredentialClient`/`PlatformChatClient`（镜像 record 随接口迁入）+ 集中装配 `config/OpenClientConfig`；`CapabilityDirectory`/`OpenCapabilityService` 手写 WebClient 全部删除改注客户端（★）。assistant 包新增 `OpenGatewayApi`/`OpenCredentialApi` 两接口 + 两装配 Config（同步换证走 RestClientAdapter）；`RcOpenAgentClient`/`RcCredentialRefresher` 手写 WebClient/RestClient 删除改注接口（★）。§2 目录树补 10 文件行、篇头口径与 §2.1 核对同步。curl/预期输出/验证零变更。
-- 2026-10-01 步骤内特性驱动重排（铁律六之二整改，2026-10-01 用户裁定"步骤内也要入口先行"；本篇为全项目契约先行最重灾篇，七步全排）：每步反转为"入口 HTTP 面先行 → 被编译器推着补依赖"（1：Filter→Accessor→Registry→Config；2：Catalog 端点→CapabilityCard→Directory→Config；3：chat 端点整类替换→OpenCapabilityService 三段；4：换证端点→签发器→Registry 增量→Filter 双轨替换→hr 三件套（顺序不变）；5：RcAssistantController→门面两段；6：MarketPolicyController→SlaTier/SlaPolicy、AdminController→revokeApiKey；7：Assistant→Client→Gateway→Directory 沿调用链四级），每处补"缺什么下一步补什么"衔接句；Registry 增量导语"先于 OpenCredentialService 给出"随新顺序改写。技术层零回退：全部代码块/★标注/curl/预期输出/图逐字节不变，双自检 0 发现
+- 2026-10-01 步骤内特性驱动重排（铁律六之二整改，2026-10-01 用户裁定"步骤内也要入口先行"；本篇为全项目契约先行最重灾篇，七步全排）：每步反转为"入口 HTTP 面先行 → 被编译器推着补依赖"（1：Filter→Accessor→Registry→Config；2：Catalog 端点→CapabilityCard→Directory→Config；3：chat 端点整类替换→OpenCapabilityService 三段；4：换证端点→签发器→Registry 增量→Filter 双轨替换→rc 三件套（顺序不变）；5：RcAssistantController→门面两段；6：MarketPolicyController→SlaTier/SlaPolicy、AdminController→revokeApiKey；7：Assistant→Client→Gateway→Directory 沿调用链四级），每处补"缺什么下一步补什么"衔接句；Registry 增量导语"先于 OpenCredentialService 给出"随新顺序改写。技术层零回退：全部代码块/★标注/curl/预期输出/图逐字节不变，双自检 0 发现
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
