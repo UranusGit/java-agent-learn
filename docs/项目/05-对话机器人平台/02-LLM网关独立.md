@@ -1,10 +1,10 @@
 # 项目 05：对话机器人平台 — 02-LLM 网关独立
 
-> **定位**：第一次拆分红利兑现——给战区立一座**通信枢纽**（**LLM 网关**：全战区所有大模型调用必经的收发室），把 LLM 调用从单体中剥离为独立的**网关模块**：统一**计量**（每次调用记账，能按业务线对账）、**密钥收口**（供应商 API Key 只活在网关一处）、**模型路由**（换业务线 = 换供应商模型）。这是三座烟囱合并后的第一次架构红利兑现。**网关代码完整可手写**。
+> **定位**：第一次拆分红利兑现——给全平台立一个**统一的模型出入口**（**LLM 网关**：全部大模型调用必经的收口点），把 LLM 调用从单体中剥离为独立的**网关模块**：统一**计量**（每次调用记账，能按助手线对账）、**密钥收口**（供应商 API Key 只活在网关一处）、**模型路由**（换助手线 = 换供应商模型）。这是三座烟囱合并后的第一次架构红利兑现。**网关代码完整可手写**。
 >
 > **学习态 vs 生产态**（对照 [00-需求分析与架构设计 §3.1]）：生产态中网关是独立进程（独立 Spring Boot 应用 + 独立端口）；本篇学习态把它落为 `demo.demo05.gateway` 包（`controller/` 薄壳 + `service/` 编排主类 + `auth/`/`route/`/`metrics/` 角色功能目录）——**同一进程内的逻辑网关**，业务侧通过「同进程自环」（OpenAI 客户端 base-url 指向本应用自己的 `http://localhost:8081/demo05/gateway`）完成收口。凭证验签、签发、模型路由、流式透传、usage 窥探计量等网关核心逻辑**一行不少**；拆分为独立进程时只需把 base-url 的主机端口改为网关进程（路径前缀不变），业务代码零变更（迁移清单见 §5）——这正是本篇要让你亲手验证的"拆分缝"。
 >
-> **本篇组织 = 步骤流**：7 步 8 验，专注约 30 分钟。每步一小段代码（≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出）。**抄完一步、跑一步、看到效果，再进下一步**。验签（步骤 3）、签发（步骤 4）、计量（步骤 6）、路由（步骤 7）只在各自的步骤出现——连最小透传版 Service 里也绝不提前写它们。动笔前建议先读 §1.1 的交接仪式——7 个步骤里的每个类，都在那场故事里有自己的职务。
+> **本篇组织 = 步骤流**：7 步 8 验，专注约 30 分钟。每步一小段代码（≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出）。**抄完一步、跑一步、看到效果，再进下一步**。验签（步骤 3）、签发（步骤 4）、计量（步骤 6）、路由（步骤 7）只在各自的步骤出现——连最小透传版 Service 里也绝不提前写它们。动笔前建议先读 §1.1 的收口推演——7 个步骤里的每个类，都在那段推演里有自己的岗位。
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/01-微服务拆分与Agent部署 §LLM 网关]、[教程 04-企业级架构主干/07-成本治理与Token计量 §指标体系]、[教程 04-企业级架构主干/12-模型路由与降级]、[教程 04-企业级架构主干/02-全链路可观测性 §gen_ai 语义约定]」
 
@@ -14,70 +14,70 @@
 
 | 问 | 答 |
 |----|----|
-| **新增了什么需求** | 所有 LLM 调用必须经过网关；每次调用可归因（业务线/用户/会话）；密钥三个月轮换；按业务线配置不同模型与预算 |
+| **新增了什么需求** | 所有 LLM 调用必须经过网关；每次调用可归因（助手线/用户/会话）；密钥三个月轮换；按助手线配置不同模型与预算 |
 | **影响了哪些模块** | 新增 `demo.demo05.gateway` 网关包（学习态；生产态为独立 `llm-gateway` 服务）；`platform` 包的 OpenAI 客户端（platform/config/ChatConfig 装配的 ChatClient Bean）从"直连供应商"改为"经网关"（步骤 5 只改 yaml） |
 | **架构如何演进** | 单体直连 → 网关收口：`platform → gateway → 供应商`；网关统一鉴权/计量/路由 |
-| **上一版痛点是什么** | **月底账单送到，账房答不出"数据线花了多少"**（成本黑箱：账单无法按业务线拆分）；三本密电本各揣一队（密钥散乱）；智囊想换换不动（供应商锁定）；一处打喷嚏全营感冒（单进程故障域混合） |
+| **上一版痛点是什么** | **月底账单送到，说不清“旅游助手花了多少”**（成本黑箱：账单无法按助手线拆分）；三份 API Key 散在三处配置（密钥散乱）；模型想换换不动（供应商锁定）；一处出错全体陪绑（单进程故障域混合） |
 
 四问的账算下来，落在动手的人身上是个好消息：由于走 OpenAI 兼容协议，这一步业务侧**零代码变更**（只改 base-url 配置）——这正是当初选择 OpenAI 兼容路线的远见（ADR-005）。
 
-### 1.1 一场交接仪式：全战区的密电，从此只走军情处（本篇剧情预览）
+### 1.1 一次收口改造：全平台的模型调用，从此只走网关（本篇剧情预览）
 
-动手写第一行代码之前，先把本篇要干的事讲成一个战场故事——后面 7 个步骤里的每个类，都能在这场交接里领到自己的职务。读完这场仪式，本篇"到底是做什么的"也就清楚了：**给战区立一座通信枢纽，把散在各队的对外密电，收口成一处。**
+动手写第一行代码之前，先把本篇要干的事讲成一段推演——后面 7 个步骤里的每个类，都能在这段推演里找到自己的岗位。读完这段推演，本篇'到底是做什么的'也就清楚了：**给全平台立一个统一的模型出入口，把散在三处的对外调用，收口成一处。**
 
-v1 的大营刚合练完（01 篇收官），账房却先报了警：三支军团与司令部联络**盟军智囊**，各揣一本**密电本**（三份供应商 API Key 散在各自配置里，谁都能翻）；请示了多少句、智囊答了多少字，**没处记账**（LLM 调用零计量，账单无法按业务线拆分）；智囊的人选还写死在业务代码里，想换人得挨个营房改代码（供应商锁定）。01 篇末账房报的五条症状，全部指向同一座还没盖的建筑——**通信枢纽（军情处）**。
+v1 合练刚收官（01 篇末），第一张账单就让你皱了眉：三条助手线各自调用外部模型，各揣一份**供应商 API Key** 散在各自配置里，谁都能翻；每条线调了多少次、花了多少 token，**没处记账**（LLM 调用零计量，账单无法按助手线拆分）；供应商还写死在业务代码里，想换一家得挨个包改代码（供应商锁定）。01 篇末报的五条症状，全部指向同一个还没建的建筑——**LLM 网关**。
 
-v2 的打法：**军情处独立成署**——挂牌当天，各队的密电本全部上缴入库，这就是本篇标题里的那场"交接"。从那天起，战区立一条新规矩：**给盟军智囊的每一封请示电，必须先送进军情处，由署里统一收发**。署里四间房、一条院规，各司一职——
+v2 的做法：**网关独立成包**——挂牌当天，三条助手线的 API Key 全部上缴收口，这就是本篇标题里说的那次“收口”。从那天起，平台立一条新规矩：**发给外部模型的每一次调用，必须先送进网关，由网关统一转发。** 网关四个岗位，外加一条运行规矩，各司一职——
 
-- **署门哨兵（验签）**：各队不再揣密电本，只持署里**签证窗口**签发的短期**通行证**（15 分钟过期的网关凭证）。进署先对口令：格式不对、签名是编的、证已过期——一律拒之署外。
-- **签证窗口（签发）**：各队凭**长期密钥**换通行证，一处签发、随时可换新证。从此**密电本（供应商 Key）只活在军情处的保险柜里**，出网请智囊的最后一瞬才由署里亲手装上——军团营房里翻遍每个抽屉，也找不出一本。
-- **译电房（模型路由）**：数据线要找内部智囊（vLLM）、客服线要找 DeepSeek、知识线要找 GPT——译电房查**译电簿（路由表）**决定这封电报发给谁，顺手把请求里的模型名译成对方听得懂的名字。"给数据线换便宜智囊"从"改三个营房的代码"变成"译电簿改一行"。
-- **战报登记室（usage 计量）**：每封电报登记战报——谁发来的（业务线归因）、请示了几句、智囊答了多少字（prompt/completion token）。月底账房按军团翻账，一目了然。
-- **明码军令（同进程自环）**：署衙暂时设在大营**院内**（学习态与军团同住一个 Spring Boot 应用），但军团送电报照走**明码军令**——HTTP 打到 `localhost:8081` 院内军情处的收发窗口。这条自环军令就是**拆分缝**：将来署衙搬出大营独立设防，军令格式一字不改，改的只是门牌号（URL 的主机端口）。
+- **门禁验签**：业务侧不再揣供应商 Key，只持网关**凭证端点**签发的**短期凭证**（15 分钟过期的网关凭证）。进网关先验签：格式不对、签名是编的、证已过期——一律拒之门外。
+- **凭证签发**：业务侧凭**长期密钥**换短期凭证，一处签发、随时可换新证。从此**供应商 Key 只活在网关的内存里**，出网调用模型的最后一瞬才由网关亲手装上——业务代码里翻遍每个配置，也找不出一份。
+- **路由台**：通用助手走 DeepSeek（性价比）、读书助手走 GPT（质量优先）、旅游助手走本地 ollama（高频查询零边际成本）——路由台查**路由表**决定这次调用发给谁，顺手把请求里的模型名改写成对方听得懂的名字。“给旅游线换便宜模型”从“改三处业务代码”变成“路由表改一行”。
+- **记账台**：每次调用登记一笔——谁的调用（助手线归因）、问了几句、答了多少字（prompt/completion token）。月底账单按助手线一翻，一目了然。
+- **同进程自环**：网关暂时和业务同住一个应用（学习态同一个 Spring Boot 进程），但业务调用照走**真 HTTP**——打到 `localhost:8081` 本应用的网关端点。这条自环就是**拆分缝**：将来网关搬出去独立部署，调用格式一字不改，改的只是地址（URL 的主机端口）。
 
-**核心转念：署设营内，军令异门——今天绕的一跳，就是明天拆分时省下的全部。** 直觉说：军情处和军团同住一个进程，方法调用一步到位，何必绕一圈 HTTP 自环、平白多一跳 loopback？直觉在这翻车，是因为它只算今天的延迟账：方法调用一旦成立，验签、透传、计量的每一段代码都会长成"只有同进程才成立"的形状，将来搬署时全要返工；而自环 HTTP 从第一行代码起就是拆分后的真实形态——搬署那天，Java 一行不动，换个门牌号就完事。
+**核心转念：网关同院，调用异门——今天绕的一跳，就是明天拆分时省下的全部。** 直觉说：网关和业务侧同住一个进程，方法调用一步到位，何必绕一圈 HTTP 自环、平白多一跳 loopback？直觉在这翻车，是因为它只算今天的延迟账：方法调用一旦成立，验签、透传、计量的每一段代码都会长成“只有同进程才成立”的形状，将来搬网关时全要返工；而自环 HTTP 从第一行代码起就是拆分后的真实形态——搬出去那天，Java 一行不动，换个地址就完事。
 
-**类比到此为止**：军情处的电报是纸、靠人送，慢半拍不算事故；这里的"军令"是真 HTTP——自环走一圈 loopback 网卡有真实的协议栈开销，但换来的是透传、验签、计量的每一行代码与生产态**逐字节相同**。另外，战报登记挡不住"智囊时灵时不灵"——智囊病了换一位再问（健康检查与降级）是 08 篇容灾的活，本篇先把路由表的位置留好。
+**类比到此为止**：这里的“绕一圈”是真 HTTP——自环走一圈 loopback 网卡有真实的协议栈开销，但换来的是透传、验签、计量的每一行代码与生产态**逐字节相同**。另外，记账挡不住“模型时灵时不灵”——这家模型病了换一家再问（健康检查与降级）是 08 篇容灾的活，本篇先把路由表的位置留好。
 
-| 战场角色 | 真实组件（入伍步骤） | 一句话职责 |
+| 岗位 | 真实组件（上岗步骤） | 一句话职责 |
 |---|---|---|
-| 军情处署衙 | `gateway` 包（步骤 2 起逐屋建成） | 全战区对盟军智囊的收发总枢纽 |
-| 收发窗口 | `LlmGatewayController`（步骤 2） | 全战区唯一电报进出口（透传端点） |
-| 署内跑腿 | `LlmGatewayService`（步骤 2 骨架） | 编排主链：验签→路由→计量→转发 |
-| 署门哨兵 | `CredentialVerifier`（步骤 3） | 对口令：验格式、验签名、验过期，还原业务线 |
-| 签证窗口 | `CredentialIssuer` + `CredentialController`（步骤 4） | 长期密钥换 15 分钟通行证 |
-| 密电本保险柜 | 网关内存中的供应商 Key（步骤 4 收口） | Key 只在出网转发的一瞬装上 |
-| 战报登记室 | `GatewayContext` + `UsageMeter`（步骤 6a/6b） | 逐封归因，流式尾包记 token 账 |
-| 译电房 | `ModelRouter` + `ModelRoute`（步骤 7） | 按业务线选智囊、译模型名 |
-| 战报总账台 | Actuator 指标端点（步骤 1） | 计了量要看得见：按业务线可查 |
-| 明码军令 | OpenAI 兼容 HTTP + 自环 base-url（步骤 5） | 送电报的格式，今天与拆分后一字不改 |
-| 盟军智囊 | DeepSeek / OpenAI / vLLM（步骤 7 路由可达） | 出谋划策按 token 计酬——v2 起账房设署内 |
+| 网关本尊 | `gateway` 包（步骤 2 起逐类建成） | 全平台对外部模型的统一收口点 |
+| 透传端点 | `LlmGatewayController`（步骤 2） | 全平台唯一的模型调用进出口（透传端点） |
+| 编排主类 | `LlmGatewayService`（步骤 2 骨架） | 编排主链：验签→路由→计量→转发 |
+| 门禁验签 | `CredentialVerifier`（步骤 3） | 验格式、验签名、验过期，还原助手线身份 |
+| 凭证签发 | `CredentialIssuer` + `CredentialController`（步骤 4） | 长期密钥换 15 分钟短期凭证 |
+| 密钥保险柜 | 网关内存中的供应商 Key（步骤 4 收口） | Key 只在出网转发的一瞬装上 |
+| 记账台 | `GatewayContext` + `UsageMeter`（步骤 6a/6b） | 逐次归因，流式尾包记 token 账 |
+| 路由台 | `ModelRouter` + `ModelRoute`（步骤 7） | 按助手线选模型、改写模型名 |
+| 指标看板 | Actuator 指标端点（步骤 1） | 计了量要看得见：按助手线可查 |
+| 同进程自环 | OpenAI 兼容 HTTP + 自环 base-url（步骤 5） | 调用格式，今天与拆分后一字不改 |
+| 外部模型 | DeepSeek / OpenAI / ollama（步骤 7 路由可达） | 按 token 计费——v2 起账记在网关 |
 
 ```mermaid
 flowchart LR
-    subgraph CAMP["军团片区（platform 包·大营院内）"]
+    subgraph CAMP["业务侧（platform 包·同一应用内）"]
         direction TB
-        BIZ["业务军团（platform 包业务侧）<br/>持通行证递电报"]
-        WINDOW["签证窗口 CredentialIssuer/Controller<br/>长期密钥换 15 分钟通行证"]
+        BIZ["业务侧（platform 包）<br/>持短期凭证发起调用"]
+        WINDOW["凭证签发 CredentialIssuer/Controller<br/>长期密钥换 15 分钟短期凭证"]
     end
-    subgraph HQ["军情处署衙（gateway 包·学习态与军团同院）"]
+    subgraph HQ["LLM 网关（gateway 包·学习态同进程）"]
         direction TB
-        DOOR["收发窗口 LlmGatewayController<br/>全战区唯一电报进出口"]
-        RUNNER["署内跑腿 LlmGatewayService<br/>编排：验签→路由→计量→转发"]
-        SENTRY["署门哨兵 CredentialVerifier<br/>对口令+还原业务线"]
-        TRANS["译电房 ModelRouter<br/>按业务线选智囊"]
-        METER["战报登记室 GatewayContext/UsageMeter<br/>逐封归因记 token 账"]
+        DOOR["透传端点 LlmGatewayController<br/>全平台唯一调用进出口"]
+        RUNNER["编排主类 LlmGatewayService<br/>编排：验签→路由→计量→转发"]
+        SENTRY["门禁验签 CredentialVerifier<br/>验凭证+还原助手线"]
+        TRANS["路由台 ModelRouter<br/>按助手线选模型"]
+        METER["记账台 GatewayContext/UsageMeter<br/>逐次归因记 token 账"]
     end
-    ALLY["盟军智囊（DeepSeek/OpenAI/vLLM）<br/>出谋划策按 token 计酬"]
-    LEDGER["战报总账台 Actuator 指标端点<br/>计了量看得见，按线可查"]
-    BIZ -.->|"⓪ 长期密钥换通行证"| WINDOW
-    BIZ -->|"① 递电报：军令+通行证"| DOOR
-    DOOR -->|"② 转交署内跑腿"| RUNNER
-    RUNNER -->|"③ 先对口令"| SENTRY
-    RUNNER -->|"④ 查译电簿定智囊"| TRANS
-    RUNNER -->|"⑤ 边转发边记战报"| METER
-    METER -.->|"⑥ 战报入总账"| LEDGER
-    RUNNER -->|"⑦ 装密电本出网请智囊"| ALLY
+    ALLY["外部模型（DeepSeek/OpenAI/ollama）<br/>按 token 计费"]
+    LEDGER["指标看板 Actuator 指标端点<br/>计了量看得见，按线可查"]
+    BIZ -.->|"⓪ 长期密钥换短期凭证"| WINDOW
+    BIZ -->|"① 发起调用：请求+凭证"| DOOR
+    DOOR -->|"② 转交编排主类"| RUNNER
+    RUNNER -->|"③ 先验凭证"| SENTRY
+    RUNNER -->|"④ 查路由表定模型"| TRANS
+    RUNNER -->|"⑤ 边转发边记账"| METER
+    METER -.->|"⑥ 账目入看板"| LEDGER
+    RUNNER -->|"⑦ 装供应商 Key 出网调模型"| ALLY
     classDef biz fill:#e8eef7
     classDef gw fill:#e9f2e4
     classDef out fill:#f7f0e4
@@ -86,9 +86,9 @@ flowchart LR
     class ALLY,LEDGER out
 ```
 
-这张图就是本篇的数据流旅程，也是 7 个步骤的施工图：步骤 1 先支起战报总账台（计量要先看得见），步骤 2 收发窗口与署内跑腿开门（先把电报原样递出去），步骤 3 署门哨兵上岗（对口令），步骤 4 签证窗口开张、密电本入柜（收口完成），步骤 5 军团改递军情处（自环军令接通），步骤 6a/6b 战报登记室逐封记账，步骤 7 译电房开张（换线 = 换智囊）。**本篇的任务：把这张图上的每一条线，变成你盘上跑得通的代码。**
+这张图就是本篇的数据流旅程，也是 7 个步骤的施工图：步骤 1 先立指标看板（计量要先看得见），步骤 2 透传端点与编排主类开门（先把请求原样递出去），步骤 3 门禁验签上岗（验凭证），步骤 4 凭证签发开张、供应商 Key 入柜（收口完成），步骤 5 业务侧改道走网关（自环接通），步骤 6a/6b 记账台逐笔记账，步骤 7 路由台开张（换线 = 换模型）。**本篇的任务：把这张图上的每一条线，变成你盘上跑得通的代码。**
 
-**一问自查**：军情处与军团同住一个大营，递电报为什么还要绕一圈 HTTP，而不是直接方法调用？（答"图快"→ 回看本节核心转念与 §2：今天绕的一跳，就是明天拆分时省下的全部）
+**一问自查**：网关与业务侧同住一个进程，调用为什么还要绕一圈 HTTP，而不是直接方法调用？（答“图快”→ 回看本节核心转念与 §2：今天绕的一跳，就是明天拆分时省下的全部）
 
 ## 2. 架构演进与"同进程自环"（动手前先看懂）
 
@@ -110,7 +110,7 @@ flowchart LR
     style AFTER fill:#e8f5e9
 ```
 
-先看懂再动手。用战场话说：下图 BEFORE 里，三队各揣密电本直闯智囊营帐；AFTER 里，所有电报先进军情处、验过口令、记完战报，再由署里译电转发——**从 BEFORE 到 AFTER 的那道"拆分"箭头，就是本篇要盖的署衙**。而学习态最妙的一处机关藏在 AFTER 图里：军情处和军团还在同一座大营（同进程），电报却已经走起了完整的军令流程——这就是本节要讲透的**同进程自环**。
+先看懂再动手。用大白话说：下图 BEFORE 里，三条助手线各揣一份 API Key 直连外部模型；AFTER 里，所有调用先进网关、验过凭证、记完账，再由网关改写转发——**从 BEFORE 到 AFTER 的那道“拆分”箭头，就是本篇要建的网关**。而学习态最妙的一处机关藏在 AFTER 图里：网关和业务侧还在同一个应用里（同进程），调用却已经走起了完整的网关流程——这就是本节要讲透的**同进程自环**。
 
 **为什么要先讲清"同进程自环"**（本篇学习态的关键机制，也是最容易迷惑的点）：
 
@@ -128,12 +128,12 @@ flowchart LR
 
 ## 3. 网关职责边界（做什么/不做什么）
 
-署规先立——这张职责表就是署衙的"编制上限"：军情处只管收发、翻译、记账、守门；军团怎么打仗（Prompt）、带什么装备（工具）、记什么作战日志（记忆与检索），一概是各队自己的作战事务，署里一概不碰。
+边界先立——这张职责表就是网关的“编制上限”：网关只管转发、路由、记账、守门；助手怎么回复（Prompt）、带什么工具、记什么会话历史（记忆与检索），一概是各助手线自己的业务事务，网关一概不碰。
 
 | 做 | 不做 |
 |----|------|
-| 请求鉴权（业务线短期凭证） | Prompt 处理（业务侧自理，网关透传） |
-| 模型路由（按业务线配置路由到不同供应商/模型） | 工具执行（工具在中台的 tool-service，未来迭代） |
+| 请求鉴权（助手线短期凭证） | Prompt 处理（业务侧自理，网关透传） |
+| 模型路由（按助手线配置路由到不同供应商/模型） | 工具执行（工具在 toolhub 工具注册中心，未来迭代） |
 | Token 计量与归因（gen_ai 语义约定） | 记忆/会话（业务侧） |
 | 供应商密钥保管与轮换 | 检索（RAG 数据面） |
 | 降级与故障切换（[教程 04-企业级架构主干/12-模型路由与降级 §5 降级链设计]，v8 深化） | Prompt 缓存（语义缓存属业务层优化，附录 07） |
@@ -141,7 +141,7 @@ flowchart LR
 
 **边界设计原则**：网关是"数据面基础设施"，保持薄与稳；策略（路由规则本身）由配置驱动，v3 起接受 Control Plane 下发。
 
-**一问自查**：业务线请求网关"顺手把 System Prompt 改了再转发"，该答应吗？（答"顺手改了省事"→ 回看本节"不做"列与边界设计原则：网关是数据面基础设施，保持薄与稳）
+**一问自查**：助手线请求网关"顺手把 System Prompt 改了再转发"，该答应吗？（答"顺手改了省事"→ 回看本节"不做"列与边界设计原则：网关是数据面基础设施，保持薄与稳）
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -160,9 +160,9 @@ demo.demo05
     │   └── CredentialIssuer.java           # 步骤 4：凭证签发（15 分钟 TTL）
     ├── error/                              # 公共目录：网关全域共用的错误响应体（不属任何业务域）
     │   └── GatewayError.java               # 步骤 3：网关错误体（401 响应用，透传/凭证两端点共用）
-    ├── route/                              # 第二层·路由域：按业务线选供应商/模型——决策器与决策结果
+    ├── route/                              # 第二层·路由域：按助手线选供应商/模型——决策器与决策结果
     │   ├── ModelRoute.java                 # 步骤 7：一次路由决策的结果
-    │   └── ModelRouter.java                # 步骤 7：按业务线查路由表
+    │   └── ModelRouter.java                # 步骤 7：按助手线查路由表
     └── metrics/                            # 第二层·计量归因域：归因标签载体 + 流式 usage 计量
         ├── GatewayContext.java             # 步骤 6a：归因标签上下文（显式传参，禁 ThreadLocal）
         └── UsageMeter.java                 # 步骤 6b：透传流窥探 + 尾帧解析 + 落账（计量域算子，Usage=业务+Meter=角色）
@@ -174,7 +174,7 @@ demo.demo05
 
 ### 步骤 1：运维端点就位（actuator——计量要先"看得见"）
 
-**战场进度 · 步骤 1/7**：署衙还没动土，先支**战报总账台**——运维端点不在署衙编制里，却是全战区的公共设施：战报登记室（步骤 6）还没人上岗，账台得先立起来，将来每一笔战报才有处落。
+**步骤进度 · 步骤 1/7**：网关还没动工，先立**指标看板**——运维端点不在网关编制里，却是全平台的公共设施：记账台（步骤 6）还没人上岗，看板得先立起来，将来每一笔账才有处落。
 
 **为什么**（三问）：本篇要新增的第一个依赖是什么、为什么此刻引入？——`spring-boot-starter-actuator` 暴露 `/actuator/health`、`/actuator/metrics` 等运维端点，让 `MeterRegistry` 里的计数器能被查出来。网关的本轮使命是"计量收口"，**计了量却看不见等于没计**；v1 没有任何计量需求所以没引它，这就是"按迭代引入"的边界。`micrometer-registry-prometheus` 为什么推迟？——Prometheus 格式指标端点属"观测栈建设"，v5 才是它的主场——本篇不引入（能晚则晚），届时再给完整依赖片段；本篇验证用 `/actuator/metrics`（JSON）即可，零额外组件。
 
@@ -204,7 +204,7 @@ management:
 #   GATEWAY_ADMIN_KEY          换取短期凭证的长期密钥——步骤 4 用到
 ```
 
-**考考总账台的喉咙**：喊一声 `health`，它应不应到？应一声 `UP` = 台子就位；不应（404）= 台子还没支好（回查上面的依赖与 exposure 配置）。
+**考考运维端点的反应**：喊一声 `health`，它应不应到？应一声 `UP` = 端点就位；不应（404）= 依赖或 exposure 没配好（回查上面的依赖与 exposure 配置）。
 
 **✅ 立即验证**：
 
@@ -227,7 +227,7 @@ curl -s http://localhost:8081/actuator/health
 
 ### 步骤 2：最小透传网关（先让字节流过去）
 
-**战场进度 · 步骤 2/7**：署衙破土，先盖两间房——**收发窗口**（Controller）与**署内跑腿**（Service）。此刻的军情处还是个"二传手"：不验口令、不记账、不译电，电报原样进出——这是全篇唯一一段"不设防"的日子，谁递都能过。本步只求先把字节流跑通，门禁和账房随后逐屋上班。
+**步骤进度 · 步骤 2/7**：网关破土，先立两个类——**透传端点**（Controller）与**编排主类**（Service）。此刻的网关还是个“二传手”：不验凭证、不记账、不路由，请求原样进出——这是全篇唯一一段“不设防”的日子，谁递都能过。本步只求先把字节流跑通，门禁和账房随后逐步上岗。
 
 **为什么**：先答三个三问。①为什么没有 `LlmGatewayApplication` 启动类？——学习态单工程只有 `ApplicationDemo05` 一个启动类（01 篇步骤 1）；网关是包，其 `@RestController`/`@Service` 由包根启动类的组件扫描自动发现——**"多一个服务 = 多一个包"，而不是多一个 main 方法**。②注解式 Controller 怎么做流式透传？——返回 `Mono<ResponseEntity<Flux<DataBuffer>>>`：响应体是 `Flux<DataBuffer>` **原始字节流**，SSE 帧不解析、不重组、原样直推客户端，与函数式路由的透传能力完全等价（全项目注解式约定因此无需偏离）；验签失败的 401 JSON 响应由 `@ExceptionHandler` 单独承担（步骤 3 引入），与流式正常分支互不纠缠。③本步的 Service 只做一件事：把请求原样转发给固定上游、把响应原样推回调用方——验签（步骤 3）、签发（步骤 4）、计量（步骤 6）、路由（步骤 7）此刻**都不存在**，后续步骤逐个长出。
 
@@ -325,7 +325,7 @@ public class LlmGatewayService {
 }
 ```
 
-**考考跑腿的腿脚**：递一封真电报进去，智囊的原话是不是一帧一帧**原样**滚回来了？SSE 逐帧流出且与直连 DeepSeek 完全一致 = 管道通了；卡住或 502 = 上游 Key 与网络的事（看下方失败排查）。
+**考考透传管道**：递一个真实请求进去，模型的原话是不是一帧一帧**原样**滚回来了？SSE 逐帧流出且与直连 DeepSeek 完全一致 = 管道通了；卡住或 502 = 上游 Key 与网络的事（看下方失败排查）。
 
 **✅ 立即验证**（业务侧 base-url 此时仍直连 DeepSeek，什么都不用改）：
 
@@ -348,11 +348,11 @@ data:[DONE]
 失败排查：502/连接被拒 → `DEEPSEEK_API_KEY` 无效或网络不通；404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）。
 ### 步骤 3：验签（伪凭证一律拒之门外）
 
-**战场进度 · 步骤 3/7**：**署门哨兵**上岗。有个时序要说破：签证窗口（步骤 4）还没开张，此刻谁手里都没有真通行证——所以本步只考哨兵的"三条死路"：格式不对、签名是编的、证已过期，一把都别想进门；"签了证能进门"的完整闭环，下一步马上接上。
+**步骤进度 · 步骤 3/7**：**门禁验签**上岗。有个时序要说破：凭证签发（步骤 4）还没开张，此刻谁手里都没有真凭证——所以本步只考验签的“三条死路”：格式不对、签名是编的、证已过期，一把都别想进门；“签了证能进门”的完整闭环，下一步马上接上。
 
-**为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `assistantLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**业务线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，业务线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**它该住哪个目录**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器干的是同一张凭证的两面，所以一起住 `auth/`（目录名与类角色呼应）；错误体 `GatewayError` 则**不进 auth/**——它被透传与凭证两个端点共用作错误响应，"错误"语义属于网关全域而不是凭证域，所以单独住 `error/`（见下方该类块）。从本步起 `service/` 里的 LlmGatewayService 引用验签器就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
+**为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `assistantLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**助手线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，助手线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**它该住哪个目录**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器干的是同一张凭证的两面，所以一起住 `auth/`（目录名与类角色呼应）；错误体 `GatewayError` 则**不进 auth/**——它被透传与凭证两个端点共用作错误响应，"错误"语义属于网关全域而不是凭证域，所以单独住 `error/`（见下方该类块）。从本步起 `service/` 里的 LlmGatewayService 引用验签器就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
 
-哨兵上岗的第一行代码不在哨兵身上，而在编排主链——先改 `LlmGatewayService`（整类替换，★ 标注逐行指给你）：`proxy` 从"直发"改为"先验签再放行"。它引用的 `CredentialVerifier` 还不存在——红着，下一步补。
+验签上岗的第一行代码不在验签器身上，而在编排主链——先改 `LlmGatewayService`（整类替换，★ 标注逐行指给你）：`proxy` 从"直发"改为"先验签再放行"。它引用的 `CredentialVerifier` 还不存在——红着，下一步补。
 
 `demo/demo05/gateway/service/LlmGatewayService.java` **整类替换为**（新增验签：`CredentialVerifier` 注入 + `proxy` 先验签再转发；其余与步骤 2 一致。SecurityException 不在 service 捕获——传播给 Controller 的 `@ExceptionHandler` 转 401。注意 import 区：验签器已落 `auth/` 子包，跨子包引用必须显式 import）：
 
@@ -391,7 +391,7 @@ public class LlmGatewayService {
     public Mono<ResponseEntity<Flux<DataBuffer>>> proxy(String authorization, Mono<String> body) {
         String credential = authorization == null ? "" : authorization;
         return body.flatMap(requestBody -> credentialVerifier.verify(credential)   // ★ 本步修改：原为 requestBody -> { 内联直发（步骤 2 无验签）——先验签再放行
-                .flatMap(bizLine -> passthrough(requestBody, authorization))   // ★ 本步新增：转发改道到独立 passthrough 方法（bizLine：步骤 7 模型路由才消费）
+                .flatMap(assistantLine -> passthrough(requestBody, authorization))   // ★ 本步新增：转发改道到独立 passthrough 方法（assistantLine：步骤 7 模型路由才消费）
         );
     }
 
@@ -414,7 +414,7 @@ public class LlmGatewayService {
 }
 ```
 
-**被编译器推着补：哨兵本尊**。
+**被编译器推着补：验签器本尊**。
 
 `demo/demo05/gateway/auth/CredentialVerifier.java`（角色目录：凭证验签落 `auth/`）：
 
@@ -541,7 +541,7 @@ public record GatewayError(String error) {}
 // record 载荷经 Jackson 序列化生成响应 JSON——错误体也是契约，不手写字符串
 ```
 
-**考考哨兵的眼力**：拿三把假口令轮番闯门——歪格式的、编签名的、过期一千年的。三次 `401` 各带各的错误体 = 门禁纪律成立；返回 SSE 而不是 401 = 哨兵睡着了（异常处理器挂错了地方，看下方失败排查）。
+**考考验签的门禁**：拿三张假凭证轮番闯关——歪格式的、编签名的、过期一千年的。三次 `401` 各带各的错误体 = 门禁纪律成立；返回 SSE 而不是 401 = 验签器没接上（异常处理器挂错了地方，看下方失败排查）。
 
 **✅ 立即验证**（拒绝三分支，全部真实可复现）：
 
@@ -553,13 +553,13 @@ curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat
 
 # ② 签名错（格式对、签名是编的；expiry 必须是数字，否则会走 NumberFormatException→500，v2 不展开）
 curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
-  -H "Authorization: Bearer cs.99999999999999.deadbeef" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer general.99999999999999.deadbeef" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}'
 
 # ③ 过期（用 openssl 按同一 HMAC 算法手算合法签名，但时间戳是 1970 年）
-SIG=$(printf '%s' "cs.1000" | openssl dgst -sha256 -hmac "$GATEWAY_CREDENTIAL_SECRET" | awk '{print $NF}')
+SIG=$(printf '%s' "general.1000" | openssl dgst -sha256 -hmac "$GATEWAY_CREDENTIAL_SECRET" | awk '{print $NF}')
 curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
-  -H "Authorization: Bearer cs.1000.$SIG" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer general.1000.$SIG" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}'
 ```
 
@@ -574,11 +574,11 @@ curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat
 ---
 ### 步骤 4：凭证签发 + 密钥收口（供应商 Key 从此只活在网关）
 
-**战场进度 · 步骤 4/7**：**签证窗口**开张，**密电本入柜**——收口的最后一块拼图。从这一步起，军团手里的密电本全部作废：换通行证走签证窗口，出网请智囊由署里亲手装上真密电本。
+**步骤进度 · 步骤 4/7**：**凭证签发**开张，**供应商 Key 入柜**——收口的最后一块拼图。从这一步起，业务侧手里的供应商 Key 全部作废：换短期凭证走签发端点，出网调模型由网关亲手装上真 Key。
 
 **为什么**（三问）：①`CredentialIssuer` + `CredentialController` 是干什么的？——前者用长期密钥换取 15 分钟短期凭证（验签逻辑与步骤 3 复用同一个 HMAC），后者把它暴露成 HTTP 端点。②为什么此刻需要？——密钥收口的最后一环：供应商 Key 从此只活在网关进程里，业务进程只持有短期凭证（泄漏窗口 ≤ 15 分钟）。**收口在本步一并完成**：签发上线后，Authorization 头的对外语义换成网关凭证，转发前必须替换成真实供应商 Key——否则真凭证透传给 DeepSeek 只会 401。③为什么这么写？——签发前对长期密钥同样做常量时间比较；TTL 是显式常量（15 分钟，ADR-007 权衡安全时效与签发开销）；学习态下这个 Controller 跑在本应用 8081 上，生产态随 gateway 包搬走——你 curl 它拿凭证、再拿凭证打网关，与生产态流程完全一致。
 
-签证窗口先开张——**端点先行**：`CredentialController`（长期密钥换通行证的 HTTP 入口）。它引用的签发器 `CredentialIssuer` 还不存在——红着，下一步补。
+签发端点先开张——**端点先行**：`CredentialController`（长期密钥换短期凭证的 HTTP 入口）。它引用的签发器 `CredentialIssuer` 还不存在——红着，下一步补。
 
 `demo/demo05/gateway/controller/CredentialController.java`（端点薄壳落 `controller/`；签发器在 `auth/`、错误体在 `error/`，两处跨子包引用、import 显式。有了这个端点，你就能用 curl 直接做接口级配额测试与并发压测，对齐接口测试习惯）：
 
@@ -695,7 +695,7 @@ sequenceDiagram
     participant GW as LlmGatewayService（网关包）
     participant Sup as LLM 供应商
 
-    Biz->>Auth: POST /demo05/gateway/credentials (业务线身份 + 长期密钥)
+    Biz->>Auth: POST /demo05/gateway/credentials (助手线身份 + 长期密钥)
     Auth->>Biz: 短期凭证（15min TTL，签名含 assistant_line）
     Biz->>GW: LLM 请求 + 短期凭证
     GW->>GW: 验签 → 还原 assistant_line
@@ -705,14 +705,14 @@ sequenceDiagram
     Note over Biz,Auth: 与教程 02-SpringAI核心机制/07-MCP协议 §Credential Vault 的区别：<br/>本方案签发的是网关私有凭证<br/>（不要求供应商认 JWT——真实 Key 只在网关出网时注入）
 ```
 
-**考考签证窗口与保险柜**：错钥匙换不出证；真钥匙换来的证能一路打到智囊——而你递进来的请求里，已经没有任何一本密电本。
+**考考凭证签发与密钥收口**：错长期密钥换不出凭证；真密钥换来的凭证能一路打到模型——而你递进来的请求里，已经没有任何一份供应商 Key。
 
 **✅ 立即验证**：
 
 ```bash
 # ① 错误长期密钥 → 拒绝签发
 curl -s -w "\n%{http_code}\n" -X POST http://localhost:8081/demo05/gateway/credentials \
-  -H "Content-Type: application/json" -d '{"assistantLine":"cs","longTermKey":"wrong"}'
+  -H "Content-Type: application/json" -d '{"assistantLine":"general","longTermKey":"wrong"}'
 # 预期输出：
 # {"error":"长期密钥错误"}
 # 401
@@ -720,10 +720,10 @@ curl -s -w "\n%{http_code}\n" -X POST http://localhost:8081/demo05/gateway/crede
 # ② 正确长期密钥 → 三段式凭证（sed 提取 value，没装 jq 的等价写法）
 export CRED_VALUE=$(curl -s -X POST http://localhost:8081/demo05/gateway/credentials \
   -H "Content-Type: application/json" \
-  -d '{"assistantLine":"cs","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
+  -d '{"assistantLine":"general","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
   | sed -E 's/.*"value":"([^"]+)".*/\1/')
 echo "$CRED_VALUE"
-# 预期输出：cs.1785690000000.9f2ac3b4...（assistantLine.expiry.signature；
+# 预期输出：general.1785690000000.9f2ac3b4...（assistantLine.expiry.signature；
 #           expiry 与响应里的 expiresAt 为同一时刻 = 当前时间 + 15 分钟）
 
 # ③ 真凭证打网关 → SSE 正常（网关已换真实供应商 Key 出网）
@@ -737,9 +737,9 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
 ---
 ### 步骤 5：业务侧接入（base-url 自环，零代码变更）
 
-**战场进度 · 步骤 5/7**：军团改道递电报。业务侧只换门牌号（base-url 指向院内军情处），一行 Java 不动——这一步跑通，开场故事里说的**拆分缝**就被你亲手验过了。
+**步骤进度 · 步骤 5/7**：业务侧改道走网关。只换门牌号（base-url 指向本应用的网关端点），一行 Java 不动——这一步跑通，开场推演里说的**拆分缝**就被你亲手验过了。
 
-**为什么**：业务侧只改配置、一行 Java 不动。原理：`spring-ai-starter-model-openai` 会把 api-key 作为 `Authorization: Bearer ...` 头发送——正好是网关凭证验签的读取位置；请求经 loopback 打到本应用 `/demo05/gateway/chat/completions`（步骤 2 LlmGatewayController），被网关验签、（步骤 7 起）改写 model、注入真实供应商 Key 后出网。**生产态拆分 = 把 base-url 的 `localhost:8081` 换成网关进程地址（路径前缀不变），Java 代码一行不动**。本步 `chat.model` 暂保留 `deepseek-chat`（步骤 7 路由接管 model 改写后，这里写什么都行）。模块化单体内三条业务线各自持有独立凭证的细化（每个业务线一个 `ChatClient` Bean）留到 v6 命名空间强制注入时一并落地。
+**为什么**：业务侧只改配置、一行 Java 不动。原理：`spring-ai-starter-model-openai` 会把 api-key 作为 `Authorization: Bearer ...` 头发送——正好是网关凭证验签的读取位置；请求经 loopback 打到本应用 `/demo05/gateway/chat/completions`（步骤 2 LlmGatewayController），被网关验签、（步骤 7 起）改写 model、注入真实供应商 Key 后出网。**生产态拆分 = 把 base-url 的 `localhost:8081` 换成网关进程地址（路径前缀不变），Java 代码一行不动**。本步 `chat.model` 暂保留 `deepseek-chat`（步骤 7 路由接管 model 改写后，这里写什么都行）。模块化单体内三条助手线各自持有独立凭证的细化（每条助手线一个 `ChatClient` Bean）留到 v6 命名空间强制注入时一并落地。
 
 `src/main/resources/application-demo05.yaml` 修改原 `spring.ai.openai` 段：
 
@@ -748,41 +748,41 @@ spring:
   ai:
     openai:
       base-url: http://localhost:8081/demo05/gateway   # 学习态自环：指向本应用的网关路由；生产态改为网关进程地址
-      api-key: ${GATEWAY_SHORT_TERM_CREDENTIAL}   # 短期凭证（含业务线签名），不再放供应商 Key
+      api-key: ${GATEWAY_SHORT_TERM_CREDENTIAL}   # 短期凭证（含助手线签名），不再放供应商 Key
       chat:
         model: deepseek-chat    # 步骤 7 路由改写 model 后可写任意值（如 default）
 ```
 
 > 密钥分布值得盯一眼：学习态同进程，所以业务客户端与网关共享同一份环境变量（`DEEPSEEK_API_KEY` 此刻只被网关的转发头消费）。生产态拆分后，**业务进程 env 里只剩 `GATEWAY_ADMIN_KEY` 与短期凭证，供应商 Key 只存在于网关进程**——这就是验收标准 3"业务进程（含 heap dump）不含供应商 Key"的由来。
 
-**考考自环的全链路**：签一张 da 线通行证去打业务端点——"业务进程 → 自环军令 → 军情处验签 → DeepSeek"的完整旅程，是不是一帧一帧流回来了？
+**考考自环的全链路**：签一张 travel 线凭证去打业务端点——“业务 Controller → 自环 HTTP → 网关验签 → DeepSeek”的完整旅程，是不是一帧一帧流回来了？
 
-**✅ 立即验证**（签 da 线凭证 → 打业务端点，全链路走一遍自环）：
+**✅ 立即验证**（签 travel 线凭证 → 打业务端点，全链路走一遍自环）：
 
 ```bash
 export GATEWAY_SHORT_TERM_CREDENTIAL=$(curl -s -X POST http://localhost:8081/demo05/gateway/credentials \
   -H "Content-Type: application/json" \
-  -d '{"assistantLine":"da","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
+  -d '{"assistantLine":"travel","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
   | sed -E 's/.*"value":"([^"]+)".*/\1/')
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"da","sessionId":"s-gw","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
+  -d '{"assistantLine":"travel","sessionId":"s-gw","message":"用一句话介绍你自己","enabledTools":[]}'
 ```
 
 预期输出（SSE 流，delta 内容因模型而异——这是"业务 Controller → ChatClient → 自环网关 → 验签 → DeepSeek"的完整链路）：
 
 ```
 data:{"delta":"我是"}
-data:{"delta":"数据分析"}
+data:{"delta":"旅游"}
 data:{"delta":"助手。"}
 ```
 
 失败排查：401 → 短期凭证过了 15 分钟 TTL（重签再 export 即可）；业务侧仍直连 DeepSeek（改 yaml 不生效）→ 检查缩进层级 `spring.ai.openai`。
 ### 步骤 6a：请求计数（归因标签从此有载体）
 
-**战场进度 · 步骤 6/7（上）**：**战报登记室**开张，先记最粗的一笔——每封电报一条计数，按业务线归因。归因标签从此有了载体（`GatewayContext`），"谁发的"不再是猜的。
+**步骤进度 · 步骤 6/7（上）**：**记账台**开张，先记最粗的一笔——每次调用一条计数，按助手线归因。归因标签从此有了载体（`GatewayContext`），“谁的调用”不再是猜的。
 
-**为什么**（三问）：①`GatewayContext` 是干什么的？——一次网关调用要打上归因标签（业务线/模型/供应商），这个类把这些标签收敛到一个对象里，贯穿转发与计量全程。②为什么此刻需要？——v1 里 LLM 调用散在三处，没有统一归因载体；网关收口后所有调用经过同一个入口，才第一次"有地方"放这些标签。③为什么这么写？——普通 Web MVC 里可以用 ThreadLocal 存请求级状态，但 **WebFlux 铁律禁止 ThreadLocal**（一个 EventLoop 线程交替处理多个请求），所以用**显式参数传递**的不可变上下文对象，随调用链一路传下去。**它该住哪个目录**：归因标签载体是计量域的角色类——Context 这个名字不带 Controller/Service 那类约定后缀，就按它管的业务归进 `metrics/`（与 6b 的计量算子 `UsageMeter` 同住一处）。它虽同时被编排链与计量落账两处消费，但字段全是归因标签，语义上天生属于计量记账——目录跟着语义走，不跟着"谁在用"走。`model` 标签本步先不挂——路由落地（步骤 7）后以改写结果为准，届时追加。
+**为什么**（三问）：①`GatewayContext` 是干什么的？——一次网关调用要打上归因标签（助手线/模型/供应商），这个类把这些标签收敛到一个对象里，贯穿转发与计量全程。②为什么此刻需要？——v1 里 LLM 调用散在三处，没有统一归因载体；网关收口后所有调用经过同一个入口，才第一次"有地方"放这些标签。③为什么这么写？——普通 Web MVC 里可以用 ThreadLocal 存请求级状态，但 **WebFlux 铁律禁止 ThreadLocal**（一个 EventLoop 线程交替处理多个请求），所以用**显式参数传递**的不可变上下文对象，随调用链一路传下去。**它该住哪个目录**：归因标签载体是计量域的角色类——Context 这个名字不带 Controller/Service 那类约定后缀，就按它管的业务归进 `metrics/`（与 6b 的计量算子 `UsageMeter` 同住一处）。它虽同时被编排链与计量落账两处消费，但字段全是归因标签，语义上天生属于计量记账——目录跟着语义走，不跟着"谁在用"走。`model` 标签本步先不挂——路由落地（步骤 7）后以改写结果为准，届时追加。
 
 从入口开写：`chat` 方法加 `model` 归因兜底参数（整方法替换）。
 
@@ -851,7 +851,7 @@ public final class GatewayContext {
     public String credential() { return credential; }
     public String requestedModel() { return requestedModel; }
     public String assistantLine() { return assistantLine; }
-    public void setBusinessLine(String assistantLine) { this.assistantLine = assistantLine; }
+    public void setAssistantLine(String assistantLine) { this.assistantLine = assistantLine; }
 
     /** 未走路由（步骤 7 前）即请求的模型名；路由落地后返回路由改写结果。 */
     public String model() { return resolvedModel != null ? resolvedModel : requestedModel; }
@@ -866,10 +866,10 @@ public final class GatewayContext {
                                                         Mono<String> body) {
         GatewayContext ctx = GatewayContext.from(authorization, requestedModel);   // ★ 本步新增：归因标签载体，验签/计数/转发的显式传参对象（WebFlux 禁 ThreadLocal）
         return body.flatMap(requestBody -> credentialVerifier.verify(ctx.credential())
-                .flatMap(bizLine -> {
-                    ctx.setBusinessLine(bizLine);   // ★ 本步新增：验签还原的业务线写入计费标签
+                .flatMap(assistantLine -> {
+                    ctx.setAssistantLine(assistantLine);   // ★ 本步新增：验签还原的助手线写入计费标签
                     meterRegistry.counter("gateway.llm.requests",   // ★ 本步新增：请求计数——归因标签从此有落地
-                            "assistant_line", bizLine,   // 归因标签：从凭证还原，不可自报
+                            "assistant_line", assistantLine,   // 归因标签：从凭证还原，不可自报
                             "supplier", "deepseek")     // 步骤 7 路由接管前固定
                             .increment();
                     return passthrough(requestBody);
@@ -879,7 +879,7 @@ public final class GatewayContext {
 
 （本方法首次消费 `GatewayContext`，import 补 `demo.demo05.gateway.metrics.GatewayContext`——上下文落 metrics/ 角色目录，service 跨子包引用需显式 import。）
 
-**考考登记室的归因**：拿 cs 线通行证打一轮，总账台报不报得出"cs 打了一封"？`COUNT=1.0` 且标签齐全 = 归因有了着落。
+**考考计数的归因**：拿 general 线凭证打一轮，指标端点报不报得出“general 调了一次”？`COUNT=1.0` 且标签齐全 = 归因有了着落。
 
 **✅ 立即验证**：
 
@@ -889,7 +889,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer $CRED_VALUE" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"你好"}],"stream":true}' > /dev/null
 
-curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assistant_line:cs"
+curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assistant_line:general"
 ```
 
 预期输出（Actuator JSON，measurements.COUNT 即计数）：
@@ -898,15 +898,15 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 {"name":"gateway.llm.requests","description":"","baseUnit":"","measurements":[{"statistic":"COUNT","value":1.0}],"availableTags":[{"tag":"supplier","values":["deepseek"]}]}
 ```
 
-失败排查：`{"name":...,"measurements":[{"statistic":"COUNT","value":0.0}]}` → 计数器的标签组合与查询 tag 不一致（如打了 cs 查 da）；404 → actuator exposure 没含 `metrics`。
+失败排查：`{"name":...,"measurements":[{"statistic":"COUNT","value":0.0}]}` → 计数器的标签组合与查询 tag 不一致（如打了 general 查 travel）；404 → actuator exposure 没含 `metrics`。
 
 ### 步骤 6b：usage 窥探（流式尾包帧捕获——网关最难点）
 
-**战场进度 · 步骤 6/7（下）**：登记室记**细账**——token 用量藏在流的最后一帧，边转发边窥探、流完落账、断连记遗失。这是全篇最考验手艺的一步，也是战报从"打了几封"升级到"花了多少钱"的关键。
+**步骤进度 · 步骤 6/7（下）**：记账台记**细账**——token 用量藏在流的最后一帧，边转发边窥探、流完落账、断连记遗失。这是全篇最考验手艺的一步，也是账本从“调了几次”升级到“花了多少钱”的关键。
 
 **为什么**（先答三问）：最难的不是转发是**流式计量**：SSE 响应必须边收边转发（不能等收完再给客户端，那就不是流式了），而 usage 在**流的最后一帧**——解法是在透传流上挂一个"窥探"算子（`map` 里只看不消费 DataBuffer），`doOnComplete` 时落账、`doOnCancel`（客户端断连）时记"计量丢失"。①`UsageMeter` 是干什么的？——计量域角色类：把"帧窥探、尾帧解析、落账"三件事收进一个类，编排主类只需把上游流包一层。②为什么是独立类而不是往 service 里加几个方法？——§3 职责表里"usage 流式计量"是与转发并列的独立职责域；编排主类的定义是把验签/路由/转发串成主链，塞进几十行计量实现会让 service 变成"什么都管"——所以它和 `GatewayContext` 一样按业务语义归目录：窥探/解析/落账管的都是计量，就住 `metrics/`（与 `GatewayContext` 同目录；类名 `UsageMeter` = 业务 Usage + 角色 Meter，不带 Controller/Service 那类约定后缀）。③为什么这么写？——**DataBuffer 是引用计数对象，绝不能 `read()` 消费**（会移动读指针导致下游拿不到数据），窥探用 `asByteBuffer().duplicate()` 共享副本；`ObjectMapper` 由 Boot 自动装配为单例 Bean，`UsageMeter`（解析尾帧）与编排类（步骤 7 的 model 改写）各自注入同一 Bean、互不共享状态。
 
-先把登记室的**收活流程**画出来——三条"职业操守"全在图上：窥探只看不动、普通帧零开销放行、断连记遗失不估算：
+先把记账台的**收账流程**画出来——三条"职业操守"全在图上：窥探只看不动、普通帧零开销放行、断连记遗失不估算：
 
 ```mermaid
 flowchart LR
@@ -914,7 +914,7 @@ flowchart LR
     PEEK -->|"普通帧：无 usage 字段"| PASS["原样放行<br/>客户端零感知"]
     PEEK -->|"尾帧：带 usage 关键字"| STASH["解析 prompt/completion 数<br/>暂存等流收尾"]
     STASH -->|"流正常收尾"| BOOK["input/output 两笔入账<br/>gen_ai 语义约定"]
-    FRAME -.->|"客户端中途断连"| MISS["记一笔'战报遗失'<br/>不估算（ADR-006）"]
+    FRAME -.->|"客户端中途断连"| MISS["记一笔'计量丢失'<br/>不估算（ADR-006）"]
     classDef flow fill:#e8eef7
     classDef ok fill:#e9f2e4
     classDef warn fill:#f7f0e4
@@ -1073,13 +1073,13 @@ public class UsageMeter {
 
 **ADR-006**：usage 以流式尾包帧为准；断连拿不到 usage 时记"计量丢失"事件并告警——**不做估算兜底**（估算数据进入财务报表后无法审计）。gen_ai 语义约定详见 [教程 02-SpringAI核心机制/04-结构化输出 §gen_ai 语义约定详解] 与 [教程 03-React前端与AgenticUI/03-Agentic-UI设计 §Token 计量指标体系]；`UsageMeter` 的嵌套 `Usage` record 只归因 input/output，若需把前缀缓存命中纳入成本归因，可对接 Spring AI 的 `org.springframework.ai.chat.metadata.Usage`（`getCacheReadInputTokens()/getCacheWriteInputTokens()`）。
 
-**考考登记室的细账**：完整跑完一轮，账上有没有 prompt/completion 两个数？再故意中途 Ctrl+C——丢掉的那笔，它记不记"战报遗失"？
+**考考记账的细账**：完整跑完一轮，账上有没有 prompt/completion 两个数？再故意中途 Ctrl+C——丢掉的那笔，它记不记“计量丢失”？
 
 **✅ 立即验证**：
 
 ```bash
 # 完整跑完一轮（不中断），再查：
-curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=assistant_line:cs"
+curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=assistant_line:general"
 ```
 
 预期输出（COUNT = input 120 + output 34 的合并总量，值 = 尾包 usage 帧的 token 数）：
@@ -1091,24 +1091,24 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 分 token 类型核对（应分别等于尾包帧里的两个数字）：
 
 ```bash
-curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=assistant_line:cs&tag=gen_ai.token.type:input"
+curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=assistant_line:general&tag=gen_ai.token.type:input"
 # 预期：COUNT = 120.0（prompt_tokens）
 ```
 
 断连断言（打一轮，看到首个 delta 后 Ctrl+C，再查）：
 
 ```bash
-curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=assistant_line:cs"
+curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=assistant_line:general"
 # 预期：COUNT ≥ 1.0（ADR-006：记丢失，不估算）
 ```
 
 失败排查：usage 恒为 0 → 供应商尾包 usage 帧未含 `prompt_tokens` 关键字（`peekUsageFrame` 匹配不到）或流被上游聚合分帧截断；断连后无 missed 计数 → 断连未走到 `doOnCancel`（客户端 keep-alive 假断连）。
 
-### 步骤 7：模型路由（换业务线 = 换供应商）
+### 步骤 7：模型路由（换助手线 = 换供应商）
 
-**战场进度 · 步骤 7/7**：收官——**译电房**开张。译电簿（路由表）按业务线定智囊：从此"给数据线换便宜模型" = 译电簿改一行，三个军团代码一行不动。这也是署衙的最后一间房，至此满编。
+**步骤进度 · 步骤 7/7**：收官——**路由台**开张。路由表按助手线定模型：从此“给旅游线换便宜模型” = 路由表改一行，三条助手线代码一行不动。这也是网关的最后一间房，至此满编。
 
-**为什么**（三问）：①`ModelRoute`/`ModelRouter` 是干什么的？——前者是"一次路由决策的结果"（供应商、模型名、端点、密钥四元组）；后者是决策器，按业务线查路由表。②为什么此刻需要？——痛点三"供应商锁定"：v1 各模块写死 DeepSeek；有了路由表，"给数据线换便宜模型"变成改一行配置。③为什么这么写？——路由表放在 `AtomicReference<Map>` 里整体替换而不是逐项改：读侧永远拿到一致的完整快照（不会读到改了一半的路由表）；`applyRoutes` 的注释预告了 v3 控制面下发——这里就是 03 篇控制面 HTTP 下发路由表的落点。**它该住哪个目录**：路由是独立于编排的决策角色，两类一起住 `route/` 目录（同包互引，无需 import）；`service/` 的编排主类消费它们时跨子包 import（见本步 LlmGatewayService 改造）。
+**为什么**（三问）：①`ModelRoute`/`ModelRouter` 是干什么的？——前者是"一次路由决策的结果"（供应商、模型名、端点、密钥四元组）；后者是决策器，按助手线查路由表。②为什么此刻需要？——痛点三"供应商锁定"：v1 各模块写死 DeepSeek；有了路由表，"给旅游线换便宜模型"变成改一行配置。③为什么这么写？——路由表放在 `AtomicReference<Map>` 里整体替换而不是逐项改：读侧永远拿到一致的完整快照（不会读到改了一半的路由表）；`applyRoutes` 的注释预告了 v3 控制面下发——这里就是 03 篇控制面 HTTP 下发路由表的落点。**它该住哪个目录**：路由是独立于编排的决策角色，两类一起住 `route/` 目录（同包互引，无需 import）；`service/` 的编排主类消费它们时跨子包 import（见本步 LlmGatewayService 改造）。
 
 `proxy` 整方法替换先行——请求体缓冲一次、路由决策、计数挂 model 标签、转发改道；它引用的路由类与构造器字段随后逐个补上。
 
@@ -1119,14 +1119,14 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=ass
                                                         Mono<String> body) {
         GatewayContext ctx = GatewayContext.from(authorization, requestedModel);
         return body.flatMap(requestBody -> credentialVerifier.verify(ctx.credential())
-                .flatMap(bizLine -> {
-                    ctx.setBusinessLine(bizLine);
-                    // ① 路由：按业务线查路由表（v2 本地表；v3 起控制面下发）
-                    ModelRoute route = modelRouter.resolve(bizLine, ctx.requestedModel());   // ★ 本步新增：路由决策（supplier/model/endpoint/key 四元组）
+                .flatMap(assistantLine -> {
+                    ctx.setAssistantLine(assistantLine);
+                    // ① 路由：按助手线查路由表（v2 本地表；v3 起控制面下发）
+                    ModelRoute route = modelRouter.resolve(assistantLine, ctx.requestedModel());   // ★ 本步新增：路由决策（supplier/model/endpoint/key 四元组）
                     ctx.setResolvedModel(route.modelName());   // ★ 本步新增：归因标签 model 以路由改写结果为准
                     // ② 计数：model 标签本步挂上（以路由改写结果为准）
                     meterRegistry.counter("gateway.llm.requests",
-                            "assistant_line", bizLine,
+                            "assistant_line", assistantLine,
                             "model", route.modelName(),   // ★ 本步新增：计数 model 标签——6a 版无此一行
                             "supplier", route.supplier())   // ★ 本步修改：原为 "supplier","deepseek" 写死——供应商随路由走
                             .increment();
@@ -1148,7 +1148,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=ass
 package demo.demo05.gateway.route;
 
 public record ModelRoute(
-        String supplier,     // "deepseek" | "openai" | "vllm"
+        String supplier,     // "deepseek" | "openai" | "ollama"
         String modelName,    // 供应商侧的模型名（可能被改写进 body）
         String endpoint,     // 供应商 API 端点
         String apiKey        // 供应商密钥——只存在于网关内存
@@ -1169,18 +1169,18 @@ import org.springframework.stereotype.Component;
 @Component
 public class ModelRouter {
 
-    // 路由 = 按"业务线"选供应商/模型/端点：归因标签（步骤 6）与路由共用 assistantLine 键，
+    // 路由 = 按"助手线"选供应商/模型/端点：归因标签（步骤 6）与路由共用 assistantLine 键，
     // 计量口径天然一致——这是"网关统一收口"带来的第二个红利（第一个是密钥）
     private final AtomicReference<Map<String, RouteSpec>> routes = new AtomicReference<>(Map.of(
             // AtomicReference 整表替换：读侧无锁 get()，写侧整表原子换新——不出现"半新半旧"的路由表
-            "cs", new RouteSpec("deepseek", "deepseek-chat", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY"),
-            "km", new RouteSpec("openai", "gpt-4o-mini", "https://api.openai.com/v1", "OPENAI_API_KEY"),
-            "da", new RouteSpec("vllm", "internal-chat", "http://llm-internal:8000/v1", "VLLM_API_KEY")
+            "general", new RouteSpec("deepseek", "deepseek-chat", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY"),
+            "reading", new RouteSpec("openai", "gpt-4o-mini", "https://api.openai.com/v1", "OPENAI_API_KEY"),
+            "travel", new RouteSpec("ollama", "qwen2.5:7b", "http://localhost:11434/v1", "OLLAMA_API_KEY")
     ));
 
     public ModelRoute resolve(String assistantLine, String requestedModel) {
-        // 未注册线兜底到 km 条目：网关永远给得出一条路由，"没有路由"不是可暴露状态
-        RouteSpec spec = routes.get().getOrDefault(assistantLine, routes.get().get("km"));
+        // 未注册助手兜底到 general 条目：网关永远给得出一条路由，"没有路由"不是可暴露状态
+        RouteSpec spec = routes.get().getOrDefault(assistantLine, routes.get().get("general"));
         return new ModelRoute(spec.supplier(), spec.modelName(), spec.endpoint(),
                 System.getenv(spec.keyEnvVar()));   // 密钥运行时读环境变量，不落配置/代码
     }
@@ -1195,7 +1195,7 @@ public class ModelRouter {
 }
 ```
 
-> **初学者实操提示**：路由表里的 `vllm/internal-chat`（数据线走内部自建模型）是生产态的示例。你本地多半没有 vLLM——学习态把 `da` 那行改成 DeepSeek 或另一个你真实持有 Key 的供应商即可（比如把 `endpoint` 换成 `https://api.deepseek.com/v1`、`modelName` 换成 `deepseek-chat`、`keyEnvVar` 保持 `DEEPSEEK_API_KEY`）。路由表的结构与替换机制才是知识点，表内容随你的真实资源而定。
+> **初学者实操提示**：路由表里的 `ollama/qwen2.5:7b`（旅游线走本地模型）假设你本地跑着 ollama——`ollama pull qwen2.5:7b` 装好模型即可，OpenAI 兼容端点在 `http://localhost:11434/v1`，Key 随便填一个非空值（ollama 不校验）。没装 ollama 的话，学习态把 `travel` 那行改成 DeepSeek 或另一个你真实持有 Key 的供应商即可（比如把 `endpoint` 换成 `https://api.deepseek.com/v1`、`modelName` 换成 `deepseek-chat`、`keyEnvVar` 保持 `DEEPSEEK_API_KEY`）；真用 ollama 跑通的话，步骤 7 验证的标签就是 `qwen2.5:7b`/`ollama`，机制完全一样。路由表的结构与替换机制才是知识点，表内容随你的真实资源而定。
 
 `demo/demo05/gateway/service/LlmGatewayService.java` **最终改造**，按序四块（`proxy` 整方法替换 → 路由两类补建 → 构造器块整块替换 → 类内追加两个方法；同时**删除** `UPSTREAM_CHAT` 常量与 `passthrough` 方法——固定上游被路由接管；`usageMeter.wrap` 的调用点随 `proxy` 替换同步更新，6b 的计量能力不回退）：
 
@@ -1257,14 +1257,14 @@ public class ModelRouter {
 
 （import 补 `tools.jackson.databind.node.ObjectNode`。）
 
-**考考译电房的译笔**：请求里 model 故意写个"whatever"——智囊最后收到的名字是谁定的？标签落出译电簿指定的 model/supplier = 译电生效。
+**考考路由的改写**：请求里 model 故意写个“whatever”——模型最后收到的名字是谁定的？标签落出路由表指定的 model/supplier = 路由生效。
 
-**✅ 立即验证**（按实操提示把 `da` 行改为真实持有的供应商后）：
+**✅ 立即验证**（按实操提示把 `travel` 行改为真实可用的供应商后）：
 
 ```bash
-export CRED_DA=$(curl -s -X POST http://localhost:8081/demo05/gateway/credentials \
+export CRED_TRAVEL=$(curl -s -X POST http://localhost:8081/demo05/gateway/credentials \
   -H "Content-Type: application/json" \
-  -d '{"assistantLine":"da","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
+  -d '{"assistantLine":"travel","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
   | sed -E 's/.*"value":"([^"]+)".*/\1/')
 
 # model 随便写——body 里的 model 已被路由改写（rewriteModel）
@@ -1272,10 +1272,10 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer $CRED_DA" -H "Content-Type: application/json" \
   -d '{"model":"whatever","messages":[{"role":"user","content":"你好"}],"stream":true}' > /dev/null
 
-curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assistant_line:da"
+curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assistant_line:travel"
 ```
 
-预期输出（`model`/`supplier` 标签 = 路由表指定值，即"换业务线 = 换供应商"已生效）：
+预期输出（`model`/`supplier` 标签 = 路由表指定值，即"换助手线 = 换供应商"已生效）：
 
 ```json
 {"name":"gateway.llm.requests","description":"","baseUnit":"","measurements":[{"statistic":"COUNT","value":1.0}],"availableTags":[{"tag":"model","values":["deepseek-chat"]},{"tag":"supplier","values":["deepseek"]}]}
@@ -1307,10 +1307,10 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 | # | 验收项 | 标准 |
 |---|--------|------|
 | 1 | 收口完整性 | 供应商账单调用量 = 网关计量总量（误差 < 1%，usage 丢失率 < 0.1%） |
-| 2 | 归因报表 | 按业务线/模型/供应商三个维度的日报自动生成 |
+| 2 | 归因报表 | 按助手线/模型/供应商三个维度的日报自动生成 |
 | 3 | 密钥安全 | 业务进程（含其内存 dump）不含任何供应商 Key；Key 轮换不影响业务 |
 | 4 | 流式计量 | 流式调用（含中途断连）均有计量或计量丢失事件 |
-| 5 | 路由生效 | 数据线路由到廉价模型、客服线路由到 DeepSeek，按配置即时切换 |
+| 5 | 路由生效 | 旅游线路由到本地 ollama（零边际成本）、通用线路由到 DeepSeek，按配置即时切换 |
 | 6 | 无阻塞 | 网关转发链路零 block（人工核对：`proxy`/`fetchUpstream`/`UsageMeter.wrap` 上无 `.block()`/`Thread.sleep()`；接口判据：curl 流式响应首个 delta 秒级可见、无整段聚合后一次性吐出） |
 
 ### 6.1 全篇回归验证
@@ -1319,7 +1319,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 
 | # | 操作 | 预期（PASS 判据） |
 |---|------|------------------|
-| 1 | 按步骤 5 改 yaml 指向网关，跑一轮 `/demo05/chat`（assistantLine=da） | 端到端 SSE 正常；`gateway.llm.requests` 按 da 归因（业务侧零代码变更，验收项 1/5） |
+| 1 | 按步骤 5 改 yaml 指向网关，跑一轮 `/demo05/chat`（assistantLine=travel） | 端到端 SSE 正常；`gateway.llm.requests` 按 travel 归因（业务侧零代码变更，验收项 1/5） |
 | 2 | 对比当日供应商账单与 `gen_ai.client.token.usage` 汇总 | 误差 < 1%；`usage.missed` 占比 < 0.1%（验收项 1/4） |
 | 3 | 检查业务进程环境与 heap | 无供应商 Key 明文（只有 15 分钟短期凭证，验收项 3；对照 §5 迁移清单第 3 条） |
 | 4 | 按 assistant_line/model/supplier 三标签查 `/actuator/metrics` | 三维均可出数（验收项 2）；生产态接 Prometheus 后同样三标签聚合（v5） |
@@ -1342,17 +1342,17 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 
 ## 8. v2 的痛点（驱动下一迭代）
 
-军情处把**数据面**收得井井有条，可战区的**作战方案**（配置与策略）还散落各处——三张告急文书接连呈到署案：
+网关把**数据面**收得井井有条，可平台的**运行方案**（配置与策略）还散落各处——三张工单接连开到案头：
 
-1. **配置三处漂移**：模型路由表在网关本地（步骤 7 的 `ModelRouter`）、系统提示词在业务类常量（01 篇步骤 3 的 `ChatService.resolveSystemPrompt` switch）、工具开关靠请求体 `enabledTools` 手工约定（01 篇步骤 5）——改一个 Prompt 要跨两个团队三个地方
-2. **策略无版本**：上周改的提示词把客服满意度改崩了，想回滚——发现没有历史版本
+1. **配置三处漂移**：模型路由表在网关本地（步骤 7 的 `ModelRouter`）、系统提示词在业务类常量（01 篇步骤 3 的 `ChatService.resolveSystemPrompt` switch）、工具开关靠请求体 `enabledTools` 手工约定（01 篇步骤 5）——改一个 Prompt 要在两个包三个地方改
+2. **策略无版本**：上周改的提示词把旅游助手的推荐风格改崩了，想回滚——发现没有历史版本
 3. **变更无灰度**：任何配置变更都是"全量即时生效"，出问题只能靠手速回改
 
-这些痛点指向"配置与策略需要集中管理、版本化、可灰度"——**Control Plane 建设**。→ [03-ControlPlane建设.md](03-ControlPlane建设.md)
+这些痛点指向一件事：配置与策略需要**集中管理、版本化、可灰度**——**Control Plane 建设**。→ [03-ControlPlane建设.md](03-ControlPlane建设.md)
 
 ## 9. 合上书之前
 
-**金句收束**：署设营内，军令异门——今天绕的一跳，就是明天拆分时省下的全部；密电收口一间房，一封电报一战报。
+**金句收束**：网关同院，调用异门——今天绕的一跳，就是明天拆分时省下的全部；密钥收口一间房，一次调用一笔账。
 
 **合上书自测**（答不出的，括号里有回看锚点）：
 
@@ -1360,13 +1360,15 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 2. 验签比较为什么用 `MessageDigest.isEqual` 而不是 `String.equals`？过期判断为什么放在验签之后？（常量时间比较防时序侧信道；先确认未篡改再看时间——回看步骤 3 三问）
 3. 客户端中途断连，那笔没拿到的 usage 怎么记账？为什么不做估算？（记 `gateway.llm.usage.missed`；估算进财务报表无法审计——回看步骤 6b 与 ADR-006）
 4. 请求里 model 写成任意值，为什么也能路由成功？（`rewriteModel` 按路由表改写 body 里的模型名，归因标签以改写结果为准——回看步骤 7）
-5. 将来军情处搬出大营独立设防（拆独立进程），调用方要改什么？（只有 base-url 的主机端口，军令格式一字不改——回看 §2 拆分缝与 §5 迁移清单）
+5. 将来网关搬出应用独立部署（拆独立进程），调用方要改什么？（只有 base-url 的主机端口，调用格式一字不改——回看 §2 拆分缝与 §5 迁移清单）
 
-**下一钩子**：署衙记账井井有条，但三张告急文书已压到案头——路由表锁在网关本地、提示词散在各营房常量里、改错一次只能全量硬着陆。作战方案需要集中管理、版本化、可灰度：**参谋部（Control Plane）建设**。下一站 [03-ControlPlane建设.md](03-ControlPlane建设.md)。
+**下一钩子**：网关把账记得井井有条，但三张工单已压到案头——路由表锁在网关本地、提示词散在各处常量里、改错一次只能全量硬着陆。运行方案需要集中管理、版本化、可灰度：**Control Plane 建设**。下一站 [03-ControlPlane建设.md](03-ControlPlane建设.md)。
 
 ---
 
 ## 变更史
+
+- 2026-10-02 场景整体重写（批 2，用户裁定「个人开发者的对话机器人平台」）：§1.1 交接仪式故事章重写为「收口改造：全平台的模型调用，从此只走网关」（岗位对照表/核心转念/全景图全量白话直叙化，军事隐喻清零）；三条业务线→三条助手线（curl 值/路由表键/归因标签值 da→travel、cs→general、km→reading）；路由表生产态示例 vllm/internal-chat→ollama/qwen2.5:7b（localhost:11434，Key=OLLAMA_API_KEY），兜底条目 km→general；步骤 5 预期输出「数据分析助手」→「旅游助手」，curl 去除 userId（06 篇才引入）；补结构名场景化漏网：setBusinessLine→setAssistantLine、局部变量 bizLine→assistantLine；§8 痛点与篇末三件套白话化。技术层零回退：代码逻辑/36 处 ★ 标注/验证步骤/ADR/验收表结构原样（除上述命名漏网补齐与路由表场景值）
 
 - 2026-10-01 步骤内特性驱动重排（铁律六之二整改，2026-10-01 用户裁定"步骤内也要入口先行"）：步骤 3/4/6a/6b/7 代码块顺序反转为"入口先行 → 被编译器推着补依赖"（3：Service 整类替换→Verifier→Controller 替换→GatewayError；4：CredentialController→CredentialIssuer→passthrough 收口；6a：chat 方法替换→构造器→GatewayContext→proxy；6b：passthrough 替换→构造器→UsageMeter 骨架→三私有方法；7：proxy 替换→路由两类→构造器→追加两方法，导语"按序三块"改四块），每处补"缺什么下一步补什么"衔接句。技术层零回退：全部代码块（含 36 处 ★ 标注）/curl/预期输出/时序图逐字节不变，双自检 0 发现
 - 2026-09-28 生动化改版（重档·场景故事档位，主线题材：军事战争宇宙——参谋部与前线）：新增 §1.1 军情处交接仪式故事章（角色对照表 + 核心转念"署设营内，军令异门——今天绕的一跳，就是明天拆分时省下的全部" + 开场全景 Mermaid 横版图 + 类比失效声明）与步骤 6b 窥探分支图（中段补图，S21）；定位块术语律瘦身 + 时长预告（7 步 8 验）；§1 痛点行与 §8 痛点症状句化；步骤流节拍化（8 处战场进度锚点 + 8 处考考它场景句 + 7 处一问自查 + 步骤 6b 金注释上提，S11/S16/S18）；篇末三件套（金句/自测 5 问/下一钩子，S17），原四处"本节核对"按 S08 并入一问自查。技术层零回退：代码块（含 36 处 ★ 标注）/curl/预期输出原文/文件路径标注/验收表/ADR 卡/交叉引用锚点与改版前逐字节一致。特性驱动排序核验（铁律六之二）：7 步（6a/6b）顺序合格未重排——透传入口先行，验签/签发/计量/路由只在各自步骤出现，actuator 基建随第一个计量特性引入（步骤 1），无"基建开步"与"组件分层铺"；步骤切分维持原状，仅补场景归属标注（进度锚点）与本核验条目。
