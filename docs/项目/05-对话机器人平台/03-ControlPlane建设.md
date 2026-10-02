@@ -603,7 +603,7 @@ Prompt 更新生效: general-main-system v1
 
 ### 步骤 2：Prompt 版本化——从硬编码到版本库
 
-**为什么**：内置数据源的痛点立刻浮现——改提示词要改 Java 代码、重启应用，这就是"Prompt 是源代码"的翻版：运营每提一个措辞建议，后端就得陪着重启一次，这不是治理，是人肉发版。Prompt 是 Agent 的"源代码级"行为开关：一个字改错，全线上翻车。没有版本管理，改坏了既不知道"改了什么、谁改的"，也回不去（回滚 = 凭记忆重打一遍）。学习态单人开发，`createdBy`/`actor` 用 op-alice/op-bob 两个假名分饰“提议者”与“审批者”两顶帽子——治理流程的价值在角色分离而非人多，生产态它们就是两个真实账号。核心思路：**发布不删旧版本，回滚 = 移动指针**——发布动作只是把"当前版本"指针指向新版本，回滚就是把指针移回去——秒级生效、无需重新部署。
+**为什么**：内置数据源的痛点立刻浮现——改提示词要改 Java 代码、重启应用，这就是"Prompt 是源代码"的翻版：运营每提一个措辞建议，后端就得陪着重启一次，这不是治理，是人肉发版。Prompt 是 Agent 的"源代码级"行为开关：一个字改错，全线上翻车。没有版本管理，改坏了既不知道"改了什么、谁改的"，也回不去（回滚 = 凭记忆重打一遍）。学习态单人开发，`createdBy`/`actor` 用 op-zhangsan/op-lisi 两个假名分饰“提议者”与“审批者”两顶帽子——治理流程的价值在角色分离而非人多，生产态它们就是两个真实账号。核心思路：**发布不删旧版本，回滚 = 移动指针**——发布动作只是把"当前版本"指针指向新版本，回滚就是把指针移回去——秒级生效、无需重新部署。
 
 本步先建"版本库 + 最短发布路径"（draft 直发 published，审批门槛步骤 3 再加）——先让数据能存、能发、能查版本号，再收紧治理。
 
@@ -874,19 +874,19 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 # ② 提交草稿
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/general-main-system/draft \
   -H "Content-Type: application/json" \
-  -d '{"content":"你是通用助手，处理日常问答与待办记录。（控制面下发 v1）","createdBy":"op-alice","changeReason":"初始版本"}'
+  -d '{"content":"你是通用助手，处理日常问答与待办记录。（控制面下发 v1）","createdBy":"op-zhangsan","changeReason":"初始版本"}'
 ```
 
 预期输出（JSON 原文，id 每次不同）：
 
 ```json
-{"id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","promptId":"general-main-system","versionNo":1,"content":"你是通用助手，处理日常问答与待办记录。（控制面下发 v1）","status":"draft","createdBy":"op-alice","createdAt":"2026-09-05T10:00:00.123456","changeReason":"初始版本"}
+{"id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","promptId":"general-main-system","versionNo":1,"content":"你是通用助手，处理日常问答与待办记录。（控制面下发 v1）","status":"draft","createdBy":"op-zhangsan","createdAt":"2026-09-05T10:00:00.123456","changeReason":"初始版本"}
 ```
 
 ```bash
 # ③ 发布（versionId 取上一步返回的 id 字段）
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/7c9e6679-7425-40de-944b-e07fc1f90ae7/publish \
-  -H "Content-Type: application/json" -d '{"actor":"op-bob"}'
+  -H "Content-Type: application/json" -d '{"actor":"op-lisi"}'
 # 预期：同上 JSON 但 "status":"published"
 
 # ④ 查询已发布版本
@@ -901,7 +901,7 @@ curl http://localhost:8081/demo05/controlplane/prompts/published
 # ⑤ 再发一条新版本，看版本号独立递增
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/general-main-system/draft \
   -H "Content-Type: application/json" \
-  -d '{"content":"你是通用助手，处理日常问答与待办记录。（v2：回答更简短）","createdBy":"op-alice","changeReason":"话术优化"}'
+  -d '{"content":"你是通用助手，处理日常问答与待办记录。（v2：回答更简短）","createdBy":"op-zhangsan","changeReason":"话术优化"}'
 # 预期：versionNo=2；再 publish 后 GET /published 显示 versionNo=2 的新内容
 ```
 
@@ -1109,22 +1109,22 @@ stateDiagram-v2
 # ① 发 v3 草稿
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/general-main-system/draft \
   -H "Content-Type: application/json" \
-  -d '{"content":"你是通用助手（v3：增加追问澄清话术）","createdBy":"op-alice","changeReason":"话术升级"}'
+  -d '{"content":"你是通用助手（v3：增加追问澄清话术）","createdBy":"op-zhangsan","changeReason":"话术升级"}'
 # 预期：versionNo=3，status=draft（记下返回的 id）
 
 # ② draft 未审批直接 publish → 被状态机拒绝
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v3的id}/publish \
-  -H "Content-Type: application/json" -d '{"actor":"op-bob"}'
+  -H "Content-Type: application/json" -d '{"actor":"op-lisi"}'
 # 预期：HTTP 500；应用日志出现——
 #   非法状态转移: in_review -> published（当前 draft）
 # （IllegalStateException 的 message 默认不回显在响应体，以应用日志为准）
 
 # ③ 走正门：review → publish
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v3的id}/review \
-  -H "Content-Type: application/json" -d '{"actor":"op-alice"}'
+  -H "Content-Type: application/json" -d '{"actor":"op-zhangsan"}'
 # 预期："status":"in_review"
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v3的id}/publish \
-  -H "Content-Type: application/json" -d '{"actor":"op-bob"}'
+  -H "Content-Type: application/json" -d '{"actor":"op-lisi"}'
 # 预期："status":"published"
 
 # ④ 查审计
@@ -1134,7 +1134,7 @@ curl http://localhost:8081/demo05/controlplane/prompts/audit
 预期输出（JSON 原文节选；本步产生的记录——审计从本步才开始记账，步骤 2 的直发不在账上）：
 
 ```json
-[{"id":1,"versionId":"…v3的id…","actor":"op-alice","action":"submit","diff":"","at":"2026-09-05T10:05:00.123456"},{"id":2,"versionId":"…v3的id…","actor":"op-bob","action":"publish","diff":"","at":"2026-09-05T10:05:30.654321"}]
+[{"id":1,"versionId":"…v3的id…","actor":"op-zhangsan","action":"submit","diff":"","at":"2026-09-05T10:05:00.123456"},{"id":2,"versionId":"…v3的id…","actor":"op-lisi","action":"publish","diff":"","at":"2026-09-05T10:05:30.654321"}]
 ```
 
 **失败排查**：② 竟成功 → 状态机校验缺失（检查 `transition` 的 from 匹配）；audit 为空 → `updateStatus` 的审计参数没用新签名（旧 2 参方法残留）；④ 编译错误 → `listChanges` 返回类型或 `List.copyOf(auditLog)` 漏写。
@@ -1149,11 +1149,11 @@ curl http://localhost:8081/demo05/controlplane/prompts/audit
 # ① v1 草稿 → review → publish
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/travel-main-system/draft \
   -H "Content-Type: application/json" \
-  -d '{"content":"你是旅游助手（控制面 v1），根据用户提供的信息，给用户提供解答。回答带【TR-v1】。","createdBy":"op-alice","changeReason":"旅游线首版"}'
+  -d '{"content":"你是旅游助手（控制面 v1），根据用户提供的信息，给用户提供解答。回答带【TR-v1】。","createdBy":"op-zhangsan","changeReason":"旅游线首版"}'
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v1id}/review \
-  -H "Content-Type: application/json" -d '{"actor":"op-alice"}'
+  -H "Content-Type: application/json" -d '{"actor":"op-zhangsan"}'
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v1id}/publish \
-  -H "Content-Type: application/json" -d '{"actor":"op-bob"}'
+  -H "Content-Type: application/json" -d '{"actor":"op-lisi"}'
 ```
 
 ```bash
@@ -1165,15 +1165,15 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 # ③ v2 草稿 → review → publish（制造"可回滚的上一版"）
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/travel-main-system/draft \
   -H "Content-Type: application/json" \
-  -d '{"content":"你是旅游助手（控制面 v2，改坏了）。回答带【TR-v2】。","createdBy":"op-alice","changeReason":"实验话术"}'
+  -d '{"content":"你是旅游助手（控制面 v2，改坏了）。回答带【TR-v2】。","createdBy":"op-zhangsan","changeReason":"实验话术"}'
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v2id}/review \
-  -H "Content-Type: application/json" -d '{"actor":"op-alice"}'
+  -H "Content-Type: application/json" -d '{"actor":"op-zhangsan"}'
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v2id}/publish \
-  -H "Content-Type: application/json" -d '{"actor":"op-bob"}'
+  -H "Content-Type: application/json" -d '{"actor":"op-lisi"}'
 
 # ④ 回滚 v2：published → rolled_back，指针切回 v1（秒级，无需重新部署）
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v2id}/rollback \
-  -H "Content-Type: application/json" -d '{"actor":"op-bob"}'
+  -H "Content-Type: application/json" -d '{"actor":"op-lisi"}'
 # 预期："status":"rolled_back"；返回体其余字段不变（旧版本记录保留，不删除）
 
 # ⑤ 数据面切回旧提示词（≤30s）
@@ -1569,7 +1569,7 @@ public class PolicyAdminController {
 # ① 修改 travel 线路由策略（触发 Push：版本+1、快照组装、审计入账、SSE 广播）
 curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
   -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","supplier":"ollama","modelName":"qwen2.5:7b","endpoint":"http://localhost:11434/v1","keyEnvVar":"OLLAMA_API_KEY","actor":"op-bob"}'
+  -d '{"assistantLine":"travel","supplier":"ollama","modelName":"qwen2.5:7b","endpoint":"http://localhost:11434/v1","keyEnvVar":"OLLAMA_API_KEY","actor":"op-lisi"}'
 ```
 
 预期输出（JSON 原文——**同步**返回，版本化与广播即时完成，无轮询延迟）：
@@ -1583,7 +1583,7 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 curl http://localhost:8081/demo05/controlplane/policies/routes
 # 预期：{"version":1,"routes":{"travel":{…同上…}}}
 curl http://localhost:8081/demo05/controlplane/policies/audit
-# 预期：[{"version":1,"assistantLine":"travel","actor":"op-bob","action":"update","route":{…},"at":"…"}]
+# 预期：[{"version":1,"assistantLine":"travel","actor":"op-lisi","action":"update","route":{…},"at":"…"}]
 
 # ③ SSE 契约端点冒烟（手动订阅一次，2 秒后 Ctrl+C；replay 缓冲会把 v1 事件补发出来）
 curl -s -N --max-time 2 http://localhost:8081/demo05/controlplane/policies/stream
@@ -1759,7 +1759,7 @@ sequenceDiagram
 # ② 再改一次路由（reading 线）→ Push 即时生效
 curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
   -H "Content-Type: application/json" \
-  -d '{"assistantLine":"reading","supplier":"openai","modelName":"gpt-4o-mini","endpoint":"https://api.openai.com/v1","keyEnvVar":"OPENAI_API_KEY","actor":"op-alice"}'
+  -d '{"assistantLine":"reading","supplier":"openai","modelName":"gpt-4o-mini","endpoint":"https://api.openai.com/v1","keyEnvVar":"OPENAI_API_KEY","actor":"op-zhangsan"}'
 # 预期（同步返回）：{"version":2,"routes":{"travel":{…},"reading":{…}},"at":"…"}
 
 # ③ 网关日志即时确认（loopback SSE，毫秒级，无 30s 轮询）
@@ -2109,7 +2109,7 @@ curl http://localhost:8081/demo05/controlplane/policies/routes
 # ④ 拒收不影响后续正常推送：再正常 PUT 一次
 curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
   -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","supplier":"ollama","modelName":"qwen2.5:7b","endpoint":"http://localhost:11434/v1","keyEnvVar":"OLLAMA_API_KEY","actor":"op-bob"}'
+  -d '{"assistantLine":"travel","supplier":"ollama","modelName":"qwen2.5:7b","endpoint":"http://localhost:11434/v1","keyEnvVar":"OLLAMA_API_KEY","actor":"op-lisi"}'
 # 预期：返回 version=N+1；网关日志"路由策略更新生效: vN+1"
 ```
 
@@ -2342,8 +2342,9 @@ sequenceDiagram
 
 ## 变更史
 
+- 2026-10-02 案例素材本土化（用户指令「检查并修改案例与 mock 数据，使用中国特色案例」）：运营假名 op-alice/op-bob → op-zhangsan/op-lisi（步骤 2 两顶帽子说明、全部草稿/发布 curl 的 `createdBy`、审计预期输出的 `actor` 共 22 处同步；历史条目内假名一并替换以保持全篇一致）。本篇无景点类业务素材，其余零变更。
 - 2026-10-02 承接新基调对齐（01 篇工具层架构重构后口径差清理）：① 步骤 1 ChatService 受控化整类替换块按 01 篇新终态重写——契约 import 改 `common/content/`（AgentEvent/TokenDelta/Done 顶层类型，原 event.AgentEvent 嵌套引用）、会话键改 `MemoryUtils.getSessionKey`（删 SessionMemory）、构造器四参 `(ChatClient, ChatMemory, ToolRegistryService, PromptResolver)`、chat 参数序对齐 01 篇、`.tools(registry.resolve(...))` 改 `.toolCallbacks(registry.resolveTools(...))`、SSE builder 改 `.builder().data(event).build()`、resolveSystemPrompt 私有方法删除（`.system` 直调 `prompts.resolve`）；② 装配类落位对齐实码——ChatSchedulingConfig/ControlPlaneClientConfig 从 `platform/config/` 改 `platform/common/config/`（与 ChatConfig 同目录，目录树/路径标注/package 行/装配说明同步，MemoryConfig 引用删除）；③ 对 01 篇回指更新——"步骤 6 注册表自注册取提示词"改"步骤 5 线卡盒取编译期声明"、PromptResolver 三问的痛点本体改线卡装配类台词、步骤 7 去掉"platform/assistant"残留；④ travel 线人设去 SQL 残留——内置 Prompt/出厂文件/步骤 4 草稿/验证①预期输出统一为"根据用户提供的信息，给用户提供解答"；⑤ §7 痛点三条按新 01 形态重写（AssistantDefinition/自注册时序坑/RemoteToolCallback 引用清除，改线卡借调无治理+线卡编译期+同进程挤占）；⑥ 步骤 1 验证预期补 `data:{}` Done 尾帧。控制面本体（状态机/SSE 推送/演练开关/@HttpExchange 客户端）零变更。
 - 2026-10-02 图表增强批次（用户指令「看图为主」）：§2.3 补 Push+Pull 双通道对比图（两泳道：30s 拉取 vs SSE 即时）；步骤 1 补提示词三层降级阶梯图（控制面→缓存→出厂文件→拒绝）；步骤 9 补失联演练五拍图（开关→503→warn→缓存续命→恢复）。叙述与代码零变更，纯增图。
-- 2026-10-02 场景整体重写（批 3，用户裁定「个人开发者的对话机器人平台」）：三条业务线→三条助手线（promptId da/cs-main-system→travel/general-main-system、curl 值与路由策略键 da/km→travel/reading、实验 exp-cs-greet→exp-general-greet、标记【DA-v*】→【TR-v*】）；内置提示词/草稿内容按 01 篇人设重写（旅游助手=只读 SQL 查景点库、通用助手=日常问答与待办）；路由策略生产态示例 vllm/internal-chat→ollama/qwen2.5:7b（localhost:11434，OLLAMA_API_KEY）；步骤 8 配置示例 da.tools.enabled[sql-query]→travel.rate-limit.per-minute（限流参数示例，配置域职责自带）；步骤 2 补单人开发 op-alice/op-bob 两顶帽子说明；ChatService.chat 签名去 userId（对齐 01 篇基线：userId 06 篇才引入，本篇 curls 同步不带）。技术层零回退：类结构/状态机/SSE 推送/演练开关/62 处 ★ 标注/验证步骤原样（除签名对齐项）。 @HttpExchange 化（2026-10-01 用户裁定"微服务之间交互一律 httpexchange"，API 经 javap 实证 spring-web 7.0.8）：① 步骤 1 新增 `platform/client/ControlPlaneClient.java`（@GetExchange，步骤 8 整类替换增量加 configs 方法）+ `platform/config/ControlPlaneClientConfig.java`（WebClientAdapter 装配）；`PromptResolver`/`ConfigResolver` 手写 WebClient 调用链删除改注客户端（字段/构造器/refresh 带 ★ 修改）。② 步骤 7 新增 `gateway/client/PolicyStreamClient.java`（SSE 订阅接口，Flux<ServerSentEvent<T>> 返回）+ `gateway/config/PolicyClientConfig.java`；`PolicyRouteRefreshService` 手写 WebClient 删除改注客户端（★）。③ §2 目录树补 4 文件行、装配说明与步骤总览表同步。curl/预期输出/验证零变更。
+- 2026-10-02 场景整体重写（批 3，用户裁定「个人开发者的对话机器人平台」）：三条业务线→三条助手线（promptId da/cs-main-system→travel/general-main-system、curl 值与路由策略键 da/km→travel/reading、实验 exp-cs-greet→exp-general-greet、标记【DA-v*】→【TR-v*】）；内置提示词/草稿内容按 01 篇人设重写（旅游助手=只读 SQL 查景点库、通用助手=日常问答与待办）；路由策略生产态示例 vllm/internal-chat→ollama/qwen2.5:7b（localhost:11434，OLLAMA_API_KEY）；步骤 8 配置示例 da.tools.enabled[sql-query]→travel.rate-limit.per-minute（限流参数示例，配置域职责自带）；步骤 2 补单人开发 op-zhangsan/op-lisi 两顶帽子说明；ChatService.chat 签名去 userId（对齐 01 篇基线：userId 06 篇才引入，本篇 curls 同步不带）。技术层零回退：类结构/状态机/SSE 推送/演练开关/62 处 ★ 标注/验证步骤原样（除签名对齐项）。 @HttpExchange 化（2026-10-01 用户裁定"微服务之间交互一律 httpexchange"，API 经 javap 实证 spring-web 7.0.8）：① 步骤 1 新增 `platform/client/ControlPlaneClient.java`（@GetExchange，步骤 8 整类替换增量加 configs 方法）+ `platform/config/ControlPlaneClientConfig.java`（WebClientAdapter 装配）；`PromptResolver`/`ConfigResolver` 手写 WebClient 调用链删除改注客户端（字段/构造器/refresh 带 ★ 修改）。② 步骤 7 新增 `gateway/client/PolicyStreamClient.java`（SSE 订阅接口，Flux<ServerSentEvent<T>> 返回）+ `gateway/config/PolicyClientConfig.java`；`PolicyRouteRefreshService` 手写 WebClient 删除改注客户端（★）。③ §2 目录树补 4 文件行、装配说明与步骤总览表同步。curl/预期输出/验证零变更。
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
 - 2026-10-01 遗留清零：围栏内 4 处注释措辞改自然语言、5 张「本节核对」自证小节清理（上文「代码块零变更」以本条为准）
