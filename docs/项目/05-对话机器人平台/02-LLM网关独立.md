@@ -571,6 +571,7 @@ curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat
 ```
 
 失败排查：500 而非 401 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`HMAC 初始化失败`）；返回 SSE 而非 401 → `@ExceptionHandler(SecurityException.class)` 没写在 LlmGatewayController 里（异常处理器只对所在 Controller 生效）。
+
 ---
 ### 步骤 4：凭证签发 + 密钥收口（供应商 Key 从此只活在网关）
 
@@ -734,6 +735,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
 ```
 
 失败排查：③ 502 → `DEEPSEEK_API_KEY` 未 export 或失效（此刻收口后的 Key 来源是它）；签发报 `HMAC 初始化失败` → `GATEWAY_CREDENTIAL_SECRET` 未 export。
+
 ---
 ### 步骤 5：业务侧接入（base-url 自环，零代码变更）
 

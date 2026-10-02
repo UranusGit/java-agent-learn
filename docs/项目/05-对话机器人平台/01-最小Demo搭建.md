@@ -426,6 +426,7 @@ data:{"delta":"助手。"}
 ```
 
 失败排查：404 → Controller 没被扫到（启动类是否在包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export。
+
 ---
 ### 步骤 3：会话记忆（连问两轮记得上一句）
 
@@ -564,6 +565,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 预期：第二轮的 delta 里出现 `42`（第一轮被记住了）。
 
 失败排查：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `travel:` 前缀。隔离性补测：换 `assistantLine` 同 sessionId 再问，应答不出。
+
 ---
 ### 步骤 4：助手线宿主 + travel 线声明（助手线 = 注册进来的数据，不是抄出来的代码）
 
@@ -879,6 +881,7 @@ curl http://localhost:8081/demo05/assistant/nope/tools
 ```
 
 失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；`travel/tools` 空数组 → `TrAssistantDefinition` 的 `@Bean` 方法没生效（确认类上有 `@Configuration`）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
+
 ---
 ### 步骤 5：工具注册表与远程工具回调（平台接住助手线的工具）
 
@@ -1288,6 +1291,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 ```
 
 失败排查：`grep -c` 为 0 → 注册没成功（先查 `/demo05/toolhub/tools`）；有注册但不调用 → `enabledTools` 漏传或与注册名不一致（静默过滤是设计：声明即边界）。
+
 ---
 
 ### 步骤 6：公共自注册 + 提示词收口（干掉手动 curl，一份代码服务所有线）
