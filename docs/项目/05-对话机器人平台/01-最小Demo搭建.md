@@ -476,7 +476,7 @@ public class ChatService {
                 .prompt()
                 .system(resolveSystemPrompt(assistantLine))
                 .advisors(a -> a
-                        // ★ 本步新增：以下 advisors(...) + param(...) 三行，把记忆 Advisor 挂到请求链（步骤 3 没有这个 advisors 块）
+                        // ★ 本步新增：以下 advisors(...) + param(...) 三行，把记忆 Advisor 挂到请求链（步骤 2 没有这个 advisors 块）
                         // ⚠ 记忆 Advisor 必须显式挂载：2.0.0 的自动配置只装配 ChatMemory Bean，
                         // 不会自动把 MessageChatMemoryAdvisor 挂到 ChatClient（javap 实证）
                         .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
@@ -499,6 +499,26 @@ public class ChatService {
         };
     }
 }
+```
+
+编排这头签名变了，入口契约两头都得动——只改 `ChatService` 一头，`ChatController` 那头直接编译不过（这次是编译器替你把"契约是两边的"盯住了）。先给 `ChatRequest` 加 `sessionId` 字段，再让 `chat` 方法透传：
+
+`demo/demo05/platform/controller/ChatController.java` 的 `ChatRequest` **整 record 替换为**（新增 `sessionId` 字段——本步接入记忆后它第一次有了消费者）：
+
+```java
+    // ★ 本步新增：sessionId 字段（步骤 2 版本只有 assistantLine/message 两字段）——记忆按会话存取的坐标
+    public record ChatRequest(String assistantLine, String sessionId, String message) {
+    }
+```
+
+同文件 `chat` 方法**整方法替换为**（透传 `req.sessionId()`）：
+
+```java
+    @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
+        // ★ 本步修改：原为 (assistantLine, message) 两参转发——增传 req.sessionId()
+        return chat.chat(req.assistantLine(), req.sessionId(), req.message());
+    }
 ```
 
 编译红：`SessionMemory` 还不存在——建它。
@@ -1253,7 +1273,7 @@ public class ChatController {
         this.chat = chat;
     }
 
-    // ★ 本步修改：ChatRequest 增加第 3 个字段 enabledTools（步骤 3 版本只有 assistantLine/sessionId/message）
+    // ★ 本步修改：ChatRequest 增加第 4 个字段 enabledTools（步骤 3 版本只有 assistantLine/sessionId/message）
     public record ChatRequest(String assistantLine, String sessionId,
                               String message,
                               List<String> enabledTools) {
@@ -1879,6 +1899,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-02 步骤 3 编译断点修复（用户实抄发现：ChatService.chat 加 sessionId 但入口契约没同步，照抄编译不过）：补 ChatRequest 整 record 替换（三字段版）与 chat 方法整方法替换（透传 req.sessionId()），衔接句点破「契约是两边的，编译器替你盯住」；修两处指代错误（步骤 3 advisors 注释的基线应为步骤 2、步骤 5 enabledTools 应为第 4 个字段）。技术层零回退：ChatService/SessionMemory/MemoryConfig 代码块原样（MemoryConfig 的 MessageWindowChatMemory.builder() 已 javap 实证）。
 - 2026-10-02 步骤序重排（用户质询 TrAssistantDefinition「为什么这么早」成立：旧步 2 的助手线包直到步 5 才被平台消费）：对话闭环提前为**步骤 2**（读者第二步即见 SSE 回答）、会话记忆为步骤 3、助手线包移至**步骤 4**（恰在被消费前一步，开场补缺口钩子）、注册表步骤 5 不变；全部交叉引用同步（契约生长图/角色表/结构树/验收表/自测/★注释基线号/00 篇时间表）；修漏网（switch 注释 da 分支残留+提前引用声明类、冒烟 curl 循环裸 da/cs/km、预期输出文案）。技术层零回退：代码逻辑/curl 形态/验证步骤不变，仅步骤序与参照号。
 - 2026-10-02 零提前整改（用户裁定「当下需要什么写什么，读者体验优先」）：① AssistantDefinition 步 2 缩为最小契约（线名+工具清单），systemPrompt 步 6 五段式收口（声明长字段→travel 补实参→publish 载荷→注册端点/注册表→ChatService 删 switch），每段 ★ 标注；② ChatRequest 契约增量演化：步 3 只 assistantLine+message（新增「契约生长图」Mermaid 预告两个契约的生长路径），sessionId 步 4 增、enabledTools 步 5 增、userId 全篇移除（06 篇随配额归因引入）；③ 步 5 注册载荷/注册表去 systemPrompt（resolveSystemPrompt 方法移至步 6）；④ 注册响应键 lines→assistants；⑤ 全部 curl 同步（去 userId 等）。技术层零回退：类结构/依赖注入形态/验证步骤不变，仅字段出现时机与载荷形态随消费点重排。
 - 2026-10-02 场景整体重写（批 1b，用户裁定「个人开发者的对话机器人平台」）：§1.3 战前推演章重写为「开工推演：三个脚本合并进一个工程」（角色对照表/核心转念/全景图全量白话化）；三条业务线→三条助手线 travel/reading/general（Tr/Ge/Rd 前缀）；工具 sql-query/ticket-create/doc-search→attraction-search/todo-create/book-search；示意数据 sales 表+2026-07 销售额→attractions 表+评分 4.5 景点查询、工单号 TK→待办号 todo、内部文档→个人书摘笔记；全部步骤锚点句/考考句/五症状章/收官三件套白话直叙化；curl 与预期输出随场景自洽。技术层零回退：代码块结构/★标注/curl 形态/验证步骤/验收表结构原样。
