@@ -593,7 +593,7 @@ public interface ToolhubProbeClient {
 - **errorRate/trend30d 是"观测输入"不是本类计算**——学习态由 config 注入示意值并显式标注，生产态来自 v5 观测聚合；把"计算"与"来源"分开，切换数据源时零改动。满意度本步固定为默认值，评分回写（滚动均值）步骤 7 才登场。
 - **`seed`/`refreshStats` 刻意留在实现类、不设接口**：装配特权收在目录实现类内部，消费者（open 包 config）跨目录 import 实现类直接注入——没有"接口小拆分缝"的需求就没有接口。
 
-`demo/demo05/open/config/OpenCatalogConfig.java`（目录上架种子——open 包 config 的第二项装配职责。7 张卡对齐既有工具组：general 的 todo-tools/reading 的 book-tools/travel 的 attraction-tools，与 [04-工具服务化与注册中心.md 步骤 1a/4] 的注册种子同名）：
+`demo/demo05/open/config/OpenCatalogConfig.java`（目录上架种子——open 包 config 的第二项装配职责。7 张卡对齐既有工具组：general 的 time-tools/todo-tools、reading 的 book-tools、travel 的 attraction-tools，与 [04-工具服务化与注册中心.md 步骤 1a/3/4] 的注册种子同名）：
 
 ```java
 package demo.demo05.open.config;
@@ -658,17 +658,17 @@ public class OpenCatalogConfig {
                         "菜谱问答（rc 线检索能力打包）",
                         "https://docs.internal/capabilities/rc-policy-qa", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次问答", 3.0))),
-                // 12.0 千次 = 数据类能力最贵档：定价反映 SQL 上下文组装与审批成本（成本归因对账见 v6）
+                // 12.0 千次 = 查询类能力最贵档：真实形态要查景点库（重 IO，ADR-014），定价反映查询成本（成本归因对账见 v6）
                 "attraction-search", new CapabilityDirectory.CardMeta(
                         CapabilityCard.CapabilityType.TOOL, "travel",
-                        "只读 SQL 查询（attraction 工具组）",
+                        "热门景点查询（个人景点库）",
                         "https://docs.internal/capabilities/attraction-search", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 12.0))),
-                // 1.0 千次 = 元数据查询最便宜档：价格梯度本身是市场的产品决策
-                "schema-describe", new CapabilityDirectory.CardMeta(
-                        CapabilityCard.CapabilityType.TOOL, "travel",
-                        "数据表结构查询",
-                        "https://docs.internal/capabilities/schema-describe", "SILVER",
+                // 1.0 千次 = 轻量查询最便宜档：价格梯度本身是市场的产品决策
+                "time-query", new CapabilityDirectory.CardMeta(
+                        CapabilityCard.CapabilityType.TOOL, "general",
+                        "当前时间查询",
+                        "https://docs.internal/capabilities/time-query", "SILVER",
                         java.util.List.of(new CapabilityCard.PriceLine("千次调用", 1.0)))
         ));
         // 观测统计示意值（生产态 = v5 观测聚合任务定时刷新，判定函数不变）
@@ -698,8 +698,8 @@ curl -s "http://localhost:8081/demo05/open/catalog" -H "X-Api-Key: ${DEMO05_PART
  {"capabilityId":"todo-create","type":"TOOL","servedBy":"general","description":"待办创建","documentationUrl":"https://docs.internal/capabilities/todo-create","defaultSla":"SILVER","pricing":[{"unit":"次","internalTransferPrice":0.01}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}},
  {"capabilityId":"book-search","type":"RETRIEVAL","servedBy":"reading","description":"书摘笔记检索","documentationUrl":"https://docs.internal/capabilities/book-search","defaultSla":"SILVER","pricing":[{"unit":"千次检索","internalTransferPrice":1.5}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}},
  {"capabilityId":"recipe-qa","type":"RETRIEVAL","servedBy":"rc","description":"菜谱问答（rc 线检索能力打包）","documentationUrl":"https://docs.internal/capabilities/rc-policy-qa","defaultSla":"SILVER","pricing":[{"unit":"千次问答","internalTransferPrice":3.0}],"score":{"satisfaction":4.2,"errorRate":0.008,"trend30d":-0.01}},
- {"capabilityId":"attraction-search","type":"TOOL","servedBy":"travel","description":"只读 SQL 查询（attraction 工具组）","documentationUrl":"https://docs.internal/capabilities/attraction-search","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":12.0}],"score":{"satisfaction":4.2,"errorRate":0.012,"trend30d":0.0}},
- {"capabilityId":"schema-describe","type":"TOOL","servedBy":"travel","description":"数据表结构查询","documentationUrl":"https://docs.internal/capabilities/schema-describe","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":1.0}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}}]
+ {"capabilityId":"attraction-search","type":"TOOL","servedBy":"travel","description":"热门景点查询（个人景点库）","documentationUrl":"https://docs.internal/capabilities/attraction-search","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":12.0}],"score":{"satisfaction":4.2,"errorRate":0.012,"trend30d":0.0}},
+ {"capabilityId":"time-query","type":"TOOL","servedBy":"general","description":"当前时间查询","documentationUrl":"https://docs.internal/capabilities/time-query","defaultSla":"SILVER","pricing":[{"unit":"千次调用","internalTransferPrice":1.0}],"score":{"satisfaction":4.2,"errorRate":0.0,"trend30d":0.0}}]
 ```
 
 巡检形态（卡片数 + 货架四要素非空校验，§4 回归复用）：
@@ -1080,7 +1080,7 @@ curl -N -X POST "http://localhost:8081/demo05/open/v1/agent/chat" \
 # ④ 有效 Key + 未订阅能力 → 403（市场只卖订阅内的能力）
 curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo05/open/v1/agent/chat" \
   -H "X-Api-Key: ${DEMO05_PARTNER_API_KEY}" -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-p1","userId":"u1","message":"查员工政策","capabilities":["agent.chat","recipe-qa"]}'
+  -d '{"sessionId":"s-p1","userId":"u1","message":"宫保鸡丁怎么做","capabilities":["agent.chat","recipe-qa"]}'
 # 预期输出：403
 ```
 
@@ -1907,17 +1907,17 @@ sequenceDiagram
 # ① SDK 栈首条对话（rc 线的全部接入代码就是一份 yaml + 一个薄壳）
 curl -N -X POST "http://localhost:8081/demo05/assistant/rc/chat" \
   -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-rc-1","userId":"emp-42","message":"查一下员工差旅政策"}'
+  -d '{"sessionId":"s-rc-1","userId":"emp-42","message":"红烧肉怎么做"}'
 # 预期（SSE 流，delta 内容因模型而异）：
-# data:{"delta":"员工"}
-# data:{"delta":"差旅政策…"}
+# data:{"delta":"红烧肉"}
+# data:{"delta":"先焯水去腥…"}
 # recipe-qa / agent.chat 能力被使用
 
 # ② SDK 门面的目录（业务方视角同一货架）
 curl -s "http://localhost:8081/demo05/assistant/rc/catalog" \
   | python3 -c "import json,sys; print([c['capabilityId'] for c in json.load(sys.stdin)])"
 # 预期输出（7 个 capabilityId 全集；顺序随哈希桶序不保证，集合一致即可）：
-# ['agent.chat', 'todo-query', 'todo-create', 'book-search', 'recipe-qa', 'attraction-search', 'schema-describe']
+# ['agent.chat', 'todo-query', 'todo-create', 'book-search', 'recipe-qa', 'attraction-search', 'time-query']
 
 # ③ 启动日志应出现：能力目录校验通过：[agent.chat, recipe-qa, todo-query]
 ```
@@ -2312,7 +2312,7 @@ curl -s -X POST "http://localhost:8081/demo05/open/v1/feedback" \
 
 # ③ 计费对账（ADR-034：计量 × 价格线的聚合投影——先产生一笔真实用量，再看账本）
 curl -s -N -X POST "http://localhost:8081/demo05/assistant/rc/chat" -H "Content-Type: application/json" \
-  -d '{"sessionId":"s-bill","userId":"emp-42","message":"用一句话说明销售额口径"}' > /dev/null
+  -d '{"sessionId":"s-bill","userId":"emp-42","message":"宫保鸡丁怎么做"}' > /dev/null
 curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=assistant_line:rc"
 # 预期输出（字段结构同源 [05-全链路可观测.md 步骤 5/6] 的实测形态——description/baseUnit 为 null、测量项 COUNT/TOTAL 两项）：
 # {"name":"gen_ai.client.token.usage","description":null,"baseUnit":null,"measurements":[{"statistic":"COUNT","value":2.0},{"statistic":"TOTAL","value":N}],"availableTags":[{"tag":"model","values":["deepseek-chat"]},{"tag":"gen_ai.token.type","values":["input","output"]}]}
@@ -2392,6 +2392,7 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 
 ## 变更史
 
+- 2026-10-02 案例素材本土化 + 货架与真实工具集对齐（用户指令「检查并修改案例与 mock 数据，使用中国特色案例」）：① **能力卡修正**——`attraction-search` 描述由"只读 SQL 查询（attraction 工具组）"改为"热门景点查询（个人景点库）"（定价注释同步改写，挂 ADR-014 重 IO 依据）；② **已删工具下架**——货架上的 `schema-describe`（04 篇步骤 5 已裁定「SQL/schema-describe 故事不回归」，权限种子与注册目录均已移除）替换为真实存在的 `time-query` 卡（TOOL 型、servedBy=general、1.0 千次轻量档），**7 张卡总数不变**（所有计数引用与巡检预期 `7 True` 无需改动）；同步步骤 2 导语工具组枚举（补 time-tools）、目录预期 JSON 两行、SDK 门面目录 capabilityId 全集；③ **rc 线（菜谱 bot）话术归位**——"查一下员工差旅政策"/"查员工政策"/"用一句话说明销售额口径"→"红烧肉怎么做"/"宫保鸡丁怎么做"，SSE 预期 delta 同步。技术层零回退：其余卡片、价格、SLA、评分与全部验证命令原样。
 - 2026-10-02 图表增强批次（用户指令「看图为主」）：步骤 3 补双轨汇合图（API Key 轨/SDK 凭证轨→同一开放端点→内部能力）。叙述与代码零变更，纯增图。
 - 2026-10-01 跨包通信 @HttpExchange 化（2026-10-01 用户裁定，API 经 javap 实证 spring-web 7.0.8）：open 包新增三声明式接口 `ToolhubProbeClient`/`GatewayCredentialClient`/`PlatformChatClient`（镜像 record 随接口迁入）+ 集中装配 `config/OpenClientConfig`；`CapabilityDirectory`/`OpenCapabilityService` 手写 WebClient 全部删除改注客户端（★）。assistant 包新增 `OpenGatewayApi`/`OpenCredentialApi` 两接口 + 两装配 Config（同步换证走 RestClientAdapter）；`RcOpenAgentClient`/`RcCredentialRefresher` 手写 WebClient/RestClient 删除改注接口（★）。§2 目录树补 10 文件行、篇头口径与 §2.1 核对同步。curl/预期输出/验证零变更。
 - 2026-10-01 步骤内特性驱动重排（铁律六之二整改，2026-10-01 用户裁定"步骤内也要入口先行"；本篇为全项目契约先行最重灾篇，七步全排）：每步反转为"入口 HTTP 面先行 → 被编译器推着补依赖"（1：Filter→Accessor→Registry→Config；2：Catalog 端点→CapabilityCard→Directory→Config；3：chat 端点整类替换→OpenCapabilityService 三段；4：换证端点→签发器→Registry 增量→Filter 双轨替换→rc 三件套（顺序不变）；5：RcAssistantController→门面两段；6：MarketPolicyController→SlaTier/SlaPolicy、AdminController→revokeApiKey；7：Assistant→Client→Gateway→Directory 沿调用链四级），每处补"缺什么下一步补什么"衔接句；Registry 增量导语"先于 OpenCredentialService 给出"随新顺序改写。技术层零回退：全部代码块/★标注/curl/预期输出/图逐字节不变，双自检 0 发现
