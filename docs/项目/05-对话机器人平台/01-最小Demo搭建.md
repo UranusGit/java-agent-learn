@@ -44,40 +44,40 @@
 > ├── ApplicationDemo05.java      # 步骤 1：启动类，放包根让组件扫描覆盖全部一级包
 > ├── platform/                   # 平台服务：统一对话入口 + 记忆 + 工具注册表（功能目录一级平铺）
 > │   ├── controller/
-> │   │   ├── ChatController.java         # 步骤 3：/demo05/chat SSE 入口（薄壳）
+> │   │   ├── ChatController.java         # 步骤 2：/demo05/chat SSE 入口（薄壳）
 > │   │   └── ToolhubController.java      # 步骤 5：/demo05/toolhub 注册端点（平台内预留注册契约，03 拆 controlplane / 04 拆 toolhub 包接管）
 > │   ├── service/
-> │   │   ├── ChatService.java            # 步骤 3：对话业务（HTTP → ChatService → SSE 流式）；步骤 6 起提示词改从注册表取
+> │   │   ├── ChatService.java            # 步骤 2：对话业务（HTTP → ChatService → SSE 流式）；步骤 6 起提示词改从注册表取
 > │   │   └── ToolRegistryService.java    # 步骤 5：线注册表（各线的提示词 + 工具描述，内存注册）
 > │   ├── config/
-> │   │   ├── ChatConfig.java             # 步骤 3：ChatClient Bean 装配
-> │   │   ├── MemoryConfig.java           # 步骤 4：ChatMemory Bean 装配
+> │   │   ├── ChatConfig.java             # 步骤 2：ChatClient Bean 装配
+> │   │   ├── MemoryConfig.java           # 步骤 3：ChatMemory Bean 装配
 > │   │   └── ToolClientConfig.java       # 步骤 5：远程工具执行客户端 Bean 装配（@HttpExchange 接口 → 动态代理）
 > │   ├── client/
 > │   │   └── AssistantToolClient.java     # 步骤 5：助手线工具执行的声明式 HTTP 接口（跨包零 Java 依赖，只认 JSON 契约）
 > │   ├── event/
-> │   │   └── AgentEvent.java             # 步骤 3：返回给前端的事件协议
+> │   │   └── AgentEvent.java             # 步骤 2：返回给前端的事件协议
 > │   ├── memory/
-> │   │   └── SessionMemory.java          # 步骤 4：助手线命名空间会话键
+> │   │   └── SessionMemory.java          # 步骤 3：助手线命名空间会话键
 > │   └── callback/
 > │       └── RemoteToolCallback.java     # 步骤 5：远程工具回调（HTTP 打助手线宿主 /tools/execute）
 > └── assistant/                   # 助手线：公共宿主一份 + 每线一个声明类（不按线复制脚手架）
 >     ├── controller/
->     │   └── AssistantToolController.java     # 步骤 2：泛化工具端点 /demo05/assistant/{assistant}/tools（一条路由服务全部线）
+>     │   └── AssistantToolController.java     # 步骤 4：泛化工具端点 /demo05/assistant/{assistant}/tools（一条路由服务全部线）
 >     ├── service/
->     │   ├── AssistantToolService.java        # 步骤 2：通用执行分发（按线找声明、按名找执行器）
+>     │   ├── AssistantToolService.java        # 步骤 4：通用执行分发（按线找声明、按名找执行器）
 >     │   └── AssistantPublishService.java     # 步骤 6：公共自注册（应用就绪后把全部线声明 POST 给平台）
 >     ├── client/
 >     │   └── ToolhubClient.java          # 步骤 6：注册端点的声明式 HTTP 接口（助手线 → 平台，跨包零 Java 依赖）
 >     ├── config/
 >     │   └── ToolhubClientConfig.java    # 步骤 6：注册客户端 Bean 装配（启动线程同步调用，走 RestClientAdapter）
 >     ├── definition/
->     │   ├── AssistantDefinition.java         # 步骤 2：线声明契约 record（线名+工具清单；步骤 6 增 systemPrompt）
->     │   ├── TrAssistantDefinition.java       # 步骤 2：travel 线声明（attraction-search 工具；步骤 6 增提示词）
+>     │   ├── AssistantDefinition.java         # 步骤 4：线声明契约 record（线名+工具清单；步骤 6 增 systemPrompt）
+>     │   ├── TrAssistantDefinition.java       # 步骤 4：travel 线声明（attraction-search 工具；步骤 6 增提示词）
 >     │   ├── GeAssistantDefinition.java       # 步骤 7：general 线声明（todo-create 工具）
 >     │   └── RdAssistantDefinition.java       # 步骤 8：reading 线声明（book-search 工具）
 >     └── schema/
->     │   └── JsonSchemas.java            # 步骤 2：工具入参 Schema 实体（record + 序列化，禁止手写 JSON）
+>     │   └── JsonSchemas.java            # 步骤 4：工具入参 Schema 实体（record + 序列化，禁止手写 JSON）
 > ```
 
 ### 1.3 一次开工推演：三个脚本合并进一个工程（本篇剧情预览）
@@ -100,15 +100,15 @@ v1 的做法不是把三个脚本拆成三个独立服务各管一方（那是�
 |---|---|---|
 | 共用工程 | 单应用 `demo.demo05`（步骤 1） | 三个助手同一屋檐下合练 |
 | 包边界 | `platform/` 与 `assistant/` 包边界 | 片区之间只通 HTTP，不挖 Java 直引 |
-| 平台区 | `platform` 包（步骤 3 起） | 统一对话入口 + 会话记忆 + 声明注册表 |
-| 助手区 | `assistant` 包（步骤 2 起） | 工具提供方：公共宿主一份 + 每线一份声明 |
-| 线声明 | `TrAssistantDefinition` 等（步骤 2/7/8） | 线名 + 工具清单（人设步骤 6 补入） |
-| 公共宿主 | `AssistantToolController`/`AssistantToolService`（步骤 2） | 一套代码接待全部助手的工具查询与执行 |
+| 平台区 | `platform` 包（步骤 2 起） | 统一对话入口 + 会话记忆 + 声明注册表 |
+| 助手区 | `assistant` 包（步骤 4 起） | 工具提供方：公共宿主一份 + 每线一份声明 |
+| 线声明 | `TrAssistantDefinition` 等（步骤 4/7/8） | 线名 + 工具清单（人设步骤 6 补入） |
+| 公共宿主 | `AssistantToolController`/`AssistantToolService`（步骤 4） | 一套代码接待全部助手的工具查询与执行 |
 | 注册表 | `ToolRegistryService`（步骤 5） | 声明在平台侧的唯一事实源 |
 | 远程回调 | `RemoteToolCallback`（步骤 5） | 模型点名工具时 HTTP 回助手线执行 |
 | 自动注册 | `AssistantPublishService`（步骤 6） | 应用就绪一响，全部声明自动上报 |
-| 会话记忆 | `ChatMemory` + `SessionMemory`（步骤 4） | 记忆按助手线分格，格与格互不相通 |
-| 模型 | DeepSeek（步骤 3 接入） | 出主意按 token 计费——v1 还没记账 |
+| 会话记忆 | `ChatMemory` + `SessionMemory`（步骤 3） | 记忆按助手线分格，格与格互不相通 |
+| 模型 | DeepSeek（步骤 2 接入） | 出主意按 token 计费——v1 还没记账 |
 
 （v2 起平台的治理职能将独立为控制面（ControlPlane），注册表也将搬进独立工具注册中心（toolhub）——工程的机构演进，正是本系列后续篇目的主线。）
 
@@ -143,7 +143,7 @@ flowchart LR
     class ALLY,U ally
 ```
 
-这张图就是本篇的数据流旅程，也是 9 个步骤的施工图：步骤 1 立工程骨架，步骤 2 助手区先开工（声明 + 公共宿主），步骤 3 平台开门，步骤 4 建记忆，步骤 5 注册表与远程回调上岗，步骤 6 自动注册就位，步骤 7/8 第二、三条助手线接入，步骤 9 依赖规则自查。**本篇的任务：把这张图上的每一条线，变成你盘上跑得通的代码。**
+这张图就是本篇的数据流旅程，也是 9 个步骤的施工图：步骤 1 立工程骨架，步骤 2 平台开门（一句话进来、回答流出去），步骤 3 建会话记忆，步骤 4 助手区开工（声明 + 公共宿主），步骤 5 注册表与远程回调把模型和工具接通，步骤 6 自动注册 + 人设收口，步骤 7/8 第二、三条助手线接入，步骤 9 依赖规则自查。**本篇的任务：把这张图上的每一条线，变成你盘上跑得通的代码。**
 
 **一问自查**：新增第四个助手接入，平台和公共宿主要改几行代码？（答"要改不少"→ 回看本节核心转念：线是数据不是代码；答案在步骤 8 兑现）
 
@@ -244,9 +244,330 @@ Netty started on port 8081
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo05` 与文件名 `application-demo05.yaml` 是否逐字一致。
 
 ---
-### 步骤 2：助手线宿主 + travel 线声明（助手线 = 注册进来的数据，不是抄出来的代码）
+### 步骤 2：平台对话闭环（HTTP → ChatService → SSE 流）
 
-**步骤进度 · 步骤 2/9**：骨架立好，第一条助手线接入——travel 旅游助手来交声明；工程同时搭起接待全部助手的公共柜台。本步对比着看最清楚：
+**步骤进度 · 步骤 2/9**：骨架立好，先办平台上最要紧的事——对话入口开门接客，编排开始理事。发进来的第一句话，能拿到一帧一帧流出的回答（SSE）。
+
+**为什么**：平台是**统一对话入口**——`/demo05/chat`，请求体自带 `assistantLine`，一个端点服务所有线。四个类各司其职、各进自己的功能目录：`AgentEvent` 是返回给前端的事件协议（sealed interface = 编译期穷尽所有事件类型，放 `platform/event/`）；`ChatConfig` 装配一个全局 `ChatClient` 单例 Bean（放 `platform/config/`——构建成本一次付清，所有对话复用同一份模型参数）；`ChatService` 持有全部对话业务（构造 Prompt、调模型、包装事件流，放 `platform/service/`）；`ChatController` 是最薄壳（只做参数接收与转发，放 `platform/controller/`）。
+
+**契约生长图（先看一眼再动笔——两个契约都会随步骤长出新字段，每步只写当步需要的）**：
+
+```mermaid
+flowchart LR
+    subgraph REQ["ChatRequest 对话请求体"]
+        direction LR
+        R3["步骤 2<br/>assistantLine + message"] -->|"步骤 3：sessionId<br/>（记忆按会话存取）"| R4
+        R4 -->|"步骤 5：enabledTools<br/>（声明即边界的点单栏）"| R5["步骤 5 终态"]
+    end
+    subgraph DEF["AssistantDefinition 线声明"]
+        direction LR
+        D2["步骤 4<br/>assistantId + tools"] -->|"步骤 6：systemPrompt<br/>（平台按线取人设）"| D6["步骤 6 终态"]
+    end
+    style REQ fill:#e8eef7
+    style DEF fill:#e9f2e4
+```
+
+每长一个字段，都是因为**当步有了一个真实的消费者**（图上箭头注明是谁）。你在步骤 2 就把 sessionId 抄进去，编译不报错，但你答不出"它此刻被谁消费"——这就是提前，本项目第一个要戒掉的毛病。
+
+照人写代码的顺序：先把入口端点立起来（`ChatController`），再顺着调用链把缺的东西一件件补上。此刻它引用的 `ChatService` 还不存在——红着，正常。
+
+`demo/demo05/platform/controller/ChatController.java`：
+
+```java
+package demo.demo05.platform.controller;
+
+import demo.demo05.platform.event.AgentEvent;
+import demo.demo05.platform.service.ChatService;
+
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Flux;
+
+@RestController
+@RequestMapping("/demo05/chat")
+public class ChatController {
+
+    private final ChatService chat;
+
+    public ChatController(ChatService chat) {
+        this.chat = chat;
+    }
+
+    // record 请求体：Jackson 反序列化自动映射字段；跨包消费不了它——只在本 controller 用。
+    // 只有当步被消费的两个字段：sessionId 步骤 3（记忆）、enabledTools 步骤 5（工具）才补入
+    public record ChatRequest(String assistantLine, String message) {
+    }
+
+    // produces 声明 SSE：前端用 EventSource/fetch 流式读；返回 Flux 直接被 WebFlux 流式写回，
+    // 不攒完整响应——首 token 延迟 = 模型首 token 延迟，不是"全部生成完才回"
+    @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
+        // 薄壳纪律：只做字段拆包转发，业务全在 ChatService
+        return chat.chat(req.assistantLine(), req.message());
+    }
+}
+```
+
+**顺着调用链下一格：编排服务**。
+
+`demo/demo05/platform/service/ChatService.java`（单实现直接写类，不建接口）：
+
+```java
+package demo.demo05.platform.service;
+
+import demo.demo05.platform.event.AgentEvent;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.stereotype.Service;
+
+import reactor.core.publisher.Flux;
+
+/** 对话业务：平台唯一的对话逻辑所在（Controller 只转发）。 */
+@Service
+public class ChatService {
+
+    private final ChatClient client;
+
+    public ChatService(ChatClient client) {
+        this.client = client;
+    }
+
+    public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String message) {
+        // 整条链是声明式的：方法返回时 HTTP 请求还没发出，Netty 订阅（收到 SSE 连接）后才逐段执行
+        return client
+                .prompt()
+                .system(resolveSystemPrompt(assistantLine))
+                .user(message)
+                .stream()
+                .content()                                        // Flux<String> 增量 token
+                // 类型见证 .<AgentEvent>map 必须写：map(TokenDelta::new) 推断不出目标类型，编译器报歧义
+                .<AgentEvent>map(AgentEvent.TokenDelta::new)
+                // Done 追加在 content 流末尾：前端靠它判断"流结束"，否则只能靠连接关闭猜
+                .concatWithValues(new AgentEvent.Done())
+                // 每个事件包一层 SSE 帧（data: 行）；不包则前端 EventSource 解析不了
+                .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
+    }
+
+    private String resolveSystemPrompt(String assistantLine) {
+        // v1 临时形态：提示词硬编码在 switch 里——它能跑，但改文案要改平台代码；
+        // 步骤 6 注册制收口时本方法整体替换为"从注册表取"，改提示词回归改数据
+        return switch (assistantLine) {
+            case "travel" -> "你是旅游助手，只执行只读 SQL 查询并解释结果。";
+            default -> "你是通用助手。";
+        };
+    }
+}
+```
+
+service 的返回类型 `Flux<ServerSentEvent<AgentEvent>>` 指向一份还不存在的事件协议——被编译器推着，建它。
+
+`demo/demo05/platform/event/AgentEvent.java`：
+
+```java
+package demo.demo05.platform.event;
+
+/** Agent 事件协议（v1 最小形态：增量 token / 完成）。 */
+public sealed interface AgentEvent {
+
+    /** 增量 token 事件：SSE 流的主载体，一个 delta 是模型吐出的一小段文本。 */
+    record TokenDelta(String delta) implements AgentEvent {}
+
+    /** 流结束标记：前端收到它才知道这轮回答完了（连接关闭只是兜底信号）。 */
+    record Done() implements AgentEvent {}
+}
+```
+
+**最后一块：编排服务构造器要的 `ChatClient` Bean**，还没有装配来源——补上装配。
+
+`demo/demo05/platform/config/ChatConfig.java`：
+
+```java
+package demo.demo05.platform.config;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class ChatConfig {
+
+    /** 全局唯一 ChatClient：模型参数来自 application-demo05.yaml，构建一次、全部对话复用。 */
+    @Bean
+    public ChatClient chatClient(ChatClient.Builder builder) {
+        // Builder 是 Boot 自动装配的（读了 spring.ai.openai.* 配置）；build() 内部较重，
+        // 放 Bean 只构建一次——比每次请求 new 快，也保证所有对话用同一份模型参数
+        return builder.build();
+    }
+}
+```
+
+**考考平台的嗓门**：发给 travel 线第一句话，回答能一帧一帧流回来吗？
+
+**✅ 立即验证**：
+
+```bash
+curl -N -X POST "http://localhost:8081/demo05/chat" \
+  -H "Content-Type: application/json" \
+  -d '{"assistantLine":"travel","message":"用一句话介绍你自己"}'
+```
+
+预期输出（SSE 流，delta 内容因模型而异）：
+
+```
+data:{"delta":"我是"}
+data:{"delta":"旅游"}
+data:{"delta":"助手。"}
+```
+
+失败排查：404 → Controller 没被扫到（启动类是否在包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export。
+---
+### 步骤 3：会话记忆（连问两轮记得上一句）
+
+**步骤进度 · 步骤 3/9**：平台能接客了，但编排患了失忆症——每轮对话都是初见。给平台建会话记忆，且记忆按助手线分格（`travel:s1` 与 `general:s1` 互不可见）。
+
+**为什么**：没有记忆，每轮对话都是失忆重启。Spring AI 2.0.0 的会话记忆三件套：`ChatMemory`（内存仓库 + 消息窗口，Bean 装配放 `platform/config/MemoryConfig`）、`SessionMemory`（把"助手线命名空间"藏进会话键——`travel:s1` 与 `general:s1` 互不可见，这是未来 v6 隔离的雏形；放 `platform/memory/`，目录名即功能，chat 与 memory 同属 platform 组件，包内直注实现类）、ChatClient 的 `advisor` 挂接（**必须显式挂 `MessageChatMemoryAdvisor`**——2.0.0 的自动配置只装配 `ChatMemory` Bean、不会自动挂 advisor（javap 实证）；`ChatMemory.CONVERSATION_ID` 参数告诉 advisor 本轮属于哪个会话）。
+
+这次改动的主阵地就是对话链路本身——先改 `ChatService`（整类替换，★ 标注逐行指给你改动点），再把它新引用的两件家具补出来。
+
+在 `demo/demo05/platform/service/ChatService.java` **整类替换为**（新增记忆：注入 `ChatMemory` + 显式挂 `MessageChatMemoryAdvisor` + 传会话键参数；其余与步骤 2 一致）：
+```java
+package demo.demo05.platform.service;
+
+import demo.demo05.platform.event.AgentEvent;
+import demo.demo05.platform.memory.SessionMemory;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.stereotype.Service;
+
+import reactor.core.publisher.Flux;
+
+/** 对话业务：平台唯一的对话逻辑所在（Controller 只转发）。 */
+@Service
+public class ChatService {
+
+    // ★ 本步新增：会话记忆两个依赖（步骤 2 的版本没有它们）
+    private final ChatClient client;
+    // 命名空间门面：把 "travel:s1" 这种键的拼装收敛到一处——所有要会话键的地方都问它，不自己拼字符串
+    private final SessionMemory sessionMemory;
+    private final ChatMemory chatMemory;
+
+    // ★ 本步修改：构造器参数增加 sessionMemory、chatMemory 两项（步骤 2 只有 client 一个参数）
+    public ChatService(ChatClient client, SessionMemory sessionMemory, ChatMemory chatMemory) {
+        this.client = client;
+        this.sessionMemory = sessionMemory;
+        this.chatMemory = chatMemory;
+    }
+
+    // ★ 本步修改：chat 方法签名增加第 2 个参数 sessionId（步骤 2 版本只有 assistantLine 与 message）——
+    // 记忆按"哪个会话"存取，本步接入记忆后 sessionId 第一次有了消费者
+    public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String sessionId,
+                                                  String message) {
+        return client
+                .prompt()
+                .system(resolveSystemPrompt(assistantLine))
+                .advisors(a -> a
+                        // ★ 本步新增：以下 advisors(...) + param(...) 三行，把记忆 Advisor 挂到请求链（步骤 3 没有这个 advisors 块）
+                        // ⚠ 记忆 Advisor 必须显式挂载：2.0.0 的自动配置只装配 ChatMemory Bean，
+                        // 不会自动把 MessageChatMemoryAdvisor 挂到 ChatClient（javap 实证）
+                        .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                        // CONVERSATION_ID 是 advisor 间约定的参数名：记忆 Advisor 按它存取历史，
+                        // 不传 = 每轮都是新会话（记忆静默失效，不报错——这也是常见踩坑点）
+                        .param(ChatMemory.CONVERSATION_ID,
+                                sessionMemory.conversationId(assistantLine, sessionId)))
+                .user(message)
+                .stream()
+                .content()                                        // Flux<String> 增量 token
+                .<AgentEvent>map(AgentEvent.TokenDelta::new)
+                .concatWithValues(new AgentEvent.Done())
+                .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
+    }
+
+    private String resolveSystemPrompt(String assistantLine) {
+        return switch (assistantLine) {
+            case "travel" -> "你是旅游助手，只执行只读 SQL 查询并解释结果。";
+            default -> "你是通用助手。";
+        };
+    }
+}
+```
+
+编译红：`SessionMemory` 还不存在——建它。
+
+`demo/demo05/platform/memory/SessionMemory.java`（单实现直接写类，不建接口）：
+
+```java
+package demo.demo05.platform.memory;
+
+import org.springframework.stereotype.Component;
+
+/** 会话记忆门面：按助手线命名空间隔离，同一 sessionId 跨助手线互不可见。 */
+@Component
+public class SessionMemory {
+
+    /** 生成带命名空间的会话键（"travel:s1" 形态）。 */
+    public String conversationId(String assistantLine, String sessionId) {
+        // 前缀拼装看似多此一举，实则是 v6 隔离的根：记忆存储按这个键分区，
+        // 键不同 = 记忆不共享——隔离在数据布局层成立，不靠上层检查
+        return assistantLine + ":" + sessionId;
+    }
+}
+```
+
+还差 `ChatMemory` Bean 的装配来源——建它。
+
+`demo/demo05/platform/config/MemoryConfig.java`（**记忆模块自己的 Bean 装配**——配置类跟随所属组件包的 `config/`，不存在根级统一 config）：
+
+```java
+package demo.demo05.platform.config;
+
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class MemoryConfig {
+
+    @Bean
+    public ChatMemory chatMemory() {
+        // Spring AI 2.0.0 官方仅内存仓库（Jdbc/Redis 仓库是更高版本才有，本地 jar 不存在）
+        // maxMessages(20)：滑动窗口截断，防长会话把上下文撑爆（每轮全量历史会随 token 计费）
+        return MessageWindowChatMemory.builder()
+                .maxMessages(20)
+                .build();
+    }
+}
+```
+
+**两件家具就位**：记忆本（`ChatMemory`，滑动窗口只留最近 20 条）与分格钥匙（`SessionMemory`）——记忆链路到此闭环。
+
+**考考会话记忆的记忆力**：让 travel 线记住数字 42，下一轮再问——编排翻记忆格还翻得到吗？
+
+**✅ 立即验证**：
+
+```bash
+curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
+  -d '{"assistantLine":"travel","sessionId":"s-mem","message":"记住数字 42"}' > /dev/null
+curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
+  -d '{"assistantLine":"travel","sessionId":"s-mem","message":"我刚才让你记住的数字是多少？"}'
+```
+
+预期：第二轮的 delta 里出现 `42`（第一轮被记住了）。
+
+失败排查：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `travel:` 前缀。隔离性补测：换 `assistantLine` 同 sessionId 再问，应答不出。
+---
+### 步骤 4：助手线宿主 + travel 线声明（助手线 = 注册进来的数据，不是抄出来的代码）
+
+**步骤进度 · 步骤 4/9**：编排会记事了，但模型只有一张嘴——答不了「浅草寺评分多少」这种实时数据。真数据在 travel 脚本的工具里；让模型用上它们之前，先把助手线的工具端点建出来（下一步平台把它们接进对话）。第一条助手线正式接入，本步对比着看最清楚：
 
 ```mermaid
 flowchart LR
@@ -268,7 +589,7 @@ flowchart LR
     classDef army fill:#e9f2e4
 ```
 
-**为什么**：本项目的架构里，**助手线的角色是"工具提供方"**——对话入口在平台（下一步建），助手线负责：告诉平台"我有哪些工具"（清单端点）、替平台执行工具（执行端点）。三条线干这两件事的**代码一模一样**，不同的只有**提示词和工具内容**。所以不按线复制脚手架：**公共宿主一份**（`AssistantToolController` 泛化端点 + `AssistantToolService` 分发 + 公共自注册在步骤 6），**每线只写一个声明类**（`TrAssistantDefinition`：线名、系统提示词、工具描述与执行函数）。命名纪律：宿主类 `Line` 前缀标助手线域、后缀标角色；声明类放 `definition/`（"声明这条线是什么"的角色目录，类名后缀与目录逐字呼应）。
+**为什么**：本项目的架构里，**助手线的角色是"工具提供方"**——步骤 2 的对话只会念内置台词，续命的真数据在工具里；助手线负责：告诉平台"我有哪些工具"（清单端点）、替平台执行工具（执行端点）。三条线干这两件事的**代码一模一样**，不同的只有**提示词和工具内容**。所以不按线复制脚手架：**公共宿主一份**（`AssistantToolController` 泛化端点 + `AssistantToolService` 分发 + 公共自注册在步骤 6），**每线只写一个声明类**（`TrAssistantDefinition`：线名、系统提示词、工具描述与执行函数）。命名纪律：宿主类 `Line` 前缀标助手线域、后缀标角色；声明类放 `definition/`（"声明这条线是什么"的角色目录，类名后缀与目录逐字呼应）。
 
 照真实开发的样子动笔：**先把对外的端点立起来**（`AssistantToolController`），再被编译器和调用链推着，把它的依赖一件件补出来——此刻它引用的 `AssistantToolService` 还不存在，IDE 是红的，红着就对了，缺什么下一步补什么。
 
@@ -415,7 +736,7 @@ public record AssistantDefinition(String assistantId, List<AssistantTool> tools)
 }
 ```
 
-先看懂这份契约的格式：线声明三样信息——线名、人设（系统提示词）、工具清单；清单里每件工具分两部分，"说明书"（名字/描述/入参 Schema）跨包传输，"执行函数"（executor）只在 assistant 包内被调用——这条纪律，步骤 5 的注册表会再兑现一次。
+先看懂这份契约的格式：此刻两样信息——线名、工具清单（人设步骤 6 才有消费者，提前写就是死字段）；清单里每件工具分两部分，"说明书"（名字/描述/入参 Schema）跨包传输，"执行函数"（executor）只在 assistant 包内被调用——这条纪律，步骤 5 的注册表会再兑现一次。
 
 `demo/demo05/assistant/schema/JsonSchemas.java`（工具入参 Schema 的实体化构造——record + Jackson 序列化产出线格式字符串，禁止手写 JSON 字符串）：
 
@@ -558,327 +879,6 @@ curl http://localhost:8081/demo05/assistant/nope/tools
 ```
 
 失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；`travel/tools` 空数组 → `TrAssistantDefinition` 的 `@Bean` 方法没生效（确认类上有 `@Configuration`）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
----
-### 步骤 3：平台对话闭环（HTTP → ChatService → SSE 流）
-
-**步骤进度 · 步骤 3/9**：助手区就位，现在搭平台——对话入口开门接客，编排开始理事。发进来的第一句话，能拿到一帧一帧流出的回答（SSE）。
-
-**为什么**：平台是**统一对话入口**——`/demo05/chat`，请求体自带 `assistantLine`，一个端点服务所有线。四个类各司其职、各进自己的功能目录：`AgentEvent` 是返回给前端的事件协议（sealed interface = 编译期穷尽所有事件类型，放 `platform/event/`）；`ChatConfig` 装配一个全局 `ChatClient` 单例 Bean（放 `platform/config/`——构建成本一次付清，所有对话复用同一份模型参数）；`ChatService` 持有全部对话业务（构造 Prompt、调模型、包装事件流，放 `platform/service/`）；`ChatController` 是最薄壳（只做参数接收与转发，放 `platform/controller/`）。
-
-**契约生长图（先看一眼再动笔——两个契约都会随步骤长出新字段，每步只写当步需要的）**：
-
-```mermaid
-flowchart LR
-    subgraph REQ["ChatRequest 对话请求体"]
-        direction LR
-        R3["步骤 3<br/>assistantLine + message"] -->|"步骤 4：sessionId<br/>（记忆按会话存取）"| R4
-        R4 -->|"步骤 5：enabledTools<br/>（声明即边界的点单栏）"| R5["步骤 5 终态"]
-    end
-    subgraph DEF["AssistantDefinition 线声明"]
-        direction LR
-        D2["步骤 2<br/>assistantId + tools"] -->|"步骤 6：systemPrompt<br/>（平台按线取人设）"| D6["步骤 6 终态"]
-    end
-    style REQ fill:#e8eef7
-    style DEF fill:#e9f2e4
-```
-
-每长一个字段，都是因为**当步有了一个真实的消费者**（图上箭头注明是谁）。你在步骤 3 就把 sessionId 抄进去，编译不报错，但你答不出"它此刻被谁消费"——这就是提前，本项目第一个要戒掉的毛病。
-
-照人写代码的顺序：先把入口端点立起来（`ChatController`），再顺着调用链把缺的东西一件件补上。此刻它引用的 `ChatService` 还不存在——红着，正常。
-
-`demo/demo05/platform/controller/ChatController.java`：
-
-```java
-package demo.demo05.platform.controller;
-
-import demo.demo05.platform.event.AgentEvent;
-import demo.demo05.platform.service.ChatService;
-
-import org.springframework.http.MediaType;
-import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-
-import reactor.core.publisher.Flux;
-
-@RestController
-@RequestMapping("/demo05/chat")
-public class ChatController {
-
-    private final ChatService chat;
-
-    public ChatController(ChatService chat) {
-        this.chat = chat;
-    }
-
-    // record 请求体：Jackson 反序列化自动映射字段；跨包消费不了它——只在本 controller 用。
-    // 只有当步被消费的两个字段：sessionId 步骤 4（记忆）、enabledTools 步骤 5（工具）才补入
-    public record ChatRequest(String assistantLine, String message) {
-    }
-
-    // produces 声明 SSE：前端用 EventSource/fetch 流式读；返回 Flux 直接被 WebFlux 流式写回，
-    // 不攒完整响应——首 token 延迟 = 模型首 token 延迟，不是"全部生成完才回"
-    @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
-        // 薄壳纪律：只做字段拆包转发，业务全在 ChatService
-        return chat.chat(req.assistantLine(), req.message());
-    }
-}
-```
-
-**顺着调用链下一格：编排服务**。
-
-`demo/demo05/platform/service/ChatService.java`（单实现直接写类，不建接口）：
-
-```java
-package demo.demo05.platform.service;
-
-import demo.demo05.platform.event.AgentEvent;
-
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.stereotype.Service;
-
-import reactor.core.publisher.Flux;
-
-/** 对话业务：平台唯一的对话逻辑所在（Controller 只转发）。 */
-@Service
-public class ChatService {
-
-    private final ChatClient client;
-
-    public ChatService(ChatClient client) {
-        this.client = client;
-    }
-
-    public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String message) {
-        // 整条链是声明式的：方法返回时 HTTP 请求还没发出，Netty 订阅（收到 SSE 连接）后才逐段执行
-        return client
-                .prompt()
-                .system(resolveSystemPrompt(assistantLine))
-                .user(message)
-                .stream()
-                .content()                                        // Flux<String> 增量 token
-                // 类型见证 .<AgentEvent>map 必须写：map(TokenDelta::new) 推断不出目标类型，编译器报歧义
-                .<AgentEvent>map(AgentEvent.TokenDelta::new)
-                // Done 追加在 content 流末尾：前端靠它判断"流结束"，否则只能靠连接关闭猜
-                .concatWithValues(new AgentEvent.Done())
-                // 每个事件包一层 SSE 帧（data: 行）；不包则前端 EventSource 解析不了
-                .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
-    }
-
-    private String resolveSystemPrompt(String assistantLine) {
-        // v1 临时形态：提示词硬编码在 switch 里——da 分支的文案与 TrAssistantDefinition 声明的是同一句
-        // （此刻是两份数据，步骤 6 注册上线后本方法整体替换为"从注册表取"，双份归一）
-        return switch (assistantLine) {
-            case "travel" -> "你是旅游助手，只执行只读 SQL 查询并解释结果。";
-            default -> "你是通用助手。";
-        };
-    }
-}
-```
-
-service 的返回类型 `Flux<ServerSentEvent<AgentEvent>>` 指向一份还不存在的事件协议——被编译器推着，建它。
-
-`demo/demo05/platform/event/AgentEvent.java`：
-
-```java
-package demo.demo05.platform.event;
-
-/** Agent 事件协议（v1 最小形态：增量 token / 完成）。 */
-public sealed interface AgentEvent {
-
-    /** 增量 token 事件：SSE 流的主载体，一个 delta 是模型吐出的一小段文本。 */
-    record TokenDelta(String delta) implements AgentEvent {}
-
-    /** 流结束标记：前端收到它才知道这轮回答完了（连接关闭只是兜底信号）。 */
-    record Done() implements AgentEvent {}
-}
-```
-
-**最后一块：编排服务构造器要的 `ChatClient` Bean**，还没有装配来源——补上装配。
-
-`demo/demo05/platform/config/ChatConfig.java`：
-
-```java
-package demo.demo05.platform.config;
-
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-
-@Configuration
-public class ChatConfig {
-
-    /** 全局唯一 ChatClient：模型参数来自 application-demo05.yaml，构建一次、全部对话复用。 */
-    @Bean
-    public ChatClient chatClient(ChatClient.Builder builder) {
-        // Builder 是 Boot 自动装配的（读了 spring.ai.openai.* 配置）；build() 内部较重，
-        // 放 Bean 只构建一次——比每次请求 new 快，也保证所有对话用同一份模型参数
-        return builder.build();
-    }
-}
-```
-
-**考考平台的嗓门**：发给 travel 线第一句话，回答能一帧一帧流回来吗？
-
-**✅ 立即验证**：
-
-```bash
-curl -N -X POST "http://localhost:8081/demo05/chat" \
-  -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","message":"用一句话介绍你自己"}'
-```
-
-预期输出（SSE 流，delta 内容因模型而异）：
-
-```
-data:{"delta":"我是"}
-data:{"delta":"数据分析"}
-data:{"delta":"助手。"}
-```
-
-失败排查：404 → Controller 没被扫到（启动类是否在包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export。
----
-### 步骤 4：会话记忆（连问两轮记得上一句）
-
-**步骤进度 · 步骤 4/9**：平台能接客了，但编排患了失忆症——每轮对话都是初见。给平台建会话记忆，且记忆按助手线分格（`travel:s1` 与 `general:s1` 互不可见）。
-
-**为什么**：没有记忆，每轮对话都是失忆重启。Spring AI 2.0.0 的会话记忆三件套：`ChatMemory`（内存仓库 + 消息窗口，Bean 装配放 `platform/config/MemoryConfig`）、`SessionMemory`（把"助手线命名空间"藏进会话键——`travel:s1` 与 `general:s1` 互不可见，这是未来 v6 隔离的雏形；放 `platform/memory/`，目录名即功能，chat 与 memory 同属 platform 组件，包内直注实现类）、ChatClient 的 `advisor` 挂接（**必须显式挂 `MessageChatMemoryAdvisor`**——2.0.0 的自动配置只装配 `ChatMemory` Bean、不会自动挂 advisor（javap 实证）；`ChatMemory.CONVERSATION_ID` 参数告诉 advisor 本轮属于哪个会话）。
-
-这次改动的主阵地就是对话链路本身——先改 `ChatService`（整类替换，★ 标注逐行指给你改动点），再把它新引用的两件家具补出来。
-
-在 `demo/demo05/platform/service/ChatService.java` **整类替换为**（新增记忆：注入 `ChatMemory` + 显式挂 `MessageChatMemoryAdvisor` + 传会话键参数；其余与步骤 3 一致）：
-```java
-package demo.demo05.platform.service;
-
-import demo.demo05.platform.event.AgentEvent;
-import demo.demo05.platform.memory.SessionMemory;
-
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
-import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.stereotype.Service;
-
-import reactor.core.publisher.Flux;
-
-/** 对话业务：平台唯一的对话逻辑所在（Controller 只转发）。 */
-@Service
-public class ChatService {
-
-    // ★ 本步新增：会话记忆两个依赖（步骤 3 的版本没有它们）
-    private final ChatClient client;
-    // 命名空间门面：把 "travel:s1" 这种键的拼装收敛到一处——所有要会话键的地方都问它，不自己拼字符串
-    private final SessionMemory sessionMemory;
-    private final ChatMemory chatMemory;
-
-    // ★ 本步修改：构造器参数增加 sessionMemory、chatMemory 两项（步骤 3 只有 client 一个参数）
-    public ChatService(ChatClient client, SessionMemory sessionMemory, ChatMemory chatMemory) {
-        this.client = client;
-        this.sessionMemory = sessionMemory;
-        this.chatMemory = chatMemory;
-    }
-
-    // ★ 本步修改：chat 方法签名增加第 2 个参数 sessionId（步骤 3 版本只有 assistantLine 与 message）——
-    // 记忆按"哪个会话"存取，本步接入记忆后 sessionId 第一次有了消费者
-    public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String sessionId,
-                                                  String message) {
-        return client
-                .prompt()
-                .system(resolveSystemPrompt(assistantLine))
-                .advisors(a -> a
-                        // ★ 本步新增：以下 advisors(...) + param(...) 三行，把记忆 Advisor 挂到请求链（步骤 3 没有这个 advisors 块）
-                        // ⚠ 记忆 Advisor 必须显式挂载：2.0.0 的自动配置只装配 ChatMemory Bean，
-                        // 不会自动把 MessageChatMemoryAdvisor 挂到 ChatClient（javap 实证）
-                        .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
-                        // CONVERSATION_ID 是 advisor 间约定的参数名：记忆 Advisor 按它存取历史，
-                        // 不传 = 每轮都是新会话（记忆静默失效，不报错——这也是常见踩坑点）
-                        .param(ChatMemory.CONVERSATION_ID,
-                                sessionMemory.conversationId(assistantLine, sessionId)))
-                .user(message)
-                .stream()
-                .content()                                        // Flux<String> 增量 token
-                .<AgentEvent>map(AgentEvent.TokenDelta::new)
-                .concatWithValues(new AgentEvent.Done())
-                .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
-    }
-
-    private String resolveSystemPrompt(String assistantLine) {
-        return switch (assistantLine) {
-            case "travel" -> "你是旅游助手，只执行只读 SQL 查询并解释结果。";
-            default -> "你是通用助手。";
-        };
-    }
-}
-```
-
-编译红：`SessionMemory` 还不存在——建它。
-
-`demo/demo05/platform/memory/SessionMemory.java`（单实现直接写类，不建接口）：
-
-```java
-package demo.demo05.platform.memory;
-
-import org.springframework.stereotype.Component;
-
-/** 会话记忆门面：按助手线命名空间隔离，同一 sessionId 跨助手线互不可见。 */
-@Component
-public class SessionMemory {
-
-    /** 生成带命名空间的会话键（"travel:s1" 形态）。 */
-    public String conversationId(String assistantLine, String sessionId) {
-        // 前缀拼装看似多此一举，实则是 v6 隔离的根：记忆存储按这个键分区，
-        // 键不同 = 记忆不共享——隔离在数据布局层成立，不靠上层检查
-        return assistantLine + ":" + sessionId;
-    }
-}
-```
-
-还差 `ChatMemory` Bean 的装配来源——建它。
-
-`demo/demo05/platform/config/MemoryConfig.java`（**记忆模块自己的 Bean 装配**——配置类跟随所属组件包的 `config/`，不存在根级统一 config）：
-
-```java
-package demo.demo05.platform.config;
-
-import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.chat.memory.MessageWindowChatMemory;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-
-@Configuration
-public class MemoryConfig {
-
-    @Bean
-    public ChatMemory chatMemory() {
-        // Spring AI 2.0.0 官方仅内存仓库（Jdbc/Redis 仓库是更高版本才有，本地 jar 不存在）
-        // maxMessages(20)：滑动窗口截断，防长会话把上下文撑爆（每轮全量历史会随 token 计费）
-        return MessageWindowChatMemory.builder()
-                .maxMessages(20)
-                .build();
-    }
-}
-```
-
-**两件家具就位**：记忆本（`ChatMemory`，滑动窗口只留最近 20 条）与分格钥匙（`SessionMemory`）——记忆链路到此闭环。
-
-**考考会话记忆的记忆力**：让 travel 线记住数字 42，下一轮再问——编排翻记忆格还翻得到吗？
-
-**✅ 立即验证**：
-
-```bash
-curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","sessionId":"s-mem","message":"记住数字 42"}' > /dev/null
-curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","sessionId":"s-mem","message":"我刚才让你记住的数字是多少？"}'
-```
-
-预期：第二轮的 delta 里出现 `42`（第一轮被记住了）。
-
-失败排查：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `travel:` 前缀。隔离性补测：换 `assistantLine` 同 sessionId 再问，应答不出。
 ---
 ### 步骤 5：工具注册表与远程工具回调（平台接住助手线的工具）
 
@@ -1148,7 +1148,7 @@ public class ToolClientConfig {
 
 三块拼图（注册表、远程回调、注册端点）就位，现在接进对话主链——编排按线解析工具并挂上回调。改动点不多，★ 标注逐行指给你。
 
-在 `demo/demo05/platform/service/ChatService.java` **整类替换为**（新增工具注册表：`ToolRegistryService` 注入 + `.tools(...)` 挂接 + `enabledTools` 参数；其余与步骤 4 一致）：
+在 `demo/demo05/platform/service/ChatService.java` **整类替换为**（新增工具注册表：`ToolRegistryService` 注入 + `.tools(...)` 挂接 + `enabledTools` 参数；其余与步骤 3 一致）：
 
 ```java
 package demo.demo05.platform.service;
@@ -1177,7 +1177,7 @@ public class ChatService {
     // 工具注册表：resolve 出的回调列表每请求现算（注册表可变，不能启动时缓存）
     private final ToolRegistryService toolRegistry;
 
-    // ★ 本步修改：构造器追加第 4 参 toolRegistry（步骤 4 版本只有 3 个参数）
+    // ★ 本步修改：构造器追加第 4 参 toolRegistry（步骤 3 版本只有 3 个参数）
     public ChatService(ChatClient client, SessionMemory sessionMemory,
                        ChatMemory chatMemory, ToolRegistryService toolRegistry) {
         this.client = client;
@@ -1186,7 +1186,7 @@ public class ChatService {
         this.toolRegistry = toolRegistry;
     }
 
-    // ★ 本步修改：方法签名增加第 4 个参数 enabledTools（步骤 4 版本只有 3 个参数）
+    // ★ 本步修改：方法签名增加第 4 个参数 enabledTools（步骤 3 版本只有 3 个参数）
     public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String sessionId,
                                                   String message,
                                                   List<String> enabledTools) {
@@ -1221,7 +1221,7 @@ public class ChatService {
 
 参谋这头会把工具挂进请求，前台那头也得同步——`ChatRequest` 加上 `enabledTools` 点单栏并透传。契约是两边的：只改一头，另一头就在运行期用 NPE 给你表演节目。
 
-在 `demo/demo05/platform/controller/ChatController.java` **整类替换为**（`ChatRequest` 增加 `enabledTools` 字段并透传——本步才用到，零提前；其余与步骤 3 一致）：
+在 `demo/demo05/platform/controller/ChatController.java` **整类替换为**（`ChatRequest` 增加 `enabledTools` 字段并透传——本步才用到，零提前；其余与步骤 2 一致）：
 
 ```java
 package demo.demo05.platform.controller;
@@ -1250,13 +1250,13 @@ public class ChatController {
         this.chat = chat;
     }
 
-    // ★ 本步修改：ChatRequest 增加第 3 个字段 enabledTools（步骤 4 版本只有 assistantLine/sessionId/message）
+    // ★ 本步修改：ChatRequest 增加第 3 个字段 enabledTools（步骤 3 版本只有 assistantLine/sessionId/message）
     public record ChatRequest(String assistantLine, String sessionId,
                               String message,
                               List<String> enabledTools) {
     }
 
-    // ★ 本步修改：chat.chat(...) 调用末尾透传 req.enabledTools()（步骤 4 版本只传 3 个参数）
+    // ★ 本步修改：chat.chat(...) 调用末尾透传 req.enabledTools()（步骤 3 版本只传 3 个参数）
     @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
         // 前端传 null 时 Jackson 映射为 null——resolve 侧 filter 对 null 名单会 NPE，
@@ -1308,7 +1308,7 @@ import java.util.List;
  * 设计意图：把"线与线的差异"压成纯数据，公共宿主对线的全部认知都来自这个 record，
  * 新增助手线 = 新增一份声明，宿主代码零改动（开闭原则落在数据边界上）。
  */
-// ★ 本步新增：systemPrompt 字段（步骤 2 版本只有 assistantId 与 tools 两个）——
+// ★ 本步新增：systemPrompt 字段（步骤 4 版本只有 assistantId 与 tools 两个）——
 // 本步起平台按线取人设，这个字段终于有了消费者；步骤 2 时写它只会是个没人读的死字段
 public record AssistantDefinition(String assistantId, String systemPrompt, List<AssistantTool> tools) {
 
@@ -1338,7 +1338,7 @@ record 加字段会连带改所有构造调用——目前全工程只有 travel
     public AssistantDefinition travelLine(ObjectMapper mapper) {
         return new AssistantDefinition(
                 "travel",
-                // ★ 本步新增：第二实参 systemPrompt（步骤 2 版本此处只有线名与工具两个实参）——
+                // ★ 本步新增：第二实参 systemPrompt（步骤 4 版本此处只有线名与工具两个实参）——
                 // 人设随声明注册上报，平台对话按线取用；改文案只改这里，不再动平台代码
                 "你是旅游助手，只执行只读 SQL 查询并解释结果。",
                 List.of(new AssistantDefinition.AssistantTool(
@@ -1615,17 +1615,17 @@ curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出：
 # {"assistants":["travel:attraction-search"]}
 
-# 提示词收口的行为证据：da 对话的自我介绍应体现数据分析助手角色（提示词来自 TrAssistantDefinition 注册）
+# 提示词收口的行为证据：travel 对话的自我介绍应体现旅游助手角色（提示词来自 TrAssistantDefinition 注册）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
   -d '{"assistantLine":"travel","sessionId":"s-r2","message":"用一句话介绍你自己","enabledTools":[]}'
-# 预期：delta 内容是"数据分析助手"角色描述；把 assistantLine 换成未注册的 "xx" 再问，应答"通用助手"（兜底降级）
+# 预期：delta 内容是"旅游助手"角色描述；把 assistantLine 换成未注册的 "xx" 再问，应答"通用助手"（兜底降级）
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
   -d '{"assistantLine":"travel","sessionId":"s-r2b","message":"查一下评分 4.5 以上的景点","enabledTools":["attraction-search"]}' | grep -c 浅草寺
 # 预期输出：1
 ```
 
-失败排查：`/toolhub/tools` 为空 → 自注册没执行（启动日志 grep `ApplicationReadyEvent` 确认方法被调用；若改动时不小心换回了 `@PostConstruct`，会复现下方"时序坑"的 Connection refused）；自我介绍不像数据分析师 → `resolveSystemPrompt` 的 switch 没删干净（还在用硬编码分支）。
+失败排查：`/toolhub/tools` 为空 → 自注册没执行（启动日志 grep `ApplicationReadyEvent` 确认方法被调用；若改动时不小心换回了 `@PostConstruct`，会复现下方"时序坑"的 Connection refused）；自我介绍不像旅游助手 → `resolveSystemPrompt` 的 switch 没删干净（还在用硬编码分支）。
 
 > **时序坑原理（初学者必看——为什么是 `@EventListener(ApplicationReadyEvent)` 而不是 `@PostConstruct`）**：Spring 的启动顺序是"先装配 Bean、后启动 Web 服务器"——`@PostConstruct` 在 **Bean 初始化阶段**执行，此时 Netty 还没开始监听 8081，往 `localhost:8081` 发 HTTP 必然 `Connection refused`（100% 复现，不是概率）。`ApplicationReadyEvent` 在应用**完全就绪**（端口已监听）后才发布，此时自注册才能成功。这个坑本身就是"进程内启动时序"的真实教训；生产态注册中心（04 篇）在此之上还有重试机制兜底。
 
@@ -1689,13 +1689,13 @@ public class GeAssistantDefinition {
 **✅ 立即验证**（重启，自注册自动带上 general 线）：
 
 ```bash
-# da 的对话请求 cs 的工具 → 注册表解析不出，模型侧看不到
+# travel 的对话请求 general 的工具 → 注册表解析不出，模型侧看不到
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
   -d '{"assistantLine":"travel","sessionId":"s-x","message":"帮我建一条待办","enabledTools":["todo-create"]}'
 # 预期：输出中没有 ticket- 开头的待办号（模型无工具可用，只能口头说明）
 
 curl http://localhost:8081/demo05/toolhub/tools
-# 预期输出（cs 自注册也生效了）：
+# 预期输出（general 自注册也生效了）：
 # {"assistants":["travel:attraction-search","general:todo-create"]}
 ```
 
@@ -1703,13 +1703,13 @@ curl http://localhost:8081/demo05/toolhub/tools
 
 ---
 
-### 步骤 8：三条助手线齐活（km 上线，平台代码零改动）
+### 步骤 8：三条助手线齐活（reading 上线，平台代码零改动）
 
 **步骤进度 · 步骤 8/9**：第三条助手线接入，三条助手线齐编——这一步你应该只写了数据（一份声明），没动一行平台与宿主代码。
 
 **为什么**：铺第三条线——这一步你应该感觉到"只是填数据"：一个声明类，**平台与宿主代码一行不改**（步骤 2 宿主 + 步骤 6 公共自注册的红利）。这正是平台"能力复用、助手自治"目标的第一次兑现：**新增一条线的成本 = 一份声明的字数**。
 
-`demo/demo05/assistant/definition/RdAssistantDefinition.java`（与 general 线同构的声明类：类骨架——`@Configuration` + 静态 `MAPPER` + `@Bean` 方法 + 私有执行器——照抄 GeAssistantDefinition，五处内容换成 km 自己的：提示词"你是读书助手，基于个人书摘笔记回答。"、工具 `book-search`、描述"在个人书摘笔记库中检索与关键词相关的段落。"、Schema 属性 `keyword:string` 必填、执行返回拼关键词的示意命中串。完整代码如下，可整文件直接抄——执行器比 general 多一步关键词解析（返回串要把关键词拼回去），错误处理沿用 travel 线的 ToolError 纪律）：
+`demo/demo05/assistant/definition/RdAssistantDefinition.java`（与 general 线同构的声明类：类骨架——`@Configuration` + 静态 `MAPPER` + `@Bean` 方法 + 私有执行器——照抄 GeAssistantDefinition，五处内容换成 reading 自己的：提示词"你是读书助手，基于个人书摘笔记回答。"、工具 `book-search`、描述"在个人书摘笔记库中检索与关键词相关的段落。"、Schema 属性 `keyword:string` 必填、执行返回拼关键词的示意命中串。完整代码如下，可整文件直接抄——执行器比 general 多一步关键词解析（返回串要把关键词拼回去），错误处理沿用 travel 线的 ToolError 纪律）：
 
 ```java
 package demo.demo05.assistant.definition;
@@ -1778,11 +1778,11 @@ public class RdAssistantDefinition {
 
 ```bash
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"general","sessionId":"s8-cs","message":"帮我建一条待办，描述：系统闪退","enabledTools":["todo-create"]}'
+  -d '{"assistantLine":"general","sessionId":"s8-general","message":"帮我建一条待办，描述：系统闪退","enabledTools":["todo-create"]}'
 # 预期：出现 ticket- 开头的待办号
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"reading","sessionId":"s8-km","message":"帮我找一下关于向量数据库的文档","enabledTools":["book-search"]}'
+  -d '{"assistantLine":"reading","sessionId":"s8-reading","message":"帮我找一下关于向量数据库的笔记","enabledTools":["book-search"]}'
 # 预期：出现"命中内部文档"字样（book-search 经 HTTP 回调执行）
 
 curl http://localhost:8081/demo05/toolhub/tools
@@ -1806,7 +1806,7 @@ curl http://localhost:8081/demo05/toolhub/tools
 curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出：{"assistants":["travel:attraction-search","general:todo-create","reading:book-search"]}
 
-for line in da cs km; do
+for line in travel general reading; do
   curl -s -o /dev/null -w "%{http_code} " -X POST "http://localhost:8081/demo05/chat" \
     -H "Content-Type: application/json" \
     -d "{\"assistantLine\":\"$line\",\"sessionId\":\"smoke\",\"message\":\"hi\",\"enabledTools\":[]}"
@@ -1835,8 +1835,8 @@ done; echo
 
 | # | 验收项 | 标准 |
 |---|--------|------|
-| 1 | 三条助手线可用 | `/demo05/chat` 以 travel/general/reading 各连发 3 轮全部 SSE 正常（步骤 3/8 验证） |
-| 2 | 记忆与隔离 | 同 sessionId 二轮追问记得；`travel:` 与 `general:` 键互不可见（步骤 4） |
+| 1 | 三条助手线可用 | `/demo05/chat` 以 travel/general/reading 各连发 3 轮全部 SSE 正常（步骤 2/8 验证） |
+| 2 | 记忆与隔离 | 同 sessionId 二轮追问记得；`travel:` 与 `general:` 键互不可见（步骤 3） |
 | 3 | 工具与过滤 | 声明即边界：未声明工具 0 次出现在模型侧；跨线工具不可见（步骤 5/7） |
 | 4 | 自注册与提示词收口 | 重启后 `/demo05/toolhub/tools` 显示三条助手线工具，无手动注册；提示词由声明类经注册下发（switch 已删，步骤 6/9） |
 | 5 | 依赖规则 | 三条助手线冒烟 200×3 + 人工核对清单过（步骤 9） |
@@ -1866,7 +1866,7 @@ done; echo
 1. 新增第四条助手线，平台与公共宿主要改几行？（零行——回看 §1.3 核心转念与步骤 8）
 2. `AssistantPublishService` 为什么监听 `ApplicationReadyEvent` 而不是 `@PostConstruct`？（装配期 Netty 还没监听 8081——回看步骤 6 的时序坑）
 3. travel 线的对话为什么调不到 general 的 `todo-create`？这个"看不见"是哪段逻辑实现的？（声明即边界：注册表 resolve 双重过滤——回看步骤 5/7）
-4. `MessageChatMemoryAdvisor` 为什么必须显式挂？（2.0.0 自动配置只装配 Bean、不挂 advisor，javap 实证——回看步骤 4）
+4. `MessageChatMemoryAdvisor` 为什么必须显式挂？（2.0.0 自动配置只装配 Bean、不挂 advisor，javap 实证——回看步骤 3）
 5. 未来拆微服务时，为什么调用方代码能零改动？（跨包只走 HTTP：URL 不变、部署变进程——回看 §1.2 第 3 条）
 
 **下一钩子**：工程合练成功，但账单对不上账、Key 满天飞、工具调用挤在对话流里——五个症状指向同一座待建的建筑：给平台设 LLM 网关。下一站 [02-LLM网关独立.md](02-LLM网关独立.md)。
@@ -1875,6 +1875,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-02 步骤序重排（用户质询 TrAssistantDefinition「为什么这么早」成立：旧步 2 的助手线包直到步 5 才被平台消费）：对话闭环提前为**步骤 2**（读者第二步即见 SSE 回答）、会话记忆为步骤 3、助手线包移至**步骤 4**（恰在被消费前一步，开场补缺口钩子）、注册表步骤 5 不变；全部交叉引用同步（契约生长图/角色表/结构树/验收表/自测/★注释基线号/00 篇时间表）；修漏网（switch 注释 da 分支残留+提前引用声明类、冒烟 curl 循环裸 da/cs/km、预期输出文案）。技术层零回退：代码逻辑/curl 形态/验证步骤不变，仅步骤序与参照号。
 - 2026-10-02 零提前整改（用户裁定「当下需要什么写什么，读者体验优先」）：① AssistantDefinition 步 2 缩为最小契约（线名+工具清单），systemPrompt 步 6 五段式收口（声明长字段→travel 补实参→publish 载荷→注册端点/注册表→ChatService 删 switch），每段 ★ 标注；② ChatRequest 契约增量演化：步 3 只 assistantLine+message（新增「契约生长图」Mermaid 预告两个契约的生长路径），sessionId 步 4 增、enabledTools 步 5 增、userId 全篇移除（06 篇随配额归因引入）；③ 步 5 注册载荷/注册表去 systemPrompt（resolveSystemPrompt 方法移至步 6）；④ 注册响应键 lines→assistants；⑤ 全部 curl 同步（去 userId 等）。技术层零回退：类结构/依赖注入形态/验证步骤不变，仅字段出现时机与载荷形态随消费点重排。
 - 2026-10-02 场景整体重写（批 1b，用户裁定「个人开发者的对话机器人平台」）：§1.3 战前推演章重写为「开工推演：三个脚本合并进一个工程」（角色对照表/核心转念/全景图全量白话化）；三条业务线→三条助手线 travel/reading/general（Tr/Ge/Rd 前缀）；工具 sql-query/ticket-create/doc-search→attraction-search/todo-create/book-search；示意数据 sales 表+2026-07 销售额→attractions 表+评分 4.5 景点查询、工单号 TK→待办号 todo、内部文档→个人书摘笔记；全部步骤锚点句/考考句/五症状章/收官三件套白话直叙化；curl 与预期输出随场景自洽。技术层零回退：代码块结构/★标注/curl 形态/验证步骤/验收表结构原样。
 - 2026-10-01 跨包通信 @HttpExchange 化（2026-10-01 用户裁定"微服务之间交互一律 httpexchange，不要方法引用/手写调用链"，API 经 javap 实证 spring-web 7.0.8）：① 步骤 5 新增 `platform/client/AssistantToolClient.java`（@PostExchange 声明式接口）+ `platform/config/ToolClientConfig.java`（RestClientAdapter + HttpServiceProxyFactory 装配）；`RemoteToolCallback` 内联 RestClient 删除改注客户端（字段/构造器/call 方法体带 ★ 修改）；`ToolRegistryService` 构造器注入客户端并传导给回调（★）。② 步骤 6 新增 `assistant/client/ToolhubClient.java` + `assistant/config/ToolhubClientConfig.java`（同步启动线程走 RestClientAdapter）；`AssistantPublishService` 内联 RestClient 删除改注客户端（★）。③ §1 结构总览树补 4 个新文件行。curl/预期输出/验证步骤零变更。
