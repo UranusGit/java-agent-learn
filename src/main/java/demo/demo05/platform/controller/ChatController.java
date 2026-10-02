@@ -21,6 +21,6 @@ public class ChatController {
 
     @PostMapping("/chat")
     public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest request) {
-        return chat.chat(request.assistantLine(), request.message(), request.sessionId());
+        return chat.chat(request.assistantLine(), request.message(), request.sessionId(), request.enableTools());
     }
 }

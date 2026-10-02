@@ -916,8 +916,8 @@ import org.springframework.stereotype.Service;
  * 04 篇工具服务化时，本类演进出注册中心语义（目录/权限/远程执行），类名与位置不变。
  */
 @Service
-public class ToolRegistryService {
-
+public class ToolRegistryService 
+./
     // 线表不可变：线 Bean 装配期全部就位，运行期只读（并发安全）
     private final Map<String, AssistantLine> lines;
 
