@@ -187,7 +187,7 @@ curl -s "localhost:8081/actuator/health" | grep -o '"redis":"[A-Z]*"'
 
 ## 8. 在 Spring AI Agent 系统里的落点
 
-Agent 系统的状态后端（会话、配额、事件留底、缓存）几乎都压在 Redis 上，而这一切的第一层就是本篇：**starter 进来、模板注入、yaml 指向、health 兜底**。后续 02-14 篇的每个能力组件，都长在这层底座上。Agent 完整架构视角 → [教程 02-SpringAI核心机制]、[项目 05-企业级Agent中台]（管控分离下的 Redis 角色分工）。
+Agent 系统的状态后端（会话、配额、事件留底、缓存）几乎都压在 Redis 上，而这一切的第一层就是本篇：**starter 进来、模板注入、yaml 指向、health 兜底**。后续 02-14 篇的每个能力组件，都长在这层底座上。Agent 完整架构视角 → [教程 02-SpringAI核心机制]、[项目 05-对话机器人平台]（管控分离下的 Redis 角色分工）。
 
 ## 9. 回归验证
 

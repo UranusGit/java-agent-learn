@@ -601,7 +601,7 @@ sequenceDiagram
 
 ## 11. 在 Spring AI Agent 系统里的落点
 
-本篇是 Agent 系统两件大事的地基：**对话事件留底与断线重放**——SSE 逐帧推送的每一帧先落流，前端断线按游标补发（写成功才推 = `append` 编链）；**配置/策略毫秒级生效**——Agent 中台的管控分离里，控制面改路由/配额，各网关实例靠"每实例独立组 + BLOCK 循环 + 幂等替换"实时收敛（完整架构 → [项目 05-企业级Agent中台]；SSE 推送形态 → [教程 01-WebFlux与响应式编程]系列）。
+本篇是 Agent 系统两件大事的地基：**对话事件留底与断线重放**——SSE 逐帧推送的每一帧先落流，前端断线按游标补发（写成功才推 = `append` 编链）；**配置/策略毫秒级生效**——Agent 中台的管控分离里，控制面改路由/配额，各网关实例靠"每实例独立组 + BLOCK 循环 + 幂等替换"实时收敛（完整架构 → [项目 05-对话机器人平台]；SSE 推送形态 → [教程 01-WebFlux与响应式编程]系列）。
 
 > **名词澄清（javap 复核，防误读）**：上句的 `append` 是本夹**旧版 demo 的门面方法名**（见篇末核对表"ChatEventStream 三动作 append/replayAfter/latestId"），**不是 SDK 方法**——`ReactiveStreamOperations` 上没有 append，写流入口就是 `add(...)` 全家（§2 实证的 7 个重载）。另注意 `ReactiveValueOperations.append(K, String)` 是另一回事：String 的 APPEND 尾部追加命令（02 篇规格表），与 Stream 无关、勿混。
 
