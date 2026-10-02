@@ -163,7 +163,7 @@ demo.demo05
 │   └── config/
 │       └── PolicyClientConfig.java                 # 步骤 7：订阅客户端 Bean 装配（WebClientAdapter，唯一知道 controlplane 在哪）
 └── platform/                                       # v1/v2 已建：平台服务（本篇增两个拉取器 + ChatService 受控化）
-    ├── config/                                     # 第一层：*Config 固定后缀——平台配置装配（调度激活）
+    ├── common/config/                              # 第一层：*Config 固定后缀——平台装配（v1 起 ChatConfig 已在此；本篇新增两个）
     │   ├── ChatSchedulingConfig.java               # 步骤 1：@EnableScheduling（两个 30s 拉取器依赖它）
     │   └── ControlPlaneClientConfig.java           # 步骤 1：控制面客户端 Bean 装配（WebClientAdapter；步骤 8 增量注册 configs 端点）
     ├── client/                                     # 第一层：*Client 固定后缀——跨包声明式 HTTP 接口（@HttpExchange）
@@ -175,7 +175,7 @@ demo.demo05
         └── ChatService.java                        # 步骤 1 受控化：提示词数据源换 PromptResolver（整类替换）
 ```
 
-> 装配说明：全项目已废除根级"组装根"——本篇所有组件类直接 `@Service`/`@Component` 注册（01 篇 `AssistantToolService` 同款），消费者构造器直注。控制面包内 `controller/` → `service/` / `store/` / `registry/` 四个功能目录即四个子包，**双层规则**：第一层固定后缀目录内类名结尾=目录名（controller/ 全 `*Controller`、service/ 全 `*Service`、registry/ 全 `*Registry`），第二层聚合目录 `store/` 内全 `*Store` 且禁止出现第一层固定后缀词；载荷 record 不设顶层文件、以嵌套类型定义在生产者/仓储类体内。**跨功能目录的 Java 引用必须显式 import**（如 `PromptService` import `store` 包的 `PromptStore`，嵌套类型 import 写全 `PromptStore.PromptVersion`），Spring 注入照旧按类型装配不受影响；依赖严格单向——`store/`/`registry/` 不 import `service/` 与 `controller/`（仓储是被依赖的底座）。唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/config/`，与 ChatConfig/MemoryConfig 同目录，开调度开关）加上跨包客户端装配 `ControlPlaneClientConfig`/`PolicyClientConfig`（`@HttpExchange` 接口 → `HttpServiceProxyFactory` 动态代理，装配处是唯一知道"对端在哪"的地方）。platform/gateway 不 import controlplane 任何类——跨包只走声明式 HTTP 客户端端点。
+> 装配说明：全项目已废除根级"组装根"——本篇所有组件类直接 `@Service`/`@Component` 注册（01 篇 `ChatService` 同款），消费者构造器直注。控制面包内 `controller/` → `service/` / `store/` / `registry/` 四个功能目录即四个子包，**双层规则**：第一层固定后缀目录内类名结尾=目录名（controller/ 全 `*Controller`、service/ 全 `*Service`、registry/ 全 `*Registry`），第二层聚合目录 `store/` 内全 `*Store` 且禁止出现第一层固定后缀词；载荷 record 不设顶层文件、以嵌套类型定义在生产者/仓储类体内。**跨功能目录的 Java 引用必须显式 import**（如 `PromptService` import `store` 包的 `PromptStore`，嵌套类型 import 写全 `PromptStore.PromptVersion`），Spring 注入照旧按类型装配不受影响；依赖严格单向——`store/`/`registry/` 不 import `service/` 与 `controller/`（仓储是被依赖的底座）。唯一需要的配置类是数据面自己的 `ChatSchedulingConfig`（放 `platform/common/config/`，与 ChatConfig 同目录，开调度开关）加上跨包客户端装配 `ControlPlaneClientConfig`/`PolicyClientConfig`（`@HttpExchange` 接口 → `HttpServiceProxyFactory` 动态代理，装配处是唯一知道"对端在哪"的地方）。platform/gateway 不 import controlplane 任何类——跨包只走声明式 HTTP 客户端端点。
 
 步骤总览（序号 = 你的实际操作顺序，每步抄完立刻验证）：
 
@@ -199,7 +199,7 @@ demo.demo05
 
 ### 步骤 1：控制面第一条缝——最小 Prompt 下发闭环
 
-**为什么**：本迭代价值最快兑现的一刀——把 01 篇步骤 6 起从注册表取的提示词（线自注册的一次性声明），换成"从控制面版本库拉取的运行期数据"。数据面怎么拿到控制面的 Prompt？——Pull 协议三件套：**定时拉全量 + 版本号比对 + 本地缓存续命**。为什么要缓存？——控制面 SLA 低于数据面是被允许的（ADR-009）：控制面抖一下，数据面不能跟着抖，用最后一次成功的结果继续服务。降级次序为什么是"控制面 → 缓存 → 出厂文件 → 拒绝"？——越靠后的来源越稳定、也越陈旧，就像断网查资料：先翻聊天记录（缓存），再翻打印出来的手册（出厂文件），都没有就只能明说"查不到"。缓存比控制面旧但比出厂文件新；出厂文件是打包时固定的"最后防线"；三者都没有说明这个 Prompt 从未存在过——**这时必须拒绝**（宁可明着失败，不可静默用错提示词）。
+**为什么**：本迭代价值最快兑现的一刀——把 01 篇步骤 5 起从线卡盒取的提示词（线卡装配类里的编译期声明），换成"从控制面版本库拉取的运行期数据"。数据面怎么拿到控制面的 Prompt？——Pull 协议三件套：**定时拉全量 + 版本号比对 + 本地缓存续命**。为什么要缓存？——控制面 SLA 低于数据面是被允许的（ADR-009）：控制面抖一下，数据面不能跟着抖，用最后一次成功的结果继续服务。降级次序为什么是"控制面 → 缓存 → 出厂文件 → 拒绝"？——越靠后的来源越稳定、也越陈旧，就像断网查资料：先翻聊天记录（缓存），再翻打印出来的手册（出厂文件），都没有就只能明说"查不到"。缓存比控制面旧但比出厂文件新；出厂文件是打包时固定的"最后防线"；三者都没有说明这个 Prompt 从未存在过——**这时必须拒绝**（宁可明着失败，不可静默用错提示词）。
 
 本步的控制面数据源先用**内置两条 Prompt** 的最简版（版本库步骤 2 才建成）——先跑通"下发→缓存→生效"，再回头换真数据源。降级次序先看图——越靠后的来源越稳定、也越陈旧：
 
@@ -243,7 +243,7 @@ public class PromptService {
         // List.of 不可变：缓存快照从源头就不可变，下游误改会立即暴露而非静默污染
         return Mono.just(List.of(
                 new PublishedPrompt("travel-main-system",
-                        "你是旅游助手（提示词标记 CP-v3，由控制面下发），只执行只读 SQL 查询并解释结果。"
+                        "你是旅游助手（提示词标记 CP-v3，由控制面下发），根据用户提供的信息，给用户提供解答。"
                                 + "回答时自然带上标记【CP-v3】。",
                         1),
                 new PublishedPrompt("general-main-system",
@@ -293,10 +293,10 @@ public class PromptAdminController {
 }
 ```
 
-`demo/demo05/platform/config/ChatSchedulingConfig.java`（**platform 包自己的 config**，与 ChatConfig/MemoryConfig 同目录——配置类跟随所属组件包，无根级统一 config；`@EnableScheduling` 开启 `@Scheduled` 调度，本篇两个 30s 拉取器都依赖它）：
+`demo/demo05/platform/common/config/ChatSchedulingConfig.java`（**platform 包自己的 config**，与 v1 的 ChatConfig 同目录——配置类跟随所属组件包，无根级统一 config；`@EnableScheduling` 开启 `@Scheduled` 调度，本篇两个 30s 拉取器都依赖它）：
 
 ```java
-package demo.demo05.platform.config;
+package demo.demo05.platform.common.config;
 
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -304,7 +304,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 /**
  * 开启 @Scheduled 调度：PromptResolver / ConfigResolver 的 30s Pull 依赖此开关。
  * 独立成类而非塞进业务配置：调度开关是一个独立的装配决策——关掉它 = 关掉全部 Pull，
- * 不必去别的配置类里翻找；落位 platform/config/——配置类跟随所属组件包，不建根级统一 config。
+ * 不必去别的配置类里翻找；落位 platform/common/config/——与 ChatConfig 同目录，
+ * 配置类跟随所属组件包，不建根级统一 config。
  */
 @Configuration
 @EnableScheduling
@@ -312,7 +313,7 @@ public class ChatSchedulingConfig {
 }
 ```
 
-**先答三问（PromptResolver）**：①它是干什么的？——数据面的 Prompt 解析器：30s 定时拉取 + 版本比对缓存 + 出厂文件兜底。②为什么此刻需要？——01 篇 `ChatService` 的 switch 常量就是"Prompt 散落"痛点本体：改提示词要发版业务应用；接上控制面后，提示词变更走审批+下发，应用零发版。③为什么这么写？——它**不 import controlplane 任何类**（跨包零 Java 依赖铁律）：响应结构用本地 record `PublishedPromptView` 承接，契约 = JSON 字段名对齐——生产态把地址改指 prompt-service 进程，装配处一行零改动，本类零改动；拉取走声明式 `@HttpExchange` 客户端 `ControlPlaneClient`（WebClientAdapter，WebFlux 全链路非阻塞），失败分支只记 warn 不重抛——**Pull 失败不是数据面的故障**，是它启用降级的信号。落位：`platform/resolver/`——它与步骤 8 的 `ConfigResolver` 同属 Pull 解析角色、共用同一套协议形态，这样的同域角色后面只会越聚越多，索性给它们一个专属目录，目录内全是 `*Resolver.java`；`ChatService`（`service/`）跨功能目录引用它需显式 import。
+**先答三问（PromptResolver）**：①它是干什么的？——数据面的 Prompt 解析器：30s 定时拉取 + 版本比对缓存 + 出厂文件兜底。②为什么此刻需要？——01 篇线卡装配类（`Tr/Ge/RdAssistantConfig`）里的人设台词就是"Prompt 散落"痛点本体：改提示词要改 Java 代码重新发版；接上控制面后，提示词变更走审批+下发，应用零发版。③为什么这么写？——它**不 import controlplane 任何类**（跨包零 Java 依赖铁律）：响应结构用本地 record `PublishedPromptView` 承接，契约 = JSON 字段名对齐——生产态把地址改指 prompt-service 进程，装配处一行零改动，本类零改动；拉取走声明式 `@HttpExchange` 客户端 `ControlPlaneClient`（WebClientAdapter，WebFlux 全链路非阻塞），失败分支只记 warn 不重抛——**Pull 失败不是数据面的故障**，是它启用降级的信号。落位：`platform/resolver/`——它与步骤 8 的 `ConfigResolver` 同属 Pull 解析角色、共用同一套协议形态，这样的同域角色后面只会越聚越多，索性给它们一个专属目录，目录内全是 `*Resolver.java`；`ChatService`（`service/`）跨功能目录引用它需显式 import。
 
 `demo/demo05/platform/resolver/PromptResolver.java`（01 篇没有此类，本步新增）：
 
@@ -454,10 +455,10 @@ public interface ControlPlaneClient {
 
 接口只是说明书，代理要人装配——在 `config/` 里造（这是唯一知道"对端在哪"的地方，生产态换进程只改 baseUrl）：
 
-`demo/demo05/platform/config/ControlPlaneClientConfig.java`（绿地类）：
+`demo/demo05/platform/common/config/ControlPlaneClientConfig.java`（绿地类）：
 
 ```java
-package demo.demo05.platform.config;
+package demo.demo05.platform.common.config;
 
 import demo.demo05.platform.client.ControlPlaneClient;
 
@@ -491,10 +492,10 @@ public class ControlPlaneClientConfig {
 出厂文件示例（`src/main/resources/prompts/travel/main-system.txt`，手写时自行创建；**不含** CP-v3 标记——它与控制面下发内容的差异就是"兜底是否生效"的判据）：
 
 ```
-你是旅游助手，只执行只读 SQL 查询并解释结果。
+你是旅游助手，根据用户提供的信息，给用户提供解答。
 ```
 
-数据面消费方——01 篇 `ChatService` 的提示词来源受控化，**整类替换为**（本步新增 `PromptResolver` 注入 + `resolveSystemPrompt` 方法体替换；01 篇步骤 6 的"注册表取提示词"升级为"控制面版本库下发"，其余与 01 篇终态一致——`ChatClient` 仍是 ChatConfig 装配的单例 Bean，注入即可，不重新 build）：
+数据面消费方——01 篇 `ChatService` 的提示词来源受控化，**整类替换为**（本步新增 `PromptResolver` 注入，`.system(...)` 的数据源从线卡盒换成控制面版本库；其余与 01 篇终态逐字一致——`ChatClient` 仍是 ChatConfig 装配的单例 Bean，注入即可，不重新 build）：
 
 `demo/demo05/platform/service/ChatService.java`：
 
@@ -503,9 +504,11 @@ package demo.demo05.platform.service;
 
 import java.util.List;
 
-import demo.demo05.platform.event.AgentEvent;
-import demo.demo05.platform.memory.SessionMemory;
-import demo.demo05.platform.resolver.PromptResolver;   // ★ 本步新增：拉取器下沉 resolver/ 子包，跨功能目录引用必须 import
+import demo.demo05.platform.common.content.AgentEvent;
+import demo.demo05.platform.common.content.Done;
+import demo.demo05.platform.common.content.TokenDelta;
+import demo.demo05.platform.common.utils.MemoryUtils;
+import demo.demo05.platform.resolver.PromptResolver;   // ★ 本步新增：Pull 解析器落 resolver/ 子包，跨功能目录引用必须 import
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -520,50 +523,42 @@ import reactor.core.publisher.Flux;
 public class ChatService {
 
     private final ChatClient client;
-    private final SessionMemory sessionMemory;
-    private final ChatMemory chatMemory;
-    private final ToolRegistryService toolRegistry;
-    private final PromptResolver prompts;   // ★ 本步新增：Prompt 解析器——提示词从编译期常量改运行期数据，本步的受控化落点
+    private final ChatMemory memory;
+    private final ToolRegistryService registry;
+    private final PromptResolver prompts;   // ★ 本步新增：Prompt 解析器——提示词从编译期线卡改运行期数据，本步的受控化落点
 
-    public ChatService(ChatClient client, SessionMemory sessionMemory,
-                       ChatMemory chatMemory, ToolRegistryService toolRegistry, PromptResolver prompts) {   // ★ 本步修改：原为 (ChatClient, SessionMemory, ChatMemory, ToolRegistryService) 四参构造器——追加 PromptResolver 入参
+    // ★ 本步修改：原为 (ChatClient, ChatMemory, ToolRegistryService) 三参构造器（01 篇终态）——追加 PromptResolver 入参
+    public ChatService(ChatClient client, ChatMemory memory,
+                       ToolRegistryService registry, PromptResolver prompts) {
         this.client = client;
-        this.sessionMemory = sessionMemory;
-        this.chatMemory = chatMemory;
-        this.toolRegistry = toolRegistry;
+        this.memory = memory;
+        this.registry = registry;
         this.prompts = prompts;   // ★ 本步新增：随新字段一并注入
     }
 
-    public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String sessionId,
-                                                  String message,
-                                                  List<String> enabledTools) {
-        return client
-                .prompt()
-                .system(resolveSystemPrompt(assistantLine))   // 提示词 = 控制面版本库下发的运行期数据（本步受控化落点）
-                .advisors(a -> a
-                        // 记忆 Advisor 必须显式挂载（2.0.0 自动配置不挂载，见 01 篇步骤 4）
-                        .advisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+    public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String message,
+                                                  String sessionId, List<String> enabledTools) {
+        return client.prompt()
+                .advisors(advisor -> advisor
+                        .advisors(MessageChatMemoryAdvisor.builder(memory).build())
                         .param(ChatMemory.CONVERSATION_ID,
-                                sessionMemory.conversationId(assistantLine, sessionId)))
-                .tools(toolRegistry.resolve(assistantLine, enabledTools))
+                                MemoryUtils.getSessionKey(assistantLine, sessionId)))
+                // ★ 本步修改：原为 registry.resolveSystemPrompt(assistantLine)（线卡编译期台词）——
+                //   改由 PromptResolver 解析控制面版本库下发的提示词，"main-system" 是每线系统提示词的约定名；
+                //   控制面失联时的三层降级（缓存→出厂文件→拒绝）全部封装在 PromptResolver 内部，编排链不感知
+                .system(prompts.resolve(assistantLine, "main-system"))
+                .toolCallbacks(registry.resolveTools(assistantLine, enabledTools))
                 .user(message)
                 .stream()
-                .content()                                        // Flux<String> 增量 token
-                .<AgentEvent>map(AgentEvent.TokenDelta::new)      // 类型见证：泛型方法推断需显式锚定目标类型，不写则编译歧义
-                .concatWithValues(new AgentEvent.Done())          // 尾帧 Done：SSE 流的结束标记，消费方靠它判定回答完整
-                .map(ev -> ServerSentEvent.<AgentEvent>builder(ev).build());
-    }
-
-    private String resolveSystemPrompt(String assistantLine) {
-        // ★ 本步修改：原为 01 篇步骤 6 的 registry.resolveSystemPrompt（该方法体整段替换），
-        //   改由 PromptResolver 解析控制面版本库下发的提示词——"main-system" 是每线系统提示词的约定名。
-        //   演进语义：提示词的所有权从"线自注册的一次性声明"升级为"控制面可版本化/可审批/可灰度的资产"
-        return prompts.resolve(assistantLine, "main-system");
+                .content()
+                .<AgentEvent>map(TokenDelta::new)
+                .concatWithValues(new Done())
+                .map(event -> ServerSentEvent.<AgentEvent>builder().data(event).build());
     }
 }
 ```
 
-**为什么只改一处消费点？**——01 篇"零分支原则"的红利：助手线差异早已收敛为数据（提示词字符串），编排逻辑不含任何提示词分支，所以受控化 = 换数据源，不动控制流。`ToolRegistryService` 与本类同在 `platform/service/` 目录（同包直注无需 import）；`PromptResolver` 落 `platform/resolver/`（Pull 解析角色的聚集目录），跨功能目录引用须显式 import（上方 import 区）；若从 assistant 包直接调 PromptResolver 就违反跨包纪律了（见 01 篇步骤 9 人工核对清单）。
+**为什么只改一处消费点？**——01 篇"声明即边界"的红利：助手线差异早已收敛为线卡数据（人设、工具清单），编排逻辑不含任何按线分支，所以受控化 = 换数据源，不动控制流。`ToolRegistryService` 与本类同在 `platform/service/` 目录（同包直注无需 import）；`PromptResolver` 落 `platform/resolver/`（Pull 解析角色的聚集目录），跨功能目录引用须显式 import（上方 import 区）；数据面任何类都不 import controlplane 的类型——跨包只走 HTTP 契约（见 §2.2）。
 
 **关键点解读（Pull 协议）**：
 - **进程内自环为什么还要 `@Scheduled` + 版本号比对？** 学习态里 URL 是 loopback，但 Pull 协议（定时、版本比对、缓存、降级次序）是本篇的核心知识点，也是拆分缝的一部分：生产态把 URL 改指 prompt-service 进程后，这同一套代码就是真实的 30 秒生效预算。**拆分时不该需要重写消费方**，所以现在就按生产态的形态写。
@@ -578,19 +573,20 @@ public class ChatService {
 # ① 契约端点直查（控制面视角）
 curl http://localhost:8081/demo05/controlplane/prompts/published
 # 预期输出：
-# [{"promptId":"travel-main-system","content":"你是旅游助手（提示词标记 CP-v3，由控制面下发），只执行只读 SQL 查询并解释结果。回答时自然带上标记【CP-v3】。","versionNo":1},{"promptId":"general-main-system","content":"你是通用助手（提示词标记 CP-v3，由控制面下发），处理日常问答与待办记录。回答时自然带上标记【CP-v3】。","versionNo":1}]
+# [{"promptId":"travel-main-system","content":"你是旅游助手（提示词标记 CP-v3，由控制面下发），根据用户提供的信息，给用户提供解答。回答时自然带上标记【CP-v3】。","versionNo":1},{"promptId":"general-main-system","content":"你是通用助手（提示词标记 CP-v3，由控制面下发），处理日常问答与待办记录。回答时自然带上标记【CP-v3】。","versionNo":1}]
 
 # ② 数据面消费生效（≤30s 后）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
   -d '{"assistantLine":"travel","sessionId":"s-cp1","message":"用一句话介绍你自己","enabledTools":[]}'
 ```
 
-②的预期输出（SSE 流，delta 内容因模型而异；判据是标记出现）：
+②的预期输出（SSE 流，delta 内容因模型而异；判据是标记出现；最后一帧 `data:{}` 是 01 篇的 Done 事件）：
 
 ```
 data:{"delta":"我是"}
 data:{"delta":"旅游助手"}
 data:{"delta":"，当前提示词标记【CP-v3】。"}
+data:{}
 ```
 
 应用日志同时出现（30s 内）：
@@ -1153,7 +1149,7 @@ curl http://localhost:8081/demo05/controlplane/prompts/audit
 # ① v1 草稿 → review → publish
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/travel-main-system/draft \
   -H "Content-Type: application/json" \
-  -d '{"content":"你是旅游助手（控制面 v1），只执行只读 SQL 并解释结果。回答带【TR-v1】。","createdBy":"op-alice","changeReason":"旅游线首版"}'
+  -d '{"content":"你是旅游助手（控制面 v1），根据用户提供的信息，给用户提供解答。回答带【TR-v1】。","createdBy":"op-alice","changeReason":"旅游线首版"}'
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v1id}/review \
   -H "Content-Type: application/json" -d '{"actor":"op-alice"}'
 curl -X POST http://localhost:8081/demo05/controlplane/prompts/versions/{v1id}/publish \
@@ -1603,7 +1599,7 @@ curl -s -N --max-time 2 http://localhost:8081/demo05/controlplane/policies/strea
 
 **为什么**：02 篇 `ModelRouter.applyRoutes` 写好了却无人调用（注释里写着"v3 起由 policy 下发"）；本步的类就是那个"谁"。**先答三问（PolicyRouteRefreshService）**：①它是干什么的？——Push 通道的数据面落点：SSE 订阅控制面的 `/policy/stream`，校验后把路由表交给 ModelRouter。它**不 import controlplane 任何类**——推送事件用本地 record `PolicySnapshot` 承接，契约 = JSON 字段名（`version`/`routes` + `RoutePolicy` 四字段与网关 `RouteSpec` 同名同序，Jackson 直接反序列化成 `RouteSpec`，零转换代码）。②为什么此刻需要？——步骤 6 控制面能发了，数据面还没人收——接缝的最后一块。③为什么这么写？——版本单调两道闸：先 `<=` 拒收旧推送（乱序/重放——生产态跨进程网络下必然出现，ADR-010；学习态订阅建立时 replay 缓冲补发的旧事件同样会被它按序消化），再 CAS 抢占防并发重复应用；两道都过才 `applyRoutes` 整体替换。易错点：把单调校验写进 ModelRouter 就错位了——路由器只管"按表路由"，下发协议的卫生归订阅者管。落位：原名 `PolicyRouteRefresher`——Refresher 是动词型角色后缀，为一个角色单开目录不如给它改个名：挂上 `Service` 后缀落 `gateway/service/`（与 ModelRouter 同包）；注解随角色用 `@Service`（组件扫描等价，`@Component` 亦可）。
 
-`demo/demo05/gateway/service/PolicyRouteRefreshService.java`（02 篇预埋的 `applyRoutes` 缝在此接通；gateway 与 platform/assistant 一样，对 controlplane 零 Java 依赖，只走 HTTP）：
+`demo/demo05/gateway/service/PolicyRouteRefreshService.java`（02 篇预埋的 `applyRoutes` 缝在此接通；gateway 与 platform 一样，对 controlplane 零 Java 依赖，只走 HTTP）：
 
 ```java
 package demo.demo05.gateway.service;
@@ -2338,14 +2334,15 @@ sequenceDiagram
 
 控制面就位后，能力复用的矛盾浮上水面：
 
-1. **工具实现锁死在单线声明里**：工具执行器是各线 `XxAssistantDefinition` 的私有方法（01 篇步骤 2/7/8）——读书线想记待办（general 线已有 todo-create），只能把执行器抄进自己的声明（两份实现两套标准）。重复是其次，**权限标准不一致**才是风险（谁说了这条线能用哪个工具？）
-2. **工具治理缺位**：注册表是纯内存（01 篇步骤 5 `ToolRegistryService`），靠启动自注册兜底还踩过时序坑（01 篇步骤 6）；工具没有目录、版本与分级管理，可用工具全靠请求体 `enabledTools` 手工约定
-3. **工具无法独立扩缩容**：重 IO 的 attraction-search（查景点库）和轻量的 todo-create（内存追加）挤在同一进程（01 篇步骤 5 的 `RemoteToolCallback` 经 loopback 回调也在本进程内），一个慢查询拖累全部
+1. **工具借调零门槛但无治理**：四个工具组类与平台同住一个包（01 篇 `platform/tools/`），reading 线想把 general 已有的 `TodoTools` 装进自己线卡，`new TodoTools()` 一行照抄即可——零成本借调听着是好事，但**谁能点单哪个工具全凭装配时的一念之差**，没有目录、没有分级、没有审计；等工具独立成服务（04 篇），这种"抄类借调"在跨进程世界里根本行不通
+2. **工具治理缺位**：线卡盒是纯内存（01 篇步骤 5 `ToolRegistryService`），线卡是编译期 Bean——改一张卡要重新构建发版；工具没有目录、版本与分级管理，可用工具全靠请求体 `enabledTools` 手工约定
+3. **工具无法独立扩缩容**：重 IO 的 attraction-search（真实形态要查景点库）和轻量的 todo-create（内存拼单号）挤在同一进程（01 篇步骤 5/6 的 `platform/tools/`），一个慢查询拖累全部
 
 → [04-工具服务化与注册中心.md](04-工具服务化与注册中心.md)
 
 ## 变更史
 
+- 2026-10-02 承接新基调对齐（01 篇工具层架构重构后口径差清理）：① 步骤 1 ChatService 受控化整类替换块按 01 篇新终态重写——契约 import 改 `common/content/`（AgentEvent/TokenDelta/Done 顶层类型，原 event.AgentEvent 嵌套引用）、会话键改 `MemoryUtils.getSessionKey`（删 SessionMemory）、构造器四参 `(ChatClient, ChatMemory, ToolRegistryService, PromptResolver)`、chat 参数序对齐 01 篇、`.tools(registry.resolve(...))` 改 `.toolCallbacks(registry.resolveTools(...))`、SSE builder 改 `.builder().data(event).build()`、resolveSystemPrompt 私有方法删除（`.system` 直调 `prompts.resolve`）；② 装配类落位对齐实码——ChatSchedulingConfig/ControlPlaneClientConfig 从 `platform/config/` 改 `platform/common/config/`（与 ChatConfig 同目录，目录树/路径标注/package 行/装配说明同步，MemoryConfig 引用删除）；③ 对 01 篇回指更新——"步骤 6 注册表自注册取提示词"改"步骤 5 线卡盒取编译期声明"、PromptResolver 三问的痛点本体改线卡装配类台词、步骤 7 去掉"platform/assistant"残留；④ travel 线人设去 SQL 残留——内置 Prompt/出厂文件/步骤 4 草稿/验证①预期输出统一为"根据用户提供的信息，给用户提供解答"；⑤ §7 痛点三条按新 01 形态重写（AssistantDefinition/自注册时序坑/RemoteToolCallback 引用清除，改线卡借调无治理+线卡编译期+同进程挤占）；⑥ 步骤 1 验证预期补 `data:{}` Done 尾帧。控制面本体（状态机/SSE 推送/演练开关/@HttpExchange 客户端）零变更。
 - 2026-10-02 图表增强批次（用户指令「看图为主」）：§2.3 补 Push+Pull 双通道对比图（两泳道：30s 拉取 vs SSE 即时）；步骤 1 补提示词三层降级阶梯图（控制面→缓存→出厂文件→拒绝）；步骤 9 补失联演练五拍图（开关→503→warn→缓存续命→恢复）。叙述与代码零变更，纯增图。
 - 2026-10-02 场景整体重写（批 3，用户裁定「个人开发者的对话机器人平台」）：三条业务线→三条助手线（promptId da/cs-main-system→travel/general-main-system、curl 值与路由策略键 da/km→travel/reading、实验 exp-cs-greet→exp-general-greet、标记【DA-v*】→【TR-v*】）；内置提示词/草稿内容按 01 篇人设重写（旅游助手=只读 SQL 查景点库、通用助手=日常问答与待办）；路由策略生产态示例 vllm/internal-chat→ollama/qwen2.5:7b（localhost:11434，OLLAMA_API_KEY）；步骤 8 配置示例 da.tools.enabled[sql-query]→travel.rate-limit.per-minute（限流参数示例，配置域职责自带）；步骤 2 补单人开发 op-alice/op-bob 两顶帽子说明；ChatService.chat 签名去 userId（对齐 01 篇基线：userId 06 篇才引入，本篇 curls 同步不带）。技术层零回退：类结构/状态机/SSE 推送/演练开关/62 处 ★ 标注/验证步骤原样（除签名对齐项）。 @HttpExchange 化（2026-10-01 用户裁定"微服务之间交互一律 httpexchange"，API 经 javap 实证 spring-web 7.0.8）：① 步骤 1 新增 `platform/client/ControlPlaneClient.java`（@GetExchange，步骤 8 整类替换增量加 configs 方法）+ `platform/config/ControlPlaneClientConfig.java`（WebClientAdapter 装配）；`PromptResolver`/`ConfigResolver` 手写 WebClient 调用链删除改注客户端（字段/构造器/refresh 带 ★ 修改）。② 步骤 7 新增 `gateway/client/PolicyStreamClient.java`（SSE 订阅接口，Flux<ServerSentEvent<T>> 返回）+ `gateway/config/PolicyClientConfig.java`；`PolicyRouteRefreshService` 手写 WebClient 删除改注客户端（★）。③ §2 目录树补 4 文件行、装配说明与步骤总览表同步。curl/预期输出/验证零变更。
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
