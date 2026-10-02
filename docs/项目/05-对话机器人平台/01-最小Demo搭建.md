@@ -153,37 +153,36 @@ flowchart LR
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as 调用方（curl / 前端）
+    actor U as 调用方
     participant C as ChatController
     participant S as ChatService
     participant R as ToolRegistryService
-    participant G as ChatClient 调用链（含记忆 advisor）
-    participant L as 模型（DeepSeek）
-    participant T as 工具类（@Tool 声明）
+    participant G as ChatClient（含记忆 advisor）
+    participant L as 模型 DeepSeek
+    participant T as 工具类 @Tool
 
-    Note over U,T: 阶段 ① 启动装配期，只发生一次：三张线卡以 AssistantLine Bean 交出，注册表构造函数收成只读线表
-    U->>C: 阶段 ② 一次对话：POST /demo05/chat
-    Note over U,S: 请求体四字段：assistantLine 线名、message 用户话、sessionId 会话号、enabledTools 工具点单数组
-    C->>S: 四字段原样透传（薄壳不沾业务）
-    S->>R: resolveSystemPrompt(assistantLine)
-    R-->>S: 该线人设文案；线未装配时给通用兜底
-    S->>R: resolveTools(assistantLine, enabledTools)
-    R-->>S: 本线声明与本轮点单的交集（空交集 = 本轮不带工具）
-    S->>G: prompt().system(人设).toolCallbacks(工具).user(话).stream()
-    Note over G: ChatClient 与 ChatMemory 都由 ChatConfig 装配；记忆 advisor 按 CONVERSATION_ID = 线名:会话号 先取历史，答完回写
-    G->>L: chat/completions：消息列表 + tools[].function 名字/描述/入参 Schema
-    L-->>G: 工具调用意图（点名某个工具）
-    G->>T: 反射执行被点名的方法
-    T-->>G: 示意 string 或 JSON（查无数据时抛带行动指引的异常）
-    G->>L: 工具结果包成 tool 消息回填，续生成
+    Note over U,T: 阶段 ① 启动装配：三张线卡 → 只读线表（一次性）
+    U->>C: 阶段 ② POST /demo05/chat（请求体四字段）
+    C->>S: 四参透传
+    S->>R: resolveSystemPrompt(线名)
+    R-->>S: 人设字符串
+    S->>R: resolveTools(线名, 点单)
+    R-->>S: 工具回调清单
+    S->>G: system + tools + user（带会话键）
+    Note over G: 记忆 advisor 按会话键读历史 / 答完写回
+    G->>L: messages + tools[].function
+    L-->>G: 工具调用意图
+    G->>T: 反射执行
+    T-->>G: 示意 string / JSON
+    G->>L: 回填 tool 消息，续生成
     L-->>G: 增量 token
     G-->>S: Flux 增量文本
-    S-->>C: 每段 token 包一帧 TokenDelta，流末追加 Done
-    C-->>U: SSE 事件流：delta 帧逐段 → 收尾空帧
-    U->>C: 阶段 ③ 线清单查询：GET /demo05/lines
+    S-->>C: TokenDelta / Done
+    C-->>U: SSE 帧
+    U->>C: 阶段 ③ GET /demo05/lines
     C->>R: lineToolNames()
-    R-->>C: 线名到工具名数组的映射
-    C-->>U: 响应体：每条线挂着的工具名清单
+    R-->>C: 线名 → 工具清单
+    C-->>U: JSON
 ```
 
 三段读法：
@@ -202,62 +201,98 @@ sequenceDiagram
 
 还有一个不在这张表里的组件：**`ChatMemory`**。它不对外暴露端点，只在每轮对话里被记忆 advisor 按会话键读写——所以它的正确性没法"直接查"，只能通过"第二轮还记不记得"来验证（步骤 3 的两条 curl 就是这么设计的）。
 
-**图 ② 数据流转因果图**（横排）——时序图答"谁跟谁说话"，这张换三个视角看同一件事：**每个组件因哪处疼而生（粉框 + 虚线）、数据在组件之间怎么传（实线双向，`▶` 进 `◀` 回）、装配期的数据从哪来（虚线）**。
+**图 ② 数据流转因果图** —— 时序图答"谁跟谁说话"，这张答"**数据在服务内部与服务之间怎么流转**"。读法只两条：**一个节点就是一次调用**（服务名 · 方法名(入参) → 返回值），**一根箭头就是一次交接**（`·` 前是发出去的数据、`·` 后是回来的数据）。实线双向，唯一的跨进程两跳是 ① 与 ⑥。
+
+图的排布也守两条规矩：**有数据来往的节点左右相邻**（箭头就是它们之间的交接单），**彼此没有数据来往的节点竖着叠成一列**（`~~~` 隐形链——最左侧的痛点列、四个工具类、两张线卡、配置文件与线卡控制器都各自竖排）——竖排不是装饰：图的宽度每涨一分，全图字号就等比缩一分，把并排的节点收进一列，字才放得大。
 
 ```mermaid
-flowchart LR
-    Q1["失忆·每轮初见（步骤 3 之前）<br/>同一会话追问答不上"]
-    Q2["工具全局一把抓（步骤 5 之前）<br/>travel 看得见 general 的待办工具"]
-    Q3["人设硬编码在 switch（步骤 5 之前）<br/>改一句文案要改平台代码"]
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 340, "nodeSpacing": 12, "rankSpacing": 18}}}%%
+flowchart TB
+    U["调用方（curl / 前端）"]
+    LLM["DeepSeek（OpenAI 兼容）<br/>POST /chat/completions(messages, tools[].function)<br/>→ 工具调用意图 / 增量 token"]
 
-    U["用户 / 接入方<br/>curl 或前端"]
-    LLM["模型供应商<br/>DeepSeek（OpenAI 兼容）"]
+    Q1["痛点一·失忆症"]
+    Q2["痛点二·工具全局唯一"]
+    Q3["痛点三·人设硬编码"]
+    U ~~~ Q1 ~~~ Q2 ~~~ Q3
 
-    subgraph ZONE["平台：个人对话机器人平台（demo.demo05 单进程 8081）"]
+    subgraph ZONE["平台进程：单应用 demo.demo05 · 端口 8081"]
         direction TB
-        C["ChatController（步骤 2）<br/>对话入口，只拆包转发"]
-        S["ChatService（步骤 2 起，3/4/5 演化）<br/>对话编排 · 数据枢纽"]
-        M["ChatMemory + 记忆 Advisor（步骤 3）<br/>按 线:会话 分格 · MemoryUtils 拼键"]
-        G["ChatClient（步骤 2）<br/>Spring AI 工具框架 · ChatConfig 装配"]
-        subgraph TOOLG["工具：声明出来，造册管起来"]
+        BOOT["ApplicationDemo05<br/>main(String[]) → 启动"]
+        CFGY["application-demo05.yaml"]
+        CREQ["ChatRequest（record）<br/>assistantLine / message / sessionId / enabledTools"]
+        CEVT["AgentEvent / TokenDelta(delta) / Done"]
+        AL["AssistantLine（record）<br/>lineId / systemPrompt / tools"]
+        CC["ChatController<br/>chat(@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+        S["ChatService<br/>chat(assistantLine, message, sessionId, enabledTools)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+        MU["MemoryUtils<br/>getSessionKey(assistantLine, sessionId) → String"]
+        CCFG["ChatConfig<br/>client(ChatClient.Builder) → ChatClient<br/>memory() → ChatMemory"]
+        AD["MessageChatMemoryAdvisor<br/>builder(memory).build()<br/>（会话键 = CONVERSATION_ID）"]
+        G["ChatClient<br/>prompt().system().toolCallbacks().user().stream()<br/>→ Flux⟨String⟩"]
+        LC["LineController<br/>lines() → Map⟨String, List⟨String⟩⟩"]
+        ACC["步骤 7 验收"]
+        subgraph TOOLG["工具与线卡（@Tool 类 + 装配类）"]
             direction LR
-            T["工具类 @Tool（步骤 4/5/6）<br/>time-query · attraction-search<br/>todo-create · book-search"]
-            R["ToolRegistryService（步骤 5）<br/>线卡盒 · 兼 GET /demo05/lines 出口"]
+            TT["TimeTools<br/>getCurrentTime() → String"]
+            AT["AttractionTools<br/>searchAttractions(city) → String"]
+            TD["TodoTools<br/>createTodo(description) → String"]
+            BS["BookSearchTools<br/>searchBook(keyword) → String"]
+            TR["TrAssistantConfig<br/>travelLine() → AssistantLine"]
+            GE["GeAssistantConfig<br/>generalLine() → AssistantLine"]
+            RD["RdAssistantConfig<br/>readingLine() → AssistantLine"]
+            R["ToolRegistryService<br/>resolveSystemPrompt(lineId) → String<br/>resolveTools(lineId, enabledTools) → List⟨ToolCallback⟩<br/>lineToolNames() → Map⟨String, List⟨String⟩⟩"]
         end
     end
 
-    Q1 -. "逼出：按会话键分格存取" .-> M
-    Q2 -. "逼出：线卡声明 + 点单双重过滤" .-> R
-    Q3 -. "逼出：人设搬进线卡，平台零改动" .-> R
+    NEXT["下一步：02 LLM 网关 / 03 控制面 / 04 工具服务化"]
 
-    U <-->|"① ▶ 请求体四字段 JSON<br/>assistantLine / message / sessionId / enabledTools<br/>◀ SSE 帧：delta 逐段 + 收尾 Done"| C
-    C <-->|"② ▶ 四个 Java 入参<br/>◀ Flux ServerSentEvent AgentEvent"| S
-    S <-->|"③ ▶ 线名 → 人设；线名 + 点单 → 工具清单"| R
-    S <-->|"④ ▶ 会话键 → 历史消息；答完写回"| M
-    S <-->|"⑤ ▶ system 人设 + tools 工具 + user 话<br/>◀ Flux 增量文本"| G
-    G <-->|"⑥ ▶ messages + tools[].function<br/>◀ 工具调用意图 / 增量 token"| LLM
-    G <-->|"⑦ ▶ 反射执行 @Tool<br/>◀ 示意 string / JSON"| T
-    T -. "装配期：@Tool → ToolCallback（名/描述/Schema）；三张线卡 Bean 入盒" .-> R
+    BOOT -. "启动：读配置" .-> CFGY
+    BOOT -. "装配期：扫出线卡 Bean" .-> TR
+    R -. "lineId → AssistantLine" .-> AL
+    AD -.-> MU
+    CCFG -. "产出" .-> G
+    U <-->|"① chat 请求（HTTP）· SSE 帧"| CC
+    CC <-->|"② chat(request) · Flux（SSE 帧 AgentEvent）"| S
+    CC -. "反序列化进 record" .-> CREQ
+    S <-->|"③ resolveSystemPrompt / resolveTools · 人设、工具回调"| R
+    S <-->|"④ 会话键 · 历史消息 / 写回"| AD
+    AD <-->|"读 / 写消息窗口"| CCFG
+    S -. "TokenDelta / Done" .-> CEVT
+    S <-->|"⑤ prompt().system().toolCallbacks().user().stream() · 增量 token"| G
+    G <-->|"⑥ messages + tools[].function（HTTPS）· 工具调用意图 / 增量 token"| LLM
+    G <-->|"⑦ 反射执行 @Tool 方法 · 返回值"| TT
+    LC -. "lines() · 线名 / 工具名清单" .-> R
+    TT -. "装配期扫描" .-> TR
+    AT -. "装配期扫描" .-> TR
+    TD -. "装配期扫描" .-> GE
+    BS -. "装配期扫描" .-> RD
+    TR -. "AssistantLine Bean 入盒" .-> R
+    GE -. "AssistantLine Bean 入盒" .-> R
+    RD -. "AssistantLine Bean 入盒" .-> R
+    Q1 -. "逼出：按会话键分格" .-> MU
+    Q2 -. "逼出：线卡声明 + 点单过滤" .-> R
+    Q3 -. "逼出：人设搬进线卡" .-> AL
+    ACC -. "收官" .-> NEXT
 
     style ZONE fill:#f7f9f4
     style TOOLG fill:#fdf6e8
     style Q1 fill:#f5e8e8
     style Q2 fill:#f5e8e8
     style Q3 fill:#f5e8e8
+    style NEXT fill:#eef3fb
+    CFGY ~~~ LC
+    TT ~~~ AT ~~~ TD ~~~ BS
+    RD ~~~ GE
 ```
+读这张图抓四处：
 
-读这张图抓三处：
-
-- **粉框是每个组件的"出生证明"**——记忆格与线卡盒不是规划出来的，是被三处疼逼出来的：失忆逼出"按会话键分格存取"、工具全局一把抓逼出"线卡声明 + 点单双重过滤"、人设硬编码逼出"人设搬进线卡、平台零改动"。
-- **`ChatService` 是全图唯一枢纽**——① 请求进来后，③④⑤ 三条实线从它出去（要人设、要工具、开记忆格、请教模型），答案又都回到它手里，再沿 ① 的 `◀` 方向发回调用方。每条线都写明了 `▶ / ◀` 两程真正跑的数据。
-- **绿框是进程边界，黄框是工具三件套**——框外只有两样东西：左边调用方、右下模型供应商，这两条是仅有的"服务之间"通道（HTTP 进、HTTPS 出），出了框就只能跑 JSON 线格式，框内则全是 Java 对象。`@Tool → ToolCallback`、三张线卡 Bean 入盒这两条虚线是装配期的一次性产物，运行期只读不写——"加一条线 = 加一张卡"的底气就在这。
-- **回环也是数据**：⑥ 走完一程后工具结果会回填进消息、再请教一次模型（一轮对话可连走好几轮）；④ 每轮先读历史、答完成对写回。
-
-一句话收束：**整条链的原始输入只有一份（请求体四字段），其余全是它在各组件手里换形态。**
+- **数据怎么流（服务内部 vs 服务之间）**：绿框是进程边界，框外只有调用方与模型供应商——**① ⑥ 是仅有的两条"服务之间"通道**（HTTP 入站 / HTTPS 出站，出了框只能跑 JSON 线格式）；框内 ②③④⑤⑦ 全是 Java 对象在组件间传递。每条双向线按「去 · 回」顺序写：`·` 前是发出去的数据，`·` 后是回来的数据。
+- **两处回环**：④（每轮先按会话键读历史、答完成对写回）；⑥⑦（模型点名工具 → 框架反射执行 → 产物回填进消息 → 再请教一次模型，一轮对话可连走好几轮）。
+- **每个节点就是一次调用**：节点只写三样——**服务名（类名）· 方法名（入参）· `→` 返回值**（HTTP 端点写成 `方法 + 路径`）。注解参数、配置值、字段注释这些细节不占节点，节点只回答"谁被调、传什么、回什么"；要看实现细节，回到对应步骤的代码块。对着连线读，整条链路就是一次请求的调用树。
+- **虚线两类**：装配期（`@Tool` 方法 → ToolCallback、三张线卡 Bean 入盒）与痛点因果（三处疼各自逼出哪个组件）——它们都是一次性产物，运行期只读不写。
 
 **一问自查**：一次对话里 `ToolRegistryService` 被问了两次，分别问什么？（答不上 → 回看图 ① 阶段 ② 的两条 `resolve*` 往返）
 
----
 
 ## 2. 动手前：工程基线确认（2 分钟）
 
@@ -1480,10 +1515,19 @@ done; echo
 
 ## 变更史
 
-- 2026-10-02 接口全景批次（用户指令「每个文档补一张时序图 + 一张数据流转因果图，读完就知道全篇涉及哪些接口、参数、响应体、与哪些组件交互、起什么作用」）：01 篇新增 §1.4「本篇接口与数据流转全景」——① 接口时序图（7 参与者：调用方/ChatController/ChatService/ToolRegistryService/ChatClient 调用链/模型/工具类；三段 = 启动装配期、一次对话全往返、线清单查询；标注 `resolveSystemPrompt`/`resolveTools`/`lineToolNames` 三个方法级调用点与 `resolve(...)` 入参）+ 接口速查表（`POST /demo05/chat`、`GET /demo05/lines`、出站 `chat/completions` 三行：入参字段、出参形态、作用）+ `ChatMemory` 无端点的说明；② 数据流转因果图（**横排 LR**：调用方 → 平台各组件 → 模型 → 回程；组件间一律 `<-->` 双向箭头，每条线写明「去 / 回」两程实际传的数据——请求体四字段 JSON → ChatRequest 四参 → 人设 String / 工具回调清单 → `Flux ServerSentEvent AgentEvent` → `messages + tools[].function` → 工具调用意图 / 增量 token → 示意 string/JSON；跨进程两条线（调用方↔平台 HTTP、平台↔模型 HTTPS）加粗标橙，进程内为灰底；装配期「@Tool 方法 → ToolCallback、三张线卡 Bean → 只读线表」以虚线汇入线表；含 `ChatService` 数据枢纽与两处回环说明）。§定位块补指向 §1.4。技术层零回退：代码块、curl、★标注、验收表、ADR 逐字未动。
-- 2026-10-02 图②返工（用户裁定「数据流转因果图太简陋、要横屏、要能看出数据在服务内部与服务之间怎么流转传递、要兼顾美观」）：v1 竖排 13 节点「数据形态变形链」整体废弃，重做为**横排组件间数据流图**（9 节点 / 8 条双向线 / 2 条跨进程高亮线 / 1 条装配期虚线）；时序图上 `ChatConfig`（ChatClient + ChatMemory 装配）与 `MemoryUtils`（会话键拼装）补进 Note。渲染基线：mermaid@11.13.0 实测 3168×713，`<-->` 双向箭头 marker-start/end 成对已核。
+- 2026-10-02 图②继续拆并排 + 泛型转义纠错（用户裁定「这些不能不并排吗，不并排的话不就能窄一点」并圈出两处：痛点三×DeepSeek、application-demo05.yaml×LineController）：① **拆并排**——`CFGY ~~~ LC` 拆开配置文件与线卡控制器、`TT ~~~ AT ~~~ TD ~~~ BS` 拆开四个工具类、`RD ~~~ GE` 拆开两张线卡、`Q3` 的因果边由 `TR` 改指 `AL` 让痛点三归位左列；② **消最后一处相碰**——`AD → MU` 那条标签与 `⑤` 的标签反复相碰（39×8px），实测改为**无标签虚线** `AD -.-> MU`（`---` 实线亦可）后归零；③ **纠泛型转义**——上一版写的 `&amp;lt;` 在 Markdown 渲染路径下**多转义一层**（页面上显示成 `Flux&amp;lt;ServerSentEvent…`），改用**数学尖括号 `⟨ ⟩`**（U+27E8/27E9）：无需转义、任何渲染路径都对（`Flux⟨ServerSentEvent⟨AgentEvent⟩⟩`、`Map⟨String, List⟨String⟩⟩`）。**教训**：测转义必须在 `textContent` 注入路径下测（模拟 Markdown 读取），用 `innerHTML` 注入会绕过 Markdown 解析、给出错误的"正常"结论。**定稿 2454×2122**（较前版 3205×1714 窄 23%、较最初 3831×2770 窄 36%），27 节点、**0 重叠 / 0 游离**。
+- 2026-10-02 图②改为「调用粒度版」（用户裁定「节点很多细节其实是不需要的，只需要服务名、方法名、入参和返回值就够了，连接线就是数据流转和方法调用的前后因果」）：**节点标签全部重写**——只留 `服务名（类名）· 方法名(入参) → 返回值`（HTTP 端点写成 `方法 + 路径`），砍掉此前的步骤号、文件路径、注解参数（`@Tool(name=…)`/`@ToolParam`）、配置键值、教学性括注（「漏挂 = 每轮失忆且不报错」等）；签名逐一按篇内代码块核对（**不凭记忆**），并借此纠出两处与实际不符处：`MessageChatMemoryAdvisor` 是 `builder(memory).build()`（原写成 `advisor(memory)`）、`LineController` 的方法是 `lines()`（原漏写方法名）。**连线标签同步改成调用口径**（`chat(request)`、`resolveSystemPrompt / resolveTools`、`prompt().system().toolCallbacks().user().stream()`），只写传什么/回什么。**布局**：`U ~~~ Q1 ~~~ Q2 ~~~ Q3` 把三个痛点收进最左一列（原在最右、虚线横穿全图），`Q1` 的因果边落点由 `ChatConfig` 改指 `MemoryUtils` 以消标签相碰。**定稿 3205×1714**（比例 1.87 ≈ 16:9，面积 5.5M，较上一版 9.6M 小 43%），27 节点、**0 重叠 / 0 游离**。**技术要点（后续篇目复用）**：mermaid 节点里的 Java 泛型 `<>` 会被当 HTML 标签吞掉（`&lt;` 也无效），**必须写成 `&amp;lt;` / `&amp;gt;`**（实测 `Map&lt;String&gt;` 渲染成 `Map>`，`Map&amp;lt;String&amp;gt;` 才正确）。
+- 2026-10-02 图②按「并排节点竖排化」重排（用户裁定「宽度的是由节点个数撑起来的，有些节点可以往下放竖着放，这样就能减少宽度」）：实测确认**撑宽整图的是同一层并排的节点数，不是单个节点的宽度**——27 节点分 14 层，最宽层跨度仅 1059px，但总宽 3831px（各层在水平上互相错开）。三步处置：① **竖排三组无语义耦合的节点**（`TT ~~~ AT ~~~ TD ~~~ BS` 四个工具类、`R ~~~ LC`、`G ~~~ CEVT ~~~ AD`），三段叠加把宽度压到 2904（**-24%**）；② **行宽断行**——自定义断行器只在 ` · ` / `；，、：` / `.`（仅当前一字符是 `)`，即 Java 链式风格）/ ` + ` / `（` / `→` 这些自然边界断，**绝不在标识符、方法签名、文件路径内部断**，阈值 300px；同时 `wrappingWidth` 由 100 提到 320——原来 100 会让 mermaid 把中文长段在空格处乱折，把痛点/NEXT 节点压成细长条；③ **归零两检测**：SVG 包围盒两两相交消重叠（LC 落点由 `LC ~~~ R` 改为 `R ~~~ LC` 后重叠归零）、`path.flowchart-link` 反查游离节点。**定稿 2904×2818**（比例 1.03，近正方形；原 3831×2770 = 1.38），27 节点 / 24 个代码块细节一个未删，**0 重叠、0 游离节点**。**扫过的无效路径**（供 02-14 篇省事）：跨簇盲串 `~~~`（`CEVT~~~TT` / `LLM~~~GE` / `G~~~TR` / `Q3~~~BOOT~~~AT~~~TD~~~BS`）**全部变宽**——`~~~` 会打乱 dagre 的紧凑布局，只有对「同层且互不连接」的节点成组竖排才有效；单纯加大 `rankSpacing` / `nodeSpacing` 只增面积不降宽；`wrappingWidth` 压到 100 虽能再窄 13%，但会把节点挤成细长条（形态不可用）。
+- 2026-10-02 图②最终定型（细节全留版）：用户裁定「细节一个不能少」「还是太宽」「宽度是固定的」后，逐项实测确认了物理边界——① 尺寸换算：**渲染字号 = 16px × (文档窗宽 ÷ 图固有宽度)**，只由固有宽度决定；长宽比只决定渲染高度（管"要不要滚动"）；② 固有宽度地板：27 节点 / 24 个代码块时，把 `wrappingWidth` 从 360 压到 70、`nodeSpacing` 50→12、`rankSpacing` 50→18 后，地板约 **3400–3800px**，再降不动；③ 曾试"手工在长标识符内插 `<br/>`"把宽度压到 3408，但会把 `RdAssistantConfig.java`、`resolveSystemPrompt(线名)` 等拦腰截断（可读性反而更差），故废弃；④ 曾试"图只留 11 个运行期组件 + §1.5 全篇类清单表承载细节"，被用户否掉（细节必须留在图里），已回滚。**最终版**：27 节点全细节（每个节点 = 步骤 + 文件路径 + 关键成员），`3831×2770`（竖屏，内容重故竖），包围盒检测 **0 重叠**、**0 游离节点**（BOOT→CFG/TR、R→AL、AD→MU 已接回）。读法段四条照此口径。**遗留待定**：若要在窄窗口下也让字够大，唯一出路是拆图（每张 ≤ ~1600 固有宽度），等用户定夺。
+- 2026-10-02 图②定稿（本轮用户连续裁定：底色去色 / 文字不准互相覆盖 / 不准有游离节点 / 细节一个不能少 / 宽度固定故长宽比要用起来 / 内容多可竖屏、内容少才横屏）：① **底色**：`edgeLabelBackground:"transparent"` 被 mermaid 解析成 rgba(0,0,0,0.5)（越改越黑），改用 `themeCSS` 覆写 `.labelBkg` 为 `#ffffff`（白页上视觉无色且仍遮住连线不穿字）；② **零重叠**：建立 SVG 包围盒两两相交检测脚本，逐轮调整标签长度与 `wrappingWidth`，终版 0 重叠；③ **零游离**：增加「无连线节点」检测，补上 BOOT→CFG/TR、R→AL、AD→MU 四条线，终版 0 游离；④ **保内容**：放弃一切"删细节换宽度"的做法，27 节点 / 24 个代码块全覆盖保持不变；⑤ **压空白**（唯一正确的瘦身手段）：`nodeSpacing` 50→12、`rankSpacing` 50→18、`wrappingWidth` 360→100，固有尺寸由 5346×2466 压到 **3831×2770**；⑥ **方向随内容**：内容重 ⇒ 竖屏（实测 1.38），不再强求 2:1。
+- 2026-10-02 图②尺寸实测结论（供后续篇目沿用）：**渲染字号 = 16px × (文档窗宽 ÷ 图固有宽度)，只由固有宽度决定，与长宽比无关**；长宽比只决定渲染高度（2:1 时高度=宽度/2，管"要不要滚动"）。27 节点的固有宽度地板实测约 3800px（间距与换行已压到极限后仍降不动），故：窗宽 1600 → 字 6.7px（不可读）、2400 → 10px、3800 → 16px（1:1 可读）。**"单图 + 全篇 24 文件细节 + 窄窗宽下字够大"三者不可兼得**，取舍见 PLAN/后续讨论。
+- 2026-10-02 图②升级为「整篇可复刻总图」+ 底色与重叠治理（用户连续裁定：「去掉连接线上文字的背景，调成无色」「连接线上的文字不准互相覆盖」「高度太高，使用 2:1 长宽比」「宽度不变，通过宽度限制高度」「内容也要丰富，要通过这一个图看到整个文档的所有内容和细节，达到直接复刻整个文档的程度」「还有数据是怎么流转的，在服务内部和服务之间」）：① **内容补全**——节点 13→27，逐一覆盖 01 篇全部 24 个代码块：ApplicationDemo05、application-demo05.yaml 全部配置键、ChatRequest 分步生长、AgentEvent/TokenDelta/Done、AssistantLine、ChatController/LineController 两个控制器（含注解与返回类型）、ChatService 完整链式签名、MemoryUtils/ChatMemory/MessageChatMemoryAdvisor（含 CONVERSATION_ID 与"漏挂=失忆不报错"）、ChatClient、四个工具类（含 @Tool name/description 与 @ToolParam）、三张线卡、ToolRegistryService 三个方法、步骤 7 验收与 §5 五条 v1 痛点；② **数据流转口径**——所有实线改为一律「去 ▶ / 回 ◀」双程标注，并显式标出两条跨进程线（① HTTP 入站 / ⑥ HTTPS 出站），框内全为 Java 对象；③ **底色**——`edgeLabelBackground:"transparent"` 被 mermaid 解析成 rgba(0,0,0,0.5) 反而变黑，改用 `themeCSS` 把 `.labelBkg` 覆盖为纯白（白页上视觉无色且仍遮住连线，不穿字）；④ **文字零重叠**——建立 SVG 包围盒两两相交检测，逐轮调标签长度与 `flowchart.wrappingWidth`，终版 0 重叠；⑤ **长宽比**——换行宽度扫描（230→1.94 / 240→1.98 / 250→2.04 / 300→2.38），取 **240 → 4771×2410 = 1.98 ≈ 2:1**；因宽度决定高度，2:1 是"放多大都不至于高过一屏"的关键。读法段由"抓三处"改写为"抓四处"（数据怎么流 / 两处回环 / 节点可落回代码 / 两类虚线）。
+- 2026-10-02 图②改竖排 TB（用户裁定「要注意长宽比，16:9 或 4:3 这类屏常用比例会好一点」「尽可能使用屏幕，不翻页的情况下清晰看到丰富信息」）：实测三版原生长宽比——`flowchart LR` 2807×798（3.52:1，放进 1600px 宽文档缩到 57%，字被压小且上下大片留白）、`flowchart TB` 1665×1362（1.22:1，贴近 4:3，缩放 96% 近 1:1）、单痛点节点 TB 1908×1314（1.45:1，但记忆节点被挤到底部、结构变乱，弃）。**取 TB**：原生宽度最小 → 文档里几乎不缩放（字比 LR 版大 69%），比例落进 4:3 家族。同步改：`flowchart LR`→`flowchart TB`、`%%` 注释"顶部一行"→"一列"、读法段「顶部三个粉框」→「左侧三个粉框」、「左边调用方、右下模型供应商」→「顶部调用方、右侧模型供应商」。定稿实测 1665×1362。
+- 2026-10-02 图②细节与布局对齐 00 篇（用户指令「细节上和布局上你也可以学习」）：用 mermaid 11.13.0 渲染 00 篇参考图并**逐项量取**其布局参数（viewBox 2503×946；ZONE cluster 613→2302、嵌套 RULE 在 ZONE 底部；组件框统一 260 宽；标签全用 `·` 分列职责、`+` 并列举；**全图无方向符号、无编号**；双向线用 `GW <-->|"换真 Key 出网 · 流式回传"| LLM` 的「去 · 回」单标签写法），照此改：① 边标签由 `▶/◀` 改为 `·` 分隔的「去 · 回」短语（如 `① 请求体四字段 JSON · SSE 帧回答`），去掉方向符号；② 痛点改 00 篇命名式 `痛点N·短语（时点）`；③ 节点职责用 `·` 分隔（`对话入口 · 只拆包转发`）；④ **布局**：`Q1 ~~~ Q2 ~~~ Q3` 隐形链把三个痛点固定成顶部一行（对比实测：不固定则散在左上/右上；包成 PAIN 子图则被推到右下并撑高到 2513×1168——均弃），隐形链已加 `%%` 注释说明不表示数据关系。定稿实测 2513×719（约 3.5:1）。
 - 2026-10-02 图②改用 00 篇视觉语言（用户指令「数据流转因果图要使用这个风格」并贴出 [00-需求分析与架构设计 §七个包各管什么] 的风格样例）：对齐该图五项约定——① **节点标签 = `名称（出现时点）<br/>一句话职责 · 职责`**（如 `ChatController（步骤 2）<br/>对话入口，只拆包转发`），组件覆盖 `ChatController/ChatService/ChatMemory+记忆 Advisor/ChatClient/工具类 @Tool/ToolRegistryService`，路由与工具名收进节点标签；② **分区 subgraph + `style` 上色**：`ZONE[平台…]` → `fill:#f7f9f4`、嵌套 `TOOLG[工具：声明出来，造册管起来]` → `fill:#fdf6e8`，痛点节点 → `fill:#f5e8e8`；③ **痛点 → 组件用 `-. "逼出：..." .->` 虚线因果边**（失忆→记忆格、工具全局一把抓→线卡盒、人设硬编码→线卡），即 00 篇「虚线因果边是每个模块的出生证明」的口径；④ 出入合并为 `<-->` 双向线（`▶` 进 / `◀` 回），去掉原「⑧ 长回程边」；⑤ 读法段由"虚线大框/灰底/紫虚线"改写为"粉框=出生证明 / ChatService=唯一枢纽 / 绿框=进程边界、黄框=工具三件套"。方向仍取 `flowchart LR`（实测 2528×865，约 2.9:1 横向；同题 `flowchart TB` 实测 2513×1486 过方，已弃）。
 - 2026-10-02 图②精修（用户裁定「继续修改，更好看、结构更清晰、中间描述更好看」）：① 加**进程边界虚线大框**（`subgraph PLATFORM["平台进程 · 单应用 demo05（端口 8081）"]`）——框外只剩调用方与模型，一眼分出"服务之间/服务内部"；② 边标签由 `去：/回：` 改为 `① ▶ / ◀` 编号 + 方向符号（①-⑧ 即阅读顺序），跨进程两条仍加粗标橙并在标签内注明 `（HTTP 跨进程）/（HTTPS 跨进程）`；③ 调用方与模型改圆角 `(["..."])` 区别于组件方块；④ 配色分层——橙边=跨进程、蓝底=进程内组件、紫虚线=装配期产物、`style PLATFORM` 给边界框；⑤ `linkStyle` 索引随边序重排修正为 0/5（原误指 0/6）；⑥ `ChatController` 节点补两条真实路由、工具类节点补四个工具组名。读法段同步改写。渲染基线 3168×713（约 4.4:1，宽屏友好）。
+- 2026-10-02 图②返工（用户裁定「数据流转因果图太简陋、要横屏、要能看出数据在服务内部与服务之间怎么流转传递、要兼顾美观」）：v1 竖排 13 节点「数据形态变形链」整体废弃，重做为**横排组件间数据流图**（9 节点 / 8 条双向线 / 2 条跨进程高亮线 / 1 条装配期虚线）；时序图上 `ChatConfig`（ChatClient + ChatMemory 装配）与 `MemoryUtils`（会话键拼装）补进 Note。渲染基线：mermaid@11.13.0 实测 3168×713，`<-->` 双向箭头 marker-start/end 成对已核。
+- 2026-10-02 接口全景批次（用户指令「每个文档补一张时序图 + 一张数据流转因果图，读完就知道全篇涉及哪些接口、参数、响应体、与哪些组件交互、起什么作用」）：01 篇新增 §1.4「本篇接口与数据流转全景」——① 接口时序图（7 参与者：调用方/ChatController/ChatService/ToolRegistryService/ChatClient 调用链/模型/工具类；三段 = 启动装配期、一次对话全往返、线清单查询；标注 `resolveSystemPrompt`/`resolveTools`/`lineToolNames` 三个方法级调用点与 `resolve(...)` 入参）+ 接口速查表（`POST /demo05/chat`、`GET /demo05/lines`、出站 `chat/completions` 三行：入参字段、出参形态、作用）+ `ChatMemory` 无端点的说明；② 数据流转因果图（**横排 LR**：调用方 → 平台各组件 → 模型 → 回程；组件间一律 `<-->` 双向箭头，每条线写明「去 / 回」两程实际传的数据——请求体四字段 JSON → ChatRequest 四参 → 人设 String / 工具回调清单 → `Flux ServerSentEvent AgentEvent` → `messages + tools[].function` → 工具调用意图 / 增量 token → 示意 string/JSON；跨进程两条线（调用方↔平台 HTTP、平台↔模型 HTTPS）加粗标橙，进程内为灰底；装配期「@Tool 方法 → ToolCallback、三张线卡 Bean → 只读线表」以虚线汇入线表；含 `ChatService` 数据枢纽与两处回环说明）。§定位块补指向 §1.4。技术层零回退：代码块、curl、★标注、验收表、ADR 逐字未动。
 - 2026-10-02 案例素材本土化（用户指令「检查并修改案例与 mock 数据，使用中国特色案例」）：示意景点库由日本素材（东京/浅草寺 4.6、东京/明治神宫 4.5、大阪/大阪城 4.4）换为中国素材（北京/故宫博物院 4.6、北京/八达岭长城 4.5、西安/秦始皇兵马俑 4.4）；逐处同步 `@ToolParam` 示例城市（东京→北京）、查无此城异常收录范围（东京、大阪→北京、西安）、正文引述该异常、curl ②（查北京 + `grep -c 故宫`）、curl ③ 未收录反例（巴黎→东京，明确「示意库只收录国内两城」+ 预期「北京」「西安」）。评分数字与断言结构逐字保留（4.6/4.5/4.4，4.5 分数线语义不变），技术层零回退。
 - 2026-10-02 工具层架构重构（用户裁定「工具直接返回 mock string/JSON、零三方组件；@Tool 声明式才是企业标准形态；不写做完就要删的冗余代码」）：① 9 步→7 步——步骤 4/5/6 的助手线宿主（AssistantToolController/AssistantToolService）、线声明 record（AssistantDefinition + Tr/Ge/RdAssistantDefinition + JsonSchemas）、注册端点（ToolhubController）、远程回调（RemoteToolCallback）、@HttpExchange 客户端（AssistantToolClient/ToolhubClient 及两份 Config）、公共自注册（AssistantPublishService）整体移出本篇（注册制/远程回调机制归 04 篇工具服务化，届时引入即为拆分本体、不再有废弃脚手架）；② 工具改 @Tool 声明式（TimeTools/AttractionTools/TodoTools/BookSearchTools 落 `tools/`，MethodToolCallbackProvider 装配，javap 实证 `@Tool(name/description)`、`@ToolParam(required/description)`、`ChatClientRequestSpec.tools(Object...)/toolCallbacks(List)`、`MethodToolCallbackProvider.toolObjects(...)`、`DefaultToolExecutionExceptionProcessor` 错误回模型）；③ 线卡制：AssistantLine 契约（一次建满）+ Tr/Ge/RdAssistantConfig 装配 + ToolRegistryService 线卡盒（resolveSystemPrompt/resolveTools 双重过滤）+ LineController 可观察出口；④ 工具 mock 化：attraction-search 去 SQL 化（入参 sql→city、示意景点库按城市过滤、查无抛可行动异常自纠）、todo-create/book-search 保持 mock、TimeTools 零依赖样例；⑤ 实码对齐（实码事实源）：契约落 `common/content/` 一类型一文件（AgentEvent 普通接口 + TokenDelta/Done）、装配集中 `common/config/ChatConfig`（ChatClient+ChatMemory）、会话键 `common/utils/MemoryUtils` 静态工具、controller 路由 `/demo05`+`/chat` 两段、ChatService 参数序与 SSE builder 形态跟实码、ChatRequest 字段序跟实码；事件契约一次建满（Done 当步消费）；⑥ 全部 curl/预期输出/验收表/自测/痛点/§1 推演与全景图随新架构重写；变更后结构自检与 mermaid 审计 0 发现。
 - 2026-10-02 图表增强批次（用户指令「看图为主」）：§1.2 补三岔路口决策图；步骤 3 补会话记忆分格图；步骤 6 补自注册全链图。叙述与代码零变更，纯增图。（注：步骤 6 自注册图已随本批架构重构移除，自注册机制归 04 篇。）
