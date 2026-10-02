@@ -379,7 +379,7 @@ public class LineToolService {
 }
 ```
 
-**第二步补依赖：编制表契约**。上面构造器注入的 `List<LineDefinition>` 指向一份还不存在的契约——现在建它。
+**第二步补依赖：线声明契约**。上面构造器注入的 `List<LineDefinition>` 指向一份还不存在的契约——现在建它。
 
 `demo/demo05/business/definition/LineDefinition.java`（**为什么它自己一个文件**：线声明契约要跨目录被宿主与平台消费，Java 硬规则一个 `.java` 只能有一个 public 顶层类型且文件名逐字同名——每个 public 顶层类型单独成文件）：
 
