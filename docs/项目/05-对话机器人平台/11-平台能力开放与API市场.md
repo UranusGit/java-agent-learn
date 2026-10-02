@@ -715,6 +715,22 @@ curl -s "http://localhost:8081/demo05/open/catalog" -H "X-Api-Key: ${DEMO05_PART
 ---
 ### 步骤 3：开放对话端点——双轨汇合的唯一数据路径
 
+```mermaid
+flowchart LR
+    subgraph T1["API Key 轨（外部朋友接入）"]
+        direction LR
+        K["开放 API Key<br/>ApiKeyAuthWebFilter 验真"] --> M
+    end
+    subgraph T2["SDK 凭证轨（内部 rc 线）"]
+        direction LR
+        C["开放凭证<br/>SDK 自动续期"] --> M
+    end
+    M["开放对话端点<br/>订阅集校验 + 线名映射"] --> INNER["内部 ChatService<br/>记忆/工具/网关全套既有能力"]
+    INNER --> SSE["SSE 事件流原路返回"]
+    style M fill:#fff9c4
+    style INNER fill:#e8f5e9
+```
+
 **为什么（三问）**：①`OpenChatRequest` 定义请求契约、`OpenCapabilityService.chatFor` 是"能力开放"语义的执行体：市场卖的是**订阅范围内的能力**，越权调用、目录外能力、伪造身份都在这里被挡下。②为什么此刻需要？——货架（目录）已就位，现在把"买"的通道打开：`POST /demo05/open/v1/agent/chat` 是合作伙伴系统（没有 JVM、引不了 SDK）唯一能用的协议入口，也是本篇所有 curl 探针的打点。③为什么这么写？——校验 **fail-closed**（目录说没有 = 拒绝）；会话键与用户标识都带接入方前缀（多接入方共用一条内部线时互不串会话——命名空间隔离在开放语义下的延伸）；能力声明里只有 TOOL 型才进 `enabledTools`（CHAT/RETRIEVAL 型是编目概念，不直接变工具参数）；**请求体里没有身份字段**——身份只能来自已验证的凭证/登记表，绝不来自请求体（防伪造）。
 
 端点先行——`OpenGatewayController` 整类替换：新增开放对话端点（两轨汇合的唯一入口，含 `deferContextual` 取 Context 身份的两段）。它委托的 `OpenCapabilityService` 还不存在——红着，下一步补。
@@ -2376,6 +2392,7 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 
 ## 变更史
 
+- 2026-10-02 图表增强批次（用户指令「看图为主」）：步骤 3 补双轨汇合图（API Key 轨/SDK 凭证轨→同一开放端点→内部能力）。叙述与代码零变更，纯增图。
 - 2026-10-01 跨包通信 @HttpExchange 化（2026-10-01 用户裁定，API 经 javap 实证 spring-web 7.0.8）：open 包新增三声明式接口 `ToolhubProbeClient`/`GatewayCredentialClient`/`PlatformChatClient`（镜像 record 随接口迁入）+ 集中装配 `config/OpenClientConfig`；`CapabilityDirectory`/`OpenCapabilityService` 手写 WebClient 全部删除改注客户端（★）。assistant 包新增 `OpenGatewayApi`/`OpenCredentialApi` 两接口 + 两装配 Config（同步换证走 RestClientAdapter）；`RcOpenAgentClient`/`RcCredentialRefresher` 手写 WebClient/RestClient 删除改注接口（★）。§2 目录树补 10 文件行、篇头口径与 §2.1 核对同步。curl/预期输出/验证零变更。
 - 2026-10-01 步骤内特性驱动重排（铁律六之二整改，2026-10-01 用户裁定"步骤内也要入口先行"；本篇为全项目契约先行最重灾篇，七步全排）：每步反转为"入口 HTTP 面先行 → 被编译器推着补依赖"（1：Filter→Accessor→Registry→Config；2：Catalog 端点→CapabilityCard→Directory→Config；3：chat 端点整类替换→OpenCapabilityService 三段；4：换证端点→签发器→Registry 增量→Filter 双轨替换→rc 三件套（顺序不变）；5：RcAssistantController→门面两段；6：MarketPolicyController→SlaTier/SlaPolicy、AdminController→revokeApiKey；7：Assistant→Client→Gateway→Directory 沿调用链四级），每处补"缺什么下一步补什么"衔接句；Registry 增量导语"先于 OpenCredentialService 给出"随新顺序改写。技术层零回退：全部代码块/★标注/curl/预期输出/图逐字节不变，双自检 0 发现
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更

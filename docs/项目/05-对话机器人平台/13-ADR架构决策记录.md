@@ -264,6 +264,22 @@ timeline
 ## 四、ADR 使用规范（决策纪律）
 
 ```mermaid
+stateDiagram-v2
+    [*] --> proposed: 岔路口出现，写决策卡
+    proposed --> accepted: 记上下文/备选/取舍后采纳
+    accepted --> accepted: 复核仍成立（每季演练触发）
+    accepted --> superseded: 重评触发条件命中（如 SaaS 化）
+    superseded --> [*]: 新 ADR 接棒，旧卡留痕不删
+    note right of accepted
+        总索引里每条都标状态——
+        活决策与死决策一眼分清
+    end note
+    accepted : 已采纳（生效中）
+    proposed : 已提议（讨论中）
+    superseded : 已被取代
+```
+
+```mermaid
 flowchart LR
     T["新决策触发<br/>(架构/API/依赖/安全/运维)"] --> Q{"可逆性判定"}
     Q -->|"可逆且低成本"| FAST["快速试错<br/>(记录在迭代篇即可)"]
@@ -323,6 +339,7 @@ flowchart LR
 
 ## 变更史
 
+- 2026-10-02 图表增强批次（用户指令「看图为主」）：§四 补 ADR 生命周期状态机图（proposed/accepted/superseded）。叙述零变更，纯增图。
 - 2026-10-02 场景整体重写（批 11，用户裁定「个人开发者的对话机器人平台」）：业务线→助手线；旧类前缀 Da/Cs/Km→Tr/Ge/Rd（两处备注）；三烟囱合并语境与集团措辞个人化；工具组名对齐 todo/attraction。技术层零回退：39 条 ADR 决策逻辑/备选/取舍逐字原样。
 
 - 2026-10-01 行文整改（治理术语去泄漏+诙谐化）：叙述层增量，代码块/图零变更
