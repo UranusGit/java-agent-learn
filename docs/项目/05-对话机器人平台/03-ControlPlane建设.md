@@ -28,6 +28,152 @@
 
 学习态下"拆三个服务"先落为"包内分三域"（ADR-008）：**变更频率与故障域的差异先用域前缀与目录组织表达**，物理拆分推迟到生产态（见 §6.3）——这正是 ADR-001"边界先在单体内验证"在控制面上的应用。
 
+### 1.1 本篇接口与数据流转全景（动手前先扫一眼）
+
+本节两张图回答动手前你最想先知道的两件事：**控制面对外开了哪些口子**、**数据在控制面与数据面之间怎么流转**。本篇是"管控分离"的分水岭，两张图看完，"权力上交、生死不上交"这句话就有了坐标。
+
+**图 ① 接口时序图**——管理动作与下发通道各走哪条线：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor O as 运营
+    participant PC as 控制面 REST
+    participant PS as 控制面 Service+Store
+    participant PR as PromptResolver
+    participant SR as PolicyRouteRefreshService
+    participant CR as ConfigResolver
+    participant CS as ChatService
+    participant MR as ModelRouter
+
+    Note over O,MR: 阶段 ① 启动装配：数据面三个解析/订阅组件就位（一次性）
+    O->>PC: 阶段 ② 改提示词 POST /prompts/{promptId}/draft
+    PC->>PS: submitDraft(promptId, content, actor)
+    PS-->>PC: PromptVersion(versionId, versionNo, status=DRAFT)
+    PC-->>O: 草稿版本
+    O->>PC: POST /prompts/versions/{versionId}/publish
+    PC->>PS: publish(versionId, actor)（状态机 + 审计）
+    PS-->>PC: PromptVersion(status=PUBLISHED)
+    PC-->>O: 已发布版本
+    Note over PR,PC: Pull 通道① —— @Scheduled 每 30s GET /prompts/published（自环 HTTP）
+    PC-->>PR: 已发布全量（promptId / content / versionNo）
+    PR->>PR: 版本号比对，变了才替换本地缓存
+    O->>PC: 阶段 ③ 改路由 PUT /policies/routes
+    PC->>PS: updateRoutes(assistantLine, route, actor)（版本 +1）
+    PS-->>PC: PolicyUpdate(version, routes)
+    Note over SR,PC: Push 通道② —— 启动即订阅 GET /policies/stream（SSE）
+    PC-->>SR: SSE 推送 PolicyUpdate（毫秒级）
+    SR->>SR: 版本单调校验后 apply
+    SR->>MR: applyRoutes()（替换路由表）
+    Note over CR,PC: Pull 通道③ —— @Scheduled 每 30s GET /configs（全量快照）
+    PC-->>CR: 配置全量（key / value / version）
+    O->>PC: 阶段 ④ 审批 / 回滚 / 审计
+    PC->>PS: submitForReview / reject / rollback / auditTrail
+    PS-->>PC: 版本状态变迁记录
+    PC-->>O: GET /prompts/audit 审计轨迹
+    CS->>PR: 阶段 ⑤ 对话时 resolve(assistantLine, name)
+    PR-->>CS: 人设文案（未命中 → 本地文件兜底）
+    Note over PC,PS: 阶段 ⑥ 失联演练：控制面整体不可用时数据面仍用最后已知配置
+```
+
+四段读法：
+
+- **阶段 ② ④ 是管理面的全部动作**：草稿 → 发布（或提交评审 → 驳回 → 回滚），每一步都落审计。注意它们**只有运营会调**——数据面代码里永远看不到这些 URL（§2.2 的"管控分离先在 URL 空间上成立"）。
+- **三条下发通道是本篇的主链，机制各不同**：`Pull ①`（提示词，30s 轮询 + 版本号比对，允许秒级滞后）、`Push ②`（策略，SSE 订阅，毫秒级）、`Pull ③`（配置，同提示词但更简单）。步骤 1/2 建第一条、步骤 6/7 建第二条、步骤 8 建第三条——**为什么策略不能也用轮询**：安全与预算类变更要求即时生效，30 秒的窗口不可接受（ADR-003）。
+- **阶段的 ②③ 与 ①②③ 是"发"与"收"的两端**：运营改动经管理端点写入控制面 Store，数据面经下发通道取走——**中间隔着 HTTP 契约，没有 Java 依赖**。数据面各自定义本地 DTO（`PublishedPromptView` / `PolicySnapshot`），控制面重构内部字段它零感知。
+- **阶段 ⑥ 是管控分离的生存纪律**：控制面整体失联时，数据面用最后已知配置继续跑（步骤 9 会亲手拔线验证）——**控制面故障不传染数据面**。
+
+本篇对外暴露的端点分三类，共 13 个路由：
+
+| # | 接口组 | 归属 | 入参 | 出参 | 作用 |
+|---|---|---|---|---|---|
+| ① | `GET /demo05/controlplane/prompts/published` | 数据面拉取 | 无 | 已发布全量（`promptId` / `content` / `versionNo`） | Pull 通道：提示词下发（30s） |
+| ② | `POST /prompts/{promptId}/draft`、`POST /prompts/versions/{versionId}/publish｜review｜reject｜rollback`、`GET /prompts/audit` | 运营管理 | 内容 / `actor` | `PromptVersion`（含状态）/ `PromptChange` 轨迹 | 草稿、状态机流转、审计 |
+| ③ | `POST /prompts/experiments`、`GET /prompts/experiments`、`POST /prompts/experiments/{id}/rollback` | 运营管理 | `CreateExperimentRequest`（`id` / `promptId` / 分桶规则） | `Experiment` | 灰度实验登记（**消费在 07 篇**） |
+| ④ | `PUT /policies/routes`、`GET /policies/routes`、`GET /policies/audit` | 运营管理 | `UpdateRequest`（`assistantLine` + `RoutePolicy`） | `PolicyUpdate(version, routes)` / `PolicyView` | 路由策略集中与审计（版本 +1） |
+| ⑤ | `GET /policies/stream`（SSE） | 数据面订阅 | 无 | `PolicyUpdate` 事件流 | Push 通道：策略即时下发 |
+| ⑥ | `PUT /configs/{key}`、`GET /configs/{key}`、`GET /configs` | 运营管理 / 数据面拉取 | 配置值 | `ConfigValue(key, value, version)` / 全量 `Map` | 运行时配置（Pull 通道，30s） |
+| ⑦ | `POST /prompts/failsafe/{onOff}`、`POST /policies/drill/stale-push` | 演练 | 开关 | — | 步骤 9 的失联与乱序演练开关 |
+
+**图 ② 数据流转因果图** —— 时序图答"谁跟谁说话"，这张答"**数据在控制面与数据面之间怎么流转**"。读法同前：**一个节点就是一次调用**（服务名 · 方法名(入参) → 返回值），**一根箭头就是一次交接**。绿框是应用边界，黄框是 `controlplane` 包（生产态它拆成 prompt-service / policy-service / config-service 三个进程，框内代码一字不改），蓝框是受控化改造后的数据面。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 320, "nodeSpacing": 12, "rankSpacing": 20}}}%%
+flowchart TB
+    OPS["运营（学习态＝同进程管理端点）"]
+    Q1["痛点一·提示词改一行要重启"]
+    Q2["痛点二·改错了没人管"]
+    Q3["痛点三·路由配置散在网关内存"]
+    OPS ~~~ Q1 ~~~ Q2 ~~~ Q3
+
+    subgraph ZONE["单应用 demo.demo05 · 端口 8081（学习态：控制面与数据面同进程，调用走真 HTTP）"]
+        direction TB
+        subgraph CTRL["controlplane 包（生产态＝prompt-service / policy-service / config-service 三进程）"]
+            direction TB
+            PAC["PromptAdminController<br/>GET /prompts/published<br/>POST /{promptId}/draft<br/>POST /versions/{id}/publish·review·reject·rollback<br/>GET /prompts/audit"]
+            PS["PromptService<br/>submitDraft / publish / submitForReview / reject / rollback<br/>published / auditTrail"]
+            PST["PromptStore<br/>insertVersion / updateStatus / setCurrentVersion<br/>findPublishedAll / findPreviousPublished / listChanges"]
+            ER["ExperimentRegistry<br/>create / rollback / active"]
+            PLC["PolicyAdminController<br/>PUT /policies/routes<br/>GET /policies/routes<br/>GET /policies/stream（SSE）"]
+            POLS["PolicyService<br/>updateRoutes / stream / currentView / auditTrail"]
+            POLST["PolicyStore<br/>commitUpdate / view / listChanges"]
+            CAC["ConfigAdminController<br/>PUT /configs/{key}<br/>GET /configs/{key}"]
+            CST["ConfigStore<br/>put / all"]
+        end
+
+        subgraph DP["数据面：受控化改造（不新增端口）"]
+            direction TB
+            PR["PromptResolver<br/>refresh() · resolve(assistantLine, name)"]
+            CPC["ControlPlaneClient<br/>@GetExchange /prompts/published"]
+            CR["ConfigResolver<br/>refresh() · get(key, fallback)"]
+            SARS["PolicyRouteRefreshService<br/>subscribe() · apply(PolicySnapshot)"]
+            PSC["PolicyStreamClient<br/>@GetExchange /policies/stream"]
+        end
+
+        CHATS["ChatService<br/>chat(assistantLine, message, sessionId, enabledTools)"]
+        MR["ModelRouter<br/>resolve(assistantLine, requestedModel) → ModelRoute"]
+    end
+
+    NEXT["下一步：04 工具服务化与注册中心"]
+
+    OPS <-->|"① 管理动作：草稿 / 发布 / 审批 / 回滚 / 改路由 / 改配置"| PAC
+    OPS <-->|"管理动作"| PLC
+    OPS <-->|"管理动作"| CAC
+    PAC <-->|"② 编排主类"| PS
+    PS <-->|"③ 版本与审计落库"| PST
+    PS -. "实验登记" .-> ER
+    PLC <-->|"编排主类"| POLS
+    POLS <-->|"版本与审计落库"| POLST
+    CAC <-->|"存取"| CST
+    CPC <-->|"④ GET /prompts/published（Pull · 30s，自环 HTTP）· 已发布全量"| PAC
+    PR <-->|"⑤ refresh() 拉取 · 本地缓存"| CPC
+    CR <-->|"GET /configs（Pull · 30s）· 全量快照"| CAC
+    PSC <-->|"⑥ GET /policies/stream（SSE，自环）· PolicyUpdate"| PLC
+    SARS <-->|"⑦ 订阅的流"| PSC
+    CHATS -. "⑧ resolve() 取人设" .-> PR
+    MR -. "⑨ apply() 版本单调校验后替换路由表" .-> SARS
+    PST -. "溯源：findPreviousPublished" .-> NEXT
+    Q1 -. "逼出：版本库 + 热刷新" .-> PST
+    Q2 -. "逼出：状态机 + 审计" .-> PS
+    Q3 -. "逼出：策略集中 + SSE 推送" .-> POLS
+
+    style ZONE fill:#f7f9f4
+    style CTRL fill:#fdf6e8
+    style DP fill:#eef3fb
+    style Q1 fill:#f5e8e8
+    style Q2 fill:#f5e8e8
+    style Q3 fill:#f5e8e8
+    style NEXT fill:#eef3fb
+```
+读这张图抓四处：
+
+- **两条 Pull 通道形态相同、对象不同**：`PromptResolver` 拉提示词、`ConfigResolver` 拉配置，都是"30s 定时 → 全量快照 → 版本号比对 → 变了才换本地缓存"。**为什么允许滞后**：提示词与配置改错不致命，用滞后换实现简单；而策略改错可能直接击穿预算或安全边界，所以走 Push。
+- **一条 Push 通道是唯一的长连接**：`PolicyRouteRefreshService` 启动即订阅 `/policies/stream`，收到 `PolicyUpdate` 后**先做版本单调校验**再 `apply` —— 防的是乱序与重放（步骤 9 的 stale-push 演练专打这一处）。
+- **两处消费落点是本迭代与数据面的接缝**：`ChatService.resolve()` 取人设（以前读本地文件，现在读 `PromptResolver` 的缓存），`ModelRouter.applyRoutes()` 换路由表（以前路由表是网关内存里的常量，现在由控制面下发）。
+- **痛点 → 组件的因果**：左侧三个粉框是 v2 报的三处疼，各自逼出控制面的一个域（改一行要重启 → 版本库 + 热刷新、改错了没人管 → 状态机 + 审计、路由散在网关内存 → 策略集中 + SSE 推送）。
+
+**一问自查**：运营把某条线的提示词从 v2 回滚到 v1，数据面大概多久生效？换成改路由策略呢？（答不上 → 回看图 ① 的 Pull ① 与 Push ②：前者 ≤30s，后者毫秒级——这正是 ADR-003 选择双通道的原因）
+
 ## 2. 架构演进：双通道下发与包拓扑（动手前先看终局）
 
 ### 2.1 生产态蓝图（先看终局再落地）
@@ -2342,6 +2488,7 @@ sequenceDiagram
 
 ## 变更史
 
+- 2026-10-03 新增 §1.1「本篇接口与数据流转全景」（全景双图规范推广）：① **图①接口时序图**（2567×1718）——六阶段：启动装配 / 改提示词走状态机 / Pull 通道①（30s 拉已发布）/ 改路由经 Push 通道②（SSE 毫秒级）/ Pull 通道③（配置）/ 审批回滚审计 / 对话时 `resolve()` 取人设 / 失联演练。② **图②数据流转因果图**（2516×1246，比例 2.02）——21 节点：`controlplane` 包（Prompt/Policy/Config 三域的 Controller+Service+Store，加 `ExperimentRegistry` 共 9 节点）+ 数据面四个受控化组件（`PromptResolver`/`ControlPlaneClient`/`ConfigResolver`/`PolicyRouteRefreshService`/`PolicyStreamClient`）+ 两个消费落点（`ChatService`/`ModelRouter`）+ 三痛点 + `NEXT`。③ 新增**七组端点速查表**（13 条路由，按 Pull 拉取 / 运营管理 / Push 订阅 / 演练分类）。签名逐条回本文代码块核对。两图一次成型（0 重叠 0 游离），结构自检 + mermaid 审计双 0。
 - 2026-10-02 案例素材本土化（用户指令「检查并修改案例与 mock 数据，使用中国特色案例」）：运营假名 op-alice/op-bob → op-zhangsan/op-lisi（步骤 2 两顶帽子说明、全部草稿/发布 curl 的 `createdBy`、审计预期输出的 `actor` 共 22 处同步；历史条目内假名一并替换以保持全篇一致）。本篇无景点类业务素材，其余零变更。
 - 2026-10-02 承接新基调对齐（01 篇工具层架构重构后口径差清理）：① 步骤 1 ChatService 受控化整类替换块按 01 篇新终态重写——契约 import 改 `common/content/`（AgentEvent/TokenDelta/Done 顶层类型，原 event.AgentEvent 嵌套引用）、会话键改 `MemoryUtils.getSessionKey`（删 SessionMemory）、构造器四参 `(ChatClient, ChatMemory, ToolRegistryService, PromptResolver)`、chat 参数序对齐 01 篇、`.tools(registry.resolve(...))` 改 `.toolCallbacks(registry.resolveTools(...))`、SSE builder 改 `.builder().data(event).build()`、resolveSystemPrompt 私有方法删除（`.system` 直调 `prompts.resolve`）；② 装配类落位对齐实码——ChatSchedulingConfig/ControlPlaneClientConfig 从 `platform/config/` 改 `platform/common/config/`（与 ChatConfig 同目录，目录树/路径标注/package 行/装配说明同步，MemoryConfig 引用删除）；③ 对 01 篇回指更新——"步骤 6 注册表自注册取提示词"改"步骤 5 线卡盒取编译期声明"、PromptResolver 三问的痛点本体改线卡装配类台词、步骤 7 去掉"platform/assistant"残留；④ travel 线人设去 SQL 残留——内置 Prompt/出厂文件/步骤 4 草稿/验证①预期输出统一为"根据用户提供的信息，给用户提供解答"；⑤ §7 痛点三条按新 01 形态重写（AssistantDefinition/自注册时序坑/RemoteToolCallback 引用清除，改线卡借调无治理+线卡编译期+同进程挤占）；⑥ 步骤 1 验证预期补 `data:{}` Done 尾帧。控制面本体（状态机/SSE 推送/演练开关/@HttpExchange 客户端）零变更。
 - 2026-10-02 图表增强批次（用户指令「看图为主」）：§2.3 补 Push+Pull 双通道对比图（两泳道：30s 拉取 vs SSE 即时）；步骤 1 补提示词三层降级阶梯图（控制面→缓存→出厂文件→拒绝）；步骤 9 补失联演练五拍图（开关→503→warn→缓存续命→恢复）。叙述与代码零变更，纯增图。
