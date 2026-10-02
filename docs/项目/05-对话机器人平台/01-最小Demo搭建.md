@@ -33,7 +33,7 @@
 >
 > ① **组件级一级包 + 功能目录平铺**：每个"微服务"是 `demo.demo05` 下的**一个一级包**（本篇：`platform/` 平台、`assistant/` 助手线；后续篇目：`gateway/`、`controlplane/`、`toolhub/`、`ops/`、`open/`）。包内功能目录**一级平铺、按需出现**：`controller/`（对外 REST，只做参数接收与校验、调 service、返回——最薄壳）+ `service/`（全部业务逻辑，单实现直接写类不建接口）+ `config/`（本包装配类，按需）+ 其他功能目录（如 `event/` 事件协议、`memory/` 会话键、`callback/` 回调——**目录名与其中类的角色呼应**）；**不存在根级"组装根"，也不存在包内再分层级的子域包**。
 >
-> ② **类名后缀与目录呼应、助手线靠声明而非复制**：挂 `@RestController` 的类一律 `XxxController`、业务类一律 `XxxService`、装配类一律 `XxxConfig`；assistant 包内**公共宿主只有一份**（`AssistantToolController`/`AssistantToolService`/`AssistantPublishService`，`Line` 前缀标助手线域），每条助手线**只写一个声明类**（`TrAssistantDefinition`/`GeAssistantDefinition`/`RdAssistantDefinition`，放 `definition/`——"声明这条线是什么"的角色目录），路由按线名参数化（`/demo05/assistant/{assistant}/tools`），三条线共用同一组端点。
+> ② **类名后缀与目录呼应、助手线靠声明而非复制**：挂 `@RestController` 的类一律 `XxxController`、业务类一律 `XxxService`、装配类一律 `XxxConfig`；assistant 包内**公共宿主只有一份**（`AssistantToolController`/`AssistantToolService`/`AssistantPublishService`，`Assistant` 前缀标助手线域），每条助手线**只写一个声明类**（`TrAssistantDefinition`/`GeAssistantDefinition`/`RdAssistantDefinition`，放 `definition/`——"声明这条线是什么"的角色目录），路由按线名参数化（`/demo05/assistant/{assistant}/tools`），三条线共用同一组端点。
 >
 > ③ **跨包只走 HTTP**：包间**零 Java 依赖**（禁止 import 别包任何类），互相借力一律调对方 **controller 暴露的 HTTP 端点**（学习态单进程也走 `localhost:8081` 自调用，与真实微服务唯一区别是部署形态）。助手线是**工具提供方**：公共宿主暴露工具清单与执行端点，启动时向平台**自注册**线声明（系统提示词 + 工具清单）。
 
@@ -72,8 +72,8 @@
 >     ├── config/
 >     │   └── ToolhubClientConfig.java    # 步骤 6：注册客户端 Bean 装配（启动线程同步调用，走 RestClientAdapter）
 >     ├── definition/
->     │   ├── AssistantDefinition.java         # 步骤 2：线声明契约 record（线名/系统提示词/工具清单）
->     │   ├── TrAssistantDefinition.java       # 步骤 2：travel 线声明（提示词 + attraction-search 工具）
+>     │   ├── AssistantDefinition.java         # 步骤 2：线声明契约 record（线名+工具清单；步骤 6 增 systemPrompt）
+>     │   ├── TrAssistantDefinition.java       # 步骤 2：travel 线声明（attraction-search 工具；步骤 6 增提示词）
 >     │   ├── GeAssistantDefinition.java       # 步骤 7：general 线声明（todo-create 工具）
 >     │   └── RdAssistantDefinition.java       # 步骤 8：reading 线声明（book-search 工具）
 >     └── schema/
@@ -90,7 +90,7 @@ v1 的做法不是把三个脚本拆成三个独立服务各管一方（那是�
 
 **规矩一：片区之间砌边界，边界之间只通 HTTP。** 工程（一个 Spring Boot 应用，`demo.demo05`）用包边界隔出两个片区：**平台区（`platform` 包）**与**助手区（`assistant` 包）**。包边界就是未来的服务边界——片区之间严禁 import（禁止 Java 依赖），一切往来只走 HTTP 端点。今天边界怎么切，将来拆微服务时就怎么落地：URL 不变、部署变进程，调用格式一字不改。
 
-**规矩二：接入先交声明，平台只认声明不认代码。** 每条助手线接入先交一份**声明**（`AssistantDefinition`）：线名（代号）、人设（系统提示词）、工具清单、每件工具的执行函数。平台调度任何一条线都只查声明；而工具清单、执行分发、自注册这些公共能力，全工程只有**一套**（公共宿主 `AssistantToolController/Service`）——若每个助手都复制一整套宿主代码，那是把烟囱病搬进工程。
+**规矩二：接入先交声明，平台只认声明不认代码。** 每条助手线接入先交一份**声明**（`AssistantDefinition`）：线名（代号）、工具清单、每件工具的执行函数——人设（系统提示词）等平台真要按线取它时再补进声明（步骤 6）。**声明跟着需要长，不一次堆满**：一个没有消费者的字段就是死字段，写了只会让读者犯嘀咕。平台调度任何一条线都只查声明；而工具清单、执行分发、自注册这些公共能力，全工程只有**一套**（公共宿主 `AssistantToolController/Service`）——若每个助手都复制一整套宿主代码，那是把烟囱病搬进工程。
 
 **核心转念：线是声明里的一行数据，不是目录里的三份代码。** 直觉说，三条助手线 = 三份代码；注册制偏不——"线与线的差异"被压成纯数据，宿主对线的全部认知都来自声明。新助手上线 = 交一份新声明，平台与公共宿主一行代码不改。口诀：**助手上线交声明，调度只认声明表。**
 
@@ -102,7 +102,7 @@ v1 的做法不是把三个脚本拆成三个独立服务各管一方（那是�
 | 包边界 | `platform/` 与 `assistant/` 包边界 | 片区之间只通 HTTP，不挖 Java 直引 |
 | 平台区 | `platform` 包（步骤 3 起） | 统一对话入口 + 会话记忆 + 声明注册表 |
 | 助手区 | `assistant` 包（步骤 2 起） | 工具提供方：公共宿主一份 + 每线一份声明 |
-| 线声明 | `TrAssistantDefinition` 等（步骤 2/7/8） | 线名 + 人设（提示词）+ 工具清单 |
+| 线声明 | `TrAssistantDefinition` 等（步骤 2/7/8） | 线名 + 工具清单（人设步骤 6 补入） |
 | 公共宿主 | `AssistantToolController`/`AssistantToolService`（步骤 2） | 一套代码接待全部助手的工具查询与执行 |
 | 注册表 | `ToolRegistryService`（步骤 5） | 声明在平台侧的唯一事实源 |
 | 远程回调 | `RemoteToolCallback`（步骤 5） | 模型点名工具时 HTTP 回助手线执行 |
@@ -124,7 +124,7 @@ flowchart LR
     subgraph CAMP["助手区（assistant 包）"]
         direction TB
         HOST["公共宿主 AssistantToolController/Service<br/>一套代码接待全部助手"]
-        SHEET["三份声明 Tr/Ge/Rd Definition<br/>线名+人设+工具清单"]
+        SHEET["三份声明 Tr/Ge/Rd Definition<br/>线名+工具清单（人设步骤 6 补）"]
     end
     ALLY["模型（DeepSeek）<br/>出主意，按 token 计费"]
     U["用户"]
@@ -389,11 +389,13 @@ package demo.demo05.assistant.definition;
 import java.util.List;
 
 /**
- * 线声明契约：一条助手线"是什么"的全部数据——线名、系统提示词、工具清单。
+ * 线声明契约：一条助手线"是什么"的数据——此刻只有线名 + 工具清单。
  * 设计意图：把"线与线的差异"压成纯数据，公共宿主对线的全部认知都来自这个 record，
  * 新增助手线 = 新增一份声明，宿主代码零改动（开闭原则落在数据边界上）。
+ * 契约跟着需要长：人设（systemPrompt）要到步骤 6 平台按线取提示词时才有消费者，
+ * 现在写了也只是个没人读的死字段——所以本步不写它。
  */
-public record AssistantDefinition(String assistantId, String systemPrompt, List<AssistantTool> tools) {
+public record AssistantDefinition(String assistantId, List<AssistantTool> tools) {
 
     /**
      * 线内一个工具：前三个字段是给模型和注册表看的"说明书"，
@@ -466,8 +468,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 旅游线声明：travel 线是什么（提示词）+ 有什么工具（attraction-search）+ 工具怎么执行（方法引用）。
+ * 旅游线声明：travel 线叫什么（线名）+ 有什么工具（attraction-search）+ 工具怎么执行（方法引用）。
  * 这一个类就是"travel 线接入平台"的全部工作——没有 controller、没有自注册样板。
+ * 人设（系统提示词）步骤 6 才补进声明：当下平台用内置台词答话，没人来读声明里的人设。
  */
 @Configuration
 public class TrAssistantDefinition {
@@ -477,8 +480,6 @@ public class TrAssistantDefinition {
     public AssistantDefinition travelLine(ObjectMapper mapper) {
         return new AssistantDefinition(
                 "travel",
-                // 系统提示词跟着线走：注册时上报平台，平台对话时按线取用（步骤 6 收口）
-                "你是旅游助手，只执行只读 SQL 查询并解释结果。",
                 List.of(new AssistantDefinition.AssistantTool(
                         // 工具名会原样作为 tools[].function.name 发给供应商 API，
                         // 供应商校验 ^[a-zA-Z0-9_-]+$——禁止点号，层级用中划线
@@ -542,11 +543,11 @@ public class TrAssistantDefinition {
 **✅ 立即验证**：
 
 ```bash
-curl http://localhost:8081/demo05/assistant/da/tools
+curl http://localhost:8081/demo05/assistant/travel/tools
 # 预期输出：
 # [{"name":"attraction-search","description":"对个人景点库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。","inputSchema":"{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\"}},\"required\":[\"sql\"]}"}]
 
-curl -s -X POST "http://localhost:8081/demo05/assistant/da/tools/execute" \
+curl -s -X POST "http://localhost:8081/demo05/assistant/travel/tools/execute" \
   -H "Content-Type: application/json" \
   -d '{"name":"attraction-search","arguments":"{\"sql\":\"SELECT city, name, rating FROM attractions WHERE rating >= 4.5\"}"}'
 # 预期输出（SqlQueryResult 实体序列化：sql 原样带回 + rows 数据）：
@@ -556,13 +557,32 @@ curl http://localhost:8081/demo05/assistant/nope/tools
 # 预期输出：500（未注册的助手线：nope——失败也是可观察出口；08 篇统一异常体后转 404 语义）
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；`da/tools` 空数组 → `TrAssistantDefinition` 的 `@Bean` 方法没生效（确认类上有 `@Configuration`）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
+失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）；`travel/tools` 空数组 → `TrAssistantDefinition` 的 `@Bean` 方法没生效（确认类上有 `@Configuration`）；JSON 转义报错 → `arguments` 里的引号要转义（工具入参是 JSON 字符串）。
 ---
 ### 步骤 3：平台对话闭环（HTTP → ChatService → SSE 流）
 
 **步骤进度 · 步骤 3/9**：助手区就位，现在搭平台——对话入口开门接客，编排开始理事。发进来的第一句话，能拿到一帧一帧流出的回答（SSE）。
 
 **为什么**：平台是**统一对话入口**——`/demo05/chat`，请求体自带 `assistantLine`，一个端点服务所有线。四个类各司其职、各进自己的功能目录：`AgentEvent` 是返回给前端的事件协议（sealed interface = 编译期穷尽所有事件类型，放 `platform/event/`）；`ChatConfig` 装配一个全局 `ChatClient` 单例 Bean（放 `platform/config/`——构建成本一次付清，所有对话复用同一份模型参数）；`ChatService` 持有全部对话业务（构造 Prompt、调模型、包装事件流，放 `platform/service/`）；`ChatController` 是最薄壳（只做参数接收与转发，放 `platform/controller/`）。
+
+**契约生长图（先看一眼再动笔——两个契约都会随步骤长出新字段，每步只写当步需要的）**：
+
+```mermaid
+flowchart LR
+    subgraph REQ["ChatRequest 对话请求体"]
+        direction LR
+        R3["步骤 3<br/>assistantLine + message"] -->|"步骤 4：sessionId<br/>（记忆按会话存取）"| R4
+        R4 -->|"步骤 5：enabledTools<br/>（声明即边界的点单栏）"| R5["步骤 5 终态"]
+    end
+    subgraph DEF["AssistantDefinition 线声明"]
+        direction LR
+        D2["步骤 2<br/>assistantId + tools"] -->|"步骤 6：systemPrompt<br/>（平台按线取人设）"| D6["步骤 6 终态"]
+    end
+    style REQ fill:#e8eef7
+    style DEF fill:#e9f2e4
+```
+
+每长一个字段，都是因为**当步有了一个真实的消费者**（图上箭头注明是谁）。你在步骤 3 就把 sessionId 抄进去，编译不报错，但你答不出"它此刻被谁消费"——这就是提前，本项目第一个要戒掉的毛病。
 
 照人写代码的顺序：先把入口端点立起来（`ChatController`），再顺着调用链把缺的东西一件件补上。此刻它引用的 `ChatService` 还不存在——红着，正常。
 
@@ -593,9 +613,9 @@ public class ChatController {
         this.chat = chat;
     }
 
-    // record 请求体：Jackson 反序列化自动映射字段；跨包消费不了它——只在本 controller 用
-    public record ChatRequest(String assistantLine, String sessionId,
-                              String userId, String message) {
+    // record 请求体：Jackson 反序列化自动映射字段；跨包消费不了它——只在本 controller 用。
+    // 只有当步被消费的两个字段：sessionId 步骤 4（记忆）、enabledTools 步骤 5（工具）才补入
+    public record ChatRequest(String assistantLine, String message) {
     }
 
     // produces 声明 SSE：前端用 EventSource/fetch 流式读；返回 Flux 直接被 WebFlux 流式写回，
@@ -603,7 +623,7 @@ public class ChatController {
     @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
         // 薄壳纪律：只做字段拆包转发，业务全在 ChatService
-        return chat.chat(req.assistantLine(), req.sessionId(), req.userId(), req.message());
+        return chat.chat(req.assistantLine(), req.message());
     }
 }
 ```
@@ -633,8 +653,7 @@ public class ChatService {
         this.client = client;
     }
 
-    public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String sessionId,
-                                                  String userId, String message) {
+    public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String message) {
         // 整条链是声明式的：方法返回时 HTTP 请求还没发出，Netty 订阅（收到 SSE 连接）后才逐段执行
         return client
                 .prompt()
@@ -710,7 +729,7 @@ public class ChatConfig {
 ```bash
 curl -N -X POST "http://localhost:8081/demo05/chat" \
   -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","sessionId":"s1","userId":"u1","message":"用一句话介绍你自己"}'
+  -d '{"assistantLine":"travel","message":"用一句话介绍你自己"}'
 ```
 
 预期输出（SSE 流，delta 内容因模型而异）：
@@ -732,7 +751,6 @@ data:{"delta":"助手。"}
 这次改动的主阵地就是对话链路本身——先改 `ChatService`（整类替换，★ 标注逐行指给你改动点），再把它新引用的两件家具补出来。
 
 在 `demo/demo05/platform/service/ChatService.java` **整类替换为**（新增记忆：注入 `ChatMemory` + 显式挂 `MessageChatMemoryAdvisor` + 传会话键参数；其余与步骤 3 一致）：
-
 ```java
 package demo.demo05.platform.service;
 
@@ -764,9 +782,10 @@ public class ChatService {
         this.chatMemory = chatMemory;
     }
 
+    // ★ 本步修改：chat 方法签名增加第 2 个参数 sessionId（步骤 3 版本只有 assistantLine 与 message）——
+    // 记忆按"哪个会话"存取，本步接入记忆后 sessionId 第一次有了消费者
     public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String sessionId,
-                                                  String userId, String message) {
-        // userId 参数本步暂未消费（预留做用户级归因）——是接口契约的一部分，不是提前实现
+                                                  String message) {
         return client
                 .prompt()
                 .system(resolveSystemPrompt(assistantLine))
@@ -852,14 +871,14 @@ public class MemoryConfig {
 
 ```bash
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","sessionId":"s-mem","userId":"u1","message":"记住数字 42"}' > /dev/null
+  -d '{"assistantLine":"travel","sessionId":"s-mem","message":"记住数字 42"}' > /dev/null
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","sessionId":"s-mem","userId":"u1","message":"我刚才让你记住的数字是多少？"}'
+  -d '{"assistantLine":"travel","sessionId":"s-mem","message":"我刚才让你记住的数字是多少？"}'
 ```
 
 预期：第二轮的 delta 里出现 `42`（第一轮被记住了）。
 
-失败排查：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `da:` 前缀。隔离性补测：换 `assistantLine` 同 sessionId 再问，应答不出。
+失败排查：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `travel:` 前缀。隔离性补测：换 `assistantLine` 同 sessionId 再问，应答不出。
 ---
 ### 步骤 5：工具注册表与远程工具回调（平台接住助手线的工具）
 
@@ -875,12 +894,12 @@ sequenceDiagram
     participant LLM as 模型
     rect rgb(240, 244, 248)
     Note over Army,Reg: 旅程一 · 接入报到（每条线一次，重启自动重报）
-    Army->>Desk: 交声明：线名+人设+工具清单
+    Army->>Desk: 交声明：线名+工具清单（人设步骤 6 起随声明上报）
     Desk->>Reg: 登记入册（重复报到覆盖旧条目）
     end
     rect rgb(248, 244, 238)
     Note over Army,LLM: 旅程二 · 对话与工具调用（每次请求）
-    Staff->>Reg: 按线查人设、解析工具
+    Staff->>Reg: 按线解析本线工具
     Staff->>LLM: 携人设与工具请教
     LLM-->>Staff: 点名要用某件工具
     Staff->>Army: 远程回调持 HTTP 请求回原线执行
@@ -889,7 +908,7 @@ sequenceDiagram
     end
 ```
 
-**为什么**：模型解决不了"实时数据"，要让模型调**助手线的工具**——但助手线与平台之间**没有 Java 依赖**（§1.2 包边界规矩的直接推论），工具对象传不过来，能传的只有"说明书"：名字、描述、入参 Schema，以及**系统提示词**。所以平台侧需要两样东西：**线注册表**（`ToolRegistryService`，记住每条线注册的提示词与工具描述——注册制下"线是什么"的平台侧唯一事实源，放 `platform/service/`）与**远程工具回调**（`RemoteToolCallback` 实现 Spring AI 的 `ToolCallback` 接口，放 `platform/callback/`——模型发起工具调用时，它通过 HTTP 调助手线宿主的 `/tools/execute` 端点拿结果。这正是真实微服务工具服务的通信形态，04 篇会把注册表独立成 toolhub 组件包）。注意执行器函数不跨包——跨包传输的永远是声明数据。
+**为什么**：模型解决不了"实时数据"，要让模型调**助手线的工具**——但助手线与平台之间**没有 Java 依赖**（§1.2 包边界规矩的直接推论），工具对象传不过来，能传的只有"说明书"：名字、描述、入参 Schema。所以平台侧需要两样东西：**线注册表**（`ToolRegistryService`，记住每条线注册的工具描述——注册制下"线上有什么工具"的平台侧唯一事实源，放 `platform/service/`）与**远程工具回调**（`RemoteToolCallback` 实现 Spring AI 的 `ToolCallback` 接口，放 `platform/callback/`——模型发起工具调用时，它通过 HTTP 调助手线宿主的 `/tools/execute` 端点拿结果。这正是真实微服务工具服务的通信形态，04 篇会把注册表独立成 toolhub 组件包）。注意执行器函数不跨包——跨包传输的永远是声明数据。至于每条线的人设（系统提示词），它也走注册通道，但要到步骤 6 平台按线取人设时才登记进注册表——本步它还没有消费者。
 
 旅程一从入口开写：注册端点。
 
@@ -919,14 +938,15 @@ public class ToolhubController {
         this.registry = registry;
     }
 
-    // 请求载荷 record：线身份 + 系统提示词 + 工具描述清单——这就是"跨包只传声明不传实现"的线格式
-    public record RegisterRequest(String assistantLine, String systemPrompt,
+    // 请求载荷 record：线身份 + 工具描述清单——这就是"跨包只传声明不传实现"的线格式。
+    // 没有 systemPrompt：本步没人消费它（对话还走内置台词），步骤 6 平台按线取人设时再加
+    public record RegisterRequest(String assistantLine,
                                   List<ToolRegistryService.ToolSpec> tools) {}
 
     @PostMapping("/register")
     public Map<String, String> register(@RequestBody RegisterRequest req) {
         // 覆盖式注册（注册表先删后加）：重启重复上线幂等，不堆积脏数据
-        registry.register(req.assistantLine(), req.systemPrompt(), req.tools());
+        registry.register(req.assistantLine(), req.tools());
         return Map.of("status", "registered", "assistant", req.assistantLine());
     }
 
@@ -955,17 +975,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** 线注册表：助手线（经注册端点）→ 线声明（提示词 + 工具描述）；按线解析出可调用的 ToolCallback。 */
+/** 线注册表：助手线（经注册端点）→ 线声明（线名 + 工具描述）；按线解析出可调用的 ToolCallback。 */
 @Service
 public class ToolRegistryService {
 
     /** 工具描述（跨包能传的三样东西：名字、描述、入参 Schema）。 */
     public record ToolSpec(String name, String description, String inputSchema) {}
 
-    /** 注册条目：线身份 + 提示词 + 工具集——"线是什么"在平台侧的唯一事实源。 */
-    private record Registration(String assistantLine, String systemPrompt, List<ToolSpec> tools) {}
+    /** 注册条目：线身份 + 工具集——本步只登记"有什么工具"；人设步骤 6 随字段生长进注册表。 */
+    private record Registration(String assistantLine, List<ToolSpec> tools) {}
 
-    // CopyOnWriteArrayList：注册是极低频写、resolve/resolveSystemPrompt 是每请求读——写时复制让读无锁
+    // CopyOnWriteArrayList：注册是极低频写、resolve 是每请求读——写时复制让读无锁
     private final List<Registration> registrations = new CopyOnWriteArrayList<>();
 
     // ★ 本步新增：工具执行客户端字段与构造器——resolve 产出的远程回调执行时要靠它打助手线的 HTTP 端点
@@ -976,20 +996,10 @@ public class ToolRegistryService {
     }
 
     /** 注册：助手线启动时（或手动 curl）调用。重复注册以最后一次为准（重启自注册幂等语义）。 */
-    public void register(String assistantLine, String systemPrompt, List<ToolSpec> tools) {
+    public void register(String assistantLine, List<ToolSpec> tools) {
         // 先删后加：同一线重复注册覆盖旧条目——重启/重复上线不会堆积脏数据
         registrations.removeIf(r -> r.assistantLine().equals(assistantLine));
-        registrations.add(new Registration(assistantLine, systemPrompt, tools));
-    }
-
-    /** 按线取系统提示词（步骤 6 起 ChatService 的提示词来源——治理收口：提示词是数据不是代码）。 */
-    public String resolveSystemPrompt(String assistantLine) {
-        return registrations.stream()
-                .filter(r -> r.assistantLine().equals(assistantLine))
-                .findFirst()
-                .map(Registration::systemPrompt)
-                // 线没注册时给通用兜底：对话可用但无线特色——比 500 更合理的降级
-                .orElse("你是通用助手。");
+        registrations.add(new Registration(assistantLine, tools));
     }
 
     /** 按助手线 + 声明的工具名过滤，产出真正可执行的远程回调。 */
@@ -1007,7 +1017,7 @@ public class ToolRegistryService {
     /** 查询已注册的全部线:工具名（管理端点用，验证注册是否成功）。 */
     public Map<String, List<String>> registeredToolNames() {
         // distinct 去重兜底：覆盖式注册后理论上无重复，保留 distinct 让展示永远稳定
-        return Map.of("lines", registrations.stream()
+        return Map.of("assistants", registrations.stream()
                 .flatMap(r -> r.tools().stream().map(spec -> r.assistantLine() + ":" + spec.name()))
                 .distinct()
                 .toList());
@@ -1167,6 +1177,7 @@ public class ChatService {
     // 工具注册表：resolve 出的回调列表每请求现算（注册表可变，不能启动时缓存）
     private final ToolRegistryService toolRegistry;
 
+    // ★ 本步修改：构造器追加第 4 参 toolRegistry（步骤 4 版本只有 3 个参数）
     public ChatService(ChatClient client, SessionMemory sessionMemory,
                        ChatMemory chatMemory, ToolRegistryService toolRegistry) {
         this.client = client;
@@ -1175,9 +1186,9 @@ public class ChatService {
         this.toolRegistry = toolRegistry;
     }
 
-    // ★ 本步修改：方法签名增加第 5 个参数 enabledTools（步骤 4 版本只有 4 个参数）
+    // ★ 本步修改：方法签名增加第 4 个参数 enabledTools（步骤 4 版本只有 3 个参数）
     public Flux<ServerSentEvent<AgentEvent>> chat(String assistantLine, String sessionId,
-                                                  String userId, String message,
+                                                  String message,
                                                   List<String> enabledTools) {
         // 由谁声明用哪些工具是产品决策：v1 前端显式传；04 篇后演进为权限策略按线自动下发
         return client
@@ -1239,18 +1250,18 @@ public class ChatController {
         this.chat = chat;
     }
 
-    // ★ 本步修改：ChatRequest 增加第 5 个字段 enabledTools（步骤 3 版本只有 4 个字段）
+    // ★ 本步修改：ChatRequest 增加第 3 个字段 enabledTools（步骤 4 版本只有 assistantLine/sessionId/message）
     public record ChatRequest(String assistantLine, String sessionId,
-                              String userId, String message,
+                              String message,
                               List<String> enabledTools) {
     }
 
-    // ★ 本步修改：chat.chat(...) 调用末尾透传 req.enabledTools()（步骤 3 版本只传 4 个参数）
+    // ★ 本步修改：chat.chat(...) 调用末尾透传 req.enabledTools()（步骤 4 版本只传 3 个参数）
     @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<AgentEvent>> chat(@RequestBody ChatRequest req) {
         // 前端传 null 时 Jackson 映射为 null——resolve 侧 filter 对 null 名单会 NPE，
         // 调用方约定：不启用工具就传空数组 []（curl 验证里就是这么传的）
-        return chat.chat(req.assistantLine(), req.sessionId(), req.userId(),
+        return chat.chat(req.assistantLine(), req.sessionId(),
                 req.message(), req.enabledTools());
     }
 }
@@ -1258,34 +1269,92 @@ public class ChatController {
 
 **考考注册表的接待与远程回调的脚程**：travel 线把工具清单送到注册表，再让模型点名动用 attraction-search——请求能穿包边界走一个来回吗？
 
-**✅ 立即验证**（先手动注册 da 工具——第 6 步会把这一步自动化）：
+**✅ 立即验证**（先手动注册 travel 工具——第 6 步会把这一步自动化）：
 
 ```bash
 curl -s -X POST "http://localhost:8081/demo05/toolhub/register" \
   -H "Content-Type: application/json" \
   -d '{"assistantLine":"travel","systemPrompt":"你是旅游助手，只执行只读 SQL 查询并解释结果。","tools":[{"name":"attraction-search","description":"对个人景点库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。","inputSchema":"{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\"}},\"required\":[\"sql\"]}"}]}'
 # 预期输出：
-# {"status":"registered","line":"travel"}
+# {"status":"registered","assistant":"travel"}
 
 curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出：
-# {"lines":["da:attraction-search"]}
+# {"assistants":["travel:attraction-search"]}
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","sessionId":"s-tool","userId":"u1","message":"查一下评分 4.5 以上的景点","enabledTools":["attraction-search"]}' | grep -c 浅草寺
+  -d '{"assistantLine":"travel","sessionId":"s-tool","message":"查一下评分 4.5 以上的景点","enabledTools":["attraction-search"]}' | grep -c 浅草寺
 # 预期输出：1（模型经 RemoteToolCallback → HTTP → TrAssistantDefinition 的执行器拿到示意数据）
 ```
 
-失败排查：`grep -c` 为 0 → 注册没成功（先查 `/demo05/toolhub/tools`；注意注册载荷现在带 `systemPrompt` 字段，漏传会让步骤 6 前的对话拿不到 da 提示词）；有注册但不调用 → `enabledTools` 漏传或与注册名不一致（静默过滤是设计：声明即边界）。
+失败排查：`grep -c` 为 0 → 注册没成功（先查 `/demo05/toolhub/tools`）；有注册但不调用 → `enabledTools` 漏传或与注册名不一致（静默过滤是设计：声明即边界）。
 ---
 
 ### 步骤 6：公共自注册 + 提示词收口（干掉手动 curl，一份代码服务所有线）
 
 **步骤进度 · 步骤 6/9**：接入还要人肉跑腿（上一步的手动 curl），就是烟囱病换了个姿势。设自动注册：应用就绪一响自动上报全部声明；编排从此照声明念人设，不再背台词。
 
-**为什么**：上一步手动 `curl` 注册能跑通，但"每条助手线上线都要人肉注册"就是烟囱病。注册制的回答不是"给每条线写一个自注册 Config"（那还是复制），而是**公共的 `AssistantPublishService` 一份**：应用就绪后遍历全部 `AssistantDefinition` Bean，把每条线的声明 POST 给平台注册端点。同一时刻把步骤 3 的 `resolveSystemPrompt` switch **整体替换**为"从注册表取"——da 提示词的数据源从 ChatService 代码回归 `TrAssistantDefinition` 声明，**双份归一**：提示词从此是注册数据，改提示词不改平台代码（03 篇 controlplane / 07 篇灰度版本化都在这个收口上生长）。
+**为什么**：上一步手动 `curl` 注册能跑通，但"每条助手线上线都要人肉注册"就是烟囱病。注册制的回答不是"给每条线写一个自注册 Config"（那还是复制），而是**公共的 `AssistantPublishService` 一份**：应用就绪后遍历全部 `AssistantDefinition` Bean，把每条线的声明 POST 给平台注册端点。同时本步还是**契约的收网时刻**——前五步你将就了两处"明知是两份数据"：`resolveSystemPrompt` 的 switch 台词，和声明里缺席的人设字段。现在人设有了消费者（平台要按线取提示词），于是按"契约跟着需要长"的规矩，本步四件事顺着一条链走：**声明长出 systemPrompt 字段 → 自注册把它报上去 → 注册表存下并提供查询 → 编排删掉 switch 改从注册表念**。提示词的数据源从 ChatService 代码回归 `TrAssistantDefinition` 声明，**双份归一**：改提示词不改平台代码（03 篇 controlplane / 07 篇灰度版本化都在这个收口上生长）。
 
-`demo/demo05/assistant/service/AssistantPublishService.java`（公共自注册：所有线共用，新增线零改动）：
+**第一件事：契约长字段。** `demo/demo05/assistant/definition/AssistantDefinition.java` **整类替换为**（唯一改动 = record 头多一个字段）：
+
+```java
+package demo.demo05.assistant.definition;
+
+import java.util.List;
+
+/**
+ * 线声明契约：一条助手线"是什么"的数据。
+ * 设计意图：把"线与线的差异"压成纯数据，公共宿主对线的全部认知都来自这个 record，
+ * 新增助手线 = 新增一份声明，宿主代码零改动（开闭原则落在数据边界上）。
+ */
+// ★ 本步新增：systemPrompt 字段（步骤 2 版本只有 assistantId 与 tools 两个）——
+// 本步起平台按线取人设，这个字段终于有了消费者；步骤 2 时写它只会是个没人读的死字段
+public record AssistantDefinition(String assistantId, String systemPrompt, List<AssistantTool> tools) {
+
+    /**
+     * 线内一个工具：前三个字段是给模型和注册表看的"说明书"，
+     * executor 是真正干活的函数——只在业务包内被调用，不跨包传输（跨包只传说明书）。
+     */
+    public record AssistantTool(String toolId, String description, String inputSchema,
+                           ToolExecutor executor) {}
+
+    /**
+     * 执行器函数接口：入参是模型生成的 arguments JSON，返回结果 JSON 字符串。
+     * 用函数接口而不是类继承：声明类里一个方法引用就能当一个工具，零样板。
+     */
+    @FunctionalInterface
+    public interface ToolExecutor {
+        String execute(String arguments);
+    }
+}
+```
+
+record 加字段会连带改所有构造调用——目前全工程只有 travel 一个声明 Bean。**第二件事：travel 声明补上人设实参**。`demo/demo05/assistant/definition/TrAssistantDefinition.java` 的 `travelLine` 方法**整方法替换为**（方法体其余部分与步骤 2 一致）：
+
+```java
+    /** travel 线声明 Bean：宿主 AssistantToolService 收集所有 AssistantDefinition Bean 组成全量线表。 */
+    @Bean
+    public AssistantDefinition travelLine(ObjectMapper mapper) {
+        return new AssistantDefinition(
+                "travel",
+                // ★ 本步新增：第二实参 systemPrompt（步骤 2 版本此处只有线名与工具两个实参）——
+                // 人设随声明注册上报，平台对话按线取用；改文案只改这里，不再动平台代码
+                "你是旅游助手，只执行只读 SQL 查询并解释结果。",
+                List.of(new AssistantDefinition.AssistantTool(
+                        // 工具名会原样作为 tools[].function.name 发给供应商 API，
+                        // 供应商校验 ^[a-zA-Z0-9_-]+$——禁止点号，层级用中划线
+                        "attraction-search",
+                        "对个人景点库执行只读 SQL 查询，返回结果行。仅支持 SELECT，禁止写操作。",
+                        // Schema 由 record 序列化生成，与线格式永远同源
+                        JsonSchemas.object(mapper, Map.of("sql", new JsonSchemas.Prop("string")),
+                                List.of("sql")),
+                        // 执行器用方法引用挂接：声明与实现同文件，一眼看完一条线
+                        this::sqlQuery)));
+    }
+```
+
+**第三件事：自注册把人设报上去**。`demo/demo05/assistant/service/AssistantPublishService.java`（公共自注册：所有线共用，新增线零改动）：
 
 ```java
 package demo.demo05.assistant.service;
@@ -1316,7 +1385,7 @@ public class AssistantPublishService {
     // 注入全部线声明 Bean：Spring 的 List 注入就是单体里的"服务发现"
     public AssistantPublishService(ToolhubClient toolhub, List<AssistantDefinition> assistants) {
         this.toolhub = toolhub;
-        this.assistants = lines;
+        this.assistants = assistants;
     }
 
     // ★ 时序关键：用 ApplicationReadyEvent 而不是 @PostConstruct——装配期 Netty 还没监听 8081，
@@ -1329,6 +1398,8 @@ public class AssistantPublishService {
             // 换接口方法调用（URL/方法收进 ToolhubClient 注解）
             toolhub.register(Map.of(
                     "assistantLine", assistant.assistantId(),
+                    // ★ 本步新增：人设条目（步骤 5 版本载荷只有 assistantLine 与 tools 两样）——
+                    // 声明里刚长出的 systemPrompt 从这里上报给平台
                     "systemPrompt", assistant.systemPrompt(),
                     "tools", assistant.tools().stream()
                             .map(t -> Map.of("name", t.toolId(),
@@ -1398,7 +1469,129 @@ public class ToolhubClientConfig {
 }
 ```
 
-自动注册上岗之外，另一头同步收口：编排不再背诵 travel 线台词（switch 硬编码删除），念的每句人设都来自注册表的声明——提示词从代码回归数据。
+**第四件事：注册端点收下人设**。在 `demo/demo05/platform/controller/ToolhubController.java` **整类替换为**（`RegisterRequest` 增加 `systemPrompt` 字段并透传；其余与步骤 5 一致）：
+
+```java
+package demo.demo05.platform.controller;
+
+import demo.demo05.platform.service.ToolRegistryService;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/demo05/toolhub")
+public class ToolhubController {
+
+    private final ToolRegistryService registry;
+
+    public ToolhubController(ToolRegistryService registry) {
+        this.registry = registry;
+    }
+
+    // ★ 本步修改：RegisterRequest 增加第 2 个字段 systemPrompt（步骤 5 版本只有 assistantLine 与 tools）——
+    // 声明长出人设后，注册载荷跟着长：契约是两边的，只改一头另一头就 400
+    public record RegisterRequest(String assistantLine, String systemPrompt,
+                                  List<ToolRegistryService.ToolSpec> tools) {}
+
+    @PostMapping("/register")
+    public Map<String, String> register(@RequestBody RegisterRequest req) {
+        // 覆盖式注册（注册表先删后加）：重启重复上线幂等，不堆积脏数据
+        // ★ 本步修改：转发补上 req.systemPrompt()（步骤 5 版本只传 assistantLine 与 tools）
+        registry.register(req.assistantLine(), req.systemPrompt(), req.tools());
+        return Map.of("status", "registered", "assistant", req.assistantLine());
+    }
+
+    /** 查询端点：注册表内容接口可观察（验证自注册是否成功的出口）。 */
+    @GetMapping("/tools")
+    public Map<String, List<String>> tools() {
+        return registry.registeredToolNames();
+    }
+}
+```
+
+**第五件事：注册表存下人设并提供查询**。在 `demo/demo05/platform/service/ToolRegistryService.java` **整类替换为**（`Registration` 加 `systemPrompt`、`register` 加参、新增 `resolveSystemPrompt` 查询方法；其余与步骤 5 一致）：
+
+```java
+package demo.demo05.platform.service;
+
+import demo.demo05.platform.client.AssistantToolClient;
+import demo.demo05.platform.callback.RemoteToolCallback;
+
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/** 线注册表：助手线（经注册端点）→ 线声明（线名 + 人设 + 工具描述）；按线解析工具与人设。 */
+@Service
+public class ToolRegistryService {
+
+    /** 工具描述（跨包能传的三样东西：名字、描述、入参 Schema）。 */
+    public record ToolSpec(String name, String description, String inputSchema) {}
+
+    // ★ 本步修改：Registration 增加第 2 个字段 systemPrompt（步骤 5 版本只有 assistantLine 与 tools）——
+    // 至此"线是什么"在平台侧的唯一事实源齐了：线名 + 人设 + 工具集
+    private record Registration(String assistantLine, String systemPrompt, List<ToolSpec> tools) {}
+
+    // CopyOnWriteArrayList：注册是极低频写、resolve/resolveSystemPrompt 是每请求读——写时复制让读无锁
+    private final List<Registration> registrations = new CopyOnWriteArrayList<>();
+
+    private final AssistantToolClient toolClient;
+
+    public ToolRegistryService(AssistantToolClient toolClient) {
+        this.toolClient = toolClient;
+    }
+
+    // ★ 本步修改：register 签名增加第 2 参 systemPrompt 并存入条目（步骤 5 版本无此参）
+    public void register(String assistantLine, String systemPrompt, List<ToolSpec> tools) {
+        // 先删后加：同一线重复注册覆盖旧条目——重启/重复上线不会堆积脏数据
+        registrations.removeIf(r -> r.assistantLine().equals(assistantLine));
+        registrations.add(new Registration(assistantLine, systemPrompt, tools));
+    }
+
+    // ★ 本步新增：按线取系统提示词——ChatService 的 switch 台词在本篇终于有了正式替代
+    public String resolveSystemPrompt(String assistantLine) {
+        return registrations.stream()
+                .filter(r -> r.assistantLine().equals(assistantLine))
+                .findFirst()
+                .map(Registration::systemPrompt)
+                // 线没注册时给通用兜底：对话可用但无线特色——比 500 更合理的降级
+                .orElse("你是通用助手。");
+    }
+
+    /** 按助手线 + 声明的工具名过滤，产出真正可执行的远程回调。 */
+    public List<ToolCallback> resolve(String assistantLine, List<String> requestedTools) {
+        // 双重过滤即"声明即边界"：线不匹配/名字没在请求里声明，都不进模型视野——
+        // 未授权工具对模型是"不存在"，而不是"存在但被拒"（不给她诱惑）
+        return registrations.stream()
+                .filter(r -> r.assistantLine().equals(assistantLine))
+                .flatMap(r -> r.tools().stream())
+                .filter(spec -> requestedTools.contains(spec.name()))
+                .map(spec -> (ToolCallback) new RemoteToolCallback(assistantLine, spec, toolClient))
+                .toList();
+    }
+
+    /** 查询已注册的全部线:工具名（管理端点用，验证注册是否成功）。 */
+    public Map<String, List<String>> registeredToolNames() {
+        // distinct 去重兜底：覆盖式注册后理论上无重复，保留 distinct 让展示永远稳定
+        return Map.of("assistants", registrations.stream()
+                .flatMap(r -> r.tools().stream().map(spec -> r.assistantLine() + ":" + spec.name()))
+                .distinct()
+                .toList());
+    }
+}
+```
+
+自动注册与人设收口都就位，最后一刀：编排不再背诵 travel 线台词（switch 硬编码删除），念的每句人设都来自注册表的声明——提示词从代码回归数据。
 
 在 `demo/demo05/platform/service/ChatService.java` 把 `resolveSystemPrompt` 方法**整方法替换为**（复用步骤 5 已注入的 `toolRegistry` 字段——注册表依赖早就到位，本步零新增字段、构造器零改动；switch 硬编码就此删除，提示词回归注册数据）：
 
@@ -1420,15 +1613,15 @@ public class ToolhubClientConfig {
 # 重启后不要手动 curl register，直接：
 curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出：
-# {"lines":["da:attraction-search"]}
+# {"assistants":["travel:attraction-search"]}
 
 # 提示词收口的行为证据：da 对话的自我介绍应体现数据分析助手角色（提示词来自 TrAssistantDefinition 注册）
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","sessionId":"s-r2","userId":"u1","message":"用一句话介绍你自己","enabledTools":[]}'
+  -d '{"assistantLine":"travel","sessionId":"s-r2","message":"用一句话介绍你自己","enabledTools":[]}'
 # 预期：delta 内容是"数据分析助手"角色描述；把 assistantLine 换成未注册的 "xx" 再问，应答"通用助手"（兜底降级）
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","sessionId":"s-r2b","userId":"u1","message":"查一下评分 4.5 以上的景点","enabledTools":["attraction-search"]}' | grep -c 浅草寺
+  -d '{"assistantLine":"travel","sessionId":"s-r2b","message":"查一下评分 4.5 以上的景点","enabledTools":["attraction-search"]}' | grep -c 浅草寺
 # 预期输出：1
 ```
 
@@ -1498,15 +1691,15 @@ public class GeAssistantDefinition {
 ```bash
 # da 的对话请求 cs 的工具 → 注册表解析不出，模型侧看不到
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"travel","sessionId":"s-x","userId":"u1","message":"帮我建一条待办","enabledTools":["todo-create"]}'
+  -d '{"assistantLine":"travel","sessionId":"s-x","message":"帮我建一条待办","enabledTools":["todo-create"]}'
 # 预期：输出中没有 ticket- 开头的待办号（模型无工具可用，只能口头说明）
 
 curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出（cs 自注册也生效了）：
-# {"lines":["da:attraction-search","cs:todo-create"]}
+# {"assistants":["travel:attraction-search","general:todo-create"]}
 ```
 
-失败排查：`/toolhub/tools` 缺 `cs:todo-create` → 重启没执行（自注册挂在 `ApplicationReadyEvent`，回看步骤 6 的时序坑）；da 侧输出里出现了 `ticket-` 待办号 → 不应发生（`resolve` 双重过滤失效，回查步骤 5 的按线过滤逻辑）。
+失败排查：`/toolhub/tools` 缺 `general:todo-create` → 重启没执行（自注册挂在 `ApplicationReadyEvent`，回看步骤 6 的时序坑）；travel 侧输出里出现了 `todo-` 待办号 → 不应发生（`resolve` 双重过滤失效，回查步骤 5 的按线过滤逻辑）。
 
 ---
 
@@ -1549,7 +1742,7 @@ public class RdAssistantDefinition {
                 List.of(new AssistantDefinition.AssistantTool(
                         "book-search",
                         "在个人书摘笔记库中检索与关键词相关的段落。",
-                        // Schema 由 record 序列化生成，与线格式永远同源（同 da/general 线）
+                        // Schema 由 record 序列化生成，与线格式永远同源（同 travel/general 线）
                         JsonSchemas.object(MAPPER,
                                 Map.of("keyword", new JsonSchemas.Prop("string")),
                                 List.of("keyword")),
@@ -1585,19 +1778,19 @@ public class RdAssistantDefinition {
 
 ```bash
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"general","sessionId":"s8-cs","userId":"u1","message":"帮我建一条待办，描述：系统闪退","enabledTools":["todo-create"]}'
+  -d '{"assistantLine":"general","sessionId":"s8-cs","message":"帮我建一条待办，描述：系统闪退","enabledTools":["todo-create"]}'
 # 预期：出现 ticket- 开头的待办号
 
 curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: application/json" \
-  -d '{"assistantLine":"reading","sessionId":"s8-km","userId":"u1","message":"帮我找一下关于向量数据库的文档","enabledTools":["book-search"]}'
+  -d '{"assistantLine":"reading","sessionId":"s8-km","message":"帮我找一下关于向量数据库的文档","enabledTools":["book-search"]}'
 # 预期：出现"命中内部文档"字样（book-search 经 HTTP 回调执行）
 
 curl http://localhost:8081/demo05/toolhub/tools
 # 预期输出：
-# {"lines":["da:attraction-search","cs:todo-create","km:book-search"]}
+# {"assistants":["travel:attraction-search","general:todo-create","reading:book-search"]}
 ```
 
-失败排查：`/toolhub/tools` 缺 `km:book-search` → 声明 Bean 没被扫到或重启自注册没跑（对照步骤 7 排查）；km 对话无"命中"字样 → `enabledTools` 漏传或与声明的工具名/Schema 不一致（不一致会被静默过滤——声明即边界，回查五处替换是否逐处对上）。
+失败排查：`/toolhub/tools` 缺 `reading:book-search` → 声明 Bean 没被扫到或重启自注册没跑（对照步骤 7 排查）；reading 对话无"命中"字样 → `enabledTools` 漏传或与声明的工具名/Schema 不一致（不一致会被静默过滤——声明即边界，回查五处替换是否逐处对上）。
 
 ---
 
@@ -1611,12 +1804,12 @@ curl http://localhost:8081/demo05/toolhub/tools
 
 ```bash
 curl http://localhost:8081/demo05/toolhub/tools
-# 预期输出：{"lines":["da:attraction-search","cs:todo-create","km:book-search"]}
+# 预期输出：{"assistants":["travel:attraction-search","general:todo-create","reading:book-search"]}
 
 for line in da cs km; do
   curl -s -o /dev/null -w "%{http_code} " -X POST "http://localhost:8081/demo05/chat" \
     -H "Content-Type: application/json" \
-    -d "{\"assistantLine\":\"$line\",\"sessionId\":\"smoke\",\"userId\":\"u1\",\"message\":\"hi\",\"enabledTools\":[]}"
+    -d "{\"assistantLine\":\"$line\",\"sessionId\":\"smoke\",\"message\":\"hi\",\"enabledTools\":[]}"
 done; echo
 # 预期输出：200 200 200
 ```
@@ -1643,11 +1836,11 @@ done; echo
 | # | 验收项 | 标准 |
 |---|--------|------|
 | 1 | 三条助手线可用 | `/demo05/chat` 以 travel/general/reading 各连发 3 轮全部 SSE 正常（步骤 3/8 验证） |
-| 2 | 记忆与隔离 | 同 sessionId 二轮追问记得；`da:` 与 `cs:` 键互不可见（步骤 4） |
+| 2 | 记忆与隔离 | 同 sessionId 二轮追问记得；`travel:` 与 `general:` 键互不可见（步骤 4） |
 | 3 | 工具与过滤 | 声明即边界：未声明工具 0 次出现在模型侧；跨线工具不可见（步骤 5/7） |
 | 4 | 自注册与提示词收口 | 重启后 `/demo05/toolhub/tools` 显示三条助手线工具，无手动注册；提示词由声明类经注册下发（switch 已删，步骤 6/9） |
 | 5 | 依赖规则 | 三条助手线冒烟 200×3 + 人工核对清单过（步骤 9） |
-| 6 | 注册制红利 | 新增一条线的改动 = 一个声明类文件（步骤 7/8 实证：cs/km 上线零宿主/平台改动） |
+| 6 | 注册制红利 | 新增一条线的改动 = 一个声明类文件（步骤 7/8 实证：general/reading 上线零宿主/平台改动） |
 | 7 | 部署形态 | 单 jar 单进程、8081、两段式配置（步骤 1） |
 
 ## 5. v1 的痛点（演进的真实驱动力）
@@ -1682,6 +1875,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-02 零提前整改（用户裁定「当下需要什么写什么，读者体验优先」）：① AssistantDefinition 步 2 缩为最小契约（线名+工具清单），systemPrompt 步 6 五段式收口（声明长字段→travel 补实参→publish 载荷→注册端点/注册表→ChatService 删 switch），每段 ★ 标注；② ChatRequest 契约增量演化：步 3 只 assistantLine+message（新增「契约生长图」Mermaid 预告两个契约的生长路径），sessionId 步 4 增、enabledTools 步 5 增、userId 全篇移除（06 篇随配额归因引入）；③ 步 5 注册载荷/注册表去 systemPrompt（resolveSystemPrompt 方法移至步 6）；④ 注册响应键 lines→assistants；⑤ 全部 curl 同步（去 userId 等）。技术层零回退：类结构/依赖注入形态/验证步骤不变，仅字段出现时机与载荷形态随消费点重排。
 - 2026-10-02 场景整体重写（批 1b，用户裁定「个人开发者的对话机器人平台」）：§1.3 战前推演章重写为「开工推演：三个脚本合并进一个工程」（角色对照表/核心转念/全景图全量白话化）；三条业务线→三条助手线 travel/reading/general（Tr/Ge/Rd 前缀）；工具 sql-query/ticket-create/doc-search→attraction-search/todo-create/book-search；示意数据 sales 表+2026-07 销售额→attractions 表+评分 4.5 景点查询、工单号 TK→待办号 todo、内部文档→个人书摘笔记；全部步骤锚点句/考考句/五症状章/收官三件套白话直叙化；curl 与预期输出随场景自洽。技术层零回退：代码块结构/★标注/curl 形态/验证步骤/验收表结构原样。
 - 2026-10-01 跨包通信 @HttpExchange 化（2026-10-01 用户裁定"微服务之间交互一律 httpexchange，不要方法引用/手写调用链"，API 经 javap 实证 spring-web 7.0.8）：① 步骤 5 新增 `platform/client/AssistantToolClient.java`（@PostExchange 声明式接口）+ `platform/config/ToolClientConfig.java`（RestClientAdapter + HttpServiceProxyFactory 装配）；`RemoteToolCallback` 内联 RestClient 删除改注客户端（字段/构造器/call 方法体带 ★ 修改）；`ToolRegistryService` 构造器注入客户端并传导给回调（★）。② 步骤 6 新增 `assistant/client/ToolhubClient.java` + `assistant/config/ToolhubClientConfig.java`（同步启动线程走 RestClientAdapter）；`AssistantPublishService` 内联 RestClient 删除改注客户端（★）。③ §1 结构总览树补 4 个新文件行。curl/预期输出/验证步骤零变更。
 
