@@ -3,6 +3,7 @@ package demo.demo05.platform.service;
 import demo.demo05.platform.common.content.AgentEvent;
 import demo.demo05.platform.common.content.TokenDelta;
 import demo.demo05.platform.common.utils.MemoryUtils;
+import learn.learn05.tools.TimeTools;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -25,6 +26,7 @@ public class ChatService {
         return client.prompt()
                 .advisors(advisor -> advisor.advisors(MessageChatMemoryAdvisor.builder(memory).build())
                         .param(ChatMemory.CONVERSATION_ID, MemoryUtils.getSessionKey(assistantLine, sessionId)))
+                .tools(new TimeTools())
                 .system(system)
                 .user(message)
                 .stream()
