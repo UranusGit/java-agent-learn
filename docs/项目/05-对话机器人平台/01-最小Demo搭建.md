@@ -4,7 +4,7 @@
 >
 > **本篇的两条主线**：① **声明式工具**——工具用 Spring AI 2.0 官方的 `@Tool` 注解直接定义（名字/描述/入参 Schema 框架自动产出），业务代码不手摇 `ToolCallback`；**01 写下的每个工具类，04 篇工具服务化时原样搬进 toolhub 工具组，只搬家、不重写**——本篇不写任何"做到一半就要扔"的过渡代码。② **按线装配**——每条助手线 = 一份线声明 Bean（线名 + 人设 + 工具清单），平台只认装配数据：加一条线 = 加一份装配，平台代码零改动。
 >
-> **本篇组织 = 步骤流**：7 步，专注约 25 分钟。每步一小段代码（≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现。动笔前建议先读 §1.3 的开工推演——7 个步骤里的每个类，都在那段故事里有自己的角色；再扫一眼 §1.4 的两张图，全篇接口与数据流转一次看清。
+> **本篇组织 = 步骤流**：7 步，专注约 25 分钟。每步一小段代码（≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出）。**抄完一步、跑一步、看到效果，再进下一步**。所有类只在被使用的步骤出现。动笔前建议先读 §1.3 的开工推演——7 个步骤里的每个类，都在那段故事里有自己的角色；再扫一眼 §1.4 的三张图，全篇接口与数据流转一次看清。
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/01-微服务拆分与Agent部署 §模块化单体]、[教程 00-基础与核心/01-Spring-AI框架入门]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 00-基础与核心/03-工具调用]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
@@ -146,7 +146,7 @@ flowchart LR
 
 ### 1.4 本篇接口与数据流转全景（开工前先扫一眼）
 
-§1.3 那张图讲的是"这间厂房里谁是谁"。这一节两张图讲的是开工前你最想先知道的两件事：**对外的接口长什么样**、**数据在组件之间怎么流转、每一跳传的是什么**。写到哪一步都可以回来对一眼。
+§1.3 那张图讲的是"这间厂房里谁是谁"。这一节三张图讲的是开工前你最想先知道的几件事：**对外的接口长什么样**、**数据在组件之间怎么流转、每一跳传的是什么**、**一次请求走完全程时这份数据自己怎么一路变形**（从终端敲下的那行 JSON，到模型看得见的 `tools[].function`，再到终端上一帧帧打印出来的字）。写到哪一步都可以回来对一眼。
 
 **图 ① 接口时序图**——谁在什么顺序跟谁说话，每个接口的入参出参是什么：
 
@@ -291,7 +291,69 @@ flowchart TB
 - **每个节点就是一次调用**：节点只写三样——**服务名（类名）· 方法名（入参）· `→` 返回值**（HTTP 端点写成 `方法 + 路径`）。注解参数、配置值、字段注释这些细节不占节点，节点只回答"谁被调、传什么、回什么"；要看实现细节，回到对应步骤的代码块。对着连线读，整条链路就是一次请求的调用树。
 - **虚线两类**：装配期（`@Tool` 方法 → ToolCallback、三张线卡 Bean 入盒）与痛点因果（三处疼各自逼出哪个组件）——它们都是一次性产物，运行期只读不写。
 
-**一问自查**：一次对话里 `ToolRegistryService` 被问了两次，分别问什么？（答不上 → 回看图 ① 阶段 ② 的两条 `resolve*` 往返）
+**图 ③ 单次请求数据形态演化链** —— 图 ① 答"谁跟谁在什么顺序说话"，图 ② 答"组件与组件怎么连"（那是一张**结构图**，含装配期与痛点因果）。这张答最后一件、也是排查问题时最常用的一件：**同一份数据自己怎么一路变形**。样例取步骤 5 验证 ② 那次真实请求（travel 线点 `attraction-search` 查北京，**有工具调用的一轮最完整**），从终端发出到终端打印，数据途中每一次改名、每一个字段的来处，都写在节点里和连线上——**节点 = 一次调用（谁 · 方法(入参) → 返回什么），连线 = 这一跳交出去的数据此刻长什么样**。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 340, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart TB
+    CON1(["终端（前端 · console 风格）<br/>curl -N POST /demo05/chat<br/>assistantLine=travel · sessionId=s-attr<br/>message=查一下北京的热门景点<br/>enabledTools=[attraction-search]"])
+
+    CC["① 入站 · ChatController.chat(<br/>@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+    REQ["ChatRequest（record）<br/>assistantLine · message<br/>· sessionId · enabledTools"]
+    CS["② 组装 · ChatService.chat(<br/>assistantLine, message, sessionId,<br/>enabledTools)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+
+    RS["ToolRegistryService.resolveSystemPrompt(travel)<br/>→ String 人设台词"]
+    RT["ToolRegistryService.resolveTools(travel, 点单)<br/>→ List⟨ToolCallback⟩<br/>本线声明 ∩ 点单"]
+    MU["MemoryUtils.getSessionKey(travel, s-attr)<br/>→ String「travel:s-attr」"]
+    AD["MessageChatMemoryAdvisor（显式挂载）<br/>按 CONVERSATION_ID 读历史<br/>→ List⟨Message⟩（首轮为空）"]
+
+    G["ChatClient.prompt().system(人设)<br/>.toolCallbacks(回调).user(话).stream()<br/>→ Flux⟨String⟩ 增量 token"]
+
+    LLM["③ 出站与工具回环 · DeepSeek<br/>POST /chat/completions<br/>请求体：messages + tools[].function<br/>→ 工具调用意图 / SSE 增量 chunk"]
+    F["Spring AI 工具框架（MethodToolCallback）<br/>arguments JSON → 反序列化 → 反射调用"]
+    AT["AttractionTools.searchAttractions(city)<br/>→ String 示意 JSON"]
+
+    M1["④ 流式回程 · .map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩"]
+    M2[".concatWithValues(new Done())<br/>→ 流末尾补 Done()"]
+    M3[".map(event → ServerSentEvent.builder()<br/>.data(event).build())<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+    CON2(["终端（前端 · console）<br/>curl -N 收帧 → 逐行打印<br/>delta 行逐段显示，末行空对象收尾"])
+
+    AD2["MessageChatMemoryAdvisor 收流回写<br/>memory.add(「travel:s-attr」,<br/>本轮 user + assistant 两条)"]
+
+    CON1 -->|"HTTP 报文（JSON 文本）"| CC
+    CC -. "Jackson 反序列化" .-> REQ
+    CC -->|"四个 getter 拆包成四参"| CS
+    CS -->|"lineId=travel"| RS
+    CS -->|"lineId=travel · 点单<br/>[attraction-search]"| RT
+    CS -->|"travel + s-attr"| MU
+    RS -->|"人设 String"| G
+    RT -->|"1 个 ToolCallback"| G
+    MU -->|"「travel:s-attr」"| G
+    AD -->|"历史消息"| G
+    G <-->|"去：messages<br/>+ tools[].function<br/>回：SSE chunk 增量"| LLM
+    LLM -->|"tool_calls：<br/>attraction-search<br/>(city=北京)"| F
+    F -->|"反射执行<br/>searchAttractions(北京)"| AT
+    AT -->|"示意 JSON 字符串"| LLM
+    G -->|"Flux⟨String⟩ 增量 token"| M1
+    M1 -->|"TokenDelta(delta=…)"| M2
+    M2 -->|"末尾多一个 Done()"| M3
+    M3 -->|"data:{delta:…} 逐帧"| CON2
+    M2 -. "流正常结束" .-> AD2
+
+    style CC fill:#f7f9f4
+    style CS fill:#f7f9f4
+    style LLM fill:#fdf6e8
+    style M1 fill:#eef3fb
+    style G fill:#eef3fb
+```
+
+顺着线读一遍，就是一次请求的完整生命。抓三处：
+
+- **数据每过一手都换个形状**（这张图与图 ② 最大的不同）：`HTTP 报文`（JSON 文本）→ `ChatRequest` 四字段 → 四个 `String`/`List` 参数 → 人设 `String` + 1 个 `ToolCallback` + 会话键 `「travel:s-attr」` → 出站 `messages + tools[].function` → 模型回的 `tool_calls` → 反射进方法的**实参** `(city=北京)` → 工具吐的示意 JSON → 回填的 tool 消息 → `TokenDelta` → SSE 帧 → 终端上一行打印。排查问题时你就是顺着这条链找"数据在哪一手变了样"——这张图的价值不在"有哪些类"。
+- **三处回环**：模型 ⇄ 工具（同一请求内可连走好几轮）；ChatClient ⇄ 模型（流式增量是一小段一小段回来的）；流正常结束后 advisor 把本轮 user + assistant 两条写回 `travel:s-attr` 格——下一轮同一会话再问，历史正是从标注"首轮为空"的那个位置读回来的。
+- **装配期的三条查表长在主线里**：`resolveSystemPrompt` / `resolveTools` / `getSessionKey` 不是"开工前的准备"，它们是这次请求的必经一手——这也是为什么一次对话里 `ToolRegistryService` 会被问两次。
+
+**一问自查**：① 一次对话里 `ToolRegistryService` 被问了两次，分别问什么？（答不上 → 回看图 ① 阶段 ② 的两条 `resolve*` 往返）② 顺着图 ③ 数一遍，从终端那行 JSON 到终端那行打印，数据一共换了几次形状？（数不清 → 逐条读连线标签）
 
 
 ## 2. 动手前：工程基线确认（2 分钟）
@@ -1064,8 +1126,7 @@ import org.springframework.stereotype.Service;
  * 04 篇工具服务化时，本类演进出注册中心语义（目录/权限/远程执行），类名与位置不变。
  */
 @Service
-public class ToolRegistryService 
-./
+public class ToolRegistryService {
     // 线表不可变：线 Bean 装配期全部就位，运行期只读（并发安全）
     private final Map<String, AssistantLine> lines;
 
@@ -1515,6 +1576,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-03 新增「图 ③ 单次请求数据形态演化链」（用户指令「还有一个流程图需要补充……这个图是一个请求的整个生命周期，这个请求经过了什么服务，这个数据在整个服务内部是怎么流转的，经过什么怎么转换的，直到请求返回给前端，前端的得到之后渲染位置，前端统一为 console 风格……我要在连接线和节点内部看到数据是怎么变化的，一个方法进去一个方法出来，肯定有一条线连接的」）：§1.4 增第三张图（图① 时序 / 图② 结构 / **图③ 数据轨迹**），取**带工具调用的一轮**（travel 线点 `attraction-search` 查北京）为样例——终端 JSON → HTTP 报文 → `ChatRequest` 四字段 → 四参 → 三条查表（人设 String / 1 个 ToolCallback / 会话键 `「travel:s-attr」`）→ ChatClient 组装 → 出站 `messages + tools[].function` → `tool_calls` → 反射进方法**实参** `(city=北京)` → 示意 JSON → 回填 tool 消息 → 续生成 → SSE chunk → `TokenDelta` → `Done` → SSE 帧 → 终端逐行打印；含**三处回环**（模型⇄工具、ChatClient⇄模型、流结束后 advisor 写回记忆格）与「收流回写」独立节点。口径：**节点 = 一次调用（谁 · 方法(入参) → 返回什么），连线 = 这一跳交出去的数据此刻长什么样**——与图 ② 的分工是"结构图 vs 数据轨迹图"。四条阶段前缀（① 入站 ② 组装 ③ 出站与工具回环 ④ 流式回程）直接写在各段首个节点上。**定稿 1570×1488，0 重叠 / 0 游离**（比图 ② 的 2454 窄 36%，同样窗宽下字号更大）。**三条实战教训（后续篇目复用）**：① **别再想用 `subgraph` 给数据分阶段**——TB 方向 + 顶部入线时 cluster 标题必被框内首节点压住；改用空节点做顶部留白更糟，宽度从 1747 **暴涨到 3909**（dagre 布局被空节点带崩）；正解是**阶段名直接写进各段首节点**、靠底色分段。② **长连线标签要在自然边界手工 `<br/>` 断行**——mermaid 自动折行会在 `attraction-search(city=北京)`、`ChatController.chat(@RequestBody` 这类**标识符/方法签名内部**断开。③ **同一对节点间的往返合并成一条 `<-->` 双向边 +「去／回」标签**，一步消掉两条平行边的标签互压（G ⇄ LLM 那处 57×17px）。**顺带修一处文档损坏**：步骤 5 `ToolRegistryService` 代码块的类声明花括号被写成了 `./`（读者照抄必编译失败），已改回 `{`——全 `docs/` 扫过，仅此一处。
 - 2026-10-02 图②继续拆并排 + 泛型转义纠错（用户裁定「这些不能不并排吗，不并排的话不就能窄一点」并圈出两处：痛点三×DeepSeek、application-demo05.yaml×LineController）：① **拆并排**——`CFGY ~~~ LC` 拆开配置文件与线卡控制器、`TT ~~~ AT ~~~ TD ~~~ BS` 拆开四个工具类、`RD ~~~ GE` 拆开两张线卡、`Q3` 的因果边由 `TR` 改指 `AL` 让痛点三归位左列；② **消最后一处相碰**——`AD → MU` 那条标签与 `⑤` 的标签反复相碰（39×8px），实测改为**无标签虚线** `AD -.-> MU`（`---` 实线亦可）后归零；③ **纠泛型转义**——上一版写的 `&amp;lt;` 在 Markdown 渲染路径下**多转义一层**（页面上显示成 `Flux&amp;lt;ServerSentEvent…`），改用**数学尖括号 `⟨ ⟩`**（U+27E8/27E9）：无需转义、任何渲染路径都对（`Flux⟨ServerSentEvent⟨AgentEvent⟩⟩`、`Map⟨String, List⟨String⟩⟩`）。**教训**：测转义必须在 `textContent` 注入路径下测（模拟 Markdown 读取），用 `innerHTML` 注入会绕过 Markdown 解析、给出错误的"正常"结论。**定稿 2454×2122**（较前版 3205×1714 窄 23%、较最初 3831×2770 窄 36%），27 节点、**0 重叠 / 0 游离**。
 - 2026-10-02 图②改为「调用粒度版」（用户裁定「节点很多细节其实是不需要的，只需要服务名、方法名、入参和返回值就够了，连接线就是数据流转和方法调用的前后因果」）：**节点标签全部重写**——只留 `服务名（类名）· 方法名(入参) → 返回值`（HTTP 端点写成 `方法 + 路径`），砍掉此前的步骤号、文件路径、注解参数（`@Tool(name=…)`/`@ToolParam`）、配置键值、教学性括注（「漏挂 = 每轮失忆且不报错」等）；签名逐一按篇内代码块核对（**不凭记忆**），并借此纠出两处与实际不符处：`MessageChatMemoryAdvisor` 是 `builder(memory).build()`（原写成 `advisor(memory)`）、`LineController` 的方法是 `lines()`（原漏写方法名）。**连线标签同步改成调用口径**（`chat(request)`、`resolveSystemPrompt / resolveTools`、`prompt().system().toolCallbacks().user().stream()`），只写传什么/回什么。**布局**：`U ~~~ Q1 ~~~ Q2 ~~~ Q3` 把三个痛点收进最左一列（原在最右、虚线横穿全图），`Q1` 的因果边落点由 `ChatConfig` 改指 `MemoryUtils` 以消标签相碰。**定稿 3205×1714**（比例 1.87 ≈ 16:9，面积 5.5M，较上一版 9.6M 小 43%），27 节点、**0 重叠 / 0 游离**。**技术要点（后续篇目复用）**：mermaid 节点里的 Java 泛型 `<>` 会被当 HTML 标签吞掉（`&lt;` 也无效），**必须写成 `&amp;lt;` / `&amp;gt;`**（实测 `Map&lt;String&gt;` 渲染成 `Map>`，`Map&amp;lt;String&amp;gt;` 才正确）。
 - 2026-10-02 图②按「并排节点竖排化」重排（用户裁定「宽度的是由节点个数撑起来的，有些节点可以往下放竖着放，这样就能减少宽度」）：实测确认**撑宽整图的是同一层并排的节点数，不是单个节点的宽度**——27 节点分 14 层，最宽层跨度仅 1059px，但总宽 3831px（各层在水平上互相错开）。三步处置：① **竖排三组无语义耦合的节点**（`TT ~~~ AT ~~~ TD ~~~ BS` 四个工具类、`R ~~~ LC`、`G ~~~ CEVT ~~~ AD`），三段叠加把宽度压到 2904（**-24%**）；② **行宽断行**——自定义断行器只在 ` · ` / `；，、：` / `.`（仅当前一字符是 `)`，即 Java 链式风格）/ ` + ` / `（` / `→` 这些自然边界断，**绝不在标识符、方法签名、文件路径内部断**，阈值 300px；同时 `wrappingWidth` 由 100 提到 320——原来 100 会让 mermaid 把中文长段在空格处乱折，把痛点/NEXT 节点压成细长条；③ **归零两检测**：SVG 包围盒两两相交消重叠（LC 落点由 `LC ~~~ R` 改为 `R ~~~ LC` 后重叠归零）、`path.flowchart-link` 反查游离节点。**定稿 2904×2818**（比例 1.03，近正方形；原 3831×2770 = 1.38），27 节点 / 24 个代码块细节一个未删，**0 重叠、0 游离节点**。**扫过的无效路径**（供 02-14 篇省事）：跨簇盲串 `~~~`（`CEVT~~~TT` / `LLM~~~GE` / `G~~~TR` / `Q3~~~BOOT~~~AT~~~TD~~~BS`）**全部变宽**——`~~~` 会打乱 dagre 的紧凑布局，只有对「同层且互不连接」的节点成组竖排才有效；单纯加大 `rankSpacing` / `nodeSpacing` 只增面积不降宽；`wrappingWidth` 压到 100 虽能再窄 13%，但会把节点挤成细长条（形态不可用）。
