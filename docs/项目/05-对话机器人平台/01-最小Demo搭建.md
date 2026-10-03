@@ -353,7 +353,7 @@ flowchart TB
 - **三处回环**：模型 ⇄ 工具（同一请求内可连走好几轮）；ChatClient ⇄ 模型（流式增量是一小段一小段回来的）；流正常结束后 advisor 把本轮 user + assistant 两条写回 `travel:s-attr` 格——下一轮同一会话再问，历史正是从标注"首轮为空"的那个位置读回来的。
 - **装配期的三条查表长在主线里**：`resolveSystemPrompt` / `resolveTools` / `getSessionKey` 不是"开工前的准备"，它们是这次请求的必经一手——这也是为什么一次对话里 `ToolRegistryService` 会被问两次。
 
-**接口的细节图不放在这里，跟着步骤走** —— 从 §3 步骤 2 起，**每一步的开头都会给出这个接口在当时那一步的完整数据流转图**：图随步骤一版版长出来（本步把上一版**整份拷贝**过来，加上本步的逻辑），**橙色块 = 本步新增或改动的部分**，上一步的橙色在下一步会被撤掉——所以你任何时候回看某一步的图，橙色都只表示"这一步动了什么"。开工前先看上面三张全景图就够了。
+**接口的细节图不放在这里，跟着步骤走** —— 从 §3 步骤 2 起，**每一步的开头都会给出这个接口在当时那一步的完整数据流转图**：图随步骤一版版长出来（本步把上一版**整份拷贝**过来，加上本步的逻辑），**橙色块 = 本步新增或改动的部分**，上一步的橙色在下一步会被撤掉——所以你任何时候回看某一步的图，橙色都只表示"这一步动了什么"。这六张图**口径与图 ③ 完全一致**（节点 = 一次调用、连线 = 这一跳交出去的数据此刻长什么样），是一张图从最简长到最全的六帧——**读到步骤 6，它就长成了上面图 ③ 的样子**。开工前先看上面三张全景图就够了。
 
 **一问自查**：① 一次对话里 `ToolRegistryService` 被问了两次，分别问什么？（答不上 → 回看图 ① 阶段 ② 的两条 `resolve*` 往返）② 顺着图 ③ 数一遍，从终端那行 JSON 到终端那行打印，数据一共换了几次形状？（数不清 → 逐条读连线标签）
 
@@ -1673,7 +1673,7 @@ flowchart LR
 ```mermaid
 %%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 340, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
-    CON1(["终端（前端 · console）<br/>curl -N POST /demo05/chat<br/>assistantLine=general · sessionId=s-time<br/>message=现在几点了？"])
+    CON1(["终端（前端 · console）<br/>curl -N POST /demo05/chat<br/>assistantLine=travel · sessionId=s-attr<br/>message=查一下北京的热门景点"])
 
     CC["① 入站 · ChatController<br/>◈ @RestController → Spring 扫包注册<br/>chat(@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
     REQ["ChatRequest（record 契约）<br/>◈ Jackson 按字段名反序列化产出<br/>assistantLine · message · sessionId"]
@@ -1681,7 +1681,7 @@ flowchart TB
 
     RS["ToolRegistryService.resolveSystemPrompt(travel)<br/>◈ @Service → Spring 扫包注册<br/>◈ 构造器收 List⟨AssistantLine⟩ 折成不可变线表<br/>→ String 人设台词"]
     RT["ToolRegistryService.resolveTools(travel, 点单)<br/>◈ 同上 · 本线声明 ∩ 点单<br/>→ List⟨ToolCallback⟩"]
-    MU["MemoryUtils.getSessionKey(assistantLine, sessionId)<br/>◈ 静态工具类 · 无 Bean<br/>→ String「general:s-time」"]
+    MU["MemoryUtils.getSessionKey(assistantLine, sessionId)<br/>◈ 静态工具类 · 无 Bean<br/>→ String「travel:s-attr」"]
     AD["MessageChatMemoryAdvisor（显式挂载）<br/>◈ 运行期 new：builder(memory).build()<br/>◈ memory 来自 @Bean ChatConfig.memory()<br/>按 CONVERSATION_ID 取历史<br/>→ List⟨Message⟩（上轮两条）"]
 
     G["ChatClient.prompt().system(人设)<br/>.toolCallbacks(回调).user(话).stream()<br/>◈ @Bean · ChatConfig.client() 装配<br/>→ Flux⟨String⟩ 增量 token"]
@@ -1692,9 +1692,9 @@ flowchart TB
     M2[".concatWithValues(new Done())<br/>.map(SSE 帧)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
     CON2(["终端（前端 · console）<br/>curl -N 收帧 → 逐行打印<br/>末行 data:{} 收尾"])
 
-    AD2["MessageChatMemoryAdvisor 收流回写<br/>memory.add(「general:s-time」, 本轮两条)"]
+    AD2["MessageChatMemoryAdvisor 收流回写<br/>memory.add(「travel:s-attr」, 本轮两条)"]
 
-    TT["TimeTools.getCurrentTime()<br/>◈ @Tool 声明 · 无入参（Schema 空对象）<br/>→ String 时间串"]
+    TT["AttractionTools.searchAttractions(city)<br/>◈ @Tool 声明 · travel 线 · city 必填<br/>→ String 景点 JSON"]
     F["Spring AI 工具框架（MethodToolCallback）<br/>◈ 框架内建 · 装配期从 @Tool 方法生成<br/>arguments JSON → 反序列化 → 反射调用"]
 
     subgraph CHG1["本步改动 · 线卡两张变三张"]
@@ -1711,20 +1711,20 @@ flowchart TB
     CON1 -->|"HTTP 报文（含 sessionId）"| CC
     CC -. "Jackson 反序列化" .-> REQ
     CC -->|"三个 getter 拆包成三参"| CS
-    CS -->|"lineId=general"| RS
-    CS -->|"lineId=general · 点单 [time-query]"| RT
+    CS -->|"lineId=travel"| RS
+    CS -->|"lineId=travel · 点单 [attraction-search]"| RT
     AL -. "装配期入盒" .-> RS
     AL -. "装配期入盒" .-> RT
-    CS -->|"general + s-time"| MU
+    CS -->|"travel + s-attr"| MU
     MU -->|"「general:s-time」"| AD
     RS -->|"人设 String"| G
     RT -->|"1 个 ToolCallback"| G
     AD -->|"历史消息"| G
     G <-->|"去：messages + tools[].function<br/>回：tool_calls / SSE chunk 增量"| LLM
-    LLM -->|"tool_calls：time-query()"| F
-    F -->|"反射执行 getCurrentTime()"| TT
-    TT -->|"时间串"| LLM
-    F -. "本线其他工具（未点单）" .-> TD
+    LLM -->|"tool_calls：attraction-search(city=北京)"| F
+    F -->|"反射执行 searchAttractions(city)"| TT
+    TT -->|"景点 JSON"| LLM
+    F -. "别线工具（不可见）" .-> TD
     F -. "别线工具（不可见）" .-> BS
     G -->|"Flux⟨String⟩"| M1
     M1 -->|"TokenDelta(delta=…)"| M2
@@ -1984,6 +1984,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-03 步骤 6 的图对齐图 ③ 那一轮（用户：「每个步骤前都要一点点补充，一点点加，**最后一点点演变成这个图**」）：v5 原取 general 线问时间，改为与图 ③ 同一轮——travel 线点 `attraction-search` 查北京（`s-attr` / `「travel:s-attr」` / `tool_calls：attraction-search(city=北京)` / `AttractionTools.searchAttractions(city)`），并把两件新工具的连线由"本线未点单"改注"别线工具（不可见）"；§1.4 那句补明**六张步骤图与图 ③ 同口径、是其逐版生长态**（读到步骤 6 即长成图 ③）。实测 1676×1763，0 重叠 / 0 游离。
 - 2026-10-03 补回「图 ③ 单次请求数据形态演化链」（用户：「这里里面的图 ③ ……为什么给我删掉了，补充回来」）：上一轮把 §1.4 收成"只留两张全景图"时误删了图 ③（`ce01d89` 引入的那张），现按原稿整段恢复（说明 + 图 + 读法段），§1.4 复归**三图并列**（① 接口时序 · ② 数据流转因果 · ③ 数据形态演化链）；同步把 §1.4 定位说明由"几组图"改回三图口径（并点明图 ③ 答的是"同一份数据自己怎么一路变形"），"接口细节图跟着步骤走"那句由"末尾"改为"**开头**"、"两张"改"三张"。口径重申：图 ③ 与各步骤接口图**同一口径**——节点 = 一次调用（谁 · 方法(入参) → 返回什么），连线 = 这一跳交出去的数据此刻长什么样；各步骤图即图 ③ 的**逐版生长态**（步骤 2 最简，一路加上记忆 / 工具 / 线卡盒，到步骤 6 长成完整轨迹）。
 - 2026-10-03 接口图改「橙块区域制」+ 下放到步骤开头（用户指令：「本步的接口图 放到步骤开头」「我说的底色是这种 subgraph ZONE[...] 这种功能类似的，不是说单节点的底色」）：① 六张图由**步骤末尾**移到**各步骤开头**（紧跟「步骤进度」行——读者点开步骤先见全貌、再读代码）；② 本步改动由**逐节点橙色填充**改为**橙色的 subgraph 区域块**：框住"本步新增/改动的那一整块"（v2 会话记忆三件套 / v3 工具链 / v4 线卡与线卡盒 / v5 线卡 + 两件新工具），块内节点统一上色、不再逐个标，且**不另加"平台进程"之类的外层大框**（那是照搬 00 篇 ZONE 的形态，用户明确否掉）；③ 配套技术：`subGraphTitleMargin` 消"簇标题被框内首节点压住"、入框边的标签缩短或移除（`CS --> MU`、`LLM --> F`）；④ 顺带对齐 v3/v4/v5 的 `MU --> AD` 边标签（原仍写旧键 `「travel:s-mem」`）。实测六张 0 重叠 / 0 游离；宽度 v1→v5 = 853→1164→1196→1386→1714（较原版 +3%~16%，是区域框的代价）。
 - 2026-10-03 接口图去标题化 + 节点回归数据流（用户两条指令：「本步的接口图 不准使用标题的形式」「我让你画的是数据流图，你给我画节点改了什么……你这完全就是偷懒」）：① 六处 `### 本步的接口图：…` 标题改普通正文行 `本步的接口图 —— …`；② **节点内一律不得出现"本步新增/修改"字样**——此前 v3 起的 `★ 本步 +.tools(new TimeTools())`、`★ 本步新增 · general 线的第二件工具` 等把"改动说明"当成了节点，撤掉后节点只留 `调用(入参) → 返回值` + `◈` 来源行，改动全部由**橙色底色**承担（读者要看到的是数据怎么走，不是一张改动清单）；③ 顺带纠三处数据自相矛盾——v3/v4/v5 的 `CON1` 写 general 线而边标签仍传 travel（`lineId=travel`/`「travel:s-mem」`），逐条对齐；④ v4 的实例由 "general 问时间" 改为 "travel 跑 `attraction-search`"（贴步骤 5 主题），v5 线卡节点改为**列三条线各自的工具清单**（travel：attraction-search / general：time-query·todo-create / reading：book-search），TD/BS 的连线由"直连模型"改走工具框架（`F -.->` 并标"未点单/不可见"）——数据怎么走，图上就得怎么连。实测六张 0 重叠 / 0 游离（v1→v5 宽 853→1001→1159→1339→1668）。
