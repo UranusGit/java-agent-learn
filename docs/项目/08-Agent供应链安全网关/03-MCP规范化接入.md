@@ -1047,7 +1047,7 @@ sequenceDiagram
 | 5 | 凭证隔离 | 门面调用链响应与台账无任何工具侧凭证 | 矩阵 #6；生产态抓包复核（§6.3） |
 | 6 | v1/v2 无回退 | 代理透明性、准入流水线、审计覆盖不变 | 步骤 5 重启回归 |
 
-**失败排查**：目录差异不成立 → `authorizationAllows` 过滤链断（回步骤 2）；防污染断言失败 → 漂移检测基准与目录来源不是同一份登记（`catalogFor` 必须从 `admission.list()` 派生）；生产态协议收紧后业务批量报错 → connections 配置键与登记表的 serverName 映射不一致。
+失败排查：目录差异不成立 → `authorizationAllows` 过滤链断（回步骤 2）；防污染断言失败 → 漂移检测基准与目录来源不是同一份登记（`catalogFor` 必须从 `admission.list()` 派生）；生产态协议收紧后业务批量报错 → connections 配置键与登记表的 serverName 映射不一致。
 
 ## 8. 本迭代的 ADR
 

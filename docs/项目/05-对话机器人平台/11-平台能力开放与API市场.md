@@ -534,7 +534,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/noth
 # 预期输出：404
 ```
 
-**失败排查**：①返回 404 而非 401 → 过滤器没被注册（`@Component` 缺失或启动类不在 `demo.demo05` 包根）；③返回 401 → `DEMO05_PARTNER_API_KEY` 与登记值不一致（config 种子读的是同名环境变量，须逐字一致）。剥头双保险：即使本过滤器漏剥，[06-多助手隔离与资源治理.md 步骤 2] 的 `CredentialNamespaceFilter`（`@Order(-200)`）也会剥——但本过滤器 order 数值更小（`HIGHEST_PRECEDENCE + 10`，先执行），`/demo05/open/**` 的脏头在最早的关口就已消失。
+失败排查：①返回 404 而非 401 → 过滤器没被注册（`@Component` 缺失或启动类不在 `demo.demo05` 包根）；③返回 401 → `DEMO05_PARTNER_API_KEY` 与登记值不一致（config 种子读的是同名环境变量，须逐字一致）。剥头双保险：即使本过滤器漏剥，[06-多助手隔离与资源治理.md 步骤 2] 的 `CredentialNamespaceFilter`（`@Order(-200)`）也会剥——但本过滤器 order 数值更小（`HIGHEST_PRECEDENCE + 10`，先执行），`/demo05/open/**` 的脏头在最早的关口就已消失。
 
 ---
 ### 步骤 2：能力目录——CapabilityCard 与市场货架（/demo05/open/catalog）
@@ -859,7 +859,7 @@ curl -s "http://localhost:8081/demo05/open/catalog" -H "X-Api-Key: ${DEMO05_PART
 # 预期输出：7 True
 ```
 
-**失败排查**：401 → 回查步骤 1（Key 与登记不一致）；缺某工具卡片 → `contains` 判定失败（该工具未在 [04-工具服务化与注册中心.md 步骤 1a] 注册种子里，先注册工具再上架）；`errorRate` 全 0 → `refreshStats` 种子漏注入。
+失败排查：401 → 回查步骤 1（Key 与登记不一致）；缺某工具卡片 → `contains` 判定失败（该工具未在 [04-工具服务化与注册中心.md 步骤 1a] 注册种子里，先注册工具再上架）；`errorRate` 全 0 → `refreshStats` 种子漏注入。
 
 ---
 ### 步骤 3：开放对话端点——双轨汇合的唯一数据路径
@@ -1233,7 +1233,7 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo05/o
 # 预期输出：403
 ```
 
-**失败排查**：③中伪造头生效（rc 线系统提示词出现）→ 内部头未被剥除（受信头纪律破坏，查 `ApiKeyAuthWebFilter` 剥除顺序是否在鉴权之前）；④返回 200 → 订阅校验漏做；③ 500 且日志有 401 回包 → `GATEWAY_ADMIN_KEY` 与 02 篇网关凭证端点校验值不一致（凭证交换被拒，逐字核对环境变量）；总耗时明显高于直连 `/demo05/chat` → 正常（首次调用含模型首 token 延迟，属模型侧而非网关侧）。
+失败排查：③中伪造头生效（rc 线系统提示词出现）→ 内部头未被剥除（受信头纪律破坏，查 `ApiKeyAuthWebFilter` 剥除顺序是否在鉴权之前）；④返回 200 → 订阅校验漏做；③ 500 且日志有 401 回包 → `GATEWAY_ADMIN_KEY` 与 02 篇网关凭证端点校验值不一致（凭证交换被拒，逐字核对环境变量）；总耗时明显高于直连 `/demo05/chat` → 正常（首次调用含模型首 token 延迟，属模型侧而非网关侧）。
 
 ---
 ### 步骤 4：开放凭证签发与自动续期（SDK 轨的地基）
@@ -1753,7 +1753,7 @@ unset DEMO05_RC_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=d
 # 演练后重新 export 并重启，恢复成功路径。
 ```
 
-**失败排查**：无「开放凭证已签发」且无 WARN → 装配没生效（`@Component`/`@EnableConfigurationProperties` 缺失或启动类不在 `demo.demo05` 包根）；签发一直失败但 rc 已登记 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`OpenCredentialService` 构造期直接启动失败，见不到 WARN）或与 02 篇网关不一致；日志报 401 → 换证请求的长期密钥与登记值不一致（环境变量逐字核对）。
+失败排查：无「开放凭证已签发」且无 WARN → 装配没生效（`@Component`/`@EnableConfigurationProperties` 缺失或启动类不在 `demo.demo05` 包根）；签发一直失败但 rc 已登记 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`OpenCredentialService` 构造期直接启动失败，见不到 WARN）或与 02 篇网关不一致；日志报 401 → 换证请求的长期密钥与登记值不一致（环境变量逐字核对）。
 
 ---
 ### 步骤 5：SDK 风格客户端门面——rc 线一天自助接入
@@ -2087,7 +2087,7 @@ unset DEMO05_RC_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=d
 # 演练后重新 export 并重启。
 ```
 
-**失败排查**：③目录校验失败 → 声明的能力 id 不在步骤 2 目录种子（命名不一致或未上架）；①报"尚无有效开放凭证" → 续期器构造期首签失败（查 `AccessorRegistry` 登记与环境变量）；会话无记忆 → 会话键没带接入方前缀（步骤 3 `forward` 的 `accessorId + ":" + sessionId`）。
+失败排查：③目录校验失败 → 声明的能力 id 不在步骤 2 目录种子（命名不一致或未上架）；①报"尚无有效开放凭证" → 续期器构造期首签失败（查 `AccessorRegistry` 登记与环境变量）；会话无记忆 → 会话键没带接入方前缀（步骤 3 `forward` 的 `accessorId + ":" + sessionId`）。
 
 ---
 ### 步骤 6：SLA 分级与市场治理面（SLA 参数 / 压力开关 / 密钥吊销）
@@ -2326,7 +2326,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
 # 演练后重启应用即恢复种子登记（config 种子重新注册）。
 ```
 
-**失败排查**：②金/银档也翻转 → `shouldDegradeTier`/`queuePriority` 的 switch 分支写反（金牌分支不得读压力开关）；④吊销后仍 200 → 摘除未生效或存在未失效缓存（学习态直查登记表无缓存，生产态注意密钥表的本地缓存 TTL）；吊销 Key 却想同时封 SDK 轨 → 双钥匙语义如此：`revokeApiKey` 只摘 API Key 哈希表，长期密钥轨的吊销是登记表整行摘除（生产态由 policy-service 密钥表下发生效）——两把钥匙、两条吊销路径。
+失败排查：②金/银档也翻转 → `shouldDegradeTier`/`queuePriority` 的 switch 分支写反（金牌分支不得读压力开关）；④吊销后仍 200 → 摘除未生效或存在未失效缓存（学习态直查登记表无缓存，生产态注意密钥表的本地缓存 TTL）；吊销 Key 却想同时封 SDK 轨 → 双钥匙语义如此：`revokeApiKey` 只摘 API Key 哈希表，长期密钥轨的吊销是登记表整行摘除（生产态由 policy-service 密钥表下发生效）——两把钥匙、两条吊销路径。
 
 ---
 ### 步骤 7：计费计量与评分闭环（市场运营的双引擎）
@@ -2469,7 +2469,7 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 # COUNT/TOTAL 出现增量 = rc 线（ns=rc，经开放凭证交换归因）的调用已按线落账——月度转账单 = 该计数 × agent.chat 价格线（千次调用 8.0）
 ```
 
-**失败排查**：①satisfaction 仍 4.2 → `recordFeedback` 没接到（透传链四处增量漏一处：目录实现→网关端点→SDK 门面→rc 端点，逐段 curl 定位）；点踩报 500「能力不在目录」→ capabilityId 与步骤 2 种子不一致（逐字核对）；③metrics 无 assistant_line:rc 标签 → 凭证交换的 `assistantLine` 不是 `mappedLine`（回查步骤 3 `issueInternalCredential`——计量 tag 源自凭证链注入的受信 ns）；对账差异大 → 价格线或档位映射错（回查步骤 2 种子与 [05-全链路可观测.md 步骤 5/6] 指标口径）。
+失败排查：①satisfaction 仍 4.2 → `recordFeedback` 没接到（透传链四处增量漏一处：目录实现→网关端点→SDK 门面→rc 端点，逐段 curl 定位）；点踩报 500「能力不在目录」→ capabilityId 与步骤 2 种子不一致（逐字核对）；③metrics 无 assistant_line:rc 标签 → 凭证交换的 `assistantLine` 不是 `mappedLine`（回查步骤 3 `issueInternalCredential`——计量 tag 源自凭证链注入的受信 ns）；对账差异大 → 价格线或档位映射错（回查步骤 2 种子与 [05-全链路可观测.md 步骤 5/6] 指标口径）。
 
 ---
 
@@ -2485,7 +2485,7 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 | 4 | 评分闭环演练 | 对 `recipe-qa` 连续 `POST /demo05/assistant/rc/feedback` 点踩（约 5 次后满意度跌破 3.0：4.2→3.88→3.59→3.33→3.10→2.89）→ 结合 `refreshStats` 注入的劣化统计（trend30d 为负）满足 DEPRECATING 候选判定条件（步骤 7 生命周期图 `ga → deprecating` 迁移；判定函数生产态由定时任务按观测数据驱动，与学习态同一份） |
 | 5 | 存在性判定权移交 | 下线 toolhub 里某 TOOL 型工具（`retired`）后，`GET /demo05/open/catalog` 不再出现该卡（ADR-031：注册中心说无，市场就不可见——步骤 2 `contains` 的运行期证明） |
 
-**失败排查**：对账差异大 → 价格线或档位映射错（回查步骤 7 计费视图与步骤 2 目录种子）；接入超时 → 目录校验/凭证签发链路卡点定位（步骤 4/5 的日志与 fail-fast 实验）；巡检缺卡 → 步骤 2 `contains` 判定（工具未注册）。
+失败排查：对账差异大 → 价格线或档位映射错（回查步骤 7 计费视图与步骤 2 目录种子）；接入超时 → 目录校验/凭证签发链路卡点定位（步骤 4/5 的日志与 fail-fast 实验）；巡检缺卡 → 步骤 2 `contains` 判定（工具未注册）。
 
 **人工核对清单**（依赖规则等纯静态纪律——验收前过一遍，违反任意一条即回改；学习态不引入 ArchUnit，那属于构建期单测，不属于接口验证）：
 

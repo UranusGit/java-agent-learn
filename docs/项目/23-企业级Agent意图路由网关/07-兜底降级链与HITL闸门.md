@@ -59,7 +59,7 @@ public Flux<ChatResponse> safeDispatch(RouteKey key, String input, String tenant
 | 2 | 目标返回空结果 | `switchIfEmpty` 触发通用兜底 |
 | 3 | 同时令兜底也失败 | 返回明确 `routeDegraded` 错误，不静默裸奔 |
 
-**失败排查**：①异常直接中断→`onErrorResume` 未包住 dispatch；②空结果裸奔→缺 `switchIfEmpty`；③降级后仍执行高危动作→关键纪律被违反，必须在降级分支禁止高危操作。
+失败排查：①异常直接中断→`onErrorResume` 未包住 dispatch；②空结果裸奔→缺 `switchIfEmpty`；③降级后仍执行高危动作→关键纪律被违反，必须在降级分支禁止高危操作。
 
 ## 三、HITL 闸门（误分的安全边界）
 

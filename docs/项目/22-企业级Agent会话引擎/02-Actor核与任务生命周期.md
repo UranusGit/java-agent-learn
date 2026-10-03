@@ -56,7 +56,7 @@ public record TaskHandle(
 | 1 | 实现四类任务（DIALOG/COMPACT/REVIEW/SHELL）并逐一 `run(ctx).doFinally(...)` 包装 | 每类任务编译通过、`kind()` 值正确 |
 | 2 | 检查所有任务是否共用同一 spawn 收尾点 | 源码中无第二个 spawn/dispatch 路径（唯一收尾点） |
 
-**失败排查**：①有任务绕过了统一收尾→存在第二个 spawn 路径（违反开闭原则）。
+失败排查：①有任务绕过了统一收尾→存在第二个 spawn 路径（违反开闭原则）。
 
 ## 三、三段式打断
 
@@ -103,7 +103,7 @@ class StubbornTask implements SessionTask {           // 故意不检查 cancell
 | 2 | 提交材料 A 任务 → 立即 Interrupt | 100ms 宽限超时 → dispose 强杀；线程池无残留（jstack 无 stubborn 线程） |
 | 3 | 打断后立即读 JSONL | "被打断"行**先于** TurnAborted 事件存在（对照事件到达时间戳，验证持久化先于终态） |
 
-**失败排查**：①优雅超时→run 内没在长异步点套 `takeUntil(cancelSignal)`；②强杀留线程→句柄作用域结束未 dispose；③保序失败→终态事件用了 `then()` 之外的发射路径。
+失败排查：①优雅超时→run 内没在长异步点套 `takeUntil(cancelSignal)`；②强杀留线程→句柄作用域结束未 dispose；③保序失败→终态事件用了 `then()` 之外的发射路径。
 
 ## 四、单点收尾清单
 
@@ -126,7 +126,7 @@ class StubbornTask implements SessionTask {           // 故意不检查 cancell
 | 1 | 各跑一个正常 DIALOG/COMPACT/REVIEW/SHELL 任务 | `statsCount/persistCount/finalEventCount/idleCount` 四计数各=1 |
 | 2 | 跑一个必抛错的任务（异常路径） | 异常出口也走到 onTaskFinished，四计数仍=1（异常不绕过收尾） |
 
-**失败排查**：①钩子漏计→某任务类型绕过了统一 spawn 点（自查第二个 spawn/dispatch 路径）。
+失败排查：①钩子漏计→某任务类型绕过了统一 spawn 点（自查第二个 spawn/dispatch 路径）。
 
 ## 五、全篇回归验证
 
@@ -141,7 +141,7 @@ class StubbornTask implements SessionTask {           // 故意不检查 cancell
 | 1 | 依次跑 DIALOG/COMPACT/REVIEW/SHELL 四类任务（§二.1 的同一批） | 材料B 四计数各=1（含异常路径：跑一个必抛错任务，钩子仍=1） |
 | 2 | kill -9 场景复跑 §三.1 打断后 JSONL | 终态与持久化一致（无"中止了却查无此事"） |
 
-**失败排查**：任一步 FAIL 按 §二.1/§三.1/§四.1 对应排查项回溯（第二收尾路径 / 取消未检查 / 保序失败）。
+失败排查：任一步 FAIL 按 §二.1/§三.1/§四.1 对应排查项回溯（第二收尾路径 / 取消未检查 / 保序失败）。
 
 ## 六、本迭代痛点
 

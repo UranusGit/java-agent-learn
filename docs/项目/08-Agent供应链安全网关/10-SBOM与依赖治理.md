@@ -778,7 +778,7 @@ curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart-v2/go
 | 3 | 人工核对：`demo.demo08.gateway.dependency/` 目录内只有 `VulnerabilityGate`/`DependencyReview` 两个文件 | 双层口径：聚合目录内零固定后缀词；载荷 record 全部嵌套类体 |
 | 4 | 静态核对：全篇 grep `com.group`/`secgw`/`@Test`/`Mockito` | 全部 0 命中；依赖治理域留痕只走 DEPENDENCY 日志行，`AuditEvents`/`AuditSink` 零改动 |
 
-**失败排查**：回归 1 两跳结论不一致 → 中途改过 `CveFinding` 入参字段（纯函数要求同输入）；回归 3 多出文件 → 载荷 record 被误提为顶层文件（嵌回唯一生产者类体）。
+失败排查：回归 1 两跳结论不一致 → 中途改过 `CveFinding` 入参字段（纯函数要求同输入）；回归 3 多出文件 → 载荷 record 被误提为顶层文件（嵌回唯一生产者类体）。
 
 ## 6. 生产态升级（学习态降级点的完整出口）
 

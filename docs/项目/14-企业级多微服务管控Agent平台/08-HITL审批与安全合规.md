@@ -149,7 +149,7 @@ public class ApprovalService {
 | 4 | 审批超时（>5min 未批） | 默认拒绝，不执行 |
 | 5 | 落点核对 | 拦截发生在 `ToolCallback` 包装层 / `ToolCallingManager` 装饰器，**非 Advisor**（铁律，见 §二铁律确认） |
 
-**失败排查**：①未审批仍执行→`ApprovalToolWrapper` 未替换 delegate 或被绕过；②`tenantOf` 拿不到→`ToolContext.getContext()` 未注入 `tenant_id`；③审批卡没弹→`request()` 的 `[APPROVAL_REQUEST]` 通知未到达 admin。
+失败排查：①未审批仍执行→`ApprovalToolWrapper` 未替换 delegate 或被绕过；②`tenantOf` 拿不到→`ToolContext.getContext()` 未注入 `tenant_id`；③审批卡没弹→`request()` 的 `[APPROVAL_REQUEST]` 通知未到达 admin。
 
 ---
 
@@ -238,7 +238,7 @@ public class InjectionGuardAdvisor implements CallAdvisor {
 | 4 | GDPR 删除：触发租户删除 → 二次查询 | 会话/记忆/审计级联清空，查询为空（幂等） |
 | 5 | 脱敏核对 | LLM 入参/出参敏感字段（手机号/身份证/Key）已掩码（复用 [附录 08-安全深度/02] 的 Masking Advisor 模式） |
 
-**失败排查**：①注入未拦截→`ChatClientRequest` 取用户文本方式错（无 `userText()`，走 `prompt().getUserMessages()`+`Message.getText()`）；②RBAC 403 不到→Security 过滤器链未装配/RBAC 规则未命中；③删除未级联→`deleteByTenantId` 未覆盖会话/记忆/审计全表。
+失败排查：①注入未拦截→`ChatClientRequest` 取用户文本方式错（无 `userText()`，走 `prompt().getUserMessages()`+`Message.getText()`）；②RBAC 403 不到→Security 过滤器链未装配/RBAC 规则未命中；③删除未级联→`deleteByTenantId` 未覆盖会话/记忆/审计全表。
 
 ---
 
@@ -257,7 +257,7 @@ public class InjectionGuardAdvisor implements CallAdvisor {
 | 3 | 租户A 管理员操作租户B 资源 | 拒绝（403） |
 | 4 | 触发租户删除 | 会话/记忆/审计级联清空，二次查询为空 |
 
-**失败排查**：①失败看审计事件流定位"入口闸还是执行层"；②HITL 未拦截→确认 `ToolCallback` 包装层生效（铁律落点）；③断言不符优先核对前置数据/角色构造。
+失败排查：①失败看审计事件流定位"入口闸还是执行层"；②HITL 未拦截→确认 `ToolCallback` 包装层生效（铁律落点）；③断言不符优先核对前置数据/角色构造。
 
 ---
 

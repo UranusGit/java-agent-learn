@@ -1030,7 +1030,7 @@ curl -s "http://localhost:8081/demo12/healing/drill/analyze/9022"
 
 **全篇回归**（重启应用 → 按 04 篇注入 9001 构建日志、10 篇 seed 样例图 → 重跑步骤 1→5 全部验证 curl）：全链 PASS 后本篇收官；HEALED 流水回填后同签名再失败会走自动路径（步骤 3 验证③）——这是统计闭环的活体证明。
 
-**失败排查**：①回归时熔断误触发→台账是进程内存量但重启后应清零（未清=模拟器/演练端点在启动时自动注入，检查是否有 @PostConstruct 残留）；②impact 恒空→10 篇 seed 没跑（`/graph/core/stats` 应 >0）；③建议不引用数字→`drillSuggestions` 模板被改写（对照字面模板逐字核对）。
+失败排查：①回归时熔断误触发→台账是进程内存量但重启后应清零（未清=模拟器/演练端点在启动时自动注入，检查是否有 @PostConstruct 残留）；②impact 恒空→10 篇 seed 没跑（`/graph/core/stats` 应 >0）；③建议不引用数字→`drillSuggestions` 模板被改写（对照字面模板逐字核对）。
 
 ## 4. 生产态升级（学习态不落地）
 

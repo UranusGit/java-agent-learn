@@ -1266,5 +1266,5 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 | 3 | 回归 v1/v2：按 01 篇验证打预审端点（/demo06/pretrial，以 01 篇整改后路由为准）、按 02 篇验证打分级路由 | 预审结构化意见与分级路由不受本篇影响（本篇只新增类与 Bean，未改 01/02 已有类） |
 | 4 | 人工核对：`grep -r "com.bank" src/` 为空；`grep -rn "JUnit\|@Test" docs/项目/06-金融风控Agent系统/03-HITL审批流.md` 为空 | 包名与验证手段符合统一形态纪律 |
 
-**失败排查**：② 封死失效 → `statusFor` 的 applicationId 提取与 decide 时用的编号不一致；③ 预审端点 404 → 01 篇整改后路由核对（统一前缀 /demo06/**）；1 编译失败 → 检查 `tools.jackson`（Jackson 3）import 是否误写为 `com.fasterxml`。
+失败排查：② 封死失效 → `statusFor` 的 applicationId 提取与 decide 时用的编号不一致；③ 预审端点 404 → 01 篇整改后路由核对（统一前缀 /demo06/**）；1 编译失败 → 检查 `tools.jackson`（Jackson 3）import 是否误写为 `com.fasterxml`。
 

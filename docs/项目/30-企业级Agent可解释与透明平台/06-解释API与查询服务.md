@@ -110,7 +110,7 @@ curl -s http://localhost:8081/explain/run-20260830-001/confidence
 | 5 | 用户身份请求取证级（`aud=REGULATOR`） | 返回 403（无权限受众拿不到取证级） |
 | 6 | 压力/并发抽查 | 响应式组件返回不阻塞 EventLoop（`Flux`/`Mono` 惰性执行，无 block） |
 
-**失败排查**：①端点 404→路由或 `@RestController` 未生效；②无权限者拿到取证级→受众权限校验未在 controller 前执行或 `aud` 未走权限网关；③响应阻塞卡顿→在某处对响应式结果 `.block()` 或在 EventLoop 上做阻塞调用（违反 WebFlux 铁律）；④端点返回空→底层 `runId` 对应产物（时间线/归因/置信）未生成。
+失败排查：①端点 404→路由或 `@RestController` 未生效；②无权限者拿到取证级→受众权限校验未在 controller 前执行或 `aud` 未走权限网关；③响应阻塞卡顿→在某处对响应式结果 `.block()` 或在 EventLoop 上做阻塞调用（违反 WebFlux 铁律）；④端点返回空→底层 `runId` 对应产物（时间线/归因/置信）未生成。
 
 ## 三、解释快照（合规关键）
 

@@ -99,7 +99,7 @@ public class MinimalRouter {
 | 3 | 提问"今天天气怎么样" | 走 `fallbackChain`（语义兜底 <0.6 → UNKNOWN） |
 | 4 | 语义兜底触发一次 | 语义分支只对 UNKNOWN 触发，无多余 embedding |
 
-**失败排查**：①全走兜底→规则关键词未覆盖或 `@Qualifier` 装配错 Bean；②语义兜底抛异常→EmbeddingModel 未装配或 `embed()` 未实证调用；③应命中却被兜底→`byRule` 关键词与正文验收输入表不一致。
+失败排查：①全走兜底→规则关键词未覆盖或 `@Qualifier` 装配错 Bean；②语义兜底抛异常→EmbeddingModel 未装配或 `embed()` 未实证调用；③应命中却被兜底→`byRule` 关键词与正文验收输入表不一致。
 
 ### 二.2 端到端路由（curl，8081）
 

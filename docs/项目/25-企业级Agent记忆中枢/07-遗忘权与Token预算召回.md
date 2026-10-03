@@ -61,7 +61,7 @@ SELECT * FROM audit_log WHERE action='ERASE';
 | 2 | make 删除中途异常（如向量 delete 抛错） | 同事务回滚：短期/长期/向量均未被部分清空，无"库里删了向量残留"的合规漏洞 |
 | 3 | 核对审计日志 | `audit_log` 有 `ERASE` 记录（who/ts），删除动作可追溯 |
 
-**失败排查**：①残留→`@Transactional` 未覆盖三步删除，或 `vectorStore.delete` 的 filter 未带 tenant/user；②无审计→`auditLog.recordErase` 未落或未带 who/ts；③误删他用户→过滤条件未锁 tenant/user。
+失败排查：①残留→`@Transactional` 未覆盖三步删除，或 `vectorStore.delete` 的 filter 未带 tenant/user；②无审计→`auditLog.recordErase` 未落或未带 who/ts；③误删他用户→过滤条件未锁 tenant/user。
 
 ## 三、保留期策略
 
@@ -109,7 +109,7 @@ public MemoryPacket recallBudgeted(String scope, String query, int tokenBudget) 
 | 2 | 逐步增大 budget（4096/8192） | 各层 `topK` 随之放大（预算→topK 联动），但仍 `≤ budget` |
 | 3 | 极端：某一层单条就超预算 | 该层被截断/稀释，整体仍 fit 预算不爆窗 |
 
-**失败排查**：①总超预算→`left`/`left2` 剩余预算未正确递减，或 `estimateTokens` 低估；②某一层把预算吃光→切分比例（预算/3 等）未覆盖或未对单条上限做保护。
+失败排查：①总超预算→`left`/`left2` 剩余预算未正确递减，或 `estimateTokens` 低估；②某一层把预算吃光→切分比例（预算/3 等）未覆盖或未对单条上限做保护。
 
 ## 五、全篇回归验证
 

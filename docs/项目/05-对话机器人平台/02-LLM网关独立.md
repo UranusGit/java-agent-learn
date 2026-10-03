@@ -354,7 +354,7 @@ curl -s http://localhost:8081/actuator/health
 {"status":"UP"}
 ```
 
-**失败排查**：404 → `exposure.include` 没加 `health`；端点整个不存在 → 依赖没加或未重启。
+失败排查：404 → `exposure.include` 没加 `health`；端点整个不存在 → 依赖没加或未重启。
 
 ---
 
@@ -478,7 +478,7 @@ data:{"id":"e6f3a1...","object":"chat.completion.chunk","created":1785600000,"mo
 data:[DONE]
 ```
 
-**失败排查**：502/连接被拒 → `DEEPSEEK_API_KEY` 无效或网络不通；404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）。
+失败排查：502/连接被拒 → `DEEPSEEK_API_KEY` 无效或网络不通；404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）。
 ### 步骤 3：验签（伪凭证一律拒之门外）
 
 **步骤进度 · 步骤 3/7**：**门禁验签**上岗。有个时序要说破：凭证签发（步骤 4）还没开张，此刻谁手里都没有真凭证——所以本步只考验签的“三条死路”：格式不对、签名是编的、证已过期，一把都别想进门；“签了证能进门”的完整闭环，下一步马上接上。
@@ -718,7 +718,7 @@ curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat
 401
 ```
 
-**失败排查**：500 而非 401 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`HMAC 初始化失败`）；返回 SSE 而非 401 → `@ExceptionHandler(SecurityException.class)` 没写在 LlmGatewayController 里（异常处理器只对所在 Controller 生效）。
+失败排查：500 而非 401 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`HMAC 初始化失败`）；返回 SSE 而非 401 → `@ExceptionHandler(SecurityException.class)` 没写在 LlmGatewayController 里（异常处理器只对所在 Controller 生效）。
 
 ---
 ### 步骤 4：凭证签发 + 密钥收口（供应商 Key 从此只活在网关）
@@ -882,7 +882,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
 # 预期输出：data:{"id":"e6f3a1...",...} ... data:[DONE]（与步骤 2 的原样回包一致）
 ```
 
-**失败排查**：③ 502 → `DEEPSEEK_API_KEY` 未 export 或失效（此刻收口后的 Key 来源是它）；签发报 `HMAC 初始化失败` → `GATEWAY_CREDENTIAL_SECRET` 未 export。
+失败排查：③ 502 → `DEEPSEEK_API_KEY` 未 export 或失效（此刻收口后的 Key 来源是它）；签发报 `HMAC 初始化失败` → `GATEWAY_CREDENTIAL_SECRET` 未 export。
 
 ---
 ### 步骤 5：业务侧接入（base-url 自环，零代码变更）
@@ -939,7 +939,7 @@ data:{"delta":"助手。"}
 data:{}
 ```
 
-**失败排查**：401 → 短期凭证过了 15 分钟 TTL（重签再 export 即可）；业务侧仍直连 DeepSeek（改 yaml 不生效）→ 检查缩进层级 `spring.ai.openai`。
+失败排查：401 → 短期凭证过了 15 分钟 TTL（重签再 export 即可）；业务侧仍直连 DeepSeek（改 yaml 不生效）→ 检查缩进层级 `spring.ai.openai`。
 ### 步骤 6a：请求计数（归因标签从此有载体）
 
 **步骤进度 · 步骤 6/7（上）**：**记账台**开张，先记最粗的一笔——每次调用一条计数，按助手线归因。归因标签从此有了载体（`GatewayContext`），“谁的调用”不再是猜的。
@@ -1060,7 +1060,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 {"name":"gateway.llm.requests","description":"","baseUnit":"","measurements":[{"statistic":"COUNT","value":1.0}],"availableTags":[{"tag":"supplier","values":["deepseek"]}]}
 ```
 
-**失败排查**：`{"name":...,"measurements":[{"statistic":"COUNT","value":0.0}]}` → 计数器的标签组合与查询 tag 不一致（如打了 general 查 travel）；404 → actuator exposure 没含 `metrics`。
+失败排查：`{"name":...,"measurements":[{"statistic":"COUNT","value":0.0}]}` → 计数器的标签组合与查询 tag 不一致（如打了 general 查 travel）；404 → actuator exposure 没含 `metrics`。
 
 ### 步骤 6b：usage 窥探（流式尾包帧捕获——网关最难点）
 
@@ -1264,7 +1264,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.usage.missed?tag=ass
 # 预期：COUNT ≥ 1.0（ADR-006：记丢失，不估算）
 ```
 
-**失败排查**：usage 恒为 0 → 供应商尾包 usage 帧未含 `prompt_tokens` 关键字（`peekUsageFrame` 匹配不到）或流被上游聚合分帧截断；断连后无 missed 计数 → 断连未走到 `doOnCancel`（客户端 keep-alive 假断连）。
+失败排查：usage 恒为 0 → 供应商尾包 usage 帧未含 `prompt_tokens` 关键字（`peekUsageFrame` 匹配不到）或流被上游聚合分帧截断；断连后无 missed 计数 → 断连未走到 `doOnCancel`（客户端 keep-alive 假断连）。
 
 ### 步骤 7：模型路由（换助手线 = 换供应商）
 
@@ -1445,7 +1445,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 
 业务侧补测：把 yaml 的 `chat.model` 改为 `default`（或任意值）重启，再跑步骤 5 的 `/demo05/chat`——照常出 SSE（model 由网关改写，业务侧写什么无所谓）。
 
-**失败排查**：502 → 供应商 endpoint/Key 环境变量名与 `RouteSpec.keyEnvVar` 不一致；model 标签仍为空 → proxy 没换到带 `requestedModel` 参数的新签名或 `setResolvedModel` 漏调。
+失败排查：502 → 供应商 endpoint/Key 环境变量名与 `RouteSpec.keyEnvVar` 不一致；model 标签仍为空 → proxy 没换到带 `requestedModel` 参数的新签名或 `setResolvedModel` 漏调。
 
 **一问自查**：路由表为什么用 `AtomicReference` 整表替换，而不是逐项改？（答不上 → 回看步骤 7 三问：读侧永远拿到一致的完整快照，不会读到改了一半的表——这也是 v3 控制面下发的落点）
 ## 5. 学习态 → 生产态迁移清单
@@ -1486,7 +1486,7 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 | 3 | 检查业务进程环境与 heap | 无供应商 Key 明文（只有 15 分钟短期凭证，验收项 3；对照 §5 迁移清单第 3 条） |
 | 4 | 按 assistant_line/model/supplier 三标签查 `/actuator/metrics` | 三维均可出数（验收项 2）；生产态接 Prometheus 后同样三标签聚合（v5） |
 
-**失败排查**：账单对不平 → 优先查 `usage.missed` 与非流式路径未计量；业务进程出现供应商 Key → 业务侧 yaml 未按步骤 5 替换 api-key。
+失败排查：账单对不平 → 优先查 `usage.missed` 与非流式路径未计量；业务进程出现供应商 Key → 业务侧 yaml 未按步骤 5 替换 api-key。
 
 **一问自查**：账单对不上时，第一嫌疑人是哪个计数器？（`gateway.llm.usage.missed` 与非流式路径未计量——回看本节失败排查与步骤 6b）
 

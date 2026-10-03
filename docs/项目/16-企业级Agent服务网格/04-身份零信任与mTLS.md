@@ -77,7 +77,7 @@ spec:
 | 3 | 调 `refund.execute`（requireApproval） | 要求审批（与 HITL 联动），非直接执行 |
 | 4 | 核对策略下发 | 授权段随 03 xDS 下发，本地执行，无中心绕行 |
 
-**失败排查**：①默认 den 未生效→inbound 缺 `from: "*", allow: false` 兜底；②越权被放行→授权检查未在 Sidecar 拦截点执行。
+失败排查：①默认 den 未生效→inbound 缺 `from: "*", allow: false` 兜底；②越权被放行→授权检查未在 Sidecar 拦截点执行。
 
 ## 四、轮换与逃生闭环
 
@@ -101,7 +101,7 @@ spec:
 | 1 | 材料 B：Agent 容器直接 curl 上游 LLM | 无有效 Key/身份被拒（逃逸闭环：绕过 Sidecar = 无 Key 无身份 = 连不上） |
 | 2 | 材料 C：调 TTL 到 5min 观察轮换 | 到期前自动换证（新旧重叠），轮换期间请求零失败（重试无感） |
 
-**失败排查**：①直连仍通→Key 被 Agent 应用持有（应只在 Sidecar 注入）；②轮换丢请求→长连接未在旧证书失效前重建（设连接 maxAge < 证书 TTL）。
+失败排查：①直连仍通→Key 被 Agent 应用持有（应只在 Sidecar 注入）；②轮换丢请求→长连接未在旧证书失效前重建（设连接 maxAge < 证书 TTL）。
 
 ## 五、全篇回归验证
 

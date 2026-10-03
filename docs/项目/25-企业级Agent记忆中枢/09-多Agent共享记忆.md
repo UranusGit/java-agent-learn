@@ -56,7 +56,7 @@ record MemoryObject(String id, MemoryScope owner,
 | 3 | C 读 M3 | 可见（GLOBAL 所有人）；C 读 M2 → 不可见 |
 | 4 | 写进入口 | 写默认私有，不自动对外开读（读开放按需显式设置） |
 
-**失败排查**：①私有被他人读→`PRIVATE` 判定未锁定 owner；②团队跨 team 泄漏→`teamId` 比对错误；③全局误开→`globalPublic` 判定未限制。
+失败排查：①私有被他人读→`PRIVATE` 判定未锁定 owner；②团队跨 team 泄漏→`teamId` 比对错误；③全局误开→`globalPublic` 判定未限制。
 
 ## 三、跨 Agent 借读（只读引用）
 
@@ -89,7 +89,7 @@ public List<MemoryRecord> borrow(MemoryScope requester, String targetRecordId) {
 | 2 | 无权限请求者 C（非 team、无 GLOBAL）借读 M | 抛 `AccessDenied`（越权借读被拦）并落审计 |
 | 3 | `findById` 不存在的 targetRecordId | 返回空/异常 handled，不静默给错数据 |
 
-**失败排查**：①无权限也能读→`canRead` 校验缺失或未覆盖 TEAM/owner；②借读可改原记忆→返回的引用未 `asReadonly` 包裹；③越权不审计→`AccessDenied` 处未记审计。
+失败排查：①无权限也能读→`canRead` 校验缺失或未覆盖 TEAM/owner；②借读可改原记忆→返回的引用未 `asReadonly` 包裹；③越权不审计→`AccessDenied` 处未记审计。
 
 ## 四、共享记忆的冲突
 

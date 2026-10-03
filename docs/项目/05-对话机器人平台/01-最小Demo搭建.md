@@ -388,7 +388,7 @@ Started ApplicationDemo05 in 2.3 seconds
 Netty started on port 8081
 ```
 
-**失败排查**：端口还是 8080 → profile 没生效，检查 `active: demo05` 与文件名 `application-demo05.yaml` 是否逐字一致。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo05` 与文件名 `application-demo05.yaml` 是否逐字一致。
 
 ---
 ### 步骤 2：平台对话闭环（HTTP → ChatService → SSE 流）
@@ -611,7 +611,7 @@ data:{"delta":"助手。"}
 data:{}
 ```
 
-**失败排查**：404 → Controller 没被扫到（启动类是否在包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export；流里没有最后的 `data:{}` → `Done` 没接上（`concatWithValues(new Done())` 漏了）。
+失败排查：404 → Controller 没被扫到（启动类是否在包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export；流里没有最后的 `data:{}` → `Done` 没接上（`concatWithValues(new Done())` 漏了）。
 ---
 
 ### 本步的接口图：`POST /demo05/chat`（v1 · 刚建成）
@@ -856,7 +856,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 
 预期：第二轮的 delta 里出现 `42`（第一轮被记住了）。
 
-**失败排查**：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `travel:` 前缀。隔离性补测：换 `assistantLine` 同 sessionId 再问，应答不出。
+失败排查：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `travel:` 前缀。隔离性补测：换 `assistantLine` 同 sessionId 再问，应答不出。
 ---
 
 ### 本步的接口图：`POST /demo05/chat`（v2 · 接上记忆）
@@ -1443,7 +1443,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 # 预期：回答里出现"北京""西安"字样（模型拿到工具的异常消息后自我纠正，向用户如实说明收录范围）
 ```
 
-**失败排查**：`/demo05/lines` 为空或 404 → `TrAssistantConfig` 没被扫到（启动类是否在包根、类上是否有 `@Configuration`）；`grep -c` 为 0 → `enabledTools` 漏传或与 `@Tool(name=...)` 不一致（静默过滤是设计：声明即边界）；报 NPE → 请求没传 `enabledTools`（约定：不启用工具也要传 `[]`）。
+失败排查：`/demo05/lines` 为空或 404 → `TrAssistantConfig` 没被扫到（启动类是否在包根、类上是否有 `@Configuration`）；`grep -c` 为 0 → `enabledTools` 漏传或与 `@Tool(name=...)` 不一致（静默过滤是设计：声明即边界）；报 NPE → 请求没传 `enabledTools`（约定：不启用工具也要传 `[]`）。
 
 三个新角色就位后的挂接全景——线卡装配进盒，盒按"线 ∩ 点单"供给：
 
@@ -1739,7 +1739,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 # 预期：输出中没有 todo- 开头的待办号（模型无工具可用，只能口头说明）
 ```
 
-**失败排查**：`/demo05/lines` 缺线 → 对应装配类没被扫到（类上 `@Configuration`、启动类在包根）；travel 侧出现了 `todo-` 待办号 → 不应发生（`resolveTools` 双重过滤失效，回查步骤 5 的过滤逻辑）；`time-query` 失效 → 检查 `GeAssistantConfig` 的 `toolObjects` 是否把 `new TimeTools()` 装进去了（步骤 5 起它不再全局挂接，只随 general 线卡供给）。
+失败排查：`/demo05/lines` 缺线 → 对应装配类没被扫到（类上 `@Configuration`、启动类在包根）；travel 侧出现了 `todo-` 待办号 → 不应发生（`resolveTools` 双重过滤失效，回查步骤 5 的过滤逻辑）；`time-query` 失效 → 检查 `GeAssistantConfig` 的 `toolObjects` 是否把 `new TimeTools()` 装进去了（步骤 5 起它不再全局挂接，只随 general 线卡供给）。
 ---
 
 ### 本步的接口图：`POST /demo05/chat`（v5 · 三线齐活）
@@ -1859,7 +1859,7 @@ done; echo
 
 **✅ 立即验证**：上面的冒烟命令即本步验证（三线全 200 + 清单逐条核对）。
 
-**失败排查**：冒烟 500 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 2/5 的装配）；`/demo05/lines` 缺线 → 对应装配类没被扫到（回查步骤 6）。
+失败排查：冒烟 500 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 2/5 的装配）；`/demo05/lines` 缺线 → 对应装配类没被扫到（回查步骤 6）。
 
 **一问自查**：为什么工具的错误要"抛带行动指引的异常"而不是 catch 后返回"操作失败"？（答不上 → 回看步骤 5：默认异常处理器把异常消息回给模型，模型拿行动指引自我纠正；"操作失败"模型只能干瞪眼）
 
