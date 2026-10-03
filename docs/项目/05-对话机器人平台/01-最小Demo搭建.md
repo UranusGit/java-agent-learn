@@ -385,7 +385,7 @@ flowchart TB
 - **进出是成对的**：整条链一次大进出（curl 进 → 终端出），模型那一趟一次小进出（请求体出 → chunk 回），**每一个方法也各有自己的"进什么、出什么"**——这正是这张图与图 ① 的区别：图 ① 答"谁先谁后说话"，这张把每一手的**具体值**摊开。
 
 **图 ③ 之外的落地物**：pom 依赖见 §2，包结构与"一个 public 类型一个文件"见步骤 1；general / reading 两条线的线卡与工具类（步骤 6）与 travel 线**完全同形**，图 ③ 只画 travel 这一次请求。要看**每个类在每一步怎么写出来**，往下走 §3 各步骤的代码块。
-**接口的细节图不放在这里，跟着步骤走** —— 从 §3 步骤 2 起，**每一步的开头都会给出这个接口在当时那一步的完整数据流转图**：图随步骤一版一版长出来（本步把上一版**整份拷贝**过来，加上本步的逻辑），**橙色块 = 本步新增或改动的部分**，上一步的橙色在下一步会被撤掉——所以你任何时候回看某一步的图，橙色都只表示"这一步动了什么"。这六张图**口径一致**（节点 = 一次调用、连线 = 这一跳交出去的数据此刻长什么样），是一张图从最简长到最全的六帧。开工前先看上面三张全景图就够了。
+**接口的细节图不放在这里，跟着步骤走** —— 从 §3 步骤 2 起，**每一步的开头都会给出这个接口在当时那一步的完整数据流转图**：图随步骤一版一版长出来（本步把上一版**整份拷贝**过来，加上本步的逻辑），**橙色块 = 本步新增或改动的部分**，上一步的橙色在下一步会被撤掉——所以你任何时候回看某一步的图，橙色都只表示"这一步动了什么"。**这五张生长帧**（外加步骤 5 那张 `GET /lines` 的独立新图）**口径一致**——节点 = 一次调用，连线 = 这一跳交出去的数据此刻长什么样；它们是一张图从最简长到最全的五帧。开工前先看上面三张全景图就够了。
 
 **一问自查**：① 一次对话里 `ToolRegistryService` 被问了两次，分别问什么？② 装配期一共立起几个组件，各自被运行期哪个节点消费？③ 顺着图 ③ 数一遍，从终端那行 JSON 到终端那行打印，数据一共换了几次形状？
 
@@ -493,67 +493,58 @@ Netty started on port 8081
 
 接口建成先看清它"天生长什么样"。这张图是最简一帧（后面每走一步就往它身上添东西，到步骤 6 长成完整轨迹）：数据从终端那行 JSON 出发，经反序列化、组装、人设、模型、事件包装，回到终端逐行打印——**此刻还没有记忆、没有工具、没有线卡盒**，图上也就没有它们（零提前，图也一样）。
 
-**图例**：🟩 平台核心（入站 / 组装）· 🟦 编排（`ChatClient` 链）· 🟨 模型供应商（出站）· 🟪 数据契约 · ⬜ 装配期（启动时）· 虚线 = 反序列化与装配产物注入 · 🟧 **橙色块 = 本步新增或改动的那一整块**。往下读代码时，这张图会被**整份拷贝**到下一步继续生长——上一步的橙色在下一步撤掉，橙色只在"本步"生效。
+**图例**：🟩 你手写的类（✍）· 🟦 你接上的框架类（🔌）· 🟨 跨进程出去的模型供应商 · 🟪 数据契约（record / 接口）· ⬜ 框架内部（⚙）· 浅灰大框 = 装配期（启动时一次性，运行期只读）。这一帧是接口**刚建成**——整张图都是本步的产物，所以不标橙；橙色从下一版起才用来对比「这一步动了什么」。
 
 
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "natural", "wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
-        BOOT["ApplicationDemo05<br/>@SpringBootApplication 放包根<br/>→ 组件扫描 controller / service /<br/>common / tools"]
-        YAML["application-demo05.yaml<br/>模型地址 / API Key / 模型名 / 端口"]
-        CCFG["ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
-        BOOT ~~~ YAML ~~~ CCFG
+        CCFG["✍ ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
     end
 
-    CON1(["终端（前端 · console 风格）<br/>curl -N POST /demo05/chat<br/>assistantLine=travel<br/>message=用一句话介绍你自己"])
+    CUR(["起点 · 终端敲下的这条 curl<br/>curl -N -X POST http://localhost:8081/demo05/chat<br/>-H #quot;Content-Type: application/json#quot; -d 请求体<br/>assistantLine=travel · message=用一句话介绍你自己"])
 
-    CC["① 入站 · ChatController.chat(<br/>@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    REQ["ChatRequest（record 契约）<br/>assistantLine · message"]
-    CS["② 组装 · ChatService.chat(<br/>assistantLine, message)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩<br/>◈ 构造器注入 ChatClient"]
+    C1["1 ✍ ChatController<br/>chat(@RequestBody ChatRequest)<br/>薄壳：只拆包转发"]
+    REQ["ChatRequest（record 契约 · 两字段）<br/>assistantLine · message"]
+    C2["2 ✍ ChatService<br/>chat(assistantLine, message)"]
+    PR["3 ✍ ChatService<br/>resolveServicePrompt(assistantLine)<br/>私有方法：switch 硬编码人设"]
+    C7["4 🔌 ChatClient<br/>.prompt()<br/>.system(人设)<br/>.user(话)<br/>.stream()<br/>.content()"]
+    LLM["5 ⚙ DeepSeek<br/>出站（Spring AI 适配器拼包）"]
+    MAP["6 ✍ 回程三步<br/>.map(TokenDelta::new)<br/>.concatWithValues(new Done())<br/>.map(event -> ServerSentEvent.builder()<br/>　　　　　.data(event).build())"]
+    EVT["AgentEvent（接口）<br/>TokenDelta(String delta) · Done()"]
+    WWW["7 ⚙ WebFlux<br/>按 ServerSentEvent 类型<br/>自动写 text/event-stream"]
+    END(["终点 · 终端屏幕上的样子<br/>data:#123;#quot;delta#quot;:#quot;…一段文本#quot;#125; ← 逐段显示<br/>data:#123;#125;　　← 末行空对象收尾"])
 
-    PR["ChatService.resolveServicePrompt(<br/>assistantLine)<br/>→ String 人设台词<br/>◈ 平台私有方法（switch 硬编码）"]
-
-    G["③ 编排 · ChatClient.prompt()<br/>.system(人设)<br/>.user(message).stream().content()<br/>→ Flux⟨String⟩ 增量 token<br/>◈ ChatClient（ChatConfig.client Bean）"]
-
-    EVT["事件契约（一次建满）<br/>AgentEvent（接口）<br/>TokenDelta(String delta)<br/>Done()"]
-
-    LLM["④ 出站 · DeepSeek<br/>POST /chat/completions<br/>请求体：messages<br/>→ SSE 增量 chunk"]
-
-    M1["⑤ 流式回程<br/>.map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩<br/>◈ TokenDelta / Done 是 AgentEvent 的实现"]
-    M2[".concatWithValues(new Done())<br/>→ 流末尾补 Done()"]
-    M3[".map(event → ServerSentEvent.builder()<br/>.data(event).build())<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    CON2(["终端（前端 · console 风格）<br/>curl -N 收帧 → 逐行打印<br/>delta 行逐段显示<br/>末行空对象收尾"])
-
-    CCFG -. "Bean 注入运行期" .-> CS
-    CON1 -->|"HTTP 报文（JSON 文本）"| CC
-    CC -. "Jackson 按字段名反序列化" .-> REQ
-    CC -->|"两个 getter 拆包成两参"| CS
-    CS -->|"lineId=travel"| PR
-    PR -->|"人设 String"| G
-    G <-->|"去：messages<br/>回：SSE chunk 增量"| LLM
-    G -->|"Flux⟨String⟩ 增量 token"| M1
-    EVT -. "待包装成事件类型" .-> M1
-    M1 -->|"TokenDelta(delta=…)"| M2
-    M2 -->|"末尾多一个 Done()"| M3
-    M3 -->|"data:{delta:…} 逐帧"| CON2
+    CCFG ~~~ CUR
+    CCFG -. "Bean 注入运行期" .-> C2
+    CUR -->|"去 ⟶ HTTP 报文（JSON 文本）"| C1
+    C1 -. "Jackson 按 record 字段名反序列化" .-> REQ
+    C1 <-->|"去 ⟶ 两个实参：travel / 用一句话介绍你自己<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C2
+    C2 <-->|"去 ⟶ lineId = travel<br/>回 ⟵ 「你是一个旅游助手，根据用户提供的信息，<br/>　　　给用户提供解答。」"| PR
+    C2 <-->|"去 ⟶ 人设 String<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C7
+    C7 <-->|"去 ⟶ 请求体（JSON 文本：<br/>　　　model · messages · stream）<br/>回 ⟵ SSE chunk（JSON 文本，delta 逐块）"| LLM
+    C7 <-->|"去 ⟶ 链式继续（拿 Flux⟨String⟩）<br/>回 ⟵ 事件流"| MAP
+    MAP -. "new TokenDelta / new Done" .-> EVT
+    MAP <-->|"去 ⟶ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩<br/>回 ⟵ 一帧帧写回"| WWW
+    WWW -->|"去 ⟶ SSE 帧（文本：data: 行逐帧）"| END
 
     style ASM fill:#fafafa
-    style BOOT fill:#ffffff
-    style YAML fill:#ffffff
     style CCFG fill:#ffffff
-    style CC fill:#f7f9f4
-    style CS fill:#f7f9f4
-    style LLM fill:#fdf6e8
-    style G fill:#eef3fb
-    style M1 fill:#eef3fb
+    style C1 fill:#f7f9f4
     style REQ fill:#f3eefa
+    style C2 fill:#f7f9f4
+    style PR fill:#f7f9f4
+    style C7 fill:#eef3fb
+    style LLM fill:#fdf6e8
+    style MAP fill:#f7f9f4
     style EVT fill:#f3eefa
+    style WWW fill:#f0f0f0
 ```
 
-读三处：**数据换了几次形状**（JSON 文本 → `ChatRequest` 两字段 → 两个 String → 人设 String → `messages` → SSE chunk → `TokenDelta` → SSE 帧）；**每个组件怎么来的**（`◈` 行：两个类是扫包注册的、`ChatClient` 是 `@Bean` 产的、`ChatRequest` 是 Jackson 反序列化产的）；**此刻的短板**（`resolveServicePrompt` 是 switch 硬编码——步骤 5 会把它整段删掉）。
+读三处：**数据换了几次形状**（JSON 文本 → `ChatRequest` 两字段 → 两个 String → 人设 String → `messages` → SSE chunk → `TokenDelta` → SSE 帧）；**谁写什么**（✍ 的五个站是你手写的类，🔌 的 `ChatClient` 是框架给的、你写一行接上，⚙ 的两个站你的代码里没有对应行）；**此刻的短板**（`resolveServicePrompt` 是 switch 硬编码——步骤 5 会把它整段删掉）。
 
 ---
 
@@ -785,89 +776,76 @@ data:{}
 
 上一版**整份拷贝**过来，只留本步的橙色块——本步架上**会话记忆**（第二个生长帧）：请求体多了 `sessionId`、`ChatService` 签名多一参，`MemoryUtils` 与 `MessageChatMemoryAdvisor` 首次登场，答案流完后多一个回写动作。
 
-**图例**：🟩 平台核心（入站 / 组装）· 🟦 编排（`ChatClient` 链）· 🟨 模型供应商（出站）· 🟪 数据契约 · ⬜ 装配期（启动时）· 虚线 = 反序列化与装配产物注入 · 🟧 **橙色块 = 本步新增或改动的那一整块**。往下读代码时，这张图会被**整份拷贝**到下一步继续生长——上一步的橙色在下一步撤掉，橙色只在"本步"生效。
+**图例**：🟩 你手写的类（✍）· 🟦 你接上的框架类（🔌）· 🟨 跨进程出去的模型供应商 · 🟪 数据契约（record / 接口）· ⬜ 框架内部（⚙）· 浅灰大框 = 装配期（启动时一次性，运行期只读）· 🟧 **橙色块 = 本步新增或改动的那一整块**（框不带标题，含义就看这一句）。往下读代码时，这张图会被**整份拷贝**到下一步继续生长——上一步的橙色在下一步撤掉，橙色只在「本步」生效。
 
 
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "natural", "wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
-        BOOT["ApplicationDemo05<br/>@SpringBootApplication 放包根<br/>→ 组件扫描 controller / service /<br/>common / tools"]
-        YAML["application-demo05.yaml<br/>模型地址 / API Key / 模型名 / 端口"]
-        CCFG["ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
-        subgraph MEMB["本步新增"]
-            MCFG["ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
+        CCFG["✍ ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
+        subgraph ORG[" "]
+            direction TB
+            MCFG["✍ ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
         end
-        BOOT ~~~ YAML ~~~ CCFG ~~~ MCFG
+        CCFG ~~~ MCFG
     end
 
-    CON1(["终端（前端 · console 风格）<br/>curl -N POST /demo05/chat<br/>assistantLine=travel · sessionId=s-mem<br/>message=记住数字 42"])
+    CUR(["起点 · 终端敲下的这条 curl<br/>curl -N -X POST http://localhost:8081/demo05/chat<br/>-H #quot;Content-Type: application/json#quot; -d 请求体<br/>assistantLine=travel · message=记住数字 42<br/>sessionId=s-mem"])
 
-    CC["① 入站 · ChatController.chat(<br/>@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    REQ["ChatRequest（record 契约）<br/>assistantLine · message · sessionId"]
-    CS["② 组装 · ChatService.chat(<br/>assistantLine, message, sessionId)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩<br/>◈ 构造器注入 ChatClient / ChatMemory"]
-
-    PR["ChatService.resolveServicePrompt(<br/>assistantLine)<br/>→ String 人设台词<br/>◈ 平台私有方法（switch 硬编码）"]
-
-    subgraph MEMRUN["本步新增 · 会话记忆三件套之二"]
+    C1["1 ✍ ChatController<br/>chat(@RequestBody ChatRequest)<br/>薄壳：只拆包转发"]
+    REQ["ChatRequest（record 契约 · 三字段）<br/>assistantLine · message · sessionId"]
+    C2["2 ✍ ChatService<br/>chat(assistantLine, message,<br/>sessionId)"]
+    PR["3 ✍ ChatService<br/>resolveServicePrompt(assistantLine)<br/>私有方法：switch 硬编码人设"]
+    subgraph ORG3[" "]
         direction TB
-        MU["MemoryUtils.getSessionKey(<br/>lineId, sessionId)<br/>→「travel:s-mem」<br/>◈ 静态工具类（无装配）"]
-        AD["MessageChatMemoryAdvisor<br/>按会话键读历史<br/>→ List⟨Message⟩（首轮为空）<br/>◈ 包着 ChatConfig.memory() 的 ChatMemory"]
+        MU["4 ✍ MemoryUtils<br/>getSessionKey(assistantLine, sessionId)"]
+        AD["5 🔌 MessageChatMemoryAdvisor<br/>按会话键读历史 → List⟨Message⟩（首轮为空）<br/>答完回写本轮两条（同一 advisor 的第二件事）"]
     end
+    C7["6 🔌 ChatClient<br/>.prompt()<br/>.advisors(记忆 + 会话键)<br/>.system(人设)<br/>.user(话)<br/>.stream()<br/>.content()"]
+    LLM["7 ⚙ DeepSeek<br/>出站（Spring AI 适配器拼包）"]
+    MAP["8 ✍ 回程三步<br/>.map(TokenDelta::new)<br/>.concatWithValues(new Done())<br/>.map(event -> ServerSentEvent.builder()<br/>　　　　　.data(event).build())"]
+    EVT["AgentEvent（接口）<br/>TokenDelta(String delta) · Done()"]
+    WWW["9 ⚙ WebFlux<br/>按 ServerSentEvent 类型<br/>自动写 text/event-stream"]
+    END(["终点 · 终端屏幕上的样子<br/>data:#123;#quot;delta#quot;:#quot;…一段文本#quot;#125; ← 逐段显示<br/>data:#123;#125;　　← 末行空对象收尾"])
 
-    G["③ 编排 · ChatClient.prompt()<br/>.advisors(记忆 advisor + 会话键)<br/>.system(人设)<br/>.user(message).stream().content()<br/>→ Flux⟨String⟩ 增量 token<br/>◈ ChatClient（ChatConfig.client Bean）"]
-
-    EVT["事件契约（一次建满）<br/>AgentEvent（接口）<br/>TokenDelta(String delta)<br/>Done()"]
-
-    LLM["④ 出站 · DeepSeek<br/>POST /chat/completions<br/>请求体：messages<br/>→ SSE 增量 chunk"]
-
-    M1["⑤ 流式回程<br/>.map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩<br/>◈ TokenDelta / Done 是 AgentEvent 的实现"]
-    M2[".concatWithValues(new Done())<br/>→ 流末尾补 Done()"]
-    M3[".map(event → ServerSentEvent.builder()<br/>.data(event).build())<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    CON2(["终端（前端 · console 风格）<br/>curl -N 收帧 → 逐行打印<br/>delta 行逐段显示<br/>末行空对象收尾"])
-
-    AD2["MessageChatMemoryAdvisor<br/>收流回写 memory.add(<br/>「travel:s-mem」, 本轮两条)<br/>◈ 同一 advisor 的第二件事"]
-
-    CCFG -. "Bean 注入运行期" .-> CS
-    MCFG -. "Bean 注入运行期" .-> AD
-    CON1 -->|"HTTP 报文（JSON 文本）"| CC
-    CC -. "Jackson 按字段名反序列化" .-> REQ
-    CC -->|"三个 getter 拆包成三参"| CS
-    CS -->|"lineId=travel"| PR
-    PR -->|"人设 String"| G
-    CS -->|"travel + s-mem"| MU
-    MU -->|"「travel:s-mem」"| G
-    AD -->|"历史消息"| G
-    G <-->|"去：messages<br/>回：SSE chunk 增量"| LLM
-    G -->|"Flux⟨String⟩ 增量 token"| M1
-    EVT -. "待包装成事件类型" .-> M1
-    M1 -->|"TokenDelta(delta=…)"| M2
-    M2 -->|"末尾多一个 Done()"| M3
-    M3 -->|"data:{delta:…} 逐帧"| CON2
-    M2 -. "流正常结束" .-> AD2
+    MU ~~~ AD ~~~ C7
+    CCFG ~~~ CUR
+    CCFG -. "Bean 注入运行期" .-> C2
+    CUR -->|"去 ⟶ HTTP 报文（JSON 文本）"| C1
+    C1 -. "Jackson 按 record 字段名反序列化" .-> REQ
+    C1 <-->|"去 ⟶ 三个实参：travel / 记住数字 42 / s-mem<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C2
+    C2 <-->|"去 ⟶ lineId = travel<br/>回 ⟵ 「你是一个旅游助手，根据用户提供的信息，<br/>　　　给用户提供解答。」"| PR
+    C2 <-->|"去 ⟶ travel + s-mem<br/>回 ⟵「travel:s-mem」"| MU
+    C2 <-->|"去 ⟶ 会话键「travel:s-mem」<br/>回 ⟵ List⟨Message⟩（首轮为空）"| AD
+    C2 <-->|"去 ⟶ 人设 String +「travel:s-mem」+ 历史消息<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C7
+    C7 <-->|"去 ⟶ 请求体（JSON 文本：<br/>　　　model · messages · stream）<br/>回 ⟵ SSE chunk（JSON 文本，delta 逐块）"| LLM
+    C7 <-->|"去 ⟶ 链式继续（拿 Flux⟨String⟩）<br/>回 ⟵ 事件流"| MAP
+    MAP -. "new TokenDelta / new Done" .-> EVT
+    MAP <-->|"去 ⟶ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩<br/>回 ⟵ 一帧帧写回"| WWW
+    WWW -->|"去 ⟶ SSE 帧（文本：data: 行逐帧）"| END
 
     style ASM fill:#fafafa
-    style BOOT fill:#ffffff
-    style YAML fill:#ffffff
     style CCFG fill:#ffffff
-    style MEMB fill:#ffd9a8
     style MCFG fill:#ffd9a8
-    style MEMRUN fill:#ffd9a8
+    style ORG fill:#ffd9a8
+    style C1 fill:#f7f9f4
+    style REQ fill:#f3eefa
+    style C2 fill:#f7f9f4
+    style PR fill:#f7f9f4
     style MU fill:#ffd9a8
     style AD fill:#ffd9a8
-    style AD2 fill:#ffd9a8
-    style CC fill:#f7f9f4
-    style CS fill:#f7f9f4
+    style ORG3 fill:#ffd9a8
+    style C7 fill:#eef3fb
     style LLM fill:#fdf6e8
-    style G fill:#eef3fb
-    style M1 fill:#eef3fb
-    style REQ fill:#f3eefa
+    style MAP fill:#f7f9f4
     style EVT fill:#f3eefa
+    style WWW fill:#f0f0f0
 ```
 
-对比上一版看两件事：**数据链上多出一条支路**（`travel + s-mem` → `「travel:s-mem」` → 读历史 → 并进 `prompt`），**多出一个回环**（流结束后 `memory.add` 写回同一格）。注意橙色块里有**四类**东西——契约加字段（`ChatRequest`）、编排改签名（`ChatService`）、新组件（`MemoryUtils`/`MessageChatMemoryAdvisor`）、新回环——这四类就是后面每一版的改动形态。
+对比上一版看两件事：**数据链上多出一条支路**（`travel + s-mem` → `「travel:s-mem」` → 读历史 → 并进 `prompt`），**多出一个回环**（流结束后 `memory.add` 写回同一格）。橙色块落在两处：装配区那个 `@Bean`（记忆本），运行期那一簇（算会话键的 `MemoryUtils` + 按键读写的 advisor）。契约加字段、编排改签名这两类改动散在原有节点里，不另开橙块——「橙色 = 本步新增/改动的那一整块」指的是成簇的新东西。
 
 ---
 
@@ -1068,97 +1046,85 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 
 同样整份拷贝、只留本步橙色——本步给模型**装上手**（第三个生长帧）：出站请求体从 `messages` 变成 `messages + tools[].function`，模型回的不再只有正文、还可能是"点名要用某个工具"，于是链上多出一个**模型 ⇄ 工具框架 ⇄ 工具类**的小回环。
 
-**图例**：🟩 平台核心（入站 / 组装）· 🟦 编排（`ChatClient` 链）· 🟨 模型供应商（出站）· 🟪 数据契约 · ⬜ 装配期（启动时）· 虚线 = 反序列化与装配产物注入 · 🟧 **橙色块 = 本步新增或改动的那一整块**。往下读代码时，这张图会被**整份拷贝**到下一步继续生长——上一步的橙色在下一步撤掉，橙色只在"本步"生效。
+**图例**：🟩 你手写的类（✍）· 🟦 你接上的框架类（🔌）· 🟨 跨进程出去的模型供应商 · 🟪 数据契约（record / 接口）· ⬜ 框架内部（⚙）· 浅灰大框 = 装配期（启动时一次性，运行期只读）· 🟧 **橙色块 = 本步新增或改动的那一整块**（框不带标题，含义就看这一句）。往下读代码时，这张图会被**整份拷贝**到下一步继续生长——上一步的橙色在下一步撤掉，橙色只在「本步」生效。
 
 
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "natural", "wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
-        BOOT["ApplicationDemo05<br/>@SpringBootApplication 放包根<br/>→ 组件扫描 controller / service /<br/>common / tools"]
-        YAML["application-demo05.yaml<br/>模型地址 / API Key / 模型名 / 端口"]
-        CCFG["ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
-        MCFG["ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
-        BOOT ~~~ YAML ~~~ CCFG ~~~ MCFG
+        CCFG["✍ ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
+        MCFG["✍ ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
+        subgraph ORG[" "]
+            direction TB
+            MTC["🔌 MethodToolCallbackProvider<br/>扫 @Tool 方法 → ToolCallback"]
+        end
+        CCFG ~~~ MCFG
+        MCFG ~~~ MTC
     end
 
-    CON1(["终端（前端 · console 风格）<br/>curl -N POST /demo05/chat<br/>assistantLine=travel · sessionId=s-time<br/>message=现在几点了"])
+    CUR(["起点 · 终端敲下的这条 curl<br/>curl -N -X POST http://localhost:8081/demo05/chat<br/>-H #quot;Content-Type: application/json#quot; -d 请求体<br/>assistantLine=general · message=现在几点了？<br/>sessionId=s-time"])
 
-    CC["① 入站 · ChatController.chat(<br/>@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    REQ["ChatRequest（record 契约）<br/>assistantLine · message · sessionId"]
-    CS["② 组装 · ChatService.chat(<br/>assistantLine, message, sessionId)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩<br/>◈ 构造器注入 ChatClient / ChatMemory"]
-
-    PR["ChatService.resolveServicePrompt(<br/>assistantLine)<br/>→ String 人设台词<br/>◈ 平台私有方法（switch 硬编码）"]
-
-    MU["MemoryUtils.getSessionKey(<br/>lineId, sessionId)<br/>→「travel:s-time」<br/>◈ 静态工具类（无装配）"]
-    AD["MessageChatMemoryAdvisor<br/>按会话键读历史<br/>→ List⟨Message⟩（首轮为空）<br/>◈ 包着 ChatConfig.memory() 的 ChatMemory"]
-
-    G["③ 编排 · ChatClient.prompt()<br/>.advisors(记忆 advisor + 会话键)<br/>.system(人设)<br/>.toolCallbacks(TimeTools 的回调)<br/>.user(message).stream().content()<br/>→ Flux⟨String⟩ 增量 token<br/>◈ ChatClient（ChatConfig.client Bean）"]
-
-    EVT["事件契约（一次建满）<br/>AgentEvent（接口）<br/>TokenDelta(String delta)<br/>Done()"]
-
-    subgraph TOOL["本步新增 · 工具链"]
+    C1["1 ✍ ChatController<br/>chat(@RequestBody ChatRequest)<br/>薄壳：只拆包转发"]
+    REQ["ChatRequest（record 契约 · 三字段）<br/>assistantLine · message · sessionId"]
+    C2["2 ✍ ChatService<br/>chat(assistantLine, message,<br/>sessionId)"]
+    PR["3 ✍ ChatService<br/>resolveServicePrompt(assistantLine)<br/>私有方法：switch 硬编码人设"]
+    MU["4 ✍ MemoryUtils<br/>getSessionKey(assistantLine, sessionId)"]
+    AD["5 🔌 MessageChatMemoryAdvisor<br/>按会话键读历史 → List⟨Message⟩（首轮为空）<br/>答完回写本轮两条（同一 advisor 的第二件事）"]
+    C7["6 🔌 ChatClient<br/>.prompt()<br/>.advisors(记忆 + 会话键)<br/>.system(人设)<br/>.toolCallbacks(TimeTools 的回调)<br/>.user(话)<br/>.stream()<br/>.content()"]
+    LLM["7 ⚙ DeepSeek<br/>出站（Spring AI 适配器拼包）"]
+    subgraph ORG4[" "]
         direction TB
-        TT["TimeTools<br/>@Tool 声明的 time-query<br/>getCurrentTime()<br/>◈ 平台工具类（零依赖）"]
-        MTC["MethodToolCallbackProvider<br/>把 @Tool 方法扫成 ToolCallback<br/>◈ Spring AI 框架（.toolCallbacks 触发）"]
-        F["Spring AI 工具框架<br/>MethodToolCallback<br/>arguments JSON → 反射执行<br/>◈ Spring AI 运行期组件"]
-        AT["TimeTools.getCurrentTime()<br/>→ 当前时间字符串"]
+        FW["8 ⚙ Spring AI 工具框架<br/>MethodToolCallback：<br/>arguments JSON → 反射执行"]
+        TOOL["9 ✍ TimeTools<br/>getCurrentTime()<br/>零依赖，JDK 时钟自给"]
     end
+    MAP["10 ✍ 回程三步<br/>.map(TokenDelta::new)<br/>.concatWithValues(new Done())<br/>.map(event -> ServerSentEvent.builder()<br/>　　　　　.data(event).build())"]
+    EVT["AgentEvent（接口）<br/>TokenDelta(String delta) · Done()"]
+    WWW["11 ⚙ WebFlux<br/>按 ServerSentEvent 类型<br/>自动写 text/event-stream"]
+    END(["终点 · 终端屏幕上的样子<br/>data:#123;#quot;delta#quot;:#quot;…一段文本#quot;#125; ← 逐段显示<br/>data:#123;#125;　　← 末行空对象收尾"])
 
-    LLM["④ 出站与工具回环 · DeepSeek<br/>POST /chat/completions<br/>请求体：messages + tools[].function<br/>→ tool_calls 意图 / SSE 增量 chunk"]
-
-    M1["⑤ 流式回程<br/>.map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩<br/>◈ TokenDelta / Done 是 AgentEvent 的实现"]
-    M2[".concatWithValues(new Done())<br/>→ 流末尾补 Done()"]
-    M3[".map(event → ServerSentEvent.builder()<br/>.data(event).build())<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    CON2(["终端（前端 · console 风格）<br/>curl -N 收帧 → 逐行打印<br/>delta 行逐段显示<br/>末行空对象收尾"])
-
-    AD2["MessageChatMemoryAdvisor<br/>收流回写 memory.add(<br/>「travel:s-time」, 本轮两条)<br/>◈ 同一 advisor 的第二件事"]
-
-    CCFG -. "Bean 注入运行期" .-> CS
-    MCFG -. "Bean 注入运行期" .-> AD
-    CON1 -->|"HTTP 报文（JSON 文本）"| CC
-    CC -. "Jackson 按字段名反序列化" .-> REQ
-    CC -->|"三个 getter 拆包成三参"| CS
-    CS -->|"lineId=travel"| PR
-    PR -->|"人设 String"| G
-    CS -->|"travel + s-time"| MU
-    MU -->|"「travel:s-time」"| G
-    AD -->|"历史消息"| G
-    MTC -. "产出回调" .-> TT
-    TT -. "装入本次请求" .-> G
-    G <-->|"去：messages + tools[].function<br/>回：SSE chunk 增量"| LLM
-    LLM -->|"tool_calls：time-query"| F
-    F -->|"反射执行"| AT
-    AT -->|"当前时间字符串"| LLM
-    G -->|"Flux⟨String⟩ 增量 token"| M1
-    EVT -. "待包装成事件类型" .-> M1
-    M1 -->|"TokenDelta(delta=…)"| M2
-    M2 -->|"末尾多一个 Done()"| M3
-    M3 -->|"data:{delta:…} 逐帧"| CON2
-    M2 -. "流正常结束" .-> AD2
+    MU ~~~ AD ~~~ C7
+    CCFG ~~~ CUR
+    CCFG -. "Bean 注入运行期" .-> C2
+    CUR -->|"去 ⟶ HTTP 报文（JSON 文本）"| C1
+    C1 -. "Jackson 按 record 字段名反序列化" .-> REQ
+    C1 <-->|"去 ⟶ 三个实参：general / 现在几点了？/ s-time<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C2
+    C2 <-->|"去 ⟶ lineId = general<br/>回 ⟵ 「你是一个通用助手。」"| PR
+    C2 <-->|"去 ⟶ general + s-time<br/>回 ⟵「general:s-time」"| MU
+    C2 <-->|"去 ⟶ 会话键「general:s-time」<br/>回 ⟵ List⟨Message⟩（首轮为空）"| AD
+    C2 <-->|"去 ⟶ 人设 String +「general:s-time」+ 历史消息<br/>　　　+ 1 个 TimeTools 回调<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C7
+    C7 <-->|"去 ⟶ 请求体（JSON 文本：<br/>　　　model · messages+ tools[].function · stream）<br/>回 ⟵ SSE chunk（JSON 文本，delta 逐块）"| LLM
+    LLM <-->|"去 ⟶ tool_calls（JSON 文本：time-query（无入参））<br/>回 ⟵ 回填 tool 消息后再出一轮，直到不再点名工具"| FW
+    FW <-->|"去 ⟶ arguments （无入参）<br/>回 ⟵ 当前日期时间字符串"| TOOL
+    C7 <-->|"去 ⟶ 链式继续（拿 Flux⟨String⟩）<br/>回 ⟵ 事件流"| MAP
+    MAP -. "new TokenDelta / new Done" .-> EVT
+    MAP <-->|"去 ⟶ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩<br/>回 ⟵ 一帧帧写回"| WWW
+    WWW -->|"去 ⟶ SSE 帧（文本：data: 行逐帧）"| END
 
     style ASM fill:#fafafa
-    style BOOT fill:#ffffff
-    style YAML fill:#ffffff
     style CCFG fill:#ffffff
     style MCFG fill:#ffffff
-    style TOOL fill:#ffd9a8
-    style TT fill:#ffd9a8
     style MTC fill:#ffd9a8
-    style F fill:#ffd9a8
-    style AT fill:#ffd9a8
-    style CC fill:#f7f9f4
-    style CS fill:#f7f9f4
-    style LLM fill:#fdf6e8
-    style G fill:#eef3fb
-    style M1 fill:#eef3fb
+    style ORG fill:#ffd9a8
+    style C1 fill:#f7f9f4
     style REQ fill:#f3eefa
+    style C2 fill:#f7f9f4
+    style PR fill:#f7f9f4
+    style MU fill:#f7f9f4
+    style AD fill:#eef3fb
+    style C7 fill:#eef3fb
+    style LLM fill:#fdf6e8
+    style FW fill:#ffd9a8
+    style TOOL fill:#ffd9a8
+    style ORG4 fill:#ffd9a8
+    style MAP fill:#f7f9f4
     style EVT fill:#f3eefa
+    style WWW fill:#f0f0f0
 ```
 
-这一步要看清的是：**工具不是被"调用"的，是被"声明"后由框架执行的**——`TimeTools` 只挂了个 `@Tool` 注解，真正把 `tool_calls` 里的参数反射进方法的是 Spring AI 的工具框架（图上 `F` 节点）。模型 ⇄ 工具那一圈可以在同一次请求里转好几轮，你的代码一行没加。
+这一步要看清的是：**工具不是被"调用"的，是被"声明"后由框架执行的**——`TimeTools` 只挂了个 `@Tool` 注解，真正把 `tool_calls` 里的参数反射进方法的是 Spring AI 的工具框架（图上 ⑧ 那个 ⚙ 站）。模型 ⇄ 工具那一圈可以在同一次请求里转好几轮，你的代码一行没加。
 
 ---
 
@@ -1275,111 +1241,99 @@ sequenceDiagram
 
 本步的接口图 —— `POST /demo05/chat`（v4 · 改按线供给）
 
-整份拷贝、只留本步橙色——这是本篇改动最大的一版（第四个生长帧）：**人设与工具都改问线卡盒**（`RS` / `RT`），`resolveServicePrompt` 整个方法从图上消失，两路查表结果并进 `ChatClient` 组装。
+整份拷贝、只留本步橙色——这是本篇改动最大的一版（第四个生长帧）：**人设与工具都改问线卡盒**（③ `resolveSystemPrompt` / ④ `resolveTools`），`resolveServicePrompt` 整个方法从图上消失，两路查表结果并进 `ChatClient` 组装。
 
-**图例**：🟩 平台核心（入站 / 组装）· 🟦 编排（`ChatClient` 链）· 🟨 模型供应商（出站）· 🟪 数据契约 · ⬜ 装配期（启动时）· 虚线 = 反序列化与装配产物注入 · 🟧 **橙色块 = 本步新增或改动的那一整块**。往下读代码时，这张图会被**整份拷贝**到下一步继续生长——上一步的橙色在下一步撤掉，橙色只在"本步"生效。
+**图例**：🟩 你手写的类（✍）· 🟦 你接上的框架类（🔌）· 🟨 跨进程出去的模型供应商 · 🟪 数据契约（record / 接口）· ⬜ 框架内部（⚙）· 浅灰大框 = 装配期（启动时一次性，运行期只读）· 🟧 **橙色块 = 本步新增或改动的那一整块**（框不带标题，含义就看这一句）。往下读代码时，这张图会被**整份拷贝**到下一步继续生长——上一步的橙色在下一步撤掉，橙色只在「本步」生效。
 
 
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "natural", "wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
-        BOOT["ApplicationDemo05<br/>@SpringBootApplication 放包根<br/>→ 组件扫描 controller / service /<br/>common / tools"]
-        YAML["application-demo05.yaml<br/>模型地址 / API Key / 模型名 / 端口"]
-        CCFG["ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
-        MCFG["ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
-        MTC["MethodToolCallbackProvider<br/>把 @Tool 方法扫成 ToolCallback<br/>◈ Spring AI 框架"]
-        subgraph CARD["本步新增 · 线卡与线卡盒"]
+        CCFG["✍ ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
+        MCFG["✍ ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
+        MTC["🔌 MethodToolCallbackProvider<br/>扫 @Tool 方法 → ToolCallback"]
+        subgraph ORG[" "]
             direction TB
-            TCFG["TrAssistantConfig.travelLine()<br/>@Bean → AssistantLine<br/>线卡 = 人设 + 工具清单"]
-            TRSC["ToolRegistryService(List⟨AssistantLine⟩)<br/>构造器把线卡 Bean<br/>收成 lines 表（lineId → 线卡）"]
+            TCFG["✍ TrAssistantConfig.travelLine()<br/>@Bean → AssistantLine"]
+            AL["AssistantLine（record 契约）<br/>lineId · systemPrompt · List⟨ToolCallback⟩"]
+            TRSC["✍ ToolRegistryService(List⟨AssistantLine⟩)<br/>构造器收成 lines 表"]
         end
-        BOOT ~~~ YAML ~~~ CCFG ~~~ MCFG ~~~ MTC ~~~ TCFG ~~~ TRSC
+        CCFG ~~~ MCFG
+        MCFG ~~~ MTC
+        MTC ~~~ TCFG
+        TCFG -. "产出的线卡" .-> AL
+        AL -. "入盒" .-> TRSC
     end
 
-    CON1(["终端（前端 · console 风格）<br/>curl -N POST /demo05/chat<br/>assistantLine=travel · sessionId=s-attr<br/>message=查一下北京的热门景点<br/>enabledTools=[attraction-search]"])
+    CUR(["起点 · 终端敲下的这条 curl<br/>curl -N -X POST http://localhost:8081/demo05/chat<br/>-H #quot;Content-Type: application/json#quot; -d 请求体<br/>assistantLine=travel · message=查一下北京的热门景点<br/>sessionId=s-attr · enabledTools=[attraction-search]"])
 
-    CC["① 入站 · ChatController.chat(<br/>@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    REQ["ChatRequest（record 契约）<br/>assistantLine · message<br/>· sessionId · enabledTools"]
-    CS["② 组装 · ChatService.chat(<br/>assistantLine, message, sessionId,<br/>List⟨String⟩ enabledTools)<br/>◈ 构造器注入 ChatClient /<br/>ChatMemory / ToolRegistryService"]
-
-    subgraph LINE["本步新增 · 按线供给"]
+    C1["1 ✍ ChatController<br/>chat(@RequestBody ChatRequest)<br/>薄壳：只拆包转发"]
+    REQ["ChatRequest（record 契约 · 四字段）<br/>assistantLine · message<br/>· sessionId · List⟨String⟩ enabledTools"]
+    C2["2 ✍ ChatService<br/>chat(assistantLine, message,<br/>sessionId, enabledTools)"]
+    subgraph ORG2[" "]
         direction TB
-        RS["ToolRegistryService<br/>.resolveSystemPrompt(lineId)<br/>→ 人设 String<br/>（线未装配则通用兜底）"]
-        RT["ToolRegistryService<br/>.resolveTools(lineId, 点单)<br/>→ List⟨ToolCallback⟩<br/>（本线声明 ∩ 点单）"]
+        RS["3 ✍ ToolRegistryService<br/>resolveSystemPrompt(lineId)"]
+        RT["4 ✍ ToolRegistryService<br/>resolveTools(lineId, enabledTools)"]
     end
+    MU["5 ✍ MemoryUtils<br/>getSessionKey(assistantLine, sessionId)"]
+    AD["6 🔌 MessageChatMemoryAdvisor<br/>按会话键读历史 → List⟨Message⟩（首轮为空）<br/>答完回写本轮两条（同一 advisor 的第二件事）"]
+    C7["7 🔌 ChatClient<br/>.prompt()<br/>.advisors(记忆 + 会话键)<br/>.system(人设)<br/>.toolCallbacks(回调)<br/>.user(话)<br/>.stream()<br/>.content()"]
+    LLM["8 ⚙ DeepSeek<br/>出站（Spring AI 适配器拼包）"]
+    FW["9 ⚙ Spring AI 工具框架<br/>MethodToolCallback：<br/>arguments JSON → 反射执行"]
+    TOOL["10 ✍ AttractionTools<br/>searchAttractions(@ToolParam String city)<br/>查无此城 → 抛带指引的异常回给模型"]
+    MAP["11 ✍ 回程三步<br/>.map(TokenDelta::new)<br/>.concatWithValues(new Done())<br/>.map(event -> ServerSentEvent.builder()<br/>　　　　　.data(event).build())"]
+    EVT["AgentEvent（接口）<br/>TokenDelta(String delta) · Done()"]
+    WWW["12 ⚙ WebFlux<br/>按 ServerSentEvent 类型<br/>自动写 text/event-stream"]
+    END(["终点 · 终端屏幕上的样子<br/>data:#123;#quot;delta#quot;:#quot;故宫#quot;#125; ← 逐段显示<br/>data:#123;#125;　　← 末行空对象收尾"])
 
-    MU["MemoryUtils.getSessionKey(<br/>lineId, sessionId)<br/>→「travel:s-attr」<br/>◈ 静态工具类（无装配）"]
-    AD["MessageChatMemoryAdvisor<br/>按会话键读历史<br/>→ List⟨Message⟩（首轮为空）<br/>◈ 包着 ChatConfig.memory() 的 ChatMemory"]
-
-    G["③ 编排 · ChatClient.prompt()<br/>.advisors(记忆 advisor + 会话键)<br/>.system(人设).toolCallbacks(回调)<br/>.user(message).stream().content()<br/>→ Flux⟨String⟩ 增量 token<br/>◈ ChatClient（ChatConfig.client Bean）"]
-
-    EVT["事件契约（一次建满）<br/>AgentEvent（接口）<br/>TokenDelta(String delta)<br/>Done()"]
-
-    TT["@Tool 声明的方法组<br/>TimeTools / AttractionTools<br/>◈ 平台工具类（零依赖）"]
-    F["Spring AI 工具框架<br/>MethodToolCallback<br/>arguments JSON → 反射执行"]
-    AT["AttractionTools<br/>.searchAttractions(city)<br/>→ 示意 JSON 字符串<br/>（查无此城 → 抛带指引的异常）"]
-
-    LLM["④ 出站与工具回环 · DeepSeek<br/>POST /chat/completions<br/>请求体：messages + tools[].function<br/>→ tool_calls 意图 / SSE 增量 chunk"]
-
-    M1["⑤ 流式回程<br/>.map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩<br/>◈ TokenDelta / Done 是 AgentEvent 的实现"]
-    M2[".concatWithValues(new Done())<br/>→ 流末尾补 Done()"]
-    M3[".map(event → ServerSentEvent.builder()<br/>.data(event).build())<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    CON2(["终端（前端 · console 风格）<br/>curl -N 收帧 → 逐行打印<br/>delta 行逐段显示<br/>末行空对象收尾"])
-
-    AD2["MessageChatMemoryAdvisor<br/>收流回写 memory.add(<br/>「travel:s-attr」, 本轮两条)<br/>◈ 同一 advisor 的第二件事"]
-
-    CCFG -. "Bean 注入运行期" .-> CS
-    MCFG -. "Bean 注入运行期" .-> AD
-    TRSC -. "Bean 注入运行期" .-> RS
-    TRSC -. "Bean 注入运行期" .-> RT
-    CON1 -->|"HTTP 报文（JSON 文本）"| CC
-    CC -. "Jackson 按字段名反序列化" .-> REQ
-    CC -->|"四个 getter"| CS
-    CS -->|"lineId=travel"| RS
-    CS -->|"lineId=travel · 点单"| RT
-    CS -->|"travel + s-attr"| MU
-    RS -->|"人设 String"| G
-    RT -->|"1 个 ToolCallback"| G
-    MU -->|"「travel:s-attr」"| G
-    AD -->|"历史消息"| G
-    TT -. "装入本次请求" .-> G
-    MTC -. "装配期产出回调" .-> TT
-    G <-->|"去：messages + tools[].function<br/>回：SSE chunk 增量"| LLM
-    LLM -->|"tool_calls：<br/>attraction-search(city=北京)"| F
-    F -->|"反射执行"| AT
-    AT -->|"示意 JSON 字符串"| LLM
-    G -->|"Flux⟨String⟩ 增量 token"| M1
-    EVT -. "待包装成事件类型" .-> M1
-    M1 -->|"TokenDelta(delta=…)"| M2
-    M2 -->|"末尾多一个 Done()"| M3
-    M3 -->|"data:{delta:…} 逐帧"| CON2
-    M2 -. "流正常结束" .-> AD2
+    MU ~~~ AD ~~~ C7
+    TRSC ~~~ CUR
+    TRSC -. "装配产出的 Bean 由构造器注入" .-> C2
+    CUR -->|"去 ⟶ HTTP 报文（JSON 文本）"| C1
+    C1 -. "Jackson 按 record 字段名反序列化" .-> REQ
+    C1 <-->|"去 ⟶ 四个实参：travel / 查一下北京的热门景点 / s-attr / [attraction-search]<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C2
+    C2 <-->|"去 ⟶ lineId = travel<br/>回 ⟵「你是一个旅游助手，根据用户提供的信息，<br/>　　　给用户提供解答。」"| RS
+    C2 <-->|"去 ⟶ lineId = travel · 点单 [attraction-search]<br/>回 ⟵ List⟨ToolCallback⟩（1 个：attraction-search）"| RT
+    C2 <-->|"去 ⟶ travel + s-attr<br/>回 ⟵「travel:s-attr」"| MU
+    C2 <-->|"去 ⟶ 会话键「travel:s-attr」<br/>回 ⟵ List⟨Message⟩（首轮为空）"| AD
+    C2 <-->|"去 ⟶ 人设 String + 1 个 ToolCallback<br/>　　　+「travel:s-attr」+ 历史消息<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C7
+    C7 <-->|"去 ⟶ 请求体（JSON 文本：<br/>　　　model · messages+ tools[].function · stream）<br/>回 ⟵ SSE chunk（JSON 文本，delta 逐块）"| LLM
+    LLM <-->|"去 ⟶ tool_calls（JSON 文本：attraction-search，<br/>　　　arguments 里 city=北京）<br/>回 ⟵ 回填 tool 消息后再出一轮，直到不再点名工具"| FW
+    FW <-->|"去 ⟶ arguments 解析后 city = 北京<br/>回 ⟵ 景点行数组的 JSON 字符串"| TOOL
+    C7 <-->|"去 ⟶ 链式继续（拿 Flux⟨String⟩）<br/>回 ⟵ 事件流"| MAP
+    MAP -. "new TokenDelta / new Done" .-> EVT
+    MAP <-->|"去 ⟶ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩<br/>回 ⟵ 一帧帧写回"| WWW
+    WWW -->|"去 ⟶ SSE 帧（文本：data: 行逐帧）"| END
 
     style ASM fill:#fafafa
-    style BOOT fill:#ffffff
-    style YAML fill:#ffffff
     style CCFG fill:#ffffff
     style MCFG fill:#ffffff
     style MTC fill:#ffffff
-    style CARD fill:#ffd9a8
     style TCFG fill:#ffd9a8
+    style AL fill:#ffd9a8
     style TRSC fill:#ffd9a8
-    style LINE fill:#ffd9a8
+    style ORG fill:#ffd9a8
+    style C1 fill:#f7f9f4
+    style REQ fill:#f3eefa
+    style C2 fill:#f7f9f4
     style RS fill:#ffd9a8
     style RT fill:#ffd9a8
-    style CC fill:#f7f9f4
-    style CS fill:#f7f9f4
+    style ORG2 fill:#ffd9a8
+    style MU fill:#f7f9f4
+    style AD fill:#eef3fb
+    style C7 fill:#eef3fb
     style LLM fill:#fdf6e8
-    style G fill:#eef3fb
-    style M1 fill:#eef3fb
-    style REQ fill:#f3eefa
+    style FW fill:#f0f0f0
+    style TOOL fill:#f7f9f4
+    style MAP fill:#f7f9f4
     style EVT fill:#f3eefa
+    style WWW fill:#f0f0f0
 ```
 
-**同一张图上看两条线的对比**：底部那条（数据面）和上一版几乎一样，变的是**顶部这三块（控制面）**——线卡是 `@Bean` 声明出来的、注册表把线卡折成只读线表、编排台每轮现问现取。这就是"声明即边界"：模型只看得见"本线声明 ∩ 本轮点单"的工具，未点单的工具对它**根本不存在**。
+**同一张图上看两条线的对比**：底部那条（数据面）和上一版几乎相同，变的是**控制面**——线卡与线表在装配期立起来（装配区那一竖列橙块），编排台每轮现问现取（运行期那一簇橙块）。这就是"声明即边界"：模型只看得见"本线声明 ∩ 本轮点单"的工具，未点单的工具对它**根本不存在**。
 
 ---
 
@@ -1388,33 +1342,40 @@ flowchart TB
 同一个平台、另一种数据流：没有外部依赖、没有流式，**数据在装配期就全部备好了**，接口只负责把它翻成 JSON。注意它**不带橙色**——它是本步新建的，不是改出来的。
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 340, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "natural", "wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
-    CON1(["终端（前端 · console）<br/>curl GET /demo05/lines<br/>（无请求体）"])
-    LCC["① 入站 · LineController<br/>◈ @RestController → Spring 扫包注册<br/>lines() → Map⟨String, List⟨String⟩⟩"]
-    REG["② 取值 · ToolRegistryService.lineToolNames()<br/>◈ @Service → Spring 扫包注册<br/>→ Map⟨线名, List⟨工具名⟩⟩"]
-    TABLE["ToolRegistryService 的线表字段<br/>◈ 构造期产出：List⟨AssistantLine⟩ 折成<br/>◈ Collectors.toUnmodifiableMap（运行期只读）"]
-    AL["三张线卡 Bean（AssistantLine）<br/>◈ @Bean · Tr/Ge/RdAssistantConfig 产出<br/>travel · general · reading"]
-    TT["ToolCallback.getToolDefinition().name()<br/>◈ 装配期由 MethodToolCallbackProvider<br/>◈ 从 @Tool 方法自动生成"]
+    subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
+        direction TB
+        TRIO["✍ Tr / Ge / RdAssistantConfig<br/>@Bean → 三张线卡"]
+        AL["AssistantLine（record 契约）<br/>lineId · systemPrompt · List⟨ToolCallback⟩"]
+        TRIO -. "产出的就是它" .-> AL
+    end
+
+    CUR(["起点 · 终端敲下的这条 curl<br/>curl -N http://localhost:8081/demo05/lines<br/>无请求体（GET）"])
+
+    S1["① ✍ LineController<br/>lines()<br/>薄壳：把注册表的视图原样透出去"]
+    S2["② ✍ ToolRegistryService<br/>lineToolNames()"]
+    TAB["线表字段（构造期折出，运行期只读）<br/>Map⟨lineId, AssistantLine⟩"]
+    NAME["ToolCallback.getToolDefinition().name()<br/>⚙ 装配期由 MethodToolCallbackProvider<br/>从 @Tool 方法自动产出"]
     JSON["HTTP 响应体（JSON 文本）<br/>线名 → 工具名数组"]
-    CON2(["终端（前端 · console）<br/>curl 打印一行 JSON"])
+    END(["终点 · 终端打印一行<br/>线名与工具名清单"])
 
-    CON1 -->|"HTTP GET 请求"| LCC
-    LCC -->|"无参调用"| REG
-    REG -->|"读线表"| TABLE
-    AL -. "装配期入盒" .-> TABLE
-    TABLE -->|"逐条取 tools()"| TT
-    TT -->|"工具名字符串"| JSON
-    JSON -->|"text/json 一行"| CON2
+    AL -. "入盒：lineId → 线卡" .-> TAB
+    CUR -->|"去 ⟶ HTTP GET 请求"| S1
+    S1 <-->|"去 ⟶ 无参调用<br/>回 ⟵ Map⟨线名, List⟨工具名⟩⟩"| S2
+    S2 -. "读的就是它" .-> TAB
+    TAB -. "逐条取 tools()" .-> NAME
+    NAME -->|"回 ⟵ 工具名清单"| JSON
+    JSON -->|"去 ⟶ text/json 一行"| END
 
-    style LCC fill:#eaf4e4
-    style REG fill:#eaf4e4
-    style AL fill:#eaf4e4
-    style TABLE fill:#f3eefa
-    style TT fill:#f3eefa
+    style ASM fill:#fafafa
+    style TRIO fill:#ffffff
+    style AL fill:#f3eefa
+    style TAB fill:#f3eefa
+    style NAME fill:#f0f0f0
     style JSON fill:#f3eefa
-    style CON1 fill:#f0f0f0
-    style CON2 fill:#f0f0f0
+    style S1 fill:#f7f9f4
+    style S2 fill:#f7f9f4
 ```
 
 这条链的看点全在**数据的三个层级**：三张线卡 Bean（`@Bean` 产出）→ 线表字段（构造期折成不可变 `Map`）→ 工具名清单（运行期现取）。同一份"线的信息"在三个环节是三种形态——**线卡是声明出来的，线表是折出来的，工具名是 `ToolCallback.getToolDefinition().name()` 取出来的**。
@@ -1791,94 +1752,102 @@ flowchart LR
 
 **这一帧是这条组件调用链的终态**——从上一帧到这里，平台代码一行没改，动的只是装配数据（线卡一张变三张、工具一件变四件），所以调用链与每一跳传什么和上一帧**逐字一致**。
 
-**图例**：🟩 平台核心（入站 / 组装）· 🟦 编排（`ChatClient` 链）· 🟨 模型供应商（出站）· 🟪 数据契约 · ⬜ 装配期（启动时）· 虚线 = 反序列化、装配产物注入与例外支路。
+**图例**：🟩 你手写的类（✍）· 🟦 你接上的框架类（🔌）· 🟨 跨进程出去的模型供应商 · 🟪 数据契约（record / 接口）· ⬜ 框架内部（⚙）· 浅灰大框 = 装配期（启动时一次性，运行期只读）· 🟧 **橙色块 = 本步新增或改动的那一整块**（框不带标题，含义就看这一句）。这是最后一帧——从 v1 一路长到这里。
 
 
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "natural", "wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
-        BOOT["ApplicationDemo05<br/>@SpringBootApplication 放包根<br/>→ 组件扫描 controller / service /<br/>common / tools"]
-        YAML["application-demo05.yaml<br/>模型地址 / API Key / 模型名 / 端口"]
-        CCFG["ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
-        MCFG["ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
-        TT["AttractionTools<br/>@Tool 声明的方法组"]
-        MTC["MethodToolCallbackProvider<br/>扫 @Tool 方法 → ToolCallback[]<br/>（名字 / 描述 / 入参 Schema 自动产出）"]
-        TCFG["TrAssistantConfig.travelLine()<br/>@Bean → AssistantLine<br/>线卡 = 人设 + 工具清单"]
-        TRSC["ToolRegistryService(List⟨AssistantLine⟩)<br/>构造器把全部线卡 Bean<br/>收成 lines 表（lineId → 线卡）"]
-        BOOT ~~~ YAML ~~~ CCFG ~~~ MCFG ~~~ TT ~~~ MTC ~~~ TCFG ~~~ TRSC
+        CCFG["✍ ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
+        MCFG["✍ ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
+        MTC["🔌 MethodToolCallbackProvider<br/>扫 @Tool 方法 → ToolCallback"]
+        TCFG["✍ TrAssistantConfig.travelLine()<br/>@Bean → AssistantLine"]
+        AL["AssistantLine（record 契约）<br/>lineId · systemPrompt · List⟨ToolCallback⟩"]
+        TRSC["✍ ToolRegistryService(List⟨AssistantLine⟩)<br/>构造器收成 lines 表"]
+        subgraph ORG[" "]
+            direction TB
+            GCFG["✍ GeAssistantConfig.generalLine()<br/>@Bean → AssistantLine"]
+            RCFG["✍ RdAssistantConfig.readingLine()<br/>@Bean → AssistantLine"]
+            TD["✍ TodoTools<br/>@Tool todo-create"]
+            BS["✍ BookSearchTools<br/>@Tool book-search"]
+        end
+        CCFG ~~~ MCFG
+        MCFG ~~~ MTC
+        MTC ~~~ TCFG
+        TCFG -. "产出的线卡" .-> AL
+        AL -. "入盒" .-> TRSC
+        GCFG ~~~ RCFG ~~~ TD ~~~ BS
     end
 
-    CON1(["终端（前端 · console 风格）<br/>curl -N POST /demo05/chat<br/>assistantLine=travel · sessionId=s-attr<br/>message=查一下北京的热门景点<br/>enabledTools=[attraction-search]"])
+    CUR(["起点 · 终端敲下的这条 curl<br/>curl -N -X POST http://localhost:8081/demo05/chat<br/>-H #quot;Content-Type: application/json#quot; -d 请求体<br/>assistantLine=travel · message=查一下北京的热门景点<br/>sessionId=s-attr · enabledTools=[attraction-search]"])
 
-    CC["① 入站 · ChatController.chat(<br/>@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    REQ["ChatRequest（record 契约）<br/>assistantLine · message<br/>· sessionId · enabledTools"]
-    CS["② 组装 · ChatService.chat(<br/>assistantLine, message, sessionId,<br/>List⟨String⟩ enabledTools)<br/>◈ 构造器注入 ChatClient /<br/>ChatMemory / ToolRegistryService"]
+    C1["1 ✍ ChatController<br/>chat(@RequestBody ChatRequest)<br/>薄壳：只拆包转发"]
+    REQ["ChatRequest（record 契约 · 四字段）<br/>assistantLine · message<br/>· sessionId · List⟨String⟩ enabledTools"]
+    C2["2 ✍ ChatService<br/>chat(assistantLine, message,<br/>sessionId, enabledTools)"]
+    RS["3 ✍ ToolRegistryService<br/>resolveSystemPrompt(lineId)"]
+    RT["4 ✍ ToolRegistryService<br/>resolveTools(lineId, enabledTools)"]
+    MU["5 ✍ MemoryUtils<br/>getSessionKey(assistantLine, sessionId)"]
+    AD["6 🔌 MessageChatMemoryAdvisor<br/>按会话键读历史 → List⟨Message⟩（首轮为空）<br/>答完回写本轮两条（同一 advisor 的第二件事）"]
+    C7["7 🔌 ChatClient<br/>.prompt()<br/>.advisors(记忆 + 会话键)<br/>.system(人设)<br/>.toolCallbacks(回调)<br/>.user(话)<br/>.stream()<br/>.content()"]
+    LLM["8 ⚙ DeepSeek<br/>出站（Spring AI 适配器拼包）"]
+    FW["9 ⚙ Spring AI 工具框架<br/>MethodToolCallback：<br/>arguments JSON → 反射执行"]
+    TOOL["10 ✍ AttractionTools<br/>searchAttractions(@ToolParam String city)<br/>查无此城 → 抛带指引的异常回给模型"]
+    MAP["11 ✍ 回程三步<br/>.map(TokenDelta::new)<br/>.concatWithValues(new Done())<br/>.map(event -> ServerSentEvent.builder()<br/>　　　　　.data(event).build())"]
+    EVT["AgentEvent（接口）<br/>TokenDelta(String delta) · Done()"]
+    WWW["12 ⚙ WebFlux<br/>按 ServerSentEvent 类型<br/>自动写 text/event-stream"]
+    END(["终点 · 终端屏幕上的样子<br/>data:#123;#quot;delta#quot;:#quot;故宫#quot;#125; ← 逐段显示<br/>data:#123;#125;　　← 末行空对象收尾"])
 
-    RS["ToolRegistryService<br/>.resolveSystemPrompt(lineId)<br/>→ 人设 String<br/>（线未装配则通用兜底）"]
-    RT["ToolRegistryService<br/>.resolveTools(lineId, 点单)<br/>→ List⟨ToolCallback⟩<br/>（本线声明 ∩ 点单）"]
-    MU["MemoryUtils<br/>.getSessionKey(lineId, sessionId)<br/>→「travel:s-attr」"]
-    AD["MessageChatMemoryAdvisor<br/>按会话键读历史<br/>→ List⟨Message⟩（首轮为空）<br/>◈ 包着 ChatConfig.memory() 的 ChatMemory"]
-
-    G["③ 编排 · ChatClient.prompt()<br/>.advisors(记忆 advisor + 会话键)<br/>.system(人设).toolCallbacks(回调)<br/>.user(message).stream().content()<br/>→ Flux⟨String⟩ 增量 token<br/>◈ ChatClient（ChatConfig.client Bean）"]
-
-    EVT["事件契约（一次建满）<br/>AgentEvent（接口）<br/>TokenDelta(String delta)<br/>Done()"]
-
-    LLM["④ 出站与工具回环 · DeepSeek<br/>POST /chat/completions<br/>请求体：messages + tools[].function<br/>→ tool_calls 意图 / SSE 增量 chunk"]
-    F["Spring AI 工具框架<br/>MethodToolCallback<br/>arguments JSON → 反射执行"]
-    AT["AttractionTools<br/>.searchAttractions(city)<br/>→ 示意 JSON 字符串<br/>（查无此城 → 抛带指引的异常）<br/>◈ travel 线卡声明的回调（TrAssistantConfig）"]
-
-    M1["⑤ 流式回程<br/>.map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩<br/>◈ TokenDelta / Done 是 AgentEvent 的实现"]
-    M2[".concatWithValues(new Done())<br/>→ 流末尾补 Done()"]
-    M3[".map(event → ServerSentEvent.builder()<br/>.data(event).build())<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    CON2(["终端（前端 · console 风格）<br/>curl -N 收帧 → 逐行打印<br/>delta 行逐段显示<br/>末行空对象收尾"])
-
-    AD2["MessageChatMemoryAdvisor<br/>收流回写 memory.add(<br/>「travel:s-attr」, 本轮两条)"]
-
-    MU ~~~ RS ~~~ RT ~~~ AD
-    TRSC -. "装配完成，运行期开始接请求" .-> CON1
-    CON1 -->|"HTTP 报文（JSON 文本）"| CC
-    CC -. "Jackson 按字段名反序列化" .-> REQ
-    CC -->|"四个 getter 拆包成四参"| CS
-    CS -->|"lineId=travel"| RS
-    CS -->|"lineId=travel · 点单"| RT
-    CS -->|"travel + s-attr"| MU
-    MU -->|"「travel:s-attr」"| G
-    AD -->|"历史消息"| G
-    RS -->|"人设 String"| G
-    RT -->|"1 个 ToolCallback"| G
-    G <-->|"去：messages + tools[].function<br/>回：SSE chunk 增量"| LLM
-    LLM -->|"tool_calls：<br/>attraction-search(city=北京)"| F
-    F -->|"反射执行<br/>searchAttractions(北京)"| AT
-    AT -->|"示意 JSON 字符串"| LLM
-    G -->|"Flux⟨String⟩ 增量 token"| M1
-    EVT -. "待包装成事件类型" .-> M1
-    M1 -->|"TokenDelta(delta=…)"| M2
-    M2 -->|"末尾多一个 Done()"| M3
-    M3 -->|"data:{delta:…} 逐帧"| CON2
-    M2 -. "流正常结束" .-> AD2
+    MU ~~~ AD ~~~ C7
+    TRSC ~~~ CUR
+    TRSC -. "装配产出的 Bean 由构造器注入" .-> C2
+    CUR -->|"去 ⟶ HTTP 报文（JSON 文本）"| C1
+    C1 -. "Jackson 按 record 字段名反序列化" .-> REQ
+    C1 <-->|"去 ⟶ 四个实参：travel / 查一下北京的热门景点 / s-attr / [attraction-search]<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C2
+    C2 <-->|"去 ⟶ lineId = travel<br/>回 ⟵「你是一个旅游助手，根据用户提供的信息，<br/>　　　给用户提供解答。」"| RS
+    C2 <-->|"去 ⟶ lineId = travel · 点单 [attraction-search]<br/>回 ⟵ List⟨ToolCallback⟩（1 个：attraction-search）"| RT
+    C2 <-->|"去 ⟶ travel + s-attr<br/>回 ⟵「travel:s-attr」"| MU
+    C2 <-->|"去 ⟶ 会话键「travel:s-attr」<br/>回 ⟵ List⟨Message⟩（首轮为空）"| AD
+    C2 <-->|"去 ⟶ 人设 String + 1 个 ToolCallback<br/>　　　+「travel:s-attr」+ 历史消息<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C7
+    C7 <-->|"去 ⟶ 请求体（JSON 文本：<br/>　　　model · messages+ tools[].function · stream）<br/>回 ⟵ SSE chunk（JSON 文本，delta 逐块）"| LLM
+    LLM <-->|"去 ⟶ tool_calls（JSON 文本：attraction-search，<br/>　　　arguments 里 city=北京）<br/>回 ⟵ 回填 tool 消息后再出一轮，直到不再点名工具"| FW
+    FW <-->|"去 ⟶ arguments 解析后 city = 北京<br/>回 ⟵ 景点行数组的 JSON 字符串"| TOOL
+    C7 <-->|"去 ⟶ 链式继续（拿 Flux⟨String⟩）<br/>回 ⟵ 事件流"| MAP
+    MAP -. "new TokenDelta / new Done" .-> EVT
+    MAP <-->|"去 ⟶ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩<br/>回 ⟵ 一帧帧写回"| WWW
+    WWW -->|"去 ⟶ SSE 帧（文本：data: 行逐帧）"| END
 
     style ASM fill:#fafafa
-    style BOOT fill:#ffffff
-    style YAML fill:#ffffff
     style CCFG fill:#ffffff
     style MCFG fill:#ffffff
-    style TT fill:#ffffff
     style MTC fill:#ffffff
     style TCFG fill:#ffffff
+    style AL fill:#ffffff
     style TRSC fill:#ffffff
-    style CC fill:#f7f9f4
-    style CS fill:#f7f9f4
-    style LLM fill:#fdf6e8
-    style G fill:#eef3fb
-    style M1 fill:#eef3fb
+    style GCFG fill:#ffd9a8
+    style RCFG fill:#ffd9a8
+    style TD fill:#ffd9a8
+    style BS fill:#ffd9a8
+    style ORG fill:#ffd9a8
+    style C1 fill:#f7f9f4
     style REQ fill:#f3eefa
+    style C2 fill:#f7f9f4
+    style RS fill:#f7f9f4
+    style RT fill:#f7f9f4
+    style MU fill:#f7f9f4
+    style AD fill:#eef3fb
+    style C7 fill:#eef3fb
+    style LLM fill:#fdf6e8
+    style FW fill:#f0f0f0
+    style TOOL fill:#f7f9f4
+    style MAP fill:#f7f9f4
     style EVT fill:#f3eefa
+    style WWW fill:#f0f0f0
 ```
 
-图上橙色块全落在**装配区**（三张线卡 + 两个新工具类），平台那半边（`ChatController` / `ChatService` / `ToolRegistryService`）**一个橙块都没有**——这就是"新增一条线的成本 = 一个工具类 + 一张线卡"的图形证明。
+图上橙色块全落在**装配区**（两张新线卡 + 两件新工具类），平台那半边（`ChatController` / `ChatService` / `ToolRegistryService`）**一个橙块都没有**——这就是"新增一条线的成本 = 一个工具类 + 一张线卡"的图形证明。
 
 ---
 
@@ -2111,6 +2080,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-03 六个步骤图按新图 ③ 口径全面重做（用户：「现在整改其他步骤的图也可以动手了」）：把五张生长帧（步骤 2-6）+ 步骤 5 那张 `GET /lines` 图全部换成 图 ③ 的骨架——① **节点写法照用户手改稿的五条习惯**：`站号 标记 类名` 首行、方法签名另起一行；每个方法调用用**一根 `<-->`**、`去 ⟶ / 回 ⟵` 都写在边标签上；链式调用一行一个方法；`~~~` 竖排只串最短链；② 站号按各帧自身连续编（v1 七站 → v5 十二站），契约节点（`ChatRequest` / `AssistantLine` / `AgentEvent` 三件套）紫色单列，`✍/🔌/⚙` 与底色一一对应（🟩 手写 · 🟦 接线 · 🟨 模型 · 🟪 契约 · ⬜ 框架内部），图例五帧统一改写；③ **装配期去掉 `ApplicationDemo05` 与 `application-demo05.yaml`**——与 图 ③ 口径对齐（装配区只列"这次请求会消费到的产出"，启动类与配置文件归 图 ② / 步骤 1），装配区随步骤从 1 件长到 6 件（v5 到 10 件）；④ 五帧的样例值全用**该步骤真实的那条 curl**（v1 自我介绍 / v2 记住 42 / v3 general 问时间 / v4-v5 travel 查北京）。**★ 本轮最硬的实测结论——橙色 subgraph 不能带标题**：入框边的标签必然压簇标题（v4 实测 3 处），试过 `subGraphTitleMargin` top 10/34/46 三档全部无效或更糟（3 → 5），缩标签只降到 2，去掉入框边标签能降到 1 但丢掉去/回数据；**把簇标题去掉（`subgraph ORG[" "]`）后立刻 0 重叠，且去/回标签一个不丢**——块的语义交给图例（"橙色块 = 本步新增或改动"本来就在图例里）。**顺带修两处旧缺陷**：v1 与 v5 的图例都写着「🟧 橙色块」，但两张图**一个橙块都没有**（v5 的读法段甚至声称"橙色块全落在装配区（三张线卡 + 两个新工具类）"）——v1 改为"刚建成、整图都是本步产物，故不标橙"，v5 补上真正的橙块（两张新线卡 `Ge/RdAssistantConfig` + 两件新工具 `TodoTools`/`BookSearchTools`）。**实测**：v1 1161×1652 · v2 1365×2144 · v3 1310×2231 · v4 1501×2957 · v5 1465×3385 · `GET /lines` 750×1006，全部 **0 重叠 / 0 游离**；落盘后再把文档全部 13 张 flowchart 重新抽出复跑一遍（契约生长图的 `L5` 是"单节点 subgraph"的检测器误报，非缺陷）；结构自检 15 文件 0 发现、mermaid 审计 0 error / 0 warning。**降宽/降高试过的无效路径**：v5 用 `TRSC ~~~ GCFG` 把新装配节点串进主列 → 宽从 1465 涨到 **2165**（否）；四节点改两列 → 1630×3119 对 1465×3385，宽优先故仍选单列。
 - 2026-10-03 全篇 13 张 flowchart 统一 `curve: "natural"`（用户：「我的 markdown 中的线为什么是折线的，不能是曲线吗」）：实测 mermaid 11.13.0 的 `flowchart.curve` 默认值是 `"basis"`——**它本来就是曲线**（导出路径 `d` 全是三次贝塞尔 `C` 命令），之所以看着像折线，是因为布局引擎 dagre 把每根线的走向布成直角（先水平、再拐、再垂直），`basis` 只是把那个直角抹成圆角。九种取值实测（同一张图）：`natural` 最弯（相对默认最大偏离 72.9px、平均 7.3px），`bumpY` / `monotoneY` / `bumpX` 40.3 / 41.6 / 35.3，`cardinal` / `monotoneX` 37.8 / 23.9；`linear` 才是真折线（`d` 里没有 `C`）、`stepBefore` 是阶梯折线。**九个取值的 viewBox 全部一字不差（1464.73×2921）、0 重叠 / 0 游离**——`curve` 是纯渲染旋钮，不动布局、不改尺寸。落地：01 篇 13 张 flowchart 统一加 `"curve": "natural"`（8 张改现有 init、5 张原来没有 init 的补一行 `%%{init: {"flowchart": {"curve": "natural"}}}%%`）。**改动前后对拍**（HEAD 版重渲染 vs 现版）：旧 968.83×374 / 1689.08×712 / 1016.81×410 / 973.59×292 / 1678.61×468 与新值逐位相同；13 张全部 0 重叠 / 0 游离。**边界说明**：弧线感更强的连线要靠 ELK 布局（`defaultRenderer: "elk"`，需额外插件），Typora 内置的 mermaid 不带、本机也未装——`natural` 是 Typora 环境内能拿到的最大弯度。另：多图检测脚本对「单节点 subgraph」（如契约生长图的 `L5`）会误报游离，属检测器误报、非图缺陷（HEAD 版同样报）。
 - 2026-10-03 图 ③ 补全组件 + 事实纠错（用户：「给我分析这个图还有没有什么补充的地方，调整的地方」→「可以，先提交给我改一版」）：逐条比对文档代码块后改三档——① **事实纠错两处**：起点节点原写 `-d '{assistantLine: travel, …}'`——既非合法 JSON（键值无引号），也漏了 `Content-Type: application/json`（curl `-d` 默认发 `application/x-www-form-urlencoded`，WebFlux 没有能把该媒体类型读成 `ChatRequest` 的 reader，读者照抄直接 415），改为「`-H "Content-Type: application/json" -d 请求体` + 四字段键值读数」，与步骤帧 `CON1` 同款；终点节点原写 `data:{delta: 故宫}`，改为真实序列化形态 `data:{"delta":"故宫"}`（`TokenDelta(String delta)` 的 Jackson 输出，文档自陈在步骤 2 的契约文件里）。② **补齐六个组件**（此前步骤 2-6 各帧都有，终态图 ③ 反而没有）：`ChatRequest`（record 契约，配「Jackson 按 record 字段名反序列化」虚线，补回全图第一次形态跃迁——JSON 文本 → Java 对象）、`AssistantLine`（线卡 record，装配期画出 `TCFG → AL → TRSC` 的「产出入盒」因果）、`AgentEvent` / `TokenDelta` / `Done`（事件契约，答 ⑪ 里 `new Done()` / `TokenDelta::new` 的来处）、`MethodToolCallbackProvider`（装配期，答「④ 回的 `List⟨ToolCallback⟩` 从哪来」）、`Spring AI 工具框架`（新增站 ⑨，`arguments` JSON → 反射执行——原先把「模型点名」与「框架反射执行」画成 `LLM ⇄ TOOL` 一根边，与步骤 4「工具是被声明后由框架执行的」那句自相矛盾）、`MessageChatMemoryAdvisor` 的**写回半环**（并入 ⑥ 节点第三行「答完回写本轮两条」——回写是 advisor 自己做的事、读者不写码，按「节点 = 读者要接的东西」不宜独立成站）。③ **一致性与措辞**：说明段「每一根连线都是一对」改为「中间每一跳都是一对、整条链两端各是一根单向」（`CUR→C1`、`WWW→END`、两条装配虚线本就是单向）；⑪ 回程三步的标注由 🔌 改 ✍（那三行 `.map(...)` 是写在 `ChatService.chat` 方法体里的业务转换，不是「接上框架给的类」）；图 ② 的「工具与线卡」子图底色由 `#fdf6e8` 改 `#eaf4e4`（同一节里同色不同义——`#fdf6e8` 在图 ③ 与六帧里是「模型供应商」）；三个契约节点上的 `◈` 前缀撤掉（该符号在图 ② / 步骤帧里的既定含义是「组件来源行」，此处被误用为「契约标记」）；站号顺延（工具类 ⑨→⑩、回程三步 ⑩→⑪、WebFlux ⑪→⑫）。**实测**：图 ③ 1345×2618 → **1465×2921**（+9% 宽，换 6 个组件的补全），图 ② 2454×2122 不变，均 **0 重叠 / 0 游离**（`textContent` 路径，落盘后按落盘件复验）；结构自检与 mermaid 审计均 0 发现。**降宽试过的无效路径**：把 `C5 ~~~ C6 ~~~ C7` 减成 `C6 ~~~ C7` → 宽反涨到 1763；把 `EVT` 从 `MAP` 改挂 `C7` → 只省 23px 且语义变差（包装事件的是回程三步、不是 ChatClient），两版均否。**未做**：步骤 2-6 六帧未同步（它们与图 ③ 口径不同，用户此前明确「一个图还没改好还想改全部」，等发话）。
 - 2026-10-03 图 ③ 改为「一条 curl 串起来的方法链」（用户：「我要一个 curl 命令，从 controller 进去，一个个方法执行进去是什么，出来是什么，这写都要用一条线，或者一个样例给我串起来」）：上一版的「13 站数据形态」是按**数据**切站（HTTP 报文 → record → 四参 → 三件料…），用户要的是按**方法**切站——① 每站 = **一次方法调用**（或一次框架动作），站内两行：**进 ⟶ 传进去什么 / 出 ⟵ 拿回来什么**，全部用同一条 curl 的真实值（travel · 查一下北京的热门景点 · s-attr · [attraction-search]）；② 用 `CUR` / `END` 两个胶囊把「起点 curl」与「终点终端」封住，中间 12 站单列成一条线；③ 装配期分区保留（5 个组件，标 ✍/🔌/⚙）；④ 编排台那四次查表由「并列四点」改为**链式顺序**（`C2→C3→C4→C5→C6→C7`——它们本就是一条链式表达式里的连续调用），宽度 1892 → 1304 → **962**，收成单列一条线、字号约 15px。**实测 962×3284，0 重叠 / 0 游离**；结构自检与 mermaid 审计均 0 发现。
