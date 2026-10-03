@@ -91,7 +91,7 @@ flowchart LR
 
 ### 1.2 本篇接口与数据流转全景（动手前先扫一眼）
 
-§1.1 那段推演讲的是"网关这个建筑里谁站哪个岗"。这一节两张图讲的是动手前你最想先知道的两件事：**对外的接口长什么样**、**数据在业务侧与网关之间怎么流转、每一跳传的是什么**。写到哪一步都可以回来对一眼。
+§1.1 那段推演讲的是"网关这个建筑里谁站哪个岗"。这一节几组图讲的是动手前你最想先知道的几件事：**对外的接口长什么样**（图 ① 接口时序）、**数据在业务侧与网关之间怎么流转、每一跳传的是什么**（图 ② 数据流转因果）、**一条 curl 从 controller 进去、一个个方法进去什么出来什么、哪些代码要你自己写**（图 ③ 全流程数据图——自环那一跳的两侧落在同一张图上）。写到哪一步都可以回来对一眼。
 
 **图 ① 接口时序图**——谁在什么顺序跟谁说话，每个接口的入参出参是什么：
 
@@ -220,7 +220,122 @@ flowchart TB
 - **两处一次性产物**：启动装配（WebClient / 路由表 / 指标端点）与凭证签发（`CredentialIssuer` 经 `CredentialVerifier.sign`）——虚线，运行期不在对话主链上。
 - **痛点 → 组件的因果**：左侧四个粉框是 v1 报的四处疼，各自逼出网关的一个岗位（账单说不清 → 记账台、Key 散落 → 凭证签发与收口、模型换不动 → 路由台、故障域混合 → 留给 08 篇容灾）。
 
-**一问自查**：一次对话里，供应商 Key 在链路的哪一跳被装上去？业务侧的配置文件里还能翻到它吗？（答不上 → 回看图 ② 的 `V → L` 那条线，以及步骤 4 的"密钥收口"）
+**图 ③ 单次请求全流程数据图** —— 图 ① 答"谁跟谁在什么顺序说话"，图 ② 答"组件与组件怎么连"（那是一张**结构图**，含装配期与痛点因果）。这张答最实操的一件：**拿一条 curl 从 `ChatController` 进去，一个个方法走下来——每个方法进去什么、出来什么，全用同一次请求的真实值**。样例就是步骤 5 验证那一条（签一张 travel 线凭证打业务端点、经网关自环出网——**穿过网关的一轮最完整**）。全图分两段：**上段装配期**（容器启动时一次性跑完，之后只读）与**下段运行期**（这条 curl 的一次完整旅程）。
+
+**连线怎么读**：中间每一跳都是一对——**去 ⟶** 是传进去的东西，**回 ⟵** 是拿回来的东西；整条链的两端各是一根单向（curl 进、终端出）。节点方框里只放方法签名，进出都挂在线上。**谁写什么**：**✍ = 你要手写实现**（类体 / 方法体 / 配置）· **🔌 = 接线**（框架给了类与方法，你在自己代码里写一行把它接上）· **⚙ = 框架内部**（你的代码里没有对应行，是容器 / 框架替你做掉的事）。**底色与图 ① ② 同一套**：🟩 你手写的类 · 🟦 你接上的框架类 · 🟨 跨进程出去的模型供应商 · 🟪 数据契约（record / 接口）· ⬜ 框架内部与终端 · 浅灰大框 = 装配期（启动时一次性，运行期只读）。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+flowchart TB
+    subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
+        direction TB
+        CCFG["✍ ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
+        MCFG["✍ ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
+        MTC["🔌 MethodToolCallbackProvider<br/>扫 @Tool 方法 → ToolCallback"]
+        TCFG["✍ TrAssistantConfig.travelLine()<br/>@Bean → AssistantLine"]
+        AL["AssistantLine（record 契约）<br/>lineId · systemPrompt · List⟨ToolCallback⟩"]
+        TRSC["✍ ToolRegistryService(List⟨AssistantLine⟩)<br/>构造器收成 lines 表"]
+        WCC["🔌 WebClient<br/>webClientBuilder.build()"]
+        MRC["✍ ModelRouter<br/>路由表 general / reading / travel"]
+        CVC["✍ CredentialVerifier · CredentialIssuer<br/>签发 15 分钟凭证 · 验签还原助手线"]
+        UMC["✍ UsageMeter(MeterRegistry, ObjectMapper)"]
+        CCFG ~~~ MCFG ~~~ MTC ~~~ TCFG ~~~ TRSC
+        WCC ~~~ MRC ~~~ CVC ~~~ UMC
+        TCFG -. "产出的线卡" .-> AL
+        AL -. "入盒" .-> TRSC
+    end
+
+    CUR(["起点 · 终端敲下的这条 curl<br/>curl -N -X POST http://localhost:8081/demo05/chat<br/>-H #quot;Content-Type: application/json#quot;<br/>-d '#123;assistantLine: travel,<br/>　　message: 用一句话介绍你自己,<br/>　　sessionId: s-gw, enabledTools: [] #125;'"])
+
+    C1["① ✍ ChatController<br/>chat(@RequestBody ChatRequest)<br/>薄壳：只拆包转发"]
+    REQ["ChatRequest（record 契约 · 四字段）<br/>assistantLine · message<br/>· sessionId · List⟨String⟩ enabledTools"]
+    C2["② ✍ ChatService<br/>chat(assistantLine, message,<br/>sessionId, enabledTools)"]
+    C3["③ ✍ ToolRegistryService<br/>resolveSystemPrompt(lineId)"]
+    C4["④ ✍ ToolRegistryService<br/>resolveTools(lineId, enabledTools)"]
+    C5["⑤ ✍ MemoryUtils<br/>getSessionKey(assistantLine, sessionId)"]
+    C6["⑥ 🔌 MessageChatMemoryAdvisor<br/>按会话键读历史 → List⟨Message⟩"]
+    C7["⑦ 🔌 ChatClient<br/>.prompt()<br/>.advisors(记忆 + 会话键)<br/>.system(人设)<br/>.user(话)<br/>.stream()<br/>.content()"]
+    GW1["⑧ ✍ LlmGatewayController<br/>chat(@RequestHeader Authorization,<br/>@RequestBody Mono⟨String⟩)<br/>薄壳：只做搬运"]
+    GW2["⑨ ✍ LlmGatewayService<br/>proxy(authorization, requestedModel, body)<br/>内部先 GatewayContext.from(...)"]
+    CV["⑩ ✍ CredentialVerifier<br/>verify(credential) → Mono⟨String⟩"]
+    MR["⑪ ✍ ModelRouter<br/>resolve(assistantLine, requestedModel)<br/>→ ModelRoute"]
+    MET["⑫ 🔌 MeterRegistry<br/>counter(gateway.llm.requests,<br/>assistant_line · model · supplier)<br/>.increment()"]
+    FWD["⑬ ✍ 转发三件套<br/>rewriteModel(body, modelName)<br/>→ fetchUpstream(route, body)<br/>→ WebClient POST {endpoint}"]
+    LLM["⑭ ⚙ 上游模型（按路由选：DeepSeek / OpenAI / ollama）<br/>SSE 帧（末帧带 usage）"]
+    UM["⑮ ✍ UsageMeter<br/>wrap(Flux⟨DataBuffer⟩, ctx)<br/>边转发边窥探尾帧 → 落账"]
+    BACK["⑯ ⚙ ChatClient 解 SSE 帧<br/>DataBuffer 流 → Flux⟨String⟩"]
+    MAP["⑰ ✍ ChatService 回程三步<br/>.map(TokenDelta::new)<br/>.concatWithValues(new Done())<br/>.map(event -> ServerSentEvent<br/>　　　　　.builder().data(event).build())"]
+    WWW["⑱ ⚙ WebFlux<br/>按 ServerSentEvent<br/>自动写 text/event-stream"]
+    END(["终点 · 终端屏幕上的样子<br/>data:#123;#quot;delta#quot;:#quot;我是旅游助手。#quot;#125;<br/>data:#123;#125;　　← 末行空对象收尾"])
+
+    C5 ~~~ C6 ~~~ C7
+    CV ~~~ MR ~~~ MET
+    TRSC ~~~ CUR
+    TRSC -. "装配产出的 Bean 由构造器注入" .-> C2
+    CUR -->|"去 ⟶ HTTP 报文（JSON 文本）"| C1
+    C1 -. "Jackson 按 record 字段名反序列化" .-> REQ
+    C1 <-->|"去 ⟶ travel · 用一句话介绍你自己 · s-gw · []<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C2
+    C2 <-->|"去 ⟶ lineId = travel<br/>回 ⟵「你是一个旅游助手，根据用户提供的信息，<br/>　　　给用户提供解答。」"| C3
+    C2 <-->|"去 ⟶ lineId = travel · enabledTools = []<br/>回 ⟵ List⟨ToolCallback⟩"| C4
+    C2 <-->|"去 ⟶ travel · s-gw<br/>回 ⟵「travel:s-gw」"| C5
+    C2 <-->|"去 ⟶ 会话键「travel:s-gw」<br/>回 ⟵ List⟨Message⟩（首轮为空）"| C6
+    C2 <-->|"去 ⟶ 人设 + 工具回调 + 会话键<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C7
+    C7 <-->|"去 ⟶ HTTP POST /demo05/gateway/chat/completions<br/>　　　（自环 · Bearer 短期凭证）<br/>回 ⟵ SSE 帧"| GW1
+    GW1 <-->|"去 ⟶ authorization · body<br/>回 ⟵ Mono⟨ResponseEntity⟨Flux⟨DataBuffer⟩⟩⟩"| GW2
+    GW2 <-->|"去 ⟶ 短期凭证<br/>回 ⟵ 助手线「travel」"| CV
+    GW2 <-->|"去 ⟶ travel · 请求里的 model<br/>回 ⟵ ModelRoute(ollama · qwen2.5:7b · 端点 · Key)"| MR
+    GW2 -. "计数 +1（三个标签）" .-> MET
+    GW2 -->|"去 ⟶ rewriteModel 改写 model + 装供应商 Key"| FWD
+    FWD <-->|"去 ⟶ POST {endpoint}/chat/completions<br/>回 ⟵ SSE 帧（含 usage 尾包）"| LLM
+    LLM -->|"回 ⟵ 原始 SSE 帧"| UM
+    UM -->|"回 ⟵ 记账后的 Flux⟨DataBuffer⟩"| GW1
+    GW1 -->|"回 ⟵ SSE 帧（HTTP 响应体）"| BACK
+    BACK -->|"回 ⟵ Flux⟨String⟩（增量文本）"| MAP
+    MAP -->|"回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| WWW
+    WWW -->|"去 ⟶ SSE 帧（data: 行逐帧）"| END
+
+    style ASM fill:#fafafa
+    style CCFG fill:#ffffff
+    style MCFG fill:#ffffff
+    style MTC fill:#ffffff
+    style TCFG fill:#ffffff
+    style TRSC fill:#ffffff
+    style WCC fill:#ffffff
+    style MRC fill:#ffffff
+    style CVC fill:#ffffff
+    style UMC fill:#ffffff
+    style AL fill:#f3eefa
+    style REQ fill:#f3eefa
+    style C1 fill:#f7f9f4
+    style C2 fill:#f7f9f4
+    style C3 fill:#f7f9f4
+    style C4 fill:#f7f9f4
+    style C5 fill:#f7f9f4
+    style MAP fill:#f7f9f4
+    style GW1 fill:#f7f9f4
+    style GW2 fill:#f7f9f4
+    style CV fill:#f7f9f4
+    style MR fill:#f7f9f4
+    style MET fill:#f7f9f4
+    style FWD fill:#f7f9f4
+    style UM fill:#f7f9f4
+    style C6 fill:#eef3fb
+    style C7 fill:#eef3fb
+    style LLM fill:#fdf6e8
+    style BACK fill:#f0f0f0
+    style WWW fill:#f0f0f0
+```
+
+顺着线从上往下读一遍，就是这条 curl 的完整旅程：
+
+- **入网之前（①–⑦）与 01 篇同款**：`ChatController` 收到的是**一段 JSON 文本**，Jackson 按 record 字段名把它变成 `ChatRequest`；`ChatService.chat` 拿四个实参依次问四家——人设（`resolveSystemPrompt`）、工具回调（`resolveTools`）、会话键（`getSessionKey`）、历史消息（记忆 advisor）——凑齐交给 `ChatClient`。此刻返回的还只是"声明"，**HTTP 请求还没真正跑出去**。
+- **跨进网关（⑧–⑫）**：`ChatClient` 按 base-url 把请求打到**自己**（`localhost:8081/demo05/gateway/chat/completions`），`Authorization` 头里带的**不是供应商 Key 而是短期凭证**；网关的 `verify` 把凭证还原成助手线 `travel`，`ModelRouter` 按助手线查路由表定这次发给谁（路由表里 travel 线 → ollama 的 `qwen2.5:7b`），计数器的三个标签同步挂上。
+- **转发与回程（⑬–⑱）**：`rewriteModel` 把请求体里的 model 改成路由选定的名字，`fetchUpstream` **装上真供应商 Key** 出网；回来的 SSE 帧先过 `UsageMeter.wrap`——边转发边窥探末帧的 usage，流完落账；再原路回到 `ChatClient` 解析成 `Flux⟨String⟩`，`ChatService` 三步包成 `TokenDelta` / `Done`，WebFlux 按 `ServerSentEvent` 自动写成 `text/event-stream`，终端逐帧打印。
+- **进出是成对的**：整条链一次大进出（curl 进 → 终端出），自环那一次一次中进出（网关请求出 → SSE 帧回），模型那一次一次小进出（请求体出 → chunk 回）——**每一个方法也各有自己的"进什么、出什么"**，这正是它比图 ① 多出来的东西。
+
+**图 ③ 之外的落地物**：01 篇留下的三条线与四个工具类不必在这张图上重画——图 ③ 只画 travel 这一次请求（本例 `enabledTools: []`，走的是无工具调用的一轮；带工具的一轮见 01 篇图 ③）。网关侧这张 v2 本地路由表在 03 篇被控制面下发取代——那是下一篇的施工图。
+
+**一问自查**：① 一次对话里，供应商 Key 在链路的哪一跳被装上去？业务侧的配置文件里还能翻到它吗？② 图 ③ 的 ⑩ 里 `verify` 的入参出参各是什么——它凭什么知道这通电话是 travel 线打来的？③ 从终端那行 curl 到终端那行打印，数据一共换了几次形状？（答不上 → 回看图 ② 的 `V → L` 那条线与图 ③ 的 ⑩–⑬）
 
 ## 2. 架构演进与"同进程自环"（动手前先看懂）
 
