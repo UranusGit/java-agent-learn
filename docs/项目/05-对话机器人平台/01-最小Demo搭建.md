@@ -294,48 +294,49 @@ flowchart TB
 **图 ③ 单次请求数据形态演化链** —— 图 ① 答"谁跟谁在什么顺序说话"，图 ② 答"组件与组件怎么连"（那是一张**结构图**，含装配期与痛点因果）。这张答最后一件、也是排查问题时最常用的一件：**同一份数据自己怎么一路变形，途中每个组件各干了什么**。样例取步骤 5 验证 ② 那次真实请求（travel 线点 `attraction-search` 查北京——**有工具调用的一轮最完整**）。全图分两段：**上段装配期**（容器启动时一次性跑完，之后只读）与**下段运行期**（每次请求跑一遍，① 入站 ② 组装 ③ 编排 ④ 出站与工具回环 ⑤ 流式回程）。**节点 = 一个组件的一次调用**（谁 · 方法(入参) → 回什么），**连线 = 这一跳交出去的数据此刻长什么样**（写具体值，不写类型名）。
 
 **图例**：🟩 平台核心（入站 / 组装）· 🟦 编排（`ChatClient` 链）· 🟨 模型供应商（出站）· 🟪 数据契约 · ⬜ 装配期（启动时）· 虚线 = 反序列化、装配产物注入与例外支路。
+**谁写什么**：**✍ = 你要手写实现**（类体 / 方法体 / 配置）· **🔌 = 接线**（框架给了类与方法，你在自己代码里写一行把它接上）· **⚙ = 框架内部**（你的代码里没有对应行，是容器 / 框架替你做掉的事）。
 
 ```mermaid
 %%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
-        BOOT["ApplicationDemo05<br/>@SpringBootApplication 放包根<br/>→ 组件扫描 controller / service /<br/>common / tools"]
-        YAML["application-demo05.yaml<br/>模型地址 / API Key / 模型名 / 端口"]
-        CCFG["ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
-        MCFG["ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
-        TT["AttractionTools<br/>@Tool 声明的方法组"]
-        MTC["MethodToolCallbackProvider<br/>扫 @Tool 方法 → ToolCallback[]<br/>（名字 / 描述 / 入参 Schema 自动产出）"]
-        TCFG["TrAssistantConfig.travelLine()<br/>@Bean → AssistantLine<br/>线卡 = 人设 + 工具清单"]
-        TRSC["ToolRegistryService(List⟨AssistantLine⟩)<br/>构造器把全部线卡 Bean<br/>收成 lines 表（lineId → 线卡）"]
+        BOOT["✍ ApplicationDemo05<br/>@SpringBootApplication 放包根<br/>→ 组件扫描 controller / service /<br/>common / tools"]
+        YAML["✍ application-demo05.yaml<br/>模型地址 / API Key / 模型名 / 端口"]
+        CCFG["✍ ChatConfig.client(ChatClient.Builder)<br/>@Bean → ChatClient"]
+        MCFG["✍ ChatConfig.memory()<br/>@Bean → ChatMemory（窗口 20 条）"]
+        TT["✍ AttractionTools<br/>@Tool 声明的方法组"]
+        MTC["🔌 MethodToolCallbackProvider<br/>扫 @Tool 方法 → ToolCallback[]<br/>（名字 / 描述 / 入参 Schema 自动产出）"]
+        TCFG["✍ TrAssistantConfig.travelLine()<br/>@Bean → AssistantLine<br/>线卡 = 人设 + 工具清单"]
+        TRSC["✍ ToolRegistryService(List⟨AssistantLine⟩)<br/>构造器把全部线卡 Bean<br/>收成 lines 表（lineId → 线卡）"]
         BOOT ~~~ YAML ~~~ CCFG ~~~ MCFG ~~~ TT ~~~ MTC ~~~ TCFG ~~~ TRSC
     end
 
     CON1(["终端（前端 · console 风格）<br/>curl -N POST /demo05/chat<br/>assistantLine=travel · sessionId=s-attr<br/>message=查一下北京的热门景点<br/>enabledTools=[attraction-search]"])
 
-    CC["① 入站 · ChatController.chat(<br/>@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
-    REQ["ChatRequest（record 契约）<br/>assistantLine · message<br/>· sessionId · enabledTools"]
-    CS["② 组装 · ChatService.chat(<br/>assistantLine, message, sessionId,<br/>List⟨String⟩ enabledTools)<br/>◈ 构造器注入 ChatClient /<br/>ChatMemory / ToolRegistryService"]
+    CC["✍ ① 入站 · ChatController.chat(<br/>@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+    REQ["✍ ChatRequest（record 契约）<br/>assistantLine · message<br/>· sessionId · enabledTools"]
+    CS["✍ ② 组装 · ChatService.chat(<br/>assistantLine, message, sessionId,<br/>List⟨String⟩ enabledTools)<br/>◈ 构造器注入 ChatClient /<br/>ChatMemory / ToolRegistryService"]
 
-    RS["ToolRegistryService<br/>.resolveSystemPrompt(lineId)<br/>→ 人设 String<br/>（线未装配则通用兜底）"]
-    RT["ToolRegistryService<br/>.resolveTools(lineId, 点单)<br/>→ List⟨ToolCallback⟩<br/>（本线声明 ∩ 点单）"]
-    MU["MemoryUtils<br/>.getSessionKey(lineId, sessionId)<br/>→「travel:s-attr」"]
-    AD["MessageChatMemoryAdvisor<br/>按会话键读历史<br/>→ List⟨Message⟩（首轮为空）<br/>◈ 包着 ChatConfig.memory() 的 ChatMemory"]
+    RS["✍ ToolRegistryService<br/>.resolveSystemPrompt(lineId)<br/>→ 人设 String<br/>（线未装配则通用兜底）"]
+    RT["✍ ToolRegistryService<br/>.resolveTools(lineId, 点单)<br/>→ List⟨ToolCallback⟩<br/>（本线声明 ∩ 点单）"]
+    MU["✍ MemoryUtils<br/>.getSessionKey(lineId, sessionId)<br/>→「travel:s-attr」"]
+    AD["🔌 MessageChatMemoryAdvisor<br/>按会话键读历史<br/>→ List⟨Message⟩（首轮为空）<br/>◈ 包着 ChatConfig.memory() 的 ChatMemory"]
 
-    G["③ 编排 · ChatClient.prompt()<br/>.advisors(记忆 advisor + 会话键)<br/>.system(人设).toolCallbacks(回调)<br/>.user(message).stream().content()<br/>→ Flux⟨String⟩ 增量 token<br/>◈ ChatClient（ChatConfig.client Bean）"]
+    G["🔌 ③ 编排 · ChatClient.prompt()<br/>.advisors(记忆 advisor + 会话键)<br/>.system(人设).toolCallbacks(回调)<br/>.user(message).stream().content()<br/>→ Flux⟨String⟩ 增量 token<br/>◈ ChatClient（ChatConfig.client Bean）"]
 
-    EVT["事件契约（一次建满）<br/>AgentEvent（接口）<br/>TokenDelta(String delta)<br/>Done()"]
+    EVT["✍ 事件契约（一次建满）<br/>AgentEvent（接口）<br/>TokenDelta(String delta)<br/>Done()"]
 
-    LLM["④ 出站与工具回环 · DeepSeek<br/>POST /chat/completions<br/>请求体：messages + tools[].function<br/>→ tool_calls 意图 / SSE 增量 chunk"]
-    F["Spring AI 工具框架<br/>MethodToolCallback<br/>arguments JSON → 反射执行"]
-    AT["AttractionTools<br/>.searchAttractions(city)<br/>→ 示意 JSON 字符串<br/>（查无此城 → 抛带指引的异常）<br/>◈ travel 线卡声明的回调（TrAssistantConfig）"]
+    LLM["⚙ ④ 出站与工具回环 · DeepSeek<br/>POST /chat/completions<br/>请求体：messages + tools[].function<br/>→ tool_calls 意图 / SSE 增量 chunk"]
+    F["⚙ Spring AI 工具框架<br/>MethodToolCallback<br/>arguments JSON → 反射执行"]
+    AT["✍ AttractionTools<br/>.searchAttractions(city)<br/>→ 示意 JSON 字符串<br/>（查无此城 → 抛带指引的异常）<br/>◈ travel 线卡声明的回调（TrAssistantConfig）"]
 
-    M1["⑤ 流式回程<br/>.map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩<br/>◈ TokenDelta / Done 是 AgentEvent 的实现"]
-    M2[".concatWithValues(new Done())<br/>→ 流末尾补 Done()"]
-    M3[".map(event → ServerSentEvent.builder()<br/>.data(event).build())<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+    M1["🔌 ⑤ 流式回程<br/>.map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩<br/>◈ TokenDelta / Done 是 AgentEvent 的实现"]
+    M2["🔌 .concatWithValues(new Done())<br/>→ 流末尾补 Done()"]
+    M3["🔌 .map(event → ServerSentEvent.builder()<br/>.data(event).build())<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
     CON2(["终端（前端 · console 风格）<br/>curl -N 收帧 → 逐行打印<br/>delta 行逐段显示<br/>末行空对象收尾"])
 
-    AD2["MessageChatMemoryAdvisor<br/>收流回写 memory.add(<br/>「travel:s-attr」, 本轮两条)"]
+    AD2["⚙ MessageChatMemoryAdvisor<br/>收流回写 memory.add(<br/>「travel:s-attr」, 本轮两条)"]
 
     MU ~~~ RS ~~~ RT ~~~ AD
     TRSC -. "装配完成，运行期开始接请求" .-> CON1
