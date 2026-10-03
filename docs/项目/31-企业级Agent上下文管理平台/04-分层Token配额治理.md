@@ -60,9 +60,7 @@ mvn test -Dtest=BudgetAllocatorTest        # 加权分配/保底扩容/固定层
 | 4 | 竞争池耗尽、需求仍不足 | 不足者触发 02 渐进瘦身（而非直接丢） |
 | 5 | 每次装配 | 分配结果留痕（配额分配记录供 05/06 观测） |
 
-#### 失败排查
-
-①固定层被挤→`allocate` 把 `fixedSystem/reserveUser` 误并入竞争池；②竞争池全给 RAG→权重未按相关度归一化；③分配未留痕→未写 `LayerStat`，回看 06 装配报告结构。
+失败排查：①固定层被挤→`allocate` 把 `fixedSystem/reserveUser` 误并入竞争池；②竞争池全给 RAG→权重未按相关度归一化；③分配未留痕→未写 `LayerStat`，回看 06 装配报告结构。
 
 ## 三、验收
 

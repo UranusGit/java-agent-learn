@@ -338,9 +338,7 @@ mvn test -Dtest=AgentKernelTest
 # 预期：Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-#### 失败排查
-
-①异常带崩内核→进程体没隔离在独立 try 边界（虚拟线程异常未捕获，应为每个进程包独立 try/catch）；③不可查→EXITED 记录被立即清除（应保留 TTL，进程从进程表移除改为延迟回收）；④测试挂起 5s 超时→`echoStub()` 桩未生效（真实调了 LLM：检查 `prompt()` 分发名拼写）。
+失败排查：①异常带崩内核→进程体没隔离在独立 try 边界（虚拟线程异常未捕获，应为每个进程包独立 try/catch）；③不可查→EXITED 记录被立即清除（应保留 TTL，进程从进程表移除改为延迟回收）；④测试挂起 5s 超时→`echoStub()` 桩未生效（真实调了 LLM：检查 `prompt()` 分发名拼写）。
 
 ## 五、全篇回归验证
 

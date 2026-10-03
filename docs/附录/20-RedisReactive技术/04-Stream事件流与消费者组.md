@@ -189,9 +189,7 @@ public class Test04 {
 
 **验证**：依次跑 test01 → test02 → test03。test01 预期三行递增 ID；test02 预期全量三帧 + 补发两帧（游标含起点，活体演示这个坑）；test03 预期 `最新 ID = <第三条>`、`流长度 = 3`。对账：`docker exec redis redis-cli -a root XLEN test20:stream:chat:s-1`。**重启应用再跑 test02/test03——结果不变**（真相在 Redis 不在 JVM，这就是"重启可重放"）。
 
-#### 失败排查
-
-补发把游标那条也回了 → `Range.just` 含起点（代码内注释的处理法）；`latest` 空 → 流没数据（先跑 test01）；写入乱序 → 真实事件链上用了 `flatMap` 并发 add（§9 纪律 1）。
+失败排查：补发把游标那条也回了 → `Range.just` 含起点（代码内注释的处理法）；`latest` 空 → 流没数据（先跑 test01）；写入乱序 → 真实事件链上用了 `flatMap` 并发 add（§9 纪律 1）。
 
 ## 5. 消费者组：至少一次投递（组间广播，组内分摊）
 

@@ -128,9 +128,7 @@ curl -s http://localhost:8081/actuator/health
 # {"status":"UP"...}
 ```
 
-#### 失败排查
-
-端口还是 8080 → profile 没生效，检查 `active: demo12` 与文件名 `application-demo12.yaml` 是否逐字一致；health 404 → 基线 pom 缺 `spring-boot-starter-actuator`。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo12` 与文件名 `application-demo12.yaml` 是否逐字一致；health 404 → 基线 pom 缺 `spring-boot-starter-actuator`。
 
 ---
 
@@ -409,9 +407,7 @@ mvn spring-boot:run
 # INDEX|loaded repo=core chunks=3
 ```
 
-#### 失败排查
-
-`chunks=0` → `repo-root` 路径不存在或没有 .java 文件（`Files.walk` 不报错只返回空流）；日志无 INDEX 行 → `IndexLoader` 没被扫到（启动类是否在 `demo.demo12` 包根）。
+失败排查：`chunks=0` → `repo-root` 路径不存在或没有 .java 文件（`Files.walk` 不报错只返回空流）；日志无 INDEX 行 → `IndexLoader` 没被扫到（启动类是否在 `demo.demo12` 包根）。
 
 ---
 
@@ -652,9 +648,7 @@ curl -s "http://localhost:8081/demo12/qa?question=quantum+entanglement&repo=core
 # {"answer":"未检索到与问题相关的代码片段，请确认 repo 与关键词。","references":[]}
 ```
 
-#### 失败排查
-
-`references` 为空但代码确实存在 → 分词没对上（`tokenize` 只拆 ASCII 标识符，问题里要带符号名如 `checkAuth`；中文语义检索是 pgvector 生产态的职责）；500 且日志有 `NoSuchBeanDefinitionException ChatClient` → `RagConfig` 没被扫到或 `DEEPSEEK_API_KEY` 未 export。
+失败排查：`references` 为空但代码确实存在 → 分词没对上（`tokenize` 只拆 ASCII 标识符，问题里要带符号名如 `checkAuth`；中文语义检索是 pgvector 生产态的职责）；500 且日志有 `NoSuchBeanDefinitionException ChatClient` → `RagConfig` 没被扫到或 `DEEPSEEK_API_KEY` 未 export。
 
 ---
 
@@ -759,9 +753,7 @@ curl -s "http://localhost:8081/demo12/qa?question=alphaBlend&repo=lab"
 # {"answer":"alphaBlend 在 ExperimentService……","references":["/tmp/demo12-sample-repo/lab/src/com/acme/lab/ExperimentService.java"]}
 ```
 
-#### 失败排查
-
-② 却命中了 → `searchLexical`/`all` 的 repo 过滤漏写（`FtsStore` 两处 `filter` 都在）；启动只有一行 INDEX → `index.repos` 的 JSON 串没被 SpEL 解析成两个键（检查引号与逗号）。
+失败排查：② 却命中了 → `searchLexical`/`all` 的 repo 过滤漏写（`FtsStore` 两处 `filter` 都在）；启动只有一行 INDEX → `index.repos` 的 JSON 串没被 SpEL 解析成两个键（检查引号与逗号）。
 
 ---
 
@@ -793,9 +785,7 @@ curl -s "http://localhost:8081/demo12/qa?question=alphaBlend&repo=lab"
 | 2 | 步骤 3/4 四条 curl 重放 | 命中/拒答判据全部保持 |
 | 3 | 新增一个方法到样例仓再重启 | chunks 数 +1，新方法名可被检索命中 |
 
-#### 失败排查
-
-回归 2 判据漂移 → 检查 `FtsStore` 分词或 `RRF_K`/权重是否被改动（这两处是排序稳定性的锚）。
+失败排查：回归 2 判据漂移 → 检查 `FtsStore` 分词或 `RRF_K`/权重是否被改动（这两处是排序稳定性的锚）。
 
 ---
 

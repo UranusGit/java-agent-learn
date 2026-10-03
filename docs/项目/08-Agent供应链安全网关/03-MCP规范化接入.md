@@ -279,9 +279,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "$GW/demo08/mcp/tools/list"
 # 403
 ```
 
-#### 失败排查
-
-目录为空 → 前置条件的两条上线流水线没跑（`GET /demo08/admission/tools` 核对两工具 status 是否 LIVE）；404 → Controller 没被扫到（启动类是否在 `demo.demo08` 包根）；`CatalogEntry` 编译错 → 嵌套 record 的 import 写全 `AgentScopedToolProvider.CatalogEntry`。
+失败排查：目录为空 → 前置条件的两条上线流水线没跑（`GET /demo08/admission/tools` 核对两工具 status 是否 LIVE）；404 → Controller 没被扫到（启动类是否在 `demo.demo08` 包根）；`CatalogEntry` 编译错 → 嵌套 record 的 import 写全 `AgentScopedToolProvider.CatalogEntry`。
 
 ---
 
@@ -327,9 +325,7 @@ curl -s "$GW/demo08/mcp/tools/list" -H "X-Agent-Id: ops-agent" | grep -c web-sea
 # 1
 ```
 
-#### 失败排查
-
-lab-agent 仍看到 web-search → `authorizationAllows` 没接进 `catalogFor` 的过滤链（检查第二个 `.filter`）；两个身份目录相同且都只有一条 → web-search 的 rating 不是 C（`GET /demo08/admission/tools/web-search` 核对——C 是步骤 2 前置上线时 approve 写入的）。
+失败排查：lab-agent 仍看到 web-search → `authorizationAllows` 没接进 `catalogFor` 的过滤链（检查第二个 `.filter`）；两个身份目录相同且都只有一条 → web-search 的 rating 不是 C（`GET /demo08/admission/tools/web-search` 核对——C 是步骤 2 前置上线时 approve 写入的）。
 
 ---
 
@@ -445,9 +441,7 @@ curl -s -X POST "$GW/demo08/mcp/capability" -H "Content-Type: application/json" 
 # {"allowed":false,"rejectedFields":[]}
 ```
 
-#### 失败排查
-
-①白名单内也拒绝 → serverName 拼写与 `SAMPLING_WHITELIST` 不一致（逐字匹配）；②`rejectedFields` 为空但字段含密码 → `fieldAllowed` 的大小写归一漏了（检查 `toLowerCase(Locale.ROOT)`）；③未知能力返回 true → switch 漏了 `default` 分支。
+失败排查：①白名单内也拒绝 → serverName 拼写与 `SAMPLING_WHITELIST` 不一致（逐字匹配）；②`rejectedFields` 为空但字段含密码 → `fieldAllowed` 的大小写归一漏了（检查 `toLowerCase(Locale.ROOT)`）；③未知能力返回 true → switch 漏了 `default` 分支。
 
 ---
 
@@ -807,9 +801,7 @@ curl -s "$GW/demo08/audit/events" | grep -o '"sessionId":"mcp-00[0-9]","agentId"
 # …"sessionId":"mcp-001","agentId":"ops-agent","toolId":"weather-query"…"outcome":"COMPLETED"…
 ```
 
-#### 失败排查
-
-① 报「工具未登记」→ 登记表 uri 丢失（`goLive` 没跑，前置条件重做）；② 返回 200 而非 403 → `toolsFor` 的授权过滤失效（回步骤 2 验证 ①）；④ 台账空 → `auditSink.emit` 调用点漏抄（检查 STARTED 与 done 两处）。
+失败排查：① 报「工具未登记」→ 登记表 uri 丢失（`goLive` 没跑，前置条件重做）；② 返回 200 而非 403 → `toolsFor` 的授权过滤失效（回步骤 2 验证 ①）；④ 台账空 → `auditSink.emit` 调用点漏抄（检查 STARTED 与 done 两处）。
 
 ---
 
@@ -879,9 +871,7 @@ curl -s -X POST "$GW/demo08/mcp/tools/call" -H "Content-Type: application/json" 
 
 **重启回归**：`Ctrl-C` 停掉再 `mvn spring-boot:run`——登记与台账清零（内存语义），重跑前置条件 + 矩阵 #1-#6 结果不变；01 篇 v1 矩阵与 02 篇 v2 矩阵照跑一遍，v3 未影响代理透明性、准入流水线与审计覆盖。
 
-#### 失败排查
-
-矩阵某行不符按链路分层定位——目录差异（`authorizationAllows` 过滤链）→ 调用拒绝（tools/call 的两个 403 分支哪个没拦住）→ 台账（DENIED/STARTED 的 emit 点）→ 防污染（drift-check 是否先于目录查询执行）。
+失败排查：矩阵某行不符按链路分层定位——目录差异（`authorizationAllows` 过滤链）→ 调用拒绝（tools/call 的两个 403 分支哪个没拦住）→ 台账（DENIED/STARTED 的 emit 点）→ 防污染（drift-check 是否先于目录查询执行）。
 
 ## 6. 生产态升级（学习态降级点的完整出口）
 
@@ -1057,9 +1047,7 @@ sequenceDiagram
 | 5 | 凭证隔离 | 门面调用链响应与台账无任何工具侧凭证 | 矩阵 #6；生产态抓包复核（§6.3） |
 | 6 | v1/v2 无回退 | 代理透明性、准入流水线、审计覆盖不变 | 步骤 5 重启回归 |
 
-#### 失败排查
-
-目录差异不成立 → `authorizationAllows` 过滤链断（回步骤 2）；防污染断言失败 → 漂移检测基准与目录来源不是同一份登记（`catalogFor` 必须从 `admission.list()` 派生）；生产态协议收紧后业务批量报错 → connections 配置键与登记表的 serverName 映射不一致。
+失败排查：目录差异不成立 → `authorizationAllows` 过滤链断（回步骤 2）；防污染断言失败 → 漂移检测基准与目录来源不是同一份登记（`catalogFor` 必须从 `admission.list()` 派生）；生产态协议收紧后业务批量报错 → connections 配置键与登记表的 serverName 映射不一致。
 
 ## 8. 本迭代的 ADR
 

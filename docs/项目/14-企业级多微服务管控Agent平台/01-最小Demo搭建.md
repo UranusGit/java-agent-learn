@@ -218,9 +218,7 @@ public class ChatController {
 | 2 | 工具语义核对 | `queryOrder("SO-1001")` 命中 "已发货…"、`queryOrder("SO-9999")` 返回 "未找到该订单"（与 §4.2 内存数据一致） |
 | 3 | Controller 双端点 | `/chat` 同步返回 `String`、`/chat/stream` 以 `text/event-stream` 返回 `Flux<String>`，与 §4.3 javap 实证签名一致 |
 
-#### 失败排查
-
-①编译不过→确认用了真实的 2.0.0 API（如 `defaultTools`、`@ToolParam`），对照 [附录 05-SpringAI2-API基准]；②工具调用不符合预期→`OrderQueryTool` 内存 `ORDERS` 数据与查询键不一致。
+失败排查：①编译不过→确认用了真实的 2.0.0 API（如 `defaultTools`、`@ToolParam`），对照 [附录 05-SpringAI2-API基准]；②工具调用不符合预期→`OrderQueryTool` 内存 `ORDERS` 数据与查询键不一致。
 
 ---
 
@@ -270,9 +268,7 @@ sequenceDiagram
 | 2 | `curl "http://localhost:8080/chat?q=帮我查一下订单SO-1001"` | Agent 调用 `queryOrder` 工具后回答 "订单 SO-1001 已发货，预计明日送达"，正确引用工具结果 |
 | 3 | `curl -N "http://localhost:8080/chat/stream?q=订单SO-1002状态"` | 逐字 SSE 回流，最终内容含工具查询结果（SO-1002="待支付"） |
 
-#### 失败排查
-
-①200 但答非所问/编造→Step1 确认 `defaultTools` 挂上 `OrderQueryTool`；②无流式返回→确认 `/chat/stream` 用 `produces = "text/event-stream"`；③启动报模型/Key 错→`OPENAI_API_KEY` 未注入或 base-url 配置键拼错（对照 §3.1）。
+失败排查：①200 但答非所问/编造→Step1 确认 `defaultTools` 挂上 `OrderQueryTool`；②无流式返回→确认 `/chat/stream` 用 `produces = "text/event-stream"`；③启动报模型/Key 错→`OPENAI_API_KEY` 未注入或 base-url 配置键拼错（对照 §3.1）。
 
 ---
 
@@ -326,9 +322,7 @@ class OrderQueryToolTest {
 | 1 | 手写 `OrderQueryToolTest` 后 `mvn test` | 两个用例全部通过（`BUILD SUCCESS`） |
 | 2 | 断言语义核对 | `queryOrder("SO-1001")` 用 `contains("已发货")`（命中）、`queryOrder("SO-9999")` 用 `isEqualTo("未找到该订单")`（未命中兜底），与 §4.2 工具实现口径一致 |
 
-#### 失败排查
-
-①`@Test`/`assertThat` 找不到→starter-test 未真正加入 classpath；②用例与实现不一致→工具返回值被改，回查 §4.2 的 `ORDERS` 兜底逻辑。
+失败排查：①`@Test`/`assertThat` 找不到→starter-test 未真正加入 classpath；②用例与实现不一致→工具返回值被改，回查 §4.2 的 `ORDERS` 兜底逻辑。
 
 ---
 

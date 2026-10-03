@@ -77,9 +77,7 @@ curl "http://localhost:8081/obs/trace?traceId=trace-abc123"
 | 3 | 抽查每个节点 | 含 durationMs、status、`gen_ai.*` 语义属性（可读） |
 | 4 | 含异常的执行 | 失败节点 status 标记为 ERROR，其余正常节点不受影响 |
 
-#### 失败排查
-
-①Span 数不足 → 命名/检索或工具未真正调用（核对用例是否真走全链路）；②查询乱序 → `sorted(comparing(Span::startTs))` 未生效（核对 Span 时间来源）；③节点缺属性 → Observation 端未导出 `gen_ai.*`，回查 02 管道/采集配置。
+失败排查：①Span 数不足 → 命名/检索或工具未真正调用（核对用例是否真走全链路）；②查询乱序 → `sorted(comparing(Span::startTs))` 未生效（核对 Span 时间来源）；③节点缺属性 → Observation 端未导出 `gen_ai.*`，回查 02 管道/采集配置。
 
 ## 三、全篇回归验证
 
@@ -89,8 +87,6 @@ curl "http://localhost:8081/obs/trace?traceId=trace-abc123"
 |---|------|------------------|
 | 1 | 连续触发两次不同变更的执行，各查其 traceId | 两条链路互不串扰，各自完整有序 |
 
-#### 失败排查
-
-串号 → SpanStore 关联键用错（traceId 而非会话字段），核对采集时的关联字段。
+失败排查：串号 → SpanStore 关联键用错（traceId 而非会话字段），核对采集时的关联字段。
 
 > **下一步**：单链能查了，但**遥测散、含敏感 Prompt、量大**。02 迭代做 **OTel 管道**——脱敏/采样/多路导出（附录21 落地）。

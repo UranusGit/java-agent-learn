@@ -209,9 +209,7 @@ curl -N "localhost:8081/test20/agent-room/r-1726489200000" &
 # 预期输出：两个终端逐字相同、进度同步——模型只被调用了一次（对比冷流省 2 份钱）
 ```
 
-#### 失败排查
-
-两个端内容不同步 → 某处又直连了一次 ChatClient（**广播的铁前提：模型流只 subscribe 一次**，全部帧只从 Sinks 阀门出去）；`watch` 立刻收到 `[round ended]` → 房已答完清房（半路加入场景看 §4 回放）；推帧报 `FAIL_TERMINATED` → 对已 complete 的 Sinks 再推（终止后不可复用，代码要保证清房后不再持有写入路径）。
+失败排查：两个端内容不同步 → 某处又直连了一次 ChatClient（**广播的铁前提：模型流只 subscribe 一次**，全部帧只从 Sinks 阀门出去）；`watch` 立刻收到 `[round ended]` → 房已答完清房（半路加入场景看 §4 回放）；推帧报 `FAIL_TERMINATED` → 对已 complete 的 Sinks 再推（终止后不可复用，代码要保证清房后不再持有写入路径）。
 
 ## 4. 半路加入：replay 变体（"我从中间开始看"）
 

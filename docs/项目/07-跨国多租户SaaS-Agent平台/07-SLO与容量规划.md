@@ -333,9 +333,7 @@ curl -s "http://localhost:8081/actuator/metrics/sli.stream?tag=phase:broken"
 # 预期输出：measurements 里 value 为 0.0（这轮流自然完成，没有中断）
 ```
 
-#### 失败排查
-
-`sli.availability` 404 → SliMeter 没被扫到（启动类在 `demo.demo07` 包根？）；对话后仍 0 → `doFinally` 的 SLI 收尾块漏抄（回查「本步新增」三处）。
+失败排查：`sli.availability` 404 → SliMeter 没被扫到（启动类在 `demo.demo07` 包根？）；对话后仍 0 → `doFinally` 的 SLI 收尾块漏抄（回查「本步新增」三处）。
 
 ---
 
@@ -542,9 +540,7 @@ curl -s "http://localhost:8081/actuator/metrics/sse.connections.active" | grep -
 # 预期输出："value":0.0（流已收尾，dec 全信号释放——不回落 = 连接泄漏，本 Gauge 就是它的探测出口）
 ```
 
-#### 失败排查
-
-流进行中仍 0 → `doOnSubscribe` 的 inc 漏抄；流结束后不回落 → `doFinally` 首行 dec 漏抄（这就是生产事故里的连接泄漏形态，趁学习态养成"inc/dec 同点对称"的肌肉记忆）。
+失败排查：流进行中仍 0 → `doOnSubscribe` 的 inc 漏抄；流结束后不回落 → `doFinally` 首行 dec 漏抄（这就是生产事故里的连接泄漏形态，趁学习态养成"inc/dec 同点对称"的肌肉记忆）。
 
 ---
 
@@ -716,9 +712,7 @@ grep "slo.budget.evaluated" logs/application.log | tail -2
 # ... INFO ... slo.budget.evaluated burn1h=0.0 burn6h=0.0 frozen=false
 ```
 
-#### 失败排查
-
-日志无行 → `@EnableScheduling` 漏标（调度根本没启动）；日志文件路径不同 → 用应用控制台直接看，或 `grep -r "slo.budget" /path/to/logs/`。
+失败排查：日志无行 → `@EnableScheduling` 漏标（调度根本没启动）；日志文件路径不同 → 用应用控制台直接看，或 `grep -r "slo.budget" /path/to/logs/`。
 
 ---
 
@@ -832,9 +826,7 @@ curl -s "http://localhost:8081/actuator/metrics/sli.availability?tag=outcome:fai
 # 预期输出："value":3.0（演练注入的失败在 counter 里留痕——只增不清，这是演练读数混入真实读数的提醒）
 ```
 
-#### 失败排查
-
-drill 后 `frozen` 仍 false → drill 里首个基线 `evaluate()` 漏抄（差分无基点，燃烧率恒 0）；`burn1h` 巨大但 `frozen` false → 判冻行漏抄（回查 `evaluate` 的 `frozen = ...`）。
+失败排查：drill 后 `frozen` 仍 false → drill 里首个基线 `evaluate()` 漏抄（差分无基点，燃烧率恒 0）；`burn1h` 巨大但 `frozen` false → 判冻行漏抄（回查 `evaluate` 的 `frozen = ...`）。
 
 ---
 
@@ -983,9 +975,7 @@ curl -s -o /dev/null -w "advance=%{http_code}\n" -X POST "http://localhost:8081/
 # 预期输出：advance=200（预算恢复，发布许可证重新生效；响应体为推进后的指针状态）
 ```
 
-#### 失败排查
-
-drill 后 advance 仍 200 → 织入行漏抄（回查 `advance` 首行）；409 但响应体非 RELEASE_FROZEN → 命中了别的 409（对账冻结 05 篇 `BILLING_FROZEN` 也走 409——看 code 字段区分）。
+失败排查：drill 后 advance 仍 200 → 织入行漏抄（回查 `advance` 首行）；409 但响应体非 RELEASE_FROZEN → 命中了别的 409（对账冻结 05 篇 `BILLING_FROZEN` 也走 409——看 code 字段区分）。
 
 ---
 
@@ -1037,9 +1027,7 @@ echo "预期：availability=1.0 / ttft COUNT=1.0 / broken=1.0 / frozen:true → 
 
 **✅ 立即验证**：上面的冒烟命令即本步验证（全绿 = 埋点、差分、冻结、门禁、恢复在运行期全部成立）。
 
-#### 失败排查
-
-`broken=0` → `--max-time` 太长流已自然完成（调到 1 秒重试）；`frozen:true` 但 `advance=200` → 门禁织入位置错了（是否织在了 controller 而漏了 service？回查步骤 5）。
+失败排查：`broken=0` → `--max-time` 太长流已自然完成（调到 1 秒重试）；`frozen:true` 但 `advance=200` → 门禁织入位置错了（是否织在了 controller 而漏了 service？回查步骤 5）。
 
 ---
 

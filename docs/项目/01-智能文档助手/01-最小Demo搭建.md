@@ -167,9 +167,7 @@ curl http://localhost:8081/actuator/health
 # {"status":"UP","groups":["liveness","readiness"]}
 ```
 
-#### 失败排查
-
-端口还是 8080 → profile 没生效，检查 `active: demo01` 与文件名 `application-demo01.yaml` 是否逐字一致；health 404 → pom 缺 actuator starter。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo01` 与文件名 `application-demo01.yaml` 是否逐字一致；health 404 → pom 缺 actuator starter。
 
 ---
 
@@ -321,9 +319,7 @@ curl -s -X POST http://localhost:8081/demo01/qa \
 # {"answer":"根据现有文档，我无法回答这个问题。","sources":[],"confident":false}
 ```
 
-#### 失败排查
-
-500 且日志有 401 → `OPENAI_API_KEY` 未 export；返回整段文本而非 JSON → `call()` 后漏了 `.entity(QaResponse.class)`。
+失败排查：500 且日志有 401 → `OPENAI_API_KEY` 未 export；返回整段文本而非 JSON → `call()` 后漏了 `.entity(QaResponse.class)`。
 
 ---
 
@@ -470,9 +466,7 @@ curl -N -X POST http://localhost:8081/demo01/qa/stream \
 
 最后的 `data:{}` 是 `Done()` 事件（record 无字段 → 空对象），前端靠它知道流结束了。
 
-#### 失败排查
-
-一次性整段到达 → 链上被聚合（误用 `call().content()` 或在某处 block）；编译报 `map` 类型不匹配 → 漏了 `.<AgentEvent>` 类型见证。
+失败排查：一次性整段到达 → 链上被聚合（误用 `call().content()` 或在某处 block）；编译报 `map` 类型不匹配 → 漏了 `.<AgentEvent>` 类型见证。
 
 ---
 
@@ -677,9 +671,7 @@ curl -s http://localhost:8081/demo01/documents/3f2b8a10-6c1d-4a2e-9f01-8b7c2d4e5
 # {"documentId":"3f2b8a10-6c1d-4a2e-9f01-8b7c2d4e5a6f","status":"UPLOADING"}
 ```
 
-#### 失败排查
-
-400/415 → multipart 上传要用 `-F` 而非 `-d` + Content-Type；状态查询报"文档不存在" → URL 里的占位 id 没换成上传返回的真实 id；此时若用步骤 2 的问题提问仍会拒答——文档还没进向量库。
+失败排查：400/415 → multipart 上传要用 `-F` 而非 `-d` + Content-Type；状态查询报"文档不存在" → URL 里的占位 id 没换成上传返回的真实 id；此时若用步骤 2 的问题提问仍会拒答——文档还没进向量库。
 
 ---
 
@@ -1071,9 +1063,7 @@ curl -s -X POST http://localhost:8081/demo01/qa \
 # {"answer":"根据现有文档，我无法回答这个问题。","sources":[],"confident":false}
 ```
 
-#### 失败排查
-
-上传长时间不返回/状态 FAILED → Embedding API 不通（`OPENAI_API_KEY`/`OPENAI_BASE_URL` 核对，状态端点的 `chunkCount` 为 null 且重启后查不到则是内存表清空）；answer 正常但 sources 空 → `enrich` 的 metadata key `"title"` 与 `EtlService` 写入的不一致；问手册内容却拒答 → 先查文档状态是 READY，再试降低 `similarityThreshold`（如 0.5）。
+失败排查：上传长时间不返回/状态 FAILED → Embedding API 不通（`OPENAI_API_KEY`/`OPENAI_BASE_URL` 核对，状态端点的 `chunkCount` 为 null 且重启后查不到则是内存表清空）；answer 正常但 sources 空 → `enrich` 的 metadata key `"title"` 与 `EtlService` 写入的不一致；问手册内容却拒答 → 先查文档状态是 READY，再试降低 `similarityThreshold`（如 0.5）。
 
 ---
 

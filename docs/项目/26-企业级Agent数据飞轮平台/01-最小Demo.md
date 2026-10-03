@@ -96,9 +96,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=flywheel   # 以 flywheel profile
 | 3 | `close()` 对 `v.ok()` 的改进项 | 返回 `CANARY_10PCT`，`registry` 中改进项带 caseId→patch→verdict 链 |
 | 4 | 构造修复引入金标回归的 Verdict（`regressed>0`） | 返回 `BLOCKED`，不放行 |
 
-#### 失败排查
-
-①`Verdict.ok()` 恒真→`runOn` 金标判断未按"修复差例数>0 && 金标回归=0"编码；②改进项查不到链→`registry.register` 未保存 verdict 字段；③入库无血缘→`ingest` 未写 agentVersion/promptVersion 到 meta。
+失败排查：①`Verdict.ok()` 恒真→`runOn` 金标判断未按"修复差例数>0 && 金标回归=0"编码；②改进项查不到链→`registry.register` 未保存 verdict 字段；③入库无血缘→`ingest` 未写 agentVersion/promptVersion 到 meta。
 
 ## 三、最小版的两处"偷懒"（后续补）
 

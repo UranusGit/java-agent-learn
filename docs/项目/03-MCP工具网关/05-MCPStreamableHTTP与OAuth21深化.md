@@ -268,9 +268,7 @@ curl -s -X POST "http://localhost:8081/demo03/tools/call" \
 # 预期输出：1（ADMIN 白名单全通；同一订单这次经 MCP 线格式回流，而非进程内直调）
 ```
 
-#### 失败排查
-
-`[pool]` 缺 self-loop 且日志有 initialize 失败 → `endpoint` 与 `mcp-endpoint` 不一致（两者须逐字同为 `/demo03/mcp`）；启动直接连接拒绝 → `initialized: false` 没生效（yaml 层级：`spring.ai.mcp.client.initialized`，与 `stdio` 平级）；清单里没有 self-loop 工具 → 等一个发现周期（60s）后再查。
+失败排查：`[pool]` 缺 self-loop 且日志有 initialize 失败 → `endpoint` 与 `mcp-endpoint` 不一致（两者须逐字同为 `/demo03/mcp`）；启动直接连接拒绝 → `initialized: false` 没生效（yaml 层级：`spring.ai.mcp.client.initialized`，与 `stdio` 平级）；清单里没有 self-loop 工具 → 等一个发现周期（60s）后再查。
 
 ### 步骤 2：教学替身授权服务（TokenIssuer + /demo03/oauth/token 端点）
 
@@ -512,9 +510,7 @@ grep -c "\[oauth\] 已签发" /tmp/demo03.log
 # 预期输出：1（每次成功签发一行，含 client/sub/tenant/aud/TTL）
 ```
 
-#### 失败排查
-
-400 缺参数 → 表单键是 `client_id`/`client_secret`（下划线，非驼峰）；启动报绑定错 → `GatewayProperties` 与 yaml 的 `gateway.oauth` 两处必须同步改（`token-ttl` 是 Duration，写 `15s`）。
+失败排查：400 缺参数 → 表单键是 `client_id`/`client_secret`（下划线，非驼峰）；启动报绑定错 → `GatewayProperties` 与 yaml 的 `gateway.oauth` 两处必须同步改（`token-ttl` 是 Duration，写 `15s`）。
 
 ### 步骤 3：自研 Bearer 校验上到调用入口（资源服务器身份）
 
@@ -774,9 +770,7 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo03/t
 # 预期输出：200
 ```
 
-#### 失败排查
-
-③ 401 且报过期 → 领 token 与调用间隔超过 15s（两条命令放同一块里连跑）；① 仍 200 → Controller 整类替换没落盘（旧版没有 Authorization 参数）；④ 401 → `AgentAuthService` 替换时丢了双表注册段的三行 `agents.put`（对照上方整类替换代码核对）。
+失败排查：③ 401 且报过期 → 领 token 与调用间隔超过 15s（两条命令放同一块里连跑）；① 仍 200 → Controller 整类替换没落盘（旧版没有 Authorization 参数）；④ 401 → `AgentAuthService` 替换时丢了双表注册段的三行 `agents.put`（对照上方整类替换代码核对）。
 
 ### 步骤 4：网关作为 OAuth 客户端——client_credentials 与租户透传
 
@@ -1035,9 +1029,7 @@ grep "saas-stub" /tmp/demo03.log | tail -2
 # ... [saas-stub] 收到下游调用：aud=saas-orders tenant=globex orderId=ORD-001
 ```
 
-#### 失败排查
-
-② 502 upstream_error → 替身端点 401 了（client token 的 aud/scope 不匹配——核对 `issueForDownstream` 的 aud 参数是 `"saas-orders"`）；`servedTenant` 为 null → 下游读的 claim 键名与签发不一致（`tenant`）；② 全程 401 → agent token 过期（15s TTL，重领）。
+失败排查：② 502 upstream_error → 替身端点 401 了（client token 的 aud/scope 不匹配——核对 `issueForDownstream` 的 aud 参数是 `"saas-orders"`）；`servedTenant` 为 null → 下游读的 claim 键名与签发不一致（`tenant`）；② 全程 401 → agent token 过期（15s TTL，重领）。
 
 ### 步骤 5：TTL 自动刷新演练与全篇回归
 
@@ -1064,9 +1056,7 @@ grep -c "领取新 token" /tmp/demo03.log
 # 关键断言是两个：远小于 9 = 缓存生效；配合 0 次 401 = 预刷新无感）
 ```
 
-#### 失败排查
-
-中途出现 401 → 调用间隔落在"刷新点之后、下次签发之前"的空档（本配置刷新点在签发后 10s，4s 间隔必然跨得到；若把间隔调到 >10s，client token 会在被复用前过期）；签发行数 = 9 → 缓存没生效（`clientTokenFor` 的 key 或 `refreshAt` 判断写错）。
+失败排查：中途出现 401 → 调用间隔落在"刷新点之后、下次签发之前"的空档（本配置刷新点在签发后 10s，4s 间隔必然跨得到；若把间隔调到 >10s，client token 会在被复用前过期）；签发行数 = 9 → 缓存没生效（`clientTokenFor` 的 key 或 `refreshAt` 判断写错）。
 
 **全篇回归断言**（各步骤验证通过后整体重跑）：
 

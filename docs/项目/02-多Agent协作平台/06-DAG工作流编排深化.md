@@ -294,9 +294,7 @@ curl -s http://localhost:8081/demo02/workflow-templates | grep -o '"templateId":
 # 预期输出：["templateId":"monthly-release-report-v1"]   （只此一条）
 ```
 
-#### 失败排查
-
-404 → `WorkflowTemplateController` 没被扫到（启动类是否在 `demo.demo02` 包根）；400 反序列化失败 → 请求体 `blueprint` 的字段名与 record 不一致（`nodeId/requiredCapability` 逐字比对）。
+失败排查：404 → `WorkflowTemplateController` 没被扫到（启动类是否在 `demo.demo02` 包根）；400 反序列化失败 → 请求体 `blueprint` 的字段名与 record 不一致（`nodeId/requiredCapability` 逐字比对）。
 
 ---
 
@@ -663,9 +661,7 @@ done
 # 预期分布：10 个任务全部命中模板（0 个走 LLM 即兴），其中 v2 约 2 个（哈希切流，非精确 20%）
 ```
 
-#### 失败排查
-
-全部任务都走 LLM 兜底（nodeCount 漂移）→ 意图分类回复不是纯模板名（看应用日志 LLM 回复原文；`matchHint` 措辞与任务描述差距太大时模型容易答 NONE）；10 个全 v2 或全 v1 → `resolveVersion` 的哈希切流没接（检查 `canaryPercent` 是否传了 20）；快照 description 与模板不一致 → `fromTemplate` 没走 `inflater.inflate`（检查 parse 双轨分支）。
+失败排查：全部任务都走 LLM 兜底（nodeCount 漂移）→ 意图分类回复不是纯模板名（看应用日志 LLM 回复原文；`matchHint` 措辞与任务描述差距太大时模型容易答 NONE）；10 个全 v2 或全 v1 → `resolveVersion` 的哈希切流没接（检查 `canaryPercent` 是否传了 20）；快照 description 与模板不一致 → `fromTemplate` 没走 `inflater.inflate`（检查 parse 双轨分支）。
 
 > 灰度的价值与"Prompt 版本灰度"同构：v2 模板加了"合规前置审核"节点，先切 20% 流量观察完成率/耗时，指标不劣化再全量——这是把 [教程 04-企业级架构主干/09-灰度发布与版本管理] 的思想从模型/Prompt 层搬到工作流定义层。长尾任务拆出的优质 DAG，人工确认后走步骤 1 的注册端点沉淀为新模板——"LLM 首拆 + 人工确认"就是模板的生产方式。
 
@@ -1030,9 +1026,7 @@ curl -s -N http://localhost:8081/demo02/orchestrate/<taskId>/stream | grep -c "n
 # 预期输出：≥1   （SSE 事件流可见 NODE_SKIPPED——"为什么没跑"一眼可答）
 ```
 
-#### 失败排查
-
-node-2 悬挂 PENDING 不 SKIPPED → `schedule` 没先跑 `skipUnreachable`（v4 第一处整方法替换漏抄）；改 `risk=high` 提交后 node-3 该 SKIPPED 却跑了 → 条件表达式引号层级写错（把②的 curl 逐字比对）；所有节点一起 SKIPPED → `allPredecessorsTerminal` 判定漏了 DONE（terminal 集合不全）。
+失败排查：node-2 悬挂 PENDING 不 SKIPPED → `schedule` 没先跑 `skipUnreachable`（v4 第一处整方法替换漏抄）；改 `risk=high` 提交后 node-3 该 SKIPPED 却跑了 → 条件表达式引号层级写错（把②的 curl 逐字比对）；所有节点一起 SKIPPED → `allPredecessorsTerminal` 判定漏了 DONE（terminal 集合不全）。
 
 ---
 
@@ -1240,9 +1234,7 @@ curl -s -N http://localhost:8081/demo02/orchestrate/<taskId2>/stream | grep -c "
 # 预期输出：0   （首轮达标即退出，零重置）
 ```
 
-#### 失败排查
-
-循环超过 3 轮不停 → `maxIterations` 键名写错（`config.loop.maxIterations` 逐字比对）或 `evaluateLoop` 没接进 `succeed`（v5 替换漏抄）；第一轮就 degraded → `nextLoopCount` 初值算错（`loopCountOf` 读的不是回边目标节点）；退出条件恒真但仍重置 → `safeExitPasses` 表达式求值失败被当"达标退出"（看 `[LOOP]` ERROR 日志的表达式原文）。
+失败排查：循环超过 3 轮不停 → `maxIterations` 键名写错（`config.loop.maxIterations` 逐字比对）或 `evaluateLoop` 没接进 `succeed`（v5 替换漏抄）；第一轮就 degraded → `nextLoopCount` 初值算错（`loopCountOf` 读的不是回边目标节点）；退出条件恒真但仍重置 → `safeExitPasses` 表达式求值失败被当"达标退出"（看 `[LOOP]` ERROR 日志的表达式原文）。
 
 ---
 
@@ -1389,9 +1381,7 @@ curl -s http://localhost:8081/demo02/tasks/<taskId> | grep -o '"nodeId":"node-2"
 # 预期输出：…node-2 …"status":"DONE"   （子图对父图只暴露最终产物，中间态不回流）
 ```
 
-#### 失败排查
-
-`tasks/<taskId>:node-2` 404 → 子图没走 `store.saveDag(child)`（executeSubtask 首行漏抄）或子任务 ID 拼接与查询不一致；父节点 2 一直 PENDING → `readBlueprint` 的 `convertValue` 抛异常（看 `[COND]` 之外的 ERROR 日志）；子图节点全 PENDING → 子图上下文为 null（`scopedContext` 返回了不可变空 Map 被下游误改）。
+失败排查：`tasks/<taskId>:node-2` 404 → 子图没走 `store.saveDag(child)`（executeSubtask 首行漏抄）或子任务 ID 拼接与查询不一致；父节点 2 一直 PENDING → `readBlueprint` 的 `convertValue` 抛异常（看 `[COND]` 之外的 ERROR 日志）；子图节点全 PENDING → 子图上下文为 null（`scopedContext` 返回了不可变空 Map 被下游误改）。
 
 > **上下文作用域**是子图嵌套的关键决策：子图读全局上下文（只读副本），写只进副本；子图结束时只有 SUBTASK 节点的 `result` 回流父图。不做变量自动提升，父图后续节点看不到子图内部中间态——这防止了 20 个节点的全局上下文互相踩踏，也给上下文 Token 预算封了顶。
 
@@ -1929,9 +1919,7 @@ grep -c "UNCOMPENSATED" <应用日志文件> 2>/dev/null || echo "看应用控�
 # WARN ... [SAGA] 节点 node-1（research）无补偿动作，保留 DONE 并记录 UNCOMPENSATED
 ```
 
-#### 失败排查
-
-node-2/3 状态还是 DONE → `executeNode` 的 TASK 分支没改走 `failOrCompensate`（v6 失败链第一处替换漏抄）；补偿记录为空 → `SagaCoordinator` 的 `actions` 列表是空（两个 `@Component` 补偿实现没被扫到）；顺序是 node-2 在前 → `Comparator.comparingInt(n -> -indexOf(...))` 逆序比较器的负号丢了。
+失败排查：node-2/3 状态还是 DONE → `executeNode` 的 TASK 分支没改走 `failOrCompensate`（v6 失败链第一处替换漏抄）；补偿记录为空 → `SagaCoordinator` 的 `actions` 列表是空（两个 `@Component` 补偿实现没被扫到）；顺序是 node-2 在前 → `Comparator.comparingInt(n -> -indexOf(...))` 逆序比较器的负号丢了。
 
 ---
 
@@ -2254,9 +2242,7 @@ curl -s -X POST "http://localhost:8081/demo02/tasks/<taskIdB>/approve" \
 # ↑ 学习态=内存快照，重启即清零；钩子本身接线正确，生产态换数据源即得真恢复（§6）
 ```
 
-#### 失败排查
-
-resume 后 DONE 节点被重跑（startedAt 变了）→ `classify` 没保留 DONE 节点（终态分支漏写）或续跑误用了会重置全图的 execute 旧路径；BLOCKED 重开后没有新审批单 → `executeNode` 的 APPROVAL 分流被跳过（审批节点 type 没随 classify 保留）；abort 返回 not-running → `run` 没被 `submit` 调用（OrchestrateController 整方法替换漏抄）。
+失败排查：resume 后 DONE 节点被重跑（startedAt 变了）→ `classify` 没保留 DONE 节点（终态分支漏写）或续跑误用了会重置全图的 execute 旧路径；BLOCKED 重开后没有新审批单 → `executeNode` 的 APPROVAL 分流被跳过（审批节点 type 没随 classify 保留）；abort 返回 not-running → `run` 没被 `submit` 调用（OrchestrateController 整方法替换漏抄）。
 
 > 「遇到阻塞？→ [教程 08-架构师进阶/06-长任务持久化与中断恢复 §2 检查点机制](../../教程/08-架构师进阶/06-长任务持久化与中断恢复.md)」——检查点应存"状态 + 足够恢复的输入"；本引擎的节点输入可由 `globalContext + 前驱 result` 重建，无需冗余存储。
 

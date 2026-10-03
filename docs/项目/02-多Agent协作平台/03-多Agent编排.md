@@ -155,9 +155,7 @@ curl -s http://localhost:8081/demo02/agents
 [{"agentId":"general-assistant","name":"通用助手",…},{"agentId":"research-agent","name":"研究员 Agent",…},{"agentId":"translator-agent","name":"翻译官 Agent",…}]
 ```
 
-#### 失败排查
-
-列表只有 1 个 → yaml 缩进错（`agent.definitions` 的列表项要两格缩进对齐）或 profile 未生效（启动日志端口不是 8081）。
+失败排查：列表只有 1 个 → yaml 缩进错（`agent.definitions` 的列表项要两格缩进对齐）或 profile 未生效（启动日志端口不是 8081）。
 
 > 「遇到阻塞？→ [教程 00-基础与核心/09-多Agent协作](../../教程/00-基础与核心/09-多Agent协作.md)」
 
@@ -402,9 +400,7 @@ curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8081/demo02/tasks/no-s
 404
 ```
 
-#### 失败排查
-
-500 且日志有 `NoSuchBeanDefinitionException` → `TaskStateStore` 没被扫到（启动类是否在 `demo.demo02` 包根）；404 变 405 → 路径写错（`/demo02/tasks/{taskId}` 是 GET）。
+失败排查：500 且日志有 `NoSuchBeanDefinitionException` → `TaskStateStore` 没被扫到（启动类是否在 `demo.demo02` 包根）；404 变 405 → 路径写错（`/demo02/tasks/{taskId}` 是 GET）。
 
 ---
 
@@ -594,9 +590,7 @@ curl -s http://localhost:8081/demo02/tasks/3f2c8a90-1d4b-4c2e-9f0a-7e5b6a8c9d01
 {"dagId":"dag-7b1e2c3d","taskId":"3f2c8a90-…","nodes":[{"nodeId":"node-1","description":"调研 AI Agent 框架的发展趋势","requiredCapability":"research","status":"PENDING","result":null,"assignedAgentId":null,"startedAt":null,"completedAt":null},{"nodeId":"node-2",…},{"nodeId":"node-3",…}],"edges":[{"from":"node-1","to":"node-2"},{"from":"node-2","to":"node-3"}],"globalContext":{}}
 ```
 
-#### 失败排查
-
-500 且日志提示转换失败 → LLM 输出不符合 DagPlan 结构（确认 PARSE_PROMPT 与 `entity(DagPlan.class)` 原样照抄，格式指令由转换器注入，不要自己在 prompt 里补格式示例）；`requiredCapability` 出现列表外的标签 → `{capabilities}` 替换没生效。
+失败排查：500 且日志提示转换失败 → LLM 输出不符合 DagPlan 结构（确认 PARSE_PROMPT 与 `entity(DagPlan.class)` 原样照抄，格式指令由转换器注入，不要自己在 prompt 里补格式示例）；`requiredCapability` 出现列表外的标签 → `{capabilities}` 替换没生效。
 
 > 「遇到阻塞？→ [教程 00-基础与核心/02-ChatClient与对话模型](../../教程/00-基础与核心/02-ChatClient与对话模型.md)、[附录 05-SpringAI2-API基准]」
 
@@ -798,9 +792,7 @@ curl -s "http://localhost:8081/demo02/messages?agentId=research-agent"
 INFO ... [MSG] from=human to=research-agent type=TASK_ASSIGN taskId=manual payload=手动投递的测试消息
 ```
 
-#### 失败排查
-
-POST 500 → `type` 不是枚举名（只接受 `TASK_ASSIGN`/`TASK_RESULT`）；GET 空数组 `[]` → 投递与查询的 `agentId` 不一致（收件箱按目标 ID 分桶）。
+失败排查：POST 500 → `type` 不是枚举名（只接受 `TASK_ASSIGN`/`TASK_RESULT`）；GET 空数组 `[]` → 投递与查询的 `agentId` 不一致（收件箱按目标 ID 分桶）。
 
 ---
 
@@ -1115,9 +1107,7 @@ curl -s http://localhost:8081/demo02/tasks/8a4d2e11-6f3c-4b7a-8d29-5c1e0f9a2b34
 # [MSG] from=research-agent to=orchestrator type=TASK_RESULT taskId=8a4d2e11-… payload=2026 年 AI Agent…
 ```
 
-#### 失败排查
-
-快照节点一直 PENDING/RUNNING → 日志找异常（多半是 `AgentNotFoundException`：LLM 给的能力标签没命中任何 Agent——回查步骤 3 的能力列表注入）；POST 卡住不返回 → `subscribe()` 前的链路被改成了阻塞调用（确认拆解在 TaskParser 的 `boundedElastic` 上）。
+失败排查：快照节点一直 PENDING/RUNNING → 日志找异常（多半是 `AgentNotFoundException`：LLM 给的能力标签没命中任何 Agent——回查步骤 3 的能力列表注入）；POST 卡住不返回 → `subscribe()` 前的链路被改成了阻塞调用（确认拆解在 TaskParser 的 `boundedElastic` 上）。
 
 一次提交的完整旅程（各组件协作全景）：
 
@@ -1248,9 +1238,7 @@ event:task_completed
 data:{"dagId":"dag-2f8a1c6e","nodeId":null,"type":"TASK_COMPLETED","data":"all nodes done"}
 ```
 
-#### 失败排查
-
-连上无输出 → taskId 打错（先 GET /demo02/tasks/{taskId} 确认存在）；事件只有 dag_created 后挂住 → 任务没在执行（重新提交一次再开流）。
+失败排查：连上无输出 → taskId 打错（先 GET /demo02/tasks/{taskId} 确认存在）；事件只有 dag_created 后挂住 → 任务没在执行（重新提交一次再开流）。
 
 > 「遇到阻塞？→ [教程 02-SpringAI核心机制/06-SSE流式通信](../../教程/02-SpringAI核心机制/06-SSE流式通信.md)、[教程 01-WebFlux与响应式编程/03-Sinks详解](../../教程/01-WebFlux与响应式编程/03-Sinks详解.md)」
 

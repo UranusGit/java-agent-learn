@@ -223,9 +223,7 @@ curl -s http://localhost:8081/demo10/eval/triplets
 #   "lastVerifiedAt":"2026-09-01T00:00:00Z"}, ...]
 ```
 
-#### 失败排查
-
-404 → `EvalController` 不在 `demo.demo10.dataplat` 包下（组件扫描没覆盖）；返回 3 条但 `expectedRows` 为空 → `Map.of` 的 key 大小写与列名不一致（比对时列名按大小写不敏感归一，见步骤 2，但标定时要与 H2 列标签对齐）。
+失败排查：404 → `EvalController` 不在 `demo.demo10.dataplat` 包下（组件扫描没覆盖）；返回 3 条但 `expectedRows` 为空 → `Map.of` 的 key 大小写与列名不一致（比对时列名按大小写不敏感归一，见步骤 2，但标定时要与 H2 列标签对齐）。
 
 ---
 
@@ -400,9 +398,7 @@ curl -s -X POST "$GW/demo10/eval/drill/compare" -H "Content-Type: application/js
 # 预期输出：{"matches":true}
 ```
 
-#### 失败排查
-
-A 判 false → `normalize` 少了行级 `sort`（还在按下标比行序）；C 判 false → 浮点分支用了 `equals` 直比而非 6 位标度渲染；E 判 false → 列名没做 `toLowerCase` 归一（④ 漏了）。
+失败排查：A 判 false → `normalize` 少了行级 `sort`（还在按下标比行序）；C 判 false → 浮点分支用了 `equals` 直比而非 6 位标度渲染；E 判 false → 列名没做 `toLowerCase` 归一（④ 漏了）。
 
 ---
 
@@ -640,9 +636,7 @@ curl -s -X POST "$GW/demo10/guard/execute" -H "Content-Type: application/json" \
 # {"error":"租户上下文缺失，拒绝执行"}
 ```
 
-#### 失败排查
-
-A 不是 1000/1000000/10 → `BY_ROLE` 的 viewer 档没照抄 02 篇原值（铁律八：既有行为不变是档位化的底线）；D 两角色同判 → `costCheck` 没把 `role` 传进 `forRole`（还在用旧双参签名）；E 放行 → `SELECT_STAR` 正则漏了 `\.\s*\*`（`t.*` 形态绕过）；F 放行 → `tenantId` 判空漏了 `isBlank()`（只判了 null）。
+失败排查：A 不是 1000/1000000/10 → `BY_ROLE` 的 viewer 档没照抄 02 篇原值（铁律八：既有行为不变是档位化的底线）；D 两角色同判 → `costCheck` 没把 `role` 传进 `forRole`（还在用旧双参签名）；E 放行 → `SELECT_STAR` 正则漏了 `\.\s*\*`（`t.*` 形态绕过）；F 放行 → `tenantId` 判空漏了 `isBlank()`（只判了 null）。
 
 ---
 
@@ -798,9 +792,7 @@ curl -s -X POST "http://localhost:8081/demo10/guard/execute" -H "Content-Type: a
 # {"rows":[{"REGION":"east","GMV":798.00}],"sql":"...LIMIT 10000","rowCount":1,"durationMs":<数>}
 ```
 
-#### 失败排查
-
-启动报 `ResultComparator` 注入失败 → 步骤 2 的 `@Component` 漏了；gold SQL 放行但行数为 0 → `ORDER_DATE` 谓词抄错（种子窗口 2026-06-01 ~ 06-30）；`rows` 键取不到 → `rowsOf` 的键名与 `GuardedRows`/`QueryResult` 序列化字段名不一致（两处都是 `rows`，逐字核对）。
+失败排查：启动报 `ResultComparator` 注入失败 → 步骤 2 的 `@Component` 漏了；gold SQL 放行但行数为 0 → `ORDER_DATE` 谓词抄错（种子窗口 2026-06-01 ~ 06-30）；`rows` 键取不到 → `rowsOf` 的键名与 `GuardedRows`/`QueryResult` 序列化字段名不一致（两处都是 `rows`，逐字核对）。
 
 ---
 
@@ -921,9 +913,7 @@ curl -s "$GW/demo10/eval/report" | head -c 120
 # 预期输出：与 run 返回一致（内存最新份）
 ```
 
-#### 失败排查
-
-`resultAcc` 全 false → 期望行列名与 H2 实际标签大小写不一致（步骤 2 的 ④ 归一没生效，查 `normalize` 的 `toLowerCase`）；t1 的 `executionAcc` false 且 gold 执行报错 → gold SQL 谓词抄错（先 curl 02 篇 `/execute` 单独跑 gold SQL 定位）；全部归 `SYNTAX`"主链异常" → `/demo10/query` 的身份 Header 漏带（04 篇 `TenantContextFilter` 缺 Header 会拒）。
+失败排查：`resultAcc` 全 false → 期望行列名与 H2 实际标签大小写不一致（步骤 2 的 ④ 归一没生效，查 `normalize` 的 `toLowerCase`）；t1 的 `executionAcc` false 且 gold 执行报错 → gold SQL 谓词抄错（先 curl 02 篇 `/execute` 单独跑 gold SQL 定位）；全部归 `SYNTAX`"主链异常" → `/demo10/query` 的身份 Header 漏带（04 篇 `TenantContextFilter` 缺 Header 会拒）。
 
 ---
 
@@ -1010,9 +1000,7 @@ curl -s -X POST "$GW/demo10/eval/drill/narrative" -H "Content-Type: application/
 # 预期输出：{"pass":true,"score":1.0,"feedback":"..."}
 ```
 
-#### 失败排查
-
-两例都 false → `EvaluationRequest` 构造参数顺序反了（首参 userText=问题、次参 responseContent=叙事——javap 复核）；编译不过 `RelevancyEvaluator.builder()` → 确认 2.0.0 真实签名是 `.chatClientBuilder(ChatClient.Builder)`（与 1.x 不同，javap 实证）；502/超时 → API Key 未配（`DEEPSEEK_API_KEY`）。
+失败排查：两例都 false → `EvaluationRequest` 构造参数顺序反了（首参 userText=问题、次参 responseContent=叙事——javap 复核）；编译不过 `RelevancyEvaluator.builder()` → 确认 2.0.0 真实签名是 `.chatClientBuilder(ChatClient.Builder)`（与 1.x 不同，javap 实证）；502/超时 → API Key 未配（`DEEPSEEK_API_KEY`）。
 
 ---
 
@@ -1050,9 +1038,7 @@ grep -n "@Test\|Mockito\|import demo.demo10.dataplat.\(query\|semantic\|perm\|ca
 # 预期输出：仅命中本核对行（eval 域对别域 import 为 0——全走 HTTP 自环 + 嵌套视图）
 ```
 
-#### 失败排查
-
-① 08 篇门禁 `passed=false` → 本篇护栏档位化改坏了主链（查 `execute` 四参重载是否真的委托五参、viewer 档是否等于 02 篇原常量）；② 回归 ② 意外放行 → `SqlGuardrail` 被 02 篇终态之外的改动波及（本篇对 guard 的改动只有 `GuardrailPolicy`/`QueryGuardService`/`GuardController` 三处，逐处核对）；③ 重跑归因漂移 → LLM 作答本身非确定（`semanticFail` 偶发 +1 属生成质量问题，正是评测要抓的——用 detail 里的动作去修，不是改评测）。
+失败排查：① 08 篇门禁 `passed=false` → 本篇护栏档位化改坏了主链（查 `execute` 四参重载是否真的委托五参、viewer 档是否等于 02 篇原常量）；② 回归 ② 意外放行 → `SqlGuardrail` 被 02 篇终态之外的改动波及（本篇对 guard 的改动只有 `GuardrailPolicy`/`QueryGuardService`/`GuardController` 三处，逐处核对）；③ 重跑归因漂移 → LLM 作答本身非确定（`semanticFail` 偶发 +1 属生成质量问题，正是评测要抓的——用 detail 里的动作去修，不是改评测）。
 
 ---
 

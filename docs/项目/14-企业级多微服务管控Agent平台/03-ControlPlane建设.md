@@ -243,9 +243,7 @@ public class PolicyClient {
 | 3 | 定义版本化：`POST /v1/definitions/agentA` 发布两次，`GET .../latest` | 第 2 次发布后 latest 的 `version` 递增（第 2 版生效） |
 | 4 | 数据面回调链路（§5.3 端到端） | 超限后 agent-executor 返回"稍后再试"且不再调模型网关 |
 
-#### 失败排查
-
-①限流计数不准→Redis `expire` 只对 `count==1` 设置，确认并发下窗口语义；②latest 版本不递增→`COALESCE(MAX(version),0)+1` 在并发发布下可能撞主键，本迭代演示为主；③回调未生效→`PolicyClient` 解析 `Decision.action` 字段名与 `rate_limit` 字符串一致。
+失败排查：①限流计数不准→Redis `expire` 只对 `count==1` 设置，确认并发下窗口语义；②latest 版本不递增→`COALESCE(MAX(version),0)+1` 在并发发布下可能撞主键，本迭代演示为主；③回调未生效→`PolicyClient` 解析 `Decision.action` 字段名与 `rate_limit` 字符串一致。
 
 ---
 
@@ -263,9 +261,7 @@ public class PolicyClient {
 | 2 | 发布 v1 定义 → 再发 v2 → `GET /v1/definitions/agentA/latest` | latest `version` 递增为 v2，数据面拉到最新定义 |
 | 3 | 端到端：连续提问触发超限 | 超限后 agent-executor 直接返回"稍后再试"、不再调模型网关——策略生效在管控面、数据面未被超限流量打 |
 
-#### 失败排查
-
-①失败先定位"入口闸还是执行层"——入口闸查策略配置、执行层查服务日志；②多服务先分层冒烟（direct 打 policy → direct 打 model-gateway → 再走 agent-executor 编排）定位坏在哪一跳；③断言不符优先核对前置数据/契约（如 `clientId`、`limit` 是否真传入），再怀疑实现。
+失败排查：①失败先定位"入口闸还是执行层"——入口闸查策略配置、执行层查服务日志；②多服务先分层冒烟（direct 打 policy → direct 打 model-gateway → 再走 agent-executor 编排）定位坏在哪一跳；③断言不符优先核对前置数据/契约（如 `clientId`、`limit` 是否真传入），再怀疑实现。
 
 ---
 

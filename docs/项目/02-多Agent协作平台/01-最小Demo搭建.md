@@ -168,9 +168,7 @@ curl http://localhost:8081/actuator/health
 # {"status":"UP"}
 ```
 
-#### 失败排查
-
-端口还是 8080 → profile 没生效，检查 `active: demo02` 与文件名 `application-demo02.yaml` 是否逐字一致；启动即报 api-key 占位符解析失败 → `DEEPSEEK_API_KEY` 未 export。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo02` 与文件名 `application-demo02.yaml` 是否逐字一致；启动即报 api-key 占位符解析失败 → `DEEPSEEK_API_KEY` 未 export。
 
 ---
 
@@ -308,9 +306,7 @@ mvn spring-boot:run 2>&1 | grep -i "max-tokens" | head -2
 #（进程退出、应用未起来——证明绑定真实发生，而非静默忽略）
 ```
 
-#### 失败排查
-
-env 输出无 general-assistant → `@ConfigurationPropertiesScan` 漏加或 yml 键拼错；启动失败但信息不指向 max-tokens → yml 缩进错位（yml 对缩进敏感）。验证完把 `max-tokens` 改回 `2048`。
+失败排查：env 输出无 general-assistant → `@ConfigurationPropertiesScan` 漏加或 yml 键拼错；启动失败但信息不指向 max-tokens → yml 缩进错位（yml 对缩进敏感）。验证完把 `max-tokens` 改回 `2048`。
 
 ---
 
@@ -416,9 +412,7 @@ curl -s http://localhost:8081/demo02/agents
 
 再重启一次应用、重跑这条 curl——输出仍是一个 Agent（`ConcurrentHashMap.put` 同 ID 覆盖，自动注册天然幂等）。
 
-#### 失败排查
-
-空数组 `[]` → `AgentAutoRegistration` 没生效（`@Configuration` 是否漏标、启动类是否在包根 `demo.demo02`）；404 → Controller 没被扫到。
+失败排查：空数组 `[]` → `AgentAutoRegistration` 没生效（`@Configuration` 是否漏标、启动类是否在包根 `demo.demo02`）；404 → Controller 没被扫到。
 
 ---
 
@@ -645,9 +639,7 @@ curl -s -o /dev/null -w '首字耗时 %{time_starttransfer}s\n' -N \
 # 预期输出：首字耗时 1.2s（< 2 秒即达标）
 ```
 
-#### 失败排查
-
-连接空挂无事件 → `switchIfEmpty(Mono.error(...))` 缺失；error 后没有 done → `onErrorResume` 兜底 Flux 里漏补 done；回答风格与提示词不符 → `.options(...)` 误传了 `build()` 后的实例（2.0.0 收 Builder）；整段一次性返回 → 误用了 `call()`。
+失败排查：连接空挂无事件 → `switchIfEmpty(Mono.error(...))` 缺失；error 后没有 done → `onErrorResume` 兜底 Flux 里漏补 done；回答风格与提示词不符 → `.options(...)` 误传了 `build()` 后的实例（2.0.0 收 Builder）；整段一次性返回 → 误用了 `call()`。
 
 「遇到阻塞？→ [教程 02-SpringAI核心机制/06-SSE流式通信]」
 
@@ -805,9 +797,7 @@ curl -s http://localhost:8081/demo02/agents/sessions/s2
 
 > **生产态升级**：注册中心换 Redis Hash（agentId → 序列化定义）、会话状态换 Redis Hash + TTL——需在 pom.xml 添加 `spring-boot-starter-data-redis-reactive`（学习态不引入；完整讲解放后续篇「生产态升级」小节，见 [00-需求分析与架构设计 §3.2]）。
 
-#### 失败排查
-
-`messageCount` 停在 1 → 两轮 curl 的 sessionId 没有同名（每轮会各建一个新会话）；sessions 404 → 类级 `@RequestMapping("/demo02/agents")` 前缀拼错。
+失败排查：`messageCount` 停在 1 → 两轮 curl 的 sessionId 没有同名（每轮会各建一个新会话）；sessions 404 → 类级 `@RequestMapping("/demo02/agents")` 前缀拼错。
 
 ---
 
@@ -847,9 +837,7 @@ curl -s http://localhost:8081/demo02/agents/sessions/smoke | grep -o '"messageCo
 
 **✅ 立即验证**：上面的冒烟序列即本步验证（五连全 PASS = v1 收口）。
 
-#### 失败排查
-
-第 2 步空 → 自动注册失效（回查步骤 3 的 `AgentAutoRegistration`）；第 5 步 messageCount 不是 2 → 冒烟第 3/4 步的 sessionId 没统一用 smoke。
+失败排查：第 2 步空 → 自动注册失效（回查步骤 3 的 `AgentAutoRegistration`）；第 5 步 messageCount 不是 2 → 冒烟第 3/4 步的 sessionId 没统一用 smoke。
 
 ---
 

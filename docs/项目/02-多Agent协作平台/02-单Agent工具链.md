@@ -314,9 +314,7 @@ curl -s http://localhost:8081/demo02/tools
 
 > 注意一个真实细节：`searchKnowledge` 的 `limit` 参数虽然语义上是"可选默认 5"，但 2.0.0 生成的 Schema 把它列进了 `required`——LLM 会总是传它。想表达"可选"，要么给 `@ToolParam(required = false)`（从 Schema required 中移除），要么接受 LLM 恒传。
 
-#### 失败排查
-
-404 → 启动类不在 `demo.demo02` 包根（组件扫描没覆盖子包）；空数组 → `tool-bean-names` 还没配（正常，步骤 2 才绑定，本步可临时看到空清单也说明链路通）；启动报 `IllegalArgumentException`（工具对象无 @Tool 方法）→ `ToolRegistry.toCallbacks` 混入了非工具 Bean。
+失败排查：404 → 启动类不在 `demo.demo02` 包根（组件扫描没覆盖子包）；空数组 → `tool-bean-names` 还没配（正常，步骤 2 才绑定，本步可临时看到空清单也说明链路通）；启动报 `IllegalArgumentException`（工具对象无 @Tool 方法）→ `ToolRegistry.toCallbacks` 混入了非工具 Bean。
 
 ---
 
@@ -425,9 +423,7 @@ curl -s -N -X POST http://localhost:8081/demo02/agents/general-assistant/chat/st
 # 预期输出：1
 ```
 
-#### 失败排查
-
-`grep -c` 为 0 但回复肉眼含关键词 → token 切分断词，改更短的特征字；工具从不触发 → `tool-bean-names` 未配或 Bean 名拼错（默认 Bean 名 `generalAgentTools`）；触发但参数错 → `@ToolParam` 的 description 不清（对照步骤 1 清单端点输出的 Schema 排查）。
+失败排查：`grep -c` 为 0 但回复肉眼含关键词 → token 切分断词，改更短的特征字；工具从不触发 → `tool-bean-names` 未配或 Bean 名拼错（默认 Bean 名 `generalAgentTools`）；触发但参数错 → `@ToolParam` 的 description 不清（对照步骤 1 清单端点输出的 Schema 排查）。
 
 ---
 
@@ -625,9 +621,7 @@ curl -s http://localhost:8081/demo02/agents/general-assistant/sessions/sess-001
 # {"sessionId":"sess-001","agentId":"general-assistant","messages":[{"role":"user","content":"用一句话介绍你自己","timestamp":"2026-09-06T10:30:12.345678"},{"role":"assistant","content":"我是一个通用任务助手。","timestamp":"2026-09-06T10:30:15.678901"}],"createdAt":"2026-09-06T10:30:12.345678","lastActiveAt":"2026-09-06T10:30:15.678901"}
 ```
 
-#### 失败排查
-
-会话端点返回 messages 为空 → 三步链路断（检查 `appendMessage` 是否真的在对话路径被调用）；流式变整段 → `flatMapMany(Flux::fromIterable)` 漏写；`error` 事件含 not found → agentId 拼错。
+失败排查：会话端点返回 messages 为空 → 三步链路断（检查 `appendMessage` 是否真的在对话路径被调用）；流式变整段 → `flatMapMany(Flux::fromIterable)` 漏写；`error` 事件含 not found → agentId 拼错。
 
 ---
 
@@ -792,9 +786,7 @@ curl -s http://localhost:8081/demo02/agents/general-assistant/sessions/s-win | g
 # 预期输出：10（存储侧保留全量 10 条——裁剪只发生在注入侧）
 ```
 
-#### 失败排查
-
-第二轮仍答北京 → `messages(...)` 未注入（检查 `toSpringMessages` 映射与 `trim` 返回）；IndexOutOfBounds → `subList` 起点写错（应为 `size()-MAX`）；存储条数不足 → `appendMessage` 在 ③ 处漏调。
+失败排查：第二轮仍答北京 → `messages(...)` 未注入（检查 `toSpringMessages` 映射与 `trim` 返回）；IndexOutOfBounds → `subList` 起点写错（应为 `size()-MAX`）；存储条数不足 → `appendMessage` 在 ③ 处漏调。
 
 > 「遇到阻塞？→ [教程 08-架构师进阶/00-上下文工程](../../教程/08-架构师进阶/00-上下文工程.md)」（Token 计数、摘要压缩等更高级策略见该篇）
 
@@ -941,9 +933,7 @@ curl -s http://localhost:8081/actuator/metrics/agent.tool.call
 # 预期输出：availableTags 里 status 的 values 同时含 success 与 error
 ```
 
-#### 失败排查
-
-日志/指标全无 → `@Primary` 装饰器未生效（确认 `ToolCallingConfig` 在包扫描范围内）；启动报 `observationRegistry cannot be null` → delegate 写成了 `ToolCallingManager.builder().build()` 自建（改回 `@Qualifier` 注入）；只有 `[TOOL_CALL]` 无指标 → `MeterRegistry` 未注入（确认 actuator starter 在依赖里）。
+失败排查：日志/指标全无 → `@Primary` 装饰器未生效（确认 `ToolCallingConfig` 在包扫描范围内）；启动报 `observationRegistry cannot be null` → delegate 写成了 `ToolCallingManager.builder().build()` 自建（改回 `@Qualifier` 注入）；只有 `[TOOL_CALL]` 无指标 → `MeterRegistry` 未注入（确认 actuator starter 在依赖里）。
 
 ---
 
@@ -1035,9 +1025,7 @@ curl -s -N -X POST "http://localhost:8081/demo02/agents/general-assistant/chat/s
 [TOOL_OBS] 工具观测 name=queryWeather callId=call_abc123 durationMs=3
 ```
 
-#### 失败排查
-
-`[TOOL_OBS]` 不出现 → `supportsContext` 返回 false（确认 import 的是 `org.springframework.ai.tool.observation.ToolCallingObservationContext`）或 `ToolAuditObservationConfig` 未被扫描；`durationMs=-1` → `onStart` 没被回调（钩子注册晚于观测开始，重启应用）。
+失败排查：`[TOOL_OBS]` 不出现 → `supportsContext` 返回 false（确认 import 的是 `org.springframework.ai.tool.observation.ToolCallingObservationContext`）或 `ToolAuditObservationConfig` 未被扫描；`durationMs=-1` → `onStart` 没被回调（钩子注册晚于观测开始，重启应用）。
 
 > 「遇到阻塞？→ [教程 04-企业级架构主干/03-工具执行可观测与审计](../../教程/04-企业级架构主干/03-工具执行可观测与审计.md)」
 

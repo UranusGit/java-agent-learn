@@ -69,9 +69,7 @@ Started ApplicationDemo06 in 2.1 seconds
 Netty started on port 8081
 ```
 
-#### 失败排查
-
-端口还是 8080 → profile 没生效，检查 `active: demo06` 与文件名 `application-demo06.yaml` 是否逐字一致；启动即报 api-key 占位解析失败 → `DEEPSEEK_API_KEY` 未 export。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo06` 与文件名 `application-demo06.yaml` 是否逐字一致；启动即报 api-key 占位解析失败 → `DEEPSEEK_API_KEY` 未 export。
 
 ---
 
@@ -120,9 +118,7 @@ Netty started on port 8081
 
 （record 不是 Bean，此步验证的是"新增契约类不破坏编译与装配"；真正的行为验证在步骤 4 的端到端 curl。）
 
-#### 失败排查
-
-启动报 `BeanCreationException` → 步骤 2 之外多写了别的类（本步只应有这一个文件）。
+失败排查：启动报 `BeanCreationException` → 步骤 2 之外多写了别的类（本步只应有这一个文件）。
 
 ---
 
@@ -237,9 +233,7 @@ Started ApplicationDemo06 in 2.2 seconds
 Netty started on port 8081
 ```
 
-#### 失败排查
-
-编译错在 `maxAttempts` → 用了臆造 API（回查上表第 2 行）；启动报 `NoUniqueBeanDefinitionException` → 容器里有多余 ChatClient Bean（本篇零 `@Bean ChatClient`，检查是否照抄了旧版资料）。
+失败排查：编译错在 `maxAttempts` → 用了臆造 API（回查上表第 2 行）；启动报 `NoUniqueBeanDefinitionException` → 容器里有多余 ChatClient Bean（本篇零 `@Bean ChatClient`，检查是否照抄了旧版资料）。
 
 ---
 
@@ -319,9 +313,7 @@ curl -s -X POST "http://localhost:8081/demo06/pretrial?applicationId=SO-0002" \
 # "missingMaterials":["流水","征信"]
 ```
 
-#### 失败排查
-
-404 → 启动类是否在 `demo.demo06` 包根（Controller 没被扫到）或路由漏了 `/demo06` 前缀；返回非 JSON → DeepSeek 偶发自由文本（System Prompt 约束被材料淹没），重试一次；响应迟迟不回且日志有 EventLoop 告警 → 漏了 `subscribeOn(Schedulers.boundedElastic())`。
+失败排查：404 → 启动类是否在 `demo.demo06` 包根（Controller 没被扫到）或路由漏了 `/demo06` 前缀；返回非 JSON → DeepSeek 偶发自由文本（System Prompt 约束被材料淹没），重试一次；响应迟迟不回且日志有 EventLoop 告警 → 漏了 `subscribeOn(Schedulers.boundedElastic())`。
 
 ---
 
@@ -416,9 +408,7 @@ curl -s -X POST "http://localhost:8081/demo06/pretrial/review" \
 # {"pass":true,"reason":"通过语义校验"}
 ```
 
-#### 失败排查
-
-样本 1 返回 400 参数错误 → `confidence` 传成了字符串（JSON 数字不要加引号）；三个样本全 `pass:true` → 复用方法不是 `validate`（复核逻辑与 LLM 链路脱钩成两套标准了，回查整类替换是否漏改）。
+失败排查：样本 1 返回 400 参数错误 → `confidence` 传成了字符串（JSON 数字不要加引号）；三个样本全 `pass:true` → 复用方法不是 `validate`（复核逻辑与 LLM 链路脱钩成两套标准了，回查整类替换是否漏改）。
 
 ---
 
@@ -453,9 +443,7 @@ curl -s -X POST "http://localhost:8081/demo06/pretrial/review" -H "Content-Type:
 
 **✅ 立即验证**：上面的冒烟命令即本步验证（三行全中 = 闭环在运行期成立）。
 
-#### 失败排查
-
-`pretrial=500` 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 3）；`grep -c missingMaterials` 为 0 → 缺失样本被臆造出了风险因子（回查 System Prompt 规则 2）。
+失败排查：`pretrial=500` 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 3）；`grep -c missingMaterials` 为 0 → 缺失样本被臆造出了风险因子（回查 System Prompt 规则 2）。
 
 ---
 
@@ -507,8 +495,6 @@ v1 的关键取舍已在 00 篇预录 ADR 中定型，本迭代是它们的**首
 | 3 | 缺失材料样本 + 完整材料样本混合发 | missingMaterials 归位与风险因子识别互不串扰（跨样本回归） |
 | 4 | `/review` 三样本重放 | 越界/不一致/合规三态输出不变（校验规则未被后续改动漂移） |
 
-#### 失败排查
-
-①间歇性 JSON 解析失败 → DeepSeek 偶发非 JSON 输出，属验收项 1 的成功率统计范围，必要时收紧 System Prompt；②连发后线程数异常增长 → 确认 boundedElastic 桥接未丢；③review 结果与步骤 5 记录不一致 → 校验规则被本篇之后的改动漂移，回查 `validate` 方法。
+失败排查：①间歇性 JSON 解析失败 → DeepSeek 偶发非 JSON 输出，属验收项 1 的成功率统计范围，必要时收紧 System Prompt；②连发后线程数异常增长 → 确认 boundedElastic 桥接未丢；③review 结果与步骤 5 记录不一致 → 校验规则被本篇之后的改动漂移，回查 `validate` 方法。
 
 → [02-置信度与风险分级.md](02-置信度与风险分级.md)

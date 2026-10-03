@@ -97,9 +97,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=memoryhub   # 以 memoryhub profi
 | 3 | 模拟重启（新实例 load 长期 Repository 后 query） | 长期记忆仍能读到（自研 Repository 落库，重启不丢）；纯内存短窗按预期清空 |
 | 4 | `recall` 查询"喜欢什么主题" | 语义召回命中"偏好深色主题"（写入过向量索引的记录上榜） |
 
-#### 失败排查
-
-①写后三层查不全→`remember` 未完整写满三层（漏 `saveAll` 或漏 `vectorStore.add`）；②重启丢长期→自研 `ChatMemoryRepository` 未真正落库（内存实现）；③语义召回不命中→`vectorStore.add` 未执行或 query 向量与写入差异过大。
+失败排查：①写后三层查不全→`remember` 未完整写满三层（漏 `saveAll` 或漏 `vectorStore.add`）；②重启丢长期→自研 `ChatMemoryRepository` 未真正落库（内存实现）；③语义召回不命中→`vectorStore.add` 未执行或 query 向量与写入差异过大。
 
 ## 三、为什么三层分开
 

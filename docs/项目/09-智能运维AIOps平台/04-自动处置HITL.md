@@ -267,9 +267,7 @@ curl -s "http://localhost:8081/demo09/remediate/drill/classify?tool=restartDeplo
 # 预期输出："REQUIRE_APPROVAL"
 ```
 
-#### 失败排查
-
-R2 返回 AUTO → AUTO 判据漏写 `impact < 0.2` 分支；R4 返回 AUTO → `&&` 写成了 `||`（与门变或门，安全判据被稀释）。
+失败排查：R2 返回 AUTO → AUTO 判据漏写 `impact < 0.2` 分支；R4 返回 AUTO → `&&` 写成了 `||`（与门变或门，安全判据被稀释）。
 
 ---
 
@@ -491,9 +489,7 @@ grep "REMEDIATE|" 应用日志
 # REMEDIATE|k8s|action=restart|namespace=prod|deployment=order-api（演练：生产态调 kubectl rollout restart）
 ```
 
-#### 失败排查
-
-404 → `drill/execute` 没进替换块或 `@PostMapping` 路径拼写错；返回 500 `未知工具` → `tool` 参数名不在四个工具名内（逐字核对 camelCase）。
+失败排查：404 → `drill/execute` 没进替换块或 `@PostMapping` 路径拼写错；返回 500 `未知工具` → `tool` 参数名不在四个工具名内（逐字核对 camelCase）。
 
 ---
 
@@ -609,9 +605,7 @@ curl -s http://localhost:8081/demo09/remediate/approvals
 # []
 ```
 
-#### 失败排查
-
-404 → `/approvals` 端点没进替换块或 `CacheService` 没被扫描到（启动类是否在 `demo.demo09` 包根）。
+失败排查：404 → `/approvals` 端点没进替换块或 `CacheService` 没被扫描到（启动类是否在 `demo.demo09` 包根）。
 
 ---
 
@@ -863,9 +857,7 @@ curl -s -X POST http://localhost:8081/demo09/remediate/approvals -H "Content-Typ
 # outcome=Unavailable
 ```
 
-#### 失败排查
-
-① 挂起 curl 立即返回 `outcome=Unavailable` → `timeoutSeconds` 没从请求体映射（record 访问器拼写）；③ 批准后仍等到超时 → `decide` 里 `take` 返回 null（approvalId 不一致）或 `complete` 前已被超时任务完成；⑤ 决策返回 false → 同一 approvalId 决策了两次（一次性消费语义生效，属预期）。
+失败排查：① 挂起 curl 立即返回 `outcome=Unavailable` → `timeoutSeconds` 没从请求体映射（record 访问器拼写）；③ 批准后仍等到超时 → `decide` 里 `take` 返回 null（approvalId 不一致）或 `complete` 前已被超时任务完成；⑤ 决策返回 false → 同一 approvalId 决策了两次（一次性消费语义生效，属预期）。
 
 ---
 
@@ -1101,9 +1093,7 @@ curl -s "http://localhost:8081/demo09/rca/drill/anomalies?service=order-db&metri
 # 预期输出：与 03 篇步骤 2 一致的异常 JSON（闸门不拦非处置工具）
 ```
 
-#### 失败排查
-
-① 无 approval-asked 日志 → 模型没发起工具调用（message 里明确"直接调用工具执行"；或 `defaultTools` 没把 `RemediationTools` 注册进清单——查启动日志 Bean 装配）；闸门完全不生效（工具直接执行、无审批）→ 装饰器没成为全局 Bean（确认 `RemediationApprovalManager` 在 remediate 包内被扫描、且没有别的 `ToolCallingManager` Bean 抢注）；④ 拒绝后模型重试同一动作 → `rejected` 的 `returnDirect(true)` 漏写；⑤ RCA 工具被拦 → `REMEDIATION_TOOLS` 清单混入了非处置工具名。
+失败排查：① 无 approval-asked 日志 → 模型没发起工具调用（message 里明确"直接调用工具执行"；或 `defaultTools` 没把 `RemediationTools` 注册进清单——查启动日志 Bean 装配）；闸门完全不生效（工具直接执行、无审批）→ 装饰器没成为全局 Bean（确认 `RemediationApprovalManager` 在 remediate 包内被扫描、且没有别的 `ToolCallingManager` Bean 抢注）；④ 拒绝后模型重试同一动作 → `rejected` 的 `returnDirect(true)` 漏写；⑤ RCA 工具被拦 → `REMEDIATION_TOOLS` 清单混入了非处置工具名。
 
 ---
 

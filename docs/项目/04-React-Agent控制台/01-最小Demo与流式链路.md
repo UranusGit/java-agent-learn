@@ -210,9 +210,7 @@ Started ApplicationDemo04 in 2.3 seconds
 Netty started on port 8081
 ```
 
-#### 失败排查
-
-端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致；Redis 连接报错 → 检查容器与 `.env` 占位。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致；Redis 连接报错 → 检查容器与 `.env` 占位。
 
 ---
 
@@ -499,9 +497,7 @@ mvn compile
 # BUILD SUCCESS
 ```
 
-#### 失败排查
-
-`AgentEvent` 相关报"找不到符号" → 哪个 record 忘了 `implements AgentEvent`；`Message`/`AssistantMessage` 编译错 → spring-ai-starter-model-openai 依赖没进 pom（[00 §6.1]）。
+失败排查：`AgentEvent` 相关报"找不到符号" → 哪个 record 忘了 `implements AgentEvent`；`Message`/`AssistantMessage` 编译错 → spring-ai-starter-model-openai 依赖没进 pom（[00 §6.1]）。
 
 ---
 
@@ -909,9 +905,7 @@ curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 ```
 预期：stop 返回 `{"code":200,"message":null,"data":"<runId>"}`；最后这次订阅只吐出**已生成的半截帧**后流提前终止（启动终端同时出现 `生成被停止` 日志行）。
 
-#### 失败排查
-
-订阅 30 秒超时报 `30s 内没有接口响应` → 冷流没起来（`DEEPSEEK_API_KEY` 未 export 或模型名错），查启动终端错误栈；404 → 启动类不在 `demo.demo04` 包根；Redis 报 `WRONGTYPE` → 该 key 被其他类型占用（换 sessionId 重试并 `DEL` 旧 key）。
+失败排查：订阅 30 秒超时报 `30s 内没有接口响应` → 冷流没起来（`DEEPSEEK_API_KEY` 未 export 或模型名错），查启动终端错误栈；404 → 启动类不在 `demo.demo04` 包根；Redis 报 `WRONGTYPE` → 该 key 被其他类型占用（换 sessionId 重试并 `DEL` 旧 key）。
 
 **一问自查**（步骤流收官）：`subscribe()` 读到 END 收口后，为什么还要 `delete(key)`？不删会怎样？（答不上 → 回看本步骤开头 RedisUtils 讲解：最后一个观看者负责收尸——不删的话，看过的流 key 都要躺满 10 分钟 TTL 才消失，全占着内存。）
 

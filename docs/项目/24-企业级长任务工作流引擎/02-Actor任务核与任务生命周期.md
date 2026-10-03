@@ -99,9 +99,7 @@ mvn test -Dtest=TaskActorTest        # 按 §三 代码手写单写者/暂停恢
 | 4 | 取消命令 | 状态经 CANCELLING（三段：标记→安全收尾→完结）最终 CANCELLED |
 | 5 | 高频命令（压力） | 任意时刻状态读取一致（AtomicReference + 单写者），无状态回跳 |
 
-#### 失败排查
-
-①命令并发打架/状态回跳→多消费者读同一 cmdSink（应为单 `runLoop` 单消费）；②暂停仍继续跑→PAUSING 分支未 drain 当前步；③取消后步骤仍在执行→CANCELLING 未做安全收尾即硬杀。
+失败排查：①命令并发打架/状态回跳→多消费者读同一 cmdSink（应为单 `runLoop` 单消费）；②暂停仍继续跑→PAUSING 分支未 drain 当前步；③取消后步骤仍在执行→CANCELLING 未做安全收尾即硬杀。
 
 ## 四、暂停/取消的"安全收尾"
 

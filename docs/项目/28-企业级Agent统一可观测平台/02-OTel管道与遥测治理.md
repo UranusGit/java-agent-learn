@@ -80,9 +80,7 @@ curl "http://prometheus:9090/api/v1/query?query=up"
 | 4 | 带 `http.header.tenant` 的调用 | Span 上增补 `tenant.id/bizLine`，可按租户切片聚合 |
 | 5 | 抽查三路导出 | Prometheus 指标 / Tempo Trace / LLM 平台各有数据到达 |
 
-#### 失败排查
-
-①明文仍落库 → redaction rules 正则/词表未命中或 processor 顺序在导出前未生效；②错误 trace 丢 → tail_sampling 策略名/status_code 取值不匹配 status 来源；③正常调用留存量远大于 5% → probabilistic 采样未命中或分桶偏差，核对 sampling_percentage 与流量分布；④缺租户标 → attributes/tenant 的 from_attribute 字段名与请求头不一致。
+失败排查：①明文仍落库 → redaction rules 正则/词表未命中或 processor 顺序在导出前未生效；②错误 trace 丢 → tail_sampling 策略名/status_code 取值不匹配 status 来源；③正常调用留存量远大于 5% → probabilistic 采样未命中或分桶偏差，核对 sampling_percentage 与流量分布；④缺租户标 → attributes/tenant 的 from_attribute 字段名与请求头不一致。
 
 ## 三、全篇回归验证
 
@@ -92,8 +90,6 @@ curl "http://prometheus:9090/api/v1/query?query=up"
 |---|------|------------------|
 | 1 | 混合发一轮（敏感 + 错误 + 正常快调用各若干） | 脱敏 100%、错误 100% 留存、正常约 5%、全 Span 带租户标、三路均有数到达 |
 
-#### 失败排查
-
-任一项不达标 → 回到 `## 二.1` 对应行单独复核，避免多策略叠加掩盖单点。
+失败排查：任一项不达标 → 回到 `## 二.1` 对应行单独复核，避免多策略叠加掩盖单点。
 
 > **下一步**：管道通了，但**用户还是要在三个系统看**。03 迭代做**单一玻璃板三视图**——一块屏看全。

@@ -245,9 +245,7 @@ curl -s "http://localhost:8081/demo10/catalog/drill/entries?concept=支付"
 # [{"concept":"支付","datasource":"order_dw","table":"payments","schema":"支付流水表: payment_id/order_id/amount/paid_at","trust":"stale"}]
 ```
 
-#### 失败排查
-
-404 → 启动类不在 `demo.demo10` 包根（组件扫描没盖住 catalog/）；列表为空 → 构造器里的三条 register 漏抄；B 的 trust 不是 stale → 种子第五参抄错（trusted/stale 逐字）。
+失败排查：404 → 启动类不在 `demo.demo10` 包根（组件扫描没盖住 catalog/）；列表为空 → 构造器里的三条 register 漏抄；B 的 trust 不是 stale → 种子第五参抄错（trusted/stale 逐字）。
 
 ---
 
@@ -384,9 +382,7 @@ curl -s http://localhost:8081/demo10/catalog/drill/tools
 ["find_sources","get_join_path"]
 ```
 
-#### 失败排查
-
-404 → `CatalogToolConfig` 不在 `demo.demo10.dataplat` 包下（组件扫描没覆盖）；列表为空 → `toolObjects(catalogTools)` 漏传（Provider 建了但没装工具）；启动报 Bean 冲突 → `catalogToolProvider` 方法名被别处占用（Bean 名冲突，改方法名即可）。
+失败排查：404 → `CatalogToolConfig` 不在 `demo.demo10.dataplat` 包下（组件扫描没覆盖）；列表为空 → `toolObjects(catalogTools)` 漏传（Provider 建了但没装工具）；启动报 Bean 冲突 → `catalogToolProvider` 方法名被别处占用（Bean 名冲突，改方法名即可）。
 
 ---
 
@@ -599,9 +595,7 @@ curl -s http://localhost:8081/demo10/catalog/drill/records | grep -c '"question"
 # 预期输出：2
 ```
 
-#### 失败排查
-
-A 的 joinPaths 为空 → Router 没调 `get_join_path`（System Prompt 的"疑似跨表关联时再调"规则漏抄，或工具注册清单 drill/tools 为空）；B 的 sources 含 payments 所在库且无理由 → trust 规则段漏抄；C 计数 0 → `doOnNext` 的 record 漏抄（trace 空白 = 验收 3 失败）；全程 401 → `DEEPSEEK_API_KEY` 未 export。
+失败排查：A 的 joinPaths 为空 → Router 没调 `get_join_path`（System Prompt 的"疑似跨表关联时再调"规则漏抄，或工具注册清单 drill/tools 为空）；B 的 sources 含 payments 所在库且无理由 → trust 规则段漏抄；C 计数 0 → `doOnNext` 的 record 漏抄（trace 空白 = 验收 3 失败）；全程 401 → `DEEPSEEK_API_KEY` 未 export。
 
 ---
 
@@ -841,9 +835,7 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo10/c
 # 预期输出：500（错误体含"当前角色无权查询客户明细表"——fetchSource 的 allowed 分支转错误）
 ```
 
-#### 失败排查
-
-A 的行含 `PHONE` 原文 → 子查询没走 perm（`fetchSource` 的 uri 抄成 guard 的 `/execute`——那是 04 篇之前的旧链）；A 行数膨胀成笛卡尔积 → `fuse` 的 join key 取错列（leftColumn/rightColumn 写反或大小写归一漏写）；A 出现李四（west）→ 行过滤没生效（回查 04 篇步骤 2 的 `rowVisible`——非本篇问题）；B 返回 200 → 角色门被绕过（同样说明子查询绕开了 perm）。
+失败排查：A 的行含 `PHONE` 原文 → 子查询没走 perm（`fetchSource` 的 uri 抄成 guard 的 `/execute`——那是 04 篇之前的旧链）；A 行数膨胀成笛卡尔积 → `fuse` 的 join key 取错列（leftColumn/rightColumn 写反或大小写归一漏写）；A 出现李四（west）→ 行过滤没生效（回查 04 篇步骤 2 的 `rowVisible`——非本篇问题）；B 返回 200 → 角色门被绕过（同样说明子查询绕开了 perm）。
 
 ---
 
@@ -1027,9 +1019,7 @@ curl -s http://localhost:8081/demo10/catalog/drill/records | grep -o '"userId":"
 # "userId":"intern-1"
 ```
 
-#### 失败排查
-
-A 的 sql 是编译产物（`status = 'paid'` 固定过滤）→ 路由判成了单源（回查 `/route` 的 decomposition——LLM 决策波动，重试或强化 System Prompt 的"跨表关联"判据）；A 报 500"无预定义 join 路径" → LLM 输出的 joinPaths 形态不是 `"orders=customers"`（`split("=")` 解析失败或表名拼写不一致——核对 System Prompt 的形态约定）；A 报 500"语义层不可用" → 说明走了单源降级链且 semantic 域异常（与本篇无关，回查 03/04 篇）；B 的金额不是 798 → 回查 04 篇步骤 6 材料 B（区域行过滤，非本篇问题）。
+失败排查：A 的 sql 是编译产物（`status = 'paid'` 固定过滤）→ 路由判成了单源（回查 `/route` 的 decomposition——LLM 决策波动，重试或强化 System Prompt 的"跨表关联"判据）；A 报 500"无预定义 join 路径" → LLM 输出的 joinPaths 形态不是 `"orders=customers"`（`split("=")` 解析失败或表名拼写不一致——核对 System Prompt 的形态约定）；A 报 500"语义层不可用" → 说明走了单源降级链且 semantic 域异常（与本篇无关，回查 03/04 篇）；B 的金额不是 798 → 回查 04 篇步骤 6 材料 B（区域行过滤，非本篇问题）。
 
 ---
 
@@ -1079,9 +1069,7 @@ curl -s http://localhost:8081/demo10/guard/drill/audits | grep -c "SELECT \* FRO
 
 **✅ 立即验证**：上面的回归命令即本步验证。
 
-#### 失败排查
-
-回归 1 准确率低 → 多为问题概念词与 catalog `concept` 不匹配（补同义词种子）；回归 2 不一致 → 先核对人工 SQL 与 fuse 语义差异（LEFT join 下右侧缺行是否保留左侧行）；回归 4 计数 0 → 子查询绕开了 guard（回查 fetchSource 的 uri 必须是 `/demo10/perm/execute`）。
+失败排查：回归 1 准确率低 → 多为问题概念词与 catalog `concept` 不匹配（补同义词种子）；回归 2 不一致 → 先核对人工 SQL 与 fuse 语义差异（LEFT join 下右侧缺行是否保留左侧行）；回归 4 计数 0 → 子查询绕开了 guard（回查 fetchSource 的 uri 必须是 `/demo10/perm/execute`）。
 
 ---
 

@@ -76,9 +76,7 @@ mvn test -Dtest=CheckpointResumeTest        # 按 §二 代码手写三步任务
 | 4 | 读取 Checkpoint | `usedTokens` 字段可读且为正（为 04 预算铺路） |
 | 5 | 崩溃点在后两步各测一次 | 每次续跑都从"已持久化的该步之后"开始，无重复执行（幂等由 03 迭代补） |
 
-#### 失败排查
-
-①续跑时从第 1 步重跑→`store.save` 未在每步完成即调用（或 call 内未 `merge` 保留旧 stepResults）；②崩溃后 `completedStep` 未推进→save 在 execute 抛异常后才调用（应提前）；③结果不一致→load 后 `cp.completedStep()` 与 steps.size() 边界错位（for 循环条件写错）。
+失败排查：①续跑时从第 1 步重跑→`store.save` 未在每步完成即调用（或 call 内未 `merge` 保留旧 stepResults）；②崩溃后 `completedStep` 未推进→save 在 execute 抛异常后才调用（应提前）；③结果不一致→load 后 `cp.completedStep()` 与 steps.size() 边界错位（for 循环条件写错）。
 
 ## 三、验证矩阵
 

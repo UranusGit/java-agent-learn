@@ -183,9 +183,7 @@ curl http://localhost:8081/demo00/hitl/transfers
 # []
 ```
 
-#### 失败排查
-
-404 → `HitlController` 没被扫到（启动类是否在 `demo.demo` 包根）；返回非空 → 上次进程残留（学习态内存实现，重启即清）。
+失败排查：404 → `HitlController` 没被扫到（启动类是否在 `demo.demo` 包根）；返回非空 → 上次进程残留（学习态内存实现，重启即清）。
 
 ---
 
@@ -390,9 +388,7 @@ curl http://localhost:8081/demo00/hitl/transfers
 # [{"sessionId":"t1","summary":"帮我改一下收货地址顺便把发票抬头改成公司","missingInfo":"缺少订单号与身份核验信息","status":"WAITING"}]
 ```
 
-#### 失败排查
-
-始终正常回复不转人工 → grep 启动日志 `SELF_EVAL` 行看自评分数（若 0.8+ 说明检索命中文档，换一个知识库必无的问题再测）；报 `NoSuchBeanDefinitionException` → `ConfidenceEvaluator` 或 `TransferService` 没被扫到。
+失败排查：始终正常回复不转人工 → grep 启动日志 `SELF_EVAL` 行看自评分数（若 0.8+ 说明检索命中文档，换一个知识库必无的问题再测）；报 `NoSuchBeanDefinitionException` → `ConfidenceEvaluator` 或 `TransferService` 没被扫到。
 
 ---
 
@@ -465,9 +461,7 @@ curl -N -X POST "http://localhost:8081/demo00/chat/stream" \
 # data:{}
 ```
 
-#### 失败排查
-
-`data` 有内容但无 `event:` 行 → SSE 信封没走 `.event(eventName(ev))` 重载，检查 `ServerSentEvent.builder(...)` 是否用了带 event 的构建。
+失败排查：`data` 有内容但无 `event:` 行 → SSE 信封没走 `.event(eventName(ev))` 重载，检查 `ServerSentEvent.builder(...)` 是否用了带 event 的构建。
 
 ### 3.1 转人工的完整协作时序
 
@@ -675,9 +669,7 @@ curl -X POST "http://localhost:8081/demo00/hitl/approvals/AP-xxx/decision" \
 # {"status":"NOT_FOUND","id":"AP-xxx"}
 ```
 
-#### 失败排查
-
-启动报错 `Could not resolve placeholder` → yaml 里 `demo00.approval.ttl-minutes` 与 `@Value` 键名不一致（或没配默认值 `:30`）。
+失败排查：启动报错 `Could not resolve placeholder` → yaml 里 `demo00.approval.ttl-minutes` 与 `@Value` 键名不一致（或没配默认值 `:30`）。
 
 ---
 
@@ -1049,9 +1041,7 @@ curl -N -X POST "http://localhost:8081/demo00/chat/stream" \
 # data:{"delta":"您的换货工单 T8a3c21ef 已创建，请留意取件信息。"}
 ```
 
-#### 失败排查
-
-①直接出工单号 = 审批包装未生效（确认 `HitlConfig` 的 `DANGEROUS_TOOLS` 命中、`defaultTools` 挂的是包装数组）；④ 批准返回 `NOT_FOUND` → 审批单号抄错或单子已过期（`ttl-minutes` 配置为 0 时立即过期）；⑤ 批准后仍无工单号 → `ChatService` 的 `pendingId` 挂凭证分支没走到（BUSINESS 意图被分类成别的了，看启动日志分类结果）。
+失败排查：①直接出工单号 = 审批包装未生效（确认 `HitlConfig` 的 `DANGEROUS_TOOLS` 命中、`defaultTools` 挂的是包装数组）；④ 批准返回 `NOT_FOUND` → 审批单号抄错或单子已过期（`ttl-minutes` 配置为 0 时立即过期）；⑤ 批准后仍无工单号 → `ChatService` 的 `pendingId` 挂凭证分支没走到（BUSINESS 意图被分类成别的了，看启动日志分类结果）。
 
 ---
 
@@ -1214,9 +1204,7 @@ grep -c "ASSIST_ADOPT" 日志文件
 # 预期输出：≥1（每采纳一次 +1；08 篇以此统计采纳率）
 ```
 
-#### 失败排查
-
-建议为空/超时 → `vectorStore` 里知识库为空（先跑 03 的 ETL 入库）；建议写进用户会话记忆 → 检查 `AssistService` 注入的是否 `assistantChatClient`（挂了记忆链就是事故）。
+失败排查：建议为空/超时 → `vectorStore` 里知识库为空（先跑 03 的 ETL 入库）；建议写进用户会话记忆 → 检查 `AssistService` 注入的是否 `assistantChatClient`（挂了记忆链就是事故）。
 
 ---
 
@@ -1356,9 +1344,7 @@ curl -s -X POST "http://localhost:8081/demo00/qc/review" \
 # {"pass":true,"score":1.0,"feedback":"回复专业友好，未触碰红线","metadata":{"rule":""}}
 ```
 
-#### 失败排查
-
-红线样本 `pass:true`（漏检）→ 评审 Prompt 的红线清单或判分标准被模型宽松执行，补「违反即 compliant=false」硬约束后重测；正常样本误报 → 金标样本太少，扩充后校准阈值。
+失败排查：红线样本 `pass:true`（漏检）→ 评审 Prompt 的红线清单或判分标准被模型宽松执行，补「违反即 compliant=false」硬约束后重测；正常样本误报 → 金标样本太少，扩充后校准阈值。
 
 ---
 

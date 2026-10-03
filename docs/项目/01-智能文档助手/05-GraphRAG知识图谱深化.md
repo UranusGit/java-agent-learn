@@ -94,9 +94,7 @@ curl -s -X POST http://localhost:8081/demo01/qa -H "Content-Type: application/js
 # 预期：answer 含"执行委员会"，citations 非空且 matchedChunkId 可回溯
 ```
 
-#### 失败排查
-
-自检 1 失败 → 回查 02 篇 ETL 链路；自检 2 失败 → 回查 03 篇问答链路。**注意**：内存向量库 + 内存关键词索引 +（本篇新增的）内存图谱都随重启清空——本篇每个步骤验证若重启过应用，先重传语料再验证。
+失败排查：自检 1 失败 → 回查 02 篇 ETL 链路；自检 2 失败 → 回查 03 篇问答链路。**注意**：内存向量库 + 内存关键词索引 +（本篇新增的）内存图谱都随重启清空——本篇每个步骤验证若重启过应用，先重传语料再验证。
 
 本篇结束时你会新建/改造的结构总览（**代码按步骤逐步出现，不要提前抄**）：
 
@@ -278,9 +276,7 @@ curl -s -X POST http://localhost:8081/demo01/graph/extract \
 # 预期输出：{"triples":[]}
 ```
 
-#### 失败排查
-
-404 → `app.graph.enabled` 没配上（yaml 追加块是否抄对、文件名是否 `application-demo01.yaml`、是否重启）；triples 恒为空 → 文本没有明确实体关系，换 §3 语料里的句子；500 且日志有结构化输出解析异常 → 确认 Spring AI 为 2.0.0（`entity(Class, spec)` 是 2.0 签名，回查 [附录 05-SpringAI2-API基准](../../附录/05-SpringAI2-API基准/00-Advisor与ChatMemory.md)）。
+失败排查：404 → `app.graph.enabled` 没配上（yaml 追加块是否抄对、文件名是否 `application-demo01.yaml`、是否重启）；triples 恒为空 → 文本没有明确实体关系，换 §3 语料里的句子；500 且日志有结构化输出解析异常 → 确认 Spring AI 为 2.0.0（`entity(Class, spec)` 是 2.0 签名，回查 [附录 05-SpringAI2-API基准](../../附录/05-SpringAI2-API基准/00-Advisor与ChatMemory.md)）。
 
 ---
 
@@ -578,9 +574,7 @@ curl http://localhost:8081/demo01/graph/entities
 #  {"name":"研发部","type":"DEPARTMENT","docCount":1,"aliases":[]}]
 ```
 
-#### 失败排查
-
-实体清单空 → 图谱分支没执行（先 grep "向量化完成" 确认向量路正常，再查 `GraphIngestService` 是否在 `demo.demo01.service` 包下被扫描）；出现"合规部"独立节点 → `upsertTriple` 入口的 `canonical` 归一被漏抄；docCount 全 0 → `linkDocument` 没被调用。
+失败排查：实体清单空 → 图谱分支没执行（先 grep "向量化完成" 确认向量路正常，再查 `GraphIngestService` 是否在 `demo.demo01.service` 包下被扫描）；出现"合规部"独立节点 → `upsertTriple` 入口的 `canonical` 归一被漏抄；docCount 全 0 → `linkDocument` 没被调用。
 
 ---
 
@@ -806,9 +800,7 @@ curl -s http://localhost:8081/demo01/graph/entities | grep -c '"name":"法务及
 # 且"法务合规部"条目的 aliases 含"法务及合规部"（相似度判定为示意，阈值按实测校准）
 ```
 
-#### 失败排查
-
-语义别名没挂 → 相似度低于阈值（临时把 `ALIAS_SIMILARITY` 降到 0.80 复测，确认是阈值问题再回调）；不同实体被误合并 → 阈值过松或没按 type 分桶；embed 报错 → Embedding 配置未就绪（回查 01 篇 `spring.ai.openai.embedding` 配置）。
+失败排查：语义别名没挂 → 相似度低于阈值（临时把 `ALIAS_SIMILARITY` 降到 0.80 复测，确认是阈值问题再回调）；不同实体被误合并 → 阈值过松或没按 type 分桶；embed 报错 → Embedding 配置未就绪（回查 01 篇 `spring.ai.openai.embedding` 配置）。
 
 ---
 
@@ -958,9 +950,7 @@ curl -s "http://localhost:8081/demo01/graph/route?q=这批制度文档主要覆�
 # {"route":"GLOBAL","anchorEntities":[],"reason":"对文档集合的整体性总结"}
 ```
 
-#### 失败排查
-
-三类全判成同一路 → 提示词的路径定义与示例被删改（核对 `ROUTING_PROMPT`）；route=MULTI_HOP 但 anchorEntities 为空 → "列出锚点实体"约束丢失；分类抖动大 → 每题连打 3 次取多数（LLM 分类有固有抖动，评估口径见 §5 验收 4）。
+失败排查：三类全判成同一路 → 提示词的路径定义与示例被删改（核对 `ROUTING_PROMPT`）；route=MULTI_HOP 但 anchorEntities 为空 → "列出锚点实体"约束丢失；分类抖动大 → 每题连打 3 次取多数（LLM 分类有固有抖动，评估口径见 §5 验收 4）。
 
 ---
 
@@ -1069,9 +1059,7 @@ curl -s "http://localhost:8081/demo01/graph/paths?anchor=安全合规总监"
 #  {"from":"安全合规总监","hop1":"审批","via":"安全预算","hop2":"覆盖","to":"运维部","evidenceChunk":"aa03-…"}]
 ```
 
-#### 失败排查
-
-paths 空 → 锚点与图中规范名不一致（先 GET /entities 对照，别名锚点会被 `canonical` 归一）或中间实体无出边（语料缺"安全预算覆盖…"一句，查 doc-budget 上传状态）；只有一跳 → 中间实体的关系没入图（回看 /extract 探针里 doc-budget 的抽取结果）。
+失败排查：paths 空 → 锚点与图中规范名不一致（先 GET /entities 对照，别名锚点会被 `canonical` 归一）或中间实体无出边（语料缺"安全预算覆盖…"一句，查 doc-budget 上传状态）；只有一跳 → 中间实体的关系没入图（回看 /extract 探针里 doc-budget 的抽取结果）。
 
 ---
 
@@ -1259,9 +1247,7 @@ curl -s -X POST http://localhost:8081/demo01/qa -H "Content-Type: application/js
 # 预期输出：answer 明确无法回答、citations 为空数组、confident=false
 ```
 
-#### 失败排查
-
-多跳答案缺终点 → 先打 `/demo01/graph/paths` 确认链在（链不在回查步骤 5；链在但 `[qa-route]` 不是 MULTI_HOP 回查步骤 4）；`citations.matchedChunkId` 回溯不到 → 关系链行的 `片段ID` 前缀没进上下文（查 `toContextLines`）；启动报 `NoSuchBeanDefinitionException` → `RetrievalService` 注入被改成按类型强依赖（本类对图谱两个 Bean 必须走 `ObjectProvider`）。
+失败排查：多跳答案缺终点 → 先打 `/demo01/graph/paths` 确认链在（链不在回查步骤 5；链在但 `[qa-route]` 不是 MULTI_HOP 回查步骤 4）；`citations.matchedChunkId` 回溯不到 → 关系链行的 `片段ID` 前缀没进上下文（查 `toContextLines`）；启动报 `NoSuchBeanDefinitionException` → `RetrievalService` 注入被改成按类型强依赖（本类对图谱两个 Bean 必须走 `ObjectProvider`）。
 
 ---
 
@@ -1450,9 +1436,7 @@ grep "换版但内容未变" 应用日志 | tail -1
 # [graph] 换版但内容未变 title=doc-budget.md 沿用 aa06... 的子图
 ```
 
-#### 失败排查
-
-抽取次数=全量 → 旧版指纹没登记（V1 必须在本步代码生效后首传）或块边界漂移（见上表）；共享实体被误删 → `removeDocument` 的 `docCount` 判零分支被改；paths 里没有"市场部" → V2 的 ETL 还没 READY（先轮询状态端点再重问）。
+失败排查：抽取次数=全量 → 旧版指纹没登记（V1 必须在本步代码生效后首传）或块边界漂移（见上表）；共享实体被误删 → `removeDocument` 的 `docCount` 判零分支被改；paths 里没有"市场部" → V2 的 ETL 还没 READY（先轮询状态端点再重问）。
 
 ---
 

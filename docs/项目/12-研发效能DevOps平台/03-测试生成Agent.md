@@ -218,9 +218,7 @@ curl -s "http://localhost:8081/demo12/testgen/drill/context?repo=core&qualifiedN
 # {"source":"    public boolean checkAuth(String userId) {\n        return userId != null && userId.startsWith(\"u-\");\n    }\n\n    public String createOrder(String userId, String sku) {\n        return \"order-\" + userId + \"-\" + sku;\n    }\n","callers":[],"historicalBugs":[]}
 ```
 
-#### 失败排查
-
-`source` 为空 → `qualifiedName` 前缀与分块键不匹配（分块键形态 `包.类#方法`，传 `com.acme.order.OrderService` 类级前缀即可）；404 → 启动类不在 `demo.demo12` 包根导致 `CodeIndexService` 未被扫描。
+失败排查：`source` 为空 → `qualifiedName` 前缀与分块键不匹配（分块键形态 `包.类#方法`，传 `com.acme.order.OrderService` 类级前缀即可）；404 → 启动类不在 `demo.demo12` 包根导致 `CodeIndexService` 未被扫描。
 
 ---
 
@@ -353,9 +351,7 @@ curl -s -X POST "http://localhost:8081/demo12/testgen/generate?repo=core&qualifi
 #   "provenance":"deepseek-chat@2026-09-11T…@prompt:3f2a1c","coveredMethods":["createOrder"]}]
 ```
 
-#### 失败排查
-
-字段全 null → 提示词字段名与 `GeneratedTest` 去 provenance 后的 camelCase 逐字核对（snake_case 是 entity 全 null 头号反模式）；500 且日志 401 → `DEEPSEEK_API_KEY` 未 export（本步起 LLM 路径需要，drill 通道全链零 LLM 可验）。
+失败排查：字段全 null → 提示词字段名与 `GeneratedTest` 去 provenance 后的 camelCase 逐字核对（snake_case 是 entity 全 null 头号反模式）；500 且日志 401 → `DEEPSEEK_API_KEY` 未 export（本步起 LLM 路径需要，drill 通道全链零 LLM 可验）。
 
 ---
 
@@ -623,9 +619,7 @@ curl -s -X POST "http://localhost:8081/demo12/testgen/drill/run?key=broken"
 # {"stage":"compile","passed":"false"}
 ```
 
-#### 失败排查
-
-`ok` 样件 `passed=false` → `check` 必须是 `public static void` 无参（反射 `getMethod("check")` 按名字找）；`compile` 阶段 500 → 平台 classpath 异常（`java.class.path` 为空常见于 fat-jar 启动，用 `mvn spring-boot:run`）；样件丢失 → 内存注册表重启清零（学习态纪律），重跑注册。
+失败排查：`ok` 样件 `passed=false` → `check` 必须是 `public static void` 无参（反射 `getMethod("check")` 按名字找）；`compile` 阶段 500 → 平台 classpath 异常（`java.class.path` 为空常见于 fat-jar 启动，用 `mvn spring-boot:run`）；样件丢失 → 内存注册表重启清零（学习态纪律），重跑注册。
 
 ---
 
@@ -864,9 +858,7 @@ curl -s -X POST http://localhost:8081/demo12/testgen/drill/mutations \
 # {"targetClass":"demo.sample.Calc","killRate":0.9}
 ```
 
-#### 失败排查
-
-`lineCoverage` 与心算不符 → CSV 列序错位（第 3/4 列是 MISSED/COVERED，解析按索引取）；`killRate=0` → 注入端点未先于判定调用（内存态，重启清零）；`ok` 样件判定仍 `passed=false` → 上一步注册的样件没重注册。
+失败排查：`lineCoverage` 与心算不符 → CSV 列序错位（第 3/4 列是 MISSED/COVERED，解析按索引取）；`killRate=0` → 注入端点未先于判定调用（内存态，重启清零）；`ok` 样件判定仍 `passed=false` → 上一步注册的样件没重注册。
 
 ---
 
@@ -1245,9 +1237,7 @@ curl -s -X POST http://localhost:8081/demo12/testgen/draft/draft-1/approve
 # {"id":"draft-1","targetClass":"demo.sample.Calc","branch":"pr-testgen-calc-tests","title":"tests: Calc 自包含断言","status":"APPROVED","idempotencyKey":"demo.sample.Calc#pr-testgen-calc-tests"}
 ```
 
-#### 失败排查
-
-⑤ 判据漂移 → 注入在管线之前（内存数据源时序）；⑥ 重复登记 409 语义 → 幂等键 targetClass+branch 已存在（换 feature 分支名）；`approve` 404 → draftId 拼错或重启后台账清零（学习态纪律）。
+失败排查：⑤ 判据漂移 → 注入在管线之前（内存数据源时序）；⑥ 重复登记 409 语义 → 幂等键 targetClass+branch 已存在（换 feature 分支名）；`approve` 404 → draftId 拼错或重启后台账清零（学习态纪律）。
 
 ---
 
@@ -1283,9 +1273,7 @@ curl -s -X POST http://localhost:8081/demo12/testgen/draft/draft-1/approve
 | 2 | 步骤 2 generate 重放 | provenance 指纹段稳定（同一提示词 hash 相同） |
 | 3 | draft 幂等重放 | 同 targetClass+branch 二次登记抛"draft PR 已存在" |
 
-#### 失败排查
-
-回归 1 判定漂移 → `FilterPipeline` 五道闸门顺序或阈值常量被改动（`MIN_COVERAGE`/`thresholds` 是排序与放行的锚）；回归 2 provenance 变化 → 提示词文本被改（指纹即提示词变更探测器——这正是 provenance 的设计意图）。
+失败排查：回归 1 判定漂移 → `FilterPipeline` 五道闸门顺序或阈值常量被改动（`MIN_COVERAGE`/`thresholds` 是排序与放行的锚）；回归 2 provenance 变化 → 提示词文本被改（指纹即提示词变更探测器——这正是 provenance 的设计意图）。
 
 ---
 

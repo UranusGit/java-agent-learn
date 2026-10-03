@@ -244,9 +244,7 @@ curl http://localhost:8081/demo06/approvals
 # []
 ```
 
-#### 失败排查
-
-404 → 启动类不在 `demo.demo06` 包根（组件扫描没盖住 controller 包）。
+失败排查：404 → 启动类不在 `demo.demo06` 包根（组件扫描没盖住 controller 包）。
 
 ---
 
@@ -405,9 +403,7 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 # {"status":"RESPONSE","approvalId":null,"content":"已调用 submit_final_decision 提交终审：申请 SO-0001 决定 APPROVE，回执 SUBMITTED。"}
 ```
 
-#### 失败排查
-
-模型口头回复不调工具 → 话术点名工具名（如上）后重试；content 里无 SUBMITTED → 工具没挂上（核对 `finalDecisionToolProvider` 是否传给 `defaultTools`）。
+失败排查：模型口头回复不调工具 → 话术点名工具名（如上）后重试；content 里无 SUBMITTED → 工具没挂上（核对 `finalDecisionToolProvider` 是否传给 `defaultTools`）。
 
 > 这一条 `status=RESPONSE` 就是 v2 痛点的代码级暴露：**终审提交没有任何强制人工环节**。下一步装闸门。
 
@@ -824,9 +820,7 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 # 预期输出：approvalId 与 ① 完全相同（PENDING 分支回同一张单）
 ```
 
-#### 失败排查
-
-① 返回 RESPONSE 且含 SUBMITTED → 装饰器没接管（核对 `humanApprovalToolManager` Bean 是否加了、重启是否做了）；③ 出现新 approvalId → `findByApplicationId` 的 max(createdAt) 过滤写错。
+失败排查：① 返回 RESPONSE 且含 SUBMITTED → 装饰器没接管（核对 `humanApprovalToolManager` Bean 是否加了、重启是否做了）；③ 出现新 approvalId → `findByApplicationId` 的 max(createdAt) 过滤写错。
 
 ---
 
@@ -1075,9 +1069,7 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 # {"status":"RESPONSE","approvalId":null,"content":"终审已提交：申请 SO-0003 决定 APPROVE，回执 SUBMITTED。"}
 ```
 
-#### 失败排查
-
-③ 出现新 PENDING_APPROVAL → `statusFor` 查错申请编号（`FinalDecisionArgs` 的 applicationId 字段名与 LLM 实际传参不一致）；⑤ 仍挂起 → APPROVED 分支放行注释写错位置（必须落到 switch 的 APPROVED 分支，由 delegate 执行）；② decision 拼写错 → 500 且日志 IllegalArgumentException（白名单只有 APPROVE/REJECT）。
+失败排查：③ 出现新 PENDING_APPROVAL → `statusFor` 查错申请编号（`FinalDecisionArgs` 的 applicationId 字段名与 LLM 实际传参不一致）；⑤ 仍挂起 → APPROVED 分支放行注释写错位置（必须落到 switch 的 APPROVED 分支，由 delegate 执行）；② decision 拼写错 → 500 且日志 IllegalArgumentException（白名单只有 APPROVE/REJECT）。
 
 ---
 
@@ -1200,9 +1192,7 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 # 预期输出：{"status":"PENDING_APPROVAL","approvalId":"<id-4>"}（<id-4> != <id-3>）
 ```
 
-#### 失败排查
-
-③ 仍见 PENDING → TTL 配置没生效（重启了吗；`PT5S` 大小写敏感，ISO-8601 必须 `PT` 前缀）；⑤ 回旧 approvalId → 装饰器 EXPIRED 分支误写了 `currentApprovalId`（必须走 `suspend` 生成新单）。
+失败排查：③ 仍见 PENDING → TTL 配置没生效（重启了吗；`PT5S` 大小写敏感，ISO-8601 必须 `PT` 前缀）；⑤ 回旧 approvalId → 装饰器 EXPIRED 分支误写了 `currentApprovalId`（必须走 `suspend` 生成新单）。
 
 > 验证完成后把 `pending-ttl` 改回 `PT72H` 再进 04 篇（演示加速值不带入下一篇）。
 
@@ -1276,7 +1266,5 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 | 3 | 回归 v1/v2：按 01 篇验证打预审端点（/demo06/pretrial，以 01 篇整改后路由为准）、按 02 篇验证打分级路由 | 预审结构化意见与分级路由不受本篇影响（本篇只新增类与 Bean，未改 01/02 已有类） |
 | 4 | 人工核对：`grep -r "com.bank" src/` 为空；`grep -rn "JUnit\|@Test" docs/项目/06-金融风控Agent系统/03-HITL审批流.md` 为空 | 包名与验证手段符合统一形态纪律 |
 
-#### 失败排查
-
-② 封死失效 → `statusFor` 的 applicationId 提取与 decide 时用的编号不一致；③ 预审端点 404 → 01 篇整改后路由核对（统一前缀 /demo06/**）；1 编译失败 → 检查 `tools.jackson`（Jackson 3）import 是否误写为 `com.fasterxml`。
+失败排查：② 封死失效 → `statusFor` 的 applicationId 提取与 decide 时用的编号不一致；③ 预审端点 404 → 01 篇整改后路由核对（统一前缀 /demo06/**）；1 编译失败 → 检查 `tools.jackson`（Jackson 3）import 是否误写为 `com.fasterxml`。
 

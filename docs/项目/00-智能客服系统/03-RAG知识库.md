@@ -305,9 +305,7 @@ curl -s -G "http://localhost:8081/demo00/rag/search" --data-urlencode "query=退
 ... INFO ... c.d.d.rag.HashEmbeddingModel  : EMBED dim=64 chars=4
 ```
 
-#### 失败排查
-
-启动报 `NoUniqueBeanDefinitionException`（EmbeddingModel）→ 替身类漏了 `@Primary`；启动即 `StackOverflowError` → `embed(String)` 没覆写（default 实现与 `call()` 互相调用）；`search` 404 → `RagController` 没被扫到（启动类是否在 `demo.demo` 包根）；日志无 EMBED 行 → 端点没真正调到 KnowledgeBase（查 URL 参数名拼写）。
+失败排查：启动报 `NoUniqueBeanDefinitionException`（EmbeddingModel）→ 替身类漏了 `@Primary`；启动即 `StackOverflowError` → `embed(String)` 没覆写（default 实现与 `call()` 互相调用）；`search` 404 → `RagController` 没被扫到（启动类是否在 `demo.demo` 包根）；日志无 EMBED 行 → 端点没真正调到 KnowledgeBase（查 URL 参数名拼写）。
 
 ---
 
@@ -504,9 +502,7 @@ curl -s -G "http://localhost:8081/demo00/rag/search" \
 ... INFO ... c.d.d.rag.HashEmbeddingModel : EMBED dim=64 chars=14
 ```
 
-#### 失败排查
-
-`chunks=1` → 切分器 Bean 没生效（`ingest()` 是否真用了 `splitter.apply`）；`score` 全为 0 → `Document.getScore()` 未带回（确认走的是 `similaritySearch(SearchRequest)` 重载）；中文查询乱码/400 → 用 `--data-urlencode` 传参，不要手工拼 URL。
+失败排查：`chunks=1` → 切分器 Bean 没生效（`ingest()` 是否真用了 `splitter.apply`）；`score` 全为 0 → `Document.getScore()` 未带回（确认走的是 `similaritySearch(SearchRequest)` 重载）；中文查询乱码/400 → 用 `--data-urlencode` 传参，不要手工拼 URL。
 
 ---
 
@@ -590,9 +586,7 @@ curl -s -X POST "http://localhost:8081/demo00/chat" \
 ... INFO ... c.d.d.rag.HashEmbeddingModel : EMBED dim=64 chars=14
 ```
 
-#### 失败排查
-
-回答不含手册事实 → 先打 `/demo00/rag/search` 确认检索本身有货（库没灌 = 回 402 前置步骤）；检索有货但回答仍说查不到 → System Prompt 没升级（旧约束「只能依据工具」把资料通道堵死）；启动报 `NoSuchBeanDefinitionException`（VectorStore）→ `spring-ai-vector-store-advisor` 依赖没加或没重启。
+失败排查：回答不含手册事实 → 先打 `/demo00/rag/search` 确认检索本身有货（库没灌 = 回 402 前置步骤）；检索有货但回答仍说查不到 → System Prompt 没升级（旧约束「只能依据工具」把资料通道堵死）；启动报 `NoSuchBeanDefinitionException`（VectorStore）→ `spring-ai-vector-store-advisor` 依赖没加或没重启。
 
 ---
 
@@ -639,9 +633,7 @@ curl -s -G "http://localhost:8081/demo00/rag/search" --data-urlencode "query=支
 # 预期输出：[]（0.3651 < 0.4 被滤空——「支付方式」与手册块字面重叠不足以过阈值）
 ```
 
-#### 失败排查
-
-B 类仍强行回答 → 确认 Advisor 的 `similarityThreshold` 真是 0.4（回答内容若引用了不相关手册块即阈值未生效）；C 类问题想现在就能答 → 正常，生产态换真实嵌入模型即解（§5.1），学习态保留边界用于理解。
+失败排查：B 类仍强行回答 → 确认 Advisor 的 `similarityThreshold` 真是 0.4（回答内容若引用了不相关手册块即阈值未生效）；C 类问题想现在就能答 → 正常，生产态换真实嵌入模型即解（§5.1），学习态保留边界用于理解。
 
 ---
 
@@ -656,9 +648,7 @@ B 类仍强行回答 → 确认 Advisor 的 `similarityThreshold` 真是 0.4（�
 | 3 | 混合问一轮：A1 + `订单DD20240810状态` + B1 各一次 | 三条链路（RAG 回答 / 工具查单 / 拒答）在同一进程内均正常，工具与 RAG 双通道互补 |
 | 4 | 启动终端日志核对 | A1/B1 每问恰 1 条 `EMBED` 行（问题向量化，advisor 检索触发）；工具问题 0 条（纯工具问题不触发检索）；重灌批次的 4 条入库 EMBED 只在 `ingest` 时出现 |
 
-#### 失败排查
-
-回归 1 失败 → 检查是否遗漏重启后重灌；混合轮工具失效 → 02 篇工具日志（`TOOL queryOrder`）还在则链路未坏，回查 System Prompt 是否抄漏工具条款。
+失败排查：回归 1 失败 → 检查是否遗漏重启后重灌；混合轮工具失效 → 02 篇工具日志（`TOOL queryOrder`）还在则链路未坏，回查 System Prompt 是否抄漏工具条款。
 
 ## 4. 验收对照
 
