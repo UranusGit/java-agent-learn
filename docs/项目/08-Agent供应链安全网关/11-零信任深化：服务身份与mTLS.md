@@ -8,7 +8,6 @@
 >
 > **本篇组织 = 步骤流**：6 个步骤，每步一小段代码（每块 ≤50 行，整类/整方法替换块可超）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现——身份解析与签发（步骤 1）、轮换/吊销（步骤 2）、服务策略（步骤 3）、出网身份断言（步骤 4）、指纹迁移（步骤 5）互不提前。
 
----
 
 ## 1. 四问
 
@@ -119,7 +118,6 @@ demo.demo08/
 
 > 双层落位说明：①`mesh/` 是第二层语义域聚合目录——三件都是"服务身份"语义域的非固定后缀角色类（身份 record / 注册表角色 / 策略角色），目录内禁携固定后缀词；**工作负载注册表不落 `registry/`**——`registry/` 是第一层"固定后缀即目录"（`*Registry` 结尾类放这里），而 `WorkloadRegistry` 的类名结尾虽是 Registry……这里有一处容易踩坑：按第一层口径 `*Registry` 应落 `registry/`。但 `registry/` 的语义是"**端点/准入登记表**"（01 篇立的目录角色：EndpointRegistry 及其准入产出），把 SPIRE 注册表塞进去会让"网关管别人"与"mesh 管自己"两个变更轴混住（10 篇 dependency/ 域的同款论证）。**裁定：WorkloadRegistry 改名归域**——按四层判定顺序第 ④ 条"优先改名挂靠惯例目录"的反向场景：此处惯例目录已被占用且语义不合，语义域目录是正当选择，类名保留 `WorkloadRegistry`（与 SPIRE 生态术语一致，教学检索友好），并在 00 篇 §3.1 终态树以 `mesh/` 域收录（00 篇收官回填项）。②载荷 record（`Svid`/`VerifyResult` 等）嵌套进唯一生产者 `WorkloadRegistry` / `MeshController` 类体。③跨功能目录引用一律显式 import（每步代码块给齐）。④本篇**零新依赖零新配置**——TTL、信任域、网关自身身份全部是代码常量（生产态改由 SPIRE/配置下发，§5）。
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -288,7 +286,6 @@ grep "MESH|action=register\|MESH|action=issue" 日志文件 | tail -3
 
 失败排查：400 `非 SPIFFE ID` → 请求体漏了 `spiffe://` 前缀或段数不足三段（parse 拒绝）；404 → MeshController 没被扫到（包根组件扫描）。
 
----
 
 ### 步骤 2：轮换与吊销（短 TTL 即吊销，ADR-327）
 
@@ -423,7 +420,6 @@ curl -s -X POST http://localhost:8081/demo08/mesh/verify -H "Content-Type: appli
 
 失败排查：①两张都 `unregistered-or-revoked` → 步骤 1 的登记被上一步 revoke 后没重新登记（注册表是判定真相源）；reason 恒 `malformed` → shell 变量里的 `|` 被 curl 吞掉（改用 `--data-raw` 或确认引号成对）。
 
----
 
 ### 步骤 3：服务间最小权限策略（ServiceAuthzPolicy——v6 PDP 同构 deny-by-default）
 
@@ -523,7 +519,6 @@ curl -s -w "\n%{http_code}\n" -X POST http://localhost:8081/demo08/mesh/authz-ch
 
 失败排查：②意外 true → rules 里混入了宽前缀（`spiffe://acme.internal/` 锚定不到 `类型/` 段——把前缀收紧到 `tool/`）；④ 返回 200 → parse 被绕过（判定入口必须先 parse 再 allow，禁止拿原始字符串直接查表）。
 
----
 
 ### 步骤 4：连接层增量——出网带服务身份（第 2 跳 mTLS 的学习态等价）
 
@@ -753,7 +748,6 @@ curl -s -X POST "$GW/demo08/mesh/workloads" -H "Content-Type: application/json" 
 
 失败排查：①报"网关服务身份未签发" → 步骤 1 的签发没做或重启后内存注册表清零（先登记+签发再调门面）；②走门面也 403 → 工具桩的 `TOOL_SPIFFE_ID` 与步骤 1 登记名不一致（逐字核对 `tool/weather-query`）；④ error 为空 → 失败折叠语义被改（`onErrorResume` 必须保留）。
 
----
 
 ### 步骤 5：指纹锚定值迁移（ADR-328——本篇最重要的存量冲突修复）
 
@@ -928,7 +922,6 @@ grep "ADMISSION|action=drift" 日志文件 | tail -1
 
 > **迁移期处理（ADR-328 纪律）**：登记库里存量的证书指纹值，按工具逐个换捕 SPIFFE ID 并重走一次 pin（③ 的流水线）；未迁移的工具维持旧语义直到迁移完成——但**新登记一律 SPIFFE 语义**（① 的闸门），身份语义不允许双轨并存，否则漂移检测的比对基线不可信。
 
----
 
 ### 步骤 6：v10 全链回归（可重复矩阵 + 人工核对清单）
 

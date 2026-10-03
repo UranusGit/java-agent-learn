@@ -5,7 +5,6 @@
 > **API 口径**：spring-data-redis 4.1.0，javap 实证逐条标注；诊断命令为 redis-cli 侧（SLOWLOG/MEMORY/--bigkeys），引官方文档口径。
 > **demo**：新建 `test`（test01-test02）。
 
----
 
 ## 1. 从零说起：三类病灶与它们的症状
 

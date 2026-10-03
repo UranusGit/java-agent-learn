@@ -4,7 +4,6 @@
 >
 > **口径**：MCP 三 scope、skills/子代理目录约定、hooks 事件名均为通用稳定面；字段细节以官方文档与本机 `/mcp`、settings 面板核对。
 
----
 
 ## 1. MCP：给 Agent 接上外部世界的标准插座
 

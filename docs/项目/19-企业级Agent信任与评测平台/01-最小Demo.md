@@ -4,7 +4,6 @@
 >
 > **铁律 0**：`RelevancyEvaluator.builder().chatClientBuilder()` / `EvaluationRequest(userText, docs, response)` / `EvaluationResponse.isPass()/getScore()` 全部 javap 实证。
 
----
 
 ## 一、四问
 

@@ -5,7 +5,6 @@
 >
 > **前置阅读**：[03-工具调用](../00-基础与核心/03-工具调用.md)、[35-高级 RAG 与 Agentic RAG](01-高级RAG与AgenticRAG.md)。
 
----
 
 ## 1. 为什么需要工作流编排
 
@@ -37,7 +36,6 @@ graph TB
 
 **工作流编排**就是把这些步骤、依赖、分支、并行关系显式建模出来，让执行可预测、可监控、可调试。
 
----
 
 ## 2. DAG 工作流编排
 
@@ -159,7 +157,6 @@ public class OrderAnalysisWorkflow {
 | `join()` | 实例方法 | 阻塞取结果；失败抛**非受检**的 `CompletionException`——上面代码"汇合后逐个 join"的写法依赖它免 try-catch |
 | `get(long, TimeUnit)` | 实例方法，抛 3 个受检异常 | 带超时阻塞取结果，超时抛 `TimeoutException`——需要超时保护时用它替代 `join()`（见 [38-Agent 性能优化 §4.3]） |
 
----
 
 ## 3. 条件分支与循环
 
@@ -250,7 +247,6 @@ graph TB
 
 > **经验法则**：**80% 用工作流，20% 用 Agent 自主决策**。能用工作流覆盖的就不要让 Agent 自由发挥。
 
----
 
 ## 4. 状态机 vs 工作流：选型
 
@@ -338,7 +334,6 @@ graph TB
     style 内层DAG fill:#fff9c4
 ```
 
----
 
 ## 5. Spring AI 生态的编排框架
 
@@ -419,7 +414,6 @@ public Result process(String input) {
 
 > **建议**：Spring 项目优先选 Alibaba Graph，保持技术栈一致性。跨语言场景可考虑 Koog 或 LangGraph。
 
----
 
 ## 6. 错误处理与补偿
 
@@ -485,7 +479,6 @@ graph LR
     style N1C fill:#ffe0b2
 ```
 
----
 
 ## 7. 监控与可观测性
 
@@ -524,7 +517,6 @@ public class WorkflowTracingAspect {
 | 节点失败率 | 单步错误占比 | > 5% |
 | 重试次数 | 平均重试次数 | > 1.5 |
 
----
 
 ## 8. 适用场景与不适用场景
 
@@ -542,7 +534,6 @@ public class WorkflowTracingAspect {
 - 极简原型（先用最简单的方式跑通）
 - 纯实时低延迟场景（工作流编排有框架开销）
 
----
 
 ## 9. 本章总结
 
@@ -566,7 +557,6 @@ public class WorkflowTracingAspect {
 
 **下一篇**：[37-自我反思与 Agent 评估](03-自我反思与Agent评估.md) — Reflection 模式、评估指标体系、A/B 测试与回归测试。
 
----
 
 > **前置回顾**：[35-高级 RAG 与 Agentic RAG](01-高级RAG与AgenticRAG.md)讲了 Agentic RAG 的反思机制——本章的 IterativeRefinementWorkflow 是它的通用化抽象。
 > **性能**：工作流中并行节点的性能优化，详见 [38-Agent 性能优化](04-Agent性能优化.md)。

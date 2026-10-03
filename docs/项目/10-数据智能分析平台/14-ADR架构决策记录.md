@@ -4,7 +4,6 @@
 >
 > **铁律 0**：涉及 Spring AI 2.0 API 的决策均以本地 jar javap 实证为前提（`scripts/api-baseline-spring-ai-2.0.0.md`）；JSqlParser 等第三方标真实坐标。
 
----
 
 ## 1. 四问
 

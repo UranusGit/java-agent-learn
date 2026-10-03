@@ -10,7 +10,6 @@
 
 > **API 真实性**：`@Tool`/`@ToolParam`（无 `value()` 属性）；工具拦截用 `ToolCallingManager` 装饰器（附录 05-02 §1.3，AOP 拦 `@Tool` 反射调用无效）；装饰器 delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean（`DefaultToolCallingManager` 构造器三参数全 `Assert.notNull`，字节码实证，自建空 Builder 会启动失败）。API 真实性以 [附录 05-SpringAI2-API基准] 为准。
 
----
 
 ## 1. 四问
 
@@ -44,7 +43,6 @@
 | 1 | 五条验收 | 每条都有本篇步骤落点：#1→步骤 2、#2→步骤 4、#3→步骤 3、#4→步骤 5/6、#5→步骤 4 |
 | 2 | "明确不做"清单 | 本篇代码无编排/DAG/路由/审批内容，与清单一致 |
 
----
 
 ## 3. 写代码前：机制、前篇终态与本篇蓝图
 
@@ -131,7 +129,6 @@ demo.demo02/
     └── ToolAuditObservationConfig.java  # 步骤 6 新增：@Bean 注册观测钩子
 ```
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -316,7 +313,6 @@ curl -s http://localhost:8081/demo02/tools
 
 失败排查：404 → 启动类不在 `demo.demo02` 包根（组件扫描没覆盖子包）；空数组 → `tool-bean-names` 还没配（正常，步骤 2 才绑定，本步可临时看到空清单也说明链路通）；启动报 `IllegalArgumentException`（工具对象无 @Tool 方法）→ `ToolRegistry.toCallbacks` 混入了非工具 Bean。
 
----
 
 ### 步骤 2：执行器挂工具 + 配置绑定
 
@@ -425,7 +421,6 @@ curl -s -N -X POST http://localhost:8081/demo02/agents/general-assistant/chat/st
 
 失败排查：`grep -c` 为 0 但回复肉眼含关键词 → token 切分断词，改更短的特征字；工具从不触发 → `tool-bean-names` 未配或 Bean 名拼错（默认 Bean 名 `generalAgentTools`）；触发但参数错 → `@ToolParam` 的 description 不清（对照步骤 1 清单端点输出的 Schema 排查）。
 
----
 
 ### 步骤 3：会话状态与对话三步链路
 
@@ -623,7 +618,6 @@ curl -s http://localhost:8081/demo02/agents/general-assistant/sessions/sess-001
 
 失败排查：会话端点返回 messages 为空 → 三步链路断（检查 `appendMessage` 是否真的在对话路径被调用）；流式变整段 → `flatMapMany(Flux::fromIterable)` 漏写；`error` 事件含 not found → agentId 拼错。
 
----
 
 ### 步骤 4：历史注入与窗口裁剪
 
@@ -790,7 +784,6 @@ curl -s http://localhost:8081/demo02/agents/general-assistant/sessions/s-win | g
 
 > 「遇到阻塞？→ [教程 08-架构师进阶/00-上下文工程](../../教程/08-架构师进阶/00-上下文工程.md)」（Token 计数、摘要压缩等更高级策略见该篇）
 
----
 
 ### 步骤 5：工具观测装饰器（ToolCallingManager）
 
@@ -935,7 +928,6 @@ curl -s http://localhost:8081/actuator/metrics/agent.tool.call
 
 失败排查：日志/指标全无 → `@Primary` 装饰器未生效（确认 `ToolCallingConfig` 在包扫描范围内）；启动报 `observationRegistry cannot be null` → delegate 写成了 `ToolCallingManager.builder().build()` 自建（改回 `@Qualifier` 注入）；只有 `[TOOL_CALL]` 无指标 → `MeterRegistry` 未注入（确认 actuator starter 在依赖里）。
 
----
 
 ### 步骤 6：框架原生 Observation 钩子（与装饰器叠加）
 
@@ -1029,7 +1021,6 @@ curl -s -N -X POST "http://localhost:8081/demo02/agents/general-assistant/chat/s
 
 > 「遇到阻塞？→ [教程 04-企业级架构主干/03-工具执行可观测与审计](../../教程/04-企业级架构主干/03-工具执行可观测与审计.md)」
 
----
 
 ## 5. 迭代一代码回顾
 

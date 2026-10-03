@@ -5,7 +5,6 @@
 > **API 口径**：Spring Boot **4.1.0** + Spring AI **2.0.0**（本地 jar 实证；`@Tool`/`ToolCallback` 等以 `scripts/api-baseline-spring-ai-2.0.0.md` 为基准）。
 > **前置阅读**：[附录 23/00-03]（starter 全套基础）、[教程 03-工具调用]（@Tool 体系）。
 
----
 
 ## 1. 权威样本解剖：Spring AI 自家 starter 长什么样
 

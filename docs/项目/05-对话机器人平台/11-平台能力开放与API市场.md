@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/11-安全与权限控制 §API Key 与 OAuth]、[教程 04-企业级架构主干/00-管控分离架构 §控制面职责]、[教程 04-企业级架构主干/06-多租户隔离与资源治理 §配额分级]；凭证链前置见 [02-LLM网关独立.md 步骤 3/4]，目录前置见 [04-工具服务化与注册中心.md 步骤 1a]，受信头链路见 [06-多助手隔离与资源治理.md 步骤 2]」
 
----
 
 ## 1. 需求与上一版痛点（四问）
 
@@ -304,7 +303,6 @@ export DEMO05_PARTNER_API_KEY=partner-key-2026                       # 合作伙
 mvn spring-boot:run -Dspring-boot.run.profiles=demo05
 ```
 
----
 ### 步骤 1：开放之门——接入方登记与 API Key 鉴权过滤器
 
 **为什么（先答"为什么是双轨"）**：接入方两类、信任域两重：内部助手线（SDK 轨）在内网，拿**长期密钥换 15 分钟短期开放凭证**（步骤 4 建，泄漏窗口有界）；外部合作伙伴（HTTP 轨）在公网，拿**长期有效的 API Key**（简单、可单点吊销；泄漏风险用"只存哈希 + 即时吊销"对冲，吊销治理面在步骤 6）。两轨的鉴权强度、凭证形态、吊销语义都不同，但**下游数据路径只有一条**（验身份 → 校验订阅 → 映射命名空间 → 透传会话编排，步骤 3）——双轨只发生在"身份从哪来"，不发生在"身份来了之后怎么办"。
@@ -536,7 +534,6 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/noth
 
 失败排查：①返回 404 而非 401 → 过滤器没被注册（`@Component` 缺失或启动类不在 `demo.demo05` 包根）；③返回 401 → `DEMO05_PARTNER_API_KEY` 与登记值不一致（config 种子读的是同名环境变量，须逐字一致）。剥头双保险：即使本过滤器漏剥，[06-多助手隔离与资源治理.md 步骤 2] 的 `CredentialNamespaceFilter`（`@Order(-200)`）也会剥——但本过滤器 order 数值更小（`HIGHEST_PRECEDENCE + 10`，先执行），`/demo05/open/**` 的脏头在最早的关口就已消失。
 
----
 ### 步骤 2：能力目录——CapabilityCard 与市场货架（/demo05/open/catalog）
 
 **为什么（原理先行——目录是市场的"货架"）**：市场成立的前提是买家**不看代码就能决定买不买**：有什么能力（描述/文档）、SLA 几级（承诺什么）、怎么计费（价格线）、别人用得怎么样（评分）。这四件事合起来就是**能力卡（Capability Card）**。而 ADR-031 的决策是：**能力市场复用 toolhub 注册中心，不另建市场服务**——目录的本质就是注册中心的"消费者视图"：工具型能力的存在性、健康位已经在 toolhub 的目录里（[04-工具服务化与注册中心.md 步骤 1a]），市场只是在其上叠加"卖"的元数据（定价、文档、评分）并换个面向消费者的读法。另建市场服务 = 两个"真相源"必然漂移（市场说有、注册中心说无），这是所有"目录型系统"的头号事故源——维护过"两份名单哪份才是真的"的人都懂：漂移不需要理由，只需要时间。**跨包零 Java 依赖下的"复用"形态**：存在性判定不 import toolhub 的类，而是 HTTP 查它的单查端点 `GET /demo05/toolhub/tools/{id}`（200 = 存在 / 404 = 不存在）——复用不是数据同步，是**判定权移交**。
@@ -861,7 +858,6 @@ curl -s "http://localhost:8081/demo05/open/catalog" -H "X-Api-Key: ${DEMO05_PART
 
 失败排查：401 → 回查步骤 1（Key 与登记不一致）；缺某工具卡片 → `contains` 判定失败（该工具未在 [04-工具服务化与注册中心.md 步骤 1a] 注册种子里，先注册工具再上架）；`errorRate` 全 0 → `refreshStats` 种子漏注入。
 
----
 ### 步骤 3：开放对话端点——双轨汇合的唯一数据路径
 
 ```mermaid
@@ -1235,7 +1231,6 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo05/o
 
 失败排查：③中伪造头生效（rc 线系统提示词出现）→ 内部头未被剥除（受信头纪律破坏，查 `ApiKeyAuthWebFilter` 剥除顺序是否在鉴权之前）；④返回 200 → 订阅校验漏做；③ 500 且日志有 401 回包 → `GATEWAY_ADMIN_KEY` 与 02 篇网关凭证端点校验值不一致（凭证交换被拒，逐字核对环境变量）；总耗时明显高于直连 `/demo05/chat` → 正常（首次调用含模型首 token 延迟，属模型侧而非网关侧）。
 
----
 ### 步骤 4：开放凭证签发与自动续期（SDK 轨的地基）
 
 **为什么（三问）**：①`OpenCredentialService` 把"长期密钥"换成一个 15 分钟 TTL 的 HMAC 短期开放凭证（格式 `accessorId.expiry.signature`），过滤器凭它认出 SDK 轨身份；rc 线的 `RcCredentialRefresher`（SDK 风格客户端的第一个组件）让业务代码**永远接触不到"过期凭证"这个概念**——它在 10 分钟处主动换新。②为什么此刻需要？——内部助手线（SDK 轨）从公网语义里借道 `/demo05/open/**`，必须持可验签的短期凭证；步骤 5 的门面消费的正是这两个组件。③为什么这么写？——**签名密钥、凭证格式、TTL 三样全部与 v2 网关凭证链同源**（同一个 `GATEWAY_CREDENTIAL_SECRET`、同一种 HMAC-SHA256、同为 15 分钟，ADR-007/ADR-033）——但**不 import gateway 包的任何类**（跨包零 Java 依赖铁律）：`OpenCredentialService` 是 open 包内的自包含最小实现，"复用凭证链"复用的是**协议与密钥**，不是 Java 类；生产态签发/验签收口到 policy-service 或独立 open-gateway 进程，代码形态不变。
@@ -1755,7 +1750,6 @@ unset DEMO05_RC_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=d
 
 失败排查：无「开放凭证已签发」且无 WARN → 装配没生效（`@Component`/`@EnableConfigurationProperties` 缺失或启动类不在 `demo.demo05` 包根）；签发一直失败但 rc 已登记 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`OpenCredentialService` 构造期直接启动失败，见不到 WARN）或与 02 篇网关不一致；日志报 401 → 换证请求的长期密钥与登记值不一致（环境变量逐字核对）。
 
----
 ### 步骤 5：SDK 风格客户端门面——rc 线一天自助接入
 
 **为什么（原理先行——SDK 凭什么把接入周期从两周压到一天）**：两周去哪了？人肉对接模式下，每一周都耗在"约定"上：端点地址、鉴权方式、请求体字段、事件协议、降级语义……SDK 的做法是**把约定固化成代码**：端点/身份/能力声明收敛为一份配置（`demo05.assistant.rc.sdk.*`，步骤 4），鉴权与续期收敛为一个后台组件（步骤 4 的续期器），调用收敛为一个门面类（本步 `RcOpenAgentClient`）。业务方写的每一行代码都只剩"业务"。门面把三类参数各归其位——**身份**来自配置（accessorId），**凭证**来自续期器（业务方不可见、不可错），**能力集**来自声明（每次对话都带上，网关据此做订阅校验）。业务方调用签名里只有 `(sessionId, userId, message)` 三个业务参数——这就是"SDK 体验"的字面含义。
@@ -2089,7 +2083,6 @@ unset DEMO05_RC_ACCESSOR_KEY && mvn spring-boot:run -Dspring-boot.run.profiles=d
 
 失败排查：③目录校验失败 → 声明的能力 id 不在步骤 2 目录种子（命名不一致或未上架）；①报"尚无有效开放凭证" → 续期器构造期首签失败（查 `AccessorRegistry` 登记与环境变量）；会话无记忆 → 会话键没带接入方前缀（步骤 3 `forward` 的 `accessorId + ":" + sessionId`）。
 
----
 ### 步骤 6：SLA 分级与市场治理面（SLA 参数 / 压力开关 / 密钥吊销）
 
 **为什么（原理先行——SLA 是"映射"不是"隔离"）**：市场承诺了 SLA，就要回答"金/银/铜差别在哪"。ADR-032 的答案是：**SLA 翻译成三组既有机制的参数**——队列优先级（v2 网关排队）、降级顺序（v9 降档链的插入点）、预算保护（v6 配额的守卫参数）——**用治理参数实现分级，而不是用物理资源实现隔离**。金牌的 99.95% 承诺**不要求**专属集群：平台的故障大头在供应商与模型层（v8/v9 的教训），物理隔离的集群救不了供应商级故障，却让成本翻倍、金铜峰谷互补的利用率红利消失。
@@ -2328,7 +2321,6 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8081/demo05/open/cata
 
 失败排查：②金/银档也翻转 → `shouldDegradeTier`/`queuePriority` 的 switch 分支写反（金牌分支不得读压力开关）；④吊销后仍 200 → 摘除未生效或存在未失效缓存（学习态直查登记表无缓存，生产态注意密钥表的本地缓存 TTL）；吊销 Key 却想同时封 SDK 轨 → 双钥匙语义如此：`revokeApiKey` 只摘 API Key 哈希表，长期密钥轨的吊销是登记表整行摘除（生产态由 policy-service 密钥表下发生效）——两把钥匙、两条吊销路径。
 
----
 ### 步骤 7：计费计量与评分闭环（市场运营的双引擎）
 
 **为什么（原理先行——计费为什么是"视图"而不是"系统"，ADR-034）**：计量（每次调用记了多少 Token、哪个 ns、哪条能力）在 v2/v6 已经逐笔落账；计费只是**计量 × 价格线的一次聚合投影**。另建计费系统 = 第二套口径，月末对账必然对不上（v6 三方对账纪律的直接推论）。价格线维护在能力卡上（`CapabilityCard.pricing`，步骤 2 已上架），价格调整 = 改卡片元数据，不碰计量链路。开放链路的归因闭环：rc 经开放网关的调用被交换成 `assistantLine=rc` 的内部凭证 → [06-多助手隔离与资源治理.md 步骤 2] 的受信链路注入 `ns=rc` → 计量 tag `assistant_line=rc`——**开放调用在既有计量体系里不留盲区**。
@@ -2471,7 +2463,6 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 
 失败排查：①satisfaction 仍 4.2 → `recordFeedback` 没接到（透传链四处增量漏一处：目录实现→网关端点→SDK 门面→rc 端点，逐段 curl 定位）；点踩报 500「能力不在目录」→ capabilityId 与步骤 2 种子不一致（逐字核对）；③metrics 无 assistant_line:rc 标签 → 凭证交换的 `assistantLine` 不是 `mappedLine`（回查步骤 3 `issueInternalCredential`——计量 tag 源自凭证链注入的受信 ns）；对账差异大 → 价格线或档位映射错（回查步骤 2 种子与 [05-全链路可观测.md 步骤 5/6] 指标口径）。
 
----
 
 ## 4. 全篇回归验证（v10 端到端）
 
@@ -2537,7 +2528,6 @@ curl -s "http://localhost:8081/actuator/metrics/gen_ai.client.token.usage?tag=as
 
 - 痛点与本篇一致：v10 只解决"商品化接入"（鉴权/目录/SLA/计费），演练仍是 v8 的季度手工剧本、扩容无容量模型；常态化演练与容量治理由 12 篇承接，SLA 的容量压力开关（步骤 6 `capacityPressure`）将由 12 篇的容量模型供给真实数据源。
 
----
 
 ## 变更史
 

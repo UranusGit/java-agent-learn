@@ -8,7 +8,6 @@
 >
 > 「遇到阻塞？→ [教程 02-SpringAI核心机制/07-MCP协议]（MCP 协议与 starter 配置）、[教程 00-基础与核心/03-工具调用]（工具调用底层循环）、[教程 00-基础与核心/01-Spring-AI框架入门]（工程骨架）；API 真实性以 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标] 为准」
 
----
 
 ## 1. 四问（首迭代豁免）
 
@@ -25,7 +24,6 @@
 
 三问先行：**工具路由引擎（`ToolRouter`）此刻是干什么的？** 多 Server 场景下"按工具名找到对应的那一个 Client 再调用"的解析层。**为什么此刻不需要？** v0 只有一个 `McpSyncClient`，没有"多个 Server 中选一个"的路由问题——调用逻辑暂居 `ToolRegistry`（它已同时持有清单缓存与 Client 引用）。**不引入会怎样/何时引入？** 提前引入就是为一个 Client 写"路由"，读者多背一个类却看不到它解决的问题；02 篇引入 Client 连接池时，`ToolRouter` 才有真实的路由职责（[00 篇 §11.1 账本]：ToolRouter 归 02 篇）。
 
----
 
 ## 2. 动手前：工程基线与环境准备
 
@@ -83,7 +81,6 @@ demo.demo03
 └── config/                  # 步骤 2：GatewayInitializer（应用就绪后触发清单拉取）
 ```
 
----
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -208,7 +205,6 @@ sequenceDiagram
 
 > **MCP 客户端配置详解** → [教程 02-SpringAI核心机制/07-MCP协议]：stdio 与 Streamable HTTP 两种传输的选择策略、`mcp-servers.json` 完整格式。
 
----
 
 ### 步骤 2：工具发现（注册中心 + 就绪触发）
 
@@ -331,7 +327,6 @@ mvn spring-boot:run | grep "工具注册中心已刷新"
 
 失败排查：日志行不出现 → ①`GatewayInitializer` 没被扫到（启动类是否在 `demo.demo03` 包根）；②抛异常 → `listTools()` 签名写错（核对 `ListToolsResult` 解包写法，附录 05-01 §2.2）。
 
----
 
 ### 步骤 3：工具清单端点（HTTP 出口）
 
@@ -396,7 +391,6 @@ curl -s "http://localhost:8081/demo03/tools/search?keyword=read"
 
 失败排查：404 → Controller 没被扫到（启动类是否在包根）或路由漏了 `/demo03` 前缀；空数组 `[]` → 步骤 2 的 refresh 没执行（回看启动日志"已刷新"行）。
 
----
 
 ### 步骤 4：工具调用闭环（tools/call 的 HTTP 出口）
 
@@ -646,7 +640,6 @@ sequenceDiagram
     Ctrl-->>C: JSON 响应
 ```
 
----
 
 ### 步骤 5：回归自查与已知痛点
 
@@ -685,7 +678,6 @@ done
 - [ ] 客户端类型是 `io.modelcontextprotocol.client.McpSyncClient`；`CallToolRequest`/`ListToolsResult` 来自 `io.modelcontextprotocol.spec.McpSchema`（附录 05-01 基准）
 - [ ] 代码里零手写 JSON 字符串（record + Jackson；`mcp-servers.json` 是框架线格式文件，不受限）
 
----
 
 ## 4. 验收标准（v0 收口）
 

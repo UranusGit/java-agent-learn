@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[05-RAG检索增强生成](../00-基础与核心/05-RAG检索增强生成.md)（RAG 概念与向量检索原理）、[00-ChatClient企业级全量样例](00-ChatClient企业级全量样例.md)（ChatClient 与 Advisor 基础）、[01-Advisor链与拦截器](01-Advisor链与拦截器.md)（Advisor 生命周期）。想了解 Agentic RAG、GraphRAG 等进阶形态，见 [教程 08-架构师进阶/01-高级RAG与AgenticRAG]。
 
----
 
 ## 1. 从"RAG 胶水代码"到模块化 RAG
 
@@ -98,7 +97,6 @@ flowchart TB
 </dependency>
 ```
 
----
 
 ## 2. 核心数据模型：Query
 
@@ -166,7 +164,6 @@ Query rewritten = query.mutate().text("Rewritten text").build();
 
 **`context` 是整个体系的"请求级旁路通道"**：`RetrievalAugmentationAdvisor.before()` 会把 `ChatClientRequest.context()` 原样复制进 Query，业务侧在 ChatClient 调用时塞入的任意键值（租户 filter、用户身份、检索偏好）都能无损抵达最深处 `VectorStoreDocumentRetriever`——第 5.3 节的多租户隔离正是靠这条通道，**不动任何子模块代码就把请求上下文穿透到检索层**。record 不可变 + 显式上下文传递优于 ThreadLocal（呼应 [教程 01-WebFlux与响应式编程] 的 Reactor Context 思想）。
 
----
 
 ## 3. Pre-Retrieval 之一：QueryTransformer
 
@@ -349,7 +346,6 @@ List<QueryTransformer> pipeline = List.of(
 
 顺序有讲究：**压缩必须在翻译之前**（历史进入查询后才有完整跨语言上下文），**改写必须在翻译之后**（对目标语言做最终优化）。注意每个 Transformer 都是一次真实 LLM 调用，三连击意味着检索前烧 3 次模型调用——完整成本账见第 12 节。
 
----
 
 ## 4. Pre-Retrieval 之二：QueryExpander
 
@@ -417,7 +413,6 @@ public class QueryExpansionConfig {
 
 想深入 HyDE（假设性文档扩展）、Step-Back 提问等更多扩展策略，见 [教程 08-架构师进阶/01-高级RAG与AgenticRAG §2]——本文聚焦官方实现，自定义 `QueryExpander` 只需实现 `List<Query> expand(Query query)` 一个方法即可无缝插入。
 
----
 
 ## 5. Retrieval：DocumentRetriever
 
@@ -583,7 +578,6 @@ public class RemoteSearchDocumentRetriever implements DocumentRetriever {
 }
 ```
 
----
 
 ## 6. DocumentJoiner：多查询结果合并
 
@@ -639,7 +633,6 @@ public class RrfDocumentJoiner implements DocumentJoiner {
 
 装配时一行接入：`.documentJoiner(new RrfDocumentJoiner())`。异构检索分数不可比时，RRF 用排名而非分数，天然免疫量纲问题。
 
----
 
 ## 7. Post-Retrieval：DocumentPostProcessor
 
@@ -693,7 +686,6 @@ public class TopNDocumentPostProcessor implements DocumentPostProcessor {
 
 装配：`.documentPostProcessors(new TopNDocumentPostProcessor(8))`——builder 同时提供 varargs 与 List 两个重载（实证），可串联多个后处理器，按声明顺序执行（源码第 141-143 行）。
 
----
 
 ## 8. Generation：QueryAugmenter
 
@@ -704,10 +696,8 @@ public class TopNDocumentPostProcessor implements DocumentPostProcessor {
 ```
 Context information is below.
 
----------------------
-{context}
----------------------
-
+------------------{context}
+------------------
 Given the context information and no prior knowledge, answer the query.
 
 Follow these rules:
@@ -768,10 +758,8 @@ QueryAugmenter citedAugmenter = ContextualQueryAugmenter.builder()
         .promptTemplate(new PromptTemplate("""
                 Context information is below.
 
-                ---------------------
-                {context}
-                ---------------------
-
+                ------------------                {context}
+                ------------------
                 Given the context information and no prior knowledge, answer the query.
                 Cite the sources you used in square brackets, e.g. [user-guide.pdf p.12].
 
@@ -798,7 +786,6 @@ QueryAugmenter citedAugmenter = ContextualQueryAugmenter.builder()
 
 > 注意 metadata 键名要与入库侧写入的键一致。`PagePdfDocumentReader` 的常量 `METADATA_START_PAGE_NUMBER`/`METADATA_END_PAGE_NUMBER`/`METADATA_FILE_NAME` 已 javap 实证存在，其**字面值**需在引入依赖后于运行期打印确认，自定义 formatter 时以实际 metadata 键为准。
 
----
 
 ## 9. 装配：RetrievalAugmentationAdvisor
 
@@ -1039,7 +1026,6 @@ public class QaController {
 
 > **流式的隐含代价**：`before()` 的全部工作（4 次 LLM 辅助调用 + 并行检索）都发生在**首字节之前**。用户感知的首字节延迟 = 辅助 LLM 耗时 + 并行检索耗时 + 主模型首 Token 耗时。前端"思考中"动效与 SSE 心跳设计要按秒级到十秒级预估，而非普通对话的亚秒级。
 
----
 
 ## 10. ETL 管道：从原始文档到向量库
 
@@ -1310,7 +1296,6 @@ spring:
 
 入库触发属于管理面操作：按第 9.5 节 Controller 的同一模式包装 `KnowledgeBaseIngestionService.ingestPdf(tenantId, location, sourceName)` 即可（返回分块数供运维核对），并务必挂在独立的管理端口/权限体系下（管控分离原则，见 [教程 04-企业级架构主干]）。
 
----
 
 ## 11. 端到端串联：一次完整请求的旅程
 
@@ -1324,7 +1309,6 @@ spring:
 6. 主模型生成答案 SSE 流式吐出；`after()` 把命中文档挂进 metadata，前端渲染引用列表；
 7. 用户反馈回流评估集（[教程 08-架构师进阶/07-数据飞轮与持续改进]）。
 
----
 
 ## 12. 成本、延迟与反模式
 
@@ -1352,7 +1336,6 @@ spring:
 5. **扩展器 numberOfQueries 拉到 10+**——检索与合并成本线性放大，召回增益边际递减，3-5 是经验区间；
 6. **把 ETL 分块参数当一次性配置**——分块质量决定召回上限，应随评估集回归持续校准。
 
----
 
 ## 13. 总结
 

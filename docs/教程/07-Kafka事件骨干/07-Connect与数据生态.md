@@ -8,7 +8,6 @@
 >
 > **版本基准**：Kafka Connect 随 Kafka 4.1；Debezium 3.x（独立项目，按版本矩阵与 Kafka 4.x 搭配）。
 
----
 
 ## 1. Connect：把"数据进出 Kafka"标准化
 

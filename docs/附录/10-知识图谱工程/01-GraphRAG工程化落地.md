@@ -8,7 +8,6 @@
 >
 > **版本基准**：Neo4j 5.x；Spring AI 2.0 的 GraphRepository 抽象以版本 Javadoc 为准（本文 Cypher 走原生驱动，**需在 pom.xml 中添加依赖**：`org.neo4j.driver:neo4j-java-driver`，版本随 Spring Data Neo4j BOM 对齐）。
 
----
 
 ## 1. GraphRAG 的真实定位：为多跳问题付钱
 

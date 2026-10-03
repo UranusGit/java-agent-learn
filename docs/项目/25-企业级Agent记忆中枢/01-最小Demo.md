@@ -4,7 +4,6 @@
 >
 > **铁律 0**：`ChatMemory`/`ChatMemoryRepository` javap 实证；持久化/召回自研「概念代码」。
 
----
 
 ## 一、四问
 

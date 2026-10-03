@@ -6,7 +6,6 @@
 >
 > **读者画像**：正在设计多 Agent 编排系统或需要为 Agent 系统添加治理层（限流、审计、策略执行）的架构师。
 
----
 
 ## 1. 为什么 Agent 系统需要管控分离
 
@@ -76,7 +75,6 @@ flowchart TB
 | 部署密度 | 少量实例（1-3 个） | 大量实例（按负载扩缩） |
 | 延迟要求 | 秒级可接受 | 毫秒级关键路径 |
 
----
 
 ## 2. Control Plane 的核心组件
 
@@ -186,7 +184,6 @@ flowchart LR
     style RS fill: #e3f2fd
 ```
 
----
 
 ## 3. Data Plane 设计
 
@@ -280,7 +277,6 @@ mindmap
       降级为宽松模式
 ```
 
----
 
 ## 4. 控制流与数据流的解耦
 
@@ -342,7 +338,6 @@ public class PolicySyncService {
 }
 ```
 
----
 
 ## 5. 多租户治理
 
@@ -427,7 +422,6 @@ public class QuotaEnforcementAdvisor implements CallAdvisor {
 }
 ```
 
----
 
 ## 6. 可观测性架构
 
@@ -468,7 +462,6 @@ flowchart TB
 | `agent.model.error_rate` | Gauge | 模型调用错误率 |
 | `agent.circuit.state` | Gauge | 熔断器状态（0=关闭, 1=打开） |
 
----
 
 ## 7. 参考架构：Spring AI 2.0 实现
 
@@ -503,7 +496,6 @@ flowchart TB
     CP --> Infra
 ```
 
----
 
 ## 8. 总结
 

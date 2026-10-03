@@ -5,7 +5,6 @@
 >
 > **前置阅读**：[36-Agent 工作流编排](02-Agent工作流编排.md)、[77-上下文工程](00-上下文工程.md)。
 
----
 
 ## 1. 为什么 Agent 需要"反思"
 
@@ -31,7 +30,6 @@ graph TB
 
 **反思（Reflection）** 是一种让 Agent 对自己的输出进行自评、发现问题、迭代修正的模式。灵感来自人类的写作过程：**先写初稿，再修改，再校对**。
 
----
 
 ## 2. Reflection 模式
 
@@ -170,7 +168,6 @@ for (int i = 0; i < MAX_ITERATIONS; i++) {
 
 > **成本警告**：每轮反思 = 1 次批评 + 1 次修正 = 2 次 LLM 调用。3 轮反思就是 7 次调用（1 初稿 + 3×2）。**只在高质量要求场景使用**。
 
----
 
 ## 3. Agent 评估指标体系
 
@@ -227,7 +224,6 @@ graph TB
 
 **推荐组合**：LLM-as-Judge 做大规模评估 + 人工抽检做校准 + 规则匹配做格式校验。
 
----
 
 ## 4. Spring AI Evaluator API
 
@@ -378,7 +374,6 @@ public class AgentEvaluationPipeline {
 | `FactCheckingEvaluator` | `org.springframework.ai.chat.evaluation` | 回答是否忠于上下文 | LLM 逐句核对答案与上下文 |
 | `Evaluator` 接口 | `org.springframework.ai.evaluation` | 自定义维度 | 实现 `evaluate(EvaluationRequest)` |
 
----
 
 ## 5. 在线监控 + 离线评估闭环
 
@@ -495,7 +490,6 @@ public class EvaluationReport {
 }
 ```
 
----
 
 ## 6. A/B 测试与回归测试
 
@@ -617,7 +611,6 @@ graph LR
     style 测试集来源 fill:#e8f5e9
 ```
 
----
 
 ## 7. 评测集资产治理
 
@@ -695,7 +688,6 @@ flowchart TD
 
 评测集治理的落点仍是 §6 的回归门禁：CI 里跑的评测必须绑定**评测集版本号**，报告输出形如「agent@v2.3.1 × dataset@4.2.0 → 通过」。评测集大版本升级时，门禁阈值必须重新校准（历史通过率不可跨大版本比较）——这一条写进团队的开发规范，比任何工具都有效。
 
----
 
 ## 8. 评估的反模式
 
@@ -720,7 +712,6 @@ graph TB
 | 只离线 | 生产漂移无法发现 | 在线 + 离线闭环 |
 | Judge 未校准 | LLM 评估有系统性偏差 | 人工抽检 + 交叉验证 |
 
----
 
 ## 9. 适用场景与不适用场景
 
@@ -738,7 +729,6 @@ graph TB
 - 极低延迟场景（反思增加数秒延迟）
 - 成本极敏感场景（反思翻倍 LLM 调用）
 
----
 
 ## 10. 本章总结
 
@@ -764,7 +754,6 @@ graph TB
 
 **下一篇**：[38-Agent 性能优化](04-Agent性能优化.md) — 批量推理、并行工具调用、流式 + 缓存、虚拟线程。
 
----
 
 > **前置回顾**：[36-Agent 工作流编排](02-Agent工作流编排.md)讲了 IterativeRefinementWorkflow——本章的 Reflection 模式是其理论支撑。
 > **RAG 评估**：检索召回率和答案忠实度的评估，详见 [35-高级 RAG 与 Agentic RAG](01-高级RAG与AgenticRAG.md) 第 7 节。

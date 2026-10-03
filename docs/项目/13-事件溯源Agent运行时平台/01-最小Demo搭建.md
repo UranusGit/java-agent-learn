@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 00-基础与核心/01-Spring-AI框架入门]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 00-基础与核心/03-工具调用]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 四问与演进策略
 
@@ -76,7 +75,6 @@ sequenceDiagram
     C-->>U: 回答文本（流式版为 SSE 增量）
 ```
 
----
 
 ## 2. 动手前：工程基线确认（2 分钟）
 
@@ -100,7 +98,6 @@ sequenceDiagram
 
 以及 `dependencyManagement` 里的 `spring-ai-bom` 2.0.0（没有就补上）。**注意不放 `spring-boot-starter-test`**——本项目验证一律走 curl / grep 日志 / `/actuator/metrics` 三出口，测试类不是验证手段（[00 §7 铁律 3]）。
 
----
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -166,7 +163,6 @@ Netty started on port 8081
 
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo13` 与文件名 `application-demo13.yaml` 是否逐字一致。
 
----
 
 ### 步骤 2：chat 域·样例订单工具三件（工具换接口留名）
 
@@ -249,7 +245,6 @@ curl -s http://localhost:8081/actuator/beans | grep -o 'orderTools\|orderReposit
 
 失败排查：grep 无输出 → Bean 没被扫到（启动类是否在 `demo.demo13` 包根；`runtime/chat/tools`、`repository` 目录名与包名是否逐字一致）。
 
----
 
 ### 步骤 3：chat 域·装配（ChatMemory + ChatClient，换接口①③留名）
 
@@ -308,7 +303,6 @@ curl -s http://localhost:8081/actuator/beans | grep -o 'chatMemory\|chatClient' 
 
 失败排查：grep 无 chatClient → `ChatClient.Builder` 注入失败（spring-ai-starter-model-openai 依赖或 yaml 的 `spring.ai.openai.*` 段缺失，启动日志会有明确报错）。
 
----
 
 ### 步骤 4：chat 域·对话闭环（HTTP → ChatService → ChatClient）
 
@@ -387,7 +381,6 @@ curl -s -X POST "http://localhost:8081/demo13/chat" \
 
 失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo13` 包根）；回答里没有金额 → 模型没触发工具（确认 `/actuator/beans` 里有 chatClient，且 `defaultToolCallbacks` 已挂；观察日志中的工具调用记录）。
 
----
 
 ### 步骤 5：流式对话 + 会话连续（ChatService/ChatController 增量演化）
 
@@ -490,7 +483,6 @@ curl -N -X POST "http://localhost:8081/demo13/chat/stream" \
 
 失败排查：答不出状态 → sessionId 与步骤 4 的 `s1` 不一致（记忆按会话键隔离，换键即失忆）；不是 SSE 多段而是一次整段 → `produces` 漏了 `TEXT_EVENT_STREAM_VALUE`，或 curl 没加 `-N`（禁缓冲）。
 
----
 
 ### 步骤 6：验收矩阵与 v0 收口
 
@@ -523,7 +515,6 @@ curl -s -X POST "http://localhost:8081/demo13/chat" \
 
 失败排查：回归 500 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 3 装配）；`/actuator/beans` 404 → pom 缺 actuator 端点暴露配置（boot 4.1 默认仅 health，验证用可临时加 `management.endpoints.web.exposure.include: beans` 到 `application-demo13.yaml`，收口后删除）。
 
----
 
 ## 4. v0 的痛点（演进的真实驱动力）
 

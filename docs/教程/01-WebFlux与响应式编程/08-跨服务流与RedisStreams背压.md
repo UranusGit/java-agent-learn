@@ -2,7 +2,6 @@
 
 > **定位**：本系列第 08 篇（教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压）（前置：[教程 01-WebFlux与响应式编程/03-Sinks详解]、[教程 01-WebFlux与响应式编程/02-背压与流量控制]）。前三篇的 Sinks 方案有一个隐含前提——**生产者与消费者在同一个 JVM 里**。本文讲清这个边界在哪里、跨出去之后怎么办：粘性路由 vs 跨实例广播的架构抉择、Redis Streams 的 Consumer Group 模型、**"Redis 里怎么做背压"的三档实现**、以及与 EventBus/Kafka/RSocket 的横向对照。API：spring-data-redis 4.1.0 的 `ReactiveStreamOperations` 已本地 jar 实证。
 
----
 
 ## 1. Sinks 的边界：多实例部署的第一道裂缝
 

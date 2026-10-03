@@ -5,7 +5,6 @@
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证；`contextWrite(ContextView)`/`contextWrite(Function)` 双重载、`deferContextual`、`transformDeferred`、`Context.put/delete`、`ContextView.get/getOrDefault/hasKey` 全部实证存在）+ Java 21；零外部依赖。
 > **demo 形态**：`src/test/java/test/test25/controller/Test10.java`，方法 `test01`-`test05`。
 
----
 
 ## 1. 从零说起：链切了线程，"当前用户"放在哪
 

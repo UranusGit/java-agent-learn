@@ -5,7 +5,6 @@
 >
 > **前置阅读**：[59-多租户隔离与资源治理](06-多租户隔离与资源治理.md)。
 
----
 
 ## 1. 为什么 Token 是 Agent 最需要治理的资源
 
@@ -31,7 +30,6 @@ graph TB
 
 成本治理的核心目标是：**让每一分 Token 花费都可归因、可预测、可优化**。
 
----
 
 ## 2. Spring AI 2.0 的 Token 计量指标体系
 
@@ -169,7 +167,6 @@ public class StreamingTokenMeter {
 }
 ```
 
----
 
 ## 3. 按租户/用户/会话的成本归因
 
@@ -359,7 +356,6 @@ public class CostReportService {
 }
 ```
 
----
 
 ## 4. 预算上限与告警
 
@@ -474,7 +470,6 @@ public class GracefulDegradationService {
 }
 ```
 
----
 
 ## 5. 模型路由策略
 
@@ -553,7 +548,6 @@ public class TaskComplexityRouter {
 
 智能路由以 21% 的成本达到了全大模型 97% 的质量满意度。
 
----
 
 ## 6. Token 效率优化
 
@@ -631,7 +625,6 @@ OrderAnalysis concise = client.prompt()
 // 输出通常 100-150 Token
 ```
 
----
 
 ## 7. 成本仪表盘
 
@@ -690,7 +683,6 @@ sum(rate(gen_ai_client_token_usage_total{tenant_id=~"$tenant"}[1h])) by (tenant_
 sum by (gen_ai_request_model) (rate(gen_ai_client_token_usage_total[5m]))
 ```
 
----
 
 ## 8. 适用场景
 
@@ -708,7 +700,6 @@ sum by (gen_ai_request_model) (rate(gen_ai_client_token_usage_total[5m]))
 - **原型 / 概念验证阶段**：优先验证功能正确性，成本优化为辅
 - **对延迟极度敏感的场景**：模型路由引入的额外分类调用可能增加延迟
 
----
 
 ## 9. 本章总结
 
@@ -733,7 +724,6 @@ sum by (gen_ai_request_model) (rate(gen_ai_client_token_usage_total[5m]))
 4. 模型路由为什么要先用小模型做一次复杂度分类？这次分类自身怎么做到"几乎免费"？（§5.2）
 5. 想在 Grafana 里算单次调用 Token 数的 P95，yaml 里必须打开哪个配置键？不开的话损失了什么能力？（§2.2 配置键表）
 
----
 
 ## 10. 交叉引用
 

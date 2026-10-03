@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 00-基础与核心/05-RAG检索增强生成]（RAG 基础概念）、[教程 00-基础与核心/02-ChatClient与对话模型]（对话 API）。
 
----
 
 ## 1. 检索管线全景与本文坐标
 
@@ -66,7 +65,6 @@ graph TB
 
 > **2.0.0 无 LIKE / BETWEEN**：`Filter.ExpressionType` 枚举只有 `AND/OR/EQ/NE/GT/GTE/LT/LTE/IN/NIN/NOT/ISNULL/ISNOTNULL` 十三值（javap 实证），文本 DSL 同样不支持——网上常见的 `like`/`between` 写法属其他版本或记忆混淆，本文不采用。
 
----
 
 ## 2. EmbeddingModel：API 全量
 
@@ -268,7 +266,6 @@ public class CachingEmbeddingModel implements EmbeddingModel {
 
 本节的天花板也要看清：单实例的 LRU/Redis 缓存挡住的只是"进程内重复"与"精确 key 重复"。当 Agent 服务水平扩容到多实例、缓存对象从 embedding 向量扩展到租户配置、工具 schema、会话态与 LLM 答案时，单层缓存就该升级为分层体系——L1 进程内 → L2 Redis → L3 语义缓存的分工、穿透/击穿/雪崩的 Agent 特化形态与跨层失效传播，见 [附录 09-语义缓存与性能/03-多级缓存架构]。
 
----
 
 ## 3. Document 与切分
 
@@ -328,7 +325,6 @@ public class ChunkingService {
 
 切分粒度是检索质量的第一杠杆：块太大则向量语义被稀释（检索「差不多都对」），块太小则上下文断裂。四个参数存在联动约束——`chunkSize` 决定语义密度，`minChunkSizeChars` 防碎块（小于它的块会被合并/丢弃），`minChunkLengthToEmbed` 过滤噪音（标题行、页码），`maxNumChunks` 防单文档爆炸（一份超大文档占满整个库）。调参从 `chunkSize=800` 起步（约 2-3 段落），按检索评测的召回率反馈微调。切分参数的调优方法论见 [教程 10-调优实战与方法论/01-环节体检：五环节指标与判病阈值] 的检索环节指标。
 
----
 
 ## 4. VectorStore 抽象与 SearchRequest
 
@@ -430,7 +426,6 @@ public class LocalVectorStoreFactory {
 
 `save/load` 把内存向量连元数据序列化为 JSON 快照——单测里固化一批嵌入结果，CI 每次跑都从快照加载，不调供应商 API。
 
----
 
 ## 5. 元数据过滤 DSL：两种写法
 
@@ -583,7 +578,6 @@ String expr = "tenantId == '" + tenantId + "' AND docType == '" + docTypeFromReq
 
 字符串拼接的过滤表达式等价于十年前的 SQL 注入——`FilterExpressionTextParser` 是一个小型语言解析器，字符串里能表达的所有逻辑（OR 逃逸、注释截断）都会被解析执行。防御只有一条：**变量值一律走 Builder 的方法参数**（`b.eq("tenantId", tenantId)` 值是装箱对象，不进解析器），文本 DSL 只承载静态配置。
 
----
 
 ## 6. pgvector 企业落地
 
@@ -775,7 +769,6 @@ public class DimensionGuard {
 
 `similaritySearch` 时 `Filter.Expression` 由 `PgVectorFilterExpressionConverter`（继承 `AbstractFilterExpressionConverter`）翻译成 pgvector 的 JSON 路径条件——pgvector 的 metadata 存为 `json` 列，翻译产物形如 `metadata->>'tenantId' == 't-1001'`。需要自定义 key 映射（如把元数据键映射到独立列以吃索引）时，实现 `FilterExpressionConverter` 接口替换即可。什么时候值得做：默认实现生成 `metadata->>'key'` 条件，**JSON 路径条件不走 B-tree 索引**，大数据量下每行都要解析 JSON——把高频过滤键（tenantId、docType）提升为独立物理列并用 converter 改写条件，过滤代价从 O(n) 降为索引查找。代价是写入链路要多维护一列，属于数据量上规模后的优化项，早期不做。
 
----
 
 ## 7. 企业级样例④：检索服务完整 Controller（WebFlux）
 
@@ -883,7 +876,6 @@ public class RetrievalChatController {
 
 响应式错误处理的完整模式见 [教程 08-架构师进阶/08-响应式错误处理]。
 
----
 
 ## 8. 观测简表
 
@@ -907,7 +899,6 @@ Embedding 与 VectorStore 都有原生观测：`EmbeddingModelObservationContext
 | 过滤键没进元数据设计 | 事后想按新维度过滤，只能全库重建 | 过滤/租户/排序三类键写入时定齐（§3.1） |
 | threshold 设 0 上了生产 | 召回噪音淹没回答，Token 成本失控 | 分场景阈值表 + 金标准分布测量（§4.3） |
 
----
 
 ## 10. 适用场景与不适用场景
 
@@ -930,7 +921,6 @@ Embedding 与 VectorStore 都有原生观测：`EmbeddingModelObservationContext
 - 追求**极端召回精度**的检索场景（重排模型、混合检索是正解，本文的单路向量检索是其底座）
 - 非结构化文件解析（PDF/Office）——本文从文本直接构建 Document，文件读取器体系另见官方文档与 [教程 00-基础与核心/05-RAG检索增强生成]
 
----
 
 ## 11. 本章总结
 
@@ -963,7 +953,6 @@ Embedding 与 VectorStore 都有原生观测：`EmbeddingModelObservationContext
 
 **下一篇**：[11-评估测试Evaluation](11-评估测试Evaluation.md) — 检索质量与回答质量的量化评估。
 
----
 
 > **遇到阻塞？→ [教程 00-基础与核心/05-RAG检索增强生成]**：RAG 基础流程与检索-生成组合的最小可运行样例。
 > **遇到阻塞？→ [教程 00-基础与核心/06-向量数据库选型]**：pgvector/Milvus/Redis 等向量库的选型对比框架。

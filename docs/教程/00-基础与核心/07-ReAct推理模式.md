@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[03-工具调用](03-工具调用.md)、[02-ChatClient 与对话模型](02-ChatClient与对话模型.md)。
 
----
 
 ## 1. 从一问一答到 ReAct：Agent 的推理革命
 
@@ -52,7 +51,6 @@ ReAct 由 Yao et al. 在 2022 年提出（论文："ReAct: Synergizing Reasoning
 
 > **想深入？→ [附录 01-LLM基础理论（ReAct 原论文: arxiv.org/abs/2210.03629）]**：ReAct 原论文的完整解读和实验数据。
 
----
 
 ## 2. Thought-Action-Observation 循环详解
 
@@ -118,7 +116,6 @@ graph TB
 
 在 Spring AI 2.0 中，这些终止条件通过 Advisor 配置和框架内置的安全机制来保证。
 
----
 
 ## 3. Spring AI 2.0 中的 ReAct 实现
 
@@ -386,7 +383,6 @@ public class ReActControlAdvisor implements CallAdvisor {
 
 > **遇到阻塞？→ [教程 01-WebFlux与响应式编程/03-Sinks详解 链与拦截器]**：Advisor 的完整生命周期、order 机制、自定义 Advisor 的详细写法。
 
----
 
 ## 4. ReAct 的 Prompt 工程
 
@@ -423,7 +419,6 @@ String REACT_SYSTEM_PROMPT = """
 | **代码生成** | "先理解需求，再查相关 API 文档，最后生成代码" | 减少幻觉 |
 | **运维** | "先诊断问题，再执行修复，最后验证" | 安全可靠 |
 
----
 
 ## 5. ReAct 的循环深度与成本控制
 
@@ -458,7 +453,6 @@ N 轮 ReAct 循环 = N 次 LLM 调用，且 Token 消耗随轮数线性增长（
 
 > **想深入？→ [教程 08-架构师进阶/00-上下文工程]**：Token 预算管理、上下文窗口压缩技术。
 
----
 
 ## 6. ReAct vs Plan-and-Execute：如何选型
 
@@ -533,7 +527,6 @@ graph TB
 
 > → [教程 00-基础与核心/08-Plan-and-Execute模式 模式]：Plan-and-Execute 的完整实现和任务分解策略。
 
----
 
 ## 7. 完整示例：ReAct 智能客服 Agent
 
@@ -664,7 +657,6 @@ public class CustomerServiceController {
 
 整个过程用户只需发送一条消息，Agent 自主完成所有步骤。
 
----
 
 ## 8. ReAct 的常见陷阱与解决方案
 
@@ -709,7 +701,6 @@ public class CustomerServiceController {
 
 **解决**：优化工具的 `description`，明确区分适用场景。详见 → [教程 00-基础与核心/03-工具调用]。
 
----
 
 ## 9. 适用场景与不适用场景
 
@@ -729,7 +720,6 @@ public class CustomerServiceController {
 - 对 Token 成本极度敏感（ReAct 的多轮调用消耗大）
 - 任务逻辑可以用代码硬编码的（不需要 LLM 推理，直接编程实现）
 
----
 
 ## 10. 本章总结
 
@@ -755,7 +745,6 @@ public class CustomerServiceController {
 
 **下一篇**：[08-Plan-and-Execute 模式](08-Plan-and-Execute模式.md) — 先规划再执行，适合步骤明确的复杂任务。
 
----
 
 > → [教程 00-基础与核心/03-工具调用]：@Tool 注解、工具注册、ToolCallingAdvisor 的完整机制。
 > → [教程 01-WebFlux与响应式编程/03-Sinks详解 链与拦截器]：Advisor 链的 order 机制、自定义 Advisor 的详细实现。

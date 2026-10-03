@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[07-ReAct 推理模式](07-ReAct推理模式.md)、[03-工具调用](03-工具调用.md)。
 
----
 
 ## 1. 为什么需要 Plan-and-Execute
 
@@ -61,7 +60,6 @@ graph LR
 
 > **想深入？→ [附录 01-LLM基础理论（Plan-and-Solve 论文: arxiv.org/abs/2305.04091）]**：Plan-and-Solve 论文的完整解读。
 
----
 
 ## 2. 规划-执行分离架构
 
@@ -132,7 +130,6 @@ graph TB
 
 核心区别：ReAct 把规划和执行融合在一个循环中；Plan-and-Execute 将它们**物理分离**，用不同的组件负责。
 
----
 
 ## 3. 任务分解策略
 
@@ -211,7 +208,6 @@ graph TB
 | **并行分解** | 步骤间无依赖 | 快，充分利用并发 | 需要处理结果合并 |
 | **树形分解** | 任务高度复杂 | 清晰的层级结构 | 实现复杂，需要多 Agent |
 
----
 
 ## 4. Spring AI 2.0 中的实现
 
@@ -500,7 +496,6 @@ public class ReplanChecker {
 }
 ```
 
----
 
 ## 5. Plan-and-Execute vs ReAct：深度对比
 
@@ -594,7 +589,6 @@ public String planAndReActExecute(String task) {
 }
 ```
 
----
 
 ## 6. Plan-and-Execute 的可观测性
 
@@ -648,7 +642,6 @@ public class PlanTracker {
 }
 ```
 
----
 
 ## 7. 完整示例：自动化报表生成 Agent
 
@@ -733,7 +726,6 @@ public class ReportAgentConfig {
 }
 ```
 
----
 
 ## 8. 常见陷阱与解决方案
 
@@ -761,7 +753,6 @@ public class ReportAgentConfig {
 
 **解决**：使用 `ConcurrentHashMap` 按步骤序号存储结果，合并时按序号排序。
 
----
 
 ## 9. 适用场景与不适用场景
 
@@ -782,7 +773,6 @@ public class ReportAgentConfig {
 - 实时对话（计划阶段增加延迟，不适合需要快速响应的场景）
 - 任务只有1-2步（规划的开销大于收益，直接执行即可）
 
----
 
 ## 10. 本章总结
 
@@ -808,7 +798,6 @@ public class ReportAgentConfig {
 
 **下一篇**：[09-多 Agent 协作](09-多Agent协作.md) — 多个 Agent 如何协作完成复杂任务。
 
----
 
 > → [教程 00-基础与核心/07-ReAct推理模式 推理模式]：Thought-Action-Observation 循环，ReAct 的完整实现。
 > → [教程 00-基础与核心/09-多Agent协作 Agent 协作]：树形分解配合多 Agent 的分层委派架构。

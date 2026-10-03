@@ -7,7 +7,6 @@
 >
 > **API 真实性基准**：本文所有客户端/服务端代码与 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标] 对齐——MCP 客户端类型是 MCP SDK 的 `McpSyncClient`（包 `io.modelcontextprotocol.client`，MCP SDK 2.0，javap 实证；**不存在** `io.modelcontextprotocol.sdk.client` 这一层包），**不存在** `org.springframework.ai.mcp.McpClient` 这个类；`@Tool` 暴露为 MCP 工具**必须显式声明 `ToolCallbackProvider` Bean**，没有自动注册。
 
----
 
 ## 1. MCP 是什么
 
@@ -56,7 +55,6 @@ MCP **不是**一个 LLM 调用框架——它不关心你用哪个模型、怎�
 
 MCP 也不替代 Spring AI 的 `@Tool` 注解——`@Tool` 是进程内的工具调用，MCP 是跨进程的工具协议。两者是互补关系，不是替代关系。
 
----
 
 ## 2. MCP 架构：Host / Client / Server
 
@@ -171,7 +169,6 @@ MCP 规范在 2025 年经历了两次大版本修订（[2025-03-26](https://mode
 
 **③ OAuth 2.1 授权**（[规范 Authorization](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)）。规范定义了 MCP 客户端访问受保护 MCP Server 的标准授权流：基于 OAuth 2.1，要求 PKCE、明确授权服务器元数据发现（RFC 8414）、支持资源指示器（RFC 8707）把 access token 绑定到特定 MCP Server。Java 侧由 HTTP 客户端层集成（如 Spring 授权客户端拦截器），把令牌注入 MCP 请求头——企业内落地见 [项目 08-Agent供应链安全网关]。
 
----
 
 ## 3. Spring AI 2.0 的 MCP 客户端支持
 
@@ -441,7 +438,6 @@ public class McpResourceConsumer {
 
 这三个能力默认不在 Spring AI 的自动装配里启用，需要按版本在 Client 配置中显式开启——没有配置就等于没承诺，Server 的相关请求会被拒绝，这是安全的默认值。
 
----
 
 ## 4. Spring AI 2.0 的 MCP 服务端支持
 
@@ -555,7 +551,6 @@ graph LR
     style MCP服务端 fill:#c8e6c9
 ```
 
----
 
 ## 5. 自定义 MCP Server：完整示例
 
@@ -646,7 +641,6 @@ spring:
 
 别忘了 §4.3 的最后一环——为 `TicketTools` 声明 `MethodToolCallbackProvider` Bean。三者齐备（starter 依赖 + 配置 + Provider Bean），这个 Spring Boot 应用就是一个完整的 MCP Server，任何 MCP 客户端都能连接它，通过 `tools/list` 自动发现 `createTicket`、`queryTicket`、`listTickets` 三个工具。
 
----
 
 ## 6. MCP 与传统 Tool Calling 的关系和区别
 
@@ -732,7 +726,6 @@ public class HybridAgentController {
 
 从 LLM 的角度看，两种工具没有区别——都是工具列表中的一项。Spring AI 在底层透明地处理：进程内工具走 Java 方法调用，MCP 工具走 JSON-RPC。
 
----
 
 ## 7. 协议工程细节：超时、取消、进度与错误语义
 
@@ -824,7 +817,6 @@ McpServerFeatures.SyncToolSpecification refundQueryTool() {
 
 §4.2 提过 `type` 的选型，这里补齐原理：MCP Server 的两种实现共享同一套协议语义，差别在**线程模型**——`SYNC` 用阻塞 IO（每连接占线程，适合 Servlet/传统部署），`ASYNC` 基于 Reactor 非阻塞（适合 WebFlux/高并发长连接）。选型错了的代价是性能灾难级的：ASYNC 应用里跑 SYNC Server 等于在 EventLoop 上 `block()`（违反 WebFlux 铁律），SYNC 应用里跑 ASYNC 也不会带来收益。配套依赖也要对齐：`spring-ai-starter-mcp-server`（SYNC）vs `spring-ai-starter-mcp-server-webflux`（ASYNC）。
 
----
 
 ## 8. MCP 生态现状与安全考量
 
@@ -872,7 +864,6 @@ graph TB
 
 > **想深入？→ [附录 08-Agent安全深度/01-ToolPoisoning攻击]**：MCP Server 被篡改后的工具投毒攻击与防御方案。
 
----
 
 ## 9. 适用场景与不适用场景
 
@@ -891,7 +882,6 @@ graph TB
 - 工具逻辑简单，用 `@Tool` 一行注解就能解决
 - 单体应用内部，所有工具都在同一个代码仓库
 
----
 
 ## 10. 本章总结
 
@@ -924,7 +914,6 @@ graph TB
 
 **下一篇**：[02-Agent状态管理](02-Agent状态管理.md) — 状态机、会话生命周期、上下文管理与并发一致性。
 
----
 
 > **想深入？→ [附录 05-SpringAI2-API基准/01-MCP真实API与坐标]**：MCP 全部真实坐标、类型与虚构 API 对照表。
 > **想深入？→ [教程 04-企业级架构主干/00-管控分离架构]**：MCP Server 如何实现 Agent 内核与外部能力的完全解耦。

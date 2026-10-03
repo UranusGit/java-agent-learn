@@ -6,7 +6,6 @@
 >
 > **读者画像**：理解 Java 继承机制，需要在 Agent 架构中构建类型安全的状态/事件模型的开发者。
 
----
 
 ## 1. 密封类是什么
 
@@ -114,7 +113,6 @@ sealed abstract class SystemEvent permits ErrorEvent, InfoEvent         // 继�
 non-sealed class CustomEvent implements Event                            // 开放，任何类都可以继承 CustomEvent
 ```
 
----
 
 ## 2. 密封类在 Agent 状态机中的应用
 
@@ -329,7 +327,6 @@ public class StateMachine {
 }
 ```
 
----
 
 ## 3. 密封类在事件溯源中的应用
 
@@ -487,7 +484,6 @@ graph TB
     style 事件溯源 fill:#e8f5e9
 ```
 
----
 
 ## 4. 密封类 + Record + Pattern Switch 三位一体
 
@@ -643,7 +639,6 @@ graph TB
 
 每一层 switch 都有编译时穷举保障。新增任何消息子类型，编译器会指出所有遗漏的 switch 分支。
 
----
 
 ## 5. 密封类在结构化输出中的角色
 
@@ -705,7 +700,6 @@ public sealed interface ExtractionResult
 | `Type.value` | `Class<?>` | 是 | — | 子类型的 Class 对象 |
 | `Type.name` | `String` | 否 | `""` | 该子类型的标识名（`Id.NAME` 时即写进 `@type` 字段的值） |
 
----
 
 ## 6. 密封类的设计原则
 
@@ -761,7 +755,6 @@ public double area(Shape shape) {
 
 这就是 **代数数据类型（Algebraic Data Type, ADT）** 在 Java 中的实现——"或类型"（sealed interface 表示"或"）+ "和类型"（record 表示"和"），是函数式编程中经过数十年验证的建模方式。
 
----
 
 ## 7. 总结
 
@@ -773,7 +766,6 @@ public double area(Shape shape) {
 
 密封类 + Record + Pattern Switch 是 Java 21 提供的"三位一体"——它们不是孤立的新特性，而是**代数数据类型（ADT）**在 Java 中的完整实现。在 Agent 系统的每一层——状态、事件、消息、配置——这套组合都能带来编译时类型安全和运行时可靠性。
 
----
 
 ### 合上书自测
 

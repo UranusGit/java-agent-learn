@@ -2,7 +2,6 @@
 
 > **定位**：本系列收官篇（前置：[教程 01-WebFlux与响应式编程/05-WebFlux进阶实战]、[教程 01-WebFlux与响应式编程/06-线程模型与调度器]）。前六篇建的"时序敏感、线程敏感"的管道，靠肉眼读代码测不住——本文给出**测试三板斧（StepVerifier/WebTestClient/Sinks 时序测试）**与**调优四层（Netty/连接池/背压/观测指标）**。API：reactor-core 3.8.6、reactor-netty 1.3.6（实证）；`WebTestClient` 所在 spring-test 7.0.8 本地已有 jar（javap 实证，starter 需在 pom.xml 添加）；reactor-test 本地暂无 jar，相关 API 标注「需添加依赖」。「通用测试策略？→ [附录 04-测试策略]」
 
----
 
 ## 1. 为什么响应式测试是另一个物种
 

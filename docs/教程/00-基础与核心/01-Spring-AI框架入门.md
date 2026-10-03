@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[00-Agent 核心概念](00-Agent核心概念.md)。
 
----
 
 ## 1. Spring AI 是什么
 
@@ -60,7 +59,6 @@ Spring AI 2.0（2026 年 6 月 GA）相比 1.x 有重大升级：
 
 > **来源**：[Spring AI 2.0.0 GA Available Now](https://spring.io/blog/2026/06/12/spring-ai-2-0-0-GA-available-now)
 
----
 
 ## 2. 项目搭建
 
@@ -222,7 +220,6 @@ curl "http://localhost:8080/chat?message=什么是依赖注入"
 curl -N "http://localhost:8080/chat/stream?message=什么是依赖注入"
 ```
 
----
 
 ## 3. Spring AI 2.0 架构详解
 
@@ -518,7 +515,6 @@ curl -N "http://localhost:8080/agent/stream?question=一句话介绍Spring AI"
 
 一行失败排查：连不上报 `401` → 环境变量 `DEEPSEEK_API_KEY` 没生效（`echo $DEEPSEEK_API_KEY` 检查）；报 404 → `base-url` 少了或多了 `/v1` 路径。
 
----
 
 ## 4. Spring AI 与其他框架对比
 
@@ -534,7 +530,6 @@ curl -N "http://localhost:8080/agent/stream?question=一句话介绍Spring AI"
 
 **选择 Spring AI 的理由**：如果你的技术栈已经是 Spring Boot，Spring AI 是唯一不需要学习新范式的选择。你用 `@RestController`、`@Service`、构造器注入的方式写 AI 应用，和你写普通 Web 应用完全一样。
 
----
 
 ## 5. 适用场景与不适用场景
 
@@ -551,7 +546,6 @@ curl -N "http://localhost:8080/agent/stream?question=一句话介绍Spring AI"
 - 纯研究/实验性质（Python 生态更丰富）
 - 需要极致性能、极低延迟（Spring Boot 启动慢、内存占用大）
 
----
 
 ## 6. 本章总结
 
@@ -564,7 +558,6 @@ curl -N "http://localhost:8080/agent/stream?question=一句话介绍Spring AI"
 | **WebFlux** | 流式响应的基石，`Flux<String>` 逐 token 推送 |
 | **可观测性** | Micrometer 原生，Metrics + Traces + gen_ai 语义约定 |
 
----
 
 ## 7. 合上书自测
 
@@ -578,7 +571,6 @@ curl -N "http://localhost:8080/agent/stream?question=一句话介绍Spring AI"
 
 **下一篇**：[02-ChatClient 与对话模型](02-ChatClient与对话模型.md) — 深入 ChatClient API、Prompt 工程、SystemMessage。
 
----
 
 > **想深入？→ [附录 03-Spring-AI源码解析/00-ChatClient源码.md]**：ChatClient 内部执行链的源码级解析。
 > **想深入？→ [教程 01-WebFlux与响应式编程/01-Reactor核心]**：Mono/Flux 操作符全解，掌握响应式编程底座。

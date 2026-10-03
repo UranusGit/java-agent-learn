@@ -4,7 +4,6 @@
 >
 > **铁律 0**：涉及 Spring AI 2.0 API 的决策均经本地 jar `javap` 实证（[附录 05-SpringAI2-API基准] 为 ground truth）。
 
----
 
 ## 1. 本篇四问
 

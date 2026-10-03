@@ -5,7 +5,6 @@
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证）+ Java 21；零外部依赖。
 > **demo 形态**：`src/test/java/test/test25/controller/Test04.java`，方法 `test01`-`test07`。
 
----
 
 ## 1. 从零说起：合流前先回答"顺序归谁管"
 

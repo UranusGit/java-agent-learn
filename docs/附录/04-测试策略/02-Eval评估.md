@@ -6,7 +6,6 @@
 >
 > **读者画像**：Agent 已经上线或即将上线，需要一套系统化的质量评估体系来持续监控和改进输出质量。
 
----
 
 ## 1. 为什么需要 Eval
 
@@ -38,7 +37,6 @@ graph TB
 | 质量监控 | 线上输出质量是否稳定？ | 每日/实时 |
 | 成本优化 | 更便宜的模型是否足够？ | 迁移评估 |
 
----
 
 ## 2. 评估数据集构建
 
@@ -124,7 +122,6 @@ public class GoldenDatasetLoader {
 ]
 ```
 
----
 
 ## 3. 评估指标体系
 
@@ -269,7 +266,6 @@ graph LR
     style SCORE fill:#c8e6c9
 ```
 
----
 
 ## 4. LLM-as-Judge
 
@@ -411,7 +407,6 @@ public Mono<PairwiseResult> compare(
 }
 ```
 
----
 
 ## 5. 评估流水线
 
@@ -500,7 +495,6 @@ graph TB
     style S3 fill:#ffcdd2
 ```
 
----
 
 ## 6. 持续评估 CI 流程
 
@@ -570,7 +564,6 @@ public class RegressionDetector {
 }
 ```
 
----
 
 ## 7. 在线评估
 
@@ -629,7 +622,6 @@ public class ImplicitFeedbackAspect {
 }
 ```
 
----
 
 ## 8. 总结
 

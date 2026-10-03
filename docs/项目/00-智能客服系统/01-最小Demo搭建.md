@@ -8,7 +8,6 @@
 >
 > 「遇到阻塞？→ [教程 00-基础与核心/01-Spring-AI框架入门]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 01-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 02-SpringAI核心机制/06-SSE流式通信]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 为什么最小 Demo 是"先能说话"而不是一次建全
 
@@ -71,7 +70,6 @@ sequenceDiagram
     C-->>U: Done 事件（前端停打字机）
 ```
 
----
 
 ## 2. 动手前：工程基线确认（2 分钟）
 
@@ -95,7 +93,6 @@ sequenceDiagram
 
 > **本项目学习态不引入 `spring-boot-starter-test`**：验证一律走接口三出口（curl 打端点 / grep 应用日志 / 查 `/actuator/metrics` 指标），单元测试不作为验证手段——所以依赖清单里没有它，步骤里也不会出现 `mvn test`。
 
----
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -181,7 +178,6 @@ curl http://localhost:8081/actuator/health
 
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo00` 与文件名 `application-demo00.yaml` 是否逐字一致；health 404 → actuator 依赖没加或没重启应用。
 
----
 
 ### 步骤 2：同步对话闭环（ChatClient Bean → ChatService → ChatController）
 
@@ -300,7 +296,6 @@ curl -X POST "http://localhost:8081/demo00/chat" \
 
 失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo` 包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export；日志报 `block()/blockFirst()/blockLast() are blocking` → `subscribeOn(Schedulers.boundedElastic())` 那行没抄。
 
----
 
 ### 步骤 3：SSE 流式对话（AgentEvent 事件协议 + /demo00/chat/stream）
 
@@ -467,7 +462,6 @@ data:{}
 
 失败排查：一次性整段返回 → Service 里用了 `call()` 而非 `stream()`；404 → `/chat/stream` 路径笔误或 Controller 未被扫描；没有最后的 `data:{}` → `concatWithValues(new AgentEvent.Done())` 一行漏抄。
 
----
 
 ## 4. 验收标准（v1 收口）
 

@@ -6,7 +6,6 @@
 >
 > **前置阅读**：本系列 00-09 全部；[教程 02-SpringAI核心机制/02-Agent状态管理]（同载体的观测闭环，本文是其 traceId 专线版）。
 
----
 
 ## 10.1 场景与验收标准
 
@@ -235,6 +234,5 @@ flowchart LR
 
 **下一篇**：[教程 07-Kafka事件骨干/00-Kafka全景与核心概念]——走出本系列，进入事件骨干（Kafka）。
 
----
 
 **系列实证总账**：全部 SDK 元素均对本地仓库 javap/配置元数据实证（micrometer-tracing 1.7.0、bridge-brave 1.7.0、spring-boot-micrometer-tracing{,-brave} 4.1.0、spring-boot-zipkin 4.1.0、Spring AI 2.0.0）；明确标注概念代码的两处：07 关 `resolveTenantFromToken`、05 关 baggage header 名以实测为准。

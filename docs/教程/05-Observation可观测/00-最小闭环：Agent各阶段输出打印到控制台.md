@@ -7,7 +7,6 @@
 > **前置阅读**：[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 00-基础与核心/03-工具调用]。
 > **版本基准**：Spring Boot 4.1.0 + Spring AI 2.0.0 + WebFlux + Java 21，全部 API 经本地 jar javap 实证（铁律 0）。
 
----
 
 ## 0.1 为什么 Observation 是你在 Spring AI 2.0 里"捡到的宝"
 

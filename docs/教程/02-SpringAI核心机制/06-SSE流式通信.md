@@ -5,7 +5,6 @@
 >
 > **前置阅读**：[02-ChatClient 与对话模型](../00-基础与核心/02-ChatClient与对话模型.md)。
 
----
 
 ## 1. 为什么需要流式响应
 
@@ -43,7 +42,6 @@ graph LR
 
 对于 Agent 应用，**SSE 是最佳选择**——因为 LLM 流式输出是典型的"服务器→客户端单向流"，SSE 就是为这个场景设计的。
 
----
 
 ## 2. SSE 原理
 
@@ -109,7 +107,6 @@ graph TB
 
 SSE 只需建立一次连接，服务器有数据时主动推送，避免了轮询的无效请求。
 
----
 
 ## 3. SSE 时序图
 
@@ -147,7 +144,6 @@ sequenceDiagram
     B->>B: 拼接所有 chunk：你好！
 ```
 
----
 
 ## 4. Spring AI ChatClient.stream() 的使用
 
@@ -380,7 +376,6 @@ eventSource.addEventListener("tool_status", (e) => showToolIndicator(JSON.parse(
 
 **另一种取舍**：关闭 `ToolCallingAdvisor` 的自动注册（`AdvisorParams.toolCallingAdvisorAutoRegister(false)`；2.0.0 起 1.x 的 `internalToolExecutionEnabled` 选项已移除），让 tool call 以 chunk 形式出现在流里，由你的代码执行工具、手动发起第二轮 `stream()`。好处是工具执行完全可控（可加审批/审计/超时），代价是要自己管理多轮拼接——这是 HITL 审批与 [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流] 的技术基础。
 
----
 
 ## 5. WebFlux Flux 流式响应深入
 
@@ -515,7 +510,6 @@ return chatClient.prompt()
 
 **取消传播**是背压的孪生机制：客户端断开连接时，WebFlux 会向上游发出 `cancel` 信号——`doOnCancel` 能感知（§10.4），更重要的是**取消会沿流向上传播到 LLM HTTP 连接**，主动中止生成、释放连接与配额。这意味着"用户点停止"不只是前端停止渲染，服务端的 Token 消耗也随之停止（对按量计费的 LLM 是真金白银）。要防止取消后遗留副作用（如记忆半写、工具已执行未记录），在 `doOnCancel`/`doFinally` 里收尾，见 [教程 08-架构师进阶/08-响应式错误处理]。
 
----
 
 ## 6. 前端 EventSource 对接
 
@@ -723,7 +717,6 @@ function ChatComponent() {
 }
 ```
 
----
 
 ## 7. 断点续传：Last-Event-ID 与服务端事件缓冲
 
@@ -826,7 +819,6 @@ return chatClient.prompt()
 
 注意与 §5.4 的呼应：取消时 `MessageChatMemoryAdvisor` 不会写入这轮回复——**部分结果必须自己落盘**，它同时服务"续传缓冲"和"下一轮上下文"两个用途，一份数据两处价值。
 
----
 
 ## 8. SSE vs WebSocket：如何选型
 
@@ -902,7 +894,6 @@ graph TB
 - Agent 需要主动推送通知（如异步任务完成通知）
 - 游戏或实时交互场景
 
----
 
 ## 9. 完整示例：流式聊天 Controller
 
@@ -987,7 +978,6 @@ public class StreamChatController {
 }
 ```
 
----
 
 ## 10. 流式响应的注意事项
 
@@ -1111,7 +1101,6 @@ public Flux<ServerSentEvent<String>> guardedStream(String userId, String message
 
 把"部分结果落盘 + 续传协议"纳入停机路径，滚动发布对用户的感知就从"回复断了"变成"轻微卡了一下又接上了"——这两节（§7 + §10.6）合起来才是流式通信的可用性闭环。多实例下的会话粘性与缓冲外置见 [教程 04-企业级架构主干/04-多页面流式响应与会话管理]。
 
----
 
 ## 11. 自建网关层的 SSE 流式转发
 
@@ -1360,7 +1349,6 @@ flowchart TB
 
 选型口径一句话：**要历史的去应用层，只要实时的留网关层**。生产系统的会话主通道几乎总是落在应用层（断线恢复是刚需），网关层扇出留给"迟到无损失"的旁路流——两层不是互斥，而是同一份上游流在不同层级的两种服务形态。
 
----
 
 ## 12. 适用场景与不适用场景
 
@@ -1381,7 +1369,6 @@ flowchart TB
 - 极低延迟的实时交互（如游戏——用 WebSocket 或 WebRTC）
 - 单次响应非常短（如只需 0.5 秒——同步调用更简单）
 
----
 
 ## 13. 本章总结
 
@@ -1420,7 +1407,6 @@ flowchart TB
 
 **下一篇**：[07-MCP协议](07-MCP协议.md) — 用标准化协议把工具生态接入 Agent。
 
----
 
 > → [教程 00-基础与核心/02-ChatClient与对话模型]：ChatClient 的完整 API、同步/流式调用的基础。
 > → [教程 04-企业级架构主干/04-多页面流式响应与会话管理]：多标签页 SSE 连接管理、会话隔离。

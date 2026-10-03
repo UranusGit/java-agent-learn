@@ -12,7 +12,6 @@
 >
 > **API 真实性**：本篇新增 API 面已全部对本地 jar `javap` 实证（仓库 `/Volumes/data/software/maven/repository`，基准 [附录 05-SpringAI2-API基准]）：SpEL 三件套 `SpelExpressionParser.parseExpression(String)` / `Expression.getValue(EvaluationContext, Class<T>)` / `StandardEvaluationContext.setVariable(String, Object)`（spring-expression，经 spring-context 传递依赖，**零新依赖**）；Reactor 重试三件套 `reactor.util.retry.Retry.backoff(long, Duration)` / `RetryBackoffSpec.filter(Predicate)` / `onRetryExhaustedThrow(BiFunction)` 与 `Retry.RetryExhaustedException`（reactor-core 3.5.20）；`reactor.core.Disposable#dispose()`（引擎订阅句柄）。Spring AI 侧仅复用已实证的 `ChatClient...call().content()`。Jackson 统一 **tools.jackson 3.x**（`tools.jackson.databind.ObjectMapper`，异常为未受检的 `JacksonException`）。
 
----
 
 ## 1. 四问
 
@@ -29,7 +28,6 @@
 
 **本篇学习态口径**（与 ADR 002-02 一致，生产态蓝图见 §6）：模板库、循环轮次、Saga 补偿记录、副作用登记、任务快照**全部进程内内存实现**——验证全部走 curl / 日志 / actuator 三出口；Redis/PostgreSQL 只出现在 §6 蓝图小节并标注依赖。
 
----
 
 ## 2. 目标与量化验收
 
@@ -51,7 +49,6 @@
 | 1 | 六条验收 | 每条都有本篇步骤落点：#1/#2→步骤 2、#3→步骤 3、#4→步骤 4、#5→步骤 6、#6→步骤 7 |
 | 2 | "明确不做"清单 | 本篇无分布式锁、无编辑器、无循环内并行、无相似度检测、无 PG/Redis 落地代码，与清单一致 |
 
----
 
 ## 3. 本篇建成的结构总览
 
@@ -95,7 +92,6 @@ demo.demo02/
 
 > 与 [00-需求分析与架构设计 §5.2] 设计稿的三处刻意收敛：① 设计稿 `DagNode.retryCount` 字段**不引入**——重试次数由 SSE 的重复 `node_started` 事件与应用日志可观察（步骤 6），快照里的计数器没有真实消费者，按铁律五不建（04 篇预告的"retryCount 留 06 篇"以此口径兑现）；② 设计稿 `WorkflowTemplate.dagBlueprint` 为 JSON 字符串——学习态内存仓储**直接存 `DagBlueprint` 对象**，零序列化环节也零手写 JSON，生产态落库时才由 `ObjectMapper` 序列化为 TEXT 列（§6）；③ 设计稿 `ExecutionPolicy`（`OrchestrateRequest.policy`）不引入——重试上限从节点 `config.maxRetries` 读（节点级粒度比任务级更贴合作者意图），请求体保持 03/04 篇的三字段形态。
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -296,7 +292,6 @@ curl -s http://localhost:8081/demo02/workflow-templates | grep -o '"templateId":
 
 失败排查：404 → `WorkflowTemplateController` 没被扫到（启动类是否在 `demo.demo02` 包根）；400 反序列化失败 → 请求体 `blueprint` 的字段名与 record 不一致（`nodeId/requiredCapability` 逐字比对）。
 
----
 
 ### 步骤 2：拆解双轨——模板匹配优先 + 灰度切流
 
@@ -685,7 +680,6 @@ flowchart TB
     style LLM fill:#e3f2fd
 ```
 
----
 
 ### 步骤 3：条件分支——SpEL 让边条件真正生效
 
@@ -1028,7 +1022,6 @@ curl -s -N http://localhost:8081/demo02/orchestrate/<taskId>/stream | grep -c "n
 
 失败排查：node-2 悬挂 PENDING 不 SKIPPED → `schedule` 没先跑 `skipUnreachable`（v4 第一处整方法替换漏抄）；改 `risk=high` 提交后 node-3 该 SKIPPED 却跑了 → 条件表达式引号层级写错（把②的 curl 逐字比对）；所有节点一起 SKIPPED → `allPredecessorsTerminal` 判定漏了 DONE（terminal 集合不全）。
 
----
 
 ### 步骤 4：有界循环——逻辑环 + 三层护栏
 
@@ -1236,7 +1229,6 @@ curl -s -N http://localhost:8081/demo02/orchestrate/<taskId2>/stream | grep -c "
 
 失败排查：循环超过 3 轮不停 → `maxIterations` 键名写错（`config.loop.maxIterations` 逐字比对）或 `evaluateLoop` 没接进 `succeed`（v5 替换漏抄）；第一轮就 degraded → `nextLoopCount` 初值算错（`loopCountOf` 读的不是回边目标节点）；退出条件恒真但仍重置 → `safeExitPasses` 表达式求值失败被当"达标退出"（看 `[LOOP]` ERROR 日志的表达式原文）。
 
----
 
 ### 步骤 5：子图嵌套——SUBTASK 节点递归执行
 
@@ -1385,7 +1377,6 @@ curl -s http://localhost:8081/demo02/tasks/<taskId> | grep -o '"nodeId":"node-2"
 
 > **上下文作用域**是子图嵌套的关键决策：子图读全局上下文（只读副本），写只进副本；子图结束时只有 SUBTASK 节点的 `result` 回流父图。不做变量自动提升，父图后续节点看不到子图内部中间态——这防止了 20 个节点的全局上下文互相踩踏，也给上下文 Token 预算封了顶。
 
----
 
 ### 步骤 6：失败三级化——瞬时重试 + Saga 补偿
 
@@ -1921,7 +1912,6 @@ grep -c "UNCOMPENSATED" <应用日志文件> 2>/dev/null || echo "看应用控�
 
 失败排查：node-2/3 状态还是 DONE → `executeNode` 的 TASK 分支没改走 `failOrCompensate`（v6 失败链第一处替换漏抄）；补偿记录为空 → `SagaCoordinator` 的 `actions` 列表是空（两个 `@Component` 补偿实现没被扫到）；顺序是 node-2 在前 → `Comparator.comparingInt(n -> -indexOf(...))` 逆序比较器的负号丢了。
 
----
 
 ### 步骤 7：断点续跑——节点即检查点
 
@@ -2268,7 +2258,6 @@ sequenceDiagram
     Note over RS,AE: 关键：node-1 的 LLM 调用零重跑——省 Token 且结果一致
 ```
 
----
 
 ### 步骤 8：全链路回归（四能力一次串联）
 
@@ -2317,7 +2306,6 @@ curl -s http://localhost:8081/actuator/metrics/agent.active.tasks | grep -o '"va
 - [ ] 表达式求值失败可见：调试端点返回 error 字段；引擎路径有 `[COND]`/`[LOOP]` ERROR 日志
 - [ ] 阻塞都有归属：意图分类/拆解在 `boundedElastic`；引擎调度链无任何 block 调用
 
----
 
 ## 5. 已知边界（学习态的诚实清单）
 
@@ -2330,10 +2318,8 @@ curl -s http://localhost:8081/actuator/metrics/agent.active.tasks | grep -o '"va
 5. **子图深度无限制**——SUBTASK 套 SUBTASK 会递归到底；真实平台需要委派深度上限（07 篇 A2A 委托有预算控制，思路一致）。
 6. **快照并发是 check-then-act**——`Mono.fromCallable` 内的读-改-写在同一任务的高并发状态下可能互相覆盖（单任务内节点状态由调度串行化，实际窗口极小）；生产态用 Redis WATCH/事务或 PG 行锁收敛。
 
----
 
 
----
 
 ## 6. 生产态升级（本篇零落地，全部标注依赖）
 
@@ -2395,7 +2381,6 @@ CREATE TABLE IF NOT EXISTS workflow_template (
 - 现状：循环护栏两层（轮次上限 + 全局预算）。
 - 生产态：`loop.lastOutput` 与本轮产物做嵌入向量余弦相似度（`EmbeddingModel`，毫秒级），连续两轮 > 0.95 强制退出——护栏补齐第三层；相似度计算本身进 08 篇的评估面统一治理。
 
----
 
 ## 7. 全篇回归验证
 
@@ -2409,7 +2394,6 @@ CREATE TABLE IF NOT EXISTS workflow_template (
 | 2 | 冷启动七连回归（§4 步骤 8 的序列） | 全部 PASS——模板盘点/版本命中/条件双向/循环护栏/补偿逆序/续跑零重跑/记分牌记账 |
 | 3 | 人工核对清单（§4 步骤 8 末尾）逐项过 | 八项全过（依赖纪律/零手写 JSON/无 JUnit/无 PG·Redis 落地/物理图无环/表达式可见/阻塞归属） |
 
----
 
 ## 8. 验收标准（对照 §2）
 
@@ -2424,10 +2408,8 @@ CREATE TABLE IF NOT EXISTS workflow_template (
 
 **全篇回归**：步骤 8 的冷启动序列七连全 PASS 即收口。
 
----
 
 
----
 
 ## 9. ADR 演进决策
 
@@ -2457,7 +2439,6 @@ CREATE TABLE IF NOT EXISTS workflow_template (
 
 > 编号衔接 04 篇（止于 ADR 002-13）；07 篇起 ADR 002-18 继续。全量索引见 [09-ADR架构决策记录](09-ADR架构决策记录.md)。
 
----
 
 ## 10. 本篇代码回顾与下一篇
 

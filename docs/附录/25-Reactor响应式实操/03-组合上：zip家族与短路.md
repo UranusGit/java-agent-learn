@@ -5,7 +5,6 @@
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证；`zip` 的 Tuple2-Tuple8 重载、`Iterable`+Function、varargs+Function 版全部实证存在）+ Java 21；零外部依赖。
 > **demo 形态**：`src/test/java/test/test25/controller/Test03.java`，方法 `test01`-`test07`。
 
----
 
 ## 1. 从零说起：回到你在附录 20 遇到的那行代码
 

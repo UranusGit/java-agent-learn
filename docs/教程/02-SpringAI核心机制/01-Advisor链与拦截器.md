@@ -5,7 +5,6 @@
 >
 > **前置阅读**：[02-ChatClient 与对话模型](../00-基础与核心/02-ChatClient与对话模型.md)。
 
----
 
 ## 1. Advisor 是 Spring AI 的核心架构模式
 
@@ -55,7 +54,6 @@ Advisor 是 Spring AI 中的**拦截器接口**，允许你在 LLM 调用前后�
 - **短路调用**：阻止请求到达 LLM，直接返回结果（如缓存命中）
 - **添加副作用**：记录日志、发送指标、更新状态
 
----
 
 ## 2. Advisor 接口与执行链
 
@@ -234,7 +232,6 @@ graph TB
     style CORE fill:#fff9c4
 ```
 
----
 
 ## 3. Advisor 顺序（Order）
 
@@ -326,7 +323,6 @@ public class LoggingAdvisor implements CallAdvisor {
 - **误区二：短路只影响本 Advisor**。短路（不调 `chain.nextCall()` 直接返回）会把洋葱从中剪断——排在被短路 Advisor **内层**的所有 Advisor 的前置与后置逻辑都不会执行。因此"必须收尾"的逻辑（审计落库、指标上报）应放外层（小 Order），而不是指望内层 Advisor 的后置段总能跑到。
 - **误区三：从旧博客抄 1.x 签名**。`adviseRequest`、`chain.next()`、`AdvisedRequest`、单参 `before(...)`/`after(...)` 都是 1.x 形态，2.0.0 编译不过；2.0 的责任链调用点是 `chain.nextCall(...)`/`chain.nextStream(...)`，before/after（BaseAdvisor 路线）是双参。§2.1 与 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory] 是核对基准。
 
----
 
 ## 4. 内置 Advisor 全览
 
@@ -513,7 +509,6 @@ String answer = client.prompt()
 
 **短路的实现原理**（若要自研）：不调用 `chain.nextCall()`，直接返回一个手工构造的 `ChatClientResponse`——真实姿势是用 `ChatClientResponse.builder().chatResponse(...)`（没有 `.from(request).content(...)` 这套虚构方法），构造 `ChatResponse` 需要一个 `Generation`，见 §5.4 的响应重建示例。
 
----
 
 ## 5. 自定义 Advisor：完整实现
 
@@ -809,7 +804,6 @@ public class MaskingAdvisor implements CallAdvisor {
 }
 ```
 
----
 
 ## 6. 组合使用多个 Advisor
 
@@ -908,7 +902,6 @@ sequenceDiagram
     C-->>U: "ORD-001 已发货..."
 ```
 
----
 
 ## 7. Advisor 与 Spring MVC Interceptor/Filter 的对比
 
@@ -987,7 +980,6 @@ graph LR
 
 > **想深入？→ [教程 04-企业级架构主干/02-全链路可观测性]**：如何将 Filter、Interceptor 和 Advisor 的可观测数据统一关联到一个 Trace 链路。
 
----
 
 ## 8. 适用场景与不适用场景
 
@@ -1007,7 +999,6 @@ graph LR
 - 一次性的定制逻辑（Advisor 是可复用的横切关注点，不是一次性代码）
 - 复杂的业务流程编排（Agent 的工作流编排应该用专门的 Agent 框架，而非 Advisor）
 
----
 
 ## 9. 本章总结
 
@@ -1023,7 +1014,6 @@ graph LR
 | **短路调用** | `adviseCall/adviseStream` 阶段不调用 `chain.nextCall()` 直接返回结果（如缓存命中） |
 | **vs Filter/Interceptor** | Advisor 作用于 LLM 调用链，Filter/Interceptor 作用于 HTTP 请求链——各司其职 |
 
----
 
 ## 10. 合上书自测
 
@@ -1033,7 +1023,6 @@ graph LR
 4. `MessageChatMemoryAdvisor` 的 Builder 有哪三个方法？默认 Order 是多少？（§4.2——`order`/`scheduler`/`build`；`HIGHEST_PRECEDENCE+200`）
 5. 缓存 Advisor（Order=-100）短路命中时，Order=50 的日志 Advisor 的"记录 LLM 输出"还会执行吗？为什么？（§3.4——不会，短路剪断了洋葱，内层前后置都不执行）
 
----
 
 > **想深入？→ [教程 00-基础与核心/02-ChatClient与对话模型]**：回顾 ChatClient 的完整 API，理解 Advisor 如何嵌入到 ChatClient 的调用流程中。
 > **想深入？→ [教程 04-企业级架构主干/02-全链路可观测性]**：将 Advisor 与 Filter、Interceptor 的可观测数据统一到一条 Trace 链路。

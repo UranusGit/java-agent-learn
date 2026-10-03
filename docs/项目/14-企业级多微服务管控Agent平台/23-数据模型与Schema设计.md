@@ -4,7 +4,6 @@
 >
 > **铁律 0**：代码/SQL 与迭代一致；无虚构 API。
 
----
 
 ## 一、数据模型总览（ER）
 
@@ -54,7 +53,6 @@ erDiagram
 - [ ] 能对照 ER 图说出六大实体（tenant/conversation/agent_event/tool_registry/chat_memory/tool_audit/agent_definition）间的关系，以及"agent_event 属 conversation/事件溯源"、"tool_audit 可被 conversation 追踪"
 - [ ] ER 关系与 §二 DDL（外键/trace_id）一致，无自相矛盾
 
----
 
 ## 二、核心表设计
 
@@ -137,7 +135,6 @@ CREATE TABLE agent_definition (
 
 失败排查：①外键失败→引用表先建或字段类型不符；②幂等失效→唯一约束未建；③字段漂移→DDL 与迭代正文 SQL 不一致，以本文为统一基线回告。
 
----
 
 ## 三、索引策略
 
@@ -157,7 +154,6 @@ CREATE TABLE agent_definition (
 - [ ] 能说清六类索引的"表 + 索引 + 理由"（尤其 `agent_event(session_id,seq)` 支撑回放顺序+幂等、`tool_audit(trace_id)` 支撑回放/合规查询）
 - [ ] 向量表（PgVector）过滤与全文检索 GIN 索引实现了 06/15 的租户+版本过滤与关键词检索
 
----
 
 ## 四、数据生命周期
 
@@ -182,7 +178,6 @@ stateDiagram-v2
 - [ ] 热→温→冷→删除/被遗忘权的状态迁移与 §四 stateDiagram 一致，且留存天数与 08 GDPR（审计 180 天、被遗忘权级联清空）口径一致
 - [ ] 被遗忘权删除范围（会话/记忆/审计级联）与 08 §4 留存删除语义一致
 
----
 
 ## 五、全篇回归验证
 
@@ -201,7 +196,6 @@ stateDiagram-v2
 
 失败排查：①迁移失败/外键缺→迁移脚本顺序与引用；②幂等失效→唯一约束未建；③查询慢→`(session_id,seq)` 索引未命中。
 
----
 
 ## 六、验收对照
 

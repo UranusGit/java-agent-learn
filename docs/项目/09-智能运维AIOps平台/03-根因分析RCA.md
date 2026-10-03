@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/02-全链路可观测性 全篇]、[教程 00-基础与核心/09-多Agent协作]、[教程 08-架构师进阶/01-高级RAG与AgenticRAG §Agentic 检索]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 四问
 
@@ -249,7 +248,6 @@ grep "RCA|triage" 应用日志
 
 失败排查：`incident 不存在` → 步骤 ② sed 提取到多个 id 或簇台账为空（重启后内存清零，重跑 ①）；focus=unknown → 告警 labels 缺 `service`（回查 ① 的 curl 材料）。
 
----
 
 ### 步骤 2：指标链路（数据 record + 合成时序 + Z-Score + @Tool 工具面）
 
@@ -466,7 +464,6 @@ curl -s "http://localhost:8081/demo09/rca/drill/anomalies?service=order-db&metri
 
 失败排查：返回 `[]` → 检测阈值分支漏抄（`> 3 * std`）或合成时序常量不一致（`POINTS`/`SPIKE`）；404 → 演练端点没进替换块或 `@GetMapping` 路径拼写错。
 
----
 
 ### 步骤 3：Trace 与日志链路（两 record + 两客户端 + 工具面追加）
 
@@ -627,7 +624,6 @@ curl -s "http://localhost:8081/demo09/rca/drill/logs?keyword=order-db"
 
 失败排查：trace 返回空 → `SAMPLE_TRACE` 常量没随类落盘；logs 返回 3 条 → 过滤条件漏写（`contains` 两分支只写了一支）。
 
----
 
 ### 步骤 4：证据编排与确定性排序（zip 四路 + Ranker）
 
@@ -834,7 +830,6 @@ grep "RCA|" 应用日志
 
 失败排查：只有 triage 没有 ranked → `Mono.zip` 某一路抛错（四路 `fromCallable` 里任一 NPE 会让整链空转——回查构造器注入是否漏参）；confidence 恒 0.1 → score 未累积（三段 merge 循环漏抄一段）。
 
----
 
 ### 步骤 5：LLM 叙事摘要 + 报告台账（Supervisor 收口）
 
@@ -1014,7 +1009,6 @@ grep "RCA|summary-fallback" 应用日志
 
 失败排查：report 404 → run 没跑完就查（LLM 调用秒级延迟，看 `RCA|ranked` 后是否有 brief 落账）或 `doOnNext` 落账段漏抄；rootCauses 全 null → 提示词字段名没按 camelCase 逐字写；连回退都没有 → `onErrorResume` 放在了 `subscribeOn` 之前被吞。
 
----
 
 ### 步骤 6：验收矩阵与全篇回归
 

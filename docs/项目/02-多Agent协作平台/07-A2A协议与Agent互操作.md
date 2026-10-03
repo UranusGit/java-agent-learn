@@ -12,7 +12,6 @@
 >
 > **关联锚点**：[前沿 00-A2A协议](../../前沿/00-A2A协议.md)（协议调研与规范细节）、[教程 02-SpringAI核心机制/07-MCP协议](../../教程/02-SpringAI核心机制/07-MCP协议.md)、[教程 04-企业级架构主干/11-安全与权限控制](../../教程/04-企业级架构主干/11-安全与权限控制.md)、[附录 08-Agent安全深度](../../附录/08-Agent安全深度/)（DLP 专题）。
 
----
 
 ## 1. 四问
 
@@ -27,7 +26,6 @@
 
 04 篇结束时：`AgentRouter` 五维评分路由 + 审批节点 `BLOCKED` 挂起（`/demo02/tasks/{taskId}/approve` 三决策）全部就位。本篇做三件事：**让远端 Agent 以 `remote:` 前缀注册进同一个注册中心**（路由引擎对本地/远端同权评分，DagEngine 只加一个通道分流）；**把"远端 Agent 反问"映射到 04 篇审批网关**（`input_required` = 意图已定、执行未发生 = BLOCKED，零新机制）；**给所有出站流量加一道信任边界**。06 篇的重试/补偿/断点续跑与远端委托正交——远端节点 FAILED 照样走既有的失败三级化。
 
----
 
 ## 2. 目标与量化验收
 
@@ -42,7 +40,6 @@
 
 **本篇明确不做**：A2A 推送通知（Webhook 回调）、跨组织分布式事务（远端失败只置节点 FAILED，不做跨组织 Saga）、目录联邦（多组织目录互相转发）、mTLS/OAuth2 与定时抓取（§8 生产态升级）。
 
----
 
 ## 3. A2A 三分钟速览与本篇建成的结构总览
 
@@ -170,7 +167,6 @@ demo.demo02/
 
 > `partner/legal/` 是 00 篇 §7 结构树之外的本篇新增顶层子域——它是"外部组织的 Agent 在学习态的替身"，与 `service/a2a/`（平台的互操作能力）是两个不同"组织"的代码，互相零 import、只走 HTTP，这正是跨组织互操作的教学边界。
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -359,7 +355,6 @@ curl -s -N -X POST http://localhost:8081/demo02/partner/legal/a2a/tasks/sendSubs
 
 失败排查：404 → 替身 Controller 没被扫到（启动类是否在 `demo.demo02` 包根）；SSE 无输出 → `produces = TEXT_EVENT_STREAM` 漏标；JSON 解析报错 → 请求体与 `DelegateRequest` 嵌套结构不一致（逐层核对 parts）。
 
----
 
 ### 步骤 2：远端发现——目录抓取，remote: 注册进同一注册中心
 
@@ -557,7 +552,6 @@ curl -s http://localhost:8081/demo02/agents | grep -o 'remote:legal-agent' | hea
 
 失败排查：refresh 返回 `"registered":[]` → yaml `a2a.partner-cards` 没绑定（先 `curl -s http://localhost:8081/actuator/env | grep -o partner-cards`）；注册了但 `compliance` 能力没进候选 → 卡片 `skills[].tags` 写漏（步骤 4 路由命中的前提）。
 
----
 
 ### 步骤 3：委托客户端——A2aClient 与帧归一化
 
@@ -784,7 +778,6 @@ curl -s -N -X POST http://localhost:8081/demo02/a2a/delegate \
 
 失败排查：500 且日志 `Agent not found` → 没先 refresh（`remote:legal-agent` 不在卡仓）；连上挂住不结束 → `takeUntil` 条件漏了 `INPUT_REQUIRED`（反问后流不终止）；帧内容原样是 JSON 字符串而非解析结果 → `parser::parse` 没接到 `map` 链。
 
----
 
 ### 步骤 4：接入编排——执行通道分流与反问续跑
 
@@ -1051,7 +1044,6 @@ curl -s http://localhost:8081/demo02/tasks/<taskId> | grep -c '审核意见：�
 
 失败排查：BLOCKED 后审批提交返回 `unknown_request` → taskId 不对（先查 `/demo02/approvals/pending`）；APPROVE 后任务悬挂不收敛 → `requestHumanInput` 的续跑分支漏了 `translate` 递归（artifact 没被收集，`collectList` 永不完成）；审批时超时自动 REJECT → `agent.approval.timeout-seconds`（04 篇配置）调得太小。
 
----
 
 ### 步骤 5：信任边界——出站 scope 校验、DLP 脱敏、全量审计
 
@@ -1329,7 +1321,6 @@ curl -s http://localhost:8081/demo02/a2a/audit
 
 失败排查：inbox 显示原始手机号 → `execute` 里发出去的是 `prompt` 而非 `sanitized`（替换漏改）；越界没拦住 → `guard` 抛异常放到了委托**之后**（守卫必须在 `sendAndSubscribe` 之前）；审计为空 → 探针没走 `guard`（v5 控制器替换漏抄）。
 
----
 
 ### 步骤 6：对外发布——自家 Agent Card 与入站端点
 
@@ -1547,7 +1538,6 @@ curl -s -N -X POST http://localhost:8081/demo02/a2a/research-agent \
 
 失败排查：启动失败且日志提示 `A2A_INBOUND_TOKEN` 占位符无法解析 → 环境变量没 export（这正是"配置真实生效"的反向证据）；卡片列表为空 → `publish-agents` 没绑定或 agentId 拼写不一致；401 变 500 → `ResponseStatusException` 换成了普通 `RuntimeException`（状态语义丢失）。
 
----
 
 ### 步骤 7：冷启动冒烟收口
 
@@ -1595,7 +1585,6 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8081/demo02/a2
 
 **✅ 立即验证**：上面的冒烟序列即本步验证（1-5 全 PASS = 互操作能力在冷启动后可复现）。
 
----
 
 ## 5. MCP 与 A2A：工具桥与 Agent 桥
 
@@ -1629,7 +1618,6 @@ flowchart TB
 
 落到本篇的一个完整例子：法务 `legal-agent`（远端）内部用 MCP 挂了"合同库检索"工具——**我们只看见它的 Agent Card，看不见它的工具**；而我们平台内的 `research-agent` 若需要查合同库，有两条路：直接 MCP 接法务的工具（拿确定性检索），或 A2A 委托法务 Agent（拿"带专业判断的审核结论"）。**要数据用 MCP，要判断用 A2A**——这个口诀覆盖 90% 的选型纠结。
 
----
 
 ## 6. 验收标准（对照 §2）
 
@@ -1642,7 +1630,6 @@ flowchart TB
 | 5 | 能力发布 | agent-card 仅白名单 Agent；入站 401/SSE 两态正确 | 步骤 6 |
 | 6 | 部署形态 | 单 jar 单进程、8081、零新中间件；冷启动冒烟序列全 PASS | 步骤 7 |
 
----
 
 ## 7. 已知边界（学习态的诚实清单）
 
@@ -1655,7 +1642,6 @@ flowchart TB
 5. **scope 拒绝 = 节点 FAILED，不自动降级本地 Agent**——降级链（远端拒绝回退本地候选）是 §8 生产态增强，学习态失败收敛已够观察。
 6. **全内存态**——注册中心的远端条目、卡仓、审计随进程消失；重启后 refresh 一次即重建（审计历史不可恢复，§8 换 PostgreSQL）。
 
----
 
 ## 8. 生产态升级（真实跨组织互操作，全部标注依赖）
 
@@ -1682,7 +1668,6 @@ CREATE TABLE IF NOT EXISTS a2a_call_audit (
 6. **scope 拒绝降级链**：`OutboundGuard` 拒绝后不直接 FAILED，而是回到 `AgentRouter` 取下一个候选（本地优先）——把"跨组织"变成加分项而非单点依赖。
 7. **委托超时与熔断**：`A2aClient.exchange` 加 `.timeout(Duration)` 与失败计数熔断（远端不可用时快速失败，防止编排节点悬挂到审批超时）。
 
----
 
 ## 9. ADR 演进决策
 
@@ -1695,7 +1680,6 @@ CREATE TABLE IF NOT EXISTS a2a_call_audit (
 
 > 编号衔接 06 篇（止于 ADR 002-17）；08 篇 ADR 002-19 继续。
 
----
 
 ## 10. 本篇代码回顾与下一篇
 

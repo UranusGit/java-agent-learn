@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 06-TraceId全链路追踪/07-管控分离微服务落地：traceId架构 §7.3]（分级采样——存储体量的第一道闸）。
 
----
 
 ## 8.1 全景：span 从产生到可查的四级流水线
 
@@ -291,6 +290,5 @@ curl -s "http://localhost:8080/trace-api/$TID" | python3 -m json.tool | head -20
 
 下一关 [教程 06-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮]：**使用运营**——存起来的 traceId 怎么"用出价值"：告警（SLO/错误预算）、容量规划、按租户成本归因、评估飞轮与治理看板。
 
----
 
 **实证基线**：路线 A 四键按 4.1.0 现名 `management.tracing.export.zipkin.{endpoint,connect-timeout,read-timeout,encoding}` 实证（`spring-boot-zipkin` 4.1.0 配置元数据；旧名 `management.zipkin.tracing.*` 系 3.2.0 起 error 级废弃，yaml 已随 ★ 注释修正）；`management.opentelemetry.tracing.export.{otlp.endpoint,otlp.compression,max-queue-size,max-batch-size,schedule-delay,timeout}`、`...limits.max-attributes`、`...sampler`（默认 parent-based-trace-id-ratio）出自 `spring-boot-micrometer-tracing-opentelemetry` 4.1.0 配置元数据（旧 `management.otlp.tracing.*` / `management.tracing.opentelemetry.export.*` 前缀均为 4.0.0 起 error 级废弃）；`micrometer-tracing-bridge-otel` 坐标经 micrometer-tracing-bom 1.7.0 核实、本机未下载 jar（需引入依赖后 javap 实证）；Zipkin REST `/api/v2/trace/{id}`、`/api/v2/traces` 为该工具公开 API 契约；ClickHouse DDL 与 Collector 配置显式标注教学示意/查阅官方文档。

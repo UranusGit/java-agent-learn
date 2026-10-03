@@ -6,7 +6,6 @@
 >
 > **读者画像**：已经能用 `ChatClient` 写出基本的 Prompt，但希望系统掌握 Prompt 设计方法论、提升输出质量与稳定性的开发者。
 
----
 
 ## 1. Prompt 设计模式的分类体系
 
@@ -40,7 +39,6 @@ graph TB
     style ITER fill:#ffe0b2
 ```
 
----
 
 ## 2. Zero-shot 与 Few-shot
 
@@ -116,7 +114,6 @@ graph LR
 2. **均衡性**：每个类别的示例数量大致相同，避免模型偏向多数类。
 3. **顺序敏感性**：GPT/Claude 对最后几个示例更敏感，把最典型的放最后。
 
----
 
 ## 3. Chain-of-Thought（CoT）
 
@@ -193,7 +190,6 @@ graph TB
     style NOCOT fill:#bbdefb
 ```
 
----
 
 ## 4. Self-Consistency（多路投票）
 
@@ -262,7 +258,6 @@ private String extractAndVote(List<String> answers) {
 
 **关键洞察**：如果可以并行调用，延迟不会线性增加——只有成本增加。
 
----
 
 ## 5. ReAct 模式（Reasoning + Acting）
 
@@ -361,7 +356,6 @@ String reactSystemPrompt = """
     """;
 ```
 
----
 
 ## 6. Plan-and-Execute（先规划后执行）
 
@@ -430,7 +424,6 @@ public Mono<String> planAndExecute(String task) {
 }
 ```
 
----
 
 ## 7. Self-Critique（自我批评与精炼）
 
@@ -486,7 +479,6 @@ public Mono<String> iterativeRefine(String task, int maxRounds) {
 }
 ```
 
----
 
 ## 8. Prompt 设计的通用原则
 
@@ -555,7 +547,6 @@ String highQualityPrompt = """
     """;
 ```
 
----
 
 ## 9. 总结
 

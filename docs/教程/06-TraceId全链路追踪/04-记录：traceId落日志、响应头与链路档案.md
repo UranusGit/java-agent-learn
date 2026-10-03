@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 00-基础与核心/03-工具调用]。
 
----
 
 ## 4.1 通道一：traceId 回写响应头
 
@@ -273,6 +272,5 @@ graph LR
 4. 档案里 `userMessage` 为什么存摘要不存全文？这与哪条留存红线呼应？
 5. `record()` 里读 span 拿到 `no-trace` 的可能原因是什么？两种修法分别是什么？
 
----
 
 **实证基线**（javap / 配置元数据）：`Tracer.getBaggage(String)` 返回 `Baggage`（可 null），`BaggageView.get()` 返回 String；`management.tracing.*` 与 `management.zipkin.tracing.export.enabled` 键真实；本关未引入任何未实证 API。

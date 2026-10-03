@@ -5,7 +5,6 @@
 > **API 口径**：Spring Boot **4.1.0**（本地仓库 jar javap/字节码实证，全部签名见表内标注）；Java 21。
 > **读者前置**：会用 Spring Boot 写业务（`@Bean`、`@Configuration`、配置文件），不需要任何"框架开发者"经验。
 
----
 
 ## 1. 从零说起：SDK 的消费者到底痛在哪
 

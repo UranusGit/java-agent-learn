@@ -8,7 +8,6 @@
 >
 > **实验环境**：为不动 demo01 主体，服务 B 用**同一个 demo01 工程的第二个 Controller** 模拟（`/backend/time` 端点），"跨服务"先在同一进程内验证 header 行为；07 关再真正拆成两个进程。这样你只需要跑一个应用就能完成本关全部实验。
 
----
 
 ## 5.1 传播原理：谁负责塞 header
 
@@ -233,6 +232,5 @@ graph TD
 4. B 侧首个 server span 的 `parentId` 等于谁？`traceparent` 的哪一段就是它？
 5. 调用不可信的第三方时，baggage 该怎么处理？为什么不能整头透传？
 
----
 
 **实证基线**（javap / 配置元数据）：`management.tracing.propagation.{type,consume,produce}`（默认 W3C/B3 族）与 `management.tracing.baggage.remote-fields` 键真实；WebClient 传播依赖自动装配 Builder（Spring Boot 4.1 `WebClientAutoConfiguration` 体系）；`traceparent` 报文格式为 W3C 规范内容（链接见正文）。

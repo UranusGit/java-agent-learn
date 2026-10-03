@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 04-企业级架构主干/00-管控分离架构]、[附录 06-企业级架构模式]。
 
----
 
 ## 7.1 拓扑与 span 树：先画目标图
 
@@ -217,6 +216,5 @@ flowchart TD
 
 下一关 [教程 06-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查]：**存储工程**——span 数据落到哪（后端选型）、怎么建模（traceId 索引 vs 标签索引）、怎么查（查询路径与 TTL）；随后 [教程 06-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮]（使用运营）与 [教程 06-TraceId全链路追踪/10-综合实战：工业巡检Agent的traceId闭环]（综合实战收官）。
 
----
 
 **实证基线**：本关新增 API 仅网关过滤器（03/04 关已实证设施复用）；`resolveTenantFromToken` 显式标注概念代码；采样/传播配置键出处同 01/05 关。本关新增规格块逐条复核：`WebFilter.filter(ServerWebExchange, WebFilterChain)` / `WebFilterChain.filter(ServerWebExchange)`（spring-web 7.0.8 javap）、`@Order` 唯一 `int value()`（spring-core 7.0.8 javap）、`Tracer.createBaggageInScope(String,String)` 返回 `BaggageInScope extends BaggageView, Closeable` 与 `TraceContext.traceId/parentId/spanId/sampled`（micrometer-tracing 1.7.0 javap）、propagation 三键及其默认值（spring-boot-micrometer-tracing 4.1.0 配置元数据）。

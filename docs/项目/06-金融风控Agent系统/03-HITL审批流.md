@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 全篇]、[教程 08-架构师进阶/06-长任务持久化与中断恢复 §Checkpoint]；工具与装饰器 API 以 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API] 为准（本地 jar javap 实证）」
 
----
 
 ## 1. 需求与上一版痛点（四问）
 
@@ -246,7 +245,6 @@ curl http://localhost:8081/demo06/approvals
 
 失败排查：404 → 启动类不在 `demo.demo06` 包根（组件扫描没盖住 controller 包）。
 
----
 
 ### 步骤 2：终审动作工具化（先看"无闸门"的裸奔）
 
@@ -407,7 +405,6 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 
 > 这一条 `status=RESPONSE` 就是 v2 痛点的代码级暴露：**终审提交没有任何强制人工环节**。下一步装闸门。
 
----
 
 ### 步骤 3：审批闸门（挂起）——装饰器拦截
 
@@ -822,7 +819,6 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 
 失败排查：① 返回 RESPONSE 且含 SUBMITTED → 装饰器没接管（核对 `humanApprovalToolManager` Bean 是否加了、重启是否做了）；③ 出现新 approvalId → `findByApplicationId` 的 max(createdAt) 过滤写错。
 
----
 
 ### 步骤 4：审批决定（批准放行 / 拒绝封死）
 
@@ -1071,7 +1067,6 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 
 失败排查：③ 出现新 PENDING_APPROVAL → `statusFor` 查错申请编号（`FinalDecisionArgs` 的 applicationId 字段名与 LLM 实际传参不一致）；⑤ 仍挂起 → APPROVED 分支放行注释写错位置（必须落到 switch 的 APPROVED 分支，由 delegate 执行）；② decision 拼写错 → 500 且日志 IllegalArgumentException（白名单只有 APPROVE/REJECT）。
 
----
 
 ### 步骤 5：挂起超时惰性过期（失败安全）
 
@@ -1196,7 +1191,6 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 
 > 验证完成后把 `pending-ttl` 改回 `PT72H` 再进 04 篇（演示加速值不带入下一篇）。
 
----
 
 ## 4. 验收标准（v3 收口）
 

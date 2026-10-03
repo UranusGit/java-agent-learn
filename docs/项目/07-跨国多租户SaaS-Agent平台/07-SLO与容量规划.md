@@ -15,7 +15,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/13-部署与运维 §容量规划]、[教程 04-企业级架构主干/10-容错与弹性设计]、[教程 08-架构师进阶/04-Agent性能优化]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 四问
 
@@ -113,7 +112,6 @@ demo/demo07
 
 > **为什么 slo 域没有 config 子包**：全部类用 `@Service`/`@Component`/`@RestController` 组件扫描装配即可，没有自定义 Bean 装配需求——config 按需才建（能晚则晚，同 03 篇 quota / 05 篇 billing 的裁定）。`@EnableScheduling` 直接标在调度类上，不为它单开配置类。
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -335,7 +333,6 @@ curl -s "http://localhost:8081/actuator/metrics/sli.stream?tag=phase:broken"
 
 失败排查：`sli.availability` 404 → SliMeter 没被扫到（启动类在 `demo.demo07` 包根？）；对话后仍 0 → `doFinally` 的 SLI 收尾块漏抄（回查「本步新增」三处）。
 
----
 
 ### 步骤 2：活跃连接 Gauge——容量第一维的指标出口
 
@@ -542,7 +539,6 @@ curl -s "http://localhost:8081/actuator/metrics/sse.connections.active" | grep -
 
 失败排查：流进行中仍 0 → `doOnSubscribe` 的 inc 漏抄；流结束后不回落 → `doFinally` 首行 dec 漏抄（这就是生产事故里的连接泄漏形态，趁学习态养成"inc/dec 同点对称"的肌肉记忆）。
 
----
 
 ### 步骤 3：错误预算——燃烧率双窗口评估器 + 分钟调度
 
@@ -714,7 +710,6 @@ grep "slo.budget.evaluated" logs/application.log | tail -2
 
 失败排查：日志无行 → `@EnableScheduling` 漏标（调度根本没启动）；日志文件路径不同 → 用应用控制台直接看，或 `grep -r "slo.budget" /path/to/logs/`。
 
----
 
 ### 步骤 4：SLO 出口端点——预算视图 / 演练注入 / 复位
 
@@ -828,7 +823,6 @@ curl -s "http://localhost:8081/actuator/metrics/sli.availability?tag=outcome:fai
 
 失败排查：drill 后 `frozen` 仍 false → drill 里首个基线 `evaluate()` 漏抄（差分无基点，燃烧率恒 0）；`burn1h` 巨大但 `frozen` false → 判冻行漏抄（回查 `evaluate` 的 `frozen = ...`）。
 
----
 
 ### 步骤 5：预算 = 发布许可证——BudgetGate 织入灰度推进
 
@@ -977,7 +971,6 @@ curl -s -o /dev/null -w "advance=%{http_code}\n" -X POST "http://localhost:8081/
 
 失败排查：drill 后 advance 仍 200 → 织入行漏抄（回查 `advance` 首行）；409 但响应体非 RELEASE_FROZEN → 命中了别的 409（对账冻结 05 篇 `BILLING_FROZEN` 也走 409——看 code 字段区分）。
 
----
 
 ### 步骤 6：验收收口（冒烟 + 人工核对清单）
 
@@ -1029,7 +1022,6 @@ echo "预期：availability=1.0 / ttft COUNT=1.0 / broken=1.0 / frozen:true → 
 
 失败排查：`broken=0` → `--max-time` 太长流已自然完成（调到 1 秒重试）；`frozen:true` 但 `advance=200` → 门禁织入位置错了（是否织在了 controller 而漏了 service？回查步骤 5）。
 
----
 
 ## 5. 容量规划：SSE 长连接的三维模型
 

@@ -6,7 +6,6 @@
 > **铁律 0**：涉及 Spring AI 2.0 API 的决策均以 [附录 05-SpringAI2-API基准] 与本地 jar `javap` 实证为准。
 > **落地形态备注（读全部 ADR 前必读）**：本项目实践采用**单工程学习态**（[00 §7]）——全部代码在**一个包 `demo.demo`** 内：启动类 `ApplicationDemo00` 放包根、**单应用、端口 8081、单 profile `demo00`**（`application-demo00.yaml`，profile 名与文件名逐字自洽）、REST 路由统一前缀 `/demo00/**`；包内传统分层 `controller/` + `service/` + `config/`（另按需 `tool/`、`rag/`、`model/` 专属子包），`@RestController` 类一律命名 `XxxController`，**service 单实现直接写真实业务类、不建 interface+impl**。本项目从最小 Demo 到数据飞轮始终是单体单模块，**无"服务间调用"叙述**——个别 ADR 备选中出现的"独立服务/独立部署"均为**生产态演进蓝图**（如 ADR-4 的"记忆读写下沉独立服务"），学习态一律落在本包内。**学习态 vs 生产态对照**：凡决策涉及 Redis / PGVector / MySQL 等真实中间件处，学习态一律**内存实现先行**（零中间件跑通链路），生产态才换真实组件（需在 pom.xml 添加依赖，完整对照见各条详解的「落地形态」行）。ADR 的决策逻辑（上下文/备选/取舍）在两种形态下完全一致，差异只在物理承载——每条详解不再逐条重复此总则。
 
----
 
 ## 1. 为什么需要 ADR
 
@@ -158,7 +157,6 @@ flowchart LR
 - **决策与取舍**：B。分桶用 `Math.floorMod` 而非裸 `%`：`hashCode()` 可能为负，裸 `%` 结果随之为负，`< grayPercent` 判定整体错位——`floorMod` 保证结果恒在 [0, 100)（与项目 05 灰度分桶 ADR 的坑位结论一致）。哈希分流保证「同一会话稳定同版本」（对比实验有效）；无按人群分流能力（需要时升级为带用户标签的分流器）。回滚 = `grayPercent` 调 0，配置生效、不发版。
 - **后果与可回滚性**：高（这是本决策的核心收益）。**落地形态**：`PromptRegistry` 在 `demo/demo00/service/` 单应用内直接注入，`grayPercent` 等参数走 `application-demo00.yaml`；学习态/生产态零差异（生产态仅配置中心替换 yaml 热更新，需按 [00 §10] 生产态小节引入）。
 
----
 
 ### 3.5 本节核对（12 条详解质量）
 

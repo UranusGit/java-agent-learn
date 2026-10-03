@@ -8,7 +8,6 @@
 >
 > 「遇到阻塞？→ [教程 02-SpringAI核心机制/07-MCP协议 §Streamable HTTP 与 OAuth]、[附录 05-SpringAI2-API基准 §MCP 真实坐标]、[前沿 04-MCP生态全景 §供应链安全]」
 
----
 
 ## 1. 四问
 
@@ -100,7 +99,6 @@ demo.demo08
 
 > 双层落位说明：①`mcp/` 是第二层语义域聚合目录——四个类都是"协议接入"语义域的非固定后缀角色类（Provider=目录与回调的生产者、Policy=能力策略、Connections=连接层、ProxyTool=代理工具），目录名=语义域、目录内禁携固定后缀词；本篇**不建 `service/` 新类**——门面的编排主体就是 `AgentScopedToolProvider`（生产者角色），Controller 直引它，与 00·§3.1 终态树一致。②`controller/` 第一层固定后缀目录，类名结尾与目录逐字对应；端点统一 `/demo08/mcp/**` 前缀。③跨功能目录引用一律显式 import（每步代码块给齐）。④本篇**零新依赖、零新配置**——MCP starter、OAuth 资源服务器、`spring.ai.mcp.client.*` 连接配置全部属生产态（§6），学习态代码只消费既有依赖（能晚则晚）。
 
----
 
 ## 5. 步骤流（抄一步、跑一步）
 
@@ -281,7 +279,6 @@ curl -s -o /dev/null -w "%{http_code}\n" "$GW/demo08/mcp/tools/list"
 
 失败排查：目录为空 → 前置条件的两条上线流水线没跑（`GET /demo08/admission/tools` 核对两工具 status 是否 LIVE）；404 → Controller 没被扫到（启动类是否在 `demo.demo08` 包根）；`CatalogEntry` 编译错 → 嵌套 record 的 import 写全 `AgentScopedToolProvider.CatalogEntry`。
 
----
 
 ### 步骤 2：粗粒度授权（每 Agent 目录差异化）
 
@@ -327,7 +324,6 @@ curl -s "$GW/demo08/mcp/tools/list" -H "X-Agent-Id: ops-agent" | grep -c web-sea
 
 失败排查：lab-agent 仍看到 web-search → `authorizationAllows` 没接进 `catalogFor` 的过滤链（检查第二个 `.filter`）；两个身份目录相同且都只有一条 → web-search 的 rating 不是 C（`GET /demo08/admission/tools/web-search` 核对——C 是步骤 2 前置上线时 approve 写入的）。
 
----
 
 ### 步骤 3：高级能力默认拒绝（Sampling/Elicitation + 字段 DLP）
 
@@ -443,7 +439,6 @@ curl -s -X POST "$GW/demo08/mcp/capability" -H "Content-Type: application/json" 
 
 失败排查：①白名单内也拒绝 → serverName 拼写与 `SAMPLING_WHITELIST` 不一致（逐字匹配）；②`rejectedFields` 为空但字段含密码 → `fieldAllowed` 的大小写归一漏了（检查 `toLowerCase(Locale.ROOT)`）；③未知能力返回 true → switch 漏了 `default` 分支。
 
----
 
 ### 步骤 4：调用侧——网关代理工具与连接层（写侧闭环）
 
@@ -803,7 +798,6 @@ curl -s "$GW/demo08/audit/events" | grep -o '"sessionId":"mcp-00[0-9]","agentId"
 
 失败排查：① 报「工具未登记」→ 登记表 uri 丢失（`goLive` 没跑，前置条件重做）；② 返回 200 而非 403 → `toolsFor` 的授权过滤失效（回步骤 2 验证 ①）；④ 台账空 → `auditSink.emit` 调用点漏抄（检查 STARTED 与 done 两处）。
 
----
 
 ### 步骤 5：v3 全链验收（双面门面的可重复回归矩阵）
 

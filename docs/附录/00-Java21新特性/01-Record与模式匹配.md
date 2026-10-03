@@ -6,7 +6,6 @@
 >
 > **读者画像**：有 Java 基础，想了解新特性如何让 Agent 代码更简洁、更安全的开发者。
 
----
 
 ## 1. Record：不可变数据载体的革命
 
@@ -133,7 +132,6 @@ public record AgentDecision(
 | 添加静态字段/方法 | 支持 | 可以添加 static 成员 |
 | 添加实例方法 | 支持 | 可以添加自定义方法 |
 
----
 
 ## 2. Pattern Matching：类型安全的解构
 
@@ -209,7 +207,6 @@ graph TB
     style 解构流程 fill:#e3f2fd
 ```
 
----
 
 ## 3. Switch 表达式：更强大的分支控制
 
@@ -326,7 +323,6 @@ public String describeState(AgentState state) {
 }
 ```
 
----
 
 ## 4. 实战：完整的 Agent 领域模型
 
@@ -426,7 +422,6 @@ public class AgentController {
 }
 ```
 
----
 
 ## 5. Record 与 JSON 序列化的注意事项
 
@@ -473,7 +468,6 @@ public record ChatSession(
 }
 ```
 
----
 
 ## 6. 与传统 POJO 的对比
 
@@ -512,7 +506,6 @@ graph TB
 
 **选型建议**：Agent 系统中的 DTO、VO、领域事件、结构化输出模型——优先用 Record。需要复杂继承体系或 JPA Entity 时，用传统类。
 
----
 
 ## 7. 总结
 
@@ -524,7 +517,6 @@ Java 21 的 Record、Pattern Matching 和 Switch 表达式三者协同，为 Age
 
 这三者的组合不是"语法糖"——它们改变了 Agent 领域模型的设计方式。在结构化输出（教程 02-SpringAI核心机制/04-结构化输出）、状态管理（教程 02-SpringAI核心机制/02-Agent状态管理）、多 Agent 协作（教程 00-基础与核心/09-多Agent协作）中，Record + Pattern Matching 都是代码简洁性和类型安全性的基石。
 
----
 
 ### 合上书自测
 

@@ -10,7 +10,6 @@
 >
 > **铁律 0 实证注记**（本地 2.0.0 jar / sources jar 实证，基准 [附录 05-01] 与 `scripts/api-baseline-spring-ai-2.0.0.md` §11/§23/§27）：① 客户端 Streamable HTTP 键结构 `spring.ai.mcp.client.streamable-http.connections.<name>.{url, endpoint}`（`StreamableHttpHttpClientTransportAutoConfiguration` 源码实证，`endpoint` 默认 `/mcp`）；② `McpClientAutoConfiguration.mcpSyncClients` 在 **Bean 创建期**调用 `client.initialize()`，受 `spring.ai.mcp.client.initialized`（默认 true）控制（源码实证）——步骤 1 据此演化握手时点；③ `McpSyncClient.initialize()` 为 public、返回 `InitializeResult`（javap 实证）；④ `WebClientStreamableHttpTransport` 实存于 `mcp-spring-webflux`（jar tf 实证）但 2.0.0 无对应自动配置，学习态走 starter 自带的 httpclient 传输；⑤ Spring Security 7.1 的 `NimbusReactiveJwtDecoder.withIssuerLocation(String)` 真实、**无 `withIssuerUri`**（基准 §27 实证）——仅在生产态小节引用。
 
----
 
 ## 1. 四问
 
@@ -96,7 +95,6 @@ src/main/resources/
 
 > `ApplicationDemo03`、连接池、注册中心、审计、自建 Server 面（`/demo03/mcp`）均为 01-03 篇既有，本篇只消费不重建。
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -1126,7 +1124,6 @@ grep -c "领取新 token" /tmp/demo03.log
 
 > **定位回顾**：本篇把网关推到"协议现行 + 授权完整"：client 面接通 Streamable HTTP（自环即可验证现行协议全部语义），OAuth 2.1 三重身份以教学替身完整承载并可量化验收。下一站 [06-工具市场与计费](06-工具市场与计费.md)——在可信的工具入口之上叠商业层。
 
----
 
 ## 8. 总结
 

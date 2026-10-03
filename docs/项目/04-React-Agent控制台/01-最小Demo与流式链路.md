@@ -66,7 +66,6 @@ flowchart LR
 
 **一问自查**：为什么 POST 不直接把回答流回来，而要先返回一个 runId？（答不上 → 往下读 §1 第一段：连接的三个死穴。）
 
----
 
 ## 1. 四问（首迭代豁免）
 
@@ -212,7 +211,6 @@ Netty started on port 8081
 
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo04` 与文件名 `application-demo04.yaml` 是否逐字一致；Redis 连接报错 → 检查容器与 `.env` 占位。
 
----
 
 ### 步骤 2：契约菜单一次定盘——mvn compile 看到 BUILD SUCCESS（进度 2/3）
 
@@ -499,7 +497,6 @@ mvn compile
 
 失败排查：`AgentEvent` 相关报"找不到符号" → 哪个 record 忘了 `implements AgentEvent`；`Message`/`AssistantMessage` 编译错 → spring-ai-starter-model-openai 依赖没进 pom（[00 §6.1]）。
 
----
 
 ### 步骤 3：双通道对话闭环——curl 三连看到 runId 秒回、SSE 逐帧、退单即停（进度 3/3）
 
@@ -911,7 +908,6 @@ curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 
 **生成小任务**（改一个参数，先预测再看结果）：把 `writeEnd` 里的 `Duration.ofMinutes(10)` 临时改成 `Duration.ofSeconds(20)`，重启后再点一单；等这单出完餐、再晾 20 秒，拿同一个 runId 重新订阅。先猜：还能从头重看这一单吗？——对照：订阅端只能干等，直到报 `30s 内没有接口响应`——END 落盘后流 key 靠 TTL 续命，过期即蒸发，"写入即持久"也有保质期，保质期就是这条 TTL。验完记得改回 10 分钟（04 篇会把重放窗口升级为显式契约）。
 
----
 
 > **前端不在本篇生成**：前端在项目收官（08 篇末「前端统一生成提示词」）一次性生成——本篇信封契约已写入该统一提示词的"v1 基础链路"部分。
 
@@ -971,7 +967,6 @@ curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 
 答完全部五问，你就拿到了 02 篇的门票——下一篇给这条"金鱼链路"装上记忆与真相。
 
----
 
 ## 变更史
 

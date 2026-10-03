@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 02-SpringAI核心机制/02-Agent状态管理]（状态与 Advisor 记忆机制本体）；[教程 02-SpringAI核心机制/00-ChatClient企业级全量样例 §8]（Advisor 组合与 `CONVERSATION_ID`）；高级记忆架构（三层记忆/语义 vs 情景记忆/记忆演化）见 [教程 08-架构师进阶/05-高级记忆架构]——本篇不重复其概念，专讲**持久化工程**。
 
----
 
 ## 1. 为什么记忆持久化是工业级分水岭
 
@@ -27,7 +26,6 @@
 | ChatClient/Advisor 组合写法 | [教程 02-SpringAI核心机制/00-ChatClient企业级全量样例 §8] | 只给记忆装配链 |
 | **ChatMemoryRepository 落库、round-trip、两级存储、治理** | **本篇** | 全量样例 |
 
----
 
 ## 2. 记忆接口体系：全量签名（javap 实证）
 
@@ -72,7 +70,6 @@ chatMemory(repo)        -> MessageWindowChatMemory.builder()
 
 关键推论：`ChatMemory` 门面每轮交互后调用 `saveAll(conversationId, 窗口内全部消息)`——**入参就是当前窗口快照**。这就是 §4.4 仓库实现采用"先删后插全量快照"的契约依据；你的仓库只需要忠实反映入参，窗口逻辑完全不必操心。
 
----
 
 ## 3. 铁律案例：为什么 Message 直接 JSON 序列化必炸
 
@@ -141,7 +138,6 @@ flowchart TB
 
 升级兼容一行值得展开：路线 A 的 JSON 里隐含了类的字段布局，Spring AI 升级后 `Message` 内部字段变化（1.x→2.0 已经大改过），历史数据就是定时炸弹；路线 B 的 Map 格式是你自己的契约，只要 `type`/`content`/`metadata` 三键不变，底层类怎么改都与你无关——**持久化格式与领域类型解耦**，这是所有存储设计的通用原则。
 
----
 
 ## 4. 自研 PgChatMemoryRepository：全量实现
 
@@ -435,7 +431,6 @@ public class PgChatMemoryRepository implements ChatMemoryRepository {
 
 `tenant_id`/`user_id` 从 **消息 metadata** 取（§4.6 的写入 Advisor 保证每条消息都带）——这正是 [教程 02-SpringAI核心机制/00-ChatClient企业级全量样例 §4.4] message metadata 体系的落地价值。
 
----
 
 ## 5. Redis 热窗口两级方案
 
@@ -641,7 +636,6 @@ public class TwoTierChatMemory implements ChatMemory {
 
 **一处 `block()` 的边界说明**：`add` 里的 `block()` 不会违反 §5.3 铁律，前提是 `ChatMemory`/`ChatMemoryRepository` 的调用方线程本来就不是 EventLoop——框架侧由 `MessageChatMemoryAdvisor` 的 Scheduler 保证，自研管理端走 boundedElastic。**真正要警惕的是把它挂进响应式链的 map/doOnNext**：`TwoTierChatMemory` 实现的是阻塞门面接口，它的消费者必须已经是阻塞友好线程。如果你选择直接复用 `MessageWindowChatMemory`（把 `PgChatMemoryRepository` 当仓库传入），本类可以整个去掉——它是"热层加速"的进阶件，不是必需件。
 
----
 
 ## 6. 记忆治理：窗口压缩、TTL 归档、多租户隔离
 
@@ -807,7 +801,6 @@ public void archiveIdleConversations() {
 
 第三层的校验代码加在 `PgChatMemoryRepository.saveAll` 开头即可（`resolveTenant` 返回值与会话号前缀比对，不符抛 `AccessDeniedException`）。只做组合键不做行级校验的系统，一旦某个 Advisor 把租户 context 传错（多租户 Advisor 的经典 bug），数据就静默串租户——写入时校验是最后一道闸。
 
----
 
 ## 7. 与 ChatClient 装配链的组合：完整配置
 
@@ -917,7 +910,6 @@ public class PersistenceEndToEndCheck {
 
 验证矩阵建议跑满四种形态：热层命中读、热层 miss 回源读（放开上面 `evict` 注释）、窗口裁剪后读（灌 25 条消息断言 `get().size() <= 20`）、跨实例读（本地起两个实例指向同一 PG）。任何一种失败都指向 §9 的对应误区。
 
----
 
 ## 8. 企业级治理：审计、GDPR、成本
 
@@ -1062,7 +1054,6 @@ public class MemoryCostMeter {
 
 两个口径的分工：**估算值（本类）用于预算闸门**——窗口 token 超过租户配额就触发压缩或拒写；**精确值（Usage）用于计费**——模型网关每轮返回的 `getPromptTokens()` 里天然包含记忆部分。把估算与精确的偏差率定期回算（估算 ÷ 精确），偏差稳定在 ±20% 内即可继续用估算做闸门。
 
----
 
 ## 9. 常见误区清单
 
@@ -1077,7 +1068,6 @@ public class MemoryCostMeter {
 9. **热层大 key 不设防**：长会话窗口整串 JSON 塞一个 Redis key，窗口越大 value 越大，读写延迟随之劣化，Redis 单线程被大 value 拖垮。治理：窗口上限封顶（`maxMessages`）+ 压缩（§6.1）让 value 天然有界，并对 value 字节数加监控告警。
 10. **审计与窗口共用一张表还嫌它慢**：真相表按会话序存全量，管理端大范围扫描会与在线写竞争。重审计场景应在 `saveAll` 前由异步管线把消息摘走一份到宽表/数仓，真相表只服务记忆读写，审计查询走副本。
 
----
 
 ## 10. 适用场景与不适用场景
 
@@ -1096,7 +1086,6 @@ public class MemoryCostMeter {
 - 长期记忆/语义检索/记忆演化等"更聪明的记忆"——[教程 08-架构师进阶/05-高级记忆架构]，本篇的滚动摘要只是其工程入口；
 - 锁定 2.1+ 版本可直接用官方 Jdbc/Redis 仓库的团队——本篇自研范式仍适用于理解其内部机制，但代码可直接替换为官方实现。
 
----
 
 ## 11. 总结
 
@@ -1110,7 +1099,6 @@ public class MemoryCostMeter {
 
 下一步建议：带着本篇的全量真相表读 [教程 08-架构师进阶/05-高级记忆架构]，把滚动摘要升级为带语义检索的长期记忆层——那才是记忆架构的完全体。
 
----
 
 ## 12. 合上书自测
 
@@ -1120,4 +1108,3 @@ public class MemoryCostMeter {
 4. `saveAll` 为什么必须是"全量快照（或等价 diff）"而不能增量 append？（§2.2/§9——窗口淘汰后入参里已没有出窗消息，append 会残留、读回≠窗口视图）
 5. GDPR 删除为什么先清热层再删真相层？Redis 的 TTL 过期为什么不算删除？（§8.2——反序会出"热层残影回写"脏读窗口；TTL 过期只是回源信号，数据还在真相层）
 
----

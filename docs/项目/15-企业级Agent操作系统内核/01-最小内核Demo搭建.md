@@ -4,7 +4,6 @@
 >
 > **铁律 0**：代码经 javap 实证（ChatClient/ChatModel 等）。
 
----
 
 ## 一、四问
 
@@ -22,7 +21,6 @@
 - [ ] 能一句话说清"最小内核"是什么：内核持进程表 + spawn/run/exit 骨架，其余五机制留待后续迭代
 - [ ] 本迭代三次验收（状态可见/崩溃不崩/退出码可查）与后续 §四 断言一一对应
 
----
 
 ## 二、最小内核形态
 
@@ -161,7 +159,6 @@ mvn spring-boot:run -Dspring-boot.run.profiles=kernel       # 以 kernel profile
 - [ ] 骨架四件（pom 两依赖一 BOM / 两段式配置 / KernelApplication / KernelConfig）齐备，`mvn clean compile` 通过
 - [ ] "概念内核"定位说得出：骨架只为验证载体提供容器，机制学习以各篇核心代码为准
 
----
 
 ## 四、核心代码
 

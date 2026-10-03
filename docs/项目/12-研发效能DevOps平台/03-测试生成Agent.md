@@ -8,7 +8,6 @@
 >
 > 「遇到阻塞？→ [教程 08-架构师进阶/03-自我反思与Agent评估 §质量闸门]、[教程 00-基础与核心/04-记忆与会话管理]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 四问
 
@@ -55,7 +54,6 @@ flowchart LR
 | 2 | 变异测试立意可复述 | 行覆盖率可被 AI 刷分（92% 编译只杀 58-62% 变异 vs 人类 78%），故变异升格为闸门 |
 | 3 | 学习态等价成立 | 编译/执行是真编译真执行；覆盖率/变异是同逻辑解析 + 演练注入（§6 替换缝）；draft PR 是台账 + 人工批准端点 |
 
----
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -86,7 +84,6 @@ demo.demo12
 
 `index/service/CodeIndexService` 是 00 树 `index/service/CodeIndexService.java # 03 定义 → 05 增量` 行的兑现：旧稿 03/05 两篇各有一份独立定义（违反"任何类单一来源"），本篇归一为**本篇定义的学习态实现**（05 篇整改时在其终态上增量演化，不再另定义）。
 
----
 
 ### 步骤 1：领域模型与索引查询服务（CodeIndexService 归一落地）
 
@@ -220,7 +217,6 @@ curl -s "http://localhost:8081/demo12/testgen/drill/context?repo=core&qualifiedN
 
 失败排查：`source` 为空 → `qualifiedName` 前缀与分块键不匹配（分块键形态 `包.类#方法`，传 `com.acme.order.OrderService` 类级前缀即可）；404 → 启动类不在 `demo.demo12` 包根导致 `CodeIndexService` 未被扫描。
 
----
 
 ### 步骤 2：LLM 生成（entity 结构化输出 + provenance）
 
@@ -353,7 +349,6 @@ curl -s -X POST "http://localhost:8081/demo12/testgen/generate?repo=core&qualifi
 
 失败排查：字段全 null → 提示词字段名与 `GeneratedTest` 去 provenance 后的 camelCase 逐字核对（snake_case 是 entity 全 null 头号反模式）；500 且日志 401 → `DEEPSEEK_API_KEY` 未 export（本步起 LLM 路径需要，drill 通道全链零 LLM 可验）。
 
----
 
 ### 步骤 3：编译与执行过滤（真编译 + 反射真跑 + flakiness）
 
@@ -621,7 +616,6 @@ curl -s -X POST "http://localhost:8081/demo12/testgen/drill/run?key=broken"
 
 失败排查：`ok` 样件 `passed=false` → `check` 必须是 `public static void` 无参（反射 `getMethod("check")` 按名字找）；`compile` 阶段 500 → 平台 classpath 异常（`java.class.path` 为空常见于 fat-jar 启动，用 `mvn spring-boot:run`）；样件丢失 → 内存注册表重启清零（学习态纪律），重跑注册。
 
----
 
 ### 步骤 4：覆盖率与变异闸门（同款解析 + 演练注入）
 
@@ -860,7 +854,6 @@ curl -s -X POST http://localhost:8081/demo12/testgen/drill/mutations \
 
 失败排查：`lineCoverage` 与心算不符 → CSV 列序错位（第 3/4 列是 MISSED/COVERED，解析按索引取）；`killRate=0` → 注入端点未先于判定调用（内存态，重启清零）；`ok` 样件判定仍 `passed=false` → 上一步注册的样件没重注册。
 
----
 
 ### 步骤 5：五重过滤流水线与 draft PR 人工批准（主链接线 + HITL）
 
@@ -1239,7 +1232,6 @@ curl -s -X POST http://localhost:8081/demo12/testgen/draft/draft-1/approve
 
 失败排查：⑤ 判据漂移 → 注入在管线之前（内存数据源时序）；⑥ 重复登记 409 语义 → 幂等键 targetClass+branch 已存在（换 feature 分支名）；`approve` 404 → draftId 拼错或重启后台账清零（学习态纪律）。
 
----
 
 ### 步骤 6：验收矩阵与全篇回归（接口化收口）
 
@@ -1275,7 +1267,6 @@ curl -s -X POST http://localhost:8081/demo12/testgen/draft/draft-1/approve
 
 失败排查：回归 1 判定漂移 → `FilterPipeline` 五道闸门顺序或阈值常量被改动（`MIN_COVERAGE`/`thresholds` 是排序与放行的锚）；回归 2 provenance 变化 → 提示词文本被改（指纹即提示词变更探测器——这正是 provenance 的设计意图）。
 
----
 
 ## 4. 验收标准（量化）
 
@@ -1325,7 +1316,6 @@ curl -s -X POST http://localhost:8081/demo12/testgen/draft/draft-1/approve
 
 > 生产态四块共用同一批**签名纪律**（compiles/passes/lineCoverage/mutationScore/openDraftPr 学习态就打全）——"报告来源与执行环境替换、判定链不动"的兑现点。
 
----
 
 ## 7. v3 的痛点（驱动下一迭代）
 
@@ -1333,7 +1323,6 @@ curl -s -X POST http://localhost:8081/demo12/testgen/draft/draft-1/approve
 
 > 本节核对（一句话）：v3 痛点（诊断慢、翻日志 20 分钟）与下一迭代 [04]"日志聚类 + LLM 根因"方案一一对应，痛点不被搁置即 PASS。
 
----
 
 ## 8. 总结
 

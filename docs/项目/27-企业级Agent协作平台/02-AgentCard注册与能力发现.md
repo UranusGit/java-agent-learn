@@ -4,7 +4,6 @@
 >
 > **铁律 0**：AgentCard 结构为开放协议（无官方 SDK），注册中心自研「概念代码」；语义发现用实证 `EmbeddingModel#embed(String)`。
 
----
 
 ## 一、四问
 

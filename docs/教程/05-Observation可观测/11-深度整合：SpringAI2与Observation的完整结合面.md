@@ -6,7 +6,6 @@
 >
 > **版本基准**：Spring Boot 4.1.0 + Spring AI 2.0.0 + micrometer-observation 1.17.0。
 
----
 
 ## 11.1 整合全景：三层结构一张图
 

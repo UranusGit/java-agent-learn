@@ -6,7 +6,6 @@
 >
 > **读者画像**：需要让 Agent 执行用户代码（代码执行、数据分析、脚本运行）的平台架构师和安全工程师。
 
----
 
 ## 1. 为什么 Agent 需要沙箱
 
@@ -50,7 +49,6 @@ graph TB
     style HARDWARE fill:#ffe0b2
 ```
 
----
 
 ## 2. 隔离技术对比
 
@@ -86,7 +84,6 @@ graph TB
     style DOCKER fill:#ffe0b2
 ```
 
----
 
 ## 3. Firecracker MicroVM 方案
 
@@ -193,7 +190,6 @@ public class FirecrackerSandboxService implements CodeExecutionSandbox {
 }
 ```
 
----
 
 ## 4. Docker + gVisor 方案
 
@@ -291,7 +287,6 @@ public class DockerSandboxService implements CodeExecutionSandbox {
 }
 ```
 
----
 
 ## 5. 网络隔离
 
@@ -344,7 +339,6 @@ public class EgressProxy {
 }
 ```
 
----
 
 ## 6. 文件系统隔离
 
@@ -374,7 +368,6 @@ graph TB
     style SECRET fill:#fff9c4
 ```
 
----
 
 ## 7. 工具执行隔离
 
@@ -430,7 +423,6 @@ graph TB
     style SANDBOX fill:#fff9c4
 ```
 
----
 
 ## 8. 资源限制
 
@@ -475,7 +467,6 @@ public class SandboxExecutor {
 }
 ```
 
----
 
 ## 9. 审计与追踪
 
@@ -528,7 +519,6 @@ public class AnomalyDetector {
 }
 ```
 
----
 
 ## 10. 总结
 

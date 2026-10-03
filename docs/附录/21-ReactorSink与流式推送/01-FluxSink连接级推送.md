@@ -4,7 +4,6 @@
 >
 > **工程底座（本篇自带）**：test20 工程（包根 `demo.test20`、端口 8081、单 profile `test20`），pom = `spring-boot-starter-webflux` + `spring-ai-starter-model-openai`（`dependencyManagement` 导入 `spring-ai-bom:2.0.0`），yaml 配 `spring.ai.openai.base-url: https://api.deepseek.com`、`api-key: ${DEEPSEEK_API_KEY}`、`chat.model: deepseek-chat`。
 
----
 
 ## 1. 先立标杆：推一条 AI 回答**不需要** Sink
 

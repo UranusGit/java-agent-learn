@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[01-Spring AI 框架入门](01-Spring-AI框架入门.md)。
 
----
 
 ## 1. Prompt 的本质
 
@@ -39,7 +38,6 @@ graph TB
 | **assistant** | LLM 之前的回复（多轮对话历史） | 由 Memory Advisor 自动注入 |
 | **tool** | 工具执行结果 | 由 ToolCallingAdvisor 自动注入 |
 
----
 
 ## 2. ChatClient 创建方式
 
@@ -140,7 +138,6 @@ public class MultiChatClientConfig {
 
 > **注意**：当需要完全不同的 `ChatModel`（如一个 OpenAI、一个 Anthropic）时，必须使用 `ChatClientBuilderConfigurer` 来保留可观测性。详见 [Spring AI ChatClient 文档](https://docs.spring.io/spring-ai/reference/api/chatclient.html)。
 
----
 
 ## 3. System Message：定义 Agent 人格
 
@@ -227,7 +224,6 @@ String answer = chatClient.prompt()
 
 > **想深入？→ [附录 02-Prompt工程/00-Prompt设计模式.md]**：Few-shot、CoT、Self-consistency 等 Prompt 设计模式。
 
----
 
 ## 4. User Message：用户输入与模板
 
@@ -293,7 +289,6 @@ String answer = chatClient.prompt()
 
 > 上面示例用 `<` `>` 做分隔符后，`.param("data", json)` 的 JSON 里的 `{}` 不再被当作模板变量——这就是"换分隔符"要解决的问题。
 
----
 
 ## 5. 同步调用 vs 流式调用
 
@@ -395,7 +390,6 @@ sequenceDiagram
 
 > **遇到阻塞？→ [教程 02-SpringAI核心机制/06-SSE流式通信]**：WebFlux SSE 完整实现、断线重连、前端 EventSource 对接。
 
----
 
 ## 5.5 调用的失效模式与错误处理（企业级必修）
 
@@ -588,7 +582,6 @@ curl "http://localhost:8080/extract/order?text=订单ORD-88923，金额399.00元
 
 一行失败排查：报 `IllegalStateException: 输出被截断` → 输入文本太长导致抽取字段被挤出 `maxTokens`，缩小输入或调大 `maxTokens`。
 
----
 
 ## 7. Prompt 模板管理
 
@@ -632,7 +625,6 @@ String answer = chatClient.prompt()
 
 > **想深入？→ [附录 02-Prompt工程/01-Prompt模板管理.md]**：模板版本管理、A/B 测试、灰度发布。
 
----
 
 ## 8. 运行时覆盖默认配置
 
@@ -656,7 +648,6 @@ String answer = client.prompt()
         .content();
 ```
 
----
 
 ## 8.5 边界情况与常见误区（踩坑清单）
 
@@ -682,7 +673,6 @@ String answer = client.prompt()
 - 需要检索大量文档（用 RAG 而不是塞进 Prompt）
 - 需要实时数据（用工具调用 API 而不是问 LLM）
 
----
 
 ## 10. 本章总结
 
@@ -698,7 +688,6 @@ String answer = client.prompt()
 | **失效模式** | 限流退避/超时/截断检查/流中断保部分/降级路由五类各有处置 |
 | **无状态** | 多轮记忆靠 Memory Advisor，框架不自动记历史 |
 
----
 
 ## 11. 合上书自测
 
@@ -713,7 +702,6 @@ String answer = client.prompt()
 
 **下一篇**：[03-工具调用](03-工具调用.md) — Function Calling、@Tool 注解、工具注册与发现。
 
----
 
 > **想深入？→ [附录 03-Spring-AI源码解析/00-ChatClient源码.md]**：ChatClient 内部执行链的源码级解析。
 > **想深入？→ [附录 02-Prompt工程/00-Prompt设计模式.md]**：Few-shot、CoT 等 Prompt 工程高级模式。

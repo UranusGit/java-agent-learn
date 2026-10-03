@@ -3,7 +3,6 @@
 >
 > **与教程 01-WebFlux与响应式编程/00-WebFlux从零入门 的分工**：教程 01-WebFlux与响应式编程/00-WebFlux从零入门 讲后端如何"产出"SSE 流（WebFlux Controller、Flux、心跳、代理配置）；本篇讲前端如何"消费"它。两端在"事件协议"处会合（协议设计深化见 [教程 03-React前端与AgenticUI/03-Agentic-UI设计]、[教程 03-React前端与AgenticUI/04-流式工具调用与事件协议]）。
 
----
 
 ## 1. 前端消费 SSE 的两条路
 
@@ -151,7 +150,6 @@ function parseSSE(buffer: string): ParsedEvents {
 
 注释行（`: keep-alive`）就是后端的心跳（[教程 02-SpringAI核心机制/06-SSE流式通信 §10.3 心跳保活]）——前端解析时静默跳过，但它的存在维持了代理不掐断连接。
 
----
 
 ## 2. 封装为自定义 Hook：useChatStream
 
@@ -242,7 +240,6 @@ export function useChatStream(sessionId: string) {
 | fetch 侧感知 | 请求以 `DOMException` reject | `name === 'AbortError'`（若 `abort(reason)` 带了 reason 则直接 reject 该 reason）——按 `e.name` 分流正是上文"主动取消不进错误态"的实现依据 |
 | 边界 / 惯用法 | — | signal 不可复用（abort 后永久 aborted）；每次请求配一个新 controller，用 ref 持有（上文 `abortRef` 模式）；一行超时取消可用 `AbortSignal.timeout(ms)` |
 
----
 
 ## 3. 断线重连与 Last-Event-ID
 
@@ -300,7 +297,6 @@ function handleRecoveredEvent(event: AgentEvent & { id: number }) {
 }
 ```
 
----
 
 ## 4. 渲染性能：token 批量缓冲
 
@@ -391,7 +387,6 @@ const LiveStreamArea = React.memo(function LiveStreamArea({ sessionId }: { sessi
 });
 ```
 
----
 
 ## 5. 多会话与页面生命周期
 
@@ -421,7 +416,6 @@ function ChatPage({ sessionId }: { sessionId: string }) {
 - `document.visibilityState === 'hidden'` 时可以停止 rAF 刷新（浏览器本来也会节流），但**不要 abort 连接**——回到页签要能立即恢复渲染
 - 开发环境的 React StrictMode 会双执行 effect——SSE 连接会建立两次。这是**故意的**：用来暴露"清理函数缺失"的 bug。正确姿势是确保清理配对，而不是关掉 StrictMode
 
----
 
 ## 6. 常见误区与反模式
 
@@ -436,7 +430,6 @@ function ChatPage({ sessionId }: { sessionId: string }) {
 | 重放不去重 | 断线恢复后内容重复 | 记录 lastEventId，过滤 ≤id 的事件 |
 | 流式状态上提全局 | token 更新连坐全站渲染 | 高频状态隔离在流式组件（[教程 01-WebFlux与响应式编程/06-线程模型与调度器 §5]） |
 
----
 
 ## 7. 适用场景与不适用场景
 
@@ -454,7 +447,6 @@ function ChatPage({ sessionId }: { sessionId: string }) {
 - 秒级完成的短请求——流式的复杂度不值得，直接 await JSON
 - 需要服务端主动建连的场景（SSE 本质还是客户端发起的 HTTP）——WebPush 或消息通道
 
----
 
 ## 8. 总结
 

@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 08-架构师进阶/08-响应式错误处理 §事件流]、[教程 01-WebFlux与响应式编程/01-Reactor核心 §6]、[教程 02-SpringAI核心机制/06-SSE流式通信]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 为什么最小 Demo 是"告警接入"而不是直接做降噪
 
@@ -150,7 +149,6 @@ Netty started on port 8081
 
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo09` 与文件名 `application-demo09.yaml` 是否逐字一致。
 
----
 
 ### 步骤 2：统一告警模型 + 归一化 + webhook 接入（最小闭环）
 
@@ -335,7 +333,6 @@ grep "ALERT|ingest" 应用日志
 
 失败排查：404 → 路由前缀必须是 `/demo09/alerts/webhook`（旧稿的 `/webhooks/alertmanager` 已废弃）；两行 alertId 不同 → label 集实际不一致（多/少空格或隐藏 key），比对日志中的 alertName 与 labels。
 
----
 
 ### 步骤 3：审计台账（内存 putIfAbsent 幂等 + 查询端点）
 
@@ -470,7 +467,6 @@ grep "ALERT|audit" 应用日志
 
 失败排查：`/audit` 返回 2 行 → label 集实际不一致（同步骤 2 排查）；`first=true` 出现两次 → `save` 没走 `putIfAbsent`（回查替换块）。
 
----
 
 ### 步骤 4：进程内事件总线（Sinks 多播 + SSE 订阅出口）
 
@@ -665,7 +661,6 @@ grep "ALERT|consume" 应用日志
 
 > **时序坑原理（初学者必看——为什么 SSE 先挂后发）**：`multicast()` 的语义是"有订阅者才分发"——发布早于订阅的事件进缓冲区等第一个订阅者，但**验证时**先挂 curl 再发请求能让你逐条看到流动。这同时也是学习态与 Kafka 的一个刻意同构：消费组 `latest` 偏移 = 只收订阅之后的消息。
 
----
 
 ## 5. 生产态升级（学习态不落地，讲解用）
 

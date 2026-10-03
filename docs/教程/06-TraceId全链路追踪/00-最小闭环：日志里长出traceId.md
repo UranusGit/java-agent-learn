@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 00-基础与核心/00-Agent核心概念]、[教程 05-Observation可观测/01-读懂输出：span树与观测生命周期]（Observation 生命周期）。
 
----
 
 ## 0.1 先看清：traceId 到底解决什么问题
 
@@ -221,6 +220,5 @@ public class ChatConfig {
 4. "traceId 是 Micrometer Tracing 的功能，不是 Spring AI 的"——两者各自负责什么？
 5. Boot 4.1 让日志长出 traceId，哪两个依赖坐标缺一不可？只加第一个会发生什么？
 
----
 
 **本系列实证基线**（全部来自本地仓库 javap，jar 版本：micrometer-tracing 1.7.0 / bridge-brave 1.7.0 / spring-boot-micrometer-tracing{,-brave} 4.1.0）：`Tracer.currentSpan()/nextSpan()/startScopedSpan(String)/withSpan(Span)`、`Span.context()/tag(String,String)/event(String)/error(Throwable)/end()`、`TraceContext.traceId()/spanId()/parentId()/sampled()` 均真实存在，签名一致。

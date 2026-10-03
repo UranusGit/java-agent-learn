@@ -4,7 +4,6 @@
 >
 > **铁律 0**：删除用实证 `ChatMemory.clear(String)` / `ChatMemoryRepository.deleteByConversationId`；级联清理自研「概念代码」。
 
----
 
 ## 一、四问
 

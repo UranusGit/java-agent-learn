@@ -4,7 +4,6 @@
 >
 > **铁律 0**：本文代码均经本地 jar `javap` 实证（Spring AI 2.0.0）；未实证的依赖标注「需引入依赖后实证」。
 
----
 
 ## 一、四问（本轮：最小闭环）
 
@@ -23,7 +22,6 @@
 - [ ] "本迭代验收"三项（curl 流式 / 工具调用并引用结果 / 可复现单测）与下文 §五、§六的验证章节一一对应，即为本迭代的测试目标
 - [ ] "本迭代刻意不做多租户/管控分离/模型网关"与 §二"最小闭环"定位一致，未越界引入后续迭代能力
 
----
 
 ## 二、最小闭环长什么样
 
@@ -47,7 +45,6 @@ flowchart LR
 - [ ] 能沿 §二 flowchart 说清数据单向流：用户→Controller→ChatClient→ChatModel(→@Tool)→流式回复，且确认本阶段不经过管控面任何服务
 - [ ] 闭环节点的技术载体（ChatClient / `@Tool` OrderQueryTool / SSE stream）能与 §四、§五正文对应到具体类与接口
 
----
 
 ## 三、技术栈与依赖（只加最小集）
 
@@ -117,7 +114,6 @@ spring:
 - [ ] 配置键 `spring.ai.openai.base-url/api-key/chat.model` 与 javap 实证的 `OpenAiChatProperties` 前缀一致，密钥用 ${ENV_VAR} 占位（无硬编码密钥）
 - [ ] 一个 `mvn compile` 能通过（依赖坐标真实），为 §四编译测试前置
 
----
 
 ## 四、核心代码（最小闭环，仅此而已）
 
@@ -220,7 +216,6 @@ public class ChatController {
 
 失败排查：①编译不过→确认用了真实的 2.0.0 API（如 `defaultTools`、`@ToolParam`），对照 [附录 05-SpringAI2-API基准]；②工具调用不符合预期→`OrderQueryTool` 内存 `ORDERS` 数据与查询键不一致。
 
----
 
 ## 五、启动与手工验证（可测试性①）
 
@@ -270,7 +265,6 @@ sequenceDiagram
 
 失败排查：①200 但答非所问/编造→Step1 确认 `defaultTools` 挂上 `OrderQueryTool`；②无流式返回→确认 `/chat/stream` 用 `produces = "text/event-stream"`；③启动报模型/Key 错→`OPENAI_API_KEY` 未注入或 base-url 配置键拼错（对照 §3.1）。
 
----
 
 ## 六、单元测试（可测试性②）
 
@@ -324,7 +318,6 @@ class OrderQueryToolTest {
 
 失败排查：①`@Test`/`assertThat` 找不到→starter-test 未真正加入 classpath；②用例与实现不一致→工具返回值被改，回查 §4.2 的 `ORDERS` 兜底逻辑。
 
----
 
 ## 七、本迭代痛点（为什么下一步要拆分）
 
@@ -352,7 +345,6 @@ graph LR
 - [ ] 四类痛点（模型写死/工具内联/会话无状态/不可扩缩）与 §七 flowchart 一一对应，且各自都能指到迭代一（02 微服务拆分）要解决的对应项
 - [ ] 痛点表述与 §九"未引入最终架构=刻意"定位不冲突（单体阶段发现隐患属预期，非缺陷）
 
----
 
 ## 八、全篇回归验证
 

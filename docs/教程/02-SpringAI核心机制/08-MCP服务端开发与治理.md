@@ -8,7 +8,6 @@
 >
 > **API 真实性基准**：本文所有 SDK 元素均经本地 Maven 仓库 jar `javap` 实证（Spring AI 2.0.0 / MCP SDK mcp-core 2.0.0）。核心实证结论：**服务端 starter 本地真实存在**——`spring-ai-starter-mcp-server`（STDIO 场景，仅依赖 `spring-boot-starter` 无 web 容器）与 `spring-ai-starter-mcp-server-webflux`（HTTP 场景，依赖 `spring-boot-starter-webflux` + `mcp-spring-webflux` + `spring-ai-mcp-annotations`）；服务端工厂与类型是 MCP SDK 的 `io.modelcontextprotocol.server.McpServer` / `McpSyncServer` / `McpAsyncServer`；`@McpTool`/`@McpToolParam` 注解在 `spring-ai-mcp-annotations-2.0.0.jar` 真实存在。本地 jar 中**不存在** `spring-ai-starter-mcp-server-webmvc` 构件。全文对照 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标]。
 
----
 
 ## 1. 服务端全景：MCP Server 的角色与三种能力原语
 
@@ -84,7 +83,6 @@ flowchart TD
 
 `ToolAnnotations`（`title/readOnlyHint/destructiveHint/idempotentHint/openWorldHint`，javap 实证 record）是**给客户端看的语义提示**——它不改变服务端行为，但客户端（以及背后的人类）会依据 `destructiveHint=true` 决定是否弹人工确认框。把注解标对，是工具供给侧的礼貌，也是 HITL 链路（[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]）在协议层的挂钩点。
 
----
 
 ## 2. Spring AI 2.0 服务端开发：三条暴露路径
 
@@ -381,7 +379,6 @@ void closeGracefully();
 
 有了 `addTool`/`removeTool`/`notifyToolsListChanged` 三件套，"工具热上下线"不再需要重启发布：灰度一个新工具、下线一个出问题的工具、按租户临时启用某能力，都变成运行时操作，且**变更会实时推送到所有已连接的客户端**——客户端的 Agent 不需要重连就能看到新工具。这是 §4 治理四件套与 §5 网关化的协议层地基。
 
----
 
 ## 3. 传输层选型：STDIO vs SSE vs Streamable HTTP
 
@@ -469,7 +466,6 @@ sequenceDiagram
 
 图上第 4、5 步是服务端治理的两个关键挂点：**输入校验**在分发层（`McpServer.SyncSpecification` 提供 `validateToolInputs(true)` 与 `strictToolNameValidation(true)`，javap 实证；自动装配路径下由 SDK 内建默认生效），**会话上下文**在 Exchange——`McpSyncServerExchange` 提供 `sessionId()`、`getClientInfo()`（调用方 Implementation）、`getClientCapabilities()`、`transportContext()`，加上反方向的 `progressNotification()`、`loggingNotification()`、`createElicitation()`（向客户端反向要输入）。§4.3 的鉴权与 §4.4 的租户归因都从 Exchange 这个对象下手。
 
----
 
 ## 4. 治理四件套
 
@@ -657,7 +653,6 @@ public class McpAuthWebFilter implements WebFilter, Ordered {
 
 组合后的服务端观测视图：WebFilter 链（认证 + 开 span + 计时）→ Exchange 归因（sessionId/getClientInfo 进 span tag 与审计字段）→ 工具执行（业务异常映射 `CallToolResult.isError(true)`，协议层错误不炸连接）→ 审计日志异步落库。整套方案中 Spring 的 `WebFilter`/`ObservationRegistry` 是真实 API，"MCP 请求解析出工具名再建 span"的组合逻辑是本教程给出的概念方案——按铁律声明，落地时按你的 Observation 体系（[教程 05-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]）对齐即可。
 
----
 
 ## 5. 网关化：多 MCP Server 的统一接入面
 
@@ -711,7 +706,6 @@ flowchart TB
 
 **原理在此，落地在项目**：本文讲的是"为什么与怎么做"的原理层；把网关从最小 demo 逐迭代演进为双面网关（Client+Server 双身份 → 熔断容错 → 计费市场 → 多集群联邦）的完整工程过程，在 [项目 03-MCP工具网关/00-需求分析与架构设计.md] 及其后续迭代篇中全量展开——该项目的需求分析篇把本文 §4 治理四件套落成了具体的数据模型与迭代规划，其 [项目 03-MCP工具网关/03-自定义MCP服务端.md] 正是本文 §2 路径 A（`@Tool` + Provider）的工程化实现。遇到阻塞时按篇互查。
 
----
 
 ## 6. 适用场景与不适用场景
 
@@ -730,7 +724,6 @@ flowchart TB
 - 超低延迟要求（微秒级进程内调用）：JSON-RPC + HTTP 的协议开销不可忽略；
 - 期望"服务端自带观测就绪"：如 §4.4 实证，mcp-core 2.0.0 无内建埋点，观测体系要自建——没有可观测团队配合的项目先掂量这条成本。
 
----
 
 ## 7. 总结
 

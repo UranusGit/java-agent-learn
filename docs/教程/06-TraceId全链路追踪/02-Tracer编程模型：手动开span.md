@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 00-基础与核心/01-Spring-AI框架入门]。
 
----
 
 ## 2.1 API 全景（全部 javap 实证，micrometer-tracing 1.7.0）
 
@@ -213,6 +212,5 @@ flowchart TD
 4. tag、event、error 三支笔各自的工业语义是什么？给"首 token 到达时刻"打点该用哪支？
 5. `nextSpan(Span parent)` 的 `parent` 从哪来？为什么提交任务前要先抓 `currentSpan()`？
 
----
 
 **实证基线**（javap，micrometer-tracing 1.7.0）：`ScopedSpan` 为独立接口（`io.micrometer.tracing.ScopedSpan`），方法 `tag(String,String)/event(String)/error(Throwable)/end()`；`SpanInScope implements Closeable`；`Tracer.nextSpan(Span)` 存在；`Span.name(String)` 返回 `Span` 可链式。

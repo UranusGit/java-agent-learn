@@ -5,7 +5,6 @@
 > **API 口径**：spring-data-redis 4.1.0，javap 实证处逐条标注。
 > **demo**：新建 `test`（test01-test03）。
 
----
 
 ## 1. 从零说起：Pub/Sub 是"广播电台"，不是"队列"
 

@@ -4,7 +4,6 @@
 >
 > **性质声明**：本文为调研性质，各框架处于快速迭代期，版本特性和成熟度可能随时变化。选型建议基于截至调研时点的公开信息，请以各框架最新文档为准。
 
----
 
 ## 1. Spring AI 生态格局
 
@@ -100,7 +99,6 @@ graph TB
 
 本文重点调研 Spring AI、Spring AI Alibaba、Koog、JManus 四个框架。
 
----
 
 ## 2. Spring AI：官方旗舰
 
@@ -172,7 +170,6 @@ graph TB
 - 记忆系统较为基础（详见 [前沿 05](05-Agent记忆前沿.md)）
 - 对最新模型特性支持可能滞后
 
----
 
 ## 3. Spring AI Alibaba：阿里增强版
 
@@ -244,7 +241,6 @@ graph LR
 - 中文 NLP 场景（通义千问优势）
 - 国内部署和合规要求
 
----
 
 ## 4. JetBrains Koog：Kotlin 原生 Agent 框架
 
@@ -322,7 +318,6 @@ Koog 的 DSL 更 **结构化**——推理步骤、工具定义、错误处理�
 - JetBrains 生态用户
 - Agent 逻辑高度结构化的场景
 
----
 
 ## 5. JManus：Java 版通用 Agent
 
@@ -395,7 +390,6 @@ graph TB
 - 探索性任务——Agent 自主决定工具和流程
 - 个人或小团队使用
 
----
 
 ## 6. 四框架横向对比
 
@@ -487,7 +481,6 @@ graph TB
     style 哲学4 fill:#ffe0b2
 ```
 
----
 
 ## 7. 与其他主流 Agent 框架的对比
 
@@ -559,7 +552,6 @@ graph TB
     style Python优势 fill:#e8f5e9
 ```
 
----
 
 ## 8. 选型决策框架
 
@@ -617,7 +609,6 @@ graph TB
     style 误区 fill:#ffcdd2
 ```
 
----
 
 ## 9. 混合使用策略
 
@@ -693,7 +684,6 @@ public class AlibabaOrchestrator implements AgentOrchestrator {
 | Spring AI -> JManus | 中 | API 层差异，但都是 Java |
 | LangChain4j -> Spring AI | 中 | 理念相似，API 不同 |
 
----
 
 ## 10. 生态发展趋势
 
@@ -741,7 +731,6 @@ graph LR
 3. **跨框架互操作**：A2A 协议的兴起可能使不同框架构建的 Agent 之间可以通信，减少"选一个框架"的压力。
 4. **企业级特性下沉**：目前扩展框架独有的特性（编排、治理、监控）可能逐步被 Spring AI 原生吸收。
 
----
 
 ## 11. 总结
 

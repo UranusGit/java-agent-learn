@@ -4,7 +4,6 @@
 >
 > **性质声明**：本文为调研性质，MCP 生态处于快速扩张期，具体注册中心和工具市场信息更新频繁。
 
----
 
 ## 1. 从协议到生态：MCP 的演进
 
@@ -78,7 +77,6 @@ graph TB
     style 外圈 fill:#fff9c4
 ```
 
----
 
 ## 2. MCP Server 注册中心
 
@@ -198,7 +196,6 @@ graph TB
 | **质量评分** | 用户评分、使用统计 | App Store Rating |
 | **依赖管理** | Server 之间的依赖关系 | Maven/npm Dependency |
 
----
 
 ## 3. MCP Server 的分类全景
 
@@ -295,7 +292,6 @@ graph TB
     style 质量评估 fill:#e3f2fd
 ```
 
----
 
 ## 4. 服务发现与动态工具编排
 
@@ -434,7 +430,6 @@ graph TB
 
 这与 [教程 04-企业级架构主干/12-模型路由与降级](../教程/04-企业级架构主干/12-模型路由与降级.md) 中的模型路由策略高度类似——工具也可以视为一种需要路由的资源。
 
----
 
 ## 5. 企业 MCP Gateway 架构
 
@@ -560,7 +555,6 @@ public class McpGatewayPolicy {
 }
 ```
 
----
 
 ## 6. MCP 工具市场：从生态到商业
 
@@ -656,7 +650,6 @@ graph TB
 
 这使每个业务团队可以独立开发和维护自己领域的 MCP Server，Agent 按需发现和调用——实现了组织级别的 **能力解耦**。
 
----
 
 ## 7. 安全与治理挑战
 
@@ -743,7 +736,6 @@ public class McpAuditAdvisor implements CallAdvisor {  // 形态以附录 05 基
 }
 ```
 
----
 
 ## 8. MCP 与 A2A 的协同生态
 
@@ -781,7 +773,6 @@ graph TB
 
 一个关键趋势是 **Agent 即工具**（Agent-as-Tool）——一个 Agent 可以同时暴露 MCP Server 接口（供 Host 应用调用）和 A2A 端点（供其他 Agent 委派任务）。这使得 Agent 网络的拓扑变得极其灵活。
 
----
 
 ## 9. Spring AI 中的 MCP 生态集成
 
@@ -869,7 +860,6 @@ public class McpConfig {
 }
 ```
 
----
 
 ## 10. 未来趋势
 
@@ -903,7 +893,6 @@ graph TB
 | 2027 | MCP 成为 Agent 工具接入的事实标准 |
 | 2027+ | MCP 工具市场规模超过传统 API 市场 |
 
----
 
 ## 11. 总结
 

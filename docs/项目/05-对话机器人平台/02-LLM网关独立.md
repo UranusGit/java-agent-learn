@@ -8,7 +8,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/01-微服务拆分与Agent部署 §LLM 网关]、[教程 04-企业级架构主干/07-成本治理与Token计量 §指标体系]、[教程 04-企业级架构主干/12-模型路由与降级]、[教程 04-企业级架构主干/02-全链路可观测性 §gen_ai 语义约定]」
 
----
 
 ## 1. 需求与上一版痛点（四问）
 
@@ -303,7 +302,6 @@ demo.demo05
 
 > 四条包组织约定先说清：①**包间**（gateway ↔ platform 等兄弟包）依旧零 Java 依赖——业务侧（platform 包）经 OpenAI 客户端 base-url **HTTP 自环**调用它，未来拆进程时 URL 改指网关进程即可，通信形态就是拆分后的真实形态；**包内**的功能目录之间是普通 Java 子包引用——`service/` 编排主类引用 auth/route/metrics 里的类时**跨子包必须显式 import**（每步代码块里会给齐）。②第二层聚合目录按语义域聚同类：一个域的角色类同住一个目录（auth/ 的验签+签发、metrics/ 的上下文+计量算子），类名=业务+角色、不带第一层固定后缀词；**类归属哪个域，看语义主域、不看消费方数量**——如 `GatewayContext` 虽被编排与计量两域消费，但字段全是归因标签，语义主域是计量归因，故留 metrics/。③**跨域共用的公共组件按公共角色建目录**（如 error/）——"错误响应"属网关全域而非任何业务域，公共类不塞进业务域聚合目录。④本篇网关没有装配类，暂不建 `config/` 目录——功能目录按需出现（见 [00-需求分析与架构设计 §3.1]），后续迭代网关需要 Bean 装配时再建。
 
----
 
 ### 步骤 1：运维端点就位（actuator——计量要先"看得见"）
 
@@ -356,7 +354,6 @@ curl -s http://localhost:8081/actuator/health
 
 失败排查：404 → `exposure.include` 没加 `health`；端点整个不存在 → 依赖没加或未重启。
 
----
 
 ### 步骤 2：最小透传网关（先让字节流过去）
 
@@ -720,7 +717,6 @@ curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat
 
 失败排查：500 而非 401 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`HMAC 初始化失败`）；返回 SSE 而非 401 → `@ExceptionHandler(SecurityException.class)` 没写在 LlmGatewayController 里（异常处理器只对所在 Controller 生效）。
 
----
 ### 步骤 4：凭证签发 + 密钥收口（供应商 Key 从此只活在网关）
 
 **步骤进度 · 步骤 4/7**：**凭证签发**开张，**供应商 Key 入柜**——收口的最后一块拼图。从这一步起，业务侧手里的供应商 Key 全部作废：换短期凭证走签发端点，出网调模型由网关亲手装上真 Key。
@@ -884,7 +880,6 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
 
 失败排查：③ 502 → `DEEPSEEK_API_KEY` 未 export 或失效（此刻收口后的 Key 来源是它）；签发报 `HMAC 初始化失败` → `GATEWAY_CREDENTIAL_SECRET` 未 export。
 
----
 ### 步骤 5：业务侧接入（base-url 自环，零代码变更）
 
 **步骤进度 · 步骤 5/7**：业务侧改道走网关。只换门牌号（base-url 指向本应用的网关端点），一行 Java 不动——这一步跑通，开场推演里说的**拆分缝**就被你亲手验过了。
@@ -1526,7 +1521,6 @@ curl -s "http://localhost:8081/actuator/metrics/gateway.llm.requests?tag=assista
 
 **下一钩子**：网关把账记得井井有条，但三件麻烦已压到案头——路由表锁在网关本地、提示词散在各处常量里、改错一次只能全量硬着陆。运行方案需要集中管理、版本化、可灰度：**Control Plane 建设**。下一站 [03-ControlPlane建设.md](03-ControlPlane建设.md)。
 
----
 
 ## 变更史
 

@@ -6,7 +6,6 @@
 >
 > **读者画像**：技术负责人、架构师，正在为新的 Agent 项目做技术选型，或者正在考虑从 MVC 迁移到 WebFlux。
 
----
 
 ## 1. 两种模型的本质区别
 
@@ -45,7 +44,6 @@ graph TB
 | 编程模型 | 同步命令式 | 响应式（Mono/Flux） |
 | 学习曲线 | 低（所有人都会） | 高（响应式思维转变） |
 
----
 
 ## 2. 为什么 Spring AI 2.0 偏向 WebFlux
 
@@ -94,7 +92,6 @@ public Flux<String> chat(@RequestParam String q) {
 }
 ```
 
----
 
 ## 3. WebFlux 的代价
 
@@ -159,7 +156,6 @@ BlockHound.install();
 
 > BlockHound 非 Reactor 自带：坐标 `io.projectreactor.tools:blockhound`，**需在 pom.xml 中添加依赖**（本机 Maven 仓库暂无该 jar，签名待引入后 javap 实证）。
 
----
 
 ## 4. 什么时候选 MVC
 
@@ -231,7 +227,6 @@ graph LR
 | 生态兼容 | 完美（所有阻塞库可用） | 需要响应式驱动 |
 | 内存效率 | 好（~几 KB/虚拟线程） | 极好（~几 KB/连接） |
 
----
 
 ## 5. 混合架构：最务实的选择
 
@@ -299,7 +294,6 @@ public class HybridController {
 }
 ```
 
----
 
 ## 6. 性能基准参考
 
@@ -314,7 +308,6 @@ public class HybridController {
 
 **结论**：虚拟线程大幅缩小了 MVC 与 WebFlux 的差距。如果团队对响应式编程不熟悉，**MVC + 虚拟线程** 是 Java 21 时代的务实选择。
 
----
 
 ## 7. 决策框架总结
 
@@ -337,7 +330,6 @@ graph TB
     style MIX fill:#bbdefb
 ```
 
----
 
 ## 9. 适用场景与不适用场景
 
@@ -357,7 +349,6 @@ graph TB
 - **重度依赖阻塞生态**：JDBC / 阻塞 Redis 遍布时，WebFlux 的非阻塞优势被抵消还叠加复杂度（§3.3、§8 结论 4）
 - **已有稳定 MVC 系统且无流式新需求**：整体迁移是重写税——按 §5 混合架构，只把新增 SSE 端点做成 WebFlux
 
----
 
 ## 8. 总结
 

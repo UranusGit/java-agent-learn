@@ -10,7 +10,6 @@
 >
 > **铁律 0**：`RelevancyEvaluator.builder().chatClientBuilder(...)`/`EvaluationRequest`/`EvaluationResponse` 均经本地 jar javap 实证（`scripts/api-baseline-spring-ai-2.0.0.md` §17）；数值评测为项目自研确定性比对，不依赖 LLM。
 
----
 
 ## 1. 四问
 
@@ -107,7 +106,6 @@ demo/demo10/dataplat/
 
 > 树上每个文件都在本篇正文真实出现；`controller/EvalController.java` 为 **00 篇 §3.1 终态树微调补记项**（同 02 篇 GuardController 先例，收官回填补行）。guard 域其余六件（SqlGuardrail/SqlVerdict/PlanCost/AuditOutcome/两异常/AuditStore）**零改动**——语法门（02 篇 jsqlparser）与列级门（本篇网关层正则粗判）职责分离，正文步骤 3 论证。
 
----
 
 ### 步骤 1：金标三元组与归因模型（读侧先立）
 
@@ -225,7 +223,6 @@ curl -s http://localhost:8081/demo10/eval/triplets
 
 失败排查：404 → `EvalController` 不在 `demo.demo10.dataplat` 包下（组件扫描没覆盖）；返回 3 条但 `expectedRows` 为空 → `Map.of` 的 key 大小写与列名不一致（比对时列名按大小写不敏感归一，见步骤 2，但标定时要与 H2 列标签对齐）。
 
----
 
 ### 步骤 2：ResultComparator——确定性结果比对（四个陷阱）
 
@@ -400,7 +397,6 @@ curl -s -X POST "$GW/demo10/eval/drill/compare" -H "Content-Type: application/js
 
 失败排查：A 判 false → `normalize` 少了行级 `sort`（还在按下标比行序）；C 判 false → 浮点分支用了 `equals` 直比而非 6 位标度渲染；E 判 false → 列名没做 `toLowerCase` 归一（④ 漏了）。
 
----
 
 ### 步骤 3：护栏档位 GuardrailPolicy + QueryGuardService 档位化（guard 域增量）
 
@@ -638,7 +634,6 @@ curl -s -X POST "$GW/demo10/guard/execute" -H "Content-Type: application/json" \
 
 失败排查：A 不是 1000/1000000/10 → `BY_ROLE` 的 viewer 档没照抄 02 篇原值（铁律八：既有行为不变是档位化的底线）；D 两角色同判 → `costCheck` 没把 `role` 传进 `forRole`（还在用旧双参签名）；E 放行 → `SELECT_STAR` 正则漏了 `\.\s*\*`（`t.*` 形态绕过）；F 放行 → `tenantId` 判空漏了 `isBlank()`（只判了 null）。
 
----
 
 ### 步骤 4：Text2SqlEvalService——三元组跑批·双口径·归因
 
@@ -794,7 +789,6 @@ curl -s -X POST "http://localhost:8081/demo10/guard/execute" -H "Content-Type: a
 
 失败排查：启动报 `ResultComparator` 注入失败 → 步骤 2 的 `@Component` 漏了；gold SQL 放行但行数为 0 → `ORDER_DATE` 谓词抄错（种子窗口 2026-06-01 ~ 06-30）；`rows` 键取不到 → `rowsOf` 的键名与 `GuardedRows`/`QueryResult` 序列化字段名不一致（两处都是 `rows`，逐字核对）。
 
----
 
 ### 步骤 5：EvalController 整类替换——run/report 端点
 
@@ -915,7 +909,6 @@ curl -s "$GW/demo10/eval/report" | head -c 120
 
 失败排查：`resultAcc` 全 false → 期望行列名与 H2 实际标签大小写不一致（步骤 2 的 ④ 归一没生效，查 `normalize` 的 `toLowerCase`）；t1 的 `executionAcc` false 且 gold 执行报错 → gold SQL 谓词抄错（先 curl 02 篇 `/execute` 单独跑 gold SQL 定位）；全部归 `SYNTAX`"主链异常" → `/demo10/query` 的身份 Header 漏带（04 篇 `TenantContextFilter` 缺 Header 会拒）。
 
----
 
 ### 步骤 6：AnswerQualityEvaluator——官方 Evaluator 只管叙事层
 
@@ -1002,7 +995,6 @@ curl -s -X POST "$GW/demo10/eval/drill/narrative" -H "Content-Type: application/
 
 失败排查：两例都 false → `EvaluationRequest` 构造参数顺序反了（首参 userText=问题、次参 responseContent=叙事——javap 复核）；编译不过 `RelevancyEvaluator.builder()` → 确认 2.0.0 真实签名是 `.chatClientBuilder(ChatClient.Builder)`（与 1.x 不同，javap 实证）；502/超时 → API Key 未配（`DEEPSEEK_API_KEY`）。
 
----
 
 ### 步骤 7：验收矩阵与全篇回归
 
@@ -1040,7 +1032,6 @@ grep -n "@Test\|Mockito\|import demo.demo10.dataplat.\(query\|semantic\|perm\|ca
 
 失败排查：① 08 篇门禁 `passed=false` → 本篇护栏档位化改坏了主链（查 `execute` 四参重载是否真的委托五参、viewer 档是否等于 02 篇原常量）；② 回归 ② 意外放行 → `SqlGuardrail` 被 02 篇终态之外的改动波及（本篇对 guard 的改动只有 `GuardrailPolicy`/`QueryGuardService`/`GuardController` 三处，逐处核对）；③ 重跑归因漂移 → LLM 作答本身非确定（`semanticFail` 偶发 +1 属生成质量问题，正是评测要抓的——用 detail 里的动作去修，不是改评测）。
 
----
 
 ## 5. ADR 演进决策
 

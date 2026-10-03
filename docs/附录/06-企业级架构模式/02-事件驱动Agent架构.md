@@ -6,7 +6,6 @@
 >
 > **读者画像**：正在设计多 Agent 协作系统或长耗时 Agent 任务的架构师，需要理解事件驱动模型如何解决同步调用的瓶颈。
 
----
 
 ## 1. 为什么 Agent 需要事件驱动
 
@@ -56,7 +55,6 @@ graph TB
     style QUEUE fill:#e1bee7
 ```
 
----
 
 ## 2. 核心模式
 
@@ -128,7 +126,6 @@ public record LLMCallCompletedEvent(
 ) extends AgentEvent {}
 ```
 
----
 
 ## 3. Event Sourcing
 
@@ -241,7 +238,6 @@ public TaskState reconstruct(String taskId) {
 }
 ```
 
----
 
 ## 4. Saga 模式
 
@@ -356,7 +352,6 @@ Saga 不是分布式事务的唯一方案——工程上还有 2PC（两阶段�
 
 结论收敛为一句话：**Agent 的工具副作用大多发生在组织边界之外（外部 HTTP/SaaS），既做不了 XA 的两阶段锁定，也做不了 TCC 的 Try 阶段资源预留——两个前提性方案在 Agent 侧先天不成立，编排式 Saga（事件驱动推进 + 逆序补偿 + 补偿失败人工介入）是默认也是唯一现实的选择**。TCC 唯一有效的落点在 Agent 自己体系内的资源上（如先冻结租户配额再执行高成本任务、先预占工单号再分发），这类"自家资源可 freeze"的场景按 TCC 做预留、其余跨边界步骤仍走 Saga 补偿。补偿失败的兜底（告警 + 人工介入）已在 §4.3 实现——那是 Saga 方案里"最终一致收敛不了"时的最后闸门。
 
----
 
 ## 5. 异步任务编排
 
@@ -444,7 +439,6 @@ public class DAGTaskOrchestrator {
 }
 ```
 
----
 
 ## 6. Kafka 集成
 
@@ -518,7 +512,6 @@ public class AgentEventConsumer {
 }
 ```
 
----
 
 ## 7. 长耗时任务管理
 
@@ -584,7 +577,6 @@ public class TaskRecoveryService {
 }
 ```
 
----
 
 ## 8. CQRS 模式
 
@@ -653,7 +645,6 @@ public class TaskProjection {
 }
 ```
 
----
 
 ## 9. 总结
 

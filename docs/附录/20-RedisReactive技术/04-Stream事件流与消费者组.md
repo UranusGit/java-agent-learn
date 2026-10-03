@@ -5,7 +5,6 @@
 > **API 口径**：spring-data-redis 4.1.0，javap 实证处逐条标注；Redis 服务端机制引官方文档原文（[XREAD 命令页](https://redis.io/docs/latest/commands/xread/)、[Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)），不冒充实测。
 > **demo**：新建 `test`（test01-test08）。
 
----
 
 ## 1. 从零说起：为什么"重放"需要一个专门的队列结构
 

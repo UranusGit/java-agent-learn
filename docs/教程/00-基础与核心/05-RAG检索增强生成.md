@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[04-记忆与会话管理](04-记忆与会话管理.md)。
 
----
 
 ## 1. 为什么需要 RAG
 
@@ -47,7 +46,6 @@ graph LR
 
 RAG 是企业级 Agent 的标配方案——**不修改模型，只在推理时动态注入相关知识**。
 
----
 
 ## 2. RAG 全流程
 
@@ -76,7 +74,6 @@ graph TB
     style 检索增强 fill:#fff9c4
 ```
 
----
 
 ## 3. 数据摄入：ETL Pipeline
 
@@ -230,7 +227,6 @@ import org.springframework.ai.vectorstore.VectorStore;
 vectorStore.add(chunks);  // 一次性写入所有分块
 ```
 
----
 
 ## 4. 向量数据库
 
@@ -292,7 +288,6 @@ List<Document> results = vectorStore.similaritySearch("虚拟线程怎么用");
 
 上例 `similaritySearch("虚拟线程怎么用")` 走的正是第三行的 String 重载——能跑通，但检索参数全是默认值；要控制 `topK` 与阈值，用 §5.3 的 `SearchRequest` 形态。
 
----
 
 ## 5. 检索增强：QuestionAnswerAdvisor
 
@@ -400,7 +395,6 @@ ChatClient client = ChatClient.builder(chatModel)
 
 读取侧（自定义检索组件时用）：`getQuery()` / `getTopK()` / `getSimilarityThreshold()` / `getFilterExpression()`；`hasFilterExpression()` 判断是否设置了过滤。另有静态方法 `SearchRequest.from(SearchRequest)` 复制一份现有请求再修改。
 
----
 
 ## 6. 完整 RAG 示例
 
@@ -492,7 +486,6 @@ public class KnowledgeController {
 }
 ```
 
----
 
 ## 7. 元数据过滤
 
@@ -514,7 +507,6 @@ List<Document> results = vectorStore.similaritySearch(
 > **遇到阻塞？→ [教程 04-企业级架构主干/06-多租户隔离与资源治理]**：多租户 RAG 的数据隔离与权限控制。
 > **想深入？→ [附录 19-向量数据库与检索工程/02-检索权限与文档级裁剪 §1-§2]**：上面这种"检索完再靠权限筛结果"在生产上是结构性错误（filter-after-retrieve 有三重泄露路径）——权限条件必须与语义查询同构下发，该篇给出威胁模型、Filter DSL 与正确架构。
 
----
 
 ## 8. RAG 的常见问题与优化
 
@@ -544,7 +536,6 @@ LLM 可能无视检索到的上下文，自己编造答案。缓解策略：
 - 如果检索结果相似度低，直接回复"我没有找到相关信息"而非强行回答
 - 使用结构化输出让 LLM 标注每句话的来源
 
----
 
 ## 9. 适用场景与不适用场景
 
@@ -563,7 +554,6 @@ LLM 可能无视检索到的上下文，自己编造答案。缓解策略：
 - 数据量极小（少于 10 篇文档——直接塞进 Prompt 更简单）
 - 数据更新频率极高（频繁重建向量索引成本高）
 
----
 
 ## 10. 本章总结
 
@@ -588,7 +578,6 @@ LLM 可能无视检索到的上下文，自己编造答案。缓解策略：
 
 **下一篇**：[07-ReAct 推理模式](07-ReAct推理模式.md) — Thought-Action-Observation 循环，Agent 的核心推理引擎。
 
----
 
 > **想深入？→ [教程 08-架构师进阶/01-高级RAG与AgenticRAG]**：GraphRAG 多跳推理、Agentic RAG 自主决策检索。
 > **想深入？→ [附录 01-LLM基础理论/01-Embedding原理.md]**：Embedding 的数学原理和语义直觉。

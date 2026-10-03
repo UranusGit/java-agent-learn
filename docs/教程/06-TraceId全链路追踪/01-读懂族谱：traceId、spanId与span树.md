@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 00-基础与核心/00-Agent核心概念]。
 
----
 
 ## 1.1 三个 id 的分工
 
@@ -161,6 +160,5 @@ flowchart LR
 4. "根 span 的 spanId 等于 traceId 前 16 位"是谁的惯例？子 span 的 spanId 与 traceId 有关吗？
 5. `sampled()` 的返回类型为什么是 `Boolean` 而不是 `boolean`？它和 `traceparent` 的哪一段对应？
 
----
 
 **实证基线**（javap，micrometer-tracing 1.7.0）：`TraceContext.traceId()/spanId()/parentId()` 返回 `String`（parentId 可为 null）；`sampled()` 返回 `Boolean`；`TracingContext`/`TracingObservationHandler` 在 `io.micrometer.tracing.handler` 包。

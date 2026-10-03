@@ -6,7 +6,6 @@
 >
 > **读者画像**：有基本数学基础，想理解 RAG 检索"为什么能找到相关文档"背后原理的开发者。
 
----
 
 ## 1. Embedding 是什么
 
@@ -54,7 +53,6 @@ float[] different = embeddingModel.embed("今天天气真好");
 // different 的值与 embedding 差异很大
 ```
 
----
 
 ## 2. Embedding 的演化
 
@@ -120,7 +118,6 @@ graph TB
     style 模型对比 fill:#e3f2fd
 ```
 
----
 
 ## 3. 向量空间与相似度
 
@@ -205,7 +202,6 @@ public class VectorDistances {
 }
 ```
 
----
 
 ## 4. Spring AI 的 EmbeddingModel
 
@@ -323,7 +319,6 @@ public EmbeddingModel embeddingModel() {
 }
 ```
 
----
 
 ## 5. RAG 中的 Embedding 工程
 
@@ -430,7 +425,6 @@ public class QueryOptimizationService {
 }
 ```
 
----
 
 ## 6. Embedding 的维度与成本
 
@@ -488,7 +482,6 @@ public EmbeddingModel embeddingModel() {
 
 配套的 `OpenAiEmbeddingOptions.Builder`（`javap` 实证）：`model(String)`（继承自 `AbstractOpenAiOptions.AbstractBuilder`）、`dimensions(Integer)`、`user(String)`、`encodingFormat(EncodingFormat)`、`build()`。
 
----
 
 ## 7. 向量索引与近似最近邻搜索
 
@@ -535,7 +528,6 @@ graph TB
 // WITH (m = 16, ef_construction = 64);
 ```
 
----
 
 ## 8. Embedding 质量评估
 
@@ -600,7 +592,6 @@ public class RetrievalQualityEvaluator {
 }
 ```
 
----
 
 ## 9. 常见问题与最佳实践
 
@@ -655,7 +646,6 @@ float[] normalize(float[] vector) {
 }
 ```
 
----
 
 ## 10. 总结
 
@@ -671,7 +661,6 @@ Embedding 是 RAG 和语义搜索的数学基础。理解它的工作原理，�
 
 在教程 00-基础与核心/05-RAG检索增强生成（RAG 检索增强生成）中，`VectorStore.similaritySearch()` 底层就是 Embedding + ANN 搜索。理解 Embedding 原理，才能优化分块策略、选择合适维度、调试检索质量问题。
 
----
 
 ### 合上书自测
 

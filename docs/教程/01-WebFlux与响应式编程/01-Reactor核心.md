@@ -6,7 +6,6 @@
 >
 > **读者画像**：已读完 [教程 01-WebFlux与响应式编程/00-WebFlux从零入门]（跑通了最小工程与 SSE），需要系统补全 Reactor 操作符体系的开发者。
 
----
 
 ## 1. Reactor 是什么
 
@@ -50,7 +49,6 @@ Flux<String> pipeline = Flux.fromIterable(List.of("a", "b", "c"))
 pipeline.subscribe();
 ```
 
----
 
 ## 2. Mono 操作符全解
 
@@ -202,7 +200,6 @@ Mono<String> safe = chatClient.prompt()
 
 `Retry.backoff(long maxAttempts, Duration minBackoff)` → `RetryBackoffSpec`，链式微调（javap 实证）：`minBackoff/maxBackoff(Duration)`、`jitter(double)`（0~1，默认 0.5）、`transientErrors(boolean)`、`filter(Predicate<Throwable>)`。重试耗尽抛 `Exceptions.retryExhausted` 产物（`isRetryExhausted(Throwable)` 可判）。
 
----
 
 ## 3. Flux 操作符全解
 
@@ -440,7 +437,6 @@ public Flux<ServerSentEvent<String>> streamWithHeartbeat(@RequestParam String qu
 }
 ```
 
----
 
 ## 4. 时间与调度操作符
 
@@ -521,7 +517,6 @@ Flux<String> withTime = Flux.just("A", "B", "C")
 | `timeout` | `timeout(Duration)`；另有 `(Duration, Publisher fallback)` 超时换备用流 | 信号间隔超限即 error（`TimeoutException`），是间隔不是总时长 |
 | `elapsed` | `elapsed()`；另有 `(Scheduler)` | `Flux<Tuple2<Long, T>>`：`getT1()` = 距上一元素的毫秒数 |
 
----
 
 ## 5. 副作用操作符（Side Effects）
 
@@ -585,7 +580,6 @@ graph LR
 
 `SignalType` 全部取值（javap 实证）：`SUBSCRIBE / REQUEST / CANCEL / ON_SUBSCRIBE / ON_NEXT / ON_ERROR / ON_COMPLETE / AFTER_TERMINATE / CURRENT_CONTEXT / ON_CONTEXT`——`doFinally` 常见收到的是后六者中的终止类信号。
 
----
 
 ## 6. 冷流与热流：publish / share / cache 家族
 
@@ -662,7 +656,6 @@ cached.subscribe();   // 命中缓存回放，0 成本
 
 「Sinks 全家族与更细的对比？→ [教程 01-WebFlux与响应式编程/03-Sinks详解]」
 
----
 
 ## 7. 背压（Backpressure）基础
 
@@ -701,7 +694,6 @@ Flux.interval(Duration.ofMillis(10))
 
 > 背压的深入讨论见 [01-背压与流量控制](02-背压与流量控制.md)。
 
----
 
 ## 8. 完整实战：Agent 流式推理管线
 
@@ -796,7 +788,6 @@ graph TB
     style 管线 fill:#e8f5e9
 ```
 
----
 
 ## 9. 常见陷阱
 
@@ -851,7 +842,6 @@ chatClient.call().content()
     .onErrorReturn("默认值");                   // 再降级
 ```
 
----
 
 ## 11. 适用场景与不适用场景
 
@@ -871,7 +861,6 @@ chatClient.call().content()
 - **需要精细消费速率治理**：本篇只铺垫了背压基础（§7），策略选型与限流要 → [教程 01-WebFlux与响应式编程/02-背压与流量控制]
 - **团队尚无响应式经验的生产项目**：§9 的三大陷阱（忘订阅、EventLoop 内阻塞、错误被吞）在无演练的团队是事故源，先补训练再上生产
 
----
 
 ## 10. 总结
 

@@ -8,7 +8,6 @@
 >
 > 「遇到阻塞？→ [教程 00-基础与核心/05-RAG检索增强生成]、[附录 01-LLM基础理论/01-Embedding原理]、[教程 08-架构师进阶/00-上下文工程 §分块]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 为什么最小 Demo 是"代码库 RAG"
 
@@ -62,13 +61,11 @@
 >
 > 00 树中的 `index/service/CodeIndexService.java`（03 定义 → 05 增量）与 `index/SymbolGraph.java`（02）**本篇不出现**——零提前。
 
----
 
 ## 2. 动手前：工程基线确认（2 分钟）
 
 工程基线 pom 按 [00 §5.1] 手写（webflux + spring-ai-starter-model-openai + actuator + lombok，BOM 2.0.0 以 import 进 dependencyManagement），`mvn clean compile` 通过即可。**本篇零新增依赖**——pgvector/JDBC/JavaParser 全部撤到「生产态升级」（§6）；本篇新增配置只有 `index.*` 两段。
 
----
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -130,7 +127,6 @@ curl -s http://localhost:8081/actuator/health
 
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo12` 与文件名 `application-demo12.yaml` 是否逐字一致；health 404 → 基线 pom 缺 `spring-boot-starter-actuator`。
 
----
 
 ### 步骤 2：分块器与内存倒排索引（index 域的地基）
 
@@ -409,7 +405,6 @@ mvn spring-boot:run
 
 失败排查：`chunks=0` → `repo-root` 路径不存在或没有 .java 文件（`Files.walk` 不报错只返回空流）；日志无 INDEX 行 → `IndexLoader` 没被扫到（启动类是否在 `demo.demo12` 包根）。
 
----
 
 ### 步骤 3：两路混合检索 + 问答闭环（RRF 融合与引用溯源）
 
@@ -650,7 +645,6 @@ curl -s "http://localhost:8081/demo12/qa?question=quantum+entanglement&repo=core
 
 失败排查：`references` 为空但代码确实存在 → 分词没对上（`tokenize` 只拆 ASCII 标识符，问题里要带符号名如 `checkAuth`；中文语义检索是 pgvector 生产态的职责）；500 且日志有 `NoSuchBeanDefinitionException ChatClient` → `RagConfig` 没被扫到或 `DEEPSEEK_API_KEY` 未 export。
 
----
 
 ### 步骤 4：多仓装载与 repo 隔离（跨仓不可见）
 
@@ -755,7 +749,6 @@ curl -s "http://localhost:8081/demo12/qa?question=alphaBlend&repo=lab"
 
 失败排查：② 却命中了 → `searchLexical`/`all` 的 repo 过滤漏写（`FtsStore` 两处 `filter` 都在）；启动只有一行 INDEX → `index.repos` 的 JSON 串没被 SpEL 解析成两个键（检查引号与逗号）。
 
----
 
 ### 步骤 5：验收矩阵与全篇回归（接口化收口）
 
@@ -787,7 +780,6 @@ curl -s "http://localhost:8081/demo12/qa?question=alphaBlend&repo=lab"
 
 失败排查：回归 2 判据漂移 → 检查 `FtsStore` 分词或 `RRF_K`/权重是否被改动（这两处是排序稳定性的锚）。
 
----
 
 ## 4. v1 的痛点（演进的真实驱动力）
 
@@ -795,7 +787,6 @@ curl -s "http://localhost:8081/demo12/qa?question=alphaBlend&repo=lab"
 
 > 本节核对（一句话）：v1 的痛点（审查靠人肉 + LLM 误报高）与下一迭代 [02] 的"静态层先行 + SymbolGraph"方案一一对应，痛点不被搁置即 PASS。
 
----
 
 ## 5. 本迭代的 ADR
 
@@ -805,7 +796,6 @@ curl -s "http://localhost:8081/demo12/qa?question=alphaBlend&repo=lab"
 
 > 本节核对（一句话）：ADR-700 在代码有双落点（`JavaChunkIndexer` 分块 + `CodeSearchService` RRF），编号段与 00 预录 701+ 衔接（[13-ADR架构决策记录] 存在 ADR-700）。
 
----
 
 ## 6. 生产态升级（学习态不落地，替换缝 = 方法签名）
 
@@ -818,7 +808,6 @@ curl -s "http://localhost:8081/demo12/qa?question=alphaBlend&repo=lab"
 
 > 生产态三块共用同一批**元数据纪律**（repo/file_path/qualified_name 进 Document metadata）——这就是"元数据 v1 就打全，换存储调用方零改动"的兑现点。
 
----
 
 ## 7. 总结
 

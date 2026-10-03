@@ -20,7 +20,6 @@
 </dependency>
 ```
 
----
 
 ## 1. spring-kafka 心智模型：容器是核心
 

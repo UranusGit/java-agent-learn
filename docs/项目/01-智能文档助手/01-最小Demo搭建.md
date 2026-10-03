@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 00-基础与核心/05-RAG检索增强生成 检索增强生成]、[教程 00-基础与核心/06-向量数据库选型]、[教程 02-SpringAI核心机制/04-结构化输出]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 为什么最小 Demo 是"内存管线"而不是直接上数据库
 
@@ -45,7 +44,6 @@ timeline
 >
 > ③ **零手写 JSON**：请求/响应/事件一律 record + Jackson 序列化；curl 命令里的 JSON 字面量是测试输入，不受此限。
 
----
 
 ## 2. 动手前：工程基线确认（2 分钟）
 
@@ -96,7 +94,6 @@ src/main/resources/
 └── application-demo01.yaml       # 业务层：端口 8081 + Spring AI 配置（步骤 5 加 embedding 段）
 ```
 
----
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -169,7 +166,6 @@ curl http://localhost:8081/actuator/health
 
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo01` 与文件名 `application-demo01.yaml` 是否逐字一致；health 404 → pom 缺 actuator starter。
 
----
 
 ### 步骤 2：对话闭环（ChatClient Bean + 无检索直答 + 同步端点）
 
@@ -321,7 +317,6 @@ curl -s -X POST http://localhost:8081/demo01/qa \
 
 失败排查：500 且日志有 401 → `OPENAI_API_KEY` 未 export；返回整段文本而非 JSON → `call()` 后漏了 `.entity(QaResponse.class)`。
 
----
 
 ### 步骤 3：SSE 流式问答（打字机效果）
 
@@ -468,7 +463,6 @@ curl -N -X POST http://localhost:8081/demo01/qa/stream \
 
 失败排查：一次性整段到达 → 链上被聚合（误用 `call().content()` 或在某处 block）；编译报 `map` 类型不匹配 → 漏了 `.<AgentEvent>` 类型见证。
 
----
 
 ### 步骤 4：文档上传与内存登记（状态停在上传态）
 
@@ -673,7 +667,6 @@ curl -s http://localhost:8081/demo01/documents/3f2b8a10-6c1d-4a2e-9f01-8b7c2d4e5
 
 失败排查：400/415 → multipart 上传要用 `-F` 而非 `-d` + Content-Type；状态查询报"文档不存在" → URL 里的占位 id 没换成上传返回的真实 id；此时若用步骤 2 的问题提问仍会拒答——文档还没进向量库。
 
----
 
 ### 步骤 5：内存向量库 + ETL + RAG 闭环
 
@@ -1065,7 +1058,6 @@ curl -s -X POST http://localhost:8081/demo01/qa \
 
 失败排查：上传长时间不返回/状态 FAILED → Embedding API 不通（`OPENAI_API_KEY`/`OPENAI_BASE_URL` 核对，状态端点的 `chunkCount` 为 null 且重启后查不到则是内存表清空）；answer 正常但 sources 空 → `enrich` 的 metadata key `"title"` 与 `EtlService` 写入的不一致；问手册内容却拒答 → 先查文档状态是 READY，再试降低 `similarityThreshold`（如 0.5）。
 
----
 
 ## 4. 验收标准（v0 收口）
 

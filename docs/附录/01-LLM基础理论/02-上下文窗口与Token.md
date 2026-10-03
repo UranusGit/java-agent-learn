@@ -6,7 +6,6 @@
 >
 > **读者画像**：已经能运行 Agent，但遇到"上下文超限"、"Token 消耗过高"、"长对话记忆丢失"等问题的开发者。
 
----
 
 ## 1. 什么是 Token
 
@@ -69,7 +68,6 @@ System.out.printf("Input: %d, Output: %d, Total: %d%n",
 // 可能输出：Input: 15, Output: 350, Total: 365
 ```
 
----
 
 ## 2. 上下文窗口
 
@@ -145,7 +143,6 @@ graph LR
     style 代价 fill:#fff3e0
 ```
 
----
 
 ## 3. Token 计数的实现
 
@@ -229,7 +226,6 @@ public class ConversationTokenEstimator {
 }
 ```
 
----
 
 ## 4. 上下文管理策略
 
@@ -472,7 +468,6 @@ public class SelectiveMemoryManager {
 }
 ```
 
----
 
 ## 5. "Lost in the Middle" 问题
 
@@ -532,7 +527,6 @@ public class LostInMiddleMitigator {
 }
 ```
 
----
 
 ## 6. 成本优化
 
@@ -603,7 +597,6 @@ public class CostAwareRouter {
 }
 ```
 
----
 
 ## 7. Spring AI 2.0 的上下文工程支持
 
@@ -699,7 +692,6 @@ public ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
 // 并在超过窗口时自动裁剪
 ```
 
----
 
 ## 8. 监控与告警
 
@@ -734,7 +726,6 @@ public class TokenMonitorController {
 }
 ```
 
----
 
 ## 9. 总结
 
@@ -749,7 +740,6 @@ public class TokenMonitorController {
 
 在教程 04-企业级架构主干/00-管控分离架构（上下文工程）中，这些概念是 Agent 系统设计的核心约束。Agent 的记忆管理、RAG 检索量、工具数量、Prompt 设计，都需要在上下文窗口的边界内做出权衡。
 
----
 
 ### 合上书自测
 

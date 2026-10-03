@@ -4,7 +4,6 @@
 >
 > **为什么需要这篇**：2026-08 全量审计发现体系中存在三代 Advisor API 混用（1.0 式 `adviseRequest`/`chain.next()`/`AdvisedRequest` / 2.0 式 `adviseCall` 的正确与错误签名并存，且此前误以为 `BaseAdvisor.before/after` 为虚构——2026-08-16 本地 jar javap 实证其真实存在）。本篇以 Spring AI 2.0.0 本地 jar 为准统一口径，并给出错误写法对照表。
 
----
 
 ## 1. Advisor：2.0 的真实接口形态
 
@@ -103,7 +102,6 @@ public class TenantTaggingAdvisor implements CallAdvisor, StreamAdvisor {
 
 > **QAA 模块坐标（javap 实证 `spring-ai-vector-store-advisor-2.0.0.jar`）**：`QuestionAnswerAdvisor` 与 `VectorStoreChatMemoryAdvisor` 在独立模块 `spring-ai-vector-store-advisor`（2.0.0 起**改名**，老坐标 `spring-ai-advisors-vector-store` 已不存在；该模块依赖 `spring-ai-client-chat` + `spring-ai-vector-store`，**pgvector starter 不会传递引入**——需显式声明）。构造器为包私有，唯一创建方式 `QuestionAnswerAdvisor.builder(VectorStore)`；Builder 方法：`searchRequest` / `promptTemplate` / `protectFromBlocking` / `scheduler` / `order` / `build()`（无 `queryTransformers`）。
 
----
 
 ## 2. ChatMemory：真实签名
 
@@ -229,7 +227,6 @@ chatClient.prompt()
 
 `MessageChatMemoryAdvisor` 对 `stream()` 同样生效（框架在流完成后写入完整响应）——教程 00-基础与核心/09-多Agent协作 旧稿"流式不写记忆"与"自动写入"的矛盾表述以此为准：**用 MessageChatMemoryAdvisor 时流式会自动写入；自己手写 Flux 消费时不会**。
 
----
 
 ## 3. 全体系修正指令（给后续清洗的执行依据）
 

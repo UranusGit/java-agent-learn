@@ -4,7 +4,6 @@
 >
 > 技术栈：Spring Boot 4.1 + Spring AI 2.0.0 + WebFlux + Java 21。文中所有 Spring AI / MCP SDK / Redis / WebClient 元素均经本地 jar `javap` 实证（详见正文标注）；Spring Security 相关类本地仓库未下载，一律标注「需引入依赖后 javap 实证」。
 
----
 
 ## 1. 为什么 Agent 需要独立的机器身份
 
@@ -55,7 +54,6 @@ timeline
 
 三个阶段的取舍很清晰：**粒度越细，凭证生命周期越短，管理成本越高**。架构上的推荐路径是"每 Agent 身份作为生产底线，每会话/每任务身份作为高危操作的增强"，而不是一步登天。这与 [附录 06-企业级架构模式/00-ControlPlane设计模式] 的结论一致：凭证的签发与回收属于 Control Plane 职责，Agent 的 Data Plane 只消费短期凭证，不保管长期密钥。
 
----
 
 ## 2. OAuth 2.0 核心授权流落进 Agent 场景
 
@@ -124,7 +122,6 @@ PKCE（`code_challenge` / `code_verifier`）最初为无后端的公共客户端
 
 生命周期治理的底层逻辑是**把凭证从"资产"降格为"耗材"**：资产怕丢（丢了要换锁），耗材无所谓（过期即弃）。Agent 系统凭证越多、分发越广，越要靠短时效+自动轮转让单点泄露的期望损失趋近于零——这与 [附录 08-Agent安全深度/02-数据泄露防护] 中"假设会泄露，收缩泄露后果"的威胁建模一致。
 
----
 
 ## 3. 委托链：on-behalf-of 与 Token Exchange（RFC 8693 概念层）
 
@@ -174,7 +171,6 @@ sequenceDiagram
 
 **落地注意**：Token Exchange 需要授权服务器（Keycloak、Entra ID、Okta 等均支持）和下游资源服务器**双侧配合**——下游必须理解并校验 `act` 声明。若下游是改造不了的老系统，退而求其次的方案是"Agent 用自己的机器身份调用 + 在业务层头部/参数中携带用户 ID"，但必须清楚这弱化到了应用层约定，不再是密码学可验证的委托。
 
----
 
 ## 4. MCP 的 OAuth 授权层与 Spring AI 2.0 侧落地
 
@@ -283,7 +279,6 @@ public class McpAuthConfig {
 
 `McpSyncHttpClientRequestCustomizer.customize(...)` 的签名是**同步 void**（javap 实证），它跑在请求线程上，里面不能发起响应式的 token 获取，更不能 block 等 Redis/授权服务器（WebFlux 铁律，见 [教程 01-WebFlux与响应式编程/06-线程模型与调度器]）。正确姿势是**凭证预先驻留内存**：由独立的响应式任务（定时预刷新 + 401 触发刷新）维护一个 `volatile` 的当前 token，定制器只做一次无锁读取。这也是下一节工程四件套中"令牌存储与读取分离"的原因。
 
----
 
 ## 5. 工程实现四件套
 
@@ -498,7 +493,6 @@ spring:
 
 接入后的分工：**Spring Security 管"凭证从哪来、何时刷新、放进哪个安全上下文"；本文 5.1~5.3 的旁路设计管"凭证如何到达工具执行点且不污染模型上下文"**。两者是互补而非替代关系。特别提醒响应式栈的两个易错点：其一，响应式环境里的安全上下文不是 ThreadLocal，而是随 Reactor 管道传播的 Context（`SecurityContext` 的读取要与 [教程 01-WebFlux与响应式编程/01-Reactor核心] 的 Reactor Context 用法对齐）——这正是 CLAUDE.md WebFlux 铁律"禁止 ThreadLocal 传上下文"在安全场景的具体化；其二，`SecurityContextHolder` 及响应式变体类的确切 API 以引入依赖后的本地 jar 实证为准，不得凭记忆书写。
 
----
 
 ## 6. 失效模式与威胁模型
 
@@ -512,7 +506,6 @@ spring:
 
 三个威胁共享同一条根因主线：**"Agent 的权限"脱离了"任务的授权"独立存在**。检测与缓解的公分母是把委托链做成一等公民——每一次下游调用都能回答"sub 是谁、act 是谁、scope 为什么是这么多、哪次用户同意授权的"。有了这条链，令牌泄露可以被撤销止血，混淆代理可以被 act 校验拦截，权限蔓延可以被 scope 审计发现。跨服务的 traceId 打通（[教程 05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]）再把这些信号串成可调查的证据链。
 
----
 
 ## 7. 适用场景与不适用场景
 
@@ -529,7 +522,6 @@ spring:
 - 纯本地、单用户、无网络的实验型 Agent（如本地 Ollama demo），引入完整 OAuth 是过度设计，环境变量密钥 + 本地文件权限即可；
 - MCP 服务器以 stdio 运行在同一信任边界内（本机子进程），传输层注入 Authorization 头不适用，凭证管控应转为进程级沙箱与文件权限问题（[附录 16-Agent沙箱与执行环境] 方向）。
 
----
 
 ## 总结
 

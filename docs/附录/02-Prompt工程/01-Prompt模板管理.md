@@ -6,7 +6,6 @@
 >
 > **读者画像**：已经能写 Prompt，但项目中 Prompt 散落在代码各处，难以维护、难以迭代、难以回滚的开发者。
 
----
 
 ## 1. 为什么需要 Prompt 模板管理
 
@@ -51,7 +50,6 @@ graph TB
     style MANAGED fill:#c8e6c9
 ```
 
----
 
 ## 2. Spring AI 的 PromptTemplate 基础
 
@@ -120,7 +118,6 @@ resources/
 │       └── format-constraints.st
 ```
 
----
 
 ## 3. 模板版本管理策略
 
@@ -243,7 +240,6 @@ sequenceDiagram
     Cache-->>App: 返回新模板
 ```
 
----
 
 ## 4. 模板组合与复用
 
@@ -338,7 +334,6 @@ $endif$
 ``$code$``
 ```
 
----
 
 ## 5. A/B 测试框架
 
@@ -417,7 +412,6 @@ public class PromptABTestService {
 | 用户满意度 | 4.2/5 | 4.5/5 | B 更好 |
 | **综合** | | | **B 上线（如果延迟可接受）** |
 
----
 
 ## 6. Prompt 变量注入的安全
 
@@ -460,7 +454,6 @@ public class PromptSanitizer {
 
 详细的 Prompt 注入防御策略见 [02-Prompt注入防御.md]。
 
----
 
 ## 7. 模板管理的运维实践
 
@@ -511,7 +504,6 @@ public class PromptManagementController {
 }
 ```
 
----
 
 ## 8. 总结
 

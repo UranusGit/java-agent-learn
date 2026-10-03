@@ -10,7 +10,6 @@
 >
 > **铁律 0（本篇 API 实证记录）**：`entity(Class)` 与 `entity(Class, Consumer<EntityParamSpec>)` + `EntityParamSpec.validateSchema()`（spring-ai-client-chat-2.0.0 本地 jar javap 实证）、`PromptUserSpec.text(String)/param(String, Object)`（同上）、`EmbeddingModel.embed(String)` 返回 `float[]`（spring-ai-model-2.0.0 javap 实证）、`ObjectProvider.getIfAvailable()/ifAvailable(Consumer)`（spring-beans 实证）均真实存在；Neo4j 与 GDS 属生产态概念（本地未下载、未实证），只在 §6 以「概念代码」出现。**本篇延续 04 篇口径：检索-生成衔接在 `QaService` 显式编排，全包零自定义拦截器。**
 
----
 
 ## 1. 四问
 
@@ -113,7 +112,6 @@ demo.demo01
 既有类增量：EtlService（步骤 2/7 追加图谱分支）、QaService（步骤 6 整类替换）；QaController/RetrievalService 零改动
 ```
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -278,7 +276,6 @@ curl -s -X POST http://localhost:8081/demo01/graph/extract \
 
 失败排查：404 → `app.graph.enabled` 没配上（yaml 追加块是否抄对、文件名是否 `application-demo01.yaml`、是否重启）；triples 恒为空 → 文本没有明确实体关系，换 §3 语料里的句子；500 且日志有结构化输出解析异常 → 确认 Spring AI 为 2.0.0（`entity(Class, spec)` 是 2.0 签名，回查 [附录 05-SpringAI2-API基准](../../附录/05-SpringAI2-API基准/00-Advisor与ChatMemory.md)）。
 
----
 
 ### 步骤 2：进程内内存图 + ETL 图谱分支
 
@@ -576,7 +573,6 @@ curl http://localhost:8081/demo01/graph/entities
 
 失败排查：实体清单空 → 图谱分支没执行（先 grep "向量化完成" 确认向量路正常，再查 `GraphIngestService` 是否在 `demo.demo01.service` 包下被扫描）；出现"合规部"独立节点 → `upsertTriple` 入口的 `canonical` 归一被漏抄；docCount 全 0 → `linkDocument` 没被调用。
 
----
 
 ### 步骤 3：实体消歧（规则词典先跑，语义兜底）
 
@@ -802,7 +798,6 @@ curl -s http://localhost:8081/demo01/graph/entities | grep -c '"name":"法务及
 
 失败排查：语义别名没挂 → 相似度低于阈值（临时把 `ALIAS_SIMILARITY` 降到 0.80 复测，确认是阈值问题再回调）；不同实体被误合并 → 阈值过松或没按 type 分桶；embed 报错 → Embedding 配置未就绪（回查 01 篇 `spring.ai.openai.embedding` 配置）。
 
----
 
 ### 步骤 4：查询路由（LLM 分类，单跳零图谱成本的闸门）
 
@@ -952,7 +947,6 @@ curl -s "http://localhost:8081/demo01/graph/route?q=这批制度文档主要覆�
 
 失败排查：三类全判成同一路 → 提示词的路径定义与示例被删改（核对 `ROUTING_PROMPT`）；route=MULTI_HOP 但 anchorEntities 为空 → "列出锚点实体"约束丢失；分类抖动大 → 每题连打 3 次取多数（LLM 分类有固有抖动，评估口径见 §5 验收 4）。
 
----
 
 ### 步骤 5：图遍历检索（锚点 2 跳展开）
 
@@ -1061,7 +1055,6 @@ curl -s "http://localhost:8081/demo01/graph/paths?anchor=安全合规总监"
 
 失败排查：paths 空 → 锚点与图中规范名不一致（先 GET /entities 对照，别名锚点会被 `canonical` 归一）或中间实体无出边（语料缺"安全预算覆盖…"一句，查 doc-budget 上传状态）；只有一跳 → 中间实体的关系没入图（回看 /extract 探针里 doc-budget 的抽取结果）。
 
----
 
 ### 步骤 6：问答编排升级（路由分流 + 关系链上下文）
 
@@ -1249,7 +1242,6 @@ curl -s -X POST http://localhost:8081/demo01/qa -H "Content-Type: application/js
 
 失败排查：多跳答案缺终点 → 先打 `/demo01/graph/paths` 确认链在（链不在回查步骤 5；链在但 `[qa-route]` 不是 MULTI_HOP 回查步骤 4）；`citations.matchedChunkId` 回溯不到 → 关系链行的 `片段ID` 前缀没进上下文（查 `toContextLines`）；启动报 `NoSuchBeanDefinitionException` → `RetrievalService` 注入被改成按类型强依赖（本类对图谱两个 Bean 必须走 `ObjectProvider`）。
 
----
 
 ### 步骤 7：增量更新（同 title 换版：子图拆除 + 块指纹 + 变更块重抽取）
 
@@ -1438,7 +1430,6 @@ grep "换版但内容未变" 应用日志 | tail -1
 
 失败排查：抽取次数=全量 → 旧版指纹没登记（V1 必须在本步代码生效后首传）或块边界漂移（见上表）；共享实体被误删 → `removeDocument` 的 `docCount` 判零分支被改；paths 里没有"市场部" → V2 的 ETL 还没 READY（先轮询状态端点再重问）。
 
----
 
 ### 步骤 8：开关回退演练 + 全篇回归
 

@@ -12,7 +12,6 @@
 >
 > **API 真实性**：结构化输出用 `entity(Class)`（`CallResponseSpec.entity(Class<T>)` 真实重载，见 [附录 05-SpringAI2-API基准]）；Jackson 统一 **tools.jackson 3.x**（Boot 4.1 自动装配，`JsonProcessingException` 已删除，未受检异常为 `tools.jackson.core.JacksonException`）；事件流用 reactor `Sinks`；LLM 阻塞调用一律包 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`。存储/消息**学习态全内存**（`ConcurrentHashMap` + `Sinks` + 内存收件箱），Redis/PostgreSQL 是生产态蓝图（§7）。
 
----
 
 ## 1. 四问
 
@@ -27,7 +26,6 @@
 
 02 篇结束时你只有一个 `general-assistant`（含工具与会话）。本篇做三件事：**把"一个全能 Agent"拆成"多个专长 Agent"**（各带自己的 system prompt / temperature / 工具集）；**给它们装一条消息总线**（谁领了任务、谁交了结果，流水可查）；**在它们之上放一个编排引擎**（LLM 把大任务拆成 DAG，引擎按依赖关系并行调度）。前两篇的 `AgentRegistry`、`AgentExecutor`、`AgentProperties` 全部复用，零重写。
 
----
 
 ## 2. 目标与量化验收
 
@@ -41,7 +39,6 @@
 
 **本篇明确不做**：智能路由评分（步骤 5 只做"按能力取第一个"，策略化在 04 篇）、审批网关与 `BLOCKED` 状态（04 篇）、Redis/PostgreSQL 持久化与断点恢复（§7 生产态升级 + 06 篇）。
 
----
 
 ## 3. 本篇建成的结构总览
 
@@ -72,7 +69,6 @@ demo.demo02/
 └── config/                              # 01 篇已有 AgentProperties/AgentAutoRegistration，本篇零新增
 ```
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -159,7 +155,6 @@ curl -s http://localhost:8081/demo02/agents
 
 > 「遇到阻塞？→ [教程 00-基础与核心/09-多Agent协作](../../教程/00-基础与核心/09-多Agent协作.md)」
 
----
 
 ### 步骤 2：DAG 数据模型与任务状态仓
 
@@ -402,7 +397,6 @@ curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8081/demo02/tasks/no-s
 
 失败排查：500 且日志有 `NoSuchBeanDefinitionException` → `TaskStateStore` 没被扫到（启动类是否在 `demo.demo02` 包根）；404 变 405 → 路径写错（`/demo02/tasks/{taskId}` 是 GET）。
 
----
 
 ### 步骤 3：任务拆解器（LLM → DAG）
 
@@ -594,7 +588,6 @@ curl -s http://localhost:8081/demo02/tasks/3f2c8a90-1d4b-4c2e-9f0a-7e5b6a8c9d01
 
 > 「遇到阻塞？→ [教程 00-基础与核心/02-ChatClient与对话模型](../../教程/00-基础与核心/02-ChatClient与对话模型.md)、[附录 05-SpringAI2-API基准]」
 
----
 
 ### 步骤 4：Agent 间消息总线（进程内收件箱）
 
@@ -794,7 +787,6 @@ INFO ... [MSG] from=human to=research-agent type=TASK_ASSIGN taskId=manual paylo
 
 失败排查：POST 500 → `type` 不是枚举名（只接受 `TASK_ASSIGN`/`TASK_RESULT`）；GET 空数组 `[]` → 投递与查询的 `agentId` 不一致（收件箱按目标 ID 分桶）。
 
----
 
 ### 步骤 5：DAG 编排引擎（并行调度闭环）
 
@@ -1148,7 +1140,6 @@ sequenceDiagram
 
 > 「遇到阻塞？→ [教程 08-架构师进阶/02-Agent工作流编排](../../教程/08-架构师进阶/02-Agent工作流编排.md)、[教程 08-架构师进阶/08-响应式错误处理](../../教程/08-架构师进阶/08-响应式错误处理.md)」
 
----
 
 ### 步骤 6：SSE 全程事件流
 
@@ -1242,7 +1233,6 @@ data:{"dagId":"dag-2f8a1c6e","nodeId":null,"type":"TASK_COMPLETED","data":"all n
 
 > 「遇到阻塞？→ [教程 02-SpringAI核心机制/06-SSE流式通信](../../教程/02-SpringAI核心机制/06-SSE流式通信.md)、[教程 01-WebFlux与响应式编程/03-Sinks详解](../../教程/01-WebFlux与响应式编程/03-Sinks详解.md)」
 
----
 
 ### 步骤 7：并行加速实测（量化验收）
 
@@ -1293,7 +1283,6 @@ timeline
 
 > 「遇到阻塞？→ [教程 01-WebFlux与响应式编程/06-线程模型与调度器](../../教程/01-WebFlux与响应式编程/06-线程模型与调度器.md)」
 
----
 
 ## 5. 验收标准（对照 §2）
 
@@ -1308,7 +1297,6 @@ timeline
 
 **全篇回归序列**（冷启动后按序执行，全部 PASS 即收口）：`GET /demo02/agents`（3 Agent）→ 步骤 4 手动消息收发 → 提交链式任务 → `GET /demo02/tasks/{taskId}` 全 DONE → SSE 回放全程事件 → 步骤 7 并行对照。
 
----
 
 ## 6. 已知边界（学习态的诚实清单）
 
@@ -1321,7 +1309,6 @@ timeline
 5. **重启即失忆**——快照/收件箱全在内存，进程重启后任务与消息清零（§7 生产态升级 3）。
 6. **拆解结果有随机性**——同一任务两次拆解的节点数/描述可能不同（LLM 特性）；生产要用金标回归闸门钉住拆解质量（[教程 08-架构师进阶/03-自我反思与Agent评估](../../教程/08-架构师进阶/03-自我反思与Agent评估.md)）。
 
----
 
 ## 7. 生产态升级（本篇零落地，全部标注依赖）
 
@@ -1370,7 +1357,6 @@ timeline
 - 现状：节点失败直接 `TASK_FAILED` 收敛，无重试（§6 边界 4）。
 - 生产态：`DagNode` 增量加 `retryCount` 字段，`fail` 里按策略重试（指数退避）；重试耗尽走降级（换 Agent/换模型/跳过节点）。工具与节点必须幂等——重试不能产生重复副作用（00 篇 §8.2）。完整实现随 06 篇 Saga/断点续跑落地。
 
----
 
 ## 8. ADR 演进决策
 
@@ -1392,7 +1378,6 @@ timeline
 
 > 编号衔接 02 篇（止于 ADR 002-06）；04 篇起 ADR 002-11 继续。
 
----
 
 ## 9. 本篇代码回顾与下一篇
 

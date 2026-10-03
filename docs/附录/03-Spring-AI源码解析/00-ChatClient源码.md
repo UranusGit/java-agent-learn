@@ -6,7 +6,6 @@
 >
 > **读者画像**：想知道 `chatClient.prompt().user("hi").call().content()` 到底发生了什么的开发者，以及需要扩展 ChatClient 行为的高级用户。
 
----
 
 ## 1. ChatClient 的顶层架构
 
@@ -121,7 +120,6 @@ classDiagram
 
 `StreamResponseSpec` 仅三个方法，全部返回 `Flux`：`content()` → `Flux<String>`、`chatResponse()` → `Flux<ChatResponse>`、`chatClientResponse()` → `Flux<ChatClientResponse>`。
 
----
 
 ## 2. 第一阶段：Prompt 装配
 
@@ -206,7 +204,6 @@ private String renderTemplate(String template, Map<String, Object> variables) {
 | Builder.`validateStFunctions` | `()` | 启用 ST 函数白名单校验 |
 | Builder.`build` | `()` | 构建（不可变对象） |
 
----
 
 ## 3. 第二阶段：Advisor 链
 
@@ -295,7 +292,6 @@ public class DefaultCallAdvisorChain implements CallAdvisorChain {
 }
 ```
 
----
 
 ## 4. 第三阶段：ChatModel 调用
 
@@ -403,7 +399,6 @@ public class OpenAiChatApi {
 }
 ```
 
----
 
 ## 5. 第四阶段：Tool Calling 循环
 
@@ -463,7 +458,6 @@ private List<ToolResult> executeToolCalls(ChatResponse response) {
 }
 ```
 
----
 
 ## 6. 流式调用的源码路径
 
@@ -502,7 +496,6 @@ public Flux<ChatResponse> stream(Prompt prompt) {
 }
 ```
 
----
 
 ## 7. 结构化输出的实现
 
@@ -536,7 +529,6 @@ graph LR
     style PARSE fill:#c8e6c9
 ```
 
----
 
 ## 8. 自定义扩展点
 
@@ -591,7 +583,6 @@ public class CachingAdvisor implements CallAdvisor {
 }
 ```
 
----
 
 ## 9. 调试技巧
 
@@ -634,7 +625,6 @@ public class ChatModelLoggingAdvisor implements CallAdvisor {
 }
 ```
 
----
 
 ## 10. 总结
 

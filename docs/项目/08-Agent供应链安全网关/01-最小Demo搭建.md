@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/01-微服务拆分与Agent部署 §LLM 网关]、[教程 04-企业级架构主干/03-工具执行可观测与审计]；想深入？→ [附录 08-Agent安全深度 全部]」
 
----
 
 ## 1. 为什么 v1 是"代理网关"
 
@@ -152,7 +151,6 @@ curl http://localhost:8081/actuator/health
 
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo08` 与文件名 `application-demo08.yaml` 是否逐字一致；启动报找不到主类 → 00 篇 §5.1/§5.2 的 pom 与 `ApplicationDemo08` 未抄。
 
----
 
 ### 步骤 2：内置工具桩（模拟"外部工具端点"）
 
@@ -223,7 +221,6 @@ curl -s -X POST "http://localhost:8081/demo08/tools/weather" \
 
 失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo08` 包根）；405 → 用了 GET（桩与真实工具服务形态一致，只收 POST）。
 
----
 
 ### 步骤 3：身份闸门（X-Agent-Id 可信头 + 白名单）
 
@@ -333,7 +330,6 @@ curl -s -X POST "http://localhost:8081/demo08/tool/invoke" \
 
 失败排查：A 也 403 → 白名单键与头值不一致（区分大小写）；匿名请求不是 403 而是 400 → `@RequestBody` 没收到请求体（B/C 的 curl 也必须带 body）。
 
----
 
 ### 步骤 4：内存审计（拒绝也留痕 + 台账查询出口）
 
@@ -499,7 +495,6 @@ curl -s http://localhost:8081/demo08/audit/events
 
 失败排查：`/demo08/audit/events` 404 → `AuditController` 没被扫到（启动类是否在 `demo.demo08` 包根）；台账空 → 匿名请求没走到拒绝分支（回步骤 3 验证 B，确认返回 403）。
 
----
 
 ### 步骤 5：端点登记表 + 透传（代理闭环）
 
@@ -698,7 +693,6 @@ curl -s http://localhost:8081/demo08/audit/events | grep -o '"outcome":"[A-Z]*"'
 
 失败排查：A 报「工具端点调用失败：Connection refused」→ 工具桩没起来（回步骤 2 验证桩）；C 的 COMPLETED/FAILED 缺失 → 透传没走通（看 A/B 的返回）；想再看一条"登记了但对端挂了"的真实网络失败：把 `EndpointRegistry` 的 URI 临时改成 `http://localhost:9999/demo08/tools/weather` 重启，重跑 A → `success=false`、error 以「工具端点调用失败」开头、durationMs 非 0（与"未登记"的 0 耗时区分开）。
 
----
 
 ### 步骤 6：v1 全链验收（收口/身份/审计三件事的接口证明）
 

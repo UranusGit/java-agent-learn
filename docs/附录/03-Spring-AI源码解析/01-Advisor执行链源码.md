@@ -6,7 +6,6 @@
 >
 > **读者画像**：理解 ChatClient 基本用法，想要利用 Advisor 机制实现横切关注点（日志、安全、缓存、限流）的开发者。
 
----
 
 ## 1. Advisor 机制的设计哲学
 
@@ -42,7 +41,6 @@ graph TB
 | 链式调用 | 不直观 | 显式 Chain |
 | 可短路 | 需要抛异常 | 直接返回响应 |
 
----
 
 ## 2. 核心接口体系
 
@@ -148,7 +146,6 @@ public abstract class BaseAdvisor implements CallAdvisor, StreamAdvisor {
 | `StreamAdvisorChain` | `AdvisorChain` | `Flux<ChatClientResponse> nextStream(ChatClientRequest)`（abstract）；`List<StreamAdvisor> getStreamAdvisors()`；`StreamAdvisorChain copy(StreamAdvisor)` | 同上，流式侧 |
 | `BaseAdvisor` | `CallAdvisor, StreamAdvisor` | `before(ChatClientRequest, AdvisorChain)` / `after(ChatClientResponse, AdvisorChain)`（**双参 abstract**）；`adviseCall`/`adviseStream`/`getName`（default）；`getScheduler()`（default）；常量 `DEFAULT_SCHEDULER` | **是 interface 不是抽象类**；before/after 各带 `AdvisorChain` 参数（上文示意代码是单参简化版） |
 
----
 
 ## 3. AdvisorChain 的责任链实现
 
@@ -242,7 +239,6 @@ public class DefaultStreamAdvisorChain implements StreamAdvisorChain {
 }
 ```
 
----
 
 ## 4. 上下文传递机制
 
@@ -313,7 +309,6 @@ public class LoggingAdvisor implements CallAdvisor {
 }
 ```
 
----
 
 ## 5. 实战：生产级 Advisor 示例
 
@@ -473,7 +468,6 @@ graph TB
     style RATE fill:#ffcdd2
 ```
 
----
 
 ## 6. Advisor 的 Order 规则
 
@@ -515,7 +509,6 @@ graph TB
 | 200-500 | 内容增强 | RAG 检索、上下文注入 |
 | 500+ | 后置处理（可观测性） | 日志、指标、脱敏 |
 
----
 
 ## 7. 流式 Advisor 的特殊考量
 
@@ -570,7 +563,6 @@ public class StreamingContentFilter implements CallAdvisor {
 }
 ```
 
----
 
 ## 8. 常见陷阱
 
@@ -609,7 +601,6 @@ public class AdvisorB implements CallAdvisor {} // order = LOWEST_PRECEDENCE
 // 执行顺序不确定！
 ```
 
----
 
 ## 9. 测试 Advisor
 
@@ -640,7 +631,6 @@ class AdvisorTest {
 }
 ```
 
----
 
 ## 10. 总结
 

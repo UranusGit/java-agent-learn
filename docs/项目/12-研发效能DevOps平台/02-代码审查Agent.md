@@ -8,7 +8,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/11-安全与权限控制 §SAST 与 LLM 结合]、[教程 08-架构师进阶/03-自我反思与Agent评估 §误报率]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 四问
 
@@ -54,7 +53,6 @@ flowchart LR
 | 2 | 红线可读 | "禁止 LLM suppression 真阳性"在步骤 3 `StaticFinding` 与步骤 4 `ReviewAgent` 系统提示均有体现 |
 | 3 | 学习态等价成立 | 三处替身的**方法签名**与生产态形态一致（替换缝见 §6 生产态升级） |
 
----
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -83,7 +81,6 @@ demo.demo12
 
 00 树 review/ 段的 `GitApi / LocalGitApi` 两行在**本篇消解为单一实现类 `LocalGitApi`**（旧稿 interface+impl 违反"禁仪式接口"，裁定同 11 项目 MlopsGateway——00 树注已登记，收官回填时合并树行）。
 
----
 
 ### 步骤 1：PR 接入最小闭环（Diff + LocalGitApi 消解替身）
 
@@ -204,7 +201,6 @@ curl -s http://localhost:8081/demo12/review/core/101/diff
 
 失败排查：`PR fixture 未注册` → 应用重启后内存 fixture 清零（学习态纪律），先重跑 drill/pr 注册；`registered` 缺失 → 请求体字段名 `pr`/`changedFiles` 与 `PrFixture` record 逐字核对（Jackson 按字段名映射）。
 
----
 
 ### 步骤 2：PrContext 与符号提取（index 地基增量 SymbolGraph）
 
@@ -351,7 +347,6 @@ curl -s http://localhost:8081/demo12/review/core/101/context
 
 失败排查：`changedMethods` 为空 → hunk 增行必须是 `+` 开头且以 `{` 收尾的单行签名（fixture 的 `+public String hash(String raw) throws Exception {` 满足；多行签名是生产态 AST 能力）；符号重复 → `distinct()` 漏写。
 
----
 
 ### 步骤 3：L1 静态层硬门禁（SemgrepRunner 演练替身）
 
@@ -540,7 +535,6 @@ curl -s http://localhost:8081/demo12/review/core/101/static
 
 失败排查：findings 为空 → 检查只审 `+` 开头增行的过滤（fixture 的命中行都在增行上）；`line` 与心算不符 → 行号是 hunk 内序号（`i+1`），不是源文件行号——生产态 semgrep 才给真实行号（§6）。
 
----
 
 ### 步骤 4：L2 LLM 语义审查（hunk 级建议评论）
 
@@ -762,7 +756,6 @@ curl -s -X POST http://localhost:8081/demo12/review/core/101
 
 失败排查：comments 全 null 字段 → 提示词字段名与 `ReviewComment` 去 id 后的 camelCase 逐字核对（snake_case 是 entity 全 null 头号反模式）；`DEEPSEEK_API_KEY` 未 export → 500 且日志有 401（拒绝/隔离类判据可用步骤 1-3 出口零 LLM 验证）。
 
----
 
 ### 步骤 5：误报学习库闭环（驳回回流负样例）
 
@@ -935,7 +928,6 @@ curl -s -X POST http://localhost:8081/demo12/review/core/101 > /dev/null
 
 失败排查：③ 400 → commentId 为空或 `accepted` 缺失（boolean 字段必须显式传）；④ 仍 negatives=0 → `FalsePositiveLibrary.record` 的可见性被改成 private（须包级私有供 feedback service 调用）；驳回没带原因 → 库里记"未提供原因"（不变式：驳回必有原因，只是允许占位）。
 
----
 
 ### 步骤 6：验收矩阵与全篇回归（接口化收口）
 
@@ -970,7 +962,6 @@ curl -s -X POST http://localhost:8081/demo12/review/core/101 > /dev/null
 
 失败排查：回归 2 static 非空 → 替身规则的字面模式被放宽（规则即数据，`rules` 列表逐条核对）；回归 3 顺序颠倒 → `negativeExamples` 取**最近** 5 条（倒序遍历），驳回顺序不影响数量只影响排序。
 
----
 
 ## 4. 验收标准（量化）
 
@@ -1017,7 +1008,6 @@ curl -s -X POST http://localhost:8081/demo12/review/core/101 > /dev/null
 
 > 生产态四块共用同一批**签名纪律**（getDiff/run/extractChangedMethods/record 方法签名学习态就打全）——"外部接入点替换、判定链不动"的兑现点。
 
----
 
 ## 7. 总结
 

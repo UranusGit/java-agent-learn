@@ -6,7 +6,6 @@
 > **铁律 0**：涉及 Spring AI 2.0 API 的决策均以 [scripts/api-baseline-spring-ai-2.0.0.md] 与本地 jar javap 实证为准。
 > **落地形态备注（读全部 ADR 前必读）**：本项目实践采用**单工程学习态**（[00-需求分析与架构设计 §3.1]）——凡 ADR 中出现"独立部署/独立进程/独立服务"的语境，学习态落地时对应 `demo.demo05` 下的**包级模块**（单应用、端口 8081、单 profile `demo05`）。每个"微服务"包内功能目录一级平铺：`controller/` + `service/` + `config/` 常备、**角色功能目录按需增加**（auth/route/metrics/catalog/credential/accessor/sla/store/registry…，目录名与类角色呼应，类名结尾与所在功能目录名逐字对应），`service/` **只放编排主类**（单实现直接写真实业务类，零 Java 接口对外暴露）；**跨"微服务"包通信一律 HTTP 走对方 controller 端点**（学习态单进程 `localhost:8081` 自调用，包间零 Java 依赖——ADR 里的"服务间调用"在学习态就是这条 HTTP 端点契约，拆分时 URL 指向独立进程、调用方零改动）；**不存在根级组装根**（config 归各包自带）；助手线是**工具提供方**（暴露 tools 清单 + execute 端点，启动时 HTTP 自注册 `/demo05/toolhub/register`）；REST 路由统一 `/demo05` 前缀；`@RestController` 类一律命名 `XxxController`；**包内功能目录一级平铺、禁止业务域子包**——assistant 包三条助手线用 `Tr`/`Ge`/`Rd` 类名前缀区分、controlplane 包三域用 `Prompt*`/`Policy*`/`Config*` 前缀区分（全项目统一形态）。ADR 的决策逻辑（上下文/备选/取舍）在两种形态下完全一致，差异只在物理承载。每条 ADR 详解不再逐条重复此备注。
 
----
 
 ## 一、为什么需要 ADR 总集
 
@@ -335,7 +334,6 @@ flowchart LR
 4. 39 条 ADR 的状态字段共三种，哪一条被明确标记为"条件失效"、失效条件是什么？（→ §二 总索引状态列 + ADR-004 详解）
 5. 挑一条你印象最深的 ADR，完整复述它的五要素：上下文、≥2 个备选（含被否理由）、取舍、后果与可回滚性。（→ §三 任一详解）
 
----
 
 ## 变更史
 

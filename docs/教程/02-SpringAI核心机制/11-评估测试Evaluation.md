@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 00-基础与核心/02-ChatClient与对话模型]（ChatClient API）、[教程 02-SpringAI核心机制/01-Advisor链与拦截器]（了解拦截点，可选）。
 
----
 
 ## 1. 评估在 Agent 工程里的位置
 
@@ -64,7 +63,6 @@ graph TB
 
 两个内置评估器都住在 `spring-ai-client-chat` 的 `org.springframework.ai.chat.evaluation` 包里（不是 commons——它们依赖 ChatClient），契约三类型在 `spring-ai-commons` 的 `org.springframework.ai.evaluation` 包。依赖关系决定了：只用契约做自研评估器，引 commons 就够；用内置评估器，client-chat 必在 classpath（本来就有）。
 
----
 
 ## 2. Evaluator 契约：三个类型
 
@@ -143,7 +141,6 @@ public class EvaluationResponseShapes {
 
 两个构造器的差异只有 score：全参版显式给分，三参版默认 0。`getMetadata()` 返回类型是 `Map<String, Object>`——内置评估器返回的 `getMetadata()` 是空 Map，这个字段是给自建评估器预留的扩展位：把裁判模型名、原始输出、各维度子分塞进 metadata，报告层做归因分析时就不必再查原始调用。`getScore()` 的语义由评估器自定义：内置两个评估器都是二值（pass=1 / fail=0），feedback 为空串。想要连续分数与归因文本，需要自定义评估器（§8）——这是理解「Spring AI 评估器是骨架、业务深度靠自建」的第一步。
 
----
 
 ## 3. RelevancyEvaluator：相关性评估
 
@@ -258,7 +255,6 @@ public class CustomPromptRelevancy {
 
 中文提示词的实测经验：判定标准的措辞比语言本身影响更大——「信息一致」换成「回答中的每个关键信息都能在上下文中找到依据」，裁判的宽严会明显变化。改提示词视同改评估标准：回归集历史结果作废，需要重建基线（§7.4）。
 
----
 
 ## 4. FactCheckingEvaluator：事实核查
 
@@ -356,7 +352,6 @@ public class RagFactCheckService {
 
 javadoc 原文明确：该评估器核查的是「声明 vs 给定材料」，**不支持 closed-book 场景**（不给参考材料，考模型「裸知识」的准确性）。想测「模型自己知道什么」，这不是本文 API 的领地——走人工评测集或领域专家抽检。这条边界反过来也是提示：**给 FactCheckingEvaluator 的 dataList 必须真的含判定所需材料**——用「问题」当 document（而不是检索到的材料）去核查回答，评估器会判 fail，而且是真的 fail：没有材料支撑的回答本来就不该出现在 RAG 场景里。
 
----
 
 ## 5. 评估模型路由：廉价模型做裁判
 
@@ -419,7 +414,6 @@ public class JudgeModelRouting {
 
 裁判模型的系统性偏差要放进设计：**位置偏差**（prompt 里靠前/靠后的内容权重更高——核查提示词里 document 在 claim 之前是合理顺序）；**宽严漂移**（同一个裁判模型换小版本，宽严可能变化——所以 §7.4 的报告必须绑定裁判模型版本）；**自评偏差**（让生成模型自评普遍偏宽——裁判与生产必须是不同模型）。定期用人工标注的小样本校准裁判（人工判 50 条 vs 裁判判 50 条，一致率低于 90% 就要重训提示词或换裁判）。
 
----
 
 ## 6. 单元测试集成
 
@@ -540,7 +534,6 @@ class RetrievalChatEndpointTest {
 
 数据管理上，评估产生的中间数据（每次判定的裁判原始输出）按用例留存 90 天——归因争议时的仲裁依据，过期清理与业务日志同策略。超时与幂等：评估调用给明确超时（裁判模型 hang 住会让 CI 卡死，60 秒足够）；评估本身无副作用可安全重跑，但**门禁失败不要自动重跑**（§9 反模式）——重跑到通过只会掩盖真实退化。
 
----
 
 ## 7. 企业级样例：回归集、CI 门禁、批量 Runner、指标化
 
@@ -797,7 +790,6 @@ public class EvaluationReporter {
 
 **基线漂移**是长期运营的必然：裁判模型升级、回归集扩充都会让通过率跳变。对策是报告归档时同时记录「数据集版本 + 裁判模型版本 + 被测版本」三元组，对比只在同前缀下进行；裁判升级后先对旧回归集全量重评建立新基线，再继续守门——否则新裁判对老用例判得更严，门禁会莫名其妙全红。
 
----
 
 ## 8. 自定义 Evaluator：扩展契约
 
@@ -859,7 +851,6 @@ public class StructuredFeedbackEvaluator implements Evaluator {
 
 多评估器组合（相关性 + 事实核查串联）是一个天然的自建方向——实现 `Evaluator`，内部委托两个评估器，全部通过才 pass，`metadata` 里带各自结果便于归因。这正是 §1.2 飞轮图中「批量评估 Runner: Relevancy + FactChecking」的落地形态。
 
----
 
 ## 9. 反模式清单
 
@@ -876,7 +867,6 @@ public class StructuredFeedbackEvaluator implements Evaluator {
 
 这六条的共同根因只有一个：**评估链路本身也是一条软件管线**——它有自己的配置（裁判模型、提示词）、自己的数据（回归集）、自己的发布流程（基线重建），按软件工程的方式管它，它才守得住你的质量。
 
----
 
 ## 10. 适用场景与不适用场景
 
@@ -901,7 +891,6 @@ public class StructuredFeedbackEvaluator implements Evaluator {
 - 替代**领域专家终审**——高风险决策（医疗/金融）的最终质量裁定不能交给 LLM 裁判
 - **零标注冷启动**——评估器也需要「裁判可信」的前提，完全没有人工标注时先用小规模人工抽查建立裁判信心
 
----
 
 ## 11. 本章总结
 
@@ -939,7 +928,6 @@ public class StructuredFeedbackEvaluator implements Evaluator {
 
 **下一篇**：[12-多模态与媒体能力](12-多模态与媒体能力.md) — 图像、音频等媒体输入的模型调用。
 
----
 
 > **遇到阻塞？→ [教程 00-基础与核心/02-ChatClient与对话模型]**：ChatClient 与 Builder 的完整 API。
 > **遇到阻塞？→ [教程 00-基础与核心/05-RAG检索增强生成]**：检索文档 `dataList` 的来源与组装方式。

@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[07-ReAct 推理模式](07-ReAct推理模式.md)、[08-Plan-and-Execute 模式](08-Plan-and-Execute模式.md)。
 
----
 
 ## 1. 为什么需要多 Agent 协作
 
@@ -57,7 +56,6 @@ graph TB
 | 客诉处理 | Escalation Agent（负责投诉升级） |
 | 部门经理 | Orchestrator Agent（协调所有 Agent） |
 
----
 
 ## 2. 协作拓扑模式总览
 
@@ -93,7 +91,6 @@ graph TB
     style 分层 fill:#c8e6c9
 ```
 
----
 
 ## 3. 模式一：中心化编排（Hub-and-Spoke）
 
@@ -340,7 +337,6 @@ ChatClient routerClient(OpenAIClient lowCostClient) {   // 本地/便宜供应�
 
 注意 starter 只自动装配一个 `ChatClient.Builder`；第二个起需要自己构建（或用 `@Qualifier` 区分多个 Bean）。多模型编排的完整企业版（供应池、故障切换、按租户选型）在 [教程 08-架构师进阶/10-多模型协作与供应策略] 展开。
 
----
 
 ## 4. 模式二：去中心化对等（P2P）
 
@@ -463,7 +459,6 @@ public class PeerToPeerCollaboration {
 | **死循环风险** | 高——两个 Agent 可能互相踢皮球 |
 | **调试难度** | 高——协作链路不透明 |
 
----
 
 ## 5. 模式三：分层委派（Hierarchical）
 
@@ -644,7 +639,6 @@ public class HierarchicalCollaboration {
 | **LLM 调用** | 多——每层至少一次调用 |
 | **延迟** | 高——层层委派导致总时间长 |
 
----
 
 ## 6. 三大拓扑对比总结
 
@@ -677,7 +671,6 @@ graph TB
 | **死循环风险** | 低 | 高 | 中 |
 | **适用规模** | 3-5 Agent | 2-4 Agent | 5-15 Agent |
 
----
 
 ## 7. Agent 间通信机制
 
@@ -950,7 +943,6 @@ public Mono<String> delegateReactive(String taskType, String payload) {
 
 > 三点工程提醒：① Spring 事件默认**同步**分发——监听器不标 `@Async` 时"异步协作"其实是在调用线程上串行执行；② 单 JVM 的 `pending` Map 换成跨服务部署后就失效，跨服务配对应使用消息中间件（Kafka 的请求/回复主题 + correlationId 消息头，见 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念 §请求-应答模式]）；③ 事件监听器里的异常不会自动传回发布方——这正是"失败也必须回结果事件"的原因。事件驱动的完整架构形态（含拓扑的运行时落地）见 [附录 06-企业级架构模式/02-事件驱动Agent架构]。
 
----
 
 ## 8. 多 Agent 的上下文与记忆管理
 
@@ -1027,7 +1019,6 @@ public class MultiAgentMemory {
 
 > → [教程 00-基础与核心/04-记忆与会话管理]：ChatMemory 的完整机制、短期 vs 长期记忆。
 
----
 
 ## 9. 多 Agent 的安全边界
 
@@ -1096,7 +1087,6 @@ ChatClient refundAgent(ChatClient.Builder builder, OrderMutationTools mutationTo
 - **工具调用审计**：每次调用记录"哪个 Agent 调了哪个工具、参数、结果"——多 Agent 场景下溯源必须到 Agent 粒度，见 [教程 04-企业级架构主干/03-工具执行可观测与审计]。
 - **独立 System Prompt 声明权限边界**：即使工具集已隔离，也要在 Prompt 里写明"你不能做什么"，双保险防注入绕过（完整方案见 [教程 04-企业级架构主干/11-安全与权限控制]）。
 
----
 
 ## 10. 多 Agent 的容错与降级
 
@@ -1200,7 +1190,6 @@ public class CollaborationGuard {
 
 上下文的生命周期三步走：**入口创建**（`DelegationContext.init()`，在 Orchestrator 的唯一入口 `handle()` 里）→ **随链传递**（作为方法参数传给 `delegate()`，经 `CompletableFuture` 转交时由 lambda 显式捕获）→ **跨服务时随消息携带**（序列化进事件/Kafka 消息头，收到方重建）。上一版示例里凭空出现的 `Map<String, Object> context` 之所以必须修正，就是因为没有创建者与传递路径的上下文在多线程协作中会丢——计数永远停在 0，防线形同虚设。
 
----
 
 ## 11. 管控分离架构预览
 
@@ -1236,7 +1225,6 @@ graph TB
 
 > → [教程 04-企业级架构主干/00-管控分离架构]：管理面/数据面的完整设计、服务发现、策略下发。
 
----
 
 ## 12. 协作模式选型决策
 
@@ -1258,7 +1246,6 @@ graph TB
     style P2P fill:#f3e5f5
 ```
 
----
 
 ## 13. 完整示例：多 Agent 旅行规划系统
 
@@ -1364,7 +1351,6 @@ public class TravelOrchestrator {
 }
 ```
 
----
 
 ## 14. 适用场景与不适用场景
 
@@ -1385,7 +1371,6 @@ public class TravelOrchestrator {
 - Agent 之间需要共享大量上下文（消息传递开销大）
 - 团队没有多 Agent 运维能力（复杂度高）
 
----
 
 ## 15. 本章总结
 
@@ -1416,7 +1401,6 @@ public class TravelOrchestrator {
 
 **下一篇**：[10-SSE 流式通信](../02-SpringAI核心机制/06-SSE流式通信.md) — WebFlux + ChatClient.stream() 的流式响应实现。
 
----
 
 > → [教程 00-基础与核心/07-ReAct推理模式 推理模式]：ReAct 循环是单 Agent 内部的推理-执行-观察机制。
 > → [教程 00-基础与核心/08-Plan-and-Execute模式 模式]：Plan-and-Execute 是分层委派的简化版（Planner=Manager, Executor=Worker）。

@@ -17,7 +17,6 @@
 > - **流式 usage 开关**：`OpenAiChatOptions.StreamOptions`（record：`includeObfuscation/includeUsage/additionalProperties`）与 `OpenAiChatOptions.Builder.streamOptions(...)` 真实存在——**OpenAI 协议流式默认不返回 usage**，不开 `includeUsage(true)` 则 `getUsage()` 恒为 null（初学者必踩坑，步骤 2 处理）。
 > - Micrometer `Counter.increment(double)` / `MeterRegistry.counter(...)` 为真实 API。
 
----
 
 ## 1. 四问
 
@@ -32,7 +31,6 @@
 
 一句话核对：四问"上一版痛点"四条分别由步骤 3（指标）/步骤 5（回归）/步骤 4（互评）/步骤 6-7（拓扑实验）解决，与 §8 验收对照逐行对应。
 
----
 
 ## 2. 目标与量化验收
 
@@ -55,7 +53,6 @@
 | 2 | "明确不做"清单 | 本篇无自动调参/影子流量/微调评估实现，与清单一致 |
 | 3 | API 实证口径 | 文首声明的 Evaluator/Usage 链均标注 javap 实证，正文无未实证 Spring AI API |
 
----
 
 ## 3. 本篇建成的结构总览
 
@@ -87,7 +84,6 @@ demo.demo02
 
 > 评估类全部落在 `service/evaluation/` 一个子域包里不是偶然：**评估面可整体下线**（ADR 002-19 的可回滚声明）——删掉这个包 + 两处旁路增量，执行面零感知。
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -100,7 +96,6 @@ curl -s http://localhost:8081/actuator/health | grep -o UP
 
 失败排查：不通 → 回 01 篇把基线跑通再进本篇。
 
----
 
 ### 步骤 1：金标任务集（评估的"考卷"）
 
@@ -225,7 +220,6 @@ curl -s http://localhost:8081/demo02/evaluation/golden | grep -o '"taskId":"[^"]
 
 失败排查：404 → `EvaluationController` 没被扫到（启动类是否在 `demo.demo02` 包根）；注册 200 但清单空 → POST body 字段名与 record 组件名不一致（kebab-case 不会自动转，JSON 键用驼峰 `expectedAgentId`）。
 
----
 
 ### 步骤 2：Token 感知执行器（评估面的数据源头）
 
@@ -403,7 +397,6 @@ curl -s -X POST http://localhost:8081/demo02/orchestrate \
 
 失败排查：编译错 → `StreamOptions` 的 import 漏了（`org.springframework.ai.openai.OpenAiChatOptions` 的嵌套类，无需单独 import，用 `OpenAiChatOptions.StreamOptions` 引用）；对话 500 → 整类替换时漏抄了 `trim`/`toSpringMessages`/`buildClient` 三段之一。
 
----
 
 ### 步骤 3：全局事件总线与协作指标
 
@@ -626,7 +619,6 @@ curl -s "http://localhost:8081/demo02/evaluation/tokens?limit=3"
 
 失败排查：`evaluation.task.outcome` 404 → yaml 的 `metrics` 没加进 exposure；指标 404 但 health 正常 → collector 没被扫到或 `allEvents()` 没接（回查三处增量）；Token 恒 0 → 步骤 2 的 `includeUsage(true)` 没加（流式默认无 usage）；台账空但指标有值 → usage 事件里 taskId 为 null（编排引擎还在调旧三参 `execute`，回查步骤 2 的 `executeWith` 替换）。
 
----
 
 ### 步骤 4：群体反思（独立评审互评 + 冲突检索）
 
@@ -892,7 +884,6 @@ sequenceDiagram
 
 「遇到阻塞？→ [教程 08-架构师进阶/03-自我反思与Agent评估](../../教程/08-架构师进阶/03-自我反思与Agent评估.md)」——本步是 Reflection 模式在协作维度的落地：评审对象不是单 Agent 的一次输出，而是一次协作的全部节点产出。
 
----
 
 ### 步骤 5：金标回归闸门（路由准确率 + 官方 Evaluator）
 
@@ -1127,7 +1118,6 @@ flowchart TB
 
 「遇到阻塞？→ [教程 08-架构师进阶/03-自我反思与Agent评估](../../教程/08-架构师进阶/03-自我反思与Agent评估.md)、[教程 08-架构师进阶/07-数据飞轮与持续改进](../../教程/08-架构师进阶/07-数据飞轮与持续改进.md)」——回归闸门是数据飞轮的"质量刹车"：没有它，Prompt/模板/权重的每次改动都是在裸奔。
 
----
 
 ### 步骤 6：并行度参数化（拓扑的"旋钮"）
 
@@ -1227,7 +1217,6 @@ curl -s http://localhost:8081/demo02/tasks/<taskId> | grep -o '"startedAt":"[^"]
 
 失败排查：`nodeCount` < 5 → 拆解没并行（任务描述缺"分别……各一份"的并行措辞，或命中了模板——回 06 篇看 `templateVersion`）；三组聚类形态全一样 → `max-concurrency` 没生效（`/actuator/env` 查 `engine.max-concurrency`，确认构造器与 `dispatch` 两处替换都做了）；c16 组大量节点 FAILED → 单 API key 限流（429）——这正是"并发上限"的物理证据，降回 8 重跑。
 
----
 
 ### 步骤 7：拓扑实验台账与灰度 A/B（角色增减）
 
@@ -1368,7 +1357,6 @@ curl -s http://localhost:8081/demo02/evaluation/experiments | grep -c '"experime
 
 实验闭环的最后一步——**结论回写执行面配置**：把 exp-001 的校准值写进 `application-demo02.yaml`（`engine.max-concurrency: 8`），把 exp-002 的结论写进模板库（v2 转 ACTIVE、v1 转 DEPRECATED 或降 `canaryPercent`）。评估面的产出以配置变更的形式回到执行面——这正是定位里说的"结论回写执行面配置"，也是 [教程 04-企业级架构主干/09-灰度发布与版本管理](../../教程/04-企业级架构主干/09-灰度发布与版本管理.md) 的完整循环：实验 → 对照 → 落账 → 回写。
 
----
 
 ## 5. 生产态升级（本篇零落地，全部标注依赖）
 
@@ -1453,7 +1441,6 @@ jobs:
           fi
 ```
 
----
 
 ## 6. 验收标准（对照 §2）
 
@@ -1478,7 +1465,6 @@ jobs:
 - [ ] Micrometer tag 无高基数维度（taskId 只进台账，绝不进指标 tag）
 - [ ] `@RestController` 类名以 `Controller` 结尾，端点全带 `/demo02` 前缀
 
----
 
 ## 7. 痛点回顾与决策沉淀（ADR 002-19）
 
@@ -1500,7 +1486,6 @@ jobs:
 
 > 编号衔接 07 篇（止于 ADR 002-18）；本篇止于 002-19，09 篇补录 002-20。全格式详解与四层依赖图见 [09-ADR架构决策记录](09-ADR架构决策记录.md) §5.11——按 00 篇阅读顺序总览的建议，**读完本篇立即复盘 09 最佳**：刚跑通的五个步骤正是 002-19 每个备选方案被拒理由的实证材料。
 
----
 
 ## 8. 本篇代码回顾与下一篇
 

@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/03-工具执行可观测与审计 §审计事件]、[教程 04-企业级架构主干/05-历史记录持久化与合规 §合规留存]、[附录 07-架构决策方法论/00-ADR架构决策记录]」
 
----
 
 ## 1. 四问
 
@@ -181,7 +180,6 @@ demo.demo08/
 
 **前置条件**：01-08 篇已完成，应用以 profile `demo08` 启动（端口 8081）；02 篇的 `weather-query` 已走完准入流水线（或按 02 篇重新走一遍）。
 
----
 
 ### 步骤 1：漏洞响应闸门——把 SLA 表编码为可审计的决策对象
 
@@ -328,7 +326,6 @@ curl -s -X POST http://localhost:8081/demo08/dependency/cve-assess \
 
 失败排查：404 → `DependencyController` 没被扫到（启动类是否在 `demo.demo08` 包根）；② 返回 UPGRADE_NOW → `exploitedInTheWild` 与 `REACHABLE` 没同时成立（分支②先于 CVSS 判断）；④ 无 `compensatingControl` → 豁免分支的 `Optional.of(...)` 漏写（无补偿不允许豁免）。
 
----
 
 ### 步骤 2：构建闸门接线 + SBOM 生成（CI 的运行时出口）
 
@@ -431,7 +428,6 @@ ls target/bom.json && mvn dependency:tree | head -20
 
 失败排查：① allow=true → `allowBuild` 的 `noneMatch` 语义写反或 BLOCK_BUILD 分支没命中（回步骤 1 验证②）；③ 无 DEPENDENCY 行 → `build-gate` 的打印语句没进替换块（日志是三出口之一，不是可选项）；④ 无 bom.json → 插件 `<executions>` 的 phase 未绑定 package，或插件没进 `<build><plugins>`。
 
----
 
 ### 步骤 3：依赖准入评审——与工具准入同构的六态流水线
 
@@ -630,7 +626,6 @@ curl -s http://localhost:8081/demo08/dependency/reviews | grep -o '"status":"[A-
 
 失败排查：② 未 REJECTED → `hasRedFlag()` 判断或红旗枚举值传错；③ approve 直接 APPROVED → 状态机写错（通过评审先进 PROBATION）；④ 日志无 DEPENDENCY 行 → `replace` 里漏 `log.info`（留痕是本域纪律，不是可选项）。
 
----
 
 ### 步骤 4：沙箱联动——C 级工具的 SBOM 快照与上线闸门
 
@@ -757,7 +752,6 @@ curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart-v2/go
 
 失败排查：② 未拒绝 → goLive 替换块里 SBOM 校验段漏写或 rating 判定条件写错；③ 仍 409 → 登记请求体 `sbomRef` 字段名拼写不对（Jackson 按字段名映射，`sbomRef` 逐字）；④ 报 `工具未到 PINNED` → 流水线没走完（screen/approve(C)/pin 少一步）；⑤ 编译错 `goLive(String)` 找不到 → 替换块没按 04 篇终态两参签名整方法替换（controller 的 `goLive(toolId, req.uri())` 调用点要求两参）。
 
----
 
 ### 步骤 5：验收矩阵与全篇回归
 

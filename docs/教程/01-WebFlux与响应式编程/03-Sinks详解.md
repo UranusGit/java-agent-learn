@@ -2,7 +2,6 @@
 
 > **定位**：本文面向已理解 Mono/Flux 基础（前置：[教程 01-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 01-WebFlux与响应式编程/01-Reactor核心]）但从未用过 Sinks 的开发者。讲透 Sinks 是什么、四种形态怎么选、emit/tryEmit/EmitResult 的完整语义、多线程发射的坑，以及 Agent 场景（进度推送、多页面共享 LLM 流）的实战。API 版本：reactor-core **3.8.6**（Boot 4.1.0 → reactor-bom 2025.0.6），全部签名经本地 jar `javap` 实证。
 
----
 
 ## 1. 为什么需要 Sinks：一个真实的困境
 
@@ -48,7 +47,6 @@ graph LR
 
 `★ 核心心智模型`：Sinks 是**热源**——数据不存储、不重放（replay 系列除外），塞进来的瞬间就流向当时的订阅者；订阅之前的发射，后来者拿不到。
 
----
 
 ## 2. Sinks 家族全景（全部 javap 实证）
 
@@ -72,7 +70,6 @@ public final class Sinks {
 
 注意：**没有 `Sinks.Many<T>` 的直接工厂**，必须通过 `many()` 返回的 `ManySpec` 二次选择策略（见 §4）。这一点和很多旧教程写的 `Sinks.many().multicast().onBackpressureBuffer()` 一致——该调用链在 3.8.6 实证存在。
 
----
 
 ## 3. 先从最简单的两个：Empty 与 One
 
@@ -118,7 +115,6 @@ shutdownSignal.subscribe(v -> System.out.println("优雅关闭流程启动"));
 shutdown.emitEmpty(Sinks.EmitFailureHandler.FAIL_FAST);
 ```
 
----
 
 ## 4. Sinks.Many：主力形态与四种策略
 
@@ -209,7 +205,6 @@ timeline
     t5 : emit("D") : 订阅者1、2均收到 D
 ```
 
----
 
 ## 5. 发射 API 的完整语义：emit vs tryEmit vs EmitResult
 
@@ -276,7 +271,6 @@ Sinks.EmitFailureHandler handler = (signal, result) ->
 - **emitXxx + FAIL_FAST**：确定不会失败，失败即 bug（快速失败最干净）
 - **emitXxx + busyLooping / 自定义 handler**：高并发 emit 场景（多线程回调源）
 
----
 
 ## 6. 多线程发射：安全版 vs unsafe()
 
@@ -290,7 +284,6 @@ Sinks.EmitFailureHandler handler = (signal, result) ->
 
 一个常见误区：`Flux.create` 也可以多线程发射且从不报 `FAIL_NON_SERIALIZED`——因为它是冷流，每个订阅者对应独立发射上下文；代价是你无法把"同一份数据"广播给多个订阅者。**广播需求一旦出现，就该从 create 迁移到 Sinks。**
 
----
 
 ## 7. 实战：Agent 进度推送 + 多页面共享 LLM 流
 
@@ -405,7 +398,6 @@ graph LR
 
 这正是"多页面流式响应"企业级要求的最小内核。「跨页面/断线重连的完整方案？→ [教程 SSE 与会话管理相关章节]」
 
----
 
 ## 8. 常见陷阱（按翻车频率排序）
 
@@ -417,7 +409,6 @@ graph LR
 6. **在 EventLoop 里 emit 触发昂贵下游。** emit 本身极轻，但它同步触发订阅者管道；若订阅管道里有重逻辑，用 `publishOn(boundedElastic)` 隔离，避免拖慢 emit 线程。
 7. **用 `Flux.create` 想做广播。** create 是冷流：N 个订阅者 = lambda 执行 N 次 = 生产 N 份。广播需求请直接上 Sinks。
 
----
 
 ## 12. 适用场景与不适用场景
 
@@ -436,7 +427,6 @@ graph LR
 - **需要持久化与断线完整恢复**：replay 只在内存里存历史，进程重启即失——持久化回放走会话日志/事件溯源
 - **单消费者顺序消费且无需热语义**：直接操作符链即可，引入 sink 是多余的一跳外加一处泄漏点（§10.4 的 Map 清理负担）
 
----
 
 ## 9. 总结
 
@@ -602,7 +592,6 @@ Sinks 相关 OOM/泄漏，按顺序检查四项：
 3. **replay().all() 长会话**：历史无限增长，改 `limit(n)` 或 `limit(Duration)`
 4. **忘记 complete**：流不终止，下游 `doFinally` 清理逻辑永远不执行——生产端务必在成功/失败两条路径都终止流
 
----
 
 ## 11. 总结（进阶增补）
 

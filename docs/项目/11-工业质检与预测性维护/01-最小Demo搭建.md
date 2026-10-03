@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/10-容错与弹性设计 §异常检测]、[教程 01-WebFlux与响应式编程/01-Reactor核心]、[教程 01-WebFlux与响应式编程/03-Sinks详解]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 四问（首迭代豁免）
 
@@ -123,7 +122,6 @@ Netty started on port 8081
 
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo11` 与文件名 `application-demo11.yaml` 是否逐字一致。
 
----
 
 ### 步骤 2：传感接入与内存滑动窗口（TDengine 的学习态等价）
 
@@ -257,7 +255,6 @@ curl -s "$GW/demo11/predict/anomalies/window/pump-01" | grep -o '"deviceId"' | w
 
 失败排查：404 → 启动类不在 `demo.demo11` 包根（组件扫描没盖住 `plant/`）；窗口点数为 0 → `POST /ingest` 返回体是否 400（请求体字段名与 `SensorReading`（deviceId/vibration/temp）不一致，`ts` 不用传——服务端兜底）。
 
----
 
 ### 步骤 3：EWMA 统计检测 + 异常信号事件流（零 LLM 地基）
 
@@ -529,7 +526,6 @@ curl -s "$GW/demo11/predict/anomalies/recent" | grep -o '"deviceId"' | wc -l
 
 失败排查：SSE 无事件且台账为空 → 基线没灌够（EWMA 尚未收敛，先跑 30 条正常注入再试突增）；zScore 偏小 → 基线混入了大幅抖动读数（重啟应用清状态后重灌）。
 
----
 
 ### 步骤 4：传感器模拟器上线（MQTT 的学习态等价，自动灌基线）
 
@@ -613,7 +609,6 @@ curl -s "$GW/demo11/predict/anomalies/window/demo-line-a" | grep -o '"deviceId"'
 
 失败排查：窗口恒为 0 → `@EnableScheduling` 漏了（`@Scheduled` 不生效，回查启动类整类替换）；`pump-01` 窗口混入 0.4x 抖动读数 → 模拟器设备名误写成 `pump-01`（只准 `demo` 前缀）。
 
----
 
 ### 步骤 5：验收矩阵与全篇回归
 

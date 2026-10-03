@@ -2,7 +2,6 @@
 
 > **定位**：本文是 [教程 01-WebFlux与响应式编程/00-WebFlux从零入门] 的进阶续篇，面向已能独立写注解式 Controller + SSE 流的读者。覆盖四个企业级硬骨头：**Reactor Context**（响应式世界替代 ThreadLocal 的唯一正解）、**WebSocket**（双向实时通道）、**消费侧背压策略**（`onBackpressureXxx` 家族）、**弹性模式**（retry/timeout/取消传播）。技术栈：Spring Boot 4.1.0（Spring Framework 7.0.8）+ reactor-core 3.8.6，关键 API 均经本地 jar `javap` 实证。
 
----
 
 ## 1. Reactor Context：为什么 ThreadLocal 在 WebFlux 里会失灵
 
@@ -137,7 +136,6 @@ Mono<String> answer(String q) {
 
 「TraceId 与 Observation 的关系？→ [教程 05-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]（Micrometer 的 Tracing 本身就是用类似机制桥接的）」
 
----
 
 ## 2. WebSocket：双向实时通道
 
@@ -225,7 +223,6 @@ class WebSocketConfig {
 | 代理/防火墙友好度 | 高（就是 HTTP） | 中（部分代理不支持 Upgrade） |
 | Agent 场景 | **默认选它**：token 推送 | 需要客户端打断/协作编辑时 |
 
----
 
 ## 3. 消费侧背压策略：onBackpressureXxx 家族
 
@@ -286,7 +283,6 @@ auditSink.asFlux()
 
 「背压请求语义 request(n)/Subscription 细节？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制]」
 
----
 
 ## 4. 弹性模式：timeout / retry / 取消传播
 
@@ -373,7 +369,6 @@ sequenceDiagram
 
 **这是 WebFlux 最被低估的红利**：MVC 里客户端断开，服务器往往还在傻算；WebFlux 的取消传播让"用户已走、立即止损"成为默认行为——对按 token 计费的 LLM 调用直接省钱。
 
----
 
 ## 5. 组装：一个进阶 Agent 推理端点
 
@@ -403,7 +398,6 @@ Flux<String> advancedChat(@RequestParam String q) {
 
 （`transform + deferContextual + flatMapMany` 的组合是"在管道中段读取 Context"的标准惯用法：deferContextual 产出 Mono 再展开回流。）
 
----
 
 ## 6. 常见进阶陷阱
 
@@ -416,7 +410,6 @@ Flux<String> advancedChat(@RequestParam String q) {
 | 以为客户端断开后流自动结束"什么也不用做" | 自定义资源（文件/锁/会话条目）泄漏 | 取消传播只管流本身，自定义资源必须 `doFinally/doOnCancel` |
 | `take(Duration)` 与 `timeout(Duration)` 混用 | 总时长超时变成了"间隔超时" | 总上限用 `take`，间隔上限用 `timeout` |
 
----
 
 ## 8. 适用场景与不适用场景
 
@@ -435,7 +428,6 @@ Flux<String> advancedChat(@RequestParam String q) {
 - **审计流套用 latest/drop**：一条不能丢的流只能无界 buffer + 监控（§3 策略表——选错策略就是丢数据）
 - **对已产出 token 的流盲目 retry**：重新订阅 = LLM 重新计费，重试只允许作用于"发送前失败"（§4.2 铁律）
 
----
 
 ## 7. 总结
 

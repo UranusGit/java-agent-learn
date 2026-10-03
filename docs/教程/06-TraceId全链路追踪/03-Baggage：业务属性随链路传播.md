@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 00-基础与核心/02-ChatClient与对话模型]。
 
----
 
 ## 3.1 为什么 tag 不够：tag 与 Baggage 的本质区别
 
@@ -214,6 +213,5 @@ management:
 4. tag 与 Baggage 的本质区别是什么？"每个 span 都要打 tenant" 这种需求该用谁？
 5. 哪三类数据绝不能放进 Baggage？`internal-debug-flag` 为什么不能进 `remote-fields`？
 
----
 
 **实证基线**（javap，micrometer-tracing 1.7.0）：`BaggageManager.createBaggage(String)/getBaggage(String)/createBaggageInScope(String,String)`（default）、`BaggageView.get()`；配置键 `management.tracing.baggage.{remote-fields,local-fields,correlation.enabled,correlation.fields,tag-fields}`（spring-boot-micrometer-tracing 4.1.0 配置元数据）。

@@ -5,7 +5,6 @@
 >
 > **前置阅读**：[04-记忆与会话管理](../00-基础与核心/04-记忆与会话管理.md)。
 
----
 
 ## 1. 为什么 Agent 需要状态管理
 
@@ -59,7 +58,6 @@ graph TB
 | **对话状态** | 消息历史、工具调用记录 | 滑动窗口内的消息 | `ChatMemory` |
 | **任务状态** | 当前步骤、中间变量、待办 | 单次任务执行期间 | Advisor 上下文 / 外部存储 |
 
----
 
 ## 2. Agent 状态机
 
@@ -159,7 +157,6 @@ sequenceDiagram
     Note over S: 状态：回复 → 空闲
 ```
 
----
 
 ## 3. 会话生命周期
 
@@ -319,7 +316,6 @@ public void expireIdleSessions() {
 
 > ⚠️ **多实例必读**：`@Scheduled` 在每个实例上都会跑——部署 3 个实例，同批过期会话会被归档/清理 3 次。锁方案与取舍见 §7.2（分布式锁 / ShedLock / 单调度器）。
 
----
 
 ## 4. 上下文管理
 
@@ -481,7 +477,6 @@ public class ContextCompressionAdvisor implements CallAdvisor {
 
 > 两个实现要点：① `summarizeMessages` 在 Advisor 内又发起一次 LLM 调用——**压缩本身有成本与延迟**，只在超阈值时触发，且摘要客户端建议走便宜模型；② 该 Advisor 要排在记忆 Advisor **之后**（先生效记忆窗口、再压缩剩余消息），顺序控制见 [教程 02-SpringAI核心机制/01-Advisor链与拦截器]。
 
----
 
 ## 5. Spring AI 中的状态管理实现
 
@@ -742,7 +737,6 @@ public class UserContextStreamAdvisor implements StreamAdvisor {
 
 三条纪律（WebFlux 上下文传递铁律的落地）：① `contextWrite` 只影响**上游**（订阅方向），所以写在链的最末端才能被整条链读到；② 取值用 `deferContextual`/`transformDeferredContextual`，不能在组装期读 Context（那时还没订阅）；③ `call()` 同步调用链没有 Reactor Context 可用，请求元数据走 `.advisors(param)` 显式传——两套机制按调用模式选，别在同步路径上硬套 Context。完整原理见 [教程 01-WebFlux与响应式编程/01-Reactor核心]。
 
----
 
 ## 6. 长任务的状态持久化
 
@@ -890,7 +884,6 @@ public String continueTask(String conversationId, String taskId, String userMess
 
 > **遇到阻塞？→ [教程 08-架构师进阶/06-长任务持久化与中断恢复]**：长任务的完整持久化方案——检查点机制、故障恢复、幂等设计。
 
----
 
 ## 7. 并发与集群：状态管理的三个一致性坑
 
@@ -941,7 +934,6 @@ flowchart TB
 
 粘性路由只是优化手段不是正确性手段：实例缩容/发布时路由重分配，没有共享存储照样丢记忆。**一致性靠共享存储保证，性能靠粘性路由优化**，别把两者混为一谈。
 
----
 
 ## 8. 适用场景与不适用场景
 
@@ -960,7 +952,6 @@ flowchart TB
 - 对上下文窗口极度敏感的场景（历史消息会消耗 Token，可能不适合）
 - 严格无状态的微服务架构（每个请求必须完全独立）
 
----
 
 ## 9. 本章总结
 
@@ -978,7 +969,6 @@ flowchart TB
 | **长任务持久化** | 检查点机制，每步完成后保存状态，支持中断恢复 |
 | **并发与集群** | 会话级串行化/乐观锁治竞态，分布式锁治 @Scheduled 重复执行，共享存储治多实例记忆一致性 |
 
----
 
 ## 10. 合上书自测
 
@@ -990,7 +980,6 @@ flowchart TB
 
 **下一篇**：[04-结构化输出](04-结构化输出.md) — entity() 映射、BeanOutputConverter 原理与 Schema 治理。
 
----
 
 > **想深入？→ [教程 00-基础与核心/04-记忆与会话管理]**：ChatMemory API 的完整使用细节和持久化方案。
 > **遇到阻塞？→ [教程 08-架构师进阶/06-长任务持久化与中断恢复]**：检查点恢复、幂等设计、故障转移的完整方案。

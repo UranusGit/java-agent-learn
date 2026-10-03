@@ -10,7 +10,6 @@
 >
 > **关联教程**：[教程 00-基础与核心/05-RAG检索增强生成 检索增强生成]、[教程 00-基础与核心/06-向量数据库选型]、[教程 02-SpringAI核心机制/01-Advisor链与拦截器 §Advisor 原理]、[教程 02-SpringAI核心机制/09-模块化RAG与RetrievalAugmentationAdvisor]；API 真实性以 [附录 05-SpringAI2-API基准] 为准——本篇全部 Spring AI 元素均按本地 2.0.0 jar javap 实证书写。
 
----
 
 ## 1. 本篇目标：从「会做事」到「读过手册」
 
@@ -85,7 +84,6 @@ demo.demo/
 
 > 02 篇的配置类在 01 篇叫 `ChatConfig`，02 篇已演化为 `ChatClientConfig`——本篇按 02 篇终态书写；若你的工程仍叫 `ChatConfig`，保持你的类名即可，替换内容一致。
 
----
 
 ## 2. 步骤流（抄一步、跑一步）
 
@@ -307,7 +305,6 @@ curl -s -G "http://localhost:8081/demo00/rag/search" --data-urlencode "query=退
 
 失败排查：启动报 `NoUniqueBeanDefinitionException`（EmbeddingModel）→ 替身类漏了 `@Primary`；启动即 `StackOverflowError` → `embed(String)` 没覆写（default 实现与 `call()` 互相调用）；`search` 404 → `RagController` 没被扫到（启动类是否在 `demo.demo` 包根）；日志无 EMBED 行 → 端点没真正调到 KnowledgeBase（查 URL 参数名拼写）。
 
----
 
 ### 步骤 2：知识入库 ETL（语料 + 切分器 + 入库端点）
 
@@ -504,7 +501,6 @@ curl -s -G "http://localhost:8081/demo00/rag/search" \
 
 失败排查：`chunks=1` → 切分器 Bean 没生效（`ingest()` 是否真用了 `splitter.apply`）；`score` 全为 0 → `Document.getScore()` 未带回（确认走的是 `similaritySearch(SearchRequest)` 重载）；中文查询乱码/400 → 用 `--data-urlencode` 传参，不要手工拼 URL。
 
----
 
 ### 步骤 3：RAG 挂接对话（QuestionAnswerAdvisor 横切注入）
 
@@ -588,7 +584,6 @@ curl -s -X POST "http://localhost:8081/demo00/chat" \
 
 失败排查：回答不含手册事实 → 先打 `/demo00/rag/search` 确认检索本身有货（库没灌 = 回 402 前置步骤）；检索有货但回答仍说查不到 → System Prompt 没升级（旧约束「只能依据工具」把资料通道堵死）；启动报 `NoSuchBeanDefinitionException`（VectorStore）→ `spring-ai-vector-store-advisor` 依赖没加或没重启。
 
----
 
 ### 步骤 4：阈值标定与拒答边界（用实测分数定 threshold，看清替身能力边界）
 
@@ -635,7 +630,6 @@ curl -s -G "http://localhost:8081/demo00/rag/search" --data-urlencode "query=支
 
 失败排查：B 类仍强行回答 → 确认 Advisor 的 `similarityThreshold` 真是 0.4（回答内容若引用了不相关手册块即阈值未生效）；C 类问题想现在就能答 → 正常，生产态换真实嵌入模型即解（§5.1），学习态保留边界用于理解。
 
----
 
 ## 3. 全篇回归验证
 

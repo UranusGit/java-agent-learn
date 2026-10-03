@@ -6,7 +6,6 @@
 >
 > **前置阅读**：无（这是起点）。
 
----
 
 ## 1. 从 LLM 到 Agent：一段思维演化
 
@@ -77,7 +76,6 @@ graph TB
 
 > **想深入？→ [附录 01-LLM基础理论/00-Transformer架构]**：理解 Transformer 架构和注意力机制，搞清楚 LLM 为什么能"理解"语言。
 
----
 
 ## 2. Agent 的四大核心组成
 
@@ -302,7 +300,6 @@ Spring AI 2.0 中，规划能力通过 **Advisor 链 + 工具调用循环**实�
 > **遇到阻塞？→ [教程 00-基础与核心/07-ReAct推理模式]**：深入 Thought-Action-Observation 循环。
 > **遇到阻塞？→ [教程 00-基础与核心/08-Plan-and-Execute模式]**：深入规划-执行分离架构。
 
----
 
 ## 3. Spring AI 2.0 的 Agent 架构全景
 
@@ -416,7 +413,6 @@ ChatClient client = ChatClient.builder(chatModel)
 > **遇到阻塞？→ [教程 00-基础与核心/01-Spring-AI框架入门]**：从零搭建第一个 Spring AI 项目。
 > **遇到阻塞？→ [教程 02-SpringAI核心机制/01-Advisor链与拦截器]**：深入 Advisor API 和中间件模式。
 
----
 
 ## 4. Agent vs 传统应用：架构师视角
 
@@ -516,7 +512,6 @@ Flux<String> stream(@RequestParam String question) {
 
 > **遇到阻塞？→ [教程 04-企业级架构主干/07-成本治理与Token计量]**：Token 计量、预算控制、成本归因。
 
----
 
 ## 5. Agent 的演进路线
 
@@ -545,7 +540,6 @@ graph LR
 
 **你的成长路径就是沿着这条线走**——每一篇教程都在把你的 Agent 推向下一个 Level。
 
----
 
 ## 6. 适用场景与不适用场景
 
@@ -564,7 +558,6 @@ graph LR
 - **严格合规**：每一步都必须可审计、可追溯、不可变（Agent 的非确定性带来合规挑战）
 - **简单 CRUD**：标准的增删改查不需要 LLM 参与决策
 
----
 
 ## 7. 本章总结
 
@@ -580,7 +573,6 @@ graph LR
 | **确定性变了** | Agent 是概率性的，测试/监控/错误处理都要适配 |
 | **成本变了** | 每次 LLM 调用都花钱，架构师必须做成本治理 |
 
----
 
 ## 8. 合上书自测
 
@@ -594,7 +586,6 @@ graph LR
 
 **下一篇**：[01-Spring-AI框架入门](01-Spring-AI框架入门.md) — 从零搭建第一个 Spring AI 2.0 项目。
 
----
 
 > **想深入？→ [附录 01-LLM基础理论/00-Transformer架构]**：理解 Transformer 和注意力机制，搞清楚 LLM 为什么能"理解"语言。
 > **想深入？→ [附录 01-LLM基础理论/02-上下文窗口与Token]**：理解 Token 和上下文窗口的限制，这决定了 Agent 每次能"看到"多少信息。

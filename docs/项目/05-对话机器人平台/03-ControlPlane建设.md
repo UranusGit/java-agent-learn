@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/00-管控分离架构 全篇]、[附录 06-企业级架构模式/00-ControlPlane设计模式]、[教程 04-企业级架构主干/09-灰度发布与版本管理 §Prompt 版本控制]、[00-需求分析与架构设计 §3.1]」
 
----
 
 ## 1. 需求与上一版痛点（四问）
 
@@ -339,7 +338,6 @@ demo.demo05
 
 生产态升级（存储/SSE/拆分清单）整节保留在文末 §6。
 
----
 
 > **前置条件**：01 篇（模块化单体）与 02 篇（LLM 网关）已完成，应用以 profile `demo05` 启动（端口 8081）。
 
@@ -745,7 +743,6 @@ Prompt 更新生效: general-main-system v1
 
 失败排查：②无 CP-v3 → 同步未发生（启动日志查"Prompt 全量同步"；`@EnableScheduling` 是否在 `ChatSchedulingConfig` 上、`refresh` 是否 public）或 promptId 与 `resolve` 拼键（`travel` + `-` + `main-system`）不一致；①404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）。
 
----
 
 ### 步骤 2：Prompt 版本化——从硬编码到版本库
 
@@ -1343,7 +1340,6 @@ curl http://localhost:8081/demo05/controlplane/prompts/audit
 
 失败排查：② 不生效 → `merge` 的版本比对条件写反（`>` 写成 `<`）或 `@Scheduled` 未跑；⑤ 切不回 → `setCurrentVersion` 指针未生效或 `findPreviousPublished` 排除条件写错；⑥ 缺 rollback 记录 → `rollback` 两段式的 `transition` 调用漏了。
 
----
 
 ### 步骤 5：Experiment 登记——灰度的控制面落点（消费在 07）
 

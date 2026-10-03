@@ -6,7 +6,6 @@
 >
 > **本篇组织 = 步骤流**：6 个步骤，每步一小段代码（≤50 行，整类替换块除外）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现——目录与 join 图（步骤 1）、@Tool 工具化（步骤 2）、路由决策（步骤 3）、分解融合（步骤 4）、主链接线（步骤 5）互不提前。
 
----
 
 ## 1. 四问
 
@@ -70,7 +69,6 @@ flowchart TB
 - [ ] "决策 trace"虚线边与步骤 3 `RoutingAuditStore` 对应；子查询边经 perm 与步骤 4 `fetchSource` 对应
 - [ ] "选择题不是生成题"的表述能与 03 篇语义层同构论证互查
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -247,7 +245,6 @@ curl -s "http://localhost:8081/demo10/catalog/drill/entries?concept=支付"
 
 失败排查：404 → 启动类不在 `demo.demo10` 包根（组件扫描没盖住 catalog/）；列表为空 → 构造器里的三条 register 漏抄；B 的 trust 不是 stale → 种子第五参抄错（trusted/stale 逐字）。
 
----
 
 ### 步骤 2：@Tool 工具化（CatalogTools + CatalogToolConfig + 注册清单出口）
 
@@ -384,7 +381,6 @@ curl -s http://localhost:8081/demo10/catalog/drill/tools
 
 失败排查：404 → `CatalogToolConfig` 不在 `demo.demo10.dataplat` 包下（组件扫描没覆盖）；列表为空 → `toolObjects(catalogTools)` 漏传（Provider 建了但没装工具）；启动报 Bean 冲突 → `catalogToolProvider` 方法名被别处占用（Bean 名冲突，改方法名即可）。
 
----
 
 ### 步骤 3：路由决策（RoutingPlan + RoutingAuditStore + MultiSourceRouter + route 端点）
 
@@ -597,7 +593,6 @@ curl -s http://localhost:8081/demo10/catalog/drill/records | grep -c '"question"
 
 失败排查：A 的 joinPaths 为空 → Router 没调 `get_join_path`（System Prompt 的"疑似跨表关联时再调"规则漏抄，或工具注册清单 drill/tools 为空）；B 的 sources 含 payments 所在库且无理由 → trust 规则段漏抄；C 计数 0 → `doOnNext` 的 record 漏抄（trace 空白 = 验收 3 失败）；全程 401 → `DEEPSEEK_API_KEY` 未 export。
 
----
 
 ### 步骤 4：分解融合（CrossSourceJoinService + join 端点）
 
@@ -837,7 +832,6 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo10/c
 
 失败排查：A 的行含 `PHONE` 原文 → 子查询没走 perm（`fetchSource` 的 uri 抄成 guard 的 `/execute`——那是 04 篇之前的旧链）；A 行数膨胀成笛卡尔积 → `fuse` 的 join key 取错列（leftColumn/rightColumn 写反或大小写归一漏写）；A 出现李四（west）→ 行过滤没生效（回查 04 篇步骤 2 的 `rowVisible`——非本篇问题）；B 返回 200 → 角色门被绕过（同样说明子查询绕开了 perm）。
 
----
 
 ### 步骤 5：主链接线（TextToSqlService 整类替换：路由前插 + 跨库分支）
 
@@ -1021,7 +1015,6 @@ curl -s http://localhost:8081/demo10/catalog/drill/records | grep -o '"userId":"
 
 失败排查：A 的 sql 是编译产物（`status = 'paid'` 固定过滤）→ 路由判成了单源（回查 `/route` 的 decomposition——LLM 决策波动，重试或强化 System Prompt 的"跨表关联"判据）；A 报 500"无预定义 join 路径" → LLM 输出的 joinPaths 形态不是 `"orders=customers"`（`split("=")` 解析失败或表名拼写不一致——核对 System Prompt 的形态约定）；A 报 500"语义层不可用" → 说明走了单源降级链且 semantic 域异常（与本篇无关，回查 03/04 篇）；B 的金额不是 798 → 回查 04 篇步骤 6 材料 B（区域行过滤，非本篇问题）。
 
----
 
 ### 步骤 6：验收矩阵与全篇回归
 
@@ -1071,7 +1064,6 @@ curl -s http://localhost:8081/demo10/guard/drill/audits | grep -c "SELECT \* FRO
 
 失败排查：回归 1 准确率低 → 多为问题概念词与 catalog `concept` 不匹配（补同义词种子）；回归 2 不一致 → 先核对人工 SQL 与 fuse 语义差异（LEFT join 下右侧缺行是否保留左侧行）；回归 4 计数 0 → 子查询绕开了 guard（回查 fetchSource 的 uri 必须是 `/demo10/perm/execute`）。
 
----
 
 ## 5. ADR 演进决策
 

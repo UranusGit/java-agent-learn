@@ -8,7 +8,6 @@
 >
 > 「遇到阻塞？→ [教程 00-基础与核心/01-Spring-AI框架入门]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 02-SpringAI核心机制/06-SSE流式通信]、[教程 04-企业级架构主干/06-多租户隔离与资源治理]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 为什么最小 Demo 是"单租户雏形"而不是直接上多租户隔离
 
@@ -163,7 +162,6 @@ Netty started on port 8081
 
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo07` 与文件名 `application-demo07.yaml` 是否逐字一致。
 
----
 
 ### 步骤 2：注册端点（租户 + 管理员落内存存储）
 
@@ -376,7 +374,6 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo07/a
 
 失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo07` 包根）；409 不出现 → `putIfAbsent` 抄成了 `put`。
 
----
 
 ### 步骤 3：登录端点（JWT 签发，jjwt 依赖追加块）
 
@@ -660,7 +657,6 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo07/a
 
 失败排查：登录 500 且日志有 `WeakKeyException` → `JWT_SECRET` 不足 32 字节；载荷里没有 `plan` → `issue()` 的 claim 行抄漏。
 
----
 
 ### 步骤 4：认证过滤器（受保护边界 + Reactor Context）
 
@@ -809,7 +805,6 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo07/a
 
 失败排查：白名单路径也 401 → `WHITELIST_PREFIXES` 前缀抄错（必须 `/demo07/auth/`）；合法 token 也 401 → 签发与验签的 `app.jwt.secret` 不一致。
 
----
 
 ### 步骤 5：SSE 对话（ChatClient 显式挂记忆 + 租户前缀会话键）
 
@@ -1011,7 +1006,6 @@ curl -s -N -X POST "http://localhost:8081/demo07/chat" \
 
 失败排查：Globex 也答出 42 → 会话键没拼 `auth.tenantId() + ":"`（两个租户共用了同一个记忆键）。
 
----
 
 ### 步骤 6：验收收口（冒烟 + 人工核对清单）
 

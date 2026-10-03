@@ -3,7 +3,6 @@
 >
 > **为什么 Java 架构师要学 React**：2026 年的企业级 Agent 系统，前端不再是"一个聊天框"——工具调用中间态、审批流、多会话管理、流式思考过程展示，这些 Agentic UI 的复杂度已经接近一个中型前端应用。架构师若看不懂前端的数据流和状态模型，就无法设计出合理的前后端事件协议（这正是 [教程 03-React前端与AgenticUI/03-Agentic-UI设计] 的核心主题）。
 
----
 
 ## 1. 从 Java 视角理解 React：一场声明式的思维转换
 
@@ -81,7 +80,6 @@ React 不直接操作 DOM。每次渲染生成一棵虚拟 DOM 树，React 用 D
 - Diff 是同层比较——组件类型变了（`<div>` 变 `<section>`），整棵子树重建
 - `key` 用索引的场景：列表静态且不重排（Agent 消息列表**不适用**，消息会插入历史）
 
----
 
 ## 2. 组件：函数式一统天下
 
@@ -143,7 +141,6 @@ function Card({ title, collapsible = false, children }: CardProps) {
 2. **复用**：同一 UI 出现在多处（如"Token 用量徽章"）
 3. **渲染优化边界**：一块 UI 高频重渲染而父级不该跟着渲染（见 §5 memo）
 
----
 
 ## 3. Hooks：函数组件的"超能力"
 
@@ -314,7 +311,6 @@ function ChatPage({ sessionId }: { sessionId: string }) {
 - 只在 React 函数（组件或自定义 Hook）里调用
 - 这就是为什么 Hooks 不能像 Java 方法那样随意放置——它依赖调用位置的稳定性做状态寻址
 
----
 
 ## 4. 现代前端工程：Vite + TypeScript + React 19
 
@@ -407,7 +403,6 @@ React 19（2024 年底发布，2026 年已是成熟主流）相对旧版的关�
 
 Agent 前端最小依赖集：`react`、`react-dom`、`typescript`、`vite`——其余按需（路由用 react-router，服务端状态用 TanStack Query，见 [教程 03-React前端与AgenticUI/01-React状态管理 §4]）。
 
----
 
 ## 5. 渲染性能：流式 UI 的生命线
 
@@ -474,7 +469,6 @@ function StreamingOutput({ sessionId }: { sessionId: string }) {
 
 这一原则在 [教程 03-React前端与AgenticUI/02-React与SSE流式UI §4] 会结合 token 批量缓冲（每 50ms 批量 setState 而非每 token 一次）进一步展开。
 
----
 
 ## 6. React 与 Agent 后端的整体协作架构
 
@@ -505,7 +499,6 @@ flowchart TB
 
 后端每部分的实现分别对应：SSE Controller（[教程 02-SpringAI核心机制/06-SSE流式通信 §4]）、跨页面会话管理（[教程 04-企业级架构主干/04-多页面流式响应与会话管理]）、前端事件协议设计（[教程 03-React前端与AgenticUI/03-Agentic-UI设计]）。本篇的组件/Hook 模型是这座桥的地基。
 
----
 
 ## 7. 常见误区与反模式
 
@@ -520,7 +513,6 @@ flowchart TB
 | 忽视严格模式警告 | 开发时数据获取两次 | StrictMode 双调用是故意的，暴露 effect 清理缺失 |
 | 把 React 当 jQuery | DOM 查询满天飞 | 状态驱动 UI，ref 仅限 DOM 接入与外部库桥接 |
 
----
 
 ## 8. 适用场景与不适用场景
 
@@ -538,7 +530,6 @@ flowchart TB
 - 团队完全没有前端工程化基础且项目周期极短（先补工程能力）
 - 需要 RSC/流式服务端渲染的全栈一体化项目（考虑 Next.js，但注意与 WebFlux 微服务的架构边界）
 
----
 
 ## 9. 总结
 

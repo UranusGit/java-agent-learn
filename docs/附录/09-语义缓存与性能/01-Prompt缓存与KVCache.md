@@ -6,7 +6,6 @@
 >
 > **读者画像**：Agent 已经处理大量长上下文请求，Prompt 中有大量重复内容（System Prompt、Few-shot 示例、长文档），希望降低延迟和成本的资深开发者。
 
----
 
 ## 1. 什么是 Prompt Caching
 
@@ -49,7 +48,6 @@ graph TB
 | 输入 Token 成本 | $2.5/1M | $0.30/1M（缓存命中） | 8x |
 | 吞吐量 | 基线 | +300% | 4x |
 
----
 
 ## 2. 工作原理
 
@@ -95,7 +93,6 @@ graph TB
 
 **关键点**：缓存是**前缀匹配**——只要 Prompt 的开头部分完全相同，该部分就能命中缓存。一旦出现不同的 Token，从该点开始全部失效。
 
----
 
 ## 3. OpenAI Prompt Caching
 
@@ -170,7 +167,6 @@ double totalCost = inputCost + cachedCost;
 
 注意返回类型是**包装类型**（`Integer`/`Long`）：赋给 `int`/`long` 靠自动拆箱，若供应商未上报缓存维度（如未启用缓存的请求），`getCacheReadInputTokens()` 可能为 `null`——直接参与算术运算会 NPE，生产代码判空后再运算。
 
----
 
 ## 4. Anthropic Prompt Caching
 
@@ -233,7 +229,6 @@ graph TB
     style NOCACHE fill:#ffcdd2
 ```
 
----
 
 ## 5. Prompt 结构优化策略
 
@@ -332,7 +327,6 @@ public List<String> getStableExamples(String queryTopic, int n) {
 }
 ```
 
----
 
 ## 6. 多会话缓存复用
 
@@ -386,7 +380,6 @@ public class SharedKnowledgeService {
 }
 ```
 
----
 
 ## 7. 缓存监控
 
@@ -443,7 +436,6 @@ graph TB
     style FIX2 fill:#c8e6c9
 ```
 
----
 
 ## 8. 常见陷阱
 
@@ -495,7 +487,6 @@ String ragSection = ragDocs.stream()
     .collect(Collectors.joining("\n"));
 ```
 
----
 
 ## 9. 成本-收益分析
 
@@ -539,7 +530,6 @@ graph TB
     style SKIP fill:#ffcdd2
 ```
 
----
 
 ## 10. 总结
 

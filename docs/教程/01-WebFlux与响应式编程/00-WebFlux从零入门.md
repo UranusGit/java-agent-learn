@@ -2,7 +2,6 @@
 
 > **定位**：本系列**第一篇**，面向**从未接触过响应式编程的 Java 开发者**，从"为什么需要 WebFlux"讲到"能独立写出一个流式 SSE 接口"。无需任何前置——本文自带 Mono/Flux 最小铺垫；读完若需操作符全集，继续 `[教程 01-WebFlux与响应式编程/01-Reactor核心]`。技术栈锁定：Spring Boot 4.1.0（Spring Framework 7.0.8）+ reactor-core 3.8.6（Boot 4.1.0 管理 `reactor-bom 2025.0.6`）。
 
----
 
 ## 1. 为什么会有 WebFlux：从线程模型说起
 
@@ -59,7 +58,6 @@ sequenceDiagram
 - 团队代码强依赖阻塞库（JDBC、老旧 SDK）且无法替换——半阻塞的 WebFlux 比纯 MVC 更危险
 - 简单 CRUD 内部管理系统：MVC 更直观，团队维护成本低
 
----
 
 ## 2. 最小可运行工程：5 分钟跑起来
 
@@ -150,7 +148,6 @@ Mono<String> dataMono = webClient.get().uri(url)
 
 「想深入 Mono/Flux 全部操作符？→ [教程 01-WebFlux与响应式编程/01-Reactor核心 §2]」
 
----
 
 ## 3. 两种路由写法：注解式与函数式
 
@@ -280,7 +277,6 @@ class AgentRouter {
 
 **为什么主线不选函数式（决策三问）**：注解式的价值在 MVC 迁移零成本、与 Spring AI 的 `Flux<String>` 返回即 SSE 直接兼容；函数式的独有价值是**运行时动态增删路由**（网关式场景）——Agent 控制台没有这个需求，为它引入函数式风格只增加团队阅读成本，所以"了解即可"。
 
----
 
 ## 4. WebClient：响应式的 HTTP 客户端
 
@@ -367,7 +363,6 @@ graph LR
 
 上面聚合例子里 `Mono.zip` 的真实签名：`zip(Mono<? extends T1>, Mono<? extends T2>)` 返回 `Mono<Tuple2<T1,T2>>`（8 元重载封顶；**任一源为空则整体空完成**，不抛错——空流会静默吞掉整个聚合结果）。
 
----
 
 ## 5. SSE 流式输出：Agent 的生命线
 
@@ -427,7 +422,6 @@ sequenceDiagram
 
 「多页面/跨会话的 SSE 连接管理、断线重连？→ [教程 SSE 相关章节] 与本文姊妹篇 [教程 01-WebFlux与响应式编程/03-Sinks详解 §7]」
 
----
 
 ## 6. 错误处理：三种层次
 
@@ -484,7 +478,6 @@ stateDiagram-v2
     连接中断 --> [*]
 ```
 
----
 
 ## 7. 线程与调度器：三条新手铁律
 
@@ -521,7 +514,6 @@ Mono<String> good() {
 
 **铁律 3：不要自己 subscribe 业务流。** WebFlux 框架是唯一订阅者；你在 Controller 里手动 subscribe 等于绕过响应链，日志/错误处理全部失控。
 
----
 
 ## 8. 常见新手陷阱
 
@@ -533,7 +525,6 @@ Mono<String> good() {
 | 阻塞库直接用（JDBC/RestTemplate） | 压测 QPS 极低 | `boundedElastic` 隔离或换响应式客户端 |
 | 以为 WebFlux = 更快 | CPU 密集场景反而更慢 | WebFlux 优化的是 I/O 等待，不是计算 |
 
----
 
 ## 9. 总结
 
@@ -546,7 +537,6 @@ Mono<String> good() {
 
 下一步：本文只用到 Mono/Flux 的皮毛（just/map/flatMap/interval）。操作符全解（组合、过滤、时间、调度器）见下一篇 [教程 01-WebFlux与响应式编程/01-Reactor核心]；而"如何**主动向流里塞数据**"（进度推送、多页面共享 LLM 输出）则要等 [教程 01-WebFlux与响应式编程/03-Sinks详解]。
 
----
 
 ## 10. 合上书自测
 

@@ -24,7 +24,6 @@ demo.demo03
 └── model/                           # 01 篇已有：ToolInfo / ToolCallRequest / ToolCallResult，本篇零改动
 ```
 
----
 
 ## 1. 四问（v1 迭代）
 
@@ -56,7 +55,6 @@ demo.demo03
 - [ ] "连续 3 次隔离"与步骤 3 `McpConnection.FAILURE_THRESHOLD=3` 一致
 - [ ] "明确不做"清单与 §6 已知痛点 1–4 对应
 
----
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -1038,7 +1036,6 @@ curl -s -X POST http://localhost:8081/demo03/tools/call \
 
 失败排查：kill 后状态一直 CONNECTED → 巡检没跑（`@EnableScheduling` 是否在步骤 5 已加；`gateway.health-check-interval` 键拼写核对）；隔离没拦住调用 → `isAvailable()` 是否漏改（DEGRADED 必须仍可用、DISCONNECTED 必须拒绝）。
 
----
 
 ## 4. 多 Server 调用全流程
 
@@ -1163,7 +1160,6 @@ graph TB
     style GRAFANA fill:#c8e6c9
 ```
 
----
 
 ## 5. ADR 演进决策
 
@@ -1191,7 +1187,6 @@ graph TB
 - [ ] ADR 03-06 的注入形态与步骤 3 `PoolInitializer` 构造器签名一致，未出现解析 `mcp-servers.json` 的代码
 - [ ] ADR 03-07 的三个出口分别对应步骤 6（metrics + audit 行）与步骤 4（health 组件）
 
----
 
 ## 6. 验收与已知痛点
 
@@ -1234,7 +1229,6 @@ graph TB
 
 > **定位回顾**：迭代一把网关升级为多 Server、可观测、可审计的中间件。下一站 [03-自定义 MCP 服务端](03-自定义MCP服务端.md)——解决痛点 1（认证）、痛点 2（容错）、痛点 3（自建 Server）。
 
----
 
 ## 7. 总结
 

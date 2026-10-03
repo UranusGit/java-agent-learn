@@ -5,7 +5,6 @@
 > **API 口径**：Spring Boot **4.1.0**（`spring-boot` jar 的 `org.springframework.boot.context.properties` 包，javap 实证；绑定行为实证见 §5）。
 > **前置阅读**：[附录 23-SpringBoot-SDK开发/01-自动配置机制 §4]（`@EnableConfigurationProperties` 挂载点）。
 
----
 
 ## 1. 从零说起：三种传参方式的差距
 

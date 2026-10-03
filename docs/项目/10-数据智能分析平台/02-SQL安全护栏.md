@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 04-企业级架构主干/11-安全与权限控制 §SQL 注入]、[教程 04-企业级架构主干/06-多租户隔离与资源治理 §数据层隔离]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
 
----
 
 ## 1. 四问
 
@@ -59,7 +58,6 @@ flowchart TB
 - [ ] 拒绝路径与放行路径都汇入 `AuditStore`（图中 REJ 与 EXEC 均指向审计）
 - [ ] 白名单（图上"仅允许登记表"）**本篇未实现**——它是 05 篇 Data Catalog 的前置，验证时不得把白名单当已存在断言
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -267,7 +265,6 @@ curl -s -X POST "http://localhost:8081/demo10/guard/drill/validate" \
 
 失败排查：四例结论不符 → `SqlGuardrail.validate` 的判定顺序（多语句→只读→危险函数）抄错或 FORBIDDEN 集合漏词；编译报错找不到 `net.sf.jsqlparser` → pom 依赖没加或版本不是 4.9；404 → `GuardController` 不在 `demo.demo10.dataplat` 包下（组件扫描没覆盖）。
 
----
 
 ### 步骤 2：审计台账（AuditOutcome + AuditStore 内存实现 + 读出口）
 
@@ -381,7 +378,6 @@ curl -s http://localhost:8081/demo10/guard/drill/audits
 
 失败排查：404 → `AuditStore` 落位不在 `guard/store/`（固定后缀 `Store` 必须同名目录）；返回体不是 `[]` → 上一步重启过且有残留（内存台账重启归零属预期，重新确认即可）。
 
----
 
 ### 步骤 3：执行网关（QueryGuardService 四步链 + 拒绝异常 + 慢查询演练）
 
@@ -587,7 +583,6 @@ time curl -s -X POST "http://localhost:8081/demo10/guard/drill/slow-query"
 
 失败排查：A 的 `sql` 尾部没有 `LIMIT 1000` → `HAS_LIMIT` 正则误判（检查 SQL 末尾是否已有 limit）或 `execute` 没接 `ensureLimit`；B 返回 200 → `SqlRejectedException` 没抛（校验段漏写）或全局异常处理吞了错误；C 台账只有一条 → 拒绝路径的 `auditStore.record` 漏写（审计完整性的意义就在这条）；D 秒回 → H2 对 COUNT 笛卡尔积做了优化，把范围调大（如 1,100000）或改为非聚合投影重试；D 永不返回 → `setQueryTimeout` 行漏抄或 `timeout(TIMEOUT)` 在 `subscribeOn` 之前被吞。
 
----
 
 ### 步骤 4：成本门（PlanCost + 判定演练端点 + 网关五步成型）
 
@@ -840,7 +835,6 @@ curl -s -X POST "http://localhost:8081/demo10/guard/execute" \
 
 失败排查：A/B 结论相反 → `costVerdict` 两阈值比对写反或 `>` 写成 `>=`；D 反被"代价超限"拒绝 → `explainCost` 没按学习态降级（返回了非 0 估算）；编译错 `PlanCost` 找不到 → record 落位不在 `guard/` 平铺层。
 
----
 
 ### 步骤 5：接线查数主链（TextToSqlService/QueryController 整类替换 + SqlExecutor 退役）
 
@@ -997,7 +991,6 @@ curl -s http://localhost:8081/demo10/guard/drill/audits | grep -o '"userId":"[^"
 
 失败排查：A 报 404 且 path 是 `/demo10/guard/execute` → `TextToSqlService` 的 `WebClient.create` 漏了 base（或 guard 域没启动成功）；A 报连接拒绝 → 自环 base 端口不是 8081；编译错 `sqlExecutor` 找不到 → `TextToSqlService` 替换块没按本步整类替换（还残留 v1 三参构造器）；B 两种结果之外出现"非 SELECT 被执行" → 不可能（guard 在执行前强制校验）——若出现说明请求绕过了 `/demo10/query` 主链，检查是否有别的入口直调了数据源。
 
----
 
 ### 步骤 6：验收矩阵与全篇回归
 
@@ -1033,7 +1026,6 @@ curl -s -X POST "http://localhost:8081/demo10/query" -H "Content-Type: applicati
 
 失败排查：回归第一条 ≠ 2 → 01 篇 schema.sql 被本篇误改（本篇零 DDL 改动）；端到端 rowCount ≠ 1 → 回查 01 篇步骤 4 材料 A 排查（LLM 生成谓词问题，非本篇护栏问题）。
 
----
 
 ## 5. ADR 演进决策
 

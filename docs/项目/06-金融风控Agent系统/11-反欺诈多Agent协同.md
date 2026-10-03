@@ -6,7 +6,6 @@
 >
 > 「遇到阻塞？→ [教程 00-基础与核心/09-多Agent协作 全篇]、[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 §4.1 拦截点]、[教程 04-企业级架构主干/03-工具执行可观测与审计]、[附录 10-知识图谱工程/00-Neo4j落地GraphRAG]」
 
----
 
 ## 1. 需求与上一版痛点（四问）
 
@@ -179,7 +178,6 @@ stateDiagram-v2
 - [ ] 能说出"定性"与"名单标记"的风险差异，以及为什么后者必须过闸门
 - [ ] "会签不投票"的理由（同源数据污染可欺骗多数投票）与 ADR-116 的关系
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -223,8 +221,7 @@ public record AuditEvent(
         GANG_DESIGNATED        // 本步新增 v10：名单标记执行（负载 = GangDesignationSnapshot）——步骤 10 接线
     }
 
-    // ---- 各事件类型的负载 record（经序列化产出 payloadJson，禁止手写 JSON 字符串）----
-
+    // ---- 各事件类型的负载 record（经序列化产出 payloadJson，禁止手写 JSON 字符串）-
     /** PRETRIAL_REQUEST 负载：材料快照。 */
     public record MaterialSnapshot(String material) {}
 
@@ -247,8 +244,7 @@ public record AuditEvent(
     /** COMPLIANCE_GATE 负载：门禁结论（failures 逐条人类可读驳回原因，全量留痕）。 */
     public record ComplianceGateSnapshot(String changeId, boolean approved, List<String> failures) {}
 
-    // ---- 本步新增 v10 ----
-
+    // ---- 本步新增 v10 -
     /** GRAPH_EDGE_APPENDED 负载：边五元组 + 来源事件（哪次申请/哪笔交易产生了这条边——图污染可回溯，ADR-136）。 */
     public record GraphEdgeAppendedSnapshot(String src, String dst, String relType,
                                             double weight, String sourceEventId) {}
@@ -273,7 +269,6 @@ curl -s http://localhost:8081/demo06/audit/verify
 
 失败排查：启动报枚举相关错 → 新值拼错或与旧值重名（枚举只能新增不能改名）；size 不是 2 → 预审请求失败（回查 API Key 或 04 篇落链接线）。
 
----
 
 ### 步骤 2：图边契约与内存图仓（写边即入链）+ 插边出口
 
@@ -429,7 +424,6 @@ curl -s http://localhost:8081/demo06/audit/verify
 
 失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo06` 包根）或路由漏 `/demo06/fraud` 前缀；size 不是 2 → `append` 里 `audit.record(...)` 那行漏写（边进了图但没留痕）。
 
----
 
 ### 步骤 3：三跳子图查询（BFS 限深 + visited 防环）
 
@@ -546,7 +540,6 @@ curl -s "http://localhost:8081/demo06/fraud/graph/subgraph?seedType=SUBJECT&seed
 
 失败排查：查询挂死不返回 → `visited.add(other)` 那行漏写（环把 BFS 打成死循环）；hops 改 0 仍返回邻居 → level 循环边界写错（0 跳应只返回种子自身）。
 
----
 
 ### 步骤 4：统计预筛（连通分量 + 密度阈值）+ scan 出口
 
@@ -729,7 +722,6 @@ curl -s http://localhost:8081/demo06/audit/verify
 
 失败排查：candidates 为空 → 阈值过严（`risk.fraud.min-density` 调到 0.5 以下再试）或拓扑边灌漏（`GET /demo06/fraud/graph/edges | grep -c USES_DEVICE` 应为 7）；E 混进候选 → `subjects.size() >= minSubjects` 过滤条件漏写。
 
----
 
 ### 步骤 5：LLM 归因（GangHypothesis）接入 scan
 
@@ -876,7 +868,6 @@ curl -s http://localhost:8081/demo06/audit/verify
 
 失败排查：500 且日志有 JSON 解析错 → `GangHypothesis` 字段名与 LLM 输出键不一致（entity 反序列化按名匹配）；evidence 出现子图里不存在的节点 → System Prompt 规则 1 被弱化（臆造证据必须拦在提示词层）；响应秒回且 hypothesis 为 null → `attribution.attribute(...)` 的返回值没接进 `map`。
 
----
 
 ### 步骤 6：案件契约与开案触发（开案/归档入链）+ 案件列表
 
@@ -1120,7 +1111,6 @@ curl -s "http://localhost:8081/demo06/audit/replay/UNKNOWN" | grep -c ARCHIVED
 
 失败排查：cases 为空且 archived=0 → `openIfPlausible` 的空流分支没接 `switchIfEmpty`（候选被静默吞掉——这正是 ADR-134 要防的无痕）；verify size 仍 7 → 开案/归档两条 `audit.record(...)` 漏写其一。
 
----
 
 ### 步骤 7：三个调查工具 + 三 Agent 装配（工具面即权限面）
 
@@ -1334,7 +1324,6 @@ curl -s -X POST "http://localhost:8081/demo06/stream/features" -H "Content-Type:
 
 失败排查：启动报 `NoUniqueBeanDefinitionException` → 某 ChatClient 注入处缺 @Qualifier（容器内已有 03 篇终审 + 本篇三个调查共 4 个 ChatClient Bean，按类型注入必须消歧）；启动报工具相关错 → provider Bean 的 `toolObjects(...)` 漏传工具对象。
 
----
 
 ### 步骤 8：调查报告契约 + 三路会签编排（聚合不投票）
 
@@ -1489,7 +1478,6 @@ curl -s http://localhost:8081/demo06/audit/verify
 
 失败排查：响应卡死或超时 → 某一路 `Mono.fromCallable` 漏 `subscribeOn(boundedElastic)`（LLM 阻塞占满 EventLoop）；perspective 出现 LLM 自填值（如"关系图专家"）→ `run` 里的 record 重建覆盖漏写；allSupport=false 但 divergences 为空 → `aggregate` 的三元分支写反。
 
----
 
 ### 步骤 9：人工定性（状态守卫 + 入链）
 
@@ -1588,7 +1576,6 @@ curl -s http://localhost:8081/demo06/audit/verify
 
 失败排查：重复定性返回 200 → 状态守卫漏写（非 OPEN 直接放行——翻案无痕是合规事故）；400 → decision 拼写不在白名单（switch default 生效，属预期行为）。
 
----
 
 ### 步骤 10：名单标记工具化进审批闸门（HITL 升级）
 
@@ -1811,7 +1798,6 @@ curl -s "http://localhost:8081/demo06/audit/replay/GC-3f2a91c4" | grep -o 'CASE_
 
 失败排查：①直接返回 RESPONSE 且案件已 DESIGNATED → `DANGEROUS_TOOLS` 追加行漏写（工具绕过闸门静默执行——回查本步字段声明行）；②待办列表 grep 为 0 → 挂起轮 LLM 没发起工具调用（重发一次，System Prompt 已强制调工具）；④仍 PENDING_APPROVAL → 审批单号拼错或 decide 的 decision 不是 APPROVE。
 
----
 
 ### 步骤 11：端到端剧本 + 人工核对清单
 
@@ -1886,7 +1872,6 @@ curl -s "http://localhost:8081/demo06/audit/replay/$CASE" | grep -c INVESTIGATIO
 
 失败排查：size 停在 11 → 第二次 designation 未放行（审批单未 APPROVE 或 approvalId 拼错）；replay 命中 2 → 会签或定性漏发（③/④ 重跑，案件号是逐字匹配的回放键）。
 
----
 
 ## 5. 生产态升级（学习态不落地的部分，全部标注「需在 pom.xml 中添加依赖」）
 

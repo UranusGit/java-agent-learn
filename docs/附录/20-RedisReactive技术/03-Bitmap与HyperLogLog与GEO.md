@@ -5,7 +5,6 @@
 > **API 口径**：spring-data-redis 4.1.0，javap 实证处逐条标注；Redis 语义（HLL 误差等）引官方文档口径。
 > **demo**：新建 `test`，方法 test01-test06。
 
----
 
 ## 1. 从零说起：三种"省内存的极端选择"
 

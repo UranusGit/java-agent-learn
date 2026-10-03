@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 05-Observation可观测/05-前端展示：SSE推送观测时间线]（本关复用其结构）、[教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流]。
 
----
 
 ## 6.1 目标形态
 
@@ -274,6 +273,5 @@ data:{"phase":"TOOL","name":"getCurrentTime","elapsedMillis":450,"traceId":"64f8
 
 下一关 [教程 06-TraceId全链路追踪/07-管控分离微服务落地：traceId架构]：**管控分离微服务落地**——网关/控制面/数据面三角色下的 traceId 架构、采样与留存策略、跨服务排障 SOP——进入架构师主战场。
 
----
 
 **实证基线**：`ObservationHandler`/`ObservationPredicate` 自动挂载机制与三 ObservationContext 类型（教程 05-Observation可观测 系列 javap 实证沿用）；`Sinks.many().multicast().onBackpressureBuffer(int)`（Reactor 3.x 真实 API）；本关无未实证 API。本关新增规格块逐条复核：`ObservationHandler` 八回调与 `supportsContext` 唯一抽象（micrometer-observation 1.17.0 javap）、`Sinks.EmitResult` 六枚举与 warm-up/`FAIL_ZERO_SUBSCRIBER` 语义（reactor-core 3.8.6 javap + 源码）、`Flux.interval(Duration)` 四重载（同上）、`MediaType.TEXT_EVENT_STREAM_VALUE` 常量（spring-web 7.0.8 javap）。

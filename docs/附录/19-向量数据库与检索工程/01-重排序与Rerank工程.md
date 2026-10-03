@@ -4,7 +4,6 @@
 >
 > **前置阅读**：[教程 00-基础与核心/05-RAG检索增强生成](../../教程/00-基础与核心/05-RAG检索增强生成.md)、[附录 01-LLM基础理论/01-Embedding原理](../../附录/01-LLM基础理论/01-Embedding原理.md)、[附录 19-向量数据库与检索工程/00-索引与检索工程深度](00-索引与检索工程深度.md)。
 
----
 
 ## 0. 一个实证前提：Spring AI 2.0.0 没有内置 Rerank 组件
 
@@ -23,7 +22,6 @@ Spring AI 侧已经实证可用的关键落点（// Spring AI 2.0.0）：
 | `RetrievalAugmentationAdvisor.builder()` | `org.springframework.ai.rag.advisor` | 方式 A 的组装容器 |
 | `BaseAdvisor` | `before/after` 双参，带 `DEFAULT_SCHEDULER` | 解释同步边界为何合法（§3.3） |
 
----
 
 ## 1. 为什么 top-k 不是最终排序：bi-encoder 与 cross-encoder 的结构性差异
 
@@ -77,7 +75,6 @@ sequenceDiagram
 
 一句话记住分工：**召回阶段解决"找没找到"（recall），精排阶段解决"排没排对"（ranking quality）**。两阶段架构的本质是用 cross-encoder 的"贵而准"替换 bi-encoder 的"快而糙"，但只在 top-50 这个小集合上替换——把贵算力集中在边际收益最高的地方。这就是 [附录 19-向量数据库与检索工程/00-索引与检索工程深度](00-索引与检索工程深度.md) §4 说的"召回宁多勿漏、精排宁准勿多"的完整工程展开。
 
----
 
 ## 2. Rerank 技术选型：三条路线
 
@@ -146,7 +143,6 @@ score(d) = α · norm(vec_score(d)) + (1-α) · norm(bm25_score(d))    # norm �
 4. **延迟预算 <50ms 或无法新增组件** → 只用 RRF/加权融合，放弃语义精排；
 5. **LLM-as-reranker 不适合做主力**（成本延迟双高），只做末端补充——这是"把它放哪一层"的决策，不是"用不用"的决策。
 
----
 
 ## 3. 工程管线：两阶段检索的完整实现
 
@@ -457,7 +453,6 @@ public ChatClientResponse adviseCall(ChatClientRequest req, CallAdvisorChain cha
 
 **决策**：从 A 起步（一行 Advisor 装配即得精排收益），当出现多路召回或独立检索服务的拆分需求（呼应管控分离，见 [教程 04-企业级架构主干](../../教程/04-企业级架构主干)）时演进到 B。A 与 B 共享同一个 `RerankClient`，演进不重写。
 
----
 
 ## 4. 延迟与成本预算
 
@@ -509,7 +504,6 @@ sequenceDiagram
 
 三档策略：**① 超时降级**（`timeout(300ms)` + `onErrorResume`，用原排序，本篇默认）；**② 开关降级**（服务连续失败 N 次后熔断直通，恢复探测后再启用——熔断器模式）；**③ 预算降级**（高峰期候选数 50→20，延迟换成本）。`degraded` 计数必须进指标并在超阈值时告警——**静默降级会让"rerank 失效"伪装成"模型变笨"**，排查方向全错（观测挂点见 [教程 05-Observation可观测/09-Advisor与RAG观测：检索质量可观测](../../教程/05-Observation可观测/09-Advisor与RAG观测：检索质量可观测.md)）。
 
----
 
 ## 5. 效果评估：重排增益怎么测
 
@@ -575,7 +569,6 @@ HitRate@50 高、MRR 低  → 问题在排序：rerank 的正确战场，预期�
 
 对应地，rerank **无效或负收益**的典型场景：召回本身不足（上述铁律）；候选全是"同质文档"（50 段内容几乎一样，排序无意义）；Query 过短过泛（精排器也分不出意图）；以及把 rerank 当"相关性过滤器"用（它给的是相对分不是绝对分，跨 query 不可比）。
 
----
 
 ## 适用场景
 
@@ -592,7 +585,6 @@ HitRate@50 高、MRR 低  → 问题在排序：rerank 的正确战场，预期�
 - **无法容忍 >50ms 检索延迟**且无降级预算的高频短查询链路：只上 RRF/加权融合；
 - **rerank 服务不可观测**：没有 `degraded` 指标与告警的 rerank 是定时炸弹——静默降级会把检索质量劣化伪装成模型问题。
 
----
 
 ## 总结
 

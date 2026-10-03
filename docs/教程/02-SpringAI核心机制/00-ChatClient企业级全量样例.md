@@ -6,7 +6,6 @@
 >
 > **前置阅读**：[教程 00-基础与核心/02-ChatClient与对话模型](../00-基础与核心/02-ChatClient与对话模型.md)（ChatClient 基础概念）；[教程 02-SpringAI核心机制/04-结构化输出](04-结构化输出.md)（`entity()` 原理）；Advisor 机制详解见 [教程 02-SpringAI核心机制/01-Advisor链与拦截器 §2]。
 
----
 
 ## 1. 这一篇解决什么问题
 
@@ -62,7 +61,6 @@ flowchart TB
     G3 --> O3
 ```
 
----
 
 ## 2. ChatClient 的创建与装配
 
@@ -300,7 +298,6 @@ public class MultiEndpointConfig {
 - **误区二**：以为 `ChatClient` 是线程不安全的需要每次新建。相反，ChatClient 是**不可变对象**（内部是 `DefaultChatClient$DefaultChatClientRequestSpec` 的不可变快照），单例共享是推荐用法；每次请求产生的中间态在 `ChatClientRequestSpec` 链上，不回写 client。
 - **误区三**：多 Bean 场景忘加 `@Primary`/`@Qualifier`，启动期 `NoUniqueBeanDefinitionException`。Spring AI 自动配置只会注册一个 Builder，但它不会替你管理你自定义的多个 ChatClient Bean。
 
----
 
 ## 3. 响应解包全家桶
 
@@ -464,7 +461,6 @@ flowchart TB
     A2 -->|"Servlet"| A4["可 block 聚合<br/>但占用容器线程"]
 ```
 
----
 
 ## 4. System 与 User 的全量写法
 
@@ -658,7 +654,6 @@ public class AuditedClientConfig {
 | `defaultAdvisors` | `Advisor...` / `Consumer<AdvisorSpec>` / `List` 三种重载 | 全局 Advisor 链 |
 | `clone()` | 返回 `Builder` | 与 `mutate()` 同源（§10） |
 
----
 
 ## 5. PromptTemplate 全量
 
@@ -970,7 +965,6 @@ flowchart LR
     G --> H["Prompt -> ChatClient 链<br/>Advisor / 观测 / 结构化"]
 ```
 
----
 
 ## 6. 运行时 ChatOptions：温度与 maxTokens 的动态覆盖
 
@@ -1086,7 +1080,6 @@ ChatClient routedChatClient(ChatClient.Builder builder) {
 }
 ```
 
----
 
 ## 7. 多媒体与 Resource 注入
 
@@ -1152,7 +1145,6 @@ public class TicketScreeningService {
 
 **三个坑**：其一，`ByteArrayResource` 必须重写 `getFilename()`，部分供应商按文件名后缀核对媒体类型；其二，媒体走请求体，大图直接推模型既慢又贵——企业级先做缩略/压缩前置处理；其三，`Media` 的 `getData()` 返回 `Object`（URL/Resource/字节的_union_），别假设它一定是某一种类型，日志打印前先判型。
 
----
 
 ## 8. 多 Advisor 组合
 
@@ -1306,7 +1298,6 @@ spring:
 
 **顺序与记忆**：工具执行要在记忆注入**之后**（工具结果也要进上下文），默认 order 0 会让它跑在记忆前面——需要时把 `advisor-order` 调大，或用 `ChatClient.builder(...)` 五参版本注入自定义 `ToolCallingAdvisor.Builder`。这条顺序问题在官网 *Implementation Notes* 里也被点名为观测断链的根源之一（工具调用是阻塞执行，ChatClient span 与 tool span 可能不连通）。
 
----
 
 ## 9. 流式 + 结构化组合
 
@@ -1445,7 +1436,6 @@ sequenceDiagram
     S-->>C: onComplete
 ```
 
----
 
 ## 10. mutate()：派生多租户 Client
 
@@ -1528,7 +1518,6 @@ record TenantProfile(
 
 `ChatClientRequestSpec.mutate()` 的对应场景：一个复杂请求链要派生多个变体（比如同问题分别用两个温度做 A/B），从**请求规格**复制再改参，避免重写整条链。
 
----
 
 ## 11. 异常谱系与降级
 
@@ -1651,7 +1640,6 @@ public Flux<String> streamWithFallback(ChatClient chatClient, String userText) {
 }
 ```
 
----
 
 ## 12. 企业级整合：一个完整的 ChatCompletionService
 
@@ -1720,7 +1708,6 @@ public class EnterpriseChatFacade {
 
 > 总装要领：`complete()` 一条链上同时落位四层能力——租户派生（§10 的工厂）、运行时调参（§6 的意图 options）、成本与审计（§3/§9 的台账与聚合）、弹性降级（§11 的主备切换）。每层各是一个稳定签名的组件，调优只动映射表，扩容只加通道。
 
----
 
 ## 13. 官网样例 → 企业级改造对照表
 
@@ -1746,7 +1733,6 @@ public class EnterpriseChatFacade {
 | Resource 模板（SystemPromptTemplate） | 片段 | §5.5 | 两条路径写法 + `prompt(Prompt)` 整装 |
 | `MultiModelService` try/catch | 兜底 catch Exception | §11.2 | 异常谱系分层降级（NonTransient/Transient 分治） |
 
----
 
 ## 14. 官网参考文档与本地 2.0.0 jar 的实证差异清单
 
@@ -1763,7 +1749,6 @@ public class EnterpriseChatFacade {
 
 方法学提醒：`docs.spring.io/spring-ai/reference/...` 不带版本号的 URL 始终指向最新 main 分支；本地 `pom.xml` 锁定 2.0.0 时，**任何官网样例写入文档前必须先 `javap` 本地 jar 核对签名**。基线沉淀见 `scripts/api-baseline-spring-ai-2.0.0.md`。
 
----
 
 ## 15. 常见误区清单
 
@@ -1778,7 +1763,6 @@ public class EnterpriseChatFacade {
 9. **悬空模板参数**：defaultSystem 的 `{param}` 无默认值时，模板校验直接抛异常；灰度参数必须有兜底。
 10. **ByteArrayResource 不带文件名**：多模态字节数组不重写 `getFilename()`，部分供应商拒收或识别错媒体类型。
 
----
 
 ## 16. 适用场景与不适用场景
 
@@ -1798,7 +1782,6 @@ public class EnterpriseChatFacade {
 - 工具定义、执行循环内幕与 HITL——[教程 02-SpringAI核心机制/05-工具调用进阶与ToolCallingManager]；
 - 非 spring-ai-client-chat 2.0.0 的版本环境（如 1.x 或 2.1+）：本文签名与差异结论按 2.0.0 实证，跨版本直接照抄有风险。
 
----
 
 ## 17. 总结
 
@@ -1810,7 +1793,6 @@ public class EnterpriseChatFacade {
 
 下一步建议：带着本篇的装配骨架读 [教程 02-SpringAI核心机制/05-工具调用进阶与ToolCallingManager]，把 §8.3 预留的 HITL 开关真正落地。
 
----
 
 ## 18. 合上书自测
 

@@ -10,7 +10,6 @@
 >
 > **落地形态备注（读全部 ADR 前必读）**：本项目实践采用**单工程学习态**（[00-需求分析与架构设计 §3.2/§10]）——包根 `demo.demo01`、启动类 `ApplicationDemo01` 放包根（组件扫描覆盖全部子包）、单应用、端口 8081、单 profile `demo01`（`application-demo01.yaml`，profile 名与配置文件名逐字自洽）；包内传统分层 `controller/` + `service/` + `config/`（挂 `@RestController` 的类一律命名 `XxxController`；service **单实现直接写真实业务类，禁止为"规范"建 interface+impl**）；REST 路由统一前缀 `/demo01/**`。凡 ADR 中出现"生产态组件"（PgVector / PostgreSQL / MinIO / Neo4j / MQ / 云 OCR）的语境，**学习态一律内存/本地实现先行**，真实组件在对应迭代篇的「生产态升级」小节讲解并标注「需在 pom.xml 中添加依赖」——ADR 的决策逻辑（上下文/备选/取舍）在两种形态下完全一致，差异只在存储与部署承载。每条 ADR 详解不再逐条重复此备注。
 
----
 
 ## 0. 四问
 

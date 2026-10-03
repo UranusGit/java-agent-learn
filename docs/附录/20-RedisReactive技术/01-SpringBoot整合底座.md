@@ -4,7 +4,6 @@
 >
 > **API 口径**：spring-boot-data-redis 4.1.0 / spring-data-redis 4.1.0，javap / jar tf 实证逐条标注。
 
----
 
 ## 1. starter 背后的三层接力
 
@@ -117,7 +116,6 @@ spring:
         master: mymaster                          # 哨兵配置里的 master 名
         nodes: sentinel-1:26379,sentinel-2:26379  # 哨兵节点列表（不是 Redis 数据节点）
       password: ${REDIS_PASSWORD}                 # 数据节点密码
----
 # 形态三：集群（分片——key 按 slot 分布到不同节点）
 spring:
   data:

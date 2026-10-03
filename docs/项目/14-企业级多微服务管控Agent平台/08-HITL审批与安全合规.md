@@ -5,7 +5,6 @@
 > **演进纪律**：本迭代做 HITL + 安全；灰度发布/成本治理（09）不提前实现。
 > **铁律 0**：代码均经本地 jar `javap` 实证；`org.springframework.security.*` 本地未下载，标注「需引入依赖后实证」。
 
----
 
 ## 一、四问（本轮：HITL 与安全）
 
@@ -24,7 +23,6 @@
 - [ ] 新增需求四项（HITL/注入DLP/权限mTLS/GDPR）分别落到 §二/§三
 - [ ] 验收四项分别有验证承接：HITL→§四1、注入→§四2、RBAC→§四3、留存→§四4
 
----
 
 ## 二、HITL 审批（正确落点：ToolCallback 包装层）
 
@@ -151,7 +149,6 @@ public class ApprovalService {
 
 失败排查：①未审批仍执行→`ApprovalToolWrapper` 未替换 delegate 或被绕过；②`tenantOf` 拿不到→`ToolContext.getContext()` 未注入 `tenant_id`；③审批卡没弹→`request()` 的 `[APPROVAL_REQUEST]` 通知未到达 admin。
 
----
 
 ## 三、安全纵深
 
@@ -240,7 +237,6 @@ public class InjectionGuardAdvisor implements CallAdvisor {
 
 失败排查：①注入未拦截→`ChatClientRequest` 取用户文本方式错（无 `userText()`，走 `prompt().getUserMessages()`+`Message.getText()`）；②RBAC 403 不到→Security 过滤器链未装配/RBAC 规则未命中；③删除未级联→`deleteByTenantId` 未覆盖会话/记忆/审计全表。
 
----
 
 ## 四、全篇回归验证
 
@@ -259,7 +255,6 @@ public class InjectionGuardAdvisor implements CallAdvisor {
 
 失败排查：①失败看审计事件流定位"入口闸还是执行层"；②HITL 未拦截→确认 `ToolCallback` 包装层生效（铁律落点）；③断言不符优先核对前置数据/角色构造。
 
----
 
 ## 五、本迭代痛点（下一步）
 
@@ -282,7 +277,6 @@ graph LR
 - [ ] 三类痛点（无灰度/无预算/无缓存）全部指向迭代八（09），与演进纪律一致
 - [ ] 痛点源于安全刚落地、发布与成本治理未引入，非设计缺陷
 
----
 
 ## 六、验收对照
 

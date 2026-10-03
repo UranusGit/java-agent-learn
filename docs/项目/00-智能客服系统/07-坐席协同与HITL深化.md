@@ -8,7 +8,6 @@
 >
 > **关联教程**：[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]（HITL 落点铁律）、[教程 04-企业级架构主干/04-多页面流式响应与会话管理]（坐席端 SSE 推送，本篇生产态）；API 真实性以 [附录 05-SpringAI2-API基准] 为准，本篇全部签名经本地 jar javap 实证。
 
----
 
 ## 1. 四问（本迭代）
 
@@ -99,7 +98,6 @@ graph TB
     style 坐席工位 fill:#e3f2fd
 ```
 
----
 
 ## 2. 步骤流（抄一步、跑一步）
 
@@ -185,7 +183,6 @@ curl http://localhost:8081/demo00/hitl/transfers
 
 失败排查：404 → `HitlController` 没被扫到（启动类是否在 `demo.demo` 包根）；返回非空 → 上次进程残留（学习态内存实现，重启即清）。
 
----
 
 ### 步骤 2：双信号置信度判定（信号 2 自评 + ChatService 接入）
 
@@ -390,7 +387,6 @@ curl http://localhost:8081/demo00/hitl/transfers
 
 失败排查：始终正常回复不转人工 → grep 启动日志 `SELF_EVAL` 行看自评分数（若 0.8+ 说明检索命中文档，换一个知识库必无的问题再测）；报 `NoSuchBeanDefinitionException` → `ConfidenceEvaluator` 或 `TransferService` 没被扫到。
 
----
 
 ### 步骤 3：SSE 事件名映射（前端按 event 分发）
 
@@ -488,7 +484,6 @@ sequenceDiagram
 
 **交接的关键资产**正是 06 的产出：压缩摘要 + 槽位状态。转人工不是「从头再来」，而是「上下文交接」——这是人机协同体验的分水岭。
 
----
 
 ### 步骤 4：审批中心与坐席决策端点
 
@@ -671,7 +666,6 @@ curl -X POST "http://localhost:8081/demo00/hitl/approvals/AP-xxx/decision" \
 
 失败排查：启动报错 `Could not resolve placeholder` → yaml 里 `demo00.approval.ttl-minutes` 与 `@Value` 键名不一致（或没配默认值 `:30`）。
 
----
 
 ### 步骤 5：危险工具与审批包装（HITL 落点代码落地）
 
@@ -1043,7 +1037,6 @@ curl -N -X POST "http://localhost:8081/demo00/chat/stream" \
 
 失败排查：①直接出工单号 = 审批包装未生效（确认 `HitlConfig` 的 `DANGEROUS_TOOLS` 命中、`defaultTools` 挂的是包装数组）；④ 批准返回 `NOT_FOUND` → 审批单号抄错或单子已过期（`ttl-minutes` 配置为 0 时立即过期）；⑤ 批准后仍无工单号 → `ChatService` 的 `pendingId` 挂凭证分支没走到（BUSINESS 意图被分类成别的了，看启动日志分类结果）。
 
----
 
 ### 步骤 6：坐席辅助（旁路话术建议）
 
@@ -1206,7 +1199,6 @@ grep -c "ASSIST_ADOPT" 日志文件
 
 失败排查：建议为空/超时 → `vectorStore` 里知识库为空（先跑 03 的 ETL 入库）；建议写进用户会话记忆 → 检查 `AssistService` 注入的是否 `assistantChatClient`（挂了记忆链就是事故）。
 
----
 
 ### 步骤 7：会话质检（合规红线评估器）
 
@@ -1346,7 +1338,6 @@ curl -s -X POST "http://localhost:8081/demo00/qc/review" \
 
 失败排查：红线样本 `pass:true`（漏检）→ 评审 Prompt 的红线清单或判分标准被模型宽松执行，补「违反即 compliant=false」硬约束后重测；正常样本误报 → 金标样本太少，扩充后校准阈值。
 
----
 
 ## 3. 全篇回归验证（端到端三人剧本）
 

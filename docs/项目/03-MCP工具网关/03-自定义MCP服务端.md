@@ -8,7 +8,6 @@
 
 「遇到阻塞？→ [教程 02-SpringAI核心机制/07-MCP协议]（MCP 服务端与 Streamable HTTP）、[教程 00-基础与核心/03-工具调用]（@Tool 注解）」
 
----
 
 ## 1. 四问
 
@@ -62,7 +61,6 @@ demo.demo03
 
 > `model/`、`service/pool/`、`service/audit/`、`config/GatewayMetrics` 均为 01/02 篇既有，本篇只消费不重建。
 
----
 
 ## 4. 步骤流（抄一步、跑一步）
 
@@ -1764,7 +1762,6 @@ curl -s -G "http://localhost:8081/demo03/strategy/model" \
 
 失败排查：strategy 传 quality-first 仍返回 deepseek-v3 → 新类没重启生效或漏 `@Component`（策略未被收集，`getOrDefault` 落到回退策略）。
 
----
 
 ## 5. 完整调用流程（四层防线全开）
 
@@ -1880,7 +1877,6 @@ sequenceDiagram
 
 > **定位回顾**：迭代二让网关同时具备 Client 消费与 Server 产出双重能力，并叠加生产级安全与容错。下一站 [04-核心代码讲解](04-核心代码讲解.md)——对全项目关键代码做集中梳理和深度解析。
 
----
 
 ## 9. 总结
 

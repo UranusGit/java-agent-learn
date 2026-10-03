@@ -5,7 +5,6 @@
 >
 > **前置阅读**：[29-管控分离架构](00-管控分离架构.md)。
 
----
 
 ## 1. Agent 系统为什么需要微服务化
 
@@ -49,7 +48,6 @@ graph TB
 | **团队自治** | 一个团队管全部 | 各团队负责自己的服务 |
 | **渐进式重构** | 大爆炸式重写 | 逐个服务迁移 |
 
----
 
 ## 2. Agent 系统微服务拆分架构
 
@@ -144,7 +142,6 @@ graph LR
 
 下面逐个说明每个服务的拆分理由和职责边界。
 
----
 
 ## 3. 各服务的拆分策略详解
 
@@ -509,7 +506,6 @@ public record EmbeddingResponse(float[] vector, int dimensions) {}
 | `embed(Document)` | `float[] embed(Document doc)` | 抽取文档文本后向量化（唯一 abstract 方法，模型实现必须提供） |
 | `dimensions()` | `int dimensions()` | 向量维度，建向量表/索引时定列宽 |
 
----
 
 ## 4. 服务间通信策略
 
@@ -726,7 +722,6 @@ public class AsyncToolController {
 }
 ```
 
----
 
 ## 5. API 网关层设计
 
@@ -847,7 +842,6 @@ public class TokenRateLimiter implements GatewayFilter {
 }
 ```
 
----
 
 ## 6. Spring Cloud 集成
 
@@ -1018,7 +1012,6 @@ management:
       service.namespace: ai-platform
 ```
 
----
 
 ## 7. 部署拓扑
 
@@ -1111,7 +1104,6 @@ spec:
 | RAG Service | 2 | 8 | 检索延迟 | P95 > 500ms |
 | Embedding Service | 1 | 4 | 批量请求积压 | 积压 > 100 |
 
----
 
 ## 8. 服务拆分粒度的决策原则
 
@@ -1145,7 +1137,6 @@ graph TB
 | 过度使用异步消息 | 简单调用变成复杂的回调链 | 实时调用用 gRPC，仅长耗时用消息队列 |
 | 忽略 SSE 透传 | 网关层截断流式响应 | 网关配置正确的 SSE 代理 |
 
----
 
 ## 9. 适用场景与不适用场景
 
@@ -1166,7 +1157,6 @@ graph TB
 - **学习项目**：理解 Spring AI 核心概念时不需要分布式复杂度
 - **极简 Agent**：只有对话能力、没有工具调用和 RAG 的简单 Agent
 
----
 
 ## 10. 本章总结
 
@@ -1193,7 +1183,6 @@ graph TB
 4. "Agent Service → LLM Gateway 用 REST+SSE，Agent Service → Tool Service 用 gRPC"——这道通信选型题的判据是哪两问？
 5. Agent Service 的 HPA 为什么用「CPU + 活跃对话数」双指标？只用 CPU 指标会在什么场景失效？
 
----
 
 > **上一篇**：[29-管控分离架构](00-管控分离架构.md) — 控制面与数据面的架构分离，微服务拆分是数据面内部进一步的解耦。
 >

@@ -4,7 +4,6 @@
 >
 > **性质声明**：本文为调研性质，多模态 Agent 技术正处于快速发展期，API 和最佳实践变化频繁。
 
----
 
 ## 1. 从单模态到多模态：Agent 的感知升级
 
@@ -89,7 +88,6 @@ graph LR
 | 图像 → 图像 | 图像编辑、风格迁移 | 中等（InstructPix2Pix） |
 | 音频 → 音频 | 实时语音对话 | 早期（GPT-4o 实时音频） |
 
----
 
 ## 2. 视觉 Agent：让 Agent 能"看"
 
@@ -176,7 +174,6 @@ public class VisualTestAgent {
 
 这段代码展示了 Spring AI 的多模态 API——`user()` 方法可以同时接收文本和媒体内容，底层通过 LMM 的 Vision 能力处理图像。
 
----
 
 ## 3. 语音 Agent：让 Agent 能"听"和"说"
 
@@ -287,7 +284,6 @@ public class VoiceAgentService {
 }
 ```
 
----
 
 ## 4. Spring AI 的多模态支持
 
@@ -375,7 +371,6 @@ public class MultimodalModelRouter {
 }
 ```
 
----
 
 ## 5. 多模态 Agent 应用场景
 
@@ -432,7 +427,6 @@ sequenceDiagram
 
 多模态 RAG 的关键技术挑战是 **跨模态对齐**——文本和图像需要在同一个向量空间中可比较，这要求使用专门的多模态嵌入模型（如 CLIP、SigLIP）。
 
----
 
 ## 6. 多模态 Agent 的架构挑战
 
@@ -493,7 +487,6 @@ graph TB
 
 这要求多模态 Agent 必须有严格的成本治理——[教程 03-React前端与AgenticUI/03-Agentic-UI设计 Token 计量](../教程/04-企业级架构主干/07-成本治理与Token计量.md) 中的策略需要扩展到多模态场景。
 
----
 
 ## 7. 技术趋势与展望
 
@@ -523,7 +516,6 @@ timeline
     2027+ : 具身智能（机器人 Agent）
 ```
 
----
 
 ## 8. 总结
 

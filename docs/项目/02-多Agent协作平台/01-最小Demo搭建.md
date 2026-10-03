@@ -8,7 +8,6 @@
 >
 > 「遇到阻塞？→ [教程 00-基础与核心/00-Agent核心概念]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 02-SpringAI核心机制/06-SSE流式通信]；API 真实性以 [附录 05-SpringAI2-API基准] 为准——本篇关键签名（`.options(...)` 收 Builder）已对本地 2.0.0 jar javap 实证」
 
----
 
 ## 1. 为什么最小 Demo 先只做"一个 Agent 能流式说话"
 
@@ -52,7 +51,6 @@
 >
 > 两个资源目录：`src/main/resources/application.yaml`（步骤 1，只管引导）与 `src/main/resources/application-demo02.yaml`（步骤 1 建基础段、步骤 2 增量加 agent 段）。
 
----
 
 ## 2. 动手前：工程基线确认（2 分钟）
 
@@ -89,7 +87,6 @@
 
 > **本篇明确不引入**：`spring-boot-starter-data-redis-reactive`（注册中心/会话状态学习态用内存，见 [00-需求分析与架构设计 §3.2] 学习态口径；旧版文档曾要求引入，**整改后已删除**）；`spring-boot-starter-test`（验证只用 curl / 日志 / actuator 三出口，不写单元测试）。也不需要手写任何 JSON：控制器直接返回 record，WebFlux 自动序列化。
 
----
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -170,7 +167,6 @@ curl http://localhost:8081/actuator/health
 
 失败排查：端口还是 8080 → profile 没生效，检查 `active: demo02` 与文件名 `application-demo02.yaml` 是否逐字一致；启动即报 api-key 占位符解析失败 → `DEEPSEEK_API_KEY` 未 export。
 
----
 
 ### 步骤 2：Agent 抽象与配置绑定（yml → record）
 
@@ -308,7 +304,6 @@ mvn spring-boot:run 2>&1 | grep -i "max-tokens" | head -2
 
 失败排查：env 输出无 general-assistant → `@ConfigurationPropertiesScan` 漏加或 yml 键拼错；启动失败但信息不指向 max-tokens → yml 缩进错位（yml 对缩进敏感）。验证完把 `max-tokens` 改回 `2048`。
 
----
 
 ### 步骤 3：注册中心（内存版）与启动自动注册
 
@@ -414,7 +409,6 @@ curl -s http://localhost:8081/demo02/agents
 
 失败排查：空数组 `[]` → `AgentAutoRegistration` 没生效（`@Configuration` 是否漏标、启动类是否在包根 `demo.demo02`）；404 → Controller 没被扫到。
 
----
 
 ### 步骤 4：Agent 执行器与 SSE 流式对话（含错误语义）
 
@@ -669,7 +663,6 @@ sequenceDiagram
     C-->>U: SSE event: done [DONE]
 ```
 
----
 
 ### 步骤 5：会话状态（同一 sessionId 连发两轮，接口可查）
 
@@ -799,7 +792,6 @@ curl -s http://localhost:8081/demo02/agents/sessions/s2
 
 失败排查：`messageCount` 停在 1 → 两轮 curl 的 sessionId 没有同名（每轮会各建一个新会话）；sessions 404 → 类级 `@RequestMapping("/demo02/agents")` 前缀拼错。
 
----
 
 ### 步骤 6：冷启动冒烟收口
 
@@ -839,7 +831,6 @@ curl -s http://localhost:8081/demo02/agents/sessions/smoke | grep -o '"messageCo
 
 失败排查：第 2 步空 → 自动注册失效（回查步骤 3 的 `AgentAutoRegistration`）；第 5 步 messageCount 不是 2 → 冒烟第 3/4 步的 sessionId 没统一用 smoke。
 
----
 
 ## 4. 验收标准（v1 收口）
 
