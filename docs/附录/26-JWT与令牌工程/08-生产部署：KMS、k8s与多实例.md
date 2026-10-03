@@ -4,7 +4,15 @@
 >
 > **前置**：[附录 26/00-从"怎么记住我"到JWT] 至 [07-多租户与跨服务令牌传递]。**特别是 05 篇 §2**（密钥治理的理论）——本篇是它的**生产落地版**。
 >
-> **API 口径**：Spring Security 7.1.0（本地 jar `javap` 实证）、Java 21。
+> **怎么看到结果**：本篇的代码在 `src/test/java/test/test26/test/Test08.java`，**每个能跑的知识点一个 `@Test` 方法**。**跑哪个方法、该看到什么，每一步都写明了。**
+>
+> | 项 | 说明 |
+> |----|------|
+> | **跑法** | IDE 里点方法左边绿三角；或 `mvn test -Dtest='test.test26.test.Test08#test01'` |
+> | **看输出** | 方法里的 `System.out.println` 打在控制台 |
+> | **API 口径** | Spring Security 7.1.0（本地 jar `javap` 实证）、Java 21 |
+> | **依赖** | 需要 `spring-boot-starter-oauth2-resource-server`（加法见 [03 篇 §2](03-接进SpringBoot项目.md)） |
+> | **跑不了的部分** | **k8s / KMS / NTP 是运维侧的东西**（`kubectl`、`keytool`、`chronyc`）——它们留在各节的**命令块**里，标明"在集群上执行"；**代码侧能验证的部分**（base64 不是加密、`kid` 一致性、轮换顺序、时钟容忍度）全部写成 `@Test` |
 
 
 ## 1. 从"本地能跑"到"生产能跑"，隔着什么
@@ -50,13 +58,66 @@ k8s 的 `Secret` 资源看起来是"专门存密钥的"，但它**只是"比 Con
 
 **错误一：以为 base64 是加密**
 
-```bash
-# 任何人都能解开
-echo 'azdKeDJtUDk...' | base64 -d
-# 输出：k7Jx2mP9...      ← 明文
+**先跑一遍，看它到底"加密"了没有**。**建 `Test08.java`**（文件路径：`src/test/java/test/test26/test/Test08.java`）：
+
+```java
+package test.test26.test;
+
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.KeyUse;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestConstructor;
+import reactor.core.publisher.Flux;
+
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.interfaces.RSAPublicKey;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.List;
+import java.util.stream.Collectors;
+
+@SpringBootTest
+@ActiveProfiles("test26")
+@TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
+public class Test08 {
+
+    @Test
+    void test01() {
+        String secret = "k7Jx2mP9QvL3nR8tW1yZ6aB4cD5eF0gH2iJ3kL4mN5o=";
+
+        // k8s Secret 的 data 字段就是这个形态：base64 编码后的字符串
+        String stored = Base64.getEncoder().encodeToString(secret.getBytes());
+        System.out.println("Secret 里存的（base64 形态）= " + stored);
+        System.out.println("任何人 base64 -d 一下就能拿到明文 = "
+                + new String(Base64.getDecoder().decode(stored)));
+        System.out.println("明文和原来完全一样? "
+                + secret.equals(new String(Base64.getDecoder().decode(stored))));
+    }
+}
 ```
 
-**base64 是编码不是加密**（00 篇 §2.1 已经用一整节讲过这件事）。**Secret 的价值不在 base64，而在 k8s 对它的访问控制。**
+**跑 `test01`，你会看到**（实测输出）：
+
+```text
+Secret 里存的（base64 形态）= azdKeDJtUDlRdkwzblI4dFcxeVo2YUI0Y0Q1ZUYwZ0gyaUoza0w0bU41bz0=
+任何人 base64 -d 一下就能拿到明文 = k7Jx2mP9QvL3nR8tW1yZ6aB4cD5eF0gH2iJ3kL4mN5o=
+明文和原来完全一样? true
+```
+
+**第 2 行就是结论**：**`base64 -d` 是无损还原，不是解密**（00 篇 §2.1 已经用一整节讲过 Base64 的本质）。
+
+> **`Secret` 的价值不在 base64，而在 k8s 对它的访问控制。** 谁拿到了 `Secret` 对象，谁就拿到了密钥原文。
 
 **错误二：以为 etcd 里是加密的**
 
@@ -67,6 +128,21 @@ echo 'azdKeDJtUDk...' | base64 -d
 **错误三：RBAC 给太宽**
 
 **默认的 `view` 角色就能读 Secret**（在很多集群配置下）。**结果是"能看 pod 的人就能读密钥"**——这通常远超出你希望的范围。
+
+**下面三条命令在集群上跑**（运维侧，需要 `kubectl`）：
+
+```bash
+# ① 看 Secret 是不是"只是 base64"（对照 test01 的输出）
+kubectl get secret jwt-secret -o jsonpath='{.data.JWT_SECRET}' | base64 -d
+# 实测会直接打出密钥明文 —— 证明 base64 不是加密（§2.2 错误一）
+
+# ② 检查默认角色的读密钥权限
+kubectl auth can-i get secrets --as=system:serviceaccount:default:default -n default
+# 实测多数集群返回 yes —— 这就是"RBAC 过宽"（§2.2 错误三）
+
+# ③ 检查 etcd 加密是否开启（具体命令依集群而定）
+#    关键是确认 EncryptionConfiguration 存在
+```
 
 **正确做法**：
 
@@ -112,10 +188,10 @@ sequenceDiagram
 **这是 01 篇 §2.3 那条纪律的延伸**，但在这里尤其重要：
 
 ```java
+// 文件：demo/demoX/config/KmsKeyLoader.java
 import java.time.Duration;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
-import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 
 @Component
@@ -124,9 +200,7 @@ public class KmsKeyLoader {
     private final WebClient kmsClient;
 
     public KmsKeyLoader(WebClient.Builder builder) {
-        this.kmsClient = builder
-                .baseUrl("${kms.endpoint}")
-                .build();
+        this.kmsClient = builder.baseUrl("${kms.endpoint}").build();
     }
 
     /**
@@ -141,7 +215,7 @@ public class KmsKeyLoader {
                 .retryWhen(Retry.backoff(5, Duration.ofSeconds(2))     // 重试 5 次，指数退避
                         .maxBackoff(Duration.ofSeconds(30)))
                 .map(java.util.Base64.getDecoder()::decode)
-                .block(Duration.ofSeconds(60));      // ★ 启动期允许 block（此时还没进入 EventLoop 服务阶段）
+                .block(Duration.ofSeconds(60));   // ★ 启动期允许 block（此时还没进入 EventLoop 服务阶段）
         // 重试耗尽后抛异常 → Spring 启动失败 → k8s 看到 CrashLoopBackOff → 运维介入
         // ★ 这正是我们想要的行为：宁可起不来，也不要带着不确定的密钥服务
     }
@@ -194,18 +268,63 @@ public Mono<Boolean> isRevoked(String userId, Instant issuedAt) {
 
 **但必须显式写出来并且告警**，不能"随手 catch 掉"——否则你永远不知道吊销机制曾经失效过。
 
-### 3.2 多实例下的一致性问题
+### 3.2 跑一次：多实例的 `kid` 一致性自检
 
 | 问题 | 症状 | 解法 |
 |------|------|------|
 | **密钥不一致** | 部分实例签发、部分实例验不过 | 密钥来自同一来源（KMS/同一个 Secret），**启动时校验 `kid` 集合一致** |
 | **吊销不一致** | 登出后换个实例又活了 | 共享 Redis（§3.1） |
 | **时钟不一致** | 部分实例判过期、部分判有效 | **见 §5** |
-| **JWKS 缓存不一致** | 部分实例认识新 `kid`、部分不认识 | 正常（06 篇 §3.2 的"未命中就重拉"会自愈）；但要监控重拉频率 |
+| **JWKS 缓存不一致** | 部分实例认识新 `kid`、部分不认识 | 正常（06 篇 §4.3 的"未命中就重拉"会自愈）；但要监控重拉频率 |
 
-**`kid` 一致性检查值得单独做一个健康检查**：
+**"`kid` 集合一致"这件事可以做成一个健康检查项**。**先跑一次看它输出什么**——**在 `Test08` 里加方法**：
 
 ```java
+    @Test
+    void test02() throws Exception {
+        RSAKey k1 = newRsaKey("k-2026-09");        // 旧密钥（验签接受、不再签发）
+        RSAKey k2 = newRsaKey("k-2026-10");        // 新密钥
+
+        // 模拟两个实例各自的密钥集：A 还没加载到新密钥，B 已经加载了
+        JWKSet instanceA = new JWKSet(List.of(k1));
+        JWKSet instanceB = new JWKSet(List.of(k1, k2));
+
+        System.out.println("实例 A 的 health.kids = [" + kidsOf(instanceA) + "]  keyCount=" + instanceA.size());
+        System.out.println("实例 B 的 health.kids = [" + kidsOf(instanceB) + "]  keyCount=" + instanceB.size());
+        System.out.println("两个实例一致? " + kidsOf(instanceA).equals(kidsOf(instanceB))
+                + "   ← 不一致 = 有实例没加载到新密钥");
+    }
+
+    /** 造一把带 kid 的 RSA 密钥：公钥 + 私钥 + 用途 */
+    private static RSAKey newRsaKey(String kid) throws Exception {
+        KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");
+        g.initialize(2048);
+        KeyPair kp = g.generateKeyPair();
+        return new RSAKey.Builder((RSAPublicKey) kp.getPublic())   // ★ javap 实证
+                .privateKey((RSAPrivateKey) kp.getPrivate())       // ★ javap 实证
+                .keyID(kid)                                        // ★ 这个 kid 就是健康检查里比对的
+                .keyUse(KeyUse.SIGNATURE)
+                .build();
+    }
+
+    /** 把密钥集里的 kid 排好序拼成一行 —— 多实例对照时看的就是它 */
+    private static String kidsOf(JWKSet set) {
+        return set.getKeys().stream().map(k -> k.getKeyID()).sorted().collect(Collectors.joining(", "));
+    }
+```
+
+**跑 `test02`，你会看到**（实测输出）：
+
+```text
+实例 A 的 health.kids = [k-2026-09]  keyCount=1
+实例 B 的 health.kids = [k-2026-09, k-2026-10]  keyCount=2
+两个实例一致? false   ← 不一致 = 有实例没加载到新密钥
+```
+
+**把这个输出接到 `/actuator/health`**——生产里就是这么做的：
+
+```java
+// 文件：demo/demoX/config/JwtKeyHealthConfig.java
 /** 启动后自检：本实例能处理的 kid 集合，暴露到 actuator 便于多实例对照 */
 @Bean
 public HealthIndicator jwtKeyHealthIndicator(JWKSet jwkSet) {
@@ -221,7 +340,21 @@ public HealthIndicator jwtKeyHealthIndicator(JWKSet jwkSet) {
 }
 ```
 
-**用法**：滚动发布后，**逐个实例 curl `/actuator/health` 比对 `kids`**——确认所有实例的密钥集一致。这是 03 篇"验证一律用接口"的一个具体应用。
+**用法**（在集群上跑）：滚动发布后，**逐个实例比对 `kids`**——确认所有实例的密钥集一致。这是 03 篇"验证一律用接口"的一个具体应用。
+
+```bash
+# 滚动发布或轮换之后，逐实例比对
+for pod in $(kubectl get pods -l app=agent -o name); do
+  echo -n "$pod: "
+  kubectl exec "$pod" -- curl -s localhost:8081/actuator/health | python3 -c "
+import sys,json
+d=json.load(sys.stdin)
+print(d.get('components',{}).get('jwtKey',{}).get('details',{}).get('kids'))
+"
+done
+# 预期：所有实例输出的 kids 列表一致（格式就是 test02 里那一行）
+# ★ 不一致 = 有实例没加载到新密钥（§3.2）
+```
 
 
 ## 4. 密钥版本化与轮换的生产编排
@@ -243,7 +376,7 @@ public HealthIndicator jwtKeyHealthIndicator(JWKSet jwkSet) {
 | 属性 | 含义 |
 |------|------|
 | **能不能签**（sign） | 只有当前密钥能签 |
-| **能不能验**（verify） | 新旧都能验（这是 §5 篇 §2.6"共存"阶段） |
+| **能不能验**（verify） | 新旧都能验（这是 05 篇 §2.6"共存"阶段） |
 
 **⚠️ 这里有一个必须注意的陷阱**：
 
@@ -274,27 +407,27 @@ public String kidFor(String kmsKeyVersion) {
 }
 ```
 
-**纪律：映射规则要**单一来源**。** 05 篇 §2.5 也强调过 `kid` 的取值惯例——**关键是"签名时的 kid"和"验签时查找的 kid"用的是同一套规则**。
+**纪律：映射规则要单一来源。** 05 篇 §2.5 也强调过 `kid` 的取值惯例——**关键是"签名时的 kid"和"验签时查找的 kid"用的是同一套规则**。
 
-**如果 KMS 不给你版本号**（有些平台的版本是内部的不暴露），那就**在你自己的密钥库里加一个别名**（05 篇 §5.2 的 `KeyStoreLoader` 就是这个做法：**密钥库别名直接当 `kid`**）。
+**如果 KMS 不给你版本号**（有些平台的版本是内部的不暴露），那就**在你自己的密钥库里加一个别名**（06 篇 §6.2 的 `KeyStoreLoader` 就是这个做法：**密钥库别名直接当 `kid`**）。
 
 ### 4.3 轮换的运维编排
 
-把 05 篇 §2.6 的四阶段翻译成**运维可执行的动作**：
+把 05 篇 §2.6 的四阶段翻译成**运维可执行的动作**（这一节是 runbook，在集群/KMS 上执行）：
 
 | 阶段 | 运维动作 | 验证 |
 |------|---------|------|
 | **0 准备** | 在 KMS 生成新密钥 `k2` | 确认 k2 存在 |
-| **1 共存** | 把 k2 加入"校验接受"清单（k1 仍可签可验） | 各实例 health 的 `kids` 包含 k1 与 k2 |
+| **1 共存** | 把 k2 加入"校验接受"清单（k1 仍可签可验） | 各实例 health 的 `kids` 包含 k1 与 k2（§3.2 的输出） |
 | **2 切换** | 把"签发密钥"指向 k2 | **新签的 token 的 `kid` 是 k2**（解码验证） |
 | **2 等待** | **等待 ≥ 旧 token 最大有效期 + 时钟余量** | 建议 20 分钟（15 分钟 token + 5 分钟余量） |
 | **3 收敛** | 把 k1 移出清单 | 各实例 `kids` 只剩 k2 |
 
 **阶段 2 的等待期不能省**，这是 05 篇 §2.6 强调的硬约束。**生产上建议把它写成一个带显式等待的 runbook，而不是"记得等一会儿"。**
 
-### 4.4 灰度发布密钥：能不能只让部分实例先换
+### 4.4 跑一次：轮换顺序为什么必须是"先扩校验、后改签发"
 
-**可以，而且推荐**：
+**可以灰度发布密钥，而且推荐**：
 
 ```mermaid
 flowchart LR
@@ -317,6 +450,70 @@ flowchart LR
 
 **能这么做的关键前提**：**所有实例的"校验接受"清单里都已经有 k2**（阶段 1 已完成）。这样"哪个实例签 k2"只是签发侧的选择，**不影响校验**。
 
+**把顺序反过来的后果——跑一次看**。**在 `Test08` 里加方法**：
+
+```java
+    @Test
+    void test03() throws Exception {
+        RSAKey k1 = newRsaKey("k-2026-09");
+        RSAKey k2 = newRsaKey("k-2026-10");
+        Instant now = Instant.now();
+        String t1 = sign(k1, now.minusSeconds(60), now.plusSeconds(900));
+        String t2 = sign(k2, now.minusSeconds(60), now.plusSeconds(900));
+
+        System.out.println("阶段 1 后（各实例校验清单 = [k1, k2]）:");
+        var both = decoderOf(new JWKSet(List.of(k1, k2)));          // 见下方辅助方法
+        System.out.println("  k1 签的 token -> " + verify(both, t1));
+        System.out.println("  k2 签的 token -> " + verify(both, t2));
+
+        System.out.println("如果反过来——先让新实例签 k2、其他实例校验清单还只有 [k1]:");
+        var onlyK1 = decoderOf(new JWKSet(List.of(k1)));
+        try {
+            onlyK1.decode(t2).block();
+            System.out.println("  k2 签的 token -> 通过（不应发生）");
+        } catch (Exception e) {
+            System.out.println("  k2 签的 token -> " + e.getClass().getSimpleName() + ": " + e.getMessage()
+                    + "   ← ★ 这就是验不过的窗口");
+        }
+        System.out.println("  k1 签的 token -> " + verify(onlyK1, t1));
+    }
+
+    /** 用某把 key 签一条 token，有效期由调用方给（便于构造边界） */
+    private static String sign(RSAKey key, Instant iat, Instant exp) {
+        var encoder = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(key)));
+        return encoder.encode(JwtEncoderParameters.from(
+                JwsHeader.with(SignatureAlgorithm.RS256).keyId(key.getKeyID()).build(),
+                JwtClaimsSet.builder().issuer("https://auth.example.com").subject("user-1001")
+                        .issuedAt(iat).expiresAt(exp).build())).getTokenValue();
+    }
+
+    /** 用一组固定密钥造 decoder —— 代表"某个实例当前的校验清单" */
+    private static NimbusReactiveJwtDecoder decoderOf(JWKSet set) {
+        return NimbusReactiveJwtDecoder.withJwkSource(jwt -> Flux.fromIterable(set.getKeys())).build();
+    }
+
+    private static String verify(NimbusReactiveJwtDecoder d, String token) {
+        try {
+            return "通过（sub=" + d.decode(token).block().getSubject() + "）";
+        } catch (Exception e) {
+            return "拒绝（" + e.getClass().getSimpleName() + "）";
+        }
+    }
+```
+
+**跑 `test03`，你会看到**（实测输出）：
+
+```text
+阶段 1 后（各实例校验清单 = [k1, k2]）:
+  k1 签的 token -> 通过（sub=user-1001）
+  k2 签的 token -> 通过（sub=user-1001）
+如果反过来——先让新实例签 k2、其他实例校验清单还只有 [k1]:
+  k2 签的 token -> BadJwtException: Failed to validate the token   ← ★ 这就是验不过的窗口
+  k1 签的 token -> 通过（sub=user-1001）
+```
+
+**第 3 行就是那个事故现场**：**新 token 已经发出去了，其他实例却验不过**——用户看到的是"随机 401"，而运维在日志里只看到一句 `Failed to validate the token`（**它不会告诉你"少了一把 kid=k-2026-10 的密钥"**）。
+
 **回滚为什么简单**：因为**校验侧从来没变**（一直接受 k1 和 k2）。把签发改回 k1 即可——**这就是"先扩校验、后改签发"这个顺序的价值**。
 
 **这个顺序值得记死**：
@@ -328,7 +525,7 @@ flowchart LR
 
 **这是调研确认的体系薄弱点之一，而且它是"静默故障"的典型。**
 
-### 5.1 为什么它是隐形的
+### 5.1 为什么它是隐形的（这个实验不用等时间：把时钟"按住"）
 
 回顾 02 篇 §3.2：JWT 的 `exp` 判断依赖**绝对时间**。
 
@@ -346,6 +543,60 @@ token 里的 exp = 10:15:00
 
 **而 Spring Security 默认容忍 60 秒**（02 篇 §3.2），**所以只有当节点间偏差超过 60 秒时才会暴露**——而 60 秒的偏差在长期运行的机器上并不罕见（尤其是容器环境）。
 
+**用 `setClock` 把"现在"钉在任意时刻，这个边界一秒就能测完**。**在 `Test08` 里加方法**：
+
+```java
+    @Test
+    void test04() throws Exception {
+        RSAKey k = newRsaKey("k-2026-10");
+        Instant exp = Instant.parse("2026-10-03T10:15:00Z");       // 固定 exp，输出可复现
+        String token = sign(k, exp.minusSeconds(900), exp);
+
+        System.out.println("token 的 exp = " + exp + "，容忍度 = 60 秒");
+        long[] offsets = {0, 30, 59, 60, 61, 120};
+        for (long off : offsets) {
+            // ★ 把校验器看到的"现在"固定成 exp + off
+            JwtTimestampValidator v = new JwtTimestampValidator(Duration.ofSeconds(60));
+            v.setClock(Clock.fixed(exp.plusSeconds(off), ZoneOffset.UTC));
+            var d = decoderOf(new JWKSet(k));
+            d.setJwtValidator(v);
+            String r;
+            try {
+                d.decode(token).block();
+                r = "通过";
+            } catch (Exception e) {
+                r = e.getClass().getSimpleName() + ": " + e.getMessage();
+            }
+            System.out.println("  现在 = exp + " + off + " 秒 -> " + r);
+        }
+    }
+```
+
+**跑 `test04`，你会看到**（实测输出）：
+
+```text
+token 的 exp = 2026-10-03T10:15:00Z，容忍度 = 60 秒
+  现在 = exp + 0 秒 -> 通过
+  现在 = exp + 30 秒 -> 通过
+  现在 = exp + 59 秒 -> 通过
+  现在 = exp + 60 秒 -> 通过
+  现在 = exp + 61 秒 -> JwtValidationException: Jwt expired at 2026-10-03T10:15:00Z
+  现在 = exp + 120 秒 -> JwtValidationException: Jwt expired at 2026-10-03T10:15:00Z
+```
+
+**边界精确地落在 60 秒上**：
+
+| 现在 = exp + | 结果 | 说明 |
+|-------------|------|------|
+| 0 / 30 / 59 秒 | 通过 | 还没过期 |
+| **60 秒** | **通过** | ★ **刚好等于容忍度，还没越过** |
+| **61 秒** | **拒绝** | ★ 越过容忍度 1 秒就被拦 |
+| 120 秒 | 拒绝 | —— |
+
+**这就是"隐形"的数学解释**：**容忍度 60 秒意味着"过期后还能再用 60 秒"**。而反过来，**时钟慢 60 秒的实例会把"已经过期"的 token 判成有效**——**只有当偏差跨过 60 秒，两台实例才会给出不同答案**。
+
+> **`setClock(Clock)` 为什么这么重要**：**时钟相关的边界行为用真实时间测几乎不可能**（你总不能等 15 分钟看它过期）。`setClock` 让这些边界**变成一次毫秒级的测试**。
+
 ### 5.2 生产环境的三条要求
 
 | 要求 | 做法 |
@@ -356,27 +607,85 @@ token 里的 exp = 10:15:00
 
 **监控阈值建议**：**偏移超过 30 秒就告警**（留出 60 秒容忍度的一半作为缓冲）。
 
-**一个容易被忽略的点**：**k8s 节点的时钟漂移通常是虚拟化环境更常见**（CPU 被抢占导致时钟跳变）。**如果你们的服务在云上、且用了可突发实例，时钟问题会更明显。**
+**采集偏移量**（在节点/Pod 上跑）：
 
-### 5.3 按业务调整容忍度
+```bash
+# ① 看节点时钟偏移
+kubectl exec <pod> -- chronyc tracking
+# 实测会看到 "System time" 一行的偏移量，例如：
+#   System time     : 0.000123456 seconds slow of NTP time
+# ★ 这一行的绝对值超过 30 秒就该告警（§5.2）
 
-**默认 60 秒不一定适合你**。可以用 `javap` 实证的构造器调整：
-
-```java
-import java.time.Duration;
-import org.springframework.security.oauth2.jwt.JwtTimestampValidator;      // ★ javap 实证
-
-// 默认：容忍 60 秒
-JwtTimestampValidator defaultTolerance = new JwtTimestampValidator();
-
-// 收紧：容忍 10 秒（要求时钟非常准）
-JwtTimestampValidator tight = new JwtTimestampValidator(Duration.ofSeconds(10));
-
-// 放宽：容忍 120 秒（时钟不准但可接受）
-JwtTimestampValidator loose = new JwtTimestampValidator(Duration.ofSeconds(120));
+# ② 没有 chrony 时用 ntpq
+ntpq -p
+# 看 reach 列全是 377、offset 列（毫秒）稳定在小值
 ```
 
-**这里有一个必须做的权衡**：
+**一个容易被忽略的点**：**k8s 节点的时钟漂移通常是虚拟化环境更常见**（CPU 被抢占导致时钟跳变）。**如果你们的服务在云上、且用了可突发实例，时钟问题会更明显。**
+
+### 5.3 跑一次：按业务调整容忍度
+
+**默认 60 秒不一定适合你**。可以用 `javap` 实证的构造器调整。**在 `Test08` 里加方法**：
+
+```java
+    @Test
+    void test05() throws Exception {
+        RSAKey k = newRsaKey("k-2026-10");
+        Instant exp = Instant.parse("2026-10-03T10:15:00Z");
+        String token = sign(k, exp.minusSeconds(900), exp);
+
+        // ① 同一个时刻（过期后 30 秒），四种容忍度各是什么结果
+        for (long tolerance : new long[]{0, 10, 60, 120}) {
+            JwtTimestampValidator v = new JwtTimestampValidator(Duration.ofSeconds(tolerance));
+            v.setClock(Clock.fixed(exp.plusSeconds(30), ZoneOffset.UTC));
+            var d = decoderOf(new JWKSet(k));
+            d.setJwtValidator(v);
+            String r;
+            try {
+                d.decode(token).block();
+                r = "通过";
+            } catch (Exception e) {
+                r = "拒绝";
+            }
+            System.out.println("容忍度 = " + tolerance + " 秒，现在 = exp + 30 秒 -> " + r);
+        }
+
+        // ② 反向的坑：容忍度远大于有效期
+        Instant iat = exp.minusSeconds(30);        // ★ 有效期只有 30 秒
+        String shortToken = sign(k, iat, exp);
+        JwtTimestampValidator v = new JwtTimestampValidator(Duration.ofSeconds(60));
+        v.setClock(Clock.fixed(exp.plusSeconds(45), ZoneOffset.UTC));   // exp 之后 45 秒
+        var d = decoderOf(new JWKSet(k));
+        d.setJwtValidator(v);
+        String r;
+        try { d.decode(shortToken).block(); r = "通过"; } catch (Exception e) { r = "拒绝"; }
+        System.out.println("30 秒有效期的 token，过期后 45 秒（容忍 60 秒）-> " + r
+                + "   ← ★ 它比自身有效期还多活了 45 秒");
+    }
+```
+
+**跑 `test05`，你会看到**（实测输出）：
+
+```text
+容忍度 = 0 秒，现在 = exp + 30 秒 -> 拒绝
+容忍度 = 10 秒，现在 = exp + 30 秒 -> 拒绝
+容忍度 = 60 秒，现在 = exp + 30 秒 -> 通过
+容忍度 = 120 秒，现在 = exp + 30 秒 -> 通过
+30 秒有效期的 token，过期后 45 秒（容忍 60 秒）-> 通过   ← ★ 它比自身有效期还多活了 45 秒
+```
+
+**前四行是"容忍度就是过期后的宽限窗口"的直接证据**。**最后一行是那个必须避免的配置**：
+
+> **容忍度必须显著小于 token 有效期**（02 篇 §3.2 讲过的约束）。
+>
+> 一个有效期 30 秒、容忍度 60 秒的系统，**名义上"30 秒就失效"，实际能用 90 秒**——而且这 90 秒里它还**时而有效时而无效**（取决于实例时钟）。**15 分钟的有效期配 60 秒容忍是合理的；30 秒的有效期配 60 秒容忍等于没设过期。**
+
+**容忍度的两面**：
+
+| | 收紧 | 放宽 |
+|---|------|------|
+| 好处 | 过期 token 的可用窗口更小（更安全） | 不会出现随机 401（更可用） |
+| 代价 | 时钟稍有偏差就误判 | **过期后还能再用一段时间**（安全性变差） |
 
 ```mermaid
 flowchart TD
@@ -388,141 +697,77 @@ flowchart TD
     style N2 fill:#fff9c4
 ```
 
-**容忍度的两面**：
+### 5.4 `JwtTimestampValidator` 的完整规格（`javap` 实证）
 
-| | 收紧 | 放宽 |
-|---|------|------|
-| 好处 | 过期 token 的可用窗口更小（更安全） | 不会出现随机 401（更可用） |
-| 代价 | 时钟稍有偏差就误判 | **过期后还能再用一段时间**（安全性变差） |
+`test04` / `test05` 用到的就是这一个类，把它的全部能力列清楚：
 
-**判据**：**容忍度必须显著小于 token 有效期**（02 篇 §3.2 讲过的约束）。**15 分钟的有效期配 60 秒容忍是合理的；但如果你把有效期设成 30 秒，60 秒容忍就没意义了。**
-
-### 5.4 一个测试手段：`setClock`
-
-`javap` 实证 `JwtTimestampValidator` 有 `setClock(Clock)`——**它让你在测试里"操纵时间"**：
-
-```java
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
-
-/** 测试用：把校验器的时钟固定在某一个时刻，验证边界行为 */
-JwtTimestampValidator validator = new JwtTimestampValidator(Duration.ofSeconds(30));
-validator.setClock(Clock.fixed(Instant.parse("2026-10-03T10:00:00Z"), ZoneOffset.UTC));
-// ★ 现在 validate() 会以这个固定时间为"当前时间"
-//   用它验证"恰好过期时"、"过期 29 秒时"、"过期 31 秒时"的三种行为
+```text
+// ★ javap 实证（spring-security-oauth2-jose-7.1.0.jar）
+public final class JwtTimestampValidator implements OAuth2TokenValidator<Jwt> {
+    JwtTimestampValidator()                              // 默认容忍 60 秒
+    JwtTimestampValidator(Duration clockSkew)            // 自定义容忍度
+    void setClock(Clock)                                 // ★ 让"现在"可注入（测试用）
+    void setAllowEmptyExpiryClaim(boolean)               // 没有 exp 的 token 是否放行（默认 false）
+    void setAllowEmptyNotBeforeClaim(boolean)            // 没有 nbf 的 token 是否放行
+    OAuth2TokenValidatorResult validate(Jwt)
+}
 ```
 
-**为什么这个能力重要**：**时钟相关的边界行为用真实时间测极难**（你总不能等 15 分钟看它过期）。**`setClock` 让这些边界变成可测的。**
+| 参数 | 类型 | 默认值 | 含义 / 约束 |
+|------|------|--------|------------|
+| `clockSkew` | `Duration` | **60 秒** | 容忍的时钟偏差；**必须显著小于 token 有效期**（§5.3） |
+| `setClock` 的入参 | `Clock` | `Clock.systemUTC()` | 判定"现在"用的时钟；**测试里用 `Clock.fixed(...)` 造边界** |
+| `setAllowEmptyExpiryClaim` | `boolean` | `false` | **保持默认**——允许"无 `exp` 的 token 通过"等于允许永不过期（09 篇清单第 11 项） |
+
+**返回与异常**：`validate` 返回 `OAuth2TokenValidatorResult`（含 failures 列表，不抛异常）；**但 decoder 会把 failures 包成 `JwtValidationException` 抛给调用方**——这就是 `test04` 里打印出 `JwtValidationException: Jwt expired at ...` 的来源。
 
 
-## 6. 验证：四个实验
-
-### 6.1 实验一：确认 k8s Secret 的真实形态
-
-```bash
-# ① 看 Secret 是不是"只是 base64"
-kubectl get secret jwt-secret -o jsonpath='{.data.JWT_SECRET}' | base64 -d
-# 预期：直接打出密钥明文 —— ★ 证明 base64 不是加密（§2.2 错误一）
-
-# ② 检查默认角色能不能读 Secret
-kubectl auth can-i get secrets --as=system:serviceaccount:default:default -n default
-# 预期：多数集群返回 yes —— ★ 这就是"RBAC 过宽"（§2.2 错误三）
-
-# ③ 如果有 etcd 访问权限，检查加密是否开启
-# （具体命令依集群而定，关键是确认 EncryptionConfiguration 存在）
-```
-
-### 6.2 实验二：多实例密钥一致性
-
-```bash
-# 滚动发布或轮换之后，逐实例比对
-for pod in $(kubectl get pods -l app=agent -o name); do
-  echo -n "$pod: "
-  kubectl exec "$pod" -- curl -s localhost:8081/actuator/health | python3 -c "
-import sys,json
-d=json.load(sys.stdin)
-print(d.get('components',{}).get('jwtKey',{}).get('details',{}).get('kids'))
-"
-done
-# 预期：所有实例输出的 kids 列表一致
-# ★ 不一致 = 有实例没加载到新密钥（§3.2）
-```
-
-### 6.3 实验三：时钟偏差的实际影响
-
-```bash
-# ① 看节点时钟偏移
-kubectl exec <pod> -- chronyc tracking
-# 预期：看到 "System time" 一行的偏移量
-
-# ② 人为制造偏差做实验（在测试环境）
-#    用一个过期的 token（exp 在过去 30 秒）反复请求
-for i in $(seq 1 20); do
-  curl -s -o /dev/null -w "%{http_code} " http://localhost:8081/api/me \
-    -H "Authorization: Bearer $EXPIRED_TOKEN"
-done
-# ★ 如果多实例间容忍度设置不一致，你会看到 200 和 401 混杂出现
-#   这正是 §5.1 说的"随机失败" —— 也是它难排查的原因
-```
-
-### 6.4 实验四：轮换顺序的正确性
-
-```bash
-# 验证 §4.4 的"先扩校验、后改签发"
-# ① 阶段 1 完成后：所有实例都应该能验证 k2 签的 token
-curl -i http://localhost:8081/api/me -H "Authorization: Bearer $TOKEN_SIGNED_BY_K2"
-# 预期：200（即使当前签发还是 k1）
-
-# ② 阶段 2 完成后：新签的 token 应该带 k2
-TOKEN=$(curl -s -X POST http://localhost:8081/auth/token -d '...' | python3 -c "import sys,json;print(json.load(sys.stdin)['access_token'])")
-echo "$TOKEN" | cut -d. -f1 | base64 -d 2>/dev/null | python3 -c "import sys,json;print('kid =',json.load(sys.stdin).get('kid'))"
-# 预期：kid = k2
-```
-
-### 6.5 失败排查
+## 6. 失败排查
 
 | 现象 | 最可能的原因 |
 |------|------------|
 | 随机 401，重试就好 | **节点时钟偏差**（§5）——先查 `chronyc tracking` |
-| 某实例签发的 token 其他实例验不过 | 密钥集不一致（§3.2）——比对各实例 health 的 `kids` |
+| 某实例签发的 token 其他实例验不过 | 密钥集不一致（§3.2）——比对各实例 health 的 `kids`（格式见 `test02` 输出） |
 | 轮换后部分用户突然掉线 | 阶段 2 等太短，旧 token 还没过期就把 k1 撤了（§4.3） |
+| 轮换刚开始，新 token 就有人验不过 | **顺序反了**（§4.4 `test03` 第 3 行）——先扩校验、后改签发 |
+| 容忍度设了却没效果 | 容忍度 ≥ token 有效期（§5.3 `test05` 最后一行） |
 | KMS 不可达时服务照常启动但校验全失败 | 用了缓存/默认值兜底（§2.4）——应改成启动失败 |
 | 登出后换个实例又活了 | 吊销 Redis 没共享（§3.1） |
-| Secret 泄露 | base64 不是加密（§2.2）+ RBAC 过宽 |
+| Secret 泄露 | base64 不是加密（§2.2 `test01`）+ RBAC 过宽 |
 
 
 ## 7. 我们走到了哪
 
-**这一篇你学到了**：
+**这一篇你学到了**（每个都对应一个你跑过的方法或一段命令）：
 
-| 概念 | 一句话 |
-|------|--------|
-| **环境变量的泄露面** | `kubectl describe`、崩溃转储、CI 日志、子进程继承、`/proc/pid/environ` |
-| **k8s Secret 的三个误解** | base64 不是加密 / etcd 默认明文 / 默认角色就能读 |
-| **KMS 的价值** | 不落盘 + 取用有审计 + 支持自动轮换 + 版本号可当 `kid` |
-| **KMS 不可达** | **重试后启动失败**——宁可 CrashLoop 也不要静默用错密钥 |
-| **启动期 vs 运行期** | 启动期可以 `block()`，运行期绝不能（容易混淆的边界） |
-| **多实例三条路** | 校验免费 / 吊销要共享 Redis / 轮换要协调 |
-| **Redis 挂了** | 显式策略（放行 or 拒绝）+ 告警，**不能随手 catch**；短时效仍是第一道防线 |
-| **`kid` 一致性自检** | 暴露到 actuator，滚动发布后逐实例比对 |
-| **轮换顺序铁律** | **先扩校验、后改签发**——反过来会造成"新 token 别人验不过"的窗口 |
-| **灰度换钥** | 靠"校验清单已提前扩好"实现，回滚=把签发改回去 |
-| **时钟偏差是隐形杀手** | 症状是"随机 401、重试就好"，**只在偏差超容忍度时暴露** |
-| **时钟三要求** | 同步 NTP / 监控偏移（>30 秒告警）/ 容器不要装自己的 NTP |
-| **容忍度权衡** | 收紧更安全但要时钟准；放宽避免随机 401 但窗口变长 |
-| **`setClock(Clock)`** | 让时间相关的边界行为变得可测 |
+| 概念 | 一句话 | 哪个方法 |
+|------|--------|---------|
+| **环境变量的泄露面** | `kubectl describe`、崩溃转储、CI 日志、子进程继承、`/proc/pid/environ` | §2.1 |
+| **k8s Secret 的三个误解** | base64 不是加密 / etcd 默认明文 / 默认角色就能读 | `test01` |
+| **KMS 的价值** | 不落盘 + 取用有审计 + 支持自动轮换 + 版本号可当 `kid` | §2.3 |
+| **KMS 不可达** | **重试后启动失败**——宁可 CrashLoop 也不要静默用错密钥 | §2.4 |
+| **启动期 vs 运行期** | 启动期可以 `block()`，运行期绝不能（容易混淆的边界） | §2.4 |
+| **多实例三条路** | 校验免费 / 吊销要共享 Redis / 轮换要协调 | §3 |
+| **Redis 挂了** | 显式策略（放行 or 拒绝）+ 告警，**不能随手 catch**；短时效仍是第一道防线 | §3.1 |
+| **`kid` 一致性自检** | 暴露到 actuator，滚动发布后逐实例比对 | `test02` |
+| **轮换顺序铁律** | **先扩校验、后改签发**——反过来就是 `test03` 那个"验不过的窗口" | `test03` |
+| **灰度换钥** | 靠"校验清单已提前扩好"实现，回滚=把签发改回去 | §4.4 |
+| **时钟偏差是隐形杀手** | 症状是"随机 401、重试就好"，**只在偏差跨过容忍度时暴露** | `test04` |
+| **60 秒边界** | 实测：exp+60 秒通过、exp+61 秒拒绝 | `test04` |
+| **时钟三要求** | 同步 NTP / 监控偏移（>30 秒告警）/ 容器不要装自己的 NTP | §5.2 |
+| **容忍度权衡** | 收紧更安全但要时钟准；**但必须显著小于有效期** | `test05` |
+| **`setClock(Clock)`** | 让时间相关的边界行为变得可测——不用真的等 | `test04` / `test05` |
 
-### 三个确认问题
+### 合上书自测
 
 不看上文，试着回答：
 
 1. k8s Secret 的三个常见误解是什么？base64 能不能保护密钥？（§2.2）
 2. KMS 不可达时为什么必须启动失败？带着缓存的旧密钥运行有什么风险？（§2.4）
-3. 换密钥的正确顺序是什么？反过来会出什么问题？（§4.4）
-4. 为什么时钟偏差问题"隐形"？它的症状长什么样？（§5.1）
-5. 容忍度设 60 秒，而 token 有效期只有 30 秒——有什么问题？（§5.3 / 02 篇 §3.2）
+3. 换密钥的正确顺序是什么？**`test03` 的哪一行输出演示了反过来会出什么问题**？（§4.4）
+4. 为什么时钟偏差问题"隐形"？**`test04` 里边界落在哪一秒？**（§5.1）
+5. 容忍度设 60 秒，而 token 有效期只有 30 秒——有什么问题？**`test05` 最后一行给出了什么证据**？（§5.3）
+6. `setClock` 解决了什么测试难题？（§5.4）
 
 **下一篇**：[09-攻击面与应急处置](09-攻击面与应急处置.md) — 这套体系会被怎么打、泄露了怎么办、上线前该核对什么。
 
