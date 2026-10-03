@@ -197,7 +197,9 @@ curl -s "http://localhost:8081/demo12/ci/drill/parse/NPE%20at%20com.demo/order.O
 # {"signature":"NPE at {fqcn} run(OrderService.java:{hex})","parameters":["com.demo…","0x1f"]}
 ```
 
-失败排查：①签名没替换→三个 Pattern 没匹配（检查转义是否照抄）；②参数出现 `$1` 之类的字面量→`appendReplacement` 没包 `quoteReplacement`。
+#### 失败排查
+
+①签名没替换→三个 Pattern 没匹配（检查转义是否照抄）；②参数出现 `$1` 之类的字面量→`appendReplacement` 没包 `quoteReplacement`。
 
 ### 步骤 2：日志入库（LogIndexer 内存台账）
 
@@ -315,7 +317,9 @@ curl -s -X POST "http://localhost:8081/demo12/ci/build-failed" \
 # {"indexed":1}
 ```
 
-失败排查：①`indexed` 少于注入行数→rawLogs 数组元素被 Jackson 拒绝（检查 JSON 转义）；②返回 404→路由前缀不是 `/demo12/ci`（对照 `@RequestMapping`）。
+#### 失败排查
+
+①`indexed` 少于注入行数→rawLogs 数组元素被 Jackson 拒绝（检查 JSON 转义）；②返回 404→路由前缀不是 `/demo12/ci`（对照 `@RequestMapping`）。
 
 ### 步骤 3：聚类收敛（LogCluster + ClusterService）
 
@@ -448,7 +452,9 @@ curl -s "http://localhost:8081/demo12/ci/drill/cluster/9002"
 # [{"stepType":"DEPLOY","templateSignature":"deploy timeout after {digits}s waiting for pod {fqcn} to become ready","size":1,"representativeLines":["300","order-7d9"]}]
 ```
 
-失败排查：①两条同型日志分成两簇→正则掩码漏了某个可变 token（对照 drill/parse 的 signature 是否逐字相同）；②簇为空→buildId 没注入过（先跑 /build-failed）。
+#### 失败排查
+
+①两条同型日志分成两簇→正则掩码漏了某个可变 token（对照 drill/parse 的 signature 是否逐字相同）；②簇为空→buildId 没注入过（先跑 /build-failed）。
 
 ### 步骤 4：LLM 根因假设（RootCauseHypothesis + CiDiagnosisService + /diagnose 主链）
 
@@ -636,7 +642,9 @@ curl -s -X POST "http://localhost:8081/demo12/ci/diagnose/9001"
 # {"clusterCount":1,"hypotheses":[{"step":"COMPILE","hypothesis":"OrderService 缺少 queryOrder(long) 方法或签名已变更","evidence":"cannot find symbol method queryOrder(long)","confidence":0.92}]}
 ```
 
-失败排查：①主链 5xx→`DEEPSEEK_API_KEY` 未设置（先用 drill 通道验证链路）；②drill 通道 confidence 与预期不符→三类 switch 分支没命中（对照 stepType 大小写）；③diagnose 阻塞超时→LLM 调用没包 `boundedElastic`（检查 `Mono.fromCallable`）。
+#### 失败排查
+
+①主链 5xx→`DEEPSEEK_API_KEY` 未设置（先用 drill 通道验证链路）；②drill 通道 confidence 与预期不符→三类 switch 分支没命中（对照 stepType 大小写）；③diagnose 阻塞超时→LLM 调用没包 `boundedElastic`（检查 `Mono.fromCallable`）。
 
 ### 步骤 5：修复 HITL 审批闸门（ApprovalRequiredException + FixApprovalStore + CiFixApprovalManager + @Tool 动作）
 
@@ -1003,7 +1011,9 @@ curl -s -X POST "http://localhost:8081/demo12/ci/repair/9001"
 # 应用日志出现：ACTION| tool=retryBuild arg=9001
 ```
 
-失败排查：①未批准也执行了→`CiFixApprovalManager` 没被 Spring 扫到（确认 `@Component` 与包路径在 `demo.demo12.devops.ci` 下）或 `ACTION_TOOLS` 拼写与 `@Tool(name=…)` 不一致；②批准后仍 500→approve 传入的 id 与模型工具调用 id 不一致（看模型响应的 toolCall id，学习态演示时以日志为准）；③`ACTION|` 日志出现但未批准→`isApproved` 判定被绕过（检查闸门 `for` 循环是否在 `delegate` 之前）。
+#### 失败排查
+
+①未批准也执行了→`CiFixApprovalManager` 没被 Spring 扫到（确认 `@Component` 与包路径在 `demo.demo12.devops.ci` 下）或 `ACTION_TOOLS` 拼写与 `@Tool(name=…)` 不一致；②批准后仍 500→approve 传入的 id 与模型工具调用 id 不一致（看模型响应的 toolCall id，学习态演示时以日志为准）；③`ACTION|` 日志出现但未批准→`isApproved` 判定被绕过（检查闸门 `for` 循环是否在 `delegate` 之前）。
 
 ### 步骤 6：验收矩阵与全篇回归
 
@@ -1036,7 +1046,9 @@ curl -s -X POST "$GW/demo12/ci/diagnose/9001" > /dev/null && grep -c "ACTION|" <
 # 回归 4：HITL 链（需 API_KEY；见步骤 5 三连）
 ```
 
-失败排查：回归 1 失败→重启后内存台账清零（先重跑 build-failed 再验，内存台账重启清零为学习态诚实边界）；回归 4 未批准即执行→见步骤 5 排查 ①。
+#### 失败排查
+
+回归 1 失败→重启后内存台账清零（先重跑 build-failed 再验，内存台账重启清零为学习态诚实边界）；回归 4 未批准即执行→见步骤 5 排查 ①。
 
 ## 4. 验收标准（量化）
 

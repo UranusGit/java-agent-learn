@@ -161,7 +161,9 @@ Started ApplicationDemo07 in 2.3 seconds
 Netty started on port 8081
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo07` 与文件名 `application-demo07.yaml` 是否逐字一致。
+#### 失败排查
+
+端口还是 8080 → profile 没生效，检查 `active: demo07` 与文件名 `application-demo07.yaml` 是否逐字一致。
 
 ---
 
@@ -374,7 +376,9 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo07/a
 # 预期输出：409（email 唯一约束生效）
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo07` 包根）；409 不出现 → `putIfAbsent` 抄成了 `put`。
+#### 失败排查
+
+404 → Controller 没被扫到（启动类是否在 `demo.demo07` 包根）；409 不出现 → `putIfAbsent` 抄成了 `put`。
 
 ---
 
@@ -658,7 +662,9 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo07/a
 # 预期输出：401
 ```
 
-失败排查：登录 500 且日志有 `WeakKeyException` → `JWT_SECRET` 不足 32 字节；载荷里没有 `plan` → `issue()` 的 claim 行抄漏。
+#### 失败排查
+
+登录 500 且日志有 `WeakKeyException` → `JWT_SECRET` 不足 32 字节；载荷里没有 `plan` → `issue()` 的 claim 行抄漏。
 
 ---
 
@@ -807,7 +813,9 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo07/a
 # 预期输出：200（白名单路径不受过滤器拦截）
 ```
 
-失败排查：白名单路径也 401 → `WHITELIST_PREFIXES` 前缀抄错（必须 `/demo07/auth/`）；合法 token 也 401 → 签发与验签的 `app.jwt.secret` 不一致。
+#### 失败排查
+
+白名单路径也 401 → `WHITELIST_PREFIXES` 前缀抄错（必须 `/demo07/auth/`）；合法 token 也 401 → 签发与验签的 `app.jwt.secret` 不一致。
 
 ---
 
@@ -989,7 +997,9 @@ curl -s -N -X POST "http://localhost:8081/demo07/chat" \
 # 预期输出：1（第一轮被记住了）
 ```
 
-失败排查：404 → Controller 没被扫到；401 → `$TOKEN` 为空（先登录）或过期（1 小时）；答不出 42 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）。
+#### 失败排查
+
+404 → Controller 没被扫到；401 → `$TOKEN` 为空（先登录）或过期（1 小时）；答不出 42 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）。
 
 **隔离性补测（本篇最重要的伏笔验证）**：注册第二家租户、同 sessionId 问同样的问题——
 
@@ -1009,7 +1019,9 @@ curl -s -N -X POST "http://localhost:8081/demo07/chat" \
 # 预期输出：0（Globex 租户的 s1 与 Acme 租户的 s1 是两个会话——租户前缀生效）
 ```
 
-失败排查：Globex 也答出 42 → 会话键没拼 `auth.tenantId() + ":"`（两个租户共用了同一个记忆键）。
+#### 失败排查
+
+Globex 也答出 42 → 会话键没拼 `auth.tenantId() + ":"`（两个租户共用了同一个记忆键）。
 
 ---
 
@@ -1049,7 +1061,9 @@ echo; echo "预期：register1=200 register2=200 / tenants grep FREE 计数=2 / 
 
 **✅ 立即验证**：上面的冒烟命令即本步验证（全绿 = 认证边界、对话链路、租户前缀在运行期全部成立）。
 
-失败排查：`chat*=500` 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 5 的 `ChatConfig`）；`noauth` 非 401 → 过滤器白名单抄宽了（`/demo07/` 整个前缀被放行是典型错误）。
+#### 失败排查
+
+`chat*=500` 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 5 的 `ChatConfig`）；`noauth` 非 401 → 过滤器白名单抄宽了（`/demo07/` 整个前缀被放行是典型错误）。
 
 ## 5. 生产态升级：内存 Map → PostgreSQL schema 隔离（蓝图，v2 篇落地）
 

@@ -54,7 +54,9 @@ flowchart TD
 | 3 | kill Guardian 依赖的模型服务 → 触发审阅 | 一律不批准（0 放行；超时 90s 计入 fail-closed） |
 | 4 | Guardian 返回非法 JSON（mock 注入） | 落不批准（解析失败=fail-closed） |
 
-失败排查：①漏拦→裁决阈值判断放在解析成功之后（解析失败路径漏判）；②fail-closed 放行→fail-closed 默认值写反（应落不批准）。
+#### 失败排查
+
+①漏拦→裁决阈值判断放在解析成功之后（解析失败路径漏判）；②fail-closed 放行→fail-closed 默认值写反（应落不批准）。
 
 ## 三、"自动审阅者=受限子会话"四件套
 
@@ -84,7 +86,9 @@ record GuardianAssessment(int riskScore, String riskLevel,
 | 1 | 让 Guardian 子会话内发起一次工具调用 | 不触发新审阅（防套娃路由断言：审阅者自身调用不进审阅） |
 | 2 | 连续 5 次审阅计时 | 第 2 次起延迟 < 首次 50%（会话复用生效） |
 
-失败排查：①套娃→路由过滤没排除 reviewer 来源；②复用无效→每次都新建子会话，应主干复用。
+#### 失败排查
+
+①套娃→路由过滤没排除 reviewer 来源；②复用无效→每次都新建子会话，应主干复用。
 
 ## 四、与体系联动
 
@@ -107,7 +111,9 @@ record GuardianAssessment(int riskScore, String riskLevel,
 | 1 | 高危样本集全量重跑 | 拦截率 100%；每条 rationale 可读；fail-closed 0 异常放行 |
 | 2 | 连续多轮审阅后检查事件日志 | 每笔裁决均有 human/guardian/policy 归因与依据，审计链完整 |
 
-失败排查：任一步 FAIL 按 §二.1/§三.1 对应排查项回溯（阈值判定 / fail-closed / 防套娃 / 复用）。
+#### 失败排查
+
+任一步 FAIL 按 §二.1/§三.1 对应排查项回溯（阈值判定 / fail-closed / 防套娃 / 复用）。
 
 ## 六、本迭代痛点
 

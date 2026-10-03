@@ -227,7 +227,9 @@ distinct       = [1, 2, 3, 4, 5]
 flatMapMany 展开 = [order-1:item-A, order-1:item-B]
 ```
 
-失败排查：`map` 的 NPE 没被 catch 住测试直接红 → Reactor 把 Lambda 内抛的异常转成 error 信号在 `block()` 处重抛，catch 要包住 `block()` 那行；`distinct` 结果带了重复 → 你把 `src` 换成了会重复发射的热流（09 篇）；`flatMapMany` 输出为 null → `collectList` 前面是空 Flux（05 篇专门讲空流聚合）。
+#### 失败排查
+
+`map` 的 NPE 没被 catch 住测试直接红 → Reactor 把 Lambda 内抛的异常转成 error 信号在 `block()` 处重抛，catch 要包住 `block()` 那行；`distinct` 结果带了重复 → 你把 `src` 换成了会重复发射的热流（09 篇）；`flatMapMany` 输出为 null → `collectList` 前面是空 Flux（05 篇专门讲空流聚合）。
 
 记两条硬结论：**`map` 里返回 null = 炸链**（Reactor 视为编程 bug；"合法的没有"请用 `mapNotNull` 变空 Mono 或直接 `flatMap` 返回 `Mono.empty()`）；**`flatMap` 的展开语义是 1→N**，包括 1→0——这正是实验六的伏笔。
 
@@ -242,7 +244,9 @@ flatMapMany 展开 = [order-1:item-A, order-1:item-B]
 （源序是 a,b,c——输出却按完成序）
 ```
 
-失败排查：输出恒为 a,b,c → 你的延迟没生效（比如 `delayElement` 写在了 `flatMap` 外面，或延迟全是相同值）；测试红屏 `Timeout on blocking read` → 检查 `delayOf` 的 switch 有没有漏 default。
+#### 失败排查
+
+输出恒为 a,b,c → 你的延迟没生效（比如 `delayElement` 写在了 `flatMap` 外面，或延迟全是相同值）；测试红屏 `Timeout on blocking read` → 检查 `delayOf` 的 switch 有没有漏 default。
 
 关键理解：`flatMap` 对每个源元素**并发订阅**其子流，输出流按"子流发射的先后"混排——快者先出。所以 **flatMap 的输出序不可依赖**，需要顺序时用三兄弟里的另外两个。
 
@@ -262,7 +266,9 @@ concatMap        序=[a, b, c] 耗时=422ms
 flatMapSequential 序=[a, b, c] 耗时=307ms
 ```
 
-失败排查：concatMap 耗时也是 ~300ms → 你的三段延迟没拉开（410 = 10+300+100，串行是加法）；flatMapSequential 输出 [a,c,b] → 写成了 `flatMap`（sequential 的本质就是"并发执行 + 有序重排"，两个特征缺一不可）。
+#### 失败排查
+
+concatMap 耗时也是 ~300ms → 你的三段延迟没拉开（410 = 10+300+100，串行是加法）；flatMapSequential 输出 [a,c,b] → 写成了 `flatMap`（sequential 的本质就是"并发执行 + 有序重排"，两个特征缺一不可）。
 
 选型口诀：**要快且不在乎顺序 → flatMap；要顺序且能接受慢 → concatMap；又要快又要顺序 → flatMapSequential**。对应到 Agent：并发调三个检索源做结果融合（顺序无意义）用 flatMap；逐条写审计日志（必须按事件序、且后一条依赖前一条的落库）用 concatMap；并发调三个模型做集成对比、最终按 prompt 序呈现用 flatMapSequential。
 
@@ -274,7 +280,9 @@ flatMapSequential 序=[a, b, c] 耗时=307ms
 1..5 只留奇数 = [1, 3, 5]
 ```
 
-失败排查：结果里出现偶数 → 你写的不是 `Mono.empty()` 而是返回了 null（null 在 flatMap 的 Lambda 里直接 NPE，见 §2 结论）；输出为 null → `collectList` 挂在空 Flux 上不会发生（它返回空 List，05 篇实验十二）——若真得到 null 说明 flatMap 整个报错了，看异常栈。
+#### 失败排查
+
+结果里出现偶数 → 你写的不是 `Mono.empty()` 而是返回了 null（null 在 flatMap 的 Lambda 里直接 NPE，见 §2 结论）；输出为 null → `collectList` 挂在空 Flux 上不会发生（它返回空 List，05 篇实验十二）——若真得到 null 说明 flatMap 整个报错了，看异常栈。
 
 这是 flatMap 的隐藏身份：**它是天然的过滤器**。1→0 展开等价于"不产出"——比 `filter` 更强的表达能力（能不能留下，可以由**异步判断**决定，比如"先查权限再决定要不要这条数据"）。
 
@@ -300,7 +308,9 @@ create 流过 -> 第2个
 push 也行
 ```
 
-失败排查：测试挂住不结束 → 你的 sink 只 `next` 没 `complete`（或没 `error`）——流永不结束，`blockLast` 永远等；`push` 版报 ` IllegalStateException`（`operator called on multiple threads`）→ 你在多线程里调 `next`——多线程发射用 `create`，`push` 的契约是单线程发射。
+#### 失败排查
+
+测试挂住不结束 → 你的 sink 只 `next` 没 `complete`（或没 `error`）——流永不结束，`blockLast` 永远等；`push` 版报 ` IllegalStateException`（`operator called on multiple threads`）→ 你在多线程里调 `next`——多线程发射用 `create`，`push` 的契约是单线程发射。
 
 ## 7. 在 Spring AI Agent 系统里的落点
 

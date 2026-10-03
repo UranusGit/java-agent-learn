@@ -142,7 +142,9 @@ public class Test03 {
 
 对账：`docker exec redis redis-cli -a root BITCOUNT test20:bitmap:checkin:<今天日期>` 与 test02 同源同数。
 
-失败排查：test02 编译找不到 `bitCount` → 你在模板层找的（它在底座 `stringCommands()`）；位判定全 false → offset 不是纯数字。
+#### 失败排查
+
+test02 编译找不到 `bitCount` → 你在模板层找的（它在底座 `stringCommands()`）；位判定全 false → offset 不是纯数字。
 
 ## 3. HyperLogLog：独立访客统计（12KB 换一个带误差的计数）
 
@@ -195,7 +197,9 @@ HLL 回答"**来过多少个不同的东西**"——只要数量，不要名单�
 
 **验证**：跑 test04 预期 `今日独立访客 ≈ 3`；test05 预期合并数 ≥ 单日数。对账：`docker exec redis redis-cli -a root PFCOUNT <key>` 同源；`MEMORY USAGE <key>` 看恒定 12KB 量级（这就是 HLL 存在的意义）。
 
-失败排查：估算 0 → key 拼的日期与 add 时不一致；要精确值却用了 HLL → 回 §3.2 分叉表。
+#### 失败排查
+
+估算 0 → key 拼的日期与 add 时不一致；要精确值却用了 HLL → 回 §3.2 分叉表。
 
 ## 4. GEO：位置存取与半径检索（底层是有序集合）
 
@@ -264,7 +268,9 @@ bj -> sh = 1067.3788 km
 
 （bj 不是精确 0.0 而是 0.0001：geohash 把坐标量化到 52 bit 分数，编码点与原坐标有亚米级偏差——正常。）
 
-失败排查：**距离全是 0.0** → search 没带 `GeoSearchCommandArgs.newGeoSearchArgs().includeDistance()`——Redis 端不算距离（实测复现：不带 WITHDIST 时只回 member 且顺序不按距离，`bj -> sh` 的 GEODIST 却正常，两处矛盾正是这个坑的指纹）；**编译找不到 `fromPoint`** → GeoReference 上没有这个方法，正确名是 `fromCoordinate`（javap 实证）；search 结果为空 → 经纬度写反（中国境内纬度约 20-50、经度约 73-135）；距离数值大 1000 倍 → `Metric.KILOMETERS` 漏传默认是米。
+#### 失败排查
+
+**距离全是 0.0** → search 没带 `GeoSearchCommandArgs.newGeoSearchArgs().includeDistance()`——Redis 端不算距离（实测复现：不带 WITHDIST 时只回 member 且顺序不按距离，`bj -> sh` 的 GEODIST 却正常，两处矛盾正是这个坑的指纹）；**编译找不到 `fromPoint`** → GeoReference 上没有这个方法，正确名是 `fromCoordinate`（javap 实证）；search 结果为空 → 经纬度写反（中国境内纬度约 20-50、经度约 73-135）；距离数值大 1000 倍 → `Metric.KILOMETERS` 漏传默认是米。
 
 ## 5. 三种结构选型速查
 

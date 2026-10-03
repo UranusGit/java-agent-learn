@@ -286,7 +286,9 @@ grep "MESH|action=register\|MESH|action=issue" 日志文件 | tail -3
 # 预期：MESH|action=register|spiffeId=spiffe://acme.internal/secgw/gateway 等 3 行
 ```
 
-失败排查：400 `非 SPIFFE ID` → 请求体漏了 `spiffe://` 前缀或段数不足三段（parse 拒绝）；404 → MeshController 没被扫到（包根组件扫描）。
+#### 失败排查
+
+400 `非 SPIFFE ID` → 请求体漏了 `spiffe://` 前缀或段数不足三段（parse 拒绝）；404 → MeshController 没被扫到（包根组件扫描）。
 
 ---
 
@@ -421,7 +423,9 @@ curl -s -X POST http://localhost:8081/demo08/mesh/verify -H "Content-Type: appli
 # {"valid":false,"spiffeId":"spiffe://acme.internal/tool/weather-query","reason":"expired"}
 ```
 
-失败排查：①两张都 `unregistered-or-revoked` → 步骤 1 的登记被上一步 revoke 后没重新登记（注册表是判定真相源）；reason 恒 `malformed` → shell 变量里的 `|` 被 curl 吞掉（改用 `--data-raw` 或确认引号成对）。
+#### 失败排查
+
+①两张都 `unregistered-or-revoked` → 步骤 1 的登记被上一步 revoke 后没重新登记（注册表是判定真相源）；reason 恒 `malformed` → shell 变量里的 `|` 被 curl 吞掉（改用 `--data-raw` 或确认引号成对）。
 
 ---
 
@@ -521,7 +525,9 @@ curl -s -w "\n%{http_code}\n" -X POST http://localhost:8081/demo08/mesh/authz-ch
 # 预期输出：400（IllegalArgumentException → 默认错误处理；跨域身份不进判定）
 ```
 
-失败排查：②意外 true → rules 里混入了宽前缀（`spiffe://acme.internal/` 锚定不到 `类型/` 段——把前缀收紧到 `tool/`）；④ 返回 200 → parse 被绕过（判定入口必须先 parse 再 allow，禁止拿原始字符串直接查表）。
+#### 失败排查
+
+②意外 true → rules 里混入了宽前缀（`spiffe://acme.internal/` 锚定不到 `类型/` 段——把前缀收紧到 `tool/`）；④ 返回 200 → parse 被绕过（判定入口必须先 parse 再 allow，禁止拿原始字符串直接查表）。
 
 ---
 
@@ -751,7 +757,9 @@ curl -s -X POST "$GW/demo08/mesh/workloads" -H "Content-Type: application/json" 
   -d '{"spiffeId":"spiffe://acme.internal/secgw/gateway"}' > /dev/null   # 重新登记，恢复正链
 ```
 
-失败排查：①报"网关服务身份未签发" → 步骤 1 的签发没做或重启后内存注册表清零（先登记+签发再调门面）；②走门面也 403 → 工具桩的 `TOOL_SPIFFE_ID` 与步骤 1 登记名不一致（逐字核对 `tool/weather-query`）；④ error 为空 → 失败折叠语义被改（`onErrorResume` 必须保留）。
+#### 失败排查
+
+①报"网关服务身份未签发" → 步骤 1 的签发没做或重启后内存注册表清零（先登记+签发再调门面）；②走门面也 403 → 工具桩的 `TOOL_SPIFFE_ID` 与步骤 1 登记名不一致（逐字核对 `tool/weather-query`）；④ error 为空 → 失败折叠语义被改（`onErrorResume` 必须保留）。
 
 ---
 
@@ -924,7 +932,9 @@ grep "ADMISSION|action=drift" 日志文件 | tail -1
 # 预期：ADMISSION|action=drift|tool=weather-query|schemaDrifted=false|descriptionDrifted=false|identityDrifted=true|frozen=REVIEW
 ```
 
-失败排查：①旧语义没被拒 → `pin` 整方法替换漏了 startsWith 校验段；④仍报 identityDrifted → `detectDrift` 没换到绑定表采集（还在回捕 pinned identity）或绑定没写进去（grep `MESH|action=bind`）；⑤冻结后 goLive 拒绝 → 预期行为（PINNED 闸门，02 篇 fail-close 闭环）——恢复走一遍 ③ 的流水线（记得先把绑定换回 `spiffe://…/tool/weather-query`）。
+#### 失败排查
+
+①旧语义没被拒 → `pin` 整方法替换漏了 startsWith 校验段；④仍报 identityDrifted → `detectDrift` 没换到绑定表采集（还在回捕 pinned identity）或绑定没写进去（grep `MESH|action=bind`）；⑤冻结后 goLive 拒绝 → 预期行为（PINNED 闸门，02 篇 fail-close 闭环）——恢复走一遍 ③ 的流水线（记得先把绑定换回 `spiffe://…/tool/weather-query`）。
 
 > **迁移期处理（ADR-328 纪律）**：登记库里存量的证书指纹值，按工具逐个换捕 SPIFFE ID 并重走一次 pin（③ 的流水线）；未迁移的工具维持旧语义直到迁移完成——但**新登记一律 SPIFFE 语义**（① 的闸门），身份语义不允许双轨并存，否则漂移检测的比对基线不可信。
 
@@ -951,7 +961,9 @@ grep "ADMISSION|action=drift" 日志文件 | tail -1
 - [ ] `grep "com.group\|secgw yaml\|8443"` 零命中（mTLS 真实配置只在 §5 生产态小节）
 - [ ] `python3 scripts/check-mermaid-audit.py --dir docs/项目/08-Agent供应链安全网关` 0 发现
 
-失败排查：矩阵 #1 失败先查前置（登记/签发是否重做——内存注册表重启清零）；#4 吊销不生效 → verify 走了缓存（本实现每次实时查表，若自加缓存即破坏吊销时效语义）。
+#### 失败排查
+
+矩阵 #1 失败先查前置（登记/签发是否重做——内存注册表重启清零）；#4 吊销不生效 → verify 走了缓存（本实现每次实时查表，若自加缓存即破坏吊销时效语义）。
 
 ## 5. 生产态升级（学习态降级点的完整出口）
 

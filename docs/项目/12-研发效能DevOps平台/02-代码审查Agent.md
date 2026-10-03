@@ -202,7 +202,9 @@ curl -s http://localhost:8081/demo12/review/core/101/diff
 # {"changedFiles":[{"path":"src/ChangeMe.java","diffHunk":"+import java.security.MessageDigest;\n+public String hash(String raw) throws Exception {\n+    MessageDigest md = MessageDigest.getInstance(\"MD5\");\n+    return System.out.println(md.digest(raw.getBytes())).toString();\n+}"}]}
 ```
 
-失败排查：`PR fixture 未注册` → 应用重启后内存 fixture 清零（学习态纪律），先重跑 drill/pr 注册；`registered` 缺失 → 请求体字段名 `pr`/`changedFiles` 与 `PrFixture` record 逐字核对（Jackson 按字段名映射）。
+#### 失败排查
+
+`PR fixture 未注册` → 应用重启后内存 fixture 清零（学习态纪律），先重跑 drill/pr 注册；`registered` 缺失 → 请求体字段名 `pr`/`changedFiles` 与 `PrFixture` record 逐字核对（Jackson 按字段名映射）。
 
 ---
 
@@ -349,7 +351,9 @@ curl -s http://localhost:8081/demo12/review/core/101/context
 # {"repo":"core","prNumber":101,"changedFiles":[...],"changedMethods":["hash"]}
 ```
 
-失败排查：`changedMethods` 为空 → hunk 增行必须是 `+` 开头且以 `{` 收尾的单行签名（fixture 的 `+public String hash(String raw) throws Exception {` 满足；多行签名是生产态 AST 能力）；符号重复 → `distinct()` 漏写。
+#### 失败排查
+
+`changedMethods` 为空 → hunk 增行必须是 `+` 开头且以 `{` 收尾的单行签名（fixture 的 `+public String hash(String raw) throws Exception {` 满足；多行签名是生产态 AST 能力）；符号重复 → `distinct()` 漏写。
 
 ---
 
@@ -538,7 +542,9 @@ curl -s http://localhost:8081/demo12/review/core/101/static
 # SEM|finding rule=R-DEBUG-OUT file=src/ChangeMe.java line=4
 ```
 
-失败排查：findings 为空 → 检查只审 `+` 开头增行的过滤（fixture 的命中行都在增行上）；`line` 与心算不符 → 行号是 hunk 内序号（`i+1`），不是源文件行号——生产态 semgrep 才给真实行号（§6）。
+#### 失败排查
+
+findings 为空 → 检查只审 `+` 开头增行的过滤（fixture 的命中行都在增行上）；`line` 与心算不符 → 行号是 hunk 内序号（`i+1`），不是源文件行号——生产态 semgrep 才给真实行号（§6）。
 
 ---
 
@@ -760,7 +766,9 @@ curl -s -X POST http://localhost:8081/demo12/review/core/101
 # REVIEW|agent pr=101 negatives=0
 ```
 
-失败排查：comments 全 null 字段 → 提示词字段名与 `ReviewComment` 去 id 后的 camelCase 逐字核对（snake_case 是 entity 全 null 头号反模式）；`DEEPSEEK_API_KEY` 未 export → 500 且日志有 401（拒绝/隔离类判据可用步骤 1-3 出口零 LLM 验证）。
+#### 失败排查
+
+comments 全 null 字段 → 提示词字段名与 `ReviewComment` 去 id 后的 camelCase 逐字核对（snake_case 是 entity 全 null 头号反模式）；`DEEPSEEK_API_KEY` 未 export → 500 且日志有 401（拒绝/隔离类判据可用步骤 1-3 出口零 LLM 验证）。
 
 ---
 
@@ -933,7 +941,9 @@ curl -s -X POST http://localhost:8081/demo12/review/core/101 > /dev/null
 # REVIEW|agent pr=101 negatives=1
 ```
 
-失败排查：③ 400 → commentId 为空或 `accepted` 缺失（boolean 字段必须显式传）；④ 仍 negatives=0 → `FalsePositiveLibrary.record` 的可见性被改成 private（须包级私有供 feedback service 调用）；驳回没带原因 → 库里记"未提供原因"（不变式：驳回必有原因，只是允许占位）。
+#### 失败排查
+
+③ 400 → commentId 为空或 `accepted` 缺失（boolean 字段必须显式传）；④ 仍 negatives=0 → `FalsePositiveLibrary.record` 的可见性被改成 private（须包级私有供 feedback service 调用）；驳回没带原因 → 库里记"未提供原因"（不变式：驳回必有原因，只是允许占位）。
 
 ---
 
@@ -968,7 +978,9 @@ curl -s -X POST http://localhost:8081/demo12/review/core/101 > /dev/null
 | 2 | 注册一个"干净 hunk"（无命中模式）的 PR | static 返回 `[]`；review 仍走通（L1 通过 → L2 审查） |
 | 3 | 驳回两条不同原因的评论后重跑 | `negatives=2` 且负样例文本含两条原因（`negativeExamples` 最近 5 条窗口） |
 
-失败排查：回归 2 static 非空 → 替身规则的字面模式被放宽（规则即数据，`rules` 列表逐条核对）；回归 3 顺序颠倒 → `negativeExamples` 取**最近** 5 条（倒序遍历），驳回顺序不影响数量只影响排序。
+#### 失败排查
+
+回归 2 static 非空 → 替身规则的字面模式被放宽（规则即数据，`rules` 列表逐条核对）；回归 3 顺序颠倒 → `negativeExamples` 取**最近** 5 条（倒序遍历），驳回顺序不影响数量只影响排序。
 
 ---
 

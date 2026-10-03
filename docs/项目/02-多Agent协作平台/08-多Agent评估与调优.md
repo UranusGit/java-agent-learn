@@ -98,7 +98,9 @@ curl -s http://localhost:8081/actuator/health | grep -o UP
 # 预期输出：UP
 ```
 
-失败排查：不通 → 回 01 篇把基线跑通再进本篇。
+#### 失败排查
+
+不通 → 回 01 篇把基线跑通再进本篇。
 
 ---
 
@@ -223,7 +225,9 @@ curl -s http://localhost:8081/demo02/evaluation/golden | grep -o '"taskId":"[^"]
 # ["taskId":"g-001" … ]  →  "taskId":"g-001" / "taskId":"g-002" / "taskId":"g-003"（三行）
 ```
 
-失败排查：404 → `EvaluationController` 没被扫到（启动类是否在 `demo.demo02` 包根）；注册 200 但清单空 → POST body 字段名与 record 组件名不一致（kebab-case 不会自动转，JSON 键用驼峰 `expectedAgentId`）。
+#### 失败排查
+
+404 → `EvaluationController` 没被扫到（启动类是否在 `demo.demo02` 包根）；注册 200 但清单空 → POST body 字段名与 record 组件名不一致（kebab-case 不会自动转，JSON 键用驼峰 `expectedAgentId`）。
 
 ---
 
@@ -401,7 +405,9 @@ curl -s -X POST http://localhost:8081/demo02/orchestrate \
 # 预期输出：{"taskId":"…","dagId":"…","nodeCount":…,"edgeCount":…,"status":"ACCEPTED"}
 ```
 
-失败排查：编译错 → `StreamOptions` 的 import 漏了（`org.springframework.ai.openai.OpenAiChatOptions` 的嵌套类，无需单独 import，用 `OpenAiChatOptions.StreamOptions` 引用）；对话 500 → 整类替换时漏抄了 `trim`/`toSpringMessages`/`buildClient` 三段之一。
+#### 失败排查
+
+编译错 → `StreamOptions` 的 import 漏了（`org.springframework.ai.openai.OpenAiChatOptions` 的嵌套类，无需单独 import，用 `OpenAiChatOptions.StreamOptions` 引用）；对话 500 → 整类替换时漏抄了 `trim`/`toSpringMessages`/`buildClient` 三段之一。
 
 ---
 
@@ -624,7 +630,9 @@ curl -s "http://localhost:8081/demo02/evaluation/tokens?limit=3"
 # [{"taskId":"5c7e…","promptTokens":1306,"completionTokens":1187,"usageCount":3}]
 ```
 
-失败排查：`evaluation.task.outcome` 404 → yaml 的 `metrics` 没加进 exposure；指标 404 但 health 正常 → collector 没被扫到或 `allEvents()` 没接（回查三处增量）；Token 恒 0 → 步骤 2 的 `includeUsage(true)` 没加（流式默认无 usage）；台账空但指标有值 → usage 事件里 taskId 为 null（编排引擎还在调旧三参 `execute`，回查步骤 2 的 `executeWith` 替换）。
+#### 失败排查
+
+`evaluation.task.outcome` 404 → yaml 的 `metrics` 没加进 exposure；指标 404 但 health 正常 → collector 没被扫到或 `allEvents()` 没接（回查三处增量）；Token 恒 0 → 步骤 2 的 `includeUsage(true)` 没加（流式默认无 usage）；台账空但指标有值 → usage 事件里 taskId 为 null（编排引擎还在调旧三参 `execute`，回查步骤 2 的 `executeWith` 替换）。
 
 ---
 
@@ -863,7 +871,9 @@ curl -s -X POST http://localhost:8081/demo02/evaluation/golden \
 # 预期输出：{"status":"registered","goldenCount":1}   （重启后金标库已清零——学习态口径；生产态 PG 后不丢，§5）
 ```
 
-失败排查：`[REFLECTION]` 日志不出现 → 任务没到 TASK_COMPLETED（先看任务终态）或 service 没被扫到；`conflicts` 恒空 → 对立观点被拆进了同一个节点（单节点无"跨节点"冲突可言），把任务描述里"两个节点"的措辞再强化重试；GET 404 → controller 的字段区替换没做（`reflectionLedger` 注入缺失）。
+#### 失败排查
+
+`[REFLECTION]` 日志不出现 → 任务没到 TASK_COMPLETED（先看任务终态）或 service 没被扫到；`conflicts` 恒空 → 对立观点被拆进了同一个节点（单节点无"跨节点"冲突可言），把任务描述里"两个节点"的措辞再强化重试；GET 404 → controller 的字段区替换没做（`reflectionLedger` 注入缺失）。
 
 群体反思的完整旅程（含"裁决回流"——冲突的人工裁决要回流成金标考卷，步骤 1 的 `source` 字段就是回流通道的登记处）：
 
@@ -1101,7 +1111,9 @@ curl -s -X POST http://localhost:8081/demo02/evaluation/regression | grep -o '"r
 #           "blocked":false
 ```
 
-失败排查：全部 `routeHit=false` → 看日志有无 `[ROUTE_FALLBACK]`（评分超时/异常降级后 Top1 未必是语义最优——先修评分再谈闸门）；g-003 偶发落给 `copywriter-agent` → writing 能力三候选的语义评分波动（04 篇步骤 3 的正题/对照组设计），把考卷措辞改得更"正式公文向"或复核标注——不稳定的考卷本身就是回归该抓的标注质量问题；`blocked` 恒 false → 阈值配置没生效（`/actuator/env` 查 `evaluation.route-accuracy-threshold`）；`relevancyPasses=0` → 评审调用失败（看日志异常与模型对评审模板的兼容性）。
+#### 失败排查
+
+全部 `routeHit=false` → 看日志有无 `[ROUTE_FALLBACK]`（评分超时/异常降级后 Top1 未必是语义最优——先修评分再谈闸门）；g-003 偶发落给 `copywriter-agent` → writing 能力三候选的语义评分波动（04 篇步骤 3 的正题/对照组设计），把考卷措辞改得更"正式公文向"或复核标注——不稳定的考卷本身就是回归该抓的标注质量问题；`blocked` 恒 false → 阈值配置没生效（`/actuator/env` 查 `evaluation.route-accuracy-threshold`）；`relevancyPasses=0` → 评审调用失败（看日志异常与模型对评审模板的兼容性）。
 
 回归闸门的判定链：
 
@@ -1225,7 +1237,9 @@ curl -s http://localhost:8081/demo02/tasks/<taskId> | grep -o '"startedAt":"[^"]
 
 判据：**c8 与 c16 墙钟持平且明显小于 c4 → 拐点在 4→8 之间**。把三组实测数字抄下来——步骤 7 的实验台账要用。验证完把 `max-concurrency` 拨回 8（初判拐点值）重启，再进步骤 7。
 
-失败排查：`nodeCount` < 5 → 拆解没并行（任务描述缺"分别……各一份"的并行措辞，或命中了模板——回 06 篇看 `templateVersion`）；三组聚类形态全一样 → `max-concurrency` 没生效（`/actuator/env` 查 `engine.max-concurrency`，确认构造器与 `dispatch` 两处替换都做了）；c16 组大量节点 FAILED → 单 API key 限流（429）——这正是"并发上限"的物理证据，降回 8 重跑。
+#### 失败排查
+
+`nodeCount` < 5 → 拆解没并行（任务描述缺"分别……各一份"的并行措辞，或命中了模板——回 06 篇看 `templateVersion`）；三组聚类形态全一样 → `max-concurrency` 没生效（`/actuator/env` 查 `engine.max-concurrency`，确认构造器与 `dispatch` 两处替换都做了）；c16 组大量节点 FAILED → 单 API key 限流（429）——这正是"并发上限"的物理证据，降回 8 重跑。
 
 ---
 
@@ -1364,7 +1378,9 @@ curl -s http://localhost:8081/demo02/evaluation/experiments | grep -c '"experime
 # 预期输出：2
 ```
 
-失败排查：6 个任务全走 v1 或全走 v2 → `canaryPercent` 没传 50（回查 06 篇注册 curl）或模板没注册成 CANARY 状态；`templateVersion` 键不存在 → 任务没命中模板走了 LLM 兜底（对照 `matchHint` 措辞）；实验登记 400 → `groups` 的 JSON 键值结构对不上 `Map<String, String>`（键值都必须是字符串）。
+#### 失败排查
+
+6 个任务全走 v1 或全走 v2 → `canaryPercent` 没传 50（回查 06 篇注册 curl）或模板没注册成 CANARY 状态；`templateVersion` 键不存在 → 任务没命中模板走了 LLM 兜底（对照 `matchHint` 措辞）；实验登记 400 → `groups` 的 JSON 键值结构对不上 `Map<String, String>`（键值都必须是字符串）。
 
 实验闭环的最后一步——**结论回写执行面配置**：把 exp-001 的校准值写进 `application-demo02.yaml`（`engine.max-concurrency: 8`），把 exp-002 的结论写进模板库（v2 转 ACTIVE、v1 转 DEPRECATED 或降 `canaryPercent`）。评估面的产出以配置变更的形式回到执行面——这正是定位里说的"结论回写执行面配置"，也是 [教程 04-企业级架构主干/09-灰度发布与版本管理](../../教程/04-企业级架构主干/09-灰度发布与版本管理.md) 的完整循环：实验 → 对照 → 落账 → 回写。
 

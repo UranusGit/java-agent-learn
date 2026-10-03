@@ -326,7 +326,9 @@ curl -s -X POST http://localhost:8081/demo08/dependency/cve-assess \
 # {"cveId":"CVE-2026-0004","action":"EXEMPT_WITH_CONTROL","priority":"P3","sla":"PT2160H","compensatingControl":"egress 白名单已限制出网 + 升级窗口已排期","exemptionExpiry":"2026-12-10T…"}
 ```
 
-失败排查：404 → `DependencyController` 没被扫到（启动类是否在 `demo.demo08` 包根）；② 返回 UPGRADE_NOW → `exploitedInTheWild` 与 `REACHABLE` 没同时成立（分支②先于 CVSS 判断）；④ 无 `compensatingControl` → 豁免分支的 `Optional.of(...)` 漏写（无补偿不允许豁免）。
+#### 失败排查
+
+404 → `DependencyController` 没被扫到（启动类是否在 `demo.demo08` 包根）；② 返回 UPGRADE_NOW → `exploitedInTheWild` 与 `REACHABLE` 没同时成立（分支②先于 CVSS 判断）；④ 无 `compensatingControl` → 豁免分支的 `Optional.of(...)` 漏写（无补偿不允许豁免）。
 
 ---
 
@@ -429,7 +431,9 @@ ls target/bom.json && mvn dependency:tree | head -20
 # 预期：target/bom.json 存在（CycloneDX 1.5，含直接与传递依赖）；dependency:tree 里任抽一条传递依赖能在 bom.json 中找到
 ```
 
-失败排查：① allow=true → `allowBuild` 的 `noneMatch` 语义写反或 BLOCK_BUILD 分支没命中（回步骤 1 验证②）；③ 无 DEPENDENCY 行 → `build-gate` 的打印语句没进替换块（日志是三出口之一，不是可选项）；④ 无 bom.json → 插件 `<executions>` 的 phase 未绑定 package，或插件没进 `<build><plugins>`。
+#### 失败排查
+
+① allow=true → `allowBuild` 的 `noneMatch` 语义写反或 BLOCK_BUILD 分支没命中（回步骤 1 验证②）；③ 无 DEPENDENCY 行 → `build-gate` 的打印语句没进替换块（日志是三出口之一，不是可选项）；④ 无 bom.json → 插件 `<executions>` 的 phase 未绑定 package，或插件没进 `<build><plugins>`。
 
 ---
 
@@ -628,7 +632,9 @@ curl -s http://localhost:8081/demo08/dependency/reviews | grep -o '"status":"[A-
 # 应用日志出现：DEPENDENCY| submit / score / approve / probation-review 各一行
 ```
 
-失败排查：② 未 REJECTED → `hasRedFlag()` 判断或红旗枚举值传错；③ approve 直接 APPROVED → 状态机写错（通过评审先进 PROBATION）；④ 日志无 DEPENDENCY 行 → `replace` 里漏 `log.info`（留痕是本域纪律，不是可选项）。
+#### 失败排查
+
+② 未 REJECTED → `hasRedFlag()` 判断或红旗枚举值传错；③ approve 直接 APPROVED → 状态机写错（通过评审先进 PROBATION）；④ 日志无 DEPENDENCY 行 → `replace` 里漏 `log.info`（留痕是本域纪律，不是可选项）。
 
 ---
 
@@ -755,7 +761,9 @@ curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart-v2/go
 # ④ 既有工具不受影响：02 篇的 weather-query（非 C 级）直接 goLive 仍成功（兼容构造器生效的证据）
 ```
 
-失败排查：② 未拒绝 → goLive 替换块里 SBOM 校验段漏写或 rating 判定条件写错；③ 仍 409 → 登记请求体 `sbomRef` 字段名拼写不对（Jackson 按字段名映射，`sbomRef` 逐字）；④ 报 `工具未到 PINNED` → 流水线没走完（screen/approve(C)/pin 少一步）；⑤ 编译错 `goLive(String)` 找不到 → 替换块没按 04 篇终态两参签名整方法替换（controller 的 `goLive(toolId, req.uri())` 调用点要求两参）。
+#### 失败排查
+
+② 未拒绝 → goLive 替换块里 SBOM 校验段漏写或 rating 判定条件写错；③ 仍 409 → 登记请求体 `sbomRef` 字段名拼写不对（Jackson 按字段名映射，`sbomRef` 逐字）；④ 报 `工具未到 PINNED` → 流水线没走完（screen/approve(C)/pin 少一步）；⑤ 编译错 `goLive(String)` 找不到 → 替换块没按 04 篇终态两参签名整方法替换（controller 的 `goLive(toolId, req.uri())` 调用点要求两参）。
 
 ---
 
@@ -778,7 +786,9 @@ curl -s -X POST http://localhost:8081/demo08/admission/tools/sandbox-chart-v2/go
 | 3 | 人工核对：`demo.demo08.gateway.dependency/` 目录内只有 `VulnerabilityGate`/`DependencyReview` 两个文件 | 双层口径：聚合目录内零固定后缀词；载荷 record 全部嵌套类体 |
 | 4 | 静态核对：全篇 grep `com.group`/`secgw`/`@Test`/`Mockito` | 全部 0 命中；依赖治理域留痕只走 DEPENDENCY 日志行，`AuditEvents`/`AuditSink` 零改动 |
 
-失败排查：回归 1 两跳结论不一致 → 中途改过 `CveFinding` 入参字段（纯函数要求同输入）；回归 3 多出文件 → 载荷 record 被误提为顶层文件（嵌回唯一生产者类体）。
+#### 失败排查
+
+回归 1 两跳结论不一致 → 中途改过 `CveFinding` 入参字段（纯函数要求同输入）；回归 3 多出文件 → 载荷 record 被误提为顶层文件（嵌回唯一生产者类体）。
 
 ## 6. 生产态升级（学习态降级点的完整出口）
 

@@ -148,7 +148,9 @@ Netty started on port 8081
 {"status":"UP"}
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo09` 与文件名 `application-demo09.yaml` 是否逐字一致。
+#### 失败排查
+
+端口还是 8080 → profile 没生效，检查 `active: demo09` 与文件名 `application-demo09.yaml` 是否逐字一致。
 
 ---
 
@@ -333,7 +335,9 @@ grep "ALERT|ingest" 应用日志
 # ALERT|ingest|alertId=3f2a…c9|fingerprint=fp-001|severity=critical|name=HighMemory|status=firing
 ```
 
-失败排查：404 → 路由前缀必须是 `/demo09/alerts/webhook`（旧稿的 `/webhooks/alertmanager` 已废弃）；两行 alertId 不同 → label 集实际不一致（多/少空格或隐藏 key），比对日志中的 alertName 与 labels。
+#### 失败排查
+
+404 → 路由前缀必须是 `/demo09/alerts/webhook`（旧稿的 `/webhooks/alertmanager` 已废弃）；两行 alertId 不同 → label 集实际不一致（多/少空格或隐藏 key），比对日志中的 alertName 与 labels。
 
 ---
 
@@ -468,7 +472,9 @@ grep "ALERT|audit" 应用日志
 # ALERT|audit|alertId=3f2a…c9|first=false
 ```
 
-失败排查：`/audit` 返回 2 行 → label 集实际不一致（同步骤 2 排查）；`first=true` 出现两次 → `save` 没走 `putIfAbsent`（回查替换块）。
+#### 失败排查
+
+`/audit` 返回 2 行 → label 集实际不一致（同步骤 2 排查）；`first=true` 出现两次 → `save` 没走 `putIfAbsent`（回查替换块）。
 
 ---
 
@@ -661,7 +667,9 @@ grep "ALERT|consume" 应用日志
 # ALERT|consume|subscriber=audit|alertId=3f2a…c9
 ```
 
-失败排查：SSE 无输出 → 终端 A 先于发布挂上（multicast 订阅只收订阅之后的事件——这也是生产态 Kafka `AUTO_OFFSET_RESET=latest` 的同款语义）；audit 为 0 行 → `subscribeAudit` 没执行（回查 `@PostConstruct` 注解是否漏抄）。
+#### 失败排查
+
+SSE 无输出 → 终端 A 先于发布挂上（multicast 订阅只收订阅之后的事件——这也是生产态 Kafka `AUTO_OFFSET_RESET=latest` 的同款语义）；audit 为 0 行 → `subscribeAudit` 没执行（回查 `@PostConstruct` 注解是否漏抄）。
 
 > **时序坑原理（初学者必看——为什么 SSE 先挂后发）**：`multicast()` 的语义是"有订阅者才分发"——发布早于订阅的事件进缓冲区等第一个订阅者，但**验证时**先挂 curl 再发请求能让你逐条看到流动。这同时也是学习态与 Kafka 的一个刻意同构：消费组 `latest` 偏移 = 只收订阅之后的消息。
 

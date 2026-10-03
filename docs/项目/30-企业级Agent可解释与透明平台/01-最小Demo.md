@@ -75,7 +75,9 @@ curl -s http://localhost:8081/explain/run-20260830-001/timeline    # 一次执�
 | 5 | 时序核查 | 步骤顺序与真实执行时间一致（Retrieval 在 LLM 前 / ToolCall 按调用序） |
 | 6 | 生成延迟 | 整条时间线生成 ≤3s（对照 §四 第 4 行） |
 
-失败排查：①事件读空→`runId` 不对或 traceStore 未落该次执行；②步骤分类错→`switch` 分支与真实事件类型不匹配（确认 Observation 类型判定的 `Retrieval/ToolCall/LlmCall` 三态齐全）；③摘要仍含全文→`digest` 未生效或有事件类型落入 `default` 兜底；④延迟超标→时间线渲染在事件循环上阻塞或每步仍在调远程，需本地聚合。
+#### 失败排查
+
+①事件读空→`runId` 不对或 traceStore 未落该次执行；②步骤分类错→`switch` 分支与真实事件类型不匹配（确认 Observation 类型判定的 `Retrieval/ToolCall/LlmCall` 三态齐全）；③摘要仍含全文→`digest` 未生效或有事件类型落入 `default` 兜底；④延迟超标→时间线渲染在事件循环上阻塞或每步仍在调远程，需本地聚合。
 
 ## 三、为什么"投影"而不是"直接给 Trace"
 

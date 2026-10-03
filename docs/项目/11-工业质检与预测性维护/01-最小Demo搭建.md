@@ -121,7 +121,9 @@ Started ApplicationDemo11 in 2.1 seconds
 Netty started on port 8081
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo11` 与文件名 `application-demo11.yaml` 是否逐字一致。
+#### 失败排查
+
+端口还是 8080 → profile 没生效，检查 `active: demo11` 与文件名 `application-demo11.yaml` 是否逐字一致。
 
 ---
 
@@ -255,7 +257,9 @@ curl -s "$GW/demo11/predict/anomalies/window/pump-01" | grep -o '"deviceId"' | w
 # SENSOR|ingest device=pump-01 vibration=0.4 temp=65.0  （注入 3 条则有 3 行）
 ```
 
-失败排查：404 → 启动类不在 `demo.demo11` 包根（组件扫描没盖住 `plant/`）；窗口点数为 0 → `POST /ingest` 返回体是否 400（请求体字段名与 `SensorReading`（deviceId/vibration/temp）不一致，`ts` 不用传——服务端兜底）。
+#### 失败排查
+
+404 → 启动类不在 `demo.demo11` 包根（组件扫描没盖住 `plant/`）；窗口点数为 0 → `POST /ingest` 返回体是否 400（请求体字段名与 `SensorReading`（deviceId/vibration/temp）不一致，`ts` 不用传——服务端兜底）。
 
 ---
 
@@ -527,7 +531,9 @@ curl -s "$GW/demo11/predict/anomalies/recent" | grep -o '"deviceId"' | wc -l
 # 预期输出：1（仍只有刚才那 1 条——正常读数零误触发）
 ```
 
-失败排查：SSE 无事件且台账为空 → 基线没灌够（EWMA 尚未收敛，先跑 30 条正常注入再试突增）；zScore 偏小 → 基线混入了大幅抖动读数（重啟应用清状态后重灌）。
+#### 失败排查
+
+SSE 无事件且台账为空 → 基线没灌够（EWMA 尚未收敛，先跑 30 条正常注入再试突增）；zScore 偏小 → 基线混入了大幅抖动读数（重啟应用清状态后重灌）。
 
 ---
 
@@ -611,7 +617,9 @@ curl -s "$GW/demo11/predict/anomalies/window/demo-line-a" | grep -o '"deviceId"'
 # SENSOR|ingest device=demo-line-a vibration=0.40xxx temp=64.xx
 ```
 
-失败排查：窗口恒为 0 → `@EnableScheduling` 漏了（`@Scheduled` 不生效，回查启动类整类替换）；`pump-01` 窗口混入 0.4x 抖动读数 → 模拟器设备名误写成 `pump-01`（只准 `demo` 前缀）。
+#### 失败排查
+
+窗口恒为 0 → `@EnableScheduling` 漏了（`@Scheduled` 不生效，回查启动类整类替换）；`pump-01` 窗口混入 0.4x 抖动读数 → 模拟器设备名误写成 `pump-01`（只准 `demo` 前缀）。
 
 ---
 
@@ -636,7 +644,9 @@ curl -s "$GW/demo11/predict/anomalies/window/demo-line-a" | grep -o '"deviceId"'
 
 **全篇回归**（任何时候重跑）：重启应用 → 步骤 3 验证 ①~④ 全序列（突增触发 1 条 + 100 条正常零误触发）→ 步骤 4 验证（模拟器热身）→ 六项验收全 PASS。
 
-失败排查：触发率不稳定 → `Z_THRESHOLD=3.0` 过严或基线方差初始化（`0.01`）偏小放大早期抖动；字段丢失 → 注入体字段名与 `SensorReading`（deviceId/vibration/temp）不一致。
+#### 失败排查
+
+触发率不稳定 → `Z_THRESHOLD=3.0` 过严或基线方差初始化（`0.01`）偏小放大早期抖动；字段丢失 → 注入体字段名与 `SensorReading`（deviceId/vibration/temp）不一致。
 
 ## 4. 生产态升级（v1 学习态不落地的部分）
 

@@ -59,7 +59,9 @@ public class Greeter {
 # 预期输出：hello, flex        ← 默认属性（prefix=hello, uppercase=false）
 ```
 
-失败排查：编译报找不到 `GreeterProperties` → 步骤 2 的文件还没建；包名对不上 → 三处 `package demo.sdk;` 必须逐字一致。
+#### 失败排查
+
+编译报找不到 `GreeterProperties` → 步骤 2 的文件还没建；包名对不上 → 三处 `package demo.sdk;` 必须逐字一致。
 
 ## 步骤 2：GreeterProperties——配置契约
 

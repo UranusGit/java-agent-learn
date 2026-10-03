@@ -131,7 +131,9 @@ curl -N "localhost:8081/test20/chat-cancel?message=写一篇长文" --max-time 3
 # 应用日志：3 秒后 doOnNext/subscribe 的 next 不再打印——模型订阅已被 dispose（钱停了）
 ```
 
-失败排查：断开后日志还在吐 token → `onCancel` 挂钩漏挂（Disposable 没接住，取消无人执行）；`Disposable` 泄漏告警 → subscribe 返回值既没存也没挂（这是 Sink 场景最常见的资源泄漏）。
+#### 失败排查
+
+断开后日志还在吐 token → `onCancel` 挂钩漏挂（Disposable 没接住，取消无人执行）；`Disposable` 泄漏告警 → subscribe 返回值既没存也没挂（这是 Sink 场景最常见的资源泄漏）。
 
 **OverflowStrategy 五档**（下游消费不过来时怎么办，javap 实证枚举 `FluxSink.OverflowStrategy`）：
 
@@ -198,7 +200,9 @@ curl -N "localhost:8081/test20/task-progress" --max-time 1
 # 1 秒断开再立刻重连一条新的：新连接从头 step 1 开始（每次请求是独立任务实例）
 ```
 
-失败排查：进度条卡住不更新 → 后台线程抛异常被吞（schedule 里的 try-catch 缺了，`sink.error` 没人调）；EventLoop 警告 block → 任务没调度到 boundedElastic、直接在 create 的 lambda 里干了阻塞活；断开后任务还在跑（本篇语义下这是**正常的**——取消语义由你定）。
+#### 失败排查
+
+进度条卡住不更新 → 后台线程抛异常被吞（schedule 里的 try-catch 缺了，`sink.error` 没人调）；EventLoop 警告 block → 任务没调度到 boundedElastic、直接在 create 的 lambda 里干了阻塞活；断开后任务还在跑（本篇语义下这是**正常的**——取消语义由你定）。
 
 ## 4. 适用与不适用
 

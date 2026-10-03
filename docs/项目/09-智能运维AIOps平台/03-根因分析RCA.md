@@ -247,7 +247,9 @@ grep "RCA|triage" 应用日志
 # RCA|triage|incidentId=7c3b…|focus=order-db
 ```
 
-失败排查：`incident 不存在` → 步骤 ② sed 提取到多个 id 或簇台账为空（重启后内存清零，重跑 ①）；focus=unknown → 告警 labels 缺 `service`（回查 ① 的 curl 材料）。
+#### 失败排查
+
+`incident 不存在` → 步骤 ② sed 提取到多个 id 或簇台账为空（重启后内存清零，重跑 ①）；focus=unknown → 告警 labels 缺 `service`（回查 ① 的 curl 材料）。
 
 ---
 
@@ -464,7 +466,9 @@ curl -s "http://localhost:8081/demo09/rca/drill/anomalies?service=order-db&metri
 # [{"service":"order-db","metric":"order-db.cpu.usage","timestamp":1786487000000,"value":120.0,"zScore":3.32}]
 ```
 
-失败排查：返回 `[]` → 检测阈值分支漏抄（`> 3 * std`）或合成时序常量不一致（`POINTS`/`SPIKE`）；404 → 演练端点没进替换块或 `@GetMapping` 路径拼写错。
+#### 失败排查
+
+返回 `[]` → 检测阈值分支漏抄（`> 3 * std`）或合成时序常量不一致（`POINTS`/`SPIKE`）；404 → 演练端点没进替换块或 `@GetMapping` 路径拼写错。
 
 ---
 
@@ -625,7 +629,9 @@ curl -s "http://localhost:8081/demo09/rca/drill/logs?keyword=order-db"
 # [{"service":"order-db","pattern":"ERROR HikariPool-1 - Connection is not available","errorCount":47,"firstSeen":1786485000000}]
 ```
 
-失败排查：trace 返回空 → `SAMPLE_TRACE` 常量没随类落盘；logs 返回 3 条 → 过滤条件漏写（`contains` 两分支只写了一支）。
+#### 失败排查
+
+trace 返回空 → `SAMPLE_TRACE` 常量没随类落盘；logs 返回 3 条 → 过滤条件漏写（`contains` 两分支只写了一支）。
 
 ---
 
@@ -832,7 +838,9 @@ grep "RCA|" 应用日志
 # RCA|ranked|incidentId=7c3b…|service=order-api|confidence=0.1|reason=service=order-api 异常强度得分 1.0，最早异常于 1786485000000
 ```
 
-失败排查：只有 triage 没有 ranked → `Mono.zip` 某一路抛错（四路 `fromCallable` 里任一 NPE 会让整链空转——回查构造器注入是否漏参）；confidence 恒 0.1 → score 未累积（三段 merge 循环漏抄一段）。
+#### 失败排查
+
+只有 triage 没有 ranked → `Mono.zip` 某一路抛错（四路 `fromCallable` 里任一 NPE 会让整链空转——回查构造器注入是否漏参）；confidence 恒 0.1 → score 未累积（三段 merge 循环漏抄一段）。
 
 ---
 
@@ -1012,7 +1020,9 @@ grep "RCA|summary-fallback" 应用日志
 # 验完把 DEEPSEEK_API_KEY 改回正确值再重启
 ```
 
-失败排查：report 404 → run 没跑完就查（LLM 调用秒级延迟，看 `RCA|ranked` 后是否有 brief 落账）或 `doOnNext` 落账段漏抄；rootCauses 全 null → 提示词字段名没按 camelCase 逐字写；连回退都没有 → `onErrorResume` 放在了 `subscribeOn` 之前被吞。
+#### 失败排查
+
+report 404 → run 没跑完就查（LLM 调用秒级延迟，看 `RCA|ranked` 后是否有 brief 落账）或 `doOnNext` 落账段漏抄；rootCauses 全 null → 提示词字段名没按 camelCase 逐字写；连回退都没有 → `onErrorResume` 放在了 `subscribeOn` 之前被吞。
 
 ---
 

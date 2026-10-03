@@ -95,7 +95,9 @@ public class Test05 {
 
 **真实常驻形态**：生产/服务里订阅挂在进程生命周期上——`@PostConstruct` 里 `listenToChannel(...)...subscribe()`（订阅一次活到进程结束，方法立即返回）。为什么必须在启动时订：挂在请求路径上才订阅的话，第一个请求之前的广播全收不到。
 
-失败排查：`收到消息 = []` → 发布早于订阅生效（sleep 不够或没等 SUBSCRIBE 往返；要严格确认用 `listenToChannelLater`）；`送达 0` → 频道名不一致或订阅流已死（看 doOnError 日志）。
+#### 失败排查
+
+`收到消息 = []` → 发布早于订阅生效（sleep 不够或没等 SUBSCRIBE 往返；要严格确认用 `listenToChannelLater`）；`送达 0` → 频道名不一致或订阅流已死（看 doOnError 日志）。
 
 ## 4. 键空间管理之一：TTL 三条纪律 + "永生 key" 自检
 
@@ -153,7 +155,9 @@ done
 
 **验证**：先跑过前面几篇的测试方法（让 Redis 里有 key），再跑 test02——预期逐行列出 `test20:` 开头的全部 key。对账：`docker exec redis redis-cli -a root --scan --pattern 'test20:*'` 输出集合一致。
 
-失败排查：扫出来是空的 → key 是二进制（非 String 模板写入），String 模板的 scan 解码不了。
+#### 失败排查
+
+扫出来是空的 → key 是二进制（非 String 模板写入），String 模板的 scan 解码不了。
 
 ## 6. Lua 脚本：把"判+加"两步合成原子（并发竞态的终点方案）
 
@@ -192,7 +196,9 @@ done
 
 **验证**：连跑 test03 多遍，每遍预期 `放行 1 个（必须恰好 1）`——注意第二遍起 key 里已有 `c-100`，会变成 `放行 0 个`（它已被登记过）。想重复看到"恰好 1"，先 `DEL test20:seen:atomic:messages` 再跑。
 
-失败排查：多次 true → 你在 Lua 里写了 SISMEMBER+SADD 两步（和 Java 两步一样有竞态——竞态靠"单命令/单脚本"消除，不靠换语言）；结果类型报错 → `RedisScript.of` 第二个参数漏了 `Long.class`。
+#### 失败排查
+
+多次 true → 你在 Lua 里写了 SISMEMBER+SADD 两步（和 Java 两步一样有竞态——竞态靠"单命令/单脚本"消除，不靠换语言）；结果类型报错 → `RedisScript.of` 第二个参数漏了 `Long.class`。
 
 **什么时候必须上 Lua**：两个操作之间的**一致性必须瞬时成立**且并发可见（限流"判+加"、去重"判+登"、分布式锁"判+占"——06 篇）。代价：脚本难调试难测试——**能用单条命令（SADD/SETNX/INCR）达成的原子性，优先单条命令**，Lua 是单条命令表达不了时的收口手段。
 

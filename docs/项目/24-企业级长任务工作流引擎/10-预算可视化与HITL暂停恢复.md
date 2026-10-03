@@ -62,7 +62,9 @@ mvn test -Dtest=TaskBudgetViewTest        # 按 §二 手写看板聚合/实时�
 | 3 | 汇总多任务 | 业务线成本排行正确，能定位"烧钱大户" |
 | 4 | 用量接近 budget | estCost/进度线预警可见（不硬掐，仅展示，供 §四 告警消费） |
 
-失败排查：①看板不实时→Observation 打点延迟或聚合窗口不对；②成本算错→`estCost` 单价/Token 换算错误；③进度不更新→`progress` 未随步骤完成推进（未接 07 轨迹事件）。
+#### 失败排查
+
+①看板不实时→Observation 打点延迟或聚合窗口不对；②成本算错→`estCost` 单价/Token 换算错误；③进度不更新→`progress` 未随步骤完成推进（未接 07 轨迹事件）。
 
 ## 三、HITL 暂停/恢复
 
@@ -105,7 +107,9 @@ mvn test -Dtest=HitlBudgetTest        # 按 §三 手写 DEGRADED→暂停/加�
 | 4 | 人工"取消" | DEGRADED/PAUSED→CANCELLED，安全收尾（07），HITL 裁决写入审计 |
 | 5 | 恢复后续跑结果 | 与未暂停路径一致（结果一致性） |
 
-失败排查：①暂停未停烧钱→PAUSED 下事件循环仍放行步骤（状态机缺 PAUSED 分支拦截）；②加预算未续跑→授权后未从 Checkpoint 起点恢复（重头跑或缺失）；③裁决未审计→HITL 操作未落审计记录（缺 who/what/when）。
+#### 失败排查
+
+①暂停未停烧钱→PAUSED 下事件循环仍放行步骤（状态机缺 PAUSED 分支拦截）；②加预算未续跑→授权后未从 Checkpoint 起点恢复（重头跑或缺失）；③裁决未审计→HITL 操作未落审计记录（缺 who/what/when）。
 
 ## 四、浪费告警
 

@@ -277,7 +277,9 @@ curl -s "http://localhost:8081/actuator/health" | head -c 60
 # 预期输出：{"status":"UP"（配置类装配失败会在启动期抛绑定异常而非静默吞）
 ```
 
-失败排查：`/panel` 404 → `debate/` 域不在 `demo.demo12.devops` 扫描范围（包根核对，启动类在包根覆盖全部子包）；`experts` 为空数组 → `experts` 字段被 yaml 误配为空列表覆盖默认值（删掉 yaml 里的 experts 键重启）；启动报 `ConfigurationProperties` 绑定异常 → yaml 缩进错（`expert-panel` 在 `review:` 下一级）。
+#### 失败排查
+
+`/panel` 404 → `debate/` 域不在 `demo.demo12.devops` 扫描范围（包根核对，启动类在包根覆盖全部子包）；`experts` 为空数组 → `experts` 字段被 yaml 误配为空列表覆盖默认值（删掉 yaml 里的 experts 键重启）；启动报 `ConfigurationProperties` 绑定异常 → yaml 缩进错（`expert-panel` 在 `review:` 下一级）。
 
 ### 步骤 2：立场与分歧检测（ReviewPosition + DebateOrchestrator 演练环）
 
@@ -559,7 +561,9 @@ curl -s -X POST http://localhost:8081/demo12/debate/drill/resolve \
 # {"settled":[{...A.java...},{...B.java...}],"escalated":[]}
 ```
 
-失败排查：① 未收敛就返回 → `DrillRules.revise` 让步分支漏写（反方含 [SAST] 时 test 应改判 critical/SUPPORT）；② 死循环（请求不返回）→ `maxDebateRounds` 未读到配置（yaml 段缩进错或 `@Component` 漏了，步骤 1 失败排查同款）；③ escalated 为空但预期上抛 → `DrillRules.arbitrate` 都不含 [SAST] 分支没返回 null；④ 反序列化全 null → 载荷字段与 `ReviewPosition` 非 camelCase 逐字对齐（entity/反序列化头号反模式）。
+#### 失败排查
+
+① 未收敛就返回 → `DrillRules.revise` 让步分支漏写（反方含 [SAST] 时 test 应改判 critical/SUPPORT）；② 死循环（请求不返回）→ `maxDebateRounds` 未读到配置（yaml 段缩进错或 `@Component` 漏了，步骤 1 失败排查同款）；③ escalated 为空但预期上抛 → `DrillRules.arbitrate` 都不含 [SAST] 分支没返回 null；④ 反序列化全 null → 载荷字段与 `ReviewPosition` 非 camelCase 逐字对齐（entity/反序列化头号反模式）。
 
 ### 步骤 3：仲裁 Agent（ArbiterAgent：只裁决不重审）
 
@@ -745,7 +749,9 @@ curl -s -X POST http://localhost:8081/demo12/debate/drill/arbitrate \
 # {"escalated":true,"reason":"双方均无确定性证据或 severity 平级 → INSUFFICIENT，上抛 HITL"}
 ```
 
-失败排查：① ①号用例 escalated=true → `DrillRules.arbitrate` 的"恰一方"分支漏写（`aHas == bHas` 先判把不同分支吞了）；② ③号用例返回某一方 → `levelOf` 平级返回 0 分支没走到（`>` 是严格大于，平级必须落 null）；③ 真通道 `POST /resolve`（步骤 5）裁决总带新问题 → `ArbiterAgent` System Prompt 规则 ① 被改写（对照本步源码逐字核对）。
+#### 失败排查
+
+① ①号用例 escalated=true → `DrillRules.arbitrate` 的"恰一方"分支漏写（`aHas == bHas` 先判把不同分支吞了）；② ③号用例返回某一方 → `levelOf` 平级返回 0 分支没走到（`>` 是严格大于，平级必须落 null）；③ 真通道 `POST /resolve`（步骤 5）裁决总带新问题 → `ArbiterAgent` System Prompt 规则 ① 被改写（对照本步源码逐字核对）。
 
 ### 步骤 4：置信度分级与动作联动（ConfidenceScorer + score 出口）
 
@@ -940,7 +946,9 @@ curl -s -X POST "http://localhost:8081/demo12/debate/score?agentHits=2&sastConfi
 # {"expert":"security","file":"OrderService.java","line":12,"severity":"critical","stance":"SUPPORT","confidence":0.95,"grade":"HIGH","action":"OUTPUT"}
 ```
 
-失败排查：①①号返回 OUTPUT → `actionOf` 的 default 分支被改成 OUTPUT（LOW 必须隐藏）；②③号 confidence 不是 0.95 → `Math.min(0.95, ...)` 封顶漏写（agentHits=3 时 0.6+0.3=0.9，agentHits 更大才触顶）；③ score 400 → `agentHits`/`sastConfirmed` 查询参数没带（`@RequestParam` 无默认值必填）。
+#### 失败排查
+
+①①号返回 OUTPUT → `actionOf` 的 default 分支被改成 OUTPUT（LOW 必须隐藏）；②③号 confidence 不是 0.95 → `Math.min(0.95, ...)` 封顶漏写（agentHits=3 时 0.6+0.3=0.9，agentHits 更大才触顶）；③ score 400 → `agentHits`/`sastConfirmed` 查询参数没带（`@RequestParam` 无默认值必填）。
 
 ### 步骤 5：真实辩论链（DebateOrchestrator 接 LLM 双通道）
 
@@ -1240,7 +1248,9 @@ grep -c "DEBATE|round=" <(重启后跑 ② 的应用日志)
 # 预期输出：≤ 2（maxDebateRounds 预算闸门在真实通道同样生效）
 ```
 
-失败排查：①真实链 401/超时 → `DEEPSEEK_API_KEY` 未设置或网络不可达（先跑 ② 确认骨架无恙再查模型端点）；②真实链修订把无冲突立场也改了 → `reviseFn` 被作用到全量立场（骨架只对 `disputed` 调用——对照 `runLoop` 逐字核对）；③轮数超 2 → `runLoop` 循环条件被改（`rounds < panelConfig.getMaxDebateRounds()` 逐字核对）；④仲裁总报错 → `ArbiterAgent.arbitrateOrDefault` 的 try 块吞掉了配置错误（看 `DEBATE|arbitrate-error|` 日志行的异常类名定位）。
+#### 失败排查
+
+①真实链 401/超时 → `DEEPSEEK_API_KEY` 未设置或网络不可达（先跑 ② 确认骨架无恙再查模型端点）；②真实链修订把无冲突立场也改了 → `reviseFn` 被作用到全量立场（骨架只对 `disputed` 调用——对照 `runLoop` 逐字核对）；③轮数超 2 → `runLoop` 循环条件被改（`rounds < panelConfig.getMaxDebateRounds()` 逐字核对）；④仲裁总报错 → `ArbiterAgent.arbitrateOrDefault` 的 try 块吞掉了配置错误（看 `DEBATE|arbitrate-error|` 日志行的异常类名定位）。
 
 ### 步骤 6：验收矩阵与全篇回归
 

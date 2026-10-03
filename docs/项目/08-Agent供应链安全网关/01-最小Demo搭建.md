@@ -150,7 +150,9 @@ curl http://localhost:8081/actuator/health
 # {"status":"UP"}
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo08` 与文件名 `application-demo08.yaml` 是否逐字一致；启动报找不到主类 → 00 篇 §5.1/§5.2 的 pom 与 `ApplicationDemo08` 未抄。
+#### 失败排查
+
+端口还是 8080 → profile 没生效，检查 `active: demo08` 与文件名 `application-demo08.yaml` 是否逐字一致；启动报找不到主类 → 00 篇 §5.1/§5.2 的 pom 与 `ApplicationDemo08` 未抄。
 
 ---
 
@@ -221,7 +223,9 @@ curl -s -X POST "http://localhost:8081/demo08/tools/weather" \
 # {"city":"北京","condition":"晴","tempC":26}
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo08` 包根）；405 → 用了 GET（桩与真实工具服务形态一致，只收 POST）。
+#### 失败排查
+
+404 → Controller 没被扫到（启动类是否在 `demo.demo08` 包根）；405 → 用了 GET（桩与真实工具服务形态一致，只收 POST）。
 
 ---
 
@@ -331,7 +335,9 @@ curl -s -X POST "http://localhost:8081/demo08/tool/invoke" \
 # {"success":false,"body":null,"error":"身份未通过白名单，拒绝接入","durationMs":0}
 ```
 
-失败排查：A 也 403 → 白名单键与头值不一致（区分大小写）；匿名请求不是 403 而是 400 → `@RequestBody` 没收到请求体（B/C 的 curl 也必须带 body）。
+#### 失败排查
+
+A 也 403 → 白名单键与头值不一致（区分大小写）；匿名请求不是 403 而是 400 → `@RequestBody` 没收到请求体（B/C 的 curl 也必须带 body）。
 
 ---
 
@@ -497,7 +503,9 @@ curl -s http://localhost:8081/demo08/audit/events
 # 2026-09-06T16:30:00.123+08:00  INFO 20000 --- [reactor-http-nio-2] demo.demo08.audit.AuditSink : AUDIT|outcome=DENIED|trace=109d3a1e-7c4b-4f2a-9b1c-2d3e4f5a6b7c|agent=anonymous|tool=weather-query|durationMs=0|tags=[身份未通过白名单]
 ```
 
-失败排查：`/demo08/audit/events` 404 → `AuditController` 没被扫到（启动类是否在 `demo.demo08` 包根）；台账空 → 匿名请求没走到拒绝分支（回步骤 3 验证 B，确认返回 403）。
+#### 失败排查
+
+`/demo08/audit/events` 404 → `AuditController` 没被扫到（启动类是否在 `demo.demo08` 包根）；台账空 → 匿名请求没走到拒绝分支（回步骤 3 验证 B，确认返回 403）。
 
 ---
 
@@ -696,7 +704,9 @@ curl -s http://localhost:8081/demo08/audit/events | grep -o '"outcome":"[A-Z]*"'
 #   2 STARTED
 ```
 
-失败排查：A 报「工具端点调用失败：Connection refused」→ 工具桩没起来（回步骤 2 验证桩）；C 的 COMPLETED/FAILED 缺失 → 透传没走通（看 A/B 的返回）；想再看一条"登记了但对端挂了"的真实网络失败：把 `EndpointRegistry` 的 URI 临时改成 `http://localhost:9999/demo08/tools/weather` 重启，重跑 A → `success=false`、error 以「工具端点调用失败」开头、durationMs 非 0（与"未登记"的 0 耗时区分开）。
+#### 失败排查
+
+A 报「工具端点调用失败：Connection refused」→ 工具桩没起来（回步骤 2 验证桩）；C 的 COMPLETED/FAILED 缺失 → 透传没走通（看 A/B 的返回）；想再看一条"登记了但对端挂了"的真实网络失败：把 `EndpointRegistry` 的 URI 临时改成 `http://localhost:9999/demo08/tools/weather` 重启，重跑 A → `success=false`、error 以「工具端点调用失败」开头、durationMs 非 0（与"未登记"的 0 耗时区分开）。
 
 ---
 
@@ -757,7 +767,9 @@ curl -s -o /dev/null -w "直连桩 %{time_total}s\n" -X POST "$GW/demo08/tools/w
 
 **重启回归**：`Ctrl-C` 停掉应用再 `mvn spring-boot:run`，台账从 0 重新计数（内存台账的语义就是进程内生命周期；生产态落库后重启不丢，见 §5.2），重跑矩阵 #1-#3 结果不变。
 
-失败排查：矩阵某行不符按链路分层定位——网关入口日志（请求到没到）→ 身份/审计日志（为何拦/放，grep AUDIT）→ 透传返回体（对端有没有回）。
+#### 失败排查
+
+矩阵某行不符按链路分层定位——网关入口日志（请求到没到）→ 身份/审计日志（为何拦/放，grep AUDIT）→ 透传返回体（对端有没有回）。
 
 ## 5. 生产态升级（学习态 → 生产态的四个替换点）
 

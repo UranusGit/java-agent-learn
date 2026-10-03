@@ -107,7 +107,9 @@ curl -s -D - -o /dev/null -X POST "http://localhost:8081/demo03/mcp" \
 # Mcp-Session-Id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
 ```
 
-失败排查：404 → 依赖没加或 `mcp-endpoint` 拼错（grep yaml 里 `demo03/mcp`）；连接被拒 → 应用没起（查 8081）。
+#### 失败排查
+
+404 → 依赖没加或 `mcp-endpoint` 拼错（grep yaml 里 `demo03/mcp`）；连接被拒 → 应用没起（查 8081）。
 
 ### 步骤 2：第一个自研工具上线（订单查询）
 
@@ -278,7 +280,9 @@ curl -s -X POST "http://localhost:8081/demo03/mcp" \
 # {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"orderId\":\"ORD-001\",\"amount\":199.00,\"status\":\"已发货\",\"trackingNo\":\"SF1234567890\"}"}],"isError":false}}
 ```
 
-失败排查：`tools/list` 里没有 queryOrder → 漏了 `McpServerConfig` 的 Provider Bean（`@Component + @Tool` 不会自动注册，附录 05-01 §3）；202 或清单异常 → 会话 ID 没带上（`Mcp-Session-Id: $SID` 头）。
+#### 失败排查
+
+`tools/list` 里没有 queryOrder → 漏了 `McpServerConfig` 的 Provider Bean（`@Component + @Tool` 不会自动注册，附录 05-01 §3）；202 或清单异常 → 会话 ID 没带上（`Mcp-Session-Id: $SID` 头）。
 
 ### 步骤 3：铺满业务工具（工单 + 审批，同构复制）
 
@@ -520,7 +524,9 @@ curl -s -X POST "http://localhost:8081/demo03/mcp" \
 # {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"ticketId\":\"TK-1001\",\"customerId\":\"C-100\",\"description\":\"商品屏幕碎裂\",\"type\":\"维修\",\"status\":\"OPEN\",\"createdAt\":\"2026-09-06T08:30:00Z\"}"}],"isError":false}}
 ```
 
-失败排查：清单缺新工具 → `toolObjects(...)` 漏加参数（重启后才生效，Provider Bean 在启动时扫描）；调用报参数错 → `arguments` 键名与 `@ToolParam` 描述的方法参数名不一致。
+#### 失败排查
+
+清单缺新工具 → `toolObjects(...)` 漏加参数（重启后才生效，Provider Bean 在启动时扫描）；调用报参数错 → `arguments` 键名与 `@ToolParam` 描述的方法参数名不一致。
 
 ### 步骤 4：第一道防线——API Key 认证 + 白名单（自建工具入册统一视图）
 
@@ -903,7 +909,9 @@ curl -s http://localhost:8081/demo03/tools | jq -c '[.[] | select(.serverName ==
 # ["enterprise-business-tools.queryOrder","enterprise-business-tools.createTicket","enterprise-business-tools.queryTicket","enterprise-business-tools.submitApproval"]
 ```
 
-失败排查：启动报 ambiguous mapping → 旧 `ToolGatewayController` 的 `/call` 没删（映射冲突）；探针 ④ 拿不到 199.00 → `ToolDiscoveryService` 的 `registerLocal` 没执行（回查 `McpServerConfig` 整类替换是否落盘）。
+#### 失败排查
+
+启动报 ambiguous mapping → 旧 `ToolGatewayController` 的 `/call` 没删（映射冲突）；探针 ④ 拿不到 199.00 → `ToolDiscoveryService` 的 `registerLocal` 没执行（回查 `McpServerConfig` 整类替换是否落盘）。
 
 ### 步骤 5：第二道防线——注入检测与高危金额阈值
 
@@ -1122,7 +1130,9 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo03/t
 # 预期输出：200
 ```
 
-失败排查：注入漏检 → 正则未覆盖该变形（简化版仅第一道防线，生产走参数化查询）；金额校验没触发 → 高危判断写成了短名 `tool.name()` 而非 `globalId()`；白名单外直接 500 → Controller 没 catch `SecurityException`。
+#### 失败排查
+
+注入漏检 → 正则未覆盖该变形（简化版仅第一道防线，生产走参数化查询）；金额校验没触发 → 高危判断写成了短名 `tool.name()` 而非 `globalId()`；白名单外直接 500 → Controller 没 catch `SecurityException`。
 
 ### 步骤 6：第三道防线——自研熔断与降级（ResilientToolRouter 接替 ToolRouter）
 
@@ -1494,7 +1504,9 @@ curl -s -X POST "http://localhost:8081/demo03/tools/call" \
 # 预期输出：1
 ```
 
-失败排查：① 一直不出现 degraded → 熔断器没接上（`ResilientToolRouter` 是否整类落盘、Controller 是否已注入容错版）；② 全部请求 500 → `pool.get` 的 `IllegalStateException` 未被兜住（降级 catch 漏了）；③ 其他 Server 被拖垮 → 熔断器没按 serverName 隔离（核 `getOrCreate` 键）。
+#### 失败排查
+
+① 一直不出现 degraded → 熔断器没接上（`ResilientToolRouter` 是否整类落盘、Controller 是否已注入容错版）；② 全部请求 500 → `pool.get` 的 `IllegalStateException` 未被兜住（降级 catch 漏了）；③ 其他 Server 被拖垮 → 熔断器没按 serverName 隔离（核 `getOrCreate` 键）。
 
 ### 步骤 7：多模型策略——成本优先（策略框架 + 可观察出口）
 
@@ -1696,7 +1708,9 @@ curl -s -G "http://localhost:8081/demo03/strategy/model" \
 # 预期输出：{"strategy":"cost-first","model":"claude-sonnet-4"}（无查询/创建/提交关键词 → 兜底强模型）
 ```
 
-失败排查：策略没注册 → 实现类漏 `@Component`（`StrategySelector` 靠注入 `List<ToolSupplyStrategy>` 收集）；启动报重复键 → 两个策略 `name()` 重名（`toMap` 不允许重复键）。
+#### 失败排查
+
+策略没注册 → 实现类漏 `@Component`（`StrategySelector` 靠注入 `List<ToolSupplyStrategy>` 收集）；启动报重复键 → 两个策略 `name()` 重名（`toMap` 不允许重复键）。
 
 ### 步骤 8：第二策略——质量优先（零改动接入）
 
@@ -1762,7 +1776,9 @@ curl -s -G "http://localhost:8081/demo03/strategy/model" \
 # 预期输出：{"strategy":"no-such-strategy","model":"deepseek-v3"}（model 来自回退的 cost-first）
 ```
 
-失败排查：strategy 传 quality-first 仍返回 deepseek-v3 → 新类没重启生效或漏 `@Component`（策略未被收集，`getOrDefault` 落到回退策略）。
+#### 失败排查
+
+strategy 传 quality-first 仍返回 deepseek-v3 → 新类没重启生效或漏 `@Component`（策略未被收集，`getOrDefault` 落到回退策略）。
 
 ---
 
@@ -1857,7 +1873,9 @@ sequenceDiagram
 | 3 | 重启网关重跑步骤 3 四工具清单 + 步骤 4 探针 ① | 四工具仍在、401 仍生效（Provider Bean 与认证均随启动稳定重建；内存 Agent 表重新预置） |
 | 4 | 双策略对同一工具各选一次模型 | cost-first 与 quality-first 输出符合各自分支（步骤 7/8 断言） |
 
-失败排查：①端到端断在中间某环 → 按环节回查对应步骤排查项；②重启后 401 变 500 → `AgentAuthService` 未被扫描（包是否在 `demo.demo03` 下）。
+#### 失败排查
+
+①端到端断在中间某环 → 按环节回查对应步骤排查项；②重启后 401 变 500 → `AgentAuthService` 未被扫描（包是否在 `demo.demo03` 下）。
 
 ### 8.2 验收与已知痛点
 

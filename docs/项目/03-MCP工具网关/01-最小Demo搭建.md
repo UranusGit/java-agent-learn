@@ -188,7 +188,9 @@ curl http://localhost:8081/actuator/health
 # {"status":"UP"}
 ```
 
-失败排查：`Connection refused` → npx 没跑起来（先 `node --version`；首次运行 npx 要下载包，耐心等）；配置不生效（端口 8080）→ `active: demo03` 与文件名 `application-demo03.yaml` 是否逐字一致。
+#### 失败排查
+
+`Connection refused` → npx 没跑起来（先 `node --version`；首次运行 npx 要下载包，耐心等）；配置不生效（端口 8080）→ `active: demo03` 与文件名 `application-demo03.yaml` 是否逐字一致。
 
 这一步背后发生的事（`spring-ai-starter-mcp-client` 自动配置完成，无需你写一行客户端代码）：
 
@@ -329,7 +331,9 @@ mvn spring-boot:run | grep "工具注册中心已刷新"
 # ... INFO ... GatewayInitializer - 工具注册中心已刷新，共 11 个工具
 ```
 
-失败排查：日志行不出现 → ①`GatewayInitializer` 没被扫到（启动类是否在 `demo.demo03` 包根）；②抛异常 → `listTools()` 签名写错（核对 `ListToolsResult` 解包写法，附录 05-01 §2.2）。
+#### 失败排查
+
+日志行不出现 → ①`GatewayInitializer` 没被扫到（启动类是否在 `demo.demo03` 包根）；②抛异常 → `listTools()` 签名写错（核对 `ListToolsResult` 解包写法，附录 05-01 §2.2）。
 
 ---
 
@@ -394,7 +398,9 @@ curl -s "http://localhost:8081/demo03/tools/search?keyword=read"
 # 预期输出：只含名字或描述里带 read 的工具（read_file / read_multiple_files），单元素 JSON 数组
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在包根）或路由漏了 `/demo03` 前缀；空数组 `[]` → 步骤 2 的 refresh 没执行（回看启动日志"已刷新"行）。
+#### 失败排查
+
+404 → Controller 没被扫到（启动类是否在包根）或路由漏了 `/demo03` 前缀；空数组 `[]` → 步骤 2 的 refresh 没执行（回看启动日志"已刷新"行）。
 
 ---
 
@@ -621,7 +627,9 @@ curl -s -X POST http://localhost:8081/demo03/tools/call \
 # {"toolName":"nope","success":false,"content":null,"errorMessage":"工具不存在：nope","fix":"GET /demo03/tools 查看工具清单","durationMs":0}
 ```
 
-失败排查：第一条 `success=false` 且 error 含异常信息 → Server 没起来（回看启动日志 initialize 行）或路径越界（read_file 只能读 `/tmp/mcp-workspace` 内文件，Server 安全限制）；响应 500 → `callTool` 签名写错（必须 `new CallToolRequest(name, args)`，附录 05-01 §2.2）。
+#### 失败排查
+
+第一条 `success=false` 且 error 含异常信息 → Server 没起来（回看启动日志 initialize 行）或路径越界（read_file 只能读 `/tmp/mcp-workspace` 内文件，Server 安全限制）；响应 500 → `callTool` 签名写错（必须 `new CallToolRequest(name, args)`，附录 05-01 §2.2）。
 
 这一步的完整调用链路：
 

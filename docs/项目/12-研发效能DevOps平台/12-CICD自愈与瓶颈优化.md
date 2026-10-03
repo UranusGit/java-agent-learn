@@ -265,7 +265,9 @@ curl -s "http://localhost:8081/demo12/healing/drill/outcomes"
 # {"flaky-test:OrderService#place":[{"buildId":9001,"signature":"flaky-test:OrderService#place","outcome":"FAILED","detail":"演练注入：构建失败","at":"..."}, ...]}
 ```
 
-失败排查：①stats 返回全 0→签名 URL 未编码（`#` 必须写 `%23`，否则被当锚点截断）；②台账只有 1 条→for 循环没跑满 5 次（`buildId` 递增可见即成功）；③404→路由前缀不是 `/demo12/healing`（对照 `@RequestMapping`）。
+#### 失败排查
+
+①stats 返回全 0→签名 URL 未编码（`#` 必须写 `%23`，否则被当锚点截断）；②台账只有 1 条→for 循环没跑满 5 次（`buildId` 递增可见即成功）；③404→路由前缀不是 `/demo12/healing`（对照 `@RequestMapping`）。
 
 ### 步骤 2：HealingPolicy 分级策略（含预算/熔断常量）
 
@@ -415,7 +417,9 @@ curl -s "http://localhost:8081/demo12/healing/drill/policy/deploy:Gateway%23roll
 # {"action":"ROLLBACK","reason":"策略表命中","automatic":false}
 ```
 
-失败排查：①① 的 reason 里 flaky 率不是 0%→台账没清（重启应用后重跑步骤 1 注入）；②③ 仍 automatic=true→`decide` 的 automatic 判定漏了 ROLLBACK 分支（对照 `configured == RETRY_FLAKY || configured == SWAP_RUNNER`）；④400→`PolicyRequest.action` 拼写不在枚举内（五个值逐字对照）。
+#### 失败排查
+
+①① 的 reason 里 flaky 率不是 0%→台账没清（重启应用后重跑步骤 1 注入）；②③ 仍 automatic=true→`decide` 的 automatic 判定漏了 ROLLBACK 分支（对照 `configured == RETRY_FLAKY || configured == SWAP_RUNNER`）；④400→`PolicyRequest.action` 拼写不在枚举内（五个值逐字对照）。
 
 ### 步骤 3：SelfHealingService 自愈编排（熔断 → 预算 → 分级执行 → 审计回填）
 
@@ -598,7 +602,9 @@ curl -s -X POST "http://localhost:8081/demo12/healing/heal" \
 # {"buildId":"9023","outcome":"ESCALATED"}
 ```
 
-失败排查：①非熔断→台账连败计数没到 3（重跑步骤 1 注入 5 次或检查 `consecutiveFailures` 的窗口循环）；②自动动作没留痕→`HEAL|` 日志行没打（`executeAuto` 的 slf4j 调用被删）；③预算不生效→`buildBudget` 未按 buildId 隔离或 `MAX_HEALS_PER_BUILD` 常量被改；④ROLLBACK 被执行→步骤 2 `decide` 的 automatic 判定漏分支（回看步骤 2 验证③）。
+#### 失败排查
+
+①非熔断→台账连败计数没到 3（重跑步骤 1 注入 5 次或检查 `consecutiveFailures` 的窗口循环）；②自动动作没留痕→`HEAL|` 日志行没打（`executeAuto` 的 slf4j 调用被删）；③预算不生效→`buildBudget` 未按 buildId 隔离或 `MAX_HEALS_PER_BUILD` 常量被改；④ROLLBACK 被执行→步骤 2 `decide` 的 automatic 判定漏分支（回看步骤 2 验证③）。
 
 ### 步骤 4：TraceCorrelator 三源根因关联（ci 聚类 + graph 影响面，HTTP 自环）
 
@@ -775,7 +781,9 @@ curl -s "http://localhost:8081/demo12/healing/correlate/no-such-repo/9001?signat
 # {"signature":"unknown:Foo#bar","correlatedClusters":[...],"impactedMethods":[],"impactedTests":[],"riskScore":0}
 ```
 
-失败排查：①自环 404→04/10 篇对应演练数据没先注入（`drill/cluster/9001` 与 `/graph/core/impact` 分别手打确认）；②卡死→自环没包 `boundedElastic`（WebFlux EventLoop 被阻塞）；③impact 恒空→`changedMethodOf` 抽取的方法名与图谱锚点不一致（10 篇 `/callers` 先手验锚点拼写）。
+#### 失败排查
+
+①自环 404→04/10 篇对应演练数据没先注入（`drill/cluster/9001` 与 `/graph/core/impact` 分别手打确认）；②卡死→自环没包 `boundedElastic`（WebFlux EventLoop 被阻塞）；③impact 恒空→`changedMethodOf` 抽取的方法名与图谱锚点不一致（10 篇 `/callers` 先手验锚点拼写）。
 
 ### 步骤 5：BottleneckAnalyzer 瓶颈分析（关键路径纯函数 + LLM 建议表述）
 
@@ -1004,7 +1012,9 @@ curl -s "http://localhost:8081/demo12/healing/drill/analyze/9022"
 # {"criticalPath":[{"step":"test","minutes":8},{"step":"build","minutes":4}],"totalMinutes":12,"suggestions":["各 step 均 ≤10 分钟，无显著瓶颈；如需进一步压缩，考虑相邻 step 并行"]}
 ```
 
-失败排查：①suggestions 为空数组→timing 没注入成功（重跑 ① 看 `recorded`）；②建议里数字与测量不符→`drillSuggestions` 的 `worst.minutes() * 3 / 4` 被改（整型除法截断是设计行为，42*3/4=31）。
+#### 失败排查
+
+①suggestions 为空数组→timing 没注入成功（重跑 ① 看 `recorded`）；②建议里数字与测量不符→`drillSuggestions` 的 `worst.minutes() * 3 / 4` 被改（整型除法截断是设计行为，42*3/4=31）。
 
 ### 步骤 6：验收矩阵与全篇回归
 
@@ -1030,7 +1040,9 @@ curl -s "http://localhost:8081/demo12/healing/drill/analyze/9022"
 
 **全篇回归**（重启应用 → 按 04 篇注入 9001 构建日志、10 篇 seed 样例图 → 重跑步骤 1→5 全部验证 curl）：全链 PASS 后本篇收官；HEALED 流水回填后同签名再失败会走自动路径（步骤 3 验证③）——这是统计闭环的活体证明。
 
-失败排查：①回归时熔断误触发→台账是进程内存量但重启后应清零（未清=模拟器/演练端点在启动时自动注入，检查是否有 @PostConstruct 残留）；②impact 恒空→10 篇 seed 没跑（`/graph/core/stats` 应 >0）；③建议不引用数字→`drillSuggestions` 模板被改写（对照字面模板逐字核对）。
+#### 失败排查
+
+①回归时熔断误触发→台账是进程内存量但重启后应清零（未清=模拟器/演练端点在启动时自动注入，检查是否有 @PostConstruct 残留）；②impact 恒空→10 篇 seed 没跑（`/graph/core/stats` 应 >0）；③建议不引用数字→`drillSuggestions` 模板被改写（对照字面模板逐字核对）。
 
 ## 4. 生产态升级（学习态不落地）
 

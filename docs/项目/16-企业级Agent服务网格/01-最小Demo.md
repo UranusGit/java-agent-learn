@@ -112,7 +112,9 @@ public class LlmProxyHandler {
 | 3 | ≤10 QPS 平稳请求 | 正常 200 透传，无 `Header 透传缺 Authorization` 类报错（上游仍能识别调用方） |
 | 4 | 直连 vs 走 Sidecar 各 100 次计时 | Sidecar 引入增量延迟 ≤5ms |
 
-失败排查：①改 base-url 后不通→`Authorization` 头未透传（转发时未拷贝请求 Header）；②限流不生效即全放行→桶算法窗口重置逻辑有误（检查 `tryAcquire` 的 refill）；③计时超 5ms→每请求新建上游连接（应复用 `WebClient` 连接池）。
+#### 失败排查
+
+①改 base-url 后不通→`Authorization` 头未透传（转发时未拷贝请求 Header）；②限流不生效即全放行→桶算法窗口重置逻辑有误（检查 `tryAcquire` 的 refill）；③计时超 5ms→每请求新建上游连接（应复用 `WebClient` 连接池）。
 
 ### 三.2 端到端 curl（零改造接管 + 本地遥测）
 
@@ -181,7 +183,9 @@ mvn spring-boot:run -Dspring-boot.run.profiles=mesh
 | 1 | 正常接入下 `bypass=false` | 调用走 Sidecar（遥测有记录） |
 | 2 | `kill` Sidecar 进程且 `bypass=true` | Agent 仍可直连上游获得响应（治理降级不中断业务） |
 
-失败排查：①bypass=true 且 Sidecar 存活时仍被接管→开关未在代理转发逻辑判断（应静默直连不劫持）；②bypass 后连不上→Agent 的 `base-url` 仍指向已死的 15001（bypass 需 Agent 侧回退到直连地址）。
+#### 失败排查
+
+①bypass=true 且 Sidecar 存活时仍被接管→开关未在代理转发逻辑判断（应静默直连不劫持）；②bypass 后连不上→Agent 的 `base-url` 仍指向已死的 15001（bypass 需 Agent 侧回退到直连地址）。
 
 ## 五、全篇回归验证
 

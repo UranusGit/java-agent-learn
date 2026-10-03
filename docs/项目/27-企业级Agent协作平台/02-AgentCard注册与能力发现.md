@@ -59,7 +59,9 @@ void sweepOffline() {
 | 3 | 更新能力后查询 | 返回新版本 Card（version+1，能力变更可追溯） |
 | 4 | 停止心跳超过 `OFFLINE_AFTER_MS` 后触发 sweep | 状态转 OFFLINE，不再出现在发现结果 |
 
-失败排查：①取消后仍被发现→状态未落 OFFLINE 或发现查询未过滤 status；②心跳超时不下线→sweep 未周期性触发或比较用的是活跃时间而非最后心跳时间；③版本不变→更新未自增 `version`。
+#### 失败排查
+
+①取消后仍被发现→状态未落 OFFLINE 或发现查询未过滤 status；②心跳超时不下线→sweep 未周期性触发或比较用的是活跃时间而非最后心跳时间；③版本不变→更新未自增 `version`。
 
 ## 三、能力发现两级匹配
 
@@ -96,7 +98,9 @@ public List<AgentCard> discover(String need) {
 | 3 | 语义查询返回列表 | 按相似度降序，limit=3，只含 status=ACTIVE |
 | 4 | 对比精确 vs 语义两路 | 精确优先：能力名一致时不依赖 embedding 判定 |
 
-失败排查：①精确命中还走语义→未 `if (!exact.isEmpty()) return exact;`；②"出报表"查不到→embedding 相似度阈值/维度配置问题或 description 未参与嵌入；③语义结果含 OFFLINE→语义分支漏过滤 status。
+#### 失败排查
+
+①精确命中还走语义→未 `if (!exact.isEmpty()) return exact;`；②"出报表"查不到→embedding 相似度阈值/维度配置问题或 description 未参与嵌入；③语义结果含 OFFLINE→语义分支漏过滤 status。
 
 ## 四、全篇回归验证
 

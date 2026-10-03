@@ -164,7 +164,9 @@ Started ApplicationDemo13 in 2.3 seconds
 Netty started on port 8081
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo13` 与文件名 `application-demo13.yaml` 是否逐字一致。
+#### 失败排查
+
+端口还是 8080 → profile 没生效，检查 `active: demo13` 与文件名 `application-demo13.yaml` 是否逐字一致。
 
 ---
 
@@ -247,7 +249,9 @@ curl -s http://localhost:8081/actuator/beans | grep -o 'orderTools\|orderReposit
 # orderTools
 ```
 
-失败排查：grep 无输出 → Bean 没被扫到（启动类是否在 `demo.demo13` 包根；`runtime/chat/tools`、`repository` 目录名与包名是否逐字一致）。
+#### 失败排查
+
+grep 无输出 → Bean 没被扫到（启动类是否在 `demo.demo13` 包根；`runtime/chat/tools`、`repository` 目录名与包名是否逐字一致）。
 
 ---
 
@@ -306,7 +310,9 @@ curl -s http://localhost:8081/actuator/beans | grep -o 'chatMemory\|chatClient' 
 # chatMemory
 ```
 
-失败排查：grep 无 chatClient → `ChatClient.Builder` 注入失败（spring-ai-starter-model-openai 依赖或 yaml 的 `spring.ai.openai.*` 段缺失，启动日志会有明确报错）。
+#### 失败排查
+
+grep 无 chatClient → `ChatClient.Builder` 注入失败（spring-ai-starter-model-openai 依赖或 yaml 的 `spring.ai.openai.*` 段缺失，启动日志会有明确报错）。
 
 ---
 
@@ -385,7 +391,9 @@ curl -s -X POST "http://localhost:8081/demo13/chat" \
 # 订单 ORD-001 的金额是 199.0 元，目前状态为"已发货"。
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo13` 包根）；回答里没有金额 → 模型没触发工具（确认 `/actuator/beans` 里有 chatClient，且 `defaultToolCallbacks` 已挂；观察日志中的工具调用记录）。
+#### 失败排查
+
+404 → Controller 没被扫到（启动类是否在 `demo.demo13` 包根）；回答里没有金额 → 模型没触发工具（确认 `/actuator/beans` 里有 chatClient，且 `defaultToolCallbacks` 已挂；观察日志中的工具调用记录）。
 
 ---
 
@@ -488,7 +496,9 @@ curl -N -X POST "http://localhost:8081/demo13/chat/stream" \
 # data:状态。
 ```
 
-失败排查：答不出状态 → sessionId 与步骤 4 的 `s1` 不一致（记忆按会话键隔离，换键即失忆）；不是 SSE 多段而是一次整段 → `produces` 漏了 `TEXT_EVENT_STREAM_VALUE`，或 curl 没加 `-N`（禁缓冲）。
+#### 失败排查
+
+答不出状态 → sessionId 与步骤 4 的 `s1` 不一致（记忆按会话键隔离，换键即失忆）；不是 SSE 多段而是一次整段 → `produces` 漏了 `TEXT_EVENT_STREAM_VALUE`，或 curl 没加 `-N`（禁缓冲）。
 
 ---
 
@@ -521,7 +531,9 @@ curl -s -X POST "http://localhost:8081/demo13/chat" \
 - [ ] `grep -rn "@Test\|junit" src/` 零命中（验证只走 curl / grep 日志 / actuator 三出口）
 - [ ] 所有 `@RestController` 类名以 `Controller` 结尾、业务类以 `Service` 结尾、装配类以 `Config` 结尾；端点带 `/demo13` 前缀
 
-失败排查：回归 500 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 3 装配）；`/actuator/beans` 404 → pom 缺 actuator 端点暴露配置（boot 4.1 默认仅 health，验证用可临时加 `management.endpoints.web.exposure.include: beans` 到 `application-demo13.yaml`，收口后删除）。
+#### 失败排查
+
+回归 500 且日志有 `NoSuchBeanDefinitionException` → 某注入无实现 Bean（回查步骤 3 装配）；`/actuator/beans` 404 → pom 缺 actuator 端点暴露配置（boot 4.1 默认仅 health，验证用可临时加 `management.endpoints.web.exposure.include: beans` 到 `application-demo13.yaml`，收口后删除）。
 
 ---
 

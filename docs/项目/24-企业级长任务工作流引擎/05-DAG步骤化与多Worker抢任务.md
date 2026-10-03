@@ -65,7 +65,9 @@ mvn test -Dtest=DagScheduleTest        # 按 §二 代码手写 4 步 DAG 并行
 | 3 | 检查 `write` 执行时机 | 仅在 `clean` 完成后执行，整条依赖链严格拓扑序 |
 | 4 | 一轮轮推进直到 DAG 完成 | `Flux` 终止，全部步骤 `StepResult` 就绪 |
 
-失败排查：①无依赖步骤串行→`flatMap` 未给 `parallelism(ctx.workerCount())` 或 workerCount=1；②下游提前执行→`markDone` 未在某步完成后正确解锁（依赖表读取错误/重复完成同一解锁）；③出现死锁不终止→`repeatWhen` 的信号触发条件错误（`markDone` 后未发"可推进"信号）。
+#### 失败排查
+
+①无依赖步骤串行→`flatMap` 未给 `parallelism(ctx.workerCount())` 或 workerCount=1；②下游提前执行→`markDone` 未在某步完成后正确解锁（依赖表读取错误/重复完成同一解锁）；③出现死锁不终止→`repeatWhen` 的信号触发条件错误（`markDone` 后未发"可推进"信号）。
 
 ## 三、多 Worker 抢任务（水平扩展）
 
@@ -107,7 +109,9 @@ mvn test -Dtest=WorkerStealTest        # 按 §三 手写领取唯一性/崩溃�
 | 3 | 模拟 Worker 崩溃（步骤已领取未完成） | 步骤回到未完成，被其他 Worker **幂等重拾**（复用 03） |
 | 4 | 多 Worker 并发累加 `RunContext` 预算 | 预算计数原子正确，无漏加/多（04 三层预算仍有效） |
 
-失败排查：①一步被多 Worker 领取→`RPOPLPUSH` 非原子或丢失事务语义；②崩溃步骤无人重拾→步骤未归还就绪队列/未标记孤儿，超时回收逻辑缺失；③预算漏加→`RunContext` 计数器非原子（用了普通 `int` 而非原子/Redis 原子命令）。
+#### 失败排查
+
+①一步被多 Worker 领取→`RPOPLPUSH` 非原子或丢失事务语义；②崩溃步骤无人重拾→步骤未归还就绪队列/未标记孤儿，超时回收逻辑缺失；③预算漏加→`RunContext` 计数器非原子（用了普通 `int` 而非原子/Redis 原子命令）。
 
 ## 四、验收
 

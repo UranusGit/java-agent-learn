@@ -126,7 +126,9 @@ DEBUG o.s.ai.mcp.client - Starting MCP client for server: postgres
 DEBUG o.s.ai.mcp.client - Starting MCP client for server: github
 ```
 
-失败排查：日志里只有 filesystem → `mcp-servers.json` 没整文件替换成功（核对三个键都在）。
+#### 失败排查
+
+日志里只有 filesystem → `mcp-servers.json` 没整文件替换成功（核对三个键都在）。
 
 ### 步骤 2：gateway 配置与属性绑定
 
@@ -232,7 +234,9 @@ curl -s http://localhost:8081/actuator/health | head -c 200
 # {"components":{"mcpPool":...（步骤 4 才有 mcpPool，此刻可能只有 ping/db 等内置组件）},"status":"UP"...
 ```
 
-失败排查：`grep -c gateway` 为 0 → `GatewayConfig` 没被扫描到（启动类是否在 `demo.demo03` 包根）；启动直接报 `ConfigurationPropertiesBindException` → yaml 里 audit 值类型写错（`max-result-length` 必须是整数）。
+#### 失败排查
+
+`grep -c gateway` 为 0 → `GatewayConfig` 没被扫描到（启动类是否在 `demo.demo03` 包根）；启动直接报 `ConfigurationPropertiesBindException` → yaml 里 audit 值类型写错（`max-result-length` 必须是整数）。
 
 ### 步骤 3：连接池注册闭环（三个类一个主题）
 
@@ -412,7 +416,9 @@ grep "\[pool\]" /tmp/demo03.log
 # [pool] registered MCP server 'github' (3/3)
 ```
 
-失败排查：名字全是 `server-i` → `NamedClientMcpTransport` 注入列表与客户端列表数量不齐（是否混入了非 stdio 传输源；核对 `mcp-servers.json` 三个键都可解析）。
+#### 失败排查
+
+名字全是 `server-i` → `NamedClientMcpTransport` 注入列表与客户端列表数量不齐（是否混入了非 stdio 传输源；核对 `mcp-servers.json` 三个键都可解析）。
 
 ### 步骤 4：连接池健康出口（先让池"看得见"再谈治理）
 
@@ -472,7 +478,9 @@ curl -s http://localhost:8081/actuator/health
 #   "status":"UP"},"diskSpace":{...},"ping":{...},"status":"UP"}
 ```
 
-失败排查：health 里没有 `mcpPool` → 指示器没被扫描（启动类是否在 `demo.demo03` 包根）或 details 为空（启动后 `PoolInitializer` 未执行完，等 `ApplicationReadyEvent` 后再查）；`status` 字段不显示 → `management.endpoint.health.show-details: always` 没配（步骤 2）。
+#### 失败排查
+
+health 里没有 `mcpPool` → 指示器没被扫描（启动类是否在 `demo.demo03` 包根）或 details 为空（启动后 `PoolInitializer` 未执行完，等 `ApplicationReadyEvent` 后再查）；`status` 字段不显示 → `management.endpoint.health.show-details: always` 没配（步骤 2）。
 
 ### 步骤 5：工具动态发现（连接长出工具缓存 + 定时刷新注册中心）
 
@@ -660,7 +668,9 @@ curl -s http://localhost:8081/actuator/health | grep -o '"filesystem":{"failures
 # {"filesystem":{"failures":0,"status":"CONNECTED"}}
 ```
 
-失败排查：`[discovery]` 一条都没有 → `@EnableScheduling` 没加（步骤 5 的 `GatewayConfig` 是否整类替换）；日志有但 health 里工具数看不到 → 本步的 `McpConnection` 整类替换漏做（health 输出还没带 tools 计数则说明指示器版本是步骤 4 的）。
+#### 失败排查
+
+`[discovery]` 一条都没有 → `@EnableScheduling` 没加（步骤 5 的 `GatewayConfig` 是否整类替换）；日志有但 health 里工具数看不到 → 本步的 `McpConnection` 整类替换漏做（health 输出还没带 tools 计数则说明指示器版本是步骤 4 的）。
 
 ### 步骤 6：路由 v1 + 指标 + 审计（一次到位的四个类）
 
@@ -965,7 +975,9 @@ grep -c "\[audit\]" /tmp/demo03.log
 # 预期输出：2（每次调用一条，含失败路径）
 ```
 
-失败排查：`Unknown MCP server` → 工具没被发现（先看 `[discovery]` 日志行是否存在该 Server）；调 404 → Controller 替换后路由是 `/demo03/tools/call`（还打旧路径 `/tools/call` 当然 404）。
+#### 失败排查
+
+`Unknown MCP server` → 工具没被发现（先看 `[discovery]` 日志行是否存在该 Server）；调 404 → Controller 替换后路由是 `/demo03/tools/call`（还打旧路径 `/tools/call` 当然 404）。
 
 ### 步骤 7：健康巡检与故障隔离（30 秒 ping、3 次判死、自动恢复）
 
@@ -1036,7 +1048,9 @@ curl -s -X POST http://localhost:8081/demo03/tools/call \
 #  "errorMessage":"Tool execution failed: MCP server 'postgres' is DISCONNECTED","durationMs":1}
 ```
 
-失败排查：kill 后状态一直 CONNECTED → 巡检没跑（`@EnableScheduling` 是否在步骤 5 已加；`gateway.health-check-interval` 键拼写核对）；隔离没拦住调用 → `isAvailable()` 是否漏改（DEGRADED 必须仍可用、DISCONNECTED 必须拒绝）。
+#### 失败排查
+
+kill 后状态一直 CONNECTED → 巡检没跑（`@EnableScheduling` 是否在步骤 5 已加；`gateway.health-check-interval` 键拼写核对）；隔离没拦住调用 → `isAvailable()` 是否漏改（DEGRADED 必须仍可用、DISCONNECTED 必须拒绝）。
 
 ---
 
@@ -1215,7 +1229,9 @@ graph TB
 | 3 | 连续 10 次混合调用后 `grep -c "\[audit\]"` | 行数增量 = 10（成功失败都审计） |
 | 4 | 抽查 `mcp.tool.duration` 的 TOTAL_TIME/COUNT | 均值 < 200ms（本地 stdio 口径） |
 
-失败排查：①重启后工具清单空 → 首轮发现周期未跑（看 `[discovery]` 行，@EnableScheduling 核对）；②审计计数不齐 → 日志文件重定向是否失效（重启后 `/tmp/demo03.log` 被 `>` 覆盖，计数要按本次启动后的增量算）。
+#### 失败排查
+
+①重启后工具清单空 → 首轮发现周期未跑（看 `[discovery]` 行，@EnableScheduling 核对）；②审计计数不齐 → 日志文件重定向是否失效（重启后 `/tmp/demo03.log` 被 `>` 覆盖，计数要按本次启动后的增量算）。
 
 **人工核对清单**（验收前过一遍，违反任意一条即回改）：
 

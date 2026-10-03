@@ -743,7 +743,9 @@ Prompt 更新生效: travel-main-system v1
 Prompt 更新生效: general-main-system v1
 ```
 
-失败排查：②无 CP-v3 → 同步未发生（启动日志查"Prompt 全量同步"；`@EnableScheduling` 是否在 `ChatSchedulingConfig` 上、`refresh` 是否 public）或 promptId 与 `resolve` 拼键（`travel` + `-` + `main-system`）不一致；①404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）。
+#### 失败排查
+
+②无 CP-v3 → 同步未发生（启动日志查"Prompt 全量同步"；`@EnableScheduling` 是否在 `ChatSchedulingConfig` 上、`refresh` 是否 public）或 promptId 与 `resolve` 拼键（`travel` + `-` + `main-system`）不一致；①404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）。
 
 ---
 
@@ -1051,7 +1053,9 @@ curl -X POST http://localhost:8081/demo05/controlplane/prompts/general-main-syst
 # 预期：versionNo=2；再 publish 后 GET /published 显示 versionNo=2 的新内容
 ```
 
-失败排查：② 返回 404 → Controller 未被扫描（启动类在 `demo.demo05` 包根）；`versionNo` 不递增 → `versionSeqByPrompt` 的 `computeIfAbsent` 键不是 promptId；① 仍有 CP-v3 → 内置数据源没删干净（`PromptService` 是否整类替换）。
+#### 失败排查
+
+② 返回 404 → Controller 未被扫描（启动类在 `demo.demo05` 包根）；`versionNo` 不递增 → `versionSeqByPrompt` 的 `computeIfAbsent` 键不是 promptId；① 仍有 CP-v3 → 内置数据源没删干净（`PromptService` 是否整类替换）。
 
 ### 步骤 3：状态机与审计——把"谁能发布"管起来
 
@@ -1283,7 +1287,9 @@ curl http://localhost:8081/demo05/controlplane/prompts/audit
 [{"id":1,"versionId":"…v3的id…","actor":"op-zhangsan","action":"submit","diff":"","at":"2026-09-05T10:05:00.123456"},{"id":2,"versionId":"…v3的id…","actor":"op-lisi","action":"publish","diff":"","at":"2026-09-05T10:05:30.654321"}]
 ```
 
-失败排查：② 竟成功 → 状态机校验缺失（检查 `transition` 的 from 匹配）；audit 为空 → `updateStatus` 的审计参数没用新签名（旧 2 参方法残留）；④ 编译错误 → `listChanges` 返回类型或 `List.copyOf(auditLog)` 漏写。
+#### 失败排查
+
+② 竟成功 → 状态机校验缺失（检查 `transition` 的 from 匹配）；audit 为空 → `updateStatus` 的审计参数没用新签名（旧 2 参方法残留）；④ 编译错误 → `listChanges` 返回类型或 `List.copyOf(auditLog)` 漏写。
 
 ### 步骤 4：审批全流程贯通（纯验证，无新代码）
 
@@ -1341,7 +1347,9 @@ curl http://localhost:8081/demo05/controlplane/prompts/audit
 | 3 | 审计完整 | 每次状态变更都有 actor+时间；步骤 2 的直发（无状态机时期）不在账上 |
 | 4 | 版本号独立递增 | travel-main-system 与 general-main-system 各自从 1 计数，互不干扰 |
 
-失败排查：② 不生效 → `merge` 的版本比对条件写反（`>` 写成 `<`）或 `@Scheduled` 未跑；⑤ 切不回 → `setCurrentVersion` 指针未生效或 `findPreviousPublished` 排除条件写错；⑥ 缺 rollback 记录 → `rollback` 两段式的 `transition` 调用漏了。
+#### 失败排查
+
+② 不生效 → `merge` 的版本比对条件写反（`>` 写成 `<`）或 `@Scheduled` 未跑；⑤ 切不回 → `setCurrentVersion` 指针未生效或 `findPreviousPublished` 排除条件写错；⑥ 缺 rollback 记录 → `rollback` 两段式的 `transition` 调用漏了。
 
 ---
 
@@ -1488,7 +1496,9 @@ curl http://localhost:8081/demo05/controlplane/prompts/experiments
 # 预期：空数组 []（读取侧过滤，数据未删除）
 ```
 
-失败排查：① 报"实验已存在" → 同 id 重复创建（幂等由调用方保证，换 id）；② 为空 → `active()` 的 `status` 过滤条件写错；③ 编译错误 → controller 没注入 `ExperimentRegistry`（构造器漏改）。
+#### 失败排查
+
+① 报"实验已存在" → 同 id 重复创建（幂等由调用方保证，换 id）；② 为空 → `active()` 的 `status` 过滤条件写错；③ 编译错误 → controller 没注入 `ExperimentRegistry`（构造器漏改）。
 
 **时间表自检（零提前）**：全篇到此为止，`ExperimentBucketService`、`PromptResolver` 的 3 参 `resolve`、按 userId 分桶的任何代码——0 命中。Experiment 的 `bucketRules` 只被**登记、下发、按 active 过滤**，从未被消费。
 
@@ -1739,7 +1749,9 @@ curl -s -N --max-time 2 http://localhost:8081/demo05/controlplane/policies/strea
 # ④ 应用日志：无"路由策略更新生效"——网关尚未订阅，广播空转（无订阅者也不报错）
 ```
 
-失败排查：① version 不是 1 → 有历史操作未清（`AtomicLong` 从 0 起计数，重启即复位——学习态的约定，生产态落库后不复位）；② `routes` 缺其他助手线 → `commitUpdate` 里 `next` 没从 `current.get()` 起底（丢了合并语义）；③ 收不到 SSE 帧 → produces 没设 `TEXT_EVENT_STREAM` 或 `ServerSentEvent.builder` 包装修漏写；④ 日志报编译错 `PolicyChange cannot find symbol` → `PolicyService`/controller 漏 import `store` 包嵌套类型（写全外层类名 `PolicyStore.PolicyChange`）。
+#### 失败排查
+
+① version 不是 1 → 有历史操作未清（`AtomicLong` 从 0 起计数，重启即复位——学习态的约定，生产态落库后不复位）；② `routes` 缺其他助手线 → `commitUpdate` 里 `next` 没从 `current.get()` 起底（丢了合并语义）；③ 收不到 SSE 帧 → produces 没设 `TEXT_EVENT_STREAM` 或 `ServerSentEvent.builder` 包装修漏写；④ 日志报编译错 `PolicyChange cannot find symbol` → `PolicyService`/controller 漏 import `store` 包嵌套类型（写全外层类名 `PolicyStore.PolicyChange`）。
 
 ### 步骤 7：网关订阅侧——PolicyRouteRefreshService 版本单调
 
@@ -1916,7 +1928,9 @@ curl http://localhost:8081/demo05/controlplane/policies/routes
 # 预期："version":2 —— 与 ③ 的日志版本号一致
 ```
 
-失败排查：② 后无"更新生效"日志 → `PolicyRouteRefreshService` 没注册为 Bean（检查 `@Service` 与包扫描根）或 `subscribe` 的 `@EventListener(ApplicationReadyEvent)` 漏写；版本没递增 → 步骤 6 的 `PolicyService`/`PolicyStore` Bean 未装配；日志报 JSON 反序列化错 → `PolicySnapshot` 字段名与 `PolicyUpdate` 的 JSON 键不一致（`version`/`routes` 逐字核对）。
+#### 失败排查
+
+② 后无"更新生效"日志 → `PolicyRouteRefreshService` 没注册为 Bean（检查 `@Service` 与包扫描根）或 `subscribe` 的 `@EventListener(ApplicationReadyEvent)` 漏写；版本没递增 → 步骤 6 的 `PolicyService`/`PolicyStore` Bean 未装配；日志报 JSON 反序列化错 → `PolicySnapshot` 字段名与 `PolicyUpdate` 的 JSON 键不一致（`version`/`routes` 逐字核对）。
 
 ### 步骤 8：config 域——Pull + 版本号
 
@@ -2130,7 +2144,9 @@ curl -s -w "\n%{http_code}\n" http://localhost:8081/demo05/controlplane/configs/
 #   日志："配置更新生效: travel.rate-limit.per-minute v1"、"配置更新生效: travel.rate-limit.per-minute v2"
 ```
 
-失败排查：版本不递增 → `put` 的 `containsKey` 分支漏读旧 version；④ 返回 200 → `ResponseStatusException` 没抛（null 检查漏写）；⑤ 无日志 → `ConfigResolver` 未注册或 `@Scheduled` 未开（查 `ChatSchedulingConfig`）。
+#### 失败排查
+
+版本不递增 → `put` 的 `containsKey` 分支漏读旧 version；④ 返回 200 → `ResponseStatusException` 没抛（null 检查漏写）；⑤ 无日志 → `ConfigResolver` 未注册或 `@Scheduled` 未开（查 `ChatSchedulingConfig`）。
 
 ### 步骤 9：失联演练与乱序演练（控制面故障不传染数据面）
 
@@ -2259,7 +2275,9 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 # 预期：返回 version=N+1；网关日志"路由策略更新生效: vN+1"
 ```
 
-失败排查：演练一 ④ 对话失败 → 降级分支把异常上抛了（检查 PromptResolver `refresh` 的 `err` 分支只记日志）或开关没生效（重复验证 ② 的 503）；演练一 ③ 无 warn 日志 → `@Scheduled` 未跑（查 `ChatSchedulingConfig`）；演练二 ② 无"拒收"日志 → `PolicyRouteRefreshService` 未订阅或拒收判断用了 `<` 而非 `<=`（v0 < N 本就该被 `<=` 拦下）；演练二 ③ 版本回退 → 拒收分支漏写 `return`（旧推送被当成新推送应用了——ADR-010 防线失效，必须修复后再继续）。
+#### 失败排查
+
+演练一 ④ 对话失败 → 降级分支把异常上抛了（检查 PromptResolver `refresh` 的 `err` 分支只记日志）或开关没生效（重复验证 ② 的 503）；演练一 ③ 无 warn 日志 → `@Scheduled` 未跑（查 `ChatSchedulingConfig`）；演练二 ② 无"拒收"日志 → `PolicyRouteRefreshService` 未订阅或拒收判断用了 `<` 而非 `<=`（v0 < N 本就该被 `<=` 拦下）；演练二 ③ 版本回退 → 拒收分支漏写 `return`（旧推送被当成新推送应用了——ADR-010 防线失效，必须修复后再继续）。
 
 ## 4. 验收标准
 
@@ -2285,7 +2303,9 @@ curl -X PUT http://localhost:8081/demo05/controlplane/policies/routes \
 | 4 | 回滚 Prompt 版本 | <1 分钟内业务侧回到旧提示词（验收项 1） |
 | 5 | 检查端口与部署形态 | 全程仅 8081 一个端口（管理端点与业务端点同进程）；单 jar 单进程单 profile（application-demo05.yaml） |
 
-失败排查：三通道互相拖慢 → 三个消费场景共用了同一个阻塞资源（学习态不应有：跨包客户端全是非阻塞 WebClientAdapter 代理）；演练时业务失败 → 某组件把控制面异常抛给了业务（检查 err 分支只记日志）。
+#### 失败排查
+
+三通道互相拖慢 → 三个消费场景共用了同一个阻塞资源（学习态不应有：跨包客户端全是非阻塞 WebClientAdapter 代理）；演练时业务失败 → 某组件把控制面异常抛给了业务（检查 err 分支只记日志）。
 
 ## 5. 本迭代的 ADR
 

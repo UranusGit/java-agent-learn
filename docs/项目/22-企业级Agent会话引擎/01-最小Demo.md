@@ -82,7 +82,9 @@ public record Token(long id, long ts, String delta) implements AgentEvent {}
 | 2 | 检查 `AgentEvent` 的 `id()/ts()` | 每条事件 id 单调、ts 有值（断线去重与展示节奏的契约字段就绪） |
 | 3 | 对照契约 `sealed interface` | `Op permits UserInput,Interrupt,Shutdown` 与 `AgentEvent permits` 的 11 种实现与 §二 枚举一致，无多余类型 |
 
-失败排查：①事件缺 Tool 序列→契约里少了 `ToolStart/ToolEnd` 类型或 mock 工具未真正被调用；②id 不单调→事件构造未传单调 id。
+#### 失败排查
+
+①事件缺 Tool 序列→契约里少了 `ToolStart/ToolEnd` 类型或 mock 工具未真正被调用；②id 不单调→事件构造未传单调 id。
 
 ## 三、最小 Actor
 
@@ -148,7 +150,9 @@ public class SessionCore {
 | 1 | 运行材料 A | sent ≤513；无 OutOfMemoryError；进程存活 |
 | 2 | 检查 `SessionHandle` 公开成员 | 仅有 `submit()/events()`，无 setter/公开可变字段（编译期验证封装边界） |
 
-失败排查：①sent 超限→队列非有界或 `submit` 写成 drop 语义；②handle 暴露状态→字段 `private final` + record 封装。
+#### 失败排查
+
+①sent 超限→队列非有界或 `submit` 写成 drop 语义；②handle 暴露状态→字段 `private final` + record 封装。
 
 ### 三.2 运行配置与启动（两段式）
 
@@ -201,7 +205,9 @@ flowchart LR
 | 1 | 运行材料 B | 事件计数恰好 100，0 丢失（无界出口不丢块） |
 | 2 | 事件交错性抽查 | 事件按提交顺序到达，id 单调，无乱序 |
 
-失败排查：①事件丢→`Sinks` 用了 `onOverflowDrop`，应改 `onOverflowBuffer`；②乱序→单写者被破坏（存在第二个发射路径）。
+#### 失败排查
+
+①事件丢→`Sinks` 用了 `onOverflowDrop`，应改 `onOverflowBuffer`；②乱序→单写者被破坏（存在第二个发射路径）。
 
 ## 五、全篇回归验证
 
@@ -215,7 +221,9 @@ flowchart LR
 | 2 | 触发一次带工具的 turn | Thought*→ToolStart→ToolEnd→(Token*) 成对序列完整 |
 | 3 | 编译期检查 SessionHandle | 仅有 submit()/events()，无公开可变字段 |
 
-失败排查：任一步 FAIL 按 §二.1/§三.1/§四.1 对应排查项回溯（缺事件类型 / 队列非有界 / 事件丢）。
+#### 失败排查
+
+任一步 FAIL 按 §二.1/§三.1/§四.1 对应排查项回溯（缺事件类型 / 队列非有界 / 事件丢）。
 
 ## 六、本迭代痛点
 

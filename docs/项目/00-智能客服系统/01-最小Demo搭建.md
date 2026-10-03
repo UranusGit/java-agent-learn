@@ -179,7 +179,9 @@ curl http://localhost:8081/actuator/health
 # {"status":"UP"}
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo00` 与文件名 `application-demo00.yaml` 是否逐字一致；health 404 → actuator 依赖没加或没重启应用。
+#### 失败排查
+
+端口还是 8080 → profile 没生效，检查 `active: demo00` 与文件名 `application-demo00.yaml` 是否逐字一致；health 404 → actuator 依赖没加或没重启应用。
 
 ---
 
@@ -298,7 +300,9 @@ curl -X POST "http://localhost:8081/demo00/chat" \
 # 你好，我是电商平台的智能客服助手小智，很高兴为你服务。
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo` 包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export；日志报 `block()/blockFirst()/blockLast() are blocking` → `subscribeOn(Schedulers.boundedElastic())` 那行没抄。
+#### 失败排查
+
+404 → Controller 没被扫到（启动类是否在 `demo.demo` 包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export；日志报 `block()/blockFirst()/blockLast() are blocking` → `subscribeOn(Schedulers.boundedElastic())` 那行没抄。
 
 ---
 
@@ -465,7 +469,9 @@ data:{}
 
 最后一个 `data:{}` 就是 `Done` 事件（record 无字段，序列化为空对象）——前端靠它停打字机。
 
-失败排查：一次性整段返回 → Service 里用了 `call()` 而非 `stream()`；404 → `/chat/stream` 路径笔误或 Controller 未被扫描；没有最后的 `data:{}` → `concatWithValues(new AgentEvent.Done())` 一行漏抄。
+#### 失败排查
+
+一次性整段返回 → Service 里用了 `call()` 而非 `stream()`；404 → `/chat/stream` 路径笔误或 Controller 未被扫描；没有最后的 `data:{}` → `concatWithValues(new AgentEvent.Done())` 一行漏抄。
 
 ---
 
@@ -492,7 +498,9 @@ curl -s -N -X POST "http://localhost:8081/demo00/chat/stream" \
 # 预期输出：≥ 4（≥3 个 delta + 1 个 Done）
 ```
 
-失败排查：8081 被占用 → `lsof -i:8081` 找残留进程 kill 后重启；流式退化（计数 = 1）→ 回查步骤 3 失败排查。
+#### 失败排查
+
+8081 被占用 → `lsof -i:8081` 找残留进程 kill 后重启；流式退化（计数 = 1）→ 回查步骤 3 失败排查。
 
 ## 5. v1 的痛点（演进的真实驱动力）
 

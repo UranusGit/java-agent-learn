@@ -192,7 +192,9 @@ public class Test03 {
 varargs 版 = 汇总: A | B | C
 ```
 
-失败排查：`getT3()` 编译不过 → 你用了两源版（Tuple2 只有 T1/T2），源数决定 Tuple 数；varargs 版的 `parts[i]` 是 `Object` → 直接 `String.join` 会编译错，要 `parts[i] + ""` 或强转（Object[] 是 varargs 版的代价，两源时优先组合函数版）。
+#### 失败排查
+
+`getT3()` 编译不过 → 你用了两源版（Tuple2 只有 T1/T2），源数决定 Tuple 数；varargs 版的 `parts[i]` 是 `Object` → 直接 `String.join` 会编译错，要 `parts[i] + ""` 或强转（Object[] 是 varargs 版的代价，两源时优先组合函数版）。
 
 ## 3. 实验七：任一源空 → 整体空——本系列最安静的一个坑（test03）
 
@@ -203,7 +205,9 @@ d2 为空时 zip 的结果 = null（注意：不是报错，是 null！）
 给 d2 兜底后 = 有值A / 有值B / 无评分
 ```
 
-失败排查：结果不是 null 而是正常拼串 → 你不小心给 `d2` 加了 `defaultIfEmpty`；测试红屏 NPE → 你在 `.map(t -> ...)` 之外又对结果做了 `.length()` 之类操作（null 下游没防护）。
+#### 失败排查
+
+结果不是 null 而是正常拼串 → 你不小心给 `d2` 加了 `defaultIfEmpty`；测试红屏 NPE → 你在 `.map(t -> ...)` 之外又对结果做了 `.length()` 之类操作（null 下游没防护）。
 
 为什么这样设计：zip 的语义是"**等所有源各出**一个值，配成一组"——空 Mono 的完成信号没有值可配，三元组永远凑不齐，zip 只能放弃配对直接完成。它**不是 bug，是语义**；但"查不到评分"这种**合法的空**混进来，结果就是整页数据消失。两条工程纪律：
 
@@ -227,7 +231,9 @@ d2 为空时 zip 的结果 = null（注意：不是报错，是 null！）
 拿到 = 慢源(300ms)，总耗时 = 302ms（≈最慢源）
 ```
 
-失败排查：总耗时接近 410ms → 三段是**串行**了——检查是不是把 zip 写成了 `zipWith` 串在链上多次（`a.zipWith(b).zipWith(c)` 依然是并发的，真正串行的是 02 篇 `concatMap` 那种逐个订阅）。
+#### 失败排查
+
+总耗时接近 410ms → 三段是**串行**了——检查是不是把 zip 写成了 `zipWith` 串在链上多次（`a.zipWith(b).zipWith(c)` 依然是并发的，真正串行的是 02 篇 `concatMap` 那种逐个订阅）。
 
 对比 02 篇的 flatMap：flatMap 是"发者不等待，到货即输出"（多值流，无配对语义）；zip 是"等齐再走"（对齐语义）。**并发拿多份数据、一令都不能少、最后合成一个响应**——这就是 zip 的岗位。
 
@@ -240,7 +246,9 @@ zipWhen = 前值[user-42] + 后值[订单5张（属于 user-42）]
 zipWith = 左 配 右
 ```
 
-失败排查：`zipWhen` 的 Lambda 拿不到前值 → 检查函数签名是 `Function<T, Mono<? extends T2>>`（入参是前值、返回 Mono）；想要"只留后值不要前值" → 那是 `flatMap` 的活（02 篇），zipWhen 的特征恰恰是**两个都留**。
+#### 失败排查
+
+`zipWhen` 的 Lambda 拿不到前值 → 检查函数签名是 `Function<T, Mono<? extends T2>>`（入参是前值、返回 Mono）；想要"只留后值不要前值" → 那是 `flatMap` 的活（02 篇），zipWhen 的特征恰恰是**两个都留**。
 
 三兄弟分工：**zip = 已知的 N 个流对齐**；**zipWhen = 看到前值才能造下一个流，但两个结果都留**；**flatMap = 看到前值造下一个流，只留新流**。`zipWhen` 返回 `Mono<Tuple2<前值,后值>>`——这不是后值本身，类型系统会替你记住（写错直接编译不过）。
 
@@ -261,7 +269,9 @@ zipWith = 左 配 右
 zipWhen 前值为空的结果 = null（null，且上面没打印任何回源日志）
 ```
 
-失败排查：打印了"回源查库执行了" → 你的 `cacheMiss` 不是空 Mono（改成 `Mono.empty()` 再跑）；编译不过 `Mono<String> chain = ...` → 正是 §5 说的返回类型问题，用 `var` 或显式 `Mono<Tuple2<String,String>>`。
+#### 失败排查
+
+打印了"回源查库执行了" → 你的 `cacheMiss` 不是空 Mono（改成 `Mono.empty()` 再跑）；编译不过 `Mono<String> chain = ...` → 正是 §5 说的返回类型问题，用 `var` 或显式 `Mono<Tuple2<String,String>>`。
 
 和实验七同根同源：**空值沿链传播，短路一切下游**。"缓存没有就回源"的直觉写法在响应式里是错的——`zipWhen` 不会替你触发"else 分支"，正确的缓存兜底形态是 `cacheHit.switchIfEmpty(Mono.defer(() -> loadFromDb(id)))`（`switchIfEmpty` 是"空值else"，06 篇展开）。
 
@@ -273,7 +283,9 @@ zipWhen 前值为空的结果 = null（null，且上面没打印任何回源日�
 zip 整体失败，异常 = 风控接口超时
 ```
 
-失败排查：没抛异常拿到了 Tuple → `Mono.error` 写成了 `Mono.just(new IllegalStateException(...))`（那只是"值为一个异常对象"，不是错误信号）。
+#### 失败排查
+
+没抛异常拿到了 Tuple → `Mono.error` 写成了 `Mono.just(new IllegalStateException(...))`（那只是"值为一个异常对象"，不是错误信号）。
 
 三态齐了，zip 的完整行为表：
 

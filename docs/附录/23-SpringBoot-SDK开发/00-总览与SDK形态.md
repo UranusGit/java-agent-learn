@@ -134,7 +134,9 @@ javap -classpath /Volumes/data/software/maven/repository/org/springframework/boo
   org.springframework.boot.autoconfigure.AutoConfiguration
 ```
 
-失败排查：路径里的仓库名以你本机 `settings.xml` 的 `localRepository` 为准（本机是自定义路径，见 01 篇同款命令）；`unzip` 输出为空说明 jar 版本不对——先 `jar tf` 确认版本目录。
+#### 失败排查
+
+路径里的仓库名以你本机 `settings.xml` 的 `localRepository` 为准（本机是自定义路径，见 01 篇同款命令）；`unzip` 输出为空说明 jar 版本不对——先 `jar tf` 确认版本目录。
 
 ## 8. 总结
 

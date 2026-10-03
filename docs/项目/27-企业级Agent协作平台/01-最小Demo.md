@@ -75,7 +75,9 @@ public class CollabMediator {
 | 3 | 参数缺 period 委托 | `MismatchedCapability`，委托被拒 |
 | 4 | 正常委托 | 返回 `DelegationResult.validated(...)`，schema 校验通过 |
 
-失败排查：①有 Agent 查不到→`capabilities()` 集合大小写/格式不匹配；②缺参仍通过→`matches()` 未真正比对 inputSchemas；③返回 schema 校验失败→`expectedSchema()` 与实测结果结构不符。
+#### 失败排查
+
+①有 Agent 查不到→`capabilities()` 集合大小写/格式不匹配；②缺参仍通过→`matches()` 未真正比对 inputSchemas；③返回 schema 校验失败→`expectedSchema()` 与实测结果结构不符。
 
 ## 三、最小版的两处"偷懒"（后续迭代补）
 

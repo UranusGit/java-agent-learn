@@ -300,7 +300,9 @@ curl -s http://localhost:8081/actuator/beans | grep -o 'securityReviewer\|perfor
 #   1 performanceReviewer
 ```
 
-失败排查：计数为 0 → `ReviewAgentConfig` 不在 `demo.demo12.devops` 扫描范围内或 @Configuration 漏了；启动即报 `expected single matching bean but found 5` → RagConfig 的 `@Primary` 没加（02 篇 ReviewAgent 按类型注入歧义）。
+#### 失败排查
+
+计数为 0 → `ReviewAgentConfig` 不在 `demo.demo12.devops` 扫描范围内或 @Configuration 漏了；启动即报 `expected single matching bean but found 5` → RagConfig 的 `@Primary` 没加（02 篇 ReviewAgent 按类型注入歧义）。
 
 ---
 
@@ -495,7 +497,9 @@ curl -s -X POST http://localhost:8081/demo12/review/multi/drill/aggregate \
 #   {"file":"/tmp/demo12-sample-repo/core/src/com/acme/order/OrderService.java","line":12,"message":"登录 token 使用 MD5"}]}
 ```
 
-失败排查：`Ghost.java` 评论没被剔 → `validLocation` 没接进 filter 或 repo 传错（样例仓仓名是 `core`）；四条评论全部原样返回 → `ReviewAggregator` 未被扫描（域目录漏 @Component）；反序列化全 null → 请求体字段与 record 非 camelCase 逐字对齐（entity/反序列化头号反模式）。
+#### 失败排查
+
+`Ghost.java` 评论没被剔 → `validLocation` 没接进 filter 或 repo 传错（样例仓仓名是 `core`）；四条评论全部原样返回 → `ReviewAggregator` 未被扫描（域目录漏 @Component）；反序列化全 null → 请求体字段与 record 非 camelCase 逐字对齐（entity/反序列化头号反模式）。
 
 ---
 
@@ -659,7 +663,9 @@ grep "MULTI|agent" 应用日志 | tail -4
 # MULTI|agent=compliance pr=101 comments=1
 ```
 
-失败排查：启动报 `expected single matching bean` → 四专家 Bean 少装一个或 `@Qualifier` 名字与 Bean 方法名不一致；主链 404 → fixture 未注册（先跑 ①，02 篇 LocalGitApi 抛 "PR fixture 未注册"）；`sastScan` 抛 "文件不在 PR 改动中" → 专家给的 filePath 与 fixture 的 path 不一致（模型幻觉路径，安全专家被提示词约束必须交叉确认）；四路日志时间戳线性排开 → `boundedElastic` 桥接漏写（EventLoop 上串行等待）。
+#### 失败排查
+
+启动报 `expected single matching bean` → 四专家 Bean 少装一个或 `@Qualifier` 名字与 Bean 方法名不一致；主链 404 → fixture 未注册（先跑 ①，02 篇 LocalGitApi 抛 "PR fixture 未注册"）；`sastScan` 抛 "文件不在 PR 改动中" → 专家给的 filePath 与 fixture 的 path 不一致（模型幻觉路径，安全专家被提示词约束必须交叉确认）；四路日志时间戳线性排开 → `boundedElastic` 桥接漏写（EventLoop 上串行等待）。
 
 ---
 
@@ -689,7 +695,9 @@ curl -s -X POST http://localhost:8081/demo12/review/core/101 | grep -o '"staticF
 # "staticFindings"
 ```
 
-失败排查：回归 2 报 Bean 歧义 → `@Primary` 被误删（01/02 篇调用方全挂）；回归 1 非空 → drill 端点被改（聚合器必须对空输入安全）。
+#### 失败排查
+
+回归 2 报 Bean 歧义 → `@Primary` 被误删（01/02 篇调用方全挂）；回归 1 非空 → drill 端点被改（聚合器必须对空输入安全）。
 
 ## 4. 验收标准（量化）
 

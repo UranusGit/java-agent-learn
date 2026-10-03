@@ -145,7 +145,9 @@ public class Test13 {
 
 **验证**：跑 test01 预期 `used=2.xM, fragmentation=1.xx` + `db-size = 2x`；test02 预期 `noeviction` + `10000`。配合 §2-§4 的 redis-cli 命令走一遍完整确诊流程：`--bigkeys` 采样圈嫌疑 → `MEMORY USAGE` 精测 → `SLOWLOG GET` 看有无慢命令——**病灶不存在也应有"干净的空结果"，空即是健康**。
 
-失败排查：`info("memory")` 报错或空 → section 名拼错（小写；`next()` 前加 `.log()` 看上游）；`getProperty` 拿到 null → INFO 返回的键就是输出里的字段名（`used_memory_human`），逐字对；`--bigkeys` 很慢 → `-i` 间隔没配。
+#### 失败排查
+
+`info("memory")` 报错或空 → section 名拼错（小写；`next()` 前加 `.log()` 看上游）；`getProperty` 拿到 null → INFO 返回的键就是输出里的字段名（`used_memory_human`），逐字对；`--bigkeys` 很慢 → `-i` 间隔没配。
 
 ## 7. 纪律与边界
 

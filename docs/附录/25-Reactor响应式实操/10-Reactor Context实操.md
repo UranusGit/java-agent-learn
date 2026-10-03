@@ -164,7 +164,9 @@ public class Test10 {
 读取点看到的 key = 外层写入（离读取点更近的下游写入胜出）
 ```
 
-失败排查：位置 B 也读到了 → 你的 `contextWrite` 实际写在了读取点之后（对照两条链的操作符顺序）；`ctx.get` 抛 `NoSuchElementException` → key 不存在时 `get` 直接炸，防御性读取用 `getOrDefault`/`getOrEmpty`；多层写入读到"内层写入"以外 → 检查两个 contextWrite 的先后（**链上更靠订阅端的写入离读取点更近**……不对，更靠订阅端的写入是"外层"？记忆口诀见下）。
+#### 失败排查
+
+位置 B 也读到了 → 你的 `contextWrite` 实际写在了读取点之后（对照两条链的操作符顺序）；`ctx.get` 抛 `NoSuchElementException` → key 不存在时 `get` 直接炸，防御性读取用 `getOrDefault`/`getOrEmpty`；多层写入读到"内层写入"以外 → 检查两个 contextWrite 的先后（**链上更靠订阅端的写入离读取点更近**……不对，更靠订阅端的写入是"外层"？记忆口诀见下）。
 
 方向感记忆口诀：把链想成一条河，**数据顺流而下（源→订阅），Context 逆流而上（订阅→源）**。读取点像河边的取水口，只能接到**从下游方向（订阅端）流上来**的水——所以 contextWrite 写在读取点的"更靠订阅端一侧"才有效。多层写入时，"离读取点更近"（更靠下游）的写入最后到达读取点，把先来的覆盖——test03 里"内层写入"胜出（它写在更靠读取点的位置）。
 
@@ -177,7 +179,9 @@ boundedElastic 上：TL=null，Context.traceId=t-cross
 (TL=null：线程换了它就跟丢了；Context 完好：它跟着订阅走)
 ```
 
-失败排查：TL 读到了值 → `subscribeOn` 没生效（阻塞体还在 main 上跑，那当然读得到）——检查 `subscribeOn` 是否挂在 `fromCallable` 之后；整条链返回 null → `fromCallable` 的返回值是 null 变空 Mono、flatMap 全被跳过（03 篇实验九同款短路！代码里 `String.valueOf` 就是防它）。
+#### 失败排查
+
+TL 读到了值 → `subscribeOn` 没生效（阻塞体还在 main 上跑，那当然读得到）——检查 `subscribeOn` 是否挂在 `fromCallable` 之后；整条链返回 null → `fromCallable` 的返回值是 null 变空 Mono、flatMap 全被跳过（03 篇实验九同款短路！代码里 `String.valueOf` 就是防它）。
 
 这一对照就是 CLAUDE.md「WebFlux 铁律：禁止 ThreadLocal 传递请求上下文」的实验证明。**Context 跟着订阅走**：哪怕链跨了线程（main → boundedElastic），写入的 traceId 原样出现在 boundedElastic 的读取点——因为 Context 是订阅对象的一部分，不是线程的附属品。
 
@@ -192,7 +196,9 @@ boundedElastic 上：TL=null，Context.traceId=t-cross
 订阅2 → 以 guest 的身份执行（同一根链，各自的订阅各带各的 Context）
 ```
 
-失败排查：两次订阅结果相同 → `template` 在两次订阅之间被 `cache()` 了（09 篇：cache 连结果带 Context 一起冻住）；`ctx.get("user")` 抛异常 → 没写就读（template 裸订阅时无 user key，生产模板要 `getOrDefault` 防御）。
+#### 失败排查
+
+两次订阅结果相同 → `template` 在两次订阅之间被 `cache()` 了（09 篇：cache 连结果带 Context 一起冻住）；`ctx.get("user")` 抛异常 → 没写就读（template 裸订阅时无 user key，生产模板要 `getOrDefault` 防御）。
 
 Context 的隔离粒度是**订阅**：同一根链组装一次，每个订阅者带着自己的 Context 走自己的执行。这与 09 篇的冷流多订阅、01 篇的"订阅时才执行"拼成完整图景——**响应式的一切执行时状态都跟着订阅走**（数据、上下文、副作用），组装只是图纸。
 

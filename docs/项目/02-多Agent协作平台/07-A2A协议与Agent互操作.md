@@ -357,7 +357,9 @@ curl -s -N -X POST http://localhost:8081/demo02/partner/legal/a2a/tasks/sendSubs
 # data:{"kind":"input-required","status":"input_required","text":"请提供合同编号（形如 HT-2026-xxx），法务审核必须归档到具体合同"}
 ```
 
-失败排查：404 → 替身 Controller 没被扫到（启动类是否在 `demo.demo02` 包根）；SSE 无输出 → `produces = TEXT_EVENT_STREAM` 漏标；JSON 解析报错 → 请求体与 `DelegateRequest` 嵌套结构不一致（逐层核对 parts）。
+#### 失败排查
+
+404 → 替身 Controller 没被扫到（启动类是否在 `demo.demo02` 包根）；SSE 无输出 → `produces = TEXT_EVENT_STREAM` 漏标；JSON 解析报错 → 请求体与 `DelegateRequest` 嵌套结构不一致（逐层核对 parts）。
 
 ---
 
@@ -555,7 +557,9 @@ curl -s http://localhost:8081/demo02/agents | grep -o 'remote:legal-agent' | hea
 # 预期输出：remote:legal-agent（注册中心双层化：本地 yml 定义 + 远端卡片）
 ```
 
-失败排查：refresh 返回 `"registered":[]` → yaml `a2a.partner-cards` 没绑定（先 `curl -s http://localhost:8081/actuator/env | grep -o partner-cards`）；注册了但 `compliance` 能力没进候选 → 卡片 `skills[].tags` 写漏（步骤 4 路由命中的前提）。
+#### 失败排查
+
+refresh 返回 `"registered":[]` → yaml `a2a.partner-cards` 没绑定（先 `curl -s http://localhost:8081/actuator/env | grep -o partner-cards`）；注册了但 `compliance` 能力没进候选 → 卡片 `skills[].tags` 写漏（步骤 4 路由命中的前提）。
 
 ---
 
@@ -782,7 +786,9 @@ curl -s -N -X POST http://localhost:8081/demo02/a2a/delegate \
 # data:{"type":"INPUT_REQUIRED","status":"input_required","text":"请提供合同编号（形如 HT-2026-xxx），法务审核必须归档到具体合同"}
 ```
 
-失败排查：500 且日志 `Agent not found` → 没先 refresh（`remote:legal-agent` 不在卡仓）；连上挂住不结束 → `takeUntil` 条件漏了 `INPUT_REQUIRED`（反问后流不终止）；帧内容原样是 JSON 字符串而非解析结果 → `parser::parse` 没接到 `map` 链。
+#### 失败排查
+
+500 且日志 `Agent not found` → 没先 refresh（`remote:legal-agent` 不在卡仓）；连上挂住不结束 → `takeUntil` 条件漏了 `INPUT_REQUIRED`（反问后流不终止）；帧内容原样是 JSON 字符串而非解析结果 → `parser::parse` 没接到 `map` 链。
 
 ---
 
@@ -1019,7 +1025,9 @@ curl -s http://localhost:8081/demo02/tasks/<taskId> | grep -o '审核意见[^"]*
 # [A2A] progress taskId=9c31… node=node-2 agent=remote:legal-agent status=working text=对照合规清单逐条检查
 ```
 
-失败排查：合规节点 FAILED 且日志 `AgentNotFoundException` → LLM 拆解没给 `compliance` 标签（能力列表须含远端 tags——先 refresh 再提交；重试一次或把任务描述里"法务合规"写得更明确）；节点结果为空 → `translate` 的 `ARTIFACT` 分支漏了（只有 STATUS_UPDATE 被收集）；事件不透明传 → 适配器没接进 `executionChannel`（remote 分支漏改）。
+#### 失败排查
+
+合规节点 FAILED 且日志 `AgentNotFoundException` → LLM 拆解没给 `compliance` 标签（能力列表须含远端 tags——先 refresh 再提交；重试一次或把任务描述里"法务合规"写得更明确）；节点结果为空 → `translate` 的 `ARTIFACT` 分支漏了（只有 STATUS_UPDATE 被收集）；事件不透明传 → 适配器没接进 `executionChannel`（remote 分支漏改）。
 
 **✅ 反问续跑剧本**（§2 验收 #3：缺合同编号 → BLOCKED → 审批 → 续跑）：
 
@@ -1049,7 +1057,9 @@ curl -s http://localhost:8081/demo02/tasks/<taskId> | grep -c '审核意见：�
 # 预期输出：1
 ```
 
-失败排查：BLOCKED 后审批提交返回 `unknown_request` → taskId 不对（先查 `/demo02/approvals/pending`）；APPROVE 后任务悬挂不收敛 → `requestHumanInput` 的续跑分支漏了 `translate` 递归（artifact 没被收集，`collectList` 永不完成）；审批时超时自动 REJECT → `agent.approval.timeout-seconds`（04 篇配置）调得太小。
+#### 失败排查
+
+BLOCKED 后审批提交返回 `unknown_request` → taskId 不对（先查 `/demo02/approvals/pending`）；APPROVE 后任务悬挂不收敛 → `requestHumanInput` 的续跑分支漏了 `translate` 递归（artifact 没被收集，`collectList` 永不完成）；审批时超时自动 REJECT → `agent.approval.timeout-seconds`（04 篇配置）调得太小。
 
 ---
 
@@ -1327,7 +1337,9 @@ curl -s http://localhost:8081/demo02/a2a/audit
 
 编排路径同样受保护：步骤 4 的远端节点委托现在也过守卫（能力 ∈ 卡片 → ALLOW；可 `curl -s http://localhost:8081/demo02/a2a/audit | grep -c '"decision":"ALLOW"'` 看到编排产生的行）。
 
-失败排查：inbox 显示原始手机号 → `execute` 里发出去的是 `prompt` 而非 `sanitized`（替换漏改）；越界没拦住 → `guard` 抛异常放到了委托**之后**（守卫必须在 `sendAndSubscribe` 之前）；审计为空 → 探针没走 `guard`（v5 控制器替换漏抄）。
+#### 失败排查
+
+inbox 显示原始手机号 → `execute` 里发出去的是 `prompt` 而非 `sanitized`（替换漏改）；越界没拦住 → `guard` 抛异常放到了委托**之后**（守卫必须在 `sendAndSubscribe` 之前）；审计为空 → 探针没走 `guard`（v5 控制器替换漏抄）。
 
 ---
 
@@ -1545,7 +1557,9 @@ curl -s -N -X POST http://localhost:8081/demo02/a2a/research-agent \
 # data:[DONE]
 ```
 
-失败排查：启动失败且日志提示 `A2A_INBOUND_TOKEN` 占位符无法解析 → 环境变量没 export（这正是"配置真实生效"的反向证据）；卡片列表为空 → `publish-agents` 没绑定或 agentId 拼写不一致；401 变 500 → `ResponseStatusException` 换成了普通 `RuntimeException`（状态语义丢失）。
+#### 失败排查
+
+启动失败且日志提示 `A2A_INBOUND_TOKEN` 占位符无法解析 → 环境变量没 export（这正是"配置真实生效"的反向证据）；卡片列表为空 → `publish-agents` 没绑定或 agentId 拼写不一致；401 变 500 → `ResponseStatusException` 换成了普通 `RuntimeException`（状态语义丢失）。
 
 ---
 
