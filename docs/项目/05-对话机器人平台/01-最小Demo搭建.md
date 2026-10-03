@@ -146,7 +146,7 @@ flowchart LR
 
 ### 1.4 本篇接口与数据流转全景（开工前先扫一眼）
 
-§1.3 那张图讲的是"这间厂房里谁是谁"。这一节几组图讲的是开工前你最想先知道的几件事：**对外的接口长什么样**（图 ①）、**数据在组件之间怎么流转、每一跳传的是什么**（图 ②）、**每个接口上数据自己怎么一路变形、每个组件又是怎么被声明出来的**（图 ③，每个接口一张）、**被改过的接口改了哪几刀**（图 ④，改动处红框）。写到哪一步都可以回来对一眼。
+§1.3 那张图讲的是"这间厂房里谁是谁"。这一节几组图讲的是开工前你最想先知道的几件事：**对外的接口长什么样**（图 ① 接口时序）、**数据在组件之间怎么流转、每一跳传的是什么**（图 ② 数据流转因果）、**同一份数据自己怎么一路变形**（图 ③ 数据形态演化链——从接口进来、在服务内部与服务之间怎么流转、直到回到终端逐帧打印）。写到哪一步都可以回来对一眼；而**每个接口在每一步当时长什么样**，跟着 §3 的步骤走（每步开头一张，一版版长）。
 
 **图 ① 接口时序图**——谁在什么顺序跟谁说话，每个接口的入参出参是什么：
 
@@ -291,7 +291,69 @@ flowchart TB
 - **每个节点就是一次调用**：节点只写三样——**服务名（类名）· 方法名（入参）· `→` 返回值**（HTTP 端点写成 `方法 + 路径`）。注解参数、配置值、字段注释这些细节不占节点，节点只回答"谁被调、传什么、回什么"；要看实现细节，回到对应步骤的代码块。对着连线读，整条链路就是一次请求的调用树。
 - **虚线两类**：装配期（`@Tool` 方法 → ToolCallback、三张线卡 Bean 入盒）与痛点因果（三处疼各自逼出哪个组件）——它们都是一次性产物，运行期只读不写。
 
-**接口的细节图不放在这里，跟着步骤走** —— 从 §3 步骤 2 起，**每一步的末尾都会给出这个接口在当时那一步的完整数据流转图**：图随步骤一版版长出来（本步把上一版**整份拷贝**过来，加上本步的逻辑），**橙色块 = 本步新增或改动的部分**，上一步的橙色在下一步会被撤掉——所以你任何时候回看某一步的图，橙色都只表示"这一步动了什么"。开工前先看上面两张全景图就够了。
+**图 ③ 单次请求数据形态演化链** —— 图 ① 答"谁跟谁在什么顺序说话"，图 ② 答"组件与组件怎么连"（那是一张**结构图**，含装配期与痛点因果）。这张答最后一件、也是排查问题时最常用的一件：**同一份数据自己怎么一路变形**。样例取步骤 5 验证 ② 那次真实请求（travel 线点 `attraction-search` 查北京，**有工具调用的一轮最完整**），从终端发出到终端打印，数据途中每一次改名、每一个字段的来处，都写在节点里和连线上——**节点 = 一次调用（谁 · 方法(入参) → 返回什么），连线 = 这一跳交出去的数据此刻长什么样**。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 340, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart TB
+    CON1(["终端（前端 · console 风格）<br/>curl -N POST /demo05/chat<br/>assistantLine=travel · sessionId=s-attr<br/>message=查一下北京的热门景点<br/>enabledTools=[attraction-search]"])
+
+    CC["① 入站 · ChatController.chat(<br/>@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+    REQ["ChatRequest（record）<br/>assistantLine · message<br/>· sessionId · enabledTools"]
+    CS["② 组装 · ChatService.chat(<br/>assistantLine, message, sessionId,<br/>enabledTools)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+
+    RS["ToolRegistryService.resolveSystemPrompt(travel)<br/>→ String 人设台词"]
+    RT["ToolRegistryService.resolveTools(travel, 点单)<br/>→ List⟨ToolCallback⟩<br/>本线声明 ∩ 点单"]
+    MU["MemoryUtils.getSessionKey(travel, s-attr)<br/>→ String「travel:s-attr」"]
+    AD["MessageChatMemoryAdvisor（显式挂载）<br/>按 CONVERSATION_ID 读历史<br/>→ List⟨Message⟩（首轮为空）"]
+
+    G["ChatClient.prompt().system(人设)<br/>.toolCallbacks(回调).user(话).stream()<br/>→ Flux⟨String⟩ 增量 token"]
+
+    LLM["③ 出站与工具回环 · DeepSeek<br/>POST /chat/completions<br/>请求体：messages + tools[].function<br/>→ 工具调用意图 / SSE 增量 chunk"]
+    F["Spring AI 工具框架（MethodToolCallback）<br/>arguments JSON → 反序列化 → 反射调用"]
+    AT["AttractionTools.searchAttractions(city)<br/>→ String 示意 JSON"]
+
+    M1["④ 流式回程 · .map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩"]
+    M2[".concatWithValues(new Done())<br/>→ 流末尾补 Done()"]
+    M3[".map(event → ServerSentEvent.builder()<br/>.data(event).build())<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
+    CON2(["终端（前端 · console）<br/>curl -N 收帧 → 逐行打印<br/>delta 行逐段显示，末行空对象收尾"])
+
+    AD2["MessageChatMemoryAdvisor 收流回写<br/>memory.add(「travel:s-attr」,<br/>本轮 user + assistant 两条)"]
+
+    CON1 -->|"HTTP 报文（JSON 文本）"| CC
+    CC -. "Jackson 反序列化" .-> REQ
+    CC -->|"四个 getter 拆包成四参"| CS
+    CS -->|"lineId=travel"| RS
+    CS -->|"lineId=travel · 点单<br/>[attraction-search]"| RT
+    CS -->|"travel + s-attr"| MU
+    RS -->|"人设 String"| G
+    RT -->|"1 个 ToolCallback"| G
+    MU -->|"「travel:s-attr」"| G
+    AD -->|"历史消息"| G
+    G <-->|"去：messages<br/>+ tools[].function<br/>回：SSE chunk 增量"| LLM
+    LLM -->|"tool_calls：<br/>attraction-search<br/>(city=北京)"| F
+    F -->|"反射执行<br/>searchAttractions(北京)"| AT
+    AT -->|"示意 JSON 字符串"| LLM
+    G -->|"Flux⟨String⟩ 增量 token"| M1
+    M1 -->|"TokenDelta(delta=…)"| M2
+    M2 -->|"末尾多一个 Done()"| M3
+    M3 -->|"data:{delta:…} 逐帧"| CON2
+    M2 -. "流正常结束" .-> AD2
+
+    style CC fill:#f7f9f4
+    style CS fill:#f7f9f4
+    style LLM fill:#fdf6e8
+    style M1 fill:#eef3fb
+    style G fill:#eef3fb
+```
+
+顺着线读一遍，就是一次请求的完整生命。抓三处：
+
+- **数据每过一手都换个形状**（这张图与图 ② 最大的不同）：`HTTP 报文`（JSON 文本）→ `ChatRequest` 四字段 → 四个 `String`/`List` 参数 → 人设 `String` + 1 个 `ToolCallback` + 会话键 `「travel:s-attr」` → 出站 `messages + tools[].function` → 模型回的 `tool_calls` → 反射进方法的**实参** `(city=北京)` → 工具吐的示意 JSON → 回填的 tool 消息 → `TokenDelta` → SSE 帧 → 终端上一行打印。排查问题时你就是顺着这条链找"数据在哪一手变了样"——这张图的价值不在"有哪些类"。
+- **三处回环**：模型 ⇄ 工具（同一请求内可连走好几轮）；ChatClient ⇄ 模型（流式增量是一小段一小段回来的）；流正常结束后 advisor 把本轮 user + assistant 两条写回 `travel:s-attr` 格——下一轮同一会话再问，历史正是从标注"首轮为空"的那个位置读回来的。
+- **装配期的三条查表长在主线里**：`resolveSystemPrompt` / `resolveTools` / `getSessionKey` 不是"开工前的准备"，它们是这次请求的必经一手——这也是为什么一次对话里 `ToolRegistryService` 会被问两次。
+
+**接口的细节图不放在这里，跟着步骤走** —— 从 §3 步骤 2 起，**每一步的开头都会给出这个接口在当时那一步的完整数据流转图**：图随步骤一版版长出来（本步把上一版**整份拷贝**过来，加上本步的逻辑），**橙色块 = 本步新增或改动的部分**，上一步的橙色在下一步会被撤掉——所以你任何时候回看某一步的图，橙色都只表示"这一步动了什么"。开工前先看上面三张全景图就够了。
 
 **一问自查**：① 一次对话里 `ToolRegistryService` 被问了两次，分别问什么？（答不上 → 回看图 ① 阶段 ② 的两条 `resolve*` 往返）② 顺着图 ③ 数一遍，从终端那行 JSON 到终端那行打印，数据一共换了几次形状？（数不清 → 逐条读连线标签）
 
@@ -1922,6 +1984,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-03 补回「图 ③ 单次请求数据形态演化链」（用户：「这里里面的图 ③ ……为什么给我删掉了，补充回来」）：上一轮把 §1.4 收成"只留两张全景图"时误删了图 ③（`ce01d89` 引入的那张），现按原稿整段恢复（说明 + 图 + 读法段），§1.4 复归**三图并列**（① 接口时序 · ② 数据流转因果 · ③ 数据形态演化链）；同步把 §1.4 定位说明由"几组图"改回三图口径（并点明图 ③ 答的是"同一份数据自己怎么一路变形"），"接口细节图跟着步骤走"那句由"末尾"改为"**开头**"、"两张"改"三张"。口径重申：图 ③ 与各步骤接口图**同一口径**——节点 = 一次调用（谁 · 方法(入参) → 返回什么），连线 = 这一跳交出去的数据此刻长什么样；各步骤图即图 ③ 的**逐版生长态**（步骤 2 最简，一路加上记忆 / 工具 / 线卡盒，到步骤 6 长成完整轨迹）。
 - 2026-10-03 接口图改「橙块区域制」+ 下放到步骤开头（用户指令：「本步的接口图 放到步骤开头」「我说的底色是这种 subgraph ZONE[...] 这种功能类似的，不是说单节点的底色」）：① 六张图由**步骤末尾**移到**各步骤开头**（紧跟「步骤进度」行——读者点开步骤先见全貌、再读代码）；② 本步改动由**逐节点橙色填充**改为**橙色的 subgraph 区域块**：框住"本步新增/改动的那一整块"（v2 会话记忆三件套 / v3 工具链 / v4 线卡与线卡盒 / v5 线卡 + 两件新工具），块内节点统一上色、不再逐个标，且**不另加"平台进程"之类的外层大框**（那是照搬 00 篇 ZONE 的形态，用户明确否掉）；③ 配套技术：`subGraphTitleMargin` 消"簇标题被框内首节点压住"、入框边的标签缩短或移除（`CS --> MU`、`LLM --> F`）；④ 顺带对齐 v3/v4/v5 的 `MU --> AD` 边标签（原仍写旧键 `「travel:s-mem」`）。实测六张 0 重叠 / 0 游离；宽度 v1→v5 = 853→1164→1196→1386→1714（较原版 +3%~16%，是区域框的代价）。
 - 2026-10-03 接口图去标题化 + 节点回归数据流（用户两条指令：「本步的接口图 不准使用标题的形式」「我让你画的是数据流图，你给我画节点改了什么……你这完全就是偷懒」）：① 六处 `### 本步的接口图：…` 标题改普通正文行 `本步的接口图 —— …`；② **节点内一律不得出现"本步新增/修改"字样**——此前 v3 起的 `★ 本步 +.tools(new TimeTools())`、`★ 本步新增 · general 线的第二件工具` 等把"改动说明"当成了节点，撤掉后节点只留 `调用(入参) → 返回值` + `◈` 来源行，改动全部由**橙色底色**承担（读者要看到的是数据怎么走，不是一张改动清单）；③ 顺带纠三处数据自相矛盾——v3/v4/v5 的 `CON1` 写 general 线而边标签仍传 travel（`lineId=travel`/`「travel:s-mem」`），逐条对齐；④ v4 的实例由 "general 问时间" 改为 "travel 跑 `attraction-search`"（贴步骤 5 主题），v5 线卡节点改为**列三条线各自的工具清单**（travel：attraction-search / general：time-query·todo-create / reading：book-search），TD/BS 的连线由"直连模型"改走工具框架（`F -.->` 并标"未点单/不可见"）——数据怎么走，图上就得怎么连。实测六张 0 重叠 / 0 游离（v1→v5 宽 853→1001→1159→1339→1668）。
 - 2026-10-03 接口图改为「随步骤生长 + 底色制」（用户三轮裁定，取代同日上一版的"§1.4 统一放两张接口图 + 演化图"方案）：① **图下放到对应步骤**（用户：「你这个要放到对应的步骤上，而不是统一放开开头」）——§1.4 只留两张全景图（图 ① 时序、图 ② 因果），接口细节图改为**每步末尾一张**：步骤 2 v1（接口建成）、步骤 3 v2（接记忆）、步骤 4 v3（挂工具）、步骤 5 v4（改按线供给）+ `GET /demo05/lines` 新建图、步骤 6 v5（三线齐活）；② **图随文档一版版长**（用户：「步骤二进行修改……你就把步骤一的图拷贝过来，然后把步骤二的逻辑修改，然后底色框出修改逻辑，步骤三就把步骤二的图拷贝过来，**去掉之前的底色**，然后底色框出步骤三的修改，依次类推」「图要随着文档的完善一点点完善」）——每版整份拷贝上一版，橙色**只标本步改动**，上一步的橙色在下一步撤掉；③ **底色分两类**（用户：「修改底色是一种特殊的底色，同时还有其他的底色用来表述正常的逻辑」）——**常规底色表分类**：🟩`#eaf4e4` 平台组件（扫包/`@Bean` 装配产出）、🟪`#f3eefa` 数据与契约形态、⬜`#f0f0f0` 进程外（终端/模型）；**橙色 `#ffd9a8` 专标本步新增或改动**；④ **跨文档同规矩**（用户：「如果其他文档修改之前文档的逻辑，就把之前文档的图原封不动整个拷贝过来，然后修改本次逻辑，仿照文档内部修改的那种方式」）——留给 02 篇起执行。**六张图实测**（v1→v5 宽度 853→1001→1159→1339→1491，图随步骤递增）：全部 **0 重叠 / 0 游离**，落盘后经 `textContent` 路径复验。**技术要点**：节点内"原型 + 位置 + 类型"三行一体（`◈` 行答"组件怎么来的"，是本轮新增的第三问）；`注意` 上一版把改动节点描红边（`stroke:#d33`）被否，**底色填充**才是要的形态。
