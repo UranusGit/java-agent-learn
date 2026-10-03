@@ -194,7 +194,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=mesh
 | 3 | kill Sidecar 且 bypass=true 后再压测 | Agent 仍可直连上游（逃生门可用） |
 | 4 | 直连 vs 走 Sidecar 各 100 次计时 | Sidecar 增量延迟 ≤5ms |
 
-**回归失败排查**：任一步 FAIL 按 §三.1/§四.1 对应排查项回溯（透传 Header / 桶算法 / 连接复用 / bypass 开关）。
+回归失败排查：任一步 FAIL 按 §三.1/§四.1 对应排查项回溯（透传 Header / 桶算法 / 连接复用 / bypass 开关）。
 
 ## 六、本迭代痛点
 

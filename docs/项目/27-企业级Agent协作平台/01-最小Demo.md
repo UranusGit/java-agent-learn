@@ -99,6 +99,6 @@ public class CollabMediator {
 | 2 | 能力不匹配 + 无人提供能力各触发一次 | 分别落 `MismatchedCapability` / `NoAgentFound`，委托失败路径闭环 |
 | 3 | 重跑 §二.1 四用例 | 全部 PASS，结果可重复 |
 
-**回归失败排查**：任一步 FAIL 按 §二.1 排查项回溯（能力名匹配 / schema 比对 / expectedSchema 结构）。
+回归失败排查：任一步 FAIL 按 §二.1 排查项回溯（能力名匹配 / schema 比对 / expectedSchema 结构）。
 
 > **下一步**：闭环已通但 AgentCard 是内存硬编码。02 迭代做 **AgentCard 注册中心 + 能力发现** 的工程化（版本/心跳/撤销）。

@@ -612,6 +612,7 @@ data:{}
 ```
 
 失败排查：404 → Controller 没被扫到（启动类是否在包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export；流里没有最后的 `data:{}` → `Done` 没接上（`concatWithValues(new Done())` 漏了）。
+
 ---
 
 ### 本步的接口图：`POST /demo05/chat`（v1 · 刚建成）
@@ -857,6 +858,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 预期：第二轮的 delta 里出现 `42`（第一轮被记住了）。
 
 失败排查：答不出 → `MessageChatMemoryAdvisor` 没挂（只传 param 不挂 advisor 记忆不生效）或键没带 `travel:` 前缀。隔离性补测：换 `assistantLine` 同 sessionId 再问，应答不出。
+
 ---
 
 ### 本步的接口图：`POST /demo05/chat`（v2 · 接上记忆）
@@ -1032,6 +1034,7 @@ sequenceDiagram
 ```
 
 **一问自查**：`@Tool` 方法是怎么变成模型看得见的 `tools[].function` 的？（答不上 → 回看本步骤基调第 1 条：装配期方法签名 → `MethodToolCallback`，名字/描述/Schema 自动产出）
+
 ---
 
 ### 本步的接口图：`POST /demo05/chat`（v3 · 模型长出手）
@@ -1740,6 +1743,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 ```
 
 失败排查：`/demo05/lines` 缺线 → 对应装配类没被扫到（类上 `@Configuration`、启动类在包根）；travel 侧出现了 `todo-` 待办号 → 不应发生（`resolveTools` 双重过滤失效，回查步骤 5 的过滤逻辑）；`time-query` 失效 → 检查 `GeAssistantConfig` 的 `toolObjects` 是否把 `new TimeTools()` 装进去了（步骤 5 起它不再全局挂接，只随 general 线卡供给）。
+
 ---
 
 ### 本步的接口图：`POST /demo05/chat`（v5 · 三线齐活）

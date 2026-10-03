@@ -135,7 +135,7 @@ mvn test -Dtest=WorkerStealTest        # 按 §三 手写领取唯一性/崩溃�
 | 5 | 崩溃幂等重拾 | 崩溃 Worker 的步骤被其他 Worker 重拾 | §三.1 步骤3 |
 | 6 | 预算原子共享 | 多 Worker 累加无漏加/多 | §三.1 步骤4 |
 
-**回归失败排查**：按 §二.1/§三.1 失败排查逐条回溯（parallelism 缺失/markDone 解锁错/RPOPLPUSH 非原子/计数器非原子）。
+回归失败排查：按 §二.1/§三.1 失败排查逐条回溯（parallelism 缺失/markDone 解锁错/RPOPLPUSH 非原子/计数器非原子）。
 
 ## 六、验收对照
 

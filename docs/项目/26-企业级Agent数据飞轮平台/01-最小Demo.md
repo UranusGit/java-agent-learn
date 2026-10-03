@@ -121,6 +121,6 @@ mvn spring-boot:run -Dspring-boot.run.profiles=flywheel   # 以 flywheel profile
 | 3 | 修复引入回归的场景 | 灰度拦截 |
 | 4 | 查改进项 | 可查（caseId→patch→verdict 链） |
 
-**回归失败排查**：任一步 FAIL 按 §二.1 对应排查项回溯（Verdict 判定 / registry 血缘链）。
+回归失败排查：任一步 FAIL 按 §二.1 对应排查项回溯（Verdict 判定 / registry 血缘链）。
 
 > **下一步**：四环能转但采集只有手工单源。02 迭代做**采集管道**——多源接入/清洗/标注/来源分级。
