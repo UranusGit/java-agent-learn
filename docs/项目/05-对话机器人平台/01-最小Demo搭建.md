@@ -26,6 +26,7 @@
 ### 1.2 演进策略：先单体合练、后拆分（ADR-001）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "natural"}}}%%
 flowchart LR
     GOAL["目标：三个脚本合并、闭环先跑通"] --> A["方案 A<br/>直接拆三个微服务"]
     GOAL --> B["方案 B<br/>永久单体不拆"]
@@ -113,6 +114,7 @@ v1 的做法是**先合并进一个工程，合练**。合并后的 `platform` �
 | 模型 | DeepSeek（步骤 2 接入） | 出主意按 token 计费——v1 还没记账 |
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "natural"}}}%%
 flowchart LR
     subgraph SHOP["platform 包：一间厂房"]
         direction TB
@@ -206,7 +208,7 @@ sequenceDiagram
 图的排布也守两条规矩：**有数据来往的节点左右相邻**（箭头就是它们之间的交接单），**彼此没有数据来往的节点竖着叠成一列**（`~~~` 隐形链——最左侧的痛点列、四个工具类、两张线卡、配置文件与线卡控制器都各自竖排）——竖排不是装饰：图的宽度每涨一分，全图字号就等比缩一分，把并排的节点收进一列，字才放得大。
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 340, "nodeSpacing": 12, "rankSpacing": 18}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 340, "nodeSpacing": 12, "rankSpacing": 18}}}%%
 flowchart TB
     U["调用方（curl / 前端）"]
     LLM["DeepSeek（OpenAI 兼容）<br/>POST /chat/completions(messages, tools[].function)<br/>→ 工具调用意图 / 增量 token"]
@@ -296,7 +298,7 @@ flowchart TB
 **连线怎么读**：中间每一跳都是一对——**去 ⟶** 是传进去的东西，**回 ⟵** 是拿回来的东西；整条链的两端各是一根单向（curl 进、终端出）。节点方框里只放方法签名，进出都挂在线上。**谁写什么**：**✍ = 你要手写实现**（类体 / 方法体 / 配置）· **🔌 = 接线**（框架给了类与方法，你在自己代码里写一行把它接上）· **⚙ = 框架内部**（你的代码里没有对应行，是容器 / 框架替你做掉的事）。**底色与图 ① ② 同一套**：🟩 你手写的类 · 🟦 你接上的框架类 · 🟨 跨进程出去的模型供应商 · 🟪 数据契约（record / 接口）· ⬜ 框架内部与终端 · 浅灰大框 = 装配期（启动时一次性，运行期只读）。
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
@@ -496,7 +498,7 @@ Netty started on port 8081
 
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
@@ -562,6 +564,7 @@ flowchart TB
 **契约生长图（先看一眼再动笔）**——`ChatRequest` 会长两次，`AssistantLine`（步骤 5 登场）则一次建满，两种节奏放一张图里对照：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "natural"}}}%%
 flowchart LR
     subgraph REQ["ChatRequest 请求契约：分步生长"]
         direction LR
@@ -787,7 +790,7 @@ data:{}
 
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
@@ -869,6 +872,7 @@ flowchart TB
 ---
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "natural"}}}%%
 flowchart LR
     subgraph MEM["ChatMemory（按会话键分格存取）"]
         direction LR
@@ -1069,7 +1073,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
@@ -1278,7 +1282,7 @@ sequenceDiagram
 
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
@@ -1384,7 +1388,7 @@ flowchart TB
 同一个平台、另一种数据流：没有外部依赖、没有流式，**数据在装配期就全部备好了**，接口只负责把它翻成 JSON。注意它**不带橙色**——它是本步新建的，不是改出来的。
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 340, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 340, "nodeSpacing": 14, "rankSpacing": 22}}}%%
 flowchart TB
     CON1(["终端（前端 · console）<br/>curl GET /demo05/lines<br/>（无请求体）"])
     LCC["① 入站 · LineController<br/>◈ @RestController → Spring 扫包注册<br/>lines() → Map⟨String, List⟨String⟩⟩"]
@@ -1755,6 +1759,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/chat" -H "Content-Type: applica
 三个新角色就位后的挂接全景——线卡装配进盒，盒按"线 ∩ 点单"供给：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "natural"}}}%%
 flowchart LR
     subgraph CARDS["三张线卡（common/config 装配类）"]
         direction LR
@@ -1791,7 +1796,7 @@ flowchart LR
 
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 360, "nodeSpacing": 14, "rankSpacing": 22, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
 flowchart TB
     subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
         direction TB
@@ -2106,6 +2111,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-03 全篇 13 张 flowchart 统一 `curve: "natural"`（用户：「我的 markdown 中的线为什么是折线的，不能是曲线吗」）：实测 mermaid 11.13.0 的 `flowchart.curve` 默认值是 `"basis"`——**它本来就是曲线**（导出路径 `d` 全是三次贝塞尔 `C` 命令），之所以看着像折线，是因为布局引擎 dagre 把每根线的走向布成直角（先水平、再拐、再垂直），`basis` 只是把那个直角抹成圆角。九种取值实测（同一张图）：`natural` 最弯（相对默认最大偏离 72.9px、平均 7.3px），`bumpY` / `monotoneY` / `bumpX` 40.3 / 41.6 / 35.3，`cardinal` / `monotoneX` 37.8 / 23.9；`linear` 才是真折线（`d` 里没有 `C`）、`stepBefore` 是阶梯折线。**九个取值的 viewBox 全部一字不差（1464.73×2921）、0 重叠 / 0 游离**——`curve` 是纯渲染旋钮，不动布局、不改尺寸。落地：01 篇 13 张 flowchart 统一加 `"curve": "natural"`（8 张改现有 init、5 张原来没有 init 的补一行 `%%{init: {"flowchart": {"curve": "natural"}}}%%`）。**改动前后对拍**（HEAD 版重渲染 vs 现版）：旧 968.83×374 / 1689.08×712 / 1016.81×410 / 973.59×292 / 1678.61×468 与新值逐位相同；13 张全部 0 重叠 / 0 游离。**边界说明**：弧线感更强的连线要靠 ELK 布局（`defaultRenderer: "elk"`，需额外插件），Typora 内置的 mermaid 不带、本机也未装——`natural` 是 Typora 环境内能拿到的最大弯度。另：多图检测脚本对「单节点 subgraph」（如契约生长图的 `L5`）会误报游离，属检测器误报、非图缺陷（HEAD 版同样报）。
 - 2026-10-03 图 ③ 补全组件 + 事实纠错（用户：「给我分析这个图还有没有什么补充的地方，调整的地方」→「可以，先提交给我改一版」）：逐条比对文档代码块后改三档——① **事实纠错两处**：起点节点原写 `-d '{assistantLine: travel, …}'`——既非合法 JSON（键值无引号），也漏了 `Content-Type: application/json`（curl `-d` 默认发 `application/x-www-form-urlencoded`，WebFlux 没有能把该媒体类型读成 `ChatRequest` 的 reader，读者照抄直接 415），改为「`-H "Content-Type: application/json" -d 请求体` + 四字段键值读数」，与步骤帧 `CON1` 同款；终点节点原写 `data:{delta: 故宫}`，改为真实序列化形态 `data:{"delta":"故宫"}`（`TokenDelta(String delta)` 的 Jackson 输出，文档自陈在步骤 2 的契约文件里）。② **补齐六个组件**（此前步骤 2-6 各帧都有，终态图 ③ 反而没有）：`ChatRequest`（record 契约，配「Jackson 按 record 字段名反序列化」虚线，补回全图第一次形态跃迁——JSON 文本 → Java 对象）、`AssistantLine`（线卡 record，装配期画出 `TCFG → AL → TRSC` 的「产出入盒」因果）、`AgentEvent` / `TokenDelta` / `Done`（事件契约，答 ⑪ 里 `new Done()` / `TokenDelta::new` 的来处）、`MethodToolCallbackProvider`（装配期，答「④ 回的 `List⟨ToolCallback⟩` 从哪来」）、`Spring AI 工具框架`（新增站 ⑨，`arguments` JSON → 反射执行——原先把「模型点名」与「框架反射执行」画成 `LLM ⇄ TOOL` 一根边，与步骤 4「工具是被声明后由框架执行的」那句自相矛盾）、`MessageChatMemoryAdvisor` 的**写回半环**（并入 ⑥ 节点第三行「答完回写本轮两条」——回写是 advisor 自己做的事、读者不写码，按「节点 = 读者要接的东西」不宜独立成站）。③ **一致性与措辞**：说明段「每一根连线都是一对」改为「中间每一跳都是一对、整条链两端各是一根单向」（`CUR→C1`、`WWW→END`、两条装配虚线本就是单向）；⑪ 回程三步的标注由 🔌 改 ✍（那三行 `.map(...)` 是写在 `ChatService.chat` 方法体里的业务转换，不是「接上框架给的类」）；图 ② 的「工具与线卡」子图底色由 `#fdf6e8` 改 `#eaf4e4`（同一节里同色不同义——`#fdf6e8` 在图 ③ 与六帧里是「模型供应商」）；三个契约节点上的 `◈` 前缀撤掉（该符号在图 ② / 步骤帧里的既定含义是「组件来源行」，此处被误用为「契约标记」）；站号顺延（工具类 ⑨→⑩、回程三步 ⑩→⑪、WebFlux ⑪→⑫）。**实测**：图 ③ 1345×2618 → **1465×2921**（+9% 宽，换 6 个组件的补全），图 ② 2454×2122 不变，均 **0 重叠 / 0 游离**（`textContent` 路径，落盘后按落盘件复验）；结构自检与 mermaid 审计均 0 发现。**降宽试过的无效路径**：把 `C5 ~~~ C6 ~~~ C7` 减成 `C6 ~~~ C7` → 宽反涨到 1763；把 `EVT` 从 `MAP` 改挂 `C7` → 只省 23px 且语义变差（包装事件的是回程三步、不是 ChatClient），两版均否。**未做**：步骤 2-6 六帧未同步（它们与图 ③ 口径不同，用户此前明确「一个图还没改好还想改全部」，等发话）。
 - 2026-10-03 图 ③ 改为「一条 curl 串起来的方法链」（用户：「我要一个 curl 命令，从 controller 进去，一个个方法执行进去是什么，出来是什么，这写都要用一条线，或者一个样例给我串起来」）：上一版的「13 站数据形态」是按**数据**切站（HTTP 报文 → record → 四参 → 三件料…），用户要的是按**方法**切站——① 每站 = **一次方法调用**（或一次框架动作），站内两行：**进 ⟶ 传进去什么 / 出 ⟵ 拿回来什么**，全部用同一条 curl 的真实值（travel · 查一下北京的热门景点 · s-attr · [attraction-search]）；② 用 `CUR` / `END` 两个胶囊把「起点 curl」与「终点终端」封住，中间 12 站单列成一条线；③ 装配期分区保留（5 个组件，标 ✍/🔌/⚙）；④ 编排台那四次查表由「并列四点」改为**链式顺序**（`C2→C3→C4→C5→C6→C7`——它们本就是一条链式表达式里的连续调用），宽度 1892 → 1304 → **962**，收成单列一条线、字号约 15px。**实测 962×3284，0 重叠 / 0 游离**；结构自检与 mermaid 审计均 0 发现。
 - 2026-10-03 图 ③ 与图 ④ 合并为一张「单次请求全流程数据图」（用户：「我有进肯定要有出啊，这个图是时序图合适还是流程图合适，你给我分析」；我实测时序图合并宽 2890–3058、字号只剩 5px 不可行，且「全景双图规范」要求图 ①（接口时序）与图 ②（因果）必须存在不能删 → 用户「合成一个」）：① 可合并的其实是我后加的两张——图 ③（组件与调用：有哪些组件、谁写什么）与图 ④（数据形态：一份数据每一站长什么样），它们本就是同一件事的两面；② 合并图 = **装配期分区（七个组件，标 ✍/🔌/⚙）+ 运行期一条 13 站形态流水线**，一站同时给出「数据此刻长什么样 + 谁做的 + 谁写什么」；③ 底色按形态分（🟪 进程内 Java 对象 / ⬜ 跨进程文本），形态最剧烈的两跳正好是跨进程的两跳；④ §1.4 由四张图回到**三张**（图 ① 时序 · 图 ② 因果 · 图 ③ 全流程数据图），图 ④ 编号取消；⑤ 同步修正六处指向旧图 ③ 的引用（「图 ③ 的生长帧」「这一帧就是 §1.4 的图 ③」等——步骤图的口径是「组件与调用链」，与新图 ③ 不同，故改为不含图号的表述）。**实测 836×2829，0 重叠 / 0 游离**；结构自检与 mermaid 审计均 0 发现。**时序图被否的实测证据**：8 泳道 + 多行标签 = 2890 宽、单行瘦身版反而 3058 宽，均远超流程图版（836）——**时序图横向铺泳道，宽度下限就是泳道数 × 间距，装不下多行的「形态」**。
