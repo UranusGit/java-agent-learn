@@ -34,7 +34,7 @@ v10 一句话：平台开张——能力摆上货架、接入改成自助、对�
 
 ### 1.1 本篇接口与数据流转全景（动手前先扫一眼）
 
-本节两张图回答动手前你最想先知道的两件事：**平台对外开了哪些市场端点**、**一次三方调用怎么从 open 层穿到内部能力**。本篇把平台从"自用"变成"可被接入"：**能力目录**（有什么可卖）、**接入方注册**（谁在买）、**开放凭证**（凭什么调）、**SLA 分级**（服务到什么程度）。
+本节几组图回答动手前你最想先知道的几件事：**平台对外开了哪些市场端点**（图 ① 接口时序）、**一次三方调用怎么从 open 层穿到内部能力**（图 ② 数据流转因果）、**一条 curl 从 API Key 进门到 SSE 帧回来，中间换了几次凭证**（图 ③ 全流程数据图）。本篇把平台从"自用"变成"可被接入"：**能力目录**（有什么可卖）、**接入方注册**（谁在买）、**开放凭证**（凭什么调）、**SLA 分级**（服务到什么程度）。
 
 **图 ① 接口时序图**——一次三方调用的完整往返，外加市场与治理两条支线：
 
@@ -179,7 +179,82 @@ flowchart TB
 - **能力目录的数据有三个来源**：`CapabilityDirectory` 汇总本地声明的能力卡片、`ToolhubProbeClient` 探测工具服务的实时能力、反馈折算的健康分。**目录不是静态表，是聚出来的视图**——这也是它必须独立成组件的原因。
 - **痛点 → 组件的因果**：左侧三个粉框各逼出一个机制——能力只能自己用 → 能力目录 + 开放端点、人情接入没门槛 → API Key + 接入方注册、服务质量没分级 → SLA 分级。
 
-**一问自查**：三方调 `/demo05/open/v1/agent/chat` 之后，请求最终是从哪个内部端点进的对话主链？（答不上 → 回看图 ② 的 `OCS → PCC`：`@PostExchange /demo05/chat`，即**与普通用户同一个入口**——开放层不绕过内部治理）
+**图 ③ 单次请求全流程数据图** —— 图 ① 答"谁跟谁在什么顺序说话"，图 ② 答"三方请求的数据怎么从外到内穿过去"（那是一张**结构图**，含装配期与痛点因果）。这张答最实操的一件：**拿一条三方 curl 从开放端点进去，一个个方法走下来——每个方法进去什么、出来什么，全用同一次请求的真实值**。样例是接入方示例线（rc）那条自带的 curl：**它走的正是三方会走的那条路**（API Key 进门 → 换两次凭证 → 内部对话 → SSE 回传）。全图分两段：**上段装配期**（容器启动时一次性跑完，之后只读）与**下段运行期**（这条 curl 的一次完整旅程）。
+
+**连线怎么读**：中间每一跳都是一对——**去 ⟶** 是传进去的东西，**回 ⟵** 是拿回来的东西；整条链的两端各是一根单向（curl 进、响应出）。节点方框里只放方法签名，进出都挂在线上。**谁写什么**：**✍ = 你要手写实现**（类体 / 方法体 / 配置）· **🔌 = 接线**（框架给了类与方法，你在自己代码里写一行把它接上）· **⚙ = 框架内部**（你的代码里没有对应行，是容器 / 框架替你做掉的事）。**底色与图 ① ② 同一套**：🟩 你手写的类 · 🟦 你接上的框架类与跨包客户端 · 🟪 数据契约 · ⬜ 框架内部与终端 · 浅灰大框 = 装配期；图底浅绿框是市场目录与反馈两个出口。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+flowchart TB
+    subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
+        direction TB
+        CD["✍ CapabilityDirectory<br/>catalog() → List⟨CapabilityCard⟩"]
+        ARR["✍ AccessorRegistry.register(...)<br/>表里只存 sha256 哈希，不存 Key 明文"]
+        OCVS["✍ OpenCredentialService<br/>issue(accessorId, longTermKey)"]
+        SLP["✍ SlaPolicy<br/>SlaTier：GOLD / SILVER / BRONZE"]
+        CD ~~~ ARR ~~~ OCVS ~~~ SLP
+    end
+
+    CUR(["起点 · 外部接入方敲下的这条 curl<br/>curl -N -X POST http://localhost:8081<br/>/demo05/open/v1/agent/chat<br/>-H #quot;X-Api-Key: ak-rc-demo#quot;<br/>-d '#123;sessionId: s11-rc, userId: u-9,<br/>　　message: 帮我查北京的景点,<br/>　　capabilities: [chat-travel]#125;'"])
+
+    AKF["① ✍ ApiKeyAuthWebFilter<br/>filter(exchange, chain)<br/>查 Key → 无效 / 已吊销一律 401"]
+    AR["② ✍ AccessorRegistry.byApiKey(apiKey)<br/>先哈希再查表 → Optional⟨Accessor⟩"]
+    OGC["③ ✍ OpenGatewayController<br/>chat(@RequestBody OpenChatRequest)"]
+    REQ["OpenChatRequest（record 契约）<br/>sessionId · userId · message<br/>· List⟨String⟩ capabilities"]
+    OCS["④ ✍ OpenCapabilityService<br/>chatFor(accessor, request)<br/>三段串接：校验 → 凭证交换 → SSE 透传"]
+    GWC["⑤ 🔌 GatewayCredentialClient（@HttpExchange）<br/>@PostExchange /demo05/gateway/credentials<br/>→ 内部短期网关凭证"]
+    PCC["⑥ 🔌 PlatformChatClient（@HttpExchange）<br/>@PostExchange /demo05/chat<br/>（与普通用户同一个入口）"]
+    INNER["⑦ ✍ 内部对话链<br/>ChatService → 工具 / 记忆 → 网关 → 上游<br/>命名空间 / 配额 / 熔断全程照常生效"]
+    BACK["⑧ ⚙ SSE 帧逐段透传回三方<br/>open 层只搬运，不改写"]
+    CAT["⚙ 出口 · 市场目录<br/>GET /demo05/open/catalog"]
+    FB["⚙ 出口 · 反馈<br/>POST /demo05/open/v1/feedback<br/>（进 HealthScore 计算）"]
+    END(["终点 · 三方看到的响应<br/>data:#123;#quot;delta#quot;:#quot;推荐故宫、颐和园… #quot;#125;<br/>data:#123;#125;　　← 末行空对象收尾"])
+
+    CAT ~~~ FB
+    CUR -->|"去 ⟶ HTTP 报文（API Key 头 + JSON 体）"| AKF
+    AKF -->|"去 ⟶ apiKey"| AR
+    AR -->|"回 ⟵ Accessor（缺失 → 401 短路）"| AKF
+    AKF -->|"去 ⟶ 放行"| OGC
+    OGC -. "Jackson 按 record 字段名反序列化" .-> REQ
+    OGC <-->|"去 ⟶ accessor · OpenChatRequest<br/>回 ⟵ Flux⟨ServerSentEvent⟨String⟩⟩"| OCS
+    OCS <-->|"去 ⟶ accessor.mappedLine()<br/>回 ⟵ 内部网关凭证"| GWC
+    OCS <-->|"去 ⟶ 内部请求（携内部凭证）<br/>回 ⟵ SSE 帧"| PCC
+    PCC -. "HTTP 自环" .-> INNER
+    INNER -->|"回 ⟵ SSE 帧（TokenDelta / Done 原样）"| BACK
+    BACK -->|"回 ⟵ 逐帧透传"| END
+    OGC -. "目录查询走它" .-> CAT
+    OGC -. "反馈受理" .-> FB
+    CD -. "目录快照" .-> CAT
+
+    style ASM fill:#fafafa
+    style CD fill:#ffffff
+    style ARR fill:#ffffff
+    style OCVS fill:#ffffff
+    style SLP fill:#ffffff
+    style AKF fill:#eef3fb
+    style AR fill:#f7f9f4
+    style OGC fill:#f7f9f4
+    style OCS fill:#f7f9f4
+    style REQ fill:#f3eefa
+    style GWC fill:#eef3fb
+    style PCC fill:#eef3fb
+    style INNER fill:#eef3fb
+    style BACK fill:#f0f0f0
+    style CAT fill:#eef7ee
+    style FB fill:#eef7ee
+```
+
+顺着线从上往下读一遍，就是这条三方 curl 的完整旅程：
+
+- **进门（①–②）**：`ApiKeyAuthWebFilter` 先拦——拿 `X-Api-Key` 去 `AccessorRegistry.byApiKey` 查身份（**先哈希再查表，表里从不存 Key 明文**）；查不到或已吊销一律 401，**过滤不过门，后面一行都不会跑**。
+- **编排三段（③–④）**：控制器拆包交给 `OpenCapabilityService.chatFor`——它把三件事串成一链：**校验**（这条接入方许不许用这个能力）→ **凭证交换** → **SSE 透传**；前段不过，后段零副作用。
+- **换两次凭证是这条链的骨架（⑤–⑥）**：先用接入方身份换**内部网关凭证**（`GatewayCredentialClient`），再用它请求**内部对话入口**（`PlatformChatClient` → `POST /demo05/chat`）——**外部凭证的信任域是"接入方 ↔ 平台"，内部凭证的是"服务 ↔ 服务"**，混用会让三方凭证长驱直入。
+- **内部链路一步不少（⑦）**：请求进的是**和普通用户完全相同的入口**——06 篇的命名空间、配额，07 篇的灰度，08 篇的熔断在它身上全部照常生效。**open 层不直连 `ChatService`，就是为了不绕过这些治理**。
+- **回程（⑧）**：SSE 帧逐段透传，open 层只搬运、不改写；终端看到的与三方拿到的完全一致。
+
+**图 ③ 之外的落地物**：能力目录（`CapabilityCard` 的字段与货架口径）见步骤 2；开放凭证的签发与**自动续期**（rc 线的 `RcCredentialRefresher`）见步骤 4/5；SLA 分级与密钥吊销见步骤 6；计费计量与评分闭环见步骤 7。
+
+**一问自查**：① 三方调 `/demo05/open/v1/agent/chat` 之后，请求最终是从哪个内部端点进的对话主链？（答不上 → 回看图 ② 的 `OCS → PCC`：`@PostExchange /demo05/chat`，即**与普通用户同一个入口**——开放层不绕过内部治理）② 图 ③ 的 ① 里为什么查不到 Key 就直接 401，而不是交给后面的编排去判？③ 这条链上一共换了几次凭证，为什么不能合成一次？（答不上 → 回看图 ③ 的 ⑤⑥ 与步骤 1/4）
 
 ## 2. 开放架构全景（学习态）
 
