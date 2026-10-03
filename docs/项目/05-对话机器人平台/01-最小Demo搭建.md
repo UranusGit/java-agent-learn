@@ -315,22 +315,22 @@ flowchart TB
 
     CC["① 入站 · ChatController.chat(<br/>@RequestBody ChatRequest)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
     REQ["ChatRequest（record 契约）<br/>assistantLine · message<br/>· sessionId · enabledTools"]
-    CS["② 组装 · ChatService.chat(<br/>assistantLine, message, sessionId,<br/>List⟨String⟩ enabledTools)<br/>（构造器注入 ChatClient /<br/>ChatMemory / ToolRegistryService）"]
+    CS["② 组装 · ChatService.chat(<br/>assistantLine, message, sessionId,<br/>List⟨String⟩ enabledTools)<br/>◈ 构造器注入 ChatClient /<br/>ChatMemory / ToolRegistryService"]
 
     RS["ToolRegistryService<br/>.resolveSystemPrompt(lineId)<br/>→ 人设 String<br/>（线未装配则通用兜底）"]
     RT["ToolRegistryService<br/>.resolveTools(lineId, 点单)<br/>→ List⟨ToolCallback⟩<br/>（本线声明 ∩ 点单）"]
     MU["MemoryUtils<br/>.getSessionKey(lineId, sessionId)<br/>→「travel:s-attr」"]
-    AD["MessageChatMemoryAdvisor<br/>按会话键读历史<br/>→ List⟨Message⟩（首轮为空）"]
+    AD["MessageChatMemoryAdvisor<br/>按会话键读历史<br/>→ List⟨Message⟩（首轮为空）<br/>◈ 包着 ChatConfig.memory() 的 ChatMemory"]
 
-    G["③ 编排 · ChatClient.prompt()<br/>.advisors(记忆 advisor + 会话键)<br/>.system(人设).toolCallbacks(回调)<br/>.user(message).stream().content()<br/>→ Flux⟨String⟩ 增量 token"]
+    G["③ 编排 · ChatClient.prompt()<br/>.advisors(记忆 advisor + 会话键)<br/>.system(人设).toolCallbacks(回调)<br/>.user(message).stream().content()<br/>→ Flux⟨String⟩ 增量 token<br/>◈ ChatClient（ChatConfig.client Bean）"]
 
     EVT["事件契约（一次建满）<br/>AgentEvent（接口）<br/>TokenDelta(String delta)<br/>Done()"]
 
     LLM["④ 出站与工具回环 · DeepSeek<br/>POST /chat/completions<br/>请求体：messages + tools[].function<br/>→ tool_calls 意图 / SSE 增量 chunk"]
     F["Spring AI 工具框架<br/>MethodToolCallback<br/>arguments JSON → 反射执行"]
-    AT["AttractionTools<br/>.searchAttractions(city)<br/>→ 示意 JSON 字符串<br/>（查无此城 → 抛带指引的异常）"]
+    AT["AttractionTools<br/>.searchAttractions(city)<br/>→ 示意 JSON 字符串<br/>（查无此城 → 抛带指引的异常）<br/>◈ travel 线卡声明的回调（TrAssistantConfig）"]
 
-    M1["⑤ 流式回程<br/>.map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩"]
+    M1["⑤ 流式回程<br/>.map(TokenDelta::new)<br/>→ Flux⟨AgentEvent⟩<br/>◈ TokenDelta / Done 是 AgentEvent 的实现"]
     M2[".concatWithValues(new Done())<br/>→ 流末尾补 Done()"]
     M3[".map(event → ServerSentEvent.builder()<br/>.data(event).build())<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
     CON2(["终端（前端 · console 风格）<br/>curl -N 收帧 → 逐行打印<br/>delta 行逐段显示<br/>末行空对象收尾"])
