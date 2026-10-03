@@ -548,4 +548,5 @@ spring:
 - [教程 08-架构师进阶/09-Agent治理与合规框架]——NIST AI RMF / EU AI Act 视角的治理框架
 - [附录 08-Agent安全深度/00-Prompt注入分类与案例]、[附录 08-Agent安全深度/01-ToolPoisoning攻击]、[附录 08-Agent安全深度/02-数据泄露防护]——本文威胁模型的攻击侧教材
 - [附录 06-企业级架构模式/00-ControlPlane设计模式]——凭证签发与策略管控的 Control Plane 归属
+- [附录 26-JWT与令牌工程/00-总览与JWT结构]——本文提到但未展开的 **JWT 技术本身**：三段结构、七个注册声明、算法选型、签发与校验、密钥治理与轮换、吊销与多实例
 - RFC 8693（OAuth 2.0 Token Exchange）、RFC 7591（OAuth 2.0 Dynamic Client Registration）、MCP 规范 Authorization 章节（https://modelcontextprotocol.io/specification）——本文协议层内容的规范来源

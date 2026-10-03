@@ -3,7 +3,7 @@
 >
 > **定位**：一套面向中高级 Java 开发者的 AI Agent 架构师完整教程体系——从核心概念到前沿研究，从教程到实战项目，覆盖 Agent 开发的全生命周期。
 >
-> **文档规模**：约 677 篇文档（教程 111 + 附录 84 + 项目 467 + 前沿 17）。**2026-08-29 整改**：教程 101 篇归入 10 个分类子文件夹（文件夹 00-09、篇目各自从 00 计数），WebFlux、Observation、TraceId、Kafka 四个支撑教材系列自附录升入，附录重编号 00-19（2026-09-16 新增 20-RedisReactive技术、21-ReactorSink与流式推送、22-流式推送三路线最小Demo；2026-09-23 新增 23-SpringBoot-SDK开发、24-Agent工程工具实战；2026-09-25 新增 25-Reactor响应式实操）；全体系交叉引用已同步改写。
+> **文档规模**：约 682 篇文档（教程 111 + 附录 89 + 项目 467 + 前沿 17）。**2026-08-29 整改**：教程 101 篇归入 10 个分类子文件夹（文件夹 00-09、篇目各自从 00 计数），WebFlux、Observation、TraceId、Kafka 四个支撑教材系列自附录升入，附录重编号 00-19（2026-09-16 新增 20-RedisReactive技术、21-ReactorSink与流式推送、22-流式推送三路线最小Demo；2026-09-23 新增 23-SpringBoot-SDK开发、24-Agent工程工具实战；2026-09-25 新增 25-Reactor响应式实操；2026-10-03 新增 26-JWT与令牌工程）；全体系交叉引用已同步改写。
 
 
 ## 目录结构
@@ -40,7 +40,7 @@ docs/
 │   ├── 04-测试策略/      05-SpringAI2-API基准/  06-企业级架构模式/  07-架构决策方法论/
 │   ├── 08-Agent安全深度/ 09-语义缓存与性能/ 10-知识图谱工程/ 11-评估与可观测生态/
 │   ├── 12-AI治理与合规/  13-Agent交互设计/ 14-开源代码深度分析/ 15-AIInfra与推理部署/
-│   └── 16-Agent沙箱与执行环境/ 17-路由与推理策略/ 18-可观测平台实践/ 19-向量数据库与检索工程/ 20-RedisReactive技术/ 21-ReactorSink与流式推送/ 22-流式推送三路线最小Demo/ 23-SpringBoot-SDK开发/ 24-Agent工程工具实战/ 25-Reactor响应式实操/
+│   └── 16-Agent沙箱与执行环境/ 17-路由与推理策略/ 18-可观测平台实践/ 19-向量数据库与检索工程/ 20-RedisReactive技术/ 21-ReactorSink与流式推送/ 22-流式推送三路线最小Demo/ 23-SpringBoot-SDK开发/ 24-Agent工程工具实战/ 25-Reactor响应式实操/ 26-JWT与令牌工程/
 │
 └── 前沿/                                ← 17 篇（00-16），最后扩展视野
     ├── 00-A2A协议.md ~ 10-边缘Agent与端云协同.md
@@ -264,6 +264,7 @@ docs/
 | [23-SpringBoot-SDK开发（自定义 Starter 工程）](附录/23-SpringBoot-SDK开发/00-总览与SDK形态.md) | SDK 形态盘点、自动配置机制、ConfigurationProperties 与配置元数据、自定义 Starter 实战、条件装配进阶与启动加速、配置校验与绑定、可观测与自测、SpringAI 生态 SDK 化收官、发布与多项目复用 | 9 |
 | [24-Agent工程工具实战（ClaudeCode 双端实操）](附录/24-Agent工程工具实战/00-总览与双端定位.md) | CC CLI+Desktop 配置机制、上下文工程与 CLAUDE 规则、权限模型与 settings 分层、MCP 与 hooks 高阶自动化、headless 工程化、实战剧本与 prompt 模板库、长任务与断点续做、安全红线、指尖操作与诊断面板、多 Agent 与 AgentTeams | 10 |
 | [25-Reactor响应式实操（Reactor 操作符实验场）](附录/25-Reactor响应式实操/00-总览与环境搭建.md) | Reactor 操作符全谱真代码实验（reactor-core 3.8.6 javap 实证、零外部依赖、每篇一个 TestNN 测试类跑真实输出看行为）：创建与惰性求值、flatMap 三兄弟计时对比、zip 家族与空短路（附录20 Mono.zip 痛点入口）、merge·concat·combineLatest、聚合与规约、错误处理家族、时间与超时、调度器与线程（block 死锁/EventLoop 冻结实验）、冷热流与多订阅者、Reactor Context、迷你工具编排综合实战 | 12 |
+| [26-JWT与令牌工程（JWT 技术专题）](附录/26-JWT与令牌工程/00-总览与JWT结构.md) | JWT 技术本身的全链路（Spring Security 7.1.0 javap 实证、纯技术专题不绑定 Agent 场景）：三段结构与七个注册声明、HS256/RS256/ES256 选型与密钥长度硬约束、`JwtEncoder` 签发与 claims 设计、`ReactiveJwtDecoder` 校验与 Validator 链、`iss`/`aud` 缺失陷阱、WebFlux 安全链接入与 401/403 语义、密钥注入与双密钥平滑轮换、`kid` 与 JWKS、吊销名单与 SSE 长连接、多实例与跨服务透传 | 5 |
 
 
 ## 前沿调研快速索引

@@ -28,7 +28,7 @@ v1 合练刚收官（01 篇末），第一张账单就让你皱了眉：三条�
 
 v2 的做法：**网关独立成包**——挂牌当天，业务侧的供应商 API Key 上缴收口，这就是本篇标题里说的那次“收口”。从那天起，平台立一条新规矩：**发给外部模型的每一次调用，必须先送进网关，由网关统一转发。** 网关四个岗位，外加一条运行规矩，各司一职——
 
-- **门禁验签**：业务侧不再揣供应商 Key，只持网关**凭证端点**签发的**短期凭证**（15 分钟过期的网关凭证）。进网关先验签：格式不对、签名是编的、证已过期——一律拒之门外。
+- **门禁验签**：业务侧不再揣供应商 Key，只持网关**凭证端点**签发的**短期 JWT 凭证**（15 分钟过期的标准 JWT，身份写在 `sub` 声明里）。进网关先验签：结构不像 JWT、签名是编的、签发方不对、证已过期——一律拒之门外。
 - **凭证签发**：业务侧凭**长期密钥**换短期凭证，一处签发、随时可换新证。从此**供应商 Key 只活在网关的内存里**，出网调用模型的最后一瞬才由网关亲手装上——业务代码里翻遍每个配置，也找不出一份。
 - **路由台**：通用助手走 DeepSeek（性价比）、读书助手走 GPT（质量优先）、旅游助手走本地 ollama（高频查询零边际成本）——路由台查**路由表**决定这次调用发给谁，顺手把请求里的模型名改写成对方听得懂的名字。“给旅游线换便宜模型”从“改三处业务代码”变成“路由表改一行”。
 - **记账台**：每次调用登记一笔——谁的调用（助手线归因）、问了几句、答了多少字（prompt/completion token）。月底账单按助手线一翻，一目了然。
@@ -43,8 +43,8 @@ v2 的做法：**网关独立成包**——挂牌当天，业务侧的供应商 
 | 网关本尊 | `gateway` 包（步骤 2 起逐类建成） | 全平台对外部模型的统一收口点 |
 | 透传端点 | `LlmGatewayController`（步骤 2） | 全平台唯一的模型调用进出口（透传端点） |
 | 编排主类 | `LlmGatewayService`（步骤 2 骨架） | 编排主链：验签→路由→计量→转发 |
-| 门禁验签 | `CredentialVerifier`（步骤 3） | 验格式、验签名、验过期，还原助手线身份 |
-| 凭证签发 | `CredentialIssuer` + `CredentialController`（步骤 4） | 长期密钥换 15 分钟短期凭证 |
+| 门禁验签 | `CredentialVerifier`（步骤 3） | JWT 验签（格式/签名/签发方/过期），从 `sub` 声明还原助手线身份 |
+| 凭证签发 | `CredentialIssuer` + `CredentialController`（步骤 4） | 长期密钥换 15 分钟短期 JWT 凭证 |
 | 密钥保险柜 | 网关内存中的供应商 Key（步骤 4 收口） | Key 只在出网转发的一瞬装上 |
 | 记账台 | `GatewayContext` + `UsageMeter`（步骤 6a/6b） | 逐次归因，流式尾包记 token 账 |
 | 路由台 | `ModelRouter` + `ModelRoute`（步骤 7） | 按助手线选模型、改写模型名 |
@@ -110,7 +110,7 @@ sequenceDiagram
 
     Note over U,A: 阶段 ① 启动装配：WebClient／路由表／指标端点（一次性）
     U->>W: 阶段 ② 换凭证 POST /demo05/gateway/credentials
-    Note over W: CredentialIssuer.issue() 签 15 分钟短期凭证
+    Note over W: CredentialIssuer.issue() 签 15 分钟短期 JWT 凭证
     W-->>U: Credential(value, expiresAt)
     U->>CC: 阶段 ③ 对话 POST /demo05/chat
     CC->>S: chat(request)
@@ -119,7 +119,7 @@ sequenceDiagram
     G->>W: POST /demo05/gateway/chat/completions
     W->>V: proxy(authorization, requestedModel, body)
     V->>CV: verify(credential)
-    CV-->>V: 助手线身份（失败 → 401）
+    CV-->>V: JWT 验签 → sub 声明还原助手线（失败 → 401）
     Note over V: ModelRouter.resolve() 定模型；rewriteModel() 改写请求体
     V->>L: POST {endpoint}（末端装供应商 Key）
     L-->>V: SSE 帧（含 usage 尾包）
@@ -143,7 +143,7 @@ sequenceDiagram
 
 | # | 接口 | 方向 | 入参 | 出参 | 作用 |
 |---|---|---|---|---|---|
-| ① | `POST /demo05/gateway/credentials` | 对外 | `IssueRequest`：`assistantLine` + `longTermKey` | `Credential(value, expiresAt)`，15 分钟有效 | 长期密钥换短期凭证 |
+| ① | `POST /demo05/gateway/credentials` | 对外 | `IssueRequest`：`assistantLine` + `longTermKey` | `Credential(value, expiresAt)`，`value` 是 HS256 签名的 JWT，15 分钟有效 | 长期密钥换短期凭证 |
 | ② | `POST /demo05/gateway/chat/completions` | 对外 | `Authorization: Bearer <短期凭证>` + OpenAI 兼容请求体 | SSE 帧（透传上游，含 usage 尾包） | 全平台唯一的模型调用进出口 |
 | ③ | `POST /demo05/chat` | 对外 | 01 篇的四字段请求体（`assistantLine`/`message`/`sessionId`/`enabledTools`） | SSE 帧（`TokenDelta` 逐段 + 收尾 `Done`） | 业务侧对话入口（本迭代起经网关自环出网） |
 | ④ | `POST {endpoint}/chat/completions` | 出站 | 改写后的请求体（模型名已按路由表改写，末端装供应商 Key） | SSE 帧（含 usage 尾包） | 网关向上游供应商请教 |
@@ -169,13 +169,13 @@ flowchart TB
         S["ChatService<br/>chat(assistantLine, message, sessionId, enabledTools)<br/>→ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"]
         G["ChatClient<br/>prompt().system().toolCallbacks().user().stream()<br/>→ Flux⟨String⟩"]
         CIC["CredentialController<br/>POST /demo05/gateway/credentials<br/>→ Credential"]
-        CI["CredentialIssuer<br/>issue(assistantLine, longTermKey)<br/>→ Mono⟨Credential⟩"]
+        CI["CredentialIssuer<br/>issue(assistantLine, longTermKey)<br/>→ Mono⟨Credential（JWT）⟩"]
         ACT["Actuator<br/>GET /actuator/metrics/{name}<br/>→ 按 assistant_line 标签的量"]
         subgraph GW["gateway 包（生产态：独立 llm-gateway 进程）"]
             direction TB
             GWC["LlmGatewayController<br/>chat(Authorization, body)<br/>→ Mono⟨ResponseEntity⟨Flux⟨DataBuffer⟩⟩⟩<br/>unauthorized(SecurityException) → ResponseEntity⟨GatewayError⟩"]
             GWS["LlmGatewayService<br/>proxy(authorization, requestedModel, body)<br/>→ Mono⟨ResponseEntity⟨Flux⟨DataBuffer⟩⟩⟩"]
-            CV["CredentialVerifier<br/>verify(credential) → Mono⟨String⟩"]
+            CV["CredentialVerifier<br/>verify(credential) → Mono⟨String⟩<br/>（JWT 验签 · 还原 sub）"]
             GC["GatewayContext<br/>from(authorization, requestedModel)"]
             MR["ModelRouter<br/>resolve(assistantLine, requestedModel) → ModelRoute"]
             UM["UsageMeter<br/>wrap(Flux⟨DataBuffer⟩, ctx) → Flux⟨DataBuffer⟩"]
@@ -193,7 +193,7 @@ flowchart TB
     GWS <-->|"⑧ 逐次记账后的流"| UM
     GWS <-->|"⑨ 转发（末端装供应商 Key）· SSE 帧"| LLM
     CIC <-->|"⑩ 长期密钥换短期凭证 · Credential"| CI
-    CI -. "⑪ sign(payload)" .-> CV
+    CI -. "⑪ 共用 CredentialSecret（HS256 密钥）" .-> CV
     UM -. "⑬ 记账（gateway.llm.requests / gen_ai.client.token.usage）" .-> ACT
     CC <-->|"② chat(@RequestBody ChatRequest) · Flux⟨SSE⟨AgentEvent⟩⟩"| S
     U <-->|"① POST /demo05/chat · SSE 帧"| CC
@@ -217,7 +217,7 @@ flowchart TB
 
 - **两条跨进程线**：`G → W` 是自环 HTTP（业务侧出网前必经的一跳，带短期凭证），`V → L` 是真出网（末端才装供应商 Key）。**供应商 Key 只出现在第二条线上**，这是"密钥收口"的可视证据。
 - **网关内部的四次协作**：`LlmGatewayService` 依次问四家——`CredentialVerifier`（验签还原助手线）、`ModelRouter`（定模型）、`UsageMeter`（挂计量算子）、以及出网转发。四者都是被主链推着用到的，节点里写着各自的签名。
-- **两处一次性产物**：启动装配（WebClient / 路由表 / 指标端点）与凭证签发（`CredentialIssuer` 经 `CredentialVerifier.sign`）——虚线，运行期不在对话主链上。
+- **两处一次性产物**：启动装配（WebClient / 路由表 / 指标端点）与凭证签发（`CredentialIssuer` 用 `CredentialSecret` 里的密钥签 JWT，与验签器同源）——虚线，运行期不在对话主链上。
 - **痛点 → 组件的因果**：左侧四个粉框是 v1 报的四处疼，各自逼出网关的一个岗位（账单说不清 → 记账台、Key 散落 → 凭证签发与收口、模型换不动 → 路由台、故障域混合 → 留给 08 篇容灾）。
 
 **图 ③ 单次请求全流程数据图** —— 图 ① 答"谁跟谁在什么顺序说话"，图 ② 答"组件与组件怎么连"（那是一张**结构图**，含装配期与痛点因果）。这张答最实操的一件：**拿一条 curl 从 `ChatController` 进去，一个个方法走下来——每个方法进去什么、出来什么，全用同一次请求的真实值**。样例就是步骤 5 验证那一条（签一张 travel 线凭证打业务端点、经网关自环出网——**穿过网关的一轮最完整**）。全图分两段：**上段装配期**（容器启动时一次性跑完，之后只读）与**下段运行期**（这条 curl 的一次完整旅程）。
@@ -237,7 +237,7 @@ flowchart TB
         TRSC["✍ ToolRegistryService(List⟨AssistantLine⟩)<br/>构造器收成 lines 表"]
         WCC["🔌 WebClient<br/>webClientBuilder.build()"]
         MRC["✍ ModelRouter<br/>路由表 general / reading / travel"]
-        CVC["✍ CredentialVerifier · CredentialIssuer<br/>签发 15 分钟凭证 · 验签还原助手线"]
+        CVC["✍ CredentialSecret · CredentialVerifier · CredentialIssuer<br/>共享 HS256 密钥 · 签 15 分钟 JWT · 验签还原 sub"]
         UMC["✍ UsageMeter(MeterRegistry, ObjectMapper)"]
         CCFG ~~~ MCFG ~~~ MTC ~~~ TCFG ~~~ TRSC
         WCC ~~~ MRC ~~~ CVC ~~~ UMC
@@ -257,7 +257,7 @@ flowchart TB
     C7["⑦ 🔌 ChatClient<br/>.prompt()<br/>.advisors(记忆 + 会话键)<br/>.system(人设)<br/>.user(话)<br/>.stream()<br/>.content()"]
     GW1["⑧ ✍ LlmGatewayController<br/>chat(@RequestHeader Authorization,<br/>@RequestBody Mono⟨String⟩)<br/>薄壳：只做搬运"]
     GW2["⑨ ✍ LlmGatewayService<br/>proxy(authorization, requestedModel, body)<br/>内部先 GatewayContext.from(...)"]
-    CV["⑩ ✍ CredentialVerifier<br/>verify(credential) → Mono⟨String⟩"]
+    CV["⑩ ✍ CredentialVerifier<br/>verify(credential) → Mono⟨String⟩<br/>（JWT 验签 · 还原 sub）"]
     MR["⑪ ✍ ModelRouter<br/>resolve(assistantLine, requestedModel)<br/>→ ModelRoute"]
     MET["⑫ 🔌 MeterRegistry<br/>counter(gateway.llm.requests,<br/>assistant_line · model · supplier)<br/>.increment()"]
     FWD["⑬ ✍ 转发三件套<br/>rewriteModel(body, modelName)<br/>→ fetchUpstream(route, body)<br/>→ WebClient POST {endpoint}"]
@@ -282,7 +282,7 @@ flowchart TB
     C2 <-->|"去 ⟶ 人设 + 工具回调 + 会话键<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C7
     C7 <-->|"去 ⟶ HTTP POST /demo05/gateway/chat/completions<br/>　　　（自环 · Bearer 短期凭证）<br/>回 ⟵ SSE 帧"| GW1
     GW1 <-->|"去 ⟶ authorization · body<br/>回 ⟵ Mono⟨ResponseEntity⟨Flux⟨DataBuffer⟩⟩⟩"| GW2
-    GW2 <-->|"去 ⟶ 短期凭证<br/>回 ⟵ 助手线「travel」"| CV
+    GW2 <-->|"去 ⟶ 短期 JWT 凭证<br/>回 ⟵ 助手线「travel」（取自 sub 声明）"| CV
     GW2 <-->|"去 ⟶ travel · 请求里的 model<br/>回 ⟵ ModelRoute(ollama · qwen2.5:7b · 端点 · Key)"| MR
     GW2 -. "计数 +1（三个标签）" .-> MET
     GW2 -->|"去 ⟶ rewriteModel 改写 model + 装供应商 Key"| FWD
@@ -433,6 +433,8 @@ demo.demo05
 </dependency>
 ```
 
+「需在 pom.xml 中添加依赖」——**第二个依赖在本篇步骤 3 才登场，此处先不引**（铁律五：用到才出现）；它对应的完整坐标列在步骤 3 的开头，读者抄到那一步再回来补。
+
 `src/main/resources/application-demo05.yaml` 追加（单工程学习态只有一套两段式配置——`application.yaml` + `application-demo05.yaml`；网关是包不是进程，自然没有自己的配置文件）：
 
 ```yaml
@@ -446,7 +448,7 @@ management:
       application: demo05        # 多维聚合时区分应用
 
 # 网关密钥走环境变量（.env），yaml 中不出现明文（硬性规则 9）：
-#   GATEWAY_CREDENTIAL_SECRET  凭证签名密钥（HMAC）——步骤 3/4 用到
+#   GATEWAY_CREDENTIAL_SECRET  JWT 签名密钥（HS256）——步骤 3/4 用到
 #   GATEWAY_ADMIN_KEY          换取短期凭证的长期密钥——步骤 4 用到
 ```
 
@@ -455,7 +457,7 @@ management:
 **✅ 立即验证**：
 
 ```bash
-export GATEWAY_CREDENTIAL_SECRET=dev-secret-2026   # 任意字符串，生产态用强随机值
+export GATEWAY_CREDENTIAL_SECRET=0123456789abcdef0123456789abcdef  # HS256 要求 ≥32 字节（256 位），短了 MACSigner 构造即抛 KeyLengthException
 export GATEWAY_ADMIN_KEY=dev-admin-2026
 mvn spring-boot:run    # 另开终端跑，或重启现有进程
 curl -s http://localhost:8081/actuator/health
@@ -591,85 +593,73 @@ data:[DONE]
 ```
 
 失败排查：502/连接被拒 → `DEEPSEEK_API_KEY` 无效或网络不通；404 → Controller 没被扫到（启动类是否在 `demo.demo05` 包根）。
-### 步骤 3：验签（伪凭证一律拒之门外）
+### 步骤 3：验签（JWT 验签——伪凭证一律拒之门外）
 
 **步骤进度 · 步骤 3/7**：**门禁验签**上岗。有个时序要说破：凭证签发（步骤 4）还没开张，此刻谁手里都没有真凭证——所以本步只考验签的“三条死路”：格式不对、签名是编的、证已过期，一把都别想进门；“签了证能进门”的完整闭环，下一步马上接上。
 
+**本步为什么换成 JWT**：v2 最初把凭证做成"自己拼三段、自己算 HMAC"（`assistantLine.expiry.signature`）。能跑，但每加一个信息就得改格式、改验签、改测试——**格式是私有的，没有生态**。换成 **JWT（JSON Web Token，RFC 7519）** 之后：身份信息是 JSON（要加字段就加 claim，格式不动）、签名算法是标准（HS256/RS256 随便换）、凭证能直接进任何标准工具链验（你随手拿 [jwt.io](https://jwt.io) 贴上就能看内容）。这不是"换个加密方式"，是**把私有格式换成行业标准**。
+
 ```mermaid
 flowchart LR
-    IN["Authorization 头里的凭证"] --> F{"格式<br/>三段式？"}
-    F -->|"否"| R1["401 非法凭证格式"]
-    F -->|"是"| S{"HMAC 签名<br/>对得上？"}
-    S -->|"编的"| R2["401 签名校验失败"]
+    IN["Authorization 头里的凭证"] --> P{"能 parse 成<br/>SignedJWT？"}
+    P -->|"不是 JWT"| R1["401 非法凭证格式"]
+    P -->|"是"| S{"HS256 签名<br/>验得过？"}
+    S -->|"编的/改过"| R2["401 签名校验失败"]
     S -->|"对"| T{"过期了吗？<br/>（验签之后才看时间）"}
     T -->|"过期"| R3["401 凭证已过期"]
-    T -->|"有效"| OK["还原助手线放行"]
+    T -->|"有效"| I{"签发方 iss<br/>是本网关？"}
+    I -->|"别家的"| R4["401 签发方不符"]
+    I -->|"是"| OK["还原助手线（sub 声明）放行"]
     style R1 fill:#ffebee
     style R2 fill:#ffebee
     style R3 fill:#ffebee
+    style R4 fill:#ffebee
     style OK fill:#e8f5e9
 ```
 
-**为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（格式 `assistantLine.expiry.signature`，HMAC-SHA256 签名），并从凭证中**还原**助手线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，助手线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——四个细节：签名比较用 `MessageDigest.isEqual`（常量时间比较，防时序攻击——逐字节提前返回会泄漏"第几位错了"）；过期判断在验签**之后**（先确认凭证没被篡改，再看时间）；HMAC 密钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**它该住哪个目录**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器干的是同一张凭证的两面，所以一起住 `auth/`（目录名与类角色呼应）；错误体 `GatewayError` 则**不进 auth/**——它被透传与凭证两个端点共用作错误响应，"错误"语义属于网关全域而不是凭证域，所以单独住 `error/`（见下方该类块）。从本步起 `service/` 里的 LlmGatewayService 引用验签器就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
+**为什么**（三问）：①`CredentialVerifier` 是干什么的？——验证调用方递来的短期凭证（**HS256 签名的 JWT**），并从凭证的 `sub` 声明里**还原**助手线身份。②为什么此刻需要？——v1 的痛点是"密钥散乱、谁的调用说不清"；网关收口后，助手线身份必须来自**网关签发并可验证的凭证**，而不是请求参数里自报的字符串（自报=可以伪造）。③为什么这么写？——五个细节：**验签用 `MACVerifier`**（Nimbus 的 HS256 验签器，常量时间比较在库内部完成——你不用再手写 `MessageDigest.isEqual`）；**先验签、后看时间**（顺序不能反：没验签就信 `exp`，攻击者把过期时间改到 2099 年就绕过去了）；**`iss` 也要校**（同一把密钥可能签发多种用途的 token，不校签发方等于只验"没过期"）；JWT 私钥从环境变量读（硬性规则 9：不落明文）；验签失败直接抛 `SecurityException` 传播出去，由 Controller 的 `@ExceptionHandler` 统一转成 401——错误体（`GatewayError`）与流式正常体（`Flux<DataBuffer>`）是两种响应形态，分开处理才不必把方法返回类型改成含糊的通配符。**它该住哪个目录**：验签是"凭证"角色而非编排逻辑，不进 `service/`——它和步骤 4 的签发器干的是同一张凭证的两面，所以一起住 `auth/`（目录名与类角色呼应）；错误体 `GatewayError` 则**不进 auth/**——它被透传与凭证两个端点共用作错误响应，"错误"语义属于网关全域而不是凭证域，所以单独住 `error/`（见下方该类块）。从本步起 `service/` 里的 LlmGatewayService 引用验签器就是跨子包引用，import 显式可见。本步签发端点还没建，所以只验证"拒绝"三分支；"签发+通过"在步骤 4 马上接上。
 
-验签上岗的第一行代码不在验签器身上，而在编排主链——先改 `LlmGatewayService`（整类替换，★ 标注逐行指给你）：`proxy` 从"直发"改为"先验签再放行"。它引用的 `CredentialVerifier` 还不存在——红着，下一步补。
+「需在 pom.xml 中添加依赖」（**JWT 库在此登场**——Nimbus JOSE+JWT 是 Java 生态事实标准，Spring Security 自己的 `oauth2-jose` 模块内部就用它；版本 10.9 与 Spring Boot 4.1 管理的版本一致，无需写 `<version>`）：
 
-`demo/demo05/gateway/service/LlmGatewayService.java` **整类替换为**（新增验签：`CredentialVerifier` 注入 + `proxy` 先验签再转发；其余与步骤 2 一致。SecurityException 不在 service 捕获——传播给 Controller 的 `@ExceptionHandler` 转 401。注意 import 区：验签器已落 `auth/` 子包，跨子包引用必须显式 import）：
+```xml
+<dependency>
+    <groupId>com.nimbusds</groupId>
+    <artifactId>nimbus-jose-jwt</artifactId>
+</dependency>
+```
+
+**先补一个共享的签名密钥持有者**：签发与验签要用同一把密钥、同一个签发方，散在两个类里各读一次环境变量，改的时候容易只改一处。抽成 `auth/` 域内的一个小角色类，两边都引用它。
+
+`demo/demo05/gateway/auth/CredentialSecret.java`（密钥/签发方常量的唯一持有者——`auth/` 域内共享，签发与验签同源）：
 
 ```java
-package demo.demo05.gateway.service;
+package demo.demo05.gateway.auth;
 
-import demo.demo05.gateway.auth.CredentialVerifier;   // ★ 本步新增：验签器落 auth/ 角色目录，service 跨子包引用需显式 import
+import java.nio.charset.StandardCharsets;
 
-import org.springframework.core.io.buffer.DataBuffer;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.stereotype.Service;
-import org.springframework.web.reactive.function.client.WebClient;
-
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
+import org.springframework.stereotype.Component;
 
 /**
- * 网关核心业务（WebFlux，全链路非阻塞）。验签/收口/计量/路由在步骤 3/4/6/7 逐个长出。
+ * 凭证密钥与签发方常量的唯一持有者。
+ * 签发器与验签器共用同一实例：密钥来源只有一处，轮换时不必满项目找。
  */
-@Service
-public class LlmGatewayService {
+@Component
+public class CredentialSecret {
 
-    /** 学习态固定上游（步骤 2）；步骤 7 由 ModelRouter 接管后删除。 */
-    private static final String UPSTREAM_CHAT = "https://api.deepseek.com/v1/chat/completions";
+    /** 本网关的签发方标识：写进 JWT 的 iss，验签时比对，挡住别家签发的 token。 */
+    public static final String ISSUER = "demo05-gateway";
 
-    private final WebClient webClient;
-    private final CredentialVerifier credentialVerifier;   // ★ 本步修改：原为无——验签器注入（auth/ 角色域，步骤 2 骨架无此字段）
+    private static final String SECRET_ENV = "GATEWAY_CREDENTIAL_SECRET";
 
-    public LlmGatewayService(WebClient.Builder webClientBuilder,
-                             CredentialVerifier credentialVerifier) {   // ★ 本步修改：原为 (WebClient.Builder) 单参构造器——追加验签器入参
-        this.webClient = webClientBuilder.build();
-        this.credentialVerifier = credentialVerifier;   // ★ 本步新增
-    }
-
-    public Mono<ResponseEntity<Flux<DataBuffer>>> proxy(String authorization, Mono<String> body) {
-        String credential = authorization == null ? "" : authorization;
-        return body.flatMap(requestBody -> credentialVerifier.verify(credential)   // ★ 本步修改：原为 requestBody -> { 内联直发（步骤 2 无验签）——先验签再放行
-                .flatMap(assistantLine -> passthrough(requestBody, authorization))   // ★ 本步新增：转发改道到独立 passthrough 方法（assistantLine：步骤 7 模型路由才消费）
-        );
-    }
-
-    private Mono<ResponseEntity<Flux<DataBuffer>>> passthrough(String requestBody, String authorization) {
-        Flux<DataBuffer> upstream = webClient.post()
-                .uri(UPSTREAM_CHAT)
-                .headers(h -> {
-                    // 步骤 3 调用方递来的仍是供应商 Key（步骤 4 才换网关凭证），此处原样透传；
-                    // 步骤 4 收口：本行整方法替换为注入真实供应商 Key
-                    if (authorization != null) h.set("Authorization", authorization);
-                })
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(requestBody)
-                .retrieve()
-                .bodyToFlux(DataBuffer.class);
-        return Mono.just(ResponseEntity.ok()
-                .contentType(MediaType.TEXT_EVENT_STREAM)
-                .body(upstream));
+    /** HS256 密钥字节：从环境变量读，不落代码与配置明文（硬性规则 9）。
+     *  HS256 要求 ≥256 位（32 字节）——短于此 Nimbus 的 MACSigner 构造即抛 KeyLengthException。 */
+    public byte[] bytes() {
+        String secret = System.getenv(SECRET_ENV);
+        if (secret == null || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            // 启动/首个请求即暴露，不带病运行：密钥缺失或过短都在这里挡下
+            throw new IllegalStateException(SECRET_ENV + " 未配置或不足 32 字节（HS256 最低要求）");
+        }
+        return secret.getBytes(StandardCharsets.UTF_8);
     }
 }
 ```
@@ -681,59 +671,65 @@ public class LlmGatewayService {
 ```java
 package demo.demo05.gateway.auth;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.HexFormat;
-
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
+import java.text.ParseException;
 
 import org.springframework.stereotype.Component;
 
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.crypto.MACVerifier;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+
 import reactor.core.publisher.Mono;
 
-/** 短期凭证验签：格式 assistantLine.expiry.signature（HMAC-SHA256）。 */
+/** 短期凭证验签：HS256 签名的 JWT，从 sub 声明还原助手线身份。 */
 @Component
 public class CredentialVerifier {
 
-    private static final String SECRET_ENV = "GATEWAY_CREDENTIAL_SECRET";
+    private final CredentialSecret secret;
+
+    public CredentialVerifier(CredentialSecret secret) {
+        this.secret = secret;
+    }
 
     public Mono<String> verify(String credential) {
-        // fromCallable 把验签包成惰性 Mono：验签里有环境变量读取与 HMAC 计算，
-        // 不订阅不执行——签名逻辑本身轻量，留在 EventLoop 可接受（重活才需 boundedElastic）
+        // fromCallable 把验签包成惰性 Mono：不订阅不执行——验签本身是轻量运算，
+        // 留在 EventLoop 可接受（重活如 RSA 大数运算才需 boundedElastic）
         return Mono.fromCallable(() -> {
-            String[] parts = credential.replaceFirst("(?i)^Bearer ", "").split("\\.");
-            if (parts.length != 3) { throw new SecurityException("非法凭证格式"); }
-            String payload = parts[0] + "." + parts[1];
-            long expiry = Long.parseLong(parts[1]);
-            byte[] expected = signBytes(payload);
-            // 常量时间比较防时序攻击；过期判断在验签之后（先确认未篡改，再看时间）
-            if (!MessageDigest.isEqual(expected, parts[2].getBytes(StandardCharsets.UTF_8))) {
+            // ① parse：不是三段式 JWT 结构 → ParseException，直接转 401
+            SignedJWT jwt;
+            try {
+                jwt = SignedJWT.parse(stripBearer(credential));
+            } catch (ParseException e) {
+                throw new SecurityException("非法凭证格式");
+            }
+
+            // ② 验签：HMAC 常量时间比较由库内部完成；签名被篡改/密钥不符 → verify 返回 false
+            if (!jwt.verify(new MACVerifier(secret.bytes()))) {
                 throw new SecurityException("凭证签名校验失败");
             }
-            if (System.currentTimeMillis() > expiry) {
+
+            // ③ 取声明：parse 与 verify 都过了，payload 才可信
+            JWTClaimsSet claims = jwt.getJWTClaimsSet();
+
+            // ④ 校签发方：同一把密钥可能签发多种用途的 token，不校 iss 等于只验了"没过期"
+            if (!CredentialSecret.ISSUER.equals(claims.getIssuer())) {
+                throw new SecurityException("签发方不符");
+            }
+
+            // ⑤ 看过期：必须在验签之后——先信 exp 就等于让攻击者自己声明"我 2099 年才过期"
+            if (claims.getExpirationTime() == null
+                    || claims.getExpirationTime().before(new java.util.Date())) {
                 throw new SecurityException("凭证已过期");
             }
-            return parts[0];   // assistantLine 从凭证还原，不可自报
+
+            return claims.getSubject();   // assistantLine 从 sub 声明还原，不可自报
         });
     }
 
-    /** 供 CredentialIssuer 复用签名逻辑。 */
-    public String sign(String payload) {
-        return HexFormat.of().formatHex(signBytes(payload));
-    }
-
-    private byte[] signBytes(String payload) {
-        try {
-            // HMAC 密钥从环境变量读：Key 不落代码/配置明文（硬性规则 9）
-            Mac mac = Mac.getInstance("");
-            mac.init(new SecretKeySpec(
-                    System.getenv(SECRET_ENV).getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            return mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            // 密钥未配置（getenv 返回 null → NPE）也归到这里：启动/首个请求即暴露，不带病运行
-            throw new IllegalStateException("HMAC 初始化失败", e);
-        }
+    /** 兼容 "Bearer xxx" 与裸 token 两种递法。 */
+    private String stripBearer(String credential) {
+        return credential.replaceFirst("(?i)^Bearer ", "");
     }
 }
 ```
@@ -791,14 +787,13 @@ public class LlmGatewayController {
 
 **最后补错误体**——它被透传与凭证两个端点共用作错误响应，"错误"语义属于网关全域，所以单独住 `error/`。
 
-`demo/demo05/gateway/error/GatewayError.java`（网关错误体：401 响应的 JSON 载荷，record 序列化生成，零手写 JSON。它被透传与凭证两个端点共用作错误响应——"错误"语义属于网关全域而不是凭证域，所以单独建 `error/` 目录，不塞进任何业务域目录）：
+`demo/demo05/gateway/error/GatewayError.java`（网关错误体：401 响应的 JSON 载荷，record 序列化生成，零手写 JSON。字段名 `error` 而非 `message`——客户端按 `error` 取值，契约就写死在这一个字母上）：
 
 ```java
 package demo.demo05.gateway.error;
 
-/** 网关错误体（步骤 4 的凭证端点复用）。 */
+/** 网关错误体（步骤 4 的凭证端点复用）。字段名即 JSON key——record 组件名 `error` 决定响应是 {"error":"..."} */
 public record GatewayError(String error) {}
-// record 载荷经 Jackson 序列化生成响应 JSON——错误体也是契约，不手写字符串
 ```
 
 **考考验签的门禁**：拿三张假凭证轮番闯关——歪格式的、编签名的、过期一千年的。三次 `401` 各带各的错误体 = 门禁纪律成立；返回 SSE 而不是 401 = 验签器没接上（异常处理器挂错了地方，看下方失败排查）。
@@ -806,37 +801,73 @@ public record GatewayError(String error) {}
 **✅ 立即验证**（拒绝三分支，全部真实可复现）：
 
 ```bash
-# ① 格式错
+# ① 格式错（连 JWT 三段式结构都不是）
 curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
   -H "Authorization: Bearer not-a-credential" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}'
+# 预期：{"error":"非法凭证格式"} + 401
 
-# ② 签名错（格式对、签名是编的；expiry 必须是数字，否则会走 NumberFormatException→500，v2 不展开）
+# ② 签名错（结构是 JWT，但签名是编的）
 curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
-  -H "Authorization: Bearer general.99999999999999.deadbeef" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJnZW5lcmFsIn0.deadbeef" \
+  -H "Content-Type: application/json" \
   -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}'
-
-# ③ 过期（用 openssl 按同一 HMAC 算法手算合法签名，但时间戳是 1970 年）
-SIG=$(printf '%s' "general.1000" | openssl dgst -sha256 -hmac "$GATEWAY_CREDENTIAL_SECRET" | awk '{print $NF}')
-curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
-  -H "Authorization: Bearer general.1000.$SIG" -H "Content-Type: application/json" \
-  -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}'
+# 预期：{"error":"凭证签名校验失败"} + 401
 ```
 
-三次预期输出一致（仅 message 不同）：
+**③ 过期**这条要一张"签名合法但 `exp` 已过"的凭证。手算 HMAC 在这里行不通了（JWT 的签名是对 **base64url 编码后的 header.payload** 算的，不是对明文算）——这正是标准格式带来的变化：**你不能再用 openssl 拼一张假证**，必须真拿密钥签一张。用一个一次性小工具签（跑完即弃，不进 `src/`）：
+
+```java
+// 放到 /tmp/JwtForge.java，一次性用来签各类测试凭证（真实现见步骤 4 的 CredentialIssuer）
+import com.nimbusds.jose.*;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jwt.*;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+
+public class JwtForge {
+    public static void main(String[] a) throws Exception {
+        String secret = System.getenv("GATEWAY_CREDENTIAL_SECRET");
+        long expMillis = Long.parseLong(a[1]);
+        JWTClaimsSet claims = new JWTClaimsSet.Builder()
+                .issuer("demo05-gateway")
+                .subject(a[0])
+                .expirationTime(new Date(expMillis))
+                .issueTime(new Date())
+                .build();
+        SignedJWT jwt = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.HS256).type(JOSEObjectType.JWT).build(), claims);
+        jwt.sign(new MACSigner(secret.getBytes(StandardCharsets.UTF_8)));
+        System.out.println(jwt.serialize());
+    }
+}
+```
+
+```bash
+# 编译 + 生成一张"签发方正确、签名合法、但 1970 年就过期"的凭证
+javac -cp ~/.m2/repository/com/nimbusds/nimbus-jose-jwt/*/nimbus-jose-jwt-*.jar /tmp/JwtForge.java
+EXPIRED=$(java -cp /tmp:$HOME/.m2/repository/com/nimbusds/nimbus-jose-jwt/*/nimbus-jose-jwt-*.jar \
+  JwtForge general 1000)
+curl -s -w "\n%{http_code}\n" -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
+  -H "Authorization: Bearer $EXPIRED" -H "Content-Type: application/json" \
+  -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}'
+# 预期：{"error":"凭证已过期"} + 401（签名验过了，才轮到看时间——顺序反了这张证就会放行）
+```
+
+三次预期输出（仅 message 不同）：
 
 ```
 {"error":"非法凭证格式"}
 401
 ```
 
-失败排查：500 而非 401 → `GATEWAY_CREDENTIAL_SECRET` 未 export（`HMAC 初始化失败`）；返回 SSE 而非 401 → `@ExceptionHandler(SecurityException.class)` 没写在 LlmGatewayController 里（异常处理器只对所在 Controller 生效）。
+失败排查：500 而非 401 → `GATEWAY_CREDENTIAL_SECRET` 未 export 或**不足 32 字节**（HS256 密钥长度硬要求，`CredentialSecret.bytes()` 会先抛 `IllegalStateException`）；返回 SSE 而非 401 → `@ExceptionHandler(SecurityException.class)` 没写在 LlmGatewayController 里（异常处理器只对所在 Controller 生效）；`ClassNotFoundException: com.nimbusds.*` → pom 依赖没加或没重新构建。
 
 ### 步骤 4：凭证签发 + 密钥收口（供应商 Key 从此只活在网关）
 
 **步骤进度 · 步骤 4/7**：**凭证签发**开张，**供应商 Key 入柜**——收口的最后一块拼图。从这一步起，业务侧手里的供应商 Key 全部作废：换短期凭证走签发端点，出网调模型由网关亲手装上真 Key。
 
-**为什么**（三问）：①`CredentialIssuer` + `CredentialController` 是干什么的？——前者用长期密钥换取 15 分钟短期凭证（验签逻辑与步骤 3 复用同一个 HMAC），后者把它暴露成 HTTP 端点。②为什么此刻需要？——密钥收口的最后一环：供应商 Key 从此只活在网关进程里，业务进程只持有短期凭证（泄漏窗口 ≤ 15 分钟）。**收口在本步一并完成**：签发上线后，Authorization 头的对外语义换成网关凭证，转发前必须替换成真实供应商 Key——否则真凭证透传给 DeepSeek 只会 401。③为什么这么写？——签发前对长期密钥同样做常量时间比较；TTL 是显式常量（15 分钟，ADR-007 权衡安全时效与签发开销）；学习态下这个 Controller 跑在本应用 8081 上，生产态随 gateway 包搬走——你 curl 它拿凭证、再拿凭证打网关，与生产态流程完全一致。
+**为什么**（三问）：①`CredentialIssuer` + `CredentialController` 是干什么的？——前者用长期密钥换取 15 分钟短期 **JWT** 凭证，后者把它暴露成 HTTP 端点。②为什么此刻需要？——密钥收口的最后一环：供应商 Key 从此只活在网关进程里，业务进程只持有短期凭证（泄漏窗口 ≤ 15 分钟）。**收口在本步一并完成**：签发上线后，Authorization 头的对外语义换成网关凭证，转发前必须替换成真实供应商 Key——否则真凭证透传给 DeepSeek 只会 401。③为什么这么写？——签发前对长期密钥同样做常量时间比较；TTL 是显式常量（15 分钟，ADR-007 权衡安全时效与签发开销）；凭证内容用 **claim 表达**（`sub` 装助手线、`exp` 装过期、`iss` 装签发方）而不是拼字符串——加一个维度就加一个 claim，格式与验签代码都不用动；学习态下这个 Controller 跑在本应用 8081 上，生产态随 gateway 包搬走——你 curl 它拿凭证、再拿凭证打网关，与生产态流程完全一致。
 
 签发端点先开张——**端点先行**：`CredentialController`（长期密钥换短期凭证的 HTTP 入口）。它引用的签发器 `CredentialIssuer` 还不存在——红着，下一步补。
 
@@ -885,27 +916,35 @@ public class CredentialController {
 
 **被推着补：签发器**。
 
-`demo/demo05/gateway/auth/CredentialIssuer.java`（签发与验签是同一张凭证的两面，同落 `auth/` 目录——同包互引 `CredentialVerifier`，无需 import）：
+`demo/demo05/gateway/auth/CredentialIssuer.java`（签发与验签是同一张凭证的两面，同落 `auth/` 目录——与 `CredentialSecret` 同包，直接引用）：
 
 ```java
 package demo.demo05.gateway.auth;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Date;
 
 import org.springframework.stereotype.Component;
 
+import com.nimbusds.jose.JOSEObjectType;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+
 import reactor.core.publisher.Mono;
 
-/** 签发网关私有凭证（15 分钟 TTL，ADR-007）。业务进程内存中永远没有供应商 Key。 */
+/** 签发网关私有 JWT 凭证（HS256 · 15 分钟 TTL，ADR-007）。业务进程内存中永远没有供应商 Key。 */
 @Component
 public class CredentialIssuer {
 
     private static final long TTL_MILLIS = 15 * 60 * 1000L;
-    private final CredentialVerifier verifier;
+    private final CredentialSecret secret;
 
-    public CredentialIssuer(CredentialVerifier verifier) {
-        this.verifier = verifier;
+    public CredentialIssuer(CredentialSecret secret) {
+        this.secret = secret;
     }
 
     public Mono<Credential> issue(String assistantLine, String longTermKey) {
@@ -917,12 +956,28 @@ public class CredentialIssuer {
             return Mono.error(new SecurityException("长期密钥错误"));
         }
         long expiresAt = System.currentTimeMillis() + TTL_MILLIS;
-        // 凭证 = payload(assistantLine.expiry) + HMAC 签名：签名把身份与过期时间绑死，改任何一段都验不过
-        String payload = assistantLine + "." + expiresAt;
-        return Mono.just(new Credential(payload + "." + verifier.sign(payload), expiresAt));
+        try {
+            // 凭证内容用 claim 表达：加一个维度就加一个 claim，签名与验签代码都不用动
+            JWTClaimsSet claims = new JWTClaimsSet.Builder()
+                    .issuer(CredentialSecret.ISSUER)                 // iss：签发方，验签时挡住别家的 token
+                    .subject(assistantLine)                          // sub：助手线身份，网关据此还原（不可自报）
+                    .expirationTime(new Date(expiresAt))             // exp：过期时刻，标准声明
+                    .issueTime(new Date())                           // iat：签发时刻，便于追溯
+                    .build();
+            SignedJWT jwt = new SignedJWT(
+                    new JWSHeader.Builder(JWSAlgorithm.HS256)
+                            .type(JOSEObjectType.JWT)                // typ：媒体类型，标出这是 JWT
+                            .build(),
+                    claims);
+            jwt.sign(new MACSigner(secret.bytes()));                 // HS256 对称签名：签发与验签同一把密钥
+            return Mono.just(new Credential(jwt.serialize(), expiresAt));
+        } catch (Exception e) {
+            // 签名失败（密钥不足 32 字节等）走这里：签发端立刻暴露，不产出半成品凭证
+            return Mono.error(new IllegalStateException("凭证签发失败", e));
+        }
     }
 
-    /** 签发结果：value 是给调用方的凭证串，expiresAt 供调用方安排提前换发。 */
+    /** 签发结果：value 是给调用方的 JWT 串，expiresAt 供调用方安排提前换发。 */
     public record Credential(String value, long expiresAt) {}
 }
 ```
@@ -956,14 +1011,16 @@ sequenceDiagram
     participant Sup as LLM 供应商
 
     Biz->>Auth: POST /demo05/gateway/credentials (助手线身份 + 长期密钥)
-    Auth->>Biz: 短期凭证（15min TTL，签名含 assistant_line）
+    Auth->>Biz: 短期 JWT 凭证（HS256 · 15min TTL · sub=助手线 · exp=过期）
     Biz->>GW: LLM 请求 + 短期凭证
-    GW->>GW: 验签 → 还原 assistant_line
+    GW->>GW: JWT 验签 → 从 sub 还原 assistant_line
     GW->>Sup: 注入真实供应商 Key 转发
     Note over GW: 业务进程内存中永远没有供应商 Key
 
-    Note over Biz,Auth: 与教程 02-SpringAI核心机制/07-MCP协议 §Credential Vault 的区别：<br/>本方案签发的是网关私有凭证<br/>（不要求供应商认 JWT——真实 Key 只在网关出网时注入）
+    Note over Biz,Auth: 与教程 02-SpringAI核心机制/07-MCP协议 §Credential Vault 的区别：<br/>本方案签发的是网关私有 JWT（HS256 对称密钥）<br/>——真实供应商 Key 不写进 JWT，只在网关出网时注入
 ```
+
+> **为什么是 HS256 而不是 RS256**：HS256 是对称签名（签发与验签同一把密钥），RS256 是非对称（私钥签、公钥验）。网关**独揽签发与验签两端**，对称密钥更简单也更快——没有第三方需要拿公钥独立验签的场景。**什么时候该换 RS256**：当签发方与验签方分离时（例如控制面签发、多个网关数据面验签），验签方只能拿公钥——那时把 `MACSigner/MACVerifier` 换成 `RSASSASigner/RSASSAVerifier` 即可，**claim 与验签流程一字不变**。这正是 JWT 的收益：换算法不动业务。
 
 **考考凭证签发与密钥收口**：错长期密钥换不出凭证；真密钥换来的凭证能一路打到模型——而你递进来的请求里，已经没有任何一份供应商 Key。
 
@@ -977,14 +1034,15 @@ curl -s -w "\n%{http_code}\n" -X POST http://localhost:8081/demo05/gateway/crede
 # {"error":"长期密钥错误"}
 # 401
 
-# ② 正确长期密钥 → 三段式凭证（sed 提取 value，没装 jq 的等价写法）
+# ② 正确长期密钥 → 三段式 JWT（sed 提取 value，没装 jq 的等价写法）
 export CRED_VALUE=$(curl -s -X POST http://localhost:8081/demo05/gateway/credentials \
   -H "Content-Type: application/json" \
   -d '{"assistantLine":"general","longTermKey":"'"$GATEWAY_ADMIN_KEY"'"}' \
   | sed -E 's/.*"value":"([^"]+)".*/\1/')
 echo "$CRED_VALUE"
-# 预期输出：general.1785690000000.9f2ac3b4...（assistantLine.expiry.signature；
-#           expiry 与响应里的 expiresAt 为同一时刻 = 当前时间 + 15 分钟）
+# 预期输出：eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJkZW1vMDUtZ2F0ZXdheSIsInN1YiI6ImdlbmVyYWwiLCJleHAiOjE3OTEwMjk1NjEsImlhdCI6MTc5MTAyODY2MX0.xxxxxxxx
+#           └─ header ─┘ └──────────── payload（base64url）────────────┘ └─ 签名 ─┘
+#           把中间那段丢进 jwt.io 的 Decoder，能直接看到 iss/sub/exp/iat 四个 claim
 
 # ③ 真凭证打网关 → SSE 正常（网关已换真实供应商 Key 出网）
 curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
@@ -993,7 +1051,7 @@ curl -s -N -X POST "http://localhost:8081/demo05/gateway/chat/completions" \
 # 预期输出：data:{"id":"e6f3a1...",...} ... data:[DONE]（与步骤 2 的原样回包一致）
 ```
 
-失败排查：③ 502 → `DEEPSEEK_API_KEY` 未 export 或失效（此刻收口后的 Key 来源是它）；签发报 `HMAC 初始化失败` → `GATEWAY_CREDENTIAL_SECRET` 未 export。
+失败排查：③ 502 → `DEEPSEEK_API_KEY` 未 export 或失效（此刻收口后的 Key 来源是它）；签发报 `GATEWAY_CREDENTIAL_SECRET 未配置或不足 32 字节` → 环境变量没 export 或太短（HS256 硬要求 256 位密钥）；`ClassNotFoundException: com.nimbusds.*` → 步骤 3 的 pom 依赖没加。
 
 ### 步骤 5：业务侧接入（base-url 自环，零代码变更）
 
