@@ -293,7 +293,7 @@ flowchart TB
 
 **图 ③ 单次请求全流程数据图** —— 图 ① 答"谁跟谁在什么顺序说话"，图 ② 答"组件与组件怎么连"（那是一张**结构图**，含装配期与痛点因果）。这张答最实操的一件：**拿一条 curl 从 `ChatController` 进去，一个个方法走下来——每个方法进去什么、出来什么，全用同一次请求的真实值**。样例就是步骤 5 验证 ② 那条 curl（travel 线点 `attraction-search` 查北京——**有工具调用的一轮最完整**）。全图分两段：**上段装配期**（容器启动时一次性跑完，之后只读）与**下段运行期**（这条 curl 的一次完整旅程）。
 
-**每一根连线都是一对**：**去 ⟶** 是传进去的东西，**回 ⟵** 是拿回来的东西；节点方框里只放方法签名，进出都挂在线上。**谁写什么**：**✍ = 你要手写实现**（类体 / 方法体 / 配置）· **🔌 = 接线**（框架给了类与方法，你在自己代码里写一行把它接上）· **⚙ = 框架内部**（你的代码里没有对应行，是容器 / 框架替你做掉的事）。
+**每一站都是一进一出、两根箭头**：**实线 `⟶` = 调用进去**（线上标"去 ⟶ 什么"），**虚线 `⇢` = 返回出来**（标在节点方框里的 `↩ 回：什么`——箭头画两根、标签各归一处，就不会挤在一起）。**谁写什么**：**✍ = 你要手写实现**（类体 / 方法体 / 配置）· **🔌 = 接线**（框架给了类与方法，你在自己代码里写一行把它接上）· **⚙ = 框架内部**（你的代码里没有对应行，是容器 / 框架替你做掉的事）。
 
 ```mermaid
 %%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
@@ -310,18 +310,18 @@ flowchart TB
     CUR(["起点 · 终端敲下的这条 curl<br/>curl -N -X POST http://localhost:8081/demo05/chat<br/>-d '#123;assistantLine: travel, message: 查一下北京的热门景点,<br/>     sessionId: s-attr, enabledTools: [attraction-search]#125;'"])
 
     C1["① ChatController.chat(@RequestBody ChatRequest)　✍<br/>薄壳：只拆包转发"]
-    C2["② ChatService.chat(assistantLine, message,<br/>sessionId, enabledTools)　✍"]
+    C2["② ChatService.chat(assistantLine, message,<br/>sessionId, enabledTools)　✍　↩ 回：SSE 流"]
 
-    C3["③ ToolRegistryService.resolveSystemPrompt(lineId)　✍"]
-    C4["④ ToolRegistryService.resolveTools(lineId, enabledTools)　✍"]
-    C5["⑤ MemoryUtils.getSessionKey(assistantLine, sessionId)　✍"]
-    C6["⑥ MessageChatMemoryAdvisor 按会话键读历史　🔌"]
+    C3["③ ToolRegistryService.resolveSystemPrompt(lineId)　✍　↩ 回：人设 String"]
+    C4["④ ToolRegistryService.resolveTools(lineId, enabledTools)　✍　↩ 回：1 个回调"]
+    C5["⑤ MemoryUtils.getSessionKey(assistantLine, sessionId)　✍　↩ 回：「travel:s-attr」"]
+    C6["⑥ MessageChatMemoryAdvisor 按会话键读历史　🔌　↩ 回：历史（空）"]
 
-    C7["⑦ ChatClient.prompt().advisors(记忆 + 会话键)<br/>.system(人设).toolCallbacks(回调)<br/>.user(话).stream().content()　🔌"]
-    LLM["⑧ DeepSeek 出站（Spring AI 适配器拼包）　⚙"]
-    TOOL["⑨ AttractionTools.searchAttractions(@ToolParam String city)　✍"]
-    MAP["⑩ 回程三步　🔌<br/>.map(TokenDelta::new)<br/>.concatWithValues(new Done())<br/>.map(event -> ServerSentEvent.builder()<br/>　　　　　.data(event).build())"]
-    WWW["⑪ WebFlux 按 ServerSentEvent 类型<br/>自动写 text/event-stream　⚙"]
+    C7["⑦ ChatClient.prompt().advisors(记忆 + 会话键)<br/>.system(人设).toolCallbacks(回调)<br/>.user(话).stream().content()　🔌　↩ 回：SSE 流"]
+    LLM["⑧ DeepSeek 出站（Spring AI 适配器拼包）　⚙　↩ 回：SSE chunk"]
+    TOOL["⑨ AttractionTools.searchAttractions(@ToolParam String city)　✍　↩ 回：景点 JSON 串"]
+    MAP["⑩ 回程三步　🔌<br/>.map(TokenDelta::new)<br/>.concatWithValues(new Done())<br/>.map(event -> ServerSentEvent.builder()<br/>　　　　　.data(event).build())　↩ 回：事件流"]
+    WWW["⑪ WebFlux 按 ServerSentEvent 类型<br/>自动写 text/event-stream　⚙　↩ 回：一帧帧写回"]
 
     END(["终点 · 终端屏幕上的样子<br/>data:#123;delta: 故宫#125; ← 逐段显示<br/>data:#123;#125;　　← 末行空对象收尾"])
 
@@ -329,17 +329,26 @@ flowchart TB
     TRSC ~~~ CUR
     TRSC -. "装配产出的 Bean 由构造器注入" .-> C2
     CUR -->|"去 ⟶ HTTP 报文（JSON 文本，四对键值）"| C1
-    C1 <-->|"去 ⟶ 四个实参：travel / 查一下北京的热门景点<br/>　　　　/ s-attr / [attraction-search]<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C2
-    C2 <-->|"去 ⟶ lineId = travel<br/>回 ⟵「你是一个旅游助手，根据用户提供的信息，<br/>　　　给用户提供解答。」"| C3
-    C2 <-->|"去 ⟶ lineId = travel · 点单 [attraction-search]<br/>回 ⟵ List⟨ToolCallback⟩（1 个：attraction-search）"| C4
-    C2 <-->|"去 ⟶ travel + s-attr<br/>回 ⟵「travel:s-attr」"| C5
-    C2 <-->|"去 ⟶ 会话键「travel:s-attr」<br/>回 ⟵ List⟨Message⟩（首轮为空）"| C6
-    C2 <-->|"去 ⟶ 人设 String + 1 个 ToolCallback<br/>　　　+「travel:s-attr」+ 历史消息<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C7
-    C7 <-->|"去 ⟶ 请求体（JSON 文本：<br/>　　　model · messages · tools · stream）<br/>回 ⟵ SSE chunk（JSON 文本，delta 逐块）"| LLM
-    LLM <-->|"去 ⟶ tool_calls（JSON 文本：<br/>　　　attraction-search，arguments 里 city=北京）<br/>回 ⟵ 景点行数组的 JSON 字符串<br/>（回填成 tool 消息 → 再出站，可多轮）"| TOOL
-    TOOL -. "再来一轮" .-> LLM
-    C7 <-->|"去 ⟶ 链式继续（拿 Flux⟨String⟩）<br/>回 ⟵ 事件流"| MAP
-    MAP <-->|"去 ⟶ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩<br/>回 ⟵ 一帧帧写回"| WWW
+    C1 -->|"去 ⟶ 四个实参"| C2
+    C2 -.-> C1
+    C2 -->|"去 ⟶ lineId=travel"| C3
+    C3 -.-> C2
+    C2 -->|"去 ⟶ travel·点单"| C4
+    C4 -.-> C2
+    C2 -->|"去 ⟶ travel + s-attr"| C5
+    C5 -.-> C2
+    C2 -->|"去 ⟶ 会话键"| C6
+    C6 -.-> C2
+    C2 -->|"去 ⟶ 人设+回调+键+历史"| C7
+    C7 -.-> C2
+    C7 -->|"去 ⟶ 请求体 JSON"| LLM
+    LLM -.-> C7
+    LLM -->|"去 ⟶ tool_calls"| TOOL
+    TOOL -.-> LLM
+    C7 -->|"去 ⟶ 链式继续"| MAP
+    MAP -.-> C7
+    MAP -->|"去 ⟶ SSE 流"| WWW
+    WWW -.-> MAP
     WWW -->|"去 ⟶ SSE 帧（文本：data: 行逐帧）"| END
 
     style ASM fill:#fafafa
@@ -362,7 +371,7 @@ flowchart TB
 
 顺着线从上往下读一遍，就是这条 curl 的完整旅程：
 
-- **入口**：`ChatController.chat(@RequestBody ChatRequest)` 收到的是**一段 JSON 文本**，Jackson 按 record 字段名把它变成 `ChatRequest` 对象；它交回 `ChatService` 的那次调用带去**四个实参**（travel / 查一下北京的热门景点 / s-attr / [attraction-search]），拿回来的是 `Flux⟨ServerSentEvent⟨AgentEvent⟩⟩`——此刻只是"声明"，**HTTP 请求还没真正发出去**（Netty 订阅了才开始跑）。
+- **入口**：`ChatController.chat(@RequestBody ChatRequest)` 收到的是**一段 JSON 文本**，Jackson 按 record 字段名把它变成 `ChatRequest` 对象；交给 `ChatService` 那一步带去**四个实参**（travel / 查一下北京的热门景点 / s-attr / [attraction-search]），拿回来的是 `Flux⟨ServerSentEvent⟨AgentEvent⟩⟩`——此刻只是"声明"，**HTTP 请求还没真正发出去**（Netty 订阅了才开始跑）。
 - **编排台那四次查表**：`ChatService.chat` 依次问 `resolveSystemPrompt` 要人设（进 `travel`，回那句人设台词）、问 `resolveTools` 要工具回调（进线名 + 点单，回 1 个 `ToolCallback`）、问 `getSessionKey` 要会话键（进 `travel` + `s-attr`，回 `travel:s-attr`）、由 `MessageChatMemoryAdvisor` 按会话键读历史（进会话键，回首轮为空的 `List⟨Message⟩`）——四件东西凑齐才交给 `ChatClient`。
 - **模型那一趟是唯一"绕路"**：`ChatClient` 出站带去请求体（JSON 文本），拿回 SSE chunk；中间模型回 `tool_calls`，框架反序列化 `arguments` 反射进 `AttractionTools.searchAttractions(city)`——进 `北京`、回景点行数组的 JSON 字符串，包成 tool 消息再出站一次，模型才接着生成。这一圈可以走好几轮。
 - **回程三步**：`.map(TokenDelta::new)` 把字符串变成事件对象、`.concatWithValues(new Done())` 补流结束标记、`.map(...ServerSentEvent...)` 包成 SSE 帧；WebFlux 按 `ServerSentEvent` 类型自动写成 `text/event-stream`，终端逐帧打印，末行一个空对象收尾。
@@ -2092,6 +2101,7 @@ done; echo
 
 ## 变更史
 
+- 2026-10-03 图 ③ 去/回拆成**两根箭头**（用户：「去和回不能是两个箭头吗，非要搞成一个？」）：双向边 `A<-->B` 拆成 **实线去 `A⟶B` + 虚线回 `B⇢A`**。**实测三种走法的取舍**：① 两根箭头 + 去回都带标签 = 标签在中点**必然相碰**（4 处，缩到极短仍碰——dagre 把两条边的标签放在同一中点附近）；② 改时序图（去 `->>` / 回 `-->>` 天然分开、互不碰）= 但 7 泳道横铺 **2739 宽**，字号只剩 5px，不可行；③ **最终采用**：两根箭头保留、**回程标签移进节点**（`↩ 回：什么`），箭头上只留"去 ⟶ 什么"——**0 重叠**，宽 **1437**（2096 高）。**实测 1437×2096，0 重叠 / 0 游离**；结构自检与 mermaid 审计均 0 发现。
 - 2026-10-03 图 ③ 改为「成对箭头」版式（用户发来 SpringMVC DispatcherServlet 流程图并说「就类似于这样的，有进有出，进去的时候是什么样子，出来的时候是什么样子，明白吗」）：把上一版写在**站内**的「进 ⟶ / 出 ⟵」移到**连线上**——每一根连线就是一对：**去 ⟶ 传进去什么 / 回 ⟵ 拿回来什么**，节点方框里只留方法签名。① 起点 curl 与终点终端用胶囊封住；② 编排台四问（人设 / 工具 / 会话键 / 历史）保持链式；③ 布局：装配期链尾 `~~~` 接起点、四个查表节点 `~~~` 竖排，宽 2454 → 1945 → 1374 → **1273**；④ 进出成对在图上直接可见：`C1↔C2`（四参去 / Flux 回）、`C2↔C7`、`C7↔LLM`（请求体去 / chunk 回）、`LLM↔TOOL`（tool_calls 去 / JSON 串回）。**实测 1273×2708，0 重叠 / 0 游离**；结构自检与 mermaid 审计均 0 发现。
 - 2026-10-03 图 ③ 改为「一条 curl 串起来的方法链」（用户：「我要一个 curl 命令，从 controller 进去，一个个方法执行进去是什么，出来是什么，这写都要用一条线，或者一个样例给我串起来」）：上一版的「13 站数据形态」是按**数据**切站（HTTP 报文 → record → 四参 → 三件料…），用户要的是按**方法**切站——① 每站 = **一次方法调用**（或一次框架动作），站内两行：**进 ⟶ 传进去什么 / 出 ⟵ 拿回来什么**，全部用同一条 curl 的真实值（travel · 查一下北京的热门景点 · s-attr · [attraction-search]）；② 用 `CUR` / `END` 两个胶囊把「起点 curl」与「终点终端」封住，中间 12 站单列成一条线；③ 装配期分区保留（5 个组件，标 ✍/🔌/⚙）；④ 编排台那四次查表由「并列四点」改为**链式顺序**（`C2→C3→C4→C5→C6→C7`——它们本就是一条链式表达式里的连续调用），宽度 1892 → 1304 → **962**，收成单列一条线、字号约 15px。**实测 962×3284，0 重叠 / 0 游离**；结构自检与 mermaid 审计均 0 发现。
 - 2026-10-03 图 ③ 与图 ④ 合并为一张「单次请求全流程数据图」（用户：「我有进肯定要有出啊，这个图是时序图合适还是流程图合适，你给我分析」；我实测时序图合并宽 2890–3058、字号只剩 5px 不可行，且「全景双图规范」要求图 ①（接口时序）与图 ②（因果）必须存在不能删 → 用户「合成一个」）：① 可合并的其实是我后加的两张——图 ③（组件与调用：有哪些组件、谁写什么）与图 ④（数据形态：一份数据每一站长什么样），它们本就是同一件事的两面；② 合并图 = **装配期分区（七个组件，标 ✍/🔌/⚙）+ 运行期一条 13 站形态流水线**，一站同时给出「数据此刻长什么样 + 谁做的 + 谁写什么」；③ 底色按形态分（🟪 进程内 Java 对象 / ⬜ 跨进程文本），形态最剧烈的两跳正好是跨进程的两跳；④ §1.4 由四张图回到**三张**（图 ① 时序 · 图 ② 因果 · 图 ③ 全流程数据图），图 ④ 编号取消；⑤ 同步修正六处指向旧图 ③ 的引用（「图 ③ 的生长帧」「这一帧就是 §1.4 的图 ③」等——步骤图的口径是「组件与调用链」，与新图 ③ 不同，故改为不含图号的表述）。**实测 836×2829，0 重叠 / 0 游离**；结构自检与 mermaid 审计均 0 发现。**时序图被否的实测证据**：8 泳道 + 多行标签 = 2890 宽、单行瘦身版反而 3058 宽，均远超流程图版（836）——**时序图横向铺泳道，宽度下限就是泳道数 × 间距，装不下多行的「形态」**。
