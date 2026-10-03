@@ -29,7 +29,7 @@
 
 ### 1.1 本篇接口与数据流转全景（动手前先扫一眼）
 
-本节两张图回答动手前你最想先知道的两件事：**控制面对外开了哪些口子**、**数据在控制面与数据面之间怎么流转**。本篇是"管控分离"的分水岭，两张图看完，"权力上交、生死不上交"这句话就有了坐标。
+本节几组图回答动手前你最想先知道的几件事：**控制面对外开了哪些口子**（图 ① 接口时序）、**数据在控制面与数据面之间怎么流转**（图 ② 数据流转因果）、**一条 curl 从 controller 进去、一个个方法进去什么出来什么、哪些代码要你自己写**（图 ③ 全流程数据图）。本篇是"管控分离"的分水岭，三张图看完，"权力上交、生死不上交"这句话就有了坐标。
 
 **图 ① 接口时序图**——管理动作与下发通道各走哪条线：
 
@@ -171,7 +171,87 @@ flowchart TB
 - **两处消费落点是本迭代与数据面的接缝**：`ChatService.resolve()` 取人设（以前读本地文件，现在读 `PromptResolver` 的缓存），`ModelRouter.applyRoutes()` 换路由表（以前路由表是网关内存里的常量，现在由控制面下发）。
 - **痛点 → 组件的因果**：左侧三个粉框是 v2 报的三处疼，各自逼出控制面的一个域（改一行要重启 → 版本库 + 热刷新、改错了没人管 → 状态机 + 审计、路由散在网关内存 → 策略集中 + SSE 推送）。
 
-**一问自查**：运营把某条线的提示词从 v2 回滚到 v1，数据面大概多久生效？换成改路由策略呢？（答不上 → 回看图 ① 的 Pull ① 与 Push ②：前者 ≤30s，后者毫秒级——这正是 ADR-003 选择双通道的原因）
+**图 ③ 单次请求全流程数据图** —— 图 ① 答"谁跟谁在什么顺序说话"，图 ② 答"控制面与数据面怎么连"（那是一张**结构图**，含装配期与痛点因果）。这张答最实操的一件：**拿一条 curl 走完全程——每个方法进去什么、出来什么，全用同一次请求的真实值**。本篇选的不是对话 curl，而是**发布这条 curl**（`POST /prompts/versions/{versionId}/publish`）——它是控制面唯一会**改变数据面行为**的请求：运营按下发布之后，数据面每 30s 拉一次，下一次对话就用上新提示词。全图分两段：**上段装配期**（容器启动时一次性跑完，之后只读）与**下段运行期**——运行期里又分三拍：**发布**（①–④）、**30s 后的拉取与缓存替换**（⑤–⑧）、**下次对话取用**（⑨–⑩）。
+
+**连线怎么读**：中间每一跳都是一对——**去 ⟶** 是传进去的东西，**回 ⟵** 是拿回来的东西；整条链的两端各是一根单向（curl 进、响应出）。节点方框里只放方法签名，进出都挂在线上。**谁写什么**：**✍ = 你要手写实现**（类体 / 方法体 / 配置）· **🔌 = 接线**（框架给了类与方法，你在自己代码里写一行把它接上）· **⚙ = 框架内部**（你的代码里没有对应行，是容器 / 框架替你做掉的事）。**底色与图 ① ② 同一套**：🟩 你手写的类 · 🟦 你接上的框架类 · 🟨 跨进程出去的模型供应商 · 🟪 数据契约（record / 接口）· ⬜ 框架内部与终端 · 浅灰大框 = 装配期（启动时一次性，运行期只读）；本篇的**控制面三件套**（Controller → Service → Store）统一用 🟨 一档的暖色标出，一眼可辨（生产态它们整包搬进 prompt-service 进程）。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": { "curve": "natural","wrappingWidth": 400, "nodeSpacing": 12, "rankSpacing": 30, "subGraphTitleMargin": {"top": 10, "bottom": 24}}}}%%
+flowchart TB
+    subgraph ASM["装配期 · 容器启动时一次性完成（运行期只读）"]
+        direction TB
+        CPCC["🔌 ControlPlaneClientConfig<br/>HttpServiceProxyFactory → 声明式代理 Bean"]
+        CSC["🔌 ChatSchedulingConfig<br/>@EnableScheduling · @Scheduled 30s"]
+        PSC["🔌 PolicyStreamClient（@HttpExchange）<br/>@GetExchange GET /policies/stream"]
+        SARS["✍ PolicyRouteRefreshService<br/>启动即订阅 · 版本单调校验"]
+        CPCC ~~~ CSC ~~~ PSC ~~~ SARS
+    end
+
+    CUR(["起点 · 运营敲下的这条 curl<br/>curl -X POST http://localhost:8081/demo05<br/>/controlplane/prompts/versions/p42-v3/publish<br/>-H #quot;Content-Type: application/json#quot;<br/>-d '#123;actor: op-zhangsan#125;'"])
+
+    A1["① ✍ PromptAdminController<br/>publish(@PathVariable versionId,<br/>@RequestBody ActorRequest)　→ Mono⟨PromptVersion⟩"]
+    A2["② ✍ PromptService<br/>publish(versionId, actor)<br/>先经 transition 校验状态合法性"]
+    A3["③ ✍ PromptStore<br/>updateStatus(versionId, published,<br/>actor, action, diff)<br/>改状态与追加审计在同一方法"]
+    A4["④ ✍ PromptStore<br/>setCurrentVersion(promptId, versionId)<br/>移动“当前发布”指针"]
+    RESP["PromptVersion（record 契约）<br/>versionId · versionNo · status=published"]
+
+    REF["⑤ ✍ PromptResolver.refresh()<br/>@Scheduled 每 30s 触发"]
+    QUERY["⑥ 🔌 ControlPlaneClient<br/>@GetExchange GET /prompts/published<br/>（自环 HTTP）"]
+    PUB["⑦ ✍ PromptAdminController.published()<br/>→ PromptService.published()<br/>→ PromptStore.findPublishedAll()"]
+    CACHE["⑧ ✍ PromptResolver 版本比对<br/>versionNo 变了才替换本地缓存"]
+
+    CHAT["⑨ ✍ ChatService.chat(assistantLine,<br/>message, sessionId, enabledTools)"]
+    RESLV["⑩ ✍ PromptResolver.resolve(assistantLine, name)<br/>→ 新提示词文案（未命中 → 本地文件兜底）"]
+    RET(["终点 · 运营看到的响应<br/>#123;versionId: p42-v3, status: published,<br/> versionNo: 3, changeReason: ...#125;"])
+    NEXT["下游对话链（工具 / ChatClient / 自环网关 / 上游 / 回程）<br/>与 02 篇图 ③ 逐字相同"]
+
+    CSC -. "每 30s 触发 refresh()" .-> REF
+    CUR -->|"去 ⟶ HTTP 报文"| A1
+    A1 -->|"去 ⟶ versionId · actor"| A2
+    A2 -->|"去 ⟶ versionId · published · actor · publish"| A3
+    A2 -->|"去 ⟶ promptId · versionId"| A4
+    A3 -->|"回 ⟵ 改后的版本"| RESP
+    RESP -->|"回 ⟵ JSON 响应"| RET
+    REF -->|"去 ⟶ 拉取已发布全量"| QUERY
+    QUERY -->|"去 ⟶ GET /prompts/published"| PUB
+    PUB -. "回 ⟵ 已发布全量" .-> CACHE
+    CACHE -. "缓存里的新提示词" .-> RESLV
+    CHAT -->|"去 ⟶ assistantLine · name"| RESLV
+    RESLV -->|"回 ⟵ 人设文案（来自缓存）"| CHAT
+    CHAT -. "⑨ 起的链路" .-> NEXT
+    CPCC -. "产出代理 Bean" .-> QUERY
+    A4 ~~~ REF
+
+    style ASM fill:#fafafa
+    style CPCC fill:#ffffff
+    style CSC fill:#ffffff
+    style PSC fill:#ffffff
+    style SARS fill:#ffffff
+    style A1 fill:#fdf6e8
+    style A2 fill:#fdf6e8
+    style A3 fill:#fdf6e8
+    style A4 fill:#fdf6e8
+    style PUB fill:#fdf6e8
+    style REF fill:#f7f9f4
+    style CACHE fill:#f7f9f4
+    style CHAT fill:#f7f9f4
+    style RESLV fill:#f7f9f4
+    style QUERY fill:#eef3fb
+    style RESP fill:#f3eefa
+    style RET fill:#f3eefa
+    style NEXT fill:#eef3fb
+```
+
+顺着线从上往下读一遍，就是发布这条 curl 引发的连锁：
+
+- **发布那一拍（①–④）**：`publish` 不是简单地"把状态改成 published"——`PromptService` 先经 `transition` 校验状态合法性（草稿不能直接发布，须先过 `in_review`），`PromptStore.updateStatus` **五参版把状态变更与审计追加压在同一个方法里**（状态改了、审计丢了 = 合规事故），随后 `setCurrentVersion` 移动"当前发布"指针。
+- **拉取那一拍（⑤–⑧）**：30s 后 `@Scheduled` 触发 `PromptResolver.refresh()`，经 `ControlPlaneClient`（`@HttpExchange` 声明式代理）自环 HTTP 打到 `PromptAdminController.published()`，拿回已发布全量；**版本号比对，变了才替换本地缓存**——这就是 Pull 通道"允许滞后"的字面意思。
+- **取用那一拍（⑨–⑩）**：一次对话里 `ChatService` 问 `PromptResolver.resolve(assistantLine, name)` 要人设——这一步在本迭代前是**读本地文件**，现在**读的是缓存**；缓存里已经是新提示词，而数据面一行 Java 没改。
+- **进出是成对的**：整条发布链一次进出（curl 进 → 响应出），拉取那一次一次进出（拉取请求出 → 已发布全量回）——**每个方法也各有自己的"进什么、出什么"**，这正是它比图 ① 多出来的东西。
+
+**图 ③ 之外的落地物**：提示词之外的两条通道（策略 SSE Push、配置 Pull）不在这条线上——它们在步骤 6/7/8 各自建，链路见正文；下游对话链（工具 / `ChatClient` / 自环网关 / 上游 / 回程）与 02 篇图 ③ 逐字相同，不在这里重画。
+
+**一问自查**：① 运营把某条线的提示词从 v2 回滚到 v1，数据面大概多久生效？换成改路由策略呢？（答不上 → 回看图 ① 的 Pull ① 与 Push ②：前者 ≤30s，后者毫秒级——这正是 ADR-003 选择双通道的原因）② 图 ③ 的 ③ 里，为什么"改状态"与"写审计"必须压在同一个方法里？③ ⑧ 那一步"版本号比对"是在防什么？（答不上 → 回看图 ③ 的 ③ 与 ⑧，以及步骤 2 的热刷新小节）
 
 ## 2. 架构演进：双通道下发与包拓扑（动手前先看终局）
 
