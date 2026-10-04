@@ -8,10 +8,10 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.security.test.Test04#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test04#test01'` |
 > | **看输出** | 状态码 + 响应体。本篇重点是"同样的凭证，不同条件给出不同结果" |
 > | **API 口径** | Spring Boot 4.1.0 + Spring Security 7.1.0 + WebFlux + Java 21（本地 jar `javap` 实证） |
-> | **本书实验数** | 7 个 `@Test` |
+> | **本篇实验数** | 7 个 `@Test` |
 > | **专注时长** | 约 25 分钟 |
 
 
@@ -161,10 +161,10 @@ Mono<AuthorizationResult> authorize(Mono<Authentication> authentication, Authori
 
 ### 2.2 实现
 
-**文件路径**：`src/test/java/test/security/security/PremiumTokenManager.java`
+**文件路径**：`src/main/java/test/test26/security/PremiumTokenManager.java`
 
 ```java
-package test.security.security;
+package test.test26.security;
 
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationResult;
@@ -208,7 +208,7 @@ public class PremiumTokenManager implements ReactiveAuthorizationManager<Authori
 | 代码 | 说明 |
 |------|------|
 | `implements ReactiveAuthorizationManager<AuthorizationContext>` | 类型参数固定写 `AuthorizationContext`——这是 `access(...)` 要的类型 |
-| `authentication` 参数**这里没用** | 因为本规则只看请求头，不看身份。**下一篇会用上它** |
+| `authentication` 参数**这里没用** | 因为本规则只看请求头，不看身份。**05 篇会用上它** |
 | `getFirst("X-Premium-Token")` | 取值，**取不到返回 null**（不是空串）。所以下面用 `EXPECTED.equals(token)` 而不是 `token.equals(EXPECTED)`——**前者 null 安全** |
 | `new AuthorizationDecision(allowed)` | 直接 `new` 接口的实现。返回类型写接口 `AuthorizationResult`，构造时用具体类 |
 
@@ -233,10 +233,10 @@ public class PremiumTokenManager implements ReactiveAuthorizationManager<Authori
 
 ### 2.4 实验
 
-**控制器**（`src/test/java/test/security/controller/PremiumController.java`）：
+**控制器**（`src/main/java/test/test26/controller/PremiumController.java`）：
 
 ```java
-package test.security.controller;
+package test.test26.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -252,11 +252,11 @@ public class PremiumController {
 }
 ```
 
-**测试**（`src/test/java/test/security/test/Test04.java`）：
+**测试**（`src/test/java/test/test26/test/Test04.java`）：
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("security")
+@ActiveProfiles("test26")
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 public class Test04 {
 
@@ -327,24 +327,9 @@ public class Test04 {
 - **语义**：未认证的请求，你**明确知道**该拒绝，不需要再读 header、查库
 - **效率**：省掉后续所有检查（可能包括昂贵的 IO）
 
-**验证一下**（`test07` 用实测补齐了这个对照）：
+**这一点在 §3.2 的 `test07` 里补上了实证**——打 `/api/mixed/data` **不带任何身份**，得到 **401**；而带 `zhangsan` 身份、只是缺 token，得到的是 **403**。
 
-```bash
-# 无身份 + 无 token → 401（未认证优先）
-curl -i http://127.0.0.1:8081/api/mixed/data
-
-# 有身份但规则不过 → 403
-curl -i -u zhangsan:pwd http://127.0.0.1:8081/api/mixed/data
-```
-
-**实测输出**：
-
-```text
-无身份无 token ： 401  {"code":"UNAUTHENTICATED","message":"请先登录"}
-zhangsan 无 token： 403  {"code":"FORBIDDEN","message":"无权访问"}
-```
-
-**这两行就是上面那张表的实证**——**同一个失败的管理器，因为认证状态不同，给出了不同的状态码**。
+**两行状态码就是上面那张表的实证**——**同一个失败的管理器（同一段 `access()` 代码），因为认证状态不同，给出了不同的状态码**。
 
 > **一问自查**：`"let-me-in".equals(token)` 写成 `token.equals("let-me-in")` 会怎样？（答不上 → 回看 §2.2：token 为 null 时抛 NPE → 500 而不是 403；攻击者不带头就触发）
 
@@ -413,10 +398,10 @@ public final class AuthorizationManagers {
 
 **那 WebFlux 里怎么组合？** 自己写（这是 WebFlux 下最实际的做法）：
 
-**文件路径**：`src/test/java/test/security/security/AnyOfManager.java`
+**文件路径**：`src/main/java/test/test26/security/AnyOfManager.java`
 
 ```java
-package test.security.security;
+package test.test26.security;
 
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationResult;
@@ -535,7 +520,7 @@ new AnyOfManager(new AdminRoleManager(), new PremiumTokenManager())
 
 **解法 B 更好**——因为**可复用的命名类比内联 lambda 更好测、更好读**。内联 lambda 适合"只用一次且逻辑极简"的场景。
 
-**测试**：
+**测试**（**追加到同一个 `Test04` 类里**——本系列每篇一个测试类，`test01`…`test0N` 全在里面）：
 
 ```java
 @Test
@@ -562,6 +547,13 @@ void test06() {
                     .header("Authorization", basic("zhangsan", "pwd"))
                     .exchange());
 }
+
+@Test
+void test07() {
+    // ★ 对照：完全不带身份 —— 同样是"两条件都不满足"，但走的是认证入口点
+    show("GET /api/mixed/data（无身份，无 token）",
+            client.get().uri("/api/mixed/data").exchange());
+}
 ```
 
 **跑这三个，你会看到**（**实测**）：
@@ -577,16 +569,9 @@ void test06() {
 
 **注意 `test06` 与 `test07` 的对照**——**同样是"两条件都不满足"，因为认证状态不同，一个 403 一个 401**。这就是 §2.4 那张表的又一次实证。
 
-**形态 B 的等价 curl**：
+**`test04`–`test07` 这四个方法，就是把这张表原样跑了一遍**——你不用另外起服务、另外敲 curl，**点四下绿三角，控制台会逐行打出这四个状态码**。
 
-```bash
-B=http://127.0.0.1:8081
-
-curl -i -u admin:pwd $B/api/mixed/data                                        # 200
-curl -i -u zhangsan:pwd -H 'X-Premium-Token: let-me-in' $B/api/mixed/data     # 200
-curl -i -u zhangsan:pwd $B/api/mixed/data                                     # 403
-curl -i $B/api/mixed/data                                                     # 401
-```
+> **为什么本系列不用 `curl`？** 因为 `WebTestClient` 走的**就是真实的过滤器链**（`RANDOM_PORT` 起真 Netty），状态码是真实的；而 `curl` 需要你手动起服务、手动挡端口冲突。**控制台能一眼看到，就用控制台**——这也是"每步都看到结果"的形态基线。
 
 ### 3.3 用 `AuthorizationDecision` 之外的实现携带信息
 
@@ -716,14 +701,14 @@ return webClient.get().uri("/verify")
 
 > **你的身份是从哪来的？**
 
-前面几篇都用 **HTTP Basic**（curl `-u` 传账号密码）——因为好测。但真实系统不会这么干：
+01-04 篇都用 **HTTP Basic**（测试类里 `basic(user, pwd)` 加 `Authorization` 头）——因为好测。但真实系统不会这么干：
 
 - 密码怎么存？（明文绝对不行）
 - 登录之后怎么"记住"？（总不能每个请求都传密码）
 - 用户数据在数据库里，怎么接进来？
 - **JWT 到底怎么签发和校验？**
 
-**下一篇**：[05-凭证：JWT从哪来、怎么验](05-凭证：JWT从哪来、怎么验.md) —— 从"为什么不能每次都传密码"开始，讲到 JWT 的三段结构、签发、三层校验，以及接进 Security 的完整闭环。
+**下 01 篇**：[05-凭证：JWT从哪来、怎么验](05-凭证：JWT从哪来、怎么验.md) —— 从"为什么不能每次都传密码"开始，讲到 JWT 的三段结构、签发、三层校验，以及接进 Security 的完整闭环。
 
 
 ## 延伸阅读
@@ -735,3 +720,4 @@ return webClient.get().uri("/verify")
 ## 变更史
 
 - **2026-10-04 新建**：`ReactiveAuthorizationManager`/`AuthorizationResult`/`AuthorizationDecision`/`AuthorizationContext`/`AuthorizationManagers`/`AuthorityAuthorizationDecision` 签名均经本地 jar `javap` 实证；**修正了网上流传的 `check` + `AuthorizationDecision` 错误写法**（7.x 实为 `authorize` + `AuthorizationResult`）。
+- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；§3.2 原本拆成"形态 A 测试类"与"形态 B 测试类"两处，现已合并进同一个 `Test04`（`test04`–`test07`）；§2.4 与 §3.2 的验证方式由 curl 改为跑 `@Test` 看控制台。
