@@ -8,10 +8,10 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角 |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test08#test01'` |
 > | **看输出** | 状态码。方法级拒绝也是 403（和路径级一致） |
 > | **API 口径** | Spring Boot 4.1.0 + Spring Security 7.1.0 + WebFlux + Java 21（本地 jar `javap` 实证） |
-> | **本书实验数** | 8 个 `@Test` |
+> | **本篇实验数** | 8 个 `@Test` |
 > | **专注时长** | 约 25 分钟 |
 
 
@@ -227,10 +227,10 @@ public void cancel(Long orderId) { ... }
 
 ### 4.1 准备：一个订单服务
 
-**文件路径**：`src/test/java/test/security/service/OrderService.java`
+**文件路径**：`src/main/java/test/test26/service/OrderService.java`
 
 ```java
-package test.security.service;
+package test.test26.service;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -281,10 +281,10 @@ public class OrderService {
 }
 ```
 
-**判断归属的 Bean**（`src/test/java/test/security/service/OrderSecurity.java`）：
+**判断归属的 Bean**（`src/main/java/test/test26/service/OrderSecurity.java`）：
 
 ```java
-package test.security.service;
+package test.test26.service;
 
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -332,14 +332,14 @@ public class OrderSecurity {
 
 ### 4.2 控制器
 
-**文件路径**：`src/test/java/test/security/controller/OrderController.java`
+**文件路径**：`src/main/java/test/test26/controller/OrderController.java`
 
 ```java
-package test.security.controller;
+package test.test26.controller;
 
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
-import test.security.service.OrderService;
+import test.test26.service.OrderService;
 
 @RestController
 @RequestMapping("/api/orders")
@@ -594,32 +594,35 @@ zhangsan 强制取消                  200  全部订单已强制取消
 
 **推荐第二条**——**测试是唯一"不依赖人记得"的防线**：
 
+**这个 `@Test` 就追加在本篇的 `Test08` 里**（`src/test/java/test/test26/test/Test08.java`，和 §4 那些实验同一个类）：
+
 ```java
 @Test
-void test_越权访问必须被拒绝() {
+void test08() {
     // ★ 这个测试的价值不在"验证现在是对的"，而在"未来某天配置漏掉时会失败"
     String token = fetchToken("zhangsan", "correct-password");
-    show("zhangsan 取消别人的订单（必须 403）",
-            client.post().uri("/api/orders/2/cancel")
-                    .header("Authorization", "Bearer " + token)
-                    .exchange());
-    // 期望 403 —— 如果哪次重构把 @EnableReactiveMethodSecurity 弄掉了，这里会变成 200
+    client.post().uri("/api/orders/2/cancel")
+            .header("Authorization", "Bearer " + token)
+            .exchange()
+            .expectStatus().isForbidden();        // ★ 断言，不是打印
+    System.out.println("✅ 越权被拦：zhangsan 取消别人的订单 → 403");
+    // 如果哪次重构把 @EnableReactiveMethodSecurity 弄掉了，这里会变成 200，测试变红
 }
 ```
+
+**注意这里用的是 `expectStatus().isForbidden()`（断言）而不是 `show(...)`（打印）**——**这是本篇唯一一个"会自己报警"的实验**：前面那些是给你看的，这个**是给未来的你（和 CI）看的**。
 
 **这和 04 篇的"静默失败"、05 篇的"`setJwtValidator` 覆盖式"是同一类陷阱**：
 
 > **Spring Security 里有一类问题，症状统一是"配置看起来对了，但没生效，且不报错"。**
 > **对付它们的唯一办法是：不要只看配置，要看实际行为（打日志 / 跑越权测试）。**
 
-**具体到方法级安全，"实际行为"就是一句 curl**：
+**具体到方法级安全，"实际行为"就是跑一次 `test08`**：
 
-```bash
-# ★ 用"不该有权限"的身份去打"需要权限"的接口 —— 看到 403 才算真的开启了
-curl -i -u zhangsan:pwd -X POST http://127.0.0.1:8081/api/orders/2/cancel
-```
+- **看到测试通过（403）= 方法级安全真的在生效**
+- **看到测试失败（200）= 那层安全根本不存在**
 
-**看到 403 = 生效；看到 200 = 那层安全根本不存在。**
+> **为什么用断言而不是 curl？** 因为**断言会持续替你把关**——`curl` 要你记得跑、记得看、记得比对；而 `@Test` 里一句 `expectStatus().isForbidden()`，**配置一改坏它立刻变红**。这就是下一节标题里那句"唯一不依赖人记得的防线"的含义。
 
 > **一问自查**：忘了 `@EnableReactiveMethodSecurity` 会怎样？为什么这个失败特别危险？（答不上 → 回看 §5.3：**所有 `@PreAuthorize` 静默失效**；注解还在，code review 和普通测试都看不出来）
 
@@ -680,7 +683,7 @@ curl -i -u zhangsan:pwd -X POST http://127.0.0.1:8081/api/orders/2/cancel
 - **除了账号密码，还有别的认证方式吗**？（短信验证码、扫码、SSO……）
 - **`Authentication` 对象到底长什么样**？能不能自定义？
 
-**下一篇**：[09-安全上下文与自定义认证](09-安全上下文与自定义认证.md) —— 密码哈希、`UserDetails`、自定义 `Authentication`、认证失败的响应，以及 WebFlux 安全上下文的完整机制。
+**下 01 篇**：[09-安全上下文与自定义认证](09-安全上下文与自定义认证.md) —— 密码哈希、`UserDetails`、自定义 `Authentication`、认证失败的响应，以及 WebFlux 安全上下文的完整机制。
 
 
 ## 延伸阅读
@@ -692,3 +695,4 @@ curl -i -u zhangsan:pwd -X POST http://127.0.0.1:8081/api/orders/2/cancel
 ## 变更史
 
 - **2026-10-04 新建**：`@EnableReactiveMethodSecurity` 三属性、`@PreAuthorize`/`@PostAuthorize`/`@PreFilter`/`@PostFilter` 四注解签名均经本地 jar `javap` 实证。
+- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；§5.3 那个孤立的 `@Test` 并回 `Test08`（改为 `test08`），验证方式由 curl 改为断言式 `@Test`。

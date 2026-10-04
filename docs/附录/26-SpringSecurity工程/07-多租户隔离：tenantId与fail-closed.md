@@ -11,7 +11,7 @@
 > | **跑法** | IDE 点 `@Test` 左侧绿三角 |
 > | **看输出** | 状态码 + 返回的数据属于哪个租户 |
 > | **API 口径** | Spring Boot 4.1.0 + Spring Security 7.1.0 + WebFlux + Java 21（本地 jar `javap` 实证） |
-> | **本书实验数** | 7 个 `@Test` |
+> | **本篇实验数** | 7 个 `@Test` |
 > | **专注时长** | 约 25 分钟 |
 
 
@@ -370,7 +370,7 @@ public void generateDailyReport() {
 
 ### 4.1 准备
 
-**`UserIdentity` 加上租户**（`src/test/java/test/security/jwt/UserIdentity.java` 的 `from` 方法）：
+**`UserIdentity` 加上租户**（`src/main/java/test/test26/jwt/UserIdentity.java` 的 `from` 方法）：
 
 ```java
 public static UserIdentity from(Jwt jwt) {
@@ -398,17 +398,17 @@ public IssuedToken issue(String userId, String tenantId, List<String> roles) {
 }
 ```
 
-**一个演示用的数据接口**（`src/test/java/test/security/controller/TenantController.java`）：
+**一个演示用的数据接口**（`src/main/java/test/test26/controller/TenantController.java`）：
 
 ```java
-package test.security.controller;
+package test.test26.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
-import test.security.jwt.CurrentUserService;
-import test.security.jwt.UserIdentity;
+import test.test26.jwt.CurrentUserService;
+import test.test26.jwt.UserIdentity;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -619,7 +619,7 @@ String cacheKey = switch (scope) {
 
 这些规则**写在 service 方法上更自然**——因为它们描述的是"**这个操作**需要什么权限"，不是"**这个 URL** 需要什么权限"。
 
-**下一篇**：[08-方法级安全：@PreAuthorize与表达式](08-方法级安全：@PreAuthorize与表达式.md) —— 把授权写在方法上、SpEL 表达式能拿到什么、以及什么时候该用方法级而不是路径级。
+**下 01 篇**：[08-方法级安全：@PreAuthorize与表达式](08-方法级安全：@PreAuthorize与表达式.md) —— 把授权写在方法上、SpEL 表达式能拿到什么、以及什么时候该用方法级而不是路径级。
 
 
 ## 延伸阅读
@@ -631,3 +631,4 @@ String cacheKey = switch (scope) {
 ## 变更史
 
 - **2026-10-04 新建**：融合原「附录 26-JWT与令牌工程」07 篇的租户 claim 与跨服务部分，按"边界守住"的主线重写，新增五层边界、数据访问三档、缓存泄露、密封接口等企业级内容。
+- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；包名 `test.security.*` → `test.test26.*`。
