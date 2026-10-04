@@ -1,4 +1,4 @@
-# 附录 27：Spring Security 工程 — 01-Spring Security 是什么
+# 附录 26：Spring Security 工程 — 01-Spring Security 是什么
 
 > **定位**：这是一篇**从零开始**的入门篇。假设你从没接触过 Spring Security——**不知道它是干什么的、为什么存在、装上它会怎样**。本篇只回答三个最基础的问题：**它是什么、解决什么问题、装进项目里会发生什么**。**本篇完全自洽**，不需要任何前置阅读（只需要你写过最简单的 Spring Boot 接口）。
 >

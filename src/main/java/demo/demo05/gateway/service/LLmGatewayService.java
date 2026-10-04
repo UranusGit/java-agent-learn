@@ -28,7 +28,7 @@ public class LLmGatewayService {
                     Flux<DataBuffer> dataBuffer = client.post()
                             .headers(h -> {
                                 if (a != null) {
-                                    h.set("Authorization", a);
+                                    h.set("Authorization", "");
                                 }
                             })
                             .contentType(MediaType.APPLICATION_JSON)
