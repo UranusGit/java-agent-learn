@@ -1,52 +1,69 @@
 package demo.demo05.gateway.auth;
 
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.HexFormat;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
 
 @Component
 public class CredentialVerifier {
-    private static final String SECRET_ENV = "GATEWAY_CREDENTIAL_SECRET";
+    private final int DEFAULT_TIME = 15;
+    @Value("${jwt.credential.secret}")
+    private String secret;
 
-    public Mono<String> verify(String credential) {
+    public Mono<Boolean> verify(String credential) {
         return Mono.fromCallable(() -> {
-            String[] parts = credential.replaceFirst("(?i)^Bearer ", "").split("\\.");
-            if (parts.length != 3) {
+
+            if (!credential.startsWith("Bearer ")) {
                 throw new SecurityException("非法凭证！");
             }
-            String payload = parts[0] + "." + parts[1];
-            long expiry = Long.parseLong(parts[1]);
 
-            byte[] expected = signBytes(payload);
-            if (!MessageDigest.isEqual(expected, parts[2].getBytes(StandardCharsets.UTF_8))) {
-                throw new SecurityException("凭证校验失败！");
-            }
-            if (System.currentTimeMillis() > expiry) {
-                throw new SecurityException("凭证已过期！");
-            }
-            return parts[0];
+            String token = credential.replace("Bearer ", "");
+
+            JwtTimestampValidator validator = new JwtTimestampValidator();
+            validator.setAllowEmptyExpiryClaim(false);
+
+            SecretKeySpec key = getKey();
+            NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withSecretKey(key)
+                    .macAlgorithm(MacAlgorithm.HS256)
+                    .build();
+
+            decoder.setJwtValidator(validator);
+            return decoder.decode(token)
+                    .doOnError(error -> new SecurityException("证书过期"))
+                    .flatMap(jwt -> Mono.just(true))
+                    .block();
         });
     }
 
-    public String sign(String payload) {
-        return HexFormat.of().formatHex(signBytes(payload));
+    public Mono<String> sign(String line, long expiry) {
+        return Mono.fromCallable(() -> {
+            SecretKeySpec key = getKey();
+            NimbusJwtEncoder encoder = NimbusJwtEncoder.withSecretKey(key)
+                    .algorithm(MacAlgorithm.HS256)
+                    .build();
+
+            Instant now = Instant.now();
+            JwtClaimsSet claimsSet = JwtClaimsSet.builder()
+                    .id(UUID.randomUUID().toString())
+                    .issuedAt(now)
+                    .expiresAt(now.plus(Duration.ofMinutes(Math.max(expiry, DEFAULT_TIME))))
+                    .claims(map -> map.put("line", line))
+                    .build();
+
+            return encoder.encode(JwtEncoderParameters.from(claimsSet))
+                    .getTokenValue();
+        });
     }
 
-    private byte[] signBytes(String payload) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(
-                    "dev-secret-2026".getBytes(StandardCharsets.UTF_8),
-                    "HmacSHA256"
-            ));
-            return mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            throw new IllegalArgumentException("参数错误，HMAC初始化失败：", e);
-        }
+    private SecretKeySpec getKey() {
+        return new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
     }
 }

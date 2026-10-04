@@ -17,11 +17,10 @@ public class LLmGatewayController {
         this.gateway = gateway;
     }
 
-    @PostMapping("/chat/complation")
+    @PostMapping("/chat/completion")
     public Mono<ResponseEntity<Flux<DataBuffer>>> chat(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @RequestBody Mono<String> body
-    ) {
+            @RequestBody Mono<String> body) {
         // 薄壳纪律：验签/转发/计量 全在service完成，这个地方只做转发
         return gateway.proxy(authorization, body);
     }

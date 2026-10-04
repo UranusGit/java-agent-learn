@@ -24,3 +24,6 @@ management:
   metrics:
     tags:
       application: demo05
+jwt:
+  credential:
+    secret: ${GATEWAY_CREDENTIAL_SECRET}
