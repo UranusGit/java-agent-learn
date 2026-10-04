@@ -2,7 +2,7 @@
 
 > **定位**：上一篇你用**命令行**手工拼出过一条 JWT。这一篇把它写成 **Java 代码**——你会看到框架帮你做了哪些事，也会亲手把那条手工流程对应到每一个 API 上。**本篇还会讲一件上一篇没讲的事：Payload 里到底该放什么。**
 >
-> **前置**：[附录 26/00-从"怎么记住我"到JWT]。**如果上一篇没读，请先读**——本篇直接用到"Header / Payload / Signature"和"Base64 不是加密"这些概念。
+> **前置**：[附录 26/00-从"怎么记住我"到JWT]。**如果上一篇没读，请先读**——本篇直接用到"Header / Payload / Signature"和"Base64 不是加密"这些概念。**开工第一件事是给 `pom.xml` 加一个依赖（§2），本文不代改 pom，请你自己加。**
 >
 > **怎么看到结果**：本篇的代码是 `src/test/java/test/test26/test/Test01.java` 里的方法。**跑哪个方法、该看到什么，每一步都写明了。**
 >
@@ -10,6 +10,7 @@
 > |----|------|
 > | **跑法** | IDE 里点方法左边绿三角；或 `mvn test -Dtest='test.test26.test.Test01#test01'` |
 > | **看输出** | 方法里的 `System.out.println` 打在控制台 |
+> | **开工前置** | `pom.xml` 加 `spring-boot-starter-oauth2-resource-server`（§2） |
 > | **API 口径** | Spring Security 7.1.0（本地 jar `javap` 实证）、Java 21 |
 
 
@@ -43,9 +44,38 @@ flowchart LR
 **红色的"密钥"是整个安全的地基**——上一篇 §2.5 讲过，攻击者造不出签名就是因为没有它。
 
 
-## 2. 第一步：造一把密钥
+## 2. 先加依赖（不然下面一行代码都编不过）
 
-### 2.1 先跑一次：看看密钥在 Java 里长什么样
+**在 `pom.xml` 的 `<dependencies>` 里加这一个依赖**（本文不代为修改 pom.xml，请你自己加）：
+
+```xml
+<!-- 需在 pom.xml 中添加依赖（版本由 Spring Boot 4.1.0 parent 管理，不用写 version） -->
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+</dependency>
+```
+
+**为什么现在才加，而不是一开始就加**：下面 §3 你造密钥用的是 `javax.crypto.spec.SecretKeySpec`——那是 **JDK 自带的**，零依赖就能跑。**真正需要这个 starter 的是 §4.2 的 `JwtEncoder`**。所以顺序是：先跑通不依赖任何库的那一步，再为了用框架能力把依赖请进来。
+
+**这一个依赖带来了什么**（本地仓库 `javap` 实证，Spring Security 7.1.0）：
+
+| 内容 | 用途 |
+|------|------|
+| `spring-security-oauth2-jose` | `JwtEncoder` / `NimbusJwtEncoder` / `JwtClaimsSet` / `JwtEncoderParameters` —— **本篇 §3 起的主角** |
+| `spring-security-oauth2-resource-server` | 校验端的 `ReactiveJwtDecoder` 全家 —— **02 篇的主角** |
+| `spring-security-config` | `ServerHttpSecurity`（配安全链用）—— **[03 篇](03-接进SpringBoot项目.md) 的主角** |
+| `spring-security-web` | `SecurityWebFilterChain`（过滤器链本体）—— 03 篇用 |
+| `nimbus-jose-jwt` 10.9 | 底层真正做签名/验签的库 |
+
+**加完确认一下**：依赖没进来时，IDE 里 `JwtEncoder` 会显示红字"找不到符号"。加完后 `mvn -q dependency:tree -Dincludes=org.springframework.security` 里能看到上面几个模块——**看到它们，说明地基好了**。
+
+> **术语前缀**：`starter` = Spring Boot 的"依赖套餐"。加一个坐标，它帮你把一整套相关依赖都拉进来。名字里带 `resource-server` 表示"我是个**校验**别人 token 的服务"——这是 OAuth 体系里的角色名。**签发方**（本篇）和**资源服务器**（02 篇）在真实系统里常常是两个服务，但需要的是**同一个** starter。
+
+
+## 3. 第一步：造一把密钥
+
+### 3.1 先跑一次：看看密钥在 Java 里长什么样
 
 **在你的 `Test01.java` 里写下第一个方法**（文件路径：`src/test/java/test/test26/test/Test01.java`）：
 
@@ -102,7 +132,7 @@ key 对象 = javax.crypto.spec.SecretKeySpec@fa7757e6
 
 **最后一行值得停一下**：`6d 79 2d` 解码成 ASCII 正好是 `my-`。**这说明密钥里的字节你可以直接读出来**——所以**密钥一旦进日志/截图，就等于泄露**。
 
-### 2.2 那个 "30 字节" 有问题
+### 3.2 那个 "30 字节" 有问题
 
 把输出里的 **`30 字节`** 和下面这条规矩对照：
 
@@ -112,7 +142,7 @@ key 对象 = javax.crypto.spec.SecretKeySpec@fa7757e6
 
 > **术语前缀**：`字节`（byte）= 8 个二进制位。英文字符占 1 字节，所以那个 30 字符的字符串就是 30 字节。
 
-### 2.3 为什么必须 ≥ 32 字节
+### 3.3 为什么必须 ≥ 32 字节
 
 HMAC-SHA256 的输出摘要正好是 **256 bit = 32 字节**。**当密钥比摘要短时，实际安全强度就降到密钥本身的长度**——攻击者不必去攻击 SHA256，直接**暴力枚举密钥**就行。
 
@@ -165,7 +195,7 @@ HMAC-SHA256 的输出摘要正好是 **256 bit = 32 字节**。**当密钥比摘
 
 **这就是为什么规格是"≥32 字节"，不是"越长越好"，而是"短于 32 就等于没有"。**
 
-### 2.4 正确的做法：随机生成 + 环境变量
+### 3.4 正确的做法：随机生成 + 环境变量
 
 **密钥不能是"人想出来的字符串"**（想出来的必然好猜），必须是**密码学随机数**。
 
@@ -211,7 +241,7 @@ k7Jx2mP9QvL3nR8tW1yZ6aB4cD5eF0gH2iJ3kL4mN5o=
 | 为什么用 `SecureRandom`？ | `java.util.Random` 是**可预测**的（知道几个输出就能反推种子），用它生成的密钥等于没生成。`SecureRandom` 用操作系统熵源 |
 | 为什么要 Base64 编码？ | 32 字节的原始数据含不可打印字符（换行、控制符），直接放环境变量/配置文件会出问题。Base64 把它变成纯文本 |
 
-### 2.5 在测试类里读密钥 + 长度自检
+### 3.5 在测试类里读密钥 + 长度自检
 
 **真实的测试类从环境变量读密钥，并检查长度**。改 `Test01`：
 
@@ -294,9 +324,9 @@ java.lang.IllegalStateException: 密钥太短：需要 ≥32 字节，实际 3 �
 **看到这个异常就对了**——它证明你的系统不会容忍弱密钥。**改回正确值继续。**
 
 
-## 3. 第二步：组装 claims，交给框架签名
+## 4. 第二步：组装 claims，交给框架签名
 
-### 3.1 先看：一个 claims 对象长什么样
+### 4.1 先看：一个 claims 对象长什么样
 
 **在你的 `Test01` 里加方法**：
 
@@ -373,7 +403,7 @@ java.lang.IllegalArgumentException: Unable to convert claim 'iss' of type 'class
 
 **坑 C：这里的时间是 `Instant` 形式**（`2026-10-03T13:12:10Z`），**不是** JWT token 里那种秒数。为什么不一样，看下一节。
 
-### 3.2 `builder()` 的完整方法清单
+### 4.2 `builder()` 的完整方法清单
 
 上面用到的每个方法，以及它们对应哪个标准字段（`javap` 实证自 `spring-security-oauth2-jose-7.1.0.jar`）：
 
@@ -402,7 +432,7 @@ java.lang.IllegalArgumentException: Unable to convert claim 'iss' of type 'class
 
 方法名和字段名不一样，找的时候容易懵（看上面输出："`jti = 58084da7-...`"）。`jti` 是 "JWT ID" 的缩写，**每条 token 必须唯一**。
 
-### 3.3 七个标准字段是什么（一张表讲完）
+### 4.3 七个标准字段是什么（一张表讲完）
 
 上面表里的前七个就是 **JWT 规范定义的七个标准字段**。**规范给它们定名字和含义，是为了让所有 JWT 实现都能互相理解。**
 
@@ -418,7 +448,7 @@ java.lang.IllegalArgumentException: Unable to convert claim 'iss' of type 'class
 
 > **重要提醒**：**这些字段只写不校验！** 你写了 `iss: "demo-app"`，不代表校验方会去检查它——**校验是另一套动作**，是 02 篇的内容。**光写不检查，等于白写。**
 
-### 3.4 时间格式的坑（必须现在说清）
+### 4.4 时间格式的坑（必须现在说清）
 
 **先看一个关键区别**——`test04` 输出里 `exp` 是 `2026-10-03T13:12:10Z`（人能读），但 `test07` 输出里 `"exp":1791032786`（一串数字）。**同一个值，两种形态**：
 
@@ -477,9 +507,9 @@ Instant correct = Instant.now().plus(Duration.ofMinutes(15));
 
 **为什么这个坑危险**：多写三个零不会报错、不会抛异常，token 照样能签出来、能验通过——**只是它 5 万年后才过期**。**测试期完全看不出来。**
 
-**正确做法就是 §3.1 那样：传 `Instant` 给 `expiresAt()`，别自己算数字。**
+**正确做法就是 §4.1 那样：传 `Instant` 给 `expiresAt()`，别自己算数字。**
 
-### 3.5 签名：造 encoder 并签出 token
+### 4.5 签名：造 encoder 并签出 token
 
 **现在把 claims 交给 encoder**——这是本篇的核心一步：
 
@@ -532,7 +562,7 @@ token = eyJraWQiOiJtaURMVW95TVJLVzh0eEVIYTNJYkpCSUh3UndOSWZiblFtRjFpcHZvRHNRIiwi
 
 **看到那条长字符串了吗——这就是你签出来的第一条 JWT。** 它的形状和上一篇手工拼的**完全一样**，只是框架帮你把细节做对了。
 
-### 3.6 解剖它：确认框架做对了
+### 4.6 解剖它：确认框架做对了
 
 **别急着信框架，亲眼确认**。加方法把三段解开：
 
@@ -624,9 +654,9 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 "exp":1791032786
 ```
 
-**对照 §3.4 的判据**——10 位数 = 秒 = 正确。
+**对照 §4.4 的判据**——10 位数 = 秒 = 正确。
 
-### 3.7 一句话总结签发流程
+### 4.7 一句话总结签发流程
 
 ```java
 密钥 → NimbusJwtEncoder.withSecretKey(密钥).algorithm(HS256).build()
@@ -646,11 +676,11 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 | — | `jwt.getTokenValue()` 拿最终字符串 |
 
 
-## 4. claims 该放什么：一个判断办法
+## 5. claims 该放什么：一个判断办法
 
 现在你能签发 token 了，下一个问题很实际：**Payload 里到底放什么？**
 
-### 4.1 唯一的判断办法
+### 5.1 唯一的判断办法
 
 不要背清单，用一个问题判断：
 
@@ -703,7 +733,7 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 
 **一个中等规模的系统，每个请求多传将近 1KB，乘以 QPS 就是实打实的带宽。** 这就是为什么要节制。
 
-### 4.2 该放的
+### 5.2 该放的
 
 | 该放 | 例子 | 为什么 |
 |------|------|--------|
@@ -711,10 +741,10 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 | **过期时刻** | `exp` | 没有它 token 永不过期（02 篇讲怎么校验） |
 | **签发方 / 受众** | `iss` / `aud` | 防止"别人的 token 拿来用"（02 篇展开） |
 | **唯一编号** | `jti` | 05 篇讲"作废某条 token"时靠它 |
-| **粗粒度角色**（有节制） | `roles: ["ADMIN"]` | 省一次查库。代价见 §4.4 |
+| **粗粒度角色**（有节制） | `roles: ["ADMIN"]` | 省一次查库。代价见 §5.4 |
 | **租户标识** | `tenantId` | 多租户系统每个请求都要用（07 篇展开） |
 
-### 4.3 不该放的
+### 5.3 不该放的
 
 | 不该放 | 具体例子 | 为什么 |
 |--------|---------|--------|
@@ -724,7 +754,7 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 | **经常变的数据** | 余额、积分、状态 | 签发的瞬间就冻结了，和真实数据必然不一致 |
 | **组合起来能推出敏感信息** | 部门 + 职级 + 工号 | 单看无害，拼起来可能是完整员工画像 |
 
-### 4.4 一个需要判断的地方：权限要不要放
+### 5.4 一个需要判断的地方：权限要不要放
 
 这是唯一需要你自己权衡的，**收益和代价是一体两面**：
 
@@ -740,7 +770,7 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 - **能 → 放**。比如 `roles: ["ADMIN"]` 这种粗粒度角色，改了角色让人重新登录一次，业界普遍接受。
 - **不能 → 不放**。比如"能否导出财务部 P2 报表"这种细粒度权限，变更频繁，应该每次查缓存。
 
-### 4.5 时效怎么定
+### 5.5 时效怎么定
 
 | 类型 | 典型有效期 | 为什么 |
 |------|-----------|--------|
@@ -840,7 +870,7 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 **这就是"为什么是 15 分钟"的完整答案**——它既短到能控制损失，又长到远超 60 秒的时钟容忍度。
 
 
-## 5. 我们走到了哪
+## 6. 我们走到了哪
 
 **这一篇你学到了**（每个都对应一个你跑过的方法）：
 
@@ -854,7 +884,7 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 | **`iss` 建议用 URL 形式** | 否则 `getIssuer()` 会抛"转不成 URL"异常 | `test04` |
 | **`JwtClaimsSet.builder()`** | 组装 claims；七个标准字段有专用方法 + `.claim()` 放自定义 | `test04` |
 | **七个标准字段** | `iss` `sub` `aud` `exp` `nbf` `iat` `jti` —— **只写不校验** | `test04` |
-| **`audience` 只收 List** | 没有单字符串重载，要写 `List.of("x")` | §3.2 |
+| **`audience` 只收 List** | 没有单字符串重载，要写 `List.of("x")` | §4.2 |
 | **`.id()` 就是 `jti`** | 方法名和字段名不同 | `test04` |
 | **NumericDate** | 对象里是 `Instant`，**编码进 token 后变秒数**（10 位） | `test05` |
 | **框架自动加 `kid`/`typ`** | 你没写，`NimbusJwtEncoder` 会补上 | `test07` |
@@ -866,11 +896,11 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 
 不看上文，试着回答：
 
-1. 为什么 HMAC 密钥不能短于 32 字节？攻击者破解短密钥时，攻击的是 SHA256 还是密钥本身？（§2.3）
-2. JSON 里 `"exp":1791032710` 和 `"exp":1791032710000` —— 哪个是对的？怎么一眼分辨？（§3.4）
-3. `test07` 打印的 Header 里有 `kid` 和 `typ` 两个字段，你写过它们吗？谁加的？（§3.6）
-4. 你刚打印出的 Payload 里能看到 `"name":"张三"`——这说明什么？由此得出哪条纪律？（§3.6 / §4.3）
-5. "这个权限要不要放进 token"，判断办法是什么？（§4.4）
+1. 为什么 HMAC 密钥不能短于 32 字节？攻击者破解短密钥时，攻击的是 SHA256 还是密钥本身？（§3.3）
+2. JSON 里 `"exp":1791032710` 和 `"exp":1791032710000` —— 哪个是对的？怎么一眼分辨？（§4.4）
+3. `test07` 打印的 Header 里有 `kid` 和 `typ` 两个字段，你写过它们吗？谁加的？（§4.6）
+4. 你刚打印出的 Payload 里能看到 `"name":"张三"`——这说明什么？由此得出哪条纪律？（§4.6 / §5.3）
+5. "这个权限要不要放进 token"，判断办法是什么？（§5.4）
 
 **下一篇**：[02-怎么校验：证明没被改过](02-第一次校验token.md) — 用代码验证签名、检查有效期和签发方，**你会亲眼看到篡改的 token 被拦下来**。
 

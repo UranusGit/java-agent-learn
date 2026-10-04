@@ -10,7 +10,7 @@
 > |----|------|
 > | **跑法** | IDE 里点某个 `@Test` 方法左边的绿色三角；或命令行 `mvn test -Dtest='test.test26.test.Test02#test01'` |
 > | **看输出** | 方法里的 `System.out.println` 打在控制台。**每一步都告诉你该看到什么** |
-> | **前置条件** | 环境变量 `JWT_SECRET` 已设（01 篇 §2.4 生成的 32 字节密钥的 Base64），配置项 `app.jwt.secret: ${JWT_SECRET}` 已写进 `application-test26.yaml`（01 篇 §2.5） |
+> | **前置条件** | ① `pom.xml` 已加 `spring-boot-starter-oauth2-resource-server`（**01 篇 §2**，没加就补）；② 环境变量 `JWT_SECRET` 已设（01 篇 §3.4 生成的 32 字节密钥的 Base64），配置项 `app.jwt.secret: ${JWT_SECRET}` 已写进 `application-test26.yaml`（01 篇 §3.5） |
 > | **API 口径** | Spring Security 7.1.0（Spring Boot 4.1.0 管理；所有签名经本地 jar `javap` 实证）、Java 21 |
 
 
@@ -55,6 +55,8 @@ flowchart TB
 
 
 ## 2. 把 Test02.java 建起来
+
+> **先确认依赖已加**：本篇的 `NimbusReactiveJwtDecoder` / `JwtEncoder` / `JwtClaimsSet` 全都来自 `spring-boot-starter-oauth2-resource-server`。**如果你跳过了 01 篇 §2 的加依赖那一步，现在补**——否则下面的 import 全会显示"找不到符号"。**一个 starter 同时管签发端和校验端**，不用再加第二个。
 
 **文件路径**：`src/test/java/test/test26/test/Test02.java`。**先写骨架**——注解、配置注入、三个小工具（`key()` / `decoder()` / `sign()`）：
 
