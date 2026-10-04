@@ -245,7 +245,7 @@ ERROR ... Application run failed
 | `spring-security-web` | `SecurityWebFilterChain` |
 | `nimbus-jose-jwt` | **底层真正做签名/验签的库** |
 
-> **注**：这个依赖**已经被你的项目引入了**（`pom.xml`）。前四篇的"默认拒绝"问题就是它引起的——**现在你知道为什么要用它了**。
+> **注**：这个依赖**已经被你的项目引入了**（`pom.xml`）。01 篇讲的"默认拒绝"问题就是它引起的——**现在你知道为什么要用它了**。
 
 ### 3.2 配置项
 
