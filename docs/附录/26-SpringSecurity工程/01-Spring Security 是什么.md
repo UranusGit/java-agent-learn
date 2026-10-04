@@ -4,16 +4,20 @@
 >
 > **本分类夹共十三篇（01-13）**，是一条坡道：**01-04 建立直觉**（是什么 → 过滤器链 → 路径授权 → 自定义鉴权）→ **05-06 凭证与密钥**（JWT 怎么签怎么验、密钥怎么活到生产）→ **07-10 企业级**（多租户隔离 / 方法级安全 / 自定义认证 / 安全审计与攻击面）→ **11-13 收敛**（Agent 场景四条身份链路 / 生产部署 / 测试与排错手册）。
 >
-> **怎么"看到结果"**：本系列全部代码写在 `src/test/java/test/security/` 下的 **JUnit 测试类**里。**你会亲手跑、亲眼看到每一步的状态码与响应体**——不是读代码猜结果。
+> **怎么"看到结果"**：本系列的代码分两处——**主代码在 `src/main/java/test/test26/`**（启动类、Controller、Service、配置类），**测试类在 `src/test/java/test/test26/test/`**。**你会亲手点绿三角、亲眼看到每一步的状态码与响应体**——不是读代码猜结果。
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 里点某个 `@Test` 方法左边的绿色三角；或命令行 `mvn test -Dtest='test.security.test.Test01#test01'` |
+> | **跑法** | IDE 里点某个 `@Test` 方法左边的绿色三角；或命令行 `mvn test -Dtest='test.test26.test.Test01#test01'` |
 > | **看输出** | 每个方法打印一行"状态码 = … / 响应体 = …"。**每一步都告诉你该看到什么** |
 > | **为什么用 `WebTestClient`**：本篇要回答的是"**请求被拦住没有、返回 401 还是 403**"，这天然是 HTTP 层面的问题。`WebTestClient` 起真实 Netty 服务、走真实过滤器链（**不是 mock**），是最贴切的表达 |
 > | **API 口径** | Spring Boot 4.1.0 + Spring Security 7.1.0 + WebFlux + Java 21（本地 jar `javap` 实证，逐条标注） |
 > | **本篇实验数** | 3 个 `@Test` |
 > | **专注时长** | 约 15 分钟 |
+>
+> **为什么代码分两处放？** 判据只有一条：**能被 Spring 扫进容器、能对外提供 HTTP 行为的东西 = 主代码**（Controller / Service / Filter / 配置类）；**只为"跑一下看结果"而存在的 = 测试**。把 Controller 塞进 `src/test` 也能跑，但那是"为了测试而造假应用"，不是真实工程的形态——**本系列按真实工程的形态写，你抄下来的东西可以直接搬到生产工程里**。
+>
+> **⚠️ 编号提示**：本系列统一用 `test26` 这个编号（包名 `test.test26`、profile `test26`）。**如果你本地已经有别的东西占用了 `test26`，请把本篇工程换一个编号**（比如 `test30`），并把全文的 `test26`/`Test26` 字样一并替换即可。
 
 
 ## 1. 从零说起：一个没有安全框架的接口
@@ -22,10 +26,10 @@
 
 任何 Web 应用的起点都是一样的：**一个 URL，返回一点东西**。
 
-**文件路径**：`src/test/java/test/security/controller/PingController.java`
+**文件路径**：`src/main/java/test/test26/controller/PingController.java`
 
 ```java
-package test.security.controller;
+package test.test26.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -155,7 +159,7 @@ flowchart LR
 
 > **术语前缀**：**Filter（过滤器）** = 请求处理管道上的一节。每个过滤器都可以"看一眼请求、决定放不放行、或者改点东西"，然后交给下一节。**多个过滤器串起来就叫"过滤器链"**。
 
-**这就是 Spring Security 的核心机制——它是一个过滤器。** 后面几篇会把它拆开细看；**现在你只要记住"它是一个插在业务代码前面的关卡"**。
+**这就是 Spring Security 的核心机制——它是一个过滤器。** 02 篇会把它拆开细看；**现在你只要记住"它是一个插在业务代码前面的关卡"**。
 
 ### 2.2 这个设计的三条好处
 
@@ -329,10 +333,10 @@ pong
 
 ### 3.4 三条实验
 
-**文件路径**：`src/test/java/test/security/test/Test01.java`
+**文件路径**：`src/test/java/test/test26/test/Test01.java`
 
 ```java
-package test.security.test;
+package test.test26.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
@@ -348,7 +352,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
  *   只有这样过滤器链才真实生效 —— 这是"看到真状态码"的前提。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("security")
+@ActiveProfiles("test26")
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 public class Test01 {
 
@@ -392,7 +396,7 @@ public class Test01 {
 }
 ```
 
-**配套配置**：`src/test/resources/application-security.yaml`
+**配套配置**：`src/main/resources/application-test26.yaml`
 
 ```yaml
 server:
@@ -415,18 +419,27 @@ spring:
       - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
 ```
 
-**还需要一个启动类** `src/test/java/test/security/SecurityLabApplication.java`：
+**还需要一个启动类** `src/main/java/test/test26/ApplicationTest26.java`：
 
 ```java
-package test.security;
+package test.test26;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
+/**
+ * 本系列工程的启动类 —— 放在包根（test.test26），组件扫描覆盖下面所有子包。
+ *
+ * ★ 它为什么要放包根、为什么要有个启动类：
+ *   ① 测试类上的 @SpringBootTest 会从自己的包向上找 @SpringBootConfiguration，
+ *      找到这个类才会用它来建上下文；
+ *   ② 包根 = 扫描起点，所以 controller/ service/ config/ 这些子包才会被扫到。
+ *   换句话说：没有它，你写的 Controller 不会被注册，测试起来是 404。
+ */
 @SpringBootApplication
-public class SecurityLabApplication {
+public class ApplicationTest26 {
     public static void main(String[] args) {
-        SpringApplication.run(SecurityLabApplication.class, args);
+        SpringApplication.run(ApplicationTest26.class, args);
     }
 }
 ```
@@ -479,10 +492,12 @@ flowchart TB
 
 **这是唯一"学到了东西且能上生产"的路**——**它是本系列 02-04 篇的全部内容**。
 
-**先给你看它长什么样**（**看不懂没关系，下一篇会逐行讲**）：
+**先给你看它长什么样**（**看不懂没关系，下 01 篇会逐行讲**）：
+
+**文件路径**：`src/main/java/test/test26/config/SecurityConfig.java`
 
 ```java
-package test.security.config;
+package test.test26.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -605,7 +620,7 @@ spring:
 
 一个请求进来，**在到达你的 Controller 之前，究竟穿过了哪些环节**？为什么你自己写的过滤器有时候"抢"不过 Security 的过滤器？
 
-**下一篇**：[02-过滤器链：请求进来之后发生了什么](02-过滤器链：请求进来之后发生了什么.md) —— 把安全链拆开，看它内部的 21 个槽位、顺序是怎么定的、以及你的自定义 `WebFilter` 该站在哪一格。
+**下 01 篇**：[02-过滤器链：请求进来之后发生了什么](02-过滤器链：请求进来之后发生了什么.md) —— 把安全链拆开，看它内部的 21 个槽位、顺序是怎么定的、以及你的自定义 `WebFilter` 该站在哪一格。
 
 
 ## 延伸阅读
@@ -615,3 +630,4 @@ spring:
 ## 变更史
 
 - **2026-10-04 新建**：本系列从零开始的第一篇。`WebFilter` 机制、`ServerHttpSecurity` 早期形态、默认拒绝行为均经本地 jar `javap` 实证 + `/tmp` 最小工程实跑验证。
+- **2026-10-04 修订**：代码组织结构由「全部代码放 `src/test/java/test/security/`」改为「主代码 `src/main/java/test/test26/` + 测试类 `src/test/java/test/test26/test/`」——对齐真实工程形态（Controller/Service/Filter/配置类是主代码，只有"跑一下看结果"的东西才进 src/test）。同批统一：包名 `test.security.*` → `test.test26.*`、启动类 `SecurityLabApplication` → `ApplicationTest26`（移入包根）、profile `security` → `test26`、配置移到 `src/main/resources/application-test26.yaml`。
