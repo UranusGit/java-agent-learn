@@ -1,6 +1,6 @@
 # 附录 26：Spring Security 工程 — 11-Agent场景的四条身份链路
 
-> **定位**：前十篇讲的是**标准 Web 应用**里的安全。这一篇落地到这个体系的目标场景：**Agent 系统**。Agent 和普通 Web 应用的根本差别是——**它不只是"被访问的服务"，它自己也是一个调用方**。
+> **定位**：01-10 篇讲的是**标准 Web 应用**里的安全。这一篇落地到这个体系的目标场景：**Agent 系统**。Agent 和普通 Web 应用的根本差别是——**它不只是"被访问的服务"，它自己也是一个调用方**。
 >
 > **本篇解决的实际问题**：① Agent 系统里有几条独立的身份链路？② 每条用什么凭证？③ 那条"凭证绝对不能进 LLM 上下文"的铁律，为什么？④ Agent 代表用户行事时，下游该看到谁？
 >
@@ -8,10 +8,10 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角 |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test11#test01'` |
 > | **看输出** | 各链路的凭证形态、是否泄露进上下文 |
 > | **API 口径** | Spring Security 7.1.0 + Spring AI 2.0.0 + Java 21（本地 jar `javap` 实证） |
-> | **本书实验数** | 7 个 `@Test` |
+> | **本篇实验数** | 7 个 `@Test` |
 > | **专注时长** | 约 28 分钟 |
 
 
@@ -89,7 +89,7 @@ flowchart TB
 
 ## 2. 链路①：用户 → Agent
 
-### 2.1 就是前九篇那套
+### 2.1 就是 05-09 篇那套
 
 **这一条链路没有新东西**——**它就是 05-09 篇讲的 JWT 认证**：
 
@@ -143,8 +143,39 @@ flowchart TB
 
 ```java
 // ★ 在调用 ChatClient 时，把身份放进 toolContext
-//   toolContext 是显式传递的 —— 它不依赖线程、不依赖 Reactor Context
+//   签名（javap 实证，spring-ai-client-chat-2.0.0）：
+//     ChatClientRequestSpec toolContext(Map<String, Object>)
+callResponse = chatClient.prompt()
+        .user(question)
+        .toolContext(Map.of("identity", currentUser))     // ★ 身份从这里进去
+        .call();
 ```
+
+**工具方法这一侧怎么拿到它**（`javap` 实证，`spring-ai-model-2.0.0` 的 `MethodToolCallback` 会把 `ToolContext` 注入进方法参数）：
+
+```java
+@Tool(description = "查询当前用户的订单")
+public String myOrders(ToolContext context) {          // ★ 框架自动注入，不用你手动传
+    UserIdentity me = (UserIdentity) context.getContext().get("identity");
+    // ★ 身份来自 toolContext —— 模型看不到它，也没法伪造
+    return orderService.ordersOf(me.userId());
+}
+```
+
+**两个签名都是实测过的，可以直接抄**：
+
+```text
+// org.springframework.ai.chat.model.ToolContext（spring-ai-model-2.0.0）
+public final class ToolContext {
+    public ToolContext(Map<String, Object> context);
+    public Map<String, Object> getContext();
+}
+
+// org.springframework.ai.tool.ToolCallback
+public default String call(String, ToolContext);
+```
+
+> **为什么要给工具方法加一个 `ToolContext` 参数？** 因为这是**唯一"模型碰不到"的传递通道**——它走的是 Java 方法调用的参数，**不是 Prompt、不是工具参数 schema**。模型能看见工具的参数说明，**但它看不见 `ToolContext` 里的东西**（§2.4 的主题）。
 
 **`toolContext` 的两个特点**：
 
@@ -195,17 +226,63 @@ flowchart TB
 
 > **凭证在"最后一跳"注入——紧挨着实际发请求的那一行代码。**
 
+**文件路径**：`src/main/java/test/test26/agent/DownstreamClientConfig.java`
+
 ```java
-// ✅ 正确：凭证在发请求前一刻才注入，全程不经过 LLM
-WebClient.builder()
-        .filter((request, next) -> {
-            // ★ 在这里、也只有在这里，凭证才出现
-            return next.exchange(ClientRequest.from(request)
-                    .header("Authorization", "Bearer " + tokenFromSecureStore())
-                    .build());
-        })
-        .build();
+package test.test26.agent;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.reactive.function.client.ClientRequest;
+import org.springframework.web.reactive.function.client.WebClient;
+
+/**
+ * 出站 HTTP 客户端 —— 凭证只在这里出现。
+ *
+ * ★ 这是本篇 §2.4 那条铁律的代码落点：
+ *   凭证在"最后一跳"注入 —— 紧挨着真正发请求的那一行。
+ *   它不经过 Prompt、不经过工具参数、不经过模型 —— 模型从来看不到它。
+ */
+@Configuration
+public class DownstreamClientConfig {
+
+    /** 学习态：从"安全存储"取凭证的接口；真实项目里可以是 KMS / Vault / 内存缓存 */
+    private final TokenStore tokenStore;
+
+    public DownstreamClientConfig(TokenStore tokenStore) {
+        this.tokenStore = tokenStore;
+    }
+
+    @Bean
+    public WebClient downstreamClient(WebClient.Builder builder) {
+        return builder
+                .baseUrl("https://downstream.internal")
+                // ★ 凭证只在 filter 里、只在这一行出现
+                .filter((request, next) -> tokenStore.currentToken()
+                        .flatMap(token -> next.exchange(ClientRequest.from(request)
+                                // ★ 真实项目里 token 从安全存储取，绝不从参数传进来
+                                .header("Authorization", "Bearer " + token)
+                                .build())))
+                .build();
+    }
+}
 ```
+
+**签名都是 `javap` 实证过的**（`spring-webflux-7.0.8`）：
+
+```text
+// WebClient.Builder
+public abstract WebClient.Builder filter(ExchangeFilterFunction);
+public abstract WebClient build();
+
+// ExchangeFilterFunction
+public abstract Mono<ClientResponse> filter(ClientRequest, ExchangeFunction);
+
+// ClientRequest
+public static ClientRequest.Builder from(ClientRequest);
+```
+
+**关键点**：**这个 `filter` 在 HTTP 客户端层**——**LLM 从头到尾看不到 `token` 这个变量**。
 
 **关键点**：**这个 `filter` 在 HTTP 客户端层**——**LLM 从头到尾看不到 `token` 这个变量**。
 
@@ -341,9 +418,16 @@ flowchart LR
 **MCP 的凭证怎么配**（走传输层的请求定制器）：
 
 ```java
-// ★ 思路：在 MCP 客户端的传输层加一个"请求定制器"
-//   每次发请求前，把 Authorization 头加上
+// ★ 概念代码 —— 具体类名需在 pom.xml 引入 MCP SDK 后 javap 实证（本地仓库未下载该 SDK）
+//   思路：在 MCP 客户端的传输层加一个"请求定制器"，每次发请求前把 Authorization 头加上
+McpClientTransport transport = ...    // 由 MCP SDK 提供，按你用的传输方式构造
+transport.setRequestCustomizer(request ->
+        request.header("Authorization", "Bearer " + tokenFromCache()));
 ```
+
+> **为什么这里标注"概念代码"？** 因为**本机 Maven 仓库里没有 MCP SDK**（`io.modelcontextprotocol` 不存在），**无法 `javap` 实证真实签名**。按本项目的铁律 0——**未经实证的 SDK 元素不写进文档**，只能标成概念代码。
+>
+> **你什么时候需要它？** 只有当你的系统**真的去调 MCP 服务器**时才需要。**届时的正确做法是**：先加依赖、再 `javap` 出 `McpClientTransport` 的真实方法名，替换掉上面这段示意。
 
 **为什么在"传输层"而不是"业务层"？** **因为这样凭证只在一个地方出现**（和 §2.4 的原则一致）：**LLM 看不到它，业务代码也不用管它**。
 
@@ -365,7 +449,7 @@ void customize(...);        // ★ 同步 void —— 没有返回值
 **因为"取 token"通常是一个异步操作**——**从 Redis 取、从令牌端点刷新**。**如果你在定制器里做异步操作**：
 
 ```java
-// ⚠️ 危险：在同步定制器里做异步操作
+// ⚠️ 危险（概念代码 —— 方法名随 SDK 变，但"同步接口里 .subscribe()"这个错法不变）
 public void customize(Request request) {
     tokenService.getToken()      // 返回 Mono<String>
             .subscribe(t -> request.header("Authorization", "Bearer " + t));
@@ -373,6 +457,18 @@ public void customize(Request request) {
     //    定制器已经结束，请求已经发出去了
 }
 ```
+
+> **这个错法在 Spring 里到处都能犯**，不限于 MCP。**只要接口是同步的（返回 `void`），就不能在里面 `.subscribe()` 一个异步结果然后指望它完成**。不信你看下面这个纯 WebClient 的等价错误——**它的 API 是实证过的**：
+>
+> ```java
+> // ⚠️ 同一个错误，只是换了 WebClient 的地盘
+> .filter((request, next) -> {
+>     tokenStore.currentToken().subscribe(t -> { /* 想往 header 里塞 t */ });
+>     return next.exchange(request);      // ❌ 这里就发出去了，t 还没到
+> })
+> ```
+>
+> **正解是把整条链写成 `flatMap`**（§2.4 那个 `DownstreamClientConfig` 就是这么写的），**而不是"订阅一个、再往下走"**。
 
 **症状**：**请求发出去了，但 `Authorization` 头是空的**——**500 或 401，而且时间上"有时对有时错"**（取决于异步任务何时完成）。
 
@@ -617,7 +713,7 @@ flowchart TB
 - **多实例**（吊销要共享存储、`kid` 一致性）
 - **时钟偏差**（多实例的隐形杀手）
 
-**下一篇**：[12-生产部署与多实例](12-生产部署与多实例.md) —— 密钥的三种来源与各自泄露面、k8s 的三个坑、KMS 的正确形态、以及那个"不用等时间"的时钟偏差实验。
+**下 01 篇**：[12-生产部署与多实例](12-生产部署与多实例.md) —— 密钥的三种来源与各自泄露面、k8s 的三个坑、KMS 的正确形态、以及那个"不用等时间"的时钟偏差实验。
 
 
 ## 延伸阅读
@@ -631,3 +727,4 @@ flowchart TB
 ## 变更史
 
 - **2026-10-04 新建**：融合原「附录 26-JWT与令牌工程」04 篇（四条链路）与 07 篇（委托链）的内容，新增 SSE 认证时机、toolContext、API Key 轮换对比、MCP 定制器同步坑、never elevate 落地点。
+- **2026-10-04 修订（二）**：清掉三处"只有注释、没有代码"的空占位块——§2.3 的 `toolContext` 与 §2.4 的出站客户端改为**实证过的真代码**（`ToolContext` 构造器/`getContext()`、`ChatClientRequestSpec.toolContext(Map)`、`ToolCallback.call(String, ToolContext)`、`WebClient.Builder.filter` / `ExchangeFilterFunction` / `ClientRequest.from` 均经本地 jar `javap` 实证）；§4.2/§4.3 的 MCP 传输层定制器**保留为概念代码并显式标注**——本地 Maven 仓库无 MCP SDK（`io.modelcontextprotocol` 不存在），按铁律 0 不得凭空写签名。另补一个纯 WebClient 的等价反例，说明"同步接口里 `.subscribe()`"这个错法不限于 MCP。
