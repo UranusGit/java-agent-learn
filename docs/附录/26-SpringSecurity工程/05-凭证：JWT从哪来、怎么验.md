@@ -1,6 +1,6 @@
 # 附录 26：Spring Security 工程 — 05-凭证：JWT从哪来、怎么验
 
-> **定位**：前四篇讲的都是"**谁能进来**"。而这几篇里，我们一直用 HTTP Basic（curl `-u` 传账号密码）——**这只是为了好测，不是真实做法**。真实系统不会让客户端每个请求都传密码。
+> **定位**：01-04 篇讲的都是"**谁能进来**"。而那四篇里，我们一直用 HTTP Basic（`Authorization: Basic ...` 头传账号密码）——**这只是为了好测，不是真实做法**。真实系统不会让客户端每个请求都传密码。
 >
 > 这一篇解决那个被跳过的根基问题：**身份凭证到底是什么、怎么签发、怎么校验**。正文以 **JWT** 为主线（当下最主流的无状态令牌），从"为什么不能每次都传密码"讲起，到三段结构、签发、三层校验，最后接回 Security 形成完整闭环。
 >
@@ -8,10 +8,10 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.security.test.Test05#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test05#test01'` |
 > | **看输出** | token 长什么样、验签结果、状态码。**每一步都给预期输出** |
 > | **API 口径** | Spring Security 7.1.0（`spring-security-oauth2-jose`）+ nimbus-jose-jwt + Java 21（本地 jar `javap` 实证） |
-> | **本书实验数** | 10 个 `@Test` |
+> | **本篇实验数** | 10 个 `@Test` |
 > | **专注时长** | 约 30 分钟 |
 
 
@@ -101,41 +101,31 @@ flowchart LR
 
 签名要用密钥。在 Java 里，对称密钥（HMAC 用的那种）用 `SecretKeySpec` 表示。
 
-**文件路径**：`src/test/java/test/security/jwt/KeyLab.java`（这是**临时探针类**，跑完就删，目的是让你亲眼看到密钥）
+**先随手写一个 `@Test` 看一眼**——**看完就删**，它不进最终的 `Test05`（最终那份的 `test01` 是 `§6.3` 表里那个）。
 
 ```java
-package test.security.jwt;
+@Test
+void test_看一眼密钥长什么样() {
+    // ★ 随手写一个字符串当"密钥"——这样做有问题，理由见 §2.2
+    SecretKeySpec key = new SecretKeySpec("my-secret".getBytes(StandardCharsets.UTF_8), "HmacSHA256");
 
-import javax.crypto.spec.SecretKeySpec;
-
-/** 临时的"密钥观察器" —— 只为让你看清密钥对象里装了什么 */
-public class KeyLab {
-    public static void main(String[] args) {
-        // ★ 随手写一个字符串当"密钥"——这样做有问题，理由见 §2.2
-        SecretKeySpec key = new SecretKeySpec("my-secret".getBytes(), "HmacSHA256");
-
-        System.out.println("密钥算法 = " + key.getAlgorithm());            // 打印算法名
-        System.out.println("密钥长度 = " + key.getEncoded().length + " 字节");
-        System.out.println("密钥的 hex = " + toHex(key.getEncoded()));
-    }
-
-    private static String toHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder();
-        for (byte b : bytes) {
-            sb.append(String.format("%02x", b));
-        }
-        return sb.toString();
-    }
+    System.out.println("密钥算法 = " + key.getAlgorithm());            // 打印算法名
+    System.out.println("密钥长度 = " + key.getEncoded().length + " 字节");
+    System.out.println("密钥的 hex = " + HexFormat.of().formatHex(key.getEncoded()));
 }
 ```
 
-**跑它，你会看到**：
+**点它的绿三角，控制台会打印**：
 
 ```text
 密钥算法 = HmacSHA256
 密钥长度 = 9 字节
 密钥的 hex = 6d792d736563726574
 ```
+
+> **为什么不用 `public static void main` 写个独立小程序？** 因为**本系列的形态是"点绿三角、控制台看结果"**——每个知识点一个 `@Test`，跟正文步骤一一对应。写独立 `main` 你得记住"这个类怎么跑"，而 `@Test` 你只要点一下；而且 `Test05` 里前面建的 Bean 后面几个 `@Test` 还能接着用。
+>
+> **`HexFormat.of().formatHex(...)`** 是 Java 17+ 的标准做法（`java.util.HexFormat`），比手写循环转十六进制更短也更不容易写错。
 
 **注意 `密钥长度 = 9 字节`**——`"my-secret"` 是 9 个字符。**这个长度有问题**，下一节讲为什么。
 
@@ -259,7 +249,7 @@ ERROR ... Application run failed
 
 ### 3.2 配置项
 
-**文件路径**：`src/test/resources/application-security.yaml`（在原有内容后追加）
+**文件路径**：`src/main/resources/application-test26.yaml`（在原有内容后追加）
 
 ```yaml
 app:
@@ -283,10 +273,10 @@ Spring Boot **原生支持**把这个格式的字符串直接注入成 `java.tim
 
 ### 3.3 装配三个 Bean
 
-**文件路径**：`src/test/java/test/security/jwt/JwtConfig.java`
+**文件路径**：`src/main/java/test/test26/jwt/JwtConfig.java`
 
 ```java
-package test.security.jwt;
+package test.test26.jwt;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -423,10 +413,10 @@ Instant exp = now.plus(ttl);               // ✅ 用 Duration 加，不用手�
 
 ### 3.6 签发实现
 
-**文件路径**：`src/test/java/test/security/jwt/JwtIssuer.java`
+**文件路径**：`src/main/java/test/test26/jwt/JwtIssuer.java`
 
 ```java
-package test.security.jwt;
+package test.test26.jwt;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -749,10 +739,10 @@ flowchart LR
 
 ### 5.3 相关类实现
 
-**文件路径**：`src/test/java/test/security/jwt/RolesConverter.java`
+**文件路径**：`src/main/java/test/test26/jwt/RolesConverter.java`
 
 ```java
-package test.security.jwt;
+package test.test26.jwt;
 
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
@@ -804,10 +794,10 @@ JwtAuthenticationToken(Jwt, Collection<? extends GrantedAuthority>, String name)
 
 业务代码不该到处 `jwt.getClaimAsString("tenantId")`——**散落的字符串键名是 bug 温床**。做一层翻译：
 
-**文件路径**：`src/test/java/test/security/jwt/UserIdentity.java`
+**文件路径**：`src/main/java/test/test26/jwt/UserIdentity.java`
 
 ```java
-package test.security.jwt;
+package test.test26.jwt;
 
 import org.springframework.security.oauth2.jwt.Jwt;
 
@@ -843,10 +833,10 @@ public record UserIdentity(String userId, String tenantId, Set<String> roles, In
 
 ### 5.5 取身份
 
-**文件路径**：`src/test/java/test/security/jwt/CurrentUserService.java`
+**文件路径**：`src/main/java/test/test26/jwt/CurrentUserService.java`
 
 ```java
-package test.security.jwt;
+package test.test26.jwt;
 
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -900,10 +890,10 @@ static Context withAuthentication(Authentication);
 
 ### 6.1 换 token 的接口
 
-**文件路径**：`src/test/java/test/security/jwt/TokenController.java`
+**文件路径**：`src/main/java/test/test26/jwt/TokenController.java`
 
 ```java
-package test.security.jwt;
+package test.test26.jwt;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -942,10 +932,10 @@ public class TokenController {
 }
 ```
 
-**配套的 `FakeAuthenticator`**（`src/test/java/test/security/jwt/FakeAuthenticator.java`）：
+**配套的 `FakeAuthenticator`**（`src/main/java/test/test26/jwt/FakeAuthenticator.java`）：
 
 ```java
-package test.security.jwt;
+package test.test26.jwt;
 
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -982,10 +972,10 @@ public class FakeAuthenticator {
 
 ### 6.2 受保护的接口
 
-**文件路径**：`src/test/java/test/security/jwt/ProfileController.java`
+**文件路径**：`src/main/java/test/test26/jwt/ProfileController.java`
 
 ```java
-package test.security.jwt;
+package test.test26.jwt;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -1014,11 +1004,11 @@ public class ProfileController {
 
 ### 6.3 十个实验
 
-**`src/test/java/test/security/test/Test05.java`** 的骨架：
+**`src/test/java/test/test26/test/Test05.java`** 的骨架：
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("security")
+@ActiveProfiles("test26")
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 public class Test05 {
 
@@ -1255,7 +1245,7 @@ JWT 是**无状态**的——**发出去就收不回来**。这是它最大的�
 - 密钥泄露了，怎么**不停服**地换掉？
 - 企业客户说"我们的 token 由我们的 IdP 签发"——怎么接？
 
-**下一篇**：[06-密钥治理：轮换、JWKS与IdP](06-密钥治理：轮换、JWKS与IdP.md) —— `kid` 是怎么让校验方知道该用哪把钥匙的、轮换的完整四阶段、吊销名单、以及接入外部 IdP。
+**下 01 篇**：[06-密钥治理：轮换、JWKS与IdP](06-密钥治理：轮换、JWKS与IdP.md) —— `kid` 是怎么让校验方知道该用哪把钥匙的、轮换的完整四阶段、吊销名单、以及接入外部 IdP。
 
 
 ## 延伸阅读
@@ -1267,3 +1257,4 @@ JWT 是**无状态**的——**发出去就收不回来**。这是它最大的�
 ## 变更史
 
 - **2026-10-04 新建**：本篇融合原「附录 26-JWT与令牌工程」00-02 篇的核心知识（该夹已删除，原文存 git 历史），按 Security 主线重写并接回安全链。`JwtClaimsSet.Builder`、`JwtTimestampValidator`、`DelegatingOAuth2TokenValidator`、`JwtClaimValidator`、`JwtIssuerValidator`、`ReactiveJwtDecoder`、`NimbusJwtEncoder`、`NimbusReactiveJwtDecoder`、`JwtAuthenticationToken`、`ReactiveSecurityContextHolder` 签名均经本地 jar `javap` 实证。
+- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；§2.1 原本是一个 `public static void main` 的独立探针类 `KeyLab`，现改为"临时 `@Test`，看完即删"，与全系列"点绿三角、控制台看结果"的形态一致。
