@@ -1,14 +1,14 @@
 # 附录 27：Spring Security 工程 — 05-凭证：JWT从哪来、怎么验
 
-> **定位**：前四篇讲的都是"**谁能进来**"。但从第三篇起，我们一直用 HTTP Basic（curl `-u` 传账号密码）——**这只是为了好测，不是真实做法**。真实系统不会让客户端每个请求都传密码。
+> **定位**：前四篇讲的都是"**谁能进来**"。而这几篇里，我们一直用 HTTP Basic（curl `-u` 传账号密码）——**这只是为了好测，不是真实做法**。真实系统不会让客户端每个请求都传密码。
 >
 > 这一篇解决那个被跳过的根基问题：**身份凭证到底是什么、怎么签发、怎么校验**。正文以 **JWT** 为主线（当下最主流的无状态令牌），从"为什么不能每次都传密码"讲起，到三段结构、签发、三层校验，最后接回 Security 形成完整闭环。
 >
-> **前置**：[01](01-为什么加了依赖就跑不通.md) ~ [04](04-自定义鉴权：access()与鉴权管理器.md)。**本篇开始不再用 HTTP Basic**。
+> **前置**：[01](01-Spring%20Security%20是什么.md) ~ [04](04-自定义鉴权：access()与鉴权管理器.md)。**本篇开始不再用 HTTP Basic**。
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test27.test.Test05#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.security.test.Test05#test01'` |
 > | **看输出** | token 长什么样、验签结果、状态码。**每一步都给预期输出** |
 > | **API 口径** | Spring Security 7.1.0（`spring-security-oauth2-jose`）+ nimbus-jose-jwt + Java 21（本地 jar `javap` 实证） |
 > | **本书实验数** | 10 个 `@Test` |
@@ -101,10 +101,10 @@ flowchart LR
 
 签名要用密钥。在 Java 里，对称密钥（HMAC 用的那种）用 `SecretKeySpec` 表示。
 
-**文件路径**：`src/test/java/test/test27/jwt/KeyLab.java`（这是**临时探针类**，跑完就删，目的是让你亲眼看到密钥）
+**文件路径**：`src/test/java/test/security/jwt/KeyLab.java`（这是**临时探针类**，跑完就删，目的是让你亲眼看到密钥）
 
 ```java
-package test.test27.jwt;
+package test.security.jwt;
 
 import javax.crypto.spec.SecretKeySpec;
 
@@ -259,7 +259,7 @@ ERROR ... Application run failed
 
 ### 3.2 配置项
 
-**文件路径**：`src/test/resources/application-test27.yaml`（在原有内容后追加）
+**文件路径**：`src/test/resources/application-security.yaml`（在原有内容后追加）
 
 ```yaml
 app:
@@ -283,10 +283,10 @@ Spring Boot **原生支持**把这个格式的字符串直接注入成 `java.tim
 
 ### 3.3 装配三个 Bean
 
-**文件路径**：`src/test/java/test/test27/jwt/JwtConfig.java`
+**文件路径**：`src/test/java/test/security/jwt/JwtConfig.java`
 
 ```java
-package test.test27.jwt;
+package test.security.jwt;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -423,10 +423,10 @@ Instant exp = now.plus(ttl);               // ✅ 用 Duration 加，不用手�
 
 ### 3.6 签发实现
 
-**文件路径**：`src/test/java/test/test27/jwt/JwtIssuer.java`
+**文件路径**：`src/test/java/test/security/jwt/JwtIssuer.java`
 
 ```java
-package test.test27.jwt;
+package test.security.jwt;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -749,10 +749,10 @@ flowchart LR
 
 ### 5.3 相关类实现
 
-**文件路径**：`src/test/java/test/test27/jwt/RolesConverter.java`
+**文件路径**：`src/test/java/test/security/jwt/RolesConverter.java`
 
 ```java
-package test.test27.jwt;
+package test.security.jwt;
 
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
@@ -804,10 +804,10 @@ JwtAuthenticationToken(Jwt, Collection<? extends GrantedAuthority>, String name)
 
 业务代码不该到处 `jwt.getClaimAsString("tenantId")`——**散落的字符串键名是 bug 温床**。做一层翻译：
 
-**文件路径**：`src/test/java/test/test27/jwt/UserIdentity.java`
+**文件路径**：`src/test/java/test/security/jwt/UserIdentity.java`
 
 ```java
-package test.test27.jwt;
+package test.security.jwt;
 
 import org.springframework.security.oauth2.jwt.Jwt;
 
@@ -843,10 +843,10 @@ public record UserIdentity(String userId, String tenantId, Set<String> roles, In
 
 ### 5.5 取身份
 
-**文件路径**：`src/test/java/test/test27/jwt/CurrentUserService.java`
+**文件路径**：`src/test/java/test/security/jwt/CurrentUserService.java`
 
 ```java
-package test.test27.jwt;
+package test.security.jwt;
 
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -900,10 +900,10 @@ static Context withAuthentication(Authentication);
 
 ### 6.1 换 token 的接口
 
-**文件路径**：`src/test/java/test/test27/jwt/TokenController.java`
+**文件路径**：`src/test/java/test/security/jwt/TokenController.java`
 
 ```java
-package test.test27.jwt;
+package test.security.jwt;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -942,10 +942,10 @@ public class TokenController {
 }
 ```
 
-**配套的 `FakeAuthenticator`**（`src/test/java/test/test27/jwt/FakeAuthenticator.java`）：
+**配套的 `FakeAuthenticator`**（`src/test/java/test/security/jwt/FakeAuthenticator.java`）：
 
 ```java
-package test.test27.jwt;
+package test.security.jwt;
 
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -982,10 +982,10 @@ public class FakeAuthenticator {
 
 ### 6.2 受保护的接口
 
-**文件路径**：`src/test/java/test/test27/jwt/ProfileController.java`
+**文件路径**：`src/test/java/test/security/jwt/ProfileController.java`
 
 ```java
-package test.test27.jwt;
+package test.security.jwt;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -1014,11 +1014,11 @@ public class ProfileController {
 
 ### 6.3 十个实验
 
-**`src/test/java/test/test27/test/Test05.java`** 的骨架：
+**`src/test/java/test/security/test/Test05.java`** 的骨架：
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("test27")
+@ActiveProfiles("security")
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 public class Test05 {
 

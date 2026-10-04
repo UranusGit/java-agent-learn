@@ -227,10 +227,10 @@ public void cancel(Long orderId) { ... }
 
 ### 4.1 准备：一个订单服务
 
-**文件路径**：`src/test/java/test/test27/service/OrderService.java`
+**文件路径**：`src/test/java/test/security/service/OrderService.java`
 
 ```java
-package test.test27.service;
+package test.security.service;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -281,10 +281,10 @@ public class OrderService {
 }
 ```
 
-**判断归属的 Bean**（`src/test/java/test/test27/service/OrderSecurity.java`）：
+**判断归属的 Bean**（`src/test/java/test/security/service/OrderSecurity.java`）：
 
 ```java
-package test.test27.service;
+package test.security.service;
 
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -332,14 +332,14 @@ public class OrderSecurity {
 
 ### 4.2 控制器
 
-**文件路径**：`src/test/java/test/test27/controller/OrderController.java`
+**文件路径**：`src/test/java/test/security/controller/OrderController.java`
 
 ```java
-package test.test27.controller;
+package test.security.controller;
 
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
-import test.test27.service.OrderService;
+import test.security.service.OrderService;
 
 @RestController
 @RequestMapping("/api/orders")

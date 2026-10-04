@@ -8,7 +8,7 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test27.test.Test04#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.security.test.Test04#test01'` |
 > | **看输出** | 状态码 + 响应体。本篇重点是"同样的凭证，不同条件给出不同结果" |
 > | **API 口径** | Spring Boot 4.1.0 + Spring Security 7.1.0 + WebFlux + Java 21（本地 jar `javap` 实证） |
 > | **本书实验数** | 7 个 `@Test` |
@@ -161,10 +161,10 @@ Mono<AuthorizationResult> authorize(Mono<Authentication> authentication, Authori
 
 ### 2.2 实现
 
-**文件路径**：`src/test/java/test/test27/security/PremiumTokenManager.java`
+**文件路径**：`src/test/java/test/security/security/PremiumTokenManager.java`
 
 ```java
-package test.test27.security;
+package test.security.security;
 
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationResult;
@@ -233,10 +233,10 @@ public class PremiumTokenManager implements ReactiveAuthorizationManager<Authori
 
 ### 2.4 实验
 
-**控制器**（`src/test/java/test/test27/controller/PremiumController.java`）：
+**控制器**（`src/test/java/test/security/controller/PremiumController.java`）：
 
 ```java
-package test.test27.controller;
+package test.security.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -252,11 +252,11 @@ public class PremiumController {
 }
 ```
 
-**测试**（`src/test/java/test/test27/test/Test04.java`）：
+**测试**（`src/test/java/test/security/test/Test04.java`）：
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("test27")
+@ActiveProfiles("security")
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 public class Test04 {
 
@@ -357,6 +357,46 @@ zhangsan 无 token： 403  {"code":"FORBIDDEN","message":"无权访问"}
 
 > "要访问这个接口，必须 **① 是 ADMIN** **或** **② 带着有效的 premium token**"
 
+**"或"和"且"是两种完全不同的组合语义**——**先看清它们的差别，再选实现方式**：
+
+```mermaid
+flowchart TB
+    subgraph OR["anyOf（或）—— 任一条通过即放行"]
+        O1["条件一"] --> OD{"任意一个<br/>判 true？"}
+        O2["条件二"] --> OD
+        OD -->|"是"| OOK["✅ 放行<br/>（其余条件不再执行）"]
+        OD -->|"都 false"| ONO["❌ 拒绝"]
+    end
+
+    subgraph AND["allOf（且）—— 全部通过才放行"]
+        A1["条件一"] --> AD{"全部都<br/>判 true？"}
+        A2["条件二"] --> AD
+        AD -->|"都是"| AOK["✅ 放行"]
+        AD -->|"有一个 false"| ANO["❌ 拒绝"]
+    end
+
+    style OOK fill:#c8e6c9
+    style AOK fill:#c8e6c9
+    style ONO fill:#ffcdd2
+    style ANO fill:#ffcdd2
+```
+
+**两者的关键差别**：
+
+| | `anyOf`（或） | `allOf`（且） |
+|---|---|---|
+| 放行条件 | **任意一个**通过 | **全部**通过 |
+| 短路方向 | **第一个通过就停**（后面的不执行） | **第一个失败就停** |
+| 语义类比 | "有任一把钥匙就能开门" | "每道锁都要开" |
+
+**"短路方向"这一行很重要**——**它决定了你的判断函数会被执行几次**。
+
+**在 `anyOf` 里**：**第一个通过之后，后面的条件根本不会执行**。**这意味着**：如果你把"便宜的条件"放在前面，**能省掉后面的昂贵检查**（查库、调远程）。
+
+**在 `allOf` 里**：**第一个失败就停**——**同理，便宜的、最容易失败的条件放前面最省**。
+
+**这就是"排序即优化"**——**和 03 篇 §3 的"规则顺序即优先级"是同一个思路的两种应用**。
+
 你可以自己在 `authorize` 里写 `||`，但框架提供了现成的组合器（`javap` 实证，`spring-security-core-7.1.0.jar`）：
 
 ```text
@@ -373,10 +413,10 @@ public final class AuthorizationManagers {
 
 **那 WebFlux 里怎么组合？** 自己写（这是 WebFlux 下最实际的做法）：
 
-**文件路径**：`src/test/java/test/test27/security/AnyOfManager.java`
+**文件路径**：`src/test/java/test/security/security/AnyOfManager.java`
 
 ```java
-package test.test27.security;
+package test.security.security;
 
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationResult;

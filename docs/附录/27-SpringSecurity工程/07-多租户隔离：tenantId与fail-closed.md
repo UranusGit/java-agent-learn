@@ -370,7 +370,7 @@ public void generateDailyReport() {
 
 ### 4.1 准备
 
-**`UserIdentity` 加上租户**（`src/test/java/test/test27/jwt/UserIdentity.java` 的 `from` 方法）：
+**`UserIdentity` 加上租户**（`src/test/java/test/security/jwt/UserIdentity.java` 的 `from` 方法）：
 
 ```java
 public static UserIdentity from(Jwt jwt) {
@@ -398,17 +398,17 @@ public IssuedToken issue(String userId, String tenantId, List<String> roles) {
 }
 ```
 
-**一个演示用的数据接口**（`src/test/java/test/test27/controller/TenantController.java`）：
+**一个演示用的数据接口**（`src/test/java/test/security/controller/TenantController.java`）：
 
 ```java
-package test.test27.controller;
+package test.security.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
-import test.test27.jwt.CurrentUserService;
-import test.test27.jwt.UserIdentity;
+import test.security.jwt.CurrentUserService;
+import test.security.jwt.UserIdentity;
 
 import java.util.LinkedHashMap;
 import java.util.List;
