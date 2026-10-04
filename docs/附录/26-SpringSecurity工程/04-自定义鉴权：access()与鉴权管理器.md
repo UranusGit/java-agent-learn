@@ -591,7 +591,89 @@ public class AuthorityAuthorizationDecision extends AuthorizationDecision {
 
 ## 4. 一个必须知道的边界：`access()` 不该做什么
 
-### 4.1 它不该做"业务判断"
+### 4.1 先分清：两个 manager，一个管"你是谁"，一个管"你能不能进"
+
+**在讲"不该做什么"之前，必须先纠正一个极容易形成的错误印象。**
+
+读完本篇 §1-§3，再看 §4 的标题「`access()` 不该做什么」，很容易顺手推出这么一条：
+
+> "manager 不做业务判断 → 那它大概只负责校验 token 吧？"
+
+**这条推论是反的。** 问题出在——**"manager" 在这套体系里有两个，名字像、职责完全不同**：
+
+| | 认证管理器 | **授权管理器（本篇主角）** |
+|---|---|---|
+| 接口 | `ReactiveAuthenticationManager` | **`ReactiveAuthorizationManager`** |
+| 回答的问题 | **"你是谁？"**——凭证是真的吗 | **"你能不能进这个门？"** |
+| 核心方法的入参 | **凭证**（用户名密码 / token 字符串） | **`Mono<Authentication>`——已经认证完的身份** |
+| 碰 token 吗 | **碰**（验签、查 `exp` / `iss` / `aud`） | **不碰** |
+| 在哪篇 | **09 篇 §4.4** | **本篇** |
+
+**关键差别在第三行。** 回看 §1.1 那个真实签名：
+
+```text
+Mono<AuthorizationResult> authorize(Mono<Authentication> authentication, AuthorizationContext context)
+                         ↑ 身份对象，不是凭证
+```
+
+**等 `authorize(...)` 被调用时，token 已经被验完、并且被丢掉了**——`Authentication` 里只有"身份 + 权限"，没有原始 token。
+
+#### 那"token 过期"的异常，能在授权管理器里处理吗？
+
+**准确答复是：不是"不该"，是"到不了"。**
+
+token 过期属于**认证阶段**的失败——它在认证管理器那里就已经结束（401），**请求根本不会继续走到授权环节，`authorize(...)` 一行都不会执行**。
+
+完整的失败路径（源码实证，`spring-security-oauth2-jose-7.1.0` / `spring-security-oauth2-resource-server-7.1.0`）：
+
+```mermaid
+sequenceDiagram
+    participant C as 客户端
+    participant F as AuthenticationWebFilter
+    participant D as NimbusReactiveJwtDecoder
+    participant V as JwtTimestampValidator
+    participant M as JwtReactiveAuthenticationManager
+    participant E as BearerTokenServerAuthenticationEntryPoint
+
+    C->>F: GET /api/me（Bearer 一个过期的 token）
+    Note over F: ① 认证阶段
+    F->>D: decode(token)
+    D->>V: validate(jwt)
+    V-->>D: failure(Jwt expired at ...)
+    D-->>M: JwtValidationException
+    M-->>F: InvalidBearerTokenException
+    Note over F: ② 仍是认证阶段的失败
+    F->>E: onAuthenticationFailure(...)
+    E-->>C: 401 + WWW-Authenticate: Bearer error=invalid_token
+    Note over F: ③ 链在此终止 —— 授权环节不执行
+```
+
+**所以对"token 过期"这件事，授权管理器是"旁观者"，不是"处理者"。**
+
+> **真要在 token 过期时自定义响应**——换错误码、加提示、区分"过期"和"签名错"——**落点在认证侧，不在授权侧**：校验器链见 [05 篇 §4](05-凭证：JWT从哪来、怎么验.md)，认证入口点见 [09 篇 §5.4](09-安全上下文与自定义认证.md)。
+
+#### 那"它不做业务判断"到底是什么意思？
+
+**是"别把业务规则塞进来"，不是"它什么判断都不做"。**
+
+判"这个身份能不能进这个门"，**就是它的全部工作**——这是访问控制判断，属于它；"这个订单属不属于这个用户"是业务规则，不属于它。
+
+**还有一处容易走偏**：授权管理器**确实能读到 `Authorization` 头**——`context.getExchange()` 给你整个请求，header 随便读。**但"读得到"不等于"该管"**。把能做的和不该做的并排看：
+
+| 它能做（访问控制范围） | 它不该做 |
+|---|---|
+| 读已认证身份（`authentication` 参数） | ❌ 从 header 里捞 token 自己解析、自己验签、自己判过期——**那是在授权环节重做一遍认证**，职责错位，还得自己写 401 |
+| 读请求头 / 参数 / IP / attribute 做判断 | ❌ 判"这个订单属不属于这个用户"——**业务规则**，该在 service 层（§4.2 展开） |
+| 查权限缓存、查租户配置（响应式） | ❌ 阻塞调用（§4.3 展开） |
+| 调外部鉴权服务（`WebClient`） | ❌ 缓存长期状态而不定失效策略（§4.4 展开） |
+
+**一句话**：
+
+> **认证管理器回答"你是谁"，授权管理器回答"你能不能进这个门"。token 是前者的材料，不是后者的。**
+
+**还有一件相关的事**：如果你想把授权期间解析出的信息**留给下游**（或者只是记日志），**别用 `ThreadLocal`**——§4.5 讲清了为什么它在 WebFlux 里根本不成立。
+
+### 4.2 它不该做"业务判断"
 
 **反例**：
 
@@ -615,7 +697,7 @@ public Mono<AuthorizationResult> authorize(Mono<Authentication> auth, Authorizat
 
 **判据一句话**：**`access()` 管"这个请求能不能进来"，不管"这个业务操作对不对"。**
 
-### 4.2 它不该做异步阻塞操作
+### 4.3 它不该做异步阻塞操作
 
 `authorize` 返回 `Mono`，说明**它支持异步**。但**在 EventLoop 上阻塞是禁止的**（CLAUDE.md WebFlux 铁律）。
 
@@ -645,7 +727,7 @@ return webClient.get().uri("/verify")
 
 **对比一下 01 篇的 Boot 默认行为**——**框架的 `denyAll` 兜底就是同一个道理**：不确定的时候，选拒绝。
 
-### 4.3 它不该缓存过久的状态
+### 4.4 它不该缓存过久的状态
 
 如果你在管理器里缓存了授权决策（为了性能），要想清**失效策略**：
 
@@ -657,7 +739,126 @@ return webClient.get().uri("/verify")
 
 **判据**：**"这个数据变了之后，多久不变才安全？"**——答不出来就别缓存。
 
-> **一问自查**：鉴权依赖的外部服务挂了，你的管理器该返回 true 还是 false？为什么？（答不上 → 回看 §4.2：必须 fail-closed 返回 false，否则打挂鉴权服务就等于绕过鉴权）
+> **一问自查**：鉴权依赖的外部服务挂了，你的管理器该返回 true 还是 false？为什么？（答不上 → 回看 §4.3：必须 fail-closed 返回 false，否则打挂鉴权服务就等于绕过鉴权）
+
+### 4.5 不该用 ThreadLocal——以及在管理器里"把信息交出去"的正确姿势
+
+**这一节回答一个很自然的诉求**：授权时解析出了身份 / 权限 / 租户，想**记下来给后面的业务代码用**（或者仅仅想记日志）——**能不能用 `ThreadLocal`？**
+
+**不能。而且这不是"不推荐"，是在 WebFlux 里根本不成立。**
+
+#### 为什么 ThreadLocal 在 WebFlux 里不能用
+
+**两个独立的原因，任何一个都足以否决它**（实测，`reactor-core-3.8.6`）：
+
+```text
+===== ThreadLocal 在 WebFlux 里跨线程 =====
+   [调用方线程]           读到 = tenant-A
+   [boundedElastic 线程]  读到 = null        ← 线程一换就空了
+   [parallel 线程]        读到 = null
+```
+
+**原因一：一个请求会在多个线程上执行。** Reactor 链上可以随时切调度器（`publishOn` / `subscribeOn`），框架内部也会切。**线程一变，`ThreadLocal` 就是空的**——你存的信息凭空消失，**不报错、不打警告**（又是一种静默失败）。
+
+**原因二（更危险）：一个线程会被多个请求复用。** Netty 的 EventLoop 线程池是**共享**的——同一个线程先处理请求 A、再处理请求 B：
+
+```text
+   [请求A] 设值 = 请求A的租户
+   [请求B] 同一个线程上读到 = 请求A的租户   ← A 的租户被 B 看到了
+```
+
+**这不是"数据丢失"，是"数据串号"**——在安全场景里，**串号 = 越权**（B 拿着 A 的租户身份去查数据）。这比丢数据严重得多。
+
+> **这就是"WebFlux 里不能用 `ThreadLocal` 传请求上下文"这条纪律的由来。** 底层机制（Reactor Context 为什么能做到、它和 `ThreadLocal` 的本质差别）在 [09 篇 §3.3](09-安全上下文与自定义认证.md) 有完整推导。
+
+#### 那改用 Reactor Context 就一定能传下去吗？——分情况
+
+**Reactor Context 是正确答案，但它有个方向性：只向"订阅链的上游"传播。**
+
+**在过滤器里写，能传给整个后续链**——这正是框架自己的做法（`AuthenticationWebFilter` 就是这样把 `SecurityContext` 交给 controller 的）：
+
+```text
+===== 在 Filter 里 contextWrite =====
+   [chain.filter]         读到 tenantId = tenant-A        ✅ 传到了
+```
+
+**但在授权管理器里写，传不出去**——实测：
+
+```text
+===== 在授权管理器内部 contextWrite，后面的 chain.filter 读得到吗 =====
+   [manager 内部]         读到 tenantId = 写在 manager 里   ← 自己读得到
+   [chain.filter]         读到 tenantId = <无>             ← 外面读不到
+```
+
+**为什么？** 看 `AuthorizationWebFilter` 的真实结构（源码实证）：
+
+```java
+return ReactiveSecurityContextHolder.getContext()
+        .filter((c) -> c.getAuthentication() != null)
+        .mapNotNull(SecurityContext::getAuthentication)
+        .as((authentication) -> this.authorizationManager.verify(authentication, exchange))
+        .switchIfEmpty(chain.filter(exchange));     // ★ 关键在这一行
+```
+
+**`chain.filter(exchange)` 是 `verify(...)` 的"兄弟分支"，不是它的上游**——`switchIfEmpty` 只在**前者没有发射值时**才去订阅后者。两个分支的 Context 各自独立，**你在管理器里写的那个，到不了另一个分支**。
+
+**顺带一个源码事实**：`AuthorizationWebFilter` 自己**不做任何 `contextWrite`**——它只负责"问一句 `authorize`，过了就放行"。向下的 Context 广播，框架放在了 `AuthenticationWebFilter` 那一层（认证成功时写入 `SecurityContext`）。**"做决策的那层"和"往下传播的那层"是分开的。**
+
+#### 那"把授权期间的信息交给下游"该怎么做
+
+**先分清你要的是"记录"还是"传递"**——**这两个诉求的答案完全不同**：
+
+| 诉求 | 正确做法 |
+|------|---------|
+| **记录**（日志 / 审计） | ✅ **直接打结构化日志**（`doOnNext` 里 log）——这不需要"传给谁"，字段设计见 [10 篇](10-安全审计与攻击面.md) |
+| **传递**给下游业务代码 | ⚠️ **别在授权管理器里传**——下游需要什么，让它**从已有的源头读**：身份用 `ReactiveSecurityContextHolder.getContext()`，请求头 / 参数用 `exchange` |
+| **确实要在链上放东西给下游** | ⚠️ **落点是自定义 `WebFilter`**（[02 篇](02-过滤器链：请求进来之后发生了什么.md)）——只有过滤器能"包住" `chain.filter(exchange)`，才有资格向下传播 Context |
+
+#### 那我在 filter 里用 ThreadLocal 呢？——落点对了，工具还是错的
+
+**一个很自然的想法**："落点既然在过滤器，那我在过滤器里 `ThreadLocal.set(...)` 不就行了？"
+
+**落点你选对了，工具还得换。** 实测——同一条链，只改"有没有线程切换"：
+
+```text
+===== A：ThreadLocal + 链路不切线程 =====
+   [下游] 读到 = tenant-A           ← 看着能用……
+===== B：ThreadLocal + 下游经过一次调度切换 =====
+   [下游] 读到 = null               ← 一换线程就没了
+===== C：Reactor Context + 同样的调度切换 =====
+   [下游] 读到 = tenant-A           ← 跨线程依然是这个值
+```
+
+**A 那一行是最危险的**：它让开发和测试环境**全部通过**，于是你以为"能用"。而生产环境**必然**有线程切换（异步 IO、`publishOn`、`boundedElastic`）——到那时就是**丢**（静默失败）或**串**（越权）。
+
+**正确写法**（形态示意；自定义过滤器的完整写法在 [02 篇](02-过滤器链：请求进来之后发生了什么.md)）——**框架自己也是这么做的**，`AuthenticationWebFilter` 认证成功时用的是 `contextWrite`，不是 `ThreadLocal.set`：
+
+```java
+return chain.filter(exchange)
+        .contextWrite(Context.of("tenantId", tenantId));   // ★ 不是 ThreadLocal.set(...)
+```
+
+**下游读**：
+
+```java
+Mono.deferContextual(ctx -> {
+    String tenantId = ctx.get("tenantId");
+    // ...
+});
+```
+
+**判据**：
+
+> **落点决定"能不能传下去"，工具决定"传的过程会不会丢 / 串"——两个都得对。**
+> **凡是往下传请求上下文，一律 Reactor Context，没有例外。**
+
+**判据一句话**：
+
+> **授权管理器有"读取权"，没有"广播权"。** 它能看到整个请求，但它不是能把值传给下游的那一环。
+
+**所以回到你最初的想法**：在授权管理器里用 `ThreadLocal` 存解析结果——**三层都不成立**：① `ThreadLocal` 本身在 WebFlux 里就会丢 / 串号；② 换成 Reactor Context 也传不出去（它不在传播路径上）；③ 真想留给下游，正确落点在过滤器或"下游自己读"。
+
+> **一问自查**：为什么"在授权管理器里 `contextWrite` 一个值，让后面的 controller 读到"做不到？那"把信息传给下游"的正确落点在哪？（答不上 → 回看 §4.5：`chain.filter` 是 `verify` 的**兄弟分支**不是上游，Context 传不到；落点是自定义 `WebFilter`）
 
 
 ## 5. 我们走到了哪
@@ -678,8 +879,12 @@ return webClient.get().uri("/verify")
 | **varargs + lambda 要显式转型** | 或改用命名类（推荐） | §3.2 坑三 |
 | **`AuthorizationManagers`** | `anyOf`/`allOf`/`not`——**只有同步版，WebFlux 用不了** | §3.1 |
 | **`Mono` 是冷的** | 要复用必须先 `.cache()`，否则上游重复执行 | §3.1 |
-| **不该做业务判断** | `access()` 管"能不能进来"，不管"业务对不对" | §4.1 |
-| **不该阻塞** | 用 `WebClient`；**外部服务挂了必须 fail-closed** | §4.2 |
+| **两个 manager 的分工** | 认证管"你是谁"，授权管"你能不能进"；**授权管理器拿不到 token** | §4.1 |
+| **不该做业务判断** | `access()` 管"能不能进来"，不管"业务对不对" | §4.2 |
+| **不该阻塞** | 用 `WebClient`；**外部服务挂了必须 fail-closed** | §4.3 |
+| **`ThreadLocal` 不可用** | 跨线程丢 + 同线程**串号**（串号 = 越权），改用 Reactor Context | §4.5 |
+| **Context 有传播方向** | 授权管理器里的 `contextWrite` **传不到** `chain.filter`（两者是兄弟分支） | §4.5 |
+| **filter 里也不能用 `ThreadLocal`** | 不切线程时"看着能用"，一有调度切换就丢；跨线程一律用 Reactor Context | §4.5 |
 
 ### 5.2 合上书自测
 
@@ -687,9 +892,11 @@ return webClient.get().uri("/verify")
 2. 为什么 `"expected".equals(value)` 比 `value.equals("expected")` 安全？后者在什么场景下出事？（§2.2）
 3. `AuthorizationDecision(false)` 返回 403 还是 401？由什么决定？（§2.4 实测表）
 4. 为什么把同一个 `Mono` 传给多个管理器会有问题？`.cache()` 解决的是什么？（§3.1）
-5. 你的鉴权逻辑要调一个外部服务，服务超时了——该放行还是拒绝？这个原则叫什么？（§4.2）
+5. 你的鉴权逻辑要调一个外部服务，服务超时了——该放行还是拒绝？这个原则叫什么？（§4.3）
 6. `Mono<AuthorizationDecision>` 为什么不能直接当 `Mono<AuthorizationResult>` 用？（§3.2 坑一）
-7. 为什么"这个订单属不属于当前用户"这种判断不该写在 `access()` 里？（§4.1）
+7. 为什么"这个订单属不属于当前用户"这种判断不该写在 `access()` 里？（§4.2）
+8. 认证管理器和授权管理器各回答什么问题？token 过期时，授权管理器会被调用吗？（§4.1）
+9. 在授权管理器里用 `ThreadLocal` 存解析结果，后面的业务代码读得到吗？换成 Reactor Context 呢？（§4.5）
 
 ### 5.3 一句话收束
 
@@ -721,3 +928,5 @@ return webClient.get().uri("/verify")
 
 - **2026-10-04 新建**：`ReactiveAuthorizationManager`/`AuthorizationResult`/`AuthorizationDecision`/`AuthorizationContext`/`AuthorizationManagers`/`AuthorityAuthorizationDecision` 签名均经本地 jar `javap` 实证；**修正了网上流传的 `check` + `AuthorizationDecision` 错误写法**（7.x 实为 `authorize` + `AuthorizationResult`）。
 - **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；§3.2 原本拆成"形态 A 测试类"与"形态 B 测试类"两处，现已合并进同一个 `Test04`（`test04`–`test07`）；§2.4 与 §3.2 的验证方式由 curl 改为跑 `@Test` 看控制台。
+- **2026-10-04 修订（二）**：§4 开头新增 §4.1「两个 manager 的分工」——原 §4.1/§4.2/§4.3 顺移为 §4.2/§4.3/§4.4，篇内引用（知识点清单、自测第 5/7 题）与 06 / 07 / 11 篇中指向本篇 §4.x 的三处引用同步改号。起因：读者读到 §4「`access()` 不该做什么」容易顺势推出"manager 只负责校验 token"，而实测反了——授权管理器 `authorize(...)` 的入参是 `Mono<Authentication>`（已认证身份），token 过期属**认证阶段**失败，其失败链（`JwtTimestampValidator` 返回 failure → `NimbusReactiveJwtDecoder.validateJwt` 抛 `JwtValidationException` → `JwtReactiveAuthenticationManager.onError` 转 `InvalidBearerTokenException` → `AuthenticationWebFilter.onErrorResume` 走 401 并终止链）**全程在授权环节之前**，`authorize()` 一行都不会执行。
+- **2026-10-04 修订（三）**：新增 §4.5「不该用 ThreadLocal——以及在管理器里"把信息交出去"的正确姿势」。四组实测（`reactor-core-3.8.6`）沉淀：① `ThreadLocal` 跨线程即空、同线程复用即串号（**串号 = 越权**）；② 过滤器里 `contextWrite` 能传给后续链；③ **授权管理器里的 `contextWrite` 传不到 `chain.filter`**——因为 `AuthorizationWebFilter` 里两者是 `switchIfEmpty` 的**兄弟分支**（源码实证），不在同一条上游链上；④ "传递"的正确落点是自定义 `WebFilter`，"记录"则直接打结构化日志。§4.1 补指引，知识点清单与自测同步。**追加**：补"换到 filter 里用 `ThreadLocal` 同样不行"的三组对照实测——**不切线程时 `ThreadLocal` 碰巧读得到**（最容易骗过测试的一种），一旦下游有调度切换即丢，而同样链路上 Reactor Context 跨线程仍是原值。

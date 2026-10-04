@@ -663,6 +663,44 @@ public final class JwtIssuerValidator implements OAuth2TokenValidator<Jwt> {
 
 > **一问自查**：为什么只验签不够？`iss` 检查能挡什么具体的攻击？（答不上 → 回看 §4.1 的对照表和 §4.4 的订单/支付例子）
 
+### 4.6 验不过会怎样：失败链与那个统一的 401
+
+**校验器配好了，下一个问题：它报错之后，请求去了哪？**
+
+这一节把失败路径补完——**排查 401 时你要知道是哪一层判的失败，以及为什么"过期"和"签名错"对外长得一模一样**。
+
+**四步传递链**（源码实证，`spring-security-oauth2-jose-7.1.0` / `spring-security-oauth2-resource-server-7.1.0`；前提是 §5 那条 `oauth2ResourceServer().jwt()` 链已配好）：
+
+| 步 | 谁 | 做什么 | 关键事实 |
+|---|----|-------|---------|
+| ① | `JwtTimestampValidator` | 判定 `exp` | **不抛异常**——返回 `OAuth2TokenValidatorResult.failure(...)`，里面装一个 `OAuth2Error` |
+| ② | `NimbusReactiveJwtDecoder.validateJwt` | 看到 `result.hasErrors()` | **抛 `JwtValidationException`**（`extends BadJwtException extends JwtException`） |
+| ③ | `JwtReactiveAuthenticationManager.onError` | `onErrorMap(JwtException.class, ...)` | `BadJwtException` → **`InvalidBearerTokenException`**；其他 → `AuthenticationServiceException` |
+| ④ | `AuthenticationWebFilter` | `onErrorResume(AuthenticationException.class, ...)` | 交给认证失败处理器 → 入口点 → **401 + `WWW-Authenticate` 头**，**且不再继续过滤器链** |
+
+**第 ③ 步是最容易被忽略的一层翻译**：`JwtException` 是 `RuntimeException`（JWT 模块自己的异常家族），`InvalidBearerTokenException` 是 `AuthenticationException`（Security 框架的异常家族）。而 **`AuthenticationWebFilter` 只捕 `AuthenticationException`**——少了这道翻译，失败会以 500 冒出去，而不是干净的 401。
+
+**第 ④ 步的"不再继续"很关键**：认证失败即终止，**后面的授权环节不会执行**。这正是 [04 篇 §4.1](04-自定义鉴权：access()与鉴权管理器.md) 那句"授权管理器拿不到 token、也管不了 token 过期"的机制来源——**不是职责分工的问题，是执行顺序的问题**。
+
+**三条出口，同一个状态码**：
+
+| 校验失败于 | 抛出的异常 | 对外状态码（§6 的 `test10` 实测） |
+|-----------|-----------|------|
+| 签名 / 格式 | `BadJwtException`（解码阶段） | **401** |
+| `exp` 过期 | `JwtValidationException` | **401** |
+| `iss` / `aud` 不符 | `JwtValidationException` | **401** |
+
+**默认情况下，客户端和日志里只能看到一个泛化的 401**——区别只藏在 `WWW-Authenticate` 头的描述里（如 `Jwt expired at 2026-10-04T10:00:00Z`）。
+
+**所以"token 过期要特殊处理"这件事，落点在两处，都不在授权侧**：
+
+| 想做什么 | 落在哪 |
+|---------|-------|
+| **区分**失败原因（过期 / 签名 / `iss`） | 自己写一个 `OAuth2TokenValidator<Jwt>` 塞进 §4.3 那条链，报错时带上**业务错误码** |
+| **统一**改响应体 / 状态码 / 加审计日志 | 自定义 `ServerAuthenticationEntryPoint`（**09 篇 §5.4**） |
+
+> **一问自查**：`JwtTimestampValidator` 判定过期时，是"抛异常"还是"返回失败结果"？为什么中间必须有一道 `JwtReactiveAuthenticationManager.onError` 的翻译？（答不上 → 回看 §4.6：返回 `failure` 结果；因为 `AuthenticationWebFilter` 只捕 `AuthenticationException`，而 `JwtException` 是 `RuntimeException`——不翻译就变成 500 而不是 401）
+
 
 ## 5. 第四步：接进 Security，形成闭环
 
@@ -1258,3 +1296,4 @@ JWT 是**无状态**的——**发出去就收不回来**。这是它最大的�
 
 - **2026-10-04 新建**：本篇融合原「附录 26-JWT与令牌工程」00-02 篇的核心知识（该夹已删除，原文存 git 历史），按 Security 主线重写并接回安全链。`JwtClaimsSet.Builder`、`JwtTimestampValidator`、`DelegatingOAuth2TokenValidator`、`JwtClaimValidator`、`JwtIssuerValidator`、`ReactiveJwtDecoder`、`NimbusJwtEncoder`、`NimbusReactiveJwtDecoder`、`JwtAuthenticationToken`、`ReactiveSecurityContextHolder` 签名均经本地 jar `javap` 实证。
 - **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；§2.1 原本是一个 `public static void main` 的独立探针类 `KeyLab`，现改为"临时 `@Test`，看完即删"，与全系列"点绿三角、控制台看结果"的形态一致。
+- **2026-10-04 修订（二）**：新增 §4.6「验不过会怎样：失败链与那个统一的 401」。四步失败链经源码实证——`JwtTimestampValidator` 返回 `failure` 结果（**不抛异常**）→ `NimbusReactiveJwtDecoder.validateJwt` 抛 `JwtValidationException` → `JwtReactiveAuthenticationManager.onError` 翻译成 `InvalidBearerTokenException`（**这一步是 `JwtException`(RuntimeException) → `AuthenticationException` 的关键翻译**）→ `AuthenticationWebFilter.onErrorResume` 走 401 并**终止过滤器链**。附"三条校验失败出口对外都是 401"对照表 + 两个自定义落点（校验器链 / 认证入口点，均不在授权侧）。
