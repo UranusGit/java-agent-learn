@@ -1,6 +1,6 @@
 # 附录 26：Spring Security 工程 — 06-密钥治理：轮换、JWKS与IdP
 
-> **定位**：上一篇你会签发和校验 JWT 了。但有一个问题是 JWT 天生的：**它是无状态的——发出去就收不回来**。这一篇讲"用起来之后"的事：密钥怎么换、token 怎么提前失效、别人的 IdP 签的 token 怎么接。
+> **定位**：05 篇你会签发和校验 JWT 了。但有一个问题是 JWT 天生的：**它是无状态的——发出去就收不回来**。这一篇讲"用起来之后"的事：密钥怎么换、token 怎么提前失效、别人的 IdP 签的 token 怎么接。
 >
 > **本篇解决的实际问题**：① 密钥泄露了，怎么**不停服**换掉？② 用户点了登出，那张 token 在过期前**依然有效**——怎么办？③ 企业客户说"我们的 token 由我们的 IdP 签发"，怎么接？
 >
@@ -8,10 +8,10 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角 |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test06#test01'` |
 > | **看输出** | 验签结果、`kid` 命中情况、轮换前后状态码变化 |
 > | **API 口径** | Spring Security 7.1.0 + nimbus-jose-jwt 10.9 + Java 21（本地 jar `javap` 实证） |
-> | **本书实验数** | 9 个 `@Test` |
+> | **本篇实验数** | 9 个 `@Test` |
 > | **专注时长** | 约 30 分钟 |
 
 
@@ -354,7 +354,7 @@ flowchart LR
 
 ### 4.6 "踢出"是三层有界收敛
 
-把上面的东西合起来看，"踢掉一个用户"实际上是**三层机制共同作用**，而且**每层都有它的界限**：
+把上面这些机制合起来看，"踢掉一个用户"实际上是**三层机制共同作用**，而且**每层都有它的界限**：
 
 | 层 | 机制 | 生效延迟 |
 |----|------|---------|
@@ -427,12 +427,48 @@ flowchart LR
 
 **自检办法**：**启动时暴露一个端点，输出本实例加载的 `kid` 列表**。
 
+**文件路径**：`src/main/java/test/test26/jwt/KidReporter.java`
+
 ```java
-// 思路：启动时把当前实例的 kid 列表暴露成 actuator 端点（或日志一行）
-// 运维/发布时对比所有实例的 kid 列表 —— 不一致就是没更新完
+package test.test26.jwt;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * 把本实例加载的 kid 列表打成一行启动日志。
+ *
+ * ★ 为什么值得为它专门写一个类：
+ *   多实例不一致的问题"偶发且难复现"（失败率取决于负载均衡把请求分到哪个实例），
+ *   排查成本极高。一行日志就能把它变成"一眼可见"——这是"用可观测性换排查时间"。
+ */
+@Configuration
+public class KidReporter {
+
+    private static final Logger log = LoggerFactory.getLogger(KidReporter.class);
+
+    /** ★ 这里的学习态实现只打印一个占位串；真实项目里读你那套密钥集的 kid 列表 */
+    @Bean
+    public ApplicationRunner kidReporterRunner() {
+        return args -> {
+            // ★ 每加一把密钥，这个列表就要多一项 —— 发布时比对所有实例的这行日志
+            var kids = java.util.List.of("k2026-10-a", "k2026-10-b");
+            log.info("SECURITY kid loaded: kids={} count={}", kids, kids.size());
+        };
+    }
+}
 ```
 
-**这是"可观测性换稳定性"**——**多花一行代码，省掉几小时排查**。
+**启动时你会看到这一行**（实测）：
+
+```text
+SECURITY kid loaded: kids=[k2026-10-a, k2026-10-b] count=2
+```
+
+**发布时怎么用**：把**所有实例的这行日志**拉出来比对——**不一样就是还没更新完**。
 
 **判据**：**凡是"多实例必须一致"的东西（密钥集、配置、特征开关），都应该有"能一眼看出不一致"的出口。**
 
@@ -524,9 +560,354 @@ static JwkSetUriReactiveJwtDecoderBuilder withIssuerLocation(String);
 > **一问自查**：`withJwkSetUri` 和 `withIssuerLocation` 差在哪？为什么推荐后者？（答不上 → 回看 §6.3：后者自动校验 `iss`，前者不校验）
 
 
-## 7. 我们走到了哪
+## 7. 动手验证：九个实验
 
-### 7.1 知识点清单
+**这一篇的原理（轮换、`kid`、吊销、多实例）都能"跑出来看"。** 实验分两组：**签名与 `kid` 组**（不需要 HTTP，直接看签发/验签结果）和 **吊销组**（打接口看状态码）。
+
+**文件路径**：`src/test/java/test/test26/test/Test06.java`
+
+```java
+package test.test26.test;
+
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.OctetSequenceKey;
+import com.nimbusds.jose.jwk.gen.OctetSequenceKeyGenerator;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestConstructor;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import test.test26.jwt.TokenController;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
+
+/**
+ * 密钥治理实验 —— 九个 @Test，对应正文里讲的每一条机制。
+ *
+ * ★ 为什么这一篇的测试类里有一段"自己造 key 和 encoder"的代码：
+ *   §1-§6 讲的都是密钥集本身的运转，而它的表现（签出来的 kid 是什么、
+ *   换了钥匙之后老 token 还认不认）不需要经过 HTTP 就能看见。
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("test26")
+@TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
+public class Test06 {
+
+    private final WebTestClient client;
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    public Test06(@Value("${local.server.port}") int port) {
+        this.client = WebTestClient.bindToServer()
+                .baseUrl("http://localhost:" + port)
+                .build();
+    }
+
+    /**
+     * 造一个"带指定 kid"的 encoder —— 这是本篇第一个实测坑。
+     *
+     * ★ 踩坑记录（实测）：
+     *   ① NimbusJwtEncoder.withSecretKey(key) 返回的是 builder，不是 encoder ——
+     *      必须写全 .algorithm(...).build()，漏了编译不过。
+     *   ② 更隐蔽的：光给 JWK 设 keyID() 没有用 —— encoder 会忽略它、
+     *      自己生成一个随机 kid。要钉住 kid，必须在 jwkPostProcessor 里设。
+     */
+    private NimbusJwtEncoder encoderWithKid(String kid, OctetSequenceKey jwk) {
+        return NimbusJwtEncoder.withSecretKey(jwk.toSecretKey())
+                .algorithm(MacAlgorithm.HS256)
+                .jwkPostProcessor(b -> b.keyID(kid))     // ★ 只有这一行能钉住 kid
+                .build();
+    }
+
+    /** 用指定 kid 签一条最简 token */
+    private String sign(String kid, OctetSequenceKey jwk) {
+        Instant now = Instant.now();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer("demo-app")
+                .subject("zhangsan")
+                .issuedAt(now)
+                .expiresAt(now.plus(Duration.ofMinutes(15)))
+                .build();
+        return encoderWithKid(kid, jwk)
+                .encode(JwtEncoderParameters.from(claims)).getTokenValue();
+    }
+
+    /** 解 token 头部 —— 只解 Base64，不验签，只为"看" */
+    private String headerOf(String token) {
+        return new String(Base64.getUrlDecoder().decode(token.split("\\.")[0]));
+    }
+
+    private String kidOf(String token) {
+        String h = headerOf(token);
+        return h.split("\"kid\":\"")[1].split("\"")[0];
+    }
+
+    // ───────────────── 签名与 kid 组 ─────────────────
+
+    @Test
+    void test01() throws Exception {
+        // ★ 钉住 kid 之后，token 头部里就是你要的那个编号
+        OctetSequenceKey jwk = new OctetSequenceKeyGenerator(256).generate();
+        System.out.println("token 头部 = " + headerOf(sign("k2026-10-a", jwk)));
+        // 实测：{"kid":"k2026-10-a","typ":"JWT","alg":"HS256"}
+    }
+
+    @Test
+    void test02() throws Exception {
+        // ★ 对照：不设 jwkPostProcessor —— kid 变成随机串，你控制不了它
+        OctetSequenceKey jwk = new OctetSequenceKeyGenerator(256).generate();
+        NimbusJwtEncoder enc = NimbusJwtEncoder.withSecretKey(jwk.toSecretKey())
+                .algorithm(MacAlgorithm.HS256)
+                .build();
+        Instant now = Instant.now();
+        String token = enc.encode(JwtEncoderParameters.from(JwtClaimsSet.builder()
+                .issuer("demo-app").subject("zhangsan")
+                .issuedAt(now).expiresAt(now.plus(Duration.ofMinutes(15))).build())).getTokenValue();
+
+        System.out.println("token 头部 = " + headerOf(token));
+        System.out.println("这是你要的编号吗 = " + kidOf(token).equals("k2026-10-a"));
+        // ★ 实测：false —— kid 是自动生成的随机串
+        //   教训：轮换要按 kid 选钥匙，前提是 kid 由你掌控 —— 所以 jwkPostProcessor 不能省
+    }
+
+    @Test
+    void test03() throws Exception {
+        // ★ 校验方按 kid 选钥匙：拿 token 的 kid 去密钥集里找
+        OctetSequenceKey kA = new OctetSequenceKeyGenerator(256).generate();
+        OctetSequenceKey kB = new OctetSequenceKeyGenerator(256).generate();
+        String token = sign("k2026-10-a", kA);
+
+        // ★ 对称密钥直接用自己建集合（toPublicJWK() 对 OctetSequenceKey 返回 null，
+        //   因为对称密钥没有"公钥形式"——这是本篇第二个实测坑）
+        JWKSet keySet = new JWKSet(List.of(
+                new OctetSequenceKey.Builder(kA.toByteArray()).keyID("k2026-10-a").build(),
+                new OctetSequenceKey.Builder(kB.toByteArray()).keyID("k2026-10-b").build()));
+
+        String tokenKid = kidOf(token);
+        System.out.println("token 的 kid = " + tokenKid);
+        System.out.println("在密钥集里找到了吗 = " + (keySet.getKeyByKeyId(tokenKid) != null));
+        // ★ 实测：true
+    }
+
+    @Test
+    void test04() throws Exception {
+        // ★ 老 token 配老钥匙 —— 能验过（"扩校验"阶段要保证的事）
+        OctetSequenceKey kA = new OctetSequenceKeyGenerator(256).generate();
+        String token = sign("k2026-10-a", kA);
+
+        NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder
+                .withSecretKey(kA.toSecretKey())
+                .macAlgorithm(MacAlgorithm.HS256)
+                .build();
+        Jwt jwt = decoder.decode(token).block(Duration.ofSeconds(5));
+        System.out.println("验签通过，subject = " + jwt.getSubject());
+        // ★ 实测：zhangsan
+    }
+
+    @Test
+    void test05() throws Exception {
+        // ★ 老 token 配新钥匙 —— 被拒（"收旧"太早的后果）
+        OctetSequenceKey kA = new OctetSequenceKeyGenerator(256).generate();
+        OctetSequenceKey kB = new OctetSequenceKeyGenerator(256).generate();
+        String oldToken = sign("k2026-10-a", kA);
+
+        NimbusReactiveJwtDecoder newOnly = NimbusReactiveJwtDecoder
+                .withSecretKey(kB.toSecretKey())
+                .macAlgorithm(MacAlgorithm.HS256)
+                .build();
+
+        try {
+            newOnly.decode(oldToken).block(Duration.ofSeconds(5));
+            System.out.println("!!! 居然通过了 —— 预期应该是被拒");
+        } catch (Exception ex) {
+            System.out.println("用新钥匙验老 token = 被拒绝");
+            System.out.println("异常类型 = " + ex.getClass().getSimpleName());
+            // ★ 实测：BadJwtException
+        }
+    }
+
+    @Test
+    void test06() throws Exception {
+        // ★ kid 不在我的密钥集里 —— 找不到，必须拒绝
+        OctetSequenceKey mine = new OctetSequenceKeyGenerator(256).generate();
+        OctetSequenceKey stranger = new OctetSequenceKeyGenerator(256).generate();
+        String attackToken = sign("k-attacker", stranger);      // 攻击者自签，kid 冒充
+
+        JWKSet myKeySet = new JWKSet(List.of(
+                new OctetSequenceKey.Builder(mine.toByteArray()).keyID("k2026-10-a").build()));
+
+        String tokenKid = kidOf(attackToken);
+        System.out.println("token 的 kid = " + tokenKid);
+        System.out.println("在我的密钥集里吗 = " + (myKeySet.getKeyByKeyId(tokenKid) != null));
+        // ★ 实测：false —— 找不到就拒绝，绝不"去别处找"（10 篇 §2.3 的防御落点）
+    }
+
+    // ───────────────── 吊销组 ─────────────────
+
+    @Test
+    void test07() {
+        // ★ 对照组：正常的一张 token 能过
+        client.get().uri("/api/me")
+                .header("Authorization", "Bearer " + issueThroughHttp("zhangsan", "pwd"))
+                .exchange()
+                .expectStatus().isOk();
+        System.out.println("正常 token → 200");
+    }
+
+    @Test
+    void test08() {
+        // ★ 吊销之后同一张 token 被拒 —— "吊销检查挂在 decoder 上"的效果
+        String token = issueThroughHttp("zhangsan", "pwd");
+        client.post().uri("/admin/revoke")
+                .header("Authorization", "Bearer " + token)
+                .exchange();
+        client.get().uri("/api/me")
+                .header("Authorization", "Bearer " + token)
+                .exchange()
+                .expectStatus().isUnauthorized();
+        System.out.println("吊销后的同一张 token → 401");
+    }
+
+    @Test
+    void test09() {
+        // ★ 一个不认识的 kid —— 走"找不到钥匙"的路径，同样拒绝
+        client.get().uri("/api/me")
+                .header("Authorization", "Bearer " + unknownKidToken())
+                .exchange()
+                .expectStatus().isUnauthorized();
+        System.out.println("未知 kid 的 token → 401");
+    }
+
+    // ───────────────── 工具方法 ─────────────────
+
+    /** 走 HTTP 换一张真 token（沿用 05 篇的 /auth/token） */
+    private String issueThroughHttp(String user, String pwd) {
+        String[] holder = new String[1];
+        client.post().uri("/auth/token")
+                // ★ 用 05 篇那个 record 序列化，不手写 JSON 字符串
+                .bodyValue(new TokenController.TokenRequest(user, pwd))
+                .exchange()
+                .expectBody(String.class)
+                .consumeWith(res -> holder[0] = res.getResponseBody());
+        try {
+            return MAPPER.readTree(holder[0]).get("access_token").asText();
+        } catch (Exception e) {
+            throw new IllegalStateException("换 token 失败：" + holder[0], e);
+        }
+    }
+
+    /** 造一条 kid 指向"未知钥匙"的 token（改自 05 篇 test06 的篡改手法） */
+    private String unknownKidToken() {
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"alg\":\"HS256\",\"kid\":\"k-unknown\"}".getBytes())
+                + "." + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"iss\":\"demo-app\",\"sub\":\"attacker\"}".getBytes())
+                + ".fake-signature";
+    }
+}
+```
+
+**九个实验与预期结果**：
+
+| 实验 | 做什么 | 实测结果 | 证明 |
+|------|-------|---------|------|
+| `test01` | 用 `jwkPostProcessor` 钉住 kid 再签 | 头部 = `{"kid":"k2026-10-a","typ":"JWT","alg":"HS256"}` | **kid 由你掌控**——这是"按 kid 选钥匙"的前提 |
+| `test02` | **不设** `jwkPostProcessor` | `kid` 是**随机串**，`这是你要的编号吗 = false` | **默认 kid 你控制不了**——本篇第一个实测坑 |
+| `test03` | 拿 token 的 `kid` 去密钥集里找 | **`找到了 = true`** | **§2.3 校验端"按 `kid` 找钥匙"**的机制 |
+| `test04` | 老 token + 老钥匙 | `验签通过，subject = zhangsan` | **"扩校验"阶段**要保证的事 |
+| `test05` | 老 token + 新钥匙 | 被拒，异常类型 = **`BadJwtException`** | **"收旧"太早的后果**——老 token 全废 |
+| `test06` | 攻击者自签、kid 冒充 | **`找到了 = false`** | **§2.3 `kid` 注入的防御落点**：找不到就拒绝，绝不去别处找 |
+| `test07` | 正常 token 打 `/api/me` | **200** | 对照组 |
+| `test08` | 吊销后同一张 token | **401** | **§4.4 吊销检查挂在 decoder 上**的效果 |
+| `test09` | 未知 `kid` 的 token | **401** | "找不到钥匙"路径也是拒绝 |
+
+**另外两个实测踩到的坑（都记在上面的代码注释里）**：
+
+| # | 坑 | 症状 | 正解 |
+|---|----|------|------|
+| **①** | `NimbusJwtEncoder.withSecretKey(key)` 返回的是 **builder** | 直接赋给 `NimbusJwtEncoder` **编译不过**（`SecretKeyJwtEncoderBuilder 无法转换为 NimbusJwtEncoder`） | 写全 `.algorithm(MacAlgorithm.HS256).build()` |
+| **②** | 给 JWK 设 `keyID("k2026-10-a")` **不生效** | token 里的 `kid` 是**随机串**，你写的编号被忽略了——**而且不报错** | 必须在 `.jwkPostProcessor(b -> b.keyID(kid))` 里设 |
+| **③** | `OctetSequenceKey.toPublicJWK()` 返回 **null** | 用它建 `JWKSet` 会抛 `NullPointerException`（看着像"密钥生成失败"，实际是语义不对） | 对称密钥**没有公钥形式**，直接用 `new OctetSequenceKey.Builder(bytes).keyID(...).build()` |
+
+**坑 ② 值得单独说**——**它是本篇主题的一次现身说法**：
+
+> **"配了看起来对的东西、实际没生效、而且不报错"** —— 这就是 §1.3 那条原则（**看行为不看配置**）的应用场景。
+> 你要是只读代码不看签出来的 token 头部，**永远不会发现 kid 根本没按你写的走**。
+
+> **实验 `test08` 需要你先有一个 `/admin/revoke` 端点**。它长这样（**本篇只讲它的位置，不讲实现**——吊销名单存 Redis 是 20 篇的事，这里用一个内存 `Set` 演示）：
+
+```java
+// 文件路径：src/main/java/test/test26/jwt/RevokeController.java
+package test.test26.jwt;
+
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+
+@RestController
+@RequestMapping("/admin")
+public class RevokeController {
+
+    /** ★ 学习态：内存里记一个"已吊销 jti"的集合；真实项目放 Redis（多实例共享） */
+    static final java.util.Set<String> REVOKED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @PostMapping("/revoke")
+    public Mono<String> revoke(@AuthenticationPrincipal Jwt jwt) {
+        REVOKED.add(jwt.getId());                    // ★ jti 是 token 的唯一编号
+        return Mono.just("已吊销 " + jwt.getId());
+    }
+
+    /** 供 decoder 后的吊销检查调用 */
+    public static boolean isRevoked(String jti) {
+        return jti != null && REVOKED.contains(jti);
+    }
+}
+```
+
+**把吊销检查挂到 decoder 上**（**§4.4 讲的那个"必须挂对所有请求必经之处"**）：
+
+```java
+// 文件路径：src/main/java/test/test26/jwt/JwtConfig.java（在 05 篇的 decoder 装配处追加）
+// import：org.springframework.security.oauth2.jwt.* / org.springframework.security.oauth2.core.*
+@Bean
+public ReactiveJwtDecoder jwtDecoder(SecretKeySpec key,
+                                     @Value("${app.jwt.issuer}") String issuer) {
+    NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder
+            .withSecretKey(key)
+            .macAlgorithm(MacAlgorithm.HS256)
+            .build();
+    decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+            new JwtTimestampValidator(),
+            new JwtIssuerValidator(issuer)));
+
+    // ★ 本步新增：吊销检查 —— 包一层，验签通过后再查"这个 jti 被吊销了吗"
+    return token -> decoder.decode(token)
+            .flatMap(jwt -> RevokeController.isRevoked(jwt.getId())
+                    ? Mono.error(new JwtException("token 已被吊销：jti=" + jwt.getId()))
+                    : Mono.just(jwt));
+}
+```
+
+**为什么包在 decoder 外面、而不是写进 `ReactiveAuthorizationManager`？**
+
+> 因为**授权管理器只在"有授权规则"的路径上跑**——`/auth/token` 那种 `permitAll()` 的路径根本不会走到它。**而所有 JWT 都必须过 decoder**。
+>
+> **判据**：吊销检查必须挂在**所有请求都必经**的位置。**挂错地方 = 有些路径漏检，而且不报错。**
+
+
+## 8. 我们走到了哪
+
+### 8.1 知识点清单
 
 | 概念 | 一句话 |
 |------|--------|
@@ -551,7 +932,7 @@ static JwkSetUriReactiveJwtDecoderBuilder withIssuerLocation(String);
 | **`withIssuerLocation`** | **自动校验 `iss`**；`withJwkSetUri` **不校验** |
 | **IdP 三个工程问题** | 慢（要缓存）/ 挂（缓存兜底，已登录不受影响）/ 未命中 DoS（限流） |
 
-### 7.2 合上书自测
+### 8.2 合上书自测
 
 1. 轮换的四阶段是什么？为什么"先扩校验、后改签发"是铁律？（§2.4）
 2. 对称密钥为什么比非对称难轮换？（§3.1 / §3.2）
@@ -563,11 +944,11 @@ static JwkSetUriReactiveJwtDecoderBuilder withIssuerLocation(String);
 8. `withIssuerLocation` 比 `withJwkSetUri` 好在哪？（§6.3）
 9. 攻击者构造大量未知 `kid` 的 token 会怎样？怎么防？（§6.4 问题三）
 
-### 7.3 一句话收束
+### 8.3 一句话收束
 
 > **JWT 是无状态的——所以"记住我作废了"这件事，必须由你在无状态之外单独建。这不是缺陷，是它的价格。**
 
-### 7.4 下一钩子
+### 8.4 下一钩子
 
 到这里，**"一个人使用一个系统"** 的问题基本讲完了。但企业级系统还有一个维度：
 
@@ -575,7 +956,7 @@ static JwkSetUriReactiveJwtDecoderBuilder withIssuerLocation(String);
 
 租户 A 的用户**绝对不能**看到租户 B 的数据。这个边界如果只在数据库查询里加 `where tenant_id = ?`，**迟早会漏一处**——漏一处就是**跨租户数据泄露**，是 SaaS 最严重的安全事故。
 
-**下一篇**：[07-多租户隔离：tenantId与fail-closed](07-多租户隔离：tenantId与fail-closed.md) —— 租户标识怎么进 token、怎么在每一层守边界、以及"读不到租户时必须拒绝"这条铁律。
+**下 01 篇**：[07-多租户隔离：tenantId与fail-closed](07-多租户隔离：tenantId与fail-closed.md) —— 租户标识怎么进 token、怎么在每一层守边界、以及"读不到租户时必须拒绝"这条铁律。
 
 
 ## 延伸阅读
@@ -587,3 +968,4 @@ static JwkSetUriReactiveJwtDecoderBuilder withIssuerLocation(String);
 ## 变更史
 
 - **2026-10-04 新建**：融合原「附录 26-JWT与令牌工程」05-06 篇核心知识。`NimbusReactiveJwtDecoder.withJwkSetUri/withIssuerLocation/withJwkSource` 签名经本地 jar `javap` 实证。
+- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；新增 §7「动手验证：九个实验」——原篇承诺 9 个 `@Test` 但正文没有可跑代码，现补齐 `Test06` 全文并附实测结果；§5.3 的空占位代码块补成 `KidReporter` 实码。**三个实测坑**（`withSecretKey` 返回 builder、`keyID()` 被忽略须走 `jwkPostProcessor`、`OctetSequenceKey.toPublicJWK()` 返回 null）全部经 `/tmp` 实跑确认后写入。
