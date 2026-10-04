@@ -10,10 +10,9 @@ import reactor.core.publisher.Mono;
 
 @Slf4j
 public class PremiumTokenManager implements ReactiveAuthorizationManager<AuthorizationContext> {
-    private final String mock_token = "token";
-
     @Override
     public Mono<AuthorizationResult> authorize(Mono<Authentication> authentication, AuthorizationContext context) {
+
         log.info("开始获取token的值");
         String token = context.getExchange()
                 .getRequest()
@@ -21,9 +20,18 @@ public class PremiumTokenManager implements ReactiveAuthorizationManager<Authori
                 .getFirst("X-Auth-Token");
 
         log.info("开始比较");
-        boolean isPass = mock_token.equals(token);
+        TestJwtDecoder decoder = new TestJwtDecoder();
 
         log.info("封装权限判断的结果");
-        return Mono.just(new AuthorizationDecision(isPass));
+        return decoder.decode(token)
+                .doOnError(error -> new SecurityException("认证已经过期"))
+                .flatMap(v -> {
+                    String role = v.getClaim("role");
+                    System.out.println("role = " + role);
+                    if (!"admin".equals(role)) {
+                        throw new SecurityException("权限不足！");
+                    }
+                    return Mono.just(new AuthorizationDecision(true));
+                });
     }
 }

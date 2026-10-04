@@ -847,6 +847,8 @@ Mono.deferContextual(ctx -> {
 });
 ```
 
+**注意 Context 只能"在链上"读**——**不能像 `ThreadLocal` 那样写个 static `get()` 在任意位置取**。"static 门面"在 WebFlux 里**存在**（框架自己的 `ReactiveSecurityContextHolder.getContext()` 就是），**但它的返回值必须是 `Mono`，不是值**——完整依据、以及"业务方法该怎么改"见 [09 篇 §3.3](09-安全上下文与自定义认证.md)。
+
 **判据**：
 
 > **落点决定"能不能传下去"，工具决定"传的过程会不会丢 / 串"——两个都得对。**
@@ -929,4 +931,4 @@ Mono.deferContextual(ctx -> {
 - **2026-10-04 新建**：`ReactiveAuthorizationManager`/`AuthorizationResult`/`AuthorizationDecision`/`AuthorizationContext`/`AuthorizationManagers`/`AuthorityAuthorizationDecision` 签名均经本地 jar `javap` 实证；**修正了网上流传的 `check` + `AuthorizationDecision` 错误写法**（7.x 实为 `authorize` + `AuthorizationResult`）。
 - **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；§3.2 原本拆成"形态 A 测试类"与"形态 B 测试类"两处，现已合并进同一个 `Test04`（`test04`–`test07`）；§2.4 与 §3.2 的验证方式由 curl 改为跑 `@Test` 看控制台。
 - **2026-10-04 修订（二）**：§4 开头新增 §4.1「两个 manager 的分工」——原 §4.1/§4.2/§4.3 顺移为 §4.2/§4.3/§4.4，篇内引用（知识点清单、自测第 5/7 题）与 06 / 07 / 11 篇中指向本篇 §4.x 的三处引用同步改号。起因：读者读到 §4「`access()` 不该做什么」容易顺势推出"manager 只负责校验 token"，而实测反了——授权管理器 `authorize(...)` 的入参是 `Mono<Authentication>`（已认证身份），token 过期属**认证阶段**失败，其失败链（`JwtTimestampValidator` 返回 failure → `NimbusReactiveJwtDecoder.validateJwt` 抛 `JwtValidationException` → `JwtReactiveAuthenticationManager.onError` 转 `InvalidBearerTokenException` → `AuthenticationWebFilter.onErrorResume` 走 401 并终止链）**全程在授权环节之前**，`authorize()` 一行都不会执行。
-- **2026-10-04 修订（三）**：新增 §4.5「不该用 ThreadLocal——以及在管理器里"把信息交出去"的正确姿势」。四组实测（`reactor-core-3.8.6`）沉淀：① `ThreadLocal` 跨线程即空、同线程复用即串号（**串号 = 越权**）；② 过滤器里 `contextWrite` 能传给后续链；③ **授权管理器里的 `contextWrite` 传不到 `chain.filter`**——因为 `AuthorizationWebFilter` 里两者是 `switchIfEmpty` 的**兄弟分支**（源码实证），不在同一条上游链上；④ "传递"的正确落点是自定义 `WebFilter`，"记录"则直接打结构化日志。§4.1 补指引，知识点清单与自测同步。**追加**：补"换到 filter 里用 `ThreadLocal` 同样不行"的三组对照实测——**不切线程时 `ThreadLocal` 碰巧读得到**（最容易骗过测试的一种），一旦下游有调度切换即丢，而同样链路上 Reactor Context 跨线程仍是原值。
+- **2026-10-04 修订（三）**：新增 §4.5「不该用 ThreadLocal——以及在管理器里"把信息交出去"的正确姿势」。四组实测（`reactor-core-3.8.6`）沉淀：① `ThreadLocal` 跨线程即空、同线程复用即串号（**串号 = 越权**）；② 过滤器里 `contextWrite` 能传给后续链；③ **授权管理器里的 `contextWrite` 传不到 `chain.filter`**——因为 `AuthorizationWebFilter` 里两者是 `switchIfEmpty` 的**兄弟分支**（源码实证），不在同一条上游链上；④ "传递"的正确落点是自定义 `WebFilter`，"记录"则直接打结构化日志。§4.1 补指引，知识点清单与自测同步。**追加**：补"换到 filter 里用 `ThreadLocal` 同样不行"的三组对照实测——**不切线程时 `ThreadLocal` 碰巧读得到**（最容易骗过测试的一种），一旦下游有调度切换即丢，而同样链路上 Reactor Context 跨线程仍是原值。**再追加**：§4.5 补一句"Context 只能'在链上'读"——static 门面在 WebFlux 里存在，但返回值必须是 `Mono` 而非值，完整依据指向 [09 篇 §3.3](09-安全上下文与自定义认证.md)。

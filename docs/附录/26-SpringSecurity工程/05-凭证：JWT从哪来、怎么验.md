@@ -13,6 +13,16 @@
 > | **API 口径** | Spring Security 7.1.0（`spring-security-oauth2-jose`）+ nimbus-jose-jwt + Java 21（本地 jar `javap` 实证） |
 > | **本篇实验数** | 10 个 `@Test` |
 > | **专注时长** | 约 30 分钟 |
+>
+> **本篇五步 —— "签发"是其中的第二步，别只看到校验**：
+>
+> | 步 | 在哪 | 这一步做什么 | 做完能看到什么 |
+> |----|------|-------------|--------------|
+> | ① 造密钥 | §2 | 生成 HMAC 密钥，放进环境变量 | 启动自检打印密钥长度 |
+> | ② **签发 token** | **§3** | **装配 `JwtEncoder`，写 `JwtIssuer`** | **一条三段式的 token 字符串** |
+> | ③ 校验 token | §4 | 配 `ReactiveJwtDecoder` + 校验器链 | 过期 / 篡改的 token 被拒 |
+> | ④ 接进 Security | §5 | 声明资源服务器 + claims → 角色 | 带 token 取到身份 |
+> | ⑤ 闭环实验 | §6 | 换 token 的接口 + 受保护接口 | 十个 `@Test` 的状态码 |
 
 
 ## 1. 问题：登录之后，怎么让服务器记住"还是你"
@@ -1008,6 +1018,23 @@ public class FakeAuthenticator {
 
 **`Mono.empty()` 表示"认证失败"**——`javap` 实证 `authenticate` 返回 `Mono<Principal>`，**空 Mono 就是"没有结果"**，Controller 用 `.defaultIfEmpty(...)` 转成 401。**不要抛异常**——异常路径和业务失败路径应该分开。
 
+#### 这里必然会冒出一个问题：签发要验密码，校验又说不用查库——矛盾吗？
+
+**不矛盾。因为这两次验证发生在完全不同的时刻**：
+
+| 时刻 | 要验证凭证吗 | 在验证什么 |
+|------|-------------|-----------|
+| **签发时**（登录那一次） | ✅ **要** | 证明"**你是你**"——真实项目是**查库 + 比对密码哈希**（本篇用写死账号做等价的事） |
+| **之后每一次请求** | ❌ **不用** | 证明"**这张凭证没被伪造、没过期**"——只验签名 + 查 `exp` |
+
+**"签发时查一次、之后都不查"正是 JWT 要买的东西**——也就是 §1.2 说的"服务器不存状态"。反过来看：**如果每次请求都去查库验密码**，那它和"每次都传密码"（方案一）就没区别了，而 session（方案二）至少还省掉了密码的反复传输。
+
+**所以 `FakeAuthenticator` 省掉的只是"查库"这一半形状**，真正的密码怎么存（BCrypt）、用户从哪来（`ReactiveUserDetailsService`）、防枚举怎么做，在 [09 篇 §4](09-安全上下文与自定义认证.md) 完整讲。
+
+**学习态为什么可以先省**：本篇的焦点是 **token 本身**（怎么造密钥、怎么签、怎么验、怎么接回 Security）。账号体系是另一个独立主题——**把两块塞进同一篇，会把"理解 JWT"这条主线冲散**。等你在 09 篇学完账号体系，两篇合起来才是完整的认证链路。
+
+> **一问自查**：为什么"签发要查库、校验不查库"不矛盾？如果每次请求都查库验密码，JWT 比 session 还强在哪？（答不上 → 回看本节：两次验证在**不同时刻**——签发查一次，之后靠签名；若每次请求都查库，JWT 反而退化成了"每次都验密码"，比 session 还重）
+
 ### 6.2 受保护的接口
 
 **文件路径**：`src/main/java/test/test26/jwt/ProfileController.java`
@@ -1297,3 +1324,5 @@ JWT 是**无状态**的——**发出去就收不回来**。这是它最大的�
 - **2026-10-04 新建**：本篇融合原「附录 26-JWT与令牌工程」00-02 篇的核心知识（该夹已删除，原文存 git 历史），按 Security 主线重写并接回安全链。`JwtClaimsSet.Builder`、`JwtTimestampValidator`、`DelegatingOAuth2TokenValidator`、`JwtClaimValidator`、`JwtIssuerValidator`、`ReactiveJwtDecoder`、`NimbusJwtEncoder`、`NimbusReactiveJwtDecoder`、`JwtAuthenticationToken`、`ReactiveSecurityContextHolder` 签名均经本地 jar `javap` 实证。
 - **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；§2.1 原本是一个 `public static void main` 的独立探针类 `KeyLab`，现改为"临时 `@Test`，看完即删"，与全系列"点绿三角、控制台看结果"的形态一致。
 - **2026-10-04 修订（二）**：新增 §4.6「验不过会怎样：失败链与那个统一的 401」。四步失败链经源码实证——`JwtTimestampValidator` 返回 `failure` 结果（**不抛异常**）→ `NimbusReactiveJwtDecoder.validateJwt` 抛 `JwtValidationException` → `JwtReactiveAuthenticationManager.onError` 翻译成 `InvalidBearerTokenException`（**这一步是 `JwtException`(RuntimeException) → `AuthenticationException` 的关键翻译**）→ `AuthenticationWebFilter.onErrorResume` 走 401 并**终止过滤器链**。附"三条校验失败出口对外都是 401"对照表 + 两个自定义落点（校验器链 / 认证入口点，均不在授权侧）。
+- **2026-10-04 修订（三）**：开篇定位块补「本篇五步」地图表——起因是读者读完 §4 校验后回头问"token 怎么签发、在文档哪一节"，说明开篇只有"三段结构 → 签发 → 三层校验"这样的一句话说辞、**没有把步骤对齐到章节号**。现以表格列出五步各自的章节位置与产出（**"② 签发 token" 明确标在 §3**），开篇即可定位。
+- **2026-10-04 修订（四）**：§6.1 补「签发要验密码，校验又说不用查库——矛盾吗？」——原稿只在 `FakeAuthenticator` 的一句 javadoc 里带过"真实项目是查库 + 哈希比对"，把读者最自然的追问（**"那为什么校验不用查库？两次验证的关系是什么？"**）留到了篇末延伸阅读。现就地给出"两次验证发生在不同时刻"对照表（**签发时查一次证明"你是你" / 之后每次请求只验签名证明"这张凭证没被伪造"**），并说明"签发查一次、之后都不查"正是 JWT 相对 session 要买的东西；`FakeAuthenticator` 省掉的只是"查库"这一半形状，完整的账号体系指向 09 篇 §4。
