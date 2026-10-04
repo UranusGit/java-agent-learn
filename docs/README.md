@@ -3,7 +3,7 @@
 >
 > **定位**：一套面向中高级 Java 开发者的 AI Agent 架构师完整教程体系——从核心概念到前沿研究，从教程到实战项目，覆盖 Agent 开发的全生命周期。
 >
-> **文档规模**：约 687 篇文档（教程 111 + 附录 94 + 项目 467 + 前沿 17）。**2026-08-29 整改**：教程 101 篇归入 10 个分类子文件夹（文件夹 00-09、篇目各自从 00 计数），WebFlux、Observation、TraceId、Kafka 四个支撑教材系列自附录升入，附录重编号 00-19（2026-09-16 新增 20-RedisReactive技术、21-ReactorSink与流式推送、22-流式推送三路线最小Demo；2026-09-23 新增 23-SpringBoot-SDK开发、24-Agent工程工具实战；2026-09-25 新增 25-Reactor响应式实操；2026-10-03 新增 26-JWT与令牌工程）；全体系交叉引用已同步改写。
+> **文档规模**：约 687 篇文档（教程 111 + 附录 94 + 项目 467 + 前沿 17）。**2026-08-29 整改**：教程 101 篇归入 10 个分类子文件夹（文件夹 00-09、篇目各自从 00 计数），WebFlux、Observation、TraceId、Kafka 四个支撑教材系列自附录升入，附录重编号 00-19（2026-09-16 新增 20-RedisReactive技术、21-ReactorSink与流式推送、22-流式推送三路线最小Demo；2026-09-23 新增 23-SpringBoot-SDK开发、24-Agent工程工具实战；2026-09-25 新增 25-Reactor响应式实操；2026-10-03 新增 26-JWT与令牌工程、**2026-10-04 由 27-SpringSecurity工程取代**）；全体系交叉引用已同步改写。
 
 
 ## 目录结构
@@ -40,7 +40,7 @@ docs/
 │   ├── 04-测试策略/      05-SpringAI2-API基准/  06-企业级架构模式/  07-架构决策方法论/
 │   ├── 08-Agent安全深度/ 09-语义缓存与性能/ 10-知识图谱工程/ 11-评估与可观测生态/
 │   ├── 12-AI治理与合规/  13-Agent交互设计/ 14-开源代码深度分析/ 15-AIInfra与推理部署/
-│   └── 16-Agent沙箱与执行环境/ 17-路由与推理策略/ 18-可观测平台实践/ 19-向量数据库与检索工程/ 20-RedisReactive技术/ 21-ReactorSink与流式推送/ 22-流式推送三路线最小Demo/ 23-SpringBoot-SDK开发/ 24-Agent工程工具实战/ 25-Reactor响应式实操/ 26-JWT与令牌工程/
+│   └── 16-Agent沙箱与执行环境/ 17-路由与推理策略/ 18-可观测平台实践/ 19-向量数据库与检索工程/ 20-RedisReactive技术/ 21-ReactorSink与流式推送/ 22-流式推送三路线最小Demo/ 23-SpringBoot-SDK开发/ 24-Agent工程工具实战/ 25-Reactor响应式实操/ 27-SpringSecurity工程/
 │
 └── 前沿/                                ← 17 篇（00-16），最后扩展视野
     ├── 00-A2A协议.md ~ 10-边缘Agent与端云协同.md
@@ -264,7 +264,7 @@ docs/
 | [23-SpringBoot-SDK开发（自定义 Starter 工程）](附录/23-SpringBoot-SDK开发/00-总览与SDK形态.md) | SDK 形态盘点、自动配置机制、ConfigurationProperties 与配置元数据、自定义 Starter 实战、条件装配进阶与启动加速、配置校验与绑定、可观测与自测、SpringAI 生态 SDK 化收官、发布与多项目复用 | 9 |
 | [24-Agent工程工具实战（ClaudeCode 双端实操）](附录/24-Agent工程工具实战/00-总览与双端定位.md) | CC CLI+Desktop 配置机制、上下文工程与 CLAUDE 规则、权限模型与 settings 分层、MCP 与 hooks 高阶自动化、headless 工程化、实战剧本与 prompt 模板库、长任务与断点续做、安全红线、指尖操作与诊断面板、多 Agent 与 AgentTeams | 10 |
 | [25-Reactor响应式实操（Reactor 操作符实验场）](附录/25-Reactor响应式实操/00-总览与环境搭建.md) | Reactor 操作符全谱真代码实验（reactor-core 3.8.6 javap 实证、零外部依赖、每篇一个 TestNN 测试类跑真实输出看行为）：创建与惰性求值、flatMap 三兄弟计时对比、zip 家族与空短路（附录20 Mono.zip 痛点入口）、merge·concat·combineLatest、聚合与规约、错误处理家族、时间与超时、调度器与线程（block 死锁/EventLoop 冻结实验）、冷热流与多订阅者、Reactor Context、迷你工具编排综合实战 | 12 |
-| [26-JWT与令牌工程（JWT 从零入门到企业级）](附录/26-JWT与令牌工程/00-从"怎么记住我"到JWT.md) | **从零开始、逐篇进阶到企业级**的 JWT 专题（Spring Security 7.1.0 javap 实证）：**入门** 00 从"登录后怎么记住我"讲起、手工拼出第一条 token（三段结构 / Base64 / HMAC / 三条边界）、01 签发、02 校验（三层 / `iss`·`aud`·`exp` 陷阱 / 验签≠可信）；**落地** 03 接进 Spring Boot（安全链 / 401 vs 403 / Reactor Context）、04 用在 Spring AI（四条令牌链路 / MCP 凭证注入 / `toolContext`）；**进阶** 05 密钥轮换与吊销；**企业级** 06 企业 IdP 与 JWKS（`withIssuerLocation` vs `withJwkSetUri` / 缓存与容错 / 密钥集存储）、07 多租户与跨服务（claim 级租户隔离 / 网关注入头剥离 / Token Exchange 双主体 / refresh token rotation 与复用检测）、08 生产部署（KMS·k8s Secret / 多实例一致 / 时钟偏差）、09 攻防与应急（重放与 `jti` / 密钥泄露 runbook / 令牌审计 / **33 项上线清单**） | 10 |
+| [27-SpringSecurity工程（Spring Security 从零到企业级）](附录/27-SpringSecurity工程/01-Spring%20Security%20是什么.md) | **从零开始、独立自洽的 Spring Security 教材**（Spring Security 7.1.0 全部 `javap` 实证 + 真实 HTTP 实测）：**建立直觉** 01 是什么（默认要认证 / 生成账号）、02 过滤器链（21 槽位 / `@Order` 排错位置）、03 路径授权（`Access` 9 方法 / 顺序陷阱 / 401vs403）、04 自定义鉴权（`access()` / 真实 `authorize` 签名）；**凭证与密钥** 05 JWT（三段 / 签 / 三层校验）、06 密钥治理（`kid` / 轮换四阶段 / 吊销 / JWKS / IdP）；**企业级** 07 多租户（fail-closed / 五层边界）、08 方法级安全（`@PreAuthorize` / 静默失效实测）、09 身份从哪来（密码哈希 / `UserDetails` / 自定义认证）、10 审计与攻击面（指纹 / 五类攻击 / 应急）；**收敛** 11 Agent 四条身份链路、12 生产部署（KMS / 多实例 / 时钟偏差）、13 测试与排错手册（越权测试） | 13 |
 
 
 ## 前沿调研快速索引
