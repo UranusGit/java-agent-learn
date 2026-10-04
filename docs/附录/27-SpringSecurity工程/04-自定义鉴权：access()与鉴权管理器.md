@@ -1,0 +1,697 @@
+# 附录 27：Spring Security 工程 — 04-自定义鉴权：access()与鉴权管理器
+
+> **定位**：第三篇的 `hasRole` / `hasAuthority` / `hasIpAddress` 都是**框架预设好的判断**。这一篇讲**当预设不够用时怎么办**——`access()` 方法 + 自定义 `ReactiveAuthorizationManager`。这是整个 Spring Security 授权体系里**最灵活也最容易踩坑**的一环（因为很多网上文章的写法在这个版本上**编译不过**）。
+>
+> **本篇解决的实际问题**：你要给固定路径配一套**自己的鉴权逻辑**（查 header、验签、查 Redis、查数据库、判断租户归属……），怎么写？
+>
+> **前置**：[03-路径授权：谁可以访问什么](03-路径授权：谁可以访问什么.md)。
+>
+> | 项 | 说明 |
+> |----|------|
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test27.test.Test04#test01'` |
+> | **看输出** | 状态码 + 响应体。本篇重点是"同样的凭证，不同条件给出不同结果" |
+> | **API 口径** | Spring Boot 4.1.0 + Spring Security 7.1.0 + WebFlux + Java 21（本地 jar `javap` 实证） |
+> | **本书实验数** | 7 个 `@Test` |
+> | **专注时长** | 约 25 分钟 |
+
+
+## 1. 先看清：`ReactiveAuthorizationManager` 的真实长相
+
+### 1.1 一个必须先纠正的签名（很多资料是错的）
+
+**这是本篇最重要的一段。**
+
+网上大量文章（包括一些 AI 生成的回答）会给你这样的代码：
+
+```java
+// ⚠️ 这段在 Spring Security 7.x 上编译不过 —— 别抄
+public class MyManager implements ReactiveAuthorizationManager<AuthorizationContext> {
+    @Override
+    public Mono<AuthorizationDecision> check(Mono<Authentication> authentication,
+                                            AuthorizationContext context) {
+        // ...
+    }
+}
+```
+
+**它有三处错误**。真实的接口签名（`javap` 实证，`spring-security-core-7.1.0.jar`）：
+
+```text
+public interface org.springframework.security.authorization.ReactiveAuthorizationManager<T> {
+    default Mono<Void> verify(Mono<Authentication>, T);
+
+    Mono<AuthorizationResult> authorize(Mono<Authentication>, T);
+}
+```
+
+**三处差异对照**：
+
+| | 网上流传的写法（错） | **真实签名（`javap` 实证）** |
+|---|---|---|
+| 方法名 | `check` | **`authorize`** |
+| 返回类型 | `Mono<AuthorizationDecision>` | **`Mono<AuthorizationResult>`** |
+| 额外方法 | — | 还有一个 `default` 的 `verify` |
+
+**为什么会传错**：旧版本（6.x 及更早）确实是 `check` + `AuthorizationDecision`。7.x 做了一次**类型抽象升级**——把返回类型从具体的 `AuthorizationDecision` **上移到**更通用的 `AuthorizationResult`。这个改动是为了支持"**弃权**"语义（下面 §1.2 讲）。
+
+**你要做的**：写之前先 `javap` 一下你本地的 jar，或者用 IDE 的"跳转到实现"看真实签名。**别信记忆，别信网上文章**。
+
+### 1.2 `AuthorizationResult` 是什么（为什么要有这一层）
+
+```text
+public interface AuthorizationResult extends Serializable {
+    boolean isGranted();
+}
+```
+
+**就一个方法**。而 `AuthorizationDecision` **实现**了它：
+
+```text
+public class AuthorizationDecision implements AuthorizationResult {
+    public AuthorizationDecision(boolean);       // 单参构造器
+    public boolean isGranted();
+}
+```
+
+**继承关系图**：
+
+```mermaid
+flowchart LR
+    AR["AuthorizationResult<br/>（接口）<br/>isGranted()"] --> AD["AuthorizationDecision<br/>（最常用的实现）"]
+    AR --> AAD["AuthorityAuthorizationDecision<br/>（带权限信息的实现）"]
+    AR --> ADE["AuthorizationDeniedException<br/>（既是异常也是结果）"]
+    AR --> COMP["AuthorizationManagers 的<br/>组合结果（anyOf/allOf/not）"]
+
+    style AR fill:#bbdefb
+    style AD fill:#c8e6c9
+```
+
+**为什么要有 `AuthorizationResult` 这一层？**
+
+| 问题 | 答案 |
+|------|------|
+| **为什么要抽象？** | 因为"授权结果"不止"同意/拒绝"两种。`AuthorizationManagers` 的组合逻辑（`anyOf`/`allOf`/`not`）需要知道**每个子判断的决定**才能算出组合结果——如果接口只返回 `AuthorizationDecision`，就丢掉了"是哪个判断拒的"这类信息。 |
+| **好处是什么？** | ① 可以携带**为什么**（`AuthorizationDeniedException` 就把结果和异常合一了）；② 组合器可以复用同一个抽象做运算；③ 未来要加新的结果语义（比如"需要二次认证"）不用改接口。 |
+| **为什么不用枚举？** | 枚举表达不了"**带数据的**结果"。`AuthorityAuthorizationDecision` 要携带**权限列表**，枚举做不到。 |
+
+**对你的实际影响**：你写 `return Mono.just(new AuthorizationDecision(true))` 就够了——**返回接口类型，构造具体实现**。这一点都不复杂，知道有这层抽象即可。
+
+### 1.3 `AuthorizationContext`：你能拿到什么
+
+`access(...)` 接收的管理器，其类型参数 `T` 在 WebFlux 里固定是 `AuthorizationContext`（`javap` 实证 `Access.access(...)` 的签名）：
+
+```text
+Access access(ReactiveAuthorizationManager<AuthorizationContext>)
+```
+
+`AuthorizationContext` 的内容（`javap` 实证，`spring-security-web-7.1.0.jar`）：
+
+```text
+public class AuthorizationContext {
+    public AuthorizationContext(ServerWebExchange);
+    public AuthorizationContext(ServerWebExchange, Map<String, Object>);
+    public ServerWebExchange getExchange();
+    public Map<String, Object> getVariables();
+}
+```
+
+**两个 getter，是你全部的输入**：
+
+| Getter | 拿到什么 | 典型用途 |
+|--------|---------|---------|
+| `getExchange()` | **整个请求上下文**——可以读 header、query 参数、path 变量、attribute | 读 `Authorization` 头、读 `X-Tenant-Id`、读 02 篇里 Filter 塞的 attribute |
+| `getVariables()` | 路径模板变量（如 `/orders/{id}` 里的 `id`） | 按资源 ID 做判断 |
+
+**`authorize(...)` 还有第一个参数**：`Mono<Authentication>`——**当前身份**（可能为空，表示未认证）。
+
+### 1.4 判断时先读哪个？（顺序很重要）
+
+`authorize` 的两个参数，读的顺序**有讲究**：
+
+```text
+Mono<AuthorizationResult> authorize(Mono<Authentication> authentication, AuthorizationContext context)
+```
+
+**推荐顺序**：
+
+1. **先判 `authentication` 是否为空** → 空 = 未认证 → **直接拒绝**（不用往下查了）
+2. **再判身份本身是否够**（角色/权限）
+3. **最后才读 exchange 里的东西**（header、IP、租户） → 这些是**更贵的检查**（可能查 Redis、查库）
+
+**为什么这个顺序？** 因为第 1 步是**最便宜的短路**——未认证的请求根本不该进入"查业务数据"的环节。**先拒绝，再细查**，能挡掉大量无效工作，也避免了对未认证请求做昂贵的 IO。
+
+> **一问自查**：`ReactiveAuthorizationManager` 的方法名是什么？返回什么类型？（答不上 → 回看 §1.1：方法名 `authorize`，返回 `Mono<AuthorizationResult>`——**不是** `check` 和 `Mono<AuthorizationDecision>`）
+
+
+## 2. 第一个自定义管理器：按请求头判断
+
+### 2.1 需求与设计
+
+**需求**：`/api/premium/**` 下的接口，要求请求头带一个 `X-Premium-Token`，值必须等于 `let-me-in`。
+
+**为什么用自定义管理器而不是 `hasAuthority`？**
+
+| 方案 | 可行性 |
+|------|--------|
+| `hasAuthority("PREMIUM")` | 要求这个权限**来自身份**（token 里的 claim）。但这里的 `X-Premium-Token` 是个**独立请求头**，跟身份无关 |
+| 自定义 Filter 拦截 | 可以，但**你得自己写 401/403 逻辑**，还要把结果告诉 Security |
+| **`access(...)`** | ✅ **交给 Security 的授权环节**，401/403 由框架统一处理，还能跟其他规则写在**同一张表**里，一眼看清全局 |
+
+**选 `access()` 的关键理由**：**授权规则集中在一处**。如果一半规则在 `authorizeExchange`、一半在你自己的 Filter 里，后来的人排查权限问题要翻两个地方——**规则分散本身就是 bug 温床**。
+
+### 2.2 实现
+
+**文件路径**：`src/test/java/test/test27/security/PremiumTokenManager.java`
+
+```java
+package test.test27.security;
+
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationResult;
+import org.springframework.security.authorization.ReactiveAuthorizationManager;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.web.server.authorization.AuthorizationContext;
+import reactor.core.publisher.Mono;
+
+/**
+ * 按请求头 X-Premium-Token 放行的鉴权管理器。
+ *
+ * ★ 签名是本篇核心（javap 实证）：
+ *     Mono<AuthorizationResult> authorize(Mono<Authentication>, AuthorizationContext)
+ *   注意方法名是 authorize（不是 check），返回 AuthorizationResult（不是 AuthorizationDecision）。
+ */
+public class PremiumTokenManager implements ReactiveAuthorizationManager<AuthorizationContext> {
+
+    /** 学习态的期望值。真实项目里这里该是"验签 / 查库 / 查 Redis" */
+    private static final String EXPECTED = "let-me-in";
+
+    @Override
+    public Mono<AuthorizationResult> authorize(Mono<Authentication> authentication,
+                                              AuthorizationContext context) {
+        // ① 先从最便宜的检查开始：看请求头
+        String token = context.getExchange()
+                .getRequest()
+                .getHeaders()
+                .getFirst("X-Premium-Token");
+
+        // ② data class 只能是判断结果 —— AuthorizationDecision(boolean) 是 javap 实证的单参构造器
+        boolean allowed = EXPECTED.equals(token);
+
+        // ★ 真实项目里这里应该打一行结构化日志（谁被拒了、为什么）—— 见 10 篇
+        return Mono.just(new AuthorizationDecision(allowed));
+    }
+}
+```
+
+**几个必须说明的点**：
+
+| 代码 | 说明 |
+|------|------|
+| `implements ReactiveAuthorizationManager<AuthorizationContext>` | 类型参数固定写 `AuthorizationContext`——这是 `access(...)` 要的类型 |
+| `authentication` 参数**这里没用** | 因为本规则只看请求头，不看身份。**下一篇会用上它** |
+| `getFirst("X-Premium-Token")` | 取值，**取不到返回 null**（不是空串）。所以下面用 `EXPECTED.equals(token)` 而不是 `token.equals(EXPECTED)`——**前者 null 安全** |
+| `new AuthorizationDecision(allowed)` | 直接 `new` 接口的实现。返回类型写接口 `AuthorizationResult`，构造时用具体类 |
+
+**那个 null 安全的写法值得单独说**：`"let-me-in".equals(token)` 在 `token` 为 null 时返回 `false`（安全）；而 `token.equals("let-me-in")` 会抛 `NullPointerException`（**500 错误，而不是 403**）。
+
+**这是写鉴权代码的高频 bug**——因为**攻击者最容易做的事就是"不带你期望的那个头"**。判空必须默认安全。
+
+### 2.3 挂上去
+
+```java
+.authorizeExchange(ex -> ex
+        .pathMatchers("/pub/**").permitAll()
+        // ★ 用 access() 挂自定义管理器
+        .pathMatchers("/api/premium/**").access(new PremiumTokenManager())
+        .pathMatchers("/admin/**").hasRole("ADMIN")
+        .anyExchange().denyAll())
+```
+
+**注意 `access(...)` 的位置**——它和其他规则**在同一个规则表里**，同样遵守"**先匹配先赢**"的规则（03 篇 §3.1）。
+
+**这正是 `access()` 的价值**：自定义逻辑不用另起一套机制，**跟你其他的规则并列写在一起**，一眼看清整个系统的授权全貌。
+
+### 2.4 实验
+
+**控制器**（`src/test/java/test/test27/controller/PremiumController.java`）：
+
+```java
+package test.test27.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+
+@RestController
+public class PremiumController {
+
+    @GetMapping("/api/premium/data")
+    public Mono<String> data() {
+        return Mono.just("premium-data");
+    }
+}
+```
+
+**测试**（`src/test/java/test/test27/test/Test04.java`）：
+
+```java
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("test27")
+@TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
+public class Test04 {
+
+    private final WebTestClient client;
+
+    public Test04(@Value("${local.server.port}") int port) {
+        this.client = WebTestClient.bindToServer()
+                .baseUrl("http://localhost:" + port)
+                .build();
+    }
+
+    private void show(String label, WebTestClient.ResponseSpec spec) {
+        spec.expectBody(String.class).consumeWith(res -> {
+            System.out.println(label);
+            System.out.println("  状态码 = " + res.getStatus().value());
+            System.out.println("  响应体 = " + res.getResponseBody());
+        });
+    }
+
+    @Test
+    void test01() {
+        // ★ 不带任何头 —— getFirst 返回 null，EXPECTED.equals(null) = false → 拒绝
+        show("GET /api/premium/data（不带头）",
+                client.get().uri("/api/premium/data").exchange());
+    }
+
+    @Test
+    void test02() {
+        show("GET /api/premium/data（头值正确）",
+                client.get().uri("/api/premium/data")
+                        .header("X-Premium-Token", "let-me-in")
+                        .exchange());
+    }
+
+    @Test
+    void test03() {
+        show("GET /api/premium/data（头值错误）",
+                client.get().uri("/api/premium/data")
+                        .header("X-Premium-Token", "wrong")
+                        .exchange());
+    }
+}
+```
+
+**跑这三个，你会看到**（**实测**）：
+
+| 实验 | 请求 | 实测状态码 | 实测响应体 |
+|------|------|-----------|-----------|
+| `test01` | 不带头 | **401** | `{"code":"UNAUTHENTICATED","message":"请先登录"}` |
+| `test02` | 头值 `let-me-in` | **200** | `premium-data` |
+| `test03` | 头值 `wrong` | **401** | `{"code":"UNAUTHENTICATED","message":"请先登录"}` |
+
+**注意 `test01` / `test03` 是 401，不是 403**——这里有个**反直觉**的地方，必须讲清：
+
+**`AuthorizationDecision(false)` 到底走 401 还是 403，取决于"请求有没有被认证过"，而不是"你返回了 false"。**
+
+| 请求状态 | 管理器返回 false | 结果 |
+|---------|----------------|------|
+| **未认证**（没带凭证） | false | **401**——框架看"你根本没登录"，走认证入口点 |
+| **已认证**（带了合法凭证，但规则不过） | false | **403**——框架看"我知道你是谁"，走拒绝处理器 |
+
+**所以 `access()` 的返回值只有"过 / 不过"两态，走 401 还是 403 由框架根据认证状态决定。**
+
+**那 §1.4 说的"先判 authentication 是否为空"还有什么意义？**
+
+意义在于**语义和效率**，不在于状态码：
+
+- **语义**：未认证的请求，你**明确知道**该拒绝，不需要再读 header、查库
+- **效率**：省掉后续所有检查（可能包括昂贵的 IO）
+
+**验证一下**（`test07` 用实测补齐了这个对照）：
+
+```bash
+# 无身份 + 无 token → 401（未认证优先）
+curl -i http://127.0.0.1:8081/api/mixed/data
+
+# 有身份但规则不过 → 403
+curl -i -u zhangsan:pwd http://127.0.0.1:8081/api/mixed/data
+```
+
+**实测输出**：
+
+```text
+无身份无 token ： 401  {"code":"UNAUTHENTICATED","message":"请先登录"}
+zhangsan 无 token： 403  {"code":"FORBIDDEN","message":"无权访问"}
+```
+
+**这两行就是上面那张表的实证**——**同一个失败的管理器，因为认证状态不同，给出了不同的状态码**。
+
+> **一问自查**：`"let-me-in".equals(token)` 写成 `token.equals("let-me-in")` 会怎样？（答不上 → 回看 §2.2：token 为 null 时抛 NPE → 500 而不是 403；攻击者不带头就触发）
+
+
+## 3. 组合条件：`AuthorizationManagers`
+
+### 3.1 问题：多个条件怎么办
+
+真实需求往往是**组合**的：
+
+> "要访问这个接口，必须 **① 是 ADMIN** **或** **② 带着有效的 premium token**"
+
+你可以自己在 `authorize` 里写 `||`，但框架提供了现成的组合器（`javap` 实证，`spring-security-core-7.1.0.jar`）：
+
+```text
+public final class AuthorizationManagers {
+    static <T> AuthorizationManager<T> anyOf(AuthorizationManager<T>...);
+    static <T> AuthorizationManager<T> anyOf(AuthorizationDecision, AuthorizationManager<T>...);
+    static <T> AuthorizationManager<T> allOf(AuthorizationManager<T>...);
+    static <T> AuthorizationManager<T> allOf(AuthorizationDecision, AuthorizationManager<T>...);
+    static <T> AuthorizationManager<T> not(AuthorizationManager<T>);
+}
+```
+
+**注意**：这些是 **`AuthorizationManager`（同步版）**，不是 `ReactiveAuthorizationManager`。**在 WebFlux 的 `access(...)` 里不能直接用**——因为 `access` 要 `ReactiveAuthorizationManager<AuthorizationContext>`。
+
+**那 WebFlux 里怎么组合？** 自己写（这是 WebFlux 下最实际的做法）：
+
+**文件路径**：`src/test/java/test/test27/security/AnyOfManager.java`
+
+```java
+package test.test27.security;
+
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationResult;
+import org.springframework.security.authorization.ReactiveAuthorizationManager;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.web.server.authorization.AuthorizationContext;
+import reactor.core.publisher.Mono;
+
+import java.util.List;
+
+/**
+ * 把多个管理器用"或"组合起来 —— WebFlux 版（AuthorizeManagers 只有同步版，用不了）。
+ *
+ * ★ 语义：任意一个判 true 即通过（短路——后面的不再执行）。
+ */
+public class AnyOfManager implements ReactiveAuthorizationManager<AuthorizationContext> {
+
+    private final List<ReactiveAuthorizationManager<AuthorizationContext>> delegates;
+
+    @SafeVarargs
+    public AnyOfManager(ReactiveAuthorizationManager<AuthorizationContext>... delegates) {
+        this.delegates = List.of(delegates);
+    }
+
+    @Override
+    public Mono<AuthorizationResult> authorize(Mono<Authentication> authentication,
+                                              AuthorizationContext context) {
+        // ★ 关键：把 authentication 缓存下来 —— Mono 是"冷"的，直接给多个 delegate 会重复执行
+        Mono<Authentication> cached = authentication.cache();
+
+        // ★ 注意：直接把 cached 逐个传下去就行，不需要先把值取出来再包回去
+        //   （实测教训：之前写成 Mono.fromSupplier(() -> cached).flatMap(...) 会多一层嵌套，
+        //     类型对不上 —— 保持"参数就是 Mono<Authentication>"这个形态最省事）
+        return tryEach(cached, context, 0);
+    }
+
+    private Mono<AuthorizationResult> tryEach(Mono<Authentication> auth,
+                                              AuthorizationContext context,
+                                              int index) {
+        if (index >= delegates.size()) {
+            // ★ 全部试完都不通过 → 判拒绝
+            return Mono.just(new AuthorizationDecision(false));
+        }
+        // ★ 短路语义：第一个判 true 的直接返回，后面的管理器根本不会执行
+        return delegates.get(index).authorize(auth, context)
+                .flatMap(result -> result.isGranted()
+                        ? Mono.just(result)
+                        : tryEach(auth, context, index + 1));
+    }
+}
+```
+
+**这段里有两个 WebFlux 特有的坑**，必须讲：
+
+**坑一：`Mono` 是"冷"的——直接传给多个 delegate 会重复执行**
+
+Reactor 的 `Mono` 是**声明式**的：**每次订阅都会重新执行一遍上游**。如果你把同一个 `Mono<Authentication>` 传给 3 个 delegate，**上游会被订阅 3 次**（在这里就是"查 3 次身份"）。
+
+**解药是 `.cache()`**——把结果缓存下来，**后续订阅直接拿缓存值，不重新执行**。
+
+> 这个规律在 WebFlux 里**普遍成立**：**任何要"用多次"的 `Mono`/`Flux`，先 `.cache()`**。这是 CLAUDE.md WebFlux 铁律的延伸。
+
+**坑二：`authorize` 的参数是 `Mono<Authentication>` 而不是 `Authentication`**
+
+因为**认证可能是异步的**（要查库、要调远程）。所以不能直接 `.get()` 出来用——**必须保持在响应式链上**，用 `flatMap` 串联。
+
+**在链上凭空造一个 `Mono.just(x)` 是合法的**（`Mono.just(current)`）——前提是**这个值已经在链上拿到过了**。
+
+### 3.2 挂上去并实验
+
+```java
+.pathMatchers("/api/mixed/**").access(new AnyOfManager(
+        // ★ 泛型必须显式写成 AuthorizationResult —— 见下方"坑三"
+        (ReactiveAuthorizationManager<AuthorizationContext>) (auth, ctx) ->
+                auth.<AuthorizationResult>map(a -> new AuthorizationDecision(
+                                a.getAuthorities().stream()
+                                        .anyMatch(g -> "ROLE_ADMIN".equals(g.getAuthority()))))
+                        .defaultIfEmpty(new AuthorizationDecision(false)),
+        // 条件二：带对 premium token
+        new PremiumTokenManager()))
+```
+
+**这个 lambda 里有两个地方必须解释**：
+
+**一、`auth.<AuthorizationResult>map(...)` 的类型见证**
+
+`Mono<AuthorizationDecision>` **不能**赋值给 `Mono<AuthorizationResult>`（Java 泛型是**不变的**，不是协变）。所以要**显式指定** `map` 的返回类型为 `AuthorizationResult`——这种写法叫"**类型见证**"（type witness）。
+
+**症状**：不写的话编译报"无法转换 `Mono<AuthorizationDecision>` 到 `Mono<AuthorizationResult>`"。**这个报错信息看着眼熟吧**——它就是 §1.1 那个"网上传的旧写法"变异出来的同类问题。
+
+**二、`.defaultIfEmpty(new AuthorizationDecision(false))` 不能少**
+
+`auth` 在**未认证**时是空 `Mono`。如果不给默认值：
+
+- `map(...)` 什么都不做（`Mono` 保持为空）
+- `flatMap` **不执行**（没有值可发射）
+- 结果：**整条链静默地什么都没返回**
+
+**症状**：接口**挂住不返回**（或者超时 500），**而不是**干脆地拒绝。这类"静默中断"是 Reactor 里最难查的 bug 之一。
+
+**规律**：**凡是 `Mono` 可能为空的链，都要想清楚"空了怎么办"**——要么 `defaultIfEmpty`，要么 `switchIfEmpty`。
+
+**三、`(ReactiveAuthorizationManager<AuthorizationContext>)` 这个强制转型**
+
+`AnyOfManager` 的构造器是**可变参数**，且泛型是 `ReactiveAuthorizationManager<AuthorizationContext>...`。直接传 lambda 时，**Java 的类型推断推不出 lambda 的目标类型**（因为还要和 `PremiumTokenManager` 一起匹配 varargs）。
+
+**两种解法**（都实测可用）：
+
+```java
+// 解法 A：给 lambda 加显式转型（上面用的）
+(ReactiveAuthorizationManager<AuthorizationContext>) (auth, ctx) -> ...
+
+// 解法 B：把第一个条件也写成一个类（更清晰，推荐生产用）
+new AnyOfManager(new AdminRoleManager(), new PremiumTokenManager())
+```
+
+**解法 B 更好**——因为**可复用的命名类比内联 lambda 更好测、更好读**。内联 lambda 适合"只用一次且逻辑极简"的场景。
+
+**测试**：
+
+```java
+@Test
+void test04() {
+    show("GET /api/mixed/data（admin 身份，无 token）",
+            client.get().uri("/api/mixed/data")
+                    .header("Authorization", basic("admin", "pwd"))
+                    .exchange());
+}
+
+@Test
+void test05() {
+    show("GET /api/mixed/data（zhangsan 身份 + 正确 token）",
+            client.get().uri("/api/mixed/data")
+                    .header("Authorization", basic("zhangsan", "pwd"))
+                    .header("X-Premium-Token", "let-me-in")
+                    .exchange());
+}
+
+@Test
+void test06() {
+    show("GET /api/mixed/data（zhangsan 身份，无 token）",
+            client.get().uri("/api/mixed/data")
+                    .header("Authorization", basic("zhangsan", "pwd"))
+                    .exchange());
+}
+```
+
+**跑这三个，你会看到**（**实测**）：
+
+| 实验 | 凭证 | 实测状态码 | 实测响应体 | 为什么 |
+|------|------|-----------|-----------|--------|
+| `test04` | admin 身份，无 token | **200** | `mixed-data` | 条件一（ADMIN）命中 |
+| `test05` | zhangsan + 正确 token | **200** | `mixed-data` | 条件二命中 |
+| `test06` | zhangsan，无 token | **403** | `{"code":"FORBIDDEN",...}` | 已认证但两条件都不满足 |
+| `test07` | 无身份，无 token | **401** | `{"code":"UNAUTHENTICATED",...}` | 未认证（走认证入口点） |
+
+**这组实验证明"或"的语义**：**两条路任走通一条就行**。`test04` 没有 token 但过了，`test05` 不是 admin 但过了。
+
+**注意 `test06` 与 `test07` 的对照**——**同样是"两条件都不满足"，因为认证状态不同，一个 403 一个 401**。这就是 §2.4 那张表的又一次实证。
+
+**形态 B 的等价 curl**：
+
+```bash
+B=http://127.0.0.1:8081
+
+curl -i -u admin:pwd $B/api/mixed/data                                        # 200
+curl -i -u zhangsan:pwd -H 'X-Premium-Token: let-me-in' $B/api/mixed/data     # 200
+curl -i -u zhangsan:pwd $B/api/mixed/data                                     # 403
+curl -i $B/api/mixed/data                                                     # 401
+```
+
+### 3.3 用 `AuthorizationDecision` 之外的实现携带信息
+
+`AuthorityAuthorizationDecision`（`javap` 实证）能**携带权限列表**：
+
+```text
+public class AuthorityAuthorizationDecision extends AuthorizationDecision {
+    public AuthorityAuthorizationDecision(boolean, Collection<GrantedAuthority>);
+    public Collection<GrantedAuthority> getAuthorities();
+}
+```
+
+**用途**：当你的拒绝需要说明"**需要哪些权限**"时（比如给客户端一个提示、或者给审计日志记细节）。
+
+**什么时候值得用？** 当**拒绝的原因需要被下游消费**时。如果只是"拒了就拒了"（返回 403 完事），用 `AuthorizationDecision` 就够了——**别为了"显得专业"而多传数据**。
+
+
+## 4. 一个必须知道的边界：`access()` 不该做什么
+
+### 4.1 它不该做"业务判断"
+
+**反例**：
+
+```java
+// ⚠️ 别这么写
+public Mono<AuthorizationResult> authorize(Mono<Authentication> auth, AuthorizationContext ctx) {
+    String orderId = ctx.getExchange().getRequest().getQueryParams().getFirst("orderId");
+    // 查数据库确认这个订单存不存在、属不属于当前用户……
+    return orderRepository.findById(orderId)
+            .map(order -> new AuthorizationDecision(order.getUserId().equals(currentUserId)));
+}
+```
+
+**为什么不该？** 三个理由：
+
+| 问题 | 说明 |
+|------|------|
+| **职责错位** | 这是"**业务规则**"（这个订单归谁），不是"**访问控制**"（你能不能调这个接口）。业务规则该在 service 层，因为它还要被"非 HTTP 入口"（定时任务、消息消费）复用 |
+| **可能被绕过** | 你在这里拦了 HTTP，但**同一个 service 方法可能从别的路径被调用**（内部任务、其他 controller）。**授权在入口做、业务规则在服务层做**——两层都要有 |
+| **让规则表难读** | `authorizeExchange` 这张表的价值是"**一眼看清谁进哪个门**"。如果每条规则背后都藏着一段查库逻辑，这张表就没法读了 |
+
+**判据一句话**：**`access()` 管"这个请求能不能进来"，不管"这个业务操作对不对"。**
+
+### 4.2 它不该做异步阻塞操作
+
+`authorize` 返回 `Mono`，说明**它支持异步**。但**在 EventLoop 上阻塞是禁止的**（CLAUDE.md WebFlux 铁律）。
+
+```java
+// ⚠️ 绝对禁止：在 EventLoop 上阻塞
+public Mono<AuthorizationResult> authorize(...) {
+    String result = blockingHttpClient.call();     // ← 卡住 EventLoop
+    return Mono.just(new AuthorizationDecision(result.equals("ok")));
+}
+```
+
+**正确做法**：用**响应式客户端**（`WebClient`），保持在链上：
+
+```java
+return webClient.get().uri("/verify")
+        .retrieve().bodyToMono(String.class)
+        .map(r -> new AuthorizationDecision("ok".equals(r)))
+        // ★ 出错时的降级：查不通 = 拒绝（fail-closed，不是 fail-open）
+        .onErrorReturn(new AuthorizationDecision(false));
+```
+
+**注意那个 `onErrorReturn`**——**这是安全代码的关键纪律**：
+
+> **鉴权依赖的外部服务出问题时，默认必须是"拒绝"，不是"放行"。**
+
+**"放行"（fail-open）的后果**：你的鉴权服务一挂，**整个系统变成不设防**。攻击者只要打挂你的鉴权服务，就能畅通无阻。**这叫"通过制造故障来绕过鉴权"**，是真实存在的攻击手法。
+
+**对比一下 01 篇的 Boot 默认行为**——**框架的 `denyAll` 兜底就是同一个道理**：不确定的时候，选拒绝。
+
+### 4.3 它不该缓存过久的状态
+
+如果你在管理器里缓存了授权决策（为了性能），要想清**失效策略**：
+
+| 缓存什么 | 风险 | 建议 |
+|---------|------|------|
+| 用户的角色列表 | 用户被降权后，缓存期内**仍是旧权限** | TTL 短（秒级），或事件驱动失效 |
+| 某个 token 的校验结果 | token 被吊销后仍可用 | **别缓存**（或者用很短的 TTL） |
+| 租户配置 | 配置改了不生效 | TTL + 手动刷新入口 |
+
+**判据**：**"这个数据变了之后，多久不变才安全？"**——答不出来就别缓存。
+
+> **一问自查**：鉴权依赖的外部服务挂了，你的管理器该返回 true 还是 false？为什么？（答不上 → 回看 §4.2：必须 fail-closed 返回 false，否则打挂鉴权服务就等于绕过鉴权）
+
+
+## 5. 我们走到了哪
+
+### 5.1 知识点清单
+
+| 概念 | 一句话 | 在哪验证 |
+|------|--------|---------|
+| **真实签名** | `Mono<AuthorizationResult> authorize(Mono<Authentication>, T)`——**不是 `check`** | §1.1 |
+| **`AuthorizationResult` 抽象** | 接口，`AuthorizationDecision` 是最常用实现 | §1.2 |
+| **`AuthorizationContext`** | `getExchange()`（整个请求）+ `getVariables()`（路径变量） | §1.3 |
+| **判断顺序** | 先判身份是否为空（最便宜）→ 再判权限 → 最后读 exchange | §1.4 |
+| **`access()` 的价值** | 自定义逻辑与预设规则**并列在一张表里**，全局可读 | §2.1 / §2.3 |
+| **null 安全写法** | 常量在前：`"x".equals(v)`，**不能** `v.equals("x")` | §2.2 |
+| **`AuthorizationDecision(false)` 走 401 还是 403** | **由"是否已认证"决定，不由返回值决定** | §2.4 实测表 |
+| **泛型不变性** | `Mono<AuthorizationDecision>` ≠ `Mono<AuthorizationResult>`，要写类型见证 `auth.<AuthorizationResult>map(...)` | §3.2 坑一 |
+| **`defaultIfEmpty` 不能少** | `Mono` 为空会让整条链静默中断（不报错、不返回） | §3.2 坑二 |
+| **varargs + lambda 要显式转型** | 或改用命名类（推荐） | §3.2 坑三 |
+| **`AuthorizationManagers`** | `anyOf`/`allOf`/`not`——**只有同步版，WebFlux 用不了** | §3.1 |
+| **`Mono` 是冷的** | 要复用必须先 `.cache()`，否则上游重复执行 | §3.1 |
+| **不该做业务判断** | `access()` 管"能不能进来"，不管"业务对不对" | §4.1 |
+| **不该阻塞** | 用 `WebClient`；**外部服务挂了必须 fail-closed** | §4.2 |
+
+### 5.2 合上书自测
+
+1. `ReactiveAuthorizationManager` 的方法名和返回类型是什么？网上写 `check` + `Mono<AuthorizationDecision>` 为什么会编译不过？（§1.1）
+2. 为什么 `"expected".equals(value)` 比 `value.equals("expected")` 安全？后者在什么场景下出事？（§2.2）
+3. `AuthorizationDecision(false)` 返回 403 还是 401？由什么决定？（§2.4 实测表）
+4. 为什么把同一个 `Mono` 传给多个管理器会有问题？`.cache()` 解决的是什么？（§3.1）
+5. 你的鉴权逻辑要调一个外部服务，服务超时了——该放行还是拒绝？这个原则叫什么？（§4.2）
+6. `Mono<AuthorizationDecision>` 为什么不能直接当 `Mono<AuthorizationResult>` 用？（§3.2 坑一）
+7. 为什么"这个订单属不属于当前用户"这种判断不该写在 `access()` 里？（§4.1）
+
+### 5.3 一句话收束
+
+> **`access()` 给你的是"把任意逻辑接进授权决策"的能力。能力越大越要克制——它管的是门口那道检查，不是屋里的业务规则。**
+
+### 5.4 下一钩子
+
+到这里，**授权**（谁能访问什么）你已经会写了。但还有个更基础的问题一直没解决：
+
+> **你的身份是从哪来的？**
+
+前面几篇都用 **HTTP Basic**（curl `-u` 传账号密码）——因为好测。但真实系统不会这么干：
+
+- 密码怎么存？（明文绝对不行）
+- 登录之后怎么"记住"？（总不能每个请求都传密码）
+- 用户数据在数据库里，怎么接进来？
+- **JWT 到底怎么签发和校验？**
+
+**下一篇**：[05-凭证：JWT从哪来、怎么验](05-凭证：JWT从哪来、怎么验.md) —— 从"为什么不能每次都传密码"开始，讲到 JWT 的三段结构、签发、三层校验，以及接进 Security 的完整闭环。
+
+
+## 延伸阅读
+
+> **遇到阻塞？→ [附录 27/10-安全审计与攻击面]**：本篇 §2.2 提到"真实项目里应该打日志"，10 篇讲完整的审计字段设计与攻击面。
+>
+> **想深入？→ [附录 25-Reactor响应式实操]**：`.cache()`、冷热 `Mono`、`flatMap` 的顺序语义——本篇 §3.1 那两个坑的底层机制。
+
+## 变更史
+
+- **2026-10-04 新建**：`ReactiveAuthorizationManager`/`AuthorizationResult`/`AuthorizationDecision`/`AuthorizationContext`/`AuthorizationManagers`/`AuthorityAuthorizationDecision` 签名均经本地 jar `javap` 实证；**修正了网上流传的 `check` + `AuthorizationDecision` 错误写法**（7.x 实为 `authorize` + `AuthorizationResult`）。
