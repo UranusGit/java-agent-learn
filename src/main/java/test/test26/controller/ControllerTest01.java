@@ -18,11 +18,23 @@ public class ControllerTest01 {
         this.service = service;
     }
 
-    @GetMapping("/test")
-    public Mono<String> test(ServerWebExchange exchange) {
+    @GetMapping("/test01")
+    public Mono<String> test01(ServerWebExchange exchange) {
         log.info("正在执行Controller方法");
         String name = exchange.getAttribute("name");
         System.out.println(name);
+        return service.test();
+    }
+
+    @GetMapping("/user01")
+    public Mono<String> user01() {
+        log.info("正在执行 User 方法");
+        return service.test();
+    }
+
+    @GetMapping("/admin01")
+    public Mono<String> admin01() {
+        log.info("正在执行 Admin 方法");
         return service.test();
     }
 }
