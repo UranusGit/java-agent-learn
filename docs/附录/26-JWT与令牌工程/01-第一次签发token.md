@@ -56,7 +56,7 @@ flowchart LR
 </dependency>
 ```
 
-**为什么现在才加，而不是一开始就加**：下面 §3 你造密钥用的是 `javax.crypto.spec.SecretKeySpec`——那是 **JDK 自带的**，零依赖就能跑。**真正需要这个 starter 的是 §4.2 的 `JwtEncoder`**。所以顺序是：先跑通不依赖任何库的那一步，再为了用框架能力把依赖请进来。
+**为什么现在才加，而不是一开始就加**：下面 §3 你造密钥用的是 `javax.crypto.spec.SecretKeySpec`——那是 **JDK 自带的**，零依赖就能跑。**真正需要这个 starter 的是 §4.3 的 `JwtEncoder`**。所以顺序是：先跑通不依赖任何库的那一步，再为了用框架能力把依赖请进来。
 
 **这一个依赖带来了什么**（本地仓库 `javap` 实证，Spring Security 7.1.0）：
 
@@ -333,9 +333,6 @@ java.lang.IllegalStateException: 密钥太短：需要 ≥32 字节，实际 3 �
 ```java
     @Test
     void test04() {
-        SecretKeySpec key = new SecretKeySpec(
-                Base64.getDecoder().decode(secretBase64), "HmacSHA256");
-
         java.time.Instant now = java.time.Instant.now();
 
         org.springframework.security.oauth2.jwt.JwtClaimsSet claims =
@@ -403,7 +400,41 @@ java.lang.IllegalArgumentException: Unable to convert claim 'iss' of type 'class
 
 **坑 C：这里的时间是 `Instant` 形式**（`2026-10-03T13:12:10Z`），**不是** JWT token 里那种秒数。为什么不一样，看下一节。
 
-### 4.2 `builder()` 的完整方法清单
+### 4.2 哪些必须写，哪些可以省
+
+上面 `test04` 一口气写了七个字段，你大概会问：**这些是不是都得写？**
+
+**先说结论——Java 侧一个都不必须。** `JwtClaimsSet.builder()` 后面一个 `.xxx()` 都不调，直接 `.build()`，`encoder.encode(...)` 照样签出一条 token，**不报任何错**。SDK 不做必填校验。
+
+**那"必须"从哪来？** 从三层外部的强制——**不写不会编译失败，但会在别的地方付出代价**：
+
+| 字段 | SDK 强制？ | 校验方会拦吗 | 不写的代价 |
+|------|-----------|-------------|-----------|
+| `sub` | 否 | 不看 | ★ **验过了也不知道是谁** —— 业务代码全靠它认人 |
+| `exp` | 否 | **默认不拦**（02 篇 §4.2） | ★ **等于签发了一张永不过期的凭证** |
+| `iat` | 否 | 不拦 | 无法判断 token 有多旧，排查问题少一个坐标 |
+| `iss` | 否 | **默认不看**（02 篇 §4.1） | 多签发方环境下**分不清谁签的**；写了要配校验器才有意义 |
+| `aud` | 否 | 默认不看 | 多系统**共用同一把密钥**时，A 系统的 token 能拿去调 B 系统 |
+| `jti` | 否 | 不拦 | **无法吊销单条 token**（05 篇的主角就是靠它） |
+| `nbf` | 否 | 不拦 | 极少用。**建议不写**——写了反而多一个时间陷阱 |
+| 自定义（`name` / `roles`） | 否 | 不看 | 按 §5 的判断办法决定放不放 |
+
+**两档实践口径**（照这个写就不会错）：
+
+| 档位 | 写哪些 | 用在哪 |
+|------|--------|--------|
+| **最小可用** | `sub` + `exp` + `iat` | 本地实验、单人系统 |
+| **生产必须** | `sub` + `exp` + `iat` + `iss` + `aud` + `jti` | 真实系统——**`nbf` 不在内**，其余六个都写 |
+
+> **注意这里的"必须"是实践约定，不是 SDK 约束。** 你完全能签出一条只有 `sub` 的 token，框架不会拦你——**风险由你的系统承担**。
+
+**只有一条是真正的硬约束**：
+
+> **一旦同时写了 `exp` 和 `nbf`，`exp` 必须晚于 `nbf`。** 否则这条 token **在自己生效之前就已经过期了**，永远无法通过校验。SDK 不检查这个，但校验方会把它判死。
+
+**为什么不能靠 SDK 强制**：JWT 是**协议**，不是**框架**——它规定字段的**名字和含义**，好让不同实现能互相读懂对方签的东西，但**不规定"哪些字段必填"**。一条 token 里放什么，是**你的业务**决定的。这也是为什么 02 篇要花一整篇讲"校验方必须自己检查"——**签发方少写一个字段，校验方就该拦下来**。
+
+### 4.3 `builder()` 的完整方法清单
 
 上面用到的每个方法，以及它们对应哪个标准字段（`javap` 实证自 `spring-security-oauth2-jose-7.1.0.jar`）：
 
@@ -432,7 +463,7 @@ java.lang.IllegalArgumentException: Unable to convert claim 'iss' of type 'class
 
 方法名和字段名不一样，找的时候容易懵（看上面输出："`jti = 58084da7-...`"）。`jti` 是 "JWT ID" 的缩写，**每条 token 必须唯一**。
 
-### 4.3 七个标准字段是什么（一张表讲完）
+### 4.4 七个标准字段是什么（一张表讲完）
 
 上面表里的前七个就是 **JWT 规范定义的七个标准字段**。**规范给它们定名字和含义，是为了让所有 JWT 实现都能互相理解。**
 
@@ -448,7 +479,7 @@ java.lang.IllegalArgumentException: Unable to convert claim 'iss' of type 'class
 
 > **重要提醒**：**这些字段只写不校验！** 你写了 `iss: "demo-app"`，不代表校验方会去检查它——**校验是另一套动作**，是 02 篇的内容。**光写不检查，等于白写。**
 
-### 4.4 时间格式的坑（必须现在说清）
+### 4.5 时间格式的坑（必须现在说清）
 
 **先看一个关键区别**——`test04` 输出里 `exp` 是 `2026-10-03T13:12:10Z`（人能读），但 `test07` 输出里 `"exp":1791032786`（一串数字）。**同一个值，两种形态**：
 
@@ -509,7 +540,7 @@ Instant correct = Instant.now().plus(Duration.ofMinutes(15));
 
 **正确做法就是 §4.1 那样：传 `Instant` 给 `expiresAt()`，别自己算数字。**
 
-### 4.5 签名：造 encoder 并签出 token
+### 4.6 签名：造 encoder 并签出 token
 
 **现在把 claims 交给 encoder**——这是本篇的核心一步：
 
@@ -562,7 +593,7 @@ token = eyJraWQiOiJtaURMVW95TVJLVzh0eEVIYTNJYkpCSUh3UndOSWZiblFtRjFpcHZvRHNRIiwi
 
 **看到那条长字符串了吗——这就是你签出来的第一条 JWT。** 它的形状和上一篇手工拼的**完全一样**，只是框架帮你把细节做对了。
 
-### 4.6 解剖它：确认框架做对了
+### 4.7 解剖它：确认框架做对了
 
 **别急着信框架，亲眼确认**。加方法把三段解开：
 
@@ -654,9 +685,9 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 "exp":1791032786
 ```
 
-**对照 §4.4 的判据**——10 位数 = 秒 = 正确。
+**对照 §4.5 的判据**——10 位数 = 秒 = 正确。
 
-### 4.7 一句话总结签发流程
+### 4.8 一句话总结签发流程
 
 ```java
 密钥 → NimbusJwtEncoder.withSecretKey(密钥).algorithm(HS256).build()
@@ -884,7 +915,7 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 | **`iss` 建议用 URL 形式** | 否则 `getIssuer()` 会抛"转不成 URL"异常 | `test04` |
 | **`JwtClaimsSet.builder()`** | 组装 claims；七个标准字段有专用方法 + `.claim()` 放自定义 | `test04` |
 | **七个标准字段** | `iss` `sub` `aud` `exp` `nbf` `iat` `jti` —— **只写不校验** | `test04` |
-| **`audience` 只收 List** | 没有单字符串重载，要写 `List.of("x")` | §4.2 |
+| **`audience` 只收 List** | 没有单字符串重载，要写 `List.of("x")` | §4.3 |
 | **`.id()` 就是 `jti`** | 方法名和字段名不同 | `test04` |
 | **NumericDate** | 对象里是 `Instant`，**编码进 token 后变秒数**（10 位） | `test05` |
 | **框架自动加 `kid`/`typ`** | 你没写，`NimbusJwtEncoder` 会补上 | `test07` |
@@ -897,9 +928,9 @@ TJdsuI9pnItLb_ai54YVwa--k15n2P32o2p0GByxknE
 不看上文，试着回答：
 
 1. 为什么 HMAC 密钥不能短于 32 字节？攻击者破解短密钥时，攻击的是 SHA256 还是密钥本身？（§3.3）
-2. JSON 里 `"exp":1791032710` 和 `"exp":1791032710000` —— 哪个是对的？怎么一眼分辨？（§4.4）
-3. `test07` 打印的 Header 里有 `kid` 和 `typ` 两个字段，你写过它们吗？谁加的？（§4.6）
-4. 你刚打印出的 Payload 里能看到 `"name":"张三"`——这说明什么？由此得出哪条纪律？（§4.6 / §5.3）
+2. JSON 里 `"exp":1791032710` 和 `"exp":1791032710000` —— 哪个是对的？怎么一眼分辨？（§4.5）
+3. `test07` 打印的 Header 里有 `kid` 和 `typ` 两个字段，你写过它们吗？谁加的？（§4.7）
+4. 你刚打印出的 Payload 里能看到 `"name":"张三"`——这说明什么？由此得出哪条纪律？（§4.7 / §5.3）
 5. "这个权限要不要放进 token"，判断办法是什么？（§5.4）
 
 **下一篇**：[02-怎么校验：证明没被改过](02-第一次校验token.md) — 用代码验证签名、检查有效期和签发方，**你会亲眼看到篡改的 token 被拦下来**。
