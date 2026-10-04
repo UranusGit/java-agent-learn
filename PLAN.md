@@ -85,19 +85,39 @@ graph TB
 | F2 | **深度质量审计（针对新增批次）** | 对 2026-08-29/30 新增 12 篇 + 增补节做量化体检：字数达标率（≥3000 不含代码）、代码可编译率（抽样提取到 /tmp javac）、交叉引用密度与死链、适用/不适用齐备度；P0 项立修 | 下一批文档任务时 | ⏳ |
 | F3 | **时效性锚点维护** | 定期复核：EU AI Act 高风险义务（2026-08-02 已生效——附录 12/03 已标注，需持续跟踪执法细则）、MCP 规范版本演进、Spring AI/Boot 补丁版本 API 基线重跑（javap §20-25 结论随版本升级需复核）、国内 AIGC 标识执法案例 | 季度性 / 用户要求 | ⏳ |
 | F4 | P3 候选（低优先，不主动做） | 评测集自动扩增/合成评测数据（附录 11 下钻）、教程层混沌工程（项目 05/12/14 已有载体）、WebRTC（语音篇演进位） | 用户实践中真需要 | ⏳ |
-| F5 | **附录实践篇统一为 testNN JUnit 形态**（2026-10-03 用户裁定，规则已入 CLAUDE.md「★附录实践篇·可见输出铁律」） | 附录篇代码一律写成 `src/test/java/test/testNN/` 下 JUnit 测试类，每个知识点一个 `@Test`、每步给"跑哪个方法 + 预期输出原文"、打印要打在信息上（不打对象哈希）。**样板 = `附录/26-JWT与令牌工程/`（用户实码 `test/test20/` 为形态基线）** | 按夹逐个推进 | 🚧 26 进行中 |
+| F5 | **附录实践篇统一为 testNN JUnit 形态**（2026-10-03 用户裁定，规则已入 CLAUDE.md「★附录实践篇·可见输出铁律」） | 附录篇代码一律写成 `src/test/java/test/testNN/` 下 JUnit 测试类，每个知识点一个 `@Test`、每步给"跑哪个方法 + 预期输出原文"、打印要打在信息上（不打对象哈希）。**形态基线 = `附录/27-SpringSecurity工程/`（用户实码 `test/test20/` 为形态参考）** | 按夹逐个推进 | 🚧 27 进行中 |
 
 **F5 波及面实测（2026-10-03 grep 26 个附录夹的代码形态）**：
 
 | 类别 | 夹 | 现状 |
 |------|-----|------|
 | **已合规（JUnit 形态）** | `20-RedisReactive技术`（17/17 篇）、`25-Reactor响应式实操`（12/12 篇） | ✅ 无需改；两者即规则来源 |
-| **整改中** | `26-JWT与令牌工程`（10 篇） | 🚧 00 篇已改并过双自检；01-09 待改 |
+| **整改中** | `27-SpringSecurity工程`（13 篇规划） | 🚧 01 篇已交付并过双自检；02-13 待写（**注**：原 `26-JWT与令牌工程` 已按用户 2026-10-04 裁定删除，JWT 知识点融合进 27 的 05-06 篇） |
 | **待评估** | `23-SpringBoot-SDK开发`（9 篇）、`24-Agent工程工具实战`（10 篇）、`22-流式推送三路线最小Demo`（3 篇）、`21-ReactorSink与流式推送`（4 篇） | 代码形态非 JUnit，但 SDK/工具类专题可能**本来就不适合** JUnit（需逐夹判断，勿机械套用） |
 | **天然不适用** | `01-LLM基础理论`、`02-Prompt工程`、`07-架构决策方法论`、`12-AI治理与合规` 等**无代码**的概念/方法论/合规夹 | 无代码即无形态问题 |
 | **部分适用** | `08-Agent安全深度`、`19-向量数据库与检索工程`、`09-语义缓存与性能` 等含代码夹 | 有代码块但非 testNN 形态，**按"是否在讲可跑的 API 行为"判断**，是则改 |
 
 > **判据（防机械套用）**：规则针对的是"**读者要亲手跑、亲眼看某段 API 行为**"的实践型附录。**纯讲解架构/流程/合规、代码仅作示意**的篇目不受此律约束——套用前先问"这篇的代码块，读者会去跑吗"。
+
+### 附录 27-SpringSecurity工程 批次（2026-10-04 立项，用户实践触发）
+
+**缘起**：用户 practice `src/main/java/test/test01` 时 `POST /test01/chat` 返回 `Access Denied`。实证根因：`pom.xml:108` 的 `spring-boot-starter-oauth2-resource-server` 传递引入 `spring-boot-starter-security:4.1.0` → 项目无自定义 `SecurityWebFilterChain` → Boot 自动配置启用 fail-closed 默认拒绝 → 全请求 403。暴露体系缺口：**Spring Security 本身零系统覆盖**（教程 04/11 是 Agent 安全视角；附录 08/03 §5.4 只有概念代码并明确标注"类本地未下载"）。
+
+**用户三轮裁定**：① 删除附录 26 文件夹、JWT 融入 Security 工程；② 只保留 JWT 基础篇 00-04 知识点，企业级（05-09）融合进 Security 企业篇；③ 深度 = 中等（多租户 + 方法级 + 关键基础设施）；④ 实践形态 = 用户自己用 `src/main/java/test/test01` 手写，**文档代码仍按 testNN 形态写**。
+
+**13 篇规划**：01 为什么加了依赖就跑不通 ✅ → 02 过滤器链 → 03 路径授权 → 04 自定义鉴权 → 05 凭证 JWT → 06 密钥治理 → 07 多租户隔离 → 08 方法级安全 → 09 安全上下文与自定义认证 → 10 安全审计与攻击面 → 11 Agent 四条身份链路 → 12 生产部署与多实例 → 13 测试与排错手册。
+
+**26 知识保全矩阵**（逐篇有落点，原文存 git 历史）：00/01/02 → 27/05；03 → 27/02-04（升格为主线）；04 → 27/11；05/06 → 27/06；07 → 27/07 + 27/11 委托链；08 → 27/12；09 → 27/10。
+
+**关键实证（Spring Security 7.1.0 本地 jar `javap`，全批次 ground truth）**：
+- `ReactiveAuthorizationManager<T>` 方法名是 **`authorize`**（非 `check`），返回 **`Mono<AuthorizationResult>`**（非 `Mono<AuthorizationDecision>`）
+- 自动配置真实 FQN = **`org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration`**（非 `ReactiveSecurityAutoConfiguration`——写错 `exclude` 静默失效）
+- 兜底链实证：内部类注册 `denyAllAuthenticationManager`，字节码抛 `UsernameNotFoundException`
+- `AuthorizeExchangeSpec.Access` 共 9 方法；`SecurityWebFiltersOrder` 21 个枚举值
+
+**01 篇四场景实测**（`/tmp/sec27lab`，最小 WebFlux 工程实跑）：无 SecurityConfig → **403 Access Denied**（逐字复现用户报错）；`.permitAll()` → **200**；`.authenticated()` → **401 + `WWW-Authenticate: Basic realm="Realm"`**；`exclude` 自动配置 → **200 且 Security 特征响应头消失**。
+
+**状态**：🚧 进行中。01 篇已交付（commit `8b2595f`，双自检 0 发现）。续做入口 = 02 过滤器链篇。
 
 
 
