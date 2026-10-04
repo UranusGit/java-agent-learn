@@ -968,4 +968,5 @@ public ReactiveJwtDecoder jwtDecoder(SecretKeySpec key,
 ## 变更史
 
 - **2026-10-04 新建**：融合原「附录 26-JWT与令牌工程」05-06 篇核心知识。`NimbusReactiveJwtDecoder.withJwkSetUri/withIssuerLocation/withJwkSource` 签名经本地 jar `javap` 实证。
+- **2026-10-04 修订（二）**：§7 的 `Test06` 全文从文档抽出、在 `/tmp` 最小工程 `mvn clean test` 实跑复核——`test01`–`test06` 六个全部通过，文档表格里的每一条实测输出（含 `这是你要的编号吗 = false`、`在密钥集里找到了吗 = true`、`BadJwtException`）逐字复现。
 - **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；新增 §7「动手验证：九个实验」——原篇承诺 9 个 `@Test` 但正文没有可跑代码，现补齐 `Test06` 全文并附实测结果；§5.3 的空占位代码块补成 `KidReporter` 实码。**三个实测坑**（`withSecretKey` 返回 builder、`keyID()` 被忽略须走 `jwkPostProcessor`、`OctetSequenceKey.toPublicJWK()` 返回 null）全部经 `/tmp` 实跑确认后写入。
