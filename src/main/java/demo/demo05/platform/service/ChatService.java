@@ -32,7 +32,7 @@ public class ChatService {
                 .user(message)
                 .stream()
                 .content()
-                .doOnNext(chunk -> redis.write(key, chunk))
+                .doOnNext(chunk -> redis.write(key, TypeContent.assistant.name(), chunk))
                 .doFinally(data -> {
                     redis.writeEnd(key);
                     redis.expire(key, 10); // 设置十分钟后过期，防止前端重连导致找不到结果
@@ -49,7 +49,7 @@ public class ChatService {
     public Flux<AgentEvent> stream(String robotId, String sessionId, String runId, String afterId) {
         String key = KeyContent.getChunkKey(robotId, sessionId, runId);
         return redis.subscribe(key, afterId)
-                .map(chunk -> new AssistantAgentEvent(IdUtils.createId(), TypeContent.assistant.name(), chunk));
+                .map(event -> new AssistantAgentEvent(event.id(), event.type(), event.data()));
     }
 
     private String getSystem(String robotId) {

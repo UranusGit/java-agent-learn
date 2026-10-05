@@ -30,7 +30,6 @@ public class ChatController {
                                                     @RequestParam("sessionId") String sessionId,
                                                     @RequestParam("runId") String runId,
                                                     @RequestParam("afterId") String afterId) {
-        System.out.println(robotId);
         return service.stream(robotId, sessionId, runId, afterId)
                 .map(event -> ServerSentEvent.<AgentEvent>builder()
                         .id(event.id())

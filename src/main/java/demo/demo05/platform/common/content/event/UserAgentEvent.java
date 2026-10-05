@@ -1,4 +1,10 @@
 package demo.demo05.platform.common.content.event;
 
-public record UserAgentEvent(String id, String type, Object data) implements AgentEvent {
+import org.springframework.ai.chat.messages.Message;
+
+public record UserAgentEvent(String id, String type, String data) implements AgentEvent {
+    @Override
+    public Message getMessage() {
+        return null;
+    }
 }

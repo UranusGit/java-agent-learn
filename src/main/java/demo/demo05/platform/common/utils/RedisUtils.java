@@ -1,6 +1,11 @@
 package demo.demo05.platform.common.utils;
 
 import demo.demo05.platform.common.content.content.KeyContent;
+import demo.demo05.platform.common.content.content.TypeContent;
+import demo.demo05.platform.common.content.event.AgentEvent;
+import demo.demo05.platform.common.content.event.AssistantAgentEvent;
+import demo.demo05.platform.common.content.event.NotifyAgentEvent;
+import demo.demo05.platform.common.content.event.UserAgentEvent;
 import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
@@ -21,9 +26,9 @@ public class RedisUtils {
     /**
      * 开始写入信息
      */
-    public void write(String key, String data) {
+    public void write(String key, String type, String data) {
         redis.opsForStream()
-                .add(key, Map.of("chunk", data))
+                .add(key, Map.of("type", type, "data", data))
                 .subscribe();
     }
 
@@ -32,19 +37,27 @@ public class RedisUtils {
      */
     public void writeEnd(String key) {
         redis.opsForStream()
-                .add(key, Map.of("chunk", KeyContent.getEnd()))
+                .add(key, Map.of("type", TypeContent.notify.name(), "data", KeyContent.getEnd()))
                 .subscribe();
     }
 
     /**
      * 开始监听redis中的消息
      */
-    public Flux<String> subscribe(String key, String afterId) {
+    public Flux<AgentEvent> subscribe(String key, String afterId) {
         return redis.opsForStream()
                 .read(StreamOffset.create(key, afterId == null ? ReadOffset.from("0") : ReadOffset.from(afterId)))
-                .map(chunk -> (String) chunk.getValue().get("chunk"))
-                .takeUntil(chunk -> KeyContent.getEnd().equals(chunk))
-                .filter(chunk -> !KeyContent.getEnd().equals(chunk));
+                .map(chunk -> getAgentEvent(chunk.getId().getValue(), (String) chunk.getValue().get("type"), (String) chunk.getValue().get("data")))
+                .takeUntil(chunk -> KeyContent.getEnd().equals(chunk.data()))
+                .filter(chunk -> !KeyContent.getEnd().equals(chunk.data()));
+    }
+
+    public AgentEvent getAgentEvent(String id, String type, String data) {
+        return switch (TypeContent.valueOf(type)) {
+            case user -> new UserAgentEvent(id, TypeContent.user.name(), data);
+            case assistant -> new AssistantAgentEvent(id, TypeContent.assistant.name(), data);
+            default -> new NotifyAgentEvent(id, type, data);
+        };
     }
 
     /**
