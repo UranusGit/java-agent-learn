@@ -18,15 +18,42 @@ description: SpringBoot 一体化项目的前端生成与适配 skill——为 d
 
 ## 1. 工程形态（每次生成都遵守）
 
-三件套放 `src/main/resources/statics/<demoXX>/`：
+前端放 `src/main/resources/statics/<demoXX>/`，**组织形态按页面数量选，不硬套单页**：
+
+**形态一 · 单页三件套**（页面只有一个，如纯对话页）——最简，优先选：
 
 ```
-src/main/resources/statics/<demoXX>/
+statics/<demoXX>/
 ├── index.html          # 骨架：侧栏 + 主区 + 输入区，不写样式不写逻辑
 ├── style.css           # 全部样式：开头 :root 设计令牌，注释分区
 ├── app.js              # 全部逻辑：头部「后端契约」注释块，之后 state -> api -> 渲染 -> 事件
 └── FRONTEND-NOTES.md   # 跨会话记忆手册（§6）：先读后写，教训只记一次、永不删除
 ```
+
+**形态二 · 按页面分目录**（≥2 个独立页面/视图，如「对话页 + 机器人管理页 + 运维统计页」）——一个页面一个目录，共享件上提，公共底层收敛：
+
+```
+statics/<demoXX>/
+├── index.html              # 入口/跳转页（或直接是默认页）
+├── shared/
+│   ├── theme.css           # 设计令牌 + 公共样式（:root、按钮、表单、滚动条——§2 令牌放这）
+│   ├── api.js              # api 函数层：全部后端端点封装 + 「后端契约」注释块（全项目唯一契约锚点）
+│   ├── sse.js              # SSE 解析通用件（§5 的 fetch+ReadableStream 封装，多页共用才提，单页用不提前）
+│   └── store.js            # 共享工具（state 工厂/日期格式化等，同样共用才提）
+├── chat/                   # 对话页：一个页面一个目录，页内仍三件套自包含
+│   ├── index.html
+│   ├── style.css           # 只放本页样式（引用 ../shared/theme.css 的令牌）
+│   └── app.js              # 只放本页逻辑
+├── robots/                 # 机器人管理页（目录名按业务域起，如 robots/ stats/）
+│   └── ...
+└── FRONTEND-NOTES.md       # 手册仍全项目一份（§6）
+```
+
+形态二的判据与纪律：
+- **拆分按页面/业务域，不按技术层**——禁止 `css/`、`js/` 这种全站技术分目录（找某页面的代码要跨三个目录拼）。
+- **共享件上提要克制**：第二个页面真的要用才从页面目录上提到 `shared/`（铁律五同理：零提前）；只有一份时留在页面目录里。
+- **契约注释块全项目只有一份**（在 `shared/api.js` 头部），各页面目录不重复抄。
+- 页面间跳转用相对路径 `../chat/`；各页面仍是 Boot 静态直出，无路由框架。
 
 **任何前端工作的第一步都是先读 `FRONTEND-NOTES.md`**（没有才视为绿地）——里面是历次会话沉淀的经验与教训，先读完再动手，禁止重蹈已记录的错。
 
@@ -75,7 +102,7 @@ spring:
 1. **通读后端**：找 `src/main/java/demo/demoXX/` 下全部 `*Controller`，逐端点记下：HTTP 方法、路径、入参（body/query 字段名）、响应体（record 字段名）、是否 SSE。SSE 端点要弄清：帧格式（`data:` JSON？）、每帧 `type` 取值及语义、结束哨兵（如 `##END##`）、异常时后端发什么。拿不准的字段就 curl 一次真实接口看原文。
 2. **在 app.js 头部写契约注释块**：块首一行总述后端包名，然后逐端点列 `方法 路径 -> 响应说明`（含入参字段），SSE 端点每种帧 type 一行说明语义与载荷结构，再补一段「状态机/特殊情况」备忘（如停止生成、断线重连、空占位会话等本后端特有的坑）。这个块是后续一切适配的锚点——下次改前端时先对它 diff，就能立刻知道契约变了什么。
 3. **写 index.html 骨架** → style.css（先贴 §2 令牌，再按区块写）→ app.js（state 对象 → api 函数层（每个端点一个函数）→ 渲染函数 → 事件绑定）。
-4. **语法检查**：`node --check src/main/resources/statics/<demoXX>/app.js`，0 输出即过。**按 §6 初始化 `FRONTEND-NOTES.md`**（已存在则更新「页面结构」节）。告诉用户：重启/刷新后访问 `http://localhost:8081/<demoXX>/`。
+4. **语法检查**：`node --check` 每个 app.js（形态二逐页面逐个查），0 输出即过。**按 §6 初始化 `FRONTEND-NOTES.md`**（已存在则更新「页面结构」节）。告诉用户：重启/刷新后访问 `http://localhost:8081/<demoXX>/`。
 
 ## 4. 适配既有前端（模式 B）
 
