@@ -2,4 +2,4 @@ spring:
   config:
     import: optional:file:.env[.properties]
   profiles:
-    active: test26
+    active: demo05
