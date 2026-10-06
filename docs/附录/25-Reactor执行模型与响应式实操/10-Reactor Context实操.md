@@ -1,4 +1,4 @@
-# 附录 25：Reactor 响应式实操 — 10-Reactor Context 实操
+# 附录 25：Reactor 执行模型与响应式实操 — 10-Reactor Context 实操
 
 > **定位**：订阅级隐式传参——ThreadLocal 在响应式世界里的正牌替代品。`contextWrite`（写入）与 `deferContextual`（读取）的最小闭环、**位置敏感实验**（写入只对上游可见，写在订阅端紧邻处才读得到）、跨线程传递对照（ThreadLocal 换线程即丢，Context 跟着订阅走）、多订阅者的 Context 隔离。这是 Spring AI Advisor 链、Security 上下文、traceId 传导的共同底座。**前置：[附录 25/00-总览与环境搭建]**；建议先读 [附录 25/01-创建与惰性求值]（组装 vs 订阅——Context 的方向感全靠它）、[附录 25/08-调度器与线程实操]（ThreadLocal 对照实验用了线程切换）。
 >

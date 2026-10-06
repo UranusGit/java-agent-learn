@@ -1,4 +1,4 @@
-# 附录 25：Reactor 响应式实操 — 04-组合下：merge·concat·combineLatest
+# 附录 25：Reactor 执行模型与响应式实操 — 04-组合下：merge·concat·combineLatest
 
 > **定位**：多流合流的三种世界观——`merge`（**到货序**：谁先到发谁）、`concat`（**点名序**：全 A 后全 B）、`combineLatest`（**最新值配对**：任一源来新值就重算）。外加 `mergeSequential`（保序且不牺牲并发）与 `startWith`/`firstWithValue`。与 03 篇 zip 的"等齐配对"互为对照。概念原理见 [教程 01-WebFlux与响应式编程/01-Reactor核心] §3。**前置：[附录 25/00-总览与环境搭建]**；建议先读 [附录 25/03-组合上：zip家族与短路]。
 >

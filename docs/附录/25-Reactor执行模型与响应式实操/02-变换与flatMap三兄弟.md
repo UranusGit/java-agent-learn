@@ -1,6 +1,6 @@
-# 附录 25：Reactor 响应式实操 — 02-变换与flatMap三兄弟
+# 附录 25：Reactor 执行模型与响应式实操 — 02-变换与flatMap三兄弟
 
-> **定位**：单流内的值加工（`map`/`mapNotNull`/`cast`/`filter`/`take`/`distinct`）与"1 变 N"展开（`flatMap` 家族）。flatMap 三兄弟——**无序并发 / 保序串行 / 保序并发**——是本篇核心实验，它决定了"并发调 N 个工具"时输出顺序与总耗时的全部行为。概念原理见 [教程 01-WebFlux与响应式编程/01-Reactor核心] §3。**前置：[附录 25/00-总览与环境搭建]**、[附录 25/01-创建与惰性求值]（计时实验建立在"订阅时执行"之上）。
+> **定位**：单流内的值加工（`map`/`mapNotNull`/`cast`/`filter`/`take`/`distinct`）与"1 变 N"展开（`flatMap` 家族）。flatMap 三兄弟——**无序并发 / 保序串行 / 保序并发**——是本篇核心实验，它决定了"并发调 N 个工具"时输出顺序与总耗时的全部行为。本篇还承载全系列最关键的一个心智模型：**flatMap 的 lambda 是你代码里唯一合法的"以后"**——并用三病例（`Mono.just` 包成品 / `block` 罚站 / `flatMap` 续过程）把它钉死。**前置：[附录 25/00-总览与环境搭建]**、[附录 25/01-创建与惰性求值]（计时实验建立在"订阅时执行"之上，三病例建立在"信号时序"之上）。
 >
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证）+ Java 21；零外部依赖。
 > **demo 形态**：`src/test/java/test/test25/controller/Test02.java`，方法 `test01`-`test07`。
@@ -13,7 +13,7 @@
 - **1 → 1 加工**（`map` 族）：一个值进、一个值出，同步、无并发——几乎零心智负担；
 - **1 → N 展开**（`flatMap` 族）：一个值展开成一条**子流**，多条子流怎么合并？**顺序谁说了算？耗时怎么算？**——这三个问题是响应式事故的高发区。
 
-先看 1→1（无坑），再进入 flatMap 三兄弟（坑王）。
+先看 1→1（无坑），再进入 flatMap 三兄弟（坑王），最后用三病例把 flatMap 的真实身份钉死。
 
 **1→1 加工族规格**（javap 实证自 3.8.6；`map`/`mapNotNull`/`cast`/`filter` 在 Mono 上有同签名版本，以 Flux 视角列）：
 
@@ -301,17 +301,85 @@ push 也行
 
 失败排查：测试挂住不结束 → 你的 sink 只 `next` 没 `complete`（或没 `error`）——流永不结束，`blockLast` 永远等；`push` 版报 ` IllegalStateException`（`operator called on multiple threads`）→ 你在多线程里调 `next`——多线程发射用 `create`，`push` 的契约是单线程发射。
 
-## 7. 在 Spring AI Agent 系统里的落点
+## 7. 三病例：`Mono.just` 包成品、`block` 罚站、`flatMap` 续过程——本系列的心脏
+
+01 篇立了信号与惰性，现在用它们解剖一个真实的架构问题（它来自本仓库 demo05 网关，是三个真实写法的对照）。同一个转发接口，三种写法：
+
+```java
+// 病例一：Mono.just 包成品——能跑，但链当场断掉
+public Mono<ResponseEntity<Flux<DataBuffer>>> chat(String sessionId, String body) {
+    return Mono.just(ResponseEntity.ok()
+            .contentType(MediaType.TEXT_EVENT_STREAM)
+            .body(service.chat(sessionId, body)));
+    // service.chat() 在方法被调用的那一刻就执行完了：Mono.just 的参数是"已经算完的成品"，
+    // Mono 只是装它的盒子。盒子里焊死了 200——此后闸门说不、上游挂了，没有任何一行你的代码在场。
+}
+
+// 病例二：block 罚站——在请求线程上根本跑不起来
+public Mono<ResponseEntity<Flux<DataBuffer>>> chat(String sessionId, Mono<String> body) {
+    return Mono.just(ResponseEntity.ok()
+            .contentType(MediaType.TEXT_EVENT_STREAM)
+            .body(service.chat(sessionId, body.block())));
+    // body.block() 在 reactor-http-nio 线程上被 Reactor 守卫当场拦下（08 篇给 jar 级实证）：
+    // IllegalStateException: block() ... is not supported in thread reactor-http-nio-2
+    // 即使挪到允许阻塞的线程：等待由"一个具体线程的停摆"承担，并发上限 = 线程数。
+}
+
+// 正解：flatMap 续过程——lambda 是你代码里合法的"以后"
+public Mono<ResponseEntity<Flux<DataBuffer>>> chat(String sessionId, Mono<String> body) {
+    return body.flatMap(requestBody ->                       // body 到齐，这段才执行
+            Mono.just(ResponseEntity.ok()
+                    .contentType(MediaType.TEXT_EVENT_STREAM)
+                    .body(service.chat(sessionId, requestBody))));
+    // 方法 return 的是一份剧本：body 到 → lambda 醒来、手里有值、决定转发；
+    // 上游回应 → 链上的后续环节醒来，正常 200 透传，失败还来得及换成 502（06 篇）。
+}
+```
+
+三个判据，全部用 01 篇的信号语言说得清：
+
+| 病例 | 等待由谁承担 | "以后"还在吗 | 判词 |
+|------|-------------|-------------|------|
+| `Mono.just(同步结果)` | 没有（同步算完） | **无**——方法 return 后无代码在场 | 合法但断链：状态码在无知中定死，分支无处安放 |
+| `body.block()` | **一个具体线程的停摆** | 有，但用错误的方式等——把链拆回线程 | 请求线程上被守卫当场拦下；允许阻塞的线程上并发塌成线程数 |
+| `body.flatMap(lambda)` | 异步机制（线程不等人，值到了才继续） | **有**——lambda 预约在信号到达的时刻执行 | 正解：lambda 内部照样是自上而下的命令式代码，只是"等"交还给框架调度 |
+
+一张时序图把病例一与正解的差异摊开：
+
+```mermaid
+sequenceDiagram
+    participant Fw as 框架
+    participant My as 你的方法体
+    participant Ev as 异步事件（body/上游）
+
+    Note over Fw,Ev: 病例一：代码死于 return
+    Fw->>My: 调用方法
+    My-->>Fw: return 盒子（200 已在无知中焊死）
+    Note over My: 方法体全部退场
+    Ev-->>My: 闸门结果/上游回应此后才到
+    Note over Ev,My: 无人接收——429/502 无处可写
+
+    Note over Fw,Ev: 正解：lambda 在每个事件到达处醒来
+    Fw->>My: 调用方法（return 一份剧本）
+    Ev-->>My: body 到 → lambda 醒，手里有值
+    My->>Ev: 构造带 body 的转发
+    Ev-->>My: 上游回应到 → 后续环节醒
+    My-->>Fw: 正常 200 透传 / 失败换 502
+```
+
+顺手回答一个高频连带疑问——**controller 参数写 `String` 还是 `Mono<String>`**：两者都不阻塞线程（`String` 版框架也是异步读完整才调你），差别是"等 body"归谁：`String` 版等待被框架藏起来（方法体运行在链外，后续异步依赖只能 block）；`Mono<String>` 版把等待变成你链上的一环，闸门与 body 还能 `Mono.zip` 并行等（03 篇）。判据一句话：**这条接口后面有没有异步依赖链要组——网关转发有，用 `Mono<String>`；普通 CRUD 没有，别为了"看起来响应式"把参数全改 Mono。**
+
+## 8. 在 Spring AI Agent 系统里的落点
 
 | 操作符 | Agent 链上的岗位 |
 |--------|-----------------|
-| `flatMap` | 并发调多个工具/多个检索源/多个模型（顺序无意义，求最快总耗时）；[附录 20/12-响应式批量] 的批量编链主力 |
+| `flatMap` | 并发调多个工具/多个检索源/多个模型（顺序无意义，求最快总耗时）；[附录 20/12-响应式批量] 的批量编链主力；**也是"等值到了再继续"的唯一合法形态**（§7 三病例） |
 | `concatMap` | 顺序敏感的链式操作：逐条写审计、按序重放会话事件、依赖前一步结果的逐步推理 |
 | `flatMapSequential` | 并发执行 + 按原始顺序呈现（多模型集成对比、多路召回按 query 序融合） |
 | `mapNotNull` | "查得到就带上、查不到就安静跳过"的可选增强字段 |
 | `Flux.create` | LLM 流式 SDK 的回调接口接进 Reactor（推送场景首选 Sinks——[附录 21-ReactorSink与流式推送]） |
 
-## 8. 回归验证
+## 9. 回归验证
 
 | # | 核对项 | 判据 |
 |---|--------|------|
@@ -321,15 +389,17 @@ push 也行
 | 4 | flatMap 里返回空 Mono 的效果 | 该元素消失（1→0 展开，§5） |
 | 5 | 手动发射的收尾责任 | `next` 之后必须 `complete`/`error`，否则流永不结束（§6） |
 | 6 | create 与 push 的一条差异 | 多线程发射用 create；push 限单线程（§6） |
+| 7 | 三病例各自"等"的承担者 | 没人等（成品）/线程罚站（block）/异步机制（flatMap）（§7 表） |
 
 **生产态提示**：flatMap 默认并发度 = 256（`Queues.SMALL_BUFFER_SIZE`），并发打满下游时用 `flatMap(fn, n)` 显式限流；concatMap 的"串行"包含前序的**全部信号**（onComplete 之后才轮到下一个），慢前序会拖死整链——这两点在压测前先想清楚。
 
 ### 合上书自测
 
 1. 并发调三个检索源做结果融合、逐条写审计日志、并发调三个模型再按 query 序呈现——三个场景各选三兄弟中的哪一个？（判据：§4 选型口诀）
-2. `map` 与 `mapNotNull` 的签名完全相同，返回 null 时各自的结局是什么？（判据：§1 规格表 + 实验一）
-3. flatMap 的 Lambda 里返回 `Mono.empty()`，这个源元素在输出里怎样？这种形态等价于哪个操作符的"异步加强版"？（判据：§5——1→0 展开）
-4. `Flux.create` 的 sink 只 `next` 不 `complete`，`blockLast()` 会怎样？`create` 与 `push` 的唯一契约差异是什么？（判据：§6——永不结束；多线程 vs 单线程发射）
-5. `flatMap(fn)` 的默认 `maxConcurrency` 和 `prefetch` 各是多少？分别对应哪个 `Queues` 常量、哪个系统属性可调？（判据：§1 三兄弟规格表——256/32，`reactor.bufferSize.small`）
+2. 三病例对照：`Mono.just(service.xxx())`、`body.block()`、`body.flatMap(...)` 三者的"等"分别由谁承担？"以后"（return 之后的代码位置）各自还有没有？（判据：§7 表）
+3. controller 参数 `String body` 与 `Mono<String> body` 哪个阻塞线程？两者的真实差别用"链外/链内"怎么说？（判据：§7 末段——都不阻塞；差别是等待在链外被框架藏起 vs 成为链上一环）
+4. `map` 与 `mapNotNull` 的签名完全相同，返回 null 时各自的结局是什么？（判据：§1 规格表 + 实验一）
+5. `Flux.create` 的 sink 只 `next` 不 `complete`，`blockLast()` 会怎样？`create` 与 `push` 的唯一契约差异是什么？（判据：§6——永不结束；多线程 vs 单线程发射）
+6. 00 篇检验题第 2 题现在能答了吗？`Mono.just(service.chat(v))` 与 `body.flatMap(v -> service.chat(v))` 的执行时刻差在哪？（判据：§7——前者组装时立刻执行完；后者等 v 到达才执行）
 
-**延伸阅读（可选，非前置）**：操作符概念全解 → [教程 01-WebFlux与响应式编程/01-Reactor核心] §3；并发调度细节 → [教程 01-WebFlux与响应式编程/06-线程模型与调度器]；批量编链实战 → [附录 20/12-响应式批量与管道]。
+**延伸阅读（可选，非前置）**：操作符概念全解 → [教程 01-WebFlux与响应式编程/01-Reactor核心] §3；并发调度细节 → [教程 01-WebFlux与响应式编程/06-线程模型与调度器]；批量编链实战 → [附录 20/12-响应式批量与管道]；三病例的网关终审 → [附录 25/11-综合实战：迷你工具编排] §6。
