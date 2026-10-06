@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>对话机器人平台</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="layout">
+    <!-- 左侧栏：机器人选择 + 会话列表 + 新建会话 -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-name">机器人平台</span>
+      </div>
+
+      <button id="btn-new-session" class="btn-new">＋ 新建会话</button>
+
+      <div class="side-section">
+        <div class="side-label">机器人</div>
+        <select id="robot-select" class="robot-select"></select>
+      </div>
+
+      <div class="side-section side-section-grow">
+        <div class="side-label">会话列表</div>
+        <div id="session-list" class="session-list"></div>
+      </div>
+    </aside>
+
+    <!-- 主区：消息流 -->
+    <main class="main">
+      <header class="main-header">
+        <span id="header-robot-name" class="header-robot-name"></span>
+        <button id="btn-settings" class="btn-settings" title="设置">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3.2"/>
+            <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51.95z"/>
+          </svg>
+        </button>
+      </header>
+
+      <div id="chat-scroll" class="chat-scroll">
+        <div id="chat-list" class="chat-list">
+          <div class="welcome">
+            <h1 class="welcome-title">有什么可以帮你？</h1>
+            <p class="welcome-sub">选择左侧机器人，输入消息开始对话</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 输入区 -->
+      <div class="input-wrap">
+        <div class="input-box">
+          <textarea id="chat-input" rows="1" placeholder="给机器人发送消息…（Enter 发送，Shift+Enter 换行）"></textarea>
+          <button id="btn-send" class="btn-send" title="发送">↑</button>
+        </div>
+        <div class="input-hint">内容由 AI 生成，请仔细甄别</div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 设置弹窗：左侧导航由 app.js 按 SETTINGS_SECTIONS 动态生成 -->
+  <div id="settings-mask" class="settings-mask hidden">
+    <div class="settings-modal">
+      <nav id="settings-nav" class="settings-tabs">
+        <button id="btn-settings-close" class="settings-close" title="关闭">×</button>
+      </nav>
+
+      <!-- 常规设置面板 -->
+      <div id="tab-general" class="settings-panel hidden">
+        <label class="setting-row">
+          <span>回复时自动滚动到底部</span>
+          <input type="checkbox" id="setting-autoscroll" checked>
+        </label>
+        <div class="setting-row">
+          <span>当前会话</span>
+          <button id="btn-clear-session" class="btn-danger-ghost">清空当前会话</button>
+        </div>
+        <div class="setting-row">
+          <span>本地数据（会话与机器人配置）</span>
+          <button id="btn-clear-local" class="btn-danger-ghost">清空本地缓存</button>
+        </div>
+      </div>
+
+      <!-- 机器人管理面板：列表由 app.js 按 ROBOT_FIELDS 动态渲染 -->
+      <div id="tab-robots" class="settings-panel hidden">
+        <div id="robot-manage-list" class="robot-manage-list"></div>
+        <button id="btn-robot-add" class="btn-new">＋ 新建机器人</button>
+        <p id="robot-note" class="setting-note">机器人配置暂存浏览器本地（后端管理接口尚未实现，落地后自动切换到服务端）</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
