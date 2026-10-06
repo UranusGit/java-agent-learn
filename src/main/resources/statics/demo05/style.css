@@ -589,6 +589,13 @@ body {
 .robot-manage-item .robot-actions .btn-del { color: #B4231F; }
 .robot-manage-item .robot-actions .btn-del:hover { background: #FBEAE8; }
 
+/* 创建机器人表单的错误提示行（名称为空 / POST /robot 失败） */
+.robot-create-error {
+  color: #B4231F;
+  font-size: 12px;
+  margin-top: 8px;
+}
+
 /* ============ 机器人表格与三视图 ============ */
 .robot-table {
   width: 100%;

@@ -43,7 +43,7 @@
         <div id="chat-list" class="chat-list">
           <div class="welcome">
             <h1 class="welcome-title">有什么可以帮你？</h1>
-            <p class="welcome-sub">选择左侧机器人，输入消息开始对话</p>
+            <p class="welcome-sub">在「设置 → 机器人管理」创建机器人并选择，输入消息开始对话</p>
           </div>
         </div>
       </div>
@@ -77,7 +77,7 @@
           <button id="btn-clear-session" class="btn-danger-ghost">清空当前会话</button>
         </div>
         <div class="setting-row">
-          <span>本地数据（会话与机器人配置）</span>
+          <span>本地数据（会话记录）</span>
           <button id="btn-clear-local" class="btn-danger-ghost">清空本地缓存</button>
         </div>
       </div>
@@ -86,7 +86,7 @@
       <div id="tab-robots" class="settings-panel hidden">
         <div id="robot-manage-list" class="robot-manage-list"></div>
         <button id="btn-robot-add" class="btn-new">＋ 新建机器人</button>
-        <p id="robot-note" class="setting-note">机器人配置暂存浏览器本地（后端管理接口尚未实现，落地后自动切换到服务端）</p>
+        <p id="robot-note" class="setting-note">机器人数据已对接服务端：列表分页拉取（GET /robots）、创建直接入库（POST /robot）；编辑/删除待后端开放端点后启用</p>
       </div>
     </div>
   </div>

@@ -2,6 +2,17 @@
  * ============================ 后端契约 ============================
  * 后端包：demo.demo05.platform（单工程，端口 8081，全部端点前缀 /demo05/platform）
  *
+ * —— 机器人（2026-10-06 已对接真实接口）——
+ * POST /robot    body: {name, modelId, prompt}
+ *   -> 响应体是纯文本 robotId（无 JSON 包装）；后端落库固定 enable=false
+ * GET /robots?page&count
+ *   -> {robots:[{id,name,createTime}], page, count, total}（服务端分页，createTime desc）
+ *   -> ⚠ 后端当前声明为 @GetMapping + @RequestBody RobotsReq：浏览器 fetch 对 GET 请求会
+ *      静默丢弃 body（fetch 规范如此），后端收到空 body 报 400。前端按 query 参数调用，
+ *      后端改为 robots(@RequestParam int page, @RequestParam int count) 后即通。
+ * GET /robot?robotId -> {id, name, prompt, createTime}（详情，不含 modelId/enable）
+ *
+ * —— 对话（未变）——
  * POST /chat                       body: {robotId, sessionId, message}
  *   -> 响应体是纯文本 runId（Mono<String>，无 JSON 包装）
  *   -> 后端立即返回 runId 并在后台订阅 LLM 流式输出，chunk 逐条写 Redis Stream
@@ -15,16 +26,18 @@
  *   -> afterId 传流内最近一帧的 id 可断点续读；首次连接传空串（ReadOffset.from("0")）
  *   -> key 10 分钟过期，重连超时后端无流可读 = 挂起（当前后端无超时帧，属已知待完善点）
  *
- * GET /robots      -> {robots: [{id, name, createTime}]}   （RobotService 尚未实现，返回 null）
- * GET /robot?robotId           -> {id, name, prompt, createTime}（同上未实现）
- * GET /models      -> {models: ["id", ...] 或 [{id, name}]}（模型下拉选项，尚未实现，前端本地兜底）
- * GET /sessions?robotId        -> {sessions: [{id, title, createTime}]}（SessionService 尚未实现，返回 null）
- * GET /session?robotId&sessionId -> SessionDetail（空类，尚未实现）
+ * —— 尚未实现（前端已撤下对应 UI，后端补端点/字段后加回）——
+ * - 机器人 update/delete：service 有方法但 controller 未暴露 → 「编辑」「删除」按钮已撤
+ * - enable（是否启用）：不在任何 req/resp 契约 → 表格列/开关已撤
+ * - /models 模型清单端点：无 → 模型下拉与 apiModels 已撤，创建表单改纯文本 modelId 输入
+ * - modelId：创建入参有、详情响应无 → 列表/详情均不展示
+ * - GET /sessions?robotId / GET /session：SessionService 返回 null（空响应体，resp.json() 抛错被
+ *   静默捕获）→ 会话继续暂存 localStorage
  *
  * 状态机/特殊情况：
- *  - 没有会话创建端点：sessionId 由前端生成（crypto.randomUUID），会话列表暂存前端 state，
- *    待 SessionService 落地后改为 GET /sessions 拉取
- *  - robots 未实现：机器人下拉兜底为内置项「test」（ChatService.getSystem 有该分支，喵语气）
+ *  - 机器人列表是前端唯一的服务端数据源（侧栏下拉与管理表格共用当前页数据）；
+ *    会话列表仍为 localStorage 本地数据
+ *  - 没有会话创建端点：sessionId 由前端生成（crypto.randomUUID）
  *  - user 消息不进流（只有 assistant chunk 入 Redis），用户气泡由前端本地渲染
  *  - 流异常关闭（非 END）时显示错误条；同一轮内禁止重复发送
  * ================================================================
@@ -32,25 +45,21 @@
 
 // ---------- state（单一来源，渲染函数只读这里） ----------
 const state = {
-  robotId: 'test',
-  robots: [],                 // [{id, name, prompt?, createTime}]，后端未实现时为本地兜底列表
-  sessions: [],               // [{id, title, createTime, messages: [{role, text}]}]
+  robotId: null,              // 当前选中机器人（来自服务端列表，无机器人时为 null）
+  robots: [],                 // 当前页机器人 [{id, name, createTime}]，来自 GET /robots
+  robotTotal: 0,              // 服务端机器人总数（分页条用）
+  sessions: [],               // [{id, robotId, title, createTime, messages: [{role, text}]}]，本地暂存
   activeSessionId: null,
   generating: false,          // 当前是否正在接收流
   abortCtrl: null,            // 中断当前 SSE 流用
   autoScroll: true,           // 常规设置：回复时自动滚动
-  modelOptions: [],           // 模型下拉选项，来自外部接口 /models（未实现时本地兜底）
 };
 
-// ---------- 本地持久化（机器人管理接口未落地前，配置暂存 localStorage） ----------
-const LS_ROBOTS = 'demo05.robots';
+// ---------- 本地持久化（会话端点落地前，会话暂存 localStorage；机器人已改服务端） ----------
 const LS_SESSIONS = 'demo05.sessions';
 const LS_AUTOSCROLL = 'demo05.autoscroll';
 
 function saveLocal() {
-  // 只持久化本地新建/编辑过的机器人（带 local 标记）；后端列表落地后不回写
-  const localRobots = state.robots.filter(r => r.local);
-  localStorage.setItem(LS_ROBOTS, JSON.stringify(localRobots));
   localStorage.setItem(LS_SESSIONS, JSON.stringify(state.sessions));
   localStorage.setItem(LS_AUTOSCROLL, JSON.stringify(state.autoScroll));
 }
@@ -58,16 +67,30 @@ function saveLocal() {
 function loadLocal() {
   try { state.sessions = JSON.parse(localStorage.getItem(LS_SESSIONS)) || []; } catch { state.sessions = []; }
   try { state.autoScroll = JSON.parse(localStorage.getItem(LS_AUTOSCROLL)) !== false; } catch { state.autoScroll = true; }
-  let localRobots = [];
-  try { localRobots = JSON.parse(localStorage.getItem(LS_ROBOTS)) || []; } catch { localRobots = []; }
-  return localRobots;
 }
 
 // ---------- api 层（每个端点一个函数） ----------
 const API_BASE = '/demo05/platform';
 
-async function apiRobots() {
-  return fetchJson(`${API_BASE}/robots`);
+// ★ 适配：机器人列表已对接服务端，分页参数走 query（见契约块 ⚠：后端需把 @RequestBody 改 @RequestParam）
+async function apiRobots(page, count) {
+  return fetchJson(`${API_BASE}/robots?page=${page}&count=${count}`);
+}
+
+// ★ 适配：机器人详情对接 GET /robot?robotId
+async function apiRobotDetail(robotId) {
+  return fetchJson(`${API_BASE}/robot?robotId=${encodeURIComponent(robotId)}`);
+}
+
+// ★ 适配：新建机器人对接 POST /robot；响应体是纯文本 robotId，不走 fetchJson
+async function apiCreateRobot(name, modelId, prompt) {
+  const resp = await fetch(`${API_BASE}/robot`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name, modelId, prompt}),
+  });
+  if (!resp.ok) throw new Error(`create robot ${resp.status}`);
+  return (await resp.text()).trim();
 }
 
 async function apiSessions(robotId) {
@@ -75,7 +98,8 @@ async function apiSessions(robotId) {
 }
 
 // 响应体是纯文本 runId，不走 fetchJson
-async function apiChat(robotId, sessionId, message) {  const resp = await fetch(`${API_BASE}/chat`, {
+async function apiChat(robotId, sessionId, message) {
+  const resp = await fetch(`${API_BASE}/chat`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({robotId, sessionId, message}),
@@ -143,19 +167,46 @@ async function fetchJson(url) {
   return resp.json();
 }
 
-// 模型列表走外部接口；响应体预期 {models: [{id, name}]} 或 {models: ["id", ...]}
-// 端点尚未实现时静默兜底为本地默认列表
-async function apiModels() {
-  return fetchJson(`${API_BASE}/models`);
+// ---------- 机器人列表刷新与服务端分页 ----------
+// ★ 适配：拉取指定页机器人并同步 state；失败时保留旧数据只打 warn（GET /robots 改造前必 400，见契约块）
+async function refreshRobots(page = robotPage.page) {
+  try {
+    const resp = await apiRobots(page, robotPage.size);
+    state.robots = resp.robots || [];
+    state.robotTotal = resp.total ?? state.robots.length;
+    robotPage.page = resp.page || page;
+    // 当前选中机器人不在本页列表（翻页走了/后端没这条）时，回落到本页第一个
+    if (!state.robots.some(r => r.id === state.robotId)) {
+      state.robotId = state.robots[0]?.id || null;
+      state.activeSessionId = null;
+    }
+    renderSidebar();
+  } catch (err) {
+    console.warn('[demo05] 拉取机器人列表失败：', err.message);
+  }
+}
+
+// 翻页动作：改页码 → 拉数据 → 重渲染管理面板
+async function gotoRobotPage(p) {
+  robotPage.page = p;
+  await refreshRobots(p);
+  renderRobotManage();
 }
 
 // ---------- 渲染层（只读 state） ----------
 const $ = (id) => document.getElementById(id);
 
 function renderSidebar() {
-  // 机器人下拉
+  // 机器人下拉：数据即管理表格当前页（单一数据源，见契约块「特殊情况」）
   const sel = $('robot-select');
   sel.innerHTML = '';
+  if (state.robots.length === 0) {
+    const opt = document.createElement('option');
+    opt.textContent = '暂无机器人';
+    opt.disabled = true;
+    opt.selected = true;
+    sel.appendChild(opt);
+  }
   for (const r of state.robots) {
     const opt = document.createElement('option');
     opt.value = r.id;
@@ -200,7 +251,7 @@ function renderChat() {
     list.innerHTML = `
       <div class="welcome">
         <h1 class="welcome-title">有什么可以帮你？</h1>
-        <p class="welcome-sub">选择左侧机器人，输入消息开始对话</p>
+        <p class="welcome-sub">在「设置 → 机器人管理」创建机器人并选择，输入消息开始对话</p>
       </div>`;
     return;
   }
@@ -279,6 +330,7 @@ function switchSession(id) {
 }
 
 function newSession() {
+  if (!state.robotId) return;                      // 没有机器人不建会话
   if (state.generating) state.abortCtrl?.abort();
   const session = {
     id: crypto.randomUUID(),          // 后端无创建端点，前端生成
@@ -300,6 +352,10 @@ async function sendMessage() {
   const input = $('chat-input');
   const text = input.value.trim();
   if (!text || state.generating) return;
+  if (!state.robotId) {
+    alert('请先在「设置 → 机器人管理」创建并选择机器人');
+    return;
+  }
   if (!state.activeSessionId) newSession();
 
   const session = activeSession();
@@ -367,28 +423,33 @@ const SETTINGS_SECTIONS = [
   // 后续扩展示例：{key: 'model', label: '模型与生成'},
 ];
 
-// 机器人卡片的字段清单（编辑页表单）；新增机器人配置项 = 加一项
-const ROBOT_FIELDS = [
-  {key: 'name',    label: '名称',       type: 'text',     placeholder: '机器人名称'},
-  {key: 'model',   label: '模型',       type: 'select',   placeholder: '选择模型'},          // 选项来自外部接口（见 apiModels）
-  {key: 'enabled', label: '是否启用',   type: 'boolean'},
-  {key: 'prompt',  label: '系统提示词',  type: 'textarea', placeholder: 'System Prompt，留空则使用通用助手'},
-  // 后续扩展示例：{key: 'temperature', label: '温度', type: 'number', placeholder: '0.7'},
-];
-
 // 机器人列表（表格）的列定义：表头 + 取值函数（后续加列只改这里）
+// ★ 适配：列只保留 GET /robots 响应里真实存在的字段（modelId/enable 后端未返回，撤）
 const ROBOT_TABLE_COLS = [
   {label: 'ID',     get: r => r.id},
   {label: '名称',   get: r => r.name},
-  {label: '模型',   get: r => r.model || '-'},
-  {label: '是否启用', get: r => (r.enabled === false ? '否' : '是')},
   {label: '创建时间', get: r => formatTime(r.createTime)},
 ];
 
-// 机器人管理面板的视图状态：list（表格）| edit（编辑页）| detail（详情页）
+// 详情页字段清单（GET /robot 响应的镜像）；后端加字段 = 加一项
+const ROBOT_DETAIL_FIELDS = [
+  {key: 'id',         label: 'ID'},
+  {key: 'name',       label: '名称'},
+  {key: 'prompt',     label: '系统提示词'},
+  {key: 'createTime', label: '创建时间', fmt: formatTime},
+];
+
+// 创建表单字段清单（POST /robot 入参 CreateRobotReq 的镜像：name/modelId/prompt）
+const ROBOT_CREATE_FIELDS = [
+  {key: 'name',    label: '名称',       type: 'text',     placeholder: '机器人名称'},
+  {key: 'modelId', label: '模型 ID',    type: 'text',     placeholder: '如 deepseek-v4-flash，留空用平台默认'},
+  {key: 'prompt',  label: '系统提示词',  type: 'textarea', placeholder: 'System Prompt，留空则使用通用助手'},
+];
+
+// 机器人管理面板的视图状态：list（表格）| create（新建表单）| detail（详情页）
 const robotView = {mode: 'list', robotId: null};
 
-// 表格分页：可选每页条数（默认 10）与当前页
+// 表格分页：服务端分页（page/count 发给 GET /robots，total 由响应带回）
 const robotPage = {size: 10, page: 1, sizeOptions: [10, 20, 50, 100]};
 
 function openSettings() {
@@ -421,29 +482,31 @@ function switchSection(key) {
   for (const sec of SETTINGS_SECTIONS) {
     $(`tab-${sec.key}`).classList.toggle('hidden', sec.key !== key);
   }
-  if (key === 'robots') renderRobotManage();
+  if (key === 'robots') {
+    renderRobotManage();
+    // 列表视图下顺手刷新服务端数据（编辑表单/详情页打开时不刷，避免清掉用户正在填的内容）
+    if (robotView.mode === 'list') refreshRobots().then(renderRobotManage);
+  }
 }
 
-// 机器人管理面板：三视图调度（表格列表 / 编辑页 / 详情页）
+// 机器人管理面板：视图调度（表格列表 / 新建表单 / 详情页）
 function renderRobotManage() {
   const list = $('robot-manage-list');
   list.innerHTML = '';
   const isList = robotView.mode === 'list';
   $('btn-robot-add').classList.toggle('hidden', !isList);
   $('robot-note').classList.toggle('hidden', !isList);
-  if (robotView.mode === 'edit') return renderRobotEdit(list);
+  if (robotView.mode === 'create') return renderRobotCreate(list);
   if (robotView.mode === 'detail') return renderRobotDetail(list);
   renderRobotTable(list);
 }
 
-// 视图一：普通表格（ID/名称/模型/配置版本/时间/操作），行内「详情」「编辑」进对应页面；带分页（默认每页 10 条）
+// 视图一：表格列表（ID/名称/创建时间/操作），行内「详情」进详情页；分页由服务端完成
 function renderRobotTable(list) {
-  // 分页切片；切换条数/删数据后页码越界时回退
-  const total = state.robots.length;
+  const total = state.robotTotal;
   const pages = Math.max(1, Math.ceil(total / robotPage.size));
   if (robotPage.page > pages) robotPage.page = pages;
-  const start = (robotPage.page - 1) * robotPage.size;
-  const rows = state.robots.slice(start, start + robotPage.size);
+  const rows = state.robots;  // 当前页数据已由服务端切好
 
   const table = document.createElement('table');
   table.className = 'robot-table';
@@ -474,36 +537,15 @@ function renderRobotTable(list) {
     const detail = document.createElement('button');
     detail.textContent = '详情';
     detail.onclick = () => { robotView.mode = 'detail'; robotView.robotId = r.id; renderRobotManage(); };
-    const edit = document.createElement('button');
-    edit.textContent = '编辑';
-    edit.onclick = () => { robotView.mode = 'edit'; robotView.robotId = r.id; renderRobotManage(); };
-    const del = document.createElement('button');
-    del.className = 'btn-del';
-    del.textContent = '删除';
-    del.onclick = () => {
-      if (state.robots.length <= 1) return;   // 至少保留一个机器人
-      if (!confirm(`删除机器人「${r.name}」？其本地会话记录将一并清除`)) return;
-      state.robots = state.robots.filter(x => x.id !== r.id);
-      state.sessions = state.sessions.filter(s => s.robotId !== r.id);
-      if (state.robotId === r.id) {
-        state.robotId = state.robots[0].id;
-        state.activeSessionId = null;
-        renderChat();
-      }
-      saveLocal();
-      renderSidebar();
-      renderRobotManage();
-    };
+    // ★ 适配：「编辑」「删除」按钮随 update/delete 端点一起撤（后端补端点后加回）
     tdOp.appendChild(detail);
-    tdOp.appendChild(edit);
-    tdOp.appendChild(del);
     tr.appendChild(tdOp);
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
   list.appendChild(table);
 
-  // 分页条：共 N 条 · 每页条数(10/20/50/100) · 上一页/页码/下一页
+  // 分页条：共 N 条 · 每页条数(10/20/50/100) · 上一页/页码/下一页（点击即拉服务端对应页）
   const foot = document.createElement('div');
   foot.className = 'robot-table-foot';
 
@@ -523,7 +565,7 @@ function renderRobotTable(list) {
     if (n === robotPage.size) opt.selected = true;
     sizeSel.appendChild(opt);
   }
-  sizeSel.onchange = () => { robotPage.size = Number(sizeSel.value); robotPage.page = 1; renderRobotManage(); };
+  sizeSel.onchange = () => { robotPage.size = Number(sizeSel.value); gotoRobotPage(1); };
   sizeWrap.appendChild(sizeSel);
   sizeWrap.appendChild(document.createTextNode('条'));
   foot.appendChild(sizeWrap);
@@ -533,19 +575,19 @@ function renderRobotTable(list) {
   const prev = document.createElement('button');
   prev.textContent = '‹';
   prev.disabled = robotPage.page <= 1;
-  prev.onclick = () => { robotPage.page--; renderRobotManage(); };
+  prev.onclick = () => gotoRobotPage(robotPage.page - 1);
   pager.appendChild(prev);
   for (let p = 1; p <= pages; p++) {
     const pg = document.createElement('button');
     pg.textContent = p;
     if (p === robotPage.page) pg.className = 'active';
-    pg.onclick = () => { robotPage.page = p; renderRobotManage(); };
+    pg.onclick = () => gotoRobotPage(p);
     pager.appendChild(pg);
   }
   const next = document.createElement('button');
   next.textContent = '›';
   next.disabled = robotPage.page >= pages;
-  next.onclick = () => { robotPage.page++; renderRobotManage(); };
+  next.onclick = () => gotoRobotPage(robotPage.page + 1);
   pager.appendChild(next);
   foot.appendChild(pager);
 
@@ -568,17 +610,52 @@ function backBar(list, title) {
   list.appendChild(bar);
 }
 
-// 视图二：编辑页——按 ROBOT_FIELDS 渲染表单，保存回 state + localStorage
-function renderRobotEdit(list) {
+// 视图二：详情页——数据实时拉 GET /robot（不复用表格行，保证与后端一致）
+async function renderRobotDetail(list) {
   $('btn-robot-add').classList.add('hidden');
-  const r = state.robots.find(x => x.id === robotView.robotId);
-  if (!r) { robotView.mode = 'list'; return renderRobotManage(); }
-  backBar(list, `编辑机器人 · ${r.name}`);
+  const rid = robotView.robotId;
+  let r = null;
+  try {
+    r = await apiRobotDetail(rid);
+  } catch { /* 下方展示错误 */ }
+  // 等待期间用户点了返回/换了详情，丢弃这次渲染
+  if (robotView.mode !== 'detail' || robotView.robotId !== rid) return;
+  if (!r) {
+    const errBar = document.createElement('div');
+    errBar.className = 'setting-note';
+    errBar.textContent = '详情加载失败（确认该机器人存在于库中、GET /robot 可用）';
+    list.appendChild(errBar);
+    return;
+  }
+  backBar(list, `机器人详情 · ${r.name}`);
+
+  const card = document.createElement('div');
+  card.className = 'robot-manage-item';
+  for (const f of ROBOT_DETAIL_FIELDS) {
+    const row = document.createElement('div');
+    row.className = 'robot-field-row';
+    const label = document.createElement('span');
+    label.className = 'robot-field-label';
+    label.textContent = f.label;
+    const val = document.createElement('span');
+    val.className = 'robot-field-value';
+    val.textContent = f.fmt ? f.fmt(r[f.key]) : (r[f.key] || '-');
+    row.appendChild(label);
+    row.appendChild(val);
+    card.appendChild(row);
+  }
+  list.appendChild(card);
+}
+
+// 视图三：新建表单——按 ROBOT_CREATE_FIELDS 渲染，提交走 POST /robot（成功即入库）
+function renderRobotCreate(list) {
+  $('btn-robot-add').classList.add('hidden');
+  backBar(list, '新建机器人');
 
   const card = document.createElement('div');
   card.className = 'robot-manage-item';
   const inputs = {};
-  for (const f of ROBOT_FIELDS) {
+  for (const f of ROBOT_CREATE_FIELDS) {
     const row = document.createElement('div');
     row.className = 'robot-field-row';
     const label = document.createElement('span');
@@ -589,36 +666,13 @@ function renderRobotEdit(list) {
     if (f.type === 'textarea') {
       const ta = document.createElement('textarea');
       ta.className = 'robot-prompt';
-      ta.value = r[f.key] || '';
       ta.placeholder = f.placeholder;
       inputs[f.key] = ta;
       row.appendChild(ta);
-    } else if (f.type === 'select') {
-      // 下拉：选项来自外部接口拉到的 state.modelOptions
-      const sel = document.createElement('select');
-      sel.className = 'robot-field';
-      for (const m of state.modelOptions) {
-        const opt = document.createElement('option');
-        opt.value = m;
-        opt.textContent = m;
-        if (r[f.key] === m) opt.selected = true;
-        sel.appendChild(opt);
-      }
-      inputs[f.key] = sel;
-      row.appendChild(sel);
-    } else if (f.type === 'boolean') {
-      // 开关：checkbox（勾 = 启用）
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.className = 'robot-switch';
-      cb.checked = r[f.key] !== false;
-      inputs[f.key] = cb;
-      row.appendChild(cb);
     } else {
       const input = document.createElement('input');
       input.className = 'robot-field';
       input.type = f.type;
-      input.value = r[f.key] ?? '';
       input.placeholder = f.placeholder;
       inputs[f.key] = input;
       row.appendChild(input);
@@ -626,69 +680,41 @@ function renderRobotEdit(list) {
     card.appendChild(row);
   }
 
+  const errBar = document.createElement('div');
+  errBar.className = 'robot-create-error hidden';
+  card.appendChild(errBar);
+
   const actions = document.createElement('div');
   actions.className = 'robot-actions';
   const save = document.createElement('button');
-  save.textContent = '保存';
-  save.onclick = () => {
-    // ★ 适配：本地编辑持久化；后端机器人 CRUD 落地后改为调接口
-    for (const f of ROBOT_FIELDS) {
-      const v = inputs[f.key].value;
-      if (f.type === 'boolean') r[f.key] = inputs[f.key].checked;
-      else if (f.type === 'number') r[f.key] = Number(v);
-      else r[f.key] = (v.trim ? v.trim() : v);
+  save.textContent = '创建';
+  save.onclick = async () => {
+    const name = inputs.name.value.trim();
+    if (!name) {
+      errBar.textContent = '名称不能为空';
+      errBar.classList.remove('hidden');
+      return;
     }
-    if (!r.name) r.name = '未命名机器人';
-    r.local = true;
-    saveLocal();
-    renderSidebar();
-    if (r.id === state.robotId) $('header-robot-name').textContent = r.name;
-    robotView.mode = 'list';   // 保存后回表格
-    renderRobotManage();
+    errBar.classList.add('hidden');
+    save.disabled = true;
+    try {
+      const robotId = await apiCreateRobot(name, inputs.modelId.value.trim(), inputs.prompt.value);
+      robotView.mode = 'list';
+      robotView.robotId = null;
+      state.robotId = robotId;          // 创建后直接选中，可立刻去新建会话对话
+      state.activeSessionId = null;
+      await gotoRobotPage(1);           // 列表按 createTime desc，新机器人落第一页顶部
+      renderChat();
+    } catch (err) {
+      errBar.textContent = `创建失败：${err.message}`;
+      errBar.classList.remove('hidden');
+    } finally {
+      save.disabled = false;
+    }
   };
   actions.appendChild(save);
   card.appendChild(actions);
   list.appendChild(card);
-}
-
-// 视图三：详情页——全字段只读展示
-function renderRobotDetail(list) {
-  $('btn-robot-add').classList.add('hidden');
-  const r = state.robots.find(x => x.id === robotView.robotId);
-  if (!r) { robotView.mode = 'list'; return renderRobotManage(); }
-  backBar(list, `机器人详情 · ${r.name}`);
-
-  const card = document.createElement('div');
-  card.className = 'robot-manage-item';
-  for (const f of ROBOT_FIELDS) {
-    const row = document.createElement('div');
-    row.className = 'robot-field-row';
-    const label = document.createElement('span');
-    label.className = 'robot-field-label';
-    label.textContent = f.label;
-    const val = document.createElement('span');
-    val.className = 'robot-field-value';
-    val.textContent = f.type === 'boolean' ? (r[f.key] === false ? '否' : '是') : (r[f.key] || '-');
-    row.appendChild(label);
-    row.appendChild(val);
-    card.appendChild(row);
-  }
-  list.appendChild(card);
-}
-
-function addRobot() {
-  const id = 'robot-' + crypto.randomUUID().slice(0, 8);
-  // 新机器人按 ROBOT_FIELDS 初始化空值，后续加字段自动带上
-  const robot = {model: state.modelOptions[0] || '', enabled: true, createTime: new Date().toISOString(), local: true};
-  for (const f of ROBOT_FIELDS) if (robot[f.key] === undefined) robot[f.key] = f.type === 'number' ? null : (f.type === 'boolean' ? true : '');
-  robot.name = '新机器人';
-  // 新建后直接进编辑页，填完保存回表格
-  state.robots.push(robot);
-  saveLocal();
-  renderSidebar();
-  robotView.mode = 'edit';
-  robotView.robotId = id;
-  renderRobotManage();
 }
 
 function bindSettings() {
@@ -710,15 +736,15 @@ function bindSettings() {
     renderSidebar();
   };
 
+  // ★ 适配：机器人已是服务端数据，「清空本地缓存」只清本地会话与设置
   $('btn-clear-local').onclick = () => {
-    if (!confirm('清空本地缓存的会话与机器人配置？')) return;
-    localStorage.removeItem(LS_ROBOTS);
+    if (!confirm('清空本地缓存的会话记录与设置？')) return;
     localStorage.removeItem(LS_SESSIONS);
     localStorage.removeItem(LS_AUTOSCROLL);
     location.reload();
   };
 
-  $('btn-robot-add').onclick = addRobot;
+  $('btn-robot-add').onclick = () => { robotView.mode = 'create'; renderRobotManage(); };
 }
 
 // ---------- 事件绑定与初始化 ----------
@@ -751,32 +777,16 @@ async function init() {
   bindEvents();
   loadLocal();
 
-  // robots 端点尚未实现（返回 null）——兜底内置项 + 本地新建的机器人；落地后自动换成真实列表
-  state.robots = [{id: 'test', name: 'test（喵语气）'}];
-  try {
-    const resp = await apiRobots();
-    if (resp?.robots?.length) state.robots = resp.robots;
-  } catch { /* 未实现端点静默兜底 */ }
-  state.robots.push(...loadLocal().filter(r => !state.robots.some(x => x.id === r.id)));
-  state.robotId = state.robots[0].id;
+  // ★ 适配：机器人列表改由服务端拉取（原先的本地兜底与内置 test 机器人已撤）
+  await refreshRobots(1);
 
-  // 模型下拉选项：外部接口 /models，未实现时本地兜底
-  state.modelOptions = ['deepseek-v4-flash'];
-  try {
-    const resp = await apiModels();
-    if (Array.isArray(resp?.models) && resp.models.length) {
-      // 兼容 [{id,name}] 与 ["id"] 两种形态
-      state.modelOptions = resp.models.map(m => typeof m === 'string' ? m : m.id);
-    }
-  } catch { /* /models 未实现，静默兜底 */ }
-
-  // sessions 端点尚未实现——用本地兜底；落地后改由 apiSessions 拉取
+  // 会话端点尚未实现（service 返回 null）——继续本地暂存；落地后此分支自动切换
   try {
     const resp = await apiSessions(state.robotId);
     if (resp?.sessions?.length) {
       state.sessions = resp.sessions.map(s => ({...s, robotId: state.robotId, messages: []}));
     }
-  } catch { /* 同上 */ }
+  } catch { /* /sessions 未实现，静默用本地会话 */ }
 
   renderSidebar();
   renderChat();
