@@ -1,4 +1,4 @@
-package demo.demo05.platform.controlller;
+package demo.demo05.platform.controller;
 
 import demo.demo05.platform.common.content.resp.SessionDetail;
 import demo.demo05.platform.common.content.resp.SessionsResp;

@@ -1,12 +1,12 @@
-package demo.demo05.platform.controlller;
+package demo.demo05.platform.controller;
 
+import demo.demo05.platform.common.content.req.CreateRobotReq;
+import demo.demo05.platform.common.content.req.RobotsReq;
 import demo.demo05.platform.common.content.resp.RobotDetailResp;
 import demo.demo05.platform.common.content.resp.RobotsResp;
 import demo.demo05.platform.service.RobotService;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/demo05/platform")
@@ -17,9 +17,14 @@ public class RobotController {
         this.service = service;
     }
 
+    @PostMapping("robot")
+    public ResponseEntity<String> create(@RequestBody CreateRobotReq req) {
+        return ResponseEntity.ok(service.createRobe(req.name(), req.prompt(), req.modelId()));
+    }
+
     @GetMapping("/robots")
-    public ResponseEntity<RobotsResp> robots() {
-        return ResponseEntity.ok(service.robots());
+    public ResponseEntity<RobotsResp> robots(@RequestBody RobotsReq req) {
+        return ResponseEntity.ok(service.robots(req.page(), req.count()));
     }
 
     @GetMapping("/robot")

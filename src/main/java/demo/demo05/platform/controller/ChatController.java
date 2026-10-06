@@ -1,4 +1,4 @@
-package demo.demo05.platform.controlller;
+package demo.demo05.platform.controller;
 
 import demo.demo05.platform.common.content.event.AgentEvent;
 import demo.demo05.platform.common.content.req.ChatReq;
