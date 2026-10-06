@@ -3,3 +3,4 @@ spring:
     import: optional:file:.env[.properties]
   profiles:
     active: demo05
+# 192-50-73.netbird.cloud
