@@ -1,0 +1,54 @@
+/* ============================================================
+ * 高可用演练页（ops/）专属样式：只补 theme.css 没有的布局细节
+ * ============================================================ */
+
+/* 卡片一底部：熔断参数说明行（左说明 + 右「刷新」按钮） */
+.ops-params {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.ops-params .page-sub { flex: 1; min-width: 0; }
+
+/* 演练台按钮行：注入 / 清除 左对齐贴字段下方（不用 form-actions 的右对齐） */
+.ops-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* 当前注入区：动作行下方的回显条，虚线与上方操作区隔开 */
+.fault-now {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+.fault-now-label {
+  color: var(--text-2);
+  font-size: 13px;
+  flex: none;
+}
+
+/* 路由名加粗（.mono 自带等宽与次要色，这里只补粗细） */
+.route-name { font-weight: 600; }
+
+/* 演练剧本：编号列表，动作与「这时去观测页看什么」分两级 */
+.playbook {
+  margin: 2px 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.playbook li { font-size: 13px; line-height: 1.7; padding-left: 2px; }
+.playbook b { font-weight: 600; }
+.playbook .step-watch { color: var(--text-2); }
+
+/* 页底真实链路脚注 */
+.ops-footnote { margin-top: 14px; }

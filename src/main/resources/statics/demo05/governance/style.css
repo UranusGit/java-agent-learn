@@ -1,0 +1,28 @@
+/* ============================================================
+ * 治理页专属样式（公共类全部来自 ../shared/theme.css，这里只补页内私有件）
+ * ============================================================ */
+
+/* 配额耗尽：remaining=0 时账本数字标红 */
+.stat-value.danger { color: var(--danger); }
+
+/* 默认档行内表单：开关 + 配额输入框 + 保存按钮一行排开 */
+.policy-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.policy-word { color: var(--text-2); font-size: 13px; }
+.quota-input { width: 160px; flex: none; }
+
+/* 轻提示（保存成功）：占住最小宽度，出现/消失不推挤旁边控件 */
+.save-hint { color: var(--ok); font-size: 12px; min-width: 3em; }
+
+/* 覆盖表底部添加行 */
+.add-row { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.add-label { color: var(--text-2); font-size: 13px; }
+.add-select { width: 220px; flex: none; }
+
+/* 配额账本查询行 */
+.quota-bar { display: flex; align-items: center; gap: 10px; }
+.quota-select { width: 260px; flex: none; }
+.quota-caption { flex-basis: 100%; color: var(--text-2); font-size: 12px; }
+
+/* 用量统计图表区 */
+.chart-block { margin-top: 18px; }
+.chart-title { color: var(--text-2); font-size: 13px; }

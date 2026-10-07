@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>对话机器人平台 · 高可用演练</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+    <!-- 平台导航条：7 个页面共用这一段 DOM（子页在各自目录里复制，当前页标 active） -->
+    <nav class="rail">
+      <div class="rail-brand">05</div>
+      <a class="rail-item" href="../" title="对话">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="12" rx="3"/><path d="M8 20l3.5-3.5"/></svg>
+        <span>对话</span>
+      </a>
+      <a class="rail-item" href="../robots/" title="机器人管理">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4.5"/><circle cx="12" cy="3.5" r="1"/><circle cx="9" cy="13" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="13" r="1" fill="currentColor" stroke="none"/></svg>
+        <span>机器人</span>
+      </a>
+      <a class="rail-item" href="../models/" title="模型册子">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8.5 4.5L12 12 3.5 7.5 12 3z"/><path d="M3.5 12l8.5 4.5 8.5-4.5"/><path d="M3.5 16.5L12 21l8.5-4.5"/></svg>
+        <span>模型</span>
+      </a>
+      <a class="rail-item" href="../governance/" title="机器人治理与用量">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 2.8v5.4c0 4.6-3.2 7.8-7.5 9.3-4.3-1.5-7.5-4.7-7.5-9.3V5.8L12 3z"/><path d="M9 12l2 2 4-4.5"/></svg>
+        <span>治理</span>
+      </a>
+      <a class="rail-item" href="../tools/" title="工具仓库">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        <span>工具</span>
+      </a>
+      <a class="rail-item" href="../observe/" title="观测与成本">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 20.5h17"/><path d="M7 20.5V13"/><path d="M12 20.5V6.5"/><path d="M17 20.5V10"/></svg>
+        <span>观测</span>
+      </a>
+      <a class="rail-item active" href="../ops/" title="高可用演练">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5L4.5 13.5H11l-1 8 8.5-11H12l1-8z"/></svg>
+        <span>演练</span>
+      </a>
+      <span class="rail-mock">MOCK</span>
+    </nav>
+
+    <main class="page-main">
+      <div class="page-top">
+        <span class="page-title">高可用演练</span>
+        <span class="page-sub">熔断三态与故障注入——对上游模型注入故障，观察网关降级与熔断自愈</span>
+      </div>
+
+      <!-- 卡片一：路由健康（熔断三态表） -->
+      <section class="card">
+        <h2 class="card-title">路由健康</h2>
+        <table class="table">
+          <thead>
+            <tr><th>路由（模型）</th><th>熔断状态</th><th>说明</th></tr>
+          </thead>
+          <tbody id="route-tbody"></tbody>
+        </table>
+        <!-- 熔断参数三条来自 mock 数据集（api 层无对应端点，仅作说明展示） -->
+        <div class="ops-params">
+          <span id="params-line" class="page-sub"></span>
+          <button id="btn-refresh-routes" class="btn btn-sm">刷新</button>
+        </div>
+      </section>
+
+      <!-- 卡片二：故障注入演练台 -->
+      <section class="card">
+        <h2 class="card-title">故障注入演练台</h2>
+        <div class="field">
+          <label>目标模型</label>
+          <div class="field-body">
+            <select id="fault-target" class="select"></select>
+          </div>
+        </div>
+        <div class="field">
+          <label>故障效果</label>
+          <div class="field-body">
+            <select id="fault-effect" class="select">
+              <option value="FORCED_5XX">FORCED_5XX · 强制上游返回 5xx</option>
+              <option value="DELAY_2S">DELAY_2S · 延迟 2 秒</option>
+            </select>
+          </div>
+        </div>
+        <div class="ops-actions">
+          <button id="btn-inject" class="btn btn-primary">注入</button>
+          <button id="btn-clear" class="btn-danger-ghost">清除</button>
+        </div>
+        <div class="fault-now">
+          <span class="fault-now-label">当前注入</span>
+          <span id="fault-badge"></span>
+          <span id="fault-note" class="page-sub"></span>
+        </div>
+      </section>
+
+      <!-- 卡片三：演练剧本（五步走完熔断三态一轮循环） -->
+      <section class="card">
+        <h2 class="card-title">演练剧本 <span class="page-sub">mock 轨下三态为静态快照，以下按真实链路的节奏走一遍</span></h2>
+        <ol class="playbook" id="playbook"></ol>
+      </section>
+
+      <p class="page-sub ops-footnote">真实链路对应 GET /demo05/gateway/health/routes 与 POST/DELETE /demo05/ops/fault/{target}（当前为 mock）</p>
+    </main>
+  </div>
+
+  <script src="../shared/mock.js"></script>
+  <script src="../shared/api.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

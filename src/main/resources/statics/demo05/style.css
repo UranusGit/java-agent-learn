@@ -30,7 +30,18 @@ body {
 .layout {
   display: flex;
   height: 100vh;
+  flex: 1;        /* 弹性子项默认不撑满（grow=0），必须显式 grow 才能占满 rail 右侧剩余宽度 */
+  min-width: 0;   /* 主区可收缩 */
 }
+
+/* 侧栏「管理机器人 →」链接 */
+.side-link {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 0 8px;
+  text-decoration: none;
+}
+.side-link:hover { text-decoration: underline; }
 
 /* ============ 左侧栏 ============ */
 .sidebar {
@@ -342,9 +353,8 @@ body {
 .settings-mask.hidden { display: none; }
 
 .settings-modal {
-  width: 1640px;
-  max-width: calc(100vw - 64px);
-  height: 744px;
+  width: min(720px, calc(100vw - 64px));   /* 机器人管理移独立页后只剩常规设置，弹窗随内容收紧 */
+  height: auto;
   max-height: calc(100vh - 64px);
   background: var(--white);
   border-radius: var(--radius-l);

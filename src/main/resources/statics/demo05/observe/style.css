@@ -1,0 +1,64 @@
+/* ============================================================
+ * 观测与成本页专属样式（公共控件全部在 ../shared/theme.css）
+ * ============================================================ */
+
+/* mono 在表格外的复用：theme.css 的 .mono 只作用于 .table 内，
+ * 本页链路卡（traceId / span 名）在表格外也要等宽字体 */
+.mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+
+/* ---------- 降级候选链：节点 → 箭头 → 节点 的一行视觉链 ---------- */
+.chain {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 2px 0 14px;   /* 与下方三条 .kv 规则说明拉开一档间距 */
+}
+.chain-node {
+  border: 1px solid var(--border);
+  background: var(--bg-main);
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+}
+/* 链尾「502 兜底穷尽」：虚线 + 危险色底，
+ * 视觉上与前面两环"真实模型"区分——它不是可路由的模型，是穷尽出口 */
+.chain-node-tail {
+  border-style: dashed;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-family: var(--sans);
+  font-size: 13px;
+}
+.chain-arrow { color: var(--text-2); font-size: 15px; user-select: none; }
+
+/* ---------- 一次调用的链路：span 三列行（名称 / 耗时 / 说明） ---------- */
+/* 与 .kv 同节奏（同 padding、同虚线分隔），但三列布局而非 k-v 两列 */
+.span-row {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 13px;
+}
+.span-row:last-child { border-bottom: none; }
+.span-name {
+  flex: none;
+  width: 320px;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+}
+.span-took {
+  flex: none;
+  width: 84px;
+  text-align: right;
+  color: var(--text-2);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+}
+.span-note { flex: 1; min-width: 0; color: var(--text-2); }
+
+/* 链路卡底部三跳说明行：与 span 行拉开一档间距 */
+.trace-explain { margin-top: 12px; }

@@ -4,70 +4,99 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>对话机器人平台</title>
+  <link rel="stylesheet" href="shared/theme.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="layout">
-    <!-- 左侧栏：机器人选择 + 会话列表 + 新建会话 -->
-    <aside class="sidebar">
-      <div class="brand">
-        <span class="brand-name">机器人平台</span>
-      </div>
+  <div class="shell">
+    <!-- 平台导航条：7 个页面共用这一段 DOM（子页在各自目录里复制，当前页标 active） -->
+    <nav class="rail">
+      <div class="rail-brand">05</div>
+      <a class="rail-item active" href="./" title="对话">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="12" rx="3"/><path d="M8 20l3.5-3.5"/></svg>
+        <span>对话</span>
+      </a>
+      <a class="rail-item" href="robots/" title="机器人管理">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4.5"/><circle cx="12" cy="3.5" r="1"/><circle cx="9" cy="13" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="13" r="1" fill="currentColor" stroke="none"/></svg>
+        <span>机器人</span>
+      </a>
+      <a class="rail-item" href="models/" title="模型册子">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8.5 4.5L12 12 3.5 7.5 12 3z"/><path d="M3.5 12l8.5 4.5 8.5-4.5"/><path d="M3.5 16.5L12 21l8.5-4.5"/></svg>
+        <span>模型</span>
+      </a>
+      <a class="rail-item" href="governance/" title="机器人治理与用量">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 2.8v5.4c0 4.6-3.2 7.8-7.5 9.3-4.3-1.5-7.5-4.7-7.5-9.3V5.8L12 3z"/><path d="M9 12l2 2 4-4.5"/></svg>
+        <span>治理</span>
+      </a>
+      <a class="rail-item" href="tools/" title="工具仓库">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        <span>工具</span>
+      </a>
+      <a class="rail-item" href="observe/" title="观测与成本">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 20.5h17"/><path d="M7 20.5V13"/><path d="M12 20.5V6.5"/><path d="M17 20.5V10"/></svg>
+        <span>观测</span>
+      </a>
+      <a class="rail-item" href="ops/" title="高可用演练">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5L4.5 13.5H11l-1 8 8.5-11H12l1-8z"/></svg>
+        <span>演练</span>
+      </a>
+      <span class="rail-mock">MOCK</span>
+    </nav>
 
-      <button id="btn-new-session" class="btn-new">＋ 新建会话</button>
+    <div class="layout">
+      <!-- 左侧栏：机器人选择 + 会话列表 + 新建会话 -->
+      <aside class="sidebar">
+        <button id="btn-new-session" class="btn-new">＋ 新建会话</button>
 
-      <div class="side-section">
-        <div class="side-label">机器人</div>
-        <select id="robot-select" class="robot-select"></select>
-      </div>
+        <div class="side-section">
+          <div class="side-label">机器人</div>
+          <select id="robot-select" class="robot-select"></select>
+          <a class="side-link" href="robots/">管理机器人 →</a>
+        </div>
 
-      <div class="side-section side-section-grow">
-        <div class="side-label">会话列表</div>
-        <div id="session-list" class="session-list"></div>
-      </div>
-    </aside>
+        <div class="side-section side-section-grow">
+          <div class="side-label">会话列表</div>
+          <div id="session-list" class="session-list"></div>
+        </div>
+      </aside>
 
-    <!-- 主区：消息流 -->
-    <main class="main">
-      <header class="main-header">
-        <span id="header-robot-name" class="header-robot-name"></span>
-        <button id="btn-settings" class="btn-settings" title="设置">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3.2"/>
-            <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51.95z"/>
-          </svg>
-        </button>
-      </header>
+      <!-- 主区：消息流 -->
+      <main class="main">
+        <header class="main-header">
+          <span id="header-robot-name" class="header-robot-name"></span>
+          <button id="btn-settings" class="btn-settings" title="设置">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3.2"/>
+              <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51.95z"/>
+            </svg>
+          </button>
+        </header>
 
-      <div id="chat-scroll" class="chat-scroll">
-        <div id="chat-list" class="chat-list">
-          <div class="welcome">
-            <h1 class="welcome-title">有什么可以帮你？</h1>
-            <p class="welcome-sub">在「设置 → 机器人管理」创建机器人并选择，输入消息开始对话</p>
+        <div id="chat-scroll" class="chat-scroll">
+          <div id="chat-list" class="chat-list"></div>
+        </div>
+
+        <!-- 输入区 -->
+        <div class="input-wrap">
+          <div class="input-box">
+            <textarea id="chat-input" rows="1" placeholder="给机器人发送消息…（Enter 发送，Shift+Enter 换行）"></textarea>
+            <button id="btn-send" class="btn-send" title="发送">↑</button>
           </div>
+          <div class="input-hint">内容由 AI 生成，请仔细甄别</div>
         </div>
-      </div>
-
-      <!-- 输入区 -->
-      <div class="input-wrap">
-        <div class="input-box">
-          <textarea id="chat-input" rows="1" placeholder="给机器人发送消息…（Enter 发送，Shift+Enter 换行）"></textarea>
-          <button id="btn-send" class="btn-send" title="发送">↑</button>
-        </div>
-        <div class="input-hint">内容由 AI 生成，请仔细甄别</div>
-      </div>
-    </main>
+      </main>
+    </div>
   </div>
 
-  <!-- 设置弹窗：左侧导航由 app.js 按 SETTINGS_SECTIONS 动态生成 -->
+  <!-- 设置弹窗：机器人管理已移至独立页（左侧导航「机器人」），这里只留常规设置 -->
   <div id="settings-mask" class="settings-mask hidden">
     <div class="settings-modal">
-      <nav id="settings-nav" class="settings-tabs">
+      <nav class="settings-tabs">
+        <button class="settings-tab active">常规设置</button>
         <button id="btn-settings-close" class="settings-close" title="关闭">×</button>
       </nav>
 
-      <!-- 常规设置面板 -->
-      <div id="tab-general" class="settings-panel hidden">
+      <div class="settings-panel">
         <label class="setting-row">
           <span>回复时自动滚动到底部</span>
           <input type="checkbox" id="setting-autoscroll" checked>
@@ -81,16 +110,11 @@
           <button id="btn-clear-local" class="btn-danger-ghost">清空本地缓存</button>
         </div>
       </div>
-
-      <!-- 机器人管理面板：列表由 app.js 按 ROBOT_FIELDS 动态渲染 -->
-      <div id="tab-robots" class="settings-panel hidden">
-        <div id="robot-manage-list" class="robot-manage-list"></div>
-        <button id="btn-robot-add" class="btn-new">＋ 新建机器人</button>
-        <p id="robot-note" class="setting-note">机器人数据已对接服务端：列表分页拉取（GET /robots）、创建直接入库（POST /robot）；编辑/删除待后端开放端点后启用</p>
-      </div>
     </div>
   </div>
 
+  <script src="shared/mock.js"></script>
+  <script src="shared/api.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

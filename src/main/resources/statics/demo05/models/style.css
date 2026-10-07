@@ -1,0 +1,28 @@
+/* ============================================================
+ * 模型册子页专属样式：公共类（.rail/.card/.table/.field/...）在 ../shared/theme.css，
+ * 这里只放本页独有的少量规则
+ * ============================================================ */
+
+/* 返回条：表单视图顶部的返回入口（比 .btn 轻一档，纯导航角色不抢戏） */
+.btn-back {
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+  padding: 0 0 4px;
+}
+.btn-back:hover { text-decoration: underline; }
+
+/* 表单视图宽度收敛：上游地址是长串，撑满宽卡反而难扫读 */
+#view-box .field { max-width: 720px; }
+
+/* 声明名列：.mono 默认是暖灰小字，主键要压过地址列——加粗并提回主文字色 */
+.models-table .id-cell {
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* 停售行整行淡化：仍在册、但网关路由已把它过滤，视觉上退后一档 */
+.models-table tr.off td {
+  color: var(--text-2);
+}

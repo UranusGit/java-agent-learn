@@ -1,0 +1,21 @@
+/* ============================================================
+ * 机器人管理页专属样式：公共类（.card/.table/.field/.switch 等）在
+ * ../shared/theme.css，这里只补本页独有的少量规则
+ * ============================================================ */
+
+/* 返回条：表单/详情视图顶部的「← 返回列表」 */
+.back-bar { display: flex; margin-top: 2px; }
+
+/* 名称列：名字 + 「预置」徽标同行，不换行防挤 */
+.name-cell { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+
+/* 工具多选组：一行一个工具（checkbox + 名称 + 短描述），整行可点 */
+.tool-row { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; font-size: 13px; cursor: pointer; }
+.tool-row .tool-desc { color: var(--text-2); font-size: 12px; }
+.tool-row.tool-off { opacity: .45; cursor: not-allowed; }   /* health 非 UP：禁用置灰 */
+
+/* 系统提示词是本页主输入，比公共 .textarea 的 88px 更高些 */
+#f-prompt { min-height: 130px; }
+
+/* 详情页 ID 用等宽字体（theme.css 的 .mono 只作用于表格内，这里补详情场景） */
+.kv .v.mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }

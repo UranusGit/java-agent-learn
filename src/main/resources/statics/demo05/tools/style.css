@@ -1,0 +1,117 @@
+/* ============================================================
+ * 工具仓库页专属样式 —— 公共控件全部来自 shared/theme.css，这里只补页内差异
+ * ============================================================ */
+
+/* ---------- 目录表 ---------- */
+/* 工具名列：在 .mono 基础上加重并回主色文字——名册主键要一眼可辨，不用次级灰 */
+.tool-name {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* ---------- Schema 弹窗 ---------- */
+/* JSON Schema 原文：12px 等宽 + pre-wrap，超长行断词不撑破弹窗 */
+.schema-pre {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  background: var(--bg-side);
+  border-radius: var(--radius-m);
+  padding: 12px 14px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ---------- 试运行弹窗 ---------- */
+/* 结果区标题与内容框：拿到响应才出现，避免空框先杵着误导“已有结果” */
+.exec-result-title {
+  color: var(--text-2);
+  font-size: 12px;
+  margin: 14px 0 6px;
+}
+.exec-result {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  background: var(--bg-main);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-m);
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+/* 执行失败时结果区标红（错误文案由 app.js 写入） */
+.exec-error {
+  color: var(--danger);
+  border-color: var(--danger-bg);
+}
+
+/* ---------- 白名单 tab ---------- */
+.wl-note { margin-bottom: 4px; }
+
+/* 勾选列表：label 整行可点，比光秃 checkbox 好点中 */
+.wl-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 6px;
+  border-bottom: 1px dashed var(--border);
+  cursor: pointer;
+  font-size: 13px;
+}
+.wl-item:last-child { border-bottom: none; }
+.wl-item:hover { background: var(--bg-main); }
+/* 勾选框跟主题主色（accent 赤陶橙），视觉统一 */
+.wl-item input { accent-color: var(--accent); }
+.wl-item .tool-name { flex: none; width: 120px; }
+.wl-desc {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 审计 tab ---------- */
+.audit-sub { margin-bottom: 12px; }
+.audit-filter { display: flex; gap: 8px; margin-bottom: 4px; }
+.audit-filter .input { width: 280px; }
+
+/* 耗时列：右对齐 + 等宽，数字纵向可直读比较 */
+.col-took, .took { text-align: right; }
+.took {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* 入参列：超长 JSON 单元格内省略，悬浮靠 title 看全文 */
+.cell-clip {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* ---------- 轻提示 ---------- */
+/* 保存成功等一闪而过的反馈：不打断操作（区别于 alert 的阻塞式提示） */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 48px;
+  transform: translateX(-50%);
+  background: var(--text);
+  color: #fff;
+  font-size: 13px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  z-index: 200;
+  box-shadow: 0 4px 16px rgba(31, 30, 29, .18);
+}
