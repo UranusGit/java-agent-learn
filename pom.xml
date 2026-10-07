@@ -49,6 +49,12 @@
             <artifactId>lombok</artifactId>
         </dependency>
 
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+            <!-- 版本由 Spring Boot 4.1.0 BOM 管理（3.2.4），无需显式写 version -->
+        </dependency>
+
         <!-- observation -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

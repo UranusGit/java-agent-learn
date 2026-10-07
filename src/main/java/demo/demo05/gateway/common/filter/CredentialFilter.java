@@ -25,8 +25,6 @@ public class CredentialFilter implements WebFilter {
         if (!"/demo05/gateway/chat/completions".equals(exchange.getRequest().getPath().toString())) {
             return chain.filter(exchange);
         }
-        exchange.getRequest().getHeaders().forEach((key, value) -> System.out.println(key + " : " + value));
-        System.out.println("exchange.getAttributes() = " + exchange.getAttributes());
         String token = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
 
         if (!StringUtils.hasLength(token)) {

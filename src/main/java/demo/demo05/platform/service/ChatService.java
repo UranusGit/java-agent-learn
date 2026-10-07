@@ -1,13 +1,15 @@
 package demo.demo05.platform.service;
 
+import demo.demo05.platform.common.config.ChatConfig;
 import demo.demo05.platform.common.content.content.KeyContent;
 import demo.demo05.platform.common.content.content.TimeContent;
-import demo.demo05.platform.common.content.content.TypeContent;
 import demo.demo05.platform.common.content.event.AgentEvent;
 import demo.demo05.platform.common.content.event.AssistantAgentEvent;
 import demo.demo05.platform.common.utils.IdUtils;
 import demo.demo05.platform.common.utils.RedisUtils;
+import demo.demo05.platform.common.utils.TokenCacheUtils;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
@@ -17,14 +19,16 @@ import java.time.Duration;
 
 @Service
 public class ChatService {
-    private final ChatClient client;
+    private final ChatConfig config;
     private final RedisUtils redis;
     private final TimeContent timeContent;
+    private final TokenCacheUtils tokenCache;
 
-    public ChatService(ChatClient client, RedisUtils redis, TimeContent timeContent, WebClient.Builder webClient) {
-        this.client = client;
+    public ChatService(ChatConfig config, RedisUtils redis, TimeContent timeContent, WebClient.Builder webClient, TokenCacheUtils tokenCache) {
+        this.config = config;
         this.redis = redis;
         this.timeContent = timeContent;
+        this.tokenCache = tokenCache;
     }
 
     public Mono<String> chat(String robotId, String sessionId, String message) {
@@ -32,18 +36,18 @@ public class ChatService {
         String key = KeyContent.getChunkKey(robotId, sessionId, runId);
 
         // 监听数据，直接往redis中记录
-        client.prompt()
-                .system(getSystem(robotId))
-                .user(message)
-                .stream()
-                .content()
-                .doOnNext(chunk -> redis.write(key, TypeContent.assistant.name(), chunk))
-                .doFinally(data -> {
-                    redis.writeEnd(key);
-                    redis.expire(key, 10); // 设置十分钟后过期，防止前端重连导致找不到结果
-                })
-                .timeout(Duration.ofMinutes(timeContent.getChatTimeout()))
-                .subscribe();
+//        config.prompt()
+//                .system(getSystem(robotId))
+//                .user(message)
+//                .stream()
+//                .content()
+//                .doOnNext(chunk -> redis.write(key, TypeContent.assistant.name(), chunk))
+//                .doFinally(data -> {
+//                    redis.writeEnd(key);
+//                    redis.expire(key, 10); // 设置十分钟后过期，防止前端重连导致找不到结果
+//                })
+//                .timeout(Duration.ofMinutes(timeContent.getChatTimeout()))
+//                .subscribe();
 
 
         return Mono.just(runId);
@@ -69,13 +73,17 @@ public class ChatService {
 
     public Flux<String> chat01(String robotId, String sessionId, String message) {
         // 监听数据，直接往redis中记录
-        return
-                client.prompt()
+        String tokenKey = KeyContent.getTokenKey(robotId, sessionId);
+        ChatClient client = config.chatClient(tokenKey);
+        return tokenCache.ensureToken(tokenKey)
+                .thenMany(client.prompt()
                         .system(getSystem(robotId))
                         .user(message)
+                        .options(OpenAiChatOptions.builder()
+                                .model("deepseek"))
                         .stream()
                         .content()
                         .doOnNext(System.out::println)
-                        .timeout(Duration.ofMinutes(timeContent.getChatTimeout()));
+                        .timeout(Duration.ofMinutes(timeContent.getChatTimeout())));
     }
 }

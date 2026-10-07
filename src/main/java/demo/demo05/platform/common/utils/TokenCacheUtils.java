@@ -6,15 +6,15 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public class TokenCacheUtils {
     private final RedisUtils redis;
     private final TimeContent timeContent;
     private final WebClient webClient;
-    private final Map<String, String> map = new HashMap<>();
+    private final Map<String, String> map = new ConcurrentHashMap<>();
 
     public TokenCacheUtils(RedisUtils redis, TimeContent timeContent, WebClient.Builder builder) {
         this.redis = redis;
@@ -34,10 +34,11 @@ public class TokenCacheUtils {
                 .bodyValue(new CreateCredentialReq("robotId", "sessionId", 100))
                 .retrieve()
                 .bodyToMono(String.class)
-                .flatMap(token -> Mono.fromRunnable(() -> setToken(key, token)));
+                .flatMap(token -> Mono.fromRunnable(()->setToken(key,token)));
     }
 
     public void setToken(String key, String value) {
+        map.put(key, value);
         redis.write(key, value, timeContent.getTokenCacheExpireTime());
     }
 }
