@@ -34,7 +34,7 @@ flowchart LR
     style AFTER fill:#e8f5e9
 ```
 
-**v3 的边界（做什么/不做什么）**：本篇网关做**路由、改写、转发、计量**四件事；不做**配额与启停**（04 篇运维平台）、不做**健康降级与容灾**（08 篇）、不做**对外鉴权**——学习态网关端点只接受本进程自环（生产态升级小节讲服务间认证的选项）。
+**v3 的边界（做什么/不做什么）**：本篇网关做**路由、改写、转发、计量**四件事；不做**配额与启停**（04 篇运维平台）、不做**健康降级与容灾**（08 篇）、不做**对外鉴权**——学习态网关端点只接受本进程自环（**§4 生产态升级小节**讲服务间认证的选项与证书语义）。
 
 ### 1.4 本篇接口与数据流转全景（开工前先扫一眼）
 
@@ -796,7 +796,56 @@ curl -s "localhost:8081/actuator/metrics/llm.gateway.tokens?tag=kind:completion"
 
 失败排查：requests 有值但 tokens 为 0 → 上游没回 usage 尾帧（DeepSeek 需请求带 `stream_options.include_usage`——Spring AI 的 OpenAI 适配层默认开启；若你显式关过 `streamUsage`，把它恢复为 true）；robot 标签全是 unknown → `X-Robot-Id` 头没通（ChatService 的 `customHeaders` 段漏抄）。
 
-## 4. 验收标准（v3 收口）
+## 4. 生产态升级：服务间认证与证书语义（先立认知，本篇不落码）
+
+> v3 的网关端点当前"裸奔"（§1 边界）。但服务间认证不是 v3 之后随手补的事——**凭证的几条硬语义必须在写第一行认证代码之前想清楚**，否则会掉进"每请求换证书"的坑。以下结论全部经本地 jar `javap` + 假网关端到端实验实证（2026-10-07，沉淀于 `scripts/api-baseline-spring-ai-2.0.0.md`；对应裁定 = [12-ADR架构决策记录] ADR-020）。
+
+### 4.1 双通道：内部走共享密钥，外部走短期证书
+
+生产态的网关面前站着两类调用方，凭证形态应当分开：
+
+| 调用方 | 凭证 | 为什么 |
+|--------|------|--------|
+| platform → gateway（内部服务间） | 静态共享密钥（`demo05.gateway.internal-key`，yaml 注入两端） | 内部调用方是可信服务：密钥不过期、零续期、零额外 HTTP 跳；步骤 1 业务侧的 `dummy-not-used` 届时换成同源注入的真密钥 |
+| 浏览器等外部访问者 → gateway | 短期 JWT（15 分钟，claim 带 robotId/sessionId，由 `/credential` 端点签发） | 外部匿名不可信：短时效压住滥用窗口，claim 供网关还原"哪台机器人在对话" |
+
+**为什么 platform 不走"每请求一张证书"**（实证判据三条，判据一附官方正道）：
+
+1. **客户端凭证默认在 `build()` 一次性固化**——`apiKey` 只被 `OpenAiChatModel.Builder.build()` 读取（options 的 `getApiKey()` 返回 String，源码唯一消费点在 build）。**但官方留了动态凭证钩子**：`.credential(BearerTokenCredential.create(Supplier))` 每次请求求值（端到端实测：单例 ChatClient 两次调用，Supplier 被调 2 次，`Authorization` 逐请求轮换为 `Bearer rotating-1`/`rotating-2`）——单例 + 滚动证书的正道是这个钩子，不是重建客户端。
+2. **启动自环必拒**——ChatClient Bean 创建于上下文刷新期，此刻 Netty 还没监听 8081，"启动时预取一张证书"必然 connection refused（凭证钩子把取值推迟到请求期，此坑随之消解）。
+3. **每请求重建客户端是反模式**——为换证书而每请求 `new OpenAiChatModel(...)`（每次两个 OkHttp 客户端 + 连接池）没有对手方收益：**Spring AI 的设计预期就是单例**，工具、记忆、advisor 的惯用法全部建立在单例上；要动态凭证，用判据 1 的钩子。
+
+归因因此**不走证书 claim，走步骤 5 的 `X-Robot-Id` 请求级头**（ADR-009）：`customHeaders` 经每次请求的参数构建器附加（`OpenAiChatModel.java:815`，per-call merged options → `putAdditionalHeader`），端到端实测随请求进网关、且网关不把它转发给上游供应商——归因元数据不出内网。
+
+### 4.2 证书的三条硬语义（外部 JWT 通道，落码前必读）
+
+1. **验签只发生在连接建立时，不在流中**——`WebFilter` 每个 HTTP 请求跑一次验签，SSE 建立后不再逐帧验证。**证书在长连接中途过期，已建立的流不受影响**；下一次请求才会被拒。
+2. **401 重取是客户端的事**——前端收到 401 → 调 `/credential` 换新证书 → 重试。为此网关必须把验证失败**统一映射为 401**（`ResponseStatusException(HttpStatus.UNAUTHORIZED)`），且 `onErrorResume` 要挂在验签链之后接住**全部**异常——只接 `SecurityException` 不够：`BadJwtException` 不是它的子类，实测漏过变 500。
+3. **`JwtDecoder` 不剥 `Bearer ` 前缀**——把整个 `Authorization` 头传给 `decoder.decode()` 必抛 `BadJwtException`（假网关实验实证：`Invalid unsecured/JWS/JWE header: Invalid JSON object`）。剥壳写成**兼容式**：`header.startsWith("Bearer ") ? header.substring(7) : header`——裸 token 与标准头两种调用都吃，客户端加不加前缀网关都不用改。
+
+### 4.3 双通道判定的最小形态（生产态参考——学习态不落，零提前）
+
+`demo/demo05/gateway/common/filter/CredentialFilter.java`（生产态形态示意，落码时机 = 对外暴露端点或 08 篇容灾）：
+
+```java
+// 双通道判定核心（省略类壳与构造注入）：
+String token = header.startsWith("Bearer ") ? header.substring(7) : header;   // 兼容式剥壳（4.2 条 3）
+if (internalKey.equals(token)) {
+    return chain.filter(exchange);            // 内部通道：可信服务密钥直接放行，无过期语义
+}
+return credentialService.verify(token)        // 外部通道：短期 JWT 验签（连接建立时执行一次）
+        .flatMap(jwt -> {
+            // claim 还原 robotId/sessionId 挂进 exchange attributes——网关侧身份的唯一来源
+            exchange.getAttributes().put("sessionId", jwt.getClaim("robotId") + ":" + jwt.getClaim("sessionId"));
+            return chain.filter(exchange);
+        })
+        // 验签失败统一 401（4.2 条 2）——接全部异常，BadJwtException 不漏成 500
+        .onErrorResume(e -> Mono.error(new ResponseStatusException(HttpStatus.UNAUTHORIZED, "证书校验不通过")));
+```
+
+**一问自查**：platform 为什么不做"每请求一张证书"？归因为什么走请求级头不走证书 claim？（答不上 → §4.1 三条判据：固化/自环拒/反模式；归因走 `customHeaders` 每请求附头，与供应商零泄漏。）
+
+## 5. 验收标准（v3 收口）
 
 | # | 验收项 | 量化标准 | 验证方式 |
 |---|--------|---------|---------|
@@ -806,7 +855,7 @@ curl -s "localhost:8081/actuator/metrics/llm.gateway.tokens?tag=kind:completion"
 | 4 | token 计量 | llm.gateway.tokens（prompt/completion 两 kind）COUNT > 0 | 步骤 6 actuator |
 | 5 | 透传零损 | SSE 帧序与 v2 完全一致（user→assistant…→notify/END） | 步骤 2/5 冒烟 |
 
-## 5. v3 的痛点（演进的真实驱动力）
+## 6. v3 的痛点（演进的真实驱动力）
 
 | 痛点 | 现场 | 逼出哪一篇 |
 |------|------|----------|
@@ -815,7 +864,7 @@ curl -s "localhost:8081/actuator/metrics/llm.gateway.tokens?tag=kind:completion"
 | 统计无归因聚合 | 指标按标签散着，"每台机器人花了多少"要人肉加总 | 04 篇：StatsController |
 | 单上游无降级 | DeepSeek 抖一下，全平台跟着抖 | 08 篇：健康感知候选链 |
 
-## 6. 合上书之前
+## 7. 合上书之前
 
 **一句话收束**：v3 把"每个调用都散着出去"收成"一个门里进出"——门上装了两样东西：**路牌**（model 声明落地为路由）和**账本**（机器人×模型的每一次计数）。治理的大门还没装（04 篇），但门框已经立好了。
 
@@ -825,10 +874,12 @@ curl -s "localhost:8081/actuator/metrics/llm.gateway.tokens?tag=kind:completion"
 2. robotId 为什么走请求头不走请求体？（→ 步骤 5：归因元数据不是对话内容，进 body 会污染发给模型的消息）
 3. 计量为什么"窥探"而不是"截流解析"？（→ 步骤 6：DataBuffer 引用计数，read 会吃掉下游的字节；计量绝不能断流）
 4. 未知模型为什么 400 而不是兜底默认模型？（→ 步骤 3：静默默认会把账记到错的模型头上）
-5. v3 留给 04 篇的三个口子在哪？（→ §5：静态路由表、无闸门、统计散标签）
+5. v3 留给 04 篇的三个口子在哪？（→ §6：静态路由表、无闸门、统计散标签）
+6. platform 为什么不做"每请求一张证书"，归因为什么走请求级头不走证书 claim？（→ §4.1：凭证 build() 固化换不了、每请求重建违反单例预期；归因走 customHeaders 每请求附头，与供应商零泄漏）
 
 **下一钩子**：门框立好，治理登场。04 篇开场就是 v4 四问——模型注册表怎么让"创建机器人选模型"变成下拉框，RobotPolicy 怎么给每台机器人装上启停与配额两道闸，统计怎么从散标签变成一张运维总览。
 
 ## 变更史
 
+- 2026-10-07 **实证回写**：新增 §4「生产态升级：服务间认证与证书语义」（原 §1 边界悬空引用的"生产态升级小节"就此落地）——双通道判定（内部共享密钥/外部短期 JWT，ADR-020 预录）+ 证书三条硬语义（验签只在连接建立、401 统一映射、Bearer 兼容式剥壳）+ "每请求换证书"三条反模式判据（凭证 build() 固化/启动自环必拒/重建违反单例预期），全部经 javap + 假网关端到端实验实证；§5-§7 顺延重排。同批次：04/05 篇 `WebClientAdapter.forClient` → `create()`（Spring 7.0.8 改名实证）。
 - 2026-10-05 **场景整体重写**：v3 语义从"凭证验签+线卡路由"改为"模型声明路由 + 机器人归因计量"（无用户体系，JWT 凭证域随多租户语义删除——生产态升级小节留服务间认证议题）；路由主语 lineId→model 声明（ADR-003）；归因通道用 `OpenAiChatOptions.customHeaders`（2.0.0 javap 实证）替代旧 JWT 凭证还原线名；透传/改写/usage 窥探形态承旧 02 篇已实证代码；actuator 与网关配置段两段式拆分（业务假 Key/网关真 Key）。

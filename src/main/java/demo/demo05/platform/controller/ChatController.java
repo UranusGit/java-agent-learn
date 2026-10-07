@@ -22,6 +22,11 @@ public class ChatController {
         return service.chat(req.robotId(), req.sessionId(), req.message());
     }
 
+    @PostMapping("/chat01")
+    public Flux<String> chat01(@RequestBody ChatReq req) {
+        return service.chat01(req.robotId(), req.sessionId(), req.message());
+    }
+
     /**
      * 开始进行监听
      */

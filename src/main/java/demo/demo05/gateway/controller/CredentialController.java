@@ -26,13 +26,13 @@ public class CredentialController {
      */
     @PostMapping("/credential")
     public Mono<ResponseEntity<String>> credential(@RequestBody CreateCredentialReq req) {
-        return Mono.just(ResponseEntity.ok(service.getCredential(req.robotId(), req.sessionId())));
+        return Mono.just(ResponseEntity.ok(service.getCredential(req.robotId(), req.sessionId(), req.expireTime())));
     }
 
     /**
      * 用户进行对话
      */
-    @PostMapping("/chat/completion")
+    @PostMapping("/chat/completions")
     public Mono<ResponseEntity<Flux<DataBuffer>>> chat(@RequestAttribute("sessionId") String sessionId, @RequestBody String body) {
         return service.chat(sessionId, body);
     }

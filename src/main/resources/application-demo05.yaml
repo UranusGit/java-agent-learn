@@ -39,3 +39,7 @@ management:
 jwt:
   credential:
     secret: ${GATEWAY_CREDENTIAL_SECRET}
+
+platform:
+  chat:
+    timeout: 30 # 单位是分钟

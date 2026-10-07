@@ -32,8 +32,6 @@ public class CredentialService {
     }};
 
     public CredentialService(@Value("${jwt.credential.secret}") String secret, WebClient.Builder builder) {
-
-
         this.key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
         this.client = builder.build();
     }
@@ -41,7 +39,7 @@ public class CredentialService {
     /**
      * 获取短期证书
      */
-    public String getCredential(String robotId, String sessionId) {
+    public String getCredential(String robotId, String sessionId, int expireTime) {
         NimbusJwtEncoder encoder = NimbusJwtEncoder.withSecretKey(key)
                 .algorithm(MacAlgorithm.HS256)
                 .build();
@@ -49,7 +47,7 @@ public class CredentialService {
         JwtClaimsSet claim = JwtClaimsSet.builder()
                 .id(IdUtils.createId())
                 .issuedAt(now)
-                .expiresAt(now.plus(Duration.ofMinutes(15)))
+                .expiresAt(now.plus(Duration.ofMinutes(expireTime)))
                 .claims(map -> map.putAll(Map.of("robotId", robotId, "sessionId", sessionId)))
                 .build();
         return encoder.encode(JwtEncoderParameters.from(claim)).getTokenValue();

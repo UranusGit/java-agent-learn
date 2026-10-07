@@ -11,6 +11,7 @@ import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.Map;
@@ -41,6 +42,11 @@ public class RedisUtils {
                 .subscribe();
     }
 
+    public void write(String key, String value, int expireTime) {
+        redis.opsForValue().set(key, value, Duration.ofMinutes(expireTime))
+                .subscribe();
+    }
+
     /**
      * 开始监听redis中的消息
      */
@@ -50,6 +56,10 @@ public class RedisUtils {
                 .map(chunk -> getAgentEvent(chunk.getId().getValue(), (String) chunk.getValue().get("type"), (String) chunk.getValue().get("data")))
                 .takeUntil(chunk -> KeyContent.getEnd().equals(chunk.data()))
                 .filter(chunk -> !KeyContent.getEnd().equals(chunk.data()));
+    }
+
+    public Mono<String> get(String key) {
+        return redis.opsForValue().get(key);
     }
 
     public AgentEvent getAgentEvent(String id, String type, String data) {

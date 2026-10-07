@@ -21,14 +21,19 @@ public class CredentialFilter implements WebFilter {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
-        if (!"/demo05/gateway/chat/completion".equals(exchange.getRequest().getPath().toString())) {
+        System.out.println("exchange.getRequest().getURI() = " + exchange.getRequest().getURI());
+        if (!"/demo05/gateway/chat/completions".equals(exchange.getRequest().getPath().toString())) {
             return chain.filter(exchange);
         }
+        exchange.getRequest().getHeaders().forEach((key, value) -> System.out.println(key + " : " + value));
+        System.out.println("exchange.getAttributes() = " + exchange.getAttributes());
         String token = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
 
         if (!StringUtils.hasLength(token)) {
             return Mono.error(new SecurityException("证书不存在"));
         }
+
+        token = token.replace("Bearer ", "");
 
         return credential.verify(token)
                 .onErrorResume(SecurityException.class, error -> Mono.error(new SecurityException("证书校验不通过")))
