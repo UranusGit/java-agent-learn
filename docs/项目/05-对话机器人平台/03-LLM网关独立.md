@@ -90,6 +90,7 @@ flowchart TB
     GWS -.->|"计数落点"| ACT
     MR ~~~ UM
     RTE ~~~ CTX
+    ACT --> ENDD
 ```
 
 **图 ③ 单次请求全流程数据图**（拿预置旅游助手的一次对话走全程；上段装配期一次性、下段运行期每轮一次）：
@@ -101,7 +102,7 @@ flowchart TB
         A1["⚙ 自动配置<br/>按 yaml 建 OpenAiChatModel<br/>base-url = localhost:8081/demo05/gateway（自环）"]
         A2["✍ RobotStore<br/>preset-travel.model = deepseek-chat"]
     end
-    CUR(["起点 · 终端<br/>curl -N -X POST localhost:8081/demo05/chat<br/>-d '{"robotId":"preset-travel","sessionId":"s1","message":"你好"}'"])
+    CUR(["起点 · 终端<br/>curl -N -X POST localhost:8081/demo05/chat<br/>-d '{“robotId”:“preset-travel”,“sessionId”:“s1”,“message”:“你好”}'"])
     C1["① ✍ ChatService<br/>robot=preset-travel → options<br/>model=deepseek-chat + X-Robot-Id: preset-travel"]
     C2["② ⚙ OpenAI SDK<br/>拼 OpenAI 兼容 JSON<br/>POST localhost:8081/demo05/gateway/chat/completions"]
     C3["③ ✍ LlmGatewayService<br/>proxy：ModelResolver.resolve('deepseek-chat')<br/>→ Route(chatUrl=api.deepseek.com/v1/chat/completions, upstreamModel=deepseek-chat)"]

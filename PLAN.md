@@ -166,6 +166,10 @@ graph TB
 # ★ 项目05大改造：用户自定义机器人平台（2026-10-05 立项，当前活跃任务）
 
 > **任务（已完成）**：项目 05 场景整体重写——从「预置助手线卡」改为「**用户自定义机器人平台**」。任何访问者可匿名创建/管理机器人（**不做用户管理、不做多租户**）；运维平台（controlplane）可设配额/启停并可查剩余配额。**全部 15 篇推倒重写为 14 篇**（旧 07 灰度按 userId 分桶冻结不删、旧 11 API 市场随无用户体系删除、旧 06 多助手隔离被机器人资产篇吸收）。
+> **2026-10-08 双改造（已完成）**：用户裁定两项架构升级，已落入 05 项目全部相关篇目——
+> ① **toolhub 多源接入**（05 篇重写 5 步→8 步）：五源一门——local（@Tool 内嵌）/ jar（URLClassLoader 插件，可选实操）/ http（注册制 executeUrl）/ mcp（`spring-ai-starter-mcp-client-webflux`，全 API javap 实证，源级失败隔离）/ script（登记制+安全三边界）；`ToolSourceExecutor` 策略分派（回调式 local/jar/mcp 共仓 vs 委托式 http/script）；审计加 source 归因（06 篇联动）；13 篇 MCP 演进方向改写为"服务端反向暴露"（客户端一半已落地）。
+> ② **controlplane 配置同步改长轮询**（04 篇新增步骤 8）：版本锚 bump 收口 + snapshot/watch 端点对 + gateway/platform 各自快照与长轮询循环（Nacos/Apollo 模式）；**判据=写频率**——配置（册子/治理/白名单）走快照毫秒级推送、余额永远实时（gate 合并判定拆层：enabled 快照 0 跳 + has-quota 实时探针）；每请求控制面跳数 3→2；platform 创建校验保留实时查（低频不快照化）；07 篇候选链改读快照、10 篇"30s 缓存"补丁废止。
+> **联动面**：00（术语/timeline/三图/目录树/ADR 预录/时间表）、04、05、06、07、09（14 组端点/总览三图/模块树）、10、12（**ADR 总账 20→22 条**：ADR-021 配置快照、ADR-022 多源接入）、13、**CLAUDE.md MCP 铁律修订**（实证推翻"无 spring-ai-starter-mcp-client-webflux"——BOM 2.0.0 实证存在，jar 已下载本地仓库）。终验：md-structure 14 文件 0 发现 / mermaid 全 0。
 > **2026-10-07 实证回写（已完成）**：demo05 实码侧的手动装配排查产出三类实证，回写文档——① **04/05 篇**三处 `WebClientAdapter.forClient` 修正为 `create()`（Spring 7.0.8 改名）；② **03 篇**新增 §4「生产态升级：服务间认证与证书语义」（双通道判定 + 证书三条硬语义 + "每请求换证书"反模式三判据；§5-§7 顺延），**12 篇**补录 ADR-020（生产态预录）；③ 新建 `scripts/api-baseline-spring-ai-2.0.0.md` 为 OpenAI 模块/声明式客户端 API 地面真值，CLAUDE.md API 铁律同步一条。
 > **已定稿的架构裁定（不再询问用户）**：
 > 1. 四模块边界不变：platform（对话编排+机器人 CRUD+会话）/ gateway（模型唯一出口）/ toolhub（工具注册+执行收口）/ controlplane（治理+统计）。

@@ -85,7 +85,7 @@ flowchart TB
     G["🔌 ChatClient<br/>prompt().system(人设).advisors(记忆).user(话).stream()<br/>→ Flux⟨String⟩"]
     L["⚙ DeepSeek<br/>出主意，按 token 计费——v1 还没记账"]
     W["⚙ WebFlux<br/>按 ServerSentEvent 自动写 text/event-stream"]
-    E(["终点 · 终端屏幕上的样子<br/>data:{"id":"…","type":"assistant","data":"你"} ← 逐帧<br/>data:{"id":"…","type":"notify","data":"##END##"} ← 收尾"])
+    E(["终点 · 终端屏幕上的样子<br/>data:{“id”:“…”,“type”:“assistant”,“data”:“你”} ← 逐帧<br/>data:{“id”:“…”,“type”:“notify”,“data”:“##END##”} ← 收尾"])
 
     U -->|"去 ⟶ JSON 请求体三字段<br/>回 ⟵ text/event-stream"| C
     C -->|"透传 ChatReq"| S
@@ -105,7 +105,7 @@ flowchart TB
 ```mermaid
 %%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "natural", "wrappingWidth": 320, "nodeSpacing": 14, "rankSpacing": 20}}}%%
 flowchart TB
-    CUR(["起点 · 终端<br/>curl -N -X POST localhost:8081/demo05/chat<br/>-H 'Content-Type: application/json'<br/>-d '{"robotId":"r-demo","sessionId":"s1","message":"你好，介绍一下你自己"}'"])
+    CUR(["起点 · 终端<br/>curl -N -X POST localhost:8081/demo05/chat<br/>-H 'Content-Type: application/json'<br/>-d '{“robotId”:“r-demo”,“sessionId”:“s1”,“message”:“你好，介绍一下你自己”}'"])
 
     C1["① ✍ ChatController<br/>chat(@RequestBody ChatReq)"]
     REQ["🟪 ChatReq<br/>record(robotId, sessionId, message)"]
@@ -119,14 +119,14 @@ flowchart TB
     EVT["🟪 AgentEvent 族（接口 + 三个 record）<br/>UserAgentEvent · AssistantAgentEvent · NotifyAgentEvent"]
     WWW["⑦ ⚙ WebFlux<br/>按 ServerSentEvent 自动写 text/event-stream"]
 
-    ENDD(["终点 · 终端屏幕上的样子<br/>data:{"id":"…","type":"user","data":"你好，介绍一下你自己"}<br/>data:{"id":"…","type":"assistant","data":"你好！"} ← 逐帧<br/>data:{"id":"…","type":"notify","data":"##END##"} ← 收尾"])
+    ENDD(["终点 · 终端屏幕上的样子<br/>data:{“id”:“…”,“type”:“user”,“data”:“你好，介绍一下你自己”}<br/>data:{“id”:“…”,“type”:“assistant”,“data”:“你好！”} ← 逐帧<br/>data:{“id”:“…”,“type”:“notify”,“data”:“##END##”} ← 收尾"])
 
     CUR -->|"去 ⟶ HTTP 报文（JSON 文本，三对键值）"| C1
     C1 -. "Jackson 按 record 字段名反序列化" .-> REQ
     C1 <-->|"去 ⟶ 三个实参：r-demo / s1 / 你好，介绍一下你自己<br/>回 ⟵ Flux⟨ServerSentEvent⟨AgentEvent⟩⟩"| C2
     C2 ~~~ KEY
-    KEY -->|"robotId + \":\" + sessionId"| C3
-    SYS ~~~ C4
+    KEY -->|"robotId + \“:\” + sessionId"| C3
+    SYS -.-> C4
     C2 -->|"system(人设) + advisors(记忆)"| C4
     C4 <-->|"去 ⟶ 拼装请求 · 回 ⟵ 流式 token"| LLM
     C2 -->|"token 流 → 事件帧流"| MAP
