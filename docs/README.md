@@ -44,7 +44,8 @@ docs/
 │   ├── 23-SpringAI2-API基准/             # 3 篇：Advisor/ChatMemory、MCP、Tool/Observation 真实 API 对照（全体系 ground truth）
 │   ├── 24-开源代码深度分析/              # 38 篇（4 子夹）：deepseek-harness / codex-harness / claude-code源码架构 / 三大Harness综合对比
 │   ├── 25-Agent工程工具实战/             # 10 篇：ClaudeCode 双端实操——CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent
-│   └── 26-AgentScopeJava框架/            # 20 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成收官/企业级工业级进阶五篇（实证基线=本地 2.0.3 jar javap）
+│   ├── 26-AgentScopeJava框架/            # 20 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成收官/企业级工业级进阶五篇（实证基线=本地 2.0.3 jar javap）
+│   └── 27-LangChain4j框架/               # 16 篇：供应商中立框架从零到架构师——全景/上手/模型内核/声明式四件套/RAG两篇/接入三篇/Agentic两篇/治理收官（实证基线=本地 1.22.0+beta32 jar javap）
 │
 ├── 项目/                                ← 32 个互相独立的项目（00-31），按编号依次实战
 │   ├── 00-智能客服系统/                  # 内部从 00-需求分析 迭代到收官，编号即阅读顺序
