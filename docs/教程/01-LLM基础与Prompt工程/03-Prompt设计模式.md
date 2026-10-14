@@ -261,168 +261,24 @@ private String extractAndVote(List<String> answers) {
 
 ## 5. ReAct 模式（Reasoning + Acting）
 
-### 5.1 核心思想
+ReAct = 让模型交替进行**推理**（Thought）与**行动**（Action：工具调用），根据工具返回的 Observation（观察结果）继续推理，直到能给出 Final Answer。它是 Agent 执行循环的元模式，本篇作为 Prompt 设计视角只保留定位一句：**Prompt 设计者的 ReAct** = 用 System Prompt 约定推理格式骨架与工具使用纪律（模板见下面指针）；**框架的 ReAct** = Spring AI 2.0 的 `ToolCallingAdvisor` 自动跑循环，你只写工具与提示词。
 
-让模型交替进行**推理**和**行动**（工具调用），根据工具返回的结果继续推理。
+模式全量知识以正本为准，本篇不再重复：
 
-```mermaid
-sequenceDiagram
-    participant U as 用户
-    participant L as LLM
-    participant T as 工具
-
-    U->>L: "北京今天气温多少？"
-    L->>L: Thought: 我需要查天气
-    L->>T: Action: getWeather("北京")
-    T-->>L: Observation: 28°C, 晴
-    L->>L: Thought: 现在我可以回答了
-    L-->>U: "北京今天 28°C，晴天。"
-```
-
-### 5.2 Spring AI 中的 ReAct
-
-Spring AI 2.0 的 `ChatClient` + Tool Calling 天然支持 ReAct 模式：
-
-```java
-@Bean
-public ToolCallback weatherTool(WeatherService service) {
-    // 真实 API（javap 实证）：ToolCallback 是接口、无 builder()；函数式构建走 FunctionToolCallback.builder(name, fn)
-    return FunctionToolCallback.builder("getWeather",
-            (Map<String, Object> args) -> service.getWeather(args.get("city").toString()))
-        .description("查询指定城市的当前天气")
-        .inputSchema("""
-            {
-              "type": "object",
-              "properties": {
-                "city": {"type": "string", "description": "城市名"}
-              },
-              "required": ["city"]
-            }
-            """)
-        .build();
-}
-
-// 使用时，模型会自动进行 ReAct 推理
-String answer = chatClient.prompt()
-    .user("北京今天气温多少？应该穿什么？")
-    .tools(weatherTool, clothingAdviceTool)
-    .call()
-    .content();
-```
-
-这张表回答：`FunctionToolCallback` 四个静态工厂重载与 Builder 的全部配置方法——本节 Weather 工具用到的每个环节都能在表里对上（spring-ai-model 2.0.0 `javap` 实证）。
-
-静态工厂（按函数形态四选一）：
-
-| 工厂方法 | 函数形态 | 适用 |
-|----------|---------|------|
-| `builder(String name, Function<I, O>)` | 单参函数 | 常规工具（本节 `getWeather`） |
-| `builder(String name, BiFunction<I, ToolContext, O>)` | 双参函数 | 需要读 `ToolContext`（会话级上下文透传） |
-| `builder(String name, Consumer<I>)` | 消费者 | 无返回值的动作型工具 |
-| `builder(String name, Supplier<O>)` | 供给者 | 无入参的取数型工具 |
-
-Builder 配置方法：
-
-| 方法 | 参数类型 | 作用 |
-|------|---------|------|
-| `description(String)` | `String` | 工具描述——模型靠它决定何时调用，建议必填 |
-| `inputSchema(String)` | `String` | 显式给定 JSON Schema 字符串 |
-| `inputType(Type)` / `inputType(ParameterizedTypeReference<?>)` | 反射类型 | 以 Java 类型表达入参形态 |
-| `toolMetadata(ToolMetadata)` | — | 附加元数据 |
-| `toolCallResultConverter(ToolCallResultConverter)` | — | 自定义结果转换器 |
-| `build()` | — | 产出 `FunctionToolCallback<I, O>` |
-
-### 5.3 ReAct 的 Prompt 设计
-
-在 System Prompt 中明确 ReAct 的推理格式：
-
-```java
-String reactSystemPrompt = """
-    你是一个智能助手。面对问题，请按以下格式推理：
-
-    Thought: 分析当前情况，决定下一步
-    Action: 调用工具的名称
-    Action Input: 工具的输入参数（JSON 格式）
-    Observation: 工具返回的结果
-
-    （可以重复多次 Thought-Action-Observation）
-
-    Final Answer: 最终给用户的回答
-
-    规则：
-    - 每次只执行一个 Action
-    - 必须基于 Observation 推理
-    - 不确定时优先调用工具验证
-    """;
-```
+- 循环机制（Thought-Action-Observation 时序、终止条件）与 Spring AI 2.0 实现（`@Tool` 注解形态 / `FunctionToolCallback` 函数式形态的完整实证规格）→ [教程 00-Agent基础与核心/07-ReAct推理模式 §2-§3]（函数式注册另见 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §5.1]）
+- ReAct 的 Prompt 工程（通用工作原则模板、显式推理格式骨架、场景化模板）→ [教程 00-Agent基础与核心/07-ReAct推理模式 §4]
+- 循环深度与成本控制 → [教程 00-Agent基础与核心/07-ReAct推理模式 §5]；与 Plan-and-Execute 的选型对比 → [教程 00-Agent基础与核心/07-ReAct推理模式 §6] 与 [教程 00-Agent基础与核心/08-Plan-and-Execute模式 §5]
 
 
 ## 6. Plan-and-Execute（先规划后执行）
 
-### 6.1 与 ReAct 的区别
+Plan-and-Execute = 先让 LLM 生成完整步骤计划，再逐步（无依赖步骤可并行）执行，最后综合答案——与 ReAct"边推理边执行"的最大差异是**规划与执行物理分离**（ReAct 适合任务不确定、需要根据中间结果调整策略；Plan-and-Execute 适合任务结构清晰、步骤可并行、需要全局视角）。
 
-```mermaid
-graph TB
-    subgraph ReAct["ReAct（边推理边执行）"]
-        RQ["问题"] --> RT1["Thought 1"]
-        RT1 --> RA1["Action 1"]
-        RA1 --> RO1["Observation"]
-        RO1 --> RT2["Thought 2"]
-        RT2 --> RA2["Action 2"]
-        RA2 --> FINAL_R["最终答案"]
-    end
+模式全量知识以正本为准，本篇不再重复：
 
-    subgraph PE["Plan-and-Execute（先规划后执行）"]
-        PQ["问题"] --> PLAN["制定完整计划<br/>Step 1, 2, 3..."]
-        PLAN --> EX1["执行 Step 1"]
-        PLAN --> EX2["执行 Step 2"]
-        PLAN --> EX3["执行 Step 3"]
-        EX1 --> SYNTH["综合答案"]
-        EX2 --> SYNTH
-        EX3 --> SYNTH
-    end
-
-    style ReAct fill:#bbdefb
-    style PE fill:#c8e6c9
-```
-
-**适用场景**：
-- **ReAct**：任务不确定、需要根据中间结果调整策略。
-- **Plan-and-Execute**：任务结构清晰、步骤可并行、需要全局视角。
-
-### 6.2 Java 实现
-
-```java
-public Mono<String> planAndExecute(String task) {
-    // 阶段 1：Planner 生成计划
-    return chatClient.prompt()
-        .user("将以下任务分解为 3-7 个具体步骤：\n" + task)
-        .call()
-        .content()
-        .flatMap(plan -> {
-            List<String> steps = parseSteps(plan);
-
-            // 阶段 2：并行执行所有步骤
-            List<Mono<String>> executions = steps.stream()
-                .map(step -> chatClient.prompt()
-                    .user("执行步骤：" + step)
-                    .tools(toolCallbacks)
-                    .call()
-                    .content())
-                .toList();
-
-            // 阶段 3：综合
-            return Flux.merge(executions)
-                .collectList()
-                .flatMap(results -> chatClient.prompt()
-                    .user("基于以下步骤结果，给出最终答案：\n"
-                        + formatResults(steps, results)
-                        + "\n原任务：" + task)
-                    .call()
-                    .content());
-        });
-}
-```
+- 规划-执行分离架构与组件职责（Planner/Dispatcher/Executor/Validator）→ [教程 00-Agent基础与核心/08-Plan-and-Execute模式 §2]
+- 完整实现（结构化输出生成计划、Executor、编排器、Replan 机制）→ [教程 00-Agent基础与核心/08-Plan-and-Execute模式 §4]——响应式栈可用 `Flux.merge` 并行执行无依赖步骤（Reactor 操作符正本见 [教程 04-Reactor响应式实操]）
+- 与 ReAct 的深度对比与选型（执行流对比图、决策维度、何时选谁、混合模式）→ [教程 00-Agent基础与核心/08-Plan-and-Execute模式 §5]
 
 
 ## 7. Self-Critique（自我批评与精炼）

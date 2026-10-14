@@ -11,7 +11,7 @@
 
 ### 1.1 从一行代码说起
 
-> **声明**：本文中的接口与源码为**简化示意模型**，用于讲解执行链机制；真实签名以 [附录 05-SpringAI2-API基准] 与引入版本文档为准。
+> **声明**：本文中的接口与源码为**简化示意模型**，用于讲解执行链机制；真实签名以 [教程 23-SpringAI2-API基准] 与引入版本文档为准。
 
 ```java
 String answer = chatClient.prompt()
@@ -27,13 +27,13 @@ String answer = chatClient.prompt()
 
 ```mermaid
 graph TB
-    ENTRY["chatClient.prompt()"] --> BUILDER["ChatClientRequest<br/>Builder 模式装配"]
-    BUILDER --> ADVISOR_CHAIN["Advisor Chain<br/>前置拦截"]
-    ADVISOR_CHAIN --> MODEL["ChatModel<br/>（OpenAI/Claude/Ollama）"]
-    MODEL --> HTTP["HTTP 请求<br/>（WebClient）"]
-    HTTP --> RESPONSE["ChatResponse"]
-    RESPONSE --> ADVISOR_BACK["Advisor Chain<br/>后置处理"]
-    ADVISOR_BACK --> RESULT["CallResult / Flux"]
+    ENTRY["chatClient.prompt()"] -->|"装配请求规格"| BUILDER["ChatClientRequest<br/>Builder 模式装配"]
+    BUILDER -->|"call() 触发"| ADVISOR_CHAIN["Advisor Chain<br/>前置拦截"]
+    ADVISOR_CHAIN -->|"链末端放行"| MODEL["ChatModel<br/>（OpenAI/Claude/Ollama）"]
+    MODEL -->|"SDK 发 HTTP"| HTTP["HTTP 请求<br/>（WebClient）"]
+    HTTP -->|"解析响应"| RESPONSE["ChatResponse"]
+    RESPONSE -->|"回程后置处理"| ADVISOR_BACK["Advisor Chain<br/>后置处理"]
+    ADVISOR_BACK -->|"解包"| RESULT["CallResult / Flux"]
 
     style ENTRY fill:#e1bee7
     style MODEL fill:#c8e6c9
@@ -81,44 +81,7 @@ classDiagram
     ChatClientRequestSpec --> Advisor
 ```
 
-**真实接口规格速查**（javap 实证 `spring-ai-client-chat-2.0.0.jar`，与上方类图的简化示意对照阅读）：
-
-`ChatClient` 顶层接口——工厂方法全部 static：
-
-| 方法 | 重载签名 | 返回 | 说明 |
-|------|---------|------|------|
-| `create` | `(ChatModel)` / `(ChatModel, ObservationRegistry)` / `(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention)` | `ChatClient` | 快捷创建；**两参形态在这里**（Model + ObservationRegistry），不在 builder |
-| `builder` | `(ChatModel)` / `(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention)` / `(…同 4 参…, ToolCallingAdvisor.Builder)` | `ChatClient.Builder` | 可继续配 defaultSystem/defaultTools；只有 **1/4/5 参**三种重载 |
-| `prompt` | `()` / `(String)` / `(Prompt)` | `ChatClientRequestSpec` | 每次调用产生一个新的请求规格对象 |
-| `mutate` | `()` | `ChatClient.Builder` | 从已有 client 派生可改配置的新 Builder |
-
-`ChatClientRequestSpec`（链式中途的每个方法都返回自身，可继续链）：
-
-| 方法 | 重载签名 | 返回 | 说明 |
-|------|---------|------|------|
-| `system` | `(String)` / `(Resource)` / `(Resource, Charset)` / `(Consumer<PromptSystemSpec>)` | 自身 | 系统提示，多次调用覆盖 |
-| `user` | `(String)` / `(Resource)` / `(Resource, Charset)` / `(Consumer<PromptUserSpec>)` | 自身 | 用户消息 |
-| `tools` | `(Object...)` | 自身 | 挂 **`@Tool` 注解对象**——注意参数不是 ToolCallback |
-| `toolCallbacks` | `(ToolCallback...)` / `(List<ToolCallback>)` / `(ToolCallbackProvider...)` | 自身 | 直接挂已构建的回调 |
-| `advisors` | `(Advisor...)` / `(List<Advisor>)` / `(Consumer<AdvisorSpec>)` | 自身 | 本请求挂 Advisor |
-| `messages` | `(Message...)` / `(List<Message>)` | 自身 | 直接追加消息（绕过 system/user 模板） |
-| `options` | `<B extends ChatOptions.Builder<?>> (B)` | 自身 | 本次请求的模型参数 |
-| `toolContext` | `(Map<String, Object>)` | 自身 | 传给工具的上下文 |
-| `templateRenderer` | `(TemplateRenderer)` | 自身 | 替换默认的 StTemplateRenderer |
-| `call` | `()` | `CallResponseSpec` | 进入同步响应规格 |
-| `stream` | `()` | `StreamResponseSpec` | 进入流式响应规格 |
-
-`CallResponseSpec`（entity 六重载，体系 javap 实证）：
-
-| 方法 | 重载签名 | 返回 | 空值情况 |
-|------|---------|------|---------|
-| `content` | `()` | `String` | 无结果时返回 `null` |
-| `entity` | `(Class<T>)` / `(Class<T>, Consumer<EntityParamSpec>)` / `(ParameterizedTypeReference<T>)` / `(ParameterizedTypeReference<T>, Consumer<EntityParamSpec>)` / `(StructuredOutputConverter<T>)` / `(StructuredOutputConverter<T>, Consumer<EntityParamSpec>)` | `T` | 解析失败抛异常而非返回 null；**六重载仅存在于 CallResponseSpec**（StreamResponseSpec 无 entity） |
-| `responseEntity` | 与 entity 同样的六种重载 | `ResponseEntity<ChatResponse, T>` | 原始响应 + 实体双通道 |
-| `chatResponse` | `()` | `ChatResponse` | 原始响应对象 |
-| `chatClientResponse` | `()` | `ChatClientResponse` | 含 Advisor context 的响应 |
-
-`StreamResponseSpec` 仅三个方法，全部返回 `Flux`：`content()` → `Flux<String>`、`chatResponse()` → `Flux<ChatResponse>`、`chatClientResponse()` → `Flux<ChatClientResponse>`。
+**真实接口规格**：上方类图是讲解用的简化示意模型；`ChatClient` 的工厂方法（`create`/`builder` 全部重载）、`ChatClientRequestSpec` 链式方法全家族、`CallResponseSpec` 的 `entity` 六重载、`StreamResponseSpec` 三出口——真实签名以 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §2/§3] 为准（javap 实证表齐全）。三个易漏点提前圈出：① `.tools(Object...)` 挂 **`@Tool` 注解对象**、`.toolCallbacks(...)` 挂已构建回调，两条道最终都汇入 `ToolCallingChatOptions`（[教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §2.1]）；② `system`/`user` 在链上多次调用时**后者覆盖前者**，不是追加；③ `entity` 六重载仅存在于 `CallResponseSpec`——`StreamResponseSpec` 只有三个出口（`content`/`chatResponse`/`chatClientResponse`），且结构化解析失败抛异常而非返回 `null`。
 
 
 ## 2. 第一阶段：Prompt 装配
@@ -207,90 +170,9 @@ private String renderTemplate(String template, Map<String, Object> variables) {
 
 ## 3. 第二阶段：Advisor 链
 
-### 3.1 Advisor 的执行模型
+Advisor 链是 ChatClient 执行链的核心扩展点——安全、日志、缓存、RAG 都在这一环注入。其执行模型本文不再展开，**机制讲解与接口规格统一以 [教程 05-SpringAI核心机制/03-Advisor执行链源码] 为准**：§1 设计哲学（Advisor 与 AOP/Filter 的边界）、§2 接口体系（`Advisor`/`CallAdvisor`/`StreamAdvisor`/`BaseAdvisor` 真实签名）、§3 `DefaultCallAdvisorChain` 责任链实现（构造时排序、游标推进、链末端接 ChatModel）、§4 `ChatClientRequest`/`ChatClientResponse` 的 context 传递；链的编排写法与 Order 规则见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2-§3]。
 
-```mermaid
-sequenceDiagram
-    participant C as ChatClient
-    participant A1 as Advisor 1（安全）
-    participant A2 as Advisor 2（RAG）
-    participant A3 as Advisor 3（日志）
-    participant M as ChatModel
-
-    C->>A1: adviseCall(request, chain)   // 2.0 责任链语义
-    A1->>A2: 转发（添加安全上下文）
-    A2->>A3: 转发（添加检索结果）
-    A3->>M: call(prompt)
-    M-->>A3: chatResponse
-    A3-->>A2: adviseResponse（记录日志）
-    A2-->>A1: 转发
-    A1-->>C: 最终结果
-```
-
-### 3.2 Advisor 接口
-
-```java
-public interface BaseAdvisor extends CallAdvisor, StreamAdvisor {   // 简化示意模型——真实 2.0.0 中 BaseAdvisor 存在（before/after 带 AdvisorChain 参数），也可直接实现 CallAdvisor/StreamAdvisor（javap 实证；真实签名见 [附录 05-SpringAI2-API基准 §3]）
-
-    default String getName() {
-        return this.getClass().getSimpleName();
-    }
-
-    default int getOrder() {
-        return Ordered.LOWEST_PRECEDENCE;
-    }
-
-    @Override
-    default ChatClientResponse adviseCall(ChatClientRequest request,
-                                           CallAdvisorChain chain) {
-        // 前置处理
-        ChatClientRequest processedRequest = before(request);
-        // 调用下一个 Advisor
-        ChatClientResponse response = chain.nextCall(processedRequest);
-        // 后置处理
-        return after(response);
-    }
-
-    protected ChatClientRequest before(ChatClientRequest request) {
-        return request; // 默认不做处理
-    }
-
-    protected ChatClientResponse after(ChatClientResponse response) {
-        return response; // 默认不做处理
-    }
-}
-```
-
-### 3.3 Advisor 链的装配
-
-```java
-// AdvisorChain 的核心逻辑
-public class DefaultCallAdvisorChain implements CallAdvisorChain {
-
-    private final List<Advisor> advisors;
-    private int currentIndex = 0;
-
-    @Override
-    public ChatClientResponse nextCall(ChatClientRequest request) {
-        if (currentIndex < advisors.size()) {
-            Advisor advisor = advisors.get(currentIndex++);
-            if (advisor instanceof CallAdvisor callAdvisor) {
-                return callAdvisor.adviseCall(request, this);
-            }
-        }
-        // 所有 Advisor 执行完毕，调用 ChatModel
-        return callModel(request);
-    }
-
-    private ChatClientResponse callModel(ChatClientRequest request) {
-        ChatResponse response = chatModel.call(request.prompt());
-        return ChatClientResponse.builder()
-            .chatResponse(response)
-            .context(request.context())
-            .build();
-    }
-}
-```
+放进取电包前只带一句话上路：`chain.nextCall(request)` 是责任链的"放行动作"——所有 Advisor 都放行后，链末端调用 ChatModel；**不调用它就是短路**（缓存命中、限流拒绝的正式实现手段）。
 
 
 ## 4. 第三阶段：ChatModel 调用
@@ -519,11 +401,11 @@ public <T> T entity(Class<T> type) {
 
 ```mermaid
 graph LR
-    T["目标类型<br/>MyClass.class"] --> SCHEMA["JSON Schema<br/>生成"]
-    SCHEMA --> PROMPT["注入 Prompt"]
-    PROMPT --> LLM["LLM 输出 JSON"]
-    LLM --> PARSE["ObjectMapper<br/>解析"]
-    PARSE --> OBJ["MyClass 实例"]
+    T["目标类型<br/>MyClass.class"] -->|"反射生成"| SCHEMA["JSON Schema<br/>生成"]
+    SCHEMA -->|"注入格式指令"| PROMPT["注入 Prompt"]
+    PROMPT -->|"要求 JSON 输出"| LLM["LLM 输出 JSON"]
+    LLM -->|"原始文本"| PARSE["ObjectMapper<br/>解析"]
+    PARSE -->|"反序列化"| OBJ["MyClass 实例"]
 
     style SCHEMA fill:#bbdefb
     style PARSE fill:#c8e6c9
@@ -640,9 +522,9 @@ ChatClient 的源码揭示了 Spring AI 的设计哲学——**分层、管道�
 
 ### 合上书自测
 
-1. `ChatClient` 的两个静态工厂 `create` 与 `builder`，哪个才有"Model + ObservationRegistry"的两参重载？`builder` 一共有几种参数个数的重载？
-2. 链式 API 里 `.tools(obj)` 与 `.toolCallbacks(cb)` 的参数类型差在哪？想挂一个 `@Tool` 注解的对象该用哪个？
-3. `entity(Class)` 一共有几个重载？除 `Class` 外还接受哪两类首参？这套六重载在 `StreamResponseSpec` 上找得到吗？
+1. ChatClient 执行链分哪四个阶段？`.call()` 之后的响应规格对象叫什么、`stream()` 之后的叫什么？
+2. 链式 API 里 `.tools(obj)` 与 `.toolCallbacks(cb)` 的参数类型差在哪？想挂一个 `@Tool` 注解的对象该用哪个？两条道最终汇流到哪里？
+3. `entity(Class)` 六重载在 `StreamResponseSpec` 上找得到吗？`stream()` 侧一共有几个出口方法？
 4. 真实 `ChatModel` 接口的 `stream(Prompt)` 是 abstract 还是 default？不覆写它会发生什么？
 5. `StTemplateRenderer.Builder` 配置模板定界符的两个真实方法名是什么？默认定界符是哪一对字符？
 

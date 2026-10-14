@@ -499,6 +499,34 @@ public class ReplanChecker {
 
 ## 5. Plan-and-Execute vs ReAct：深度对比
 
+先看一张**执行流层面**的对比图——同样的任务，两种模式走出的路径形状完全不同：ReAct 是"走一步看一步"的单链，Plan-and-Execute 是"先画全景图、各步并行推进、末端汇总"：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    subgraph ReAct["ReAct（边推理边执行）"]
+        RQ["问题"] --> RT1["Thought 1"]
+        RT1 --> RA1["Action 1"]
+        RA1 --> RO1["Observation"]
+        RO1 --> RT2["Thought 2"]
+        RT2 --> RA2["Action 2"]
+        RA2 --> FINAL_R["最终答案"]
+    end
+
+    subgraph PE["Plan-and-Execute（先规划后执行）"]
+        PQ["问题"] --> PLAN["制定完整计划<br/>Step 1, 2, 3..."]
+        PLAN --> EX1["执行 Step 1"]
+        PLAN --> EX2["执行 Step 2"]
+        PLAN --> EX3["执行 Step 3"]
+        EX1 --> SYNTH["综合答案"]
+        EX2 --> SYNTH
+        EX3 --> SYNTH
+    end
+
+    style ReAct fill:#bbdefb
+    style PE fill:#c8e6c9
+```
+
 ### 5.1 决策维度对比
 
 | 维度 | ReAct | Plan-and-Execute |

@@ -761,7 +761,7 @@ public class DimensionGuard {
 }
 ```
 
-换模型迁移的完整流程：新表（新维度）与旧表并存 → 写入链路双写（新旧模型各嵌一份）→ 查询逐步切流到新表（灰度租户先行）→ 观测指标稳定后下线旧表。`remove-existing-vector-store-table: true` 在这套流程里只属于开发环境——生产用它等于抹掉全部向量资产。
+换模型迁移的完整流程——新表（新维度）与旧表并存 → 写入链路双写（新旧模型各嵌一份）→ 查询逐步切流到新表（灰度租户先行）→ 观测指标稳定后下线旧表——四步双写灰度的**全量正本**（双集合装配、回填管线、验证闭环、回滚设计）见 [教程 05-SpringAI核心机制/14-嵌入模型升级与索引迁移 §3-§6]。`remove-existing-vector-store-table: true` 在这套流程里只属于开发环境——生产用它等于抹掉全部向量资产。
 
 三条纪律：**配置维度显式声明**（`spring.ai.vectorstore.pgvector.dimensions` 或 Builder `.dimensions(...)`），不要依赖探测（探测的 dummyContent 嵌入是一次隐性 API 计费）；**换模型 = 重建表**（`remove-existing-vector-store-table: true` 只该出现在开发环境，生产的正确姿势是新表双写灰度迁移）；**写入守卫前置**（`PgVectorStore.OPENAI_EMBEDDING_DIMENSION_SIZE = 1536` 只是默认值约定，换模型后它就是错的）。
 

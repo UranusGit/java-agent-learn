@@ -53,55 +53,9 @@ graph TB
 
 ## 2. Spring AI 的 PromptTemplate 基础
 
-### 2.1 基本用法
+`PromptTemplate` 的语法语义（StringTemplate 4 渲染、`{var}` 占位符与默认渲染器）、全部构造/出口重载、自定义渲染器与校验模式——全量正本在 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §5]（含 List/Map 嵌套渲染、Resource 双模板、ValidationMode 三档、`builder()` 入口）。本篇只补三个易漏的方法签名（javap 实证）：`render()` / `render(Map<String, Object>)` 只做变量替换返回 `String`，不包装成 `Prompt`；`add(String, Object)` 向模板追加变量、`getTemplate()` 读回原始模板文本；`mutate()` 从现有模板派生修改。
 
-```java
-import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.chat.prompt.PromptTemplate;
-
-// Spring AI 2.0 默认渲染器是 StTemplateRenderer（StringTemplate 封装）
-// 默认占位符分隔符是 { 与 }（javap 字节码实证：Builder 静态初始化 bipush 123/125）
-// ST4 原生分隔符虽是 $..$，但 Spring AI 的渲染器显式改成了 {..}——模板里写 {var}
-PromptTemplate template = new PromptTemplate("""
-    你是一位 {role}。
-    请回答以下问题：{question}
-
-    输出格式：{format}
-    """);
-
-Prompt prompt = template.create(Map.of(
-    "role", "Java 架构师",
-    "question", "什么是依赖注入？",
-    "format", "JSON"
-));
-
-String result = chatClient.prompt(prompt).call().content();
-```
-
-这张表回答：`PromptTemplate` 的公开构造、渲染与 Prompt 产出的全部重载——在它外面包装版本化/缓存逻辑之前，先看清它的全貌（spring-ai-model 2.0.0 `javap` 实证）。
-
-| 成员 | 签名 | 说明 |
-|------|------|------|
-| 构造 | `PromptTemplate(String)` | 模板文本；默认渲染器为 `StTemplateRenderer`（字节码实证：静态常量 `DEFAULT_TEMPLATE_RENDERER = StTemplateRenderer.builder().build()`） |
-| 构造 | `PromptTemplate(Resource)` | 从 classpath 文件加载（§2.2 即此形态） |
-| 渲染 | `render()` / `render(Map<String, Object>)` | 只做变量替换，返回 `String` |
-| 产出 | `create()` / `create(ChatOptions)` / `create(Map)` / `create(Map, ChatOptions)` | 渲染并包装为 `Prompt` |
-| 产出 | `createMessage()` / `createMessage(Map)` / `createMessage(List<Media>)` | 渲染并包装为单条 `Message` |
-| 组装 | `add(String, Object)` / `getTemplate()` | 追加变量 / 读原始模板文本 |
-| 工厂 | `builder()` / `mutate()` | 链式构建 / 从现有模板派生修改 |
-
-`chatClient.prompt(prompt)` 走的是 `ChatClient.prompt(Prompt)` 重载——它与 `prompt()`、`prompt(String)` 三个并列（`javap` 实证）。
-
-### 2.2 从外部文件加载
-
-```java
-// resources/prompts/code-review.st
-PromptTemplate codeReviewTemplate = new PromptTemplate(
-    new ClassPathResource("prompts/code-review.st")
-);
-```
-
-**目录结构推荐**：
+多模板项目的资源目录布局约定（§3 版本管理的地基）——按业务域分目录、目录内用文件名表达版本：
 
 ```
 resources/

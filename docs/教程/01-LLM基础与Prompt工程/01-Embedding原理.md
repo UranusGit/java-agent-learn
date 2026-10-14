@@ -205,93 +205,9 @@ public class VectorDistances {
 
 ## 4. Spring AI 的 EmbeddingModel
 
-### 4.1 基本用法
+`EmbeddingModel` 的 API 全量正本在 [教程 05-SpringAI核心机制/13-Embeddings与向量数据库全量样例 §2]：全部方法签名（两个 abstract 与六个 default，`embed(List<String>, EmbeddingOptions)` 两参重载**不存在**）、四种调用形态、`EmbeddingRequest`/`EmbeddingOptions` 显式控制（`EmbeddingOptions.Builder` 只有 `model`/`dimensions` 两个方法）、`dimensions()` 预置表与探测、`BatchingStrategy` 批量分批与缓存降本。`SearchRequest.builder()` 的全部配置方法与默认值（`topK` 默认 4 = `DEFAULT_TOP_K`、`similarityThreshold` 默认 0.0 = `SIMILARITY_THRESHOLD_ACCEPT_ALL`、`filterExpression` 两种写法）见其 §4.2；`VectorStore.add/similaritySearch` 的"自动嵌入 + 存储"语义同见该篇。
 
-```java
-@Service
-public class EmbeddingService {
-
-    private final EmbeddingModel embeddingModel;
-
-    // 单文本嵌入
-    public float[] embed(String text) {
-        return embeddingModel.embed(text);
-    }
-
-    // 批量嵌入（更高效）——javap 实证：EmbeddingOptionsBuilder 不存在，用 DefaultEmbeddingOptions.builder()
-    public List<float[]> embedBatch(List<String> texts) {
-        return embeddingModel.embed(texts, DefaultEmbeddingOptions.builder().build());
-    }
-}
-```
-
-> **⚠ 实证警示（javap spring-ai-model 2.0.0）**：`EmbeddingModel` 接口**不存在** `embed(List<String>, EmbeddingOptions)` 重载——上面 `embedBatch` 的两参写法无法编译（接口上与 `EmbeddingOptions` 相关的重载只有 `embed(List<Document>, EmbeddingOptions, BatchingStrategy)` 三参形态，入参是 `Document` 不是 `String`）。可编译的等价写法：
-
-```java
-// 写法一：批量嵌入用默认选项（embed(List<String>) 为 default 方法，javap 实证）
-public List<float[]> embedBatch(List<String> texts) {
-    return embeddingModel.embed(texts);
-}
-
-// 写法二：需要自定义选项时，走统一入口 call(EmbeddingRequest)
-// EmbeddingRequest(List<String>, EmbeddingOptions) 公开构造，javap 实证
-public EmbeddingResponse embedBatchWithOptions(List<String> texts, EmbeddingOptions options) {
-    return embeddingModel.call(new EmbeddingRequest(texts, options));
-}
-```
-
-这张表回答：`EmbeddingModel` 全部方法的真实签名——选重载、分清哪些是接口抽象哪些是 default（spring-ai-model 2.0.0 `javap` 实证）。
-
-| 方法签名 | 抽象性 | 语义 |
-|----------|--------|------|
-| `EmbeddingResponse call(EmbeddingRequest)` | abstract | 底层统一入口，选项经 `EmbeddingRequest(List<String>, EmbeddingOptions)` 传入 |
-| `float[] embed(String)` | default | 单文本嵌入，最常用 |
-| `float[] embed(Document)` | abstract | 文档对象嵌入 |
-| `List<float[]> embed(List<String>)` | default | 批量文本嵌入 |
-| `List<float[]> embed(List<Document>, EmbeddingOptions, BatchingStrategy)` | default | 批量文档嵌入，可指定选项与分批策略 |
-| `String getEmbeddingContent(Document)` | default | 取文档的可嵌入文本 |
-| `EmbeddingResponse embedForResponse(List<String>)` | default | 批量嵌入，保留完整响应结构 |
-| `int dimensions()` | default | 返回向量维度 |
-
-### 4.2 与向量数据库结合
-
-```java
-@Service
-public class DocumentIndexService {
-
-    private final EmbeddingModel embeddingModel;
-    private final VectorStore vectorStore;
-
-    // 索引文档
-    public void indexDocuments(List<Document> documents) {
-        // Spring AI 自动完成：Embedding + 存储
-        vectorStore.add(documents);
-    }
-
-    // 语义搜索
-    public List<Document> semanticSearch(String query, int topK) {
-        return vectorStore.similaritySearch(
-            SearchRequest.builder()
-                .query(query)
-                .topK(topK)
-                .similarityThreshold(0.7)  // 相似度阈值
-                .build()
-        );
-    }
-}
-```
-
-这张表回答：`SearchRequest.builder()` 的全部配置方法与默认值——`similaritySearch` 调参时对照排查（spring-ai-vector-store 2.0.0 `javap` 实证；包路径是 `org.springframework.ai.vectorstore.SearchRequest`）。
-
-| Builder 方法 | 参数类型 | 默认值 | 作用 |
-|--------------|---------|--------|------|
-| `query(String)` | `String` | 默认 `null` | 查询文本 |
-| `topK(int)` | `int` | `4`（常量 `DEFAULT_TOP_K`） | 返回的最大条数 |
-| `similarityThreshold(double)` | `double` | `0.0`（常量 `SIMILARITY_THRESHOLD_ACCEPT_ALL`） | 相似度下限 |
-| `similarityThresholdAll()` | — | — | 阈值重设回 0 的便捷方法 |
-| `filterExpression(String)` / `filterExpression(Filter.Expression)` | `String` / 表达式 | 默认无 | 元数据过滤 |
-
-### 4.3 Embedding 模型配置
+本节只补两块该篇未展开的配置事实（javap 实证）：
 
 ```yaml
 spring:
@@ -324,72 +240,7 @@ public EmbeddingModel embeddingModel() {
 
 ### 5.1 分块（Chunking）策略
 
-Embedding 是对"一段文本"的向量化。太长的文档需要先分块：
-
-```mermaid
-graph TB
-    subgraph 分块["文档分块策略"]
-        D["完整文档（10000 字）"]
-        D --> C1["块1：200 字<br/>主题A"]
-        D --> C2["块2：200 字<br/>主题B"]
-        D --> C3["块3：200 字<br/>主题C"]
-        D --> CN["..."]
-
-        C1 --> E1["Embedding 1"]
-        C2 --> E2["Embedding 2"]
-        C3 --> E3["Embedding 3"]
-
-        E1 --> VS["向量数据库"]
-        E2 --> VS
-        E3 --> VS
-    end
-
-    style 分块 fill:#e8f5e9
-```
-
-```java
-@Service
-public class DocumentChunkingService {
-
-    private final EmbeddingModel embeddingModel;
-    private final VectorStore vectorStore;
-
-    public void indexDocument(Document document) {
-        // Spring AI 内置的 TokenTextSplitter（2.0.0 起构造器弃用 forRemoval，统一使用 builder()）
-        TokenTextSplitter splitter = TokenTextSplitter.builder()
-                .withChunkSize(500)            // 每个 chunk 的目标 token 数
-                .withMinChunkSizeChars(100)    // chunk 内段落最小字符数
-                .withMinChunkLengthToEmbed(10) // 短于该长度的 chunk 跳过嵌入
-                .withMaxNumChunks(5000)        // 单文档最大 chunk 数
-                .withKeepSeparator(true)       // 切分时保留分隔符
-                .build();
-
-        List<Document> chunks = splitter.split(document);
-
-        // 为每个块添加元数据
-        chunks.forEach(chunk -> {
-            chunk.getMetadata().put("source", document.getMetadata().get("file_name"));
-            chunk.getMetadata().put("chunk_index", chunks.indexOf(chunk));
-            chunk.getMetadata().put("total_chunks", chunks.size());
-        });
-
-        // 批量嵌入并存储
-        vectorStore.add(chunks);
-    }
-}
-```
-
-这张表回答：`TokenTextSplitter.builder()` 全部 `with*` 方法的签名与省略时的默认值——分块调参先看默认再决定覆盖哪项（spring-ai-commons 2.0.0 `javap` 实证，默认值取自无参构造字节码 `sipush/iconst` 常量）。
-
-| Builder 方法 | 类型 | 默认值 | 作用 |
-|--------------|------|--------|------|
-| `withChunkSize(int)` | int | `800` | 每个 chunk 的目标 token 数 |
-| `withMinChunkSizeChars(int)` | int | `350` | chunk 内最小字符数 |
-| `withMinChunkLengthToEmbed(int)` | int | `5` | 短于该长度的 chunk 跳过嵌入 |
-| `withMaxNumChunks(int)` | int | `10000` | 单文档最大 chunk 数 |
-| `withKeepSeparator(boolean)` | boolean | `true` | 切分时保留分隔符 |
-| `withEncodingType(EncodingType)` | 枚举 | — | 指定 jtokkit 分词编码 |
-| `withPunctuationMarks(List<Character>)` | List | 常量 `DEFAULT_PUNCTUATION_MARKS` | 断句标点集合 |
+Embedding 是对"一段文本"的向量化，太长的文档需要先分块——分块粒度是检索质量的第一杠杆。`TokenTextSplitter` 的完整用法正本在 [教程 05-SpringAI核心机制/13-Embeddings与向量数据库全量样例 §3.2]（builder 五个 `with*` 参数与默认值、参数联动语义、`chunkSize=800` 起步的调参方法）。表里易漏的两个附加配置（javap 实证）：`withEncodingType(EncodingType)` 指定 jtokkit 分词编码；`withPunctuationMarks(List<Character>)` 自定义断句标点集合（默认常量 `DEFAULT_PUNCTUATION_MARKS`）。分块落地时另有一个常用模式：给每个 chunk 注入 `source`/`chunk_index`/`total_chunks` 元数据，检索命中后可溯源到原文档位置。
 
 ### 5.2 查询优化
 

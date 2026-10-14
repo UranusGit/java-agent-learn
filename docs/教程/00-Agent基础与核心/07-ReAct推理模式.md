@@ -410,6 +410,29 @@ String REACT_SYSTEM_PROMPT = """
     """;
 ```
 
+除工作原则外，很多场景还需要给模型**显式的推理格式约定**——用 `Thought / Action / Action Input / Observation / Final Answer` 五段骨架约束每一轮的输出形态。需要解析中间推理步骤、或对接不支持原生 tool calling 的对话端点时，这个格式骨架尤其有用：
+
+```java
+// Spring AI 2.0.0 — 显式推理格式的 ReAct System Prompt（可与上方工作原则模板叠加使用）
+String reactFormatPrompt = """
+    你是一个智能助手。面对问题，请按以下格式推理：
+
+    Thought: 分析当前情况，决定下一步
+    Action: 调用工具的名称
+    Action Input: 工具的输入参数（JSON 格式）
+    Observation: 工具返回的结果
+
+    （可以重复多次 Thought-Action-Observation）
+
+    Final Answer: 最终给用户的回答
+
+    规则：
+    - 每次只执行一个 Action
+    - 必须基于 Observation 推理
+    - 不确定时优先调用工具验证
+    """;
+```
+
 ### 4.2 场景化 Prompt
 
 | 场景 | Prompt 关键指令 | 效果 |

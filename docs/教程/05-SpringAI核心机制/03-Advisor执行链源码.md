@@ -72,12 +72,12 @@ classDiagram
     Advisor <|-- StreamAdvisor
     CallAdvisor <|-- BaseAdvisor   %% 简化示意: 真实 2.0 中 BaseAdvisor 同时 extends CallAdvisor+StreamAdvisor
     StreamAdvisor <|-- BaseAdvisor
-    %% 注意: BaseAdvisor 在 2.0.0 真实存在（before/after 带 AdvisorChain 参数，javap 实证；真实签名见附录 05 基准 §3）
+    %% 注意: BaseAdvisor 在 2.0.0 真实存在（before/after 带 AdvisorChain 参数，javap 实证；真实签名见教程 23-SpringAI2-API基准 §3）
 ```
 
 ### 2.2 关键接口定义
 
-> **声明**：本文中的接口与源码为**简化示意模型**，用于讲解执行链机制；真实签名以 [附录 05-SpringAI2-API基准] 与引入版本文档为准。
+> **声明**：本文中的接口与源码为**简化示意模型**，用于讲解执行链机制；真实签名以 [教程 23-SpringAI2-API基准] 与引入版本文档为准。
 
 ```java
 // 顶层标记接口
@@ -105,7 +105,7 @@ public interface StreamAdvisor extends Advisor {
 // 双模式基类（推荐继承）——简化示意模型（讲解用）
 // ⚠️ 概念代码：真实 2.0.0 中 BaseAdvisor 的 before/after 是「带 AdvisorChain 参数」的抽象方法：
 //    before(ChatClientRequest, AdvisorChain) / after(ChatClientResponse, AdvisorChain)
-//    （javap 实证 spring-ai-client-chat-2.0.0.jar；完整真实签名见 [附录 05-SpringAI2-API基准 §3]）
+//    （javap 实证 spring-ai-client-chat-2.0.0.jar；完整真实签名见 [教程 23-SpringAI2-API基准 §3]）
 public abstract class BaseAdvisor implements CallAdvisor, StreamAdvisor {
 
     @Override
@@ -134,17 +134,7 @@ public abstract class BaseAdvisor implements CallAdvisor, StreamAdvisor {
 }
 ```
 
-**真实接口规格表**（javap 实证 `spring-ai-client-chat-2.0.0.jar`，包 `org.springframework.ai.chat.client.advisor.api`）：
-
-| 接口 | 继承自 | 方法（种类） | 说明 |
-|------|--------|-------------|------|
-| `Advisor` | `org.springframework.core.Ordered` | `String getName()`（abstract）；`int getOrder()`（继承 Ordered）；常量 `DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER` | 顶层标记接口——**order 语义来自 Spring 的 Ordered，不是自定义** |
-| `CallAdvisor` | `Advisor` | `ChatClientResponse adviseCall(ChatClientRequest, CallAdvisorChain)`（abstract） | 同步拦截 |
-| `StreamAdvisor` | `Advisor` | `Flux<ChatClientResponse> adviseStream(ChatClientRequest, StreamAdvisorChain)`（abstract） | 流式拦截 |
-| `AdvisorChain` | — | `ObservationRegistry getObservationRegistry()`（default） | 两类链的共同父接口 |
-| `CallAdvisorChain` | `AdvisorChain` | `ChatClientResponse nextCall(ChatClientRequest)`（abstract）；`List<CallAdvisor> getCallAdvisors()`；`CallAdvisorChain copy(CallAdvisor)` | `copy` 用于运行期增删 Advisor |
-| `StreamAdvisorChain` | `AdvisorChain` | `Flux<ChatClientResponse> nextStream(ChatClientRequest)`（abstract）；`List<StreamAdvisor> getStreamAdvisors()`；`StreamAdvisorChain copy(StreamAdvisor)` | 同上，流式侧 |
-| `BaseAdvisor` | `CallAdvisor, StreamAdvisor` | `before(ChatClientRequest, AdvisorChain)` / `after(ChatClientResponse, AdvisorChain)`（**双参 abstract**）；`adviseCall`/`adviseStream`/`getName`（default）；`getScheduler()`（default）；常量 `DEFAULT_SCHEDULER` | **是 interface 不是抽象类**；before/after 各带 `AdvisorChain` 参数（上文示意代码是单参简化版） |
+**真实接口规格**：上方代码是讲解用的简化示意模型；`Advisor`/`CallAdvisor`/`StreamAdvisor`/`AdvisorChain`（含 `nextCall`/`nextStream`/`getCallAdvisors`/`copy`）/`BaseAdvisor`（**是 interface 不是抽象类**，`before`/`after` 双参 abstract，`DEFAULT_SCHEDULER` 常量与 `getScheduler()` default 方法）的完整实证规格以 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2.1] 为准（javap 实证，包 `org.springframework.ai.chat.client.advisor.api`；`DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER` 常量见其 §3.1）。本篇其余各节专注机制：责任链内部实现（§3）、context 传递（§4）、生产级示例（§5）、流式差异（§7）。
 
 
 ## 3. AdvisorChain 的责任链实现
@@ -471,35 +461,7 @@ graph TB
 
 ## 6. Advisor 的 Order 规则
 
-### 6.1 推荐的 Order 分配
-
-```mermaid
-graph TB
-    subgraph 请求方向["请求方向（order 升序）"]
-        O10["Order=10<br/>限流/认证"] --> O20["Order=20<br/>安全审计"]
-        O20 --> O50["Order=50<br/>语义缓存"]
-        O50 --> O100["Order=100<br/>模型路由"]
-        O100 --> O200["Order=200<br/>RAG 检索"]
-        O200 --> O300["Order=300<br/>Prompt 增强"]
-        O300 --> MODEL["Order=MAX<br/>ChatModel"]
-    end
-
-    subgraph 响应方向["响应方向（逆序）"]
-        MODEL --> O300
-        O300 --> O200
-        O200 --> O100
-        O100 --> O50
-        O50 --> O20
-        O20 --> O10
-    end
-
-    style O10 fill:#ffcdd2
-    style O50 fill:#c8e6c9
-    style O200 fill:#bbdefb
-    style MODEL fill:#fff9c4
-```
-
-### 6.2 Order 约定
+执行顺序的洋葱模型图解（前置按 Order 升序、后置按降序回程）见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2.3-§2.4]；内置 Advisor 的默认 Order 清单与设计四原则（依赖/安全/性能/可观测）见其 §3。本篇补一张工程上的**数值段分配约定表**——给自定义 Advisor 选 Order 时按段入座，避免全挤在默认值上互相踩（本篇 §5 的三个示例 Advisor 就是按这张表选的值）：
 
 | Order 范围 | 用途 | 示例 |
 |-----------|------|------|
@@ -640,7 +602,7 @@ Advisor 是 Spring AI 最强大的扩展机制，掌握它等于掌握了 Agent 
 2. **Order 决定顺序**——安全 > 缓存 > 路由 > 增强 > 日志。
 3. **context Map 是通信管道**——Advisor 间通过 `context` 传递数据。
 4. **同步与流式需要分别实现**——`adviseCall` 和 `adviseStream` 逻辑不同。
-5. 本文的 `BaseAdvisor` 是讲解用的简化示意模型——2.0 真实接口是直接实现 `CallAdvisor`/`StreamAdvisor` 并通过 `chain.nextCall()`/`nextStream()` 传递控制（权威口径见 [附录 05-SpringAI2-API基准/00]）。
+5. 本文的 `BaseAdvisor` 是讲解用的简化示意模型——2.0 真实接口是直接实现 `CallAdvisor`/`StreamAdvisor` 并通过 `chain.nextCall()`/`nextStream()` 传递控制（权威口径见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]）。
 6. **生产级 Advisor 必须考虑**——短路、错误处理、流式聚合、上下文清理。
 
 ### 合上书自测
