@@ -1,8 +1,17 @@
 # PLAN.md — Java Agent 架构师文档执行轨道
 
-> **⚠️ 当前状态（2026-10-14）**：**当前活跃任务 = 教程×附录合并（26 夹重排）**，见下方专属卡；demo05 边开发边迭代任务挂起可随时恢复。
+> **⚠️ 当前状态（2026-10-14）**：**当前活跃任务 = AgentScope Java 框架教程夹（教程 26 夹，15 篇从零到架构师）**，见下方专属卡；demo05 边开发边迭代任务挂起可随时恢复。
 > 项目 05 文档 14 篇（用户自定义机器人平台，2026-10-05 重写收官 + 2026-10-08 双改造）与项目 06 全量整改（2026-10-03，14 篇现行全规则）均已收官，可互为参照。
 > **档案纪律**：已完成批次只在文末「已完成批次索引」留一行，明细以 git log 为准；规则以 CLAUDE.md 为准，两者冲突以 CLAUDE.md 为准。
+
+# ★ AgentScope Java 框架教程夹（2026-10-14 用户立项：阿里停更 Spring AI Alibaba 后主攻方向，全面调研 + 从零学习文档）
+
+> **背景与定位**：Spring AI Alibaba 官方宣告转向（内核将升级为 AgentScope，SAA 自身转为连接器，2026-01 官方博客）；AgentScope Java 2.0.3 GA（2026-07）为阿里集团内使用最广的智能体框架。用户要求全面调研 + 从零学习文档，目标读者达到高级 Java Agent 架构师水平。教程 26 夹 = **本体系对"Spring AI 之上的生产级多智能体框架"的教材主线**，与 05 夹（Spring AI 2.0 机制）互补。
+> **实证基线（铁律 0 ground truth）**：本地 Maven 仓库已拉取 `io.agentscope:agentscope-core:2.0.3` / `agentscope-harness:2.0.3` / `agentscope-extensions-model-openai:2.0.3`（2026-10-14 `mvn dependency:get`），javap 类清单存 `/tmp/core-classes.txt`、`/tmp/harness-classes.txt`；官方 88 篇中文文档 Markdown 已下载 `/tmp/agentscope-docs/`。
+> **★ 版本差异裁定（写作时执行）**：官方文档站（v2 main）描述的 `AgentSession`/Session Log(EVENT_LOG)/`prepareRun`/`prepareCall`/`onAgentStateReady`/`runId` 等 **在 2.0.3 GA jar 中不存在**（javap 实证）——教程正文以 2.0.3 jar 实证为准；文档站超前能力出现时显式标注「官方文档已描述，2.0.3 GA jar 未含」，与 CLAUDE.md「官方 docs/main 分支 ≠ 本地锁版本」铁律同构。已实证差异：`@Tool` 有文档未列的 `strict()` 属性；`MiddlewareBase` 无 `onAgentStateReady`；`AgentEventType` 恰 31 值 ✓。
+> **篇级清单（15 篇）**：00 框架全景与选型定位 / 01 环境搭建与第一个智能体 / 02 消息模型与事件流 / 03 ReActAgent内核与模型层 / 04 工具系统 / 05 中间件五阶段 / 06 权限系统与HITL / 07 状态持久化与会话 / 08 工作区与文件系统 / 09 记忆与上下文工程 / 10 子Agent编排 / 11 沙箱与技能体系 / 12 计划模式与任务管理 / 13 SpringBoot集成与Channel网关 / 14 架构师收官：生产落地与选型对照。
+> **写作规范**：教程篇适用「教材元素律」六层 + WRITING-STYLE §1.5 教程篇档 + md-style；每篇 ≥3000 字 + ≥2 Mermaid（flowchart 带 `%%{init:...curve:"basis"}%%` 首行、LR 优先）；API 规格表全部以本地 jar javap 实证；代码标注 `// AgentScope Java 2.0.3`。
+> **续做协议**：读本卡 → 读 CLAUDE.md 路由表教程行 → 写作中随时 `jar tf`/`javap` 实证 + 回查 `/tmp/agentscope-docs/`（若被清理则按文档站 URL 加 `.md` 重新下载）。每完成一篇 git 提交（前缀 `AgentScope教程：`）。
 
 ## 任务总览
 
