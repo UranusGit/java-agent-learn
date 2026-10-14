@@ -1,6 +1,6 @@
 # Sinks 详解：命令式世界与响应式世界的桥梁
 
-> **定位**：本文面向已理解 Mono/Flux 基础（前置：[教程 01-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 01-WebFlux与响应式编程/01-Reactor核心]）但从未用过 Sinks 的开发者。讲透 Sinks 是什么、四种形态怎么选、emit/tryEmit/EmitResult 的完整语义、多线程发射的坑，以及 Agent 场景（进度推送、多页面共享 LLM 流）的实战。API 版本：reactor-core **3.8.6**（Boot 4.1.0 → reactor-bom 2025.0.6），全部签名经本地 jar `javap` 实证。
+> **定位**：本文面向已理解 Mono/Flux 基础（前置：[教程 01-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 01-WebFlux与响应式编程/01-Reactor核心]）但从未用过 Sinks 的开发者。讲透 Sinks 是什么、四种形态怎么选、emit/tryEmit/EmitResult 的完整语义、多线程发射的坑，以及 Agent 场景（进度推送、可中断回答、多页面共享 LLM 流、多端直播间）的实战。API 版本：reactor-core **3.8.6**（Boot 4.1.0 → reactor-bom 2025.0.6），全部签名经本地 jar `javap` 实证。
 
 
 ## 1. 为什么需要 Sinks：一个真实的困境
@@ -19,6 +19,24 @@ webClient.get()...bodyToFlux(String.class);   // 数据来自 I/O
 - Agent 执行一个 10 步任务，每完成一步想在 SSE 上推送一条进度——但任务代码是普通命令式的，跑在别的线程上
 - LLM 流式输出到达一个页面，同一会话的另一个页面（用户切换了浏览器标签）也要看到同样的流
 - 第三方 SDK 只提供阻塞回调式接口 `onMessage(String s)`，你要把它包装成 `Flux<String>`
+
+不过先立一个参照：**一条普通的流式回答，其实不需要 Sink**。你已经会写的标准形态——`chatClient.prompt().user(message).stream().content()` 直达 SSE——能运转的前提是三个"恰好"：
+
+- **数据源自流**：模型自己在逐 token 吐字，不需要外部灌入
+- **接收者只有一个**：就是这一条 SSE 连接
+- **生命周期同步**：请求进、响应出，一条道走到黑
+
+三个恰好全成立时，声明式直达就是最好的写法（对照代码见 §10.2.1 的标杆）。Sink 出场的时机，是"恰好"被打破的需求：
+
+| # | 需求 | 哪个"恰好"破了 | 需要的机制 |
+|---|------|---------------|-----------|
+| 1 | 用户中途关页面，把还在烧钱的模型调用**停掉** | 反向控制：前端断开是外部事件，要往上游传 | FluxSink 的取消挂钩（§10.2） |
+| 2 | 一场 AI 回答，PC/手机/投屏**多端同时看** | 单接收者破了：一份模型流要灌 N 个端 | Sinks.Many 广播（§4.2、§10.3） |
+| 3 | 长任务（多轮工具调用）进度推给前端 | 产出时机破了：后台线程任意时刻产帧 | 外部灌入（§7、§10.2.3） |
+
+**Sink 就是这三类需求的共同答案**：它一半是 `Flux`（下游照常订阅），一半是**可编程写入端**（`next(v)`/`complete()`/`error(e)`）——任何线程、任何回调、任何时机，拿到写入端就能往响应式管道里灌数据。
+
+其中"多端同看"最值得先展开一句，因为**冷流做不到它**：最直觉的写法是每个端都自己调一次模型（每个 SSE 订阅都触发一次 `chatClient` 调用），而冷流"每个订阅者独立跑一遍上游"的语义在 HTTP 一问一答时正合适，在"同看一场"时是灾难——三个症状：**内容不同步**（三个模型调用采样各不相同）、**成本翻倍**（3 个端 = 3 份 token 费）、**"投屏加入时回答已过半"根本表达不了**。解法一句话：**把"模型调用次数"和"观看人数"解耦**——模型流只订阅一次灌进阀门，N 个端订阅阀门（§4.2 的 multicast、§10.3 的直播间）。
 
 `Flux.create` 其实能做到第一件事，但它**每个订阅者都会触发一次 create lambda 重放**（冷流语义），且多订阅者会收到多份重复发射。Sinks 就是为"**外部主动推送 + 热流语义 + 独立于订阅**"而生的正式 API：
 
@@ -46,6 +64,8 @@ graph LR
 ```
 
 `★ 核心心智模型`：Sinks 是**热源**——数据不存储、不重放（replay 系列除外），塞进来的瞬间就流向当时的订阅者；订阅之前的发射，后来者拿不到。
+
+`★ 一句话记忆`：**Flux 管"怎么流"，Sink 管"从外面灌进来"。**
 
 
 ## 2. Sinks 家族全景（全部 javap 实证）
@@ -115,6 +135,8 @@ shutdownSignal.subscribe(v -> System.out.println("优雅关闭流程启动"));
 shutdown.emitEmpty(Sinks.EmitFailureHandler.FAIL_FAST);
 ```
 
+一个实证边界顺带记下：`Sinks.Many` 接口上**没有** `tryEmitEmpty()`——"只发完成信号"的 `tryEmitEmpty()`/`emitEmpty()` 长在 `Sinks.Empty` 接口上（`Sinks.One` 继承 `Empty` 再加 `tryEmitValue(T)`）。想在 Many 上"推一个空"是 API 检索时的常见错觉。
+
 
 ## 4. Sinks.Many：主力形态与四种策略
 
@@ -139,7 +161,7 @@ Sinks.Many<T> onBackpressureBuffer(Queue<T> queue, Disposable onCancel);
 Sinks.Many<T> onBackpressureError();                                   // 不缓冲，订阅者跟不上直接报错
 ```
 
-重载参数语义：`Queue<T> queue` 让你自选队列实现——把无界默认换成 `ArrayBlockingQueue` 就在这一步做有界化；`Disposable onCancel` 在订阅被取消时触发（清资源钩子）。`onBackpressureError()` 不缓冲：订阅者没 request 的数据直接让流报错，适合"跟不上就失败"的强一致消费。
+重载参数语义：`Queue<T> queue` 让你自选队列实现——把无界默认换成 `ArrayBlockingQueue` 就在这一步做有界化；`Disposable onCancel` 在订阅被取消时触发（清资源钩子）。`onBackpressureError()` 不缓冲：订阅者没 request 的数据直接让流报错，适合"跟不上就失败"的强一致消费。这一支的整体语义是**单订阅者**（第二个订阅者直接被拒）、自带缓冲且可换自定义队列。
 
 第二个订阅者订阅 `asFlux()` 会立刻收到 `ErrorCallbackNotImplemented` 式的 `IllegalStateException`（"Unicast Sinks allow only a single Subscriber"）。**用途**：把一个回调式 SDK 包装成 Flux 且明确只有一个消费者。
 
@@ -163,8 +185,13 @@ Sinks.Many<T> onBackpressureBuffer();                       // 慢订阅者：�
 Sinks.Many<T> onBackpressureBuffer(int bufferSize);         // 慢订阅者：有界缓冲
 Sinks.Many<T> onBackpressureBuffer(int bufferSize, boolean autoCancel);
 Sinks.Many<T> directAllOrNothing();   // 只要有任一订阅者跟不上 → 全体收不到该元素
-Sinks.Many<T> directBestEffort();     // 跟得上的收，跟不上者静默丢（最多收到一个 terminal error? 否——不报错，仅丢弃）
+Sinks.Many<T> directBestEffort();     // 跟得上的收，跟不上者静默丢（不报错，仅丢弃）
 ```
+
+两个容易漏掉的规格细节（sources jar javadoc 实证）：
+
+- **`autoCancel` 参数**：`onBackpressureBuffer(int bufferSize, boolean autoCancel)` 的 `autoCancel` 指**最后一个订阅者取消时，sink 是否随之整体关闭**（不再接受发布）——true = 走光即关；无参重载等价 false = 订阅者走光后 sink 仍存活，可继续 emit 等新订阅者。这与 `replay()` 系列形成对照：replay 系列没有此参数，天然"订阅者走光也不终止"（§7 的一行改版正依赖这个语义）。
+- **warm-up 支持**：`onBackpressureBuffer()` 系列**记得住第一个订阅者注册之前的发射**（最多 bufferSize 条）；而 `directAllOrNothing()/directBestEffort()` 没有 warm-up——无订阅者时 emit 直接 `FAIL_ZERO_SUBSCRIBER`（§5.1 表中该结果码只挂在 direct 系列的原因）。
 
 三者的决策要点（这是 Sinks 最重要的选型表）：
 
@@ -172,10 +199,24 @@ Sinks.Many<T> directBestEffort();     // 跟得上的收，跟不上者静默丢
 |---|---|---|---|
 | `onBackpressureBuffer()` | 全部缓存，之后加速追 | **会**（无界） | 不可丢的关键事件（订单、审计） |
 | `onBackpressureBuffer(n)` | 缓存 n 条，溢出即收到 `FAIL_OVERFLOW` 终止 | 不会 | 有界的内存保护 |
-| `directAllOrNothing()` | 一人跟不上 → **所有人**丢这条 | 不会 | "全体一致才算成功"（分布式提示词分片） |
-| `directBestEffort()` | 跟得上的收，跟不上的丢 | 不会 | token 流、日志推送——丢了就丢了 |
+| `directAllOrNothing()` | 一人跟不上 → **所有人**一起丢这条（全场一致失败） | 不会 | 所有端步调必须一致（协同标注、同价行情类） |
+| `directBestEffort()` | 跟得上的收，跟不上的**只丢它自己的**，别人照常 | 不会 | token 流、日志推送；**多端直播首选**（慢手机不拖垮 PC/投屏） |
 
 **Agent 流式输出的标准答案**：`Sinks.many().multicast().directBestEffort()`——LLM token 流本身允许丢帧（丢了重问），绝不能为一个慢页面无限堆内存。
+
+读懂选型表后，先用与业务无关的三步把广播机制跑通（可直接贴进任意 main/测试方法观察输出）：
+
+```java
+// reactor-core 3.8.6 —— 最小广播：建阀门 → 订阅两次 → 灌帧
+Sinks.Many<String> sink = Sinks.many().multicast().directBestEffort();   // ① 造阀门
+sink.asFlux().subscribe(v -> System.out.println("A 收到: " + v));        // ② 观众 A 上线
+sink.asFlux().subscribe(v -> System.out.println("B 收到: " + v));        // ② 观众 B 上线
+sink.tryEmitNext("hello");                                               // ③ 灌一帧：A、B 同时收到
+System.out.println(sink.tryEmitNext("world"));                           // 再灌一帧并看结果码：打印 OK
+System.out.println(sink.currentSubscriberCount());                       // 在线观众数：打印 2
+```
+
+把这个基础案例改两处就能看到失败语义：先 `tryEmitComplete()` 再 `tryEmitNext("x")` 会返回 `FAIL_TERMINATED`；把 `directBestEffort()` 换成 `replay().all()` 再加一个迟到的第三订阅者，它会先收到 hello/world 再接直播——§10.3 的直播间就是这套机制套上 Agent 语境。
 
 ### 4.3 Replay：迟到者也能看回放
 
@@ -193,7 +234,7 @@ Sinks.Many<T> limit(int n, Duration ttl);            // 数量 + 时间双限
 Sinks.Many<T> limit(int n, Duration ttl, Scheduler clock);
 ```
 
-用途：**用户刷新页面后要看到本会话之前的输出**。`replay().limit(100)` 让新订阅者补最近 100 条，之后进入实时流——"历史回放 + 实时追加"一条 API 搞定。
+这一支的语义 = **广播 + 新订阅者先回放历史再接直播**，缓存上限由重载指定。用途：**用户刷新页面后要看到本会话之前的输出**。`replay().limit(100)` 让新订阅者补最近 100 条，之后进入实时流——"历史回放 + 实时追加"一条 API 搞定。
 
 ```mermaid
 timeline
@@ -246,6 +287,8 @@ graph TD
 | `FAIL_NON_SERIALIZED` | 并发调用未串行化 | 两个线程同时 emit 到"安全版" sink | 用 `unsafe()` + 自己加锁，或回环重试（见 §6） |
 | `FAIL_ZERO_SUBSCRIBER` | direct 系列且当前无订阅者 | 无人监听时 emit | 视业务：可忽略或先缓存 |
 
+`EmitResult` 除这六个枚举常量外还有四个实证成员：`isSuccess()` / `isFailure()` / `orThrow()` / `orThrowWithCause(Throwable)`——后两个把"判码-抛错"一步做掉（§7 实战用的正是 `isFailure()` + `orThrow()` 组合），逐个判断的场景可直接用。
+
 **为什么 FAIL_NON_SERIALIZED 会出现在"线程安全版"上？** `Sinks.many()` 的"安全"指的是**多线程 emit 时用 CAS 忙等保证串行**，忙等失败即返回 `FAIL_NON_SERIALIZED`——官方期望你配合 `busyLooping` 处理器重试。`EmitFailureHandler` 实证签名：
 
 ```java
@@ -255,6 +298,8 @@ public interface Sinks.EmitFailureHandler {
     public boolean onEmitFailure(SignalType signal, EmitResult result)// 自定义：返回 true 继续重试
 }
 ```
+
+两个现成实现的真身（sources jar 实证）：`FAIL_FAST` 就是 `(signalType, emission) -> false`——任何失败立即返回不重试，触发 `emit*` 抛 `EmissionException`；`busyLooping(Duration)` 则对 `FAIL_NON_SERIALIZED` 忙等重试到截止时间。
 
 推荐的自定义 handler（重试可恢复错误、放弃永久错误）：
 
@@ -270,6 +315,8 @@ Sinks.EmitFailureHandler handler = (signal, result) ->
 - **tryEmitXxx**：想要返回值自己分支处理（函数式风格，无异常控制流）
 - **emitXxx + FAIL_FAST**：确定不会失败，失败即 bug（快速失败最干净）
 - **emitXxx + busyLooping / 自定义 handler**：高并发 emit 场景（多线程回调源）
+
+两条配套纪律：**大多数业务场景用 `emitNext + FAIL_FAST`**——失败可见好过静默吞；反过来，`tryEmit*` 的返回码**要么逐个判断、要么换 `emit*(handler)`**——拿回来不看的 tryEmit 等于把失败埋雷。只在"失败是正常业务分支"（如直播对零观众推帧）时才用 tryEmit 逐个判断。
 
 
 ## 6. 多线程发射：安全版 vs unsafe()
@@ -356,7 +403,7 @@ private final Sinks.Many<String> progress =
         Sinks.many().replay().limit(10);   // 实证 API：MulticastReplaySpec.limit(int)
 ```
 
-（`replay()` 系列返回的 spec 实证只有 `all()/latest()/limit()` 等方法——replay 系列本身就是"订阅者走光也不自动终止"的语义，无需也无 `autoCancel` 参数。）
+（`replay()` 系列返回的 spec 实证只有 `all()/latest()/limit()` 等方法——replay 系列本身就是"订阅者走光也不自动终止"的语义，无需也无 `autoCancel` 参数，对照 §4.2 的 `autoCancel` 规格。）
 
 若改成"**LLM token 流共享**"：把 `tryEmitNext("step...")` 换成消费 `chatClient.prompt().stream()` 的每个 token 即可——生产者是 Flux 消费循环（天然串行），可以用 `Sinks.unsafe().multicast().directBestEffort()` 拿更高吞吐。
 
@@ -396,10 +443,27 @@ graph LR
     M -- "u2 的 sink.asFlux()" --> S3
 ```
 
-这正是"多页面流式响应"企业级要求的最小内核。「跨页面/断线重连的完整方案？→ [教程 SSE 与会话管理相关章节]」
+这正是"多页面流式响应"企业级要求的最小内核。「跨页面/断线重连的完整方案？→ [教程 03-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]（§10.3 末的分工铁律是它的引子）」
 
 
-## 8. 常见陷阱（按翻车频率排序）
+## 8. 动手前自查与常见陷阱
+
+### 8.1 动手前先过这六问
+
+**Sink 是"逃生口"不是"常规武器"**——每一段 Sink 代码都是一个"声明式链条上的手工接口"，能不用就不用。写之前过一遍：
+
+| # | 检查项 | 通过标准 |
+|---|--------|---------|
+| 1 | 数据源真的不自流吗？ | ChatClient/WebClient/R2DBC 的流直接用，**别包一层 Sink 画蛇添足** |
+| 2 | 真的需要一对多吗？ | 单接收者用 FluxSink 就够；引 Sinks.Many 是为广播语义，不是"看起来高级" |
+| 3 | 推送失败的语义想清楚了吗？ | 丢帧可接受（进度）/ 必须失败可见（内容帧）——决定用哪个 emit API 与背压策略 |
+| 4 | 取消语义定义了吗？ | 前端断开 = 停任务还是只断推送？挂不挂 onCancel 是两个不同的产品行为（§10.2.4） |
+| 5 | 写入端会不会被多线程并发调？ | 会 → 用 `Flux.create`（内部串行化）或 `Sinks.many().multicast()`（safe 版）；明确单线程才用 push/unsafe |
+| 6 | 数据的生命周期超过本进程吗？ | 超过（断线补发/跨实例/重启恢复）→ Sink 帮不了你，真相要落外部日志（§10.3 末的分工铁律、教程 08 篇） |
+
+六问全过，才动手写 Sink 代码。
+
+### 8.2 常见陷阱（按翻车频率排序）
 
 1. **先 emit 后订阅（非 replay），数据凭空消失。** multicast 的 sink 是热的，没有订阅者时 emit 的数据（directBestEffort 下）直接丢弃且返回 `FAIL_ZERO_SUBSCRIBER`。需要"后到者补看"就必须用 `replay()`。
 2. **把 `Sinks.One` 当 `Many` 反复 emit。** 第二次必然 `FAIL_TERMINATED`。单值语义用 One，多值用 Many，别混。
@@ -408,24 +472,22 @@ graph LR
 5. **高并发 emit 用 FAIL_FAST。** 多线程生产者场景下偶发 `FAIL_NON_SERIALIZED` 直接抛 `EmissionException`。改用 `busyLooping(Duration.ofSeconds(1))` 或自定义只重试 NON_SERIALIZED 的 handler。
 6. **在 EventLoop 里 emit 触发昂贵下游。** emit 本身极轻，但它同步触发订阅者管道；若订阅管道里有重逻辑，用 `publishOn(boundedElastic)` 隔离，避免拖慢 emit 线程。
 7. **用 `Flux.create` 想做广播。** create 是冷流：N 个订阅者 = lambda 执行 N 次 = 生产 N 份。广播需求请直接上 Sinks。
+8. **写 `Flux.create` 前没回答"前端断开时，上游该死还是该活"。** 挂不挂 `onCancel` 是产品决策不是技术细节：该停的没停（模型继续烧钱）、该跑完的被掐（结果丢失），两种翻车都源于这一个决定没做（§10.2.4）。
 
+### 8.3 上线前自查十问
 
-## 12. 适用场景与不适用场景
-
-### 适用场景 ✅
-
-- **命令式世界的数据入口**：第三方 SDK 回调（`onMessage`）、后台任务线程要把数据塞进响应式管道——unicast 桥接单消费者（§1、§4.1）
-- **一个生产者、多个消费者**：同一会话的 LLM token 流广播给多个页面——multicast + 每会话 sink 的 `ConcurrentHashMap` 路由（§7、§10.2）
-- **迟到者补看历史**：刷新页面后要看到之前的输出，`replay().limit(n)` 一条 API 完成"历史回放 + 实时追加"（§4.3）
-- **纯信号控制**：优雅关闭、取消信号只需"到达与否"不携带负载，`Sinks.Empty` 表达（§3.2）
-- **生产与消费生命周期跨请求解耦**：POST 触发生产、GET 随时挂载消费，两条时间线通过 sink 解耦（§10.2 时序图）
-
-### 不适用场景 ❌
-
-- **副作用必须随订阅发生且生产可表达为订阅驱动管道**：用 `Flux.create/push + share()/cache()` 更声明式，生命周期自动管理（§10.1 决策口诀）
-- **跨 JVM/跨实例广播**：Sinks 是单进程内存热源，多实例要 Kafka/Redis Pub-Sub 这类外部事件通道
-- **需要持久化与断线完整恢复**：replay 只在内存里存历史，进程重启即失——持久化回放走会话日志/事件溯源
-- **单消费者顺序消费且无需热语义**：直接操作符链即可，引入 sink 是多余的一跳外加一处泄漏点（§10.4 的 Map 清理负担）
+| # | 自查项 | 不合格的后果 |
+|---|--------|-------------|
+| 1 | 数据源真的需要 Sink 吗 | 声明式可达却包了 Sink = 多余脱钩点（新泄漏面） |
+| 2 | 每个 Disposable 都有去处吗 | 无主订阅 = 资源泄漏 + 断开后任务烧钱 |
+| 3 | 取消语义定了吗（onCancel 挂不挂） | 产品行为不明：该停的没停 / 该跑完的被掐 |
+| 4 | 背压策略与下游特征匹配吗 | 无界 BUFFER → OOM；LATEST 用在要全量的场景 → 丢内容帧 |
+| 5 | tryEmit 的结果码都处理了吗 | 静默失败埋雷 |
+| 6 | Sinks 终止后的复用路径堵了吗 | FAIL_TERMINATED 运行时炸（清房/重建，§10.3 直播间） |
+| 7 | 写入端的多线程来源理清了吗 | FAIL_NON_SERIALIZED 或竞态（create/safe 版兜底） |
+| 8 | 帧先落地再扇出了吗 | 只 Sink 不落地 → 断线/重启内容蒸发（§10.3 末） |
+| 9 | 零订阅者/弱端拒收是正常分支吗 | 把直播语义当故障告警（噪音） |
+| 10 | Sink 里没有阻塞调用吧 | EventLoop 被卡 = 本线程全部请求排队 |
 
 
 ## 9. 总结
@@ -436,6 +498,8 @@ graph LR
 - 发射 API 速记：`tryEmit` 拿 `EmitResult` 自己处理；`emit` + `FAIL_FAST` 快速失败；并发生产者配 `busyLooping` 或只重试 `FAIL_NON_SERIALIZED`
 - 六种 EmitResult 中，`ZERO_SUBSCRIBER` 与 `CANCELLED` 是正常生命周期，`OVERFLOW`/`TERMINATED` 是设计问题，`NON_SERIALIZED` 是并发提示
 - 企业级落点：每会话一个 `multicast().directBestEffort()` sink + `ConcurrentHashMap` 路由 = 多页面共享 LLM 流的最小内核
+- Sink 是"逃生口"不是"常规武器"：动手前过六问（§8.1）、上线前过十问（§8.3）；数据生命周期超过本进程的，Sink 帮不了你
+
 
 ## 10. 进阶篇
 
@@ -451,11 +515,250 @@ graph LR
 | 订阅后才 emit | lambda 只在订阅时执行 | 同左 | 随时 emit，无订阅者时按策略处理 |
 | 广播能力 | 无（除非算子转热） | 无 | multicast/replay 原生支持 |
 
+`FluxSink` 与 `Sinks.Many` 的本质区别一句话：**FluxSink 是"把写入端给你"**（create 的 lambda 里你拿住它），**Sinks.Many 是"造一个可共享的阀门"**（存在字段里，任何代码任何时机调 emitNext）。
+
 **决策口诀**：副作用只能发生一次（如真正调 LLM）→ `create/push` + `share()/cache()`；多个生产入口、多个消费者、生命周期跨请求 → Sinks。
 
-### 10.2 桥接 Spring AI stream：每会话 sink 的完整形态
+### 10.2 FluxSink：一对一写入端与取消语义
 
-把 §7 的会话路由升级为"LLM 网关侧生产、SSE 侧消费"的完整双向闭环：
+§10.1 对比表里 `Flux.create`/`Flux.push` 两列的写入端就是本节的主角 **FluxSink**——reactor-core 的"一对一"写入端。两个场景实战：① 用户中途关页面，把还在烧钱的模型调用停掉（反向控制）；② 长任务进度推给前端（外部线程灌数据）。
+
+> **口径说明**：本节实操沿一个独立的最小工程形态（包根 `demo.test20`、端口 8081、pom = `spring-boot-starter-webflux` + `spring-ai-starter-model-openai`，yaml 配 `spring.ai.openai.base-url: https://api.deepseek.com`、`api-key: ${DEEPSEEK_API_KEY}`、`chat.model: deepseek-chat`）——与前文示例的 `demo.demo01` 包不同源，不影响照抄：读者抄的是类与逻辑，包名与路由前缀按自己工程调整。
+
+#### 10.2.1 先立标杆：推一条 AI 回答不需要 Sink
+
+最常见的误区是"流式 = 要用 Sink"。先看你已经会写的标准形态，作为本节的对照基线：
+
+```java
+// demo/test20/controller/ChatController.java —— 不用 Sink 的标准形态
+package demo.test20.controller;
+
+// 只 import 场景用到的两族类：AI 客户端 + Web 层注解，别的不碰
+import org.springframework.ai.chat.client.ChatClient;
+        // Spring AI 2.0 的流式入口（ChatClient）与 Web 层注解——只 import 用得上的
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
+
+@RestController
+public class ChatController {
+
+    private final ChatClient chatClient;
+
+    public ChatController(ChatClient.Builder builder) {
+        // Builder 由 Spring AI 自动装配（OpenAI 兼容端点），build 出线程安全的 ChatClient
+        this.chatClient = builder.build();
+    }
+
+    /** 流式回答：ChatClient 的 Flux 直接作为 SSE 响应体——零 Sink、零多余机制。 */
+    @GetMapping(value = "/test20/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> chat(@RequestParam String message) {
+        // 全链声明式：订阅（SSE 连接建立）触发模型调用，取消（断开）自动向上传播
+        // 前端断开 = WebFlux 取消整条链 = 模型调用停止——自动取消传播在无脱钩时是完好的
+        return chatClient.prompt()
+                .user(message)
+                .stream()
+                .content()          // Flux<String>：模型逐 token 吐出的增量文本
+                .doOnNext(System.out::println);
+    }
+}
+```
+
+**为什么不需要**：§1 的三个"恰好"全成立（数据源自流、单接收者、生命周期同步）——声明式链全覆盖，且前端断开时 WebFlux 会自动取消整条链（取消传播内建）。**FluxSink 出场的时机是：链上出现了"手工接口"**——你要接住外部事件、或让链外的代码往里灌数据。下面两节就是。
+
+#### 10.2.2 场景一：用户关页面 → 停掉模型调用（反向控制，省真金白银）
+
+**问题**：模型流式回答到一半，用户关了页面。如果这条链的取消传播是完好的，WebFlux 断开连接会自动 cancel 上游（模型调用停止）。**但当链中间有任何"脱钩"环节**——你自己 `subscribe()` 拆链、转发进缓存、跨线程接力——取消就传不过去了，模型继续吐字 = 继续**按 token 计费**，产出无人消费。
+
+**FluxSink 的解法**：`Flux.create` 把写入端交给你的代码——你亲手把模型流接进写入端，同时拿到 `Disposable`（模型订阅的取消句柄）和 `sink.onCancel`（前端断开的回调挂钩），把两边**焊在一起**。
+
+javap 实证（reactor-core 3.8.6）：
+
+```java
+// Flux.create(Consumer<? super FluxSink<T>>)                       ← 入口：写入端交给你的代码
+// Flux.create(Consumer, FluxSink.OverflowStrategy)                 ← 带背压策略
+// Flux.push(Consumer[, OverflowStrategy])                          ← 单线程产数版（省串行化开销）
+// FluxSink<T> 实证成员：
+//   FluxSink<T> next(T) / void complete() / void error(Throwable)  ← 写入端三件套
+//   boolean isCancelled()            ← 下游已断开（SSE 客户端关页面）
+//   FluxSink<T> onCancel(Disposable) ← 下游"取消"时触发的挂钩（挂 dispose 句柄）
+//   FluxSink<T> onDispose(Disposable) ← 终止（取消/完成/出错）时回调（清资源）
+//   long requestedFromDownstream()   ← 下游还要多少（背压感知）
+```
+
+```java
+// demo/test20/controller/ChatCancellableController.java —— 可中断的 AI 流式回答
+package demo.test20.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.Disposable;    // ★ 注意包位置：在 reactor.core 根包，不在 publisher 子包
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.FluxSink;
+
+@RestController
+public class ChatCancellableController {
+
+    private final ChatClient chatClient;
+
+    public ChatCancellableController(ChatClient.Builder builder) {
+        // Builder 由 Spring AI 自动装配：连接池/鉴权全在 yaml，这里只 build 出线程安全的客户端
+        // 与 §10.2.1 标杆唯一的区别在方法体——本类存在意义就是那个"手工焊点"（见 chat 方法）
+        this.chatClient = builder.build();
+    }
+
+    /**
+     * 可中断版：前端断开 → onCancel 触发 → dispose 模型订阅 → 上游停止产出（停止烧钱）。
+     * 适用场景：链上存在脱钩环节（如同时落库、转发缓存），自动取消传播不可靠时的手工焊点。
+     */
+    @GetMapping(value = "/test20/chat-cancel", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> chat(@RequestParam String message) {
+        return Flux.create(sink -> {
+            // 亲手订阅模型流（脱钩动作本身）：拿到取消句柄 Disposable，逐帧灌进写入端
+            Disposable modelSub = chatClient.prompt()
+                    .user(message)
+                    .stream()
+                    .content()
+                    .subscribe(
+                            sink::next,        // 模型每吐一帧 → 写入端推给前端
+                            sink::error,       // 模型出错 → 原样传给前端（错误不吞）
+                            sink::complete);   // 模型答完 → 前端流正常收尾
+            // 焊点：前端断开（onCancel）→ dispose 模型订阅——把"外部事件"翻译成"上游取消"
+            // 这一行就是 §10.2.1 标杆里"自动取消传播"的手工等价物：链脱钩后要靠它重新接上
+            sink.onCancel(modelSub::dispose);
+        }, FluxSink.OverflowStrategy.BUFFER);  // 前端消费慢时缓冲；本场景帧小量少，BUFFER 安全
+    }
+}
+```
+
+> **⚠ 实证警示（常见坑）**：这个类最常见的照抄错误是把 import 写成 `reactor.core.publisher.Disposable`——照抄编译不过。本地仓库实证（reactor-core 3.8.6 `jar tf` 确认）：`Disposable` 的唯一真实位置是 **`reactor.core.Disposable`**（接口，成员 `dispose()` / `isDisposed()`），`reactor.core.publisher` 包下不存在此类。上面代码已用正确 import——首次手写时 IDE 自动补全很容易补到 publisher 子包去，报"找不到符号"时先查这里。
+
+**为什么这里是 `create` 不是 `push`**：`create` 允许多线程并发调写入端（内部做串行化，模型回调线程/WebFlux 线程都可能触达）；`push` 声明"只有一个线程产数"更轻量，但你的 subscribe 回调来自 reactor 的调度体系，**拿不准线程归属时一律 `create`**（安全优先）。
+
+**验证**（观察日志烧钱停止）：
+
+```bash
+curl -N "localhost:8081/test20/chat-cancel?message=写一篇长文" --max-time 3
+# --max-time 3：3 秒后 curl 主动断开（模拟用户关页面）
+# 应用日志：3 秒后 doOnNext/subscribe 的 next 不再打印——模型订阅已被 dispose（钱停了）
+```
+
+失败排查：断开后日志还在吐 token → `onCancel` 挂钩漏挂（Disposable 没接住，取消无人执行）；`Disposable` 泄漏告警 → subscribe 返回值既没存也没挂（这是 Sink 场景最常见的资源泄漏）。
+
+**OverflowStrategy 五档**（下游消费不过来时怎么办，javap 实证枚举 `FluxSink.OverflowStrategy`）：
+
+| 策略 | 行为 | 你的场景对应 |
+|------|------|-------------|
+| `BUFFER`（默认） | 无界缓存 | 聊天回答（帧小量少）安全；**长输出慎用**（无界 = 潜在 OOM） |
+| `ERROR` | 抛 `OverflowException` | 一帧都不能丢 → 宁可整场失败 |
+| `DROP` | 丢新帧 | 进度条类（丢几帧无所谓） |
+| `LATEST` | 只留最新一帧 | 进度百分比（只要最新值）→ §10.2.3 场景用它 |
+| `IGNORE` | 不处理继续推 | 不推荐（等于赌下游永不慢） |
+
+#### 10.2.3 场景二：长任务进度推送（后台线程灌数据，取消语义自己定）
+
+**问题**：Agent 跑长任务（多轮工具调用/批量文档分析），前端要进度条。任务在后台线程推进，进度帧在**任意时机**产生——数据源不自流、时机不受链控制。同时这里引出第二个设计决策：**前端断开，任务要不要跟着停？**（进度流断了，但后台分析也许还该跑完存库。）FluxSink 把这个选择权显式交给你：挂不挂 `onCancel` 就是两种不同的产品行为。
+
+```java
+// demo/test20/controller/TaskProgressController.java —— 长任务进度流
+package demo.test20.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.FluxSink;
+import reactor.core.scheduler.Schedulers;
+
+@RestController
+public class TaskProgressController {
+
+    /** 长任务进度流：任务在 boundedElastic 推进，进度帧经 sink 灌给 SSE。 */
+    @GetMapping(value = "/test20/task-progress", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> progress() {
+        // 场景契约先说清：前端断开 = 任务照跑（结果会落库），断的只是"看"的那条流——
+        // 所以这里刻意不挂 onCancel（要"断开即取消"照 §10.2.2 的焊点模式挂上即可）
+        return Flux.create(sink -> {
+            // 任务调度到 boundedElastic（模拟阻塞型后台工作：工具调用/文档解析都属此类）——
+            // EventLoop 上绝不跑阻塞活，调度出去是为了不卡其他请求
+            Schedulers.boundedElastic().schedule(() -> {
+                try {
+                    for (int step = 1; step <= 5; step++) {
+                        Thread.sleep(500);                       // 模拟每步真实耗时
+                        sink.next("step " + step + "/5");        // 任意时机灌帧——这就是"外部插入口"
+                    }
+                    sink.complete();                             // 任务跑完 → 前端流收尾
+                } catch (InterruptedException e) {
+                    // 中断必须复位标志位（线程池礼仪），再把异常翻译给前端流（不静默）
+                    Thread.currentThread().interrupt();
+                    sink.error(e);
+                }
+            });
+            // 刻意不挂 onCancel：前端断开任务照跑（进度没人看而已，结果会落库）——
+            // 若要"断开即取消任务"，把任务包成 Disposable 照 §10.2.2 的 onCancel(modelSub::dispose) 挂上
+        }, FluxSink.OverflowStrategy.LATEST);  // 进度条只要"现在到哪了"：积压旧进度无意义，LATEST 最合适
+    }
+}
+```
+
+**验证**：
+
+```bash
+curl -N "localhost:8081/test20/task-progress"
+# 预期输出：step 1/5 → step 5/5 逐条推出，最后流结束（间隔约 0.5s/条）
+
+curl -N "localhost:8081/test20/task-progress" --max-time 1
+# 1 秒断开再立刻重连一条新的：新连接从头 step 1 开始（每次请求是独立任务实例）
+```
+
+失败排查：进度条卡住不更新 → 后台线程抛异常被吞（schedule 里的 try-catch 缺了，`sink.error` 没人调）；EventLoop 警告 block → 任务没调度到 boundedElastic、直接在 create 的 lambda 里干了阻塞活；断开后任务还在跑（本节语义下这是**正常的**——取消语义由你定）。
+
+#### 10.2.4 取消语义：挂不挂 onCancel 是产品决策，不是技术细节
+
+Sink 链路里有两个方向的数据流，取消是**反向**的那个：前端断开（外部事件）→ 沿链往上游传播。`FluxSink` 给你的挂钩决定了这个反向传播通不通：
+
+| 挂法 | 前端断开时的行为 | 你的场景对应 |
+|------|----------------|-------------|
+| 不挂任何 onCancel | 模型流/后台任务**继续跑**（产出被丢弃或进缓冲） | 长任务要跑完落库——断的只是进度流 |
+| `sink.onCancel(taskSub::dispose)` | 任务/模型订阅被掐断 | 流式回答省 token 钱——没人看就别烧 |
+| `sink.onDispose(...)` | 终止（取消/完成/出错都算）时清理资源 | 摘连接注册表、关文件句柄 |
+
+**纪律三条**：① 写 `Flux.create` 前先回答"前端断开时，上游该死还是该活"——答案不同，代码差一个挂钩；② 凡 `subscribe()` 出来的 `Disposable` 必须有去处（存起来供取消，或挂上 onCancel）——**无主的 Disposable 是 Sink 场景第一大资源泄漏**；③ `onDispose` 是清理的兜底位置（取消/完成/出错都触发），比 `onCancel` 覆盖面广。
+
+```java
+// 取消语义的三种落法（javap 实证成员：onCancel(Disposable) / onDispose(Disposable) / isCancelled()）
+Flux.<String>create(sink -> {
+    Disposable task = doTaskAsync(chunk -> sink.next(chunk));   // 后台任务产帧（示意方法）
+    sink.onCancel(task::dispose);     // 选择 A：断开 = 任务死（流式回答省钱）
+    // sink.onDispose(() -> registry.remove(sink));   // 选择 B 的叠加：无论如何终止都清注册表
+    // 不挂 = 选择 C：断开 = 任务活（跑完落库）
+});
+```
+
+#### 10.2.5 背压全景：一张表选对策略（FluxSink 与 Sinks.Many 对照）
+
+背压 = 下游消费速度跟不上上游产出时的对策。两个家族的参数不同但思路同构，收成一张全景表（与 §4.2 选型表、§10.2.2 五档表互为索引）：
+
+| 下游特征 | FluxSink（一对一） | Sinks.Many（一对多） | 你的场景 |
+|---------|-------------------|---------------------|---------|
+| 全都要，能等 | `BUFFER`（默认，**无界慎用**） | `multicast().onBackpressureBuffer()` | 聊天回答（帧小量少） |
+| 一帧都不能丢 | `ERROR`（宁可失败） | `directAllOrNothing()` | 协同场景全员一致 |
+| 只要最新值 | `LATEST` | `replay().latest()` | 进度百分比 |
+| 丢几帧无所谓 | `DROP` | `directBestEffort()`（弱端只丢自己） | 进度条 / 多端直播 |
+| 看历史也算数 | ——（无回放能力） | `replay().all()/limit(n)` | 半路加入补看 |
+
+**两条硬纪律**：① **BUFFER 默认值不是安全默认值**——聊天回答这种"帧小、总量有界（一次回答几百帧封顶）"的场景才安全；长直播/无界输出接 BUFFER 就是定时 OOM；② **多端场景永远想一遍"最慢的端拖不拖别人"**——`directBestEffort` 让慢端只丢自己的帧，这是多端直播的默认选择；选了 `directAllOrNothing` 就等于把全场可用性押在最弱的一端上。
+
+#### 10.2.6 FluxSink 适用与不适用
+
+**FluxSink 适用**：外部事件接进管道（断开通知/回调/后台线程产数）、需要**手工控制取消传播**的链路、一对一连接级推送。
+**FluxSink 不适用**：数据源自流且链无脱钩（§10.2.1 直达就好，包 Sink 是画蛇添足）；一份数据多个接收者（那是 Sinks.Many 的活，§10.3）；需要回放历史/跨进程（内存级机制做不到）。
+
+### 10.3 桥接 Spring AI stream：每会话流与每轮直播间
+
+把 §7 的会话路由升级为"LLM 网关侧生产、SSE 侧消费"的完整双向闭环。本节给两种生产形态：**形态一：每会话一个流**（长会话，多页面共享同一条 token 流）；**形态二：每轮一个直播间**（一场提问多端同看，答完清房）。
+
+**形态一：每会话一个 sink**——工程口径即 §10.2 开头的说明（`demo.demo01` 包示例如下，可直接对照）：
 
 ```java
 // Spring Boot 4.1.0 + Spring AI 2.0.0 + reactor-core 3.8.6
@@ -558,7 +861,157 @@ sequenceDiagram
     C->>S: close(u1) remove + complete
 ```
 
-### 10.3 用 StepVerifier 给 Sinks 写单测
+**形态二：每轮一个直播间**——形态一按会话长期持有 sink；若需求是**每一轮提问开一场、多端凭 roundId 同看一场**（PC 发问、手机接着看、会议投屏全组看），形态上更贴近"直播间"：每轮一个 Sinks.Many，模型流只订阅**一次**灌入阀门，N 个端订阅阀门的 `asFlux()`，答完清房（Sinks 终止后不可复用——新提问开新房）。工程口径同 §10.2 开头说明：
+
+```java
+// demo/test20/push/AgentRoomBroadcaster.java —— 一场回答多端同看
+package demo.test20.push;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
+
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Agent 直播间：每个提问轮次开一场（一个 Sinks.Many），模型流只订阅一次灌入阀门，多端订阅同一场。
+ * 契约：轮次回答完 complete 并清房（Sinks 终止后不可复用——新提问开新房）。
+ */
+@Component
+public class AgentRoomBroadcaster {
+
+    private final ChatClient chatClient;
+
+    // roundId → 本轮广播器。ConcurrentHashMap：ask/watch 来自不同请求线程
+    private final Map<String, Sinks.Many<String>> rooms = new ConcurrentHashMap<>();
+
+    public AgentRoomBroadcaster(ChatClient.Builder builder) {
+        this.chatClient = builder.build();
+    }
+
+    /** 发起提问：开新房 + 模型流灌入（只订阅一次），返回 roundId 给各端订阅。 */
+    public String ask(String message) {
+        String roundId = "r-" + System.currentTimeMillis();
+        // directBestEffort：多端直播首选——慢端丢帧只影响它自己，不拖累其他端
+        Sinks.Many<String> sink = Sinks.many().multicast().directBestEffort();
+        rooms.put(roundId, sink);
+        chatClient.prompt().user(message).stream().content()
+                .subscribe(
+                        // tryEmitNext：弱端拒收（结果码非 OK）也不影响模型流继续——直播语义
+                        chunk -> sink.tryEmitNext(chunk),
+                        err -> { sink.tryEmitError(err); rooms.remove(roundId); },
+                        () -> { sink.tryEmitComplete(); rooms.remove(roundId); });  // 答完收房
+        return roundId;
+    }
+
+    /** 任意端看直播。半路加入想看已播内容 → 建房改用 Sinks.many().replay().all()（见下）。 */
+    public Flux<String> watch(String roundId) {
+        return Optional.ofNullable(rooms.get(roundId))
+                .map(Sinks.Many::asFlux)
+                // 房已散（答完清房）：给前端明确信号而不是空流悬挂——空流会让前端一直转圈
+                .orElse(Flux.just("[round ended]"));
+    }
+
+    /** 在线端数：监控/对账出口（投屏前先看一眼有几个观众）。 */
+    public int viewers(String roundId) {
+        return Optional.ofNullable(rooms.get(roundId))
+                .map(Sinks.Many::currentSubscriberCount).orElse(0);
+    }
+}
+```
+
+```java
+// demo/test20/controller/AgentRoomController.java —— curl 即验
+package demo.test20.controller;
+
+import demo.test20.push.AgentRoomBroadcaster;
+// 只 import 被调用的业务类与 Web 层注解：壳对 Reactor 广播细节零依赖
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
+
+@RestController
+@RequestMapping("/test20/agent-room")
+public class AgentRoomController {
+
+    private final AgentRoomBroadcaster broadcaster;
+
+    public AgentRoomController(AgentRoomBroadcaster broadcaster) {
+        // 壳只做参数转换：提问与广播逻辑全在 Broadcaster
+        this.broadcaster = broadcaster;
+    }
+
+    /** 发起提问：立刻返回 roundId（模型流在后台跑，不阻塞这次 HTTP 响应）。 */
+    @PostMapping("/ask")
+    public String ask(@RequestParam String message) {
+        // ask 与 watch 是两个端点：发起者拿到 roundId 后（转发给其他端），大家再各自订阅同一场
+        return broadcaster.ask(message);
+    }
+
+    /** 任意端看直播：多端各 curl 一份 = 同时看同一场模型输出。 */
+    @GetMapping(value = "/{roundId}", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> watch(@PathVariable String roundId) {
+        // asFlux() 出来的 Flux 直接作为 SSE 响应体：这条连接就是阀门的一个订阅者，广播时自动收到帧
+        return broadcaster.watch(roundId);
+    }
+}
+```
+
+**验证**（双终端同看一场）：
+
+```bash
+# 终端 3：发起提问（立刻拿到 roundId）
+curl -s -X POST "localhost:8081/test20/agent-room/ask?message=介绍下RedisStream"
+# 预期输出：r-1726489200000（立刻返回——回答在后台流式进行中）
+
+# 终端 1/2：趁模型还在吐字时订阅（模拟 PC + 手机）
+curl -N "localhost:8081/test20/agent-room/r-1726489200000" &
+curl -N "localhost:8081/test20/agent-room/r-1726489200000" &
+# 预期输出：两个终端逐字相同、进度同步——模型只被调用了一次（对比冷流省 2 份钱）
+```
+
+失败排查：两个端内容不同步 → 某处又直连了一次 ChatClient（**广播的铁前提：模型流只 subscribe 一次**，全部帧只从 Sinks 阀门出去）；`watch` 立刻收到 `[round ended]` → 房已答完清房（半路加入场景看下面的 replay 变体）；推帧报 `FAIL_TERMINATED` → 对已 complete 的 Sinks 再推（终止后不可复用，代码要保证清房后不再持有写入路径）。
+
+**半路加入：replay 变体（"我从中间开始看"）**——`directBestEffort` 不回放，加入之前灌入的帧新订阅者收不到。要"半路加入看已播内容"，建房时换 `replay()` 族：
+
+```java
+// 建房处的唯一改动：multicast().directBestEffort() → replay().all()
+// replay = 广播 + 新订阅者先回放历史再接直播（进程内实现，全在内存）
+Sinks.Many<String> sink = Sinks.many().replay().all();
+// 变体（javap 实证）：all() 全量回放 / latest() 只回最后一帧 /
+//   latestOrDefault(v) 无历史给默认值 / limit(n) 只回最近 n 帧 / limit(Duration) 只回时间窗内的
+```
+
+**选型判断**：聊天回答类内容一帧几个字，半路加入从中间看没有意义——**用户体验上更好的是"直接从头看"**，`replay().all()` 恰好免费提供（回放 = 逐帧补齐）。而 `limit(200)` 这类窗口变体适合"历史只保最近 N 条防内存膨胀"的长直播。
+
+#### 最重的边界：Sink 是进程内存级——与落地日志的分工
+
+Sink 的全部能力（广播、回放、取消）都活在**单进程的内存**里。三条它做不到的事，对应 Agent 三个真实需求：
+
+| 需求 | Sink 为什么做不到 | 正确机制 |
+|------|------------------|---------|
+| 断线补发（用户断网 30 秒后回来） | 内存帧对断开的连接已丢（direct 变体直接拒收） | 帧落地（Redis Stream/DB）→ 重连按位置补拉 |
+| 实例重启/发布后回放 | 进程死了 Sinks 全没了 | 真相在落地日志，重启后照常可读 |
+| 多实例部署（连接在 A 实例、回答在 B 实例） | Sinks 只在本进程可见 | 落地日志 + 跨实例信号（Pub/Sub 只发信号不带载荷） |
+
+**分工铁律一句话**：**Sink 管"此刻在线的端看直播"，落地日志管"谁断线了/谁迟到了/谁重启了回去补"**——两者互补不替代。落到工程形态：AI 回答的每一帧先落 Redis Stream（真相源），本进程内的 Sinks.Many（或 FluxSink 注册表）负责实时扇出给当前连接；断线/迟到/换设备的端从 Stream 补。这是"实时性机制"与"正确性机制"的分层——前者可以丢（只损体验），后者不能丢（损正确性）。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    M["ChatClient 模型流"] -->|"每帧"| LOG[("落地日志<br/>Redis Stream / DB<br/>（正确性：可补发）")]
+    M -->|"逐帧灌入"| S["Sink 阀门<br/>（实时性：本进程扇出）"]
+    S --> A["在线端看直播"]
+    LOG -->|"断线/迟到/换设备"| B["补拉端追平"]
+    A -.->|"断线重连后"| B
+```
+
+这条分工是 §8.1 六问第 6 问的展开，也是下一站的入口：**落地日志侧的完整机制（Redis Stream 写读、断点补拉、多实例形态）正是 [教程 03-WebFlux与响应式编程/08-跨服务流与RedisStreams背压] 的全部内容**——Sinks 的边界之外，从那里继续。
+
+### 10.4 用 StepVerifier 给 Sinks 写单测
 
 Sinks 的行为最适合单测验证（emit 时序、EmitResult 分支）。需在 pom.xml 添加依赖（本地仓库暂无 reactor-test jar，坐标经 reactor-bom 2025.0.6 管理，scope 用 test）：
 
@@ -583,7 +1036,7 @@ Sinks.EmitResult second = one.tryEmitValue("b");
 assert second == Sinks.EmitResult.FAIL_TERMINATED;   // One 只能发一次（§3.1）
 ```
 
-### 10.4 内存泄漏排查清单
+### 10.5 内存泄漏排查清单
 
 Sinks 相关 OOM/泄漏，按顺序检查四项：
 
@@ -596,10 +1049,32 @@ Sinks 相关 OOM/泄漏，按顺序检查四项：
 ## 11. 总结（进阶增补）
 
 - `create/push` 是冷流、Sinks 是热流：副作用唯一性选前者，广播与解耦选后者
-- 每会话 sink + `ConcurrentHashMap` + `doOnCancel` 清理 = Spring AI stream 桥接 SSE 的标准三件套
+- FluxSink 焊点三件套：`subscribe` 拿 `Disposable`、`next/error/complete` 灌帧、`onCancel` 挂 dispose——前端断开任务该死该活决定挂不挂；无主 Disposable 是第一大资源泄漏
+- 每会话 sink + `ConcurrentHashMap` + `doOnCancel` 清理 = Spring AI stream 桥接 SSE 的标准三件套；每轮直播间再加一条：答完清房，Sinks 终止后不可复用
 - StepVerifier 验证时序与 EmitResult 分支；内存泄漏四查：Map 无 remove、无界缓冲、无界 replay、漏 complete
 
 「Sinks 排队的元素如何被下游按需拉取？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制]」
+
+
+## 12. 适用场景与不适用场景
+
+### 适用场景 ✅
+
+- **命令式世界的数据入口**：第三方 SDK 回调（`onMessage`）、后台任务线程要把数据塞进响应式管道——unicast 桥接单消费者（§1、§4.1）
+- **一个生产者、多个消费者**：同一会话的 LLM token 流广播给多个页面——multicast + 每会话 sink 的 `ConcurrentHashMap` 路由（§7、§10.3）；一场提问多端同看——每轮直播间（§10.3 形态二）
+- **迟到者补看历史**：刷新页面后要看到之前的输出，`replay().limit(n)` 一条 API 完成"历史回放 + 实时追加"（§4.3、§10.3 半路加入）
+- **连接级反向控制**：链上有脱钩环节（同时落库/转发缓存）时，`FluxSink.onCancel` 手工焊接取消传播，前端断开停掉模型调用（§10.2.2）
+- **纯信号控制**：优雅关闭、取消信号只需"到达与否"不携带负载，`Sinks.Empty` 表达（§3.2）
+- **生产与消费生命周期跨请求解耦**：POST 触发生产、GET 随时挂载消费，两条时间线通过 sink 解耦（§10.3 时序图）
+
+### 不适用场景 ❌
+
+- **副作用必须随订阅发生且生产可表达为订阅驱动管道**：用 `Flux.create/push + share()/cache()` 更声明式，生命周期自动管理（§10.1 决策口诀）
+- **跨 JVM/跨实例广播**：Sinks 是单进程内存热源，多实例要 Kafka/Redis Pub-Sub 这类外部事件通道
+- **需要持久化与断线完整恢复**：replay 只在内存里存历史，进程重启即失——持久化回放走会话日志/事件溯源（§10.3 末的分工铁律）
+- **可靠投递场景**：Sinks 无确认语义，弱端拒收就是拒收——要可靠走落地日志 + 补拉
+- **单消费者顺序消费且无需热语义**：直接操作符链即可，引入 sink 是多余的一跳外加一处泄漏点（§10.5 的 Map 清理负担）
+
 
 ### 合上书自测
 
@@ -608,3 +1083,5 @@ Sinks 相关 OOM/泄漏，按顺序检查四项：
 3. "线程安全版" sink 在两个线程同时 emit 时为什么仍可能返回 `FAIL_NON_SERIALIZED`？标准处理是什么？
 4. 用户刷新页面要看到之前的输出，一行改动是什么？为什么 replay 系列不需要 `autoCancel`？
 5. 每会话 sink 的 `ConcurrentHashMap` 要防哪几类泄漏？各自的清理钩子挂在哪里？
+6. 可中断回答的"焊点"由哪三件东西组成？漏掉 `sink.onCancel(modelSub::dispose)` 会出现什么后果（提示：和钱有关）？
+7. "帧先落地再扇出"防的是哪三类事故？这对应 §8.1 六问里的第几问？

@@ -1,6 +1,6 @@
 # 跨服务流与 Redis Streams 背压：Sinks 的边界之外
 
-> **定位**：本系列第 08 篇（教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压）（前置：[教程 01-WebFlux与响应式编程/03-Sinks详解]、[教程 01-WebFlux与响应式编程/02-背压与流量控制]）。前三篇的 Sinks 方案有一个隐含前提——**生产者与消费者在同一个 JVM 里**。本文讲清这个边界在哪里、跨出去之后怎么办：粘性路由 vs 跨实例广播的架构抉择、Redis Streams 的 Consumer Group 模型、**"Redis 里怎么做背压"的三档实现**、以及与 EventBus/Kafka/RSocket 的横向对照。API：spring-data-redis 4.1.0 的 `ReactiveStreamOperations` 已本地 jar 实证。
+> **定位**：本系列第 08 篇（教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压）（前置：[教程 01-WebFlux与响应式编程/03-Sinks详解]、[教程 01-WebFlux与响应式编程/02-背压与流量控制]）。前三篇的 Sinks 方案有一个隐含前提——**生产者与消费者在同一个 JVM 里**。本文讲清这个边界在哪里、跨出去之后怎么办：粘性路由 vs 跨实例广播的架构抉择、流式推送三路线的最小实现递进实战、Redis Streams 的 Consumer Group 模型、**"Redis 里怎么做背压"的三档实现**、以及与 EventBus/Kafka/RSocket 的横向对照。API：spring-data-redis 4.1.0 的 `ReactiveStreamOperations` 已本地 jar 实证。
 
 
 ## 1. Sinks 的边界：多实例部署的第一道裂缝
@@ -32,6 +32,24 @@ graph TB
 
 **架构师默认决策**：先粘性路由跑通，只在两个明确信号出现时升级广播——①扩缩容频繁导致会话大面积重连；②同一事件流需要**多实例/多团队**消费（如"LLM 输出流"同时喂 SSE 网关 + 审计服务 + 评估采样器）。
 
+这两条架构抉择落到实现层，就是 §7 实战的三条**路线**——按规模递进，每条路线都有"能写出来的最小编码 + curl 验证"：
+
+| 路线 | 思想 | 对应上面的抉择 | 升级信号（换下一路线的时机） |
+|---|---|---|---|
+| **路线一：进程内直推 + 落地日志兜底** | 实时帧由写路径在进程内直接推给连接，每一帧同时落地日志（Stream），断线/迟到的人从日志补拉 | 粘性路由下的标准形态 | 多实例部署：写请求与连接落在不同实例，直推够不着 |
+| **路线二：落地日志 + 跨实例信号** | 帧落地日志，Pub/Sub 只发零载荷信号，每个实例常驻听信号、本地有连接才读日志增量推 | 跨实例广播的 Redis 最小实现 | 业务发布频率与连接规模互相拖累（业务实例兼着连接职责） |
+| **路线三：业务与连接层分离** | 业务只管投队列，连接网关只管消费+推连接，两组件唯一接口是队列 | 广播的组织解耦终态（生产态 = 业务集群 + Kafka + 推送网关集群） | ——（终态形态） |
+
+```mermaid
+timeline
+    title 流式推送三路线：规模升级时的演进
+    路线一 单实例 : 进程内直推，实时性零中间件 : 每帧落地 Stream 兜底 : 迟到的人从日志补
+    路线二 多实例 : 信号与数据分离 : Pub/Sub 只当传令兵（零载荷） : 各实例读日志增量推
+    路线三 大规模 : 业务与连接层彻底分离 : 唯一接口是队列 : 生产态 = 业务集群 + Kafka + 推送网关
+```
+
+三条路线的共同底座是**落地日志**：路线一"先落地后推送"、路线二"帧只从日志流出"、路线三"队列即日志"——不管走到哪条路线，帧都有真相源，断线/迟到/重启都能补。§2 起先讲清这个底座为什么选 Redis Streams，§7 按路线一→二→三各配最小实现。
+
 ## 2. 为什么是 Redis Streams 而不是 Pub/Sub
 
 Redis 有两个"发布订阅"能力，语义差异正好对应 Sinks 家族的两个成员：
@@ -41,7 +59,7 @@ Redis 有两个"发布订阅"能力，语义差异正好对应 Sinks 家族的�
 | **Pub/Sub**（SUBSCRIBE/PUBLISH） | 发了就没了：无订阅者=丢，断线=丢，无重放 | `multicast().directBestEffort()`（无 replay 版） |
 | **Streams**（XADD/XREADGROUP） | 持久日志：消费组各自有游标，没 ACK 的进 PEL 可重投，可回溯历史 | `replay().limit(n)` + 消费组 + 确认机制 |
 
-Agent 场景的基本盘是 Streams（断线重连要补历史、消费要可确认），Pub/Sub 只适合"丢了无所谓"的心跳/通知。
+Agent 场景的基本盘是 Streams（断线重连要补历史、消费要可确认），Pub/Sub 只适合"丢了无所谓"的心跳/通知。一个重要的例外用法见 §7.2 路线二：Pub/Sub 可以**降级为传令兵**——频道里只发"有新帧了"的零载荷信号，业务内容永远从 Stream 读，"发了就没了"的短处只伤实时性、不伤数据。
 
 ## 3. Consumer Group：Streams 的核心模型
 
@@ -183,9 +201,506 @@ ops.size("agent:events");
 
 **EventBus 为什么不够**：它是"通知机制"——推模型无背压（慢 listener 拖垮发布者或无界堆积）、异常被框架吞掉、无终态语义、无法组合。**Sinks 是"通知 + 流量契约 + 组合能力"**。而跨出进程后，"流量契约"就要像 §5 那样手工合成——这就是本篇存在的理由。「Kafka 深水区？→ [教程 07-Kafka事件骨干/00-Kafka全景与核心概念]（00-09 全 10 篇）」
 
-## 7. 实战骨架：SSE 网关消费 Redis Streams
+## 7. 实战：流式推送三路线递进
 
-把 §5 档位 1 组装成"Pod B 上的 SSE 端点消费 Pod A 生产的事件流"的完整闭环：
+三条路线各配"能写出来的最小编码 + curl 验证"，按规模递进走一遍。工程口径：以下示例沿用一个独立的最小实操工程（包根 `demo.test20`、端口 8081/8082，pom = `spring-boot-starter-webflux` + `spring-boot-starter-data-redis-reactive`，本机 `docker run -d --name redis-lab -p 6379:6379 redis:7`）——读者抄的是类与逻辑，包名与路由前缀按自己工程调整。
+
+### 7.1 路线一：进程内直推 + 落地日志兜底
+
+#### 7.1.1 思想（先看图再写码）
+
+**路线一**：**实时帧由写路径在进程内直接推给连接，每一帧同时落地到日志（Redis Stream），断线/迟到的人从日志补拉**。一个类文件 + 三条 curl 就能跑通，不依赖 LLM API Key（用 HTTP 端点模拟事件源）。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    P["事件产生<br/>（本 demo：POST /produce）"] -->|"① XADD 落地"| LOG[("Redis Stream<br/>真相源")]
+    P -->|"② 落地成功后<br/>顺手推本进程"| HUB["连接注册表<br/>（内存 Map）"]
+    HUB -->|"③ 直写"| C1["SSE 连接 1"]
+    HUB --> C2["SSE 连接 2"]
+    LOG -.->|"断线/迟到的人<br/>从日志补拉"| C2
+```
+
+三个不变式：① **先落地后推送**（帧与日志记录一一对应，推送只是日志的加速视图）；② **推送走进程内存**（不经过任何中间件——单实例时 Pub/Sub/Kafka 都不需要）；③ **日志兜底**（连接不在、断线、晚来，都从 Stream 补，帧不会因为"没赶上直播"而丢）。
+
+#### 7.1.2 最小实现（一个类，三个端点）
+
+```java
+// demo/test20/route1/RouteOneDemo.java —— 路线一全部骨架：注册表 + 落地 + 直推 + 补拉
+package demo.test20.route1;
+
+import org.springframework.data.domain.Range;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.FluxSink;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * 路线一最小 demo：单进程内的"落地日志 + 进程内直推"。
+ * 路由统一前缀 /test20/r1（REST 路由纪律）。
+ */
+@RestController
+@RequestMapping("/test20/r1")
+public class RouteOneDemo {
+
+    // 落地日志 = 唯一真相源：路线一的三条不变式全挂在它身上（先落地后推/直推走内存/迟到补拉）
+    private static final String STREAM = "test20:r1:events";
+
+    // 注入自动装配的 String 版模板：键值全字符串，redis-cli 眼见即所得
+    private final ReactiveStringRedisTemplate redis;
+
+    // 连接注册表：本 demo 单会话简化成一个列表；真实工程按 sessionId 分桶
+    // CopyOnWriteArrayList：注册/断开与遍历推送并发发生，写时复制避免遍历时被改
+    private final CopyOnWriteArrayList<FluxSink<String>> connections = new CopyOnWriteArrayList<>();
+
+    public RouteOneDemo(ReactiveStringRedisTemplate redis) {
+        // 壳（本类兼壳与业务）只注入模板：连接全在内存、落地全在 Redis，无第三方依赖
+        this.redis = redis;
+    }
+
+    /** SSE 端点：连接建立先看日志补历史，再挂进注册表接直播——先补后播，无缝衔接。 */
+    @GetMapping(value = "/watch", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> watch() {
+        return Flux.<String>create(sink -> {
+            connections.add(sink);
+            sink.onDispose(() -> connections.remove(sink));   // 断开摘除：防泄漏 + 防往死连接推帧
+        }).startWith(redis.opsForStream()                      // startWith = 订阅时先发"日志里已有的"
+                .range(STREAM, Range.unbounded())
+                .map(r -> r.getValue().get("data")));
+    }
+
+    /** 事件源（模拟任何生产方）：① 先 XADD 落地，② 落地成功才顺手推给本进程连接。 */
+    @PostMapping("/produce")
+    public String produce(@RequestParam String msg) {
+        redis.opsForStream()
+                .add(STREAM, Map.of("data", msg))
+                // concatMap 式顺序：写成功（拿到回执）才执行推送——帧与日志记录严格对应
+                .doOnSuccess(id -> connections.forEach(s -> s.next(msg)))
+                // demo 里用阻塞等待简化；真实工程这条链直接作为返回值编进响应（不 block）
+                .block();
+        return "produced & pushed to " + connections.size() + " connection(s)";
+    }
+}
+```
+
+代码里 Redis 侧 API 的完整规格（spring-data-redis 4.1.0 javap 实证）：
+
+| 成员 | 签名 | 返回值/空值 | 含义 |
+|------|------|-------------|------|
+| `ReactiveStreamOperations.add(K key, Map<K,V> payload)` | 键 + 载荷 map | `Mono<RecordId>`（`RecordId.getValue()` → String 回执） | 即 XADD；**Mono 发布 = Redis 写入成功**，`doOnSuccess` 挂在它之后就是"先落地后推送"的顺序保证 |
+| `add(K, Map, XAddOptions)` | + 选项 | 同上 | 带 XADD 选项的重载（如 MAXLEN 截断，本 demo 未用） |
+| `range(K key, Range<String> r)` | 键 + 区间 | `Flux<MapRecord<K,K,V>>` | 即 XRANGE；`r.getValue()` 返回载荷 map（`get("data")` 取字段） |
+| `range(K, Range<String>, Limit)` | + 限量 | 同上 | 带 LIMIT 的重载（本 demo 未用） |
+| `Range.unbounded()` | 静态方法（spring-data-commons） | `Range<T>` 全开区间 | `- +` 全量区间；配套 `closed(a,b)` / `open(a,b)` 做精确区间 |
+| `startWith(Publisher)` | Flux 实例方法（reactor-core） | `Flux<T>` | 订阅时**先**发指定 Publisher 的元素、**再**接原流——"先补历史后接直播"的交接缝就在这一个操作符里 |
+
+**异常/边界**：`add` 的 Mono 若为空或出错，`doOnSuccess` 不会执行——推送天然被跳过，帧不会出现"日志没有、连接却有"的幽灵态；`range` 在 Stream 不存在时返回**空 Flux 而非报错**（XRANGE 对不存在 key 的 Redis 语义），所以首个观众连接时无历史也正常走通。
+
+#### 7.1.3 验证（三条 curl 看完思想）
+
+```bash
+# ① 连接 1 先看直播（连着别关）
+curl -N "localhost:8081/test20/r1/watch"
+
+# ② 另一个终端产生事件：先落地、后推送
+curl -s -X POST "localhost:8081/test20/r1/produce?msg=hello-1"
+# 预期输出：produced & pushed to 1 connection(s)；连接 1 立刻打印 hello-1
+
+# ③ 新开连接 2（迟到的人）：startWith 先把日志里已有的 hello-1 补给它，再接直播
+curl -N "localhost:8081/test20/r1/watch"
+# 预期输出：先收到 hello-1（从 Redis Stream 补的），之后的事件与连接 1 同步到达
+
+# 对账：日志里也确实有这帧（推送与落地一一对应的证据）
+docker exec redis-lab redis-cli XRANGE test20:r1:events - +
+```
+
+失败排查：连接 2 收不到历史 → `startWith` 的 range 链断了或 key 不一致（STREAM 常量两处引用要同源）；事件推送了但日志查不到 → 把推送写在了 add 之前（顺序反了，违反不变式 ①）。
+
+#### 7.1.4 这一趟你该记住的
+
+1. **"顺手推"是写路径的一部分**——落库成功后同一时刻、同一进程内直写连接，实时性零中间件开销；
+2. **迟到的人不靠直播**——日志（Stream）的 `startWith` 补历史，直播与补拉在一条 Flux 里无缝衔接；
+3. **路线一的边界**：所有东西在一个进程里——多实例时"连接挂在别的实例上，直推够不着"，那就需要路线二（跨实例信号）。
+
+**合上书自测**
+
+1. 路线一的三个不变式分别是什么？"先落地后推送"由代码里哪个操作保证顺序？
+2. 迟到的人为什么不需要"赶直播"？`startWith` 在订阅时做了什么？
+3. 事件推送了但日志里查不到——这违反了哪个不变式？代码顺序错在哪？
+4. 什么局面下路线一失效？失效的具体动作是"推不到谁的连接"？
+5. `add` 返回的 `Mono<RecordId>` 在这条管线里除了"写成功信号"还有什么用？（提示：对账。）
+
+**延伸阅读（可选，非前置）**：多实例下的扇出见 §7.2（路线二）；业务与连接层彻底分离见 §7.3（路线三）；落地日志侧的完整机制（Redis Stream 写读/断点补发）→ [教程 06-RedisReactive技术/04-Stream事件流与消费者组]。
+
+### 7.2 路线二：落地日志 + 跨实例信号（Pub/Sub 只当传令兵）
+
+Pub/Sub 与 Streams 的选型对照见 §2——本路线不推翻那个结论，而是把 Pub/Sub **降级为传令兵**：连接和事件落在**不同实例**上时，实时帧不再直推（够不着），改为——**帧落地日志 → 发一条零载荷信号（Pub/Sub）→ 每个实例常驻听信号，本地有连接才从日志读增量推**。两个进程（8081/8082）跑同一个 jar 即可验证，不依赖 LLM API Key。
+
+#### 7.2.1 思想（先看图再写码）
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    P["实例 A：POST /produce<br/>① XADD 落地"] --> LOG[("Redis Stream<br/>真相源")]
+    P -->|"② 落地后吼一声<br/>只发会话名，零载荷"| CH["Pub/Sub 频道<br/>test20:chan:r2"]
+    CH -->|"常驻订阅"| A["实例 A：本地没连接<br/>→ 忽略（成本≈0）"]
+    CH -->|"常驻订阅"| B["实例 B：本地有连接<br/>→ ③ 从日志读增量推"]
+    LOG -->|"③ XRANGE 增量"| B
+    B --> C["挂在实例 B 的 SSE 连接"]
+```
+
+三个不变式：① **频道里没有业务载荷**（只有"有新帧了"这个信号——信号丢了只损失实时性，不损失数据）；② **帧永远从日志读出来再推**（每帧下行可溯源到落地记录）；③ **每个实例启动时常驻订阅一次**（不是每个请求订一条——那是 Pub/Sub 用法的经典事故）。
+
+#### 7.2.2 最小实现（一个类，三个端点 + 一个常驻订阅者）
+
+```java
+// demo/test20/route2/RouteTwoDemo.java —— 路线二全部骨架：落地 + 信号 + 常驻订阅 + 增量读
+package demo.test20.route2;
+
+import jakarta.annotation.PostConstruct;
+// PostConstruct 做常驻订阅的启动钩子；Range 用于从日志读增量区间
+import org.springframework.data.domain.Range;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.FluxSink;
+
+import java.util.Map;
+// ConcurrentHashMap 预留给多会话分桶；CopyOnWriteArrayList 撑连接注册的并发读写
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * 路线二最小 demo：同一个类跑在两个实例上（8081/8082），靠 Redis 信号协同。
+ * 关键认知：写请求落在 A，连接挂在 B——A 推不到 B 的连接，只能靠"吼一声 + B 自己来读"。
+ */
+@RestController
+@RequestMapping("/test20/r2")
+public class RouteTwoDemo {
+
+    // 落地日志（唯一数据来源）：路线二里帧只从这里流出——信号频道上永远没有业务内容
+    private static final String STREAM = "test20:r2:events";
+    // 信号频道（零载荷）：消息体是"有新帧了"这个事实本身，丢了只损实时性不损数据
+    private static final String CHANNEL = "test20:chan:r2";
+
+    private final ReactiveStringRedisTemplate redis;
+
+    // 本实例的连接注册表：跨实例看不到它，这正是路线二要解决的核心问题
+    private final CopyOnWriteArrayList<FluxSink<String>> connections = new CopyOnWriteArrayList<>();
+
+    // 记录已推送的帧数（demo 单会话简化；真实工程按连接维度、用帧 ID 做精确游标）
+    // 非 volatile：demo 中只在订阅回调线程读写；生产态要跨线程则需原子引用
+    private long delivered = 0;
+
+    public RouteTwoDemo(ReactiveStringRedisTemplate redis) {
+        // 两个实例跑同一个类：本实例是"写端"还是"读端"完全由请求落在哪决定，类本身对称
+        this.redis = redis;
+    }
+
+    /** 常驻订阅：进程启动一次活到结束——收到信号 = "日志有新帧了"，本地有连接才去读。 */
+    @PostConstruct
+    void subscribe() {
+        redis.listenToChannel(CHANNEL)
+                .doOnNext(sig -> pushIncrement())            // 信号不带载荷：收到只说明"该去读了"
+                .doOnError(e -> System.err.println("signal channel broken: " + e))
+                .subscribe();
+    }
+
+    /** 从日志读"本连接没看过的部分"推下去——帧永远从真相源流出，不从信号流出。 */
+    private void pushIncrement() {
+        if (connections.isEmpty()) {
+            return;   // 本地过滤 O(1)：连接在别的实例上，这台机器什么都不用做
+        }
+        redis.opsForStream()
+                // demo 简化为全量读 + 计数跳过；生产按帧 ID（RecordId）做游标精确续读
+                .range(STREAM, Range.unbounded())
+                .map(r -> r.getValue().get("data"))
+                .collectList()
+                .doOnNext(frames -> {
+                    // 同一帧可能被连续信号触发两次读：已读计数跳过重复（生产按帧 ID 去重更精确）
+                    frames.stream().skip(delivered)
+                            .forEach(f -> connections.forEach(s -> s.next(f)));
+                    delivered = frames.size();
+                })
+                .subscribe();
+    }
+
+    /** SSE 端点：挂注册表接直播（历史由下一次信号/增量读自然补齐——本 demo 不做 startWith 补历史）。 */
+    @GetMapping(value = "/watch", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> watch() {
+        return Flux.create(sink -> {
+            connections.add(sink);                          // 连接建立 = 登记进本实例注册表
+            sink.onDispose(() -> connections.remove(sink)); // 断开 = 摘除（防泄漏 + 防往死连接推）
+        });
+    }
+
+    /** 事件源（可在任一实例上调用）：① XADD 落地 → ② 落地成功吼一声（只带频道名不带内容）。 */
+    @PostMapping("/produce")
+    public String produce(@RequestParam String msg) {
+        // 顺序铁律：先落地、落地成功才发信号——信号早于落地会让消费端读到空增量
+        redis.opsForStream()
+                .add(STREAM, Map.of("data", msg))
+                .flatMap(id -> redis.convertAndSend(CHANNEL, "new-frame"))
+                .block();   // demo 用阻塞等待简化；真实工程该链直接作为响应返回（不 block）
+        return "landed & signaled";
+    }
+}
+```
+
+代码里 Pub/Sub 两侧 API 的完整规格（spring-data-redis 4.1.0 javap 实证）：
+
+| 成员 | 签名 | 返回值/空值 | 含义 |
+|------|------|-------------|------|
+| `listenToChannel(String... channels)` | 频道名变长参数 | `Flux<ReactiveSubscription.Message<String, V>>` | **常驻订阅入口**：订阅建在底层专用连接上，Flux 存活多久订阅就活多久（每条消息 = 一个 Message 元素） |
+| `convertAndSend(String channel, V message)` | 频道名 + 消息体 | `Mono<Long>`（收到消息的实例数，可为 0） | 即 PUBLISH；**返回 0 = 没有任何实例在听**（信号丢了只损实时性，不损数据——本路线的容错根基） |
+| `Message.getChannel()` | 无参 | String 频道名 | 读消息来自哪个频道（pattern 订阅时区分来源用） |
+| `Message.getMessage()` | 无参 | V 消息体 | 读载荷——本路线刻意**不读**它（信号零载荷，收到即"该去读了"） |
+
+**异常/边界**：`listenToChannel` 的订阅连接断开时 Flux 以 error 终止（代码里 `doOnError` 打的 `signal channel broken` 就是它）——终止后**不会自动重连**，生产态要挂 `retryWhen` 或重建订阅；`convertAndSend` 是 fire-and-forget 语义，Mono 完成只代表"Redis 已接受"，不代表任何消费者收到。
+
+#### 7.2.3 验证（两个实例 = 多实例部署的最小复现）
+
+```bash
+# 同一个 jar 起两个实例（多实例的最小复现）
+java -jar target/test20.jar --server.port=8081 &
+java -jar target/test20.jar --server.port=8082 &
+
+# 连接挂在实例 2 上（连着别关）
+curl -N "localhost:8082/test20/r2/watch"
+
+# 事件却在实例 1 上产生（写请求落在 A、连接挂在 B——路线二的典型局面）
+curl -s -X POST "localhost:8081/test20/r2/produce?msg=hello-cross"
+# 预期输出：landed & signaled；**实例 2 的连接打印 hello-cross**——
+# 它跨过实例边界收到了帧：信号唤醒 → 从日志读增量 → 本地推（帧没经过信号频道）
+```
+
+失败排查：8082 的连接收不到帧 → 常驻订阅没建立（看 `signal channel broken` 日志）或 `pushIncrement` 里 STREAM key 两实例不一致；同一帧收到两次 → 连续信号触发的重复读没去重（生产按帧 ID 去重，本 demo 的 size 对账是简化）。
+
+#### 7.2.4 这一趟你该记住的
+
+1. **Pub/Sub 在这里的全部职责是"叫人"**——它不知道也不需要知道帧的内容；把它换成 Kafka/NATS 通知，思想不变；
+2. **数据永远只从落地日志流出**——"快照+直播拼一条流"的交接缝问题在这条路线上不存在（读的永远只有日志一个来源）；
+3. **常驻订阅 + 本地过滤**是多实例扇出的标准姿势：广播成本 O(实例数)，每台机器的过滤成本 O(1)。
+
+**合上书自测**
+
+1. 路线二的三个不变式是什么？为什么频道里坚决不放业务载荷？
+2. "写请求落在实例 A、连接挂在实例 B"——帧从产生到 B 的连接打印，完整经过哪三步？
+3. 信号丢了会损失什么、不会损失什么？这个容错性质由哪个不变式保证？
+4. 为什么是"每个实例启动时订阅一次"而不是"每个请求订一条"？后者是什么经典事故？
+5. `convertAndSend` 返回 0 意味着什么？这在本路线里算故障吗？
+6. 同一帧被推两次的 bug 出在哪？生产态的精确解法用什么做游标？
+
+**延伸阅读（可选，非前置）**：单实例的更简形态见 §7.1（路线一）；业务与连接层的组织分离见 §7.3（路线三）；Pub/Sub 三坑与 TTL/SCAN → [教程 06-RedisReactive技术/05-PubSub与键空间管理]。
+
+### 7.3 路线三：业务与连接层分离（网关形态的种子）
+
+路线一/二里，"产生事件的代码"和"持有连接的代码"在**同一个组件**里；规模再大一步，两者必须**彻底分离**——因为它们的扩容曲线完全不同：业务实例要频繁发布（不能让百万长连接跟着断线重连），连接层要独立横向扩（连接成本 ≠ 计算成本）。**业务集群与连接层是两个互不相识的组件**——业务方只管"往队列里投事件"，连接网关只管"从队列消费、推给自己持有的连接"。本节在**一个进程里用两个包 + 只经 Redis 通信**（包间零 Java 依赖，跨包只走 Redis Stream）复现这个组织形态；生产态它就是"业务集群 + Kafka + 推送网关集群"。
+
+#### 7.3.1 思想（先看图再写码）
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    subgraph Biz["业务包 business（本 demo 与网关同进程，生产态是独立集群）"]
+        P["POST /produce<br/>只管投事件进队列"]
+    end
+    Q[("队列：Redis Stream<br/>（两包之间唯一的接口）")]
+    subgraph GW["网关包 gateway（生产态：独立连接网关集群）"]
+        C["消费者：从队列读帧"]
+        H["本地连接注册表"]
+        C --> H
+    end
+    P -->|"XADD：业务对连接一无所知"| Q --> C
+    H --> SSE["SSE 连接（前端）"]
+```
+
+三个不变式：① **业务对连接零认知**（业务代码里没有 connection/sink 字样——它只投队列）；② **两包之间唯一的接口是队列**（包间零 Java 依赖：gateway 不 import business 的任何类，反之亦然）；③ **连接层是队列的唯一消费者**（连接的多寡、断连重连，业务完全无感）。
+
+#### 7.3.2 最小实现（两个包，一个队列，零交叉依赖）
+
+```java
+// demo/test20/route3/business/RouteThreeBusiness.java —— 业务包：只知道"投队列"
+package demo.test20.route3.business;
+
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
+
+import java.util.Map;
+
+/**
+ * 业务侧：本 demo 是一个 HTTP 端点，生产态是 Agent/订单/任何事件源。
+ * 注意它 import 的东西：只有 Redis 模板——没有任何连接/SSE 相关的类型。
+ */
+@RestController
+@RequestMapping("/test20/r3/business")
+public class RouteThreeBusiness {
+
+    // 队列名是两包的"契约"：业务与网关只共享这个字符串约定（生产态 = topic 名）
+    public static final String QUEUE = "test20:r3:events";
+
+    private final ReactiveStringRedisTemplate redis;
+
+    public RouteThreeBusiness(ReactiveStringRedisTemplate redis) {
+        // 业务侧唯一依赖：投递动作 = 一次 XADD——对下游的消费方式零假设
+        this.redis = redis;
+    }
+
+    /** 业务事件：XADD 投队列即完成职责——有没有连接、几个连接，业务一概不知也不需要知道。 */
+    @PostMapping("/emit")
+    public Mono<String> emit(@RequestParam String msg) {
+        // 载荷用 Map 单字段承载（demo 简化）：生产态是事件 record + JsonMapper 序列化
+        return redis.opsForStream()
+                .add(QUEUE, Map.of("data", msg))
+                // 返回的 RecordId 就是这次投递的回执（幂等/对账的抓手）
+                .map(id -> "emitted: " + id.getValue());
+    }
+}
+```
+
+```java
+// demo/test20/route3/gateway/RouteThreeGateway.java —— 网关包：只管"消费队列 + 推连接"
+package demo.test20.route3.gateway;
+
+import org.springframework.data.domain.Range;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.FluxSink;
+
+import java.util.concurrent.CopyOnWriteArrayList;
+// FluxSink = 推送句柄：网关持有它，队列来的帧经它写进各条 SSE 连接
+
+/**
+ * 连接网关：持有全部 SSE 连接，从队列消费帧推下去。
+ * 注意它 import 的东西：只有 Redis 模板 + Web 注解——没有任何 business 包的类型（零 Java 依赖）。
+ */
+@RestController
+@RequestMapping("/test20/r3/gateway")
+public class RouteThreeGateway {
+
+    // 与业务包的唯一耦合点：队列名字符串约定（两包各写一份、保持一致——生产态 = topic 配置下发；
+    // 刻意不 import 业务包的常量类：包间零 Java 依赖，跨包只经 Redis 通信）
+    private static final String QUEUE = "test20:r3:events";
+
+    private final ReactiveStringRedisTemplate redis;
+    // 网关的本职：连接注册表（生产态网关集群里，这张表按节点分片持百万连接）
+    private final CopyOnWriteArrayList<FluxSink<String>> connections = new CopyOnWriteArrayList<>();
+    // 已消费到的帧数（demo 简化计数；生产态由消费位移/消费者组管理）
+    private long consumed = 0;
+
+    public RouteThreeGateway(ReactiveStringRedisTemplate redis) {
+        // 网关侧唯一依赖：连接在内存、帧从 Redis 队列来——它同样不 import 任何业务类型
+        this.redis = redis;
+    }
+
+    /** SSE 端点：网关对外的唯一接口——前端只认识网关，不认识业务。 */
+    @GetMapping(value = "/watch", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> watch() {
+        return Flux.create(sink -> {
+            connections.add(sink);
+            sink.onDispose(() -> connections.remove(sink));
+        });
+    }
+
+    /** 消费循环：网关启动即开始从队列拉帧——拉到就推给本地连接（有没有业务调用方，无感）。 */
+    public void start() {
+        Flux.interval(java.time.Duration.ofMillis(200))    // demo 用轮询；生产态是常驻消费/消费者组
+                .flatMap(tick -> redis.opsForStream()
+                        .range(QUEUE, Range.unbounded())
+                        .map(r -> r.getValue().get("data"))
+                        .collectList())
+                .doOnNext(frames -> {
+                    // 消费计数跳过已推送的帧：拉到新帧才推（顺序 = 队列顺序）
+                    frames.stream().skip(consumed)
+                            .forEach(f -> connections.forEach(s -> s.next(f)));
+                    consumed = frames.size();
+                })
+                .doOnError(e -> System.err.println("gateway consume broken: " + e))
+                .subscribe();
+    }
+}
+```
+
+```java
+// demo/test20/route3/GatewayBootstrap.java —— 让网关的消费循环随应用启动（装配收口在独立配置类）
+package demo.test20.route3;
+
+import demo.test20.route3.gateway.RouteThreeGateway;
+// 启动类只 import 网关与 Runner：装配层认识两边，业务与网关仍互不相识
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** 启动钩子：网关的消费循环随进程启动常驻（装配代码与业务/网关两类都分开，便于看清边界）。 */
+@Configuration
+public class GatewayBootstrap {
+
+    @Bean
+    ApplicationRunner startGateway(RouteThreeGateway gateway) {
+        // ApplicationRunner：进程就绪后执行一次——网关从这里开始永续消费
+        return args -> gateway.start();
+    }
+}
+```
+
+启动钩子与消费循环两个 API 的完整规格（javap 实证，Spring Boot 4.1.0 / reactor-core 3.8.6）：
+
+| 成员 | 签名 | 返回值/空值 | 含义 |
+|------|------|-------------|------|
+| `ApplicationRunner`（接口） | `run(ApplicationArguments) throws Exception`，继承 `Runner` | void | Spring Boot 收集所有 `ApplicationRunner` Bean，在进程**就绪后**各执行一次——常驻后台任务的启动挂点；`ApplicationArguments` 可读命令行参数（本 demo 不用） |
+| `Flux.interval(Duration period)` | 周期 Duration | `Flux<Long>`（从 0 递增的 tick 序号） | 定时产数源：**默认在 parallel 调度器上触发**，每个 tick 是一个元素 |
+| `interval(Duration delay, Duration period)` | 首延迟 + 周期 | 同上 | 首个 tick 延后 delay 的重载（本 demo 未用） |
+
+**异常/边界**：`interval` 的 tick 若被下游处理慢拖住，**不会堆积**——下一个 tick 触发时上一个还没被消费就丢弃（丢 tick 保节奏），所以 demo 的 200ms 轮询天然不会因消费慢而积压；`flatMap(tick -> ...)` 里每个 tick 独立发一次读请求，上一轮读还没回来下一轮 tick 会再发（demo 用计数跳过防重复推，生产态用消费者组解决）。`ApplicationRunner` 抛异常会中断应用启动——网关启动失败应当快速失败，这在本 demo 反而是正确行为。
+
+#### 7.3.3 验证（体会"业务不认识连接"）
+
+```bash
+# ① 连接挂在网关上（连着别关）
+curl -N "localhost:8081/test20/r3/gateway/watch"
+
+# ② 业务侧投事件——注意响应里只有"投递回执"，它不知道也不关心有几个人在看
+curl -s -X POST "localhost:8081/test20/r3/business/emit?msg=hello-via-queue"
+# 预期输出：emitted: 1767xxxxxxxx-x（Stream ID 回执）
+# 网关侧：连接在 200ms 轮询周期内打印 hello-via-queue
+
+# ③ 没有连接时业务照样投（业务与连接彻底解耦的证据）
+curl -s -X POST "localhost:8081/test20/r3/business/emit?msg=nobody-watching"
+# 预期输出：正常拿到回执——业务不因"没人看"失败；帧躺在队列里等网关消费
+```
+
+失败排查：连接收不到帧 → 网关消费循环没启动（GatewayBootstrap 的 Bean 没生效）或两包的 QUEUE 常量不一致；帧重复推 → 消费计数在网关重启后清零（demo 简化——生产态用消费者组/位移持久化解决）。
+
+#### 7.3.4 这一趟你该记住的
+
+1. **分离的判定标准不是"几个进程"，而是"两块代码之间隔了什么"**——本 demo 同进程，但两包之间只隔一条 Redis Stream（零 Java 依赖），把它搬成两个集群就是生产形态，思想一行不改；
+2. **队列是契约，不是实现细节**——业务与网关共享的只有队列名和帧格式；这也是为什么生产态换 Kafka 只动"队列那一层"；
+3. **连接层的职责边界**：持有连接、消费队列、推送、断连重连——业务发的版再频繁，连接层不动，百万长连接不断；
+4. **为什么大规模才需要它**：路线一/二的"业务顺手推/业务实例听信号"里，业务实例兼着连接职责；当连接规模和发布频率大到互相拖累时，才值得为分离付出多一跳队列的成本。
+
+**合上书自测**
+
+1. "业务与连接层分离"的判定标准是什么？为什么说本 demo 同进程也算真分离？
+2. 业务包与网关包之间隔着的唯一接口是什么？两包各自 import 了什么、刻意不 import 什么？
+3. 没有连接时业务投递会失败吗？帧此刻在哪、谁会在什么时机消费它？
+4. 业务实例频繁发布时，为什么"百万长连接"可以不断线？这条性质哪个路线一/二做不到？
+5. 网关重启后 `consumed` 计数清零会导致什么 bug？生产态的正确机制是什么？
+6. 生产态把 Redis Stream 换成 Kafka 时，改动被限制在哪一层？业务包和网关包各要动几行？
+
+**延伸阅读（可选，非前置）**：单实例与多实例的更简形态见 §7.1/§7.2（路线一/二）；队列的生产态选型（Redis Stream 消费者组 vs Kafka）→ [教程 07-Kafka事件骨干/00-Kafka全景与核心概念]（00-09 全 10 篇）。
+
+#### 7.3.5 生产态骨架：从轮询 demo 到消费者组
+
+demo 的 200ms 轮询是能跑通思想的最简形态；生产态把轮询换成 **§5 档位 1 的消费者组 + ACK 驱动**，就得到"Pod B 上的 SSE 端点消费 Pod A 生产的事件流"的完整骨架：
 
 ```java
 // Spring Boot 4.1.0 + spring-data-redis 4.1.0
@@ -229,10 +744,12 @@ class CrossPodSseController {
 | 每会话建消费组但不销毁 | 消费组无限累积 | 会话结束 `XGROUP DESTROY` + TTL 兜底 |
 | 在 Redis 上硬做端到端背压 | 信用计数器竞态 bug 频出 | 先问数据是否真的"不可丢且不可裁剪"；多数该降级或换 Kafka/RSocket |
 | 多实例部署仍用进程内 Sinks 且无粘性路由 | 随机丢流（token 进了 A 的内存） | 粘性路由 或 本篇广播方案，二选一必须有 |
+| Pub/Sub 被当数据通道（每请求订一条） | 订阅连接暴涨 + 断线窗口丢数据 | Pub/Sub 只当零载荷传令兵（§7.2），数据永远走 Stream |
 
 ## 9. 总结
 
 - Sinks 是 JVM 内结构；多实例下"Map 在不同 Pod"是必然裂缝——默认粘性路由，出现扩缩容痛或多组消费需求才上广播
+- 流式推送三路线：一路"直推+落地"（单实例）、二路"信号+增量"（Pub/Sub 只当传令兵）、三路"业务连接分离"（队列即契约）——升级信号：直推够不着别的实例的连接→二；业务与连接互相拖累→三
 - Redis Streams ≈ `replay + 消费组 + ACK 确认`，Pub/Sub ≈ 无 replay 的 multicast；Agent 场景基本盘是 Streams
 - "Redis 的背压"不是配置项而是**消费模式**：`COUNT + 有界 flatMap + ACK 驱动` 三件套就是手工版 `request(n)`；生产端用 `MAXLEN` + 滞后告警；端到端背压（信用计数器/RSocket）多数场景属于"能做但不该做"
 - 决策主线始终是数据性质：可丢→裁剪+最新值；不可丢→档位 1；不可丢且必须反压生产者→档位 3 或换协议
@@ -245,5 +762,8 @@ class CrossPodSseController {
 3. "Redis 的背压"三件套是哪三个旋钮？各自对应 Reactor 的什么概念？
 4. 为什么失败路径不能 ACK？不 ACK 的消息去了哪里、由谁在什么时机认领？
 5. `XAddOptions.maxlen(10_000).approximateTrimming(true)` 两个设置各防什么？生产端为什么不靠"让 Redis 反压生产者"？
+6. 路线一的三个不变式是什么？"先落地后推送"由代码里哪个操作保证顺序？
+7. 路线二里信号丢了会损失什么、不会损失什么？`convertAndSend` 返回 0 算故障吗？
+8. "业务与连接层分离"的判定标准是什么？为什么同进程的两个包也算真分离？
 
 本系列 00-08 九篇至此收官：从单进程的"会用（00-01）、会控（02-03）、会选（04）、会调（05-07）"，到跨进程的"会扩（08）"——响应式流的完整能力地图闭合。
