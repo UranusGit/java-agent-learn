@@ -17,7 +17,7 @@
 docs/
 ├── README.md                          ← 你在这里
 │
-├── 教程/                                ← 27 个分类夹（00-26）、296 篇，物理序=学习序（2026-10-14 板块合并 + 同日新增 AgentScope Java 夹）
+├── 教程/                                ← 27 个分类夹（00-26）、301 篇，物理序=学习序（2026-10-14 板块合并 + 同日新增 AgentScope Java 夹 20 篇）
 │   ├── 00-Agent基础与核心/               # 10 篇：Agent概念 → Spring AI 入门 → 工具/记忆/RAG → ReAct/Plan-and-Execute/多Agent
 │   ├── 01-LLM基础与Prompt工程/           # 5 篇：Transformer/Embedding/Token 原理 → Prompt 设计模式与模板管理
 │   ├── 02-Java21语言基座/                # 3 篇：虚拟线程、Record 与模式匹配、密封类
@@ -44,7 +44,7 @@ docs/
 │   ├── 23-SpringAI2-API基准/             # 3 篇：Advisor/ChatMemory、MCP、Tool/Observation 真实 API 对照（全体系 ground truth）
 │   ├── 24-开源代码深度分析/              # 38 篇（4 子夹）：deepseek-harness / codex-harness / claude-code源码架构 / 三大Harness综合对比
 │   ├── 25-Agent工程工具实战/             # 10 篇：ClaudeCode 双端实操——CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent
-│   └── 26-AgentScopeJava框架/            # 15 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成/收官（实证基线=本地 2.0.3 jar javap）
+│   └── 26-AgentScopeJava框架/            # 20 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成收官/企业级工业级进阶五篇（实证基线=本地 2.0.3 jar javap）
 │
 ├── 项目/                                ← 32 个互相独立的项目（00-31），按编号依次实战
 │   ├── 00-智能客服系统/                  # 内部从 00-需求分析 迭代到收官，编号即阅读顺序
@@ -310,6 +310,11 @@ docs/
 | 26-AgentScopeJava框架 | 12 | [计划模式与任务管理](教程/26-AgentScopeJava框架/12-计划模式与任务管理.md) | 只读阶段、HITL 退出、四终态、todo_write |
 | 26-AgentScopeJava框架 | 13 | [SpringBoot集成与Channel网关](教程/26-AgentScopeJava框架/13-SpringBoot集成与Channel网关.md) | starter、ChatUiChannel、GatewayBootstrap、IM 适配 |
 | 26-AgentScopeJava框架 | 14 | [架构师收官：生产落地与选型对照](教程/26-AgentScopeJava框架/14-架构师收官：生产落地与选型对照.md) | 生产检查单、选型决策、版本差异终表 |
+| 26-AgentScopeJava框架 | 15 | [企业级架构与管控分离](教程/26-AgentScopeJava框架/15-企业级架构与管控分离.md) | 四角色参照、远程子Agent、A2A+Nacos、治理下沉 |
+| 26-AgentScopeJava框架 | 16 | [多租户平台化落地](教程/26-AgentScopeJava框架/16-多租户平台化落地.md) | 三维身份、四层隔离、modelResolver 租户路由、配额 |
+| 26-AgentScopeJava框架 | 17 | [安全纵深与合规生产化](教程/26-AgentScopeJava框架/17-安全纵深与合规生产化.md) | 三闸纵深、权限矩阵、镜像契约、密钥、注入收敛 |
+| 26-AgentScopeJava框架 | 18 | [可观测成本治理与高可用](教程/26-AgentScopeJava框架/18-可观测成本治理与高可用.md) | span 树、指标四板斧、优雅停机、发布 checklist |
+| 26-AgentScopeJava框架 | 19 | [工业级项目落地方法论与实战蓝图](教程/26-AgentScopeJava框架/19-工业级项目落地方法论与实战蓝图.md) | 五阶段路线、生产 builder、AIOps 蓝图、坑位速查 |
 
 ### 参考基准区
 

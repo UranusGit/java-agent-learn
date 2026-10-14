@@ -1,16 +1,13 @@
 # PLAN.md — Java Agent 架构师文档执行轨道
 
-> **⚠️ 当前状态（2026-10-14）**：**AgentScope Java 框架教程夹已当日收官**（教程 26 夹 15 篇，见下方留档卡）；demo05 边开发边迭代任务挂起可随时恢复。
+> **⚠️ 当前状态（2026-10-14）**：**AgentScope Java 框架教程夹已当日全部收官**（教程 26 夹 20 篇：基础 15 + 企业级工业级进阶 5，见下方留档卡）；demo05 边开发边迭代任务挂起可随时恢复。
 > 项目 05 文档 14 篇（用户自定义机器人平台，2026-10-05 重写收官 + 2026-10-08 双改造）与项目 06 全量整改（2026-10-03，14 篇现行全规则）均已收官，可互为参照。
 > **档案纪律**：已完成批次只在文末「已完成批次索引」留一行，明细以 git log 为准；规则以 CLAUDE.md 为准，两者冲突以 CLAUDE.md 为准。
 
-# ★ AgentScope Java 框架教程夹·进阶批次（2026-10-14 用户追加：企业级使用 + 工业级落地，篇目 15-19）
+# ✅ AgentScope Java 框架教程夹·进阶批次（2026-10-14 用户追加并当日收官；企业级使用 + 工业级落地，篇目 15-19 全 ✅，全夹 20 篇）
 
-> **背景**：基础 15 篇（00-14）已收官（见下方留档卡）；用户追加"企业级怎么使用、工业级项目如何落地"进阶内容。新增 5 篇，全夹将达 **20 篇**。
-> **素材基线（本轮新读）**：官方 going-to-production（DistributedStore 一键配置/混合 store/Control Plane 托管/生产 builder 模板/8 坑）、integration/distributed（能力矩阵/优先级）、harness/sandbox（镜像契约/K8s PVC 双层/自管沙箱/deliver_artifact）、infrastructure 三篇（Nacos a2a+prompt+skill / Higress MCP 网关 / Scheduler Quartz+XXL-Job）、best-practices/session-chat（**注意使用 AgentSession = 文档站超前形态，引用须标注**）、integration/overview（生态全景：Memory 三家/RAG 五家/协议三件）。
-> **篇级清单（5 篇）**：15 企业级架构与管控分离（服务拆分/远程子Agent+A2A+Nacos 注册/模型网关 Higress/Control Plane）/ 16 多租户平台化落地（三维身份/IsolationScope 纵深/modelResolver 租户路由/配额限流）/ 17 安全纵深与合规生产化（三层防线矩阵/镜像契约供应链/密钥治理/审计留存/注入防线）/ 18 可观测成本治理与高可用（OTel span 树/token 计量归因/限流降级/优雅停机滚动发布）/ 19 工业级项目落地方法论与实战蓝图（五阶段路线/生产 builder 模板/8 坑/AIOps 巡检蓝图/定时任务）。
-> **锚定体系**：15→[教程 11-企业级架构主干/00-管控分离架构]；16→11 夹多租户；17→[教程 12-Agent安全深度]；18→13/14 夹可观测+11 夹高可用；19→[项目 09-智能运维AIOps平台] 主题 + 项目板块演进思想。
-> **续做协议**：每篇一 commit（前缀 `AgentScope教程：`）；写作中回查 /tmp/agentscope-docs/ 与 jar；完成后更新 CLAUDE.md/README 篇数口径（15→20）+ 全夹双检。
+> **结果**：进阶 5 篇全 ✅（15 企业级架构与管控分离 / 16 多租户平台化落地 / 17 安全纵深与合规生产化 / 18 可观测成本治理与高可用 / 19 工业级项目落地方法论与实战蓝图），新增 10 张 Mermaid（全夹 41 张）；CLAUDE.md/README 已同步 20 篇口径（教程 27 夹 301 篇）。素材基线：官方 going-to-production / distributed / sandbox（镜像契约+PVC）/ nacos·higress·scheduler 三篇 / session-chat 最佳实践（AgentSession=文档站超前已标注）/ integration 总览。
+> **新增实证**：`agentscope-extensions-nacos:2.0.3` 已拉取（a2a/prompt/skill 三子模块）；`AgentProtocolTaskClient`/`RemoteEventCodec` 等 subagent/protocol 8 类 2.0.3 存在；`GracefulShutdownManager` 家族 10 类（core/shutdown）javap 实证（getInstance/setConfig/isAcceptingRequests/ShutdownStateSaver）；`ControlPlaneStores` 判定文档站超前。
 
 # ✅ AgentScope Java 框架教程夹·基础批次（2026-10-14 用户立项并当日收官；本卡留档要点，明细以 git log「AgentScope教程：」系列提交为准）
 
