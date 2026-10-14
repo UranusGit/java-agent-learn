@@ -173,6 +173,8 @@ for (int i = 0; i < MAX_ITERATIONS; i++) {
 
 反思是"Agent 自我修正"，评估是"外部度量 Agent 质量"。两者互补。
 
+评估为什么必须**持续做**、不能一次验收？Agent 输出的三重困境决定的：**非确定性**（同一输入不同输出——单次好坏说明不了什么，要统计评估而非单次判断）、**开放式任务无标准答案**（"正确"本身要定义——要多维指标而非二元判断）、**持续漂移**（模型更新/Prompt 修改后质量可能悄悄下降——要持续监控而非一次验收）。评估因此有四个目标，各配触发频率：回归检测（每次变更）、版本对比（A/B 测试时）、质量监控（每日/实时）、成本优化（迁移评估时——更便宜的模型是否足够）。
+
 ### 3.1 五大评估维度
 
 ```mermaid
@@ -198,6 +200,7 @@ graph TB
 | **延迟** | 首字节延迟（TTFT） | 请求到第一个 Token 的时间 | < 500ms |
 | **延迟** | 端到端延迟 | 请求到完整响应的时间 | < 5s |
 | **成本** | 单次请求成本 | Token 数 × 单价 | 可接受范围 |
+| **成本** | 每千次请求成本 | $/1000 requests（按批归一化） | 预算线内（跨模型对比的统一口径） |
 | **Token 效率** | 输入/输出比 | 输出 Token / 输入 Token | 越高越好 |
 | **工具调用** | 调用成功率 | 成功调用 / 总调用 | > 95% |
 | **工具调用** | 参数正确率 | 参数正确 / 总调用 | > 98% |
@@ -224,6 +227,56 @@ graph TB
 
 **推荐组合**：LLM-as-Judge 做大规模评估 + 人工抽检做校准 + 规则匹配做格式校验。
 
+规则匹配这一层（含可枚举的质量指标）不需要调 LLM——精确匹配与分类 F1 都是纯计算，是每轮评估里最便宜的第一层：
+
+```java
+// EvalResult 为用户自定义记录，例如：
+// record EvalResult(String category, String predicted, String expected) {}
+@Component
+public class AccuracyEvaluator {
+
+    /** 精确匹配率：归一化后逐条比对，答对数 / 总数 */
+    public double exactMatch(List<EvalResult> results) {
+        long correct = results.stream()
+            // normalize：大小写、首尾空白、中英文标点差异都会造成"其实答对却判错"
+            .filter(r -> normalize(r.predicted()).equals(normalize(r.expected())))
+            .count();
+        return (double) correct / results.size();
+    }
+
+    /** 分类 F1：按类别算精确率/召回率的调和平均——类别不均衡时比总准确率诚实 */
+    public Map<String, Double> f1Score(List<EvalResult> results) {
+        Map<String, List<EvalResult>> byCategory = results.stream()
+            .collect(Collectors.groupingBy(EvalResult::expected));
+
+        Map<String, Double> f1Scores = new HashMap<>();
+        for (Map.Entry<String, List<EvalResult>> entry : byCategory.entrySet()) {
+            String category = entry.getKey();
+            List<EvalResult> categoryResults = entry.getValue();
+            long tp = categoryResults.stream()              // 该类别：判对的
+                .filter(r -> r.predicted().equals(r.expected()))
+                .count();
+            long fp = results.stream()                      // 别的类别被误判成该类别
+                .filter(r -> r.predicted().equals(category) && !r.expected().equals(category))
+                .count();
+            long fn = categoryResults.stream()              // 该类别被漏判成别的
+                .filter(r -> !r.predicted().equals(r.expected()))
+                .count();
+            // 分母 +1（及 F1 的 +0.001）是平滑项：某类别零命中时避免除零，只把分数压到接近 0
+            double precision = (double) tp / (tp + fp + 1);
+            double recall = (double) tp / (tp + fn + 1);
+            double f1 = 2 * precision * recall / (precision + recall + 0.001);
+            f1Scores.put(category, f1);
+        }
+        return f1Scores;
+    }
+
+    private String normalize(String s) {
+        return s.trim().toLowerCase().replaceAll("[。.!！?？]", "");
+    }
+}
+```
+
 
 ## 4. Spring AI Evaluator API
 
@@ -237,10 +290,12 @@ Spring AI 2.0 提供了评估抽象 `Evaluator`（`org.springframework.ai.evalua
 | `EvaluationRequest`（类） | 构造器 ① `(String userText, String responseContent)` | 无检索上下文时用（纯对话评估） |
 | | 构造器 ② `(List<Document> dataList, String responseContent)` | 只关心上下文一致性时用 |
 | | 构造器 ③ `(String userText, List<Document> dataList, String responseContent)` | **最常用**——问题 + 检索上下文 + Agent 回答，本篇全部示例用它；getter 对应 `getUserText()` / `getDataList()` / `getResponseContent()` |
-| `EvaluationResponse`（类） | 构造器 `(boolean pass, float score, String feedback, Map<String,Object> metadata)`（另有不含 metadata 的三参重载） | 自定义评估器用它包装结果 |
+| `EvaluationResponse`（类） | 构造器 ① `(boolean pass, float score, String feedback, Map<String,Object> metadata)`（全参） | 自定义评估器用它包装结果 |
+| | 构造器 ② `(boolean pass, String feedback, Map<String,Object> metadata)`（不含 score） | 只需二值结论时用；**score 固定为 0.0**（源码实证：`this.score = 0`），且字段 final——后续想补分值只能重建对象，不能 set |
 | | `isPass()` | `boolean`——是否通过（二值结论） |
 | | `getScore()` | `float`——0.0 ~ 1.0 分值；内置评估器返回的分数本质是 LLM 判断的量化 |
 | | `getFeedback()` | `String`——不通过时的原因描述，进日志/报告的主字段 |
+| | `getMetadata()` | `Map<String,Object>`——透传的附加信息（自定义评估器放证据/中间量，报告侧消费） |
 
 ### 4.1 Relevancy Evaluator（相关性评估）
 

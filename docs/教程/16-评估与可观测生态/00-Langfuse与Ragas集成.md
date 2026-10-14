@@ -76,12 +76,13 @@ tests:
 ## 5. 与数据飞轮的拼装（完整闭环）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    L1["在线: OTel→Langfuse<br/>(Trace/成本/用户反馈)"] --> L2["数据集: 生产 trace<br/>筛选→标注→评估集"]
-    L2 --> L3["离线: Ragas+promptfoo<br/>(指标+回归)"]
-    L3 --> L4["改进: Prompt/RAG/模型<br/>(微调决策框架, 教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流)"]
-    L4 --> L5["灰度: 教程 02-SpringAI核心机制/01-Advisor链与拦截器<br/>(影子验证=先跑 promptfoo)"]
-    L5 --> L1
+    L1["在线: OTel→Langfuse<br/>(Trace/成本/用户反馈)"] -->|"badcase/高价值 trace 样本"| L2["数据集: 生产 trace<br/>筛选→标注→评估集"]
+    L2 -->|"评估集 vN"| L3["离线: Ragas+promptfoo<br/>(指标+回归)"]
+    L3 -->|"指标报告/回归清单"| L4["改进: Prompt/RAG/模型<br/>(微调决策框架, 教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流)"]
+    L4 -->|"新 Prompt/模型版本"| L5["灰度: 教程 02-SpringAI核心机制/01-Advisor链与拦截器<br/>(影子验证=先跑 promptfoo)"]
+    L5 -->|"新版本线上 trace"| L1
 ```
 
 这就是 [教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流 §飞轮] 的工具化版本：飞轮的每一环都有标准工具承接，自研部分只剩"业务判断"（什么指标达标、如何改）——**把工程留给工具，把判断留给自己**。
