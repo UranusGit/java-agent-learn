@@ -132,7 +132,21 @@ GatewayBootstrap gw = GatewayBootstrap.builder()
 ChatUiChannel chat = gw.chatUiChannel();
 ```
 
-路由靠 `SendOptions.withAgentId("support")`。要在 Bootstrap 模式下启用"暴露子 Agent"，需把 `gw.gatewayBridge()` 接到各 Agent 的 `SubagentsMiddleware`（`agent.channel(...)` 方式则自动接好）——这是两种接线方式的一个行为差异，选型时记住。
+路由靠 `SendOptions.withAgentId("support")`。一张图看清 Gateway 的三件事怎么协作。
+
+读图引导：左侧多入口、右侧多 Agent，中间的 Gateway 是唯一的会话与路由裁决点。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 280, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart LR
+    U1["HTTP/SSE 请求"] --> GW
+    U2["IM 消息<br/>（适配器）"] --> GW
+    GW["Gateway<br/>① 会话管理 ② 并发排队 ③ 路由"] --> A1["sales Agent"]
+    GW -->|"withAgentId(support)"| A2["support Agent"]
+    GW -->|"默认 mainAgent"| A1
+    A1 --> R1["回执发回原入口"]
+    A2 --> R2["回执发回原入口"]
+```要在 Bootstrap 模式下启用"暴露子 Agent"，需把 `gw.gatewayBridge()` 接到各 Agent 的 `SubagentsMiddleware`（`agent.channel(...)` 方式则自动接好）——这是两种接线方式的一个行为差异，选型时记住。
 
 ## 6. 自定义 Channel 与 IM 适配器
 
