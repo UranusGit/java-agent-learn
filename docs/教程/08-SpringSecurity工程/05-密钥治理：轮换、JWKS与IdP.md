@@ -1,10 +1,10 @@
-# 教程 08-SpringSecurity工程：Spring Security 工程 — 06-密钥治理：轮换、JWKS与IdP
+# 教程 08-SpringSecurity工程：Spring Security 工程 — 05-密钥治理：轮换、JWKS与IdP
 
-> **定位**：05 篇你会签发和校验 JWT 了。但有一个问题是 JWT 天生的：**它是无状态的——发出去就收不回来**。这一篇讲"用起来之后"的事：密钥怎么换、token 怎么提前失效、别人的 IdP 签的 token 怎么接。
+> **定位**：04 篇你会签发和校验 JWT 了。但有一个问题是 JWT 天生的：**它是无状态的——发出去就收不回来**。这一篇讲"用起来之后"的事：密钥怎么换、token 怎么提前失效、别人的 IdP 签的 token 怎么接。
 >
 > **本篇解决的实际问题**：① 密钥泄露了，怎么**不停服**换掉？② 用户点了登出，那张 token 在过期前**依然有效**——怎么办？③ 企业客户说"我们的 token 由我们的 IdP 签发"，怎么接？
 >
-> **前置**：[05-凭证：JWT从哪来、怎么验](05-凭证：JWT从哪来、怎么验.md)。**本篇沿用 05 篇的工程**。
+> **前置**：[05-凭证：JWT从哪来、怎么验](05-凭证：JWT从哪来、怎么验.md)。**本篇沿用 04 篇的工程**。
 >
 > | 项 | 说明 |
 > |----|------|
@@ -19,7 +19,7 @@
 
 ### 1.1 困境一：密钥换不掉
 
-05 篇的配置里，密钥是**一把**、写死在一个环境变量里。现在假设它泄露了（员工离职带走了、日志里打出来了、代码仓库误提交了）。
+04 篇的配置里，密钥是**一把**、写死在一个环境变量里。现在假设它泄露了（员工离职带走了、日志里打出来了、代码仓库误提交了）。
 
 **你想换密钥**。但问题来了：
 
@@ -273,7 +273,7 @@ flowchart LR
 >
 > **吊销名单的做法是"默认信任，例外记录"**——**保住了无状态的主体，只在必要时才引入状态**。
 
-**这个设计取舍和 01 篇的 fail-closed 是同一个思路的两种形态**：**默认值要选成本最低的那个**（JWT 默认有效 = 不用存；但一旦要拒绝，就要显式记录）。
+**这个设计取舍和 00 篇的 fail-closed 是同一个思路的两种形态**：**默认值要选成本最低的那个**（JWT 默认有效 = 不用存；但一旦要拒绝，就要显式记录）。
 
 ### 4.3 吊销的两种粒度
 
@@ -384,13 +384,13 @@ flowchart LR
 | **fail-open**（Redis 不通 = 全部放行） | 可用，但**Redis 一挂，所有被吊销的 token 复活** |
 | **本地缓存兜底**（用最后已知状态） | 折中：**接受"最长缓存时长内吊销不生效"** |
 
-**04 篇 §4.3 讲过这个原则：鉴权依赖出问题时必须 fail-closed。** 但这里有个现实张力——**"整个系统不可用"vs"吊销暂时失效"**，是个真实的业务取舍。
+**03 篇 §4.3 讲过这个原则：鉴权依赖出问题时必须 fail-closed。** 但这里有个现实张力——**"整个系统不可用"vs"吊销暂时失效"**，是个真实的业务取舍。
 
 **推荐做法**：**吊销名单用本地缓存兜底 + 缓存写穿**。即：Redis 不通时用**本地最后一份**（保证可用），Redis 恢复后自动同步。**接受"最长 = 缓存刷新间隔"的吊销延迟**。
 
 ### 5.2 跨服务的 `aud`：把 token 钉死在受众上
 
-05 篇 §4.4 讲过 `aud`——这里补充**多服务场景的用法**。
+04 篇 §4.4 讲过 `aud`——这里补充**多服务场景的用法**。
 
 **多服务下 `aud` 的作用**：**防止"给 A 服务的 token 调 B 服务"**。
 
@@ -512,7 +512,7 @@ static JwkSetUriReactiveJwtDecoderBuilder withIssuerLocation(String);
 | `withJwkSetUri(url)` | **JWKS 端点的完整 URL** | 只拉公钥 | ❌ **不校验 `iss`** |
 | `withIssuerLocation(url)` | **IdP 的 issuer 地址** | 先请求 `/.well-known/openid-configuration`，从中**发现** JWKS URL 和 `iss` 值 | ✅ **自动校验 `iss`** |
 
-**这个差别极其重要**——**它就是 05 篇 §4.2 "默认不查 `iss`"的又一个实例**。
+**这个差别极其重要**——**它就是 04 篇 §4.2 "默认不查 `iss`"的又一个实例**。
 
 **推荐用 `withIssuerLocation`**——因为：
 
@@ -737,7 +737,7 @@ public class Test06 {
         String tokenKid = kidOf(attackToken);
         System.out.println("token 的 kid = " + tokenKid);
         System.out.println("在我的密钥集里吗 = " + (myKeySet.getKeyByKeyId(tokenKid) != null));
-        // ★ 实测：false —— 找不到就拒绝，绝不"去别处找"（10 篇 §2.3 的防御落点）
+        // ★ 实测：false —— 找不到就拒绝，绝不"去别处找"（09 篇 §2.3 的防御落点）
     }
 
     // ───────────────── 吊销组 ─────────────────
@@ -778,11 +778,11 @@ public class Test06 {
 
     // ───────────────── 工具方法 ─────────────────
 
-    /** 走 HTTP 换一张真 token（沿用 05 篇的 /auth/token） */
+    /** 走 HTTP 换一张真 token（沿用 04 篇的 /auth/token） */
     private String issueThroughHttp(String user, String pwd) {
         String[] holder = new String[1];
         client.post().uri("/auth/token")
-                // ★ 用 05 篇那个 record 序列化，不手写 JSON 字符串
+                // ★ 用 04 篇那个 record 序列化，不手写 JSON 字符串
                 .bodyValue(new TokenController.TokenRequest(user, pwd))
                 .exchange()
                 .expectBody(String.class)
@@ -794,7 +794,7 @@ public class Test06 {
         }
     }
 
-    /** 造一条 kid 指向"未知钥匙"的 token（改自 05 篇 test06 的篡改手法） */
+    /** 造一条 kid 指向"未知钥匙"的 token（改自 04 篇 test06 的篡改手法） */
     private String unknownKidToken() {
         return Base64.getUrlEncoder().withoutPadding()
                 .encodeToString("{\"alg\":\"HS256\",\"kid\":\"k-unknown\"}".getBytes())
@@ -868,7 +868,7 @@ public class RevokeController {
 **把吊销检查挂到 decoder 上**（**§4.4 讲的那个"必须挂对所有请求必经之处"**）：
 
 ```java
-// 文件路径：src/main/java/test/test26/jwt/JwtConfig.java（在 05 篇的 decoder 装配处追加）
+// 文件路径：src/main/java/test/test26/jwt/JwtConfig.java（在 04 篇的 decoder 装配处追加）
 // import：org.springframework.security.oauth2.jwt.* / org.springframework.security.oauth2.core.*
 @Bean
 public ReactiveJwtDecoder jwtDecoder(SecretKeySpec key,
@@ -947,17 +947,17 @@ public ReactiveJwtDecoder jwtDecoder(SecretKeySpec key,
 
 租户 A 的用户**绝对不能**看到租户 B 的数据。这个边界如果只在数据库查询里加 `where tenant_id = ?`，**迟早会漏一处**——漏一处就是**跨租户数据泄露**，是 SaaS 最严重的安全事故。
 
-**下 01 篇**：[07-多租户隔离：tenantId与fail-closed](07-多租户隔离：tenantId与fail-closed.md) —— 租户标识怎么进 token、怎么在每一层守边界、以及"读不到租户时必须拒绝"这条铁律。
+**下 00 篇**：[07-多租户隔离：tenantId与fail-closed](07-多租户隔离：tenantId与fail-closed.md) —— 租户标识怎么进 token、怎么在每一层守边界、以及"读不到租户时必须拒绝"这条铁律。
 
 
 ## 延伸阅读
 
 > **想深入？→ [教程 08-SpringSecurity工程 已废止说明]**：原 26 夹的密钥轮换、IdP 集成、生产部署内容已融合进本系列 06/07/12 篇。
 >
-> **遇到阻塞？→ [教程 08-SpringSecurity工程/10-安全审计与攻击面]**：本篇讲了"怎么防"，10 篇讲"被攻破后怎么查、怎么应急"。
+> **遇到阻塞？→ [教程 08-SpringSecurity工程/10-安全审计与攻击面]**：本篇讲了"怎么防"，09 篇讲"被攻破后怎么查、怎么应急"。
 
 ## 变更史
 
 - **2026-10-04 新建**：融合原「附录 26-JWT与令牌工程」05-06 篇核心知识。`NimbusReactiveJwtDecoder.withJwkSetUri/withIssuerLocation/withJwkSource` 签名经本地 jar `javap` 实证。
 - **2026-10-04 修订（二）**：§7 的 `Test06` 全文从文档抽出、在 `/tmp` 最小工程 `mvn clean test` 实跑复核——`test01`–`test06` 六个全部通过，文档表格里的每一条实测输出（含 `这是你要的编号吗 = false`、`在密钥集里找到了吗 = true`、`BadJwtException`）逐字复现。
-- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；新增 §7「动手验证：九个实验」——原篇承诺 9 个 `@Test` 但正文没有可跑代码，现补齐 `Test06` 全文并附实测结果；§5.3 的空占位代码块补成 `KidReporter` 实码。**三个实测坑**（`withSecretKey` 返回 builder、`keyID()` 被忽略须走 `jwkPostProcessor`、`OctetSequenceKey.toPublicJWK()` 返回 null）全部经 `/tmp` 实跑确认后写入。
+- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 00 篇口径）；新增 §7「动手验证：九个实验」——原篇承诺 9 个 `@Test` 但正文没有可跑代码，现补齐 `Test06` 全文并附实测结果；§5.3 的空占位代码块补成 `KidReporter` 实码。**三个实测坑**（`withSecretKey` 返回 builder、`keyID()` 被忽略须走 `jwkPostProcessor`、`OctetSequenceKey.toPublicJWK()` 返回 null）全部经 `/tmp` 实跑确认后写入。

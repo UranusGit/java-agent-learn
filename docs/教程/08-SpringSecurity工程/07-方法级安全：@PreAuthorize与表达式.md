@@ -1,4 +1,4 @@
-# 教程 08-SpringSecurity工程：Spring Security 工程 — 08-方法级安全：@PreAuthorize与表达式
+# 教程 08-SpringSecurity工程：Spring Security 工程 — 07-方法级安全：@PreAuthorize与表达式
 
 > **定位**：到第七篇为止，授权都是**按路径**配的（`authorizeExchange`）。但有些规则**跟 URL 无关**，写在方法上更自然。这一篇讲**方法级安全**：`@PreAuthorize` 怎么用、SpEL 表达式能拿到什么、和路径级**怎么选**、以及那个最容易出事的 `ROLE_` 一致性问题。
 >
@@ -121,7 +121,7 @@ public @interface EnableReactiveMethodSecurity {
 
 **为什么？** JDK 动态代理**只能代理接口**。你的类没有接口 → **无法用 JDK 代理** → Spring 要么退化成 CGLIB（在 Spring Boot 里通常会自动退，但**显式指定更保险**），要么**静默地没代理上**。
 
-**这一条和 04 篇的"silent failure"是同一类问题**：**不报错，只是不生效**。
+**这一条和 03 篇的"silent failure"是同一类问题**：**不报错，只是不生效**。
 
 **建议**：**如果你的 service 是"单实现直接写类、不建 interface"（本项目的一贯做法），就显式写 `@EnableReactiveMethodSecurity(proxyTargetClass = true)`。**
 
@@ -182,7 +182,7 @@ SpEL 表达式里有几个内置方法可以用：
 | `isAnonymous()` | 未认证 |
 | `permitAll()` / `denyAll()` | 全放行 / 全拒绝 |
 
-**注意 `hasRole` / `hasAuthority` 的 `ROLE_` 差别**——**和 03 篇 §1.3 完全一致**（同一套约定）。**这个一致性很重要**：路径级和方法级用同一套语义，**不会出现"路径级过了但方法级 403"的困惑**。
+**注意 `hasRole` / `hasAuthority` 的 `ROLE_` 差别**——**和 02 篇 §1.3 完全一致**（同一套约定）。**这个一致性很重要**：路径级和方法级用同一套语义，**不会出现"路径级过了但方法级 403"的困惑**。
 
 ### 3.3 组合与自定义
 
@@ -304,7 +304,7 @@ public class OrderSecurity {
 
     /**
      * 这个订单是不是当前用户创建的？
-     * ★ 返回 false 就拒绝 —— 注意"查不到"也要返回 false（fail-closed，07 篇的原则）
+     * ★ 返回 false 就拒绝 —— 注意"查不到"也要返回 false（fail-closed，06 篇的原则）
      */
     public boolean isOwner(Long orderId, Authentication authentication) {
         if (orderId == null || authentication == null) {
@@ -490,7 +490,7 @@ flowchart LR
 | **方法还是执行了** | 数据库查了全部（可能有几万条），然后**内存里过滤掉大部分** |
 | **性能差** | **查询本身没优化**——你查了全部再丢，白白浪费 IO 和内存 |
 
-**所以 `@PostFilter` 只在"结果集很小且无法在查询层过滤"时用**。**绝大多数情况应该在数据访问层就过滤**（07 篇 §3.2 说的"忘记也不会错"）。
+**所以 `@PostFilter` 只在"结果集很小且无法在查询层过滤"时用**。**绝大多数情况应该在数据访问层就过滤**（06 篇 §3.2 说的"忘记也不会错"）。
 
 **判据一句话**：
 
@@ -612,7 +612,7 @@ void test08() {
 
 **注意这里用的是 `expectStatus().isForbidden()`（断言）而不是 `show(...)`（打印）**——**这是本篇唯一一个"会自己报警"的实验**：前面那些是给你看的，这个**是给未来的你（和 CI）看的**。
 
-**这和 04 篇的"静默失败"、05 篇的"`setJwtValidator` 覆盖式"是同一类陷阱**：
+**这和 03 篇的"静默失败"、04 篇的"`setJwtValidator` 覆盖式"是同一类陷阱**：
 
 > **Spring Security 里有一类问题，症状统一是"配置看起来对了，但没生效，且不报错"。**
 > **对付它们的唯一办法是：不要只看配置，要看实际行为（打日志 / 跑越权测试）。**
@@ -683,16 +683,16 @@ void test08() {
 - **除了账号密码，还有别的认证方式吗**？（短信验证码、扫码、SSO……）
 - **`Authentication` 对象到底长什么样**？能不能自定义？
 
-**下 01 篇**：[09-安全上下文与自定义认证](09-安全上下文与自定义认证.md) —— 密码哈希、`UserDetails`、自定义 `Authentication`、认证失败的响应，以及 WebFlux 安全上下文的完整机制。
+**下 00 篇**：[09-安全上下文与自定义认证](09-安全上下文与自定义认证.md) —— 密码哈希、`UserDetails`、自定义 `Authentication`、认证失败的响应，以及 WebFlux 安全上下文的完整机制。
 
 
 ## 延伸阅读
 
-> **想深入？→ [教程 08-SpringSecurity工程/10-安全审计与攻击面]**：方法级安全被绕过是真实攻击手法——10 篇讲完整的攻击面。
+> **想深入？→ [教程 08-SpringSecurity工程/10-安全审计与攻击面]**：方法级安全被绕过是真实攻击手法——09 篇讲完整的攻击面。
 >
 > **遇到阻塞？→ [教程 08-SpringSecurity工程/04-自定义鉴权：access()与鉴权管理器]**：`access()` 和方法级安全都能做细粒度授权——**区别在于位置**（URL 维度 vs 方法维度）。两篇对照看更清楚。
 
 ## 变更史
 
 - **2026-10-04 新建**：`@EnableReactiveMethodSecurity` 三属性、`@PreAuthorize`/`@PostAuthorize`/`@PreFilter`/`@PostFilter` 四注解签名均经本地 jar `javap` 实证。
-- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；§5.3 那个孤立的 `@Test` 并回 `Test08`（改为 `test08`），验证方式由 curl 改为断言式 `@Test`。
+- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 00 篇口径）；§5.3 那个孤立的 `@Test` 并回 `Test08`（改为 `test08`），验证方式由 curl 改为断言式 `@Test`。

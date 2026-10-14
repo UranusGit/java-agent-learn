@@ -1,4 +1,4 @@
-# 教程 08-SpringSecurity工程：Spring Security 工程 — 07-多租户隔离：tenantId与fail-closed
+# 教程 08-SpringSecurity工程：Spring Security 工程 — 06-多租户隔离：tenantId与fail-closed
 
 > **定位**：前六篇讲的是"**一个人用一个系统**"。这一篇加一个维度：**一套系统给多个租户用**。租户 A 的用户绝对不能看到租户 B 的数据——这是 SaaS 最严重的安全事故类型，也是"企业级"和"能跑"之间的分水岭。
 >
@@ -139,7 +139,7 @@ flowchart LR
 
 **fail-closed 做法的价值**：**异常就是异常**——请求被拒，你立刻知道"有 token 没带租户"，而不是**数据悄悄泄露了几个月后才被发现**。
 
-**这条纪律和 01 篇的 fail-closed、04 篇 §4.3 的鉴权服务故障、06 篇的吊销 Redis 故障——是同一个原则的第四次出现。**
+**这条纪律和 00 篇的 fail-closed、03 篇 §4.3 的鉴权服务故障、05 篇的吊销 Redis 故障——是同一个原则的第四次出现。**
 
 > **凡是不确定的情况，默认拒绝。** 这条原则在安全代码里出现的频率高到离谱——**因为"放行"的错误是静默的，"拒绝"的错误是响亮的**。
 
@@ -620,7 +620,7 @@ String cacheKey = switch (scope) {
 
 这些规则**写在 service 方法上更自然**——因为它们描述的是"**这个操作**需要什么权限"，不是"**这个 URL** 需要什么权限"。
 
-**下 01 篇**：[08-方法级安全：@PreAuthorize与表达式](08-方法级安全：@PreAuthorize与表达式.md) —— 把授权写在方法上、SpEL 表达式能拿到什么、以及什么时候该用方法级而不是路径级。
+**下 00 篇**：[08-方法级安全：@PreAuthorize与表达式](08-方法级安全：@PreAuthorize与表达式.md) —— 把授权写在方法上、SpEL 表达式能拿到什么、以及什么时候该用方法级而不是路径级。
 
 
 ## 延伸阅读
@@ -632,4 +632,4 @@ String cacheKey = switch (scope) {
 ## 变更史
 
 - **2026-10-04 新建**：融合原「附录 26-JWT与令牌工程」07 篇的租户 claim 与跨服务部分，按"边界守住"的主线重写，新增五层边界、数据访问三档、缓存泄露、密封接口等企业级内容。
-- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；包名 `test.security.*` → `test.test26.*`。
+- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 00 篇口径）；包名 `test.security.*` → `test.test26.*`。

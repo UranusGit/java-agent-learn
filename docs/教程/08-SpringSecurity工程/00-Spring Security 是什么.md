@@ -1,4 +1,4 @@
-# 教程 08-SpringSecurity工程：Spring Security 工程 — 01-Spring Security 是什么
+# 教程 08-SpringSecurity工程：Spring Security 工程 — 00-Spring Security 是什么
 
 > **定位**：这是一篇**从零开始**的入门篇。假设你从没接触过 Spring Security——**不知道它是干什么的、为什么存在、装上它会怎样**。本篇只回答三个最基础的问题：**它是什么、解决什么问题、装进项目里会发生什么**。**本篇完全自洽**，不需要任何前置阅读（只需要你写过最简单的 Spring Boot 接口）。
 >
@@ -159,7 +159,7 @@ flowchart LR
 
 > **术语前缀**：**Filter（过滤器）** = 请求处理管道上的一节。每个过滤器都可以"看一眼请求、决定放不放行、或者改点东西"，然后交给下一节。**多个过滤器串起来就叫"过滤器链"**。
 
-**这就是 Spring Security 的核心机制——它是一个过滤器。** 02 篇会把它拆开细看；**现在你只要记住"它是一个插在业务代码前面的关卡"**。
+**这就是 Spring Security 的核心机制——它是一个过滤器。** 01 篇会把它拆开细看；**现在你只要记住"它是一个插在业务代码前面的关卡"**。
 
 ### 2.2 这个设计的三条好处
 
@@ -230,7 +230,7 @@ flowchart LR
 | `spring-security-config` | `ServerHttpSecurity`（配置安全链用的类） |
 | `spring-security-web` | `SecurityWebFilterChain`（过滤器链本体） |
 | `spring-security-core` | `Authentication` / `AuthorizationDecision` 等核心对象 |
-| `spring-security-crypto` | `PasswordEncoder` / BCrypt（09 篇讲） |
+| `spring-security-crypto` | `PasswordEncoder` / BCrypt（08 篇讲） |
 
 > **术语前缀**：**starter** = Spring Boot 的"依赖套餐"。加一个坐标，它帮你把一整套相关依赖都拉进来。
 
@@ -293,7 +293,7 @@ pong
 
 **那为什么不用这个自动账号？** 因为它**每次重启都会变**（随机生成），**而且只有两个角色**（`USER`），**没法承载你的业务权限模型**。**它的存在是为了"让你能启动起来"，不是给你生产用的。**
 
-> **好奇这个账号是怎么被造出来的？** 那是 Spring Security 的“默认用户”机制——**第 09 篇会把它背后的 `UserDetails` / `PasswordEncoder` / `ReactiveUserDetailsService` 全部讲开**。现在你只要知道“有这么个临时账号”就够了。
+> **好奇这个账号是怎么被造出来的？** 那是 Spring Security 的“默认用户”机制——**第 08 篇会把它背后的 `UserDetails` / `PasswordEncoder` / `ReactiveUserDetailsService` 全部讲开**。现在你只要知道“有这么个临时账号”就够了。
 
 ### 3.3 为什么是 401 而不是 403
 
@@ -478,7 +478,7 @@ public class ApplicationTest26 {
 ```mermaid
 flowchart TB
     P["想让接口能访问"] --> Q{"你的目标是什么？"}
-    Q -->|"我要用 Security<br/>建真实的安全体系"| B["✅ 解法 B：自定义安全链<br/>（本系列 02-04 篇教这个）"]
+    Q -->|"我要用 Security<br/>建真实的安全体系"| B["✅ 解法 B：自定义安全链<br/>（本系列 01-03 篇教这个）"]
     Q -->|"我在学别的东西<br/>Security 是干扰项"| A["解法 A：让 Security 不介入"]
     Q -->|"我用不到这个依赖"| C["解法 C：去掉依赖"]
     Q -->|"临时验证用"| D["⚠️ 解法 D：通配放行<br/>（绝不能上生产）"]
@@ -490,9 +490,9 @@ flowchart TB
 
 ### 4.2 解法 B（推荐）：自定义安全链
 
-**这是唯一"学到了东西且能上生产"的路**——**它是本系列 02-04 篇的全部内容**。
+**这是唯一"学到了东西且能上生产"的路**——**它是本系列 01-03 篇的全部内容**。
 
-**先给你看它长什么样**（**看不懂没关系，下 01 篇会逐行讲**）：
+**先给你看它长什么样**（**看不懂没关系，下 00 篇会逐行讲**）：
 
 **文件路径**：`src/main/java/test/test26/config/SecurityConfig.java`
 
@@ -516,7 +516,7 @@ public class SecurityConfig {
     @Bean
     public SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http) {
         return http
-                // ① 关掉 CSRF（学习态；什么时候能关见 02 篇）
+                // ① 关掉 CSRF（学习态；什么时候能关见 01 篇）
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
                 // ② 声明授权规则：/ping 放行，其余要认证
                 .authorizeExchange(ex -> ex
@@ -620,7 +620,7 @@ spring:
 
 一个请求进来，**在到达你的 Controller 之前，究竟穿过了哪些环节**？为什么你自己写的过滤器有时候"抢"不过 Security 的过滤器？
 
-**下 01 篇**：[02-过滤器链：请求进来之后发生了什么](02-过滤器链：请求进来之后发生了什么.md) —— 把安全链拆开，看它内部的 21 个槽位、顺序是怎么定的、以及你的自定义 `WebFilter` 该站在哪一格。
+**下 00 篇**：[02-过滤器链：请求进来之后发生了什么](02-过滤器链：请求进来之后发生了什么.md) —— 把安全链拆开，看它内部的 21 个槽位、顺序是怎么定的、以及你的自定义 `WebFilter` 该站在哪一格。
 
 
 ## 延伸阅读

@@ -1,4 +1,4 @@
-# 教程 08-SpringSecurity工程：Spring Security 工程 — 04-自定义鉴权：access()与鉴权管理器
+# 教程 08-SpringSecurity工程：Spring Security 工程 — 03-自定义鉴权：access()与鉴权管理器
 
 > **定位**：第三篇的 `hasRole` / `hasAuthority` / `hasIpAddress` 都是**框架预设好的判断**。这一篇讲**当预设不够用时怎么办**——`access()` 方法 + 自定义 `ReactiveAuthorizationManager`。这是整个 Spring Security 授权体系里**最灵活也最容易踩坑**的一环（因为很多网上文章的写法在这个版本上**编译不过**）。
 >
@@ -119,7 +119,7 @@ public class AuthorizationContext {
 
 | Getter | 拿到什么 | 典型用途 |
 |--------|---------|---------|
-| `getExchange()` | **整个请求上下文**——可以读 header、query 参数、path 变量、attribute | 读 `Authorization` 头、读 `X-Tenant-Id`、读 02 篇里 Filter 塞的 attribute |
+| `getExchange()` | **整个请求上下文**——可以读 header、query 参数、path 变量、attribute | 读 `Authorization` 头、读 `X-Tenant-Id`、读 01 篇里 Filter 塞的 attribute |
 | `getVariables()` | 路径模板变量（如 `/orders/{id}` 里的 `id`） | 按资源 ID 做判断 |
 
 **`authorize(...)` 还有第一个参数**：`Mono<Authentication>`——**当前身份**（可能为空，表示未认证）。
@@ -197,7 +197,7 @@ public class PremiumTokenManager implements ReactiveAuthorizationManager<Authori
         // ② data class 只能是判断结果 —— AuthorizationDecision(boolean) 是 javap 实证的单参构造器
         boolean allowed = EXPECTED.equals(token);
 
-        // ★ 真实项目里这里应该打一行结构化日志（谁被拒了、为什么）—— 见 10 篇
+        // ★ 真实项目里这里应该打一行结构化日志（谁被拒了、为什么）—— 见 09 篇
         return Mono.just(new AuthorizationDecision(allowed));
     }
 }
@@ -208,7 +208,7 @@ public class PremiumTokenManager implements ReactiveAuthorizationManager<Authori
 | 代码 | 说明 |
 |------|------|
 | `implements ReactiveAuthorizationManager<AuthorizationContext>` | 类型参数固定写 `AuthorizationContext`——这是 `access(...)` 要的类型 |
-| `authentication` 参数**这里没用** | 因为本规则只看请求头，不看身份。**05 篇会用上它** |
+| `authentication` 参数**这里没用** | 因为本规则只看请求头，不看身份。**04 篇会用上它** |
 | `getFirst("X-Premium-Token")` | 取值，**取不到返回 null**（不是空串）。所以下面用 `EXPECTED.equals(token)` 而不是 `token.equals(EXPECTED)`——**前者 null 安全** |
 | `new AuthorizationDecision(allowed)` | 直接 `new` 接口的实现。返回类型写接口 `AuthorizationResult`，构造时用具体类 |
 
@@ -227,7 +227,7 @@ public class PremiumTokenManager implements ReactiveAuthorizationManager<Authori
         .anyExchange().denyAll())
 ```
 
-**注意 `access(...)` 的位置**——它和其他规则**在同一个规则表里**，同样遵守"**先匹配先赢**"的规则（03 篇 §3.1）。
+**注意 `access(...)` 的位置**——它和其他规则**在同一个规则表里**，同样遵守"**先匹配先赢**"的规则（02 篇 §3.1）。
 
 **这正是 `access()` 的价值**：自定义逻辑不用另起一套机制，**跟你其他的规则并列写在一起**，一眼看清整个系统的授权全貌。
 
@@ -380,7 +380,7 @@ flowchart TB
 
 **在 `allOf` 里**：**第一个失败就停**——**同理，便宜的、最容易失败的条件放前面最省**。
 
-**这就是"排序即优化"**——**和 03 篇 §3 的"规则顺序即优先级"是同一个思路的两种应用**。
+**这就是"排序即优化"**——**和 02 篇 §3 的"规则顺序即优先级"是同一个思路的两种应用**。
 
 你可以自己在 `authorize` 里写 `||`，但框架提供了现成的组合器（`javap` 实证，`spring-security-core-7.1.0.jar`）：
 
@@ -607,7 +607,7 @@ public class AuthorityAuthorizationDecision extends AuthorizationDecision {
 | 回答的问题 | **"你是谁？"**——凭证是真的吗 | **"你能不能进这个门？"** |
 | 核心方法的入参 | **凭证**（用户名密码 / token 字符串） | **`Mono<Authentication>`——已经认证完的身份** |
 | 碰 token 吗 | **碰**（验签、查 `exp` / `iss` / `aud`） | **不碰** |
-| 在哪篇 | **09 篇 §4.4** | **本篇** |
+| 在哪篇 | **08 篇 §4.4** | **本篇** |
 
 **关键差别在第三行。** 回看 §1.1 那个真实签名：
 
@@ -650,7 +650,7 @@ sequenceDiagram
 
 **所以对"token 过期"这件事，授权管理器是"旁观者"，不是"处理者"。**
 
-> **真要在 token 过期时自定义响应**——换错误码、加提示、区分"过期"和"签名错"——**落点在认证侧，不在授权侧**：校验器链见 [05 篇 §4](05-凭证：JWT从哪来、怎么验.md)，认证入口点见 [09 篇 §5.4](09-安全上下文与自定义认证.md)。
+> **真要在 token 过期时自定义响应**——换错误码、加提示、区分"过期"和"签名错"——**落点在认证侧，不在授权侧**：校验器链见 [04 篇 §4](05-凭证：JWT从哪来、怎么验.md)，认证入口点见 [08 篇 §5.4](09-安全上下文与自定义认证.md)。
 
 #### 那"它不做业务判断"到底是什么意思？
 
@@ -725,7 +725,7 @@ return webClient.get().uri("/verify")
 
 **"放行"（fail-open）的后果**：你的鉴权服务一挂，**整个系统变成不设防**。攻击者只要打挂你的鉴权服务，就能畅通无阻。**这叫"通过制造故障来绕过鉴权"**，是真实存在的攻击手法。
 
-**对比一下 01 篇的 Boot 默认行为**——**框架的 `denyAll` 兜底就是同一个道理**：不确定的时候，选拒绝。
+**对比一下 00 篇的 Boot 默认行为**——**框架的 `denyAll` 兜底就是同一个道理**：不确定的时候，选拒绝。
 
 ### 4.4 它不该缓存过久的状态
 
@@ -769,7 +769,7 @@ return webClient.get().uri("/verify")
 
 **这不是"数据丢失"，是"数据串号"**——在安全场景里，**串号 = 越权**（B 拿着 A 的租户身份去查数据）。这比丢数据严重得多。
 
-> **这就是"WebFlux 里不能用 `ThreadLocal` 传请求上下文"这条纪律的由来。** 底层机制（Reactor Context 为什么能做到、它和 `ThreadLocal` 的本质差别）在 [09 篇 §3.3](09-安全上下文与自定义认证.md) 有完整推导。
+> **这就是"WebFlux 里不能用 `ThreadLocal` 传请求上下文"这条纪律的由来。** 底层机制（Reactor Context 为什么能做到、它和 `ThreadLocal` 的本质差别）在 [08 篇 §3.3](09-安全上下文与自定义认证.md) 有完整推导。
 
 #### 那改用 Reactor Context 就一定能传下去吗？——分情况
 
@@ -810,9 +810,9 @@ return ReactiveSecurityContextHolder.getContext()
 
 | 诉求 | 正确做法 |
 |------|---------|
-| **记录**（日志 / 审计） | ✅ **直接打结构化日志**（`doOnNext` 里 log）——这不需要"传给谁"，字段设计见 [10 篇](10-安全审计与攻击面.md) |
+| **记录**（日志 / 审计） | ✅ **直接打结构化日志**（`doOnNext` 里 log）——这不需要"传给谁"，字段设计见 [09 篇](10-安全审计与攻击面.md) |
 | **传递**给下游业务代码 | ⚠️ **别在授权管理器里传**——下游需要什么，让它**从已有的源头读**：身份用 `ReactiveSecurityContextHolder.getContext()`，请求头 / 参数用 `exchange` |
-| **确实要在链上放东西给下游** | ⚠️ **落点是自定义 `WebFilter`**（[02 篇](02-过滤器链：请求进来之后发生了什么.md)）——只有过滤器能"包住" `chain.filter(exchange)`，才有资格向下传播 Context |
+| **确实要在链上放东西给下游** | ⚠️ **落点是自定义 `WebFilter`**（[01 篇](02-过滤器链：请求进来之后发生了什么.md)）——只有过滤器能"包住" `chain.filter(exchange)`，才有资格向下传播 Context |
 
 #### 那我在 filter 里用 ThreadLocal 呢？——落点对了，工具还是错的
 
@@ -831,7 +831,7 @@ return ReactiveSecurityContextHolder.getContext()
 
 **A 那一行是最危险的**：它让开发和测试环境**全部通过**，于是你以为"能用"。而生产环境**必然**有线程切换（异步 IO、`publishOn`、`boundedElastic`）——到那时就是**丢**（静默失败）或**串**（越权）。
 
-**正确写法**（形态示意；自定义过滤器的完整写法在 [02 篇](02-过滤器链：请求进来之后发生了什么.md)）——**框架自己也是这么做的**，`AuthenticationWebFilter` 认证成功时用的是 `contextWrite`，不是 `ThreadLocal.set`：
+**正确写法**（形态示意；自定义过滤器的完整写法在 [01 篇](02-过滤器链：请求进来之后发生了什么.md)）——**框架自己也是这么做的**，`AuthenticationWebFilter` 认证成功时用的是 `contextWrite`，不是 `ThreadLocal.set`：
 
 ```java
 return chain.filter(exchange)
@@ -847,7 +847,7 @@ Mono.deferContextual(ctx -> {
 });
 ```
 
-**注意 Context 只能"在链上"读**——**不能像 `ThreadLocal` 那样写个 static `get()` 在任意位置取**。"static 门面"在 WebFlux 里**存在**（框架自己的 `ReactiveSecurityContextHolder.getContext()` 就是），**但它的返回值必须是 `Mono`，不是值**——完整依据、以及"业务方法该怎么改"见 [09 篇 §3.3](09-安全上下文与自定义认证.md)。
+**注意 Context 只能"在链上"读**——**不能像 `ThreadLocal` 那样写个 static `get()` 在任意位置取**。"static 门面"在 WebFlux 里**存在**（框架自己的 `ReactiveSecurityContextHolder.getContext()` 就是），**但它的返回值必须是 `Mono`，不是值**——完整依据、以及"业务方法该怎么改"见 [08 篇 §3.3](09-安全上下文与自定义认证.md)。
 
 **判据**：
 
@@ -910,25 +910,25 @@ Mono.deferContextual(ctx -> {
 
 > **你的身份是从哪来的？**
 
-01-04 篇都用 **HTTP Basic**（测试类里 `basic(user, pwd)` 加 `Authorization` 头）——因为好测。但真实系统不会这么干：
+00-03 篇都用 **HTTP Basic**（测试类里 `basic(user, pwd)` 加 `Authorization` 头）——因为好测。但真实系统不会这么干：
 
 - 密码怎么存？（明文绝对不行）
 - 登录之后怎么"记住"？（总不能每个请求都传密码）
 - 用户数据在数据库里，怎么接进来？
 - **JWT 到底怎么签发和校验？**
 
-**下 01 篇**：[05-凭证：JWT从哪来、怎么验](05-凭证：JWT从哪来、怎么验.md) —— 从"为什么不能每次都传密码"开始，讲到 JWT 的三段结构、签发、三层校验，以及接进 Security 的完整闭环。
+**下 00 篇**：[05-凭证：JWT从哪来、怎么验](05-凭证：JWT从哪来、怎么验.md) —— 从"为什么不能每次都传密码"开始，讲到 JWT 的三段结构、签发、三层校验，以及接进 Security 的完整闭环。
 
 
 ## 延伸阅读
 
-> **遇到阻塞？→ [教程 08-SpringSecurity工程/10-安全审计与攻击面]**：本篇 §2.2 提到"真实项目里应该打日志"，10 篇讲完整的审计字段设计与攻击面。
+> **遇到阻塞？→ [教程 08-SpringSecurity工程/10-安全审计与攻击面]**：本篇 §2.2 提到"真实项目里应该打日志"，09 篇讲完整的审计字段设计与攻击面。
 >
 > **想深入？→ [教程 04-Reactor响应式实操]**：`.cache()`、冷热 `Mono`、`flatMap` 的顺序语义——本篇 §3.1 那两个坑的底层机制。
 
 ## 变更史
 
 - **2026-10-04 新建**：`ReactiveAuthorizationManager`/`AuthorizationResult`/`AuthorizationDecision`/`AuthorizationContext`/`AuthorizationManagers`/`AuthorityAuthorizationDecision` 签名均经本地 jar `javap` 实证；**修正了网上流传的 `check` + `AuthorizationDecision` 错误写法**（7.x 实为 `authorize` + `AuthorizationResult`）。
-- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 01 篇口径）；§3.2 原本拆成"形态 A 测试类"与"形态 B 测试类"两处，现已合并进同一个 `Test04`（`test04`–`test07`）；§2.4 与 §3.2 的验证方式由 curl 改为跑 `@Test` 看控制台。
-- **2026-10-04 修订（二）**：§4 开头新增 §4.1「两个 manager 的分工」——原 §4.1/§4.2/§4.3 顺移为 §4.2/§4.3/§4.4，篇内引用（知识点清单、自测第 5/7 题）与 06 / 07 / 11 篇中指向本篇 §4.x 的三处引用同步改号。起因：读者读到 §4「`access()` 不该做什么」容易顺势推出"manager 只负责校验 token"，而实测反了——授权管理器 `authorize(...)` 的入参是 `Mono<Authentication>`（已认证身份），token 过期属**认证阶段**失败，其失败链（`JwtTimestampValidator` 返回 failure → `NimbusReactiveJwtDecoder.validateJwt` 抛 `JwtValidationException` → `JwtReactiveAuthenticationManager.onError` 转 `InvalidBearerTokenException` → `AuthenticationWebFilter.onErrorResume` 走 401 并终止链）**全程在授权环节之前**，`authorize()` 一行都不会执行。
-- **2026-10-04 修订（三）**：新增 §4.5「不该用 ThreadLocal——以及在管理器里"把信息交出去"的正确姿势」。四组实测（`reactor-core-3.8.6`）沉淀：① `ThreadLocal` 跨线程即空、同线程复用即串号（**串号 = 越权**）；② 过滤器里 `contextWrite` 能传给后续链；③ **授权管理器里的 `contextWrite` 传不到 `chain.filter`**——因为 `AuthorizationWebFilter` 里两者是 `switchIfEmpty` 的**兄弟分支**（源码实证），不在同一条上游链上；④ "传递"的正确落点是自定义 `WebFilter`，"记录"则直接打结构化日志。§4.1 补指引，知识点清单与自测同步。**追加**：补"换到 filter 里用 `ThreadLocal` 同样不行"的三组对照实测——**不切线程时 `ThreadLocal` 碰巧读得到**（最容易骗过测试的一种），一旦下游有调度切换即丢，而同样链路上 Reactor Context 跨线程仍是原值。**再追加**：§4.5 补一句"Context 只能'在链上'读"——static 门面在 WebFlux 里存在，但返回值必须是 `Mono` 而非值，完整依据指向 [09 篇 §3.3](09-安全上下文与自定义认证.md)。
+- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 00 篇口径）；§3.2 原本拆成"形态 A 测试类"与"形态 B 测试类"两处，现已合并进同一个 `Test04`（`test04`–`test07`）；§2.4 与 §3.2 的验证方式由 curl 改为跑 `@Test` 看控制台。
+- **2026-10-04 修订（二）**：§4 开头新增 §4.1「两个 manager 的分工」——原 §4.1/§4.2/§4.3 顺移为 §4.2/§4.3/§4.4，篇内引用（知识点清单、自测第 5/7 题）与 06 / 07 / 10 篇中指向本篇 §4.x 的三处引用同步改号。起因：读者读到 §4「`access()` 不该做什么」容易顺势推出"manager 只负责校验 token"，而实测反了——授权管理器 `authorize(...)` 的入参是 `Mono<Authentication>`（已认证身份），token 过期属**认证阶段**失败，其失败链（`JwtTimestampValidator` 返回 failure → `NimbusReactiveJwtDecoder.validateJwt` 抛 `JwtValidationException` → `JwtReactiveAuthenticationManager.onError` 转 `InvalidBearerTokenException` → `AuthenticationWebFilter.onErrorResume` 走 401 并终止链）**全程在授权环节之前**，`authorize()` 一行都不会执行。
+- **2026-10-04 修订（三）**：新增 §4.5「不该用 ThreadLocal——以及在管理器里"把信息交出去"的正确姿势」。四组实测（`reactor-core-3.8.6`）沉淀：① `ThreadLocal` 跨线程即空、同线程复用即串号（**串号 = 越权**）；② 过滤器里 `contextWrite` 能传给后续链；③ **授权管理器里的 `contextWrite` 传不到 `chain.filter`**——因为 `AuthorizationWebFilter` 里两者是 `switchIfEmpty` 的**兄弟分支**（源码实证），不在同一条上游链上；④ "传递"的正确落点是自定义 `WebFilter`，"记录"则直接打结构化日志。§4.1 补指引，知识点清单与自测同步。**追加**：补"换到 filter 里用 `ThreadLocal` 同样不行"的三组对照实测——**不切线程时 `ThreadLocal` 碰巧读得到**（最容易骗过测试的一种），一旦下游有调度切换即丢，而同样链路上 Reactor Context 跨线程仍是原值。**再追加**：§4.5 补一句"Context 只能'在链上'读"——static 门面在 WebFlux 里存在，但返回值必须是 `Mono` 而非值，完整依据指向 [08 篇 §3.3](09-安全上下文与自定义认证.md)。
