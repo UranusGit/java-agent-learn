@@ -17,7 +17,7 @@
 docs/
 ├── README.md                          ← 你在这里
 │
-├── 教程/                                ← 26 个分类夹（00-25）、281 篇，物理序=学习序（2026-10-14 板块合并后）
+├── 教程/                                ← 27 个分类夹（00-26）、296 篇，物理序=学习序（2026-10-14 板块合并 + 同日新增 AgentScope Java 夹）
 │   ├── 00-Agent基础与核心/               # 10 篇：Agent概念 → Spring AI 入门 → 工具/记忆/RAG → ReAct/Plan-and-Execute/多Agent
 │   ├── 01-LLM基础与Prompt工程/           # 5 篇：Transformer/Embedding/Token 原理 → Prompt 设计模式与模板管理
 │   ├── 02-Java21语言基座/                # 3 篇：虚拟线程、Record 与模式匹配、密封类
@@ -43,7 +43,8 @@ docs/
 │   ├── 22-前沿专题/                      # 11 篇：Agentic 架构 → ComputerUse/多模态/经济/路由 → 超长任务/协作/边缘/可解释/语音实时
 │   ├── 23-SpringAI2-API基准/             # 3 篇：Advisor/ChatMemory、MCP、Tool/Observation 真实 API 对照（全体系 ground truth）
 │   ├── 24-开源代码深度分析/              # 38 篇（4 子夹）：deepseek-harness / codex-harness / claude-code源码架构 / 三大Harness综合对比
-│   └── 25-Agent工程工具实战/             # 10 篇：ClaudeCode 双端实操——CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent
+│   ├── 25-Agent工程工具实战/             # 10 篇：ClaudeCode 双端实操——CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent
+│   └── 26-AgentScopeJava框架/            # 15 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成/收官（实证基线=本地 2.0.3 jar javap）
 │
 ├── 项目/                                ← 32 个互相独立的项目（00-31），按编号依次实战
 │   ├── 00-智能客服系统/                  # 内部从 00-需求分析 迭代到收官，编号即阅读顺序
@@ -78,7 +79,7 @@ docs/
 
 ## 教程编号快速索引
 
-> 分类列即教程 26 夹（物理序=学习序）。大夹列全，系统课与实践课夹列关键篇；23/24 夹为全体系参考基准，见表末专区。
+> 分类列即教程 27 夹（物理序=学习序）。大夹列全，系统课与实践课夹列关键篇；23/24 夹为全体系参考基准，见表末专区；26 夹为 AgentScope Java 框架教材主线。
 
 | 分类 | 编号 | 主题 | 关键词 |
 |------|------|------|--------|
@@ -294,6 +295,21 @@ docs/
 | 25-Agent工程工具实战 | 03 | [MCP与hooks高阶自动化](教程/25-Agent工程工具实战/03-MCP与hooks高阶自动化.md) | MCP 接入、hooks 自动化、高阶玩法 |
 | 25-Agent工程工具实战 | 06 | [长任务与断点续做实操](教程/25-Agent工程工具实战/06-长任务与断点续做实操.md) | 长任务、断点续做、任务分解 |
 | 25-Agent工程工具实战 | 09 | [多Agent与AgentTeams实操](教程/25-Agent工程工具实战/09-多Agent与AgentTeams实操.md) | 子代理、Agent Teams、协作实操 |
+| 26-AgentScopeJava框架 | 00 | [框架全景与选型定位](教程/26-AgentScopeJava框架/00-框架全景与选型定位.md) | 阿里主攻框架、双层架构、与 Spring AI 映射、选型判据 |
+| 26-AgentScopeJava框架 | 01 | [环境搭建与第一个智能体](教程/26-AgentScopeJava框架/01-环境搭建与第一个智能体.md) | HarnessAgent、call/streamEvents、共享 Builder、WebFlux |
+| 26-AgentScopeJava框架 | 02 | [消息模型与事件流](教程/26-AgentScopeJava框架/02-消息模型与事件流.md) | Msg/ContentBlock、31 事件、重建契约、SSE |
+| 26-AgentScopeJava框架 | 03 | [ReActAgent内核与模型层](教程/26-AgentScopeJava框架/03-ReActAgent内核与模型层.md) | ReAct 循环、ModelRegistry、结构化输出、容错 |
+| 26-AgentScopeJava框架 | 04 | [工具系统全解](教程/26-AgentScopeJava框架/04-工具系统全解.md) | @Tool/@ToolParam、ToolBase、MCP、工具组 |
+| 26-AgentScopeJava框架 | 05 | [中间件五阶段](教程/26-AgentScopeJava框架/05-中间件五阶段.md) | 五钩子、order 语义、OtelTracing、对照 Advisor |
+| 26-AgentScopeJava框架 | 06 | [权限系统与HITL](教程/26-AgentScopeJava框架/06-权限系统与HITL.md) | 三态决策、五模式、ConfirmResult 恢复、外部执行 |
+| 26-AgentScopeJava框架 | 07 | [状态持久化与会话](教程/26-AgentScopeJava框架/07-状态持久化与会话.md) | AgentState、AgentStateStore、Transcript、版本对照 |
+| 26-AgentScopeJava框架 | 08 | [工作区与文件系统](教程/26-AgentScopeJava框架/08-工作区与文件系统.md) | source of truth、三模式、IsolationScope、两层读 |
+| 26-AgentScopeJava框架 | 09 | [记忆与上下文工程](教程/26-AgentScopeJava框架/09-记忆与上下文工程.md) | 双层记忆、三处 LLM 调用、压缩卸载 |
+| 26-AgentScopeJava框架 | 10 | [子Agent编排](教程/26-AgentScopeJava框架/10-子Agent编排.md) | agent_spawn、同步后台、反向通知、流式转发 |
+| 26-AgentScopeJava框架 | 11 | [沙箱与技能体系](教程/26-AgentScopeJava框架/11-沙箱与技能体系.md) | Docker/K8s 沙箱、快照、四层技能、自学习闭环 |
+| 26-AgentScopeJava框架 | 12 | [计划模式与任务管理](教程/26-AgentScopeJava框架/12-计划模式与任务管理.md) | 只读阶段、HITL 退出、四终态、todo_write |
+| 26-AgentScopeJava框架 | 13 | [SpringBoot集成与Channel网关](教程/26-AgentScopeJava框架/13-SpringBoot集成与Channel网关.md) | starter、ChatUiChannel、GatewayBootstrap、IM 适配 |
+| 26-AgentScopeJava框架 | 14 | [架构师收官：生产落地与选型对照](教程/26-AgentScopeJava框架/14-架构师收官：生产落地与选型对照.md) | 生产检查单、选型决策、版本差异终表 |
 
 ### 参考基准区
 
