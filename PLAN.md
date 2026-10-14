@@ -4,7 +4,15 @@
 > 项目 05 文档 14 篇（用户自定义机器人平台，2026-10-05 重写收官 + 2026-10-08 双改造）与项目 06 全量整改（2026-10-03，14 篇现行全规则）均已收官，可互为参照。
 > **档案纪律**：已完成批次只在文末「已完成批次索引」留一行，明细以 git log 为准；规则以 CLAUDE.md 为准，两者冲突以 CLAUDE.md 为准。
 
-# ✅ AgentScope Java 框架教程夹（2026-10-14 用户立项并当日收官；本卡留档要点，明细以 git log「AgentScope教程：」系列提交为准）
+# ★ AgentScope Java 框架教程夹·进阶批次（2026-10-14 用户追加：企业级使用 + 工业级落地，篇目 15-19）
+
+> **背景**：基础 15 篇（00-14）已收官（见下方留档卡）；用户追加"企业级怎么使用、工业级项目如何落地"进阶内容。新增 5 篇，全夹将达 **20 篇**。
+> **素材基线（本轮新读）**：官方 going-to-production（DistributedStore 一键配置/混合 store/Control Plane 托管/生产 builder 模板/8 坑）、integration/distributed（能力矩阵/优先级）、harness/sandbox（镜像契约/K8s PVC 双层/自管沙箱/deliver_artifact）、infrastructure 三篇（Nacos a2a+prompt+skill / Higress MCP 网关 / Scheduler Quartz+XXL-Job）、best-practices/session-chat（**注意使用 AgentSession = 文档站超前形态，引用须标注**）、integration/overview（生态全景：Memory 三家/RAG 五家/协议三件）。
+> **篇级清单（5 篇）**：15 企业级架构与管控分离（服务拆分/远程子Agent+A2A+Nacos 注册/模型网关 Higress/Control Plane）/ 16 多租户平台化落地（三维身份/IsolationScope 纵深/modelResolver 租户路由/配额限流）/ 17 安全纵深与合规生产化（三层防线矩阵/镜像契约供应链/密钥治理/审计留存/注入防线）/ 18 可观测成本治理与高可用（OTel span 树/token 计量归因/限流降级/优雅停机滚动发布）/ 19 工业级项目落地方法论与实战蓝图（五阶段路线/生产 builder 模板/8 坑/AIOps 巡检蓝图/定时任务）。
+> **锚定体系**：15→[教程 11-企业级架构主干/00-管控分离架构]；16→11 夹多租户；17→[教程 12-Agent安全深度]；18→13/14 夹可观测+11 夹高可用；19→[项目 09-智能运维AIOps平台] 主题 + 项目板块演进思想。
+> **续做协议**：每篇一 commit（前缀 `AgentScope教程：`）；写作中回查 /tmp/agentscope-docs/ 与 jar；完成后更新 CLAUDE.md/README 篇数口径（15→20）+ 全夹双检。
+
+# ✅ AgentScope Java 框架教程夹·基础批次（2026-10-14 用户立项并当日收官；本卡留档要点，明细以 git log「AgentScope教程：」系列提交为准）
 
 > **结果**：`docs/教程/26-AgentScopeJava框架/` 15 篇全 ✅（约 5.5 万字 + 31 张 Mermaid 图），CLAUDE.md/README 已同步 27 夹 296 篇口径；全夹双检 0 发现（结构自检 + mermaid 审计逐篇过）。教程 26 夹 = 阿里停更 Spring AI Alibaba 转向 AgentScope 后的框架教材主线，实证基线 = 本地仓库 agentscope-core/harness/redis 扩展 2.0.3 jar javap + 官方 88 篇中文文档 2026-10 快照。
 > **篇级清单（15 篇全 ✅）**：00 框架全景与选型定位 / 01 环境搭建与第一个智能体 / 02 消息模型与事件流 / 03 ReActAgent内核与模型层 / 04 工具系统全解 / 05 中间件五阶段 / 06 权限系统与HITL / 07 状态持久化与会话 / 08 工作区与文件系统 / 09 记忆与上下文工程 / 10 子Agent编排 / 11 沙箱与技能体系 / 12 计划模式与任务管理 / 13 SpringBoot集成与Channel网关 / 14 架构师收官（知识地图+生产检查单+选型对照+版本差异终表）。
