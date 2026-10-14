@@ -8,7 +8,7 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test08#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test00.test.Test08#test01'` |
 > | **看输出** | 状态码。方法级拒绝也是 403（和路径级一致） |
 > | **API 口径** | Spring Boot 4.1.0 + Spring Security 7.1.0 + WebFlux + Java 21（本地 jar `javap` 实证） |
 > | **本篇实验数** | 8 个 `@Test` |
@@ -230,7 +230,7 @@ public void cancel(Long orderId) { ... }
 **文件路径**：`src/main/java/test/test26/service/OrderService.java`
 
 ```java
-package test.test26.service;
+package test.test00.service;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -284,7 +284,7 @@ public class OrderService {
 **判断归属的 Bean**（`src/main/java/test/test26/service/OrderSecurity.java`）：
 
 ```java
-package test.test26.service;
+package test.test00.service;
 
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -335,11 +335,11 @@ public class OrderSecurity {
 **文件路径**：`src/main/java/test/test26/controller/OrderController.java`
 
 ```java
-package test.test26.controller;
+package test.test00.controller;
 
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
-import test.test26.service.OrderService;
+import test.test00.service.OrderService;
 
 @RestController
 @RequestMapping("/api/orders")

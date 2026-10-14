@@ -8,7 +8,7 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test05#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test00.test.Test05#test01'` |
 > | **看输出** | token 长什么样、验签结果、状态码。**每一步都给预期输出** |
 > | **API 口径** | Spring Security 7.1.0（`spring-security-oauth2-jose`）+ nimbus-jose-jwt + Java 21（本地 jar `javap` 实证） |
 > | **本篇实验数** | 10 个 `@Test` |
@@ -286,7 +286,7 @@ Spring Boot **原生支持**把这个格式的字符串直接注入成 `java.tim
 **文件路径**：`src/main/java/test/test26/jwt/JwtConfig.java`
 
 ```java
-package test.test26.jwt;
+package test.test00.jwt;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -326,8 +326,8 @@ public class JwtConfig {
     /** 校验端：把 token 解回 claims，并把三层检查一次性装好（§4 讲为什么是三层） */
     @Bean
     public ReactiveJwtDecoder jwtDecoder(SecretKeySpec key,
-            @Value("${app.jwt.issuer}") String issuer,
-            @Value("${app.jwt.audience}") String audience) {
+                                         @Value("${app.jwt.issuer}") String issuer,
+                                         @Value("${app.jwt.audience}") String audience) {
 
         NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder
                 .withSecretKey(key)                       // ★ 与签发端同一把密钥
@@ -426,7 +426,7 @@ Instant exp = now.plus(ttl);               // ✅ 用 Duration 加，不用手�
 **文件路径**：`src/main/java/test/test26/jwt/JwtIssuer.java`
 
 ```java
-package test.test26.jwt;
+package test.test00.jwt;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -486,7 +486,8 @@ public class JwtIssuer {
     }
 
     /** 返回值带上 exp 和 jti —— 调用方需要它们做响应和审计 */
-    public record IssuedToken(String token, Instant expiresAt, String jwtId) {}
+    public record IssuedToken(String token, Instant expiresAt, String jwtId) {
+    }
 }
 ```
 
@@ -791,7 +792,7 @@ flowchart LR
 **文件路径**：`src/main/java/test/test26/jwt/RolesConverter.java`
 
 ```java
-package test.test26.jwt;
+package test.test00.jwt;
 
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
@@ -846,7 +847,7 @@ JwtAuthenticationToken(Jwt, Collection<? extends GrantedAuthority>, String name)
 **文件路径**：`src/main/java/test/test26/jwt/UserIdentity.java`
 
 ```java
-package test.test26.jwt;
+package test.test00.jwt;
 
 import org.springframework.security.oauth2.jwt.Jwt;
 
@@ -885,7 +886,7 @@ public record UserIdentity(String userId, String tenantId, Set<String> roles, In
 **文件路径**：`src/main/java/test/test26/jwt/CurrentUserService.java`
 
 ```java
-package test.test26.jwt;
+package test.test00.jwt;
 
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -942,7 +943,7 @@ static Context withAuthentication(Authentication);
 **文件路径**：`src/main/java/test/test26/jwt/TokenController.java`
 
 ```java
-package test.test26.jwt;
+package test.test00.jwt;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -976,15 +977,18 @@ public class TokenController {
     }
 
     // ★ record 做请求/响应体 —— 不手写 JSON 字符串（项目铁律）
-    public record TokenRequest(String username, String password) {}
-    public record TokenResponse(String access_token, String token_type, long expires_in) {}
+    public record TokenRequest(String username, String password) {
+    }
+
+    public record TokenResponse(String access_token, String token_type, long expires_in) {
+    }
 }
 ```
 
 **配套的 `FakeAuthenticator`**（`src/main/java/test/test26/jwt/FakeAuthenticator.java`）：
 
 ```java
-package test.test26.jwt;
+package test.test00.jwt;
 
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -1005,7 +1009,8 @@ public class FakeAuthenticator {
         return Mono.empty();       // ★ 空 = 认证失败，由 Controller 转成 401
     }
 
-    public record Principal(String userId, List<String> roles) {}
+    public record Principal(String userId, List<String> roles) {
+    }
 }
 ```
 
@@ -1041,7 +1046,7 @@ public class FakeAuthenticator {
 **文件路径**：`src/main/java/test/test26/jwt/ProfileController.java`
 
 ```java
-package test.test26.jwt;
+package test.test00.jwt;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;

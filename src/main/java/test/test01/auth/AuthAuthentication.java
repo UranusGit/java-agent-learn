@@ -1,4 +1,4 @@
-package test.test26.auth;
+package test.test01.auth;
 
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;

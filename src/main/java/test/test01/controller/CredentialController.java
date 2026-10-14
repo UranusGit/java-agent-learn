@@ -1,11 +1,11 @@
-package test.test26.controller;
+package test.test01.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
-import test.test26.auth.AuthAuthentication;
-import test.test26.auth.AuthIssuer;
+import test.test01.auth.AuthAuthentication;
+import test.test01.auth.AuthIssuer;
 
 @RestController
 @RequestMapping("/test26/credential")

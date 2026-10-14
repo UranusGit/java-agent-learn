@@ -8,7 +8,7 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 里点某个 `@Test` 方法左边的绿色三角；或命令行 `mvn test -Dtest='test.test26.test.Test01#test01'` |
+> | **跑法** | IDE 里点某个 `@Test` 方法左边的绿色三角；或命令行 `mvn test -Dtest='test.test00.test.Test01#test01'` |
 > | **看输出** | 每个方法打印一行"状态码 = … / 响应体 = …"。**每一步都告诉你该看到什么** |
 > | **为什么用 `WebTestClient`**：本篇要回答的是"**请求被拦住没有、返回 401 还是 403**"，这天然是 HTTP 层面的问题。`WebTestClient` 起真实 Netty 服务、走真实过滤器链（**不是 mock**），是最贴切的表达 |
 > | **API 口径** | Spring Boot 4.1.0 + Spring Security 7.1.0 + WebFlux + Java 21（本地 jar `javap` 实证，逐条标注） |
@@ -17,7 +17,7 @@
 >
 > **为什么代码分两处放？** 判据只有一条：**能被 Spring 扫进容器、能对外提供 HTTP 行为的东西 = 主代码**（Controller / Service / Filter / 配置类）；**只为"跑一下看结果"而存在的 = 测试**。把 Controller 塞进 `src/test` 也能跑，但那是"为了测试而造假应用"，不是真实工程的形态——**本系列按真实工程的形态写，你抄下来的东西可以直接搬到生产工程里**。
 >
-> **⚠️ 编号提示**：本系列统一用 `test26` 这个编号（包名 `test.test26`、profile `test26`）。**如果你本地已经有别的东西占用了 `test26`，请把本篇工程换一个编号**（比如 `test30`），并把全文的 `test26`/`Test26` 字样一并替换即可。
+> **⚠️ 编号提示**：本系列统一用 `test26` 这个编号（包名 `test.test00`、profile `test26`）。**如果你本地已经有别的东西占用了 `test26`，请把本篇工程换一个编号**（比如 `test30`），并把全文的 `test26`/`Test26` 字样一并替换即可。
 
 
 ## 1. 从零说起：一个没有安全框架的接口
@@ -29,7 +29,7 @@
 **文件路径**：`src/main/java/test/test26/controller/PingController.java`
 
 ```java
-package test.test26.controller;
+package test.test00.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -336,7 +336,7 @@ pong
 **文件路径**：`src/test/java/test/test26/test/Test01.java`
 
 ```java
-package test.test26.test;
+package test.test00.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
@@ -422,13 +422,13 @@ spring:
 **还需要一个启动类** `src/main/java/test/test26/ApplicationTest26.java`：
 
 ```java
-package test.test26;
+package test.test00;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 /**
- * 本系列工程的启动类 —— 放在包根（test.test26），组件扫描覆盖下面所有子包。
+ * 本系列工程的启动类 —— 放在包根（test.test00），组件扫描覆盖下面所有子包。
  *
  * ★ 它为什么要放包根、为什么要有个启动类：
  *   ① 测试类上的 @SpringBootTest 会从自己的包向上找 @SpringBootConfiguration，
@@ -497,7 +497,7 @@ flowchart TB
 **文件路径**：`src/main/java/test/test26/config/SecurityConfig.java`
 
 ```java
-package test.test26.config;
+package test.test00.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -630,4 +630,4 @@ spring:
 ## 变更史
 
 - **2026-10-04 新建**：本系列从零开始的第一篇。`WebFilter` 机制、`ServerHttpSecurity` 早期形态、默认拒绝行为均经本地 jar `javap` 实证 + `/tmp` 最小工程实跑验证。
-- **2026-10-04 修订**：代码组织结构由「全部代码放 `src/test/java/test/security/`」改为「主代码 `src/main/java/test/test26/` + 测试类 `src/test/java/test/test26/test/`」——对齐真实工程形态（Controller/Service/Filter/配置类是主代码，只有"跑一下看结果"的东西才进 src/test）。同批统一：包名 `test.security.*` → `test.test26.*`、启动类 `SecurityLabApplication` → `ApplicationTest26`（移入包根）、profile `security` → `test26`、配置移到 `src/main/resources/application-test26.yaml`。
+- **2026-10-04 修订**：代码组织结构由「全部代码放 `src/test/java/test/security/`」改为「主代码 `src/main/java/test/test26/` + 测试类 `src/test/java/test/test26/test/`」——对齐真实工程形态（Controller/Service/Filter/配置类是主代码，只有"跑一下看结果"的东西才进 src/test）。同批统一：包名 `test.security.*` → `test.test00.*`、启动类 `SecurityLabApplication` → `ApplicationTest26`（移入包根）、profile `security` → `test26`、配置移到 `src/main/resources/application-test26.yaml`。

@@ -8,7 +8,7 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test06#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test00.test.Test06#test01'` |
 > | **看输出** | 验签结果、`kid` 命中情况、轮换前后状态码变化 |
 > | **API 口径** | Spring Security 7.1.0 + nimbus-jose-jwt 10.9 + Java 21（本地 jar `javap` 实证） |
 > | **本篇实验数** | 9 个 `@Test` |
@@ -421,7 +421,7 @@ flowchart LR
 **文件路径**：`src/main/java/test/test26/jwt/KidReporter.java`
 
 ```java
-package test.test26.jwt;
+package test.test00.jwt;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -558,7 +558,7 @@ static JwkSetUriReactiveJwtDecoderBuilder withIssuerLocation(String);
 **文件路径**：`src/test/java/test/test26/test/Test06.java`
 
 ```java
-package test.test26.test;
+package test.test00.test;
 
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.OctetSequenceKey;
@@ -571,7 +571,7 @@ import org.springframework.security.oauth2.jwt.*;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestConstructor;
 import org.springframework.test.web.reactive.server.WebTestClient;
-import test.test26.jwt.TokenController;
+import test.test00.jwt.TokenController;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -836,7 +836,7 @@ public class Test06 {
 
 ```java
 // 文件路径：src/main/java/test/test26/jwt/RevokeController.java
-package test.test26.jwt;
+package test.test00.jwt;
 
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;

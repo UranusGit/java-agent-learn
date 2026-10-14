@@ -1,4 +1,4 @@
-package test.test26.config;
+package test.test01.config;
 
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;

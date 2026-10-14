@@ -1,4 +1,4 @@
-package test.test26.config;
+package test.test01.config;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.convert.converter.Converter;

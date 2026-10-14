@@ -8,7 +8,7 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test04#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test00.test.Test04#test01'` |
 > | **看输出** | 状态码 + 响应体。本篇重点是"同样的凭证，不同条件给出不同结果" |
 > | **API 口径** | Spring Boot 4.1.0 + Spring Security 7.1.0 + WebFlux + Java 21（本地 jar `javap` 实证） |
 > | **本篇实验数** | 7 个 `@Test` |
@@ -164,7 +164,7 @@ Mono<AuthorizationResult> authorize(Mono<Authentication> authentication, Authori
 **文件路径**：`src/main/java/test/test26/security/PremiumTokenManager.java`
 
 ```java
-package test.test26.security;
+package test.test00.security;
 
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationResult;
@@ -187,7 +187,7 @@ public class PremiumTokenManager implements ReactiveAuthorizationManager<Authori
 
     @Override
     public Mono<AuthorizationResult> authorize(Mono<Authentication> authentication,
-                                              AuthorizationContext context) {
+                                               AuthorizationContext context) {
         // ① 先从最便宜的检查开始：看请求头
         String token = context.getExchange()
                 .getRequest()
@@ -236,7 +236,7 @@ public class PremiumTokenManager implements ReactiveAuthorizationManager<Authori
 **控制器**（`src/main/java/test/test26/controller/PremiumController.java`）：
 
 ```java
-package test.test26.controller;
+package test.test00.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -401,7 +401,7 @@ public final class AuthorizationManagers {
 **文件路径**：`src/main/java/test/test26/security/AnyOfManager.java`
 
 ```java
-package test.test26.security;
+package test.test00.security;
 
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationResult;
@@ -428,7 +428,7 @@ public class AnyOfManager implements ReactiveAuthorizationManager<AuthorizationC
 
     @Override
     public Mono<AuthorizationResult> authorize(Mono<Authentication> authentication,
-                                              AuthorizationContext context) {
+                                               AuthorizationContext context) {
         // ★ 关键：把 authentication 缓存下来 —— Mono 是"冷"的，直接给多个 delegate 会重复执行
         Mono<Authentication> cached = authentication.cache();
 

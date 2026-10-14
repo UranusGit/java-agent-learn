@@ -1,4 +1,4 @@
-package test.test26.test;
+package test.test00.test;
 
 
 import org.junit.jupiter.api.Test;
