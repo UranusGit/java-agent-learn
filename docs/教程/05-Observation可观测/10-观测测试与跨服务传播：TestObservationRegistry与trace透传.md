@@ -112,48 +112,11 @@ class ToolObservationTest {
 
 **另一个层次的测试**：集成测试用 `@SpringBootTest` + 注入真实 `ObservationRegistry`，替换为 TestObservationRegistry Bean（`@TestConfiguration`），跑一次 `/chat` 后断言时间线里 `LLM → TOOL → LLM` 顺序——**把"事件顺序"当契约固化**，谁改坏了 Advisor/工具编排，测试先红。
 
-## 10.3 跨服务 trace 传播：W3C traceparent
+## 10.3 跨服务 trace 传播（收敛到 06 夹正本）
 
-微服务化后（Agent 服务 → 工具服务），trace 要过 HTTP 边界。标准是 W3C Trace Context：下游收到 `traceparent: 00-{traceId}-{spanId}-01` 头，接续同一 trace：
+微服务化后（Agent 服务 → 工具服务），trace 要过 HTTP 边界——标准是 W3C Trace Context 的 `traceparent: 00-{traceId}-{spanId}-01` 头。这个主题的**实战正本在 06 夹**：传播原理（谁注入/谁抽取）、WebClient 自动传播、手写 SDK 绕过观测装饰时的手动注入代码、传播 API 规格表（Tracer/Span/TraceContext/Propagator/BravePropagator/PropagatingReceiverTracingObservationHandler，javap 实证）与断链排障 SOP → 全部见 [教程 06-TraceId全链路追踪/05-跨服务传播：traceparent穿透WebClient §5.1-§5.6]。
 
-```mermaid
-sequenceDiagram
-    participant A as Agent服务(已开tracing)
-    participant T as 工具服务(排班系统)
-    A->>T: POST /work-orders (自动注入 traceparent 头)
-    Note over T: 抽取头 → 作为父span开启<br/>traceId 与上游相同
-    T-->>A: 200 (span 闭合,挂到同一trace)
-    Note over A,T: Zipkin 里看到跨服务的父子 span 树
-```
-
-好消息是**零代码**：引入 micrometer-tracing bridge + `context-propagation` 后，RestClient/WebClient 的观测装饰自动注入/抽取 `traceparent`。要做的只有两件：
-
-1. 下游服务也加同样的 tracing 依赖（06 关清单）；
-2. 手写 HTTP 客户端（如产线设备网关 SDK）时，需要手动注入。上游注入只用到已实证的 `span.context().traceId()/spanId()`：
-
-```java
-// 上游：手动传播（只有绕过 WebClient 时才需要）：把当前 trace 写进头
-var span = tracer.currentSpan();
-if (span != null) {
-    request.header("traceparent",
-        "00-" + span.context().traceId() + "-" + span.context().spanId() + "-01");
-}
-```
-
-下游从 `traceparent` 头恢复父上下文的写法**依赖 tracing bridge 的具体实现**（Brave/OTel 各有 extractor），本机仓库当前只有 `micrometer-tracing-bom`、bridge jar 未下载，无法 javap 实证——按铁律 0 此处不给未实证代码。落地路径：引入 `micrometer-tracing-bridge-brave` 后，对 `io.micrometer.tracing.Tracer` 与 `io.micrometer.tracing.propagation.Propagator`（`extract`/`inject`）做 javap 实证，再写"头 → TraceContext → `tracer.nextSpan(parent)` → `start()`"的抽取链。
-
-> **实证更新**：本机仓库现已有 `micrometer-tracing 1.7.0` 与 `micrometer-tracing-bridge-brave 1.7.0`（上文"bridge jar 未下载"的保守前提已过时），下表的传播 API 已按 javap/字节码实证补齐；"抽取 → 开 span"的完整下游示例代码仍留待引入依赖实跑后固化（铁律 0）。
-
-**跨服务传播 API 规格**——这张表回答：手动注入/自动抽取 `traceparent` 各用到哪些类型、什么签名（1.7.0 jar javap 实证）：
-
-| 类型 | 关键方法（完整签名） | 返回值 / 语义 |
-|---|---|---|
-| `io.micrometer.tracing.Tracer` | `Span currentSpan()` / `Span nextSpan(Span parent)` | `currentSpan()` 无活跃 span 时返回 null（10.3 手动注入先判空的依据）；`nextSpan(Span)` 以指定父 span 接续同一 trace |
-| `io.micrometer.tracing.Span` | `TraceContext context()`（另有 `name/tag/error/end`） | `context()` 取 `TraceContext`——手动拼头的两个值来源 |
-| `io.micrometer.tracing.TraceContext` | `String traceId()` / `String spanId()` / `String parentId()` | `00-{traceId}-{spanId}-01` 三个字段里的前两个 |
-| `io.micrometer.tracing.propagation.Propagator` | `List<String> fields()` / `<C> void inject(TraceContext, C, Propagator.Setter<C>)` / `<C> Span.Builder extract(C, Propagator.Getter<C>)` | 注入/抽取的抽象接口；`Setter.set(C, String, String)` 写头、`Getter.get(C, String)` 读头（carrier 即 HTTP 请求对象） |
-| bridge 实现（bridge-brave 1.7.0） | `io.micrometer.tracing.brave.bridge.BravePropagator` / `BraveTracer` | W3C 编解码由 bridge 提供真实实现——引 `micrometer-tracing-bridge-brave` 后 Boot 自动装配 |
-| 下游零代码依据 | `PropagatingReceiverTracingObservationHandler<T extends ReceiverContext>`，构造 `(Tracer, Propagator)` | 字节码实证：`onStart` 内调 `Propagator.extract(carrier, ReceiverContext.getGetter())`——下游服务装好 bridge 后服务端观测自动抽取 traceparent，无需手写 |
+本篇保留的是**观测测试视角**的收口：链路通没通，以 10.5 表的"跨服务验证"（两服务 span 同树、日志同 traceId）与"手动传 traceparent"（排障重放）两个用例为准——传播机制在 06 夹学，传播的**验证出口**留在测试清单里。进程内换线程（不过 HTTP 边界）的断链是另一族问题，见下一节。
 
 ## 10.4 进程内传播的坑：@Async 与线程池
 

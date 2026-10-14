@@ -18,28 +18,30 @@ graph LR
 
 核心认知：**你不需要"再学一套 Trace API"**——02 关那套 Registry/Handler 机制就是 Trace 的载具。引入 `micrometer-tracing-bridge-brave` 后，自动装配把 tracing Handler 挂进 Registry，既有的一切（事件流、Convention、Filter）原样工作，只是多了一条"span 树"输出。
 
+→ 桥接引入的**完整讲解以 06 夹为正本**：Boot 4 模块拆分辨析、TracingObservationHandler 把观测 start/stop 翻译为 span 入栈/出栈并把 traceId 写进 MDC 的原理、"零配置日志长出 traceId"的机制，见 [教程 06-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.2-0.4]；本关只讲 05 夹主线的 Observation 侧增量。
+
 WebFlux 关键一环：跨线程的 Reactor 链要开启上下文自动传播（06.3）。
 
 ## 6.2 依赖与配置
 
-> **需在 pom.xml 中添加依赖**（demo01 的 pom 无 profile 机制，直接加到 `<dependencies>` 内，与 actuator 等依赖同级）：
+**tracing 桥接依赖**：让 traceId 贯穿的桥接坐标——`micrometer-tracing-bridge-brave`（提供 Tracer/Span 的 Brave 实现）+ Boot 4 拆出的自动装配模块 `spring-boot-micrometer-tracing-brave`（**缺一不可**：只加前者能编译，但自动装配不在，运行全无效果）——完整依赖表与逐条辨析以 06 夹正本为准，不再重印 → 见 [教程 06-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.2]（坐标经本地仓库 BOM 实证：Boot 4.1.0 管理 micrometer-tracing-bom 1.7.0 / brave 6.3.1 / zipkin-reporter-bom 3.5.3，jar 版本一律交 BOM）。
+
+> **需在 pom.xml 中添加依赖**（demo01 的 pom 无 profile 机制，直接加到 `<dependencies>` 内，与 actuator 等依赖同级；加上正本两坐标，本关合计四个坐标）：
 
 ```xml
-<dependency>
-    <groupId>io.micrometer</groupId>
-    <artifactId>micrometer-tracing-bridge-brave</artifactId>
-</dependency>
+<!-- ③ Zipkin 上报：span 从 Brave 桥发往 Zipkin Server（正本两坐标之外的本关增量——本关要查 Zipkin UI 的 span 树） -->
 <dependency>
     <groupId>io.zipkin.reporter2</groupId>
     <artifactId>zipkin-reporter-brave</artifactId>
 </dependency>
+<!-- ④ 零额外依赖的 HTTP 上报通道（坐标经 zipkin-reporter-bom 3.5.3 实证管理；不上报后端时 ③④ 都可省） -->
 <dependency>
     <groupId>io.zipkin.reporter2</groupId>
     <artifactId>zipkin-sender-urlconnection</artifactId>
 </dependency>
 ```
 
-（Boot 4.1 管理版本。OTel 桥 `micrometer-tracing-bridge-otel` 同理可选——工业里若已定 OTel 栈就选后者。）
+（OTel 桥 `micrometer-tracing-bridge-otel` 同理可选——工业里若已定 OTel 栈就整套换 OTel，别混用两套 bridge。）
 
 ```yaml
 # application-demo01.yaml 追加（业务配置统一进 demo01 profile 文件，application.yaml 只留 .env import 与 profiles.active）
@@ -219,6 +221,8 @@ logging:
   pattern:
     level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"
 ```
+
+（口径注：Boot 4 检测到 tracing 在 classpath 时，`LogCorrelationEnvironmentPostProcessor` 会**自动追加**这条 pattern——什么都不配日志也会长出 traceId，机制见正本 [教程 06-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.3]；显式写出的场景是你已有自定义 pattern 会覆盖默认——此时必须手动补 `%X{traceId:-}` 占位，否则 traceId 不出现。）
 
 ## 6.4 一次请求的完整链路（引入后）
 

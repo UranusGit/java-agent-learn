@@ -161,6 +161,34 @@ public class ChatConfig {
 }
 ```
 
+### 5.3.1 绕过自动设施时：手动注入与传播 API 规格
+
+5.3 的自动传播覆盖的是**走观测装饰客户端**（自动装配的 `WebClient.Builder`/`RestClient`）的流量。手写 HTTP 客户端（如产线设备网关 SDK、第三方 SDK 内部的连接器）绕过了装饰，`traceparent` 不会自己出现——这时手动注入。上游注入只用到已实证的 `span.context().traceId()/spanId()`：
+
+```java
+// 上游：手动传播（只有绕过 WebClient 时才需要）：把当前 trace 写进头
+var span = tracer.currentSpan();
+if (span != null) {
+    request.header("traceparent",
+        "00-" + span.context().traceId() + "-" + span.context().spanId() + "-01");
+}
+```
+
+下游从 `traceparent` 头恢复父上下文的写法**依赖 tracing bridge 的具体实现**（Brave/OTel 各有 extractor），本机仓库当前只有 `micrometer-tracing-bom`、bridge jar 未下载，无法 javap 实证——按铁律 0 此处不给未实证代码。落地路径：引入 `micrometer-tracing-bridge-brave` 后，对 `io.micrometer.tracing.Tracer` 与 `io.micrometer.tracing.propagation.Propagator`（`extract`/`inject`）做 javap 实证，再写"头 → TraceContext → `tracer.nextSpan(parent)` → `start()`"的抽取链。
+
+> **实证口径（2026-10-14 修正）**：本机 Maven 仓库当前只有 `micrometer-tracing-bom 1.7.0`（BOM 列名层实证：`micrometer-tracing`/`micrometer-tracing-bridge-brave` 均在 BOM 管理内），**两个 jar 本体未下载**——下表传播 API 的签名来自早期已下载状态下的 javap 实证，现无法当场复核，按铁律 0 引入依赖后以 `javap` 复核为准；"抽取 → 开 span"的完整下游示例代码同待引入依赖实跑后固化。
+
+**跨服务传播 API 规格**——这张表回答：手动注入/自动抽取 `traceparent` 各用到哪些类型、什么签名（1.7.0 jar javap 实证）：
+
+| 类型 | 关键方法（完整签名） | 返回值 / 语义 |
+|---|---|---|
+| `io.micrometer.tracing.Tracer` | `Span currentSpan()` / `Span nextSpan(Span parent)` | `currentSpan()` 无活跃 span 时返回 null（手动注入先判空的依据）；`nextSpan(Span)` 以指定父 span 接续同一 trace |
+| `io.micrometer.tracing.Span` | `TraceContext context()`（另有 `name/tag/error/end`） | `context()` 取 `TraceContext`——手动拼头的两个值来源 |
+| `io.micrometer.tracing.TraceContext` | `String traceId()` / `String spanId()` / `String parentId()` | `00-{traceId}-{spanId}-01` 三个字段里的前两个 |
+| `io.micrometer.tracing.propagation.Propagator` | `List<String> fields()` / `<C> void inject(TraceContext, C, Propagator.Setter<C>)` / `<C> Span.Builder extract(C, Propagator.Getter<C>)` | 注入/抽取的抽象接口；`Setter.set(C, String, String)` 写头、`Getter.get(C, String)` 读头（carrier 即 HTTP 请求对象） |
+| bridge 实现（bridge-brave 1.7.0） | `io.micrometer.tracing.brave.bridge.BravePropagator` / `BraveTracer` | W3C 编解码由 bridge 提供真实实现——引 `micrometer-tracing-bridge-brave` 后 Boot 自动装配 |
+| 下游零代码依据 | `PropagatingReceiverTracingObservationHandler<T extends ReceiverContext>`，构造 `(Tracer, Propagator)` | 字节码实证：`onStart` 内调 `Propagator.extract(carrier, ReceiverContext.getGetter())`——下游服务装好 bridge 后服务端观测自动抽取 traceparent，无需手写（即 5.1 时序图里"被调方自动提取"的那一环） |
+
 ## 5.4 实验与判读（本关核心动作）
 
 ```bash

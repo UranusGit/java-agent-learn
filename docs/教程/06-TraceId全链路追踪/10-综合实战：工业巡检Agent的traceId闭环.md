@@ -56,7 +56,7 @@ sequenceDiagram
 | 租户行李 | `obs/TenantBaggageFilter.java` | 03 |
 | traceId 回写 | `obs/TraceIdResponseFilter.java` | 04 |
 | 档案三件套 | `obs/TraceArchive*.java` + `controller/ArchiveController.java` | 04 |
-| SSE 时间线 | `obs/TraceEvent*.java` + `controller/TraceEventController.java` | 06 |
+| SSE 时间线 | `obs/AgentEventCollector.java` + `controller/TraceEventController.java` | 06 |
 | Reactor 自动传播 | `ApplicationDemo01` Hooks | 03 |
 
 **新增的唯一文件**：巡检编排端点——把"对话 + 档案记录 + 耗时统计"组装起来（完整文件）：
@@ -99,7 +99,7 @@ public class InspectionController {
                 .content()
                 .map(answer -> {
                     long totalMillis = (System.nanoTime() - begin) / 1_000_000;
-                    // ★ 工具清单演示固定值；生产由 TraceEventCollector 的 TOOL 事件汇聚
+                    // ★ 工具清单演示固定值；生产由 AgentEventCollector 的 TOOL 事件汇聚
                     tools.add("getCurrentTime");
                     // ★ 档案：traceId 此刻仍在链路内可读（map 阶段同链路上下文）
                     recorder.record(message, tools, totalMillis).subscribe();
