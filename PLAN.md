@@ -1,6 +1,6 @@
 # PLAN.md — Java Agent 架构师文档执行轨道
 
-> **⚠️ 当前状态（2026-10-14）**：**AgentScope Java 框架教程夹已当日全部收官**（教程 26 夹 20 篇：基础 15 + 企业级工业级进阶 5，见下方留档卡）；demo05 边开发边迭代任务挂起可随时恢复。
+> **⚠️ 当前状态（2026-10-14）**：**当前活跃任务 = LangChain4j 框架教程夹（教程 27 夹，16 篇从零到架构师）**，见下方专属卡；AgentScope Java 框架教程夹已收官（教程 26 夹 20 篇：基础 15 + 企业级工业级进阶 5，见下方留档卡）；demo05 边开发边迭代任务挂起可随时恢复。
 > 项目 05 文档 14 篇（用户自定义机器人平台，2026-10-05 重写收官 + 2026-10-08 双改造）与项目 06 全量整改（2026-10-03，14 篇现行全规则）均已收官，可互为参照。
 > **档案纪律**：已完成批次只在文末「已完成批次索引」留一行，明细以 git log 为准；规则以 CLAUDE.md 为准，两者冲突以 CLAUDE.md 为准。
 
@@ -15,6 +15,15 @@
 > **篇级清单（15 篇全 ✅）**：00 框架全景与选型定位 / 01 环境搭建与第一个智能体 / 02 消息模型与事件流 / 03 ReActAgent内核与模型层 / 04 工具系统全解 / 05 中间件五阶段 / 06 权限系统与HITL / 07 状态持久化与会话 / 08 工作区与文件系统 / 09 记忆与上下文工程 / 10 子Agent编排 / 11 沙箱与技能体系 / 12 计划模式与任务管理 / 13 SpringBoot集成与Channel网关 / 14 架构师收官（知识地图+生产检查单+选型对照+版本差异终表）。
 > **实证沉淀（升级 2.1 前必读，14 篇 §5 有终表）**：文档站超前能力在 2.0.3 GA jar 不存在——`AgentSession`/SessionLog(EVENT_LOG)/`prepareRun`/`prepareCall`/`runId`/`onAgentStateReady`/`activePoints`/`contextSource`/`instruction`/`legacySessionHistory`；反向差异——`@Tool.strict()` 存在未列、`MemoryConfig.sessionRetentionDays` 存在未删、`MiddlewareBase` 钩子一律四参。已拉取 jar：core/harness/extensions-model-openai/extensions-redis 均 2.0.3。
 > **续做协议**：升级新版本时按 14 篇 §4「升级方法论」执行（jar tf diff → javap 核对 → 终表逐行过 → 01 篇 FirstAgent 冒烟）。
+
+# ★ LangChain4j 框架教程夹（2026-10-14 用户立项：Java 生态供应商中立最大 LLM/Agent 框架，全面调研 + 从零学习文档）
+
+> **背景与定位**：LangChain4j 是 Java 生态最早立项的 LLM 框架之一（2023 立项）、供应商覆盖最广（20+ 模型供应商 / 30+ 向量库 / 4 框架集成 Quarkus-Spring-Helidon-Micronaut）的供应商中立 LLM/Agent 框架；1.x 稳定线月更、agentic 等新能力走 beta 线。用户要求全面调研 + 从零学习文档，目标读者达到高级 Java Agent 架构师水平。教程 27 夹 = **本体系对"供应商中立框架"的教材主线**，与 05 夹（Spring AI 机制）、26 夹（AgentScope 多智能体）构成三方参照系，15 号收官篇做三方选型对照。
+> **实证基线（铁律 0 ground truth）**：本地 Maven 仓库已拉取 `dev.langchain4j` 全家桶（2026-10-14 `mvn dependency:get`）：稳定线 `langchain4j`/`langchain4j-core`/`langchain4j-open-ai`/`langchain4j-ollama`/`http-client-jdk`/`bom` = **1.22.0**；beta 线 `langchain4j-agentic`(+a2a/mcp/patterns)/`mcp`/`open-ai-official`/`spring-boot4-starter`/`observation`/`micrometer-metrics`/`reactor`/`test`/`easy-rag` = **1.22.0-beta32**。sources jar 已解压 `/tmp/l4j-sources/ext/`（langchain4j/core/agentic/mcp/open-ai 五模块）；官方 129 篇文档 Markdown 已下载 `/tmp/l4j-docs/`。
+> **★ 版本差异裁定（写作时执行）**：官方文档站（main）与 1.22.0 jar 存在漂移——文档站可能引用更高/更早 API；**教程正文一切签名/注解属性/配置键以本地 jar javap 实证为准**，漂移处显式标注。已知关键版本事实：① BOM=1.22.0 但官方自己声明"多模块仍 beta32、未来可能破坏性变更"；② `spring-boot4-starter` 官方编译基线 = **Spring Boot 4.0.5**（本体系锁 4.1.0，4.x 内向后兼容，教程实操标注此差）；③ 稳定线/beta 线双轨并存是本夹固定教学点。
+> **篇级清单（16 篇）**：00 框架全景与选型定位 / 01 环境搭建与第一个AI服务 / 02 消息模型与ChatModel内核 / 03 AiServices声明式智能体 / 04 工具调用全解 / 05 聊天记忆与会话管理 / 06 结构化输出与输出解析 / 07 RAG基础：摄取管道 / 08 RAG进阶：检索编排 / 09 模型供应商矩阵与适配层 / 10 Spring Boot集成 / 11 MCP协议接入 / 12 Agentic工作流编排 / 13 Agentic高级模式与子模块 / 14 可观测守卫与测试 / 15 架构师收官：生产落地与三方选型。
+> **写作规范**：教程篇适用「教材元素律」六层 + WRITING-STYLE §1.5 教程篇档 + md-style；每篇 ≥3000 字 + ≥2 Mermaid（flowchart 带 `%%{init:...curve:"basis"}%%` 首行、LR 优先）；API 规格表全部以本地 jar javap 实证；代码标注 `// LangChain4j 1.22.0`（beta 模块标 `// LangChain4j 1.22.0-beta32`）。
+> **续做协议**：读本卡 → 读 CLAUDE.md 路由表教程行 → 写作中随时 `jar tf`/`javap` 实证（jar 在 `/Volumes/data/software/maven/repository/dev/langchain4j/`）+ 回查 `/tmp/l4j-sources/ext/`（源码）与 `/tmp/l4j-docs/`（文档；若被清理则按 jsDelivr `gh/langchain4j/langchain4j@main/docs/docs/<路径>` 重新下载）。每完成一篇 git 提交（前缀 `LangChain4j教程：`）；全部收官后同步 docs/README.md 篇目表与 CLAUDE.md 夹计数。
 
 ## 任务总览
 
