@@ -316,6 +316,22 @@ docs/
 | 26-AgentScopeJava框架 | 17 | [安全纵深与合规生产化](教程/26-AgentScopeJava框架/17-安全纵深与合规生产化.md) | 三闸纵深、权限矩阵、镜像契约、密钥、注入收敛 |
 | 26-AgentScopeJava框架 | 18 | [可观测成本治理与高可用](教程/26-AgentScopeJava框架/18-可观测成本治理与高可用.md) | span 树、指标四板斧、优雅停机、发布 checklist |
 | 26-AgentScopeJava框架 | 19 | [工业级项目落地方法论与实战蓝图](教程/26-AgentScopeJava框架/19-工业级项目落地方法论与实战蓝图.md) | 五阶段路线、生产 builder、AIOps 蓝图、坑位速查 |
+| 27-LangChain4j框架 | 00 | [框架全景与选型定位](教程/27-LangChain4j框架/00-框架全景与选型定位.md) | 供应商中立定位、双轨版本、全景架构、三方映射 |
+| 27-LangChain4j框架 | 01 | [环境搭建与第一个AI服务](教程/27-LangChain4j框架/01-环境搭建与第一个AI服务.md) | BOM 锁版、三要素、双 HelloWorld、javap 实证 |
+| 27-LangChain4j框架 | 02 | [消息模型与ChatModel内核](教程/27-LangChain4j框架/02-消息模型与ChatModel内核.md) | 五消息、参数两层合并、流式异步、决策/路由/批处理 |
+| 27-LangChain4j框架 | 03 | [AiServices声明式智能体](教程/27-LangChain4j框架/03-AiServices声明式智能体.md) | 模板体系、返回类型谱系、十站流水线、TokenStream |
+| 27-LangChain4j框架 | 04 | [工具调用全解](教程/27-LangChain4j框架/04-工具调用全解.md) | @Tool 五属性、执行循环、动态工具、错误双轨、Saga 补偿 |
+| 27-LangChain4j框架 | 05 | [聊天记忆与会话管理](教程/27-LangChain4j框架/05-聊天记忆与会话管理.md) | 三层记忆、双实现、单槽真相、Store SPI、双红线 |
+| 27-LangChain4j框架 | 06 | [结构化输出与输出解析](教程/27-LangChain4j框架/06-结构化输出与输出解析.md) | 双轨分叉、类型谱系、静默降级、流式边界 |
+| 27-LangChain4j框架 | 07 | [RAG基础：摄取管道](教程/27-LangChain4j框架/07-RAG基础：摄取管道.md) | 三形态、切分算法、中文双缺口、bge-zh 实证、Ingestor |
+| 27-LangChain4j框架 | 08 | [RAG进阶：检索编排](教程/27-LangChain4j框架/08-RAG进阶：检索编排.md) | 五组件管线、Naive 等价性、多租户红线、RAG-as-Tool |
+| 27-LangChain4j框架 | 09 | [模型供应商矩阵与适配层](教程/27-LangChain4j框架/09-模型供应商矩阵与适配层.md) | OpenAI 双模块、HTTP SPI、自实现清单、兼容端点暗雷 |
+| 27-LangChain4j框架 | 10 | [SpringBoot集成](教程/27-LangChain4j框架/10-SpringBoot集成.md) | 双代 starter、@AiService 流水线、隐形 Bean 坑、Spring AI 共存 |
+| 27-LangChain4j框架 | 11 | [MCP协议接入](教程/27-LangChain4j框架/11-MCP协议接入.md) | 自研协议栈、生命周期合同、三传输、治理 Provider |
+| 27-LangChain4j框架 | 12 | [Agentic工作流编排](教程/27-LangChain4j框架/12-Agentic工作流编排.md) | @Agent、AgenticScope、四工作流、supervisor、PlannerLoop |
+| 27-LangChain4j框架 | 13 | [Agentic高级模式与子模块](教程/27-LangChain4j框架/13-Agentic高级模式与子模块.md) | Planner SPI、HITL 双语义、双 checkpoint、Saga 补偿、a2a/mcp/patterns |
+| 27-LangChain4j框架 | 14 | [可观测守卫与测试](教程/27-LangChain4j框架/14-可观测守卫与测试.md) | 四层观测、gen_ai 指标、Guardrails reprompt、测试三件套 |
+| 27-LangChain4j框架 | 15 | [架构师收官：生产落地与三方选型](教程/27-LangChain4j框架/15-架构师收官：生产落地与三方选型.md) | 知识地图、生产检查单、三方选型决策树、版本差异终表 |
 
 ### 参考基准区
 
