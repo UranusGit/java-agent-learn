@@ -121,6 +121,34 @@ jar 实证的装配类与关键行为：
 
 读法示范：`USAGE_CACHE_READ_INPUT_TOKENS`（缓存读 token）——DeepSeek 这类支持上下文缓存的模型，这个标签直接量化"缓存省了多少钱"，是 07 关成本计量的框架原生增强点（你只需在 Handler 里从 ChatResponse usage 取数，标签名对齐此约定即可与生态工具互通）。
 
+**OTel 侧对齐词汇：gen_ai 语义约定（跨厂商说同一种话）**：
+
+Spring AI 的 KeyNames 枚举不是自造词——落成标签后与 OpenTelemetry **gen_ai 语义约定**对齐。这套约定给 LLM 遥测定义了跨框架/跨厂商统一的 Span 属性名：不同语言栈、不同供应商的遥测进了同一个 Collector/后端还能聚合到一起，靠的就是这套词表。"所有服务的 Token 消耗""所有工具 P95 延迟"这类**跨服务聚合查询**，地基正是语义统一：
+
+| Span 类型 | gen_ai.* 标准属性（或语义） | 对应本篇观测点 |
+|---|---|---|
+| LLM 调用 | `gen_ai.system`（openai/deepseek…）、`gen_ai.request.model`、`gen_ai.usage.input_tokens`/`output_tokens`、`gen_ai.response.finish_reason` | 观测点 2 ChatModel |
+| 工具调用 | 工具名/入参摘要/结果状态 | 观测点 4 ToolCalling（`ToolCallingObservationContext` 所载即此信息） |
+| 检索 | 查询摘要/命中数/topk | 观测点 7 VectorStore（query/命中数/topK 同义） |
+
+对照读法：`AI_PROVIDER`→`gen_ai.system`、`REQUEST_MODEL`→`gen_ai.request.model`、`USAGE_INPUT_TOKENS/OUTPUT_TOKENS`→`gen_ai.usage.input_tokens/output_tokens`、`FINISH_REASONS`→`gen_ai.response.finish_reason`——**枚举名是 Spring AI 的写法，落出的标签 key 就是 gen_ai 词汇**。你的 Handler/Convention 只要按上面三套枚举对齐，就免费与 OTel 生态（Collector/存储后端/看板）互通。自定义扩展属性一律用自有前缀（`spring.ai.*`、公司域前缀），禁止占用 gen_ai 标准词位。
+
+想在框架观测点之外手动给业务观测挂 gen_ai 词汇（如自建统一的模型调用门面），姿势是低基数 KeyName + `observe`：
+
+```java
+// 概念代码：按 gen_ai 语义打点（Micrometer Observation → OTel 语义桥接）
+Observation.createNotStarted("chat.completion", registry)
+    .lowCardinalityKeyValue("gen_ai.system", "openai")
+    .lowCardinalityKeyValue("gen_ai.request.model", "gpt-4o-mini")
+    .observe(() -> callModel(...));
+// usage 在 stop 时通过 Observation.Context 放入（Spring AI 的 chat observation 自动带 usage；
+// 内容是否导出到 span 属性由 11.3 的内容开关门控）
+```
+
+> **CONFIG_PREFIX 实证补注**（铁律 0，衔接 11.3 总表）：`ChatObservationProperties.CONFIG_PREFIX = "spring.ai.chat.observations"`、`ToolCallingProperties.CONFIG_PREFIX = "spring.ai.tools"`（嵌套 `Observations` 类绑定 `observations.include-content`），来源 spring-ai-autoconfigure-model-chat-observation 2.0.0 与 spring-ai-autoconfigure-model-tool 2.0.0；11.3 总表中的 `chat.observations` 三键与 `tools.observations.include-content` 共四键均为 boolean、默认全 `false`——内容默认**不进**遥测管道。四个键里 `include-error-logging` 是"排障收益最高、敏感面最小"的一键：错误时附带日志内容，不携带 Prompt/补全正文。
+
+（语义约定原文：[OpenTelemetry gen_ai 语义约定](https://opentelemetry.io/docs/specs/semconv/gen-ai/)）
+
 ## 11.6 整合基准工程全集（demo01 风格，每个文件零省略）
 
 把整合面落成**可运行的完整工程**——五个观测点各配一个最朴素 Handler（console 打印各自 Context 里"能拿到什么"），全部按 demo01 风格组织。工程结构：
@@ -559,7 +587,8 @@ public class ObservationContextHandler {
 - `chat.client` 与 `chat` 是两层观测、两套内容键；内容键默认全关是合规设计；
 - `ChatClient.Builder` 自带 Registry——观测开关在 classpath，不在代码；
 - TracerPresent/NotPresent 双分支解释了 tracing bridge 的"零配置生效"；
-- Token 四件套（含缓存读/写）是成本治理的框架原生数据源。
+- Token 四件套（含缓存读/写）是成本治理的框架原生数据源；
+- 标签 key 与 OTel gen_ai 语义约定同词汇——按枚举对齐即与生态互通，自定义扩展用自有前缀；内容键默认全关，`include-error-logging` 是排障收益最高、敏感面最小的一键。
 
 **下一关**：带着这张完整地图，进入总装配。→ [教程 05-Observation可观测/12-综合实战：工业巡检Agent可观测闭环]
 
@@ -600,5 +629,6 @@ public class ObservationContextHandler {
 3. `USAGE_INPUT_TOKENS` 这类枚举出自哪套 KeyNames？落标签是低基数还是高基数？对成本治理意味着什么？（`ChatModelObservationDocumentation`；高基数只进 trace；这是 Handler 从 `ChatResponse` usage 取数时的框架原生命名约定，对齐即可与生态工具互通）
 4. classpath 里引一个 tracing bridge，错误日志就自动带 traceId——装配层的机制是什么？（`ChatObservationAutoConfiguration` 的 TracerPresent/TracerNotPresent 双分支：按依赖在场与否选带 `Tracer` 的 `ErrorLoggingObservationHandler` 构造）
 5. 想替换默认 ChatModel Convention，动作是什么？为什么框架代码一行不用改？（容器放同类型 Convention Bean（必要时 `@Primary`）——自动装配 `@ConditionalOnMissingBean` 退位；埋点层只依赖 `ObservationRegistry` 一个接口，消费层替换框架零感知）
+6. 你的 Handler 落出的标签为什么能被 OTel 生态的 Collector/看板直接识别？自定义扩展属性该用什么前缀？（KeyNames 枚举落出的标签 key 就是 gen_ai 语义约定词汇，跨框架/跨厂商统一；自定义用自有前缀如 `spring.ai.*`，不占标准词位）
 
 **下一篇**：[教程 05-Observation可观测/12-综合实战：工业巡检Agent可观测闭环]——带着地图进入总装配，收尾成完整闭环。

@@ -122,11 +122,26 @@ management:
 
 ## 8.3 为什么中大规模要加 Collector（管道架构）
 
-直连模式的三个死穴，Collector 一并解决：
+先算应用直连后端的三笔账：**每加一个观测后端就要改一次应用、每条遥测重复发送 N 份、无统一清洗**。再叠加直连模式的三个死穴，Collector 一并解决：
 
-1. **尾部采样需要"看到整条链再决策"**——应用侧头采样（07 关 7.3 图上半）在链路开头就决定了，错误链可能恰好没被采样。Collector 把多个服务发来的 span 按 traceId 聚齐后**尾部决策**：错误链/慢链 100% 留、正常链 5% 留。
-2. **脱敏/改流**集中一处：PII 属性在进存储前剥掉（不用七个服务各改一遍），03/04 关红线在这里有唯一执行点。
+1. **尾部采样需要"看到整条链再决策"**——应用侧头采样（07 关 7.3 图上半）在链路开头就决定了，错误链可能恰好没被采样。Collector 把多个服务发来的 span 按 traceId 聚齐后**尾部决策**（取舍细则见下方块）。
+2. **脱敏/改流**集中一处：PII/Prompt 内容在进存储前剥掉（不用七个服务各改一遍），03/04 关红线在这里有唯一执行点。
 3. **多路分发**：同一份 span 既进 APM 又进数据湖（09 关飞轮用），Collector 的 pipeline 一次配置。
+
+Collector 的管道骨架是固定三段——**receivers 接收 → processors 处理 → exporters 导出**。Agent 场景每段的组件与关键能力：
+
+| 段 | 组件（典型） | Agent 场景关键能力 |
+|----|----|-------------------|
+| receivers | `otlp` | OTLP 接收（gRPC/HTTP），多服务统一入口 |
+| processors | `batch` / `attributes` / `redaction` / `tail_sampling` | **batch**（攒批提吞吐）、**attributes**（补租户/业务线标签）、**redaction**（Prompt/PII 脱敏——遥测里的敏感内容在进存储前统一清洗）、**tail_sampling**（取舍见下） |
+| exporters | Prometheus / Tempo / Jaeger / Langfuse 各一 | 指标→Prometheus、Trace→Tempo/Jaeger、LLM 专用→Langfuse，多路分发一次配置 |
+
+**尾部采样的取舍**（Agent 遥测的采样决策全在本块；07 关 7.3 的分级策略总表指向这里）：
+
+- **错误/DEGRADED 的 trace 必留**——排障证据，一条不能丢。
+- **慢调用必留**——落在 P99 之外的链就是你要排障的对象。
+- **正常快调用按比例采样**（如 5%）——成本与覆盖的平衡点。
+- **成本相关指标（usage）不走采样**——指标是预聚合的，不受 trace 采样影响：采样率压到 5%，Token 计量（07 关）与成本归因（09 关）依然全额可用。
 
 ```mermaid
 flowchart LR
@@ -138,7 +153,7 @@ flowchart LR
     C --> S2["数据湖副本<br/>（09 关评估飞轮）"]
 ```
 
-（Collector 配置语法属 OTel 项目而非 Spring SDK，按需查阅 [OTel Collector 文档](https://opentelemetry.io/docs/collector/)；本文不编造其 processor 配置细节。）
+（三段组件的能力定位见上表；组件的**具体配置语法**属 OTel 项目而非 Spring SDK，按需查阅 [OTel Collector 文档](https://opentelemetry.io/docs/collector/)，本文不编造配置细节。）
 
 ## 8.4 存储选型矩阵：建模决定查询能力
 
@@ -253,8 +268,9 @@ curl -s "http://localhost:8080/trace-api/$TID" | python3 -m json.tool | head -20
 
 | 层 | 动作 | 对应 |
 |----|------|------|
-| 产生 | 分级采样（错误链必留） | 07 关 7.3 |
+| 产生 | 分级采样（错误链必留；usage 走指标，不受采样影响） | 07 关 7.3 → 8.3 |
 | 管道 | Collector 脱敏 + max-attributes=128 限属性 | 8.2/8.3 |
+| 语义 | LLM/工具/检索 Span 按 gen_ai 约定命名（自定义扩展用自有前缀避免冲突） | [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面 §11.5] |
 | 存储 | 分区+TTL（span 14 天 / 日志 7~30 天 / 档案 90 天+） | 04 关红线表 |
 | 查询 | 控制面代理+鉴权+脱敏 | 8.5 |
 | 冷数据 | 超留存期归档对象存储（合规要长留时只归档"档案"不归档 span） | [附录 12-AI治理与合规] |
@@ -263,7 +279,7 @@ curl -s "http://localhost:8080/trace-api/$TID" | python3 -m json.tool | head -20
 
 适用场景：任何 span 要出 demo 的系统；多服务+多团队（Collector 脱敏统一执行点）；有"按租户查链路"运营需求的 SaaS（低基数租户列是钥匙）。
 
-不适用场景：单体+单人（Zipkin 内存都嫌重，日志 grep 足够）；合规禁止 span 含 prompt 内容的行业——先上脱敏管道再谈存储（`spring.ai.chat.observations.log-prompt` 保持关闭，[教程 02-SpringAI核心机制/07-MCP协议]）。
+不适用场景：单体+单人（Zipkin 内存都嫌重，日志 grep 足够）；只看指标不看 Trace 的纯指标监控（tail_sampling 与 gen_ai Span 语义都用不上）；已有成熟 APM 且不涉 LLM 的传统微服务（gen_ai 约定只服务 AI 链路）；合规禁止 span 含 prompt 内容的行业——先上脱敏管道再谈存储（`spring.ai.chat.observations.log-prompt` 保持关闭，[教程 02-SpringAI核心机制/07-MCP协议]）。
 
 ## 8.7 常见误区
 
@@ -287,6 +303,7 @@ curl -s "http://localhost:8080/trace-api/$TID" | python3 -m json.tool | head -20
 3. `management.opentelemetry.tracing.sampler` 的默认值是哪个采样器？它如何对待"上游已决定不采样"的链路？
 4. span 查询只有哪两种形态？这个二分法如何把 Tempo 和 ES/ClickHouse 排进不同的格子？
 5. ClickHouse 宽表里 `tenant_id` 用 LowCardinality、`work-order-id` 只能住 attributes——判据是哪一条建模铁律？
+6. 尾部采样的四条取舍规则是什么？为什么采样率压到 5% 时 Token 用量统计依然准确？（错误/DEGRADED 必留、慢于 P99 必留、正常按比采样、usage 走指标——指标预聚合，不受 trace 采样影响）
 
 下一关 [教程 06-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮]：**使用运营**——存起来的 traceId 怎么"用出价值"：告警（SLO/错误预算）、容量规划、按租户成本归因、评估飞轮与治理看板。
 

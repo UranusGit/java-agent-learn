@@ -255,19 +255,21 @@ public class ObservationContextHandler {
 整个系列在 demo01 **一个不断长大的工程**上推进，主线严格遵循你要的路径：**先 console → 再自定义 → 再前端 → 再 trace → 再治理**：
 
 ```mermaid
-graph LR
-    A["00 console看见<br/>框架原生观测"] --> B["01 读懂输出<br/>span与生命周期"]
-    B --> C["02 组件交互<br/>Registry/Handler/Convention"]
-    C --> D["03 自定义Handler<br/>收集Agent阶段事件"]
-    D --> E["04 Convention/Filter<br/>班次标签+收尾加工"]
-    E --> F["05 前端展示<br/>SSE推送时间线"]
-    F --> G["06 Trace<br/>traceId全链路贯穿"]
-    G --> H["07 指标治理<br/>Token计量+基数熔断"]
-    H --> I["08 流式观测<br/>span闭合与中断"]
-    I --> J["09 RAG观测<br/>检索质量可观测"]
-    J --> K["10 测试与传播<br/>TestRegistry+traceparent"]
-    K --> L["11 深度整合<br/>SpringAI2×Observation全景"]
-    L --> M["12 综合实战<br/>工业巡检Agent闭环"]
+timeline
+    title 13 夹演进主线：demo01 一个不断长大的工程（先 console → 再自定义 → 再前端 → 再 trace → 再治理）
+    00 : console 看见框架原生观测
+    01 : 读懂输出——span 与生命周期
+    02 : 组件交互——Registry/Handler/Convention
+    03 : 自定义 Handler——收集 Agent 阶段事件
+    04 : Convention/Filter——班次标签+收尾加工
+    05 : 前端展示——SSE 推送时间线
+    06 : Trace——traceId 全链路贯穿
+    07 : 指标治理——Token 计量+基数熔断
+    08 : 流式观测——span 闭合与中断
+    09 : RAG 观测——检索质量可观测
+    10 : 测试与传播——TestRegistry+traceparent
+    11 : 深度整合——SpringAI2 与 Observation 全景
+    12 : 综合实战——工业巡检 Agent 闭环
 ```
 
 业务载体统一为**工业现场巡检 Agent**：工具集从 `TimeTool` 起步（时间/班次感知），09 关再补 RAG 知识库检索——工具面刻意精简，观测面才能聚焦。

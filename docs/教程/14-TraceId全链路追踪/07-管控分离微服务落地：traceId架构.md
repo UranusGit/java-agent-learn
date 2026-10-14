@@ -149,11 +149,13 @@ public class TraceRootFilter implements WebFilter {
 
 | 层 | 策略 | 实现 |
 |----|------|------|
-| 正常流量 | 尾部采样：错误链**必留**、慢链必留、其余 5% | 网关/收集端按 traceId 聚合决策（Zipkin/Tempo 的 tail-based sampling，[附录 18-可观测平台实践/00]） |
+| 正常流量 | 尾部采样：错误链**必留**、慢链必留、其余 5% | 网关/收集端按 traceId 聚合决策（Zipkin/Tempo 的 tail-based sampling） |
 | 头部快速采样 | 入口先 10% 决定是否带 sampled=01 | `management.tracing.sampling.probability: 0.1`（服务侧） |
 | 高价值操作 | 强制全采：工具调用失败、HITL 审批、租户升级操作 | 服务侧 `ObservationPredicate`/span 标记 + 采样覆盖 |
 | 档案（04 关） | **永远全量**（轻量：一交互一条） | TraceArchiveRecorder 本身不分采样 |
 | 日志 | 全量留存 7~30 天（04 关红线表） | 日志平台 |
+
+> 尾部采样为什么必须到收集端做、错误/慢链为什么必留、usage 为什么不受采样影响——完整论证收敛在 [教程 14-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查 §8.3]，本表只保留分级总览。
 
 关键认知：**采样只影响 span 导出，不影响 traceId 生成与 MDC**（01 关 1.6）——所以"日志全量 + span 抽样 + 档案全量"三层可以独立决策，这是成本与可观测性的平衡点。
 
