@@ -47,9 +47,9 @@ management:
   tracing:
     sampling:
       probability: 1.0        # demo 全采样；生产 0.05~0.2
-  zipkin:
-    tracing:
-      endpoint: http://localhost:9411/api/v2/spans   # 需本地起 Zipkin（可选）
+    export:                   # ★ zipkin 四键挂 export 下（3.2.0 起旧键 management.zipkin.tracing.* error 级废弃，4.1.0 旧键不再绑定、自定义值静默失效——键名修正以 06-TraceId 夹 08 篇实证为准）
+      zipkin:
+        endpoint: http://localhost:9411/api/v2/spans   # 需本地起 Zipkin（可选）
   endpoints:
     web:
       exposure:
@@ -61,11 +61,11 @@ management:
 | 配置键 | 类型 | 默认值 | 作用 |
 |---|---|---|---|
 | `management.tracing.sampling.probability` | float | `0.1` | 采样率 0.0~1.0；默认只采 10%——demo 要全链路可见，必须显式设 1.0 |
-| `management.zipkin.tracing.endpoint` | String | `http://localhost:9411/api/v2/spans` | span 上报地址；默认值恰好指向本地 Zipkin，不配也能上报 |
+| `management.tracing.export.zipkin.endpoint` | String | `http://localhost:9411/api/v2/spans` | span 上报地址；默认值恰好指向本地 Zipkin，不配也能上报 |
 | `management.endpoints.web.exposure.include` | Set\<String> | 仅 health | 暴露哪些 actuator 端点：`traces` 给本关、`metrics` 给 07 关 |
 | `logging.pattern.level` | String | 不含链路占位 | 在 level 段追加 MDC 占位 `%X{traceId:-}`/`%X{spanId:-}`，日志行免费带链路号（见 6.3 ④） |
 
-（Boot 4.1 起前两个属性的类在 `spring-boot-micrometer-tracing` / `spring-boot-zipkin` 模块——配置键名不变，记住键名即可。）
+（Boot 4.1 起前两个属性的类在 `spring-boot-micrometer-tracing` / `spring-boot-zipkin` 模块；zipkin 四键 3.2.0 起挂 `management.tracing.export.zipkin.*`——旧前缀 `management.zipkin.tracing.*` 在 4.1.0 不再绑定，逐键辨析见 [教程 06-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查]。）
 
 ## 6.3 代码改动：三个 Java 文件 + 一段 yaml
 

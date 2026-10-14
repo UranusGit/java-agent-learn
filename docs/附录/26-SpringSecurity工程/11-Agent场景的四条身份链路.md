@@ -418,16 +418,16 @@ flowchart LR
 **MCP 的凭证怎么配**（走传输层的请求定制器）：
 
 ```java
-// ★ 概念代码 —— 具体类名需在 pom.xml 引入 MCP SDK 后 javap 实证（本地仓库未下载该 SDK）
-//   思路：在 MCP 客户端的传输层加一个"请求定制器"，每次发请求前把 Authorization 头加上
-McpClientTransport transport = ...    // 由 MCP SDK 提供，按你用的传输方式构造
-transport.setRequestCustomizer(request ->
-        request.header("Authorization", "Bearer " + tokenFromCache()));
+// MCP 客户端的传输层请求定制器（io.modelcontextprotocol.sdk:mcp-core 2.0.0，javap 实证 2026-10）
+//   每次发请求前把 Authorization 头加上——凭证只出现在传输层这一处
+import io.modelcontextprotocol.client.transport.customizer.McpSyncHttpClientRequestCustomizer;
+
+McpSyncHttpClientRequestCustomizer customizer =
+        (builder, method, uri, body, context) ->
+                builder.header("Authorization", "Bearer " + tokenFromCache());
 ```
 
-> **为什么这里标注"概念代码"？** 因为**本机 Maven 仓库里没有 MCP SDK**（`io.modelcontextprotocol` 不存在），**无法 `javap` 实证真实签名**。按本项目的铁律 0——**未经实证的 SDK 元素不写进文档**，只能标成概念代码。
->
-> **你什么时候需要它？** 只有当你的系统**真的去调 MCP 服务器**时才需要。**届时的正确做法是**：先加依赖、再 `javap` 出 `McpClientTransport` 的真实方法名，替换掉上面这段示意。
+> **实证口径（2026-10-14 修订）**：本机 Maven 仓库**已有** MCP SDK（`io.modelcontextprotocol.sdk` 三 jar：`mcp-core`/`mcp`/`mcp-json-jackson3`），上述接口为 `javap` 实证真实签名（`customize` 为同步 void，参数含 `HttpRequest.Builder`/method/uri/body/`McpTransportContext`）。**完整实证与挂接方法（`HttpClientStreamableHttpTransport.Builder`、401 错误处理器）见 [附录 08-Agent安全深度/03-Agent机器身份与OAuth §4.3-§4.4]**。
 
 **为什么在"传输层"而不是"业务层"？** **因为这样凭证只在一个地方出现**（和 §2.4 的原则一致）：**LLM 看不到它，业务代码也不用管它**。
 
@@ -438,8 +438,10 @@ transport.setRequestCustomizer(request ->
 **问题**：MCP 客户端的"请求定制器"接口**是同步的**（`javap` 实证，MCP SDK）：
 
 ```text
-// 概念示意（真实签名需引入 MCP SDK 后 javap 实证）
-void customize(...);        // ★ 同步 void —— 没有返回值
+// javap 实证（mcp-core 2.0.0，io.modelcontextprotocol.client.transport.customizer）
+void customize(java.net.http.HttpRequest.Builder builder, String method,
+               java.net.URI uri, String body, McpTransportContext context);
+               // ★ 同步 void —— 没有返回值
 ```
 
 **注意它是 `void`**——**没有返回值，也没有 `Mono`**。**这意味着它必须"立刻完成"。**

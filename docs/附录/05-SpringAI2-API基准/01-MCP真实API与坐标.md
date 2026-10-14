@@ -8,10 +8,10 @@
 | 用途 | 真实坐标（Spring AI 2.0.0 生态，javap/本地仓库实证） | 审计发现的错误坐标 |
 |------|--------------------------------|-------------------|
 | MCP 客户端（同步+HTTP） | `org.springframework.ai:spring-ai-starter-mcp-client`（其 POM 传递 `spring-ai-autoconfigure-mcp-client-httpclient` + `spring-ai-mcp` + `spring-ai-mcp-annotations`） | ❌ `spring-ai-mcp-client-spring-boot-starter` |
-| MCP 客户端（WebFlux 传输） | `spring-ai-starter-mcp-client` + `org.springframework.ai:mcp-spring-webflux`（提供 `WebClientStreamableHttpTransport`/`WebFluxSseClientTransport`）——**不存在 `spring-ai-starter-mcp-client-webflux`** | ❌ `spring-ai-starter-mcp-client-webflux` |
+| MCP 客户端（WebFlux 传输） | `org.springframework.ai:spring-ai-starter-mcp-client-webflux`（BOM 2.0.0 收录，本地仓库 jar 实证 2026-10-14；连带 `mcp-spring-webflux`） | ❌ `spring-ai-mcp-client-spring-boot-starter` |
 | MCP 服务端（同步 Servlet） | `org.springframework.ai:spring-ai-starter-mcp-server` | ❌ `spring-ai-mcp-server-spring-boot-starter` |
 | MCP 服务端（WebFlux） | `org.springframework.ai:spring-ai-starter-mcp-server-webflux` | 同上变体 |
-| MCP 底层 SDK | `io.modelcontextprotocol.sdk:mcp`（2.0.0，Spring AI 传递引入） | - |
+| MCP 底层 SDK | `io.modelcontextprotocol.sdk` 三 jar：`mcp-core`（`McpSyncClient` 所在）/ `mcp` / `mcp-json-jackson3`（2026-10-08 拆分口径，本地仓库实证） | - |
 
 > 使用规则不变：均需在 pom.xml 中添加依赖；版本随 Spring AI BOM 2.0.0 管理。
 
@@ -154,5 +154,5 @@ spring:
 1. 自动配置注入的 MCP 客户端类型是什么？为什么不能注入 `Map<String, McpClient>`？
 2. `mcpSyncClient.listTools()` 的返回类型是什么？工具数量超过一页时怎么拿全？
 3. `@Component + @Tool` 为什么不会自动注册为 MCP 工具？缺的那一环是什么 Bean？
-4. WebFlux 技术栈下客户端传输层该引哪个依赖？`spring-ai-starter-mcp-client-webflux` 存在吗？
+4. WebFlux 技术栈下客户端传输层该引哪个依赖？（提示：`spring-ai-starter-mcp-client-webflux` 真实存在，本地仓库 jar 可实证）
 5. HTTP+SSE 与 Streamable HTTP 在 MCP 规范里各处于什么状态？

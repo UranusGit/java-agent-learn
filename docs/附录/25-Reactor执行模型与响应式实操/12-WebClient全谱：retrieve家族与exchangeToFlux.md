@@ -1,6 +1,6 @@
 # 附录 25：Reactor 执行模型与响应式实操 — 12-WebClient全谱：retrieve家族与exchangeToFlux
 
-> **定位**：学会了响应式语言（00-08 篇），上班第一份工作就是**用它调 HTTP**——WebClient 就是 Spring 全家桶的响应式 HttpClient。这一篇全部来自实战缺口：**`retrieve()`、`toEntityFlux()`、`exchangeToFlux()` 这些你在 demo05 网关实践里亲手撞出来的方法，此前没有任何一篇给过它们规格**——本篇立项。核心分界一句话：`retrieve()` 家族是"**框架替我做主**"（自动抛错、自动选解码器），`exchangeTo*` 是"**响应完全我做主**"（原始 `ClientResponse` 手动分流）。**前置：[附录 25/00-总览与环境搭建]**（底座）；建议先读 [附录 25/02-变换与flatMap三兄弟] §7（三病例——本篇的正解姿势是它的续集）。
+> **定位**：学会了响应式语言（00-08 篇），上班第一份工作就是**用它调 HTTP**——WebClient 就是 Spring 全家桶的响应式 HttpClient。这一篇全部来自实战缺口：教程侧已有 `retrieve()` 的**基础规格**（[教程 01-WebFlux与响应式编程/00-WebFlux从零入门 §4]）与 `toEntityFlux` 的实战用法（[教程 02-SpringAI核心机制/06-SSE流式通信 §11]），但 **`retrieve()` 家族的完整重载谱系、`exchangeToFlux()`/`toEntityFlux()` 的完整规格与网关级实战此前没有专篇**——本篇立项。核心分界一句话：`retrieve()` 家族是"**框架替我做主**"（自动抛错、自动选解码器），`exchangeTo*` 是"**响应完全我做主**"（原始 `ClientResponse` 手动分流）。**前置：[附录 25/00-总览与环境搭建]**（底座）；建议先读 [附录 25/02-变换与flatMap三兄弟] §7（三病例——本篇的正解姿势是它的续集）。
 >
 > **API 口径**：spring-webflux **7.0.8** + spring-core 7.0.8（本地仓库 jar javap 实证，`retrieve`/`exchangeToFlux`/`toEntityFlux`/`onStatus`/`bodyValue` 全部实证存在）+ reactor-core 3.8.6 + Java 21。**零外部依赖**——本地伪上游用 JDK 内置 `com.sun.net.httpserver.HttpServer`，不起 Redis 不调真供应商。
 > **demo 形态**：`src/test/java/test/test25/controller/Test12.java`，方法 `test01`-`test08`。**实码锚点**：本篇实验七与你盘上的 `src/main/java/demo/demo05/gateway/service/CredentialService.java#chat()` 逐行同构。
