@@ -2,7 +2,7 @@ spring:
   config:
     import: optional:file:.env[.properties]
   profiles:
-    active: demo05
+    active: test02
 # 192-50-73.netbird.cloud
 #      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
 #      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
