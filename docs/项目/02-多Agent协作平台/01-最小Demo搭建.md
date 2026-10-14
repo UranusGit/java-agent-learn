@@ -6,7 +6,7 @@
 >
 > **读者画像**：刚读完 [00-需求分析与架构设计](00-需求分析与架构设计.md)，准备动手写代码的开发者。
 >
-> 「遇到阻塞？→ [教程 00-基础与核心/00-Agent核心概念]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 02-SpringAI核心机制/06-SSE流式通信]；API 真实性以 [附录 05-SpringAI2-API基准] 为准——本篇关键签名（`.options(...)` 收 Builder）已对本地 2.0.0 jar javap 实证」
+> 「遇到阻塞？→ [教程 00-Agent基础与核心/00-Agent核心概念]、[教程 00-Agent基础与核心/02-ChatClient与对话模型]、[教程 05-SpringAI核心机制/08-SSE流式通信]；API 真实性以 [教程 23-SpringAI2-API基准] 为准——本篇关键签名（`.options(...)` 收 Builder）已对本地 2.0.0 jar javap 实证」
 
 
 ## 1. 为什么最小 Demo 先只做"一个 Agent 能流式说话"
@@ -428,7 +428,7 @@ graph LR
     style 流式调用 fill:#c8e6c9
 ```
 
-对 Agent 平台，流式不只是体验——03 篇的编排引擎要基于流式输出做早期决策（检测到错误信号提前中止）。「遇到阻塞？→ [教程 00-基础与核心/02-ChatClient与对话模型 §2]」
+对 Agent 平台，流式不只是体验——03 篇的编排引擎要基于流式输出做早期决策（检测到错误信号提前中止）。「遇到阻塞？→ [教程 00-Agent基础与核心/02-ChatClient与对话模型 §2]」
 
 `demo/demo02/service/agent/AgentExecutor.java`：
 
@@ -635,7 +635,7 @@ curl -s -o /dev/null -w '首字耗时 %{time_starttransfer}s\n' -N \
 
 失败排查：连接空挂无事件 → `switchIfEmpty(Mono.error(...))` 缺失；error 后没有 done → `onErrorResume` 兜底 Flux 里漏补 done；回答风格与提示词不符 → `.options(...)` 误传了 `build()` 后的实例（2.0.0 收 Builder）；整段一次性返回 → 误用了 `call()`。
 
-「遇到阻塞？→ [教程 02-SpringAI核心机制/06-SSE流式通信]」
+「遇到阻塞？→ [教程 05-SpringAI核心机制/08-SSE流式通信]」
 
 一次对话的完整事件流转：
 
@@ -666,7 +666,7 @@ sequenceDiagram
 
 ### 步骤 5：会话状态（同一 sessionId 连发两轮，接口可查）
 
-**为什么**：平台要"看得见"每个会话发生了什么——03 篇编排任务要挂会话、08 篇评估要按会话回放，前提都是会话可追溯。三问——① **干什么**：记录每个会话的基本轨迹（创建时间、面向哪个 Agent、消息计数）；② **为什么此刻**：对话端点（上一步）已稳定，最小痕迹能力此刻可挂；③ **为什么这么写**：最小可用形态 = **计数元数据，不是多轮记忆**——历史消息进入上下文（真正的记忆）是 02 篇的事，本篇只把"会话"从无状态变有状态。`ConcurrentHashMap.merge` 一行完成"首条创建、后续原子累加"，无锁无竞态。同时给会话状态一个查询端点（接口可观察出口）。「遇到阻塞？→ [教程 02-SpringAI核心机制/02-Agent状态管理]」
+**为什么**：平台要"看得见"每个会话发生了什么——03 篇编排任务要挂会话、08 篇评估要按会话回放，前提都是会话可追溯。三问——① **干什么**：记录每个会话的基本轨迹（创建时间、面向哪个 Agent、消息计数）；② **为什么此刻**：对话端点（上一步）已稳定，最小痕迹能力此刻可挂；③ **为什么这么写**：最小可用形态 = **计数元数据，不是多轮记忆**——历史消息进入上下文（真正的记忆）是 02 篇的事，本篇只把"会话"从无状态变有状态。`ConcurrentHashMap.merge` 一行完成"首条创建、后续原子累加"，无锁无竞态。同时给会话状态一个查询端点（接口可观察出口）。「遇到阻塞？→ [教程 05-SpringAI核心机制/04-Agent状态管理]」
 
 `demo/demo02/service/store/SessionStateStore.java`（学习态内存版）：
 
@@ -866,7 +866,7 @@ curl -s http://localhost:8081/demo02/agents/sessions/smoke | grep -o '"messageCo
 
 ### ADR 002-04：LLM 统一走 OpenAI 协议 + DeepSeek base-url
 - **决策**：不用 `spring-ai-starter-model-deepseek`，用 `spring-ai-starter-model-openai` + `base-url: https://api.deepseek.com`，模型参数用 `OpenAiChatOptions`（`.options(...)` 在 2.0.0 收 Builder，javap 实证）
-- **取舍理由**：DeepSeek 兼容 OpenAI 协议，一套坐标适配多个兼容模型（换模型只改 base-url + model 名），也是全体系统一坐标（见 [附录 05-SpringAI2-API基准]）
+- **取舍理由**：DeepSeek 兼容 OpenAI 协议，一套坐标适配多个兼容模型（换模型只改 base-url + model 名），也是全体系统一坐标（见 [教程 23-SpringAI2-API基准]）
 
 ## 7. 总结
 

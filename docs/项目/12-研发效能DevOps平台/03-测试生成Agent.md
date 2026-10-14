@@ -6,7 +6,7 @@
 >
 > **读者画像**：已完成 [02-代码审查Agent](02-代码审查Agent.md)。
 >
-> 「遇到阻塞？→ [教程 08-架构师进阶/03-自我反思与Agent评估 §质量闸门]、[教程 00-基础与核心/04-记忆与会话管理]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 15-架构师进阶/10-自我反思与Agent评估 §质量闸门]、[教程 00-Agent基础与核心/04-记忆与会话管理]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 四问
@@ -257,7 +257,7 @@ public class TestGenAgent {
                     .system(systemPrompt())
                     .user(userPrompt(repo, qualifiedName))
                     .call()
-                    .entity(new ParameterizedTypeReference<List<GeneratedTest>>() {});   // 真实泛型容器（[附录 05-SpringAI2-API基准/02-Tool与Observation真实API §2]）
+                    .entity(new ParameterizedTypeReference<List<GeneratedTest>>() {});   // 真实泛型容器（[教程 23-SpringAI2-API基准/02-Tool与Observation真实API §2]）
             String fingerprint = Integer.toHexString(systemPrompt().hashCode())
                     + Integer.toHexString(userPrompt(repo, qualifiedName).hashCode());
             return tests.stream()

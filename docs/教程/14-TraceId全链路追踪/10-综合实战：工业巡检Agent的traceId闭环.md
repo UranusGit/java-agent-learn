@@ -4,12 +4,12 @@
 >
 > **读者画像**：完成 00-09 全部动手实验，要一次看全"这堆零件怎么协作"。
 >
-> **前置阅读**：本系列 00-09 全部；[教程 02-SpringAI核心机制/02-Agent状态管理]（同载体的观测闭环，本文是其 traceId 专线版）。
+> **前置阅读**：本系列 00-09 全部；[教程 05-SpringAI核心机制/04-Agent状态管理]（同载体的观测闭环，本文是其 traceId 专线版）。
 
 
 ## 10.1 场景与验收标准
 
-场景：车间值守工程师在页面问"现在几点了，帮我记录巡检时间"（TimeTool 载体，教程 05-Observation可观测 系列铁律：工具只留 TimeTool）。量化验收（对应企业级项目规范）：
+场景：车间值守工程师在页面问"现在几点了，帮我记录巡检时间"（TimeTool 载体，教程 13-Observation可观测 系列铁律：工具只留 TimeTool）。量化验收（对应企业级项目规范）：
 
 | 验收项 | 指标 | 验证方法 |
 |--------|------|---------|
@@ -112,7 +112,7 @@ public class InspectionController {
 }
 ```
 
-> 风格说明：`record(...).subscribe()` 为 demo 简写；严格响应式写法应将档案记录并入主链（`record(...).then(Mono.fromSupplier(...))`），避免 subscribe 脱离背压管理——工程评审时按 [教程 01-WebFlux与响应式编程/00-WebFlux从零入门] 的链式规范整改。
+> 风格说明：`record(...).subscribe()` 为 demo 简写；严格响应式写法应将档案记录并入主链（`record(...).then(Mono.fromSupplier(...))`），避免 subscribe 脱离背压管理——工程评审时按 [教程 03-WebFlux与响应式编程/00-WebFlux从零入门] 的链式规范整改。
 
 ## 10.4 端到端验证剧本（照抄可跑）
 
@@ -161,8 +161,8 @@ grep "$TID" logs/demo01.log
 
 ## 10.6 架构师下一步（走出本系列）
 
-- **导出与后端**：本系列刻意零额外安装（教程 05-Observation可观测 系列偏好）；生产接 Zipkin/Tempo 只加 `spring-boot-starter-zipkin`（05 关已给内部结构）+ endpoint 配置，代码零改——[附录 18-可观测平台实践]。
-- **gen_ai 语义约定**：LLM span 的模型/token tag 与 OTel 语义约定对齐，[教程 05-Observation可观测/01-读懂输出：span树与观测生命周期]（gen_ai 标签）与 [附录 11-评估与可观测生态]。
+- **导出与后端**：本系列刻意零额外安装（教程 13-Observation可观测 系列偏好）；生产接 Zipkin/Tempo 只加 `spring-boot-starter-zipkin`（05 关已给内部结构）+ endpoint 配置，代码零改——[教程 18-调优实战与方法论]。
+- **gen_ai 语义约定**：LLM span 的模型/token tag 与 OTel 语义约定对齐，[教程 13-Observation可观测/01-读懂输出：span树与观测生命周期]（gen_ai 标签）与 [教程 16-评估与可观测生态]。
 - **评估闭环**：档案积累的 traceId 数据是离线评估样本来源（trace 抽样回放 → Prompt/工具优化 → 灰度验证），接 [教程 数据飞轮] 主题。
 - **项目演练**：把本系列能力带入 [项目 05-对话机器人平台]（拆分+管控分离主战场）与 [项目 09-智能运维AIOps平台]（traceId 是 AIOps 自身的排障语言）。
 

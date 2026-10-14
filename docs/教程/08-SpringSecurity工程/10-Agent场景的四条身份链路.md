@@ -1,10 +1,10 @@
-# 附录 26：Spring Security 工程 — 11-Agent场景的四条身份链路
+# 教程 08-SpringSecurity工程：Spring Security 工程 — 11-Agent场景的四条身份链路
 
 > **定位**：01-10 篇讲的是**标准 Web 应用**里的安全。这一篇落地到这个体系的目标场景：**Agent 系统**。Agent 和普通 Web 应用的根本差别是——**它不只是"被访问的服务"，它自己也是一个调用方**。
 >
 > **本篇解决的实际问题**：① Agent 系统里有几条独立的身份链路？② 每条用什么凭证？③ 那条"凭证绝对不能进 LLM 上下文"的铁律，为什么？④ Agent 代表用户行事时，下游该看到谁？
 >
-> **前置**：全系列 + [附录 08-Agent安全深度/03-Agent机器身份与OAuth]（机器身份的理论侧）。
+> **前置**：全系列 + [教程 12-Agent安全深度/05-Agent机器身份与OAuth]（机器身份的理论侧）。
 >
 > | 项 | 说明 |
 > |----|------|
@@ -49,7 +49,7 @@ flowchart LR
 - ① 回答"**这个请求是谁发起的**"
 - ②③④ 回答"**这个请求是哪个程序以什么权限执行的**"
 
-**这两个问题必须分开**——**把它们混为一谈，是 Agent 身份设计中最常见也最昂贵的错误**（[附录 08/03 §1.1] 的原话）。
+**这两个问题必须分开**——**把它们混为一谈，是 Agent 身份设计中最常见也最昂贵的错误**（[教程 12-Agent安全深度/03-Agent机器身份与OAuth §1.1] 的原话）。
 
 **一个具体的失败模式**：如果 Agent 用"用户的 token"去调 LLM 供应商——**供应商那边看到的是"某个用户"，而实际上是你的 Agent 在用你的 API Key 计费**。**归因全错**。
 
@@ -204,7 +204,7 @@ flowchart TB
     T["凭证放进 Prompt"] --> R1["① LLM 供应商能看到它<br/>（你的用户凭证泄露给第三方）"]
     T --> R2["② 可能被写进对话历史<br/>（存库/回放时泄露）"]
     T --> R3["③ 可能被模型复述出来<br/>（用户问'你的 token 是什么'）"]
-    T --> R4["④ Prompt 注入可诱导它泄露<br/>（附录 08/00）"]
+    T --> R4["④ Prompt 注入可诱导它泄露<br/>（教程 12-Agent安全深度/00-Prompt注入分类与案例）"]
 
     style R1 fill:#ffcdd2
     style R3 fill:#ffcdd2
@@ -427,7 +427,7 @@ McpSyncHttpClientRequestCustomizer customizer =
                 builder.header("Authorization", "Bearer " + tokenFromCache());
 ```
 
-> **实证口径（2026-10-14 修订）**：本机 Maven 仓库**已有** MCP SDK（`io.modelcontextprotocol.sdk` 三 jar：`mcp-core`/`mcp`/`mcp-json-jackson3`），上述接口为 `javap` 实证真实签名（`customize` 为同步 void，参数含 `HttpRequest.Builder`/method/uri/body/`McpTransportContext`）。**完整实证与挂接方法（`HttpClientStreamableHttpTransport.Builder`、401 错误处理器）见 [附录 08-Agent安全深度/03-Agent机器身份与OAuth §4.3-§4.4]**。
+> **实证口径（2026-10-14 修订）**：本机 Maven 仓库**已有** MCP SDK（`io.modelcontextprotocol.sdk` 三 jar：`mcp-core`/`mcp`/`mcp-json-jackson3`），上述接口为 `javap` 实证真实签名（`customize` 为同步 void，参数含 `HttpRequest.Builder`/method/uri/body/`McpTransportContext`）。**完整实证与挂接方法（`HttpClientStreamableHttpTransport.Builder`、401 错误处理器）见 [教程 12-Agent安全深度/05-Agent机器身份与OAuth §4.3-§4.4]**。
 
 **为什么在"传输层"而不是"业务层"？** **因为这样凭证只在一个地方出现**（和 §2.4 的原则一致）：**LLM 看不到它，业务代码也不用管它**。
 
@@ -543,7 +543,7 @@ flowchart LR
 
 **Agent 调用内部服务时，用谁的身份？** 这是**整个 Agent 身份设计里最核心的一个决策**。
 
-**两种模型**（[附录 08/03 §1.3] 的分类）：
+**两种模型**（[教程 12-Agent安全深度/03-Agent机器身份与OAuth §1.3] 的分类）：
 
 | 模型 | 含义 | 适用 |
 |------|------|------|
@@ -720,11 +720,11 @@ flowchart TB
 
 ## 延伸阅读
 
-> **想深入？→ [附录 08-Agent安全深度/03-Agent机器身份与OAuth]**：本篇是"Security 机制怎么落到 Agent"，08/03 是"机器身份的理论与 OAuth 授权流"——**两篇互补**。
+> **想深入？→ [教程 12-Agent安全深度/05-Agent机器身份与OAuth]**：本篇是"Security 机制怎么落到 Agent"，08/03 是"机器身份的理论与 OAuth 授权流"——**两篇互补**。
 >
-> **想深入？→ [附录 08-Agent安全深度/00-Prompt注入分类与案例]**：§2.4 第 ④ 条"注入诱导泄露凭证"的完整分类。
+> **想深入？→ [教程 12-Agent安全深度/00-Prompt注入分类与案例]**：§2.4 第 ④ 条"注入诱导泄露凭证"的完整分类。
 >
-> **遇到阻塞？→ [附录 26/05-凭证：JWT从哪来、怎么验]**：链路① 用到的 JWT 校验三层的完整规格。
+> **遇到阻塞？→ [教程 08-SpringSecurity工程/05-凭证：JWT从哪来、怎么验、怎么验]**：链路① 用到的 JWT 校验三层的完整规格。
 
 ## 变更史
 

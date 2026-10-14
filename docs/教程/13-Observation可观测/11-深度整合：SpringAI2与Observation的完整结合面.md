@@ -2,7 +2,7 @@
 
 > **定位**：实战总装前的**深度基准篇**。00-10 你逐关学会了用观测，这一关把镜头拉远：Spring AI 2.0 到底在**哪些位置**埋了观测、每个位置**给你什么**、**全部配置键**长什么样、Boot **自动装配链**如何把它们串起来、你在**每个环节**的替换点在哪。全部结论来自本地 2.0.0 jar 的 javap/字节码实证（铁律 0），读完这一篇，Spring AI 2.0 的观测整合面在你手里没有盲区。
 >
-> **前置阅读**：[教程 05-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]~[10-观测测试与跨服务传播：TestObservationRegistry与trace透传]。**读者画像**：准备把 Observation 用进生产、需要一张"完整地图"再动手的架构师。
+> **前置阅读**：[教程 13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]~[10-观测测试与跨服务传播：TestObservationRegistry与trace透传]。**读者画像**：准备把 Observation 用进生产、需要一张"完整地图"再动手的架构师。
 >
 > **版本基准**：Spring Boot 4.1.0 + Spring AI 2.0.0 + micrometer-observation 1.17.0。
 
@@ -249,7 +249,7 @@ public class ApplicationDemo01 {
 }
 ```
 
-观测消费统一为 00 关落地的 `ObservationContextHandler`（`@Configuration @Slf4j`，四类 Context 各一个 `@Bean`，完整代码见 [教程 05-Observation可观测/00] §0.2.2），本篇不再重复。调试期若需"整段 toString"的粗粒度对照输出，可临时注册 Micrometer 自带的 `ObservationTextPublisher` Bean，验证完即移除——工程正式代码不采用它。
+观测消费统一为 00 关落地的 `ObservationContextHandler`（`@Configuration @Slf4j`，四类 Context 各一个 `@Bean`，完整代码见 [教程 13-Observation可观测/00] §0.2.2），本篇不再重复。调试期若需"整段 toString"的粗粒度对照输出，可临时注册 Micrometer 自带的 `ObservationTextPublisher` Bean，验证完即移除——工程正式代码不采用它。
 
 ### 11.6.4 RAG 底座（供 Embedding/VectorStore 两个观测点有事件可发）
 
@@ -590,7 +590,7 @@ public class ObservationContextHandler {
 - Token 四件套（含缓存读/写）是成本治理的框架原生数据源；
 - 标签 key 与 OTel gen_ai 语义约定同词汇——按枚举对齐即与生态互通，自定义扩展用自有前缀；内容键默认全关，`include-error-logging` 是排障收益最高、敏感面最小的一键。
 
-**下一关**：带着这张完整地图，进入总装配。→ [教程 05-Observation可观测/12-综合实战：工业巡检Agent可观测闭环]
+**下一关**：带着这张完整地图，进入总装配。→ [教程 13-Observation可观测/12-综合实战：工业巡检Agent可观测闭环]
 
 ## 11.10 适用场景与不适用场景
 
@@ -631,4 +631,4 @@ public class ObservationContextHandler {
 5. 想替换默认 ChatModel Convention，动作是什么？为什么框架代码一行不用改？（容器放同类型 Convention Bean（必要时 `@Primary`）——自动装配 `@ConditionalOnMissingBean` 退位；埋点层只依赖 `ObservationRegistry` 一个接口，消费层替换框架零感知）
 6. 你的 Handler 落出的标签为什么能被 OTel 生态的 Collector/看板直接识别？自定义扩展属性该用什么前缀？（KeyNames 枚举落出的标签 key 就是 gen_ai 语义约定词汇，跨框架/跨厂商统一；自定义用自有前缀如 `spring.ai.*`，不占标准词位）
 
-**下一篇**：[教程 05-Observation可观测/12-综合实战：工业巡检Agent可观测闭环]——带着地图进入总装配，收尾成完整闭环。
+**下一篇**：[教程 13-Observation可观测/12-综合实战：工业巡检Agent可观测闭环]——带着地图进入总装配，收尾成完整闭环。

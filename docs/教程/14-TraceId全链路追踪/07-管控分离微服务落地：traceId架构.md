@@ -2,9 +2,9 @@
 
 > **定位**：把 00-06 关的全部单点能力放进**企业拓扑**：API 网关 → 控制面（编排/策略/治理）→ 数据面（LLM 网关、Agent 执行、工具服务、检索服务）的多微服务架构里，traceId 如何贯穿、采样与留存如何分级、跨服务排障 SOP 长什么样。本关是架构师视角的"设计篇"，代码只给关键增量（各服务都复用前六关的同一套设施）。
 >
-> **读者画像**：完成 00-06 关；具备微服务基础（[教程 04-企业级架构主干/00-管控分离架构 企业级篇]、[附录 06-企业级架构模式]）。
+> **读者画像**：完成 00-06 关；具备微服务基础（[教程 11-企业级架构主干/00-管控分离架构 企业级篇]、[教程 11-企业级架构主干]）。
 >
-> **前置阅读**：[教程 04-企业级架构主干/00-管控分离架构]、[附录 06-企业级架构模式]。
+> **前置阅读**：[教程 11-企业级架构主干/00-管控分离架构]、[教程 11-企业级架构主干]。
 
 
 ## 7.1 拓扑与 span 树：先画目标图
@@ -98,7 +98,7 @@ public class TraceRootFilter implements WebFilter {
         //     忽略入站 traceparent —— 配 management.tracing.propagation 从 consume 剔除 W3C，
         //     或在更外层剥头；这里以"覆写 baggage"保证身份可信）
         // ② 身份收口：从 token 解析租户，覆写 baggage（不信任请求头）
-        String tenant = resolveTenantFromToken(exchange);       // 鉴权实现略（[附录 08-Agent安全深度]）
+        String tenant = resolveTenantFromToken(exchange);       // 鉴权实现略（[教程 12-Agent安全深度]）
         try (var baggage = tracer.createBaggageInScope("tenant-id", tenant)) {
             Span span = tracer.currentSpan();
             if (span != null) {
@@ -178,7 +178,7 @@ flowchart TD
 | 2 | 日志平台 grep traceId → 按服务分组、时间排序 | 04 关结构化日志 |
 | 3 | APM 打开该 traceId 瀑布图 → 定位最慢 span | span 导出（7.3） |
 | 4 | 沿 parentId 上爬 → 定责到服务/外部模型 | 01 关族谱 |
-| 5 | 若是 LLM 慢 → 看 gen_ai tag（模型/token 数） | [教程 02-SpringAI核心机制/07-MCP协议] |
+| 5 | 若是 LLM 慢 → 看 gen_ai tag（模型/token 数） | [教程 05-SpringAI核心机制/10-MCP协议] |
 | 6 | 若 span 未采样 → 凭日志+档案给出受限结论并标记"该操作加入强制全采白名单" | 7.3 高价值层 |
 
 **每一步都有 fallback**：采样丢了 span，还有日志和档案兜底——这就是三层记录分级的意义。
@@ -189,7 +189,7 @@ flowchart TD
 - **多语言（Python 工具服务）**：约定共同说 W3C（05 关格式），对方用 OTel SDK 注入/提取 `traceparent`，树照样拼起来（baggage 头同理，字段名对齐白名单）。
 - **消息队列异步段**（Kafka 触发的 Agent 任务）：生产者在发消息前把 traceId/spanId 塞 record header，消费者入口提取后 `nextSpan(parent)` 手动续链（02 关 2.5 范式 + 05 关 header 格式），跨度从"一次 RPC"变成"一条消息的因果"——异步链路的 traceId 断点是最常见的观测盲区，[教程 07-Kafka事件骨干/00-Kafka全景与核心概念] 结合处展开。
 
-适用场景：≥3 个服务的 Agent 平台；多团队协作（traceId 是跨团队排障的中立语言）；有合规审计要求的行业（金融/医疗，[附录 12-AI治理与合规]）。
+适用场景：≥3 个服务的 Agent 平台；多团队协作（traceId 是跨团队排障的中立语言）；有合规审计要求的行业（金融/医疗，[教程 19-AI治理与合规]）。
 
 不适用场景：单体先行阶段（全套微服务 trace 是过度设计——但**代码同构性**（7.2 最小一致集）保证你从单体拆走时零改造）；纯内部低频管理后台（日志即可）。
 
@@ -216,7 +216,7 @@ flowchart TD
 4. 想让网关"不接受外部 W3C 头"该动哪个配置键？它在 Boot 4.1 的默认值列表是什么？
 5. `TraceRootFilter` 的 `@Order(-300)` 中，`@Order` 唯一属性的类型是什么？数值大小与过滤器位置什么关系？
 
-下一关 [教程 06-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查]：**存储工程**——span 数据落到哪（后端选型）、怎么建模（traceId 索引 vs 标签索引）、怎么查（查询路径与 TTL）；随后 [教程 06-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮]（使用运营）与 [教程 06-TraceId全链路追踪/10-综合实战：工业巡检Agent的traceId闭环]（综合实战收官）。
+下一关 [教程 14-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查]：**存储工程**——span 数据落到哪（后端选型）、怎么建模（traceId 索引 vs 标签索引）、怎么查（查询路径与 TTL）；随后 [教程 14-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮]（使用运营）与 [教程 14-TraceId全链路追踪/10-综合实战：工业巡检Agent的traceId闭环]（综合实战收官）。
 
 
 **实证基线**：本关新增 API 仅网关过滤器（03/04 关已实证设施复用）；`resolveTenantFromToken` 显式标注概念代码；采样/传播配置键出处同 01/05 关。本关新增规格块逐条复核：`WebFilter.filter(ServerWebExchange, WebFilterChain)` / `WebFilterChain.filter(ServerWebExchange)`（spring-web 7.0.8 javap）、`@Order` 唯一 `int value()`（spring-core 7.0.8 javap）、`Tracer.createBaggageInScope(String,String)` 返回 `BaggageInScope extends BaggageView, Closeable` 与 `TraceContext.traceId/parentId/spanId/sampled`（micrometer-tracing 1.7.0 javap）、propagation 三键及其默认值（spring-boot-micrometer-tracing 4.1.0 配置元数据）。

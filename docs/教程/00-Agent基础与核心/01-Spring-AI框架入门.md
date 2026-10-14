@@ -114,7 +114,7 @@ Spring AI 2.0（2026 年 6 月 GA）相比 1.x 有重大升级：
 
 Agent 应用的核心交互模式是**流式响应**——LLM 逐 token 输出，服务端逐 token 推送给前端。WebFlux 基于 Reactor 的 `Flux`/`Mono` 天然支持流式，而 Web MVC 是阻塞式的。
 
-> **想深入？→ [教程 01-WebFlux与响应式编程/04-WebFlux-vs-MVC]**：何时选 WebFlux 何时选 MVC 的完整对比。
+> **想深入？→ [教程 03-WebFlux与响应式编程/04-WebFlux-vs-MVC]**：何时选 WebFlux 何时选 MVC 的完整对比。
 
 ### 2.2 配置文件
 
@@ -330,7 +330,7 @@ Flux<String> stream = chatClient.prompt()
 | `call()` | 同步执行 → 返回 `CallResponseSpec`（`.content()`/`.chatResponse()`/`.entity(...)`） | **终止** |
 | `stream()` | 流式执行 → 返回 `StreamResponseSpec`（`.content()`/`.chatResponse()`） | **终止** |
 
-`call()` 与 `stream()` 是链上唯二的"出口"——之后取值方法的完整参数表见 [教程 00-基础与核心/02-ChatClient与对话模型 §5]。
+`call()` 与 `stream()` 是链上唯二的"出口"——之后取值方法的完整参数表见 [教程 00-Agent基础与核心/02-ChatClient与对话模型 §5]。
 
 ### 3.3 Advisor 链：一切增强的基石
 
@@ -378,7 +378,7 @@ ChatClient client = ChatClient.builder(chatModel)
 > </dependency>
 > ```
 
-> **遇到阻塞？→ [教程 02-SpringAI核心机制/01-Advisor链与拦截器]**：Advisor API 深入、自定义 Advisor、执行顺序。
+> **遇到阻塞？→ [教程 05-SpringAI核心机制/02-Advisor链与拦截器]**：Advisor API 深入、自定义 Advisor、执行顺序。
 
 ### 3.4 可观测性：开箱即用
 
@@ -417,7 +417,7 @@ spring:
 
 两个键**默认都是 `false`**（javap 实证：`ChatClientBuilderProperties.Observations`，配置前缀 `spring.ai.chat.client.observations`）——只有显式设为 `true` 才把 Prompt/回复全文记入观测数据，生产环境开启前先评估敏感信息合规风险。
 
-> **遇到阻塞？→ [教程 04-企业级架构主干/02-全链路可观测性]**：全链路 Trace、gen_ai 语义约定、OTel 集成。
+> **遇到阻塞？→ [教程 11-企业级架构主干/03-全链路可观测性]**：全链路 Trace、gen_ai 语义约定、OTel 集成。
 
 ### 3.5 经典案例：从 demo 到企业形态（§2.3 的进化）
 
@@ -572,5 +572,5 @@ curl -N "http://localhost:8080/agent/stream?question=一句话介绍Spring AI"
 **下一篇**：[02-ChatClient 与对话模型](02-ChatClient与对话模型.md) — 深入 ChatClient API、Prompt 工程、SystemMessage。
 
 
-> **想深入？→ [附录 03-Spring-AI源码解析/00-ChatClient源码.md]**：ChatClient 内部执行链的源码级解析。
-> **想深入？→ [教程 01-WebFlux与响应式编程/01-Reactor核心]**：Mono/Flux 操作符全解，掌握响应式编程底座。
+> **想深入？→ [教程 05-SpringAI核心机制/01-ChatClient执行链源码.md]**：ChatClient 内部执行链的源码级解析。
+> **想深入？→ [教程 03-WebFlux与响应式编程/01-Reactor核心]**：Mono/Flux 操作符全解，掌握响应式编程底座。

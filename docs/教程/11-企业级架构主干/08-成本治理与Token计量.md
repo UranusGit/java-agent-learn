@@ -577,7 +577,7 @@ import org.springframework.ai.chat.client.ChatClient;
 
 // ⚠ 修正: systemSpec.cacheLevel("aggressive") 是虚构 API——Prompt Caching
 // 不在 SystemSpec 上配置，而是按供应商在消息级设置（Anthropic 的 cache_control
-// 需要构造 Message 时声明，见附录 09-语义缓存与性能/01-Prompt缓存与KVCache §供应商差异）
+// 需要构造 Message 时声明，见教程 15-架构师进阶/02-Prompt缓存与KVCache §供应商差异）
 // 正确姿势（示意）: 在 ChatModelRequest 构造时按供应商配置缓存断点，
 // 或直接依赖供应商默认缓存策略；业务侧控制的是 System Prompt 前缀稳定性
 // 示意：claudeModel 为注入的 ChatModel（此处不引入 Anthropic 专属 API）

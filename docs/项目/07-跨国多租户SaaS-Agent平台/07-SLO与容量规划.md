@@ -13,7 +13,7 @@
 > | 06 篇灰度 `ReleaseService` / `ReleaseController` | `demo.demo07.gray`：指针推进（`POST /demo07/gray/releases/advance`）+ 门禁评估 | 步骤 5 织入预算冻结门禁（`advance` 首行 `assertNotFrozen`） |
 > | 05 篇 `BillingExceptionHandler` | `@RestControllerAdvice` + `@Order(-1)` 的 409 映射 | 步骤 5 同款纪律：`SloExceptionHandler` |
 >
-> 「遇到阻塞？→ [教程 04-企业级架构主干/13-部署与运维 §容量规划]、[教程 04-企业级架构主干/10-容错与弹性设计]、[教程 08-架构师进阶/04-Agent性能优化]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 11-企业级架构主干/15-部署与运维 §容量规划]、[教程 11-企业级架构主干/11-容错与弹性设计]、[教程 15-架构师进阶/12-Agent性能优化]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 四问
@@ -1044,7 +1044,7 @@ flowchart TB
     style TPM fill:#ffebee
 ```
 
-**供应商 TPM 是水平扩不掉的天花板（ADR-222）**：应用层扩到 20 实例，供应商 TPM 满了照样 429——这是容量规划最容易漏的隐藏维度。压测时（§8）要刻意把 TPM 压到限流点，把"应用已扩容但仍 429"的数据点记进容量报告。供应商配额治理（多 Key 池、多供应商分摊）→ [教程 05-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面 §4 多供应商冗余 / §API Key 池]。
+**供应商 TPM 是水平扩不掉的天花板（ADR-222）**：应用层扩到 20 实例，供应商 TPM 满了照样 429——这是容量规划最容易漏的隐藏维度。压测时（§8）要刻意把 TPM 压到限流点，把"应用已扩容但仍 429"的数据点记进容量报告。供应商配额治理（多 Key 池、多供应商分摊）→ [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面 §4 多供应商冗余 / §API Key 池]。
 
 **学习态能做什么**：三维中的连接维度已经有实时出口（步骤 2 的 `sse.connections.active`）——本机开多个终端同时挂着对话流，读数随之上涨回落，这就是"连接是常驻资源"的体感实验；吞吐与工具两维需要压测工具与 K8s 环境，全量留 §8。
 
@@ -1135,7 +1135,7 @@ export default function () {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${__ENV.TOKEN}`,
       },
-      timeout: '120s',                        // 整个流时长（教程 01-WebFlux与响应式编程/00-WebFlux从零入门 §10.1）
+      timeout: '120s',                        // 整个流时长（教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §10.1）
     });
   ttft.add(res.timings.waiting);              // 近似 TTFT（等待首字节）
   check(res, {

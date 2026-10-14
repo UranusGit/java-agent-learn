@@ -4,7 +4,7 @@
 >
 > **读者画像**：已经在用 Spring AI 2.0 写 Agent（ChatClient + @Tool），想让调用过程可观测的 Java 工程师。默认你已跑通 demo01 基础工程（demo profile：webflux + spring-ai-openai + lombok）。
 >
-> **前置阅读**：[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 00-基础与核心/03-工具调用]。
+> **前置阅读**：[教程 00-Agent基础与核心/02-ChatClient与对话模型]、[教程 00-Agent基础与核心/03-工具调用]。
 > **版本基准**：Spring Boot 4.1.0 + Spring AI 2.0.0 + WebFlux + Java 21，全部 API 经本地 jar javap 实证（铁律 0）。
 
 
@@ -33,7 +33,7 @@ graph LR
 
 关键认知：**你一行观测代码都不用写，这些观测点已经在框架里**。你要做的只是"接上收音机"——注册一个 `ObservationHandler`，把观测事件收下来。工业场景里这意味着：巡检 Agent 调了哪个设备的接口、参数对不对、LLM 幻觉前收到了什么上下文——全部有据可查。
 
-> 「想深入 Micrometer Observation 通用原理？→ [教程 04-企业级架构主干/02-全链路可观测性 §2]」
+> 「想深入 Micrometer Observation 通用原理？→ [教程 11-企业级架构主干/03-全链路可观测性 §2]」
 
 ## 0.2 Context 深读：每一类在哪个阶段执行、能拿到什么
 
@@ -447,7 +447,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=demo01
 - `spring.ai.*.observations.*` 配置键门控的是内容向 span 属性/后端的**导出出口**，本地 console 观测不依赖它们，学习期全关（要接后端时再开，全键版见 11 关、脱敏见 04 关）；
 - **ChatClient 层观测（`spring.ai.chat.client`，一次请求 1 个）与 ChatModel 层观测（`gen_ai.client.operation`，一次往返 1 个）是外层套内层**——前者管审计与总耗时，后者管 Token 与成本。
 
-**下一关**：这些输出每一行什么意思？`Observation.Context` 是什么？→ [教程 05-Observation可观测/01-读懂输出：span树与观测生命周期]
+**下一关**：这些输出每一行什么意思？`Observation.Context` 是什么？→ [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期]
 
 ## 0.10 适用场景与不适用场景
 
@@ -487,4 +487,4 @@ mvn spring-boot:run -Dspring-boot.run.profiles=demo01
 3. `ToolCallingObservationContext` 的 `getToolCallResult()` 在什么时机之前取到的是 `null`？这解释了 02 关 Postman 实测的什么现象？（§0.2.2）
 4. `spring.ai.chat.observations.log-prompt` 默认开还是关？它门控的"出口"和自研 Handler 直接读 Context 有什么区别？（§0.6）
 
-**下一篇**：[教程 05-Observation可观测/01-读懂输出：span树与观测生命周期]——逐行读懂这些输出，拆开一次观测的一生。
+**下一篇**：[教程 13-Observation可观测/01-读懂输出：span树与观测生命周期]——逐行读懂这些输出，拆开一次观测的一生。

@@ -321,7 +321,7 @@ eventSource.addEventListener("error", (event) => {
 
 Agent 场景下，流式响应和工具调用会交织出现——用户问"我的订单到哪了"，Agent 要先调 `queryOrder` 工具，拿到结果后才开始流式生成文本。理解 `stream()` 对 tool call 的处理方式，是设计前端事件协议的前提。
 
-**框架默认行为**：Spring AI 的工具调用循环对 `stream()` 同样生效。2.0.0 起工具调用循环由 `ToolCallingAdvisor` 承担——注册了工具的 `ChatClient` 自动插入该 Advisor（`AdvisorParams.toolCallingAdvisorAutoRegister(false)` 可关闭自动注册、改为手动循环），框架在流式管道内部完成"收到工具调用 → 执行工具 → 把结果回灌模型 → 继续生成"的循环——**文本 chunk 会出现一段空窗**（工具执行期间没有任何内容下发），随后恢复。从纯文本流的视角看，这段空窗就是"Agent 正在干活但界面没反应"，用户体验的坑正在这里。完整的事件语义在 [教程 03-React前端与AgenticUI/04-流式工具调用与事件协议] 展开，执行链源码见 [附录 03-Spring-AI源码解析/02-流式执行链源码解析]。
+**框架默认行为**：Spring AI 的工具调用循环对 `stream()` 同样生效。2.0.0 起工具调用循环由 `ToolCallingAdvisor` 承担——注册了工具的 `ChatClient` 自动插入该 Advisor（`AdvisorParams.toolCallingAdvisorAutoRegister(false)` 可关闭自动注册、改为手动循环），框架在流式管道内部完成"收到工具调用 → 执行工具 → 把结果回灌模型 → 继续生成"的循环——**文本 chunk 会出现一段空窗**（工具执行期间没有任何内容下发），随后恢复。从纯文本流的视角看，这段空窗就是"Agent 正在干活但界面没反应"，用户体验的坑正在这里。完整的事件语义在 [教程 10-React前端与AgenticUI/04-流式工具调用与事件协议] 展开，执行链源码见 [教程 05-SpringAI核心机制/09-流式执行链源码解析]。
 
 ```mermaid
 sequenceDiagram
@@ -348,8 +348,8 @@ sequenceDiagram
 
 ```java
 // Spring AI 2.0.0 — 概念代码：内容流与工具状态流多路复用
-// 状态事件的产生方式（自定义 StreamAdvisor / 工具回调侧发信号）见教程 02-SpringAI核心机制/06-SSE流式通信，
-// 真实 API 见附录 05-SpringAI2-API基准
+// 状态事件的产生方式（自定义 StreamAdvisor / 工具回调侧发信号）见教程 05-SpringAI核心机制/08-SSE流式通信，
+// 真实 API 见教程 23-SpringAI2-API基准
 Flux<ServerSentEvent<String>> textStream = chatClient.prompt()
         .user(message)
         .stream()
@@ -374,7 +374,7 @@ eventSource.addEventListener("message", (e) => appendToUI(e.data));
 eventSource.addEventListener("tool_status", (e) => showToolIndicator(JSON.parse(e.data)));
 ```
 
-**另一种取舍**：关闭 `ToolCallingAdvisor` 的自动注册（`AdvisorParams.toolCallingAdvisorAutoRegister(false)`；2.0.0 起 1.x 的 `internalToolExecutionEnabled` 选项已移除），让 tool call 以 chunk 形式出现在流里，由你的代码执行工具、手动发起第二轮 `stream()`。好处是工具执行完全可控（可加审批/审计/超时），代价是要自己管理多轮拼接——这是 HITL 审批与 [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流] 的技术基础。
+**另一种取舍**：关闭 `ToolCallingAdvisor` 的自动注册（`AdvisorParams.toolCallingAdvisorAutoRegister(false)`；2.0.0 起 1.x 的 `internalToolExecutionEnabled` 选项已移除），让 tool call 以 chunk 形式出现在流里，由你的代码执行工具、手动发起第二轮 `stream()`。好处是工具执行完全可控（可加审批/审计/超时），代价是要自己管理多轮拼接——这是 HITL 审批与 [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流] 的技术基础。
 
 
 ## 5. WebFlux Flux 流式响应深入
@@ -433,7 +433,7 @@ public Flux<String> stream(@RequestParam String message) {
 }
 ```
 
-> **术语澄清**：`delayElements` 常被误称为"背压"。它做的是**限流**——生产端按固定节奏下发，与消费者是否处理得过来无关。真正的**背压**是消费者把自己的处理能力（request(n)）反向传导给生产者，让上游按需生产，见 §5.5 与 [教程 01-WebFlux与响应式编程/02-背压与流量控制]。
+> **术语澄清**：`delayElements` 常被误称为"背压"。它做的是**限流**——生产端按固定节奏下发，与消费者是否处理得过来无关。真正的**背压**是消费者把自己的处理能力（request(n)）反向传导给生产者，让上游按需生产，见 §5.5 与 [教程 03-WebFlux与响应式编程/02-背压与流量控制]。
 
 ### 5.3 合并多个流
 
@@ -462,7 +462,7 @@ public Flux<String> multiAgentStream(@RequestParam String message) {
 
 ### 5.4 会话记忆 + 流式：真实行为只有一个口径
 
-先给结论（依据 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory §流式调用与记忆写入]）：**只要 ChatClient 上注册了 `MessageChatMemoryAdvisor`，`call()` 和 `stream()` 都会自动写记忆**——记忆 Advisor 同时实现了同步与流式两个接口，在流式路径上于**流完成后聚合并写入完整回复**。会发生"不写记忆"的只有一种情况：**你没有注册记忆 Advisor，而是自己 `stream().content()` 裸消费流**——框架没有切入点替你写。两个前提一句话：Advisor 在，流式自动写；Advisor 不在，谁都不写。
+先给结论（依据 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §流式调用与记忆写入]）：**只要 ChatClient 上注册了 `MessageChatMemoryAdvisor`，`call()` 和 `stream()` 都会自动写记忆**——记忆 Advisor 同时实现了同步与流式两个接口，在流式路径上于**流完成后聚合并写入完整回复**。会发生"不写记忆"的只有一种情况：**你没有注册记忆 Advisor，而是自己 `stream().content()` 裸消费流**——框架没有切入点替你写。两个前提一句话：Advisor 在，流式自动写；Advisor 不在，谁都不写。
 
 ```java
 // Spring AI 2.0.0 — 流式 + 会话记忆（正确口径）
@@ -484,8 +484,8 @@ public Flux<String> streamWithMemory(
 
 两个必须知道的边界：**① 流被取消/中断时，"流完成后写入"不会发生**——客户端断开（§10.4 的 `doOnCancel`）或上游异常中止时，这轮助手回复大概率没进记忆，下一轮对话模型会"失忆"；对断点续传敏感的场景要在 `doOnCancel`/`doOnError` 里把已收到的部分内容手动落盘（§7.3）。**② "写入的是聚合后的完整回复"**——中间 chunk 不会逐条入库，这对语义正确性是好事，但意味着流式部分结果的可用性完全依赖你自己的落盘逻辑。
 
-> → [教程 00-基础与核心/04-记忆与会话管理]：ChatMemory 的完整机制。
-> → [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory]：流式与记忆写入的权威口径。
+> → [教程 00-Agent基础与核心/04-记忆与会话管理]：ChatMemory 的完整机制。
+> → [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]：流式与记忆写入的权威口径。
 
 ### 5.5 真正的背压：慢消费者与取消传播
 
@@ -506,9 +506,9 @@ return chatClient.prompt()
         .timeout(Duration.ofMinutes(2));
 ```
 
-> **WebFlux 铁律**：这条链路里**禁止**出现 `block()`/`blockLast()`/`Thread.sleep()`——Controller 返回 Flux 后由框架在合适线程上驱动，任何阻塞都会卡死 EventLoop；确需阻塞计算（如重 IO）用 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`。慢消费者与算子选择的完整推演见 [教程 01-WebFlux与响应式编程/02-背压与流量控制]。
+> **WebFlux 铁律**：这条链路里**禁止**出现 `block()`/`blockLast()`/`Thread.sleep()`——Controller 返回 Flux 后由框架在合适线程上驱动，任何阻塞都会卡死 EventLoop；确需阻塞计算（如重 IO）用 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`。慢消费者与算子选择的完整推演见 [教程 03-WebFlux与响应式编程/02-背压与流量控制]。
 
-**取消传播**是背压的孪生机制：客户端断开连接时，WebFlux 会向上游发出 `cancel` 信号——`doOnCancel` 能感知（§10.4），更重要的是**取消会沿流向上传播到 LLM HTTP 连接**，主动中止生成、释放连接与配额。这意味着"用户点停止"不只是前端停止渲染，服务端的 Token 消耗也随之停止（对按量计费的 LLM 是真金白银）。要防止取消后遗留副作用（如记忆半写、工具已执行未记录），在 `doOnCancel`/`doFinally` 里收尾，见 [教程 08-架构师进阶/08-响应式错误处理]。
+**取消传播**是背压的孪生机制：客户端断开连接时，WebFlux 会向上游发出 `cancel` 信号——`doOnCancel` 能感知（§10.4），更重要的是**取消会沿流向上传播到 LLM HTTP 连接**，主动中止生成、释放连接与配额。这意味着"用户点停止"不只是前端停止渲染，服务端的 Token 消耗也随之停止（对按量计费的 LLM 是真金白银）。要防止取消后遗留副作用（如记忆半写、工具已执行未记录），在 `doOnCancel`/`doFinally` 里收尾，见 [教程 15-架构师进阶/16-响应式错误处理]。
 
 
 ## 6. 前端 EventSource 对接
@@ -757,7 +757,7 @@ flowchart TB
 
 ```java
 // Spring AI 2.0.0 — 概念代码：按 Last-Event-ID 差量回放
-// 会话缓冲建议放内存 LRU（热点会话）+ 可选 Redis（跨实例），见教程 03-React前端与AgenticUI/00-React入门与现代前端工程 多实例讨论
+// 会话缓冲建议放内存 LRU（热点会话）+ 可选 Redis（跨实例），见教程 10-React前端与AgenticUI/00-React入门与现代前端工程 多实例讨论
 @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
 public Flux<ServerSentEvent<String>> streamResume(
         @RequestParam String message,
@@ -785,7 +785,7 @@ public Flux<ServerSentEvent<String>> streamResume(
 }
 ```
 
-三个工程约束：**① ID 必须单调**（乱序 ID 会让 EventSource 的去重逻辑失效）；**② 缓冲有界**（环形缓冲保留最近 N 条，超龄回放请求只能降级，见 §7.3 的部分结果）；**③ 生成仍在进行时才谈得上"续传"**——如果生成已结束（LLM 调用已取消，见 §5.5 取消传播），重连后能回放的只有缓冲里已有的部分。多实例部署时缓冲与连接可能不在同一实例，需要粘性路由或把缓冲外置——完整的多页面/多实例会话治理见 [教程 04-企业级架构主干/04-多页面流式响应与会话管理]。
+三个工程约束：**① ID 必须单调**（乱序 ID 会让 EventSource 的去重逻辑失效）；**② 缓冲有界**（环形缓冲保留最近 N 条，超龄回放请求只能降级，见 §7.3 的部分结果）；**③ 生成仍在进行时才谈得上"续传"**——如果生成已结束（LLM 调用已取消，见 §5.5 取消传播），重连后能回放的只有缓冲里已有的部分。多实例部署时缓冲与连接可能不在同一实例，需要粘性路由或把缓冲外置——完整的多页面/多实例会话治理见 [教程 11-企业级架构主干/05-多页面流式响应与会话管理]。
 
 一个常见误读要在此消除：**这里的"断点续传"是事件序号级的，不需要做字节偏移**。字节偏移续传（HTTP `Range: bytes=...`）的适用面是**文件下载**——那份内容是固定的字节序列，断点天然等于字节偏移。SSE 语义流是持续生成的事件序列，没有固定总长度，也没有稳定的字节语义：缓冲会随序列化格式、压缩、心跳注入而变化，同一个"字节偏移"在重连前后无法稳定对应到"第几个事件"。所以 SSE 按**事件序号**（`Last-Event-ID`）续传即可——回放从下一个事件开始，天然对齐模型生成的 chunk 粒度。一句话分工：文件下载做 Range，SSE 做 Last-Event-ID，各用各的协议机制，不要混用。
 
@@ -921,7 +921,7 @@ public class StreamChatController {
                 .defaultSystem("你是一个智能助手，用中文回答用户问题。")
                 .defaultAdvisors(
                         // 真实组合: MessageWindowChatMemory(窗口策略) + InMemoryChatMemoryRepository(存储)
-                        // 参考 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory]
+                        // 参考 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]
                         MessageChatMemoryAdvisor.builder(
                                 MessageWindowChatMemory.builder()
                                         .chatMemoryRepository(new InMemoryChatMemoryRepository())
@@ -1074,8 +1074,8 @@ return chatClient.prompt()
 SSE 是长连接，每条连接都占着一个服务端资源（响应式堆栈下不占线程，但占内存、文件描述符和到 LLM 的上游并发）。不做上限，一个用户开 20 个标签页重发请求就能吃掉可观的配额。治理分三层：
 
 - **入口层（WebFilter 全局闸门）**：按"用户 + 会话"维度计数，超过上限直接 `429 Too Many Requests`——最廉价的防线，在进入 LLM 之前就拒绝。
-- **应用层（同会话串行/排队）**：同一会话的并发流通常没有意义（记忆 Advisor 读取同一历史会产生竞态，见 [教程 02-SpringAI核心机制/02-Agent状态管理 §并发竞态]），"同会话最多 1 条活动流、后来者取消前者或排队"是更贴合业务的规则。
-- **上游层（LLM 连接池）**：客户端并发流的总量要和到 LLM 提供商的连接池/限流配额对齐——超卖的结果是全体用户的流一起变慢（连接排队），见 [教程 08-架构师进阶/04-Agent性能优化]。
+- **应用层（同会话串行/排队）**：同一会话的并发流通常没有意义（记忆 Advisor 读取同一历史会产生竞态，见 [教程 05-SpringAI核心机制/04-Agent状态管理 §并发竞态]），"同会话最多 1 条活动流、后来者取消前者或排队"是更贴合业务的规则。
+- **上游层（LLM 连接池）**：客户端并发流的总量要和到 LLM 提供商的连接池/限流配额对齐——超卖的结果是全体用户的流一起变慢（连接排队），见 [教程 15-架构师进阶/12-Agent性能优化]。
 
 ```java
 // Spring AI 2.0.0 — 概念代码：每用户并发流上限（计数器用 ConcurrentHashMap + AtomicInteger）
@@ -1099,14 +1099,14 @@ public Flux<ServerSentEvent<String>> guardedStream(String userId, String message
 3. **窗口到了还没完的流主动收尾**：对仍在跑的流，服务端主动下发 `error`/`done` 事件告知"服务重启，请刷新续传"，并把部分结果落盘（§7.3）——前端配合 §7 的 Last-Event-ID 在新实例上续传；
 4. **释放资源**：关闭到 LLM 的连接池，注销限流计数。
 
-把"部分结果落盘 + 续传协议"纳入停机路径，滚动发布对用户的感知就从"回复断了"变成"轻微卡了一下又接上了"——这两节（§7 + §10.6）合起来才是流式通信的可用性闭环。多实例下的会话粘性与缓冲外置见 [教程 04-企业级架构主干/04-多页面流式响应与会话管理]。
+把"部分结果落盘 + 续传协议"纳入停机路径，滚动发布对用户的感知就从"回复断了"变成"轻微卡了一下又接上了"——这两节（§7 + §10.6）合起来才是流式通信的可用性闭环。多实例下的会话粘性与缓冲外置见 [教程 11-企业级架构主干/05-多页面流式响应与会话管理]。
 
 
 ## 11. 自建网关层的 SSE 流式转发
 
 §10.1 的 Nginx 解决的是**反代层**的"透传不掐流"——它处理的是字节。但当接入面后面有多个 Agent 服务时，统一鉴权、租户配额、审计、灰度路由、并发流限流（§10.5）都需要在 **Java 可编程层**做——这就是自建 WebFlux 网关（或 Spring Cloud Gateway）。本节讲网关处理 SSE 的正确姿势：**非阻塞中继（relay）**——上游来一个 chunk，下游出一个 chunk，网关内存里不落地任何"完整回复"。
 
-> 遇到阻塞？→ 网关侧的连接池与超时选型见 [教程 08-架构师进阶/04-Agent性能优化]；WebFlux 线程模型约束见 [教程 01-WebFlux与响应式编程/06-线程模型与调度器]。
+> 遇到阻塞？→ 网关侧的连接池与超时选型见 [教程 15-架构师进阶/12-Agent性能优化]；WebFlux 线程模型约束见 [教程 03-WebFlux与响应式编程/06-线程模型与调度器]。
 
 ### 11.1 第一戒律：不落地聚合
 
@@ -1317,7 +1317,7 @@ Flux<ServerSentEvent<String>> downstreamB = shared
         .onBackpressureDrop(d -> log.debug("slow downstream B, dropped: {}", d));
 ```
 
-但网关层扇出有明确的能力边界——它**没有会话状态**。迟到加入的下游拿不到加入之前的 chunk，断线的下游重连后无法回放。这恰好是应用层 Fan-out（[教程 04-企业级架构主干/04-多页面流式响应与会话管理 §5.2]：`Sinks.Many` + 会话连接注册表 + Redis Stream 缓冲）的领域：
+但网关层扇出有明确的能力边界——它**没有会话状态**。迟到加入的下游拿不到加入之前的 chunk，断线的下游重连后无法回放。这恰好是应用层 Fan-out（[教程 11-企业级架构主干/05-多页面流式响应与会话管理 §5.2]：`Sinks.Many` + 会话连接注册表 + Redis Stream 缓冲）的领域：
 
 | 能力 | 网关层 Fan-out（本节） | 应用层 Fan-out（教程 04-04 §5.2） |
 |------|----------------------|--------------------------------|
@@ -1408,9 +1408,9 @@ flowchart TB
 **下一篇**：[07-MCP协议](07-MCP协议.md) — 用标准化协议把工具生态接入 Agent。
 
 
-> → [教程 00-基础与核心/02-ChatClient与对话模型]：ChatClient 的完整 API、同步/流式调用的基础。
-> → [教程 04-企业级架构主干/04-多页面流式响应与会话管理]：多标签页 SSE 连接管理、会话隔离。
-> 想深入？→ [附录 03-Spring-AI源码解析/02-流式执行链源码解析]：`stream()` 从 Advisor 链到 Reactor Netty 写出端的完整执行链源码。
-> 想深入？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制]：request(n)、onBackpressure* 算子族与取消传播的底层机制。
-> 想深入？→ [教程 05-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]：流式调用的 Span 边界与流耗时/首 Token 延迟指标采集。
-> 遇到阻塞？→ [教程 08-架构师进阶/08-响应式错误处理]（背压与流中断）与 [教程 08-架构师进阶/04-Agent性能优化]（连接池与超时）。
+> → [教程 00-Agent基础与核心/02-ChatClient与对话模型]：ChatClient 的完整 API、同步/流式调用的基础。
+> → [教程 11-企业级架构主干/05-多页面流式响应与会话管理]：多标签页 SSE 连接管理、会话隔离。
+> 想深入？→ [教程 05-SpringAI核心机制/09-流式执行链源码解析]：`stream()` 从 Advisor 链到 Reactor Netty 写出端的完整执行链源码。
+> 想深入？→ [教程 03-WebFlux与响应式编程/02-背压与流量控制]：request(n)、onBackpressure* 算子族与取消传播的底层机制。
+> 想深入？→ [教程 13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]：流式调用的 Span 边界与流耗时/首 Token 延迟指标采集。
+> 遇到阻塞？→ [教程 15-架构师进阶/16-响应式错误处理]（背压与流中断）与 [教程 15-架构师进阶/12-Agent性能优化]（连接池与超时）。

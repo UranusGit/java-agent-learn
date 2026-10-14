@@ -1,16 +1,16 @@
-# 附录 23：Spring Boot SDK 开发 — 07-Spring AI 生态 SDK 化收官
+# 教程 09-SpringBoot-SDK开发：Spring Boot SDK 开发 — 07-Spring AI 生态 SDK 化收官
 
 > **定位**：收官篇——把前六篇的方法论接到本体系的主线上：给 Spring AI 2.0 生态做 starter。先解剖一个权威样本（`spring-ai-starter-model-openai` 的 jar 结构与依赖清单，本地实证），再实战一个「自研工具包 starter」：把你自己写的 `@Tool` 工具封装成消费者"加依赖即注册"的 SDK。这是"中台能力开放"类架构（能力以 SDK 形态被多条业务线复用）的地基技术。
 >
 > **API 口径**：Spring Boot **4.1.0** + Spring AI **2.0.0**（本地 jar 实证；`@Tool`/`ToolCallback` 等以 `scripts/api-baseline-spring-ai-2.0.0.md` 为基准）。
-> **前置阅读**：[附录 23/00-03]（starter 全套基础）、[教程 03-工具调用]（@Tool 体系）。
+> **前置阅读**：[教程 09-SpringBoot-SDK开发（00-03 篇）]（starter 全套基础）、[教程 03-工具调用]（@Tool 体系）。
 
 
 ## 1. 权威样本解剖：Spring AI 自家 starter 长什么样
 
 对本地 `spring-ai-starter-model-openai:2.0.0` jar 的实证发现（jar tf + unzip pom 实测）：
 
-1. **这个 jar 里没有任何 class，也没有 imports SPI 文件**——它是**纯聚合 pom**：starter = 依赖清单，与 [附录 23/00 §3] 的双模块理论完全一致（装配逻辑住在 `spring-ai-autoconfigure-model-openai` 等独立 autoconfigure 模块里）；
+1. **这个 jar 里没有任何 class，也没有 imports SPI 文件**——它是**纯聚合 pom**：starter = 依赖清单，与 [教程 09-SpringBoot-SDK开发/00-总览与SDK形态 §3] 的双模块理论完全一致（装配逻辑住在 `spring-ai-autoconfigure-model-openai` 等独立 autoconfigure 模块里）；
 2. 依赖清单实证（pom 原文摘录）：聚合了 `spring-boot-starter-webclient`、`spring-boot-starter-restclient`（**Boot 4.x 细分 starter 的真实用法样本**——按需点单 HTTP 栈，而不是拖整个 web）、`spring-ai-openai`（能力库）、`spring-ai-autoconfigure-model-chat-client/chat-memory`（多个 autoconfigure 模块协同）。
 
 **这个样本回答了"生态级 SDK 怎么组织"**：能力库纯 Java、autoconfigure 按关注点再拆细（模型解析/ChatClient/ChatMemory 各一个模块）、starter 只做聚合。你做中台能力 SDK 时按同构展开。
@@ -52,7 +52,7 @@ import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 @ConditionalOnClass(MethodToolCallbackProvider.class)        // Spring AI 在 classpath 才装
 @EnableConfigurationProperties(BizToolsProperties.class)
 @ConditionalOnBooleanProperty(prefix = "demo.biztools", name = "enabled",
-        matchIfMissing = true)                                // 总开关（[附录 23/04 §3] 专用短形）
+        matchIfMissing = true)                                // 总开关（[教程 09-SpringBoot-SDK开发/04-条件装配进阶与启动加速 §3] 专用短形）
 public class BizToolsAutoConfiguration {
 
     /**
@@ -106,7 +106,7 @@ flowchart TB
 1. **Bean 出口**：消费者应用加 `curl` 可达的清单端点（或直接查 `ToolCallbackProvider` Bean 存在）确认工具注册；
 2. **功能出口**：对话请求让模型真实调用一次工具，SSE 响应里看到工具结果帧；
 3. **开关出口**：`demo.biztools.enabled=false` 重启 → provider Bean 消失、模型不再看到工具。
-   具体命令形态与预期输出同 [附录 23/03 步骤6] 三态矩阵，此处不重复。
+   具体命令形态与预期输出同 [教程 09-SpringBoot-SDK开发/03-自定义Starter实战 步骤6] 三态矩阵，此处不重复。
 
 ## 6. 总结
 

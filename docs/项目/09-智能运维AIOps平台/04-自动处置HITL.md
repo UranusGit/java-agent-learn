@@ -1,10 +1,10 @@
 # 项目 09：智能运维 AIOps 平台 — 04-自动处置与 HITL 审批
 
-> **定位**：把处置动作建模为工具，按"可逆性×爆炸半径"分级——低风险自动执行、中风险 HITL 审批、高风险升级 on-call。HITL 落点在 **ToolCallingManager 装饰器**（非 Advisor——Advisor 环绕 ChatClient 边界，看不到工具执行时点）。[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流] 的运维侧落地。**本篇代码完整可手写**（含全部 import、无省略），全部落在 `demo.demo09.aiops.remediate/` 处置域（03 篇终态 = 本篇读者落盘基线：告警接入/降噪流水线/事件总线/RCA 编排均已就位；**alert/rca 两域全部类零改动**——本篇只新增 remediate 域，Gate 闸门以"替换全局 ToolCallingManager Bean"的方式生效，非处置工具一律放行，既有篇的 RCA 工具调用零影响）。
+> **定位**：把处置动作建模为工具，按"可逆性×爆炸半径"分级——低风险自动执行、中风险 HITL 审批、高风险升级 on-call。HITL 落点在 **ToolCallingManager 装饰器**（非 Advisor——Advisor 环绕 ChatClient 边界，看不到工具执行时点）。[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流] 的运维侧落地。**本篇代码完整可手写**（含全部 import、无省略），全部落在 `demo.demo09.aiops.remediate/` 处置域（03 篇终态 = 本篇读者落盘基线：告警接入/降噪流水线/事件总线/RCA 编排均已就位；**alert/rca 两域全部类零改动**——本篇只新增 remediate 域，Gate 闸门以"替换全局 ToolCallingManager Bean"的方式生效，非处置工具一律放行，既有篇的 RCA 工具调用零影响）。
 >
 > **本篇组织 = 步骤流**：6 个步骤，每步一小段代码（每块 ≤50 行，整类/整方法替换块除外）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现——执行面（步骤 2）、审批缓存（步骤 3）、审批编排（步骤 4）、闸门（步骤 5）互不提前。
 >
-> 「遇到阻塞？→ [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 全篇]、[教程 04-企业级架构主干/10-容错与弹性设计 §熔断]、[附录 05-SpringAI2-API基准/02 §ToolCallingManager]」
+> 「遇到阻塞？→ [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 全篇]、[教程 11-企业级架构主干/11-容错与弹性设计 §熔断]、[教程 23-SpringAI2-API基准/02 §ToolCallingManager]」
 
 
 ## 1. 四问
@@ -19,7 +19,7 @@
 ### 1.1 本节核对（四问自测，轻量）
 
 - [ ] 能复述三级分级与默认档位（AUTO / REQUIRE_APPROVAL 默认 / FORBIDDEN）。
-- [ ] 能说出 HITL 落点是 ToolCallingManager 装饰器而非 Advisor（Advisor 看不到工具执行时点，[附录 05-SpringAI2-API基准/02 §1.3]）。
+- [ ] 能说出 HITL 落点是 ToolCallingManager 装饰器而非 Advisor（Advisor 看不到工具执行时点，[教程 23-SpringAI2-API基准/02 §1.3]）。
 - [ ] 能解释"闸门替换全局 Bean"为什么不影响 02/03 篇：闸门只拦处置工具名清单，其余工具直接 `delegate.executeToolCalls` 放行。
 
 ## 2. 渐进自主阶梯
@@ -631,7 +631,7 @@ import demo.demo09.aiops.remediate.ApprovalOutcome;
  * HITL 审批编排（ADR-412/413）：ASKED + DECIDED 成对审计（可回放）；
  * 超时/无人决策 → Unavailable（fail-closed，绝不自动通过）。
  * request() 是阻塞等待——调用方必须在 boundedElastic 线程
- * （[教程 08-架构师进阶/08-响应式错误处理 §6]）。
+ * （[教程 15-架构师进阶/16-响应式错误处理 §6]）。
  */
 @Service
 public class ApprovalService {
@@ -858,7 +858,7 @@ curl -s -X POST http://localhost:8081/demo09/remediate/approvals -H "Content-Typ
 
 ### 步骤 5：HITL 闸门（ToolCallingManager 装饰器 + 处置 ChatClient 接线）
 
-**为什么**（三问）：①`RemediationApprovalManager` 是干什么的？——装饰 `ToolCallingManager`：拦截"模型已产出工具调用意图、尚未执行"的时点，命中处置工具清单的调用先过 `RiskScorer` 三分支，然后才交给 delegate 真正执行。②为什么是 ToolCallingManager 装饰器而不是 Advisor？——Advisor 环绕整个 ChatClient 调用边界，**看不到**"哪次是工具执行"（工具执行发生在模型内部循环里）；`ToolCallingManager.executeToolCalls(Prompt, ChatResponse)` 是"意图→执行"的唯一稳定拦截点（[附录 05-SpringAI2-API基准/02 §1.3]，ADR-412）。③为什么这么写？——**生效机制（全部本机 jar 实证）**：自动配置 `ToolCallingAutoConfiguration` 的默认 `ToolCallingManager` Bean 标注 `@ConditionalOnMissingBean`——本装饰器以 `@Component implements ToolCallingManager` 进上下文后默认 Bean **退位**；`OpenAiChatAutoConfiguration.openAiChatModel(...)` 的 Bean 方法签名直接注入 `ToolCallingManager` 参数——于是**全部 ChatModel 的工具执行都走装饰器**，但闸门只拦 `REMEDIATION_TOOLS` 清单（02/03 篇的 RCA 工具在 `for` 循环里 `continue` 零影响）；delegate 用接口静态工厂 `ToolCallingManager.builder().build()` 自建（避免"自己注入自己"的循环依赖）；拒绝分支的 `conversationHistory` 复制 `prompt.getInstructions()` 再追加 `ToolResponseMessage`（丢失历史会让模型失去上下文）；`returnDirect(true)` 让拒绝原因作为最终回复终止工具循环（ADR-414 防绕过）。`RemediationChatConfig` 落 `remediate/config/`（本篇首个装配类，目录此刻才建——零提前）：`defaultTools(Object...)` 是 Spring AI 2.0.0 真实 API（javap 实证），把 `@Tool` 组件注册进工具清单。
+**为什么**（三问）：①`RemediationApprovalManager` 是干什么的？——装饰 `ToolCallingManager`：拦截"模型已产出工具调用意图、尚未执行"的时点，命中处置工具清单的调用先过 `RiskScorer` 三分支，然后才交给 delegate 真正执行。②为什么是 ToolCallingManager 装饰器而不是 Advisor？——Advisor 环绕整个 ChatClient 调用边界，**看不到**"哪次是工具执行"（工具执行发生在模型内部循环里）；`ToolCallingManager.executeToolCalls(Prompt, ChatResponse)` 是"意图→执行"的唯一稳定拦截点（[教程 23-SpringAI2-API基准/02 §1.3]，ADR-412）。③为什么这么写？——**生效机制（全部本机 jar 实证）**：自动配置 `ToolCallingAutoConfiguration` 的默认 `ToolCallingManager` Bean 标注 `@ConditionalOnMissingBean`——本装饰器以 `@Component implements ToolCallingManager` 进上下文后默认 Bean **退位**；`OpenAiChatAutoConfiguration.openAiChatModel(...)` 的 Bean 方法签名直接注入 `ToolCallingManager` 参数——于是**全部 ChatModel 的工具执行都走装饰器**，但闸门只拦 `REMEDIATION_TOOLS` 清单（02/03 篇的 RCA 工具在 `for` 循环里 `continue` 零影响）；delegate 用接口静态工厂 `ToolCallingManager.builder().build()` 自建（避免"自己注入自己"的循环依赖）；拒绝分支的 `conversationHistory` 复制 `prompt.getInstructions()` 再追加 `ToolResponseMessage`（丢失历史会让模型失去上下文）；`returnDirect(true)` 让拒绝原因作为最终回复终止工具循环（ADR-414 防绕过）。`RemediationChatConfig` 落 `remediate/config/`（本篇首个装配类，目录此刻才建——零提前）：`defaultTools(Object...)` 是 Spring AI 2.0.0 真实 API（javap 实证），把 `@Tool` 组件注册进工具清单。
 
 `demo/demo09/aiops/remediate/RemediationApprovalManager.java`：
 

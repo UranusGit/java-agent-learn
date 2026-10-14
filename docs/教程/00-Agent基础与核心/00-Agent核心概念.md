@@ -74,7 +74,7 @@ graph TB
 | **适应性** | 遇到未预见情况就报错 | 遇到新情况可以调整策略 |
 | **不确定性** | 确定——同样输入永远同样输出 | 不确定——同样输入可能不同输出 |
 
-> **想深入？→ [附录 01-LLM基础理论/00-Transformer架构]**：理解 Transformer 架构和注意力机制，搞清楚 LLM 为什么能"理解"语言。
+> **想深入？→ [教程 01-LLM基础与Prompt工程/00-Transformer架构]**：理解 Transformer 架构和注意力机制，搞清楚 LLM 为什么能"理解"语言。
 
 
 ## 2. Agent 的四大核心组成
@@ -134,8 +134,8 @@ public interface ChatModel extends Model<Prompt, ChatResponse>, StreamingChatMod
 
 Spring AI 为每个模型提供商提供了实现（`OpenAiChatModel`、`DeepSeekChatModel` 等，javap 实证均存在于 2.0.0 jar），切换模型只需改配置，不改代码。
 
-> **遇到阻塞？→ [教程 00-基础与核心/01-Spring-AI框架入门]**：了解 Spring AI 2.0 的完整架构和项目搭建。
-> **遇到阻塞？→ [教程 00-基础与核心/02-ChatClient与对话模型]**：深入 ChatClient API 和 Prompt 工程。
+> **遇到阻塞？→ [教程 00-Agent基础与核心/01-Spring-AI框架入门]**：了解 Spring AI 2.0 的完整架构和项目搭建。
+> **遇到阻塞？→ [教程 00-Agent基础与核心/02-ChatClient与对话模型]**：深入 ChatClient API 和 Prompt 工程。
 
 ### 2.2 Tool（工具）——Agent 的手和眼
 
@@ -178,7 +178,7 @@ sequenceDiagram
 
 LLM 自己**不执行**工具——它只是"决定"调用哪个工具、传什么参数。实际执行由你的 Java 代码完成，结果再发回给 LLM 做最终总结。
 
-**规格卡 · `@Tool` / `@ToolParam`**（javap 实证，spring-ai-model-2.0.0）。这张表回答"这两个注解一共有哪几个属性、不写会怎样"——概念篇先给全貌，逐属性的设计细节在 [教程 00-基础与核心/03-工具调用 §3] 展开：
+**规格卡 · `@Tool` / `@ToolParam`**（javap 实证，spring-ai-model-2.0.0）。这张表回答"这两个注解一共有哪几个属性、不写会怎样"——概念篇先给全貌，逐属性的设计细节在 [教程 00-Agent基础与核心/03-工具调用 §3] 展开：
 
 `@Tool`（标注在工具方法上），全部 4 个属性：
 
@@ -196,7 +196,7 @@ LLM 自己**不执行**工具——它只是"决定"调用哪个工具、传什�
 | `required()` | boolean | `true` | 参数是否必填；设 `false` 时 LLM 可以省略该参数 |
 | `description()` | String | `""` | 参数含义，LLM 据此决定传什么值。注意它**没有** `name`/`value` 属性——参数名直接取 Java 形参名 |
 
-> **遇到阻塞？→ [教程 00-基础与核心/03-工具调用]**：深入 Function Calling、工具注册与发现、@Tool 注解全解。
+> **遇到阻塞？→ [教程 00-Agent基础与核心/03-工具调用]**：深入 Function Calling、工具注册与发现、@Tool 注解全解。
 
 ### 2.3 Memory（记忆）——Agent 的短期和长期记忆
 
@@ -252,7 +252,7 @@ ChatClient client = ChatClient.builder(chatModel)
 | `maxMessages(int)` | 窗口条数 | `20`（源码常量 `DEFAULT_MAX_MESSAGES`） | 滑动窗口大小；必须大于 0，否则抛 `IllegalArgumentException` |
 | `build()` | — | — | 构建 `MessageWindowChatMemory` 实例 |
 
-`MessageWindowChatMemory` 实现的是 `ChatMemory` 接口（`add`/`get`/`clear` 三个操作），接口的完整方法规格与滑动窗口裁剪规则见 [教程 00-基础与核心/04-记忆与会话管理 §2]。
+`MessageWindowChatMemory` 实现的是 `ChatMemory` 接口（`add`/`get`/`clear` 三个操作），接口的完整方法规格与滑动窗口裁剪规则见 [教程 00-Agent基础与核心/04-记忆与会话管理 §2]。
 
 Memory 不只是"存聊天记录"这么简单。一个成熟的 Agent 系统有三层记忆：
 
@@ -262,8 +262,8 @@ Memory 不只是"存聊天记录"这么简单。一个成熟的 Agent 系统有�
 | **长期记忆**（向量化存储） | 跨会话的用户偏好、历史事实 | 人的长期记忆 |
 | **外部记忆**（RAG 检索） | 从知识库中按需检索 | 人去查资料 |
 
-> **遇到阻塞？→ [教程 00-基础与核心/04-记忆与会话管理]**：深入 ChatMemory API、短期 vs 长期记忆、会话隔离。
-> **想深入？→ [教程 08-架构师进阶/05-高级记忆架构]**：三层记忆架构、语义记忆 vs 情景记忆、记忆演化与衰减。
+> **遇到阻塞？→ [教程 00-Agent基础与核心/04-记忆与会话管理]**：深入 ChatMemory API、短期 vs 长期记忆、会话隔离。
+> **想深入？→ [教程 15-架构师进阶/13-高级记忆架构]**：三层记忆架构、语义记忆 vs 情景记忆、记忆演化与衰减。
 
 ### 2.4 Planner（规划器）——Agent 的大脑皮层
 
@@ -297,8 +297,8 @@ graph TB
 
 Spring AI 2.0 中，规划能力通过 **Advisor 链 + 工具调用循环**实现——ChatClient 会自动在 Advisor 链中循环，直到 LLM 认为任务完成。
 
-> **遇到阻塞？→ [教程 00-基础与核心/07-ReAct推理模式]**：深入 Thought-Action-Observation 循环。
-> **遇到阻塞？→ [教程 00-基础与核心/08-Plan-and-Execute模式]**：深入规划-执行分离架构。
+> **遇到阻塞？→ [教程 00-Agent基础与核心/07-ReAct推理模式]**：深入 Thought-Action-Observation 循环。
+> **遇到阻塞？→ [教程 00-Agent基础与核心/08-Plan-and-Execute模式]**：深入规划-执行分离架构。
 
 
 ## 3. Spring AI 2.0 的 Agent 架构全景
@@ -410,8 +410,8 @@ ChatClient client = ChatClient.builder(chatModel)
 
 每个能力（记忆、RAG、日志、工具）都是一个 Advisor，通过链式组装。增删能力只需增删一行 Advisor 配置。
 
-> **遇到阻塞？→ [教程 00-基础与核心/01-Spring-AI框架入门]**：从零搭建第一个 Spring AI 项目。
-> **遇到阻塞？→ [教程 02-SpringAI核心机制/01-Advisor链与拦截器]**：深入 Advisor API 和中间件模式。
+> **遇到阻塞？→ [教程 00-Agent基础与核心/01-Spring-AI框架入门]**：从零搭建第一个 Spring AI 项目。
+> **遇到阻塞？→ [教程 05-SpringAI核心机制/02-Advisor链与拦截器]**：深入 Advisor API 和中间件模式。
 
 
 ## 4. Agent vs 传统应用：架构师视角
@@ -450,8 +450,8 @@ graph LR
 - **错误处理变了**：LLM 可能返回错误的信息（幻觉），需要兜底策略
 - **监控指标变了**：除了延迟和吞吐，还要监控 Token 消耗、工具调用成功率、回答准确率
 
-> **遇到阻塞？→ [教程 04-企业级架构主干/10-容错与弹性设计]**：重试、降级、熔断、超时策略。
-> **遇到阻塞？→ [教程 08-架构师进阶/03-自我反思与Agent评估]**：如何量化评估 Agent 效果。
+> **遇到阻塞？→ [教程 11-企业级架构主干/11-容错与弹性设计]**：重试、降级、熔断、超时策略。
+> **遇到阻塞？→ [教程 15-架构师进阶/10-自我反思与Agent评估]**：如何量化评估 Agent 效果。
 
 ### 4.2 同步阻塞 vs 流式响应
 
@@ -494,7 +494,7 @@ Flux<String> stream(@RequestParam String question) {
 }
 ```
 
-> **遇到阻塞？→ [教程 02-SpringAI核心机制/06-SSE流式通信]**：WebFlux SSE 流式响应、前端对接。
+> **遇到阻塞？→ [教程 05-SpringAI核心机制/08-SSE流式通信]**：WebFlux SSE 流式响应、前端对接。
 
 ### 4.3 成本模型变了
 
@@ -510,7 +510,7 @@ Flux<String> stream(@RequestParam String question) {
 
 架构师必须从一开始就考虑成本治理——Token 预算、模型路由（简单任务用小模型）、语义缓存（避免重复调用）。
 
-> **遇到阻塞？→ [教程 04-企业级架构主干/07-成本治理与Token计量]**：Token 计量、预算控制、成本归因。
+> **遇到阻塞？→ [教程 11-企业级架构主干/08-成本治理与Token计量]**：Token 计量、预算控制、成本归因。
 
 
 ## 5. Agent 的演进路线
@@ -531,12 +531,12 @@ graph LR
 
 | Level | 能力 | Spring AI 组件 | 对应教程 |
 |-------|------|---------------|---------|
-| L0 | 一问一答，无状态 | ChatClient | [教程 00-基础与核心/02-ChatClient与对话模型](02-ChatClient与对话模型.md) |
-| L1 | 多轮对话，有记忆 | ChatMemory + MemoryAdvisor | [教程 00-基础与核心/04-记忆与会话管理](04-记忆与会话管理.md) |
-| L2 | 能执行操作 | @Tool + ToolCallingAdvisor | [教程 00-基础与核心/03-工具调用](03-工具调用.md) |
-| L3 | 有私有知识 | VectorStore + QuestionAnswerAdvisor | [教程 00-基础与核心/05-RAG检索增强生成](05-RAG检索增强生成.md) |
+| L0 | 一问一答，无状态 | ChatClient | [教程 00-Agent基础与核心/02-ChatClient与对话模型](02-ChatClient与对话模型.md) |
+| L1 | 多轮对话，有记忆 | ChatMemory + MemoryAdvisor | [教程 00-Agent基础与核心/04-记忆与会话管理](04-记忆与会话管理.md) |
+| L2 | 能执行操作 | @Tool + ToolCallingAdvisor | [教程 00-Agent基础与核心/03-工具调用](03-工具调用.md) |
+| L3 | 有私有知识 | VectorStore + QuestionAnswerAdvisor | [教程 00-Agent基础与核心/05-RAG检索增强生成](05-RAG检索增强生成.md) |
 | L4 | 完整 Agent | 全部组件组合 | 项目实战 |
-| L5 | 多 Agent 协作 | 多 ChatClient 编排 | [教程 00-基础与核心/09-多Agent协作](09-多Agent协作.md) |
+| L5 | 多 Agent 协作 | 多 ChatClient 编排 | [教程 00-Agent基础与核心/09-多Agent协作](09-多Agent协作.md) |
 
 **你的成长路径就是沿着这条线走**——每一篇教程都在把你的 Agent 推向下一个 Level。
 
@@ -587,5 +587,5 @@ graph LR
 **下一篇**：[01-Spring-AI框架入门](01-Spring-AI框架入门.md) — 从零搭建第一个 Spring AI 2.0 项目。
 
 
-> **想深入？→ [附录 01-LLM基础理论/00-Transformer架构]**：理解 Transformer 和注意力机制，搞清楚 LLM 为什么能"理解"语言。
-> **想深入？→ [附录 01-LLM基础理论/02-上下文窗口与Token]**：理解 Token 和上下文窗口的限制，这决定了 Agent 每次能"看到"多少信息。
+> **想深入？→ [教程 01-LLM基础与Prompt工程/00-Transformer架构]**：理解 Transformer 和注意力机制，搞清楚 LLM 为什么能"理解"语言。
+> **想深入？→ [教程 01-LLM基础与Prompt工程/02-上下文窗口与Token]**：理解 Token 和上下文窗口的限制，这决定了 Agent 每次能"看到"多少信息。

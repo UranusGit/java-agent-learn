@@ -4,7 +4,7 @@
 >
 > **读者画像**：完成 00-07 关，要把 span 从"demo 日志里的号"变成"可运营的存储资产"。
 >
-> **前置阅读**：[教程 06-TraceId全链路追踪/07-管控分离微服务落地：traceId架构 §7.3]（分级采样——存储体量的第一道闸）。
+> **前置阅读**：[教程 14-TraceId全链路追踪/07-管控分离微服务落地：traceId架构 §7.3]（分级采样——存储体量的第一道闸）。
 
 
 ## 8.1 全景：span 从产生到可查的四级流水线
@@ -172,7 +172,7 @@ flowchart LR
 | Grafana Tempo | 对象存储（S3）+ traceId 哈希分片 | 快 | 弱（靠 exemplar/派生指标） | 低（对象存储便宜） | 海量+低成本，"只点查"哲学 |
 | 商用 APM | 厂商托管 | 快 | 强 | 花钱 | 不想自建 |
 
-选型三问（ADR 风格，[附录 07-架构决策方法论]）：
+选型三问（ADR 风格，[教程 21-架构决策与工程方法论]）：
 
 1. **排障入口是"报障号点查"还是"主动巡检组合查"？** 只前者 → Tempo 的"廉价点查"足够；要后者 → ES/ClickHouse。
 2. **span 量级？** 粗算：`日请求数 × 平均 span/请求 × 平均 span 字节数 × 采样率`。10 万日请求 × 40 span × 1KB × 5% ≈ 200MB/日——对象存储随便放；100% 采样 × 100 倍流量就要 ClickHouse 分区表+TTL 硬扛。
@@ -273,13 +273,13 @@ curl -s "http://localhost:8080/trace-api/$TID" | python3 -m json.tool | head -20
 | 语义 | LLM/工具/检索 Span 按 gen_ai 约定命名（自定义扩展用自有前缀避免冲突） | [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面 §11.5] |
 | 存储 | 分区+TTL（span 14 天 / 日志 7~30 天 / 档案 90 天+） | 04 关红线表 |
 | 查询 | 控制面代理+鉴权+脱敏 | 8.5 |
-| 冷数据 | 超留存期归档对象存储（合规要长留时只归档"档案"不归档 span） | [附录 12-AI治理与合规] |
+| 冷数据 | 超留存期归档对象存储（合规要长留时只归档"档案"不归档 span） | [教程 19-AI治理与合规] |
 
 一条架构师经验：**留存预算谈不下来时，先砍 span 采样率、再砍 span 留存、最后才动档案**——档案是审计底线，span 是排障奢侈品，优先级天然分明。
 
 适用场景：任何 span 要出 demo 的系统；多服务+多团队（Collector 脱敏统一执行点）；有"按租户查链路"运营需求的 SaaS（低基数租户列是钥匙）。
 
-不适用场景：单体+单人（Zipkin 内存都嫌重，日志 grep 足够）；只看指标不看 Trace 的纯指标监控（tail_sampling 与 gen_ai Span 语义都用不上）；已有成熟 APM 且不涉 LLM 的传统微服务（gen_ai 约定只服务 AI 链路）；合规禁止 span 含 prompt 内容的行业——先上脱敏管道再谈存储（`spring.ai.chat.observations.log-prompt` 保持关闭，[教程 02-SpringAI核心机制/07-MCP协议]）。
+不适用场景：单体+单人（Zipkin 内存都嫌重，日志 grep 足够）；只看指标不看 Trace 的纯指标监控（tail_sampling 与 gen_ai Span 语义都用不上）；已有成熟 APM 且不涉 LLM 的传统微服务（gen_ai 约定只服务 AI 链路）；合规禁止 span 含 prompt 内容的行业——先上脱敏管道再谈存储（`spring.ai.chat.observations.log-prompt` 保持关闭，[教程 05-SpringAI核心机制/10-MCP协议]）。
 
 ## 8.7 常见误区
 
@@ -293,7 +293,7 @@ curl -s "http://localhost:8080/trace-api/$TID" | python3 -m json.tool | head -20
 | 交付 | 验证 |
 |------|------|
 | 导出配置（A/B 路线） | 重启后后端收到 span |
-| 选型三问+建模铁律 | 过一次 ADR（[附录 08]） |
+| 选型三问+建模铁律 | 过一次 ADR（[教程 12-Agent安全深度]） |
 | 点查/组合查路径 | /trace-api/{traceId} 返回整链 JSON |
 
 ### 合上书自测
@@ -305,7 +305,7 @@ curl -s "http://localhost:8080/trace-api/$TID" | python3 -m json.tool | head -20
 5. ClickHouse 宽表里 `tenant_id` 用 LowCardinality、`work-order-id` 只能住 attributes——判据是哪一条建模铁律？
 6. 尾部采样的四条取舍规则是什么？为什么采样率压到 5% 时 Token 用量统计依然准确？（错误/DEGRADED 必留、慢于 P99 必留、正常按比采样、usage 走指标——指标预聚合，不受 trace 采样影响）
 
-下一关 [教程 06-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮]：**使用运营**——存起来的 traceId 怎么"用出价值"：告警（SLO/错误预算）、容量规划、按租户成本归因、评估飞轮与治理看板。
+下一关 [教程 14-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮]：**使用运营**——存起来的 traceId 怎么"用出价值"：告警（SLO/错误预算）、容量规划、按租户成本归因、评估飞轮与治理看板。
 
 
 **实证基线**：路线 A 四键按 4.1.0 现名 `management.tracing.export.zipkin.{endpoint,connect-timeout,read-timeout,encoding}` 实证（`spring-boot-zipkin` 4.1.0 配置元数据；旧名 `management.zipkin.tracing.*` 系 3.2.0 起 error 级废弃，yaml 已随 ★ 注释修正）；`management.opentelemetry.tracing.export.{otlp.endpoint,otlp.compression,max-queue-size,max-batch-size,schedule-delay,timeout}`、`...limits.max-attributes`、`...sampler`（默认 parent-based-trace-id-ratio）出自 `spring-boot-micrometer-tracing-opentelemetry` 4.1.0 配置元数据（旧 `management.otlp.tracing.*` / `management.tracing.opentelemetry.export.*` 前缀均为 4.0.0 起 error 级废弃）；`micrometer-tracing-bridge-otel` 坐标经 micrometer-tracing-bom 1.7.0 核实、本机未下载 jar（需引入依赖后 javap 实证）；Zipkin REST `/api/v2/trace/{id}`、`/api/v2/traces` 为该工具公开 API 契约；ClickHouse DDL 与 Collector 配置显式标注教学示意/查阅官方文档。

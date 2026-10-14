@@ -9,7 +9,7 @@
 > - 步骤 2 契约 11 文件定盘 → `mvn compile` 看到 `BUILD SUCCESS`
 > - 步骤 3 双通道四件套接线（枢纽/装配/编排/薄壳）→ curl 三连：POST 秒回 runId、GET 逐帧吐信封、stop 后流提前终止
 >
-> 「遇到阻塞？→ [教程 01-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 02-SpringAI核心机制/06-SSE流式通信]、[教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 03-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 05-SpringAI核心机制/08-SSE流式通信]、[教程 03-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 ## 开场：一单外卖的旅程——本篇到底是做什么的
 

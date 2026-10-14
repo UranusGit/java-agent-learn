@@ -1,6 +1,6 @@
 # 01-最小 Demo 搭建：先跑通一个可测试的最小闭环
 
-> **定位**：本项目（企业级多微服务管控 Agent 平台）的**起点**——用一个单体 Spring Boot WebFlux 服务，把"用户提问 → Agent 推理 → 工具调用 → 流式回复"的最小闭环跑通，并**每一步都可测试**。读者画像：理解 00 篇目标架构、想先动手看到东西能跑的开发者。前置阅读：[00-需求分析与架构设计](00-需求分析与架构设计.md)、[教程 00-基础与核心/02-ChatClient与对话模型]。
+> **定位**：本项目（企业级多微服务管控 Agent 平台）的**起点**——用一个单体 Spring Boot WebFlux 服务，把"用户提问 → Agent 推理 → 工具调用 → 流式回复"的最小闭环跑通，并**每一步都可测试**。读者画像：理解 00 篇目标架构、想先动手看到东西能跑的开发者。前置阅读：[00-需求分析与架构设计](00-需求分析与架构设计.md)、[教程 00-Agent基础与核心/02-ChatClient与对话模型]。
 >
 > **铁律 0**：本文代码均经本地 jar `javap` 实证（Spring AI 2.0.0）；未实证的依赖标注「需引入依赖后实证」。
 
@@ -214,7 +214,7 @@ public class ChatController {
 | 2 | 工具语义核对 | `queryOrder("SO-1001")` 命中 "已发货…"、`queryOrder("SO-9999")` 返回 "未找到该订单"（与 §4.2 内存数据一致） |
 | 3 | Controller 双端点 | `/chat` 同步返回 `String`、`/chat/stream` 以 `text/event-stream` 返回 `Flux<String>`，与 §4.3 javap 实证签名一致 |
 
-失败排查：①编译不过→确认用了真实的 2.0.0 API（如 `defaultTools`、`@ToolParam`），对照 [附录 05-SpringAI2-API基准]；②工具调用不符合预期→`OrderQueryTool` 内存 `ORDERS` 数据与查询键不一致。
+失败排查：①编译不过→确认用了真实的 2.0.0 API（如 `defaultTools`、`@ToolParam`），对照 [教程 23-SpringAI2-API基准]；②工具调用不符合预期→`OrderQueryTool` 内存 `ORDERS` 数据与查询键不一致。
 
 
 ## 五、启动与手工验证（可测试性①）

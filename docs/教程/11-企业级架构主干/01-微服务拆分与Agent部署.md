@@ -1190,4 +1190,4 @@ graph TB
 >
 > **想深入**：[57-多页面流式响应与会话管理](04-多页面流式响应与会话管理.md) — SSE 在网关层的代理和连接管理。
 >
-> **想深入**：消息队列选型（Kafka vs RabbitMQ vs RocketMQ vs Pulsar）与事件骨干的生产级机制，见 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念]（10 篇）；跨服务 Trace 在 HTTP/消息边界的传播机制，见 [教程 05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]。
+> **想深入**：消息队列选型（Kafka vs RabbitMQ vs RocketMQ vs Pulsar）与事件骨干的生产级机制，见 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念]（10 篇）；跨服务 Trace 在 HTTP/消息边界的传播机制，见 [教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]。

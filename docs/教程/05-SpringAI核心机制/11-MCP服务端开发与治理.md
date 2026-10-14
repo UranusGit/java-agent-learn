@@ -1,12 +1,12 @@
 # 05 MCP 服务端开发与治理
 
-> **定位**：本文是对 [教程 02-SpringAI核心机制/07-MCP协议] 的**服务端侧扩展**。教程 01 的主线是"协议是什么 + 客户端怎么消费"，服务端只讲到入门三件套（starter + 配置 + `ToolCallbackProvider` Bean）；本文把服务端这一半补成全景：三种能力原语（Tools/Resources/Prompts）的边界与选型、Spring AI 2.0 服务端的三条暴露路径（`@Tool` 自动聚合 / `@McpTool` 注解 / 编程式 API）、传输层选型（STDIO vs SSE vs Streamable HTTP，配置键全部经本地 jar 实证）、生产级治理四件套（命名空间与版本化、准入、鉴权、观测），以及多 MCP Server 的网关化统一接入面。读完本文，你能独立设计一个企业级 MCP 工具中台的服务端侧。
+> **定位**：本文是对 [教程 05-SpringAI核心机制/10-MCP协议] 的**服务端侧扩展**。教程 01 的主线是"协议是什么 + 客户端怎么消费"，服务端只讲到入门三件套（starter + 配置 + `ToolCallbackProvider` Bean）；本文把服务端这一半补成全景：三种能力原语（Tools/Resources/Prompts）的边界与选型、Spring AI 2.0 服务端的三条暴露路径（`@Tool` 自动聚合 / `@McpTool` 注解 / 编程式 API）、传输层选型（STDIO vs SSE vs Streamable HTTP，配置键全部经本地 jar 实证）、生产级治理四件套（命名空间与版本化、准入、鉴权、观测），以及多 MCP Server 的网关化统一接入面。读完本文，你能独立设计一个企业级 MCP 工具中台的服务端侧。
 >
 > **读者画像**：要把企业内部能力（订单、工单、风控、检索……）以标准协议暴露给任意 Agent 消费的中高级 Java 工程师与架构师；正在搭建工具中台/网关、需要回答"工具怎么管、怎么鉴权、怎么审计"的技术负责人。
 >
-> **前置阅读**：[教程 02-SpringAI核心机制/07-MCP协议]（协议架构与客户端消费）、[教程 00-基础与核心/03-工具调用]（`@Tool` 基础）。
+> **前置阅读**：[教程 05-SpringAI核心机制/10-MCP协议]（协议架构与客户端消费）、[教程 00-Agent基础与核心/03-工具调用]（`@Tool` 基础）。
 >
-> **API 真实性基准**：本文所有 SDK 元素均经本地 Maven 仓库 jar `javap` 实证（Spring AI 2.0.0 / MCP SDK mcp-core 2.0.0）。核心实证结论：**服务端 starter 本地真实存在**——`spring-ai-starter-mcp-server`（STDIO 场景，仅依赖 `spring-boot-starter` 无 web 容器）与 `spring-ai-starter-mcp-server-webflux`（HTTP 场景，依赖 `spring-boot-starter-webflux` + `mcp-spring-webflux` + `spring-ai-mcp-annotations`）；服务端工厂与类型是 MCP SDK 的 `io.modelcontextprotocol.server.McpServer` / `McpSyncServer` / `McpAsyncServer`；`@McpTool`/`@McpToolParam` 注解在 `spring-ai-mcp-annotations-2.0.0.jar` 真实存在。本地 jar 中**不存在** `spring-ai-starter-mcp-server-webmvc` 构件。全文对照 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标]。
+> **API 真实性基准**：本文所有 SDK 元素均经本地 Maven 仓库 jar `javap` 实证（Spring AI 2.0.0 / MCP SDK mcp-core 2.0.0）。核心实证结论：**服务端 starter 本地真实存在**——`spring-ai-starter-mcp-server`（STDIO 场景，仅依赖 `spring-boot-starter` 无 web 容器）与 `spring-ai-starter-mcp-server-webflux`（HTTP 场景，依赖 `spring-boot-starter-webflux` + `mcp-spring-webflux` + `spring-ai-mcp-annotations`）；服务端工厂与类型是 MCP SDK 的 `io.modelcontextprotocol.server.McpServer` / `McpSyncServer` / `McpAsyncServer`；`@McpTool`/`@McpToolParam` 注解在 `spring-ai-mcp-annotations-2.0.0.jar` 真实存在。本地 jar 中**不存在** `spring-ai-starter-mcp-server-webmvc` 构件。全文对照 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标]。
 
 
 ## 1. 服务端全景：MCP Server 的角色与三种能力原语
@@ -81,7 +81,7 @@ flowchart TD
     T_RW --> OUT
 ```
 
-`ToolAnnotations`（`title/readOnlyHint/destructiveHint/idempotentHint/openWorldHint`，javap 实证 record）是**给客户端看的语义提示**——它不改变服务端行为，但客户端（以及背后的人类）会依据 `destructiveHint=true` 决定是否弹人工确认框。把注解标对，是工具供给侧的礼貌，也是 HITL 链路（[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]）在协议层的挂钩点。
+`ToolAnnotations`（`title/readOnlyHint/destructiveHint/idempotentHint/openWorldHint`，javap 实证 record）是**给客户端看的语义提示**——它不改变服务端行为，但客户端（以及背后的人类）会依据 `destructiveHint=true` 决定是否弹人工确认框。把注解标对，是工具供给侧的礼貌，也是 HITL 链路（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]）在协议层的挂钩点。
 
 
 ## 2. Spring AI 2.0 服务端开发：三条暴露路径
@@ -138,7 +138,7 @@ javap `McpServerAutoConfiguration` 实证：`mcpSyncServer(...)` 方法注入 `L
 
 ### 2.2 路径 A：`@Tool` + 自动聚合（工具复用的主路径）
 
-教程 01 §4.3 讲过"必须显式声明 `ToolCallbackProvider` Bean，否则 `tools/list` 永远为空"。在 2.0.0 的服务端自动装配里还有一层更深的机制：`ToolCallbackConverterAutoConfiguration.syncTools(...)` 会把**容器里所有** `ToolCallback`、`List<ToolCallback>`、`ToolCallbackProvider` Bean 聚合转换成 MCP 工具规格（javap 实证方法签名）。这意味着你在进程内给 ChatClient 用的 `@Tool` 工具（[教程 00-基础与核心/03-工具调用]），换个 starter 就能同时对外服务——**一套工具实现，进程内消费 + 协议对外复用**，这是 MCP 服务端最大的工程红利。
+教程 01 §4.3 讲过"必须显式声明 `ToolCallbackProvider` Bean，否则 `tools/list` 永远为空"。在 2.0.0 的服务端自动装配里还有一层更深的机制：`ToolCallbackConverterAutoConfiguration.syncTools(...)` 会把**容器里所有** `ToolCallback`、`List<ToolCallback>`、`ToolCallbackProvider` Bean 聚合转换成 MCP 工具规格（javap 实证方法签名）。这意味着你在进程内给 ChatClient 用的 `@Tool` 工具（[教程 00-Agent基础与核心/03-工具调用]），换个 starter 就能同时对外服务——**一套工具实现，进程内消费 + 协议对外复用**，这是 MCP 服务端最大的工程红利。
 
 ```java
 // tools/OrderTools.java —— 与进程内工具同一套写法（Spring AI 2.0.0）
@@ -191,7 +191,7 @@ class McpToolExposureConfig {
 }
 ```
 
-一个治理细节值得点名：`ToolCallbackUtils.isMcpToolCallback(...)`（javap 实证，包级私有）会在聚合时**排除 MCP 客户端拉来的工具**（`SyncMcpToolCallback` 类型）。防的是"工具回环"：A 服务的进程同时是 MCP Client（消费 B 的工具）和 MCP Server（对外暴露），若不排除，B 的工具会被 A 原样转发给 C，工具清单在调用链上层层复制、来源失真——供应链攻击面（[附录 08-Agent安全深度/01-ToolPoisoning攻击]）就是这样被放大的。
+一个治理细节值得点名：`ToolCallbackUtils.isMcpToolCallback(...)`（javap 实证，包级私有）会在聚合时**排除 MCP 客户端拉来的工具**（`SyncMcpToolCallback` 类型）。防的是"工具回环"：A 服务的进程同时是 MCP Client（消费 B 的工具）和 MCP Server（对外暴露），若不排除，B 的工具会被 A 原样转发给 C，工具清单在调用链上层层复制、来源失真——供应链攻击面（[教程 12-Agent安全深度/02-ToolPoisoning攻击]）就是这样被放大的。
 
 ### 2.3 路径 B：`@McpTool` 注解（服务端专用 DSL）
 
@@ -435,7 +435,7 @@ spring:
 
 三个高频误配提前排雷：
 
-1. **`type` 与技术栈不匹配**。`sync`（默认！）的阻塞实现在 EventLoop 上执行会卡死整个响应式应用（WebFlux 铁律见 [教程 01-WebFlux与响应式编程/06-线程模型与调度器]）。本项目 WebFlux 栈必须显式 `type: ASYNC`。教程 01 §4.2 已有此警示，此处从配置键实证角度再次钉死。
+1. **`type` 与技术栈不匹配**。`sync`（默认！）的阻塞实现在 EventLoop 上执行会卡死整个响应式应用（WebFlux 铁律见 [教程 03-WebFlux与响应式编程/06-线程模型与调度器]）。本项目 WebFlux 栈必须显式 `type: ASYNC`。教程 01 §4.2 已有此警示，此处从配置键实证角度再次钉死。
 2. **`spring.ai.mcp.server.stdio=true` 误开在 HTTP 应用上**。自动装配里有 `McpServerStdioDisabledCondition`（类名实证）做条件守卫，但显式配错仍会导致奇怪的装配行为——HTTP 服务保持默认 `false`。
 3. **客户端键与服务端键混淆**。`spring.ai.mcp.client.streamable-http.connections.<name>.url` 是**客户端**连别人的键；服务端被连用的是 `spring.ai.mcp.server.*`。别把客户端连接配置粘进服务端应用。
 
@@ -511,7 +511,7 @@ flowchart TD
     style LIVE fill:#c8e6c9
 ```
 
-Schema 质量不是文风问题而是**模型可用性问题**：`description` 是模型决定何时调用、怎么传参的唯一依据（工具接口设计学详见 [教程 10-调优实战与方法论/03-工具调优上：接口设计学]）。准入清单里必须逐项核对：参数是否都有 `@ToolParam/@McpToolParam` 描述、枚举值是否写全、单位是否标注、返回结构是否声明 `outputSchema`。
+Schema 质量不是文风问题而是**模型可用性问题**：`description` 是模型决定何时调用、怎么传参的唯一依据（工具接口设计学详见 [教程 18-调优实战与方法论/04-工具调优上：接口设计学]）。准入清单里必须逐项核对：参数是否都有 `@ToolParam/@McpToolParam` 描述、枚举值是否写全、单位是否标注、返回结构是否声明 `outputSchema`。
 
 动态注册的准入用代码落地（Spring AI 2.0.0，注入自动装配的 `McpSyncServer`）：
 
@@ -583,9 +583,9 @@ public class ToolAdmissionRegistry {
 
 ### 4.3 鉴权：transport 层挂 OAuth/Token
 
-原则一句话：**鉴权在传输层做，工具层只管业务**。MCP Server 是 HTTP 应用，WebFlux 栈下鉴权挂点就是 `WebFilter` 链——在请求进入 `RouterFunction`（`/mcp` 端点）之前完成身份认证，把身份放进 Reactor Context（WebFlux 铁律：**禁止 ThreadLocal 传上下文**，见 [教程 01-WebFlux与响应式编程/06-线程模型与调度器]），工具执行时从 Exchange 侧取用。
+原则一句话：**鉴权在传输层做，工具层只管业务**。MCP Server 是 HTTP 应用，WebFlux 栈下鉴权挂点就是 `WebFilter` 链——在请求进入 `RouterFunction`（`/mcp` 端点）之前完成身份认证，把身份放进 Reactor Context（WebFlux 铁律：**禁止 ThreadLocal 传上下文**，见 [教程 03-WebFlux与响应式编程/06-线程模型与调度器]），工具执行时从 Exchange 侧取用。
 
-2025-06 规范把 MCP 的授权方案定为 OAuth 2.1（Server 作为资源服务器，`Mcp-Session-Id` 之外再加 `Authorization: Bearer` 头），完整机器身份模型——Agent 以谁的身份调用、客户端凭证模式、Token 生命周期、攻击面——在 [附录 08-Agent安全深度/03-Agent机器身份与OAuth] 已全量展开，此处只给服务端侧的挂载骨架：
+2025-06 规范把 MCP 的授权方案定为 OAuth 2.1（Server 作为资源服务器，`Mcp-Session-Id` 之外再加 `Authorization: Bearer` 头），完整机器身份模型——Agent 以谁的身份调用、客户端凭证模式、Token 生命周期、攻击面——在 [教程 12-Agent安全深度/05-Agent机器身份与OAuth] 已全量展开，此处只给服务端侧的挂载骨架：
 
 ```java
 // auth/McpAuthWebFilter.java —— 概念代码（骨架真实：WebFilter/Reactor Context 为 Spring 真实 API；
@@ -647,16 +647,16 @@ public class McpAuthWebFilter implements WebFilter, Ordered {
 
 先给一个重要的实证结论：**mcp-core 2.0.0 jar 零 Micrometer/Observation 依赖**（`jar tf | grep -i observation` 零命中、pom 无 micrometer 坐标）——即 MCP **服务端侧没有内建观测埋点**。这与客户端侧形成对比：Spring AI 客户端的工具调用观测（`spring.ai.tools.observations.include-content` 等）覆盖的是"你作为 Agent 调别人工具"，不覆盖"你作为 MCP Server 被调"。所以服务端观测必须自建，好在挂点清晰：
 
-- **Span**：自定义 `WebFilter`（复用 §4.3 的那一个，认证+观测同链）在 `/mcp` 请求进入时经 `ObservationRegistry` 开 span（名称建议 `mcp.server.tools/call`，低基数 key-value：工具名、协议、结果状态），从 JSON-RPC 体提取 `method`/工具名；TraceId 传播直接复用 `traceparent` 头的既有链路（[教程 06-TraceId全链路追踪/05-跨服务传播：traceparent穿透WebClient] 的对偶方向），使「Agent → 网关 → 你的 MCP Server → 你的下游」整条链在一个 trace 树里闭合；
-- **指标**：同链计数器/计时器（调用次数、时延分布、错误码分布），基数控制遵守 [教程 05-Observation可观测/07-指标治理：Token计量、SLO与基数熔断]——工具名是天然高基数维度，务必先过 §4.2 的命名规范（枚举化的规范名才能做指标维度）；
-- **内容级审计**：参数与结果的完整记录放审计日志而非指标/正链路 span（内容大、含敏感数据，进 span 会污染存储且触碰 DLP 红线），落库方案见 [教程 04-企业级架构主干/03-工具执行可观测与审计] 与 [教程 04-企业级架构主干/05-历史记录持久化与合规]。
+- **Span**：自定义 `WebFilter`（复用 §4.3 的那一个，认证+观测同链）在 `/mcp` 请求进入时经 `ObservationRegistry` 开 span（名称建议 `mcp.server.tools/call`，低基数 key-value：工具名、协议、结果状态），从 JSON-RPC 体提取 `method`/工具名；TraceId 传播直接复用 `traceparent` 头的既有链路（[教程 14-TraceId全链路追踪/05-跨服务传播：traceparent穿透WebClient] 的对偶方向），使「Agent → 网关 → 你的 MCP Server → 你的下游」整条链在一个 trace 树里闭合；
+- **指标**：同链计数器/计时器（调用次数、时延分布、错误码分布），基数控制遵守 [教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断]——工具名是天然高基数维度，务必先过 §4.2 的命名规范（枚举化的规范名才能做指标维度）；
+- **内容级审计**：参数与结果的完整记录放审计日志而非指标/正链路 span（内容大、含敏感数据，进 span 会污染存储且触碰 DLP 红线），落库方案见 [教程 11-企业级架构主干/04-工具执行可观测与审计] 与 [教程 11-企业级架构主干/06-历史记录持久化与合规]。
 
-组合后的服务端观测视图：WebFilter 链（认证 + 开 span + 计时）→ Exchange 归因（sessionId/getClientInfo 进 span tag 与审计字段）→ 工具执行（业务异常映射 `CallToolResult.isError(true)`，协议层错误不炸连接）→ 审计日志异步落库。整套方案中 Spring 的 `WebFilter`/`ObservationRegistry` 是真实 API，"MCP 请求解析出工具名再建 span"的组合逻辑是本教程给出的概念方案——按铁律声明，落地时按你的 Observation 体系（[教程 05-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]）对齐即可。
+组合后的服务端观测视图：WebFilter 链（认证 + 开 span + 计时）→ Exchange 归因（sessionId/getClientInfo 进 span tag 与审计字段）→ 工具执行（业务异常映射 `CallToolResult.isError(true)`，协议层错误不炸连接）→ 审计日志异步落库。整套方案中 Spring 的 `WebFilter`/`ObservationRegistry` 是真实 API，"MCP 请求解析出工具名再建 span"的组合逻辑是本教程给出的概念方案——按铁律声明，落地时按你的 Observation 体系（[教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]）对齐即可。
 
 
 ## 5. 网关化：多 MCP Server 的统一接入面
 
-单个 Server 的治理到位后，企业马上会遇到下一层问题：工具散在十几个 Server 上，客户端要配十几个连接、鉴权策略各搞一套、审计日志四处散落。**网关化**的答案是把"接入"与"供给"分离——这与本体系反复强调的管控分离（Control Plane 管"谁能用什么"，Data Plane 管"工具怎么执行"）是同一思想的工具域投影（[教程 04-企业级架构主干/00-管控分离架构]）。
+单个 Server 的治理到位后，企业马上会遇到下一层问题：工具散在十几个 Server 上，客户端要配十几个连接、鉴权策略各搞一套、审计日志四处散落。**网关化**的答案是把"接入"与"供给"分离——这与本体系反复强调的管控分离（Control Plane 管"谁能用什么"，Data Plane 管"工具怎么执行"）是同一思想的工具域投影（[教程 11-企业级架构主干/00-管控分离架构]）。
 
 ```mermaid
 flowchart TB
@@ -702,7 +702,7 @@ flowchart TB
 - **聚合（Aggregation）**：网关自身是一个"超级 MCP Server"，向上提供一次握手、一份清单；向下作为 **MCP 客户端**连接 N 个后端 Server（教程 01 §3 的全套客户端机制在此复用），把各自的 `tools/list` 合并。冲突治理用命名空间前缀（`order_`/`risk_`/`ops_` 已在源头规范好，网关只做核对），必要时叠加客户端侧的 `McpToolNamePrefixGenerator` 机制思想做二次兜底。注意防回环：网关聚合来的工具绝不能再被网关自己的 Server 侧转发出去（§2.2 的 `isMcpToolCallback` 排除机制在 SDK 层已挡了一道）。
 - **裁剪（Trimming）**：`tools/list` 响应按调用方身份过滤——外部 Agent 只看到公开工具，运营 Agent 看到运营域全集。裁剪必须在**清单层**做而不是调用层拒绝：清单里不出现的工具，模型根本不知道、也就永远不会调，攻击面从"调用被拒"前移到"根本不可见"。
 - **审计**：网关是全企业工具调用的天然汇聚点，一条审计流覆盖所有后端。字段至少含：agentId/租户、工具名、参数摘要（DLP 脱敏后）、结果状态、耗时、traceId（与 §4.4 的 span 同源）。
-- **限流与配额**：按 Agent/租户两维限流；高危（`destructiveHint=true`）工具单独配额，并可强制升级到 HITL 审批（[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]）。成本维度可把 Token 计量与工具调用归因合并出"每次工具调用的综合成本"（[教程 04-企业级架构主干/07-成本治理与Token计量]）。
+- **限流与配额**：按 Agent/租户两维限流；高危（`destructiveHint=true`）工具单独配额，并可强制升级到 HITL 审批（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]）。成本维度可把 Token 计量与工具调用归因合并出"每次工具调用的综合成本"（[教程 11-企业级架构主干/08-成本治理与Token计量]）。
 
 **原理在此，落地在项目**：本文讲的是"为什么与怎么做"的原理层；把网关从最小 demo 逐迭代演进为双面网关（Client+Server 双身份 → 熔断容错 → 计费市场 → 多集群联邦）的完整工程过程，在 [项目 03-MCP工具网关/00-需求分析与架构设计.md] 及其后续迭代篇中全量展开——该项目的需求分析篇把本文 §4 治理四件套落成了具体的数据模型与迭代规划，其 [项目 03-MCP工具网关/03-自定义MCP服务端.md] 正是本文 §2 路径 A（`@Tool` + Provider）的工程化实现。遇到阻塞时按篇互查。
 
@@ -727,7 +727,7 @@ flowchart TB
 
 ## 7. 总结
 
-本文把 [教程 02-SpringAI核心机制/07-MCP协议] 的服务端侧补成全景，核心结论按"实证—开发—传输—治理—网关"五层收拢：
+本文把 [教程 05-SpringAI核心机制/10-MCP协议] 的服务端侧补成全景，核心结论按"实证—开发—传输—治理—网关"五层收拢：
 
 1. **实证基线**：服务端 starter 本地真实存在（`spring-ai-starter-mcp-server` 走 STDIO、`spring-ai-starter-mcp-server-webflux` 走 HTTP 且自带 `@McpTool` 注解支持）；本地**无** `server-webmvc` 构件；`@McpTool/@McpToolParam` 属性、`McpSyncServer` 方法面、全部服务端配置键均经 javap/元数据实证；mcp-core 2.0.0 无内建观测埋点。
 2. **开发三条路**：`@Tool` + `ToolCallbackProvider`（自动聚合，一套实现进程内+协议双消费，SDK 层防工具回环）；`@McpTool` 注解（协议面专用，天然与进程内工具池隔离）；编程式 Specification Bean 与 `addTool/removeTool/notifyToolsListChanged` 动态治理。
@@ -735,7 +735,7 @@ flowchart TB
 4. **治理四件套**：命名空间与三层版本化；准入（命名/Schema/安全三级卡口 + 注册清单）；鉴权（transport 层 WebFilter + Bearer + Reactor Context，规范依据 OAuth 2.1）；观测（无内建埋点 → WebFilter 链自建 span/指标，内容级审计分离落库）。
 5. **网关化**：聚合/裁剪/审计/限流的统一接入面，裁剪前移到清单层收缩攻击面；工程演进全量落地在 [项目 03-MCP工具网关/00-需求分析与架构设计.md]。
 
-下一步学习建议：动手按 §2 跑通一个 ASYNC + streamable 的最小 Server，再读 [项目 03-MCP工具网关/01-最小Demo搭建.md] 对照工程化差距；想深入鉴权体系读 [附录 08-Agent安全深度/03-Agent机器身份与OAuth]，想深入观测对齐读 [教程 05-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]。
+下一步学习建议：动手按 §2 跑通一个 ASYNC + streamable 的最小 Server，再读 [项目 03-MCP工具网关/01-最小Demo搭建.md] 对照工程化差距；想深入鉴权体系读 [教程 12-Agent安全深度/05-Agent机器身份与OAuth]，想深入观测对齐读 [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]。
 
 ### 合上书自测
 

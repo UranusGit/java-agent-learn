@@ -1,4 +1,4 @@
-# 附录 20：Redis Reactive 技术 — 03-Bitmap、HyperLogLog 与 GEO
+# 教程 06-RedisReactive技术：Redis Reactive 技术 — 03-Bitmap、HyperLogLog 与 GEO
 
 > **定位**：五种基础结构（02 篇）之外的三类"位与估算"结构—— **Bitmap**（一个 bit 存一个布尔，1 亿用户每天签到只占约 12MB）、 **HyperLogLog**（12KB 恒定内存估算上亿基数，标准误差约 0.81%）、 **GEO**（位置存取与半径检索，底层是有序集合）。本篇还有一条比三个结构本身更值钱的暗线： **响应式 API 覆盖不全时怎么办**——`bitCount` 不在模板层，用 `execute(ReactiveRedisCallback)` 逃生口直连底座。 **前置**：[00-总览与环境搭建]、[02-五种数据类型操作]。
 >
@@ -286,7 +286,7 @@ bj -> sh = 1067.3788 km
 
 ## 7. 在 Spring AI Agent 系统里的落点
 
-三个结构在 Agent 系统里各有一岗：Bitmap → 用户每日活跃/已读打点（精确到人、内存极致）；HLL → 大盘独立访客/独立会话量级报表；GEO → 边缘推理节点就近调度（把"门店"换回"节点"就是原生产场景）。逃生口 `execute(callback)` 更是后续 13 篇诊断（INFO/SLOWLOG）的唯一通道。Agent 侧架构 → [教程 02-SpringAI核心机制]、[项目 05-对话机器人平台]。
+三个结构在 Agent 系统里各有一岗：Bitmap → 用户每日活跃/已读打点（精确到人、内存极致）；HLL → 大盘独立访客/独立会话量级报表；GEO → 边缘推理节点就近调度（把"门店"换回"节点"就是原生产场景）。逃生口 `execute(callback)` 更是后续 13 篇诊断（INFO/SLOWLOG）的唯一通道。Agent 侧架构 → [教程 05-SpringAI核心机制]、[项目 05-对话机器人平台]。
 
 ## 8. 回归验证
 
@@ -300,7 +300,7 @@ bj -> sh = 1067.3788 km
 | 6 | GEO 的 Point 顺序、args 与距离/排序 | `Point(经度, 纬度)`；不带 `includeDistance()` 距离恒 0、`sortAscending()` 才按近到远（§4） |
 | 7 | Test03 六个方法全部可跑且输出符合预期 | §2.3 / §3.3 / §4.2 |
 
-**延伸阅读**：五种基础结构与去重 Set → [附录 20/02-五种数据类型操作]；Redis 官方语义 → [HyperLogLog 教程](https://redis.io/docs/latest/develop/data-types/hyperloglogs/) 与 [GEO 教程](https://redis.io/docs/latest/develop/data-types/geospatial/)。
+**延伸阅读**：五种基础结构与去重 Set → [教程 06-RedisReactive技术/02-五种数据类型操作]；Redis 官方语义 → [HyperLogLog 教程](https://redis.io/docs/latest/develop/data-types/hyperloglogs/) 与 [GEO 教程](https://redis.io/docs/latest/develop/data-types/geospatial/)。
 
 
-**想深入？`Mono.zip` 三天并发判连续签到的那行代码，其完整语义（并发对齐/空短路/最慢者）→ [附录 25/03-组合上：zip家族与短路]**。
+**想深入？`Mono.zip` 三天并发判连续签到的那行代码，其完整语义（并发对齐/空短路/最慢者）→ [教程 04-Reactor响应式实操/03-组合上：zip家族与短路]**。

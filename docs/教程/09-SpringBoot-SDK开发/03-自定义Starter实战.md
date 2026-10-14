@@ -1,9 +1,9 @@
-# 附录 23：Spring Boot SDK 开发 — 03-自定义 Starter 实战
+# 教程 09-SpringBoot-SDK开发：Spring Boot SDK 开发 — 03-自定义 Starter 实战
 
 > **定位**：把前两篇的全部零件（imports SPI + 条件注解 + 属性绑定）装配成一个**可编译、可运行、可发布**的最小 starter——`greeter-spring-boot`。走七个步骤：能力库 → Properties → 自动配置类 → SPI 文件 → 双模块打包 → 消费者接入与三态验证 → 发布。每步都带 ✅ 验证命令与**实测预期输出原文**（本篇代码已在本地 Boot 4.1.0 环境完整编译并端到端跑通）。
 >
 > **API 口径**：Spring Boot **4.1.0** + Java 21；本篇所有代码 = 实测样板（compile + 打包 + 运行三重验证）。
-> **前置阅读**：[附录 23/00 §3]（双模块结构）、[附录 23/01 §2]（SPI 文件）、[附录 23/02 §3]（两种 Properties 形态）。
+> **前置阅读**：[教程 09-SpringBoot-SDK开发/00-总览与SDK形态 §3]（双模块结构）、[教程 09-SpringBoot-SDK开发/01-自动配置机制 §2]（SPI 文件）、[教程 09-SpringBoot-SDK开发/02-ConfigurationProperties与配置元数据 §3]（两种 Properties 形态）。
 
 
 ## 项目总览
@@ -62,7 +62,7 @@ public class Greeter {
 
 ## 步骤 2：GreeterProperties——配置契约
 
-> **三问**：①干什么的？——把 `demo.greeter.*` 配置键物化为强类型对象。②为什么此刻？——Greeter 构造需要参数，参数必须可由消费者在 yaml 里控制。③为什么这么写？——setter 形态 + 字段初始化默认值（`@DefaultValue` 只能标构造参数，见 [附录 23/02 §2] 实测警告）。
+> **三问**：①干什么的？——把 `demo.greeter.*` 配置键物化为强类型对象。②为什么此刻？——Greeter 构造需要参数，参数必须可由消费者在 yaml 里控制。③为什么这么写？——setter 形态 + 字段初始化默认值（`@DefaultValue` 只能标构造参数，见 [教程 09-SpringBoot-SDK开发/02-ConfigurationProperties与配置元数据 §2] 实测警告）。
 
 ```java
 // greeter-spring-boot/src/main/java/demo/sdk/GreeterProperties.java
@@ -73,7 +73,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * 配置契约：demo.greeter 前缀下的全部键。
  * 字段初始化 = 默认值（yaml 没配时的回落值）。
- * 加 spring-boot-configuration-processor 后这些 javadoc 会进 IDE 提示（[附录 23/02 §4]）。
+ * 加 spring-boot-configuration-processor 后这些 javadoc 会进 IDE 提示（[教程 09-SpringBoot-SDK开发/02-ConfigurationProperties与配置元数据 §4]）。
  */
 @ConfigurationProperties(prefix = "demo.greeter")
 public class GreeterProperties {
@@ -109,7 +109,7 @@ public class GreeterProperties {
 
 ## 步骤 3：GreeterAutoConfiguration——装配入口
 
-> **三问**：①干什么的？——回答"怎么装"：什么条件下、用什么参数、注册哪个 Bean。②为什么此刻？——能力与契约就绪，只差把它们接进消费者容器。③为什么这么写？——四个注解各司其职（见代码内注释），全部签名已在 [附录 23/01 §3-4] javap 实证。
+> **三问**：①干什么的？——回答"怎么装"：什么条件下、用什么参数、注册哪个 Bean。②为什么此刻？——能力与契约就绪，只差把它们接进消费者容器。③为什么这么写？——四个注解各司其职（见代码内注释），全部签名已在 [教程 09-SpringBoot-SDK开发/01-自动配置机制 §3-4] javap 实证。
 
 ```java
 // greeter-spring-boot/src/main/java/demo/sdk/GreeterAutoConfiguration.java
@@ -150,7 +150,7 @@ public class GreeterAutoConfiguration {
 
 ## 步骤 4：SPI 文件——把配置类"报名"
 
-> **三问**：①干什么的？——告诉 Boot"容器里有一个叫 GreeterAutoConfiguration 的自动配置候选"。②为什么此刻？——配置类写好了，但没报名就永远没人加载（**文件名错一个字 = 静默失效**）。③为什么这么写？——路径与文件名是逐字固定的 SPI 约定（[附录 23/01 §2]）。
+> **三问**：①干什么的？——告诉 Boot"容器里有一个叫 GreeterAutoConfiguration 的自动配置候选"。②为什么此刻？——配置类写好了，但没报名就永远没人加载（**文件名错一个字 = 静默失效**）。③为什么这么写？——路径与文件名是逐字固定的 SPI 约定（[教程 09-SpringBoot-SDK开发/01-自动配置机制 §2]）。
 
 ```text
 # greeter-spring-boot/src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
@@ -200,7 +200,7 @@ jar tf greeter-spring-boot-autoconfigure.jar | grep -E 'class$|imports'
 # META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
 ```
 
-> 生产化拆分：把上面内容拆成 `greeter-spring-boot-autoconfigure` 与 `greeter-spring-boot-starter` 两个模块，后者 pom 只 `dependOn` 前者 + 能力库（[附录 23/00 §3]），消费者坐标指向 starter。
+> 生产化拆分：把上面内容拆成 `greeter-spring-boot-autoconfigure` 与 `greeter-spring-boot-starter` 两个模块，后者 pom 只 `dependOn` 前者 + 能力库（[教程 09-SpringBoot-SDK开发/00-总览与SDK形态 §3]），消费者坐标指向 starter。
 
 ## 步骤 6：消费者接入与三态验证
 
@@ -220,9 +220,9 @@ jar tf greeter-spring-boot-autoconfigure.jar | grep -E 'class$|imports'
 | ② 属性覆盖 | `demo.greeter.uppercase=true` | `BEAN=HELLO, FLEX` | `@ConfigurationProperties` 绑定先于 Bean 创建 |
 | ③ 整体关闭 | `demo.greeter.enabled=false` | `NoSuchBeanDefinitionException: Greeter`（预期失败） | `@ConditionalOnProperty` 拦下整个配置类 |
 
-态②③可加一条属性读取验证：`ctx.getBean(GreeterProperties.class).getRetries()` → 实测 `PROPS=3`（未配置时回落字段默认值，[附录 23/02 §5]）。
+态②③可加一条属性读取验证：`ctx.getBean(GreeterProperties.class).getRetries()` → 实测 `PROPS=3`（未配置时回落字段默认值，[教程 09-SpringBoot-SDK开发/02-ConfigurationProperties与配置元数据 §5]）。
 
-排障指引（Bean 没出来时按序查）：① `jar tf` 看 SPI 文件在不在、`unzip -p` 看类名拼写；② `ConditionEvaluationReport` 看条件评估明细（[附录 23/01 §6]）；③ 确认没有 `spring.boot.enableautoconfiguration=false` 的全局开关残留。
+排障指引（Bean 没出来时按序查）：① `jar tf` 看 SPI 文件在不在、`unzip -p` 看类名拼写；② `ConditionEvaluationReport` 看条件评估明细（[教程 09-SpringBoot-SDK开发/01-自动配置机制 §6]）；③ 确认没有 `spring.boot.enableautoconfiguration=false` 的全局开关残留。
 
 ## 步骤 7：发布与版本纪律
 

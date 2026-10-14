@@ -6,7 +6,7 @@
 >
 > **本篇组织 = 步骤流**：5 个步骤，每步一小段代码（每块 ≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现——授权过滤（步骤 2）、高级能力策略（步骤 3）、代理工具与连接层（步骤 4）互不提前。
 >
-> 「遇到阻塞？→ [教程 02-SpringAI核心机制/07-MCP协议 §Streamable HTTP 与 OAuth]、[附录 05-SpringAI2-API基准 §MCP 真实坐标]、[前沿 04-MCP生态全景 §供应链安全]」
+> 「遇到阻塞？→ [教程 05-SpringAI核心机制/10-MCP协议 §Streamable HTTP 与 OAuth]、[教程 23-SpringAI2-API基准 §MCP 真实坐标]、[前沿 04-MCP生态全景 §供应链安全]」
 
 
 ## 1. 四问
@@ -494,7 +494,7 @@ public class McpClientConnections {
 }
 ```
 
-`demo/demo08/gateway/mcp/GatewayProxyTool.java`（绿地类，整体免标；**API 实证注**：`org.springframework.ai.tool.ToolCallback` 与 `org.springframework.ai.tool.definition.ToolDefinition.builder()` 均为 Spring AI 2.0.0 本地 jar 实证形态，见 [附录 05-SpringAI2-API基准]）：
+`demo/demo08/gateway/mcp/GatewayProxyTool.java`（绿地类，整体免标；**API 实证注**：`org.springframework.ai.tool.ToolCallback` 与 `org.springframework.ai.tool.definition.ToolDefinition.builder()` 均为 Spring AI 2.0.0 本地 jar 实证形态，见 [教程 23-SpringAI2-API基准]）：
 
 ```java
 package demo.demo08.gateway.mcp;
@@ -907,7 +907,7 @@ spring:
         version: 1.0.0
 ```
 
-**连接层整类替换为 MCP SDK 真实形态**（`McpClientConnections` 生产态版；`McpSyncClient`/`CallToolRequest`/`CallToolResult` 为 MCP SDK 2.0.0 本地 jar 实证签名，见 [附录 05-SpringAI2-API基准 §MCP 真实坐标]——starter 为每个 connection 自动创建一个 `McpSyncClient` Bean，`List<McpSyncClient>` 注入即可拿到全部）：
+**连接层整类替换为 MCP SDK 真实形态**（`McpClientConnections` 生产态版；`McpSyncClient`/`CallToolRequest`/`CallToolResult` 为 MCP SDK 2.0.0 本地 jar 实证签名，见 [教程 23-SpringAI2-API基准 §MCP 真实坐标]——starter 为每个 connection 自动创建一个 `McpSyncClient` Bean，`List<McpSyncClient>` 注入即可拿到全部）：
 
 ```java
 package demo.demo08.gateway.mcp;
@@ -952,7 +952,7 @@ public class McpClientConnections {
 }
 ```
 
-**对内 MCP Server 与动态目录接线**：`spring-ai-starter-mcp-server-webflux` 把网关变成 Streamable HTTP 端点（JSON-RPC 2.0 线格式）；`@Tool` 暴露为 MCP 工具必须显式声明 `ToolCallbackProvider` Bean（不存在"自动注册"，附录 05 实证）。`AgentScopedToolProvider.toolsFor(agent)` 的 per-agent 目录挂接点在 MCP Server 的 `tools/list` 解析期——**概念代码边界**：该 Hook 深度因版本而异，若框架不支持"每会话目录"，则由网关自研 Streamable HTTP 端点（协议层），在 `tools/list` 按 mTLS 解析出的 Agent 过滤。**无论哪种接线，Agent 看到的目录永远来自登记库的审查通过版（ADR-308）**；`GatewayProxyTool.call(String)` 的同步契约在生产态成为真实执行面（模型调用线程驱动，允许 block）。
+**对内 MCP Server 与动态目录接线**：`spring-ai-starter-mcp-server-webflux` 把网关变成 Streamable HTTP 端点（JSON-RPC 2.0 线格式）；`@Tool` 暴露为 MCP 工具必须显式声明 `ToolCallbackProvider` Bean（不存在"自动注册"，教程 23-SpringAI2-API基准 实证）。`AgentScopedToolProvider.toolsFor(agent)` 的 per-agent 目录挂接点在 MCP Server 的 `tools/list` 解析期——**概念代码边界**：该 Hook 深度因版本而异，若框架不支持"每会话目录"，则由网关自研 Streamable HTTP 端点（协议层），在 `tools/list` 按 mTLS 解析出的 Agent 过滤。**无论哪种接线，Agent 看到的目录永远来自登记库的审查通过版（ADR-308）**；`GatewayProxyTool.call(String)` 的同步契约在生产态成为真实执行面（模型调用线程驱动，允许 block）。
 
 ### 6.2 OAuth 2.1 资源服务器（对内认证升级）
 

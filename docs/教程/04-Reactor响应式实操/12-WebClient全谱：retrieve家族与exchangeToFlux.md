@@ -1,6 +1,6 @@
-# 附录 25：Reactor 执行模型与响应式实操 — 12-WebClient全谱：retrieve家族与exchangeToFlux
+# 教程 04-Reactor响应式实操：Reactor 执行模型与响应式实操 — 12-WebClient全谱：retrieve家族与exchangeToFlux
 
-> **定位**：学会了响应式语言（00-08 篇），上班第一份工作就是**用它调 HTTP**——WebClient 就是 Spring 全家桶的响应式 HttpClient。这一篇全部来自实战缺口：教程侧已有 `retrieve()` 的**基础规格**（[教程 01-WebFlux与响应式编程/00-WebFlux从零入门 §4]）与 `toEntityFlux` 的实战用法（[教程 02-SpringAI核心机制/06-SSE流式通信 §11]），但 **`retrieve()` 家族的完整重载谱系、`exchangeToFlux()`/`toEntityFlux()` 的完整规格与网关级实战此前没有专篇**——本篇立项。核心分界一句话：`retrieve()` 家族是"**框架替我做主**"（自动抛错、自动选解码器），`exchangeTo*` 是"**响应完全我做主**"（原始 `ClientResponse` 手动分流）。**前置：[附录 25/00-总览与环境搭建]**（底座）；建议先读 [附录 25/02-变换与flatMap三兄弟] §7（三病例——本篇的正解姿势是它的续集）。
+> **定位**：学会了响应式语言（00-08 篇），上班第一份工作就是**用它调 HTTP**——WebClient 就是 Spring 全家桶的响应式 HttpClient。这一篇全部来自实战缺口：教程侧已有 `retrieve()` 的**基础规格**（[教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §4]）与 `toEntityFlux` 的实战用法（[教程 05-SpringAI核心机制/08-SSE流式通信 §11]），但 **`retrieve()` 家族的完整重载谱系、`exchangeToFlux()`/`toEntityFlux()` 的完整规格与网关级实战此前没有专篇**——本篇立项。核心分界一句话：`retrieve()` 家族是"**框架替我做主**"（自动抛错、自动选解码器），`exchangeTo*` 是"**响应完全我做主**"（原始 `ClientResponse` 手动分流）。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**（底座）；建议先读 [教程 04-Reactor响应式实操/02-变换与flatMap三兄弟] §7（三病例——本篇的正解姿势是它的续集）。
 >
 > **API 口径**：spring-webflux **7.0.8** + spring-core 7.0.8（本地仓库 jar javap 实证，`retrieve`/`exchangeToFlux`/`toEntityFlux`/`onStatus`/`bodyValue` 全部实证存在）+ reactor-core 3.8.6 + Java 21。**零外部依赖**——本地伪上游用 JDK 内置 `com.sun.net.httpserver.HttpServer`，不起 Redis 不调真供应商。
 > **demo 形态**：`src/test/java/test/test25/controller/Test12.java`，方法 `test01`-`test08`。**实码锚点**：本篇实验七与你盘上的 `src/main/java/demo/demo05/gateway/service/CredentialService.java#chat()` 逐行同构。
@@ -414,4 +414,4 @@ toEntityFlux = 200 OK，body 流元素数 = 3（以你实测为准——网络�
 4. `exchangeToFlux` 的 lambda 拿到什么？出口处对 body 的两条纪律是什么？
 5. 你盘上的 `CredentialService.chat()` 用的是哪个方法族？还剩哪两处对齐待办？（判据：§5——toEntityFlux 正解；awt 错 import 与 controller 的 Mono.just）
 
-**延伸阅读（可选，非前置）**：字节流的深处（wrap/slice/窥探/透传） → [附录 25/13-DataBuffer与字节流]；错误信号与状态码窗口 → [附录 25/06-错误处理家族] §8；声明式 HTTP（@HttpExchange） → CLAUDE.md「跨包通信一律走声明式 HTTP 接口」条目。
+**延伸阅读（可选，非前置）**：字节流的深处（wrap/slice/窥探/透传） → [教程 04-Reactor响应式实操/13-DataBuffer与字节流：wrap·slice·透传]；错误信号与状态码窗口 → [教程 04-Reactor响应式实操/06-错误处理家族] §8；声明式 HTTP（@HttpExchange） → CLAUDE.md「跨包通信一律走声明式 HTTP 接口」条目。

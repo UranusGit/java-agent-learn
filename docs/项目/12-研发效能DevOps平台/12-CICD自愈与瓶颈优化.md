@@ -6,7 +6,7 @@
 >
 > **本篇组织 = 步骤流**：6 个步骤，每步一小段代码（每块 ≤50 行，整类/绿地类登场块豁免）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现——签名库（步骤 1）、分级策略（步骤 2）、自愈执行（步骤 3）、三源根因（步骤 4）、瓶颈分析（步骤 5）互不提前。
 >
-> 「遇到阻塞？→ [教程 04-企业级架构主干/02-全链路可观测性 §Trace]、[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 §风险分级]、[教程 04-企业级架构主干/10-容错与弹性设计 §熔断]；API 真实性以 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API] 为准」
+> 「遇到阻塞？→ [教程 11-企业级架构主干/03-全链路可观测性 §Trace]、[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §风险分级]、[教程 11-企业级架构主干/11-容错与弹性设计 §熔断]；API 真实性以 [教程 23-SpringAI2-API基准/02-Tool与Observation真实API] 为准」
 
 
 ## 1. 四问
@@ -78,7 +78,7 @@ flowchart TB
     style BUDGET fill:#fff9c4
 ```
 
-**为什么必须有熔断**：自动重试的最大风险是"自愈风暴"——一个真 bug 的测试失败被反复重试，烧光 runner 资源还掩盖问题。同签名连续 3 次自愈失败即熔断转人工，是把"自动"关在笼子里的最后一道闸（[教程 04-企业级架构主干/10-容错与弹性设计 §熔断]）。
+**为什么必须有熔断**：自动重试的最大风险是"自愈风暴"——一个真 bug 的测试失败被反复重试，烧光 runner 资源还掩盖问题。同签名连续 3 次自愈失败即熔断转人工，是把"自动"关在笼子里的最后一道闸（[教程 11-企业级架构主干/11-容错与弹性设计 §熔断]）。
 
 ### 2.3 根因三源关联：签名簇 + 同链路日志 + 代码影响面
 
@@ -1068,7 +1068,7 @@ curl -s "http://localhost:8081/demo12/healing/drill/analyze/9022"
 
 ## 7. 总结
 
-v11 把 CI 侧从"看得见"推进到"治得了、快得起"：`SignatureStats` 建跨构建签名统计（flaky 率/连败计数做证据层，审计与统计同源永不漂移）、`HealingPolicy` 落地动作分级（无代码变更类自动、永久变更类 100% HITL——ADR-733 对 ADR-713 的显式修订而非静默推翻）、`SelfHealingService` 用预算 + 熔断把自动关进笼子（人工动作上抛 04 篇既有审批通道，零平行体系）、`TraceCorrelator` 消费 v4 就存了的 `traceId` 做聚类/图谱三源根因关联、`BottleneckAnalyzer` 用关键路径测量驱动优化建议（LLM 只表述不发明数字）。**零新增 Maven 依赖**；全部 API 对齐 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API]。
+v11 把 CI 侧从"看得见"推进到"治得了、快得起"：`SignatureStats` 建跨构建签名统计（flaky 率/连败计数做证据层，审计与统计同源永不漂移）、`HealingPolicy` 落地动作分级（无代码变更类自动、永久变更类 100% HITL——ADR-733 对 ADR-713 的显式修订而非静默推翻）、`SelfHealingService` 用预算 + 熔断把自动关进笼子（人工动作上抛 04 篇既有审批通道，零平行体系）、`TraceCorrelator` 消费 v4 就存了的 `traceId` 做聚类/图谱三源根因关联、`BottleneckAnalyzer` 用关键路径测量驱动优化建议（LLM 只表述不发明数字）。**零新增 Maven 依赖**；全部 API 对齐 [教程 23-SpringAI2-API基准/02-Tool与Observation真实API]。
 
 > 本节核对（一句话）：总结中五组件（SignatureStats、HealingPolicy、SelfHealingService、TraceCorrelator、BottleneckAnalyzer）分别对应步骤 1-5；"ADR-733 显式修订 713"与 §2.1/§5 ADR 一致，与正文口径一致即 PASS。
 

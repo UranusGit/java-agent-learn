@@ -2,8 +2,8 @@
 
 > **定位**：把项目 03 从 00 到 07 的全部架构决策收束成**决策资产总集**——23 条 ADR（03-00 ~ 03-20，另含 03-07a/03-16a 两条形态变体），每条含决策上下文 / 备选方案 / 取舍理由 / 后果与可回滚性。这是网关项目的"Institutional Memory"：三个月后的新人改架构时，能知道"当时为什么这么定"、哪些决策还活着、哪些已被实证推翻。**本文不引入新功能，只做决策的体系化沉淀与复盘**。
 >
-> 「遇到阻塞？→ [附录 07-架构决策方法论/00-ADR架构决策记录]（ADR 通用方法论与模板）」
-> **铁律 0**：涉及 MCP / Spring AI API 的决策均以 [scripts/api-baseline-spring-ai-2.0.0.md] 与本地 jar javap 实证为准（MCP 基准详见 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标]）。
+> 「遇到阻塞？→ [教程 21-架构决策与工程方法论/00-ADR架构决策记录]（ADR 通用方法论与模板）」
+> **铁律 0**：涉及 MCP / Spring AI API 的决策均以 [scripts/api-baseline-spring-ai-2.0.0.md] 与本地 jar javap 实证为准（MCP 基准详见 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标]）。
 > **落地形态备注（读全部 ADR 前必读）**：本项目实践采用**单工程学习态**（[00-需求分析与架构设计 §6.2]）——凡 ADR 中出现"独立部署/独立服务/多集群"的语境，学习态落地时对应 `demo.demo03` 下的**包级模块**（启动类 `ApplicationDemo03`、单应用、端口 8081、单 profile `demo03`，配置两段式 `application.yaml` + `application-demo03.yaml`）。包内传统分层 `controller/`（`@RestController` 类一律 `XxxController`，REST 统一前缀 `/demo03/**`）+ `service/`（router/registry/pool/auth/audit/tool/market/federation 子域包，**单实现直接写真实业务类，零 interface+impl**）+ `config/`。**学习态 = 内存 / 进程内 / 教学替身先行**：审计与元数据内存 record + 结构化日志行、容错进程内自研熔断、OAuth 用教学代码并标注「需引入依赖后 javap 实证」；**生产态 = 真实组件**（JPA + PostgreSQL、Resilience4j 2.2.0、spring-security OAuth2 资源服务器——均标注「需在 pom.xml 添加依赖」，完整片段在各篇生产态小节）。ADR 的决策逻辑（上下文/备选/取舍）在两种形态下完全一致，差异只在物理承载。每条 ADR 详解不再逐条重复此备注，仅在该条决策**直接涉及重依赖**时补一句两态对照。
 >
 > **2026-09-06 修订记录（对齐 01 篇 javap 实证与全项目步骤流整改）**：
@@ -143,7 +143,7 @@ timeline
 ### ADR 03-01：传输协议选 Streamable HTTP（废弃 HTTP+SSE）
 
 - **上下文**：自建 Server 的传输选型决定客户端接入方式；旧 HTTP+SSE 双端点已被 2025-03+ 规范废弃。
-- **备选方案**：A. HTTP+SSE（旧稿大量示例使用）——❌ 技术债且违背现行标准；B. Streamable HTTP 单端点（POST + mixin 流式响应）——✅ 现行标准（[附录 05-SpringAI2-API基准/01-MCP真实API与坐标 §4]）。
+- **备选方案**：A. HTTP+SSE（旧稿大量示例使用）——❌ 技术债且违背现行标准；B. Streamable HTTP 单端点（POST + mixin 流式响应）——✅ 现行标准（[教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §4]）。
 - **决策与取舍**：B——远程统一 Streamable HTTP；本地 stdio Server 保留（01/02 篇客户端走 stdio 连本地进程，与远程通道互不影响）。代价：下游 Server 必须支持现行协议，不支持的暂时经适配层桥接。
 - **后果与可回滚性**：连接配置按 Server 粒度切换（`application-demo03.yaml` 的 MCP 连接段），任一侧可单独回退，不牵连其他 Server。
 

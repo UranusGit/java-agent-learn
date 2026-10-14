@@ -2,7 +2,7 @@
 
 > **定位**：你要的第三层——**展示到前端**。这一关把 03 关的事件收集升级为**实时推送**：`AgentEventCollector` 写入时同步发到 Sinks（进程内广播），新增 SSE 端点 `/demo01/observe/stream`，前端（React）订阅后渲染成"Agent 执行时间线"。工业价值：运维大屏上，工程师实时看到巡检 Agent 正在查哪台设备、等哪个 LLM 响应。
 >
-> **前置阅读**：[教程 00-基础与核心/03-工具调用]、[教程 02-SpringAI核心机制/06-SSE流式通信]、[教程 03-React前端与AgenticUI/02-React与SSE流式UI]。
+> **前置阅读**：[教程 00-Agent基础与核心/03-工具调用]、[教程 05-SpringAI核心机制/08-SSE流式通信]、[教程 10-React前端与AgenticUI/02-React与SSE流式UI]。
 
 
 ## 5.1 架构：从"拉"到"推"的最小改动
@@ -22,7 +22,7 @@ graph LR
 
 设计决策：
 
-- **`replay().limit(N)` 而非 `multicast()`**：新订阅者先收到最近 N 条（进页面即可见"刚发生过什么"），之后实时推。工控大屏断线重连（EventSource 自动重连）后不丢上下文——呼应 [教程 04-企业级架构主干/04-多页面流式响应与会话管理] 的断线重连主题。
+- **`replay().limit(N)` 而非 `multicast()`**：新订阅者先收到最近 N 条（进页面即可见"刚发生过什么"），之后实时推。工控大屏断线重连（EventSource 自动重连）后不丢上下文——呼应 [教程 11-企业级架构主干/05-多页面流式响应与会话管理] 的断线重连主题。
 - **buffer 保留不删**：SSE 是"看"，buffer 是"查/审计"——两种消费形态并存，别为了推把存砍了。
 
 一条完整的订阅-推送-重连时序（回放分支 + 实时循环 + 断线重连分支，对应 5.5 测试的步骤 1/3/4）：
@@ -225,7 +225,7 @@ export default function ObserveTimeline() {
 }
 ```
 
-> 「React 工程化与 SSE UI 细节 → [教程 01-WebFlux与响应式编程/05-WebFlux进阶实战 §工程化]、[教程 03-React前端与AgenticUI/02-React与SSE流式UI]」
+> 「React 工程化与 SSE UI 细节 → [教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §工程化]、[教程 10-React前端与AgenticUI/02-React与SSE流式UI]」
 
 ## 5.5 测试：Postman 原生支持 SSE
 
@@ -255,7 +255,7 @@ curl 等价：`curl -N "http://localhost:8081/demo01/observe/stream"`（`-N` 关
 - `replay().limit(N)` 兼顾实时与断线重连；`tryEmitNext` 的串行化前提要清楚；
 - 观测数据出前端前的合规链路：Filter 脱敏 → Handler 抽取 → SSE 推送，层层收口。
 
-**下一关**：把所有观测用 traceId 串成一条跨阶段链路。→ [教程 05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]
+**下一关**：把所有观测用 traceId 串成一条跨阶段链路。→ [教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]
 
 ## 5.8 适用场景与不适用场景
 
@@ -295,4 +295,4 @@ curl 等价：`curl -N "http://localhost:8081/demo01/observe/stream"`（`-N` 关
 4. 前端 `addEventListener("agent-event", ...)` 是靠 SSE 帧里哪个字段对上的？`produces = "text/event-stream"` 删掉会怎样？
 5. "实时看"与"事后查"双受众为什么要求 sink 与 buffer 并存？只留 sink，审计时损失了什么？
 
-**下一篇**：[教程 05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]——把所有观测用 traceId 串成一条跨阶段链路。
+**下一篇**：[教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]——把所有观测用 traceId 串成一条跨阶段链路。

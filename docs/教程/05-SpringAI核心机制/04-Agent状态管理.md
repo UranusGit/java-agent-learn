@@ -256,7 +256,7 @@ public class SessionController {
 | `clear` | `void clear(String conversationId)` | 清空会话（§3.4 过期清理用） |
 | 常量 | `String CONVERSATION_ID` | Advisor 参数键，会话号的标准传入通道 |
 
-窗口门面 `MessageWindowChatMemory` 的 Builder 只有三个方法（`chatMemoryRepository(ChatMemoryRepository)` / `maxMessages(int)` / `build()`），全量签名与窗口行为详见 [教程 02-SpringAI核心机制/03-ChatMemory持久化与工业级记忆存储 §2]。
+窗口门面 `MessageWindowChatMemory` 的 Builder 只有三个方法（`chatMemoryRepository(ChatMemoryRepository)` / `maxMessages(int)` / `build()`），全量签名与窗口行为详见 [教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储 §2]。
 
 ### 3.3 会话恢复
 
@@ -287,7 +287,7 @@ public String resumeSession(
 | `advisors` | `AdvisorSpec advisors(Advisor... advisors)` | 在本次请求上嵌套补充 Advisor |
 | `advisors` | `AdvisorSpec advisors(List<Advisor> advisors)` | 同上，List 形态 |
 
-参数的去向：写入的键值对进入 `ChatClientRequest.context()`，链上 Advisor 用 `request.context().get(key)` 读回。`CONVERSATION_ID` 是记忆 Advisor 的**必传键**——不给会话号，记忆注入无从寻址。Advisor 挂载层级与执行机制本体见 [教程 02-SpringAI核心机制/01-Advisor链与拦截器 §2]。
+参数的去向：写入的键值对进入 `ChatClientRequest.context()`，链上 Advisor 用 `request.context().get(key)` 读回。`CONVERSATION_ID` 是记忆 Advisor 的**必传键**——不给会话号，记忆注入无从寻址。Advisor 挂载层级与执行机制本体见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2]。
 
 ### 3.4 会话过期与清理
 
@@ -348,7 +348,7 @@ graph TB
 模型的上下文窗口是有限的（DeepSeek 通常 64K-128K Token）。必须合理分配 Token 预算：
 
 ```java
-// ⚠ 修正: TokenBudgetAdvisor 不是 Spring AI 内置组件（附录 05-SpringAI2-API基准/00-Advisor与ChatMemory）——
+// ⚠ 修正: TokenBudgetAdvisor 不是 Spring AI 内置组件（教程 23-SpringAI2-API基准/00-Advisor与ChatMemory）——
 // 上下文预算需自研实现 CallAdvisor/StreamAdvisor（在 adviseCall 里按 Token 预算压缩 prompt 消息）
 @Bean
 ChatClient chatClient(ChatClient.Builder builder, ChatMemory chatMemory) {
@@ -364,13 +364,13 @@ ChatClient chatClient(ChatClient.Builder builder, ChatMemory chatMemory) {
 }
 
 // 自研 Token 预算 Advisor（真实实现要点: 在 adviseCall 中调用 chain 前，
-// 按 tokenBudget 裁剪/压缩 request.prompt().getInstructions()，见附录 05-SpringAI2-API基准）
+// 按 tokenBudget 裁剪/压缩 request.prompt().getInstructions()，见教程 23-SpringAI2-API基准）
 class TokenBudgetAdvisor implements CallAdvisor {
     private final int tokenBudget;
     TokenBudgetAdvisor(int budget) { this.tokenBudget = budget; }
     @Override
     public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
-        // trimMessagesToBudget(request, tokenBudget);   // 实现见教程 04-企业级架构主干/00-管控分离架构 §上下文压缩
+        // trimMessagesToBudget(request, tokenBudget);   // 实现见教程 11-企业级架构主干/00-管控分离架构 §上下文压缩
         return chain.nextCall(request);
     }
     @Override
@@ -417,7 +417,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 // Spring AI 2.0.0 — 上下文压缩 Advisor（正确签名：adviseCall(ChatClientRequest, CallAdvisorChain)）
-// 字段级修改采用 request.mutate().prompt(...) 的不可变派生（附录 05 基准 §1.2；
+// 字段级修改采用 request.mutate().prompt(...) 的不可变派生（教程 23-SpringAI2-API基准 基准 §1.2；
 // ChatClientRequest 是 record(prompt, context)，没有 messages()/builder().from()）
 @Component
 public class ContextCompressionAdvisor implements CallAdvisor {
@@ -475,7 +475,7 @@ public class ContextCompressionAdvisor implements CallAdvisor {
 }
 ```
 
-> 两个实现要点：① `summarizeMessages` 在 Advisor 内又发起一次 LLM 调用——**压缩本身有成本与延迟**，只在超阈值时触发，且摘要客户端建议走便宜模型；② 该 Advisor 要排在记忆 Advisor **之后**（先生效记忆窗口、再压缩剩余消息），顺序控制见 [教程 02-SpringAI核心机制/01-Advisor链与拦截器]。
+> 两个实现要点：① `summarizeMessages` 在 Advisor 内又发起一次 LLM 调用——**压缩本身有成本与延迟**，只在超阈值时触发，且摘要客户端建议走便宜模型；② 该 Advisor 要排在记忆 Advisor **之后**（先生效记忆窗口、再压缩剩余消息），顺序控制见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器]。
 
 
 ## 5. Spring AI 中的状态管理实现
@@ -516,7 +516,7 @@ public class AgentStateConfig {
     // Spring AI 2.0.0 — 完整的 Agent 状态管理配置
     // 官方仓库仅 InMemory（javap 实证，org.springframework.ai.chat.memory.InMemoryChatMemoryRepository，
     // 直接 new 构造即可，不必依赖 Bean 注入）；JDBC 持久化由 starter spring-ai-starter-model-chat-memory
-    // 提供（本地未实证其仓库类坐标，勿写死 import，引入 starter 后按导出类型注入，见附录 05-SpringAI2-API基准/00-Advisor与ChatMemory）
+    // 提供（本地未实证其仓库类坐标，勿写死 import，引入 starter 后按导出类型注入，见教程 23-SpringAI2-API基准/00-Advisor与ChatMemory）
     @Bean
     ChatMemory chatMemory() {
         return MessageWindowChatMemory.builder()
@@ -626,7 +626,7 @@ if (!sessionStore.isOwnedBy(conversationId, userId)) {
 // （前缀构造天然把 userId 编进键里——注意拼接顺序必须让 userId 参与最终键，不能是纯 sessionId）
 ```
 
-配套纪律：会话列表接口只返回本人会话（列表页不泄露他人 conversationId）；会话 ID 用不可预测值（UUID）而非自增（防遍历）；越权访问记审计事件。多租户体系下的完整隔离（租户/用户/会话三级）见 [教程 04-企业级架构主干/06-多租户隔离与资源治理]。
+配套纪律：会话列表接口只返回本人会话（列表页不泄露他人 conversationId）；会话 ID 用不可预测值（UUID）而非自增（防遍历）；越权访问记审计事件。多租户体系下的完整隔离（租户/用户/会话三级）见 [教程 11-企业级架构主干/07-多租户隔离与资源治理]。
 
 ### 5.4 Advisor 上下文传递
 
@@ -700,7 +700,7 @@ import org.springframework.ai.chat.client.advisor.api.StreamAdvisor;
 import org.springframework.ai.chat.client.advisor.api.StreamAdvisorChain;
 import reactor.core.publisher.Flux;
 
-// Spring AI 2.0.0 — Reactor Context 传递 userId（基准模板见附录 05 基准 §1.2）
+// Spring AI 2.0.0 — Reactor Context 传递 userId（基准模板见教程 23-SpringAI2-API基准 基准 §1.2）
 // ① Controller 入口：把请求元数据写入 Context（contextWrite 自下而上传播）
 @PostMapping("/agent/chat")
 public Flux<String> chat(@RequestHeader("X-User-Id") String userId,
@@ -735,7 +735,7 @@ public class UserContextStreamAdvisor implements StreamAdvisor {
 }
 ```
 
-三条纪律（WebFlux 上下文传递铁律的落地）：① `contextWrite` 只影响**上游**（订阅方向），所以写在链的最末端才能被整条链读到；② 取值用 `deferContextual`/`transformDeferredContextual`，不能在组装期读 Context（那时还没订阅）；③ `call()` 同步调用链没有 Reactor Context 可用，请求元数据走 `.advisors(param)` 显式传——两套机制按调用模式选，别在同步路径上硬套 Context。完整原理见 [教程 01-WebFlux与响应式编程/01-Reactor核心]。
+三条纪律（WebFlux 上下文传递铁律的落地）：① `contextWrite` 只影响**上游**（订阅方向），所以写在链的最末端才能被整条链读到；② 取值用 `deferContextual`/`transformDeferredContextual`，不能在组装期读 Context（那时还没订阅）；③ `call()` 同步调用链没有 Reactor Context 可用，请求元数据走 `.advisors(param)` 显式传——两套机制按调用模式选，别在同步路径上硬套 Context。完整原理见 [教程 03-WebFlux与响应式编程/01-Reactor核心]。
 
 
 ## 6. 长任务的状态持久化
@@ -880,9 +880,9 @@ public String continueTask(String conversationId, String taskId, String userMess
 }
 ```
 
-**双通道记忆的分工**由此定型：ChatMemory 管"对话怎么说的"（语气、指代、用户偏好），任务表管"事情做到哪了"（步骤、产物、状态机）。中间结果注入 Prompt 是这两个通道的汇合点——也是 [教程 08-架构师进阶/00-上下文工程] 五层拼接策略中"记忆摘要层"的具体实现之一。
+**双通道记忆的分工**由此定型：ChatMemory 管"对话怎么说的"（语气、指代、用户偏好），任务表管"事情做到哪了"（步骤、产物、状态机）。中间结果注入 Prompt 是这两个通道的汇合点——也是 [教程 15-架构师进阶/00-上下文工程] 五层拼接策略中"记忆摘要层"的具体实现之一。
 
-> **遇到阻塞？→ [教程 08-架构师进阶/06-长任务持久化与中断恢复]**：长任务的完整持久化方案——检查点机制、故障恢复、幂等设计。
+> **遇到阻塞？→ [教程 15-架构师进阶/14-长任务持久化与中断恢复]**：长任务的完整持久化方案——检查点机制、故障恢复、幂等设计。
 
 
 ## 7. 并发与集群：状态管理的三个一致性坑
@@ -909,8 +909,8 @@ flowchart TB
     style EXEC fill:#c8e6c9
 ```
 
-- **会话级串行化（方案 A，体验优先）**：同一 conversationId 的请求排队执行（单机用 `ConcurrentHashMap<String, ReentrantLock>` 或 Reactor 的按 key 分组；分布式用 Redis 锁）。适合对话场景——反正同一会话同时说两句话本来就不合常理，[教程 01-WebFlux与响应式编程/00-WebFlux从零入门 §10.5] 的"同会话最多一条活动流"是同一策略在流式侧的形态。
-- **乐观锁（方案 B，吞吐优先）**：ChatMemory 记录带版本号，写入时校验"读时的版本 == 现在的版本"，不匹配则重读重试。官方 JDBC 仓库不内置版本列——自研 `ChatMemoryRepository` 时补上（写记忆用 `ChatMemoryRepository` 真实签名，见 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory]）。
+- **会话级串行化（方案 A，体验优先）**：同一 conversationId 的请求排队执行（单机用 `ConcurrentHashMap<String, ReentrantLock>` 或 Reactor 的按 key 分组；分布式用 Redis 锁）。适合对话场景——反正同一会话同时说两句话本来就不合常理，[教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §10.5] 的"同会话最多一条活动流"是同一策略在流式侧的形态。
+- **乐观锁（方案 B，吞吐优先）**：ChatMemory 记录带版本号，写入时校验"读时的版本 == 现在的版本"，不匹配则重读重试。官方 JDBC 仓库不内置版本列——自研 `ChatMemoryRepository` 时补上（写记忆用 `ChatMemoryRepository` 真实签名，见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]）。
 - **兜底原则**：消息追加用 INSERT 而非整段覆盖——append-only 让竞态的代价从"丢消息"降为"乱序"，后者可按时间戳重排。
 
 ### 7.2 @Scheduled 的多实例重复执行
@@ -930,7 +930,7 @@ flowchart TB
 用官方 `InMemoryChatMemoryRepository` 时，每个实例各存各的——请求落到实例 A 写的消息，路由到实例 B 就读不到，Agent"间歇性失忆"。多实例部署的记忆一致性只有两条正路：
 
 - **共享存储（首选）**：JDBC 仓库（由 starter `spring-ai-starter-model-chat-memory` 提供，本地未实证其仓库类坐标，勿硬写 import）指向同一个数据库——写谁都能读。代价是每轮调用都有读库延迟，可用会话粘性路由（同一会话固定路由到同一实例）+ 读缓存缓解，但缓存要处理失效（§7.1 的版本号可复用）。
-- **自研 Redis 仓库**：官方没有 Redis 实现（虚构的 `RedisChatMemoryRepository` 不存在）——需要时自己 `implements ChatMemoryRepository`，WebFlux 栈用 `ReactiveRedisTemplate`，参考 [教程 08-架构师进阶/05-高级记忆架构]。
+- **自研 Redis 仓库**：官方没有 Redis 实现（虚构的 `RedisChatMemoryRepository` 不存在）——需要时自己 `implements ChatMemoryRepository`，WebFlux 栈用 `ReactiveRedisTemplate`，参考 [教程 15-架构师进阶/13-高级记忆架构]。
 
 粘性路由只是优化手段不是正确性手段：实例缩容/发布时路由重分配，没有共享存储照样丢记忆。**一致性靠共享存储保证，性能靠粘性路由优化**，别把两者混为一谈。
 
@@ -981,11 +981,11 @@ flowchart TB
 **下一篇**：[04-结构化输出](04-结构化输出.md) — entity() 映射、BeanOutputConverter 原理与 Schema 治理。
 
 
-> **想深入？→ [教程 00-基础与核心/04-记忆与会话管理]**：ChatMemory API 的完整使用细节和持久化方案。
-> **遇到阻塞？→ [教程 08-架构师进阶/06-长任务持久化与中断恢复]**：检查点恢复、幂等设计、故障转移的完整方案。
-> **想深入？→ [教程 02-SpringAI核心机制/01-Advisor链与拦截器]**：Advisor 链的执行机制和自定义 Advisor 的完整实现。
-> **想深入？→ [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory]**：Advisor 与 ChatMemory 的全部真实签名与虚构 API 对照。
-> **想深入？→ [教程 01-WebFlux与响应式编程/01-Reactor核心]**：Reactor Context 的传播原理（contextWrite/deferContextual）。
+> **想深入？→ [教程 00-Agent基础与核心/04-记忆与会话管理]**：ChatMemory API 的完整使用细节和持久化方案。
+> **遇到阻塞？→ [教程 15-架构师进阶/14-长任务持久化与中断恢复]**：检查点恢复、幂等设计、故障转移的完整方案。
+> **想深入？→ [教程 05-SpringAI核心机制/02-Advisor链与拦截器]**：Advisor 链的执行机制和自定义 Advisor 的完整实现。
+> **想深入？→ [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]**：Advisor 与 ChatMemory 的全部真实签名与虚构 API 对照。
+> **想深入？→ [教程 03-WebFlux与响应式编程/01-Reactor核心]**：Reactor Context 的传播原理（contextWrite/deferContextual）。
 > **想深入？→ [教程 07-Kafka事件骨干/04-日志存储与高可用复制]**：事件溯源日志的保留/压实策略——压实主题如何充当"每会话最新快照"的物化载体。
 
-> **想深入？→ [附录 14-开源代码深度分析/01-codex-harness/00-总体架构与会话Actor]**：单写者 Actor + 版本号快照的会话状态管理参考实现。
+> **想深入？→ [教程 24-开源代码深度分析/01-codex-harness/00-总体架构与会话Actor]**：单写者 Actor + 版本号快照的会话状态管理参考实现。

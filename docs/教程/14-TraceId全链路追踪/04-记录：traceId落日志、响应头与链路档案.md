@@ -4,7 +4,7 @@
 >
 > **读者画像**：完成 00-03 关，要把自己练手的 trace 能力变成"可查、可审计、可交差"的记录体系。
 >
-> **前置阅读**：[教程 00-基础与核心/03-工具调用]。
+> **前置阅读**：[教程 00-Agent基础与核心/03-工具调用]。
 
 
 ## 4.1 通道一：traceId 回写响应头
@@ -57,7 +57,7 @@ curl -si -X POST "http://localhost:8080/chat" \
 # 预期响应头：X-Trace-Id: 64f8a1c2...
 ```
 
-> 为什么用 `transformDeferred` + `deferContextual`：WebFlux 中 header 写入发生在响应组装时，直接在 filter 开头读 span 可能拿到 null（尚未进入订阅上下文）；挂到 Reactor Context 的自动传播链上读才稳定（[教程 01-WebFlux与响应式编程/00-WebFlux从零入门] 的订阅时机问题）。
+> 为什么用 `transformDeferred` + `deferContextual`：WebFlux 中 header 写入发生在响应组装时，直接在 filter 开头读 span 可能拿到 null（尚未进入订阅上下文）；挂到 Reactor Context 的自动传播链上读才稳定（[教程 03-WebFlux与响应式编程/00-WebFlux从零入门] 的订阅时机问题）。
 
 ## 4.2 通道二：结构化日志（给机器看）
 
@@ -105,7 +105,7 @@ logging:
 
 ## 4.3 通道三：链路档案落库（审计视角）
 
-APM（Zipkin 等）存 span，但 Agent 系统还需要一份**业务审计档案**：谁、哪个租户、问了什么、调了什么工具、耗时、traceId。这是"对话回放/合规留存"（[教程 04-企业级架构主干/05-历史记录持久化与合规]）的存储侧基础。
+APM（Zipkin 等）存 span，但 Agent 系统还需要一份**业务审计档案**：谁、哪个租户、问了什么、调了什么工具、耗时、traceId。这是"对话回放/合规留存"（[教程 11-企业级架构主干/06-历史记录持久化与合规]）的存储侧基础。
 
 > **需在 pom.xml 中添加依赖**（若尚无；由你决定版本管理方式）：
 > spring-boot-starter-data-redis（Reactive）或 JDBC 二选一——本文用内存版演示接口，标注替换点，零额外安装。
@@ -240,8 +240,8 @@ graph LR
 | 维度 | 建议 | 理由 |
 |------|------|------|
 | 日志留存 | 7~30 天 | 体积大，事故窗口外价值衰减 |
-| 链路档案留存 | 90 天~1 年 | 审计/合规追溯窗口（金融类更长，见 [附录 12-AI治理与合规]） |
-| 档案内容 | 入参**摘要**非全文 | prompt 可能含 PII；全文留存需脱敏管道（[教程 05-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏] 脱敏 Filter 同思路） |
+| 链路档案留存 | 90 天~1 年 | 审计/合规追溯窗口（金融类更长，见 [教程 19-AI治理与合规]） |
+| 档案内容 | 入参**摘要**非全文 | prompt 可能含 PII；全文留存需脱敏管道（[教程 13-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏] 脱敏 Filter 同思路） |
 | 采样与全量 | span 采样、档案全量 | 档案轻量（一条一记录），span 重（一次几十条），分级留存是成本治理（07 关展开） |
 
 适用场景：所有要"事后可查"的生产系统；尤其是对话类 Agent（回放争议交互）与工具类 Agent（操作审计）。
@@ -262,7 +262,7 @@ graph LR
 | KV 结构化日志 | 控制台格式 |
 | /archive/list 查询 | 按 traceId 命中 |
 
-下一关 [教程 06-TraceId全链路追踪/05-跨服务传播：traceparent穿透WebClient]：**跨服务传播**——traceId + Baggage 如何坐上 `traceparent` 头穿过 WebClient 调用的下游服务，两服务拼接同一棵树；这是 07 关微服务架构的直接前置。
+下一关 [教程 14-TraceId全链路追踪/05-跨服务传播：traceparent穿透WebClient]：**跨服务传播**——traceId + Baggage 如何坐上 `traceparent` 头穿过 WebClient 调用的下游服务，两服务拼接同一棵树；这是 07 关微服务架构的直接前置。
 
 ### 合上书自测
 

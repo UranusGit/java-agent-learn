@@ -89,7 +89,7 @@ public interface StreamAdvisor extends Advisor {
 }
 ```
 
-> **真实 API 基准**：完整对照表与常见错误形态见 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory]——本体系所有 Advisor 代码以该基准为准。**短路**的实现是"不调用 `chain.nextCall()` 直接返回"；执行顺序由 Spring 的 `@Order` / `getOrder()` 控制（越小越先执行）。
+> **真实 API 基准**：完整对照表与常见错误形态见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]——本体系所有 Advisor 代码以该基准为准。**短路**的实现是"不调用 `chain.nextCall()` 直接返回"；执行顺序由 Spring 的 `@Order` / `getOrder()` 控制（越小越先执行）。
 
 接口族还差三块拼图（javap 实证），补齐后才算看全 2.0.0 的 Advisor 体系。
 
@@ -321,7 +321,7 @@ public class LoggingAdvisor implements CallAdvisor {
 
 - **误区一：`defaultAdvisors(...)` 里的书写顺序 = 执行顺序**。不是——链按 `getOrder()` 排序执行，与传参顺序无关（§6.1 的组合示例刻意按 Order 排列只为可读）。两个 Advisor 的 Order 相同时次序不保证，需要稳定先后就给不同的 Order。
 - **误区二：短路只影响本 Advisor**。短路（不调 `chain.nextCall()` 直接返回）会把洋葱从中剪断——排在被短路 Advisor **内层**的所有 Advisor 的前置与后置逻辑都不会执行。因此"必须收尾"的逻辑（审计落库、指标上报）应放外层（小 Order），而不是指望内层 Advisor 的后置段总能跑到。
-- **误区三：从旧博客抄 1.x 签名**。`adviseRequest`、`chain.next()`、`AdvisedRequest`、单参 `before(...)`/`after(...)` 都是 1.x 形态，2.0.0 编译不过；2.0 的责任链调用点是 `chain.nextCall(...)`/`chain.nextStream(...)`，before/after（BaseAdvisor 路线）是双参。§2.1 与 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory] 是核对基准。
+- **误区三：从旧博客抄 1.x 签名**。`adviseRequest`、`chain.next()`、`AdvisedRequest`、单参 `before(...)`/`after(...)` 都是 1.x 形态，2.0.0 编译不过；2.0 的责任链调用点是 `chain.nextCall(...)`/`chain.nextStream(...)`，before/after（BaseAdvisor 路线）是双参。§2.1 与 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory] 是核对基准。
 
 
 ## 4. 内置 Advisor 全览
@@ -336,8 +336,8 @@ Spring AI 2.0 提供了丰富的内置 Advisor，覆盖最常见的横切关注�
 | `ToolCallingAdvisor` | 自动工具调用循环 | 注册工具后自动插入 |
 | `QuestionAnswerAdvisor` | RAG 检索增强 | 基于用户问题检索文档并注入 |
 | `SafeGuardAdvisor` | 内容安全过滤 | 内置敏感词拦截（见 §4.4），可能短路调用 |
-| `PromptChatMemoryAdvisor`（1.x，已移除） | ~~紧凑式记忆注入~~ | 2.0.0 起删除，官方仅保留 `MessageChatMemoryAdvisor`；历史压缩需自研（见 [教程 08-架构师进阶/05-高级记忆架构]） |
-| Token 预算（自研） | Token 预算控制 | 非内置——需自研实现 CallAdvisor 裁剪（见附录 05-SpringAI2-API基准/00-Advisor与ChatMemory） |
+| `PromptChatMemoryAdvisor`（1.x，已移除） | ~~紧凑式记忆注入~~ | 2.0.0 起删除，官方仅保留 `MessageChatMemoryAdvisor`；历史压缩需自研（见 [教程 15-架构师进阶/13-高级记忆架构]） |
+| Token 预算（自研） | Token 预算控制 | 非内置——需自研实现 CallAdvisor 裁剪（见教程 23-SpringAI2-API基准/00-Advisor与ChatMemory） |
 
 ### 4.2 MessageChatMemoryAdvisor 详解
 
@@ -590,7 +590,7 @@ import java.util.List;
 
 // Spring AI 2.0.0 — Redis 缓存 Advisor（可能短路 LLM 调用）
 // 说明：CallAdvisor 走同步路径，用 StringRedisTemplate 合理；若在 StreamAdvisor/EventLoop 上
-// 必须换 ReactiveStringRedisTemplate（WebFlux 铁律见附录 06）。
+// 必须换 ReactiveStringRedisTemplate（WebFlux 铁律见教程 11-企业级架构主干）。
 @Component
 public class CacheAdvisor implements CallAdvisor {
 
@@ -953,7 +953,7 @@ graph TB
 **短路含义不同**：
 - Filter 短路：不调用 `chain.doFilter()` → 直接返回 HTTP 响应
 - Interceptor 短路：`preHandle()` 返回 `false` → 请求不到达 Controller
-- Advisor 短路：**不调用 `chain.nextCall()`** 直接返回结果（见附录 05-SpringAI2-API基准/00-Advisor与ChatMemory）
+- Advisor 短路：**不调用 `chain.nextCall()`** 直接返回结果（见教程 23-SpringAI2-API基准/00-Advisor与ChatMemory）
 
 **组合使用**：在实际项目中三者可以共存。
 
@@ -978,7 +978,7 @@ graph LR
     style 完整请求链 fill:#e3f2fd
 ```
 
-> **想深入？→ [教程 04-企业级架构主干/02-全链路可观测性]**：如何将 Filter、Interceptor 和 Advisor 的可观测数据统一关联到一个 Trace 链路。
+> **想深入？→ [教程 11-企业级架构主干/03-全链路可观测性]**：如何将 Filter、Interceptor 和 Advisor 的可观测数据统一关联到一个 Trace 链路。
 
 
 ## 8. 适用场景与不适用场景
@@ -1024,6 +1024,6 @@ graph LR
 5. 缓存 Advisor（Order=-100）短路命中时，Order=50 的日志 Advisor 的"记录 LLM 输出"还会执行吗？为什么？（§3.4——不会，短路剪断了洋葱，内层前后置都不执行）
 
 
-> **想深入？→ [教程 00-基础与核心/02-ChatClient与对话模型]**：回顾 ChatClient 的完整 API，理解 Advisor 如何嵌入到 ChatClient 的调用流程中。
-> **想深入？→ [教程 04-企业级架构主干/02-全链路可观测性]**：将 Advisor 与 Filter、Interceptor 的可观测数据统一到一条 Trace 链路。
-> **想深入？→ [教程 02-SpringAI核心机制/02-Agent状态管理]**：Advisor 上下文在 Agent 状态管理中的关键作用。
+> **想深入？→ [教程 00-Agent基础与核心/02-ChatClient与对话模型]**：回顾 ChatClient 的完整 API，理解 Advisor 如何嵌入到 ChatClient 的调用流程中。
+> **想深入？→ [教程 11-企业级架构主干/03-全链路可观测性]**：将 Advisor 与 Filter、Interceptor 的可观测数据统一到一条 Trace 链路。
+> **想深入？→ [教程 05-SpringAI核心机制/04-Agent状态管理]**：Advisor 上下文在 Agent 状态管理中的关键作用。

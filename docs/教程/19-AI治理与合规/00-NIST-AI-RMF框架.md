@@ -1,8 +1,8 @@
 # NIST AI RMF 框架企业落地指南
 
-「本文是对 [教程 05-Observation可观测/05-前端展示：SSE推送观测时间线 §1-§4] 的深入展开」
+「本文是对 [教程 13-Observation可观测/05-前端展示：SSE推送观测时间线 §1-§4] 的深入展开」
 
-> [教程 05-Observation可观测/05-前端展示：SSE推送观测时间线] 本文是治理合规系列的开篇，系统讲解美国国家标准与技术研究院（NIST）发布的 AI 风险管理框架（AI Risk Management Framework，AI RMF 1.0）如何在企业 Java Agent 项目中落地。
+> [教程 13-Observation可观测/05-前端展示：SSE推送观测时间线] 本文是治理合规系列的开篇，系统讲解美国国家标准与技术研究院（NIST）发布的 AI 风险管理框架（AI Risk Management Framework，AI RMF 1.0）如何在企业 Java Agent 项目中落地。
 
 > 技术栈：Spring Boot 4.1 + Spring AI 2.0.0 + WebFlux + Java 21
 
@@ -110,9 +110,9 @@ GOVERN 是一个"横切"职能——它贯穿 MAP/MEASURE/MANAGE，确保这三�
 | 灾备切换宣布 | I | I | C（预案与预检） | R（执行切换） | **A**（宣布权） |
 | P0/P1 事件定级与升级 | I | I | C | R（初判） | **A**（终判） |
 
-其中灾备切换的宣布权要特别说明：切换演练与预检可以按 [教程 04-企业级架构主干/17-高可用与灾备设计 §5] 的 runbook 反复操练，但"正式宣布切换"这个动作必须是具名的人——因为它同时触发对外通告、计费影响与合规留痕，是不可逆的组织级决策，runbook 只授权到"执行"，不授权到"宣布"。
+其中灾备切换的宣布权要特别说明：切换演练与预检可以按 [教程 11-企业级架构主干/19-高可用与灾备设计 §5] 的 runbook 反复操练，但"正式宣布切换"这个动作必须是具名的人——因为它同时触发对外通告、计费影响与合规留痕，是不可逆的组织级决策，runbook 只授权到"执行"，不授权到"宣布"。
 
-矩阵里专门有一列 **AI**（Agent 本身），规则只有一条：**AI 可为 R、不可为 A**。AI 可以是切换预检的执行者（跑健康检查、给出切换建议、生成演练报告），可以起草 Prompt 回归报告供上线评审，但 Accountable 意味着"对后果承担解释与追责义务"——AI 无法被追责，把 A 写给 AI 等于这一行没有负责人。这条也是评审委员会审查自动化审批 proposals 时的固定判据：凡是提案里出现"AI 审批通过即生效"且无人类 A 兜底的流程，一律退回（审批流的人类卡点设计见 [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]）。矩阵本身作为治理文档进入 `governance/` 目录，随组织架构与人员变动每季度复审。
+矩阵里专门有一列 **AI**（Agent 本身），规则只有一条：**AI 可为 R、不可为 A**。AI 可以是切换预检的执行者（跑健康检查、给出切换建议、生成演练报告），可以起草 Prompt 回归报告供上线评审，但 Accountable 意味着"对后果承担解释与追责义务"——AI 无法被追责，把 A 写给 AI 等于这一行没有负责人。这条也是评审委员会审查自动化审批 proposals 时的固定判据：凡是提案里出现"AI 审批通过即生效"且无人类 A 兜底的流程，一律退回（审批流的人类卡点设计见 [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]）。矩阵本身作为治理文档进入 `governance/` 目录，随组织架构与人员变动每季度复审。
 
 ### 3.2 阶段二：MAP——绘制风险地图
 
@@ -238,7 +238,7 @@ flowchart LR
 | **红队测试流于形式** | 只测了 happy path | 引入第三方或跨团队红队，使用自动化工具（Garak）覆盖已知攻击模式 |
 | **第三方依赖盲区** | 忽略 LLM API 供应商自身的风险 | 在供应商合同中加入 SLA、数据使用条款、审计权条款 |
 
-其中"第三方依赖盲区"最容易停在口头——"在合同中加入 SLA、数据使用条款、审计权条款"说出口容易，条款怎么审、审出红旗怎么办是专门的合同工程：见 [附录 12-AI治理与合规/06-模型供应商合同与SLA审查]。
+其中"第三方依赖盲区"最容易停在口头——"在合同中加入 SLA、数据使用条款、审计权条款"说出口容易，条款怎么审、审出红旗怎么办是专门的合同工程：见 [教程 19-AI治理与合规/06-模型供应商合同与SLA审查]。
 
 
 ## 六、与其他框架的协同
@@ -325,7 +325,7 @@ public class AIRmfManageAdvisor implements CallAdvisor {
 
     // ⚠ 修正（javap 实证）：ToolAroundAdvisorChain/aroundTool/nextAroundTool、req.toolName()/toolArguments() 均不存在；
     // ChatClientRequest 只有 prompt()/context()。工具级 HITL 审批的正确落点见
-    // [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 §正确落点]（ToolCallback 包装层 / ToolCallingManager 装饰器）。
+    // [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §正确落点]（ToolCallback 包装层 / ToolCallingManager 装饰器）。
     // 此处 Advisor 只做「请求级」风控分级。
     @Override
     public ChatClientResponse adviseCall(ChatClientRequest req, CallAdvisorChain chain) {

@@ -1,12 +1,12 @@
 # 项目 12：研发效能 DevOps 平台 — 04-CI/CD 诊断 Agent
 
-> **定位**：把"构建/测试失败靠人翻日志"变成"CI 失败诊断 Agent"——日志入库即解析为模板签名、相似度聚类收敛、LLM 每簇根因假设。**关键红线：诊断只读；重试/修复/开 PR 必须人工审批（HITL 闸门在 ToolCallingManager 装饰器，非 Advisor）**。[教程 04-企业级架构主干/02-全链路可观测性 §日志] + [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流] 的落地。**本篇代码完整可手写**，全部落在 `demo.demo12.devops.ci/` 语义域（03 篇终态 = 本篇读者落盘基线：index/qa/review/testgen 四域与 RagConfig 平台 ChatClient 单例均已就位，本篇对既有域零改动）。
+> **定位**：把"构建/测试失败靠人翻日志"变成"CI 失败诊断 Agent"——日志入库即解析为模板签名、相似度聚类收敛、LLM 每簇根因假设。**关键红线：诊断只读；重试/修复/开 PR 必须人工审批（HITL 闸门在 ToolCallingManager 装饰器，非 Advisor）**。[教程 11-企业级架构主干/03-全链路可观测性 §日志] + [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流] 的落地。**本篇代码完整可手写**，全部落在 `demo.demo12.devops.ci/` 语义域（03 篇终态 = 本篇读者落盘基线：index/qa/review/testgen 四域与 RagConfig 平台 ChatClient 单例均已就位，本篇对既有域零改动）。
 >
 > **本篇组织 = 步骤流**：6 个步骤，每步一小段代码（每块 ≤50 行，绿地类整类登场块除外）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现——入库（步骤 2）、聚类（步骤 3）、根因与修复 HITL（步骤 4/5）互不提前。
 >
 > **读者画像**：已完成 [03-测试生成Agent](03-测试生成Agent.md)。
 >
-> 「遇到阻塞？→ [教程 04-企业级架构主干/02-全链路可观测性 §日志]、[教程 04-企业级架构主干/10-容错与弹性设计 §重试]、[教程 08-架构师进阶/08-响应式错误处理]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 11-企业级架构主干/03-全链路可观测性 §日志]、[教程 11-企业级架构主干/11-容错与弹性设计 §重试]、[教程 15-架构师进阶/16-响应式错误处理]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 四问
@@ -1121,6 +1121,6 @@ CI 诊断能定位单类失败，但**评审还是单 Agent 视角**：一个 PR
 
 ## 8. 总结
 
-v4 把 CI 失败诊断从人翻日志变成"入库即解析 + 聚类收敛 + LLM 根因"：`DrainTemplateMiner` 把日志抽成模板签名 + 参数（无结构化索引 LLM 硬灌必败）、`ClusterService` 把数千行收敛为 ≤150 行/簇（聚类键含 stepType，编译错与部署超时不混）、`CiDiagnosisService` 用真实 `entity(ParameterizedTypeReference)` 每簇产出根因假设（确定性 drill 通道同契约可零 LLM 验证）。**关键落点**：诊断只读，`CiFixApprovalManager` 作为 `ToolCallingManager` 装饰器拦截 retryBuild/applyFix/openPr——默认 Bean `@ConditionalOnMissingBean` 退位（本机 jar 实证）、delegate 静态工厂自建避免循环依赖，这正是 [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流] 的 HITL 落点实现。
+v4 把 CI 失败诊断从人翻日志变成"入库即解析 + 聚类收敛 + LLM 根因"：`DrainTemplateMiner` 把日志抽成模板签名 + 参数（无结构化索引 LLM 硬灌必败）、`ClusterService` 把数千行收敛为 ≤150 行/簇（聚类键含 stepType，编译错与部署超时不混）、`CiDiagnosisService` 用真实 `entity(ParameterizedTypeReference)` 每簇产出根因假设（确定性 drill 通道同契约可零 LLM 验证）。**关键落点**：诊断只读，`CiFixApprovalManager` 作为 `ToolCallingManager` 装饰器拦截 retryBuild/applyFix/openPr——默认 Bean `@ConditionalOnMissingBean` 退位（本机 jar 实证）、delegate 静态工厂自建避免循环依赖，这正是 [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流] 的 HITL 落点实现。
 
 > 本节核对（一句话）：总结中五个组件（DrainTemplateMiner、ClusterService、CiDiagnosisService、CiFixApprovalManager、ToolCallingManager 装饰器）与正文步骤 1/3/4/5 对应，口径一致即 PASS。

@@ -49,7 +49,7 @@ ReAct 由 Yao et al. 在 2022 年提出（论文："ReAct: Synergizing Reasoning
 
 这三步构成一个**闭环**，不断循环直到任务完成。
 
-> **想深入？→ [附录 01-LLM基础理论（ReAct 原论文: arxiv.org/abs/2210.03629）]**：ReAct 原论文的完整解读和实验数据。
+> **想深入？→ [教程 01-LLM基础与Prompt工程/00-Transformer架构]（ReAct 原论文: arxiv.org/abs/2210.03629）**：ReAct 原论文的完整解读和实验数据。
 
 
 ## 2. Thought-Action-Observation 循环详解
@@ -381,7 +381,7 @@ public class ReActControlAdvisor implements CallAdvisor {
 
 配套用到的 `Prompt` 方法：`augmentSystemMessage(Function<SystemMessage, SystemMessage>)`（对系统消息做函数式改写，返回新 `Prompt`）与 `getContents()`（把 Prompt 内容拼为字符串）；`SystemMessage.mutate().text(...).build()` 是构建新系统消息的链式写法。
 
-> **遇到阻塞？→ [教程 01-WebFlux与响应式编程/03-Sinks详解 链与拦截器]**：Advisor 的完整生命周期、order 机制、自定义 Advisor 的详细写法。
+> **遇到阻塞？→ [教程 03-WebFlux与响应式编程/03-Sinks详解 链与拦截器]**：Advisor 的完整生命周期、order 机制、自定义 Advisor 的详细写法。
 
 
 ## 4. ReAct 的 Prompt 工程
@@ -474,7 +474,7 @@ N 轮 ReAct 循环 = N 次 LLM 调用，且 Token 消耗随轮数线性增长（
 | **提前退出** | Prompt 中指示"信息足够时立即回答" | 减少不必要的循环 |
 | **批量化工具** | 一个工具返回多个结果，减少调用轮次 | 减少 API 调用 |
 
-> **想深入？→ [教程 08-架构师进阶/00-上下文工程]**：Token 预算管理、上下文窗口压缩技术。
+> **想深入？→ [教程 15-架构师进阶/00-上下文工程]**：Token 预算管理、上下文窗口压缩技术。
 
 
 ## 6. ReAct vs Plan-and-Execute：如何选型
@@ -548,7 +548,7 @@ graph TB
 | 旅行规划（多约束优化） | ReAct | 航班、酒店、景点互相影响，需要动态调整 |
 | CI/CD 部署流水线 | Plan-and-Execute | 步骤确定：构建→测试→部署→验证 |
 
-> → [教程 00-基础与核心/08-Plan-and-Execute模式 模式]：Plan-and-Execute 的完整实现和任务分解策略。
+> → [教程 00-Agent基础与核心/08-Plan-and-Execute模式 模式]：Plan-and-Execute 的完整实现和任务分解策略。
 
 
 ## 7. 完整示例：ReAct 智能客服 Agent
@@ -722,7 +722,7 @@ public class CustomerServiceController {
 
 **问题**：LLM 在多个功能相似的工具中选错。
 
-**解决**：优化工具的 `description`，明确区分适用场景。详见 → [教程 00-基础与核心/03-工具调用]。
+**解决**：优化工具的 `description`，明确区分适用场景。详见 → [教程 00-Agent基础与核心/03-工具调用]。
 
 
 ## 9. 适用场景与不适用场景
@@ -769,7 +769,7 @@ public class CustomerServiceController {
 **下一篇**：[08-Plan-and-Execute 模式](08-Plan-and-Execute模式.md) — 先规划再执行，适合步骤明确的复杂任务。
 
 
-> → [教程 00-基础与核心/03-工具调用]：@Tool 注解、工具注册、ToolCallingAdvisor 的完整机制。
-> → [教程 01-WebFlux与响应式编程/03-Sinks详解 链与拦截器]：Advisor 链的 order 机制、自定义 Advisor 的详细实现。
-> 想深入？→ [附录 01-LLM基础理论（ReAct 原论文: arxiv.org/abs/2210.03629）]：ReAct 原论文的完整解读。
-> 遇到阻塞？→ [教程 08-架构师进阶/00-上下文工程]：Token 预算管理，控制 ReAct 循环的上下文增长。
+> → [教程 00-Agent基础与核心/03-工具调用]：@Tool 注解、工具注册、ToolCallingAdvisor 的完整机制。
+> → [教程 03-WebFlux与响应式编程/03-Sinks详解 链与拦截器]：Advisor 链的 order 机制、自定义 Advisor 的详细实现。
+> 想深入？→ [教程 01-LLM基础与Prompt工程/00-Transformer架构]（ReAct 原论文: arxiv.org/abs/2210.03629）：ReAct 原论文的完整解读。
+> 遇到阻塞？→ [教程 15-架构师进阶/00-上下文工程]：Token 预算管理，控制 ReAct 循环的上下文增长。

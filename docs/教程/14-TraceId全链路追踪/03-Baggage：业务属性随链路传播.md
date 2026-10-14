@@ -4,7 +4,7 @@
 >
 > **读者画像**：完成 00-02 关，准备进入多租户/跨服务场景前的最后一块单机地基。
 >
-> **前置阅读**：[教程 00-基础与核心/02-ChatClient与对话模型]。
+> **前置阅读**：[教程 00-Agent基础与核心/02-ChatClient与对话模型]。
 
 
 ## 3.1 为什么 tag 不够：tag 与 Baggage 的本质区别
@@ -134,7 +134,7 @@ public class TenantBaggageFilter implements WebFilter {
             log.info("本工具执行于租户 {}", tenant);
 ```
 
-ApplicationDemo01 需要 Reactor 自动传播（教程 05-Observation可观测/06-Trace链路 同款，完整文件）：
+ApplicationDemo01 需要 Reactor 自动传播（教程 13-Observation可观测/06-Trace链路 同款，完整文件）：
 
 ```java
 // src/main/java/demo/demo01/ApplicationDemo01.java（本关完整版）
@@ -177,7 +177,7 @@ management:
         - tenant-id
 ```
 
-（配置元数据实证：`management.tracing.baggage.tag-fields` 真实存在。）`work-order-id` 就**不要**进 tag-fields——工单号近乎无限枚举，进 tag 就是基数爆炸（[教程 05-Observation可观测/07-指标治理：Token计量、SLO与基数熔断] 基数熔断同理）。
+（配置元数据实证：`management.tracing.baggage.tag-fields` 真实存在。）`work-order-id` 就**不要**进 tag-fields——工单号近乎无限枚举，进 tag 就是基数爆炸（[教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断] 基数熔断同理）。
 
 ## 3.5 代价与安全：Baggage 不是越多越好
 
@@ -203,7 +203,7 @@ management:
 | 任意层读 baggage | 工具日志打印租户 |
 | tenant-id 进每个 span | `tag-fields` 后导出可见（04 关导出后复查） |
 
-下一关 [教程 06-TraceId全链路追踪/04-记录：traceId落日志、响应头与链路档案]：**记录与持久化**——traceId 回写响应头（前端报警有号可查）、结构化日志、以及把"链路档案"落库做审计——展示与记录的存储侧。
+下一关 [教程 14-TraceId全链路追踪/04-记录：traceId落日志、响应头与链路档案]：**记录与持久化**——traceId 回写响应头（前端报警有号可查）、结构化日志、以及把"链路档案"落库做审计——展示与记录的存储侧。
 
 ### 合上书自测
 

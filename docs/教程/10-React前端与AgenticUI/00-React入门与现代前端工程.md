@@ -1,7 +1,7 @@
 # 00 React 入门与现代前端工程
-> **定位**：本文是 React 学习路线的第一篇——从 Java 开发者视角讲透 React 的核心心智模型与现代前端工程，为后续 Agent 前端（流式 UI、Agentic UI）打地基。读者画像：熟悉 Java/Spring 但前端经验有限或停留在 jQuery/JSP 时代的中高级开发者。前置阅读：无（本篇自包含）；后端衔接篇见 [教程 02-SpringAI核心机制/06-SSE流式通信 §5]。
+> **定位**：本文是 React 学习路线的第一篇——从 Java 开发者视角讲透 React 的核心心智模型与现代前端工程，为后续 Agent 前端（流式 UI、Agentic UI）打地基。读者画像：熟悉 Java/Spring 但前端经验有限或停留在 jQuery/JSP 时代的中高级开发者。前置阅读：无（本篇自包含）；后端衔接篇见 [教程 05-SpringAI核心机制/08-SSE流式通信 §5]。
 >
-> **为什么 Java 架构师要学 React**：2026 年的企业级 Agent 系统，前端不再是"一个聊天框"——工具调用中间态、审批流、多会话管理、流式思考过程展示，这些 Agentic UI 的复杂度已经接近一个中型前端应用。架构师若看不懂前端的数据流和状态模型，就无法设计出合理的前后端事件协议（这正是 [教程 03-React前端与AgenticUI/03-Agentic-UI设计] 的核心主题）。
+> **为什么 Java 架构师要学 React**：2026 年的企业级 Agent 系统，前端不再是"一个聊天框"——工具调用中间态、审批流、多会话管理、流式思考过程展示，这些 Agentic UI 的复杂度已经接近一个中型前端应用。架构师若看不懂前端的数据流和状态模型，就无法设计出合理的前后端事件协议（这正是 [教程 10-React前端与AgenticUI/03-Agentic-UI设计] 的核心主题）。
 
 
 ## 1. 从 Java 视角理解 React：一场声明式的思维转换
@@ -49,7 +49,7 @@ function AgentPanel({ status, items }: AgentPanelProps) {
 | Context | Spring ApplicationContext | 显式注入，避免 props 逐层透传 |
 | 受控组件 | 表单绑定到 POJO | 输入框的值永远来自 state |
 
-**关键心智转换**：Java 里我们习惯"持有引用、原地修改"；React 里状态更新必须**创建新对象/新数组**（`[...old, item]` 而非 `old.push(item)`），因为 React 用引用相等性判断是否需要重渲染——这与 Java 21 Record 的不可变哲学高度一致（参见 [附录 00-Java21新特性/01-Record与模式匹配 §1]）。
+**关键心智转换**：Java 里我们习惯"持有引用、原地修改"；React 里状态更新必须**创建新对象/新数组**（`[...old, item]` 而非 `old.push(item)`），因为 React 用引用相等性判断是否需要重渲染——这与 Java 21 Record 的不可变哲学高度一致（参见 [教程 02-Java21语言基座/01-Record与模式匹配 §1]）。
 
 ### 1.2 单向数据流
 
@@ -132,7 +132,7 @@ function Card({ title, collapsible = false, children }: CardProps) {
 // 使用：<Card title="工具调用记录">...</Card> 之间的内容就是 children
 ```
 
-**组合优于继承**——React 社区与《Effective Java》在此观点一致。没有组件继承，只有组合：`<Card>` 包 `<ToolCallTimeline>` 包 `<JsonViewer>`。Agent 前端的常见错误是把一个大组件写到底（前端的 God Component 反模式，呼应 [教程 08-架构师进阶/11-Agent架构反模式与避坑指南 §2 God Agent]）。
+**组合优于继承**——React 社区与《Effective Java》在此观点一致。没有组件继承，只有组合：`<Card>` 包 `<ToolCallTimeline>` 包 `<JsonViewer>`。Agent 前端的常见错误是把一个大组件写到底（前端的 God Component 反模式，呼应 [教程 15-架构师进阶/19-Agent架构反模式与避坑指南 §2 God Agent]）。
 
 ### 2.3 组件拆分原则
 
@@ -229,7 +229,7 @@ useEffect(() => {
 }, [sessionId]);
 ```
 
-SSE 连接管理的完整方案见 [教程 03-React前端与AgenticUI/02-React与SSE流式UI §3]。
+SSE 连接管理的完整方案见 [教程 10-React前端与AgenticUI/02-React与SSE流式UI §3]。
 
 ### 3.3 useRef：可变引用与 DOM
 
@@ -281,7 +281,7 @@ function useChatStream(sessionId: string) {
 
   useEffect(() => {
     const controller = new AbortController();
-    // fetch + ReadableStream 逻辑（详见教程 01-WebFlux与响应式编程/07-WebFlux测试与性能调优）
+    // fetch + ReadableStream 逻辑（详见教程 03-WebFlux与响应式编程/07-WebFlux测试与性能调优）
     return () => controller.abort();
   }, [sessionId]);
 
@@ -289,7 +289,7 @@ function useChatStream(sessionId: string) {
     messages,
     status,
     send: (text: string) => {
-      // 真实发送:写入本地消息并 POST 到后端(流式响应的消费见 [教程 03-React前端与AgenticUI/02-React与SSE流式UI §1.2])
+      // 真实发送:写入本地消息并 POST 到后端(流式响应的消费见 [教程 10-React前端与AgenticUI/02-React与SSE流式UI §1.2])
       setMessages((prev) => [...prev, { role: 'user', content: text }]);
       fetch('/api/chat', { method: 'POST', body: JSON.stringify({ sessionId, message: text }) });
     },
@@ -365,7 +365,7 @@ function renderEvent(event: AgentEvent): JSX.Element {
 }
 ```
 
-`AgentEvent` 这种可辨识联合类型正是前后端事件协议的 TS 表达，与后端的 sealed interface 遥相呼应（协议设计详见 [教程 03-React前端与AgenticUI/03-Agentic-UI设计 §2]、[教程 03-React前端与AgenticUI/04-流式工具调用与事件协议]）。
+`AgentEvent` 这种可辨识联合类型正是前后端事件协议的 TS 表达，与后端的 sealed interface 遥相呼应（协议设计详见 [教程 10-React前端与AgenticUI/03-Agentic-UI设计 §2]、[教程 10-React前端与AgenticUI/04-流式工具调用与事件协议]）。
 
 **规格参考：本段用到的 TypeScript 类型工具**（来源：[TypeScript Handbook: Utility Types](https://www.typescriptlang.org/docs/handbook/utility-types/)）
 
@@ -385,11 +385,11 @@ React 19（2024 年底发布，2026 年已是成熟主流）相对旧版的关�
 |------|------|---------------|
 | `use()` Hook | 在渲染中读取 Promise/Context | 组件级加载态简化 |
 | `useOptimistic` | 乐观更新内置支持 | "发送消息立即上屏"不再手写回滚 |
-| `useActionState` / `useTransition` 表单扩展 | 表单提交与 pending 状态 | 审批表单、HITL 交互（呼应 [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]） |
+| `useActionState` / `useTransition` 表单扩展 | 表单提交与 pending 状态 | 审批表单、HITL 交互（呼应 [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]） |
 | Server Components（RSC） | 组件在服务端渲染 | **本体系不采用**——后端是 WebFlux 纯 API 服务，前端是独立 SPA，RSC 需要 Node 中间层 |
 | 文档元数据原生支持 | `<title>` 等可直接写在组件里 | 多会话页签标题管理 |
 
-**选型说明**：本体系教程采用 **SPA（单页应用）+ Vite + React 19 + TypeScript**，不用 Next.js/SSR/RSC——因为 Agent 后端是独立部署的 WebFlux 微服务（[教程 04-企业级架构主干/01-微服务拆分与Agent部署]），前端独立构建部署、通过 SSE/REST 通信，这是企业级 Agent 最常见也最解耦的架构。
+**选型说明**：本体系教程采用 **SPA（单页应用）+ Vite + React 19 + TypeScript**，不用 Next.js/SSR/RSC——因为 Agent 后端是独立部署的 WebFlux 微服务（[教程 11-企业级架构主干/01-微服务拆分与Agent部署]），前端独立构建部署、通过 SSE/REST 通信，这是企业级 Agent 最常见也最解耦的架构。
 
 ### 4.4 npm 生态与依赖管理
 
@@ -401,7 +401,7 @@ React 19（2024 年底发布，2026 年已是成熟主流）相对旧版的关�
 | `node_modules/` | 本地仓库（每个项目一份，必须进 .gitignore） |
 | `npx` | `mvn exec`（执行一次性命令） |
 
-Agent 前端最小依赖集：`react`、`react-dom`、`typescript`、`vite`——其余按需（路由用 react-router，服务端状态用 TanStack Query，见 [教程 03-React前端与AgenticUI/01-React状态管理 §4]）。
+Agent 前端最小依赖集：`react`、`react-dom`、`typescript`、`vite`——其余按需（路由用 react-router，服务端状态用 TanStack Query，见 [教程 10-React前端与AgenticUI/01-React状态管理 §4]）。
 
 
 ## 5. 渲染性能：流式 UI 的生命线
@@ -467,7 +467,7 @@ function StreamingOutput({ sessionId }: { sessionId: string }) {
 }
 ```
 
-这一原则在 [教程 03-React前端与AgenticUI/02-React与SSE流式UI §4] 会结合 token 批量缓冲（每 50ms 批量 setState 而非每 token 一次）进一步展开。
+这一原则在 [教程 10-React前端与AgenticUI/02-React与SSE流式UI §4] 会结合 token 批量缓冲（每 50ms 批量 setState 而非每 token 一次）进一步展开。
 
 
 ## 6. React 与 Agent 后端的整体协作架构
@@ -497,7 +497,7 @@ flowchart TB
     style Backend fill:#fff9c4
 ```
 
-后端每部分的实现分别对应：SSE Controller（[教程 02-SpringAI核心机制/06-SSE流式通信 §4]）、跨页面会话管理（[教程 04-企业级架构主干/04-多页面流式响应与会话管理]）、前端事件协议设计（[教程 03-React前端与AgenticUI/03-Agentic-UI设计]）。本篇的组件/Hook 模型是这座桥的地基。
+后端每部分的实现分别对应：SSE Controller（[教程 05-SpringAI核心机制/08-SSE流式通信 §4]）、跨页面会话管理（[教程 11-企业级架构主干/05-多页面流式响应与会话管理]）、前端事件协议设计（[教程 10-React前端与AgenticUI/03-Agentic-UI设计]）。本篇的组件/Hook 模型是这座桥的地基。
 
 
 ## 7. 常见误区与反模式
@@ -508,7 +508,7 @@ flowchart TB
 | 直接改 state | `messages.push(msg)` 后 UI 不更新 | 不可变更新 `[...messages, msg]` |
 | effect 万能主义 | 所有逻辑塞 useEffect | effect 只做"与外部系统同步"；数据转换用 useMemo，事件响应用回调 |
 | key 用数组索引 | 列表插入/重排时状态错乱 | 用稳定业务 ID |
-| props 钻取 | 数据传 5 层只为给最深组件 | Context 或状态库（[教程 03-React前端与AgenticUI/01-React状态管理 §3]） |
+| props 钻取 | 数据传 5 层只为给最深组件 | Context 或状态库（[教程 10-React前端与AgenticUI/01-React状态管理 §3]） |
 | 每渲染重建昂贵对象 | filter/sort 直接写在 JSX 里 | useMemo 缓存 |
 | 忽视严格模式警告 | 开发时数据获取两次 | StrictMode 双调用是故意的，暴露 effect 清理缺失 |
 | 把 React 当 jQuery | DOM 查询满天飞 | 状态驱动 UI，ref 仅限 DOM 接入与外部库桥接 |

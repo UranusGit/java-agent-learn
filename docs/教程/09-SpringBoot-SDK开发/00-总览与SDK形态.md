@@ -1,4 +1,4 @@
-# 附录 23：Spring Boot SDK 开发 — 00-总览与 SDK 形态
+# 教程 09-SpringBoot-SDK开发：Spring Boot SDK 开发 — 00-总览与 SDK 形态
 
 > **定位**：从零讲清"给 Spring Boot 4.1.0 开发一个 SDK"是什么意思——当你写了一个能力库（比如一个 Greeter、一个短信客户端、一个限流器），如何让别人**引入一个依赖就自动装配好**，而不是读你的 README 手动 new。本篇是这个分类夹的总览：SDK 的三种形态、为什么 starter 要拆两个模块、Boot 4.1 的模块重组要注意什么。**本篇完全自洽**；后续各篇（01-自动配置机制 / 02-ConfigurationProperties 与配置元数据 / 03-自定义 Starter 实战 / 04-条件装配进阶与启动加速 / 05-配置校验与绑定进阶 / 06-可观测与自测 / 07-SpringAI 生态 SDK 化收官 / 08-发布与多项目复用工程）按序递进，也可单独取用，全夹完整地图见 [08 §6]。
 >
@@ -20,7 +20,7 @@
 2. 参数硬编码在装配类里 → 换环境要改代码；
 3. 不知道还缺哪些传递依赖 → 运行期 `ClassNotFoundException`。
 
-**有了 starter 之后**：消费者加一个依赖、在 `application.yaml` 里写几行参数，启动即得现成 Bean——和你们用的 `spring-boot-starter-data-redis-reactive`（[附录 20-RedisReactive技术/01 §1]）是同一条路。**SDK 开发的本质 = 把"手动装配的 README"升级为"自动装配的 jar"**。
+**有了 starter 之后**：消费者加一个依赖、在 `application.yaml` 里写几行参数，启动即得现成 Bean——和你们用的 `spring-boot-starter-data-redis-reactive`（[教程 06-RedisReactive技术/01 §1]）是同一条路。**SDK 开发的本质 = 把"手动装配的 README"升级为"自动装配的 jar"**。
 
 ## 2. 一个 SDK 的三种形态（选型对比）
 

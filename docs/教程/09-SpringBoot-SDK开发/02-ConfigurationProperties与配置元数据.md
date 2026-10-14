@@ -1,9 +1,9 @@
-# 附录 23：Spring Boot SDK 开发 — 02-ConfigurationProperties 与配置元数据
+# 教程 09-SpringBoot-SDK开发：Spring Boot SDK 开发 — 02-ConfigurationProperties 与配置元数据
 
 > **定位**：解决 starter 的"参数问题"——消费者的 `application.yaml` 里那几行 `xxx.yyy.*` 是怎么变成你 Bean 构造参数里的强类型对象的。讲清：`@ConfigurationProperties` 两种绑定形态（setter 类 vs record 构造绑定）、`@DefaultValue` 只能标在构造参数上的真实坑（本地编译实测踩中）、`@NestedConfigurationProperty` 嵌套属性、以及让 IDE 补全提示出现的 `spring-boot-configuration-processor`。全部签名 javap 实证，绑定行为本地运行实证。
 >
 > **API 口径**：Spring Boot **4.1.0**（`spring-boot` jar 的 `org.springframework.boot.context.properties` 包，javap 实证；绑定行为实证见 §5）。
-> **前置阅读**：[附录 23-SpringBoot-SDK开发/01-自动配置机制 §4]（`@EnableConfigurationProperties` 挂载点）。
+> **前置阅读**：[教程 09-SpringBoot-SDK开发/01-自动配置机制 §4]（`@EnableConfigurationProperties` 挂载点）。
 
 
 ## 1. 从零说起：三种传参方式的差距

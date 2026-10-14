@@ -2,9 +2,9 @@
 
 > **定位**：Kafka 主题收官篇——spring-kafka 4.x 的正确姿势（监听容器/错误处理/死信/重试/事务/虚拟线程）、reactor-kafka 与 WebFlux 铁律、Micrometer 可观测打通，最后把 9 篇机制总装成一张「事件驱动 Agent 平台」架构蓝图，锚定 [项目 13-事件溯源Agent运行时平台]。
 >
-> **读者画像**：读完 [教程 00-基础与核心/00-Agent核心概念]、要在 Spring Boot 4.1 + WebFlux 技术栈里真正落地事件驱动 Agent 服务的工程师。
+> **读者画像**：读完 [教程 00-Agent基础与核心/00-Agent核心概念]、要在 Spring Boot 4.1 + WebFlux 技术栈里真正落地事件驱动 Agent 服务的工程师。
 >
-> **前置阅读**：[教程 07-Kafka事件骨干/02-消费者与消费组 §6]（长调用防线）；[教程 07-Kafka事件骨干/03-投递语义与事务 §5-6]（幂等/Outbox）；[附录 06-企业级架构模式/02-事件驱动Agent架构]（架构模式层——本文是其工程实现层）。
+> **前置阅读**：[教程 07-Kafka事件骨干/02-消费者与消费组 §6]（长调用防线）；[教程 07-Kafka事件骨干/03-投递语义与事务 §5-6]（幂等/Outbox）；[教程 11-企业级架构主干/02-事件驱动Agent架构]（架构模式层——本文是其工程实现层）。
 >
 > **版本基准**：spring-kafka 4.x（随 Spring Boot 4.1 BOM）；reactor-kafka 1.3.x（Spring Boot BOM 已管理版本，若未管理需显式指定）。**需在 pom.xml 中添加依赖**：
 
@@ -215,20 +215,20 @@ auditFlux.subscribe(rec ->
         .whenComplete((r, ex) -> { if (ex == null) rec.receiverOffset().commit(); }));
 ```
 
-**必须刻进肌肉的三条铁律**（WebFlux 语境，呼应 [教程 01-WebFlux与响应式编程/00-WebFlux从零入门] 与 [教程 08-架构师进阶/08-响应式错误处理]）：
+**必须刻进肌肉的三条铁律**（WebFlux 语境，呼应 [教程 03-WebFlux与响应式编程/00-WebFlux从零入门] 与 [教程 15-架构师进阶/16-响应式错误处理]）：
 
 1. **reactor-kafka 的发射线程就是它自己的 poll 线程**——`doOnNext` 里做阻塞工作等于在 poll 线程里做阻塞工作（`max.poll.interval.ms` 危机重演）。重活一律 `publishOn(boundedElastic)` 或虚拟线程池承接。
-2. **接收器不是每请求一个**——`KafkaReceiver` 建立在长生命周期订阅上，与 Spring 单例 Bean 同生命周期；流断了用 `Flux.defer(() -> receiver.receive())` 包装重启（重试语义参考 [教程 05-Observation可观测/09-Advisor与RAG观测：检索质量可观测 §3] 的 retryWhen 纪律）。
+2. **接收器不是每请求一个**——`KafkaReceiver` 建立在长生命周期订阅上，与 Spring 单例 Bean 同生命周期；流断了用 `Flux.defer(() -> receiver.receive())` 包装重启（重试语义参考 [教程 13-Observation可观测/09-Advisor与RAG观测：检索质量可观测 §3] 的 retryWhen 纪律）。
 3. **虚拟线程的定位**：`spring.threads.virtual.enabled=true` 让 `@KafkaListener` 的阻塞式工具执行（JDBC 工具、遗留 SDK）跑在虚拟线程上——百万级廉价阻塞是它和 boundedElastic 的分工：**事件流管线用 reactor-kafka，事件内的阻塞工具用虚拟线程**，两不误。
 
 > **实证状态**：reactor-kafka 本地 Maven 仓库无 jar——上方代码中 `KafkaReceiver` / `ReceiverOptions` / `ReceiverRecord.receiverOffset().commit()` 等 API **未 javap 实证**，引入依赖后复核，权威参考 [reactor-kafka 官方文档](https://projectreactor.io/docs/kafka/release/reference/)。代码引用的 `ConsumerConfig` 常量（BOOTSTRAP_SERVERS_CONFIG / GROUP_ID_CONFIG / ENABLE_AUTO_COMMIT_CONFIG）为 kafka-clients 4.2.1 实证存在。
 
 ## 5. 可观测：让 Trace 穿过 Kafka
 
-[教程 04-企业级架构主干/02-全链路可观测性] 的 Trace 要跨服务、跨事件继续有效，靠三件事：
+[教程 11-企业级架构主干/03-全链路可观测性] 的 Trace 要跨服务、跨事件继续有效，靠三件事：
 
 1. **客户端指标**：spring-kafka 的 `MicrometerProducerListener` / `MicrometerConsumerListener` 把 kafka-clients JMX 指标桥进 Micrometer——`records-lag-max` 等指标与应用指标同面板。
-2. **Observation API**：`KafkaTemplate` 与监听容器开启 observation 后，send/ consume 产生 Span，**trace 上下文经 `DefaultKafkaHeaderMapper` 写入消息 headers（W3C traceparent）**——消费端取出继续父 Span，LLM 调用 → 事件发布 → 下游投影的链路在一个 Trace 里闭环（这正是 [教程 04-企业级架构主干/02-全链路可观测性] gen_ai 语义约定在事件链上的延伸）。
+2. **Observation API**：`KafkaTemplate` 与监听容器开启 observation 后，send/ consume 产生 Span，**trace 上下文经 `DefaultKafkaHeaderMapper` 写入消息 headers（W3C traceparent）**——消费端取出继续父 Span，LLM 调用 → 事件发布 → 下游投影的链路在一个 Trace 里闭环（这正是 [教程 11-企业级架构主干/03-全链路可观测性] gen_ai 语义约定在事件链上的延伸）。
 3. **业务语义指标**：DLT 速率、重试耗尽率、每主题 lag 换算的"审计落后分钟数"——第三层 SLO 指标（[教程 07-Kafka事件骨干/08-运维监控与安全] §3]）。
 
 **规格参考（观测装配点，本地实证）**——这张表回答"三件事各自挂在哪个类、哪个配置键上"；javap 自 spring-kafka 4.1.0 / spring-boot-kafka 4.1.0：
@@ -245,7 +245,7 @@ auditFlux.subscribe(rec ->
 
 ```mermaid
 graph TB
-    subgraph CP["控制面（呼应教程 02-SpringAI核心机制/07-MCP协议）"]
+    subgraph CP["控制面（呼应教程 05-SpringAI核心机制/10-MCP协议）"]
         POL["策略/配额/租户配置"]
         REG["工具与模型注册表（CDC 分发）"]
     end
@@ -309,7 +309,7 @@ sequenceDiagram
     Note over O,K: 任意环节崩溃:位移未提交→重放(幂等 eventId)
 ```
 
-这张蓝图把九篇机制各就各位：网关侧 Outbox 保"库与事件一致"（§6 of 03）；编排器是消费组（§2 of 02），长 LLM 靠分发-处理分离（§6 of 02）；投影管道用事务（§4 of 03）；快照主题压实（§2 of 04）；成本计量是 Streams 窗口聚合（§4 of 06）；知识库同步走 CDC（§3 of 07）；配额与 ACL 在骨干层兜底（§2 of 08）；trace 穿 headers 全链贯通（§5）。**它同时是 [附录 06-企业级架构模式/02-事件驱动Agent架构] 各模式（Event Sourcing/Saga/CQRS）的物理实现**。
+这张蓝图把九篇机制各就各位：网关侧 Outbox 保"库与事件一致"（§6 of 03）；编排器是消费组（§2 of 02），长 LLM 靠分发-处理分离（§6 of 02）；投影管道用事务（§4 of 03）；快照主题压实（§2 of 04）；成本计量是 Streams 窗口聚合（§4 of 06）；知识库同步走 CDC（§3 of 07）；配额与 ACL 在骨干层兜底（§2 of 08）；trace 穿 headers 全链贯通（§5）。**它同时是 [教程 11-企业级架构主干/02-事件驱动Agent架构] 各模式（Event Sourcing/Saga/CQRS）的物理实现**。
 
 ## 7. 适用场景与不适用场景
 
@@ -335,7 +335,7 @@ sequenceDiagram
 
 ## 9. 总结
 
-Spring 集成层的口诀：**容器 AckMode 对齐业务语义、错误分流"可重试退避/不可重试死信"、事务包 Kafka 内原子、Outbox 包跨系统一致、reactor-kafka 记住"发射线程即 poll 线程"、trace 沿 headers 穿针引线**。到此，Kafka 主题 10 篇从全景概念到平台蓝图闭环——它与 [附录 06-企业级架构模式/02-事件驱动Agent架构]（模式层）、[项目 13-事件溯源Agent运行时平台]（项目实战层）构成"机制—模式—实战"三点连线。
+Spring 集成层的口诀：**容器 AckMode 对齐业务语义、错误分流"可重试退避/不可重试死信"、事务包 Kafka 内原子、Outbox 包跨系统一致、reactor-kafka 记住"发射线程即 poll 线程"、trace 沿 headers 穿针引线**。到此，Kafka 主题 10 篇从全景概念到平台蓝图闭环——它与 [教程 11-企业级架构主干/02-事件驱动Agent架构]（模式层）、[项目 13-事件溯源Agent运行时平台]（项目实战层）构成"机制—模式—实战"三点连线。
 
 ### 合上书自测
 

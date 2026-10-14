@@ -1,12 +1,12 @@
 # 项目 12：研发效能 DevOps 平台 — 02-代码审查 Agent
 
-> **定位**：把 PR 审查从"人肉 + 漏检"升级为"静态层硬门禁 + LLM 语义层"的两级流水线——确定性检查先行，LLM 只做语义审查并输出 hunk 级"建议"（误报率 < 5%）。[教程 04-企业级架构主干/02-全链路可观测性 §SAST] + [教程 05-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏 §误报]的落地。**本篇代码完整可手写**，全部落在 `demo.demo12.devops.{review,index}`（01 篇终态 = 本篇读者落盘基线：代码索引与问答已就位，index 域是 00 树背书的公共地基）。
+> **定位**：把 PR 审查从"人肉 + 漏检"升级为"静态层硬门禁 + LLM 语义层"的两级流水线——确定性检查先行，LLM 只做语义审查并输出 hunk 级"建议"（误报率 < 5%）。[教程 11-企业级架构主干/03-全链路可观测性 §SAST] + [教程 13-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏 §误报]的落地。**本篇代码完整可手写**，全部落在 `demo.demo12.devops.{review,index}`（01 篇终态 = 本篇读者落盘基线：代码索引与问答已就位，index 域是 00 树背书的公共地基）。
 >
 > **本篇组织 = 步骤流**：6 个步骤，每步一小段代码（每块 ≤50 行，整类替换块除外）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现——L1 静态层（步骤 3）、L2 语义审查（步骤 4）、误报回流（步骤 5）互不提前。
 >
 > **读者画像**：已完成 [01-最小Demo搭建](01-最小Demo搭建.md) 的代码索引。
 >
-> 「遇到阻塞？→ [教程 04-企业级架构主干/11-安全与权限控制 §SAST 与 LLM 结合]、[教程 08-架构师进阶/03-自我反思与Agent评估 §误报率]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 11-企业级架构主干/12-安全与权限控制 §SAST 与 LLM 结合]、[教程 15-架构师进阶/10-自我反思与Agent评估 §误报率]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 四问
@@ -1011,6 +1011,6 @@ curl -s -X POST http://localhost:8081/demo12/review/core/101 > /dev/null
 
 ## 7. 总结
 
-v2 用完整可手写代码立住了两级审查流水线：`LocalGitApi` 内存 fixture 承载 PR 接入（interface+impl 消解裁定落地）、`SymbolGraph`（index 地基增量，纯 String 入参守住依赖方向）提取改动方法、`SemgrepRunner` 规则替身做 L1 确定性硬门禁（零 LLM、禁 suppression 真阳性）、`ReviewAgent` 用 `entity(ParameterizedTypeReference)` 输出 hunk 级建议评论、`ReviewFeedbackService` + `FalsePositiveLibrary` 把人工驳回回流为负样例压误报。**所有 Spring AI API 均按 [附录 05-SpringAI2-API基准] 书写**（`ParameterizedTypeReference` 泛型容器、`boundedElastic` 桥接）。
+v2 用完整可手写代码立住了两级审查流水线：`LocalGitApi` 内存 fixture 承载 PR 接入（interface+impl 消解裁定落地）、`SymbolGraph`（index 地基增量，纯 String 入参守住依赖方向）提取改动方法、`SemgrepRunner` 规则替身做 L1 确定性硬门禁（零 LLM、禁 suppression 真阳性）、`ReviewAgent` 用 `entity(ParameterizedTypeReference)` 输出 hunk 级建议评论、`ReviewFeedbackService` + `FalsePositiveLibrary` 把人工驳回回流为负样例压误报。**所有 Spring AI API 均按 [教程 23-SpringAI2-API基准] 书写**（`ParameterizedTypeReference` 泛型容器、`boundedElastic` 桥接）。
 
 > 本节核对（一句话）：总结中六个组件（LocalGitApi、SymbolGraph、SemgrepRunner、ReviewAgent、FalsePositiveLibrary、entity 泛型容器）分别对应步骤 1、2、3、4、5 与步骤 4 的 API 用法，与正文一致即 PASS。

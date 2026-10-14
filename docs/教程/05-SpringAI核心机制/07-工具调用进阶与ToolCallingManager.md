@@ -4,7 +4,7 @@
 >
 > **读者画像**：已经会用 `@Tool` 声明工具的中高级 Java 工程师；需要落地 HITL 审批、租户级工具池、工具审计、动态上下线等企业级能力的架构师。
 >
-> **前置阅读**：[教程 00-基础与核心/03-工具调用]（`@Tool`/`@ToolParam` 声明式用法）、[教程 02-SpringAI核心机制/01-Advisor链与拦截器]（Advisor 链模型）。
+> **前置阅读**：[教程 00-Agent基础与核心/03-工具调用]（`@Tool`/`@ToolParam` 声明式用法）、[教程 05-SpringAI核心机制/02-Advisor链与拦截器]（Advisor 链模型）。
 
 
 ## 1. 执行管线全景：2.0 的工具循环去哪了
@@ -26,7 +26,7 @@
 | 循环对 Advisor 链可见性 | 不可见（链上 Advisor 每轮无感知） | 循环在链内，`returnDirect` 可短路整条链 |
 | 开关 | `internalToolExecutionEnabled` | **无此开关**——`options` 不是 `ToolCallingChatOptions` 时循环自动跳过 |
 
-> **想深入？→ [教程 02-SpringAI核心机制/01-Advisor链与拦截器]**：Advisor 链的执行顺序、`@Order` 语义与短路模型——本文的循环就嵌在那条链里。
+> **想深入？→ [教程 05-SpringAI核心机制/02-Advisor链与拦截器]**：Advisor 链的执行顺序、`@Order` 语义与短路模型——本文的循环就嵌在那条链里。
 
 ### 1.2 三层接力：装配层、循环层、执行层
 
@@ -95,7 +95,7 @@ graph TB
 
 > 上表是**类级索引**；下文在各 API 首次使用处给出**完整规格**（参数表/默认值/返回值/异常）：`ToolCallingChatOptions.Builder` 见 §2.2，`DefaultToolCallingManager.Builder` 见 §3.1，`ToolExecutionResult` 见 §4.2，`@Tool`/`@ToolParam` 全属性见 §6.3。
 
-> **真实 API 基准**：完整对照表与常见错误形态见 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API]。
+> **真实 API 基准**：完整对照表与常见错误形态见 [教程 23-SpringAI2-API基准/02-Tool与Observation真实API]。
 
 
 ## 2. ToolCallingChatOptions：工具的运行时装配点
@@ -199,7 +199,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 租户工具池：启动期注册全量候选，请求期按租户裁剪。
- * 工具用 @Tool 注解声明（声明式写法见教程 00-基础与核心/03-工具调用），
+ * 工具用 @Tool 注解声明（声明式写法见教程 00-Agent基础与核心/03-工具调用），
  * 经 ToolCallbacks.from 反射成 ToolCallback 数组入目录。
  */
 @Component
@@ -281,8 +281,8 @@ public class TenantChatController {
 
 两个架构要点：**未授权的工具根本不出现在 `ToolDefinition` 列表里**——模型连「知道有这个工具」的机会都没有，比「执行期拦截」安全一级（提示注入无法诱导模型调用它看不见的工具）；**裁剪发生在请求期**，授权变更即时生效，不需要重启。
 
-> **想深入？→ [教程 04-企业级架构主干/06-多租户隔离与资源治理]**：租户数据隔离、配额与工具权限的完整分层设计。
-> **想深入？→ [教程 10-调优实战与方法论/04-工具调优下：执行与治理]**：工具过载治理——池子不是越大越好，模型在 20+ 工具的选择正确率会显著下降。
+> **想深入？→ [教程 11-企业级架构主干/07-多租户隔离与资源治理]**：租户数据隔离、配额与工具权限的完整分层设计。
+> **想深入？→ [教程 18-调优实战与方法论/05-工具调优下：执行与治理]**：工具过载治理——池子不是越大越好，模型在 20+ 工具的选择正确率会显著下降。
 
 
 ## 3. ToolCallingAdvisor：执行循环的真正拥有者
@@ -864,7 +864,7 @@ public class TenantAwareChatController {
 | `required()` | `boolean` | `true` | 参数是否必填——写入 inputSchema 的 `required` 数组，模型据此决定是否必须传 |
 | `description()` | `String` | `""` | 参数语义与格式说明（单位、格式、取值范围写在这里） |
 
-> `@Tool` 的声明式用法基础（扫描机制、`ToolCallbacks.from` 反射路径）见 [教程 00-基础与核心/03-工具调用]；本表是属性级规格速查。
+> `@Tool` 的声明式用法基础（扫描机制、`ToolCallbacks.from` 反射路径）见 [教程 00-Agent基础与核心/03-工具调用]；本表是属性级规格速查。
 
 这段代码里有两条值得写进团队规范的纪律：**身份只从 toolContext 读，绝不接受模型提供的身份参数**——提示注入的典型攻击就是诱导模型调用 `listOrders(tenantId="其他租户")`；**提取时机在订阅链上游**——身份必须在还有上下文的位置提取并固化进 toolContext，往下传的唯一载体就是这个显式参数。
 
@@ -874,8 +874,8 @@ public class TenantAwareChatController {
 
 `executeToolCalls` 是同步调用栈，看起来 ThreadLocal 也能用——但 2.0.0 的工具执行可能发生在 Advisor 循环的任意一轮，且流式路径（`adviseStream`）运行在 Reactor 调度器的 EventLoop 上，ThreadLocal 在线程切换后必然丢失，还会在 EventLoop 上造成跨请求污染。框架自己也是这么处理的——`DefaultToolCallingManager` 源码里恢复 Observation 父 span 用的是 `ToolCallReactiveContextHolder`（从 Reactor Context 读取，internal 包），而非 ThreadLocal。跟随框架的上下文策略，是响应式栈里少踩坑的捷径。
 
-> **想深入？→ [教程 01-WebFlux与响应式编程]**：Reactor Context 的传递规则与 EventLoop 纪律。
-> **想深入？→ [教程 08-架构师进阶/08-响应式错误处理]**：响应式链上的异常传播与上下文恢复。
+> **想深入？→ [教程 03-WebFlux与响应式编程]**：Reactor Context 的传递规则与 EventLoop 纪律。
+> **想深入？→ [教程 15-架构师进阶/16-响应式错误处理]**：响应式链上的异常传播与上下文恢复。
 
 
 ## 7. 返回值工程：ToolCallResultConverter 与 returnDirect
@@ -972,7 +972,7 @@ public class OffloadResultConverter implements ToolCallResultConverter {
 
 配套纪律：引用要有 **TTL 与清理策略**（落盘文件含业务数据，按合规留存期定期清）；`hint` 字段不是装饰——明确告诉模型「下一步可以做什么」，能显著提高它正确使用引用的比率（呼应调优系列的返回值工程）。
 
-> **想深入？→ [教程 10-调优实战与方法论/03-工具调优上：接口设计学]**：resultFormatter、截断策略与可行动错误信息的完整方法论。
+> **想深入？→ [教程 18-调优实战与方法论/04-工具调优上：接口设计学]**：resultFormatter、截断策略与可行动错误信息的完整方法论。
 
 ### 7.4 returnDirect：跳过模型润色的直通车
 
@@ -1071,8 +1071,8 @@ ToolCallingManager dynamicToolCallingManager = DefaultToolCallingManager.builder
 
 动态上线的治理红线：**注销不是瞬间安全**——已进入 Advisor 循环的对话若在下一轮查找时工具已消失，会得到 `IllegalStateException`（§8.1），应先摘流量（从模型可见池移除，让模型不再选择它）再延迟注销；**上线要走灰度**——新工具先进灰度租户池（§2.3 的授权机制天然支持），观察 `TOOL_CALL` 观测指标后再全量。
 
-> **想深入？→ [教程 04-企业级架构主干/09-灰度发布与版本管理]**：工具版本与 Prompt/模型灰度共用同一套流量切分机制。
-> **想深入？→ [教程 04-企业级架构主干/03-工具执行可观测与审计]**：`spring.ai.tools.observations.include-content` 与 TOOL_CALL 观测的完整配置。
+> **想深入？→ [教程 11-企业级架构主干/10-灰度发布与版本管理]**：工具版本与 Prompt/模型灰度共用同一套流量切分机制。
+> **想深入？→ [教程 11-企业级架构主干/04-工具执行可观测与审计]**：`spring.ai.tools.observations.include-content` 与 TOOL_CALL 观测的完整配置。
 
 
 ## 9. 企业级自定义 ToolCallingManager：审批与审计的官方落点
@@ -1114,7 +1114,7 @@ import org.springframework.ai.tool.definition.ToolDefinition;
  * 轮次熔断：同一会话超过上限直接抛出（框架无内建上限，这里补上）。
  *
  * WebFlux 注意：executeToolCalls 是同步方法，审批查询走本地缓存而非远程阻塞调用；
- * 远程审批流的异步挂起/恢复见教程 04-企业级架构主干/08-Human-in-the-Loop与审批流。
+ * 远程审批流的异步挂起/恢复见教程 11-企业级架构主干/09-Human-in-the-Loop与审批流。
  */
 public class GovernedToolCallingManager implements ToolCallingManager {
 
@@ -1257,8 +1257,8 @@ stateDiagram-v2
 
 设计要点：**拒绝回填的措辞是给模型读的**——它决定了模型能否向用户准确转述当前状态（呼应调优系列的可行动错误信息）；**批准粒度建议到「工具 + 参数摘要」级**（「允许 refundOrder 但金额 ≤ 500」），粗粒度的工具级白名单会把审批门变成橡皮章。
 
-> **想深入？→ [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]**：异步审批挂起、会话恢复与升级机制的完整设计。
-> **想深入？→ [教程 05-Observation可观测/01-读懂输出：span树与观测生命周期]**：装饰器内的审计事件如何与 TOOL_CALL span 关联到同一条 Trace。
+> **想深入？→ [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]**：异步审批挂起、会话恢复与升级机制的完整设计。
+> **想深入？→ [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期]**：装饰器内的审计事件如何与 TOOL_CALL span 关联到同一条 Trace。
 
 
 ## 10. 管线改造决策表与反模式
@@ -1305,7 +1305,7 @@ stateDiagram-v2
 - 纯聊天（无工具）链路——`ToolCallingAdvisor` 自动透明跳过，无需任何感知
 - 需要模型深度加工的**对话型**结果——`returnDirect` 会跳过润色，反而降低体验
 - 高频低延迟的轻量查询——装饰器层的审批缓存若走远程调用，延迟代价大于收益（应审批前置到工作台而非在线拦截）
-- 流式场景下的工具结果**增量**输出——本文的循环语义以 `call()` 为准，流式下工具结果在轮末整体回填（流式管线见 [教程 02-SpringAI核心机制/06-SSE流式通信]）
+- 流式场景下的工具结果**增量**输出——本文的循环语义以 `call()` 为准，流式下工具结果在轮末整体回填（流式管线见 [教程 05-SpringAI核心机制/08-SSE流式通信]）
 
 
 ## 12. 本章总结
@@ -1338,7 +1338,7 @@ stateDiagram-v2
 **下一篇**：[09-模块化RAG与RetrievalAugmentationAdvisor](09-模块化RAG与RetrievalAugmentationAdvisor.md) — 检索增强的模块化装配与 Advisor 化落地。
 
 
-> **遇到阻塞？→ [教程 00-基础与核心/03-工具调用]**：`@Tool`/`@ToolParam` 声明式用法与 `ChatClient.tools()` 便捷路径的完整基础。
-> **遇到阻塞？→ [教程 02-SpringAI核心机制/01-Advisor链与拦截器]**：理解 `ToolCallingAdvisor` 在链中的位置、order 语义与短路模型。
-> **想深入？→ [附录 05-SpringAI2-API基准/02-Tool与Observation真实API]**：本文全部 API 的 javap 实证对照表与常见虚构 API 排雷。
-> **想深入？→ [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]**：异步审批工作流、会话挂起与恢复的完整企业设计；工具执行观测配置见 [教程 04-企业级架构主干/03-工具执行可观测与审计]。
+> **遇到阻塞？→ [教程 00-Agent基础与核心/03-工具调用]**：`@Tool`/`@ToolParam` 声明式用法与 `ChatClient.tools()` 便捷路径的完整基础。
+> **遇到阻塞？→ [教程 05-SpringAI核心机制/02-Advisor链与拦截器]**：理解 `ToolCallingAdvisor` 在链中的位置、order 语义与短路模型。
+> **想深入？→ [教程 23-SpringAI2-API基准/02-Tool与Observation真实API]**：本文全部 API 的 javap 实证对照表与常见虚构 API 排雷。
+> **想深入？→ [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]**：异步审批工作流、会话挂起与恢复的完整企业设计；工具执行观测配置见 [教程 11-企业级架构主干/04-工具执行可观测与审计]。

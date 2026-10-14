@@ -2,7 +2,7 @@
 
 > **定位**：01 关你看懂了输出。这一关回答"系统内部怎么转"：一次观测从产生到被消费，中间经过哪些组件、每个组件的职责边界、为什么这样设计。**这是自定义扩展（03-04 关）的原理地基**——看懂这张交互图，你就知道该在哪个环节插自己的代码。
 >
-> **前置阅读**：[教程 00-基础与核心/01-Spring-AI框架入门]。
+> **前置阅读**：[教程 00-Agent基础与核心/01-Spring-AI框架入门]。
 
 
 ## 2.1 五大组件总览
@@ -125,7 +125,7 @@ public class IndustrialToolConvention extends DefaultToolCallingObservationConve
 
 ## 2.4 WebFlux 下的特殊性（工业落地必读）
 
-本项目是 WebFlux（响应式），有两个铁律（呼应 [教程 08-架构师进阶/08-响应式错误处理]）：
+本项目是 WebFlux（响应式），有两个铁律（呼应 [教程 15-架构师进阶/16-响应式错误处理]）：
 
 1. **禁止 ThreadLocal 传递业务上下文**——Micrometer 的 scope 基于 ThreadLocal，在 Reactor 链上跨线程会断。**不要**试图在 `doOnNext` 里手动开 scope；正确姿势是让框架埋点自己工作（Spring AI 内部已处理），业务观测在单段同步代码里完成，或用 06 关的 trace 方案。
 2. **Span 父子关系在线程切换处由 Reactor Context 传播**——引入 tracing 后用 `Hooks.enableAutomaticContextPropagation()`（06 关实操）。
@@ -195,7 +195,7 @@ public class ToolCountHandler {
 - 类型化认领用 `supportsContext`；自定义 Convention 继承 `Default*Convention` 只覆写关心的方法；
 - WebFlux 下不要手玩 scope/ThreadLocal。
 
-**下一关**：正式做你要的第二层——把 Agent 各阶段输出**收集成结构化事件流**。→ [教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流]
+**下一关**：正式做你要的第二层——把 Agent 各阶段输出**收集成结构化事件流**。→ [教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流]
 
 ## 2.8 适用场景与不适用场景
 
@@ -236,4 +236,4 @@ public class ToolCountHandler {
 4. `management.observations.key-values` 与 `management.observations.enable` 各管什么？哪个是"加标签"、哪个是"掐观测"？（§2.3）
 5. 脱敏为什么必须放 Filter 而不能放 Handler？用时序回答。（§2.2）
 
-**下一篇**：[教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流]——正式把各阶段输出收集成结构化事件流。
+**下一篇**：[教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流]——正式把各阶段输出收集成结构化事件流。

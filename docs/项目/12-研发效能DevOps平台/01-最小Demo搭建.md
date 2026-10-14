@@ -6,7 +6,7 @@
 >
 > **读者画像**：已完成 [00-需求分析与架构设计](00-需求分析与架构设计.md)，需要把代码库 RAG 的最小内核跑通。
 >
-> 「遇到阻塞？→ [教程 00-基础与核心/05-RAG检索增强生成]、[附录 01-LLM基础理论/01-Embedding原理]、[教程 08-架构师进阶/00-上下文工程 §分块]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 00-Agent基础与核心/05-RAG检索增强生成]、[教程 01-LLM基础与Prompt工程/01-Embedding原理]、[教程 15-架构师进阶/00-上下文工程 §分块]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 为什么最小 Demo 是"代码库 RAG"
@@ -582,7 +582,7 @@ public class CodeQaService {
                     .system("你是资深 Java 工程师，只依据给定代码片段回答；引用来源必须是片段的 file_path。")
                     .user("问题：" + question + "\n\n代码片段：\n" + hitsToPrompt(hits))
                     .call()
-                    .entity(String.class);   // 真实重载（[附录 05-SpringAI2-API基准/02-Tool与Observation真实API §2]）
+                    .entity(String.class);   // 真实重载（[教程 23-SpringAI2-API基准/02-Tool与Observation真实API §2]）
             return new CodeAnswer(answer,
                     hits.stream().map(CodeSearchService.CodeHit::filePath).distinct().toList());
         }).subscribeOn(Schedulers.boundedElastic());
@@ -811,6 +811,6 @@ curl -s "http://localhost:8081/demo12/qa?question=alphaBlend&repo=lab"
 
 ## 7. 总结
 
-v1 用完整可手写代码立住了代码库 RAG 地基：`JavaChunkIndexer` 做方法边界分块（胜负手；生产态换 JavaParser）、`FtsStore` 内存倒排承载词汇路（pgvector+FTS 学习态等价）、`CodeSearchService` 用 RRF 融合两路（只看排名不看量纲，换路公式不变）、`CodeQaService` 注入上下文生成带引用溯源的答案（零命中诚实拒答）。**所有 Spring AI API 均按 [附录 05-SpringAI2-API基准] 书写**（`ChatClient.Builder`、`entity(Class)`、`Mono.fromCallable + boundedElastic`）。
+v1 用完整可手写代码立住了代码库 RAG 地基：`JavaChunkIndexer` 做方法边界分块（胜负手；生产态换 JavaParser）、`FtsStore` 内存倒排承载词汇路（pgvector+FTS 学习态等价）、`CodeSearchService` 用 RRF 融合两路（只看排名不看量纲，换路公式不变）、`CodeQaService` 注入上下文生成带引用溯源的答案（零命中诚实拒答）。**所有 Spring AI API 均按 [教程 23-SpringAI2-API基准] 书写**（`ChatClient.Builder`、`entity(Class)`、`Mono.fromCallable + boundedElastic`）。
 
 > 本节核对（一句话）：四行总结分别对应 §3 步骤 2（分块/索引）、步骤 3（RRF/问答）、步骤 4（repo 隔离），与正文口径一致即 PASS。

@@ -4,7 +4,7 @@
 >
 > **本篇组织 = 步骤流**：6 步 6 验，专注约 25 分钟。每步一小段代码（≤50 行左右）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查）。**抄完一步、跑一步、看到效果，再进下一步**——所有类只在被使用的步骤出现。动笔前建议先读 §1.2 的开工推演，6 个步骤里的每个类在那段故事里都有自己的角色；再扫一眼 §1.4 的三张全景图，全篇接口与数据流转一次看清。
 >
-> 「遇到阻塞？→ [教程 02-SpringAI核心机制/04-结构化输出 §2]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 01-WebFlux与响应式编程/06-线程模型与调度器]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 05-SpringAI核心机制/06-结构化输出 §2]、[教程 00-Agent基础与核心/02-ChatClient与对话模型]、[教程 03-WebFlux与响应式编程/06-线程模型与调度器]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 为什么第一版只做"结构化预审"
@@ -284,7 +284,7 @@ package demo.demo06.service;
 import java.util.List;
 
 /**
- * 结构化预审意见 —— 与 entity(Class) 配合的结构化输出契约（教程 02-SpringAI核心机制/04-结构化输出 §2）。
+ * 结构化预审意见 —— 与 entity(Class) 配合的结构化输出契约（教程 05-SpringAI核心机制/06-结构化输出 §2）。
  * 全项目消费方：审批工作台(v3)、审计回放(v4)、交叉验证比对(v5)。
  * 为什么用 record：字段即契约——下游三个系统按栏目取值，改一个栏目名会在编译期全线报错，而不是运行期静默返回 null。
  */
@@ -414,7 +414,7 @@ curl -s -X POST "http://localhost:8081/demo06/pretrial?applicationId=SO-0001" \
 
 **步骤进度 · 步骤 3/6**：接口通了，但它说的是假话。这一步把复读机换成真的预审员。
 
-**三问**：①它是干什么的——`PreTrialService` 变成真本事：拼 Prompt、调模型、把模型吐出的自由文本变成 `PreTrialOpinion`；②为什么此刻需要——契约已立、链路已通，就差这最后一块（前两步都是为它铺的路）；③为什么这么写——两个易错点在这里集中处理：**阻塞桥接**（`chatClient.call()` 是阻塞调用，直接跑在 Netty EventLoop 上会卡死全线，必须 `Mono.fromCallable(...).subscribeOn(boundedElastic)` 切到弹性池，见 [教程 01-WebFlux与响应式编程/06-线程模型与调度器]）；**提示词固化监管红线**（预审 System Prompt 的规则 3 写死"你只做预审建议，终审由人工完成"——这是 ADR-101 在代码里的落点，不是随便一句提示词）。
+**三问**：①它是干什么的——`PreTrialService` 变成真本事：拼 Prompt、调模型、把模型吐出的自由文本变成 `PreTrialOpinion`；②为什么此刻需要——契约已立、链路已通，就差这最后一块（前两步都是为它铺的路）；③为什么这么写——两个易错点在这里集中处理：**阻塞桥接**（`chatClient.call()` 是阻塞调用，直接跑在 Netty EventLoop 上会卡死全线，必须 `Mono.fromCallable(...).subscribeOn(boundedElastic)` 切到弹性池，见 [教程 03-WebFlux与响应式编程/06-线程模型与调度器]）；**提示词固化监管红线**（预审 System Prompt 的规则 3 写死"你只做预审建议，终审由人工完成"——这是 ADR-101 在代码里的落点，不是随便一句提示词）。
 
 在 `demo/demo06/service/PreTrialService.java` **整类替换为**（相对步骤 2 的占位版：真实调用取代写死返回值；新增 ChatClient 依赖与 System Prompt 常量）：
 
@@ -465,14 +465,14 @@ public class PreTrialService {
                                 .param("appId", applicationId)   // 模板占位装填：{} 由 param 按名字替换
                                 .param("material", materialText))
                         .call()                                  // call 等完整响应；stream 才是流式（09 篇的事）
-                        .entity(PreTrialOpinion.class))          // 结构化输出（教程 02-SpringAI核心机制/04 §2）
+                        .entity(PreTrialOpinion.class))          // 结构化输出（教程 05-SpringAI核心机制/04 §2）
                 // 这一行是本篇的保命细节：不切线程，上面的阻塞调用会占死 Netty EventLoop，全线卡住
                 .subscribeOn(Schedulers.boundedElastic());       // 阻塞段隔离到弹性池，绝不占 EventLoop
     }
 }
 ```
 
-> **API 真实性标注**（本地 jar javap 实证）：`entity(Class)` 是 Spring AI 2.0.0 真实重载（`CallResponseSpec.entity(Class<T>)`）；`entity(Class, spec -> ...)` 同样真实，但 `EntityParamSpec` 仅有 `useProviderStructuredOutput()` 与 `validateSchema()` 两个方法——`maxAttempts()` 不存在，自动重试框架不内置（[附录 05-SpringAI2-API基准]）。本篇用最简 `entity(Class)`：对 DeepSeek（仅支持 `json_object` 一档）与 spec 变体效果差别不大。`.user(u -> u.text(...).param(...))` 的模板占位 `{appId}`/`{material}` 为 `PromptUserSpec.text/param` 真实签名。
+> **API 真实性标注**（本地 jar javap 实证）：`entity(Class)` 是 Spring AI 2.0.0 真实重载（`CallResponseSpec.entity(Class<T>)`）；`entity(Class, spec -> ...)` 同样真实，但 `EntityParamSpec` 仅有 `useProviderStructuredOutput()` 与 `validateSchema()` 两个方法——`maxAttempts()` 不存在，自动重试框架不内置（[教程 23-SpringAI2-API基准]）。本篇用最简 `entity(Class)`：对 DeepSeek（仅支持 `json_object` 一档）与 spec 变体效果差别不大。`.user(u -> u.text(...).param(...))` 的模板占位 `{appId}`/`{material}` 为 `PromptUserSpec.text/param` 真实签名。
 
 预审请求的完整线程旅程（EventLoop 只做订阅与响应组装，阻塞段全在弹性池）：
 
@@ -600,7 +600,7 @@ public class PreTrialService {
                                 .param("appId", applicationId)
                                 .param("material", materialText))
                         .call()
-                        .entity(PreTrialOpinion.class))          // 结构化输出（教程 02-SpringAI核心机制/04 §2）
+                        .entity(PreTrialOpinion.class))          // 结构化输出（教程 05-SpringAI核心机制/04 §2）
                 // 这一跳是"分层信任"的落点：框架交出来的只是"格式对"的对象，能不能用由业务说了算
                 .map(this::validate)                             // ★ 本步新增：格式对了还要过语义关（分层信任的落点）
                 .subscribeOn(Schedulers.boundedElastic());       // 阻塞段隔离到弹性池，绝不占 EventLoop

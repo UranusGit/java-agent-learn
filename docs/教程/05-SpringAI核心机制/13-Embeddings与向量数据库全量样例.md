@@ -1,17 +1,17 @@
 # 09 Embeddings 与向量数据库全量样例
 
-> **定位**：本文讲 Spring AI 2.0.0 的 **Embeddings 与 VectorStore 工程化全量样例**——`EmbeddingModel` 的全部调用形态与维度探测机制、`Document` 的构建与切分、`VectorStore` 抽象的全量方法、`SearchRequest` 与相似度阈值调优、元数据过滤 DSL 的两种写法、pgvector 的完整企业落地（依赖/配置键/索引/批量导入/维度容错），以及与 ChatClient 组合的检索服务。向量库**选型对比**见 [教程 00-基础与核心/06-向量数据库选型]，**高级 RAG 与 Agentic 检索**见 [教程 08-架构师进阶/01-高级RAG与AgenticRAG]——本文专讲官网 Embeddings/VectorStore 的工程化落地。
+> **定位**：本文讲 Spring AI 2.0.0 的 **Embeddings 与 VectorStore 工程化全量样例**——`EmbeddingModel` 的全部调用形态与维度探测机制、`Document` 的构建与切分、`VectorStore` 抽象的全量方法、`SearchRequest` 与相似度阈值调优、元数据过滤 DSL 的两种写法、pgvector 的完整企业落地（依赖/配置键/索引/批量导入/维度容错），以及与 ChatClient 组合的检索服务。向量库**选型对比**见 [教程 00-Agent基础与核心/06-向量数据库选型]，**高级 RAG 与 Agentic 检索**见 [教程 15-架构师进阶/04-高级RAG与AgenticRAG]——本文专讲官网 Embeddings/VectorStore 的工程化落地。
 >
 > **读者画像**：已经跑通基础 RAG demo，需要把检索层落到生产（pgvector、多租户过滤、批量导入、缓存降本）的中高级 Java 工程师。
 >
-> **前置阅读**：[教程 00-基础与核心/05-RAG检索增强生成]（RAG 基础概念）、[教程 00-基础与核心/02-ChatClient与对话模型]（对话 API）。
+> **前置阅读**：[教程 00-Agent基础与核心/05-RAG检索增强生成]（RAG 基础概念）、[教程 00-Agent基础与核心/02-ChatClient与对话模型]（对话 API）。
 
 
 ## 1. 检索管线全景与本文坐标
 
 ### 1.1 写入与查询的两条链路
 
-基础篇（[教程 00-基础与核心/05-RAG检索增强生成]）已经讲过「检索-增强-生成」的流程骨架；本文下沉到工程层——每一类 API 给出实证过的全量形态，每个企业样例给出可直接抄进项目的完整代码。向量检索系统有两条独立链路：**写入链路**（文档 → 切分 → 嵌入 → 入库）与**查询链路**（问题 → 嵌入 → 过滤检索 → 喂给 LLM）。两条链路的成本结构与故障模式完全不同，分别治理：
+基础篇（[教程 00-Agent基础与核心/05-RAG检索增强生成]）已经讲过「检索-增强-生成」的流程骨架；本文下沉到工程层——每一类 API 给出实证过的全量形态，每个企业样例给出可直接抄进项目的完整代码。向量检索系统有两条独立链路：**写入链路**（文档 → 切分 → 嵌入 → 入库）与**查询链路**（问题 → 嵌入 → 过滤检索 → 喂给 LLM）。两条链路的成本结构与故障模式完全不同，分别治理：
 
 ```mermaid
 graph TB
@@ -264,7 +264,7 @@ public class CachingEmbeddingModel implements EmbeddingModel {
 
 装饰器实现接口后，`VectorStore` 内部持有的 `embeddingModel.embed(query)` 自动走缓存——**检索服务的改动量为零**。缓存收益随问题重复度上升：客服 FAQ、报表查询类场景命中率可观；长尾开放问答场景收益有限，别为缓存而缓存。
 
-本节的天花板也要看清：单实例的 LRU/Redis 缓存挡住的只是"进程内重复"与"精确 key 重复"。当 Agent 服务水平扩容到多实例、缓存对象从 embedding 向量扩展到租户配置、工具 schema、会话态与 LLM 答案时，单层缓存就该升级为分层体系——L1 进程内 → L2 Redis → L3 语义缓存的分工、穿透/击穿/雪崩的 Agent 特化形态与跨层失效传播，见 [附录 09-语义缓存与性能/03-多级缓存架构]。
+本节的天花板也要看清：单实例的 LRU/Redis 缓存挡住的只是"进程内重复"与"精确 key 重复"。当 Agent 服务水平扩容到多实例、缓存对象从 embedding 向量扩展到租户配置、工具 schema、会话态与 LLM 答案时，单层缓存就该升级为分层体系——L1 进程内 → L2 Redis → L3 语义缓存的分工、穿透/击穿/雪崩的 Agent 特化形态与跨层失效传播，见 [教程 15-架构师进阶/03-多级缓存架构]。
 
 
 ## 3. Document 与切分
@@ -323,7 +323,7 @@ public class ChunkingService {
 }
 ```
 
-切分粒度是检索质量的第一杠杆：块太大则向量语义被稀释（检索「差不多都对」），块太小则上下文断裂。四个参数存在联动约束——`chunkSize` 决定语义密度，`minChunkSizeChars` 防碎块（小于它的块会被合并/丢弃），`minChunkLengthToEmbed` 过滤噪音（标题行、页码），`maxNumChunks` 防单文档爆炸（一份超大文档占满整个库）。调参从 `chunkSize=800` 起步（约 2-3 段落），按检索评测的召回率反馈微调。切分参数的调优方法论见 [教程 10-调优实战与方法论/01-环节体检：五环节指标与判病阈值] 的检索环节指标。
+切分粒度是检索质量的第一杠杆：块太大则向量语义被稀释（检索「差不多都对」），块太小则上下文断裂。四个参数存在联动约束——`chunkSize` 决定语义密度，`minChunkSizeChars` 防碎块（小于它的块会被合并/丢弃），`minChunkLengthToEmbed` 过滤噪音（标题行、页码），`maxNumChunks` 防单文档爆炸（一份超大文档占满整个库）。调参从 `chunkSize=800` 起步（约 2-3 段落），按检索评测的召回率反馈微调。切分参数的调优方法论见 [教程 18-调优实战与方法论/02-环节体检：五环节指标与判病阈值] 的检索环节指标。
 
 
 ## 4. VectorStore 抽象与 SearchRequest
@@ -566,7 +566,7 @@ public class TenantScopedSearchService {
 }
 ```
 
-这套「服务端强制租户条件」与 §6 的 pgvector JSON 路径过滤配合，实现库级租户隔离。更完整的多租户治理（配额、数据隔离分层）见 [教程 04-企业级架构主干/06-多租户隔离与资源治理]。
+这套「服务端强制租户条件」与 §6 的 pgvector JSON 路径过滤配合，实现库级租户隔离。更完整的多租户治理（配额、数据隔离分层）见 [教程 11-企业级架构主干/07-多租户隔离与资源治理]。
 
 攻击面再明确一次：假设检索服务把调用方传入的 `docType` 直接拼进文本表达式——
 
@@ -874,14 +874,14 @@ public class RetrievalChatController {
 
 四个工程要点：**`doc.getScore()` 把相似度透传给调用方/前端**（低置信回答可触发降级话术）；**空结果有显式分支**（「未找到」是合法输出，硬编一个「我不知道」不如业务侧定义兜底）；**`Mono.fromSupplier` 是阻塞调用的标准包装**——`similaritySearch` 与 `call()` 都是同步方法，直接放在 WebFlux 端点里会占死 EventLoop。**接入层限流与超时**要在 Mono 链外做（网关层统一），检索 + 生成两段都可能慢，端到端超时预算要按「嵌入 + 检索 + 生成」三段之和规划。更复杂的编排（检索 + 重排 + 多路召回合并）在 `Mono.fromSupplier` 里会越写越长——把同步检索逻辑抽成独立 `@Service` 方法、Controller 只做响应式包装，是保持 WebFlux 层整洁的分界线；需要真正的非阻塞检索时，自研 store 实现 `ReactiveVectorStore` 语义（2.0.0 内置 store 均为同步 `JdbcTemplate` 风格，异步化需自建 `R2dbcTemplate` 版本并标注概念代码范围）。
 
-响应式错误处理的完整模式见 [教程 08-架构师进阶/08-响应式错误处理]。
+响应式错误处理的完整模式见 [教程 15-架构师进阶/16-响应式错误处理]。
 
 
 ## 8. 观测简表
 
 Embedding 与 VectorStore 都有原生观测：`EmbeddingModelObservationContext`（嵌入调用 span，含模型与用量）与 `VectorStoreObservationContext`（`databaseSystem/collectionName/dimensions/similarityMetric/queryRequest/queryResponse`，操作枚举 `ADD/DELETE/QUERY`）。检索延迟的 P99 拆解（嵌入耗时 vs 库内检索耗时）就靠这两段 span 相减——优化前先看占比：嵌入占比高先上缓存（§2.6），库内占比高再看索引与过滤条件。
 
-落到指标定义上：查询链路关注三个数——**嵌入延迟**（`EmbeddingModel` span 时长）、**库内检索延迟**（`VectorStore` span 的 QUERY 操作时长）、**命中数**（`queryResponse` 文档数，持续走低说明语料过期或阈值过严）；写入链路关注**批次失败率**与**批大小分布**。这三个数进监控大盘后，检索质量的劣化会在用户投诉前暴露。`VectorStoreObservationContext` 的 `queryRequest/queryResponse` 字段还会把 SearchRequest 参数与返回文档数记进 span 属性，为「阈值/topK 调优回归」提供数据底座。观测体系用法见 [教程 05-Observation可观测/01-读懂输出：span树与观测生命周期]。
+落到指标定义上：查询链路关注三个数——**嵌入延迟**（`EmbeddingModel` span 时长）、**库内检索延迟**（`VectorStore` span 的 QUERY 操作时长）、**命中数**（`queryResponse` 文档数，持续走低说明语料过期或阈值过严）；写入链路关注**批次失败率**与**批大小分布**。这三个数进监控大盘后，检索质量的劣化会在用户投诉前暴露。`VectorStoreObservationContext` 的 `queryRequest/queryResponse` 字段还会把 SearchRequest 参数与返回文档数记进 span 属性，为「阈值/topK 调优回归」提供数据底座。观测体系用法见 [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期]。
 
 ## 9. 反模式清单
 
@@ -914,12 +914,12 @@ Embedding 与 VectorStore 都有原生观测：`EmbeddingModelObservationContext
 
 ### 不适用场景
 
-- 向量库**选型决策**——那是体系结构问题，见 [教程 00-基础与核心/06-向量数据库选型]
-- **混合检索/重排/GraphRAG** 等高级检索策略——见 [教程 08-架构师进阶/01-高级RAG与AgenticRAG]
+- 向量库**选型决策**——那是体系结构问题，见 [教程 00-Agent基础与核心/06-向量数据库选型]
+- **混合检索/重排/GraphRAG** 等高级检索策略——见 [教程 15-架构师进阶/04-高级RAG与AgenticRAG]
 - 十亿级向量与超低延迟要求——pgvector 之外还有专门向量数据库赛道（本文不比较）
 - 需要 LIKE 模糊匹配 / BETWEEN 区间过滤的检索——2.0.0 DSL 不支持，需业务层预处理元数据（§5.2）
 - 追求**极端召回精度**的检索场景（重排模型、混合检索是正解，本文的单路向量检索是其底座）
-- 非结构化文件解析（PDF/Office）——本文从文本直接构建 Document，文件读取器体系另见官方文档与 [教程 00-基础与核心/05-RAG检索增强生成]
+- 非结构化文件解析（PDF/Office）——本文从文本直接构建 Document，文件读取器体系另见官方文档与 [教程 00-Agent基础与核心/05-RAG检索增强生成]
 
 
 ## 11. 本章总结
@@ -954,7 +954,7 @@ Embedding 与 VectorStore 都有原生观测：`EmbeddingModelObservationContext
 **下一篇**：[11-评估测试Evaluation](11-评估测试Evaluation.md) — 检索质量与回答质量的量化评估。
 
 
-> **遇到阻塞？→ [教程 00-基础与核心/05-RAG检索增强生成]**：RAG 基础流程与检索-生成组合的最小可运行样例。
-> **遇到阻塞？→ [教程 00-基础与核心/06-向量数据库选型]**：pgvector/Milvus/Redis 等向量库的选型对比框架。
-> **想深入？→ [教程 08-架构师进阶/01-高级RAG与AgenticRAG]**：混合检索、重排与 Agent 自主检索。
-> **想深入？→ [教程 10-调优实战与方法论/01-环节体检：五环节指标与判病阈值]**：检索环节的金标准问题集与指标量化。
+> **遇到阻塞？→ [教程 00-Agent基础与核心/05-RAG检索增强生成]**：RAG 基础流程与检索-生成组合的最小可运行样例。
+> **遇到阻塞？→ [教程 00-Agent基础与核心/06-向量数据库选型]**：pgvector/Milvus/Redis 等向量库的选型对比框架。
+> **想深入？→ [教程 15-架构师进阶/04-高级RAG与AgenticRAG]**：混合检索、重排与 Agent 自主检索。
+> **想深入？→ [教程 18-调优实战与方法论/02-环节体检：五环节指标与判病阈值]**：检索环节的金标准问题集与指标量化。

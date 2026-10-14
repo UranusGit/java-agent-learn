@@ -58,7 +58,7 @@ graph LR
 
 **关键优势**：计划一旦生成，执行阶段是确定性的。你可以精确控制成本、进度和并发度。
 
-> **想深入？→ [附录 01-LLM基础理论（Plan-and-Solve 论文: arxiv.org/abs/2305.04091）]**：Plan-and-Solve 论文的完整解读。
+> **想深入？→ [教程 01-LLM基础与Prompt工程/00-Transformer架构]（Plan-and-Solve 论文: arxiv.org/abs/2305.04091）**：Plan-and-Solve 论文的完整解读。
 
 
 ## 2. 规划-执行分离架构
@@ -198,7 +198,7 @@ graph TB
 
 适用场景：任务复杂度高，需要分层分解。常用于多 Agent 协作场景。
 
-> → [教程 00-基础与核心/09-多Agent协作 Agent 协作]：树形分解配合多 Agent 的分层委派架构。
+> → [教程 00-Agent基础与核心/09-多Agent协作 Agent 协作]：树形分解配合多 Agent 的分层委派架构。
 
 ### 3.4 分解策略选择
 
@@ -827,7 +827,7 @@ public class ReportAgentConfig {
 **下一篇**：[09-多 Agent 协作](09-多Agent协作.md) — 多个 Agent 如何协作完成复杂任务。
 
 
-> → [教程 00-基础与核心/07-ReAct推理模式 推理模式]：Thought-Action-Observation 循环，ReAct 的完整实现。
-> → [教程 00-基础与核心/09-多Agent协作 Agent 协作]：树形分解配合多 Agent 的分层委派架构。
-> 想深入？→ [附录 01-LLM基础理论（Plan-and-Solve 论文: arxiv.org/abs/2305.04091）]：Plan-and-Solve 论文解读。
-> 遇到阻塞？→ [教程 01-WebFlux与响应式编程/03-Sinks详解 链与拦截器]：Advisor 的完整生命周期和自定义实现。
+> → [教程 00-Agent基础与核心/07-ReAct推理模式 推理模式]：Thought-Action-Observation 循环，ReAct 的完整实现。
+> → [教程 00-Agent基础与核心/09-多Agent协作 Agent 协作]：树形分解配合多 Agent 的分层委派架构。
+> 想深入？→ [教程 01-LLM基础与Prompt工程/00-Transformer架构]（Plan-and-Solve 论文: arxiv.org/abs/2305.04091）：Plan-and-Solve 论文解读。
+> 遇到阻塞？→ [教程 03-WebFlux与响应式编程/03-Sinks详解 链与拦截器]：Advisor 的完整生命周期和自定义实现。

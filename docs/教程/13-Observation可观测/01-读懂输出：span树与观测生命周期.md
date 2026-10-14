@@ -2,7 +2,7 @@
 
 > **定位**：00 关你看到了一堆 console 输出，但"看不懂"等于没看见。这一关教你**逐行解读**：每段输出是一个 span（观测单元），span 之间的父子关系构成一棵树；再拆开 `observe()` 的生命周期，讲清 Handler 在什么时机被回调——这是后面自定义 Handler/Convention 的地基。
 >
-> **前置阅读**：[教程 05-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]（工程已能打印观测）。
+> **前置阅读**：[教程 13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]（工程已能打印观测）。
 
 
 ## 1.1 span 到底是什么：一个概念的正名
@@ -92,7 +92,7 @@ graph TD
 2. **一轮工具调用 = 两次 LLM 调用**——第 1 次模型决定调工具，第 2 次拿到工具结果后生成答案。console 里看到两个 `gen_ai.client.operation` span 是正常的，不是 bug。
 3. **每段输出都带 KeyValues**——形如 `gen_ai.operation.name='chat'`、`gen_ai.system='deepseek'`、`spring.ai.tool.definition.name='getCurrentTime'`。这是 Spring AI 遵循的 **gen_ai 语义约定**（OpenTelemetry GenAI Semantic Conventions），换成任何遵循该约定的后端（Jaeger/Grafana/LangSmith 类）都能统一解读。
 
-> 「想深入 gen_ai 语义约定全景？→ [教程 04-企业级架构主干/02-全链路可观测性 §3]」
+> 「想深入 gen_ai 语义约定全景？→ [教程 11-企业级架构主干/03-全链路可观测性 §3]」
 
 ## 1.3 低基数与高基数：工业系统的第一条纪律
 
@@ -243,7 +243,7 @@ public class TimeTool {
 - 低/高基数分流是指标与 trace 的分水岭，工业编号一律高基数；
 - 生命周期 `start → openScope → (error) → stop`，`onStop` 信息最全，是 Handler 的主战场。
 
-**下一关**：Registry 如何把观测事件分发给 Handler？Convention 在哪个环节注入标签？→ [教程 05-Observation可观测/02-组件交互：Registry、Handler、Convention、Filter协作]
+**下一关**：Registry 如何把观测事件分发给 Handler？Convention 在哪个环节注入标签？→ [教程 13-Observation可观测/02-组件交互：Registry、Handler、Convention、Filter协作]
 
 ## 1.8 适用场景与不适用场景
 
@@ -284,4 +284,4 @@ public class TimeTool {
 4. `stop()` 漏调的后果是什么？"恰好 stop 一次"为什么不能靠查询状态保证？（§1.4/§1.5）
 5. `deviceId`（上万取值）该进低基数还是高基数通道？判据一句话。（§1.3）
 
-**下一篇**：[教程 05-Observation可观测/02-组件交互：Registry、Handler、Convention、Filter协作]——看懂系统内部怎么转，知道该在哪个环节插自己的代码。
+**下一篇**：[教程 13-Observation可观测/02-组件交互：Registry、Handler、Convention、Filter协作]——看懂系统内部怎么转，知道该在哪个环节插自己的代码。

@@ -2,7 +2,7 @@
 
 > **定位**：console、事件流、trace 都是"单次视角"。这一关补上"聚合视角"：用 Micrometer 把观测转成指标——**Token 成本计量**、工具耗时分桶（SLO）、以及工业系统必备的**基数熔断**（防一个标签打爆指标系统）。**本系列以学会知识点为第一目的，不装 Prometheus/Grafana**——全部指标用 Actuator 自带的 `/actuator/metrics` 端点直接看：知识点（MeterRegistry/Timer/基数纪律）一个不少，后端只是替换项，将来接 Prometheus 只需加一个依赖。
 >
-> **前置阅读**：[教程 05-Observation可观测/01-读懂输出：span树与观测生命周期 §1.3]（低高基数）、[教程 04-企业级架构主干/07-成本治理与Token计量]。
+> **前置阅读**：[教程 13-Observation可观测/01-读懂输出：span树与观测生命周期 §1.3]（低高基数）、[教程 11-企业级架构主干/08-成本治理与Token计量]。
 
 
 ## 7.1 关键认知：指标的本体是 MeterRegistry，不是 Prometheus
@@ -158,7 +158,7 @@ public class ToolLatencyHandler implements ObservationHandler<ToolCallingObserva
 
 SLO 的意义不在看数字，在**把质量要求变成可告警的契约**：P99 超 2s → 告警；达标率 < 95% → 触发排查。这一步在本系列用 `/actuator/metrics` 肉眼验证即可，生产配 Grafana 告警规则——同样的指标，不同的展示端。
 
-> 告警契约签了之后，"拉响时怎么办"？→ [附录 18-可观测平台实践/01-AI事件响应工程 §5]——AI 特有告警源、指标底座与防疲劳分层，事件分级 P0-P3。
+> 告警契约签了之后，"拉响时怎么办"？→ [教程 18-调优实战与方法论/01-AI事件响应工程 §5]——AI 特有告警源、指标底座与防疲劳分层，事件分级 P0-P3。
 
 ## 7.5 基数熔断：工业系统的保险丝
 
@@ -250,7 +250,7 @@ graph LR
 - Predicate 掐源头 + MeterFilter 兜登记 = 两级基数保险丝；
 - 四条观测出口（console/事件流/trace/指标）共用一套 Handler 机制。
 
-**下一关**：前端要打字机效果——流式模式下观测怎么闭合？→ [教程 05-Observation可观测/08-流式响应的观测：stream模式下的span闭合]
+**下一关**：前端要打字机效果——流式模式下观测怎么闭合？→ [教程 13-Observation可观测/08-流式响应的观测：stream模式下的span闭合]
 
 ## 7.10 适用场景与不适用场景
 
@@ -291,4 +291,4 @@ graph LR
 4. 计时为什么用 `ctx.put(START_NANOS, ...)` 而不是在 Handler 里存成员变量？多请求并发时成员变量会出什么事？
 5. `ObservationPredicate` 与 `MeterFilter` 都能"掐"——省 CPU 的是哪层？为什么工业系统两层都要？
 
-**下一篇**：[教程 05-Observation可观测/08-流式响应的观测：stream模式下的span闭合]——前端要打字机效果，流式下观测怎么闭合。
+**下一篇**：[教程 13-Observation可观测/08-流式响应的观测：stream模式下的span闭合]——前端要打字机效果，流式下观测怎么闭合。

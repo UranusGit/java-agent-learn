@@ -4,7 +4,7 @@
 >
 > **本篇组织 = 步骤流**：5 个步骤，每步一小段代码（≤50 行，整类替换块除外）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现。
 >
-> 「遇到阻塞？→ [教程 02-SpringAI核心机制/04-结构化输出 §entity]、[教程 00-基础与核心/02-ChatClient与对话模型]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 05-SpringAI核心机制/06-结构化输出 §entity]、[教程 00-Agent基础与核心/02-ChatClient与对话模型]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 四问
@@ -286,7 +286,7 @@ CREATE TABLE CUSTOMERS (
 
 ### 步骤 4：查数主链（NL → entity 结构化输出 → 执行 → 可追溯结果）
 
-**为什么**：本步一次登场四个类，因为它们是同一条数据流上**同时才能被验证**的链路（LLM 产 `GeneratedSql` → `SqlExecutor` 执行产 `QueryResult` → `TextToSqlService` 编排 → `QueryController` 暴露端点）。① `GeneratedSql` 是 entity 结构化输出 record（LLM 把自然语言映射为带类型的 Java 对象，而不是裸文本再手解）；② `SqlExecutor` 用 JdbcTemplate 执行——**JDBC 是阻塞 API，必须 `subscribeOn(Schedulers.boundedElastic())` 桥接到弹性线程池**（WebFlux 铁律：EventLoop 上禁 block）；③ `TextToSqlService` 持有全部编排逻辑，`entity(GeneratedSql.class)` 是真实 API（[附录 05-SpringAI2-API基准] javap 实证；需要 provider 原生结构化输出或 schema 校验时用 `entity(Class, spec)` 变体，spec 仅 `useProviderStructuredOutput()`/`validateSchema()`）；④ `DataQueryConfig` 装配全局唯一 ChatClient Bean（构建成本一次付清）——它在本步才登场，因为**消费它的 TextToSqlService 本步才出现**（铁律五）。
+**为什么**：本步一次登场四个类，因为它们是同一条数据流上**同时才能被验证**的链路（LLM 产 `GeneratedSql` → `SqlExecutor` 执行产 `QueryResult` → `TextToSqlService` 编排 → `QueryController` 暴露端点）。① `GeneratedSql` 是 entity 结构化输出 record（LLM 把自然语言映射为带类型的 Java 对象，而不是裸文本再手解）；② `SqlExecutor` 用 JdbcTemplate 执行——**JDBC 是阻塞 API，必须 `subscribeOn(Schedulers.boundedElastic())` 桥接到弹性线程池**（WebFlux 铁律：EventLoop 上禁 block）；③ `TextToSqlService` 持有全部编排逻辑，`entity(GeneratedSql.class)` 是真实 API（[教程 23-SpringAI2-API基准] javap 实证；需要 provider 原生结构化输出或 schema 校验时用 `entity(Class, spec)` 变体，spec 仅 `useProviderStructuredOutput()`/`validateSchema()`）；④ `DataQueryConfig` 装配全局唯一 ChatClient Bean（构建成本一次付清）——它在本步才登场，因为**消费它的 TextToSqlService 本步才出现**（铁律五）。
 
 `demo/demo10/dataplat/query/GeneratedSql.java`（绿地类整体免标，为什么造由三问承担）：
 
@@ -297,7 +297,7 @@ import java.util.List;
 
 /**
  * LLM 结构化输出：生成的 SQL + 无法映射的字段。
- * 用真实重载 entity(Class)（附录 附录 05-SpringAI2-API基准/02-Tool与Observation真实API §2 javap 实证：entity(Class, spec) 变体也真实存在，
+ * 用真实重载 entity(Class)（附录 教程 23-SpringAI2-API基准/02-Tool与Observation真实API §2 javap 实证：entity(Class, spec) 变体也真实存在，
  * spec 仅 useProviderStructuredOutput()/validateSchema() 两个方法）。
  */
 public record GeneratedSql(String sql, List<String> missingFields) {}
@@ -428,7 +428,7 @@ public class TextToSqlService {
                     """)
                 .user("问题：" + question + "\n\nSchema:\n" + schema)
                 .call()
-                .entity(GeneratedSql.class))            // 真实重载 entity(Class)，附录 附录 05-SpringAI2-API基准/02-Tool与Observation真实API §2
+                .entity(GeneratedSql.class))            // 真实重载 entity(Class)，附录 教程 23-SpringAI2-API基准/02-Tool与Observation真实API §2
             .subscribeOn(Schedulers.boundedElastic())   // LLM 调用阻塞，桥接到弹性线程池
             .flatMap(sqlExecutor::execute);
     }
@@ -543,7 +543,7 @@ curl -s -X POST "http://localhost:8081/demo10/query" \
 | ADR-500（最小 Demo） | 先跑通"问题→SQL→结果"链路 | 后续护栏/语义层/权限都在同一份链路上叠加 |
 | ADR-501（[00 §4] 预录，本篇不展开） | 首选 NL→语义层 DSL→确定性编译，ad hoc 才走直生 Text2SQL | v1 的直生 Text2SQL 是 ADR-501 反面教材的"活体"——它的幻觉痛点（§5）正是 v3 语义层的立项依据 |
 
-> API 实证注记（不占 ADR 号）：`entity(Class)` / `entity(Class, spec)` 签名为真实 API（[附录 附录 05-SpringAI2-API基准/02-Tool与Observation真实API §2] javap 实证），与步骤 4 `TextToSqlService` 实际调用一致。
+> API 实证注记（不占 ADR 号）：`entity(Class)` / `entity(Class, spec)` 签名为真实 API（[教程 23-SpringAI2-API基准/02-Tool与Observation真实API §2] javap 实证），与步骤 4 `TextToSqlService` 实际调用一致。
 
 > **本节核对（ADR 一句话）**：ADR-500 对应本篇链路落地；ADR-501 与 [00 §4] 预录逐字一致，其"反面教材"角色由 §5 痛点 1/2 兑现。
 

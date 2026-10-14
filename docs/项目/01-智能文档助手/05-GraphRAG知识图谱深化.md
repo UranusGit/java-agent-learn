@@ -6,7 +6,7 @@
 >
 > **读者画像**：已完成 03 篇（混合检索 + 重排 + citations 已跑通），需要让系统回答跨文档多跳问题的开发者。
 >
-> **前置阅读**：[03-多源检索与重排](03-多源检索与重排.md)、[04-核心代码讲解](04-核心代码讲解.md)、[教程 08-架构师进阶/01-高级RAG与AgenticRAG](../../教程/08-架构师进阶/01-高级RAG与AgenticRAG.md)、[教程 02-SpringAI核心机制/04-结构化输出](../../教程/02-SpringAI核心机制/04-结构化输出.md)。消歧与社区检测的工程细节见 [附录 10-知识图谱工程/00-Neo4j落地GraphRAG](../../附录/10-知识图谱工程/00-Neo4j落地GraphRAG.md)；API 真实性以 [附录 05-SpringAI2-API基准](../../附录/05-SpringAI2-API基准/00-Advisor与ChatMemory.md) 为准。
+> **前置阅读**：[03-多源检索与重排](03-多源检索与重排.md)、[04-核心代码讲解](04-核心代码讲解.md)、[教程 15-架构师进阶/04-高级RAG与AgenticRAG](../../教程/15-架构师进阶/04-高级RAG与AgenticRAG.md)、[教程 05-SpringAI核心机制/06-结构化输出](../../教程/05-SpringAI核心机制/06-结构化输出.md)。消歧与社区检测的工程细节见 [教程 15-架构师进阶/05-GraphRAG工程化](../../教程/15-架构师进阶/05-GraphRAG工程化.md)；API 真实性以 [教程 23-SpringAI2-API基准](../../教程/23-SpringAI2-API基准/00-Advisor与ChatMemory.md) 为准。
 >
 > **铁律 0（本篇 API 实证记录）**：`entity(Class)` 与 `entity(Class, Consumer<EntityParamSpec>)` + `EntityParamSpec.validateSchema()`（spring-ai-client-chat-2.0.0 本地 jar javap 实证）、`PromptUserSpec.text(String)/param(String, Object)`（同上）、`EmbeddingModel.embed(String)` 返回 `float[]`（spring-ai-model-2.0.0 javap 实证）、`ObjectProvider.getIfAvailable()/ifAvailable(Consumer)`（spring-beans 实证）均真实存在；Neo4j 与 GDS 属生产态概念（本地未下载、未实证），只在 §6 以「概念代码」出现。**本篇延续 04 篇口径：检索-生成衔接在 `QaService` 显式编排，全包零自定义拦截器。**
 
@@ -53,7 +53,7 @@ graph LR
 
 问题的本质：**向量相似度度量的是"表面语义接近"，多跳问题需要的是"结构化关系推理"**。分块再聪明，也无法在一块里同时装下链条两端的实体——这正是知识图谱的用武之地。
 
-> **深入理解 GraphRAG 的原理与边界** → [教程 08-架构师进阶/01-高级RAG与AgenticRAG §GraphRAG](../../教程/08-架构师进阶/01-高级RAG与AgenticRAG.md)：GraphRAG 与朴素 RAG 的能力边界、三元组抽取、图遍历检索的原理。
+> **深入理解 GraphRAG 的原理与边界** → [教程 15-架构师进阶/04-高级RAG与AgenticRAG §GraphRAG](../../教程/15-架构师进阶/04-高级RAG与AgenticRAG.md)：GraphRAG 与朴素 RAG 的能力边界、三元组抽取、图遍历检索的原理。
 
 ### 2.2 图谱补齐什么、不补什么（附成本账）
 
@@ -274,7 +274,7 @@ curl -s -X POST http://localhost:8081/demo01/graph/extract \
 # 预期输出：{"triples":[]}
 ```
 
-失败排查：404 → `app.graph.enabled` 没配上（yaml 追加块是否抄对、文件名是否 `application-demo01.yaml`、是否重启）；triples 恒为空 → 文本没有明确实体关系，换 §3 语料里的句子；500 且日志有结构化输出解析异常 → 确认 Spring AI 为 2.0.0（`entity(Class, spec)` 是 2.0 签名，回查 [附录 05-SpringAI2-API基准](../../附录/05-SpringAI2-API基准/00-Advisor与ChatMemory.md)）。
+失败排查：404 → `app.graph.enabled` 没配上（yaml 追加块是否抄对、文件名是否 `application-demo01.yaml`、是否重启）；triples 恒为空 → 文本没有明确实体关系，换 §3 语料里的句子；500 且日志有结构化输出解析异常 → 确认 Spring AI 为 2.0.0（`entity(Class, spec)` 是 2.0 签名，回查 [教程 23-SpringAI2-API基准](../../教程/23-SpringAI2-API基准/00-Advisor与ChatMemory.md)）。
 
 
 ### 步骤 2：进程内内存图 + ETL 图谱分支
@@ -777,7 +777,7 @@ flowchart TB
     style ALIAS fill:#c8e6c9
 ```
 
-> **消歧的边界情况（不同实体高相似怎么办、社区摘要生成策略）** → [附录 10-知识图谱工程/00-Neo4j落地GraphRAG](../../附录/10-知识图谱工程/00-Neo4j落地GraphRAG.md)。
+> **消歧的边界情况（不同实体高相似怎么办、社区摘要生成策略）** → [教程 15-架构师进阶/05-GraphRAG工程化](../../教程/15-架构师进阶/05-GraphRAG工程化.md)。
 
 **✅ 立即验证**（Bean 签名变了，重启应用 → 重传 §3 三份语料重建图谱）：
 
@@ -1508,7 +1508,7 @@ spring:
 
 **替换点**：`GraphStore` 换成 `Neo4jGraphStore`——四组方法与 Cypher 一一对应（**概念代码，引入依赖后以实际版本 API 为准**）：`upsertTriple` = `MERGE (s:Entity {name:$s}) MERGE (s)-[r:RELATES {predicate:$p}]->(o)`（幂等 upsert）；`pathsFrom` = `MATCH path=(a:Entity)-[r1:RELATES]->(m)-[r2:RELATES]->(t) WHERE a.name IN $anchors`（多跳展开）；`removeDocument` = `MATCH (d:Document {id:$id})-[:MENTIONS]->(e) SET e.docCount = e.docCount - 1 WITH e WHERE e.docCount <= 0 DETACH DELETE e`（引用计数回收）；`entitiesView`/`hashesOf` 等对应属性查询与单独指纹表。`EntityExtractionService`/`GraphIngestService`/`GraphSearchService`/`QaService` **零改动**——这就是"数据与策略分家"的接口缝价值。**关键收益**：图谱从万级实体涨到十万级关系时，单机内存图到独立图数据库只换一个类；代价声明：内存图的 O(度数) 遍历数字不代表生产态，延迟验收以 Neo4j 复测为准。
 
-> **想深入？→ [附录 10-知识图谱工程/00-Neo4j落地GraphRAG](../../附录/10-知识图谱工程/00-Neo4j落地GraphRAG.md)**：Cypher 建模、MERGE 幂等细节、GDS 插件安装与社区检测算法对比。
+> **想深入？→ [教程 15-架构师进阶/05-GraphRAG工程化](../../教程/15-架构师进阶/05-GraphRAG工程化.md)**：Cypher 建模、MERGE 幂等细节、GDS 插件安装与社区检测算法对比。
 
 ### 6.2 GLOBAL 路由 → GDS 社区摘要
 

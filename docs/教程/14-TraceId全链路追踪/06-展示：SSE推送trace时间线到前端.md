@@ -1,10 +1,10 @@
 # 06 展示：SSE 推送 trace 时间线到前端
 
-> **定位**：traceId 至此都在后端（日志/响应头/档案）。本关把它**推到用户眼前**：SSE 流里每个 Agent 阶段事件都带 traceId，前端渲染成时间线——"看得见的 Agent"是工业产品的标配体验，也是本系列综合实战关的展示层。技术主线：**不新建收集器**——把 [教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流] 建体、05 关加 SSE、06 关接 Tracer 的 `AgentEventCollector`（唯一设施，[教程 05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志] 终态）直接当 **trace 时间线**用，本关只补"耗时"这个时间线刻度（elapsedMillis 计时）+ trace 事件的展示语义，再挂一个独立 SSE 端点。
+> **定位**：traceId 至此都在后端（日志/响应头/档案）。本关把它**推到用户眼前**：SSE 流里每个 Agent 阶段事件都带 traceId，前端渲染成时间线——"看得见的 Agent"是工业产品的标配体验，也是本系列综合实战关的展示层。技术主线：**不新建收集器**——把 [教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流] 建体、05 关加 SSE、06 关接 Tracer 的 `AgentEventCollector`（唯一设施，[教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志] 终态）直接当 **trace 时间线**用，本关只补"耗时"这个时间线刻度（elapsedMillis 计时）+ trace 事件的展示语义，再挂一个独立 SSE 端点。
 >
-> **读者画像**：完成 00-05 关；已了解教程 05-Observation可观测 的 AgentEventCollector/SSE 推送（本关复用该唯一设施，聚焦时间线视角）。
+> **读者画像**：完成 00-05 关；已了解教程 13-Observation可观测 的 AgentEventCollector/SSE 推送（本关复用该唯一设施，聚焦时间线视角）。
 >
-> **前置阅读**：[教程 05-Observation可观测/05-前端展示：SSE推送观测时间线]（设施与 SSE 机制）、[教程 05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]（traceId 字段与 Tracer 接入）、[教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流]。
+> **前置阅读**：[教程 13-Observation可观测/05-前端展示：SSE推送观测时间线]（设施与 SSE 机制）、[教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]（traceId 字段与 Tracer 接入）、[教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流]。
 
 
 ## 6.1 目标形态
@@ -68,7 +68,7 @@ public record AgentEvent(
 
 ## 6.3 唯一设施当 trace 时间线用：补计时增量
 
-收集器不重写——05 夹 06 关终态的 `AgentEventCollector` v3 已具备本关需要的全部骨架：`supportsContext` 认领 ChatClient/ChatModel/Tool 三段、`onStop` 三分派抽取、`Tracer.currentSpan()` 取 traceId（null → no-trace）、`Sinks` 广播 + `stream()` 订阅口（→ 完整代码见 [教程 05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志] §6.3，此处不重印）。本关对它做**增量演化**：契约换 v3（上节）后，三处代码同步适配，并补上计时。
+收集器不重写——05 夹 06 关终态的 `AgentEventCollector` v3 已具备本关需要的全部骨架：`supportsContext` 认领 ChatClient/ChatModel/Tool 三段、`onStop` 三分派抽取、`Tracer.currentSpan()` 取 traceId（null → no-trace）、`Sinks` 广播 + `stream()` 订阅口（→ 完整代码见 [教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志] §6.3，此处不重印）。本关对它做**增量演化**：契约换 v3（上节）后，三处代码同步适配，并补上计时。
 
 **① 字段区（整段替换）**——新增计时表：
 
@@ -188,7 +188,7 @@ public class ObservationConfig {
 }
 ```
 
-> Handler 挂载说明：`AgentEventCollector` 标了 `@Component` 且实现 `ObservationHandler`，Boot 的 `ObservationRegistryCustomizer` 体系会把容器里所有 `ObservationHandler` Bean 自动挂进 `ObservationRegistry`（教程 05-Observation可观测/03-自定义Handler：收集Agent阶段事件流 同机制，无需手写注册）。
+> Handler 挂载说明：`AgentEventCollector` 标了 `@Component` 且实现 `ObservationHandler`，Boot 的 `ObservationRegistryCustomizer` 体系会把容器里所有 `ObservationHandler` Bean 自动挂进 `ObservationRegistry`（教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流 同机制，无需手写注册）。
 
 ## 6.4 SSE 端点（完整文件）
 
@@ -254,8 +254,8 @@ data:{"phase":"TOOL","name":"getCurrentTime","detail":"参数={} 结果=...","el
 
 ## 6.6 常见误区
 
-- **在 `onStop` 里拿不到 span（traceId=no-trace）**：stop 回调时 scope 可能已切换。稳妥法：`onStart` 时抓 traceId 存进 `context.put("traceId", id)`，`onStop` 从 `context.get` 取——与教程 05-Observation可观测/07-指标治理 计时同款 `ctx.put/get` 范式（铁律：`Observation.Context` 无 getDuration）。本关计时的独立 `startNanos` 表与它是同一思想的两种落法。
-- **SSE 断线后事件丢失**：`replay().limit(64)` 只兜最近 64 条的回放，断线期间的更早事件仍需业务层补偿（按 traceId 从 04 关档案拉快照）。工业断线重连方案见 [教程 04-企业级架构主干/04-多页面流式响应与会话管理]。
+- **在 `onStop` 里拿不到 span（traceId=no-trace）**：stop 回调时 scope 可能已切换。稳妥法：`onStart` 时抓 traceId 存进 `context.put("traceId", id)`，`onStop` 从 `context.get` 取——与教程 13-Observation可观测/07-指标治理 计时同款 `ctx.put/get` 范式（铁律：`Observation.Context` 无 getDuration）。本关计时的独立 `startNanos` 表与它是同一思想的两种落法。
+- **SSE 断线后事件丢失**：`replay().limit(64)` 只兜最近 64 条的回放，断线期间的更早事件仍需业务层补偿（按 traceId 从 04 关档案拉快照）。工业断线重连方案见 [教程 11-企业级架构主干/05-多页面流式响应与会话管理]。
 - **把 traceId 暴露当风险**：traceId 是随机 id、不含业务语义，可给前端；但**档案查询接口必须鉴权**（04 关 /archive/list 不能裸奔到公网）。
 
 ## 6.7 本关交付与下一关
@@ -274,7 +274,7 @@ data:{"phase":"TOOL","name":"getCurrentTime","detail":"参数={} 结果=...","el
 4. `Observation.Context` 上取不到现成的耗时（缺哪个方法），本关靠什么补出 `elapsedMillis`？
 5. `Flux.interval(Duration.ofSeconds(15))` 发射的是什么类型的什么序列？靠哪个操作符与事件流合并？
 
-下一关 [教程 06-TraceId全链路追踪/07-管控分离微服务落地：traceId架构]：**管控分离微服务落地**——网关/控制面/数据面三角色下的 traceId 架构、采样与留存策略、跨服务排障 SOP——进入架构师主战场。
+下一关 [教程 14-TraceId全链路追踪/07-管控分离微服务落地：traceId架构]：**管控分离微服务落地**——网关/控制面/数据面三角色下的 traceId 架构、采样与留存策略、跨服务排障 SOP——进入架构师主战场。
 
 
-**实证基线**：`ObservationHandler`/`ObservationPredicate` 自动挂载机制与三 ObservationContext 类型（教程 05-Observation可观测 系列 javap 实证沿用）；`Sinks.many().replay().limit(int)` 与 `Sinks.many().multicast().onBackpressureBuffer(int)`（Reactor 3.x 真实 API）；本关无未实证 API。本关规格块逐条复核：`ObservationHandler` 八回调与 `supportsContext` 唯一抽象（micrometer-observation 1.17.0 javap）、`Sinks.EmitResult` 六枚举与 warm-up/`FAIL_ZERO_SUBSCRIBER` 语义（reactor-core 3.8.6 javap + 源码）、`Flux.interval(Duration)` 四重载（同上）、`MediaType.TEXT_EVENT_STREAM_VALUE` 常量（spring-web 7.0.8 javap）。
+**实证基线**：`ObservationHandler`/`ObservationPredicate` 自动挂载机制与三 ObservationContext 类型（教程 13-Observation可观测 系列 javap 实证沿用）；`Sinks.many().replay().limit(int)` 与 `Sinks.many().multicast().onBackpressureBuffer(int)`（Reactor 3.x 真实 API）；本关无未实证 API。本关规格块逐条复核：`ObservationHandler` 八回调与 `supportsContext` 唯一抽象（micrometer-observation 1.17.0 javap）、`Sinks.EmitResult` 六枚举与 warm-up/`FAIL_ZERO_SUBSCRIBER` 语义（reactor-core 3.8.6 javap + 源码）、`Flux.interval(Duration)` 四重载（同上）、`MediaType.TEXT_EVENT_STREAM_VALUE` 常量（spring-web 7.0.8 javap）。

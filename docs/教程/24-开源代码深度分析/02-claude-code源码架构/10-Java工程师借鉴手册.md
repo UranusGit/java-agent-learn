@@ -231,7 +231,7 @@ private Retry retrySpec(QuerySource source) {
 }
 ```
 
-**降级链**：流式失败→同步重试；上下文超长→从错误消息解析超限 token 数做**精确压缩**；主模型连续失败→路由备用模型（见 [教程 08-架构师进阶] 模型路由）。
+**降级链**：流式失败→同步重试；上下文超长→从错误消息解析超限 token 数做**精确压缩**；主模型连续失败→路由备用模型（见 [教程 15-架构师进阶] 模型路由）。
 
 **成本治理**：Micrometer 计 `gen_ai.client.token.usage`（配置键 `spring.ai.chat.observations.log-prompt|log-completion` 控制内容记录——已实证，不存在 `include-prompt-content`）；按会话/租户归因入台账；**收益递减停止判据**（连续 3 轮增量 token 低于阈值即停）；限流预警分 70%/85%/100% 三档。缓存经济学落地：稳定前缀（10.4）+ 稳定工具排序（10.3）+ 重试保前缀（同参数重试而非改参重发）。
 

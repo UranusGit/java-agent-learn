@@ -1,6 +1,6 @@
-# 附录 25：Reactor 执行模型与响应式实操 — 13-DataBuffer与字节流：wrap·slice·透传
+# 教程 04-Reactor响应式实操：Reactor 执行模型与响应式实操 — 13-DataBuffer与字节流：wrap·slice·透传
 
-> **定位**：SSE 透传、计量窥探、手工造响应体——网关世界走到深处全是**字节**。`DataBuffer` 就是 Spring 响应式里的"带读写字节位的 byte[]"：`bodyToFlux(DataBuffer.class)` 的每个元素、`DataBufferFactory.wrap()` 的产物都是它。本篇立起指针模型（readPosition/writePosition）、窥探的正解（slice 而不是 read）、以及一个**版本差异重锤**：旧教材里满屏的 `duplicate()/retain()/release()` 在 Spring 7 的 `DataBuffer` 接口上**已不存在**（javap 全表实证）——照旧博客抄代码编译不过。**前置：[附录 25/00-总览与环境搭建]**、[附录 25/12-WebClient全谱：retrieve家族与exchangeToFlux]（伪上游 fixture 同款）。
+> **定位**：SSE 透传、计量窥探、手工造响应体——网关世界走到深处全是**字节**。`DataBuffer` 就是 Spring 响应式里的"带读写字节位的 byte[]"：`bodyToFlux(DataBuffer.class)` 的每个元素、`DataBufferFactory.wrap()` 的产物都是它。本篇立起指针模型（readPosition/writePosition）、窥探的正解（slice 而不是 read）、以及一个**版本差异重锤**：旧教材里满屏的 `duplicate()/retain()/release()` 在 Spring 7 的 `DataBuffer` 接口上**已不存在**（javap 全表实证）——照旧博客抄代码编译不过。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**、[教程 04-Reactor响应式实操/12-WebClient全谱：retrieve家族与exchangeToFlux]（伪上游 fixture 同款）。
 >
 > **API 口径**：spring-core **7.0.8**（`DataBuffer`/`DataBufferFactory`/`DataBufferUtils` 全表 javap 实证）+ spring-webflux 7.0.8 + reactor-core 3.8.6 + Java 21；零外部依赖。
 > **demo 形态**：`src/test/java/test/test25/controller/Test13.java`，方法 `test01`-`test07`。
@@ -304,4 +304,4 @@ public class Test13 {
 5. 一帧 usage JSON 被网络劈成两个 chunk，怎么拿到完整的帧再解析？（判据：test05——`DataBufferUtils.join`）
 6. 透传与攒整包的首帧延迟差异是多少量级？这个差异对 SSE 用户体验意味着什么？（判据：test06——透传首帧 ≈ 网络首段；攒包要等全量）
 
-**延伸阅读（可选，非前置）**：WebClient 全谱 → [附录 25/12-WebClient全谱：retrieve家族与exchangeToFlux]；错误信号与状态码窗口 → [附录 25/06-错误处理家族] §8；计量装饰器三操守（窥探不动指针/计量不断流/声明名从请求体提） → 项目 05 `03-LLM网关独立.md` §步骤 6。
+**延伸阅读（可选，非前置）**：WebClient 全谱 → [教程 04-Reactor响应式实操/12-WebClient全谱：retrieve家族与exchangeToFlux]；错误信号与状态码窗口 → [教程 04-Reactor响应式实操/06-错误处理家族] §8；计量装饰器三操守（窥探不动指针/计量不断流/声明名从请求体提） → 项目 05 `03-LLM网关独立.md` §步骤 6。

@@ -70,81 +70,81 @@ docs/
 
 | 分类 | 编号 | 主题 | 关键词 |
 |------|------|------|--------|
-| 00-基础与核心 | 00 | [Agent 核心概念](教程/00-基础与核心/00-Agent核心概念.md) | LLM、Agent 定义、感知-决策-行动 |
-| 00-基础与核心 | 01 | [Spring AI 框架入门](教程/00-基础与核心/01-Spring-AI框架入门.md) | 环境搭建、项目结构、Hello World |
-| 00-基础与核心 | 02 | [ChatClient 与对话模型](教程/00-基础与核心/02-ChatClient与对话模型.md) | ChatClient、Prompt、System Message |
-| 00-基础与核心 | 03 | [工具调用](教程/00-基础与核心/03-工具调用.md) | @Tool、Function Calling、工具注册 |
-| 00-基础与核心 | 04 | [记忆与会话管理](教程/00-基础与核心/04-记忆与会话管理.md) | ChatMemory、会话窗口、MessageWindow |
-| 00-基础与核心 | 05 | [RAG 检索增强生成](教程/00-基础与核心/05-RAG检索增强生成.md) | 向量检索、ETL、知识库 |
-| 00-基础与核心 | 06 | [向量数据库选型](教程/00-基础与核心/06-向量数据库选型.md) | Milvus、Pinecone、PgVector、选型矩阵 |
-| 00-基础与核心 | 07 | [ReAct 推理模式](教程/00-基础与核心/07-ReAct推理模式.md) | Thought-Action-Observation 循环 |
-| 00-基础与核心 | 08 | [Plan-and-Execute 模式](教程/00-基础与核心/08-Plan-and-Execute模式.md) | 任务分解、先规划后执行 |
-| 00-基础与核心 | 09 | [多 Agent 协作](教程/00-基础与核心/09-多Agent协作.md) | Agent 通信、委派、角色分工 |
-| 01-WebFlux与响应式编程 | 00 | [WebFlux 从零入门](教程/01-WebFlux与响应式编程/00-WebFlux从零入门.md) | 为什么需要响应式、Mono/Flux 最小铺垫、第一个流式 SSE 接口 |
-| 01-WebFlux与响应式编程 | 01 | [Reactor 核心](教程/01-WebFlux与响应式编程/01-Reactor核心.md) | 操作符全集、cold/hot、subscribe 调度 |
-| 01-WebFlux与响应式编程 | 02 | [背压与流量控制](教程/01-WebFlux与响应式编程/02-背压与流量控制.md) | 需求速率、onBackpressure 家族、策略选型 |
-| 01-WebFlux与响应式编程 | 03 | [Sinks 详解](教程/01-WebFlux与响应式编程/03-Sinks详解.md) | Sinks.Many/One、多播与粘合、线程安全 emit |
-| 01-WebFlux与响应式编程 | 04 | [WebFlux vs MVC](教程/01-WebFlux与响应式编程/04-WebFlux-vs-MVC.md) | 两个栈的边界、线程模型差异、选型决策 |
-| 01-WebFlux与响应式编程 | 05 | [WebFlux 进阶实战](教程/01-WebFlux与响应式编程/05-WebFlux进阶实战.md) | 过滤器、异常体系、SSE/文件/超时实战 |
-| 01-WebFlux与响应式编程 | 06 | [线程模型与调度器](教程/01-WebFlux与响应式编程/06-线程模型与调度器.md) | Scheduler 全家族、EventLoop 与阻塞、虚拟线程合流 |
-| 01-WebFlux与响应式编程 | 07 | [WebFlux 测试与性能调优](教程/01-WebFlux与响应式编程/07-WebFlux测试与性能调优.md) | StepVerifier、WebTestClient、吞吐调优 |
-| 01-WebFlux与响应式编程 | 08 | [跨服务流与 Redis Streams 背压](教程/01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压.md) | 粘性路由 vs 广播、Redis Streams 消费组、三档背压 |
-| 02-SpringAI核心机制 | 00 | [ChatClient 企业级全量样例](教程/02-SpringAI核心机制/00-ChatClient企业级全量样例.md) | 官网 ChatClient/Prompt 全样例、运行时 Options、多租户 mutate、官网 vs jar 差异表 |
-| 02-SpringAI核心机制 | 01 | [Advisor 链与拦截器](教程/02-SpringAI核心机制/01-Advisor链与拦截器.md) | CallAdvisor/StreamAdvisor、链式执行、AOP 式扩展 |
-| 02-SpringAI核心机制 | 02 | [Agent 状态管理](教程/02-SpringAI核心机制/02-Agent状态管理.md) | 状态机、会话状态、上下文管理 |
-| 02-SpringAI核心机制 | 03 | [ChatMemory 持久化与工业级记忆存储](教程/02-SpringAI核心机制/03-ChatMemory持久化与工业级记忆存储.md) | 自研 Repository、PG JSONB + Redis 两级、Map round-trip、压缩归档、GDPR |
-| 02-SpringAI核心机制 | 04 | [结构化输出](教程/02-SpringAI核心机制/04-结构化输出.md) | JSON 输出、BeanOutputConverter、entity() |
-| 02-SpringAI核心机制 | 05 | [工具调用进阶与 ToolCallingManager](教程/02-SpringAI核心机制/05-工具调用进阶与ToolCallingManager.md) | ToolCallingManager 执行管线、toolContext、审批装饰器、ToolCallingAdvisor 循环 |
-| 02-SpringAI核心机制 | 06 | [SSE 流式通信](教程/02-SpringAI核心机制/06-SSE流式通信.md) | Server-Sent Events、流式输出、WebFlux |
-| 02-SpringAI核心机制 | 07 | [MCP 协议](教程/02-SpringAI核心机制/07-MCP协议.md) | Model Context Protocol、工具协议、Host/Client/Server |
-| 02-SpringAI核心机制 | 08 | [MCP 服务端开发与治理](教程/02-SpringAI核心机制/08-MCP服务端开发与治理.md) | 三原语选型、@McpTool/三条暴露路径、传输层与配置键全表、治理四件套、网关化 |
-| 02-SpringAI核心机制 | 09 | [模块化 RAG 与 RetrievalAugmentationAdvisor](教程/02-SpringAI核心机制/09-模块化RAG与RetrievalAugmentationAdvisor.md) | Query 变换/扩展/检索/合并/增强六模块、ETL 管道、多租户 filter |
-| 02-SpringAI核心机制 | 10 | [Embeddings 与向量数据库全量样例](教程/02-SpringAI核心机制/10-Embeddings与向量数据库全量样例.md) | EmbeddingModel 全 API、Filter DSL、pgvector 批量导入与索引、检索服务 |
-| 02-SpringAI核心机制 | 11 | [评估测试 Evaluation](教程/02-SpringAI核心机制/11-评估测试Evaluation.md) | Relevancy/FactChecking 评估器、badcase 回归集、CI 门禁、指标化 |
-| 02-SpringAI核心机制 | 12 | [多模态与媒体能力](教程/02-SpringAI核心机制/12-多模态与媒体能力.md) | Image/TTS/转写/Moderation 全 API、语音问答链路、审核门禁、配额治理 |
-| 03-React前端与AgenticUI | 00 | [React 入门与现代前端工程](教程/03-React前端与AgenticUI/00-React入门与现代前端工程.md) | Vite、TS、组件化、现代前端工程 |
-| 03-React前端与AgenticUI | 01 | [React 状态管理](教程/03-React前端与AgenticUI/01-React状态管理.md) | useState/useReducer、Context、状态提升 |
-| 03-React前端与AgenticUI | 02 | [React 与 SSE 流式 UI](教程/03-React前端与AgenticUI/02-React与SSE流式UI.md) | EventSource、流式渲染、打字机效果 |
-| 03-React前端与AgenticUI | 03 | [Agentic-UI 设计](教程/03-React前端与AgenticUI/03-Agentic-UI设计.md) | 工具调用可视化、人工确认、过程透明 |
-| 03-React前端与AgenticUI | 04 | [流式工具调用与事件协议](教程/03-React前端与AgenticUI/04-流式工具调用与事件协议.md) | 事件类型、流式 ToolCall、前端事件协议 |
-| 04-企业级架构主干 | 00 | [管控分离架构](教程/04-企业级架构主干/00-管控分离架构.md) | 数据面/控制面、Agent Mesh、Sidecar |
-| 04-企业级架构主干 | 01 | [微服务拆分与 Agent 部署](教程/04-企业级架构主干/01-微服务拆分与Agent部署.md) | 微服务、容器化、服务网格 |
-| 04-企业级架构主干 | 02 | [全链路可观测性](教程/04-企业级架构主干/02-全链路可观测性.md) | Tracing、Metrics、Micrometer、OpenTelemetry |
-| 04-企业级架构主干 | 03 | [工具执行可观测与审计](教程/04-企业级架构主干/03-工具执行可观测与审计.md) | 工具调用日志、审计追踪 |
-| 04-企业级架构主干 | 04 | [多页面流式响应与会话管理](教程/04-企业级架构主干/04-多页面流式响应与会话管理.md) | 多 Tab、会话隔离、前端流式 |
-| 04-企业级架构主干 | 05 | [历史记录持久化与合规](教程/04-企业级架构主干/05-历史记录持久化与合规.md) | 对话存档、GDPR、数据保留策略 |
-| 04-企业级架构主干 | 06 | [多租户隔离与资源治理](教程/04-企业级架构主干/06-多租户隔离与资源治理.md) | 租户隔离、资源配额、命名空间 |
-| 04-企业级架构主干 | 07 | [成本治理与 Token 计量](教程/04-企业级架构主干/07-成本治理与Token计量.md) | Token 计费、成本告警、预算控制 |
-| 04-企业级架构主干 | 08 | [Human-in-the-Loop 与审批流](教程/04-企业级架构主干/08-Human-in-the-Loop与审批流.md) | 人工审批、工作流、低置信度拦截 |
-| 04-企业级架构主干 | 09 | [灰度发布与版本管理](教程/04-企业级架构主干/09-灰度发布与版本管理.md) | 灰度策略、A/B 测试、回滚 |
-| 04-企业级架构主干 | 10 | [容错与弹性设计](教程/04-企业级架构主干/10-容错与弹性设计.md) | 重试、熔断、降级、超时 |
-| 04-企业级架构主干 | 11 | [安全与权限控制](教程/04-企业级架构主干/11-安全与权限控制.md) | RBAC、Prompt 注入防御、数据脱敏 |
-| 04-企业级架构主干 | 12 | [模型路由与降级](教程/04-企业级架构主干/12-模型路由与降级.md) | 多模型路由、降级策略、成本优化 |
-| 04-企业级架构主干 | 13 | [部署与运维](教程/04-企业级架构主干/13-部署与运维.md) | Docker、K8s、CI/CD、蓝绿部署 |
-| 05-Observation可观测 | 00 | [Observation 最小闭环：Agent 各阶段输出打印到控制台](教程/05-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台.md) | ObservationRegistry、最小可运行观测 |
-| 05-Observation可观测 | 01 | [读懂输出：span 树与观测生命周期](教程/05-Observation可观测/01-读懂输出：span树与观测生命周期.md) | span 树、Observation 生命周期四阶段 |
-| 05-Observation可观测 | 02 | [组件交互：Registry、Handler、Convention、Filter 协作](教程/05-Observation可观测/02-组件交互：Registry、Handler、Convention、Filter协作.md) | 四大组件职责与协作机制 |
-| 05-Observation可观测 | 03 | [自定义 Handler：收集 Agent 阶段事件流](教程/05-Observation可观测/03-自定义Handler：收集Agent阶段事件流.md) | 自定义 ObservationHandler、事件收集 |
-| 05-Observation可观测 | 04 | [自定义 Convention 与 Filter：工业标签与脱敏](教程/05-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏.md) | Convention 命名约定、Filter 脱敏 |
-| 05-Observation可观测 | 05 | [前端展示：SSE 推送观测时间线](教程/05-Observation可观测/05-前端展示：SSE推送观测时间线.md) | 观测事件→SSE→前端时间线 |
-| 05-Observation可观测 | 06 | [Trace 链路：traceId 贯穿 HTTP、LLM、工具与日志](教程/05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志.md) | Observation 微观 trace 传播 |
-| 05-Observation可观测 | 07 | [指标治理：Token 计量、SLO 与基数熔断](教程/05-Observation可观测/07-指标治理：Token计量、SLO与基数熔断.md) | MeterFilter、基数治理、SLO |
-| 05-Observation可观测 | 08 | [流式响应的观测：stream 模式下的 span 闭合](教程/05-Observation可观测/08-流式响应的观测：stream模式下的span闭合.md) | 流式场景 span 生命周期 |
-| 05-Observation可观测 | 09 | [Advisor 与 RAG 观测：检索质量可观测](教程/05-Observation可观测/09-Advisor与RAG观测：检索质量可观测.md) | Advisor 观测埋点、检索质量指标 |
-| 05-Observation可观测 | 10 | [观测测试与跨服务传播](教程/05-Observation可观测/10-观测测试与跨服务传播：TestObservationRegistry与trace透传.md) | TestObservationRegistry、跨服务 trace 透传 |
-| 05-Observation可观测 | 11 | [深度整合：SpringAI2 与 Observation 的完整结合面](教程/05-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面.md) | Spring AI 2.0 观测面全量对照 |
-| 05-Observation可观测 | 12 | [综合实战：工业巡检 Agent 可观测闭环](教程/05-Observation可观测/12-综合实战：工业巡检Agent可观测闭环.md) | 工业标签、脱敏、SSE 时间线综合实战 |
-| 06-TraceId全链路追踪 | 00 | [TraceId 最小闭环：日志里长出 traceId](教程/06-TraceId全链路追踪/00-最小闭环：日志里长出traceId.md) | 两个依赖、traceId 自动注入日志 |
-| 06-TraceId全链路追踪 | 01 | [读懂族谱：traceId、spanId 与 span 树](教程/06-TraceId全链路追踪/01-读懂族谱：traceId、spanId与span树.md) | trace/span 概念、族谱关系 |
-| 06-TraceId全链路追踪 | 02 | [Tracer 编程模型：手动开 span](教程/06-TraceId全链路追踪/02-Tracer编程模型：手动开span.md) | Tracer API、手动 span 与属性 |
-| 06-TraceId全链路追踪 | 03 | [Baggage：业务属性随链路传播](教程/06-TraceId全链路追踪/03-Baggage：业务属性随链路传播.md) | Baggage 原理、业务字段透传 |
-| 06-TraceId全链路追踪 | 04 | [记录：traceId 落日志、响应头与链路档案](教程/06-TraceId全链路追踪/04-记录：traceId落日志、响应头与链路档案.md) | 三通道记录：日志/响应头/档案 |
-| 06-TraceId全链路追踪 | 05 | [跨服务传播：traceparent 穿透 WebClient](教程/06-TraceId全链路追踪/05-跨服务传播：traceparent穿透WebClient.md) | W3C traceparent、WebClient 传播 |
-| 06-TraceId全链路追踪 | 06 | [展示：SSE 推送 trace 时间线到前端](教程/06-TraceId全链路追踪/06-展示：SSE推送trace时间线到前端.md) | trace 数据→SSE→前端时间线 |
-| 06-TraceId全链路追踪 | 07 | [管控分离微服务落地：traceId 架构](教程/06-TraceId全链路追踪/07-管控分离微服务落地：traceId架构.md) | 多服务 trace 架构与治理面 |
-| 06-TraceId全链路追踪 | 08 | [存储工程：span 数据落到哪、怎么存、怎么查](教程/06-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查.md) | span 存储、索引、查询 |
-| 06-TraceId全链路追踪 | 09 | [使用运营：从排障到告警、成本与飞轮](教程/06-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮.md) | trace 运营、告警、成本归因 |
-| 06-TraceId全链路追踪 | 10 | [综合实战：工业巡检 Agent 的 traceId 闭环](教程/06-TraceId全链路追踪/10-综合实战：工业巡检Agent的traceId闭环.md) | traceId 全链路综合实战 |
+| 00-基础与核心 | 00 | [Agent 核心概念](教程/00-Agent基础与核心/00-Agent核心概念.md) | LLM、Agent 定义、感知-决策-行动 |
+| 00-基础与核心 | 01 | [Spring AI 框架入门](教程/00-Agent基础与核心/01-Spring-AI框架入门.md) | 环境搭建、项目结构、Hello World |
+| 00-基础与核心 | 02 | [ChatClient 与对话模型](教程/00-Agent基础与核心/02-ChatClient与对话模型.md) | ChatClient、Prompt、System Message |
+| 00-基础与核心 | 03 | [工具调用](教程/00-Agent基础与核心/03-工具调用.md) | @Tool、Function Calling、工具注册 |
+| 00-基础与核心 | 04 | [记忆与会话管理](教程/00-Agent基础与核心/04-记忆与会话管理.md) | ChatMemory、会话窗口、MessageWindow |
+| 00-基础与核心 | 05 | [RAG 检索增强生成](教程/00-Agent基础与核心/05-RAG检索增强生成.md) | 向量检索、ETL、知识库 |
+| 00-基础与核心 | 06 | [向量数据库选型](教程/00-Agent基础与核心/06-向量数据库选型.md) | Milvus、Pinecone、PgVector、选型矩阵 |
+| 00-基础与核心 | 07 | [ReAct 推理模式](教程/00-Agent基础与核心/07-ReAct推理模式.md) | Thought-Action-Observation 循环 |
+| 00-基础与核心 | 08 | [Plan-and-Execute 模式](教程/00-Agent基础与核心/08-Plan-and-Execute模式.md) | 任务分解、先规划后执行 |
+| 00-基础与核心 | 09 | [多 Agent 协作](教程/00-Agent基础与核心/09-多Agent协作.md) | Agent 通信、委派、角色分工 |
+| 01-WebFlux与响应式编程 | 00 | [WebFlux 从零入门](教程/03-WebFlux与响应式编程/00-WebFlux从零入门.md) | 为什么需要响应式、Mono/Flux 最小铺垫、第一个流式 SSE 接口 |
+| 01-WebFlux与响应式编程 | 01 | [Reactor 核心](教程/03-WebFlux与响应式编程/01-Reactor核心.md) | 操作符全集、cold/hot、subscribe 调度 |
+| 01-WebFlux与响应式编程 | 02 | [背压与流量控制](教程/03-WebFlux与响应式编程/02-背压与流量控制.md) | 需求速率、onBackpressure 家族、策略选型 |
+| 01-WebFlux与响应式编程 | 03 | [Sinks 详解](教程/03-WebFlux与响应式编程/03-Sinks详解.md) | Sinks.Many/One、多播与粘合、线程安全 emit |
+| 01-WebFlux与响应式编程 | 04 | [WebFlux vs MVC](教程/03-WebFlux与响应式编程/04-WebFlux-vs-MVC.md) | 两个栈的边界、线程模型差异、选型决策 |
+| 01-WebFlux与响应式编程 | 05 | [WebFlux 进阶实战](教程/03-WebFlux与响应式编程/05-WebFlux进阶实战.md) | 过滤器、异常体系、SSE/文件/超时实战 |
+| 01-WebFlux与响应式编程 | 06 | [线程模型与调度器](教程/03-WebFlux与响应式编程/06-线程模型与调度器.md) | Scheduler 全家族、EventLoop 与阻塞、虚拟线程合流 |
+| 01-WebFlux与响应式编程 | 07 | [WebFlux 测试与性能调优](教程/03-WebFlux与响应式编程/07-WebFlux测试与性能调优.md) | StepVerifier、WebTestClient、吞吐调优 |
+| 01-WebFlux与响应式编程 | 08 | [跨服务流与 Redis Streams 背压](教程/03-WebFlux与响应式编程/08-跨服务流与RedisStreams背压.md) | 粘性路由 vs 广播、Redis Streams 消费组、三档背压 |
+| 02-SpringAI核心机制 | 00 | [ChatClient 企业级全量样例](教程/05-SpringAI核心机制/00-ChatClient企业级全量样例.md) | 官网 ChatClient/Prompt 全样例、运行时 Options、多租户 mutate、官网 vs jar 差异表 |
+| 02-SpringAI核心机制 | 01 | [Advisor 链与拦截器](教程/05-SpringAI核心机制/01-Advisor链与拦截器.md) | CallAdvisor/StreamAdvisor、链式执行、AOP 式扩展 |
+| 02-SpringAI核心机制 | 02 | [Agent 状态管理](教程/05-SpringAI核心机制/02-Agent状态管理.md) | 状态机、会话状态、上下文管理 |
+| 02-SpringAI核心机制 | 03 | [ChatMemory 持久化与工业级记忆存储](教程/05-SpringAI核心机制/03-ChatMemory持久化与工业级记忆存储.md) | 自研 Repository、PG JSONB + Redis 两级、Map round-trip、压缩归档、GDPR |
+| 02-SpringAI核心机制 | 04 | [结构化输出](教程/05-SpringAI核心机制/04-结构化输出.md) | JSON 输出、BeanOutputConverter、entity() |
+| 02-SpringAI核心机制 | 05 | [工具调用进阶与 ToolCallingManager](教程/05-SpringAI核心机制/05-工具调用进阶与ToolCallingManager.md) | ToolCallingManager 执行管线、toolContext、审批装饰器、ToolCallingAdvisor 循环 |
+| 02-SpringAI核心机制 | 06 | [SSE 流式通信](教程/05-SpringAI核心机制/06-SSE流式通信.md) | Server-Sent Events、流式输出、WebFlux |
+| 02-SpringAI核心机制 | 07 | [MCP 协议](教程/05-SpringAI核心机制/07-MCP协议.md) | Model Context Protocol、工具协议、Host/Client/Server |
+| 02-SpringAI核心机制 | 08 | [MCP 服务端开发与治理](教程/05-SpringAI核心机制/08-MCP服务端开发与治理.md) | 三原语选型、@McpTool/三条暴露路径、传输层与配置键全表、治理四件套、网关化 |
+| 02-SpringAI核心机制 | 09 | [模块化 RAG 与 RetrievalAugmentationAdvisor](教程/05-SpringAI核心机制/09-模块化RAG与RetrievalAugmentationAdvisor.md) | Query 变换/扩展/检索/合并/增强六模块、ETL 管道、多租户 filter |
+| 02-SpringAI核心机制 | 10 | [Embeddings 与向量数据库全量样例](教程/05-SpringAI核心机制/10-Embeddings与向量数据库全量样例.md) | EmbeddingModel 全 API、Filter DSL、pgvector 批量导入与索引、检索服务 |
+| 02-SpringAI核心机制 | 11 | [评估测试 Evaluation](教程/05-SpringAI核心机制/11-评估测试Evaluation.md) | Relevancy/FactChecking 评估器、badcase 回归集、CI 门禁、指标化 |
+| 02-SpringAI核心机制 | 12 | [多模态与媒体能力](教程/05-SpringAI核心机制/12-多模态与媒体能力.md) | Image/TTS/转写/Moderation 全 API、语音问答链路、审核门禁、配额治理 |
+| 03-React前端与AgenticUI | 00 | [React 入门与现代前端工程](教程/10-React前端与AgenticUI/00-React入门与现代前端工程.md) | Vite、TS、组件化、现代前端工程 |
+| 03-React前端与AgenticUI | 01 | [React 状态管理](教程/10-React前端与AgenticUI/01-React状态管理.md) | useState/useReducer、Context、状态提升 |
+| 03-React前端与AgenticUI | 02 | [React 与 SSE 流式 UI](教程/10-React前端与AgenticUI/02-React与SSE流式UI.md) | EventSource、流式渲染、打字机效果 |
+| 03-React前端与AgenticUI | 03 | [Agentic-UI 设计](教程/10-React前端与AgenticUI/03-Agentic-UI设计.md) | 工具调用可视化、人工确认、过程透明 |
+| 03-React前端与AgenticUI | 04 | [流式工具调用与事件协议](教程/10-React前端与AgenticUI/04-流式工具调用与事件协议.md) | 事件类型、流式 ToolCall、前端事件协议 |
+| 04-企业级架构主干 | 00 | [管控分离架构](教程/11-企业级架构主干/00-管控分离架构.md) | 数据面/控制面、Agent Mesh、Sidecar |
+| 04-企业级架构主干 | 01 | [微服务拆分与 Agent 部署](教程/11-企业级架构主干/01-微服务拆分与Agent部署.md) | 微服务、容器化、服务网格 |
+| 04-企业级架构主干 | 02 | [全链路可观测性](教程/11-企业级架构主干/02-全链路可观测性.md) | Tracing、Metrics、Micrometer、OpenTelemetry |
+| 04-企业级架构主干 | 03 | [工具执行可观测与审计](教程/11-企业级架构主干/03-工具执行可观测与审计.md) | 工具调用日志、审计追踪 |
+| 04-企业级架构主干 | 04 | [多页面流式响应与会话管理](教程/11-企业级架构主干/04-多页面流式响应与会话管理.md) | 多 Tab、会话隔离、前端流式 |
+| 04-企业级架构主干 | 05 | [历史记录持久化与合规](教程/11-企业级架构主干/05-历史记录持久化与合规.md) | 对话存档、GDPR、数据保留策略 |
+| 04-企业级架构主干 | 06 | [多租户隔离与资源治理](教程/11-企业级架构主干/06-多租户隔离与资源治理.md) | 租户隔离、资源配额、命名空间 |
+| 04-企业级架构主干 | 07 | [成本治理与 Token 计量](教程/11-企业级架构主干/07-成本治理与Token计量.md) | Token 计费、成本告警、预算控制 |
+| 04-企业级架构主干 | 08 | [Human-in-the-Loop 与审批流](教程/11-企业级架构主干/08-Human-in-the-Loop与审批流.md) | 人工审批、工作流、低置信度拦截 |
+| 04-企业级架构主干 | 09 | [灰度发布与版本管理](教程/11-企业级架构主干/09-灰度发布与版本管理.md) | 灰度策略、A/B 测试、回滚 |
+| 04-企业级架构主干 | 10 | [容错与弹性设计](教程/11-企业级架构主干/10-容错与弹性设计.md) | 重试、熔断、降级、超时 |
+| 04-企业级架构主干 | 11 | [安全与权限控制](教程/11-企业级架构主干/11-安全与权限控制.md) | RBAC、Prompt 注入防御、数据脱敏 |
+| 04-企业级架构主干 | 12 | [模型路由与降级](教程/11-企业级架构主干/12-模型路由与降级.md) | 多模型路由、降级策略、成本优化 |
+| 04-企业级架构主干 | 13 | [部署与运维](教程/11-企业级架构主干/13-部署与运维.md) | Docker、K8s、CI/CD、蓝绿部署 |
+| 05-Observation可观测 | 00 | [Observation 最小闭环：Agent 各阶段输出打印到控制台](教程/13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台.md) | ObservationRegistry、最小可运行观测 |
+| 05-Observation可观测 | 01 | [读懂输出：span 树与观测生命周期](教程/13-Observation可观测/01-读懂输出：span树与观测生命周期.md) | span 树、Observation 生命周期四阶段 |
+| 05-Observation可观测 | 02 | [组件交互：Registry、Handler、Convention、Filter 协作](教程/13-Observation可观测/02-组件交互：Registry、Handler、Convention、Filter协作.md) | 四大组件职责与协作机制 |
+| 05-Observation可观测 | 03 | [自定义 Handler：收集 Agent 阶段事件流](教程/13-Observation可观测/03-自定义Handler：收集Agent阶段事件流.md) | 自定义 ObservationHandler、事件收集 |
+| 05-Observation可观测 | 04 | [自定义 Convention 与 Filter：工业标签与脱敏](教程/13-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏.md) | Convention 命名约定、Filter 脱敏 |
+| 05-Observation可观测 | 05 | [前端展示：SSE 推送观测时间线](教程/13-Observation可观测/05-前端展示：SSE推送观测时间线.md) | 观测事件→SSE→前端时间线 |
+| 05-Observation可观测 | 06 | [Trace 链路：traceId 贯穿 HTTP、LLM、工具与日志](教程/13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志.md) | Observation 微观 trace 传播 |
+| 05-Observation可观测 | 07 | [指标治理：Token 计量、SLO 与基数熔断](教程/13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断.md) | MeterFilter、基数治理、SLO |
+| 05-Observation可观测 | 08 | [流式响应的观测：stream 模式下的 span 闭合](教程/13-Observation可观测/08-流式响应的观测：stream模式下的span闭合.md) | 流式场景 span 生命周期 |
+| 05-Observation可观测 | 09 | [Advisor 与 RAG 观测：检索质量可观测](教程/13-Observation可观测/09-Advisor与RAG观测：检索质量可观测.md) | Advisor 观测埋点、检索质量指标 |
+| 05-Observation可观测 | 10 | [观测测试与跨服务传播](教程/13-Observation可观测/10-观测测试与跨服务传播：TestObservationRegistry与trace透传.md) | TestObservationRegistry、跨服务 trace 透传 |
+| 05-Observation可观测 | 11 | [深度整合：SpringAI2 与 Observation 的完整结合面](教程/13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面.md) | Spring AI 2.0 观测面全量对照 |
+| 05-Observation可观测 | 12 | [综合实战：工业巡检 Agent 可观测闭环](教程/13-Observation可观测/12-综合实战：工业巡检Agent可观测闭环.md) | 工业标签、脱敏、SSE 时间线综合实战 |
+| 06-TraceId全链路追踪 | 00 | [TraceId 最小闭环：日志里长出 traceId](教程/14-TraceId全链路追踪/00-最小闭环：日志里长出traceId.md) | 两个依赖、traceId 自动注入日志 |
+| 06-TraceId全链路追踪 | 01 | [读懂族谱：traceId、spanId 与 span 树](教程/14-TraceId全链路追踪/01-读懂族谱：traceId、spanId与span树.md) | trace/span 概念、族谱关系 |
+| 06-TraceId全链路追踪 | 02 | [Tracer 编程模型：手动开 span](教程/14-TraceId全链路追踪/02-Tracer编程模型：手动开span.md) | Tracer API、手动 span 与属性 |
+| 06-TraceId全链路追踪 | 03 | [Baggage：业务属性随链路传播](教程/14-TraceId全链路追踪/03-Baggage：业务属性随链路传播.md) | Baggage 原理、业务字段透传 |
+| 06-TraceId全链路追踪 | 04 | [记录：traceId 落日志、响应头与链路档案](教程/14-TraceId全链路追踪/04-记录：traceId落日志、响应头与链路档案.md) | 三通道记录：日志/响应头/档案 |
+| 06-TraceId全链路追踪 | 05 | [跨服务传播：traceparent 穿透 WebClient](教程/14-TraceId全链路追踪/05-跨服务传播：traceparent穿透WebClient.md) | W3C traceparent、WebClient 传播 |
+| 06-TraceId全链路追踪 | 06 | [展示：SSE 推送 trace 时间线到前端](教程/14-TraceId全链路追踪/06-展示：SSE推送trace时间线到前端.md) | trace 数据→SSE→前端时间线 |
+| 06-TraceId全链路追踪 | 07 | [管控分离微服务落地：traceId 架构](教程/14-TraceId全链路追踪/07-管控分离微服务落地：traceId架构.md) | 多服务 trace 架构与治理面 |
+| 06-TraceId全链路追踪 | 08 | [存储工程：span 数据落到哪、怎么存、怎么查](教程/14-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查.md) | span 存储、索引、查询 |
+| 06-TraceId全链路追踪 | 09 | [使用运营：从排障到告警、成本与飞轮](教程/14-TraceId全链路追踪/09-使用运营：从排障到告警成本与飞轮.md) | trace 运营、告警、成本归因 |
+| 06-TraceId全链路追踪 | 10 | [综合实战：工业巡检 Agent 的 traceId 闭环](教程/14-TraceId全链路追踪/10-综合实战：工业巡检Agent的traceId闭环.md) | traceId 全链路综合实战 |
 | 07-Kafka事件骨干 | 00 | [Kafka 全景与核心概念](教程/07-Kafka事件骨干/00-Kafka全景与核心概念.md) | Topic/分区/位移、Broker 拓扑 |
 | 07-Kafka事件骨干 | 01 | [生产者机制与调优](教程/07-Kafka事件骨干/01-生产者机制与调优.md) | PID/序列号、批量压缩、幂等生产者 |
 | 07-Kafka事件骨干 | 02 | [消费者与消费组](教程/07-Kafka事件骨干/02-消费者与消费组.md) | 消费组协议、位移提交、再均衡 |
@@ -155,43 +155,43 @@ docs/
 | 07-Kafka事件骨干 | 07 | [Connect 与数据生态](教程/07-Kafka事件骨干/07-Connect与数据生态.md) | CDC/Debezium、Schema Registry、MM2 |
 | 07-Kafka事件骨干 | 08 | [运维监控与安全](教程/07-Kafka事件骨干/08-运维监控与安全.md) | 部署拓扑、SASL/ACL、关键监控指标 |
 | 07-Kafka事件骨干 | 09 | [Spring 集成与 Agent 事件驱动落地](教程/07-Kafka事件骨干/09-Spring集成与Agent事件驱动落地.md) | Spring Kafka、Agent 事件骨干实战 |
-| 08-架构师进阶 | 00 | [上下文工程](教程/08-架构师进阶/00-上下文工程.md) | 上下文窗口管理、压缩、截断策略 |
-| 08-架构师进阶 | 01 | [高级 RAG 与 Agentic RAG](教程/08-架构师进阶/01-高级RAG与AgenticRAG.md) | 混合检索、重排序、Agentic RAG |
-| 08-架构师进阶 | 02 | [Agent 工作流编排](教程/08-架构师进阶/02-Agent工作流编排.md) | DAG、状态机编排、条件分支 |
-| 08-架构师进阶 | 03 | [自我反思与 Agent 评估](教程/08-架构师进阶/03-自我反思与Agent评估.md) | 自我评估、Reflection、质量度量 |
-| 08-架构师进阶 | 04 | [Agent 性能优化](教程/08-架构师进阶/04-Agent性能优化.md) | 延迟优化、吞吐提升、缓存策略 |
-| 08-架构师进阶 | 05 | [高级记忆架构](教程/08-架构师进阶/05-高级记忆架构.md) | 三层记忆、语义/情景记忆、记忆演化 |
-| 08-架构师进阶 | 06 | [长任务持久化与中断恢复](教程/08-架构师进阶/06-长任务持久化与中断恢复.md) | 任务持久化、Checkpoint、恢复 |
-| 08-架构师进阶 | 07 | [数据飞轮与持续改进](教程/08-架构师进阶/07-数据飞轮与持续改进.md) | 数据闭环、反馈飞轮、持续学习 |
-| 08-架构师进阶 | 08 | [响应式错误处理](教程/08-架构师进阶/08-响应式错误处理.md) | Reactor 错误处理、错误边界 |
-| 08-架构师进阶 | 09 | [Agent 治理与合规框架](教程/08-架构师进阶/09-Agent治理与合规框架.md) | AI 治理、合规审计、政策引擎 |
-| 08-架构师进阶 | 10 | [多模型协作与供应策略](教程/08-架构师进阶/10-多模型协作与供应策略.md) | 模型组合、供应策略、混合推理 |
-| 08-架构师进阶 | 11 | [Agent 架构反模式与避坑指南](教程/08-架构师进阶/11-Agent架构反模式与避坑指南.md) | 十大反模式、避坑清单、收官总结 |
-| 09-前沿专题 | 00 | [SpringAI2-Agentic 架构](教程/09-前沿专题/00-SpringAI2-Agentic架构.md) | Agentic 模式、Spring AI 2.0 架构演进 |
-| 09-前沿专题 | 01 | [ComputerUse 与浏览器 Agent](教程/09-前沿专题/01-ComputerUse与浏览器Agent.md) | 截图循环、Playwright MCP、护栏与审计 |
-| 09-前沿专题 | 02 | [多模态 Agent 开发](教程/09-前沿专题/02-多模态Agent开发.md) | 图像/音频/文档输入、多模态 RAG、VLM 边界、图内注入 |
-| 09-前沿专题 | 03 | [Agent 经济与支付集成](教程/09-前沿专题/03-Agent经济与支付集成.md) | 授权三闸、支付轨道、支付工具幂等、风险面 |
-| 09-前沿专题 | 04 | [意图路由与路由编排](教程/09-前沿专题/04-意图路由与路由编排.md) | 意图识别三层漏斗、语义路由、可执行链路由表、按意图阈值、路由观测/漂移 |
-| 09-前沿专题 | 05 | [超长任务与分布式工作流引擎](教程/09-前沿专题/05-超长任务与分布式工作流引擎.md) | Durable Workflow、Checkpoint 断点续跑、幂等重试、三层预算、死循环防护 |
-| 09-前沿专题 | 06 | [工业级记忆架构](教程/09-前沿专题/06-工业级记忆架构.md) | 三层记忆读写、语义召回、演化衰减、冲突消解、多Agent隔离、遗忘权、Token预算 |
-| 09-前沿专题 | 07 | [企业级数据飞轮闭环](教程/09-前沿专题/07-企业级数据飞轮闭环.md) | 四环齿轮组、血缘元数据、防污染免疫、联邦飞轮、健康度 |
-| 09-前沿专题 | 08 | [Agent 间协作协议工程化](教程/09-前沿专题/08-Agent间协作协议工程化.md) | AgentCard 能力发现、任务委托协商、任务生命周期状态机、协议栈技术层（Message/Part/Artifact）、身份互信、委托不放大、注入边界、失败补偿 |
-| 09-前沿专题 | 09 | [边缘 Agent 与端云协同部署](教程/09-前沿专题/09-边缘Agent与端云协同部署.md) | 端云五形态、边缘推理栈、断网自治降级、模型分发灰度、TCO 经济账 |
-| 09-前沿专题 | 10 | [Agent 可解释与透明工程](教程/09-前沿专题/10-Agent可解释与透明工程.md) | 可解释三维度、证据归因与校验、分来源置信度、反事实、监管披露 |
-| 09-前沿专题 | 11 | [上下文工程生产化](教程/09-前沿专题/11-上下文工程生产化.md) | 五层拼接管线、优先级裁剪、压缩三路径、分层配额、缓存友好层序 |
-| 10-调优实战与方法论 | 00 | [Agent 病理总论](教程/10-调优实战与方法论/00-Agent病理总论.md) | 四大症状域、五环节病因清单、六步归因推理链、归因决策树、三条诊断铁律 |
-| 10-调优实战与方法论 | 01 | [环节体检：五环节指标与判病阈值](教程/10-调优实战与方法论/01-环节体检：五环节指标与判病阈值.md) | 检索/工具/模型/上下文/编排分环节指标、健康基线、金标准集、定时体检任务 |
-| 10-调优实战与方法论 | 02 | [Prompt 调优工程](教程/10-调优实战与方法论/02-Prompt调优工程.md) | System Prompt 四层架构、few-shot 示例库、Prompt 版本与回归门禁、badcase 四类归因、前缀缓存友好 |
-| 10-调优实战与方法论 | 03 | [工具调优上：接口设计学](教程/10-调优实战与方法论/03-工具调优上：接口设计学.md) | 工具 schema/命名/描述设计学、粒度拆分、参数设计、返回值工程与可行动错误、resultConverter |
-| 10-调优实战与方法论 | 04 | [工具调优下：执行与治理](教程/10-调优实战与方法论/04-工具调优下：执行与治理.md) | 执行模式选型（ToolCallingAdvisor）、并行工具调用、幂等/熔断、租户工具目录、版本灰度、调优飞轮 |
-| 10-调优实战与方法论 | 05 | [架构调优](教程/10-调优实战与方法论/05-架构调优.md) | L0-L4 调优阶梯、判病到升级映射、成本-效果帕累托、架构劣化识别、影子双跑与回滚 |
-| 10-调优实战与方法论 | 06 | [综合实战：一个效果差 Agent 的治愈全过程](教程/10-调优实战与方法论/06-综合实战：一个效果差Agent的治愈全过程.md) | 体检报告→三病因归因→三处方→回归灰度→复盘沉淀，全系列方法论串联实战 |
-| 04-企业级架构主干 | 14 | [输入输出护栏与内容审核](教程/04-企业级架构主干/14-输入输出护栏与内容审核.md) | 四审查面、Moderation 审核闸、三档处置矩阵、双闸管线、流式句级审核、fail-open/closed |
-| 04-企业级架构主干 | 15 | [工具集成与防腐层](教程/04-企业级架构主干/15-工具集成与防腐层.md) | 遗留系统接入、防腐层、四种集成风格、批量vs实时、分阶段只读→写 |
-| 04-企业级架构主干 | 16 | [IM渠道接入工程](教程/04-企业级架构主干/16-IM渠道接入工程.md) | 钉钉/飞书/企微/Slack 适配层、回调验签幂等、身份映射、流式三策略、群聊权限 |
-| 04-企业级架构主干 | 17 | [高可用与灾备设计](教程/04-企业级架构主干/17-高可用与灾备设计.md) | 三层高可用、四故障域 RTO/RPO、备份恢复演练、多 AZ/多区域、切换 runbook |
-| 04-企业级架构主干 | 18 | [API版本管理与产品化](教程/04-企业级架构主干/18-API版本管理与产品化.md) | Framework 7 原生版本化、弃用状态机与 Sunset 头、双版本并行、对外开放面 |
-| 09-前沿专题 | 12 | [语音与实时多模态工程](教程/09-前沿专题/12-语音与实时多模态工程.md) | 级联 vs 端到端架构、WebFlux 全 Reactive 语音管线、延迟六段分解、打断三机制、transcript 回写 |
+| 08-架构师进阶 | 00 | [上下文工程](教程/15-架构师进阶/00-上下文工程.md) | 上下文窗口管理、压缩、截断策略 |
+| 08-架构师进阶 | 01 | [高级 RAG 与 Agentic RAG](教程/15-架构师进阶/01-高级RAG与AgenticRAG.md) | 混合检索、重排序、Agentic RAG |
+| 08-架构师进阶 | 02 | [Agent 工作流编排](教程/15-架构师进阶/02-Agent工作流编排.md) | DAG、状态机编排、条件分支 |
+| 08-架构师进阶 | 03 | [自我反思与 Agent 评估](教程/15-架构师进阶/03-自我反思与Agent评估.md) | 自我评估、Reflection、质量度量 |
+| 08-架构师进阶 | 04 | [Agent 性能优化](教程/15-架构师进阶/04-Agent性能优化.md) | 延迟优化、吞吐提升、缓存策略 |
+| 08-架构师进阶 | 05 | [高级记忆架构](教程/15-架构师进阶/05-高级记忆架构.md) | 三层记忆、语义/情景记忆、记忆演化 |
+| 08-架构师进阶 | 06 | [长任务持久化与中断恢复](教程/15-架构师进阶/06-长任务持久化与中断恢复.md) | 任务持久化、Checkpoint、恢复 |
+| 08-架构师进阶 | 07 | [数据飞轮与持续改进](教程/15-架构师进阶/07-数据飞轮与持续改进.md) | 数据闭环、反馈飞轮、持续学习 |
+| 08-架构师进阶 | 08 | [响应式错误处理](教程/15-架构师进阶/08-响应式错误处理.md) | Reactor 错误处理、错误边界 |
+| 08-架构师进阶 | 09 | [Agent 治理与合规框架](教程/15-架构师进阶/09-Agent治理与合规框架.md) | AI 治理、合规审计、政策引擎 |
+| 08-架构师进阶 | 10 | [多模型协作与供应策略](教程/15-架构师进阶/10-多模型协作与供应策略.md) | 模型组合、供应策略、混合推理 |
+| 08-架构师进阶 | 11 | [Agent 架构反模式与避坑指南](教程/15-架构师进阶/11-Agent架构反模式与避坑指南.md) | 十大反模式、避坑清单、收官总结 |
+| 09-前沿专题 | 00 | [SpringAI2-Agentic 架构](教程/22-前沿专题/00-SpringAI2-Agentic架构.md) | Agentic 模式、Spring AI 2.0 架构演进 |
+| 09-前沿专题 | 01 | [ComputerUse 与浏览器 Agent](教程/22-前沿专题/01-ComputerUse与浏览器Agent.md) | 截图循环、Playwright MCP、护栏与审计 |
+| 09-前沿专题 | 02 | [多模态 Agent 开发](教程/22-前沿专题/02-多模态Agent开发.md) | 图像/音频/文档输入、多模态 RAG、VLM 边界、图内注入 |
+| 09-前沿专题 | 03 | [Agent 经济与支付集成](教程/22-前沿专题/03-Agent经济与支付集成.md) | 授权三闸、支付轨道、支付工具幂等、风险面 |
+| 09-前沿专题 | 04 | [意图路由与路由编排](教程/22-前沿专题/04-意图路由与路由编排.md) | 意图识别三层漏斗、语义路由、可执行链路由表、按意图阈值、路由观测/漂移 |
+| 09-前沿专题 | 05 | [超长任务与分布式工作流引擎](教程/22-前沿专题/05-超长任务与分布式工作流引擎.md) | Durable Workflow、Checkpoint 断点续跑、幂等重试、三层预算、死循环防护 |
+| 09-前沿专题 | 06 | [工业级记忆架构](教程/22-前沿专题/06-工业级记忆架构.md) | 三层记忆读写、语义召回、演化衰减、冲突消解、多Agent隔离、遗忘权、Token预算 |
+| 09-前沿专题 | 07 | [企业级数据飞轮闭环](教程/22-前沿专题/07-企业级数据飞轮闭环.md) | 四环齿轮组、血缘元数据、防污染免疫、联邦飞轮、健康度 |
+| 09-前沿专题 | 08 | [Agent 间协作协议工程化](教程/22-前沿专题/08-Agent间协作协议工程化.md) | AgentCard 能力发现、任务委托协商、任务生命周期状态机、协议栈技术层（Message/Part/Artifact）、身份互信、委托不放大、注入边界、失败补偿 |
+| 09-前沿专题 | 09 | [边缘 Agent 与端云协同部署](教程/22-前沿专题/09-边缘Agent与端云协同部署.md) | 端云五形态、边缘推理栈、断网自治降级、模型分发灰度、TCO 经济账 |
+| 09-前沿专题 | 10 | [Agent 可解释与透明工程](教程/22-前沿专题/10-Agent可解释与透明工程.md) | 可解释三维度、证据归因与校验、分来源置信度、反事实、监管披露 |
+| 09-前沿专题 | 11 | [上下文工程生产化](教程/22-前沿专题/11-上下文工程生产化.md) | 五层拼接管线、优先级裁剪、压缩三路径、分层配额、缓存友好层序 |
+| 10-调优实战与方法论 | 00 | [Agent 病理总论](教程/18-调优实战与方法论/00-Agent病理总论.md) | 四大症状域、五环节病因清单、六步归因推理链、归因决策树、三条诊断铁律 |
+| 10-调优实战与方法论 | 01 | [环节体检：五环节指标与判病阈值](教程/18-调优实战与方法论/01-环节体检：五环节指标与判病阈值.md) | 检索/工具/模型/上下文/编排分环节指标、健康基线、金标准集、定时体检任务 |
+| 10-调优实战与方法论 | 02 | [Prompt 调优工程](教程/18-调优实战与方法论/02-Prompt调优工程.md) | System Prompt 四层架构、few-shot 示例库、Prompt 版本与回归门禁、badcase 四类归因、前缀缓存友好 |
+| 10-调优实战与方法论 | 03 | [工具调优上：接口设计学](教程/18-调优实战与方法论/03-工具调优上：接口设计学.md) | 工具 schema/命名/描述设计学、粒度拆分、参数设计、返回值工程与可行动错误、resultConverter |
+| 10-调优实战与方法论 | 04 | [工具调优下：执行与治理](教程/18-调优实战与方法论/04-工具调优下：执行与治理.md) | 执行模式选型（ToolCallingAdvisor）、并行工具调用、幂等/熔断、租户工具目录、版本灰度、调优飞轮 |
+| 10-调优实战与方法论 | 05 | [架构调优](教程/18-调优实战与方法论/05-架构调优.md) | L0-L4 调优阶梯、判病到升级映射、成本-效果帕累托、架构劣化识别、影子双跑与回滚 |
+| 10-调优实战与方法论 | 06 | [综合实战：一个效果差 Agent 的治愈全过程](教程/18-调优实战与方法论/06-综合实战：一个效果差Agent的治愈全过程.md) | 体检报告→三病因归因→三处方→回归灰度→复盘沉淀，全系列方法论串联实战 |
+| 04-企业级架构主干 | 14 | [输入输出护栏与内容审核](教程/11-企业级架构主干/14-输入输出护栏与内容审核.md) | 四审查面、Moderation 审核闸、三档处置矩阵、双闸管线、流式句级审核、fail-open/closed |
+| 04-企业级架构主干 | 15 | [工具集成与防腐层](教程/11-企业级架构主干/15-工具集成与防腐层.md) | 遗留系统接入、防腐层、四种集成风格、批量vs实时、分阶段只读→写 |
+| 04-企业级架构主干 | 16 | [IM渠道接入工程](教程/11-企业级架构主干/16-IM渠道接入工程.md) | 钉钉/飞书/企微/Slack 适配层、回调验签幂等、身份映射、流式三策略、群聊权限 |
+| 04-企业级架构主干 | 17 | [高可用与灾备设计](教程/11-企业级架构主干/17-高可用与灾备设计.md) | 三层高可用、四故障域 RTO/RPO、备份恢复演练、多 AZ/多区域、切换 runbook |
+| 04-企业级架构主干 | 18 | [API版本管理与产品化](教程/11-企业级架构主干/18-API版本管理与产品化.md) | Framework 7 原生版本化、弃用状态机与 Sunset 头、双版本并行、对外开放面 |
+| 09-前沿专题 | 12 | [语音与实时多模态工程](教程/22-前沿专题/12-语音与实时多模态工程.md) | 级联 vs 端到端架构、WebFlux 全 Reactive 语音管线、延迟六段分解、打断三机制、transcript 回写 |
 
 
 ## 项目快速索引
@@ -238,33 +238,33 @@ docs/
 
 > 子文件夹顺序即学习顺序（按首次被教程/项目需要的时机排列）。**2026-08-29 整改**：06-WebFlux、17-Kafka、18-Observation、23-TraceId 四个教材系列已升入教程板块，本表为重编号后的 20 个主题。
 
-| [00-Java21新特性（Java 21 新特性）](附录/00-Java21新特性/00-虚拟线程.md) | 虚拟线程、Record、密封类 | 3 |
-| [01-LLM基础理论（LLM 基础理论）](附录/01-LLM基础理论/00-Transformer架构.md) | Transformer、Embedding、上下文窗口与 Token | 3 |
-| [02-Prompt工程（Prompt 工程）](附录/02-Prompt工程/00-Prompt设计模式.md) | 设计模式、模板管理、注入防御 | 3 |
-| [03-Spring-AI源码解析（Spring AI 源码解析）](附录/03-Spring-AI源码解析/00-ChatClient源码.md) | ChatClient 源码、Advisor 执行链、流式执行链 | 3 |
-| [04-测试策略（测试策略）](附录/04-测试策略/00-单元测试.md) | 单元测试、集成测试、Eval 评估、测试金字塔、混沌工程 | 5 |
-| [05-SpringAI2-API基准（SpringAI2 API 基准）](附录/05-SpringAI2-API基准/00-Advisor与ChatMemory.md) | Advisor/ChatMemory/MCP/Tool/Observation 真实 API 对照（全体系 ground truth） | 3 |
-| [06-企业级架构模式（企业级架构模式）](附录/06-企业级架构模式/00-ControlPlane设计模式.md) | ControlPlane 设计模式、Agent 沙箱、事件驱动、依赖与版本升级治理 | 4 |
-| [07-架构决策方法论（架构决策方法论）](附录/07-架构决策方法论/00-ADR架构决策记录.md) | ADR 架构决策记录、平台工程与组织采纳、工程协作流程 | 3 |
-| [08-Agent安全深度（Agent 安全深度）](附录/08-Agent安全深度/00-Prompt注入分类与案例.md) | Prompt 注入、Tool Poisoning、DLP、Agent 机器身份与 OAuth、红队与对抗测试方法论、用户身份联邦与企业权限传导、数据分类分级与密级传导 | 7 |
-| [09-语义缓存与性能（语义缓存与性能）](附录/09-语义缓存与性能/00-语义缓存实现.md) | 语义缓存、Prompt/KV Cache、批量推理、多级缓存架构 | 4 |
-| [10-知识图谱工程（知识图谱工程）](附录/10-知识图谱工程/00-Neo4j落地GraphRAG.md) | Neo4j 落地 GraphRAG、GraphRAG 工程化 | 2 |
-| [11-评估与可观测生态（评估与可观测生态）](附录/11-评估与可观测生态/00-Langfuse与Ragas集成.md) | Langfuse/Ragas、LLM-as-Judge、数据集版本化、A/B 统计、标注平台与人工质检 | 5 |
-| [12-AI治理与合规（AI 治理与合规）](附录/12-AI治理与合规/00-NIST-AI-RMF框架.md) | NIST AI RMF、模型卡片、数据隐私与偏见检测、AIGC 内容标识、算法备案与监管报送、Agent 资产治理、供应商合同与 SLA | 7 |
-| [13-Agent交互设计（Agent 交互设计）](附录/13-Agent交互设计/00-Agent用户体验设计.md) | Agent 用户体验、中间过程可见性设计 | 2 |
-| [14-开源代码深度分析（开源代码深度分析）](附录/14-开源代码深度分析/00-deepseek-harness/00-总览与架构解析.md) | 四个子系列：00-deepseek-harness（12 篇）、01-codex-harness（5 篇）、02-claude-code源码架构（11 篇）、03-三大Harness综合对比（8 篇：总览/六维度深度对比/Java融合总手册） | 36 |
-| [15-AIInfra与推理部署（AIInfra 与推理部署）](附录/15-AIInfra与推理部署/00-vLLM推理服务与SpringAI集成.md) | vLLM 推理服务、GPU 调度、vLLM 调优与容量规划、微调与数据回流决策、Ollama 本地部署与 Spring AI 集成 | 5 |
-| [16-Agent沙箱与执行环境（Agent 沙箱与执行环境）](附录/16-Agent沙箱与执行环境/00-沙箱技术对比与选型.md) | Docker/gVisor/Kata/Firecracker/WASM 对比与选型 | 1 |
-| [17-路由与推理策略（路由与推理策略）](附录/17-路由与推理策略/00-路由表与语义路由.md) | 路由表/多级语义路由/阈值标定、推理模型与思考预算编程（reasoning-effort/extraBody/reasoning_content 回传陷阱） | 2 |
-| [18-可观测平台实践（可观测平台实践）](附录/18-可观测平台实践/00-OTel管道与gen_ai语义.md) | OTel Collector 管道、gen_ai 语义约定、尾部采样、AI 事件响应工程（四形态/P0-P3 分级/Runbook 处置卡） | 2 |
-| [19-向量数据库与检索工程（向量数据库与检索工程）](附录/19-向量数据库与检索工程/00-索引与检索工程深度.md) | HNSW/IVF/量化索引、延迟-召回曲线、分片、混合重排、重排序与 Rerank 工程（两阶段管线/三路线选型/nDCG 评估）、检索权限与文档级裁剪（filter-during/翻译层/失效模式）、嵌入模型升级与索引迁移（三策略/回填管线/回滚） | 4 |
-| [20-RedisReactive技术（Redis 响应式客户端）](附录/20-RedisReactive技术/00-总览与环境搭建.md) | ReactiveRedisTemplate 机制与序列化、Boot 整合底座（starter/自动装配/配置项）、五种数据类型与扩展结构（Bitmap/HLL/GEO，test20 测试类实战）、Stream 事件流与消费者组、Pub/Sub 与键空间管理（TTL/SCAN/Lua）、锁/缓存三防/韧性/限流/通知/仓储/批量/诊断专题、综合实战、深化专题（选读）、上生产最小集；00-16 共 17 篇按学习顺序递进 | 17 |
-| [21-ReactorSink与流式推送（Reactor Sink 技术）](附录/21-ReactorSink与流式推送/00-总览与判断清单.md) | Sink 总览与六问判断清单、FluxSink 连接级推送（可中断 AI 回答/长任务进度）、Sinks.Many 多端广播（一场回答多端同看/replay 回放）、工程纪律与边界（取消语义/背压全景/与落地日志分工）；四篇独立从零学，全场景对准 Spring AI 2.0 + Boot 4.1 | 4 |
-| [22-流式推送三路线最小Demo（企业级流式推送思想）](附录/22-流式推送三路线最小Demo/00-路线一进程内直推.md) | 三条企业级路线各一个最小可跑 demo：路线一进程内直推+落地日志兜底（startWith 补历史）、路线二落地日志+跨实例信号（Pub/Sub 传令兵，双实例验证）、路线三业务与连接层分离（两包零 Java 依赖只经队列通信）；不依赖 LLM Key，curl 即验 | 3 |
-| [23-SpringBoot-SDK开发（自定义 Starter 工程）](附录/23-SpringBoot-SDK开发/00-总览与SDK形态.md) | SDK 形态盘点、自动配置机制、ConfigurationProperties 与配置元数据、自定义 Starter 实战、条件装配进阶与启动加速、配置校验与绑定、可观测与自测、SpringAI 生态 SDK 化收官、发布与多项目复用 | 9 |
-| [24-Agent工程工具实战（ClaudeCode 双端实操）](附录/24-Agent工程工具实战/00-总览与双端定位.md) | CC CLI+Desktop 配置机制、上下文工程与 CLAUDE 规则、权限模型与 settings 分层、MCP 与 hooks 高阶自动化、headless 工程化、实战剧本与 prompt 模板库、长任务与断点续做、安全红线、指尖操作与诊断面板、多 Agent 与 AgentTeams | 10 |
-| [25-Reactor执行模型与响应式实操（执行模型主线 + 操作符实验场）](附录/25-Reactor执行模型与响应式实操/00-总览与环境搭建.md) | **执行模型四概念（懒/信号时序/flatMap=以后/线程纪律）就地讲透 + 操作符全谱真代码实验**（reactor-core 3.8.6 / spring-webflux 7.0.8 javap 实证、零外部依赖、每篇一个 TestNN 测试类跑真实输出看行为）：总览含剧本与以后心智模型、三道入学检验题；创建与惰性求值、flatMap 三兄弟计时与三病例对照（Mono.just 包成品/block 罚站/flatMap 续过程）、zip 家族与空短路（附录20 Mono.zip 痛点入口）、merge·concat·combineLatest、聚合与规约、错误处理家族（含错误信号与 HTTP 状态码窗口）、时间与超时、线程模型与调度器（block 死锁/EventLoop 冻结/**block 守卫 jar 实证**）、冷热流与多订阅者、Reactor Context、迷你工具编排与网关三形态终审；**实践驱动篇**：12-WebClient全谱（retrieve 家族/exchangeToFlux/toEntityFlux/onStatus，对齐 demo05 网关实码）、13-DataBuffer与字节流（wrap/slice 窥探/join 拼帧/透传延迟，含 Spring 7 删 duplicate 的版本差异） | 14 |
-| [26-SpringSecurity工程（Spring Security 从零到企业级）](附录/26-SpringSecurity工程/01-Spring%20Security%20是什么.md) | **从零开始、独立自洽的 Spring Security 教材**（Spring Security 7.1.0 全部 `javap` 实证 + 真实 HTTP 实测）：**建立直觉** 01 是什么（默认要认证 / 生成账号）、02 过滤器链（21 槽位 / `@Order` 排错位置）、03 路径授权（`Access` 9 方法 / 顺序陷阱 / 401vs403）、04 自定义鉴权（`access()` / 真实 `authorize` 签名）；**凭证与密钥** 05 JWT（三段 / 签 / 三层校验）、06 密钥治理（`kid` / 轮换四阶段 / 吊销 / JWKS / IdP）；**企业级** 07 多租户（fail-closed / 五层边界）、08 方法级安全（`@PreAuthorize` / 静默失效实测）、09 身份从哪来（密码哈希 / `UserDetails` / 自定义认证）、10 审计与攻击面（指纹 / 五类攻击 / 应急）；**收敛** 11 Agent 四条身份链路、12 生产部署（KMS / 多实例 / 时钟偏差）、13 测试与排错手册（越权测试） | 13 |
+| [00-Java21新特性（Java 21 新特性）](教程/02-Java21语言基座/00-虚拟线程.md) | 虚拟线程、Record、密封类 | 3 |
+| [01-LLM基础理论（LLM 基础理论）](教程/01-LLM基础与Prompt工程/00-Transformer架构.md) | Transformer、Embedding、上下文窗口与 Token | 3 |
+| [02-Prompt工程（Prompt 工程）](教程/12-Agent安全深度/00-Prompt设计模式.md) | 设计模式、模板管理、注入防御 | 3 |
+| [03-Spring-AI源码解析（Spring AI 源码解析）](教程/05-SpringAI核心机制/00-ChatClient源码.md) | ChatClient 源码、Advisor 执行链、流式执行链 | 3 |
+| [04-测试策略（测试策略）](教程/17-测试策略/00-单元测试.md) | 单元测试、集成测试、Eval 评估、测试金字塔、混沌工程 | 5 |
+| [05-SpringAI2-API基准（SpringAI2 API 基准）](教程/23-SpringAI2-API基准/00-Advisor与ChatMemory.md) | Advisor/ChatMemory/MCP/Tool/Observation 真实 API 对照（全体系 ground truth） | 3 |
+| [06-企业级架构模式（企业级架构模式）](教程/11-企业级架构主干/00-ControlPlane设计模式.md) | ControlPlane 设计模式、Agent 沙箱、事件驱动、依赖与版本升级治理 | 4 |
+| [07-架构决策方法论（架构决策方法论）](教程/21-架构决策与工程方法论/00-ADR架构决策记录.md) | ADR 架构决策记录、平台工程与组织采纳、工程协作流程 | 3 |
+| [08-Agent安全深度（Agent 安全深度）](教程/12-Agent安全深度/00-Prompt注入分类与案例.md) | Prompt 注入、Tool Poisoning、DLP、Agent 机器身份与 OAuth、红队与对抗测试方法论、用户身份联邦与企业权限传导、数据分类分级与密级传导 | 7 |
+| [09-语义缓存与性能（语义缓存与性能）](教程/15-架构师进阶/00-语义缓存实现.md) | 语义缓存、Prompt/KV Cache、批量推理、多级缓存架构 | 4 |
+| [10-知识图谱工程（知识图谱工程）](教程/15-架构师进阶/00-Neo4j落地GraphRAG.md) | Neo4j 落地 GraphRAG、GraphRAG 工程化 | 2 |
+| [11-评估与可观测生态（评估与可观测生态）](教程/16-评估与可观测生态/00-Langfuse与Ragas集成.md) | Langfuse/Ragas、LLM-as-Judge、数据集版本化、A/B 统计、标注平台与人工质检 | 5 |
+| [12-AI治理与合规（AI 治理与合规）](教程/19-AI治理与合规/00-NIST-AI-RMF框架.md) | NIST AI RMF、模型卡片、数据隐私与偏见检测、AIGC 内容标识、算法备案与监管报送、Agent 资产治理、供应商合同与 SLA | 7 |
+| [13-Agent交互设计（Agent 交互设计）](教程/10-React前端与AgenticUI/00-Agent用户体验设计.md) | Agent 用户体验、中间过程可见性设计 | 2 |
+| [14-开源代码深度分析（开源代码深度分析）](教程/24-开源代码深度分析/00-deepseek-harness/00-总览与架构解析.md) | 四个子系列：00-deepseek-harness（12 篇）、01-codex-harness（5 篇）、02-claude-code源码架构（11 篇）、03-三大Harness综合对比（8 篇：总览/六维度深度对比/Java融合总手册） | 36 |
+| [15-AIInfra与推理部署（AIInfra 与推理部署）](教程/20-AIInfra与推理部署/00-vLLM推理服务与SpringAI集成.md) | vLLM 推理服务、GPU 调度、vLLM 调优与容量规划、微调与数据回流决策、Ollama 本地部署与 Spring AI 集成 | 5 |
+| [16-Agent沙箱与执行环境（Agent 沙箱与执行环境）](教程/12-Agent安全深度/00-沙箱技术对比与选型.md) | Docker/gVisor/Kata/Firecracker/WASM 对比与选型 | 1 |
+| [17-路由与推理策略（路由与推理策略）](教程/11-企业级架构主干/00-路由表与语义路由.md) | 路由表/多级语义路由/阈值标定、推理模型与思考预算编程（reasoning-effort/extraBody/reasoning_content 回传陷阱） | 2 |
+| [18-可观测平台实践（可观测平台实践）](教程/18-调优实战与方法论/00-OTel管道与gen_ai语义.md) | OTel Collector 管道、gen_ai 语义约定、尾部采样、AI 事件响应工程（四形态/P0-P3 分级/Runbook 处置卡） | 2 |
+| [19-向量数据库与检索工程（向量数据库与检索工程）](教程/05-SpringAI核心机制/00-索引与检索工程深度.md) | HNSW/IVF/量化索引、延迟-召回曲线、分片、混合重排、重排序与 Rerank 工程（两阶段管线/三路线选型/nDCG 评估）、检索权限与文档级裁剪（filter-during/翻译层/失效模式）、嵌入模型升级与索引迁移（三策略/回填管线/回滚） | 4 |
+| [20-RedisReactive技术（Redis 响应式客户端）](教程/06-RedisReactive技术/00-总览与环境搭建.md) | ReactiveRedisTemplate 机制与序列化、Boot 整合底座（starter/自动装配/配置项）、五种数据类型与扩展结构（Bitmap/HLL/GEO，test20 测试类实战）、Stream 事件流与消费者组、Pub/Sub 与键空间管理（TTL/SCAN/Lua）、锁/缓存三防/韧性/限流/通知/仓储/批量/诊断专题、综合实战、深化专题（选读）、上生产最小集；00-16 共 17 篇按学习顺序递进 | 17 |
+| [21-ReactorSink与流式推送（Reactor Sink 技术）](教程/03-WebFlux与响应式编程/00-总览与判断清单.md) | Sink 总览与六问判断清单、FluxSink 连接级推送（可中断 AI 回答/长任务进度）、Sinks.Many 多端广播（一场回答多端同看/replay 回放）、工程纪律与边界（取消语义/背压全景/与落地日志分工）；四篇独立从零学，全场景对准 Spring AI 2.0 + Boot 4.1 | 4 |
+| [22-流式推送三路线最小Demo（企业级流式推送思想）](教程/03-WebFlux与响应式编程/00-路线一进程内直推.md) | 三条企业级路线各一个最小可跑 demo：路线一进程内直推+落地日志兜底（startWith 补历史）、路线二落地日志+跨实例信号（Pub/Sub 传令兵，双实例验证）、路线三业务与连接层分离（两包零 Java 依赖只经队列通信）；不依赖 LLM Key，curl 即验 | 3 |
+| [23-SpringBoot-SDK开发（自定义 Starter 工程）](教程/09-SpringBoot-SDK开发/00-总览与SDK形态.md) | SDK 形态盘点、自动配置机制、ConfigurationProperties 与配置元数据、自定义 Starter 实战、条件装配进阶与启动加速、配置校验与绑定、可观测与自测、SpringAI 生态 SDK 化收官、发布与多项目复用 | 9 |
+| [24-Agent工程工具实战（ClaudeCode 双端实操）](教程/25-Agent工程工具实战/00-总览与双端定位.md) | CC CLI+Desktop 配置机制、上下文工程与 CLAUDE 规则、权限模型与 settings 分层、MCP 与 hooks 高阶自动化、headless 工程化、实战剧本与 prompt 模板库、长任务与断点续做、安全红线、指尖操作与诊断面板、多 Agent 与 AgentTeams | 10 |
+| [25-Reactor执行模型与响应式实操（执行模型主线 + 操作符实验场）](教程/04-Reactor响应式实操/00-总览与环境搭建.md) | **执行模型四概念（懒/信号时序/flatMap=以后/线程纪律）就地讲透 + 操作符全谱真代码实验**（reactor-core 3.8.6 / spring-webflux 7.0.8 javap 实证、零外部依赖、每篇一个 TestNN 测试类跑真实输出看行为）：总览含剧本与以后心智模型、三道入学检验题；创建与惰性求值、flatMap 三兄弟计时与三病例对照（Mono.just 包成品/block 罚站/flatMap 续过程）、zip 家族与空短路（附录20 Mono.zip 痛点入口）、merge·concat·combineLatest、聚合与规约、错误处理家族（含错误信号与 HTTP 状态码窗口）、时间与超时、线程模型与调度器（block 死锁/EventLoop 冻结/**block 守卫 jar 实证**）、冷热流与多订阅者、Reactor Context、迷你工具编排与网关三形态终审；**实践驱动篇**：12-WebClient全谱（retrieve 家族/exchangeToFlux/toEntityFlux/onStatus，对齐 demo05 网关实码）、13-DataBuffer与字节流（wrap/slice 窥探/join 拼帧/透传延迟，含 Spring 7 删 duplicate 的版本差异） | 14 |
+| [26-SpringSecurity工程（Spring Security 从零到企业级）](教程/08-SpringSecurity工程/01-Spring%20Security%20是什么.md) | **从零开始、独立自洽的 Spring Security 教材**（Spring Security 7.1.0 全部 `javap` 实证 + 真实 HTTP 实测）：**建立直觉** 01 是什么（默认要认证 / 生成账号）、02 过滤器链（21 槽位 / `@Order` 排错位置）、03 路径授权（`Access` 9 方法 / 顺序陷阱 / 401vs403）、04 自定义鉴权（`access()` / 真实 `authorize` 签名）；**凭证与密钥** 05 JWT（三段 / 签 / 三层校验）、06 密钥治理（`kid` / 轮换四阶段 / 吊销 / JWKS / IdP）；**企业级** 07 多租户（fail-closed / 五层边界）、08 方法级安全（`@PreAuthorize` / 静默失效实测）、09 身份从哪来（密码哈希 / `UserDetails` / 自定义认证）、10 审计与攻击面（指纹 / 五类攻击 / 应急）；**收敛** 11 Agent 四条身份链路、12 生产部署（KMS / 多实例 / 时钟偏差）、13 测试与排错手册（越权测试） | 13 |
 
 
 ## 前沿调研快速索引
@@ -314,7 +314,7 @@ timeline
     阶段4 : 协议与前端 : 项目03 MCP网关 + 04 React控制台
     阶段5 : 企业级主干（第一里程碑） : 项目05对话机器人平台 : 教程04-企业级架构主干 企业级主干
     阶段6 : 行业纵深 : 项目06金融 + 07 SaaS : 安全/治理/多租户/灰度
-    阶段7 : 架构师进阶 : 教程 00-基础与核心/08-Plan-and-Execute模式 : 项目08/09选一
+    阶段7 : 架构师进阶 : 教程 00-Agent基础与核心/08-Plan-and-Execute模式 : 项目08/09选一
     阶段8 : 专家纵深 : 项目10-13按主题选读 : 附录15开源分析+附录16 AIInfra
     阶段9 : 前沿扩展 : 教程09-前沿专题/01 ComputerUse : 前沿00-09
 ```
@@ -337,80 +337,80 @@ flowchart TD
 
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
-| 教程主线 | 教程 00-基础与核心/00-Agent核心概念 → 教程 00-基础与核心/01-Spring-AI框架入门 → 教程 00-基础与核心/02-ChatClient与对话模型 | 建立心智模型，跑通第一次模型调用 |
-| 下钻附录 | 附录 00-Java21新特性/00-虚拟线程、01-Record与模式匹配、02-SealedClasses；附录 01-LLM基础理论/00-Transformer架构、01-Embedding原理、02-上下文窗口与Token；附录 02-Prompt工程/00-Prompt设计模式 | Java 21 语法不熟或想懂 LLM 原理时按需查 |
+| 教程主线 | 教程 00-Agent基础与核心/00-Agent核心概念 → 教程 00-Agent基础与核心/01-Spring-AI框架入门 → 教程 00-Agent基础与核心/02-ChatClient与对话模型 | 建立心智模型，跑通第一次模型调用 |
+| 下钻附录 | 教程 02-Java21语言基座/00-虚拟线程、01-Record与模式匹配、02-SealedClasses；教程 01-LLM基础与Prompt工程/00-Transformer架构、01-Embedding原理、02-上下文窗口与Token；教程 01-LLM基础与Prompt工程/03-Prompt设计模式 | Java 21 语法不熟或想懂 LLM 原理时按需查 |
 
 ### 阶段 1｜第一个完整 Agent（2 周）
 
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
 | **项目主线** | 项目 00-智能客服系统（00 需求分析 → 01 最小Demo → 02 工具集成 → 03 RAG知识库 → 04 记忆与会话 → 05 核心代码讲解） | 第一个完整闭环，含 3 次迭代 |
-| 配套教程 | 教程 00-基础与核心/03-工具调用 | 项目迭代受阻时按需查 |
-| 下钻附录 | 附录 03-Spring-AI源码解析/00-ChatClient源码；附录 04-测试策略/00-单元测试、01-集成测试 | 想吃透调用链或开始写测试时查 |
+| 配套教程 | 教程 00-Agent基础与核心/03-工具调用 | 项目迭代受阻时按需查 |
+| 下钻附录 | 教程 05-SpringAI核心机制/01-ChatClient执行链源码；教程 17-测试策略/00-单元测试、01-集成测试 | 想吃透调用链或开始写测试时查 |
 
 ### 阶段 2｜检索与知识（2 周）
 
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
 | **项目主线** | 项目 01-智能文档助手（00 → 01 → 02 文档解析与向量化 → 03 多源检索与重排 → 04 核心代码讲解） | RAG 全链路实战 |
-| 配套教程 | 教程 00-基础与核心/05-RAG检索增强生成 | 检索受阻时查 |
-| 下钻附录 | 附录 01-LLM基础理论/01-Embedding原理；附录 02-Prompt工程/01-Prompt模板管理 | 检索质量上不去时下钻 |
+| 配套教程 | 教程 00-Agent基础与核心/05-RAG检索增强生成 | 检索受阻时查 |
+| 下钻附录 | 教程 01-LLM基础与Prompt工程/01-Embedding原理；教程 01-LLM基础与Prompt工程/04-Prompt模板管理 | 检索质量上不去时下钻 |
 
 ### 阶段 3｜Agent 模式与编排（2~3 周）
 
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
 | **项目主线** | 项目 02-多Agent协作平台（00 → 01 → 02 单Agent工具链 → 03 多Agent编排 → 04 任务委派与路由 → 05 核心代码讲解） | 从单 Agent 到多 Agent |
-| 配套教程 | 教程 00-基础与核心/07-ReAct推理模式 | 编排模式受阻时查 |
-| 下钻附录 | 附录 03-源码解析/01-Advisor执行链源码；附录 05-SpringAI2-API基准/00-Advisor与ChatMemory | 想懂框架内部机制时查 |
+| 配套教程 | 教程 00-Agent基础与核心/07-ReAct推理模式 | 编排模式受阻时查 |
+| 下钻附录 | 附录 03-源码解析/01-Advisor执行链源码；教程 23-SpringAI2-API基准/00-Advisor与ChatMemory | 想懂框架内部机制时查 |
 
 ### 阶段 4｜协议与前端控制台（3 周）
 
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
 | **项目主线** | 项目 03-MCP工具网关（00→04）→ 项目 04-React-Agent控制台（00→05） | MCP 协议 + 前端可视化双线 |
-| 配套教程 | 教程 02-SpringAI核心机制/07-MCP协议 | 前端零基础则 24-27 必读 |
-| 下钻附录 | 附录 05-SpringAI2-API基准/01-MCP真实API与坐标、02-Tool与Observation真实API | MCP 坐标与真实签名 |
+| 配套教程 | 教程 05-SpringAI核心机制/10-MCP协议 | 前端零基础则 24-27 必读 |
+| 下钻附录 | 教程 23-SpringAI2-API基准/01-MCP真实API与坐标、02-Tool与Observation真实API | MCP 坐标与真实签名 |
 
 ### 阶段 5｜企业级架构主干（4~6 周，第一里程碑）
 
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
 | **项目主线** | 项目 05-对话机器人平台（00→09，10 篇：LLM网关→ControlPlane→工具服务化→可观测→多助手隔离→灰度AB→高可用容灾→核心代码） | 企业级能力的集中落地 |
-| 配套教程 | 教程 04-企业级架构主干/00-管控分离架构 → 教程 04-企业级架构主干/01-微服务拆分与Agent部署 → 教程 04-企业级架构主干/02-全链路可观测性 → 教程 04-企业级架构主干/03-工具执行可观测与审计 → 教程 04-企业级架构主干/04-多页面流式响应与会话管理 → 教程 04-企业级架构主干/05-历史记录持久化与合规 → 教程 04-企业级架构主干/06-多租户隔离与资源治理 → 教程 04-企业级架构主干/07-成本治理与Token计量 → 教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 → 教程 04-企业级架构主干/09-灰度发布与版本管理 → 教程 04-企业级架构主干/10-容错与弹性设计 → 教程 04-企业级架构主干/11-安全与权限控制 → 教程 04-企业级架构主干/12-模型路由与降级 → 教程 04-企业级架构主干/13-部署与运维 | 企业级主干教程，与项目05迭代一一呼应 |
-| 下钻附录 | 附录 06-企业级架构模式/00-ControlPlane设计模式、01-Agent沙箱与隔离机制、02-事件驱动Agent架构；教程 01-WebFlux与响应式编程/00-WebFlux从零入门 | 架构模式与响应式编程深水区；02-事件驱动涉及 Kafka 时下钻 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念](教程/07-Kafka事件骨干/00-Kafka全景与核心概念.md)（67-76 全 10 篇）；教程 00-基础与核心/04-记忆与会话管理 §32 的 Observation 机制系统学习 [教程 05-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台](教程/05-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台.md)（33-45 全 13 篇） |
+| 配套教程 | 教程 11-企业级架构主干/00-管控分离架构 → 教程 11-企业级架构主干/01-微服务拆分与Agent部署 → 教程 11-企业级架构主干/03-全链路可观测性 → 教程 11-企业级架构主干/04-工具执行可观测与审计 → 教程 11-企业级架构主干/05-多页面流式响应与会话管理 → 教程 11-企业级架构主干/06-历史记录持久化与合规 → 教程 11-企业级架构主干/07-多租户隔离与资源治理 → 教程 11-企业级架构主干/08-成本治理与Token计量 → 教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 → 教程 11-企业级架构主干/10-灰度发布与版本管理 → 教程 11-企业级架构主干/11-容错与弹性设计 → 教程 11-企业级架构主干/12-安全与权限控制 → 教程 11-企业级架构主干/13-模型路由与降级 → 教程 11-企业级架构主干/15-部署与运维 | 企业级主干教程，与项目05迭代一一呼应 |
+| 下钻附录 | 教程 11-企业级架构主干/00-管控分离架构、01-Agent沙箱与隔离机制、02-事件驱动Agent架构；教程 03-WebFlux与响应式编程/00-WebFlux从零入门 | 架构模式与响应式编程深水区；02-事件驱动涉及 Kafka 时下钻 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念](教程/07-Kafka事件骨干/00-Kafka全景与核心概念.md)（67-76 全 10 篇）；教程 00-Agent基础与核心/04-记忆与会话管理 §32 的 Observation 机制系统学习 [教程 13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台](教程/13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台.md)（33-45 全 13 篇） |
 
 ### 阶段 6｜行业纵深（4~6 周）
 
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
 | **项目主线** | 项目 06-金融风控Agent系统（00→08：置信度分级→HITL审批→全量审计→多模型交叉验证→脱敏合规→成本治理部署）→ 项目 07-跨国多租户SaaS-Agent平台（00→11：数据隔离→配额限流→租户路由→计费→三维灰度→SLO容量→数据驻留→SOC2→DR多活） | 两大高合规行业纵深 |
-| 配套教程 | 教程 08-架构师进阶/09-Agent治理与合规框架 | 治理框架总览 |
-| 下钻附录 | 附录 08-Agent安全深度/00-Prompt注入分类与案例、01-ToolPoisoning攻击、02-数据泄露防护；附录 12-AI治理与合规/00-NIST-AI-RMF框架、01-模型卡片与数据卡片、02-数据隐私与偏见检测 | 安全与治理深度 |
+| 配套教程 | 教程 15-架构师进阶/17-Agent治理与合规框架 | 治理框架总览 |
+| 下钻附录 | 教程 12-Agent安全深度/00-Prompt注入分类与案例、01-ToolPoisoning攻击、02-数据泄露防护；教程 19-AI治理与合规/00-NIST-AI-RMF框架、01-模型卡片与数据卡片、02-数据隐私与偏见检测 | 安全与治理深度 |
 
 ### 阶段 7｜架构师进阶（6~8 周）
 
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
-| **教程主线**（本阶段教程为主） | 教程 08-架构师进阶/00-上下文工程 → 教程 08-架构师进阶/01-高级RAG与AgenticRAG → 教程 08-架构师进阶/02-Agent工作流编排 → 教程 08-架构师进阶/03-自我反思与Agent评估 → 教程 08-架构师进阶/04-Agent性能优化 → 教程 08-架构师进阶/05-高级记忆架构 → 教程 08-架构师进阶/06-长任务持久化与中断恢复 → 教程 08-架构师进阶/07-数据飞轮与持续改进 → 教程 08-架构师进阶/08-响应式错误处理 → 教程 08-架构师进阶/10-多模型协作与供应策略 → 教程 08-架构师进阶/11-Agent架构反模式与避坑指南 → 教程 10-调优实战与方法论/00-Agent病理总论 → 01-环节体检：五环节指标与判病阈值 → 02-Prompt调优工程 → 03-工具调优上：接口设计学 → 04-工具调优下：执行与治理 → 05-架构调优 → 06-综合实战：一个效果差Agent的治愈全过程 → 教程 09-前沿专题/00-SpringAI2-Agentic架构 | 进阶能力主干 + 调优实战方法论（2026-08-30 新增：诊断定位→分层调优→综合实战），反模式篇收束全局 |
+| **教程主线**（本阶段教程为主） | 教程 15-架构师进阶/00-上下文工程 → 教程 15-架构师进阶/04-高级RAG与AgenticRAG → 教程 15-架构师进阶/09-Agent工作流编排 → 教程 15-架构师进阶/10-自我反思与Agent评估 → 教程 15-架构师进阶/12-Agent性能优化 → 教程 15-架构师进阶/13-高级记忆架构 → 教程 15-架构师进阶/14-长任务持久化与中断恢复 → 教程 15-架构师进阶/15-数据飞轮与持续改进 → 教程 15-架构师进阶/16-响应式错误处理 → 教程 15-架构师进阶/18-多模型协作与供应策略 → 教程 15-架构师进阶/19-Agent架构反模式与避坑指南 → 教程 18-调优实战与方法论/00-Agent病理总论 → 01-环节体检：五环节指标与判病阈值 → 02-Prompt调优工程 → 03-工具调优上：接口设计学 → 04-工具调优下：执行与治理 → 05-架构调优 → 06-综合实战：一个效果差Agent的治愈全过程 → 教程 22-前沿专题/00-SpringAI2-Agentic架构 | 进阶能力主干 + 调优实战方法论（2026-08-30 新增：诊断定位→分层调优→综合实战），反模式篇收束全局 |
 | **项目主线** | 项目 08-Agent供应链安全网关（00→09）或 项目 09-智能运维AIOps平台（00→09）——**二选一深入**，另一个可后补 | 安全纵深或可观测+HITL+长任务纵深 |
-| 下钻附录 | 附录 09-语义缓存与性能/00-语义缓存实现、01-Prompt缓存与KVCache、02-批量推理与请求合并；附录 10-知识图谱工程/00-Neo4j落地GraphRAG；附录 11-评估与可观测生态/00-Langfuse与Ragas集成；附录 07-架构决策方法论/00-ADR架构决策记录；教程 04-企业级架构主干/14-输入输出护栏与内容审核 + 附录 12-AI治理与合规/03-AIGC内容标识与数字水印 + 附录 08-Agent安全深度/04-红队与对抗测试方法论（合规三件套，2026-08-30 新增） | 性能/高级RAG/评估/决策方法论 + 合规纵深 |
+| 下钻附录 | 教程 15-架构师进阶/01-语义缓存实现、01-Prompt缓存与KVCache、02-批量推理与请求合并；教程 15-架构师进阶/05-GraphRAG工程化；教程 16-评估与可观测生态/00-Langfuse与Ragas集成；教程 21-架构决策与工程方法论/00-ADR架构决策记录；教程 11-企业级架构主干/16-输入输出护栏与内容审核 + 教程 19-AI治理与合规/03-AIGC内容标识与数字水印 + 教程 12-Agent安全深度/08-红队与对抗测试方法论（合规三件套，2026-08-30 新增） | 性能/高级RAG/评估/决策方法论 + 合规纵深 |
 
 ### 阶段 8｜专家纵深（6~8 周）
 
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
-| **项目主线** | 项目 10-数据智能分析平台（SQL安全/语义层/数据权限/AgenticRAG）→ 项目 11-工业质检与预测性维护（多模态/边缘/时序）→ 项目 12-研发效能DevOps平台（多Agent评审/工作流/评估闭环）→ 项目 13-事件溯源Agent运行时平台（事件溯源会话日志/能力缝/工具管线）→ **项目 14-企业级多微服务管控Agent平台（大型综合：多微服务管控分离/多租户/模型网关/工具治理/可观测/HITL/灰度成本/高可用/评估飞轮/多Agent/高级RAG/模型供应/可解释/安全纵深/前端/多模态 + ADR/数据模型/事件/SRE/运营/前沿，28 篇迭代+支撑）**——**按职业方向选读**：数据方向优先10、工业方向优先11、效能方向优先12、运行时方向优先13、**综合平台方向优先14** | 四大行业纵深 + 综合平台旗舰，全读约 4 个月；项目 14 的事件骨干机制下钻 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念](教程/07-Kafka事件骨干/00-Kafka全景与核心概念.md)，管控/治理联动教程 00-基础与核心/04-记忆与会话管理 13 的事件溯源下钻 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念](教程/07-Kafka事件骨干/00-Kafka全景与核心概念.md) |
-| **附录主线** | 附录 15-AIInfra与推理部署/00-vLLM推理服务与SpringAI集成、01-GPU调度与K8s部署 | 自建推理能力，呼应教程 08-架构师进阶/05-高级记忆架构 自建vs商用决策 |
-| 下钻附录 | 附录 14-开源代码深度分析/00-deepseek-harness/00-总览与架构解析 → 11-设计哲学与架构模式 → 12-Java工程师借鉴手册（三篇必读）→ 01-10 各子系统篇（按需）；01-codex-harness/00-04（会话引擎取经，配项目 22）；02-claude-code源码架构/00-10（Claude Code 架构与提示词全解，配教程 08/10 系列）；03-三大Harness综合对比/00-07（六维度深度对比 + Java 融合蓝图，读完三个子系列后的必读收束） | DeepSeek / Codex / Claude Code 三大 Harness 全量代码分析 + 横向综合对比，站在巨人肩膀上 |
+| **项目主线** | 项目 10-数据智能分析平台（SQL安全/语义层/数据权限/AgenticRAG）→ 项目 11-工业质检与预测性维护（多模态/边缘/时序）→ 项目 12-研发效能DevOps平台（多Agent评审/工作流/评估闭环）→ 项目 13-事件溯源Agent运行时平台（事件溯源会话日志/能力缝/工具管线）→ **项目 14-企业级多微服务管控Agent平台（大型综合：多微服务管控分离/多租户/模型网关/工具治理/可观测/HITL/灰度成本/高可用/评估飞轮/多Agent/高级RAG/模型供应/可解释/安全纵深/前端/多模态 + ADR/数据模型/事件/SRE/运营/前沿，28 篇迭代+支撑）**——**按职业方向选读**：数据方向优先10、工业方向优先11、效能方向优先12、运行时方向优先13、**综合平台方向优先14** | 四大行业纵深 + 综合平台旗舰，全读约 4 个月；项目 14 的事件骨干机制下钻 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念](教程/07-Kafka事件骨干/00-Kafka全景与核心概念.md)，管控/治理联动教程 00-Agent基础与核心/04-记忆与会话管理 13 的事件溯源下钻 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念](教程/07-Kafka事件骨干/00-Kafka全景与核心概念.md) |
+| **附录主线** | 教程 20-AIInfra与推理部署/00-vLLM推理服务与SpringAI集成、01-GPU调度与K8s部署 | 自建推理能力，呼应教程 15-架构师进阶/13-高级记忆架构 自建vs商用决策 |
+| 下钻附录 | 教程 24-开源代码深度分析/00-deepseek-harness/00-总览与架构解析 → 11-设计哲学与架构模式 → 12-Java工程师借鉴手册（三篇必读）→ 01-10 各子系统篇（按需）；01-codex-harness/00-04（会话引擎取经，配项目 22）；02-claude-code源码架构/00-10（Claude Code 架构与提示词全解，配教程 08/10 系列）；03-三大Harness综合对比/00-07（六维度深度对比 + Java 融合蓝图，读完三个子系列后的必读收束） | DeepSeek / Codex / Claude Code 三大 Harness 全量代码分析 + 横向综合对比，站在巨人肩膀上 |
 
 ### 阶段 9｜前沿扩展（持续）
 
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
-| 教程主线 | 教程 09-前沿专题/01-ComputerUse与浏览器Agent → 教程 09-前沿专题/02-多模态Agent开发 → 教程 09-前沿专题/12-语音与实时多模态工程 → 教程 09-前沿专题/03-Agent经济与支付集成 → 教程 02-SpringAI核心机制/08-MCP服务端开发与治理 → 教程 09-前沿专题/08-Agent间协作协议工程化 | 前沿锚点 + 语音/服务端/协作协议工程（2026-08-30 新增） |
+| 教程主线 | 教程 22-前沿专题/01-ComputerUse与浏览器Agent → 教程 22-前沿专题/02-多模态Agent开发 → 教程 22-前沿专题/10-语音与实时多模态工程 → 教程 22-前沿专题/03-Agent经济与支付集成 → 教程 05-SpringAI核心机制/11-MCP服务端开发与治理 → 教程 22-前沿专题/07-Agent间协作协议工程化 | 前沿锚点 + 语音/服务端/协作协议工程（2026-08-30 新增） |
 | 前沿全景 | 前沿 00-16 按编号通读 | 扩展视野，保持技术雷达 |
-| 下钻附录 | 附录 13-Agent交互设计/00-Agent用户体验设计 → 01-中间过程可见性设计（过程透明工程，呼应教程 00-基础与核心/03-工具调用 §31）；附录 16-Agent沙箱与执行环境/00-沙箱技术对比与选型（呼应教程 00-基础与核心/09-多Agent协作 §91）；附录 15-AIInfra与推理部署（教程 09-前沿专题/02-多模态Agent开发 成本模型） | Agent UX + 过程透明收官；边缘与沙箱纵深 |
+| 下钻附录 | 教程 10-React前端与AgenticUI/03-Agentic-UI设计 → 01-中间过程可见性设计（过程透明工程，呼应教程 00-Agent基础与核心/03-工具调用 §31）；教程 12-Agent安全深度/04-沙箱与隔离机制（呼应教程 00-Agent基础与核心/09-多Agent协作 §91）；附录 15-AIInfra与推理部署（教程 22-前沿专题/02-多模态Agent开发 成本模型） | Agent UX + 过程透明收官；边缘与沙箱纵深 |
 
 
 ## 附：职业发展方向调研最终结论（2026-08）

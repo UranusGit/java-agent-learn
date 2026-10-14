@@ -6,9 +6,9 @@
 >
 > **读者画像**：已完成迭代二（[03-自定义MCP服务端](03-自定义MCP服务端.md) 自建 Server + 认证 + 容错），要把网关推进到"协议现行 + 授权完整"的读者。
 >
-> **前置阅读**：[03-自定义MCP服务端](03-自定义MCP服务端.md)、[教程 02-SpringAI核心机制/07-MCP协议]（Streamable HTTP 与 MCP 服务端）、[教程 04-企业级架构主干/11-安全与权限控制]（三道防线模型）。API 真实性以 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标](../../附录/05-SpringAI2-API基准/01-MCP真实API与坐标.md) 为准。
+> **前置阅读**：[03-自定义MCP服务端](03-自定义MCP服务端.md)、[教程 05-SpringAI核心机制/10-MCP协议]（Streamable HTTP 与 MCP 服务端）、[教程 11-企业级架构主干/12-安全与权限控制]（三道防线模型）。API 真实性以 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标](../../教程/23-SpringAI2-API基准/01-MCP真实API与坐标.md) 为准。
 >
-> **铁律 0 实证注记**（本地 2.0.0 jar / sources jar 实证，基准 [附录 05-01] 与 `scripts/api-baseline-spring-ai-2.0.0.md` §11/§23/§27）：① 客户端 Streamable HTTP 键结构 `spring.ai.mcp.client.streamable-http.connections.<name>.{url, endpoint}`（`StreamableHttpHttpClientTransportAutoConfiguration` 源码实证，`endpoint` 默认 `/mcp`）；② `McpClientAutoConfiguration.mcpSyncClients` 在 **Bean 创建期**调用 `client.initialize()`，受 `spring.ai.mcp.client.initialized`（默认 true）控制（源码实证）——步骤 1 据此演化握手时点；③ `McpSyncClient.initialize()` 为 public、返回 `InitializeResult`（javap 实证）；④ `WebClientStreamableHttpTransport` 实存于 `mcp-spring-webflux`（jar tf 实证）但 2.0.0 无对应自动配置，学习态走 starter 自带的 httpclient 传输；⑤ Spring Security 7.1 的 `NimbusReactiveJwtDecoder.withIssuerLocation(String)` 真实、**无 `withIssuerUri`**（基准 §27 实证）——仅在生产态小节引用。
+> **铁律 0 实证注记**（本地 2.0.0 jar / sources jar 实证，基准 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标] 与 `scripts/api-baseline-spring-ai-2.0.0.md` §11/§23/§27）：① 客户端 Streamable HTTP 键结构 `spring.ai.mcp.client.streamable-http.connections.<name>.{url, endpoint}`（`StreamableHttpHttpClientTransportAutoConfiguration` 源码实证，`endpoint` 默认 `/mcp`）；② `McpClientAutoConfiguration.mcpSyncClients` 在 **Bean 创建期**调用 `client.initialize()`，受 `spring.ai.mcp.client.initialized`（默认 true）控制（源码实证）——步骤 1 据此演化握手时点；③ `McpSyncClient.initialize()` 为 public、返回 `InitializeResult`（javap 实证）；④ `WebClientStreamableHttpTransport` 实存于 `mcp-spring-webflux`（jar tf 实证）但 2.0.0 无对应自动配置，学习态走 starter 自带的 httpclient 传输；⑤ Spring Security 7.1 的 `NimbusReactiveJwtDecoder.withIssuerLocation(String)` 真实、**无 `withIssuerUri`**（基准 §27 实证）——仅在生产态小节引用。
 
 
 ## 1. 四问

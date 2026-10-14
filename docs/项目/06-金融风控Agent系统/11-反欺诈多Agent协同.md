@@ -6,7 +6,7 @@
 >
 > **环境不变**：本篇是 10 篇 v9 终态之上的增量——包 `demo.demo06`、单应用、端口 8081、单 profile `demo06` 全部沿用，**学习态零新增依赖**（图存储用内存邻接表起步，JDBC / 递归 CTE / Neo4j 全部放 §4 生产态升级）。
 >
-> 「遇到阻塞？→ [教程 00-基础与核心/09-多Agent协作 全篇]、[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 §4.1 拦截点]、[教程 04-企业级架构主干/03-工具执行可观测与审计]、[附录 10-知识图谱工程/00-Neo4j落地GraphRAG]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 00-Agent基础与核心/09-多Agent协作 全篇]、[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §4.1 拦截点]、[教程 11-企业级架构主干/04-工具执行可观测与审计]、[教程 15-架构师进阶/05-GraphRAG工程化]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 为什么这一版要做"关联视角"
@@ -357,7 +357,7 @@ erDiagram
     APPLICATION ||--o{ STREAM_DECISION : "被实时裁决"
 ```
 
-**存储选型（ADR-133）**——本项目规模（十万级实体）用**邻接表起步**：SQL / 图数据库是规模化演进（§4），学习态用内存邻接表，与 04 篇审计链、09 篇滑动窗口同一个取舍——**重依赖能晚则晚**。为什么不直接上 Neo4j？因为十万级实体用一张 `graph_edge` 表加两个索引就够跑，还能顺带被审计（SQL 可读、可回放）；新组件引入要走行内流程，规模没到就不预付这份复杂度。等边到了亿级、多跳查询高频，再迁 Neo4j（GDS 库提供 Louvain / Label Propagation 等社区检测，**第三方插件，本项目未引入**，概念参考 [附录 10-知识图谱工程/00-Neo4j落地GraphRAG]）；本迭代落地**连通分量 + 密度阈值**的简化版。**换存储不改业务**：`GraphStore` 是唯一的读写口，`GraphQueryService` / `CommunityDetector` 只依赖它的方法签名，迁移时它们零改动（§4.1 会印证这一点）。
+**存储选型（ADR-133）**——本项目规模（十万级实体）用**邻接表起步**：SQL / 图数据库是规模化演进（§4），学习态用内存邻接表，与 04 篇审计链、09 篇滑动窗口同一个取舍——**重依赖能晚则晚**。为什么不直接上 Neo4j？因为十万级实体用一张 `graph_edge` 表加两个索引就够跑，还能顺带被审计（SQL 可读、可回放）；新组件引入要走行内流程，规模没到就不预付这份复杂度。等边到了亿级、多跳查询高频，再迁 Neo4j（GDS 库提供 Louvain / Label Propagation 等社区检测，**第三方插件，本项目未引入**，概念参考 [教程 15-架构师进阶/05-GraphRAG工程化]）；本迭代落地**连通分量 + 密度阈值**的简化版。**换存储不改业务**：`GraphStore` 是唯一的读写口，`GraphQueryService` / `CommunityDetector` 只依赖它的方法签名，迁移时它们零改动（§4.1 会印证这一点）。
 
 ### 2.2 团伙识别：统计预筛 + LLM 归因（快慢双通道的图版）
 
@@ -380,7 +380,7 @@ flowchart LR
 
 ### 2.3 多 Agent 会签：三视角独立调查，聚合不投票
 
-单一 Agent 调查的问题与 v5 单模型预审相同：**视角单一，系统性盲点自证**。反欺诈调查拆三个正交视角（[教程 00-基础与核心/09-多Agent协作 §任务委派]）：**图谱 Agent**（查关系图）、**行为 Agent**（查行为序列，复用 v8 滑动窗口）、**情报 Agent**（查历史黑名单）。三个独立 ChatClient 并行调查，`Mono.zip` 汇合后会签聚合。
+单一 Agent 调查的问题与 v5 单模型预审相同：**视角单一，系统性盲点自证**。反欺诈调查拆三个正交视角（[教程 00-Agent基础与核心/09-多Agent协作 §任务委派]）：**图谱 Agent**（查关系图）、**行为 Agent**（查行为序列，复用 v8 滑动窗口）、**情报 Agent**（查历史黑名单）。三个独立 ChatClient 并行调查，`Mono.zip` 汇合后会签聚合。
 
 ```mermaid
 sequenceDiagram
@@ -1153,7 +1153,7 @@ curl -s http://localhost:8081/demo06/audit/verify
 
 **三问**：①它们是干什么的——`GangHypothesis` 是归因的**结构化产物契约**（是否成立/团伙类型/证据/证据缺口/置信度）；`GangAttributionService` 把候选子图交给 LLM 做归因——"慢通道"：只有统计预筛命中的分量才花这一次 LLM 调用；`FraudScanService` 整类替换接入归因，scan 响应每候选带假说；②为什么此刻需要——步骤 5 产出的候选是"统计上可疑"，监管口径必须回答"为什么可疑"——归因假说就是候选团伙的**解释**，没有它开案（步骤 7）没有依据；③为什么这么写——**`entity(Class)` 结构化输出**（01 篇同款 API）+ **boundedElastic 桥接**（阻塞 LLM 调用不占 EventLoop）；System Prompt 两条硬规则：每条 evidence 必须引用子图中的具体节点/边（防臆造——证据可核对），证据不足时 plausible=false 并列出 missingEvidence（把"不确定"变成可行动的调查方向，而不是硬猜一个结论）；假说**此刻不入链**——它还是判断，步骤 7 的开案/归档动作才落链。
 
-> **API 规格**（本地 jar javap 实证，Spring AI 2.0.0）：`CallResponseSpec.entity(Class<T>)` 把模型返回的 JSON 反序列化成 `T`；真实重载还有 `entity(Class<T>, Consumer<EntityParamSpec>)`（`EntityParamSpec` 仅 `useProviderStructuredOutput()` / `validateSchema()` 两个方法，**没有** `maxAttempts()`），以及 `entity(ParameterizedTypeReference<T>)`。返回值：`T`（解析失败抛异常）；泛型集合用 `ParameterizedTypeReference` 重载。本篇用最简 `entity(GangHypothesis.class)`——对 DeepSeek（仅 `json_object` 一档）两种变体效果差别不大。详见 01 篇步骤 3 与 [附录 05-SpringAI2-API基准]。
+> **API 规格**（本地 jar javap 实证，Spring AI 2.0.0）：`CallResponseSpec.entity(Class<T>)` 把模型返回的 JSON 反序列化成 `T`；真实重载还有 `entity(Class<T>, Consumer<EntityParamSpec>)`（`EntityParamSpec` 仅 `useProviderStructuredOutput()` / `validateSchema()` 两个方法，**没有** `maxAttempts()`），以及 `entity(ParameterizedTypeReference<T>)`。返回值：`T`（解析失败抛异常）；泛型集合用 `ParameterizedTypeReference` 重载。本篇用最简 `entity(GangHypothesis.class)`——对 DeepSeek（仅 `json_object` 一档）两种变体效果差别不大。详见 01 篇步骤 3 与 [教程 23-SpringAI2-API基准]。
 
 `demo/demo06/service/GangHypothesis.java`：
 

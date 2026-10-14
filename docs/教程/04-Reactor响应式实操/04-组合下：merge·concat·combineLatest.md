@@ -1,6 +1,6 @@
-# 附录 25：Reactor 执行模型与响应式实操 — 04-组合下：merge·concat·combineLatest
+# 教程 04-Reactor响应式实操：Reactor 执行模型与响应式实操 — 04-组合下：merge·concat·combineLatest
 
-> **定位**：多流合流的三种世界观——`merge`（**到货序**：谁先到发谁）、`concat`（**点名序**：全 A 后全 B）、`combineLatest`（**最新值配对**：任一源来新值就重算）。外加 `mergeSequential`（保序且不牺牲并发）与 `startWith`/`firstWithValue`。与 03 篇 zip 的"等齐配对"互为对照。概念原理见 [教程 01-WebFlux与响应式编程/01-Reactor核心] §3。**前置：[附录 25/00-总览与环境搭建]**；建议先读 [附录 25/03-组合上：zip家族与短路]。
+> **定位**：多流合流的三种世界观——`merge`（**到货序**：谁先到发谁）、`concat`（**点名序**：全 A 后全 B）、`combineLatest`（**最新值配对**：任一源来新值就重算）。外加 `mergeSequential`（保序且不牺牲并发）与 `startWith`/`firstWithValue`。与 03 篇 zip 的"等齐配对"互为对照。概念原理见 [教程 03-WebFlux与响应式编程/01-Reactor核心] §3。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**；建议先读 [教程 04-Reactor响应式实操/03-组合上：zip家族与短路]。
 >
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证）+ Java 21；零外部依赖。
 > **demo 形态**：`src/test/java/test/test25/controller/Test04.java`，方法 `test01`-`test07`。
@@ -292,4 +292,4 @@ firstWithValue 赢家 = 回源太慢
 4. combineLatest 的配对时间线里哪类组合永远不会出现？它是"全组合遍历"吗？（判据：§5——非各源最新值的历史组合）
 5. `firstWithValue` 比的是"第一个值"还是"先完成"？`startWith` 插在头部还是尾部、尾部接流该用什么？（判据：§6 规格表——concatWith；注意 `endWith` 不存在）
 
-**延伸阅读（可选，非前置）**：合流后的收口（collectList/reduce/scan/buffer/window） → [附录 25/05-聚合与规约]；zip 家族 → [附录 25/03-组合上：zip家族与短路]；操作符概念全解 → [教程 01-WebFlux与响应式编程/01-Reactor核心] §3。
+**延伸阅读（可选，非前置）**：合流后的收口（collectList/reduce/scan/buffer/window） → [教程 04-Reactor响应式实操/05-聚合与规约]；zip 家族 → [教程 04-Reactor响应式实操/03-组合上：zip家族与短路]；操作符概念全解 → [教程 03-WebFlux与响应式编程/01-Reactor核心] §3。

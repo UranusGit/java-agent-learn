@@ -222,7 +222,7 @@ String answer = chatClient.prompt()
 
 区别在于：好的 System Message 包含**明确的行为规则和边界约束**，不只是"你是什么角色"。
 
-> **想深入？→ [附录 02-Prompt工程/00-Prompt设计模式.md]**：Few-shot、CoT、Self-consistency 等 Prompt 设计模式。
+> **想深入？→ [教程 01-LLM基础与Prompt工程/03-Prompt设计模式.md]**：Few-shot、CoT、Self-consistency 等 Prompt 设计模式。
 
 
 ## 4. User Message：用户输入与模板
@@ -388,7 +388,7 @@ sequenceDiagram
     S-->>B: [连接关闭]
 ```
 
-> **遇到阻塞？→ [教程 02-SpringAI核心机制/06-SSE流式通信]**：WebFlux SSE 完整实现、断线重连、前端 EventSource 对接。
+> **遇到阻塞？→ [教程 05-SpringAI核心机制/08-SSE流式通信]**：WebFlux SSE 完整实现、断线重连、前端 EventSource 对接。
 
 
 ## 5.5 调用的失效模式与错误处理（企业级必修）
@@ -400,8 +400,8 @@ demo 示例从不告诉你 LLM 调用会怎么坏。生产里 ChatClient 的失�
 | 限流/配额 | 429、Retry-After 头 | `retryWhen(Retry.backoff(...))` 指数退避，尊重服务端头 |
 | 超时 | 无响应挂死 | 构建期配 `timeout`（WebClient/HttpClient 层），不要裸等 |
 | 内容截断 | `finishReason=length` | 检查 `ChatResponse.getResult().getMetadata().getFinishReason()`，截断≠完成，要续写或报错 |
-| 流中断 | `stream()` 中途 onError | 流式部分结果要决定"保留部分输出+标注"还是整体重试——见教程 05-Observation可观测/09-Advisor与RAG观测：检索质量可观测 |
-| 模型过载/降级 | 5xx | 降级路由（教程 04-企业级架构主干/03-工具执行可观测与审计），不要原地重试打爆 |
+| 流中断 | `stream()` 中途 onError | 流式部分结果要决定"保留部分输出+标注"还是整体重试——见教程 13-Observation可观测/09-Advisor与RAG观测：检索质量可观测 |
+| 模型过载/降级 | 5xx | 降级路由（教程 11-企业级架构主干/04-工具执行可观测与审计），不要原地重试打爆 |
 
 ```java
 // 流式 + 退避重试 + 部分结果保护的骨架（Spring AI 2.0.0 / WebFlux）
@@ -411,7 +411,7 @@ Flux<String> safe = chatClient.prompt().user(q).stream().content()
     .onErrorResume(e -> Flux.just("（生成中断，已保留部分内容）")); // 业务决策：保部分
 ```
 
-> **遇到阻塞？→ [教程 08-架构师进阶/08-响应式错误处理]**：onErrorResume/onErrorMap/retryWhen 的完整语义与流中断恢复。
+> **遇到阻塞？→ [教程 15-架构师进阶/16-响应式错误处理]**：onErrorResume/onErrorMap/retryWhen 的完整语义与流中断恢复。
 
 ## 6. 结构化输出：让 LLM 返回 Java 对象
 
@@ -507,7 +507,7 @@ ChatClient client = ChatClient.builder(chatModel)
 | `jsonMapper(JsonMapper)` | JsonMapper | 自定义 JSON 解析器 |
 | `build()` | — | 构建（该 Advisor 同时实现 CallAdvisor 与 StreamAdvisor，同步/流式都可挂） |
 
-> **遇到阻塞？→ [教程 02-SpringAI核心机制/04-结构化输出]**：JSON Schema、BeanOutputConverter、Provider Native Structured Output。
+> **遇到阻塞？→ [教程 05-SpringAI核心机制/06-结构化输出]**：JSON Schema、BeanOutputConverter、Provider Native Structured Output。
 
 ### 6.4 经典案例：生产级结构化输出服务
 
@@ -623,7 +623,7 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-> **想深入？→ [附录 02-Prompt工程/01-Prompt模板管理.md]**：模板版本管理、A/B 测试、灰度发布。
+> **想深入？→ [教程 01-LLM基础与Prompt工程/04-Prompt模板管理.md]**：模板版本管理、A/B 测试、灰度发布。
 
 
 ## 8. 运行时覆盖默认配置
@@ -651,9 +651,9 @@ String answer = client.prompt()
 
 ## 8.5 边界情况与常见误区（踩坑清单）
 
-1. **ChatClient 是线程安全的，但带状态的 Advisor 链不是自动安全**——自定义 Advisor 里放可变字段（计数器/缓存）时，多请求并发共享同一实例；计数要用原子类型，上下文要走 Reactor Context（教程 03-React前端与AgenticUI/02-React与SSE流式UI）。
-2. **多轮上下文不会自动带上**——ChatClient 每次调用都是无状态的；"多轮对话"要靠 `MessageChatMemoryAdvisor`（教程 00-基础与核心/00-Agent核心概念 §12），新手最常以为框架帮你记住了历史。
-3. **上下文长度是硬预算**——System+历史+工具 Schema+用户输入全算 token；超长不是报错而是静默截断或 400。工具多时 Schema 占用惊人（教程 05-Observation可观测/01-读懂输出：span树与观测生命周期 的五层预算分配）。
+1. **ChatClient 是线程安全的，但带状态的 Advisor 链不是自动安全**——自定义 Advisor 里放可变字段（计数器/缓存）时，多请求并发共享同一实例；计数要用原子类型，上下文要走 Reactor Context（教程 10-React前端与AgenticUI/02-React与SSE流式UI）。
+2. **多轮上下文不会自动带上**——ChatClient 每次调用都是无状态的；"多轮对话"要靠 `MessageChatMemoryAdvisor`（教程 00-Agent基础与核心/00-Agent核心概念 §12），新手最常以为框架帮你记住了历史。
+3. **上下文长度是硬预算**——System+历史+工具 Schema+用户输入全算 token；超长不是报错而是静默截断或 400。工具多时 Schema 占用惊人（教程 13-Observation可观测/01-读懂输出：span树与观测生命周期 的五层预算分配）。
 4. **`entity()` 失败的三种形态**——模型输出夹带 markdown 代码围栏、字段名对不上 Schema、返回了合法 JSON 但语义错（Schema 校验抓不住第三种，需要业务断言）。
 5. **Builder 是 prototype 的**——`ChatClient.Builder` 每次注入都是新实例，所以"配置多个不同默认值的 client"互不污染；但不要把 Builder 当单例缓存复用。
 6. **temperature 不是"创意旋钮"是分布形状**——0.0 也不保证完全确定（采样实现差异）；要确定性输出用结构化输出+校验，别指望温度。
@@ -703,5 +703,5 @@ String answer = client.prompt()
 **下一篇**：[03-工具调用](03-工具调用.md) — Function Calling、@Tool 注解、工具注册与发现。
 
 
-> **想深入？→ [附录 03-Spring-AI源码解析/00-ChatClient源码.md]**：ChatClient 内部执行链的源码级解析。
-> **想深入？→ [附录 02-Prompt工程/00-Prompt设计模式.md]**：Few-shot、CoT 等 Prompt 工程高级模式。
+> **想深入？→ [教程 05-SpringAI核心机制/01-ChatClient执行链源码.md]**：ChatClient 内部执行链的源码级解析。
+> **想深入？→ [教程 01-LLM基础与Prompt工程/03-Prompt设计模式.md]**：Few-shot、CoT 等 Prompt 工程高级模式。

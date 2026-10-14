@@ -4,7 +4,7 @@
 >
 > **读者画像**：已完成 01 篇最小 Demo，需要让网关同时管理多个 MCP Server 并具备生产级可观测与审计能力。
 >
-> **前置阅读**：[01-最小 Demo 搭建](01-最小Demo搭建.md)、[00-需求分析与架构设计 §3/§6](00-需求分析与架构设计.md)、[教程 04-企业级架构主干/02-全链路可观测性](../../教程/04-企业级架构主干/02-全链路可观测性.md)、[教程 00-基础与核心/03-工具调用](../../教程/00-基础与核心/03-工具调用.md)。API 真实性以 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标](../../附录/05-SpringAI2-API基准/01-MCP真实API与坐标.md) 为准（客户端类型 `io.modelcontextprotocol.client.McpSyncClient`、`listTools()` 返回 `ListToolsResult` 解包、`callTool(new CallToolRequest(...))`，全部 javap 实证）。
+> **前置阅读**：[01-最小 Demo 搭建](01-最小Demo搭建.md)、[00-需求分析与架构设计 §3/§6](00-需求分析与架构设计.md)、[教程 11-企业级架构主干/03-全链路可观测性](../../教程/11-企业级架构主干/03-全链路可观测性.md)、[教程 00-Agent基础与核心/03-工具调用](../../教程/00-Agent基础与核心/03-工具调用.md)。API 真实性以 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标](../../教程/23-SpringAI2-API基准/01-MCP真实API与坐标.md) 为准（客户端类型 `io.modelcontextprotocol.client.McpSyncClient`、`listTools()` 返回 `ListToolsResult` 解包、`callTool(new CallToolRequest(...))`，全部 javap 实证）。
 
 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**；每个目录的一句话用途见行尾注释）：
 
@@ -662,7 +662,7 @@ curl -s http://localhost:8081/actuator/health | grep -o '"filesystem":{"failures
 
 ### 步骤 6：路由 v1 + 指标 + 审计（一次到位的四个类）
 
-**为什么**：①这四个类各是什么——`GatewayMetrics`（Micrometer 计数与计时）、`AuditService`（学习态审计：内存列表 + 结构化日志行）、`ToolRouter` v1（注册中心查 ToolInfo → 连接池取连接 → `callTool`，并把四条路径——找不到/不可用/成功/失败——全部记指标与审计）、`ToolGatewayController`（改注入发现服务，`ToolRegistry` 退役）。②为什么放同一步——这四个类两两依赖（Router 消费 Metrics 与 Audit，Controller 消费 Discovery 与 Router），拆开必出现"提前建、后步才用"的代码，合并则每个类出现即被消费（铁律五）。③为什么这么写——审计**不落库**：学习态引入 JPA/数据库只会把"调用可追溯"拖进建表连库的泥潭，内存写入纳秒级天然不阻塞主链路，生产态升级（PostgreSQL + 异步批量）见 §4.3；结果内容**只提取 `TextContent` 文本**而不序列化整个 `CallToolResult`——`Content` 是接口（多态 SDK 对象，直接 JSON 序列化会踩反序列化坑，见附录 05 基准的序列化教训）；`agentId` 此刻统一 `anonymous`（迭代二由认证服务填真实身份，呼应痛点 4）。
+**为什么**：①这四个类各是什么——`GatewayMetrics`（Micrometer 计数与计时）、`AuditService`（学习态审计：内存列表 + 结构化日志行）、`ToolRouter` v1（注册中心查 ToolInfo → 连接池取连接 → `callTool`，并把四条路径——找不到/不可用/成功/失败——全部记指标与审计）、`ToolGatewayController`（改注入发现服务，`ToolRegistry` 退役）。②为什么放同一步——这四个类两两依赖（Router 消费 Metrics 与 Audit，Controller 消费 Discovery 与 Router），拆开必出现"提前建、后步才用"的代码，合并则每个类出现即被消费（铁律五）。③为什么这么写——审计**不落库**：学习态引入 JPA/数据库只会把"调用可追溯"拖进建表连库的泥潭，内存写入纳秒级天然不阻塞主链路，生产态升级（PostgreSQL + 异步批量）见 §4.3；结果内容**只提取 `TextContent` 文本**而不序列化整个 `CallToolResult`——`Content` 是接口（多态 SDK 对象，直接 JSON 序列化会踩反序列化坑，见教程 23-SpringAI2-API基准 基准的序列化教训）；`agentId` 此刻统一 `anonymous`（迭代二由认证服务填真实身份，呼应痛点 4）。
 
 `demo/demo03/config/GatewayMetrics.java`（新建）：
 
@@ -1126,7 +1126,7 @@ sequenceDiagram
 
 `mcp.tool.duration` 的 0.5/0.95/0.99 分位（`publishPercentiles` 已在步骤 6 声明）经 Prometheus 抓取后才可见为 `mcp_tool_duration_seconds{quantile="0.99"}`——00 篇 §8 的 P99 验收在生产态闭环。
 
-**③ 链路追踪（Observation → OpenTelemetry）**：`spring-boot-starter-micrometer-tracing-brave`（或 OTel 桥接）后，每次 `call()` 升级为 Micrometer Observation 包裹、产生 `gen_ai` 语义 Span，审计行携带 traceId 可在 Grafana 从日志跳转链路。体系讲解见 [教程 04-企业级架构主干/02-全链路可观测性](../../教程/04-企业级架构主干/02-全链路可观测性.md)。
+**③ 链路追踪（Observation → OpenTelemetry）**：`spring-boot-starter-micrometer-tracing-brave`（或 OTel 桥接）后，每次 `call()` 升级为 Micrometer Observation 包裹、产生 `gen_ai` 语义 Span，审计行携带 traceId 可在 Grafana 从日志跳转链路。体系讲解见 [教程 11-企业级架构主干/03-全链路可观测性](../../教程/11-企业级架构主干/03-全链路可观测性.md)。
 
 可观测三层蓝图（生产态全景；学习态落地的是 Metrics + Logs 两层的进程内最小集）：
 
@@ -1242,7 +1242,7 @@ graph TB
 
 4. **路由 v1 + 可观测 + 审计**：`ToolRouter` 按 ToolInfo.serverName 从池取连接执行 `callTool(new CallToolRequest(...))`，四条路径全部记账——`GatewayMetrics` 的计数/计时进 `/actuator/metrics`，`AuditService` 每调用一条 `[audit]` 结构化日志行（学习态内存 + 日志，ADR 03-07；生产态 JPA/Prometheus/Observation 蓝图在 §4.3）。
 
-5. **API 真实性**：客户端类型、调用签名、健康指示器包路径、`Tool.inputSchema()` 返回 `Map<String,Object>` 等全部按本地 jar javap 实证书写（[附录 05-01 MCP真实API与坐标](../../附录/05-SpringAI2-API基准/01-MCP真实API与坐标.md)）。
+5. **API 真实性**：客户端类型、调用签名、健康指示器包路径、`Tool.inputSchema()` 返回 `Map<String,Object>` 等全部按本地 jar javap 实证书写（[教程 23-SpringAI2-API基准/01-MCP真实API与坐标](../../教程/23-SpringAI2-API基准/01-MCP真实API与坐标.md)）。
 
 迭代一完成后，网关具备生产级多 Server 管理能力。但缺口仍在：它只是工具消费者，且无认证无容错。下一篇 [03-自定义 MCP 服务端](03-自定义MCP服务端.md) 将自建 MCP Server 暴露业务工具，并引入容错、安全与多模型策略。
 

@@ -1,8 +1,8 @@
 # 10 观测测试与跨服务传播：TestObservationRegistry 与 trace 透传
 
-> **定位**：两个收尾进阶主题。① **观测代码自己怎么测**——Handler/Convention 也是代码，也要单测；用 `micrometer-observation-test` 的 `TestObservationRegistry` 断言 span 名/标签/顺序（实证：1.17.0 jar 含 `TestObservationRegistry`/`TestObservationRegistryAssert`）。② **trace 怎么跨服务传播**——巡检 Agent 迟早拆成 Agent 服务 + 工具服务 + 检索服务（[教程 02-SpringAI核心机制/02-Agent状态管理]），一条 trace 要穿过 HTTP 边界，靠的是 W3C `traceparent` 头。
+> **定位**：两个收尾进阶主题。① **观测代码自己怎么测**——Handler/Convention 也是代码，也要单测；用 `micrometer-observation-test` 的 `TestObservationRegistry` 断言 span 名/标签/顺序（实证：1.17.0 jar 含 `TestObservationRegistry`/`TestObservationRegistryAssert`）。② **trace 怎么跨服务传播**——巡检 Agent 迟早拆成 Agent 服务 + 工具服务 + 检索服务（[教程 05-SpringAI核心机制/04-Agent状态管理]），一条 trace 要穿过 HTTP 边界，靠的是 W3C `traceparent` 头。
 >
-> **前置阅读**：[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]（trace 贯穿与 Hooks 桥接——10.3/10.4 跨服务传播的前置）。
+> **前置阅读**：[教程 00-Agent基础与核心/02-ChatClient与对话模型]、[教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]（trace 贯穿与 Hooks 桥接——10.3/10.4 跨服务传播的前置）。
 
 
 ## 10.1 为什么观测代码必须有测试
@@ -114,7 +114,7 @@ class ToolObservationTest {
 
 ## 10.3 跨服务 trace 传播（收敛到 06 夹正本）
 
-微服务化后（Agent 服务 → 工具服务），trace 要过 HTTP 边界——标准是 W3C Trace Context 的 `traceparent: 00-{traceId}-{spanId}-01` 头。这个主题的**实战正本在 06 夹**：传播原理（谁注入/谁抽取）、WebClient 自动传播、手写 SDK 绕过观测装饰时的手动注入代码、传播 API 规格表（Tracer/Span/TraceContext/Propagator/BravePropagator/PropagatingReceiverTracingObservationHandler，javap 实证）与断链排障 SOP → 全部见 [教程 06-TraceId全链路追踪/05-跨服务传播：traceparent穿透WebClient §5.1-§5.6]。
+微服务化后（Agent 服务 → 工具服务），trace 要过 HTTP 边界——标准是 W3C Trace Context 的 `traceparent: 00-{traceId}-{spanId}-01` 头。这个主题的**实战正本在 06 夹**：传播原理（谁注入/谁抽取）、WebClient 自动传播、手写 SDK 绕过观测装饰时的手动注入代码、传播 API 规格表（Tracer/Span/TraceContext/Propagator/BravePropagator/PropagatingReceiverTracingObservationHandler，javap 实证）与断链排障 SOP → 全部见 [教程 14-TraceId全链路追踪/05-跨服务传播：traceparent穿透WebClient §5.1-§5.6]。
 
 本篇保留的是**观测测试视角**的收口：链路通没通，以 10.5 表的"跨服务验证"（两服务 span 同树、日志同 traceId）与"手动传 traceparent"（排障重放）两个用例为准——传播机制在 06 夹学，传播的**验证出口**留在测试清单里。进程内换线程（不过 HTTP 边界）的断链是另一族问题，见下一节。
 
@@ -151,11 +151,11 @@ class ToolObservationTest {
 
 ## 10.7 本篇之后的路
 
-至此 00-10 的零件全部讲透、练熟。下一关（11 综合实战）把它们总装成完整的工业巡检 Agent 可观测闭环；再往生产走，下一个台阶是**观测驱动的闭环治理**（指标/评估反哺 Prompt 与检索策略，即数据飞轮）——那是 [教程 08-架构师进阶/07-数据飞轮与持续改进] 与项目 05-13 的正篇领域。
+至此 00-10 的零件全部讲透、练熟。下一关（11 综合实战）把它们总装成完整的工业巡检 Agent 可观测闭环；再往生产走，下一个台阶是**观测驱动的闭环治理**（指标/评估反哺 Prompt 与检索策略，即数据飞轮）——那是 [教程 15-架构师进阶/15-数据飞轮与持续改进] 与项目 05-13 的正篇领域。
 
-> 交叉引用：[教程 04-企业级架构主干/02-全链路可观测性]、[教程 04-企业级架构主干/03-工具执行可观测与审计]、[教程 04-企业级架构主干/10-容错与弹性设计]
+> 交叉引用：[教程 11-企业级架构主干/03-全链路可观测性]、[教程 11-企业级架构主干/04-工具执行可观测与审计]、[教程 11-企业级架构主干/11-容错与弹性设计]
 
-**下一关**：实战前最后一块拼图——Spring AI 2.0 与 Observation 的完整整合面地图。→ [教程 05-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]
+**下一关**：实战前最后一块拼图——Spring AI 2.0 与 Observation 的完整整合面地图。→ [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]
 
 ## 10.8 适用场景与不适用场景
 
@@ -195,4 +195,4 @@ class ToolObservationTest {
 4. 下游服务恢复 trace 的抽取工作由谁完成？（bridge 实现的 `Propagator`（Brave 即 `BravePropagator`）+ `PropagatingReceiverTracingObservationHandler`——认领 `ReceiverContext` 后在 `onStart` 自动 `extract`）
 5. `@Async` 线程池断链怎么修？Reactor 链呢？（`ContextExecutorService.wrap(...)` 包装或换 Boot 托管 Executor；Reactor 靠 `Hooks.enableAutomaticContextPropagation()`）
 
-**下一篇**：[教程 05-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]——实战前的完整地图：观测点/配置键/装配链/替换点全景。
+**下一篇**：[教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]——实战前的完整地图：观测点/配置键/装配链/替换点全景。

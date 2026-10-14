@@ -6,7 +6,7 @@
 >
 > **前置阅读**：[06-意图识别与多轮对话深化]（三级路由 / 槽位 / 无记忆辅助链 `assistantChatClient`）。
 >
-> **关联教程**：[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]（HITL 落点铁律）、[教程 04-企业级架构主干/04-多页面流式响应与会话管理]（坐席端 SSE 推送，本篇生产态）；API 真实性以 [附录 05-SpringAI2-API基准] 为准，本篇全部签名经本地 jar javap 实证。
+> **关联教程**：[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]（HITL 落点铁律）、[教程 11-企业级架构主干/05-多页面流式响应与会话管理]（坐席端 SSE 推送，本篇生产态）；API 真实性以 [教程 23-SpringAI2-API基准] 为准，本篇全部签名经本地 jar javap 实证。
 
 
 ## 1. 四问（本迭代）
@@ -20,7 +20,7 @@
 
 ### 1.1 本篇的两条铁律
 
-**① HITL 落点铁律**（CLAUDE.md / [附录 05-SpringAI2-API基准]）：审批的正确落点是 `ToolCallingManager` 装饰器或 `ToolCallback` 包装层，**不是 Advisor**：
+**① HITL 落点铁律**（CLAUDE.md / [教程 23-SpringAI2-API基准]）：审批的正确落点是 `ToolCallingManager` 装饰器或 `ToolCallback` 包装层，**不是 Advisor**：
 
 | 落点 | 能拿到什么 | 判定 |
 |------|-----------|------|
@@ -189,7 +189,7 @@ curl http://localhost:8081/demo00/hitl/transfers
 **三问**：
 - ① **它是干什么的**：`ConfidenceEvaluator` 是**信号 2**——拿「检索到的参考片段」问 LLM「这些材料足以负责任地回答吗」；`ChatService` 升级为双信号判定路由；`AgentEvent` 扩出两个转人工事件。
 - ② **为什么此刻需要**：06 的路由只有信号 1（意图分类置信度），它只看「这句话像不像知识问答」，看不到「知识库里有没有答案」——意图很明确但检索无料的场景照样会硬编。信号 2 补上「材料够不够」这半边。
-- ③ **为什么这么写**：**单一信号不可靠、两信号合并判定**（下图）；自评是单轮无状态判定 → 注入 `assistantChatClient`（无记忆铁则 ②，自评内容绝不写会话记忆）；结构化输出用 `entity(Class, spec -> spec.validateSchema())`（2.0.0 真实重载，[教程 02-SpringAI核心机制/04-结构化输出]）；**判定只挂 FAQ 分支**——BUSINESS 分支的可执行性判据是槽位齐全而非知识库（知识库没有换货流程不代表不能换货），知识自评去管业务只会把所有业务请求误转人工。
+- ③ **为什么这么写**：**单一信号不可靠、两信号合并判定**（下图）；自评是单轮无状态判定 → 注入 `assistantChatClient`（无记忆铁则 ②，自评内容绝不写会话记忆）；结构化输出用 `entity(Class, spec -> spec.validateSchema())`（2.0.0 真实重载，[教程 05-SpringAI核心机制/06-结构化输出]）；**判定只挂 FAQ 分支**——BUSINESS 分支的可执行性判据是槽位齐全而非知识库（知识库没有换货流程不代表不能换货），知识自评去管业务只会把所有业务请求误转人工。
 
 ```mermaid
 flowchart TB
@@ -1371,7 +1371,7 @@ curl -s -X POST "http://localhost:8081/demo00/qc/review" \
 | 转接队列 | `TransferService` 进程内 `ConcurrentHashMap` | Redis 有序集合（坐席多实例共享、TTL 原生化）——`spring-boot-starter-data-redis`；跨服务流转走 MQ（如 `spring-kafka`） |
 | 审批单 | `ApprovalCenter` 进程内 Map + 惰性过期 | Redis KV + TTL（30 分钟到期自动删除）；审批事件经 MQ 广播给坐席网关 |
 | 审批通知/话术推送 | 坐席 HTTP 轮询（transfers/approvals/suggestion） | SSE 服务器推送或 WebSocket 通道（`spring-boot-starter-webflux` 已内置 SSE；WebSocket 需 `spring-boot-starter-websocket`），事件形态即本篇 `AgentEvent.Transfer`/审批单快照 |
-| 恢复触发 | 用户下一轮消息驱动（`pendingId` 挂凭证） | 坐席批准即由服务端重放该轮（`ApprovalCenter` 需记录会话上下文并异步发起，[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]） |
+| 恢复触发 | 用户下一轮消息驱动（`pendingId` 挂凭证） | 坐席批准即由服务端重放该轮（`ApprovalCenter` 需记录会话上下文并异步发起，[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]） |
 | 质检流水线 | 合规评估器 + 送审端点 | 随机 5% + 触发式 100% 抽样调度、`RelevancyEvaluator` 答非所问、Micrometer 指标看板（08 篇全量落地） |
 
 ## 6. 总结

@@ -8,9 +8,9 @@
 >
 > **前置阅读**：[03-多Agent编排](03-多Agent编排.md)、[04-任务委派与路由](04-任务委派与路由.md)、[05-核心代码讲解](05-核心代码讲解.md)（DagEngine/TaskStateStore 全貌复盘）。
 >
-> **关联教程**：[教程 08-架构师进阶/02-Agent工作流编排](../../教程/08-架构师进阶/02-Agent工作流编排.md)、[教程 08-架构师进阶/06-长任务持久化与中断恢复](../../教程/08-架构师进阶/06-长任务持久化与中断恢复.md)、[教程 08-架构师进阶/08-响应式错误处理](../../教程/08-架构师进阶/08-响应式错误处理.md)、[教程 04-企业级架构主干/09-灰度发布与版本管理](../../教程/04-企业级架构主干/09-灰度发布与版本管理.md)。
+> **关联教程**：[教程 15-架构师进阶/09-Agent工作流编排](../../教程/15-架构师进阶/09-Agent工作流编排.md)、[教程 15-架构师进阶/14-长任务持久化与中断恢复](../../教程/15-架构师进阶/14-长任务持久化与中断恢复.md)、[教程 15-架构师进阶/16-响应式错误处理](../../教程/15-架构师进阶/16-响应式错误处理.md)、[教程 11-企业级架构主干/10-灰度发布与版本管理](../../教程/11-企业级架构主干/10-灰度发布与版本管理.md)。
 >
-> **API 真实性**：本篇新增 API 面已全部对本地 jar `javap` 实证（仓库 `/Volumes/data/software/maven/repository`，基准 [附录 05-SpringAI2-API基准]）：SpEL 三件套 `SpelExpressionParser.parseExpression(String)` / `Expression.getValue(EvaluationContext, Class<T>)` / `StandardEvaluationContext.setVariable(String, Object)`（spring-expression，经 spring-context 传递依赖，**零新依赖**）；Reactor 重试三件套 `reactor.util.retry.Retry.backoff(long, Duration)` / `RetryBackoffSpec.filter(Predicate)` / `onRetryExhaustedThrow(BiFunction)` 与 `Retry.RetryExhaustedException`（reactor-core 3.5.20）；`reactor.core.Disposable#dispose()`（引擎订阅句柄）。Spring AI 侧仅复用已实证的 `ChatClient...call().content()`。Jackson 统一 **tools.jackson 3.x**（`tools.jackson.databind.ObjectMapper`，异常为未受检的 `JacksonException`）。
+> **API 真实性**：本篇新增 API 面已全部对本地 jar `javap` 实证（仓库 `/Volumes/data/software/maven/repository`，基准 [教程 23-SpringAI2-API基准]）：SpEL 三件套 `SpelExpressionParser.parseExpression(String)` / `Expression.getValue(EvaluationContext, Class<T>)` / `StandardEvaluationContext.setVariable(String, Object)`（spring-expression，经 spring-context 传递依赖，**零新依赖**）；Reactor 重试三件套 `reactor.util.retry.Retry.backoff(long, Duration)` / `RetryBackoffSpec.filter(Predicate)` / `onRetryExhaustedThrow(BiFunction)` 与 `Retry.RetryExhaustedException`（reactor-core 3.5.20）；`reactor.core.Disposable#dispose()`（引擎订阅句柄）。Spring AI 侧仅复用已实证的 `ChatClient...call().content()`。Jackson 统一 **tools.jackson 3.x**（`tools.jackson.databind.ObjectMapper`，异常为未受检的 `JacksonException`）。
 
 
 ## 1. 四问
@@ -658,7 +658,7 @@ done
 
 失败排查：全部任务都走 LLM 兜底（nodeCount 漂移）→ 意图分类回复不是纯模板名（看应用日志 LLM 回复原文；`matchHint` 措辞与任务描述差距太大时模型容易答 NONE）；10 个全 v2 或全 v1 → `resolveVersion` 的哈希切流没接（检查 `canaryPercent` 是否传了 20）；快照 description 与模板不一致 → `fromTemplate` 没走 `inflater.inflate`（检查 parse 双轨分支）。
 
-> 灰度的价值与"Prompt 版本灰度"同构：v2 模板加了"合规前置审核"节点，先切 20% 流量观察完成率/耗时，指标不劣化再全量——这是把 [教程 04-企业级架构主干/09-灰度发布与版本管理] 的思想从模型/Prompt 层搬到工作流定义层。长尾任务拆出的优质 DAG，人工确认后走步骤 1 的注册端点沉淀为新模板——"LLM 首拆 + 人工确认"就是模板的生产方式。
+> 灰度的价值与"Prompt 版本灰度"同构：v2 模板加了"合规前置审核"节点，先切 20% 流量观察完成率/耗时，指标不劣化再全量——这是把 [教程 11-企业级架构主干/10-灰度发布与版本管理] 的思想从模型/Prompt 层搬到工作流定义层。长尾任务拆出的优质 DAG，人工确认后走步骤 1 的注册端点沉淀为新模板——"LLM 首拆 + 人工确认"就是模板的生产方式。
 
 双轨决策全景：
 
@@ -2234,7 +2234,7 @@ curl -s -X POST "http://localhost:8081/demo02/tasks/<taskIdB>/approve" \
 
 失败排查：resume 后 DONE 节点被重跑（startedAt 变了）→ `classify` 没保留 DONE 节点（终态分支漏写）或续跑误用了会重置全图的 execute 旧路径；BLOCKED 重开后没有新审批单 → `executeNode` 的 APPROVAL 分流被跳过（审批节点 type 没随 classify 保留）；abort 返回 not-running → `run` 没被 `submit` 调用（OrchestrateController 整方法替换漏抄）。
 
-> 「遇到阻塞？→ [教程 08-架构师进阶/06-长任务持久化与中断恢复 §2 检查点机制](../../教程/08-架构师进阶/06-长任务持久化与中断恢复.md)」——检查点应存"状态 + 足够恢复的输入"；本引擎的节点输入可由 `globalContext + 前驱 result` 重建，无需冗余存储。
+> 「遇到阻塞？→ [教程 15-架构师进阶/14-长任务持久化与中断恢复 §2 检查点机制](../../教程/15-架构师进阶/14-长任务持久化与中断恢复.md)」——检查点应存"状态 + 足够恢复的输入"；本引擎的节点输入可由 `globalContext + 前驱 result` 重建，无需冗余存储。
 
 断点续跑的完整旅程：
 

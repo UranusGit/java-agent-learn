@@ -1,6 +1,6 @@
 # 跨服务流与 Redis Streams 背压：Sinks 的边界之外
 
-> **定位**：本系列第 08 篇（教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压）（前置：[教程 01-WebFlux与响应式编程/03-Sinks详解]、[教程 01-WebFlux与响应式编程/02-背压与流量控制]）。前三篇的 Sinks 方案有一个隐含前提——**生产者与消费者在同一个 JVM 里**。本文讲清这个边界在哪里、跨出去之后怎么办：粘性路由 vs 跨实例广播的架构抉择、流式推送三路线的最小实现递进实战、Redis Streams 的 Consumer Group 模型、**"Redis 里怎么做背压"的三档实现**、以及与 EventBus/Kafka/RSocket 的横向对照。API：spring-data-redis 4.1.0 的 `ReactiveStreamOperations` 已本地 jar 实证。
+> **定位**：本系列第 08 篇（教程 03-WebFlux与响应式编程/08-跨服务流与RedisStreams背压）（前置：[教程 03-WebFlux与响应式编程/03-Sinks详解]、[教程 03-WebFlux与响应式编程/02-背压与流量控制]）。前三篇的 Sinks 方案有一个隐含前提——**生产者与消费者在同一个 JVM 里**。本文讲清这个边界在哪里、跨出去之后怎么办：粘性路由 vs 跨实例广播的架构抉择、流式推送三路线的最小实现递进实战、Redis Streams 的 Consumer Group 模型、**"Redis 里怎么做背压"的三档实现**、以及与 EventBus/Kafka/RSocket 的横向对照。API：spring-data-redis 4.1.0 的 `ReactiveStreamOperations` 已本地 jar 实证。
 
 
 ## 1. Sinks 的边界：多实例部署的第一道裂缝
@@ -157,7 +157,7 @@ ops.read(Consumer.from("agents", "pod-1"),
    .subscribe();
 ```
 
-三个旋钮构成全部背压：`COUNT`（批大小）、`flatMap` 第二参（并发阀门，呼应 [教程 01-WebFlux与响应式编程/06-线程模型与调度器 §4] 的并发编排——**同一套心智在消息队列里复用**）、ACK（完成语义）。要 `request(1)` 语义就换 `concatMap`。
+三个旋钮构成全部背压：`COUNT`（批大小）、`flatMap` 第二参（并发阀门，呼应 [教程 03-WebFlux与响应式编程/06-线程模型与调度器 §4] 的并发编排——**同一套心智在消息队列里复用**）、ACK（完成语义）。要 `request(1)` 语义就换 `concatMap`。
 
 僵尸消息兜底（Pod 崩溃后没人 ACK 的消息）：
 

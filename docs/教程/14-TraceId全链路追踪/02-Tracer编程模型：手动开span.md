@@ -4,7 +4,7 @@
 >
 > **读者画像**：读过 00/01 关，能读 traceId，现在要在自己代码里造 span。
 >
-> **前置阅读**：[教程 00-基础与核心/01-Spring-AI框架入门]。
+> **前置阅读**：[教程 00-Agent基础与核心/01-Spring-AI框架入门]。
 
 
 ## 2.1 API 全景（全部 javap 实证，micrometer-tracing 1.7.0）
@@ -127,7 +127,7 @@ public class TimeTool {
 
 | 方法 | 语义 | 工业用法 |
 |------|------|---------|
-| `tag(k, v)` | span 全程有效的键值对 | 业务属性：`tenant=plant-a`（注意基数！值必须有限可枚举，[教程 05-Observation可观测/07-指标治理：Token计量、SLO与基数熔断] 基数熔断同理） |
+| `tag(k, v)` | span 全程有效的键值对 | 业务属性：`tenant=plant-a`（注意基数！值必须有限可枚举，[教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断] 基数熔断同理） |
 | `event(name)` | 时间轴上的**点**事件 | 状态迁移：`llm-first-token`（首 token 到达时刻，流式场景定位 TTFT） |
 | `error(t)` | 异常标记 | catch 块里打，span 变红、异常摘要进 tag |
 
@@ -177,14 +177,14 @@ executorService.submit(() -> {
 });
 ```
 
-两个易错点：① `withSpan` 与 `end` **是两件事**——scope 管日志，end 管记录闭合，缺一个就漏一半；② WebFlux 主链路里**优先用** `Hooks.enableAutomaticContextPropagation()` + Reactor Context（[教程 05-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]），手抓 span 只用于"逃出 Reactor 世界"的边界（如legacy 线程池）。
+两个易错点：① `withSpan` 与 `end` **是两件事**——scope 管日志，end 管记录闭合，缺一个就漏一半；② WebFlux 主链路里**优先用** `Hooks.enableAutomaticContextPropagation()` + Reactor Context（[教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]），手抓 span 只用于"逃出 Reactor 世界"的边界（如legacy 线程池）。
 
 ## 2.6 该不该手动开 span：决策指南
 
 ```mermaid
 flowchart TD
     Q{"想观测的代码段"} --> A{"已有自动观测点覆盖？<br/>HTTP/ChatClient/ChatModel/Tool"}
-    A -->|"是"| R["不要手动开<br/>用 Convention 加 tag（教程 05-Observation可观测/04-自定义Convention与Filter）"]
+    A -->|"是"| R["不要手动开<br/>用 Convention 加 tag（教程 13-Observation可观测/04-自定义Convention与Filter）"]
     A -->|"否"| B{"在请求主链路上？"}
     B -->|"是"| C["startScopedSpan<br/>try-with-resources"]
     B -->|"否（异步/消息/批处理）"| D["nextSpan + withSpan + 手动 end<br/>（2.5 范式）"]
@@ -202,7 +202,7 @@ flowchart TD
 | tag/event/error 三支笔 | 导出后看 span 详情（04 关起有导出） |
 | 跨线程范式 | 2.5 概念片段 + 05 关完整落地 |
 
-下一关 [教程 06-TraceId全链路追踪/03-Baggage：业务属性随链路传播]：**Baggage**——tenantId 这类业务属性如何挂在 traceId 上、随整条链路（含跨服务）自动流动、并进 MDC 与日志同行——这是多租户架构（07 关）的关键地基。
+下一关 [教程 14-TraceId全链路追踪/03-Baggage：业务属性随链路传播]：**Baggage**——tenantId 这类业务属性如何挂在 traceId 上、随整条链路（含跨服务）自动流动、并进 MDC 与日志同行——这是多租户架构（07 关）的关键地基。
 
 ### 合上书自测
 

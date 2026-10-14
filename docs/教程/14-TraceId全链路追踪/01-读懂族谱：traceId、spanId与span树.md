@@ -4,7 +4,7 @@
 >
 > **读者画像**：跑通 00 关，能解释"日志里那串 16 进制是干嘛的"，但说不清 parentId 为什么有时为空、有时 32 位有时 16 位。
 >
-> **前置阅读**：[教程 00-基础与核心/00-Agent核心概念]。
+> **前置阅读**：[教程 00-Agent基础与核心/00-Agent核心概念]。
 
 
 ## 1.1 三个 id 的分工
@@ -78,7 +78,7 @@ public class TimeTool {
 | `parentId()` | `String` | **根 span 时为 `null`**——判"根"就靠它（上面三元表达式正是此用途） |
 | `sampled()` | `Boolean` | 包装类型；对应 1.3 `traceparent` 末段采样位的 API 侧读法 |
 
-请求 `curl -X POST http://localhost:8080/chat -d "message=现在几点了"` 后，把日志里出现的**所有** `[app,traceId,spanId]` 抄下来画树（traceId 相同的行才算同一条链路！）。你会得到类似 1.1 图的结构：工具 span 的 parentId 正是 `spring.ai.chat.client` 那个 span 的 spanId——**工具是 ChatClient 的孩子**，这就是 Spring AI 观测点之间的真实父子关系（span 名实证见 [教程 02-SpringAI核心机制/07-MCP协议]）。
+请求 `curl -X POST http://localhost:8080/chat -d "message=现在几点了"` 后，把日志里出现的**所有** `[app,traceId,spanId]` 抄下来画树（traceId 相同的行才算同一条链路！）。你会得到类似 1.1 图的结构：工具 span 的 parentId 正是 `spring.ai.chat.client` 那个 span 的 spanId——**工具是 ChatClient 的孩子**，这就是 Spring AI 观测点之间的真实父子关系（span 名实证见 [教程 05-SpringAI核心机制/10-MCP协议]）。
 
 ## 1.3 W3C Trace Context：`traceparent` 报文逐位读
 
@@ -150,7 +150,7 @@ flowchart LR
 
 你已经能：读懂三件套分工、手拼 span 树、逐位读 `traceparent`、识别采样位与"根 span 复用前缀"惯例。
 
-下一关 [教程 06-TraceId全链路追踪/02-Tracer编程模型：手动开span]：不再只"读"span，而是**用 Tracer 编程创建**——`startScopedSpan`/`withSpan`/`SpanInScope` 三兄弟的正确用法、tag/event/error 的工业语义、try-with-resources 为什么是铁律。
+下一关 [教程 14-TraceId全链路追踪/02-Tracer编程模型：手动开span]：不再只"读"span，而是**用 Tracer 编程创建**——`startScopedSpan`/`withSpan`/`SpanInScope` 三兄弟的正确用法、tag/event/error 的工业语义、try-with-resources 为什么是铁律。
 
 ### 合上书自测
 

@@ -1,6 +1,6 @@
 # 06-多Agent协作与后台任务
 
-> **定位**：本篇覆盖 Claude Code 的"组织学"：Swarm 多 Agent 协调架构（协调者模式/TeamFile/邮箱通信/跨 Agent 权限同步）、Worktree 并行工作流、Teleport 跨机迁移会话、后台任务与 Cron 调度。核心论点：多 Agent 的难点不是并发，是**组织结构设计**。读者画像：初学者。前置阅读：[01-Agent引擎与核心循环]、[04-工具系统]。Java 对照锚定 [教程 00-基础与核心/09-多Agent协作] 与项目 12 研发效能的多 Agent 实践。
+> **定位**：本篇覆盖 Claude Code 的"组织学"：Swarm 多 Agent 协调架构（协调者模式/TeamFile/邮箱通信/跨 Agent 权限同步）、Worktree 并行工作流、Teleport 跨机迁移会话、后台任务与 Cron 调度。核心论点：多 Agent 的难点不是并发，是**组织结构设计**。读者画像：初学者。前置阅读：[01-Agent引擎与核心循环]、[04-工具系统]。Java 对照锚定 [教程 00-Agent基础与核心/09-多Agent协作] 与项目 12 研发效能的多 Agent 实践。
 
 ## 6.1 Swarm：多 Agent 协调架构
 

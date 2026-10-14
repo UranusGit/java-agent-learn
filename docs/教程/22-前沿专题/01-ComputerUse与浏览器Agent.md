@@ -1,5 +1,5 @@
 # 01 Computer Use 与浏览器 Agent
-> **定位**：本文讲 Computer Use（让模型操作真实计算机：屏幕截图→视觉理解→鼠标键盘动作）与浏览器 Agent（Browser Use：操作真实浏览器完成导航、表单、抓取）两类"具身化"Agent 的工程实现。读者画像：已完成阶段 5~7 学习、掌握工具调用与 MCP 协议的进阶开发者。前置阅读：[教程 00-基础与核心/03-工具调用]、[教程 02-SpringAI核心机制/07-MCP协议]、[教程 04-企业级架构主干/11-安全与权限控制]。想深入前沿视角，看 [前沿 07-ComputerUse与AgenticBrowser]、[前沿 08-Agent技能包Skills]。
+> **定位**：本文讲 Computer Use（让模型操作真实计算机：屏幕截图→视觉理解→鼠标键盘动作）与浏览器 Agent（Browser Use：操作真实浏览器完成导航、表单、抓取）两类"具身化"Agent 的工程实现。读者画像：已完成阶段 5~7 学习、掌握工具调用与 MCP 协议的进阶开发者。前置阅读：[教程 00-Agent基础与核心/03-工具调用]、[教程 05-SpringAI核心机制/10-MCP协议]、[教程 11-企业级架构主干/12-安全与权限控制]。想深入前沿视角，看 [前沿 07-ComputerUse与AgenticBrowser]、[前沿 08-Agent技能包Skills]。
 
 
 ## 1. 为什么 2026 年这是必修课
@@ -7,8 +7,8 @@
 Computer Use 不是新概念——2024 年 10 月 Anthropic 发布 Claude Computer Use 能力后，OpenAI 的 Operator、Google 的 Project Mariner 相继跟进。到 2026 年，它从"技术演示"进化为"生产系统"：
 
 - **RPA 的替代者**：传统 RPA（UiPath/影刀）靠选择器与坐标脚本，页面一改就崩；Computer Use 靠视觉理解，天然抗 UI 变更。企业里大量"最后一公里"的流程自动化（老系统无 API、内部审批页、跨系统搬运数据）只能靠它
-- **Agentic Browser 的标准化**：Playwright MCP、Browser Use 等开源方案把浏览器操作封装为标准工具，Agent 通过 MCP 调用——这正是你在 [教程 02-SpringAI核心机制/07-MCP协议] 学过的协议在"操作浏览器"场景的落地
-- **架构师视角**：Computer Use 把 Agent 的攻击面从"API 调用"扩展到"整个桌面/浏览器"，安全、沙箱、审计的设计复杂度上一个数量级（呼应 [教程 04-企业级架构主干/11-安全与权限控制]）
+- **Agentic Browser 的标准化**：Playwright MCP、Browser Use 等开源方案把浏览器操作封装为标准工具，Agent 通过 MCP 调用——这正是你在 [教程 05-SpringAI核心机制/10-MCP协议] 学过的协议在"操作浏览器"场景的落地
+- **架构师视角**：Computer Use 把 Agent 的攻击面从"API 调用"扩展到"整个桌面/浏览器"，安全、沙箱、审计的设计复杂度上一个数量级（呼应 [教程 11-企业级架构主干/12-安全与权限控制]）
 
 **一句话**：工具调用让 Agent 能"说话"，Computer Use 让 Agent 能"动手"。动手能力是 2026 年 Agent 商业化的最大增量。
 
@@ -79,7 +79,7 @@ flowchart TB
     style mcp fill:#dff,color:#036
 ```
 
-「遇到阻塞？→ [教程 02-SpringAI核心机制/07-MCP协议 §客户端集成]」
+「遇到阻塞？→ [教程 05-SpringAI核心机制/10-MCP协议 §客户端集成]」
 
 ### 3.2 接入 Playwright MCP（真实坐标）
 
@@ -94,7 +94,7 @@ MCP 客户端依赖（需在 pom.xml 中添加依赖）：
 </dependency>
 ```
 
-> 注：MCP 客户端 starter 为 `spring-ai-starter-mcp-client`（无 `-webflux` 变体）；stdio 传输内置在 starter 中。若走 WebFlux HTTP 传输（streamable-http），另加 `org.springframework.ai:mcp-spring-webflux`。坐标见 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标]。
+> 注：MCP 客户端 starter 为 `spring-ai-starter-mcp-client`（无 `-webflux` 变体）；stdio 传输内置在 starter 中。若走 WebFlux HTTP 传输（streamable-http），另加 `org.springframework.ai:mcp-spring-webflux`。坐标见 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标]。
 
 配置（`application.yml`）：
 
@@ -122,7 +122,7 @@ spring:
 | `spring.ai.mcp.client.stdio.connections.<name>.args` | `List<String>` | 空 | 命令参数，对应 record `Parameters(command, args, env)` 的 `args` |
 | `spring.ai.mcp.client.stdio.connections.<name>.env` | `Map<String,String>` | 空 | 注入子进程的环境变量 |
 
-`<name>` 即连接名（上例 `playwright`），运行时按它组装 `McpSyncClient`；客户端 12 个配置键全表见 [教程 02-SpringAI核心机制/07-MCP协议]。
+`<name>` 即连接名（上例 `playwright`），运行时按它组装 `McpSyncClient`；客户端 12 个配置键全表见 [教程 05-SpringAI核心机制/10-MCP协议]。
 
 `@Tool` 包一层业务语义与护栏（MCP 工具本身由 `ToolCallbackProvider` 自动从 MCP Server 同步）：
 
@@ -151,7 +151,7 @@ public class BrowserTaskService {
 }
 ```
 
-> ⚠️ 概念代码：`BrowserGuard` 为自研组件（见 §4），MCP 工具的真实暴露方式见 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标]。
+> ⚠️ 概念代码：`BrowserGuard` 为自研组件（见 §4），MCP 工具的真实暴露方式见 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标]。
 
 上面两个注解的全部属性（`spring-ai-model-2.0.0` jar javap 实证，含默认值）：
 
@@ -173,7 +173,7 @@ public class BrowserTaskService {
 
 ### 3.3 流式反馈循环
 
-长任务（如"在 10 个页面提取数据"）必须流式推送每步动作，让用户看到 Agent 在干什么（呼应 [教程 02-SpringAI核心机制/06-SSE流式通信]、[教程 03-React前端与AgenticUI/04-流式工具调用与事件协议]）：
+长任务（如"在 10 个页面提取数据"）必须流式推送每步动作，让用户看到 Agent 在干什么（呼应 [教程 05-SpringAI核心机制/08-SSE流式通信]、[教程 10-React前端与AgenticUI/04-流式工具调用与事件协议]）：
 
 ```java
 // Spring AI 2.0.0
@@ -210,7 +210,7 @@ public class BrowserAgentController {
 }
 ```
 
-「遇到阻塞？→ [教程 03-React前端与AgenticUI/02-React与SSE流式UI §事件流渲染]」
+「遇到阻塞？→ [教程 10-React前端与AgenticUI/02-React与SSE流式UI §事件流渲染]」
 
 ## 4. 生产级四道闸门
 
@@ -218,12 +218,12 @@ Demo 与生产的差距全在治理。浏览器 Agent 上生产必须过四道�
 
 | 闸门 | 内容 | 对应教程 |
 |------|------|----------|
-| **护栏** | URL 白名单/黑名单、下载拦截、表单提交确认（写操作需 HITL） | [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流] |
-| **沙箱** | 无头浏览器跑在独立容器，禁止访问内网元数据地址（169.254.169.254） | [教程 04-企业级架构主干/11-安全与权限控制]、[附录 06-企业级架构模式/01-Agent沙箱与隔离机制] |
-| **审计** | 每个动作记录：时间戳、URL、选择器、截图哈希、触发的 Prompt | [教程 04-企业级架构主干/03-工具执行可观测与审计] |
-| **预算** | 最大步数、最长时长、Token 上限、单任务导航次数 | [教程 04-企业级架构主干/07-成本治理与Token计量] |
+| **护栏** | URL 白名单/黑名单、下载拦截、表单提交确认（写操作需 HITL） | [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流] |
+| **沙箱** | 无头浏览器跑在独立容器，禁止访问内网元数据地址（169.254.169.254） | [教程 11-企业级架构主干/12-安全与权限控制]、[教程 12-Agent安全深度/04-沙箱与隔离机制] |
+| **审计** | 每个动作记录：时间戳、URL、选择器、截图哈希、触发的 Prompt | [教程 11-企业级架构主干/04-工具执行可观测与审计] |
+| **预算** | 最大步数、最长时长、Token 上限、单任务导航次数 | [教程 11-企业级架构主干/08-成本治理与Token计量] |
 
-间接 Prompt 注入是浏览器 Agent 的头号威胁：恶意网页内容（隐藏文字、假按钮）会诱导 Agent 执行危险动作——这属于间接注入攻击，防御纵深见 [附录 08-Agent安全深度/00-Prompt注入分类与案例]。核心原则：**网页内容永远是不可信输入，写操作必须经过独立校验层，不能只信模型的判断**。
+间接 Prompt 注入是浏览器 Agent 的头号威胁：恶意网页内容（隐藏文字、假按钮）会诱导 Agent 执行危险动作——这属于间接注入攻击，防御纵深见 [教程 12-Agent安全深度/00-Prompt注入分类与案例]。核心原则：**网页内容永远是不可信输入，写操作必须经过独立校验层，不能只信模型的判断**。
 
 ## 5. 适用场景与不适用场景
 
@@ -245,7 +245,7 @@ Demo 与生产的差距全在治理。浏览器 Agent 上生产必须过四道�
 
 ## 6. 小结
 
-Computer Use 与浏览器 Agent 是 Agent 从"能说"到"能做"的关键一跃。工程主线：**优先结构化浏览器工具（Playwright MCP + Spring AI 工具调用），仅在非 Web 场景用截图循环**；生产四闸门（护栏/沙箱/审计/预算）缺一不可，其中间接注入防御是安全设计的重心。下一步可深入 [前沿 07-ComputerUse与AgenticBrowser]（协议与生态全景）与 [前沿 08-Agent技能包Skills]（把浏览器技能打包成可复用资产），再用 [附录 14-开源代码深度分析/00-deepseek-harness/12-Java工程师借鉴手册] 的视角审视开源实现。
+Computer Use 与浏览器 Agent 是 Agent 从"能说"到"能做"的关键一跃。工程主线：**优先结构化浏览器工具（Playwright MCP + Spring AI 工具调用），仅在非 Web 场景用截图循环**；生产四闸门（护栏/沙箱/审计/预算）缺一不可，其中间接注入防御是安全设计的重心。下一步可深入 [前沿 07-ComputerUse与AgenticBrowser]（协议与生态全景）与 [前沿 08-Agent技能包Skills]（把浏览器技能打包成可复用资产），再用 [教程 24-开源代码深度分析/00-deepseek-harness/12-Java工程师借鉴手册] 的视角审视开源实现。
 
 ### 合上书自测
 

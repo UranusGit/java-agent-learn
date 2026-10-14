@@ -1,6 +1,6 @@
 # WebFlux 进阶实战：Context 传递、WebSocket 与弹性模式
 
-> **定位**：本文是 [教程 01-WebFlux与响应式编程/00-WebFlux从零入门] 的进阶续篇，面向已能独立写注解式 Controller + SSE 流的读者。覆盖四个企业级硬骨头：**Reactor Context**（响应式世界替代 ThreadLocal 的唯一正解）、**WebSocket**（双向实时通道）、**消费侧背压策略**（`onBackpressureXxx` 家族）、**弹性模式**（retry/timeout/取消传播）。技术栈：Spring Boot 4.1.0（Spring Framework 7.0.8）+ reactor-core 3.8.6，关键 API 均经本地 jar `javap` 实证。
+> **定位**：本文是 [教程 03-WebFlux与响应式编程/00-WebFlux从零入门] 的进阶续篇，面向已能独立写注解式 Controller + SSE 流的读者。覆盖四个企业级硬骨头：**Reactor Context**（响应式世界替代 ThreadLocal 的唯一正解）、**WebSocket**（双向实时通道）、**消费侧背压策略**（`onBackpressureXxx` 家族）、**弹性模式**（retry/timeout/取消传播）。技术栈：Spring Boot 4.1.0（Spring Framework 7.0.8）+ reactor-core 3.8.6，关键 API 均经本地 jar `javap` 实证。
 
 
 ## 1. Reactor Context：为什么 ThreadLocal 在 WebFlux 里会失灵
@@ -134,7 +134,7 @@ Mono<String> answer(String q) {
 }
 ```
 
-「TraceId 与 Observation 的关系？→ [教程 05-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]（Micrometer 的 Tracing 本身就是用类似机制桥接的）」
+「TraceId 与 Observation 的关系？→ [教程 13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]（Micrometer 的 Tracing 本身就是用类似机制桥接的）」
 
 
 ## 2. WebSocket：双向实时通道
@@ -145,7 +145,7 @@ SSE 是单向的（服务器→客户端）；Agent 场景若要**客户端随�
 - `org.springframework.web.reactive.socket.WebSocketSession`
 - `org.springframework.web.reactive.socket.server.support.WebSocketHandlerAdapter`
 
-最小实现——Echo 服务 + 打断语义（`stop` 消息终止连接）。**两个关键点**：`WebSocketMessage` 必须由持有连接的 `session` 创建（`session.textMessage(...)`）；入站消息通过**每连接一个**的 unicast sink 桥入响应式世界（Sinks 的第 1 定位，见 [教程 01-WebFlux与响应式编程/03-Sinks详解 §1]）：
+最小实现——Echo 服务 + 打断语义（`stop` 消息终止连接）。**两个关键点**：`WebSocketMessage` 必须由持有连接的 `session` 创建（`session.textMessage(...)`）；入站消息通过**每连接一个**的 unicast sink 桥入响应式世界（Sinks 的第 1 定位，见 [教程 03-WebFlux与响应式编程/03-Sinks详解 §1]）：
 
 ```java
 // Spring Boot 4.1.0
@@ -281,7 +281,7 @@ auditSink.asFlux()
         .concatMap(auditService::persist);               // 串行落库：依赖顺序、不可并发写
 ```
 
-「背压请求语义 request(n)/Subscription 细节？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制]」
+「背压请求语义 request(n)/Subscription 细节？→ [教程 03-WebFlux与响应式编程/02-背压与流量控制]」
 
 
 ## 4. 弹性模式：timeout / retry / 取消传播
@@ -446,4 +446,4 @@ Flux<String> advancedChat(@RequestParam String q) {
 5. `timeout(Duration)` 与 `take(Duration)` 谁报错、谁正常结束？"LLM 总响应时长上限 2 分钟"该用哪个？
 6. `Retry.backoff(3, Duration.ofMillis(500))` 的默认抖动系数、默认退避上限、耗尽时抛什么？
 
-至此本篇四个硬骨头（Context/WebSocket/背压策略/弹性）讲完，但"这条管道到底跑在哪个线程、怎么测、怎么调优"还没打开——继续 [教程 01-WebFlux与响应式编程/06-线程模型与调度器] 与 [教程 01-WebFlux与响应式编程/07-WebFlux测试与性能调优]。
+至此本篇四个硬骨头（Context/WebSocket/背压策略/弹性）讲完，但"这条管道到底跑在哪个线程、怎么测、怎么调优"还没打开——继续 [教程 03-WebFlux与响应式编程/06-线程模型与调度器] 与 [教程 03-WebFlux与响应式编程/07-WebFlux测试与性能调优]。

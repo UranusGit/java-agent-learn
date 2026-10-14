@@ -8,9 +8,9 @@
 
 > **前置阅读**：[05-核心代码讲解](05-核心代码讲解.md)（AgentExecutor 执行全貌）、[06-DAG工作流编排深化](06-DAG工作流编排深化.md)（步骤 2 的模板灰度切流——本篇步骤 7 的 A/B 实验设施）。
 
-> **关联锚点**：「遇到阻塞？→ [教程 08-架构师进阶/03-自我反思与Agent评估]、[教程 08-架构师进阶/07-数据飞轮与持续改进]、[教程 04-企业级架构主干/02-全链路可观测性]；想深入？→ [附录 05-SpringAI2-API基准]」
+> **关联锚点**：「遇到阻塞？→ [教程 15-架构师进阶/10-自我反思与Agent评估]、[教程 15-架构师进阶/15-数据飞轮与持续改进]、[教程 11-企业级架构主干/03-全链路可观测性]；想深入？→ [教程 23-SpringAI2-API基准]」
 
-> **API 真实性**：本篇全部 Spring AI 元素已对本地 2.0.0 jar 逐一 javap 实证（基线 [附录 05-SpringAI2-API基准]）：
+> **API 真实性**：本篇全部 Spring AI 元素已对本地 2.0.0 jar 逐一 javap 实证（基线 [教程 23-SpringAI2-API基准]）：
 > - **Evaluator 体系两层包名**：接口层 `org.springframework.ai.evaluation.Evaluator` / `EvaluationRequest` / `EvaluationResponse` 在 **spring-ai-commons** jar；实现层 `org.springframework.ai.chat.evaluation.RelevancyEvaluator` / `FactCheckingEvaluator` 在 **spring-ai-client-chat** jar。`EvaluationRequest(String userText, String responseContent)` 构造真实；`EvaluationResponse.isPass()` / `getScore()`（float）/ `getFeedback()` 真实。
 > - **RelevancyEvaluator**：构造器 `RelevancyEvaluator(ChatClient.Builder)` 与静态 `builder()`（Builder 的 `chatClientBuilder(ChatClient.Builder)` → `build()`）双形态均真实；`FactCheckingEvaluator.forBespokeMinicheck(ChatClient.Builder)` 真实。构造基于 **`ChatClient.Builder`**，不是 `ChatModel`。
 > - **Token 采集链**：`ChatClient.StreamResponseSpec.chatResponse()` → `Flux<ChatResponse>` 真实；`ChatResponse.getMetadata().getUsage()` → `Usage` 真实；`Usage.getPromptTokens()/getCompletionTokens()` 返回 **`Integer`（包装类型，可能为 null）**、`getTotalTokens()` 为 default 方法返回 `Integer`；`Generation.getOutput()` → `AssistantMessage`、`getText()` 真实。
@@ -24,7 +24,7 @@
 |----|----|
 | **新增了什么需求** | ① 协作质量不可度量——完成率是唯一被看过的数，Token/耗时没有任何计量；② 路由准确率目标 ≥90%（[00 §1.2]）从未实测，五维评分的权重从未校准；③ 模板/Prompt/模型改动上线凭肉眼抽查，无回归手段；④ 并行度、是否保留 MERGE 节点、要不要加前置 reviewer——拓扑决策全靠感觉 |
 | **影响了哪些模块** | 新增 `service/evaluation/` 子域包：`GoldenTask`/`GoldenTaskStore`（金标考卷）、`CollaborationMetricsCollector`（事件总线 + Token 流 → Micrometer）、`TokenLedger`（任务级 Token 台账）、`GroupReflectionService` + `ReflectionReport`/`ReflectionLedger`（群体反思）、`GoldenRegressionRunner`（回归闸门）、`TopologyExperimentStore`（实验记录）；新增 `controller/EvaluationController`（评估面统一出口）；`TaskStateStore` 增量 `EvalEvent` 旁路总线；`AgentExecutor` 升级 Token 感知（`chatResponse()` 双取）；`DagEngine` 并行度参数化；`application-demo02.yaml` 增量 |
-| **架构如何演进** | 执行面（编排引擎）之上增加**评估面**：事件旁路采集（不改执行链路）→ 指标 → 群体反思 → 金标回归 → 拓扑实验 → 结论回写执行面配置。评估面与执行面分离，是 [教程 04-企业级架构主干/00-管控分离架构] 思想在质量维度的再次应用 |
+| **架构如何演进** | 执行面（编排引擎）之上增加**评估面**：事件旁路采集（不改执行链路）→ 指标 → 群体反思 → 金标回归 → 拓扑实验 → 结论回写执行面配置。评估面与执行面分离，是 [教程 11-企业级架构主干/00-管控分离架构] 思想在质量维度的再次应用 |
 | **上一版痛点是什么** | ① 指标缺失：出事故只能翻日志，无法回答"这个月协作质量趋势"；② 无回归：06 的模板 v2 灰度只有完成率对照，没有质量维度的对照；③ 无互评：三个翻译 Agent 输出风格漂移、两个分析节点结论矛盾，没人发现；④ 拓扑参数不可实验：改并发要改代码重编译 |
 
 ### 1.1 本节核对（四问）
@@ -622,7 +622,7 @@ curl -s "http://localhost:8081/demo02/evaluation/tokens?limit=3"
 
 ### 步骤 4：群体反思（独立评审互评 + 冲突检索）
 
-**三问**：①干什么——任务完成后自动请一位**独立评审**（LLM-as-Judge，与执行 Agent 无隶属关系，避免自评偏置）：逐节点按量表打分 + 跨节点比对找冲突，产出结构化的 `ReflectionReport` 落台账；冲突任务可按标签检索。②为什么此刻——步骤 3 的指标只数得出"完成了没有"，回答不了"完成得好不好、两个分析节点是不是在互相打架"；反思的两个输入恰好都在步骤 3 就位：旁路总线给触发时机（TASK_COMPLETED），`findDag` 给评审材料（各节点产出）。③为什么这么写——(a) **一个评审员看全部节点**而不是每节点一个评审员：冲突是"跨节点"现象，单节点评审永远看不见；(b) 产出结构用 `entity(ReflectionReport.class)` 约束（javap 实证 `CallResponseSpec.entity(Class<T>)` 真实重载，[附录 05-SpringAI2-API基准]，03 篇 `DagPlan` 同款机制）——schema 由 record 定义、格式指令由转换器自动注入，代码里不写格式示例更不写 JSON 字面量；(c) **模型输出不当真值**：taskId 以快照回填、null 清单归零——LLM 漏一个字段不该变成 NPE；(d) 评审失败只记日志不外抛：反思挂了不能拖死旁路事件总线（旁路纪律，ADR 002-19）。
+**三问**：①干什么——任务完成后自动请一位**独立评审**（LLM-as-Judge，与执行 Agent 无隶属关系，避免自评偏置）：逐节点按量表打分 + 跨节点比对找冲突，产出结构化的 `ReflectionReport` 落台账；冲突任务可按标签检索。②为什么此刻——步骤 3 的指标只数得出"完成了没有"，回答不了"完成得好不好、两个分析节点是不是在互相打架"；反思的两个输入恰好都在步骤 3 就位：旁路总线给触发时机（TASK_COMPLETED），`findDag` 给评审材料（各节点产出）。③为什么这么写——(a) **一个评审员看全部节点**而不是每节点一个评审员：冲突是"跨节点"现象，单节点评审永远看不见；(b) 产出结构用 `entity(ReflectionReport.class)` 约束（javap 实证 `CallResponseSpec.entity(Class<T>)` 真实重载，[教程 23-SpringAI2-API基准]，03 篇 `DagPlan` 同款机制）——schema 由 record 定义、格式指令由转换器自动注入，代码里不写格式示例更不写 JSON 字面量；(c) **模型输出不当真值**：taskId 以快照回填、null 清单归零——LLM 漏一个字段不该变成 NPE；(d) 评审失败只记日志不外抛：反思挂了不能拖死旁路事件总线（旁路纪律，ADR 002-19）。
 
 `demo/demo02/service/evaluation/ReflectionReport.java`（新建）：
 
@@ -882,7 +882,7 @@ sequenceDiagram
     OP->>GT: POST /demo02/evaluation/golden（source=冲突裁决）
 ```
 
-「遇到阻塞？→ [教程 08-架构师进阶/03-自我反思与Agent评估](../../教程/08-架构师进阶/03-自我反思与Agent评估.md)」——本步是 Reflection 模式在协作维度的落地：评审对象不是单 Agent 的一次输出，而是一次协作的全部节点产出。
+「遇到阻塞？→ [教程 15-架构师进阶/10-自我反思与Agent评估](../../教程/15-架构师进阶/10-自我反思与Agent评估.md)」——本步是 Reflection 模式在协作维度的落地：评审对象不是单 Agent 的一次输出，而是一次协作的全部节点产出。
 
 
 ### 步骤 5：金标回归闸门（路由准确率 + 官方 Evaluator）
@@ -1116,7 +1116,7 @@ flowchart TB
     G -->|"否"| NO["blocked = true：阻断<br/>（学习态人工处置，生产态 CI 阻断合入）"]
 ```
 
-「遇到阻塞？→ [教程 08-架构师进阶/03-自我反思与Agent评估](../../教程/08-架构师进阶/03-自我反思与Agent评估.md)、[教程 08-架构师进阶/07-数据飞轮与持续改进](../../教程/08-架构师进阶/07-数据飞轮与持续改进.md)」——回归闸门是数据飞轮的"质量刹车"：没有它，Prompt/模板/权重的每次改动都是在裸奔。
+「遇到阻塞？→ [教程 15-架构师进阶/10-自我反思与Agent评估](../../教程/15-架构师进阶/10-自我反思与Agent评估.md)、[教程 15-架构师进阶/15-数据飞轮与持续改进](../../教程/15-架构师进阶/15-数据飞轮与持续改进.md)」——回归闸门是数据飞轮的"质量刹车"：没有它，Prompt/模板/权重的每次改动都是在裸奔。
 
 
 ### 步骤 6：并行度参数化（拓扑的"旋钮"）
@@ -1355,7 +1355,7 @@ curl -s http://localhost:8081/demo02/evaluation/experiments | grep -c '"experime
 
 失败排查：6 个任务全走 v1 或全走 v2 → `canaryPercent` 没传 50（回查 06 篇注册 curl）或模板没注册成 CANARY 状态；`templateVersion` 键不存在 → 任务没命中模板走了 LLM 兜底（对照 `matchHint` 措辞）；实验登记 400 → `groups` 的 JSON 键值结构对不上 `Map<String, String>`（键值都必须是字符串）。
 
-实验闭环的最后一步——**结论回写执行面配置**：把 exp-001 的校准值写进 `application-demo02.yaml`（`engine.max-concurrency: 8`），把 exp-002 的结论写进模板库（v2 转 ACTIVE、v1 转 DEPRECATED 或降 `canaryPercent`）。评估面的产出以配置变更的形式回到执行面——这正是定位里说的"结论回写执行面配置"，也是 [教程 04-企业级架构主干/09-灰度发布与版本管理](../../教程/04-企业级架构主干/09-灰度发布与版本管理.md) 的完整循环：实验 → 对照 → 落账 → 回写。
+实验闭环的最后一步——**结论回写执行面配置**：把 exp-001 的校准值写进 `application-demo02.yaml`（`engine.max-concurrency: 8`），把 exp-002 的结论写进模板库（v2 转 ACTIVE、v1 转 DEPRECATED 或降 `canaryPercent`）。评估面的产出以配置变更的形式回到执行面——这正是定位里说的"结论回写执行面配置"，也是 [教程 11-企业级架构主干/10-灰度发布与版本管理](../../教程/11-企业级架构主干/10-灰度发布与版本管理.md) 的完整循环：实验 → 对照 → 落账 → 回写。
 
 
 ## 5. 生产态升级（本篇零落地，全部标注依赖）

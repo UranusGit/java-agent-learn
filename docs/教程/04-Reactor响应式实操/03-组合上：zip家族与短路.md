@@ -1,12 +1,12 @@
-# 附录 25：Reactor 执行模型与响应式实操 — 03-组合上：zip家族与短路
+# 教程 04-Reactor响应式实操：Reactor 执行模型与响应式实操 — 03-组合上：zip家族与短路
 
-> **定位**：你是在 [附录 20/14-综合实战] 里遇到 `Mono.zip(d0, d1, d2)` 才来学这个系列的——本篇就把这行代码的**全部语义**一次讲透：并发对齐、三种重载形态、以最慢者为准、以及最安静的坑——**任一源是空 Mono，整体直接变空**（不报错、不给默认值、`block()` 得 null）。外加前值驱动的 `zipWhen`/`zipWith`。概念原理见 [教程 01-WebFlux与响应式编程/01-Reactor核心] §3。**前置：[附录 25/00-总览与环境搭建]**；建议先读 [附录 25/01-创建与惰性求值]（"空 Mono 的 block 是 null"是本篇实验的钥匙）、[附录 25/02-变换与flatMap三兄弟]（zip 是 flatMap 的"N 流对齐"对照组）。
+> **定位**：你是在 [教程 06-RedisReactive技术/14-综合实战：迷你状态后端] 里遇到 `Mono.zip(d0, d1, d2)` 才来学这个系列的——本篇就把这行代码的**全部语义**一次讲透：并发对齐、三种重载形态、以最慢者为准、以及最安静的坑——**任一源是空 Mono，整体直接变空**（不报错、不给默认值、`block()` 得 null）。外加前值驱动的 `zipWhen`/`zipWith`。概念原理见 [教程 03-WebFlux与响应式编程/01-Reactor核心] §3。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**；建议先读 [教程 04-Reactor响应式实操/01-创建与惰性求值]（"空 Mono 的 block 是 null"是本篇实验的钥匙）、[教程 04-Reactor响应式实操/02-变换与flatMap三兄弟]（zip 是 flatMap 的"N 流对齐"对照组）。
 >
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证；`zip` 的 Tuple2-Tuple8 重载、`Iterable`+Function、varargs+Function 版全部实证存在）+ Java 21；零外部依赖。
 > **demo 形态**：`src/test/java/test/test25/controller/Test03.java`，方法 `test01`-`test07`。
 
 
-## 1. 从零说起：回到你在附录 20 遇到的那行代码
+## 1. 从零说起：回到你在教程 06-RedisReactive技术 遇到的那行代码
 
 ```java
 Boolean row = Mono.zip(d0, d1, d2)              // d0/d1/d2 是三天的签到位（三个 Mono<Boolean>）
@@ -66,7 +66,7 @@ public class Test03 {
         var pair = Mono.zip(d0, d1).block();
         System.out.println("两源 zip = " + pair.getT1() + " + " + pair.getT2());
 
-        // 三源：Tuple3（你在附录 20 综合实战里遇到的那行就是它）
+        // 三源：Tuple3（你在教程 06-RedisReactive技术 综合实战里遇到的那行就是它）
         var triple = Mono.zip(d0, d1, d2).block();
         System.out.println("三源 zip = " + triple.getT1() + " / " + triple.getT2() + " / " + triple.getT3());
     }
@@ -286,7 +286,7 @@ zip 整体失败，异常 = 风控接口超时
 
 | 操作符 | Agent 链上的岗位 |
 |--------|-----------------|
-| `zip` | 并发调多个模型/多个检索源/多天数据（[附录 20/14-综合实战] 的签到判定、多路召回合成一个上下文窗口） |
+| `zip` | 并发调多个模型/多个检索源/多天数据（[教程 06-RedisReactive技术/14-综合实战：迷你状态后端] 的签到判定、多路召回合成一个上下文窗口） |
 | `zip` + `defaultIfEmpty` | 任一源可能合法为空时的标准防短路姿势 |
 | `zipWhen` | "先鉴权拿到用户，再并行拿它的配置与配额，三个都要"的前值驱动编排 |
 | error 传播 | 任一供应商失败即整体失败的快速失败语义；要"部分成功"请用 06 篇 onErrorResume 包单个源 |
@@ -313,4 +313,4 @@ zip 整体失败，异常 = 风控接口超时
 4. `defaultIfEmpty` 对 error 信号生效吗？"合法的空"与"空就是异常"分别用什么操作符兜？（判据：§3 规格表——不生效；`defaultIfEmpty` vs `switchIfEmpty(Mono.error(...))`）
 5. varargs 版 zip 里 `parts[i]` 是什么类型、要额外做什么才能 `String.join`？源数量在编译期已知时优先哪种重载？（判据：§2 失败排查 + §1 表）
 
-**延伸阅读（可选，非前置）**：多流合流的另一半（merge/concat/combineLatest） → [附录 25/04-组合下：merge·concat·combineLatest]；空与错误的完整处理家族 → [附录 25/06-错误处理家族]；Redis 语境的 zip 实战 → [附录 20/14-综合实战：迷你状态后端]。
+**延伸阅读（可选，非前置）**：多流合流的另一半（merge/concat/combineLatest） → [教程 04-Reactor响应式实操/04-组合下：merge·concat·combineLatest]；空与错误的完整处理家族 → [教程 04-Reactor响应式实操/06-错误处理家族]；Redis 语境的 zip 实战 → [教程 06-RedisReactive技术/14-综合实战：迷你状态后端]。

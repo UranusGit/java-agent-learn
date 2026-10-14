@@ -4,7 +4,7 @@
 >
 > **读者画像**：已掌握 ChatClient 基本用法的中高级 Java 开发者；正在把 demo 级 ChatClient 代码升级为带观测、多租户、成本控制、降级的读者；需要一份"官网样例 → 生产代码"对照手册的架构师。
 >
-> **前置阅读**：[教程 00-基础与核心/02-ChatClient与对话模型](../00-基础与核心/02-ChatClient与对话模型.md)（ChatClient 基础概念）；[教程 02-SpringAI核心机制/04-结构化输出](04-结构化输出.md)（`entity()` 原理）；Advisor 机制详解见 [教程 02-SpringAI核心机制/01-Advisor链与拦截器 §2]。
+> **前置阅读**：[教程 00-Agent基础与核心/02-ChatClient与对话模型](../00-基础与核心/02-ChatClient与对话模型.md)（ChatClient 基础概念）；[教程 05-SpringAI核心机制/06-结构化输出](04-结构化输出.md)（`entity()` 原理）；Advisor 机制详解见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2]。
 
 
 ## 1. 这一篇解决什么问题
@@ -21,11 +21,11 @@ Spring AI 官方参考文档的 Chat Client API 一章质量很高，但直接�
 
 | 主题 | 在哪里讲透 | 本篇怎么处理 |
 |------|-----------|-------------|
-| ChatClient 是什么、三种消息、流式原理 | [教程 00-基础与核心/02-ChatClient与对话模型] | 概念从简，样例全量 |
-| Advisor 洋葱模型、Order、自定义 Advisor | [教程 02-SpringAI核心机制/01-Advisor链与拦截器] | 只讲组合与治理 |
-| 结构化输出原理、BeanOutputConverter 底层 | [教程 02-SpringAI核心机制/04-结构化输出] | 只讲流式组合与可靠性开关 |
-| SSE 断线重连、前端对接 | [教程 02-SpringAI核心机制/06-SSE流式通信 §4] | 不展开 |
-| 工具 `@Tool` 定义与 ToolCallingManager | [教程 02-SpringAI核心机制/05-工具调用进阶与ToolCallingManager] | 只讲 ChatClient 侧的注册与自动装配治理 |
+| ChatClient 是什么、三种消息、流式原理 | [教程 00-Agent基础与核心/02-ChatClient与对话模型] | 概念从简，样例全量 |
+| Advisor 洋葱模型、Order、自定义 Advisor | [教程 05-SpringAI核心机制/02-Advisor链与拦截器] | 只讲组合与治理 |
+| 结构化输出原理、BeanOutputConverter 底层 | [教程 05-SpringAI核心机制/06-结构化输出] | 只讲流式组合与可靠性开关 |
+| SSE 断线重连、前端对接 | [教程 05-SpringAI核心机制/08-SSE流式通信 §4] | 不展开 |
+| 工具 `@Tool` 定义与 ToolCallingManager | [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager] | 只讲 ChatClient 侧的注册与自动装配治理 |
 
 ### 1.3 改造全景图
 
@@ -113,7 +113,7 @@ public class ChatClientConfig {
 }
 ```
 
-`ChatCompletionService` 的完整实现在 §12。**为什么 Controller 不直接注入 ChatClient**：观测埋点、租户上下文、成本归因这些横切逻辑都发生在 Service 层，Controller 直接持有 ChatClient 会把 Advisor/参数拼接散落到端点里，无法统一治理；Web 层只剩一行 `chatCompletionService.complete(message)`（完整流式端点形态见 [教程 02-SpringAI核心机制/06-SSE流式通信 §9]）。
+`ChatCompletionService` 的完整实现在 §12。**为什么 Controller 不直接注入 ChatClient**：观测埋点、租户上下文、成本归因这些横切逻辑都发生在 Service 层，Controller 直接持有 ChatClient 会把 Advisor/参数拼接散落到端点里，无法统一治理；Web 层只剩一行 `chatCompletionService.complete(message)`（完整流式端点形态见 [教程 05-SpringAI核心机制/08-SSE流式通信 §9]）。
 
 自动配置之外，`ChatClient` 的手工获取路径共六条重载（javap 实证）。这张表回答的问题：**抛开自动配置，ChatClient 从哪里 new 出来、`create` 与 `builder` 两条路线差在哪**：
 
@@ -310,7 +310,7 @@ public class MultiEndpointConfig {
 | `content()` | `String` | 纯文本对话，90% 的场景 |
 | `chatResponse()` | `ChatResponse` | 需要 Usage/finishReason/元数据（成本计量、审计） |
 | `chatClientResponse()` | `ChatClientResponse` | 还需要 Advisor 执行上下文（如 RAG 检索到的文档） |
-| `entity(Class)` / `entity(ParameterizedTypeReference)` / `entity(StructuredOutputConverter)` | `T` | 结构化输出（详见 [教程 02-SpringAI核心机制/04-结构化输出 §2]） |
+| `entity(Class)` / `entity(ParameterizedTypeReference)` / `entity(StructuredOutputConverter)` | `T` | 结构化输出（详见 [教程 05-SpringAI核心机制/06-结构化输出 §2]） |
 | `entity(..., Consumer<EntityParamSpec>)` | `T` | 结构化输出 + 可靠性开关（§3.4） |
 | `responseEntity(...)` | `ResponseEntity<ChatResponse, T>` | 同时要结构化结果与 Usage/元数据 |
 
@@ -444,7 +444,7 @@ public class FilmographyService {
 }
 ```
 
-两个开关的取舍与 DeepSeek 等兼容端点的实际支持度，见 [教程 02-SpringAI核心机制/04-结构化输出 §4]。另有一个实证存在的等价开关：`AdvisorParams.ENABLE_NATIVE_STRUCTURED_OUTPUT`（`Consumer<AdvisorSpec>` 静态常量），可通过 `.advisors(AdvisorParams.ENABLE_NATIVE_STRUCTURED_OUTPUT)` 在 Advisor 维度启用，效果与 `useProviderStructuredOutput()` 一致，适合挂在统一入口批量生效。
+两个开关的取舍与 DeepSeek 等兼容端点的实际支持度，见 [教程 05-SpringAI核心机制/06-结构化输出 §4]。另有一个实证存在的等价开关：`AdvisorParams.ENABLE_NATIVE_STRUCTURED_OUTPUT`（`Consumer<AdvisorSpec>` 静态常量），可通过 `.advisors(AdvisorParams.ENABLE_NATIVE_STRUCTURED_OUTPUT)` 在 Advisor 维度启用，效果与 `useProviderStructuredOutput()` 一致，适合挂在统一入口批量生效。
 
 ### 3.5 stream() 的三类返回值与解包决策
 
@@ -468,7 +468,7 @@ flowchart TB
 
 ### 4.1 defaultSystem 基线：官网 pirate 样例 → 多环境 Resource 化
 
-官网样例把海盗人格写在 `@Configuration` 的字符串里。企业级问题：System Prompt 是**随版本演进的核心资产**（[教程 10-调优实战与方法论/02-Prompt调优工程] 有专篇），硬编码在 Java 字符串里无法独立评审、无法多环境差异、无法热更新。改造方向：**Resource 注入 + 按 profile 覆盖**。
+官网样例把海盗人格写在 `@Configuration` 的字符串里。企业级问题：System Prompt 是**随版本演进的核心资产**（[教程 18-调优实战与方法论/03-Prompt调优工程] 有专篇），硬编码在 Java 字符串里无法独立评审、无法多环境差异、无法热更新。改造方向：**Resource 注入 + 按 profile 覆盖**。
 
 `src/main/resources/prompts/assistant-system.st`：
 
@@ -608,7 +608,7 @@ public class MultimodalReviewService {
 
 | 用途 | 在 metadata 里放什么 | 谁消费 |
 |------|--------------------|--------|
-| 灰度审计 | `promptVersion`、`experimentGroup` | 日志 Advisor、离线评估（[教程 10-调优实战与方法论/00-Agent病理总论]） |
+| 灰度审计 | `promptVersion`、`experimentGroup` | 日志 Advisor、离线评估（[教程 18-调优实战与方法论/00-Agent病理总论]） |
 | 合规溯源 | `requestId`、`userId`、`regulationTag` | 审计 Advisor、归档系统 |
 | 成本归因 | `tenantId`、`budgetPool` | 成本 Advisor（§3.2 台账的进阶形态） |
 
@@ -657,7 +657,7 @@ public class AuditedClientConfig {
 
 ## 5. PromptTemplate 全量
 
-对应官网 *Prompt Templates* 一节与 *Prompts* 参考页。概念在 [教程 00-基础与核心/02-ChatClient与对话模型 §4] 已有，本篇把模板体系一次讲全：模板引擎语义、嵌套结构、自定义分隔符、Resource 化、以及与 ChatClient 的两条接入路径。
+对应官网 *Prompt Templates* 一节与 *Prompts* 参考页。概念在 [教程 00-Agent基础与核心/02-ChatClient与对话模型 §4] 已有，本篇把模板体系一次讲全：模板引擎语义、嵌套结构、自定义分隔符、Resource 化、以及与 ChatClient 的两条接入路径。
 
 ### 5.1 模板引擎的真实语义：StringTemplate 4，不是字符串替换
 
@@ -1148,7 +1148,7 @@ public class TicketScreeningService {
 
 ## 8. 多 Advisor 组合
 
-对应官网 *Advisors*、*Logging*、*Tool Calling*、*Chat Memory* 四节。Advisor 机制本体在 [教程 02-SpringAI核心机制/01-Advisor链与拦截器 §2]，此处只解决"组合与治理"。
+对应官网 *Advisors*、*Logging*、*Tool Calling*、*Chat Memory* 四节。Advisor 机制本体在 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2]，此处只解决"组合与治理"。
 
 ### 8.1 两个挂载入口与参数传递
 
@@ -1187,11 +1187,11 @@ public class ConversationalService {
 }
 ```
 
-`ChatMemory.CONVERSATION_ID` 常量（实证存在于 `ChatMemory` 接口）是所有 memory Advisor 的必传参数；`MessageWindowChatMemory` 是本地 2.0.0 唯一内置实现，窗口上限用 `MessageWindowChatMemory.builder().maxMessages(20)` 显式配置。记忆持久化与多窗口策略见 [教程 02-SpringAI核心机制/03-ChatMemory持久化与工业级记忆存储]。
+`ChatMemory.CONVERSATION_ID` 常量（实证存在于 `ChatMemory` 接口）是所有 memory Advisor 的必传参数；`MessageWindowChatMemory` 是本地 2.0.0 唯一内置实现，窗口上限用 `MessageWindowChatMemory.builder().maxMessages(20)` 显式配置。记忆持久化与多窗口策略见 [教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储]。
 
 ### 8.2 企业级组合链：一次配齐
 
-组合四个已实证的内置 Advisor + 自定义租户 Advisor。Order 约定（内置默认见 [教程 02-SpringAI核心机制/01-Advisor链与拦截器 §3]）：安全过滤最先（小 order）、记忆居中、日志最后：
+组合四个已实证的内置 Advisor + 自定义租户 Advisor。Order 约定（内置默认见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §3]）：安全过滤最先（小 order）、记忆居中、日志最后：
 
 ```java
 // Spring AI 2.0.0
@@ -1280,7 +1280,7 @@ public class TenantQuotaAdvisor implements CallAdvisor {
 官网这一节的信息量大且本地 2.0.0 完全吻合（全部实证），企业级要点四条：
 
 1. **默认自动注册**：`.tools(new DateTimeTools())` 时框架自动把 `ToolCallingAdvisor` 挂进链执行工具循环；
-2. **全局开关**：`spring.ai.chat.client.tool-calling.enabled=false`（配置键实证自 `ChatClientBuilderProperties$ToolCalling`，前缀 `spring.ai.chat.client`）——工具定义仍会发给模型，但**返回的工具调用不自动执行**，循环由你驱动（HITL 审批场景的核心开关，见 [教程 02-SpringAI核心机制/05-工具调用进阶与ToolCallingManager]）；
+2. **全局开关**：`spring.ai.chat.client.tool-calling.enabled=false`（配置键实证自 `ChatClientBuilderProperties$ToolCalling`，前缀 `spring.ai.chat.client`）——工具定义仍会发给模型，但**返回的工具调用不自动执行**，循环由你驱动（HITL 审批场景的核心开关，见 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager]）；
 3. **单次调用开关**：`.advisors(AdvisorParams.toolCallingAdvisorAutoRegister(false))`（`AdvisorParams` 实证存在）；
 4. **标记接口抑制**：链上已含实现 `ToolAdvisor` 标记接口的 Advisor 时自动注册被抑制，避免双执行。
 
@@ -1333,7 +1333,7 @@ public class StreamedEntityController {
      * 流式生成 + 结构化转换，全程无 block：
      * BeanOutputConverter 把目标类型的 JSON Schema 注入 prompt（{format} 占位），
      * 模型按 Schema 边流边输出；collectList + join 聚合完整文本后反序列化，返回 Mono。
-     * （纯 token 级 SSE 直推的形态见 [教程 02-SpringAI核心机制/06-SSE流式通信 §4]。）
+     * （纯 token 级 SSE 直推的形态见 [教程 05-SpringAI核心机制/08-SSE流式通信 §4]。）
      */
     @GetMapping("/entity")
     public Mono<ActorFilms> entity(@RequestParam String actor) {
@@ -1354,7 +1354,7 @@ public class StreamedEntityController {
 }
 ```
 
-**取舍说明**：流式与结构化天然存在张力——token 级流无法保证中途片段是合法 JSON。三种企业级形态：① 用户体验优先：文本流直推前端，放弃结构化（`/stream/raw`）；② 系统集成优先：等完整 JSON 再反序列化（`/entity`）；③ 双通道：文本流给前端渲染，同时服务端聚合做下游处理。深层原理见 [教程 02-SpringAI核心机制/04-结构化输出 §5]。
+**取舍说明**：流式与结构化天然存在张力——token 级流无法保证中途片段是合法 JSON。三种企业级形态：① 用户体验优先：文本流直推前端，放弃结构化（`/stream/raw`）；② 系统集成优先：等完整 JSON 再反序列化（`/entity`）；③ 双通道：文本流给前端渲染，同时服务端聚合做下游处理。深层原理见 [教程 05-SpringAI核心机制/06-结构化输出 §5]。
 
 ### 9.2 ChatClientMessageAggregator：聚合分片拿整体 Usage
 
@@ -1624,7 +1624,7 @@ public class ResilientCompletionService {
 
 ### 11.3 流式路径的异常与部分结果
 
-流式的失败发生在**已输出若干 token 之后**——前端已经渲染了半截答案。处置原则：`onErrorResume` 回退成一条 SSE 错误事件（前端能识别的错误帧），而不是让连接异常断开；已输出的部分结果按业务决定"保留 + 标注不完整"或"作废"。完整的流式降级模式在 [教程 02-SpringAI核心机制/06-SSE流式通信 §10]，此处给最小骨架：
+流式的失败发生在**已输出若干 token 之后**——前端已经渲染了半截答案。处置原则：`onErrorResume` 回退成一条 SSE 错误事件（前端能识别的错误帧），而不是让连接异常断开；已输出的部分结果按业务决定"保留 + 标注不完整"或"作废"。完整的流式降级模式在 [教程 05-SpringAI核心机制/08-SSE流式通信 §10]，此处给最小骨架：
 
 ```java
 // Spring AI 2.0.0 — 流式降级骨架
@@ -1772,14 +1772,14 @@ public class EnterpriseChatFacade {
 - 多租户/多模型/多端点系统的 Client 装配层设计（`mutate()` 工厂、`@Primary` 治理、OpenAI 兼容网关）；
 - 需要消息级审计与灰度标记的合规场景（metadata 体系）;
 - 流式 + 结构化 + 成本归因同时存在的对话产品后端；
-- 作为 [教程 02-SpringAI核心机制] 其他篇（工具、RAG、评估）的 ChatClient 底座参考。
+- 作为 [教程 05-SpringAI核心机制] 其他篇（工具、RAG、评估）的 ChatClient 底座参考。
 
 ### 不适用场景
 
-- 初学者第一次接触 ChatClient——先读 [教程 00-基础与核心/02-ChatClient与对话模型]，本篇默认你已会基本链式调用；
-- 深入 Advisor 内部机制与自定义拦截器——[教程 02-SpringAI核心机制/01-Advisor链与拦截器] 承担机制本体；
-- 结构化输出的原理与 Schema 生成细节——[教程 02-SpringAI核心机制/04-结构化输出]；
-- 工具定义、执行循环内幕与 HITL——[教程 02-SpringAI核心机制/05-工具调用进阶与ToolCallingManager]；
+- 初学者第一次接触 ChatClient——先读 [教程 00-Agent基础与核心/02-ChatClient与对话模型]，本篇默认你已会基本链式调用；
+- 深入 Advisor 内部机制与自定义拦截器——[教程 05-SpringAI核心机制/02-Advisor链与拦截器] 承担机制本体；
+- 结构化输出的原理与 Schema 生成细节——[教程 05-SpringAI核心机制/06-结构化输出]；
+- 工具定义、执行循环内幕与 HITL——[教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager]；
 - 非 spring-ai-client-chat 2.0.0 的版本环境（如 1.x 或 2.1+）：本文签名与差异结论按 2.0.0 实证，跨版本直接照抄有风险。
 
 
@@ -1791,7 +1791,7 @@ public class EnterpriseChatFacade {
 2. **不可变 + 派生**：ChatClient 单例共享、差异场景 `mutate()`，是治理多租户复杂度的钥匙；
 3. **出口即观测**：默认用 `chatResponse()`/`chatClientResponse()` 而非 `content()`，成本、审计、降级才有数据可依。
 
-下一步建议：带着本篇的装配骨架读 [教程 02-SpringAI核心机制/05-工具调用进阶与ToolCallingManager]，把 §8.3 预留的 HITL 开关真正落地。
+下一步建议：带着本篇的装配骨架读 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager]，把 §8.3 预留的 HITL 开关真正落地。
 
 
 ## 18. 合上书自测

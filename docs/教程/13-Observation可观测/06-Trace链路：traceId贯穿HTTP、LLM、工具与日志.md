@@ -2,7 +2,7 @@
 
 > **定位**：你判断得对——Trace 与 Observation **天生一体**：Micrometer Tracing 就是一组特殊的 `ObservationHandler`（`TracingObservationHandler`），观测事件流转为 span 并织成链路。这一关引入 tracing bridge，让一次巡检请求拥有同一 `traceId`，并让日志带上看得见的 traceId——"报警时从日志一行定位全链路"正是工业运维的刚需。
 >
-> **前置阅读**：[教程 00-基础与核心/01-Spring-AI框架入门]。
+> **前置阅读**：[教程 00-Agent基础与核心/01-Spring-AI框架入门]。
 
 
 ## 6.1 Trace 与 Observation 的关系（先破除神秘感）
@@ -18,13 +18,13 @@ graph LR
 
 核心认知：**你不需要"再学一套 Trace API"**——02 关那套 Registry/Handler 机制就是 Trace 的载具。引入 `micrometer-tracing-bridge-brave` 后，自动装配把 tracing Handler 挂进 Registry，既有的一切（事件流、Convention、Filter）原样工作，只是多了一条"span 树"输出。
 
-→ 桥接引入的**完整讲解以 06 夹为正本**：Boot 4 模块拆分辨析、TracingObservationHandler 把观测 start/stop 翻译为 span 入栈/出栈并把 traceId 写进 MDC 的原理、"零配置日志长出 traceId"的机制，见 [教程 06-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.2-0.4]；本关只讲 05 夹主线的 Observation 侧增量。
+→ 桥接引入的**完整讲解以 06 夹为正本**：Boot 4 模块拆分辨析、TracingObservationHandler 把观测 start/stop 翻译为 span 入栈/出栈并把 traceId 写进 MDC 的原理、"零配置日志长出 traceId"的机制，见 [教程 14-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.2-0.4]；本关只讲 05 夹主线的 Observation 侧增量。
 
 WebFlux 关键一环：跨线程的 Reactor 链要开启上下文自动传播（06.3）。
 
 ## 6.2 依赖与配置
 
-**tracing 桥接依赖**：让 traceId 贯穿的桥接坐标——`micrometer-tracing-bridge-brave`（提供 Tracer/Span 的 Brave 实现）+ Boot 4 拆出的自动装配模块 `spring-boot-micrometer-tracing-brave`（**缺一不可**：只加前者能编译，但自动装配不在，运行全无效果）——完整依赖表与逐条辨析以 06 夹正本为准，不再重印 → 见 [教程 06-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.2]（坐标经本地仓库 BOM 实证：Boot 4.1.0 管理 micrometer-tracing-bom 1.7.0 / brave 6.3.1 / zipkin-reporter-bom 3.5.3，jar 版本一律交 BOM）。
+**tracing 桥接依赖**：让 traceId 贯穿的桥接坐标——`micrometer-tracing-bridge-brave`（提供 Tracer/Span 的 Brave 实现）+ Boot 4 拆出的自动装配模块 `spring-boot-micrometer-tracing-brave`（**缺一不可**：只加前者能编译，但自动装配不在，运行全无效果）——完整依赖表与逐条辨析以 06 夹正本为准，不再重印 → 见 [教程 14-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.2]（坐标经本地仓库 BOM 实证：Boot 4.1.0 管理 micrometer-tracing-bom 1.7.0 / brave 6.3.1 / zipkin-reporter-bom 3.5.3，jar 版本一律交 BOM）。
 
 > **需在 pom.xml 中添加依赖**（demo01 的 pom 无 profile 机制，直接加到 `<dependencies>` 内，与 actuator 等依赖同级；加上正本两坐标，本关合计四个坐标）：
 
@@ -67,7 +67,7 @@ management:
 | `management.endpoints.web.exposure.include` | Set\<String> | 仅 health | 暴露哪些 actuator 端点：`traces` 给本关、`metrics` 给 07 关 |
 | `logging.pattern.level` | String | 不含链路占位 | 在 level 段追加 MDC 占位 `%X{traceId:-}`/`%X{spanId:-}`，日志行免费带链路号（见 6.3 ④） |
 
-（Boot 4.1 起前两个属性的类在 `spring-boot-micrometer-tracing` / `spring-boot-zipkin` 模块；zipkin 四键 3.2.0 起挂 `management.tracing.export.zipkin.*`——旧前缀 `management.zipkin.tracing.*` 在 4.1.0 不再绑定，逐键辨析见 [教程 06-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查]。）
+（Boot 4.1 起前两个属性的类在 `spring-boot-micrometer-tracing` / `spring-boot-zipkin` 模块；zipkin 四键 3.2.0 起挂 `management.tracing.export.zipkin.*`——旧前缀 `management.zipkin.tracing.*` 在 4.1.0 不再绑定，逐键辨析见 [教程 14-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查]。）
 
 ## 6.3 代码改动：三个 Java 文件 + 一段 yaml
 
@@ -222,7 +222,7 @@ logging:
     level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"
 ```
 
-（口径注：Boot 4 检测到 tracing 在 classpath 时，`LogCorrelationEnvironmentPostProcessor` 会**自动追加**这条 pattern——什么都不配日志也会长出 traceId，机制见正本 [教程 06-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.3]；显式写出的场景是你已有自定义 pattern 会覆盖默认——此时必须手动补 `%X{traceId:-}` 占位，否则 traceId 不出现。）
+（口径注：Boot 4 检测到 tracing 在 classpath 时，`LogCorrelationEnvironmentPostProcessor` 会**自动追加**这条 pattern——什么都不配日志也会长出 traceId，机制见正本 [教程 14-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.3]；显式写出的场景是你已有自定义 pattern 会覆盖默认——此时必须手动补 `%X{traceId:-}` 占位，否则 traceId 不出现。）
 
 ## 6.4 一次请求的完整链路（引入后）
 
@@ -253,7 +253,7 @@ sequenceDiagram
 
 1. **采样率**：LLM 调用成本高、频次相对低，**Agent 服务可全采样或高采样（0.5+）**——这与传统高 QPS 微服务 0.05 思路相反，因为这里的单请求价值高（一次巡检决策）。
 2. **桥的选择**：已有 Zipkin/Jaeger 栈 → Brave 桥；全站 OTel 统一 → OTel 桥 + OTLP exporter。别混用两套。
-3. **traceId 落库**：巡检记录表、审计表存 traceId——出质量问题（如 LLM 给错结论误导了交接）时可反查当时的完整链路与 prompt（合规审计刚需，呼应 [教程 04-企业级架构主干/05-历史记录持久化与合规]）。
+3. **traceId 落库**：巡检记录表、审计表存 traceId——出质量问题（如 LLM 给错结论误导了交接）时可反查当时的完整链路与 prompt（合规审计刚需，呼应 [教程 11-企业级架构主干/06-历史记录持久化与合规]）。
 
 ## 6.7 本关沉淀
 
@@ -262,7 +262,7 @@ sequenceDiagram
 - traceId 只从 `Tracer.currentSpan().context()` 取；日志用 `%X{traceId}` 占位零代码接入；
 - Agent 服务采样策略与传统微服务相反：单请求价值高 → 高采样。
 
-**下一关**：观测变指标——Token 计量、SLO 与基数熔断。→ [教程 05-Observation可观测/07-指标治理：Token计量、SLO与基数熔断]
+**下一关**：观测变指标——Token 计量、SLO 与基数熔断。→ [教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断]
 
 ## 6.8 适用场景与不适用场景
 
@@ -302,4 +302,4 @@ sequenceDiagram
 4. `Hooks.enableAutomaticContextPropagation()` 为什么必须放 main 第一行？放到第一个请求进来之后才调用会怎样？
 5. Brave 桥与 OTel 桥的选型判据是什么？为什么两套混用没有意义？
 
-**下一篇**：[教程 05-Observation可观测/07-指标治理：Token计量、SLO与基数熔断]——观测变指标，补上聚合视角。
+**下一篇**：[教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断]——观测变指标，补上聚合视角。

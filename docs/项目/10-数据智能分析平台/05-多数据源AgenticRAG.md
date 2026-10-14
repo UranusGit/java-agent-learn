@@ -2,7 +2,7 @@
 
 > **定位**：Agent 决策"查哪个库、怎么跨库关联"——Data Catalog 中枢 + @Tool 元数据工具 + Router 路由 + 分解融合 + 决策 trace。跨库关联沿预定义 join 图融合（不让 LLM 现场 join）；多源子查询**同样经 perm 权限执行**（04 篇裁定"权限是执行层属性"，跨源路径不豁免）。**本篇代码完整可手写**，全部落在 `demo.demo10.dataplat.catalog/` 语义域（04 篇终态 = 本篇读者落盘基线：query/guard/semantic/perm 四域均已就位，执行链为 `query/semantic → perm → guard` 单向无环）。
 >
-> 「遇到阻塞？→ [教程 08-架构师进阶/01-高级RAG与AgenticRAG §Agentic 检索]、[教程 02-SpringAI核心机制/07-MCP协议 §工具注册]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 15-架构师进阶/04-高级RAG与AgenticRAG §Agentic 检索]、[教程 05-SpringAI核心机制/10-MCP协议 §工具注册]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 >
 > **本篇组织 = 步骤流**：6 个步骤，每步一小段代码（≤50 行，整类替换块除外）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现——目录与 join 图（步骤 1）、@Tool 工具化（步骤 2）、路由决策（步骤 3）、分解融合（步骤 4）、主链接线（步骤 5）互不提前。
 
@@ -61,7 +61,7 @@ flowchart TB
 
 **为什么跨源子查询也要走 perm**：04 篇裁定"权限是执行层属性"——语义层路径直连 guard 会留下"换个问法绕过权限"的后门，跨源路径同样如此：`SELECT * FROM customers` 这个子查询本身就是 PII 查询，绕过 perm 等于权限只在单源路径生效。
 
-> 「多源路由之上还有一层"接进来"的工程现实：老接口脏模型翻译、超时降级 → [教程 04-企业级架构主干/15-工具集成与防腐层 §4-§5]」
+> 「多源路由之上还有一层"接进来"的工程现实：老接口脏模型翻译、超时降级 → [教程 11-企业级架构主干/17-工具集成与防腐层 §4-§5]」
 
 ### 3.1 本节核对（多源路由架构）
 
@@ -489,7 +489,7 @@ public class MultiSourceRouter {
                 .user(question)
                 .tools(catalogTools)                    // Spring AI 2.0.0 真实重载 tools(Object...)（javap 实证）
                 .call()
-                .entity(RoutingPlan.class))             // 真实重载 entity(Class)，附录 附录 05-SpringAI2-API基准/02-Tool与Observation真实API §2
+                .entity(RoutingPlan.class))             // 真实重载 entity(Class)，附录 教程 23-SpringAI2-API基准/02-Tool与Observation真实API §2
             .subscribeOn(Schedulers.boundedElastic())   // LLM 调用阻塞，桥接弹性线程池
             .doOnNext(plan -> auditStore.record(question, userId, plan));   // ★ 决策 trace（ADR-517）
     }

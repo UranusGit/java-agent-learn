@@ -1,4 +1,4 @@
-# 附录 20：Redis Reactive 技术 — 04-Stream事件流与消费者组
+# 教程 06-RedisReactive技术：Redis Reactive 技术 — 04-Stream事件流与消费者组
 
 > **定位**：Redis **Stream** 全套——为什么"重放"需要它、写读裁剪三组原语、事件留底与断线重放的最小落地、消费者组的至少一次投递语义（组间广播/组内分摊）、**无组直读（XREAD BLOCK）**的实时消费、**配置下发完整闭环**（策略快照 + 双写 + 回源收敛）、BLOCK 阻塞消费为什么是"毫秒级"、以及与 Pub/Sub 的正面对决。合并了旧版"02-Stream事件流"与"04-阻塞消费与多实例扇出"两篇。 **前置**：[00-总览与环境搭建]、[02-五种数据类型操作]。
 >
@@ -538,7 +538,7 @@ flowchart LR
     CP -.->|"④ 可选：Pub/Sub 叫醒<br/>只加速感知·可丢"| DP
 ```
 
-一句话判据（可迁移到一切通道选型）：**这条消息丢了，正在进行的请求会失败吗？** 会（状态复制：配置必须收敛、预算硬扣、封禁执法）→ 落地通道 + 回源兜底；不会（纯通知：缓存失效、有事喊一嗓子）→ Pub/Sub 随便选，越异步越好。05 篇 §1"配置广播是 Pub/Sub 甜区"的隐含前提正是"丢了有旧配置顶着 + 重启会重读"——满足即是合法的纯通知档；管控分离的正统答案是本节三件套（Pub/Sub 的岗位分工 → [附录 20/05-PubSub与键空间管理] §9）。
+一句话判据（可迁移到一切通道选型）：**这条消息丢了，正在进行的请求会失败吗？** 会（状态复制：配置必须收敛、预算硬扣、封禁执法）→ 落地通道 + 回源兜底；不会（纯通知：缓存失效、有事喊一嗓子）→ Pub/Sub 随便选，越异步越好。05 篇 §1"配置广播是 Pub/Sub 甜区"的隐含前提正是"丢了有旧配置顶着 + 重启会重读"——满足即是合法的纯通知档；管控分离的正统答案是本节三件套（Pub/Sub 的岗位分工 → [教程 06-RedisReactive技术/05-PubSub与键空间管理] §9）。
 
 ## 7. BLOCK 为什么是"毫秒级"（机制小节）
 
@@ -600,7 +600,7 @@ sequenceDiagram
 
 ## 11. 在 Spring AI Agent 系统里的落点
 
-本篇是 Agent 系统两件大事的地基：**对话事件留底与断线重放**——SSE 逐帧推送的每一帧先落流，前端断线按游标补发（写成功才推 = `append` 编链）；**配置/策略毫秒级生效**——Agent 中台的管控分离里，控制面改路由/配额，各网关实例靠"每实例独立组 + BLOCK 循环 + 幂等替换"实时收敛（完整架构 → [项目 05-对话机器人平台]；SSE 推送形态 → [教程 01-WebFlux与响应式编程]系列）。
+本篇是 Agent 系统两件大事的地基：**对话事件留底与断线重放**——SSE 逐帧推送的每一帧先落流，前端断线按游标补发（写成功才推 = `append` 编链）；**配置/策略毫秒级生效**——Agent 中台的管控分离里，控制面改路由/配额，各网关实例靠"每实例独立组 + BLOCK 循环 + 幂等替换"实时收敛（完整架构 → [项目 05-对话机器人平台]；SSE 推送形态 → [教程 03-WebFlux与响应式编程]系列）。
 
 > **名词澄清（javap 复核，防误读）**：上句的 `append` 是本夹**旧版 demo 的门面方法名**（见篇末核对表"ChatEventStream 三动作 append/replayAfter/latestId"），**不是 SDK 方法**——`ReactiveStreamOperations` 上没有 append，写流入口就是 `add(...)` 全家（§2 实证的 7 个重载）。另注意 `ReactiveValueOperations.append(K, String)` 是另一回事：String 的 APPEND 尾部追加命令（02 篇规格表），与 Stream 无关、勿混。
 
@@ -649,4 +649,4 @@ sequenceDiagram
 | 旧04 §10 四方案对比表 / 分级组合 / 决策树 / 降级条件 | **裁撤**（产品化选型内容：RESP3 Tracking/Nacos/Kafka）；判据一句保留 §8 |
 | 旧04 demo 独立组件三件套（publisher/consumer/controller + curl） | §6 测试 demo + 生产形态组件（curl 验证改测试验证） |
 
-**延伸阅读**：Pub/Sub 用法与 TTL/SCAN/Lua → [附录 20/05-PubSub与键空间管理]；BLOCK 消费的连接独占问题与独立工厂 → [附录 20/15-深化专题（选读）：连接·脚本·信号量]；跨服务流与背压 → [教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]；Redis 官方语义原文 → [XREAD 命令页](https://redis.io/docs/latest/commands/xread/) 与 [Redis Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)。
+**延伸阅读**：Pub/Sub 用法与 TTL/SCAN/Lua → [教程 06-RedisReactive技术/05-PubSub与键空间管理]；BLOCK 消费的连接独占问题与独立工厂 → [教程 06-RedisReactive技术/15-深化专题（选读）：连接·脚本·信号量）：连接·脚本·信号量]；跨服务流与背压 → [教程 03-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]；Redis 官方语义原文 → [XREAD 命令页](https://redis.io/docs/latest/commands/xread/) 与 [Redis Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)。

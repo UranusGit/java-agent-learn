@@ -10,7 +10,7 @@
 
 > **前置阅读**：[04-任务委派与路由](04-任务委派与路由.md)（AgentRouter 评分路由 + ApprovalGateway 审批网关——本篇直接复用，零改动）。
 >
-> **关联锚点**：[前沿 00-A2A协议](../../前沿/00-A2A协议.md)（协议调研与规范细节）、[教程 02-SpringAI核心机制/07-MCP协议](../../教程/02-SpringAI核心机制/07-MCP协议.md)、[教程 04-企业级架构主干/11-安全与权限控制](../../教程/04-企业级架构主干/11-安全与权限控制.md)、[附录 08-Agent安全深度](../../附录/08-Agent安全深度/)（DLP 专题）。
+> **关联锚点**：[前沿 00-A2A协议](../../前沿/00-A2A协议.md)（协议调研与规范细节）、[教程 05-SpringAI核心机制/10-MCP协议](../../教程/05-SpringAI核心机制/10-MCP协议.md)、[教程 11-企业级架构主干/12-安全与权限控制](../../教程/11-企业级架构主干/12-安全与权限控制.md)、[教程 12-Agent安全深度](../../教程/12-Agent安全深度/（DLP 专题）。
 
 
 ## 1. 四问
@@ -1597,9 +1597,9 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8081/demo02/a2
 | 契约单位 | `tools[]`（name + schema） | Agent Card（skills + capabilities + 端点） |
 | 交互形态 | 单次调用返回 | 任务生命周期（多轮、流式、长时运行） |
 | 对端内部 | 必须暴露实现语义（schema 即接口） | 黑箱（Prompt / 记忆 / 内部状态不外泄） |
-| 本项目落点 | 平台内 Agent 挂工具（[教程 02-SpringAI核心机制/07-MCP协议](../../教程/02-SpringAI核心机制/07-MCP协议.md)） | 跨组织接入远端 Agent（本篇） |
+| 本项目落点 | 平台内 Agent 挂工具（[教程 05-SpringAI核心机制/10-MCP协议](../../教程/05-SpringAI核心机制/10-MCP协议.md)） | 跨组织接入远端 Agent（本篇） |
 
-> 「遇到阻塞？→ [教程 02-SpringAI核心机制/07-MCP协议 §1](../../教程/02-SpringAI核心机制/07-MCP协议.md)」——MCP 的三层架构（Host/Client/Server）与工具桥接机制。
+> 「遇到阻塞？→ [教程 05-SpringAI核心机制/10-MCP协议 §1](../../教程/05-SpringAI核心机制/10-MCP协议.md)」——MCP 的三层架构（Host/Client/Server）与工具桥接机制。
 
 ### 5.2 组合矩阵：什么时候用哪座桥
 
@@ -1664,7 +1664,7 @@ CREATE TABLE IF NOT EXISTS a2a_call_audit (
 );
 ```
 
-5. **入站认证升级**：固定演示凭证换 OAuth2 client credentials / JWT——需在 pom.xml 添加 `spring-boot-starter-oauth2-resource-server` 后按官方文档接入；外加按调用方的配额与限流。DLP 从正则升级 NER 模型识别（[附录 08-Agent安全深度](../../附录/08-Agent安全深度/) 的数据泄露防护专题）；mTLS 在网关层终结。
+5. **入站认证升级**：固定演示凭证换 OAuth2 client credentials / JWT——需在 pom.xml 添加 `spring-boot-starter-oauth2-resource-server` 后按官方文档接入；外加按调用方的配额与限流。DLP 从正则升级 NER 模型识别（[教程 12-Agent安全深度](../../教程/12-Agent安全深度/ 的数据泄露防护专题）；mTLS 在网关层终结。
 6. **scope 拒绝降级链**：`OutboundGuard` 拒绝后不直接 FAILED，而是回到 `AgentRouter` 取下一个候选（本地优先）——把"跨组织"变成加分项而非单点依赖。
 7. **委托超时与熔断**：`A2aClient.exchange` 加 `.timeout(Duration)` 与失败计数熔断（远端不可用时快速失败，防止编排节点悬挂到审批超时）。
 

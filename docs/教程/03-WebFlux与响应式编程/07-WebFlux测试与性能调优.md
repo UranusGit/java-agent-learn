@@ -1,6 +1,6 @@
 # WebFlux 测试与性能调优：从 StepVerifier 到压测调参
 
-> **定位**：本系列收官篇（前置：[教程 01-WebFlux与响应式编程/05-WebFlux进阶实战]、[教程 01-WebFlux与响应式编程/06-线程模型与调度器]）。前六篇建的"时序敏感、线程敏感"的管道，靠肉眼读代码测不住——本文给出**测试三板斧（StepVerifier/WebTestClient/Sinks 时序测试）**与**调优四层（Netty/连接池/背压/观测指标）**。API：reactor-core 3.8.6、reactor-netty 1.3.6（实证）；`WebTestClient` 所在 spring-test 7.0.8 本地已有 jar（javap 实证，starter 需在 pom.xml 添加）；reactor-test 本地暂无 jar，相关 API 标注「需添加依赖」。「通用测试策略？→ [附录 04-测试策略]」
+> **定位**：本系列收官篇（前置：[教程 03-WebFlux与响应式编程/05-WebFlux进阶实战]、[教程 03-WebFlux与响应式编程/06-线程模型与调度器]）。前六篇建的"时序敏感、线程敏感"的管道，靠肉眼读代码测不住——本文给出**测试三板斧（StepVerifier/WebTestClient/Sinks 时序测试）**与**调优四层（Netty/连接池/背压/观测指标）**。API：reactor-core 3.8.6、reactor-netty 1.3.6（实证）；`WebTestClient` 所在 spring-test 7.0.8 本地已有 jar（javap 实证，starter 需在 pom.xml 添加）；reactor-test 本地暂无 jar，相关 API 标注「需添加依赖」。「通用测试策略？→ [教程 17-测试策略]」
 
 
 ## 1. 为什么响应式测试是另一个物种
@@ -29,7 +29,7 @@ graph LR
 </dependency>
 ```
 
-核心模式（承接 [教程 01-WebFlux与响应式编程/03-Sinks详解 §10.3] 的入门版，这里是体系）：
+核心模式（承接 [教程 03-WebFlux与响应式编程/03-Sinks详解 §10.3] 的入门版，这里是体系）：
 
 ```java
 // 模式1：时序断言（then 触发外部动作，验证"事件驱动"而非"预置数据"）
@@ -252,7 +252,7 @@ flowchart TD
 | 接入 | 并发连接数、连接错误率 | reactor-netty metrics |
 | 管道 | 调度器队列深度、背压 dropped | `Schedulers.enableMetrics()` + §7 |
 | 上游 | 连接池 pending 数、上游 P99 | ConnectionProvider 指标 |
-| 业务 | TTFT、token 间隔 | 自定义 Micrometer 计时（`Observation` 体系，见 [教程 05-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]） |
+| 业务 | TTFT、token 间隔 | 自定义 Micrometer 计时（`Observation` 体系，见 [教程 13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]） |
 
 ## 9. 陷阱清单
 
@@ -280,4 +280,4 @@ flowchart TD
 4. K8s 里 WebFlux 服务"莫名卡顿"的头号原因是什么？调优的正确顺序是？
 5. SSE 压测为什么 RPS 口径失真？三个替代口径是什么、各反映什么瓶颈？
 
-本篇四层调优讲完，单进程的"会用、会控、会选、会查、会调"全部齐备——但 Sinks 和这些手段都有一个隐含前提：**同一个 JVM**。多实例部署的边界与 Redis Streams 跨服务方案，见最后一篇 [教程 01-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]。
+本篇四层调优讲完，单进程的"会用、会控、会选、会查、会调"全部齐备——但 Sinks 和这些手段都有一个隐含前提：**同一个 JVM**。多实例部署的边界与 Redis Streams 跨服务方案，见最后一篇 [教程 03-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]。

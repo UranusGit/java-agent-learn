@@ -1,6 +1,6 @@
 # Sinks 详解：命令式世界与响应式世界的桥梁
 
-> **定位**：本文面向已理解 Mono/Flux 基础（前置：[教程 01-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 01-WebFlux与响应式编程/01-Reactor核心]）但从未用过 Sinks 的开发者。讲透 Sinks 是什么、四种形态怎么选、emit/tryEmit/EmitResult 的完整语义、多线程发射的坑，以及 Agent 场景（进度推送、可中断回答、多页面共享 LLM 流、多端直播间）的实战。API 版本：reactor-core **3.8.6**（Boot 4.1.0 → reactor-bom 2025.0.6），全部签名经本地 jar `javap` 实证。
+> **定位**：本文面向已理解 Mono/Flux 基础（前置：[教程 03-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 03-WebFlux与响应式编程/01-Reactor核心]）但从未用过 Sinks 的开发者。讲透 Sinks 是什么、四种形态怎么选、emit/tryEmit/EmitResult 的完整语义、多线程发射的坑，以及 Agent 场景（进度推送、可中断回答、多页面共享 LLM 流、多端直播间）的实战。API 版本：reactor-core **3.8.6**（Boot 4.1.0 → reactor-bom 2025.0.6），全部签名经本地 jar `javap` 实证。
 
 
 ## 1. 为什么需要 Sinks：一个真实的困境
@@ -1053,7 +1053,7 @@ Sinks 相关 OOM/泄漏，按顺序检查四项：
 - 每会话 sink + `ConcurrentHashMap` + `doOnCancel` 清理 = Spring AI stream 桥接 SSE 的标准三件套；每轮直播间再加一条：答完清房，Sinks 终止后不可复用
 - StepVerifier 验证时序与 EmitResult 分支；内存泄漏四查：Map 无 remove、无界缓冲、无界 replay、漏 complete
 
-「Sinks 排队的元素如何被下游按需拉取？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制]」
+「Sinks 排队的元素如何被下游按需拉取？→ [教程 03-WebFlux与响应式编程/02-背压与流量控制]」
 
 
 ## 12. 适用场景与不适用场景

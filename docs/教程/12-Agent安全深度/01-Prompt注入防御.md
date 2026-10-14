@@ -1,6 +1,6 @@
 # Prompt 注入防御：攻防策略全景
 
-> 「本文是对 [教程 03-React前端与AgenticUI/01-React状态管理 §2-§5] 的深入展开」
+> 「本文是对 [教程 10-React前端与AgenticUI/01-React状态管理 §2-§5] 的深入展开」
 
 > **定位**：系统讲解 Prompt 注入攻击的分类、真实案例、检测方法与防御策略，包括输入隔离、指令层级、输出验证、工具权限控制等多层防御体系。
 >
@@ -429,7 +429,7 @@ public class ToolSecurityConfig {
 }
 ```
 
-`FunctionToolCallback.builder` 四个静态工厂与 Builder 全部配置方法的规格表见 [附录 02-Prompt工程/00-Prompt设计模式 §5.2]——本节在此之上新增的只有"白名单校验写在函数体内"这一层防御。
+`FunctionToolCallback.builder` 四个静态工厂与 Builder 全部配置方法的规格表见 [教程 01-LLM基础与Prompt工程/03-Prompt设计模式 §5.2]——本节在此之上新增的只有"白名单校验写在函数体内"这一层防御。
 
 ### 7.2 危险操作的人工审批
 

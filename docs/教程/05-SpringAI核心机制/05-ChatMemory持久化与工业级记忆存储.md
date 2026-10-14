@@ -4,7 +4,7 @@
 >
 > **读者画像**：已会挂 `MessageChatMemoryAdvisor` 的中高级 Java 开发者；正在把 Agent 会话记忆从内存搬到 PG/Redis 的工程师；需要满足审计与 GDPR 合规的架构师。
 >
-> **前置阅读**：[教程 02-SpringAI核心机制/02-Agent状态管理]（状态与 Advisor 记忆机制本体）；[教程 02-SpringAI核心机制/00-ChatClient企业级全量样例 §8]（Advisor 组合与 `CONVERSATION_ID`）；高级记忆架构（三层记忆/语义 vs 情景记忆/记忆演化）见 [教程 08-架构师进阶/05-高级记忆架构]——本篇不重复其概念，专讲**持久化工程**。
+> **前置阅读**：[教程 05-SpringAI核心机制/04-Agent状态管理]（状态与 Advisor 记忆机制本体）；[教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §8]（Advisor 组合与 `CONVERSATION_ID`）；高级记忆架构（三层记忆/语义 vs 情景记忆/记忆演化）见 [教程 15-架构师进阶/13-高级记忆架构]——本篇不重复其概念，专讲**持久化工程**。
 
 
 ## 1. 为什么记忆持久化是工业级分水岭
@@ -21,9 +21,9 @@
 
 | 主题 | 在哪里 | 本篇边界 |
 |------|--------|---------|
-| ChatMemory/Advisor 挂载机制、CONVERSATION_ID 传递 | [教程 02-SpringAI核心机制/02-Agent状态管理] | 只引用不展开 |
-| 三层记忆（短期→长期→外部 RAG）、语义/情景记忆、记忆演化 | [教程 08-架构师进阶/05-高级记忆架构] | 概念从简 |
-| ChatClient/Advisor 组合写法 | [教程 02-SpringAI核心机制/00-ChatClient企业级全量样例 §8] | 只给记忆装配链 |
+| ChatMemory/Advisor 挂载机制、CONVERSATION_ID 传递 | [教程 05-SpringAI核心机制/04-Agent状态管理] | 只引用不展开 |
+| 三层记忆（短期→长期→外部 RAG）、语义/情景记忆、记忆演化 | [教程 15-架构师进阶/13-高级记忆架构] | 概念从简 |
+| ChatClient/Advisor 组合写法 | [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §8] | 只给记忆装配链 |
 | **ChatMemoryRepository 落库、round-trip、两级存储、治理** | **本篇** | 全量样例 |
 
 
@@ -75,7 +75,7 @@ chatMemory(repo)        -> MessageWindowChatMemory.builder()
 
 这是本体系 2026-08-22 用真实 round-trip 代价换来的教训（附录 00-Advisor与ChatMemory §2.3 有完整剖析），本篇把它变成工程范式。
 
-这个铁律还有第二重风险敞口常被忽略：**SDK 大版本升级**。持久化格式与 SDK 类型体系耦合越深——哪怕走的是本篇的 Map 范式，Map 的键集也镜像了 `Message` 的字段结构——升级日"存量数据读不回"的风险就越大（`AssistantMessage` 在 2.0.0 中全部 public 构造器被封存，正是这类隐式契约被波及的实例）。升级前如何把"经序列化/反射触达 SDK 类型"的调用点单独拉清单核对，见 [附录 06-企业级架构模式/03-依赖与版本升级治理 §3.3]。
+这个铁律还有第二重风险敞口常被忽略：**SDK 大版本升级**。持久化格式与 SDK 类型体系耦合越深——哪怕走的是本篇的 Map 范式，Map 的键集也镜像了 `Message` 的字段结构——升级日"存量数据读不回"的风险就越大（`AssistantMessage` 在 2.0.0 中全部 public 构造器被封存，正是这类隐式契约被波及的实例）。升级前如何把"经序列化/反射触达 SDK 类型"的调用点单独拉清单核对，见 [教程 11-企业级架构主干/21-依赖与版本升级治理 §3.3]。
 
 ### 3.1 炸的机理
 
@@ -429,7 +429,7 @@ public class PgChatMemoryRepository implements ChatMemoryRepository {
 
 `codec.writeJson(...)`/`codec.readMap(...)` 是 §4.2 `MessageMapCodec` 上的公开编解码方法（ObjectMapper 不外漏）。**为什么 `saveAll` 是先删后插的全量快照**：`MessageWindowChatMemory` 每轮把窗口内全部消息交回 `saveAll`（这是契约语义），窗口外消息已不在入参里；若改为增量 append，窗口淘汰后库里永远多出已被裁剪的消息，`findByConversationId` 读回就会与门面视图不一致。全量快照的代价是写放大，但换来"读回=窗口视图"的强一致——对审计场景这是必须的。写入性能优化（增量 diff）留到 §6.1 压缩治理一起讲。
 
-`tenant_id`/`user_id` 从 **消息 metadata** 取（§4.6 的写入 Advisor 保证每条消息都带）——这正是 [教程 02-SpringAI核心机制/00-ChatClient企业级全量样例 §4.4] message metadata 体系的落地价值。
+`tenant_id`/`user_id` 从 **消息 metadata** 取（§4.6 的写入 Advisor 保证每条消息都带）——这正是 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §4.4] message metadata 体系的落地价值。
 
 
 ## 5. Redis 热窗口两级方案
@@ -641,7 +641,7 @@ public class TwoTierChatMemory implements ChatMemory {
 
 ### 6.1 窗口与超阈值滚动摘要
 
-`MessageWindowChatMemory.maxMessages(int)` 的裁剪是**硬丢弃**——最老的消息直接出窗，历史事实（用户两周前说的偏好）就此消失。工业级做法：**窗口保近因 + 超阈值时把将出窗内容压缩成一条滚动摘要**（滚动摘要的 Prompt 策略属于 [教程 08-架构师进阶/05-高级记忆架构]，本篇给工程管道）：
+`MessageWindowChatMemory.maxMessages(int)` 的裁剪是**硬丢弃**——最老的消息直接出窗，历史事实（用户两周前说的偏好）就此消失。工业级做法：**窗口保近因 + 超阈值时把将出窗内容压缩成一条滚动摘要**（滚动摘要的 Prompt 策略属于 [教程 15-架构师进阶/13-高级记忆架构]，本篇给工程管道）：
 
 ```java
 // Spring AI 2.0.0
@@ -1082,8 +1082,8 @@ public class MemoryCostMeter {
 ### 不适用场景
 
 - 单实例纯 demo/原型：`InMemoryChatMemoryRepository` 足够，别为 demo 引入两级存储的复杂度；
-- 学习记忆机制本体（Advisor 如何注入历史、CONVERSATION_ID 如何传递）——[教程 02-SpringAI核心机制/02-Agent状态管理]；
-- 长期记忆/语义检索/记忆演化等"更聪明的记忆"——[教程 08-架构师进阶/05-高级记忆架构]，本篇的滚动摘要只是其工程入口；
+- 学习记忆机制本体（Advisor 如何注入历史、CONVERSATION_ID 如何传递）——[教程 05-SpringAI核心机制/04-Agent状态管理]；
+- 长期记忆/语义检索/记忆演化等"更聪明的记忆"——[教程 15-架构师进阶/13-高级记忆架构]，本篇的滚动摘要只是其工程入口；
 - 锁定 2.1+ 版本可直接用官方 Jdbc/Redis 仓库的团队——本篇自研范式仍适用于理解其内部机制，但代码可直接替换为官方实现。
 
 
@@ -1097,7 +1097,7 @@ public class MemoryCostMeter {
 4. **治理前置设计**：表结构预埋租户/用户/归档列，写入时校验租户、归档走逻辑标记、删除权先热层后真相层；
 5. **成本可计量**：回复成本 + 记忆携带成本 = 单轮真实成本，`maxMessages` 与压缩阈值是调节阀，调优看数据不看感觉。
 
-下一步建议：带着本篇的全量真相表读 [教程 08-架构师进阶/05-高级记忆架构]，把滚动摘要升级为带语义检索的长期记忆层——那才是记忆架构的完全体。
+下一步建议：带着本篇的全量真相表读 [教程 15-架构师进阶/13-高级记忆架构]，把滚动摘要升级为带语义检索的长期记忆层——那才是记忆架构的完全体。
 
 
 ## 12. 合上书自测

@@ -1,7 +1,7 @@
 # 03 Agentic UI 设计
-> **定位**：本文是 React 路线的收官篇——从"渲染一条文本流"进化到"渲染一个 Agent 的完整行为"：事件协议设计、思考过程展示、工具调用透明化、生成式 UI（JSON→组件）、HITL 审批交互、错误交互。读者画像：已读完 [教程 00-基础与核心/03-工具调用]，能实现流式对话界面的开发者。前置阅读：[教程 03-React前端与AgenticUI/02-React与SSE流式UI]、后端事件源见 [教程 03-React前端与AgenticUI/04-流式工具调用与事件协议]。
+> **定位**：本文是 React 路线的收官篇——从"渲染一条文本流"进化到"渲染一个 Agent 的完整行为"：事件协议设计、思考过程展示、工具调用透明化、生成式 UI（JSON→组件）、HITL 审批交互、错误交互。读者画像：已读完 [教程 00-Agent基础与核心/03-工具调用]，能实现流式对话界面的开发者。前置阅读：[教程 10-React前端与AgenticUI/02-React与SSE流式UI]、后端事件源见 [教程 10-React前端与AgenticUI/04-流式工具调用与事件协议]。
 >
-> **为什么这是架构师课题**：Agentic UI 的事件协议是前后端共同的架构契约——它决定了后端 ToolCallingManager 的拦截点暴露什么信息、HITL 挂起如何恢复、工具参数是否泄露敏感数据。协议设计错了，前后端要一起返工。本文与 [教程 03-React前端与AgenticUI/04-流式工具调用与事件协议] 构成同一契约的两端视角。
+> **为什么这是架构师课题**：Agentic UI 的事件协议是前后端共同的架构契约——它决定了后端 ToolCallingManager 的拦截点暴露什么信息、HITL 挂起如何恢复、工具参数是否泄露敏感数据。协议设计错了，前后端要一起返工。本文与 [教程 10-React前端与AgenticUI/04-流式工具调用与事件协议] 构成同一契约的两端视角。
 
 
 ## 1. 从 Chat UI 到 Agentic UI：范式差异
@@ -63,7 +63,7 @@ xychart-beta
 
 ### 2.1 事件模型定义
 
-这是本体系前后端统一的 Agent 事件协议（TypeScript 侧定义；后端 sealed interface 镜像见 [教程 03-React前端与AgenticUI/04-流式工具调用与事件协议 §2]）：
+这是本体系前后端统一的 Agent 事件协议（TypeScript 侧定义；后端 sealed interface 镜像见 [教程 10-React前端与AgenticUI/04-流式工具调用与事件协议 §2]）：
 
 ```ts
 // 每个事件都有：id（单调递增，用于断点恢复去重）+ type
@@ -81,7 +81,7 @@ type AgentEvent =
   // —— 工具调用 ——
   | (BaseEvent & { type: 'tool_start';
       toolCallId: string; name: string;
-      args: Record<string, unknown>;          // 后端已脱敏（DLP，见 [附录 08-Agent安全深度/02-数据泄露防护]）
+      args: Record<string, unknown>;          // 后端已脱敏（DLP，见 [教程 12-Agent安全深度/03-数据泄露防护]）
       parallelGroup?: number })               // 同组并行工具
   | (BaseEvent & { type: 'tool_progress'; toolCallId: string; message: string })  // 长任务进度
   | (BaseEvent & { type: 'tool_end';
@@ -109,7 +109,7 @@ type AgentEvent =
 | 决策 | 理由 | 备选与取舍 |
 |------|------|-----------|
 | 事件用 `type` 可辨识联合 | 前端 switch 穷尽检查、后端 sealed interface 一一映射 | 无 schema 的裸 JSON——类型不安全，弃 |
-| `id` 单调递增进每条事件 | 断线重连去重与恢复（[教程 03-React前端与AgenticUI/02-React与SSE流式UI §3.2]） | 时间戳做 id——时钟偏移不可靠，弃 |
+| `id` 单调递增进每条事件 | 断线重连去重与恢复（[教程 10-React前端与AgenticUI/02-React与SSE流式UI §3.2]） | 时间戳做 id——时钟偏移不可靠，弃 |
 | 思考与输出分开（thought/token） | UI 折叠默认不同：思考默认收起、输出默认展开 | 混在一条流——前端无法区分渲染，弃 |
 | 工具参数完整下发（脱敏后） | 用户需要看"Agent 要用什么参数执行"才能审批 | 只发工具名——审批变成盲签，不可接受 |
 | `resultPreview` 而非完整结果 | 工具结果可能巨大（文件/列表），防前端卡死；详情按需拉取 | 全量推送——渲染内存失控，弃 |
@@ -158,7 +158,7 @@ function agentRoundReducer(state: AgentRoundState, e: AgentEvent): AgentRoundSta
       return { ...state, status: 'running', pendingApproval: null };
 
     case 'token':
-      return { ...state, answerText: state.answerText + e.content };  // 生产中走 rAF 缓冲（教程 01-WebFlux与响应式编程/07-WebFlux测试与性能调优 §4）
+      return { ...state, answerText: state.answerText + e.content };  // 生产中走 rAF 缓冲（教程 03-WebFlux与响应式编程/07-WebFlux测试与性能调优 §4）
 
     case 'round_end':
       return { ...state, status: 'done', usage: e.usage, finishReason: e.finishReason };
@@ -167,12 +167,12 @@ function agentRoundReducer(state: AgentRoundState, e: AgentEvent): AgentRoundSta
       return { ...state, status: e.recoverable ? 'running' : 'error' };
 
     default:
-      return exhaustiveCheck(e);  // 编译期穷尽保护（[教程 01-WebFlux与响应式编程/05-WebFlux进阶实战 §4.2]）
+      return exhaustiveCheck(e);  // 编译期穷尽保护（[教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §4.2]）
   }
 }
 ```
 
-这套 reducer 与后端的审批状态机（[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 §状态机]）在 `awaiting_approval` 挂起/恢复的语义上严格对齐——同一张状态图，两端各实现一半。
+这套 reducer 与后端的审批状态机（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §状态机]）在 `awaiting_approval` 挂起/恢复的语义上严格对齐——同一张状态图，两端各实现一半。
 
 
 ## 3. 核心组件设计
@@ -240,7 +240,7 @@ function ToolTimeline({ toolCalls }: { toolCalls: ToolCallInfo[] }) {
 }
 ```
 
-**后端配合点**：`tool_progress` 事件要求长任务工具通过 `ToolContext` 或日志通道回报进度（实现见 [教程 03-React前端与AgenticUI/04-流式工具调用与事件协议 §3]）。前端没有魔法——进度可见性是后端事件喂出来的。
+**后端配合点**：`tool_progress` 事件要求长任务工具通过 `ToolContext` 或日志通道回报进度（实现见 [教程 10-React前端与AgenticUI/04-流式工具调用与事件协议 §3]）。前端没有魔法——进度可见性是后端事件喂出来的。
 
 ### 3.3 审批卡：HITL 的前端形态
 
@@ -265,7 +265,7 @@ function ApprovalCard({ approval, onRespond }: {
 }
 ```
 
-**关键设计**：拒绝是安全默认（"允许"用醒目危险色提示后果，不是诱导点击）；备注写入审计日志——前端交互设计与后端审计要求（[教程 04-企业级架构主干/03-工具执行可观测与审计 §审计数据模型]）直接挂钩。
+**关键设计**：拒绝是安全默认（"允许"用醒目危险色提示后果，不是诱导点击）；备注写入审计日志——前端交互设计与后端审计要求（[教程 11-企业级架构主干/04-工具执行可观测与审计 §审计数据模型]）直接挂钩。
 
 **确认交互的设计原则**（审批卡是"高风险操作确认弹窗"的 Agent 形态，四条原则对任何确认场景通用）：
 
@@ -296,7 +296,7 @@ function ApprovalCard({ approval, onRespond }: {
 
 - **工具名称的"翻译"**：Agent 内部的工具名对用户不友好，需要一个展示层映射——`knowledge_base_search_v2` 展示为"搜索知识库"，附一句"在公司知识库中查找相关文档"。工具卡片上的 `tool.name` 应取翻译后的展示名，原始内部名放进 `details` 折叠区。
 - **参数脱敏**：`tool_start` 事件的 `args` 在后端已脱敏（§2.1），但展示层还要把一道关——详情级展示 SQL 时，移除或遮盖 WHERE 条件中的 PII；API key、用户密码类字段永不进 UI。
-- **结果预览 + 可中断**：`resultPreview` 是截断摘要（§2.2 协议决策），完整结果走"查看完整结果"折叠区按需拉取；长时间运行的工具（如大规模数据查询）必须支持用户中断——`tool_progress` 事件与教程 02 篇的停止按钮（`AbortController` 取消，后端取消传播见 [教程 03-React前端与AgenticUI/04-流式工具调用与事件协议 §5]）共同支撑这条，中断按钮明确标注"停止当前操作"。
+- **结果预览 + 可中断**：`resultPreview` 是截断摘要（§2.2 协议决策），完整结果走"查看完整结果"折叠区按需拉取；长时间运行的工具（如大规模数据查询）必须支持用户中断——`tool_progress` 事件与教程 02 篇的停止按钮（`AbortController` 取消，后端取消传播见 [教程 10-React前端与AgenticUI/04-流式工具调用与事件协议 §5]）共同支撑这条，中断按钮明确标注"停止当前操作"。
 
 透明的内容放在界面什么位置，常见三种视觉模式：
 
@@ -328,7 +328,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    LLM["LLM 结构化输出<br/>(教程 01-WebFlux与响应式编程/03-Sinks详解)"] --> SCHEMA["UI Schema<br/>(受限 DSL，非任意 HTML)"]
+    LLM["LLM 结构化输出<br/>(教程 03-WebFlux与响应式编程/03-Sinks详解)"] --> SCHEMA["UI Schema<br/>(受限 DSL，非任意 HTML)"]
     SCHEMA -->|SSE payload| REG["前端组件注册表<br/>type → 组件"]
     REG --> C1["OrderTable"]
     REG --> C2["ChartCard"]
@@ -378,7 +378,7 @@ function GenerativeBlock({ spec }: { spec: UISpec }) {
 
 ### 4.3 安全红线（为什么必须是受限 DSL）
 
-**永远不要让 LLM 输出 HTML/JSX 直接渲染**（`dangerouslySetInnerHTML`）。间接 Prompt 注入（[附录 08-Agent安全深度/00-Prompt注入分类与案例 §间接注入]）可以让 RAG 文档内容污染 LLM 输出——若输出可直接变成可执行 UI，等于把 XSS 的钥匙交给攻击者。受限 DSL + 白名单注册表是唯一安全形态：
+**永远不要让 LLM 输出 HTML/JSX 直接渲染**（`dangerouslySetInnerHTML`）。间接 Prompt 注入（[教程 12-Agent安全深度/00-Prompt注入分类与案例 §间接注入]）可以让 RAG 文档内容污染 LLM 输出——若输出可直接变成可执行 UI，等于把 XSS 的钥匙交给攻击者。受限 DSL + 白名单注册表是唯一安全形态：
 - LLM 只能选择**已注册的组件类型**和**数据**，不能注入代码
 - 数据经 `JsonViewer` 级别的只读渲染，无脚本执行面
 - 组件内部对数据做二次校验（数值范围、枚举值）
@@ -406,7 +406,7 @@ sequenceDiagram
 
     FE->>BE: POST /chat (SSE 开始)
     BE->>FE: tool_start / approval_request 事件
-    Note over BE: 挂起：轮次状态 Checkpoint 化<br/>（教程 05-Observation可观测/07-指标治理：Token计量、SLO与基数熔断 §2 检查点）
+    Note over BE: 挂起：轮次状态 Checkpoint 化<br/>（教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断 §2 检查点）
     BE->>FE: round_end(finishReason="awaiting_approval")
     Note over FE: 连接正常关闭，UI 显示审批卡
 
@@ -421,7 +421,7 @@ sequenceDiagram
 前端配合点：
 - `round_end.finishReason === 'awaiting_approval'` 时，UI 把本轮标记为"挂起中"而非"完成"
 - 审批响应返回 `resumeEndpoint`，用普通 `useChatStream` 开新流
-- 用户刷新页面后，通过 `GET /rounds/active` 查回挂起中的轮次，重渲染审批卡（**跨刷新恢复**——会话状态持久化的消费端，[教程 04-企业级架构主干/05-历史记录持久化与合规 §对话回放]）
+- 用户刷新页面后，通过 `GET /rounds/active` 查回挂起中的轮次，重渲染审批卡（**跨刷新恢复**——会话状态持久化的消费端，[教程 11-企业级架构主干/06-历史记录持久化与合规 §对话回放]）
 
 
 ## 6. 错误交互：出错时的用户体验决定了信任底线
@@ -453,7 +453,7 @@ flowchart TB
 [取消] [立即重试]
 ```
 
-**逻辑错误（需要用户介入）**——这是最需要人工介入（Human-in-the-Loop）的场景（[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]）。不要默默选择一个可能错误的结果，把选择权交给用户：
+**逻辑错误（需要用户介入）**——这是最需要人工介入（Human-in-the-Loop）的场景（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]）。不要默默选择一个可能错误的结果，把选择权交给用户：
 
 ```
 🔍 查询到 3 个匹配的客户：
@@ -499,7 +499,7 @@ xychart-beta
 良好的错误交互可以把信任谷底从 35 抬高到 55 左右，关键因素有四个：
 
 - **及时性**：错误发生后立即告知，不要等用户自己发现。
-- **可理解**：用用户能理解的语言解释错误，不要展示原始 stack trace（协议层纪律是 ErrorEvent 只带 code + 人话，见 [教程 03-React前端与AgenticUI/04-流式工具调用与事件协议 §6]；本篇是它的 UI 侧）。
+- **可理解**：用用户能理解的语言解释错误，不要展示原始 stack trace（协议层纪律是 ErrorEvent 只带 code + 人话，见 [教程 10-React前端与AgenticUI/04-流式工具调用与事件协议 §6]；本篇是它的 UI 侧）。
 - **可操作**：给出用户可以采取的具体后续步骤（重试/换种问法/转人工）。
 - **可归因**：说清楚是系统的问题还是用户输入的问题，不要甩锅给用户。
 
@@ -527,7 +527,7 @@ xychart-beta
 - 工具调用密集的 Agent（客服工单、数据分析、运维巡检）——工具卡片/并行组直接适用
 - 有危险操作需审批的 Agent（退款、删除、变更）——审批卡 + 挂起恢复
 - 结果天然结构化的场景（报表、订单、图表）——生成式 UI
-- 高风险行业（金融/医疗）——过程透明与审计备注是合规需求（[教程 08-架构师进阶/09-Agent治理与合规框架]）
+- 高风险行业（金融/医疗）——过程透明与审计备注是合规需求（[教程 15-架构师进阶/17-Agent治理与合规框架]）
 
 ### 不适用场景
 
@@ -579,4 +579,4 @@ Agent UX 的最终目标是一个看似矛盾的双重追求：一方面让用�
 6. 透明度四个等级（隐形/摘要/详情/原始）分别适合什么用户？工具名翻译与参数脱敏各守哪一道关？
 7. 四类错误（瞬时/逻辑/能力/安全）的交互策略各是什么？为什么"能力错误"必须诚实而不是硬答？确认弹窗的默认按钮为什么不能是"确认执行"？
 
-**React 路线到此完成**。下一步进入实践：[项目/04-React-Agent控制台](../../项目/04-React-Agent控制台/00-需求分析与架构设计.md) — 把教程 00-基础与核心/03-工具调用 的全部知识组合成一个完整的 Agent 前端项目。后端配套深化见 [教程 03-React前端与AgenticUI/04-流式工具调用与事件协议]。
+**React 路线到此完成**。下一步进入实践：[项目/04-React-Agent控制台](../../项目/04-React-Agent控制台/00-需求分析与架构设计.md) — 把教程 00-Agent基础与核心/03-工具调用 的全部知识组合成一个完整的 Agent 前端项目。后端配套深化见 [教程 10-React前端与AgenticUI/04-流式工具调用与事件协议]。

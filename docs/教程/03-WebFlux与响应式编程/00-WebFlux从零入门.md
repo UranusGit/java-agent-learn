@@ -1,6 +1,6 @@
 # WebFlux 从零入门：响应式 Web 框架的第一课
 
-> **定位**：本系列**第一篇**，面向**从未接触过响应式编程的 Java 开发者**，从"为什么需要 WebFlux"讲到"能独立写出一个流式 SSE 接口"。无需任何前置——本文自带 Mono/Flux 最小铺垫；读完若需操作符全集，继续 `[教程 01-WebFlux与响应式编程/01-Reactor核心]`。技术栈锁定：Spring Boot 4.1.0（Spring Framework 7.0.8）+ reactor-core 3.8.6（Boot 4.1.0 管理 `reactor-bom 2025.0.6`）。
+> **定位**：本系列**第一篇**，面向**从未接触过响应式编程的 Java 开发者**，从"为什么需要 WebFlux"讲到"能独立写出一个流式 SSE 接口"。无需任何前置——本文自带 Mono/Flux 最小铺垫；读完若需操作符全集，继续 `[教程 03-WebFlux与响应式编程/01-Reactor核心]`。技术栈锁定：Spring Boot 4.1.0（Spring Framework 7.0.8）+ reactor-core 3.8.6（Boot 4.1.0 管理 `reactor-bom 2025.0.6`）。
 
 
 ## 1. 为什么会有 WebFlux：从线程模型说起
@@ -146,7 +146,7 @@ Mono<String> dataMono = webClient.get().uri(url)
         .bodyToMono(String.class);   // 此时还没发请求！
 ```
 
-「想深入 Mono/Flux 全部操作符？→ [教程 01-WebFlux与响应式编程/01-Reactor核心 §2]」
+「想深入 Mono/Flux 全部操作符？→ [教程 03-WebFlux与响应式编程/01-Reactor核心 §2]」
 
 
 ## 3. 两种路由写法：注解式与函数式
@@ -420,7 +420,7 @@ sequenceDiagram
 .onErrorResume(e -> Flux.just("[中断] 已生成内容结束：" + e.getMessage()));
 ```
 
-「多页面/跨会话的 SSE 连接管理、断线重连？→ [教程 SSE 相关章节] 与本文姊妹篇 [教程 01-WebFlux与响应式编程/03-Sinks详解 §7]」
+「多页面/跨会话的 SSE 连接管理、断线重连？→ [教程 SSE 相关章节] 与本文姊妹篇 [教程 03-WebFlux与响应式编程/03-Sinks详解 §7]」
 
 
 ## 6. 错误处理：三种层次
@@ -510,7 +510,7 @@ Mono<String> good() {
 
 调度器工厂速查（`reactor.core.scheduler.Schedulers` 静态方法）：`parallel()`（CPU 核数条，纯计算）、`boundedElastic()`（上限 10 × CPU 核数、队列 100k，**阻塞隔离专用**；实测常量 `DEFAULT_BOUNDED_ELASTIC_SIZE/QUEUESIZE`，默认平台线程，虚拟线程需系统属性显式开）、`single()`（单线程串行）、`immediate()`（不切线程）、`fromExecutorService(ExecutorService)`（包装自建池）。
 
-想深入了解调度器与背压？→ [教程 01-WebFlux与响应式编程/02-背压与流量控制 §2]。
+想深入了解调度器与背压？→ [教程 03-WebFlux与响应式编程/02-背压与流量控制 §2]。
 
 **铁律 3：不要自己 subscribe 业务流。** WebFlux 框架是唯一订阅者；你在 Controller 里手动 subscribe 等于绕过响应链，日志/错误处理全部失控。
 
@@ -535,7 +535,7 @@ Mono<String> good() {
 - SSE 是 Agent 流式输出的标准形态：`produces = TEXT_EVENT_STREAM_VALUE` + `Flux<String>`
 - 三条线程铁律：不阻塞 EventLoop、阻塞段进 `boundedElastic`、不手动 subscribe
 
-下一步：本文只用到 Mono/Flux 的皮毛（just/map/flatMap/interval）。操作符全解（组合、过滤、时间、调度器）见下一篇 [教程 01-WebFlux与响应式编程/01-Reactor核心]；而"如何**主动向流里塞数据**"（进度推送、多页面共享 LLM 输出）则要等 [教程 01-WebFlux与响应式编程/03-Sinks详解]。
+下一步：本文只用到 Mono/Flux 的皮毛（just/map/flatMap/interval）。操作符全解（组合、过滤、时间、调度器）见下一篇 [教程 03-WebFlux与响应式编程/01-Reactor核心]；而"如何**主动向流里塞数据**"（进度推送、多页面共享 LLM 输出）则要等 [教程 03-WebFlux与响应式编程/03-Sinks详解]。
 
 
 ## 10. 合上书自测

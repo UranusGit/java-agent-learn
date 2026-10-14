@@ -2,7 +2,7 @@
 
 > **定位**：console 散落的文本只适合单次调试。这一关做你要的第二层——**自定义消费**：写一个 Agent 事件收集 Handler，把 LLM 调用、工具执行、错误按阶段抽取成结构化事件（`AgentEvent`），存进按 traceId 归组的会话缓冲，并暴露查询接口。它是 05 关前端时间线的直接数据源。
 >
-> **前置阅读**：[教程 00-基础与核心/02-ChatClient与对话模型]。
+> **前置阅读**：[教程 00-Agent基础与核心/02-ChatClient与对话模型]。
 
 
 ## 3.1 设计先行：工业级的事件模型
@@ -390,7 +390,7 @@ public class TimeTool {
 - 自定义 Context 埋点（仿 ToolCallingObservationContext）：领域字段进 Context、Supplier 闭包喂初值、结果 stop 前回填、`supportsContext` 类型路由；Convention 可选，负责把领域字段翻译成标签；
 - "内存 buffer + REST 查询"是通往生产存储（Redis/MQ）的最小正确骨架。
 
-**下一关**：事件里想带班次等业务标签？想对观测内容做统一加工？→ Convention 与 Filter。[教程 05-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏]
+**下一关**：事件里想带班次等业务标签？想对观测内容做统一加工？→ Convention 与 Filter。[教程 13-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏]
 
 ## 3.8 适用场景与不适用场景
 
@@ -430,4 +430,4 @@ public class TimeTool {
 4. `ObservationConvention` 的 `getLowCardinalityKeyValues` 不覆写时默认返回什么？`supportsContext` 不实现会怎样？（§3.5.2 规格表）
 5. `accept()` 为什么必须是唯一入口？它为 05/09 关预留了什么？（§3.2）
 
-**下一篇**：[教程 05-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏]——给事件带上班次等业务标签，并统一做收尾加工。
+**下一篇**：[教程 13-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏]——给事件带上班次等业务标签，并统一做收尾加工。

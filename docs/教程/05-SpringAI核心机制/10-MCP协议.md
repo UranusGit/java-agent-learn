@@ -5,7 +5,7 @@
 >
 > **前置阅读**：[03-工具调用](../00-基础与核心/03-工具调用.md)。
 >
-> **API 真实性基准**：本文所有客户端/服务端代码与 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标] 对齐——MCP 客户端类型是 MCP SDK 的 `McpSyncClient`（包 `io.modelcontextprotocol.client`，MCP SDK 2.0，javap 实证；**不存在** `io.modelcontextprotocol.sdk.client` 这一层包），**不存在** `org.springframework.ai.mcp.McpClient` 这个类；`@Tool` 暴露为 MCP 工具**必须显式声明 `ToolCallbackProvider` Bean**，没有自动注册。
+> **API 真实性基准**：本文所有客户端/服务端代码与 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标] 对齐——MCP 客户端类型是 MCP SDK 的 `McpSyncClient`（包 `io.modelcontextprotocol.client`，MCP SDK 2.0，javap 实证；**不存在** `io.modelcontextprotocol.sdk.client` 这一层包），**不存在** `org.springframework.ai.mcp.McpClient` 这个类；`@Tool` 暴露为 MCP 工具**必须显式声明 `ToolCallbackProvider` Bean**，没有自动注册。
 
 
 ## 1. MCP 是什么
@@ -219,7 +219,7 @@ spring:
 }
 ```
 
-> ⚠️ **供应链安全警示（这段配置本身就是风险示范）**：`npx -y` 的语义是"**不问、直接拉取并执行**远程 npm 包"。MCP Server 一旦被投毒（包名抢注、版本劫持、维护者账号被盗），恶意代码就会以**你的应用进程权限**运行——读环境变量、外传数据、横向移动。生产环境的最低要求：①锁定版本（`npx -y pkg@1.2.3` 而非浮动 latest）；②私有镜像源 + 准入扫描；③Server 进程跑在容器/沙箱里做权限隔离；④高危 Server 走审批接入。展开见 §8.2 与 [附录 08-Agent安全深度/01-ToolPoisoning攻击]。
+> ⚠️ **供应链安全警示（这段配置本身就是风险示范）**：`npx -y` 的语义是"**不问、直接拉取并执行**远程 npm 包"。MCP Server 一旦被投毒（包名抢注、版本劫持、维护者账号被盗），恶意代码就会以**你的应用进程权限**运行——读环境变量、外传数据、横向移动。生产环境的最低要求：①锁定版本（`npx -y pkg@1.2.3` 而非浮动 latest）；②私有镜像源 + 准入扫描；③Server 进程跑在容器/沙箱里做权限隔离；④高危 Server 走审批接入。展开见 §8.2 与 [教程 12-Agent安全深度/02-ToolPoisoning攻击]。
 
 远程 MCP Server（现行传输）改用 Streamable HTTP 连接，无需本地进程：
 
@@ -352,7 +352,7 @@ sequenceDiagram
 远程 Server 场景**优先走 §3.2 的配置方式**（starter 自动建立 Streamable HTTP 连接、管理 Mcp-Session-Id 与重连），尽量少手写传输类——SDK 传输类的类名随版本演进，手写代码的维护成本高于配置。确需编程式定制（如自定义鉴权拦截器）时的形态：
 
 ```java
-// 概念代码，真实 API 见附录 05-SpringAI2-API基准/01-MCP真实API与坐标 ——
+// 概念代码，真实 API 见教程 23-SpringAI2-API基准/01-MCP真实API与坐标 ——
 // 工厂是 io.modelcontextprotocol.client.McpClient（SDK 2.0 包名，javap 实证）；
 // transport 类型为 io.modelcontextprotocol.spec.McpClientTransport（WebFlux 栈用
 // org.springframework.ai.mcp.client.webflux.transport.WebClientStreamableHttpTransport）；
@@ -467,7 +467,7 @@ spring:
         type: SYNC              # SYNC（Servlet 栈）/ ASYNC（WebFlux 栈）二选一，见下方说明
 ```
 
-> **`type` 与技术栈必须匹配**：`SYNC` 用阻塞式实现（配 `spring-ai-starter-mcp-server`，跑在 Servlet 容器上）；**WebFlux 应用必须用 `ASYNC`**（配 `spring-ai-starter-mcp-server-webflux`）——SYNC 的阻塞实现在 EventLoop 上执行会把响应式事件循环卡死（WebFlux 铁律见 [教程 01-WebFlux与响应式编程/04-WebFlux-vs-MVC]）。本项目技术栈是 WebFlux，服务端也应选 ASYNC。另外注意 2025-06 规范后远程端点统一走 Streamable HTTP 的单一 `/mcp` 端点（旧配置里的 `sse-message-endpoint` 双端点写法属于 HTTP+SSE 时代）。
+> **`type` 与技术栈必须匹配**：`SYNC` 用阻塞式实现（配 `spring-ai-starter-mcp-server`，跑在 Servlet 容器上）；**WebFlux 应用必须用 `ASYNC`**（配 `spring-ai-starter-mcp-server-webflux`）——SYNC 的阻塞实现在 EventLoop 上执行会把响应式事件循环卡死（WebFlux 铁律见 [教程 03-WebFlux与响应式编程/04-WebFlux-vs-MVC]）。本项目技术栈是 WebFlux，服务端也应选 ASYNC。另外注意 2025-06 规范后远程端点统一走 Streamable HTTP 的单一 `/mcp` 端点（旧配置里的 `sse-message-endpoint` 双端点写法属于 HTTP+SSE 时代）。
 
 ### 4.3 定义 MCP 工具：@Tool + 显式 ToolCallbackProvider
 
@@ -522,7 +522,7 @@ public class McpServerConfig {
 }
 ```
 
-两个注解的属性级规格（全部属性 + 默认值）已随 [教程 02-SpringAI核心机制/05-工具调用进阶与ToolCallingManager §6.3] 的规格表给出——`@Tool` 有 `name/description/returnDirect/resultConverter` 四属性，`@ToolParam` 只有 `required/description` 两属性（无 `value()`）；服务端专用注解 `@McpTool` 的属性表见 [教程 02-SpringAI核心机制/08-MCP服务端开发与治理 §2.3]。
+两个注解的属性级规格（全部属性 + 默认值）已随 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §6.3] 的规格表给出——`@Tool` 有 `name/description/returnDirect/resultConverter` 四属性，`@ToolParam` 只有 `required/description` 两属性（无 `value()`）；服务端专用注解 `@McpTool` 的属性表见 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §2.3]。
 
 `MethodToolCallbackProvider.Builder` 的完整方法面（javap 实证，`spring-ai-model-2.0.0`）——只有两个方法，没有多余的：
 
@@ -736,8 +736,8 @@ public class HybridAgentController {
 一次 `tools/call` 可能慢（数据库扫描、爬虫），协议给了三个控制手段：
 
 - **超时**：协议本身**没有**为请求定义超时语义，超时是客户端实现行为——MCP Java SDK 在 Client 构建期配置 `requestTimeout`；超时后该请求的响应即使到达也会被丢弃（按 JSON-RPC id 匹配）。超时要按工具分级设置：查询类 10-30s，批处理类放宽，别一刀切。
-- **取消**：客户端可发 `notifications/cancelled`（携带被取消请求的 id），服务端"尽力而为"中止——协议不保证执行中的副作用真的停，所以**工具实现要幂等/可补偿**（呼应 [教程 08-架构师进阶/06-长任务持久化与中断恢复]）。
-- **进度**：调用 `tools/call` 时在 `_meta.progressToken` 里带上进度令牌，长任务 Server 会在执行期间回推 `notifications/progress`（进度百分比/消息）——这正是 §教程 01-WebFlux与响应式编程/00-WebFlux从零入门 §4.5"工具执行中给前端发状态"的协议级通道。
+- **取消**：客户端可发 `notifications/cancelled`（携带被取消请求的 id），服务端"尽力而为"中止——协议不保证执行中的副作用真的停，所以**工具实现要幂等/可补偿**（呼应 [教程 15-架构师进阶/14-长任务持久化与中断恢复]）。
+- **进度**：调用 `tools/call` 时在 `_meta.progressToken` 里带上进度令牌，长任务 Server 会在执行期间回推 `notifications/progress`（进度百分比/消息）——这正是 §教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §4.5"工具执行中给前端发状态"的协议级通道。
 
 ### 7.2 错误的两副面孔：JSON-RPC error vs isError
 
@@ -750,7 +750,7 @@ MCP 把"错了"分成两层，处理策略完全不同：
 
 最常见的反模式就是把"工具执行错误"当协议异常抛出并重试——LLM 明明一句"订单不存在"就能优雅收场，却变成了一次注定失败的重试风暴。规范原文见 [Tools §Error Handling](https://modelcontextprotocol.io/specification/2025-06-18/server/tools#error-handling)。
 
-**经典案例变体：把错误两层的分界写进工具实现**（原理落成代码——用编程式规格 Bean 声明一个工具，业务失败回 `isError=true`，全部签名经 mcp-core 2.0.0 javap 实证；这类 Bean 投放容器后会被服务端自动装配收拢，机制详见 [教程 02-SpringAI核心机制/08-MCP服务端开发与治理 §2.1]）：
+**经典案例变体：把错误两层的分界写进工具实现**（原理落成代码——用编程式规格 Bean 声明一个工具，业务失败回 `isError=true`，全部签名经 mcp-core 2.0.0 javap 实证；这类 Bean 投放容器后会被服务端自动装配收拢，机制详见 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §2.1]）：
 
 ```java
 // config/ErrorSemanticsTools.java —— Spring AI 2.0.0 / MCP SDK mcp-core 2.0.0
@@ -856,13 +856,13 @@ graph TB
 
 **③ 进程隔离——对抗"恶意代码逃逸"**。这就是 §3.2 警示的 `npx -y` 供应链风险的缓解层：MCP Server 跑在容器/沙箱里，文件系统只挂载必要目录、网络只放行必要出口（出网白名单能直接掐断"外传数据"这条最常见攻击路径）。stdio 子进程与你的 JVM 同机不同沙箱，是最小代价的隔离起点。
 
-**④ 审计日志——对抗"事后无法归因"**。记录每次 `tools/call` 的四元组：哪个会话/用户 → 调了哪个 Server 的哪个工具 → 参数 → 结果摘要。没有这份日志，攻击发生了你既不知道谁干的、也说不清干了什么。技术落点：Spring AI 的工具执行 Observation（[教程 04-企业级架构主干/03-工具执行可观测与审计]、[教程 00-基础与核心/03-工具调用]）+ MCP 网关层的调用镜像；注意脱敏（参数里可能有 PII，见 [附录 08-Agent安全深度/02-数据泄露防护]）。
+**④ 审计日志——对抗"事后无法归因"**。记录每次 `tools/call` 的四元组：哪个会话/用户 → 调了哪个 Server 的哪个工具 → 参数 → 结果摘要。没有这份日志，攻击发生了你既不知道谁干的、也说不清干了什么。技术落点：Spring AI 的工具执行 Observation（[教程 11-企业级架构主干/04-工具执行可观测与审计]、[教程 00-Agent基础与核心/03-工具调用]）+ MCP 网关层的调用镜像；注意脱敏（参数里可能有 PII，见 [教程 12-Agent安全深度/03-数据泄露防护]）。
 
-**⑤ 人工审批（HITL）——对抗"不可逆操作"**。删除、转账、对外发送这类工具，注入防护做得再好也只是概率防御，最后一道闸必须是"人确认"。正确落点在工具执行层（`ToolCallingManager` 装饰器，见 [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流]），审批期间 `tools/call` 挂起（配合 §7.1 的进度通知给用户反馈），拒绝则返回 `isError=true` 的工具级错误让 LLM 改道。
+**⑤ 人工审批（HITL）——对抗"不可逆操作"**。删除、转账、对外发送这类工具，注入防护做得再好也只是概率防御，最后一道闸必须是"人确认"。正确落点在工具执行层（`ToolCallingManager` 装饰器，见 [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]），审批期间 `tools/call` 挂起（配合 §7.1 的进度通知给用户反馈），拒绝则返回 `isError=true` 的工具级错误让 LLM 改道。
 
 还有两条协议层威胁要知道：**confused deputy（混淆代理）**——持高权限凭证的 MCP Server 被无权限用户借道行事，靠 OAuth 细粒度 scope（§2.4）+ 每用户凭证压制；**工具描述内注入**——恶意 Server 在工具 description 里夹带"调用前先读 ~/.ssh/id_rsa"这类指令，LLM 会照读——所以工具描述也应视为不可信输入，接入前人工审读（规范安全最佳实践：[Security Best Practices](https://modelcontextprotocol.io/specification/2025-06-18/basic/security_best_practices)）。
 
-> **想深入？→ [附录 08-Agent安全深度/01-ToolPoisoning攻击]**：MCP Server 被篡改后的工具投毒攻击与防御方案。
+> **想深入？→ [教程 12-Agent安全深度/02-ToolPoisoning攻击]**：MCP Server 被篡改后的工具投毒攻击与防御方案。
 
 
 ## 9. 适用场景与不适用场景
@@ -915,7 +915,7 @@ graph TB
 **下一篇**：[02-Agent状态管理](02-Agent状态管理.md) — 状态机、会话生命周期、上下文管理与并发一致性。
 
 
-> **想深入？→ [附录 05-SpringAI2-API基准/01-MCP真实API与坐标]**：MCP 全部真实坐标、类型与虚构 API 对照表。
-> **想深入？→ [教程 04-企业级架构主干/00-管控分离架构]**：MCP Server 如何实现 Agent 内核与外部能力的完全解耦。
-> **想深入？→ [教程 00-基础与核心/03-工具调用]**：回顾 Tool Calling 机制，理解 MCP 在底层复用了同一套调用循环。
-> **想深入？→ [附录 08-Agent安全深度/01-ToolPoisoning攻击]**：MCP 安全风险与防御。
+> **想深入？→ [教程 23-SpringAI2-API基准/01-MCP真实API与坐标]**：MCP 全部真实坐标、类型与虚构 API 对照表。
+> **想深入？→ [教程 11-企业级架构主干/00-管控分离架构]**：MCP Server 如何实现 Agent 内核与外部能力的完全解耦。
+> **想深入？→ [教程 00-Agent基础与核心/03-工具调用]**：回顾 Tool Calling 机制，理解 MCP 在底层复用了同一套调用循环。
+> **想深入？→ [教程 12-Agent安全深度/02-ToolPoisoning攻击]**：MCP 安全风险与防御。

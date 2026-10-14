@@ -6,7 +6,7 @@
 >
 > **路线预告**（步骤 = 产出 + 验证出口）：步骤 1 审批单与待办出口 → `GET /demo06/approvals` 看到空列表；步骤 2 终审工具裸奔 → curl 看到危险动作**无人签字直接执行**；步骤 3 装闸门 → 同一 curl 变成挂起；步骤 4 审批决定 → 拒绝封死 / 批准放行双线闭环；步骤 5 挂起超时 → 单消失 + 新单重发起。
 >
-> 「遇到阻塞？→ [教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 全篇]、[教程 08-架构师进阶/06-长任务持久化与中断恢复 §Checkpoint]；工具与装饰器 API 以 [附录 05-SpringAI2-API基准/02-Tool与Observation真实API] 为准（本地 jar javap 实证）」
+> 「遇到阻塞？→ [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 全篇]、[教程 15-架构师进阶/14-长任务持久化与中断恢复 §Checkpoint]；工具与装饰器 API 以 [教程 23-SpringAI2-API基准/02-Tool与Observation真实API] 为准（本地 jar javap 实证）」
 
 
 ## 1. 为什么 v3 要给终审装一道闸门
@@ -341,7 +341,7 @@ flowchart TB
 - **危险工具清单集中一处**——`Set<String> DANGEROUS_TOOLS` 是这个系统"哪些动作需要签字"的唯一真相源，新增危险工具只改这一行。
 
 **③ 为什么不选其他方式**：
-- **Advisor 层为什么不选**：Advisor 环绕的是**整个 `ChatClient` 调用边界**（上图的虚线大框），它看到的是"一次完整的 prompt → 最终响应"，而工具执行发生在 ChatModel 内部循环里——**`ChatResponse` 里带着工具调用意图的那一刻，Advisor 根本没有回调点**。早期方案试图在 Advisor 里检查 `toolCalls` 并挂起，机制上不成立（[教程 03-React前端与AgenticUI/04-流式工具调用与事件协议 §4.1] 的结论，本篇是该结论的完整落地）。
+- **Advisor 层为什么不选**：Advisor 环绕的是**整个 `ChatClient` 调用边界**（上图的虚线大框），它看到的是"一次完整的 prompt → 最终响应"，而工具执行发生在 ChatModel 内部循环里——**`ChatResponse` 里带着工具调用意图的那一刻，Advisor 根本没有回调点**。早期方案试图在 Advisor 里检查 `toolCalls` 并挂起，机制上不成立（[教程 10-React前端与AgenticUI/04-流式工具调用与事件协议 §4.1] 的结论，本篇是该结论的完整落地）。
 - **提示词/标注为什么不选**：那是 §1 的"标签不是闸门"——约束的是模型和读它的人，约束不了"提交"这个动作。
 - **`ToolCallback` 包装层为什么不选**：它同属正确落点（HITL 不该放 Advisor），但它**以单个工具为粒度**——要为每个危险工具逐一包一层，且包装层里拿不到整轮的 `Prompt` 与会话历史，做"封死时回填自定义工具结果、让 Agent 继续把话说圆"要绕一大圈。本篇选装饰器：**在整轮粒度上一次收口**，`executeToolCalls(Prompt, ChatResponse)` 手里正好有 `Prompt`（会话历史）与 `ChatResponse`（工具意图），封死路径回填工具结果、挂起路径抛异常，都自然。
 
@@ -353,7 +353,7 @@ flowchart TB
 | `executeToolCalls` | `ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse chatResponse)` | 一次工具执行的完整结果（会话历史 + 是否直接返回） | **拦截点**。第二个参数是 `ChatResponse` 而非工具清单——意图要从 `chatResponse.getResults()` 的 `Generation` 里取（`generation.getOutput().getToolCalls()`） |
 | 静态工厂 | `static DefaultToolCallingManager.Builder builder()` | 默认实现的构建器 | 链式：`observationRegistry(...)` / `toolCallbackResolver(...)` / `toolExecutionExceptionProcessor(...)` → `build()` |
 
-`ToolDefinition` 在 `org.springframework.ai.tool.definition`；`ToolExecutionResult` 是接口，两个方法 `conversationHistory()` 与 `returnDirect()`，静态 `builder()` 返回 `DefaultToolExecutionResult.Builder`（`conversationHistory(List⟨Message⟩)` / `returnDirect(boolean)` / `build()`）；`AssistantMessage.ToolCall` 是 record，四个分量 `id/type/name/arguments`；`ToolResponseMessage.ToolResponse` 也是 record，三分量 `id/name/responseData`。以上全部经 `javap` 实证（[附录 05-SpringAI2-API基准/02-Tool与Observation真实API]）。
+`ToolDefinition` 在 `org.springframework.ai.tool.definition`；`ToolExecutionResult` 是接口，两个方法 `conversationHistory()` 与 `returnDirect()`，静态 `builder()` 返回 `DefaultToolExecutionResult.Builder`（`conversationHistory(List⟨Message⟩)` / `returnDirect(boolean)` / `build()`）；`AssistantMessage.ToolCall` 是 record，四个分量 `id/type/name/arguments`；`ToolResponseMessage.ToolResponse` 也是 record，三分量 `id/name/responseData`。以上全部经 `javap` 实证（[教程 23-SpringAI2-API基准/02-Tool与Observation真实API]）。
 
 **装饰器怎么"接管"工具循环（装配链实证，2.0.0 sources jar）**：本篇步骤 3 声明的装饰器 Bean 能全局生效，靠的是自动配置的两处让位——
 
@@ -377,7 +377,7 @@ stateDiagram-v2
 
 **失败安全（ADR-110）**：EXPIRED **不自动通过、不自动拒绝**——过期单退回信贷员，模型再提交时装饰器放行它重新挂起（生成**新 approvalId 的新单**，旧单留档）。注意 EXPIRED 分支**不能**回"已存在的 approvalId"——那会把过期申请永久死锁，这是本状态机与常见误写的分界点。为什么不自动通过？自动通过踩合规红线（审贷分离）；为什么不自动拒绝？自动拒绝对客户不公平，且申请人没机会补充材料。
 
-**超时升级**（[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 §6 超时升级机制]）：生产态 PENDING 超 24h 升级通知审批主管、超 72h 置 EXPIRED（§7）；学习态用可配置 TTL + 惰性过期（步骤 5）。
+**超时升级**（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §6 超时升级机制]）：生产态 PENDING 超 24h 升级通知审批主管、超 72h 置 EXPIRED（§7）；学习态用可配置 TTL + 惰性过期（步骤 5）。
 
 **一问自查**：为什么"拦截点选 ToolCallingManager"能一句话说服同事，而"在 Advisor 里检查 toolCalls"不能？（答不上 → 回看 §2.1：Advisor 环绕整个 ChatClient 调用边界，工具执行在 ChatModel 内部循环里，Advisor 在"意图返回后、执行前"没有回调点。）
 
@@ -1722,9 +1722,9 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
        <scope>runtime</scope>
    </dependency>
    ```
-   表结构按 `ApprovalRecord` 九字段平移（approval_id 主键 + application_id 索引），惰性过期改为查询条件过滤 + 定时清理。挂起恢复还需**完整对话上下文快照**——注意 Spring AI 的 `Message` 对象不可直接 JSON 序列化（无 property-based Creator，读回即失败），须存 Map 形态（type/content/metadata）再按 `MessageType` 重建（范式见 [附录 05-SpringAI2-API基准/00-Advisor与ChatMemory §2.3]）。
+   表结构按 `ApprovalRecord` 九字段平移（approval_id 主键 + application_id 索引），惰性过期改为查询条件过滤 + 定时清理。挂起恢复还需**完整对话上下文快照**——注意 Spring AI 的 `Message` 对象不可直接 JSON 序列化（无 property-based Creator，读回即失败），须存 Map 形态（type/content/metadata）再按 `MessageType` 重建（范式见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §2.3]）。
 2. **真正执行器**：APPROVED 放行后由 `ApprovalExecutor` 经 WebClient 调核心信贷系统完成真实提交（学习态的"放行=工具方法体返回示意回执"升级为"放行=外部系统真实入账"），回执替换 `ApprovalReceipt` 的示意值；此时方法体调用须包 `Mono.fromCallable(...).subscribeOn(boundedElastic)`（WebClient 非阻塞可留在 EventLoop，但 JDBC 等阻塞 IO 不行）。
-3. **超时升级扫描**：惰性过期升级为 `@Scheduled` 扫描（需 `@EnableScheduling`）——PENDING 超 24h 升级通知审批主管、超 72h 置 EXPIRED（[教程 04-企业级架构主干/08-Human-in-the-Loop与审批流 §6 超时升级机制]）；生产换分布式调度或消息延迟队列。
+3. **超时升级扫描**：惰性过期升级为 `@Scheduled` 扫描（需 `@EnableScheduling`）——PENDING 超 24h 升级通知审批主管、超 72h 置 EXPIRED（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §6 超时升级机制]）；生产换分布式调度或消息延迟队列。
 4. **阻塞桥接**：`ApprovalController` 的查询/决定端点在 JDBC 实现后必须包 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`（学习态内存实现纯 CPU 可直接返回）。
 
 ## 8. v3 的痛点

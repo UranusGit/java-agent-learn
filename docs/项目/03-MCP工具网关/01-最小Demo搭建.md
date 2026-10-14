@@ -6,7 +6,7 @@
 >
 > **读者画像**：已了解 MCP 协议基础概念、准备动手写代码的开发者。
 >
-> 「遇到阻塞？→ [教程 02-SpringAI核心机制/07-MCP协议]（MCP 协议与 starter 配置）、[教程 00-基础与核心/03-工具调用]（工具调用底层循环）、[教程 00-基础与核心/01-Spring-AI框架入门]（工程骨架）；API 真实性以 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标] 为准」
+> 「遇到阻塞？→ [教程 05-SpringAI核心机制/10-MCP协议]（MCP 协议与 starter 配置）、[教程 00-Agent基础与核心/03-工具调用]（工具调用底层循环）、[教程 00-Agent基础与核心/01-Spring-AI框架入门]（工程骨架）；API 真实性以 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标] 为准」
 
 
 ## 1. 四问（首迭代豁免）
@@ -203,7 +203,7 @@ sequenceDiagram
     Note over SDK: McpSyncClient Bean 就绪（此时尚未拉取工具清单）
 ```
 
-> **MCP 客户端配置详解** → [教程 02-SpringAI核心机制/07-MCP协议]：stdio 与 Streamable HTTP 两种传输的选择策略、`mcp-servers.json` 完整格式。
+> **MCP 客户端配置详解** → [教程 05-SpringAI核心机制/10-MCP协议]：stdio 与 Streamable HTTP 两种传输的选择策略、`mcp-servers.json` 完整格式。
 
 
 ### 步骤 2：工具发现（注册中心 + 就绪触发）
@@ -721,6 +721,6 @@ done
 2. **工具发现**：`ToolRegistry` 把 `listTools()`（返回 `ListToolsResult` 解包）缓存为 `ToolInfo` record；`GatewayInitializer` 挂 `ApplicationReadyEvent` 触发，启动日志可验证。
 3. **HTTP 出口**：`ToolGatewayController` 暴露 `/demo03/tools`（清单/search/call 三个端点），最薄壳转发。
 4. **调用闭环**：`callTool(new CallToolRequest(name, args))` 真实签名 + `CallToolResult`/`TextContent` 解包；阻塞调用经 `Schedulers.boundedElastic()` 挪出 EventLoop（WebFlux 铁律）；失败路径结构化返回 error+fix。
-5. **API 真实性**：全部按 [附录 05-SpringAI2-API基准/01-MCP真实API与坐标] 与本地 jar javap 实证书写——客户端是 MCP SDK 的 `McpSyncClient`（`io.modelcontextprotocol.client`），嵌套类型在 `io.modelcontextprotocol.spec.McpSchema`，`inputSchema()` 为 `Map`（ADR 03-04 修订），无虚构的 `callTool(String, Map)` 裸签名。
+5. **API 真实性**：全部按 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标] 与本地 jar javap 实证书写——客户端是 MCP SDK 的 `McpSyncClient`（`io.modelcontextprotocol.client`），嵌套类型在 `io.modelcontextprotocol.spec.McpSchema`，`inputSchema()` 为 `Map`（ADR 03-04 修订），无虚构的 `callTool(String, Map)` 裸签名。
 
 **一句话核对**：总结五点分别对应步骤 1/2/3/4 与附录 05-01 基准，无新增结论。

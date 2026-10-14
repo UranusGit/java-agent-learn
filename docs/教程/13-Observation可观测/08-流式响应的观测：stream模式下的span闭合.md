@@ -1,8 +1,8 @@
 # 08 流式响应的观测：stream() 模式下的 span 闭合与部分结果
 
-> **定位**：真实工业 Agent 的前端几乎都是流式的（打字机效果，呼应 [教程 02-SpringAI核心机制/06-SSE流式通信]）。流式给观测带来三个新问题：**span 何时闭合？中断了怎么办？事件流和内容流怎么并行推送？** 这一关把巡检 Agent 升级为 `.stream()`，让观测体系跟上流式时代。
+> **定位**：真实工业 Agent 的前端几乎都是流式的（打字机效果，呼应 [教程 05-SpringAI核心机制/08-SSE流式通信]）。流式给观测带来三个新问题：**span 何时闭合？中断了怎么办？事件流和内容流怎么并行推送？** 这一关把巡检 Agent 升级为 `.stream()`，让观测体系跟上流式时代。
 >
-> **前置阅读**：[教程 05-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]~[05-前端展示：SSE推送观测时间线]。
+> **前置阅读**：[教程 13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台]~[05-前端展示：SSE推送观测时间线]。
 
 
 ## 8.1 流式观测与同步观测的差异
@@ -134,9 +134,9 @@ public class ChatController {
 
 WebFlux 铁律场景：客户端断开 → 上游取消 → Flux 终止。上面 `chatStream` 里的 `doOnCancel`/`doOnError` 就是观测的正确姿势——**记录中断本身**，而不是假装没发生。三个设计说明：
 
-1. `doOnCancel`/`doOnError` 是 Reactor 的生命周期钩子（[教程 08-架构师进阶/08-响应式错误处理]），在此处埋"中断 span"最贴切——它标记的是**流的死亡方式**，业务上区分"用户主动取消"（cancel）与"系统异常"（error）。
+1. `doOnCancel`/`doOnError` 是 Reactor 的生命周期钩子（[教程 15-架构师进阶/16-响应式错误处理]），在此处埋"中断 span"最贴切——它标记的是**流的死亡方式**，业务上区分"用户主动取消"（cancel）与"系统异常"（error）。
 2. `stream.req` 用高基数——它是流水号，只进 trace/事件流。
-3. **部分结果的价值**：中断前已生成的 token 前端已经看到了，但 ChatModel span 的 stop 可能拿不到完整 completion。工业落地的思路：前端把已收到的 delta 上报回服务端存"部分结果"（断点续看的基础，[教程 04-企业级架构主干/04-多页面流式响应与会话管理]），观测侧记录中断原因即可，两者在审计层用 traceId 拼回完整现场。
+3. **部分结果的价值**：中断前已生成的 token 前端已经看到了，但 ChatModel span 的 stop 可能拿不到完整 completion。工业落地的思路：前端把已收到的 delta 上报回服务端存"部分结果"（断点续看的基础，[教程 11-企业级架构主干/05-多页面流式响应与会话管理]），观测侧记录中断原因即可，两者在审计层用 traceId 拼回完整现场。
 
 ## 8.4 事件流与内容流的并轨（前端时间线升级）
 
@@ -152,7 +152,7 @@ graph LR
     O -->|EventSource B| F
 ```
 
-前端体验：打字机逐字输出的同时，右侧时间线依次点亮 `CHAT_CLIENT → LLM → TOOL → LLM`——**用户第一次"看见 Agent 思考"**。这也是 Agentic UI 的核心手法之一（[教程 03-React前端与AgenticUI/03-Agentic-UI设计]）。
+前端体验：打字机逐字输出的同时，右侧时间线依次点亮 `CHAT_CLIENT → LLM → TOOL → LLM`——**用户第一次"看见 Agent 思考"**。这也是 Agentic UI 的核心手法之一（[教程 10-React前端与AgenticUI/03-Agentic-UI设计]）。
 
 ## 8.5 Postman 测试
 
@@ -171,7 +171,7 @@ graph LR
 - `doOnCancel`/`doOnError` 是中断观测的正确挂点；cancel ≠ error，业务含义不同；
 - 埋点从 call 换 stream，Handler/Convention/Filter 零改动——架构红利的直接验证。
 
-**下一关**：Advisor 链与 RAG 检索的观测。→ [教程 05-Observation可观测/09-Advisor与RAG观测：检索质量可观测]
+**下一关**：Advisor 链与 RAG 检索的观测。→ [教程 13-Observation可观测/09-Advisor与RAG观测：检索质量可观测]
 
 ## 8.7 适用场景与不适用场景
 
@@ -211,4 +211,4 @@ graph LR
 4. cancel 与 error 在业务语义、事件流表现上各有什么不同？混记为什么会污染错误告警？
 5. `error(e)` 为什么必须是实例方法链上调用——异常是从哪条路径到达 Handler 的 `onError` 的？
 
-**下一篇**：[教程 05-Observation可观测/09-Advisor与RAG观测：检索质量可观测]——把 Advisor 链与向量检索纳入观测面。
+**下一篇**：[教程 13-Observation可观测/09-Advisor与RAG观测：检索质量可观测]——把 Advisor 链与向量检索纳入观测面。

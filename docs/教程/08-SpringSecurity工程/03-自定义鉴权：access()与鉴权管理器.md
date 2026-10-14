@@ -1,4 +1,4 @@
-# 附录 26：Spring Security 工程 — 04-自定义鉴权：access()与鉴权管理器
+# 教程 08-SpringSecurity工程：Spring Security 工程 — 04-自定义鉴权：access()与鉴权管理器
 
 > **定位**：第三篇的 `hasRole` / `hasAuthority` / `hasIpAddress` 都是**框架预设好的判断**。这一篇讲**当预设不够用时怎么办**——`access()` 方法 + 自定义 `ReactiveAuthorizationManager`。这是整个 Spring Security 授权体系里**最灵活也最容易踩坑**的一环（因为很多网上文章的写法在这个版本上**编译不过**）。
 >
@@ -922,9 +922,9 @@ Mono.deferContextual(ctx -> {
 
 ## 延伸阅读
 
-> **遇到阻塞？→ [附录 26/10-安全审计与攻击面]**：本篇 §2.2 提到"真实项目里应该打日志"，10 篇讲完整的审计字段设计与攻击面。
+> **遇到阻塞？→ [教程 08-SpringSecurity工程/10-安全审计与攻击面]**：本篇 §2.2 提到"真实项目里应该打日志"，10 篇讲完整的审计字段设计与攻击面。
 >
-> **想深入？→ [附录 25-Reactor执行模型与响应式实操]**：`.cache()`、冷热 `Mono`、`flatMap` 的顺序语义——本篇 §3.1 那两个坑的底层机制。
+> **想深入？→ [教程 04-Reactor响应式实操]**：`.cache()`、冷热 `Mono`、`flatMap` 的顺序语义——本篇 §3.1 那两个坑的底层机制。
 
 ## 变更史
 

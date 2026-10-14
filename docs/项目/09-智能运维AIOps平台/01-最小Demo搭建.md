@@ -4,7 +4,7 @@
 >
 > **本篇组织 = 步骤流**：4 个步骤，每步一小段代码（每块 ≤50 行）+ `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**；所有类只在被使用的步骤出现——台账（步骤 3）与事件总线（步骤 4）互不提前。
 >
-> 「遇到阻塞？→ [教程 08-架构师进阶/08-响应式错误处理 §事件流]、[教程 01-WebFlux与响应式编程/01-Reactor核心 §6]、[教程 02-SpringAI核心机制/06-SSE流式通信]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 15-架构师进阶/16-响应式错误处理 §事件流]、[教程 03-WebFlux与响应式编程/01-Reactor核心 §6]、[教程 05-SpringAI核心机制/08-SSE流式通信]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 为什么最小 Demo 是"告警接入"而不是直接做降噪
@@ -676,7 +676,7 @@ grep "ALERT|consume" 应用日志
 
 - 表结构：`alert_audit(alert_id VARCHAR(64) PRIMARY KEY, fingerprint VARCHAR(64), severity VARCHAR(16), alert_name VARCHAR(128), status VARCHAR(16), labels_json JSONB, annotations JSONB, started_at BIGINT, ingested_at BIGINT)` + `(ingested_at)` 索引
 - 幂等语义映射：内存 `putIfAbsent` ↔ SQL `ON CONFLICT (alert_id) DO NOTHING`
-- `JdbcClient` 是阻塞 JDBC，WebFlux 中必须 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` 桥接（[教程 08-架构师进阶/08-响应式错误处理 §6]）
+- `JdbcClient` 是阻塞 JDBC，WebFlux 中必须 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` 桥接（[教程 15-架构师进阶/16-响应式错误处理 §6]）
 
 **③ 真实数据源接入**：Prometheus 拉取通道（webhook 之外的第二个接入源）在生产态由定时拉取 + `PrometheusClient` 承载（v3 篇 rca/client/ 落位）；本篇双通道汇入同一归一化器的架构位已留好（§3 图）。
 

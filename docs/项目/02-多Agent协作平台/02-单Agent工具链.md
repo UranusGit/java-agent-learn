@@ -6,9 +6,9 @@
 
 > **前置阅读**：[01-最小Demo搭建](01-最小Demo搭建.md)。
 
-> **关联教程**：[教程 00-基础与核心/03-工具调用](../../教程/00-基础与核心/03-工具调用.md)、[教程 02-SpringAI核心机制/02-Agent状态管理](../../教程/02-SpringAI核心机制/02-Agent状态管理.md)。
+> **关联教程**：[教程 00-Agent基础与核心/03-工具调用](../../教程/00-Agent基础与核心/03-工具调用.md)、[教程 05-SpringAI核心机制/04-Agent状态管理](../../教程/05-SpringAI核心机制/04-Agent状态管理.md)。
 
-> **API 真实性**：`@Tool`/`@ToolParam`（无 `value()` 属性）；工具拦截用 `ToolCallingManager` 装饰器（附录 05-02 §1.3，AOP 拦 `@Tool` 反射调用无效）；装饰器 delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean（`DefaultToolCallingManager` 构造器三参数全 `Assert.notNull`，字节码实证，自建空 Builder 会启动失败）。API 真实性以 [附录 05-SpringAI2-API基准] 为准。
+> **API 真实性**：`@Tool`/`@ToolParam`（无 `value()` 属性）；工具拦截用 `ToolCallingManager` 装饰器（附录 05-02 §1.3，AOP 拦 `@Tool` 反射调用无效）；装饰器 delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean（`DefaultToolCallingManager` 构造器三参数全 `Assert.notNull`，字节码实证，自建空 Builder 会启动失败）。API 真实性以 [教程 23-SpringAI2-API基准] 为准。
 
 
 ## 1. 四问
@@ -85,7 +85,7 @@ sequenceDiagram
 2. **工具执行**：Spring AI 框架自动拦截 `tool_call`，反射执行对应的 Java 方法（经 `ToolCallingManager`——这是唯一稳定的拦截点，步骤 5 的观测装饰器就落在它身上）
 3. **第二轮**：将工具结果喂给 LLM，LLM 基于结果生成自然语言回复
 
-> 「遇到阻塞？→ [教程 00-基础与核心/03-工具调用](../../教程/00-基础与核心/03-工具调用.md)」
+> 「遇到阻塞？→ [教程 00-Agent基础与核心/03-工具调用](../../教程/00-Agent基础与核心/03-工具调用.md)」
 
 ### 3.2 前篇终态核对（01 篇已建立的类）
 
@@ -424,7 +424,7 @@ curl -s -N -X POST http://localhost:8081/demo02/agents/general-assistant/chat/st
 
 ### 步骤 3：会话状态与对话三步链路
 
-**为什么**（三问）：① 没有状态，每轮对话都是失忆重启——"那上海呢？"的"那"无处可指。多 Agent 平台里状态更关键：Agent 间委派任务要传递上下文。② 01 篇步 4 的 `SessionStateStore` 只是最小存取，这一步把它升级为**承载对话消息的会话模型**，并把存取动作接进对话链路——**三步链路**：追加 user 消息 → 执行 Agent → 持久化完整 assistant 回复。③ 为什么自定义 `SessionMessage`/`AgentSession` 而不用 Spring AI 的 `Message`：框架的 Message 字段 `private final` 且无 Jackson Creator，直接序列化会在读回时失败（[附录 05-SpringAI2-API基准/00-Advisor与ChatMemory §2.3] 的 round-trip 教训）；自定义 record 让存储模型与框架模型解耦，生产态换 Redis 也改不到对话链路。为了"持久化完整回复"，流要 `collectList()` 收全再写回，然后 `flatMapMany` 重新展开——**前端看到的仍是逐 token 流式**。
+**为什么**（三问）：① 没有状态，每轮对话都是失忆重启——"那上海呢？"的"那"无处可指。多 Agent 平台里状态更关键：Agent 间委派任务要传递上下文。② 01 篇步 4 的 `SessionStateStore` 只是最小存取，这一步把它升级为**承载对话消息的会话模型**，并把存取动作接进对话链路——**三步链路**：追加 user 消息 → 执行 Agent → 持久化完整 assistant 回复。③ 为什么自定义 `SessionMessage`/`AgentSession` 而不用 Spring AI 的 `Message`：框架的 Message 字段 `private final` 且无 Jackson Creator，直接序列化会在读回时失败（[教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §2.3] 的 round-trip 教训）；自定义 record 让存储模型与框架模型解耦，生产态换 Redis 也改不到对话链路。为了"持久化完整回复"，流要 `collectList()` 收全再写回，然后 `flatMapMany` 重新展开——**前端看到的仍是逐 token 流式**。
 
 `demo/demo02/model/SessionMessage.java`（**本篇新增**）：
 
@@ -782,7 +782,7 @@ curl -s http://localhost:8081/demo02/agents/general-assistant/sessions/s-win | g
 
 失败排查：第二轮仍答北京 → `messages(...)` 未注入（检查 `toSpringMessages` 映射与 `trim` 返回）；IndexOutOfBounds → `subList` 起点写错（应为 `size()-MAX`）；存储条数不足 → `appendMessage` 在 ③ 处漏调。
 
-> 「遇到阻塞？→ [教程 08-架构师进阶/00-上下文工程](../../教程/08-架构师进阶/00-上下文工程.md)」（Token 计数、摘要压缩等更高级策略见该篇）
+> 「遇到阻塞？→ [教程 15-架构师进阶/00-上下文工程](../../教程/15-架构师进阶/00-上下文工程.md)」（Token 计数、摘要压缩等更高级策略见该篇）
 
 
 ### 步骤 5：工具观测装饰器（ToolCallingManager）
@@ -1019,7 +1019,7 @@ curl -s -N -X POST "http://localhost:8081/demo02/agents/general-assistant/chat/s
 
 失败排查：`[TOOL_OBS]` 不出现 → `supportsContext` 返回 false（确认 import 的是 `org.springframework.ai.tool.observation.ToolCallingObservationContext`）或 `ToolAuditObservationConfig` 未被扫描；`durationMs=-1` → `onStart` 没被回调（钩子注册晚于观测开始，重启应用）。
 
-> 「遇到阻塞？→ [教程 04-企业级架构主干/03-工具执行可观测与审计](../../教程/04-企业级架构主干/03-工具执行可观测与审计.md)」
+> 「遇到阻塞？→ [教程 11-企业级架构主干/04-工具执行可观测与审计](../../教程/11-企业级架构主干/04-工具执行可观测与审计.md)」
 
 
 ## 5. 迭代一代码回顾
@@ -1048,7 +1048,7 @@ curl -s -N -X POST "http://localhost:8081/demo02/agents/general-assistant/chat/s
 
 ### ADR 002-06：会话状态学习态内存先行，生产态 Redis（蓝图见 §7）
 - **决策**：`AgentSession`/`SessionMessage` 自定义 record + 进程内 `ConcurrentHashMap`（学习态）；生产态 Redis String 存 JSON + TTL 24h + `ReactiveRedisTemplate` 全响应式（需在 pom.xml 添加依赖）
-- **取舍理由**：学习态先验证"三步链路 + 历史注入 + 窗口裁剪"的语义，不被基础设施绑架；自定义 record 避免与 Spring AI `Message` 类型耦合（该类型无 Jackson Creator，直接序列化读回会失败——[附录 05-SpringAI2-API基准/00-Advisor与ChatMemory §2.3]）；存储接口的读写形态已按"可平移到 Redis"设计（compute 原子读改写 ↔ Lua/事务），切换成本集中在 `SessionStateStore` 一个类
+- **取舍理由**：学习态先验证"三步链路 + 历史注入 + 窗口裁剪"的语义，不被基础设施绑架；自定义 record 避免与 Spring AI `Message` 类型耦合（该类型无 Jackson Creator，直接序列化读回会失败——[教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §2.3]）；存储接口的读写形态已按"可平移到 Redis"设计（compute 原子读改写 ↔ Lua/事务），切换成本集中在 `SessionStateStore` 一个类
 
 ## 7. 生产态升级：Redis 会话蓝图（学习态不落地）
 

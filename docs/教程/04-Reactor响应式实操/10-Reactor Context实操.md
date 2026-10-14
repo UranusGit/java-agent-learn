@@ -1,6 +1,6 @@
-# 附录 25：Reactor 执行模型与响应式实操 — 10-Reactor Context 实操
+# 教程 04-Reactor响应式实操：Reactor 执行模型与响应式实操 — 10-Reactor Context 实操
 
-> **定位**：订阅级隐式传参——ThreadLocal 在响应式世界里的正牌替代品。`contextWrite`（写入）与 `deferContextual`（读取）的最小闭环、**位置敏感实验**（写入只对上游可见，写在订阅端紧邻处才读得到）、跨线程传递对照（ThreadLocal 换线程即丢，Context 跟着订阅走）、多订阅者的 Context 隔离。这是 Spring AI Advisor 链、Security 上下文、traceId 传导的共同底座。**前置：[附录 25/00-总览与环境搭建]**；建议先读 [附录 25/01-创建与惰性求值]（组装 vs 订阅——Context 的方向感全靠它）、[附录 25/08-调度器与线程实操]（ThreadLocal 对照实验用了线程切换）。
+> **定位**：订阅级隐式传参——ThreadLocal 在响应式世界里的正牌替代品。`contextWrite`（写入）与 `deferContextual`（读取）的最小闭环、**位置敏感实验**（写入只对上游可见，写在订阅端紧邻处才读得到）、跨线程传递对照（ThreadLocal 换线程即丢，Context 跟着订阅走）、多订阅者的 Context 隔离。这是 Spring AI Advisor 链、Security 上下文、traceId 传导的共同底座。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**；建议先读 [教程 04-Reactor响应式实操/01-创建与惰性求值]（组装 vs 订阅——Context 的方向感全靠它）、[教程 04-Reactor响应式实操/08-调度器与线程实操]（ThreadLocal 对照实验用了线程切换）。
 >
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证；`contextWrite(ContextView)`/`contextWrite(Function)` 双重载、`deferContextual`、`transformDeferred`、`Context.put/delete`、`ContextView.get/getOrDefault/hasKey` 全部实证存在）+ Java 21；零外部依赖。
 > **demo 形态**：`src/test/java/test/test25/controller/Test10.java`，方法 `test01`-`test05`。
@@ -226,4 +226,4 @@ Context 的隔离粒度是**订阅**：同一根链组装一次，每个订阅�
 4. `ctx.get("key")` 在 key 不存在时会发生什么？两种防御性读法（默认值版 / Optional 版）的完整签名是？
 5. 同一根链两次订阅带出 admin/guest 两种身份——这说明 Context 的隔离粒度是什么？它与 09 篇 `cache()` 叠加时会发生什么？
 
-**延伸阅读（可选，非前置）**：Context 概念篇 → [教程 01-WebFlux与响应式编程/05-WebFlux进阶实战]；Advisor 链上的 Context 实战 → [附录 05/00-Advisor与ChatMemory]；traceId 全链路传导 → [教程 06-TraceId全链路追踪]系列。
+**延伸阅读（可选，非前置）**：Context 概念篇 → [教程 03-WebFlux与响应式编程/05-WebFlux进阶实战]；Advisor 链上的 Context 实战 → [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]；traceId 全链路传导 → [教程 14-TraceId全链路追踪]系列。

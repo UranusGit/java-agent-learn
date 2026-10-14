@@ -8,9 +8,9 @@
 >
 > **前置阅读**：[01-最小Demo搭建](01-最小Demo搭建.md)、[02-单Agent工具链](02-单Agent工具链.md)。
 >
-> **关联教程**：[教程 00-基础与核心/09-多Agent协作](../../教程/00-基础与核心/09-多Agent协作.md)、[教程 04-企业级架构主干/00-管控分离架构](../../教程/04-企业级架构主干/00-管控分离架构.md)、[教程 08-架构师进阶/02-Agent工作流编排](../../教程/08-架构师进阶/02-Agent工作流编排.md)。
+> **关联教程**：[教程 00-Agent基础与核心/09-多Agent协作](../../教程/00-Agent基础与核心/09-多Agent协作.md)、[教程 11-企业级架构主干/00-管控分离架构](../../教程/11-企业级架构主干/00-管控分离架构.md)、[教程 15-架构师进阶/09-Agent工作流编排](../../教程/15-架构师进阶/09-Agent工作流编排.md)。
 >
-> **API 真实性**：结构化输出用 `entity(Class)`（`CallResponseSpec.entity(Class<T>)` 真实重载，见 [附录 05-SpringAI2-API基准]）；Jackson 统一 **tools.jackson 3.x**（Boot 4.1 自动装配，`JsonProcessingException` 已删除，未受检异常为 `tools.jackson.core.JacksonException`）；事件流用 reactor `Sinks`；LLM 阻塞调用一律包 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`。存储/消息**学习态全内存**（`ConcurrentHashMap` + `Sinks` + 内存收件箱），Redis/PostgreSQL 是生产态蓝图（§7）。
+> **API 真实性**：结构化输出用 `entity(Class)`（`CallResponseSpec.entity(Class<T>)` 真实重载，见 [教程 23-SpringAI2-API基准]）；Jackson 统一 **tools.jackson 3.x**（Boot 4.1 自动装配，`JsonProcessingException` 已删除，未受检异常为 `tools.jackson.core.JacksonException`）；事件流用 reactor `Sinks`；LLM 阻塞调用一律包 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`。存储/消息**学习态全内存**（`ConcurrentHashMap` + `Sinks` + 内存收件箱），Redis/PostgreSQL 是生产态蓝图（§7）。
 
 
 ## 1. 四问
@@ -153,7 +153,7 @@ curl -s http://localhost:8081/demo02/agents
 
 失败排查：列表只有 1 个 → yaml 缩进错（`agent.definitions` 的列表项要两格缩进对齐）或 profile 未生效（启动日志端口不是 8081）。
 
-> 「遇到阻塞？→ [教程 00-基础与核心/09-多Agent协作](../../教程/00-基础与核心/09-多Agent协作.md)」
+> 「遇到阻塞？→ [教程 00-Agent基础与核心/09-多Agent协作](../../教程/00-Agent基础与核心/09-多Agent协作.md)」
 
 
 ### 步骤 2：DAG 数据模型与任务状态仓
@@ -586,7 +586,7 @@ curl -s http://localhost:8081/demo02/tasks/3f2c8a90-1d4b-4c2e-9f0a-7e5b6a8c9d01
 
 失败排查：500 且日志提示转换失败 → LLM 输出不符合 DagPlan 结构（确认 PARSE_PROMPT 与 `entity(DagPlan.class)` 原样照抄，格式指令由转换器注入，不要自己在 prompt 里补格式示例）；`requiredCapability` 出现列表外的标签 → `{capabilities}` 替换没生效。
 
-> 「遇到阻塞？→ [教程 00-基础与核心/02-ChatClient与对话模型](../../教程/00-基础与核心/02-ChatClient与对话模型.md)、[附录 05-SpringAI2-API基准]」
+> 「遇到阻塞？→ [教程 00-Agent基础与核心/02-ChatClient与对话模型](../../教程/00-Agent基础与核心/02-ChatClient与对话模型.md)、[教程 23-SpringAI2-API基准]」
 
 
 ### 步骤 4：Agent 间消息总线（进程内收件箱）
@@ -1138,7 +1138,7 @@ sequenceDiagram
     C-->>U: dag_created → node_started/node_completed 成对 → task_completed
 ```
 
-> 「遇到阻塞？→ [教程 08-架构师进阶/02-Agent工作流编排](../../教程/08-架构师进阶/02-Agent工作流编排.md)、[教程 08-架构师进阶/08-响应式错误处理](../../教程/08-架构师进阶/08-响应式错误处理.md)」
+> 「遇到阻塞？→ [教程 15-架构师进阶/09-Agent工作流编排](../../教程/15-架构师进阶/09-Agent工作流编排.md)、[教程 15-架构师进阶/16-响应式错误处理](../../教程/15-架构师进阶/16-响应式错误处理.md)」
 
 
 ### 步骤 6：SSE 全程事件流
@@ -1231,7 +1231,7 @@ data:{"dagId":"dag-2f8a1c6e","nodeId":null,"type":"TASK_COMPLETED","data":"all n
 
 失败排查：连上无输出 → taskId 打错（先 GET /demo02/tasks/{taskId} 确认存在）；事件只有 dag_created 后挂住 → 任务没在执行（重新提交一次再开流）。
 
-> 「遇到阻塞？→ [教程 02-SpringAI核心机制/06-SSE流式通信](../../教程/02-SpringAI核心机制/06-SSE流式通信.md)、[教程 01-WebFlux与响应式编程/03-Sinks详解](../../教程/01-WebFlux与响应式编程/03-Sinks详解.md)」
+> 「遇到阻塞？→ [教程 05-SpringAI核心机制/08-SSE流式通信](../../教程/05-SpringAI核心机制/08-SSE流式通信.md)、[教程 03-WebFlux与响应式编程/03-Sinks详解](../../教程/03-WebFlux与响应式编程/03-Sinks详解.md)」
 
 
 ### 步骤 7：并行加速实测（量化验收）
@@ -1281,7 +1281,7 @@ timeline
     t8s : node-2 日译完成 → task_completed（总耗时 ≈ 最长单节点）
 ```
 
-> 「遇到阻塞？→ [教程 01-WebFlux与响应式编程/06-线程模型与调度器](../../教程/01-WebFlux与响应式编程/06-线程模型与调度器.md)」
+> 「遇到阻塞？→ [教程 03-WebFlux与响应式编程/06-线程模型与调度器](../../教程/03-WebFlux与响应式编程/06-线程模型与调度器.md)」
 
 
 ## 5. 验收标准（对照 §2）
@@ -1305,9 +1305,9 @@ timeline
 1. **注册中心按能力检索是线性扫描**——`findByCapability` 遍历全部 Agent。3 个 Agent 无感；30 个、300 个时需要能力索引（§7 生产态升级 1）。
 2. **路由是"取第一个匹配"**——两个 Agent 具备同一能力时永远命中先注册者，不看负载与历史成功率（04 篇 `AgentRouter` 策略化）。
 3. **事件流按任务常驻内存**——`eventSinks` 每任务一个 replay Sink，事件不清理会缓慢膨胀；演示量级无感，长期运行需过期清理（§7 生产态升级 3）。
-4. **无重试**——节点失败直接 FAILED 收敛 `TASK_FAILED`，`maxRetries` 等策略字段都还没进模型（06 篇重试与降级、[教程 08-架构师进阶/06-长任务持久化与中断恢复](../../教程/08-架构师进阶/06-长任务持久化与中断恢复.md)）。
+4. **无重试**——节点失败直接 FAILED 收敛 `TASK_FAILED`，`maxRetries` 等策略字段都还没进模型（06 篇重试与降级、[教程 15-架构师进阶/14-长任务持久化与中断恢复](../../教程/15-架构师进阶/14-长任务持久化与中断恢复.md)）。
 5. **重启即失忆**——快照/收件箱全在内存，进程重启后任务与消息清零（§7 生产态升级 3）。
-6. **拆解结果有随机性**——同一任务两次拆解的节点数/描述可能不同（LLM 特性）；生产要用金标回归闸门钉住拆解质量（[教程 08-架构师进阶/03-自我反思与Agent评估](../../教程/08-架构师进阶/03-自我反思与Agent评估.md)）。
+6. **拆解结果有随机性**——同一任务两次拆解的节点数/描述可能不同（LLM 特性）；生产要用金标回归闸门钉住拆解质量（[教程 15-架构师进阶/10-自我反思与Agent评估](../../教程/15-架构师进阶/10-自我反思与Agent评估.md)）。
 
 
 ## 7. 生产态升级（本篇零落地，全部标注依赖）
@@ -1337,7 +1337,7 @@ timeline
 ### 7.3 状态持久化与断点恢复（ADR 002-10）
 
 - 现状：快照在 `ConcurrentHashMap`，重启即失忆（§6 边界 5）。
-- 生产态双层：**Redis 快照**（`dag:def:{taskId}`，编排热路径读写）+ **PostgreSQL 审计行**（`orchestration_task`/`dag_node` 两张表，任务与节点逐行落库，用于审计合规与全量重建）。恢复路径：启动时查"未完成任务" → 从 Redis 快照读回 DAG → 重新 `execute`（快照中已 DONE 的节点不重跑）。全量可靠恢复（从节点行重建 DAG）见 [教程 08-架构师进阶/06-长任务持久化与中断恢复](../../教程/08-架构师进阶/06-长任务持久化与中断恢复.md)。
+- 生产态双层：**Redis 快照**（`dag:def:{taskId}`，编排热路径读写）+ **PostgreSQL 审计行**（`orchestration_task`/`dag_node` 两张表，任务与节点逐行落库，用于审计合规与全量重建）。恢复路径：启动时查"未完成任务" → 从 Redis 快照读回 DAG → 重新 `execute`（快照中已 DONE 的节点不重跑）。全量可靠恢复（从节点行重建 DAG）见 [教程 15-架构师进阶/14-长任务持久化与中断恢复](../../教程/15-架构师进阶/14-长任务持久化与中断恢复.md)。
 - 需在 pom.xml 添加依赖：
 
 ```xml
@@ -1370,7 +1370,7 @@ timeline
 
 ### ADR 002-09：DAG 引擎用「响应式事件驱动」而非「同步拓扑排序」
 - **决策**：`findReadyNodes` 找就绪节点 → `flatMap(…, MAX_CONCURRENCY)` 并行执行 → 节点完成回调里重新调度；`claimed` 原子认领防并行分支重复执行同一节点；失败置 FAILED 后再调度一次以收敛 `TASK_FAILED`
-- **取舍理由**：同步拓扑排序要阻塞等待节点完成，一个线程只能盯一个任务；响应式引擎不阻塞，可同时管理大量任务。代价是调试复杂度上升（[教程 08-架构师进阶/08-响应式错误处理](../../教程/08-架构师进阶/08-响应式错误处理.md)）
+- **取舍理由**：同步拓扑排序要阻塞等待节点完成，一个线程只能盯一个任务；响应式引擎不阻塞，可同时管理大量任务。代价是调试复杂度上升（[教程 15-架构师进阶/16-响应式错误处理](../../教程/15-架构师进阶/16-响应式错误处理.md)）
 
 ### ADR 002-10：编排提交与进度追踪分离——提交即返回 taskId，进度走 replay 事件流
 - **决策**：POST 秒回 ACCEPTED、引擎异步执行；SSE 端点订阅 `Sinks.many().replay().all()` 事件流，晚到的订阅者先收到全部历史事件再实时跟进

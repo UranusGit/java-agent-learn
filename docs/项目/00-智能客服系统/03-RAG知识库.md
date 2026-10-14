@@ -8,7 +8,7 @@
 >
 > **前置阅读**：[02-工具集成]（本篇假设 02 篇终点已就绪：`config/ChatClientConfig` 挂着 `queryFaq`/`queryOrder` 两个工具，`/demo00/chat` 可用）。
 >
-> **关联教程**：[教程 00-基础与核心/05-RAG检索增强生成 检索增强生成]、[教程 00-基础与核心/06-向量数据库选型]、[教程 02-SpringAI核心机制/01-Advisor链与拦截器 §Advisor 原理]、[教程 02-SpringAI核心机制/09-模块化RAG与RetrievalAugmentationAdvisor]；API 真实性以 [附录 05-SpringAI2-API基准] 为准——本篇全部 Spring AI 元素均按本地 2.0.0 jar javap 实证书写。
+> **关联教程**：[教程 00-Agent基础与核心/05-RAG检索增强生成 检索增强生成]、[教程 00-Agent基础与核心/06-向量数据库选型]、[教程 05-SpringAI核心机制/02-Advisor链与拦截器 §Advisor 原理]、[教程 05-SpringAI核心机制/12-模块化RAG与RetrievalAugmentationAdvisor]；API 真实性以 [教程 23-SpringAI2-API基准] 为准——本篇全部 Spring AI 元素均按本地 2.0.0 jar javap 实证书写。
 
 
 ## 1. 本篇目标：从「会做事」到「读过手册」
@@ -611,7 +611,7 @@ curl -s -X POST "http://localhost:8081/demo00/chat" \
 
 | 旋钮 | 本项目值 | 效果 | 详解 |
 |------|---------|------|------|
-| `topK` | 3 | 最多召回块数；A3 这类「top1 偏块」的问题靠 top3 兜住正确块 | [教程 02-SpringAI核心机制/01-Advisor链与拦截器] |
+| `topK` | 3 | 最多召回块数；A3 这类「top1 偏块」的问题靠 top3 兜住正确块 | [教程 05-SpringAI核心机制/02-Advisor链与拦截器] |
 | `similarityThreshold` | 0.4（替身实测） | 低于阈值的块直接丢弃；换真实嵌入模型后**必须重标**（真实分数普遍 0.6-0.9，常取 0.7） | 同上 |
 
 **✅ 立即验证**（应用运行中，逐条执行）：
@@ -672,7 +672,7 @@ curl -s -G "http://localhost:8081/demo00/rag/search" --data-urlencode "query=支
 
 ### 5.2 向量库换 PGVector（多进程共享 + 持久化 + 索引）
 
-`SimpleVectorStore` 进程内存形态的三个硬伤：重启全丢、多实例不共享、无索引（全量扫描）。生产态选 PGVector：客服向量量级（手册/FAQ 万级块）够用，且能复用关系库运维经验，不必引 Milvus/Qdrant（选型对比见 [教程 00-基础与核心/06-向量数据库选型]）。**需在 pom.xml 中添加依赖**：
+`SimpleVectorStore` 进程内存形态的三个硬伤：重启全丢、多实例不共享、无索引（全量扫描）。生产态选 PGVector：客服向量量级（手册/FAQ 万级块）够用，且能复用关系库运维经验，不必引 Milvus/Qdrant（选型对比见 [教程 00-Agent基础与核心/06-向量数据库选型]）。**需在 pom.xml 中添加依赖**：
 
 ```xml
 <dependency>
@@ -723,6 +723,6 @@ spring:
 
 形态变化（`KnowledgeBase.ingest()` 内部替换，方法签名与统计返回不变）：`new Document(MANUAL, …)` → `MarkdownDocumentReader`（2.0.0 构造传资源与 `MarkdownDocumentReaderConfig`，`get()` 读出 `List<Document>`，均为本地 jar 实证 API）读 classpath/对象存储的手册文件；切分参数随文档重调（几百页 → `chunkSize` 800 起步试标）。入库时机改为启动自动灌（`CommandLineRunner`/`ApplicationRunner`），生产环境再接变更触发的增量同步。
 
-**真幂等（解决 §3 回归 2 的翻倍边界）**：入库前按 metadata 标签先删旧再写——`vectorStore.delete(Filter.expression("source == '产品手册'"))` 形态的过滤删除（Filter 表达式 API 见 [教程 00-基础与核心/05-RAG检索增强生成]），保证重启/重复触发都幂等。多文档场景 `source` 换文档路径/版本号，还能做「新旧版本共存灰度」。
+**真幂等（解决 §3 回归 2 的翻倍边界）**：入库前按 metadata 标签先删旧再写——`vectorStore.delete(Filter.expression("source == '产品手册'"))` 形态的过滤删除（Filter 表达式 API 见 [教程 00-Agent基础与核心/05-RAG检索增强生成]），保证重启/重复触发都幂等。多文档场景 `source` 换文档路径/版本号，还能做「新旧版本共存灰度」。
 
 > **定位回顾**：本篇让 Agent 读过手册——进程内向量库跑通 ETL→检索→Advisor 注入全链路，工具管「实时数据」、RAG 管「私有知识」。下一站 [04-记忆与会话]——接 ChatMemory 做多轮记忆，让「那工作日之外呢？」这种追问接得住。

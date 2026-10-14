@@ -1,4 +1,4 @@
-# 附录 20：Redis Reactive 技术 — 13-大key与慢查询诊断
+# 教程 06-RedisReactive技术：Redis Reactive 技术 — 13-大key与慢查询诊断
 
 > **定位**：前面各篇讲"怎么用对"，本篇讲"用错了怎么查"——Redis 的三类常见病灶： **大 key**（一个 key 装了太多数据，删除/迁移/读取全卡）、 **慢命令**（`KEYS` 全库扫、超大集合的范围读）、 **内存压力**（逼近 maxmemory 后开始淘汰你以为是台账的数据）。诊断走统一的三出口： **redis-cli 命令、应用日志、应用诊断端点**——本篇还用 `ReactiveServerCommands`（javap 实证）把服务端状态拉进自己的诊断代码，让"Redis 健康度"成为可编程读取的接口。 **前置**：[00-总览与环境搭建]、[03-Bitmap与HyperLogLog与GEO] §2.2（execute 逃生口）、[05-PubSub与键空间管理] §5（SCAN 与 KEYS 的禁令出处）。
 >
@@ -157,7 +157,7 @@ public class Test13 {
 
 ## 8. 在 Spring AI Agent 系统里的落点
 
-Agent 状态后端是 Redis 的重度用户，三类病灶在 Agent 场景的高发形态：大 key = 把整段对话历史塞一个 key（应按 04 篇拆流）；慢命令 = 全库 KEYS 找会话（应 SCAN + 前缀）；内存压力 = 会话状态无 TTL 堆积（00 篇纪律②）。诊断出口接进 Agent 的运维面板，就是"看得见"的第一层。Agent 侧架构 → [教程 02-SpringAI核心机制]、[项目 05-对话机器人平台]。
+Agent 状态后端是 Redis 的重度用户，三类病灶在 Agent 场景的高发形态：大 key = 把整段对话历史塞一个 key（应按 04 篇拆流）；慢命令 = 全库 KEYS 找会话（应 SCAN + 前缀）；内存压力 = 会话状态无 TTL 堆积（00 篇纪律②）。诊断出口接进 Agent 的运维面板，就是"看得见"的第一层。Agent 侧架构 → [教程 05-SpringAI核心机制]、[项目 05-对话机器人平台]。
 
 ## 9. 回归验证
 
@@ -180,4 +180,4 @@ Agent 状态后端是 Redis 的重度用户，三类病灶在 Agent 场景的高
 4. 想在应用代码里看"当前 key 总数"——INFO memory 分节里有吗？该调哪个方法、为什么它便宜？（§5）
 5. `--bigkeys` 为什么算"生产安全"的扫描？`-i 0.01` 不配会怎样？（§2）
 
-**延伸阅读**：execute 逃生口的机制 → [附录 20/03-Bitmap与HyperLogLog与GEO] §2.2；KEYS 的禁令与 SCAN → [附录 20/05-PubSub与键空间管理] §5；可丢分级与实例拆分 → [附录 20/07-缓存模式与三防] §8 与 [附录 20/08-线程模型与韧性] §5；Redis 官方慢日志文档 → [SLOWLOG](https://redis.io/docs/latest/commands/slowlog-get/)。
+**延伸阅读**：execute 逃生口的机制 → [教程 06-RedisReactive技术/03-Bitmap与HyperLogLog与GEO] §2.2；KEYS 的禁令与 SCAN → [教程 06-RedisReactive技术/05-PubSub与键空间管理] §5；可丢分级与实例拆分 → [教程 06-RedisReactive技术/07-缓存模式与三防] §8 与 [教程 06-RedisReactive技术/08-线程模型与韧性] §5；Redis 官方慢日志文档 → [SLOWLOG](https://redis.io/docs/latest/commands/slowlog-get/)。

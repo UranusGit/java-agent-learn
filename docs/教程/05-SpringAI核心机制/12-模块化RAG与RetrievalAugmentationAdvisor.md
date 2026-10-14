@@ -4,14 +4,14 @@
 >
 > **读者画像**：已掌握 RAG 概念、会用 `VectorStore.similaritySearch` 手写检索增强问答的中高级 Java 开发者；需要把"胶水代码式 RAG"重构为可配置、可测试、可演进的生产级流水线的架构师。
 >
-> **前置阅读**：[05-RAG检索增强生成](../00-基础与核心/05-RAG检索增强生成.md)（RAG 概念与向量检索原理）、[00-ChatClient企业级全量样例](00-ChatClient企业级全量样例.md)（ChatClient 与 Advisor 基础）、[01-Advisor链与拦截器](01-Advisor链与拦截器.md)（Advisor 生命周期）。想了解 Agentic RAG、GraphRAG 等进阶形态，见 [教程 08-架构师进阶/01-高级RAG与AgenticRAG]。
+> **前置阅读**：[05-RAG检索增强生成](../00-基础与核心/05-RAG检索增强生成.md)（RAG 概念与向量检索原理）、[00-ChatClient企业级全量样例](00-ChatClient企业级全量样例.md)（ChatClient 与 Advisor 基础）、[01-Advisor链与拦截器](01-Advisor链与拦截器.md)（Advisor 生命周期）。想了解 Agentic RAG、GraphRAG 等进阶形态，见 [教程 15-架构师进阶/04-高级RAG与AgenticRAG]。
 
 
 ## 1. 从"RAG 胶水代码"到模块化 RAG
 
 ### 1.1 手写 RAG 的工程困境
 
-在 [教程 00-基础与核心/05-RAG检索增强生成] 里我们写过最朴素的 RAG：拿用户问题调一次 `similaritySearch`，把结果拼进 Prompt 发给模型。demo 能跑，但进入生产后代码会迅速腐化：
+在 [教程 00-Agent基础与核心/05-RAG检索增强生成] 里我们写过最朴素的 RAG：拿用户问题调一次 `similaritySearch`，把结果拼进 Prompt 发给模型。demo 能跑，但进入生产后代码会迅速腐化：
 
 | 生产需求 | 胶水代码的应对方式 | 后果 |
 |---------|------------------|------|
@@ -162,7 +162,7 @@ Query query = Query.builder()
 Query rewritten = query.mutate().text("Rewritten text").build();
 ```
 
-**`context` 是整个体系的"请求级旁路通道"**：`RetrievalAugmentationAdvisor.before()` 会把 `ChatClientRequest.context()` 原样复制进 Query，业务侧在 ChatClient 调用时塞入的任意键值（租户 filter、用户身份、检索偏好）都能无损抵达最深处 `VectorStoreDocumentRetriever`——第 5.3 节的多租户隔离正是靠这条通道，**不动任何子模块代码就把请求上下文穿透到检索层**。record 不可变 + 显式上下文传递优于 ThreadLocal（呼应 [教程 01-WebFlux与响应式编程] 的 Reactor Context 思想）。
+**`context` 是整个体系的"请求级旁路通道"**：`RetrievalAugmentationAdvisor.before()` 会把 `ChatClientRequest.context()` 原样复制进 Query，业务侧在 ChatClient 调用时塞入的任意键值（租户 filter、用户身份、检索偏好）都能无损抵达最深处 `VectorStoreDocumentRetriever`——第 5.3 节的多租户隔离正是靠这条通道，**不动任何子模块代码就把请求上下文穿透到检索层**。record 不可变 + 显式上下文传递优于 ThreadLocal（呼应 [教程 03-WebFlux与响应式编程] 的 Reactor Context 思想）。
 
 
 ## 3. Pre-Retrieval 之一：QueryTransformer
@@ -411,7 +411,7 @@ public class QueryExpansionConfig {
 }
 ```
 
-想深入 HyDE（假设性文档扩展）、Step-Back 提问等更多扩展策略，见 [教程 08-架构师进阶/01-高级RAG与AgenticRAG §2]——本文聚焦官方实现，自定义 `QueryExpander` 只需实现 `List<Query> expand(Query query)` 一个方法即可无缝插入。
+想深入 HyDE（假设性文档扩展）、Step-Back 提问等更多扩展策略，见 [教程 15-架构师进阶/04-高级RAG与AgenticRAG §2]——本文聚焦官方实现，自定义 `QueryExpander` 只需实现 `List<Query> expand(Query query)` 一个方法即可无缝插入。
 
 
 ## 5. Retrieval：DocumentRetriever
@@ -428,7 +428,7 @@ public interface DocumentRetriever extends Function<Query, List<Document>> {
 }
 ```
 
-接口只要求"Query 进、List&lt;Document&gt; 出"，不限定存储介质。官方实现只有 `VectorStoreDocumentRetriever`，但你可以包装 Elasticsearch、内部检索微服务、数据库全文索引——**这是微服务拆分下"检索服务独立部署"（[教程 04-企业级架构主干]）的天然接缝**。
+接口只要求"Query 进、List&lt;Document&gt; 出"，不限定存储介质。官方实现只有 `VectorStoreDocumentRetriever`，但你可以包装 Elasticsearch、内部检索微服务、数据库全文索引——**这是微服务拆分下"检索服务独立部署"（[教程 11-企业级架构主干]）的天然接缝**。
 
 ### 5.2 VectorStoreDocumentRetriever：向量库检索的标准实现
 
@@ -548,7 +548,7 @@ public class TenantAwareQaService {
 }
 ```
 
-穿透链路（全部实证）：`AdvisorSpec.param(key, value)` 写入 advisor 上下文 → `ChatClientRequest.context()` 持有 → `before()` 复制进 `Query.context`（源码第 108、115 行）→ `computeRequestFilterExpression()` 读取。**安全要点：`tenantId` 必须来自服务端认证态（如 JWT claims），绝不能信任请求参数透传**，否则 filter 即被伪造、隔离形同虚设（呼应 [教程 08-架构师进阶/09-Agent治理与合规框架]）。字符串形式 `"tenant == 'acme'"` 也可用，但有注入面，生产建议一律 `Filter.Expression` 对象。
+穿透链路（全部实证）：`AdvisorSpec.param(key, value)` 写入 advisor 上下文 → `ChatClientRequest.context()` 持有 → `before()` 复制进 `Query.context`（源码第 108、115 行）→ `computeRequestFilterExpression()` 读取。**安全要点：`tenantId` 必须来自服务端认证态（如 JWT claims），绝不能信任请求参数透传**，否则 filter 即被伪造、隔离形同虚设（呼应 [教程 15-架构师进阶/17-Agent治理与合规框架]）。字符串形式 `"tenant == 'acme'"` 也可用，但有注入面，生产建议一律 `Filter.Expression` 对象。
 
 ### 5.4 自定义 DocumentRetriever：接入外部检索服务
 
@@ -654,7 +654,7 @@ public interface DocumentPostProcessor extends BiFunction<Query, List<Document>,
 
 ### 7.2 企业级实现：预算内 TopN 截断
 
-多查询扩展后文档总量膨胀（4 查询 × topK 6，去重前最多 24 篇），全量塞进 Prompt 会击穿 Token 预算（见 [教程 08-架构师进阶/00-上下文工程]）：
+多查询扩展后文档总量膨胀（4 查询 × topK 6，去重前最多 24 篇），全量塞进 Prompt 会击穿 Token 预算（见 [教程 15-架构师进阶/00-上下文工程]）：
 
 ```java
 // Spring AI 2.0.0
@@ -937,7 +937,7 @@ List<Document> hitDocuments = chatResponse.getMetadata()
 本体系技术栈是 WebFlux（非 MVC），`RetrievalAugmentationAdvisor` 的线程行为必须心里有数（全部源码实证）：
 
 1. **`before()` 在 Advisor 链线程上执行**，N 次检索被分发到内置 `ThreadPoolTaskExecutor`（`ai-advisor-` 线程）并行执行并等待收齐——EventLoop 不会被检索阻塞，但调用线程会等最慢的那次检索；
-2. **`getScheduler()` 返回 `BaseAdvisor.DEFAULT_SCHEDULER`**——Advisor 体系用这个调度器把阻塞的 before/after 移出响应式流（BaseAdvisor 的 default `adviseCall`/`adviseStream` 负责切换，呼应 [教程 02-SpringAI核心机制/01-Advisor链与拦截器 §线程模型]）；
+2. **`getScheduler()` 返回 `BaseAdvisor.DEFAULT_SCHEDULER`**——Advisor 体系用这个调度器把阻塞的 before/after 移出响应式流（BaseAdvisor 的 default `adviseCall`/`adviseStream` 负责切换，呼应 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §线程模型]）；
 3. **自定义 `taskExecutor` 的场景**：检索目标是有连接池上限的外部检索服务时，用独立线程池隔离，避免 RAG 高峰占满全局线程。
 
 WebFlux 铁律依然成立：不要在 EventLoop 上 block。`RetrievalAugmentationAdvisor` 已帮你处理了这段阻塞的线程切换，但你**自己实现的 `DocumentRetriever` 若是阻塞 IO，会跑在 `ai-advisor-` 线程池里**，注意该池 core 4 / max 16 的并发容量与下游连接池的匹配。
@@ -1160,7 +1160,7 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunkedDocuments = splitter.apply(documents);
 ```
 
-Builder 全参数均 javap 实证（`withEncodingType/withChunkSize/withMinChunkSizeChars/withMinChunkLengthToEmbed/withMaxNumChunks/withKeepSeparator/withPunctuationMarks/build`）。**分块参数与检索效果强相关**：chunkSize 过大则单块语义稀释、召回精度下降；过小则上下文碎片化、答案组装困难。800 上下是常用平衡起点，务必用金标准问题集实测调参（见 [教程 10-调优实战与方法论/01-环节体检]）。
+Builder 全参数均 javap 实证（`withEncodingType/withChunkSize/withMinChunkSizeChars/withMinChunkLengthToEmbed/withMaxNumChunks/withKeepSeparator/withPunctuationMarks/build`）。**分块参数与检索效果强相关**：chunkSize 过大则单块语义稀释、召回精度下降；过小则上下文碎片化、答案组装困难。800 上下是常用平衡起点，务必用金标准问题集实测调参（见 [教程 18-调优实战与方法论/01-环节体检]）。
 
 ### 10.4 DocumentWriter：VectorStore 装载
 
@@ -1292,22 +1292,22 @@ spring:
         max-document-batch-size: 10000
 ```
 
-> 枚举可选值 `PgIndexType`（NONE/IVFFLAT/HNSW）、`PgDistanceType`（EUCLIDEAN_DISTANCE/NEGATIVE_INNER_PRODUCT/COSINE_DISTANCE）、`PgIdType`（UUID/TEXT/INTEGER/SERIAL/BIGSERIAL）均自本地 `spring-ai-pgvector-store-2.0.0.jar` javap 实证。Embedding 模型选型与维度对照见 [教程 02-SpringAI核心机制/10-Embeddings与向量数据库全量样例]。
+> 枚举可选值 `PgIndexType`（NONE/IVFFLAT/HNSW）、`PgDistanceType`（EUCLIDEAN_DISTANCE/NEGATIVE_INNER_PRODUCT/COSINE_DISTANCE）、`PgIdType`（UUID/TEXT/INTEGER/SERIAL/BIGSERIAL）均自本地 `spring-ai-pgvector-store-2.0.0.jar` javap 实证。Embedding 模型选型与维度对照见 [教程 05-SpringAI核心机制/13-Embeddings与向量数据库全量样例]。
 
-入库触发属于管理面操作：按第 9.5 节 Controller 的同一模式包装 `KnowledgeBaseIngestionService.ingestPdf(tenantId, location, sourceName)` 即可（返回分块数供运维核对），并务必挂在独立的管理端口/权限体系下（管控分离原则，见 [教程 04-企业级架构主干]）。
+入库触发属于管理面操作：按第 9.5 节 Controller 的同一模式包装 `KnowledgeBaseIngestionService.ingestPdf(tenantId, location, sourceName)` 即可（返回分块数供运维核对），并务必挂在独立的管理端口/权限体系下（管控分离原则，见 [教程 11-企业级架构主干]）。
 
 
 ## 11. 端到端串联：一次完整请求的旅程
 
 把第 3-10 节的零件拧在一起，一次用户提问的完整旅程：
 
-1. 用户在 React 前端经 SSE 提问（[教程 02-SpringAI核心机制/06-SSE流式通信]）；`QaController.stream()` 校验 JWT 租户声明，构造 `Filter.Expression` 经 `AdvisorSpec.param` 注入请求上下文；
+1. 用户在 React 前端经 SSE 提问（[教程 05-SpringAI核心机制/08-SSE流式通信]）；`QaController.stream()` 校验 JWT 租户声明，构造 `Filter.Expression` 经 `AdvisorSpec.param` 注入请求上下文；
 2. `before()` 构造 Query（ChatMemory 已把历史放进 instructions），压缩 → 翻译 → 改写三次 LLM 调用后得到面向英文向量库的查询；
 3. MultiQueryExpander 扩展出 1 + 3 个查询，`ai-advisor-` 线程池并行检索（各带租户 filter），聚合最多 24 篇文档；
 4. Joiner 按 ID 去重、按分数降序，TopNPostProcessor 截断到 8 篇；
 5. ContextualQueryAugmenter 用带引用模板拼装增强 Prompt（查无内容走兜底文案，模型礼貌拒答）；
 6. 主模型生成答案 SSE 流式吐出；`after()` 把命中文档挂进 metadata，前端渲染引用列表；
-7. 用户反馈回流评估集（[教程 08-架构师进阶/07-数据飞轮与持续改进]）。
+7. 用户反馈回流评估集（[教程 15-架构师进阶/15-数据飞轮与持续改进]）。
 
 
 ## 12. 成本、延迟与反模式
@@ -1325,7 +1325,7 @@ spring:
 | DocumentRetriever × 4 | 0 | 4 次向量检索（并行） | topK 与阈值调优即可 |
 | 主生成 | 1 | 8 篇文档的输入 Token | 上下文预算控制（§7.2） |
 
-**架构决策指引**：全量配置只值得用在"复杂多轮 + 跨语言 + 高价值问答"场景；高频简单问答应配置成轻量流水线（无变换、无扩展，仅检索 + 增强），两条流水线作为两个 Advisor Bean 按流量特征路由（[教程 08-架构师进阶/10-多模型协作与供应策略] 的模型路由思想同样适用于流水线路由）。
+**架构决策指引**：全量配置只值得用在"复杂多轮 + 跨语言 + 高价值问答"场景；高频简单问答应配置成轻量流水线（无变换、无扩展，仅检索 + 增强），两条流水线作为两个 Advisor Bean 按流量特征路由（[教程 15-架构师进阶/18-多模型协作与供应策略] 的模型路由思想同样适用于流水线路由）。
 
 ### 12.2 反模式清单
 
@@ -1362,7 +1362,7 @@ Spring AI 2.0 的模块化 RAG 把"检索增强生成"从一坨胶水代码升�
 
 **不适用场景**：
 
-- **Agentic RAG**（Agent 自主决定"是否检索、检索几轮、用什么工具检索"）——本流水线是固定拓扑的单轮检索增强，多轮自主检索需要 Advisor + 工具编排（见 [教程 08-架构师进阶/01-高级RAG与AgenticRAG §4]）；
+- **Agentic RAG**（Agent 自主决定"是否检索、检索几轮、用什么工具检索"）——本流水线是固定拓扑的单轮检索增强，多轮自主检索需要 Advisor + 工具编排（见 [教程 15-架构师进阶/04-高级RAG与AgenticRAG §4]）；
 - **超低延迟对话**——全量 Pre-Retrieval 的 4 次辅助 LLM 调用会显著抬高首字节延迟；
 - **纯 LLM 问答（无知识库）**——硬套本流水线只会增加空上下文兜底的无效分支；
 - **GraphRAG / 多跳知识图谱推理**——官方流水线不提供图遍历语义，需自建检索层再以自定义 DocumentRetriever 接入。

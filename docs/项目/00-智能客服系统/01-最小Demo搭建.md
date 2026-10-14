@@ -6,7 +6,7 @@
 >
 > **前置阅读**：[00-需求分析与架构设计]。
 >
-> 「遇到阻塞？→ [教程 00-基础与核心/01-Spring-AI框架入门]、[教程 00-基础与核心/02-ChatClient与对话模型]、[教程 01-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 02-SpringAI核心机制/06-SSE流式通信]；API 真实性以 [附录 05-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 00-Agent基础与核心/01-Spring-AI框架入门]、[教程 00-Agent基础与核心/02-ChatClient与对话模型]、[教程 03-WebFlux与响应式编程/00-WebFlux从零入门]、[教程 05-SpringAI核心机制/08-SSE流式通信]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 为什么最小 Demo 是"先能说话"而不是一次建全
@@ -24,7 +24,7 @@
 
 ① **分层各司其职**：`controller/` 是最薄壳（只做参数接收与转发，零业务逻辑，类名一律 `XxxController`）；`service/` 是全部业务逻辑所在（单实现直接写类，**禁止 interface+impl**）；`config/` 是装配类。启动类放包根 `demo.demo`、全项目唯一 main，组件扫描覆盖全部子包。
 
-② **WebFlux 阻塞纪律**：EventLoop 上禁止阻塞调用——`chatClient.prompt().call()` 是阻塞 HTTP 调用，必须收敛到 `Schedulers.boundedElastic()`；流式走 `.stream()` 天然非阻塞。「遇到阻塞？→ [教程 01-WebFlux与响应式编程/06-线程模型与调度器]」
+② **WebFlux 阻塞纪律**：EventLoop 上禁止阻塞调用——`chatClient.prompt().call()` 是阻塞 HTTP 调用，必须收敛到 `Schedulers.boundedElastic()`；流式走 `.stream()` 天然非阻塞。「遇到阻塞？→ [教程 03-WebFlux与响应式编程/06-线程模型与调度器]」
 
 > 本篇结束时你会建成的结构总览（**代码按步骤逐步出现，不要提前抄**）：
 >
