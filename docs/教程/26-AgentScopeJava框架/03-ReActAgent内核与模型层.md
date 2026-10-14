@@ -11,7 +11,7 @@ ReAct（Reasoning + Acting）不是 AgentScope 的发明，而是它把这个循
 ```mermaid
 %%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 280, "nodeSpacing": 14, "rankSpacing": 22}}}%%
 flowchart LR
-    IN["输入消息<br/>call(List&lt;Msg&gt;, ctx)"] --> CTX["载入会话状态<br/>AgentState 上下文"]
+    IN["输入消息<br/>call(List⟨Msg⟩, ctx)"] --> CTX["载入会话状态<br/>AgentState 上下文"]
     CTX --> RS{"推理 Reasoning"}
     RS -->|"模型返回工具调用"| ACT["行动 Acting<br/>权限检查 → 执行工具"]
     ACT -->|结果写回上下文| RS
