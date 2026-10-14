@@ -1,14 +1,11 @@
-package test.test01;
+package test.test02;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
-/**
- * 尝试使用gateway进行鉴权校验
- */
 @SpringBootApplication
-public class ApplicationTest26 {
+public class ApplicationTest02 {
     public static void main(String[] args) {
-        SpringApplication.run(ApplicationTest26.class, args);
+        SpringApplication.run(ApplicationTest02.class, args);
     }
 }

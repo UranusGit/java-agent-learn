@@ -9,7 +9,7 @@ import reactor.core.publisher.Mono;
 import test.test01.service.TestService;
 
 @RestController
-@RequestMapping("/test26")
+@RequestMapping("/test01")
 @Slf4j
 public class ControllerTest01 {
     private final TestService service;

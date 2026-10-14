@@ -8,7 +8,7 @@ import test.test01.auth.AuthAuthentication;
 import test.test01.auth.AuthIssuer;
 
 @RestController
-@RequestMapping("/test26/credential")
+@RequestMapping("/test01/credential")
 public class CredentialController {
     private final AuthIssuer issuer;
     private final AuthAuthentication authentication;
