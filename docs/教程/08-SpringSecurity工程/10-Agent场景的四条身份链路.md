@@ -350,10 +350,11 @@ spring:
 **双活轮换**（这是 API Key 特有的做法）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    P1["阶段一<br/>生成新 Key<br/>供应商后台两个都有效"] --> P2["阶段二<br/>切流量的默认 Key<br/>到新的那个"]
-    P2 --> P3["阶段三<br/>观察期<br/>确认没有流量还在用旧的"]
-    P3 --> P4["阶段四<br/>删除旧 Key"]
+    P1["阶段一<br/>生成新 Key<br/>供应商后台两个都有效"] -->|"新钥双活"| P2["阶段二<br/>切流量的默认 Key<br/>到新的那个"]
+    P2 -->|"默认已切新"| P3["阶段三<br/>观察期<br/>确认没有流量还在用旧的"]
+    P3 -->|"旧钥零流量"| P4["阶段四<br/>删除旧 Key"]
 
     style P2 fill:#c8e6c9
     style P4 fill:#bbdefb

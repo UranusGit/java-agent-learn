@@ -8,11 +8,12 @@
 官方 `docs/architecture.md` 的定调一句话：**dsh 没有特权内核**——模型适配器、工具注册表、会话日志、Agent 主循环本身都是插件（`docs/architecture.md:11`）。核心引擎由六个包组成一条 spine：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    A["core/session<br/>ctx.sessions<br/>事件溯源日志"] --> B["core/system-prompt<br/>ctx.systemPrompt<br/>Prompt组装"]
-    B --> C["core/tools<br/>ctx.tools<br/>工具注册表+执行管线"]
-    C --> D["core/agent<br/>ctx.agents<br/>Agent接口+注册表"]
-    D --> E["core/agent-loop<br/>ctx.agentLoop<br/>默认驱动"]
+    A["core/session<br/>ctx.sessions<br/>事件溯源日志"] -->|"日志打底"| B["core/system-prompt<br/>ctx.systemPrompt<br/>Prompt组装"]
+    B -->|"Prompt组好"| C["core/tools<br/>ctx.tools<br/>工具注册表+执行管线"]
+    C -->|"工具挂上"| D["core/agent<br/>ctx.agents<br/>Agent接口+注册表"]
+    D -->|"Agent就绪"| E["core/agent-loop<br/>ctx.agentLoop<br/>默认驱动"]
     D -. "使用" .-> F["core/scope<br/>per-agent作用域"]
     E -. "使用" .-> F
     G["runtime-diagnostics/invariants<br/>ctx.invariants"] -. "守护" .-> A

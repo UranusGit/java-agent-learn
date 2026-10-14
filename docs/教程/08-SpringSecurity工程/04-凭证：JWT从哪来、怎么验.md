@@ -773,11 +773,12 @@ Converter<Jwt, ? extends Mono<? extends AbstractAuthenticationToken>>
 **实现在 §5.3。** 先看它的位置：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    T["token 里的<br/>claims.roles = [ADMIN]"] --> D["decoder 校验通过<br/>得到 Jwt 对象"]
-    D --> C["RolesConverter<br/>把 roles 翻译成权限"]
-    C --> A["Authentication<br/>authorities = [ROLE_ADMIN]"]
-    A --> S["authorizeExchange<br/>hasRole(&quot;ADMIN&quot;) 匹配 ✅"]
+    T["token 里的<br/>claims.roles = [ADMIN]"] -->|"decoder 校验"| D["decoder 校验通过<br/>得到 Jwt 对象"]
+    D -->|"翻译 roles"| C["RolesConverter<br/>把 roles 翻译成权限"]
+    C -->|"写入 authorities"| A["Authentication<br/>authorities = [ROLE_ADMIN]"]
+    A -->|"权限匹配"| S["authorizeExchange<br/>hasRole(&quot;ADMIN&quot;) 匹配 ✅"]
 
     style C fill:#ffe0b2
     style S fill:#c8e6c9

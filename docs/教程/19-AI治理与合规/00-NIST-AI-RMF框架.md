@@ -61,10 +61,11 @@ mindmap
 ### 2.2 四大核心职能（GOVERN, MAP, MEASURE, MANAGE）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    G[GOVERN 治理] --> M[MAP 识别]
-    M --> ME[MEASURE 度量]
-    ME --> MA[MANAGE 管理]
+    G[GOVERN 治理] -->|"规则先行"| M[MAP 识别]
+    M -->|"场景已识别"| ME[MEASURE 度量]
+    ME -->|"风险已量化"| MA[MANAGE 管理]
     MA -.反馈.-> G
     MA -.反馈.-> M
 

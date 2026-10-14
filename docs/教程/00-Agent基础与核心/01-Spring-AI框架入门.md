@@ -337,13 +337,14 @@ Flux<String> stream = chatClient.prompt()
 Advisor 是 Spring AI 最核心的架构模式。所有增强能力（记忆、RAG、工具调用、日志、审计）都通过 Advisor 实现。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
-    REQ["用户请求"] --> A1["Advisor 1<br/>（前置处理）"]
-    A1 --> A2["Advisor 2<br/>（前置处理）"]
-    A2 --> LLM["LLM 调用"]
-    LLM --> A2b["Advisor 2<br/>（后置处理）"]
-    A2b --> A1b["Advisor 1<br/>（后置处理）"]
-    A1b --> RES["最终响应"]
+    REQ["用户请求"] -->|"进入链"| A1["Advisor 1<br/>（前置处理）"]
+    A1 -->|"链内传递"| A2["Advisor 2<br/>（前置处理）"]
+    A2 -->|"调用模型"| LLM["LLM 调用"]
+    LLM -->|"返回响应"| A2b["Advisor 2<br/>（后置处理）"]
+    A2b -->|"链内回传"| A1b["Advisor 1<br/>（后置处理）"]
+    A1b -->|"输出响应"| RES["最终响应"]
 
     style LLM fill:#fce4ec
 ```

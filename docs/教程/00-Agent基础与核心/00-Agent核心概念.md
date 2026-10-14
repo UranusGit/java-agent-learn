@@ -518,15 +518,14 @@ Flux<String> stream(@RequestParam String question) {
 Agent 不是一夜之间从"只有 LLM"变成"完整 Agent"的。它有自己的成熟度模型：
 
 ```mermaid
-graph LR
-    L0["Level 0<br/>LLM 直连<br/>一对一问答"] --> L1["Level 1<br/>LLM + Memory<br/>多轮对话"]
-    L1 --> L2["Level 2<br/>LLM + Tool<br/>能执行操作"]
-    L2 --> L3["Level 3<br/>LLM + Tool + RAG<br/>有知识库"]
-    L3 --> L4["Level 4<br/>完整 Agent<br/>规划+工具+记忆+知识"]
-    L4 --> L5["Level 5<br/>多 Agent 协作<br/>团队协作"]
-
-    style L0 fill:#e8f5e9
-    style L5 fill:#fce4ec
+timeline
+    title Agent 成熟度演进路线
+    Level 0 : LLM 直连<br/>一对一问答
+    Level 1 : LLM + Memory<br/>多轮对话
+    Level 2 : LLM + Tool<br/>能执行操作
+    Level 3 : LLM + Tool + RAG<br/>有知识库
+    Level 4 : 完整 Agent<br/>规划+工具+记忆+知识
+    Level 5 : 多 Agent 协作<br/>团队协作
 ```
 
 | Level | 能力 | Spring AI 组件 | 对应教程 |

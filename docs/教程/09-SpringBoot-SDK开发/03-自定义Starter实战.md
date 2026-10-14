@@ -237,11 +237,12 @@ mvn clean install        # 装进本地仓库，消费者即可用坐标引入
 ## 收官：starter 工程纪律清单
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    A["能力库<br/>零Spring依赖"] --> B["Properties<br/>纯数据契约"]
-    B --> C["AutoConfiguration<br/>条件+绑定+@Bean(MissingBean)"]
-    C --> D["SPI文件<br/>一行类名报名"]
-    D --> E["starter聚合<br/>消费者唯一坐标"]
+    A["能力库<br/>零Spring依赖"] -->|"能力就绪"| B["Properties<br/>纯数据契约"]
+    B -->|"契约定义"| C["AutoConfiguration<br/>条件+绑定+@Bean(MissingBean)"]
+    C -->|"装配注册"| D["SPI文件<br/>一行类名报名"]
+    D -->|"报名聚合"| E["starter聚合<br/>消费者唯一坐标"]
 ```
 
 1. 能力层不 import Spring；装配层不写业务；

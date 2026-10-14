@@ -121,10 +121,11 @@ static JwkSourceReactiveJwtDecoderBuilder withJwkSource(
 轮换**不是"把密钥换掉"这一个动作**，而是一个**四阶段过程**。这也是"不停服"的关键：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    P1["阶段一：准备<br/>生成新密钥<br/>旧密钥继续签发"] --> P2["阶段二：扩校验<br/>校验方同时接受<br/>新旧两把"]
-    P2 --> P3["阶段三：切签发<br/>新 token 用新密钥<br/>老 token 用旧密钥仍有效"]
-    P3 --> P4["阶段四：收旧<br/>等所有老 token 过期<br/>再移除旧密钥"]
+    P1["阶段一：准备<br/>生成新密钥<br/>旧密钥继续签发"] -->|"新钥入集未签"| P2["阶段二：扩校验<br/>校验方同时接受<br/>新旧两把"]
+    P2 -->|"校验方就绪"| P3["阶段三：切签发<br/>新 token 用新密钥<br/>老 token 用旧密钥仍有效"]
+    P3 -->|"签发已切新"| P4["阶段四：收旧<br/>等所有老 token 过期<br/>再移除旧密钥"]
 
     style P2 fill:#c8e6c9
     style P4 fill:#bbdefb
@@ -211,12 +212,13 @@ flowchart LR
 **发现密钥泄露后的第一小时**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    D["发现泄露"] --> A1["① 立即切成新密钥签发<br/>（阶段 ③，可直接跳到这）"]
-    A1 --> A2["② 校验方继续接受旧密钥<br/>（避免误伤在线用户）"]
-    A2 --> A3["③ 评估损失：<br/>旧密钥签发的 token<br/>被谁用了、做了什么"]
-    A3 --> A4["④ 缩短 access token TTL<br/>让旧 token 尽快失效"]
-    A4 --> A5["⑤ 等旧 token 全过期<br/>移除旧密钥"]
+    D["发现泄露"] -->|"止损先行"| A1["① 立即切成新密钥签发<br/>（阶段 ③，可直接跳到这）"]
+    A1 -->|"签发已切"| A2["② 校验方继续接受旧密钥<br/>（避免误伤在线用户）"]
+    A2 -->|"在线用户无伤"| A3["③ 评估损失：<br/>旧密钥签发的 token<br/>被谁用了、做了什么"]
+    A3 -->|"影响面已清"| A4["④ 缩短 access token TTL<br/>让旧 token 尽快失效"]
+    A4 -->|"待旧token全过期"| A5["⑤ 等旧 token 全过期<br/>移除旧密钥"]
 
     style A1 fill:#ffcdd2
     style A5 fill:#c8e6c9
