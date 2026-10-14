@@ -495,13 +495,13 @@ String ragSection = ragDocs.stream()
 Anthropic 的缓存写入比正常输入贵 25%（1.25x），但后续读取只需 10%（0.1x）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     COST["缓存成本分析"]
 
-    COST --> WRITE["首次写入<br/>3000 tokens × $3.125/1M = $0.009375<br/>（比正常贵 25%）"]
-    WRITE --> READ["后续每次读取<br/>3000 tokens × $0.25/1M = $0.00075<br/>（正常价的 10%）"]
-
-    READ --> BREAK["盈亏平衡点<br/>$0.009375 / $0.00075 = 12.5 次<br/>第 13 次开始赚钱"]
+    COST -->|"写一次：1.25x 贵"| WRITE["首次写入<br/>3000 tokens × $3.125/1M = $0.009375<br/>（比正常贵 25%）"]
+    WRITE -->|"读 N 次：每次 0.1x"| READ["后续每次读取<br/>3000 tokens × $0.25/1M = $0.00075<br/>（正常价的 10%）"]
+    READ -->|"N > 12.5 次回本"| BREAK["盈亏平衡点<br/>$0.009375 / $0.00075 = 12.5 次<br/>第 13 次开始赚钱"]
 
     style WRITE fill:#fff9c4
     style READ fill:#c8e6c9
