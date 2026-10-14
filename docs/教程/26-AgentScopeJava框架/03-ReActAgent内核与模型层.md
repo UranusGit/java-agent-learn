@@ -1,0 +1,193 @@
+# ReActAgent 内核与模型层
+
+> **定位**：本篇拆开推理内核——ReAct 循环怎么转、模型怎么接、结构化输出怎么选路径、模型故障怎么自愈，约 30 分钟。读完你能自己决定"用字符串 id 还是显式 builder"、"结构化输出会不会踩供应商坑"、以及怎么接入一家文档里没有的私有模型。前置阅读：[教程 26-AgentScopeJava框架/02-消息模型与事件流]。签名以本地 `agentscope-core:2.0.3` javap 实证为准。
+
+## 1. ReAct 循环：一次 call 的骨架
+
+ReAct（Reasoning + Acting）不是 AgentScope 的发明，而是它把这个循环做成了内核：**推理（调模型）→ 模型要调工具 → 行动（执行工具）→ 结果交回模型 → 再推理……直到模型给出最终回复或触发退出条件**。权限检查、HITL、中间件、事件流全部挂在这个循环的关节上——这就是 00 篇说的"底层不变，能力分层挂载"。
+
+读图引导：主链是左到右的执行序；菱形处是两个退出判断。对照点：`maxIters`（默认 10，builder 可调）是循环刹车——达到上限发 `EXCEED_MAX_ITERS` 事件并带 `MAX_ITERATIONS` 原因返回，这是防死循环的最后闸门。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 280, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart LR
+    IN["输入消息<br/>call(List&lt;Msg&gt;, ctx)"] --> CTX["载入会话状态<br/>AgentState 上下文"]
+    CTX --> RS{"推理 Reasoning"}
+    RS -->|"模型返回工具调用"| ACT["行动 Acting<br/>权限检查 → 执行工具"]
+    ACT -->|结果写回上下文| RS
+    RS -->|"无工具调用<br/>自然结束"| OUT["最终回复 Msg<br/>generateReason=MODEL_STOP"]
+    RS -->|"达到 maxIters"| CAP["带 MAX_ITERATIONS 返回"]
+    ACT -->|"权限 ASK / 外部工具"| SUSP["挂起等人工<br/>generateReason=PERMISSION_ASKING"]
+```
+
+**先猜后验**：没有工具时这个循环退化成什么？（答案：一轮推理直接到 `OUT`——这就是为什么"不带工具的 AgentScope"用起来和普通对话库没区别，循环成本为零。）
+
+## 2. 模型层结构：Credential 与 ChatModel
+
+core 只保留模型**抽象**：`Model` 接口、`ChatModelBase` 抽象类、`Formatter`、`ModelRegistry` 与 `ModelProvider` SPI；六家具体实现全部在扩展模块。运行时是两层结构：
+
+```text
+CredentialBase（凭证：apiKey/baseUrl 等，可 listModels() 列模型卡片）
+└── ChatModelBase（对话模型：doStream() 产 ChatResponse 流）
+    ├── OpenAIChatModel        ← OpenAI 兼容端点（DeepSeek/Kimi/vLLM 反代）
+    ├── OpenAIResponsesChatModel ← OpenAI 官方 Responses API
+    ├── AnthropicChatModel / DashScopeChatModel / GeminiChatModel / OllamaChatModel
+```
+
+`Model` 接口暴露统一的 `stream(messages, tools, options)`，返回 `Flux<ChatResponse>`（`ChatResponse` 含内容块 + `ChatUsage`）。实际开发不直接调它——Agent 调度它；但要直连模型做轻量调用（不进循环）时可直接用。
+
+**Formatter** 是容易被忽略的第三层：把 `Msg` 翻译成各家 API 的请求载荷。每家默认给两个实现——`XxxChatFormatter`（单 Agent 对话，消息 1:1 映射保留角色）与 `XxxMultiAgentFormatter`（多 Agent 辩论场景，聚合连续消息并标注发言人）。做辩论类多 Agent 时切换 formatter 即可，业务代码零改动。
+
+## 3. 三种接模型方式
+
+```java
+// 方式一（推荐入门）：字符串 id + 环境变量，SPI 自动发现
+ReActAgent.builder().model("dashscope:qwen-plus") ...
+// 方式二：显式 builder——要自定义 baseUrl/超时/formatter 时用
+DashScopeChatModel model = DashScopeChatModel.builder()
+        .apiKey(System.getenv("DASHSCOPE_API_KEY"))
+        .modelName("qwen-plus").stream(true)
+        .formatter(new DashScopeChatFormatter())
+        .build();
+ReActAgent.builder().model(model) ...
+// 方式三（Spring Boot）：提供商 starter 产 Model Bean（13 篇）
+```
+
+显式 builder 的共享字段规格（各家基本一致，javap + 官方文档双证）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `apiKey(String)` | `String` | 鉴权；部分提供商另支持 `credential(...)` 注入凭证对象 |
+| `modelName(String)` | `String` | 模型标识 |
+| `stream(boolean)` | `boolean` | 流式开关 |
+| `baseUrl(String)` | `String` | 自定义端点（OpenAI 兼容反代必备） |
+| `formatter(Formatter)` | `Formatter` | 覆盖默认消息翻译器 |
+| `defaultOptions(GenerateOptions)` | `GenerateOptions` | 默认生成参数 |
+| `nativeStructuredOutput(boolean)` | `boolean` | 显式开启 native 结构化路径（§5） |
+| `enableThinking(boolean)` | `boolean` | 思考模式（DashScope 等支持） |
+
+DeepSeek 走 OpenAI 兼容端点的典型配置：`OpenAIChatModel.builder().baseUrl("https://api.deepseek.com/v1").modelName("deepseek-chat")...`，或直接 `deepseek:` 前缀 + `DEEPSEEK_API_KEY`。
+
+## 4. ModelRegistry：字符串怎么变成模型实例
+
+`model("dashscope:qwen-plus")` 这行字符串背后是三级解析（按优先级）：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart LR
+    Q["resolve(id)"] --> R1{"1 手工注册命名实例?<br/>register(name, model)"}
+    R1 -->|命中| M["返回实例"]
+    R1 -->|未命中| R2{"2 自定义工厂?<br/>registerFactory(regex, factory)"}
+    R2 -->|命中| M
+    R2 -->|未命中| R3["3 SPI 扫描扩展模块<br/>ModelProvider.supports(id)"]
+    R3 --> M
+```
+
+**缓存策略**（值得记住的坑）：`resolve(String)` 简单解析按 id 缓存复用；带 `ModelCreationContext` 的解析（多租户网关动态造模型的场景）**默认不缓存**——避免 A 租户的 apiKey 复用到 B 租户。显式要缓存用 `CachePolicy.ENABLED` 且必须给 `cacheId`。
+
+> **⚠️ 注意**：`ModelCreationContext` 是给"集成层动态造模型"用的（按租户传 apiKey/baseUrl/options），普通应用用不到它——别为了"显得灵活"把静态配置改写成 context 动态解析，多一层间接多一类缓存问题。
+
+## 5. 结构化输出：双路径与自动降级
+
+让模型按 Java 类型返回结果，是工程对接的高频需求。`call` 的重载直接收类型：
+
+```java
+// AgentScope Java 2.0.3
+public record WeatherResponse(String location, String temperature, String condition) {}
+
+Msg result = agent.call(
+        List.of(new UserMessage("旧金山天气如何？")),
+        WeatherResponse.class,                       // 目标类型
+        ctx).block();
+
+WeatherResponse weather = result.getStructuredData(WeatherResponse.class);
+System.out.println(weather.temperature());           // "18°C"
+```
+
+框架按模型能力自动选实现路径，**调用方代码两路完全相同**：
+
+| 路径 | 触发条件 | 机制 |
+|---|---|---|
+| Native | `supportsNativeStructuredOutput() = true` | JSON Schema 走 `response_format`，模型原生保证合法 JSON |
+| Fallback（默认路径之一） | 不支持原生时 | 注入一次性 `generate_response` 合成工具 + 瞬态系统提醒，模型以 tool call 交结构化结果 |
+
+关键细节（工程上会真踩到的）：native 路径失败（供应商拒收/输出不合法）时**自动降级**到 fallback 重试，最多再触发 3 次推理；fallback 的合成工具**不注册进共享 Toolkit**，并发调用互不干扰。各提供商默认矩阵（官方文档实证）：OpenAI 双路原生 ✅；Kimi 原生但带工具时压制 `response_format`（需 `nativeStructuredOutputWithTools(false)`）；DeepSeek/GLM/DashScope/Anthropic/Gemini 默认走 fallback。
+
+不想定义 Java 类也可以直接传 `JsonNode`（JSON Schema）给 `call` 的 `JsonNode` 重载。
+
+## 6. 模型容错：重试、降级与切换观察
+
+生产模型的失败不是"会不会"而是"多久一次"。builder 三个开关（javap 实证存在）：
+
+```java
+// AgentScope Java 2.0.3 —— 容错三件套
+ReActAgent.builder()
+        .model("dashscope:qwen-plus")
+        .maxRetries(3)                              // 失败自动重试
+        .fallbackModel("dashscope:qwen-max")        // 主模型连败 → 切备用
+        .failoverListener((primary, error) ->       // 切换现场同步回调（唯一进程内信号）
+                metrics.record(primary.getModelName(), error))
+        .build();
+```
+
+> **💡 提示**：主模型的错误**不会**到达事件流或中间件——failoverListener 是观察切换的唯一进程内钩子，且必须非阻塞、线程安全（它在切换现场被同步调用）。
+
+**与 Spring AI 对照**：Spring AI 2.0 的动态凭证/换 key 走官方钩子（`BearerTokenCredential.create(Supplier)`）；AgentScope 把"换模型"升级为"降级到另一个 ChatModel 实例"——粒度从凭证到整个供应商。两条思路可以互相借鉴。
+
+## 7. 自定义模型提供商：最小三步
+
+接一家文档没有的私有模型，最小路径三步（全部 core 抽象，javap 实证接口存在）：
+
+```java
+// ① 凭证：继承 CredentialBase，指明对应 ChatModel 类
+public class MyProvCredential extends CredentialBase {
+    private final String apiKey;
+    public MyProvCredential(String apiKey) {
+        super("myprov:" + apiKey.substring(0, 4));
+        this.apiKey = apiKey;
+    }
+    @Override
+    public Class<? extends ChatModelBase> getChatModelClass() { return MyProvChatModel.class; }
+}
+
+// ② 模型：继承 ChatModelBase，实现 doStream —— 产 ChatResponse 流
+public class MyProvChatModel extends ChatModelBase {
+    @Override
+    protected Flux<ChatResponse> doStream(List<Msg> messages,
+                                          List<ToolSchema> tools,
+                                          GenerateOptions options) {
+        // 调你的 HTTP API，把响应翻译成 ChatResponse（内容块 + usage）
+        return httpStream(messages, tools, options);
+    }
+}
+
+// ③ 注册工厂：之后 model("myprov:xxx") 即可解析
+ModelRegistry.registerFactory("myprov:.*",
+        id -> new MyProvChatModel(new MyProvCredential(System.getenv("MYPROV_KEY")),
+                                  id.substring("myprov:".length())));
+```
+
+扩展点设计哲学（S28 三问）：为什么是 `doStream` 而不是 `doCall`？——AgentScope 全链路以流为一等形态（事件流、增量块、工具参数增量都建立在流上），同步调用只是"消费完整个流"的特例；统一成流让容错重试、进度观测、子 Agent 转发共用一条管道。
+
+## 8. 适用与不适用
+
+**适用**：需要模型级容错与降级的任何生产部署；需要把输出交给下游程序消费（结构化输出）；私有/网关模型接入（SPI + 自定义提供商）。
+
+**不适用**：`maxIters` 别调太大防失控成本（默认 10 已覆盖绝大多数任务）；不要在 fallback 链上挂超过一层（级联切换的等待时间会指数恶化体验）；thinking 模式与结构化输出在部分供应商互斥（DashScope 思考模式强制 fallback 路径），混用前先看 §5 矩阵。
+
+## 9. 小结
+
+金句：**循环是内核的心跳，`maxIters` 是刹车，双路径结构化输出是自动挡，failover 是备胎——四个机制各管一种"翻车"，架构师的工作是提前想清楚哪种翻车不能发生。**
+
+合上书自测：
+
+1. 一次 `call` 里模型最多被调几次？由什么控制？
+2. `resolve("openai:gpt-4.1")` 的三级解析顺序是什么？带 context 的解析为什么不缓存？
+3. 结构化输出两条路径各自的机制？DeepSeek 默认走哪条？
+4. 主模型的异常会出现在事件流里吗？观察模型切换应该挂什么？
+
+下一钩子：循环里"行动"阶段的执行者是谁——`@Tool` 注解怎么变成 JSON Schema、参数怎么自动注入 `RuntimeContext`、长任务怎么用 `ToolEmitter` 播进度、MCP 服务器怎么三行接入？下一篇工具系统全解。
+
+---
+
+**变更史**：2026-10-14 初版（ReActAgent.builder 全方法/CallableAgent/ModelRegistry 容错三件套 javap 实证；结构化输出供应商矩阵与降级语义来自官方文档 2026-10 快照）。
