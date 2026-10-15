@@ -38,6 +38,29 @@ flowchart LR
 | `multiRoundTripMaxRetries` | 3 | 多轮往返重试 |
 | `metaSupplier(McpMetaSupplier)` | 空 | **每个请求的 `_meta`**——traceparent 等分布式追踪上下文跨进程传递的正规入口 |
 
+上表的几个行为在时间轴上的位置——握手、工具发现（缓存生效点）、工具执行三段，出错时先对图定位在哪一段：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    autonumber
+    participant A as 应用 / McpToolProvider
+    participant C as DefaultMcpClient
+    participant S as MCP 服务器
+
+    A->>C: build() / start()
+    C->>S: initialize 握手（协议版本自动探测）
+    Note over C,S: initializationTimeout=30s 内完成
+    A->>C: listTools()
+    C->>S: tools/list（首次）
+    C-->>A: 工具清单（cacheToolList=true 起缓存）
+    Note over C: 之后直达缓存，等 list-changed 通知才失效
+    A->>C: executeTool(request)
+    C->>S: tools/call（toolExecutionTimeout=60s）
+    S-->>C: 工具结果
+    C-->>A: 结果
+```
+
 **工具表缓存是运维盲区第一名**：服务器端动态加减工具后，客户端靠 `list-changed` 通知失效缓存；直连不支持通知的老 server 时，LLM 永远看到旧清单——不报错、只是"新工具叫不动"。生产监控加一条：对比 server 侧工具数与 `listTools().size()`。
 
 ## 3. 三种传输与选型

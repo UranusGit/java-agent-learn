@@ -73,7 +73,20 @@ DocumentSplitters.recursive(int maxSegmentSizeInTokens, int maxOverlapSizeInToke
 DocumentSplitters.recursive(int maxSegmentSizeInChars,   int maxOverlapSizeInChars)  // 不传 estimator = 按字符计
 ```
 
-**同样两个 int 参数，语义由是否传 estimator 决定**——`recursive(300, 30)` 是 300 **字符**，`recursive(300, 30, estimator)` 才是 300 **token**。递归的降级链是段落 → 行 → 句 → 词四层（`DocumentByParagraphSplitter` → Line → Sentence → Word），另有 `DocumentByRegexSplitter`（自定义正则单元）与 `DocumentByCharacterSplitter`（终极兜底）。
+**同样两个 int 参数，语义由是否传 estimator 决定**——`recursive(300, 30)` 是 300 **字符**，`recursive(300, 30, estimator)` 才是 300 **token**。递归的降级链是段落 → 行 → 句 → 词四层（`DocumentByParagraphSplitter` → Line → Sentence → Word），另有 `DocumentByRegexSplitter`（自定义正则单元）与 `DocumentByCharacterSplitter`（终极兜底）。降级链的执行方式值得画出来——每一层都先"尽力切"，切不动才下沉：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 16, "rankSpacing": 24}}}%%
+flowchart TB
+    D["递归切分器收到一个'切不动的大块'"] --> P["第 1 层：按段落切"]
+    P -->|"塞得下"| OK["产出片段<br/>（段尾整句做 overlap）"]
+    P -->|"还塞不下"| L["第 2 层：按行切"]
+    L -->|"塞得下"| OK
+    L -->|"还塞不下"| SEN["第 3 层：按句切"]
+    SEN -->|"塞得下"| OK
+    SEN -->|"还塞不下（中文常卡在这层）"| W["第 4 层：按词切（终极兜底）"]
+    W --> OK
+```
 
 **中文场景的两个硬缺口**（架构师必知）：① `DocumentBySentenceSplitter` 内置的是 **OpenNLP 英文句模型**（`opennlp-en-ud-ewt-sentence-1.2-2.5.0.bin`），中文句子切不准；而 overlap 又依赖句切分——中文文档的 overlap 会退化。对策：中文用 `DocumentByRegexSplitter`（如按 `。！？` 切句）或自实现 `DocumentSplitter`；② 嵌入模型默认生态是英文 bge——中文必须显式换 bge-small-zh（§5）。这与教程 15 夹"中文分词与切片"的结论在框架层印证。
 
