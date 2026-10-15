@@ -1,10 +1,10 @@
 # ReActAgent 内核与模型层
 
-> **定位**：本篇拆开推理内核——ReAct 循环怎么转、模型怎么接、结构化输出怎么选路径、模型故障怎么自愈，约 30 分钟。读完你能自己决定"用字符串 id 还是显式 builder"、"结构化输出会不会踩供应商坑"、以及怎么接入一家文档里没有的私有模型。前置阅读：[教程 26-AgentScopeJava框架/02-消息模型与事件流]。签名以本地 `agentscope-core:2.0.3` javap 实证为准。
+> **定位**：本篇拆开推理内核——ReAct 循环怎么转、模型怎么接、结构化输出怎么选路径、模型故障怎么自愈，约 30 分钟。读者画像：**初学者按序读**——§1 先把循环的图画懂（这是全夹的地基），§2-4 讲模型怎么接（三种方式按需选读），§5-6 讲两个生产话题，§7 是进阶内容（接私有模型，初学可跳过回头再看）。前置阅读：[教程 26-AgentScopeJava框架/02-消息模型与事件流]。签名以本地 `agentscope-core:2.0.3` javap 实证为准。
 
 ## 1. ReAct 循环：一次 call 的骨架
 
-ReAct（Reasoning + Acting）不是 AgentScope 的发明，而是它把这个循环做成了内核：**推理（调模型）→ 模型要调工具 → 行动（执行工具）→ 结果交回模型 → 再推理……直到模型给出最终回复或触发退出条件**。权限检查、HITL、中间件、事件流全部挂在这个循环的关节上——这就是 00 篇说的"底层不变，能力分层挂载"。
+ReAct（Reasoning + Acting，"推理-行动"循环）不是 AgentScope 的发明，而是它把这个循环做成了内核。先用做饭类比它：**尝一口汤（推理：问模型该怎么办）→ 决定加盐（模型说：调一下查盐量的工具）→ 加盐尝味（行动：执行工具，结果交回模型）→ 再尝一口（再推理）……直到觉得味道对了（模型给出最终回复）**。权限检查、HITL、中间件、事件流全部挂在这个循环的关节上——这就是 00 篇说的"底层不变，能力分层挂载"。类比失效边界：做饭的人自己尝味道，而这里"尝味道"和"决定加什么"都是模型在做，工具只是它的手。
 
 读图引导：主链是左到右的执行序；菱形处是两个退出判断。对照点：`maxIters`（默认 10，builder 可调）是循环刹车——达到上限发 `EXCEED_MAX_ITERS` 事件并带 `MAX_ITERATIONS` 原因返回，这是防死循环的最后闸门。
 
@@ -22,6 +22,8 @@ flowchart LR
 
 **先猜后验**：没有工具时这个循环退化成什么？（答案：一轮推理直接到 `OUT`——这就是为什么"不带工具的 AgentScope"用起来和普通对话库没区别，循环成本为零。）
 
+❓ 一问自查：`maxIters` 防的是什么事故？（答案：模型反复调工具不肯停的"死循环"——比如工具一直返回错误、模型一直重试；达到上限强制带 `MAX_ITERATIONS` 原因返回。
+
 ## 2. 模型层结构：Credential 与 ChatModel
 
 core 只保留模型**抽象**：`Model` 接口、`ChatModelBase` 抽象类、`Formatter`、`ModelRegistry` 与 `ModelProvider` SPI；六家具体实现全部在扩展模块。运行时是两层结构：
@@ -34,7 +36,7 @@ CredentialBase（凭证：apiKey/baseUrl 等，可 listModels() 列模型卡片�
     ├── AnthropicChatModel / DashScopeChatModel / GeminiChatModel / OllamaChatModel
 ```
 
-`Model` 接口暴露统一的 `stream(messages, tools, options)`，返回 `Flux<ChatResponse>`（`ChatResponse` 含内容块 + `ChatUsage`）。实际开发不直接调它——Agent 调度它；但要直连模型做轻量调用（不进循环）时可直接用。
+`Model` 接口暴露统一的 `stream(messages, tools, options)`，返回 `Flux<ChatResponse>`（`ChatResponse` 含内容块 + `ChatUsage`——后者是这次调用的 token 计量单：输入/输出各花了多少 token，成本核算就靠它）。实际开发不直接调它——Agent 调度它；但要直连模型做轻量调用（不进循环）时可直接用。
 
 **Formatter** 是容易被忽略的第三层：把 `Msg` 翻译成各家 API 的请求载荷。每家默认给两个实现——`XxxChatFormatter`（单 Agent 对话，消息 1:1 映射保留角色）与 `XxxMultiAgentFormatter`（多 Agent 辩论场景，聚合连续消息并标注发言人）。做辩论类多 Agent 时切换 formatter 即可，业务代码零改动。
 
@@ -70,7 +72,7 @@ DeepSeek 走 OpenAI 兼容端点的典型配置：`OpenAIChatModel.builder().bas
 
 ## 4. ModelRegistry：字符串怎么变成模型实例
 
-`model("dashscope:qwen-plus")` 这行字符串背后是三级解析（按优先级）：
+`model("dashscope:qwen-plus")` 这行字符串背后是三级解析——类比在一家公司找人：先查**你自己的通讯录**（手工注册的命名实例），查不到再查**公司内线规则**（自定义工厂按规则生成），还查不到就问**总台**（SPI 扫描已安装的扩展模块）。按优先级：
 
 ```mermaid
 %%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 14, "rankSpacing": 22}}}%%
@@ -113,7 +115,11 @@ System.out.println(weather.temperature());           // "18°C"
 
 关键细节（工程上会真踩到的）：native 路径失败（供应商拒收/输出不合法）时**自动降级**到 fallback 重试，最多再触发 3 次推理；fallback 的合成工具**不注册进共享 Toolkit**，并发调用互不干扰。各提供商默认矩阵（官方文档实证）：OpenAI 双路原生 ✅；Kimi 原生但带工具时压制 `response_format`（需 `nativeStructuredOutputWithTools(false)`）；DeepSeek/GLM/DashScope/Anthropic/Gemini 默认走 fallback。
 
+先白话一下机制：**JSON Schema** 是"描述 JSON 长什么样"的一份说明书（哪些字段、什么类型、哪些必填），把它交给模型，模型就知道该按什么结构回答。native 路径 = 直接把说明书交给模型 API，由 API 保证输出合法；fallback 路径 = 把说明书包装成一个"填空工具"让模型调用，用工具机制逼出结构。
+
 不想定义 Java 类也可以直接传 `JsonNode`（JSON Schema）给 `call` 的 `JsonNode` 重载。
+
+❓ 一问自查：你用的模型是 DeepSeek，调结构化输出会走哪条路径？如果失败了会怎样？（答案：默认走 fallback（合成工具）路径；native 路径失败时框架自动降级到 fallback 重试，最多再触发 3 次推理——调用方代码两路完全相同，无感。）
 
 ## 6. 模型容错：重试、降级与切换观察
 
@@ -130,7 +136,7 @@ ReActAgent.builder()
         .build();
 ```
 
-> **💡 提示**：主模型的错误**不会**到达事件流或中间件——failoverListener 是观察切换的唯一进程内钩子，且必须非阻塞、线程安全（它在切换现场被同步调用）。
+> **💡 提示**：主模型的错误**不会**到达事件流或中间件——failoverListener 是观察切换的唯一进程内钩子（钩子 = 框架在特定时机回调你代码的位置），且必须非阻塞、线程安全（它在切换现场被同步调用）。类比：备用轮胎换上的那一刻，仪表盘只响一声提示（listener），不会把换胎过程全程直播（事件流）。
 
 **与 Spring AI 对照**：Spring AI 2.0 的动态凭证/换 key 走官方钩子（`BearerTokenCredential.create(Supplier)`）；AgentScope 把"换模型"升级为"降级到另一个 ChatModel 实例"——粒度从凭证到整个供应商。两条思路可以互相借鉴。
 
@@ -169,6 +175,8 @@ ModelRegistry.registerFactory("myprov:.*",
 
 扩展点设计哲学（S28 三问）：为什么是 `doStream` 而不是 `doCall`？——AgentScope 全链路以流为一等形态（事件流、增量块、工具参数增量都建立在流上），同步调用只是"消费完整个流"的特例；统一成流让容错重试、进度观测、子 Agent 转发共用一条管道。
 
+❓ 一问自查：接入私有模型的三步里，哪一步是"让 `model("myprov:xxx")` 字符串能解析"的关键？（答案：第三步 `registerFactory`——前两步造好了类，没有这一步注册，ModelRegistry 不认识 `myprov:` 前缀。）
+
 ## 8. 适用与不适用
 
 **适用**：需要模型级容错与降级的任何生产部署；需要把输出交给下游程序消费（结构化输出）；私有/网关模型接入（SPI + 自定义提供商）。
@@ -190,4 +198,4 @@ ModelRegistry.registerFactory("myprov:.*",
 
 ---
 
-**变更史**：2026-10-14 初版（ReActAgent.builder 全方法/CallableAgent/ModelRegistry 容错三件套 javap 实证；结构化输出供应商矩阵与降级语义来自官方文档 2026-10 快照）。
+**变更史**：2026-10-14 初版（ReActAgent.builder 全方法/CallableAgent/ModelRegistry 容错三件套 javap 实证；结构化输出供应商矩阵与降级语义来自官方文档 2026-10 快照）。2026-10-15 初学者适配（定位降门槛 + 做汤/找人/备胎类比 + ChatUsage/JSON Schema/SPI 白话 + 四处一问自查；技术层零回退）。
