@@ -160,7 +160,7 @@ private Flux<AgentEvent> buildAgentStream(
 | `rc` | `RuntimeContext` | 本次调用的身份与元数据 |
 | `soTool` / `soCompleted` / `soResultMsg` | — | 结构化输出兜底工具的私有三件套（挂在作用域而非共享 Toolkit，防并发串台） |
 
-**并发语义**：两个用户同时调同一个 Agent = 两个 `CallExecution` + 两个 `AgentState` 副本，互不可见；落库时才在存储层用版本号裁决（23 篇展开 CAS 细节）。
+**并发语义**：两个用户同时调同一个 Agent = 两个 `CallExecution` + 两个 `AgentState` 副本，互不可见；落库时才在存储层用版本号裁决（23 篇展开 CAS 细节）。**但有一处重要补充（22 篇 §7 源码实证）**：**同一会话**的两个并发调用不会产生两个并行作用域——`AgentBase.runLifecycle` 的同会话串行门（`serializeOnKey`，以 `(userId, sessionId)` 槽位为 key 的无锁 FIFO 链）让它们排队执行；不同会话才真正并行。同会话状态竞争在设计上就不可能发生，代价是同会话并发请求感受排队延迟。
 
 ### 4.1 `doCallInner`：五路分发——恢复语义的完整决策树
 
