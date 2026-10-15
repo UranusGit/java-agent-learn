@@ -1,10 +1,10 @@
 # 权限系统与 HITL
 
-> **定位**：本篇讲 AgentScope 的安全闸门——工具调用三态决策（allow/approve/deny）、五种权限模式、规则配置、以及人在环（HITL）确认流的完整闭环，约 30 分钟。前置阅读：[教程 26-AgentScopeJava框架/05-中间件五阶段]（`onActing` 是权限检查的挂点）、04 篇 §3（`ToolBase.checkPermissions`）。签名以本地 2.0.3 jar javap 实证为准。
+> **定位**：本篇讲 AgentScope 的安全闸门——工具调用三态决策（allow/approve/deny）、五种权限模式、规则配置、以及人在环（HITL）确认流的完整闭环，约 30 分钟。读者画像：**初学者按序读**——§1 的一张图 + 一套门禁类比把三层决策讲透，§2 的五模式表按场景对号入座，§4 的确认流是 HITL 的核心（跟着时序图走一遍就懂），§5-6 是工作流与运维话题。前置阅读：[教程 26-AgentScopeJava框架/05-中间件五阶段]（`onActing` 是权限检查的挂点）、04 篇 §3（`ToolBase.checkPermissions`）。签名以本地 2.0.3 jar javap 实证为准。
 
 ## 1. 三态决策与三层组件
 
-权限系统（`io.agentscope.core.permission`）拦截**每一次工具调用**，给出三态之一：**ALLOW**（执行）、**DENY**（拒绝，错误结果回给模型）、**ASK**（暂停等人）。决策由三层组件按序产生：
+权限系统（`io.agentscope.core.permission`）拦截**每一次工具调用**，给出三态之一：**ALLOW**（执行）、**DENY**（拒绝，错误结果回给模型）、**ASK**（暂停等人）。类比写字楼的门禁：**ALLOW = 刷卡直接进；DENY = 门禁直接拦（且前台会通知你"这扇门不让进"）；ASK = 前台给业主打电话确认"有人找您，让进吗"**。决策由三层组件按序产生（类比：黑名单/访客登记规定/员工卡等级，三层各管一段）：
 
 | 层 | 角色 | 可绕过性 |
 |---|---|---|
@@ -31,7 +31,9 @@ flowchart LR
     E --> ASK
 ```
 
-这个分层的取舍值得说一句（S28）：规则与模式是**配置期**知识（运维可管），工具自带检查是**代码期**知识（开发者写的"操作 prod- 前缀资源必须问人"）——两者分开，运维改策略不会意外关掉开发者的安全底线，这正是"内置检查不可绕过"的设计动机。
+这个分层的取舍值得说一句（S28）：规则与模式是**配置期**知识（运维可管），工具自带检查是**代码期**知识（开发者写的"操作 prod- 前缀资源必须问人"）——两者分开，运维改策略不会意外关掉开发者的安全底线，这正是"内置检查不可绕过"的设计动机。类比：大楼规定（配置）改得再宽松，银行金库的门（代码级锁）还是要两把钥匙——制度管不到的地方，硬件兜底。
+
+❓ 一问自查：三层组件哪一层即使在 `BYPASS` 模式下也照样生效？（答案：③ 工具自带的 `checkPermissions`——它是代码期的底线，任何模式都绕不过；deny 规则与危险路径保护同样在 BYPASS 下仍生效。）
 
 ## 2. 五种 PermissionMode
 
@@ -65,7 +67,7 @@ PermissionContextState permCtx = PermissionContextState.builder()
         .build();
 ```
 
-`PermissionRule` 四字段（record，javap + 文档双证）：`toolName`（规则作用工具）、`ruleContent`（匹配模式，`null` = 该工具全部调用；语义由工具的 `matchRule()` 解释）、`behavior`（ALLOW/DENY/ASK/PASSTHROUGH）、`source`（来源标记：`userSettings`/`projectSettings`/`session`/`suggested`）。
+`PermissionRule` 四字段（record——Java 的不可变数据类，javap + 文档双证）：`toolName`（规则作用工具）、`ruleContent`（匹配模式，`null` = 该工具全部调用；语义由工具的 `matchRule()` 解释）、`behavior`（ALLOW/DENY/ASK/PASSTHROUGH）、`source`（来源标记：`userSettings`/`projectSettings`/`session`/`suggested`——用于区分"这条规则是用户配的还是系统建议的"）。
 
 ## 3. 工具自带的运行时检查与危险路径
 
@@ -137,7 +139,9 @@ Msg finalReply = agent.call(List.of(resume), ctx).block();
 | 恢复方式 | 相同：`ConfirmResult` 附 metadata 发起新 `call` | 相同 |
 | 适用 | REST API / 简单同步服务 | SSE / WebSocket / 实时 UI |
 
-**建议规则**机制（ASK 时框架自动生成）：确认时接受建议规则，未来相同调用自动放行不再打扰——这是权限系统"越用越顺手"的关键，也呼应 Claude Code 的权限记忆体验。
+**建议规则**机制（ASK 时框架自动生成）：确认时接受建议规则，未来相同调用自动放行不再打扰——这是权限系统"越用越顺手"的关键，也呼应 Claude Code 的权限记忆体验。类比：前台第一次给陌生访客打电话确认，你顺手说"以后他来都直接放行"——下次他就刷员工卡了。
+
+❓ 一问自查：用户拒绝了工具调用，模型会拿到什么？（答案：一条 DENIED 状态的错误结果——模型看得见"被拒了"，于是会换一条路重试（比如改用不需要确认的工具），而不是一头撞在墙上一动不动。）
 
 ## 5. 外部执行工具：把执行权交出进程
 
@@ -170,7 +174,9 @@ agent.setPermissionMode(ctx, PermissionMode.BYPASS);   // 全放开（deny 规�
 agent.setPermissionMode(ctx, PermissionMode.DEFAULT);  // 恢复管控
 ```
 
-> **❗ 警告**：`BYPASS` 应是显式按 session 的主动操作且配合沙箱（11 篇）；无人值守但保留管控用 `DONT_ASK` 而不是 `BYPASS`——前者把"问人"变成"拒绝"，后者把"问人"变成"放行"，风险方向完全相反。
+> **❗ 警告**：`BYPASS` 应是显式按 session 的主动操作且配合沙箱（11 篇）；无人值守但保留管控用 `DONT_ASK` 而不是 `BYPASS`——前者把"问人"变成"拒绝"，后者把"问人"变成"放行"，风险方向完全相反。一句话记忆：**DONT_ASK 是"没人可问就别做"，BYPASS 是"不用问都能做"**。
+
+❓ 一问自查：定时巡检 Agent 凌晨三点跑到一个需要 ASK 的操作，`DONT_ASK` 模式下会发生什么？（答案：自动降级为 DENY——工具拿到拒绝结果，Agent 换路或报告"该操作需人工"，绝不会挂在那里等人到天亮。）
 
 ## 7. 适用与不适用
 
@@ -193,4 +199,4 @@ agent.setPermissionMode(ctx, PermissionMode.DEFAULT);  // 恢复管控
 
 ---
 
-**变更史**：2026-10-14 初版（PermissionMode 五值/PermissionContextState builder/ConfirmResult 常量键/setPermissionMode 重载 javap 实证；决策流程与建议规则语义来自官方文档 2026-10 快照）。
+**变更史**：2026-10-14 初版（PermissionMode 五值/PermissionContextState builder/ConfirmResult 常量键/setPermissionMode 重载 javap 实证；决策流程与建议规则语义来自官方文档 2026-10 快照）。2026-10-15 初学者适配（定位降门槛 + 门禁三态/金库两把钥匙/前台记忆访客类比 + record 白话 + 四处一问自查；技术层零回退）。
