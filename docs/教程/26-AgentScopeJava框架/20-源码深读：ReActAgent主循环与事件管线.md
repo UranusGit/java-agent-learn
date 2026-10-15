@@ -1,0 +1,381 @@
+# 源码深读：ReActAgent 主循环与事件管线
+
+> **定位**：源码深读系列第 1 篇——下钻到 `agentscope-core` 2.0.3 的 `ReActAgent.java`（全框架最大的单文件，5355 行），把 02/03/05 篇讲过的原理全部落到源码证据上：主循环怎么转、事件从哪里发出来、流式 chunk 怎么聚合、中断怎么传播。前置阅读：[教程 26-AgentScopeJava框架/02-消息模型与事件流]、03 篇（ReActAgent 内核）、05 篇（中间件五阶段）。实证基线：本地 sources jar `agentscope-core-2.0.3-sources.jar`（与 jar 字节码严格同源），行号引用以解压后的源码为准。
+
+## 1. 为什么值得下钻这 5355 行
+
+02 篇给了 31 种事件的表，03 篇给了 ReAct 循环的图，但都停在"行为描述"层。有一个问题只有源码能回答：**`call()` 返回一个 `Mono<Msg>`，`streamEvents()` 返回一个 `Flux<AgentEvent>`，两个入口行为一致——它们是两套实现，还是同一套内核？**
+
+答案是后者，而且实现方式相当精巧：`streamEvents` 是主路径，`call()` 是它的"折叠"（把事件流折叠回最终消息）。理解这一点，事件时序、中间件挂点、并发语义全部贯通。本篇读完你将能回答：
+
+1. `AgentStartEvent` 为什么总是事件流第一个、`AgentResultEvent` 为什么紧贴 `AgentEndEvent`？
+2. 一次推理的多个 chunk 怎么拼回一条 `AssistantMessage`？工具调用的参数 JSON 是流式拼的吗？
+3. `interrupt(userId, sessionId)` 怎么做到只打断一个会话、不误伤同实例上的其他并发调用？
+4. 权限 ASK 之后调用返回了，下次调用怎么"续上"？断点在哪、续点在哪？
+
+**源码导航**（本篇引用的文件均在 `io/agentscope/core/` 下）：
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `ReActAgent.java` | 5355 | 主循环 + 事件管线 + 状态槽位 + 中断（本篇主角） |
+| `agent/accumulator/ReasoningContext.java` | 309 | 单轮推理的 chunk 聚合器 |
+| `agent/accumulator/TextAccumulator.java` 等 3 个 | 60-322 | 文本/思考/工具调用三类累积器 |
+| `event/AgentEventEmitter.java` | 97 | 跨 Agent 事件转发的函数式接口 |
+
+> 版本提示：本文行号对应 2.0.3 sources jar。升级版本后行号会漂移，但方法名与结构（§2 的分区地图）是稳定的对照锚。
+
+## 2. 大类解剖：5355 行的分区地图
+
+`ReActAgent` 是一个"巨型单类"——不拆它，先给它画地图。按行号分区：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 14, "rankSpacing": 24}}}%%
+flowchart TB
+    subgraph CTOR["构造期（一次性）L215-L475"]
+        A["字段装配 + 隐式中间件<br/>+ 停机状态保存器绑定"]
+    end
+    subgraph SLOT["状态槽位层 L397-L702"]
+        B["slotKey 槽位定位<br/>loadOrCreate 三层加载<br/>persistAgentStateCas 乐观锁"]
+    end
+    subgraph API["公共入口 L846-L1183"]
+        C["call() 6 重载<br/>stream() / streamEvents() 8 重载<br/>interrupt() 7 重载"]
+    end
+    subgraph SO["结构化输出 L1239-L1633"]
+        D["原生 JSON Schema 路<br/>工具兜底路（generate_response）"]
+    end
+    subgraph LOOP["CallExecution 与主循环 L1638-L3968"]
+        E["CallExecution 每调用作用域<br/>reasoning → acting 循环<br/>summarizing 收尾"]
+    end
+    subgraph PUB["状态管理公共 API L3969-L5355"]
+        F["getAgentState / clearContext<br/>setPermissionMode / Builder"]
+    end
+    CTOR ~~~ SLOT
+    SLOT ~~~ API
+    API ~~~ SO
+    SO ~~~ LOOP
+    LOOP ~~~ PUB
+```
+
+**读这个类的正确姿势**：不要从头读到尾——先读 `CallExecution`（L1638）理解"每次调用一个作用域"，再读主循环三方法（`reasoning`/`acting`/`summarizing`），最后回头补入口与结构化输出。构造器里藏着两个容易漏掉的暗桩，先看它们。
+
+### 2.1 暗桩一：`GracefulShutdownMiddleware` 是框架偷偷挂的
+
+构造器 L341-344：
+
+```java
+// ReActAgent.java L341-344（2.0.3 sources，节选）
+List<MiddlewareBase> mws = new ArrayList<>();
+mws.add(new GracefulShutdownMiddleware(shutdownManager));   // ← 框架隐式插入，永远第一个
+mws.addAll(builder.middlewares);
+this.middlewares = List.copyOf(mws);
+```
+
+这行代码解释了 18 篇的一个现象：**你从来没有手动配过停机中间件，但停机排水就是生效的**——因为它在构造器里被强制插到链头。05 篇讲过 `order()` 数值大者外层，而这里走的是"列表顺序 + 链构建"的组合：隐式中间件占据了管道最外层的物理位置。给我们的架构启示：**框架级横切能力（停机、观测）应该由框架自己保证挂载，而不是寄希望于用户配置正确**。
+
+### 2.2 暗桩二：停机时的逐会话 CAS 保存
+
+构造器 L359-390 把一个"状态保存器"绑到 `GracefulShutdownManager` 上：
+
+```java
+// ReActAgent.java L367-389（节选，注释有删节）
+agentState -> {
+    String slot = slotKey(agentState.getUserId(), agentState.getSessionId());
+    long expected = slotVersions.getOrDefault(slot, AgentStateStore.UNVERSIONED);
+    long newVersion = stateStore.saveIfVersion(
+            uid, sid, "agent_state", agentState, expected);      // ← CAS 写
+    if (newVersion == AgentStateStore.UNVERSIONED && stateStore.supportsVersioning()
+            && expected != AgentStateStore.UNVERSIONED) {
+        stateConflictCount.incrementAndGet();                     // ← 冲突计数器
+        log.warn("Shutdown state save skipped due to concurrent modification ...");
+    }
+}
+```
+
+三个信息点：① 停机保存**精确到 `(userId, sessionId)` 槽位**，不是"最后一个活跃调用"——源码注释明说是为了并发正确性；② 保存走 `saveIfVersion` 乐观锁；③ CAS 冲突说明**会话已被别的副本接管**，此时放弃覆盖（只 warn + 计数）。这就是 18 篇"任意副本可接任意会话"在停机场景的最后一环：旧副本退出时不覆盖新副本已写入的状态。
+
+## 3. 双入口统一内核：`buildAgentStream`
+
+现在回答 §1 的问题。`streamEvents(List<Msg>, RuntimeContext)` 的实现只有一行（L1138-1140）：
+
+```java
+// ReActAgent.java L1138-1140
+public Flux<AgentEvent> streamEvents(List<Msg> msgs, RuntimeContext context) {
+    return buildAgentStream(msgs, context, this::doCall);
+}
+```
+
+而 `call()` 家族最终走 `callInternal`（L1012），其内部同样汇入 `buildAgentStream`——把事件流折叠成 `Mono<Msg>`。**唯一内核，两种消费形态**。内核长这样（L1038-1098，删节注释）：
+
+```java
+// ReActAgent.java L1038-1098（核心结构节选）
+private Flux<AgentEvent> buildAgentStream(
+        List<Msg> msgs, RuntimeContext context, Function<List<Msg>, Mono<Msg>> doCallFn) {
+    String replyId = UUID.randomUUID().toString().replace("-", "");
+    Function<AgentInput, Flux<AgentEvent>> core = input ->
+        Flux.<AgentEvent>create(sink -> {
+            sink.next(new AgentStartEvent(null, replyId, getName()));       // ① 首事件
+            Mono<Msg> lifecycle = runLifecycle(input.msgs(), doCallFn);     // ② 真正的生命周期
+            Disposable lifecycleDisposable = lifecycle
+                .contextWrite(c -> c.put(EVENT_SINK_KEY, sink))             // ③ 事件出口挂进 Reactor Context
+                .contextWrite(c -> isSubagentBusPath ? c
+                        : c.put(AgentEventEmitter.CONTEXT_KEY,
+                                (AgentEventEmitter) sink::next))            // ④ 工具侧发射器
+                .doFinally(signal -> {
+                    sink.next(new AgentEndEvent(replyId));                  // ⑤ 终事件（无论成败）
+                    sink.complete();
+                })
+                .subscribe(finalMsg -> sink.next(new AgentResultEvent(finalMsg)),  // ⑥ 结果事件
+                           sink::error);
+            sink.onCancel(lifecycleDisposable);                             // ⑦ 取消即打断
+        }, FluxSink.OverflowStrategy.BUFFER);
+    return MiddlewareChain.build(middlewares, this, context, MiddlewareBase::onAgent, core)
+            .apply(new AgentInput(msgs == null ? List.of() : msgs));        // ⑧ onAgent 链包裹
+}
+```
+
+七个设计决策，逐个看：
+
+1. **`Flux.create` + 内部 `subscribe`**：不是把 `Mono<Msg>` 直接转换，而是在一个手动泵（`FluxSink`）里订阅生命周期 Mono——这样"事件从深处的 reasoning/acting 冒出来"有了统一的物理出口；
+2. **事件出口走 Reactor Context**（③ `EVENT_SINK_KEY`）：深处代码不持有 sink 引用，而是从上下文取——这是 WebFlux 铁律"禁止 ThreadLocal、用 Reactor Context"的框架内应用（本体系 [教程 25-Reactor执行模型与响应式实操] 的同一原则）；
+3. **`AgentEventEmitter.CONTEXT_KEY`**（④）：给工具代码一个 `emit(event)` 的口子（比如 `agent_spawn` 工具发 `SubagentExposedEvent`）——`@FunctionalInterface`，方法引用 `sink::next` 直接充当实现；
+4. **`AgentEndEvent` 挂在 `doFinally`**（⑤）：**取消、错误、完成三种信号都会发它**——订阅方永远能收到流结束的明确边界，这与 02 篇"事件流有始有终"的承诺对应；
+5. **`AgentResultEvent` 紧贴 `AgentEndEvent`**（⑥）：最终 `Msg` 只在结果事件里出现一次，成功路径专属；
+6. **`sink.onCancel`**（⑦）：订阅方取消流 = 生命周期 Mono 被取消 = 下游模型 HTTP 流被取消——用户关页面即中止推理，链路零残留；
+7. **`OverflowStrategy.BUFFER`**（无界缓冲）：事件生产速率不会被订阅方背压反压死——代价是慢消费者会积压内存（生产上 SSE 出口要自己加窗口/限速，呼应 13 篇）。
+
+**子 Agent 分流**（L1065-1079 的 `isSubagentBusPath`）：如果当前 Reactor Context 里有 `SubagentEventBus.CONTEXT_KEY`（遗留的 `stream()` 路径），就不装 `CONTEXT_KEY`——否则子 Agent 事件会被错误吸进本流的 sink 再被过滤，"事件凭空消失"。这个防御性分支是 10 篇"子 Agent 事件转发"的底层护栏。
+
+## 4. 一次调用的作用域：`CallExecution`
+
+主循环不是类字段上的方法，而是**内部类 `CallExecution` 的方法**（L1638 起）——每次 `call()` 新建一个实例，所有可变状态收在作用域里，`ReActAgent` 实例本身保持无请求态（这就是 18 篇"多副本无状态扩展"的源码根据）。作用域字段表：
+
+| 字段 | 类型 | 职责 |
+|---|---|---|
+| `state` | `AgentState` | 本次调用的状态快照（对话历史/权限/工具组） |
+| `loadedVersion` / `loadedContextSize` | `long` / `int` | 载入时的存储版本与上下文大小——CAS 与 `APPEND_MERGE` 冲突策略的基准 |
+| `permissionEngine` | `PermissionEngine` | 本次调用的权限判定器 |
+| `systemMsg` | `Msg` | 每调用一份的系统消息（PreCall 产出，跨阶段传递） |
+| `eventSink` | `FluxSink<AgentEvent>` | 事件出口（从 Reactor Context 绑定，§3） |
+| `externalEventEmitter` | `AgentEventEmitter` | 父 Agent 注入的转发发射器（子 Agent 场景，优先级低于 sink） |
+| `rc` | `RuntimeContext` | 本次调用的身份与元数据 |
+| `soTool` / `soCompleted` / `soResultMsg` | — | 结构化输出兜底工具的私有三件套（挂在作用域而非共享 Toolkit，防并发串台） |
+
+**并发语义**：两个用户同时调同一个 Agent = 两个 `CallExecution` + 两个 `AgentState` 副本，互不可见；落库时才在存储层用版本号裁决（23 篇展开 CAS 细节）。
+
+### 4.1 `doCallInner`：五路分发——恢复语义的完整决策树
+
+每次调用入口 `doCallInner(List<Msg> msgs)`（L1730-1794）先查上下文里有没有"悬而未决的工具调用"（`getPendingToolUseIds()`），按五路分发：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart TB
+    IN["doCallInner(msgs)"] --> P{"上下文有 pending 工具调用?"}
+    P -->|无| NORM["普通路：addToContext(msgs)<br/>→ coreAgent() 完整循环"]
+    P -->|有| ASK{"有 ASKING 状态的工具?"}
+    ASK -->|是| HITL["HITL 路：校验 msgs 里的<br/>ConfirmResults → resumeAgent()"]
+    ASK -->|否| REC{"enablePendingToolRecovery?"}
+    REC -->|开| PATCH["补写路：给孤儿调用合成<br/>错误结果 → 转普通路"]
+    REC -->|关| RES{"msgs 为空?"}
+    RES -->|是| RESUME["resume 路：直接 acting<br/>执行悬置工具"]
+    RES -->|否| USER{"msgs 含 ToolResultBlock?"}
+    USER -->|是| PROVIDED["用户提供路：校验后入上下文<br/>→ 视余量续 acting/循环"]
+    USER -->|否| FAIL["抛 IllegalStateException<br/>（悬置且不可恢复）"]
+```
+
+这棵树就是 06 篇 HITL 与 03 篇"断点续跑"的源码本体。两个细节值得驻足：
+
+- **HITL 校验在前、恢复补写在后**（L1751-1769 的注释明说）：ASKING 的工具必须等用户确认，自动补写不能抢跑——顺序反了会把"等人"变成"替人拒绝"；
+- **关掉恢复又不给结果的调用直接抛异常**（L1789-1793）：`IllegalStateException` 列出全部 pending id——框架宁可不服务也不静默丢一致性。
+
+## 5. 主循环三相位：reasoning → acting → summarizing
+
+### 5.1 `reasoning(int iter, boolean ignoreMaxIters)`（L2294-2423）
+
+推理相的骨架（源码结构重排，语义无损）：
+
+```java
+// ReActAgent.java L2294-2422（结构节选）
+private Mono<Msg> reasoning(int iter, boolean ignoreMaxIters) {
+    if (!ignoreMaxIters && iter >= maxIters) {
+        return summarizing();                              // ① 迭代预算耗尽 → 总结相位
+    }
+    ReasoningContext context = new ReasoningContext(getName());
+    return checkInterrupted()                              // ② 会话级中断检查点
+        .then(hookDispatcher.firePreReasoning(
+                state.contextMutable(), systemMsg, model.getModelName()))
+        .flatMap(event -> {
+            GenerateOptions options = /* hook 可改写 effectiveGenerateOptions */;
+            List<Msg> modelInput = prependSystemMsg(
+                    event.getInputMessages(), event.getSystemMessage());
+            List<ToolSchema> tools = toolkit.getToolSchemas(
+                    state.getToolContext().getActivatedGroups());   // ③ 只暴露激活组的工具
+            if (soTool != null) { tools.add(buildSoToolSchema()); }  // ④ 兜底结构化工具（仅本次调用）
+            Flux<AgentEvent> stream = MiddlewareChain.build(
+                    middlewares, ReActAgent.this, rc,
+                    MiddlewareBase::onReasoning, reasoningCore)     // ⑤ onReasoning 链
+                .apply(new ReasoningInput(modelInput, tools, options));
+            return stream.doOnNext(this::publishEvent)              // ⑥ 事件逐个外发
+                .doOnNext(ev -> { if (ev instanceof RequestStopEvent rs)
+                        stopRequested.compareAndSet(null, rs); })   // ⑦ 捕获中间件的停止请求
+                .then(Mono.defer(() -> {
+                    Msg finalMsg = context.buildFinalMessage();     // ⑧ chunk 聚合成最终消息
+                    if (rs != null && finalMsg != null) {
+                        state.contextMutable().add(finalMsg);       //    停止前先持久化
+                        return Mono.just(finalMsg.withGenerateReason(rs.getGenerateReason()));
+                    }
+                    return Mono.justOrEmpty(finalMsg);
+                }));
+        })
+        .onErrorResume(InterruptedException.class, error -> {       // ⑨ 中断时的部分成果策略
+            boolean discard = state.interruptControl().getSource() == InterruptSource.SYSTEM
+                && shutdownManager.getConfig().partialReasoningPolicy()
+                        == PartialReasoningPolicy.DISCARD;
+            if (!discard && context.buildFinalMessage() != null) {
+                state.contextMutable().add(context.buildFinalMessage());  // 保住半截消息
+            }
+            return Mono.error(error);
+        })
+        .flatMap(msg -> /* MIDDLEWARE_STOP / PERMISSION_ASKING 短路，否则进 postReasoning 管线 */);
+}
+```
+
+五个关键机制：
+
+- **`ignoreMaxIters` 参数**：`gotoReasoning` 跳转（钩子要求"再推一轮"）时绕过预算检查——否则钩子会在预算耗尽时失效；
+- **工具清单按激活组动态生成**（③）：`state.getToolContext().getActivatedGroups()`——04 篇 ToolGroup 的"运行期切换工具可见性"在这里兑现：**每一轮推理都重新解析可见工具**，不是构建时定死；
+- **中断检查点在流上**（②）+ **模型流的每个 chunk 之间也会查**（`modelCallStream` L2541 的 `concatMap(chunk -> checkInterrupted().thenReturn(chunk))`）：中断信号最迟在下一个 chunk 边界生效，不用等整轮推理结束；
+- **部分成果策略**（⑨）：`InterruptSource.SYSTEM`（停机）+ `DISCARD` 策略才丢弃半截消息，用户中断一律保留——停机重放时"重复输入去重"（L1731-1741 `checkAndClearShutdownInterruptedForState`）配合，构成 18 篇优雅停机的完整闭环；
+- **`RequestStopEvent` 的"先持久化再返回"**（⑧）：中间件在推理中喊停时，已聚合的消息先进上下文——下一轮调用从 pending 工具调用续跑（§4.1 的恢复路），停止不丢上下文。
+
+### 5.2 `runPostReasoningPipeline`：推理后的五个出口（L2426-2482）
+
+`firePostReasoning` 钩子返回的事件决定了五条去路：① 钩子要求停止 → 带 `REASONING_STOP_REQUESTED` 返回；② 钩子要求 `gotoReasoning` → 注入消息后 `reasoning(iter + 1, true)` 跳回；③ `isFinished(msg)` → 完成；④ 消息既无工具调用又无可见文本（思考模型把答案全写进思考通道的病）→ 注入合成提醒后进 acting 旁路（实际是回环，见下）；⑤ 正常带工具调用 → `acting(iter)`。
+
+`isFinished` 的判定（L3761-3774）：**无 `ToolUseBlock` 且有非空白 `TextBlock`**。空响应的处理是本文件里最有教学价值的一处（L2464-2471）：
+
+```java
+// ReActAgent.java L2464-2471（节选）
+if (!hasToolCalls(eventMsg)) {
+    log.warn("Final response has no visible content (empty reply) ...");
+    state.contextMutable().add(buildEmptyResponseReminder());   // 合成 USER 提醒，持久化
+}
+```
+
+`buildEmptyResponseReminder`（L3789-3801）造的是一条 `role=USER`、`name="system"`、带 `METADATA_SYNTHETIC=true` 与 `REMINDER_KIND="empty_response"` 的消息——源码注释特意对比：它与 `TaskReminderMiddleware` 的临时提醒不同，**这条提醒写进上下文并跨轮存活**，纠正信号持续可见。这是"自我反思"（08 篇）在内核层的实现：模型空答 → 框架替它看见问题 → 带着提醒再推一轮。
+
+### 5.3 `acting(int iter)`（L2717-2811）与权限闸
+
+行动相的结构：无 pending 工具 → 若近期调用全被拒绝则走 `emitAllToolsDeniedThroughMiddleware`（给中间件一个发 `AllToolsDeniedEvent`/喊停的机会，L3828）→ 否则直接 `executeIteration(iter + 1)` 回推理相；有 pending → `firePreActing` → **`onActing` 中间件链**包裹 `actingStream` → 按 `GenerateReason` 收尾。
+
+`actingStream`（L2826-2889）里的权限闸是 HITL 的精确落点：
+
+```java
+// ReActAgent.java L2831-2887（结构节选）
+Flux<AgentEvent> actingStream(List<ToolUseBlock> toolCalls, String replyId,
+        AtomicReference<...> resultHolder) {
+    return evaluatePermissions(toolCalls)                 // → PermissionGate(pendingAsk, autoDeniedIds)
+        .flatMapMany(gate -> {
+            // ALLOWED → 立即执行；DENIED → 合成 DENIED 结果；ASKING → 停下等人
+            if (pending.isEmpty()) {
+                return runToolBatch(toolCalls, autoDenied, replyId, resultHolder);
+            }
+            if (!autoDenied.isEmpty()) {
+                writeAutoDeniedResults(toolCalls, autoDenied);   // 被拒结果就地写入，resume 不重判
+            }
+            persistPendingRequestReplyId(Msg.METADATA_CONFIRM_REQUEST_REPLY_ID, replyId);
+            return Flux.just(
+                new RequireUserConfirmEvent(replyId, pending),
+                new RequestStopEvent("permission asking", GenerateReason.PERMISSION_ASKING));
+        })
+        .doOnNext(this::publishEvent);
+}
+```
+
+06 篇的"权限三态"在源码里就是这样分流的：**ALLOW 进批次、DENY 合成 `ToolResultState.DENIED` 的结果块回写上下文（模型下一轮能看到"被拒了"）、ASK 发 `RequireUserConfirmEvent` + `RequestStopEvent` 让调用带 `PERMISSION_ASKING` 返回**。`writeAutoDeniedResults` 的"就地写入"防止恢复时重复评估——被拒过的不再问第二遍。
+
+`runToolBatch`（L2916 起）执行批次时，denied 的工具直接合成 `ToolResultStartEvent → ToolResultTextDeltaEvent("Permission denied by rules") → ToolResultEndEvent(DENIED)` 三事件——**被拒调用在事件流里也有完整的三段式呈现**，前端不需要特殊分支。approved 的走 `executeToolCalls` + `toolkit.setInternalChunkCallback` 把工具产出的 chunk 转成 `ToolResultTextDeltaEvent`/`ToolResultDataDeltaEvent`（L2983-3029）——流式工具结果的外发通道就是它。
+
+### 5.4 `summarizing()`（L3503-3582）：预算耗尽的体面收场
+
+`maxIters` 用尽后：① 给所有未完成工具合成 `ToolResultBlock.error(...)` 错误结果入上下文（不留悬置）；② 发 `ExceedMaxItersEvent`；③ **不带工具 schema** 再调一次模型做总结（`summaryStream` → `ModelCallInput(messages, List.of(), ...)`，L3611——空工具列表是刻意的：总结轮禁止再调工具，防无限循环）；④ 结果标 `GenerateReason.MAX_ITERATIONS`。03 篇"maxIters 收敛防失控"的机制本体在此。
+
+## 6. 流式聚合管线：chunk 怎么变成消息
+
+主循环的"组装车间"是 `ReasoningContext`（`agent/accumulator/ReasoningContext.java`，309 行）——单轮推理一个实例，内含三个累积器：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 280, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart LR
+    CH["模型 chunk<br/>ChatResponse"] --> PC["ReasoningContext<br/>processChunk()"]
+    PC --> TA["TextAccumulator"]
+    PC --> THA["ThinkingAccumulator"]
+    PC --> TCA["ToolCallsAccumulator<br/>参数 JSON 增量拼接"]
+    PC --> SM["即时 chunk Msg<br/>（钩子实时通知）"]
+    TA & THA & TCA --> BF["buildFinalMessage()<br/>思考块 → 文本块 → 工具调用<br/>+ ChatUsage + 供应商元数据"]
+    BF --> FM["一条 AssistantMessage<br/>入上下文"]
+```
+
+`processChunk`（L83-136）对每个 chunk 做四件事：记录 `messageId`、合并 `ChatUsage`（inputTokens/outputTokens/cachedTokens/time——最后一帧的 usage 为准）、透传供应商元数据（如 OpenAI reasoning 的 `encrypted_content`，供思考重放）、按块类型分发累积并**立即生成 chunk 级 `Msg` 返回**（供钩子实时通知——`allStreamedChunks` 同时留档）。
+
+`buildFinalMessage`（L156-199）的拼装顺序是**思考块 → 文本块 → 全部工具调用**合成**一条** `AssistantMessage`——单轮推理只产生一条消息、多块内容，这就是 02 篇"一条消息多个内容块"的出处。usage 有值时写入 `MessageMetadataKeys.CHAT_USAGE` 元数据并同时挂到 `usage()` 字段。
+
+工具调用的流式拼接有个暗坑处理（L219-239 `enrichToolUseBlockWithId`）：某些供应商的工具调用增量片段用占位名 `__fragment__` 且不带 id——聚合器从 `toolCallsAcc.getCurrentToolCallId()` 取当前 id 补上，否则订阅方没法把片段拼回正确的调用。这也是 §5.1 提到的工具 schema 只对 `__` 前缀隐藏（`ModelCallBlockLifecycle` L2660 `!toolName.startsWith("__")`）的同一约定：**双下划线前缀 = 框架内部占位，不对用户呈现**。
+
+**块级事件配对**：`modelCallStream`（L2533-2585）+ `ModelCallBlockLifecycle`（L2630-2690）保证每种块的事件严格 `Start → Delta* → End` 配对。诀窍在块的**切换即收口**——`startText` 先 `flushThinking`（思考结束才开始文本），`startToolCall` 先 flush 文本、思考与全部已开启的工具调用；流结束时 `flushAll` 兜底。所以订阅方看到的块序列永远是闭合的，不需要自己猜"这个 TextBlockDelta 属于哪段"。`TextBlockDeltaEvent` 的 channel 参数固定 `"text"`/`"thinking"`，与块类型一一对应。
+
+**中间件改写文本的回填**：`reasoningStream` 末尾（L2506-2530）把 `onModelCall` 链吐出的 `TextBlockDeltaEvent` 重新拼接成 `transformedText`，流结束后 `context.replaceAccumulatedText(...)` **用改写后的文本覆盖累积器**——中间件若改了 delta（脱敏/翻译/过滤），最终入上下文的消息与订阅方看到的一致。这是 05 篇"onModelCall 可改写请求与响应"承诺的完整兑现：改写不仅在事件流生效，还回填权威状态。
+
+## 7. 中断与恢复：会话级精度
+
+`interrupt()` 七个重载（L902-971）最终都落到同一机制：**`InterruptControl` 挂在 `AgentState` 上（会话粒度），而不是 Agent 实例上**。`checkInterrupted()`（L1721-1728）读的就是当前作用域 state 的 control：
+
+```java
+// ReActAgent.java L1721-1728
+private Mono<Void> checkInterrupted() {
+    return Mono.defer(() -> state.interruptControl().isInterrupted()
+            ? Mono.error(new InterruptedException("Agent execution interrupted"))
+            : Mono.empty());
+}
+```
+
+于是 `interrupt(userId, sessionId)` 只影响该槽位——同实例上其他用户的并发调用完全无感（实例无请求态，§4）。中断的传播路径：推理相检查点（相位边界）→ 模型流逐 chunk 检查（chunk 边界）→ `InterruptedException` 冒泡 → `onErrorResume` 按 `partialReasoningPolicy` 决定半截消息去留（§5.1 ⑨）→ `buildAgentStream` 的 `doFinally` 仍发 `AgentEndEvent`。订阅方视角：流正常结束（有终事件），错误以 `InterruptedException` 信号传递。
+
+**恢复侧**（与 07 篇呼应）：停机中断的会话重入时，`doCallInner` 开头 `checkAndClearShutdownInterruptedForState(state)` 命中则**丢弃本次重复输入**（客户端重试往往原样重发同一条 prompt），直接从已保存的上下文续跑——"shutdownInterrupted 标记"的实际消费点就在这 10 行。
+
+## 8. 转译到 Spring AI / Java 生态
+
+把这套实现映射到本体系主线技术栈，四条可移植结论：
+
+| AgentScope 的做法 | Spring AI 2.0 对应物 | 架构启示 |
+|---|---|---|
+| `Flux.create(sink)` + Reactor Context 传 `EVENT_SINK_KEY` | Advisor 链上的 `ChatClientRequest`/`stream()` + `contextWrite` | 事件/上下文出口统一走 Reactor Context，与 ThreadLocal 彻底切割——本体系 [教程 25-Reactor执行模型与响应式实操/08-守卫] 的守卫律在框架内核级的样板 |
+| `CallExecution` 每调用作用域 + 实例无请求态 | Spring AI 的 `ChatClient` 无状态 + 每请求 `prompt()` 组装 | "共享不可变、可变按调用隔离"是多副本扩展的通用前提，教程 11 的无状态扩展在两者同源 |
+| `ReasoningContext` 三累积器 + 块切换即收口 | 无直接对应（Spring AI 流式返回 `Flux<ChatResponse>`，聚合交给应用） | 自研流式 UI 网关时，"Start/Delta/End 严格配对 + 切换收口"是可以直接抄的事件契约（13 篇 SSE 网关的帧设计） |
+| `saveIfVersion` 乐观锁 + 冲突放弃 + 计数器 | 需自研（教程 23 的 ChatMemory 持久化无版本机制） | 多副本会话状态写冲突的裁决范式：CAS 失败 = 会话已被接管 = 放弃覆盖，宁丢写不串台 |
+
+**给自研框架的三条取经**：① 横切能力（停机/观测）框架隐式挂链头，不靠用户自觉；② 悬置状态必须有恢复决策树（§4.1 五路），且"不可恢复"要显式抛异常而不是静默；③ 中间件改写要回填权威状态（§6 末），否则事件流与上下文悄悄分叉——这是很多自研 Agent 框架的隐性 bug 源。
+
+## 9. 适用与不适用
+
+**适用**：为 AgentScope 定制中间件/事件消费前想搞清事件时序保证的；排查"事件顺序异常/块不闭合/中断没生效"类问题的；自研 Agent 内核找参照实现的。
+
+**不适用**：日常使用框架不需要读本篇（01-13 篇的行为描述够用）；本篇行号随版本漂移，升级后以方法名为锚重新定位；`state` 持久化细节（CAS/四后端）在 23 篇展开，本篇只取与主循环相关的部分。
+
+## 10. 小结
+
+金句：**一个 5355 行的类，内核却只有一句话——"推理到不再要工具为止"；其余全部工程量，都花在让这句话在流式、中断、权限、恢复、并发的现实下依然成立。**
+
+合上书自测：
+
+1. `call()` 与 `streamEvents()` 谁是主路径？两者怎么共享内核？
+2. `AgentEndEvent` 挂在 `doFinally` 上意味着什么？`AgentResultEvent` 为什么只在成功路径出现？
+3. `doCallInner` 五路分发分别处理什么？"关恢复 + 无结果"为什么抛异常而不是静默？
+4. 块级事件怎么保证 Start/Delta/End 严格配对？块切换时发生什么？
+5. 中断精度为什么是会话级？`partialReasoningPolicy=DISCARD` 只在什么组合下生效？
+6. 空响应回环注入的合成消息与 `TaskReminderMiddleware` 的提醒有何本质区别？
+
+下一钩子：主循环每轮都要向 Toolkit 要工具清单、把调用分发下去——工具从注解到 schema 到执行的全链路源码，下一篇拆 `Toolkit` 的 1060 行。
+
+---
+
+**变更史**：2026-10-15 初版（全部行号与签名引自本地 `agentscope-core-2.0.3-sources.jar` 解压源码，与 2.0.3 jar 字节码同源；未实测运行行为处已按源码语义描述并标注）。

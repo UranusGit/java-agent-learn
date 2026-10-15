@@ -4,6 +4,12 @@
 > 项目 05 文档 14 篇（用户自定义机器人平台，2026-10-05 重写收官 + 2026-10-08 双改造）与项目 06 全量整改（2026-10-03，14 篇现行全规则）均已收官，可互为参照。
 > **档案纪律**：已完成批次只在文末「已完成批次索引」留一行，明细以 git log 为准；规则以 CLAUDE.md 为准，两者冲突以 CLAUDE.md 为准。
 
+# ★ AgentScope Java 框架教程夹·源码深读批次（2026-10-15 用户追加立项：26 夹新增 20-25 篇，物理序=阅读序接续进阶批次）
+
+> **任务**：对 agentscope-core/harness 2.0.3 做源码级深读下钻（用户原始要求"教会原理，甚至源码及其扩展"的源码层兑现），规划 6 篇：20 ReActAgent主循环与事件管线 / 21 工具系统管线 / 22 中间件链与钩子体系 / 23 AgentState快照与状态管线 / 24 HarnessAgent组装与记忆压缩管线 / 25 架构模式取经手册（收官）。
+> **实证基线**：sources jar 已拉取并解压 `/tmp/as-sources/`（core+harness 共 574 文件；ReActAgent.java 5355 行 / HarnessAgent.java 2922 行 / Toolkit.java 1060 行 / event 包 35 文件 / state 包 17 文件）；一切 file:line 引用与签名以 sources 2.0.3 为准（与本地 jar 严格同源，铁律 0）。
+> **规范**：24 夹源码分析方法论 + 教材元素律 + 铁律 0；每篇 ≥6000 字符 + ≥2 Mermaid；**物理序纪律（用户 2026-10-15 指令）**：新篇编号严格接续 20 起连续编号，篇名与内容一一对应，写完同步 docs/README.md 26 夹篇目与 CLAUDE.md 夹计数（20→26 篇）；每完成一篇 git 提交（前缀 `AgentScope教程：`）。
+
 # ✅ AgentScope Java 框架教程夹·进阶批次（2026-10-14 用户追加并当日收官；企业级使用 + 工业级落地，篇目 15-19 全 ✅，全夹 20 篇）
 
 > **结果**：进阶 5 篇全 ✅（15 企业级架构与管控分离 / 16 多租户平台化落地 / 17 安全纵深与合规生产化 / 18 可观测成本治理与高可用 / 19 工业级项目落地方法论与实战蓝图），新增 10 张 Mermaid（全夹 41 张）；CLAUDE.md/README 已同步 20 篇口径（教程 27 夹 301 篇）。素材基线：官方 going-to-production / distributed / sandbox（镜像契约+PVC）/ nacos·higress·scheduler 三篇 / session-chat 最佳实践（AgentSession=文档站超前已标注）/ integration 总览。
@@ -16,7 +22,15 @@
 > **实证沉淀（升级 2.1 前必读，14 篇 §5 有终表）**：文档站超前能力在 2.0.3 GA jar 不存在——`AgentSession`/SessionLog(EVENT_LOG)/`prepareRun`/`prepareCall`/`runId`/`onAgentStateReady`/`activePoints`/`contextSource`/`instruction`/`legacySessionHistory`；反向差异——`@Tool.strict()` 存在未列、`MemoryConfig.sessionRetentionDays` 存在未删、`MiddlewareBase` 钩子一律四参。已拉取 jar：core/harness/extensions-model-openai/extensions-redis 均 2.0.3。
 > **续做协议**：升级新版本时按 14 篇 §4「升级方法论」执行（jar tf diff → javap 核对 → 终表逐行过 → 01 篇 FirstAgent 冒烟）。
 
-# ✅ LangChain4j 框架教程夹（2026-10-14 用户立项并当日收官；本卡留档要点，明细以 git log「LangChain4j教程：」系列提交为准）
+# ★ LangChain4j 框架教程夹·进阶批次（2026-10-15 用户追加"继续深化，我要企业级的方案"；企业级 5 篇 16-20，与 AgentScope 进阶批次同构）
+
+> **背景与定位**：基础 16 篇（00-15）当日收官后，用户追加企业级深化批次——把 01-15 篇沉淀的"坑位清单"升格为"完整生产方案"。篇目结构与 AgentScope 进阶 5 篇（15-19）同构：管控分离 → 多租户 → 安全 → 可观测高可用 → 工业级落地；每篇以 LangChain4j 特性（双轨/零观测/声明式/beta 治理）为本，对照体系内项目 05（gateway 管控分离）与教程 13/14 夹（观测/治理）。
+> **篇级清单（5 篇）**：16 企业级架构：管控分离与模型网关（RoutingChatModel/DecisionModel 路由家族 + HTTP SPI 生产配置 + KV Cache + 门面层）/ 17 多租户与配额治理（listenerAttributes 租户标签 + 记忆分片 + RAG filter 越权防御 + 配额闸门 + 成本归因）/ 18 安全纵深与合规生产化（注入威胁模型 + Guardrail 纵深矩阵 + 工具权限分级 + 审计链）/ 19 可观测成本治理与高可用（四层观测生产化 + BatchChatModel 降本 + 故障矩阵与降级）/ 20 工业级落地：灰度评估与数据飞轮（Prompt 版本灰度 + 评估自建 + reactor 适配 + 升级方法论生产化）。
+> **新增实证（2026-10-15 本轮 javap）**：补拉 `langchain4j-http-client:1.22.0`（SPI 层：`HttpClient`(execute/executeAsync/stream)/`HttpClientBuilder`(connectTimeout/readTimeout)/SSE 解析族/`LoggingHttpClient`）；core 新证——`JdkHttpClientBuilder` 四旋钮（connectTimeout/readTimeout/streamingBufferSize/httpClientBuilder(HttpClient.Builder)）；`RoutingChatModel$Builder`（route 三重载/router/defaultRoute）+ `ChatModelRouter` 接口 + `ChatModelRoute`(name+descriptions) + `ChatModelRoutingResult`(route/defaultRoute/isDefaultRoute) + `DecisionModelChatModelRouter$FallbackStrategy`(DEFAULT_ROUTE/FAIL) + `RoutingStreamingChatModel$Builder` 同构；`DecisionModel`（`doDecide` 唯一抽象）；`OpenAiChatModelBuilder` 全方法（`timeout/maxRetries/logRequests/customHeaders(Supplier)/promptCacheKey/promptCacheOptions/serviceTier/listeners`）；`OpenAiPromptCacheOptions`（MODE_IMPLICIT/EXPLICIT + TTL_30M + implicit()/explicit()）；`BatchChatModel` 四方法 SPI（submit/retrieve/cancel/list）+ `BatchRequest<T>`；`ChatRequestOptions`（listenerAttributes + EMPTY）；guardrail 包全清单（`GuardrailsConfig`/`Input|OutputGuardrailsConfig`/`ChatExecutor`/`DirectChatExecutor`/`StreamingToSynchronousChatExecutor`/`GuardrailExecutor` SPI）；`langchain4j-reactor` 三适配器（FluxPublisherAdapter/MonoCompletableFutureAdapter/TokenStreamToFluxAdapter）。
+> **写作规范**：同基础批次卡（教材元素律 + WRITING-STYLE + md-style；每篇 ≥3000 字 + ≥2 Mermaid；代码标注版本号；全部 API 以本地 jar javap 实证）。
+> **续做协议**：读本卡 → 写作中随时 javap（jar 在 `/Volumes/data/software/maven/repository/dev/langchain4j/`）+ 回查 `/tmp/l4j-sources/ext/` 与 `/tmp/l4j-docs/`。每篇一 git 提交（前缀 `LangChain4j进阶：`）；收官后同步 README/CLAUDE.md 计数并归档本卡。
+
+# ✅ LangChain4j 框架教程夹·基础批次（2026-10-14 用户立项并当日收官；本卡留档要点，明细以 git log「LangChain4j教程：」系列提交为准）
 
 > **结果**：`docs/教程/27-LangChain4j框架/` 16 篇全 ✅（约 7.8 万字 + 29 张 Mermaid），CLAUDE.md/README 已同步 28 夹口径；全夹双检 0 发现（结构自检 + mermaid 审计逐篇过）。教程 27 夹 = Java 生态供应商中立最大 LLM/Agent 框架教材主线，实证基线 = 本地仓库 langchain4j 稳定线 1.22.0 / beta 线 1.22.0-beta32 jar javap + sources jar（core/main/agentic/mcp/open-ai 五模块）+ 官方 129 篇文档 2026-10 快照 + langchain4j-spring 仓库 tag beta32 源码。
 > **篇级清单（16 篇全 ✅）**：00 框架全景与选型定位 / 01 环境搭建与第一个AI服务 / 02 消息模型与ChatModel内核 / 03 AiServices声明式智能体 / 04 工具调用全解 / 05 聊天记忆与会话管理 / 06 结构化输出与输出解析 / 07 RAG基础：摄取管道 / 08 RAG进阶：检索编排 / 09 模型供应商矩阵与适配层 / 10 SpringBoot集成 / 11 MCP协议接入 / 12 Agentic工作流编排 / 13 Agentic高级模式与子模块 / 14 可观测守卫与测试 / 15 架构师收官（知识地图+生产检查单+三方选型决策树+版本差异终表 18 条）。
