@@ -1,12 +1,14 @@
 # 子 Agent 编排
 
-> **定位**：本篇讲多智能体的第一形态——主 Agent 委派子 Agent：三种声明方式、`agent_spawn` 的同步/后台双模式、后台任务的反向通知、七个编排工具、流式转发与安全边界，约 35 分钟。前置阅读：[教程 26-AgentScopeJava框架/04-工具系统全解]（子 Agent 编排本质是一组内置工具）、09 篇（为什么需要委派——上下文预算）。`SubagentDeclaration` / `AgentSpawnTool` / `SubagentsMiddleware` / `DynamicSubagentsMiddleware` 均 javap 实证存在于 2.0.3。
+> **定位**：本篇讲多智能体的第一形态——主 Agent 委派子 Agent：三种声明方式、`agent_spawn` 的同步/后台双模式、后台任务的反向通知、七个编排工具、流式转发与安全边界，约 35 分钟。读者画像：**初学者按序读**——§1 先想明白"为什么要委派"（一段话讲透），§2-3 是本篇核心（声明怎么写、spawn 怎么跑，各有一张图），§4-5 是工具清单与通知机制（扫一遍知道有这些能力），§6-8 是安全与进阶（平台化时再精读）。前置阅读：[教程 26-AgentScopeJava框架/04-工具系统全解]（子 Agent 编排本质是一组内置工具）、09 篇（为什么需要委派——上下文预算）。`SubagentDeclaration` / `AgentSpawnTool` / `SubagentsMiddleware` / `DynamicSubagentsMiddleware` 均 javap 实证存在于 2.0.3。
 
 ## 1. 为什么需要委派
 
-主 Agent 直扛所有事的问题不是"做不到"而是**上下文会爆**：读 20 个文件做调研，过程材料全挤进主对话。委派的本质是**上下文隔离**——子 Agent 是一个临时实例，在**自己的会话**里跑完任务，只把最终结果作为一条工具结果交回父对话。主对话保持精瘦。
+主 Agent 直扛所有事的问题不是"做不到"而是**上下文会爆**：读 20 个文件做调研，过程材料全挤进主对话。委派的本质是**上下文隔离**——子 Agent 是一个临时实例，在**自己的会话**里跑完任务，只把最终结果作为一条工具结果交回父对话。主对话保持精瘦。类比：项目经理自己读 20 份标书会把自己桌子堆满，派个专员去读、只交回一页结论——桌子始终干净，结论一份不少。
 
-官方口径的委派判据：任务"可独立处理、上下文重、可并行"才值得 spawn；短平快的活直接在主对话干。**先猜后验**：如果把"读 20 个文件"交给子 Agent，父上下文里最终多了几条消息？（答案：一条工具结果——子 Agent 的全部过程都留在它自己的会话里。）
+官方口径的委派判据：任务"可独立处理、上下文重、可并行"才值得 spawn（spawn = 生成/派生一个实例，下同）；短平快的活直接在主对话干。**先猜后验**：如果把"读 20 个文件"交给子 Agent，父上下文里最终多了几条消息？（答案：一条工具结果——子 Agent 的全部过程都留在它自己的会话里。）
+
+❓ 一问自查：什么样的任务不值得 spawn？（答案：短平快、过程材料少的——比如"把这句话翻译一下"；spawn 有构建开销，收益抵不过成本。判据：可独立处理、上下文重、可并行，三条都不占就别派。）
 
 ## 2. 三种声明方式
 
@@ -53,7 +55,7 @@ builder.subagent(SubagentDeclaration.builder()
         .build());
 ```
 
-> **💡 提示**：`description` 写"它是谁"不如写"什么时候用它"——"代码评审专家"远不如"当用户要 review PR、找代码风格问题时使用"有效，这是模型决定是否委派的唯一依据。
+> **💡 提示**：`description` 写"它是谁"不如写"什么时候用它"——"代码评审专家"远不如"当用户要 review PR、找代码风格问题时使用"有效，这是模型决定是否委派的唯一依据。类比招聘 JD：写"资深工程师"不如写"负责 PR 评审与风格把关"——模型是照着 description 判断"这活该不该派给他"的。
 
 ## 3. agent_spawn：同步与后台
 
@@ -114,7 +116,9 @@ flowchart LR
 | `task_cancel` | 取消后台任务 | 任意节点可调（共享存储下） |
 | `task_list` | 列所有后台任务状态 | — |
 
-**职责分界**：`agent_spawn`/`agent_send` 管**实例**（建、联），`task_output`/`wait_async_results`/`task_cancel`/`task_list` 管**后台任务结果**（查、等、取消），桥梁是 `task_id`。与 `todo_write`（12 篇任务清单）是两回事，别混。
+**职责分界**：`agent_spawn`/`agent_send` 管**实例**（建、联），`task_output`/`wait_async_results`/`task_cancel`/`task_list` 管**后台任务结果**（查、等、取消），桥梁是 `task_id`。类比外卖系统：spawn/send 是"下单、催单"，task 系列是"查单、等餐齐、退单"，`task_id` 是订单号。与 `todo_write`（12 篇任务清单——Agent 给自己列的待办）是两回事，别混。
+
+❓ 一问自查：`task_output` 和 `wait_async_results` 的分工？（答案：前者查**单个**任务的结果（可等可不等）；后者是 barrier 等**一组**任务全部完成——三份并行调研等齐再汇总就用它。）
 
 > **⚠️ 注意**：`wait_async_results` 不传 `task_ids` 也不传 `wait_all` 时只等"任意一条消息到达"（inbox-any 语义），**不是 wait-all**——要等齐一组必须显式给参数。
 
@@ -130,7 +134,7 @@ flowchart LR
 </system-reminder>
 ```
 
-主 Agent 看到 reminder 自然接续——**不需要在 prompt 里教模型"记得调 task_output 轮询"**（那是老版本做法）。反向通知、barrier 等待、主动查询三种收集方式按场景选：默认靠通知；必须等齐时用 barrier（结果直接写进本次工具返回）；想中途看进度用 `task_output(block=false)`。
+主 Agent 看到 reminder 自然接续——**不需要在 prompt 里教模型"记得调 task_output 轮询"**（那是老版本做法；轮询 = 反复主动去查"好了没"，通知 = 好了主动送上门，后者省心且省 token）。反向通知、barrier 等待、主动查询三种收集方式按场景选：默认靠通知；必须等齐时用 barrier（结果直接写进本次工具返回）；想中途看进度用 `task_output(block=false)`。
 
 ## 6. 隔离、持久与安全边界
 
@@ -191,4 +195,4 @@ parent.streamEvents(new UserMessage("派研究员调研 AI 趋势"), ctx)
 
 ---
 
-**变更史**：2026-10-14 初版（SubagentDeclaration/AgentSpawnTool/七工具/source 转发语义以官方文档 2026-10 快照为准并与 jar 类清单交叉核对；`CTX_FORCE_SYNC` 常量与 `channel()` 方法 javap 实证）。
+**变更史**：2026-10-14 初版（SubagentDeclaration/AgentSpawnTool/七工具/source 转发语义以官方文档 2026-10 快照为准并与 jar 类清单交叉核对；`CTX_FORCE_SYNC` 常量与 `channel()` 方法 javap 实证）。2026-10-15 初学者适配（定位降门槛 + 项目经理/外卖系统/JD类比 + spawn/轮询白话 + 两处一问自查；技术层零回退）。
