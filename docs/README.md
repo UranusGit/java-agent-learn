@@ -45,7 +45,7 @@ docs/
 │   ├── 24-开源代码深度分析/              # 38 篇（4 子夹）：deepseek-harness / codex-harness / claude-code源码架构 / 三大Harness综合对比
 │   ├── 25-Agent工程工具实战/             # 10 篇：ClaudeCode 双端实操——CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent
 │   ├── 26-AgentScopeJava框架/            # 20 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成收官/企业级工业级进阶五篇（实证基线=本地 2.0.3 jar javap）
-│   └── 27-LangChain4j框架/               # 16 篇：供应商中立框架从零到架构师——全景/上手/模型内核/声明式四件套/RAG两篇/接入三篇/Agentic两篇/治理收官（实证基线=本地 1.22.0+beta32 jar javap）
+│   └── 27-LangChain4j框架/               # 21 篇：供应商中立框架从零到架构师——基础 16 篇（全景/上手/模型内核/声明式四件套/RAG两篇/接入三篇/Agentic两篇/治理收官）+ 进阶 5 篇（管控分离/多租户/安全/可观测高可用/灰度飞轮）（实证基线=本地 1.22.0+beta32 jar javap）
 │
 ├── 项目/                                ← 32 个互相独立的项目（00-31），按编号依次实战
 │   ├── 00-智能客服系统/                  # 内部从 00-需求分析 迭代到收官，编号即阅读顺序
@@ -332,6 +332,11 @@ docs/
 | 27-LangChain4j框架 | 13 | [Agentic高级模式与子模块](教程/27-LangChain4j框架/13-Agentic高级模式与子模块.md) | Planner SPI、HITL 双语义、双 checkpoint、Saga 补偿、a2a/mcp/patterns |
 | 27-LangChain4j框架 | 14 | [可观测守卫与测试](教程/27-LangChain4j框架/14-可观测守卫与测试.md) | 四层观测、gen_ai 指标、Guardrails reprompt、测试三件套 |
 | 27-LangChain4j框架 | 15 | [架构师收官：生产落地与三方选型](教程/27-LangChain4j框架/15-架构师收官：生产落地与三方选型.md) | 知识地图、生产检查单、三方选型决策树、版本差异终表 |
+| 27-LangChain4j框架 | 16 | [企业级架构：管控分离与模型网关](教程/27-LangChain4j框架/16-企业级架构：管控分离与模型网关.md) | HTTP SPI 生产配置、RoutingChatModel 路由家族、决策路由、KV Cache、门面收口 |
+| 27-LangChain4j框架 | 17 | [多租户与配额治理](教程/27-LangChain4j框架/17-多租户与配额治理.md) | InvocationContext/Parameters 通道、记忆分片 TTL、RAG 越权防御、配额闸门、成本归因 |
+| 27-LangChain4j框架 | 18 | [安全纵深与合规生产化](教程/27-LangChain4j框架/18-安全纵深与合规生产化.md) | 五攻击面、输入输出护栏矩阵、工具三级权限、审计链与删除权 |
+| 27-LangChain4j框架 | 19 | [可观测成本治理与高可用](教程/27-LangChain4j框架/19-可观测成本治理与高可用.md) | 指标体系生产化、三降本杠杆（BatchChatModel）、故障矩阵与降级三态、混沌探针 |
+| 27-LangChain4j框架 | 20 | [工业级落地：灰度评估与数据飞轮](教程/27-LangChain4j框架/20-工业级落地：灰度评估与数据飞轮.md) | prompt 版本灰度、评估三层、飞轮四环节、reactor SPI 真相、升级纪律与总蓝图 |
 
 ### 参考基准区
 

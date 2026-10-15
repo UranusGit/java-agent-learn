@@ -1,6 +1,6 @@
 # PLAN.md — Java Agent 架构师文档执行轨道
 
-> **⚠️ 当前状态（2026-10-15）**：**教程 27 夹「LangChain4j框架」16 篇已当日收官**（见下方留档卡）；此前 AgentScope 26 夹 20 篇亦收官；demo05 边开发边迭代任务挂起可随时恢复。
+> **⚠️ 当前状态（2026-10-15）**：**教程 27 夹「LangChain4j框架」基础 16 篇 + 企业级进阶 5 篇（16-20）当日全部收官，全夹 21 篇**（见下方留档卡）；此前 AgentScope 26 夹 20 篇亦收官、其源码深读批次（20-25 篇）进行中；demo05 边开发边迭代任务挂起可随时恢复。
 > 项目 05 文档 14 篇（用户自定义机器人平台，2026-10-05 重写收官 + 2026-10-08 双改造）与项目 06 全量整改（2026-10-03，14 篇现行全规则）均已收官，可互为参照。
 > **档案纪律**：已完成批次只在文末「已完成批次索引」留一行，明细以 git log 为准；规则以 CLAUDE.md 为准，两者冲突以 CLAUDE.md 为准。
 
@@ -22,7 +22,11 @@
 > **实证沉淀（升级 2.1 前必读，14 篇 §5 有终表）**：文档站超前能力在 2.0.3 GA jar 不存在——`AgentSession`/SessionLog(EVENT_LOG)/`prepareRun`/`prepareCall`/`runId`/`onAgentStateReady`/`activePoints`/`contextSource`/`instruction`/`legacySessionHistory`；反向差异——`@Tool.strict()` 存在未列、`MemoryConfig.sessionRetentionDays` 存在未删、`MiddlewareBase` 钩子一律四参。已拉取 jar：core/harness/extensions-model-openai/extensions-redis 均 2.0.3。
 > **续做协议**：升级新版本时按 14 篇 §4「升级方法论」执行（jar tf diff → javap 核对 → 终表逐行过 → 01 篇 FirstAgent 冒烟）。
 
-# ★ LangChain4j 框架教程夹·进阶批次（2026-10-15 用户追加"继续深化，我要企业级的方案"；企业级 5 篇 16-20，与 AgentScope 进阶批次同构）
+# ✅ LangChain4j 框架教程夹·进阶批次（2026-10-15 用户追加"继续深化，我要企业级的方案"并当日收官；企业级 5 篇 16-20 全 ✅，全夹 21 篇）
+
+> **结果**：`docs/教程/27-LangChain4j框架/` 16-20 五篇全 ✅（约 3.8 万字 + 10 张 Mermaid；物理序=阅读序：16 管控分离与模型网关 / 17 多租户与配额治理 / 18 安全纵深与合规生产化 / 19 可观测成本治理与高可用 / 20 工业级落地灰度评估与数据飞轮）；CLAUDE.md/README 已同步 21 篇口径；全夹 21 文件双检 0 发现（结构自检 + mermaid 审计）。一手实证沉淀：`InvocationContext`/`InvocationParameters` 类型化通道（AiService 方法参数注入 + 工具方法注入 + 构建期豁免，`DefaultAiServices:217`/`AiServiceValidation:205`/`DefaultToolExecutor:351` 源码级）；`systemMessageProviderWithContext(Function<InvocationContext,String>)` prompt 灰度正道；`BatchChatModel` SPI 四方法 + 七态（EXPIRED 态）+ `OpenAiOfficialBatchChatModel` beta 实现唯一性；`RoutingChatModel` 四行为合同（ROUTE_ATTRIBUTE 持久化/工具循环粘路由/能力感知换道/异步 fail-loud）+ `DecisionModelChatModelRouter` 全语义（minProbability 需概率报告否则 IllegalStateException）；`OpenAiChatModel.timeout` 单值双写默认 connect 15s/read 60s + `maxRetries` 默认 2；reactor 三适配器 SPI 引入即生效；`OutputGuardrailResult.blockRetry()` 等。
+> **实证基线增量**：本轮补拉 `langchain4j-http-client:1.22.0`（HttpClient SPI 层）。其余见下方新增实证行。
+> **续做协议**：升级新版本时除 15 篇 §3 四步外，重点复核进阶批次版本锚（上结果行列出的全部 API——官方文档覆盖薄，jar 是唯一真值）。
 
 > **背景与定位**：基础 16 篇（00-15）当日收官后，用户追加企业级深化批次——把 01-15 篇沉淀的"坑位清单"升格为"完整生产方案"。篇目结构与 AgentScope 进阶 5 篇（15-19）同构：管控分离 → 多租户 → 安全 → 可观测高可用 → 工业级落地；每篇以 LangChain4j 特性（双轨/零观测/声明式/beta 治理）为本，对照体系内项目 05（gateway 管控分离）与教程 13/14 夹（观测/治理）。
 > **篇级清单（5 篇）**：16 企业级架构：管控分离与模型网关（RoutingChatModel/DecisionModel 路由家族 + HTTP SPI 生产配置 + KV Cache + 门面层）/ 17 多租户与配额治理（listenerAttributes 租户标签 + 记忆分片 + RAG filter 越权防御 + 配额闸门 + 成本归因）/ 18 安全纵深与合规生产化（注入威胁模型 + Guardrail 纵深矩阵 + 工具权限分级 + 审计链）/ 19 可观测成本治理与高可用（四层观测生产化 + BatchChatModel 降本 + 故障矩阵与降级）/ 20 工业级落地：灰度评估与数据飞轮（Prompt 版本灰度 + 评估自建 + reactor 适配 + 升级方法论生产化）。
@@ -173,3 +177,4 @@
 | 2026-10-08 | 项目 05「双改造」：toolhub 五源接入 + controlplane 长轮询配置同步（12 篇联动） | ADR-021/022 入总账；MCP 坐标铁律修订 |
 | 2026-10-14 | **教程×附录合并重排**（P0-P5 六阶段，16 提交） | 附录 176 篇并入教程成 26 夹 281 篇；引用改写 ≈4000 处归零；CLAUDE.md/README 同步 |
 | 2026-10-15 | **教程 27 夹「LangChain4j框架」新建收官**（16 篇；5 个调研代理并行实证后逐篇写作） | 49f4d2d … 482f265；README 16 行篇目表 + CLAUDE.md/PLAN 同步；全夹双检 0 |
+| 2026-10-15 | **教程 27 夹「LangChain4j框架」企业级进阶批次收官**（16-20 五篇，物理序=阅读序） | 948987d … f3a74b9；全夹 21 篇口径同步；InvocationContext/BatchChatModel/RoutingChatModel 等 jar 级一手实证 |
