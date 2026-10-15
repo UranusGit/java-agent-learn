@@ -1,14 +1,14 @@
 # PLAN.md — Java Agent 架构师文档执行轨道
 
-> **⚠️ 当前状态（2026-10-15）**：**教程 27 夹「LangChain4j框架」基础 16 篇 + 企业级进阶 5 篇（16-20）当日全部收官，全夹 21 篇**（见下方留档卡）；此前 AgentScope 26 夹 20 篇亦收官、其源码深读批次（20-25 篇）进行中；demo05 边开发边迭代任务挂起可随时恢复。
+> **⚠️ 当前状态（2026-10-15）**：**AgentScope 26 夹源码深读批次（20-25 篇）当日收官，全夹 26 篇**（见下方留档卡）；LangChain4j 27 夹 21 篇亦收官；demo05 边开发边迭代任务挂起可随时恢复。
 > 项目 05 文档 14 篇（用户自定义机器人平台，2026-10-05 重写收官 + 2026-10-08 双改造）与项目 06 全量整改（2026-10-03，14 篇现行全规则）均已收官，可互为参照。
 > **档案纪律**：已完成批次只在文末「已完成批次索引」留一行，明细以 git log 为准；规则以 CLAUDE.md 为准，两者冲突以 CLAUDE.md 为准。
 
-# ★ AgentScope Java 框架教程夹·源码深读批次（2026-10-15 用户追加立项：26 夹新增 20-25 篇，物理序=阅读序接续进阶批次）
+# ✅ AgentScope Java 框架教程夹·源码深读批次（2026-10-15 用户追加"继续深化和补充"并当日收官；26 夹 20-25 篇全 ✅，全夹 26 篇）
 
-> **任务**：对 agentscope-core/harness 2.0.3 做源码级深读下钻（用户原始要求"教会原理，甚至源码及其扩展"的源码层兑现），规划 6 篇：20 ReActAgent主循环与事件管线 / 21 工具系统管线 / 22 中间件链与钩子体系 / 23 AgentState快照与状态管线 / 24 HarnessAgent组装与记忆压缩管线 / 25 架构模式取经手册（收官）。
-> **实证基线**：sources jar 已拉取并解压 `/tmp/as-sources/`（core+harness 共 574 文件；ReActAgent.java 5355 行 / HarnessAgent.java 2922 行 / Toolkit.java 1060 行 / event 包 35 文件 / state 包 17 文件）；一切 file:line 引用与签名以 sources 2.0.3 为准（与本地 jar 严格同源，铁律 0）。
-> **规范**：24 夹源码分析方法论 + 教材元素律 + 铁律 0；每篇 ≥6000 字符 + ≥2 Mermaid；**物理序纪律（用户 2026-10-15 指令）**：新篇编号严格接续 20 起连续编号，篇名与内容一一对应，写完同步 docs/README.md 26 夹篇目与 CLAUDE.md 夹计数（20→26 篇）；每完成一篇 git 提交（前缀 `AgentScope教程：`）。
+> **结果**：源码深读 6 篇全 ✅（20 ReActAgent主循环与事件管线 / 21 工具系统管线 / 22 中间件链与钩子体系 / 23 AgentState快照与状态管线 / 24 HarnessAgent组装与记忆压缩管线 / 25 架构模式取经手册收官），新增 12 张 Mermaid；CLAUDE.md/README 已同步 26 篇口径（README 顶部总数实测修正为 328 篇）。**实证基线**：sources jar 双拉（core/harness 2.0.3-sources）解压 `/tmp/as-sources/`（574 文件；ReActAgent 5355 行/HarnessAgent 2922 行/Toolkit 1060 行），一切 file:line 与签名以 sources 2.0.3 为准。
+> **一手实证沉淀（升级 2.1 前必读，25 篇 §5 有源码级升级五步）**：call/streamEvents 双入口统一内核（`buildAgentStream` Flux.create+三 Context key）；`GracefulShutdownMiddleware` 构造器隐式插链头；`CallExecution` 每调用作用域 + doCallInner 五路分发；块级事件 Start/Delta/End 切换即收口 + `__` 前缀隐藏；工具六道检查 + 五层装饰（boundedElastic/timeout/retry jitter0.5/停机 race `firstWithSignal`）+ 并发安全连续段分区；meta tool 实名 **`reset_equipped_tools`**（非 reset_tools）+ `ToolGroupScope` 仅 META/EXTERNAL（无 SESSION，回修 04/17 篇）；钩子体系 `@Deprecated(forRemoval)` 2.0.3 仍被主循环内部使用；**同会话串行门**（`serializeOnKey` 无锁 FIFO 尾随链）；`JsonFileAgentStateStore` 不支持 CAS（多副本 last-writer-wins）；APPEND_MERGE 用 loadedContextSize 切增量；legacy 升级权限静默落默认；HarnessAgent=inner ReActAgent.Builder 门面 + 17 中间件注册序即运行序；压缩动态阈值=窗口−reserved(20K) + 安全切点防劈 ASSISTANT/TOOL 对 + 滚动复合摘要；80K 字符卸载+2K 预览。
+> **续做协议**：升级新版本按 25 篇 §5「源码级五步」执行（jar tf diff → 五个决定性行为点核对 → 工具契约复查 → 状态格式 round-trip → 01 篇冒烟+20 篇事件断言）；源码回查 `/tmp/as-sources/`。
 
 # ✅ AgentScope Java 框架教程夹·进阶批次（2026-10-14 用户追加并当日收官；企业级使用 + 工业级落地，篇目 15-19 全 ✅，全夹 20 篇）
 

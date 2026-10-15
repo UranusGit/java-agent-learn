@@ -17,7 +17,7 @@
 docs/
 ├── README.md                          ← 你在这里
 │
-├── 教程/                                ← 27 个分类夹（00-26）、301 篇，物理序=学习序（2026-10-14 板块合并 + 同日新增 AgentScope Java 夹 20 篇）
+├── 教程/                                ← 27 个分类夹（00-26）、328 篇，物理序=学习序（2026-10-14 板块合并 + AgentScope Java 夹 26 篇 + LangChain4j 夹 21 篇）
 │   ├── 00-Agent基础与核心/               # 10 篇：Agent概念 → Spring AI 入门 → 工具/记忆/RAG → ReAct/Plan-and-Execute/多Agent
 │   ├── 01-LLM基础与Prompt工程/           # 5 篇：Transformer/Embedding/Token 原理 → Prompt 设计模式与模板管理
 │   ├── 02-Java21语言基座/                # 3 篇：虚拟线程、Record 与模式匹配、密封类
@@ -44,7 +44,7 @@ docs/
 │   ├── 23-SpringAI2-API基准/             # 3 篇：Advisor/ChatMemory、MCP、Tool/Observation 真实 API 对照（全体系 ground truth）
 │   ├── 24-开源代码深度分析/              # 38 篇（4 子夹）：deepseek-harness / codex-harness / claude-code源码架构 / 三大Harness综合对比
 │   ├── 25-Agent工程工具实战/             # 10 篇：ClaudeCode 双端实操——CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent
-│   ├── 26-AgentScopeJava框架/            # 20 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成收官/企业级工业级进阶五篇（实证基线=本地 2.0.3 jar javap）
+│   ├── 26-AgentScopeJava框架/            # 26 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成收官/企业级工业级进阶五篇/源码深读六篇（实证基线=本地 2.0.3 jar javap + sources jar）
 │   └── 27-LangChain4j框架/               # 21 篇：供应商中立框架从零到架构师——基础 16 篇（全景/上手/模型内核/声明式四件套/RAG两篇/接入三篇/Agentic两篇/治理收官）+ 进阶 5 篇（管控分离/多租户/安全/可观测高可用/灰度飞轮）（实证基线=本地 1.22.0+beta32 jar javap）
 │
 ├── 项目/                                ← 32 个互相独立的项目（00-31），按编号依次实战
@@ -316,6 +316,12 @@ docs/
 | 26-AgentScopeJava框架 | 17 | [安全纵深与合规生产化](教程/26-AgentScopeJava框架/17-安全纵深与合规生产化.md) | 三闸纵深、权限矩阵、镜像契约、密钥、注入收敛 |
 | 26-AgentScopeJava框架 | 18 | [可观测成本治理与高可用](教程/26-AgentScopeJava框架/18-可观测成本治理与高可用.md) | span 树、指标四板斧、优雅停机、发布 checklist |
 | 26-AgentScopeJava框架 | 19 | [工业级项目落地方法论与实战蓝图](教程/26-AgentScopeJava框架/19-工业级项目落地方法论与实战蓝图.md) | 五阶段路线、生产 builder、AIOps 蓝图、坑位速查 |
+| 26-AgentScopeJava框架 | 20 | [源码深读：ReActAgent主循环与事件管线](教程/26-AgentScopeJava框架/20-源码深读：ReActAgent主循环与事件管线.md) | 5355 行解剖、双入口统一内核、五路分发、块配对、会话级中断 |
+| 26-AgentScopeJava框架 | 21 | [源码深读：工具系统管线](教程/26-AgentScopeJava框架/21-源码深读：工具系统管线.md) | 门面五专管、六道检查五层装饰、并发安全分区、meta tool 实名 |
+| 26-AgentScopeJava框架 | 22 | [源码深读：中间件链与钩子体系](教程/26-AgentScopeJava框架/22-源码深读：中间件链与钩子体系.md) | 78 行洋葱、order 物理位置、钩子 deprecated、同会话串行门 |
+| 26-AgentScopeJava框架 | 23 | [源码深读：AgentState快照与状态管线](教程/26-AgentScopeJava框架/23-源码深读：AgentState快照与状态管线.md) | CAS 三态、三冲突策略、JsonFile 无版本实证、legacy 静默降级 |
+| 26-AgentScopeJava框架 | 24 | [源码深读：HarnessAgent组装与记忆压缩管线](教程/26-AgentScopeJava框架/24-源码深读：HarnessAgent组装与记忆压缩管线.md) | 17 中间件装配、动态阈值、安全切点、滚动摘要、80K 卸载 |
+| 26-AgentScopeJava框架 | 25 | [源码深读收官：架构模式取经手册](教程/26-AgentScopeJava框架/25-源码深读收官：架构模式取经手册.md) | 十大模式、自研搭建顺序、三大 Harness 对照、升级五步 |
 | 27-LangChain4j框架 | 00 | [框架全景与选型定位](教程/27-LangChain4j框架/00-框架全景与选型定位.md) | 供应商中立定位、双轨版本、全景架构、三方映射 |
 | 27-LangChain4j框架 | 01 | [环境搭建与第一个AI服务](教程/27-LangChain4j框架/01-环境搭建与第一个AI服务.md) | BOM 锁版、三要素、双 HelloWorld、javap 实证 |
 | 27-LangChain4j框架 | 02 | [消息模型与ChatModel内核](教程/27-LangChain4j框架/02-消息模型与ChatModel内核.md) | 五消息、参数两层合并、流式异步、决策/路由/批处理 |
