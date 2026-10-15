@@ -29,6 +29,11 @@
 > **实证沉淀（升级 2.1 前必读，14 篇 §5 有终表）**：文档站超前能力在 2.0.3 GA jar 不存在——`AgentSession`/SessionLog(EVENT_LOG)/`prepareRun`/`prepareCall`/`runId`/`onAgentStateReady`/`activePoints`/`contextSource`/`instruction`/`legacySessionHistory`；反向差异——`@Tool.strict()` 存在未列、`MemoryConfig.sessionRetentionDays` 存在未删、`MiddlewareBase` 钩子一律四参。已拉取 jar：core/harness/extensions-model-openai/extensions-redis 均 2.0.3。
 > **续做协议**：升级新版本时按 14 篇 §4「升级方法论」执行（jar tf diff → javap 核对 → 终表逐行过 → 01 篇 FirstAgent 冒烟）。
 
+# ✅ LangChain4j 27 夹·初学者适配改版（2026-10-15 用户指令"读者是初学者 + 不准 timeline 图"当日收官；全夹 21 篇）
+
+> **结果**：① 进阶 5 篇（16-20）叙述层全量重构——读者画像改初学者、术语白话先行、每节末一问自查（S16）、✅ 验证场景句（S09）、题材类比 ≥2 处/篇（军事参谋部/合租公寓/城堡纵深/门禁卡/菜谱刻墙/bulk 物流/坏指示灯，已登记 WRITING-STYLE §5 B 区）；技术层零回退（API/代码/★/验证原样）。② **timeline 全禁落地**：全夹唯一一处（00 篇版本演进）改三列表格，数据零丢失（禁令条文并行会话已入 CLAUDE.md 212/223/273 行）。③ 六篇单图缺口补齐（05 记忆读写时序 / 06 解析流水线 / 07 递归降级链 / 09 default 分层 / 11 MCP 连接生命周期 / 14 reprompt 循环）——全夹 21 篇每篇 ≥2 图（45 块审计 0 阻断）。④ CLAUDE.md 新增「读者画像裁定」（初学者起步，取代"面向中高级开发者"旧口径）。全夹结构自检 0 发现。
+> **续做协议**：后续任何 docs 改版按 CLAUDE.md「读者画像裁定」执行；新类比先登记 WRITING-STYLE §5 再使用。
+
 # ✅ LangChain4j 框架教程夹·进阶批次（2026-10-15 用户追加"继续深化，我要企业级的方案"并当日收官；企业级 5 篇 16-20 全 ✅，全夹 21 篇）
 
 > **结果**：`docs/教程/27-LangChain4j框架/` 16-20 五篇全 ✅（约 3.8 万字 + 10 张 Mermaid；物理序=阅读序：16 管控分离与模型网关 / 17 多租户与配额治理 / 18 安全纵深与合规生产化 / 19 可观测成本治理与高可用 / 20 工业级落地灰度评估与数据飞轮）；CLAUDE.md/README 已同步 21 篇口径；全夹 21 文件双检 0 发现（结构自检 + mermaid 审计）。一手实证沉淀：`InvocationContext`/`InvocationParameters` 类型化通道（AiService 方法参数注入 + 工具方法注入 + 构建期豁免，`DefaultAiServices:217`/`AiServiceValidation:205`/`DefaultToolExecutor:351` 源码级）；`systemMessageProviderWithContext(Function<InvocationContext,String>)` prompt 灰度正道；`BatchChatModel` SPI 四方法 + 七态（EXPIRED 态）+ `OpenAiOfficialBatchChatModel` beta 实现唯一性；`RoutingChatModel` 四行为合同（ROUTE_ATTRIBUTE 持久化/工具循环粘路由/能力感知换道/异步 fail-loud）+ `DecisionModelChatModelRouter` 全语义（minProbability 需概率报告否则 IllegalStateException）；`OpenAiChatModel.timeout` 单值双写默认 connect 15s/read 60s + `maxRetries` 默认 2；reactor 三适配器 SPI 引入即生效；`OutputGuardrailResult.blockRetry()` 等。
@@ -185,3 +190,4 @@
 | 2026-10-14 | **教程×附录合并重排**（P0-P5 六阶段，16 提交） | 附录 176 篇并入教程成 26 夹 281 篇；引用改写 ≈4000 处归零；CLAUDE.md/README 同步 |
 | 2026-10-15 | **教程 27 夹「LangChain4j框架」新建收官**（16 篇；5 个调研代理并行实证后逐篇写作） | 49f4d2d … 482f265；README 16 行篇目表 + CLAUDE.md/PLAN 同步；全夹双检 0 |
 | 2026-10-15 | **教程 27 夹「LangChain4j框架」企业级进阶批次收官**（16-20 五篇，物理序=阅读序） | 948987d … f3a74b9；全夹 21 篇口径同步；InvocationContext/BatchChatModel/RoutingChatModel 等 jar 级一手实证 |
+| 2026-10-15 | **LangChain4j 27 夹初学者适配改版**（进阶 5 篇叙述层重构 + timeline 清零 + 六篇补图） | 9a65786 … a107abc；读者画像裁定入 CLAUDE.md；类比登记 WRITING-STYLE §5 B 区 |
