@@ -137,7 +137,18 @@ public static final String DEFAULT_EVICTION_PATH = "large_tool_results";
 public static final Set<String> DEFAULT_EXCLUDED_TOOLS = ...;   // 默认排除集
 ```
 
-四个默认值连读就是完整策略：**单条工具结果超 80K 字符（≈20K token，按 4 字符/token 估）→ 正文卸载到工作区 `large_tool_results/` 目录 → 上下文里只留 2000 字符预览（模型知道"有什么"并可用文件工具去读全文）→ 某些工具（排除集）永不卸载**。注意单位是**字符**不是 token——避免对每条工具结果跑 tokenizer（性能），用字符数近似。`ToolResultEvictionMiddleware` 挂的位置（装配表 #9，compaction 之后）也说明分工：**eviction 管单条结果的"体量"，compaction 管整体历史的"条数"**——两个正交的上下文治理维度。
+四个默认值连读就是完整策略：**单条工具结果超 80K 字符（≈20K token，按 4 字符/token 估）→ 正文卸载到工作区 `large_tool_results/` 目录 → 上下文里只留 2000 字符预览（模型知道"有什么"并可用文件工具去读全文）→ 某些工具（排除集）永不卸载**。注意单位是**字符**不是 token——避免对每条工具结果跑 tokenizer（性能），用字符数近似。`ToolResultEvictionMiddleware` 挂的位置（装配表 #9，compaction 之后）也说明分工：**eviction 管单条结果的"体量"，compaction 管整体历史的"条数"**——两个正交的上下文治理维度：
+
+读图引导：上下文是个长方体——eviction 沿"单条厚度"切割，compaction 沿"历史长度"切割，互不替代、组合生效。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 280, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart LR
+    CTX["上下文<br/>（消息序列）"] --> EV["Eviction（#9）<br/>单条 > 80K 字符<br/>→ 正文卸载留 2K 预览"]
+    CTX --> CP["Compaction（#8）<br/>整体超阈值<br/>→ 前缀变摘要保尾部"]
+    EV --> R["上下文回归预算内<br/>（细节在工作区可取回）"]
+    CP --> R
+```
 
 ## 6. 记忆管线三件套与 session 归档
 
