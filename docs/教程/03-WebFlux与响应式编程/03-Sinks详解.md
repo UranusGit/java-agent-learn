@@ -237,13 +237,20 @@ Sinks.Many<T> limit(int n, Duration ttl, Scheduler clock);
 这一支的语义 = **广播 + 新订阅者先回放历史再接直播**，缓存上限由重载指定。用途：**用户刷新页面后要看到本会话之前的输出**。`replay().limit(100)` 让新订阅者补最近 100 条，之后进入实时流——"历史回放 + 实时追加"一条 API 搞定。
 
 ```mermaid
-timeline
-    title replay().limit(2) 下的订阅时机与所见内容
-    t1 : emit("A") : 订阅者1收到 A
-    t2 : emit("B") : 订阅者1收到 B
-    t3 : emit("C") : 订阅者1收到 C
-    t4 : 订阅者2加入 : 补放 B、C（最近2条） : 此后与订阅者1同步收 D、E…
-    t5 : emit("D") : 订阅者1、2均收到 D
+sequenceDiagram
+    participant P as 发射端 Sinks.Many
+    participant S1 as 订阅者1
+    participant S2 as 订阅者2
+
+    P->>S1: t1 emit("A") → 收到 A
+    P->>S1: t2 emit("B") → 收到 B
+    P->>S1: t3 emit("C") → 收到 C
+    S2->>P: t4 订阅（replay().limit(2)）
+    P-->>S2: 回放最近 2 条 → S2 收到 B、C
+    Note over S1,S2: 此后 S2 与 S1 同步收流
+    P->>S1: t5 emit("D")
+    P->>S2: t5 emit("D")
+    Note over S1,S2: 两边均收到 D
 ```
 
 

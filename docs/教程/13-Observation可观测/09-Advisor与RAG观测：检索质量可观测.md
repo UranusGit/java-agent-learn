@@ -305,13 +305,22 @@ public class RagObservationHandlers {
 一次 `CNC-001 主轴温度高怎么办？` 的 `/chat` 请求：
 
 ```mermaid
-timeline
-    title 一次 RAG 问答的观测时间线
-    1 : CHAT_CLIENT 请求进入
-    2 : ADVISOR QuestionAnswerAdvisor (order=?) 检索开始
-    3 : RETRIEVAL QUERY topK=3 命中=1
-    4 : LLM 带手册上下文推理
-    5 : CHAT_CLIENT 结束
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant CC as ChatClient
+    participant QA as QuestionAnswerAdvisor
+    participant VS as 向量检索（RETRIEVAL）
+    participant M as ChatModel
+
+    U->>CC: /chat？prompt=CNC-001 主轴温度高怎么办
+    CC->>QA: 进入 Advisor 链（ADVISOR 事件：检索开始）
+    QA->>VS: QUERY topK=3
+    VS-->>QA: 命中 = 1（手册片段）
+    QA-->>CC: 手册上下文拼进 Prompt
+    CC->>M: 带手册上下文推理
+    M-->>CC: 回答
+    CC-->>U: 返回回答（CHAT_CLIENT span 闭合）
 ```
 
 回答质量排障的黄金路径：**答案胡说 → 查 RETRIEVAL 事件 → 命中 0 或命中了无关文档 → 调 topK/阈值/切库**。观测把"模型问题"和"检索问题"切开了——这是 RAG 可观测的核心价值。

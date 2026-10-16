@@ -166,20 +166,18 @@ sequenceDiagram
 
 ## 4. KRaft 与 Kafka 4.x 的架构演进
 
-版本演进路线用 timeline 表达（版本路线不画流程图，这是体系规范）：
+版本演进路线用表格表达——线性编年本就是表格的主场（timeline 图型已全体系禁用：多数阅读工具解析不了）：
 
-```mermaid
-timeline
-    title Kafka 架构演进（2007 内部孕育 → 2026）
-    2011 : LinkedIn 开源，0.7 时代<br/>靠 Scala 队列起家
-    2014 : 0.8 引入副本机制与 ISR<br/>成为"高可用"的分水岭
-    2016 : 0.10 Kafka Streams / Exactly-Once 蓝图
-    2017 : 0.11 幂等生产者与事务<br/>EOS v1
-    2021 : KIP-500（KRaft）提案<br/>ZooKeeper 进入倒计时
-    2023 : 3.5-3.6 KRaft 生产可用<br/>分层存储 EA
-    2024 : 4.0 移除 ZooKeeper<br/>KIP-848 新再平衡协议 GA<br/>KIP-932 队列语义 EA
-    2025 : 4.1 稳定 KRaft-only 时代<br/>分层存储与共享组持续完善
-```
+| 年份 | 版本与事件 | 架构意义 |
+|---|---|---|
+| 2011 | LinkedIn 开源，0.7 时代 | 靠 Scala 队列起家 |
+| 2014 | 0.8 引入副本机制与 ISR | 成为"高可用"的分水岭 |
+| 2016 | 0.10 | Kafka Streams / Exactly-Once 蓝图 |
+| 2017 | 0.11 幂等生产者与事务 | EOS v1 |
+| 2021 | KIP-500（KRaft）提案 | ZooKeeper 进入倒计时 |
+| 2023 | 3.5-3.6 | KRaft 生产可用，分层存储 EA |
+| 2024 | 4.0 移除 ZooKeeper | KIP-848 新再平衡协议 GA；KIP-932 队列语义 EA |
+| 2025 | 4.1 | 稳定 KRaft-only 时代，分层存储与共享组持续完善 |
 
 对架构师的两点直接影响：
 
@@ -269,17 +267,15 @@ timeline
 
 ## 8. 本主题学习地图
 
-```mermaid
-timeline
-    title Kafka 主题 10 篇的学习顺序（编号即学习顺序）
-    第0篇 : 本文：全景与核心概念
-    第1-2篇 : 生产者机制 / 消费者与消费组<br/>写入与读取两条主干
-    第3-4篇 : 投递语义与事务 / 日志存储与高可用复制<br/>可靠性与存储底层
-    第5篇 : 性能调优与容量规划
-    第6-7篇 : KafkaStreams / Connect与数据生态<br/>流处理与数据进出
-    第8篇 : 运维监控与安全
-    第9篇 : Spring集成与Agent事件驱动落地<br/>（总装，呼应项目13）
-```
+| 篇目 | 内容 |
+|---|---|
+| 第 0 篇 | 本文：全景与核心概念 |
+| 第 1-2 篇 | 生产者机制 / 消费者与消费组——写入与读取两条主干 |
+| 第 3-4 篇 | 投递语义与事务 / 日志存储与高可用复制——可靠性与存储底层 |
+| 第 5 篇 | 性能调优与容量规划 |
+| 第 6-7 篇 | KafkaStreams / Connect 与数据生态——流处理与数据进出 |
+| 第 8 篇 | 运维监控与安全 |
+| 第 9 篇 | Spring 集成与 Agent 事件驱动落地（总装，呼应项目 13） |
 
 **外部来源**：[Apache Kafka 官方文档 – Introduction](https://kafka.apache.org/documentation/#introduction) · [KIP-848: 新消费者再平衡协议](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+Next-Generation+Consumer+Rebalance+Protocol) · [KIP-500: KRaft](https://cwiki.apache.org/confluence/display/KAFKA/KIP-500%3A+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum) · [Kafka 4.0 发布公告](https://kafka.apache.org/downloads#4.0.0)
 

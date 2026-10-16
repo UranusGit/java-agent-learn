@@ -515,27 +515,16 @@ Flux<String> stream(@RequestParam String question) {
 
 ## 5. Agent 的演进路线
 
-Agent 不是一夜之间从"只有 LLM"变成"完整 Agent"的。它有自己的成熟度模型：
+Agent 不是一夜之间从"只有 LLM"变成"完整 Agent"的。它有自己的成熟度模型——每一级都是上一级叠加一个新组件：
 
-```mermaid
-timeline
-    title Agent 成熟度演进路线
-    Level 0 : LLM 直连<br/>一对一问答
-    Level 1 : LLM + Memory<br/>多轮对话
-    Level 2 : LLM + Tool<br/>能执行操作
-    Level 3 : LLM + Tool + RAG<br/>有知识库
-    Level 4 : 完整 Agent<br/>规划+工具+记忆+知识
-    Level 5 : 多 Agent 协作<br/>团队协作
-```
-
-| Level | 能力 | Spring AI 组件 | 对应教程 |
-|-------|------|---------------|---------|
-| L0 | 一问一答，无状态 | ChatClient | [教程 00-Agent基础与核心/02-ChatClient与对话模型](02-ChatClient与对话模型.md) |
-| L1 | 多轮对话，有记忆 | ChatMemory + MemoryAdvisor | [教程 00-Agent基础与核心/04-记忆与会话管理](04-记忆与会话管理.md) |
-| L2 | 能执行操作 | @Tool + ToolCallingAdvisor | [教程 00-Agent基础与核心/03-工具调用](03-工具调用.md) |
-| L3 | 有私有知识 | VectorStore + QuestionAnswerAdvisor | [教程 00-Agent基础与核心/05-RAG检索增强生成](05-RAG检索增强生成.md) |
-| L4 | 完整 Agent | 全部组件组合 | 项目实战 |
-| L5 | 多 Agent 协作 | 多 ChatClient 编排 | [教程 00-Agent基础与核心/09-多Agent协作](09-多Agent协作.md) |
+| Level | 构成 | 能力 | Spring AI 组件 | 对应教程 |
+|-------|------|------|---------------|---------|
+| L0 | 纯 LLM 直连 | 一问一答，无状态 | ChatClient | [教程 00-Agent基础与核心/02-ChatClient与对话模型](02-ChatClient与对话模型.md) |
+| L1 | LLM + Memory | 多轮对话，有记忆 | ChatMemory + MemoryAdvisor | [教程 00-Agent基础与核心/04-记忆与会话管理](04-记忆与会话管理.md) |
+| L2 | LLM + Tool | 能执行操作 | @Tool + ToolCallingAdvisor | [教程 00-Agent基础与核心/03-工具调用](03-工具调用.md) |
+| L3 | LLM + Tool + RAG | 有私有知识 | VectorStore + QuestionAnswerAdvisor | [教程 00-Agent基础与核心/05-RAG检索增强生成](05-RAG检索增强生成.md) |
+| L4 | 规划 + 工具 + 记忆 + 知识全组合 | 完整 Agent | 全部组件组合 | 项目实战 |
+| L5 | 多个完整 Agent 协作 | 多 Agent 协作 | 多 ChatClient 编排 | [教程 00-Agent基础与核心/09-多Agent协作](09-多Agent协作.md) |
 
 **你的成长路径就是沿着这条线走**——每一篇教程都在把你的 Agent 推向下一个 Level。
 
