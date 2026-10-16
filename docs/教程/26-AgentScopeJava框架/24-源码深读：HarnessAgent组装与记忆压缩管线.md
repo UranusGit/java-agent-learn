@@ -1,6 +1,6 @@
 # 源码深读：HarnessAgent 组装与记忆压缩管线
 
-> **定位**：源码深读系列第 5 篇——跨过 core/harness 边界：`HarnessAgent`（2922 行）怎么在 `ReActAgent` 之上组装出 17 个中间件的产品级管线，以及其中最复杂的一条——记忆与压缩管线（`CompactionMiddleware` → `ConversationCompactor` 728 行 → `MemoryFlushManager`）：动态阈值怎么算、安全切点怎么防劈开工具调用对、滚动摘要怎么复合、大结果怎么在 80K 字符处卸载。前置阅读：[教程 26-AgentScopeJava框架/09-记忆与上下文工程]、01 篇（HarnessAgent 用法）、20/22 篇（主循环与中间件链）。实证基线：本地 sources jar `agentscope-harness-2.0.3-sources.jar`。
+> **定位**：源码深读系列第 5 篇——跨过 core/harness 边界：`HarnessAgent`（2922 行）怎么在 `ReActAgent` 之上组装出 17 个中间件的产品级管线，以及其中最复杂的一条——记忆与压缩管线（`CompactionMiddleware` → `ConversationCompactor` 728 行 → `MemoryFlushManager`）：动态阈值怎么算、安全切点怎么防劈开工具调用对、滚动摘要怎么复合、大结果怎么在 80K 字符处卸载。读者画像与时机：**初学者先读 09 篇会配压缩即可**；调压缩参数前（"阈值到底按什么算的"）、自定义中间件想插进 Harness 管线时、或想学"门面 + 默认装配"这种产品级封装手艺时，回来读本篇——§1 的门面揭示与 §4 的安全切点是两处最值得学的设计。前置阅读：[教程 26-AgentScopeJava框架/09-记忆与上下文工程]、01 篇（HarnessAgent 用法）、20/22 篇（主循环与中间件链）。实证基线：本地 sources jar `agentscope-harness-2.0.3-sources.jar`。
 
 ## 1. HarnessAgent 的真实身份：ReActAgent 的配置门面
 
@@ -99,10 +99,12 @@ List<Msg> messages =
 
 切分前缀（要摘要的）与尾部（原样保留的）有两级保护：
 
-1. **token 模式二分**（`findTokenBasedCutoff` L257-278）：找"尾部 token 数 ≤ keepTokens"的最早索引——对消息序列**二分搜索**（每轮对后半段重新计 token），不是线性扫描；`keepTokens` 还带 `keepTokensMin/Max/Ratio` 三重钳制（`CompactionConfig` L123-125：最少保 2000 token，防止"保尾部"缩到没意义）；
+1. **token 模式二分**（`findTokenBasedCutoff` L257-278）：找"尾部 token 数 ≤ keepTokens"的最早索引——对消息序列**二分搜索**（二分白话：每次砍一半猜——100 条消息最多猜 7 次就定位，比从头数快得多），不是线性扫描；`keepTokens` 还带 `keepTokensMin/Max/Ratio` 三重钳制（`CompactionConfig` L123-125：最少保 2000 token，防止"保尾部"缩到没意义）；
 2. **安全切点回溯**（`findSafeCutoffPoint` L296-336）：切点落在 `TOOL` 角色消息上时，**收集切点起的连续工具结果 id、回溯找到配对的 ASSISTANT 工具调用消息，把切点移到它之前**——绝不允许"工具调用被摘要掉、工具结果留在尾部"的孤儿对（那会让模型看到没有因的结果，API 也会拒绝）。没有 id 可配时干脆越过全部 TOOL 消息（L318-319）。
 
-这条"ASSISTANT/TOOL 对不可劈"的约束与 20 篇 §4.1 恢复路的 pending 语义同源：**对话历史的最小完整单元是"调用+结果"对，不是单条消息**。自研上下文管理时把它当铁律。
+这条"ASSISTANT/TOOL 对不可劈"的约束与 20 篇 §4.1 恢复路的 pending 语义同源：**对话历史的最小完整单元是"调用+结果"对，不是单条消息**——类比病历：只有"处方"没有"诊断"的半张纸毫无价值还误导人。自研上下文管理时把它当铁律。
+
+❓ 一问自查：如果切点恰好落在一批工具结果上，框架怎么处理？（答案：回溯——找到与这批结果配对的 ASSISTANT 工具调用消息，把切点移到它**之前**，让整对一起进"被摘要的前缀"；没有 id 可配时干脆越过全部 TOOL 消息，绝不留下"只有结果没有调用"的孤儿。）
 
 ### 4.3 滚动复合摘要（L121-124）
 
@@ -194,4 +196,4 @@ flowchart LR
 
 ---
 
-**变更史**：2026-10-15 初版（HarnessAgent 装配序列 L2427-2860 与 ConversationCompactor L92-336 全文精读；80K 阈值族/动态阈值公式/HarnessRuntimeMiddleware 无 order 为源码实证）。
+**变更史**：2026-10-15 初版（HarnessAgent 装配序列 L2427-2860 与 ConversationCompactor L92-336 全文精读；80K 阈值族/动态阈值公式/HarnessRuntimeMiddleware 无 order 为源码实证）。2026-10-15 初学者适配（定位加"何时来读"指引 + 二分/病历白话与类比 + 一处一问自查；技术层零回退）。
