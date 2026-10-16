@@ -687,16 +687,15 @@ public class AlibabaOrchestrator implements AgentOrchestrator {
 
 ## 10. 生态发展趋势
 
-```mermaid
-timeline
-    title Spring AI 生态演进
-    2024 Q1 : Spring AI 0.8<br/>初始版本
-    2024 Q3 : Spring AI 1.0<br/>GA 发布
-    2025 Q1 : Spring AI Alibaba 发布<br/>首批扩展框架出现
-    2025 Q2 : Koog / JManus 发布<br/>生态多元化
-    2025 Q4 : Spring AI 2.0 里程碑预览（MCP 支持）<br/>2026-06 : 2.0.0 GA（与教程 00-Agent基础与核心/01-Spring-AI框架入门 口径一致）
-    2026 预期 : 标准化 Agent 抽象<br/>跨框架互操作
-```
+| 时间 | 版本/事件 | 意义 |
+|---|---|---|
+| 2024 Q1 | Spring AI 0.8 | 初始版本 |
+| 2024 Q3 | Spring AI 1.0 | GA 发布 |
+| 2025 Q1 | Spring AI Alibaba 发布 | 首批扩展框架出现 |
+| 2025 Q2 | Koog / JManus 发布 | 生态多元化 |
+| 2025 Q4 | Spring AI 2.0 里程碑预览 | MCP 支持 |
+| 2026-06 | 2.0.0 GA | 与教程 00-Agent基础与核心/01-Spring-AI框架入门 口径一致 |
+| 2026 预期 | 标准化 Agent 抽象 | 跨框架互操作 |
 
 ### 10.1 融合趋势
 

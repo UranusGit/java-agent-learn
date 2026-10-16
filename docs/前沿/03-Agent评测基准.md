@@ -646,18 +646,12 @@ graph LR
 
 ## 8. 评测基准的发展趋势
 
-```mermaid
-timeline
-    title Agent 评测基准演进
-    2023 : SWE-bench 发布<br/>代码 Agent 评测起点
-         : AgentBench 发布<br/>首套系统性 Agent 评测
-    2024 : WebArena / GAIA<br/>真实环境交互评测
-         : tau-bench / AgentBoard<br/>过程与可靠性评测
-    2025 : SWE-bench Verified<br/>人工标注提升质量
-         : 多模态 Agent 评测兴起
-    2026 预期 : 行业标准化<br/>领域专用评测普及
-            : 动态对抗评测<br/>自适应难度
-```
+| 时间 | 基准与意义 |
+|---|---|
+| 2023 | SWE-bench 发布（代码 Agent 评测起点）；AgentBench 发布（首套系统性 Agent 评测） |
+| 2024 | WebArena / GAIA（真实环境交互评测）；tau-bench / AgentBoard（过程与可靠性评测） |
+| 2025 | SWE-bench Verified（人工标注提升质量）；多模态 Agent 评测兴起 |
+| 2026 预期 | 行业标准化、领域专用评测普及；动态对抗评测、自适应难度 |
 
 关键趋势包括：
 

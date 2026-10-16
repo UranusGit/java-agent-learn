@@ -30,16 +30,14 @@ MCP 的核心价值在于 **将工具调用从"点对点集成"变为"标准化�
 
 ### 1.2 生态演化的三个阶段
 
-```mermaid
-timeline
-    title MCP 生态演进时间线
-    2024 Q4 : MCP 1.0 发布<br/>协议定义 + 参考实现
-    2025 Q1 : 早期采纳<br/>Claude Desktop / VS Code / Zed
-    2025 Q2 : 工具爆发<br/>社区 MCP Server 数量突破 500+
-    2025 Q3 : 注册中心<br/>Smithery / mcp.run 等平台出现
-    2025 Q4 : 企业采用<br/>Spring AI / LangChain 等框架原生支持
-    2026 预期 : 工具市场成熟<br/>治理 / 计费 / 分发标准化
-```
+| 时间 | 里程碑 |
+|---|---|
+| 2024 Q4 | MCP 1.0 发布——协议定义 + 参考实现 |
+| 2025 Q1 | 早期采纳——Claude Desktop / VS Code / Zed |
+| 2025 Q2 | 工具爆发——社区 MCP Server 数量突破 500+ |
+| 2025 Q3 | 注册中心——Smithery / mcp.run 等平台出现 |
+| 2025 Q4 | 企业采用——Spring AI / LangChain 等框架原生支持 |
+| 2026 预期 | 工具市场成熟——治理 / 计费 / 分发标准化 |
 
 MCP 生态正在经历与早期 Web 服务 API 或 npm 包管理类似的演化路径——从技术标准到注册中心，从注册中心到交易市场。
 
