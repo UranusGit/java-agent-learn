@@ -12,19 +12,18 @@
 ### 1.1 同步调用的瓶颈
 
 ```mermaid
-graph TB
-    subgraph SYNC["同步调用模型"]
-        U1["用户请求"] --> A1["Agent"]
-        A1 -->|"阻塞 30s"| LLM1["LLM 推理"]
-        A1 -->|"阻塞 10s"| T1["工具执行"]
-        A1 -->|"阻塞 15s"| LLM2["第二轮 LLM"]
-        LLM2 --> R1["返回结果<br/>总耗时：55s"]
+sequenceDiagram
+    participant U as 用户
+    participant A as Agent
+    participant L as LLM 推理
+    participant T as 工具执行
 
-        U2["其他用户"] -.->|"等待"| A1
-    end
-
-    style SYNC fill:#ffcdd2
-    style R1 fill:#fff9c4
+    U->>A: 请求
+    A->>L: 阻塞 30s
+    A->>T: 阻塞 10s
+    A->>L: 阻塞 15s（第二轮 LLM）
+    L-->>U: 返回结果（总耗时 55s）
+    Note over U,L: 全程同步——其他用户只能等待，线程被占用
 ```
 
 **问题**：
@@ -36,23 +35,22 @@ graph TB
 ### 1.2 事件驱动的优势
 
 ```mermaid
-graph TB
-    subgraph EDA["事件驱动模型"]
-        U1["用户请求"] --> QUEUE["事件队列"]
-        QUEUE --> A1["Agent（异步消费）"]
-        A1 -->|"事件: LLM_Requested"| LLMQ["LLM 队列"]
-        LLMQ --> LLM1["LLM Worker"]
-        LLM1 -->|"事件: LLM_Completed"| A1
-        A1 -->|"事件: Tool_Requested"| TOOLQ["工具队列"]
-        TOOLQ --> T1["工具 Worker"]
-        T1 -->|"事件: Tool_Completed"| A1
-        A1 -->|"事件: Task_Completed"| NOTIFY["通知用户"]
-    end
+sequenceDiagram
+    participant U as 用户
+    participant Q as 事件队列
+    participant A as Agent（异步消费）
+    participant LW as LLM 队列 / LLM Worker
+    participant TW as 工具队列 / 工具 Worker
+    participant N as 通知用户
 
-    U2["其他用户"] --> QUEUE
-
-    style EDA fill:#c8e6c9
-    style QUEUE fill:#e1bee7
+    U->>Q: 用户请求
+    Q->>A: 异步消费（入队即解耦）
+    A->>LW: 事件 LLM_Requested
+    LW-->>A: 事件 LLM_Completed
+    A->>TW: 事件 Tool_Requested
+    TW-->>A: 事件 Tool_Completed
+    A->>N: 事件 Task_Completed
+    Note over U,Q: 其他用户的请求同样入队并行处理，不再占用等待线程
 ```
 
 

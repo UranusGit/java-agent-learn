@@ -33,40 +33,25 @@
 2.0.0 的一次带工具的对话，由四类组件接力完成，每层职责单一：
 
 ```mermaid
-graph TB
-    subgraph 装配层["① 装配层（ChatClient）"]
-        A1[".tools() / .toolCallbacks()<br/>.toolContext() / .options()"]
-        A2["DefaultChatClientUtils<br/>统一合并进 ToolCallingChatOptions"]
-        A1 --> A2
+sequenceDiagram
+    participant CC as ① 装配层 ChatClient
+    participant AD as ② 循环层 ToolCallingAdvisor
+    participant TM as ③ 执行层 ToolCallingManager
+    participant CM as ④ 运输层 ChatModel
+
+    CC->>AD: ToolCallingChatOptions<br/>（.tools()/.toolCallbacks()/.toolContext()/.options() 经 DefaultChatClientUtils 统一合并）
+    loop do-while：调链后判断 hasToolCalls
+        AD->>TM: resolveToolDefinitions（把工具定义交给请求侧）
+        AD->>CM: 单程 Prompt（请求体填 tools 定义）
+        CM-->>AD: ChatResponse（响应解析出 tool_calls）
+        alt returnDirect == true
+            AD-->>CC: buildGenerations 短路返回
+        else 存在工具调用
+            AD->>TM: executeToolCalls(prompt, chatResponse)
+            Note over TM: 逐个执行工具、拼 ToolResponseMessage<br/>异常回填、重建对话历史
+            TM-->>AD: ToolExecutionResult
+        end
     end
-
-    subgraph 循环层["② 循环层（ToolCallingAdvisor）"]
-        B1["do-while 循环：<br/>调链 → 判断 hasToolCalls"]
-        B2["returnDirect == true ?<br/>是 → buildGenerations 短路返回"]
-        B1 --> B2
-    end
-
-    subgraph 执行层["③ 执行层（ToolCallingManager）"]
-        C1["resolveToolDefinitions<br/>把定义交给模型"]
-        C2["executeToolCalls<br/>逐个执行工具、拼 ToolResponseMessage<br/>异常回填、重建对话历史"]
-        C1 --> C2
-    end
-
-    subgraph 运输层["④ 运输层（ChatModel）"]
-        D1["单次 API 调用<br/>请求体填 tools 定义<br/>响应解析出 tool_calls"]
-    end
-
-    装配层 -->|"ToolCallingChatOptions"| 循环层
-    循环层 -->|"resolveToolDefinitions"| 执行层
-    循环层 -->|"单程 Prompt"| 运输层
-    运输层 -->|"ChatResponse(tool_calls)"| 循环层
-    循环层 -->|"executeToolCalls(prompt, chatResponse)"| 执行层
-    执行层 -->|"ToolExecutionResult"| 循环层
-
-    style 装配层 fill:#e3f2fd
-    style 循环层 fill:#fff3e0
-    style 执行层 fill:#e8f5e9
-    style 运输层 fill:#f3e5f5
 ```
 
 理解这张图，后续所有 API 都有了坐标：你在哪一层做改造，决定了你该实现哪个接口。

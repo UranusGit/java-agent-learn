@@ -32,11 +32,15 @@ LLM 就像一个被关在房间里的顶级专家——知识渊博，但无法�
 第一步演化是 Chatbot（聊天机器人）。你在 LLM 外面包了一层对话管理：
 
 ```mermaid
-graph LR
-    U["用户"] -->|"提问"| UI["对话界面"]
-    UI -->|"拼接历史消息"| LLM["LLM"]
-    LLM -->|"回复"| UI
-    UI -->|"展示"| U
+sequenceDiagram
+    participant U as 用户
+    participant UI as 对话界面
+    participant L as LLM
+
+    U->>UI: 提问
+    UI->>L: 拼接历史消息
+    L-->>UI: 回复
+    UI-->>U: 展示
 ```
 
 Chatbot 解决了"多轮对话"的问题——LLM 本身是无状态的，每次调用都是独立的。Chatbot 通过维护消息历史，让 LLM"记住"了之前的对话。
@@ -82,24 +86,20 @@ graph TB
 一个完整的 Agent 系统由四大支柱组成。后续的每一篇教程都在深入展开其中一个或多个。
 
 ```mermaid
-graph TB
-    subgraph Agent核心["Agent 四大核心"]
-        P["🧠 Planner<br/>规划器"] 
-        T["🔧 Tool<br/>工具"]
-        M["💾 Memory<br/>记忆"]
-        M2["💬 Model<br/>LLM 大脑"]
-    end
+sequenceDiagram
+    participant U as 用户
+    participant P as 🧠 Planner 规划器
+    participant M as 💬 Model（LLM 大脑）
+    participant T as 🔧 Tool 工具
+    participant MM as 💾 Memory 记忆
 
-    U["用户目标"] --> P
-    P -->|"分解任务"| M2
-    M2 -->|"选择调用"| T
-    T -->|"返回结果"| M2
-    M2 -->|"存储上下文"| M
-    M -->|"提供历史"| M2
-    M2 -->|"最终回复"| U
-
-    style Agent核心 fill:#fff9c4
-    style M2 fill:#fce4ec
+    U->>P: 用户目标
+    P->>M: 分解任务
+    M->>T: 选择调用
+    T-->>M: 返回结果
+    M->>MM: 存储上下文
+    MM-->>M: 提供历史
+    M-->>U: 最终回复
 ```
 
 ### 2.1 Model（LLM 大脑）——推理引擎

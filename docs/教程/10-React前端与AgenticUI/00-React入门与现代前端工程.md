@@ -473,28 +473,17 @@ function StreamingOutput({ sessionId }: { sessionId: string }) {
 ## 6. React 与 Agent 后端的整体协作架构
 
 ```mermaid
-flowchart TB
-    subgraph Browser["浏览器"]
-        subgraph SPA["React SPA (Vite 构建)"]
-            COMP["组件树<br/>MessageList / ToolPanel"]
-            HOOKS["自定义 Hooks<br/>useChatStream / useSession"]
-            SVC["services 层<br/>fetch 封装 / 事件解析"]
-        end
-    end
+sequenceDiagram
+    participant C as 组件树<br/>（MessageList / ToolPanel）
+    participant H as 自定义 Hooks<br/>（useChatStream / useSession）
+    participant S as services 层<br/>（fetch 封装 / 事件解析）
+    participant B as WebFlux 后端<br/>（SSE Controller · ChatClient · 工具执行）
 
-    subgraph Backend["WebFlux 后端 (Spring AI 2.0)"]
-        CTRL["SSE Controller"]
-        CC["ChatClient"]
-        TOOL["工具执行"]
-    end
-
-    SVC -- "POST /chat (fetch)" --> CTRL
-    CTRL -- "SSE 事件流<br/>token/tool_call/done" --> SVC
-    HOOKS -- "状态更新" --> COMP
-    SVC -- "解析后回调" --> HOOKS
-
-    style SPA fill:#e3f2fd
-    style Backend fill:#fff9c4
+    H->>S: 发起对话
+    S->>B: POST /chat（fetch）
+    B-->>S: SSE 事件流（token / tool_call / done）
+    S-->>H: 解析后回调
+    H-->>C: 状态更新
 ```
 
 后端每部分的实现分别对应：SSE Controller（[教程 05-SpringAI核心机制/08-SSE流式通信 §4]）、跨页面会话管理（[教程 11-企业级架构主干/05-多页面流式响应与会话管理]）、前端事件协议设计（[教程 10-React前端与AgenticUI/03-Agentic-UI设计]）。本篇的组件/Hook 模型是这座桥的地基。

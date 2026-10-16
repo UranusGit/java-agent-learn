@@ -343,23 +343,18 @@ ChatClient routerClient(OpenAIClient lowCostClient) {   // 本地/便宜供应�
 ### 4.1 架构
 
 ```mermaid
-graph LR
-    A["Research Agent<br/>（研究员）"]
-    B["Writer Agent<br/>（撰稿人）"]
-    C["Reviewer Agent<br/>（审稿人）"]
-    D["Fact-check Agent<br/>（事实核查员）"]
+sequenceDiagram
+    participant A as Research Agent（研究员）
+    participant B as Writer Agent（撰稿人）
+    participant C as Reviewer Agent（审稿人）
+    participant D as Fact-check Agent（事实核查员）
 
-    A -- "提供素材" --> B
-    B -- "提交初稿" --> C
-    C -- "修改建议" --> B
-    C -- "核查请求" --> D
-    D -- "事实报告" --> C
-    A -- "补充资料" --> D
-
-    style A fill:#e3f2fd
-    style B fill:#fff9c4
-    style C fill:#c8e6c9
-    style D fill:#f3e5f5
+    A->>B: 提供素材
+    B->>C: 提交初稿
+    C-->>B: 修改建议
+    C->>D: 核查请求
+    D-->>C: 事实报告
+    A->>D: 补充资料
 ```
 
 ### 4.2 工作原理
