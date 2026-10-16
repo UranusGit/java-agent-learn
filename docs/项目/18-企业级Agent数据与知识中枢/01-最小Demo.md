@@ -25,20 +25,19 @@
 
 ## 二、最小链路
 
-```mermaid
-flowchart LR
-    D["产品手册.md"] --> R["MarkdownDocumentReader<br/>(javap 实证)"]
-    R --> S["TokenTextSplitter.builder()<br/>(spring-ai-commons)"]
-    S --> V["PgVectorStore<br/>.builder(JdbcTemplate, EmbeddingModel)"]
-    Q["用户问"] --> SR["SearchRequest.builder()<br/>.query().topK().build()"]
-    SR --> A["ChatClient 组装<br/>知识块+问题"]
-    A --> ANS["回答+引用"]
-    style V fill:#c8e6c9
-```
+最小链路两条线——入库线（读→切→入）与查询线（检→组装答），逐步对应关系如下：
+
+| # | 线 | 环节 | 载体（Spring AI 2.0 真实 API） |
+|---|----|------|-------------------------------|
+| 1 | 入库 | 读 | 读入 `产品手册.md`——`MarkdownDocumentReader`（javap 实证） |
+| 2 | 入库 | 切 | `TokenTextSplitter.builder()`（spring-ai-commons）切块 |
+| 3 | 入库 | 入 | **`PgVectorStore.builder(JdbcTemplate, EmbeddingModel)`** 落向量库（本迭代落库锚点） |
+| 4 | 查询 | 检 | `SearchRequest.builder().query().topK().build()` 构造检索请求 |
+| 5 | 查询 | 组装答 | `ChatClient` 组装知识块+问题 → 回答+引用 |
 
 ### 二.1 本节核对（最小链路）
 
-- [ ] 链路五步（读→切→入→检→组装答）能不看图复述，且与 §三 代码类一一对应
+- [ ] 链路五步（读→切→入→检→组装答）能不看表复述，且与 §三 代码类一一对应
 - [ ] 各环节所用 Spring AI 2.0 API（MarkdownDocumentReader/TokenTextSplitter/PgVectorStore/SearchRequest）均已实证，无虚构
 
 ## 三、核心代码（全真实 API）

@@ -25,13 +25,14 @@
 
 ## 二、最小链路
 
-```mermaid
-flowchart LR
-    G["金标 20 例<br/>(JSONL: q/要点/docs)"] --> R["Agent 被测<br/>(ChatClient 调用)"]
-    R --> E["RelevancyEvaluator<br/>(实证 API)"]
-    E --> REP["报告<br/>(通过率+逐例+失败清单)"]
-    style E fill:#c8e6c9
-```
+最小链路四步（金标→被测→判分→报告）：
+
+| # | 环节 | 载体 |
+|---|------|------|
+| 1 | 金标 | 20 例（JSONL: q/要点/docs） |
+| 2 | 被测 | Agent 被测——`ChatClient` 调用 |
+| 3 | 判分 | **`RelevancyEvaluator`**（实证 API） |
+| 4 | 报告 | 通过率+逐例+失败清单 |
 
 ### 二.1 本节核对（最小链路）
 
