@@ -1,6 +1,6 @@
 # 源码深读：AgentState 快照与状态管线
 
-> **定位**：源码深读系列第 4 篇——下钻到 `io.agentscope.core.state` 包（16 类 + legacy，共约 2700 行）：`AgentState` 六类状态怎么组织、`AgentStateStore` 的 CAS 三态语义、三种冲突策略的完整实现、两内置后端的存储策略差异，以及"默认 JsonFile 后端不支持版本"这个生产关键事实。前置阅读：[教程 26-AgentScopeJava框架/07-状态持久化与会话]、20 篇（CallExecution 持有 state）、22 篇（同会话串行门）。实证基线：本地 sources jar `agentscope-core-2.0.3-sources.jar`。
+> **定位**：源码深读系列第 4 篇——下钻到 `io.agentscope.core.state` 包（16 类 + legacy，共约 2700 行）：`AgentState` 六类状态怎么组织、`AgentStateStore` 的 CAS 三态语义、三种冲突策略的完整实现、两内置后端的存储策略差异，以及"默认 JsonFile 后端不支持版本"这个生产关键事实。读者画像与时机：**初学者先读 07 篇会用即可**；多副本部署选型时（"JsonFile 能不能多副本共享"）、排查"状态被覆盖/迁移后权限变了"时回来读本篇——§4 的三种冲突策略是本篇最值钱的一节。前置阅读：[教程 26-AgentScopeJava框架/07-状态持久化与会话]、20 篇（CallExecution 持有 state）、22 篇（同会话串行门）。实证基线：本地 sources jar `agentscope-core-2.0.3-sources.jar`。
 
 ## 1. 快照模型：一个不可变对象承载六类状态
 
@@ -16,7 +16,7 @@
 | `permissionContext` | `PermissionContextState` | 权限规则快照（06 篇"策略随会话持久化"） |
 | `summary` / `replyId` / `curIter` | `String` / `String` / `int` | 压缩摘要、回复关联、迭代游标 |
 
-**设计取舍**：快照式的好处是**崩溃恢复零重放**（读一个对象即完整状态）、写入路径单一（整存整取）；代价是**写放大**（长会话每轮全量序列化，`context` 越大 JSON 越大）——09 篇压缩配置间接降 Redis 容量的原理就在这：`context` 是快照体积的大头。
+**设计取舍**：快照式的好处是**崩溃恢复零重放**（读一个对象即完整状态——游戏存档不用重打一遍关）、写入路径单一（整存整取）；代价是**写放大**（写放大白话：只想记一句话，却要把整本日记重抄一遍——长会话每轮全量序列化，`context` 越大 JSON 越大）——09 篇压缩配置间接降 Redis 容量的原理就在这：`context` 是快照体积的大头。
 
 不可变性注意：`AgentState` 字段 `private final`，但 `contextMutable()`（20 篇主循环里大量出现）暴露**可变列表视图**——快照的"不可变"是引用级（字段指向不变），内容级可变。这是 2.0.3 的实际形态：调用期内原地演进，调用末整体落库。
 
@@ -112,7 +112,9 @@ switch (conflictPolicy) { ... }
 | `FAIL` | 抛 `ConcurrentSessionModificationException`（带 userId/sessionId/key/expectedVersion），**跳过写入** | 配了分布式会话门禁时推荐 |
 | `APPEND_MERGE` | **重读最新基线 → `subList(loadedContextSize, ...)` 取本轮新增消息 → 追加到基线 → 以基线版本重试 CAS 一次**；再失败仍抛异常 | 普通聊天轮可开；**压缩/摘要轮不安全**（重写历史的轮次不能只追加） |
 
-`APPEND_MERGE` 是三者中最精巧的：它利用 `CallExecution.loadedContextSize`（20 篇 §4 字段表——载入时的上下文大小）精确切出"本轮新增的消息"，把**全量快照冲突**降维成**增量合并**。javadoc 的警告值得抄进团队规范："CAS failures occur at the end of a turn — the reply may already have been streamed and tool side effects may already have run — so the policy cannot roll those back"——**冲突发生在轮末，回复已流出去、工具副作用已发生，任何策略都只是决定"怎么记账"，不能撤销业务效果**。这把幂等性责任又指回了工具作者（21 篇 §4.1 重试的同一结论）。
+`APPEND_MERGE` 是三者中最精巧的：它利用 `CallExecution.loadedContextSize`（20 篇 §4 字段表——载入时的上下文大小）精确切出"本轮新增的消息"，把**全量快照冲突**降维成**增量合并**（类比：两人在同一份文档上各写各的段落，冲突时不必整篇重选——只把"我这轮新写的几段"贴到对方最新版后面）。javadoc 的警告值得抄进团队规范："CAS failures occur at the end of a turn — the reply may already have been streamed and tool side effects may already have run — so the policy cannot roll those back"——**冲突发生在轮末，回复已流出去、工具副作用已发生，任何策略都只是决定"怎么记账"，不能撤销业务效果**。这把幂等性责任又指回了工具作者（21 篇 §4.1 重试的同一结论）。
+
+❓ 一问自查：默认配置（OVERWRITE）下两个副本同时写同一会话，会怎样？（答案：后写者赢、先写者的状态被覆盖——框架 warn 但不报错；生产多副本要么换支持 CAS 的 Redis 后端（冲突仍有裁决），要么接受"同会话同时只在一个副本活跃"的部署约定。）
 
 ### 4.1 保存时机与失败路径
 
@@ -203,4 +205,4 @@ sequenceDiagram
 
 ---
 
-**变更史**：2026-10-15 初版（state 包 16 类精读；persistAgentStateCas 三策略完整实现为源码实证；JsonFile 后端不支持 CAS 为 grep 全文核实的反向实证）。
+**变更史**：2026-10-15 初版（state 包 16 类精读；persistAgentStateCas 三策略完整实现为源码实证；JsonFile 后端不支持 CAS 为 grep 全文核实的反向实证）。2026-10-15 初学者适配（定位加"何时来读"指引 + 存档/写放大/文档合并类比 + 一处一问自查；技术层零回退）。
