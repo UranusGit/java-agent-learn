@@ -69,14 +69,10 @@ public class MultimodalChatService {
 }
 ```
 
-```mermaid
-flowchart LR
-    U["用户上传图片"] --> M["UserMessage<br/>text + Media"]
-    M --> LLM["多模态模型"]
-    LLM --> A["理解并回答"]
-
-    style M fill:#e8f5e9
-```
+1. 用户上传图片
+2. `UserMessage`：text + Media
+3. 多模态模型
+4. 理解并回答
 
 ### 2.3 本节测试与验证（多模态输入）
 

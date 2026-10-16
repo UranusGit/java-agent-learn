@@ -132,16 +132,12 @@ public class HybridRetriever {
 
 ### 4.1 五层拼接顺序（[教程 15-架构师进阶/00-上下文工程]）
 
-```mermaid
-flowchart LR
-    S["① System Prompt<br/>角色/规则/格式"] --> T["② 工具 Schema"]
-    T --> M["③ 记忆摘要<br/>会话/长期"]
-    M --> R["④ RAG 证据<br/>按需检索"]
-    R --> U["⑤ 用户输入"]
-    U --> O["ChatModel"]
-
-    style O fill:#c8e6c9
-```
+1. ① System Prompt：角色/规则/格式
+2. ② 工具 Schema
+3. ③ 记忆摘要：会话/长期
+4. ④ RAG 证据：按需检索
+5. ⑤ 用户输入
+6. 拼接完成，发往 ChatModel
 
 ### 4.2 上下文压缩（长对话省 Token）
 
