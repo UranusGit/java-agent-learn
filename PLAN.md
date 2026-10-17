@@ -4,7 +4,39 @@
 > **★ timeline 禁用（2026-10-15 用户指令，全体系生效）**：用户阅读工具解析不了 Mermaid `timeline` 图——**全部替换**为 flowchart/表格/编号列表；CLAUDE.md Mermaid 硬闸门已同步修订（原"版本演进路线一律用 timeline"废止）。**全体系存量已于 2026-10-16 清零（F6 卡），审计脚本 T1 阻断项永久闸门**。
 > **初学者适配模式（样板 = 27 夹 16 篇，git 9a65786）**：叙述层五件套——① 定位块读者画像降门槛 + 全篇路线预告；② 每节"本节做什么"开头句 + 问题/场景开场替代概念砸脸；③ 术语首次出现给白话解释 + 军事题材类比（用户偏好题材）+ **类比失效边界**必须写；④ 每大节末 ❓ 一问自查（自问自答一行）；⑤ 验证步骤场景化（写清"你做什么→看到什么"）。**技术层零回退**：代码块/签名/规格表/curl/mermaid 结构（timeline 除外）/★标注/锚点全部不动。
 
+# ★ 教程 28-HttpExchange声明式客户端（2026-10-17 用户立项："从零开始系统学习 HttpExchange，不断进阶到企业级真实可用"；目标 7 篇）
+
+> **场景**：读者此前没学过声明式 HTTP 客户端；教程从零起步（是什么/为什么/第一个能跑的客户端）→ 系统 API 全量（注解/参数/返回类型/适配器）→ 错误处理 → Boot 4.1 分组自动装配 → 企业级实战（弹性/可观测/微服务通信）。贯穿示例 = user-api 用户服务（与 /tmp/httpx-demo 实证工程同构）。
+> **写作规范**：教程篇适用「教材元素律」六层 + WRITING-STYLE §1.5 教程篇档 + 初学者适配模式（PLAN 头部五件套）；每篇 ≥3000 字 + ≥2 Mermaid（首行 init curve basis、LR 优先）；API 规格表全部以本地 jar javap 实证（spring-web/webflux 7.0.8 + Boot 4.1.0）；代码标注 `// Spring Framework 7.0.8` / `// Spring Boot 4.1.0`。
+> **续做协议**：读本卡实证清单 → 写作中随时 javap（jar 在 `/Volumes/data/software/maven/repository/org/springframework/`）+ 回查 `/tmp/httpx-src/`（已解 sources：spring-web annotation/invoker/registry + Boot service 包 + HttpClientsProperties 等）+ `/tmp/httpx-demo/`（实证工程：pom=starter-webflux+spring-boot-webclient+spring-boot-http-client；server=UserApiController 18081；WhiteBox/WhiteBox2/PropsProbe 为排查实验）。每完成一篇 git 提交（前缀 `HttpExchange教程：`）；全部收官后同步 docs/README.md（目录树+索引+篇数）与 CLAUDE.md（教程 28 夹计数+跨包通信条文锚点回填）。
+>
+> **实证 ground truth（javap/源码/端到端实测，写作时逐条引用）**：
+> 1. `@HttpExchange`（TYPE+METHOD，since 6.0）属性：`value`(↔url 别名)/`url`/`method`/`contentType`/`accept`/`headers`(6.2)/`version`(7.0)；类型级表达公共属性方法级继承；接口可被 @Controller 实现做服务端（双端契约）
+> 2. 方法注解属性不对称（易错）：`@GetExchange`=value/url/accept/version（无 contentType/headers）；`@PostExchange/@PutExchange/@DeleteExchange/@PatchExchange`=value/url/contentType/accept/headers/version
+> 3. 参数九路（HttpExchange javadoc 权威表）：URI/UriBuilderFactory/HttpMethod/@RequestHeader/@PathVariable/@RequestBody/@RequestParam/@RequestPart/@CookieValue ↔ invoker 包同名 *ArgumentResolver
+> 4. 返回类型两族：阻塞（HttpExchangeAdapter：void/T/HttpHeaders/ResponseEntity<Void>/ResponseEntity<T>，均可 Optional 包装——HttpServiceMethod asOptionalIfNecessary）；响应式（ReactorHttpExchangeAdapter：Mono<Void>/Mono<T>/Flux<T>/Mono<HttpHeaders>/Mono<ResponseEntity<Void>>/Mono<ResponseEntity<T>>/Mono<ResponseEntity<Flux<T>>>）；分支判据 `adapter instanceof ReactorHttpExchangeAdapter`（HttpServiceMethod:98）——**阻塞适配器+Mono 返回=运行期当 body 反序列化失败（坑）**；无 CompletableFuture 支持
+> 5. `HttpServiceProxyFactory`：`builderFor(HttpExchangeAdapter)`（主线）/`builder()`（空）；Builder 链：exchangeAdapter/exchangeAdapterDecorator/customArgumentResolver/conversionService/httpRequestValuesProcessor/embeddedValueResolver/proxyFactoryCustomizer→build；`createClient(Class)`；旧名 forClient 已不存在
+> 6. 适配器三件套：`WebClientAdapter.create(WebClient)`（响应式，spring-webflux）/`RestClientAdapter.create(RestClient)`（阻塞，spring-web）/`RestTemplateAdapter.create(RestTemplate)`（阻塞）；装饰器基类 HttpExchangeAdapterDecorator + 官方 NotFoundRestClientAdapterDecorator（404→null/404 entity）
+> 7. 异常两族（同构）：RestClientResponseException（getStatusCode/getResponseBodyAs(Class)/getResponseBodyAsString）←HttpClientErrorException（13 嵌套子类 BadRequest/NotFound/…）+HttpServerErrorException（5 子类）+UnknownHttpStatusCodeException；响应式 WebClientResponseException 同构（BadRequest 等嵌套子类实测存在）
+> 8. registry（Spring 7.0 新，`org.springframework.web.service.registry`）：`@ImportHttpServices`（repeatable，放 @Configuration；value↔types 别名；`group()` 默认 DEFAULT_GROUP_NAME="default"；basePackages/basePackageClasses 扫描；`clientType()` 三态 REST_CLIENT/WEB_CLIENT/UNSPECIFIED，默认 UNSPECIFIED→RestClient）；HttpServiceProxyRegistry.getClient(Class)/getClient(group,Class)/getGroupNames；代理直接注册为 Bean
+> 9. Boot 4.1 自动配置（since 4.0.0）：`spring-boot-webclient` 模块 ReactiveHttpServiceClientAutoConfiguration（@ConditionalOnClass(WebClientAdapter)+@ConditionalOnBean(HttpServiceProxyRegistry)）→ Properties*Configurer(order=HIGHEST_PRECEDENCE，先) + Customizer*Configurer(order=0，后)；`spring-boot-restclient` 模块阻塞侧同构（RestClientCustomizer order=0）；模块含在 spring-boot-webclient/restclient artifact，**starter-webflux 不带，需显式加依赖**
+> 10. 按组配置前缀 = **`spring.http.serviceclient.<group>.*`**（HttpServiceClientProperties bind 源码实证；bind 的 map value=HttpClientProperties：继承 HttpClientSettingsProperties[connectTimeout/readTimeout/redirects/cookieHandling/ssl] + baseUrl/defaultHeader/apiversion）。**注意 ≠ 网传 spring.http.service.client**（属性漂移防坑）
+> 11. ★ 按组超时覆盖陷阱（端到端实测 4.1.0）：Customizer*Configurer(order=0) 会把**全局 ClientHttpConnector Bean**（ReactiveHttpClientAutoConfiguration @Lazy 产出，经 WebClientAutoConfiguration 的 @Order(0) lambda customizer）重新 `builder.clientConnector(...)` 装回组 WebClient——**按组 connect-timeout/read-timeout 被覆盖失效，base-url/default-header/apiversion 不受影响**（lambda 只动 connector）；全局配置正确前缀 = **`spring.http.clients`（复数，HttpClientsProperties @since 4.0.0）**。**对策（实测生效）**：自定义 `WebClientHttpServiceGroupConfigurer` order>0（排 Customizer* 之后）按组重建 connector（ClientHttpConnectorBuilder.reactor().build(HttpClientSettings)）
+> 12. 白盒实证：`ClientHttpConnectorBuilder.reactor().build(settings readTimeout=500ms)` → 请求 2s 接口 631ms 抛 WebClientRequestException（cause=io.netty.handler.timeout.ReadTimeoutException）——connector 层机制正常，陷阱纯在装配层
+> 13. 版本史（官方 Release Notes 为证，链接 https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes）：6.0 引入 @HttpExchange+手工装配 → 6.1 加 RestClient/RestClientAdapter/@EnableHttpClients → 7.0 @EnableHttpClients 移除换 @ImportHttpServices 分组制 + version() API 版本化
+> 14. 实测冒烟输出（/tmp/httpx-demo run2）：get(1)→UserDto[id=1, name=xiaobai…]；404→WebClientResponseException.NotFound(status=404, body 可读)；500→InternalServerError；base-url 从 yaml 生效调通
+>
+> **篇目（7 篇）**：
+> - [ ] 00-开篇：声明式HTTP客户端全景——接口即契约
+> - [ ] 01-第一个声明式客户端：手工装配跑通
+> - [ ] 02-契约注解与参数绑定全解
+> - [ ] 03-返回类型矩阵与适配器选型
+> - [ ] 04-错误处理与状态码工程
+> - [ ] 05-Boot自动装配：分组注册与按组配置
+> - [ ] 06-企业级实战：弹性、可观测与微服务通信
+
 # ✅ 图表选型体检与 timeline 全体系清零（2026-10-16 用户立项"选择合适的图讲解明白对应的知识点"并当日收官；登记 = F6）
+
 
 > **收官结果**：全仓 mermaid timeline 图块 **92→0**（教程 17 / 项目 69 / 前沿 6 / README 1，26/27 夹此前已清）；冲突文字 70+ 处全部同步改写（验收清单指称改"演进路线表"等，21 夹与禁令相反的验收条目反转）；教程夹 8 张"多角色交互误画流程图"改时序图（171→182 张）。顺带清零**全项目板块存量 B1 光杆子链 27 处 + 6 处真实表格列数缺陷**（28/30 夹迭代路线表缺行号列、01 夹黏连行、30 夹裸竖线；全部经 HEAD 对照实证为既有问题后修复）。终检：全仓 audit 阻断 0（T1 含内）、教程/前沿/README 结构自检 0、项目结构自检余量 15 条均为 HEAD 既有启发式误报（04/08 夹跨节"步骤 N"重号、01 夹 bash 输出块内 `##`），未动。
 > **改判留档**：15 夹批量合并图保留 flowchart（数据管道豁免）；27 夹管控分离图保留 flowchart（分层即本篇教学主体）；疑似档 4 张（00/09:1198 管控分层、08/10:640 四链分类、05/10:63 三层拓扑、11/02:14 已随对图转时序）复核后处置。
