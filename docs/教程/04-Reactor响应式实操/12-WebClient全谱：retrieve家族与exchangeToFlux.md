@@ -414,4 +414,4 @@ toEntityFlux = 200 OK，body 流元素数 = 3（以你实测为准——网络�
 4. `exchangeToFlux` 的 lambda 拿到什么？出口处对 body 的两条纪律是什么？
 5. 你盘上的 `CredentialService.chat()` 用的是哪个方法族？还剩哪两处对齐待办？（判据：§5——toEntityFlux 正解；awt 错 import 与 controller 的 Mono.just）
 
-**延伸阅读（可选，非前置）**：字节流的深处（wrap/slice/窥探/透传） → [教程 04-Reactor响应式实操/13-DataBuffer与字节流：wrap·slice·透传]；错误信号与状态码窗口 → [教程 04-Reactor响应式实操/06-错误处理家族] §8；声明式 HTTP（@HttpExchange） → CLAUDE.md「跨包通信一律走声明式 HTTP 接口」条目。
+**延伸阅读（可选，非前置）**：字节流的深处（wrap/slice/窥探/透传） → [教程 04-Reactor响应式实操/13-DataBuffer与字节流：wrap·slice·透传]；错误信号与状态码窗口 → [教程 04-Reactor响应式实操/06-错误处理家族] §8；声明式 HTTP（@HttpExchange） → [教程 28-HttpExchange声明式客户端]（7 篇系统教程，00 篇全景起步）与 CLAUDE.md「跨包通信一律走声明式 HTTP 接口」条目。
