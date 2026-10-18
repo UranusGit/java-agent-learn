@@ -2,6 +2,12 @@
 
 > 「本文是对 [教程 00-Agent基础与核心/05-RAG检索增强生成 §2] 的深入展开」
 >
+> **定位**：讲透 Transformer 的注意力机制本质——RAG/Embedding/上下文窗口等一切 LLM 工程概念的数学地基。从"为什么 Spring AI 工程师要懂它"出发，到自注意力、多头机制与位置编码，止于工程视角的启示（上下文窗口为什么贵、KV Cache 为什么可行）。
+>
+> **读者画像**：想真正理解 LLM 底层原理（而不是只会调 API）的 Java 开发者；无数学前置，公式均配直觉解释。
+>
+> **前置阅读**：[教程 00-Agent基础与核心/05-RAG检索增强生成 §2]（知道 Embedding/Transformer 在 RAG 里扮演什么角色即可，本篇从零讲机制）。
+>
 > 技术栈：Spring Boot 4.1 + Spring AI 2.0.0 + WebFlux + Java 21
 
 ## 1. 为什么 Spring AI 工程师要懂 Transformer

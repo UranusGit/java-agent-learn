@@ -20,7 +20,7 @@ docs/
 ├── 教程/                                ← 28 个分类夹（00-27）、335 篇，物理序=学习序（2026-10-14 板块合并 + AgentScope Java 夹 26 篇 + LangChain4j 夹 21 篇 + HttpExchange 声明式客户端夹 7 篇）
 │   ├── 00-Agent基础与核心/               # 10 篇：Agent概念 → Spring AI 入门 → 工具/记忆/RAG → ReAct/Plan-and-Execute/多Agent
 │   ├── 01-LLM基础与Prompt工程/           # 5 篇：Transformer/Embedding/Token 原理 → Prompt 设计模式与模板管理
-│   ├── 02-Java21语言基座/                # 3 篇：虚拟线程、Record 与模式匹配、密封类
+│   ├── 02-Java21语言基座/                # 3 篇：Record 与模式匹配、密封类、虚拟线程（语法在前、并发在后）
 │   ├── 03-WebFlux与响应式编程/           # 9 篇：从零入门 → Reactor/背压/Sinks → 线程模型/测试 → 跨服务流
 │   ├── 04-Reactor响应式实操/             # 14 篇：JUnit 实验场（testNN 即跑即看）——执行模型四概念 + 操作符全谱真代码实验 + WebClient/DataBuffer
 │   ├── 05-SpringAI核心机制/              # 17 篇：ChatClient 全量与执行链源码 / Advisor / 记忆持久化 / 工具管线 / SSE / MCP / 模块化RAG / 评估 / 多模态
@@ -38,7 +38,7 @@ docs/
 │   ├── 17-测试策略/                      # 4 篇：单元/集成测试、测试金字塔与分层投入、混沌工程
 │   ├── 18-调优实战与方法论/              # 8 篇：病理总论/AI事件响应 → 环节体检 → Prompt/工具/架构调优 → 综合实战
 │   ├── 19-AI治理与合规/                  # 7 篇：NIST RMF/模型卡片/隐私偏见 → 内容标识/算法备案/资产治理/供应商 SLA
-│   ├── 20-AIInfra与推理部署/             # 5 篇：vLLM 推理服务/GPU 调度/容量规划 → 微调决策/Ollama 本地部署
+│   ├── 20-AIInfra与推理部署/             # 5 篇：vLLM 集成 → vLLM 调优与容量规划 → GPU 调度/K8s → 微调决策/Ollama 本地部署
 │   ├── 21-架构决策与工程方法论/          # 3 篇：ADR、平台工程与组织采纳、工程协作流程
 │   ├── 22-前沿专题/                      # 11 篇：Agentic 架构 → ComputerUse/多模态/经济/路由 → 超长任务/协作/边缘/可解释/语音实时
 │   ├── 23-SpringAI2-API基准/             # 3 篇：Advisor/ChatMemory、MCP、Tool/Observation 真实 API 对照（全体系 ground truth）
@@ -100,9 +100,9 @@ docs/
 | 01-LLM基础与Prompt工程 | 02 | [上下文窗口与 Token](教程/01-LLM基础与Prompt工程/02-上下文窗口与Token.md) | Token 计数、上下文限制、成本估算 |
 | 01-LLM基础与Prompt工程 | 03 | [Prompt 设计模式](教程/01-LLM基础与Prompt工程/03-Prompt设计模式.md) | 设计模式、few-shot、思维链 |
 | 01-LLM基础与Prompt工程 | 04 | [Prompt 模板管理](教程/01-LLM基础与Prompt工程/04-Prompt模板管理.md) | 模板化、变量插值、版本管理 |
-| 02-Java21语言基座 | 00 | [虚拟线程](教程/02-Java21语言基座/00-虚拟线程.md) | 虚拟线程、阻塞成本、并发模型 |
-| 02-Java21语言基座 | 01 | [Record 与模式匹配](教程/02-Java21语言基座/01-Record与模式匹配.md) | Record、模式匹配、数据载体 |
-| 02-Java21语言基座 | 02 | [SealedClasses](教程/02-Java21语言基座/02-SealedClasses.md) | 密封类、代数数据类型、穷举匹配 |
+| 02-Java21语言基座 | 00 | [Record 与模式匹配](教程/02-Java21语言基座/00-Record与模式匹配.md) | Record、模式匹配、数据载体 |
+| 02-Java21语言基座 | 01 | [SealedClasses](教程/02-Java21语言基座/01-SealedClasses.md) | 密封类、代数数据类型、穷举匹配 |
+| 02-Java21语言基座 | 02 | [虚拟线程](教程/02-Java21语言基座/02-虚拟线程.md) | 虚拟线程、阻塞成本、并发模型 |
 | 03-WebFlux与响应式编程 | 00 | [WebFlux 从零入门](教程/03-WebFlux与响应式编程/00-WebFlux从零入门.md) | 为什么需要响应式、Mono/Flux 最小铺垫、第一个流式 SSE 接口 |
 | 03-WebFlux与响应式编程 | 01 | [Reactor 核心](教程/03-WebFlux与响应式编程/01-Reactor核心.md) | 操作符全集、cold/hot、subscribe 调度 |
 | 03-WebFlux与响应式编程 | 02 | [背压与流量控制](教程/03-WebFlux与响应式编程/02-背压与流量控制.md) | 需求速率、onBackpressure 家族、策略选型 |
@@ -129,7 +129,7 @@ docs/
 | 05-SpringAI核心机制 | 06 | [结构化输出](教程/05-SpringAI核心机制/06-结构化输出.md) | JSON 输出、BeanOutputConverter、entity() |
 | 05-SpringAI核心机制 | 07 | [工具调用进阶与 ToolCallingManager](教程/05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager.md) | ToolCallingManager 执行管线、toolContext、审批装饰器、ToolCallingAdvisor 循环 |
 | 05-SpringAI核心机制 | 08 | [SSE 流式通信](教程/05-SpringAI核心机制/08-SSE流式通信.md) | Server-Sent Events、流式输出、WebFlux |
-| 05-SpringAI核心机制 | 09 | [流式执行链源码解析](教程/05-SpringAI核心机制/09-流式执行链源码解析.md) | 流式源码、Flux 串联、流式 Advisor 执行 |
+| 05-SpringAI核心机制 | 09 | [流式执行链源码解析](教程/05-SpringAI核心机制/09-流式执行链源码解析.md) | 流式源码、Flux 串联、流式 Advisor 执行（内部类名为机制推断口径，非 javap 逐字实证） |
 | 05-SpringAI核心机制 | 10 | [MCP 协议](教程/05-SpringAI核心机制/10-MCP协议.md) | Model Context Protocol、工具协议、Host/Client/Server |
 | 05-SpringAI核心机制 | 11 | [MCP 服务端开发与治理](教程/05-SpringAI核心机制/11-MCP服务端开发与治理.md) | 三原语选型、@McpTool/三条暴露路径、传输层与配置键全表、治理四件套、网关化 |
 | 05-SpringAI核心机制 | 12 | [模块化 RAG 与 RetrievalAugmentationAdvisor](教程/05-SpringAI核心机制/12-模块化RAG与RetrievalAugmentationAdvisor.md) | Query 变换/扩展/检索/合并/增强六模块、ETL 管道、多租户 filter |
@@ -273,8 +273,8 @@ docs/
 | 19-AI治理与合规 | 05 | [Agent 资产清单与影子治理](教程/19-AI治理与合规/05-Agent资产清单与影子治理.md) | 资产清单、影子 Agent、治理台账 |
 | 19-AI治理与合规 | 06 | [模型供应商合同与 SLA 审查](教程/19-AI治理与合规/06-模型供应商合同与SLA审查.md) | 供应商合同、SLA 审查、数据条款 |
 | 20-AIInfra与推理部署 | 00 | [vLLM 推理服务与 SpringAI 集成](教程/20-AIInfra与推理部署/00-vLLM推理服务与SpringAI集成.md) | vLLM、推理服务、OpenAI 兼容接入 |
-| 20-AIInfra与推理部署 | 01 | [GPU 调度与 K8s 部署](教程/20-AIInfra与推理部署/01-GPU调度与K8s部署.md) | GPU 调度、K8s 部署、资源配额 |
-| 20-AIInfra与推理部署 | 02 | [vLLM 调优与 GPU 容量规划](教程/20-AIInfra与推理部署/02-vLLM调优与GPU容量规划.md) | vLLM 调优、容量规划、吞吐/显存 |
+| 20-AIInfra与推理部署 | 01 | [vLLM 调优与 GPU 容量规划](教程/20-AIInfra与推理部署/01-vLLM调优与GPU容量规划.md) | vLLM 调优、容量规划、吞吐/显存 |
+| 20-AIInfra与推理部署 | 02 | [GPU 调度与 K8s 部署](教程/20-AIInfra与推理部署/02-GPU调度与K8s部署.md) | GPU 调度、K8s 部署、资源配额 |
 | 20-AIInfra与推理部署 | 03 | [微调与数据回流决策](教程/20-AIInfra与推理部署/03-微调与数据回流决策.md) | 微调时机、数据回流、决策框架 |
 | 20-AIInfra与推理部署 | 04 | [Ollama 本地模型部署与 SpringAI 集成](教程/20-AIInfra与推理部署/04-Ollama本地模型部署与SpringAI集成.md) | Ollama、本地部署、端侧推理 |
 | 21-架构决策与工程方法论 | 00 | [ADR 架构决策记录](教程/21-架构决策与工程方法论/00-ADR架构决策记录.md) | ADR、决策上下文、备选方案、取舍 |
@@ -509,7 +509,7 @@ flowchart TD
 | 层 | 阅读顺序 | 说明 |
 |----|----------|------|
 | 教程主线 | 教程 00-Agent基础与核心/00-Agent核心概念 → 01-Spring-AI框架入门 → 02-ChatClient与对话模型 | 建立心智模型，跑通第一次模型调用 |
-| 地基教程（通读） | 教程 01-LLM基础与Prompt工程/00-Transformer架构 → 04-Prompt模板管理（全 5 篇）；教程 02-Java21语言基座/00-虚拟线程、01-Record与模式匹配、02-SealedClasses（全 3 篇） | LLM/Prompt 原理与 Java 21 语言基座，板块合并后这两夹就是地基主线的一部分 |
+| 地基教程（通读） | 教程 01-LLM基础与Prompt工程/00-Transformer架构 → 04-Prompt模板管理（全 5 篇）；教程 02-Java21语言基座/00-Record与模式匹配 → 01-SealedClasses → 02-虚拟线程（全 3 篇，语法在前、并发在后） | LLM/Prompt 原理与 Java 21 语言基座，板块合并后这两夹就是地基主线的一部分 |
 
 ### 阶段 1｜第一个完整 Agent（2 周）
 
@@ -575,7 +575,7 @@ flowchart TD
 |----|----------|------|
 | **项目主线** | 项目 10-数据智能分析平台（SQL安全/语义层/数据权限/AgenticRAG）→ 项目 11-工业质检与预测性维护（多模态/边缘/时序）→ 项目 12-研发效能DevOps平台（多Agent评审/工作流/评估闭环）→ 项目 13-事件溯源Agent运行时平台（事件溯源会话日志/能力缝/工具管线）→ **项目 14-企业级多微服务管控Agent平台（大型综合：多微服务管控分离/多租户/模型网关/工具治理/可观测/HITL/灰度成本/高可用/评估飞轮/多Agent/高级RAG/模型供应/可解释/安全纵深/前端/多模态 + ADR/数据模型/事件/SRE/运营/前沿，36 篇）**——**按职业方向选读**：数据方向优先10、工业方向优先11、效能方向优先12、运行时方向优先13、**综合平台方向优先14** | 四大行业纵深 + 综合平台旗舰，全读约 4 个月；项目 14 的事件骨干机制下钻 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念](教程/07-Kafka事件骨干/00-Kafka全景与核心概念.md) |
 | 教程主线 | 教程 18-调优实战与方法论/00-Agent病理总论 → 07-综合实战：一个效果差Agent的治愈全过程（全 8 篇按序）；教程 21-架构决策与工程方法论/00-ADR架构决策记录；教程 19-AI治理与合规（03-06 按需：内容标识、算法备案、资产治理、供应商 SLA） | 调优方法论 + 决策记录 + 治理合规纵深 |
-| 下钻教程 | 教程 20-AIInfra与推理部署/00-vLLM推理服务与SpringAI集成、01-GPU调度与K8s部署（自建推理，呼应教程 15-架构师进阶/18-多模型协作与供应策略 自建vs商用决策）；教程 08-SpringSecurity工程（00-12 全 13 篇，安全工程课）；教程 09-SpringBoot-SDK开发（00-08 全 9 篇，自定义 Starter 与 SDK 化） | Infra 与两门工程课：Security + SDK |
+| 下钻教程 | 教程 20-AIInfra与推理部署/00-vLLM推理服务与SpringAI集成、01-vLLM调优与GPU容量规划、02-GPU调度与K8s部署（自建推理，呼应教程 15-架构师进阶/18-多模型协作与供应策略 自建vs商用决策）；教程 08-SpringSecurity工程（00-12 全 13 篇，安全工程课）；教程 09-SpringBoot-SDK开发（00-08 全 9 篇，自定义 Starter 与 SDK 化） | Infra 与两门工程课：Security + SDK |
 
 ### 阶段 9｜前沿扩展（持续）
 

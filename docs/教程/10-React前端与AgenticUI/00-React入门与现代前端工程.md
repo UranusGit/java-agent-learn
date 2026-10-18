@@ -49,7 +49,7 @@ function AgentPanel({ status, items }: AgentPanelProps) {
 | Context | Spring ApplicationContext | 显式注入，避免 props 逐层透传 |
 | 受控组件 | 表单绑定到 POJO | 输入框的值永远来自 state |
 
-**关键心智转换**：Java 里我们习惯"持有引用、原地修改"；React 里状态更新必须**创建新对象/新数组**（`[...old, item]` 而非 `old.push(item)`），因为 React 用引用相等性判断是否需要重渲染——这与 Java 21 Record 的不可变哲学高度一致（参见 [教程 02-Java21语言基座/01-Record与模式匹配 §1]）。
+**关键心智转换**：Java 里我们习惯"持有引用、原地修改"；React 里状态更新必须**创建新对象/新数组**（`[...old, item]` 而非 `old.push(item)`），因为 React 用引用相等性判断是否需要重渲染——这与 Java 21 Record 的不可变哲学高度一致（参见 [教程 02-Java21语言基座/00-Record与模式匹配 §1]）。
 
 ### 1.2 单向数据流
 

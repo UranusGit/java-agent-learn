@@ -1,6 +1,6 @@
 # WebFlux 从零入门：响应式 Web 框架的第一课
 
-> **定位**：本系列**第一篇**，面向**从未接触过响应式编程的 Java 开发者**，从"为什么需要 WebFlux"讲到"能独立写出一个流式 SSE 接口"。无需任何前置——本文自带 Mono/Flux 最小铺垫；读完若需操作符全集，继续 `[教程 03-WebFlux与响应式编程/01-Reactor核心]`。技术栈锁定：Spring Boot 4.1.0（Spring Framework 7.0.8）+ reactor-core 3.8.6（Boot 4.1.0 管理 `reactor-bom 2025.0.6`）。
+> **定位**：本系列**第一篇**，面向**从未接触过响应式编程的 Java 开发者**，从"为什么需要 WebFlux"讲到"能独立写出一个流式 SSE 接口"。无需任何前置——本文自带 Mono/Flux 最小铺垫；读完若需操作符全集，继续 `[教程 03-WebFlux与响应式编程/01-Reactor核心]`；只关心"新项目该选 WebFlux 还是 MVC"的选型问题，可直接跳读 [教程 03-WebFlux与响应式编程/04-WebFlux-vs-MVC]（不依赖本夹后续各篇）。技术栈锁定：Spring Boot 4.1.0（Spring Framework 7.0.8）+ reactor-core 3.8.6（Boot 4.1.0 管理 `reactor-bom 2025.0.6`）。
 
 
 ## 1. 为什么会有 WebFlux：从线程模型说起
