@@ -1,6 +1,6 @@
 # ChatMemory 持久化与工业级记忆存储
 
-> **定位**：讲透 Spring AI 2.0 会话记忆的**持久化落库与治理**全量工程样例。核心事实先行：本地锁定的 2.0.0 中，官方仅提供 `InMemoryChatMemoryRepository` 一个自动装配实现（javap 实证 spring-ai-model-2.0.0.jar 中 chat.memory 包只有四个类型），官网文档里的 Jdbc/Redis/Cassandra 等仓库是 2.1+ 的内容——所以本篇主线就是**自研 `ChatMemoryRepository` 落库**：PG 全量真相表设计、Message→Map 序列化与按 MessageType builder 重建的 round-trip 范式（体系铁律：`Message` 直接 JSON 序列化读回必炸）、Redis 热窗口两级方案（写穿透 + 降级读）、窗口压缩/TTL 归档/多租户隔离、以及会话审计、GDPR 删除权、记忆成本计量三个企业级治理样例。读完这一篇，你能把 demo 级的内存记忆升级为可审计、可合规、可恢复的工业级记忆存储。
+> **定位**：讲透 Spring AI 2.0 会话记忆的**持久化落库与治理**全量工程样例。核心事实先行：本地锁定的 2.0.0 中，官方仅提供 `InMemoryChatMemoryRepository` 一个自动装配实现（javap 实证 spring-ai-model-2.0.0.jar 中 chat.memory 包只有四个类型），官网文档里的 Jdbc/Redis/Cassandra 等仓库模块——官方 2.0.0 BOM 实际已收录这些模块（`spring-ai-model-chat-memory-repository-{jdbc,redis,mongodb,neo4j,cassandra}` + 对应 autoconfigure/starter，BOM pom 逐条实证），但本地未下载这些 jar、类签名未按铁律 0 实证，本篇**不依赖未实证 API**，主线保持自研 `ChatMemoryRepository` 落库（采用官方模块前先 `mvn dependency:get` 拉包 javap 核对再替换）：PG 全量真相表设计、Message→Map 序列化与按 MessageType builder 重建的 round-trip 范式（体系铁律：`Message` 直接 JSON 序列化读回必炸）、Redis 热窗口两级方案（写穿透 + 降级读）、窗口压缩/TTL 归档/多租户隔离、以及会话审计、GDPR 删除权、记忆成本计量三个企业级治理样例。读完这一篇，你能把 demo 级的内存记忆升级为可审计、可合规、可恢复的工业级记忆存储。
 >
 > **读者画像**：已会挂 `MessageChatMemoryAdvisor` 的中高级 Java 开发者；正在把 Agent 会话记忆从内存搬到 PG/Redis 的工程师；需要满足审计与 GDPR 合规的架构师。
 >
@@ -1086,7 +1086,7 @@ public class MemoryCostMeter {
 - 单实例纯 demo/原型：`InMemoryChatMemoryRepository` 足够，别为 demo 引入两级存储的复杂度；
 - 学习记忆机制本体（Advisor 如何注入历史、CONVERSATION_ID 如何传递）——[教程 05-SpringAI核心机制/04-Agent状态管理]；
 - 长期记忆/语义检索/记忆演化等"更聪明的记忆"——[教程 15-架构师进阶/13-高级记忆架构]，本篇的滚动摘要只是其工程入口；
-- 锁定 2.1+ 版本可直接用官方 Jdbc/Redis 仓库的团队——本篇自研范式仍适用于理解其内部机制，但代码可直接替换为官方实现。
+- 想改用官方 Jdbc/Redis 仓库的团队——模块在 2.0.0 BOM 已收录（见定位段），但引入前必须 javap 核对类签名（本地未实证）；本篇自研范式仍适用于理解其内部机制与定制治理（多租户字段、压缩归档官方实现不含）。
 
 
 ## 11. 总结

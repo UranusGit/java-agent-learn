@@ -160,7 +160,7 @@ ChatMemory memory = MessageWindowChatMemory.builder()
 |------|------|------|
 | `InMemoryChatMemoryRepository` | 无（spring-ai-model 核心包） | 唯一官方实现；`ChatMemoryAutoConfiguration` 自动装配为 `ChatMemoryRepository` Bean（反编译实证：默认 `new InMemoryChatMemoryRepository()`） |
 
-**本地仓库未发现** `JdbcChatMemoryRepository` / `spring-ai-model-chat-memory-jdbc` / `MongoChatMemoryRepository` / `RedisChatMemoryRepository`——**这些都不是本地 2.0.0 依赖中存在的类**。持久化（JDBC/Redis/对象存储）需自行实现 `ChatMemoryRepository` 接口（`findConversationIds` / `findByConversationId` / `saveAll` / `deleteByConversationId`）。`InMemoryChatMemory`（教程 00-Agent基础与核心/09-多Agent协作 旧稿）也不是类名——正确组合是 `InMemoryChatMemoryRepository` + `MessageWindowChatMemory`。
+**本地 jar 未下载，类签名未实证**：`JdbcChatMemoryRepository` / `RedisChatMemoryRepository` 等类所在的模块（`spring-ai-model-chat-memory-repository-{jdbc,redis,mongodb,neo4j,cassandra}`——注意构件名带 `-repository-`）在 2.0.0 BOM 中已收录（BOM pom 逐条实证），但这些 jar 未拉取到本地仓库，类是否存在与签名如何**未经 javap 实证**。持久化（JDBC/Redis/对象存储）的已实证教学口径：自行实现 `ChatMemoryRepository` 接口（`findConversationIds` / `findByConversationId` / `saveAll` / `deleteByConversationId`）。`InMemoryChatMemory`（教程 00-Agent基础与核心/09-多Agent协作 旧稿）也不是类名——正确组合是 `InMemoryChatMemoryRepository` + `MessageWindowChatMemory`。
 
 ### 2.3 自研持久化仓库的正确序列化范式（实锤：`Message` 不能 Jackson 直存）
 
@@ -248,7 +248,7 @@ flowchart LR
 | 请求类型 | `AdvisedRequest` | `ChatClientRequest`（record: prompt + context） |
 | 响应类型 | `AdvisedResponse` | `ChatClientResponse`（record: chatResponse + context） |
 | 会话参数 | 字面量字符串 | `ChatMemory.CONVERSATION_ID` 常量 |
-| 持久化记忆 | `RedisChatMemoryRepository` / `JdbcChatMemoryRepository` | 本地 2.0.0 无此类，自研 `implements ChatMemoryRepository`（标注示例实现） |
+| 持久化记忆 | `RedisChatMemoryRepository` / `JdbcChatMemoryRepository` | 模块在 2.0.0 BOM 已收录但 jar 未下载、类未实证——已实证口径：自研 `implements ChatMemoryRepository`（标注示例实现） |
 | 序列化消息对象 | `GenericJacksonJsonRedisSerializer` 直存 `Message` | 禁止！读回 `LinkedHashMap`/`no property-based Creator`；正确=存 `Map` + 按 `type` 用 `builder()` 重建（见 §2.3） |
 | ChatMemory.get | `get(id, lastN)` 两参 | `get(id)` 单参（窗口裁剪靠 `maxMessages`） |
 

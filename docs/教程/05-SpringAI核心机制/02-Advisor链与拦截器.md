@@ -338,11 +338,17 @@ Spring AI 2.0 提供了丰富的内置 Advisor，覆盖最常见的横切关注�
 | Advisor | 功能 | 典型用法 |
 |---------|------|---------|
 | `MessageChatMemoryAdvisor` | 自动管理对话历史 | 多轮对话的记忆注入和存储 |
-| `ToolCallingAdvisor` | 自动工具调用循环 | 注册工具后自动插入 |
+| `ToolCallingAdvisor` | 工具调用循环驱动（链末端挂 ToolCallAdvisor） | 注册工具后自动插入 |
+| `ToolCallAdvisor` | 工具循环的执行体（extends ToolCallingAdvisor，javap 实证） | 框架自动装配，不手工挂 |
+| `ChatModelCallAdvisor` / `ChatModelStreamAdvisor` | **链末端真正调模型的两个 final 类**（同步/流式各一，javap 实证） | 框架自动装配在链尾——你写的所有 Advisor 都在它们之前 |
+| `StructuredOutputValidationAdvisor` | `validateSchema()` 的执行者：结构化输出 schema 校验（CallAdvisor+StreamAdvisor 两栖，javap 实证） | `.entity()` 链自动插入（见 06 篇 §5） |
+| `SimpleLoggerAdvisor` | 请求/响应日志 | 开发期排错挂上（00 篇已用） |
 | `QuestionAnswerAdvisor` | RAG 检索增强 | 基于用户问题检索文档并注入 |
 | `SafeGuardAdvisor` | 内容安全过滤 | 内置敏感词拦截（见 §4.4），可能短路调用 |
+| `LastMaxTokenSizeContentPurger` | Token 预算辅助类（非 Advisor，内容清除器，javap 实证） | 记忆窗口按 token 预算裁剪内容的底层件 |
 | `PromptChatMemoryAdvisor`（1.x，已移除） | ~~紧凑式记忆注入~~ | 2.0.0 起删除，官方仅保留 `MessageChatMemoryAdvisor`；历史压缩需自研（见 [教程 15-架构师进阶/13-高级记忆架构]） |
-| Token 预算（自研） | Token 预算控制 | 非内置——需自研实现 CallAdvisor 裁剪（见教程 23-SpringAI2-API基准/00-Advisor与ChatMemory） |
+
+> 全表 jar tf 实证：`spring-ai-client-chat-2.0.0.jar` 的 `advisor/` 包（2026-10-18 复核）；`QuestionAnswerAdvisor` 在 `spring-ai-advisors-vector-store` 模块。
 
 ### 4.2 MessageChatMemoryAdvisor 详解
 
@@ -804,7 +810,7 @@ public class MaskingAdvisor implements CallAdvisor {
 
     @Override
     public int getOrder() {
-        return 10;  // 最外层，捕获所有请求和响应
+        return 10;  // 靠外层（Order 越小越先执行/越靠外；比它更小的 Advisor 才在更外层）
     }
 }
 ```

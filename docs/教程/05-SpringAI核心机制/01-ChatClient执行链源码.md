@@ -220,7 +220,10 @@ public interface ChatModel extends Model {
 
 ### 4.2 OpenAI ChatModel 的实现
 
+> ⚠ **2.0.0 架构警示（先读这个再看代码）**：本节与下节展示的 `OpenAiChatApi`（WebClient 手写 HTTP、`setStream(true)`、`Authorization` 头拼接）是 **1.x 时代的架构形态**，保留在此只为讲清"ChatModel 底层在干什么"的分层思想。**2.0.0 真实架构是包装官方 openai-java SDK（OkHttp 传输）**——`OpenAiChatApi` 类在 2.0.0 jar 中不存在，连接三要素/动态凭证/customHeaders 的真实形态见 [教程 23-SpringAI2-API基准] 与 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例] §14 的官网-vs-本地差异表。下两节代码读"职责划分"，不要照抄类名与签名。
+
 ```java
+// （1.x 形态示意——2.0.0 无此 API，见上方警示框）
 public class OpenAiChatModel implements ChatModel {
 
     private final OpenAiChatApi api;  // 封装 WebClient 的 HTTP 客户端
@@ -262,6 +265,7 @@ public class OpenAiChatModel implements ChatModel {
 ### 4.3 HTTP 层
 
 ```java
+// （1.x 形态示意——2.0.0 走 openai-java SDK/OkHttp，此层已不存在，见 §4.2 警示框）
 // OpenAiChatApi 的核心
 public class OpenAiChatApi {
 
@@ -284,6 +288,8 @@ public class OpenAiChatApi {
 
 
 ## 5. 第四阶段：Tool Calling 循环
+
+> ⚠ **归属修正（先读）**：本节的时序图与循环代码把工具循环画在 **ChatModel 内部**（`internalCall`/`executeToolCalls`）——这是**讲解用简化模型**。2.0.0 的真实归属：**循环上移到 `ToolCallingAdvisor`（Advisor 链末端）**，ChatModel 退化为"单程运输"（一次请求一次响应，不自己跑循环）；工具执行交 `ToolCallingManager`。初学者请以 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §1.1] 的实证口径为准（本篇先读会建立"循环在模型里"的印象，07 篇会修正它）。
 
 ### 5.1 工具调用流程
 
@@ -444,25 +450,31 @@ public class MyCustomChatModel implements ChatModel {
 public class CachingAdvisor implements CallAdvisor {
 
     @Override
+    public String getName() {
+        return getClass().getSimpleName();
+    }
+
+    @Override
     public int getOrder() {
         return Ordered.HIGHEST_PRECEDENCE; // 最先执行
     }
 
+    // 2.0.0 真实签名：adviseCall(请求, 链)——不是单参 before/after（那是 1.x 形态，
+    // 本地 2.0.0 jar 编译不过；完整错误形态对照见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §1.3]）
     @Override
-    public ChatClientRequest before(ChatClientRequest request) {
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
         String cacheKey = generateKey(request);
         String cached = cache.get(cacheKey);
         if (cached != null) {
-            request.context().put("cache.hit", cached);
+            // 缓存命中：短路——不调 chain.nextCall，后续链（含模型调用）整体跳过
+            return ChatClientResponse.builder()
+                .chatResponse(buildCachedResponse(cached))
+                .context(request.context().put("cache.hit", "true"))
+                .build();
         }
-        return request;
-    }
-
-    @Override
-    public ChatClientResponse after(ChatClientResponse response) {
-        if (!response.context().containsKey("cache.hit")) {
-            cache.put(generateKey(response), response.chatResponse().getResult().getOutput().getText());
-        }
+        // 未命中：放行到链上下一环，拿到响应后回填缓存
+        ChatClientResponse response = chain.nextCall(request);
+        cache.put(cacheKey, response.chatResponse().getResult().getOutput().getText());
         return response;
     }
 }

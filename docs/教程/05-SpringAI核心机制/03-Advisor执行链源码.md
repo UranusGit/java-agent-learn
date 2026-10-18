@@ -1,6 +1,6 @@
 # Advisor 执行链源码解析：拦截链原理与自定义
 
-> 「本文是对 [教程 03-WebFlux与响应式编程/04-WebFlux-vs-MVC §1-§5] 的深入展开」
+> 「本文是对 [教程 05-SpringAI核心机制/02-Advisor链与拦截器] 的源码级深入——02 篇讲 Advisor 怎么用，本篇拆开链子看执行机制」
 
 > **定位**：深入分析 Spring AI 2.0 Advisor 机制的设计原理、责任链模式实现、同步与流式链的差异，以及如何编写生产级 Advisor（安全审计、语义缓存、多模型路由）。
 >
@@ -204,7 +204,7 @@ public class DefaultCallAdvisorChain implements CallAdvisorChain {
 **关键设计点**：
 - **链不可重用**——每次请求创建新的 Chain 实例（`currentIndex` 是有状态的）。
 - **排序在构造时完成**——按 `getOrder()` 升序排列。
-- **链末端是 ChatModel**——当所有 Advisor 都调用 `nextCall` 后，实际调用 Model。
+- **链末端是 ChatModel**——当所有 Advisor 都调用 `nextCall` 后，实际调用 Model（真实形态：链末端是两个 final 类 `ChatModelCallAdvisor`/`ChatModelStreamAdvisor`，由它们发起模型调用——javap 实证，全表见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §4.1]）。
 
 ### 3.3 StreamAdvisorChain 实现
 
@@ -307,7 +307,6 @@ public class LoggingAdvisor implements CallAdvisor {
 ### 5.1 语义缓存 Advisor
 
 ```java
-@Component
 @Component
 @Order(50)  // 最先执行，缓存命中时短路
 public class SemanticCacheAdvisor implements CallAdvisor, StreamAdvisor {
@@ -414,12 +413,13 @@ public class ModelRoutingAdvisor implements CallAdvisor, StreamAdvisor {
     @Override
     public ChatClientResponse adviseCall(ChatClientRequest request,
                                            CallAdvisorChain chain) {
-        // 根据请求特征选择模型
+        // 根据请求特征选择模型（selectModel 判据见下——逻辑照搬可用，落点在 ChatClient 层）
         ChatModel selected = selectModel(request);
 
-        // 替换链末端的 ChatModel
-        // 注意：需要自定义 Chain 或通过 context 传递模型选择
-        request.context().put("selected_model", selected);
+        // ⚠ 机制留白（诚实声明）：单个 ChatModel 请求发出后，链末端用哪个模型已定——
+        // Advisor 内"换模型"没有干净的公开挂点（context 是只读视图，直接 put 不是有效机制）。
+        // 生产正解是**多 ChatClient Bean 架构**：路由在 ChatClient 层完成（每模型一个 Bean），
+        // 完整实现见 [教程 11-企业级架构主干/13-模型路由与降级]；本类的 selectModel 判据逻辑照搬可用。
         return chain.nextCall(request);
     }
 
@@ -481,8 +481,10 @@ graph TB
 
 在同步模式下，`before` 和 `after` 是配对的。但在流式模式下：
 
+> ⚠ **形态警示**：下面代码用单参 `before(request)`/`after(response)` 是**示意写法**——2.0.0 真实形态没有这对单参方法（BaseAdvisor 的 before/after 是双参且已实证存在，直接实现 StreamAdvisor 则只有 `adviseStream(request, chain)`）。看结构即可：**装配逻辑在订阅前、逐帧逻辑在 map 里**，真实签名见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]。
+
 ```java
-// 流式：before 在订阅前执行，after 对每个 chunk 执行
+// 流式（示意）：before 在订阅前执行，after 对每个 chunk 执行
 @Override
 public Flux<ChatClientResponse> adviseStream(ChatClientRequest request,
                                                StreamAdvisorChain chain) {
@@ -507,8 +509,9 @@ public Flux<ChatClientResponse> adviseStream(ChatClientRequest request,
 有些 Advisor 需要看到完整的流式输出才能做决策（如内容审查）：
 
 ```java
+// 流式能力必须实现 StreamAdvisor（CallAdvisor 只有 adviseCall，挂 adviseStream 编译不过）
 @Component
-public class StreamingContentFilter implements CallAdvisor {
+public class StreamingContentFilter implements StreamAdvisor {
 
     @Override
     public Flux<ChatClientResponse> adviseStream(ChatClientRequest request,
@@ -547,9 +550,9 @@ public ChatClientResponse adviseCall(ChatClientRequest request,
 ### 8.2 在 before 中做阻塞操作
 
 ```java
-// 错误：阻塞 Event Loop
+// 错误：阻塞 Event Loop（aside：private 方法加 @Override 也编译不过——接口实现必须 public）
 @Override
-private ChatClientRequest before(ChatClientRequest request) {
+public ChatClientRequest before(ChatClientRequest request) {
     Thread.sleep(5000); // ← 在 Event Loop 上阻塞
     return request;
 }
@@ -580,12 +583,11 @@ class AdvisorTest {
             .context(new HashMap<>())
             .build();
 
-        cacheAdvisor.before(request);
-
-        // 模拟缓存命中
-        request.context().put("cache.hit", "cached answer");
+        // 预置缓存命中（直接把答案写进缓存，模拟上一次请求已回填）
+        cache.put(generateKey(request), "cached answer");
 
         CallAdvisorChain mockChain = mock(CallAdvisorChain.class);
+        // 2.0.0 真实签名：adviseCall(请求, 链)——命中即短路，chain 不该被碰
         ChatClientResponse response = cacheAdvisor.adviseCall(request, mockChain);
 
         // 验证 chain 没有被调用（短路）
@@ -615,4 +617,4 @@ Advisor 是 Spring AI 最强大的扩展机制，掌握它等于掌握了 Agent 
 3. `CallAdvisorChain` 除 `nextCall` 外还有哪两个方法？`copy(CallAdvisor)` 的用途是什么？
 4. `ChatClientRequest` 是普通类还是 record？想"基于旧请求改 Prompt 得到新请求"，`mutate()` 与 `copy()` 各返回什么、各适合什么场景？
 
-下一篇我们转向测试策略——如何在不需要真实 LLM 的情况下测试 Agent。
+下一篇进入 [04-Agent状态管理]——Advisor 之上，会话状态与跨请求上下文怎么管（测试 Advisor 的正确姿势在 [教程 17-测试策略/00-单元测试]，与 TestObservationRegistry 观测测试见 [教程 13-Observation可观测/10-观测测试与跨服务传播：TestObservationRegistry与trace透传]）。

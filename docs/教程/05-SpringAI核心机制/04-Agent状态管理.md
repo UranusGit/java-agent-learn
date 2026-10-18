@@ -520,7 +520,7 @@ public class AgentStateConfig {
 
     // Spring AI 2.0.0 — 完整的 Agent 状态管理配置
     // 官方仓库仅 InMemory（javap 实证，org.springframework.ai.chat.memory.InMemoryChatMemoryRepository，
-    // 直接 new 构造即可，不必依赖 Bean 注入）；JDBC 持久化由 starter spring-ai-starter-model-chat-memory
+    // 直接 new 构造即可，不必依赖 Bean 注入）；JDBC 持久化对应 starter 为 `spring-ai-starter-model-chat-memory-repository-jdbc`（BOM 实证构件名，jar 未下载、未实证）
     // 提供（本地未实证其仓库类坐标，勿写死 import，引入 starter 后按导出类型注入，见教程 23-SpringAI2-API基准/00-Advisor与ChatMemory）
     @Bean
     ChatMemory chatMemory() {
@@ -937,7 +937,7 @@ flowchart TB
 
 用官方 `InMemoryChatMemoryRepository` 时，每个实例各存各的——请求落到实例 A 写的消息，路由到实例 B 就读不到，Agent"间歇性失忆"。多实例部署的记忆一致性只有两条正路：
 
-- **共享存储（首选）**：JDBC 仓库（由 starter `spring-ai-starter-model-chat-memory` 提供，本地未实证其仓库类坐标，勿硬写 import）指向同一个数据库——写谁都能读。代价是每轮调用都有读库延迟，可用会话粘性路由（同一会话固定路由到同一实例）+ 读缓存缓解，但缓存要处理失效（§7.1 的版本号可复用）。
+- **共享存储（首选）**：JDBC 仓库（对应 starter `spring-ai-starter-model-chat-memory-repository-jdbc`，BOM 实证构件名；jar 未下载、类签名未实证，勿硬写 import）指向同一个数据库——写谁都能读。代价是每轮调用都有读库延迟，可用会话粘性路由（同一会话固定路由到同一实例）+ 读缓存缓解，但缓存要处理失效（§7.1 的版本号可复用）。
 - **自研 Redis 仓库**：官方没有 Redis 实现（虚构的 `RedisChatMemoryRepository` 不存在）——需要时自己 `implements ChatMemoryRepository`，WebFlux 栈用 `ReactiveRedisTemplate`，参考 [教程 15-架构师进阶/13-高级记忆架构]。
 
 粘性路由只是优化手段不是正确性手段：实例缩容/发布时路由重分配，没有共享存储照样丢记忆。**一致性靠共享存储保证，性能靠粘性路由优化**，别把两者混为一谈。
