@@ -1,8 +1,8 @@
 # NIST AI RMF 框架企业落地指南
 
-「本文是对 [教程 13-Observation可观测/05-前端展示：SSE推送观测时间线 §1-§4] 的深入展开」
+「本文是对 [教程 15-架构师进阶/17-Agent治理与合规框架] 的治理纵深下钻——框架篇讲治理要做什么，本文讲 NIST AI RMF 怎么在企业里落地」
 
-> [教程 13-Observation可观测/05-前端展示：SSE推送观测时间线] 本文是治理合规系列的开篇，系统讲解美国国家标准与技术研究院（NIST）发布的 AI 风险管理框架（AI Risk Management Framework，AI RMF 1.0）如何在企业 Java Agent 项目中落地。
+> 本文是治理合规系列的开篇，系统讲解美国国家标准与技术研究院（NIST）发布的 AI 风险管理框架（AI Risk Management Framework，AI RMF 1.0）如何在企业 Java Agent 项目中落地。
 
 > 技术栈：Spring Boot 4.1 + Spring AI 2.0.0 + WebFlux + Java 21
 

@@ -1319,7 +1319,7 @@ Flux<ServerSentEvent<String>> downstreamB = shared
 
 但网关层扇出有明确的能力边界——它**没有会话状态**。迟到加入的下游拿不到加入之前的 chunk，断线的下游重连后无法回放。这恰好是应用层 Fan-out（[教程 11-企业级架构主干/05-多页面流式响应与会话管理 §5.2]：`Sinks.Many` + 会话连接注册表 + Redis Stream 缓冲）的领域：
 
-| 能力 | 网关层 Fan-out（本节） | 应用层 Fan-out（教程 04-04 §5.2） |
+| 能力 | 网关层 Fan-out（本节） | 应用层 Fan-out（教程 11-企业级架构主干/05-多页面流式响应与会话管理 §5.2） |
 |------|----------------------|--------------------------------|
 | 状态 | 无状态（连接生命周期内） | 有状态（会话订阅注册表） |
 | 断线回放 | 不支持（迟到者只从当前进度开始） | Redis Stream 缓冲 + Last-Event-ID 差量回放 |
@@ -1338,7 +1338,7 @@ flowchart TB
         GW --> D2["下游 B（onBackpressureDrop）"]
     end
 
-    subgraph APPL["应用层 Fan-out（有状态，教程 04-04 §5.2）"]
+    subgraph APPL["应用层 Fan-out（有状态，教程 11-企业级架构主干/05-多页面流式响应与会话管理 §5.2）"]
         APP --> BUF["Redis Stream 缓冲（断线回放）"]
         APP --> E1["下游连接（事件 id 与协议）"]
     end

@@ -2,7 +2,7 @@
 
 「本文是对 [教程 21-架构决策与工程方法论/01-平台工程与组织采纳] 开篇"影子 Agent"问题的治理展开，也是 [教程 15-架构师进阶/17-Agent治理与合规框架 §8] 上线检查清单中"资产登记"项的下钻」
 
-> **定位**：教程 08-09 把"资产登记"作为上线治理检查清单的一个检查项带过；附录 07-01 指出了不做登记的后果（团队绕过平台裸调 LLM API——失控的影子成本 + 数据合规的雷）。本文把这两个钩子展开成完整的治理设施：**登记什么**（Agent 资产清单的数据模型）、**何时登记**（未登记不部署的上线闸门）、**怎么发现漏网的**（影子 Agent 的出口画像与收编决策）、以及全体系此前零覆盖的 **Agent 下线退役全流程**。读者画像：Agent 平台团队工程师、负责治理台账与合规对接的架构师。前置阅读：[教程 21-架构决策与工程方法论/01-平台工程与组织采纳]（Golden Path 与采纳率即安全边界的动机）、[教程 15-架构师进阶/18-多模型协作与供应策略 §6.2]（模型注册表——本文清单中"模型"列的权威源）。
+> **定位**：教程 15-架构师进阶/17-Agent治理与合规框架 把"资产登记"作为上线治理检查清单的一个检查项带过；教程 21-架构决策与工程方法论/01-平台工程与组织采纳 指出了不做登记的后果（团队绕过平台裸调 LLM API——失控的影子成本 + 数据合规的雷）。本文把这两个钩子展开成完整的治理设施：**登记什么**（Agent 资产清单的数据模型）、**何时登记**（未登记不部署的上线闸门）、**怎么发现漏网的**（影子 Agent 的出口画像与收编决策）、以及全体系此前零覆盖的 **Agent 下线退役全流程**。读者画像：Agent 平台团队工程师、负责治理台账与合规对接的架构师。前置阅读：[教程 21-架构决策与工程方法论/01-平台工程与组织采纳]（Golden Path 与采纳率即安全边界的动机）、[教程 15-架构师进阶/18-多模型协作与供应策略 §6.2]（模型注册表——本文清单中"模型"列的权威源）。
 >
 > 技术栈：Spring Boot 4.1 + Spring AI 2.0.0 + WebFlux + Java 21
 
@@ -47,12 +47,12 @@ public record AgentInventoryRecord(
     String name,
     Owner owner,                    // 个人 + 团队 + 值班渠道
     DataClassification classification,   // 业务密级
-    RiskLevel riskLevel,            // 沿用教程 08-09 §2.3 四级
+    RiskLevel riskLevel,            // 沿用教程 15-架构师进阶/17-Agent治理与合规框架 §2.3 四级
     List<ModelRef> models,          // modelId + pinVersion，权威源是模型注册表
     String promptVersionRef,        // Prompt 版本库引用
     List<ToolRef> tools,            // 工具 + 权限分级
     List<DataSourceRef> dataSources,// cardId 引用数据卡片
-    ComplianceStatus compliance,    // 备案/评估状态（附录 12-04）
+    ComplianceStatus compliance,    // 备案/评估状态（教程 19-AI治理与合规/04-算法备案与监管报送运营）
     List<String> downstreamConsumers, // 下游依赖方 agentId/服务名
     LifecycleStatus status,
     Optional<LocalDate> sunsetDate
@@ -104,7 +104,7 @@ erDiagram
 flowchart TD
     DEPLOY["CI/CD 部署请求<br/>（含 agentId 与版本）"] --> G1{"闸门一：查清单 API<br/>已登记 且 状态 ∈ PILOT/PROD<br/>且 负责人非空？"}
     G1 -->|"未登记/字段缺失"| FAIL["流水线失败：阻断部署<br/>自动开『补登记』工单给申请人"]
-    G1 -->|"通过"| G2["闸门二前半：灰度评估门禁<br/>（教程 04-09 §4.1）"]
+    G1 -->|"通过"| G2["闸门二前半：灰度评估门禁<br/>（教程 11-企业级架构主干/10-灰度发布与版本管理 §4.1）"]
     G2 --> GW["网关运行时兜底<br/>（每个请求持续校验）"]
     GW --> G3{"X-Agent-Id 已登记<br/>且状态合法？"}
     G3 -->|"是"| PASS["转发至 Agent 服务<br/>（观测/成本计量按 agentId 归因）"]
@@ -216,9 +216,9 @@ public class EgressAuditService {
 ```mermaid
 flowchart TD
     SIG["影子嫌疑清单<br/>（网关拒绝记录 + 出口画像 + 账单对账 + 仓库扫描）"] --> TRI{"分诊：是否已有<br/>敏感数据出域外部 LLM？"}
-    TRI -->|"是"| STOP["立即处置：阻断出口 + 吊销涉事密钥<br/>+ 走事件响应流程（教程 08-09 §8.3）<br/>合规评估是否触发通报义务（附录 12-02）"]
+    TRI -->|"是"| STOP["立即处置：阻断出口 + 吊销涉事密钥<br/>+ 走事件响应流程（教程 15-架构师进阶/17-Agent治理与合规框架 §8.3）<br/>合规评估是否触发通报义务（教程 19-AI治理与合规/02-数据隐私与偏见检测）"]
     TRI -->|"否"| VAL{"业务价值判定<br/>（真实调用量/解决什么问题/是否重复造轮子）"}
-    VAL -->|"有真实价值"| ADOPT["收编路径：按 Golden Path 重走<br/>评估 → 登记（§4）→ 接入平台护栏/观测/计量<br/>（附录 07-01 §二）"]
+    VAL -->|"有真实价值"| ADOPT["收编路径：按 Golden Path 重走<br/>评估 → 登记（§4）→ 接入平台护栏/观测/计量<br/>（教程 21-架构决策与工程方法论/01-平台工程与组织采纳 §二）"]
     VAL -->|"实验废弃/重复能力"| RETIRE["限期下架 + 数据处置<br/>（§6 下线流程）"]
     ADOPT --> LIVE["清单状态 REGISTERED → PILOT<br/>→ PROD（灰度门禁放行）"]
     STOP --> LESSON["复盘必答：为什么平台没能<br/>承接这个场景？→ 补 Golden Path 模板"]
@@ -250,7 +250,7 @@ stateDiagram-v2
 
     note right of DEPRECATED
         备案注销义务：终止服务起
-        20 个工作日内（附录 12-04 §4.1）
+        20 个工作日内（教程 19-AI治理与合规/04-算法备案与监管报送运营 §4.1）
     end note
 ```
 
@@ -266,7 +266,7 @@ stateDiagram-v2
 | 归档/冷存储 | 未满法定留存期的**先转合规留存区**（只读、单独密钥），到期自动销毁；已满期的直接删除 | 留存矩阵，[教程 11-企业级架构主干/06-历史记录持久化与合规 §6.2] |
 | 向量库 | 删除本 Agent 的 namespace/collection | 被遗忘权落点之一：墓碑标记（[教程 15-架构师进阶/17-Agent治理与合规框架 §4.6]） |
 | 评估集/微调数据 | 移除本 Agent 产生的样本；引用共享语料的重生成评估集 | 被遗忘权落点之二：评估集重生成 |
-| 审计日志 | **不随 Agent 下线删除**——按全站留存策略独立管理；与该 Agent 实体的直接关联断链（映射表销毁） | 被遗忘权落点之三：审计断链；留存与隐私调和同教程 08-09 §6.4 |
+| 审计日志 | **不随 Agent 下线删除**——按全站留存策略独立管理；与该 Agent 实体的直接关联断链（映射表销毁） | 被遗忘权落点之三：审计断链；留存与隐私调和同教程 15-架构师进阶/17-Agent治理与合规框架 §6.4 |
 | Prompt 版本/工具配置 | 归档进只读版本库（不再可发布） | 供事后回溯与事件复盘 |
 
 **阶段四：归档**。打包下线证据包：弃用通告时间线、流量归零曲线截图（观测导出）、数据处置执行记录、该 Agent 的备案与评估材料（[教程 19-AI治理与合规/04-算法备案与监管报送运营 §5] 的证据管道直接复用出"终版报告"）。证据包是监管问询"服务哪去了、数据怎么处理的"的唯一答案。
@@ -283,7 +283,7 @@ stateDiagram-v2
 public class DecommissionService {
 
     private final InventoryQuery inventory;
-    private final TrafficEvidenceQuery traffic;   // 观测层查询（教程 04-02/04-03）
+    private final TrafficEvidenceQuery traffic;   // 观测层查询（教程 11-企业级架构主干/03-全链路可观测性、04-工具执行可观测与审计）
     private final DataDisposalExecutor disposal;  // §6.2 数据处置执行器
 
     public DecommissionService(InventoryQuery inventory,

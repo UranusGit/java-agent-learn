@@ -1,4 +1,4 @@
-# 附录 05-00：Spring AI 2.0 Advisor 与 ChatMemory 真实 API 基准
+# 教程 23-SpringAI2-API基准/00-Advisor与ChatMemory：Spring AI 2.0 Advisor 与 ChatMemory 真实 API 基准
 
 > **定位**：本文是对 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §API] 与 [教程 00-Agent基础与核心/04-记忆与会话管理 §API] 的深入展开，也是**全文档体系的 API 真实性基准**——所有教程/项目中的 Advisor 与 ChatMemory 代码以本文为准。读者画像：任何要照抄本体系代码写实现的读者。前置阅读：[教程 05-SpringAI核心机制/02-Advisor链与拦截器]、[教程 00-Agent基础与核心/04-记忆与会话管理]。
 >

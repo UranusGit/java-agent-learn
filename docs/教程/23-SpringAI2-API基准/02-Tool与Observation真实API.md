@@ -1,4 +1,4 @@
-# 附录 05-02：Tool、结构化输出与 Observation 真实 API 基准
+# Spring AI 2.0 Tool、结构化输出与 Observation 真实 API 基准
 
 > **定位**：本文是对 [教程 00-Agent基础与核心/03-工具调用]、[教程 05-SpringAI核心机制/06-结构化输出]、[教程 11-企业级架构主干/03-全链路可观测性] 的深入展开，也是全体系的**工具/输出/可观测 API 真实性基准**：注解体系（`@Tool` 而非 `@ToolMethod`）、`entity()` 真实重载、ToolContext、Observation 真实扩展点。前置阅读：[教程 00-Agent基础与核心/03-工具调用]、[教程 05-SpringAI核心机制/04-Agent状态管理]、[教程 10-React前端与AgenticUI/01-React状态管理]。
 

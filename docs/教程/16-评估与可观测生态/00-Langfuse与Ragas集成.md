@@ -5,7 +5,7 @@
 
 ## 1. 自研 vs 采用：先回答选型问题
 
-本体系教程 00-Agent基础与核心/04-记忆与会话管理 §36 全部手写评估（学习价值），生产选型的对照：
+本体系教程 15-架构师进阶/10-自我反思与Agent评估 的手写评估（学习价值），生产选型的对照：
 
 | 维度 | 自研 | Langfuse（观测+评估平台） | Ragas（RAG 评估库） | promptfoo（提示词评估） |
 |------|------|--------------------------|--------------------|------------------------|
@@ -43,7 +43,7 @@ flowchart LR
     SA["Spring AI 应用"] -->|"① 导出评估集<br/>(question/retrieved/answer/ground_truth)"| JSON["评估数据集(JSONL)"]
     JSON --> RG["Ragas 侧车<br/>(Python, CI 或定时任务)"]
     RG -->|"② 指标: faithfulness/<br/>answer_relevancy/context_precision/<br/>context_recall"| RES["指标报告"]
-    RES -->|"③ 回流"| LF["Langfuse/仪表板<br/>数据飞轮的评估输入(教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流)"]
+    RES -->|"③ 回流"| LF["Langfuse/仪表板<br/>数据飞轮的评估输入(教程 15-架构师进阶/15-数据飞轮与持续改进)"]
 ```
 
 **四个核心指标的业务含义**（选型必背）：
@@ -80,7 +80,7 @@ tests:
 flowchart TB
     L1["在线: OTel→Langfuse<br/>(Trace/成本/用户反馈)"] -->|"badcase/高价值 trace 样本"| L2["数据集: 生产 trace<br/>筛选→标注→评估集"]
     L2 -->|"评估集 vN"| L3["离线: Ragas+promptfoo<br/>(指标+回归)"]
-    L3 -->|"指标报告/回归清单"| L4["改进: Prompt/RAG/模型<br/>(微调决策框架, 教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流)"]
+    L3 -->|"指标报告/回归清单"| L4["改进: Prompt/RAG/模型<br/>(微调决策框架, 教程 20-AIInfra与推理部署/03-微调与数据回流决策)"]
     L4 -->|"新 Prompt/模型版本"| L5["灰度: 教程 05-SpringAI核心机制/02-Advisor链与拦截器<br/>(影子验证=先跑 promptfoo)"]
     L5 -->|"新版本线上 trace"| L1
 ```

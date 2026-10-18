@@ -1,4 +1,4 @@
-# - Prompt 调优工程：从"会写"到"会调"
+# Prompt 调优工程：从"会写"到"会调"
 
 > **定位**：本文讲 Prompt 的**工业级调优闭环**——不是"怎么写好一段 Prompt"（那是写作技巧），而是"如何像管理代码一样管理 Prompt 的每一次变更，并用数据证明这次变更没有把别的 case 改坏"。覆盖五块内容：System Prompt 的架构化分层设计与分工边界、few-shot 示例的库化工程、Prompt 版本管理与回归门禁、badcase 驱动的归因迭代法、面向 Prompt Cache 的前缀稳定性工程。
 > **读者画像**：已经会用 `ChatClient` 拼装 `SystemMessage` 与用户模板、正在维护一个真实上线 Agent 的中高级 Java 开发者；其痛点是"每次改 Prompt 都像开盲盒"——修好了 A case，B case 悄悄坏了，且没人说得清这版和上一版差在哪。
