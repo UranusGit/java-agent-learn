@@ -33,6 +33,8 @@ graph TB
 
 ## 2. Spring AI 2.0 的 Token 计量指标体系
 
+> **与 13 夹的分工**：本篇用 **Advisor 载体**做按会话/租户的成本归因（§3 的 TokenMetering Advisor——业务维度归因的正本）；[教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断] 用 **ObservationHandler + MeterRegistry 载体**做指标治理与 SLO（平台维度治理的正本）。两边各管一个维度，互不展开对方载体。
+
 ### 2.1 gen_ai.client.token.usage 指标
 
 Spring AI 2.0 遵循 OpenTelemetry GenAI 语义规范，自动暴露 `gen_ai.client.token.usage` 指标。该指标通过 Micrometer 集成，自动注入到 Actuator 的 `/actuator/metrics` 端点。
@@ -494,49 +496,7 @@ graph LR
 
 ### 5.2 路由实现
 
-```java
-@Service
-public class TaskComplexityRouter {
-
-    private final ChatModel smallModel;  // 小模型用于分类
-    private final Map<String, ChatModel> modelRegistry;
-
-    /**
-     * 先用小模型判断任务复杂度，再路由到对应模型。
-     */
-    public ChatModel route(String userMessage) {
-        String complexity = classifyComplexity(userMessage);
-
-        return switch (complexity) {
-            case "SIMPLE" -> modelRegistry.get("gpt-4o-mini");
-            case "MEDIUM" -> modelRegistry.get("deepseek-chat");
-            case "COMPLEX" -> modelRegistry.get("gpt-4o");
-            default -> modelRegistry.get("gpt-4o-mini");
-        };
-    }
-
-    /**
-     * 用小模型做意图分类，消耗极少 Token。
-     */
-    private String classifyComplexity(String message) {
-        String prompt = """
-            判断以下用户消息的复杂度，只回复一个词：
-            - SIMPLE（寒暄、FAQ、翻译、简单查询）
-            - MEDIUM（摘要、分类、单步检索）
-            - COMPLEX（多步推理、代码生成、分析报告）
-
-            用户消息：%s
-            """.formatted(message);
-
-        return ChatClient.create(smallModel).prompt()
-                .user(prompt)
-                .call()
-                .content()
-                .trim()
-                .toUpperCase();
-    }
-}
-```
+路由器的完整工程实现（小模型意图分类 → 复杂度分档 → 模型注册表路由，含降级链与多 ChatClient 装配）是 [教程 11-企业级架构主干/13-模型路由与降级] 的正本，本篇不重复代码。成本治理视角只需记住两条：**分类器必须用小模型**（用大模型做分类等于把省下的钱又花回去）；**每次路由决策本身要计量**（分类调用的 Token 也计入该次会话的成本归因，否则报表会系统性低估 5%-10%）。
 
 ### 5.3 成本效益分析
 

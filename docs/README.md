@@ -311,7 +311,7 @@ docs/
 | 26-AgentScopeJava框架 | 11 | [沙箱与技能体系](教程/26-AgentScopeJava框架/11-沙箱与技能体系.md) | Docker/K8s 沙箱、快照、四层技能、自学习闭环 |
 | 26-AgentScopeJava框架 | 12 | [计划模式与任务管理](教程/26-AgentScopeJava框架/12-计划模式与任务管理.md) | 只读阶段、HITL 退出、四终态、todo_write |
 | 26-AgentScopeJava框架 | 13 | [SpringBoot集成与Channel网关](教程/26-AgentScopeJava框架/13-SpringBoot集成与Channel网关.md) | starter、ChatUiChannel、GatewayBootstrap、IM 适配 |
-| 26-AgentScopeJava框架 | 14 | [架构师收官：生产落地与选型对照](教程/26-AgentScopeJava框架/14-架构师收官：生产落地与选型对照.md) | 生产检查单、选型决策、版本差异终表 |
+| 26-AgentScopeJava框架 | 14 | [基础篇收官：生产落地与选型对照](教程/26-AgentScopeJava框架/14-基础篇收官：生产落地与选型对照.md) | 生产检查单、选型决策、版本差异终表 |
 | 26-AgentScopeJava框架 | 15 | [企业级架构与管控分离](教程/26-AgentScopeJava框架/15-企业级架构与管控分离.md) | 四角色参照、远程子Agent、A2A+Nacos、治理下沉 |
 | 26-AgentScopeJava框架 | 16 | [多租户平台化落地](教程/26-AgentScopeJava框架/16-多租户平台化落地.md) | 三维身份、四层隔离、modelResolver 租户路由、配额 |
 | 26-AgentScopeJava框架 | 17 | [安全纵深与合规生产化](教程/26-AgentScopeJava框架/17-安全纵深与合规生产化.md) | 三闸纵深、权限矩阵、镜像契约、密钥、注入收敛 |
@@ -338,7 +338,7 @@ docs/
 | 27-LangChain4j框架 | 12 | [Agentic工作流编排](教程/27-LangChain4j框架/12-Agentic工作流编排.md) | @Agent、AgenticScope、四工作流、supervisor、PlannerLoop |
 | 27-LangChain4j框架 | 13 | [Agentic高级模式与子模块](教程/27-LangChain4j框架/13-Agentic高级模式与子模块.md) | Planner SPI、HITL 双语义、双 checkpoint、Saga 补偿、a2a/mcp/patterns |
 | 27-LangChain4j框架 | 14 | [可观测守卫与测试](教程/27-LangChain4j框架/14-可观测守卫与测试.md) | 四层观测、gen_ai 指标、Guardrails reprompt、测试三件套 |
-| 27-LangChain4j框架 | 15 | [架构师收官：生产落地与三方选型](教程/27-LangChain4j框架/15-架构师收官：生产落地与三方选型.md) | 知识地图、生产检查单、三方选型决策树、版本差异终表 |
+| 27-LangChain4j框架 | 15 | [基础篇收官：生产落地与三方选型](教程/27-LangChain4j框架/15-基础篇收官：生产落地与三方选型.md) | 知识地图、生产检查单、三方选型决策树、版本差异终表 |
 | 27-LangChain4j框架 | 16 | [企业级架构：管控分离与模型网关](教程/27-LangChain4j框架/16-企业级架构：管控分离与模型网关.md) | HTTP SPI 生产配置、RoutingChatModel 路由家族、决策路由、KV Cache、门面收口 |
 | 27-LangChain4j框架 | 17 | [多租户与配额治理](教程/27-LangChain4j框架/17-多租户与配额治理.md) | InvocationContext/Parameters 通道、记忆分片 TTL、RAG 越权防御、配额闸门、成本归因 |
 | 27-LangChain4j框架 | 18 | [安全纵深与合规生产化](教程/27-LangChain4j框架/18-安全纵深与合规生产化.md) | 五攻击面、输入输出护栏矩阵、工具三级权限、审计链与删除权 |
