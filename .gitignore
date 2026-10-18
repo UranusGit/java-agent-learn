@@ -42,3 +42,4 @@ build/
 /.mvn/
 /.playwright-mcp/
 /scripts/
+/.workspace/
