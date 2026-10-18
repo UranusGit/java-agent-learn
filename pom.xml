@@ -49,6 +49,12 @@
             <artifactId>lombok</artifactId>
         </dependency>
 
+        <!-- pom.xml：Boot 4.1 parent 之下；声明式 HTTP 客户端（响应式侧）自动配置模块 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-webclient</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>

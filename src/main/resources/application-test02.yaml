@@ -20,3 +20,13 @@ spring:
       - org.springframework.boot.security.oauth2.server.resource.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
       - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
       - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+  http:
+    serviceclient:
+      tools:
+        base-url: http://127.0.0.1:8081
+        connect-timeout:
+          seconds: 300
+        read-timeout:
+          seconds: 300
+
+
