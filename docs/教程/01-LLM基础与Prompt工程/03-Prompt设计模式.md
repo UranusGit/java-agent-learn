@@ -221,15 +221,17 @@ graph TB
 
 ```java
 public Mono<String> selfConsistentAnswer(String question, int samples) {
-    // 设置较高的 temperature 增加推理路径多样性
-    List<Mono<String>> paths = IntStream.range(0, samples)
-        .mapToObj(i -> chatClient.prompt()
-            .user(question + "\n请一步步推理。")
-            .call()
-            .content())
-        .toList();
-
-    return Flux.merge(paths)
+    // 设置较高的 temperature 增加推理路径多样性。
+    // 注意：call().content() 是阻塞调用，返回 String（不是 Mono）——想并行 samples 次采样，
+    // 必须用 Mono.fromCallable 包住并 subscribeOn(boundedElastic) 挪到弹性线程池，
+    // 再交给 flatMap 并发执行；直接循环调用会把 N 次采样变成串行阻塞
+    return Flux.range(0, samples)
+        .flatMap(i -> Mono.fromCallable(() ->
+                    chatClient.prompt()
+                        .user(question + "\n请一步步推理。")
+                        .call()
+                        .content())
+                .subscribeOn(Schedulers.boundedElastic()))
         .collectList()
         .map(this::extractAndVote);
 }
@@ -322,15 +324,21 @@ graph LR
 
 ```java
 public Mono<String> iterativeRefine(String task, int maxRounds) {
+    // 初稿与每一轮 refine 都是阻塞的 call().content()（返回 String，不是 Mono）：
+    // 先用 Mono.fromCallable + boundedElastic 把初稿包成 Mono 起链，
+    // 之后每轮 reduce 用 flatMap 串行衔接——上一轮的输出是下一轮的输入
+    Mono<String> firstDraft = Mono.fromCallable(
+            () -> chatClient.prompt().user(task).call().content())   // 初稿
+        .subscribeOn(Schedulers.boundedElastic());
+
     return Flux.range(0, maxRounds)
-        .reduce(
-            chatClient.prompt().user(task).call().content(),  // 初稿
-            (current, round) -> current.flatMap(text ->
-                chatClient.prompt()
-                    .user("批评并改进（第 " + (round + 1) + " 轮）：\n" + text)
-                    .call()
-                    .content()
-            )
+        .reduce(firstDraft, (current, round) -> current.flatMap(text ->
+            Mono.fromCallable(() ->
+                    chatClient.prompt()
+                        .user("批评并改进（第 " + (round + 1) + " 轮）：\n" + text)
+                        .call()
+                        .content())
+                .subscribeOn(Schedulers.boundedElastic()))
         );
 }
 ```

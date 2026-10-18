@@ -102,15 +102,27 @@ public record Failed(String error, boolean retryable) implements AgentState {
 | 子类可访问性 | 直接子类必须位于同一模块（具名模块下）或同包（未命名模块下），且可访问性不得低于密封类 |
 
 ```java
-sealed interface Event permits LoginEvent, LogoutEvent, SystemEvent
-    // sealed → 子类必须继续声明 final/sealed/non-sealed
+// 密封语法速览：接口密封 + 三种子类修饰符（本块自足可编译，每行演示一条规则）
+sealed interface Event permits LoginEvent, LogoutEvent, SystemEvent, CustomEvent;
+// ① permits 清单 = 全部直接子类，一个不能多也不能少；接口声明以分号结尾
 
-record LoginEvent(String userId, Instant time) implements Event {}      // 隐式 final（record 总是 final）
+record LoginEvent(String userId, Instant time) implements Event {}   // ② record 实现密封接口：隐式 final（record 总是 final）
 
-sealed abstract class SystemEvent permits ErrorEvent, InfoEvent         // 继续密封
-    // ErrorEvent 和 InfoEvent 还可以继续限制
+record LogoutEvent(String userId, Instant time) implements Event {}  // ③ 同上——在 permits 里就必须真的定义
 
-non-sealed class CustomEvent implements Event                            // 开放，任何类都可以继承 CustomEvent
+sealed abstract class SystemEvent permits ErrorEvent, InfoEvent { }  // ④ 继续密封：SystemEvent 的直接子类只有两个
+
+final class ErrorEvent extends SystemEvent {
+    final String message;
+    ErrorEvent(String message) { this.message = message; }
+}   // ⑤ 密封链继续收口：ErrorEvent 不可再被继承
+
+final class InfoEvent extends SystemEvent {
+    final String message;
+    InfoEvent(String message) { this.message = message; }
+}
+
+non-sealed class CustomEvent implements Event { }   // ⑥ 开放：任何类都可以再继承 CustomEvent（但必须显式声明 non-sealed）
 ```
 
 

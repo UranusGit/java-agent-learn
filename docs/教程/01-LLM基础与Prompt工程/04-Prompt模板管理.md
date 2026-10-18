@@ -264,16 +264,18 @@ public class CompositePromptBuilder {
 
 ### 4.3 条件化模板
 
+先立一个硬边界：**ST4 的 `{if(...)}` 只认布尔值或存在性判断，不支持 `==` 字符串比较**——在模板里写 `{if(review_type == "security")}` 会在渲染时直接抛语法错误（StringTemplate 4.3.4 实测：`'=' came as a complete surprise to me`）。字符串相等这类判断在 **Java 侧算好、以布尔变量传入**：
+
 ```st
 // conditional-code-review.st
 你是一位 {role}。
 
-{if(review_type == "security")}
+{if(securityReview)}
 重点关注：
 - SQL 注入风险
 - XSS 攻击
 - 敏感数据泄露
-{elseif(review_type == "performance")}
+{elseif(performanceReview)}
 重点关注：
 - N+1 查询
 - 内存泄漏
@@ -287,6 +289,16 @@ public class CompositePromptBuilder {
 
 请审查以下代码：
 ``{code}``
+```
+
+Java 侧组装属性时把判断算好（这也是"模板管形态、Java 管逻辑"的分工——复杂分支拼装优先在 Java 侧完成，模板里只留布尔开关）：
+
+```java
+Map<String, Object> attrs = new HashMap<>();
+attrs.put("role", role);
+// 布尔变量在 Java 侧算好——模板里的 if 只负责按布尔值选分支
+attrs.put("securityReview", "security".equals(reviewType));
+attrs.put("performanceReview", "performance".equals(reviewType));
 ```
 
 

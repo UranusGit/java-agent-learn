@@ -14,17 +14,51 @@
 在 Agent 系统中，到处都是"数据对象"——用户消息、Agent 决策、工具调用结果、LLM 响应。用传统 Java 类写：
 
 ```java
-// 传统写法：70+ 行只为描述一个简单的数据结构
-public record AgentDecision(String action, Map<String, Object> parameters, String reasoning, double confidence) {
+// 传统写法：一个不可变数据类要手写这么多样板（真实项目里 equals/hashCode/toString
+// 全部展开约 50-70 行；这里给出关键部分，体会体量即可）
+public class AgentDecision {
+    private final String action;
+    private final Map<String, Object> parameters;
+    private final String reasoning;
+    private final double confidence;
 
-    @Override
-    public boolean equals(Object o) { /* 30 行 */ }
+    public AgentDecision(String action, Map<String, Object> parameters,
+                         String reasoning, double confidence) {
+        this.action = action;
+        this.parameters = parameters;
+        this.reasoning = reasoning;
+        this.confidence = confidence;
+    }
 
-    @Override
-    public int hashCode() { /* 10 行 */ }
+    public String getAction() { return action; }
+    public Map<String, Object> getParameters() { return parameters; }
+    public String getReasoning() { return reasoning; }
+    public double getConfidence() { return confidence; }
 
+    // equals：逐字段比较（真实类约 25 行），新增字段还要记得同步进来
     @Override
-    public String toString() { /* 10 行 */ }
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof AgentDecision)) return false;
+        AgentDecision that = (AgentDecision) o;
+        return Double.compare(that.confidence, confidence) == 0
+            && Objects.equals(action, that.action)
+            && Objects.equals(parameters, that.parameters)
+            && Objects.equals(reasoning, that.reasoning);
+    }
+
+    // hashCode：与 equals 的字段必须一一对应，漏一个就是 bug（约 8 行）
+    @Override
+    public int hashCode() {
+        return Objects.hash(action, parameters, reasoning, confidence);
+    }
+
+    // toString：手拼字段（约 8 行）
+    @Override
+    public String toString() {
+        return "AgentDecision{action='" + action + "', parameters=" + parameters
+            + ", reasoning='" + reasoning + "', confidence=" + confidence + "}";
+    }
 }
 ```
 
@@ -140,24 +174,26 @@ public record AgentDecision(
 Agent 系统中经常需要处理不同类型的消息。传统写法：
 
 ```java
-// 传统写法：冗余的类型转换
+// 传统写法：instanceof 判断 + 手动强制转型，类型写两遍
 public String handleMessage(Object message) {
-    if (message instanceof UserMessage um) {
-        // 显式转型
+    if (message instanceof UserMessage) {
+        UserMessage um = (UserMessage) message;      // 显式转型：判完类型还要转一次
         return "用户: " + um.getText();
-    } else if (message instanceof SystemMessage sm) {
+    } else if (message instanceof SystemMessage) {
+        SystemMessage sm = (SystemMessage) message;  // 每个分支都是两行套路
         return "系统: " + sm.getText();
-    } else if (message instanceof AssistantMessage am) {
+    } else if (message instanceof AssistantMessage) {
+        AssistantMessage am = (AssistantMessage) message;
         return "AI: " + am.getText();
     }
     return "未知消息";
 }
 ```
 
-Java 21 的模式匹配写法：
+Java 21 的模式匹配写法（类型判断 + 变量绑定一步到位）：
 
 ```java
-// 模式匹配：类型 + 变量绑定一步到位
+// 模式匹配：instanceof 的同时直接绑定变量，转型那行消失
 public String handleMessage(Object message) {
     if (message instanceof UserMessage um) {
         return "用户: " + um.getText();
@@ -170,7 +206,7 @@ public String handleMessage(Object message) {
 }
 ```
 
-### 2.2 Record 解构模式（Java 21 预览特性）
+### 2.2 Record 解构模式
 
 Java 21 引入了 Record 解构模式，可以直接"拆开"Record：
 
@@ -253,7 +289,7 @@ public String handleAction(String action) {
 Java 21 的 switch 支持类型模式（Type Pattern），这是 Agent 消息路由的最佳工具：
 
 ```java
-public Mono<String> routeMessage(ChatMessage message) {
+public Mono<String> routeMessage(Message message) {   // Message 是 Spring AI 全部消息类型的公共接口
     return switch (message) {
         // 类型 + 条件守卫
         case UserMessage um when um.getText().startsWith("/") -> {
@@ -288,7 +324,7 @@ public Mono<String> routeMessage(ChatMessage message) {
 ```mermaid
 graph TB
     subgraph 消息路由["Agent 消息路由 Pattern Switch"]
-        IN["ChatMessage"]
+        IN["Message（Spring AI 消息接口）"]
         IN --> C1{"instanceof UserMessage<br/>且以 / 开头？"}
         C1 -->|"是"| CMD["处理命令"]
         IN --> C2{"instanceof UserMessage？"}

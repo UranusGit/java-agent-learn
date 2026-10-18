@@ -148,10 +148,10 @@ public class GraphRagRetriever {
             .content()
             .lines();
 
-        // 2. 图遍历：从实体出发多跳查找关联节点
+        // 2. 图遍历：从实体出发多跳查找关联节点（3 = 最大跳数，Java 无具名参数，按位置传实参）
         List<GraphNode> graphContext = new ArrayList<>();
         for (String entity : entities) {
-            graphContext.addAll(graph.findRelated(entity, maxHops=3));
+            graphContext.addAll(graph.findRelated(entity, 3));
         }
 
         // 3. 向量检索：补充语义相关文档
@@ -164,8 +164,6 @@ public class GraphRagRetriever {
     }
 }
 ```
-
-> ⚠ **实证警示**：上面第 2 步的 `graph.findRelated(entity, maxHops=3)` 是**不合法的 Java 写法**——Java 没有具名参数，`maxHops=3` 是赋值表达式，若局部未声明 `maxHops` 变量会直接编译报错。真实写法就是把 `3` 作为普通实参传入：`graph.findRelated(entity, 3)`（`GraphRepository` 为本篇自建的接口，方法签名自定）。照抄时请按此修正。
 
 **方法规格 · `SearchRequest.Builder`（本篇用到的方法）**（javap 实证：spring-ai-vector-store-2.0.0）——§2.4 与 §3.4 都用它构建向量检索请求；完整六方法表与默认值见 [00-上下文工程 §2.2]：
 
