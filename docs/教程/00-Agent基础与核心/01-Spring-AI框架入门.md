@@ -183,7 +183,7 @@ public class ChatController {
                 .content();
     }
 
-    // 流式调用——逐 token 返回（SSE）
+    // 流式调用——逐 token 返回（SSE = Server-Sent Events，服务器向浏览器单向持续推送的 HTTP 标准协议，机制详见 [教程 05-SpringAI核心机制/08-SSE流式通信]）
     @GetMapping(value = "/chat/stream", produces = "text/event-stream")
     public Flux<String> stream(@RequestParam String message) {
         return chatClient.prompt()
@@ -210,7 +210,21 @@ public class ChatController {
 
 `ChatClient` 还有静态工厂 `create(chatModel)`（1/2/4 参，裸创建）与 `builder(chatModel)`（1/4/5 参，可指定 ObservationRegistry 等）——自动配置注入的 `ChatClient.Builder` 已带可观测性，业务代码统一走注入这条路。
 
-启动后测试：
+启动前补两件第一次跑最容易漏的事：
+
+① 把模型 Key 设为环境变量（上面 yaml 里 `${DEEPSEEK_API_KEY}` 占位符就从这里取值——Key 不进代码、不进 git）：
+
+```bash
+export DEEPSEEK_API_KEY="sk-你的key"   # 还没有 Key？到 https://platform.deepseek.com 注册获取
+```
+
+② 启动应用（Maven 编译并拉起 Spring Boot，控制台看到 `Started ... in ... seconds` 即就绪）：
+
+```bash
+mvn spring-boot:run
+```
+
+启动后测试（另开一个终端窗口，应用保持运行）：
 
 ```bash
 # 同步调用

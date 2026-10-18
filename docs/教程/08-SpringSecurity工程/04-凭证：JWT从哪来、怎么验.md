@@ -4,7 +4,7 @@
 >
 > 这一篇解决那个被跳过的根基问题：**身份凭证到底是什么、怎么签发、怎么校验**。正文以 **JWT** 为主线（当下最主流的无状态令牌），从"为什么不能每次都传密码"讲起，到三段结构、签发、三层校验，最后接回 Security 形成完整闭环。
 >
-> **前置**：[01](00-Spring Security 是什么.md) ~ [04](04-自定义鉴权：access()与鉴权管理器.md)。**本篇开始不再用 HTTP Basic**。
+> **前置**：[01](00-Spring Security 是什么.md) ~ [04](03-自定义鉴权：access()与鉴权管理器.md)。**本篇开始不再用 HTTP Basic**。
 >
 > | 项 | 说明 |
 > |----|------|
@@ -691,7 +691,7 @@ public final class JwtIssuerValidator implements OAuth2TokenValidator<Jwt> {
 
 **第 ③ 步是最容易被忽略的一层翻译**：`JwtException` 是 `RuntimeException`（JWT 模块自己的异常家族），`InvalidBearerTokenException` 是 `AuthenticationException`（Security 框架的异常家族）。而 **`AuthenticationWebFilter` 只捕 `AuthenticationException`**——少了这道翻译，失败会以 500 冒出去，而不是干净的 401。
 
-**第 ④ 步的"不再继续"很关键**：认证失败即终止，**后面的授权环节不会执行**。这正是 [03 篇 §4.1](04-自定义鉴权：access()与鉴权管理器.md) 那句"授权管理器拿不到 token、也管不了 token 过期"的机制来源——**不是职责分工的问题，是执行顺序的问题**。
+**第 ④ 步的"不再继续"很关键**：认证失败即终止，**后面的授权环节不会执行**。这正是 [03 篇 §4.1](03-自定义鉴权：access()与鉴权管理器.md) 那句"授权管理器拿不到 token、也管不了 token 过期"的机制来源——**不是职责分工的问题，是执行顺序的问题**。
 
 **三条出口，同一个状态码**：
 

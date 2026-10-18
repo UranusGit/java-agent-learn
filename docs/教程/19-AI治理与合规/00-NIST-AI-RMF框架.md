@@ -377,7 +377,7 @@ public class AIRmfManageAdvisor implements CallAdvisor {
 
 1. **`AIRmfContext`（上下文表）** 是 AI RMF MAP 阶段的产物，每个 AI 用例对应一条记录，存入数据库或配置中心。
 2. **`RiskRegisterClient`** 对接风险登记册（可以是 Jira / 自研系统），所有 MEASURE/MANAGE 事件自动入册，形成审计链。
-3. **`AIRmfManageAdvisor` 按 `riskLevel` 分级处理**：低风险自动放行、中风险限流、高风险人工确认。这与 [06-企业级架构模式/00-ControlPlane设计模式] 的管控分离模式一致。
+3. **`AIRmfManageAdvisor` 按 `riskLevel` 分级处理**：低风险自动放行、中风险限流、高风险人工确认。这与 [教程 11-企业级架构主干/00-管控分离架构] 的管控分离模式一致。
 4. **指标接入可观测**：把 `agent.risk.event`、`agent.rmf.tokens` 等指标接入 Grafana，形成 AI RMF 治理面板，供合规审计时直接呈现。
 
 

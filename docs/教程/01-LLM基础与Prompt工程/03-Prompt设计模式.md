@@ -425,7 +425,7 @@ Prompt 设计模式不是"记住哪个公式"，而是**理解每种模式解决
 
 ### 合上书自测
 
-1. `FunctionToolCallback.builder` 的四个静态工厂分别对应什么函数形态？需要读 `ToolContext` 时选哪个？
+1. `FunctionToolCallback.builder` 的四个静态工厂分别对应什么函数形态？需要读 `ToolContext` 时选哪个？（工具注册的完整实证规格正本在 [教程 00-Agent基础与核心/07-ReAct推理模式 §2-§3] 与 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §5.1]——本篇只带过，答案学到那边再回来对）
 2. Few-shot 示例数从 5 增到 20，准确率与成本分别怎么变化？"性价比最高"的区间是？
 3. 哪两类任务不该加 CoT？判定流程的第一问是什么？
 4. Self-Consistency 用成本换准确率，它的适用前提是什么？为什么并行采样时延迟不随采样数线性增长？

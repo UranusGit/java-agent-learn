@@ -1394,7 +1394,7 @@ public class TravelOrchestrator {
 5. 三个协作拓扑各自最致命的短板是什么（单点故障/不可控/延迟高）？选型决策树的第一个判据是什么？
 6. `DelegationContext` 为什么要"入口创建、随链传递"而不用 ThreadLocal？两道循环检测闸门分别查什么？
 
-**下一篇**：[10-SSE 流式通信](../05-SpringAI核心机制/08-SSE流式通信.md) — WebFlux + ChatClient.stream() 的流式响应实现。
+**下一篇**：[00-Transformer 架构](../01-LLM基础与Prompt工程/00-Transformer架构.md) — 进入 LLM 原理与 Prompt 工程地基：理解你一直在调用的模型底层怎么工作，Prompt 才写得有依据（流式 SSE 在 [教程 05-SpringAI核心机制/08-SSE流式通信]，学到企业级机制时再会合）。
 
 
 > → [教程 00-Agent基础与核心/07-ReAct推理模式 推理模式]：ReAct 循环是单 Agent 内部的推理-执行-观察机制。

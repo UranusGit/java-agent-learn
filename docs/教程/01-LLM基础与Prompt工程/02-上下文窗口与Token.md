@@ -489,13 +489,13 @@ public class TokenMonitorController {
 5. **成本优化**：模型路由、历史压缩、RAG 精简、输出长度限制
 6. **监控**：Token 消耗需要实时监控和预算告警
 
-在教程 11-企业级架构主干/00-管控分离架构（上下文工程）中，这些概念是 Agent 系统设计的核心约束。Agent 的记忆管理、RAG 检索量、工具数量、Prompt 设计，都需要在上下文窗口的边界内做出权衡。
+在 [教程 15-架构师进阶/00-上下文工程] 中，这些概念是 Agent 系统设计的核心约束。Agent 的记忆管理、RAG 检索量、工具数量、Prompt 设计，都需要在上下文窗口的边界内做出权衡。
 
 
 ### 合上书自测
 
-1. `ChatMemory` 接口有哪四个方法？其中哪个是 default 便捷形态？
-2. `MessageWindowChatMemory` 默认保留多少条消息？裁剪时以哪种消息类型对齐？
-3. 为什么实现 `CallAdvisor` 必须写 `getOrder()`？这个方法声明继承自哪个接口？
+1. `ChatMemory` 接口有哪四个方法？其中哪个是 default 便捷形态？（接口签名的全量正本在 [教程 05-SpringAI核心机制/04-Agent状态管理 §3.3]——本篇只引用，答案学到那边再回来对）
+2. `MessageWindowChatMemory` 默认保留多少条消息？裁剪时以哪种消息类型对齐？（同上，见该篇 §3.3）
+3. 为什么实现 `CallAdvisor` 必须写 `getOrder()`？这个方法声明继承自哪个接口？（方法义务的正本在 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2.1]）
 4. `Usage.getPromptTokens()` 的返回类型是什么？把它直接赋给 `int` 有什么风险？
 5. 上下文管理四策略（滑动窗口 / Token 级裁剪 / 摘要压缩 / 选择性保留）各自的前提与代价是什么？

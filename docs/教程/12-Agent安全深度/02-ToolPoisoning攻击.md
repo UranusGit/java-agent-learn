@@ -335,7 +335,7 @@ public void registerSignedTool(ToolCallback tool, byte[] signature) {
 
 ### 4.6 策略六：敏感工具强制人工确认
 
-对不可逆操作（发邮件、转账、删除）强制 HITL，详见 [02-Prompt工程/02-Prompt注入防御] §3.5。
+对不可逆操作（发邮件、转账、删除）强制 HITL，详见 [教程 12-Agent安全深度/01-Prompt注入防御] §3.5。
 
 ```mermaid
 flowchart TB
@@ -440,7 +440,7 @@ public class ToolPoisoningTestCases {
 | 章节 | 关注点 | 与本文的关系 |
 |------|--------|-------------|
 | [00-Prompt注入分类与案例] | 注入载荷的形态与检测 | 工具描述是间接注入的载体之一 |
-| [02-Prompt工程/02-Prompt注入防御] | 纵深防御体系 | 工具权限分级是其中的关键防线 |
+| [教程 12-Agent安全深度/01-Prompt注入防御] | 纵深防御体系 | 工具权限分级是其中的关键防线 |
 | [02-数据泄露防护] | 敏感数据外传 | 工具投毒常用于数据外传通道 |
 
 ## 9. 总结

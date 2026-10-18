@@ -517,6 +517,6 @@ Embedding 是 RAG 和语义搜索的数学基础。理解它的工作原理，�
 
 1. `EmbeddingModel` 有 `embed(List<String>, EmbeddingOptions)` 重载吗？批量嵌入且要自定义选项的正确写法是什么？
 2. `SearchRequest` 的 `topK` 与 `similarityThreshold` 默认值各是多少？对应哪两个常量？
-3. `TokenTextSplitter` 不做任何配置时，每个 chunk 的目标大小是多少 token？`withKeepSeparator` 默认是开还是关？
+3. `TokenTextSplitter` 不做任何配置时，每个 chunk 的目标大小是多少 token？`withKeepSeparator` 默认是开还是关？（builder 全参数正本在 [教程 05-SpringAI核心机制/13-Embeddings与向量数据库全量样例 §3.2]，答案学到那边再回来对）
 4. 余弦相似度与点积在什么条件下等价？这解释了"大多数 Embedding 模型输出可直接用点积"的什么前提？
 5. Spring AI 2.0 里 OpenAI 官方 SDK 客户端的类型是什么？1.x 的 `OpenAiApi` 还存在吗？

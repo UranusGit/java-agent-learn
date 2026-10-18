@@ -126,7 +126,7 @@ Decoder-only 模型生成文本时**只能看到左侧 token**，不能看右侧
 
 ```mermaid
 flowchart LR
-    subgraph 因果掩码矩阵 看右侧打叉
+    subgraph MASK["因果掩码矩阵（看右侧打叉）"]
         direction LR
         T1["t1 → t1 ✓"] --- T2["t1 → t2 ✗"]
         T3["t2 → t1 ✓"] --- T4["t2 → t2 ✓"]
@@ -172,7 +172,7 @@ flowchart LR
 
 这条性质解释了 RAG 中的经典现象：
 
-- **"lost in the middle"**：长上下文里，中间位置的信息被忽略。Haynes et al. 2024 的实验表明，把关键事实放在上下文开头或结尾时模型表现显著好于中间。
+- **"lost in the middle"**：长上下文里，中间位置的信息被忽略——把关键事实放在上下文开头或结尾时模型表现显著好于中间（Liu et al. 2023, [Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172)）。
 - **检索片段排序很重要**：把最相关的片段放在 prompt 头尾而非中间。
 - **RAG 优于无检索长 prompt**：与其塞 100K 文档让 attention 自己找，不如先检索 top-5 精准喂入。
 
@@ -261,16 +261,9 @@ KV cache 是 LLM 推理的核心优化，但也带来两个工程问题：
 - **显存占用随上下文线性增长**：128K 上下文的 KV cache 可能比模型权重还大。这是长上下文推理昂贵的根本原因。
 - **批处理冲突**：不同请求的 KV cache 不能混。这就是为什么 batch 推理对长上下文收益有限。
 
-主流推理框架（vLLM、SGLang、TensorRT-LLM）的核心创新几乎都围绕 KV cache 的管理（PagedAttention 等）。详见 [09-语义缓存与性能/01-Prompt缓存与KVCache]。
+主流推理框架（vLLM、SGLang、TensorRT-LLM）的核心创新几乎都围绕 KV cache 的管理（PagedAttention 等）。详见 [教程 15-架构师进阶/02-Prompt缓存与KVCache]。
 
 ## 11. 训练阶段：预训练 → SFT → RLHF/DPO
-
-| 阶段 | 关键点 |
-|------|--------|
-| 预训练 | 万亿 token 自回归 |
-| SFT 监督微调 | 指令-回答对 |
-| RLHF / DPO | 人类偏好对齐 |
-| Chat 模型上线 | — |
 
 | 阶段 | 数据 | 目标 | 产出 |
 |------|------|------|------|
@@ -284,7 +277,7 @@ KV cache 是 LLM 推理的核心优化，但也带来两个工程问题：
 - **为什么相同模型不同版本行为差异大**：SFT/RLHF 数据变化导致对齐方向改变。
 - **为什么开源模型工具调用能力弱**：很多开源模型 SFT 数据里没有 function calling 格式，需要自己微调或用强约束 prompt。
 
-## 11（补充）、解码参数在 Spring AI 中的落地
+## 12. 解码参数在 Spring AI 中的落地
 
 理解了 §9 的解码策略后，下面看它如何映射到 Spring AI 2.0 的 `ChatOptions`。不同任务场景应使用不同的参数 profile，而不是每次手填。
 
@@ -363,7 +356,7 @@ public class CodeAgentService {
 
 **生产环境禁忌**：`temperature > 1.5`（乱码）、`top_p < 0.1`（死循环）、`max_tokens` 不设上限（成本失控）。
 
-## 12. 总结
+## 13. 总结
 
 Transformer 的核心是**多头自注意力**，它让序列中每个位置都能"看见"其他位置并加权融合信息。围绕这个核心，工程师必须建立以下心智模型：
 

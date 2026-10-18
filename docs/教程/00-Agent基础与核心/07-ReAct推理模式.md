@@ -121,7 +121,7 @@ graph TB
 
 ### 3.1 ReAct 的本质就是"工具调用循环"
 
-在 Spring AI 2.0 中，ReAct 模式**不需要从零实现**。第三章讲过的 `ToolCallingAdvisor` 本身就是一个 ReAct 循环的实现——LLM 决定调用工具（Action），框架执行工具并返回结果（Observation），LLM 再决定是否继续调用或给出最终答案。
+在 Spring AI 2.0 中，ReAct 模式**不需要从零实现**。[教程 00-Agent基础与核心/03-工具调用] 讲过的 `ToolCallingAdvisor` 本身就是一个 ReAct 循环的实现——LLM 决定调用工具（Action），框架执行工具并返回结果（Observation），LLM 再决定是否继续调用或给出最终答案。
 
 ```mermaid
 graph TB

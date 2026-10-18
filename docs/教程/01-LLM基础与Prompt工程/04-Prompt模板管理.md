@@ -419,7 +419,7 @@ public class PromptSanitizer {
 }
 ```
 
-详细的 Prompt 注入防御策略见 [02-Prompt注入防御.md]。
+详细的 Prompt 注入防御策略见 [教程 12-Agent安全深度/01-Prompt注入防御]（安全深水区，企业级阶段再深入）。
 
 
 ## 7. 模板管理的运维实践
@@ -490,4 +490,4 @@ Prompt 模板管理的核心是把 Prompt 当作**有版本、有审计、可回
 4. 数据库版本管理方案里，模板缓存为什么选"发布时主动 invalidate"而不是只靠短 TTL 过期？
 5. Prompt 模板变量直接拼用户输入的风险是什么？边界标记为什么必须配合 System Prompt 里的声明才有效？
 
-下一篇我们将深入 Prompt 注入防御——这是 Agent 安全的**第一道也是最重要的防线**。
+下一篇进入 [02-Java21语言基座/00-Record与模式匹配]——回到 Java 语言本身：把教程代码里无处不在的 record、模式匹配、switch 表达式一次吃透（Prompt 注入防御在安全深水区 [教程 12-Agent安全深度/01-Prompt注入防御]，企业级阶段再会合）。
