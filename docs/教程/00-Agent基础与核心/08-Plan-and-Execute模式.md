@@ -346,6 +346,8 @@ public class PlanGenerator {
 
 ### 4.4 步骤三：Executor——执行计划
 
+> **前置小知识 · CompletableFuture**（下面代码用到，之前没讲过，30 秒补齐）：它是 Java 原生的"未来结果"对象，四个方法够读这段代码——`runAsync(任务, 线程池)` 把任务提交到线程池立刻返回（不等待）；`allOf(futures...)` 打包一组等待；`join()` 阻塞直到全部完成；`ConcurrentHashMap` 接住并行写入的结果。与虚拟线程的关系：`CompletableFuture` 管"编排"（谁等谁、谁并行），线程池管"在哪跑"——把 `Executors.newFixedThreadPool(4)` 换成 `Executors.newVirtualThreadPerTaskExecutor()`，编排代码一行不改（虚拟线程详见 [教程 02-Java21语言基座/02-虚拟线程]）。WebFlux 全响应式的等价写法见 [教程 00-Agent基础与核心/08-Plan-and-Execute模式] 末尾的生产态提示与 [教程 15-架构师进阶/09-Agent工作流编排 §2.3] 的 Reactor 对照。
+
 ```java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Component;

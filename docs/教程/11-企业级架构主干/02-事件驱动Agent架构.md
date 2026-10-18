@@ -5,6 +5,8 @@
 > **定位**：系统讲解事件驱动架构（EDA）在 Agent 系统中的应用——Event Sourcing、Saga 模式、异步任务编排、多 Agent 通信，以及 Spring Boot + Kafka/RabbitMQ 的实现方案。
 >
 > **读者画像**：正在设计多 Agent 协作系统或长耗时 Agent 任务的架构师，需要理解事件驱动模型如何解决同步调用的瓶颈。
+>
+> **前置阅读**：[教程 11-企业级架构主干/01-微服务拆分与Agent部署]（服务拆分与通信背景）；Kafka 中间件细节卡住时查 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念]。
 
 
 ## 1. 为什么 Agent 需要事件驱动
@@ -96,33 +98,37 @@ graph TB
 ### 2.2 事件结构
 
 ```java
-public abstract class AgentEvent {
-    private String eventId;          // UUID
-    private String taskId;           // 任务 ID
-    private String agentId;          // Agent ID
-    private String tenantId;         // 租户 ID
-    private Instant timestamp;       // 时间戳
-    private int version;             // 事件版本（兼容性）
-    private Map<String, String> metadata; // 追踪信息
+// 事件契约 = sealed interface + record 实现（Java 硬规则：record 只能 implements 接口、
+// 不能 extends 类——上一版把公共字段写成抽象类，事件 record 根本编译不过）。
+// sealed 契约标准形态见 [教程 02-Java21语言基座/01-SealedClasses]；每个实现 record 一个文件的布局纪律见 CLAUDE.md「Java 可见性与文件布局铁律」。
+public sealed interface AgentEvent
+    permits TaskCreatedEvent, LLMCallCompletedEvent {
+    String eventId();      // UUID
+    String taskId();       // 任务 ID
+    String agentId();      // Agent ID
+    String tenantId();     // 租户 ID
+    Instant timestamp();   // 时间戳
+    int version();         // 事件版本（兼容性）
+    Map<String, String> metadata(); // 追踪信息
 }
 
 public record TaskCreatedEvent(
     String eventId, String taskId, String agentId,
-    String tenantId, Instant timestamp,
+    String tenantId, Instant timestamp, int version,
     String userId, String userInput,
     TaskPriority priority,
     Map<String, String> metadata
-) extends AgentEvent {}
+) implements AgentEvent {}
 
 public record LLMCallCompletedEvent(
     String eventId, String taskId, String agentId,
-    String tenantId, Instant timestamp,
+    String tenantId, Instant timestamp, int version,
     String responseId,
     int promptTokens, int completionTokens,
     long latencyMs,
     String modelUsed,
     Map<String, String> metadata
-) extends AgentEvent {}
+) implements AgentEvent {}
 ```
 
 

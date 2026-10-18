@@ -541,7 +541,8 @@ graph TB
 | 通信场景 | 推荐方式 | 原因 |
 |---------|---------|------|
 | Agent Service → LLM Gateway | REST + SSE | 需要 HTTP 兼容性，流式返回 Token |
-| Agent Service → Tool Service | gRPC | 低延迟、强类型、双向流 |
+| Agent Service → Tool Service（同栈 Spring Boot，学习态/常见企业内网） | **声明式 HttpExchange** | 契约即接口、零手写客户端、复用 WebFlux 栈与观测——本体系跨包通信正道，正本见 [教程 28-HttpExchange声明式客户端/00-开篇：声明式HTTP客户端全景——接口即契约] |
+| Agent Service → Tool Service（跨语言/超高吞吐/双向流） | gRPC | 低延迟、强类型、双向流——⚠️ 需在 pom.xml 添加 `grpc-spring-boot-starter`/`protobuf-maven-plugin` 等依赖（本体系 pom 未声明，下文代码为概念形态） |
 | Agent Service → RAG Service | gRPC / REST | 低延迟检索 |
 | Agent Service → Embedding Service | gRPC | 批量高效传输向量数据 |
 | Orchestrator → Agent Service | gRPC | 编排指令需快速响应 |
@@ -550,6 +551,8 @@ graph TB
 | 审计日志写入 | 消息队列 | 批量写入，降低数据库压力 |
 
 ### 4.2 gRPC 通信实现
+
+> ⚠️ 本节为**概念代码**：gRPC 不在本体系 pom 依赖清单内（学习态走上面的 HttpExchange 正道即可），引入需在 pom.xml 添加 grpc 相关依赖与 protobuf 插件。这里保留形态讲解，供选型时对照。
 
 Agent Service 与 Tool Service 之间的 gRPC 通信示例：
 

@@ -25,7 +25,7 @@
 public interface ConfigurationProperties {
   String value();              // 前缀（与 prefix 互为别名，一般用 prefix 更可读）
   String prefix();
-  boolean ignoreInvalidFields();   // 默认可忽略类型不匹配等非法字段
+  boolean ignoreInvalidFields();   // 默认 false：不忽略非法字段（类型不匹配等绑定失败直接上报）
   boolean ignoreUnknownFields();   // 默认 true：yaml 里多写的未知键不报错
 }
 
@@ -62,7 +62,7 @@ public interface DurationUnit {
 | `@DurationUnit` | `value` | `ChronoUnit` | 无默认（必填） | 缺省单位声明；`@Target = [FIELD, PARAMETER]` |
 | `@NestedConfigurationProperty` | —（标记注解） | — | — | 无属性，仅提示 APT 为嵌套字段生成元数据 |
 
-> **⚠ 实证更正**：上块代码注释"ignoreInvalidFields 默认可忽略类型不匹配等非法字段"与 javap -v AnnotationDefault 实证（默认 `false`）不符——`false` = **不**忽略非法字段（配错类型会绑定失败），`true` 才是忽略。以本表为准；上方代码块按"零回退"纪律保留原文，读者抄代码时以注释为线索、以本表为准绳。`ignoreUnknownFields` 的注释（默认 true，未知键不报错）与本表一致无误。
+
 
 > **`@DefaultValue` 的坑（本地编译实测踩中，勿踩第二遍）**：它的 `@Target` **只有 `PARAMETER`**——只能标在**构造参数 / record 组件**上。写在 setter 风格的字段上直接编译报错：`批注接口不适用于此类型的声明`。setter 形态的默认值一律用**字段初始化表达式**（§3 对照）。
 

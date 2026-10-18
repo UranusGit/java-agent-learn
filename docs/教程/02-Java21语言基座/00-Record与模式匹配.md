@@ -547,6 +547,36 @@ graph TB
 **选型建议**：Agent 系统中的 DTO、VO、领域事件、结构化输出模型——优先用 Record。需要复杂继承体系或 JPA Entity 时，用传统类。
 
 
+## 6.5 附：本体系代码常用的另外两个新语法——文本块与 formatted()
+
+Record 之外，教程代码里还有两个 Java 15+/21 的常客，第一次见到容易卡：
+
+**文本块（Text Block，`"""` 三引号）**——多行字符串不用再 `+` 拼接和手敲 `\n`。Spring AI 的 Prompt 示例几乎全用它：
+
+```java
+String systemPrompt = """
+        你是一个旅行规划助手。
+        规则：
+        1. 只推荐 3 个地点
+        2. 每个地点给一句理由
+        """;   // 结束定界符的位置决定每行去掉多少前导空格
+```
+
+三条规则够用：① 开头 `"""` 之后必须换行，内容从下一行算起；② **缩进以结束 `"""` 的位置为基准**——结束符越靠左，保留的前导空格越少（上面例子里结束符缩进 8 格，正文相对它的多余空格被去掉）；③ 文本内的 `"` 不用转义，`"""` 才需要。
+
+**`formatted()`**——文本块天生是静态的，变量插值用它的好搭档 `String.format` 的实例版：
+
+```java
+String userPrompt = """
+        目的地：%s
+        天数：%d 天
+        预算：人均 %d 元
+        """.formatted(destination, days, budgetPerPerson);   // %s/%d 占位符按序填充
+```
+
+教程里大量 Prompt 模板就是这个组合：文本块管多行形态，`formatted()` 管变量注入（更复杂的模板变量与渲染，见 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §5] 的 PromptTemplate 正本）。
+
+
 ## 7. 总结
 
 Java 21 的 Record、Pattern Matching 和 Switch 表达式三者协同，为 Agent 领域模型设计带来了质变：
