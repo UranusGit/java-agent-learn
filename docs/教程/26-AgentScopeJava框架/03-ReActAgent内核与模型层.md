@@ -22,7 +22,9 @@ flowchart LR
 
 **先猜后验**：没有工具时这个循环退化成什么？（答案：一轮推理直接到 `OUT`——这就是为什么"不带工具的 AgentScope"用起来和普通对话库没区别，循环成本为零。）
 
-❓ 一问自查：`maxIters` 防的是什么事故？（答案：模型反复调工具不肯停的"死循环"——比如工具一直返回错误、模型一直重试；达到上限强制带 `MAX_ITERATIONS` 原因返回。
+❓ 一问自查：`maxIters` 防的是什么事故？（答案：模型反复调工具不肯停的"死循环"——比如工具一直返回错误、模型一直重试；达到上限强制带 `MAX_ITERATIONS` 原因返回。）
+
+拿这个循环与 Spring AI 的工具调用循环逐维对比（可见性 / 干预点 / 循环上限 / 悬置恢复 / 状态持久化——黑盒对白盒），见 [教程 26-AgentScopeJava框架/00-框架全景与选型定位 §4.2]。
 
 ## 2. 模型层结构：Credential 与 ChatModel
 
@@ -198,4 +200,4 @@ ModelRegistry.registerFactory("myprov:.*",
 
 ---
 
-**变更史**：2026-10-14 初版（ReActAgent.builder 全方法/CallableAgent/ModelRegistry 容错三件套 javap 实证；结构化输出供应商矩阵与降级语义来自官方文档 2026-10 快照）。2026-10-15 初学者适配（定位降门槛 + 做汤/找人/备胎类比 + ChatUsage/JSON Schema/SPI 白话 + 四处一问自查；技术层零回退）。
+**变更史**：2026-10-14 初版（ReActAgent.builder 全方法/CallableAgent/ModelRegistry 容错三件套 javap 实证；结构化输出供应商矩阵与降级语义来自官方文档 2026-10 快照）。2026-10-15 初学者适配（定位降门槛 + 做汤/找人/备胎类比 + ChatUsage/JSON Schema/SPI 白话 + 四处一问自查；技术层零回退）。2026-10-18 锚点补强（§1 末补 00 篇 §4.2"黑盒对白盒"六维对比的回指 + 修复一问自查缺右括号笔误；技术层零回退）。
