@@ -32,6 +32,7 @@
 **第三个最容易被忽略，也最危险**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     H["HTTP 请求<br/>/orders/1/cancel"] --> P["路径级授权<br/>✅ 检查了"]
     P --> S["OrderService.cancel()"]
@@ -459,6 +460,7 @@ public Order find(Long orderId) { ... }
 **这带来一个大坑**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     R["请求"] --> E["方法执行<br/>（已经查了库、可能已经改了数据）"]
     E --> C{"@PostAuthorize 检查"}
@@ -513,6 +515,7 @@ flowchart LR
 ### 5.2 三处必须对齐
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     T["token<br/>roles=[ADMIN]<br/>authorities=[order:write]"] --> C["RolesConverter"]
     C --> C1["roles → ROLE_ADMIN"]

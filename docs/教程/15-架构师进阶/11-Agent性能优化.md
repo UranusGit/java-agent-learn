@@ -11,6 +11,7 @@
 Agent 系统的性能瓶颈和传统 Web 应用完全不同：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 三大瓶颈["Agent 性能三大瓶颈"]
         B1["LLM 推理延迟<br/>单次请求 1-30 秒"]
@@ -32,6 +33,7 @@ graph TB
 一次典型的 Agent 请求，延迟构成如下：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 延迟分解["Agent 请求延迟分解"]
         D1["上下文组装<br/>~50ms"]
@@ -61,6 +63,7 @@ graph LR
 ## 2. 性能优化全景图
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 优化全景["Agent 性能优化五大方向"]
         O1["延迟优化<br/>首字节更快"]
@@ -89,6 +92,7 @@ graph TB
 LLM 推理有**固定开销**（模型加载、KV 初始化）。把多个独立请求合并为一个批次，可以摊薄固定开销。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 串行["❌ 串行逐个调用（慢）"]
         S1["请求 1<br/>~2s"] --> S2["请求 2<br/>~2s"] --> S3["请求 3<br/>~2s"]
@@ -252,6 +256,7 @@ public class MicroBatcher<T, R> {
 Agent 经常需要调用多个独立工具（查天气 + 查航班 + 查酒店）。串行调用会让延迟叠加。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 串行调用["❌ 串行调用（延迟叠加）"]
         SE1["查天气 500ms"] --> SE2["查航班 800ms"] --> SE3["查酒店 600ms"]
@@ -394,6 +399,7 @@ public Flux<String> chatStream(@RequestParam String question) {
 ### 5.3 流式 + Prompt Cache 组合
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 组合优化["流式 + Prompt Cache 的协同"]
         C1["Prompt Cache 降低<br/>首 Token 计算时间"]
@@ -415,6 +421,7 @@ Token = 成本 + 延迟。**Token 越少，越快越省。**
 ### 6.1 Prompt 压缩
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 压缩策略["Prompt 压缩三种策略"]
         P1["精简措辞<br/>去掉冗余描述"]
@@ -510,6 +517,7 @@ public class ModelTierRouter {
 Agent 应用是典型的 **I/O 密集型**场景——大量时间花在等 LLM 响应、等工具 API 返回。传统平台线程（OS 线程）在 I/O 等待时会阻塞，浪费资源。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 平台线程["❌ 平台线程（OS 线程）"]
         P1["每个线程 ~1MB 栈空间"]
@@ -598,6 +606,7 @@ public class VirtualThreadAgentService {
 ### 7.4 虚拟线程的注意事项
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 注意事项["虚拟线程的三条铁律"]
         N1["不要池化<br/>虚拟线程用完即弃<br/>用 Thread.startVirtualThread"]
@@ -618,6 +627,7 @@ graph TB
 ## 8. 完整优化案例
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 优化前后["Agent 请求优化前后对比"]
         BEFORE["优化前<br/>延迟 8s / 成本 $0.05"]

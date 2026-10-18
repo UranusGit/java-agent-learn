@@ -11,6 +11,7 @@
 LLM 是**一次性生成**的——它不会自动检查自己的答案对不对。这导致三类典型问题：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph LLM质量问题["LLM 输出的三类质量问题"]
         Q1["幻觉<br/>编造不存在的事实"]
@@ -36,6 +37,7 @@ graph TB
 ### 2.1 Reflection 循环
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     TASK["接收任务"] --> GENERATE["生成初稿"]
     GENERATE --> CRITIQUE["自我批评<br/>（找出问题）"]
@@ -54,6 +56,7 @@ graph TB
 ### 2.2 三种反思策略
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 反思策略["三种反思策略"]
         R1["Self-Critique<br/>同一个 Agent 自评"]
@@ -139,6 +142,7 @@ public class ReflectionAgent {
 反思循环最怕**无限迭代**——每次改动一点点，永远不会收敛。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 停止条件["三种停止条件"]
         C1["质量达标<br/>score ≥ 阈值"]
@@ -178,6 +182,7 @@ for (int i = 0; i < MAX_ITERATIONS; i++) {
 ### 3.1 五大评估维度
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 评估体系["Agent 评估五大维度"]
         E1["准确率<br/>答案正确吗？"]
@@ -211,6 +216,7 @@ graph TB
 准确率是最难量化的维度——"正确"本身就很主观。业界有三种方法：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 准确率评估["准确率评估的三种方法"]
         M1["人工标注<br/>最准但最贵"]
@@ -433,6 +439,7 @@ public class AgentEvaluationPipeline {
 ## 5. 在线监控 + 离线评估闭环
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 在线监控["在线监控（生产环境）"]
         O1["实时指标采集<br/>延迟 / Token / 错误率"]
@@ -553,6 +560,7 @@ public class EvaluationReport {
 当你改了 Prompt、换了模型、加了反思机制，怎么知道是"变好了"还是"变差了"？
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     TRAFFIC["用户流量"] --> SPLIT{"分流"}
     SPLIT -->|"90%"| A["版本 A（当前版本）"]
@@ -653,6 +661,7 @@ class AgentRegressionTest {
 ### 6.3 测试集管理
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 测试集来源["测试集的四大来源"]
         T1["人工编写<br/>核心场景覆盖"]
@@ -702,6 +711,7 @@ dataset:
 数据飞轮（[教程 15-架构师进阶/15-数据飞轮与持续改进]）里最关键的一环是"生产 badcase → 修复 → **入集**"。badcase 不入集，等于允许同一个 bug 反复上线。入集要做成带闸门的流程而不是口头约定：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     BC["线上 badcase<br/>（负反馈/人工发现）"] --> TRI{"triage 分诊"}
     TRI -->|"模型能力问题"| IN["构造最小复现样本<br/>+ ground truth 标注"]
@@ -747,6 +757,7 @@ flowchart TD
 ## 8. 评估的反模式
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 反模式["评估的五大反模式"]
         A1["只看准确率<br/>忽略延迟和成本"]

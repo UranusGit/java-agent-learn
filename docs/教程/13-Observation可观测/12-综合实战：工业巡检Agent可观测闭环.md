@@ -14,6 +14,7 @@ Agent 能力：TimeTool（时间 + 班次两个方法）+ RAG 知识库（09 关
 ## 12.2 完整架构（本系列成果全景）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 接入层["接入层（Data Plane）"]
         HTTP["WebFlux<br/>/chat /observe/stream /events"]

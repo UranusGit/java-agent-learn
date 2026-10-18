@@ -8,6 +8,7 @@
 ## 6.1 Trace 与 Observation 的关系（先破除神秘感）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     R["ObservationRegistry"] --> H1["ObservationContextHandler<br/>→ console"]
     R --> H2["AgentEventCollector<br/>→ 事件流/前端"]

@@ -89,6 +89,7 @@ Stop        无匹配          → osascript 发一条"任务完成"通知
 ## 6. 四件套选型速查
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     A{需求类型} -- "接外部系统" --> B["MCP<br/>三scope管理+最小权限"]
     A -- "重复流程固化" --> C["Skills<br/>第三遍手打就该沉淀"]

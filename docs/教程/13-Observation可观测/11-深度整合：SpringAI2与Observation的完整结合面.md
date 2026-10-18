@@ -12,6 +12,7 @@
 Spring AI 与 Observation 的结合是清晰的三层——**埋点层（框架代码里的 Observation 调用）→ 装配层（Boot 自动装配把 Registry/Handler/Convention 连起来）→ 消费层（你写的 Handler/指标/trace/前端）**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 埋点层["埋点层（Spring AI 内部，不可改）"]
         CC["ChatClient<br/>spring-ai-client-chat"]
@@ -154,6 +155,7 @@ Observation.createNotStarted("chat.completion", registry)
 把整合面落成**可运行的完整工程**——五个观测点各配一个最朴素 Handler（console 打印各自 Context 里"能拿到什么"），全部按 demo01 风格组织。工程结构：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TD
     subgraph 工程["src/main/java/demo/demo01"]
         APP["ApplicationDemo01"]

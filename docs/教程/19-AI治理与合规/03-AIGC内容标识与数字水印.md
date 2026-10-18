@@ -96,6 +96,7 @@ C2PA 不是法规，但它同时是中国 GB 45438-2025 隐式标识（元数据
 结论：**Advisor 层是唯一"一次接入、全出口覆盖"的注入点**——这得益于 Spring AI 把所有模型出口收敛到 ChatClient 的管线设计。前端渲染只负责"样式"，不负责"有无"；导出/下载接口在文件生成时再次落标识（见 3.4）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph pipeline["Agent 输出标识注入管线"]
         A["ChatClient 出站响应<br/>(CallAdvisorChain / StreamAdvisorChain)"] --> B{"响应含工具调用?"}
@@ -306,6 +307,7 @@ public class AigcLabelConfiguration {
 这是目前学术界与工业界（如 Google DeepMind 的 SynthID-Text）的主流文本水印思路，原理可以用一张图说清：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph gen["生成端（模型解码层）"]
         T1["取前文窗口 + 密钥种子"] --> T2["hash(种子, 前文)<br/>把词表划分为绿/红两份名单"]

@@ -8,6 +8,7 @@
 [13-Sinks详解 §7] 的"每会话一个 sink + `ConcurrentHashMap`"在单实例下完美工作。但上 K8s 后：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph podA["Pod A"]
         L["LLM 生产循环"]
@@ -93,6 +94,7 @@ public Flux<MapRecord<K, HK, HV>> claim(K key, String group, String consumer,
 | `MapRecord` | `.getId()` → `RecordId`、`.getValue()` → `Map<HK,HV>` | 单条记录的字段访问（继承自 `Record` 接口） |
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     P["生产者 Pod A<br/>XADD"] --> R[("Redis Stream<br/>agent:events<br/>持久日志")]
     R -- "XREADGROUP COUNT n" --> C1["消费组 agents<br/>消费者 pod-1"]
@@ -116,6 +118,7 @@ graph LR
 Reactive Streams 的 `request(n)` 会**一路传播到生产者让它停**；Redis Streams 的生产者永远不知道下游积压了。所以"要不要在 Redis 上做背压"是一个**按数据性质决策**的问题：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     S["Redis Streams 背压决策"] --> Q1{"数据可丢?"}
     Q1 -->|"是：token/进度/状态"| A1["不做背压<br/>MAXLEN 裁剪 + 消费端只看最新"]

@@ -10,6 +10,7 @@
 ## 1. Prompt 设计模式的分类体系
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     ROOT["Prompt 设计模式"]
 
@@ -93,6 +94,7 @@ String fewShotPrompt = """
 | 10+ | +500+ | +25-30% | 复杂/边缘 case 多 |
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     X["示例数"] --> Y["准确率"]
     Y --> P1["0: 70%"]
@@ -135,6 +137,7 @@ String cotPrompt = """
 ### 3.2 CoT 的两种触发方式
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     COT["Chain-of-Thought"] --> IMPLICIT["隐式 CoT<br/>（仅触发推理）"]
     COT --> EXPLICIT["显式 CoT<br/>（给推理示例）"]
@@ -177,6 +180,7 @@ String cotFewShot = """
 ### 3.4 CoT 的适用场景
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["任务类型"] --> Q1{"是否需要多步推理？"}
     Q1 -->|"是"| COT["✅ 使用 CoT"]
@@ -198,6 +202,7 @@ graph TB
 CoT 的单次推理可能有误。**多次采样 + 投票**可以显著提升准确率。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     Q["问题"] --> S1["采样 1: CoT → 答案 A"]
     Q --> S2["采样 2: CoT → 答案 A"]
@@ -311,6 +316,7 @@ String refined = chatClient.prompt()
 ### 7.2 多轮精炼循环
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     DRAFT["初稿"] --> CRITIQUE["批评"]
     CRITIQUE --> REFINE["精炼"]
@@ -347,6 +353,7 @@ public Mono<String> iterativeRefine(String task, int maxRounds) {
 ## 8. Prompt 设计的通用原则
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     PRINCIPLES["Prompt 设计六大原则"]
 

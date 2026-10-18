@@ -39,6 +39,7 @@ otel:
 Java 生态没有 Ragas 等价物（RAG 评估的 Python 垄断区）。集成形态是**侧车进程**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     SA["Spring AI 应用"] -->|"① 导出评估集<br/>(question/retrieved/answer/ground_truth)"| JSON["评估数据集(JSONL)"]
     JSON --> RG["Ragas 侧车<br/>(Python, CI 或定时任务)"]

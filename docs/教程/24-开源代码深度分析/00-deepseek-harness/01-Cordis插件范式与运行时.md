@@ -19,6 +19,7 @@ Cordis 是 DeepSeek Harness 底下 vendored 的插件框架，其设计哲学来
 为什么 DeepSeek 团队选择 **vendoring（以源码拷贝）** 而非 npm 依赖？`vendor/README.md:3-5`：使 harness *fully owns its framework layer (auditable, patchable, pinned)*——完全拥有框架层（可审计、可打补丁、版本钉死）。代价是维护上游 diff 的成本，而仓库用 **18 条本地修改日志 + check-vendor-manifest.sh 门禁**把这份成本制度化（详见 [10-工程化体系与研发效能]）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     subgraph vendor["vendor/ (源码拷贝)"]
         C["cordis<br/>核心框架"]
@@ -64,6 +65,7 @@ export function apply(ctx: Context) {
 一个服务在 ctx 上认领一个稳定的 `ctx.<key>`（如 `ctx.tools`、`ctx.llm`、`ctx.sessions`）；其它插件通过 key 找服务，而不是 import 具体实现。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph ctx["Context (服务仓库)"]
         K1["ctx.tools"]
@@ -140,6 +142,7 @@ Prompt 片段、工具 schema、适配器、provider、监听器都通过 `ctx.e
 - 不调用 `next()` 则**短路**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["事件触发"] --> B["Listener A<br/>mutate + next()"]
     B --> C["Listener B<br/>mutate + next()"]
@@ -199,6 +202,7 @@ sequenceDiagram
 4. **scope 是 per-agent 注册的单位**（详见 [02-核心引擎与Agent生命周期] 的 scope 一节）——scoped 注册与全局注册通过同一套 effect 语义管理。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     subgraph rules["扩展路径选择"]
         R1["拦截 / 策略"] --> E["用事件<br/>waterfall/serial/emit"]

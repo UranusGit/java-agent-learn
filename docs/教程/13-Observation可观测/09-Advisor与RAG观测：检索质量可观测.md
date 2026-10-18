@@ -12,6 +12,7 @@
 3. **Advisor 耗时分布如何？**（embedding + 检索占了总时延多少）——Advisor span 与 VectorStore span 的嵌套关系直接可见。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TD
     A["ChatClient 观测"] --> B1["Advisor 观测<br/>QuestionAnswerAdvisor"]
     B1 --> E["Embedding 观测<br/>(query向量化)"]

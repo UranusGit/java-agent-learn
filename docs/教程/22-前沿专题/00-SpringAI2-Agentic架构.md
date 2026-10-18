@@ -11,6 +11,7 @@
 Spring AI 2.0 的 agentic 方向（agentic-core 等）提供的是**框架级的 Agent/Workflow 抽象**——生命周期管理、编排原语、记忆读写分离、评估钩子。选型问题不是"谁更好"，是**控制点在哪**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     Q["你的 Agent 系统"] --> A{"推理模式是<br/>标准 ReAct/工作流?"}
     A -- 是 --> B{"需要 HITL/审批/自定义拦截?"}
@@ -131,6 +132,7 @@ var agent = ChatClient.builder(chatModel)                    // 已实证
 真实系统很少纯手写或纯框架，主流是**分层混合**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph OWN["自研层（控制点）"]
         E1["事件协议/Agentic UI 管道<br/>(教程 00-Agent基础与核心/03-工具调用 §19)"]

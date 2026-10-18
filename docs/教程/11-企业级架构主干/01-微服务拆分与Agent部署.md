@@ -13,6 +13,7 @@
 在小型项目中，一个 Spring Boot 应用包含所有逻辑——ChatClient 配置、工具定义、RAG 检索、Embedding 计算、记忆存储——看起来简单直接。但当系统进入生产环境并开始增长后，以下问题会逐步浮现：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 单体瓶颈["单体 Agent 服务的瓶颈"]
         B1["扩展不均匀<br/>LLM 调用密集但工具调用稀疏<br/>无法单独扩展某个组件"]
@@ -54,6 +55,7 @@ graph TB
 ### 2.1 全景架构图
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 客户端["客户端层"]
         WEB["Web 应用"]
@@ -127,6 +129,7 @@ graph TB
 ### 2.2 各服务的职责定义
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 服务清单["Agent 系统核心微服务"]
         S1["Agent Service<br/>推理编排<br/>ChatClient + Advisor 链<br/>记忆管理 + 会话控制"]
@@ -512,6 +515,7 @@ public record EmbeddingResponse(float[] vector, int dimensions) {}
 ### 4.1 同步 vs 异步的决策矩阵
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 通信选择["服务间通信策略选择"]
         SYNC["同步通信<br/>REST / gRPC"]
@@ -728,6 +732,7 @@ public class AsyncToolController {
 ### 5.1 AI API Gateway 的职责
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph GW["AI API Gateway"]
         direction TB
@@ -1018,6 +1023,7 @@ management:
 ### 7.1 Kubernetes 部署拓扑
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph K8s["Kubernetes 集群"]
         subgraph 前端["前端网关 Namespace"]
@@ -1110,6 +1116,7 @@ spec:
 ### 8.1 拆还是不拆？
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["一个 Agent 功能"] --> Q1{"变更频率与<br/>核心 Agent 不同？"}
     Q1 -->|"是"| Q2

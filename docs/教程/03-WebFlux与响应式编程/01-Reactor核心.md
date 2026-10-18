@@ -12,6 +12,7 @@
 Reactor 是 Spring 全家桶的响应式编程基础库，也是 Spring WebFlux 和 Spring AI 2.0 的流式 API 基石。它实现了 Reactive Streams 规范（RP204），提供两个核心类型：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Reactor["Reactor 核心类型"]
         M["Mono&lt;T&gt;<br/>0 或 1 个元素的异步序列<br/>类似 CompletableFuture"]
@@ -134,6 +135,7 @@ Mono<String> filtered = Mono.just("test")
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 变换对比["map vs flatMap"]
         subgraph map["map：同步变换"]
@@ -287,6 +289,7 @@ Flux<String> fastOrdered = Flux.just("q1", "q2", "q3")
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 三种映射["flatMap vs concatMap vs flatMapSequential"]
         direction TB
@@ -553,6 +556,7 @@ Flux<String> pipeline = chatClient.prompt()
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 生命周期["Reactor 副作用操作符的时间线"]
         S1["doOnSubscribe<br/>订阅时"]
@@ -591,6 +595,7 @@ graph LR
 - **热流（Hot）**：数据独立于订阅者存在，订阅只是"把喇叭接到广播上"。`Sinks` 的 `asFlux()`、`Flux.share()` 之后都是热的——错过就错过（replay 系除外）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph cold["冷流：N 订阅 = N 次生产"]
         C0["LLM 调用(副作用)"] --> C1["订阅者1 独享一份"]
@@ -769,6 +774,7 @@ public class AgentStreamingService {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 管线["Agent 流式推理管线"]
         direction LR

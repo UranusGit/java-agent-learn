@@ -59,6 +59,7 @@ sequenceDiagram
 ### 2.1 Agent 事件分类
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     EVENTS["Agent 事件类型"]
 
@@ -132,6 +133,7 @@ public record LLMCallCompletedEvent(
 不存储当前状态，而是存储**所有状态变更事件**。当前状态通过回放事件得到。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph TRADITIONAL["传统状态存储"]
         T1["UPDATE tasks SET status='completed' WHERE id=123"]
@@ -242,6 +244,7 @@ public TaskState reconstruct(String taskId) {
 ### 4.1 多 Agent 协作的分布式事务
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     SAGA["Saga: "分析并报告用户数据""]
 
@@ -356,6 +359,7 @@ Saga 不是分布式事务的唯一方案——工程上还有 2PC（两阶段�
 ### 5.1 DAG 任务图
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     TASK["用户请求：完整数据分析报告"]
 
@@ -443,6 +447,7 @@ public class DAGTaskOrchestrator {
 ### 6.1 主题设计
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     TOPICS["Kafka 主题设计"]
 
@@ -581,6 +586,7 @@ public class TaskRecoveryService {
 ### 8.1 读写分离
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph WRITE["写模型（Command）"]
         CMD["用户命令"] --> HANDLER["Command Handler"]

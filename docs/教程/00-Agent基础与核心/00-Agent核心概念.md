@@ -54,6 +54,7 @@ Chatbot 解决了"多轮对话"的问题——LLM 本身是无状态的，每次
 Agent 的核心突破是让 LLM 从"只能说话"变成"能做事"。它不再只是一个文本生成器，而是一个**能感知环境、做出决策、采取行动的自主系统**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 传统应用["传统应用"]
         C1["代码写死流程"] --> C2["分支判断"] --> C3["执行操作"]
@@ -203,6 +204,7 @@ LLM 自己**不执行**工具——它只是"决定"调用哪个工具、传什�
 LLM 是无状态的——每次调用都是独立的，它不会"记住"你上一句话说了什么。Memory 解决了这个问题。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 无记忆["❌ 无 Memory"]
         U1["用户: 我叫张三"] --> L1["LLM: 你好！"]
@@ -272,6 +274,7 @@ Memory 不只是"存聊天记录"这么简单。一个成熟的 Agent 系统有�
 两种核心规划模式：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph ReAct["ReAct 模式（边想边做）"]
         R1["思考 Thought"] --> R2["行动 Action"]
@@ -306,6 +309,7 @@ Spring AI 2.0 中，规划能力通过 **Advisor 链 + 工具调用循环**实�
 了解了四大核心概念后，我们来看 Spring AI 2.0 是怎么把这些组装在一起的。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 应用层["应用层"]
         CTL["Controller<br/>WebFlux REST API"]
@@ -423,6 +427,7 @@ ChatClient client = ChatClient.builder(chatModel)
 传统应用的每一步都是确定的——同样的输入永远产生同样的输出。Agent 的每一步都涉及 LLM——**同样的输入可能产生不同的输出**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 传统["传统应用请求"]
         T1["HTTP Request"] --> T2["Controller"]

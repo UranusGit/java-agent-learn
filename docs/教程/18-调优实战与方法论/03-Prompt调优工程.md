@@ -34,6 +34,7 @@
 生产级 Agent 的 System Prompt 往往膨胀到数千 Token。没有分层结构的System Prompt 是一锅粥：任何一行修改的影响范围不可预判，任何一次调优都在"碰运气"。工程化做法是把 System Prompt 显式切成四层，**每层有独立的变更频率、独立的失效模式和独立的膨胀控制策略**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph L1["第1层 角色层 — 变更频率：极低"]
         A1["身份 / 能力边界 / 语气立场"] --- A2["失效：身份漂移<br/>越权承诺、幻觉人设"]
@@ -425,6 +426,7 @@ Prompt 变更的最大风险不是"没修好目标 case"，而是**修复的溢�
 **门禁流程**（下图含层裁剪与双分支判定，非顺序直链）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["变更 Prompt sys-v7 → sys-v8<br/>附 changelog（动机/预期影响层）"] --> B{"变更触达哪一层？"}
     B -->|"角色层/全局规则层<br/>（高危层）"| C["全量回归集 + 越界扩展集"]
@@ -574,6 +576,7 @@ public class RegressionRunner {
 回归门禁和灰度观察都会产出失败 case（badcase）。badcase 的价值不在 case 本身，而在**归因**：每个 badcase 必须被归入一个缺陷类型，不同缺陷类型的修法完全不同。归因按下面的决策链走：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["失败 case（来自回归集/灰度/工单）"] --> B{"输出格式坏了？<br/>JSON 不合法 / 字段缺失 / 枚举值非法"}
     B -->|"是"| C["类型4：格式漂移"]

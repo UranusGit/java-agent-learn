@@ -54,6 +54,7 @@ function AgentPanel({ status, items }: AgentPanelProps) {
 ### 1.2 单向数据流
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph Parent["父组件"]
         S["state"] --> R["render()"]

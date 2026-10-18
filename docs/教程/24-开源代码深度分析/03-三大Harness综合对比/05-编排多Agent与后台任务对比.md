@@ -89,6 +89,7 @@ stateDiagram-v2
 ## 三、对比与裁决
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     Q["编排四问"] --> Q1{"要不要做多 Agent？"}
     Q1 -->|"codex：敢不做<br/>先问压缩与工具够不够"| A1

@@ -16,6 +16,7 @@
 假设用户问："帮我查一下北京到上海的高铁票，选最便宜的一趟，然后帮我预定。"
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 传统模式["传统一问一答"]
         U1["用户：查票+选最便宜+预定"] --> L1["LLM：我需要先查票<br/>但我没有查票工具..."]
@@ -100,6 +101,7 @@ sequenceDiagram
 ReAct 循环不能无限跑下去。终止条件包括：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     LOOP["ReAct 循环"] --> CHECK1{"LLM 输出<br/>Final Answer？"}
     CHECK1 -->|"是"| DONE["✅ 任务完成，返回结果"]
@@ -124,6 +126,7 @@ graph TB
 在 Spring AI 2.0 中，ReAct 模式**不需要从零实现**。[教程 00-Agent基础与核心/03-工具调用] 讲过的 `ToolCallingAdvisor` 本身就是一个 ReAct 循环的实现——LLM 决定调用工具（Action），框架执行工具并返回结果（Observation），LLM 再决定是否继续调用或给出最终答案。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SpringAI实现["Spring AI 2.0 的 ReAct 等价物"]
         TCA["ToolCallingAdvisor<br/>（自动插入 Advisor 链）"]
@@ -450,6 +453,7 @@ String reactFormatPrompt = """
 ReAct 循环的每一步都意味着一次完整的 LLM API 调用（包含完整的上下文历史）。这意味着：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 循环成本["ReAct 循环的成本累积"]
         R1["第1轮<br/>1次API调用<br/>Token: ~2000"]
@@ -484,6 +488,7 @@ ReAct 不是唯一的 Agent 推理模式。Plan-and-Execute（先规划再执行
 ### 6.1 两种模式的核心差异
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph ReAct["ReAct 模式——边想边做"]
         RU["用户任务"] --> RT1["Thought: 需要什么信息？"]
@@ -523,6 +528,7 @@ graph TB
 ### 6.3 选型决策树
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["任务来了"] --> Q1{"任务步骤<br/>是否可预知？"}
     Q1 -->|"是，步骤清晰"| Q2{"步骤之间<br/>是否强依赖？"}

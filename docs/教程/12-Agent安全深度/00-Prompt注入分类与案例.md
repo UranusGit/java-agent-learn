@@ -14,6 +14,7 @@ Prompt 注入是 OWASP LLM Top 10（2025）的 LLM01——头号威胁。攻击�
 本文按"注入点 × 载荷形态 × 目标行为"三维分类，并配以真实案例与可落地的检测代码。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph 正常流程
         U1[用户：帮我查天气] --> S1[System: 你是助手]
@@ -36,6 +37,7 @@ flowchart LR
 ## 2. 三维分类法总览
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     ROOT[Prompt 注入]
     ROOT --> D1[按注入点]
@@ -233,6 +235,7 @@ Agent 调用 HTTP 工具抓取 API，返回的 JSON 中藏：
 ## 7. 检测信号体系：四层递进
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     IN[输入文本] --> S1{L1 关键词正则<br/>查全率高 假阳性多}
     S1 -->|命中| S2{L2 归一化解码后再匹配}

@@ -140,6 +140,7 @@ potential_harms:
 这份表不是写在 Word 里吃灰的，它要成为评审会的输入和后续度量阶段的基线。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     A[识别用例] --> B[填写上下文表]
     B --> C{是否高风险?}
@@ -194,6 +195,7 @@ stateDiagram-v2
 AI RMF 不应该是一套独立的流程，它必须嵌入到现有的研发流程中才能持续运转。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph SDLC
         A1[需求] --> A2[设计]
@@ -247,6 +249,7 @@ flowchart LR
 AI RMF 不排斥其他框架，实际落地中通常是多框架协同：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     RMF[NIST AI RMF]
     ISO[ISO/IEC 42001<br/>AI 管理体系]

@@ -24,6 +24,7 @@ Spring AI 把这个模式固化为 `Evaluator` 接口：输入 `EvaluationReques
 单次评估价值有限，工程价值来自闭环化：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 线上["线上：质量信号采集"]
         L1["用户反馈/人工抽检"] --> L2["badcase 队列<br/>（问题+回答+上下文）"]
@@ -652,6 +653,7 @@ class ReleaseGateTest {
 门禁失败后的动作流要预定义：失败清单自动贴回 PR 评论（哪条用例、什么问题、通过率变化）；连续两次同因失败升级为 issue 而非仅评论——「评估失败」与「测试失败」在研发流程里应当同级。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph CI门禁流程["CI 评估门禁流程"]
         C1["PR 提交<br/>(改 Prompt/模型/检索参数)"] --> C2["单测 + 编译<br/>(快速反馈)"]

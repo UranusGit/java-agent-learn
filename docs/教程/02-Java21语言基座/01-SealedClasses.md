@@ -14,6 +14,7 @@
 Java 的类继承体系一直面临两难：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 两种极端["继承控制的两个极端"]
         direction LR
@@ -250,6 +251,7 @@ public class StateProcessor {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 穷举保障["密封类 + Switch = 编译时穷举保障"]
         S["sealed interface AgentState<br/>permits Idle, Thinking, ..."]
@@ -468,6 +470,7 @@ public class AgentEventProcessor {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 事件溯源["密封类事件溯源架构"]
         E1["AgentEvent<br/>（sealed interface）"]
@@ -623,6 +626,7 @@ public class MessageRouter {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 多层分发["密封类多层模式匹配"]
         M["AgentMessage"]
@@ -718,6 +722,7 @@ public sealed interface ExtractionResult
 ### 6.1 何时使用密封类
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     Q{"类型层级是否<br/>封闭且可枚举？"}
     Q -->|"是"| S["使用 sealed"]

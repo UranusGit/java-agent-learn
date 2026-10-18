@@ -221,6 +221,7 @@ curl -si -X POST "http://localhost:8080/chat" -H "X-Tenant-Id: plant-b" \
 ## 5.6 传播格式选型（架构师视角）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TD
     Q{"你的服务网格里各方说什么格式？"} -->|"全是 Spring 系<br/>可控"| W["W3C（默认）<br/>面向未来的标准"]
     Q -->|"有 Zipkin 老服务<br/>只说 B3"| B["B3 / B3_MULTI<br/>consume 白名单收编"]

@@ -11,6 +11,7 @@
 单 Agent 做一件小事很容易。但企业级场景往往是一条**多步骤流水线**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 典型工作流["客服 Agent 的典型工作流"]
         S1["1. 意图识别<br/>分类用户诉求"]
@@ -48,6 +49,7 @@ graph TB
 - **图**：可以并行、可以汇合
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph DAG示例["DAG 示例：订单分析流水线"]
         A["A：接收订单"] --> B["B：风控检查"]
@@ -69,6 +71,7 @@ graph LR
 ### 2.2 DAG 的三种基本模式
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 串行["串行（链式）"]
         S1["Step 1"] --> S2["Step 2"] --> S3["Step 3"]
@@ -165,6 +168,7 @@ public class OrderAnalysisWorkflow {
 DAG 是无环的，但条件分支可以通过**决策节点**实现：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     INPUT["输入"] --> AGENT["Agent 执行"]
     AGENT --> CHECK{"检查结果<br/>质量评分 ≥ 0.8？"}
@@ -218,6 +222,7 @@ public class IterativeRefinementWorkflow {
 ### 3.3 条件路由 vs Agent 自主决策
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 显式路由["显式条件路由（工作流）"]
         W1["规则明确<br/>if-else 硬编码"]
@@ -253,6 +258,7 @@ graph TB
 ### 4.1 两者的本质区别
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 状态机["状态机（State Machine）"]
         SM1["状态 = 当前的'模式'"]
@@ -287,6 +293,7 @@ graph TB
 ### 4.3 决策流程图
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["需求：编排多个步骤"] --> Q1{"生命周期长吗？<br/>（天/周级）"}
     Q1 -->|"是"| Q2{"需要事件驱动<br/>且状态可回滚？"}
@@ -309,6 +316,7 @@ graph TB
 生产系统常常**两者结合**：外层状态机管理宏观生命周期，内层 DAG 处理每个状态内的具体步骤。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 外层状态机["外层：订单状态机"]
         S1["待支付"]
@@ -372,6 +380,7 @@ GraphResult result = agentGraph.invoke(userInput);
 Koog 是一个 Kotlin-first 的 Agent 编排框架，设计理念类似 LangGraph：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph Koog核心["Koog 核心概念"]
         K1["Node = 一步操作"]
@@ -422,6 +431,7 @@ public Result process(String input) {
 ### 6.1 三种容错策略
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 容错策略["工作流容错三策略"]
         F1["重试<br/>节点失败后自动重试 N 次"]
@@ -464,6 +474,7 @@ public class ResilientWorkflow {
 对于有副作用的步骤（发邮件、扣库存），失败时需要**补偿操作**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph Saga["Saga 补偿模式"]
         N1["Step 1: 扣款"] --> N2["Step 2: 扣库存"]

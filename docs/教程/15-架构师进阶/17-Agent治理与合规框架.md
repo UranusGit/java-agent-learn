@@ -13,6 +13,7 @@
 传统软件的行为是**确定性的**——同样的输入永远产生同样的输出，风险可以通过测试覆盖。Agent 的行为是**非确定性的**——LLM 可能产生意料之外的输出，风险维度完全不同：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 传统风险["传统软件风险"]
         T1["安全漏洞<br/>（注入/越权）"]
@@ -91,6 +92,7 @@ EU AI Act 对通用 AI 区分了两种角色，义务完全不同（具体条款
 NIST AI RMF（Artificial Intelligence Risk Management Framework）是目前最受认可的 AI 风险管理框架，核心是四个治理职能：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph GOVERN["GOVERN——治理"]
         G1["建立 AI 治理委员会"]
@@ -439,6 +441,7 @@ public record DataCard(
 Agent 的本质是**把用户输入发给外部 LLM API**。这带来了一个根本性的隐私矛盾：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 用户["用户侧"]
         U1["用户输入<br/>包含个人信息"]
@@ -763,6 +766,7 @@ RAG Agent 被合规团队问得最多、也最难落地的一道题：**"用户�
 **DSAR 访问权**是同一张数据落点清单的另一半：用户有权知道你处理了他哪些数据。工程实现就是按 `user_id` 索引导出会话记录 + 决策记录 + 工具调用记录——§6.3 的审计查询接口直接复用，把"管理员查日志"和"用户导出个人数据"做成同一个底层能力、两套权限。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     REQ["删除请求（user_id=U001）<br/>按 DataCard 列出全部数据落点"] --> TRIAGE{"数据落点分流"}
 
@@ -1258,6 +1262,7 @@ public record TamperEvidentAuditEvent(
 ## 7. 治理框架架构
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 治理层["治理层"]
         GO1["AI 治理委员会"]

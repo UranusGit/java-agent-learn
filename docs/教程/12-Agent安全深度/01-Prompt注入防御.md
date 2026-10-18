@@ -14,6 +14,7 @@
 Prompt 注入（Prompt Injection）是指攻击者通过操纵 LLM 的输入，让模型偏离原始指令，执行非预期行为。这与 SQL 注入类似，但更难防御——因为 LLM 用自然语言"理解"指令，没有严格的语法边界。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph NORMAL["正常流程"]
         DEV["开发者 System Prompt<br/>"你是客服助手""] --> LLM
@@ -37,6 +38,7 @@ graph TB
 在 Agent 系统中，LLM 不仅能生成文本，还能**调用工具**（执行代码、访问数据库、发送邮件）。一旦被注入，后果远超信息泄露——可能造成**实际物理操作**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     LLM["被注入的 LLM"] --> T1["删除数据库"]
     LLM --> T2["发送钓鱼邮件"]
@@ -58,6 +60,7 @@ graph LR
 ### 2.1 直接注入 vs 间接注入
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     PI["Prompt 注入"]
     PI --> DIRECT["直接注入 Direct Injection"]
@@ -104,6 +107,7 @@ graph TB
 ## 3. 防御策略总览
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     DEFENSE["Prompt 注入防御体系"]
 
@@ -218,6 +222,7 @@ public Mono<Boolean> isInjectionAttempt(String userInput) {
 ### 5.1 数据-指令分离（核心原则）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph BAD["错误：数据和指令混合"]
         B_SYS["System: 你是翻译助手"] --> B_LLM
@@ -277,6 +282,7 @@ private String sanitizeUserData(String data) {
 OpenAI 提出的指令层级模型将指令分为三个优先级：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     TIER1["Tier 1：开发者指令<br/>（System Prompt）"]
     TIER2["Tier 2：用户指令<br/>（User Message）"]
@@ -501,6 +507,7 @@ public class PromptAuditLog {
 | **全部组合** | **99%+** | **8%** | **中** | **高** |
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     A["攻击"] --> L1["输入过滤<br/>拦截 60%"]
     L1 -->|"40% 突破"| L2["指令隔离<br/>拦截 80%"]

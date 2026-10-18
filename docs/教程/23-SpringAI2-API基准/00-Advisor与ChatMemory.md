@@ -231,6 +231,7 @@ chatClient.prompt()
 ## 3. 全体系修正指令（给后续清洗的执行依据）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     A["检索旧 API 形态"] --> B{"命中对照表 §1.3?"}
     B -- 是 --> C["替换为 §1.2 基准模板"]

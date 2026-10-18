@@ -12,6 +12,7 @@
 管控分离（Control/Data Plane 分离）下的典型 Agent 平台：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TD
     subgraph 边缘
         GW["API 网关<br/>（trace 起点/终点）"]
@@ -36,6 +37,7 @@ graph TD
 同一请求的 span 树（traceId 全程一个）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TD
     S1["网关 server span（根）"] --> S2["编排 server span"]
     S2 --> S3["策略 client→server span"]
@@ -160,6 +162,7 @@ public class TraceRootFilter implements WebFilter {
 关键认知：**采样只影响 span 导出，不影响 traceId 生成与 MDC**（01 关 1.6）——所以"日志全量 + span 抽样 + 档案全量"三层可以独立决策，这是成本与可观测性的平衡点。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["一次请求"] --> B{"网关头采样<br/>10% 命中？"}
     B -->|"是"| C["sampled=01<br/>全链路 span 导出"]

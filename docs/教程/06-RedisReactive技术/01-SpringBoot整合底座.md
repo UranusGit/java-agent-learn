@@ -10,6 +10,7 @@
 往 pom 里加一行 `spring-boot-starter-data-redis-reactive`，应用里就能注入 `ReactiveStringRedisTemplate`——这背后是三层接力：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     S["starter 依赖<br/>spring-boot-starter-data-redis-reactive"] --> M["①模块层：spring-boot-data-redis<br/>（Boot 4.x 独立模块，自动配置全在这）"]
     M --> A["②自动配置：条件化装配<br/>DataRedisReactiveAutoConfiguration<br/>→ 产出 ReactiveRedisTemplate 等四个 Bean"]

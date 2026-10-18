@@ -12,6 +12,7 @@
 三层验证各管一段——先定位要验证的层，再选工具与断言对象：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     Q{"要验证哪一层？"}
     Q -->|"Handler/Convention 逻辑"| U["单元测试<br/>TestObservationRegistry + AssertJ 断言链<br/>span 名/低基数标签/null 安全"]

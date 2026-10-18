@@ -14,6 +14,7 @@
 LLM 的 API 接收的不是"一段字符串"，而是一组**带角色的消息**。每条消息有一个角色（role）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Prompt结构["一个 Prompt 的结构"]
         S["System Message<br/>角色：system<br/>设定 AI 的人格和行为规则"]

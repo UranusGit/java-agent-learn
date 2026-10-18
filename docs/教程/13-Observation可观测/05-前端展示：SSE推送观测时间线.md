@@ -10,6 +10,7 @@
 03 关是**拉模式**（前端轮询 `/events`）。推模式只需在收集器里加一个 `Sinks.Many`：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 服务端
         R["ObservationRegistry"] --> C["AgentEventCollector<br/>onStop 抽取"]

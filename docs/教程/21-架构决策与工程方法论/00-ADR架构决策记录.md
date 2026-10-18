@@ -179,6 +179,7 @@ stateDiagram-v2
 - 实验性质的尝试（如果实验成功，再补一份 ADR）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     Q[面临技术选择] --> Q1{有多个合理备选?}
     Q1 -- 否 --> Skip[不需要 ADR]
@@ -256,6 +257,7 @@ ADR 是记录决策的格式，但决策本身需要一套方法论。以下是�
 ### 6.1 推翻决策的正确信号
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     A[回顾已有 ADR] --> B{原始约束是否仍然成立?}
     B -- 完全成立 --> C[保持决策]
@@ -310,6 +312,7 @@ docs/
 ### 7.2 ADR 与工作流的集成
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     A[技术方案讨论] --> B[起草 ADR 草稿]
     B --> C[PR 附带 ADR]

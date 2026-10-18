@@ -98,6 +98,7 @@ sequenceDiagram
 ## 6. 本夹阅读地图
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     A["00-总览与SDK形态<br/>（本篇：三种形态/双模块/Boot4.1重组）"]
     B["01-自动配置机制<br/>@AutoConfiguration + imports SPI<br/>+ @ConditionalOn* 全家 + 排序排除与调试"]

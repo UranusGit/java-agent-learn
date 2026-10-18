@@ -11,6 +11,7 @@
 [05 章](../00-Agent基础与核心/05-RAG检索增强生成.md)讲的 RAG 是一条直线：**Embedding → 向量搜索 → 拼 Prompt → LLM 回答**。这在简单 FAQ 场景下够用，但在真实企业场景中会遇到四类硬伤。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 基础RAG瓶颈["基础 RAG 的四大瓶颈"]
         P1["单跳检索<br/>只能回答一个问题"]
@@ -46,6 +47,7 @@ graph TB
 ### 2.1 为什么需要 GraphRAG
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 问题链["多跳问题：张三的导师毕业的大学在哪座城市？"]
         H1["跳 1：张三的导师是谁？<br/>→ 李教授"]
@@ -65,6 +67,7 @@ graph TB
 ### 2.2 GraphRAG 架构
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 数据摄入["数据摄入（离线）"]
         D1["原始文档"] --> D2["实体抽取<br/>NER + 关系抽取"]
@@ -190,6 +193,7 @@ public class GraphRagRetriever {
 ### 3.1 为什么单一向量检索不够
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 单路["❌ 单路向量检索的盲区"]
         S1["专有名词<br/>'PV / PVC / K8s'"]
@@ -214,6 +218,7 @@ graph LR
 ### 3.2 混合检索架构
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     Q["用户 Query"]
     Q --> V["向量检索<br/>Top-K1"]
@@ -326,6 +331,7 @@ public class HybridRetriever {
 ### 4.2 Agentic RAG 决策流程
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["用户 Query"] --> ANALYZE["Agent 分析 Query"]
     ANALYZE --> DECIDE{"需要检索吗？"}
@@ -483,6 +489,7 @@ public class AgenticRagService {
 ### 5.1 Query 复杂度分级
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 复杂度分级["Query 复杂度四级分类"]
         L1["L1：闲聊<br/>'你好' / '谢谢'<br/>→ 不检索"]
@@ -546,6 +553,7 @@ public class AdaptiveRouter {
 ### 5.3 路由的成本收益
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 路由价值["自适应路由的价值"]
         V1["80% 流量是简单问题<br/>走 L2 基础管线"]
@@ -573,6 +581,7 @@ graph LR
 ## 6. 完整架构：高级 RAG 管线
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     REQ["用户 Query"] --> ROUTER["自适应路由器"]
     ROUTER -->|"CHITCHAT"| CHAT["直接回复"]
@@ -607,6 +616,7 @@ graph TB
 ### 7.2 调优路径
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 调优顺序["RAG 调优的推荐顺序"]
         T1["1. 检索召回率<br/>（基础 RAG → 混合检索）"]

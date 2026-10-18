@@ -19,6 +19,7 @@
 一句话：**tag 是"这个 span 的备忘"，Baggage 是"整条链路的行李"**。你要在工具里知道 tenantId、又不想给每个方法加参数一路透传——Baggage 就是干这个的。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 一次链路
         A["HTTP 入口<br/>放进 baggage: tenant=plant-a"] --> B["ChatClient span"]

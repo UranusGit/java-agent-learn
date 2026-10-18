@@ -18,6 +18,7 @@ Java 工程师熟悉 K8s 的 CPU/内存调度，但 GPU 调度有三个新约束
 ## 2. 生产部署拓扑
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph k8s["K8s 集群"]
         subgraph gw["入口层"]

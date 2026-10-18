@@ -13,6 +13,7 @@
 LLM 生成回复需要时间——短则 2-3 秒，长则 30 秒以上。如果用传统的同步 HTTP 请求-响应模式，用户体验是这样的：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 同步模式["同步模式——用户等待"]
         U1["用户发送消息"] --> WAIT["⏳ 等待 8 秒...<br/>页面空白<br/>用户以为卡了"] --> R1["一次性收到全部回复"]
@@ -50,6 +51,7 @@ graph LR
 SSE（Server-Sent Events）是 HTML5 标准的一部分，允许服务器通过 HTTP 连接**持续推送数据**到客户端。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     CLIENT["浏览器<br/>EventSource"] -->|"1. HTTP GET 请求<br/>Accept: text/event-stream"| SERVER["服务器<br/>Spring WebFlux"]
     SERVER -->|"2. 保持连接开放<br/>Content-Type: text/event-stream"| CLIENT
@@ -84,6 +86,7 @@ data: [DONE]
 ### 2.3 SSE vs HTTP 轮询
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 轮询["HTTP 轮询（笨办法）"]
         C1["客户端"] -->|"请求"| S1["服务器"]
@@ -384,6 +387,7 @@ eventSource.addEventListener("tool_status", (e) => showToolIndicator(JSON.parse(
 `Flux<T>` 是 Reactor 中的异步序列，代表 0 到 N 个元素的流。在 WebFlux 中，`Flux` 被直接映射为 SSE 流：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph Flux流["Flux 元素流"]
         E1["元素1<br/>0.3s"] --> E2["元素2<br/>0.6s"] --> E3["元素3<br/>0.9s"] --> E4["元素4<br/>1.2s"] --> E5["元素5<br/>1.5s"] --> END["完成"]
@@ -734,6 +738,7 @@ function ChatComponent() {
 设计三件套：**单调递增的事件 ID、按会话的事件环形缓冲、重连时的差量回放**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph 断线前["正常下发（连接 1）"]
         GEN["生成流<br/>(id=1..8 已发)"] --> BUF["会话缓冲区<br/>(环形，保留最近 N 条)"]
@@ -825,6 +830,7 @@ return chatClient.prompt()
 ### 8.1 技术对比
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SSE特性["SSE 的特性"]
         S1["✅ 基于 HTTP<br/>无需额外协议"]
@@ -867,6 +873,7 @@ graph TB
 ### 8.3 决策树
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["需要实时通信"] --> Q1{"主要是<br/>服务器→客户端？"}
     Q1 -->|"是"| Q2{"需要客户端<br/>通过同一连接发送？"}
@@ -1328,6 +1335,7 @@ Flux<ServerSentEvent<String>> downstreamB = shared
 | 典型场景 | 旁路观察、质检大屏、纯实时多端镜像 | 会话主通道的多端同步（断线恢复是刚需） |
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     UP["上游生成流（一次 LLM 调用）"] --> Q{"下游需要断线回放 /<br/>跨实例广播 / 事件协议？"}
     Q -->|"否——纯在线镜像（旁路观察、大屏）"| GW["share() 单订阅复制"]

@@ -19,6 +19,7 @@
 **Stream 的本体（一句话）**：一个 key 之下按 **ID 严格单调**排列的条目序列；每个 entry = **一个 ID + 一组 field-value 对**（Hash 形态）。ID 由 Redis 自动生成，格式 `毫秒时间戳-序号`（如 `1767620600000-0`），同毫秒内用序号保证**全序严格递增**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph K["key：test20:stream:chat:s-1（一个会话一条流）"]
         direction TB
@@ -531,6 +532,7 @@ import java.util.concurrent.atomic.AtomicReference;                   // ★ 新
 **通知 vs 状态复制：本篇与 05 篇的分水岭概念。** 通知（notification）只传"有事"这个事实，丢了由回源兜底；状态复制（state replication）要求本地状态逐条追平权威，必须落地通道。配置下发是状态复制，正统形态是三件套（Pub/Sub 只是可选的第四件加速）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     CP["控制面<br/>改路由/配额/开关"] -->|"① 权威先落地<br/>SET 整份快照"| Store["Store（权威 value）<br/>唯一真相源·只存最新"]
     CP -->|"② Stream 发轻信号<br/>Push 求快"| DP["数据面各实例<br/>BLOCK 收增量 + 幂等替换"]

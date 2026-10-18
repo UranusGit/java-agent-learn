@@ -169,6 +169,7 @@ grep "$TID" logs/demo01.log
 把本系列的四条记录通道放进生产视角，就是一条"采集 → 判定 → 存储/告警"的 trace 数据管道——每条数据按走向分流：正常链抽样进存储，错误链/慢链强制保留，命中规则的上告警，最后都汇入按号排障：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph 采集["采集层（本系列四通道）"]
         L["日志行<br/>traceId MDC 占位"]

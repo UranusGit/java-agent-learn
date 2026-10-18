@@ -149,6 +149,7 @@ public class ChatController {
 ## 3.4 为什么这个架构是"工业可落地"的
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 生产者["框架埋点（不改）"]
         A1["ChatClient观测"] --> R["ObservationRegistry"]
@@ -194,6 +195,7 @@ graph LR
 自定义 Context 埋点的完整拼装（全部 API 已对本地 micrometer-observation jar javap 实证）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TD
     B["业务代码（TimeTool）<br/>Observation.start(name, ShiftResolveObservationContext::new, registry)"] -->|"start 时创建"| C["ShiftResolveObservationContext<br/>extends Observation.Context<br/>业务字段：shift/hour/resolvedBy"]
     C -->|"supportsContext instanceof"| H["自定义 Handler<br/>onStop 里 getShift() 取值"]

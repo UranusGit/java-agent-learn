@@ -16,6 +16,7 @@
 把架构师视角拉高一层：一个 MCP Server 就是一个**能力的标准协议封装进程**。它对自己内部说"业务语言"——调 Service、查数据库、走内网 RPC；对外只说一门语言——MCP 的 JSON-RPC 2.0。任何支持 MCP 的客户端（Claude Desktop、IDE Agent、另一个 Spring AI 应用、你自研的网关）都能在零适配成本下发现并调用这些能力。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 服务端进程["MCP Server 进程（Spring Boot 应用）"]
         SVC["Service 层<br/>订单/工单/风控业务"] -->|"封装"| PRIM["能力原语<br/>Tools / Resources / Prompts"]
@@ -64,6 +65,7 @@ MCP 规范给服务端定义了三种能力原语，它们的**调用发起者**
 ### 1.3 选型决策
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     START["要暴露一项能力"] --> Q1{"能力的消费时机<br/>由谁决定？"}
     Q1 -->|"模型在推理中<br/>自主决定"| Q2{"有副作用吗？<br/>（写库/外呼/删除）"}
@@ -110,6 +112,7 @@ flowchart TD
 自动装配链（jar 内类清单实证）值得画成一张心智地图：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     subgraph 自动装配["spring-ai-autoconfigure-mcp-server-common"]
         A1["McpServerAutoConfiguration<br/>构建 McpSyncServer / McpAsyncServer Bean"]
@@ -494,6 +497,7 @@ sequenceDiagram
 一个工具进入 `tools/list`，应该像一次小型上线，而不是加个方法就完事。准入卡口三层：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     IN["工具注册请求<br/>（代码评审 MR / 动态注册 API）"] --> C1{"命名规范校验<br/>域_能力_动作 + 前缀白名单"}
     C1 -->|"不合规"| X1["拒绝注册<br/>回规范修订"]
@@ -659,6 +663,7 @@ public class McpAuthWebFilter implements WebFilter, Ordered {
 单个 Server 的治理到位后，企业马上会遇到下一层问题：工具散在十几个 Server 上，客户端要配十几个连接、鉴权策略各搞一套、审计日志四处散落。**网关化**的答案是把"接入"与"供给"分离——这与本体系反复强调的管控分离（Control Plane 管"谁能用什么"，Data Plane 管"工具怎么执行"）是同一思想的工具域投影（[教程 11-企业级架构主干/00-管控分离架构]）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph 客户端层["客户端层（任意 MCP Host）"]
         AG1["研发 Agent"]

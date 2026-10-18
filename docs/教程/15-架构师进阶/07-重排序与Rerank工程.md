@@ -183,6 +183,7 @@ hits.forEach(d -> System.out.println(d.getScore() + " | " + d.getText()));   // 
 生产管线的核心不是"加一个 rerank 调用"，而是**把降级路径和开关设计进管线**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     Q["用户 Query"] --> E["Embedding 编码<br/>bi-encoder"]
     E --> V["向量库 ANN 检索<br/>SearchRequest topK=50"]

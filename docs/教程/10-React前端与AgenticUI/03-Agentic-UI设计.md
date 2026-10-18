@@ -17,6 +17,7 @@
 | 后端耦合 | 一个流式接口 | 事件协议 + 恢复接口 + 审批接口 + 取消接口 |
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph Round["Agent 单轮执行的 UI 时间线"]
         U["用户消息"] --> TH["思考块<br/>(collapsible)"]
@@ -327,6 +328,7 @@ flowchart TB
 ### 4.1 架构
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     LLM["LLM 结构化输出<br/>(教程 03-WebFlux与响应式编程/03-Sinks详解)"] --> SCHEMA["UI Schema<br/>(受限 DSL，非任意 HTML)"]
     SCHEMA -->|SSE payload| REG["前端组件注册表<br/>type → 组件"]

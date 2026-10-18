@@ -12,6 +12,7 @@
 LLM 知识有限——它只知道训练数据中的内容。在企业场景中，用户问的问题通常涉及**私有数据**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph LLM不知道["LLM 不知道的"]
         U1["公司内部文档（产品手册、政策文件）"]
@@ -52,6 +53,7 @@ RAG 是企业级 Agent 的标配方案——**不修改模型，只在推理时�
 RAG 分为两个阶段：**数据摄入**（离线）和**检索增强**（在线）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 数据摄入["数据摄入阶段（离线）"]
         D1["原始文档<br/>PDF/Word/Markdown"] --> D2["文档解析<br/>ETL Pipeline"]
@@ -147,6 +149,7 @@ List<Document> chunks = splitter.apply(documents);
 **注意：`TokenTextSplitter` 并没有「重叠」参数**——`withMinChunkSizeChars(100)` 表示 chunk 内段落最小字符数，不是相邻块的重叠窗口。重叠是分块领域的通用策略（下图为通用示意），Spring AI 内置的 `TokenTextSplitter` 不提供；若业务确需重叠切分，需要自定义 `DocumentTransformer`。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 无重叠["❌ 无重叠——可能切断语义"]
         C1["块1: ...虚拟线程是 Java 21"]
@@ -202,6 +205,7 @@ List<float[]> vectors = embeddingModel.embed(List.of(
 **Embedding 的原理**：语义相近的文本，在向量空间中距离也近。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     V1["'Java 虚拟线程' → [0.12, 0.85, ...]"]
     V2["'Virtual Thread' → [0.11, 0.83, ...]"]

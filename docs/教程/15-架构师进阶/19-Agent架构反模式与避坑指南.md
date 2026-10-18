@@ -157,6 +157,7 @@ public class AgentRouter {
 多 Agent 协作的架构示意：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     USER["用户输入"] --> ROUTER["Router Agent<br/>意图分类"]
     ROUTER -->|"客服"| CS["CustomerServiceAgent<br/>工具：知识库/工单/退款"]
@@ -302,6 +303,7 @@ public class PromptRepository {
 Prompt 外部化的管理流程：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     PM["产品经理<br/>编写 Prompt"] --> REVIEW["评审"]
     REVIEW --> DB["Prompt 数据库<br/>（版本化存储）"]
@@ -432,6 +434,7 @@ public class BudgetedAgent {
 三层预算防护的协作关系：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["Agent 循环开始"] --> CHECK1{"轮次 < MAX?"}
     CHECK1 -->|"否"| STOP1["终止：<br/>轮次超限"]
@@ -522,6 +525,7 @@ public class ResilientAgent {
 多模型降级链架构：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     REQ["用户请求"] --> ROUTER["ModelRouter<br/>任务类型分类"]
     ROUTER --> PRIMARY["Primary<br/>GPT-4o<br/>（高质量）"]
@@ -738,6 +742,7 @@ public class ManagedContextAgent {
 上下文窗口管理的分层策略：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 上下文窗口分配["上下文窗口 Token 预算分配（以 8K 为例）"]
         SYS["System Prompt<br/>~500 Token<br/>角色定义 + 安全规则"]
@@ -847,6 +852,7 @@ public class EvalDrivenAgent {
 评估闭环的完整流程：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 评估闭环["评估驱动的迭代闭环"]
         B1["构建评估集<br/>100+ 标注 case"] --> B2["定义指标<br/>准确率/完整性/格式"]
@@ -974,6 +980,7 @@ public class InputValidator {
 三道防线的纵深防御架构：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     INPUT["用户输入"] --> DEF1["第一道防线<br/>输入验证<br/>正则拦截 + 语义检测"]
     DEF1 -->|"安全"| DEF2["第二道防线<br/>System Prompt 安全边界<br/>角色约束 + 规则注入"]
@@ -1070,6 +1077,7 @@ public class PersistentAgent {
 持久化存储的分层设计：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 存储分层["Agent 状态存储分层"]
         L1["L1：Redis<br/>热数据<br/>当前活跃会话<br/>TTL 24h"]
@@ -1307,6 +1315,7 @@ public class ObservableAgent {
 全链路可观测的指标体系：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 可观测三支柱["Agent 可观测性三支柱"]
         subgraph Metrics["Metrics（指标）"]
@@ -1440,6 +1449,7 @@ public class CostAwareAgent {
 成本治理的闭环流程：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     REQ["用户请求"] --> BUDGET_CHECK{"预算检查"}
     BUDGET_CHECK -->|"有余额"| CALL["调用 LLM"]
@@ -1466,6 +1476,7 @@ graph TB
 反模式不是孤立存在的——一个反模式往往引发连锁反应，形成"反模式雪崩"。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     AP1["无超时无预算"] --> AP2["死循环烧钱"]
     AP3["工具无幂等"] --> AP4["崩溃恢复时数据错误"]
@@ -1519,6 +1530,7 @@ graph TB
 在 Agent 项目启动时，将反模式检查纳入架构评审的必选环节：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 设计阶段["设计阶段"]
         D1["架构评审"]
@@ -1653,6 +1665,7 @@ public class ArchitectureHealthChecker {
 本篇是整个 Agent 教程体系的收官篇。让我们回顾一下从 [00-Agent核心概念](../00-Agent基础与核心/00-Agent核心概念.md) 到这里的完整旅程：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 基础篇["基础篇（00-05）"]
         B1["Agent 核心概念"]

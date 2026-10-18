@@ -14,6 +14,7 @@
 [00 篇] 已给概念，这里按"调优视角"重排三件套：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph MEM["显存账本（单卡 80GB 例）"]
         M1["模型权重<br/>（7B-FP16 ≈14GB / 70B-FP16 ≈140GB→需多卡或量化）"]
@@ -89,6 +90,7 @@ graph TB
 方法直接复用 [教程 15-架构师进阶/10-自我反思与Agent评估] 的金标准问题集与回归门禁——量化版和 FP16 基线跑**同一份题、同一套采样参数**，只变量化这一个变量：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     A["金标准问题集<br/>（FP16 基线成绩已在册）"] --> B["量化版同集重跑<br/>（同 GPU/同 vLLM 版本/同采样参数，只变量化）"]
     B --> C{"三项指标逐一对照：<br/>① JSON 合法率（解析+schema 校验）<br/>② 工具调用成功率（函数名+参数枚举命中）<br/>③ 业务任务分（Evaluator 打分）"}
@@ -134,6 +136,7 @@ flowchart TB
 两个必答题：**prefill 也占资源**（输入长的 RAG 场景把 T_in 一并压测，别只测输出）；**解码长度分布**决定吞吐（长输出稀释并发能力——用真实轨迹回放压测，[教程 16-评估与可观测生态/02] 的数据集兼当压测语料）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     REQ["需求输入：峰值并发 C<br/>+ 单流速度要求"] --> T1["吞吐口径 N₁<br/>= C×速度 ÷ 单卡吞吐 × 1.5"]
     REQ --> T2["并发口径 N₂<br/>= C ÷ 单卡 max-num-seqs"]

@@ -14,6 +14,7 @@
 - **Teammates（队友）**：领导者创建的从属 Agent，通过**邮箱**与领导通信。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     U["用户"] --> L["Team Lead 协调者"]
     L -->|创建并分配任务| T1["队友 A"]

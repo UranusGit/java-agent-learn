@@ -12,6 +12,7 @@
 ### 1.1 线程模型对比
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph MVC["Spring MVC（一请求一线程）"]
         R1["Request 1"] --> T1["Tomcat Thread #1<br/>（阻塞 30s 等 LLM）"]
@@ -50,6 +51,7 @@ graph TB
 ### 2.1 LLM 场景的三个特征
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     F1["特征 1：长耗时<br/>单次 10-30s"] --> IMPACT1["阻塞线程 = 资源浪费"]
     F2["特征 2：流式<br/>Token-by-Token"] --> IMPACT2["需要持续推送"]
@@ -98,6 +100,7 @@ public Flux<String> chat(@RequestParam String q) {
 ### 3.1 学习成本陡峭
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 学习曲线["学习曲线对比"]
         MVC_L["MVC：平缓<br/>1. 写 Controller<br/>2. 注入 Service<br/>3. 返回 String"]
@@ -164,6 +167,7 @@ BlockHound.install();
 并非所有场景都适合 WebFlux。以下场景 MVC 更优：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["选型"] --> Q1{"LLM 调用是否为流式？"}
     Q1 -->|"否，一次性返回"| Q2{"并发量级？"}
@@ -203,6 +207,7 @@ spring.threads.virtual.enabled=true
 对照键（第 0 篇提过）：`spring.main.web-application-type`（枚举 `SERVLET`/`REACTIVE`/`NONE`，`org.springframework.boot.WebApplicationType` javap 实证）——两个 starter 共存时用它强制响应式容器。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph VT_MODEL["MVC + 虚拟线程"]
         R1["Request 1"] --> VT1["Virtual Thread<br/>（挂起时不占载体线程）"]
@@ -233,6 +238,7 @@ graph LR
 在真实企业项目中，最常见的是**混合架构**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Edge["接入层"]
         SSE["SSE 端点<br/>WebFlux（流式 LLM）"]
@@ -312,6 +318,7 @@ public class HybridController {
 ## 7. 决策框架总结
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     Q1{"项目类型？"}
     Q1 -->|"全新 Agent 项目"| Q2{"是否需要 SSE 流式？"}

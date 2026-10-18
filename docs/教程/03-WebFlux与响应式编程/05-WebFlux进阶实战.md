@@ -10,6 +10,7 @@
 MVC 里你一定写过这种代码：拦截器把 traceId 塞进 `ThreadLocal`，后续任意层直接取。WebFlux 里这套**必然失效**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TD
     subgraph MVC["MVC：一线程一请求"]
         M1["请求开始<br/>ThreadLocal.set(traceId)"] --> M2["业务全在同一线程"]
@@ -70,6 +71,7 @@ Flux.just("data")
 **关键反直觉点：Context 是从下游往上游传播的**（订阅信号从下往上走，Context 搭便车），所以 `contextWrite` 写在代码"下面"（靠近订阅端），代码"上面"（靠近数据源）的 `deferContextual` 反而读得到：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph BT
     A["数据源 Flux.just(data)"] -->|"上游能读到 traceId ✓"| B["deferContextual(ctx.get)"]
     B --> C["contextWrite(traceId)"]

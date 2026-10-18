@@ -237,6 +237,7 @@ stateDiagram-v2
 把六步法折叠成一张可执行的决策树——从症状入口开始，每个分叉点都是一个信号体检动作，每条出路都是一个环节的病因池：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["症状受理<br/>拿到具体样本与症状域"] --> B{"四大症状域判定"}
 

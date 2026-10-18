@@ -336,6 +336,7 @@ Mono<String> merged = Mono.zip(summary, profile)
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 同步聚合["MVC：串行，耗时 = 500+300"]
         A1["调下游A 500ms"] --> A2["调下游B 300ms"] --> A3["合并返回"]

@@ -29,6 +29,7 @@
 同一个 `64f8a1c2b9d04e7a` 就是**这次请求的全链路身份证**。`grep 64f8a1c2` 一下，HTTP 入口、ChatClient、LLM 调用、工具执行——全部召回。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     A["没有 traceId<br/>日志是散沙"] -->|"加两个依赖"| B["有 traceId<br/>日志按链路分组"]
     B --> C["grep traceId<br/>一次召回全链路日志"]

@@ -46,6 +46,7 @@ flowchart LR
 ### 核心引擎的一句话架构
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     subgraph 写["写侧 (唯一入口)"]
         A["Session.append(type, data)<br/>seq 单调 + JSON 校验 + deepFreeze"]
@@ -120,6 +121,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 `deriveMessages()`（`session/src/index.ts:726`）按纯函数 `deriveEventMessage`（`surface.ts:83`）逐节点投影：`user/message` → 原样 user 消息；`assistant/message` → 空 content 跳过（仅承载 max-tokens usage）；`tool/result` → user 消息带 `tool-result` block；其余（`turn/*`、`step/*`、`assistant/chunk`、log-only）→ `null`。投影有缓存：每个 surface node 只投影一次，`replaceGeneration` 变化才重建。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     L["日志 seq 流<br/>turn/start, user/message,<br/>assistant/chunk*, assistant/message,<br/>tool/call, tool/result, ..."] --> SM["SurfaceManager 增量 fold"]
     SM --> S1["append: 尾插新节点"]
@@ -162,6 +164,7 @@ flowchart TD
 7. **complete section 在 waterfall 之后恢复为唯一 section**——listener 无法增改 complete 作用域的 prompt。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["assemble(scope)"] --> B["变量: 全局 + scope-chain"]
     A --> C["section/context: 全局 + shadow"]
@@ -188,6 +191,7 @@ flowchart TD
 `ToolRuntime.execute`（`:1342`）的完整管线：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["createExecution<br/>参数物化/冻结/分配token/捕获finalizeContent"] --> B{"caller 已取消?"}
     B -- 是 --> C["ABORTED_BEFORE_DISPATCH"]

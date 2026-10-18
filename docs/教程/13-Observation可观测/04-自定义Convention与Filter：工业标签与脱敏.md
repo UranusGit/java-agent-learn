@@ -135,6 +135,7 @@ public class ObsFilterConfig {
 ## 4.4 组件协作全景（本关后你的观测管线）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 埋点["Spring AI 埋点"]
         M["ChatModelObservation"]
@@ -153,6 +154,7 @@ graph LR
 ## 4.5 什么时候自定义——决策地图（本系列的进阶总纲之一）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     N{"想改什么？"} -->|名字/标签| C["Convention<br/>继承 Default* 只覆写增量"]
     N -->|Context 内容| F["Filter<br/>stop前最后加工"]

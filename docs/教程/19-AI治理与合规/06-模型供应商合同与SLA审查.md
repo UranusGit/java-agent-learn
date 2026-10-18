@@ -18,6 +18,7 @@
 一个典型的事故链，把三个角色串在同一份合同上：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph 合同层["合同层（签署时固化）"]
         T1["SLA 条款<br/>可用性怎么算、赔多少"]
@@ -84,6 +85,7 @@ flowchart LR
 你的 Agent 链路里可能串着多个供应商（主模型、备模型、Embedding、向量库、工具服务），对外承诺不是拍脑袋定的，而是**逐层扣除预算**推导出来的：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph 供应商层["供应商 SLA 层（合同白纸黑字）"]
         S1["主模型供应商<br/>月可用性 99.9%"]
@@ -136,6 +138,7 @@ flowchart TB
 拿到供应商合同模板后，按下面的决策路径逐条过审：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     START["合同模板到手"] --> R1{"可用性/不可用<br/>定义是否可测？"}
     R1 -->|"排除项过宽<br/>（维护窗口/降级/429全排除）"| N1["要求收窄：窗口上限<br/>降级与429纳入计量"]

@@ -7,6 +7,7 @@
 先看一张全系列知识如何装进 Java 系统的结构图——左边是 Claude Code 的子系统，右边是 Spring 技术栈的承接点，后面各节按优先级展开：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph CC["Claude Code 子系统"]
         A1["Agent 循环 + 五类终止"]
@@ -175,6 +176,7 @@ public class SystemPromptAssembler {
 七步管线的执行顺序在 Java 里就是一串卫语句——**顺序即安全**，画出来对照实现最不容易写错：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     REQ["工具调用请求"] --> S1{"1a Deny 规则命中？"}
     S1 -->|是| DENY["拒绝（不可覆盖）"]

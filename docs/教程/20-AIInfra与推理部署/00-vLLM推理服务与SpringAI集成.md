@@ -18,6 +18,7 @@ vLLM 是当前事实标准推理引擎（SGLang、TensorRT-LLM 为替代品）�
 ## 2. 部署拓扑：从单卡到 PD 分离
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph j["Java 应用层（Spring AI 2.0）"]
         R["模型路由<br/>(OpenAiChatModel)"]

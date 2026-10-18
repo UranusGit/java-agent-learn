@@ -17,6 +17,7 @@
 本领域回答：**浏览器、CLI、SDK、ACP 各以什么形态接入引擎？** 核心架构是「传输无关的宿主网关 + 多种物理载体」：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     subgraph clients["接入形态"]
         W["React Web UI (client modules)"]

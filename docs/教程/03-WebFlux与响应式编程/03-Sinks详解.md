@@ -43,6 +43,7 @@ webClient.get()...bodyToFlux(String.class);   // 数据来自 I/O
 > **Sinks = 一个你可以随时调方法塞数据的"入口"，同时它把塞进来的数据以 Flux/Mono 形式暴露给任意订阅者。**
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 命令式世界["命令式世界（你的代码）"]
         P1["后台任务线程"]
@@ -274,6 +275,7 @@ public interface Sinks.Many<T> extends Scannable {
 两套发射方式的关系：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TD
     E["emitNext(t, handler)"] -->|"内部循环调用"| T["tryEmitNext(t)"]
     T --> R{"EmitResult"}
@@ -431,6 +433,7 @@ Sinks.Many<String> sinkFor(String sessionId) {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 生产侧["LLM 网关（生产者）"]
         L["stream() token 循环"]

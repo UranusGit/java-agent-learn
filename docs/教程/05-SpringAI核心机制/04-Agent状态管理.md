@@ -13,6 +13,7 @@
 ### 1.1 无状态 Agent 的问题
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 无状态Agent["❌ 无状态 Agent"]
         U1["用户：帮我查一下 ORD-001"] --> A1["Agent：查询中..."]
@@ -39,6 +40,7 @@ graph TB
 Agent 的状态不仅仅是"对话历史"。完整的 Agent 状态包含三个层次：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 状态层次["Agent 状态的三个层次"]
         L1["会话状态（Session）<br/>会话 ID、用户身份、会话开始时间"]
@@ -324,6 +326,7 @@ Agent 的上下文（Context）是每次 LLM 调用时实际发送的全部信�
 ### 4.1 上下文的组成
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 上下文["每次 LLM 调用的上下文"]
         SM["System Message<br/>Agent 人格 + 用户 Profile"]
@@ -383,6 +386,7 @@ class TokenBudgetAdvisor implements CallAdvisor {
 当对话过长时，直接丢弃旧消息会丢失重要信息。更智能的策略是**压缩摘要**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 压缩前["压缩前：20 条消息（5000 Token）"]
         M1["消息 1-15"]
@@ -485,6 +489,7 @@ Spring AI 2.0 没有提供显式的"状态机"抽象，但通过 `ChatMemory` + 
 ### 5.1 状态管理的三要素
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SpringAI状态管理["Spring AI 状态管理三要素"]
         CID["CONVERSATION_ID<br/>会话唯一标识<br/>驱动状态隔离"]
@@ -591,6 +596,7 @@ public class AgentController {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 并发会话["多用户并发会话隔离"]
         UA["用户 A<br/>conversationId: user-A"] 
@@ -743,6 +749,7 @@ public class UserContextStreamAdvisor implements StreamAdvisor {
 Agent 可能执行长时间运行的任务（多步骤、需要等待外部事件）。任务状态需要持久化到外部存储，支持中断恢复。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 长任务状态["长任务状态持久化"]
         direction TB
@@ -896,6 +903,7 @@ public String continueTask(String conversationId, String taskId, String userMess
 两条治理路线（通常叠加使用）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     REQ["同会话并发请求"] --> GATE{"会话级串行化闸门"}
     GATE -->|"方案 A：会话锁<br/>（per-conversation 串行）"| QUEUE["排队执行<br/>后来的等前一个完成"]

@@ -26,6 +26,7 @@ String answer = chatClient.prompt()
 这行代码背后是一个**多层管道**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     ENTRY["chatClient.prompt()"] -->|"装配请求规格"| BUILDER["ChatClientRequest<br/>Builder 模式装配"]
     BUILDER -->|"call() 触发"| ADVISOR_CHAIN["Advisor Chain<br/>前置拦截"]
@@ -346,6 +347,7 @@ private List<ToolResult> executeToolCalls(ChatResponse response) {
 ### 6.1 stream() 的完整链路
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     STREAM["chatClient.prompt().stream()"] --> ADVISOR_S["StreamAdvisorChain"]
     ADVISOR_S --> MODEL_S["chatModel.stream(prompt)"]
@@ -400,6 +402,7 @@ public <T> T entity(Class<T> type) {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     T["目标类型<br/>MyClass.class"] -->|"反射生成"| SCHEMA["JSON Schema<br/>生成"]
     SCHEMA -->|"注入格式指令"| PROMPT["注入 Prompt"]

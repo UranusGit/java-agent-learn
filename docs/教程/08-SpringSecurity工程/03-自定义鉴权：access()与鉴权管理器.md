@@ -76,6 +76,7 @@ public class AuthorizationDecision implements AuthorizationResult {
 **继承关系图**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     AR["AuthorizationResult<br/>（接口）<br/>isGranted()"] --> AD["AuthorizationDecision<br/>（最常用的实现）"]
     AR --> AAD["AuthorityAuthorizationDecision<br/>（带权限信息的实现）"]
@@ -345,6 +346,7 @@ public class Test04 {
 **"或"和"且"是两种完全不同的组合语义**——**先看清它们的差别，再选实现方式**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph OR["anyOf（或）—— 任一条通过即放行"]
         O1["条件一"] --> OD{"任意一个<br/>判 true？"}

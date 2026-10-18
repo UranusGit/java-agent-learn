@@ -126,6 +126,7 @@ sequenceDiagram
 Plan Mode 是 Claude Code 最精妙的设计之一：**通过权限系统（而非提示词）强制分离只读探索阶段和读写执行阶段**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     subgraph PlanMode["Plan Mode 工作流"]
         A["用户请求"] --> B["模型调用 EnterPlanMode 工具<br/>权限切换为 plan（只读）"]

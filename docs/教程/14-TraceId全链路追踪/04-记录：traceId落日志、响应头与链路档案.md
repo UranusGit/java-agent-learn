@@ -228,6 +228,7 @@ grep 64f8... logs/...   # 第三通道：日志同样召回
 **三个通道同一个号**——这就是"记录"的完成态：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     R["一次请求"] --> H["响应头 X-Trace-Id<br/>给用户报障"]
     R --> L["结构化日志<br/>给检索引擎"]

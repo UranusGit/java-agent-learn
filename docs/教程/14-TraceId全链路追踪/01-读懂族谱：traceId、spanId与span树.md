@@ -20,6 +20,7 @@
 `parentId` 为空时表示**根 span**（链路的起点，通常是 HTTP server 收到请求那个 span）。把每个 span 的 `spanId → parentId` 连边，就还原出整棵 span 树：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TD
     S1["span A（根）<br/>spanId=aa11 · parent=null<br/>HTTP POST /chat"] --> S2["span B<br/>spanId=bb22 · parent=aa11<br/>spring.ai.chat.client"]
     S2 --> S3["span C<br/>spanId=cc33 · parent=bb22<br/>spring.ai.chat（LLM）"]
@@ -127,6 +128,7 @@ management:
 一次真实排障的动作序列（工业习惯，后面 07 关微服务版会放大成跨服务排障 SOP）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     A["报警日志一行<br/>含 spanId=dd44"] --> B{"grep traceId<br/>召回全部日志"}
     B -->|"0 条"| C["traceId 为空：<br/>该线程无 span，查埋点缺失"]

@@ -23,6 +23,7 @@
 ## 二、crate 拓扑（分层职责）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph hosts["前端宿主层"]
         TUI["tui"]
@@ -63,6 +64,7 @@ flowchart TB
 `Session::spawn`（`session/mod.rs:466`）的三步：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     FE["前端"] -->|"Op 枚举<br/>有界通道(容量512)"| LOOP["submission_loop<br/>唯一写者"]
     LOOP -->|"Event 枚举<br/>无界通道"| FE
@@ -95,6 +97,7 @@ trait SessionTask {
 用户在模型思考中途补充输入（"改成用 Rust"），harness 怎么办？
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     IN["Op::TurnInput 到达"] --> A{"active_turn 存在?"}
     A -->|"否"| S["start: 创建 ActiveTurn + spawn"]

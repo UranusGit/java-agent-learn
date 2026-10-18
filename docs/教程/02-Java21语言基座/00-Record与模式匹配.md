@@ -112,6 +112,7 @@ public SentimentAnalysis analyze(@RequestParam String text) {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 流程["结构化输出 + Record 的完整流程"]
         S1["1. 定义 Record<br/>SentimentAnalysis"]
@@ -229,6 +230,7 @@ public String describe(Object obj) {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 解构流程["Record 解构模式的工作原理"]
         I["输入对象<br/>AgentDecision"]
@@ -322,6 +324,7 @@ public Mono<String> routeMessage(Message message) {   // Message 是 Spring AI �
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 消息路由["Agent 消息路由 Pattern Switch"]
         IN["Message（Spring AI 消息接口）"]
@@ -508,6 +511,7 @@ public record ChatSession(
 ## 6. 与传统 POJO 的对比
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 对比["Record vs 传统 POJO"]
         direction LR

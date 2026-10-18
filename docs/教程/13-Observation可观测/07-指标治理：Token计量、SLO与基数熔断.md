@@ -8,6 +8,7 @@
 ## 7.1 关键认知：指标的本体是 MeterRegistry，不是 Prometheus
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     H["你的 Handler<br/>meters.counter(...)"] --> M["MeterRegistry<br/>(指标本体：注册/聚合)"]
     M --> A["/actuator/metrics<br/>(本系列用：HTTP直查，零安装)"]
@@ -210,6 +211,7 @@ public class ObsGovernanceConfig {
 ## 7.6 观测数据的四条出口（全系列管线终局图）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     R["ObservationRegistry"] --> C["Console<br/>(00关 TextPublisher)"]
     R --> E["事件流/前端<br/>(03/05关 Collector→SSE)"]

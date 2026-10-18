@@ -40,6 +40,7 @@ HTTP 协议**是无记忆的**——它不会自动知道"这个请求来自刚�
 ### 1.2 三条路，两条都不通
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     Q["怎么让服务器记住我？"] --> A["方案一：每次都传账号密码"]
     Q --> B["方案二：服务器记住（session）"]
@@ -77,6 +78,7 @@ eyJhbGciOiJIUzI1NiJ9 . eyJzdWIiOiIxMDAxIn0 . dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1g
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     T["JWT<br/>（一整串）"] --> H["① 头部 Header<br/>告诉对方：我用了什么签名算法"]
     T --> P["② 载荷 Payload<br/>真正要传的信息<br/>（谁、什么角色、何时过期）"]
@@ -513,6 +515,7 @@ public class JwtIssuer {
 **很多人以为"校验 token"就是"验个签名"。这是错的**——签名正确只是**第一层**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     T["收到 token"] --> L1["第一层：验签<br/>签名对不对？<br/>——证明没被篡改"]
     L1 -->|"不对"| E1["拒绝"]

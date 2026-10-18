@@ -14,6 +14,7 @@
 上一章我们学习了 ReAct——边想边做，逐步探索。但在某些场景下，ReAct 会暴露明显短板：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph ReAct的痛点["ReAct 的四大痛点"]
         P1["❌ 不可预算<br/>LLM 调用次数不确定<br/>无法预估成本"]
@@ -34,6 +35,7 @@ graph TB
 Plan-and-Execute 模式将 Agent 的工作分为两个明确的阶段：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 阶段一["阶段一：Plan（规划）"]
         INPUT["用户任务"] --> PLANNER["Planner（规划者）"]
@@ -66,6 +68,7 @@ graph LR
 ### 2.1 完整架构图
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     USER["用户任务<br/>'生成本季度销售分析报告'"]
 
@@ -108,6 +111,7 @@ graph TB
 ### 2.3 与 ReAct 的架构对比
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph ReAct架构["ReAct：单一循环"]
         R_USER["用户任务"] --> R_AGENT["ChatClient + ToolCallingAdvisor<br/>（一个 Agent 什么都干）"]
@@ -158,6 +162,7 @@ graph LR
 将无依赖的步骤并行执行，大幅缩短总执行时间。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     T["任务：生成销售报告"] --> S1["步骤1: 查Q3销售额"]
     T --> S2["步骤2: 查Q3订单量"]
@@ -179,6 +184,7 @@ graph TB
 将大任务分解为子任务，子任务再分解为更小的子任务。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     ROOT["根任务：分析Q3业绩"] --> A["子任务A: 分析销售"]
     ROOT --> B["子任务B: 分析库存"]
@@ -217,6 +223,7 @@ graph TB
 Plan-and-Execute 在 Spring AI 中没有内置的一行开关——它需要你**组合多个 Spring AI 能力**来实现：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 实现组成["Plan-and-Execute 的 Spring AI 组成"]
         P1["Planner<br/>= 专用 ChatClient<br/>+ 结构化输出（Entity）"]
@@ -545,6 +552,7 @@ graph TB
 ### 5.2 何时选 ReAct
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     R1["✅ ReAct 适合的场景"]
     R2["用户问题千变万化<br/>无法预知步骤"]
@@ -560,6 +568,7 @@ graph TB
 ### 5.3 何时选 Plan-and-Execute
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     P1["✅ Plan-and-Execute 适合的场景"]
     P2["任务步骤可预知<br/>（报表、流水线、部署）"]
@@ -577,6 +586,7 @@ graph TB
 在实际项目中，两种模式可以组合使用——**用 Plan-and-Execute 出全局计划，用 ReAct 执行每个步骤**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     TASK["用户任务"] --> PLAN["Planner 生成步骤清单"]
     PLAN --> LOOP["遍历每个步骤"]

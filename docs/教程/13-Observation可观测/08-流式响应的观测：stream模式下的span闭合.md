@@ -143,6 +143,7 @@ WebFlux 铁律场景：客户端断开 → 上游取消 → Flux 终止。上面
 05 关的 `/observe/stream` 推观测事件，本关的 `/chat/stream` 推内容。前端两条 EventSource 并联：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 服务端
         I["/chat/stream<br/>内容流 delta/done"]

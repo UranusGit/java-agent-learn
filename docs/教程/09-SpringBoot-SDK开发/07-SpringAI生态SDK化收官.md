@@ -85,6 +85,7 @@ public class BizToolsAutoConfiguration {
 ## 4. 三个生态级设计决策（对着 Spring AI 样本抄作业）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph S1["决策1：装配粒度"]
         A1["一个 autoconfigure 模块管一件事<br/>（模型解析/Client/工具/记忆各自独立）"] --> A2["消费者只为他用的能力付启动成本"]

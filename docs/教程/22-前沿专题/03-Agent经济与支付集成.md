@@ -13,6 +13,7 @@
 传统支付有人在环（点击确认的是人）；Agent 支付的三个新变量：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph DIFF["Agent 支付的三个新变量"]
         V1["无人确认：决策链是 LLM 概率输出<br/>→ 错误购买不是 bug 是常态尾部"]

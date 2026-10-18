@@ -14,6 +14,7 @@
 Advisor 是 Spring AI 的**拦截器抽象**——类似于 Servlet Filter 或 Spring AOP Around Advice，但专门为 LLM 调用链设计。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     REQ["ChatClient 请求"] --> A["Advisor 层<br/>（拦截/修改/短路）"]
     A --> M["ChatModel<br/>（调用 LLM）"]
@@ -142,6 +143,7 @@ public abstract class BaseAdvisor implements CallAdvisor, StreamAdvisor {
 ### 3.1 数据结构
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Chain["AdvisorChain 执行链"]
         A1["Advisor #1<br/>order=100"] --> A2["Advisor #2<br/>order=200"]
@@ -436,6 +438,7 @@ public class ModelRoutingAdvisor implements CallAdvisor, StreamAdvisor {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     REQ["请求进入"] --> ROUTE{"模型路由 Advisor"}
     ROUTE -->|"长上下文"| CLAUDE["Claude"]

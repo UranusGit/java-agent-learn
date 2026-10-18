@@ -26,6 +26,7 @@
 **Kafka 是一个分布式、分区、多副本的提交日志**——不是"消息队列"。它本质上是把"磁盘上的追加写日志"这个最廉价的写模型，通过网络暴露成流式读写服务。理解了"日志"二字，后面所有设计（顺序写、分区、位移、压实、ISR）都会变得自然。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph LOG["提交日志视角：每个分区 = 一条只追加的日志"]
         W["写入端<br/>Producer 只追加写活跃段"] --> P0
@@ -48,6 +49,7 @@ graph TB
 ### 2.1 逻辑层：Topic / Partition / Offset / Record
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     T["Topic: agent.session.events<br/>（逻辑上的事件类别）"]
     T --> P0["Partition 0<br/>offset: 0 1 2 3 4 ..."]
@@ -74,6 +76,7 @@ graph TB
 ### 2.2 物理层：Broker / Replica / ISR / Controller
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph KRAFT["KRaft 元数据仲裁（3 控制器，无 ZooKeeper）"]
         C1["Controller 1<br/>（Leader）"]

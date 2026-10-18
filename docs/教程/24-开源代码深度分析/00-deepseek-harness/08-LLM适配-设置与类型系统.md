@@ -18,6 +18,7 @@
 本领域回答三个问题：**模型怎么接进来？配置怎么管？类型系统如何支撑跨进程调用？**
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     subgraph seam["ctx.llm 适配器缝"]
         LLM["LlmRuntime<br/>适配器注册表 + stream 面"]
@@ -146,6 +147,7 @@ sequenceDiagram
 `ctx.tokenMeter.measure(session, requestHeader?)`（`src/index.ts:116`）：把 session 折叠到当前 durable tail，输出 `TokenMeasurement`（深冻结克隆）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["measure(session)"] --> B["_sync: WeakMap 每会话独立 ReplayState<br/>monotonic 消费事件"]
     B --> C["折叠 request/header → canonicalHeader"]
@@ -173,6 +175,7 @@ flowchart TD
 `ctx.settings`（`SettingsProvider`，`index.ts:350`）——一个用户文档按命名空间分节，每命名空间按「schema 默认 → 组合 base → 用户节」三层解析（`resolve`：`schema(mergeLayers(base, section))`）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["schema 默认值"] --> M["mergeLayers: 普通对象递归合并<br/>数组整体替换 / undefined 键剥离"]
     B["组合 base (插件声明)"] --> M

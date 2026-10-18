@@ -11,6 +11,7 @@
 LLM 足够聪明，但还不够**可靠**——它可能产生幻觉、误解上下文、或在边界条件下做出意外决策。对于不可逆或高风险的操作，Agent 不应拥有完全自主权。这在治理规范中也有明确对应：NIST AI RMF 把"人监督、人干预、人负责"（Govern/Map/Measure/Manage 四职能中的监督控制项）列为人机协作系统的核心要求（来源：[NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)），ISO/IEC 42001 的 AI 管理体系同样要求高风险决策保留人工批准记录（来源：[ISO/IEC 42001](https://www.iso.org/standard/81230.html)）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 风险分级["Agent 操作风险三级模型"]
         L1["低风险（可逆）<br/>查询数据、发送通知<br/>→ 全自动"]
@@ -273,6 +274,7 @@ HITL 事前审批需要在**"工具意图已定、尚未执行"**的那条缝隙
 关键在于工具执行循环的位置（Spring AI 2.0.0 起 `internalToolExecutionEnabled` 开关已移除，工具执行循环改由 ChatClient **自动注册的 ToolCallingAdvisor** 承载）：这个 Advisor 在内部收到 LLM 的工具调用响应后，把工具调用交给 ToolCallingManager 执行、把工具结果回喂给 LLM、循环往复，直到 LLM 产出不含工具调用的最终内容，才把最终的 ChatResponse 继续沿 Advisor 链向外返回。对链上其他 Advisor 来说，**自己的洋葱仍然包在"模型+工具执行循环"这整个更大的洋葱外面**——等 Advisor 看到 response 时，危险工具早就执行完了：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 应用侧["应用侧：Advisor 链的可见范围"]
         CC["ChatClient"] --> ADV["CallAdvisor / StreamAdvisor 链<br/>adviseCall / adviseStream 包住整次调用"]
@@ -776,6 +778,7 @@ public class ApprovalController {
 PENDING 工单超时不应该直接作废，而是先**逐级上移审批级别**（状态保持 PENDING，`requiredLevel` 与 `expiresAt` 变化），到顶仍无人处理才 EXPIRED：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 升级链["审批超时升级链（状态保持 PENDING，级别逐级上移）"]
         P["主管审批<br/>30 分钟"] --> C1{"按时批了？"}

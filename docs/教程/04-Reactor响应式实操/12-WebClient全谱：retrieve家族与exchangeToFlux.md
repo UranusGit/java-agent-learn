@@ -39,6 +39,7 @@ String body = WebClient.create()            // ① 造客户端（可 builder �
 两条门族的分流路径画出来（retrieve 的"自动抛错"与 exchange 的"手动分流"一眼对照）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     REQ["请求发出"] --> RET["retrieve()"]
     RET --> ST{"状态码?"}

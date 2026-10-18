@@ -42,6 +42,7 @@ Ollama 把「跑一个开源大模型」压缩成了两行命令：`ollama pull`
 选型决策的全貌如下：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     S["模型供应选型"] --> J1{"数据能否出域?"}
     J1 -->|"不能出域"| J2{"并发与延迟有SLA?"}
@@ -153,6 +154,7 @@ Ollama 模型库的量化基于 GGUF 格式，命名规则 `q{位数}{变体}`�
 本地开发环境的整体拓扑如下：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph app["应用层（Spring Boot 4.1 + WebFlux）"]
         CC["ChatClient / ChatModel<br/>(spring-ai-starter-model-openai)"]
@@ -354,6 +356,7 @@ Java 侧注入的仍是统一的 `EmbeddingModel` 接口（`embed(String)`、`em
 工具调用（Function Calling）链路上，Spring AI 侧的能力——`@Tool` 注解生成 Schema（`org.springframework.ai.tool.annotation.Tool`）、`ToolCallingAdvisor` 驱动循环、`ToolCallingManager` 执行工具——全部在**客户端**完成，与模型在哪无关（基线 §6/§20 实证）。真正的变数在模型的函数调用能力上，需要建立一个「三层能力栈」的心智模型：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     A["Spring AI 客户端<br/>@Tool Schema 注入 + 工具循环"] --> B["Ollama 运行时<br/>tools 字段透传 + 聊天模板渲染"]
     B --> C["模型权重<br/>函数调用训练水平（真正的天花板）"]

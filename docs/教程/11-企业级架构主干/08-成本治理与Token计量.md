@@ -11,6 +11,7 @@
 LLM 的计费单位是 Token。与传统应用不同，Agent 的每次交互都直接产生成本——而且成本与对话质量、上下文长度、工具调用次数**高度相关**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 成本失控路径["Agent 成本失控的三条路径"]
         P1["对话轮数增长<br/>用户越多 → 调用越多"] --> COST["费用飙升"]
@@ -40,6 +41,7 @@ graph TB
 Spring AI 2.0 遵循 OpenTelemetry GenAI 语义规范，自动暴露 `gen_ai.client.token.usage` 指标。该指标通过 Micrometer 集成，自动注入到 Actuator 的 `/actuator/metrics` 端点。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 指标体系["gen_ai.client.token.usage 指标维度"]
         M["Meter: gen_ai.client.token.usage"]
@@ -175,6 +177,7 @@ public class StreamingTokenMeter {
 ### 3.1 成本归因流程
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 归因链["成本归因全链路"]
         R["LLM 请求<br/>tenantId/userId/conversationId"] --> A["TokenMeteringAdvisor<br/>拦截并记录"]
@@ -364,6 +367,7 @@ public class CostReportService {
 ### 4.1 告警机制
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 告警层级["预算告警三级机制"]
         L1["50% 预算<br/>INFO 日志<br/>不通知用户"] --> S1["运维仪表盘显示"]
@@ -432,6 +436,7 @@ public class BudgetGuardAdvisor implements CallAdvisor {
 ### 4.3 优雅降级
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 降级策略["Token 超限时的优雅降级"]
         Q["用户请求"] --> C{"预算检查"}
@@ -480,6 +485,7 @@ public class GracefulDegradationService {
 同一个 Agent 不需要每次都用最强模型。简单任务（寒暄、FAQ）用小模型就足够，复杂任务（多步推理、代码生成）才需要大模型。合理路由能降低 50%-70% 的成本。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 模型路由["按任务复杂度路由模型"]
         Q["用户请求"] --> CLS["意图分类<br/>（小模型快速分类）"]
@@ -514,6 +520,7 @@ graph LR
 ### 6.1 优化方向
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 优化方向["Token 效率四大优化方向"]
         O1["Prompt 压缩<br/>精简 System Message<br/>移除冗余示例"] --> R1["输入 Token -30%"]
@@ -591,6 +598,7 @@ OrderAnalysis concise = client.prompt()
 ### 7.1 关键监控指标
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 成本仪表盘["成本治理仪表盘核心指标"]
         C1["实时指标"]

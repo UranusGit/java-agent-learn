@@ -5,6 +5,7 @@
 ## 一、系统全景：七个模块与三家出处
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph ENTRY["接入层"]
         GW["SSE/WS 网关<br/>协议投影"]
@@ -194,6 +195,7 @@ public interface SubagentProvider {
 ## 八、实施顺序与总体验证
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     V1["V1 骨架期<br/>会话内核 + 工具基座 + JSONL<br/>（codex 主导）"] --> V2["V2 治理期<br/>七步权限 + 审批缓存 + 五层上下文 + Steering<br/>（claude-code + codex 独门）"]
     V2 --> V3["V3 平台期<br/>缝化 + 事件溯源 + 多Agent + 灰度<br/>（dsh 主导）"]

@@ -26,6 +26,7 @@
 看起来简单，但**实现上的难点不在"怎么加过滤条件"，而在"怎么保证一处都不漏"**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph TA["租户 A 的请求"]
         RA["token 里带 tenantId = A"] --> FA["进入你的系统"]
@@ -120,6 +121,7 @@ if (tenantId == null) {
 **为什么是灾难？**
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     N["token 里没有 tenantId"] --> Q{"怎么办？"}
     Q -->|"❌ 给默认值<br/>（如 &quot;default&quot;、租户 1）"| E1["所有没带租户的请求<br/>都落到同一个租户"]

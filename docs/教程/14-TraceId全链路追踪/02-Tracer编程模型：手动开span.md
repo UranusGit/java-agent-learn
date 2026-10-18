@@ -182,6 +182,7 @@ executorService.submit(() -> {
 ## 2.6 该不该手动开 span：决策指南
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     Q{"想观测的代码段"} --> A{"已有自动观测点覆盖？<br/>HTTP/ChatClient/ChatModel/Tool"}
     A -->|"是"| R["不要手动开<br/>用 Convention 加 tag（教程 13-Observation可观测/04-自定义Convention与Filter）"]

@@ -36,6 +36,7 @@
 ## 3. 校准：让裁判分数变成指标
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     CAL["校准集：N≥100 条<br/>（分层抽样自生产流量）"]
     HU["人工标注<br/>（双人独立+仲裁）"]
@@ -129,6 +130,7 @@ EvaluationResponse verdict = evaluator.evaluate(
 ## 6. 裁判服务化：Java 管道
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     Q[("评估任务队列<br/>（Kafka: eval.jobs）")]
     W["裁判 Worker（消费组）<br/>逐条/成对构造 JudgePrompt"]

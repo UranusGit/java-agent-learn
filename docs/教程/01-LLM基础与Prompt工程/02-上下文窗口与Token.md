@@ -14,6 +14,7 @@
 LLM 处理文本的基本单位不是"词"（word），也不是"字符"（character），而是 **Token**。Token 是 LLM 分词器（Tokenizer）定义的文本片段：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Token化["Token 分词示例"]
         I["输入文本：<br/>Hello, I love Spring AI!"]
@@ -76,6 +77,7 @@ System.out.printf("Input: %d, Output: %d, Total: %d%n",
 上下文窗口是 LLM 单次推理能处理的**最大 Token 数**——包括输入（Prompt + 对话历史 + 检索结果）和输出（生成内容）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph CW["上下文窗口的结构"]
         direction TB
@@ -121,6 +123,7 @@ spring:
 ### 2.3 上下文窗口的影响
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 影响["上下文窗口大小的影响"]
         direction LR
@@ -297,6 +300,7 @@ public class SelectiveMemoryManager {
 研究表明，LLM 在处理长上下文时，对**中间部分**的注意力较弱——开头和结尾的信息更容易被"记住"：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph LIM["Lost in the Middle 效应"]
         D["10 篇检索文档"]
@@ -371,6 +375,7 @@ public class LostInMiddleMitigator {
 ### 6.2 降低成本的策略
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 降本["Token 成本优化策略"]
         direction TB

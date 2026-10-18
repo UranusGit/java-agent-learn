@@ -21,6 +21,7 @@
 | 向量检索 | spring-ai-vector-store | `VectorStoreObservationContext` | 检索维度、TopK、命中文档数 |
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 一次Agent请求["一次 Agent 请求的隐藏观测点"]
         H["HTTP 入口<br/>http.server.requests"] --> CC["ChatClient 观测"]
@@ -83,6 +84,7 @@ sequenceDiagram
 先看工具调用路径上四类观测点的**创建与闭合时序**（这是理解"能拿到什么"的前提——start 时只有请求侧信息，响应侧信息在 stop 前才被塞进 Context）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph Context生命周期["Observation.Context 生命周期（外层观测后闭合）"]
         A["start：创建 Context<br/>只有请求侧信息"] --> B["执行：框架向 Context<br/>set 响应侧信息"] --> C["stop：Handler 收到<br/>信息最全的时刻"]

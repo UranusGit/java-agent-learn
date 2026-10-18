@@ -18,6 +18,7 @@ Spring AI 是 Spring 官方的 AI 应用开发框架。它的目标用一句话�
 ### 1.1 核心能力一览
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SpringAI["Spring AI 2.0 核心能力"]
         CC["ChatClient<br/>流畅 API"]
@@ -240,6 +241,7 @@ curl -N "http://localhost:8080/chat/stream?message=什么是依赖注入"
 ### 3.1 分层架构
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 应用层["应用层（你的代码）"]
         APP["Controller / Service"]
@@ -400,6 +402,7 @@ ChatClient client = ChatClient.builder(chatModel)
 Spring AI 2.0 基于 Micrometer 提供原生可观测性，不需要额外配置：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     CC["ChatClient<br/>observation"] --> CM["ChatModel<br/>observation"]
     CM --> TO["Tool<br/>observation"]

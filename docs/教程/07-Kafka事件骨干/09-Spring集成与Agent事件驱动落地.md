@@ -244,6 +244,7 @@ auditFlux.subscribe(rec ->
 ## 6. 总装：事件驱动 Agent 平台蓝图
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph CP["控制面（呼应教程 05-SpringAI核心机制/10-MCP协议）"]
         POL["策略/配额/租户配置"]

@@ -8,6 +8,7 @@
 MVC 测试断言"返回值"；WebFlux 要断言的是**随时间展开的信号序列**（next/error/complete 的顺序与时机）、以及**线程行为**（哪段跑在哪个池上）。三类断言对应三层工具：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 测试分层["测试分层"]
         T1["StepVerifier<br/>断言 Mono/Flux 信号序列<br/>（含虚拟时间）"]
@@ -223,6 +224,7 @@ Schedulers.enableMetrics();   // 启动时调用一次：boundedElastic 队列�
 调优决策树：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     S["症状: P99 高"] --> Q1{"上游 LLM 延迟?"}
     Q1 -->|"是"| A1["调出站连接池 §5<br/>+ 模型路由降级"]

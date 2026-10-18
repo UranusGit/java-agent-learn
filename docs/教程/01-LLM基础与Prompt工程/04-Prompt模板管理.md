@@ -12,6 +12,7 @@
 ### 1.1 没有管理的混乱
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph CHAOS["未管理的 Prompt 现状"]
         C1["Controller 里有 3 个 Prompt"]
@@ -31,6 +32,7 @@ graph TB
 ### 1.2 管理后的理想状态
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph MANAGED["Prompt 即代码（Prompt as Code）"]
         REG["Prompt Registry<br/>（中央仓库）"]
@@ -79,6 +81,7 @@ resources/
 ### 3.1 三种版本管理方式
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     VM["版本管理方式"]
     VM --> FILE["文件命名版本<br/>v1.st, v2.st"]
@@ -201,6 +204,7 @@ sequenceDiagram
 ### 4.1 模块的拆分原则
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     FULL["完整 Prompt"] --> SYS["System Prompt<br/>（角色 + 规则）"]
     FULL --> CTX["Context<br/>（背景信息）"]
@@ -307,6 +311,7 @@ attrs.put("performanceReview", "performance".equals(reviewType));
 ### 5.1 架构设计
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     REQ["请求进入"] --> ROUTER["A/B Router"]
     ROUTER -->|"50%"| PA["Prompt A（当前版本）"]
@@ -427,6 +432,7 @@ public class PromptSanitizer {
 ### 7.1 模板审批流程
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     DRAFT["开发者创建草稿"] --> REVIEW["团队 Review"]
     REVIEW --> TEST["测试环境验证"]

@@ -40,6 +40,7 @@ Kafka Streams 是**嵌在你应用进程里的流处理库**——没有独立�
 ## 2. KStream / KTable：两种世界观
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph STREAM["KStream：事实流（每条都是新事实）"]
         S1["sessionId=1 事件A"] --> S2["sessionId=1 事件B"] --> S3["sessionId=2 事件C"]
@@ -62,6 +63,7 @@ graph TB
 ## 3. 任务、状态与弹性
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph TOPO["拓扑：按输入分区切分任务"]
         IN["agent.tool.audit (6 分区)"]

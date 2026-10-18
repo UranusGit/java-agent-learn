@@ -10,6 +10,7 @@
 ## 8.1 全景：span 从产生到可查的四级流水线
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 应用侧
         A["Agent 服务<br/>（span 产生）"] --> B["内存批量缓冲<br/>max-queue-size=2048<br/>max-batch-size=512"]
@@ -144,6 +145,7 @@ Collector 的管道骨架是固定三段——**receivers 接收 → processors 
 - **成本相关指标（usage）不走采样**——指标是预聚合的，不受 trace 采样影响：采样率压到 5%，Token 计量（07 关）与成本归因（09 关）依然全额可用。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     A1["网关"] & A2["编排"] & A3["Agent 执行"] & A4["工具服务"] --> C["OTel Collector"]
     C --> P1{"尾部采样策略"}

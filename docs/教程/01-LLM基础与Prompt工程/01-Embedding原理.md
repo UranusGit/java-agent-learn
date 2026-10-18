@@ -14,6 +14,7 @@
 计算机处理文本的第一步是将文字变成数字。最简单的方式是 One-Hot 编码：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph OneHot["One-Hot 编码（问题很大）"]
         W1["猫 = [1,0,0,0,...,0]"]
@@ -59,6 +60,7 @@ float[] different = embeddingModel.embed("今天天气真好");
 ### 2.1 Word2Vec（2013）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph W2V["Word2Vec：词级别的 Embedding"]
         I["输入：单个词"]
@@ -94,6 +96,7 @@ float[] bankRiver = embeddingModel.embed("I sat by the river bank");
 ### 2.3 现代 Embedding 模型
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 模型对比["主流 Embedding 模型对比"]
         direction LR
@@ -152,6 +155,7 @@ public class CosineSimilarity {
 ```
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 相似度可视化["余弦相似度示例"]
         Q["查询：如何使用 Spring AI"]
@@ -282,6 +286,7 @@ public class QueryOptimizationService {
 ### 6.1 维度选择
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 维度["Embedding 维度选择决策"]
         Q{"检索精度要求？"}
@@ -341,6 +346,7 @@ public EmbeddingModel embeddingModel() {
 当向量数据库中有百万级向量时，计算每个向量的余弦相似度太慢。实际系统使用**近似最近邻（ANN）搜索**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 搜索方式["向量搜索方式对比"]
         subgraph 精确["精确搜索（暴力）"]

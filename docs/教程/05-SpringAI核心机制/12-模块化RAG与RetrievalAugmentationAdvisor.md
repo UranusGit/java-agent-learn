@@ -36,6 +36,7 @@ Spring AI 官方参考文档将这套实现追溯到两篇论文：arXiv:2312.10
 ### 1.3 六大子模块总览
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     Q["用户输入<br/>Query：text + history + context"]
     subgraph PR["Pre-Retrieval 检索前"]
@@ -428,7 +429,7 @@ public interface DocumentRetriever extends Function<Query, List<Document>> {
 }
 ```
 
-接口只要求"Query 进、List&lt;Document&gt; 出"，不限定存储介质。官方实现只有 `VectorStoreDocumentRetriever`，但你可以包装 Elasticsearch、内部检索微服务、数据库全文索引——**这是微服务拆分下"检索服务独立部署"（[教程 11-企业级架构主干]）的天然接缝**。
+接口只要求"Query 进、List⟨Document⟩ 出"，不限定存储介质。官方实现只有 `VectorStoreDocumentRetriever`，但你可以包装 Elasticsearch、内部检索微服务、数据库全文索引——**这是微服务拆分下"检索服务独立部署"（[教程 11-企业级架构主干]）的天然接缝**。
 
 ### 5.2 VectorStoreDocumentRetriever：向量库检索的标准实现
 
@@ -471,6 +472,7 @@ Builder 完整参数（实证签名）与默认值：
 2. **context 里没有** → 回落到 builder 预设的 `filterExpression(Supplier)`。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     Q["Query.context 携带请求级键值"] --> D{"context 中存在<br/>FILTER_EXPRESSION 键？"}
     D -->|"存在，值为 Filter.Expression"| U1["直接作为检索过滤条件"]
@@ -889,11 +891,11 @@ sequenceDiagram
         A->>P: supplyAsync(原始)
         P->>R: retrieve(原始)
     end
-    R-->>J: Map&lt;Query, List&lt;List&lt;Document&gt;&gt;&gt;
+    R-->>J: Map&lt;Query, List&lt;List⟨Document⟩&gt;&gt;
     A->>J: 4) join 合并去重排序
-    J-->>PP: List&lt;Document&gt;
+    J-->>PP: List⟨Document⟩
     A->>PP: 5) 逐个后处理
-    PP-->>A: 截断后的 List&lt;Document&gt;
+    PP-->>A: 截断后的 List⟨Document⟩
     Note over A: context.put(DOCUMENT_CONTEXT, documents)
     A->>G: 6) augment(原始Query, documents)
     G-->>A: 拼装好上下文的增强文本
@@ -1032,6 +1034,7 @@ public class QaController {
 检索的前提是知识已入库。Spring AI 把入库工程抽象为 ETL（Extract-Transform-Load）管道，相关类型分布在 `spring-ai-commons`（核心抽象 + Text/Json reader + splitter + File writer）、`spring-ai-pdf-document-reader`、`spring-ai-markdown-document-reader` 与各向量库 starter 中（本机 jar 均已实证；`spring-ai-tika-document-reader` 本机无 jar，下文不展开其 API）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph SRC["E 读取 Extract"]
         PDF["PagePdfDocumentReader<br/>PDF 技术手册"]

@@ -11,6 +11,7 @@
 `toEntityFlux(DataBuffer.class)`（12 篇你的正解）拿到的是 `Flux<DataBuffer>`——为什么是它而不是 `Flux<String>`？因为**透传的世界里你不知道也不想知道字节是什么意思**：`Flux<String>` 要先按编码解码（SSE 文本还会被按换行切分重组），`Flux<DataBuffer>` 是字节原样——不解析、不重组、首帧即转发。但要用好它，先认出它的指针模型：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph buf["DataBuffer 内存布局（容量 capacity 的三段）"]
         direction LR

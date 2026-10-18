@@ -14,6 +14,7 @@
 Connect 是 Kafka 自带的**数据搬运框架**——把"连接外部系统"这件事从业务代码里抽走，变成配置驱动的连接器：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SOURCES["Source 连接器（外部 → Kafka）"]
         DB[("业务库 MySQL/PG")]
@@ -98,6 +99,7 @@ Debezium 事件结构（PG 例）：`before`（变更前）、`after`（变更�
 **方案**（把 [教程 07-Kafka事件骨干/03-投递语义与事务] §6] Outbox 与 RAG ETL 串成一条流水线）：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph SRC["业务侧（同事务）"]
         APP["文档服务"] --> DB[("业务库<br/>documents 表")]

@@ -145,6 +145,7 @@ public Mono<String> orders() {
 **具体的做法是**：**在 Web 服务器的请求处理管道上插一个"关卡"**——**所有请求都必经这里**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     C["客户端请求"] --> S["★ 安全检查关卡<br/>（Spring Security 在这一层）"]
     S -->|"通过"| B["你的业务代码<br/>（Controller）"]
@@ -476,6 +477,7 @@ public class ApplicationTest26 {
 **有四条路，代价完全不同**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     P["想让接口能访问"] --> Q{"你的目标是什么？"}
     Q -->|"我要用 Security<br/>建真实的安全体系"| B["✅ 解法 B：自定义安全链<br/>（本系列 01-03 篇教这个）"]

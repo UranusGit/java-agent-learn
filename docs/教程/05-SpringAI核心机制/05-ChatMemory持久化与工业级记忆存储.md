@@ -90,6 +90,7 @@ Spring AI 的 `Message` 及其子类（`UserMessage`/`SystemMessage`/`AssistantM
 序列化落库的不是 `Message` 对象，而是**自描述的三元 Map**（`type`/`content`/`metadata`，AssistantMessage 追加 `toolCalls`）；读回时按 `MessageType` 分发到对应 builder 重建。整个流程：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph W["写入路径（Message -> Map -> 落库）"]
         M1["Message 对象<br/>（内存态）"] --> M2["按 getMessageType() 分发"]
@@ -439,6 +440,7 @@ PG 全量真相解决"不丢、可查、可删"，但每轮对话都 `DELETE+INS
 ### 5.1 读写链路全景
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph CALL["调用链（WebFlux）"]
         REQ["用户请求<br/>conversationId"] --> ADV["MessageChatMemoryAdvisor<br/>before: 读记忆注入 prompt"]

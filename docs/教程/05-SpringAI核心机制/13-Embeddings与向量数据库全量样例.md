@@ -14,6 +14,7 @@
 基础篇（[教程 00-Agent基础与核心/05-RAG检索增强生成]）已经讲过「检索-增强-生成」的流程骨架；本文下沉到工程层——每一类 API 给出实证过的全量形态，每个企业样例给出可直接抄进项目的完整代码。向量检索系统有两条独立链路：**写入链路**（文档 → 切分 → 嵌入 → 入库）与**查询链路**（问题 → 嵌入 → 过滤检索 → 喂给 LLM）。两条链路的成本结构与故障模式完全不同，分别治理：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 写入链路["写入链路（离线/准实时）"]
         W1["数据源<br/>（DB/文件/结构化记录)"] --> W2["构建 Document<br/>text + metadata"]
@@ -438,6 +439,7 @@ public class LocalVectorStoreFactory {
 类型安全，适合**程序化拼装**（过滤条件来自代码逻辑而非用户输入）。两种写法最终殊途同归于 `Filter.Expression` AST，再由各 store 的 converter 翻译为原生语法：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 写法一["写法一：Builder 链式（类型安全）"]
         B1["FilterExpressionBuilder<br/>b.eq / b.in / b.and"] --> B2["Filter.Expression AST<br/>(type, left, right)"]

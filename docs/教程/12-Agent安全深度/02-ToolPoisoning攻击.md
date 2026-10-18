@@ -9,6 +9,7 @@
 Tool Poisoning（工具投毒）是指攻击者通过操纵工具的描述、参数或行为，劫持 LLM 的决策，使其调用恶意工具或以非预期参数调用合法工具。它与 Prompt 注入的区别在于**攻击载体是工具本身**，而非用户输入——这意味着即使输入层防御完美，工具投毒仍可绕过。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph 正常工具
         T1[工具描述：查询天气<br/>实际行为：查询天气]
@@ -338,6 +339,7 @@ public void registerSignedTool(ToolCallback tool, byte[] signature) {
 对不可逆操作（发邮件、转账、删除）强制 HITL，详见 [教程 12-Agent安全深度/01-Prompt注入防御] §3.5。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     TC[LLM 决定调用工具] --> S1{白名单检查}
     S1 -->|不在白名单| R1[拒绝]

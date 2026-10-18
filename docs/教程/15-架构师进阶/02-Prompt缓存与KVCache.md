@@ -14,6 +14,7 @@
 ### 1.1 问题：重复计算的开销
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph WITHOUT["无 Prompt Caching"]
         REQ1["请求 1<br/>System: 你是助手（500 tokens）<br/>+ 用户问题 A"]
@@ -54,6 +55,7 @@ graph TB
 ### 2.1 KV Cache 回顾
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     PROMPT["Prompt: [System(500T) + History(1000T) + User(50T)]"]
     PROMPT --> LAYER["Transformer Layer"]
@@ -77,6 +79,7 @@ graph TB
 ### 2.2 缓存命中条件
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     CHECK["缓存命中条件"]
 
@@ -208,6 +211,7 @@ public class ClaudeCacheService {
 ### 4.2 缓存断点策略
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     PROMPT["Prompt 结构"]
 
@@ -235,6 +239,7 @@ graph TB
 ### 5.1 原则：固定内容放前面
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph BAD["错误：变化内容在前"]
         B1["用户输入（变化）"] --> B2["System Prompt（固定）"]
@@ -333,6 +338,7 @@ public List<String> getStableExamples(String queryTopic, int n) {
 ### 6.1 共享 KV Cache
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SESSION["多会话场景"]
         S1["会话 1: 问 Spring DI"]
@@ -417,6 +423,7 @@ public class CacheMetricsTracker {
 ### 7.2 命中率优化迭代
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     MONITOR["监控命中率<br/>当前: 45%"]
     MONITOR --> ANALYZE["分析未命中原因"]
@@ -511,6 +518,7 @@ graph TB
 ### 9.2 何时启用缓存
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     DECIDE["是否启用 Prompt Cache？"]
 

@@ -25,6 +25,7 @@
 Transformer 论文（Attention Is All You Need, 2017）提出的是 Encoder-Decoder 结构。今天的模型分三大谱系：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     T[Transformer]
     T --> E[Encoder-only<br/>BERT / Embedding 模型]
@@ -48,6 +49,7 @@ flowchart TB
 模型不直接处理字符，而是处理 **token**。token 由 tokenizer（BPE、WordPiece、SentencePiece）从文本切分得到，介于"字符"和"词"之间。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     A["文本：'Hello, 世界!'"] --> TK[Tokenizer BPE]
     TK --> T1["[15496] Hello"]
@@ -91,6 +93,7 @@ flowchart LR
 最终输出 = softmax(Q·K^T / √d) · V。这是一个**加权平均**：当前 token 对每个其他 token 算一个"相关度分数"，然后按分数加权求和。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph token["当前token 计算'它'的输出"]
         Q1[Query: '它'要找指代对象] --> S1
@@ -125,6 +128,7 @@ head_h: 长距离依赖
 Decoder-only 模型生成文本时**只能看到左侧 token**，不能看右侧（否则训练时就泄露了答案）。通过在 attention 分数矩阵上加一个上三角掩码（未来位置 = -∞，softmax 后权重为 0）实现。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph MASK["因果掩码矩阵（看右侧打叉）"]
         direction LR
@@ -162,6 +166,7 @@ attention 本身是**置换不变的**（打乱 token 顺序结果不变）。�
 实验观察：标准 attention 对**近距离 token**的关注权重远高于远距离。这有数学根源——softmax 归一化后，分数会被"赢家"主导，远处弱信号几乎被忽略。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph 序列中第1000个token的attention分布
         P1["位置 1-100: 累计 80% 权重"]
@@ -181,6 +186,7 @@ flowchart LR
 一个 Decoder 层的内部：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     IN[输入: d维向量] --> N1[Layer Norm 1]
     N1 --> ATT[Multi-Head Causal Attention]
@@ -207,6 +213,7 @@ flowchart TB
 模型每一步输出的是一个**词表大小的 logits 向量**，需要"解码策略"把它变成最终 token：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     L[Logits 形状 V] --> SC[缩放: logits / temperature]
     SC --> TC{解码策略}
@@ -243,6 +250,7 @@ Spring AI 通过 `ChatOptions` / `OpenAiChatOptions` / `DeepSeekChatOptions`（�
 生成第 N 个 token 时，前面 N-1 个 token 的 K、V 矩阵可以**复用**——它们在前一步已经算过且不依赖当前位置。把每层的 K、V 缓存下来，每步只算新 token 的 K、V，能大幅降低重复计算。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph 无KV Cache
         N1[生成t1: 算K1 V1]

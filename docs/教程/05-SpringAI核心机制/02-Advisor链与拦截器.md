@@ -13,6 +13,7 @@
 ### 1.1 没有 Advisor 的世界
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 没有Advisor["没有 Advisor：逻辑分散"]
         U1["用户输入"] --> PRE["前置逻辑<br/>（手动加记忆、加RAG）"]
@@ -28,6 +29,7 @@ graph LR
 ### 1.2 有 Advisor 的世界
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph Advisor链["有 Advisor：逻辑内聚"]
         U1["用户输入"] --> A1["Advisor 1: 日志"]
@@ -174,6 +176,7 @@ record ChatClientResponse(ChatResponse chatResponse, Map<String, Object> context
 ### 2.3 Advisor 链的执行流程
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["ChatClient.prompt().user(...).call()"]
 
@@ -217,6 +220,7 @@ graph TB
 ### 2.4 洋葱模型图解
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 洋葱模型["Advisor 洋葱模型"]
         OUTER["外层 Advisor（Order=100）<br/>最先拦截请求，最后处理响应"]
@@ -249,6 +253,7 @@ Order 值决定了 Advisor 的执行位置。正确的顺序对功能正确性�
 ### 3.2 Order 设计原则
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 顺序原则["Advisor Order 设计原则"]
         P1["1. 依赖原则<br/>如果 Advisor B 依赖 A 的处理结果<br/>则 A 的 Order < B 的 Order"]
@@ -910,6 +915,7 @@ sequenceDiagram
 ### 7.1 概念映射
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SpringMVC["Spring MVC"]
         F["Filter<br/>Servlet 容器级别<br/>拦截 HTTP 请求"]
@@ -958,6 +964,7 @@ graph TB
 **组合使用**：在实际项目中三者可以共存。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 完整请求链["一个 HTTP 请求到 LLM 的完整链路"]
         direction LR

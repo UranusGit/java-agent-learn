@@ -19,6 +19,7 @@ Computer Use 不是新概念——2024 年 10 月 Anthropic 发布 Claude Comput
 模型收到屏幕截图 → 输出结构化动作（点击坐标、输入文本、按键、滚动）→ 执行环境执行动作 → 再截图 → 循环。这是**视觉-动作闭环**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph agent["Agent 侧"]
         M["多模态 LLM<br/>(视觉理解)"]
@@ -60,6 +61,7 @@ flowchart LR
 生产级浏览器 Agent 的标准架构是「Java 编排层 + Playwright MCP Server（无头浏览器）」：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph cp["Java 侧（Spring AI 2.0）"]
         C["ChatClient + 工具调用"]

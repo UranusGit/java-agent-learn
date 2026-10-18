@@ -24,6 +24,7 @@
 **Agent 系统**把这条链拆成了四段：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     U["用户"] -->|"① 进站"| A["Agent 服务"]
     A -->|"② 出站"| L["LLM 供应商"]
@@ -56,6 +57,7 @@ flowchart LR
 ### 1.2 四条链路的身份方向
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph IN["进站（认证别人的凭证）"]
         I1["① 用户 JWT<br/>你验证它"]
@@ -200,6 +202,7 @@ String prompt = "你是一个助手。调用下游 API 时请带上这个 token:
 **为什么是灾难？** 四个理由：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     T["凭证放进 Prompt"] --> R1["① LLM 供应商能看到它<br/>（你的用户凭证泄露给第三方）"]
     T --> R2["② 可能被写进对话历史<br/>（存库/回放时泄露）"]
@@ -488,6 +491,7 @@ public void customize(Request request) {
 **推荐做法（"预取 + 缓存"）**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     A["① 请求前<br/>（异步）刷新 token<br/>存入内存"] --> B["② 定制器里<br/>（同步）从内存读"]
     B --> C["③ 加进请求头"]
@@ -638,6 +642,7 @@ act = { sub: "agent-A", act: { sub: "agent-B" } }    ← 嵌套
 ### 6.1 一张图收口
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     U["用户"] -->|"① JWT<br/>你验证<br/>（验签+iss+exp+aud）"| A["Agent 服务"]
     A -->|"② API Key<br/>不透明、无 exp<br/>你出示"| L["LLM 供应商"]

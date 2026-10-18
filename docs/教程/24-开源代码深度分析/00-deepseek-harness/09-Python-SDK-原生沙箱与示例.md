@@ -21,6 +21,7 @@ DeepSeek Harness 的主体是 TypeScript monorepo，但它向 Python 生态提�
 这与 Java/Spring AI 侧「把 Agent 引擎作为库内嵌」的形态截然不同——这里是**独立进程 + 协议驱动**的管控分离形态（呼应 [教程 11-企业级架构主干/00-管控分离架构]）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     A["Python 主进程<br/>deepseek_harness SDK"] -->|Popen 拉起| B["Harness 运行时<br/>node exe 子进程"]
     A <-->|"stdio 换行分隔 JSON-RPC"| C["sdk-jsonrpc-server"]
@@ -62,6 +63,7 @@ flowchart LR
 `HarnessClient`（`client.py:37`）是同步 stdio JSON-RPC 客户端，自己 `Popen` 运行时。线程模型：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["HarnessClient 主线程"] --> B["reader 线程<br/>_reader_loop: 逐行读 stdout"]
     A --> C["stderr 线程<br/>保留最近 400 行用于诊断"]
@@ -138,6 +140,7 @@ sequenceDiagram
 Landlock 是 Linux 内核的 **allow-list** 强制访问控制：`--ro` = 读 + 执行（`LL_FS_EXECUTE|LL_FS_READ_FILE|LL_FS_READ_DIR`，`main.c:244`）；`--rw` = 协商 ABI 能授予的全部 fs 访问；**未授予即拒绝**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["landlock-run --ro R1 --rw R2 -- cmd"] --> B["解析 argv (parse)"]
     B --> C["landlock_create_ruleset(NULL,0,VERSION)<br/>探测内核 ABI"]
@@ -180,6 +183,7 @@ landlock-run 的真实消费者是 `packages/sandbox/sandbox-local`：
 | Windows | windows-acl runner（`packages/sandbox/sandbox-windows-acl`） |
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph local["LocalSandboxProvider.confine"]
         L["平台链选择"]

@@ -15,6 +15,7 @@ Model Context Protocol（MCP）是 Anthropic 于 2024 年 11 月开源的一项*
 一句话概括 MCP 的价值：**像 USB-C 统一了接口一样，MCP 统一了 LLM 与外部工具/数据源的连接方式**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 没有MCP["❌ 没有 MCP 的世界"]
         L1["LLM A（OpenAI）"] -->|"专有格式"| T1["工具 1"]
@@ -61,6 +62,7 @@ MCP 也不替代 Spring AI 的 `@Tool` 注解——`@Tool` 是进程内的工具
 MCP 协议定义了三个核心角色，构成一个清晰的分层架构。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Host层["Host 层（宿主应用）"]
         HOST["MCP Host<br/>例如：IDE、AI Agent 应用<br/>管理多个 MCP Client"]
@@ -104,6 +106,7 @@ graph TB
 ### 2.2 MCP Server 暴露的三种能力
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph MCP能力["MCP Server 暴露的能力"]
         TOOLS["Tools（工具）<br/>可执行的函数<br/>例：read_file、query_db"]
@@ -123,6 +126,7 @@ graph LR
 MCP 使用 **JSON-RPC 2.0** 作为消息格式，传输方式随规范版本演进：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 传输方式["MCP 传输方式（2025-06-18 规范）"]
         STDIO["stdio（标准输入输出）<br/>本地子进程，稳定"]
@@ -534,6 +538,7 @@ public class McpServerConfig {
 声明后，Spring AI 为每个 `@Tool` 方法生成 JSON Schema、包装成工具规格，内建 MCP Server 把它们暴露出去——外部 MCP 客户端连接后通过 `tools/list` 自动发现，通过 `tools/call` 调用。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph MCP服务端["Spring AI MCP Server"]
         TOOLS["EnterpriseTools<br/>queryOrder()<br/>searchProducts()"]
@@ -649,6 +654,7 @@ spring:
 ### 6.1 本质区别
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 传统Tool["传统 Tool Calling（@Tool）"]
         direction TB
@@ -685,6 +691,7 @@ graph TB
 ### 6.3 何时用 @Tool，何时用 MCP
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["需要接入工具"] --> Q1{"工具是否需要<br/>被多个不同平台/Agent 复用？"}
     Q1 -->|"是"| MCP["使用 MCP Server"]
@@ -838,6 +845,7 @@ McpServerFeatures.SyncToolSpecification refundQueryTool() {
 MCP Server 是独立进程，可以访问文件系统、网络、数据库。五条安全要点，每条都有具体的攻防对象：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 安全防护["MCP 安全要点"]
         SEC1["1. 最小权限原则<br/>MCP Server 只暴露必要的工具"]

@@ -24,6 +24,7 @@
 **你想换密钥**。但问题来了：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     A["密钥泄露，必须换"] --> B["换掉密钥"]
     B --> C["新签发的 token<br/>用新密钥 ✅"]
@@ -75,6 +76,7 @@ flowchart LR
 `kid`（Key ID）是**放在 JWT 头部**的一个字段。**它不参与签名**，只是告诉校验方"**请用编号为 X 的那把钥匙来验我**"。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     T["token 的头部<br/>{&quot;alg&quot;:&quot;HS256&quot;,<br/> &quot;kid&quot;:&quot;key-2026-10&quot;}"] --> V["校验方"]
     V --> K["密钥集<br/>（可能有多把）"]
@@ -191,6 +193,7 @@ flowchart LR
 **JWKS** = **JSON Web Key Set**——一个**HTTP 端点，返回当前所有公钥**（带 `kid`）。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     S["签发方<br/>（持有私钥）"] -->|"① 暴露"| JWKS["/oauth2/jwks<br/>返回所有公钥"]
     V1["校验方 A"] -->|"② 拉取"| JWKS
@@ -322,6 +325,7 @@ flowchart LR
 **为什么这个位置对？**
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     T["token"] --> D["decoder<br/>验签 + 查 iss/exp/aud"]
     D --> R["★ 吊销检查<br/>（挂在这里最保险）"]
@@ -481,6 +485,7 @@ SECURITY kid loaded: kids=[k2026-10-a, k2026-10-b] count=2
 **IdP 会提供一个 JWKS 端点**，公开它的**公钥**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     U["用户"] -->|"① 登录"| IDP["企业 IdP<br/>(Keycloak/Entra ID)"]
     IDP -->|"② 签发 token"| U

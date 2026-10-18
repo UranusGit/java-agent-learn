@@ -232,6 +232,7 @@ Zustand 的 **selector 订阅**解决了 Context 的"连坐渲染"问题：每�
 ### 3.3 Context vs Zustand 选型决策
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["需要全局共享的状态"] --> B{"更新频率高吗？<br/>(秒级以下)"}
     B -- 是 --> C["重新审视：它真的需要全局吗？<br/>考虑状态下沉到小组件"]
@@ -316,6 +317,7 @@ queryKey: ['quota', tenantId, userId]         // 用户配额
 把前三节整合成一张架构图——这是项目 04（React Agent 控制台）将采用的状态架构：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph Global["① 全局层（Zustand + Context）"]
         STORE["useChatStore<br/>会话列表 / 活跃会话 / 布局"]

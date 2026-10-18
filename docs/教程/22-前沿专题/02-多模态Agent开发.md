@@ -78,6 +78,7 @@ String json = chatClient.prompt(new Prompt(userMessage))
 ## 3. VLM 能力边界：什么该交给它，什么不该
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph STRONG["VLM 强项"]
         S1["开放场景理解<br/>（这图里发生了什么）"]
