@@ -1,4 +1,4 @@
-# 01 React 状态管理
+# React 状态管理
 > **定位**：本文讲透 React 应用的状态管理全景——从 useState 的边界出发，经过 Context、Zustand，到服务端状态，最终落到 Agent 前端的三层状态模型。读者画像：已读完 [教程 10-React前端与AgenticUI/00-React入门与现代前端工程]，能写函数组件与自定义 Hook 的开发者。前置阅读：[教程 10-React前端与AgenticUI/00-React入门与现代前端工程 §3 Hooks]。
 >
 > **为什么状态管理是 Agent 前端的核心难题**：一个 Agent 控制台同时存在——高频流式状态（每秒几十 token）、会话级状态（历史、连接）、全局状态（用户、主题、租户）、服务端状态（会话列表、配额）。不分类管理，必然演变成"全局一个大 store，改一个 token 全页面重渲染"的灾难。这与后端把"控制面/数据面"分离是同构的架构问题（[教程 11-企业级架构主干/00-管控分离架构 §2]）。
@@ -413,4 +413,4 @@ flowchart TB
 4. `staleTime: 30_000` 意味着什么行为？`queryKey` 里放 `tenantId` 是为了解决什么失效粒度问题？
 5. 四类状态各归哪里？哪一类明确不该进 TanStack Query、也不该进 Context/Zustand？
 
-**下一篇**：[26-React与SSE流式UI.md](02-React与SSE流式UI.md) — 把状态模型接到真实的 SSE 流上：fetch + ReadableStream、事件解析、断线重连与 token 批量渲染。
+**下一篇**：[02-React与SSE流式UI.md](02-React与SSE流式UI.md) — 把状态模型接到真实的 SSE 流上：fetch + ReadableStream、事件解析、断线重连与 token 批量渲染。

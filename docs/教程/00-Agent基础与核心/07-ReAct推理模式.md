@@ -1,4 +1,4 @@
-# 07-ReAct 推理模式
+# ReAct 推理模式
 
 > **定位**：讲透 ReAct（Reasoning + Acting）模式——Thought-Action-Observation 循环的完整机制、与传统一问一答的本质区别、在 Spring AI 2.0 中通过 Advisor 链循环实现，以及与 Plan-and-Execute 模式的对比选型。读完这篇，你能让 Agent 在"边想边做"中自主完成复杂任务。
 >

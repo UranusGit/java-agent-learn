@@ -1,10 +1,10 @@
-# 08 模块化 RAG 与 RetrievalAugmentationAdvisor
+# 模块化 RAG 与 RetrievalAugmentationAdvisor
 
 > **定位**：讲透 Spring AI 2.0 `spring-ai-rag` 模块的**模块化 RAG（Modular RAG）**工程体系——Query 数据模型、Pre-Retrieval（QueryTransformer/QueryExpander）、Retrieval（DocumentRetriever）、DocumentJoiner、Post-Retrieval（DocumentPostProcessor）、Generation（QueryAugmenter）六大子模块与 `RetrievalAugmentationAdvisor` 装配器，以及 ETL 管道（DocumentReader → DocumentTransformer → DocumentWriter）从 PDF 到 pgvector 的全量入库样例。所有官网样例补全 import、可直接编译，并升级为企业级写法（多租户隔离、多查询并联、翻译增强、空上下文兜底、幂等入库）。全部 API 均经本地 `spring-ai-rag-2.0.0.jar` 等构件 javap 实证。
 >
 > **读者画像**：已掌握 RAG 概念、会用 `VectorStore.similaritySearch` 手写检索增强问答的中高级 Java 开发者；需要把"胶水代码式 RAG"重构为可配置、可测试、可演进的生产级流水线的架构师。
 >
-> **前置阅读**：[05-RAG检索增强生成](../00-基础与核心/05-RAG检索增强生成.md)（RAG 概念与向量检索原理）、[00-ChatClient企业级全量样例](00-ChatClient企业级全量样例.md)（ChatClient 与 Advisor 基础）、[01-Advisor链与拦截器](01-Advisor链与拦截器.md)（Advisor 生命周期）。想了解 Agentic RAG、GraphRAG 等进阶形态，见 [教程 15-架构师进阶/04-高级RAG与AgenticRAG]。
+> **前置阅读**：[05-RAG检索增强生成](../00-Agent基础与核心/05-RAG检索增强生成.md)（RAG 概念与向量检索原理）、[00-ChatClient企业级全量样例](00-ChatClient企业级全量样例.md)（ChatClient 与 Advisor 基础）、[02-Advisor链与拦截器](02-Advisor链与拦截器.md)（Advisor 生命周期）。想了解 Agentic RAG、GraphRAG 等进阶形态，见 [教程 15-架构师进阶/04-高级RAG与AgenticRAG]。
 
 
 ## 1. 从"RAG 胶水代码"到模块化 RAG
@@ -1160,7 +1160,7 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunkedDocuments = splitter.apply(documents);
 ```
 
-Builder 全参数均 javap 实证（`withEncodingType/withChunkSize/withMinChunkSizeChars/withMinChunkLengthToEmbed/withMaxNumChunks/withKeepSeparator/withPunctuationMarks/build`）。**分块参数与检索效果强相关**：chunkSize 过大则单块语义稀释、召回精度下降；过小则上下文碎片化、答案组装困难。800 上下是常用平衡起点，务必用金标准问题集实测调参（见 [教程 18-调优实战与方法论/01-环节体检]）。
+Builder 全参数均 javap 实证（`withEncodingType/withChunkSize/withMinChunkSizeChars/withMinChunkLengthToEmbed/withMaxNumChunks/withKeepSeparator/withPunctuationMarks/build`）。**分块参数与检索效果强相关**：chunkSize 过大则单块语义稀释、召回精度下降；过小则上下文碎片化、答案组装困难。800 上下是常用平衡起点，务必用金标准问题集实测调参（见 [教程 18-调优实战与方法论/02-环节体检]）。
 
 ### 10.4 DocumentWriter：VectorStore 装载
 

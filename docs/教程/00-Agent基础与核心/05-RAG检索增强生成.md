@@ -1,4 +1,4 @@
-# 05-RAG 检索增强生成
+# RAG 检索增强生成
 
 > **定位**：讲透 RAG（Retrieval Augmented Generation）的完整流程——文档处理、Embedding、向量存储、检索策略、Prompt 增强。读完这篇，你的 Agent 能基于私有知识库回答问题。
 >

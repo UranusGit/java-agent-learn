@@ -1,4 +1,4 @@
-# 00 最小闭环：日志里长出 traceId
+# 最小闭环：日志里长出 traceId
 
 > **定位**：本文是 `TraceId 全链路追踪` 系列（教程 14-TraceId全链路追踪/00-最小闭环：日志里长出traceId Java 代码**，让 demo01 的每条日志自动长出 `[traceId,spanId]`，一次 Agent 请求的所有日志可以用同一个 traceId 串起来。后续十关都在这个最小闭环上逐层加码。
 >

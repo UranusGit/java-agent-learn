@@ -1,9 +1,9 @@
-# 01 MCP 协议
+# MCP 协议
 > **定位**：讲透 Model Context Protocol（MCP）——它是什么、为什么出现、架构如何设计、2025-06 规范的传输与会话授权更新（Streamable HTTP / Mcp-Session-Id / OAuth 2.1）、Spring AI 2.0 如何支持 MCP 客户端和服务端（真实坐标与真实类型）、MCP 与传统 Tool Calling 的本质区别、协议工程细节与安全落地。读完这篇，你能用 MCP 协议构建标准化的工具生态。
 >
 > **读者画像**：已经掌握 Tool Calling，需要理解或构建跨平台工具协议的开发者。
 >
-> **前置阅读**：[03-工具调用](../00-基础与核心/03-工具调用.md)。
+> **前置阅读**：[03-工具调用](../00-Agent基础与核心/03-工具调用.md)。
 >
 > **API 真实性基准**：本文所有客户端/服务端代码与 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标] 对齐——MCP 客户端类型是 MCP SDK 的 `McpSyncClient`（包 `io.modelcontextprotocol.client`，MCP SDK 2.0，javap 实证；**不存在** `io.modelcontextprotocol.sdk.client` 这一层包），**不存在** `org.springframework.ai.mcp.McpClient` 这个类；`@Tool` 暴露为 MCP 工具**必须显式声明 `ToolCallbackProvider` Bean**，没有自动注册。
 
@@ -912,7 +912,7 @@ graph TB
 4. 工具执行返回了"订单不存在"，这该走 JSON-RPC error 还是 `isError=true`？判据是哪一句话？
 5. 两个 MCP Server 都有名为 `search` 的工具，接入后靠什么机制消解冲突？这个机制里"连接名"扮演什么角色？
 
-**下一篇**：[02-Agent状态管理](02-Agent状态管理.md) — 状态机、会话生命周期、上下文管理与并发一致性。
+**下一篇**：[04-Agent状态管理](04-Agent状态管理.md) — 状态机、会话生命周期、上下文管理与并发一致性。
 
 
 > **想深入？→ [教程 23-SpringAI2-API基准/01-MCP真实API与坐标]**：MCP 全部真实坐标、类型与虚构 API 对照表。

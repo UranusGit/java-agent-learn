@@ -1,4 +1,4 @@
-# 00 React 入门与现代前端工程
+# React 入门与现代前端工程
 > **定位**：本文是 React 学习路线的第一篇——从 Java 开发者视角讲透 React 的核心心智模型与现代前端工程，为后续 Agent 前端（流式 UI、Agentic UI）打地基。读者画像：熟悉 Java/Spring 但前端经验有限或停留在 jQuery/JSP 时代的中高级开发者。前置阅读：无（本篇自包含）；后端衔接篇见 [教程 05-SpringAI核心机制/08-SSE流式通信 §5]。
 >
 > **为什么 Java 架构师要学 React**：2026 年的企业级 Agent 系统，前端不再是"一个聊天框"——工具调用中间态、审批流、多会话管理、流式思考过程展示，这些 Agentic UI 的复杂度已经接近一个中型前端应用。架构师若看不懂前端的数据流和状态模型，就无法设计出合理的前后端事件协议（这正是 [教程 10-React前端与AgenticUI/03-Agentic-UI设计] 的核心主题）。
@@ -543,4 +543,4 @@ sequenceDiagram
 4. `React.memo`、`useMemo`、`useCallback` 各自缓存的是什么？memo 了子组件它仍全量重渲染，最常见的原因是什么？
 5. `messages.push(msg)` 之后 UI 不更新，根因是什么？正确的更新写法是什么？
 
-**下一篇**：[25-React状态管理.md](01-React状态管理.md) — 组件本地状态之外的世界：Context、Zustand、TanStack Query，以及 Agent 前端的三层状态模型。
+**下一篇**：[01-React状态管理.md](01-React状态管理.md) — 组件本地状态之外的世界：Context、Zustand、TanStack Query，以及 Agent 前端的三层状态模型。

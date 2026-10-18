@@ -1,4 +1,4 @@
-# 04-Java 工程师借鉴手册：Codex Harness 全部机制 → Spring AI 落地映射
+# Java 工程师借鉴手册：Codex Harness 全部机制 → Spring AI 落地映射
 
 > **定位**：把 00-03 全部核心机制逐条映射到 Java/Spring AI 2.0 落地，作为会话引擎建设的取经总手册。读者画像：要在 Spring AI 上自建 harness 层的 Java 架构师。锚点：[教程 00-Agent基础与核心/02-ChatClient与对话模型]、[教程 00-Agent基础与核心/03-工具调用]、[教程 05-SpringAI核心机制/04-Agent状态管理]、[教程 10-React前端与AgenticUI/04-流式工具调用与事件协议]、[教程 10-React前端与AgenticUI/04-流式工具调用与事件协议]、[教程 15-架构师进阶/00-上下文工程]、[教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断]。API 均以已实证基准为界，未实证标注「概念代码」。
 

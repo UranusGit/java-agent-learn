@@ -13,7 +13,7 @@
 > | 06 篇灰度 `ReleaseService` / `ReleaseController` | `demo.demo07.gray`：指针推进（`POST /demo07/gray/releases/advance`）+ 门禁评估 | 步骤 5 织入预算冻结门禁（`advance` 首行 `assertNotFrozen`） |
 > | 05 篇 `BillingExceptionHandler` | `@RestControllerAdvice` + `@Order(-1)` 的 409 映射 | 步骤 5 同款纪律：`SloExceptionHandler` |
 >
-> 「遇到阻塞？→ [教程 11-企业级架构主干/15-部署与运维 §容量规划]、[教程 11-企业级架构主干/11-容错与弹性设计]、[教程 15-架构师进阶/12-Agent性能优化]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
+> 「遇到阻塞？→ [教程 11-企业级架构主干/15-部署与运维 §容量规划]、[教程 11-企业级架构主干/11-容错与弹性设计]、[教程 15-架构师进阶/11-Agent性能优化]；API 真实性以 [教程 23-SpringAI2-API基准] 为准」
 
 
 ## 1. 四问

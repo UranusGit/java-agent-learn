@@ -1,4 +1,4 @@
-# 06 展示：SSE 推送 trace 时间线到前端
+# 展示：SSE 推送 trace 时间线到前端
 
 > **定位**：traceId 至此都在后端（日志/响应头/档案）。本关把它**推到用户眼前**：SSE 流里每个 Agent 阶段事件都带 traceId，前端渲染成时间线——"看得见的 Agent"是工业产品的标配体验，也是本系列综合实战关的展示层。技术主线：**不新建收集器**——把 [教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流] 建体、05 关加 SSE、06 关接 Tracer 的 `AgentEventCollector`（唯一设施，[教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志] 终态）直接当 **trace 时间线**用，本关只补"耗时"这个时间线刻度（elapsedMillis 计时）+ trace 事件的展示语义，再挂一个独立 SSE 端点。
 >

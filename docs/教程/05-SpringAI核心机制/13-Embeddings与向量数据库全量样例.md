@@ -1,4 +1,4 @@
-# 09 Embeddings 与向量数据库全量样例
+# Embeddings 与向量数据库全量样例
 
 > **定位**：本文讲 Spring AI 2.0.0 的 **Embeddings 与 VectorStore 工程化全量样例**——`EmbeddingModel` 的全部调用形态与维度探测机制、`Document` 的构建与切分、`VectorStore` 抽象的全量方法、`SearchRequest` 与相似度阈值调优、元数据过滤 DSL 的两种写法、pgvector 的完整企业落地（依赖/配置键/索引/批量导入/维度容错），以及与 ChatClient 组合的检索服务。向量库**选型对比**见 [教程 00-Agent基础与核心/06-向量数据库选型]，**高级 RAG 与 Agentic 检索**见 [教程 15-架构师进阶/04-高级RAG与AgenticRAG]——本文专讲官网 Embeddings/VectorStore 的工程化落地。
 >
@@ -951,7 +951,7 @@ Embedding 与 VectorStore 都有原生观测：`EmbeddingModelObservationContext
 4. 为什么不能在 `vectorStore.add()` 之前手动 `embed()`？需要自定义嵌入参数（如降维）时正解是什么？（§6.4）
 5. 换嵌入模型时"原地改配置"会导致什么后果？安全的迁移流程是哪四步？（§6.5）
 
-**下一篇**：[11-评估测试Evaluation](11-评估测试Evaluation.md) — 检索质量与回答质量的量化评估。
+**下一篇**：[15-评估测试Evaluation](15-评估测试Evaluation.md) — 检索质量与回答质量的量化评估。
 
 
 > **遇到阻塞？→ [教程 00-Agent基础与核心/05-RAG检索增强生成]**：RAG 基础流程与检索-生成组合的最小可运行样例。

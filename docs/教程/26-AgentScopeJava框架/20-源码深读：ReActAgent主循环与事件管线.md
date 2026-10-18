@@ -140,7 +140,7 @@ private Flux<AgentEvent> buildAgentStream(
 七个设计决策，逐个看（这一段是本篇含金量最高的部分——每条都是"为什么这样设计"的一手答案）：
 
 1. **`Flux.create` + 内部 `subscribe`**：不是把 `Mono<Msg>` 直接转换，而是在一个手动泵（`FluxSink`）里订阅生命周期 Mono——这样"事件从深处的 reasoning/acting 冒出来"有了统一的物理出口；
-2. **事件出口走 Reactor Context**（③ `EVENT_SINK_KEY`）：深处代码不持有 sink 引用，而是从上下文取——这是 WebFlux 铁律"禁止 ThreadLocal、用 Reactor Context"的框架内应用（本体系 [教程 25-Reactor执行模型与响应式实操] 的同一原则）；
+2. **事件出口走 Reactor Context**（③ `EVENT_SINK_KEY`）：深处代码不持有 sink 引用，而是从上下文取——这是 WebFlux 铁律"禁止 ThreadLocal、用 Reactor Context"的框架内应用（本体系 [教程 04-Reactor响应式实操] 的同一原则）；
 3. **`AgentEventEmitter.CONTEXT_KEY`**（④）：给工具代码一个 `emit(event)` 的口子（比如 `agent_spawn` 工具发 `SubagentExposedEvent`）——`@FunctionalInterface`，方法引用 `sink::next` 直接充当实现；
 4. **`AgentEndEvent` 挂在 `doFinally`**（⑤）：**取消、错误、完成三种信号都会发它**——订阅方永远能收到流结束的明确边界，这与 02 篇"事件流有始有终"的承诺对应；
 5. **`AgentResultEvent` 紧贴 `AgentEndEvent`**（⑥）：最终 `Msg` 只在结果事件里出现一次，成功路径专属；
@@ -352,7 +352,7 @@ private Mono<Void> checkInterrupted() {
 
 | AgentScope 的做法 | Spring AI 2.0 对应物 | 架构启示 |
 |---|---|---|
-| `Flux.create(sink)` + Reactor Context 传 `EVENT_SINK_KEY` | Advisor 链上的 `ChatClientRequest`/`stream()` + `contextWrite` | 事件/上下文出口统一走 Reactor Context，与 ThreadLocal 彻底切割——本体系 [教程 25-Reactor执行模型与响应式实操/08-守卫] 的守卫律在框架内核级的样板 |
+| `Flux.create(sink)` + Reactor Context 传 `EVENT_SINK_KEY` | Advisor 链上的 `ChatClientRequest`/`stream()` + `contextWrite` | 事件/上下文出口统一走 Reactor Context，与 ThreadLocal 彻底切割——本体系 [教程 04-Reactor响应式实操/08-调度器与线程实操] 的守卫律在框架内核级的样板 |
 | `CallExecution` 每调用作用域 + 实例无请求态 | Spring AI 的 `ChatClient` 无状态 + 每请求 `prompt()` 组装 | "共享不可变、可变按调用隔离"是多副本扩展的通用前提，教程 11 的无状态扩展在两者同源 |
 | `ReasoningContext` 三累积器 + 块切换即收口 | 无直接对应（Spring AI 流式返回 `Flux<ChatResponse>`，聚合交给应用） | 自研流式 UI 网关时，"Start/Delta/End 严格配对 + 切换收口"是可以直接抄的事件契约（13 篇 SSE 网关的帧设计） |
 | `saveIfVersion` 乐观锁 + 冲突放弃 + 计数器 | 需自研（教程 23 的 ChatMemory 持久化无版本机制） | 多副本会话状态写冲突的裁决范式：CAS 失败 = 会话已被接管 = 放弃覆盖，宁丢写不串台 |

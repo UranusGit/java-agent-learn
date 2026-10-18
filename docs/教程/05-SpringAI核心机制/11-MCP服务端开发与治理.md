@@ -1,4 +1,4 @@
-# 05 MCP 服务端开发与治理
+# MCP 服务端开发与治理
 
 > **定位**：本文是对 [教程 05-SpringAI核心机制/10-MCP协议] 的**服务端侧扩展**。教程 01 的主线是"协议是什么 + 客户端怎么消费"，服务端只讲到入门三件套（starter + 配置 + `ToolCallbackProvider` Bean）；本文把服务端这一半补成全景：三种能力原语（Tools/Resources/Prompts）的边界与选型、Spring AI 2.0 服务端的三条暴露路径（`@Tool` 自动聚合 / `@McpTool` 注解 / 编程式 API）、传输层选型（STDIO vs SSE vs Streamable HTTP，配置键全部经本地 jar 实证）、生产级治理四件套（命名空间与版本化、准入、鉴权、观测），以及多 MCP Server 的网关化统一接入面。读完本文，你能独立设计一个企业级 MCP 工具中台的服务端侧。
 >

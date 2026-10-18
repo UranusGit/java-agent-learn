@@ -1,9 +1,9 @@
-# 02 Agent 工作流编排
+# Agent 工作流编排
 > **定位**：讲透 Agent 工作流编排——DAG 有向无环图编排执行步骤、条件分支与循环的动态决策、状态机与工作流的选型权衡、Spring AI 生态中的编排框架集成。读完这篇，你能把多个 Agent / 工具编排成一条可控的执行流水线。
 >
 > **读者画像**：已经能让单个 Agent 调用工具和 RAG，需要把多个步骤编排成复杂工作流的开发者。
 >
-> **前置阅读**：[03-工具调用](../00-基础与核心/03-工具调用.md)、[35-高级 RAG 与 Agentic RAG](01-高级RAG与AgenticRAG.md)。
+> **前置阅读**：[03-工具调用](../00-Agent基础与核心/03-工具调用.md)、[35-高级 RAG 与 Agentic RAG](04-高级RAG与AgenticRAG.md)。
 
 
 ## 1. 为什么需要工作流编排
@@ -146,7 +146,7 @@ public class OrderAnalysisWorkflow {
 }
 ```
 
-> **并发提示**：Java 21 的虚拟线程让 `CompletableFuture.supplyAsync` 的线程池开销大幅降低，详见 [38-Agent 性能优化](04-Agent性能优化.md)。
+> **并发提示**：Java 21 的虚拟线程让 `CompletableFuture.supplyAsync` 的线程池开销大幅降低，详见 [38-Agent 性能优化](11-Agent性能优化.md)。
 
 **方法规格 · `CompletableFuture`（本篇用到的方法）**（JDK 21，`java.util.concurrent.CompletableFuture`，javap 实证）——DAG 并行节点与汇合的最小工具集：
 
@@ -555,10 +555,10 @@ public class WorkflowTracingAspect {
 4. Saga 补偿按什么顺序执行？为什么补偿必须做成"逆向幂等"操作？
 5. "80% 用工作流、20% 用 Agent 自主决策"这条经验法则，判断一条流水线归属的关键问题是什么？
 
-**下一篇**：[37-自我反思与 Agent 评估](03-自我反思与Agent评估.md) — Reflection 模式、评估指标体系、A/B 测试与回归测试。
+**下一篇**：[37-自我反思与 Agent 评估](10-自我反思与Agent评估.md) — Reflection 模式、评估指标体系、A/B 测试与回归测试。
 
 
-> **前置回顾**：[35-高级 RAG 与 Agentic RAG](01-高级RAG与AgenticRAG.md)讲了 Agentic RAG 的反思机制——本章的 IterativeRefinementWorkflow 是它的通用化抽象。
-> **性能**：工作流中并行节点的性能优化，详见 [38-Agent 性能优化](04-Agent性能优化.md)。
+> **前置回顾**：[35-高级 RAG 与 Agentic RAG](04-高级RAG与AgenticRAG.md)讲了 Agentic RAG 的反思机制——本章的 IterativeRefinementWorkflow 是它的通用化抽象。
+> **性能**：工作流中并行节点的性能优化，详见 [38-Agent 性能优化](11-Agent性能优化.md)。
 > **治理**：多 Agent 工作流的资源治理与配额控制，详见 [教程 11-企业级架构主干/07-多租户隔离与资源治理]。
 > **事件驱动**：工作流的异步/事件驱动形态（命令队列 + 消费组工作机群 + Saga 补偿），详见 [教程 07-Kafka事件骨干/09-Spring集成与Agent事件驱动落地] 与 [教程 11-企业级架构主干/02-事件驱动Agent架构]。

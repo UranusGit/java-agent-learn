@@ -1,4 +1,4 @@
-# 10 评估测试 Evaluation
+# 评估测试 Evaluation
 
 > **定位**：本文讲 Spring AI 2.0.0 **Evaluator API 的工程化全量样例**——`Evaluator` 契约与 `EvaluationRequest`/`EvaluationResponse` 模型、`RelevancyEvaluator` 相关性评估（默认提示词、YES/NO 解析协议、自定义提示词）、`FactCheckingEvaluator` 事实核查（`forBespokeMinicheck` 工厂、RAG 支撑度评估）、评估用廉价模型路由、JUnit 5 与 WebFlux 测试栈集成，以及企业级四件套：badcase 回归集、CI 评估门禁、批量评估 runner、指标化落盘。**评估体系的方法论闭环**（在线/离线评估、数据飞轮）见 [教程 15-架构师进阶/10-自我反思与Agent评估]——本文专讲官网 Evaluator API 怎么用、怎么测、怎么进流水线。
 >
@@ -926,7 +926,7 @@ public class StructuredFeedbackEvaluator implements Evaluator {
 4. `doGetSupportingData` 的默认实现做什么？dataList 有二十个片段而裁判模型上下文有限时，覆盖它能换来什么？（§2.1）
 5. 门禁失败为什么不能自动重跑到通过？区分"代码坏了还是裁判变了"依赖哪个版本化机制？（§7.3、§7.4）
 
-**下一篇**：[12-多模态与媒体能力](12-多模态与媒体能力.md) — 图像、音频等媒体输入的模型调用。
+**下一篇**：[16-多模态与媒体能力](16-多模态与媒体能力.md) — 图像、音频等媒体输入的模型调用。
 
 
 > **遇到阻塞？→ [教程 00-Agent基础与核心/02-ChatClient与对话模型]**：ChatClient 与 Builder 的完整 API。

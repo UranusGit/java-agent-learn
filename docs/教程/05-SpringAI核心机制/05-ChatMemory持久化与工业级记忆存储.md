@@ -1,4 +1,4 @@
-# 12 ChatMemory 持久化与工业级记忆存储
+# ChatMemory 持久化与工业级记忆存储
 
 > **定位**：讲透 Spring AI 2.0 会话记忆的**持久化落库与治理**全量工程样例。核心事实先行：本地锁定的 2.0.0 中，官方仅提供 `InMemoryChatMemoryRepository` 一个自动装配实现（javap 实证 spring-ai-model-2.0.0.jar 中 chat.memory 包只有四个类型），官网文档里的 Jdbc/Redis/Cassandra 等仓库是 2.1+ 的内容——所以本篇主线就是**自研 `ChatMemoryRepository` 落库**：PG 全量真相表设计、Message→Map 序列化与按 MessageType builder 重建的 round-trip 范式（体系铁律：`Message` 直接 JSON 序列化读回必炸）、Redis 热窗口两级方案（写穿透 + 降级读）、窗口压缩/TTL 归档/多租户隔离、以及会话审计、GDPR 删除权、记忆成本计量三个企业级治理样例。读完这一篇，你能把 demo 级的内存记忆升级为可审计、可合规、可恢复的工业级记忆存储。
 >

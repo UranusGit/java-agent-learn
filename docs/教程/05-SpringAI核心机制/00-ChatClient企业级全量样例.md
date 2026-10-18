@@ -1,10 +1,10 @@
-# 06 ChatClient 企业级全量样例
+# ChatClient 企业级全量样例
 
 > **定位**：以 Spring AI 官方参考文档（Chat Client API 与 Prompts 两章，与本地锁定的 2.0.0 版本对齐）为纲，把官网每一个样例都升级为**企业级全量写法**——从零到可运行、含完整 import、一行不缺。覆盖：创建与装配（单模型/多模型/多端点）、响应解包全家桶（`call()` 六类返回值 + `stream()` 三类返回值）、System/User 全量写法与 message metadata、PromptTemplate 全量（含 List/Map 嵌套渲染与自定义分隔符）、运行时 ChatOptions 动态覆盖、多媒体 Resource 注入、多 Advisor 组合、流式+结构化组合、`mutate()` 派生多租户 client、异常谱系与降级。每一个 API 都经过本地 jar 反编译实证（javap），官网文档与本地 2.0.0 不一致的写法全部标注。读完这一篇，官网参考文档里的每一个片段你都能落成生产代码。
 >
 > **读者画像**：已掌握 ChatClient 基本用法的中高级 Java 开发者；正在把 demo 级 ChatClient 代码升级为带观测、多租户、成本控制、降级的读者；需要一份"官网样例 → 生产代码"对照手册的架构师。
 >
-> **前置阅读**：[教程 00-Agent基础与核心/02-ChatClient与对话模型](../00-基础与核心/02-ChatClient与对话模型.md)（ChatClient 基础概念）；[教程 05-SpringAI核心机制/06-结构化输出](04-结构化输出.md)（`entity()` 原理）；Advisor 机制详解见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2]。
+> **前置阅读**：[教程 00-Agent基础与核心/02-ChatClient与对话模型](../00-Agent基础与核心/02-ChatClient与对话模型.md)（ChatClient 基础概念）；[教程 05-SpringAI核心机制/06-结构化输出](06-结构化输出.md)（`entity()` 原理）；Advisor 机制详解见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2]。
 
 
 ## 1. 这一篇解决什么问题

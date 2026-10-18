@@ -1,4 +1,4 @@
-# 01 读懂族谱：traceId、spanId 与 span 树
+# 读懂族谱：traceId、spanId 与 span 树
 
 > **定位**：上一关你"看见"了 traceId，这一关把它**读懂**。traceId/spanId/parentId 三者的族谱关系、W3C `traceparent` 报文怎么逐位读、采样标志位在哪、span 树如何从 id 反推出来——这些是后面手动开 span（02）、跨服务传播（05）、微服务排障（07）的地基。
 >

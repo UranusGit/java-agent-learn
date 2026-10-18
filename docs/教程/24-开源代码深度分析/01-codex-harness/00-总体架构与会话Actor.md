@@ -1,4 +1,4 @@
-# 00-Codex Harness 总体架构与会话 Actor：harness 的最小正确骨架
+# Codex Harness 总体架构与会话 Actor：harness 的最小正确骨架
 
 > **定位**：codex harness（`codex-rs/`，Rust 实现）是包裹 LLM 的运行时骨架——模型只决定"下一次说什么"，驱动循环/执行工具/管上下文/保安全/上报状态的全部机制都是 harness。本系列逐层解析并**转译到 Spring AI / Java 生态**。本篇讲总体架构与"心脏"：单写者会话 Actor 与 Turn 生命周期。读者画像：要设计 Agent 会话引擎的 Java 架构师。锚点：[教程 05-SpringAI核心机制/04-Agent状态管理]、[教程 15-架构师进阶/14-长任务持久化与中断恢复]、[教程 10-React前端与AgenticUI/04-流式工具调用与事件协议]。分析来源：codex-rs 源码行级分析（行号文内标注，基于分析时版本，升级后以实测为准）。
 

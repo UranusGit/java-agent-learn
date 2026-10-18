@@ -4,7 +4,7 @@
 >
 > **本篇解决的实际问题**：你要给固定路径配一套**自己的鉴权逻辑**（查 header、验签、查 Redis、查数据库、判断租户归属……），怎么写？
 >
-> **前置**：[03-路径授权：谁可以访问什么](03-路径授权：谁可以访问什么.md)。
+> **前置**：[02-路径授权：谁可以访问什么](02-路径授权：谁可以访问什么.md)。
 >
 > | 项 | 说明 |
 > |----|------|
@@ -650,7 +650,7 @@ sequenceDiagram
 
 **所以对"token 过期"这件事，授权管理器是"旁观者"，不是"处理者"。**
 
-> **真要在 token 过期时自定义响应**——换错误码、加提示、区分"过期"和"签名错"——**落点在认证侧，不在授权侧**：校验器链见 [04 篇 §4](05-凭证：JWT从哪来、怎么验.md)，认证入口点见 [08 篇 §5.4](09-安全上下文与自定义认证.md)。
+> **真要在 token 过期时自定义响应**——换错误码、加提示、区分"过期"和"签名错"——**落点在认证侧，不在授权侧**：校验器链见 [04 篇 §4](04-凭证：JWT从哪来、怎么验.md)，认证入口点见 [08 篇 §5.4](08-安全上下文与自定义认证.md)。
 
 #### 那"它不做业务判断"到底是什么意思？
 
@@ -769,7 +769,7 @@ return webClient.get().uri("/verify")
 
 **这不是"数据丢失"，是"数据串号"**——在安全场景里，**串号 = 越权**（B 拿着 A 的租户身份去查数据）。这比丢数据严重得多。
 
-> **这就是"WebFlux 里不能用 `ThreadLocal` 传请求上下文"这条纪律的由来。** 底层机制（Reactor Context 为什么能做到、它和 `ThreadLocal` 的本质差别）在 [08 篇 §3.3](09-安全上下文与自定义认证.md) 有完整推导。
+> **这就是"WebFlux 里不能用 `ThreadLocal` 传请求上下文"这条纪律的由来。** 底层机制（Reactor Context 为什么能做到、它和 `ThreadLocal` 的本质差别）在 [08 篇 §3.3](08-安全上下文与自定义认证.md) 有完整推导。
 
 #### 那改用 Reactor Context 就一定能传下去吗？——分情况
 
@@ -810,9 +810,9 @@ return ReactiveSecurityContextHolder.getContext()
 
 | 诉求 | 正确做法 |
 |------|---------|
-| **记录**（日志 / 审计） | ✅ **直接打结构化日志**（`doOnNext` 里 log）——这不需要"传给谁"，字段设计见 [09 篇](10-安全审计与攻击面.md) |
+| **记录**（日志 / 审计） | ✅ **直接打结构化日志**（`doOnNext` 里 log）——这不需要"传给谁"，字段设计见 [09 篇](09-安全审计与攻击面.md) |
 | **传递**给下游业务代码 | ⚠️ **别在授权管理器里传**——下游需要什么，让它**从已有的源头读**：身份用 `ReactiveSecurityContextHolder.getContext()`，请求头 / 参数用 `exchange` |
-| **确实要在链上放东西给下游** | ⚠️ **落点是自定义 `WebFilter`**（[01 篇](02-过滤器链：请求进来之后发生了什么.md)）——只有过滤器能"包住" `chain.filter(exchange)`，才有资格向下传播 Context |
+| **确实要在链上放东西给下游** | ⚠️ **落点是自定义 `WebFilter`**（[01 篇](01-过滤器链：请求进来之后发生了什么.md)）——只有过滤器能"包住" `chain.filter(exchange)`，才有资格向下传播 Context |
 
 #### 那我在 filter 里用 ThreadLocal 呢？——落点对了，工具还是错的
 
@@ -831,7 +831,7 @@ return ReactiveSecurityContextHolder.getContext()
 
 **A 那一行是最危险的**：它让开发和测试环境**全部通过**，于是你以为"能用"。而生产环境**必然**有线程切换（异步 IO、`publishOn`、`boundedElastic`）——到那时就是**丢**（静默失败）或**串**（越权）。
 
-**正确写法**（形态示意；自定义过滤器的完整写法在 [01 篇](02-过滤器链：请求进来之后发生了什么.md)）——**框架自己也是这么做的**，`AuthenticationWebFilter` 认证成功时用的是 `contextWrite`，不是 `ThreadLocal.set`：
+**正确写法**（形态示意；自定义过滤器的完整写法在 [01 篇](01-过滤器链：请求进来之后发生了什么.md)）——**框架自己也是这么做的**，`AuthenticationWebFilter` 认证成功时用的是 `contextWrite`，不是 `ThreadLocal.set`：
 
 ```java
 return chain.filter(exchange)
@@ -847,7 +847,7 @@ Mono.deferContextual(ctx -> {
 });
 ```
 
-**注意 Context 只能"在链上"读**——**不能像 `ThreadLocal` 那样写个 static `get()` 在任意位置取**。"static 门面"在 WebFlux 里**存在**（框架自己的 `ReactiveSecurityContextHolder.getContext()` 就是），**但它的返回值必须是 `Mono`，不是值**——完整依据、以及"业务方法该怎么改"见 [08 篇 §3.3](09-安全上下文与自定义认证.md)。
+**注意 Context 只能"在链上"读**——**不能像 `ThreadLocal` 那样写个 static `get()` 在任意位置取**。"static 门面"在 WebFlux 里**存在**（框架自己的 `ReactiveSecurityContextHolder.getContext()` 就是），**但它的返回值必须是 `Mono`，不是值**——完整依据、以及"业务方法该怎么改"见 [08 篇 §3.3](08-安全上下文与自定义认证.md)。
 
 **判据**：
 
@@ -917,12 +917,12 @@ Mono.deferContextual(ctx -> {
 - 用户数据在数据库里，怎么接进来？
 - **JWT 到底怎么签发和校验？**
 
-**下 00 篇**：[05-凭证：JWT从哪来、怎么验](05-凭证：JWT从哪来、怎么验.md) —— 从"为什么不能每次都传密码"开始，讲到 JWT 的三段结构、签发、三层校验，以及接进 Security 的完整闭环。
+**下 00 篇**：[04-凭证：JWT从哪来、怎么验](04-凭证：JWT从哪来、怎么验.md) —— 从"为什么不能每次都传密码"开始，讲到 JWT 的三段结构、签发、三层校验，以及接进 Security 的完整闭环。
 
 
 ## 延伸阅读
 
-> **遇到阻塞？→ [教程 08-SpringSecurity工程/10-安全审计与攻击面]**：本篇 §2.2 提到"真实项目里应该打日志"，09 篇讲完整的审计字段设计与攻击面。
+> **遇到阻塞？→ [教程 08-SpringSecurity工程/09-安全审计与攻击面]**：本篇 §2.2 提到"真实项目里应该打日志"，09 篇讲完整的审计字段设计与攻击面。
 >
 > **想深入？→ [教程 04-Reactor响应式实操]**：`.cache()`、冷热 `Mono`、`flatMap` 的顺序语义——本篇 §3.1 那两个坑的底层机制。
 
@@ -931,4 +931,4 @@ Mono.deferContextual(ctx -> {
 - **2026-10-04 新建**：`ReactiveAuthorizationManager`/`AuthorizationResult`/`AuthorizationDecision`/`AuthorizationContext`/`AuthorizationManagers`/`AuthorityAuthorizationDecision` 签名均经本地 jar `javap` 实证；**修正了网上流传的 `check` + `AuthorizationDecision` 错误写法**（7.x 实为 `authorize` + `AuthorizationResult`）。
 - **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 00 篇口径）；§3.2 原本拆成"形态 A 测试类"与"形态 B 测试类"两处，现已合并进同一个 `Test04`（`test04`–`test07`）；§2.4 与 §3.2 的验证方式由 curl 改为跑 `@Test` 看控制台。
 - **2026-10-04 修订（二）**：§4 开头新增 §4.1「两个 manager 的分工」——原 §4.1/§4.2/§4.3 顺移为 §4.2/§4.3/§4.4，篇内引用（知识点清单、自测第 5/7 题）与 06 / 07 / 10 篇中指向本篇 §4.x 的三处引用同步改号。起因：读者读到 §4「`access()` 不该做什么」容易顺势推出"manager 只负责校验 token"，而实测反了——授权管理器 `authorize(...)` 的入参是 `Mono<Authentication>`（已认证身份），token 过期属**认证阶段**失败，其失败链（`JwtTimestampValidator` 返回 failure → `NimbusReactiveJwtDecoder.validateJwt` 抛 `JwtValidationException` → `JwtReactiveAuthenticationManager.onError` 转 `InvalidBearerTokenException` → `AuthenticationWebFilter.onErrorResume` 走 401 并终止链）**全程在授权环节之前**，`authorize()` 一行都不会执行。
-- **2026-10-04 修订（三）**：新增 §4.5「不该用 ThreadLocal——以及在管理器里"把信息交出去"的正确姿势」。四组实测（`reactor-core-3.8.6`）沉淀：① `ThreadLocal` 跨线程即空、同线程复用即串号（**串号 = 越权**）；② 过滤器里 `contextWrite` 能传给后续链；③ **授权管理器里的 `contextWrite` 传不到 `chain.filter`**——因为 `AuthorizationWebFilter` 里两者是 `switchIfEmpty` 的**兄弟分支**（源码实证），不在同一条上游链上；④ "传递"的正确落点是自定义 `WebFilter`，"记录"则直接打结构化日志。§4.1 补指引，知识点清单与自测同步。**追加**：补"换到 filter 里用 `ThreadLocal` 同样不行"的三组对照实测——**不切线程时 `ThreadLocal` 碰巧读得到**（最容易骗过测试的一种），一旦下游有调度切换即丢，而同样链路上 Reactor Context 跨线程仍是原值。**再追加**：§4.5 补一句"Context 只能'在链上'读"——static 门面在 WebFlux 里存在，但返回值必须是 `Mono` 而非值，完整依据指向 [08 篇 §3.3](09-安全上下文与自定义认证.md)。
+- **2026-10-04 修订（三）**：新增 §4.5「不该用 ThreadLocal——以及在管理器里"把信息交出去"的正确姿势」。四组实测（`reactor-core-3.8.6`）沉淀：① `ThreadLocal` 跨线程即空、同线程复用即串号（**串号 = 越权**）；② 过滤器里 `contextWrite` 能传给后续链；③ **授权管理器里的 `contextWrite` 传不到 `chain.filter`**——因为 `AuthorizationWebFilter` 里两者是 `switchIfEmpty` 的**兄弟分支**（源码实证），不在同一条上游链上；④ "传递"的正确落点是自定义 `WebFilter`，"记录"则直接打结构化日志。§4.1 补指引，知识点清单与自测同步。**追加**：补"换到 filter 里用 `ThreadLocal` 同样不行"的三组对照实测——**不切线程时 `ThreadLocal` 碰巧读得到**（最容易骗过测试的一种），一旦下游有调度切换即丢，而同样链路上 Reactor Context 跨线程仍是原值。**再追加**：§4.5 补一句"Context 只能'在链上'读"——static 门面在 WebFlux 里存在，但返回值必须是 `Mono` 而非值，完整依据指向 [08 篇 §3.3](08-安全上下文与自定义认证.md)。

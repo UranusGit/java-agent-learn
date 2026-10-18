@@ -1,4 +1,4 @@
-# 08-Plan-and-Execute 模式
+# Plan-and-Execute 模式
 
 > **定位**：讲透 Plan-and-Execute 模式——先全局规划再逐步执行的完整机制、任务分解策略、与 ReAct 的对比选型、Spring AI 2.0 中的实现思路。读完这篇，你能让 Agent 面对复杂任务时"先出计划再干活"，实现可追踪、可预算的 Agent 工作流。
 >

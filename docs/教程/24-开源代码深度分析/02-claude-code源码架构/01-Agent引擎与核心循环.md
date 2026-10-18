@@ -1,4 +1,4 @@
-# 01-Agent引擎与核心循环
+# Agent引擎与核心循环
 
 > **定位**：本篇拆解 Claude Code Agent 引擎的三大核心：Agentic Loop（循环本体与状态机、终止条件、中断机制）、流式响应架构（含扣留机制、背压、错误恢复）、工具调度与并发执行（含动态安全判定、Plan Mode 思考/行动分离、QueryEngine 编排层）。读者画像：已读完 00 篇的初学者。前置阅读：[00-总览与架构全景]。Java 对照以 Spring AI 2.0 的 ChatClient / ToolCallingManager 体系展开。
 

@@ -1,4 +1,4 @@
-# 02-ChatClient 与对话模型
+# ChatClient 与对话模型
 
 > **定位**：深入 ChatClient API 的每个细节——Prompt 构建、System/User Message、模板变量、同步/流式调用、结构化输出。读完这篇，你能熟练使用 ChatClient 完成任何对话交互。
 >

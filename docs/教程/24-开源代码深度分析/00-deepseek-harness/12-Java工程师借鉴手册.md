@@ -103,7 +103,7 @@
 | C3 | **max-tokens sticky** | 一旦某步 max-tokens，后到的正常完成步不得降级 turn 结果 | 回合终态取「最差完成度」，不被后续步骤覆盖 |
 | C4 | **Data decides** | 工具结果带 `concludesTurn` 终止 turn；pre-step 用 `steer()` 续 turn——用数据而非 listener 顺序决定 | 结果 DTO 携带「是否结束回合」字段，决策由数据流驱动 |
 | C5 | **工具三阶段管线 + 单调守卫** | pre（策略）/guards（只拒绝不可翻回）/execute（执行）/post（结果改写） | 四个拦截器；guards 只允许拒绝，deny 不可被后续翻回（[教程 05-SpringAI核心机制/02-Advisor链与拦截器]） |
-| C6 | **executionMode fail-closed** | 未知/未声明/无效一律 exclusive（串行），只有显式声明才 parallel | 并行工具调用默认关，显式声明（如自定义 `@ConcurrencySafe` 注解）才开（[教程 15-架构师进阶/12-Agent性能优化]） |
+| C6 | **executionMode fail-closed** | 未知/未声明/无效一律 exclusive（串行），只有显式声明才 parallel | 并行工具调用默认关，显式声明（如自定义 `@ConcurrencySafe` 注解）才开（[教程 15-架构师进阶/11-Agent性能优化]） |
 | C7 | **取消语义分层** | `ABORTED_BEFORE_DISPATCH`（没跑）vs `ABORTED`（跑一半）；不 abandon 已启动 promise | 取消码区分「未启动/已启动」；启动后的任务 drain 而非丢弃 |
 | C8 | **深冻结不可变请求** | 请求对象 `deepFreeze`，监听器只读不可改写 | 请求 DTO 不可变（record + 防御性拷贝），拦截器只能包装 |
 | C9 | **提交即成功** | `append` 校验通过即成功，observer 失败逐监听器记日志不改返回值 | 事件写入先校验+持久化，观察者异常不影响提交结果 |
@@ -245,7 +245,7 @@
 | E6 | **双 Program 隔离声明合并** | Host/Client 在同一 key 声明合并冲突 → 拆两个 Program | Java 侧对应「模块边界/编译单元」分离，防声明冲突 |
 | E7 | **生成器 → 运行时共享事实** | persistence catalog 生成可编译 TS 源码 | 文档/运行时共享同一份「事实」，生成而非手写 |
 | E8 | **doc-typecheck** | 编译文档中的代码 fence，ignore 比例守卫 | 文档代码可编译 + 逃生舱比例受限 |
-| E9 | **worker 隔离 CPU 工作** | code-runtime/workflow 用 Worker Thread | CPU 密集工作在隔离线程/线程池，不阻塞事件循环（对应 [教程 15-架构师进阶/12-Agent性能优化]） |
+| E9 | **worker 隔离 CPU 工作** | code-runtime/workflow 用 Worker Thread | CPU 密集工作在隔离线程/线程池，不阻塞事件循环（对应 [教程 15-架构师进阶/11-Agent性能优化]） |
 | E10 | **constraints 门禁** | 遍历 Project Reference 图检查引用正确 leaf 配置 | 依赖方向约束（包只依赖接口包）用架构测试（ArchUnit） |
 
 

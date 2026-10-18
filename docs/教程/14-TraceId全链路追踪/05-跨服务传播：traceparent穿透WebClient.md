@@ -1,4 +1,4 @@
-# 05 跨服务传播：traceparent 穿透 WebClient
+# 跨服务传播：traceparent 穿透 WebClient
 
 > **定位**：单机的所有地基（生成/族谱/手动 span/Baggage/记录）已齐，本关第一次**跨进程**：服务 A（demo01 Agent 服务）通过 WebClient 调服务 B（模拟工具后端/LLM 网关），验证 traceId 坐着 `traceparent` 头过河、两边的日志和 span 拼成**同一棵树**。这是 07 关微服务架构的最小实验前置。
 >

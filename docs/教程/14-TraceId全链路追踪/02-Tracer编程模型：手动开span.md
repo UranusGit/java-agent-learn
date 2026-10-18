@@ -1,4 +1,4 @@
-# 02 Tracer 编程模型：手动开 span
+# Tracer 编程模型：手动开 span
 
 > **定位**：自动埋点覆盖不到的角落（自建线程池里的任务、非 HTTP 入口的消息消费、一段你想单独计时的业务逻辑），需要你**手动开 span**。本关把 `Tracer` 的编程模型讲透：`startScopedSpan` 与 `withSpan` 的区别、`SpanInScope` 的 try-with-resources 铁律、tag/event/error 的工业语义、以及"忘关 scope"这个最经典的翻车现场。
 >

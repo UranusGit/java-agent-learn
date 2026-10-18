@@ -1,4 +1,4 @@
-# 10 观测测试与跨服务传播：TestObservationRegistry 与 trace 透传
+# 观测测试与跨服务传播：TestObservationRegistry 与 trace 透传
 
 > **定位**：两个收尾进阶主题。① **观测代码自己怎么测**——Handler/Convention 也是代码，也要单测；用 `micrometer-observation-test` 的 `TestObservationRegistry` 断言 span 名/标签/顺序（实证：1.17.0 jar 含 `TestObservationRegistry`/`TestObservationRegistryAssert`）。② **trace 怎么跨服务传播**——巡检 Agent 迟早拆成 Agent 服务 + 工具服务 + 检索服务（[教程 05-SpringAI核心机制/04-Agent状态管理]），一条 trace 要穿过 HTTP 边界，靠的是 W3C `traceparent` 头。
 >

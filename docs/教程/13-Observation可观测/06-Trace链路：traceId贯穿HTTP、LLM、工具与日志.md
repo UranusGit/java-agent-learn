@@ -1,4 +1,4 @@
-# 06 Trace 链路：traceId 贯穿 HTTP、LLM、工具与日志
+# Trace 链路：traceId 贯穿 HTTP、LLM、工具与日志
 
 > **定位**：你判断得对——Trace 与 Observation **天生一体**：Micrometer Tracing 就是一组特殊的 `ObservationHandler`（`TracingObservationHandler`），观测事件流转为 span 并织成链路。这一关引入 tracing bridge，让一次巡检请求拥有同一 `traceId`，并让日志带上看得见的 traceId——"报警时从日志一行定位全链路"正是工业运维的刚需。
 >

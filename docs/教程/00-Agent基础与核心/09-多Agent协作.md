@@ -1,4 +1,4 @@
-# 09-多 Agent 协作
+# 多 Agent 协作
 
 > **定位**：讲透多 Agent 协作模式的完整体系——为什么需要多 Agent、三大协作拓扑（中心化编排、去中心化对等、分层委派）、Agent 间通信机制（含事件驱动的请求-应答配对）、多模型组合、多 Agent 安全边界、Spring AI 2.0 中通过多个 ChatClient 实例编排实现。读完这篇，你能设计出多角色协作的 Agent 系统，让"专业的事交给专业的 Agent"。
 >
@@ -1394,7 +1394,7 @@ public class TravelOrchestrator {
 5. 三个协作拓扑各自最致命的短板是什么（单点故障/不可控/延迟高）？选型决策树的第一个判据是什么？
 6. `DelegationContext` 为什么要"入口创建、随链传递"而不用 ThreadLocal？两道循环检测闸门分别查什么？
 
-**下一篇**：[10-SSE 流式通信](../02-SpringAI核心机制/06-SSE流式通信.md) — WebFlux + ChatClient.stream() 的流式响应实现。
+**下一篇**：[10-SSE 流式通信](../05-SpringAI核心机制/08-SSE流式通信.md) — WebFlux + ChatClient.stream() 的流式响应实现。
 
 
 > → [教程 00-Agent基础与核心/07-ReAct推理模式 推理模式]：ReAct 循环是单 Agent 内部的推理-执行-观察机制。

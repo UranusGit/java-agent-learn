@@ -1,4 +1,4 @@
-# 07 工具调用进阶与 ToolCallingManager
+# 工具调用进阶与 ToolCallingManager
 
 > **定位**：本文讲 Spring AI 2.0.0 **工具调用的执行管线**——不是 `@Tool` 怎么声明（那是基础篇的内容），而是：一次工具调用从 ChatClient 到模型、再到工具执行的**完整数据流**由哪些组件接力完成；`ToolCallingChatOptions` 如何在运行时装配工具池；`ToolCallingAdvisor` 的执行循环与 `returnDirect` 短路；`ToolCallingManager.executeToolCalls` 的源码级执行原子操作；`FunctionToolCallback` / `MethodToolCallback` 编程式注册；`toolContext` 身份传递；`ToolCallResultConverter` 返回值工程；错误回填（错误是输出不是异常）；动态工具注册；以及企业级自定义 `ToolCallingManager` 装饰器（HITL 审批与审计的官方落点）。读完这篇，你能对工具执行管线做任何一级的接管与改造。
 >
@@ -1320,7 +1320,7 @@ stateDiagram-v2
 4. 工具方法声明了 `ToolContext` 参数但调用方没传任何 toolContext，运行时会发生什么？这算设计缺陷还是安全特性，为什么？
 5. 本轮模型并行调用了 3 个工具，其中 1 个是 `returnDirect=true`，其余为 `false`——最终结果会短路直返吗？依据是哪条语义？
 
-**下一篇**：[09-模块化RAG与RetrievalAugmentationAdvisor](09-模块化RAG与RetrievalAugmentationAdvisor.md) — 检索增强的模块化装配与 Advisor 化落地。
+**下一篇**：[12-模块化RAG与RetrievalAugmentationAdvisor](12-模块化RAG与RetrievalAugmentationAdvisor.md) — 检索增强的模块化装配与 Advisor 化落地。
 
 
 > **遇到阻塞？→ [教程 00-Agent基础与核心/03-工具调用]**：`@Tool`/`@ToolParam` 声明式用法与 `ChatClient.tools()` 便捷路径的完整基础。

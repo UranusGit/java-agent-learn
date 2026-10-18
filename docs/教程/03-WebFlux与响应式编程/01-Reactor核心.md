@@ -692,7 +692,7 @@ Flux.interval(Duration.ofMillis(10))
     .subscribe(i -> System.out.println("Latest 保留最新值: " + i));
 ```
 
-> 背压的深入讨论见 [01-背压与流量控制](02-背压与流量控制.md)。
+> 背压的深入讨论见 [02-背压与流量控制](02-背压与流量控制.md)。
 
 
 ## 8. 完整实战：Agent 流式推理管线

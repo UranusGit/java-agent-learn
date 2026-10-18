@@ -1,9 +1,9 @@
-# 02 Agent 状态管理
+# Agent 状态管理
 > **定位**：讲透 Agent 为什么需要状态管理、Agent 状态机的概念、会话生命周期与上下文管理、Spring AI 中基于 ChatMemory + Advisor + 会话 ID 的完整状态管理实现。读完这篇，你能设计出健壮的多轮 Agent 会话系统。
 >
 > **读者画像**：已经掌握记忆系统和工具调用，需要理解 Agent 运行时状态流转的开发者。
 >
-> **前置阅读**：[04-记忆与会话管理](../00-基础与核心/04-记忆与会话管理.md)。
+> **前置阅读**：[04-记忆与会话管理](../00-Agent基础与核心/04-记忆与会话管理.md)。
 
 
 ## 1. 为什么 Agent 需要状态管理
@@ -978,7 +978,7 @@ flowchart TB
 4. WebFlux 下 userId 这类请求元数据用什么载体传给 Advisor？为什么禁止 ThreadLocal/MDC？（§5.5——Reactor Context；EventLoop 线程共享、切线程即丢且污染他人请求）
 5. 双通道记忆怎么分工？"继续之前的任务"这类中间状态为什么不能只靠 ChatMemory？（§6.3——ChatMemory 管对话怎么说，任务表管事做到哪；窗口有限、细节被淹没，快照注入 System Prompt 才可靠）
 
-**下一篇**：[04-结构化输出](04-结构化输出.md) — entity() 映射、BeanOutputConverter 原理与 Schema 治理。
+**下一篇**：[06-结构化输出](06-结构化输出.md) — entity() 映射、BeanOutputConverter 原理与 Schema 治理。
 
 
 > **想深入？→ [教程 00-Agent基础与核心/04-记忆与会话管理]**：ChatMemory API 的完整使用细节和持久化方案。
