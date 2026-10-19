@@ -541,3 +541,5 @@ sequenceDiagram
 - 下游：[项目 05-对话机器人平台/05-工具服务化两级开放]——开放面工程实现；[教程 11-企业级架构主干/21-依赖与版本升级治理]——消费侧（SDK 代际升级），与本篇供给侧互为镜像。
 - 规范来源：[RFC 8594 — The Sunset HTTP Header Field](https://www.rfc-editor.org/rfc/rfc8594)；[draft-ietf-httpapi-deprecation-header](https://datatracker.ietf.org/doc/draft-ietf-httpapi-deprecation-header/)（使用时锁定公示格式版本）。
 - API 实证基线：本文 Spring Framework 7.0.8 全部签名基于本地 Maven 仓库 javap 实证，沉淀口径同 [教程 23-SpringAI2-API基准]。
+
+**返回阅读路径**：上一篇 [教程 11-企业级架构主干/19-高可用与灾备设计]；下一篇 [教程 11-企业级架构主干/21-依赖与版本升级治理]（供给侧版本治理与本篇消费侧契约治理互为镜像）。
