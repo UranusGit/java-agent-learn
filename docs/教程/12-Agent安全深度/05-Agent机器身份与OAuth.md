@@ -2,7 +2,7 @@
 
 > **定位**：本文是对 [教程 11-企业级架构主干/12-安全与权限控制] 的安全深度下钻。教程 04/11 讲的是"用户侧"的权限控制（哪个用户能访问哪个 Agent 功能），本文补上全体系此前零覆盖的另一半：**Agent 自己作为调用方**去访问下游 API、MCP 服务器、数据库时的机器身份——它以谁的身份调用、凭证放在哪里、如何授权、如何审计、如何被攻击。读者画像是需要在生产环境落地 Agent 与下游系统调用链的中高级 Java 工程师与架构师。前置阅读：[教程 11-企业级架构主干/00-管控分离架构]（理解 Control Plane / Data Plane 分离）、[教程 03-WebFlux与响应式编程/06-线程模型与调度器]（理解 EventLoop 禁 block）、[教程 11-企业级架构主干/04-工具执行可观测与审计]（理解工具调用链路追踪）。
 >
-> 技术栈：Spring Boot 4.1 + Spring AI 2.0.0 + WebFlux + Java 21。文中所有 Spring AI / MCP SDK / Redis / WebClient 元素均经本地 jar `javap` 实证（详见正文标注）；Spring Security 相关类本地仓库未下载，一律标注「需引入依赖后 javap 实证」。
+> 技术栈：Spring Boot 4.1 + Spring AI 2.0.0 + WebFlux + Java 21。文中所有 Spring AI / MCP SDK / Redis / WebClient 元素均经本地 jar `javap` 实证（详见正文标注）；Spring Security 核心（web/config/core/resource-server 等）7.1.0 已在本地仓库可 javap；仅 spring-security-oauth2-client 模块未下载，涉及其上的类仍标注「需引入依赖后 javap 实证」。
 
 
 ## 1. 为什么 Agent 需要独立的机器身份
@@ -449,7 +449,7 @@ public final class BearerAuthFilter {
 }
 ```
 
-如果接入 Spring Security 的 OAuth2 客户端栈，还有另一条路：`ServerOAuth2AuthorizedClientExchangeFilterFunction` 挂到 WebClient 上，由框架自动完成"取授权记录→按需刷新→注入请求头"。该类属 spring-security-oauth2-client，**本地仓库未下载（仅有 BOM），属缺失依赖类——需引入依赖后 javap 实证再用**，此处不展开其签名。
+如果接入 Spring Security 的 OAuth2 客户端栈，还有另一条路：`ServerOAuth2AuthorizedClientExchangeFilterFunction` 挂到 WebClient 上，由框架自动完成"取授权记录→按需刷新→注入请求头"。该类属 spring-security-oauth2-client 模块——**该模块本地未下载**（Security 其余 7.1.0 模块已在本地，本模块是唯一缺口），属缺失依赖类——需引入依赖后 javap 实证再用，此处不展开其签名。
 
 ### 5.4 Spring Security Reactive 栈接入（依赖标注 + 概念代码）
 

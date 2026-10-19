@@ -25,7 +25,7 @@ flowchart TB
     style 描述劫持 fill:#ffcdd2
 ```
 
-根据 Anthropic 与多安全研究团队的联合报告，**94% 的 Agent 平台可被工具投毒攻击**绕过——这是当前 Agent 安全体系中漏洞最严重的一环。
+行业安全调研（见文末来源）指出，**94% 的受测 Agent 平台可被工具投毒攻击**绕过——这是当前 Agent 安全体系中漏洞最严重的一环。（归因注意：该数字以所附 InfoQ 文章的转述为准，一手研究出自工具投毒方向的安全团队，引用时请以你检索到的一手论文为准。）
 
 ## 2. 攻击向量全景
 
@@ -456,7 +456,7 @@ Tool Poisoning 是 Agent 安全体系中**最易被忽视、却最致命**的攻
 5. **六层防御缺一不可**：描述审查 → 白名单 → 参数校验 → 行为基线 → 签名校验 → 敏感动作人工确认。
 6. **检测要可观测化**：本文 §6 的指标体系应接入 Prometheus/Grafana 持续监控。
 
-> 来源参考：[企业级 Agent 落地，绕不开的 4 个工程问题](https://www.infoq.cn/article/qKW5Yu1ORiqMmX6mlLJ6) — 报告指出 94% 的 Agent 平台可被工具投毒攻击。这个数字本身就是对"工具安全必须作为头等大事"的最强警告。
+> 来源参考：[企业级 Agent 落地，绕不开的 4 个工程问题](https://www.infoq.cn/article/qKW5Yu1ORiqMmX6mlLJ6) — 转述了 94% 的 Agent 平台可被工具投毒攻击的行业调研数字。这个数字本身就是对"工具安全必须作为头等大事"的最强警告。
 
 把上述防御策略落地到 Spring AI 2.0 的 `ToolCallbackProvider` 工具注册、`ToolCallback` 包装层（审计/签名/HITL 的挂载点）、以及 `ToolCallingAdvisor` + `ToolCallingManager` 驱动的工具循环上，工具投毒的风险就能被压缩到可接受的范围。但记住——安全永远是过程而非终点，新的攻击手法会持续出现，红队用例库必须随之更新。
 
