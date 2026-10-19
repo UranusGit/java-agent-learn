@@ -9,6 +9,8 @@
 
 ## 11.1 整合全景：三层结构一张图
 
+> **延伸**：不走 Observation 门面的框架如何接 OTel——AgentScope Java 直接产 OTel span（OtelTracing 中间件），与本夹的 Micrometer 门面是两条路：一个在 Observation API 上抽象（换后端不改代码），一个原生绑定 OTel（语义更贴但换后端要动中间件）。对照 → [教程 26-AgentScopeJava框架/18-可观测成本治理与高可用]。
+
 Spring AI 与 Observation 的结合是清晰的三层——**埋点层（框架代码里的 Observation 调用）→ 装配层（Boot 自动装配把 Registry/Handler/Convention 连起来）→ 消费层（你写的 Handler/指标/trace/前端）**：
 
 ```mermaid

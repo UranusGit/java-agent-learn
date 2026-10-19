@@ -23,7 +23,7 @@ flowchart LR
 
 ## 2. Spring Boot starter：模型装配层
 
-六家模型各有 starter（`agentscope-openai-spring-boot-starter` / `-openai-official-` / `-dashscope-` / `-gemini-` / `-anthropic-` / `-ollama-`，官方文档实证）。先白话两个 Spring 词：**starter** 是"一站式依赖包"——引一个坐标，它连带的库和自动配置全部到位；**Bean** 是"交给 Spring 容器统一保管的对象"——别处要用时按类型注入即可，不用自己 new。starter 直接依赖对应模型扩展模块，产出 Spring 管理的 `Model` Bean。配置走 yaml：
+六家模型各有 starter（`agentscope-openai-spring-boot-starter` / `-openai-official-` / `-dashscope-` / `-gemini-` / `-anthropic-` / `-ollama-`，官方文档实证；**本节为文档实证口径——starter 不在本地仓库，铁律 0 下属「需引入依赖后 javap 实证」，坐标与配置键以引入后实测为准**）。先白话两个 Spring 词：**starter** 是"一站式依赖包"——引一个坐标，它连带的库和自动配置全部到位；**Bean** 是"交给 Spring 容器统一保管的对象"——别处要用时按类型注入即可，不用自己 new。starter 直接依赖对应模型扩展模块，产出 Spring 管理的 `Model` Bean。配置走 yaml：
 
 ```yaml
 # application.yaml —— OpenAI 兼容端点（DeepSeek 反代同理改 base-url）

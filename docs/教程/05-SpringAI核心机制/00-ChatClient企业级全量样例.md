@@ -1179,6 +1179,8 @@ public class TicketScreeningService {
 
 ## 8. 多 Advisor 组合
 
+> **延伸**：Advisor 是 Spring AI 的横切扩展位；另一个主攻框架 AgentScope Java 的对应机制是「中间件五阶段」（onReasoning/onActing 挂在循环体内而非请求边上）——两套机制的逐维对照见 [教程 26-AgentScopeJava框架/05-中间件五阶段]。
+
 对应官网 *Advisors*、*Logging*、*Tool Calling*、*Chat Memory* 四节。Advisor 机制本体在 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2]，此处只解决"组合与治理"。
 
 ### 8.1 两个挂载入口与参数传递

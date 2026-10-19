@@ -9,6 +9,8 @@
 
 ## 1. Prompt 注入：Agent 时代的新型攻击
 
+> **框架级参照**：注入防御的权限三态（allow/deny/ask）在 AgentScope Java 有内建实现（权限系统五模式 + HITL 恢复）——[教程 26-AgentScopeJava框架/06-权限系统与HITL]；生产化纵深（镜像契约/密钥禁入/注入收敛）→ [教程 26-AgentScopeJava框架/17-安全纵深与合规生产化]。
+
 ### 1.1 什么是 Prompt 注入
 
 Prompt 注入（Prompt Injection）是指攻击者通过操纵 LLM 的输入，让模型偏离原始指令，执行非预期行为。这与 SQL 注入类似，但更难防御——因为 LLM 用自然语言"理解"指令，没有严格的语法边界。

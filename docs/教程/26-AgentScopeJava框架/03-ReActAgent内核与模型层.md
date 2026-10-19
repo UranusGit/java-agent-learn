@@ -66,7 +66,7 @@ ReActAgent.builder().model(model) ...
 | `stream(boolean)` | `boolean` | 流式开关 |
 | `baseUrl(String)` | `String` | 自定义端点（OpenAI 兼容反代必备） |
 | `formatter(Formatter)` | `Formatter` | 覆盖默认消息翻译器 |
-| `defaultOptions(GenerateOptions)` | `GenerateOptions` | 默认生成参数 |
+| `defaultOptions(GenerateOptions)` | `GenerateOptions` | 默认生成参数——⚠️ 方法名各家不一（javap 实证）：DashScope 系 builder 是 `defaultOptions`，**OpenAI 系 builder 是 `generateOptions`**——01 篇的 DeepSeek 路径用后者，照抄前先确认自家 builder |
 | `nativeStructuredOutput(boolean)` | `boolean` | 显式开启 native 结构化路径（§5） |
 | `enableThinking(boolean)` | `boolean` | 思考模式（DashScope 等支持） |
 
