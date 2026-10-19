@@ -198,7 +198,7 @@ public class IngestDemo {
 
 **适用场景**：文档问答的知识底座（本篇管"存得对"）；增量索引的定时任务（Ingestor 可重跑，配合 store 的 remove 按 id 更新）；分级切分（标题拼段、按租户打标）。
 
-**不适用场景**：InMemoryEmbeddingStore 上生产（线性扫描 + 快照持久化只配教学/PoC）；把切分参数当"配一次就完"——切分粒度对召回质量的影响需要评测驱动（教程 16 夹评估主题）。
+**不适用场景**：InMemoryEmbeddingStore 上生产（线性扫描 + 快照持久化只配教学/PoC）；把切分参数当"配一次就完"——切分粒度对召回质量的影响需要评测驱动（教程 16 夹评估主题）。另：图文混合文档 Document 目前只承载文本——图文走多模态模型的另一条路。
 
 坑位清单：
 
@@ -224,13 +224,7 @@ public class IngestDemo {
 | `EmbeddingSearchRequest.builder()` | core | queryEmbedding/query/maxResults(3)/minScore(0.0)/filter |
 | `MetadataFilterBuilder.metadataKey(k).isEqualTo(v)` | core | Filter DSL |
 | `InMemoryEmbeddingStore` | **主模块** | `serializeToFile` / `fromFile` 快照持久化 |
-| `EmbeddingStoreIngestor.builder()` | core | 五可选 + 两必填；`ingest` 返回 `IngestionResult(tokenUsage)` |
-
-## 10. 适用与不适用
-
-**适用场景**：搭建任何 RAG 系统的第一步（存得对才有答得好）；本地/离线知识库（ONNX 嵌入零网络）；需要元数据治理的多租户知识库。
-
-**不适用场景**：直接上生产用内存库（换真向量库）；超大规模语料的一次性索引（考虑离线批量管道与增量更新策略，超出本夹范围）；图文混合文档（Document 目前只承载文本，图文走多模态模型的另一条路）。
+| `EmbeddingStoreIngestor.builder()` | core | 五可选 + 两必填；`ing图文混合文档（Document 目前只承载文本，图文走多模态模型的另一条路）。
 
 ## 11. 小结
 

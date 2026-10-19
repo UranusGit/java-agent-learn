@@ -171,7 +171,7 @@ flowchart TB
 
 **适用场景**：Spring Boot 宿主的全部 LangChain4j 用法（声明式智能体以 Bean 形态进业务层）；多模型/多租户的 EXPLICIT 点名装配；`@Profile` 环境级开关；启动期工具清单审计（注册事件）。
 
-**不适用场景**：非 Spring 宿主（Quarkus 有更全的官方扩展——Dev UI 热调参、原生可观测，LC4j 的事件体系就是从 Quarkus backport 的；Helidon/Micronaut 另有集成）；需要 Advisor 式请求改写的横切逻辑——**LC4j 没有 Advisor 概念**，listener 的 `ChatRequest` 只读（14 篇），请求改写靠 `chatRequestTransformer` 或模型装饰器。
+**不适用场景**：非 Spring 宿主（Quarkus 有更全的官方扩展——Dev UI 热调参、原生可观测，LC4j 的事件体系就是从 Quarkus backport 的；Helidon/Micronaut 另有集成）；需要 Advisor 式请求改写的横切逻辑——**LC4j 没有 Advisor 概念**，listener 的 `ChatRequest` 只读（14 篇），请求改写靠 `chatRequestTransformer` 或模型装饰器。另：需要改写请求的复杂横切编排先想清楚 `chatRequestTransformer` 够不够（LangChain4j 无 Advisor）；Quarkus 团队走 Quarkiverse 扩展。
 
 坑位清单：
 
@@ -198,13 +198,7 @@ flowchart TB
 
 **属性键**：`langchain4j.open-ai.chat-model.*` 32 键（§4 表列常用）；`langchain4j.rag.retrieval.max-results / min-score`；boot3 独有 `langchain4j.executor.use-spring-task-executor`。
 
-**事件**：`AiServiceRegisteredEvent(Object source, Class<?> aiServiceClass, List<ToolSpecification> toolSpecifications)`——`ApplicationListener` 监听，启动期审计钩子。
-
-## 9. 适用与不适用
-
-**适用场景**：企业 Spring Boot 宿主的 LangChain4j 全场景（生产装配的默认形态）；多环境多模型的配置化装配；需要把 AI 能力当普通 Bean 注入的架构风格。
-
-**不适用场景**：学习与原型（01 篇的纯 Java 形态更轻）；需要改写请求的复杂横切编排（无 Advisor，先想清楚 `chatRequestTransformer` 够不够）；Quarkus 团队（走 Quarkiverse 扩展，功能面更全）。
+**事件**：`AiServiceRegisteredEvent(Object source, Class<?轻）；需要改写请求的复杂横切编排（无 Advisor，先想清楚 `chatRequestTransformer` 够不够）；Quarkus 团队（走 Quarkiverse 扩展，功能面更全）。
 
 ## 10. 小结
 

@@ -279,7 +279,7 @@ public class StreamDemo {
 
 **适用场景**：稳定复用的 AI 能力（分类/抽取/翻译/摘要/助手）以接口注入业务层；需要构建期契约校验的团队协作；需要把 Prompt 外置化做版本管理的场景。
 
-**不适用场景**：一次性脚本用低层 `chat(String)` 更直接；需要"每个请求动态换 Prompt 骨架"的极端定制，接口声明反而绕（用低层或 `chatRequestTransformer` 补）；HTTP 网关透传场景（Prompt 来自外部）不必过代理层。
+**不适用场景**：一次性脚本用低层 `chat(String)` 更直接；需要"每个请求动态换 Prompt 骨架"的极端定制，接口声明反而绕（用低层或 `chatRequestTransformer` 补）；HTTP 网关透传场景（Prompt 来自外部）不必过代理层。另：代理构建在启动期一次性完成、运行期开销极低——「反射慢」的顾虑通常不成立，但极端性能敏感场景自行权衡。
 
 架构师坑位清单（生产前逐条自查）：
 
@@ -321,14 +321,7 @@ public class StreamDemo {
 |---|---|---|
 | `TokenStream` | 必须 `streamingChatModel` | 不走结构化输出（06 篇） |
 | `CompletableFuture<T>` / `CompletionStage<T>` | 全链路真异步 | 不得包流式类型；`@Moderate` 互斥 |
-| `Flow.Publisher<String>` / `<AiServiceStreamingEvent>` | — | 元素类型仅两种；配记忆后单订阅 |
-| `Result<T>` | — | 泛型不得是框架自身类型 |
-
-## 9. 适用与不适用
-
-**适用场景**：把 AI 能力沉淀为团队可复用的接口资产；Prompt 与调用方解耦（注解 + 资源文件）；需要构建期兜住配置错误的多人协作项目。
-
-**不适用场景**：需要逐请求高度动态化 Prompt 骨架的网关型服务（低层 API 更合适）；对启动期反射扫描有极端性能敏感的场景（代理构建在启动期一次性完成，运行期开销极低——但极端场景自行权衡）。
+| `Flow.Publisher<String>` / `<AiServiceStreamingEvent>` | — | 动期反射扫描有极端性能敏感的场景（代理构建在启动期一次性完成，运行期开销极低——但极端场景自行权衡）。
 
 ## 10. 小结
 

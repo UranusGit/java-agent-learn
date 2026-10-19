@@ -167,7 +167,7 @@ public class McpDemo {
 
 **适用场景**：企业工具网关（多 MCP server 聚合 + 过滤 + 逻辑名）；按租户动态挂载工具；MCP 调用链路追踪（metaSupplier + listener）；与 Quarkus MCP Server 的深度集成。
 
-**不适用场景**：单进程内嵌工具（04 篇 `tools(...)` 更直接）；需要 YAML 配置面的运维模式（Spring AI MCP 更顺手）；订阅资源更新（`subscribeToResource` 已 @Deprecated，现代协议用 `subscribeToResources` 批量版——注意它是**阻塞**等确认的，且回调里不能再调它，死锁）。
+**不适用场景**：单进程内嵌工具（04 篇 `tools(...)` 更直接）；需要 YAML 配置面的运维模式（Spring AI MCP 更顺手）；订阅资源更新（`subscribeToResource` 已 @Deprecated，现代协议用 `subscribeToResources` 批量版——注意它是**阻塞**等确认的，且回调里不能再调它，死锁）。另：进程内静态工具不值得付 MCP 的跨进程开销；高频低延迟的热点工具本地化更好。
 
 坑位清单：
 
@@ -190,13 +190,7 @@ public class McpDemo {
 | `McpToolProvider` 实例方法 | `addMcpClient / removeMcpClient / addFilter / setFilter / setToolNameMapper`（运行时热插拔） |
 | `McpApplicationErrorException` | extends ToolExecutionException，implements `ToolErrorVisibleToLlm` |
 | `McpClientListener` | 51 个 default 回调（before/after/onError × 协议动作 + 服务器通知） |
-| `metaSupplier(McpMetaSupplier)` | 每请求 `_meta`（traceparent 传递入口） |
-
-## 10. 适用与不适用
-
-**适用场景**：把外部工具生态（文件系统、数据库、第三方 SaaS、企业内部服务）聚合进智能体的标准通道；多 server 治理与租户级动态挂载；MCP 服务器的健康监控与调用审计。
-
-**不适用场景**：进程内静态工具（MCP 的跨进程开销不值得）；高频低延迟工具调用（每调一跳 JSON-RPC + 可能的 HTTP 往返，热点工具本地化更好）。
+| `metaSupplier(McpMetaSuppl每调一跳 JSON-RPC + 可能的 HTTP 往返，热点工具本地化更好）。
 
 ## 11. 小结
 

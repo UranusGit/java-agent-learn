@@ -231,7 +231,7 @@ public class EditorialDemo {
 
 **适用场景**：确定性多步流水（抽取→分析→汇总）；质量驱动的迭代优化（loop + 评分退出）；专家团评审（parallel + 聚合）；任务多变的开放式委派（supervisor）。
 
-**不适用场景**：单步任务（AiServices 就够，别为编排而编排）；需要生产级管控（权限三态/HITL 确认流/沙箱）的重型多智能体平台——那是 AgentScope Java 的领地（对照见 13 篇 §9）；对 API 稳定性零容忍的场景（beta 线纪律）。
+**不适用场景**：单步任务（AiServices 就够，别为编排而编排）；需要生产级管控（权限三态/HITL 确认流/沙箱）的重型多智能体平台——那是 AgentScope Java 的领地（对照见 13 篇 §9）；对 API 稳定性零容忍的场景（beta 线纪律）。另：supervisor 不是通用任务规划器——滥用会双重放大决策成本与不确定性；单智能体能完成的任务，编排是净开销。
 
 坑位清单：
 
@@ -256,13 +256,7 @@ public class EditorialDemo {
 | `createAgenticSystem(Class[,ChatModel][,Configurator])` | `T` | 声明式装配入口 |
 | `humanInTheLoopBuilder()` | HITL builder | 13 篇 |
 
-**`AgenticScope` 高频方法**：`writeState/readState`（String 与 TypedKey 双形态）、`hasState`、`agentInvocations()`、`contextAsConversation(...)`、`memoryId()`、`completePendingResponse(...)`。
-
-## 9. 适用与不适用
-
-**适用场景**：文档处理流水线、内容生产评审环、多专家并行分析、开放式研究任务（supervisor）——凡是"多个 AI 步骤要按某种结构协作"的场景。
-
-**不适用场景**：单智能体能完成的任务（编排是净开销）；强管控企业平台（对照 AgentScope）；把 supervisor 当通用任务规划器滥用（决策成本与不确定性双重放大）。
+**`AgenticScope` 高频方法**：`writeState/readState`（String 与 TypedKey 双形态）、`hasState`、`agentInvocations()`、`contextAsConver平台（对照 AgentScope）；把 supervisor 当通用任务规划器滥用（决策成本与不确定性双重放大）。
 
 ## 10. 小结
 

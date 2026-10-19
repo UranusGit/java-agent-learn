@@ -176,7 +176,7 @@ static class SearchTool {
 
 **适用场景**：多轮对话 RAG（`CompressingQueryTransformer` 必配）；多知识库路由（多检索器 + LLM/决策路由）；多租户知识服务（dynamicFilter + 支持矩阵核对）；质量敏感场景（重排聚合）。
 
-**不适用场景**：单轮精确查询的简单问答（Naive 足够，五组件定制是过度设计）；检索片段需要协议级溯源的审计场景——`DefaultContentInjector` 把片段拼成纯文本，结构语义丢失，需自定义 Injector 或从 `Result.sources()` 旁路取（对照：Spring AI Advisor 保留 Message 结构，见 [教程 23-SpringAI2-API基准]）。
+**不适用场景**：单轮精确查询的简单问答（Naive 足够，五组件定制是过度设计）；检索片段需要协议级溯源的审计场景——`DefaultContentInjector` 把片段拼成纯文本，结构语义丢失，需自定义 Injector 或从 `Result.sources()` 旁路取（对照：Spring AI Advisor 保留 Message 结构，见 [教程 23-SpringAI2-API基准]）。另：组件全默认的「伪 Advanced」不如 Naive——配了管线没做评测标定等于没配；强一致知识更新会被向量库最终一致 + 管线缓存放大陈旧性。
 
 坑位清单（生产前逐条自查）：
 
@@ -204,13 +204,7 @@ static class SearchTool {
 | `ReRankingContentAggregator(ScoringModel[, querySelector, minScore, maxResults])` | 单 Query 限制 | 重排 |
 | `DefaultContentInjector([PromptTemplate][, metadataKeys])` | 模板必含 `{{userMessage}}`/`{{contents}}` | 注入 |
 | `AiServices.contentRetriever / retrievalAugmentor / storeRetrievedContentInChatMemory` | 三者互斥；布尔默认 true | 挂接三口 |
-| `Result<T>.sources()` / `TokenStream.onRetrieved(Consumer<List<Content>>)` | 来源回传双出口 | — |
-
-## 10. 适用与不适用
-
-**适用场景**：把"答得好"从运气变成工程——改写提召回、路由提精度、重排提排序、注入模板提服从；多租户与多知识库的平台化 RAG 服务。
-
-**不适用场景**：组件全默认的"伪 Advanced"（配了管线没做评测标定不如 Naive）；强一致知识更新场景（向量库最终一致 + 管线缓存会放大陈旧性，需自行设计失效）。
+| `Result<T>.sources伪 Advanced"（配了管线没做评测标定不如 Naive）；强一致知识更新场景（向量库最终一致 + 管线缓存会放大陈旧性，需自行设计失效）。
 
 ## 11. 小结
 

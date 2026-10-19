@@ -296,7 +296,7 @@ ChatModel routed = RoutingChatModel.builder()
 
 **适用场景**：需要完全控制对话历史与参数的网关/代理层；多模态输入；推理模型思考内容的产品化（展示/审计/续链）；多模型分流的成本优化。
 
-**不适用场景**：业务功能直接用低层 API 是浪费——模板、记忆、工具循环 `AiServices` 全包了；需要 MCP 协议的场景不在此层（11 篇）。
+**不适用场景**：业务功能直接用低层 API 是浪费——模板、记忆、工具循环 `AiServices` 全包了；需要 MCP 协议的场景不在此层（11 篇）。另：本篇低层 API 的适用前提是「对话历史自管」——想清楚你确实要自己拼历史再选它。
 
 坑位清单（按踩中频率排序）：
 
@@ -332,13 +332,7 @@ ChatModel routed = RoutingChatModel.builder()
 
 **`StreamingChatResponseHandler`（abstract 2 个 + default 按需）**：见 §4 表；取消 = `*WithContext` 回调内 `context.streamingHandle().cancel()`；便利工厂 `LambdaStreamingResponseHandler.onPartialResponseAndError(Consumer, Consumer)`。
 
-**响应侧**：`ChatResponse.aiMessage()/metadata()` + 便利 getter 四个；`ChatResponseMetadata`（id/modelName/tokenUsage/finishReason，OpenAI 扩展 `OpenAiChatResponseMetadata` 另有 created/serviceTier/systemFingerprint/rawHttpResponse/logProbs）；`TokenUsage.sum(a,b)` 多轮聚合；`FinishReason` 五值枚举。
-
-## 9. 适用与不适用
-
-**适用场景**：本篇的低层 API 适合网关转发、对话历史自管（如从数据库重建历史再调模型）、多模态直调、推理模型思考链的产品化消费、以及作为 03-08 篇所有高层能力的"原理参照系"。
-
-**不适用场景**：常规业务功能（低层样板成本高）；需要会话记忆管理的（05 篇的高层记忆挂在 AiServices 上，低层要自己拼历史）；需要结构化输出保证的（06 篇）。
+**响应侧**：`ChatResponse.aiMessage()/metadata()` + 便利 getter 四个；`ChatResponseMetadata`（id/modelName/tokenUsage/finishReason，OpenAI 扩展 `OpenAiChatResponseMetadata` 另有 created/serviceTier/systemFingerprint/rawHttpResponse/logProbs）；`Token AiServices 上，低层要自己拼历史）；需要结构化输出保证的（06 篇）。
 
 ## 10. 小结
 
