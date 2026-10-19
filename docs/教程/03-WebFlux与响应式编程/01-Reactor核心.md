@@ -849,7 +849,7 @@ chatClient.call().content()
 ```
 
 
-## 11. 适用场景与不适用场景
+## 10. 适用场景与不适用场景
 
 ### 适用场景 ✅
 
@@ -868,7 +868,7 @@ chatClient.call().content()
 - **团队尚无响应式经验的生产项目**：§9 的三大陷阱（忘订阅、EventLoop 内阻塞、错误被吞）在无演练的团队是事故源，先补训练再上生产
 
 
-## 10. 总结
+## 11. 总结
 
 Reactor 是 Spring WebFlux 和 Spring AI 流式 API 的基石。掌握 Mono / Flux 的操作符体系，是开发高性能 Agent 应用的前提：
 

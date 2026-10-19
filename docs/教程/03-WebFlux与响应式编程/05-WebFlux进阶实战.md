@@ -5,6 +5,8 @@
 
 ## 1. Reactor Context：为什么 ThreadLocal 在 WebFlux 里会失灵
 
+> 消费 SSE 流时的 Reactor Context 传递（ThreadLocal 替代）在 [教程 04-Reactor响应式实操/10-Reactor%20Context实操] 有逐操作符实验——本文讲「怎么用」，那边讲「亲手跑一遍会看到什么」。
+
 ### 1.1 问题现场
 
 MVC 里你一定写过这种代码：拦截器把 traceId 塞进 `ThreadLocal`，后续任意层直接取。WebFlux 里这套**必然失效**：
@@ -406,7 +408,7 @@ Flux<String> advancedChat(@RequestParam String q) {
 | `take(Duration)` 与 `timeout(Duration)` 混用 | 总时长超时变成了"间隔超时" | 总上限用 `take`，间隔上限用 `timeout` |
 
 
-## 8. 适用场景与不适用场景
+## 7. 适用场景与不适用场景
 
 ### 适用场景 ✅
 
@@ -424,7 +426,7 @@ Flux<String> advancedChat(@RequestParam String q) {
 - **对已产出 token 的流盲目 retry**：重新订阅 = LLM 重新计费，重试只允许作用于"发送前失败"（§4.2 铁律）
 
 
-## 7. 总结
+## 8. 总结
 
 - **Context 是 ThreadLocal 的响应式替代**：不可变、随订阅向上游传播；`contextWrite` 写、`deferContextual` 读；管道内禁止 block 式读取
 - **WebSocket 用于双向**（打断/协作），SSE 用于服务器单向推送——Agent 默认 SSE，需要打断才升级 WS；每连接一个 unicast sink

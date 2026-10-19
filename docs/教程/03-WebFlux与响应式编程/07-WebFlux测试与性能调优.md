@@ -267,7 +267,7 @@ flowchart TD
 | K8s CPU limit=2 还嫌慢 | 仅 2 个 EventLoop，吞吐天花板 | 提高 limit 或拆分接入层 |
 | 调优先动 EventLoop 数 | 通常无效甚至更差 | 顺序：连接池→隔离池→背压→最后才是 EventLoop |
 
-## 10. 总结（全附录收官）
+## 10. 总结
 
 - 测试三层：StepVerifier 断信号序列（虚拟时间测时间逻辑）、TestPublisher/PublisherProbe 做受控替身与订阅探针、WebTestClient 端到端（SSE 测试必须主动 cancel）
 - 调优四层顺序固定：出站连接池（maxConnections/pendingAcquireTimeout）→ Netty 与线程（先查 CPU limit）→ 背压缓冲有界化 → EventLoop 最后动
