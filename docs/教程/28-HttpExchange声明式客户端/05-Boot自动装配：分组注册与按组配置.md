@@ -97,9 +97,9 @@ spring:
 | `read-timeout` | Duration | 响应等待超时（底层映射为 reactor-netty `responseTimeout`） | 跟随底层默认（通常无超时！） |
 | `default-header` | Map<String, List<String>> | 组级默认请求头（如统一的 `X-Client`） | 无 |
 | `apiversion.default-version` / `apiversion.insert` | String | 组级 API 版本与插入方式（Spring 7 API 版本化的配置侧） | 无 |
-| `redirects` | 枚举 | 跟随重定向策略 | `FOLLOW_WHEN_POSSIBLE` |
+| `redirects` | `HttpRedirects` 枚举：`FOLLOW_WHEN_POSSIBLE`/`FOLLOW`/`DONT_FOLLOW`（javap 实证） | 跟随重定向策略 | `FOLLOW_WHEN_POSSIBLE` |
 | `ssl.bundle` | String | 挂 SSL Bundle（证书治理） | 无 |
-| `cookie-handling` | 枚举 | Cookie 策略 | 不启用 |
+| `cookie-handling` | `HttpCookieHandling` 枚举：`ENABLE_WHEN_POSSIBLE`/`ENABLE`/`DISABLE`（javap 实证） | Cookie 策略 | 不启用 |
 
 两个工程级提醒：① `read-timeout` **必须显式配**——底层默认不设响应超时，意味着对端挂起时你的调用无限等待，这是生产事故的经典来源；② Duration 写法支持 `500ms`/`2s`/`1m`。另有一个**全局层**：`spring.http.clients.*`（注意复数，Boot 4 新前缀，`HttpClientsProperties` 实证）对所有 HTTP 客户端生效——它与按组层的关系正是下一节深坑的入口。
 

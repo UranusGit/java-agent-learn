@@ -3,7 +3,7 @@
 > **定位**：收官篇——把前六篇的方法论接到本体系的主线上：给 Spring AI 2.0 生态做 starter。先解剖一个权威样本（`spring-ai-starter-model-openai` 的 jar 结构与依赖清单，本地实证），再实战一个「自研工具包 starter」：把你自己写的 `@Tool` 工具封装成消费者"加依赖即注册"的 SDK。这是"中台能力开放"类架构（能力以 SDK 形态被多条业务线复用）的地基技术。
 >
 > **API 口径**：Spring Boot **4.1.0** + Spring AI **2.0.0**（本地 jar 实证；`@Tool`/`ToolCallback` 等以 `scripts/api-baseline-spring-ai-2.0.0.md` 为基准）。
-> **前置阅读**：[教程 09-SpringBoot-SDK开发（00-03 篇）]（starter 全套基础）、[教程 03-工具调用]（@Tool 体系）。
+> **前置阅读**：[教程 09-SpringBoot-SDK开发（00-03 篇）]（starter 全套基础）、[教程 00-Agent基础与核心/03-工具调用]（@Tool 体系）。
 
 
 ## 1. 权威样本解剖：Spring AI 自家 starter 长什么样

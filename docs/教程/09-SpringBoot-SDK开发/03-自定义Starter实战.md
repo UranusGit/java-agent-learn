@@ -53,8 +53,20 @@ public class Greeter {
 
 ✅ **立即验证**（不启容器，直接跑能力层）：
 
+```java
+// /tmp/sdklab/src/main/java/demo/sdk/Main.java —— 临时 main（验证完即删，不进工程）
+package demo.sdk;
+
+public class Main {
+    public static void main(String[] args) {
+        Greeter greeter = new Greeter(new GreeterProperties());   // 默认属性
+        System.out.println(greeter.greet("flex"));
+    }
+}
+```
+
 ```bash
-# 临时 main：new Greeter(new GreeterProperties()) 后打印 greet("flex")
+javac -d out $(find src -name "*.java") && java -cp out demo.sdk.Main
 # 预期输出：hello, flex        ← 默认属性（prefix=hello, uppercase=false）
 ```
 
@@ -200,7 +212,35 @@ jar tf greeter-spring-boot-autoconfigure.jar | grep -E 'class$|imports'
 # META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
 ```
 
-> 生产化拆分：把上面内容拆成 `greeter-spring-boot-autoconfigure` 与 `greeter-spring-boot-starter` 两个模块，后者 pom 只 `dependOn` 前者 + 能力库（[教程 09-SpringBoot-SDK开发/00-总览与SDK形态 §3]），消费者坐标指向 starter。
+> **生产化拆分蓝本**（学习态单模块 → 生产双模块，要拆时照抄）：
+
+```text
+greeter-parent/                                # 聚合 pom（packaging=pom，管两个子模块）
+├── pom.xml                                    # <modules>: autoconfigure + starter
+├── greeter-spring-boot-autoconfigure/         # 自动配置模块（上面步骤 1-5 的全部内容搬来）
+│   └── pom.xml                                # 依赖：spring-boot-autoconfigure + configuration-processor(optional)
+└── greeter-spring-boot-starter/               # starter 模块：零代码，纯依赖聚合
+    └── pom.xml                                # 依赖：本家 autoconfigure + greeter 能力库；无任何源码
+```
+
+starter 的 pom 全部内容就这一个依赖区（**starter 永远零源码**——它只是「一组坐标的快捷方式」）：
+
+```xml
+<!-- greeter-spring-boot-starter/pom.xml 关键片段 -->
+<dependencies>
+    <dependency>
+        <groupId>demo.sdk</groupId>
+        <artifactId>greeter-spring-boot-autoconfigure</artifactId>
+        <version>${project.version}</version>
+    </dependency>
+    <dependency>
+        <groupId>demo.sdk</groupId>
+        <artifactId>greeter</artifactId>          <!-- 能力库：纯 Java，可被非 Spring 项目单独用 -->
+    </dependency>
+</dependencies>
+```
+
+消费者坐标从 autoconfigure 换成 starter 即完成切换（[教程 09-SpringBoot-SDK开发/00-总览与SDK形态 §3] 的双模块分工）。
 
 ## 步骤 6：消费者接入与三态验证
 
