@@ -109,7 +109,7 @@ curl -s -D - -o /dev/null -X POST "http://localhost:8081/demo03/mcp" \
 
 ### 步骤 2：第一个自研工具上线（订单查询）
 
-**为什么**：Server 壳在线但 `tools/list` 是空的——MCP 的工具来自 `ToolCallbackProvider`，而 **`@Component + @Tool` 不会自动注册为 MCP 工具**（附录 05-01 §3 审计教训），必须显式声明 Provider Bean，这就是 `McpServerConfig` 的存在理由（装配放 config，业务放 service/tool，分层各归其位）。订单业务用内存 Map 模拟（学习态不接数据库）；工具入参/返回值全部是 record——JSON Schema 由 Spring AI 从 `@ToolParam` 生成、返回值由框架经 Jackson 序列化，业务代码**零手写 JSON**。
+**为什么**：Server 壳在线但 `tools/list` 是空的——MCP 的工具来自 `ToolCallbackProvider`，而 **`@Component + @Tool` 不会自动注册为 MCP 工具**（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §3 审计教训），必须显式声明 Provider Bean，这就是 `McpServerConfig` 的存在理由（装配放 config，业务放 service/tool，分层各归其位）。订单业务用内存 Map 模拟（学习态不接数据库）；工具入参/返回值全部是 record——JSON Schema 由 Spring AI 从 `@ToolParam` 生成、返回值由框架经 Jackson 序列化，业务代码**零手写 JSON**。
 
 自研工具总览（三组，本步先上第一组）：
 
@@ -214,7 +214,7 @@ import org.springframework.context.annotation.Configuration;
 /**
  * MCP Server 工具暴露配置。
  * ⚠ 审计教训：@Component + @Tool 不会自动注册到内建 MCP Server——
- * 必须显式声明 ToolCallbackProvider Bean（附录 05-01 §3）；starter 启动时扫描其工具对外暴露。
+ * 必须显式声明 ToolCallbackProvider Bean（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §3）；starter 启动时扫描其工具对外暴露。
  */
 @Configuration
 public class McpServerConfig {
@@ -276,7 +276,7 @@ curl -s -X POST "http://localhost:8081/demo03/mcp" \
 # {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"orderId\":\"ORD-001\",\"amount\":199.00,\"status\":\"已发货\",\"trackingNo\":\"SF1234567890\"}"}],"isError":false}}
 ```
 
-失败排查：`tools/list` 里没有 queryOrder → 漏了 `McpServerConfig` 的 Provider Bean（`@Component + @Tool` 不会自动注册，附录 05-01 §3）；202 或清单异常 → 会话 ID 没带上（`Mcp-Session-Id: $SID` 头）。
+失败排查：`tools/list` 里没有 queryOrder → 漏了 `McpServerConfig` 的 Provider Bean（`@Component + @Tool` 不会自动注册，教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §3）；202 或清单异常 → 会话 ID 没带上（`Mcp-Session-Id: $SID` 头）。
 
 ### 步骤 3：铺满业务工具（工单 + 审批，同构复制）
 
@@ -479,7 +479,7 @@ import org.springframework.context.annotation.Configuration;
 /**
  * MCP Server 工具暴露配置。
  * ⚠ 审计教训：@Component + @Tool 不会自动注册到内建 MCP Server——
- * 必须显式声明 ToolCallbackProvider Bean（附录 05-01 §3）；starter 启动时扫描其工具对外暴露。
+ * 必须显式声明 ToolCallbackProvider Bean（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §3）；starter 启动时扫描其工具对外暴露。
  */
 @Configuration
 public class McpServerConfig {
@@ -648,7 +648,7 @@ public class ToolDiscoveryService {
     }
 
     private void refreshConnection(McpConnection conn) {
-        // listTools() 返回 ListToolsResult，解包 .tools()（附录 05-01 §2.2）
+        // listTools() 返回 ListToolsResult，解包 .tools()（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §2.2）
         var tools = conn.getClient().listTools().tools();
 
         globalRegistry.keySet().removeIf(id -> id.startsWith(conn.getServerName() + "."));
@@ -714,7 +714,7 @@ import org.springframework.context.annotation.Configuration;
 /**
  * MCP Server 工具暴露配置 + 自建工具入册。
  * ⚠ 审计教训：@Component + @Tool 不会自动注册到内建 MCP Server——
- * 必须显式声明 ToolCallbackProvider Bean（附录 05-01 §3）；starter 启动时扫描其工具对外暴露。
+ * 必须显式声明 ToolCallbackProvider Bean（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §3）；starter 启动时扫描其工具对外暴露。
  */
 @Configuration
 public class McpServerConfig {
@@ -1252,7 +1252,7 @@ import demo.demo03.service.resilience.CircuitBreakerFactory;
 
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
-import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;   // MCP SDK 嵌套类型（附录 05-01）
+import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;   // MCP SDK 嵌套类型（教程 23-SpringAI2-API基准/01-MCP真实API与坐标）
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -1811,7 +1811,7 @@ sequenceDiagram
 | 熔断/重试 | 自研 `CircuitBreaker`（三态，无重试） | Resilience4j 2.2.0（`io.github.resilience4j:resilience4j-spring-boot3`）——`CircuitBreakerConfig` 精细参数（慢调用比例、半开探测数）+ `RetryConfig`（最多 3 次、500ms 间隔、只对瞬时故障重试）+ Micrometer 指标自动暴露；配置见 [教程 11-企业级架构主干/11-容错与弹性设计](../../教程/11-企业级架构主干/11-容错与弹性设计.md) |
 | Agent 认证 | 内存 Map 预置三个 Agent | 数据库/配置中心管理，落 00 篇 §5.3 的 `agent` 表（`agent_id`/`api_key`/`status`）；重启不丢、多实例一致 |
 | 白名单通配 | 精确匹配 + 单 `*` | 前缀通配（`filesystem.*`），或落 `tool_permission` 表按 Server 授权 |
-| HITL 审批 | 未做 | `ToolCallingManager` 装饰器拦截高危工具转人工（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流](../../教程/11-企业级架构主干/09-Human-in-the-Loop与审批流.md)）；Advisor 是错误落点（附录 05-00 §1） |
+| HITL 审批 | 未做 | `ToolCallingManager` 装饰器拦截高危工具转人工（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流](../../教程/11-企业级架构主干/09-Human-in-the-Loop与审批流.md)）；Advisor 是错误落点（教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §1） |
 | 多模型策略 | 只出"推荐模型"（查询端点） | 推荐值接入 ChatClient 的模型参数选择，真正按策略路由到不同供应商 |
 | 注入检测 | 正则简化版 | 参数化查询强制 + WAF + 输出侧内容过滤 |
 
@@ -1822,19 +1822,19 @@ sequenceDiagram
 ### ADR 03-07：`@Tool` 暴露为 MCP 工具必须显式 `ToolCallbackProvider` Bean
 
 - **决策**：`McpServerConfig` 用 `MethodToolCallbackProvider.builder().toolObjects(...)` 装配全部自研工具，并在装配时调用 `registerLocal` 把工具同步进全局注册中心
-- **备选方案**：A. 只写 `@Component + @Tool` 期待自动注册（**不生效**——附录 05-01 §3 审计教训）；B. 手写 `ToolCallback` 逐个注册（繁琐且易漏）
+- **备选方案**：A. 只写 `@Component + @Tool` 期待自动注册（**不生效**——教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §3 审计教训）；B. 手写 `ToolCallback` 逐个注册（繁琐且易漏）
 - **取舍理由**：`MethodToolCallbackProvider` 是 Spring AI 2.0 官方装配路径（javap 实证 `org.springframework.ai.tool.method`）；入册让双身份工具汇聚到统一视图，白名单与路由不必感知"工具来自进程内还是进程外"
 
 ### ADR 03-08：学习态自研进程内熔断器（一服一闸），生产换 Resilience4j
 
 - **决策**：`CircuitBreaker` 自研三态状态机（CLOSED/OPEN/HALF_OPEN，失败率 50%/窗口 10/冷却 15s），按 serverName 隔离；`ResilientToolRouter` 熔断 + 降级，失败一律返回 `degraded: true` 而非 5xx；自建工具走本地直调分支不进熔断统计
-- **备选方案**：A. 学习态直接引 Resilience4j（重依赖提前——违反"能晚则晚"，且参数调优在无故障域演练时是空转）；B. 全局单一熔断器（一个 Server 故障拖垮全部工具）；C. 用 Spring AOP 拦 `@Tool`（附录 05-02 §1.3：框架反射调用绕过代理，收不到）
+- **备选方案**：A. 学习态直接引 Resilience4j（重依赖提前——违反"能晚则晚"，且参数调优在无故障域演练时是空转）；B. 全局单一熔断器（一个 Server 故障拖垮全部工具）；C. 用 Spring AOP 拦 `@Tool`（教程 23-SpringAI2-API基准/02-Tool与Observation真实API §1.3：框架反射调用绕过代理，收不到）
 - **取舍理由**：自研状态机 ~50 行可完整理解与验证，恰好覆盖熔断核心语义；Resilience4j 的增量价值（精细配置/重试/指标联动）在生产态按 §6 升级，HTTP 契约不变
 
 ### ADR 03-09：认证与校验在 Controller 层收口，审计随身份上移，HITL 留给 `ToolCallingManager`
 
 - **决策**：API Key 认证 → `SecurityValidator` 三连检 → 容错执行的链路收在 `SecureToolGatewayController`；审计与指标埋点在身份已知处记录（02 篇 router 里 `agentId="anonymous"` 占位由 `router.call(request, agentId)` 兑现）；HITL 人工审批**不在本迭代实现**
-- **备选方案**：A. 把审批放 Advisor（错误落点——附录 05-00 §1 明确 Advisor 管 Prompt 上下文）；B. 审计留在 router（agentId 是认证产物，router 不该知道认证细节）
+- **备选方案**：A. 把审批放 Advisor（错误落点——教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §1 明确 Advisor 管 Prompt 上下文）；B. 审计留在 router（agentId 是认证产物，router 不该知道认证细节）
 - **取舍理由**：工具意图已定、执行未发生时的拦截点是 `ToolCallingManager` 装饰器（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流](../../教程/11-企业级架构主干/09-Human-in-the-Loop与审批流.md)），项目 06 落地；本迭代先做调用前校验与事后审计，被拒调用也 100% 落审计
 
 ### 7.1 本节核对（ADR 与代码现状）

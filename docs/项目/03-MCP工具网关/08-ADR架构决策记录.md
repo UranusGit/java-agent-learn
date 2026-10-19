@@ -46,7 +46,7 @@ ADR 三问（每条决策必须能回答）：**当时面对什么问题**（上
 | ADR 03-08 | 容错：学习态自研进程内熔断（一服一闸按 Server 隔离），生产态换 Resilience4j | 03 §5 | 容错 | 🔄 已修订（补两态表述；生产态需添加依赖） |
 | ADR 03-09 | 认证与校验在 Controller 层收口、审计随身份上移，HITL 留给 `ToolCallingManager` | 03 §5 | 安全 | ✅ 采纳 |
 | ADR 03-10 | 共享可变状态收敛并发容器，各配最便宜并发原语 | 04 §2.4 | 连接池/容错 | ✅ 采纳 |
-| ADR 03-11 | API 真实性是硬约束（存疑写法指向附录 05-01 与 javap 实证） | 04 | API 真实性 | ✅ 采纳 |
+| ADR 03-11 | API 真实性是硬约束（存疑写法指向教程 23-SpringAI2-API基准/01-MCP真实API与坐标 与 javap 实证） | 04 | API 真实性 | ✅ 采纳 |
 | ADR 03-12 | 工具准入 + 签名校验（描述指纹冻结） | 00/01（规划） | 安全/治理 | 🔷 规划中（09 篇 N1 引用本文 §五） |
 | ADR 03-13 | 审查通过版描述下发（防实时自述污染） | 01（规划） | 安全/治理 | 🔷 规划中（依赖 03-12，一并规划） |
 | ADR 03-14 | 自定义 MCP 服务端走 `spring-ai-starter-mcp-server-webflux`（协议键 `spring.ai.mcp.server.protocol`） | 03 | 协议/服务端 | 🔄 已修订（javap 实证配置键；旧落地篇"02"更正为 03） |
@@ -162,14 +162,14 @@ flowchart TB
 ### ADR 03-06：serverName 以 `NamedClientMcpTransport` 为权威源（推翻重立）
 
 - **上下文**：starter 为 `mcp-servers.json` 里每个 Server 创建一个 `McpSyncClient`，连接池注册时需要给每个客户端配一个权威名字。名字从哪来？
-- **备选方案**：A. 手动解析 `mcp-servers.json` 键序配对——❌ 多一次文件解析、与框架创建顺序脱钩，文件解析失败还要兜底改名（**旧总集曾把此方案误立为决策，已推翻**）；B. 虚构 `Map<String, McpClient>` 注入——❌ 不存在的注册机制（附录 05-01 明确禁止）；C. `PoolInitializer` 同时注入 `List<McpSyncClient>` 与 `List<NamedClientMcpTransport>`，名字取 `transport.name()`——✅。
+- **备选方案**：A. 手动解析 `mcp-servers.json` 键序配对——❌ 多一次文件解析、与框架创建顺序脱钩，文件解析失败还要兜底改名（**旧总集曾把此方案误立为决策，已推翻**）；B. 虚构 `Map<String, McpClient>` 注入——❌ 不存在的注册机制（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 明确禁止）；C. `PoolInitializer` 同时注入 `List<McpSyncClient>` 与 `List<NamedClientMcpTransport>`，名字取 `transport.name()`——✅。
 - **决策与取舍**：C。javap 实证：`McpClientAutoConfiguration.mcpSyncClients` 的输入即 `ObjectProvider<List<NamedClientMcpTransport>>`——**两个注入列表天然同序，顺序一致性由框架保证**，权威名字来自框架自己的创建输入。退化名 `server-i` 仅防御"数量不齐"的异常配置，正常场景不触发。
 - **后果与可回滚性**：换名字来源只改 `PoolInitializer` 一处；若未来 starter 提供带名客户端容器 API，可整体替换注册逻辑，池结构不变。**修订记录**：本条是被 02 篇 javap 实证推翻后重立的决策——旧表述作为备选 A 留档，正是"被否方案不删除"纪律的价值示范。
 
 ### ADR 03-07：`@Tool` 暴露必须显式 `ToolCallbackProvider` Bean
 
 - **上下文**：`@Tool` 注解方法需装配为 MCP 工具；Spring AI 2.0 的装配入口是 `ToolCallbackProvider` Bean。
-- **备选方案**：A. 只写 `@Component + @Tool` 期待自动注册——❌ **不生效且失败是静默的**（应用正常启动，tools/list 里工具消失，排障极难；附录 05-01 §3 审计教训）；B. 手写 `ToolCallback` 逐个注册——❌ 繁琐易漏，新增工具要改装配代码；C. `McpServerConfig` 为每组工具显式声明 `MethodToolCallbackProvider.builder().toolObjects(...)` Bean——✅。
+- **备选方案**：A. 只写 `@Component + @Tool` 期待自动注册——❌ **不生效且失败是静默的**（应用正常启动，tools/list 里工具消失，排障极难；教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §3 审计教训）；B. 手写 `ToolCallback` 逐个注册——❌ 繁琐易漏，新增工具要改装配代码；C. `McpServerConfig` 为每组工具显式声明 `MethodToolCallbackProvider.builder().toolObjects(...)` Bean——✅。
 - **决策与取舍**：C——官方装配路径，启动时反射扫描 `@Tool` 方法、自动生成 MCP 工具定义。副产品：**description 是 LLM 侧的质量旋钮**（LLM 依据它决策何时调用），写清参数格式能直接提升工具选择准确率，且改 description 不改协议结构——工具协议与描述质量是两个独立调优维度。
 - **后果与可回滚性**：删除/新增 Bean 即可增减工具，不影响传输层。03 篇步骤 2 有"缺 Provider 不生效"的对照验证（tools/list 为空）。
 

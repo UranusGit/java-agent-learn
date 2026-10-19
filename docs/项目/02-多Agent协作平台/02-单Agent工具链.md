@@ -8,7 +8,7 @@
 
 > **关联教程**：[教程 00-Agent基础与核心/03-工具调用](../../教程/00-Agent基础与核心/03-工具调用.md)、[教程 05-SpringAI核心机制/04-Agent状态管理](../../教程/05-SpringAI核心机制/04-Agent状态管理.md)。
 
-> **API 真实性**：`@Tool`/`@ToolParam`（无 `value()` 属性）；工具拦截用 `ToolCallingManager` 装饰器（附录 05-02 §1.3，AOP 拦 `@Tool` 反射调用无效）；装饰器 delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean（`DefaultToolCallingManager` 构造器三参数全 `Assert.notNull`，字节码实证，自建空 Builder 会启动失败）。API 真实性以 [教程 23-SpringAI2-API基准] 为准。
+> **API 真实性**：`@Tool`/`@ToolParam`（无 `value()` 属性）；工具拦截用 `ToolCallingManager` 装饰器（教程 23-SpringAI2-API基准/02-Tool与Observation真实API §1.3，AOP 拦 `@Tool` 反射调用无效）；装饰器 delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean（`DefaultToolCallingManager` 构造器三参数全 `Assert.notNull`，字节码实证，自建空 Builder 会启动失败）。API 真实性以 [教程 23-SpringAI2-API基准] 为准。
 
 
 ## 1. 四问
@@ -787,7 +787,7 @@ curl -s http://localhost:8081/demo02/agents/general-assistant/sessions/s-win | g
 
 ### 步骤 5：工具观测装饰器（ToolCallingManager）
 
-**为什么**（三问）：① 工具调用此刻是黑盒——调没调、传了什么参数、花了多久，全看不到；排障与审计都需要观测。② 正确落点是 `ToolCallingManager` 装饰器：它处在"LLM 已返回工具意图、工具即将执行"之间——用 Spring AOP 拦 `@Tool` 方法**收不到**（框架反射调用绕过 Spring 代理，附录 05-02 §1.3），而 `ToolCallingManager` 是 2.0 唯一稳定的工具执行拦截层。③ 装饰器实现 `ToolCallingManager` 接口并**委托默认实现**（接口有 `resolveToolDefinitions` 与 `executeToolCalls` 两个抽象方法，都必须转发）；delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean——不能用 `ToolCallingManager.builder().build()` 自建（`DefaultToolCallingManager` 构造器三参数全 `Assert.notNull`，字节码实证，缺 `ObservationRegistry` 会启动失败），也不能在 `@Bean` 方法参数里裸注入 `ToolCallingManager`（自己的 `@Primary` 会造成自注入循环）。
+**为什么**（三问）：① 工具调用此刻是黑盒——调没调、传了什么参数、花了多久，全看不到；排障与审计都需要观测。② 正确落点是 `ToolCallingManager` 装饰器：它处在"LLM 已返回工具意图、工具即将执行"之间——用 Spring AOP 拦 `@Tool` 方法**收不到**（框架反射调用绕过 Spring 代理，教程 23-SpringAI2-API基准/02-Tool与Observation真实API §1.3），而 `ToolCallingManager` 是 2.0 唯一稳定的工具执行拦截层。③ 装饰器实现 `ToolCallingManager` 接口并**委托默认实现**（接口有 `resolveToolDefinitions` 与 `executeToolCalls` 两个抽象方法，都必须转发）；delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean——不能用 `ToolCallingManager.builder().build()` 自建（`DefaultToolCallingManager` 构造器三参数全 `Assert.notNull`，字节码实证，缺 `ObservationRegistry` 会启动失败），也不能在 `@Bean` 方法参数里裸注入 `ToolCallingManager`（自己的 `@Primary` 会造成自注入循环）。
 
 `demo/demo02/config/LoggingToolCallingManager.java`（**本篇新增**。按 00 篇 §7 口径，工具观测装饰器归 `config/`）：
 

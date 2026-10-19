@@ -36,7 +36,7 @@
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-webflux</artifactId>
 </dependency>
-<!-- MCP 客户端：连接下游 MCP Server。真实坐标（无 *-webflux 客户端变体，附录 05-01 §1） -->
+<!-- MCP 客户端：连接下游 MCP Server。真实坐标（无 *-webflux 客户端变体，教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §1） -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-mcp-client</artifactId>
@@ -245,7 +245,7 @@ public record ToolInfo(
 package demo.demo03.service.registry;
 
 import demo.demo03.model.ToolInfo;
-import io.modelcontextprotocol.client.McpSyncClient;      // ⚠ MCP SDK 类型（附录 05-01）
+import io.modelcontextprotocol.client.McpSyncClient;      // ⚠ MCP SDK 类型（教程 23-SpringAI2-API基准/01-MCP真实API与坐标）
 import io.modelcontextprotocol.spec.McpSchema.ListToolsResult;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
 import org.springframework.stereotype.Service;
@@ -325,7 +325,7 @@ mvn spring-boot:run | grep "工具注册中心已刷新"
 # ... INFO ... GatewayInitializer - 工具注册中心已刷新，共 11 个工具
 ```
 
-失败排查：日志行不出现 → ①`GatewayInitializer` 没被扫到（启动类是否在 `demo.demo03` 包根）；②抛异常 → `listTools()` 签名写错（核对 `ListToolsResult` 解包写法，附录 05-01 §2.2）。
+失败排查：日志行不出现 → ①`GatewayInitializer` 没被扫到（启动类是否在 `demo.demo03` 包根）；②抛异常 → `listTools()` 签名写错（核对 `ListToolsResult` 解包写法，教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §2.2）。
 
 
 ### 步骤 3：工具清单端点（HTTP 出口）
@@ -459,7 +459,7 @@ package demo.demo03.service.registry;
 
 import demo.demo03.model.ToolCallResult;
 import demo.demo03.model.ToolInfo;
-import io.modelcontextprotocol.client.McpSyncClient;      // ⚠ MCP SDK 类型（附录 05-01）
+import io.modelcontextprotocol.client.McpSyncClient;      // ⚠ MCP SDK 类型（教程 23-SpringAI2-API基准/01-MCP真实API与坐标）
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.ListToolsResult;
@@ -615,7 +615,7 @@ curl -s -X POST http://localhost:8081/demo03/tools/call \
 # {"toolName":"nope","success":false,"content":null,"errorMessage":"工具不存在：nope","fix":"GET /demo03/tools 查看工具清单","durationMs":0}
 ```
 
-失败排查：第一条 `success=false` 且 error 含异常信息 → Server 没起来（回看启动日志 initialize 行）或路径越界（read_file 只能读 `/tmp/mcp-workspace` 内文件，Server 安全限制）；响应 500 → `callTool` 签名写错（必须 `new CallToolRequest(name, args)`，附录 05-01 §2.2）。
+失败排查：第一条 `success=false` 且 error 含异常信息 → Server 没起来（回看启动日志 initialize 行）或路径越界（read_file 只能读 `/tmp/mcp-workspace` 内文件，Server 安全限制）；响应 500 → `callTool` 签名写错（必须 `new CallToolRequest(name, args)`，教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §2.2）。
 
 这一步的完整调用链路：
 
@@ -675,7 +675,7 @@ done
 - [ ] `@RestController` 类名以 `Controller` 结尾；全部端点带 `/demo03` 前缀
 - [ ] Controller 零业务逻辑（只参数接收与转发）；业务全在 `service/registry/`
 - [ ] 无 interface+impl（单实现直接写类）；无 `src/test/`（验证走接口三出口）
-- [ ] 客户端类型是 `io.modelcontextprotocol.client.McpSyncClient`；`CallToolRequest`/`ListToolsResult` 来自 `io.modelcontextprotocol.spec.McpSchema`（附录 05-01 基准）
+- [ ] 客户端类型是 `io.modelcontextprotocol.client.McpSyncClient`；`CallToolRequest`/`ListToolsResult` 来自 `io.modelcontextprotocol.spec.McpSchema`（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 基准）
 - [ ] 代码里零手写 JSON 字符串（record + Jackson；`mcp-servers.json` 是框架线格式文件，不受限）
 
 
@@ -723,4 +723,4 @@ done
 4. **调用闭环**：`callTool(new CallToolRequest(name, args))` 真实签名 + `CallToolResult`/`TextContent` 解包；阻塞调用经 `Schedulers.boundedElastic()` 挪出 EventLoop（WebFlux 铁律）；失败路径结构化返回 error+fix。
 5. **API 真实性**：全部按 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标] 与本地 jar javap 实证书写——客户端是 MCP SDK 的 `McpSyncClient`（`io.modelcontextprotocol.client`），嵌套类型在 `io.modelcontextprotocol.spec.McpSchema`，`inputSchema()` 为 `Map`（ADR 03-04 修订），无虚构的 `callTool(String, Map)` 裸签名。
 
-**一句话核对**：总结五点分别对应步骤 1/2/3/4 与附录 05-01 基准，无新增结论。
+**一句话核对**：总结五点分别对应步骤 1/2/3/4 与教程 23-SpringAI2-API基准/01-MCP真实API与坐标 基准，无新增结论。

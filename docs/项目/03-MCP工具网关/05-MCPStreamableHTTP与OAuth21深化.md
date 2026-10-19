@@ -106,7 +106,7 @@ mvn spring-boot:run > /tmp/demo03.log 2>&1 &
 
 ### 步骤 1：传输升级——client 面接通 Streamable HTTP
 
-**为什么**：三问先行。①**这条 streamable-http 连接是什么**——client 面的现行标准传输配置（键结构 `spring.ai.mcp.client.streamable-http.connections.<name>.{url, endpoint}`，附录 05-01 §4 基准；HTTP+SSE 双端点传输已废弃，ADR 03-01）。**下游连谁**——学习态零新依赖的选择是**自环**：03 篇已把本网关的 Server 面建成了真实 Streamable HTTP Server（`protocol: STREAMABLE` + 端点 `/demo03/mcp`），client 面连它，就得到一个"活的"远程下游——与真实"连别人家的 MCP Server"唯一区别是部署形态（生产态换成独立进程 URL，配置键不变）。②**为什么此刻**——本篇主题就是传输升级；且业务工具将以**第二种身份**（远程回路）进入注册中心，与 03 篇的本地直调身份并存，正好验证命名空间隔离（ADR 03-02）。③**为什么必须同时改握手时点**——源码实证（铁律 0 注记 ②）：starter 在**Bean 创建期**就调 `client.initialize()`，而此刻 Netty 还没开始监听 8081，自环连接的握手必然连接拒绝、启动直接失败。解法：`spring.ai.mcp.client.initialized: false` 关闭创建期握手，`PoolInitializer` 整类替换为"应用就绪后逐个 initialize 再注册"（`ApplicationReadyEvent` 时 Web 服务器已在监听）。副产品：每个连接独立 try/catch，某个坏 Server 不再拖垮整个启动（比 02 篇更防御）。
+**为什么**：三问先行。①**这条 streamable-http 连接是什么**——client 面的现行标准传输配置（键结构 `spring.ai.mcp.client.streamable-http.connections.<name>.{url, endpoint}`，教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §4 基准；HTTP+SSE 双端点传输已废弃，ADR 03-01）。**下游连谁**——学习态零新依赖的选择是**自环**：03 篇已把本网关的 Server 面建成了真实 Streamable HTTP Server（`protocol: STREAMABLE` + 端点 `/demo03/mcp`），client 面连它，就得到一个"活的"远程下游——与真实"连别人家的 MCP Server"唯一区别是部署形态（生产态换成独立进程 URL，配置键不变）。②**为什么此刻**——本篇主题就是传输升级；且业务工具将以**第二种身份**（远程回路）进入注册中心，与 03 篇的本地直调身份并存，正好验证命名空间隔离（ADR 03-02）。③**为什么必须同时改握手时点**——源码实证（铁律 0 注记 ②）：starter 在**Bean 创建期**就调 `client.initialize()`，而此刻 Netty 还没开始监听 8081，自环连接的握手必然连接拒绝、启动直接失败。解法：`spring.ai.mcp.client.initialized: false` 关闭创建期握手，`PoolInitializer` 整类替换为"应用就绪后逐个 initialize 再注册"（`ApplicationReadyEvent` 时 Web 服务器已在监听）。副产品：每个连接独立 try/catch，某个坏 Server 不再拖垮整个启动（比 02 篇更防御）。
 
 新旧传输对照（表格信息密度高于图，不画 flowchart）：
 
@@ -138,7 +138,7 @@ spring:
         initialized: false
         stdio:
           servers-configuration: classpath:mcp-servers.json
-        # 本步新增：client 面 Streamable HTTP 连接（现行标准传输，附录 05-01 §4）
+        # 本步新增：client 面 Streamable HTTP 连接（现行标准传输，教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §4）
         streamable-http:
           connections:
             self-loop:
@@ -185,7 +185,7 @@ logging:
 ```java
 package demo.demo03.service.pool;
 
-import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（附录 05-01）
+import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（教程 23-SpringAI2-API基准/01-MCP真实API与坐标）
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

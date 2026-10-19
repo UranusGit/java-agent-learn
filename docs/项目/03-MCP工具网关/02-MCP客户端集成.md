@@ -241,7 +241,7 @@ curl -s http://localhost:8081/actuator/health | head -c 200
 ```java
 package demo.demo03.service.pool;
 
-import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（附录 05-01）
+import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（教程 23-SpringAI2-API基准/01-MCP真实API与坐标）
 
 import java.time.Instant;
 
@@ -299,7 +299,7 @@ public class McpConnection {
 ```java
 package demo.demo03.service.pool;
 
-import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（附录 05-01）
+import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（教程 23-SpringAI2-API基准/01-MCP真实API与坐标）
 
 import org.springframework.stereotype.Component;
 
@@ -353,7 +353,7 @@ public class McpClientPool {
 ```java
 package demo.demo03.service.pool;
 
-import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（附录 05-01）
+import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（教程 23-SpringAI2-API基准/01-MCP真实API与坐标）
 
 import org.springframework.ai.mcp.client.common.autoconfigure.NamedClientMcpTransport;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -366,7 +366,7 @@ import java.util.List;
 
 /**
  * 启动完成时把 starter 创建的客户端注册进连接池。
- * ⚠ 真实注入是 List<McpSyncClient>（每个 Server 一个，附录 05-01 §2.1），
+ * ⚠ 真实注入是 List<McpSyncClient>（每个 Server 一个，教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §2.1），
  * 不存在虚构的 Map<String, McpClient> 注册机制。
  * serverName 权威来源 = NamedClientMcpTransport.name()：它是 starter 创建客户端的
  * 同一份输入，两个注入列表天然同序，无需解析 mcp-servers.json（ADR 03-06）。
@@ -474,7 +474,7 @@ curl -s http://localhost:8081/actuator/health
 
 ### 步骤 5：工具动态发现（连接长出工具缓存 + 定时刷新注册中心）
 
-**为什么**：①它是什么——`ToolDiscoveryService` 定时对池内可用连接调 `tools/list`，把工具写入全局注册中心（`serverName.toolName` 命名空间隔离，ADR 03-02），同时把工具缓存到连接上。②为什么此刻需要——01 篇的 `ToolRegistry` 只在启动时拉一次，Server 侧工具变化永远感知不到；动态发现是"配置即接入"目标（NFR4）的主体。③为什么这么写——发现周期用 `@Scheduled` 占位符读配置（改配置文件即可调频，不用改代码）；`listTools()` 返回 `ListToolsResult`，必须 `.tools()` 解包（附录 05-01 §2.2）；`McpConnection` 用**整类替换**长出 `tools` 缓存字段（增量演化，本步才需要）；`GatewayConfig` 整类替换补上 `@EnableScheduling`——没有这个开关，`@Scheduled` 方法**静默不执行**（第二大常见翻车点）。同时 01 篇的 `ToolRegistry` 与 `GatewayInitializer` 从此退役：职责被发现服务接管，删除这两个类（下一步的 Controller 会改注入发现服务）。
+**为什么**：①它是什么——`ToolDiscoveryService` 定时对池内可用连接调 `tools/list`，把工具写入全局注册中心（`serverName.toolName` 命名空间隔离，ADR 03-02），同时把工具缓存到连接上。②为什么此刻需要——01 篇的 `ToolRegistry` 只在启动时拉一次，Server 侧工具变化永远感知不到；动态发现是"配置即接入"目标（NFR4）的主体。③为什么这么写——发现周期用 `@Scheduled` 占位符读配置（改配置文件即可调频，不用改代码）；`listTools()` 返回 `ListToolsResult`，必须 `.tools()` 解包（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §2.2）；`McpConnection` 用**整类替换**长出 `tools` 缓存字段（增量演化，本步才需要）；`GatewayConfig` 整类替换补上 `@EnableScheduling`——没有这个开关，`@Scheduled` 方法**静默不执行**（第二大常见翻车点）。同时 01 篇的 `ToolRegistry` 与 `GatewayInitializer` 从此退役：职责被发现服务接管，删除这两个类（下一步的 Controller 会改注入发现服务）。
 
 先做两处增量演化。
 
@@ -505,7 +505,7 @@ package demo.demo03.service.pool;
 
 import demo.demo03.model.ToolInfo;
 
-import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（附录 05-01）
+import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（教程 23-SpringAI2-API基准/01-MCP真实API与坐标）
 
 import java.time.Instant;
 import java.util.List;
@@ -610,7 +610,7 @@ public class ToolDiscoveryService {
     }
 
     private void refresh(McpConnection conn) {
-        // listTools() 返回 ListToolsResult，必须 .tools() 解包（附录 05-01 §2.2）
+        // listTools() 返回 ListToolsResult，必须 .tools() 解包（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §2.2）
         var tools = conn.getClient().listTools().tools();
 
         // 先清该 Server 旧工具（Server 侧下线的工具不再残留），再写入新清单
@@ -1172,7 +1172,7 @@ graph TB
 ### ADR 03-06：serverName 以 `NamedClientMcpTransport` 为权威源，而非解析配置文件
 
 - **决策**：`PoolInitializer` 同时注入 `List<McpSyncClient>` 与 `List<NamedClientMcpTransport>`，名字取 `transport.name()`，两列表天然同序（starter 就是按同一份 transports 顺序创建客户端的——`McpClientAutoConfiguration.mcpSyncClients` 的输入即 `ObjectProvider<List<NamedClientMcpTransport>>`，javap 实证）
-- **备选方案**：A. 手动解析 `mcp-servers.json` 键序配对（多一次文件解析、与框架创建顺序脱钩，文件解析失败还要兜底改名）；B. 虚构 `Map<String, McpClient>` 注入（不存在的注册机制，附录 05-01 明确禁止）
+- **备选方案**：A. 手动解析 `mcp-servers.json` 键序配对（多一次文件解析、与框架创建顺序脱钩，文件解析失败还要兜底改名）；B. 虚构 `Map<String, McpClient>` 注入（不存在的注册机制，教程 23-SpringAI2-API基准/01-MCP真实API与坐标 明确禁止）
 - **取舍理由**：权威名字来自框架自己的创建输入，顺序一致性由框架保证；退化名 `server-i` 仅防御"数量不齐"的异常配置，正常三 Server 场景不会触发
 
 ### ADR 03-07：学习态可观测 = 指标 + 结构化日志行 + 健康端点三出口，审计不落库
@@ -1246,4 +1246,4 @@ graph TB
 
 迭代一完成后，网关具备生产级多 Server 管理能力。但缺口仍在：它只是工具消费者，且无认证无容错。下一篇 [03-自定义 MCP 服务端](03-自定义MCP服务端.md) 将自建 MCP Server 暴露业务工具，并引入容错、安全与多模型策略。
 
-**一句话核对**：总结五点分别对应步骤 1+3 / 4+7 / 5 / 6 / 附录 05-01 基准，无新增结论。
+**一句话核对**：总结五点分别对应步骤 1+3 / 4+7 / 5 / 6 / 教程 23-SpringAI2-API基准/01-MCP真实API与坐标 基准，无新增结论。
