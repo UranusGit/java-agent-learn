@@ -34,6 +34,26 @@ otel:
 
 **Trace 关联会话与用户**（Langfuse 数据集质量的关键）：Span 的 session.id/user.id 属性从业务上下文注入（Baggage 传播，[教程 03-WebFlux与响应式编程/06-线程模型与调度器 §Baggage]）。
 
+### 2.5 Langfuse 的核心对象模型（照着它组织评估数据）
+
+用 Langfuse 前先认识它的四个对象——你的数据组织方式将永久围绕它们（官方文档口径，未逐字段 javap 实证，版本演进以官网为准）：
+
+| 对象 | 是什么 | 与本体系概念的对应 |
+|------|--------|-------------------|
+| **Trace** | 一次完整的请求旅程（根对象） | 一次 Agent 对话/一次任务执行——13 夹观测里的一个 trace |
+| **Observation** | trace 内的一步（span：LLM 调用/工具/检索） | 13 夹的 span——Langfuse 复用 OpenTelemetry 的父子结构 |
+| **Score** | 挂在 trace/observation 上的评分 | 人工标注分、LLM-as-Judge 分、线上用户反馈——评估数据的载体 |
+| **Dataset / DatasetItem / DatasetRun** | 数据集与跑批记录 | 16 夹 02 篇的评估数据集——每次回归跑批是一个 Run |
+
+自托管最小部署（docker-compose 形态，**需引入依赖**：Langfuse Server + Postgres；学习态资源占用约 1-2GB 内存）：
+
+```bash
+git clone https://github.com/langfuse/langfuse.git && cd langfuse
+docker compose up -d      # 起 server:3000 + postgres;浏览器开 http://localhost:3000 注册
+```
+
+数据量级的账（决定要不要自托管）：万级月请求的团队，trace+observation 数据约 1-10GB/月——Postgres 单实例可扛；上去到百万级时再考虑 Langfuse Cloud 或拆库。**评测数据（Score/Dataset）与业务 trace 分库**是它的默认设计，正好接住 02 篇「金标资产防污染」的纪律。
+
 ## 3. Ragas：RAG 专项指标（侧车形态）
 
 Java 生态没有 Ragas 等价物（RAG 评估的 Python 垄断区）。集成形态是**侧车进程**：

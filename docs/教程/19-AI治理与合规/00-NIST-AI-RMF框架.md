@@ -266,7 +266,7 @@ flowchart TB
 实务建议：**以 AI RMF 为内部操作骨架，以 ISO 42001 为管理体系认证，以 GDPR/EU AI Act 为合规底线**。这样既能对外证明合规，又能在内部形成可操作的工作流。
 
 
-## 六（补充）、在 Spring AI 中落地 AI RMF 检查点
+## 七、在 Spring AI 中落地 AI RMF 检查点
 
 以下 Java 代码展示如何把 AI RMF 的 MAP / MEASURE / MANAGE 三步嵌入 Spring AI 的 Advisor 链，实现"上线前评估 + 运行时监控 + 风险响应"的自动化骨架。
 
@@ -384,7 +384,7 @@ public class AIRmfManageAdvisor implements CallAdvisor {
 4. **指标接入可观测**：把 `agent.risk.event`、`agent.rmf.tokens` 等指标接入 Grafana，形成 AI RMF 治理面板，供合规审计时直接呈现。
 
 
-## 七、关键指标参考（KPI）
+## 八、关键指标参考（KPI）
 
 落地效果需要可度量。以下指标可以作为治理健康度的参考：
 
@@ -400,7 +400,7 @@ public class AIRmfManageAdvisor implements CallAdvisor {
 - **不适用**：一两个人的原型期——GOVERN 全套（委员会/RACI/策略基线）此时是纯税，先做轻量 MAP + MEASURE，规模化后再补；已通过 ISO/IEC 42001 认证、有成熟管理体系的企业——把 AI RMF 当映射词典用，不要再建一套并行流程；纯离线研究、不面向用户的模型实验。
 
 
-## 八、总结
+## 九、总结
 
 NIST AI RMF 的价值不在于它是一份"标准答案"，而在于它提供了一套**共同语言和可操作的四步流程**（GOVERN → MAP → MEASURE → MANAGE），让企业从"口头重视 AI 安全"走向"制度化地管理 AI 风险"。
 
