@@ -159,7 +159,7 @@ function agentRoundReducer(state: AgentRoundState, e: AgentEvent): AgentRoundSta
       return { ...state, status: 'running', pendingApproval: null };
 
     case 'token':
-      return { ...state, answerText: state.answerText + e.content };  // 生产中走 rAF 缓冲（教程 03-WebFlux与响应式编程/07-WebFlux测试与性能调优 §4）
+      return { ...state, answerText: state.answerText + e.content };  // 生产中走 rAF 批量刷新（[教程 10-React前端与AgenticUI/02-React与SSE流式UI] §4）
 
     case 'round_end':
       return { ...state, status: 'done', usage: e.usage, finishReason: e.finishReason };
@@ -168,7 +168,7 @@ function agentRoundReducer(state: AgentRoundState, e: AgentEvent): AgentRoundSta
       return { ...state, status: e.recoverable ? 'running' : 'error' };
 
     default:
-      return exhaustiveCheck(e);  // 编译期穷尽保护（[教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §4.2]）
+      return exhaustiveCheck(e);  // 编译期穷尽保护（TS 版 sealed switch，思想同 [教程 02-Java21语言基座/01-SealedClasses] §4）
   }
 }
 ```
@@ -330,7 +330,7 @@ flowchart TB
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    LLM["LLM 结构化输出<br/>(教程 03-WebFlux与响应式编程/03-Sinks详解)"] --> SCHEMA["UI Schema<br/>(受限 DSL，非任意 HTML)"]
+    LLM["LLM 结构化输出<br/>(教程 05-SpringAI核心机制/06-结构化输出)"] --> SCHEMA["UI Schema<br/>(受限 DSL，非任意 HTML)"]
     SCHEMA -->|SSE payload| REG["前端组件注册表<br/>type → 组件"]
     REG --> C1["OrderTable"]
     REG --> C2["ChartCard"]

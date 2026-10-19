@@ -1,5 +1,5 @@
 # React 与 SSE 流式 UI
-> **定位**：本文是前后端衔接的实战核心篇——React 前端如何消费 WebFlux 后端的 SSE 流式响应：连接管理、事件解析、断线重连、token 批量渲染、取消与清理。读者画像：已掌握 [教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 组件/Hook]、[教程 03-WebFlux与响应式编程/06-线程模型与调度器 状态分层] 的开发者。前置阅读：[教程 05-SpringAI核心机制/08-SSE流式通信]（后端视角）、[教程 10-React前端与AgenticUI/01-React状态管理 §5 三层状态模型]。
+> **定位**：本文是前后端衔接的实战核心篇——React 前端如何消费 WebFlux 后端的 SSE 流式响应：连接管理、事件解析、断线重连、token 批量渲染、取消与清理。读者画像：已掌握 [教程 10-React前端与AgenticUI/00-React入门与现代前端工程 组件/Hook]、[教程 10-React前端与AgenticUI/01-React状态管理 状态分层] 的开发者。前置阅读：[教程 05-SpringAI核心机制/08-SSE流式通信]（后端视角）、[教程 10-React前端与AgenticUI/01-React状态管理 §5 三层状态模型]。
 >
 > **与教程 03-WebFlux与响应式编程/00-WebFlux从零入门 的分工**：教程 03-WebFlux与响应式编程/00-WebFlux从零入门 讲后端如何"产出"SSE 流（WebFlux Controller、Flux、心跳、代理配置）；本篇讲前端如何"消费"它。两端在"事件协议"处会合（协议设计深化见 [教程 10-React前端与AgenticUI/03-Agentic-UI设计]、[教程 10-React前端与AgenticUI/04-流式工具调用与事件协议]）。
 
@@ -153,7 +153,7 @@ function parseSSE(buffer: string): ParsedEvents {
 
 ## 2. 封装为自定义 Hook：useChatStream
 
-把 §1 的底层机制封装成 Hook，组件只面对语义化状态（[教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §3.4 自定义 Hook 是前端的领域服务层]）：
+把 §1 的底层机制封装成 Hook，组件只面对语义化状态（[教程 10-React前端与AgenticUI/00-React入门与现代前端工程 §3.4 自定义 Hook 是前端的领域服务层]）：
 
 ```tsx
 // hooks/useChatStream.ts
@@ -225,8 +225,8 @@ export function useChatStream(sessionId: string) {
 ```
 
 要点：
-- **AbortController 放 useRef** 而非 state——它变了不需要重渲染（[教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §3.3]）
-- **依赖数组只有 sessionId**——send 的重建只随会话切换，输入内容变化不会导致 send 重建（对应 [教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §3.2 的 SSE 依赖坑]）
+- **AbortController 放 useRef** 而非 state——它变了不需要重渲染（[教程 10-React前端与AgenticUI/00-React入门与现代前端工程 §3.3]）
+- **依赖数组只有 sessionId**——send 的重建只随会话切换，输入内容变化不会导致 send 重建（对应 [教程 10-React前端与AgenticUI/00-React入门与现代前端工程 §3.2 的 SSE 依赖坑]）
 - **主动取消与失败分流**——AbortError 是正常操作路径，不进错误态
 
 **规格参考：AbortController / AbortSignal**（浏览器接口，来源：[MDN AbortController](https://developer.mozilla.org/en-US/docs/Web/API/AbortController)）
@@ -361,7 +361,7 @@ export function useChatStream(sessionId: string) {
 
 ### 4.3 配套：状态下沉 + memo
 
-批量缓冲解决"频率"，还要解决"范围"（[教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §5.3 状态下沉]、[教程 03-WebFlux与响应式编程/06-线程模型与调度器 §4.3]）：
+批量缓冲解决"频率"，还要解决"范围"（[教程 10-React前端与AgenticUI/00-React入门与现代前端工程 §5.3 状态下沉]、[教程 10-React前端与AgenticUI/00-React入门与现代前端工程 §5.2 三层防御]）：
 
 ```tsx
 // 只有流式输出区订阅高频状态；侧边栏/历史列表不参与 token 渲染
@@ -416,7 +416,7 @@ function ChatPage({ sessionId }: { sessionId: string }) {
 }
 ```
 
-组件/Hook 的清理函数（[教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §3.2 useEffect 清理]）是 React 版的 try-with-resources。**每一条会"逃逸"的资源（连接、rAF、定时器、订阅）都必须有配对的清理**，否则会出现"后台还在收上一个会话的 token"这类诡异 bug。
+组件/Hook 的清理函数（[教程 10-React前端与AgenticUI/00-React入门与现代前端工程 §3.2 useEffect 清理]）是 React 版的 try-with-resources。**每一条会"逃逸"的资源（连接、rAF、定时器、订阅）都必须有配对的清理**，否则会出现"后台还在收上一个会话的 token"这类诡异 bug。
 
 ### 5.2 与后端多页面会话管理对齐
 

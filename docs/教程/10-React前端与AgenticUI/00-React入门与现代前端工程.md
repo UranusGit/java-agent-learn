@@ -1,5 +1,5 @@
 # React 入门与现代前端工程
-> **定位**：本文是 React 学习路线的第一篇——从 Java 开发者视角讲透 React 的核心心智模型与现代前端工程，为后续 Agent 前端（流式 UI、Agentic UI）打地基。读者画像：熟悉 Java/Spring 但前端经验有限或停留在 jQuery/JSP 时代的中高级开发者。前置阅读：无（本篇自包含）；后端衔接篇见 [教程 05-SpringAI核心机制/08-SSE流式通信 §5]。
+> **定位**：本文是 React 学习路线的第一篇——从 Java 开发者视角讲透 React 的核心心智模型与现代前端工程，为后续 Agent 前端（流式 UI、Agentic UI）打地基。读者画像：熟悉 Java/Spring 但前端经验有限或停留在 jQuery/JSP 时代的学习者——零前端经验可读，每个 React 概念都配了 Java 同位语。前置阅读：无（本篇自包含）；后端衔接篇见 [教程 05-SpringAI核心机制/08-SSE流式通信 §5]。
 >
 > **为什么 Java 架构师要学 React**：2026 年的企业级 Agent 系统，前端不再是"一个聊天框"——工具调用中间态、审批流、多会话管理、流式思考过程展示，这些 Agentic UI 的复杂度已经接近一个中型前端应用。架构师若看不懂前端的数据流和状态模型，就无法设计出合理的前后端事件协议（这正是 [教程 10-React前端与AgenticUI/03-Agentic-UI设计] 的核心主题）。
 
@@ -282,7 +282,7 @@ function useChatStream(sessionId: string) {
 
   useEffect(() => {
     const controller = new AbortController();
-    // fetch + ReadableStream 逻辑（详见教程 03-WebFlux与响应式编程/07-WebFlux测试与性能调优）
+    // fetch + ReadableStream 逻辑（详见 [教程 10-React前端与AgenticUI/02-React与SSE流式UI] §1.2）
     return () => controller.abort();
   }, [sessionId]);
 
@@ -314,6 +314,18 @@ function ChatPage({ sessionId }: { sessionId: string }) {
 
 
 ## 4. 现代前端工程：Vite + TypeScript + React 19
+
+### 4.0 环境准备：Node.js 与 npm（零前端经验者从这里开始）
+
+后端的 JDK + Maven 在前端的对应物是 **Node.js + npm**——Node 是 JavaScript 的运行时（≈JVM），npm 是包管理器（≈Maven，依赖声明在 `package.json` ≈ `pom.xml`）。本教程只要求 Node 22 LTS：
+
+```bash
+# 安装后验证（官网 https://nodejs.org 下载 LTS 版，或用 brew install node@22）
+node -v    # 预期输出 v22.x.x（偶数为 LTS 线）
+npm -v     # 预期输出 10.x.x
+```
+
+对应关系一张表（后续篇不再重复）：`npm create vite` ≈ `start.spring.io` 生成工程骨架、`npm install` ≈ `mvn install` 拉依赖、`npm run dev` ≈ `mvn spring-boot:run` 起服务。类比到此为止——npm 的 node_modules 扁平结构与 Maven 仓库布局差异很大，混着理解反而乱。
 
 ### 4.1 为什么是 Vite
 
