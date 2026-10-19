@@ -3,7 +3,7 @@
 >
 > **读者画像**：已经能让单个 Agent 调用工具和 RAG，需要把多个步骤编排成复杂工作流的开发者。
 >
-> **前置阅读**：[03-工具调用](../00-Agent基础与核心/03-工具调用.md)、[35-高级 RAG 与 Agentic RAG](04-高级RAG与AgenticRAG.md)。
+> **前置阅读**：[03-工具调用](../00-Agent基础与核心/03-工具调用.md)、[教程 15-架构师进阶/04-高级RAG与AgenticRAG](04-高级RAG与AgenticRAG.md)。
 
 
 ## 1. 为什么需要工作流编排
@@ -149,7 +149,20 @@ public class OrderAnalysisWorkflow {
 }
 ```
 
-> **并发提示**：Java 21 的虚拟线程让 `CompletableFuture.supplyAsync` 的线程池开销大幅降低，详见 [38-Agent 性能优化](11-Agent性能优化.md)。
+> **并发提示**：Java 21 的虚拟线程让 `CompletableFuture.supplyAsync` 的线程池开销大幅降低，详见 [教程 15-架构师进阶/11-Agent性能优化](11-Agent性能优化.md)。
+
+### 2.3.1 Reactor 形态对照（WebFlux 项目照抄前必读）
+
+本篇示例用 `CompletableFuture` + 独立线程池讲解编排**语义**（谁并行、谁汇合、谁阻塞退避）——这是"写在哪都能成立"的通用心智模型。但本体系生产栈是 WebFlux：这些阻塞形态**直接照抄进 EventLoop 会踩 [教程 03-WebFlux与响应式编程/06-线程模型与调度器] 立的铁律**。对照表给出每个阻塞形态的 Reactor 等价物：
+
+| 本篇的阻塞形态 | 问题 | Reactor 等价写法 |
+|---|---|---|
+| `CompletableFuture.supplyAsync(...).join()` 汇合 | `join()` 阻塞调用线程 | `Mono.zip(monoA, monoB)` ——非阻塞汇合，结果为 Tuple |
+| `Thread.sleep(n)` 阻塞退避 | 冻结 EventLoop | `Mono.delay(Duration.ofMillis(n))` 或 `retryWhen(Retry.backoff(...))` |
+| `allOf(...).join()` 等全部完成 | 同 join | `Flux.merge(a, b).collectList()` / `Mono.when(a, b)` |
+| 条件分支（if 结果走向不同节点） | —— | `flatMap` + `Mono.defer` 按条件选 Mono |
+
+判据一句话：**学习态/独立线程池里跑 CompletableFuture 完全合法；进 WebFlux service 链路后，编排原语整体换成 Mono/Flux（语义不变、线程模型换掉）**。全文的 DAG/状态机/Saga 设计思想两种形态通用。
 
 **方法规格 · `CompletableFuture`（本篇用到的方法）**（JDK 21，`java.util.concurrent.CompletableFuture`，javap 实证）——DAG 并行节点与汇合的最小工具集：
 
@@ -158,7 +171,7 @@ public class OrderAnalysisWorkflow {
 | `supplyAsync(Supplier<U>)` | 静态，另有 `(Supplier<U>, Executor)` 重载 | 把一个节点提交到 ForkJoinPool.commonPool 异步执行，返回 `CompletableFuture<U>` |
 | `allOf(CompletableFuture<?>...)` | 静态，可变参数 | 汇合点：全部完成才完成，返回 `CompletableFuture<Void>`（不携带结果，结果要逐个再取） |
 | `join()` | 实例方法 | 阻塞取结果；失败抛**非受检**的 `CompletionException`——上面代码"汇合后逐个 join"的写法依赖它免 try-catch |
-| `get(long, TimeUnit)` | 实例方法，抛 3 个受检异常 | 带超时阻塞取结果，超时抛 `TimeoutException`——需要超时保护时用它替代 `join()`（见 [38-Agent 性能优化 §4.3]） |
+| `get(long, TimeUnit)` | 实例方法，抛 3 个受检异常 | 带超时阻塞取结果，超时抛 `TimeoutException`——需要超时保护时用它替代 `join()`（见 [教程 15-架构师进阶/11-Agent性能优化 §4.3]） |
 
 
 ## 3. 条件分支与循环
@@ -498,6 +511,9 @@ graph LR
 ```java
 @Aspect
 @Component
+// WorkflowTracingAspect 拦截的 @WorkflowNode 是自定义注解（非框架提供）——定义一句话：
+// @Target(ElementType.METHOD) @Retention(RetentionPolicy.RUNTIME) public @interface WorkflowNode { String value(); }
+// 本篇为省篇幅不展开切面实现，按此骨架自行声明即可。
 public class WorkflowTracingAspect {
 
     /**
@@ -566,10 +582,10 @@ public class WorkflowTracingAspect {
 4. Saga 补偿按什么顺序执行？为什么补偿必须做成"逆向幂等"操作？
 5. "80% 用工作流、20% 用 Agent 自主决策"这条经验法则，判断一条流水线归属的关键问题是什么？
 
-**下一篇**：[37-自我反思与 Agent 评估](10-自我反思与Agent评估.md) — Reflection 模式、评估指标体系、A/B 测试与回归测试。
+**下一篇**：[教程 15-架构师进阶/10-自我反思与Agent评估](10-自我反思与Agent评估.md) — Reflection 模式、评估指标体系、A/B 测试与回归测试。
 
 
-> **前置回顾**：[35-高级 RAG 与 Agentic RAG](04-高级RAG与AgenticRAG.md)讲了 Agentic RAG 的反思机制——本章的 IterativeRefinementWorkflow 是它的通用化抽象。
-> **性能**：工作流中并行节点的性能优化，详见 [38-Agent 性能优化](11-Agent性能优化.md)。
+> **前置回顾**：[教程 15-架构师进阶/04-高级RAG与AgenticRAG](04-高级RAG与AgenticRAG.md)讲了 Agentic RAG 的反思机制——本章的 IterativeRefinementWorkflow 是它的通用化抽象。
+> **性能**：工作流中并行节点的性能优化，详见 [教程 15-架构师进阶/11-Agent性能优化](11-Agent性能优化.md)。
 > **治理**：多 Agent 工作流的资源治理与配额控制，详见 [教程 11-企业级架构主干/07-多租户隔离与资源治理]。
 > **事件驱动**：工作流的异步/事件驱动形态（命令队列 + 消费组工作机群 + Saga 补偿），详见 [教程 07-Kafka事件骨干/09-Spring集成与Agent事件驱动落地] 与 [教程 11-企业级架构主干/02-事件驱动Agent架构]。

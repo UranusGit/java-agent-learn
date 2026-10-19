@@ -3,7 +3,7 @@
 >
 > **读者画像**：已经有可运行的 Agent，需要在大规模生产场景中优化延迟、吞吐量和成本的工程师。
 >
-> **前置阅读**：[00-上下文工程](00-上下文工程.md)、[36-Agent 工作流编排](09-Agent工作流编排.md)。
+> **前置阅读**：[00-上下文工程](00-上下文工程.md)、[教程 15-架构师进阶/09-Agent工作流编排](09-Agent工作流编排.md)。
 
 
 ## 1. Agent 性能的三大瓶颈
@@ -238,7 +238,7 @@ public class MicroBatcher<T, R> {
 | `fixedDelayString` | String | `""` | 同上，支持占位符配置化 |
 | `fixedRate` | long | `-1L` | 上次**开始**到下次开始的固定间隔——批次堆积时会追赶执行 |
 | `fixedRateString` | String | `""` | 同上，支持占位符 |
-| `cron` | String | `""` | cron 表达式（6 域），[05-高级记忆架构] 的凌晨遗忘清理用它 |
+| `cron` | String | `""` | cron 表达式（6 域），[教程 15-架构师进阶/13-高级记忆架构] 的凌晨遗忘清理用它 |
 | `zone` | String | `""`（取系统默认时区） | cron 的生效时区 |
 | `initialDelay` / `initialDelayString` | long / String | `-1L` / `""` | 首次执行前的延迟（只配 fixedRate/fixedDelay 时有效） |
 | `timeUnit` | `TimeUnit` | `TimeUnit.MILLISECONDS` | fixedDelay/fixedRate/initialDelay 的时间单位 |
@@ -700,5 +700,5 @@ graph TB
 
 
 > **前置回顾**：[00-上下文工程](00-上下文工程.md)讲了 Token 预算分配——本章的 Token 效率优化是其延伸实践。
-> **工作流**：并行工具调用在工作流编排中的应用，详见 [36-Agent 工作流编排](09-Agent工作流编排.md)。
-> **评估**：优化效果需要量化评估，详见 [37-自我反思与 Agent 评估](10-自我反思与Agent评估.md)。
+> **工作流**：并行工具调用在工作流编排中的应用，详见 [教程 15-架构师进阶/09-Agent工作流编排](09-Agent工作流编排.md)。
+> **评估**：优化效果需要量化评估，详见 [教程 15-架构师进阶/10-自我反思与Agent评估](10-自我反思与Agent评估.md)。
