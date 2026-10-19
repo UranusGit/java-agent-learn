@@ -4,7 +4,9 @@
 >
 > **读者画像**：已掌握 ChatClient 基本用法的中高级 Java 开发者；正在把 demo 级 ChatClient 代码升级为带观测、多租户、成本控制、降级的读者；需要一份"官网样例 → 生产代码"对照手册的架构师。
 >
-> **前置阅读**：[教程 00-Agent基础与核心/02-ChatClient与对话模型](../00-Agent基础与核心/02-ChatClient与对话模型.md)（ChatClient 基础概念）；[教程 05-SpringAI核心机制/06-结构化输出](06-结构化输出.md)（`entity()` 原理）；Advisor 机制详解见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2]。
+> **前置阅读**：[教程 00-Agent基础与核心/02-ChatClient与对话模型](../00-Agent基础与核心/02-ChatClient与对话模型.md)（ChatClient 基础概念）；Advisor 机制详解见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2]（`entity()` 的原理在本夹 [教程 05-SpringAI核心机制/06-结构化输出]，是本篇后文——先往下读，卡住再回看）。
+>
+> **三条阅读路径**（97K 字符的手册型篇目，按需进入）：**① 快速查 API**——直接跳 §2-§6 的规格表；**② 完整顺读**——按序通读（§6.5 ChatModel 层与 §11.4 内置重试是 2.0.0 真实形态的关键校正，别跳）；**③ 只看差异**——跳 §14（官网文档 vs 本地 2.0.0 jar 实证差异清单）。
 
 
 ## 1. 这一篇解决什么问题
@@ -1084,6 +1086,32 @@ ChatClient routedChatClient(ChatClient.Builder builder) {
 ```
 
 
+## 6.5 下沉一层：ChatModel 直用与 OpenAI 模块的真实形态（多租户 Key 池的地基）
+
+§2-§6 都在 ChatClient 层——模型怎么连、Key 怎么换被自动配置包住了。**多租户动态 apiKey、API Key 池、自定义请求头**这些架构师任务必须下沉到 ChatModel/OpenAI 模块层。先立两条铁律（端到端实测沉淀，全量见 §14 差异表）：
+
+1. **2.0.0 的 OpenAI 模块没有 `OpenAiChatApi`**——它是官方 openai-java SDK（OkHttp 传输）的包装。教程/博客里 WebClient 手写 HTTP 的 1.x 形态全部作废。
+2. **连接三要素（`baseUrl`/`apiKey`/`timeout`）默认仅在 `build()` 时固化**——`OpenAiChatModel` 是不可变单例，**每请求换 Key 走重建是反模式**（并发与连接池全部重来）。
+
+**动态凭证的唯一正道**（每请求求值的钩子，端到端实测）：
+
+```java
+// Spring AI 2.0.0 — 租户 Key 池：凭证钩子每请求求值，模型单例复用
+OpenAiChatOptions base = OpenAiChatOptions.builder()
+    .model("deepseek-chat")
+    .credential(BearerTokenCredential.create(() ->
+        keyPool.borrow(tenantCtx.getTenantId())))   // Supplier 每请求执行——池里轮换/降级对模型透明
+    .build();
+
+String answer = chatClient.prompt()
+    .user(question)
+    .options(base)          // ⚠ 收 Builder 不收成品：prompt().options() 的泛型是 ⟨B extends ChatOptions.Builder⟩
+    .call()                 //    传 .build() 过的成品编译不过（javap 实证）
+    .content();
+```
+
+三条配套纪律（同一轮实测的产物）：**① 每请求生效的是 body 字段**（model/user/metadata…）与 `customHeaders`（per-call merged options → SDK 的 `putAdditionalHeader`，附在每次请求的参数构建器上）——改连接三要素不走钩子就等于没改；**② 流式走 `openAiClientAsync`**（异步客户端，不占 EventLoop——WebFlux 铁律的 SDK 侧落实）；**③ chat 路径的相对段 `chat/completions` 是 SDK 硬编码**，base-url 承载全部前缀（含 `/v1`）——兼容端点配 base-url 时把版本段带全。Key 池的池化管理与降级编排见 [教程 15-架构师进阶/18-多模型协作与供应策略]（那边建池子，本节讲钥匙怎么装进锁）。
+
 ## 7. 多媒体与 Resource 注入
 
 对应官网 prompt 页的 `MediaContent`/`Media` 体系。先校准包名：**`Media` 的全限定名是 `org.springframework.ai.content.Media`**（不在 `model` 包，凭记忆很容易写错）。实证构造方式两种：`new Media(MimeType, Resource)` / `new Media(MimeType, URI)`，或 `Media.builder()`（`mimeType` + `data(Resource|Object|URI)` + `id` + `name`）。
@@ -1643,6 +1671,10 @@ public Flux<String> streamWithFallback(ChatClient chatClient, String userText) {
 }
 ```
 
+
+### 11.4 框架内置重试：spring.ai.retry.*（开箱就有，先知道再谈覆盖）
+
+很多团队默认"重试是 Resilience4j 的事"——**2.0.0 自动配置自带一层重试**（`spring-ai-autoconfigure-retry` 模块，配置元数据实证 7 键）：`spring.ai.retry.max-attempts` 默认 **10** 次、`backoff.initial-interval` 默认 2s、`backoff.multiplier` 默认 5、`backoff.max-interval` 封顶、`on-client-errors` 默认 false（4xx 不重试，5xx/网络错误重试）、`on-http-codes`/`exclude-on-http-codes` 精确圈定。含义：**什么都没配的 demo 也在默默重试到 10 次**——演示超时行为时先把 `max-attempts` 调成 1，否则"一次调用卡 20 秒"的现像是这层重试在作怪；生产上要不要这层、与 Resilience4j 怎么分层（框架层管瞬时错误、业务层管熔断降级），判据与完整容错体系见 [教程 11-企业级架构主干/11-容错与弹性设计]。
 
 ## 12. 企业级整合：一个完整的 ChatCompletionService
 
