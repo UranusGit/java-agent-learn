@@ -577,6 +577,10 @@ String userPrompt = """
 教程里大量 Prompt 模板就是这个组合：文本块管多行形态，`formatted()` 管变量注入（更复杂的模板变量与渲染，见 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §5] 的 PromptTemplate 正本）。
 
 
+## 适用场景与不适用场景
+**适用场景**：写结构化输出模型、领域事件、消息路由 switch 时把样板代码降到一行并拿到穷举性编译保障；读懂教程代码里无处不在的 record 与模式匹配（全体系语法地基）。
+**不适用场景**：需要可变字段或复杂继承体系的 JPA Entity（→ §1.5 限制表与 §6 对比，此时用传统类）；JSR-303 校验为主的入参 DTO（record + 紧凑构造器能做但注解校验在 setter 语义上更常规）。
+
 ## 7. 总结
 
 Java 21 的 Record、Pattern Matching 和 Switch 表达式三者协同，为 Agent 领域模型设计带来了质变：

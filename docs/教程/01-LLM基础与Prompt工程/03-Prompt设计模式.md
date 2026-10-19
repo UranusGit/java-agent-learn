@@ -350,6 +350,13 @@ public Mono<String> iterativeRefine(String task, int maxRounds) {
 ```
 
 
+## 7.5 适用场景与不适用场景
+
+**适用场景**：为「回答质量不稳」设计系统性解法（Few-shot 补格式稳定、CoT 补推理、Self-Consistency 补关键决策、ReAct/Plan-and-Execute 补工具与编排——按症状选模式）；通读一遍建立「什么症状用什么模式」的选型直觉。
+**不适用场景**：各模式的框架级实现正本（ReAct/Plan-and-Execute 的完整机制在 [教程 00-Agent基础与核心/07-ReAct推理模式] 与 [教程 00-Agent基础与核心/08-Plan-and-Execute模式]，本篇是 Prompt 设计视角）；效果差的系统性调优流程（→ [教程 18-调优实战与方法论/03-Prompt调优工程]）。
+
+## 8. Prompt 设计的通用原则
+
 ## 8. Prompt 设计的通用原则
 
 ```mermaid
