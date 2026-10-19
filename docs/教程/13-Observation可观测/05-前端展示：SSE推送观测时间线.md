@@ -54,7 +54,7 @@ sequenceDiagram
 
 ## 5.2 服务端代码：`AgentEventCollector` v2 完整文件
 
-本关只改一个类——在 03 关 `accept()` 入口处接入 Sinks 广播（`AgentEvent`、其余 Handler 均不动）：
+本关只改一个类——在 03 关 `accept()` 入口处接入 Sinks 广播（`AgentEvent`、其余 Handler 均不动）。**注意一个搬包动作**：从本关起观测类从 `demo.demo01.config` 迁入 `demo.demo01.obs` 包（config 包只留配置类，观测组件独立成包——03 关的 `AgentEventCollector.java` 文件要移动到新路径 `src/main/java/demo/demo01/obs/` 并改包声明），代码逻辑不变：
 
 ```java
 // src/main/java/demo/demo01/obs/AgentEventCollector.java（本关完整版 v2）

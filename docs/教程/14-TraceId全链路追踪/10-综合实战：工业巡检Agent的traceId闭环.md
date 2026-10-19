@@ -48,6 +48,8 @@ sequenceDiagram
 
 ## 10.3 零件清单（全部来自前序各关，同构复用）
 
+> **与 13 夹综合实战的关系**：若你做完了 [教程 13-Observation可观测/12-综合实战：工业巡检Agent可观测闭环]，**那个工程就是本关的起点**——它总装的四条观测出口（AgentEventCollector/TokenCostHandler/ShiftConvention/ToolAuditFilter）原样在线，本关往同一条管线里并 traceId 专线（下表零件标注的关卡号是 14 复自己的关卡；13 夹同位置的零件已在盘上，跳过重复步骤即可）。没做 13/12 也无妨，本关自足。
+
 | 零件 | 文件 | 关卡 |
 |------|------|------|
 | tracing 依赖+全采样 | pom 两坐标 + yaml | 00/01 |

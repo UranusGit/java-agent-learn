@@ -22,6 +22,17 @@ Micrometer 是"指标的 SLF4J"：业务代码只面对 `MeterRegistry` 接口�
 
 javap 实证：`org.springframework.ai.chat.observation.ChatModelMeterObservationHandler` 构造器接 `MeterRegistry`，在 `onStop` 里把 ChatResponse 的 usage/耗时转成 Micrometer 指标。只要 actuator 依赖在（demo01 已在 pom 直接引入 `spring-boot-starter-actuator`），它就自动装配——**不用写一行代码**，`/actuator/metrics` 里即可查到 LLM 相关指标（按 `gen_ai.*` 低基数标签分维度）。
 
+**内置指标名规格**（查 `/actuator/metrics/<名>` 时按此对号——名字常量类 `org.springframework.ai.observation.conventions.AiObservationMetricNames`，javap 实证）：
+
+| 指标名 | 类型 | 标签 | 语义 |
+|--------|------|------|------|
+| `gen_ai.client.token.usage` | Counter（DistributionSummary 语义） | `gen_ai.token.type=input/output/total` | Token 用量——§7.3 成本台账的数据源 |
+| `gen_ai.client.operation.duration` | Timer | `gen_ai.system`、`gen_ai.operation.name` 等 | 模型调用耗时——P95 延迟 SLO 的数据源 |
+
+查法与预期：`curl /actuator/metrics/gen_ai.client.token.usage` 返回 `{"name":"gen_ai.client.token.usage","measurements":[{"statistic":"COUNT","value":<累计 token 数>}],"availableTags":[{"tag":"gen_ai.token.type","values":["input","output","total"]}]}`——字段名 `gen_ai.token.type` 就是 §7.4 按维度拆分的依据。
+
+**§7.2 内置已有、§7.3 为何还自写 `agent.token.cost`**：内置指标的维度是**模型/供应商**（回答"哪个模型烧了多少 token"）；自写指标的维度是**业务归因**（回答"哪个租户/机器人/会话烧了多少钱"）——同一个 usage 数字，两种打标两个消费者，§7.8 决策表按归因需求选。
+
 ```yaml
 # application-demo01.yaml（业务配置统一进 demo01 profile 文件）
 management:

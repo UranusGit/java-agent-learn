@@ -121,7 +121,17 @@ public class TimeTool {
 
 > 真正能塞进 try-with-resources 的是 `withSpan` 返回的 `SpanInScope`（`implements Closeable`，2.5 范式）——`ScopedSpan.end()` 与 `SpanInScope.close()` 是两类收尾，别混用。
 
-请求一次，日志可见 spanId 在子段内变化、退出后复原；族谱上 `time.format` 挂在 `spring.ai.tool` 下面（01 关的树多了一层）。**推荐用 try-with-resources 形式的 startScopedSpan**——它是唯一"忘了也安全"的写法。
+**✅ 立即验证**：跑起来后请求一次时间接口（`curl "http://localhost:8080/ask?q=now"` 或沿用 00 关的入口），控制台预期（时间戳与 id 值每次不同，**判据是 spanId 三段变化**）：
+
+```text
+INFO [demo01,a1b2c3d4e5f6a7b8,98ab12cd34ef56ab] ... : 开始调用工具        ← spanId=98ab...（spring.ai.tool 的 span）
+INFO [demo01,a1b2c3d4e5f6a7b8,77fe01ba99cc12de] ... : 进入业务子段 time.format ← spanId 变了（time.format 的 span，traceId 不变）
+INFO [demo01,a1b2c3d4e5f6a7b8,98ab12cd34ef56ab] ... : （工具返回后的后续日志）  ← spanId 复原（end() 生效）
+```
+
+三段判据：第 1 行与第 3 行 spanId 相同（父级）、第 2 行不同（子段）、三行 traceId 一致——这就是"手动 span 开关一次"的完整可见证据；族谱上 `time.format` 挂在 `spring.ai.tool` 下面（01 关的树多了一层）。
+
+**写法选择（与上方实证警示对齐）**：`startScopedSpan` 在锁定的 micrometer-tracing 1.7.0 编译不过 try-with-resources，用 try/finally + `end()`；要 try-with-resources 的"忘了也安全"，用 §2.5 的 `withSpan` + `SpanInScope`（`implements Closeable`）——两条路都能过编译，**选一条全工程统一**。
 
 ## 2.3 tag / event / error：span 的三支笔
 

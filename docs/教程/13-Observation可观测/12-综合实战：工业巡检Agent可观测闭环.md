@@ -250,6 +250,8 @@ sequenceDiagram
 
 ## 12.6 从 demo 到生产：演进路线（ADR 风格）
 
+> **下一步（14 夹综合实战）**：本关总装的工程在 [教程 14-TraceId全链路追踪/10-综合实战：工业巡检Agent的traceId闭环] **原样续用**——四条观测出口（AgentEventCollector/TokenCostHandler/ShiftConvention/ToolAuditFilter）全部在线，那边把 **traceId 专线**并进同一条管线。是"同一个工程、两条观测专线"的递进，不是重搭。
+
 | 演进 | 驱动需求 | 方案 | 取舍理由 |
 |---|---|---|---|
 | V1（本篇）单实例全内存 | 学习/POC | buffer + Sinks + 结构化日志审计 | 零外部依赖，架构契约已对齐生产 |

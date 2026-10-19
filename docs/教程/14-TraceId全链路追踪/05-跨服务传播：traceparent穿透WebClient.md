@@ -196,6 +196,13 @@ curl -si -X POST "http://localhost:8080/chat" -H "X-Tenant-Id: plant-b" \
   -d "message=现在几点了" | grep -i x-trace-id
 ```
 
+B 侧日志里的回显行（回显端点打的）预期形态：
+
+```text
+收到traceparent = 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+收到baggage = plant-b
+```
+
 然后按这张判读表逐项核对（任何一项不符 → 5.5 排障表）：
 
 | 证据 | 在哪看 | 预期 |
