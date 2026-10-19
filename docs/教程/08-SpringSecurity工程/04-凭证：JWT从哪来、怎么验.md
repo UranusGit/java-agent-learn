@@ -8,7 +8,7 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test00.test.Test05#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test05#test01'` |
 > | **看输出** | token 长什么样、验签结果、状态码。**每一步都给预期输出** |
 > | **API 口径** | Spring Security 7.1.0（`spring-security-oauth2-jose`）+ nimbus-jose-jwt + Java 21（本地 jar `javap` 实证） |
 > | **本篇实验数** | 10 个 `@Test` |
@@ -288,7 +288,7 @@ Spring Boot **原生支持**把这个格式的字符串直接注入成 `java.tim
 **文件路径**：`src/main/java/test/test26/jwt/JwtConfig.java`
 
 ```java
-package test.test00.jwt;
+package test.test26.jwt;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -428,7 +428,7 @@ Instant exp = now.plus(ttl);               // ✅ 用 Duration 加，不用手�
 **文件路径**：`src/main/java/test/test26/jwt/JwtIssuer.java`
 
 ```java
-package test.test00.jwt;
+package test.test26.jwt;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -795,7 +795,7 @@ flowchart LR
 **文件路径**：`src/main/java/test/test26/jwt/RolesConverter.java`
 
 ```java
-package test.test00.jwt;
+package test.test26.jwt;
 
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
@@ -850,7 +850,7 @@ JwtAuthenticationToken(Jwt, Collection<? extends GrantedAuthority>, String name)
 **文件路径**：`src/main/java/test/test26/jwt/UserIdentity.java`
 
 ```java
-package test.test00.jwt;
+package test.test26.jwt;
 
 import org.springframework.security.oauth2.jwt.Jwt;
 
@@ -889,7 +889,7 @@ public record UserIdentity(String userId, String tenantId, Set<String> roles, In
 **文件路径**：`src/main/java/test/test26/jwt/CurrentUserService.java`
 
 ```java
-package test.test00.jwt;
+package test.test26.jwt;
 
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -946,7 +946,7 @@ static Context withAuthentication(Authentication);
 **文件路径**：`src/main/java/test/test26/jwt/TokenController.java`
 
 ```java
-package test.test00.jwt;
+package test.test26.jwt;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -991,7 +991,7 @@ public class TokenController {
 **配套的 `FakeAuthenticator`**（`src/main/java/test/test26/jwt/FakeAuthenticator.java`）：
 
 ```java
-package test.test00.jwt;
+package test.test26.jwt;
 
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -1049,7 +1049,7 @@ public class FakeAuthenticator {
 **文件路径**：`src/main/java/test/test26/jwt/ProfileController.java`
 
 ```java
-package test.test00.jwt;
+package test.test26.jwt;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;

@@ -8,7 +8,7 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test00.test.Test04#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test04#test01'` |
 > | **看输出** | 状态码 + 响应体。本篇重点是"同样的凭证，不同条件给出不同结果" |
 > | **API 口径** | Spring Boot 4.1.0 + Spring Security 7.1.0 + WebFlux + Java 21（本地 jar `javap` 实证） |
 > | **本篇实验数** | 7 个 `@Test` |
@@ -165,7 +165,7 @@ Mono<AuthorizationResult> authorize(Mono<Authentication> authentication, Authori
 **文件路径**：`src/main/java/test/test26/security/PremiumTokenManager.java`
 
 ```java
-package test.test00.security;
+package test.test26.security;
 
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationResult;
@@ -237,7 +237,7 @@ public class PremiumTokenManager implements ReactiveAuthorizationManager<Authori
 **控制器**（`src/main/java/test/test26/controller/PremiumController.java`）：
 
 ```java
-package test.test00.controller;
+package test.test26.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -403,7 +403,7 @@ public final class AuthorizationManagers {
 **文件路径**：`src/main/java/test/test26/security/AnyOfManager.java`
 
 ```java
-package test.test00.security;
+package test.test26.security;
 
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationResult;

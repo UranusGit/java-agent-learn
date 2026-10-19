@@ -404,14 +404,14 @@ public IssuedToken issue(String userId, String tenantId, List<String> roles) {
 **一个演示用的数据接口**（`src/main/java/test/test26/controller/TenantController.java`）：
 
 ```java
-package test.test00.controller;
+package test.test26.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
-import test.test00.jwt.CurrentUserService;
-import test.test00.jwt.UserIdentity;
+import test.test26.jwt.CurrentUserService;
+import test.test26.jwt.UserIdentity;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -634,4 +634,4 @@ String cacheKey = switch (scope) {
 ## 变更史
 
 - **2026-10-04 新建**：融合原「附录 26-JWT与令牌工程」07 篇的租户 claim 与跨服务部分，按"边界守住"的主线重写，新增五层边界、数据访问三档、缓存泄露、密封接口等企业级内容。
-- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 00 篇口径）；包名 `test.security.*` → `test.test00.*`。
+- **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 00 篇口径）；包名 `test.security.*` → `test.test26.*`。

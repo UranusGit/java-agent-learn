@@ -8,7 +8,7 @@
 >
 > | 项 | 说明 |
 > |----|------|
-> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test00.test.Test11#test01'` |
+> | **跑法** | IDE 点 `@Test` 左侧绿三角；或 `mvn test -Dtest='test.test26.test.Test11#test01'` |
 > | **看输出** | 各链路的凭证形态、是否泄露进上下文 |
 > | **API 口径** | Spring Security 7.1.0 + Spring AI 2.0.0 + Java 21（本地 jar `javap` 实证） |
 > | **本篇实验数** | 7 个 `@Test` |
@@ -232,7 +232,7 @@ flowchart TB
 **文件路径**：`src/main/java/test/test26/agent/DownstreamClientConfig.java`
 
 ```java
-package test.test00.agent;
+package test.test26.agent;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
