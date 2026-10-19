@@ -338,6 +338,16 @@ toEntityFlux = 200 OK，body 流元素数 = 3（以你实测为准——网络�
 }
 ```
 
+**✅ 立即验证**：跑 `test06`、`test07`、`test08`。预期控制台输出（test08 逐字；test06/test07 的错误体与 Content-Type 细节以你 mock 端点实测为准，判据是前缀与状态）：
+
+```text
+test06 → [降级: 上游 502 BAD_GATEWAY <错误体内容>]
+test07 → 上游状态 = 200 OK，Content-Type = text/event-stream;charset=UTF-8
+test08 → 限时触发 = IllegalStateException（TimeoutException 的包装，07 篇同款）
+```
+
+判据读法：`test06` 前缀是「降级: 上游 502」= 分流命中降级支路（若输出「透传:」开头 → `is2xxSuccessful()` 的分支条件写反）；`test07` 的状态与 Content-Type 原样保留 = `toEntityFlux` 的卖点兑现（对照 §5 盘上代码被 `ResponseEntity.ok()` 焊死 200 的旧形态）；`test08` 约 500ms 即抛 = `timeout` 限的是"等响应"而非"发请求"。
+
 失败排查：`test06` 拿到 `Connection leaked` 级警告日志 → 某个分支既没消费 body 也没 `releaseBody()`（exchange 家族的纪律：**lambda 出口处 body 必须有去向**）；`test07` 上游状态显示 200 但期望 502 → URI 拼错打到了 /chunked；`test08` 等满 2 秒才抛 → `timeout` 写在了 `retrieve()` **之前**（那是"限时发请求"不是"限时等响应"——挂链尾才是等响应的预算）。
 
 ## 5. 回到你的盘上代码：两个待办与一个正解
@@ -406,6 +416,10 @@ toEntityFlux = 200 OK，body 流元素数 = 3（以你实测为准——网络�
 | 7 | timeout 挂在哪 | 链尾（等响应的预算），不是 retrieve 之前（§4 test08） |
 
 **生产态提示**：`WebClient.create()` 每次新建连接池的配置（连接超时/池大小）走 `builder` 定制——生产上网关应持有一个单例 WebClient Bean 而不是每请求 create；`toEntityFlux` 的 body Flux 是"网络流本身"，只许消费一次且要及时（下游不订阅会反压住整个连接）。
+
+
+
+**适用 / 不适用**（本实验场边界）：**适用**：retrieve 家族 vs exchangeToFlux 选型、转发全链（保上游状态）、超时挂点、错误体解包。**不适用**：连接池与 SSL 调优（→ 03 夹 07 篇）；声明式 @HttpExchange 客户端（→ 28 夹——能用声明式就不手写 WebClient）。
 
 ### 合上书自测
 

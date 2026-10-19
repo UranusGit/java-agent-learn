@@ -218,6 +218,10 @@ Context 的隔离粒度是**订阅**：同一根链组装一次，每个订阅�
 
 **生产态提示**：Context 的 key 用专用常量类收口（散落的字符串 key 是拼写事故温床）；value 放不可变小对象（Context 每层写入都是复制，放大对象有开销）；Spring 的 `micrometer-context-propagation` 能把 Context 桥接到线程池场景——自研链先用纯 Reactor Context 建立心智，再上桥接。
 
+
+
+**适用 / 不适用**（本实验场边界）：**适用**：Context 写读的订阅期语义、ThreadLocal 在响应式链里失效的实证、traceId 类元数据传递。**不适用**：跨服务业务字段透传（→ 14 夹 03 篇 Baggage）；Observation 自动传播（→ 13 夹 06 篇）。
+
 ### 合上书自测
 
 1. 数据沿链下行、Context 沿订阅上行——`contextWrite` 要写在读取点的哪一侧（更靠源头还是更靠订阅端），上游的读取点才读得到？
