@@ -316,6 +316,143 @@ public class HybridRetriever {
 
 > **性能权衡**：Reranker 调用有延迟成本。建议在向量召回阶段拉大 topK（如 20），Reranker 精排后取 3-5 条送入 LLM。
 
+### 3.5 多模态检索：别让表格和图表死在解析层
+
+**多模态 RAG 是什么**：检索与生成的对象不再只是文本——企业知识库里真正的硬信息大量长在**非文本形态**里（财务报表的合并单元格表格、架构图的依赖箭头、扫描合同的印章条款、产品手册的参数曲线图）。纯文本管线（解析→抽文本→切块→嵌入）在这些文档上的丢失是结构性的：表格被拍平成碎片文本后行列关系消失，图表只剩一句 caption，扫描件 OCR 把版面语义搅成噪声。**丢在解析层的信息，检索层再高级也找不回来**——这是"基础 RAG 天花板"（§1）里最常被忽略的一根柱子。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    subgraph textpipe["纯文本管线（信息在哪一步死的）"]
+        direction LR
+        P1["PDF/扫描件"] --> P2["抽文本+OCR"]
+        P2 -->|"表格拍平<br/>图表只剩 caption"| P3["文本切块"]
+        P3 --> P4["嵌入入库"]
+    end
+    subgraph mm["多模态管线（信息全保留）"]
+        direction LR
+        M1["PDF/扫描件"] --> M2["版面解析<br/>文本+表格+图分别提取"]
+        M2 -->|"表格→结构化文本<br/>图表→VLM 生成描述+原图存档"| M3["多路切块/嵌入"]
+        M3 --> M4["入库（带原图引用）"]
+    end
+    style P2 fill:#ffcdd2
+    style M2 fill:#c8e6c9
+```
+
+**三条工程路线**，按改造成本递增、保留度递增：
+
+| 路线 | 做法 | 保住什么 | 成本 | 适用 |
+|------|------|---------|------|------|
+| **A 解析增强**（生产过渡主流） | 文本照常入库；表格用解析器转结构化文本；图表/复杂页用 VLM 生成描述文本一并入库，原图存对象存储留引用 | 表格结构、图表语义 | 低（现有向量库不动） | 绝大多数现有系统 |
+| **B 统一嵌入空间** | CLIP/SigLIP 系图文同空间模型，文本查询直接搜图像库 | 视觉相似性 | 中（换嵌入模型+双库） | 素材图库为主的场景（产品图/示意图检索） |
+| **C ColPali 视觉检索** | 文档页整体渲染成图，页面 patch 网格做 late interaction 检索 | 版面+表格+图表全量 | 高（multi-vector 存储+视觉 LLM 生成端） | 表格密集型文档、扫描件为主的档案库 |
+
+#### 路线 A 的 Spring AI 落地（现有系统增量改造）
+
+**入库侧**：对"富图形页"（表格/图表/扫描页）渲染成图，交给多模态模型生成结构化描述，把描述文本作为额外 Document 入库——检索层与向量库**零改动**，多出来的只是几条更高质量的"可检文本"：
+
+```java
+// demo/rag/multimodal/RichPageIndexer.java（模式讲解代码）
+// Spring AI 2.0.0：图表描述生成——把"看不懂的图"变成"能检索的文本"
+package demo.rag.multimodal;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.content.Media;
+import org.springframework.ai.document.Document;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.util.MimeTypeUtils;
+
+import java.util.List;
+
+public class RichPageIndexer {
+
+    private final ChatClient visionClient;   // 绑定多模态模型的 ChatClient（如 gpt-4o）
+
+    public RichPageIndexer(ChatClient visionClient) {
+        this.visionClient = visionClient;
+    }
+
+    /** 富图形页 → 结构化描述文本（随后作为 Document 入库，metadata 带页码与原图 key） */
+    public String describePage(byte[] pagePng, int pageNo) {
+        // Media.builder() 是 2.0.0 实证的多模态附件构造路径（mimeType + data 双要素）；
+        // ByteArrayResource 包字节数组避免落临时文件
+        Media page = Media.builder()
+                .mimeType(MimeTypeUtils.IMAGE_PNG)
+                .data(new ByteArrayResource(pagePng))
+                .build();
+
+        // 描述 prompt 是本路线的第一调优点（见本节末"调优要点"）：
+        // 结构化指令让描述可检索——"表格要带行列语义，图表要带轴与趋势结论"
+        return visionClient.prompt()
+                .user(u -> u.text("""
+                        请为知识库检索生成这页文档的结构化描述，输出纯文本：
+                        1. 页面类型（表格页/图表页/图文混排/扫描件）
+                        2. 若有表格：逐行转写行列内容，保留合并单元格的归属关系
+                        3. 若有图表：图表类型、坐标轴含义、关键数值点、一句话趋势结论
+                        4. 任何印章/签名/批注的位置与内容
+                        """).media(page))
+                .call()
+                .content();
+    }
+}
+```
+
+**生成侧**：检索命中带原图引用的 chunk 时，把原图作为 `Media` 附给多模态模型——文本给"检索锚点"，图给"完整证据"，模型看图答题而不是看描述猜题：
+
+```java
+// demo/rag/multimodal/AnswerWithEvidence.java（模式讲解代码，与上类同工程）
+package demo.rag.multimodal;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.content.Media;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.util.MimeTypeUtils;
+
+public class AnswerWithEvidence {
+
+    private final ChatClient visionClient;
+    private final ImageStore imageStore;   // 对象存储封装：按 metadata 里的 imageKey 取原图
+
+    public AnswerWithEvidence(ChatClient visionClient, ImageStore imageStore) {
+        this.visionClient = visionClient;
+        this.imageStore = imageStore;
+    }
+
+    /** 命中 chunk 带原图引用时：描述文本 + 原图一起给模型 */
+    public String answer(String question, String hitChunkText, String imageKey) {
+        // ★ 实证过的 2.0.0 陷阱：UserMessage 没有"文本+Media"的公开构造器，
+        //   只能走 builder()——直接 new UserMessage(text, media) 编译不过
+        return visionClient.prompt()
+                .user(u -> u.text("""
+                        回答用户问题。第一段资料是检索命中的文字描述，
+                        第二张图是该描述对应的原始页面——以图为准，描述仅作索引参考。
+                        问题：%s
+                        """.formatted(question))
+                        .media(Media.builder()
+                                .mimeType(MimeTypeUtils.IMAGE_PNG)
+                                .data(new ByteArrayResource(imageStore.get(imageKey)))
+                                .build()))
+                .call()
+                .content();
+    }
+}
+```
+
+#### 路线 C：ColPali 视觉检索的工程形态
+
+**白话原理**：ColPali 把文档页整页渲染成图 → 切成 patch 网格（如 32×32）→ 每个 patch 出一个向量 → 查询的**每个词**向量与页面**所有** patch 向量算最大相似度求和（late interaction / MaxSim）——"问题里的每个词都要能在页面里找到看得见的对应物"，表格数字、坐标轴标签这些 OCR 最容易丢的东西天然在 patch 里。**Java 工程的正确姿势是能力外包**：ColPali 推理生态在 Python（colpali-engine + vLLM 服务化），Java 侧按 §6 完整架构里"检索服务独立部署"的同一逻辑，把 ColPali 做成独立检索服务（HTTP/MCP 接入，模式同 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理] 的工具服务化），不要在 JVM 里硬扛视觉模型推理。存储要点：每页数百到上千个 patch 向量，**必须选支持 multi-vector 的向量库**（Qdrant multivector / Vespa），普通单向量库存不了。
+
+#### 多模态检索的调优要点
+
+多模态管线的调优维度比纯文本多三层（评估指标复用 §7 的三件套：召回率/忠实度/答案相关性，按"含图问题"单独分桶评估）：
+
+1. **解析粒度**——整页一张图 vs 按版面区域切（表格单独渲染）。密集长文档整页渲染会稀释 patch 分辨率，表格页单独高清渲染是性价比最高的一刀
+2. **描述 prompt 迭代**——路线 A 的生成质量上限就是描述 prompt 的质量；用真实查询集对描述 prompt 做 A/B（机制同 [教程 15-架构师进阶/15-数据飞轮与持续改进] 的线上评估闭环），失败 case 通常是"描述没写出查询会用的词"
+3. **分辨率与成本**——视觉 token 随分辨率平方涨，检索入库（离线，可以贵）与生成附图（在线，逐问计费）要分开定分辨率：入库用高清保检索质量，生成端按需降采样
+4. **阈值分桶**——图文 chunk 与纯文本 chunk 的相似度分布不同，混在一个阈值里会导致图文结果系统性靠后；按 chunk 类型分桶定阈值
+
+**何时不用**：文档基本纯文本（解析增强是白做）；在线延迟预算 <1s（视觉描述生成与附图生成端都偏慢，只适合离线/近线）；预算上不了多模态模型（路线 A 生成侧与路线 C 生成端都依赖它）——此时老老实实把表格解析器（转 Markdown）做好，已是显著增量。
+
 
 ## 4. Agentic RAG：Agent 自主决策检索
 
