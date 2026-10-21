@@ -1165,6 +1165,18 @@ List<Document> chunkedDocuments = splitter.apply(documents);
 
 Builder 全参数均 javap 实证（`withEncodingType/withChunkSize/withMinChunkSizeChars/withMinChunkLengthToEmbed/withMaxNumChunks/withKeepSeparator/withPunctuationMarks/build`）。**分块参数与检索效果强相关**：chunkSize 过大则单块语义稀释、召回精度下降；过小则上下文碎片化、答案组装困难。800 上下是常用平衡起点，务必用金标准问题集实测调参（见 [教程 18-调优实战与方法论/02-环节体检：五环节指标与判病阈值]）。
 
+**切块策略选型**（`TokenTextSplitter` 只是四策略之一，按文档结构选）：
+
+| 策略 | 机制 | 适用 | 代价 |
+|------|------|------|------|
+| 固定窗口 | 按固定长度硬切 | 格式均匀的纯文本 | 免费基线；切断语义最严重 |
+| 递归字符 | 按分隔符层级（`\n\n`→`\n`→`。`）递归降级切 | 通用文本首选 | 实现简单，语义保持好于固定 |
+| 结构感知 | 按标题/代码块/表格边界切（Markdown reader + 自定义 Transformer） | 技术文档、带版面文档 | 需按文档类型定制；表格页见 [教程 15-架构师进阶/04-高级RAG与AgenticRAG §3.5] |
+| 父子分块（Parent-Child） | 小块做检索单元、命中后回取其所属**大块**送 LLM | 检索精度与上下文完整性都要的场景 | 存储与关联翻倍 |
+
+**父子分块的工程形态**（面试高频考点"小块检索、大块生成"）：检索用 200 token 小块（语义聚焦，向量精度高），命中后按 metadata 里的 `parentId` 回取 2000 token 父块（上下文完整，生成质量高）——两个粒度解耦后互不妥协。Spring AI 落地：切两遍（父子各一次 `TokenTextSplitter`），子块 metadata 写入父块 id，入库后检索命中子块、按 id 回取父块再拼 Prompt；代价是存储翻倍与一次回取查询，判据是"答案经常因上下文不全而含糊"的故障率——不高就不值得翻倍。
+
+
 ### 10.4 DocumentWriter：VectorStore 装载
 
 `VectorStore.add(List<Document>)` 是标准装载出口；调试期可用 `FileDocumentWriter`（`spring-ai-commons` 实证存在）把管道产物落盘人工抽查：
