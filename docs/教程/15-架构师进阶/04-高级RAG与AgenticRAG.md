@@ -553,6 +553,8 @@ public class AgenticRagConfig {
 
 ### 4.4 Agentic RAG 的反思机制
 
+**学术范式命名对照**（面试被问"了解 Self-RAG/CRAG 吗"时的映射）：本节的反思循环在文献里有两个命名范式——**Self-RAG**（反思决定"要不要检索、检索结果够不够"，对应本节 `parseSufficient` 的充分性判定）、**CRAG**（对检索结果做置信度评估，低置信触发外部兜底如 web 搜索补捞，对应本节 `parseGap` 识别缺口后的重检索）。名字不同，工程实质都是这一节这套"检索→自评→补捞"循环——**你已经在做的工程有个学术名字**，两者差异在侧重点：Self-RAG 侧重用反思信号省掉不必要的检索（省钱），CRAG 侧重低置信时的兜底升级（保质量）；生产上按场景选侧重即可，不必二选一。
+
 ```java
 @Service
 public class AgenticRagService {
