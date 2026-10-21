@@ -97,6 +97,104 @@ public class SelfHostedChatController {
 
 **这正是自建路线最大的工程红利**：模型路由层（[教程 11-企业级架构主干/13-模型路由与降级]）把「商用 API」和「自建 vLLM」抽象为同一种 OpenAI 兼容端点，降级链就是改一个 base-url 的事。
 
+### 3.1 能力对齐：流式、工具调用、结构化输出在 vLLM 侧的支持度
+
+OpenAI 兼容指的是**协议形状**兼容（同一套 endpoint 与请求/响应 JSON 结构），不等于**能力矩阵**兼容——商用 API 默认开启的能力，vLLM 很多要靠启动参数显式打开。接入前按这张表逐项核对（vLLM 侧启动参数以官方文档为准，版本间参数名与取值有差异）：
+
+| 能力 | vLLM 侧条件 | 未满足时的应用侧表现 |
+|------|-------------|----------------------|
+| 流式文本（SSE，Server-Sent Events——流式响应的 HTTP 线格式） | 默认支持 | — |
+| 工具调用 | 启动必须带 `--enable-auto-tool-choice --tool-call-parser <parser>`，且 parser 与模型的对话模板（chat template，模型厂商定义的多轮消息拼装格式）匹配：Hermes 格式模型配 `hermes`、Llama 3 配 `llama3_json`、Mistral 配 `mistral` 等 | Spring AI 照常发出 tools 字段，但 vLLM 不解析模型输出，`tool_calls` 结构不产生——表现为「模型看不见工具」，或助手消息里出现一段裸 JSON 文本 |
+| 流式下的工具调用增量 | 部分版本仅非流式返回 `tool_calls`，流式支持随版本演进 | 流式对话里工具调用环节整段丢失 |
+| 结构化输出 | `response_format` 的 `json_object`/`json_schema` 形态（较新版本的 structured outputs 特性；早期版本走 `guided_json` 等扩展字段，字段体系随版本演进） | `entity()` 解析失败，或格式漂移靠 `validateSchema()` 兜底才暴露 |
+| 推理模型（DeepSeek-R1 类） | 启动带 `--reasoning-parser`，思考链才被拆进独立字段 | 思考链混进 content 正文，「答案」夹带大段推理文本 |
+
+**「本地模型工具调用不生效」的头号根因就在第二行**：Spring AI 侧的 `.tools(...)` 注册、请求发出、响应解析全程照常（[教程 00-Agent基础与核心/03-工具调用]），问题出在 vLLM 默认不做工具调用解析。**切层判据**：先用 curl 直打 vLLM 的 `/v1/chat/completions` 带上 tools 数组——返回里有 `tool_calls` 结构是 Java 侧问题，只有普通文本则是 vLLM 启动参数问题（先实证后结论）。需要强制触发工具时，`OpenAiChatOptions` 有 `toolChoice` 可用（javap 实证 `getToolChoice()`，spring-ai-openai 2.0.0）。
+
+推理模型还有一条容易踩的暗线：Spring AI 2.0.0 的 OpenAI 模块**原生读取响应里的 `reasoning_content`（DeepSeek 风格）与 `reasoning` 两个扩展字段**，放进 `AssistantMessage` 的 metadata、键名 `reasoningContent`（OpenAiChatModel.java 源码第 129/234/333 行实证）；多轮回传时按线格式 `reasoning_content` 自动回放（第 643-649 行）。前提是 vLLM 侧开了 reasoning-parser 把思考链解析成独立字段——没开的话，Spring AI 拿到的 content 里思考与答案混在一起，无从分离。
+
+结构化输出的通道现状：`.entity(X.class)` + `useProviderStructuredOutput()` 的 provider 路径就是发 `response_format: json_schema`（源码第 1223 行实证），vLLM 较新版本支持该形态，可直接用；vLLM 专属字段（如 `guided_json`）也有正道——`OpenAiChatOptions.builder().extraBody(Map.of(...))`，源码第 879-887 行实证这些键值会以 additional body properties 合并进请求体，这正是 wrapper 给「OpenAI 兼容但非标准」字段留的官方通道。解析完整性由 `validateSchema()` 兜底。
+
+「想深入 Spring AI 2.0.0 真实 API 形态？→ [教程 23-SpringAI2-API基准/02-Tool与Observation真实API]」
+
+### 3.2 多模型混部：多 vLLM 实例的 Spring AI 装配形态
+
+边缘机房常见形态：一台 8 卡机跑两个 vLLM 实例——32B 做主力推理，7B 承接意图分类、摘要这类轻任务，商用 API 兜底。路由怎么决策（按任务复杂度/成本/可用性分流）是 [教程 11-企业级架构主干/13-模型路由与降级] 的主题；这里回答 Spring AI 侧的**装配真相**：`spring.ai.openai.*` 是**单实例配置**——`OpenAiChatAutoConfiguration` 只产出一个 `OpenAiChatModel` Bean（`@ConditionalOnMissingBean`，自动装配源码实证），没有 MCP 那种 `connections.<name>` 命名多连接写法。多 vLLM 实例 = 自己建多个 Bean，可抄形态如下（全部 API 经 javap/源码实证）：
+
+```java
+// Spring AI 2.0.0 —— 学习态项目按包根规范放 config/（如 demo/demoXX/config/VllmFleetConfig.java）
+import java.time.Duration;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class VllmFleetConfig {
+
+    // 实例 A：32B 主力。不显式传 client 时，build() 内部会按 options 里的
+    // baseUrl/apiKey 自动构建底层 OpenAIClientImpl（OpenAiChatModel.build 源码实证），
+    // 所以多实例装配只需要「每个 Bean 的 options 各带各的 base-url」。
+    @Bean
+    public OpenAiChatModel vllmBigModel() {
+        return OpenAiChatModel.builder()
+            .options(OpenAiChatOptions.builder()
+                .baseUrl("http://vllm-32b.internal:8000")   // 实例 A 的 vLLM 地址
+                .apiKey("dummy")                            // vLLM 未开 --api-key 时该请求头被忽略
+                .model("deepseek-r1-distill-qwen-32b")      // 与实例 A 实际加载的模型名逐字一致
+                .timeout(Duration.ofSeconds(120))           // 与代理层/网关做三层超时对齐（20/01 §6 同一口径）
+                .maxRetries(1)                              // 推理实例重试宜少：排队慢不是瞬时故障，重试会放大压力
+                .build())
+            .build();
+    }
+
+    // 实例 B：7B 轻量——同一个 builder 形态，只换 base-url 与 model 两个值。
+    @Bean
+    public OpenAiChatModel vllmSmallModel() {
+        return OpenAiChatModel.builder()
+            .options(OpenAiChatOptions.builder()
+                .baseUrl("http://vllm-7b.internal:8000")
+                .apiKey("dummy")
+                .model("qwen2.5-7b-instruct")
+                .build())
+            .build();
+    }
+}
+```
+
+三条工程判据：
+
+1. **用 `ChatClient.create(model)` 逐实例建门面**（javap 实证 `ChatClient.create(ChatModel)` 与 `builder(ChatModel)` 双形态）：`this.bigClient = ChatClient.create(vllmBigModel)`。starter 自动装配的默认 `ChatClient.Builder` 仍然存在，混部时别再用它——注入自建 Bean 以 `@Qualifier` 区分，否则两个实例容易被装配错配。
+2. **自建 Bean 记得传 `observationRegistry`**（builder 有该方法，javap 实证）：漏了这条链就不产 gen_ai 指标，[教程 11-企业级架构主干/08-成本治理与Token计量] 的按模型成本归因会静默漏掉自建流量——这是混部成本账最常见的窟窿。
+3. **降级链就是第三个同形态 Bean**：base-url 换回商用 API 地址——§3 开头「换一个 base-url 就是降级」的承诺，在装配层的落地就是这个样子。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    subgraph app["Spring AI 应用层（多 Bean 装配）"]
+        RT["模型路由器<br/>按任务特征选择"]
+        CA["ChatClient A ← vllmBigModel Bean"]
+        CS["ChatClient B ← vllmSmallModel Bean"]
+        CF["ChatClient F ← 商用兜底 Bean"]
+    end
+    subgraph edge["边缘机房：一台 8 卡机两个 vLLM 实例"]
+        VA["vLLM 实例 A<br/>32B 主力推理"]
+        VB["vLLM 实例 B<br/>7B 轻任务"]
+    end
+    RT --> CA
+    RT --> CS
+    RT --> CF
+    CA -->|"复杂推理 / Agent 主循环"| VA
+    CS -->|"意图分类 / 摘要等轻任务"| VB
+    CF -->|"自建不可用时溢出"| G["商用 API"]
+    style app fill:#dfd,color:#060
+    style edge fill:#dff,color:#036
+```
+
+本地开发与生产服务化的分工：单机体验、开发联调用 Ollama（[教程 20-AIInfra与推理部署/04-Ollama本地模型部署与SpringAI集成]），要生产吞吐才上 vLLM——两者同为 OpenAI 兼容端点，切换只是 base-url 的事。
+
 ## 4. 容量与成本测算（架构师必备）
 
 自建决策必须算三笔账（示例为量级估算，实际以压测为准）：
@@ -114,6 +212,35 @@ public class SelfHostedChatController {
 - **上下文长度≠免费**：长上下文吃 KV Cache 显存，并发数会骤降——上下文预算管理见 [教程 15-架构师进阶/00-上下文工程]
 - **量化换质量**：INT8/INT4 量化省显存但伤推理质量，先在评测集上量化对比再上生产（评测方法见 [教程 15-架构师进阶/10-自我反思与Agent评估]）
 - **流式背压**：vLLM 流式输出速度可能快于前端消费，WebFlux 侧要有背压策略「想深入？→ [教程 03-WebFlux与响应式编程/02-背压与流量控制]」
+
+### 5.1 生产接入事故反查：症状 → 根因 → 第一动作
+
+下面四个是自建接入最高频的线上形态。定位第一纪律：**先用 curl 直打 vLLM 复现，把 Spring AI 层剥离出去，再谈代码**（先实证后结论）。四个形态的共同点：症状出现在 Java 应用日志里，根因在 vLLM 启动参数或代理层，接入代码基本无罪。
+
+| 症状 | 高概率根因 | 第一动作 |
+|------|-----------|----------|
+| 流式中途断线 / Connection reset——长回答必现、短回答偶现 | 反向代理读超时掐线：nginx `proxy_read_timeout` 默认 60s，SSE 两帧之间静默超过它即断；vLLM 侧排队慢、Prefill 长造成的静默期正好撞线 | ① 三层超时对齐：代理读超时 > vLLM 最坏 TTFT（P99 取值法见 [教程 20-AIInfra与推理部署/01-vLLM调优与GPU容量规划 §2.2]）> Spring AI 侧 `timeout`（`OpenAiChatOptions.timeout`，javap 实证）；② 代理对 SSE 关闭响应缓冲（nginx 即 `proxy_buffering off`，别的代理各有对应开关）；③ 复现时 `curl -N` 直打 vLLM：同样断则往 vLLM/网络层查，不断则是代理层 |
+| 首 Token 极慢：首个请求 30s 以上，之后恢复正常 | 模型冷启动：首请求触发权重加载；或 prefix cache 未热（[教程 20-AIInfra与推理部署/01-vLLM调优与GPU容量规划 §2.2] 的 `enable-prefix-caching` 未开、前缀不共享） | 就绪探针只探端口，会把流量打进「端口活了、权重没加载完」的冷实例——K8s readiness 判据要包含模型加载完成（[教程 20-AIInfra与推理部署/02-GPU调度与K8s部署]）；稳态后仍慢才归因容量（20/01 §4） |
+| 偶发 400，同参数时好时坏 | prompt token 数 + max_tokens 超过启动参数 `--max-model-len`（模型上下文上限）；Spring AI 默认不发 max_tokens（null 不序列化——OpenAiChatModel.java 第 713 行 if 包裹实证），vLLM 兜底按剩余空间算，所以只在长 prompt 贴线时爆 | 先读 400 响应体：message 会写明上限与实际 token 数（措辞随版本可能不同，以实测为准）；应用侧在拼 prompt 前做 token 预算护栏——历史修剪/压缩前置（[教程 15-架构师进阶/00-上下文工程]） |
+| 工具调用「失效」：模型把工具名当普通文本念 | 启动缺 `--enable-auto-tool-choice --tool-call-parser`，或 parser 与模型 chat template 不匹配 | §3.1 的 curl 判据先切层；确认 vLLM 侧能回 `tool_calls` 后，Spring AI 侧零改动 |
+
+### 5.2 vLLM 版本升级的兼容面（升级前验证清单）
+
+vLLM 迭代很快，升级不是换个版本号——三条兼容面决定你要验什么：
+
+1. **启动参数变更面**：工具调用/推理解析/结构化输出相关参数历史上多次增删改（如早期 `guided_json` 字段体系向 structured outputs 演进、parser 名单扩容）。升级后先 `vllm serve --help` 与现网启动脚本逐项 diff——启动直接报错是良性失败，**旧参数被静默忽略**才是最危险的形态（以 vLLM 官方文档核对本版本参数清单）。
+2. **OpenAI 兼容层行为面**：兼容层是 vLLM 对外契约，错误 message 措辞、`tool_calls` 的流式增量形态、usage 字段细节都可能版本间变化。Spring AI 的响应映射（如 §3.1 的 `reasoning_content` 读取）依赖这些行为——升级验证必须带流式、工具调用、结构化输出三类用例，缺一类就留一类盲区。
+3. **模型格式与引擎面**：引擎换代（如 V1）对量化格式、chat template 的支持面会变——[教程 20-AIInfra与推理部署/01-vLLM调优与GPU容量规划 §3] 的量化准入评估集升级后要重跑，不能沿用旧结论。
+
+升级前验证清单（可抄）：
+
+1. 新版本 `--help` 与现网启动脚本 diff，逐项核对 §3.1 能力矩阵涉及的每个参数；
+2. 起一个新版本灰度实例（金丝雀——新旧版本并行、小流量先行的发布手法），curl 冒烟四件套：流式文本 / 带 tools 的 `tool_calls` / `response_format` json_schema / 推理模型的 `reasoning_content`；
+3. 基准集回归：[教程 20-AIInfra与推理部署/01-vLLM调优与GPU容量规划 §5] 的基准脚本在新实例重跑，TTFT/吞吐与旧版对照后再放量；
+4. Spring AI 侧代码零改动、只换 base-url 打灰度实例——「应用层零改动」的承诺，升级时也要再验一次；
+5. 回滚预案：旧版本实例保留到新版本观察期结束，分流能力直接复用 [教程 11-企业级架构主干/13-模型路由与降级] 的路由配置。
+
+升级决策本身按 ADR 记录版本号、兼容面结论与回滚条件（[教程 21-架构决策与工程方法论/00-ADR架构决策记录]）。
 
 ## 适用场景
 
@@ -138,3 +265,5 @@ vLLM 自建的本质是把「模型供应」从采购问题变成架构问题：
 2. Spring AI 接入自建 vLLM 时，应用层代码需要改动几处？关键配置键是哪两个？
 3. 「成本拐点」通常在什么负载形态下出现？负载尖刺明显时为什么不建议自建？
 4. 长上下文请求为什么会压低 vLLM 的并发能力？量化带来什么代价、上生产前必须做什么？
+5. 「模型把工具名当普通文本念」的头号根因是什么？用哪条 curl 判据把 vLLM 侧与 Spring AI 侧切开定位？
+6. `spring.ai.openai.*` 是单实例配置——两个 vLLM 实例混部时 Spring AI 侧怎么装配？自建多实例 Bean 时，观测归因最容易漏什么？
