@@ -656,7 +656,104 @@ public class TaskProjection {
 ```
 
 
-## 9. 总结
+## 9. 主动触发：定时、阈值与调度型 Agent
+
+前八节有一个隐含假设：**事件已经来了**——用户发消息、上游发指令，Agent 响应。生产系统的另一半真相是**没人发消息 Agent 也得动**：每天 9 点自动生成运营日报（定时）、工单积压超阈值自动启动分析（阈值）、库存告警进来自动补货建议（外部信号）。这类**主动触发型 Agent** 的工程难点不在"跑起来"——一个 `@Scheduled` 就能跑——而在**触发纪律**：同一周期不重复触发、边界震荡不打爆下游、每次触发可治理可审计。漏了纪律的主动 Agent 是生产事故的头号新来源。
+
+**三类触发源与各自的工程要点**：
+
+| 触发源 | 形态 | 头号工程问题 |
+|--------|------|-------------|
+| 定时 | cron / 延迟队列（Kafka 定时消息，见 [教程 07-Kafka事件骨干/05-性能调优与容量规划]） | 重复执行（重启后补偿重跑）+ 任务超时重叠（上一轮没跑完下一轮又起） |
+| 阈值 | 指标越限 → 去抖 → 转事件 | **边界震荡**：指标在阈值上下抖动（79%↔81%），反复触发；以及阈值风暴（大盘下跌时几百个目标同时越限） |
+| 外部信号 | Webhook / MQ 消息 | 来源可信校验 + 签名验证（复用输入闸，[教程 11-企业级架构主干/16-输入输出护栏与内容审核 §2.2]） |
+
+**四条触发纪律**（缺一条就是事故，不是扣分项）：
+
+1. **幂等闸**——触发 ID = 周期标识 + 目标标识（如 `daily-report:2026-10-21`），执行前原子占位（Redis `SETNX` + TTL，[教程 06-Redis响应式技术] 正本）：进程重启、消息重投、人工重放都撞在闸上，同一周期永远只跑一次
+2. **去抖窗口**——阈值类触发必须在窗口内确认：进入越限状态后**持续**越限 N 秒才算真触发，窗口内的反复穿越合并为一次。窗口取值用观测数据定：先看指标自然震荡周期（毛刺宽度），去抖窗 > 最宽毛刺、< 业务可接受延迟
+3. **队列削峰与并发上限**——触发风暴（大盘事件导致成批越限）不直接打 Agent，先进 Kafka（§6 的消费组形态），消费端限并发；Agent 自身处理不过来时拒收并告警，而不是排队到天荒地老
+4. **触发链可观测 + 反馈回路熔断**——每次触发带贯穿全程的触发 ID（[教程 14-TraceID全链路追踪]），且**必须防"自我触发"失控回路**：Agent 写出的数据（如它发的通知）再次满足触发条件，形成每小时自我触发的死循环。治理手段：触发来源分类打标 + 同源触发频率上限 + 回路检测（同一触发链 24h 内重复出现即熔断告警）
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    subgraph src["三类触发源"]
+        T1["定时 cron"]
+        T2["阈值监控"]
+        T3["外部 Webhook"]
+    end
+    T2 --> DB["去抖窗口<br/>（毛刺合并）"]
+    T1 --> GATE
+    T3 --> SIG["签名校验闸"]
+    SIG --> GATE
+    DB --> GATE["幂等闸<br/>SETNX(触发ID)+TTL"]
+    GATE -->|"占位成功"| MQ["Kafka 削峰队列<br/>（消费端限并发）"]
+    GATE -->|"已占位"| DROP["丢弃（本周期已跑）"]
+    MQ --> AG["Agent 执行<br/>触发ID贯穿 Trace"]
+    AG --> OUT["产出/通知"]
+    OUT -.->|"防自我触发：同源频率熔断"| GOV["触发治理<br/>（频率上限+回路检测）"]
+    style GATE fill:#fff9c4
+    style GOV fill:#ffe0b2
+    style DROP fill:#ffcdd2
+```
+
+**最小落地**（定时 + 幂等闸，Spring Boot 4.1 形态）：
+
+```java
+// demo/ops/scheduler/DailyReportTrigger.java（模式讲解代码）
+// 定时触发 + 幂等闸 + 队列削峰：主动 Agent 的骨架三件
+package demo.ops.scheduler;
+
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+import java.time.LocalDate;
+
+@Component
+public class DailyReportTrigger {
+
+    private final ReactiveStringRedisTemplate redis;   // 06 夹正本形态：响应式 Redis
+    private final AgentDispatchService dispatcher;     // 投递进削峰队列（Kafka producer 封装）
+
+    public DailyReportTrigger(ReactiveStringRedisTemplate redis, AgentDispatchService dispatcher) {
+        this.redis = redis;
+        this.dispatcher = dispatcher;
+    }
+
+    @Scheduled(cron = "0 0 9 * * *")
+    public Mono<Void> fireDailyReport() {
+        // 幂等键 = 任务 + 周期日：重启补偿重跑、人工重放都撞在同一个键上
+        String triggerId = "daily-report:" + LocalDate.now();
+        return redis.opsForValue()
+                // setIfAbsent = SETNX 语义：原子占位，TTL 兜底（键永不清理会挡住次年重放？——
+                // 不：TTL 必须 > 周期长度且 < "合理的重放窗口"，日报场景取 25h）
+                .setIfAbsent(triggerId, "locked", Duration.ofHours(25))
+                .flatMap(acquired -> {
+                    if (!acquired) {
+                        // 占位失败 = 本周期已触发过（重启补偿/双实例竞争），静默丢弃
+                        return Mono.empty();
+                    }
+                    // 占位成功才投递——Agent 本体走队列消费（削峰、限并发、失败可重投但幂等闸兜底）
+                    return dispatcher.dispatch(triggerId, "generate-daily-report");
+                })
+                .onErrorResume(e -> {
+                    // Redis 故障时的取舍：宁可漏跑（可人工重放）也不双跑——占位失败即放弃
+                    return Mono.empty();
+                });
+    }
+}
+```
+
+**调优要点**（主动型 Agent 的成本模型与响应型不同——它的量是**自己决定的**）：单日成本 = 触发次数 × 单次执行成本，两个旋钮都是你的：① 触发频率按**业务收益密度**定，不是"越勤越好"——日报任务把 cron 从每小时提到每 15 分钟，成本 ×4，收益通常为 0；② 阈值类触发的去抖窗与恢复窗（恢复到阈值以下多少才算"解除"）联合决定触发次数，两个参数用触发率曲线调：目标触发率 = 业务方能消化的处置量/天，反推参数。
+
+**与体系的交接点**：触发型任务要人审批的，产出挂 [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]（生成草案 → 人工放行）；跨时长任务的断点续跑挂 [教程 15-架构师进阶/14-长任务持久化与中断恢复]（触发是入口，恢复靠检查点）；A2A 场景下外部平台作为触发源的标准接入见 [教程 22-前沿专题/07-Agent间协作协议工程化]。
+
+
+## 10. 总结
 
 事件驱动架构是复杂 Agent 系统的**核心架构选择**：
 

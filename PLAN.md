@@ -44,7 +44,7 @@
 > - [x] 迭代30 时间感知知识图谱记忆 → 15/13 新 §4.7 子节（冲突消解的完整答案：双时间线+失效不删除+两视图检索；纯 JDK 最小引擎 MemoryEdge/TemporalMemoryGraph 可抄；抽取与冲突判定的 LLM 参与+判定 prompt 调优闭环锚）
 > - [x] 迭代31 Agent Skills 能力包架构 → 22 夹/12 新建挂尾（三层渐进披露+与工具/MCP 语义边界+SkillRegistry/SkillInjectionAdvisor 两块可抄代码——CallAdvisor 三方法/Builder.context 双参/Prompt.augmentSystemMessage 三处 javap 实证含「context 单参不存在」陷阱；description 调优四判据；15/00 §3 补预算视角锚双向引用）
 > - [x] 迭代32 运行时接地校验与引用强制 → 语义主域修正为 11/16 新 §5.3（护栏正本而非评估篇；A 引用强制/B 声明级 NLI/C 约束解码三档+GroundedAnswerValidator 完整代码+调优三要点含拦截样本双向回流闭环）
-> - [ ] 迭代33 主动触发型 Agent（定时/事件/阈值触发的工程化，散落无正本）→ 11 夹既有篇补节
+> - [x] 迭代33 主动触发型 Agent → 11/02 新 §9（三类触发源表+四条触发纪律：幂等闸/去抖窗口/队列削峰/反馈回路熔断+最小落地 DailyReportTrigger SETNX 幂等代码+成本模型调优要点；原 §9 总结顺延 §10，文内零 §9 引用已核）
 > **续做协议**：每轮 = 缺口分析 → 铁律 0 javap 实证 → 写作（教材元素律六层 + ≥3000 字 + ≥2 Mermaid）→ 双自检（check-md-structure + check-mermaid-audit）→ git 提交（前缀「教程知识补充·迭代N：」）；中断后读本卡找首个 `[ ]` 继续。
 
 
