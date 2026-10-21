@@ -15,14 +15,14 @@ Reactor 是 Spring 全家桶的响应式编程基础库，也是 Spring WebFlux 
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Reactor["Reactor 核心类型"]
-        M["Mono&lt;T&gt;<br/>0 或 1 个元素的异步序列<br/>类似 CompletableFuture"]
-        F["Flux&lt;T&gt;<br/>0 到 N 个元素的异步序列<br/>类似异步 Stream"]
+        M["Mono⟨T⟩<br/>0 或 1 个元素的异步序列<br/>类似 CompletableFuture"]
+        F["Flux⟨T⟩<br/>0 到 N 个元素的异步序列<br/>类似异步 Stream"]
     end
 
     subgraph 对比["与 Java 原生对比"]
-        CF["CompletableFuture&lt;T&gt;"]
-        ST["Stream&lt;T&gt;"]
-        OL["Observable&lt;T&gt;<br/>（RxJava）"]
+        CF["CompletableFuture⟨T⟩"]
+        ST["Stream⟨T⟩"]
+        OL["Observable⟨T⟩<br/>（RxJava）"]
     end
 
     M -.类似.-> CF
@@ -139,13 +139,13 @@ Mono<String> filtered = Mono.just("test")
 graph LR
     subgraph 变换对比["map vs flatMap"]
         subgraph map["map：同步变换"]
-            M1["Mono&lt;String&gt;<br/>「Hello」"]
-            M1 -->|"map(String::length)"| M2["Mono&lt;Integer&gt;<br/>5"]
+            M1["Mono⟨String⟩<br/>「Hello」"]
+            M1 -->|"map(String::length)"| M2["Mono⟨Integer⟩<br/>5"]
         end
 
         subgraph flatMap["flatMap：异步变换"]
-            F1["Mono&lt;String&gt;<br/>「用户问题」"]
-            F1 -->|"flatMap(q -> callLLM(q))"| F2["Mono&lt;String&gt;<br/>「LLM回复」"]
+            F1["Mono⟨String⟩<br/>「用户问题」"]
+            F1 -->|"flatMap(q -> callLLM(q))"| F2["Mono⟨String⟩<br/>「LLM回复」"]
         end
     end
 

@@ -100,13 +100,13 @@ flowchart TB
     end
 
     subgraph R["读回路径（库 -> Map -> Message）"]
-        B1["读出 JSON 字符串"] --> B2["反序列化为 List&lt;Map&gt;"]
+        B1["读出 JSON 字符串"] --> B2["反序列化为 List⟨Map⟩"]
         B2 --> B3{"type 分发"}
         B3 -->|"USER"| B4["UserMessage.builder()<br/>.text().metadata().build()"]
         B3 -->|"SYSTEM"| B5["SystemMessage.builder()<br/>.text().metadata().build()"]
         B3 -->|"ASSISTANT"| B6["AssistantMessage.builder()<br/>.content().properties().build()"]
         B3 -->|"TOOL"| B7["按 ToolResponseMessage 重建<br/>（低频，简化处理）"]
-        B4 --> B8["List&lt;Message&gt; 交回<br/>ChatMemoryRepository 契约"]
+        B4 --> B8["List⟨Message⟩ 交回<br/>ChatMemoryRepository 契约"]
         B5 --> B8
         B6 --> B8
         B7 --> B8

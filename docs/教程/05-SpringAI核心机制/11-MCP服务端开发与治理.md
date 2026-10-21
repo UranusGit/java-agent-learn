@@ -116,14 +116,14 @@ flowchart TD
 flowchart TD
     subgraph 自动装配["spring-ai-autoconfigure-mcp-server-common"]
         A1["McpServerAutoConfiguration<br/>构建 McpSyncServer / McpAsyncServer Bean"]
-        A2["ToolCallbackConverterAutoConfiguration<br/>容器内 ToolCallback / ToolCallbackProvider<br/>→ List&lt;SyncToolSpecification&gt;（路径 A）"]
+        A2["ToolCallbackConverterAutoConfiguration<br/>容器内 ToolCallback / ToolCallbackProvider<br/>→ List⟨SyncToolSpecification⟩（路径 A）"]
         A3["McpServerStatelessAutoConfiguration<br/>STATELESS 协议专用"]
         A4["McpServerAnnotationScannerAutoConfiguration<br/>扫描 @McpTool 等（路径 B）"]
     end
     subgraph 源头["三类规格来源"]
         S1["@Tool + ToolCallbackProvider Bean"]
         S2["@McpTool 注解方法（spring-ai-mcp-annotations）"]
-        S3["自定义 Bean：List&lt;SyncToolSpecification&gt;（路径 C）"]
+        S3["自定义 Bean：List⟨SyncToolSpecification⟩（路径 C）"]
     end
     S1 --> A2
     S2 --> A4

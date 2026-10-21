@@ -891,7 +891,7 @@ sequenceDiagram
         A->>P: supplyAsync(原始)
         P->>R: retrieve(原始)
     end
-    R-->>J: Map&lt;Query, List&lt;List⟨Document⟩&gt;&gt;
+    R-->>J: Map⟨Query, List⟨List⟨Document⟩⟩⟩
     A->>J: 4) join 合并去重排序
     J-->>PP: List⟨Document⟩
     A->>PP: 5) 逐个后处理

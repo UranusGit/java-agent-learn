@@ -456,12 +456,12 @@ public class FilmographyService {
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    Q{"流式出口要什么数据？"} -->|"只要文本增量"| A["Flux&lt;String&gt; content()<br/>SSE 直推前端"]
-    Q -->|"每个分片都要 Usage/finishReason"| B["Flux&lt;ChatResponse&gt; chatResponse()<br/>分片级元数据"]
-    Q -->|"要 Advisor 上下文或聚合后整体 Usage"| C["Flux&lt;ChatClientResponse&gt;<br/>chatClientResponse() + §9 聚合"]
+    Q{"流式出口要什么数据？"} -->|"只要文本增量"| A["Flux⟨String⟩ content()<br/>SSE 直推前端"]
+    Q -->|"每个分片都要 Usage/finishReason"| B["Flux⟨ChatResponse⟩ chatResponse()<br/>分片级元数据"]
+    Q -->|"要 Advisor 上下文或聚合后整体 Usage"| C["Flux⟨ChatClientResponse⟩<br/>chatClientResponse() + §9 聚合"]
 
     A --> A2{"响应式栈还是 Servlet 栈？"}
-    A2 -->|"WebFlux"| A3["直接返回 Flux&lt;String&gt;<br/>禁止 block"]
+    A2 -->|"WebFlux"| A3["直接返回 Flux⟨String⟩<br/>禁止 block"]
     A2 -->|"Servlet"| A4["可 block 聚合<br/>但占用容器线程"]
 ```
 
@@ -961,7 +961,7 @@ String rendered = template.render(java.util.Map.of("topic", "管控分离"));
 flowchart LR
     A["模板来源<br/>字符串 / Resource / defaultSystem"] --> B{"选渲染器"}
     B -->|"默认"| C["StTemplateRenderer<br/>{ } 分隔符 + 校验"]
-    B -->|"JSON 冲突场景"| D["StTemplateRenderer<br/>&lt; &gt; 自定义分隔符"]
+    B -->|"JSON 冲突场景"| D["StTemplateRenderer<br/>＜ ＞ 自定义分隔符"]
     B -->|"已拼好不再渲染"| E["NoOpTemplateRenderer"]
     C --> F["渲染产物 String<br/>（未填参 -> THROW/WARN）"]
     D --> F

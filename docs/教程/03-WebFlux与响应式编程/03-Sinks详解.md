@@ -50,7 +50,7 @@ graph LR
         P2["第三方回调"]
         P3["LLM 消费循环"]
     end
-    S["Sinks.Many&lt;T&gt;<br/>emitNext(t)"]
+    S["Sinks.Many⟨T⟩<br/>emitNext(t)"]
     subgraph 响应式世界["响应式世界（订阅者）"]
         F1["SSE 页面 A"]
         F2["SSE 页面 B"]
