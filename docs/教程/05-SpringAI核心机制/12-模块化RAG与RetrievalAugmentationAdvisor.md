@@ -1163,7 +1163,7 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunkedDocuments = splitter.apply(documents);
 ```
 
-Builder 全参数均 javap 实证（`withEncodingType/withChunkSize/withMinChunkSizeChars/withMinChunkLengthToEmbed/withMaxNumChunks/withKeepSeparator/withPunctuationMarks/build`）。**分块参数与检索效果强相关**：chunkSize 过大则单块语义稀释、召回精度下降；过小则上下文碎片化、答案组装困难。800 上下是常用平衡起点，务必用金标准问题集实测调参（见 [教程 18-调优实战与方法论/02-环节体检]）。
+Builder 全参数均 javap 实证（`withEncodingType/withChunkSize/withMinChunkSizeChars/withMinChunkLengthToEmbed/withMaxNumChunks/withKeepSeparator/withPunctuationMarks/build`）。**分块参数与检索效果强相关**：chunkSize 过大则单块语义稀释、召回精度下降；过小则上下文碎片化、答案组装困难。800 上下是常用平衡起点，务必用金标准问题集实测调参（见 [教程 18-调优实战与方法论/02-环节体检：五环节指标与判病阈值]）。
 
 ### 10.4 DocumentWriter：VectorStore 装载
 

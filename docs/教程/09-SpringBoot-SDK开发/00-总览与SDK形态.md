@@ -20,7 +20,7 @@
 2. 参数硬编码在装配类里 → 换环境要改代码；
 3. 不知道还缺哪些传递依赖 → 运行期 `ClassNotFoundException`。
 
-**有了 starter 之后**：消费者加一个依赖、在 `application.yaml` 里写几行参数，启动即得现成 Bean——和你们用的 `spring-boot-starter-data-redis-reactive`（[教程 06-RedisReactive技术/01 §1]）是同一条路。**SDK 开发的本质 = 把"手动装配的 README"升级为"自动装配的 jar"**。
+**有了 starter 之后**：消费者加一个依赖、在 `application.yaml` 里写几行参数，启动即得现成 Bean——和你们用的 `spring-boot-starter-data-redis-reactive`（[教程 06-RedisReactive技术/01-SpringBoot整合底座 §1]）是同一条路。**SDK 开发的本质 = 把"手动装配的 README"升级为"自动装配的 jar"**。
 
 ## 2. 一个 SDK 的三种形态（选型对比）
 
