@@ -309,7 +309,7 @@ flowchart TD
 
 | 信号 | 来源 | 诊断用途 |
 |------|------|---------|
-| span 树形状与各段耗时 | [教程 13-Observation可观测/01] | 粗定位：性能类的瓶颈段、稳定类的 error 分布 |
+| span 树形状与各段耗时 | [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期] | 粗定位：性能类的瓶颈段、稳定类的 error 分布 |
 | `Document.getScore()` 检索分数 | 检索 span / Advisor 观测 | 细定位：检索环节召回质量 |
 | `spring.ai.tool.call.arguments` / `result` | 工具观测 span | 细定位：工具环节参数幻觉、结果异常 |
 | `gen_ai.usage.input_tokens` / `output_tokens` | 模型观测 span | 成本类分解、上下文环节的体积判断 |
