@@ -41,9 +41,9 @@
 > - [x] 迭代27 CodeAct与代码执行环境（教程 0 覆盖）→ 22-前沿专题/11 新建挂尾（JShell/ProcessBuilder 为 JDK 21 自带，jrt javap 实证；GraalJS 本地无 jar 标注概念代码需引依赖后实证；JShell 非沙箱口径 + Docker 七参数安全表 + 异常回灌修复循环 + 执行器 MCP 化）
 > - [x] 迭代28 多模态RAG深化 → 15/04 新 §3.5 子节（三路线对比：解析增强/统一嵌入/ColPali；路线 A 落地代码 Media.builder()+UserMessage.builder().media() javap 实证含「无带 media 公开构造器」陷阱；调优要点四条——回应用户「调优」指令的首处落地）
 > - [x] 迭代29 推理参数与采样控制（用户「所有涉及调优的地方都需要补充」指令的正本缺口）→ 01-LLM基础与Prompt工程/05 新建挂尾（八旋钮规格+症状+判据四段表；Agent 场景三条纪律；调优闭环 mermaid + 症状速查表；与 05/00 §6 挂载篇分工互锚；新篇引用锚脚本校验全存活）
-> - [ ] 迭代30 时间感知知识图谱记忆（教程 0 覆盖）→ 15/13 高级记忆架构补进阶节
-> - [ ] 迭代31 Agent Skills 能力包架构（仅 26 夹 AgentScope 框架自身体系，Spring AI 主线视角缺）→ 15 夹既有篇补节
-> - [ ] 迭代32 运行时接地校验与引用强制（16/01 只讲评估指标，运行时防护缺正本）→ 16/01 补节
+> - [x] 迭代30 时间感知知识图谱记忆 → 15/13 新 §4.7 子节（冲突消解的完整答案：双时间线+失效不删除+两视图检索；纯 JDK 最小引擎 MemoryEdge/TemporalMemoryGraph 可抄；抽取与冲突判定的 LLM 参与+判定 prompt 调优闭环锚）
+> - [x] 迭代31 Agent Skills 能力包架构 → 22 夹/12 新建挂尾（三层渐进披露+与工具/MCP 语义边界+SkillRegistry/SkillInjectionAdvisor 两块可抄代码——CallAdvisor 三方法/Builder.context 双参/Prompt.augmentSystemMessage 三处 javap 实证含「context 单参不存在」陷阱；description 调优四判据；15/00 §3 补预算视角锚双向引用）
+> - [x] 迭代32 运行时接地校验与引用强制 → 语义主域修正为 11/16 新 §5.3（护栏正本而非评估篇；A 引用强制/B 声明级 NLI/C 约束解码三档+GroundedAnswerValidator 完整代码+调优三要点含拦截样本双向回流闭环）
 > - [ ] 迭代33 主动触发型 Agent（定时/事件/阈值触发的工程化，散落无正本）→ 11 夹既有篇补节
 > **续做协议**：每轮 = 缺口分析 → 铁律 0 javap 实证 → 写作（教材元素律六层 + ≥3000 字 + ≥2 Mermaid）→ 双自检（check-md-structure + check-mermaid-audit）→ git 提交（前缀「教程知识补充·迭代N：」）；中断后读本卡找首个 `[ ]` 继续。
 
