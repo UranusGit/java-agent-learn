@@ -371,6 +371,11 @@ public class SemanticCacheAdvisor implements CallAdvisor, StreamAdvisor {
 }
 ```
 
+`cache.hit` / `cache.miss` 埋点上来之后，命中率这样判读：
+
+- **命中率过低（<20%）**：白付检索与 Embedding 成本——语义缓存每次未命中都要跑一次向量检索，命中率兜不住这笔开销时，应撤下缓存或重定键（如按业务意图分桶后再做相似度匹配）。
+- **命中率突增（如 30% → 70%）**：先别庆祝，大概率是**大面积误命中**——典型诱因是上游 Prompt 改动导致问句聚集，相似度阈值被批量击穿。立即抽检命中样本的答案一致性，不一致就收紧阈值或回滚。
+
 ### 5.2 限流 Advisor
 
 ```java

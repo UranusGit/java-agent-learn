@@ -290,6 +290,8 @@ spring:
 
 > **注意**：2.0.0 没有 `max-iterations` 配置键——工具循环由 `ToolCallingAdvisor`（持 `ToolCallingManager`）驱动，一直执行到模型不再返回工具调用为止。要**硬性限制轮次**，需要在系统提示里约定尝试上限（如上例），或自定义一个守卫 Advisor（见 §3.5），或在 `ToolCallingAdvisor.builder().toolCallingManager(...)` 处注入带轮次上限的自定义 `ToolCallingManager`。
 
+**步数上限怎么估**：按"任务涉及的工具数 × 每工具平均轮次"起步（如 5 个工具 × 平均 2 轮 = 10 上限起步），再留少量余量。过小的症状是任务被提前强制终止——终止前模型还有未完成的意图（"我还要查…"却被掐断）；过大的症状是失控循环烧钱。上限兜底与异常检测配合 §3.5 的守卫 Advisor 使用。
+
 **`spring.ai.chat.client` 配置键规格**（绑定类 `ChatClientBuilderProperties`，前缀与默认值经 javap 字节码实证）——这张表回答"这三个键的类型、默认值、生效位置"：
 
 | 配置键 | 类型 | 默认值 | 作用 |

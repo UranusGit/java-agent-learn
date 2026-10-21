@@ -418,6 +418,8 @@ public class ReactiveTokenStore {
 
 `TokenRefresher` 的职责闭环：定时扫描"即将过期"的 key → 用 `tryLock` 抢刷新互斥锁 → 响应式调用授权服务器（`WebClient`，非阻塞）→ `save` 写回。而 4.4 节的 `McpTokenHolder` 在内存里再垫一层：启动时与 401 时从本 Store 拉取，供同步定制器无锁读取。
 
+`lease` 与扫描间隔的取值判据：**lease 略大于单次刷新调用的 P99**（授权服务器一次往返，典型 5～15s）——过短则锁先于刷新完成过期、第二实例跟着再刷一遍，重复刷新打授权服务器触发限流；过长则真持锁实例崩溃后 token 空窗拉长，期间请求吃 401。**「即将过期」扫描间隔 ≈ SAFETY_MARGIN 的一半**（本节 60s 余量 → 30s 一扫）：扫描周期小于余量，保证任何 token 在真正过期前至少被扫到一次，又不至于构成扫描风暴。
+
 ### 5.3 WebClient 传播：ExchangeFilterFunction
 
 先说一个实证结论：**Spring Framework 7.0.8 的 `WebClient` 请求规格上不存在 `bearerAuth(String)` 方法**（对 `WebClient$RequestHeadersSpec` 全量方法 javap 检索为 0 命中；那是 `RestClient` 的 API）。WebClient 里传播 Bearer 凭证的标准做法是 `ExchangeFilterFunction`（以下全部签名经 javap 实证）：

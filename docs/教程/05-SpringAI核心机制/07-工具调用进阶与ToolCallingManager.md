@@ -608,6 +608,8 @@ public class ResilientOrderTools {
 
 分工清晰：**参数错误、可重试错误 → 回填**（模型是第一恢复人）；**计费、安全、数据一致性错误 → 白名单硬抛**（调用方代码是恢复人，如计费模块定义的 `InsufficientBalanceException` 应作为 `rethrowExceptions` 成员直接抛出）。把所有异常都回填或都硬抛，都是放弃了这个分层。
 
+超时值的口径锚定：**按下游 P99 × 1.2 定、按工具类别分级**（查询类/执行类/生成类各设一档），分级参考正本见 [教程 05-SpringAI核心机制/10-MCP协议 §7.1]。本例的 `Duration.ofSeconds(3)` 是订单查询类的示意值，不是全局常量——**单一硬编码全局超时的症状**：快的工具被拖着白等（慢档超时拖累整体轮次时延）、慢的工具总被误杀（按快档设的超时掐死本该成功的慢调用）。
+
 
 ## 5. 编程式注册：FunctionToolCallback 与 MethodToolCallback
 

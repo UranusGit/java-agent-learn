@@ -34,6 +34,8 @@
 | `concatMap` | `concatMap(fn)` / `concatMap(fn, prefetch)` | 单参版实现为 `FluxConcatMapNoPrefetch`（无预取） | **串行**：前一个子流完成后才订阅下一个（实验五） |
 | `flatMapSequential` | `flatMapSequential(fn)` / `(fn, maxConcurrency)` / `(fn, maxConcurrency, prefetch)` | 默认值与 flatMap 相同（256/32） | 并发执行 + **按源序重放出队**（实验五） |
 
+**prefetch 调节判据**（prefetch = 向上游一次请求多少的预取批量）：上游逐批卡顿（每批之间有明显等待）→ prefetch 过小，上调——批量太小导致上游频繁停下来等下一次 request；内存占用高且下游并不快 → prefetch 过大，下调——预取的元素全堆在内部队列里没人消费。默认 32 覆盖绝大多数场景，先测再调。
+
 Mono 侧的 `flatMap(fn)` 只有单参版（唯一元素只展开一条子流，无并发可言）——"并发调 N 个"是 Flux.flatMap 的世界。
 
 ## 2. 1→1 加工与过滤（test01 / test02 / test03）

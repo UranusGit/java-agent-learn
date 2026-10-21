@@ -286,6 +286,12 @@ public class OpenAiChatApi {
 }
 ```
 
+**2.0 的 HTTP 旋钮在哪（openai-java SDK/OkHttp，sources jar 实证）**：1.x 的 WebClient 手写层已不存在，HTTP 参数经 `OpenAiChatModel.Builder#httpClientBuilderCustomizer`（接口 `org.springframework.ai.openai.http.okhttp.OpenAiHttpClientBuilderCustomizer`，2.0.0 javap 实证）改 OkHttp builder：
+
+- **连接池按并发上限定**：空闲连接默认 5（OkHttp `ConnectionPool` 默认值），但真正卡并发的还有 `Dispatcher.maxRequests`（默认 64，`SpringAiOpenAiHttpClient` build 时把每主机上限抬到与总上限一致）——Agent 高并发场景两者都要上调，只加空闲连接没用。
+- **read-timeout ≠ 整流时长（SDK 语义实证）**：`com.openai.core.Timeout.read()` 的 javadoc 明文是「两个数据包之间的最大允许间隔」——流式场景即**两帧间最大间隔**，防的是帧流卡死；**整流时长上限**由 `callTimeout(Timeout.request())` 承担（javadoc：完整 HTTP 调用的最大允许时长，默认 10 分钟）——长流式响应必须显式调大 request 超时，否则流到一半被掐。
+- 动态凭证与连接三要素固化口径见 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §6.5]；多渠道接入的超时分级思路见 [教程 11-企业级架构主干/18-IM渠道接入工程]。
+
 
 ## 5. 第四阶段：Tool Calling 循环
 

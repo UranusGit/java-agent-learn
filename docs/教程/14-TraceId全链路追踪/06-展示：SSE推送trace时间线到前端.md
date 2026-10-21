@@ -166,6 +166,8 @@ public class AgentEventCollector implements ObservationHandler<Observation.Conte
 >
 > 要"订阅者补看加入之前的事件"时用 `Sinks.many().replay()` 家族——本关设施（05 夹 05 关起的 `replay().limit(64)`）正是这一族：新订阅者先回放最近 64 条再接实时；断线期间更早事件的补偿仍走档案（6.6）。
 
+`bufferSize` 的取值判据（本体系即 `replay().limit(64)` 的 64）：**≥ 单请求峰值事件数**——大任务（多工具轮次 + 流式）单请求可产生数百个观测事件，64 只是演示档；低于峰值，断线重连的回放就天然缺头。**溢出丢弃率 >0 即告警**，不必等用户反馈：缓冲丢掉的恰恰是故障排查最需要的头部事件——"第一跳永远缺失"比"整段缺失"更误导排障。
+
 注册 Handler（完整文件）：
 
 ```java

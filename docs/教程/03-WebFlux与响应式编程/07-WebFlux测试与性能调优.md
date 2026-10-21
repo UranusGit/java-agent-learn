@@ -211,6 +211,8 @@ server:
 | `server.netty.h2c-max-content-length` | `DataSize` | 0B | H2C 升级请求最大内容长度 |
 | `server.netty.validate-headers` | `boolean` | `true` | 解码时是否校验请求头 |
 
+**`idle-timeout` 取值判据**：必须**大于链路上最激进的中间件空闲超时**——LB/Nginx 常见默认 60s，本值典型取 90-300s。若小于它，连接会先被中间件掐断（服务端自己还没超时），表现为 SSE 无故断线——这是"流着流着就断"的头号根因，排障时先核对全链路各跳的超时配置再查代码。
+
 服务端 EventLoop 数默认 = CPU 核数，**通常不要动**；容器 CPU limit 是 2 核就只有 2 个 EventLoop——K8s 部署时 limit 给太低是"WebFlux 莫名卡顿"的头号原因。改池优先级：先看出站连接池（§5）与业务隔离池（[16-线程模型与调度器 §7]），最后才考虑 EventLoop。
 
 ## 7. 调优第 3 层：背压与缓冲监控
