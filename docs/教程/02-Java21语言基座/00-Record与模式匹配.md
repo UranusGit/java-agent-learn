@@ -155,6 +155,32 @@ public record AgentDecision(
 }
 ```
 
+**新手第一坑①：在紧凑构造器里给参数赋值，不是"改局部变量"，而是在决定组件的最终值。**
+
+直觉预期是：紧凑构造器没有 `this.text = text` 这一行，那我给参数 `text` 赋值只是改了个普通参数变量，字段里存的应该还是调用方传的原值——普通构造器里确实如此（那里不写 `this.x = ...` 字段根本不会被赋值）。紧凑构造器把这条规则整个翻了过来：**方法体结束时，编译器自动把参数变量的取值写进组件**。用一条 Prompt 清洗的例子实测（JDK 21）：
+
+```java
+public record UserInput(String text) {
+    public UserInput {
+        text = text.strip();   // 这行赋值 = 组件 text 的最终取值，不是"临时改改"
+    }
+}
+```
+
+先猜再跑：`new UserInput("  帮我查天气  ").text()` 返回的是带空格的原串，还是剥掉空格的 `"帮我查天气"`？
+
+```text
+[帮我查天气]     （new UserInput("  帮我查天气  ").text() 的实际输出）
+```
+
+看到剥掉空格的值 = 赋值语义成立。反过来，在紧凑构造器里写普通构造器那套 `this.text = text`，直接编译报错（实测）——组件是 final 字段，只能由编译器在方法体末尾统一赋值，你抢写不了：
+
+```text
+错误: 无法为 final 变量 text 分配值
+```
+
+给初学者的口诀：**紧凑构造器里没有 `this.`——你赋的值就是组件的值，赋几次以最后一次为准**（实测：连续 `x = x + 1; x = x * 10` 后，`new Twice(4).x()` 得 `50`）。回头看上面那段防御性拷贝也就彻底通了：`parameters = Map.copyOf(parameters)` 赋值之后，组件里存的就是不可变拷贝，外部拿到原 Map 再怎么改也影响不到这个 record。
+
 ### 1.5 Record 的关键限制
 
 | 特性 | 支持？ | 说明 |
@@ -166,6 +192,30 @@ public record AgentDecision(
 | 添加额外字段 | 不支持（实例字段） | 只能有组件声明的字段 |
 | 添加静态字段/方法 | 支持 | 可以添加 static 成员 |
 | 添加实例方法 | 支持 | 可以添加自定义方法 |
+
+### 1.6 新手第一坑②：组件是数组时，equals 只认"同一个数组"
+
+§1.2 那张表说 equals「基于全部组件值」——这句话对绝大多数组件成立，唯独**数组组件**要打个大折扣。record 生成的 equals 对引用类型组件用的是 `Objects.equals()`，而数组在这个方法里走的是**引用比较**（相当于 `==`），不是逐元素比较——数组自己的 equals 继承自 `Object`，天生只认"是不是同一个对象"，record 的生成代码不会替你换成 `Arrays.equals`。
+
+实测一眼看穿（JDK 21）：
+
+```java
+record Tags(String[] arr, List<String> list) {}   // 数组组件 + List 组件，故意对照
+
+String[] a = {"a", "b"};
+String[] b = {"a", "b"};    // 内容与 a 完全一样，但它是另一个数组对象
+new Tags(a, List.of("a", "b")).equals(new Tags(b, List.of("a", "b")));
+```
+
+先猜再跑：数组内容一样、List 内容也一样，这个 equals 返回 true 还是 false？
+
+```text
+Arrays.equals(a, b) -> true    （Arrays 工具类：逐元素比较）
+record.equals(...)  -> false   （record 对数组组件：引用比较，两个不同对象即不等）
+List 组件的比较      -> true    （List.equals：逐元素比较）
+```
+
+同样"内容一样"，List 相等、数组不相等。**实践建议**：record 组件一律用 `List<T>` 别用 `T[]`——尤其结构化输出模型（LLM 返回的 JSON 数组经 Jackson 反序列化本来就是 List，天然逐元素比较；结构化输出正本见 [教程 05-SpringAI核心机制/06-结构化输出 §2]）。实在绕不开数组（如二进制指纹字段），就得自己重写 equals/hashCode 改用 `Arrays.equals`/`Arrays.hashCode`，并在注释里写明为什么重写。
 
 
 ## 2. Pattern Matching：类型安全的解构
@@ -362,6 +412,37 @@ public String describeState(AgentState state) {
 }
 ```
 
+### 3.5 新手第一坑③：sealed 已全覆盖时，加 default 不是"更保险"，而是关掉穷举检查
+
+直觉预期是"加个 `default` 兜底，以后更安全"——传统 switch 的思维确实如此。但在穷举性检查的世界里规则是反的：编译器判断"穷举"的依据恰恰是**你没有写 default、却覆盖了全部子类**。写了 default，编译器就失去"漏了分支"的发言权——当下编译通过，**将来 sealed 契约新增子类型时，使用方静默编译通过、新子类型悄悄落进 default**，问题拖到运行期才暴露成"未知"分支。
+
+两种写法在同一场景下的对照实测：sealed 契约从两个子类扩到三个（新增 `Triangle`）后重编译使用方，JDK 21：
+
+```text
+写法 A：case Circle / case Square / default
+    -> 编译通过，零警告（Triangle 静默落进 default，无人提醒）
+
+写法 B：case Circle / case Square（无 default，全覆盖）
+    -> 编译报错：switch 表达式不包含所有可能的输入值
+    -> 编译器把"契约变了、你没接"当场拍在脸上
+```
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    subgraph 穷举守护["default 开关决定穷举检查的生死"]
+        Q{"sealed 全覆盖的 switch<br/>写了 default 吗？"}
+        Q -->|"没写（推荐）"| LIVE["检查活着<br/>新增子类型 → 使用方编译报错"]
+        Q -->|"写了"| DEAD["检查失明<br/>新增子类型 → 静默落 default"]
+    end
+
+    style 穷举守护 fill:#fff3e0
+```
+
+那 `default` 什么时候该写？只有当 switch 的目标类型**不是** sealed/enum、类型集合开放时（比如 §3.3 那个接收 `Message` 接口的路由，任何实现类都可能进来），default 才是必要的兜底。sealed 全覆盖的场景（本节的 Agent 状态机分支）则应该像写法 B 一样省略它，把"契约演进"变成编译错误而不是线上 bug。
+
+想深入 sealed 契约本身的语法（`permits` 子句、密封修饰符、与 Record 组合成消息协议的三位一体形态），见同夹下一篇 [教程 02-Java21语言基座/01-SealedClasses §1-§2]。
+
 
 ## 4. 实战：完整的 Agent 领域模型
 
@@ -507,6 +588,8 @@ public record ChatSession(
 }
 ```
 
+这种嵌套 record 组合正是 Agent 消息契约的常见形态。真实 Spring AI 项目里它还有一道更深的坑：框架自身的 `Message` 体系（`UserMessage`/`AssistantMessage` 等）字段全是 `private final` 且没有 Jackson 需要的构造器注解，**不能直接 JSON 持久化**——教程 23 的 API 基准篇给出了"逐字段转 Map 存储、读回按类型重建"的完整基准范式，见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §2.3]。
+
 
 ## 6. 与传统 POJO 的对比
 
@@ -599,3 +682,6 @@ Java 21 的 Record、Pattern Matching 和 Switch 表达式三者协同，为 Age
 3. 紧凑构造器里 `Map.copyOf(parameters)` 这类防御性拷贝解决什么问题？不拷贝会有什么风险？
 4. Record 解构模式 `case AgentDecision(String action, ..., double conf) when conf > 0.8` 中的 `when` 子句叫什么？多个 `when` 分支的求值顺序对分支设计有什么约束？
 5. 什么场景应该放弃 Record 改用传统类？（提示：可变性与继承两个维度）
+6. record 的组件换成 `String[]` 数组后，两个"内容相同"的 record 还相等吗？为什么？该用什么类型替代数组组件？
+7. 紧凑构造器里写 `text = text.strip()` 与普通构造器里写 `this.text = text.strip()` 各是什么效果？在紧凑构造器里写 `this.text = ...` 会发生什么？
+8. sealed 接口已被 switch 全覆盖时，补一个 `default` 分支能让编译报错吗？它真正的代价是什么？
