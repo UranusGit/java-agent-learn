@@ -333,6 +333,18 @@ System.out.println("输出 Token: " + usage.getCompletionTokens());
 
 `Usage` 还有两个 default 方法 `getCacheReadInputTokens()`/`getCacheWriteInputTokens()`（缓存命中计量，供应商支持时才有值）。
 
+**⚠ 新手第一坑 ①：`.call().content()` 返回的是 `String`，不是 `Mono<String>`**
+
+从 §5.3 的流式示例回头再看 `.call().content()`，初学者很容易把它当成"响应式 API"——不是。规格卡里写得明白：`content()` 返回普通 `String`，整条调用链上没有 `Mono` 也没有 `Flux`。这意味着**调用线程会原地等 LLM 吐完最后一个字**（一次生成十几秒很正常）才往下走。这不是猜测，是源码形态（spring-ai-client-chat-2.0.0 实证）：`.call()` 沿 `advisorChain.nextCall(...)` 走到链末端的 `ChatModelCallAdvisor`，里面就是一行同步的 `this.chatModel.call(prompt)`，全程跑在发起调用的那条线程上。
+
+这在本仓库的 WebFlux 技术栈里是个真坑：WebFlux 用**固定的少数几条事件循环线程**（EventLoop）接待**所有**请求——像一个只有四五个服务员的餐厅，每个服务员同时照看一大片客人。你在 controller 里直接 `.call().content()`，等于让一个服务员守着一锅慢炖汤站十几秒，这条线程上排队的所有其他请求跟着干等。
+
+- 命令行工具、启动脚本、内部低并发场景：直接 `call()` 没问题，它最简单直白。
+- WebFlux 服务：要么改用 `stream()`（§5.2，响应式，天然不占线程干等），要么坚持 `call()` 时把它挪出事件循环：`Mono.fromCallable(() -> ...call().content()).subscribeOn(Schedulers.boundedElastic())`。
+- 特别提醒：**只包 `Mono.fromCallable` 不加 `subscribeOn` 是不够的**——它只是"先别急着执行"，真正执行时仍落在订阅它的那条线程上，该占事件循环还是占。§6.4 的经典案例正是这个形态，生产落地记得补上 `subscribeOn(boundedElastic())` 这一行。
+
+> **遇到阻塞？→ [教程 03-WebFlux与响应式编程/06-线程模型与调度器]**：EventLoop 与 `Schedulers.boundedElastic()` 的分工细节。
+
 ### 5.2 流式调用（`stream()`）
 
 ```java
@@ -358,6 +370,33 @@ Flux<ChatResponse> stream = chatClient.prompt()
 | `chatClientResponse()` | `Flux<ChatClientResponse>` | 逐 chunk 含 Advisor 上下文 |
 
 **与 `call()` 侧的关键差异：`StreamResponseSpec` 上没有 `entity(...)`**——结构化输出只支持同步一次性解析；需要"流式展示 + 结构化落库"时，流式渲染给前端、同时聚合完整文本后自行反序列化（见 §6.4 经典案例）。
+
+**⚠ 新手第一坑 ②：`stream()` 与 `call()` 跑的是两条 Advisor 链**
+
+本篇 §6.3 你已经给 client 挂过一次 Advisor（Advisor = 挂在请求/响应路上的"拦截器"，每个 Advisor 都有机会改请求、改响应）。新手最典型的翻车现场：写了一个自定义 Advisor（打日志、改写请求），同步接口上一切正常，一换流式接口就"静默失效"——不报错，就是没效果。
+
+这是机制不是 bug（2.0.0 源码实证）：`.call()` 和 `.stream()` 各自经 `buildAdvisorChain()` 建链，链对象 `DefaultAroundAdvisorChain` 内部维护**两张名单**——构建时用 `instanceof CallAdvisor` / `instanceof StreamAdvisor` 分别过滤收人。同步路径 `nextCall()` 只从 `callAdvisors` 名单取人调 `adviseCall()`；流式路径 `nextStream()` 只从 `streamAdvisors` 名单取人调 `adviseStream()`。**只实现了 `CallAdvisor` 的 Advisor 进不了流式名单**——在 `stream()` 的世界里它根本不存在。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    A["你挂上的 Advisor 列表<br/>（defaultAdvisors / advisors）"]
+    subgraph CH["DefaultAroundAdvisorChain 内部（源码实证）"]
+        C["callAdvisors 名单<br/>instanceof CallAdvisor 才收"]
+        D["streamAdvisors 名单<br/>instanceof StreamAdvisor 才收"]
+    end
+    A --> C
+    A --> D
+    C --> E[".call() 路径<br/>nextCall() 逐站调 adviseCall()"]
+    D --> F[".stream() 路径<br/>nextStream() 逐站调 adviseStream()"]
+    G["只实现 CallAdvisor 的自定义 Advisor<br/>进不了流式名单，stream() 时静默缺席"]
+    D -.-> G
+    style G fill:#ffebee
+```
+
+让一个 Advisor 两侧都生效，两条正道：① 同时实现 `CallAdvisor` 与 `StreamAdvisor` 两个接口——§6.3 规格卡里 `StructuredOutputValidationAdvisor`"同步/流式都可挂"，就是因为它双实现（javap 实证：`implements CallAdvisor, StreamAdvisor`）；② 继承 `BaseAdvisor` 接口，只写一遍 `before(...)`/`after(...)` 逻辑（javap 实证：`BaseAdvisor extends CallAdvisor, StreamAdvisor`，两个 advise 方法是 default 实现，自动把你写的 before/after 套进两条链）。
+
+> **想深入？→ [教程 05-SpringAI核心机制/09-流式执行链源码解析 §1]**：同步链与流式链分叉点的源码级全景。
 
 ### 5.3 流式 + 前端 SSE 对接
 
@@ -649,6 +688,23 @@ String answer = client.prompt()
         .content();
 ```
 
+**⚠ 新手第一坑 ③：`.system(...)` 是"替换"默认值，不是"叠加"**
+
+看上面这段代码，多数初学者的预期是：Prompt 里会有两段 system——先"你是通用助手"，再"你是 Python 专家"，两段都在。错。`.system("你现在是一个 Python 专家")` 会**整句顶掉** `defaultSystem`。机制（2.0.0 源码实证）：每次调用的请求规格里只有一个 `systemText` 字段，构建时从 `defaultSystem` 拷来初值，`.system(String)` 就是一行直接赋值把它换掉；组装 Prompt 时这个字段生成**唯一一条** SystemMessage——默认值和覆盖值永远不会同框。
+
+`.system(...)` 四个重载的覆盖语义分两派，精确规则一张表：
+
+| 写法 | 对 `defaultSystem` 的语义 |
+|------|--------------------------|
+| `.system("文本")` / `.system(Resource, ...)` | 整句替换 |
+| `.system(s -> s.text("新文本") ...)` | Lambda 给了 `text(...)` → 整句替换 |
+| `.system(s -> s.param("company", "某某科技"))`（不带 `text`） | **不替换**：保留默认模板文本，变量按 `putAll` 合并进去——§3.2 正是靠这条实现"默认模板 + 运行时填空" |
+| 想要"默认 + 追加"的叠加效果 | 框架不支持，自己拼：把可变段落设计成模板变量，在默认模板里预留位置（§7.1 外部化模板 + `param`） |
+
+一句话记忆：**文本字段是"换人"，变量字段是"喂料"**。user 侧的 `.user(...)` 覆盖 `defaultUser` 同理。
+
+> **想深入？→ [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §4.1]**：defaultSystem 的企业级基线写法（Resource 化 + 多环境覆盖）。
+
 
 ## 8.5 边界情况与常见误区（踩坑清单）
 
@@ -658,6 +714,18 @@ String answer = client.prompt()
 4. **`entity()` 失败的三种形态**——模型输出夹带 markdown 代码围栏、字段名对不上 Schema、返回了合法 JSON 但语义错（Schema 校验抓不住第三种，需要业务断言）。
 5. **Builder 是 prototype 的**——`ChatClient.Builder` 每次注入都是新实例，所以"配置多个不同默认值的 client"互不污染；但不要把 Builder 当单例缓存复用。
 6. **temperature 不是"创意旋钮"是分布形状**——0.0 也不保证完全确定（采样实现差异）；要确定性输出用结构化输出+校验，别指望温度。
+
+## 8.6 进阶衔接地图
+
+本篇是 ChatClient 的**基础正本**——到这里的你已经能用它完成任何一次对话。往深处走有五个方向，按需取用、不必顺序读：
+
+| 想深入什么 | 去哪 | 一句话导读 |
+|-----------|------|-----------|
+| ChatClient 全量企业级写法 | [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例] | 本篇管"每个方法学懂"，那边管"每个方法生产里还有哪些写法"——官网样例的企业级全量放大版 |
+| 执行链源码 | [教程 05-SpringAI核心机制/01-ChatClient执行链源码] | 从 `prompt()` 到 ChatModel 之间每一站发生了什么——坑①③的机制细节都在这条链上 |
+| Advisor 链与拦截 | [教程 05-SpringAI核心机制/02-Advisor链与拦截器] | Advisor 的排序、短路、上下文传递——把 ChatClient 用成"可编程管道" |
+| 流式执行链 | [教程 05-SpringAI核心机制/09-流式执行链源码解析] | 坑②双链分叉的源码级全景（其 §1 就是分叉点） |
+| 推理参数与采样控制 | [教程 01-LLM基础与Prompt工程/05-推理参数与采样控制] | `temperature`/`topP`/`seed` 在模型内部到底改了什么——"掷骰子"是怎么掷的、何时要可复现 |
 
 ## 9. 适用场景与不适用场景
 
@@ -700,6 +768,9 @@ String answer = client.prompt()
 4. `StTemplateRenderer` 默认的起止分隔符是什么？`validationMode` 默认值是什么、意味着什么？（§4.3 规格卡）
 5. 一次调用想同时拿 Token 用量和结构化对象，该接 `.call()` 后的哪个方法？（§5.1 / §6.4）
 6. temperature 设成 0.0 能保证输出 100% 确定吗？要确定性输出正确姿势是什么？（§8.5）
+7. 在 WebFlux 的 controller 里直接 `.call().content()`，坏在哪？只包一层 `Mono.fromCallable` 为什么不够？（§5.1 坑①）
+8. 只实现 `CallAdvisor` 接口的自定义 Advisor，在 `.stream()` 调用里会执行吗？让两侧都生效的两条正道是什么？（§5.2 坑②）
+9. `.system("新人格")` 之后，Prompt 里有几条 system 消息？`.system(s -> s.param("company", "某某科技"))`（不带 `text`）又是什么语义？（§8 坑③ / §3.2）
 
 **下一篇**：[03-工具调用](03-工具调用.md) — Function Calling、@Tool 注解、工具注册与发现。
 
