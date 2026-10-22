@@ -947,6 +947,36 @@ public Mono<String> delegateReactive(String taskType, String payload) {
 > 三点工程提醒：① Spring 事件默认**同步**分发——监听器不标 `@Async` 时"异步协作"其实是在调用线程上串行执行；② 单 JVM 的 `pending` Map 换成跨服务部署后就失效，跨服务配对应使用消息中间件（Kafka 的请求/回复主题 + correlationId 消息头，见 [教程 07-Kafka事件骨干/00-Kafka全景与核心概念 §请求-应答模式]）；③ 事件监听器里的异常不会自动传回发布方——这正是"失败也必须回结果事件"的原因。事件驱动的完整架构形态（含拓扑的运行时落地）见 [教程 11-企业级架构主干/02-事件驱动Agent架构]。
 
 
+### 7.5 新手第一坑：Agent 间传自然语言，没有消息 schema
+
+先看一个你已经见过的真实隐患。§4.3 的 P2P 示例里，撰稿人要不要改稿靠这一行判断：
+
+```java
+if (review.contains("需要修改") || review.contains("建议")) { /* 进入修改 */ }
+```
+
+这是初学者最容易写出的"字符串猜语义"：审稿 Agent 今天回"这篇文章需要修改"，明天回"建议修改第三段"，后天回"基本可以，小改两处"——`contains` 一漏，该改的稿子直接当合格品放行。这是多 Agent 通信最典型的第一坑：**Agent 之间传的是自然语言，而接收方在猜它的格式**。格式一漂移（今天输出要点列表、明天输出散文，Router 的部门名后面多个句号落进 `default` 分支），下游全跟着错。
+
+**基本纪律：机器要"判断"的消息必须结构化，给人/模型"阅读"的素材才用自然语言。** 判断类消息（审稿结论、路由决策、任务领取状态）用 record 定契约，发送方让模型按字段出参，接收方按字段判断：
+
+```java
+// Spring AI 2.0.0 — 审稿结论契约化：发送方按 record 出参，接收方按字段判断
+// entity(Class) javap 实证：CallResponseSpec 上的 <T> T entity(java.lang.Class<T>)
+public record ReviewVerdict(boolean approved, String reason) {}
+
+ReviewVerdict verdict = reviewer.prompt()
+        .user("请审核以下文章，给出 approved 与 reason：\n" + draft)
+        .call()
+        .entity(ReviewVerdict.class);   // 模型按 record 字段结构化输出，直接解析成对象
+
+if (!verdict.approved()) { /* 修改稿子，reason 就是修改依据 */ }
+```
+
+`contains` 猜字符串的分支从此消失——`approved` 是布尔值，永远不会"换个说法"。结构化输出的完整机制（converter 原理、嵌套类型、校验）见 [教程 05-SpringAI核心机制/06-结构化输出]；Router 输出结构化决策的用法在 §3.5 盲区二已经露过面，思路同源。
+
+边界要说清：**不是所有 Agent 间消息都该契约化**。研究员给撰稿人的"素材"、撰稿人给审稿人的"草稿"，内容本身就是自然语言作品，强行拆字段只会丢信息——这类"阅读型"消息保持自然语言，但要按 §9.1 的消息标界包边界防注入。一句话判据：**下游要对它做 if/switch 判断的，契约化；下游只是读进上下文的，自然语言 + 标界。** 契约 record 的字段只加不改——加字段不影响旧消费者，改字段含义等于毁约。
+
+
 ## 8. 多 Agent 的上下文与记忆管理
 
 ### 8.1 上下文隔离原则
@@ -980,12 +1010,19 @@ graph TB
 ```java
 // Spring AI 2.0.0 — 多 Agent 各自的 conversationId
 import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.stereotype.Component;   // ★ 一致性修正：类上用了 @Component 却漏了这行 import——照抄编译不过
 
 @Component
 public class MultiAgentMemory {
 
     private final ChatClient salesAgent;
     private final ChatClient orderAgent;
+
+    // ★ 一致性修正：补构造器——原文 final 字段既无初始化也无注入入口，编译与装配都过不了
+    public MultiAgentMemory(ChatClient salesAgent, ChatClient orderAgent) {
+        this.salesAgent = salesAgent;
+        this.orderAgent = orderAgent;
+    }
 
     public String handle(String userMessage, String sessionId) {
         // Router 决定交给谁
@@ -1020,6 +1057,37 @@ public class MultiAgentMemory {
 | 参数写入 | `AdvisorSpec param(String key, Object value)`（同接口还有 `params(Map)`） | 把键值对放进请求 context——`ChatMemory.CONVERSATION_ID` 就是典型的 key |
 
 所以 `"sales-" + sessionId` 这样的值拼出的是**会话 ID 的值**，而键名固定用 `ChatMemory.CONVERSATION_ID` 常量（手写字符串 `"chat_memory_conversation_id"` 能跑但失去编译期检查）。
+
+### 8.3 新手第一坑：所有 Agent 共用一份记忆，上下文互相污染
+
+§8.2 的"独立记忆空间"反向读，就是初学者最常见的翻车现场：**所有 Agent 共用同一个 conversationId**。记忆 Advisor 存取历史只认这个字符串（`MessageChatMemoryAdvisor` 从请求 context 取 conversationId，再 `chatMemory.get(conversationId)`——sources jar 实证），两个 Agent 的 ID 相同就意味着读写**同一桶历史**：Sales Agent 的上一轮对话里躺着 Order Agent 查的物流单号，下一轮用户问"推荐个手机"，模型看着一团混合历史开始纠正订单状态——这就是"串台"。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    subgraph bad["共用一个 conversationId（串台）"]
+        U1["同一用户的请求"] --> S1["Sales Agent"]
+        U1 --> O1["Order Agent"]
+        S1 --> MEM1["记忆桶 s1<br/>销售与订单历史混在一起"]
+        O1 --> MEM1
+    end
+    subgraph good["按 Agent 前缀隔离"]
+        U2["同一用户的请求"] --> S2["Sales Agent"]
+        U2 --> O2["Order Agent"]
+        S2 --> MEM2["记忆桶 sales-s1"]
+        O2 --> MEM3["记忆桶 order-s1"]
+    end
+
+    style bad fill:#ffcdd2
+    style good fill:#c8e6c9
+```
+
+给初学者两条**一分钟自查纪律**：
+
+1. **ID 检查**：全局搜 `CONVERSATION_ID` 的出现处，每一处的值是否都带 Agent 维度前缀（`"sales-" + sessionId`）——§8.2 的写法就是为此。裸用 `sessionId` 的那一处，就是串台点。
+2. **Advisor 挂载检查**：只传 `.advisors(spec -> spec.param(...))` 而**没挂 `MessageChatMemoryAdvisor` 时，记忆压根不生效**——这个 param 键只有记忆 Advisor 会去读，没人读就是静默忽略。确认构建 ChatClient 时挂了 advisor（`MessageChatMemoryAdvisor.builder(chatMemory)...`，javap 实证该静态工厂存在），完整装配见 [教程 00-Agent基础与核心/04-记忆与会话管理]。
+
+还有个更隐蔽的变体：系统里名义上有五个 Agent，实际**全部注入的是同一个 ChatClient 实例**（每次请求用 `.system()` 临时换人设）。此时 §1.2 说的"工具聚焦、可独立调优"全部失效——大家的 `defaultTools` 是同一套全家桶，§9.3 的工具权限设计无从谈起。自查动作：数一数工程里有几个 `ChatClient` Bean——**每个需要独立系统提示或独立工具集的角色，就该有自己的一个实例**。
 
 > → [教程 00-Agent基础与核心/04-记忆与会话管理]：ChatMemory 的完整机制、短期 vs 长期记忆。
 
@@ -1099,14 +1167,22 @@ ChatClient refundAgent(ChatClient.Builder builder, OrderMutationTools mutationTo
 
 ```java
 // Spring AI 2.0.0 — Agent 降级策略
+import lombok.extern.slf4j.Slf4j;   // ★ 一致性修正：下文 log.warn 依赖 @Slf4j 提供的 log 字段，原文漏了这行 import
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Component;
 
+@Slf4j      // ★ 一致性修正：原文缺此注解——log 无处而来，照抄编译不过
 @Component
 public class ResilientOrchestrator {
 
     private final ChatClient specialistAgent;
     private final ChatClient generalAgent;
+
+    // ★ 一致性修正：补构造器——final 字段需要注入入口（ChatClient Bean 怎么声明见 §9.3）
+    public ResilientOrchestrator(ChatClient specialistAgent, ChatClient generalAgent) {
+        this.specialistAgent = specialistAgent;
+        this.generalAgent = generalAgent;
+    }
 
     public String handle(String userMessage) {
         try {
@@ -1194,6 +1270,19 @@ public class CollaborationGuard {
 ```
 
 上下文的生命周期三步走：**入口创建**（`DelegationContext.init()`，在 Orchestrator 的唯一入口 `handle()` 里）→ **随链传递**（作为方法参数传给 `delegate()`，经 `CompletableFuture` 转交时由 lambda 显式捕获）→ **跨服务时随消息携带**（序列化进事件/Kafka 消息头，收到方重建）。上一版示例里凭空出现的 `Map<String, Object> context` 之所以必须修正，就是因为没有创建者与传递路径的上下文在多线程协作中会丢——计数永远停在 0，防线形同虚设。
+
+
+### 10.4 新手第一坑：协作循环没有终止条件
+
+§10.3 的守卫解决"转交深度"，但协作循环还有另一种死法：**自己写的循环没有终止条件**。§4.3 的 P2P 示例看起来安全，因为修改只做一轮；新手学着改成"改到通过为止"的循环——`while (!review.contains("通过"))`——两个 Agent 就开始互相打转：撰稿人改一版、审稿人挑个新毛病、再改一版、再挑……每圈循环都是多次 LLM 调用，烧的是真金白银。§4.4 表里"死循环风险：高"说的就是它。分层委派也逃不开：Manager 处理不了时把子任务转回 Root，层级图瞬间变成环。
+
+基本纪律：**每一个协作环，都要同时配齐三样东西**：
+
+1. **硬上限**——最大轮次/转交数（§10.3 的双闸）。先写上限再写循环体：`while (!done && rounds++ < MAX_ROUNDS)`，而不是先写 `while (!done)` 想着"回头再补"；
+2. **明确的终止判定**——"通过/不通过"用 §7.5 的结构化契约字段判断，不用 `contains` 猜字符串，否则循环出口本身就不可靠；
+3. **耗尽后的兜底动作**——轮次烧完不能只抛异常：降级到通用 Agent（§10.1）或转人工，让用户至少拿到一个答复。
+
+单 Agent 工具循环的步数怎么估（工具数 × 每工具平均轮次起步），见 [教程 00-Agent基础与核心/07-ReAct推理模式 §3.4]；跨多轮长任务的轮次/Token/时长三层预算闸门（`maxRounds ≈ DAG 深度 × 2` 一类的估算公式），见 [教程 22-前沿专题/06-超长任务与分布式工作流引擎 §3.3]。
 
 
 ## 11. 管控分离架构预览
@@ -1397,6 +1486,20 @@ public class TravelOrchestrator {
 | **安全边界** | 消息标界防间接注入、Agent 信任分级、工具权限构建期定死 |
 | **管控分离** | 管理面（策略/监控/注册）与数据面（Agent执行）分离 |
 
+### 进阶衔接地图：本章之后去哪
+
+本章是初学者的"多 Agent 第一课"——三大拓扑、三种通信、三个坑都踩实之后，下面的深水区按需进入（每个都默认你已消化本章）：
+
+| 本章概念 | 深水区 |
+|---------|--------|
+| 三大协作拓扑的**运行时形态**、跨服务协作、消息协议化 | [教程 22-前沿专题/07-Agent间协作协议工程化]——A2A 等协议把"Agent 互认互调"做成工程标准 |
+| 中心化编排的 Router（意图识别） | [教程 22-前沿专题/04-意图路由与路由编排]——路由的编排化与语义路由 |
+| 固定流水线升级为**可编排**流程（条件分支/循环/DAG） | [教程 15-架构师进阶/09-Agent工作流编排] |
+| 分层委派的**框架级**实现（子 Agent 装备与状态） | [教程 26-AgentScopeJava框架/10-子Agent编排] |
+| §8 上下文隔离之后的**共享记忆**架构 | [教程 15-架构师进阶/13-高级记忆架构] |
+
+节奏建议：先回看 §7.5 / §8.3 / §10.4 三个坑，确认自己的第一版多 Agent 代码没踩；再按当前项目需要挑一个深水区进入，不要五篇连读——它们各自都是完整体系，贪多必乱。
+
 ### 合上书自测
 
 1. `ChatClient.prompt().options(...)` 收的是 Builder 还是完整实例？`OpenAiChatModel.builder().options(...)` 呢？两者为什么不同？
@@ -1405,6 +1508,8 @@ public class TravelOrchestrator {
 4. 事件驱动的"请求-应答配对"靠什么字段完成？发起方等待结果有哪两种模式、各自适用什么主链路？
 5. 三个协作拓扑各自最致命的短板是什么（单点故障/不可控/延迟高）？选型决策树的第一个判据是什么？
 6. `DelegationContext` 为什么要"入口创建、随链传递"而不用 ThreadLocal？两道循环检测闸门分别查什么？
+7. 两个 Agent 共用同一个 conversationId 会发生什么？给"记忆是否隔离"设计两条一分钟自查。
+8. 审稿结论该用 `review.contains("需要修改")` 判断吗？用一句话说出"哪些消息要契约化、哪些保持自然语言"的判据。
 
 **下一篇**：[00-Transformer 架构](../01-LLM基础与Prompt工程/00-Transformer架构.md) — 进入 LLM 原理与 Prompt 工程地基：理解你一直在调用的模型底层怎么工作，Prompt 才写得有依据（流式 SSE 在 [教程 05-SpringAI核心机制/08-SSE流式通信]，学到企业级机制时再会合）。
 
