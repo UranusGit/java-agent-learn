@@ -194,6 +194,8 @@ Sinks.Many<T> directBestEffort();     // 跟得上的收，跟不上者静默丢
 - **`autoCancel` 参数**：`onBackpressureBuffer(int bufferSize, boolean autoCancel)` 的 `autoCancel` 指**最后一个订阅者取消时，sink 是否随之整体关闭**（不再接受发布）——true = 走光即关；无参重载等价 false = 订阅者走光后 sink 仍存活，可继续 emit 等新订阅者。这与 `replay()` 系列形成对照：replay 系列没有此参数，天然"订阅者走光也不终止"（§7 的一行改版正依赖这个语义）。
 - **warm-up 支持**：`onBackpressureBuffer()` 系列**记得住第一个订阅者注册之前的发射**（最多 bufferSize 条）；而 `directAllOrNothing()/directBestEffort()` 没有 warm-up——无订阅者时 emit 直接 `FAIL_ZERO_SUBSCRIBER`（§5.1 表中该结果码只挂在 direct 系列的原因）。
 
+> **★ 一致性核对（实证来源：reactor-core 3.8.6 sources jar `SinksSpecs.java` + /tmp 行为实测）**：上一条 "无参重载等价 false" **不成立**——sources 实证 `multicast().onBackpressureBuffer()` 与 `onBackpressureBuffer(int)` 内部都传 `new SinkManyEmitterProcessor<>(true, ...)`，即无参与 `(int)` 重载等价 **`autoCancel=true`（走光即关）**；行为实测：无参版最后一个订阅者 cancel 后 `tryEmitNext` 返回 `FAIL_CANCELLED`，显式 `onBackpressureBuffer(16, false)` 才返回 `OK`（sink 存活）。要"订阅者走光后还能继续 emit 等新订阅者"，必须**显式** `(n, false)`——无参/单参重载给不了。
+
 三者的决策要点（这是 Sinks 最重要的选型表）：
 
 | 策略 | 慢订阅者的数据 | 是否可能 OOM | 典型场景 |
@@ -339,6 +341,8 @@ Sinks.EmitFailureHandler handler = (signal, result) ->
 | 多线程回调源（SDK 回调来自线程池、多个生产者） | `Sinks.many()`（安全版）+ `busyLooping` 或自定义重试 handler |
 | 单线程或已有外部串行保证（如自己加锁、单 EventLoop 内） | `Sinks.unsafe()`（省去 CAS 开销，吞吐更高） |
 | 并发调用 unsafe 版 | **未定义行为**：数据交错、`IllegalStateException`，绝对禁止 |
+
+> **★ 一致性核对（实证来源：reactor-core 3.8.6 javap + /tmp 行为实测）**：上文"`unsafe()` 返回的 spec 与 `many()` 相同"按 javap 精确化——`Sinks.unsafe()` 返回的是 **`Sinks.RootSpec`**（四方法：`empty()`/`one()`/`many()`/`manyWithUpstream()`），比 `Sinks.many()` 直接返回的 `ManySpec`（unicast/multicast/replay 三方法）**高一层且多出 `manyWithUpstream()`**（javap：返回 `Sinks.ManyWithUpstream<T> extends Sinks.Many<T>`，新增 `Disposable subscribeTo(Publisher<? extends T>)`——一行把上游 Publisher 接进 sink 的"带上游"unsafe 多播形态，普通 `many()` 路线没有）。unsafe 造 Many 的完整链是 `Sinks.unsafe().many().multicast()...`，本表内"并发调用未定义行为"的结论不变；行为实测补一条：`unsafe().many().multicast().directBestEffort()` 双线程各 20 万次并发 emit **全程零异常**——违约是静默的（两条线程的 onNext 交错送达订阅者，Reactive Streams 规则 1.3 被无声打破），"绝对禁止"反而更要紧：你连报错都收不到。
 
 一个常见误区：`Flux.create` 也可以多线程发射且从不报 `FAIL_NON_SERIALIZED`——因为它是冷流，每个订阅者对应独立发射上下文；代价是你无法把"同一份数据"广播给多个订阅者。**广播需求一旦出现，就该从 create 迁移到 Sinks。**
 
@@ -1058,6 +1062,62 @@ Sinks 相关 OOM/泄漏，按顺序检查四项：
 2. **`onBackpressureBuffer()` 无界 + 慢消费者**：改有界或 direct 系（§4.2 选型表）
 3. **replay().all() 长会话**：历史无限增长，改 `limit(n)` 或 `limit(Duration)`
 4. **忘记 complete**：流不终止，下游 `doFinally` 清理逻辑永远不执行——生产端务必在成功/失败两条路径都终止流
+
+### 10.6 Sinks vs Processor：3.x 为什么废弃了 Processor 家族
+
+读旧代码/旧教程必然撞见 `EmitterProcessor`、`ReplayProcessor` 这批类——它们是 Sinks 的"前身"。一句话定位：**Processor（处理器）= 既当 Subscriber（收上游）又当 Publisher（发下游）的两栖接口**——既能被订阅，又能手工调 `onNext()` 往外发；水龙头和水管焊在同一台机器上。
+
+3.8.6 jar 实证状态（`jar tf` 确认存在 + sources jar `@Deprecated` 标记计数）：
+
+| Processor（jar 内仍在） | 对应的 Sinks 替代 | 废弃状态 |
+|---|---|---|
+| `DirectProcessor` | `multicast().directBestEffort()` | `@Deprecated` |
+| `EmitterProcessor` | `multicast().onBackpressureBuffer(...)`（含全部 `create` 重载） | `@Deprecated` |
+| `ReplayProcessor` | `replay().all()/limit()/latest()` | `@Deprecated` |
+| `UnicastProcessor` | `unicast().onBackpressureBuffer(...)` | `@Deprecated` |
+
+（`BehaviorProcessor`/`TopicProcessor`/`WorkQueueProcessor` 在 3.8.6 jar 中**已不存在**——"只留最新值"的需求今天由 `replay().latest()/latestOrDefault(v)` 承接。）
+
+**为什么废弃**——把两栖身份拆开是根本动因，逐条对着 §5/§6 的 Sinks 语义看：
+
+1. Processor 把 `onNext/onError/onComplete` 这组 **Subscriber 内部协议方法**直接当写入端暴露给业务代码——串行化、终止后不可再发、背压记账三条 Reactive Streams 规则全靠调用方自觉；Sinks 收窄成 `tryEmit*/emit*`，终止后再发返回 `FAIL_TERMINATED`（§5.1）而不是无声违约
+2. Processor 的发射失败靠**抛异常或什么都不发生**表达；Sinks 给结构化判码 `EmitResult`，成功失败都有返回值可分支
+3. 订阅端与写入端**不可分离传递**——想把"可发射的能力"交给另一个类只能把整个 Processor 递出去，订阅状态一并泄漏；Sinks 的 `asFlux()` 只递订阅端，写入端留在字段里（§10.1 的"可共享阀门"）
+
+类比：**Processor 像麦克风和调音台焊死的机器——想喊话先学调音；Sinks 把话筒（写入端）和音箱（订阅端）拆成两个部件，接线的人只递音箱**。
+
+**并发发射实测**（reactor-core 3.8.6，/tmp 双线程各 20 万次 emitNext，§5.1/§6 结论的硬证据）：
+
+```text
+[K safe + tryEmitNext          ] OK=239513  FAIL_NON_SERIALIZED=160487  other=0
+[G safe + emitNext/FAIL_FAST   ] ok=393348  exception=6652  → EmissionException: Spec. Rule 1.3 ... MUST be signaled serially.
+[H safe + busyLooping(2s)      ] ok=400000  exception=0
+[I safe + 自定义只重试 NON_SERIALIZED] ok=400000  exception=0
+[J unsafe + 并发 emit           ] ok=400000  exception=0  ← 静默交错，连报错都没有
+```
+
+读法三行：① 高并发下 `FAIL_NON_SERIALIZED` 是**常态而非异常**——K 行 40% 竞争失败率（`directBestEffort` 的发射同步触发下游 onNext，串行槽被占住时另一线程立即放弃）；② FAIL_FAST 把每次竞争失败升级成异常（G 行 1.7%），busyLooping/自定义重试则消化为零失败（H/I 行）——§5.2 口诀"并发生产者配 busyLooping"的实证版；③ J 行是最危险的一档：**unsafe 并发不报错也不自救**，交错违约静默发生，订阅者一带状态聚合就出现难复现的错误。
+
+**节末自查**：旧代码里的 `EmitterProcessor.create()` 应替换成哪条 Sinks 工厂链？替换后"发射失败"从什么形态变成了什么形态？
+
+### 10.7 replay 策略选型：内存代价维度
+
+§4.3 给了 replay 全家族签名、§10.3 给了直播间用法，本节补选型的**内存账**——replay 的本质是"每个 sink 常驻一份历史缓冲"，选错档位等于给每个会话发一盘无上限的录像带。类比先行：`all()` 是"从开播起全程录像的直播"——迟到的观众入场从头看，录像带在 sink 存活期间一直压在内存里；`latest()` 是门口的公告牌，只写当前一句；`limit(n)` 是只留最近 N 页的滚动留言板。
+
+| 档位 | 常驻内存 | 释放时机 | 适用 |
+|---|---|---|---|
+| `all()` | **无上界**：全部历史 × sink 存活时长 | 仅 sink 被 GC（长会话 ≈ 永不失放） | 短生命周期对象（§10.3 单轮直播间：答完清房） |
+| `all(maxSize)` | ≤ maxSize 条 | 超限挤掉最老 | 已知内容上限的回答类 |
+| `latest()` / `latestOrDefault(v)` | 恒 1 条 | 新帧替换旧帧 | "当前进度值"类 |
+| `limit(n)` | ≤ n 条 | 滚动窗口 | 长会话补看（§10.5 泄漏清单第 3 条的正解） |
+| `limit(Duration)` | 时间窗内**全部条数不可控** | 过窗即弃 | 有时间语义场景；**高速率下照样膨胀** |
+| `limit(n, Duration)` | 双上限取交集 | 任一超限即弃 | 生产默认档：数量兜底 + 时间语义 |
+
+两条纪律：① **`limit(Duration)` 不是内存保险**——它限"多老"不限"多少条"，1000 帧/秒 × 60 秒窗 = 6 万条常驻（这笔账与 [教程 06-RedisReactive技术/09-限流器三算法 §3] 的滑动窗口 ZSet 是同一个形状：按"窗口内请求/帧数"线性吃内存）；② 每会话 replay sink 的总内存 = **会话数 × 单 sink 缓冲上限**，容量预算按乘积算，不按单 sink 算。
+
+与冷热流转热的关系：若需求只是"订阅晚了一点、别丢开头几帧"，`share()/cache(ttl)` 比 replay 轻——cache 是"订阅期间共享上游"，不另建历史缓冲；**必须 replay 的判据是"生产与消费完全异步解耦"**（生产在 POST、消费在任意时刻的 GET，§10.3 形态）。「冷热流完整判据与转热三档位？→ [教程 04-Reactor响应式实操/09-冷热流与多订阅者]、[教程 03-WebFlux与响应式编程/01-Reactor核心 §6]」
+
+**节末自查**：长会话 + 用户随时刷新页面补看最近输出，选哪个档位？若选了 `limit(Duration.ofMinutes(30))`，高峰期还有什么风险？
 
 
 ## 11. 总结（进阶增补）

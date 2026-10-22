@@ -224,6 +224,124 @@ javap 实证的组 API 全套（`ReactiveStreamOperations`）：`createGroup(K, 
 
 **组名与消费者名的稳定性（两个名字都禁止随机）**：组位移与 PEL 都**挂在组上**——每次重启随机换组名，等于每次都是一个失忆的新组，三个后果：① 未 ACK 的消息成**死账**（躺在旧组 PEL，`XAUTOCLAIM` 是组内操作，别的组永远够不到）；② **僵尸组堆积**（旧组不会自动消失，`XINFO GROUPS` 一次重启多一行，需显式 `destroyGroup` 清理）；③ **位移丢失**（新组用 `from("0")` 建组 = 全量重放靠幂等硬挡；用 `$` = 停机期间的变更全部跳过）。正解：组名 = 前缀 + **实例固有标识**（hostname / K8s POD_NAME / 配置编号，如 `g-${HOSTNAME}`）——**稳定且互不相同**，重启同名续读、旧账能继续还。分摊拓扑的消费者名同理：各实例 `c-<实例标识>`——全实例报同一个消费者名会共享一个 PEL 视角，无法按实例定位死账、`XAUTOCLAIM` 也转移不出去。
 
+### 5.1 新手第一坑三则（每坑给复现与观察证据）
+
+三个坑共享同一个根源：**把消费组当成"全自动的队列服务"，低估了它留给你的三份责任**——签收（ACK）、游标（读哪个 ID）、容量（裁剪）。类比：消费组把消息递到你手上，像餐厅把菜端到桌边——但**要不要签收、从哪桌继续上菜、桌面多大**都得你自己管，不管就出下面三件事。服务端行为均引官方命令页口径（本机无 Redis 服务未实跑；每条观察命令都给出，有 Redis 时可逐条复现）。
+
+**坑一：消费组不 ACK，消息永远挂在 PEL——重启即"重放风暴"**
+
+PEL（Pending Entries List，"已投递未签收"台账）是消费组的账本：`XREADGROUP` 每投递一条就记账，`XACK` 才销账。忘了 ACK，账永远挂着，两个失败面会**交替出现**：
+
+- **吞消息面**：重启后消费者报同名、用 `>`（`ReadOffset.lastConsumed()`）继续读——`>` 只投"从未投递给组内任何消费者"的新消息，PEL 里的旧账对 `>` **不可见**。消息没丢（Redis 记着账），业务却永远不会再处理它。
+- **重放风暴面**：有人发现"消息被吞"，改成启动时从 `0` 读一遍历史"补漏"——于是每次重启把整本未销账重放一遍，幂等没做好的下游被同一条消息打 N 遍；PEL 越积越多，风暴越来越大。
+
+复现与观察（redis-cli 口径；delivery-count 语义见官方 [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/) 页）：
+
+```
+XADD s * k v                                  # 造 3 条
+XREADGROUP GROUP g c1 COUNT 10 STREAMS s >    # 读出 3 条，故意不 ACK
+XPENDING s g                                  # → count=3：三条 idle 持续增长、delivery-count=1
+XREADGROUP GROUP g c1 STREAMS s >             # "重启"后再读 → 0 条（吞消息面：PEL 对 > 不可见）
+XREADGROUP GROUP g c1 STREAMS s 0             # → 3 条全回来（重放面），且 XPENDING 里
+                                              #   delivery-count 变 2——历史读也计一次投递
+```
+
+破法一句话：**PEL 是台账不是缓存**——`>` 取新、定期查账销账（判据与节奏见 §5.2）；**处理成功才 ACK**（§9 生产五条 4）。
+
+**坑二：`>` 与 `0` 的语义混淆——同一个 ID 参数位置，两种语境两套含义**
+
+`XREAD` 与 `XREADGROUP` 共用 ID 参数位置，但语义表完全不同——"换个调用方式就翻车"的高发地：
+
+| ID 参数 | 组语境（XREADGROUP） | 非组语境（XREAD） |
+|---|---|---|
+| `>`（`ReadOffset.lastConsumed()`） | 只投**从未投递给组内任何消费者**的新消息 | **非法**——服务端拒绝（§6.1 末一致性核对：spring-data-redis 两条路径，一条归一一条透传） |
+| `0` / 具体 ID（`ReadOffset.from("0")`） | 只回**该消费者自己名下** pending 的历史——不含组内其他消费者的、不含已 ACK 的 | 从该 ID 起的**全部条目**区间读（§4 断线重放的正路） |
+| `$`（`ReadOffset.latest()`） | 无此用法 | 只收**BLOCK 挂上之后**新写入的消息 |
+
+两个高频误用都源于这张表没记牢：① 拿"某消费者读 `0`"当"组级重放开关"——它只回**自己名下**的未销账，别的消费者名下的死账永远轮不到；② 把组语境的 `0` 当成 `XREAD` 的"从头翻流水账"——范围悄悄缩水成"我的未签收"，历史条目一条都翻不出来。
+
+**坑三：MAXLEN 不设，Stream 无界增长**
+
+`XADD` 默认**不裁剪**（官方 [Streams 教程](https://redis.io/docs/latest/develop/data-types/streams/)口径：maxlen 是可选参数，不给就只增不减）——"事件留底"的默认形态是**永续膨胀**，SSE 帧流这类高频写入场景尤其危险。观察证据（§2.1 已演示裁剪 API 的活体行为，这里补"不裁会怎样"的对账命令）：
+
+```
+XLEN test20:stream:chat:s-1          # 只增不减的计数器——每写一条 +1
+MEMORY USAGE test20:stream:chat:s-1  # 内存占用随 XLEN 线性上涨
+XINFO STREAM test20:stream:chat:s-1  # length 看条目数、radix-tree-keys 看结构规模
+```
+
+裁剪正路（`XAddOptions.trim(TrimOptions.maxLen(n).approximate())`）§2.1 已全量展开，此处只补一条判据：**流的生命周期要在建流时决定**——"一个会话一条流"靠整 key 过期兜底（§2.1 工具箱③），"全局一条的长命流"必须写入侧 maxLen 滚动窗口，二选一；两个都不设 = 坑三本人。
+
+（三坑自查：它们的共同预防动作是什么？——建流即定容量、投递即定 ACK 责任、写读参数前先问 `>`/`0`/`$` 此刻在哪条语境。）
+
+### 5.2 深水：PEL 积压的治理（认领死消费者消息的判据与节奏）
+
+消费组上了生产，PEL 就需要一个**回收循环**：监控积压 → 按判据认领死账 → 毒消息止损。先给监控与认领的 API 真身（javap 实证，`ReactiveStreamOperations` 4.1.0）：
+
+```java
+// 实证签名（ReactiveStreamOperations）：
+// Mono<PendingMessagesSummary> pending(K key, String group)                       // XPENDING key group 概要
+// Mono<PendingMessages> pending(K key, String group, Range<?>, long count)        // 逐条明细
+// Flux<MapRecord<K,HK,HV>> claim(K, String group, String newOwner, Duration minIdle, RecordId...)  // XCLAIM
+// Summary 实证：getTotalPendingMessages() / getPendingMessagesPerConsumer()（Map<消费者名,条数>）
+//               / minMessageId()·maxMessageId()（未签收账目的时间跨度——积压有多"老"一眼可见）
+// PendingMessage 实证（明细行）：getConsumerName() / getElapsedTimeSinceLastDelivery() / getTotalDeliveryCount()
+```
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    A["低频定时（如每 30s）<br/>pending(key, group) 概要"] --> B{"积压超阈值？<br/>或某消费者条数异常？"}
+    B -->|否| A
+    B -->|是| C["拉明细 pending(key, group, Range, count)"]
+    C --> D{"逐条判据"}
+    D -->|"idle 达 min-idle<br/>且投递次数未达上限"| E["claim 认领 → 原处理管道<br/>（幂等闸门已就位）"]
+    D -->|"投递次数达上限<br/>（毒消息：怎么执行都失败）"| F["停投：告警 + 死信留证"]
+    D -->|"其余（账还新鲜）"| A
+```
+
+**认领判据（两个字段合订，缺一误伤）**：`getElapsedTimeSinceLastDelivery() ≥ min-idle`（多久没动静——超过阈值说明领它的消费者大概率死了）＋ `getTotalDeliveryCount()`（已被投递几次——超过上限的**毒消息**（poison message，怎么执行都失败的消息）转告警/死信，不再无脑重投）。只看 idle 会把"慢但活着"的消费者手里的消息抢走，只看次数会让真死账永远够不到上限——两个一起看。
+
+**认领节奏**：治理循环是**低频定时任务**，不是每条消息的伴随动作；min-idle 要显著大于正常处理耗时（如正常处理 1s、min-idle 给 60s），一轮认领量用 `pending(..., count)` 限流，认领到的消息进**原处理管道**——幂等闸门（§9 生产五条 2）必须先就位，因为原消费者可能只是慢、并未死，同一消息会被处理两次。
+
+> ★ 一致性核对（实证来源：`jar tf spring-data-redis-4.1.0.jar | grep -i autoclaim` = **0 处**；`LettuceReactiveStreamCommands` 源码 `xClaim` 调 Lettuce `cmd.xclaim` = **XCLAIM** 命令）：Redis 服务端的 **XAUTOCLAIM**（6.2+，SCAN 式扫 PEL、min-idle 过滤、游标回传可迭代到底，7.0 起回执第三段是"已被裁剪条目"的 ID 清单——官方 [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/) 页）在本版 spring-data-redis **没有对应 API**。上文 §5 的"`claim` 系列在 `ReactiveStreamOperations` 在册"应读作：`claim(...)` 映射的是 **XCLAIM**——它不会自己找死账，要你**指名道姓**（目标消费者 + 具体 RecordId 列表）。本版的两步走配方：
+>
+> ```java
+> // 步骤① 查账：拉本组 pending 明细（= XPENDING key group - + 100）
+> PendingMessages pm = redis.<String, String>opsForStream()
+>         .pending(KEY, GROUP, Range.unbounded(), 100).block();
+> // 步骤② 过滤 + 认领（= XCLAIM）：idle 超阈值且未超毒消息上限的，转给回收消费者
+> List<RecordId> stale = pm.stream()
+>         .filter(m -> m.getElapsedTimeSinceLastDelivery().compareTo(Duration.ofSeconds(60)) >= 0)
+>         .filter(m -> m.getTotalDeliveryCount() < 5)
+>         .map(PendingMessage::getId).toList();
+> if (!stale.isEmpty()) {
+>     redis.<String, String>opsForStream()
+>             .claim(KEY, GROUP, "c-reaper", Duration.ofSeconds(60),
+>                    stale.toArray(RecordId[]::new))
+>             .subscribe(this::handle);   // 认领即转投原处理管道——XCLAIM 默认递增投递计数
+> }
+> ```
+>
+> 两步走的代价：查与认领之间 PEL 可能已变化（非原子）；XAUTOCLAIM 一步原子且带游标，但本版 API 未覆盖——学习态两步走足够，要一等公民方案需经模板之外的原生连接执行服务端命令，或跟进 spring-data-redis 新版本（引入前先 javap 核对该版是否已新增 autoclaim 入口）。
+
+类比收束：XPENDING + XCLAIM 两步走是**人工对账后点名划拨**，XAUTOCLAIM 是**外卖超时自动转单**——前者每一步可见可控，后者一次往返全自动；本版 Java 工具箱只有前者，但判据（idle + 次数合订）与节奏（低频定时）两种方案通用。
+
+### 5.3 分工对照：Stream 消费者组 vs Kafka 消费组（什么时候 Stream 够用，什么时候上 Kafka）
+
+两套消费组**概念同构**——组内分摊、组间广播、进度（位移）持久化——但四个工程维度上不是一个量级（Kafka 侧详见 [教程 07-Kafka事件骨干/02-消费者与消费组 §2/§3/§4]，此处只对照不展开）：
+
+| 维度 | Redis Stream 消费者组 | Kafka 消费组 |
+|---|---|---|
+| **位移模型** | 组位移 = 服务端记录的"已投递到哪"（last-delivered-id）+ PEL 未销账；重放 = `from("0")` 建组或逐 ID `XCLAIM` | 每分区一个 offset，提交进 `__consumer_offsets` 内部主题；重放 = 位移重置/`seek()`（07/02 §10） |
+| **再平衡** | **没有再平衡协议**——没有分区归属，谁挂 BLOCK 谁领；扩缩容零协调，也没有"全组暂停"的代价（代价是没有弹性编排的能力） | 分区-消费者绑定由 broker 协调，扩缩容触发再平衡（07/02 §4：从全体罢工到增量协作） |
+| **持久化与容量** | 内存数据结构，容量靠 MAXLEN/TTL——重放窗口受内存预算约束 | 磁盘日志段 + 副本，保留按时间/大小（天级到永久），重放窗口以磁盘计 |
+| **运维成本** | 零新增组件（Redis 已在栈内）；组治理 = XPENDING/XINFO 几条命令 | 独立集群：broker、分区规划、副本与容量运维（07 夹全篇） |
+
+选型判据一句话：**重放窗口内存装得下、投递语义简单（分摊或广播二选一）、不想新增组件 → Stream 够用**（配置下发、会话事件留底、轻量任务分发）；**事件量到磁盘级、要多种消费形态各留长窗口、依赖再平衡做弹性扩缩、或事件本身就是业务主数据不能随内存蒸发 → 上 Kafka**。两者是量级关系不是替代关系——Agent 事件骨干的完整 Kafka 形态 → [教程 07-Kafka事件骨干/09-Spring集成与Agent事件驱动落地]。比消费组更轻的一档（连确认都不要的纯通知）回看 §8 一句话判据与岗位分工：[教程 06-RedisReactive技术/05-PubSub与键空间管理] §9。
+
+> **§5 一问自查**：重启后消费者用 `>` 读到 0 条，消息去哪了？（→ §5.1 坑一：PEL 台账未销、`>` 不可见；查账销账按 §5.2 判据与节奏走两步走配方。）
+
 ## 6. 动手：组消费三步 + BLOCK 的"挂住-唤醒"
 
 ```java
@@ -409,6 +527,8 @@ BLOCK 挂住-唤醒**不是组的专利**。无 Consumer 的两个重载（javap
 | 适用判据 | **可回源、可幂等**（配置下发、缓存失效） | **不可丢、必须有人接**（任务分发） |
 
 一句话：配置下发这类"可回源 + 可幂等"场景，无组直读 + 启动回源完全成立（连接层最简，没有组生命周期负担）；任务分发那种"处理失败必须有人接"的才必须上组。**热流吞吐细节**：`StreamReadOptions.empty().block(d).count(n)` 一次批量取 n 条再续挂，写入密集时减少往返。**连接纪律与 test05 相同**：永续消费必须 `StreamReceiver`（自管专属连接）——一次性 `read(BLOCK)` 卡 Lettuce 共享连接（15 篇展开），只用于学习态单步。
+
+> ★ 一致性核对（实证来源：spring-data-redis 4.1.0 sources——`ReadOffset.lastConsumed()` 的真实值是 `">"`、`latest()` 是 `"$"`、`from(id)` 是字面值；`ReadOffsetStrategy.LastConsumed.getFirst`：**无 Consumer 时归一为 `ReadOffset.latest()`**、后续轮次退化为"上一条消息 ID"；`LettuceReactiveStreamCommands.doRead`：无 Consumer 走 `cmd.xread(...)` 且 `toStreamOffsets` **原样透传** offset 字符串）：上面策略表里"`ReadOffset.lastConsumed()`（非组语境 = `$`）"这句要精确化——它只对 **StreamReceiver 路径**成立（test08 恰好走这条路，`ReadOffsetStrategy` 内部把 `>` 归一成 `$`，所以代码正确）。**`opsForStream().read(...)` 直读路径没有这层归一化**：`>` 会原样发给服务端，XREAD 收到 `>` 直接报错（`>` 是组语境专用 ID，官方 XREADGROUP 页口径）。非组 BLOCK 直读要"只收挂上之后的新消息"，请用 **`ReadOffset.latest()`（`$`）**；`lastConsumed()` 留给组语境。三个工厂 × 两条路径，共六格，写读参数前先对格。
 
 ### 6.2 综合闭环：配置下发（策略快照 + 双写 + 回源收敛）
 
