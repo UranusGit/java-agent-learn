@@ -171,6 +171,8 @@ MCP 规范在 2025 年经历了两次大版本修订（[2025-03-26](https://mode
 
 **② Mcp-Session-Id 会话管理**（[规范 Lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle)）。客户端 `initialize` 时服务端可返回 `Mcp-Session-Id` 响应头；此后**所有请求必须回带该头**，服务端据此定位会话状态。会话有显式生命周期：客户端发 `notifications/initialized` 完成握手，任一方可发 DELETE 请求终止会话；会话过期后服务端返回 HTTP 404，客户端应重新 `initialize`。Spring AI 的 MCP client starter 会自动管理这层会话，但你在网关/代理层排障时需要认识这个头。
 
+> **版本框注（2026-07-28 规范）**：自 2026-07-28 版规范起，无状态协议核心把 `initialize` 握手与 `Mcp-Session-Id` 会话移出了协议核心——上段"所有请求必须回带该头"的会话语义自该版起不再无条件成立。网关/负载均衡设计应按**"会话可降级"**预留：Server 有会话时走会话亲和/会话表，声明无状态时退化为普通 HTTP 轮询路由。演进全貌与 Java SDK 支持边界见 §7.5。
+
 **③ OAuth 2.1 授权**（[规范 Authorization](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)）。规范定义了 MCP 客户端访问受保护 MCP Server 的标准授权流：基于 OAuth 2.1，要求 PKCE、明确授权服务器元数据发现（RFC 8414）、支持资源指示器（RFC 8707）把 access token 绑定到特定 MCP Server。Java 侧由 HTTP 客户端层集成（如 Spring 授权客户端拦截器），把令牌注入 MCP 请求头——企业内落地见 [项目 08-Agent供应链安全网关]。
 
 
@@ -823,6 +825,97 @@ McpServerFeatures.SyncToolSpecification refundQueryTool() {
 ### 7.4 server type：SYNC vs ASYNC（WebFlux 必读）
 
 §4.2 提过 `type` 的选型，这里补齐原理：MCP Server 的两种实现共享同一套协议语义，差别在**线程模型**——`SYNC` 用阻塞 IO（每连接占线程，适合 Servlet/传统部署），`ASYNC` 基于 Reactor 非阻塞（适合 WebFlux/高并发长连接）。选型错了的代价是性能灾难级的：ASYNC 应用里跑 SYNC Server 等于在 EventLoop 上 `block()`（违反 WebFlux 铁律），SYNC 应用里跑 ASYNC 也不会带来收益。配套依赖也要对齐：`spring-ai-starter-mcp-server`（SYNC）vs `spring-ai-starter-mcp-server-webflux`（ASYNC）。
+
+### 7.5 协议版本演进：2025-11-25 与 2026-07-28
+
+本文主体与 Spring AI 2.0.0（内含 MCP Java SDK 2.0.0）的口径停在 2025-06-18 规范（§2.4 三件套），但协议本身没有停下：2025-11-25 出了一周年修订版，2026-07-28 又完成一次无状态化重构。这一节回答三个问题——新版本各改了什么？对 Java Agent 平台的架构意味着什么？以及最关键的：**眼下哪些能写进代码、哪些只能先记在架构图上**。
+
+| 规范版本 | 定位 | 核心增量 | 本教程可编码口径 |
+|---------|------|---------|----------------|
+| 2025-06-18 | 本文主体口径（§2.4） | Streamable HTTP / Mcp-Session-Id / OAuth 2.1 | ✅ 全部可编码（SDK 2.0.0 实证支持） |
+| 2025-11-25 | 一周年修订版 | Tasks（experimental）/ 授权增强 / Extensions 机制 | ⚠️ 版本号已收录，新能力未实现 |
+| 2026-07-28 | 无状态化重构 | 无状态协议核心 + Tasks 转正 + Apps 列为扩展 | ❌ SDK 2.0.0 完全未涉及，架构观察项 |
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    subgraph V0618["2025-06-18：本文主体口径（SDK 2.0.0 全支持）"]
+        direction TB
+        B1["Streamable HTTP 单端点传输"]
+        B2["Mcp-Session-Id 会话管理"]
+        B3["OAuth 2.1 授权"]
+    end
+    subgraph V1125["2025-11-25 一周年版（版本号已收录 · 新能力未实现）"]
+        direction TB
+        A1["Tasks 异步任务原语（experimental）"]
+        A2["授权增强：client credentials 等"]
+        A3["Extensions 机制 + 官方扩展注册表"]
+    end
+    subgraph V0728["2026-07-28 无状态重构（SDK 2.0.0 未涉及）"]
+        direction TB
+        C1["无状态协议核心<br/>移除 initialize / 会话粘滞"]
+        C2["Tasks 转正"]
+        C3["MCP Apps 列为官方扩展"]
+    end
+    V0618 -->|"一年后修订"| V1125
+    V1125 -->|"八个月后重构"| V0728
+    style V0618 fill:#c8e6c9
+    style V1125 fill:#fff9c4
+    style V0728 fill:#e3f2fd
+```
+
+**① Tasks：把"发起调用"和"取回结果"拆开（experimental）**（[2025-11-25 发布文](https://blog.modelcontextprotocol.io/posts/2025-11-25-first-mcp-anniversary)、[该版 changelog](https://modelcontextprotocol.io/specification/2025-11-25/changelog)）。此前 `tools/call` 是一问一答：请求发出后就挂在原地等结果——§7.1 的超时/取消/进度三件套，全是在"请求必须活着"的前提下打补丁。2025-11-25 版把这件事升格为正式的**异步任务原语**（call-now-fetch-later，"先发起、稍后取"）：客户端发起调用后，服务端立刻返回一个任务句柄（taskId），工具执行转到服务端后台继续；客户端之后凭 taskId 单独查询状态、取回结果或取消——像外卖下单后拿到取餐号，不用站在柜台干等。慢工具（爬虫、批处理、长查询）从此有了协议级的正路（呼应 [教程 15-架构师进阶/14-长任务持久化与中断恢复] 的应用层长任务设计）。注意它在这个版本是 **experimental**（实验性——语义还可能调整，别当稳定契约依赖）。
+
+```mermaid
+sequenceDiagram
+    participant C as MCP Client（Host）
+    participant S as MCP Server
+
+    C->>S: 发起工具调用（请求创建任务）
+    S-->>C: 立即返回任务句柄 taskId（受理即返回，不等执行完成）
+    Note over S: 工具在服务端后台继续执行
+
+    loop 客户端按需轮询
+        C->>S: 凭 taskId 查询任务状态
+        S-->>C: 执行中 / 已完成 / 已失败
+    end
+
+    C->>S: 凭 taskId 取回结果（或取消任务）
+    S-->>C: 结果内容 / 取消确认
+```
+
+**② 授权增强：机器对机器的 OAuth 流**。同版补齐了 OAuth client credentials（客户端凭证流——服务账号对服务账号，全程无用户参与）与 Cross App Access（跨应用访问——企业内一个应用代表另一应用委托链路的授权形态）等增强，填的是"Agent 平台后端服务调 MCP Server"这类非交互场景的空（管控落点仍是 [项目 08-Agent供应链安全网关]）。
+
+**③ Extensions 机制与官方扩展注册表**。核心规范之外开了一条标准化的扩展通道：扩展能力在握手时协商声明，官方注册表统一收录——协议新能力从此有了"提案 → 孵化 → 转正"的正式流程。提案载体叫 SEP（Standard Enhancement Proposal，标准增强提案，角色相当于 Java 世界的 JEP）——下一个条目的 MCP Apps，就是走这条路转正的第一个扩展。
+
+**④ MCP Apps（SEP-1865，2026-01-26）：第一个官方扩展**（[ext-apps 仓库](https://github.com/modelcontextprotocol/ext-apps)）。工具的返回值从"数据"升级为**可交互的 HTML/JS UI**：宿主在会话界面里内嵌渲染，用户直接在聊天窗口操作工具返回的表单、面板与可视化，而不是读一段 JSON 或 Markdown 文本。对 Java Agent 平台这意味着工具层与表现层进一步解耦：你的 `@Tool` 返回 `Ticket` record，眼下序列化成数据喂给模型；Apps 形态下工具可以返回一段受沙箱约束的前端 UI 直达用户——工具作者兼任 UI 作者，网关要透传 UI 资源，安全面也多了一层"第三方 Server 的 HTML/JS 在宿主环境里执行"（SEP 对沙箱与权限有专门约束——§8.2 的最小权限+沙箱在这里再次成为一等公民）。
+
+**⑤ 2026-07-28 版：无状态协议核心**（[官方 blog](https://blog.modelcontextprotocol.io/)，2026-07-28 发布文）。这是结构最大的一步——协议核心**移除 `initialize` 握手与会话粘滞**：每个请求自包含，服务端不需要"记得你是谁"，普通 HTTP 基建（负载均衡、缓存、路由）不做会话亲和（sticky session，把同一会话固定到同一实例）也能水平伸缩。对照 §2.4②：Mcp-Session-Id 时代网关必须维护会话亲和或会话表，无状态核心把这件事从网关的负担变成协议的默认。同版另有两件：**Tasks 转正**（毕业出 experimental）；**MCP Apps 正式列为官方扩展**。
+
+**⑥ Java SDK 现实边界——本节的关键工程结论**。新版本讲完了，回到你盘上的依赖。先看实证：
+
+> **jar tf / javap 实证（`io.modelcontextprotocol.sdk:mcp-core:2.0.0`，本地仓库，2026-10-22）**
+> ① 全 jar 解包字符串中 `task` 出现 **0 次**（`unzip -p mcp-core-2.0.0.jar | strings | grep -ic task` → `0`），类清单亦无任何 Task 类——Tasks 未实现；
+> ② 严格类名检索 `App[a-zA-Z]*.class` 与 `apps` 均 0 命中——Apps 未实现；
+> ③ `io.modelcontextprotocol.spec.ProtocolVersions`（javap）恰四个常量：`MCP_2024_11_05` / `MCP_2025_03_26` / `MCP_2025_06_18` / `MCP_2025_11_25`——协议版本认知止于 2025-11-25，无任何 2026 常量；
+> ④ 对照旧线 0.17.2：task 与 stateless 类同样 0 命中——服务端无状态类为 2.0.0 新增。
+
+一个容易误读的实证细节：mcp-core-2.0.0.jar 里**确实存在**一组 `McpStateless*` 服务端类（`McpStatelessSyncServer` / `McpStatelessAsyncServer` / `HttpServletStatelessServerTransport` 等 30 余个，jar tf 实证）。但那是 **SDK 服务端侧的"无状态部署模式"**——每请求独立处理、不维护会话表，是无状态方向的先声；它**不等于** 2026-07-28 的"无状态协议核心"（协议层移除 initialize/会话语义），SDK 2.0.0 客户端的协议面仍是 §2.4② 的 initialize + Mcp-Session-Id 口径。
+
+所以结论是：**Spring AI 2.0.0 携 MCP Java SDK 2.0.0，协议版本对齐到 2025-11-25，但 Tasks、MCP Apps、无状态协议核心在 SDK 2.0.0 里均未实现**（能力时间线见 [java-sdk discussions/1071](https://github.com/modelcontextprotocol/java-sdk/discussions/1071)）。落到写法上：
+
+- **写法上限**：本篇与 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标] 的全部代码止步于 §2.4/§7 的 2025-06-18 语义——这是眼下唯一"照抄必能编译运行"的口径；Tasks/Apps 在本体系一律以前瞻/概念形态出现，不写"以为能跑"的代码。
+- **升级观察点**：① MCP Java SDK 发版出现 Tasks/Apps API、`ProtocolVersions` 新增 2026 常量——出现即回填本节代码细节；② Spring AI BOM 升级带入新 SDK；③ 无状态核心落地后，§2.4② 的会话段与网关会话亲和设计要重写（在那之前先按"会话可降级"预留架构）。
+
+最后做一组易混辨析——三个"和等待有关"的机制别混：
+
+| 机制 | 回答的问题 | 请求还活着吗 | 执行在哪里 |
+|------|-----------|-------------|-----------|
+| §7.1 进度通知 | "跑得怎么样了" | 活着（挂着等响应） | 同一次请求内 |
+| Tasks（2025-11-25+） | "跑完了吗，凭号取结果" | 早结束了 | 服务端后台 |
+| HITL 审批（§8.2⑤） | "开始前先等人点头" | 挂起等审批 | 审批闸门处 |
+
+那 Tasks 眼下用得上吗——Java 侧的务实答案：协议层的用不上，但需求是真的。今天就要长任务的平台，在应用层自建任务表 + 状态查询端点（把 taskId、状态、结果落在自己的存储里）就是 Tasks 的手工版；等 SDK 支持后，这套语义会原样沉到协议层，应用层代码只做替换、不做重设计。
 
 
 ## 8. MCP 生态现状与安全考量

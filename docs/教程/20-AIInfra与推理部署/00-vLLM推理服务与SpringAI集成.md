@@ -117,7 +117,79 @@ OpenAI 兼容指的是**协议形状**兼容（同一套 endpoint 与请求/响�
 
 「想深入 Spring AI 2.0.0 真实 API 形态？→ [教程 23-SpringAI2-API基准/02-Tool与Observation真实API]」
 
-### 3.2 多模型混部：多 vLLM 实例的 Spring AI 装配形态
+### 3.2 受限解码机制：structured_outputs 字段、后端选型与生产风险
+
+§3.1 回答的是「通道」问题——`extraBody` 怎么把 vLLM 专属字段送进请求体；本节补引擎侧的另一半：vLLM 拿到字段之后发生什么。这套机制统称**受限解码**（constrained decoding，vLLM 新文档称 structured outputs——在生成的每一步 token 采样上套一层「合法 token 白名单掩码」的强制约束机制）：把 JSON Schema/正则编译成逐 token 的白名单，模型每吐一个 token 只能从白名单里挑。类比输入法的「限定候选词」模式：不管模型手多抖，打出来的字永远在词表内——**语法合法性由引擎强制兜底，不靠模型自觉**；但字段值合不合理、语义违不违规，它一概管不了（分工锚见本节末尾）。
+
+**字段体系演进：guided_\* 散装字段收编为统一 structured_outputs**。请求字段的世代对照：
+
+| 世代 | 请求字段 | 约束类型 |
+|------|---------|---------|
+| 旧（遗留，兼容但不再演进） | `guided_json` / `guided_regex` / `guided_choice` / `guided_grammar` | JSON 字符串 / 正则 / 枚举选项 / GBNF 文法（GGML BNF——llama.cpp 系的文法描述格式），各自一个散装字段 |
+| 新（现行） | `structured_outputs` 单一对象字段 | 内含 `json` / `json_schema` / `regex` / `choice` / `grammar` 五类约束，与旧字段语义一一对应 |
+
+（来源：[vLLM docs：Structured Outputs](https://docs.vllm.ai/en/latest/features/structured_outputs.html)——现行字段体系；[v0.6.6 版文档](https://docs.vllm.ai/en/v0.6.6/usage/structured_outputs.html)——旧字段时代的存档。）与 §3.1 的 `response_format: json_schema` 是什么关系：后者是 OpenAI 标准字段（`entity()` 的 provider 路径走它），`structured_outputs` 是 vLLM 侧超集通道——需要正则、枚举、GBNF 这类非标准约束时才动用。
+
+**后端选型：掩码由谁编译**。掩码不是 vLLM 引擎亲自算的，而是插拔式**后端**（backend，把 schema 编译成 token 级掩码的独立组件）负责——这条演进线本身就是 §5.2 说的兼容面风险：
+
+- v0.6.6 时代：outlines 与 lm-format-enforcer 双后端；
+- xgrammar 随 v0.6.5 前后加盟，很快成为默认；
+- v0.8.2 时代 xgrammar、guidance、outlines、lm-format-enforcer 四者并存；
+- 最新文档只剩 **xgrammar（默认）**、**guidance**、**llguidance** 三者——outlines 与 lm-format-enforcer 已移除。
+
+指定后端的启动参数：`--structured-outputs-config '{"backend": "xgrammar"}'`（参数名随版本核对 `vllm serve --help`）。选型判据一句话：**先看 schema 复杂度落在谁的兼容面里**——xgrammar 最快但只覆盖主流 JSON Schema 子集，遇到不支持的结构（部分正则方言、CFG 级复杂文法）会直接报错，此时切 guidance/llguidance（兼容面更宽、单步开销略高）。类比编译器选型：同一份源码，不同编译器支持的语言子集与优化水平不同——选后端就是给 schema 选编译器。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    REQ["带 structured_outputs 的请求"]
+    SEL{"schema 落在谁<br/>的兼容面里？"}
+    XG["xgrammar（默认）<br/>主流 JSON Schema 子集，最快"]
+    LL["guidance / llguidance<br/>兼容面更宽"]
+    CMP["schema 编译成 token 级掩码<br/>逐请求编译，产物可缓存"]
+    DEC["解码循环：<br/>每步只放行掩码内 token"]
+    OUT["输出：语法层保证合法"]
+    REQ --> SEL
+    SEL -->|"覆盖"| XG
+    SEL -->|"不支持的结构"| LL
+    XG --> CMP
+    LL --> CMP
+    CMP --> DEC
+    DEC --> OUT
+    style REQ fill:#dff,color:#036
+    style OUT fill:#dfd,color:#060
+```
+
+**性能代价：掩码不是免费的**。三个工程事实决定你要不要为结构化输出单独算容量账：
+
+1. **后端换代差距可达数倍**：XGrammar 相对 outlines 时代最高约 5× TPOT（Time Per Output Token，每 Token 生成时间——决定「每秒吐几个字」的指标，§4 有完整规格）改善（[BentoML：Structured Decoding in vLLM](https://www.bentoml.com/blog/structured-decoding-in-vllm-a-gentle-introduction)）。旧版本实例承接结构化流量，光升后端就可能白捡数倍吞吐。
+2. **编译发生在请求路径上**：schema → 掩码的编译逐请求进行，产物按 schema 缓存复用——**每个请求 schema 都不同**等于让编译缓存形同虚设，TTFT（Time To First Token，首 Token 延迟）直接抬升。对策：收敛 schema 模板，一套业务复用有限几个 schema，禁止动态拼装。
+3. **与 prefix caching 冲突**：编译产物与掩码解码状态会破坏前缀命中——[教程 20-AIInfra与推理部署/01-vLLM调优与GPU容量规划 §2.2] 的 `enable-prefix-caching` 红利在结构化流量上打折；高并发全结构化的实例池已出现过 KV cache（注意力层的上下文显存）爬满、吞吐从 30 掉到 20 tok/s 的已知 issue（[vllm #10081](https://github.com/vllm-project/vllm/issues/10081)、[vllm #15236](https://github.com/vllm-project/vllm/issues/15236)）。
+
+什么时候该担心（判据表）：
+
+| 场景特征 | 担心程度 | 对策 |
+|---------|---------|------|
+| 低 QPS、短输出的偶发表单抽取 | 不担心——掩码开销淹没在排队与网络延迟里 | 无 |
+| schema 逐请求不同 | 担心 TTFT——编译缓存持续失效 | 收敛为有限 schema 集合复用 |
+| 高并发全部带 schema + 长输出 | 最担心——KV cache 爬满、吞吐塌陷 | 结构化流量分独立实例池；容量按非结构化基线打折（§4 三笔账照算） |
+| 整篇长文套全量正则约束 | 担心掩码开销随长度累积 | 能用 `json_schema` 精确圈定字段，就别全文正则 |
+
+**Spring AI 侧衔接：没有一等 API，全走 extraBody 通道**（本节唯一 jar 实证部分）。javap 实证（spring-ai-openai 2.0.0）：`OpenAiChatOptions.getExtraBody()` 返回 `Map<String, Object>`；builder 侧 `extraBody(Map<String, Object>)` 定义在 `OpenAiChatOptions$AbstractBuilder` 上，返回泛型 `B` 支持链式调用。`OpenAiChatModel` 源码把 `extraBody` 逐键转 `JsonValue` 合并进 `additionalBodyProperties`（第 879-887 行，§3.1 已引实证）。**结论：Spring AI 2.0 对受限解码没有一等 API**——`entity()` + `useProviderStructuredOutput()` 的 provider 路径发的是标准 `response_format`（§3.1），而 `structured_outputs` / 旧 `guided_*` 这类引擎扩展字段全部经 `extraBody` 通道发送，用法 §3.1 已给、不重讲；从旧字段迁到新字段体系，只是 Map 里的键名换成 `structured_outputs`、值换成对应的约束对象。
+
+分工锚（本节管机制与参数，语义层在别处）：
+
+- [教程 20-AIInfra与推理部署/01-vLLM调优与GPU容量规划 §3.2] 点破的误区在语义侧：受限解码只保语法合法，治不了「字段值质量差、选错工具」，别拿它当量化劣化的遮羞布；
+- [教程 11-企业级架构主干/16-输入输出护栏与内容审核] 的三档判定（PASS/FLAG/REJECT）在合规侧：语法合法的 JSON 也可能是违规内容——输出闸与本节的语法强制是两道独立的闸。
+
+常见误区（边界层，写请求前过一遍）：
+
+- 「掩码会保证内容正确」——掩码只保证**语法**合法：字段名拼不错、括号必闭合，但字段值可以是幻觉，schema 本身写错（字段名与业务表对不上）也照样合法输出；
+- 「`response_format` 与 `structured_outputs` 混着传」——两条约束通道叠加时行为随版本而变（以实测为准），一条请求只用一种通道，排查时少一个变量。
+
+自查一问：全量请求都带 JSON Schema、输出上千 token 的生产池，吞吐比压测基线掉了三分之一——你会依次查哪三样？（方向：schema 是否逐请求不同、prefix caching 命中率、后端版本与启动参数。）
+
+### 3.3 多模型混部：多 vLLM 实例的 Spring AI 装配形态
 
 边缘机房常见形态：一台 8 卡机跑两个 vLLM 实例——32B 做主力推理，7B 承接意图分类、摘要这类轻任务，商用 API 兜底。路由怎么决策（按任务复杂度/成本/可用性分流）是 [教程 11-企业级架构主干/13-模型路由与降级] 的主题；这里回答 Spring AI 侧的**装配真相**：`spring.ai.openai.*` 是**单实例配置**——`OpenAiChatAutoConfiguration` 只产出一个 `OpenAiChatModel` Bean（`@ConditionalOnMissingBean`，自动装配源码实证），没有 MCP 那种 `connections.<name>` 命名多连接写法。多 vLLM 实例 = 自己建多个 Bean，可抄形态如下（全部 API 经 javap/源码实证）：
 
@@ -267,3 +339,4 @@ vLLM 自建的本质是把「模型供应」从采购问题变成架构问题：
 4. 长上下文请求为什么会压低 vLLM 的并发能力？量化带来什么代价、上生产前必须做什么？
 5. 「模型把工具名当普通文本念」的头号根因是什么？用哪条 curl 判据把 vLLM 侧与 Spring AI 侧切开定位？
 6. `spring.ai.openai.*` 是单实例配置——两个 vLLM 实例混部时 Spring AI 侧怎么装配？自建多实例 Bean 时，观测归因最容易漏什么？
+7. vLLM 的受限解码能保证什么、不能保证什么？结构化输出高并发场景最该提防的性能现象是什么，Spring AI 侧把这些引擎字段送出去的唯一通道是哪个？

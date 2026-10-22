@@ -218,6 +218,8 @@ public Mono<Boolean> isInjectionAttempt(String userInput) {
 }
 ```
 
+> 输入清洗（§4.1）与元 Prompt 检测（§4.3）之上，还有一层专用语义防线：自托管 Guard 分类模型（Llama Guard 4 / Prompt Guard 2 等，专做注入与违规判读的小模型）与规则层、云端审核 API 组成三层级联——级联编排与 Spring AI 接入见 [教程 11-企业级架构主干/16-输入输出护栏与内容审核 §7](../11-企业级架构主干/16-输入输出护栏与内容审核.md)。
+
 
 ## 5. 第二层：指令隔离
 

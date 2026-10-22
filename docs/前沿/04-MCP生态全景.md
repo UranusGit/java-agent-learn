@@ -861,6 +861,9 @@ public class McpConfig {
 
 ## 10. 未来趋势
 
+> **2026-10 更新框注（成文后已落地）**：本篇调研成文时，"工具只回数据"还是默认公理——如今这已是过时假设。**MCP Apps**（SEP-1865）已于 2026-01-26 成为 MCP 首个官方扩展：工具可返回可交互的 HTML/JS UI、宿主在会话内嵌渲染（[ext-apps 仓库](https://github.com/modelcontextprotocol/ext-apps)），并在 2026-07-28 版规范中正式列入扩展列表。
+> 同版规范还落地了无状态协议核心，Tasks 异步任务原语转正。Java 侧支持边界（Spring AI 2.0.0 携 MCP Java SDK 2.0.0，尚未支持这些能力）见 [教程 05-SpringAI核心机制/10-MCP协议 §7.5]。
+
 ```mermaid
 graph TB
     subgraph 趋势["MCP 生态六大趋势"]

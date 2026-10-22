@@ -152,6 +152,49 @@ Observation.createNotStarted("chat.completion", registry)
 
 （语义约定原文：[OpenTelemetry gen_ai 语义约定](https://opentelemetry.io/docs/specs/semconv/gen-ai/)）
 
+### 11.5.1 gen_ai 语义约定上游对照：spec 与 Spring AI 2.0 实现的差距
+
+§11.5 说"枚举落出的标签 key 就是 gen_ai 词汇"——那是**同词汇**，不是**同实现**。gen_ai 语义约定有自己的规范主体和演进节奏，把观测接进 OTel Collector / 跨服务统一后端之前，必须知道两边差在哪。先立治理现状（2026-10 口径；**全节免责：该约定整体处于 Development 状态、未 stable**，spec 侧一切结论以 [spec 仓库](https://github.com/open-telemetry/semantic-conventions-genai) 当前版本为准）：
+
+- **spec 已迁独立仓库**：GenAI 语义约定从 OpenTelemetry 主 semconv 仓库迁出到 [open-telemetry/semantic-conventions-genai](https://github.com/open-telemetry/semantic-conventions-genai)（旧文档地址 opentelemetry.io/docs/specs/semconv/gen-ai/ 已改为迁出指路页）；agent span、MCP 遥测（Model Context Protocol）、评测结果（evaluation results）等新约定都直接落在这个仓库。
+- **稳定度分层**：chat / embeddings 这类**模型调用**约定最成熟；**agent / tool 形态的 span（`invoke_agent` 等 `gen_ai.agent.*`）仍在快速演进**，是最可能 breaking 的部分。
+- **"未 stable"对工程意味着什么**：整体 Development 的口径 OTel 官方博客 2026-05 已明确（[博客索引](https://opentelemetry.io/blog/)；spec 各文档页的状态横幅当前同样标 Development）——接生产管道先**锁定 spec 版本**，升级 semconv 版本时把本小节对照表当 checklist 重核一遍，重点盯 agent/tool 行。
+
+**三栏对照**（spec 侧以上面仓库文档为准；Spring AI 侧只引用 §11.5 已实证的三套 KeyNames，不重复实证）：
+
+| gen_ai 语义约定（spec 仓库） | Spring AI 2.0 实现（§11.5 实证） | 差异 / 缺失 |
+|---|---|---|
+| `gen_ai.system`、`gen_ai.operation.name`、`gen_ai.request.model`、`gen_ai.usage.input_tokens/output_tokens`、`gen_ai.response.finish_reason` 等 span 属性 | `AI_PROVIDER`、`AI_OPERATION_TYPE`、`REQUEST_MODEL`、`USAGE_INPUT_TOKENS/OUTPUT_TOKENS`、`FINISH_REASONS` 落出的标签 | **词位对齐**——同词汇同语义，主路径免改造互通 |
+| `gen_ai.conversation.id`（**MAY / opt-in**：须显式开启，不默认携带） | ChatClient 层 `CHAT_CLIENT_CONVERSATION_ID`（高基数） | **半对齐**——Spring AI 观测点能带会话 id，但 spec 侧此属性是 opt-in：接 Collector 时需自定义 processor 把会话 id 显式注入为该属性，框架无内置开关 |
+| Agent 形态：`invoke_agent` 等 `gen_ai.agent.*` span / 属性 | 无对应——编排层走自研 Observation（ChatClient / ChatModel 观测，`spring.ai.*` 词汇） | **未对齐**——Spring AI 2.0 不产 `invoke_agent` 形态的 span；要出 spec 形态的 agent span，按 §11.7 的业务观测姿势自建并挂 gen_ai 词位 |
+| 工具执行 + **MCP 遥测约定**（已入 spec 仓库） | `TOOL_DEFINITION_NAME`、`TOOL_CALL_ARGUMENTS/RESULT` 等工具标签 | **部分对齐**——工具名 / 参数 / 结果语义同位；但 `gen_ai.tool.*` 与 MCP 遥测的具体词位属演进层，Spring AI 未承诺跟随 |
+| 评测结果（evaluation results）约定（已入 spec 仓库） | 无——评估信号不在框架观测点内 | **缺失**——须按 §11.7 自建业务观测补位 |
+| 指标 `gen_ai.client.token.usage`：**Histogram**，单位 `{token}`，`gen_ai.token.type=input|output` 必带 | Token 以高基数标签进 trace；[教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断 §7] 用 Micrometer **Counter** 聚合同名指标 | **同名字不同仪器**——见下方警示 |
+
+读法示范：六行不是六种问题，是四档——第一行是"**免费**"（词位对齐，Handler 按枚举写就通）；第二行"**半对齐**"（数据两边都有，差一个显式注入动作）；第三、四、五行是"**要动手**"（自建观测补位，spec 侧还在演进，别追太紧）；第六行是"**要警惕**"（不是缺功能，是同名不同仪器——接管道时最容易踩的一档，单独展开如下）。
+
+> **⚠️ 同名字，不同仪器：`gen_ai.client.token.usage`**。spec 里它是 **Histogram**（直方图：带分布桶、可算 P95/分布，且必须按 `gen_ai.token.type=input|output` 拆序列）；[教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断 §7.3] 里自建的是同名 **Micrometer Counter**（累加总量，标签值还多了 spec 没有的 `total`）。同一名字两种仪器，接 OTel Collector 时必须想清楚：Counter 推上去是 **sum**，不带分布——下游按 spec 语义消费（P95 面板、分布看板）会对不上：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    NAME["同一个指标名<br/>gen_ai.client.token.usage"]
+    NAME -->|"spec 语义：Histogram<br/>gen_ai.token.type = input/output 拆序列"| HIST["DistributionSummary / OTel Histogram<br/>带分布桶，可算 P95"]
+    NAME -->|"教程 07 关形态：Micrometer Counter<br/>总量累加，多一个 total 标签值"| SUM["OTel sum<br/>无分布"]
+    HIST --> OK["后端按 spec 语义消费：P95 面板 / 分布看板直接可用"]
+    SUM --> FIX["下游按 spec 消费对不上：换仪器或管道层改自有前缀"]
+```
+
+两种仪器怎么选，按需求定：
+
+| 你的需求 | 仪器选择 | `gen_ai.client.token.usage` 名字的归属 |
+|---|---|---|
+| 只要总量台账（成本归因、账单核对） | 保留 Counter | 管道层改自有前缀（如 `demo01.token.usage`），spec 名字让出来 |
+| 要 P95 / 分布看板（跨服务聚合） | 换 `DistributionSummary`，按 input/output 拆标签 | 保留 spec 原名——形态即符合约定 |
+| 两种都要 | Counter + DistributionSummary 并存 | 各归各名：Counter 挂自有前缀，Histogram 占 spec 名 |
+
+**边界**：本小节是上游对照，不改变本篇任何实证结论——三套 KeyNames 的落标签行为以 §11.5 为准；§11.5 末尾"自定义扩展属性一律用自有前缀、禁止占用 gen_ai 标准词位"的纪律在 spec 侧同样成立（扩展词位不得冒用 gen_ai 前缀）；spec 侧 Development 状态意味着上表任何一行都可能随版本漂移，接生产管道前按 spec 仓库当前版本再核对一遍。
+
 ## 11.6 整合基准工程全集（demo01 风格，每个文件零省略）
 
 把整合面落成**可运行的完整工程**——五个观测点各配一个最朴素 Handler（console 打印各自 Context 里"能拿到什么"），全部按 demo01 风格组织。工程结构：
