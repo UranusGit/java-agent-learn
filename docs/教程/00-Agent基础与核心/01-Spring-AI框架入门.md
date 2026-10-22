@@ -156,6 +156,8 @@ spring:
 
 > 前缀 `spring.ai.openai` 下还有 `credential`/`organization-id`/`proxy`/`custom-headers`/`connection-pool-metrics-enabled` 等连接项，`spring.ai.openai.chat` 下还有 `n`/`seed`/`stop`/`user`/`parallel-tool-calls`/`reasoning-effort` 等 20 余个选项键——均可在 `OpenAiChatProperties`（javap）中核对，用到时再查。
 
+**接着这张表回答下一个常见问题：这些参数在哪一层配？** `chat.temperature`/`chat.max-tokens` 这类写在 yaml 里的键是**全局默认**——这只 ChatClient 之后发出的每个请求都带着它。某一次调用想临时改（比如这一条要求判定稳定、想把温度归零），在调用链上用 `.options(OpenAiChatOptions.builder().temperature(0.0))` 做单次覆盖，不用动配置文件；§3.5 经典案例里 `reviewClient` 挂的 `defaultOptions(...)` 则是中间一层——按 client 设默认，一处装配管一个场景。至于 temperature 这些旋钮转了到底改变了什么、什么场景该取什么值，正本见 [教程 01-LLM基础与Prompt工程/05-推理参数与采样控制]。
+
 ### 2.3 第一个 AI 应用
 
 ```java
@@ -211,6 +213,8 @@ public class ChatController {
 
 `ChatClient` 还有静态工厂 `create(chatModel)`（1/2/4 参，裸创建）与 `builder(chatModel)`（1/4/5 参，可指定 ObservationRegistry 等）——自动配置注入的 `ChatClient.Builder` 已带可观测性，业务代码统一走注入这条路。
 
+> ★ 一致性补全（javap 复核，上表各重载数已逐条核对无误）：`Builder` 上另有 `clone()` 方法——`build()` 产出 client 后还想派生一个"默认值略不同"的 Builder，clone 一份再改即可，不必重新注入。
+
 启动前补两件第一次跑最容易漏的事：
 
 ① 把模型 Key 设为环境变量（上面 yaml 里 `${DEEPSEEK_API_KEY}` 占位符就从这里取值——Key 不进代码、不进 git）：
@@ -234,6 +238,42 @@ curl "http://localhost:8080/chat?message=什么是依赖注入"
 # 流式调用
 curl -N "http://localhost:8080/chat/stream?message=什么是依赖注入"
 ```
+
+### 2.4 新手第一坑三连：抄来的依赖与配置为什么安静地错
+
+§2.1–§2.3 的搭建动作里埋着三个坑，它们有个共同点：**出错的时候往往不响**——要么 Maven 照常构建、应用照常启动，要么启动成功了但行为不对。每个坑按"现场 → 机制 → 对策"讲，全部结论来自本地 jar/pom 实证（javap 反编译、直接读 BOM 与 starter 的 pom）。这三个坑与 02 篇讲过的三坑（content() 返回类型 / call 与 stream 双链 / system 替换）不重叠——那边是"调 API 时的坑"，这边是"跑起来之前的坑"。
+
+#### 坑① 版本号写死 vs BOM——写死的版本会悄悄压过版本清单
+
+**现场**：从旧博客抄依赖，把版本号也一并抄了下来——`spring-ai-starter-model-openai` 下面多出一行 `<version>1.0.0-M6</version>`（老博客时代的里程碑版本）。构建照样通过、应用照样启动，直到某天调一个 2.0.0 才有的方法，运行期抛 `NoSuchMethodError`；更隐蔽的形态：项目里一半 Spring AI jar 是旧版、一半是 BOM 给的 2.0.0，混装着带病运行，症状时好时坏。
+
+**机制**：两件事叠加。第一，**Boot 的版本清单不管 Spring AI**——`spring-boot-dependencies-4.1.0.pom`（Boot 给自家全家桶统一定版本的总表）里一个 `org.springframework.ai` 条目都没有（grep 实证 0 命中），所以 Spring AI 的版本必须靠 §2.1 那段 `dependencyManagement` 导入的 `spring-ai-bom` 来管。BOM（Bill of Materials，物料清单）说白了就是一把版本总闸：清单内的依赖，版本都听它的。第二，**Maven 规则：依赖上显式写的 `<version>` 优先于 dependencyManagement**——你亲手写死的版本会压过总闸，而且不打任何警告。两件叠加：BOM 对"写死了版本"的依赖完全失效。
+
+**对策**：BOM 清单内的 Spring AI 依赖一律**不写 `<version>`**（§2.1 的 pom 片段就是标准形态）；接手别人的项目，先用 `mvn dependency:tree -Dincludes='org.springframework.ai:*'` 看实际解析出的版本是否清一色 2.0.0。写死一个仓库里拉不到的老版本号，构建会当场失败——这种"响的错"反而是好事，真正危险的是拉得到了、混进来的静默形态。依赖治理的完整方法论（升级前 jar 实证 diff、防腐层隔离）见 [教程 11-企业级架构主干/21-依赖与版本升级治理]。
+
+#### 坑② starter 拿错——裸模块没有自动配置，ChatClient.Builder 起不来
+
+**现场**：看到依赖名叫 `spring-ai-openai`，觉得比带 starter 的"更精确"，就用它替换 §2.1 里的 `spring-ai-starter-model-openai`。Maven 解析正常、编译正常，启动当场失败——构造器注入 `ChatClient.Builder` 的地方报找不到该类型的 Bean。
+
+**机制**：把两个 jar 拆开看就明白了。`spring-ai-openai` 是**裸模块**，只装 `OpenAiChatModel` 这些模型类，它的 jar 里**没有** `META-INF/spring/...AutoConfiguration.imports` 文件（jar tf 实证零命中）——而 Spring Boot 正是靠这个文件决定"哪些自动配置类生效"（自动配置 = 框架替你把 Bean 装好，你只管注入）。`spring-ai-starter-model-openai`（starter，起步依赖）则是一张**聚合清单**，它自己的 pom 实证列着成员：`spring-ai-openai`（裸模块）+ `spring-ai-autoconfigure-model-openai`（模型自动配置，imports 文件在这里）+ `spring-ai-autoconfigure-model-chat-client`（装配 `ChatClient.Builder` 的那个）等一批。拿错成裸模块 = 只搬了机器没接电源，`ChatClient.Builder` 自然不存在。
+
+**边界**：接 DeepSeek 的 OpenAI 兼容端点，用 `spring-ai-starter-model-openai` + `base-url` 改指向就是正道（§2.2 正是这么配的）。`spring-ai-bom` 2.0.0 里另有 `spring-ai-starter-model-deepseek`、`spring-ai-starter-model-ollama`、`spring-ai-starter-model-anthropic` 等 40 余个 starter（BOM pom 全名单实证），命名规律 = `spring-ai-starter-model-<供应商>`——一个工程用哪个就引哪个，不要叠加：叠加会装出多个 `ChatModel` Bean，而 `ChatClient.Builder` 的自动装配方法签名直收单个 `ChatModel`（源码实证），候选不唯一时启动即报装配歧义。老教程里 1.x 时代的 `spring-ai-openai-spring-boot-starter` 这类坐标在 2.0.0 的 BOM 中已不存在，照抄必解析失败。
+
+**对策（Bean 没起来的三层排查，从外向里）**：
+
+1. **依赖层**：`mvn dependency:tree -Dincludes='org.springframework.ai:*'`，确认 `spring-ai-starter-model-openai` 在列、且下游挂着 `spring-ai-autoconfigure-model-openai`——只看到裸模块没有 autoconfigure，就是拿错了坐标。
+2. **装配层**：依赖对了 Bean 仍没有，启动加 `--debug` 看 CONDITIONS EVALUATION REPORT（条件评估报告，Boot 逐条列出每个自动配置类"装了/没装、为什么"），确认 openai 相关条目是 matched，而不是被 `spring.autoconfigure.exclude` 排掉了。
+3. **Bean 层**：前两层都对再查自己的代码——注入参数类型是否写错、Controller 是否落在组件扫描范围内。
+
+症状口径记一条：**启动失败报缺 Bean → 查"装配没发生"（坑②这类）；启动成功但行为不对 → 查"配置没绑上"（坑③这类）**。
+
+#### 坑③ 配置键前缀写错——静默回落默认值，一行报错都没有
+
+**现场**：两种抄法，后果相同。抄 1.x 老配置：`spring.ai.openai.chat.options.model: deepseek-chat`（多了 `.options` 段）；或手滑少一段：`spring.ai.openai.temperature: 0.7`（少了 `.chat` 段）。两种写法应用都正常启动、日志一行报错没有——但前者实际拿着默认模型 `gpt-5-mini` 去请求 DeepSeek（对方报模型不存在），后者的温度设定压根没生效。
+
+**机制**：Spring Boot 绑定配置时默认**忽略不认识的键**——`@ConfigurationProperties` 注解声明 `boolean ignoreUnknownFields() default true`（spring-boot 4.1.0 源码实证）。键写错不报错，只是无声消失。那哪些键"存在"？属性类的字段说了算，javap 实证 2.0.0 的真实结构：模型与采样参数（`model`/`temperature`/`topP`/`maxTokens` 等）是 `OpenAiChatProperties` 的**直接字段**，前缀 `spring.ai.openai.chat`——§2.2 的 `chat.model` 才是对的；嵌套的 `Options` 类里装的是 `baseUrl`/`apiKey`/`timeout`/`maxRetries`/`proxy`/`customHeaders` 这些**连接字段**（javap 字段清单实证），根本没有 `model`——所以 `chat.options.model` 在 2.0.0 里没有绑定目标。顺带一个反直觉点：大小写与连字符的"拼写变体"反而死不了（Spring Boot 的 relaxed binding，宽松绑定，会把 `max-tokens`/`maxTokens`/`MAX_TOKENS` 归一成同一个字段），真正致命的是**层级错、段名错**——属性类里没有那个字段，写了就丢。
+
+**对策**：① 键的层级拿不准，回到属性类本身——`javap -p` 看 `OpenAiChatProperties` 的字段清单，§2.2 那张规格表就是这么核对出来的；② 配完用行为验证：把 temperature 设为 0 后同一问题问两遍，回答应高度一致，不一致说明键没绑上；③ 接本地模型/兼容端点时 `base-url` 的路径形态（要不要 `/v1`）是同一类"写错不报错"的坑，正本见 [教程 20-AIInfra与推理部署/04-Ollama本地模型部署与SpringAI集成]。
 
 
 ## 3. Spring AI 2.0 架构详解
@@ -347,6 +387,8 @@ Flux<String> stream = chatClient.prompt()
 | `stream()` | 流式执行 → 返回 `StreamResponseSpec`（`.content()`/`.chatResponse()`） | **终止** |
 
 `call()` 与 `stream()` 是链上唯二的"出口"——之后取值方法的完整参数表见 [教程 00-Agent基础与核心/02-ChatClient与对话模型 §5]。
+
+> ★ 一致性补全（javap 复核，上表签名已逐条核对无误）：链上另有 `toolContext(Map)`（本次调用携带工具上下文数据）与 `mutate()`（把当前调用规格变回一个 `Builder`，从一次调用派生新 client）两个方法上表未列；`advisors`/`messages`/`toolCallbacks` 除表中形态外还有 `List` 收参的重载。
 
 ### 3.3 Advisor 链：一切增强的基石
 
@@ -533,6 +575,20 @@ curl -N "http://localhost:8080/agent/stream?question=一句话介绍Spring AI"
 
 一行失败排查：连不上报 `401` → 环境变量 `DEEPSEEK_API_KEY` 没生效（`echo $DEEPSEEK_API_KEY` 检查）；报 404 → `base-url` 少了或多了 `/v1` 路径。
 
+### 3.6 进阶衔接地图
+
+本篇是 Spring AI 的**框架入门正本**——到这里你已经能把最小对话应用跑起来，也知道架构上分了哪几层。往后每个方向都有一篇正本等着你，先记路标，用到再出发：
+
+| 方向 | 去处 | 一句话预告 |
+|------|------|-----------|
+| ChatClient 全量写法 | [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例] | 本篇管"跑起来"，那边是官网每个样例的企业级全量放大——多端点装配、响应解包全家桶、异常谱系与降级 |
+| 工具调用 | [教程 00-Agent基础与核心/03-工具调用] | 让 LLM 调你的 Java 方法——Agent 区别于普通聊天机器人的第一块拼图 |
+| 会话记忆 | [教程 00-Agent基础与核心/04-记忆与会话管理] | 多轮对话历史怎么挂进 Advisor 链、存到哪、按什么隔离会话 |
+| RAG 检索增强 | [教程 00-Agent基础与核心/05-RAG检索增强生成] | 回答"模型没学过"的问题——向量库 + 检索 + 注入 Prompt 的完整链路 |
+| 多模型路由与降级 | [教程 11-企业级架构主干/13-模型路由与降级] | §3.5 那个"第二个 client"长成体系的样子：按任务路由，主模型挂了走降级链 |
+| 本地模型部署 | [教程 20-AIInfra与推理部署/04-Ollama本地模型部署与SpringAI集成] | 不花 API 费先把应用跑起来——Ollama 对 Spring AI 就是改一个 base-url（坑③的延伸实战） |
+| 依赖与版本升级 | [教程 11-企业级架构主干/21-依赖与版本升级治理] | 坑①的架构级后续：BOM 对齐、升级前 jar 实证 diff、SDK 大版本换代怎么做手术 |
+
 
 ## 4. Spring AI 与其他框架对比
 
@@ -586,6 +642,8 @@ curl -N "http://localhost:8080/agent/stream?question=一句话介绍Spring AI"
 3. `prompt()` 返回的链式规格上，哪两个方法是"出口"？它们各自返回什么？（§3.2 规格卡）
 4. 为什么企业形态要把 client 装配收口到 `@Configuration` 类，而不是在 Controller 里现场 build？（§3.5）
 5. `spring.ai.chat.client.observations.log-prompt` 默认开还是关？生产环境开它要权衡什么？（§3.4）
+6. BOM 在 dependencyManagement 里管着版本，某个依赖上却又手写了一个 `<version>`——最终生效的是哪个？为什么 Boot 的 parent 替不了 Spring AI 的 BOM？（§2.4 坑①）
+7. `spring.ai.openai.chat.options.model` 这个 1.x 老键写在 2.0.0 的配置里，应用会报错吗？实际生效的模型是谁？（§2.4 坑③）
 
 **下一篇**：[02-ChatClient 与对话模型](02-ChatClient与对话模型.md) — 深入 ChatClient API、Prompt 工程、SystemMessage。
 

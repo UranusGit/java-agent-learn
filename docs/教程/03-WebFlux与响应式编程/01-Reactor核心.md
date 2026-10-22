@@ -9,7 +9,8 @@
 
 ## 1. Reactor 是什么
 
-Reactor 是 Spring 全家桶的响应式编程基础库，也是 Spring WebFlux 和 Spring AI 2.0 的流式 API 基石。它实现了 Reactive Streams 规范（RP204），提供两个核心类型：
+Reactor 是 Spring 全家桶的响应式编程基础库，也是 Spring WebFlux 和 Spring AI 2.0 的流式 API 基石。它实现了 Reactive Streams 规范（四个接口都在 `org.reactivestreams` 包：`Publisher`/`Subscriber`/`Subscription`/`Processor`，本地 reactive-streams 1.0.4 jar javap 实证），提供两个核心类型：
+<!-- ★ 一致性修正（2026-10-22 javap 实证）：原句"（RP204）"的规范编号不存在，改为 Reactive Streams 规范真实接口名。 -->
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
@@ -93,20 +94,23 @@ Mono<String> m7 = Mono.from(flux);  // 取 Flux 的第一个元素
 
 ### 2.2 Spring AI 中的 Mono
 
-Spring AI 的 `ChatClient.call()` 返回 `Mono`（在 WebFlux 模式下）：
+Spring AI 的 `ChatClient` 有两条路，返回类型完全不同（spring-ai-client-chat 2.0.0 javap 实证）：**`call()` 路同步直取**——`content()` 返回普通 `String`、`chatResponse()` 返回普通 `ChatResponse`；**`stream()` 路才进响应式**——`content()` 返回 `Flux<String>`、`chatResponse()` 返回 `Flux<ChatResponse>`（§3.2）：
 
 ```java
-Mono<String> response = chatClient.prompt()
+// call() 是同步直取：content() 返回 String，不是 Mono<String>（★ 一致性修正，原注释"返回 Mono<String>"）
+String response = chatClient.prompt()
     .user("你好")
     .call()
-    .content();  // 返回 Mono<String>
+    .content();   // 该方法在当前线程同步完成 LLM 调用
 
-// 等价于
-Mono<ChatResponse> chatResponse = chatClient.prompt()
-    .user("你好")
-    .call()
-    .chatResponse();
+// 确实需要 Mono<String>（单值异步）时，用 fromCallable 把同步调用桥进响应式（§4.1 同款范式）
+Mono<String> responseMono = Mono.fromCallable(() ->
+    chatClient.prompt().user("你好").call().content()
+);
 ```
+
+<!-- ★ 一致性修正（2026-10-22 javap 实证）：原两段代码 `Mono<String> ...call().content()` 与 `Mono<ChatResponse> ...call().chatResponse()` 均编译不过——CallResponseSpec.content() 返回 String、chatResponse() 返回 ChatResponse，返回 Publisher 的是 StreamResponseSpec 一侧。 -->
+`
 
 ### 2.3 Mono 变换操作符
 
@@ -117,11 +121,12 @@ Mono<Integer> length = Mono.just("Hello")
 
 // flatMap：异步变换（返回另一个 Mono）
 Mono<String> enhanced = Mono.just("用户问题")
-    .flatMap(question -> chatClient.prompt()  // 返回 Mono<String>
-        .user(question)
-        .call()
-        .content()
-    );
+    .flatMap(question -> Mono.fromCallable(() ->  // ★ 一致性修正：原直接 .call().content()——返回 String，flatMap 要求 Publisher，须桥一层
+        chatClient.prompt()
+            .user(question)
+            .call()
+            .content()
+    ));  // fromCallable 把同步取值变成订阅时才执行的 Mono<String>
 
 // handle：带条件的同步+异步混合
 Mono<String> filtered = Mono.just("test")
@@ -166,10 +171,8 @@ graph LR
 ### 2.4 Mono 错误处理
 
 ```java
-Mono<String> safe = chatClient.prompt()
-    .user("你好")
-    .call()
-    .content()
+Mono<String> safe = Mono.fromCallable(() ->       // ★ 一致性修正：原直接 .call().content()（String）挂响应式操作符——先桥成 Mono
+        chatClient.prompt().user("你好").call().content())
     // 超时
     .timeout(Duration.ofSeconds(30))
     // 出错时返回默认值
@@ -358,11 +361,13 @@ Mono<Integer> end = Flux.range(1, 10)
 |---|---|---|---|
 | `filter` | `filter(Predicate<? super T>)` | `Flux<T>` | 谓词不过关的元素被丢弃，流继续 |
 | `distinct` | `distinct()`；另有 `(Function keyExtractor)` 按键去重 | `Flux<T>` | 内部缓存见过的 key——**无限流会内存膨胀** |
-| `take` | `take(long n)`；另有 `(long, boolean)` 取到谓词前/后、`(Duration)` 时间窗版 | `Flux<T>` | 取够即向上游 cancel |
+| `take` | `take(long n)`；另有 `(long, boolean limitRequest)` 控上游请求量、`(Duration)` 时间窗版 | `Flux<T>` | 取够即向上游 cancel；boolean=true 向上游只请求 n（取够连请求带生产一起停），false=向上游要无限量、发出 n 个才取消——与谓词无关 |
 | `takeUntil` | `takeUntil(Predicate)` | `Flux<T>` | **谓词首次为真的那个元素包含在内**，之后全弃 |
 | `takeUntilOther` | `takeUntilOther(Publisher<?>)` | `Flux<T>` | 另一源发来首个信号（含完成）即停——§3.6 用它接完成信号 |
 | `skip` | `skip(long n)`；另有 `(Duration)` 时间版 | `Flux<T>` | 跳过前 n 个 |
 | `next` / `last` | 无参（`last(T defaultValue)` 空流兜底版） | `Mono<T>` | `next` 取首元素后取消上游；`last` 必须等流完才能给值 |
+
+<!-- ★ 一致性修正（2026-10-22 sources jar 实证）：上表 take 行原写"(long, boolean) 取到谓词前/后"系误读——sources javadoc 中第二参为 limitRequest（限上游请求量开关），与谓词无关。 -->
 
 ### 3.5 Flux 组合操作符
 
@@ -634,7 +639,7 @@ public Flux<T> refCount(int n, Duration grace); // 归零后宽限期内不断�
 | 手段 | 语义 | 什么时候用 |
 |---|---|---|
 | `share()` | `publish().refCount()`：**有订阅才生产，订阅归零就停**；每个订阅周期重放一次生产 | 一个请求内多个观察者共享同一次 LLM 调用（日志、SSE、缓存三个消费者） |
-| `replay(n)` + `connect()` | 热广播 + 迟到者补看 n 条 | 直播型：先启动生产，页面随到随看（与 [13-Sinks详解 §4.3] `replay().limit()` 相对——Sinks 版数据从命令式世界来） |
+| `replay(n)` + `connect()` | 热广播 + 迟到者补看 n 条 | 直播型：先启动生产，页面随到随看（与 [教程 03-WebFlux与响应式编程/03-Sinks详解 §4.3] `replay().limit()` 相对——Sinks 版数据从命令式世界来） |
 | `cache(ttl)` | 首次订阅触发生产，结果缓存 ttl，后来的直接回放 | **LLM 结果短时缓存**：10 秒内同 prompt 的重复请求不再打模型 |
 
 ```java
@@ -654,7 +659,7 @@ cached.subscribe();   // 命中缓存回放，0 成本
 
 ### 6.3 share/cache 与 Sinks 的分界线
 
-两者都能"多订阅者共享一份数据"，分界在**生产的触发方式**（呼应 [13-Sinks详解 §10.1] 的对比表）：
+两者都能"多订阅者共享一份数据"，分界在**生产的触发方式**（呼应 [教程 03-WebFlux与响应式编程/03-Sinks详解 §10.1] 的对比表）：
 
 - 生产能表达为"订阅驱动的管道"（副作用随订阅起止）→ `share/cache`，声明式、自动管理生命周期
 - 生产来自**管道外部**（回调、别的线程、别的请求）→ Sinks，热源独立于任何订阅存在
@@ -839,14 +844,142 @@ Flux.range(1, 10)
 
 ```java
 // 问题：onErrorReturn 会吞没所有错误信息
-chatClient.call().content()
+chatClient.prompt().user("你好").stream().content()  // ★ 一致性修正：原 call().content() 返回 String 挂不了操作符，改 stream() 路（Flux<String>）
     .onErrorReturn("默认值");  // 你永远不知道为什么失败
 
 // 修复：先记录再降级
-chatClient.call().content()
+chatClient.prompt().user("你好").stream().content()  // ★ 同上
     .doOnError(e -> log.error("调用失败", e))  // 记录错误
     .onErrorReturn("默认值");                   // 再降级
 ```
+
+### 9.4 在 EventLoop 上 block()：fail-fast 异常与真死锁
+
+§9.2 讲的是"链中混进阻塞 IO"，这一坑是它的孪生兄弟：**链末端直接 `.block()`**——在 WebFlux 的 controller（或任何跑在 EventLoop 线程上的代码；EventLoop 就是 Netty 专职"给上千个连接跑回调"的那条事件线程）里，把异步流"同步等出结果"：
+
+```java
+// 问题：controller 里对流调用 blockLast()，线程是 reactor-http-nio-*（EventLoop）
+@GetMapping("/ask")
+public String ask() {
+    String answer = chatClient.prompt()
+        .user("你好")
+        .stream()
+        .content()
+        .blockLast();  // ★ 坑：在 EventLoop 线程上同步等异步结果
+    return answer;
+}
+```
+
+真实行为（reactor-core 3.8.6 实测复现）：Reactor **fail-fast（快速失败）**——当场抛 `IllegalStateException`，报错原文一字不差是 `block()/blockFirst()/blockLast() are blocking, which is not supported in thread reactor-http-nio-1`。判定点在源码 `BlockingSingleSubscriber.blockingGet()` 首行：`Schedulers.isInNonBlockingThread()` 为真即抛，判据是"线程 implements 了 `NonBlocking` 接口，或被 `registerNonBlockingThreadPredicate` 注册过"——Netty 的全部 EventLoop 线程都在名单上。它拦你，是因为不拦的下场更糟：线程被 block 挂起等信号，而产出信号的网络回调排的正是**同一条** EventLoop 的任务队——等的人正是干活的人，**信号永远来不了，死锁**。
+
+三个实测细节，别踩第二次：
+
+- `Mono.just(x)` 这类**同步就绪**的源在 EventLoop 上 block() **不抛**——值已在手，实现（`MonoJust` 是 `ScalarCallable`，block() 被覆写为直接返回字段）根本不进入等待路径。这不是豁免通道：真实业务 block 的是网络流，一测就炸。
+- 在**自建普通线程**上 block() 不抛（不在 NonBlocking 名单）——它会真阻塞，这正是隐蔽死锁的温床：上游恰好依赖这条线程生产，你把它 block 住 → 永远等不到。
+- 修法不是"换个线程 block"，是**别在响应式代码里 block**：流返回给框架订阅；真要同步结果的合法场所只有 `main` 方法与 JUnit 测试（你本来就是同步调用方）。
+
+```java
+// 修复：把流交给框架订阅（WebFlux 看到 Flux 返回值即自动订阅、逐帧推给客户端）
+@GetMapping(value = "/ask", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+public Flux<String> ask() {
+    return chatClient.prompt().user("你好").stream().content();
+}
+```
+
+链中"等待"语义的正确载体是 `timeout(Duration)`（等太久就 error）与 flatMap/map 的续接，不是 block。线程模型与 EventLoop 铁律全貌 → [教程 03-WebFlux与响应式编程/06-线程模型与调度器]。
+
+### 9.5 lambda 里 try-catch 吞异常：onError 通道被拦腰截断
+
+Reactor 的数据走**两条通道**：`onNext` 送数据、`onError` 送错误——§2.4 那条弹性链（`onErrorResume`/`retryWhen`/`doOnError`）全部只活在 onError 通道上。本坑是在 `map` 的 lambda 里用命令式 try-catch"处理"异常：
+
+```java
+// 问题：异常被 catch 吞进日志，永远进不了 onError 通道
+Flux<String> chunks = tokenStream
+    .map(chunk -> {
+        try {
+            return parse(chunk);
+        } catch (Exception e) {
+            log.error("解析失败", e);  // 吞了——链继续跑
+            return "";                 // 占位值当真数据往下游送
+        }
+    })
+    .onErrorResume(e -> Flux.just("[降级]"))               // 永不触发：异常没到过 onError
+    .retryWhen(Retry.backoff(3, Duration.ofSeconds(1)));   // 永不触发
+```
+
+看起来"稳"，实际后果相反：下游的降级、重试、错误指标**全部失灵**，脏占位值混着真数据继续流。3.8.6 实测复现：map 里吞掉异常 → `onErrorResume` 收不到任何东西；同样代码让异常往外抛 → `onErrorResume` 立刻接住。再补一个细节：catch 里返回 `null` 也躲不掉——Reactor 会把"mapper 返回了 null"本身转成 `NullPointerException` 错误信号（消息原文 `The mapper [...] returned a null value.`）照样进 onError——null 在 Reactor 里不是合法元素。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    subgraph swallow["try-catch 吞掉：异常死在数据通道"]
+        A1["map lambda 抛出 RuntimeException"] --> A2["被 catch 捕获：打日志、返回空串"]
+        A2 --> A3["onNext 通道继续：空串当真数据流向下游"]
+        A3 -.->|"永远收不到"| A4["onErrorResume / retryWhen 全部失灵"]
+    end
+
+    subgraph correct["往外抛：异常切入 onError 通道"]
+        B1["map lambda 抛出 RuntimeException"] --> B2["Reactor 接住并转为 onError 信号"]
+        B2 --> B3["onError 通道：弹性链全线可用"]
+        B3 --> B4["onErrorResume 降级 · retryWhen 重试 · doOnError 记录"]
+    end
+
+    style swallow fill:#ffebee
+    style correct fill:#e8f5e9
+```
+
+修复按意图二选一：
+
+```java
+// 修法一：想整链降级/重试——就让它抛，Reactor 自动把 lambda 内异常转为 onError 信号
+Flux<String> chunks = tokenStream
+    .map(this::parse)                                  // 抛异常 = 切入 onError 通道
+    .onErrorResume(e -> Flux.just("[降级]"));          // 这次接得住了
+
+// 修法二：想"处理了继续走"——用 handle，把降级变成显式决定而非掩盖
+Flux<String> chunks = tokenStream
+    .handle((chunk, sink) -> {
+        try {
+            sink.next(parse(chunk));                   // 正常：发变换值（每轮至多一次 next）
+        } catch (Exception e) {
+            log.error("单 chunk 解析失败，跳过", e);     // 记了日志，也不瞒下游
+            sink.next("[此段不可读]");                  // 占位是明说的决定
+        }
+    });
+```
+
+判据一句话：lambda 里 try-catch 只在"**处理完继续跑**"（坏一个 chunk 不影响其余）时合法；要整链降级/重试，就让异常飞进 onError 通道。WebFlux 全链异常传播、流中断后的部分结果处理 → [教程 15-架构师进阶/16-响应式错误处理]。
+
+### 9.6 框架不替你订阅的死角：§9.1 的另一半
+
+§9.1 的修法是"返回给 WebFlux 框架，它替你订阅"。本坑是同一枚硬币的反面：**代码不在 controller 返回值位置时，没人替你订阅**——Mono/Flux 是惰性的，声明只是把流水线装好，`subscribe()` 才是电闸。三个高频死角：
+
+```java
+// 死角 1：@PostConstruct 预热——方法会被调用，但没人订阅
+@PostConstruct
+public void warmUp() {
+    chatClient.prompt().user("预热一下")
+        .call()
+        .content()
+        .doOnNext(s -> log.info("预热完成: {}", s));  // ★ 少了 .subscribe()——预热永远不会发生，且无报错
+}
+
+// 死角 2：普通 service 方法，调它的是非响应式代码——流在交接处消失
+public void saveSummary(String sessionId, String summary) {
+    auditClient.log(sessionId, summary)          // 假设返回 Mono<Void>
+        .doOnSuccess(v -> log.info("已记录"));   // 声明了链，既没 return 也没 subscribe——审计不会发生
+}
+
+// 死角 3：赋值给变量"待会用"——变量自己也不会跑
+Mono<String> pending = askLlm("你好");  // 此刻流水线零动静（这不是 bug）
+pending.doOnNext(s -> log.info(s));     // 依然零动静
+// 必须 pending.subscribe() 或把它 return 上交；而且每次订阅都触发一次真实调用（冷流语义，§6.1）
+```
+
+一条判据随身带：**写完每条链问一句"谁订阅"**——返回给 WebFlux 框架，它订阅；交给非响应式调用方，订阅点就断了，要么一路 return 上交，要么自己 `subscribe()`（需要处理结果/错误就给 `subscribe(v -> ..., err -> ...)` 两参版）。另注意组装期与订阅期的分界：`Mono.just(expensive())` 在声明行就执行了 `expensive()`（§2.1 规格表首行），含 `fromSupplier`/`fromCallable` 的链要订阅才执行——"什么没跑"与"什么已经跑了"在不同时间线上。
+
+亲手把这个坑跑出来？→ [教程 04-Reactor响应式实操/01-创建与惰性求值]（IDE 绿三角即跑，控制台见真实输出）。
+
 
 
 ## 10. 适用场景与不适用场景
@@ -884,6 +1017,16 @@ Spring AI 2.0 的 `ChatClient.stream()` 返回 `Flux<String>`，所有流式 Age
 
 **配套实操（2026-09-25 新增）**：本篇全部操作符的真代码实验场 → [教程 04-Reactor响应式实操]（每篇一个测试类跑真实输出，含 zip 空短路/flatMap 三兄弟计时/block 死锁等反直觉实验）。
 
+**进阶衔接地图**——本篇各能力域的下一站，按"读到哪、卡在哪"取用：
+
+| 去向 | 一句话分工 |
+|---|---|
+| [教程 03-WebFlux与响应式编程/02-背压与流量控制] | §7 只开了背压的门：request(n) 供需协议、四种 onBackpressure 策略选型与限速落地在 02 篇 |
+| [教程 03-WebFlux与响应式编程/03-Sinks详解] | §6 之外的另一半热源：数据从管道外（回调/别的线程/别的请求）塞进来并广播，用 Sinks 家族——分界线见 §6.3 |
+| [教程 03-WebFlux与响应式编程/06-线程模型与调度器] | §4.1 只是速查表：Netty EventLoop 分工、publishOn/subscribeOn 机制细节与阻塞铁律在 06 篇（坑 §9.4 的深水区） |
+| [教程 04-Reactor响应式实操] | 本篇每个操作符的动手实验场：JUnit 绿三角即跑，§9 三坑都能在 01/08 篇亲手复现 |
+| [教程 15-架构师进阶/16-响应式错误处理] | §2.4 的操作符只是零件：WebFlux 全链异常传播、流中断后的部分结果处理、工程化重试在 16 篇（坑 §9.5 的深水区） |
+
 ### 合上书自测
 
 1. `flatMap` 与 `map` 的返回类型约束差在哪？什么时候 map 会产出"Mono 里套 Mono"的嵌套错误？
@@ -891,3 +1034,5 @@ Spring AI 2.0 的 `ChatClient.stream()` 返回 `Flux<String>`，所有流式 Age
 3. `retryWhen(Retry.backoff(3, ...))` 重试时重新执行的是"出错的那个元素"还是"整段上游"？对非幂等的 LLM 计费调用意味着什么？
 4. `publishOn` 与 `subscribeOn` 同时出现在一条链上，各影响哪一段？多个 `subscribeOn` 谁说了算？
 5. 同一次 LLM 调用要给 SSE、日志、缓存三个消费者共享：`share()`、`replay(n)+connect()`、`cache(ttl)` 三档各适合什么场景？判断依据是什么？
+6. controller 里"把流 return 给框架"与"对流 `.blockLast()`"都能拿到数据，差在哪？Reactor 对 EventLoop 线程上 block() 的真实行为是什么（3.8.6 实测）？哪类线程上它不抛、反而更危险？
+7. 在 `map` 的 lambda 里 try-catch 打日志后返回 `""`，下游 `onErrorResume` 和 `retryWhen` 为什么永远不触发？"整链降级"与"坏一处跳一处"分别该怎么写？
