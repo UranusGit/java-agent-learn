@@ -36,6 +36,20 @@ graph LR
 
 > 「想深入 Micrometer Observation 通用原理？→ [教程 11-企业级架构主干/03-全链路可观测性 §2]」
 
+### 0.1.1 新手第一问："我 System.out.println 不也能看见吗？"
+
+动笔写 Handler 之前，先拆掉几乎每个初学者都会冒出来的念头："打印谁不会？在 controller 里 `System.out.println` 一下入参和返回值，不也看见了吗？"——能看见，但这叫**打日志**，不叫**可观测**。两者隔着三条本质差距：
+
+| 维度 | System.out.println | Observation + Handler（本篇做法） |
+|---|---|---|
+| **无结构** | 纯文本一行黏到底：工具名、参数、结果混在字符串里，想统计得靠肉眼或正则去抠 | `Observation.Context` 是结构化对象——`getToolDefinition().name()`、`getToolCallResult()` 直接取字段，取出来就是能计算的值 |
+| **无关联** | 两行 println 之间没有任何身份相连——第 1 轮 LLM 调用和那次工具调用是不是同一次请求？并发一高就认不出谁是谁 | 观测事件天然带**父子嵌套**关系（0.2.2 的"外层套内层"），06 关还会加上 traceId 链路身份，跨 HTTP/LLM/工具都能认亲 |
+| **无开关与采样** | 写死在代码里：加打印要改代码，去掉还得再改一次；每行必打，请求量一大 console 刷屏还拖慢服务 | 观测点由框架预埋，业务代码**零侵入**；事件采不采集、发给谁，由 `ObservationRegistry` 在运行期决定（`ObservationPredicate` 采样 + Handler 挂载，micrometer-observation 1.17.0 javap 实证 `observationConfig().observationPredicate(...)`） |
+
+一个类比帮你记住：println 是"往墙上随手贴便利贴"——贴的时候痛快，想按门牌号找回某一张就是大海捞针；Observation 是"每条消息都挂号进了收发室"——谁发的、发给谁、要不要存档，规则全在收发室（Registry）里。
+
+**println 什么时候仍然够用**：本地临时看一个变量值，看完就删——够用。凡是**要留痕、要统计、要给别人看**的信息，一律走 Handler 这条正路，这也是整个系列的基调。
+
 ## 0.2 Context 深读：每一类在哪个阶段执行、能拿到什么
 
 0.1 的一览表回答了"有什么"，这一节回答三个更关键的问题：**每类 Context 何时被创建（执行阶段）、stop 时能从里面取到什么信息、写代码怎么取**。所有类名与方法名均经本地 jar javap 实证（铁律 0）。聚焦本篇主线**工具调用路径**上的四类 Context；`VectorStoreObservationContext` 属 RAG 场景，留在 09 关随知识库一起讲（本篇不引其依赖、不写其样例）。
@@ -405,6 +419,38 @@ spring:
 mvn spring-boot:run -Dspring-boot.run.profiles=demo01
 ```
 
+### 0.7.1 跑了却什么都没打印？新手第一坑三连排查
+
+满心期待地启动，console 却安静得可怕——这是本关最高频的求助。别急着重写代码，先想清楚观测信号的传递链：**观测点发事件 → ObservationRegistry 转发 → Handler 收下打日志**。三环任何一环断了，表现都是"看不见"；排查就按这条链从前往后过，一层一层排：
+
+**第 1 层｜事件发了吗——Registry 存在吗（autoconfigure 层）**
+
+pom 里没引 `spring-boot-starter-actuator`（或被误删）时，容器里没有 `ObservationRegistry` Bean。后果不是启动失败，而是更隐蔽的：OpenAiChatModel 自动装配的字节码实证（spring-ai-autoconfigure-model-openai 2.0.0）——Registry 经 `ObjectProvider.getIfUnique(Supplier)` 获取，**无 Bean 时兜底为 `ObservationRegistry.NOOP` 空注册表**（javap 实证合成 lambda 内 `getstatic ObservationRegistry.NOOP`）。应用照常启动、对话照常工作，但所有事件发进了 no-op——**发了等于没发**。
+✅ 一眼验证：`curl http://localhost:8081/actuator/health`——返回 404 就是 actuator 没在，回 0.4 补依赖。
+
+**第 2 层｜事件有人收吗——Handler 挂上了吗（接入层）**
+
+Registry 活着，但 0.2.2 的 `ObservationContextHandler` 没落进工程或没生效，表现为"HTTP 启动日志有、观测日志全无"。最常见的三种没生效：
+- 类不在 `demo.demo01` 及其子包下——启动类组件扫描扫不到，`@Configuration` 白挂；
+- 四个 Bean 方法抄漏了某一个——那一类 Context 就没人认领；
+- `supportsContext` 的 `instanceof` 判错了类型——Handler 收到**所有**事件却全数拒收，console 照样安静。
+✅ 一眼验证：文件路径是 `src/main/java/demo/demo01/config/ObservationContextHandler.java`、类上 `@Configuration` 在、四个 Bean 方法一个不少、四个 `instanceof` 与四类 Context 一一对应。
+
+**第 3 层｜收了为什么没显示——日志级别（显示层）**
+
+Handler 确实在跑，输出却被日志级别滤掉了。两处高发：回调里手滑写成 `log.debug`（Boot 默认 root 级别是 INFO，debug 直接被吞）；或 `application-demo01.yaml` 里调高过级别（如 `logging.level.root: WARN`）。
+✅ 一眼验证：确认四个回调里都是 `log.info`；必要时在 `application-demo01.yaml` 显式补 `logging.level.demo.demo01: info`。
+
+三连排查小结（按"发送方 → 接收方 → 显示方"顺序过）：
+
+| 现象 | 最可能断点 | 一眼验证动作 |
+|---|---|---|
+| `/actuator/health` 打出 404 | 第 1 层：actuator 缺失，Registry 兜底成 NOOP | 回 0.4 补依赖再启动 |
+| health 正常、观测日志全无 | 第 2 层：Handler 未挂/扫不到/全拒收 | 核对文件路径、`@Configuration`、Bean 与 `supportsContext` |
+| Handler 断点确认在跑，console 却无输出 | 第 3 层：日志级别过滤 | 改回 `log.info`，必要时显式声明 `logging.level.demo.demo01: info` |
+
+三环都对上，0.8 的 T1 观测计数一定会出现。
+
 ## 0.8 用 Postman 测试：接口级测试用例
 
 | 项 | 内容 |
@@ -439,6 +485,17 @@ mvn spring-boot:run -Dspring-boot.run.profiles=demo01
 若已注册 0.2.2 的 `ObservationContextHandler`，T1 还应打出中文日志各就各位：`开始工具调用…/工具调用结束…` **1 组**、`开始调用模型…` **2 次**（其中第 1 次的响应是 `模型响应（工具调用）：…`、第 2 次是文本回答）、`本次问答结束…` **1 行**、`Advisor 执行结束…` 若干行——工具 : 模型 : 问答 = 1 : 2 : 1 的数量比正是 0.2.1"外层套内层"心智模型的实测印证。
 
 **用例设计说明**：T1/T2 是一组**对照实验**——唯一变量是"LLM 是否决定调工具"，其余全同；观测计数的差异（tool 0↔1、往返 1↔2）让你亲眼确认**观测不撒谎**。这也是后面所有关卡的验证基调：每引入一个新观测行为，先用接口调用制造对照，再用事件计数断言。
+
+### 0.8.2 第一次看不懂输出很正常：控制台观测文本的阅读姿势
+
+T1 跑完，console 一口气滚出几百行，每段都是密密麻麻的 `key=value`——初学者最常见的反应是"这什么天书"，然后默默关掉窗口放弃。先给你吃颗定心丸：**本关不需要你逐行读懂它**，会用"三步扫描法"读出骨架就达标：
+
+1. **先扫事件名**：在输出里搜 `name='`，把出现的每种事件名数一遍（`http.server.requests` / `spring.ai.chat.client` / `gen_ai.client.operation` / `spring.ai.tool`），再对个数——对上 0.8.1 的计数断言（1 + 1 + 2 + 1），说明观测点全在发事件，骨架就拿到了；
+2. **再扫关键 kv**：只挑关心的字段读——`gen_ai.client.operation` 段里找 Prompt 原文与 Token 用量，`spring.ai.tool` 段里找工具名与返回的时间戳，其余字段**先当不存在**；
+3. **最后看出现顺序**：stop 类输出按"工具 → 模型 → Advisor → ChatClient"由内向外打（0.2.2 的闭合顺序），start/stop 交替出的层次感就是 0.2.1"外层套内层"心智模型的直观形状。
+
+剩下那些读不懂的字段——线程名、时间戳格式、日志框架自带的壳——与观测本体无关，不必强迫症发作。真正的"逐行读懂 + span 树"是下一关的正事：console 文本只是观测的**文字转写**，它背后的树形结构与一次观测的完整生命周期，下一篇专门拆。
+「想深入？→ [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期]」
 
 ## 0.9 本关沉淀
 
@@ -486,5 +543,22 @@ mvn spring-boot:run -Dspring-boot.run.profiles=demo01
 2. `ObservationHandler` 接口唯一必须实现的方法是哪个？为什么审计类 Handler 的取数代码都写在 `onStop`？（§0.2.2）
 3. `ToolCallingObservationContext` 的 `getToolCallResult()` 在什么时机之前取到的是 `null`？这解释了 02 关 Postman 实测的什么现象？（§0.2.2）
 4. `spring.ai.chat.observations.log-prompt` 默认开还是关？它门控的"出口"和自研 Handler 直接读 Context 有什么区别？（§0.6）
+5. 跑完 T1 console 一片安静，观测信号链的三层排查顺序是什么？每层的"一眼验证"动作分别是什么？（§0.7.1）
+6. `System.out.println` 与 Observation + Handler 的三条本质差距是什么？为什么说 println "能看见，但不可观测"？（§0.1.1）
 
 **下一篇**：[教程 13-Observation可观测/01-读懂输出：span树与观测生命周期]——逐行读懂这些输出，拆开一次观测的一生。
+
+## 0.12 13 夹学习路线：带着问题跳关
+
+§0.3 给过全 13 关的内容主线表；收尾再换一个视角——**遇到什么困惑，翻到哪一关解决**。全夹 13 篇均已就位，入口就是本篇：
+
+| 你的困惑 | 去哪关 |
+|---|---|
+| console 输出还是读不出重点，`Observation.Context` 到底是什么 | **01 读懂输出：span树与观测生命周期**（下一篇，默认直走） |
+| Registry / Handler / Convention / Filter 这四件套到底怎么协作的 | 02 组件交互：Registry、Handler、Convention、Filter协作 |
+| 打印不够用了，想自己定义"收什么事件、怎么收进业务" | 03 自定义Handler：收集Agent阶段事件流 |
+| 两行日志怎么确认是同一次请求？跨服务怎么串起来 | 06 Trace链路：traceId贯穿HTTP、LLM、工具与日志 |
+| 想算总量——Token 花了多少、SLO 达没达标 | 07 指标治理：Token计量、SLO与基数熔断 |
+| 换成 `.stream()` 后观测对不上号了 | 08 流式响应的观测：stream模式下的span闭合 |
+
+其余各关沿 §0.3 主线自然抵达、不必提前跳：04（工业标签与脱敏——生产打开内容导出前必过）、05（SSE 推送观测时间线，吃 03 关的事件流）、09（RAG 观测——随知识库接入一起讲）、10（观测测试与跨服务传播）、11（SpringAI2 与 Observation 全景）、12（工业巡检综合实战收官）。节奏建议：00 → 01 → 02 直线走完建立地基，之后按困惑与项目需要插跳——每一关都以本篇的工程为实验田。
