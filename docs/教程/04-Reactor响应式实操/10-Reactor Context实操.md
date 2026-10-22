@@ -3,7 +3,7 @@
 > **定位**：订阅级隐式传参——ThreadLocal 在响应式世界里的正牌替代品。`contextWrite`（写入）与 `deferContextual`（读取）的最小闭环、**位置敏感实验**（写入只对上游可见，写在订阅端紧邻处才读得到）、跨线程传递对照（ThreadLocal 换线程即丢，Context 跟着订阅走）、多订阅者的 Context 隔离。这是 Spring AI Advisor 链、Security 上下文、traceId 传导的共同底座。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**；建议先读 [教程 04-Reactor响应式实操/01-创建与惰性求值]（组装 vs 订阅——Context 的方向感全靠它）、[教程 04-Reactor响应式实操/08-调度器与线程实操]（ThreadLocal 对照实验用了线程切换）。
 >
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证；`contextWrite(ContextView)`/`contextWrite(Function)` 双重载、`deferContextual`、`transformDeferred`、`Context.put/delete`、`ContextView.get/getOrDefault/hasKey` 全部实证存在）+ Java 21；零外部依赖。
-> **demo 形态**：`src/test/java/test/test25/controller/Test10.java`，方法 `test01`-`test05`。
+> **demo 形态**：`src/test/java/test/test25/test/Test10.java`，方法 `test01`-`test05`。
 
 
 ## 1. 从零说起：链切了线程，"当前用户"放在哪
@@ -47,8 +47,8 @@
 ## 2. 完整测试类
 
 ```java
-// src/test/java/test/test25/controller/Test10.java
-package test.test25.controller;
+// src/test/java/test/test25/test/Test10.java
+package test.test25.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;

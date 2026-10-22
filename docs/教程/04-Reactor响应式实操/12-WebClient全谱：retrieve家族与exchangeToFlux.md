@@ -3,7 +3,7 @@
 > **定位**：学会了响应式语言（00-08 篇），上班第一份工作就是**用它调 HTTP**——WebClient 就是 Spring 全家桶的响应式 HttpClient。这一篇全部来自实战缺口：教程侧已有 `retrieve()` 的**基础规格**（[教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §4]）与 `toEntityFlux` 的实战用法（[教程 05-SpringAI核心机制/08-SSE流式通信 §11]），但 **`retrieve()` 家族的完整重载谱系、`exchangeToFlux()`/`toEntityFlux()` 的完整规格与网关级实战此前没有专篇**——本篇立项。核心分界一句话：`retrieve()` 家族是"**框架替我做主**"（自动抛错、自动选解码器），`exchangeTo*` 是"**响应完全我做主**"（原始 `ClientResponse` 手动分流）。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**（底座）；建议先读 [教程 04-Reactor响应式实操/02-变换与flatMap三兄弟] §7（三病例——本篇的正解姿势是它的续集）。
 >
 > **API 口径**：spring-webflux **7.0.8** + spring-core 7.0.8（本地仓库 jar javap 实证，`retrieve`/`exchangeToFlux`/`toEntityFlux`/`onStatus`/`bodyValue` 全部实证存在）+ reactor-core 3.8.6 + Java 21。**零外部依赖**——本地伪上游用 JDK 内置 `com.sun.net.httpserver.HttpServer`，不起 Redis 不调真供应商。
-> **demo 形态**：`src/test/java/test/test25/controller/Test12.java`，方法 `test01`-`test08`。**实码锚点**：本篇实验七与你盘上的 `src/main/java/demo/demo05/gateway/service/CredentialService.java#chat()` 逐行同构。
+> **demo 形态**：`src/test/java/test/test25/test/Test12.java`，方法 `test01`-`test08`。**实码锚点**：本篇实验七与你盘上的 `src/main/java/demo/demo05/gateway/service/CredentialService.java#chat()` 逐行同构。
 
 
 ## 1. 从零说起：一条 WebClient 请求的五段式
@@ -57,8 +57,8 @@ flowchart TB
 调 HTTP 得有对端。本篇不引 MockWebServer 之类的依赖——JDK 自带的 `com.sun.net.httpserver.HttpServer` 就够当"伪上游"：四个端点覆盖四种响应形态（正常 JSON / 慢速流 / 502 / 慢响应），整个类 @BeforeAll 起、@AfterAll 停：
 
 ```java
-// src/test/java/test/test25/controller/Test12.java —— 伪上游与公共设施（接各实验段）
-package test.test25.controller;
+// src/test/java/test/test25/test/Test12.java —— 伪上游与公共设施（接各实验段）
+package test.test25.test;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -143,7 +143,7 @@ public class Test12 {
 ## 3. retrieve 门族四连（test01 - test05）
 
 ```java
-// src/test/java/test/test25/controller/Test12.java —— test01-test05（接上段类体内）
+// src/test/java/test/test25/test/Test12.java —— test01-test05（接上段类体内）
 
     /**
      * test01 五段式最小 GET：retrieve().bodyToMono —— 整份收
@@ -271,7 +271,7 @@ toEntityFlux = 200 OK，body 流元素数 = 3（以你实测为准——网络�
 `exchangeToFlux` 的 lambda 直接拿 `ClientResponse`（javap 实证主面：`statusCode()` / `headers()` / `bodyToFlux(Class)` / `bodyToMono(Class)` / `releaseBody()`）——**状态码分流完全自控**，这正是网关按上游状态决定"透传还是降级"的形态：
 
 ```java
-// src/test/java/test/test25/controller/Test12.java —— test06-test08（接上段类体内）
+// src/test/java/test/test25/test/Test12.java —— test06-test08（接上段类体内）
 
     /**
      * test06 exchangeToFlux：按状态码手动分流——网关"透传或降级"的原型

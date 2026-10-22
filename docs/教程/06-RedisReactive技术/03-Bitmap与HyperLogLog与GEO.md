@@ -62,7 +62,7 @@
 ### 2.3 动手：签到三件套
 
 ```java
-// src/test/java/test/test20/controller/Test03.java
+// src/test/java/test/test20/test/Test03.java
 package test.test20.test;
 
 import org.junit.jupiter.api.Test;
@@ -171,7 +171,7 @@ HLL 回答"**来过多少个不同的东西**"——只要数量，不要名单�
 ### 3.3 动手：独立访客统计
 
 ```java
-// src/test/java/test/test20/controller/Test03.java —— 类体内新增
+// src/test/java/test/test20/test/Test03.java —— 类体内新增
     // ★ 来访登记 + 独立访客估算：HLL 内部去重，同一访客刷多次只计一次
     @Test
     void test04() {
@@ -219,7 +219,7 @@ GEO 把**经纬度编码成 52 bit 分数**塞进有序集合：member 是资源
 ### 4.2 动手：附近的门店
 
 ```java
-// src/test/java/test/test20/controller/Test03.java —— 类体内新增
+// src/test/java/test/test20/test/Test03.java —— 类体内新增
 import org.springframework.data.geo.Distance;        // ★ 本步新增 import（五个 geo 类型）
 import org.springframework.data.geo.Metric;
 import org.springframework.data.geo.Point;

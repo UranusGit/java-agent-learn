@@ -75,7 +75,7 @@ javap 实证签名（`ReactiveStreamOperations<K,HK,HV>`）：
 生产形态——test01 的 `add` 换成带选项的三参形态，写入顺手把流裁到约 1 万条：
 
 ```java
-// src/test/java/test/test20/controller/Test04.java —— test01 的 add 换成三参形态
+// src/test/java/test/test20/test/Test04.java —— test01 的 add 换成三参形态
 import org.springframework.data.redis.connection.RedisStreamCommands;   // ★ TrimOptions 是它的嵌套类
 
 RecordId id = redis.<String, String>opsForStream()
@@ -114,7 +114,7 @@ RecordId id = redis.<String, String>opsForStream()
 最小闭环三动作：**写**（每个事件先落流）→ **补发**（断线重连按游标区间读）→ **坐标**（最新 ID 初始化游标）。真实系统里事件由 record + `JsonMapper`（Boot 4.1 自动装配 `tools.jackson.databind.json.JsonMapper`）序列化；学习态用 `Map.of` 造事件，不影响机制演示。
 
 ```java
-// src/test/java/test/test20/controller/Test04.java
+// src/test/java/test/test20/test/Test04.java
 package test.test20.test;
 
 import org.junit.jupiter.api.Test;
@@ -227,7 +227,7 @@ javap 实证的组 API 全套（`ReactiveStreamOperations`）：`createGroup(K, 
 ## 6. 动手：组消费三步 + BLOCK 的"挂住-唤醒"
 
 ```java
-// src/test/java/test/test20/controller/Test04.java —— 类体内新增
+// src/test/java/test/test20/test/Test04.java —— 类体内新增
 import org.springframework.data.redis.connection.stream.StreamReadOptions;   // ★ 新增 import
 import reactor.core.Disposable;                                              // ★ 新增 import：test05/test06 订阅收尾
 import java.util.concurrent.atomic.AtomicLong;
@@ -382,7 +382,7 @@ BLOCK 挂住-唤醒**不是组的专利**。无 Consumer 的两个重载（javap
 对照实验——test05 的直读版：
 
 ```java
-// src/test/java/test/test20/controller/Test04.java —— 类体内新增
+// src/test/java/test/test20/test/Test04.java —— 类体内新增
     // ★ 非组直读：无 Consumer 的 receive = XREAD 版挂住-唤醒——无建组、无 ACK、旁观者广播
     @Test
     void test06() throws InterruptedException {
@@ -417,7 +417,7 @@ BLOCK 挂住-唤醒**不是组的专利**。无 Consumer 的两个重载（javap
 **策略怎么组织：一份快照 + 单调版本号。** 三类配置的组织核心是**一个 record 承载整份快照，序列化成单个 value**——§6 组件里 `get("test20:policy:route")` 那个 value 的真身就是它：
 
 ```java
-// src/test/java/test/test20/controller/Test04.java —— 类体内新增
+// src/test/java/test/test20/test/Test04.java —— 类体内新增
     /** 一份"当前生效策略"快照：三类配置同框，version 单调递增（record 即契约，内嵌 private 不跨包）。 */
     private record PolicySnapshot(
             long version,
@@ -432,7 +432,7 @@ BLOCK 挂住-唤醒**不是组的专利**。无 Consumer 的两个重载（javap
 **发布方：双写——value 的修改不会通知任何人。** `SET` 改掉一个 value，Redis 改完就完（§7"从来没有服务端主动推"对 value 同样成立）——所以发布方必须在同一业务动作里写两笔，顺序不能反（§9 生产纪律 1）：
 
 ```java
-// src/test/java/test/test20/controller/Test04.java —— 类体内新增
+// src/test/java/test/test20/test/Test04.java —— 类体内新增
 import static org.springframework.data.redis.connection.RedisStreamCommands.TrimOptions;   // ★ 新增 import
 import static org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;   // ★ 新增 import
 
@@ -467,7 +467,7 @@ import static org.springframework.data.redis.connection.RedisStreamCommands.XAdd
 **实例侧：回源收敛闭环（回源 → 收增量 → 比对 → 替换）。** 消费路线用 §6.1 的无组直读（可回源可幂等场景的正选）：
 
 ```java
-// src/test/java/test/test20/controller/Test04.java —— 类体内新增
+// src/test/java/test/test20/test/Test04.java —— 类体内新增
 import tools.jackson.databind.json.JsonMapper;                        // ★ 新增 import（构造器注入，Boot 自动装配）
 import java.util.concurrent.atomic.AtomicReference;                   // ★ 新增 import
 

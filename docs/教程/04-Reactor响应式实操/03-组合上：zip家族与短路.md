@@ -3,7 +3,7 @@
 > **定位**：你是在 [教程 06-RedisReactive技术/14-综合实战：迷你状态后端] 里遇到 `Mono.zip(d0, d1, d2)` 才来学这个系列的——本篇就把这行代码的**全部语义**一次讲透：并发对齐、三种重载形态、以最慢者为准、以及最安静的坑——**任一源是空 Mono，整体直接变空**（不报错、不给默认值、`block()` 得 null）。外加前值驱动的 `zipWhen`/`zipWith`。概念原理见 [教程 03-WebFlux与响应式编程/01-Reactor核心] §3。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**；建议先读 [教程 04-Reactor响应式实操/01-创建与惰性求值]（"空 Mono 的 block 是 null"是本篇实验的钥匙）、[教程 04-Reactor响应式实操/02-变换与flatMap三兄弟]（zip 是 flatMap 的"N 流对齐"对照组）。
 >
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证；`zip` 的 Tuple2-Tuple8 重载、`Iterable`+Function、varargs+Function 版全部实证存在）+ Java 21；零外部依赖。
-> **demo 形态**：`src/test/java/test/test25/controller/Test03.java`，方法 `test01`-`test07`。
+> **demo 形态**：`src/test/java/test/test25/test/Test03.java`，方法 `test01`-`test07`。
 
 
 ## 1. 从零说起：回到你在教程 06-RedisReactive技术 遇到的那行代码
@@ -35,8 +35,8 @@ Boolean row = Mono.zip(d0, d1, d2)              // d0/d1/d2 是三天的签到�
 本篇完整测试类如下：
 
 ```java
-// src/test/java/test/test25/controller/Test03.java
-package test.test25.controller;
+// src/test/java/test/test25/test/Test03.java
+package test.test25.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;

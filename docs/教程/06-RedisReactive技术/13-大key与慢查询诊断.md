@@ -103,7 +103,7 @@ javap 实证（`ReactiveServerCommands`，经 `execute(ReactiveRedisCallback)` �
 ## 6. 动手：诊断测试类
 
 ```java
-// src/test/java/test/test20/controller/Test13.java
+// src/test/java/test/test20/test/Test13.java
 package test.test20.test;
 
 import org.junit.jupiter.api.Test;

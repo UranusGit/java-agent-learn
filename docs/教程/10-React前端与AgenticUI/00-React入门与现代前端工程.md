@@ -312,6 +312,113 @@ function ChatPage({ sessionId }: { sessionId: string }) {
 - 只在 React 函数（组件或自定义 Hook）里调用
 - 这就是为什么 Hooks 不能像 Java 方法那样随意放置——它依赖调用位置的稳定性做状态寻址
 
+### 3.6 新手第一坑标本室：三个必摔的跟头——症状、根因与第一动作
+
+读完前三节你已经能写组件了，但每个 React 新手（尤其从 Java 转过来的）几乎必然在下面三个坑里各摔一跤。本节把三个坑做成"标本"：每个坑先看**最小复现**与「你会看到什么」（含控制台原文），再讲**为什么**，最后给**第一动作**——以后遇到同类现象直接对号入座。三个复现片段均在 React 19.3.1（开发构建）下实测验证过。
+
+#### 坑一：过期闭包（stale closure）——定时器里读到"很久以前的 state"
+
+**最小复现**（意图：每 200ms 让数字 +1，共跑 1.6 秒）：
+
+```tsx
+function StaleTimer() {
+  const [n, setN] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setN(n + 1);      // ← 这里的 n 永远是挂载那一刻的快照 0
+    }, 200);
+    return () => clearInterval(timer);
+  }, []);               // 空依赖：effect 只跑一次，闭包把 n=0 关在了里面
+
+  return <p>{n}</p>;
+}
+```
+
+**你会看到什么**：页面显示 `1`，然后纹丝不动——定时器明明每次都在触发。控制台**零报错、零警告**（实测：定时器触发约 8 次后显示值仍卡在 `1`，即只有第一次"生效"）。
+
+**为什么**：state 是**快照**而非活引用——"每次渲染的状态值都是固定的"（按 React 官方文档：[Queueing a Series of State Updates](https://react.dev/learn/queueing-a-series-of-state-updates)）。`useEffect` 空依赖只跑一次，它的**闭包**（closure，函数把它定义那一刻能看到的变量"记"在身上的特性）捕获的是首次渲染那一代的 `n = 0`；此后每轮 tick 读到的都是这个 0，于是永远执行 `setN(0 + 1)`。类比：你把第一版报表（n=0）复印一份锁进抽屉，之后每次填数都照抽屉里的复印件算——正本后面改成了多少，你永远看不见。
+
+**第一动作**：把"直接算新值"改成**函数式更新**（updater function，把"怎么基于旧值算新值"写成函数交给 React 排队执行）——`setN(prev => prev + 1)`。这正是 §3.1 规格表里 `setState(prev => nextState)` 形态存在的意义：`prev` 由 React 在排队时喂入，永远是最新值。凡"定时器 / 事件监听器 / SSE 回调里更新 state 不生效"，第一反应就是自查：我读的是**这一代渲染的快照**，还是让 React 帮我取最新值？
+
+#### 坑二：直接变更 state——push 了、控制台看得见、页面就是不动
+
+**最小复现**：
+
+```tsx
+function TodoList() {
+  const [items, setItems] = useState<string[]>([]);
+
+  const add = () => {
+    items.push(`任务 ${items.length + 1}`);   // ← 原地修改：数组引用没变
+    console.log('数组长度 =', items.length);   // 控制台明明在涨
+  };
+
+  return (
+    <>
+      <button onClick={add}>添加</button>
+      <ul>{items.map((s, i) => <li key={i}>{s}</li>)}</ul>
+    </>
+  );
+}
+```
+
+**你会看到什么**：点按钮，控制台 `数组长度 = 1`、`2`、`3`……节节上涨，页面列表**纹丝不动**，控制台**零报错**——这是三个坑里最阴险的一个：数据真的改了，唯独 React 不知道。实测（React 19.3.1）：连 push 3 次后组件渲染轮数保持 1 不变、列表 DOM 仍是空的；对照组改用 `setItems(prev => [...prev, x])` 点 2 次，渲染 2 轮，两项立刻上屏。
+
+**为什么**：React 判断"要不要重渲染"靠对 state 做 `Object.is` 同值比较（比 `===` 更严格的全等判定）——比较的是**引用**（reference，指向对象在内存中位置的凭据）。`push` 原地修改，新旧引用是同一个，React 判定"什么都没变"，直接跳过渲染。按 React 官方文档：[Updating Objects in State](https://react.dev/learn/updating-objects-in-state)——"不经过 state 设置函数的修改，React 无从得知对象变了，因此不会做任何响应"。Java 同位语：Record 要 new 出新实例才谈得上"状态变了"；对着旧实例原地改字段等于自欺。这与 §1.1 的不可变更新心法、§7 反模式表第 2 行是同一件事——本节给你看的是它的案发现场。
+
+**第一动作**：凡"改了 state 但 UI 不更新"，先问自己是不是原地改的：数组用 `[...items, item]` 或 `items.filter(...)` 产出**新数组**，对象用 `{...obj, field: value}` 产出**新对象**，再把新引用交给 setState。深层嵌套不想逐层展开时，官方文档推荐 Immer（`use-immer` 包）——写法像原地改，库在底层替你产出新引用。
+
+#### 坑三：useEffect 依赖数组写错——要么死循环刷爆网络面板，要么永远读到旧数据
+
+依赖数组是 §3.2 规格表里"最危险参数"，写错有两个方向、两种症状：
+
+**写法 A——漏项（永远读到旧数据）**：
+
+```tsx
+function Profile({ sessionId }: { sessionId: string }) {
+  useEffect(() => {
+    fetch('/api/session/' + sessionId);   // 函数体用了 sessionId
+  }, []);                                 // 依赖数组却没声明它
+  // ...
+}
+```
+
+「你会看到什么」：编译不报错、运行时不炸，但编辑器/终端里 React 官方 ESLint 规则 `react-hooks/exhaustive-deps` 给出警告（实测文案，eslint-plugin-react-hooks 7.1.1）：
+
+```text
+React Hook useEffect has a missing dependency: 'sessionId'. Either include it or remove the dependency array.
+```
+
+它的杀伤力恰在"静默"二字：用户切换会话后 `sessionId` 变了，effect 不重跑，请求永远带着旧 ID——页面显示的是**别的会话**的数据。这正是 §3.2 规格表"漏写依赖 = effect 读到旧值（闭包陷阱）"的现场版，机制与坑一同源。
+
+**写法 B——依赖里放对象/函数字面量（无限循环）**：
+
+```tsx
+function Dashboard({ userId }: { userId: string }) {
+  const [data, setData] = useState(null);
+
+  useEffect(() => {
+    fetchUser({ userId }).then(setData);   // setState → 触发重渲染
+  }, [{ userId }]);                        // ← 字面量对象：每轮渲染都是新引用！
+  // ...
+}
+```
+
+「你会看到什么」：Network 面板请求刷成瀑布、风扇起飞，控制台被同一条报错反复刷屏（React 19.3.1 开发构建实测原文，完整文案一字不差）：
+
+```text
+Maximum update depth exceeded. This can happen when a component calls setState inside useEffect, but useEffect either doesn't have a dependency array, or one of the dependencies changes on every render.
+```
+
+生产构建里错误被压缩成编号 #185，可到 [react.dev/errors/185](https://react.dev/errors/185) 查询。实测（React 19.3.1 dev）3 秒内重渲染了 76,710 轮——"死循环"在这里不是修辞。报错第二句已经把两种死法说全了：要么没有依赖数组，要么**某个依赖每轮渲染都变**。
+
+**为什么**：依赖数组按 `Object.is` 逐项比较。`{ userId }` 字面量每轮渲染都是新对象 → React 判定"依赖变了" → 重跑 effect → `setData` → 重渲染 → 又生成一个新对象……链条闭合，永动。反向的漏项则与坑一同机制：闭包把旧值关在了 effect 里。
+
+**第一动作**：看到 `Maximum update depth exceeded`，先检查依赖数组里是否混进了**对象/数组/函数字面量**——提到组件外、用 useMemo 稳定引用、或只依赖原始值。看到 exhaustive-deps 警告，把缺的依赖补进数组并确认"该值变化就重跑 effect"正是你想要的语义；不想要重跑时，用 §3.3 的 ref 存"只给回调看、不给渲染看"的值，或改用官方为此设计的 `useEffectEvent`（React 19.x 文档已收录：[react.dev/reference/react/useEffectEvent](https://react.dev/reference/react/useEffectEvent)）。真实 SSE 连接里这三种手法的完整配合见 [教程 10-React前端与AgenticUI/02-React与SSE流式UI §3]。
+
+三个坑对照着记：**坑一与坑三是同一个机制（快照闭包）的两张面孔**——一个症状是"更新不生效"，一个症状是"更新得太生效（永动）"；**坑二是另一套机制（引用相等性）**。一问自查：坑一的修复如果写成 `setN(() => n + 1)` 行不行？为什么？（提示：函数式更新的函数体里读的还是闭包里那个 n。）答不准就回 §3.1 规格表重看 `setState(prev => nextState)` 那一行。
+
 
 ## 4. 现代前端工程：Vite + TypeScript + React 19
 
@@ -389,6 +496,8 @@ function renderEvent(event: AgentEvent): JSX.Element {
 | `Record<K, V>` | `Record<string, unknown>` | 构造"键类型 K、值类型 V"的对象类型——`args: Record<string, unknown>` 即任意字符串键、值类型未知的 JSON 对象（工具参数在协议层的真实形态） |
 | 联合 `\|` | `'user' \| 'assistant' \| 'tool'` | 值只能取列举成员之一——比 Java 枚举更轻的字面量收窄 |
 | 可辨识联合 | 多个带公共判别字段的对象联合 | 判别字段（此处 `type`）让 `switch` 自动收窄到具体成员并做穷尽检查，漏 case 编译报错（与 Java 21 sealed + switch 同理） |
+
+> ★ 一致性核对（依据）：上文 `renderEvent(event: AgentEvent): JSX.Element` 的返回类型标注沿用了 React 18 时代的老写法——**React 19 的类型体系已移除全局 `JSX` 命名空间**。本地实测（TypeScript 严格模式 + @types/react 19.3.0，`jsx: react-jsx`）：`JSX.Element` 直接编译报 `error TS2503: Cannot find namespace 'JSX'`，须改写为 `React.JSX.Element`（或省略返回类型标注交给推断）。在 React 19 工程里照抄这一行会编译不过。
 
 ### 4.3 React 19 要点
 
@@ -555,5 +664,15 @@ sequenceDiagram
 3. 为什么修改 `useRef` 返回对象的 `.current` 不触发重渲染？哪些数据必须走 state 而不能塞进 ref？
 4. `React.memo`、`useMemo`、`useCallback` 各自缓存的是什么？memo 了子组件它仍全量重渲染，最常见的原因是什么？
 5. `messages.push(msg)` 之后 UI 不更新，根因是什么？正确的更新写法是什么？
+
+## 11. 学完本篇的下钻地图
+
+本篇是 React 地基。往下走有三条路，按学习序排列——学完本篇后主线顺序是先 01 再 02，03 按需插队：
+
+| 下钻篇 | 一句话 | 什么时候去 |
+|--------|--------|-----------|
+| [教程 10-React前端与AgenticUI/01-React状态管理] | state 长出组件边界之后的世界：Context、Zustand、TanStack Query 与 Agent 前端的三层状态模型——本篇 useState 管不了的，都在那篇 | 感觉 useState + props 开始不够用、props 越传越深、或想预建 Agent 控制台的状态架构时 |
+| [教程 10-React前端与AgenticUI/02-React与SSE流式UI] | 把本篇的 useEffect + 自定义 Hook 接到真实 SSE 流上：fetch + ReadableStream、断线重连、token 批量缓冲——§3.2/§3.6 遗留的连接管理问题在那篇收口 | 要让页面真的流式打字、对接后端 SSE 端点时 |
+| [教程 10-React前端与AgenticUI/03-Agentic-UI设计] | 组件与状态之上的设计契约：思考块、工具卡片、审批卡、生成式 UI——Agentic UI 长什么样、为什么 | 事件协议定稿前后、开始设计前端组件树与交互形态时 |
 
 **下一篇**：[01-React状态管理.md](01-React状态管理.md) — 组件本地状态之外的世界：Context、Zustand、TanStack Query，以及 Agent 前端的三层状态模型。

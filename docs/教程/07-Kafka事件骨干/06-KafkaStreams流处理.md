@@ -57,7 +57,7 @@ graph TB
 
 - **KStream**：每条记录都是**追加的事实**（"发生了 X"）。会话事件、工具调用记录天然是 KStream。
 - **KTable**：记录是 **upsert**（"现在状态是 Y"）；key 相同即覆盖。压实主题读进来就是 KTable。
-- **对偶性**：聚合 KStream 得 KTable；KTable 的变更日志 toStream 又回到 KStream——同一数据的两种视图。**会话快照主题（compact）读为 KTable，就是全平台实时会话状态表**（[教程 07-Kafka事件骨干/04-日志存储与高可用复制] §2] 的设计在此闭环）。
+- **对偶性**：聚合 KStream 得 KTable；KTable 的变更日志 toStream 又回到 KStream——同一数据的两种视图。**会话快照主题（compact）读为 KTable，就是全平台实时会话状态表**（[教程 07-Kafka事件骨干/04-日志存储与高可用复制 §2] 的设计在此闭环）。
 - **GlobalKTable**：不做 co-partitioning、每个实例持有全量副本——专用于**点查式连接**（如事件流 join 租户配置表：`sessionId → 租户限流规则`），代价是每实例全量存储与广播流量。
 
 ## 3. 任务、状态与弹性
@@ -87,9 +87,9 @@ graph TB
 
 三条结构性规则：
 
-1. **任务数 = 输入主题分区数**（同组任务分给不同实例）——Streams 的并行度还是分区数，扩容上限依旧受分区数约束（[教程 07-Kafka事件骨干/02-消费者与消费组] §2] 同一逻辑）。
+1. **任务数 = 输入主题分区数**（同组任务分给不同实例）——Streams 的并行度还是分区数，扩容上限依旧受分区数约束（[教程 07-Kafka事件骨干/02-消费者与消费组 §2] 同一逻辑）。
 2. **状态是本地的**：聚合/连接中间状态存本地 RocksDB，**每次状态变更同时写 changelog 主题**（自动创建、压实）。实例崩溃 → 任务迁移 → 新实例**回放 changelog 重建 RocksDB**——恢复时间与状态量成正比。`num.standby.replicas=1` 让备用实例预热状态，故障切换从"分钟级重放"降到"秒级接管"。
-3. **连接的 co-partitioning 铁律**：KStream-KTable join 要求两边**分区数相同且 key 同源**——不满足时 DSL 会自动产生**重分区主题**（intermediate topic，代价是一次额外写放大）。规划主题分区时就要为 join 做准备（[教程 07-Kafka事件骨干/05-性能调优与容量规划] §2]）。
+3. **连接的 co-partitioning 铁律**：KStream-KTable join 要求两边**分区数相同且 key 同源**——不满足时 DSL 会自动产生**重分区主题**（intermediate topic，代价是一次额外写放大）。规划主题分区时就要为 join 做准备（[教程 07-Kafka事件骨干/05-性能调优与容量规划 §2]）。
 
 ## 4. 窗口：有状态计算的时间边界
 
@@ -186,7 +186,7 @@ Streams 的状态不只为聚合服务——它可以是**查询接口背后的�
 
 ## 7. exactly_once_v2：流处理的 EOS
 
-`processing.guarantee=exactly_once_v2`（2.5+，v2 基于 KIP-447）：框架自动把"消费位移 + 状态 changelog 写入 + 输出消息"包进事务——崩溃恢复后状态与进度一致，**下游看不到重复输出**（机制即 [教程 07-Kafka事件骨干/03-投递语义与事务] §4] 的 consume-transform-produce，框架化）。代价：吞吐约降 10~30%（commit 间隔内缓存 + 事务开销）、`commit.interval.ms` 在 EOS 语义下默认 100ms~（有状态任务）——对成本聚合/异常检测这类场景通常值得；对无状态纯转发拓扑不必开。
+`processing.guarantee=exactly_once_v2`（2.5+，v2 基于 KIP-447）：框架自动把"消费位移 + 状态 changelog 写入 + 输出消息"包进事务——崩溃恢复后状态与进度一致，**下游看不到重复输出**（机制即 [教程 07-Kafka事件骨干/03-投递语义与事务 §4] 的 consume-transform-produce，框架化）。代价：吞吐约降 10~30%（commit 间隔内缓存 + 事务开销）、`commit.interval.ms` 在 EOS 语义下默认 100ms~（有状态任务）——对成本聚合/异常检测这类场景通常值得；对无状态纯转发拓扑不必开。
 
 > **实证状态**：`processing.guarantee`、`commit.interval.ms`、`num.standby.replicas`、`state.dir`、`max.task.idle.ms` 均为 kafka-streams 的 `StreamsConfig` 配置键——本地 Maven 仓库无 kafka-streams jar，**无法 javap 实证**，正文取值需引入依赖后复核。权威清单见 [Kafka 官方配置文档](https://kafka.apache.org/documentation/)。
 

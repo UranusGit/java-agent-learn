@@ -30,7 +30,7 @@
 | RECORD | 每条处理完 | 精细 at-least-once，单条代价高 |
 | BATCH（默认） | 每批 poll 处理完 | at-least-once，批量提交 |
 | TIME/COUNT/COUNT_TIME | 定时/定量 | 低提交延迟 |
-| MANUAL / MANUAL_IMMEDIATE | 代码里 `Acknowledgment.acknowledge()` | **Agent 服务推荐**：与业务结果显式对齐（[教程 07-Kafka事件骨干/02-消费者与消费组] §3]） |
+| MANUAL / MANUAL_IMMEDIATE | 代码里 `Acknowledgment.acknowledge()` | **Agent 服务推荐**：与业务结果显式对齐（[教程 07-Kafka事件骨干/02-消费者与消费组 §3]） |
 
 **规格参考（本地实证）**——这张表回答"AckMode 到底是哪个类型、TIME/COUNT 两档由什么参数驱动"；javap 自本地 spring-kafka 4.1.0：
 
@@ -172,11 +172,11 @@ public void project(AgentEvent event, ConsumerRecord<String, AgentEvent> rec) {
     var state = replayOrLoad(event.sessionId());
     snapshotStore.put(event.sessionId(), apply(state, event));
     kafkaTemplate.send("agent.session.snapshots", event.sessionId(), state);
-    // 位移提交由容器在事务内完成——输出与进度原子化（[教程 07-Kafka事件骨干/03-投递语义与事务] §4]）
+    // 位移提交由容器在事务内完成——输出与进度原子化（[教程 07-Kafka事件骨干/03-投递语义与事务 §4]）
 }
 ```
 
-注意边界：事务只保证 Kafka 内原子；`snapshotStore` 若是外部 DB，事务包不住它——**DB + Kafka 双写仍走 Outbox**（[教程 07-Kafka事件骨干/03-投递语义与事务] §6]），事务版投影适合"纯 Kafka 输入→纯 Kafka 输出"的管道。
+注意边界：事务只保证 Kafka 内原子；`snapshotStore` 若是外部 DB，事务包不住它——**DB + Kafka 双写仍走 Outbox**（[教程 07-Kafka事件骨干/03-投递语义与事务 §6]），事务版投影适合"纯 Kafka 输入→纯 Kafka 输出"的管道。
 
 **规格参考（事务装配点，本地实证）**——这张表回答"yaml 键落在哪个类、`@Transactional` 的 qualifier 指向谁"；javap + sources 自 spring-boot-kafka 4.1.0 / spring-kafka 4.1.0：
 
@@ -229,7 +229,7 @@ auditFlux.subscribe(rec ->
 
 1. **客户端指标**：spring-kafka 的 `MicrometerProducerListener` / `MicrometerConsumerListener` 把 kafka-clients JMX 指标桥进 Micrometer——`records-lag-max` 等指标与应用指标同面板。
 2. **Observation API**：`KafkaTemplate` 与监听容器开启 observation 后，send/ consume 产生 Span，**trace 上下文经 `DefaultKafkaHeaderMapper` 写入消息 headers（W3C traceparent）**——消费端取出继续父 Span，LLM 调用 → 事件发布 → 下游投影的链路在一个 Trace 里闭环（这正是 [教程 11-企业级架构主干/03-全链路可观测性] gen_ai 语义约定在事件链上的延伸）。
-3. **业务语义指标**：DLT 速率、重试耗尽率、每主题 lag 换算的"审计落后分钟数"——第三层 SLO 指标（[教程 07-Kafka事件骨干/08-运维监控与安全] §3]）。
+3. **业务语义指标**：DLT 速率、重试耗尽率、每主题 lag 换算的"审计落后分钟数"——第三层 SLO 指标（[教程 07-Kafka事件骨干/08-运维监控与安全 §3]）。
 
 **规格参考（观测装配点，本地实证）**——这张表回答"三件事各自挂在哪个类、哪个配置键上"；javap 自 spring-kafka 4.1.0 / spring-boot-kafka 4.1.0：
 
@@ -328,7 +328,7 @@ sequenceDiagram
 
 ## 8. 常见误区与反模式
 
-1. **监听器里同步调 LLM/DB 且无 subscribeOn/虚拟线程**——[教程 07-Kafka事件骨干/02-消费者与消费组] §6] 的踢组事故在 Spring 里的形态。
+1. **监听器里同步调 LLM/DB 且无 subscribeOn/虚拟线程**——[教程 07-Kafka事件骨干/02-消费者与消费组 §6] 的踢组事故在 Spring 里的形态。
 2. **DefaultErrorHandler 默认配置直接上生产**——反序列化错误无限重试卡死分区；`addNotRetryableExceptions` 是必答题。
 3. **DLT 只建不用**——DLT 堆积无告警、无人工处置流程，等于把错误埋进第 11 层地下室；DLT 速率是第一层业务告警。
 4. **@Transactional(Kafka) 里混外部 DB 写入**——事务边界骗不了物理世界（§3 边界）。

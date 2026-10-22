@@ -156,7 +156,7 @@ python benchmarks/benchmark_serving.py \
   --num-prompts 500 --request-rate 20   # 逐步加压，找到 P99 TTFT 拐点
 ```
 
-纪律：**用自己分布的 payload**（输入/输出长度、前缀共享率——Agent 工具 Schema 的前缀共享是真实收益）；记录 (参数集, 显存水位, 实测吞吐, P99 TTFT/TPOT) 对照表——容量规划的证据是这张表（[教程 07-Kafka事件骨干/05-性能调优与容量规划] §6] 同款方法论）；变更一个参数跑一轮。
+纪律：**用自己分布的 payload**（输入/输出长度、前缀共享率——Agent 工具 Schema 的前缀共享是真实收益）；记录 (参数集, 显存水位, 实测吞吐, P99 TTFT/TPOT) 对照表——容量规划的证据是这张表（[教程 07-Kafka事件骨干/05-性能调优与容量规划 §6] 同款方法论）；变更一个参数跑一轮。
 
 ## 6. Spring AI 侧的配合
 

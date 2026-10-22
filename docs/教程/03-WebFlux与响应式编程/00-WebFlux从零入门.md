@@ -303,6 +303,8 @@ class WebClientConfig {
 }
 ```
 
+> ★ 一致性核对（实证来源）：上面代码块里的 `"Bearer ${DEEPSEEK_API_KEY}"` **照抄会 401**——Java 字符串字面量里的 `${...}` 不会被 Spring 解析：占位符解析的唯一入口是 `PropertyResolver.resolvePlaceholders(String)`（spring-core 7.0.8 javap 实证），只作用于配置文件取值与 `@Value` 注入路径，对已经构造好的 String 对象无能为力。运行期真正发出的请求头就是字面量 `Bearer ${DEEPSEEK_API_KEY}`。落地写法：`@Value("${DEEPSEEK_API_KEY}") String apiKey` 注入字段后拼接，或 `System.getenv("DEEPSEEK_API_KEY")` 读取环境变量再拼。
+
 典型调用：
 
 ```java
@@ -509,6 +511,8 @@ Mono<String> good() {
 | `subscribeOn(Scheduler)` | 另有 `(Scheduler, boolean requestOnSeparateThread)` | **源头发射线程**——放链条任意位置效果相同，出现多次时最靠近源头者生效 |
 | `publishOn(Scheduler)` | 另有 `(Scheduler, int prefetch)` | **它之后所有操作符**的执行线程；`prefetch` 控制下游向上游预取量（默认 256） |
 
+> ★ 一致性核对（实证来源）：上表"另有"的两个重载**只在 Flux 上存在**——reactor-core 3.8.6 里 `Mono` 只有单参 `publishOn(Scheduler)` / `subscribeOn(Scheduler)`（javap 实证仅此一个重载，sources jar 第 4033 / 4605 行核对一致）；给 Mono 写 `subscribeOn(scheduler, true)` 直接编译不过。两参重载的语义描述本身正确，但仅适用于 Flux。
+
 调度器工厂速查（`reactor.core.scheduler.Schedulers` 静态方法）：`parallel()`（CPU 核数条，纯计算）、`boundedElastic()`（上限 10 × CPU 核数、队列 100k，**阻塞隔离专用**；实测常量 `DEFAULT_BOUNDED_ELASTIC_SIZE/QUEUESIZE`，默认平台线程，虚拟线程需系统属性显式开）、`single()`（单线程串行）、`immediate()`（不切线程）、`fromExecutorService(ExecutorService)`（包装自建池）。
 
 想深入了解调度器与背压？→ [教程 03-WebFlux与响应式编程/02-背压与流量控制 §2]。
@@ -518,6 +522,134 @@ Mono<String> good() {
 
 ## 8. 常见新手陷阱
 
+三个坑值得单独开一节讲透——它们险就险在"以为自己懂了"。每个坑都配有**可复现实验**（本机 /tmp 单文件程序，reactor-core 3.8.6 实跑，输出原文照录），你完全可以把代码抄进任意 main 方法里亲手引爆一次。
+
+### 8.1 坑一：阻塞调用混进管道——它不报错，它只会"慢死"
+
+**症状**：服务"活着但越来越慢"，所有接口延迟一起上涨，日志里**一条报错都没有**，CPU 占用还很低——线程既不多也不忙，就是在干等。
+
+**为什么**：JDBC、`RestTemplate`、`Files.readAllBytes` 这类阻塞调用，卡住的是**少数几条 EventLoop**。阻塞的本质是"这条线程在 `socketRead` 上睡着了"，而 Reactor 对"普通阻塞调用"**没有任何探测手段**——它只认识 Publisher 信号，看不见你线程里的 sleep。对比坑三里显式 `block()` 的部分场景好歹会 fail-fast 抛错，混进管道的 JDBC **连错都不抛**，是最危险的一种。
+
+**第一动作**：`jstack <pid>` 看那几条 `reactor-http-nio-*` 线程的栈——如果全停在同一个驱动的 `socketRead0` 上，实锤。修复套路：阻塞段包 `Mono.fromCallable(...)` + `.subscribeOn(Schedulers.boundedElastic())`（§7 铁律 1 的正确示例），或换响应式客户端。
+
+**怎么自己验证**（/tmp 实测：`Schedulers.newSingle` 起一条线程模拟 1 条 EventLoop，实验类 `Lab3Starve` 的核心片段）：
+
+```java
+static void log(String s) {   // 完整文件 = 类壳 + main + 本方法
+    System.out.println(java.time.LocalTime.now() + " [" + Thread.currentThread().getName() + "] " + s);
+}
+var loop = Schedulers.newSingle("reactor-http-nio");
+
+Mono.just("订单数据")                       // 请求A：管道里藏了 2 秒"JDBC"
+    .map(x -> {
+        log("请求A进入 map：假装调 JDBC（Thread.sleep 2000）");
+        try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
+        return x + "-已处理";
+    })
+    .subscribeOn(loop)
+    .subscribe(r -> log("请求A响应: " + r));
+
+Mono.just("快数据")                         // 请求B：100ms 后才到的 1ms 快接口
+    .map(x -> x + "-ok").subscribeOn(loop)
+    .delaySubscription(java.time.Duration.ofMillis(100))
+    .subscribe(r -> log("请求B响应: " + r));
+```
+
+/tmp 实测输出原文：
+
+```
+22:08:23.233193 [reactor-http-nio-1] 请求A进入 map：假装调 JDBC（Thread.sleep 2000）
+22:08:25.250178 [reactor-http-nio-1] 请求A响应: 订单数据-已处理
+22:08:25.250986 [reactor-http-nio-1] 请求B响应: 快数据-ok
+```
+
+100ms 后就该回来的请求 B，等到第 2018ms 才执行——被请求 A 白白卡了约 2 秒，全程零报错。真实服务里，同一条 EventLoop 上的**所有**请求（包括健康检查）一起遭殃。
+
+顺带校准一个数字：EventLoop 到底有几条？Reactor Netty 默认 **max(CPU 核数, 4)** 条（reactor-netty-core 1.3.6 的 `LoopResources` 类初始化字节码：`Math.max(availableProcessors(), 4)`，系统属性 `reactor.netty.ioWorkerCount` 可覆盖）——不是"核数×2"，也不是固定 8 条。
+
+「EventLoop 与阻塞的完整防御体系？→ [教程 03-WebFlux与响应式编程/06-线程模型与调度器 §5]」
+
+### 8.2 坑二：把 Mono/Flux 当"构造即执行"
+
+**症状**有两种：①「我 return 了 Mono，接口怎么白屏了？！」——管道没人订阅，什么都不会发生；②「这个接口怎么调了三次数据库？！」——同一根配方被订阅了三次，副作用跑了三遍。
+
+**为什么**：回到 §2.3 的心智模型——Mono/Flux 是"配方"不是"菜"：组装只是把步骤写下来，**订阅才开火**；而且冷流**每个订阅者各炒一盘**。
+
+**怎么自己验证**（/tmp 实测，实验类 `Lab1Cold` 核心片段）：
+
+```java
+System.out.println("[1] 组装开始");
+Mono<String> recipe = Mono.fromSupplier(() -> {
+    System.out.println("    >>> 昂贵调用真的执行了（当前线程: " + Thread.currentThread().getName() + "）");
+    return "data";
+});
+System.out.println("[2] 组装完成——注意：上面还没有任何'昂贵调用'输出");
+recipe.subscribe(v -> System.out.println("[4] 订阅1收到: " + v));
+recipe.subscribe(v -> System.out.println("[6] 订阅2收到: " + v));
+```
+
+/tmp 实测输出原文：
+
+```
+[1] 组装开始
+[2] 组装完成——注意：上面还没有任何'昂贵调用'输出
+[3] 第一次订阅
+    >>> 昂贵调用真的执行了（当前线程: main）
+[4] 订阅1收到: data
+[5] 第二次订阅同一个 Mono
+    >>> 昂贵调用真的执行了（当前线程: main）
+[6] 订阅2收到: data
+[7] 结束——昂贵调用共执行了 2 次（每个订阅者各一次）
+```
+
+对照组：把 `fromSupplier` 换成 `Mono.just(capture())`，`capture()` 的打印在"组装对照"标记行**之前**就出现了——`just` 的参数在组装那一行就求值（§2 API 表的"组装期立即捕获值"）。想让"写了调用但不立即执行"，用 `fromSupplier`/`fromCallable`，别写 `just(昂贵调用())`。
+
+**第一动作**：报"接口白屏"先查有没有手动 `subscribe` 或漏 return；报"副作用跑多遍"先查同一根链是否被多处订阅。深入实验 → [教程 04-Reactor响应式实操/09-冷热流与多订阅者 §3]
+
+### 8.3 坑三：Controller 里手动 block()/subscribe()
+
+**症状**：想在 Controller 里"先把 Mono 拿到手再返回"，写了 `someMono.block()`——以为 Reactor 会像教官一样当场骂你，结果**一半情况安静通过，一半情况抛 IllegalStateException**，全看运气。
+
+**为什么**：`block()` 的 fail-fast 检查**只长在通用路径上**。reactor-core 3.8.6 里几个"值已经在手"的 Mono 实现类**重写了 block()，走短路，不做任何检查**（javap 反编译字节码）：
+
+| 你写的 | block() 实际执行（javap -c 字节码） | 在 EventLoop 线程上调用 |
+|---|---|---|
+| `Mono.just(x).block()` | `return value;`（值组装时就抓好了） | **静默成功** |
+| `Mono.fromCallable(c).block()` | `callable.call();`（当场把 c 跑了） | **静默执行阻塞代码** |
+| `Mono.fromSupplier(s).block()` | `supplier.get();` | **静默执行** |
+| `Mono.delay(...)`/`create(...)`/`defer(...)` 等 `.block()` | 通用路径 → 检查线程名单 | **抛 IllegalStateException** |
+
+通用路径的检查（javap -c：`BlockingSingleSubscriber.blockingGet()` 的第一条指令）是"当前线程是否在非阻塞名单"——名单 = 实现 `reactor.core.scheduler.NonBlocking` 标记接口的线程。`parallel-*` 是（reactor-core 的 `ReactorThreadFactory$NonBlockingThread`）；**WebFlux 的 `reactor-http-nio-*` 也是**（reactor-netty-core 1.3.6 的 `DefaultLoopResources$EventLoop extends FastThreadLocalThread implements NonBlocking`，javap 实证）。命中即抛：
+
+```
+IllegalStateException: block()/blockFirst()/blockLast() are blocking,
+which is not supported in thread parallel-1
+```
+
+/tmp 实测（在同为名单成员的 `parallel-1` 上，三次运行摘录，reactor-core 3.8.6）：
+
+```
+Mono.just().block() on parallel-1 => 返回 ok（未抛错）
+Mono.fromCallable().block() => 返回 ok（未抛错）
+Mono.fromSupplier().block() => 返回 ok（未抛错）
+Flux.just().blockFirst() on parallel-1 => 抛 IllegalStateException: block()/blockFirst()/blockLast() are blocking, which is not supported in thread parallel-1
+Mono.delay(10ms).block() => 抛 IllegalStateException: block()/blockFirst()/blockLast() are blocking, which is not supported in thread parallel-1
+```
+
+结论：**别指望 block() 替你把关**——`Mono.fromCallable(...).block()` 甚至直接把阻塞代码跑在 EventLoop 上且无任何提示。Controller 里 return 管道是唯一正道；手动 `subscribe()` 同罪，而且更隐蔽（/tmp 实测，实验类 `Lab4Detach`）：
+
+```
+== 模拟 controller 方法：手写 subscribe() 把'配方'订阅掉了 ==
+[main] 野订阅收到数据: LLM 的完整回答（但它没接进 HTTP 响应链）
+[main] controller 方法已返回——HTTP 响应此刻已经把空结果发给客户端
+```
+
+数据被"野订阅"消费了，而框架拿到的方法返回值里什么都没有——客户端收到空响应，数据进了黑洞。
+
+**一问自查**：`Mono.fromCallable(() -> jdbcQuery()).block()` 写在 Controller 里会抛错吗？（答案：不会——`fromCallable` 属于坑三短路表的"静默执行"行，这段阻塞查询会直接跑在 EventLoop 上且无任何提示，与 `Mono.delay().block()` 的当场抛错形成对照。）
+
+把三个坑收拢，加上其余高频陷阱，就是下面这张速查表：
+
 | 陷阱 | 现象 | 修复 |
 |---|---|---|
 | 方法返回 Mono 却忘了 return 管道，中间手动 subscribe | "数据没到接口就先打了日志" | 全链路只用 return，删除 subscribe |
@@ -526,6 +658,7 @@ Mono<String> good() {
 | 阻塞库直接用（JDBC/RestTemplate） | 压测 QPS 极低 | `boundedElastic` 隔离或换响应式客户端 |
 | 以为 WebFlux = 更快 | CPU 密集场景反而更慢 | WebFlux 优化的是 I/O 等待，不是计算 |
 
+> ★ 一致性核对（实证来源）：表中"在 `map` 里调 `block()`"一行的"启动直接抛 blockHound/IllegalStateException"口径要收窄——抛不抛取决于 block() 的宿主 Mono 走哪条路径（见坑三的短路表），`Mono.just/fromCallable/fromSupplier` 的 block() **不抛**；且该错发生在**请求期**而非"启动"。BlockHound 是独立工具（字节码插桩，抓一切阻塞调用，含管道任意位置），与 Reactor 自带的 `blockingGet` 名单检查是两回事——前者能补上后者抓不到的坑一与坑三短路场景。
 
 ## 9. 总结
 
@@ -546,3 +679,20 @@ Mono<String> good() {
 3. 管道里必须调一个阻塞的 JDBC 查询：正确写法是哪两个操作符的组合？直接写在 `map` 里会发生什么？
 4. `subscribeOn` 与 `publishOn` 各管链条上哪一段的线程？一条链同时出现时谁说了算？
 5. SSE 流式中途 LLM 报错，为什么 `@ExceptionHandler` 收不回已推送的内容？正确做法是什么？
+
+
+## 11. 学完本篇的下钻地图
+
+按你现在最疼的问题跳篇，每条一句话：
+
+| 你卡在 | 去哪 |
+|---|---|
+| "订阅前/订阅后到底发生了什么"还没吃透 | [教程 04-Reactor响应式实操/01-创建与惰性求值]——JUnit 绿三角逐个跑惰性求值实验 |
+| 操作符记不全（flatMap 三兄弟、过滤、组合） | [教程 03-WebFlux与响应式编程/01-Reactor核心 §2/§3] 操作符全集 + [教程 04-Reactor响应式实操/02-变换与flatMap三兄弟] 实操 |
+| LLM 吐 token 太快客户端消化不了、取消请求该不该传播到上游 | [教程 03-WebFlux与响应式编程/02-背压与流量控制 §2/§3] 拉取模型与四种背压策略 |
+| 想主动往流里塞数据（进度推送、多页面共享同一次 LLM 输出） | [教程 03-WebFlux与响应式编程/03-Sinks详解 §4/§7] |
+| EventLoop 轮转细节、boundedElastic 池参数怎么配 | [教程 03-WebFlux与响应式编程/06-线程模型与调度器 §1/§2] |
+| SSE 断线重连、Last-Event-ID 续传 | [教程 05-SpringAI核心机制/08-SSE流式通信 §7]；跨页面/跨会话的连接管理是另一个量级 → [教程 11-企业级架构主干/05-多页面流式响应与会话管理 §3] |
+| 还没看"WebFlux 还是 MVC"的选型账 | [教程 03-WebFlux与响应式编程/04-WebFlux-vs-MVC]——全篇独立成章，随时可跳 |
+
+跳之前先把 §10 的五道自测过一遍——答案全在正文里，答不上来说明该回头了。

@@ -1,6 +1,6 @@
 # 观测测试与跨服务传播：TestObservationRegistry 与 trace 透传
 
-> **定位**：两个收尾进阶主题。① **观测代码自己怎么测**——Handler/Convention 也是代码，也要单测；用 `micrometer-observation-test` 的 `TestObservationRegistry` 断言 span 名/标签/顺序（实证：1.17.0 jar 含 `TestObservationRegistry`/`TestObservationRegistryAssert`）。② **trace 怎么跨服务传播**——巡检 Agent 迟早拆成 Agent 服务 + 工具服务 + 检索服务（[教程 05-SpringAI核心机制/04-Agent状态管理]），一条 trace 要穿过 HTTP 边界，靠的是 W3C `traceparent` 头。
+> **定位**：两个收尾进阶主题。① **观测代码自己怎么测**——Handler/Convention 也是代码，也要单测；用 `micrometer-observation-test` 的 `TestObservationRegistry` 断言 span 名/标签/顺序（实证状态见 10.2 注——test jar 本地未下载，断言 API 按官方 TCK 文档口径）。② **trace 怎么跨服务传播**——巡检 Agent 迟早拆成 Agent 服务 + 工具服务 + 检索服务（[教程 05-SpringAI核心机制/04-Agent状态管理]），一条 trace 要穿过 HTTP 边界，靠的是 W3C `traceparent` 头。
 >
 > **前置阅读**：[教程 00-Agent基础与核心/02-ChatClient与对话模型]、[教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]（trace 贯穿与 Hooks 桥接——10.3/10.4 跨服务传播的前置）。
 
@@ -89,9 +89,9 @@ class ToolObservationTest {
 
 （04 关的 `shift` 班次标签在 ChatModel 观测上、依赖观测发生时刻，单测里构造 `ChatModelObservationContext` 需要 Prompt 与 AiOperationMetadata，成本高于收益——它由 11 关的集成测试覆盖：跑一次 `/chat` 后断言时间线事件的 shift 值合法。）
 
-> 断言 API 以本地 `micrometer-observation-test` 1.17.0 jar 实证为准（`hasObservationWithNameEqualTo`/`hasLowCardinalityKeyValue` 等在 `TestObservationRegistryAssert` 及其内部类上）；Builder 细节（`ToolDefinition.builder()` 的参数集）写码时 javap 复核一次——测试代码同样守铁律 0。
+> **实证状态（铁律 0 如实补记）**：本节断言 API（`TestObservationRegistry`/`TestObservationRegistryAssert` 的 `hasObservationWithNameEqualTo`/`hasLowCardinalityKeyValue` 等）按 **官方 TCK 文档**口径整理——`micrometer-observation-test` jar **本地未下载**（主 jar `micrometer-observation` 1.17.0 经 jar tf 实证不含 `io.micrometer.observation.tck` 包），本文早先「1.17.0 jar javap 实证」的声明不成立、已修订：**引入 test 依赖后、写码前先 javap 复核一遍签名**（Builder 细节如 `ToolDefinition.builder()` 的参数集同理，测试代码同样守铁律 0）。spring-ai 侧的 `ToolCallingObservationContext`/`DefaultToolCallingObservationConvention` 不受影响——仍以本地 2.0.0 jar 实证为准（见下方夹具表）。
 
-**TestObservationRegistry 与断言链规格**——这张表回答：10.2 测试代码里每个 API 的真实签名、返回值和断言链怎么接（1.17.0 jar javap 实证；`io.micrometer.observation.tck` 包）：
+**TestObservationRegistry 与断言链规格**——这张表回答：10.2 测试代码里每个 API 的真实签名、返回值和断言链怎么接（官方 TCK 文档口径，实证状态见上注；`io.micrometer.observation.tck` 包）：
 
 | API | 完整签名 | 返回值 / 语义 |
 |---|---|---|
@@ -180,7 +180,7 @@ class ToolObservationTest {
 
 | 核心概念 | 一句话要点 |
 |---|---|
-| TestObservationRegistry | 内存版 Registry 测试替身 + TestObservationRegistryAssert 断言链（1.17.0 jar 实证） |
+| TestObservationRegistry | 内存版 Registry 测试替身 + TestObservationRegistryAssert 断言链（官方 TCK 文档口径，见 10.2 实证状态注） |
 | 观测契约测试 | 事件顺序/标签当契约固化：重构观测管线时测试先红、先改 |
 | 静默失效 | Handler 异常被 Registry 吞掉——观测 bug 不报错，只能靠测试拦截 |
 | traceparent | W3C Trace Context 头 00-{traceId}-{spanId}-01，跨 HTTP 边界的链路身份证 |

@@ -3,7 +3,7 @@
 > **定位**：多流合流的三种世界观——`merge`（**到货序**：谁先到发谁）、`concat`（**点名序**：全 A 后全 B）、`combineLatest`（**最新值配对**：任一源来新值就重算）。外加 `mergeSequential`（保序且不牺牲并发）与 `startWith`/`firstWithValue`。与 03 篇 zip 的"等齐配对"互为对照。概念原理见 [教程 03-WebFlux与响应式编程/01-Reactor核心] §3。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**；建议先读 [教程 04-Reactor响应式实操/03-组合上：zip家族与短路]。
 >
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证）+ Java 21；零外部依赖。
-> **demo 形态**：`src/test/java/test/test25/controller/Test04.java`，方法 `test01`-`test07`。
+> **demo 形态**：`src/test/java/test/test25/test/Test04.java`，方法 `test01`-`test07`。
 
 
 ## 1. 从零说起：合流前先回答"顺序归谁管"
@@ -33,8 +33,8 @@ zip 把 N 个 Mono 等齐配对，但生产里更多场景是**多值流合流**
 ## 2. 完整测试类
 
 ```java
-// src/test/java/test/test25/controller/Test04.java
-package test.test25.controller;
+// src/test/java/test/test25/test/Test04.java
+package test.test25.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;

@@ -3,7 +3,7 @@
 > **定位**：SSE 透传、计量窥探、手工造响应体——网关世界走到深处全是**字节**。`DataBuffer` 就是 Spring 响应式里的"带读写字节位的 byte[]"：`bodyToFlux(DataBuffer.class)` 的每个元素、`DataBufferFactory.wrap()` 的产物都是它。本篇立起指针模型（readPosition/writePosition）、窥探的正解（slice 而不是 read）、以及一个**版本差异重锤**：旧教材里满屏的 `duplicate()/retain()/release()` 在 Spring 7 的 `DataBuffer` 接口上**已不存在**（javap 全表实证）——照旧博客抄代码编译不过。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**、[教程 04-Reactor响应式实操/12-WebClient全谱：retrieve家族与exchangeToFlux]（伪上游 fixture 同款）。
 >
 > **API 口径**：spring-core **7.0.8**（`DataBuffer`/`DataBufferFactory`/`DataBufferUtils` 全表 javap 实证）+ spring-webflux 7.0.8 + reactor-core 3.8.6 + Java 21；零外部依赖。
-> **demo 形态**：`src/test/java/test/test25/controller/Test13.java`，方法 `test01`-`test07`。
+> **demo 形态**：`src/test/java/test/test25/test/Test13.java`，方法 `test01`-`test07`。
 
 
 ## 1. 从零说起：为什么网关绕不开 DataBuffer
@@ -39,8 +39,8 @@ Spring 7 的对应正解：窥探用 `slice`/`retainedSlice`/`toString(int,int,C
 ## 2. 完整测试类
 
 ```java
-// src/test/java/test/test25/controller/Test13.java
-package test.test25.controller;
+// src/test/java/test/test25/test/Test13.java
+package test.test25.test;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;

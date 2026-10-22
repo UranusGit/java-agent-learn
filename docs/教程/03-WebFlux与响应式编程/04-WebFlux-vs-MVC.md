@@ -45,6 +45,8 @@ graph TB
 | 编程模型 | 同步命令式 | 响应式（Mono/Flux） |
 | 学习曲线 | 低（所有人都会） | 高（响应式思维转变） |
 
+> ★ 一致性核对（实证来源）："默认 CPU 核数 x 2"不成立——reactor-netty-core 1.3.6 的 `LoopResources` 类初始化字节码实证：`DEFAULT_IO_WORKER_COUNT = Integer.parseInt(System.getProperty("reactor.netty.ioWorkerCount", String.valueOf(Math.max(availableProcessors(), 4))))`，即**默认 max(4, CPU 核数) 条** EventLoop，系统属性 `reactor.netty.ioWorkerCount` 可覆盖。表内其余行的量级对比（线程上限、内存/连接、编程模型）成立；MVC 侧"默认 200"为 Servlet 容器线程池经验值，容器配置键所在模块 `spring-boot-tomcat` 本机仓库未下载，引入后以 javap 核验为准。
+
 
 ## 2. 为什么 Spring AI 2.0 偏向 WebFlux
 
@@ -232,6 +234,37 @@ graph LR
 | 生态兼容 | 完美（所有阻塞库可用） | 需要响应式驱动 |
 | 内存效率 | 好（~几 KB/虚拟线程） | 极好（~几 KB/连接） |
 
+### 4.3 阻塞依赖盘点决策法：先数债，再选栈
+
+选型不该从"想不想用 WebFlux"出发，该从**依赖树里欠了多少阻塞债**出发。动手前用一条命令盘点：
+
+```bash
+mvn dependency:tree -Dscope=runtime | grep -iE "jdbc|jpa|hibernate|hikari|jedis|lettuce|postgres|mysql"
+```
+
+**识别清单**（命中越多，WebFlux 越不合适）：
+
+| 依赖树里出现 | 说明欠了什么债 | WebFlux 下的处境 |
+|---|---|---|
+| `spring-boot-starter-jdbc` / `com.zaxxer:HikariCP`（本机仓库 7.0.2 实证存在） | JDBC 阻塞数据层 | 每次查询卡一条线程，必须 `boundedElastic` 隔离（§3.3） |
+| JPA / Hibernate 系列（hibernate-*、jakarta.persistence 相关 jar） | 阻塞 ORM + 懒加载陷阱 | 同上；懒加载 N+1 在 EventLoop 上是隐形炸弹，压测都未必触发 |
+| `redis.clients:jedis`（本机仓库 7.4.1 实证存在） | 同步 Redis 客户端 | 换 `io.lettuce:lettuce-core`（本机仓库 7.5.2.RELEASE 实证存在，响应式 API 齐备） |
+| `org.postgresql:postgresql` 等 JDBC 驱动（本机仓库 42.7.13 实证存在） | JDBC 协议本身是阻塞的 | 只有 R2DBC 驱动能根治，驱动迁移单独立项（§5.3） |
+| 遗留同步 SDK（供应商短信/风控/OCR 老客户端） | 深埋在 service 里的阻塞调用 | 最难缠——编译期看不出来，只能 BlockHound 或压测暴露 |
+
+盘点结果分三档：
+- **零命中**（全响应式驱动）：WebFlux 红利全额兑现；
+- **零星命中**（一两个边界阻塞点）：WebFlux + `boundedElastic` 隔离可行，但"哪些调用必须包"要写进团队规范；
+- **大面积命中**（数据层 + 多个遗留 SDK）：选 MVC——半阻塞的 WebFlux 比纯 MVC 更危险（§1.3 与 §9 结论 4 的落地判据）。
+
+### 4.4 两个迷思的正面拆解
+
+**迷思一：「性能不够才上 WebFlux」。** 反着说才对：WebFlux 优化的不是单请求性能（一次 LLM 调用该 20s 还是 20s），而是**等 I/O 时的资源占用方式**——把"一条线程原地睡着"换成"注册回调后去服务别人"。所以选型的第一问不是"现在 QPS 多少"，而是"**每个请求要挂住一个执行单元等多久、挂住了还要不要流式输出**"。挂 20 秒等 LLM 一次性返回：虚拟线程（§4.2）就够；挂 20 秒还要 token-by-token 推流且并发上万：WebFlux 的管道语义（`Flux` 直出 SSE，§5.2）才真正不可替代。拿"性能不够"当理由选 WebFlux，多半会在阻塞依赖（§4.3）上摔得更疼。
+
+**迷思二：「团队不懂响应式只是培训问题」。** 认知成本是一等考量，不是可以靠一周培训抹平的杂项：错误传播链、装配期 vs 订阅期、背压、调度器、栈跟踪调试（§3.2）——每一项都是 MVC 团队从未建立过的心智，且**面试市场上 MVC 画像的候选人也远多于响应式画像**。务实判据：团队零响应式经验且没有预留学习预算 → 虚拟线程路线（§4.1 决策树）；有一两个种子选手 + 全新项目 + 流式是核心场景 → WebFlux，并用 §4.3 的盘点结果把阻塞面控制到零。一句话：虚拟线程买"能跑"，WebFlux 买"流式语义 + 全链路非阻塞"——为后者付学费之前，先确认你真用得上后者。
+
+**一问自查**：你的项目依赖树里若扫出了 HikariCP 和 jedis，按 §4.3 的三档该落哪档、第一动作是什么？
+
 
 ## 5. 混合架构：最务实的选择
 
@@ -300,6 +333,32 @@ public class HybridController {
 }
 ```
 
+### 5.3 演进路径：渐进迁移的顺序，与"干脆不迁"的判据
+
+存量 MVC 系统向 WebFlux 演进，正确顺序是**边界先行、按端点逐个迁、数据层最后**：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    START["MVC 存量应用"] --> Q0{"存在不迁就活不下去的端点？<br/>（SSE 流式 + 万级长连接）"}
+    Q0 -->|"否"| STAY["不迁：维持 MVC + 虚拟线程<br/>只在依赖树里防新增阻塞债"]
+    Q0 -->|"是"| B1["第 1 步：边界先行<br/>RestTemplate 换 WebClient<br/>超时与重试口径先就位"]
+    B1 --> B2["第 2 步：迁 SSE 端点<br/>收益最大，一次迁完一个 Controller"]
+    B2 --> B3["第 3 步：迁聚合端点<br/>Mono.zip 并行拉下游"]
+    B3 --> B4["第 4 步：普通 CRUD 最后迁<br/>或永不迁移"]
+    B4 --> DATA["数据层 JDBC→R2DBC 单独立项<br/>最大风险点，不混进功能迭代"]
+    style STAY fill:#bbdefb
+    style B2 fill:#c8e6c9
+    style DATA fill:#ffcdd2
+```
+
+三条纪律：
+- **按端点迁，不按层迁**：一次迁一个 Controller，它的下游 service 临时用 `fromCallable + boundedElastic` 包住也能跑（§3.3 的写法）；一个端点稳定再迁下一个，混同期靠 §5.1 的共存配置活着。
+- **每迁一个端点，压测基线过一遍再迁下一个**（基线维度见 §6.1）——P99 与内存没有回退才继续。
+- **「干脆不迁」的判据**（满足任一即停）：全部端点短平快（个位数毫秒）且并发可控；团队响应式经验为零且没有流式需求；MVC + 虚拟线程的账面已经达标（§4.2 对比表）。已有稳定系统做整体迁移是重写税（§8），混合架构下"新增端点用 WebFlux"就是全部动作。
+
+**一问自查**：迁移第 1 步为什么是换 WebClient 而不是改 Controller？（提示：Controller 返回 Mono/Flux 之前，管道里得先有非阻塞的下游可调。）
+
 
 ## 6. 性能基准参考
 
@@ -313,6 +372,39 @@ public class HybridController {
 | WebFlux + 响应式全链路 | 8 Event Loop | ~150 MB | 15.0s | 稳定 |
 
 **结论**：虚拟线程大幅缩小了 MVC 与 WebFlux 的差距。如果团队对响应式编程不熟悉，**MVC + 虚拟线程** 是 Java 21 时代的务实选择。
+
+### 6.1 量化账的测量维度：别抄数字，抄维度
+
+上表的数字只能当量级直觉——**任何文章的压测数字都不能直接抄进你的决策**：机器核数、下游延迟、代码形态不同，数字全部作废。正确做法是在自己的环境里量出这五个维度：
+
+| 维度 | 测什么 | 指标出口（id 均经本机 jar 常量池实证） |
+|------|--------|----------------------------------------|
+| 线程占用 | 池忙闲、总线程数、EventLoop 积压 | MVC：`tomcat.threads.busy` / `tomcat.threads.current` / `tomcat.threads.config.max`；WebFlux：`jvm.threads.live` + `reactor.netty.eventloop.pending.tasks`（micrometer 1.17.0 `TomcatMetrics`/`JvmThreadMetrics`、reactor-netty 1.3.6 `Metrics` 实证），走 `/actuator/metrics/<id>` |
+| 吞吐 | 固定压力下每秒成功请求数 | `http.server.requests` 计数（spring-web 7.0.8 `DefaultServerRequestObservationConvention` 实证） |
+| 延迟 | **按端点**的 P50/P95/P99 | `http.server.requests` 按 uri/status tag 拆分 + percentile histogram |
+| 内存 | 堆 + 线程栈换算 | 平台线程栈 ≈ 线程数 × 1MB；虚拟线程与 EventLoop 连接是 KB 量级（§1.2 表的内存行就是这笔账） |
+| 错误率 | 5xx、超时、连接拒绝占比 | 压测端统计 + `http.server.requests` 的 status tag |
+
+压测三纪律：**固定吞吐压**（wrk2 式恒定速率发压——"等上一个响应回来再发下一个"的压法会把慢请求藏起来，即"协同遗漏"，P99 全是假的）；**单变量**（换栈/换池/换客户端一次只动一处）；**每轮记五维快照**（迁移时作为 §5.3 的放行闸门）。工具与方法细节 → [教程 03-WebFlux与响应式编程/07-WebFlux测试与性能调优 §8]
+
+### 6.2 生产事故形态反查：选错栈的三种现场
+
+**事故一｜MVC：一个慢下游劫持全部线程，所有接口 P99 集体尖刺**
+- 症状：平时 50ms 的 CRUD，某天起**所有**接口 P99 飙到秒级甚至超时，连不碰数据库的健康检查都开始排队；`tomcat.threads.busy` 顶死在 `tomcat.threads.config.max`。
+- 根因：一请求一线程模型里，某下游（LLM 网关/第三方服务）从 2s 恶化到 60s，线程池全部挂在那家 `socketRead` 上——本质是**线程池被劫持**，不是"性能不够"。
+- 第一动作：`jstack <pid>` 看 Tomcat 线程卡点，全部停在同一驱动的 `socketRead0` 即实锤；给该下游加**超时 + 舱壁隔离**（独立小线程池/Resilience4j Bulkhead，把沉船隔在单间里）；调大线程数只是止痛药——慢下游不变，只是把 OOM 推迟几小时。防复发体系 → [教程 11-企业级架构主干/11-容错与弹性设计 §4/§6]
+
+**事故二｜WebFlux：EventLoop 被堵，全局冻结**
+- 症状：服务"活着但什么都不回"——全部端点（含 health）超时，CPU 极低，**日志安静得可怕**（不是报错刷屏，是什么都不打）；重启后几分钟又冻住。
+- 根因：某个管道混入阻塞调用（JDBC/同步 Redis/大文件 IO），少数几条 EventLoop 全部卡死。与事故一的本质区别：MVC 是**线程池被劫持（队列在排）**，WebFlux 是**轮子本身停了**——线程数越少，冻结越"全域"。
+- 第一动作：`jstack` 直奔 `reactor-http-nio-*` 线程，全部停在同一段阻塞代码即实锤；测试环境挂 BlockHound 复现定位（坐标见 §3.3 的注记）；修复 = 阻塞段 `fromCallable + boundedElastic` 或换响应式客户端。防御体系 → [教程 03-WebFlux与响应式编程/06-线程模型与调度器 §5]
+
+**事故三｜双 starter 共存：WebFlux 特性静默退化**
+- 症状：Controller 明明返回 `Flux<String>` + `TEXT_EVENT_STREAM`，客户端却整块收到（不流式）；行为"像 MVC 但又有点怪"，怎么看代码都对不出来。
+- 根因：pom 里 `spring-boot-starter-web` 与 `webflux` 共存 → Boot 按 Servlet 容器启动（§5.1 已述，`WebApplicationType.deduce()` javap 实证存在），Flux 返回值走异步 Servlet 退化路径，流式行为依赖容器实现细节。
+- 第一动作：看启动日志**第一行**——`Tomcat started on port 8080` 即中招；显式 `spring.main.web-application-type=reactive`（枚举 SERVLET/REACTIVE/NONE）或删掉一个 starter，日志变 `Netty started` 后用 `curl -N` 验证 token 逐帧到达。
+
+**一问自查**：事故一和事故二都用 `jstack`，你看的线程名与判据有什么本质区别？
 
 
 ## 7. 决策框架总结
@@ -355,6 +447,19 @@ graph TB
 - **团队无响应式经验且 JDK < 21**：学习曲线（§3.1）+ 栈跟踪调试成本（§3.2）压过收益，又没有虚拟线程这条第三路
 - **重度依赖阻塞生态**：JDBC / 阻塞 Redis 遍布时，WebFlux 的非阻塞优势被抵消还叠加复杂度（§3.3、§9 结论 4）
 - **已有稳定 MVC 系统且无流式新需求**：整体迁移是重写税——按 §5 混合架构，只把新增 SSE 端点做成 WebFlux
+
+### 与体系其它篇的分工互锚
+
+本篇只回答"选哪条栈"；选完之后遇到的具体问题，各归各家：
+
+| 选型后你会遇到 | 正主在哪 |
+|---|---|
+| EventLoop 就那几条，怕阻塞、想配池 | [教程 03-WebFlux与响应式编程/06-线程模型与调度器 §1/§2/§5] |
+| 流式 SSE 从 ChatClient 到 Controller 的完整链路怎么写 | [教程 05-SpringAI核心机制/08-SSE流式通信 §4]；想看框架内部怎么跑 → [教程 05-SpringAI核心机制/09-流式执行链源码解析] |
+| 上线后：断线重连、跨页面会话、多端同步 | [教程 11-企业级架构主干/05-多页面流式响应与会话管理 §3/§4] |
+| 事故一/二那类"下游慢拖垮全场"的故障 | [教程 11-企业级架构主干/11-容错与弹性设计 §4/§6/§7] |
+
+一句话分工：本篇管**选型**，03 夹管**怎么写**，05 夹管 **Spring AI 怎么接**，11 夹管**上了生产怎么治**。
 
 
 ## 9. 总结

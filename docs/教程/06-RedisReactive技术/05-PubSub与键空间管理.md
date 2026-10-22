@@ -43,7 +43,7 @@ javap 实证签名（`ReactiveRedisOperations`，4.1.0）：
 发布端签名（`ReactiveRedisTemplate` 上直接有）：`Mono<Long> convertAndSend(String destination, V message)`——**返回的 Long 是本条消息送达的订阅者个数**，它是"广播真的发出去了"的现成观测出口（3 实例在线回 3；回 0 = 没人订阅）。
 
 ```java
-// src/test/java/test/test20/controller/Test05.java
+// src/test/java/test/test20/test/Test05.java
 package test.test20.test;
 
 import org.junit.jupiter.api.Test;
@@ -137,7 +137,7 @@ done
 响应式版的好消息：同步版要自己写"游标 ≠ 0 就继续"的 while 循环，**响应式版把翻页循环封装成了 Flux**——拿到的是全部 key 的流，内部自动翻页。
 
 ```java
-// src/test/java/test/test20/controller/Test05.java —— 类体内新增
+// src/test/java/test/test20/test/Test05.java —— 类体内新增
     // ★ SCAN 按 test20: 前缀扫 key：渐进遍历不阻塞 Redis（KEYS 的禁用原因见 §5）
     @Test
     void test02() {
@@ -166,7 +166,7 @@ done
 ```
 
 ```java
-// src/test/java/test/test20/controller/Test05.java —— 类体内新增
+// src/test/java/test/test20/test/Test05.java —— 类体内新增
     // 脚本静态定型一次：RedisScript 不可变，SHA1 缓存后每次执行只传摘要不传全文
     private static final RedisScript<Long> SADD_UNLESS_EXISTS = RedisScript.of("""
             -- SADD 返回新增个数：1=首次登记、0=已存在——判定与登记在同一命令内，无竞态窗口

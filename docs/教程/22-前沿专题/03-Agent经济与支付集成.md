@@ -214,7 +214,7 @@ public PurchaseResult purchaseToolCredit(
     // ② 执行：幂等键下推到支付提供方（重复调用返回同一结果）
     PaymentReceipt receipt = paymentGateway.charge(auth, idempotencyKey);
 
-    // ③ 审计事件（Outbox 同事务落库→Kafka，[教程 07-Kafka事件骨干/03-投递语义与事务] §6]）
+    // ③ 审计事件（Outbox 同事务落库→Kafka，[教程 07-Kafka事件骨干/03-投递语义与事务 §6]）
     auditPublisher.publish(PaymentEvent.of(userId, toolId, receipt, auth));
     return PurchaseResult.success(receipt);
 }
@@ -231,7 +231,7 @@ public PurchaseResult purchaseToolCredit(
 
 它的载荷**不出现在工具 schema 里**、LLM 既看不到也无法伪造——这正是用户身份、幂等键从 `ctx` 取而不让模型传参的原因（模型传参可被注入篡改）。`@Tool`/`@ToolParam` 注解全属性表见 [教程 22-前沿专题/01-ComputerUse与浏览器Agent §3.2]。
 
-四条铁律：**幂等键贯穿**（LLM 会重试工具调用——同一 request_id 的重复购买必须返回原结果，[教程 07-Kafka事件骨干/03-投递语义与事务] §5] 的资金版，幂等表落库不是 Redis）；**身份走 ToolContext**（用户/额度上下文从请求注入，LLM 传参可被注入篡改，[教程 23-SpringAI2-API基准 §1.1]）；**审计先于成功返回**（资金动作的审计是合规要件，[教程 11-企业级架构主干/04-工具执行可观测与审计] 的哈希链/WORM 在此适用）；**失败语义显式**（pending/success/declined 三态返回给 LLM，让它能向用户解释而不是无限重试）。
+四条铁律：**幂等键贯穿**（LLM 会重试工具调用——同一 request_id 的重复购买必须返回原结果，[教程 07-Kafka事件骨干/03-投递语义与事务 §5] 的资金版，幂等表落库不是 Redis）；**身份走 ToolContext**（用户/额度上下文从请求注入，LLM 传参可被注入篡改，[教程 23-SpringAI2-API基准 §1.1]）；**审计先于成功返回**（资金动作的审计是合规要件，[教程 11-企业级架构主干/04-工具执行可观测与审计] 的哈希链/WORM 在此适用）；**失败语义显式**（pending/success/declined 三态返回给 LLM，让它能向用户解释而不是无限重试）。
 
 ### 4.1 幂等键的全链路贯穿：三层防线与行状态机
 

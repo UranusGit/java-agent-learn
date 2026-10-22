@@ -3,7 +3,7 @@
 > **定位**：单流内的值加工（`map`/`mapNotNull`/`cast`/`filter`/`take`/`distinct`）与"1 变 N"展开（`flatMap` 家族）。flatMap 三兄弟——**无序并发 / 保序串行 / 保序并发**——是本篇核心实验，它决定了"并发调 N 个工具"时输出顺序与总耗时的全部行为。本篇还承载全系列最关键的一个心智模型：**flatMap 的 lambda 是你代码里唯一合法的"以后"**——并用三病例（`Mono.just` 包成品 / `block` 罚站 / `flatMap` 续过程）把它钉死。**前置：[教程 04-Reactor响应式实操/00-总览与环境搭建]**、[教程 04-Reactor响应式实操/01-创建与惰性求值]（计时实验建立在"订阅时执行"之上，三病例建立在"信号时序"之上）。
 >
 > **API 口径**：reactor-core 3.8.6（本地仓库 jar javap 实证）+ Java 21；零外部依赖。
-> **demo 形态**：`src/test/java/test/test25/controller/Test02.java`，方法 `test01`-`test07`。
+> **demo 形态**：`src/test/java/test/test25/test/Test02.java`，方法 `test01`-`test07`。
 
 
 ## 1. 从零说起：变换的两类问题
@@ -43,8 +43,8 @@ Mono 侧的 `flatMap(fn)` 只有单参版（唯一元素只展开一条子流，
 本篇完整测试类如下：
 
 ```java
-// src/test/java/test/test25/controller/Test02.java
-package test.test25.controller;
+// src/test/java/test/test25/test/Test02.java
+package test.test25.test;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
