@@ -69,6 +69,19 @@ System.out.printf("Input: %d, Output: %d, Total: %d%n",
 // 可能输出：Input: 15, Output: 350, Total: 365
 ```
 
+> ★ 一致性核对（本地 jar javap 实证，Spring AI 2.0.0）：`Usage.getPromptTokens()` / `getCompletionTokens()` 返回的是**包装类型 `Integer`**（不是 `int`），`getTotalTokens()` 是 default 方法——上面代码直接赋给 `int` 是自动拆箱，供应商没回 usage 时会 NPE。判空防 NPE 的完整口径见 §7.1。
+
+### 1.3 新手第一坑①：拿「字符数 ÷ 4」当估算公式——对中文必翻车
+
+你在网上最常见到的估算口诀是「1 token ≈ 4 个字符，所以字符数 ÷ 4 就是 token 数」。它对**英文**勉强成立（OpenAI 系英文词表的局部经验），但它**不是宇宙常数**——换到中文，这个公式会**低估 4~8 倍**：
+
+- 主流 BPE 词表里中文普遍是 **1 个汉字 ≈ 1~2 token**（换算过来正好落在 §1.2 表「1 Token ≈ 0.5~1.5 个汉字」的比例带上）；
+- 一个 4000 字的中文需求文档：按 ÷4 估是 1000 token，实际约 **4000~8000 token**——若按 1000 做预算和窗口规划，账单与超限风险都是估出来的 4~8 倍。
+
+**公式的适用边界**：英文纯文本可用 ÷4 粗估；代码 ≈ 3~4 字符/token；**中文或中英混合文本，把中文部分按 1 字 ≈ 1~2 token 另算，别套 ÷4**——混合文本分开算完再相加。
+
+**工程上更稳的三步**：① 分语种粗算打底（英文 ÷4、中文 ×1~2）；② 一律再留 30%~50% 余量给标点、结构符号与 JSON 开销；③ 拿 §1.2 代码返回的真实 `Usage` 持续校准你的估算系数——本地估算器（§3 的 `estimate()`）是零成本的**闸门口径**，供应商返回的 `Usage` 才是**计费真值**，两者永远有偏差，别互相冒充。
+
 
 ## 2. 上下文窗口
 
@@ -146,6 +159,17 @@ graph LR
     style 代价 fill:#fff3e0
 ```
 
+### 2.4 新手第一坑②：「窗口明明没超，怎么报超限？」——看不见的窗口构成
+
+新手最懵的报错：明明只发了一句话，API 却回「上下文长度超限」。原因是把 §2.1 的图看成了「**我的输入** vs 窗口」，而 API 校验的是**总账**——两个最常被漏掉的构成：
+
+1. **工具定义也在窗口里**。每个注册工具的名称、描述、参数 Schema 会转成 JSON 随请求发给模型：一个带 5 个参数的工具常见就占几百 token（量级示意，随词表浮动），挂上十几个工具、还没说第一句话，几千 token 已经没了——小窗口模型（8K/32K 档）直接被工具清单吃掉一小半。类比：去餐厅订位，占座的不只是吃饭的人，还有随身的背包和婴儿车（工具定义），以及给上菜留的空位（输出预留）。
+2. **maxTokens 是「预扣」不是「结果」**。不少供应商（OpenAI/DeepSeek 兼容 API 均属此类，各家校验口径略有差异、以实际报错为准）在下发前校验的是「**输入 + maxTokens ≤ 窗口**」——输出上限设得越大，留给输入的空间越小。所以「输入没超却报超限」的头号嫌疑就是 maxTokens 预扣过大；把 maxTokens 从 8192 降到 2048、报错随之消失，是这类问题的经典剧情。maxTokens 本身的完整规格与调优判据 → [教程 01-LLM基础与Prompt工程/05-推理参数与采样控制 §2.4]。
+
+框架佐证这不是你一个人的坑：Spring AI 2.0.0 在 spring-ai-client-chat 里自带 `LastMaxTokenSizeContentPurger`（javap 实证）——构造时传入 `TokenCountEstimator + maxTokenSize`，`purgeExcess(...)` 按 token 估算从最老的消息开始丢、保住尾部内容不超预算：框架内部都为「总账超限」准备了专用工具。
+
+**超限自查口诀——先算三笔账**：① 历史累积了多少（见坑③）；② 工具定义占了多少；③ maxTokens 预扣了多少。
+
 
 ## 3. Token 计数的实现
 
@@ -156,15 +180,21 @@ graph LR
 public class TokenCountingService {
 
     private final ChatClient chatClient;
-    private final JTokkitTokenCounter tokenCounter;  // 使用 jtokkit 库
+    // ★ 一致性修正：原为 JTokkitTokenCounter——Spring AI 2.0.0 无此类；真实类是
+    //   org.springframework.ai.tokenizer.JTokkitTokenCountEstimator（spring-ai-commons jar，javap 实证）
+    private final JTokkitTokenCountEstimator tokenCounter;
 
     // 方式一：使用专门的 Token 计数器（不需要调用 LLM）
-    public int countTokens(String text, String model) {
-        return tokenCounter.count(text, model);
+    // ★ 一致性修正：原为 count(text, model)——真实方法是 estimate(String)（TokenCountEstimator 接口），
+    //   它没有"按模型切参数"的能力：词表 EncodingType 在构造器里定死
+    public int countTokens(String text) {
+        return tokenCounter.estimate(text);
     }
 
     // 方式二：通过 LLM 调用获取（精确但消耗 API 调用）
-    public TokenUsage countWithModel(String prompt) {
+    // ★ 一致性修正：原为 TokenUsage——Spring AI 2.0.0 没有 TokenUsage 类，返回类型是
+    //   org.springframework.ai.chat.metadata.Usage 接口（javap 实证）
+    public Usage countWithModel(String prompt) {
         ChatResponse response = chatClient.prompt()
             .user(prompt)
             .call()
@@ -174,8 +204,24 @@ public class TokenCountingService {
 }
 
 // jtokkit 是 OpenAI Tokenizer 的 Java 实现
-// dependency: com.knuddels:jtokkit
+// ★ 一致性修正：坐标不必手工引——spring-ai-commons 的 pom 已声明 com.knuddels:jtokkit:1.1.0
+//   compile 依赖（pom 实证），引 spring-ai 坐标时随传递依赖自动进来
 ```
+
+> ★ 一致性核对（本地 jar javap 实证，Spring AI 2.0.0）——上面两个类的真实形态，写代码以此为准：
+>
+> - **`TokenCountEstimator` 接口**（`org.springframework.ai.tokenizer` 包，spring-ai-commons jar），三个抽象方法：
+>
+> | 方法签名 | 返回 | 说明 |
+> |---|---|---|
+> | `int estimate(String text)` | int | 估算纯文本的 token 数（最常用） |
+> | `int estimate(MediaContent content)` | int | 估算单条内容 |
+> | `int estimate(Iterable<MediaContent> contents)` | int | 估算一批内容的合计 |
+>
+> - **`JTokkitTokenCountEstimator`** 两个构造器：`new JTokkitTokenCountEstimator()`（无参构造默认词表 `EncodingType.CL100K_BASE`，javap -c 实证）与 `new JTokkitTokenCountEstimator(EncodingType)`。
+> - **`Usage`** 是接口不是类，全套读取方法（含缓存读写的 `Long` 出口）见 §7.1 的锚点；另有工具类 `org.springframework.ai.support.UsageCalculator`：静态方法 `getCumulativeUsage(Usage, ChatResponse)`（流式多段聚合累计）与 `isEmpty(Usage)`（判空防 NPE）。
+>
+> 一句话分工：`estimate()` 是**闸门口径**（预算判断、裁剪触发，本地零成本）；供应商返回的 `Usage` 是**计费口径**（真值）——两者有偏差，别互相冒充（坑① 的校准闭环靠的正是这个分工）。
 
 ### 3.2 对话历史 Token 估算
 
@@ -187,9 +233,11 @@ public class ConversationTokenEstimator {
     private static final int PER_MESSAGE_OVERHEAD = 4;    // 每条消息的固定开销
     private static final double CHINESE_TOKEN_RATIO = 1.5; // 中文：1字 ≈ 1.5 Token
 
+    // ★ 一致性修正：原为 List<ChatMessage>——Spring AI 2.0.0 没有 ChatMessage 类（javap 报"找不到类"），
+    //   真实类型是 org.springframework.ai.chat.messages.Message 接口
     public int estimateConversationTokens(
         String systemPrompt,
-        List<ChatMessage> history,
+        List<Message> history,
         String currentUserInput
     ) {
         int total = 0;
@@ -200,7 +248,7 @@ public class ConversationTokenEstimator {
         // 对话历史
         for (ChatMessage msg : history) {
             total += PER_MESSAGE_OVERHEAD;  // 角色标记开销
-            total += estimateTokens(msg.content());
+            total += estimateTokens(msg.getText());  // ★ 一致性修正：原为 msg.content()——Message 取文本的方法是 getText()（继承自 Content 接口，javap 实证）
         }
 
         // 当前用户输入
@@ -240,9 +288,7 @@ public class ConversationTokenEstimator {
 
 一句话对比三策略的取舍：滑动窗口最简单但机械丢旧信息；Token 级裁剪预算精确但仍按时间丢弃；摘要压缩保信息但有 LLM 调用成本与摘要失真风险。第四策略换了一个维度——**不按时间按重要性**保留：
 
-### 4.1 策略四：选择性保留
-
-### 4.5 策略四：选择性保留
+### 4.4 策略四：选择性保留
 
 ```java
 @Service
@@ -423,6 +469,23 @@ public class CostAwareRouter {
 }
 ```
 
+### 6.3 新手第一坑③：多轮对话的平方账——历史不是发一次，是每轮全量重发
+
+多数人默认「10 轮对话的历史成本 = 每轮的历史 × 10」。错了，因为 LLM API **无状态**：服务端不记得你上一轮说过什么，每一轮请求都要把 System Prompt + **全部历史** + 新输入完整重发一遍。第 n 轮的单次输入 ≈ 底座 + n × 每轮新增——于是 **n 轮的累计输入按平方涨**。
+
+拿数字感受一下（底座 200 token/轮、每轮新增 500 token，示意口径）：
+
+| 轮次 n | 第 n 轮单次输入 | n 轮累计输入 |
+|--------|--------------|-------------|
+| 1 | 700 | ≈ 0.07 万 |
+| 10 | 5,200 | ≈ 2.95 万 |
+| 20 | 10,200 | ≈ 10.9 万 |
+| 40 | 20,200 | ≈ 41.8 万 |
+
+第 40 轮的单次输入只是第 1 轮的 29 倍（线性），累计账单却是 597 倍（平方）。三个体感后果：**账单随轮数平方上涨**；**响应越来越慢**（每轮要重新处理的输入越来越长）；**同样的窗口预算，能撑的轮数远比直觉短**。
+
+两个治理方向别搞混：§6.2 的压缩/滑动窗口管的是「**单轮别撑爆窗口**」；而「system + 早期历史每轮原样重发」这部分重复开销，靠 **Prompt 缓存**命中来降费 → [教程 15-架构师进阶/02-Prompt缓存与KVCache]；累计口径的预算与归因 → [教程 11-企业级架构主干/08-成本治理与Token计量]。
+
 
 ## 7. Spring AI 2.0 的上下文工程支持
 
@@ -501,6 +564,16 @@ public class TokenMonitorController {
 
 在 [教程 15-架构师进阶/00-上下文工程] 中，这些概念是 Agent 系统设计的核心约束。Agent 的记忆管理、RAG 检索量、工具数量、Prompt 设计，都需要在上下文窗口的边界内做出权衡。
 
+### 学完本篇的下钻地图
+
+本篇负责把「窗口与 Token」的**机理**讲对；下面的篇目负责把它用成**生产能力**——按你卡住的问题挑着跳（每条一句话说明去那儿能拿到什么）：
+
+- **Token 计量与指标治理** → [教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断]——`Usage` 的原始数字如何变成生产级指标：指标命名、SLO 与基数熔断。
+- **成本治理** → [教程 11-企业级架构主干/08-成本治理与Token计量]——预算上限、配额、按租户/用户的成本归因怎么落地（本篇 §6 只给了成本模型的直觉）。
+- **上下文工程与预算分配** → [教程 15-架构师进阶/00-上下文工程]——窗口预算在 System Prompt/工具/记忆/RAG 各层之间怎么分（本篇 §4 策略谱系的总设计图）。
+- **推理参数** → [教程 01-LLM基础与Prompt工程/05-推理参数与采样控制]——maxTokens 等参数的完整规格与调优判据（坑②那笔「预扣账」的参数正本）。
+- **Lost in the Middle 不用外跳**——本篇 §5 已就地讲透现象与缓解，读完 §5 即闭环。
+
 
 ### 合上书自测
 
@@ -509,3 +582,6 @@ public class TokenMonitorController {
 3. 为什么实现 `CallAdvisor` 必须写 `getOrder()`？这个方法声明继承自哪个接口？（方法义务的正本在 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2.1]）
 4. `Usage.getPromptTokens()` 的返回类型是什么？把它直接赋给 `int` 有什么风险？
 5. 上下文管理四策略（滑动窗口 / Token 级裁剪 / 摘要压缩 / 选择性保留）各自的前提与代价是什么？
+6. 「字符数 ÷ 4」的估算公式对中文为什么严重失真？分语种的粗算口径分别是什么？（坑①）
+7. 只发了一句话却报「上下文超限」，应该先算哪三笔账？（坑②）
+8. 多轮对话的累计输入为什么按平方增长？「单轮窗口」和「重复前缀的重复计费」分别靠什么手段治理？（坑③）
