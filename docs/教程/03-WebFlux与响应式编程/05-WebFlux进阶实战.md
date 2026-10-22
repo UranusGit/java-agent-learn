@@ -227,6 +227,69 @@ class WebSocketConfig {
 | 代理/防火墙友好度 | 高（就是 HTTP） | 中（部分代理不支持 Upgrade） |
 | Agent 场景 | **默认选它**：token 推送 | 需要客户端打断/协作编辑时 |
 
+### 2.1 生产形态：POST + SSE 的返回类型选择与 event/data 双维度
+
+上表裁定 Agent 默认 SSE；[教程 05-SpringAI核心机制/08-SSE流式通信 §6.2] 给了 POST + SSE 的最小形态（返回 `Flux<String>`）。生产上要往前多答一问：**一帧里除了文本，还要不要带"这一帧是什么"**——这就是返回类型的选择判据：
+
+| 返回形态 | 帧里有什么 | 选它的判据 |
+|---|---|---|
+| `Flux<String>` | 只有 `data:` 纯文本 | 原型/内部工具：前端只做文本拼接，终态靠内容猜（08 §6.2 的形态） |
+| `Flux<ServerSentEvent<String>>` | `event:`（语义类型）+ `data:`（载荷）双维度 | **生产默认**：一帧一语义（token 增量/工具进度/终态/错误），前端按 `event` 路由、按 `data` 取值 |
+
+`event` 维度生产上刚需的场景：前端要区分"增量 token"与"终态信号"——纯 `data:` 只能靠内容猜；有了 `event:`，前端 `addEventListener("done", ...)` 直接结构化路由。`id` 维度则是断线续传的前提（EventSource 重连自动回传 `Last-Event-ID`，服务端不填 `.id(...)` 续传就无从谈起——回放与缓冲见 [教程 05-SpringAI核心机制/08-SSE流式通信 §7]）。`ServerSentEvent` Builder 的完整规格表在 [教程 05-SpringAI核心机制/08-SSE流式通信 §4.3]，此处不重复，直接给生产形态：
+
+```java
+// Spring Boot 4.1.0 + spring-web 7.0.8 —— POST + SSE 的生产返回形态
+package demo.demo01.controller;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+
+@RestController
+class ChatStreamController {
+
+    private final ObjectMapper objectMapper;
+
+    ChatStreamController(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    /** data 载荷契约：type 语义类型 + payload 业务数据——线格式由 record + Jackson 序列化产出 */
+    record ChunkEvent(String type, String payload) {}
+
+    /** 请求体：EventSource 只支持 GET，POST 通道的前端对接见 [教程 05-SpringAI核心机制/08-SSE流式通信 §6.2] */
+    record ChatRequest(String query) {}
+
+    @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    Flux<ServerSentEvent<String>> stream(@RequestBody ChatRequest req) {
+        return chatClient.prompt().user(req.query())     // chatClient 注入字段同 §5，构造略
+                .stream()
+                .content()
+                .map(token -> sse("token", token))       // 增量帧：event=token
+                .concatWith(Flux.just(sse("done", ""))); // 终态帧：前端靠 event=done 收尾，不再猜内容
+    }
+
+    private ServerSentEvent<String> sse(String type, String payload) {
+        try {
+            return ServerSentEvent.<String>builder()
+                    .event(type)                         // event 维度：前端路由依据
+                    .data(objectMapper.writeValueAsString(new ChunkEvent(type, payload)))
+                    .build();
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("SSE 事件序列化失败", e);
+        }
+    }
+}
+```
+
+断连后的资源清理不在返回类型里解决——它挂取消钩子，见 §4.4。
+
 
 ## 3. 消费侧背压策略：onBackpressureXxx 家族
 
@@ -366,6 +429,66 @@ sequenceDiagram
 
 **这是 WebFlux 最被低估的红利**：MVC 里客户端断开，服务器往往还在傻算；WebFlux 的取消传播让"用户已走、立即止损"成为默认行为——对按 token 计费的 LLM 调用直接省钱。
 
+### 4.4 生产补课：断连清理的 doOnCancel 钩子与 2.0.0 的取消边界
+
+§4.3 说"取消传播让你不必手写客户端断开清理"——它只对**流本身**成立。生产上每条流通常还带着流外资源：会话注册表条目、每用户并发计数、每连接一个的 sink、部分结果落盘。这些不在 Reactor 管道里，取消信号不会替你回收——必须自己挂钩子。三个钩子的分工判据：
+
+| 钩子 | 触发时机 | 用它做什么 |
+|---|---|---|
+| `doOnCancel` | **仅**订阅被取消（客户端断连/关页） | 只与"中途走人"相关的清理：注册表摘条目、并发计数归还 |
+| `doFinally` | `ON_COMPLETE`/`ON_ERROR`/`CANCEL` 三种结局都触发 | 无论怎么结束都要做的：指标、临时资源（SignalType 见 §4.3） |
+| `doOnComplete` | 仅正常完成 | 只在成功时的动作：完整结果入库（记忆写入的三窗口见 [教程 05-SpringAI核心机制/09-流式执行链源码解析 §4]） |
+
+```java
+// 形态示意（registry / archiveService 为自定义组件；Reactor API 均为 reactor-core 3.8.6 实证方法）
+Flux<ServerSentEvent<String>> guardedStream(String sessionId) {
+    registry.register(sessionId);                        // 流外资源：登记本条流（不挂清理就是泄漏）
+    return buildStream(sessionId)
+            .doOnCancel(() -> {                          // 只在用户中途走人时触发
+                registry.remove(sessionId);              // 摘条目：防注册表只增不减
+                Mono.fromRunnable(() -> archiveService.savePartial(sessionId))
+                        .subscribeOn(Schedulers.boundedElastic())   // 落盘是阻塞 I/O：挪离 EventLoop
+                        .subscribe();                    // 线程纪律见 [教程 03-WebFlux与响应式编程/06-线程模型与调度器]
+            })
+            .doFinally(sig -> log.info("流结束: {} {}", sessionId, sig));   // 三种结局都会跑
+}
+```
+
+**2.0.0 的取消边界（实证修正，用 §4.3 结论前必读）**：取消传播到**订阅链**为止——断连后各层 `doFinally`/`doOnCancel` 照常执行；但 2.0.0 OpenAI 模块的 ChatModel 桥（`Flux.create` 未挂取消钩子）**不向上游传停止信号**，客户端关页后 LLM 仍生成、仍计费、直到本轮自然完成，后续 chunk 被静默丢弃（源码级推演见 [教程 05-SpringAI核心机制/09-流式执行链源码解析 §3.2]）。生产含义两条：① 成本模型按"**关页面 ≠ 停止计费**"设计；② 真止损不靠 Reactor cancel，靠流式寿命治理——管道 `timeout`/`take`（§4.1/§4.5）+ 每用户并发流上限（[教程 05-SpringAI核心机制/08-SSE流式通信 §10.5]）+ 发布时 drain 窗口（[教程 05-SpringAI核心机制/08-SSE流式通信 §10.6]）。
+
+### 4.5 超时的端到端对齐：三层旋钮与错配症状
+
+§4.1 给了单点旋钮；生产事故大多不是"没配超时"，而是**三层的超时各配各的、互相打架**。一次 SSE 推理链路上有三层放弃点，每层管的东西不一样（WebClient 侧的连接池与排队超时在 [教程 03-WebFlux与响应式编程/07-WebFlux测试与性能调优 §5]，此处只谈超时语义）：
+
+| 层 | 旋钮 | 实证口径 | 对齐判据 |
+|---|---|---|---|
+| 上游（WebClient→LLM） | `HttpClient.responseTimeout(Duration)` | **帧间读空闲上限**——sources javadoc 实证："the maximum duration allowed between each network-level read operation while reading a given response"，请求发出后挂 `ReadTimeoutHandler`、响应收完即摘 | **最紧**：大于最坏帧间静默（长工具执行段），小于服务端总时长上限 |
+| 服务端（WebFlux） | 管道 `take(Duration)`（§4.1）＝总时长上限；`server.netty.idle-timeout`＝channel 空闲（[教程 03-WebFlux与响应式编程/07-WebFlux测试与性能调优 §6]） | `take` 到时正常 complete；idle-timeout 管"连接上没消息" | 居中：`take` 小于客户端放弃点；idle-timeout 大于链路上最激进的中间件空闲超时 |
+| 客户端 | fetch 的 `AbortController`（EventSource 无显式超时，靠服务端心跳保活：[教程 05-SpringAI核心机制/08-SSE流式通信 §10.3]） | 用户侧放弃点 | **最松**：大于服务端总时长上限，否则用户已走、服务端照算 |
+
+总判据一句话：**越靠近故障源的层越紧（先响、可控报错），越靠近用户的层越松（兜底）**——上游层先于服务端层报错，服务端层先于客户端放弃。
+
+错配症状表（排障时按症状对号入座）：
+
+| 错配 | 症状 | 修法 |
+|---|---|---|
+| `responseTimeout` < 长工具执行的静默段 | 流在工具执行处"莫名"中断——以为是 bug，实为读空闲被掐 | 调大帧间空闲；或长工具期间发心跳/进度帧（[教程 05-SpringAI核心机制/08-SSE流式通信 §10.3]） |
+| 服务端 `take(120s)` > 客户端放弃点（如 60s） | 客户端 60s 走人，服务端照算到 120s——纯烧 token | 让服务端上限小于客户端放弃点（成本边界见 §4.4） |
+| `server.netty.idle-timeout` < LB/Nginx 空闲超时 | 连接先被中间件掐断，服务端毫不知情 | 07 §6 判据：本值 > 链路最激进中间件（常见默认 60s，本值取 90-300s） |
+| 上游层完全不配超时 | LLM 挂死→连接与并发被占满，全体请求排队 | 上游至少配 `responseTimeout`；推理层（vLLM 排队/Prefill 静默期）的对齐见 [教程 20-AIInfra与推理部署/00-vLLM推理服务与SpringAI集成] |
+
+```java
+// reactor-netty-http 1.3.6 —— 超时旋钮的真实语义（sources javadoc + javap 实证）
+var httpClient = reactor.netty.http.client.HttpClient.create(provider)
+        .responseTimeout(Duration.ofSeconds(30));   // 帧间读空闲：护"静默间隔"，不是总时长——总时长归 §4.1 的 take
+// 单请求覆盖客户端默认（javap 实证：HttpClientRequest#responseTimeout；WebClient 侧经 httpRequest 拿原生请求）：
+// webClient.post().uri(u)
+//          .httpRequest(req -> ((reactor.netty.http.client.HttpClientRequest) req.getNativeRequest())
+//                  .responseTimeout(Duration.ofSeconds(60)))
+```
+
+（`getNativeRequest()` 桥接实证：spring-web 7.0.8 的 `ReactorClientHttpRequest` 持有 `HttpClientRequest`，`ClientHttpRequest#getNativeRequest()` 返回它。）
+
 
 ## 5. 组装：一个进阶 Agent 推理端点
 
@@ -395,6 +518,76 @@ Flux<String> advancedChat(@RequestParam String q) {
 
 （`transform + deferContextual + flatMapMany` 的组合是"在管道中段读取 Context"的标准惯用法：deferContextual 产出 Mono 再展开回流。）
 
+### 5.1 错误的全局出口：分工、统一错误体与异常卫生
+
+§5 的管道用 `onErrorResume` 收尾——那是**流内降级**，只是错误的三个出口之一。出口按"错误发生在响应生命周期的哪一段"分工（[教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §6.2] 给了 `@ExceptionHandler` 的基本形态，§6.3 说明了流已发出部分后收不回——这里补生产形态）：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    E["异常发生"] --> Q1{"响应已开始写出？headers 发出了吗"}
+    Q1 -->|"否：入口/管道开始前"| H["@ExceptionHandler 全局 Advice<br/>能换状态码，返回统一错误体"]
+    Q1 -->|"是：流中途 error"| P["只能管道内 onErrorResume/onErrorMap<br/>发 error 帧，改不了已发出的 200"]
+    H -->|"注解模型兜不住的错误<br/>编解码 / 过滤器链 / 未映射路径"| W["WebExceptionHandler 底层出口<br/>Boot 默认挂 DefaultErrorWebExceptionHandler"]
+```
+
+| 出口 | 接得住 | 接不住 | 生产用途 |
+|---|---|---|---|
+| 管道内 `onErrorResume`/`onErrorMap` | 流中途的错误（200 已发出） | ——改不了状态码 | 发 `error` 事件帧 + 降级帧（§5、[教程 05-SpringAI核心机制/08-SSE流式通信 §4.4]） |
+| `@ExceptionHandler` / `@RestControllerAdvice` | 响应写出前的错误：参数校验、限流、鉴权后抛出 | 流开始后的中途错误 | 统一错误体 + 状态码（本节代码） |
+| `WebExceptionHandler`（Boot 的 `ErrorWebExceptionHandler` 继承它，Boot 4.1 实证） | 注解模型之外的：编解码错误、过滤器链错误、未映射路径 | ——最外层兜底 | 定制错误渲染时替换/排序 Boot 默认实现 |
+
+`@ExceptionHandler` 属性规格（spring-web 7.0.8 javap 实证）：`value()` / `exception()`（`Class<? extends Throwable>[]`，匹配的异常类型；方法参数已声明异常类型时可省）与 `produces()`（`String[]`，响应媒体类型）。
+
+**统一错误体 + 异常卫生**（生产上最常翻车的是后三条）：
+
+- 错误体只放三样：**稳定错误码**（前端据此分支，不解析文案）+ **脱敏 detail**（面向用户的行动指引）+ **traceId**（排障钥匙）；
+- **不能带原始 `e.getMessage()`/cause**——`WebClientResponseException` 把上游响应体整个携带在异常里（`getResponseBodyAsString()`，javap 实证），直接透传等于把上游内部报错转发给互联网；
+- **不能带堆栈**——类名/包名/行号暴露实现细节；全量堆栈只进日志，用 traceId 关联；
+- **不能带上游地址与内部拓扑**——LLM 网关链路的上游报错常内嵌内部端点，错误响应是攻击者的侦察源。
+
+```java
+// Spring Boot 4.1.0 + spring-web 7.0.8 —— 全局异常出口的生产形态
+package demo.demo01.config;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import reactor.core.publisher.Mono;
+
+@RestControllerAdvice
+class GlobalErrorHandler {
+
+    /** 业务异常：可预期——稳定码 + 脱敏文案 + traceId（RFC 9457 ProblemDetail 承载） */
+    @ExceptionHandler(AgentException.class)
+    Mono<ResponseEntity<ProblemDetail>> handle(AgentException e) {
+        return Mono.deferContextual(ctx -> {   // §1.3 WebFilter 写入的 traceId：异常出口与主链同一条订阅，
+                                               // Context 照常读得到（§1.2 的搭便车机制在这里依然成立）
+            ProblemDetail body = ProblemDetail.forStatusAndDetail(
+                    HttpStatus.SERVICE_UNAVAILABLE, "推理服务暂不可用，请稍后重试");   // 脱敏：不回 e.getMessage()
+            body.setProperty("code", "AGENT_UNAVAILABLE");   // 稳定错误码：前端/调用方据此分支
+            body.setProperty("traceId", ctx.getOrDefault("traceId", "-"));
+            return Mono.just(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(body));
+        });
+    }
+
+    /** 兜底异常：不可预期——500 泛化，零内部信息，全量只进日志 */
+    @ExceptionHandler(Exception.class)
+    Mono<ResponseEntity<ProblemDetail>> fallback(Exception e) {
+        return Mono.deferContextual(ctx -> {
+            log.error("[{}] 未预期异常", ctx.getOrDefault("traceId", "-"), e);   // 堆栈进日志，traceId 关联
+            ProblemDetail body = ProblemDetail.forStatusAndDetail(
+                    HttpStatus.INTERNAL_SERVER_ERROR, "服务内部错误");   // 响应体零内部信息
+            return Mono.just(ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body));
+        });
+    }
+}
+```
+
+（错误体用标准 `ProblemDetail`（RFC 9457：`forStatusAndDetail(HttpStatusCode, String)` + `setProperty`，javap 实证）而非自造 record——跨服务错误响应有标准就别发明方言；就地抛"带状态的错误"则用 `ResponseStatusException(HttpStatusCode, String, Throwable)`（构造器 javap 实证），省一层自定义异常类。）
+
 
 ## 6. 常见进阶陷阱
 
@@ -406,6 +599,8 @@ Flux<String> advancedChat(@RequestParam String q) {
 | 对 LLM 流无脑 `retryWhen(3)` | 重复计费、重复回答 | 加 `filter` 只重试发送前失败；或改幂等设计 |
 | 以为客户端断开后流自动结束"什么也不用做" | 自定义资源（文件/锁/会话条目）泄漏 | 取消传播只管流本身，自定义资源必须 `doFinally/doOnCancel` |
 | `take(Duration)` 与 `timeout(Duration)` 混用 | 总时长超时变成了"间隔超时" | 总上限用 `take`，间隔上限用 `timeout` |
+| 把 `WebClient` 的 `responseTimeout` 当"整个响应的总时长上限" | 流跑了 3 分钟没被掐，以为配了超时——实际它只护帧间空闲 | `responseTimeout` 是读间隔上限（§4.5 sources 实证）；总时长上限用 `take(Duration)` |
+| 把 `e.getMessage()`/堆栈直接塞进错误响应体或降级帧 | 上游响应体、内部类名、端点泄露给前端 | 全量只进日志（traceId 关联）；响应体只放稳定码+脱敏文案+traceId（§5.1） |
 
 
 ## 7. 适用场景与不适用场景
@@ -442,5 +637,8 @@ Flux<String> advancedChat(@RequestParam String q) {
 4. `onBackpressureBuffer(10_000, callback, BufferOverflowStrategy.DROP_OLDEST)` 三个参数各在什么时机生效？不传 `strategy` 满了会怎样？
 5. `timeout(Duration)` 与 `take(Duration)` 谁报错、谁正常结束？"LLM 总响应时长上限 2 分钟"该用哪个？
 6. `Retry.backoff(3, Duration.ofMillis(500))` 的默认抖动系数、默认退避上限、耗尽时抛什么？
+7. 客户端断开 SSE 后，哪些清理 Reactor 不会替你做？`doOnCancel` 和 `doFinally` 各在什么时机触发？2.0.0 下"用户关页面"会立即停止上游 LLM 计费吗？
+8. `HttpClient.responseTimeout(Duration)` 的实证口径里到底限制什么？"LLM 总回答时长上限 90 秒"该配在哪一层、哪个 API？
+9. 流中途 error、响应写出前抛错、编解码错误——三个错误各被哪个出口接住？为什么流中途错误的"修法"改不了状态码？
 
 至此本篇四个硬骨头（Context/WebSocket/背压策略/弹性）讲完，但"这条管道到底跑在哪个线程、怎么测、怎么调优"还没打开——继续 [教程 03-WebFlux与响应式编程/06-线程模型与调度器] 与 [教程 03-WebFlux与响应式编程/07-WebFlux测试与性能调优]。
