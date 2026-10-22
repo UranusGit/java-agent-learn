@@ -52,6 +52,8 @@ flowchart LR
 | 适用场景 | 桌面原生应用、无 API 老系统 | Web 流程：表单、抓取、测试、审批 |
 | 安全边界 | 极难（全桌面权限） | 可控（可拦截 URL/下载/弹窗） |
 
+两条路线的定量账（工具声明 token 对照、a11y 树序列化成本、步数效率差距）与定位路线选型判据，见 [前沿 07-ComputerUse与AgenticBrowser §4]。
+
 **选型结论**：能用浏览器 Agent 就不用 Computer Use；只有目标系统不是 Web 时才上截图循环。这也是本教程代码主线选浏览器 Agent 的原因。
 
 ## 3. 工程实现：Spring AI 2.0 + Playwright MCP

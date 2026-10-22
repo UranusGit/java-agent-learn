@@ -30,8 +30,11 @@
 | **位置偏差** | 倾向选"第一个"或"第二个"答案 | pairwise 时**交换顺序评两次**，两次结论不一致记平局 |
 | **长度偏差** | 更长 = 更好（verbosity bias） | rubric 显式声明"长度不是质量"；引用原文比对而非印象 |
 | **自我偏好** | 偏爱与自己同家族模型的输出 | 裁判模型与被评模型异构（DeepSeek 被评、异构家族裁判） |
+| **自偏好（self-preference）** | 偏爱与自己**风格相近、"像自己会写"**的答案——比"同家族"更细一层：换了异构家族裁判，只要候选答案的文风贴近裁判自己的产出习惯，仍会被偏爱 | 裁判模型≠被评模型只是底线，还需盲评去标识（隐去模型名/来源标记）再评；多裁判交叉稀释单一风格偏好 |
 | **权威偏差** | 偏爱看起来权威/自信的回答（笃定语气、术语堆叠、引用格式），与内容对错无关 | 盲评：隐藏回答来源（模型名/长度/风格标记）再评；rubric 要求"论断需可验证" |
 | **评分漂移** | 同一答案不同次评分差 1-2 分 | 量表从 1-10 收窄到 1-3/1-5；或改 pairwise；多次采样投票（§4） |
+
+> 自偏好的定量证据（[Self-Preference Bias in LLM-as-a-Judge, arXiv 2410.21819](https://arxiv.org/abs/2410.21819)）：GPT-4 裁判的自偏好分高达 0.520（八个受测模型中最高），且根因被定位为**困惑度**——裁判偏爱自己"读着熟悉"（低困惑度）的文本，**与答案是否真出自它自己无关**。这解释了为什么"换异构家族裁判"不能根治：风格熟悉度靠换家族消不掉，盲评去标识 + 多裁判交叉才是现实解。
 
 工程铁律：**每条偏差都要有对应设计或已知代价声明**——评审时"我们用了 LLM 裁判"必须能答出"位置偏差怎么处理的"。
 
@@ -69,6 +72,14 @@ flowchart LR
 **多采样投票（self-consistency 的裁判版）**：同一裁决采 3/5/7 次（temperature>0），取多数——显著压评分漂移，代价是线性成本。经验组合：pointwise 单次打分做全量回归门槛 + pairwise 双序（正反各一次）三采样做发布决策。
 
 位置偏差还有一个**省钱变体**：预算撑不起双序 × 多采样时，至少**随机化展示顺序**——用 `ThreadLocalRandom.current().nextBoolean()` 决定 A/B 谁先进 Prompt，解析时再按翻转关系映射回真实胜者。单次随机期望无偏（不会系统性偏袒先手），代价是方差比双序大；"随机化 + 多数投票"是两者之间的中间档。
+
+把位置偏差的对抗手段排成**校准三档阶梯**，按预算逐档升级：
+
+1. **第一档·随机化**（上文省钱变体）：单次随机期望无偏，方差大——预算最紧时的底线。
+2. **第二档·双序评两次**（§2 表格）：正反两序各评一次、结论不一致记平局——偏差直接对消，成本 ×2。
+3. **第三档·校准式评审（进阶档）**：Wang et al. 2023（[Large Language Models are not Fair Evaluators](https://arxiv.org/abs/2305.17926)，FairEval）把对抗升级为三种系统化校准——**平衡位置校准**（balanced position：两序结果按位置平衡聚合，而非简单记平局，是第二档的正式化）、**多证据校准**（multi-evidence：先让裁判产出多条评估证据、证据齐了才下结论——§5"先理由后分数"的多证据强化版）、**人工介入校准**（human-in-the-loop：用人工标注探测裁判与人类偏好的对齐区间，只在对齐区间内采信裁判分——§3 kappa 校准思路的运行期延伸）。
+
+第三档不是终点：2025-2026 的后续研究（[Evaluating Scoring Bias in LLM-as-a-Judge](https://arxiv.org/abs/2506.22316)，DASFAA 2026）发现 **pointwise 评分 Prompt 自身也会被带偏**——rubric 条目的排列顺序、分值档位的编号、参考答案里附带的分数，三者都会系统性移动打分。落到 §5 的模板设计上就是三条零成本纪律：rubric 条目顺序固定（或随机化）、档位编号中性化、参考答案不带分值。
 
 ## 5. 裁判 Prompt 模板（结构化输出落地）
 
@@ -179,5 +190,6 @@ LLM-as-Judge 工程化 = **偏差对抗（双序/异构/锚定）+ 校准（kapp
 3. `EvaluationRequest` 的三个构造器怎么选？评"检索相关性"与评"纯回答质量"分别用哪个？
 4. 位置偏差与自我偏好偏差的对抗手段分别是什么？为什么 pairwise 只评一次等于没消偏差？
 5. 裁判可信度公式的三个因子是什么？kappa 门槛是多少、为什么裸一致率不行？
+6. 校准三档阶梯的三档分别是什么、各付出什么代价？为什么"换异构家族裁判"消不掉自偏好（提示：根因在困惑度）？
 
-**外部来源**：[Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena (Zheng et al., 2023)](https://arxiv.org/abs/2306.05685) · [G-Eval (Liu et al., 2023)](https://arxiv.org/abs/2303.16634) · [Cohen's kappa (Wikipedia)](https://en.wikipedia.org/wiki/Cohen%27s_kappa) · [Langfuse LLM-as-Judge](https://langfuse.com/docs/scores/llm-as-judge)
+**外部来源**：[Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena (Zheng et al., 2023)](https://arxiv.org/abs/2306.05685) · [G-Eval (Liu et al., 2023)](https://arxiv.org/abs/2303.16634) · [Cohen's kappa (Wikipedia)](https://en.wikipedia.org/wiki/Cohen%27s_kappa) · [Langfuse LLM-as-Judge](https://langfuse.com/docs/scores/llm-as-judge) · [Self-Preference Bias in LLM-as-a-Judge (Wataoka et al., 2024)](https://arxiv.org/abs/2410.21819) · [Large Language Models are not Fair Evaluators (Wang et al., 2023)](https://arxiv.org/abs/2305.17926) · [Evaluating Scoring Bias in LLM-as-a-Judge (Li et al., 2025)](https://arxiv.org/abs/2506.22316)

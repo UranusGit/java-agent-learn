@@ -343,7 +343,7 @@ flowchart LR
 
 | 路线 | 做法 | 保住什么 | 成本 | 适用 |
 |------|------|---------|------|------|
-| **A 解析增强**（生产过渡主流） | 文本照常入库；表格用解析器转结构化文本；图表/复杂页用 VLM 生成描述文本一并入库，原图存对象存储留引用 | 表格结构、图表语义 | 低（现有向量库不动） | 绝大多数现有系统 |
+| **A 解析增强**（生产过渡主流） | 文本照常入库；表格用解析器转结构化文本（生产态解析器升级决策见 [项目 01-智能文档助手/07-文档多模态理解](../../项目/01-智能文档助手/07-文档多模态理解.md) ADR-07-04）；图表/复杂页用 VLM 生成描述文本一并入库，原图存对象存储留引用 | 表格结构、图表语义 | 低（现有向量库不动） | 绝大多数现有系统 |
 | **B 统一嵌入空间** | CLIP/SigLIP 系图文同空间模型，文本查询直接搜图像库 | 视觉相似性 | 中（换嵌入模型+双库） | 素材图库为主的场景（产品图/示意图检索） |
 | **C ColPali 视觉检索** | 文档页整体渲染成图，页面 patch 网格做 late interaction 检索 | 版面+表格+图表全量 | 高（multi-vector 存储+视觉 LLM 生成端） | 表格密集型文档、扫描件为主的档案库 |
 
@@ -441,6 +441,8 @@ public class AnswerWithEvidence {
 #### 路线 C：ColPali 视觉检索的工程形态
 
 **白话原理**：ColPali 把文档页整页渲染成图 → 切成 patch 网格（如 32×32）→ 每个 patch 出一个向量 → 查询的**每个词**向量与页面**所有** patch 向量算最大相似度求和（late interaction / MaxSim）——"问题里的每个词都要能在页面里找到看得见的对应物"，表格数字、坐标轴标签这些 OCR 最容易丢的东西天然在 patch 里。**Java 工程的正确姿势是能力外包**：ColPali 推理生态在 Python（colpali-engine + vLLM 服务化），Java 侧按 §6 完整架构里"检索服务独立部署"的同一逻辑，把 ColPali 做成独立检索服务（HTTP/MCP 接入，模式同 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理] 的工具服务化），不要在 JVM 里硬扛视觉模型推理。存储要点：每页数百到上千个 patch 向量，**必须选支持 multi-vector 的向量库**（Qdrant multivector / Vespa），普通单向量库存不了。
+
+**2026 年现状速览**：模型代际上，家族已整体换强视觉骨干——ColQwen2/2.5 系转 Qwen2-VL/Qwen2.5-VL 骨干（中文与多语底子强，中文文档场景通常优先），SigLIP-2 系骨干活跃在 NVIDIA NeMoRetriever、ModernVBERT 等新成员上；选型按"目标语言 / 参数算力 / 许可"三样定，不锁死版本号（[Qdrant multi-vector 课程·ColPali Family](https://qdrant.tech/course/multi-vector-search/module-2/colpali-family)）。存储上，patch 向量的爆炸已有三件成熟缓解：**池化降 patch 数**（免训练，每页 1024→32）、**二值/标量量化**（存储省 32×）、**两段式检索**（池化粗召回 + MaxSim 精排，约 4× QPS，十亿页级已被 Vespa 验证）——实测数据来源 [Visual RAG Toolkit（arXiv 2602.12510）](https://arxiv.org/abs/2602.12510) 与 [Vespa: Scaling ColPali to billions](https://blog.vespa.ai/scaling-colpali-to-billions/)。**存储代价账、三手段实测与选型落点的完整工程展开，见 [教程 15-架构师进阶/06-索引与检索工程深度 §2](06-索引与检索工程深度.md)**。
 
 #### 多模态检索的调优要点
 

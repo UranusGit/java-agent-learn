@@ -801,7 +801,127 @@ graph TB
 | 遗忘效果 | 引入遗忘后性能是否改善（而非下降） | 评估指标设计 |
 
 
-## 10. 总结
+## 10. 记忆产品层图谱：Mem0 / Letta / Zep 工程解剖
+
+前九章讲的是记忆的**研究前沿**（演化模型、神经记忆、遗忘机制）；本章补齐**产品前沿**——三家代表性记忆产品的工程架构解剖。[教程 15-架构师进阶/13-高级记忆架构 §4.7](../教程/15-架构师进阶/13-高级记忆架构.md) 讲时间感知知识图谱时已把读者指向本篇，本章兑现这个引用承诺。三家的共同点：**把前文的研究思想产品化成了可调用的服务**——Mem0 把 §2.4 的记忆整合做成了在线管线，Zep 把 §4.4 版本化与 §7.4 时间索引做成了图谱引擎，Letta 把"记忆即上下文工程"做成了 agent 服务器。
+
+### 10.1 Mem0：提取—巩固两阶段管线与图记忆变体
+
+> **来源**：Chhikara et al., *Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory*, arXiv 2504.19413（ECAI 2025），https://arxiv.org/abs/2504.19413
+
+Mem0 的核心是一条**两阶段管线**，采用增量处理范式——每来一轮新对话（消息对 m(t-1), m(t)）就跑一遍，而非离线批量整理：
+
+- **提取阶段**：以「全量对话摘要 S + 最近 m 条消息的滑动窗口 + 新消息对」组装 Prompt，交给 LLM 抽出**候选事实集 Ω**（如"用户是素食者"）。摘要由异步模块周期刷新，不阻塞主管线。
+- **巩固阶段**：对每条候选事实，先向量检索取回 top-s 条语义相近的存量记忆，再把两者一起交给 LLM 做**四选一决策**——ADD（无等价记忆则新建）/ UPDATE（补充增强既有记忆）/ DELETE（矛盾则删除旧记忆）/ NOOP（不动）——不经独立分类器，直接由 LLM 的 tool call 输出操作。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    PAIR["新消息对 m(t-1), m(t)"] --> EXT["提取阶段<br/>LLM 抽取候选事实 Ω<br/>上下文 = 摘要 S + 近期消息窗口"]
+    EXT -->|"逐条候选事实"| RETR["巩固阶段<br/>向量检索取回<br/>top-s 相近存量记忆"]
+    RETR --> DEC{"LLM 四选一<br/>（tool call 决策）"}
+    DEC -->|"ADD：无等价记忆"| ADD["新建记忆"]
+    DEC -->|"UPDATE：可增强"| UPD["更新既有记忆"]
+    DEC -->|"DELETE：相矛盾"| DEL["删除被矛盾记忆"]
+    DEC -->|"NOOP：无需变更"| NOOP["不动作"]
+    ADD --> DB["记忆库"]
+    UPD --> DB
+    DEL --> DB
+    NOOP --> DB
+    DB -->|"查询时"| SR["语义检索 top-k"] --> CTX["注入上下文窗口"]
+    style DEC fill:#fff9c4
+    style DB fill:#e8f5e9
+```
+
+图记忆变体 **Mem0g** 把记忆换成**有向标签图** G=(V,E,L)：节点 = 实体（带类型/语义向量/创建时间戳），边 = 关系三元组 `(源实体, 关系, 目标实体)`，后端 Neo4j。新三元组进来时做冲突检测，由 LLM 更新决策器把过时关系**标记失效而非物理删除**（为时间推理保留完整历史）；检索双路并行——实体中心的子图扩展 + 语义三元组匹配。
+
+与既有内容的对应（原理已讲过，互链不重讲）：
+
+| Mem0 机制 | 本体系锚点 |
+|-----------|-----------|
+| 提取阶段（对话 → 候选事实） | [教程 15-架构师进阶/13-高级记忆架构 §3.4](../教程/15-架构师进阶/13-高级记忆架构.md) 从对话中自动提取两类记忆 |
+| 巩固阶段四操作 | 同篇 [§4.4 记忆巩固](../教程/15-架构师进阶/13-高级记忆架构.md) + 本篇 §2.4 整合操作表的**在线化产品落地** |
+| Mem0g 失效不删除 | 同篇 §4.7 机制三"失效不删除" |
+
+### 10.2 Zep / Graphiti：时间感知知识图谱
+
+> **来源**：Rasmussen et al., *Zep: A Temporal Knowledge Graph Architecture for Agent Memory*, arXiv 2501.13956，https://arxiv.org/abs/2501.13956 ；引擎开源实现 https://github.com/getzep/graphiti
+
+Zep 的四个核心机制——记忆单元图谱化、双时间线（事件时间 vs 摄入时间）、失效不删除、检索按时间点切视图——**[教程 15-架构师进阶/13-高级记忆架构 §4.7](../教程/15-架构师进阶/13-高级记忆架构.md) 已逐条讲透并配了 Java 最小实现**，此处一句闭环：§4.7 说的"双时间线"落在 Graphiti 边上就是两对时间字段——`valid_at/invalid_at`（事实在现实世界成立/失效）与 `created_at/expired_at`（系统何时摄入/何时被顶掉）。
+
+本篇补两点 §4.7 之外的工程形态：
+
+- **三层子图**：Graphiti 把图谱分三层——episode 层（原始对话/文档按时间戳落为 episode 节点，是所有边的**溯源凭证**）、语义实体层（实体 + 带时间边的关系）、社区层（实体聚类摘要）。每条边必须挂到 episode 上，保证"这条记忆从哪来"可回溯——正是本篇 §7.3 记忆可解释性中"决策溯源"需求的产品化。
+- **异步摄入**：新对话先落 episode 节点，实体/关系抽取与失效标记由后台管线异步完成，"写入"与"可检索"之间存在延迟窗口——做实时会话设计时要把这个延迟算进去。
+
+### 10.3 Letta：stateful agent 服务器与记忆分页
+
+> **来源**：Letta 官方文档与博客现行口径（2025–2026），https://www.letta.com/blog/agent-memory 、https://docs.letta.com
+
+Letta 是 2023 年 MemGPT 论文团队的产品化公司，产品形态是 **stateful agent 服务器**：agent 本身是服务端的持久对象（状态含记忆整体托管在服务端），客户端只通过 REST API 与 agent 交互。注意**不要拿 2023 年 MemGPT 论文的 OS 类比旧图（main context / external context）套现在的产品**——迭代很快，现行记忆模型是四层：
+
+| 层 | 在哪 | 内容 | 谁维护 |
+|----|------|------|--------|
+| message buffer | 上下文内 | 单一线程（perpetual thread）的近期消息 | 框架自动 |
+| core memory | 上下文内常驻 | 若干**记忆块**（label + description + value + 字符上限），如 persona 块、human 块 | agent 用工具自改，或由专职 agent 改 |
+| recall memory | 上下文外 | 完整对话历史，自动落盘、可检索拉回 | 框架自动持久化 |
+| archival memory | 上下文外 | 显式整理过的知识（向量库/图库承载），经工具检索 | agent 主动写入 |
+
+最有生产价值的两个设计：① **记忆块可编辑且常驻**——"agent 修改自己的记忆"从论文机制变成了 API 可管理的对象；② **sleep-time agent**——专职记忆管理 agent 在对话空闲期异步重整 core memory（递归摘要、合并、降权），对应本篇 §2.4 整合调度器的产品化，并把记忆整理从主对话循环里剥离出来避免阻塞响应。
+
+### 10.4 三分法选型
+
+| 需求形态 | 优先看 | 判断依据 |
+|----------|--------|----------|
+| 给**既有应用**补记忆 API（应用自己仍是大脑，记忆是外挂） | Mem0 | 提取/巩固/检索以纯 API 嵌入既有链路，不动 agent 架构 |
+| 核心难点是**关系与变化事实**（谁和谁、何时成立何时失效、多跳） | Zep / Graphiti | 时间感知知识图谱，双时间线 + 时间点切视图 |
+| 干脆要 **stateful agents**（agent 状态与记忆整体托管，应用退化为客户端） | Letta | agent-server 形态，记忆与 agent 状态一体 |
+
+三家都有"图"，怎么分？判据是**要不要"时间点切视图"**：只要事实去重与关系表达，Mem0g 的轻量三元组（服务托管）就够；要"回答 2025 年 12 月当时我们认为什么"这类审计回放，选 Zep/Graphiti 的双时间线形态（必要时可自托管开源引擎）。
+
+### 10.5 Java 接入面：无官方 SDK，走 REST + 声明式客户端
+
+三家现状一致：**以 REST API 为主要接入面，均无官方 Java SDK**（Letta 另有 Python/TypeScript SDK；Mem0 提供平台 API 与自托管 REST 服务；Zep 为 REST API）。Spring 侧的接法就是本体系的老朋友——**HttpExchange 声明式客户端**（系统学习见 [教程 28-HttpExchange声明式客户端](../教程/28-HttpExchange声明式客户端/00-开篇：声明式HTTP客户端全景——接口即契约.md) 全夹），或用 RestClient 手工封装端点。
+
+> **概念代码**：本地仓库无三家任何 SDK jar、无法 javap 实证，下列接口形态按 Mem0 平台 REST 文档口径书写（https://docs.mem0.ai/api-reference ），接入前必须对照目标版本的真实 API 文档逐字段核对。
+
+```java
+// 概念代码：demo/xxx/assistant/client/Mem0MemoryClient.java —— 接口即契约，路径仅示意
+import java.util.List;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.service.annotation.PostExchange;
+
+public interface Mem0MemoryClient {
+
+    /** 提交消息对，服务端跑「提取 + 巩固」管线后落记忆 */
+    @PostExchange("/v1/memories/")
+    AddMemoryResponse add(@RequestBody AddMemoryRequest request);
+
+    /** 按语义检索某用户的记忆，返回事实条目列表 */
+    @PostExchange("/v2/memories/search/")
+    SearchMemoryResponse search(@RequestBody SearchMemoryRequest request);
+}
+
+// 载荷一律 record + Jackson 序列化，禁止手写 JSON 字符串；包私有可同文件，public 类型逐类一个文件
+record ChatTurn(String role, String content) {}
+record AddMemoryRequest(List<ChatTurn> messages, String userId) {}
+record SearchMemoryRequest(String query, String userId) {}
+// 鉴权头（Authorization: Token ${MEM0_API_KEY}）经 ClientHttpRequestInterceptor 统一注入，不进接口签名
+```
+
+调用骨架、错误处理、超时与分组装配等工程细节全在教程 28 夹，不赘述。要点只有一条：**外部记忆服务是跨进程供应商依赖，必须放在防腐层后面**——`MemoryPort` 接口自己定义，Mem0/Zep/Letta 各写一个适配实现，随时可替换、可退回纯自研实现。
+
+### 10.6 架构师判断：自研记忆中枢与产品算法层互补
+
+[项目 25-企业级Agent记忆中枢/13-工业前沿与演进方向](../项目/25-企业级Agent记忆中枢/13-工业前沿与演进方向.md) 的业界对照表已给出三行定性（Mem0 理念相通 / Zep 图关系 / Letta 窗口思想启发），本章把"互补"落到边界上：
+
+- **自研管边界**：存储介质、租户/用户隔离（scope）、审计、Token 预算、合规删除（GDPR 级联删）——这些是企业不变量，外部 SaaS 记忆服务接管不了（数据出境、审计可追溯都过不了关）。
+- **产品管算法**：提取质量、巩固决策、图谱构建——这些是 LLM 重活，产品在持续迭代，自研追赶成本高。可以把它们当作**提取/巩固引擎外包**，产出的记忆条目回灌自研中枢的存储与治理体系。
+- **接入形态 = 防腐层**：如 10.5 所述，`MemoryPort` 自定义接口 + 三家各一个适配实现；自研中枢保留 scope/审计不变量，产品只见脱敏后的文本。
+
+**厂商自报纪律**：Mem0 论文自报的 benchmark 胜率有明确的同行质疑——Zep 发博文反驳其基准与评测配置（*Lies, Damn Lies, & Statistics: Is Mem0 Really SOTA in Agent Memory?*，https://www.getzep.com/blog/lies-damn-lies-statistics-is-mem0-really-sota-in-agent-memory ），Mem0 又在 GitHub issue 反驳 Zep 的复测数字（https://github.com/getzep/zep-papers/issues/5 ），此后双方营销数字继续攀升、方法学均有争议。更有说服力的是**论文自己的表格**：full-context 基线的评委分（约 72.9）反而高于 Mem0（66.9）与 Mem0g（68.4）——记忆系统赢的是延迟与 Token 成本，不是准确率。所以本章只引三家的**架构机制**（可读代码/论文验证），**不引任何一家的自测胜率**；选型前用自家业务数据自建评测（本篇 §9 与 [前沿 03-Agent 评测基准](03-Agent评测基准.md)）。
+
+## 11. 总结
 
 Agent 记忆研究正处于从"工程实践"向"科学研究"过渡的关键阶段。核心调研发现如下：
 
