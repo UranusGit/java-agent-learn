@@ -78,13 +78,39 @@ sequenceDiagram
 
 ## 2. Rerank 技术选型：三条路线
 
-### 2.1 路线一：专用 Cross-Encoder（bge-reranker 类）
+### 2.1 路线一：专用 Cross-Encoder（从 bge-reranker 到 Qwen3-Reranker）
 
 开源专用重排模型（如 bge-reranker 系列 [BAAI/bge-reranker-large](https://huggingface.co/BAAI/bge-reranker-large)、cross-encoder/ms-marco 系列 [sbert Cross-Encoders](https://www.sbert.net/examples/applications/cross-encoder/README.html)）通常以独立推理服务部署（HTTP/gRPC，常见于 vLLM/TEI/Ollama 等推理引擎托管，见 [教程 20-AIInfra与推理部署](../15-AIInfra与推理部署)），Java 侧通过 WebClient 调用。特征：
 
-- **延迟可控**：模型小（0.5B~2B 级别），批量化后 50 候选 p50 几十毫秒；
+- **延迟可控**：轻量档（0.5B~2B 级）批量化后 50 候选 p50 几十毫秒——新一代 Qwen3 系档位上探到 8B，见本节末的代际对比；
 - **成本稳定**：自有 GPU 或按 token 计费的专用 rerank API，无 LLM 长上下文开销；
 - **只输出相关性分数**：不能"读懂"业务规则（如"优先返回内部文档"），规则要另做。
+
+**代际更替：从 bge-reranker 到 Qwen3-Reranker（2025-06 发布）。** 这条路线内部的模型本身也在换代，新一代代表是 Qwen3-Reranker（阿里，依托 Qwen3 基座 LLM，0.6B / 4B / 8B 三档，Apache 2.0，全系 32K 上下文、100+ 语种——[官方仓库](https://github.com/QwenLM/Qwen3-Embedding)、[官方博客](https://qwenlm.github.io/blog/qwen3-embedding/)、[技术报告 arXiv 2506.05176](https://arxiv.org/abs/2506.05176)）。两代的结构差异不是"换个权重"，是**打分机制换了**：
+
+| 代际 | 代表 | 骨架与打分机制 |
+|------|------|----------------|
+| 第一代（2023 前后） | bge-reranker 系列（v2-m3 至今仍是轻量对照基准） | BERT/XLM-R 双向编码器 + **分类头**：`[CLS]` 位置的句向量过一个线性层，直接输出相关性分 |
+| 第二代（2025-06） | Qwen3-Reranker（0.6B / 4B / 8B） | **生成式打分**：Qwen3 因果 LLM 上**没有分类头**——Query 与 Doc 拼进判别对话模板，取末位 `yes`/`no` 两个 token 的 logits，`score = exp(yes) / (exp(yes) + exp(no))` |
+
+工程上要跟着变的三件事：
+
+1. **托管与接入方式**：第一代按"序列分类"模型接即可；Qwen3-Reranker 本体是因果 LLM，vLLM 的标准托管姿势是 `--task score` 加 `--hf-overrides '{"architectures": ["Qwen3ForSequenceClassification"]}'` 把它转成序列分类形态（[vLLM 官方示例](https://docs.vllm.ai/en/v0.9.2/examples/offline_inference/qwen3_reranker.html)）。托管好之后对外暴露的就是通用的 `/v1/rerank` HTTP 契约（Jina/Cohere 风格）——**对本篇 §3.2 的 `RerankClient` 意味着：换模型 = 改请求里的 model 名，客户端代码零改动**；
+2. **指令感知（instruction-aware）是新旋钮也是新坑**：Qwen3 系在输入里带 `<Instruct>` 任务描述，官方实测查询侧不带指令约损失 1%~5% 检索质量（并建议指令用英文写）——bge 时代没有这个环节，忘了拼指令，精排收益静默缩水；
+3. **精度账**（发布时点数据，2025-06 官方自测口径：对 Qwen3-Embedding-0.6B 召回的 top-100 候选重排；名次随时点漂移，以 [MTEB 实时榜单](https://huggingface.co/spaces/mteb/leaderboard) 为准）：
+
+| 模型 | MTEB-R（英文检索） | CMTEB-R（中文检索） | MLDR（长文档检索） |
+|------|--------------------|---------------------|--------------------|
+| BGE-reranker-v2-m3（0.6B） | 57.03 | 72.16 | 59.51 |
+| Qwen3-Reranker-0.6B | 65.80 | 71.31 | 67.28 |
+| Qwen3-Reranker-4B | **69.76** | 75.94 | 69.97 |
+| Qwen3-Reranker-8B | 69.02 | **77.45** | **70.19** |
+
+读表三个要点：**① 4B 在英文 MTEB-R 上反超 8B**（69.76 对 69.02）——reranker 不是"越大越强"，按自家语言与文档长度分布挑档位；**② 中文与长文档场景 8B 优势明显**（CMTEB-R 77.45、MLDR 70.19 为全表最高）；**③ 0.6B 档对第一代同参数量基准是代差级领先**（65.80 对 57.03）——这正是下方 §2.4 选型第 6 条"轻量小模型"路线在 2025-06 之后的默认答案。另外全系 32K 上下文顺带缓解了 §4.2 的输入截断压力（长文档可以少截一些——但 cross-encoder 的注意力成本仍随长度平方增长，截断纪律本身不变）。
+
+**边界——第二代不是无条件替代**：① 生态成熟度上，bge 系在 TEI 等托管栈的"开箱即用"路径更老牌（BAAI 侧也在出续作，如 2025 的 bge-reranker-v2.5-gemma2-lightweight——第一代路线并非停在 v2-m3），运维熟悉度也是选型变量；② 接入层 Qwen3-Reranker 多一步"判别模板拼装"（§3.2 客户端无感，托管侧有感）；③ 0.6B 档两代都存在时，比的是指令工程收益与自家语料实测——选型判据不变：**榜单只管入围，金标准集实测（§5）说了算**。
+
+另有一条**分数语义提醒**对两代通用：Qwen3-Reranker 的 `relevance_score` 是 yes 概率（0~1 之间），bge 分类头的输出也是模型内自标定的分——都**只在同一模型内部可比**，跨 query 不可比（§5.3 的"相对分不是绝对分"对两代都成立），跨模型更不可比；换 rerank 模型时，下游若消费了分数（阈值、展示），参照阈值重标定流程重新标。
 
 ### 2.2 路线二：LLM-as-reranker
 
@@ -142,7 +168,7 @@ score(d) = α · norm(vec_score(d)) + (1-α) · norm(bm25_score(d))    # norm �
 3. **高价值低 QPS、候选已很少** → LLM listwise 做末端二筛；
 4. **延迟预算 <50ms 或无法新增组件** → 只用 RRF/加权融合，放弃语义精排；
 5. **LLM-as-reranker 不适合做主力**（成本延迟双高），只做末端补充——这是"把它放哪一层"的决策，不是"用不用"的决策；
-6. **GPU 预算紧张时的蒸馏/轻量路线**——Cross-Encoder 主力可换蒸馏小模型（0.5B 级，如 bge-reranker-base 档），延迟降到 10ms 级换 1-3 个点的精度损失；判据：先用全量模型测出"rerank 增益基线"，轻量版增益不低于基线的 80% 才值得换——盲目轻量会把 §1 讲的 cross-encoder 精度优势全磨掉。
+6. **GPU 预算紧张时的蒸馏/轻量路线**——Cross-Encoder 主力可换蒸馏小模型（0.5B 级，如 bge-reranker-base 档），延迟降到 10ms 级换 1-3 个点的精度损失；判据：先用全量模型测出"rerank 增益基线"，轻量版增益不低于基线的 80% 才值得换——盲目轻量会把 §1 讲的 cross-encoder 精度优势全磨掉。（2025-06 后这条轻量路线的默认候选已换代：Qwen3-Reranker-0.6B 同参数档精度代差领先，见 §2.1 代际对比。）
 
 
 ## 3. 工程管线：两阶段检索的完整实现
@@ -607,3 +633,4 @@ HitRate@50 高、MRR 低  → 问题在排序：rerank 的正确战场，预期�
 3. rerank 降级有三档策略，分别是什么？为什么 `degraded` 计数必须进指标——静默降级会伪装成什么病？
 4. HitRate@50 只有 70% 时该不该上 rerank？诊断顺序是什么？
 5. 为什么"循环逐条调 rerank"是反模式？每候选截断 300-500 字的依据是什么？
+6. Qwen3-Reranker 与 bge-reranker 在打分机制上的结构性差异是什么？对托管方式与 §3.2 的客户端各意味着什么？（§2.1）

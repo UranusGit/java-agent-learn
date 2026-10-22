@@ -340,6 +340,29 @@ public EmbeddingModel embeddingModel() {
 配套的 `OpenAiEmbeddingOptions.Builder`（`javap` 实证）：`model(String)`（继承自 `AbstractOpenAiOptions.AbstractBuilder`）、`dimensions(Integer)`、`user(String)`、`encodingFormat(EncodingFormat)`、`build()`。
 
 
+上面 `dimensions(1024)` 这种"同一模型输出低维向量"的能力，背后是 **MRL（Matryoshka Representation Learning，套娃表示学习）**：训练时就给向量群的多个"前 k 维截断"各配一份损失，逼得向量**前面任意一段都是一份合格的低维向量**——像套娃一样层层可用。于是"降维"从"换一个更小的模型"变成"对输出截一刀"，且截断粒度可以按存储/延迟预算自由选。
+
+截至写作时（2026-10）支持 MRL 的常见模型：OpenAI text-embedding-3 系列、Qwen3-Embedding（0.6B/4B/8B 全系）、jina-embeddings-v4、gte-multilingual-base 等（各家可截的维度范围不同，用前查模型卡；来源：[Qwen3-Embedding 官方仓库](https://github.com/QwenLM/Qwen3-Embedding)、[Supabase Matryoshka 实战](https://supabase.com/blog/matryoshka-embeddings)）。
+
+**一条红线：只截"用 MRL 训练过的"模型。** 对普通模型的输出直接砍尾巴（如 `Arrays.copyOf(vector, 512)`），得到的是语义残缺的废向量——不报错、不抛异常，检索质量静默劣化，症状与 §9.4 的"混用两个模型"同款。判断依据：模型卡里有没有 MRL / Matryoshka / "custom dimensions" 字样。
+
+MRL 最大的红利是**两段式检索**：全库用前 256 维之类的低维截断做粗筛（索引小、算得快），候选集再用全维度向量精排补回精度——
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    subgraph MRL2P["MRL 两段式检索（原理示意）"]
+        A["全库索引：截断低维向量<br/>存储与算力大头在这里省"] --> B["粗筛：低维 ANN 取 top-50"]
+        B --> C["精排：候选集用全维度向量重算相似度"]
+        C --> D["top-5 进上下文"]
+    end
+    style A fill:#e3f2fd
+    style C fill:#e8f5e9
+```
+
+工程侧的账（截断维度对索引内存/延迟的量化收益、与 ANN 参数选型的联动）在检索索引篇展开：[教程 15-架构师进阶/06-索引与检索工程深度 §1]。本篇记原理与红线即可。
+
+
 ## 7. 向量索引与近似最近邻搜索
 
 ### 7.1 精确搜索 vs 近似搜索
@@ -596,3 +619,4 @@ Embedding 是 RAG 和语义搜索的数学基础。理解它的工作原理，�
 6. 入库用模型 A、查询用模型 B，系统会报错吗？检索会发生什么？排查这个问题的第一步是什么？（§9.4）
 7. 在模型 A 上标定好的 `similarityThreshold = 0.85`，迁移到模型 B 后能直接沿用吗？重标定的最小可操作方法在哪篇？（§9.5）
 8. "入库 chunk 带标题前缀、查询不带"与"两边用不同模型"，哪个是两个向量空间的问题、哪个是同一空间内分布错位？（§9.4 / §9.6）
+9. `dimensions(1024)` 对 text-embedding-3 为什么合法？对一个没有做过 MRL 训练的模型直接截断前 512 维，会发生什么？（§6.3）
