@@ -33,6 +33,75 @@ claude -p "统计本仓 TODO 数量" --output-format json
 
 **③ 定时任务**：cron 触发 headless 任务（夜间依赖升级检查、文档结构自检修复）。**心得**：headless 任务的 prompt 要比交互式更"闭合"——明确输入、明确输出格式、明确禁区（"不要修改文件，只输出报告"），因为没有人盯梢，闭合性就是安全性。配合 02 篇：headless 场景权限走仓内 settings，绝不为自动化临时放宽。
 
+## 1.5 headless 三个高频坑：格式选错、权限卡死、会话 ID 丢失
+
+三个坑全部以官方口径核对（[headless 文档](https://code.claude.com/docs/en/headless)，2026-10-24），flag 集另经本机 v2.1.306 `claude --help` 实测核对。
+
+**坑一：`--output-format` 选错——给脚本的输出被"人类独白"污染**。三格式的消费对象完全不同，选错轻则解析炸、重则 CI 永远绿（脚本从人话里 grep 不出失败）：
+
+| 格式 | 形态 | 给谁消费 | 关键字段/伴生 flag |
+|------|------|---------|-------------------|
+| `text`（默认） | 纯文本 | 人眼/日志归档 | 无结构，脚本禁用 |
+| `json` | **单个** JSON 结果对象 | 一次性取结果的脚本 | `result`（正文）、`session_id`、`total_cost_usd`（含分模型明细）；配 `--json-schema` 时结构化产物在 `structured_output` 字段 |
+| `stream-json` | **一行一个** JSON 事件 | 要"边跑边看"的监控/编排 | token 级增量需再加 `--verbose` 与 `--include-partial-messages`；**最后一行**是 result 汇总 |
+
+判据一句话：要不要"边跑边看"——不要就 `json`（一次拿全），要才 `stream-json`；给人看才用 `text`。比 grep 正文更硬的一层是 `--json-schema`：把"输出什么形态"用 JSON Schema 锁死，脚本读 `structured_output` 判业务成败，退出码只兜进程级失败。类比：`text` 是随手写的信、`json` 是填好的标准表单、`stream-json` 是现场直播——脚本只该消费表单和直播，不该拆信。
+
+**坑二：headless 无权限交互——要么被拒、要么干等，权限必须预配**。交互会话里审批弹窗有人点，`-p` 会话里没有。官方机制分两段（v2.1.302+）：不指定模式时 `-p` 以 **Manual 档起步**（`manual`，即 02 篇所记 `default` 的官方别名），需要审批的调用**直接被拒**（官方："a call that needs approval is denied unless something approves it"）；若挂了权限宿主（`--permission-prompt-tool` 或 SDK 回调）则反过来**干等宿主回答**。所以 headless 的权限三件套是必配不是可选：
+
+1. **`--allowedTools` 预授权白名单**：权限规则语法（同 02 篇 §3），`Bash(git diff *)` 尾部 `*` 是前缀匹配——**星号前的空格是语义的一部分**（官方提醒：漏了空格的 `git diff*` 会连 `git diff-index` 都匹配上）；反向黑名单 `--disallowedTools` 同形；
+2. **`--permission-mode` 定基调**：`dontAsk` = 凡是要问的一律拒（官方定位"locked-down CI"）；`auto` = 分类器模型代你审；`acceptEdits` = 自动收文件编辑、命令仍按规则。三档是 02 篇 §1 模式表在无人值守场景的落地——**bypass 之外有两个中间档，别一步跳到裸奔**；
+3. **`--permission-prompts none`**（无人值守闸）：明确声明"没人能批"——会弹窗的一律拒、并告诉 Claude 别重试，顺带移除 `AskUserQuestion` 这类必须有人答的工具；denials 在 stream-json 里成 `permission_denied` 事件、最终结果里汇总为 `permission_denials`，脚本可审计。
+
+类比：headless 是把家门钥匙交给快递员——`--allowedTools` 是"只准开这三层抽屉"的清单，`--permission-mode dontAsk` 是"开不了的抽屉放门口别硬撬"，`--dangerously-skip-permissions` 才是把整串钥匙交出去（仅限 02 篇说的可丢弃环境）。
+
+**坑三：会话续做依赖 ID，而 ID 会丢**。`--continue` 的精确边界：只接**当前目录**最近一次会话，且 v2.1.257+ 起**不会**接一个还在运行的后台会话；`--resume` 按 ID/名字/`.jsonl` 转录文件绝对路径恢复，且**按 ID 可跨目录找到本机任意项目的会话**（官方："finds the session by its ID in any project on this machine"）。工程纪律四条：①编排脚本要从 `json` 输出里**抓 `session_id` 存下来**，隔天续做报 ID，不赌"当前目录最近一次"；②给会话起名（`-n/--name`，本机 `claude --help` 在列）后可按名字 resume，比记 UUID 可读；③`--fork-session` 恢复时**分叉新 ID** 不复用原 ID——要在同一恢复点上试两条分支时用；④两个隐藏陷阱：`--no-session-persistence`（不落盘 = 永不可 resume，只给一次性任务用）、会话文件默认受 30 天保留清扫（`cleanupPeriodDays`）——隔月才想起续的任务可能已被清。与 06 篇 §3 的立场互锚不变：resume 救刚崩的会话，落盘协议管隔天续做。
+
+**节末自查**：CI 里跑批量整改，三个坑各对应哪条必配项？"CI 永远绿"最可能是哪个坑的哪种形态？
+
+## 1.6 headless 进 CI：审查机器人与批量任务的编排形态（四要素）
+
+把 headless 钉进流水线，每次编排固定四要素——**输入、输出、权限、预算**，缺一个都是等待中的事故（官方 [headless 文档](https://code.claude.com/docs/en/headless) 2026-10-24 核对 + 本机 v2.1.306 flag 实测）：
+
+| 要素 | 配置面 | 一句话判据 |
+|------|--------|-----------|
+| 输入 | 管道喂料（`gh pr diff \|`、`cat log \|`）；多轮程序化喂入用 `--input-format stream-json` | 让 Claude 读管道里的 diff，就不需要 Bash 权限去拉数据（官方 PR 审查示例的同款思路） |
+| 输出 | `--output-format json` + `--json-schema`（业务判据）；退出码（进程成败）；stream-json 首个 `system/init` 事件的 `mcp_server_errors`（依赖判活） | 三层判据各管一层：业务成败看 `structured_output`，进程成败看退出码，环境残废看 init |
+| 权限 | `--allowedTools` 白名单 + `--permission-mode dontAsk/auto` + 仓内 settings allowlist（02 篇 §2）+ `--bare`（跳过本机 hooks/MCP/CLAUDE.md 自动发现，每台机器同一起点——CI 确定性地基，另需 `ANTHROPIC_API_KEY`） | 无人值守 = 权限全预配（§1.5 坑二），绝不为自动化临时放宽 |
+| 预算 | `--max-budget-usd`（花费上限，超支即停）、后台工作默认等 10 分钟（`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` 可调）、SIGTERM 终止退出码 **143** | 无人盯梢时预算是唯一缰绳：模型打转烧的是真钱 |
+
+两个可直接改的形态：
+
+**形态 A：PR 审查机器人**（思路示意，schema 与路径按仓替换）：
+
+```bash
+# PR 钩子里：diff 走管道（免 Bash 权限）、json 出结果、白名单限权、预算兜底
+gh pr diff "$PR" | claude -p "按 .claude/评审清单.md 审查此 diff，按指定 schema 输出问题清单" \
+  --output-format json --json-schema "$(cat review-schema.json)" \
+  --allowedTools Read Grep --permission-mode dontAsk \
+  --max-budget-usd 2 \
+  || { echo "claude 进程失败（退出码 $?）"; exit 1; }
+# 业务判据：脚本读 structured_output 的问题数，决定是否 block 这个 PR
+```
+
+**形态 B：批量重构编排**——每个子任务一个 git worktree（§2）+ 一份 05 篇剧本文件 + 并行 `claude -p` 进程各自留 `session_id` 可续（§1.5 坑三）+ 主脚本收口 diff 审查。与交互式多 Agent（09 篇）的分工：CI 无人值守选脚本编排（可控、零实验特性依赖），人在环上的真并行才用 teams。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    A["CI/脚本调 claude -p"] --> B{"谁来批权限？"}
+    B -- "无人值守" --> C1["--permission-mode dontAsk<br/>+ --permission-prompts none"]
+    B -- "白名单足够" --> C2["--allowedTools 预授权清单"]
+    C1 --> D{"怎么消费输出？"}
+    C2 --> D
+    D -- "一次取结果" --> E1["json：structured_output + 退出码"]
+    D -- "实时盯过程" --> E2["stream-json + --verbose"]
+    E1 --> F["预算缰绳：--max-budget-usd<br/>+ 退出码 143 兜底"]
+    E2 --> F
+```
+
+**节末自查**：四要素里哪两个是"没配就立刻翻车"（被拒/干等），哪两个是"没配会慢慢失血"（烧钱/静默降级）？
+
 ## 2. 多会话并行：一台机器一个团队
 
 **Git worktree 是并行的正确姿势**：两个会话同仓同分支会互相踩工作区；`git worktree add` 给每个会话独立目录、独立分支，互不感知，最后以分支合并收口。
@@ -99,3 +168,6 @@ git worktree list                   # 并行前检查现存 worktree
 3. `--continue` 与 `--resume` 的语义差别是什么？为什么「隔天续做」不能依赖 resume？
 4. worktree 并行为什么要求任务正交？并行度甜点是多少，瓶颈在工具还是在人？
 5. 多端协同「传结论不传状态」——回传前应在 Desktop 端完成哪个转化步骤？
+6. 三种输出格式各给谁消费？`--json-schema` 与退出码各判哪一层成败？
+7. headless 权限三件套（`--allowedTools`/`--permission-mode`/`--permission-prompts none`）各拦哪类事故？`Bash(git diff *)` 星号前的空格为什么不能丢？
+8. headless 编排四要素是什么？`system/init` 的 `mcp_server_errors` 让 CI 能捕获什么？

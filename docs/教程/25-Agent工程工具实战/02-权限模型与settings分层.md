@@ -71,9 +71,73 @@
 
 权限系统管"能不能"，CLAUDE.md 管"该不该"，两者互补。本仓实例：src/ 下源码**绝对禁止修改**是写在 CLAUDE.md 里的（Agent 层自我约束），配合 git diff 人工复核兜底；而 `.env`、`.gitignore` 不可改这类"违反即事故"的，同时写进规则并考虑 deny 硬拦。**层级对应**：事故级 → deny 硬拦；质量级 → CLAUDE.md 规则；口味级 → 不配置，口头迭代。
 
+## 4.5 新手三大坑：权限认知的三处错位
+
+**坑一：模式清单背旧版、bypass 当快捷方式滥用**。现行官方六档：`default`/`acceptEdits`/`plan`/`auto`/`dontAsk`/`bypassPermissions`——§1 表取常用三档展开，另两档一句话：`auto` = 后台分类器代替你审动作，`dontAsk` = 会弹窗的一律自动拒绝（CI/脚本专用）。
+
+- 两处易错：① 界面与文档把 default 档统一叫 **Manual**，CLI 接受 `manual` 作为别名——本机 CLI 实测（版本 2.1.306）`--permission-mode` 的取值列表里只见 `manual` 不见 `default`，不是本机缺档，是官方别名；
+- ② bypass 的风险面比"少弹窗"大得多，官方三连警告：**只该在容器/VM 等可丢弃隔离环境用**；**对 prompt injection 与误操作零防护**（"offers no protection against prompt injection or unintended actions"）；连 `.git`/`.claude` 等**保护路径的写入都直接放行**；
+- 配置层另有硬闸：`defaultMode` 设 `auto`/`bypassPermissions` 在**项目层与本地层不生效**（必须用户层及以上，或 `--permission-mode` 单次指定；v2.1.257 之前 bypass 曾在任意层生效——旧教程若说"项目层能设 bypass"是过时口径）；
+- 类比：bypass 是把整栋楼的门禁卡和你的住宅钥匙一起交出去——方便，但只该发生在你买得起重装整栋楼的地方。
+
+**坑二：settings 分层背成"一层覆盖一切"**。两句话记牢现行规则：**标量键走优先级栈**——managed > 命令行 `--settings` > local > project > user，高层唯一胜出（§2 序列没错）；**列表键跨层合并**——`permissions.allow` 等列表在多层同时生效，是相加不是覆盖。
+
+- 更反直觉的两条：① **deny 在任何层都压过任何层的 allow**——用户层 allow 拦不住项目层 deny，反之亦然；② **项目层的 allow 规则与 additionalDirectories 要等 workspace trust 接受后才生效，deny/ask 立即生效**——"clone 下来就自动放行"不存在，这是刻意的安全设计；
+- 审批弹窗点 "Yes, and don't ask again"，CLI 把规则写进**项目根的 `settings.local.json`**；VS Code 扩展的审批卡则**可选落哪层**（含团队共享层）——同一动作两端口径不同（00 篇 §2.5 坑二的又一例）。
+
+**坑三：把 hooks 当权限系统用**。hooks 确定性执行是真的，但"确定性"≠"边界"。官方三处明示：
+
+- hook 的 `if` 过滤是**尽力而为**——官方原话："要强制硬性 allow/deny，用权限系统而不是 hook"（"use the permission system rather than a hook to enforce a hard allow or deny"）；
+- **超时的 PreToolUse hook 不阻塞动作**（"don't count on a stalled hook to act as a gate"）；脚本路径配错也是非阻塞错误、动作照跑——v2.1.295 起 `onFailure: "block"` 才能把 hook 失败反转为阻塞，否则一个写错路径的"守门 hook"等于虚设；
+- **hook 以你的完整用户权限跑 shell**——hook 脚本本身就是一个能干任何事的进程，别把它当沙箱；
+- 正确分工：**权限规则+沙箱是边界，hooks 是边界之上的流程检查**——deny 规则在所有模式下生效（包括 bypassPermissions），hook 只是"多一道可编程的卡口"。类比：**权限规则是门锁（在锁芯里，绕不开），hooks 是门卫（认真，但会打瞌睡、会被支开）**——别拿门卫当门锁用；
+- 反向事实同样要记：exit 2 的阻塞 hook **优先于 allow 规则**（先于权限评估执行，allow 也救不回）；而 hook 返回 allow **压不过 deny/ask 规则**——两套机制各管一段，谁也不取代谁。
+
+> **规格来源**（code.claude.com 官方文档，2026-10-24 核对）：六档模式与 Manual 命名/`manual` 别名、auto/dontAsk 一句话语义、bypass 三警告与保护路径放行、defaultMode 层级限制与 v2.1.257 版本口径、deny 全模式生效——[permission modes](https://code.claude.com/docs/en/permission-modes)；列表合并、deny 压 allow 不分层、workspace trust 时序、"don't ask again" 落点与两端口径——[settings](https://code.claude.com/docs/en/settings)；`if` 尽力而为与"用权限系统做硬约束"、超时不阻塞、路径错放行与 `onFailure:"block"`（v2.1.295+）、hook 全用户权限、exit 2 优先于 allow、hook allow 压不过 deny/ask——[permissions](https://code.claude.com/docs/en/permissions) 与 [hooks 参考](https://code.claude.com/docs/en/hooks)。本机 CLI 实测（版本 2.1.306）：`--permission-mode` choices 为 `acceptEdits, auto, bypassPermissions, manual, dontAsk, plan`；`--dangerously-skip-permissions` 的帮助文案即 "Recommended only for sandboxes with no internet access"。
+
+> **自查一问**：按"门卫与门锁"的类比盘点你的仓——现在有几把真门锁（deny 规则/sandbox/工作目录边界）、几个门卫（hooks）？有没有把门卫当门锁用的地方？
+
 ## 5. 一次权限事故复盘（为什么分层不可省）
 
 真实场景还原：某开发者图省事，把含本机私有 MCP 配置（带内网服务地址）的 settings 文件提交进了团队层——同事拉取后 Agent 自动连不上还反复重试，且内网地址暴露给了外包协作者。事故链条三环：分层混淆（私有进了团队层）、.gitignore 未覆盖、提交前未审 diff。**三道防线对应拆解**：local 文件永远 gitignore、团队层提交前人审、全局层只放无项目语义的项。权限分层的本质不是功能分类，是**泄露半径控制**——每一层的每一项配置，提交前问一句"这一层被谁看到都无害吗"。
+
+## 5.5 最小权限原则的落法：按项目与按任务的两张收紧清单
+
+最小权限（least privilege）——权限只给到"完成当前任务所必需的最小集合"——在 Agent 工具上的正确直觉是**酒店房卡**：房卡只开你的房间，不是整层楼的万能钥匙。落到操作，分两个粒度：
+
+**按项目收紧（第一次进一个仓 / 接手他人项目时）**：
+
+1. **工作目录边界先行**：默认只授权启动目录；需要更多目录用 `--add-dir`/`/add-dir` 或 settings 的 `additionalDirectories`——注意官方区分：命令行加的目录能加载其中的 skills/子代理等配置，**settings 里配的 additionalDirectories 只给文件访问、不加载任何配置**（"grant file access only"）；
+2. **读也设防**：`permissions.blockReadsOutsideWorkingDirectories` 打开后，文件工具在**一切权限模式**下拒绝工作目录外的读取（auto/bypass 也拦）；
+3. **锁死危险模式**：`permissions.disableBypassPermissionsMode` / `disableAutoMode` 设 `"disable"` 可在任意层设置（最常见于 managed；个人也可以给自己上锁防手滑）；
+4. **deny 用满语法红利**：裸工具名 deny（`Bash`、`WebFetch`、`mcp__<server>__*`、`Agent(Explore)`）= 把工具从模型上下文**整个移除**，比逐条拦调用更彻底；`Read(.env)` 裸文件名按 gitignore 语义**任意深度**命中；`Write(path)`/`Glob(path)` 规则**永不匹配**（要用 `Edit(path)`/`Read(path)`）；`.claudeignore` 官方明确**无效果**，条目要搬进 Read deny；
+5. **deny 内可用 `!` 取反开例外**（如 `Read(*.env)` 后跟 `Read(!sample.env)`）——但例外只对**同一来源**的规则生效，跨层开不了；
+6. **Bash deny 配沙箱**：Bash 规则匹配的是"命令文本"，换个写法就绕过——**不是程序级安全边界**；需要不依赖命令文本的文件/网络强制时开 sandbox，与权限规则叠成纵深防御（官方原话：沙箱限制"在 prompt injection 绕过模型决策时仍然生效"）。
+
+**按任务收紧（headless / CI / 跑不熟悉的代码时）**：
+
+1. **CI 精确白名单的官方形态**：`claude -p "跑测试套件" --permission-mode dontAsk --allowedTools "Bash(npm test)" "Read"`——dontAsk 兜底 + 精确 allowlist 放行，会话永不等待输入；
+2. **不信任的仓四件套**：`--setting-sources user`（不读项目 settings 与 `.mcp.json`）、`--bare`（hooks/skills/命令/子代理/插件全不加载）、`--settings '{"disableAllHooks": true}'`（hooks 全关必须走 CLI 级——项目层 settings 能盖掉用户层同名设置）、`disabledMcpjsonServers` 按名拒绝 MCP server；
+3. **组合命令逐段审**：allow 规则必须**每个子命令独立命中**（`&&`/`||`/`;` 分隔）——"放行了 A"不会顺带放行 `A && 危险命令`；反过来审计自己的规则表时也要逐段看，防"以为只放行了编译"；
+4. **内容级 ask 规则在 auto 模式也强制弹窗**（如 `Bash(git push *)`）——想让"全自动模式"里保留人工关卡，ask 规则是官方指定的那道闸。
+
+两张清单的选择路径一张图收口：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    A["新会话/新仓<br/>权限起点"] --> B{"生产环境<br/>或陌生仓？"}
+    B -- "是" --> C["只读优先：default 起步<br/>+ Read deny 密钥<br/>+ 考虑 sandbox 纵深"]
+    B -- "否" --> D["常规：acceptEdits 日常档<br/>+ 危险动作 ask 规则"]
+    C --> E{"无人值守<br/>（CI/headless）？"}
+    D --> E
+    E -- "是" --> F["dontAsk + 精确 allowlist<br/>+ 容器隔离优先于裸机 bypass"]
+    E -- "否" --> G["保持人在环上<br/>弹窗即训练信号（§6 心得一）"]
+```
+
+> **规格来源**（code.claude.com 官方文档，2026-10-24 核对）：additionalDirectories "grant file access only and don't load any of the configuration"、blockReadsOutsideWorkingDirectories 全模式拦截、disableBypassPermissionsMode/disableAutoMode、裸名 deny 移除上下文、Read(.env) 任意深度、Write/Glob 规则永不匹配、.claudeignore 无效、`!` 取反同源生效、Bash 规则非安全边界与 sandbox 纵深、组合命令逐段匹配、不信任仓四件套——[permissions](https://code.claude.com/docs/en/permissions)；CI dontAsk+allowedTools 形态与内容级 ask 规则在 auto 模式仍弹窗——[permission modes](https://code.claude.com/docs/en/permission-modes)。
+
+> **自查一问**：给你接下来要跑 headless 批任务的仓，用本节清单过一遍——哪几条收紧项你还没有？
 
 ## 6. 心得清单
 
