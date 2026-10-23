@@ -305,6 +305,189 @@ zip 整体失败，异常 = 风控接口超时
 
 **生产态提示**：zip 的各源是并发订阅的，某源内部跑在阻塞 IO 上时（08 篇）它会拖住整体——zip 前先给阻塞源 `subscribeOn(boundedElastic)`；varargs 版拿 `Object[]` 丢类型，源数固定时永远优先 Tuple 版或组合函数版。
 
+## 10. 深水区：zip 家族新手坑三连（test08 - test10，/tmp 实跑取证）
+
+> **读法导览**：§2-§7 把 zip 的主行为表立住了（等齐配对 / 以最慢者为准 / 任一空整体空 / 任一错整体失败），本节把最容易摔的三跤各做成一个 `@Test`（接续编号 test08-test10），每条结论先在 /tmp 单文件小程序（reactor-core 3.8.6）上实跑取证再落文档。方法接在 §2 的 `Test03` 类里，需补一条 import：`reactor.core.publisher.Flux`（§2 类头只有 Mono）；类尾随 test09 补两个小工具 `intAt`/`strAt`（test10 复用）。
+
+### 10.1 坑①：任一路 empty → 整体 empty 静默完成——多值流的 zipWith 同款（test08）
+
+§3 的实验七用 `Mono.zip` 证过"整体变空"，这里补上两块拼图：**信号级证据**（到底有没有报错）与 **Flux 多值流的同款语义**。zip 的配对像舞会开席——每路至少来一个人，这桌才开得了席；任一队伍缺席，整桌不是"吵起来"（报错），是**安静散场**（空完成）。
+
+```java
+    /**
+     * 【增补坑①】zip 任一路 empty → 整体 empty 静默完成：没有值、没有异常，只有一声 onComplete
+     * 看点：信号级证据——errored 标志全程 false；Flux 多值流的 zipWith 同款语义
+     */
+    @Test
+    void test08() {
+        var zipped = Mono.zip(Mono.just("有值A"), Mono.<String>empty());
+
+        StringBuilder got = new StringBuilder();
+        boolean[] errored = {false};
+        zipped.subscribe(got::append, e -> errored[0] = true);   // 旁听信号：来的是值还是错
+
+        System.out.println("值 = [" + got + "]，报错 = " + errored[0] + "，block() = " + zipped.block());
+
+        // 多值流同款：Flux.zipWith 一个空源——整体空收场，同样无异常
+        var fromFlux = Flux.just("a", "b").zipWith(Mono.<String>empty())
+                .collectList()
+                .block();
+        System.out.println("Flux zipWith(empty) = " + fromFlux);
+    }
+```
+
+**✅ 立即验证**：跑 `test08`。预期控制台输出（逐字）：
+
+```
+值 = []，报错 = false，block() = null
+Flux zipWith(empty) = []
+```
+
+失败排查：`errored` 变成了 true → 你的"空源"写成了 `Mono.error`（空与错是两种信号，§1 四问答卷的第 2/4 问就是它们的分界）；编译不过 `Flux` → import 没补。
+
+判读：三样全空——`got` 没值、`errored` 没翻、`block()` 得 null，全程只有一声 onComplete。这就是"静默"的实锤：只在出口 `block()` 拿值不判 null，空短路就**无声地**吃掉整条链。Flux 多值流同款：`zipWith(空源)` = 0 对配对、空列表、无异常——any-source-empty 不是 `Mono.zip` 的特例，是 zip 家族的通用语义（与 §3 实验七、§6 实验九的 zipWhen 前值空同根）。
+
+### 10.2 坑②：元素个数对不齐——以最短流收口，长流剩余元素的两种下场（test09）
+
+zip 是"齐步走"：最短的流走完，整体收口。长流多出来的元素去哪了？实测两种下场——**慢生产的**被取消（根本没被生产出来）；**已生产的**留在配对缓冲里被丢弃（生产了也没人配）。像接龙凑对：短队走光，长队排着的号全部作废，已经发到手的号同样作废。
+
+```java
+    /**
+     * 【增补坑②】zip 以最短流收口：慢生产的剩余元素"从未出生"（取消在发射前生效），
+     *             已生产的剩余元素"生产了也没配对"（丢弃）
+     */
+    @Test
+    void test09() {
+        // ① 慢生产的长流：剩余元素根本没被生产
+        Flux<Integer> long5 = Flux.concat(
+                intAt(1, 0), intAt(2, 100), intAt(3, 200), intAt(4, 300), intAt(5, 400));
+        Flux<String> short2 = Flux.concat(strAt("a", 50), strAt("b", 150));
+
+        long5.zipWith(short2)
+                .doOnNext(p -> System.out.println("配对 -> " + p))
+                .doOnComplete(() -> System.out.println("zip 完成——短流走光，配对结束"))
+                .blockLast();
+        System.out.println("① 长流的 3/4/5：零生产日志（被取消，没发射过）");
+
+        // ② 即时生产的长流：全部生产了，只配对到短流的长度
+        Flux<Integer> instant5 = Flux.range(1, 5)
+                .doOnNext(v -> System.out.println("  长流生产 -> " + v));
+        var pairs = instant5.zipWith(Flux.concat(strAt("a", 50), strAt("b", 150)))
+                .collectList()
+                .block();
+        System.out.println("② 生产了 5 个，配对只有 = " + pairs);
+    }
+
+    private Mono<Integer> intAt(int v, long delayMillis) {
+        return Mono.just(v).delayElement(Duration.ofMillis(delayMillis));
+    }
+
+    private Mono<String> strAt(String v, long delayMillis) {
+        return Mono.just(v).delayElement(Duration.ofMillis(delayMillis));
+    }
+```
+
+**✅ 立即验证**：跑 `test09`。预期控制台输出（逐字）：
+
+```
+配对 -> [1,a]
+配对 -> [2,b]
+zip 完成——短流走光，配对结束
+① 长流的 3/4/5：零生产日志（被取消，没发射过）
+  长流生产 -> 1
+  长流生产 -> 2
+  长流生产 -> 3
+  长流生产 -> 4
+  长流生产 -> 5
+② 生产了 5 个，配对只有 = [[1,a], [2,b]]
+```
+
+失败排查：①里打印了 3 → 长流没被取消（你把 `zipWith` 写成了先 `collectList` 长流再配——那就不是 zip 了）；②里配对多于 2 对 → 短流不止 2 个值。
+
+判读：①的"零生产日志"是取消语义的铁证——短流 onComplete 的瞬间 zip 整体完成并**取消**长流，200ms 后才该出生的 3/4/5 再也没机会发射；②的 5 行生产日志说明元素**全部生产了**（被 zip 的预取缓冲接住），但配对只出到短流长度——多生产的被丢弃。工程推论：zip 不是"全量对齐"是"齐步走"——两边数量天然不对齐时（一路分页全量、一路增量），先想清楚**截断语义**再上 zip。
+
+### 10.3 坑③：一路报错——默认"即刻清场" vs `zipDelayError`"收完再错"（test10）
+
+§7 立过"任一源报错 → 整体立刻失败"，"立刻"二字值得单独验一次：默认 zip 的 error 是**即刻清场**——哪怕另一路的值马上就到，也一个都出不了场。要让没炸的源"把话说完"，换 `zipDelayError`。**但注意它的家族边界（javap 实证 3.8.6）**：`zipDelayError` 是 **Mono 独有**（Tuple2-Tuple8 + Iterable + varargs 共 9 个重载）；`Flux` 上**不存在** `zipDelayError`（javap 零命中），`zipWith` 的 4 个重载也**都没有 delayError 参数**——Flux 多值流要这个语义只能改用 04 篇的 `mergeDelayError`，或先把单路错误翻译成正常值再进 zip。默认版像"一颗雷响了立刻清场"，delayError 版像"等全场撤完再引爆"。
+
+```java
+    /**
+     * 【增补坑③】默认 zip：error 即刻清场（慢源的值全部陪葬）；
+     *             Mono.zipDelayError：等所有源终止才报错；两路都错 → CompositeException
+     */
+    @Test
+    void test10() {
+        // ① 默认：B 路 ~100ms 炸——A 路的值（200/400/600ms）一个都没出场
+        Flux<Integer> slowVals = Flux.concat(intAt(1, 200), intAt(2, 400), intAt(3, 600));
+        Flux<Integer> bombs = Flux.concat(
+                intAt(9, 50),
+                Mono.<Integer>error(new IllegalStateException("B 路炸了"))
+                        .delaySubscription(Duration.ofMillis(50)));
+        long t = System.currentTimeMillis();
+        try {
+            slowVals.zipWith(bombs)
+                    .doOnNext(p -> System.out.println("配对 -> " + p))
+                    .blockLast();
+        } catch (RuntimeException e) {
+            System.out.println("@" + (System.currentTimeMillis() - t) + "ms 整体失败 = " + e.getMessage());
+        }
+
+        // ② Mono.zipDelayError：等所有源终止才报错（Mono 独有 API）
+        Mono<String> slowM = Mono.just("慢源的值").delayElement(Duration.ofMillis(300));
+        Mono<String> errM = Mono.<String>error(new IllegalStateException("快源炸了"))
+                .delaySubscription(Duration.ofMillis(50));
+        t = System.currentTimeMillis();
+        try {
+            System.out.println("zipDelayError 结果 = " + Mono.zipDelayError(slowM, errM).block());
+        } catch (RuntimeException e) {
+            System.out.println("@" + (System.currentTimeMillis() - t) + "ms 才报错 = " + e.getMessage());
+        }
+
+        // ③ 两路都错：合并成 CompositeException（多路错误的合并包装，逐路装在 suppressed 里）
+        Mono<String> e1 = Mono.<String>error(new IllegalStateException("第一路炸"))
+                .delaySubscription(Duration.ofMillis(100));
+        Mono<String> e2 = Mono.<String>error(new IllegalStateException("第二路炸"))
+                .delaySubscription(Duration.ofMillis(200));
+        try {
+            Mono.zipDelayError(e1, e2).block();
+        } catch (RuntimeException ex) {
+            System.out.println("异常类型 = " + ex.getClass().getSimpleName());
+            for (Throwable s : ex.getSuppressed()) {
+                System.out.println("  携带 -> " + s.getMessage());
+            }
+        }
+    }
+```
+
+**✅ 立即验证**：跑 `test10`。预期控制台输出（毫秒数有波动；判据：①失败时间戳在 ~100ms 级而非慢源的 200ms+，且没有任何配对行；②报错时间戳 ≈300ms——等慢源终止后才炸）：
+
+```
+@113ms 整体失败 = B 路炸了
+@306ms 才报错 = 快源炸了
+异常类型 = CompositeException
+  携带 -> 第一路炸
+  携带 -> 第二路炸
+  携带 -> #block terminated with an error
+```
+
+失败排查：①有配对行 → B 路的雷没装上（`Mono.error` 写成了 `Mono.just`）；②在 ~50ms 就报错 → 你用的还是默认 `zip`（换成 `zipDelayError`）；③只看到一条错误 → `getSuppressed()` 忘了遍历（CompositeException 的各路错误装在 suppressed 里）。
+
+判读三拍：①默认版 error @~100ms 出场——即刻清场，慢源的 1/2/3 全部陪葬；②`zipDelayError` 等到 @~300ms（慢源终止）才报错——收完再错，且单路错误**不包壳**（直接是原异常）；③两路都错合并成 `CompositeException`，逐路错误从 `getSuppressed()` 取——第三条 `#block terminated with an error` 不是源错误，是 `block()` 自己补的调用点注脚（Reactor 给每个从 block 抛出的异常附加一条出处标记，帮你认出"这一炸是从 block 出去的"）。
+
+与错误排布的衔接：delayError 只管"错误**何时**出场"，不管"错误**在哪**接"——接错位置的排布铁律见 [教程 04-Reactor响应式实操/06-错误处理家族] §11（onErrorResume 的捕获范围 = 它的上游，放错位置接不住）。"多路各自可能挂、哪路挂了兜哪路"的正确排布 = **进 zip 之前**给单路挂 `onErrorResume`，整体 delayError 只做收尾。
+
+### 本节速查与自查
+
+| 场景 | 行为 | 实证 |
+|------|------|------|
+| 任一路 empty | 整体 empty，静默（无值无错，只有 onComplete） | test08 |
+| 个数对不齐 | 以最短流收口；剩余 = 取消（没生产）或丢弃（生产了没配对） | test09 |
+| 一路报错（默认） | 即刻清场——另一路的值全部陪葬 | test10① |
+| 一路报错（`zipDelayError`，仅 Mono） | 等所有源终止才报错；多路错误合成 `CompositeException` | test10②③ |
+| Flux 要 delayError | zip 家族没有——`mergeDelayError`（04 篇）或单路先 `onErrorResume` | javap 零命中 |
+
+**本节自查**：一条 Agent 链要并发拿"用户画像 + 订单 + 风控评分"，评分**合法可为空**、且评分接口挂了不许拖垮整页——三连坑各威胁哪个需求，标准防坑写法是哪两步？（判据：评分源进 zip 前 `defaultIfEmpty`（坑①/§3）+ 单路 `onErrorResume` 在进 zip 前挂好（坑③衔接段）。）
+
 
 
 **适用 / 不适用**（本实验场边界）：**适用**：多源按位配对（zip 家族）、任一完成即短路（firstWithSignal）、聚合前的组合选型。**不适用**：需要「全 A 后全 B」顺序保证（那是 concat，→ 04 篇）；背压策略深水（→ 03 夹 02 篇）。

@@ -289,6 +289,166 @@ firstWithValue 赢家 = 回源太慢
 
 **生产态提示**：`merge` 的并发订阅数没有默认上限（多少源同时订阅），源多且重时改用 `merge(n)` 限流版；`concat` 串在长链尾部的重 IO 流会整体拖长尾延迟——压测时单独盯 concat 的位置。
 
+## 9. 深水区：合流家族新手坑三连 + 选型速查（test08 - test10，/tmp 实跑取证）
+
+> **读法导览**：§3-§6 把四个合流操作符的主行为立住了，本节补三跤（接续编号 test08-test10；每条结论先在 /tmp 单文件小程序 reactor-core 3.8.6 上实跑取证）加一张选型速查。方法接在 §2 的 `Test04` 类里，复用 §2 已有的 `justAt`/`numAt` 小工具，需补一条 import：`reactor.util.concurrent.Queues`（坑②打印窗口常量）。
+
+### 9.1 坑①：merge 是"交错"不是"打乱"——对照 concat 的串行代价（test08）
+
+新手对 merge 的两大误读一次排掉：**"合流 = 洗牌"**——怕它把每条流内部的先后也打乱，实测流内顺序毫发无损（merge 只是多条传送带汇入一条总带，同一条带上的箱子先后不乱）；**"保序 ≈ 免费"**——concat 的全 A 后全 B 是用串行换的，b1 要等 a3 完成后才**起跑**，总耗时 ≈ 两流之和。
+
+```java
+    /**
+     * 【增补坑①】同一对节奏源各跑一遍：merge 到货序交错（流内顺序不乱），
+     *             concat 全 A 后全 B（b 在 a 全部完成后才起跑，总耗时 ≈ 两流之和）
+     */
+    @Test
+    void test08() {
+        long t1 = System.currentTimeMillis();
+        Flux.merge(
+                Flux.concat(justAt("a1", 100), justAt("a2", 200), justAt("a3", 300)),
+                Flux.concat(justAt("b1", 150), justAt("b2", 250)))
+                .doOnNext(v -> System.out.println("merge  -> " + v + " @" + (System.currentTimeMillis() - t1) + "ms"))
+                .blockLast();
+        System.out.println("merge 总耗时 ≈ " + (System.currentTimeMillis() - t1) + "ms");
+
+        long t2 = System.currentTimeMillis();   // 同一对节奏，换成 concat 再跑一遍
+        Flux.concat(
+                Flux.concat(justAt("a1", 100), justAt("a2", 200), justAt("a3", 300)),
+                Flux.concat(justAt("b1", 150), justAt("b2", 250)))
+                .doOnNext(v -> System.out.println("concat -> " + v + " @" + (System.currentTimeMillis() - t2) + "ms"))
+                .blockLast();
+        System.out.println("concat 总耗时 ≈ " + (System.currentTimeMillis() - t2) + "ms");
+    }
+```
+
+**✅ 立即验证**：跑 `test08`。预期控制台输出（毫秒数有波动——`delayElement` 计时粒度 + 机器负载；判据是**模式**不是绝对值）：
+
+```
+merge  -> a1 @143ms
+merge  -> b1 @193ms
+merge  -> a2 @351ms
+merge  -> b2 @449ms
+merge  -> a3 @657ms
+merge 总耗时 ≈ 657ms
+concat -> a1 @106ms
+concat -> a2 @311ms
+concat -> a3 @615ms
+concat -> b1 @768ms
+concat -> b2 @1024ms
+concat 总耗时 ≈ 1024ms
+```
+
+判据读法：merge 段 b1 夹在 a1、a2 之间——到货序交错；但 a1→a2→a3、b1→b2 **严格递增**，流内顺序毫发无损。concat 段 b1 的时间戳 > a3——它是等 a 全部完成后才被**订阅**起跑的；两总耗时之比接近标称 300 : 550 ≈ 1 : 1.8（本机这次 657 : 1024，计时抖动压扁了比值）。失败排查：merge 段全 A 后全 B → 两条源没拉开节奏（100/150 要错开，§3 同款排查）；concat 段 b1 在 a3 之前 → 写成了 merge。
+
+### 9.2 坑②：merge 的 prefetch = 每条内路的预取窗口——默认是 32，不是 flatMap 那个 256（test09）
+
+`merge(int prefetch, Publisher...)` 的 int 是**背压窗口**（merge 替每条内路一次向上游预订多少个元素的配额——像每个进货口一次叫几箱货）。凭记忆容易答 256——那是 flatMap 的 maxConcurrency（[教程 04-Reactor响应式实操/02-变换与flatMap三兄弟] §10 坑二）；**实测 merge 的默认窗口 = `Queues.XS_BUFFER_SIZE` = 32**：sources jar 实证 `merge(Publisher...)` 直接转调 `merge(Queues.XS_BUFFER_SIZE, sources)`，运行时 `doOnRequest` 抓到的 `request(32)` 同证。窗口压到 1，request 信号一个一个蹦——背压从名词变成肉眼可见的行为。
+
+```java
+    /**
+     * 【增补坑②】merge 的 prefetch = 每条内路的预取窗口：默认 request(32)，
+     *             merge(1, ...) 压到 1——request 一个一个来，背压窗口肉眼可见
+     */
+    @Test
+    void test09() {
+        Flux<Integer> logged = Flux.range(1, 3)
+                .doOnRequest(n -> System.out.println("  上游收到 request(" + n + ")"));
+
+        System.out.println("--- 默认 merge ---");
+        Flux.merge(logged, logged).collectList().block();
+
+        System.out.println("--- merge(1, ...) 窗口压到 1 ---");
+        Flux.merge(1, logged, logged).collectList().block();
+
+        System.out.println("Queues.SMALL_BUFFER_SIZE = " + Queues.SMALL_BUFFER_SIZE
+                + "，Queues.XS_BUFFER_SIZE = " + Queues.XS_BUFFER_SIZE);
+    }
+```
+
+**✅ 立即验证**：跑 `test09`。预期控制台输出（窗口=1 的 request(1) 行数随排放节奏在 6-10 行浮动，判据是"默认版每路一行 32、压窗版全是 1"）：
+
+```
+--- 默认 merge ---
+  上游收到 request(32)
+  上游收到 request(32)
+--- merge(1, ...) 窗口压到 1 ---
+  上游收到 request(1)
+  上游收到 request(1)
+  上游收到 request(1)
+  上游收到 request(1)
+  上游收到 request(1)
+  上游收到 request(1)
+  上游收到 request(1)
+  上游收到 request(1)
+Queues.SMALL_BUFFER_SIZE = 256，Queues.XS_BUFFER_SIZE = 32
+```
+
+失败排查：看不到 request 行 → `doOnRequest` 挂到了 merge **之后**（它只能观测贴在它上游的 request 信号，挂到 merge 后面看到的是下游的无界请求）；默认版打出 request(256) → flatMap 的默认值串门了——merge 的窗口实测是 32，256 是 flatMap 的 maxConcurrency。
+
+工程口径：源快下游慢时，窗口 = 每路在途缓冲的上限——多源且内存敏感的场景显式 `merge(n, ...)` 压窗口；窗口过小会增加 request 往返（吞吐换内存的常规旋钮，与 02 篇 `flatMap(fn, maxConcurrency, prefetch)` 的 prefetch 同族）。
+
+### 9.3 坑③：combineLatest 要"各路至少有一个值"才开工——任一路空完成，整体空收场（test10）
+
+combineLatest 是仪表盘联动：每块表先有读数，指针才能联动重算。**任一路空完成 = 那块表永远没有读数** → 整体空收场，且收口时机 = 空源完成的那一刻——空源拖 300ms 就等到 300ms 才收，空源立即完成就立刻收。顺带一个构造上的小坑：想要"空但慢"的源要用 `delaySubscription`——`Mono.empty().delayElement(300)` 是**立即完成**的（delayElement 只延迟 onNext 不延迟 onComplete，/tmp 实测 @1ms 就完成了）。
+
+```java
+    /**
+     * 【增补坑③】combineLatest 至少各一路有一个元素才发射；任一路空完成 → 整体空收场
+     * 看点：收口时机 = 空源完成时刻（空而慢 → 等到 300ms 才收；空且立即 → 立刻收）
+     */
+    @Test
+    void test10() {
+        long t1 = System.currentTimeMillis();
+
+        // ① B 路"空但延迟 300ms 完成"——等它完成才收口，全程零发射
+        Flux<Integer> a = Flux.concat(numAt(1, 100), numAt(2, 200));
+        Mono<String> emptyButSlow = Mono.<String>empty().delaySubscription(Duration.ofMillis(300));
+        System.out.println("空但慢(300ms) -> " + Flux.combineLatest(a, emptyButSlow, (i, s) -> "[" + i + s + "]")
+                .collectList().block()
+                + "，耗时 " + (System.currentTimeMillis() - t1) + "ms");
+
+        // ② 对照：B 路有一个值——配对立即开工
+        long t2 = System.currentTimeMillis();
+        Flux<String> b = Flux.concat(justAt("x", 150));
+        System.out.println("B 有值        -> " + Flux.combineLatest(a, b, (i, s) -> "[" + i + s + "]")
+                .collectList().block()
+                + "，耗时 " + (System.currentTimeMillis() - t2) + "ms");
+
+        // ③ B 路空且立即完成——整体立刻空收场
+        long t3 = System.currentTimeMillis();
+        System.out.println("空且立即完成  -> " + Flux.combineLatest(a, Mono.<String>empty(), (i, s) -> "x")
+                .collectList().block()
+                + "，耗时 " + (System.currentTimeMillis() - t3) + "ms");
+    }
+```
+
+**✅ 立即验证**：跑 `test10`。预期控制台输出（毫秒数有波动；判据：①耗时 ≈300 且列表为空——等到空源完成才收口，全程零发射；③耗时 ≈0——空源秒完成整体秒收场）：
+
+```
+空但慢(300ms) -> []，耗时 319ms
+B 有值        -> [[1x], [2x]]，耗时 309ms
+空且立即完成  -> []，耗时 1ms
+```
+
+失败排查：①耗时 ≈0 → 空源写成了 `delayElement`（只延迟值不延迟完成——换 `delaySubscription`）；②也是空列表 → 你的 b 其实也是空的；③耗时 ≈300 → 检查是否误把即时空源也加了延迟。
+
+家族互锚：zip 任一路 empty → 整体 empty（[教程 04-Reactor响应式实操/03-组合上：zip家族与短路] §10 坑①）、combineLatest 任一路 empty → 整体 empty（本节）——**any-source-empty 是合流家族的通用根语义**：合流的本质是"每路都得出料"，一路断料，整锅不出。
+
+### 9.4 选型速查：七个意图，一眼定位
+
+| 意图 | 操作符 | 一句话判据 |
+|------|--------|-----------|
+| 要**全齐**（每路各出一值配对） | `Mono.zip` / `Flux.zip` / `zipWith` | 等最慢者；任一路 empty 静默整体空（03 篇 §10） |
+| 要**并发**、先后无所谓 | `merge` / `mergeWith` | 到货序、流内不乱（坑①）；预取窗口默认 32（坑②） |
+| 要**并发**又按源分组出场 | `mergeSequential` / `flatMapSequential`（02 篇） | 并发订阅、源序出队，总耗时 ≈ 最慢流（§4） |
+| 要**严格先后**（A 完才 B） | `concat` / `concatWith` / `concatMap`（02 篇） | 订阅串行、总耗时 = 各流之和；独立检索源别用（§3/坑①） |
+| 要**最新值联动**重算 | `combineLatest` | 各路至少一值才开工；任一路 empty 整体空（坑③） |
+| 要**赛跑**（第一个值赢） | `Mono.firstWithValue` | 比第一个值，不比完成（§6） |
+| 要**收完再错** | `mergeDelayError` / `mergeSequentialDelayError`（Flux）；`zipDelayError`（**仅 Mono**） | delayError 变体把错误延后到各源终止；`combineLatest` **没有** delayError 变体（javap 3.8.6 零命中）——一路出错即整体出错 |
+
+**本节自查**：三个检索源要并发跑、结果按"第 1 源全组 → 第 2 源全组"分段下发、第 3 源挂了不许立刻炸整单——你占了速查表里哪三个意图？各配什么操作符、容错放在哪一层？（判据：并发+分组 = `mergeSequential`；容错 = 单路 `onErrorResume` 或 `mergeSequentialDelayError`；若误选 `concat`，串行代价见坑①。）
+
 
 
 **适用 / 不适用**（本实验场边界）：**适用**：merge 混流/concat 排队/combineLatest 最新值三语义的实证与选型（缓存刷新对、配置热更新场景）。**不适用**：配对式汇合（zip，→ 03 篇）；聚合收口统计（→ 05 篇）。
