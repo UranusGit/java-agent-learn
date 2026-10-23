@@ -201,6 +201,90 @@ PROPS=3              ← retries 未配置，字段初始化默认 3 生效
 3. **默认值同时写进 javadoc**——javadoc 会被 configuration-processor 提取进元数据的 `description`，IDE 提示里直接可见；
 4. **不要在 Properties 类里放行为逻辑**——它是纯数据契约；校验放 `@Bean` 方法或 JSR-303 注解（加 validation 依赖后生效）。
 
+## 新手坑 ×3：绑定边界上的三种错觉
+
+> 前六节讲"绑进来"的正道，这一节收拢三类"以为绑上了、其实没绑上"的错觉。实测基线 = `/tmp/bindlab`（Boot 4.1.0 起最小 SpringApplication，一个 record 形态 + 一个 setter 形态 Properties，env/yaml/命令行逐项注入，输出原文即证据）。类比先行——宽松绑定（同一键名容忍多种书写形态的绑定机制）像一位只核对"同一个词的不同写法"、从不替你猜"另一个词"的收发员：`base-url` 写成 `BASE_URL` 他照收，写成 `base.url`（换了个词）他就扔进"查无此人"堆——而且不回执（`ignoreUnknownFields` 默认 true，§2 表）。
+
+### 坑① 环境变量映射的边界错觉：SPRING_AI_OPENAI_BASE_URL 到底怎么映射回 base-url
+
+官方给环境变量的转换规则（[Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) 的 Relaxed Binding 一节）：**点号换下划线、去掉中划线、转大写**——按这条规则，`spring.ai.openai.base-url` 的规范 env 形态是 `SPRING_AI_OPENAI_BASEURL`。那到处在写的 `SPRING_AI_OPENAI_BASE_URL`（URL 前带下划线）是错的吗？/tmp 实测给出三层答案：
+
+| env 写法 | 实测结果（record 属性 `baseUrl`） |
+|---|---|
+| `DEMO_REC_BASEURL=envurl`（规范形态） | 绑定生效 → `base-url` |
+| `DEMO_REC_BASE_URL=envurl2`（带下划线） | **同样绑定生效** → `base-url` |
+| 两者同时注入 | 规范形态赢（取到的是 `BASEURL` 的值） |
+
+机制在源码里一目了然（spring-boot 4.1.0 sources jar 实证，`SystemEnvironmentPropertyMapper.map`）：绑定器查一个属性时会向 env 层先后问**四个候选名**——规范形态打头，LEGACY 兼容形态（中划线换下划线）跟在第二位。所以带下划线的 `BASE_URL` 不是"对的写法"，而是"被 legacy 兼容兜住的写法"——4.1.0 兜得住，但给消费者的文档仍应按官方规则写规范形态，别让人押注在兜底上：
+
+```java
+// spring-boot-4.1.0-sources.jar：SystemEnvironmentPropertyMapper.map 的候选名生成（节选）
+addIfMissing(mapped, configurationPropertyName.toString(ToStringFormat.SYSTEM_ENVIRONMENT, true));
+addIfMissing(mapped, configurationPropertyName.toString(ToStringFormat.LEGACY_SYSTEM_ENVIRONMENT, true));
+// SYSTEM_ENVIRONMENT：元素取 UNIFORM（去掉中划线）再拼 '_' → DEMO_REC_BASEURL
+// LEGACY：元素取 ORIGINAL 并把 '-' 换成 '_'          → DEMO_REC_BASE_URL（排在第二，被规范形态压住）
+```
+
+**边界一句话**：宽松绑定宽松的是**书写形态**，不是键名结构——yaml 侧实测 kebab `base-url` / 驼峰 `baseUrl` / 下划线 `base_url` / 大写 `BASE-URL` 四种写法全绑（同一实验），但 `base.url`（点号拆两层）**不绑**：元素从 3 个变 4 个，成了另一个键，静默落进"查无此人"堆。
+
+> **一问自查**：`demo.greeter.base-url` 的规范 env 形态是什么？`DEMO_GREETER_BASE_URL` 现在能不能绑、凭什么能绑？（→ `DEMO_GREETER_BASEURL`；能绑靠 LEGACY 兼容形态，且规范形态优先）
+
+### 坑② @DefaultValue 与空串/null 的三层语义（实测对照表）
+
+先按 /tmp 实测修正本篇三条旧口径（Boot 4.1.0，正文未改、以本表为准）：**§2 规格表"空数组 = 取目标类型默认值"、§3 注释"无参 @DefaultValue 取类型默认值(false)"不成立——无参 `@DefaultValue` 在任何类型上都直接启动失败**（String 与 boolean 双实测）；**§6"两者都不给 = 消费者漏配就启动失败"也不成立——record 无注解参数缺配静默取类型默认值**（`String str` → null、`int num` → 0，实测无任何报错）。三层语义以这张实测总表为准：
+
+| 参数形态（构造绑定） | 消费者配置 | 绑定结果（实测） |
+|---|---|---|
+| `@DefaultValue("dft-name") String name` | 未配 | `dft-name` |
+| 同上 | `name: ""`（空串） | `""`——注解让位 |
+| 同上 | `name:`（null）/ `name: null` | `""`——**既非 null 也非默认** |
+| 同上 | `DEMO_REC_NAME=`（env 空串） | `""` |
+| `@DefaultValue String`（无参/空数组） | 无论配不配 | 启动失败：`Parameter of type java.lang.String must have a non-empty default value` |
+| `String`（无注解） | 未配 | `null`（静默） |
+| `int`（无注解） | 未配 | `0`（静默） |
+
+最反直觉的是第三行：yaml 的 null 在**装载层就被归一成空串**再参与绑定（spring-boot sources jar 实证：`OriginTrackedYamlLoader` 的取值收口 `return (value != null) ? value : "";`）——所以"配了 null 想退回默认值"落空，拿到的是空串。`@DefaultValue` 像便利贴写的"没人递就用这个"：空串/null 都是"有人明确递了东西"（哪怕是个空盒子），便利贴自然作废。也所以——"这个参数必须有值"别指望绑定层替你把守，那是校验层的活（[教程 09-SpringBoot-SDK开发/05-配置校验与绑定进阶 §2] 的 `@NotBlank`，启动即失败）。
+
+> **一问自查**：消费者写 `demo.rec.name:`（冒号后留空）想"清掉配置回到默认"，实际拿到什么？要"没配用默认、配了空串就报错"该动哪一层？（→ 空串 `""`，默认值不作数；校验层）
+
+### 坑③ record 构造绑定 vs setter 绑定：取舍账与一条暗坑
+
+§3 给了两种形态的写法，这里补齐取舍账。"record 绑定更严格"是高频错觉——**缺配行为两种形态一样宽**：record 无注解参数缺配静默取类型默认值（坑②表），setter 无初始化字段缺配同样静默 null（实测 `suffix` 字段未配置 → `null`，无报错）。想"缺配就炸"，两种形态都得靠校验层（坑②结论），构造绑定本身不提供这个保证。
+
+| 维度 | setter 类（JavaBean 绑定） | record（构造绑定） |
+|---|---|---|
+| 默认值写法 | 字段初始化表达式 | 构造参数 `@DefaultValue("…")`（**必须带值**） |
+| 可变性 | 绑定后 setter 仍可改字段（动态配置代码依赖这个） | 实例不可变——改配置 = 换整个实例 |
+| 线程安全 | 靠自己保证 | 天然安全发布 |
+| 绑定入口 | 无参构造 + setter 逐个注入 | 规范构造器一次成型 |
+| 适合 | 运行期可变 / 渐进装配 | 纯数据契约、想 final 语义 |
+
+暗坑在"多个构造器"的岔口：record / 单构造器类自动走构造绑定，无需任何注解；**类有多个构造器时必须用 `@ConstructorBinding` 点名**"绑哪个"——4.1.0 该注解真实存在（javap 实证 `org.springframework.boot.context.properties.bind.ConstructorBinding`，空标记注解）。Record 语法的先天限制（组件为数组时的 equals 语义等）见 [教程 02-Java21语言基座/00-Record与模式匹配 §1.5]，紧凑构造器做参数验证的写法见同篇 §1.4。
+
+> **一问自查**：一个 Properties 类手写出了两个构造器、想走构造绑定，少了哪个注解绑定器就"不知道绑哪个"？（→ `@ConstructorBinding` 标在目标构造器上）
+
+## 深水：配置元数据的生产价值——additional json 的 hint 机制
+
+§4 说元数据让 IDE"补全出键名"，本节回答下一层：键名之外的**候选值提示**（hint：给 IDE 的"这个键该填哪些值"条目）和**无对应字段的纯文档键**怎么进 IDE——通道是 `META-INF/additional-spring-configuration-metadata.json`（Boot 自家 autoconfigure jar 里就躺着一份，unzip 可复验，[教程 09-SpringBoot-SDK开发/03-自定义Starter实战 §新手坑×3·坑③]）。分工一句话：processor 只搬运"代码里可推导"的信息（字段名 → 键名、javadoc → description、初始化表达式 → defaultValue）；**代码推导不出的全靠这份手写 json 补**，两路合成消费者看到的最终菜单：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    A["processor 自动生成<br/>键名/type/defaultValue<br/>来自字段与 javadoc"] --> C["合成<br/>spring-configuration-metadata.json"]
+    B["additional json 手写补<br/>hints 候选值<br/>纯文档键/无字段键"] --> C
+    C --> D["IDE 补全与提示<br/>键名下拉 + 值候选 + 废弃划线"]
+```
+
+hints 条目长什么样，本机 jar 里两例实证：**provider 型**——Boot autoconfigure 自家 additional json 里 `spring.jmx.server` 的 hint 用 `spring-bean-reference` provider 声明"这里填 MBeanServer 类型的 Bean 名"（另有 `class-reference` 型，如 `server.servlet.jsp.class-name` 指向 `HttpServlet`）；**值列表型**——`spring-boot-actuator-autoconfigure` 的 additional json 里 `spring.data.redis.lettuce.read-from` 直接列出 `any / any-replica / lowest-latency` 三个候选值并各带一句 description。值列表型就是"什么值得写"的正面教材。
+
+| 值得写进 additional json | 不值得写（processor 已覆盖） |
+|---|---|
+| String 型自由字段的合法候选值（`hints.values`，仿 read-from） | 键名 / 类型 / defaultValue——字段与初始化表达式自动生成 |
+| 无对应字段的纯文档键（聚合开关的说明类条目） | description——javadoc 自动提取（§6 纪律 3） |
+| class-reference / spring-bean-reference 这类"该填什么类型"的 provider 提示 | enum 类型的候选值——**processor 不生成 hints**（实证：Boot 自家生成的元数据里 `spring.task.execution.mode` 类型是 `TaskExecutionProperties$Mode`、hints 区为空），IDE 靠 `type` 字段反射枚举常量给下拉 |
+
+> **一问自查**：starter 加了个 String 型 `render-mode` 字段，合法值只有 `simple`/`rich`，怎么让消费者在 IDE 里下拉二选一？（→ additional json 写 `hints.values` 候选列表；processor 只搬代码里有的，不会替你生成）
+
 ## 7. 总结
 
 - `@ConfigurationProperties(prefix)` 把一段 yaml 前缀物化为强类型契约类，`@EnableConfigurationProperties` 在自动配置类上启用；
