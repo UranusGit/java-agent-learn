@@ -433,3 +433,87 @@ public class TimeTool {
 5. `accept()` 为什么必须是唯一入口？它为 05/09 关预留了什么？（§3.2）
 
 **下一篇**：[教程 13-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏]——给事件带上班次等业务标签，并统一做收尾加工。
+
+## 3.10 新手第一坑 ×3：Handler 使用者视角的"代码看着对、事件不对"
+
+> 从本节起是深水区增补（§3.10~3.11）——通关主线到 §3.9 即毕业。三坑的行为结论均经 /tmp 最小程序实测（JDK 21 + micrometer-observation 1.17.0 + micrometer-commons 1.17.0，与 [教程 13-Observation可观测/02-组件交互：Registry、Handler、Convention、Filter协作] §2.10 同一实验环境）；涉及 Spring AI 侧的引证以本地 spring-ai-client-chat 2.0.0 sources jar 逐行为据。
+
+**坑① 收到的事件顺序 ≠ 业务发生顺序：事件在 stop 那一刻才落账。** 现象：前端时间线把 `/events` 里第一条事件当"请求开始"画边界——画错了。实测（一个 Handler 同时记录 onStart/onStop，外层观测包内层观测）：
+
+```text
+回调到达顺序（/tmp 实测原文）：
+   onStart  outer.request     ← 业务上"请求开始"最先发生，onStart 按发生序到达
+   onStart  inner.tool
+   onStop   inner.tool        ← 只挂 onStop 的收集器，第一条收到的是它
+   onStop   outer.request     ← 外层（请求边界）的事件最后到
+```
+
+**为什么**：收集器这类 Handler 的主要落账点是 `onStop`，而嵌套观测的 stop 是**内层先停、外层后停**（span 闭合方向）。两层顺序叠加决定 buffer 里谁在前：**同一观测的多 Handler 回调序**（onStart 注册正序、onStop 注册逆序——13/02 §2.10 坑③ 已实证，对单一收集器无感，因为那是"多个 Handler 之间"的序）；**多个观测之间的落账序**（本坑——这才是 `/events` 顺序的决定者）。Spring AI 侧同样如此：sources jar 实证 `DefaultChatClient` 的 call 路径用 `observation.observe(() -> advisorChain.nextCall(...))` 把**整条 Advisor 链（含模型调用与工具循环）包在 ChatClient 观测里**——外层包内层，所以 ChatClient 观测的事件按此机制落在整轮最后，而不是第一个。**与 §3.6 预期表的分工**：那张表回答"哪些事件会出现"，本坑回答"以什么顺序落账"——两问分开答，对照自己跑出的序列时别混。
+
+**后果与正解**：要"请求边界"类事件，两条路——挂 `onStart`（实测：按发生序到达，第一条就是请求开始），或用外层观测的 `onStop` 并接受它在最后。类比：观测像快递签收——事件在"签收"（stop）那一刻才进系统，最外层的大总箱最后签收；想记录"发货"，得盯发货动作（onStart），不能盯签收。
+
+**坑② 在 Handler 里做慢 IO——onStop 在请求线程上同步执行。** 现象：有人往 `onStop` 里写"查一次库补详情 / 调一次远端 / 等一个锁"，单机看不出来，压测一上 p95 飙高且堆栈里是 Handler。实测（onStop 里 `Thread.sleep(300)`）：
+
+```text
+E8 stop() took 310 ms on thread 'main' (returned as 'main')
+```
+
+`stop()` 的耗时 ≈ Handler 里最慢的那个回调，且**执行线程就是调用 stop() 的线程**——真实工程里那是 WebFlux EventLoop / 请求处理链（[教程 03-WebFlux与响应式编程/06-线程模型与调度器]）。这笔账在 [教程 13-Observation可观测/09-Advisor与RAG观测：检索质量可观测] §9.11 维度三已经算过（"任何 IO 都必须挪到异步侧"），本坑补的是机制依据：**onStop 不是事后钩子，是请求路径上的一段同步代码**。类比：onStop 像分诊台当场填表——你在柜台上一通慢电话，后面整队请求陪你等。纪律重申：Handler 体内只做取值 + 截断 + `accept()` 投递（内存操作），IO 全部挪给异步消费者。
+
+**坑③ Handler 是单例：状态放实例字段 = 多请求串台。** 现象：有人在 Handler 里写 `private String currentTraceId;`（"记住当前请求"），并发一上来，两个请求的事件互相写进对方的组——且无报错、偶发、难复现。机制：`@Bean`/`@Component` 注册的 Handler 是容器**单例**（singleton：全容器只有一个实例，所有请求共用），且 3.2 已注回调可能来自不同 EventLoop 线程——实例字段就是全体请求共享的可变状态。判据一句话：
+
+| 状态 | 放哪 |
+|------|------|
+| 与一次观测绑定的数据 | **观测 Context 本身**（§3.5 的领域 Context 范式——数据随观测走，Handler 只读） |
+| 按请求/会话分组的数据 | 以分组号为 key 的并发容器（§3.2 的 `ConcurrentHashMap<String, List<AgentEvent>>` 正是这个形状；key 生产化 = 06 关真实 traceId） |
+| 全局只读 / 纯计数 | 实例字段可以（`AtomicLong`；多实例部署各自为政的老话在 13/02 §2.6——计数正本走 07 关指标） |
+
+类比：单例 Handler 像全场唯一的一支话筒——谁拿到谁说话；你却按"每桌一台录音机"设计，结果全桌人的话录进同一台。**节末自查**：`/events` 第一条事件一定代表业务上最先发生的阶段吗？（不一定——落账序由 stop 序决定，嵌套观测内层先停；要请求边界事件挂 onStart，本节坑①）
+
+## 3.11 深水：事件收集的落地形态决策——三种形态的背压与丢失语义
+
+§3.2 的"内存 buffer"是起步形态。真要落生产，先回答一个架构问题：**消费不来的时候，事件怎么办？**（背压，backpressure：下游消费不过来时，上游按约定"怎么办"的机制。）三种形态的账各不相同（Sink 侧 API 全部对本地 reactor-core 3.8.6 jar javap/sources 实证）：
+
+| 形态 | 有界性 | 满/慢时的丢失语义 | 消费者离线时 | 适合 |
+|------|-------|------------------|-------------|------|
+| **内存 List**（§3.2 原形） | 无界 | **不丢——但内存只涨不消**，长文本事件下就是慢动作 OOM | 照存不误（回来全量拉到） | REST 拉模式演示、小流量审计（§3.3 的 `/events`） |
+| **环形缓冲**（ring buffer：固定容量队列，写满后新条目覆盖最旧） | 有界 | **丢最旧**，永不 OOM——"最近现场"永远在，历史让位 | 只能看到最近 N 条 | 诊断现场缓冲："只关心刚刚发生了什么" |
+| **Sink 异步外排** | 按策略 | **策略显式可选**（下表）——丢什么自己拍板 | 有回放能力的变体可补发 | SSE 实时（05 关正本）、落库/MQ 外排（生产） |
+
+Sink 侧的"策略显式可选"展开（`Sinks.many()` 三族，javap 实证；丢失语义读自 3.8.6 sources javadoc）：
+
+| API | 语义（实证） | 丢失语义 |
+|-----|-------------|---------|
+| `unicast().onBackpressureBuffer()` / `(Queue)` | 单订阅者；**无订阅者时先存后放**（订阅到达即回放） | 尊重下游需求；Queue 版可用有界队列换掉无界 |
+| `multicast().onBackpressureBuffer()` / `(int)` / `(int, boolean)` | 多订阅者 + 预热缓冲（int 版容量有界） | 缓冲期内不丢，超出走溢出 |
+| `multicast().directAllOrNothing()` | 直接推送 | **一个慢、全体丢**（任一订阅者无需求则该元素整体放弃） |
+| `multicast().directBestEffort()` | 直接推送 | **慢的丢自己的**（只要还有一个订阅者能收就发，`FAIL_OVERFLOW` 仅在全体都收不动时返回） |
+| `replay().limit(N)` | 新订阅者先回放最近 ≤N 条再接实时 | 上限滚动淘汰——05 关"断线重连不丢上下文"的承重墙 |
+
+`tryEmitNext` 的返回值 `EmitResult` 常量表与 `FAIL_NON_SERIALIZED` 并发坑，05 关 §5.2 的规格卡已经给全，不重讲；本篇补一个 05 关没展开的判据：**emit 失败要不要重试，用 `emitNext(event, EmitFailureHandler.FAIL_FAST)`（失败立即返回不空转）还是 `busyLooping(Duration)`（短暂忙等重试）——按"事件丢了疼不疼"选，审计流用后者，实时预览用前者。**
+
+选型决策图（三种形态不是进化关系，是按消费者需求选边）：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    Q1{"消费者要不要实时看？"}
+    Q1 -->|"不用，定期拉"| F1["内存 List + 轮询<br/>§3.3 的 /events 形态<br/>注意无界的 OOM 账"]
+    Q1 -->|"要实时（SSE）"| Q2{"断线重连要回放吗？"}
+    Q2 -->|"要"| F2["replay().limit(N)<br/>05 关 §5.2 正本"]
+    Q2 -->|"不要"| Q3{"多个消费者<br/>要不要步调一致？"}
+    Q3 -->|"要（少一条都算事故）"| F3["multicast + 有界缓冲<br/>溢出走告警"]
+    Q3 -->|"不要（预览即可）"| F4["directBestEffort<br/>慢的丢自己的"]
+    F1 --> X{"要跨实例/落库留存？"}
+    F2 --> X
+    F3 --> X
+    F4 --> X
+    X -->|"是"| Y["外排：Redis Pub/Sub / MQ<br/>05 关 §5.6、07 关出口"]
+    X -->|"否"| Z["进程内形态封板"]
+```
+
+**分工互锚**（本篇给形态决策，这些正本在别处）：SSE 推送与多实例聚合的实现 = [教程 13-Observation可观测/05-前端展示：SSE推送观测时间线] §5.2/§5.6；事件分组 key 的生产化（真实 traceId 贯通 HTTP/LLM/工具）= [教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志] §6.4；"丢什么"的体系级答案（采样决策）= [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期] §1.12。一句话收束：**收集形态回答"事件放哪、慢了丢谁"——回答不了"该不该记"，那是采样的事。**
+
+**节末自查**：审计同学要求"一条事件都不许丢"，实时大屏同学说"卡了就丢，别拖慢请求"——同一个 accept() 出口怎么同时满足？（两个消费者两种形态：审计走有界缓冲+溢出告警或外排，大屏走 directBestEffort——Sink 的多订阅者正好各订各的语义，本节决策图）
+
+**下一篇**：[教程 13-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏]——给事件带上班次等业务标签，并统一做收尾加工。

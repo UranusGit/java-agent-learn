@@ -7,7 +7,9 @@
 
 ## 10.1 为什么观测代码必须有测试
 
-观测是"系统的黑匣子"——黑匣子坏了往往没人知道（观测代码抛异常会被 Registry 吞掉，主业务不受影响，于是你安静地失去可观测性）。工业教训：**观测代码的 bug 是静默失效**。因此至少给两类代码配测试：自定义 Handler（标签算对没有、null 安全没有）、Convention（基数纪律没有滑坡）。
+观测是"系统的黑匣子"——黑匣子坏了照样要人知道：**Registry 不兜底 Handler 异常——异常直接上抛会打挂请求；'观测不伤业务'必须靠 Handler 体内自吞兑现（sources 实证 notify 零 catch）**。工业教训：观测代码不写自吞、不配测试，bug 会从"黑匣子故障"升级成"打挂生产请求"。因此至少给两类代码配测试：自定义 Handler（标签算对没有、null 安全没有——更要测"该自吞的异常吞了没有"）、Convention（基数纪律没有滑坡）。
+
+> ★ 口径校准（1.17.0 sources notify 零 catch + /tmp 实测上抛）：原「Registry 吞异常」表述不成立。Handler/Filter 回调异常零兜底、当场打挂请求，逐环节的机制矩阵见 [教程 13-Observation可观测/02-组件交互：Registry、Handler、Convention、Filter协作] §2.11；测试的定位随之升级——不只是"防静默失效的报警器"，更是把会打挂生产请求的观测 bug 拦在上线前的闸门。
 
 三层验证各管一段——先定位要验证的层，再选工具与断言对象：
 
@@ -74,7 +76,7 @@ class ToolObservationTest {
 
     @Test
     void collectorNeverThrowsOnNullResult() {
-        // 黑匣子静默失效的防线：null 输入不许抛——Collector 对 null 参数/结果的容忍要被固化
+        // 上线前拦截观测 bug 的防线（Registry 零兜底，见 §10.1 口径校准）：null 输入不许抛——Collector 对 null 参数/结果的容忍要被固化
         TestObservationRegistry reg = TestObservationRegistry.create();
         ToolCallingObservationContext ctx = ToolCallingObservationContext.builder()
                 .toolDefinition(ToolDefinition.builder()
@@ -145,7 +147,7 @@ class ToolObservationTest {
 
 ## 10.6 本关沉淀
 
-- 观测代码静默失效是真实风险，`TestObservationRegistry` + AssertJ 断言链是标准测法；
+- 观测代码自身会出 bug 且 Registry 零兜底（§10.1 口径校准），`TestObservationRegistry` + AssertJ 断言链是标准测法；
 - 把"事件顺序/标签"当契约测试固化，重构观测管线时先红先改；
 - 跨服务传播 = W3C `traceparent` 头注入/抽取，标准客户端零代码，手写 SDK 手动注入；
 - 进程内换线程（@Async/线程池/Reactor）各有既定传播方案，禁裸 new Thread。
@@ -164,7 +166,7 @@ class ToolObservationTest {
 
 - 给自定义 Handler/Convention 配单测——`TestObservationRegistry` + AssertJ 断言链验证 span 名/低基数标签/null 安全；
 - 把"事件顺序"当契约固化——`@SpringBootTest` + TestRegistry Bean 断言 LLM → TOOL → LLM 顺序，谁改坏编排测试先红；
-- 防观测代码静默失效——Registry 会吞 Handler 异常，测试是黑匣子唯一的报警器；
+- 防观测 bug 上线——Registry 不兜底 Handler 异常（§10.1 口径校准），测试把会打挂请求的观测 bug 拦在 CI；
 - 跨服务链路打通验证——下游服务装齐同样 tracing 依赖后，Zipkin 一条 trace 含两个服务的 span、两服务日志同 traceId；
 - 手写 HTTP 客户端（如产线设备网关 SDK）的 traceparent 手动注入——绕过 WebClient/RestClient 观测装饰时的唯一通路。
 
@@ -182,7 +184,9 @@ class ToolObservationTest {
 |---|---|
 | TestObservationRegistry | 内存版 Registry 测试替身 + TestObservationRegistryAssert 断言链（官方 TCK 文档口径，见 10.2 实证状态注） |
 | 观测契约测试 | 事件顺序/标签当契约固化：重构观测管线时测试先红、先改 |
-| 静默失效 | Handler 异常被 Registry 吞掉——观测 bug 不报错，只能靠测试拦截 |
+| Registry 零兜底 | Handler 异常直接上抛打挂请求（notify 零 catch）——测试把观测 bug 拦在上线前 |
+
+> ★ 口径校准（1.17.0 sources notify 零 catch + /tmp 实测上抛）：原「Registry 吞异常」表述不成立（上一行与其后自测题已按实证修订，机制矩阵见 02 篇 §2.11）。
 | traceparent | W3C Trace Context 头 00-{traceId}-{spanId}-01，跨 HTTP 边界的链路身份证 |
 | 零代码传播 | RestClient/WebClient 观测装饰自动注入/抽取，前提是下游也装同样 tracing 依赖 |
 | 手动注入场景 | 绕过标准客户端的 SDK：span.context().traceId()/spanId() 拼 traceparent 头 |
@@ -191,7 +195,7 @@ class ToolObservationTest {
 **合上书自测**（先答再翻回对答案）：
 
 1. `assertThat(reg).hasObservationWithNameEqualTo("spring.ai.tool")` 之后想断言**这一条**观测的标签，中间接哪个方法、它返回什么类型？（`.that()`——返回 `ObservationContextAssert`，断言对象是 `Observation.ContextView`，链上才有 `hasLowCardinalityKeyValue(key, value)`）
-2. 观测 Handler 抛异常时主业务为什么不受影响？由此推出测试要守住什么？（Registry 吞掉 Handler 异常——观测 bug 静默失效，所以 span 名/标签/顺序必须由 TestObservationRegistry 断言固化）
+2. 观测 Handler 抛异常时主业务会怎样？（★ 口径校准见 §10.1：Registry 不兜底——异常直接上抛打挂请求，"观测不伤业务"要靠 Handler 体内自吞兑现）由此推出测试要守住什么？（自吞有没有写、span 名/标签/顺序对不对，都必须由 TestObservationRegistry 断言固化）
 3. 跨服务传播里标准 RestClient/WebClient 为什么零代码，手写 SDK 却要手动注入？手动拼的三个字段从哪来？（框架的 Sender 观测 Handler 自动 `inject` 头，手写 SDK 绕过了装饰——用 `span.context().traceId()/spanId()` 拼 `00-{traceId}-{spanId}-01`）
 4. 下游服务恢复 trace 的抽取工作由谁完成？（bridge 实现的 `Propagator`（Brave 即 `BravePropagator`）+ `PropagatingReceiverTracingObservationHandler`——认领 `ReceiverContext` 后在 `onStart` 自动 `extract`）
 5. `@Async` 线程池断链怎么修？Reactor 链呢？（`ContextExecutorService.wrap(...)` 包装或换 Boot 托管 Executor；Reactor 靠 `Hooks.enableAutomaticContextPropagation()`）
