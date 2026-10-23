@@ -395,6 +395,134 @@ sequenceDiagram
 
 **生产态提示**：flatMap 默认并发度 = 256（`Queues.SMALL_BUFFER_SIZE`），并发打满下游时用 `flatMap(fn, n)` 显式限流；concatMap 的"串行"包含前序的**全部信号**（onComplete 之后才轮到下一个），慢前序会拖死整链——这两点在压测前先想清楚。
 
+## 10. 深水区：flatMap 并发的三个新手坑（test08 - test09）
+
+§3-§4 讲了"谁先出"，本节往下钻一层：**子流内部怎么混、同时跑多少个、阻塞调用怎么算**——三个坑全部实测取证。方法追加在 Test02 类已有方法之后（`test08`-`test09`）；需要新增 import `reactor.core.scheduler.Schedulers`、`reactor.util.concurrent.Queues` 与 `java.util.concurrent.atomic.AtomicInteger`。
+
+### 坑一：交错发生在 onNext 粒度——子流内部的多个值也会"插队"
+
+实验四已经实测了"输出顺序 ≠ 源顺序"（a=10ms、b=300ms、c=100ms 输出 a,c,b），本坑把它推到更细的粒度：把每个子流加厚到三个值（a 每 50ms 一个、b 每 70ms 一个），实到序是**每个 onNext 按到达时刻各插各的队**，不是"放完 a 子流再放 b 子流"。类比：高速路汇流口——不是 A 车队全部过完再放 B 车队，而是谁先到谁先汇。实测（`Flux.just("a","b").flatMap(子流三值).collectList()`）：
+
+```
+flatMap 实到序 = [a1, b1, a2, b2, a3, b3]
+flatMapSequential 重排后 = [a1, a2, a3, b1, b2, b3]
+```
+
+推论落到 Agent 场景：并发调三个工具、每个工具流式吐多段结果，**下游 `doOnNext` 收到的顺序完全不可依赖**——按序消费要么换 `flatMapSequential`（它的"重放"是把先到的暂存起来按源序吐，§4），要么自己带序号字段在出口重排。
+
+### 坑二：默认并发度 256——不设上限的"同时在途"会一次性打满下游（test08）
+
+§9 生产态提示那句"默认 256"，本实验给出实测版。**in-flight**（在途任务——已经开始还没返回的）峰值是最诚实的并发度指标：默认 `flatMap` 对 8 个元素放行 8 个同时在途（上限 256 只是没够到而已，源有 1000 个元素峰值就顶到 256）；`flatMap(fn, 2)` 把峰值压到 2、总耗时变成三倍多。类比：银行 256 个窗口全开——来多少人同时接多少，柜台后面的金库和数据库直接被打爆；`flatMap(fn, n)` 是只开 n 个窗口叫号。
+
+```java
+// src/test/java/test/test25/test/Test02.java —— 追加方法
+/**
+ * 【新手坑实验】flatMap 默认并发度 256——同时"在做"的任务数没有显式上限就是放行到底
+ * 看点：默认 8 个任务峰值 8 个同时在途；flatMap(fn, 2) 峰值压到 2、耗时变成三倍多
+ */
+@Test
+void test08() {
+    System.out.println("Queues.SMALL_BUFFER_SIZE = " + Queues.SMALL_BUFFER_SIZE
+            + "，Queues.XS_BUFFER_SIZE = " + Queues.XS_BUFFER_SIZE);   // 256 / 32，运行时自证 §1 规格表
+
+    AtomicInteger inFlight1 = new AtomicInteger();
+    AtomicInteger max1 = new AtomicInteger();
+    long t1 = System.currentTimeMillis();
+    Flux.range(1, 8)
+            .flatMap(i -> task(inFlight1, max1, i))            // 默认 maxConcurrency = 256
+            .blockLast();
+    System.out.println("flatMap 默认    → in-flight 峰值=" + max1.get()
+            + "，总耗时=" + (System.currentTimeMillis() - t1) + "ms（每任务 150ms）");
+
+    AtomicInteger inFlight2 = new AtomicInteger();
+    AtomicInteger max2 = new AtomicInteger();
+    long t2 = System.currentTimeMillis();
+    Flux.range(1, 8)
+            .flatMap(i -> task(inFlight2, max2, i), 2)         // maxConcurrency = 2
+            .blockLast();
+    System.out.println("flatMap(fn, 2) → in-flight 峰值=" + max2.get()
+            + "，总耗时=" + (System.currentTimeMillis() - t2) + "ms（每任务 150ms）");
+}
+
+/** 计一次"在途"：进门登记 → 记峰值 → 模拟 150ms 的下游调用 → 出门销号 */
+private Mono<Integer> task(AtomicInteger inFlight, AtomicInteger max, int i) {
+    return Mono.fromCallable(() -> {
+        int cur = inFlight.incrementAndGet();
+        max.accumulateAndGet(cur, Math::max);
+        Thread.sleep(150);
+        inFlight.decrementAndGet();
+        return i;
+    }).subscribeOn(Schedulers.boundedElastic());   // 真异步执行（坑三讲为什么必须有这行）
+}
+```
+
+**✅ 立即验证**：跑 `test08`。预期控制台输出（毫秒数你的机器会不同，判据是峰值与耗时的量级）：
+
+```
+Queues.SMALL_BUFFER_SIZE = 256，Queues.XS_BUFFER_SIZE = 32
+flatMap 默认    → in-flight 峰值=8，总耗时=199ms（每任务 150ms）
+flatMap(fn, 2) → in-flight 峰值=2，总耗时=618ms（每任务 150ms）
+```
+
+失败排查：两段峰值都是 2 → 你的 `task` 少了 `subscribeOn`（阻塞任务全挤在订阅线程上串行，坑三正是它）；两段峰值都是 8 → 第二段写成了单参 `flatMap`（限流参数没传）；峰值抖动 8→7 → 最后一批任务与销号竞态，属正常测量噪声，判据看"是否到达上限"。
+
+推论：`flatMap` 并发打满的不是自己，是**下游**——并发调 256 个工具端点、数据库连接池只有 20，结果是 236 个任务在连接池排队到超时。并发度 = min(元素数, `maxConcurrency`)，这个 min 的第二项要按下游容量显式给出。
+
+### 坑三：map 里阻塞 = 全链串行；flatMap 不换线程 = 假并发（test09）
+
+最贵的一个坑。实测三段对比：`map` 里 sleep 是**纯串行**（5×200ms ≈ 1000ms）；把同样的阻塞体塞进 `flatMap` **不会变快**——flatMap 只负责"合并子流"，不负责"换线程"，没有异步源它就是把订阅线程挨个用满的**假并发**；只有给子流 `subscribeOn(boundedElastic)` 才是真并发（≈200ms）。类比：一个人假装同时接五个电话——挨个说"稍等"，总时长还是五通；真并发是五个接线员各接一通。
+
+```java
+// src/test/java/test/test25/test/Test02.java —— 追加方法
+/**
+ * 【新手坑实验】阻塞调用实测——map 纯串行；flatMap 不换线程是假并发；boundedElastic 才真并发
+ * 看点：A/B 段都在 main 线程上 ≈1000ms；C 段在 boundedElastic 各线程 ≈200ms 且完成序乱
+ */
+@Test
+void test09() {
+    long t1 = System.currentTimeMillis();
+    List<String> a = Flux.range(1, 5)
+            .map(i -> { sleep(200); return "map#" + i + "@" + Thread.currentThread().getName(); })
+            .collectList().block();
+    System.out.println("A map + sleep      → " + a + "，总耗时=" + (System.currentTimeMillis() - t1) + "ms（5×200 纯串行）");
+
+    long t2 = System.currentTimeMillis();
+    List<String> b = Flux.range(1, 5).flatMap(i -> blockTask("flat#", i, false)).collectList().block();
+    System.out.println("B flatMap 无 subscribeOn → " + b + "，总耗时=" + (System.currentTimeMillis() - t2) + "ms（假并发：还是串行）");
+
+    long t3 = System.currentTimeMillis();
+    List<String> c = Flux.range(1, 5).flatMap(i -> blockTask("real#", i, true)).collectList().block();
+    System.out.println("C flatMap + boundedElastic → " + c + "，总耗时=" + (System.currentTimeMillis() - t3) + "ms（真并发）");
+}
+
+/** 200ms 阻塞任务：onElastic=true 时 subscribeOn 换到 boundedElastic——真并发的唯一开关 */
+private Mono<String> blockTask(String tag, int i, boolean onElastic) {
+    Mono<String> m = Mono.fromCallable(() -> {
+        sleep(200);
+        return tag + i + "@" + Thread.currentThread().getName();
+    });
+    return onElastic ? m.subscribeOn(Schedulers.boundedElastic()) : m;
+}
+
+private void sleep(long ms) {
+    try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+}
+```
+
+**✅ 立即验证**：跑 `test09`。预期控制台输出（毫秒数你的机器会不同；C 段元素顺序每次会变——真并发的完成序本就不可依赖）：
+
+```
+A map + sleep      → [map#1@main, map#2@main, map#3@main, map#4@main, map#5@main]，总耗时=1026ms（5×200 纯串行）
+B flatMap 无 subscribeOn → [flat#1@main, flat#2@main, flat#3@main, flat#4@main, flat#5@main]，总耗时=1025ms（假并发：还是串行）
+C flatMap + boundedElastic → [real#2@boundedElastic-3, real#3@boundedElastic-1, real#1@boundedElastic-8, real#4@boundedElastic-7, real#5@boundedElastic-2]，总耗时=206ms（真并发）
+```
+
+失败排查：B 段也变快了 → 你的阻塞体里其实有异步调用（不是真阻塞）；A 段线程名不是 main → 你在 JUnit 里跑时框架换线程了，判据看"A、B 两段同线程 + 耗时 ≈ 各段之和"；C 段报线程池拒绝 → 自定义了过小的 boundedElastic 上限（默认 `10 × CPU 核数`，够本实验）。
+
+判据一句话：**并发只来自"把工作交给别的线程的异步源"，flatMap 本身只合并不换线程**。落到 WebFlux 生产：main 的位置站的是 reactor-http-nio 事件循环——同样的串行阻塞，代价是整条事件循环被卡住、这台实例上所有请求一起排队，这正是 03 夹"禁止在 EventLoop 上 block/Thread.sleep"铁律的实测版：阻塞在 map/flatMap 的 lambda 里一样致命，换汤不换药（[教程 03-WebFlux与响应式编程/06-线程模型与调度器] §5）。
+
+节末自查：把 `map(v -> 阻塞调用)` 换成 `flatMap(v -> Mono.fromCallable(阻塞调用))`，吞吐会变吗？差的那一行该写什么？（判据：test09 B/C 段——不会变，缺的是子流上的 `subscribeOn(Schedulers.boundedElastic())`，没有异步源就没有并发）
+
 
 
 **适用 / 不适用**（本实验场边界）：**适用**：map/flatMap/concatMap 选型、flatMap 并发度（阶梯加载实验）、block 罚站体感。**不适用**：错误恢复（→ 06 篇）；多源汇合的排序语义（→ 03/04 篇）。

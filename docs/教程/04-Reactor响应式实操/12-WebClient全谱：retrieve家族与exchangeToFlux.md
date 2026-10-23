@@ -350,6 +350,79 @@ test08 → 限时触发 = IllegalStateException（TimeoutException 的包装，0
 
 失败排查：`test06` 拿到 `Connection leaked` 级警告日志 → 某个分支既没消费 body 也没 `releaseBody()`（exchange 家族的纪律：**lambda 出口处 body 必须有去向**）；`test07` 上游状态显示 200 但期望 502 → URI 拼错打到了 /chunked；`test08` 等满 2 秒才抛 → `timeout` 写在了 `retrieve()` **之前**（那是"限时发请求"不是"限时等响应"——挂链尾才是等响应的预算）。
 
+### 4.1 新手坑三则：两门派的隐形条款
+
+test01-08 都在"好天气"里飞。三则坑补齐坏天气的飞行条款——每条都有 jar 实证或官方口径背书，坑条的味道与 [教程 03-WebFlux与响应式编程/01-Reactor核心 §9] 的实伤修正系列同宗：全是"照旧文档/直觉抄会踩"的条款。
+
+**坑一：`retrieve()` 对 4xx/5xx 默认必炸——而且错误状态码永远过不了 retrieve 的实体路。**
+不写 `onStatus` 时，`retrieve()` 家族对 4xx/5xx 的默认行为是抛 `WebClientResponseException`（test03 的 502 实验见过表象）。深挖一层，默认处理器在 spring-webflux 7.0.8 sources 里只有一条：
+
+```java
+// DefaultWebClient.java（spring-webflux-7.0.8-sources.jar，L546-547）
+private static final StatusHandler DEFAULT_STATUS_HANDLER =
+        new StatusHandler(code -> code.value() >= 400, ClientResponse::createException);
+```
+
+三条易漏条款：
+
+1. **具名子类精准分支**：`WebClientResponseException` 给常见状态码各备了一个具名子类（javap 实证在册 17 个：`BadRequest` / `Unauthorized` / `Forbidden` / `NotFound` / `TooManyRequests` / `InternalServerError` / `BadGateway` / `ServiceUnavailable` / `GatewayTimeout` 等）——`catch (WebClientResponseException.TooManyRequests e)` 可精准接 429，不必解析状态码数字。异常本体规格（javap 实证）：`getStatusCode()` / `getResponseBodyAs(Class)`（错误体直接解码成你的 DTO）/ `getHeaders()` / `getRequest()`。
+2. **匹配顺序：先注册先匹配，默认的永远殿后**：sources 里 `Default handlers always last`（L577）——你的 `onStatus` 排在默认处理器之前，匹配到就不再走默认抛错；想要"某几个状态自己管、其余照旧抛"，就只接管那几个（onStatus 挂点与语义详见 [教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §4]）。
+3. **`toEntityFlux` 也不放过错误状态**：`applyStatusHandlers` 同样跑在 `toEntityFlux` 路径上（sources L695 实证）——**"上游状态原样保留"只对 2xx 成立**；上游 429/502 时 `retrieve().toEntityFlux(...)` 得到的是错误信号而不是 `ResponseEntity`。所以"把上游错误状态透传出去"这件事 retrieve 家族**做不到**——这正是坑三的选型分界。全局改默认行为用 `WebClient.Builder.defaultStatusHandler(Predicate, Function)`（javap 实证），它也在默认处理器之前入列。
+
+类比：`retrieve()` 是**托运柜台**——行李（2xx 响应）正常直达；行李一出事（4xx/5xx），柜台不把问题行李交给你，而是换给你一张**索赔单**（异常，自带行李描述）。想亲眼验那件问题行李？只能走自提通道（`exchangeTo*`）。
+
+**坑二：流式 body 的消费与取消——连接的两种账。**
+`bodyToFlux`/`toEntityFlux` 拿到的流"没人好好喝完"，连接就要出两种账（机制各有实证）：
+
+- **挂着不消费**：下游不订阅或消费极慢，反压把 TCP 窗口压满——连接被这条"喝了一半"的响应占着，池里可复用连接变少（§8 生产态提示的"及时消费"就是这条账）。
+- **中途取消**：`take(n)` / `timeout` / 客户端断连会让下游 cancel。spring-webflux 7.0.8 sources 实证：`exchangeToFlux` 在**完成**路（`concatWith` 补挂 release，L433）与**出错**路（`onErrorResume`，L434）都有释放兜底，**唯独 cancel 路没有钩子**；紧接着 reactor-netty 层（1.3.6 sources 实证）`HttpClientOperations.onInboundCancel()` 直接 `channel().close()`——**没喝完的响应，连接不复用、当场关闭**。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    C{"下游怎么离场?"} -->|"正常完成"| OK["exchangeToFlux 补挂 release<br/>（sources L433 concatWith）——连接回池"]
+    C -->|"出错"| ERR["onErrorResume 补挂 release——连接回池"]
+    C -->|"中途 cancel"| CLOSE["无 release 钩子<br/>netty onInboundCancel → channel().close()"]
+    CLOSE --> POOL["连接不复用——高 QPS 下连接池 churn（新建连接）的账"]
+```
+
+治理口径：cancel 关连接是**止损**（不关才是真泄漏），但代价是放弃 keep-alive 复用；减少中途取消靠"预算前置"（timeout 挂链尾、背压策略让消费端跟得上，[教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §4]）。**对照一个反例防记混**：Spring AI 的 OpenAI 桥那边，cancel 后上游连接**不**释放、LLM 继续生成继续计费（[教程 05-SpringAI核心机制/09-流式执行链源码解析 §3.2] 实证修正）——同样是"下游取消"，WebClient 世界连接立刻关，OpenAI SDK 桥世界上游照跑，两个取消边界方向相反。
+
+**坑三：exchangeToFlux 与 retrieve 的选型分界——三个问题裁决。**
+
+| 裁决问题 | 答案是 → 用谁 | 理由 |
+|---------|-------------|------|
+| 需要把上游 4xx/5xx **当数据**透传吗（网关转发 429/502）？ | 是 → `exchangeToFlux` | retrieve 家族错误状态必变异常（坑一条款 3）；exchange 家族 `statusCode()` 自己判、错误体自己读 |
+| 需要按**响应头**分流吗（按 Content-Type/版本头走不同解码）？ | 是 → `exchangeToFlux` | lambda 里 `response.headers()` 可看全部头再决定消费方式 |
+| 信任上游、语义规整的常规调用？ | 是 → `retrieve()` | 自动抛错 + 自动选解码器，代码最少；错误体在异常里 `getResponseBodyAs` 也能拿到 |
+
+"任意状态原样转发"在 exchange 门族长这样（/tmp 实跑通过：spring-webflux 7.0.8 + reactor-netty 1.3.6，伪上游回 429 + body `rate limited`；exchange 路径不跑 applyStatusHandlers，sources 实证——所以错误状态也能过）：
+
+```java
+// /tmp/dbcheck/exp/ProxyExp.java —— /tmp 实跑通过；网关"任意上游状态原样转发"的 exchange 门族形态
+AtomicReference<HttpStatusCode> status = new AtomicReference<>();   // 状态外带用 holder（响应头要转发时同理再挂一个 holder）
+Flux<DataBuffer> forwarded = client.get()
+        .uri(upstreamUri)
+        .exchangeToFlux(resp -> {                        // 原始 ClientResponse——错误状态也走这里（retrieve 早抛异常了）
+            status.set(resp.statusCode());               // 状态外带：429 也能过
+            return resp.bodyToFlux(DataBuffer.class);    // body 流原样带出（13 篇透传纪律：不解析不重组）
+        });
+```
+
+**实测陷阱（写错形态 body 静默变空）**：透传别用 `exchangeToMono` 包 `ResponseEntity<Flux<DataBuffer>>`——`exchangeToMono` 在 lambda 的 Mono 发出**值**之后就触发"未消费就释放"兜底（sources L418 `flatMap(value -> releaseIfNotConsumed(response)...)`），此刻 body Flux 还没被下游订阅消费，响应体被就地放掉。/tmp 同题对照：
+
+```
+[A] exchangeToMono 包 ResponseEntity<Flux<DataBuffer>>：状态带出 = 429，body 读回 = ''（空！静默丢 body）
+[B] exchangeToFlux + 状态外带：状态 = 429，body = 'rate limited'
+```
+
+差别的机理：`exchangeToFlux` 的释放兜底挂在返回流的**完成信号**上（sources L433 `concatWith`）——下游喝完才轮到它，透传形态天生契合；`exchangeToMono` 的兜底挂在**值发射**上——body 还没出手就被释放。这正是坑二"完成/出错有兜底、cancel 无钩子"的同一组源码，读全了三种离场方式就都在账上了。
+
+
+`exchangeToFlux` 的官方免责条款也读一眼（spring-webflux 7.0.8 javadoc 原文）："After the returned Flux completes, the response body is automatically released if it hasn't been consumed"——完成路框架兜底（cancel 路见坑二）。错误分支的官方推荐姿势是 `response.createError()`（`ClientResponse` 上的真实方法，javap 实证：把响应翻译成 `WebClientResponseException` 发错误信号）；lambda 出口纪律不变：**body 必须消费或释放**。
+
+自查一问：网关要把上游 429 的响应体原样转给客户端，用 `retrieve().toEntityFlux` 行不行？为什么？（判据：不行——错误状态在 `applyStatusHandlers` 必变异常，`ResponseEntity` 根本不落地；用 `exchangeToFlux`，`statusCode()` 判 429 后读 body 造 `ResponseEntity.status(429)`。）
+
 ## 5. 回到你的盘上代码：两个待办与一个正解
 
 你已经在实践里自己找到了 `retrieve().toEntityFlux(DataBuffer.class)`——这就是本篇 test05/test07 的正解姿势（比旧文档"手工 `ResponseEntity.ok()` 焊死 200"更好：**上游状态码与响应头原样保留**）。对照 [src/main/java/demo/demo05/gateway/service/CredentialService.java:66](src/main/java/demo/demo05/gateway/service/CredentialService.java) 的真实代码，剩两处对齐待办：

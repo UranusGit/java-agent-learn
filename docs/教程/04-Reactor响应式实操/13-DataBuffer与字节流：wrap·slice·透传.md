@@ -36,6 +36,80 @@ DataBufferUtils.release(buffer);             // ✅ release 搬进了工具类 D
 
 Spring 7 的对应正解：窥探用 `slice`/`retainedSlice`/`toString(int,int,Charset)`/`toByteBuffer(int,int)`，释放走 `DataBufferUtils.release(DataBuffer)`。**"文档没教这些、实践才撞见"的坑，一半来自版本迁移**——以后看到旧 API 先 javap 你本地 jar 再抄。
 
+### 1.1 重锤的余震：slice/retainedSlice 也已弃用，split(int) 是继任者
+
+重锤查的是 duplicate/retain/release 三兄弟。把 javap 的放大镜再抬高一寸：**`slice(int,int)` 与 `retainedSlice(int,int)` 自己也挂着 `@Deprecated(since = "6.0")`**（spring-core 7.0.8 sources 实证），接口 javadoc 指定的继任者是 **`split(int)`**——但它**语义不同，不是改名**：
+
+| | `slice(int,int)`（弃用） | `retainedSlice(int,int)`（弃用） | `split(int)`（继任，since 6.0） |
+|---|---|---|---|
+| 数据关系 | 与原包**共享**、可重叠 | 与原包**共享**、可重叠 | 共享但**不可重叠**——在 index 处劈成两半，原包只留后半 |
+| 引用计数 | **不加**（javadoc 原文："will not call retain… the reference count will not be increased"） | **加**（默认实现就是 `DataBufferUtils.retain(slice(...))`，sources 实证） | 两包各自独立记账 |
+| 位置指针 | 切片从 0 起，原包指针不动 | 同左 | 按新边界截齐（原包原位置小于 index 的归零） |
+
+执行口径：**存量代码 slice 继续能跑**（弃用不是删除——对照 §1 重锤那三个"删除"级）；**新写"把一包劈两半"用 `split`**；只读窥探一整帧仍用 `toString(int,int,Charset)` / `toByteBuffer(int,int)`（未弃用，本篇 test04 的姿势）。规则不变：先 javap 再抄——这条余震本身就是"弃用标记也 javap 得到"的现场演示。
+
+### 1.2 引用计数的账本：谁在记账，谁根本没账本
+
+"释放/泄漏"这套话只在**有账本**的 buffer 上成立。谁的账本是实打实的（/tmp 实跑，spring-core 7.0.8 + reactor-core 3.8.6）：
+
+| 对象 | 账本 | /tmp 实测 |
+|-----|------|----------|
+| `DefaultDataBuffer`（heap，`DefaultDataBufferFactory.sharedInstance` 产物） | **没账本**——不实现 `PooledDataBuffer`，GC 管收 | `instanceof PooledDataBuffer = false`；`DataBufferUtils.release(heap) = false`（no-op） |
+| `NettyDataBuffer`（池内，`new NettyDataBufferFactory(PooledByteBufAllocator)` 产物，javap 实证 `implements PooledDataBuffer`） | **引用计数**（retain +1 / release -1，归零才真还内存池） | 见下方双分支实验 |
+| `CloseableDataBuffer`（Spring 7 接口，`extends DataBuffer, AutoCloseable`，javap 实证） | 另一种账：`close()` 即还 | `DataBufferUtils.release` 的 javadoc 双分支：Pooled 走 `release()`，Closeable 走 `close()` |
+
+引用计数的双分支一图看清（slice 系在两条分支上的差别是 §1.3 坑二的主角）：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    NEW["NettyDataBuffer 新建<br/>计数 = 1"] -->|"slice：不记账"| S1["计数仍 = 1<br/>切片与原包共内存"]
+    NEW -->|"retainedSlice：+1"| S2["计数 = 2（原包 + 切片两笔账）"]
+    S2 --> R1["release 原包：2→1<br/>返回 false，切片仍可读"]
+    R1 --> R2["release 切片：1→0<br/>返回 true，内存真还池"]
+    S1 --> R3["release 原包：1→0<br/>返回 true，切片当场悬空"]
+```
+
+一个实测细节胜过十行文档——**`release` 的返回值是"这一笔有没有把计数归零"**（/tmp 实跑）：
+
+```
+[C2] release(nb2) = false    ← retainedSlice 先 retain 过（2→1）：原包交还但账没清
+[C2] release(retained) = true ← 最后一笔（1→0）：真归还
+```
+
+所以 `DataBufferUtils.release` 返回 `false` 不一定是坏事——**只有"没人 retain 过却返回 false"才值得查**（说明这个 buffer 既非 Pooled 也非 Closeable，压根没账）。
+
+类比：引用计数就是**图书馆借书登记**——`retain` 是登记一笔借阅，`release` 是销一笔，最后一笔销掉书才下架回库；heap buffer 是当日报纸，看完随手丢，没人跟你登记。
+
+### 1.3 新手坑三则：泄漏、浅拷贝幻觉、游标错觉
+
+**坑一：NettyDataBuffer 用完不 release——内存池的账只进不出。**
+池化 buffer 归零才还池；只借不还，堆外直接内存水位一路涨，最后 `OutOfMemoryError: Direct buffer memory`——GC 救不了（账本上的记录不是"垃圾可达的对象"，回收器看不见它）。护栏三道：① 手里截留的 buffer 用完 `DataBufferUtils.release(buf)`；② 流上的批量释放挂 `doOnNext(DataBufferUtils.releaseConsumer())`（javap 实证：返回"对每个元素调 release"的 Consumer）；③ 交给框架消费的流不用管（框架负责释放，§4 落点表原话）。坑的形态是"测试环境好好的，压测三小时炸"——泄漏是慢病。
+
+**坑二：把 slice 当"浅拷贝"（不复制数据的第二份数据）——共享是真的，"免费"是幻觉。**
+新手把 `slice` 理解成"浅拷贝：又一份能随便用的数据"。错了一半——slice 与原包**共享同一块内存**且**不加引用计数**（§1.1 表）。原包一 release，slice 手里的"数据"已经还回内存池了（/tmp 实跑实证）：
+
+```
+[C1] slice 在原包存活时可读 = payload
+[C1] release(nb) = true（引用计数 1->0）
+[C1] 读悬空 slice -> IllegalReferenceCountException: refCnt: 0
+```
+
+读悬空 slice 有两种下场：抛 `IllegalReferenceCountException` 是**运气好**；运气差的是池已把这块内存复用给别人——你读到的是**别人的脏字节**，不炸、悄悄错（Netty 引用计数的经典事故）。正解两行：要"活过原包的切片"用 `retainedSlice`（先记账——实测：原包 release 返回 false（2→1），切片照常可读，最后自己 release 清账）；能"看完就走"的窥探用 `toString(int,int,Charset)`——根本不持有切片，无账可欠。类比：slice 是**合租不搬家**——钥匙能开门是因为室友（原包）还在交房租；室友退租，你的钥匙就是废铁，除非你自己续了租（retainedSlice）。
+
+**坑三：readPosition/writePosition 游标误解——"读过的字节没了"？没消失，是书签走了。**
+test03 演示过"read 一口吃掉"。新手由此得出"读过的字节被销毁了"——错。游标（readPosition/writePosition：buffer 上的两个书签，标出可读区 `[readPosition, writePosition)`）只动书签不动字节（/tmp 实跑实证三个值的变化）：
+
+```
+[A] after read: readPosition=7 readable=5 writePosition=12   ← writePosition 纹丝不动
+[A] toString(Charset) = 'frame'          ← 只报告可读区——"看不见"的全部真相
+[A] toString(0,12)    = 'secret-frame'   ← 显式下标仍能拿到全量 12 字节！
+```
+
+`read` 只做一件事：**readPosition 右移**。字节本体原地不动、`writePosition` 不变，只是可读区窄了——`toString(Charset)` 这类只看可读区的口径自然"看不见"它们。真正的"没了"只有一个时机：**release 之后**（账归零，内存还池，显式下标也救不回）。这个错觉的真正危害在透传链上：把 `read` 当"看"用了一口，下游拿到的帧就真缺一口——那是把数据吃掉的实伤（§4 落点表"read 只属于最终消费者"的机理根源）。类比：readPosition 是**书签**——翻过的页还印在纸上，只是"从书签读起"的口径变了；想重读前文？报显式页码（`toString(0,12,…)`）就行。
+
+自查一问：`toString(Charset)` 返回空串时，buffer 里的字节有哪两种可能的下场？（判据：① readPosition 走到了 writePosition——字节还在，显式下标可救；② 已 release——真没了，谁也救不了。先看 `readPosition()/writePosition()` 判断是哪种。）
+
 ## 2. 完整测试类
 
 ```java

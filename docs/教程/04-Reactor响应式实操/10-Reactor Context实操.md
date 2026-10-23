@@ -218,7 +218,190 @@ Context 的隔离粒度是**订阅**：同一根链组装一次，每个订阅�
 
 **生产态提示**：Context 的 key 用专用常量类收口（散落的字符串 key 是拼写事故温床）；value 放不可变小对象（Context 每层写入都是复制，放大对象有开销）；Spring 的 `micrometer-context-propagation` 能把 Context 桥接到线程池场景——自研链先用纯 Reactor Context 建立心智，再上桥接。
 
+## 8. 增补：新手坑三连（test06 - test08，/tmp 实跑取证）
 
+> **读法导览**：§3-§5 讲"方向感与隔离"，本节讲"方向感对了还摔的三跤"——每坑一个 `@Test` 方法（接续编号 test06-test08），每条结论先在 /tmp 单文件小程序（reactor-core 3.8.6）上实跑取证再落文档。本节方法接在 §2 的 `Test10` 类里，需补三条 import：`reactor.core.publisher.Flux`、`reactor.util.context.Context`、`java.util.concurrent.atomic.AtomicInteger`（其余类型 §2 已有）。
+
+### 8.1 坑① 写进了兄弟内链——外层读不到：写只覆盖"自己那条链的上游"
+
+§3 的位置实验已经立了规则：写在读取点的**订阅端一侧**才有效。这里补它的最高发变体（08 夹 06 篇把这类通称"写读取点上游白写"，见 §8.4 互锚）：**写进了某个 `flatMap` 的内链**。河边倒墨水的比喻接着用：你往**支流**里倒墨水，只有那条支流的上游被染了色——**干流（外层公共链）和兄弟支流闻都闻不到**。
+
+test06 两形状对照（/tmp 实测）：
+
+```java
+    /**
+     * 【增补坑①】contextWrite 写进第一个 flatMap 的内链——兄弟链（第二个 flatMap）读不到；
+     *             正解 = 写在两个读点的订阅端一侧（外层公共链上），兄弟内链才都读得到
+     */
+    @Test
+    void test06() {
+        // 形状一：写进第一步的内链——只覆盖自己内链的上游，兄弟链是另一条订阅
+        String r1 = Mono.just("step")
+            .flatMap(v1 -> Mono.deferContextual(ctx1 -> {
+                    System.out.println("第一步内链读到 k = " + ctx1.getOrDefault("k", "无"));
+                    return Mono.just(v1);
+                })
+                .contextWrite(c -> c.put("k", "第一步内链写入")))       // 写：只染这条支流
+            .flatMap(v2 -> Mono.deferContextual(ctx2 ->
+                Mono.just("第二步读到 k = " + ctx2.getOrDefault("k", "无"))))
+            .block();
+        System.out.println("兄弟链结果 = " + r1);
+
+        // 形状二：写在两个读点的订阅端一侧（外层公共链）——兄弟内链都读得到
+        String r2 = Mono.just("step")
+            .flatMap(v1 -> Mono.deferContextual(ctx1 ->
+                Mono.just("内链①读到 " + ctx1.getOrDefault("k", "无"))))
+            .flatMap(v2 -> Mono.deferContextual(ctx2 ->
+                Mono.just(v2 + "；内链②读到 " + ctx2.getOrDefault("k", "无"))))
+            .contextWrite(c -> c.put("k", "外层公共链写入"))
+            .block();
+        System.out.println("外层公共链 = " + r2);
+    }
+```
+
+**✅ 立即验证**：跑 `test06`。预期控制台输出（逐字）：
+
+```
+第一步内链读到 k = 第一步内链写入
+兄弟链结果 = 第二步读到 k = 无
+外层公共链 = 内链①读到 外层公共链写入；内链②读到 外层公共链写入
+```
+
+失败排查：形状一的第二步也读到了 → 你的 `contextWrite` 实际挂在了两个 flatMap **之后**（对照操作符顺序——挂在链尾，两个读点都在它的上游）；形状二的兄弟内链也读不到 → `contextWrite` 挪到了 `flatMap` **之前**（那写在了读点的源头侧——§3 位置 B 同款白写，本节实验第一版就栽在这）。
+
+覆盖范围一图收口：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    W["contextWrite 的写入"] --> UP["只向上游覆盖：写入点到读取点之间的那一段"]
+    UP --> R1["同链读点（在写入点上游）→ 读得到"]
+    UP --> R2["兄弟内链（另一条订阅）→ 读不到"]
+    UP --> R3["写在读点的源头侧 → 白写"]
+    W --> SAME["大前提：写和读必须在同一条订阅链上"]
+    style R1 fill:#c8e6c9
+    style R2 fill:#ffcdd2
+    style R3 fill:#ffcdd2
+```
+
+### 8.2 坑② deferContextual 只包住自己那一段——出了 defer 就没了
+
+新手心智模型：`deferContextual` 一包，整条链就"有 Context"了。**实测真相**：它只把 `ContextView` 作为参数交给**自己 lambda 的返回流**——同链后面的算子（`doOnNext`/`map`）**没有 ctx 参数可读**。值可以把 Context 的信息**带出去**（在 defer 里拼进值），Context 本身带不出去。VIP 通道比喻：deferContextual 是一段临时铺的通道，只通到你返回的那条流为止；想让整段上游都站在通道里，用 `transformDeferredContextual`——它在**订阅期**把整段上游整体包起来。
+
+test07 两件事一起验（包裹范围 + 订阅期执行次数）：
+
+```java
+    /**
+     * 【增补坑②】deferContextual 只包住自己返回的那段——出了 defer 就没有 ctx 参数；
+     *             整段包裹用 transformDeferredContextual：订阅期每订阅跑一次，不是每元素一次
+     */
+    @Test
+    void test07() {
+        // ① defer 内读得到；同链后面的 doOnNext 只有值、没有 ctx 参数
+        Mono.just("数据")
+            .flatMap(v -> Mono.deferContextual(ctx -> Mono.just(v + "（读点=" + ctx.getOrDefault("k", "无") + "）")))
+            .doOnNext(v -> System.out.println("defer 外的 doOnNext 只有值 = " + v))
+            .contextWrite(c -> c.put("k", "t-1"))
+            .block();
+
+        // ② 整段包裹：transformDeferredContextual——订阅期执行、每订阅一次、覆盖整段上游
+        AtomicInteger builds = new AtomicInteger();
+        Flux<Integer> f = Flux.just(1, 2, 3)
+            .transformDeferredContextual((flux, ctx) -> {
+                System.out.println("订阅期包装函数执行，读到 k = " + ctx.getOrDefault("k", "无")
+                    + "（第 " + builds.incrementAndGet() + " 次订阅）");
+                return flux;
+            })
+            .contextWrite(c -> c.put("k", "t-1"));
+        System.out.println("组装完毕，尚未订阅：上面一行都没打印");
+        f.subscribe(v -> { });
+        f.subscribe(v -> { });
+        System.out.println("两次订阅跑 2 次；3 个元素流过时它一次都没再跑");
+    }
+```
+
+**✅ 立即验证**：跑 `test07`。预期控制台输出（逐字）：
+
+```
+defer 外的 doOnNext 只有值 = 数据（读点=t-1）
+组装完毕，尚未订阅：上面一行都没打印
+订阅期包装函数执行，读到 k = t-1（第 1 次订阅）
+订阅期包装函数执行，读到 k = t-1（第 2 次订阅）
+两次订阅跑 2 次；3 个元素流过时它一次都没再跑
+```
+
+失败排查：包装函数在**每个元素**流过时都打印 → 你把它和 `map`/`doOnNext` 记混了——它是**订阅期**（订阅那一刻）的包装，不是数据期（元素流过）的回调；读点打印了 `k = 无` → 整段包裹里读不到 → `contextWrite` 挂在了包裹**上游**（写入也要在读取点的订阅端一侧——坑① 与 §3 的规则对整段包裹同样成立）。
+
+整段包裹两兄弟的规格（javap 实证自 3.8.6，Mono/Flux 各有一份）：
+
+| 方法 | 完整签名 | 差异 |
+|------|---------|------|
+| `transformDeferred` | `transformDeferred(Function<Mono/Flux<T>, Publisher<V>>)` | 订阅期对整段上游做变换，**无** Context |
+| `transformDeferredContextual` | `transformDeferredContextual(BiFunction<Mono/Flux<T>, ContextView, Publisher<V>>)` | 同上，函数**多拿一个 ContextView**——§3 的 deferContextual 是"单点读"，这个是"整段读" |
+
+### 8.3 坑③ Context 不可变——丢弃 put 的返回值 = 写静默无效
+
+§1 的规格表写过"`Context` 是不可变容器（写=生成新 Context）"，坑在这里的具体形状：**`put`/`delete` 都返回新 Context，返回值被丢弃，写入就无声无息地没了——连异常都不给**。复印件比喻：`ctx.put(...)` 是"复印一份、在复印件上改"；你改完随手把复印件扔了、把原件递出去（`return ctx`），所有人看到的还是旧件。
+
+test08 裸容器与链上各验一遍：
+
+```java
+    /**
+     * 【增补坑③】Context 不可变：put 返回新对象；lambda 里 put 但 return 旧 ctx = 写静默丢失
+     */
+    @Test
+    void test08() {
+        // ① 裸容器：put 造新对象，原对象纹丝不动
+        Context c = Context.empty();
+        Context returned = c.put("k", "v");
+        System.out.println("原 c.hasKey(k) = " + c.hasKey("k")
+            + "；接住返回值的新 Context.hasKey(k) = " + returned.hasKey("k")
+            + "；同一对象吗 = " + (c == returned));
+
+        // ② 链上同款事故：lambda 里 put 了，但 return 的是旧 ctx——静默无效
+        String r1 = Mono.just("x")
+            .flatMap(v -> Mono.deferContextual(ctx -> Mono.just("读到 k = " + ctx.getOrDefault("k", "无"))))
+            .contextWrite(ctx -> {
+                ctx.put("k", "被丢弃的写入");           // ★ 写在新 Context 上，但没人接
+                return ctx;                              // 返回旧 ctx——写入静默丢失
+            })
+            .block();
+        System.out.println("丢弃返回值形态 = " + r1);
+
+        // ③ 正确形态：return ctx.put(...)——或用 lambda 体时接住返回值再 return
+        String r2 = Mono.just("x")
+            .flatMap(v -> Mono.deferContextual(ctx -> Mono.just("读到 k = " + ctx.getOrDefault("k", "无"))))
+            .contextWrite(ctx -> ctx.put("k", "链上写入"))
+            .block();
+        System.out.println("正确形态 = " + r2);
+    }
+```
+
+**✅ 立即验证**：跑 `test08`。预期控制台输出（逐字）：
+
+```
+原 c.hasKey(k) = false；接住返回值的新 Context.hasKey(k) = true；同一对象吗 = false
+丢弃返回值形态 = 读到 k = 无
+正确形态 = 读到 k = 链上写入
+```
+
+失败排查：`hasKey(k)` 两个都是 true → 你实验用的是 `put` 的**返回值**而不是原对象（对照 `c == returned` 那行：两个不同对象）；链上读到"链上写入"而不是"无" → 你的多行 lambda 实际 return 了 put 的结果（多语句 lambda 里**最后一行必须是 return 新 Context**，逐行核对）。多键写入的标准形态：`ctx.put(k1, v1).put(k2, v2)`（链式，每环都是新对象，最后一环作为返回值交出去）。
+
+### 8.4 深水：两大框架怎么用 Context（互锚，不重讲）
+
+本篇的读写规则不是教学玩具——Spring Security 与 Observation 两大框架的上下文传递就压在这套机制上（各看一眼官方用法，细节回锚点读）：
+
+| 框架 | 官方用法一句话 | 锚点 |
+|------|---------------|------|
+| Spring Security Reactive | 官方入口 `ReactiveSecurityContextHolder.withAuthentication(auth)` **返回的就是 Context**——链末 `.contextWrite(...)` 注入、下游 `getContext()` 读出；写错链（认证链 ≠ 业务链）的四形态实跑对照 | [教程 08-SpringSecurity工程/08-安全上下文与自定义认证 §5.2 与「坑①」] |
+| Observation / Micrometer | 父子 span 跨线程"认亲"靠 Reactor Context；Boot 4.1 已自动给 Reactor Schedulers 挂上下文恢复钩子，**自建线程池不在保护网内**（过渡：`parentObservation(...)` 显式认父 / `ContextSnapshot` 带上下文过河） | [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期]（scope 行 + 实测三连）、[教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志] |
+| 多租户（业务自制） | 租户 ID 写 Context、读取点 fail-closed；三个丢失点全景（写在读点上游 / cache 焊死第一个订阅者的 Context / 自起新链无可继承） | [教程 08-SpringSecurity工程/06-多租户隔离：tenantId与fail-closed §3.5] |
+
+### 8.5 本节小结与自查
+
+三坑一句话：**写只染自己那条链的上游**（兄弟内链是另一条订阅，外层公共链才是正解）；**deferContextual 只包自己返回的那段**（整段包裹用 transformDeferredContextual，订阅期每订阅一次）；**不可变容器的写靠返回值交接**（丢弃 put 的返回值 = 静默无效）。
+
+**一问自查**：`flatMap` 内链里的 `contextWrite`、挂在链尾的 `contextWrite`、挂在链首（读点上游）的 `contextWrite`——三者各自能被谁读到？用"支流倒墨水"各复述一遍。（答不上 → 回看 §8.1 的覆盖范围图与 §3 位置实验。）
 
 **适用 / 不适用**（本实验场边界）：**适用**：Context 写读的订阅期语义、ThreadLocal 在响应式链里失效的实证、traceId 类元数据传递。**不适用**：跨服务业务字段透传（→ 14 夹 03 篇 Baggage）；Observation 自动传播（→ 13 夹 06 篇）。
 
