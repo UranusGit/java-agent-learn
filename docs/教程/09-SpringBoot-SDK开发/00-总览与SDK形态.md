@@ -32,6 +32,90 @@
 
 **判定口诀**：消费者需要"写代码才能装"的，是①②；消费者"只写 yaml"的，才是③。本夹只做③，但③的内核正是①的裸库——**好 starter 的第一纪律：能力层不依赖 Spring**（03 篇实战贯彻）。
 
+### 2.1 新手第一坑 ×3：starter、裸库、BOM 的三个高频误判
+
+三个坑的共性：**把"谁来定版本、谁来装配"想当然**。每个坑都给一条本机可复验的实证。
+
+**坑① 引了 starter 还手动引底层依赖——版本从此漂移**
+
+starter 的承诺是"能力库 + 自动配置 + 传递依赖一次到位"。有人引了 `spring-boot-starter-webflux` 之后，又"保险起见"手动补一个 `spring-webflux`（还顺手写上版本号）——这一写就把 BOM（Bill of Materials，版本账本）锁好的版本撬开了：starter 拉进来的模块与你手写的版本可能不同源，运行期出现 `NoSuchMethodError` 这类典型漂移症状。
+
+打个比方：starter 是餐厅的**全家桶套餐**，每个单品的价格（版本）由套餐统一定价；手动补的裸依赖是去隔壁柜**单点**——价格不归套餐管，两份账单对不上就是漂移。
+
+**BOM 一把锁口径**：整个工程的版本只在**一个地方**定——`spring-boot-dependencies`。starter 不写 `<version>`、裸依赖也不写，谁写了谁就是漂移源。实证（本机 starter pom 原文——列了一串依赖，**一个版本号都没有**，全部由 BOM 供给）：
+
+```bash
+grep '<artifactId>' /Volumes/data/software/maven/repository/org/springframework/boot/spring-boot-starter-webflux/4.1.0/spring-boot-starter-webflux-4.1.0.pom
+# 预期输出（原文摘录）：spring-boot-starter / spring-boot-starter-jackson /
+#   spring-boot-starter-reactor-netty / spring-boot-reactor / spring-boot-webflux —— 全部无 <version>
+```
+
+**什么时候才允许手动引裸依赖**：BOM 没收录的第三方库（如某厂商私有 SDK）——版本由项目自己的 `dependencyManagement` 显式声明这第二把锁管，与 Boot 的锁互不相干，不构成漂移。
+
+**坑② 把裸库当框架用——"为什么我的 Bean 没被管理"**
+
+引了一个纯 Java 库（比如某厂商客户端 jar），习惯性 `@Autowired` 它——容器里根本没有这个 Bean。**没有自动配置的库不会自己进容器**，这是"库"与"starter"的分水岭（§2 判定口诀的另一种问法）。
+
+| 症状 | 真相 | 对策 |
+|------|------|------|
+| `@Autowired` 报 `NoSuchBeanDefinitionException` | jar 里没有自动配置，没人替你 new | 自己写 `@Configuration` + `@Bean`（形态②），或换官方 starter |
+| 以为"加了依赖 = 有 Bean" | Bean 只有两个来源：组件扫描（你的包）+ 自动配置（SPI 报名文件） | 装配机制全解见 01 篇 §1/§2 |
+
+**一分钟判定法**——jar 里有没有"报名文件"：
+
+```bash
+jar tf 某三方库.jar | grep 'AutoConfiguration.imports'
+# 有输出 → 它带自动配置（starter 或含自动配置的库）；无输出 → 裸库，自己装配
+```
+
+**坑③ spring-boot-starter-parent 不是唯一的 BOM 入口**
+
+Maven 的 `<parent>` **只能有一个**。公司工程常要挂自家 parent（统一公司级依赖治理），starter-parent 的位置被占了——此时 Boot 的版本管理并不丢：把 `spring-boot-dependencies` 以 `scope=import` 方式引进 `dependencyManagement`：
+
+```xml
+<!-- 概念代码：自有 parent 占位时接入 Boot BOM 的标准写法（需按项目实际放置） -->
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-dependencies</artifactId>
+      <version>4.1.0</version>
+      <type>pom</type>
+      <scope>import</scope>   <!-- import = 只抄目录不认爹：版本锁进来，parent 链不带进来 -->
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+```
+
+打个比方：`<parent>` 是**入赘**（改姓，一生只能入一家门）；`scope=import` 是**抄目录**（把对方全部版本号抄进自己的账本，姓不改）。两种姿势拿到的是同一把锁——本机实证，starter-parent 的 pom 里 `<parent>` 正是 `spring-boot-dependencies`：
+
+```bash
+grep -B2 -A3 'spring-boot-dependencies' \
+  /Volumes/data/software/maven/repository/org/springframework/boot/spring-boot-starter-parent/4.1.0/spring-boot-starter-parent-4.1.0.pom
+# 预期输出（原文）：<parent> … <artifactId>spring-boot-dependencies</artifactId> <version>4.1.0</version>
+```
+
+本仓库根的 `pom.xml` 就是双轨活例：`<parent>` 用 starter-parent，`spring-ai-bom` 走 import——两把锁并存互不干扰。**防坑细则**：import 进来的 BOM **不参与**属性继承与插件管理——那是 parent 独有的福利；"自有 parent + import BOM"的工程里，编译插件版本、Java 版本属性等要自己显式声明，不能指望 starter-parent 代管。
+
+> **一问自查**：三个坑的共同判据是什么？（→ 版本只有一个定义处；装配只有两条来源；BOM 入口有两种姿势但锁只有一把）
+
+### 2.2 SDK 形态四象限：接入姿势与心智模型
+
+§2 的三种形态是"你开发 SDK 的视角"；反过来看**消费者的世界**，一切 Java 能力件按"装配的活谁干"分成四类，接入姿势完全不同：
+
+| 象限 | 代表物 | 消费者接入姿势 | 心智模型 | 装配的活谁干 | 典型误用 |
+|------|--------|---------------|---------|-------------|---------|
+| 框架本体 | spring-context、spring-webflux | 自己写 `@Configuration` 装配核心件 | **零件库**：散件自己组装 | 你自己 | 以为框架会替你 new 业务 Bean |
+| Starter | spring-boot-starter-webflux、spring-ai-starter-model-openai | 加依赖 → 写 yaml → 注入即用 | **整机**：插电就用 | SDK 作者（自动配置） | 手动补底层依赖（坑①） |
+| 纯库 | Jackson 等工具库 | 直接 `new` / 静态方法 | **工具箱**：拿起来就用 | 没人（无容器概念） | `@Autowired` 它（坑②） |
+| CLI 工具 | mvn、jbang、ollama | 命令行、进程外调用 | **隔壁车间**：隔墙喊话 | 工具自身进程 | 想在代码里"注入"它 |
+
+判据一句话：问**"new 这个对象的活最后归谁"**——归你 = 零件库/工具箱；归 SDK 作者（条件评估后自动注册）= 整机；归另一个进程 = 隔壁车间。本夹的目标：把你写的能力从"工具箱/零件库"升级成"整机"（形态③）。
+
+> 消费者最幸福的时刻，是在 [教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §2] 里引一个 `spring-boot-starter-webflux` 就拥有整套响应式 Web——那一刻他消费的正是"整机"象限；背后的装配机制，就是 01 篇的主角。
+
+> **一问自查**：拿到一个陌生依赖，用哪一句话快速定它的象限？（→ new 的活归谁）
+
 ## 3. 双模块结构：为什么 starter 要拆两个 jar
 
 业界惯例（Spring 官方自家的 starter 也这么拆）：
@@ -150,3 +234,6 @@ javap -classpath /Volumes/data/software/maven/repository/org/springframework/boo
 3. `@AutoConfiguration`、`@ConfigurationProperties`、配置元数据生成器在 Boot 4.1 里各住在哪个 jar？（→ §4）
 4. 自动配置类为什么不走组件扫描？它靠什么文件被找到、文件路径逐字是什么？（→ §5）
 5. "做一个 starter"的最小闭环是哪两样东西？（→ §5）
+6. 引了 starter 后又手动补写 `spring-webflux` 并带版本号，埋下什么隐患？BOM 一把锁口径是什么？（→ §2.1 坑①）
+7. 自有公司 parent 占了 `<parent>` 位置时，Boot 版本管理怎么接进来？`<parent>` 与 `scope=import` 的分工差别是什么？（→ §2.1 坑③）
+8. 四象限的判据一句话是什么？"加依赖即用"的 starter 属于哪个象限、装配的活归谁？（→ §2.2）
