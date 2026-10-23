@@ -310,3 +310,127 @@ bj -> sh = 1067.3788 km
 1. 统计「今日活跃用户数」用 Bitmap 还是 HLL？两者误差与内存差多少量级——判据是「精确去重」还是「估算即可」（→ §1/§2）？
 2. Bitmap 的 SETBIT offset 最大能开多大？给 10 亿用户每人 1 位要多少内存——为什么这不是乱开（→ §1 内存账）？
 3. PFADD 的 1% 标准误差在什么场景不可接受？举一个你项目里「必须精确」的计数（→ §2 适用边界）。
+
+## 10. 深化：新手第一坑 ×3（官方命令口径逐条实证）
+
+三个坑都是"demo 能跑通、上生产才炸"的形态。按「先实证后结论」如实标注证据来源：**Redis 语义证据 = 官方命令文档原文**（本机写作时 docker daemon 未启动、无 Redis 实例可实跑，故不标注"实测"字样）；**Java 签名证据 = 本地 spring-data-redis 4.1.0 jar javap**。
+
+### 10.1 坑①：把 HLL 的 0.81% 当"精度问题"忽略——计费/对账用它就是事故
+
+**标准误差**（standard error：反复统计时结果围绕真值波动的典型幅度）0.81% 不是"约等于精确"。官方 [PFCOUNT 文档](https://redis.io/docs/latest/commands/pfcount/)原话：
+
+> The returned cardinality of the observed set is **not exact**, but approximated with a standard error of **0.81%**.
+
+量化账：日活 100 万的报表，0.81% ≈ **±8100** 的波动带。这个数字放在不同场景里身份完全不同：
+
+| 场景 | 0.81% 是什么 |
+|---|---|
+| UV 报表 / 趋势看板 | 特性——恒定 12KB 换来的合理代价 |
+| 计费、配额、对账、审计 | **事故**——一分钱对不上都是故障，±8100 就是 8100 笔说不清的账 |
+
+判据一句话：**这个数字错 1%，会有人来找你吗？** 会——就别用 HLL（回 Set 精确数，或 Bitmap + bitCount 精确总量）。
+
+两条更隐蔽的官方口径，顺带收进认知：
+
+1. **PFCOUNT 技术上是写命令**（官方原话 "PFCOUNT is technically a write command"——它会把上次计算出的基数缓存进结构尾部 8 字节，读操作有写副作用）。只读副本路由、审计"谁动了数据"的场景要心里有数。
+2. **多 key PFCOUNT 是现场合并**（官方叫 on-the-fly merge：当场把多个 HLL 合成临时的再数，结果不缓存、毫秒级耗时），官方明说 "should be not abused"——§3.3 的 `size(多key)` 在量级大/频率高时要掂量，别在高峰期每请求都跨三天合并。
+
+类比：HLL 像商场门口的**人流感应器**——"今天大概进来 3.2 万人"它说得很好；但你要按人头发赠品，它既数不准也认不出人。
+
+**节末自查**：你项目里哪个数字"错了 1% 会有人来找"？它现在存在什么结构里？
+
+### 10.2 坑②：SETBIT 的 offset 是"位"不是字节——内存账差 8 倍，上限 512MB
+
+官方 [SETBIT 文档](https://redis.io/docs/latest/commands/setbit/)三句原话，把单位与上限一次说死：
+
+> The zero-based **bit** offset to set. The string is zero-padded if the offset is beyond its current length.
+> The offset argument is required to be ... smaller than 2^32 (**this limits bitmaps to 512MB**).
+> The first byte of the string corresponds to offsets 0..7 of the bitmap, the second byte to the 8..15 range.
+
+内存账示范（把位当字节必算错）：offset `10000001` 位 = ⌈10000001 ÷ 8⌉ = **1250001 字节 ≈ 1.2MB**——按字节理解会算成 10MB，高估 8 倍；反过来估算"能省多少"时漏 ÷8 则低估 8 倍。官方 [BITCOUNT 文档](https://redis.io/docs/latest/commands/bitcount/)给了正面样例：签到历史按"上线第 N 天"当 offset，十年 = 365×10 位 ≈ **456 字节/用户**——这才是"位账本"该有的量级感。
+
+单位还会**翻面**：BITCOUNT 的 `start end` 区间默认是**字节**索引（Redis 7.0 起才有 `BIT` 修饰符切到位索引）——同一族命令，SETBIT 按位、BITCOUNT 默认按字节。本篇 §2.2 javap 实证的 `bitCount(ByteBuffer key, long start, long end)` 走的正是默认字节区间口径（注释里"字节区间计数"四个字就是它）；底座的 `bitPos(ByteBuffer, boolean, Range<Long>)`（javap 实证，4.1.0 同在 `ReactiveStringCommands`）同理。
+
+上限与分配警示：offset 上限 2^32−1 位 = 512MB；官方 Warning——对空 key 一上来就 SETBIT 末位，Redis 要**一次性分配全部中间内存**，可能阻塞服务器一段时间（首次分配后同 key 不再有此开销）。这是 §2.1"offset 必须紧凑数字 ID"的最硬注脚：稀疏 ID = 变相踩这个警告。
+
+类比：位偏移像**酒店的床位号**——offset 是"第 N 个床位"，一个房间（字节）住 8 个床位（位）；把床位号当房间号报给前台做预算，数字直接错 8 倍。
+
+**节末自查**：给 1 亿用户每天 1 位的签到 key，有人估算"1 亿字节 ≈ 100MB"——错在哪，正确值是多少？
+
+### 10.3 坑③：GEO 半径检索默认不排序、不带距离——"就近"要自己组合出来
+
+官方 [GEORADIUS 文档](https://redis.io/docs/latest/commands/georadius/)一句原话（GEOSEARCH 是它的后继命令，[文档](https://redis.io/docs/latest/commands/geosearch/)明确让其取而代之，排序语义继承）：
+
+> The command default is to return **unsorted** items.
+
+如实标注：官方口径是"默认**不排序**"——不保证按距离，也不承诺任何其他固定顺序（底层是 ZSet 按 geohash 网格遍历的实现细节，geohash 网格 = 把地图切成层层编号的小格子；拿默认顺序当业务语义 = 在赌实现细节）。"就近"必须显式组合出来：
+
+| 你要的语义 | Redis 命令组合 | spring-data-redis 侧（§4.1 已实证） |
+|---|---|---|
+| 附近 N 家，由近到远 | `ASC` + `COUNT n`（不加 ANY）+ `WITHDIST` | `sortAscending()` + `limit(n)` + `includeDistance()` |
+| 就近排序、不限条数 | `ASC`（`WITHDIST` 才带距离） | `sortAscending()`（+ `includeDistance()`） |
+| 只要最近的 1 家 | `ASC COUNT 1` | `sortAscending().limit(1)` |
+| 矩形圈选（不排序） | `BYBOX width height unit` | `search(key, ref, BoundingBox[, args])` 重载 |
+
+三处官方口径补齐认知：① `COUNT n ANY` 快但官方明说 "the results may be unsorted"——要就近排序就别加 ANY；② 不带任何 `WITH*` 时只回**成员名**（距离/坐标/哈希都不算）——§4.1 实测"`getDistance()` 恒 0"的命令层根源就在这；③ BYBOX = **轴对齐矩形**（边与经纬线平行的矩形）圈选，宽×高+单位，与 BYRADIUS 圆形互斥二选一。
+
+矩形圈选在 spring-data-redis 的落法（javap 实证：`search(K, GeoReference, BoundingBox[, args])` 两个重载存在；`BoundingBox(double width, double height, Metric)` 构造器；`includeCoordinates()` 同在 `GeoSearchCommandArgs` 上）：
+
+```java
+// src/test/java/test/test20/test/Test03.java —— 类体内新增（BYBOX 矩形圈选）
+import org.springframework.data.redis.domain.geo.BoundingBox;   // ★ 本步新增 import（javap 实证）
+
+    // ★ 矩形圈选：以北京为原点 800km(宽)×600km(高) 轴对齐矩形——BYBOX 与 BYRADIUS 互斥二选一
+    @Test
+    void test07() {
+        String key = "test20:geo:stores";
+        redis.opsForGeo()
+                .search(key,
+                        GeoReference.<String>fromCoordinate(new Point(116.40, 39.90)),
+                        new BoundingBox(800, 600, Metric.KILOMETERS),   // 宽, 高, 单位（javap 实证构造器）
+                        RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
+                                .includeCoordinates())                  // 矩形圈选常配坐标；默认仍不排序
+                .doOnNext(r -> System.out.println("圈内：" + r.getContent().getName()))
+                .blockLast();
+    }
+```
+
+**验证**（本节无实跑，给对账方法）：跑 test07 与 §4.2 test06 对照——同一批数据，矩形按"东西 800km × 南北 600km"裁、圆形按 1500km 半径裁，圈选形状不同则结果集不同属正常；广州应被两者都排除。
+
+类比：不带 ASC 的 GEOSEARCH 像把**整本通讯录复印给你**——人都在里面，但谁离你最近要自己挨个看；`ASC + COUNT` 才是"帮我按远近排好、只给前三名"。
+
+**节末自查**：产品要"显示距离用户最近的 5 家门店，按近到远"——命令组合怎么写？分别少哪个词会踩"乱序"和"没距离"两个坑？
+
+## 11. 深化：一句话选型速查（含不适用列）与夹内分工
+
+§5 速查表回答"要什么用什么"；深一层的选型还要答"**什么情况下它不适用、退回哪**"——红线在选型时划掉，比上线后返工便宜。30 秒路由版：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    Q{"你要的是什么答案？"} -->|"某人某天做没做某事"| B["Bitmap<br/>逐人布尔判定 + bitCount 总量"]
+    Q -->|"大概多少不同的人来过"| H["HyperLogLog<br/>恒定 12KB 估算（±0.81%）"]
+    Q -->|"谁在我附近"| G["GEO<br/>半径/矩形检索 + ASC 排序"]
+    Q -->|"会流动、要重放要确认"| S["Stream → 本夹 04 篇"]
+    Q -->|"要名单/要对象/要排行榜"| F["Set / Hash / ZSet → 本夹 02 篇"]
+```
+
+带红线与退路的明细版：
+
+| 场景一句话 | 选 | 一句话理由 | 不适用/红线 | 退回到 |
+|---|---|---|---|---|
+| 计数去重，只要量级（UV/独立会话） | HLL | 恒定 12KB 对任意量级 | 计费/对账/审计（±0.81%，§10.1） | Set（精确+名单）/ Bitmap+bitCount（精确总量） |
+| 逐人布尔判定（签到/已读/风控标记） | Bitmap | O(1) 位读写 + setBit 返回旧值 | ID 稀疏（内存随最大 offset 走，§10.2）；要反查名单 | Set |
+| 精确当日总量 | Bitmap bitCount | 内存 = maxId/8，上亿人一天也 ~12MB | 区间统计按字节口径算（§10.2） | Set SCARD（内存贵但对） |
+| 附近的人/门店/节点 | GEO | 半径检索 + 距离排序是本职 | **跨实例分片是关键坑**（见下） | 按地理业务分区拆多 key，外层合并 |
+| 事件留底、断线重放、消费组确认 | 本夹 04 篇 Stream | 会流动的事件流 | 本篇三结构都是"静态计数/位置"，装不下时间序 | — |
+
+**GEO 分片展开**（表内最重的红线）：GEO 底层是单 key 的 ZSet（§4.1），Redis Cluster 按 key 的 hash slot（分片槽位：每个 key 按名字算出一个槽，决定它落在哪个实例）整体落在一个实例上——门店再多也不拆 key；真到单 key 扛不住（写入热点/内存上限），按**地理业务边界**（城市/省份）拆成多 key，检索先路由到对应 key 再 GEOSEARCH——跨 key 的"全城就近"要自己在外层合并排序，Redis 不替你跨 key 算距离。
+
+**夹内分工地图**：
+
+- **回 02 篇（五种基础结构）**：需求从"极致省"退半步时——要名单（Set）、要字段级对象（Hash）、要排行榜全功能（ZSet）。02 篇 §6 的选型速查与本篇 §11 互补：先查 02（常规选择的正本），查不到"内存/精度取向极端"的答案再来本篇（特化选择）。
+- **去 04 篇（Stream）**：计数对象从"人/物"变成"事件"——要重放、消费组、至少一次确认，就离开本篇进 04（其 §5.3 有 Stream vs Kafka 的分工对照）。
+- 总判据一句话：**先问要什么答案（布尔/量级/名单/位置/事件流），再问能容忍什么（误差/内存/无序）**——两个答案都落定，结构只剩一个。
+
+**节末自查**：领导要求"统计昨日 UV 精确到个位数，明天出报表"——明细表哪一行的"红线"会拦住你？最终选什么？
