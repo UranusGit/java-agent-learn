@@ -84,6 +84,23 @@ public void cancel(Long orderId) { ... }
 
 > **一问自查**：为什么"只做路径级授权"不够？举一个路径级保护不到的具体场景。（答不上 → 回看 §1.1 第三行与流程图：**定时任务/消息消费者调用同一个 service 方法，绕过了路径级**）
 
+### 1.3 双层并用时的优先级与覆盖关系
+
+§1.2 说"两层都配"；这一节回答紧跟着的两个问题：**谁先谁后？一层拒绝，另一层能救吗？**
+
+| 问题 | 答案 |
+|------|------|
+| **谁先执行** | **路径级永远先**——它在过滤器链里（02 篇的 `authorizeExchange`），方法级在 AOP 代理上（本篇 §2）；请求先过过滤器、再进 controller、才调到 service，路径级拒绝（401/403）时方法级根本不执行 |
+| **一层拒绝，另一层能放吗** | **不能——两层是 AND 关系**：都放行才执行，任何一层拒绝 = 拒绝（方法级拒绝也是 403，方法体未执行） |
+| **一层没配规则，另一层兜底吗** | 兜不了"没配"的那层——但**这正是双层并存的价值**：路径级漏配某条时方法级还在，反之亦然 |
+| **两层会冲突吗** | 不会冲突，但会**职责重叠**——`/admin/**` 路径级已要 ADMIN，方法上再写 `hasRole('ADMIN')` 是重复布防；重叠不危险（AND 只会更严），**要审的是冗余**：规则改一处忘一处的维护成本 |
+
+**判据一句话**：**路径级是"区域准入"（粗粒度边界——挡生人），方法级是"操作授权"（业务语义边界——管权限与归属）；两层都要过，谁也替代不了谁。**
+
+这与 02 篇 §3、03 篇 §4 是同一套思路的三条边：**02 篇 §3** 讲路径级规则**之间**的顺序（宽窄匹配、`anyExchange` 位置——那是配置空间的坑）；本节讲路径级与方法级**之间**的次序——后者固定为"先路径后方法"，没有配置空间，也因此不需要操心；**03 篇 §4** 则圈出第三条边——业务语义的判断（归属/参数相关）既不归路径级、也不该塞给 `access()` 钩子，**归方法级或它调用的 Bean**。
+
+> **一问自查**：路径级放行、方法级拒绝，最终结果是什么？反过来呢？（答不上 → 回看上表第二行：AND 关系——任何一层拒绝都是拒绝，不存在"另一层能救"）
+
 
 ## 2. 开启方法级安全
 
@@ -151,6 +168,57 @@ public @interface PostFilter    { String value(); }
 **`@PreAuthorize` 只有一个 `value()`**——**所以它是最简单也最常用的**。**本篇重点讲它**。
 
 > **一问自查**：WebFlux 用哪个注解开启方法级安全？和 Servlet 的区别是什么？（答不上 → 回看 §2.1：**`@EnableReactiveMethodSecurity`**，Servlet 是 `@EnableMethodSecurity`）
+
+### 2.3 新手第一坑①：`@PreAuthorize` 加在内部方法上——不生效，且不报错
+
+**症状**：注解明明在方法上，越权调用照样成功。**根因：Spring AOP 自调用（self-invocation，白话：对象内部用 `this` 点出来的调用）**。方法级安全不是"注解有魔法"，是**代理对象在调用前插了检查**——类比：前台接待查每一个进门访客的证件，但**办公室内部同事串门不经过前台**，`this` 就是那次"内部串门"。
+
+**最小复现**（/tmp 单文件实验：纯 Spring 上下文 + `@EnableReactiveMethodSecurity(proxyTargetClass = true)`，无需 web 层；实测环境 Spring Framework 7.0.8 + Spring Security 7.1.0）：
+
+```java
+@Component
+static class OrderService {
+
+    @PreAuthorize("denyAll()")                      // 内部方法：谁调都该拒
+    public Mono<String> inner(String who) {
+        return Mono.just("inner 执行了（调用方=" + who + "）");
+    }
+
+    public Mono<String> outer(String who) {
+        return inner("经 this 转手");                 // ★ 自调用——检查不在场
+    }
+}
+
+// 驱动：ctx.getBean(OrderService.class) 拿到代理后，带 ROLE_ADMIN 身份分别直调 inner 与 outer
+```
+
+**实测输出**：
+
+```text
+① 外部直调 inner()（经代理）       -> 拒绝：AuthorizationDeniedException
+② 外部调 outer()，内部 this.inner  -> outer 收到 -> inner 执行了（调用方=经 this 转手）
+代理类型 = OrderService$$SpringCGLIB$$0
+```
+
+**① 拒绝、② 放行——同一份注解，两种命运**。代理类型证明**代理造得很正常**（CGLIB 子类）：问题不在"代理没配上"，在 `this` 指向**目标对象本身**而非代理——检查代码不在调用路径上。private 方法更直接：**CGLIB 子类覆写不了 private 方法，拦截器根本没机会挂**，静默失效形态一模一样。
+
+**和 §2.1 `proxyTargetClass` 的坑分清楚**（两个坑经常被混为一谈）：
+
+| | §2.1 的坑（代理类型配错） | 本坑（自调用） |
+|---|---|---|
+| 出问题的环节 | **代理没造出来/造错** | 代理造对了，**调用没经过它** |
+| `proxyTargetClass` 能救吗 | ✅（无接口设 `true`） | ❌ **救不了**——实测 `false` 变体同样绕（无接口时 Spring 自动退 CGLIB） |
+| 修法 | 配置类一行 | **改调用结构**（下表） |
+
+**修法三选**：
+
+| 修法 | 做法 | 什么时候用 |
+|------|------|-----------|
+| **注解上移** | `@PreAuthorize` 移到"外部入口"公开方法上，内部方法不加 | ✅ 首选——最简单，符合"保护跟着入口走" |
+| **自注入代理** | 注入 `OrderService` 自己（拿到的是代理），`this.inner(...)` 改 `self.inner(...)` | 拆不开时；构造器自注入用 `@Lazy` 破循环依赖 |
+| **拆类** | 内部方法挪去另一个 Bean——跨 Bean 调用天然走代理 | 方法本该独立时 |
+
+> **一问自查**：`proxyTargetClass = true` 能不能解决自调用绕过？为什么？（答不上 → 回看对照表：那是"代理造没造"的问题，这是"走没走代理"的问题——与本坑无关）
 
 
 ## 3. SpEL 表达式：能拿到什么
@@ -222,6 +290,42 @@ public void cancel(Long orderId) { ... }
 **判据**：**你的 `@PreAuthorize` 里的表达式超过一行了吗？** 超过就抽出去。
 
 > **一问自查**：`@PreAuthorize` 表达式里怎么拿到方法参数？为什么建议把复杂判断抽成 Bean？（答不上 → 回看 §3.1 的 `#参数名` + §3.3 的原因表：**SpEL 字符串编译期不检查**）
+
+### 3.4 新手第一坑②：把入参拼进表达式——SpEL 注入
+
+§3.3 教了"抽 Bean"；这一节讲**不抽、还拼字符串**会发生什么。`@PreAuthorize` 的 value 是**字符串**——它是**被求值器执行的代码**，不是"配置"。
+
+**出事的写法**——权限名来自外部（请求参数/数据库/配置中心），拼进表达式文本：`@PreAuthorize("hasRole('" + role + "')")`（❌ `role` 来自运行时输入）。
+
+看起来只是查个角色。但表达式是代码——只要 `role` 的值带上 `') or T(...) or ('`，拼出来的字符串就不再是你想要的语义。**实测**（/tmp 单文件：`SpelExpressionParser` + Spring Framework 7.0.8 spring-expression——`@PreAuthorize` 用的正是这一族解析器）：
+
+```text
+① 拼接后的表达式 = hasRole('ADMIN') or T(java.lang.System).getProperty('user.home').startsWith('/Users') or ('')
+① parseExpression 成功，AST = SpelExpression        ← 解析层不报错
+② StandardEvaluationContext 求值 T(java.lang.System).getProperty(...) = /Users/xiaoqi
+   → 表达式文本里能写 T() = 任意类的静态方法都能调 = 注入即代码执行
+③ 同一条在 SimpleEvaluationContext 下 -> SpelEvaluationException: EL1005E: Type cannot be found
+```
+
+**三个事实**：
+
+1. **拼出来的非法表达式，解析时完全不报错**（事实①）——它安静地等着被求值。语法审查救不了你：它是**合法的** SpEL。
+2. **`T()` 引用 = 任意静态方法调用**（事实②）——`@PreAuthorize` 的求值上下文**就是** `StandardEvaluationContext`（源码实证：`DefaultMethodSecurityExpressionHandler.createEvaluationContextInternal` 返回 `new StandardEvaluationContext()`），**"表达式里能写什么"的边界 = "Java 静态方法能干什么"的边界**——读文件、发请求、起进程都在射程内。
+3. **SpEL 自己有防御形态，但安全注解用的不是它**（事实③）——`SimpleEvaluationContext` 禁 `T()`，那是给数据绑定用的。别指望"框架会帮你防"。
+
+**正解**——**动态的部分永远作为"值"进表达式，绝不作为"文本"进表达式**：
+
+```java
+// ✅ 外部输入只作"值"（#action），判断逻辑在普通 Java Bean 里（未知值一律 false，fail-closed）
+@PreAuthorize("@orderSecurity.canAct(#action, authentication)")
+public Mono<Void> op(String action) { ... }
+```
+
+Bean 的完整形态就是 §3.3 的 `@orderSecurity` / §4.1 的 `OrderSecurity`——**普通 Java 方法，字符串参数不可能"变成代码执行"**。
+
+**判据一句话**：**表达式文本里的每一个字符都必须来自编译期字面量——任何一个字符来自运行时变量，就是注入。** 这与 SQL 注入是同一类错误（类比：把用户口述的话原样写进"给法官的判决书"——写进去的不是证词，是判决内容本身）；SQL 的正解是参数化查询，这里的正解是**参数走 `#param` 值传递、逻辑走 Bean 方法**。
+
+> **一问自查**：`@PreAuthorize("hasRole('" + role + "')")` 为什么等于开洞？"参数化"的正确形态是什么？（答不上 → 回看正解：role 作值传给 Bean 方法，表达式文本保持编译期字面量）
 
 
 ## 4. 实验与三个必须知道的坑
@@ -629,6 +733,31 @@ void test08() {
 
 > **一问自查**：忘了 `@EnableReactiveMethodSecurity` 会怎样？为什么这个失败特别危险？（答不上 → 回看 §5.3：**所有 `@PreAuthorize` 静默失效**；注解还在，code review 和普通测试都看不出来）
 
+### 5.4 新手第一坑③的版本修订：`hasRole`/`hasAuthority` 的 7.1.0 实测对照
+
+网上教程讲这对双胞胎，几乎都会写"`hasRole('ROLE_ADMIN')` 会拼成 `ROLE_ROLE_ADMIN`，永远 403"。**这条口诀在 Spring Security 7.1.0 已经不成立**——**实测**（与 §2.3 同一份 /tmp 单文件实验，身份只带 `ROLE_ADMIN` 一个权限字符串）：
+
+```text
+hasRole('ADMIN')             -> 放行
+hasRole('ROLE_ADMIN')        -> 放行      ← 老口诀说该拒，实测放行
+hasAuthority('ROLE_ADMIN')   -> 放行
+hasAuthority('ADMIN')        -> 拒绝：AuthorizationDeniedException
+```
+
+**源码实证**（`SecurityExpressionRoot`，7.1.0——注意**响应式方法级与 Servlet 共用这个根类**：`PreAuthorizeReactiveAuthorizationManager` 内部用的就是 `DefaultMethodSecurityExpressionHandler`）：`hasRole` 里有段显式注释——"为旧行为提供 passivity（白话：向后兼容的宽松）：发现前缀就剥掉"——`hasRole('ROLE_ADMIN')` 会被**先剥成 `ADMIN` 再加回前缀**，所以它和 `hasRole('ADMIN')` 等价。
+
+**修订后的结论表**：
+
+| 写法 | 7.1.0 实测 | 结论 |
+|------|-----------|------|
+| `hasRole('ROLE_ADMIN')` | ✅ 放行（前缀剥离） | **不再坑人**——但仍别这么写：老版本/其他实现没有这个剥离 |
+| `hasAuthority('ADMIN')`（权限实际存的是 `ROLE_ADMIN`） | ❌ 拒绝 | **今天真正的高频坑还是它**——`hasAuthority` 原样比较，**永不加前缀也不剥** |
+| `hasRole('ADMIN')` ≡ `hasAuthority('ROLE_ADMIN')` | ✅ 等价 | 02 篇 §1.3 的推论在方法级同样成立（同一套语义） |
+
+**为什么这条修订对"读老教程的你"重要**：**报错形式会骗人**。如果你按老口诀预期"`hasRole('ROLE_ADMIN')` 永远 403"，实测却放行了，你会怀疑"是不是权限没给上"，排查就拐进死胡同——§5.3 第④步"先打日志看实际权限，再怀疑规则"在这里就是解药。**版本差异是排查时最容易忽略的变量：先确认手上的版本，再套网上的结论。**纪律不变的部分：**一个项目统一一种写法**（要么 `hasRole('X')`，要么 `hasAuthority('ROLE_X')`）——混用不是错误，但让"角色到底叫什么"失去单一事实源，§5.2 的三处对齐表会因此多出第四处要盯。
+
+> **一问自查**：`hasRole('ROLE_ADMIN')` 在 7.1.0 会双重前缀吗？今天真正高频的前缀坑是哪一个？（答不上 → 回看结论表：剥离使它等价；真坑是 `hasAuthority('ADMIN')` 对上 `ROLE_ADMIN` 的权限）
+
 
 ## 6. 我们走到了哪
 
@@ -657,6 +786,10 @@ void test08() {
 | **三处对齐** | claims ↔ converter ↔ 表达式，`ROLE_` 前缀必须一致 |
 | **方法级 403 排查四步** | 开启了吗 → `proxyTargetClass` → `ROLE_` → **先打日志看实际权限** |
 | **最危险的失败** | **忘开注解 = 注解变注释**，静默失效，review 和测试都发现不了 |
+| **双层并用的关系** | 路径级先拦（过滤器链）、方法级后拦（AOP）——**AND 关系**，谁拒都拒 |
+| **自调用坑①** | `this.inner()` 不经代理——注解失效不报错；修法：注解上移 / 自注入代理 / 拆类 |
+| **SpEL 注入坑②** | 表达式是代码不是配置——入参拼进文本 = 代码执行；正解：参数走值、逻辑走 Bean |
+| **前缀坑③的 7.x 修订** | `hasRole('ROLE_ADMIN')` 已被前缀剥离救成等价；真坑仍是 `hasAuthority('ADMIN')` |
 
 ### 6.2 合上书自测
 
@@ -668,6 +801,10 @@ void test08() {
 6. `cancel` 方法能不能用 `@PostAuthorize` 检查归属？为什么？（§4.4）
 7. 方法级 403 的排查四步是什么？第 ④ 步为什么要"先打日志"？（§5.3）
 8. 忘了 `@EnableReactiveMethodSecurity` 会发生什么？为什么特别危险？（§5.3）
+9. 路径级和方法级谁先执行？两层是 AND 还是 OR？一层拒绝另一层能救吗？（§1.3）
+10. 为什么 `this.inner()` 会绕过 `@PreAuthorize`？三种修法分别什么时候用？（§2.3）
+11. 把用户输入拼进 `@PreAuthorize` 表达式为什么等于代码执行？正确形态是什么？（§3.4）
+12. `hasRole('ROLE_ADMIN')` 在 7.1.0 的实测行为是什么？今天的真坑是哪个？（§5.4）
 
 ### 6.3 一句话收束
 
@@ -695,7 +832,19 @@ void test08() {
 >
 > **遇到阻塞？→ [教程 08-SpringSecurity工程/03-自定义鉴权：access()与鉴权管理器]**：`access()` 和方法级安全都能做细粒度授权——**区别在于位置**（URL 维度 vs 方法维度）。两篇对照看更清楚。
 
+**本篇下钻地图**（按"卡在哪，去哪查"组织）：
+
+| 卡点 | 去处 |
+|------|------|
+| 路径级规则顺序、宽窄匹配怎么排 | [教程 08-SpringSecurity工程/02-路径授权：谁可以访问什么 §3] |
+| `access()` 自定义鉴权管理器（URL 维度的细粒度） | [教程 08-SpringSecurity工程/03-自定义鉴权：access()与鉴权管理器 §1] |
+| 权限字符串从哪来（claims → converter → authentication 全链路） | [教程 08-SpringSecurity工程/08-安全上下文与自定义认证 §4.5] |
+| token 本身怎么验、密钥怎么管 | [教程 08-SpringSecurity工程/04-凭证：JWT从哪来、怎么验] / [教程 08-SpringSecurity工程/05-密钥治理：轮换、JWKS与IdP] |
+| 非 HTTP 入口（定时任务/消息）的凭证是谁 | [教程 08-SpringSecurity工程/10-Agent场景的四条身份链路] |
+| 被绕过的攻击面与审计 / 配置漏了的排错 | [教程 08-SpringSecurity工程/09-安全审计与攻击面] / [教程 08-SpringSecurity工程/12-测试与排错手册] |
+
 ## 变更史
 
 - **2026-10-04 新建**：`@EnableReactiveMethodSecurity` 三属性、`@PreAuthorize`/`@PostAuthorize`/`@PreFilter`/`@PostFilter` 四注解签名均经本地 jar `javap` 实证。
 - **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 00 篇口径）；§5.3 那个孤立的 `@Test` 并回 `Test08`（改为 `test08`），验证方式由 curl 改为断言式 `@Test`。
+- **2026-10-23 深化（基础正本）**：新增 §1.3 双层并用优先级与覆盖关系（路径级先拦 / 方法级后拦 / AND 关系，互锚 02 篇 §3 规则顺序、03 篇 §4 `access()` 边界）、§2.3 新手第一坑①自调用陷阱（/tmp 单文件实测：`denyAll()` 外部直调被拒、`this` 转手放行、代理类型 `SpringCGLIB$$0` 正常——且 `proxyTargetClass = false` 变体同样绕，证明与代理类型无关；三修法对照表）、§3.4 新手第一坑②SpEL 表达式注入（`SpelExpressionParser` 实测：拼接后解析不报错、`T()` 任意静态方法在 `StandardEvaluationContext` 下可执行（求值出 `user.home` 实值）、`SimpleEvaluationContext` 拒绝 `T()`（EL1005E）对照；求值上下文源码实证 `DefaultMethodSecurityExpressionHandler` 返回 `StandardEvaluationContext`）、§5.4 新手第一坑③版本修订——`hasRole`/`hasAuthority` 7.1.0 实测对照（`hasRole('ROLE_ADMIN')` 因源码 passivity 前缀剥离而放行——老口诀"ROLE_ROLE_ADMIN 永远 403"已过时；真坑仍是 `hasAuthority('ADMIN')`；响应式与 Servlet 共用同一根类经源码实证）、延伸阅读补七行下钻地图。三坑证据均为 /tmp 单文件实验实跑输出（纯 Spring 上下文 7.0.8 + Spring Security 7.1.0 + nimbus 10.9，本地 jar）。

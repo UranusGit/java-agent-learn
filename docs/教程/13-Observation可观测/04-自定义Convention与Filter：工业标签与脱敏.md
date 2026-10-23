@@ -223,4 +223,103 @@ flowchart TD
 4. `shift` 进低基数安全、完整时间戳永远进高基数——判据是什么？（§4.2）
 5. `super.getLowCardinalityKeyValues(context).and(shift())` 保住了什么、追加了什么？推翻式重写会丢掉哪些默认标签？（§4.2 规格表）
 
+## 4.10 架构师深水区 I：低基数红线的可执行判据——一个值到底能不能进标签
+
+> §4.2 用 shift 演示了"3 个可枚举值安全、时间戳是禁区"；本节起是给架构师的深水区增补（§4.10~4.13）——把"可枚举"三个字钉成可执行的检查单，评审 Convention 时照单子走。实证来源标注同 02 关 §2.10 口径（sources = 本地 sources jar，"/tmp 实测" = 本机同版本最小程序复现）。
+
+**进低基数的四问检查单**（四问全过才准进 `getLowCardinalityKeyValues`）：
+
+| # | 检查问 | 不合格的典型 | 不合格时的去处 |
+|---|---|---|---|
+| 1 | 值域**闭合**吗（今天能列出全部取值） | docId/userId/sessionId——运行期才诞生新值 | 高基数 KeyValues（span 属性，随采样留存）或日志 |
+| 2 | 总数有**上界**吗（上界是个位到两位数量级） | "部门+城市"组合爆炸、精确到秒的时间戳 | 取整/分桶后再进（hour→班次就是范例），或只进日志 |
+| 3 | 新值只在**部署期**出现吗 | 用户自建标签、A/B 实验运行期动态开分支 | 实验名做白名单标签，分支 id 进高基数 |
+| 4 | 业务真的要**按它聚合告警**吗 | 只是想"出事时能查到它" | 高基数通道即可，聚合诉求按下表分流 |
+
+**userId/docId 类高基数的标准分流表**（通用判据；检索场景逐项落地见 [教程 13-Observation可观测/09-Advisor与RAG观测：检索质量可观测] §9.11）：
+
+| 你想干的事 | 正确通道 | 为什么不是标签 |
+|---|---|---|
+| 出事时按 docId 查这条 trace | 高基数 KeyValues（span 属性） | span 属性不进指标序列数，按采样留存 |
+| 统计"哪类文档被命中最多" | docId→**文档类型**散列成低基数标签 | 聚合要的是"类"，不是"个" |
+| 单用户成本归因 | userId→**租户/套餐**低基数标签，userId 本体进高基数/日志 | 按租户告警，按用户离线对账 |
+| 审计"谁在什么时候调了什么" | 日志/事件流（03 关事件收集器） | 审计是逐条留痕，不是聚合 |
+
+类比：低基数标签像**工牌**（部门可枚举、全公司就那几个部门，挂在大厅看板按部门统计成立）；高基数像**指纹**（人人不同，适合"确认你是你"，不适合挂告示板上做统计）。数量级账（"一次观测多少钱"的总账在 [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期] §1.11）：序列数 = 各标签取值数**连乘**——个位数标签的组合是几百条序列的安全区；混进一个上万取值的键就是万倍序列，熔断保险丝在 [教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断] §7.5。
+
+> **一问自查**："把 userId 哈希之后再进低基数"行不行？（不行——哈希不降基数，取值个数一个没少，TSDB 负担照旧；哈希解决的是"不可识别"，不解决"基数"。）
+
+## 4.11 架构师深水区 II：脱敏的双向代价——判据表与三层防线
+
+脱敏的失误是**双向**的：**脱过头**（马赛克打太厚——trace 关联不上工单、参数复现不了，排障时间翻倍）与**脱不够**（打太薄——PII 进观测管道）。后者更难补救：观测数据的**留存期长**（trace 常配 30 天以上）、**消费面宽**（APM SaaS、跨团队看板、导出数仓）——泄漏面远大于业务库本身。类比：脱敏像给病历打码——全打码医生没法会诊（脱过头），不打码病历一丢就是隐私事故（脱不够）。
+
+**字段判据表**（Filter 里对每个字段先归档再动手）：
+
+| 字段类别 | 例子 | 处置 |
+|---|---|---|
+| 直接标识符 | 手机号/身份证/邮箱/姓名 | 必脱，观测管道内不留可逆形态 |
+| 关联键（业务 id） | 工单号/会话 id/订单号 | 保留或带盐哈希——**排障的生命线**，全脱就是"脱过头"事故 |
+| 敏感非标识 | 薪资/工艺配方/金额 | 按合规分级；多进高基数属性并收紧采样与查看权限 |
+| 自由文本 | prompt/completion/工具参数 | 默认不进管道；开了内容开关必须过 Filter 白名单 |
+
+**源头开关**（层 0 的现状——sources 实证默认值，键名总表在 [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]）：
+
+| 开关 | 默认 | 开了意味着 |
+|---|---|---|
+| `spring.ai.chat.observations.log-prompt` / `log-completion` | false（ChatObservationProperties sources 实证） | 完整 prompt/completion 进观测——必须配 Filter 白名单 |
+| `spring.ai.tools.observations.include-content` | false（ToolCallingProperties sources 实证） | 工具参数+结果进观测高基数属性；Spring AI 在 jar 常量池里留了官方警告原话："...with the risk of exposing sensitive or private information. Please, be careful!" |
+
+注意开关的**管辖边界**（sources 实证）：开关管的是官方"注入组件"（内置 `ToolCallingContentObservationFilter` 只负责把内容**注入**高基数标签、不负责脱敏）写不写观测输出；但 Context 字段本身在工具执行后就有值——`DefaultToolCallingManager` 恒调 `setToolCallResult(...)`（sources），自定义 Handler 直接读 `getToolCallResult()` 就**绕过了开关**。这正是层 1 必须存在的原因：Filter 改写 `setToolCallResult` 一次，直接读字段的 Handler 也拿到脱敏后值（§4.3 的正道）。
+
+**三层防线表**：
+
+| 层 | 位置 | 拦什么 | 本仓落点 |
+|---|---|---|---|
+| 层 0 源头不生成 | 埋点开关（默认 false） | 根本不产生内容数据 | 上表配置键 |
+| 层 1 观测层脱敏 | Filter（stop 前） | 管道内**所有**消费方看到的就是脱敏后 | 本关 §4.3（Jackson 按字段白名单重建） |
+| 层 2 采集端脱敏 | 导出链路（如 OTel Collector 的属性处理器） | 兜住你控制不了的第三方埋点、层 1 漏网、跨服务传出去的数据 | 概念口径，按 [OpenTelemetry 官方文档](https://opentelemetry.io/docs/concepts/signals/traces/)，需引入该组件后再实证 |
+
+判据一句话：**按字段名脱（结构化白名单），禁止按值形状盲扫（正则全文替换）**——盲扫正是下面事故②的根。类比：三层防线像饮用水保障——水源地保护（源头不产污水）→ 净水器（Filter）→ 水厂末端检测（采集端）；只装末端检测，前面漏进管道的全都要靠事后追回。
+
+> **一问自查**：`log-prompt=false` 时还需要层 1 脱敏吗？（要——层 0 只管官方注入组件这几个键；你自己的工具返回值、第三方埋点带的字段不经这些开关，层 1 是管道内唯一收口点。）
+
+## 4.12 架构师深水区 III：生产事故反查三例——写码纪律视角
+
+（承接 [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期] §1.10 的反查风格；与 07 关的分工——那边讲"熔断怎么兜"，本节讲"码怎么写才不出事"。每例按症状→根因→第一动作→防复发。）
+
+**事故① 标签基数爆炸，TSDB 被打爆**
+
+- **症状**：Prometheus 内存爬坡、查询越来越慢直至超时；TSDB 状态接口的 cardinality 排行里自家某指标的 series 数（时间序列条数）曲线陡增（概念口径，[Prometheus TSDB Stats](https://prometheus.io/docs/prometheus/latest/querying/api/#tsdb-stats)）；最重时 OOM 重启循环。
+- **根因**：自定义 Convention 把 docId/sessionId/orderId 放进了 `getLowCardinalityKeyValues`——每来一个新 id = 新增一条时间序列，序列数按取值数连乘（§4.10 数量级账）。写码纪律失守在先，07 关 §7.5 的 MeterFilter 熔断是后置保险丝。
+- **第一动作**：先止血——按 07 关 §7.5 把该指标 deny 或限到安全水位；再断根——从 Convention 低基数通道摘除该键，按 §4.10 分流表迁去高基数/日志；已写入 TSDB 的存量序列等保留期滚动或运维主动清理（概念口径，同上链接）。
+- **防复发**：标签进 code review checklist（§4.10 四问）；预发压测看"新增序列数/请求量"曲线——线性挂钩即红灯。
+
+**事故② 脱敏规则误伤正常标签**
+
+- **症状**：排障时发现 trace 里工单号/订单号全变成 `***`；事件流对不上业务系统，客户报障定位不到具体订单——**观测还在跑，但已经没法用**。
+- **根因**：正则按**值形状**盲扫（如"连续 11 位数字当手机号"）——工单号恰好也是 11 位数字；或 Filter 对所有 KeyValues 无差别跑正则，把高基数属性里的关联键一并改写。结构缺陷：规则只有"形状黑名单"，没有"字段白名单"。
+- **第一动作**：拿一条已知正常的观测做脱敏前后 diff，锁定误伤字段集合；把规则改写成按字段名（非 JSON 纯值按 key 判名，嵌套 JSON 走 §4.3 决策 3 的 Jackson 白名单重建）。
+- **防复发**：脱敏规则配回归测试（[教程 13-Observation可观测/10-观测测试与跨服务传播：TestObservationRegistry与trace透传] §10.1-10.2：正常样本断言不变、敏感样本断言已脱）——**误伤与漏脱是同一张测试的两面**；关联键去留过 §4.11 判据表评审。
+
+**事故③ Convention 写了没生效（三条静默路径）**
+
+- **症状**：自定义标签从不出现在输出里，span 名也没变——**无任何报错**。Convention 是"被咨询"角色，没被咨询就安静跳过。
+- **根因三选一**（全部实证）：① **接口类型不对**——只 `implements ObservationConvention<ChatModelObservationContext>` 而没实现领域接口：Spring AI 装配按 `ObjectProvider<ChatModelObservationConvention>`（chat）/ `ObjectProvider<ToolCallingObservationConvention>`（tool）取 Bean（spring-ai 2.0.0 javap 实证两处参数类型），类型不符 = 取不到 = 默认 Convention 继续上岗；② **注册通道走错**——把 Convention 挂到 `registry.observationConfig().observationConvention(...)` 全局通道：Spring AI 埋点走 `ObservationDocumentation.observation(显式Convention, 默认Convention, ...)` 重载（OpenAiChatModel/DefaultToolCallingManager sources 实证），而 micrometer 的 `createNotStarted` 在显式 Convention **非空时根本不查注册表**（sources 实证）——全局通道对 Spring AI 观测是死通道，只对框架无关的自建观测有效；③ **观测类型不对**——给 chat 写的 Convention 想顺带管 tool：`ChatModelObservationConvention.supportsContext` 默认实现是 `instanceof ChatModelObservationContext`（sources 实证），tool 观测静默不认；两类观测各持各的 Convention 字段（`DefaultToolCallingManager` 内部自持 `DEFAULT_OBSERVATION_CONVENTION`，sources 实证）。
+- **第一动作**：在自定义 Convention 构造器打一行启动日志——**没打印 = Bean 没被选中（①②），打印了 = 类型/通道问题（③）**；再跑 §4.6 用例表对照验证。
+- **防复发**：领域接口 + `@Primary`（§4.2）+ 构造器日志三件套；标签变更在预发跑一遍 §4.6 再放量。
+
+> **一问自查**：事故③根因②里，"全局通道"什么时候才真的有用？（框架无关的自建观测走 `createNotStarted(名, context, registry)` 时——注册表全局 Convention 才会被咨询；Spring AI 埋点走显式 Convention，不经过这条路。）
+
+## 4.13 架构师深水区 IV：分工地图——本篇边界外的事
+
+| 要深挖 | 去哪 | 分工声明（本篇不抢） |
+|---|---|---|
+| Handler 完整实现（事件收集器/自造领域 Context） | [教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流] | 本篇定"标签与内容的格式职责"；消费端实现在 03 |
+| 指标出口/SLO/基数**熔断机制** | [教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断] §7.5 | 事故①的止血工具在 07；本篇管写码纪律（不出事），07 管出事后的兜底 |
+| 检索观测的属性分流（chunk 往哪放） | [教程 13-Observation可观测/09-Advisor与RAG观测：检索质量可观测] §9.11 | 同一判据的检索场景实例；本篇给通用判据表 |
+| 全组件反查/观测量化账/采样决策 | [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期] §1.10-1.13 | 通用手法正本；本篇是 Convention/Filter 专属纪律 |
+| 观测代码的测试（脱敏回归/标签断言） | [教程 13-Observation可观测/10-观测测试与跨服务传播：TestObservationRegistry与trace透传] §10.1-10.2 | 事故②防复发的载体正本 |
+
+总判据一句话：**Convention 决定"数据长什么样"（标签纪律），Filter 决定"谁能看见什么"（脱敏纪律）——两者都是写码时的一次决策；事后治理（07 关）只是保险丝，别拿保险丝当代码评审。**
+
 **下一篇**：[教程 13-Observation可观测/05-前端展示：SSE推送观测时间线]——把合规的事件流实时推给前端页面。

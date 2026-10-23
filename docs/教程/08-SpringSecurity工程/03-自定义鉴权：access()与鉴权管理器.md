@@ -864,6 +864,130 @@ Mono.deferContextual(ctx -> {
 
 > **一问自查**：为什么"在授权管理器里 `contextWrite` 一个值，让后面的 controller 读到"做不到？那"把信息传给下游"的正确落点在哪？（答不上 → 回看 §4.5：`chain.filter` 是 `verify` 的**兄弟分支**不是上游，Context 传不到；落点是自定义 `WebFilter`）
 
+### 4.6 深水：鉴权管理器的异常语义——三种"失败"，三个下场
+
+§4.3 讲了外部依赖挂掉时 `onErrorReturn(new AuthorizationDecision(false))` 的 fail-closed。但"管理器里出事"不止一种形态——**三类失败，HTTP 层给三个完全不同的下场**。先给实测（/tmp 真实 HTTP，三个路径分别挂"正常判不通过 / 抛一般异常 / 抛 `AuthorizationServiceException`"的管理器，同一账号与匿名各打一遍）：
+
+| 实验 | 管理器行为 | zhangsan（已认证） | 匿名 |
+|------|-----------|------------------|------|
+| `/ok/denied/ping` | 返回 `AuthorizationDecision(false)` | **403** `Access Denied` | 401 |
+| `/fail/npe/ping` | `Mono.error(new IllegalStateException("policy service down"))` | **500**（Boot 错误体） | **500** |
+| `/fail/svc/ping` | `Mono.error(new AuthorizationServiceException("authz store unreachable"))` | **403** `Access Denied` | **401** |
+
+中间一行 500 的响应体原文（WebFlux 默认错误体）：
+
+```text
+{"timestamp":"2026-10-23T00:46:29.241Z","path":"/fail/npe/ping","status":500,
+ "error":"Internal Server Error","requestId":"3f40847b-3"}
+```
+
+**为什么是这三个下场？** 分流点在 `ExceptionTranslationWebFilter`（源码实证，spring-security-web-7.1.0）——它**只接一种异常**：
+
+```java
+return chain.filter(exchange)
+    .onErrorResume(AccessDeniedException.class, (denied) -> ...);   // 其余错误信号一律放行 → 500
+```
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    M["管理器 authorize(...)"] --> W{"出的是什么？"}
+    W -->|"denied 决策<br/>（verify 默认实现转成<br/>AccessDeniedException）"| E["ExceptionTranslationWebFilter<br/>接住"]
+    W -->|"AuthorizationServiceException<br/>（javap 实证：extends<br/>AccessDeniedException）"| E
+    W -->|"其他异常 / 错误信号"| N["无人接 → WebFlux 默认错误处理"]
+    E --> Q{"已认证？"}
+    Q -->|"是"| F403["403"]
+    Q -->|"否（含匿名）"| F401["401"]
+    N --> F500["500"]
+    style F403 fill:#ffe0b2
+    style F401 fill:#ffcdd2
+    style F500 fill:#ffcdd2
+```
+
+**两个结论必须钉死**：
+
+**① 一般异常（NPE、`IllegalStateException`…）→ 500——鉴权 bug 伪装成系统故障。** 排障的人顺着 500 去查"服务是不是挂了"，实际根因是管理器里一行代码的错。**类比：403 是"判决：不许进"，500 是"法庭停电"——对访客都是进不去，对维修工是完全不同的两张工单。**
+
+**② `AuthorizationServiceException` → 403/401——系统故障伪装成"没权限"。** 它的语义是"**授权系统本身没法完成判断**"（`javap` 实证：`org.springframework.security.access.AuthorizationServiceException extends AccessDeniedException`，构造器 `(String)` / `(String, Throwable)`）——但在 7.1.0 的 reactive 链上，它作为 `AccessDeniedException` 的**子类**被 `onErrorResume` 一并接住，照常分流成 403/401。**它是给你自己 catch / 记日志用的语义标记，不是"自动变 500"的开关。** 想要哪个下场都得自己动手：要 fail-closed 拒绝就 `onErrorReturn(false)`（§4.3）；要诚实的 500 就让它继续抛（别在管理器里吞）。
+
+**顺带一个实测发现**：**匿名请求也会进管理器**——`/fail/npe/ping` 匿名打也是 500（错误发生在身份判定之前）。这给 §1.4 的"先判身份再细查"补了个证据：**未认证短路是省掉昂贵 IO 的第一道闸**——顺序反了，连没登录的流量都在打你的下游。
+
+**与 04 篇的分工**：认证阶段的失败统一 401（token 过期/签名错，失败链见 [04 篇 §4.6](04-凭证：JWT从哪来、怎么验.md)）；本节是**授权阶段**的异常语义：403 = 判决，500 = 系统故障。**监控告警按这个口径分诊**：403 走"权限/规则配置"排查（[12 篇 §2.2](12-测试与排错手册.md)），500 走"依赖/代码"排查（12 篇 §2.4 的症状表）——两种失败混进一个告警里，排障方向就乱了。
+
+> **一问自查**：管理器里抛 `AuthorizationServiceException`，已认证用户收到 403 还是 500？为什么？（答不上 → 回看本节结论②：它 extends `AccessDeniedException`，被 `ExceptionTranslationWebFilter` 一并接住——7.1.0 reactive 链上是 403）
+
+### 4.7 深水：每请求一次鉴权查询的放大账
+
+自定义管理器最常见的真实形态是"查一次库 / 查一次 Redis / 调一次远程策略服务"。**这笔账要先算再写**——因为授权环节在**每个请求**的必经之路上。
+
+**先给实测**：一个只在 `authorize` 里自增计数器的管理器，5 次请求前后的读数：
+
+```text
+发起前                    invocations=0
+5 次 GET /count/ping 之后  invocations=5    ← 5 次请求，5 次进入管理器，默认零缓存
+```
+
+**放大效应**（白话：一个入口请求，逼出下游 N 倍的工作量）：
+
+| 账目 | 算法 |
+|------|------|
+| 管理器调用次数 | 入口 QPS × 每请求命中的管理器数（组合器里每个子判断各算一次；短路能省的见 §3.1） |
+| 下游查询量 | 管理器调用次数 × 每次判断的查询数（查库 + 查租户 + 查策略 = 3 倍） |
+| 容量预算 | 按**峰值** QPS × 放大系数 × 超时余量预算，不按平均值 |
+
+**类比：每次过马路都打电话问交警**——车流量有多大，交警接线台的话务量就有多大，而且必须按早高峰预算。所以**缓存几乎是必然的**——但缓存判据和失效联动才是深水区（§4.4 的表管"缓存什么"，这里管"怎么失效"）：
+
+1. **TTL 公式**：**撤权生效上界 ≈ 缓存 TTL + 失效传播时间**。合规被问"回收一个权限多久生效"，答案就是这个式子——答不出来，说明缓存策略没想清（§4.4 的判据："这个数据变了之后，多久不变才安全？"）。
+2. **事件失效不能完全替代 TTL**：授权变更时发事件删缓存很漂亮，但**事件会丢**（发布方重启、订阅方掉线）——丢了，缓存就永远是旧值。**TTL 是兜底时钟**：事件失效 + TTL 上限，两个都要有。
+3. **负缓存陷阱**（把"拒绝"也缓存——下游很贵时很诱人）：用户补了授权，仍被拒，工单标题通常是"权限加了还是 403"。**负缓存的 TTL 要单独收紧。**
+4. **缓存键必须含全部判定维度**（身份 + 租户 + 资源类型）——少一维就是串号，**串号 = 越权**（[06 篇 §3.5](06-多租户隔离：tenantId与fail-closed.md) 的 fail-closed 同款纪律）。
+
+> **一问自查**：安全被问"撤掉某人的 ADMIN 后多久生效"，你的缓存方案怎么回答？（答不上 → 回看本节第 1 条：TTL + 失效传播时间——答不出就先补失效策略，再上线缓存）
+
+### 4.8 深水：生产事故反查 ×3——症状 → 根因 → 第一动作
+
+三起高发事故，每起三段：症状（你最先看到什么）→ 根因 → 第一动作（今晚就做什么）。
+
+**事故一：鉴权 bug 伪装成系统故障**
+
+- **症状**：5xx 告警大面积触发，"服务是不是挂了"；但业务代码最近没动过、数据库健康——**500 全集中在几个带 `access()` 规则的路径上**。
+- **实测回指**：§4.6 中间一行——管理器里的一般异常**没人接**（`ExceptionTranslationWebFilter` 只接 `AccessDeniedException`），直接落成 WebFlux 默认 500。
+- **根因**：管理器依赖的下游（策略服务 / Redis / 配置中心）超时或返回了意外形态，异常类型不是 `AccessDeniedException`——**鉴权问题穿了系统故障的衣服**。
+- **第一动作**：按 requestId 捞堆栈定位管理器 → 二选一修法：外部依赖失败要**拒绝**就 `onErrorReturn(false)`（§4.3，fail-closed）；确实要让运维看见"系统故障"就让它继续抛 500——**唯独不许混**：别把"没权限"误报成 500，也别把"下游挂了"静默成 403。监控上给 5xx 按 path 聚合——集中在授权路径的 500，优先怀疑鉴权依赖。
+
+**事故二：deny-by-default 漏网——新端点忘配规则**
+
+- **症状**（两种形态，取决于兜底写了什么）：渗透测试报告"某新端点低权账号可访问"；或者反过来，前端 403 工单暴增——"新接口谁都打不开"。
+- **根因**：规则表是**白名单**心智模型，新端点默认不在名单里；"不在名单"被翻译成什么，**完全由兜底那一行决定**：
+
+| 兜底 | 新端点忘配规则的实际形态（实测依据） | 事故类型 |
+|------|-----------------------------------|---------|
+| `denyAll()` | 403，谁都进不去 | **可用性**事故——上线即发现 |
+| `authenticated()` | 静默对**全部登录用户**开放 | **安全**事故——静默 |
+| 不写兜底（reactive） | 401/403（[02 篇 §3.5 坑①](02-路径授权：谁可以访问什么.md)：内置拒绝） | 可用性事故，但语义靠框架"碰巧" |
+| `permitAll()` | 静默对**全互联网**开放 | 安全事故——最重 |
+
+- **第一动作**：兜底显式写 `denyAll()` 或 `authenticated()`（02 篇 §2.3 对照表）并立一条团队纪律：**规则先于端点合入**；上线冒烟带越权矩阵（[12 篇 §3.2](12-测试与排错手册.md) 的写法、09 篇 §2.8 面②的双账号互探）——"忘配规则"只能靠测试兜住，靠不了自觉。
+
+**事故三：方法级与路径级双层规则互相打架**
+
+- **症状**：开发者拿着 403 截图来问"这个接口明明 `permitAll` 了，为什么 zhangsan 进不去"；或者更隐蔽——**admin 被自己的方法注解挡在门外**，而路径规则明明写着他能进。
+- **实测**（路径级规则 + `@PreAuthorize` 双层并存，`@EnableReactiveMethodSecurity` 开启，`javap` 实证存在于 config jar；boss = 只有 ROLE_ADMIN）：
+
+```text
+GET /dual/path-permit/ping   路径 permitAll + 方法 @PreAuthorize("hasRole('ADMIN')")
+   zhangsan -> 403   ← "permitAll 了怎么还 403"：方法层拒的
+   boss     -> 200
+GET /dual/path-admin/ping    路径 hasRole('ADMIN') + 方法 @PreAuthorize("hasRole('USER')")
+   boss     -> 403   ← 路径层放行的"ADMIN"，被方法层的 USER 要求否决！
+   admin    -> 200   （admin 同时有 ROLE_USER+ROLE_ADMIN——两道门都过才放行）
+```
+
+- **根因**：双层规则是 **AND 语义**——两道门都要过，**取更严者，永不放宽**。"谁宽听谁"是直觉，不是事实。更刁的形态是第三行：路径层要 ADMIN、方法层要 USER，**两个条件各自合理，交集却可能为空**（只授 ADMIN 的人永远进不去）——这类"规则各自都对、合起来没人能用"的故障，单看任何一层都正常，只有逐端点盘双层矩阵才现形。
+- **第一动作**：列出双层矩阵（端点 × 路径规则 × 方法注解），逐行问"两道门的交集是谁"；判据一句话——**双层取严，想放宽必须两层同改**。路径级管不到方法内部，所以第二层不是冗余——分工判据见 [07 篇 §1.2](07-方法级安全：@PreAuthorize与表达式.md)。
+
+> **一问自查**：三起事故的共同点是什么？（答不上 → 回看三段根因：**都是"每个组件按自己写的规则正确工作，组合起来的行为没人验证"**——异常分流、兜底语义、双层叠加，全是组合规则）
+
 
 ## 5. 我们走到了哪
 
@@ -889,6 +1013,10 @@ Mono.deferContextual(ctx -> {
 | **`ThreadLocal` 不可用** | 跨线程丢 + 同线程**串号**（串号 = 越权），改用 Reactor Context | §4.5 |
 | **Context 有传播方向** | 授权管理器里的 `contextWrite` **传不到** `chain.filter`（两者是兄弟分支） | §4.5 |
 | **filter 里也不能用 `ThreadLocal`** | 不切线程时"看着能用"，一有调度切换就丢；跨线程一律用 Reactor Context | §4.5 |
+| **异常三岔** | denied 决策→403/401；一般异常→**500**；`AuthorizationServiceException`→**403/401 伪装** | §4.6 实测表 |
+| **匿名也进管理器** | 未认证请求同样触发 `authorize`——先判身份是省 IO 的第一闸 | §4.6 |
+| **放大账与 TTL 公式** | 撤权生效上界 ≈ 缓存 TTL + 失效传播时间；事件失效 + TTL 兜底缺一不可 | §4.7 |
+| **双层规则 = AND** | 两道门都要过，取更严者永不放宽；交集可能为空 | §4.8 事故三 |
 
 ### 5.2 合上书自测
 
@@ -901,6 +1029,9 @@ Mono.deferContextual(ctx -> {
 7. 为什么"这个订单属不属于当前用户"这种判断不该写在 `access()` 里？（§4.2）
 8. 认证管理器和授权管理器各回答什么问题？token 过期时，授权管理器会被调用吗？（§4.1）
 9. 在授权管理器里用 `ThreadLocal` 存解析结果，后面的业务代码读得到吗？换成 Reactor Context 呢？（§4.5）
+10. 管理器抛 `AuthorizationServiceException` 和抛 `IllegalStateException`，已认证用户分别收到什么？哪个是"伪装"？（§4.6）
+11. "撤权后多久生效"这个问题，缓存方案靠什么回答？为什么事件失效不能完全替代 TTL？（§4.7）
+12. 路径层 `hasRole('ADMIN')` + 方法层 `hasRole('USER')`，一个只有 ADMIN 的用户能进去吗？这叫什么语义？（§4.8 事故三）
 
 ### 5.3 一句话收束
 
@@ -934,3 +1065,4 @@ Mono.deferContextual(ctx -> {
 - **2026-10-04 修订**：代码组织改为 `src/main/java/test/test26/` + `src/test/java/test/test26/test/` 形态（对齐 00 篇口径）；§3.2 原本拆成"形态 A 测试类"与"形态 B 测试类"两处，现已合并进同一个 `Test04`（`test04`–`test07`）；§2.4 与 §3.2 的验证方式由 curl 改为跑 `@Test` 看控制台。
 - **2026-10-04 修订（二）**：§4 开头新增 §4.1「两个 manager 的分工」——原 §4.1/§4.2/§4.3 顺移为 §4.2/§4.3/§4.4，篇内引用（知识点清单、自测第 5/7 题）与 06 / 07 / 10 篇中指向本篇 §4.x 的三处引用同步改号。起因：读者读到 §4「`access()` 不该做什么」容易顺势推出"manager 只负责校验 token"，而实测反了——授权管理器 `authorize(...)` 的入参是 `Mono<Authentication>`（已认证身份），token 过期属**认证阶段**失败，其失败链（`JwtTimestampValidator` 返回 failure → `NimbusReactiveJwtDecoder.validateJwt` 抛 `JwtValidationException` → `JwtReactiveAuthenticationManager.onError` 转 `InvalidBearerTokenException` → `AuthenticationWebFilter.onErrorResume` 走 401 并终止链）**全程在授权环节之前**，`authorize()` 一行都不会执行。
 - **2026-10-04 修订（三）**：新增 §4.5「不该用 ThreadLocal——以及在管理器里"把信息交出去"的正确姿势」。四组实测（`reactor-core-3.8.6`）沉淀：① `ThreadLocal` 跨线程即空、同线程复用即串号（**串号 = 越权**）；② 过滤器里 `contextWrite` 能传给后续链；③ **授权管理器里的 `contextWrite` 传不到 `chain.filter`**——因为 `AuthorizationWebFilter` 里两者是 `switchIfEmpty` 的**兄弟分支**（源码实证），不在同一条上游链上；④ "传递"的正确落点是自定义 `WebFilter`，"记录"则直接打结构化日志。§4.1 补指引，知识点清单与自测同步。**追加**：补"换到 filter 里用 `ThreadLocal` 同样不行"的三组对照实测——**不切线程时 `ThreadLocal` 碰巧读得到**（最容易骗过测试的一种），一旦下游有调度切换即丢，而同样链路上 Reactor Context 跨线程仍是原值。**再追加**：§4.5 补一句"Context 只能'在链上'读"——static 门面在 WebFlux 里存在，但返回值必须是 `Mono` 而非值，完整依据指向 [08 篇 §3.3](08-安全上下文与自定义认证.md)。
+- **2026-10-23 深化**：新增 §4.6「鉴权管理器的异常语义」（三岔实测：denied 决策→403/401、一般异常→**500 无人接**、`AuthorizationServiceException`→**403/401 伪装**——`ExceptionTranslationWebFilter.onErrorResume(AccessDeniedException.class)` 只接一类、`AuthorizationServiceException extends AccessDeniedException` 均经 7.1.0 jar 源码/javap 实证；"匿名请求也进管理器"的实测为 §1.4 判断顺序补证）、§4.7「每请求一次鉴权查询的放大账」（计数实测 5 请求 5 次进入 + TTL 公式与失效联动陷阱四条）、§4.8「生产事故反查 ×3」（鉴权 bug 伪装 500 / deny-by-default 漏网四形态对照 / 双层规则 AND 语义——双层实测含"路径放行的 ADMIN 被方法层 USER 否决"，`@EnableReactiveMethodSecurity` javap 实证）；§5.1/§5.2 补对应条目；与 04 篇 §4.6（认证失败统一 401 的分工）、07 篇 §1.2（方法级分工）、12 篇 §2.2/§2.4/§3.2（症状表与越权冒烟）、02 篇 §3.5 坑①（内置拒绝）、06 篇 §3.5（fail-closed 串号纪律）互锚。技术层零回退，原有结构与代码块未动。

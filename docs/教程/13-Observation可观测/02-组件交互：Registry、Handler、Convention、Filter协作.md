@@ -237,4 +237,75 @@ public class ToolCountHandler {
 4. `management.observations.key-values` 与 `management.observations.enable` 各管什么？哪个是"加标签"、哪个是"掐观测"？（§2.3）
 5. 脱敏为什么必须放 Filter 而不能放 Handler？用时序回答。（§2.2）
 
+## 2.10 新手第一坑：三个"代码看着对、行为不按直觉走"的语义
+
+> 从本节起是给架构师的深水区增补（§2.10~2.12）——前九节是通关主线，§2.9 自测达标即可进下一关。三坑每条结论都标了实证来源："sources" = 本地 micrometer-observation 1.17.0 的 sources jar；"/tmp 实测" = 本机 JDK 21 + 同版本 jar 的最小程序复现（classpath 只需 micrometer-observation + micrometer-commons 两个 jar）。
+
+**坑① Handler 挂晚了：名单在"创建那一刻"就快照定型。** 现象是 Handler 代码没毛病、`@Bean` 也生效了，某些观测却一次回调都收不到——连 onStop 都没有。机制（sources 实证）：`SimpleObservation` 在**构造器**里就把"本观测的 Handler 名单"从 Registry 抄成一份**快照**（snapshot：那一刻拍下的名单，此后 Registry 再进新 Handler 与它无关）——`getHandlersFromConfig` 只在创建时执行一次。/tmp 实测：`createNotStarted` 之后、`start` 之前才注册的 Handler，start+stop 走完**回调 0 次**；创建前注册的对照组，两次回调都在。类比：点名册在**开工那一刻打印**——名单印完才入职的人，这一单赶不上，下一单（下一个新观测创建）才有他。高发形态不在请求期（Boot 的 `@Bean` 在容器启动期就挂好了），而在**顺序敏感的代码里**：测试先 `observe` 再 `observationHandler`、`@Lazy`/条件装配让 Handler 迟到、启动期埋点（ApplicationRunner 里的观测早于 Handler Bean 初始化）。连带纪律：快照那一刻的 Context **还没 start**——类型已定（领域 Context 在 builder 里就建好了），但 Convention 的标签要等 `start()` 才注入（sources）。所以 `supportsContext` **只能按类型认领**；按标签认领会全部落空。
+
+**坑② 同名标签互相覆盖：一张 Map、谁后写谁说了算，外加一次"出厂重放"。** 标签存储是 `ConcurrentHashMap<String, KeyValue>`（sources：`Observation.Context` 内部以标签名为 key）——同名标签直接覆盖，不报错、不并存。写入时间线（sources 逐行核对 + /tmp 实测）：
+
+| 阶段 | 谁在写 | 同名冲突结果 |
+|---|---|---|
+| 创建之后、start 之前 | 业务代码 `lowCardinalityKeyValue(...)` | 首写 |
+| `start()` | Convention 低/高基数标签 | **覆盖业务同名值** |
+| onStart | Handler（注册正序） | 可以再覆盖 |
+| `stop()` 开头 | Convention **重放**一遍 | **把 Handler onStart 的改动盖回去** |
+| `stop()` 中段 | Filter 链（注册正序） | 可以再覆盖 |
+| `stop()` 末段 | onStop（注册**逆序**） | 只读终值 |
+
+两个反直觉点：① Handler 在 onStart 改了 Convention 的同名标签，onStop 时读到的是**旧值**——不是谁偷改，是 `stop()` 出厂前**按模板重放一遍 Convention**（sources：stop() 开头重复执行标签注入与语境名覆盖）；② 标签永不重复（/tmp 实测同名 key 恒为 1 个），覆盖**静默发生**——排查只能靠读源码/做实验，异常不会帮你。工程结论：想改标签走 Convention 覆写（04 关姿势）；Handler 对标签**只读不写**——写了会在 stop() 被重放盖掉，白改还留一个排查坑。
+
+**坑③ Filter 不是"进出双向闸"：单程、正序、只跑一次。** 按 Servlet Filter 的直觉（进去 A→B、出来 B→A 各跑一次）排序会全错。机制（sources + /tmp 实测）：Filter 只在 `stop()` 中段跑**一次**，顺序 = **注册顺序**（F1 → F2）；Handler 才是**栈式**（stack：先进后出）——onStart 注册正序、onStop 注册逆序（sources 注释原话：1,2,3 开、3,2,1 关）。/tmp 实测完整顺序：`[hnd:start] [F1] [F2] [hnd:stop]`。类比：Handler 像电梯——进楼 A 先上、下楼 A 最后出；Filter 像机场安检的串行工位——行李从第一台 X 光机走到最后一台，**只走一遍**。还有一个隐藏语义（/tmp 实测）：Filter 可以返回**新的 Context 实例**——此时 onStop 收到的是新实例，但 `observation.getContext()` 返回的仍是**旧实例**（两条读取路径从此看到不同对象）。所以 Filter 正道 = **原地改 + 返回同一实例**（04 关 `toolAuditFilter` 的写法）；换新实例只用于整体替换载荷。
+
+> **一问自查**：Handler 在 onStart 把 Convention 提供的某个标签改成了自己想要的样子，onStop 时还能读到改后的值吗？（不能——`stop()` 开头 Convention 重放会盖回去，坑②时间线；想改标签请去 Convention。）
+
+## 2.11 深水：一次观测的四组件全链时序与异常矩阵
+
+先看谁先谁后——四个扩展点在同一观测上的完整时序（sources + /tmp 实测合成）：
+
+```mermaid
+sequenceDiagram
+    participant B as 业务代码/框架埋点
+    participant O as Observation
+    participant CV as Convention(唯一获选)
+    participant F as Filter链(注册正序)
+    participant H as Handler栈(名单快照)
+
+    B->>O: createNotStarted(名, registry)
+    Note over O,H: 创建期定型：supportsContext 快照 Handler 名单<br/>Convention 按注册序取第一个支持的
+    O->>CV: start()：低/高基数标签注入（覆盖业务同名）
+    O->>H: onStart（注册正序）
+    O->>O: openScope 入栈（业务逻辑在 scope 内执行）
+    Note over O: 业务异常时先 error() 再 stop（onError 先于 onStop，01 关）
+    O->>CV: stop()：Convention 标签重放 + 语境名覆盖
+    O->>F: map() × N（注册正序，全程仅此一次）
+    O->>H: onStop（注册逆序，拿到 Filter 加工后的终值）
+```
+
+再看异常矩阵——每个环节出事时，裸 Registry（`ObservationRegistry.create()` 的原生实现，Boot 装配的 Registry 用的也是同一套 SimpleObservation 机制）的真实行为：
+
+| 出事环节 | 裸 Registry 行为（1.17.0 sources + /tmp 实测） | 波及面 |
+|---|---|---|
+| supportsContext 抛 | 创建期直接**上抛**（异常原样传给调用方），观测根本没出生 | 业务拿到异常 |
+| Convention 取名/取标签抛 | start()/stop() 直接上抛 | 业务炸 |
+| Handler.onStart 抛 | 上抛 start()；**排他**——排在后面的 Handler 本次 onStart 全部不再执行（实测：h1 抛，h2 的 onStart 0 次） | 业务炸 + 其他 Handler 缺回调 |
+| Handler.onStop 抛 | 上抛 stop()；逆序中先跑的（**后注册的**）抛出后，其余 Handler 的 onStop 不再执行（实测） | 同上，指标与 trace 双丢 |
+| Handler.onError 抛 | error() 调用处上抛（与其他回调同一套 notify 实现，零 catch——sources） | 业务本就异常，雪上加霜 |
+| Filter.map 抛 | stop() 中段上抛；**后面所有 Filter 与全体 onStop 不再执行**——span 不闭合，这条 trace/指标整条丢 | 全链最重 |
+| 业务自身异常 | 与观测无关：error() 先行，onStop 照常走完（01 关生命周期） | 无 |
+
+一句话总结：**1.17.0 的裸 Registry 对回调异常零兜底**——notify 系列方法没有一处 try-catch（sources），实测异常直接打到业务代码。"观测永远不伤业务"不是框架送的承诺，是**你自己 try-catch 兑现的纪律**：Handler/Filter 体内自吞异常 + 错误计数日志，让观测故障只降级为"少一条观测"，而不是把请求打挂。顺带校准一个流传说法：有的资料讲"Registry 会吞 Handler 异常、观测 bug 静默失效"——裸 1.17.0 实测口径相反（当场打挂请求）。无论按哪种口径，10 关"观测代码必须配测试"的结论都成立 → [教程 13-Observation可观测/10-观测测试与跨服务传播：TestObservationRegistry与trace透传 §10.1]；本篇补的是：**自吞异常这层保险要自己写**。
+
+> **一问自查**：为什么"Filter 里抛异常"比"Handler 里抛异常"后果更重？（Filter 卡在 stop() 中段——它一抛，onStop 整体不执行，span 不闭合，这条观测的指标与 trace 全丢；Handler 抛只丢自己之后的回调。）
+
+## 2.12 分工地图：本篇与 01/03/04/07 各管一段
+
+| 要深挖 | 正本 | 分工边界 |
+|---|---|---|
+| 生命周期细节（start/error/stop、scope、孤儿 span、采样决策） | [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期] §1.4/§1.10-1.13 | 01 管"一次观测的一生"；本篇管四组件**在协作时的语义**（快照/重放/顺序/异常） |
+| Handler 完整实战（事件收集器、自造领域 Context） | [教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流] | 03 给成品代码；本篇给"Handler 什么时候收不到回调、怎么不被覆盖"的机制 |
+| Convention/Filter 完整实战与选型决策地图 | [教程 13-Observation可观测/04-自定义Convention与Filter：工业标签与脱敏] | 04 给成品与选型；本篇给底层的覆盖/重放/顺序语义 |
+| 指标出口、SLO、基数熔断机制 | [教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断] §7.5 | 本篇异常矩阵管"怎么不把请求打挂"；治理机制正本在 07 |
+
 **下一篇**：[教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流]——正式把各阶段输出收集成结构化事件流。
