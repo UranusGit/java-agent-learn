@@ -206,3 +206,108 @@ Agent 系统的状态后端（会话、配额、事件留底、缓存）几乎�
 1. starter 自动装配给了哪几个核心 Bean？自己再 new 一个 `ReactiveRedisTemplate` 会发生什么（→ §2）？
 2. 健康检查的 redis 分项从哪来？连接池配错时它报 up 还是 down——这个判据为什么不可靠（→ §7）？
 3. 超时与韧性三件套（connect/read/command timeout）分别拦在哪一段路上？只配一个够吗（→ §5 与 08 篇分工）？
+
+## 11. 深水区：新手坑三则——"以为配好了"的整合层
+
+三坑共性：**应用正常启动、无异常日志**，坑全都藏在第一条命令之后。
+
+### 11.1 坑①：Lettuce 惰性建连——"启动很快"不等于"连得上"
+
+术语白话：**惰性（lazy）= 用到才做**。`LettuceConnectionFactory` 在启动阶段**只造零件、不拨号**——sources jar 逐行实证：`afterPropertiesSet()` 只调 `start()`（LettuceConnectionFactory.java 行 992-997）；`start()` 里只 `createClient()` + `createConnectionProvider()`——创建的是 client 对象和连接提供器两个**零件**，一个 socket 都没碰（行 922-936）。真正的建连在**第一条命令**：共享连接包装类 `SharedConnection.getConnection()` 的核心就三行——`if (this.connection == null) { this.connection = getNativeConnection(); }`（行 1574-1590，锁内惰性创建）。
+
+后果：`REDIS_HOST` 配错、防火墙拦了 6379，**应用照常启动、日志干净**——直到第一条 Redis 命令（或第一次 health 探测）才炸 `RedisConnectionFailureException`。新手在这条报错前的"启动成功"假象里能白耗半小时，因为它长得像"代码写对了但 Redis 端抽风"。
+
+**健康检查就是给惰性补的显式验证口**（§7 的深一层真意）：`DataRedisReactiveHealthIndicator.doHealthCheck` 的 sources 实证——拿 `connectionFactory.getReactiveConnection()`、跑真命令（集群走 `clusterGetClusterInfo()`，单机走 `serverCommands().info("server")`）、完事 `connection.closeLater()`。**它是真网络往返，不是读缓存的状态位**。所以判据一句话：**起服务后第一件事 `curl /actuator/health` 看 redis 分项**（§7 的命令），k8s 存活探针同理——它替你把"惰性"翻译成"启动即验证"。08 篇把超时配上的前提下（Lettuce 拨号前的等待也受 `connect-timeout` 约束），这条探活 1 秒内给结论。
+
+**类比**：启动阶段的连接工厂只印了名片（client 对象），没拨号；第一条命令才拨号——你听到"启动成功"的提示音时，对方号码是空号这事还没人知道。
+
+> **节末自查一问**：为什么"应用启动成功"不能作为"Redis 连通"的证据？哪条命令能在启动后 1 秒内补上这个证据（→ §7 curl）？
+
+### 11.2 坑②：序列化器配错的两面——读写不对称的静默乱码
+
+§2 说过自动装配的 `ReactiveRedisTemplate<Object,Object>` 默认 JDK 序列化。自建模板时坑换了个形态：**写和读用了两把不同的翻译官**。最常见两种配法（都是能编译、能跑通、看起来正常的）：
+
+- **面一（key 级丢数据）**：自建模板时 key/value 给了不同家族的序列化器——`RedisSerializationContext.newSerializationContext().key(RedisSerializer.string()).value(RedisSerializer.java()).build()`（两个静态工厂均 javap 实证）。Redis 的 key 也要过序列化器（00 篇 §2.6 的字节观），key 一旦 JDK 序列化，`redis-cli` 里就是 `\xac\xed` 乱码 key，同一逻辑 key 在读写两侧字节不一致 → 安静 null。
+- **面二（value 级炸读）**：写入用 A 模板（String 翻译官），读回用 B 模板（JDK 翻译官）拿 JDK 反序列化器去解字符串字节 → 反序列化异常；反过来 JDK 写入 String 读 → 乱码字符串。00 篇 §2.6 已把字节层讲透——**本坑是它的"配"字面**：不是拿错现成 Bean，是自己拼 `RedisSerializationContext` 时拼散了架。
+
+判据一句话：**读写两端必须同一把模板实例；一把模板里 key 与 value 的序列化器必须同一家族**（要么全 String，要么全 JSON，要么显式知道自己在混搭）。`@ConditionalOnMissingBean` 契约（§2）在这里第二次生效：你自定义了模板 Bean，默认的就让位——调用方一旦有人注入了你没打算给的类型，不对称就发生了。02 篇 §2 坑②（value 用 JDK 序列化的膨胀与改类炸）与 11 篇仓储（注解驱动的另一套序列化体系）是这条坑的另外两个面。
+
+> **节末自查一问**：为什么序列化器配错"第一次写入成功、第二次读回才炸"（→ 写永远成功——翻译官只管把字节发出去；炸在读，因为读要按另一边的字典往回翻）？
+
+### 11.3 坑③：共享原生连接——它同时是"省连接的功臣"和"泄漏现场的主角"
+
+Lettuce 默认**全应用共享一条原生连接**跑所有普通命令（javap 实证 `LettuceConnectionFactory.getShareNativeConnection()/setShareNativeConnection(boolean)`；sources 实证 `getSharedConnection()` 的条件就是 `shareNativeConnection && !isClusterAware()`，响应式侧 `getSharedReactiveConnection()` 同判据）。这正是 00 篇 §1 说的"一条连接多路复用"的落点：连接是共享的，命令各走各的应答。
+
+坑有两侧。**泄漏侧**：把"创建连接工厂"当成普通对象在循环里/每请求里 `new LettuceConnectionFactory()`——每个工厂各持一套 client + 连接，且工厂是 `SmartLifecycle`（javap 实证），不走到 `destroy()` 生命周期就没人回收。判据：**工厂是单例长命对象，模板跟工厂走，整个应用"一个 Redis 一个工厂"**（§6 第二实例的姿势也是一实例一工厂，不是一请求一工厂）。**独占侧**：共享连接只服务普通命令；**订阅（Pub/Sub）必须独占一条专用连接**——这是 Lettuce 协议层的硬约束（订阅态的连接不能跑普通命令），05 篇 §2 坑 2 已实证过订阅的专用连接、§3.1 实证过 `listenTo` 的容器在流终止时销毁专用连接——泄漏变体就是"自己拿到订阅流却不 dispose，专用连接永不归还"。15 篇 §1.1 讲的是同一机制的"什么时候共享不够用"。
+
+**类比**：共享原生连接 = 公司一部总机大家轮流打（接线员能同时应答多路）；订阅 = 开电话会议——会议期间这条线路被锁定，别人再拨占不进来；散会不挂机（不 dispose），这条线就永远占着。
+
+> **节末自查一问**：为什么"每次操作 new 一个模板/工厂"是泄漏而"全应用共享一条原生连接"不是（→ 前者无人调用生命周期回收；后者是单例长命对象的复用，命令级共享不独占）？
+
+## 12. 深水区：Lettuce vs Jedis 与连接工厂的定制点
+
+### 12.1 响应式栈没有"选型"：Lettuce 是唯一响应式正本（javap 实证）
+
+旧教程爱写"Lettuce vs Jedis 怎么选"——在响应式栈这句话本身就是错的，**这不是性能权衡，是通道缺失**：
+
+| 实证点 | 结果（本地 jar 逐条） |
+|--------|---------------------|
+| `LettuceConnectionFactory` 实现 | `RedisConnectionFactory` **+ `ReactiveRedisConnectionFactory`**（javap 双接口） |
+| `JedisConnectionFactory` 实现 | 只有 `RedisConnectionFactory`——**没有响应式接口**（javap） |
+| spring-data-redis 4.1.0 里响应式适配类 | `LettuceReactiveRedisConnection`/`LettuceReactiveKeyCommands`/… 全套存在；`JedisReactive*`/`ReactiveJedis*` **零命中**（jar tf 全仓 grep，jedis 的 95 个类全是同步适配器） |
+| reactive starter | pom 描述自述 "with Spring Data Redis reactive and **the Lettuce client**"（本地 starter pom） |
+| Jedis 死了吗 | 没有——Boot 4.1.0 BOM 仍管理 `jedis.version 7.4.1`，`DataRedisProperties` 仍有 `spring.data.redis.jedis.*` 嵌套段（sources 行 102）——**同步栈的存量选项** |
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    RX["响应式口：ReactiveRedisConnectionFactory"] -->|"实现只有一个"| LT["Lettuce（Netty 异步连接）"]
+    SYN["同步口：RedisConnectionFactory"] -->|"实现有两个"| LT
+    SYN --> JD["Jedis（同步阻塞连接池）"]
+    LT -->|"唯一响应式正本"| NOTE1["ReactiveRedisTemplate 的一切都长在这条通道上"]
+    JD -->|"只能配 RedisTemplate"| NOTE2["响应式模板注入它会直接找不到 Bean"]
+```
+
+结论一句话：**响应式栈的"客户端选型"是伪命题——写 `ReactiveRedisTemplate` 的那一刻，Lettuce 已经是唯一选项**；Jedis 的存在意义只剩同步栈存量系统。真要二选一的场合（同步老系统加缓存）再回头比连接池模型（15 篇 §1.2）。
+
+> **节末自查一问**：为什么响应式栈不存在"Lettuce vs Jedis"的权衡？判据落在哪个接口的实现清单上（→ `ReactiveRedisConnectionFactory` 只有 Lettuce 实现）？
+
+### 12.2 连接工厂的定制点：三个配置维度与两个官方钩子
+
+yaml 能配的优先 yaml（`DataRedisProperties` 字段即键名，§4 查表口径）。日常要动的定制点集中在三个维度，全部有实证落点：
+
+| 维度 | yaml 键（`spring.data.redis.*`） | 落地机制（sources 实证） | 判据 |
+|------|------|------|------|
+| **超时** | `timeout` / `connect-timeout` | `LettuceConnectionConfiguration` 读 Properties 建 `LettuceClientConfiguration`，命令超时进 builder 的 `commandTimeout` | 交互路径 P99 略放大的值（08 篇 §3 的 2s 口径）；批处理路径用独立模板/工厂分开配 |
+| **池化** | `lettuce.pool.enabled` / `max-active` / `max-idle` / `min-idle` / `max-wait` / `time-between-eviction-runs` | javap 实证 `DataRedisProperties.Pool` 六字段；开了才走 `LettucePoolingClientConfiguration.builder().poolConfig(...)`（sources 行 260-262） | 默认**共享单连接不池化**，多数场景够用；池化需 commons-pool2 依赖，参数语义 → 15 篇 §1.2 |
+| **读写分离** | `lettuce.read-from` | sources 实证 `Lettuce` 嵌套类含 `readFrom` 字符串字段（"from which Redis nodes data is read"），`getReadFrom(String)` 映射到 `io.lettuce.core.ReadFrom` 常量（javap：`MASTER`/`MASTER_PREFERRED`/`REPLICA_PREFERRED`/`REPLICA`/`LOWEST_LATENCY`） | **只在主从/哨兵拓扑有意义**——单机没有"从节点"，配了等于没配；读多写少才开，副本延迟要业务能容忍 |
+
+比 yaml 更细一层是 Boot 4.1 给的**两个官方钩子**（javap 签名实证）——不推翻自动装配、只做增量微调，比"整段自建 `LettuceClientConfiguration` Bean"温和：
+
+```java
+// src/test/java/test/test20/config/RedisClientTuningConfig.java（装配示意：学习环境无需真调参；
+// 核心是看"钩子只改自己关心的那一项，其余交给 Boot"这件事）
+package test.test20.config;
+
+import io.lettuce.core.ClientOptions;
+import org.springframework.boot.data.redis.autoconfigure.LettuceClientOptionsBuilderCustomizer;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class RedisClientTuningConfig {
+
+    // ClientOptions 级钩子：Boot 装配好默认 ClientOptions 后回调这里，返回的 builder 被 Boot 收走继续 build
+    // 典型用途：断连期间命令的行为（disconnectedBehavior）、自动重连开关——这些在 yaml 里没有键
+    @Bean
+    public LettuceClientOptionsBuilderCustomizer disconnectedBehaviorCustomizer() {
+        return (ClientOptions.Builder builder) ->
+                builder.disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS);
+        // 断连时拒绝而非缓冲：让上游立刻收到失败进入重试/降级（08 篇），而不是排进队列慢慢等
+    }
+}
+```
+
+钩子全家福（javap 实证三个接口，方法都叫 `customize`，入参不同）：`LettuceClientOptionsBuilderCustomizer`（入 `ClientOptions.Builder`，最细粒度）、`LettuceClientConfigurationBuilderCustomizer`（入 Spring 侧 `LettuceClientConfigurationBuilder`——`commandTimeout`/`readFrom`/`clientName` 这个层级，§6 第二实例手工配的正是它）、`ClientResourcesBuilderCustomizer`（Netty 线程/IO 资源，动它的场景最少）。分工判据：**yaml 键够用不写代码；键没有的能力先找钩子；钩子也够不着的才整段自建工厂**（§6，第二实例场景天然属于这档）。
+
+> **节末自查一问**：`lettuce.read-from` 配在单机环境会生效吗？读写分离的正确开启顺序是先配 key 还是先有主从拓扑（→ 先拓扑后配置，配置只是"选从哪读"）？

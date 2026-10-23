@@ -274,6 +274,99 @@ mvn clean install        # 装进本地仓库，消费者即可用坐标引入
 - **发版纪律**：能力库 API 变更 = 主版本号；新增配置键 = 次版本号（元数据自动带上，IDE 可见）；装配逻辑修复 = 补丁号；
 - **兼容性验证**：升级 Boot 版本后重跑本篇步骤 6 的三态验证——SPI 约定与条件注解是公共契约，跨版本最稳，但依赖的官方内部类（若有）必须重新 `jar tf` 实证。
 
+## 新手坑 ×3：starter 出厂前最容易踩的三个坑
+
+> 三问之外的反面教材区：三个坑全部是 starter 翻车现场的高频动作，坑②配 /tmp 实跑对照。类比先行——starter 是你递给消费者的**插线板**：坑①是插头形状不合国标（对方插不进，还以为自家墙坏了）；坑②是你从侧门私接电线（绕开对方家的断路器）；坑③是插线板没贴功率标签（用户对着孔猜能插什么）。
+
+### 坑① 命名错位：自定义 starter 抢戴官方帽子
+
+官方对命名有**保留前缀**约定（官方 how-to「Custom Starter Creation」的 Naming 一节：第三方 starter 不应以 `spring-boot-starter` 开头——该前缀官方保留，推荐 `<产品名>-spring-boot-starter` 形态，[来源](https://docs.spring.io/spring-boot/how-to/custom-starter.html)）。本机 Maven 仓库两路实证：
+
+```bash
+# 官方一侧：org.springframework.boot 下的 starter 全部 spring-boot-starter-* 开头
+ls /Volumes/data/software/maven/repository/org/springframework/boot/ | grep starter
+# 预期输出（节选）：spring-boot-starter / spring-boot-starter-webflux / spring-boot-starter-actuator / …
+
+# 第三方一侧：产品名在前、starter 收尾——同一仓库里就有两个现成样板
+find /Volumes/data/software/maven/repository -maxdepth 5 -type d -name "*-spring-boot-starter" | grep -v springframework
+# 预期输出（原文）：
+# dev/langchain4j/langchain4j-spring-boot-starter
+# com/mybatis-flex/mybatis-flex-spring-boot-starter
+```
+
+错戴帽子的三笔账：① **冒充官方出品**——用户看到 `spring-boot-starter-` 前缀会默认"这是 Spring 官方功能"，出问题找错门；② **撞名风险**——官方 starter 家族一直扩编，未来收录同名能力时坐标语义冲突；③ **检索污染**——全网按 `spring-boot-starter-` 前缀检索官方 starter，你的私货混进搜索结果。方向口诀：**官方"starter 固定打头"，第三方"产品名打头、starter 收尾"**；配套的自动配置模块同样照 `<产品名>-spring-boot-autoconfigure` 起名（本篇步骤 5 的双模块命名）。
+
+> **一问自查**：你公司要发布一个"短信发送"starter，两个 artifactId 该怎么起？（→ `acme-sms-spring-boot-starter` + `acme-sms-spring-boot-autoconfigure`，不碰 `spring-boot-starter-` 前缀）
+
+### 坑② 自动配置类上 @ComponentScan：从侧门搬家具，绕开让路契约
+
+有人嫌"自动配置只能写 `@Bean` 方法"，在自动配置类上加 `@ComponentScan`（让 Spring 按包批量扫描注册组件的注解）想把 starter 里的 `@Component` 们扫进来——**这是对装配契约的击穿**：组件扫描注册不经过 imports 候选名单，也不遵守 `@ConditionalOnMissingBean` 的让路语义。/tmp 实跑对照（Boot 4.1.0，starter 包 `sdk.starter` 内有 `@Component` 的 `StarterGreeter`/`ToolRunner` 和**没在 imports 报名**的 `ManualAutoConfig`；消费者自己定义了 `userGreeter`）：
+
+```text
+反面（自动配置类上 @ComponentScan(basePackages = "sdk.starter")）：
+=== Greeter beans: [starterGreeter, userGreeter, manualGreeter]   ← starter 组件与消费者 Bean 硬碰硬共存
+=== ToolRunner beans: [toolRunner]                                ← 连没承诺过的组件也被整体搬入
+=== getBean(Greeter) FAILED: NoUniqueBeanDefinitionException
+    | expected single matching bean but found 3: starterGreeter,userGreeter,manualGreeter
+
+正道（@Bean + @ConditionalOnMissingBean，imports 报名）：
+=== Greeter beans: [userGreeter]                                  ← starter 正确让位
+=== ToolRunner beans: []
+[REPORT] ProperAutoConfig#properGreeter | OnBeanCondition | match=false
+         | found beans of type 'sdk.Greeter' userGreeter
+```
+
+反面输出里最吓人的是 `manualGreeter`：它来自 `ManualAutoConfig`——**压根没写进 imports 文件**，是被 `@ComponentScan` 按包整锅端进来的。starter 包里所有 `@Configuration`/`@Component` 绕过候选名单、绕过让路契约直接进容器；扫描方向反过来更危险——`basePackages` 若覆盖使用方的包或其父包，等于**由 SDK 决定消费者扫什么**。工程纪律一条：**自动配置类的 Bean 一律 `@Bean` 方法 + `@ConditionalOnMissingBean`，类上禁止 `@ComponentScan`**（自动配置与用户配置类的让路时机差异，见 [教程 09-SpringBoot-SDK开发/01-自动配置机制 §4.1]）。
+
+> **一问自查**：为什么 `@ComponentScan` 扫进来的 starter Bean 不会给消费者的自定义 Bean 让路？（→ 扫描注册不走 `@ConditionalOnMissingBean` 语义，实跑三个 Bean 直接 `NoUniqueBeanDefinitionException`）
+
+### 坑③ 属性元数据缺失：IDE 对你的配置键一无所知
+
+这个坑分两半，都砸在消费者体验上：
+
+1. **Properties Bean 忘了激活**。只写 `@ConfigurationProperties` 类不等于 Bean 存在——starter 侧必须在自动配置类上 `@EnableConfigurationProperties(GreeterProperties.class)` 自行激活（步骤 3 的写法即正解）。别指望消费者的 `@ConfigurationPropertiesScan` 兜底：它默认只扫**使用方自己的包**，够不着你 jar 里的类。
+2. **元数据没生成，IDE 零提示**。消费者在 yaml 里敲 `demo.greeter.` 没有任何补全，只能开盲写——而 `@ConfigurationProperties` 的 `ignoreUnknownFields` 默认 **true**（javap -v AnnotationDefault 实证），键拼错（`retries` 写成 `retry`）不报错、静默回落字段默认值。元数据就是给 IDE 的**菜单**：菜做出来了没上菜单，客人永远点不到。补齐两件事：
+   - 依赖 `spring-boot-configuration-processor`（`optional=true`，步骤 5）——javadoc 变 IDE 提示，产物验证法见 [教程 09-SpringBoot-SDK开发/02-ConfigurationProperties与配置元数据 §4]；
+   - processor 从代码推导不出的条目（候选值提示、无对应字段的纯文档键等），手写 `src/main/resources/META-INF/additional-spring-configuration-metadata.json` 补充——**这文件是官方自用机制**：Boot 自家 autoconfigure jar 里就躺着一份（unzip 实证，8915 字节，条目带 `type`/`description`/`defaultValue` 字段），与 processor 产出的合成版 `spring-configuration-metadata.json` 同在 `META-INF` 下。诚实声明：configuration-processor jar 本机未下载，"additional 文件与 processor 产物合并"这半句是官方机制口径 + Boot 自家 jar 内两份文件并存的实证，未做第三方端到端合并实测。
+
+> **一问自查**：消费者抱怨"你的 starter 在 yaml 里没有任何提示"，两个可能原因按什么顺序查？（→ 先查 starter 是否自行 `@EnableConfigurationProperties` 激活了 Properties，再查 processor 依赖与产物 json）
+
+## 深水：starter 的分层解剖与版本策略
+
+### 双层拆分的依赖传递链（官方 starter 拆两层的原因）
+
+[教程 09-SpringBoot-SDK开发/00-总览与SDK形态 §3] 说过"starter 拆 autoconfigure + starter 两个 jar"；这里把**依赖怎么流**画穿。官方 starter 的本体是**空壳 jar**——`spring-boot-starter-4.1.0.jar` 实测内容 = MANIFEST + LICENSE + NOTICE，零 class（`jar tf` 可复验）。它像**全家桶套餐的封面页**：本身不是菜，只负责"点一个名，端上来一桌"：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    A["使用方工程<br/>（Spring 应用）"] -->|"只引一行 starter 坐标"| B["xxx-spring-boot-starter<br/>空壳 jar：零代码，纯依赖聚合"]
+    F["非 Spring 项目"] -->|"直接引能力库坐标<br/>手动 new，零装配"| D
+    B -->|"传递依赖①"| C["xxx-spring-boot-autoconfigure<br/>条件注解 + Properties + SPI 报名"]
+    B -->|"传递依赖②"| D["能力库（纯 Java，零 Spring 依赖）"]
+    E["Boot BOM<br/>spring-boot-dependencies"] -.->|"托管版本覆盖一切<br/>spring-boot-* 传递版本（/tmp 实测）"| C
+```
+
+拆两层换回三样自由：① **能力库可单独卖**——非 Spring 项目只引能力库（图左支路），装配层对它是零负担；② **装配可被绕开**——高级消费者只引 autoconfigure 自己手动装配（步骤 1 的 `new Greeter(props)` 就是这条路）；③ **升级不牵连**——starter 空壳零代码，换能力库版本不动 starter。webflux starter 的 pom 实测就是一张传递依赖清单：`spring-boot-starter`/`spring-boot-starter-jackson`/`spring-boot-starter-reactor-netty`/`spring-boot-reactor`/`spring-boot-webflux` 五项，无一行代码。
+
+### 版本策略：谁管版本、谁会漂移（/tmp 实测）
+
+三层账各归各管，判据只有一条——**Maven 的托管版本（dependencyManagement，版本账本）优先级高于一切传递版本，也高于直接依赖上手写的版本**。/tmp 实测一锤定音（单模块 pom：`dependencyManagement` import `spring-framework-bom:6.2.17`，同时给 `spring-context` **手写**版本 `7.0.8`）：
+
+```text
+[ERROR] Failed to execute goal … Could not resolve dependencies for project demo.vtest:vtest:jar:1.0.0
+[ERROR] dependency: org.springframework:spring-aop:jar:6.2.17 (compile)   ← Maven 拿去解析的是 BOM 托管的 6.2.17
+        （6.2.17 jar 本机不存在才报错——报错本身证明手写的 7.0.8 被静默忽略）
+```
+
+推论三连：
+
+1. **starter 内部不写 spring-boot-* 版本**（步骤 5 的写法），构建期版本由 starter 工程自己的 parent/BOM 供给；
+2. **消费者带 Boot BOM 时，你在 starter 里写不写 spring-boot-* 版本都会被消费者的 BOM 覆盖**——那行 `<version>` 写了也白写（上表实测机制），不写是为清晰；官方 starter 的 pom 里其实写死了 `4.1.0`（同 reactor 构建内部供给），消费者侧照样被自家 BOM 接管；
+3. **真正会漂移的是 BOM 不管辖的坐标**。现成反面教材就在本机仓库：`langchain4j-spring-boot-starter` 的 pom 把 spring-boot 依赖钉死在 `3.5.13`（`<artifactId>spring-boot-starter</artifactId><version>3.5.13</version>`，实测原文）——Boot 4.1 消费者靠自家 BOM 拉回 4.1.0；**没有 Boot BOM 的裸消费者拿到的就是钉死的旧版**。自家 starter 的能力库版本同理：发布自家 BOM（[教程 09-SpringBoot-SDK开发/00-总览与SDK形态 §2.1] 的"第二把锁"姿势）或在文档明确"须与 Boot BOM 同用"，二选一写进 README。
+
+> **一问自查**：消费者工程没引任何 BOM，引你的 starter 时拿到的是哪个版本的 spring-boot-autoconfigure？（→ starter pom 里写的那个——没有托管版本覆盖时，写死的版本就是拿到的版本）
+
 ## 收官：starter 工程纪律清单
 
 ```mermaid
