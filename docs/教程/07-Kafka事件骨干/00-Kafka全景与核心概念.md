@@ -267,6 +267,52 @@ sequenceDiagram
 3. 事件结构从第一天就带 `eventId`（UUID）与 `version`——幂等消费与演化都靠它。
 4. 容量与分区规划在上线前用 `kafka-producer-perf-test.sh` 实测，不要拍脑袋（[教程 07-Kafka事件骨干/05-性能调优与容量规划 §6]）。
 
+### 新手坑深剖 ×2（官方口径精读）
+
+这两个坑是初学者最高频的心智错位：坑一错在"它是什么"，坑二错在"它有多可靠"。本节逐条引官方 4.1 文档原文，先立正、再拆错。
+
+#### 坑一：「Kafka 只是一个消息队列」——三大件让它同时是存储与流平台
+
+官方在 [Design 文档](https://kafka.apache.org/41/design/design/) 开篇就把定位挑明了：*"Supporting these uses led us to a design with a number of unique elements, more akin to a database log than a traditional messaging system."*——**更像数据库日志，而不是传统消息系统**。支撑这一定位的是三大件，件件有官方口径（引文均出自官方 4.1 [Design](https://kafka.apache.org/41/design/design/) 页）：
+
+1. **分段日志 + 保留策略**：*"instead of attempting to delete messages as soon as they are consumed, we can retain messages for a relatively long period (say a week)"*——消息消费后**不消失**，按策略留存。这是审计回放、评估数据集重放、状态投影重建的地基。
+2. **消费位移自持**：*"A consumer can deliberately rewind back to an old offset and re-consume data. This violates the common contract of a queue, but turns out to be an essential feature for many consumers."*——读到哪是**消费者自己的账本**，可重置、可回退；官方原话自己承认这"违反了队列的契约"（机制展开见 [教程 07-Kafka事件骨干/02-消费者与消费组 §10]）。
+3. **日志压实**：*"Log compaction ensures that Kafka will always retain at least the last known value for each message key within the log"*——日志里长出"每键最新值"的表，会话快照靠它（[教程 07-Kafka事件骨干/04-日志存储与高可用复制 §2]）。
+
+**与 MQ 的本质差异表**——"日志 vs 队列"的差异落到每个工程问题上分别是：
+
+| 工程问题 | 传统 MQ（队列语义） | Kafka（日志语义） |
+|---|---|---|
+| 消费完的消息去哪了 | 删除（消费即焚） | 留存，由保留策略/压实决定生死 |
+| 谁记"读到哪" | Broker 记账，ack 后销毁 | 消费者提交位移，Broker 不管应用语义 |
+| 读位置能回退吗 | 不能，ack 即终点 | 任意重置到任意位移/时间戳 |
+| "消费不过来"的表现 | 消息堆积在 Broker，常见自动丢弃或拒绝 | lag 持续可观测，消费者按自己节奏追 |
+| 重放历史 | 不支持（数据已删） | 天然能力——本教程多处把"重放"当设计前提 |
+
+类比：**传统 MQ 是传送带**——货到即取、取走即无，全部职责是"把货从 A 搬到 B"；**Kafka 是图书馆书库**——书不因为被借阅过就销毁，任何人可以按书架坐标（位移）重新借阅，还能新辟一个"每本书只留最新版"的陈列架（压实主题）。带着传送带心智用 Kafka，会连续做错三件事：按"消费即焚"写消费逻辑（不留幂等键，回放时副作用全量重做）；把保留期压到最短（评估管道要回放时数据已经没了）；拒绝压实主题（会话快照被迫另建一套存储）。三件事的共同根因只有一个：没接受"日志才是第一公民"。
+
+> 实证注记：三条引文出自官方 4.1 [Design](https://kafka.apache.org/41/design/design/) 页原文；本机 Maven 仓库无 kafka jar，零 javap，一律以官方文档为准。
+
+> 一问自查：审计流被要求"重放三天前的某会话，逐事件核对当时的 LLM 输出"——按传送带心智写的那套消费逻辑，重放会发生什么？
+
+#### 坑二：RF=3 ≠ acks=all 三个副本都写——`min.insync.replicas` 组合误解
+
+最常见的自我安慰：「副本因子 3（replication factor，每个分区存几份的配置）+ `acks=all` = 三副本都落了，稳」。官方在 [Design 文档](https://kafka.apache.org/41/design/design/) 里直接否认前半句：*"Note that 'acknowledgement by all replicas' does not guarantee that the full set of assigned replicas have received the message. By default, when acks=all, acknowledgement happens as soon as all the current in-sync replicas have received the message."*——**"all" 的真实含义是"ISR 中的所有"，不是"已分配的所有"**。ISR 是动态的：故障收缩到只剩 Leader 时，acks=all 静默退化成 acks=1。官方还给了最直白的两副本例子：*"if a topic is configured with only two replicas and one fails (i.e., only one in sync replica remains), then writes that specify acks=all will succeed. However, these writes could be lost if the remaining replica also fails."*
+
+补洞的闸门是 `min.insync.replicas`（"至少几个同步副本在场才许写"）——[Topic Configs](https://kafka.apache.org/41/configuration/topic-configs/) 官方语义：ISR 跌破它时 acks=all 写入直接抛 `NotEnoughReplicas`/`NotEnoughReplicasAfterAppend` 异常；**默认值是 1——不显式配置时闸门形同虚设**。三种组合的实际持久性：
+
+| 组合 | 故障时行为 | 实际持久性 |
+|---|---|---|
+| RF=3 + acks=all + minISR=**1**（默认） | ISR 只剩 Leader 仍可写；这台再挂，未复制出去的**全丢** | 看似三副本，故障窗口=单副本 |
+| RF=3 + acks=all + minISR=**2**（官方推荐） | ISR<2 立即拒写；写入至少落 2 副本 | 官方口径：*"a majority of replicas must persist a write before it's considered successful"* |
+| RF=3 + acks=all + minISR=**3** | 三副本全确认才写 | 持久最强、可用最差：挂一台即停写 |
+
+类比：RF=3 是**保险柜配了三把锁**，minISR 是"至少几把钥匙同时到场才确认开柜"——minISR=1 时只剩一个保管员在场也照样"确认存款"，而这位保管员的抽屉失火，刚确认的钱就没影了。三件套（RF=3 + minISR=2 + acks=all）为什么缺一不可，[教程 07-Kafka事件骨干/01-生产者机制与调优 §3] 有完整推导；拒写闸门在线上的运行时表现与处置见 [教程 07-Kafka事件骨干/05-性能调优与容量规划 §9.1] 事故二。
+
+> 实证注记：引文出自官方 4.1 [Design](https://kafka.apache.org/41/design/design/) 与 [Topic Configs](https://kafka.apache.org/41/configuration/topic-configs/)（minISR 默认 1）；本机无 kafka jar 未 javap，以官方文档为准。
+
+> 一问自查：RF=3、minISR=2、acks=all——此刻 ISR 只剩 1 个副本，生产端的 send 会拿到成功还是异常？这个窗口里消息"丢了吗"？
+
 
 ## 8. 本主题学习地图
 
@@ -279,6 +325,27 @@ sequenceDiagram
 | 第 6-7 篇 | KafkaStreams / Connect 与数据生态——流处理与数据进出 |
 | 第 8 篇 | 运维监控与安全 |
 | 第 9 篇 | Spring 集成与 Agent 事件驱动落地（总装，呼应项目 13） |
+
+### 8.1 全夹十篇知识地图：一句话学什么，卡住跳哪里
+
+上表是学习顺序，本表是**按需检索的地图**——线上排错先看"卡住先跳"列，面试与容量评审前只过"深水区"列。本夹 10 篇中 8 篇已完成深化整改（各落深水区/新手坑/事故反查节），深水节号可直接跳：
+
+| 篇 | 一句话学什么 | 卡住先跳 | 深水区（已深化节） |
+|---|---|---|---|
+| 00 全景与核心概念（本文） | 建立"提交日志"心智模型：分区/位移/ISR/KRaft 与选型分界 | §2 核心概念全景 | §7 新手坑深剖 ×2；§8.1 本表 |
+| 01 生产者机制与调优 | 写入主干：发送路径双线程、分区路由、acks 数学、批量压缩、幂等、spring-kafka 正确用法 | §3 可靠性语义：acks 的数学 | §3.1 acks=1 丢消息窗口；§4.4 批量压缩吞吐账；§5.1 max.in.flight 卡 5 的乱序过程；§6.3 回调静默失败 |
+| 02 消费者与消费组 | 读取主干：poll 循环、消费组与再平衡演进、位移提交、消费延迟、位移重置回放 | §3 位移提交：语义的分水岭 | §4 再平衡演进三节（协作式/KIP-848/静态成员）；§6 长 LLM 调用三解法；§10 位移重置与回放 |
+| 03 投递语义与事务 | 三种语义、故障注入矩阵、事务机制、业务幂等、Outbox | §1 三种语义：先看清故障注入点 | §2 生产端可靠性核对清单；§3.4 事务前缀坑；§6 Outbox 模式 |
+| 04 日志存储与高可用复制 | 存储底座与复制协议：段/索引、保留压实、HW/leader epoch、KRaft、分层存储 | §3 复制协议：LEO/HW/leader epoch | §1.1 段文件三件套与稀疏索引；§3.1 HW 截断丢数据与 leader epoch；§3.2 机架感知；§7.1 存储层事故反查 |
+| 05 性能调优与容量规划 | 把机制换算成数字：分区数公式链、三层参数速查、延迟预算、容量估算 | §2 分区数：最重要的架构决策 | §2.1 分区数推导公式链；§7.1 保留×日增量磁盘账；§9.1 三个容量病事故反查 |
+| 06 KafkaStreams 流处理 | 持续计算的正本：KStream/KTable、任务与状态弹性、窗口、EOS、与 Flink 选型 | §2 KStream/KTable：两种世界观 | （概念正本，未扩展深水节） |
+| 07 Connect 与数据生态 | 数据进出生态：Connect 框架、Debezium CDC、Schema Registry、MirrorMaker 2 | §3 知识库自动同步 | （场景正本，未扩展深水节） |
+| 08 运维监控与安全 | 生产化治理：拓扑、多租户（ACL/配额/SASL）、监控指标、runbook、DR | §3 监控指标体系 | §2 多租户三节（命名 ACL/配额/SASL）；§5 故障处置 runbook |
+| 09 Spring 集成与 Agent 落地 | 总装：容器心智、错误分流、事务、reactor-kafka、Trace 穿透、平台蓝图 | §1 spring-kafka 心智模型：容器是核心 | §6 事件驱动 Agent 平台蓝图 |
+
+两条检索路径：① **排错**——先查 [教程 07-Kafka事件骨干/08-运维监控与安全 §5] 的 runbook 与三份事故反查（[教程 07-Kafka事件骨干/05-性能调优与容量规划 §9.1] 容量病、[教程 07-Kafka事件骨干/04-日志存储与高可用复制 §7.1] 存储层），再顺"卡住先跳"回到机制正本；② **评审**——容量评审读 05（配 [教程 07-Kafka事件骨干/04-日志存储与高可用复制 §3.2] 机架感知的部署约束），安全与治理评审读 08。
+
+> 一问自查：线上"消费延迟告警"响了——按本表，你的前三站分别是哪三节？
 
 **外部来源**：[Apache Kafka 官方文档 – Introduction](https://kafka.apache.org/documentation/#introduction) · [KIP-848: 新消费者再平衡协议](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+Next-Generation+Consumer+Rebalance+Protocol) · [KIP-500: KRaft](https://cwiki.apache.org/confluence/display/KAFKA/KIP-500%3A+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum) · [Kafka 4.0 发布公告](https://kafka.apache.org/downloads#4.0.0)
 
