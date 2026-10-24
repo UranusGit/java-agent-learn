@@ -67,6 +67,28 @@ chatClient.prompt().toolCallbacks(mcpToolProvider)      // ❌虚构: defaultToo
 
 > **javap 实证**（`spring-ai-mcp-2.0.0.jar`）：`SyncMcpToolCallbackProvider` 共 4 个公开构造器——`(List<McpSyncClient>)`、`(McpSyncClient...)`、`(McpToolFilter, List<McpSyncClient>)`、`(McpToolFilter, McpToolNamePrefixGenerator, McpSyncClient...)`，另有静态 `builder()` 与静态 `syncToolCallbacks(List)`；`MethodToolCallbackProvider.builder().toolObjects(Object...)` 是 `@Tool` 工具对象装配为 Provider 的唯一入口（`spring-ai-model-2.0.0.jar`，`org.springframework.ai.tool.method` 包）。
 
+```mermaid
+sequenceDiagram
+    participant C as ChatClient
+    participant P as SyncMcpToolCallbackProvider
+    participant S as McpSyncClient
+    participant R as MCP Server（远端）
+    C->>P: prompt().toolCallbacks(provider)
+    P->>S: listTools()
+    S->>R: Streamable HTTP 请求
+    R-->>S: ListToolsResult（tools + nextCursor）
+    S-->>P: ListToolsResult
+    P-->>C: 工具清单交给模型
+    C->>P: 模型选择 order.query 并给出实参
+    P->>S: callTool(new CallToolRequest(name, args))
+    S->>R: Streamable HTTP 请求
+    R-->>S: CallToolResult
+    S-->>P: CallToolResult
+    P-->>C: 工具结果回灌模型继续推理
+```
+
+读图引导：上半段是工具发现（`listTools()` 返回 `ListToolsResult`，工具多时靠 `nextCursor` 翻页），下半段是工具调用（`callTool(CallToolRequest)`）；中间的 `SyncMcpToolCallbackProvider` 把多个 `McpSyncClient` 聚合成模型可用的工具清单，所以注入处应是 `List<McpSyncClient>`，而不是凭空构造的 `Map<String, McpClient>`。
+
 ## 3. 服务端：@Tool 暴露为 MCP 工具
 
 > **审计教训**：`@Component + @Tool` **不会**自动注册到内建 MCP Server——必须显式声明 `ToolCallbackProvider` Bean。
@@ -92,6 +114,32 @@ public class McpServerConfig {
     }
 }
 ```
+
+```mermaid
+classDiagram
+    class OrderTools {
+        +queryOrder(String orderId) OrderStatus
+    }
+    class ToolCallbackProvider {
+        <<interface>>
+    }
+    class MethodToolCallbackProvider {
+        +builder() Builder
+    }
+    class MethodToolCallbackProviderBuilder["MethodToolCallbackProvider.Builder"] {
+        +toolObjects(Object...) Builder
+        +build() ToolCallbackProvider
+    }
+    class McpServerConfig {
+        +orderToolProvider(OrderTools) ToolCallbackProvider
+    }
+    MethodToolCallbackProviderBuilder ..> OrderTools : toolObjects 扫描 @Tool
+    MethodToolCallbackProvider ..> MethodToolCallbackProviderBuilder : static builder()
+    MethodToolCallbackProvider ..|> ToolCallbackProvider
+    McpServerConfig ..> MethodToolCallbackProvider : 声明 Bean
+```
+
+读图引导：服务端暴露链从 `McpServerConfig` 声明 Bean 开始——`MethodToolCallbackProvider.builder().toolObjects(...)` 扫描 `@Tool` 方法，产出的 `ToolCallbackProvider` 才是 MCP Server 真正认识的工具来源；`@Component + @Tool` 本身不在这条链上，所以缺 Provider 就不生效。
 
 ## 4. 传输协议：Streamable HTTP 是现行标准
 

@@ -175,6 +175,51 @@ Provider 实现：`OpenAiAudioSpeechOptions implements TextToSpeechOptions`（�
 
 ## 7. RAG API
 
+```mermaid
+classDiagram
+    class VectorStore {
+        <<interface>>
+        +getName()
+        +add(List~Document~)
+        +delete(Filter.Expression)
+        +similaritySearch(SearchRequest)
+    }
+    class DocumentWriter {
+        <<interface>>
+        +accept(List~Document~)
+    }
+    class VectorStoreRetriever {
+        <<interface>>
+        +similaritySearch(SearchRequest)
+    }
+    class SearchRequest {
+        +builder() Builder
+        +getQuery()
+        +getTopK()
+        +getSimilarityThreshold()
+        +getFilterExpression()
+    }
+    class Document {
+        +builder() Builder
+        +getId()
+        +getText()
+        +getScore()
+        +getMetadata()
+    }
+    class Filter_Expression["Filter.Expression"] {
+        +type()
+        +left()
+        +right()
+    }
+    DocumentWriter <|-- VectorStore
+    VectorStoreRetriever <|-- VectorStore
+    VectorStore ..> Document : 写入与返回
+    VectorStore ..> SearchRequest : 检索参数
+    SearchRequest ..> Filter_Expression : filterExpression
+```
+
+读图引导：`VectorStore` 同时继承写入侧 `DocumentWriter` 与检索侧 `VectorStoreRetriever`，两条能力分别对应 `add/accept` 与 `similaritySearch`；检索参数集中在 `SearchRequest`，过滤条件再下沉到 `Filter.Expression`，文档载荷统一是 `Document`（`getScore()` 只在检索命中时才有值）。
+
 ### 7.1 VectorStore
 
 | 成员 | 签名 |

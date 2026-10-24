@@ -124,6 +124,24 @@ public record GreeterProperties(
 
 **选型**：配置需要运行期可变（如热更新场景手动 set）→ setter 形态；配置天然不可变、想 final 语义 → record。两者对消费者 yaml 完全一致，可随时互换。
 
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    Y["消费者配置<br/>demo.greeter.prefix / uppercase / retries"] --> B["Binder 按前缀收集同名键"]
+    B --> Q{"Properties 类的绑定形态"}
+    Q -->|"setter 类"| S["无参构造创建空实例"]
+    S --> S2["逐键调 setter 注入"]
+    S2 --> S3["未配置的键保留字段初始化值"]
+    Q -->|"record"| R["调用规范构造器一次成型"]
+    R --> R2["逐参数注入<br/>默认值写在 @DefaultValue"]
+    R2 --> R3["@DefaultValue 只在构造参数合法<br/>标字段直接编译报错"]
+    S3 --> O["同一个强类型 Properties 实例"]
+    R3 --> O
+    O --> W["自动配置类取用<br/>消费者 yaml 两种形态完全一致"]
+```
+
+读图引导：同一个前缀下的键，按类的形态走两条不同入口——setter 类先无参构造再逐个 setter 注入，record 直接进规范构造器一次成型；默认值也随之住在两个不同地方（字段初始化 vs `@DefaultValue`），但分叉在 `Binder` 之后合流，消费者写的 yaml 一字不差。
+
 **挂载方式**（01 篇条件的配套，写法实证于 03 篇实战）：
 
 ```java

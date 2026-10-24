@@ -59,6 +59,34 @@ curl -si -X POST "http://localhost:8080/chat" \
 
 > 为什么用 `transformDeferred` + `deferContextual`：WebFlux 中 header 写入发生在响应组装时，直接在 filter 开头读 span 可能拿到 null（尚未进入订阅上下文）；挂到 Reactor Context 的自动传播链上读才稳定（[教程 03-WebFlux与响应式编程/00-WebFlux从零入门] 的订阅时机问题）。
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant CL as 客户端
+    participant TB as TenantBaggageFilter<br/>@Order(-200)
+    participant TR as TraceIdResponseFilter<br/>@Order(-100)
+    participant CH as 下游过滤链与 Controller
+    participant RS as 响应对象
+
+    CL->>TB: POST /chat + X-Tenant-Id
+    TB->>TB: tenant-id 写入 Baggage，行李先上车
+    TB->>TR: 继续过滤链
+    TR->>CH: chain.filter 取得下游 Mono，尚未执行
+    TR->>TR: transformDeferred 包装写头逻辑
+    Note over TR: 包装到订阅时才执行<br/>直接在 filter 开头读 span 会拿到 null
+    TR->>TR: 订阅时 deferContextual 读到 Reactor Context
+    TR->>TR: tracer.currentSpan 取当前 span
+    alt span 非 null
+        TR->>RS: 预写响应头 X-Trace-Id
+    else span 为 null
+        TR->>RS: 不写响应头
+    end
+    TR->>CH: 订阅下游 Mono
+    CH-->>CL: 响应体
+```
+
+读图引导：请求按 `@Order` 先经行李过滤器、再经 trace 过滤器，但响应头不是在线性代码里立刻写——`transformDeferred` 把写头动作推迟到 Mono 被订阅，`deferContextual` 保证执行那一刻正处在 Reactor Context 中，`tracer.currentSpan()` 才稳定读得到；在 filter 开头直接读，落到的正是图里标注的 null 分支。
+
 ## 4.2 通道二：结构化日志（给机器看）
 
 grep 适合人肉排障，工业检索要结构化。最小改动：自定义 pattern 输出 KV 行（不引新依赖，与零额外安装偏好一致；将来换 Logstash encoder 只改 pattern 处）：

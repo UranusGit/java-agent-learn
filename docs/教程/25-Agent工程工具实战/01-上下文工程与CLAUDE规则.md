@@ -56,6 +56,29 @@
 
 **记忆与规则的区别**：会话中口头纠正 Agent（"以后别这样"）只管本次；要求它**写进 CLAUDE.md 或持久记忆**才管长期。养成闭环习惯：每次纠正后追加一句"把这个教训记下来"。
 
+会话上下文的几条纪律合起来是一条状态迁移线：
+
+```mermaid
+stateDiagram-v2
+    state "执行中（上下文持续累积）" as Running
+    state "上下文将满" as NearlyFull
+    state "已压缩（保留指示生效）" as Compacted
+    state "已落盘（进度进文件）" as Persisted
+    state "新会话（干净起点）" as Fresh
+
+    [*] --> Running
+    Running --> NearlyFull: 占用升高（历史越堆越满）
+    NearlyFull --> Compacted: /compact 带“保留什么、丢弃什么”
+    Compacted --> Running: 继续执行
+    Running --> Fresh: 换任务 → /clear
+    Fresh --> Running: 新任务开始
+    Running --> Persisted: 长任务进度写入 PLAN.md / 进度文件
+    Persisted --> Compacted: compact 无损
+    Persisted --> Fresh: 换会话续做
+```
+
+读图引导：这张图把 §2 的会话纪律画成状态迁移——"执行中"是上下文持续累积的常态；临近窗口时，只有带保留指示的 `/compact` 才是可控压缩，裸 compact 不在图里因为它会丢掉你要的约束；换任务走 `/clear` 直接开干净起点；而"进度已落盘"是让 compact 与换会话都无损的前提。
+
 ## 3. 给上下文的心得清单（按 ROI 排序）
 
 1. **入口指路** > 粘贴代码：让 Agent 自己读 `file:line`（它有工具），比你粘贴更准还省窗口；只在它读不到的地方（外部系统报错截图）才粘贴。

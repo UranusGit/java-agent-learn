@@ -57,6 +57,31 @@ claude -p "统计本仓 TODO 数量" --output-format json
 
 **坑三：会话续做依赖 ID，而 ID 会丢**。`--continue` 的精确边界：只接**当前目录**最近一次会话，且 v2.1.257+ 起**不会**接一个还在运行的后台会话；`--resume` 按 ID/名字/`.jsonl` 转录文件绝对路径恢复，且**按 ID 可跨目录找到本机任意项目的会话**（官方："finds the session by its ID in any project on this machine"）。工程纪律四条：①编排脚本要从 `json` 输出里**抓 `session_id` 存下来**，隔天续做报 ID，不赌"当前目录最近一次"；②给会话起名（`-n/--name`，本机 `claude --help` 在列）后可按名字 resume，比记 UUID 可读；③`--fork-session` 恢复时**分叉新 ID** 不复用原 ID——要在同一恢复点上试两条分支时用；④两个隐藏陷阱：`--no-session-persistence`（不落盘 = 永不可 resume，只给一次性任务用）、会话文件默认受 30 天保留清扫（`cleanupPeriodDays`）——隔月才想起续的任务可能已被清。与 06 篇 §3 的立场互锚不变：resume 救刚崩的会话，落盘协议管隔天续做。
 
+会话从结束到续做，有哪几条路可走、哪条是死路：
+
+```mermaid
+stateDiagram-v2
+    state "运行中" as Running
+    state "已落盘（默认持久化）" as Saved
+    state "已续接" as Continued
+    state "已恢复" as Resumed
+    state "已分叉（新会话 ID）" as Forked
+    state "不可恢复" as Lost
+
+    [*] --> Running
+    Running --> Saved: 正常结束 / 崩溃
+    Running --> Lost: --no-session-persistence
+    Saved --> Continued: --continue<br/>仅当前目录最近一次，且不接运行中的会话
+    Saved --> Resumed: --resume<br/>按 ID / 名字 / .jsonl，按 ID 可跨目录
+    Saved --> Lost: 超过 30 天保留期（cleanupPeriodDays）
+    Continued --> Running
+    Resumed --> Running
+    Resumed --> Forked: --fork-session<br/>同一恢复点分叉出新 ID
+    Forked --> Running: 在恢复点上继续
+```
+
+读图引导：图中只有两条通往"不可恢复"的边——没落盘（`--no-session-persistence`）与超过保留期，这正是"ID 会丢"的两种物理解释；`--continue` 依赖"当前目录最近一次"这个隐含条件，`--resume` 才是按 ID 跨目录的续做入口；`--fork-session` 是恢复点上的分支而不是再恢复一次。
+
 **节末自查**：CI 里跑批量整改，三个坑各对应哪条必配项？"CI 永远绿"最可能是哪个坑的哪种形态？
 
 ## 1.6 headless 进 CI：审查机器人与批量任务的编排形态（四要素）

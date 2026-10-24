@@ -218,6 +218,26 @@ flowchart TB
 
 用一个类比记住它：**分店先贴了自己的价目表（按组配置），总部随后又贴了一张总表（全局 connector），把分店那张盖住了**——但分店的地址牌（base-url）总部没动，所以地址是对的、价格（超时）是总部的。类比到此为止：这不是官僚问题而是装配顺序问题，解法就是"让分店最后贴"。
 
+把这条覆盖链按执行顺序摊成时序：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    participant P as Properties 配置器<br/>order = HIGHEST_PRECEDENCE
+    participant B as 组 WebClient.Builder
+    participant C as Customizer 配置器<br/>order = 0
+    participant Y as 自定义配置器<br/>order = 100
+
+    Note over P,B: 装配阶段，按 order 从小到大依次执行
+    P->>B: 设按组 connector（read 500ms）+ base-url + default-header
+    C->>B: builder.clientConnector(全局 connector)<br/>（全局未配读超时 → 无 readTimeout）
+    Note over B: 覆盖语义：最后调用者赢<br/>base-url 保留，按组超时被冲掉
+    Y->>B: 重新装按组 connector（read 500ms）
+    Note over B: 按组超时恢复生效
+```
+
+读图引导：这张图的读法是"谁后动笔谁说了算"——Properties 配置器最早写下按组 connector 与 base-url，Customizer 配置器（order=0）随后把全局 connector 整个装上，`clientConnector()` 是覆盖语义，于是按组超时被冲掉而 base-url 因为不在同一条属性上得以保留；自定义配置器只要 order 大于 0 就能最后落锤把按组 connector 装回去。这也解释了 §5.1 为什么"自定义配置器一设就灵"。
+
 ### 6.4 对策：自定义组配置器最后落锤（实测生效）
 
 让自定义配置器排在 Customizer 配置器（order=0）**之后**，用按组设置重新装 connector：

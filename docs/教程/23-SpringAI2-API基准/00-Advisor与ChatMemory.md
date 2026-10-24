@@ -30,6 +30,43 @@ public interface BaseAdvisor extends CallAdvisor, StreamAdvisor {
 }
 ```
 
+```mermaid
+classDiagram
+    class Advisor {
+        <<interface>>
+        +getName() String
+    }
+    class CallAdvisor {
+        <<interface>>
+        +adviseCall(ChatClientRequest, CallAdvisorChain) ChatClientResponse
+    }
+    class StreamAdvisor {
+        <<interface>>
+        +adviseStream(ChatClientRequest, StreamAdvisorChain) Flux~ChatClientResponse~
+    }
+    class BaseAdvisor {
+        <<interface>>
+        +before(ChatClientRequest, AdvisorChain) ChatClientRequest
+        +after(ChatClientResponse, AdvisorChain) ChatClientResponse
+    }
+    class CallAdvisorChain {
+        <<interface>>
+        +nextCall(ChatClientRequest) ChatClientResponse
+    }
+    class StreamAdvisorChain {
+        <<interface>>
+        +nextStream(ChatClientRequest) Flux~ChatClientResponse~
+    }
+    Advisor <|-- CallAdvisor
+    Advisor <|-- StreamAdvisor
+    CallAdvisor <|-- BaseAdvisor
+    StreamAdvisor <|-- BaseAdvisor
+    CallAdvisor ..> CallAdvisorChain : nextCall 放行
+    StreamAdvisor ..> StreamAdvisorChain : nextStream 放行
+```
+
+读图引导：先看顶层 `Advisor` 只有 `getName()`，向下分成 call/stream 两条互不平行的支路；`BaseAdvisor` 同时继承两者，所以只关心 before/after 时实现它最省。右侧两个 Chain 是「放行开关」——调用 `nextCall/nextStream` 才继续洋葱下一层，不调用即短路。
+
 `Advisor` 接口本身只有 `String getName()`（**抽象方法**，无默认实现）。`ChatClientRequest`/`ChatClientResponse` 是 2.0 的请求/响应类型（均为 record），不是 1.0 的 `AdvisedRequest`/`AdvisedResponse`。
 
 ### 1.2 正确的自定义 Advisor 写法（基准模板）

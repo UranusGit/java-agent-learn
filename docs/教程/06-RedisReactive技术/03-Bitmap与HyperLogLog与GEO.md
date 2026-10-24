@@ -216,6 +216,19 @@ GEO 把**经纬度编码成 52 bit 分数**塞进有序集合：member 是资源
 
 `search` 的距离与排序**都要显式要**：不带 args 的重载不发 WITHDIST（Redis 端不算距离），`GeoResult.getDistance()` 恒为 0——实测复现：同一份数据不带 WITHDIST 返回"仅 member、顺序不按距离"，带 WITHDIST 才返回真实距离。就近检索的标准形态 = `includeDistance()` + `sortAscending()`。
 
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    P["Point(经度, 纬度)"] --> G["编码成 52 bit geohash 分数"]
+    G --> Z["塞进 ZSet：member = 门店 / 节点<br/>score = 位置分数"]
+    R["参考点 GeoReference"] --> S["GEOSEARCH：半径 / 矩形"]
+    Z --> S
+    S -->|"不带 args"| O1["只回 member<br/>距离恒 0、顺序不保证"]
+    S -->|"includeDistance + sortAscending"| O2["GeoResult：member + 真实距离<br/>按近到远"]
+```
+
+读图引导：这张数据流图回答"GEO 底层为什么是 ZSet、距离和排序为什么要显式要"——经纬度先编码成 ZSet 的 score 才能检索，而距离与排序是检索出口的附加项，不点就不算。
+
 ### 4.2 动手：附近的门店
 
 ```java

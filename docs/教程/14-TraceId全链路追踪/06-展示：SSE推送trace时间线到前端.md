@@ -225,6 +225,37 @@ public class TraceEventController {
 }
 ```
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant O as Observation 生命周期
+    participant H as AgentEventCollector
+    participant K as startNanos 计时表
+    participant S as Sinks replay 64
+    participant E as GET /trace/events
+    participant F as 前端 EventSource
+
+    F->>E: 订阅 SSE
+    E->>S: asFlux 订阅
+    S-->>E: 回放最近 64 条
+    E-->>F: 先补历史再转实时
+    Note over O: 一次 Agent 请求开始
+    O->>H: supportsContext 放行后回调 onStart
+    H->>K: 按 Context 身份哈希记起点
+    O->>H: 观测结束回调 onStop
+    H->>K: 取出起点并算出 elapsedMillis
+    Note over H: 按三段观测分派<br/>CHAT_CLIENT / LLM / TOOL<br/>事件带 traceId 与耗时
+    H->>S: tryEmitNext 发送事件
+    Note over H,S: 返回值未判，失败即静默丢一条<br/>断线补偿只能回档案拉快照
+    S-->>E: 广播给所有订阅者
+    E-->>F: data 阶段事件
+    loop 每 15 秒
+        E-->>F: PING 心跳
+    end
+```
+
+读图引导：时间线的事件不是前端去问来的，而是观测生命周期自己"长"出来的——`onStart` 在计时表记起点，`onStop` 取回起点算 `elapsedMillis` 并按三段观测分派成事件，经 `Sinks` 广播给 SSE 端点，再由 `EventSource` 渲染；新订阅者先收到 replay 缓冲的最近 64 条，之后才接实时流与 15 秒心跳。
+
 ### 验证（curl 消费 SSE）
 
 ```bash

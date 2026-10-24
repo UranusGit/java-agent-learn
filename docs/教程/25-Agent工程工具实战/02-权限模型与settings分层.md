@@ -85,6 +85,22 @@
 - 更反直觉的两条：① **deny 在任何层都压过任何层的 allow**——用户层 allow 拦不住项目层 deny，反之亦然；② **项目层的 allow 规则与 additionalDirectories 要等 workspace trust 接受后才生效，deny/ask 立即生效**——"clone 下来就自动放行"不存在，这是刻意的安全设计；
 - 审批弹窗点 "Yes, and don't ask again"，CLI 把规则写进**项目根的 `settings.local.json`**；VS Code 扩展的审批卡则**可选落哪层**（含团队共享层）——同一动作两端口径不同（00 篇 §2.5 坑二的又一例）。
 
+"同一项配置出现在多层"该怎么判，一张图分三条规则：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    A["同一项配置出现在多层"] --> B{"这一项是？"}
+    B -- "标量键" --> C["优先级栈：managed > 命令行 --settings > local > project > user<br/>高层唯一胜出"]
+    B -- "列表键（如 permissions.allow）" --> D["跨层合并：各层规则同时生效<br/>是相加不是覆盖"]
+    D --> E{"任意层存在 deny？"}
+    E -- "有" --> F["deny 压过任何层的 allow<br/>用户层 allow 挡不住项目层 deny"]
+    E -- "没有" --> G["按 allow / ask 规则判定"]
+    A --> H["生效时机：项目层 allow 与 additionalDirectories<br/>待 workspace trust 接受后才生效；deny / ask 立即生效"]
+```
+
+读图引导：先看键的类型——标量键走"谁赢"的优先级栈，列表键走"全都要"的跨层合并；再看 deny 这条横线，它在任何层都压过任何层的 allow；最后看生效时机，项目层的放行类配置要等 workspace trust，而 deny/ask 立刻生效。三处合起来才是完整的合并语义。
+
 **坑三：把 hooks 当权限系统用**。hooks 确定性执行是真的，但"确定性"≠"边界"。官方三处明示：
 
 - hook 的 `if` 过滤是**尽力而为**——官方原话："要强制硬性 allow/deny，用权限系统而不是 hook"（"use the permission system rather than a hook to enforce a hard allow or deny"）；

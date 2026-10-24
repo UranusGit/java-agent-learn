@@ -121,6 +121,31 @@ class ToolObservationTest {
 
 本篇保留的是**观测测试视角**的收口：链路通没通，以 10.5 表的"跨服务验证"（两服务 span 同树、日志同 traceId）与"手动传 traceparent"（排障重放）两个用例为准——传播机制在 06 夹学，传播的**验证出口**留在测试清单里。进程内换线程（不过 HTTP 边界）的断链是另一族问题，见下一节。
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 客户端
+    participant A as Agent 服务
+    participant W as WebClient 观测装饰
+    participant T as 工具服务
+    participant Z as tracing 后端
+
+    C->>A: POST /chat
+    A->>A: 创建根 Span，traceId=T
+    A->>W: 发起下游调用
+    W->>T: 请求头注入 traceparent 00-T-spanId-01
+    Note over W: 标准客户端的 Sender 观测 Handler 自动 inject<br/>业务代码零改动
+    T->>T: Propagator 抽取 traceparent<br/>接收方 Handler 认领 ReceiverContext
+    T-->>W: 工具结果，下游 Span 归属同一 traceId=T
+    W-->>A: 工具结果
+    A-->>C: 回答
+    A->>Z: 上报 Span
+    T->>Z: 上报 Span
+    Note over Z: 两个服务的 Span 落在同一棵 trace 树上
+```
+
+读图引导：链路跨边界的接力只有两步——出口侧由 WebClient 的观测装饰自动把 `traceparent` 注入请求头，入口侧由下游的 `Propagator` 与接收方 Handler 抽出同一对 traceId/spanId。两步之间没有任何业务代码，这正是标准客户端"零代码"、而手写 SDK 绕过观测装饰就必须自己拼头的原因。
+
 ## 10.4 进程内传播的坑：@Async 与线程池
 
 除跨服务外，进程内换线程也断链。两条规则（呼应 02 关 WebFlux 铁律）：

@@ -23,6 +23,34 @@
 
 ## 二、① 设计哲学：五条哲学（改变底层判断）
 
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    subgraph dsh["DeepSeek Harness 机制"]
+        direction TB
+        P1["P1 会话日志即真相<br/>模型可见输入可从日志重建"]
+        P2["P2 一切皆插件<br/>注册是可逆 effect"]
+        P3["P3 能力缝三分离<br/>定义 / 提供者 / 消费者"]
+        P4["P4 状态由数据推导<br/>不维护第二套状态机"]
+        P5["P5 fail-closed<br/>无法保证安全就拒绝"]
+    end
+    subgraph java["Java / Spring AI 落点"]
+        direction TB
+        J1["session_event 追加表<br/>+ append 唯一写入口 + deriveMessages()"]
+        J2["@Component + SmartLifecycle<br/>+ 可逆注册表"]
+        J3["抽象接口 + @ConditionalOnProperty 实现<br/>+ @Component 消费者"]
+        J4["fold(List⟨Event⟩) → State<br/>内存态只当缓存"]
+        J5["工具默认 deny<br/>审批无 answerer 默认拒绝"]
+    end
+    P1 --> J1
+    P2 --> J2
+    P3 --> J3
+    P4 --> J4
+    P5 --> J5
+```
+
+读图引导：左列是五条语言无关的哲学，右列是逐条对应的 Java 落点，五条平行线没有先后依赖——可以按当前痛点任选一条先落；注意 P2/P3 的落点都落在「注册与替换」这一层，说明插件化与能力缝在 Java 里共用同一套 Bean/接口机制。
+
 ### P1. 会话日志即真相（Model-visible means logged）
 - **取什么**：所有模型可见输入必须能从会话日志重建，且由运行时不变式守护（`ctx.invariants`）。
 - **为什么**：「会话状态可信」的地基——崩溃恢复、审计、回放、fork 全免费。Spring AI 的 `ChatMemory` 只是内存态。
@@ -277,6 +305,24 @@
 | ⑥ | 持久化重试（请求失败恢复事件层重试） |
 | ⑦ | 投影与冷读阶梯（title/stats/todos 投影 + 缓存降级） |
 | ⑧ | 可逆注册 + 灰度（插件注册/注销成对 + profile 层叠） |
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    A["当前痛点是什么"] --> B{"会话状态不可信<br/>无法回放"}
+    B -- "是" --> P1["先做 ① 事件溯源会话日志<br/>+ ② 崩溃闭合 / write-behind"]
+    B -- "否" --> C{"工具治理缺审批 / 沙箱"}
+    C -- "是" --> P2["先做 ④ 工具三阶段管线<br/>+ ⑤ 凭证不落地"]
+    C -- "否" --> D{"多 Agent 编排越写越乱"}
+    D -- "是" --> P3["先做 ⑥ 持久化重试<br/>+ ⑦ 投影与冷读阶梯"]
+    D -- "否" --> P4["先做 ③ 能力缝重构<br/>+ ⑧ 可逆注册与灰度"]
+    P1 --> OUT["按 §十四 的 Java 验收标准逐项自检"]
+    P2 --> OUT
+    P3 --> OUT
+    P4 --> OUT
+```
+
+读图引导：四个判断按「会话可信 → 工具治理 → 多 Agent 编排 → 其余」的顺序分流，三条「是」支路各给一组起步步骤，最后一条兜底支路接住其余痛点，四条支路最终都汇到同一个验收出口——这正是本节 8 步路线图的按痛点裁剪版，不是要求按序号依次全做。
 
 **每步 Java 验收标准**：
 1. 会话日志：崩溃后能重建「模型看到的全部历史」；

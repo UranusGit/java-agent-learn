@@ -264,6 +264,23 @@ zipWhen 前值为空的结果 = null（null，且上面没打印任何回源日�
 
 和实验七同根同源：**空值沿链传播，短路一切下游**。"缓存没有就回源"的直觉写法在响应式里是错的——`zipWhen` 不会替你触发"else 分支"，正确的缓存兜底形态是 `cacheHit.switchIfEmpty(Mono.defer(() -> loadFromDb(id)))`（`switchIfEmpty` 是"空值else"，06 篇展开）。
 
+```mermaid
+sequenceDiagram
+    participant C as 前值源（缓存）
+    participant Z as zipWhen
+    participant L as 后路 lambda（回源查库）
+    Note over C,L: 前值有值：两条流都留
+    C-->>Z: 发出前值 user-42
+    Z->>L: 用前值构造后路流
+    L-->>Z: 发出后值
+    Note over Z: 合成 Tuple2⟨前值, 后值⟩
+    Note over C,L: 前值空（缓存 miss）：整体空，后路永不触发
+    C-->>Z: 只发 onComplete，没有值
+    Note over Z,L: zipWhen 直接空完成——lambda 一次都没执行，也无报错
+```
+
+读图引导：这张时序图回答"缓存 miss 时回源分支为什么一行都没跑"——zipWhen 必须先拿到前值才能构造后路流；前值空完成会让它直接空收场，后路 lambda 根本没有被调用的时机。
+
 ## 7. 一个源报错：整体立刻失败（test07）
 
 **✅ 立即验证**：跑 `test07`。预期控制台输出（逐字）：
@@ -281,6 +298,20 @@ zip 整体失败，异常 = 风控接口超时
 | 全部有值 | Tuple（等最慢者） |
 | 任一源空 | **整体空**（安静） |
 | 任一源报错 | **整体失败**（第一个 error 传播） |
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    Z["Mono.zip(d0, d1, d2)：并发订阅，等各源各出一个值"] --> E{"先到的是哪种信号？"}
+    E -->|"任一源报错"| ERR["整体立刻失败<br/>第一个 error 向外传播"]
+    E -->|"任一源空完成"| EMPTY["整体空完成（静默）<br/>无值、无错误、block 得 null"]
+    E -->|"三个源都出值"| OK["按源位置装进 Tuple3<br/>总耗时 ≈ 最慢源"]
+    EMPTY --> FIX1["合法空：进 zip 前 defaultIfEmpty(兜底值)"]
+    EMPTY --> FIX2["空即异常：进 zip 前 switchIfEmpty(Mono.error(...))"]
+    ERR --> FIX3["单源 onErrorResume 包住这一路<br/>整体才不被一路拖垮"]
+```
+
+读图引导：这张图把 zip 的三种信号结局和各自的补救动作放在同一条决策线上——读者最容易混淆的"空"与"错"在这里分叉，而且两条补救都要发生在**进 zip 之前**。
 
 ## 8. 在 Spring AI Agent 系统里的落点
 

@@ -21,6 +21,20 @@
 
 **配置广播恰好是 Pub/Sub 的甜区**：新配置丢了没关系（实例还有旧配置在跑），且每个实例都要收到（广播语义）。
 
+```mermaid
+sequenceDiagram
+    participant P as 发布端
+    participant R as Redis 频道
+    participant A as 订阅者 A（在线）
+    participant B as 订阅者 B（断线中）
+    P->>R: PUBLISH 配置变更
+    R-->>A: 立即收到（广播，每个订阅者一份）
+    Note over B: 断线期间不在场——消息不落地，永久蒸发
+    Note over P,R: 换成 Stream：消息落地、按组位移续读，断线重连能补
+```
+
+读图引导：这张时序图回答"消息去哪了"——Pub/Sub 的投递只发生在发布的那一刻，断线者不在场就永久错过；这正是它与 Stream 的分水岭（是否落地、能否补读）。
+
 ## 2. 订阅端：`listenToChannel` 常驻订阅（三个坑先亮出来）
 
 javap 实证签名（`ReactiveRedisOperations`，4.1.0）：
@@ -263,6 +277,24 @@ MATCH 的真相是本节最值钱的一句——**它不是性能开关**。官�
 失败排查：多次 true → 你在 Lua 里写了 SISMEMBER+SADD 两步（和 Java 两步一样有竞态——竞态靠"单命令/单脚本"消除，不靠换语言）；结果类型报错 → `RedisScript.of` 第二个参数漏了 `Long.class`。
 
 **什么时候必须上 Lua**：两个操作之间的**一致性必须瞬时成立**且并发可见（限流"判+加"、去重"判+登"、分布式锁"判+占"——06 篇）。代价：脚本难调试难测试——**能用单条命令（SADD/SETNX/INCR）达成的原子性，优先单条命令**，Lua 是单条命令表达不了时的收口手段。
+
+```mermaid
+sequenceDiagram
+    participant C1 as 请求 A
+    participant C2 as 请求 B
+    participant R as Redis
+    Note over C1,R: 两步写法：判与加之间隔了一次网络往返
+    C1->>R: SISMEMBER c-100 → 0（没见过）
+    C2->>R: SISMEMBER c-100 → 0（也没见过）
+    C1->>R: SADD c-100 → 1
+    C2->>R: SADD c-100 → 1（同一 id 放行两次）
+    Note over C1,R: Lua 写法：判定与登记在脚本内一口气完成
+    C1->>R: EVALSHA：SADD c-100 → 1（放行）
+    C2->>R: EVALSHA：SADD c-100 → 0（拒绝）
+    Note over C1,R: 脚本执行期间不插入其他命令——并发 10 次恰好放行 1 个
+```
+
+读图引导：这张时序图回答"两步去重为什么会有竞态、Lua 消除了其中的哪一段时间窗"——两步写法在 SISMEMBER 与 SADD 之间留了一次往返，两个请求都能看到"没见过"；Lua 把判与加压进同一段不可插入的执行区间。
 
 ## 7. Pub/Sub 的岗位：传令兵，不是运输队
 

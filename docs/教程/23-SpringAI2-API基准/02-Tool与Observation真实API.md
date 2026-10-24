@@ -67,6 +67,47 @@ ToolCallback cb2 = FunctionToolCallback.builder("queryOrder",
 // ❌ 虚构：ToolCallback.builder()、.toolFunction(fn) 链（教程 00-Agent基础与核心/03-工具调用 旧稿）
 ```
 
+```mermaid
+classDiagram
+    class ToolCallback {
+        <<interface>>
+        +getToolDefinition() ToolDefinition
+        +call(String args) String
+    }
+    class ToolDefinition {
+        <<interface>>
+        +name() String
+        +description() String
+        +inputSchema() String
+    }
+    class MethodToolCallback {
+        +builder() Builder
+    }
+    class FunctionToolCallback {
+        +builder(String, Function) Builder
+    }
+    class ToolCallingManager {
+    }
+    class ToolCallingObservationContext {
+        +getToolDefinition()
+        +getToolCallId()
+        +getToolCallArguments()
+        +getToolCallResult()
+    }
+    class ObservationHandler {
+        <<interface>>
+        +supportsContext(Context) boolean
+        +onStop(Context) void
+    }
+    MethodToolCallback ..|> ToolCallback
+    FunctionToolCallback ..|> ToolCallback
+    ToolCallback --> ToolDefinition : 三要素
+    ToolCallingManager --> ToolCallback : 执行前后拦截
+    ObservationHandler ..> ToolCallingObservationContext : 处理该上下文类型
+```
+
+读图引导：左侧两个具体实现（`MethodToolCallback` / `FunctionToolCallback`）都落到同一个 `ToolCallback` 接口，工具三要素统一装在 `ToolDefinition`；右上 `ToolCallingManager` 拦在接口外侧（执行前后），右下 Observation 只消费 `ToolCallingObservationContext`——两条扩展线互不替代。
+
 ### 1.3 工具执行的拦截/观测扩展点（层次分清）
 
 | 扩展点 | 能拦什么 | 不能拦什么 |
@@ -77,6 +118,22 @@ ToolCallback cb2 = FunctionToolCallback.builder("queryOrder",
 | Observation（框架原生） | Span/指标 | 业务逻辑 |
 
 > HITL 审批要拦"工具意图已定、执行未发生"——`ToolCallingManager` 是唯一稳定层（[教程 05-SpringAI核心机制/06-结构化输出 §正确落点]、[项目 06 v3] 完整落地）。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    A["要在工具执行前后插逻辑"] --> B{"要拦什么"}
+    B -- "审批 / 改写工具意图" --> C["装饰 ToolCallingManager<br/>唯一稳定落点"]
+    B -- "单个工具执行前后" --> D["包装 ToolCallback"]
+    B -- "只要 Span / 指标" --> E["Observation<br/>ToolCallingObservationContext"]
+    B -- "用 Spring AOP @Around" --> F["收不到调用<br/>框架反射绕过代理"]
+    C --> G["能覆盖批量语义"]
+    D --> H["只管单个工具"]
+    E --> I["不碰业务逻辑"]
+    F --> J["不可用，换 C"]
+```
+
+读图引导：从「要拦什么」分叉——审批/改写实参走 `ToolCallingManager`，单工具前后走 `ToolCallback` 包装，只要遥测走 Observation，而 Spring AOP 那条支路是死路（框架反射调用绕过代理，收不到 `@Tool` 执行）；图中把「能覆盖批量语义」与「只管单个工具」并列，正是选层的判据。
 
 ## 2. 结构化输出：entity() 真实重载
 

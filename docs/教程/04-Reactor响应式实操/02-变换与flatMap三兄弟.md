@@ -521,6 +521,22 @@ C flatMap + boundedElastic → [real#2@boundedElastic-3, real#3@boundedElastic-1
 
 判据一句话：**并发只来自"把工作交给别的线程的异步源"，flatMap 本身只合并不换线程**。落到 WebFlux 生产：main 的位置站的是 reactor-http-nio 事件循环——同样的串行阻塞，代价是整条事件循环被卡住、这台实例上所有请求一起排队，这正是 03 夹"禁止在 EventLoop 上 block/Thread.sleep"铁律的实测版：阻塞在 map/flatMap 的 lambda 里一样致命，换汤不换药（[教程 03-WebFlux与响应式编程/06-线程模型与调度器] §5）。
 
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    subgraph A["A 段：map 里阻塞——纯串行"]
+        A1["5 个任务"] -->|"全部挤在订阅线程 main"| A2["5 × 200ms 逐个执行"]
+    end
+    subgraph B["B 段：flatMap 里阻塞、无 subscribeOn——假并发"]
+        B1["5 条子流"] -->|"flatMap 只负责合并子流"| B2["仍在 main 上逐个订阅执行"]
+    end
+    subgraph C["C 段：flatMap + subscribeOn(boundedElastic)——真并发"]
+        C1["5 条子流"] -->|"每条子流交给弹性池的一条线程"| C2["5 条线程各跑 200ms<br/>完成序不再按源序"]
+    end
+```
+
+读图引导：这张图回答"为什么把阻塞体塞进 flatMap 不会变快"——并发只由异步源（`subscribeOn` 换线程）提供，flatMap 自己只合并、不换线程；三段的线程归属才是 1000ms 与 200ms 的分水岭。
+
 节末自查：把 `map(v -> 阻塞调用)` 换成 `flatMap(v -> Mono.fromCallable(阻塞调用))`，吞吐会变吗？差的那一行该写什么？（判据：test09 B/C 段——不会变，缺的是子流上的 `subscribeOn(Schedulers.boundedElastic())`，没有异步源就没有并发）
 
 

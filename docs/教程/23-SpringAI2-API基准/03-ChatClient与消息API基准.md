@@ -60,6 +60,28 @@
 
 **消息顺序由框架固定**（`DefaultChatClientUtils` 源码实证）：`system` 文本 → `messages(...)` → `user` 文本。`PromptUserSpec` 有 `text/params/param/media/metadata`；`PromptSystemSpec` 有 `text/params/param/metadata`（无 `media`）。
 
+```mermaid
+sequenceDiagram
+    participant U as 业务代码
+    participant CC as ChatClient
+    participant RS as ChatClientRequestSpec
+    participant CS as CallResponseSpec
+    participant M as ChatModel
+    U->>CC: builder(model).defaultXxx(...).build()
+    U->>CC: prompt()
+    CC-->>U: ChatClientRequestSpec
+    U->>RS: system(...) → messages(...) → user(...)
+    Note over RS: 消息顺序固定：system → messages → user
+    U->>RS: call()
+    RS-->>U: CallResponseSpec
+    U->>CS: entity(Person.class)
+    CS->>M: call(Prompt)
+    M-->>CS: ChatResponse
+    CS-->>U: Person 实体
+```
+
+读图引导：先看装配面的消息顺序固定为 `system → messages → user`，再看 `call()` 之后落到同步 `CallResponseSpec`；`entity(...)` 在返回前完成结构化转换，`content()` 则直接给 `String`——流式侧对应 `StreamResponseSpec`，且没有 `entity()`。
+
 **常见误用**：`prompt().options(OpenAiChatOptions.builder().build())` 编译不过（泛型上界是 Builder）；`system()` 调多次不会“追加”，最终只保留装配面上的系统文本。
 
 ## 3. 响应规格
