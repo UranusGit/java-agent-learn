@@ -267,6 +267,46 @@ public class CachingEmbeddingModel implements EmbeddingModel {
 
 本节的天花板也要看清：单实例的 LRU/Redis 缓存挡住的只是"进程内重复"与"精确 key 重复"。当 Agent 服务水平扩容到多实例、缓存对象从 embedding 向量扩展到租户配置、工具 schema、会话态与 LLM 答案时，单层缓存就该升级为分层体系——L1 进程内 → L2 Redis → L3 语义缓存的分工、穿透/击穿/雪崩的 Agent 特化形态与跨层失效传播，见 [教程 15-架构师进阶/03-多级缓存架构]。
 
+### 2.7 批量嵌入的顺序、索引与部分失败
+
+`embed(List<String>)` 的返回顺序有一个容易忽略的契约细节（`EmbeddingModel` 源码实证）：它直接把 `EmbeddingResponse.getResults()` 按**响应顺序**映射成 `List<float[]>`，**不按 `getIndex()` 排序**；`embed(List<Document>, options, batchingStrategy)` 更是用 `response.getResults().get(i)` **按位置**取第 i 个结果并对齐第 i 个文档（源码 L112）。这在 OpenAI 系供应商上通常没问题（返回顺序 = 请求顺序），但自建模型、代理网关或兼容供应商不保证时，会出现"向量与文本错位"——检索看似正常，语义全是乱的，且没有任何异常。
+
+```java
+// Spring AI 2.0.0 —— 不信任返回顺序时，按 getIndex() 自己归位
+import org.springframework.ai.embedding.Embedding;
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.ai.embedding.EmbeddingRequest;
+import org.springframework.ai.embedding.EmbeddingOptions;
+import org.springframework.ai.embedding.EmbeddingResponse;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+public List<float[]> embedPreservingIndex(EmbeddingModel model, List<String> texts) {
+    EmbeddingResponse response = model.call(new EmbeddingRequest(
+            texts, EmbeddingOptions.builder().model("text-embedding-3-small").build()));
+
+    List<float[]> ordered = new ArrayList<>(Collections.nCopies(texts.size(), null));
+    for (Embedding e : response.getResults()) {
+        Integer idx = e.getIndex();
+        if (idx == null || idx < 0 || idx >= texts.size() || ordered.get(idx) != null) {
+            throw new IllegalStateException("嵌入响应 index 非法或重复: " + idx);
+        }
+        ordered.set(idx, e.getOutput());
+    }
+    if (ordered.contains(null)) {
+        throw new IllegalStateException("嵌入响应缺少部分 index，计数=" + response.getResults().size());
+    }
+    return ordered;
+}
+```
+
+三个相关边界：
+
+- **没有逐条错误通道**：`EmbeddingResponse` 只有成功结果列表，没有"第 3 条失败"的字段；供应商通常整批失败，重试就是整批重发。嵌入是纯函数（同输入同输出），整批重试安全，但计费会重复——所以失败率要监控（§8）。
+- **`BatchingStrategy` 只管 token 预算，不管限流**：`TokenCountBatchingStrategy` 按 token 切批，不会因为供应商 429 自动降速；批量导入的并发/节奏控制要在调用侧做（§6.4 的批间 pacing、§14 篇的 `concatMap` + 退避）。
+- **不要对 `getIndex()` 做假设**：规范上它标识"该向量对应输入列表的下标"，但类型是 `Integer`，框架没有对空值/重复做防御（源码无校验）；自研供应商适配层时这是必须自测的一项。
+
 
 ## 3. Document 与切分
 
@@ -324,7 +364,7 @@ public class ChunkingService {
 }
 ```
 
-切分粒度是检索质量的第一杠杆：块太大则向量语义被稀释（检索「差不多都对」），块太小则上下文断裂。四个参数存在联动约束——`chunkSize` 决定语义密度，`minChunkSizeChars` 防碎块（小于它的块会被合并/丢弃），`minChunkLengthToEmbed` 过滤噪音（标题行、页码），`maxNumChunks` 防单文档爆炸（一份超大文档占满整个库）。调参从 `chunkSize=800` 起步（约 2-3 段落），按检索评测的召回率反馈微调。切分参数的调优方法论见 [教程 18-调优实战与方法论/02-环节体检：五环节指标与判病阈值] 的检索环节指标。
+切分粒度是检索质量的第一杠杆：块太大则向量语义被稀释（检索「差不多都对」），块太小则上下文断裂。四个参数的真实分工容易记反（源码实证，完整拆解见 [教程 05-SpringAI核心机制/12-模块化RAG与RetrievalAugmentationAdvisor §10.3]）：`chunkSize` 决定窗口上限；`minChunkSizeChars` 是**按标点截断的前缀门槛**（不是"小于它就合并"——源码没有合并逻辑）；`minChunkLengthToEmbed` 过滤噪音（单位是字符）；`maxNumChunks` 只限制主循环次数，**不限制尾块大小**（超限后剩余 token 会作为一个大块追加）。中文语料还要显式 `withPunctuationMarks(List.of('。','！','？','；','\n'))`——默认标点集只有英文 `.`、`?`、`!` 与换行。调参从 `chunkSize=800` 起步（约 2-3 段落），按检索评测的召回率反馈微调。切分参数的调优方法论见 [教程 18-调优实战与方法论/02-环节体检：五环节指标与判病阈值] 的检索环节指标。
 
 
 ## 4. VectorStore 抽象与 SearchRequest
@@ -772,6 +812,41 @@ public class DimensionGuard {
 `similaritySearch` 时 `Filter.Expression` 由 `PgVectorFilterExpressionConverter`（继承 `AbstractFilterExpressionConverter`）翻译成 pgvector 的 JSON 路径条件——pgvector 的 metadata 存为 `json` 列，翻译产物形如 `metadata->>'tenantId' == 't-1001'`。需要自定义 key 映射（如把元数据键映射到独立列以吃索引）时，实现 `FilterExpressionConverter` 接口替换即可。什么时候值得做：默认实现生成 `metadata->>'key'` 条件，**JSON 路径条件不走 B-tree 索引**，大数据量下每行都要解析 JSON——把高频过滤键（tenantId、docType）提升为独立物理列并用 converter 改写条件，过滤代价从 O(n) 降为索引查找。代价是写入链路要多维护一列，属于数据量上规模后的优化项，早期不做。
 
 
+### 6.7 过滤 + 近似索引的召回陷阱：为什么 topK=5 只回来 1 条
+
+多租户过滤一上量，最容易遇到的怪现象是：**同样的查询，不加 filter 回来 5 条，加了 `tenantId == 't-1'` 只回来 1 条甚至 0 条，但库里明明有该租户的数据**。这不是 Spring AI 的 bug，是 pgvector HNSW/IVFFlat 这类近似索引的工作方式：
+
+1. 索引扫描先按向量距离取出 `ef_search`（HNSW 默认 **40**；IVFFlat 对应 `ivfflat.probes`）个候选；
+2. `WHERE metadata->>'tenantId' = ...` 的过滤在**候选之后**生效（post-filter）；
+3. 若租户数据只占全库 2%，40 个候选里平均只剩 0.8 条——`LIMIT 5` 自然凑不满。
+
+全库越杂、过滤越严，召回缺口越大；`similarityThreshold` 再一卡，直接空结果。三种治理手段按优先级：
+
+| 手段 | 做法 | 适用/代价 |
+|------|------|----------|
+| **物理隔离/分区索引** | 每租户一个表或分区，或为高频过滤键建 partial index | 最彻底；租户数可控时首选，租户极多时表数量爆炸 |
+| **提升过滤键的索引性** | `tenantId` 从 JSON metadata 提升为独立列并建 B-tree；配合 partial index | 过滤列有 B-tree 后，规划器可先缩小范围；要改写入链路与 converter（§6.6） |
+| **迭代索引扫描（pgvector ≥ 0.8.0）** | `SET hnsw.iterative_scan = relaxed_order;` 让索引继续扫描直到凑够结果或达到 `hnsw.max_scan_tuples`（默认 20,000） | 改动最小；代价是空命中查询会扫到上限，延迟显著上升 |
+
+迭代扫描的两种模式（[pgvector README](https://github.com/pgvector/pgvector#iterative-index-scans) 口径）：`strict_order` 保证距离严格有序、成本高；`relaxed_order` 允许轻微乱序换取更好召回与性能，适合 RAG topK 场景。Spring AI 2.0 **没有提供这些 GUC 的配置键**（`PgVectorStoreBuilder` 的配置面见本夹 14 篇 §3.1，无对应项）——要在数据源层设置，例如 Hikari 的 `connection-init-sql`（对连接池每条连接生效）：
+
+```yaml
+# application.yml —— 数据库侧参数，不是 Spring AI 配置键
+spring:
+  datasource:
+    hikari:
+      connection-init-sql: >-
+        SET hnsw.iterative_scan = relaxed_order;
+        SET hnsw.ef_search = 100;
+```
+
+> 若驱动不支持一次执行多条语句，拆成两条 `SET` 或改用连接初始化回调；这两条是数据库会话参数，不是 Spring AI 配置键。
+
+上线前先量三件事：**过滤命中率**（该租户文档占全库比例）、**空检索率**（R2 指标）、**P99 延迟**。过滤命中率低于 5% 时，迭代扫描的空查询成本会很明显——此时优先做租户隔离或 partial index，而不是无限调大 `ef_search`。pgvector 版本用 `SELECT extversion FROM pg_extension WHERE extname = 'vector';` 确认，迭代扫描需要 ≥ 0.8.0。
+
+> 这条与 §4.3 的 `similarityThreshold` 调优是一对：阈值决定"候选里留多少"，近似索引决定"候选池本身够不够大"。只调阈值不解决候选池被过滤掏空的问题——先看 `topK` 与实际返回条数的差值，差值大就是本节的问题。
+
+
 ## 7. 企业级样例④：检索服务完整 Controller（WebFlux）
 
 把前面所有组件串成一条在线服务：租户头 → 强制租户过滤 → 相似度检索 → 组装上下文 → ChatClient 生成回答。全程 Mono 非阻塞，阻塞调用包进 `Mono.fromSupplier`：
@@ -952,6 +1027,7 @@ Embedding 与 VectorStore 都有原生观测：`EmbeddingModelObservationContext
 3. 2.0.0 的过滤 DSL 为什么没有 LIKE / BETWEEN？区间查询与前缀匹配分别怎么表达？（§5.2）
 4. 为什么不能在 `vectorStore.add()` 之前手动 `embed()`？需要自定义嵌入参数（如降维）时正解是什么？（§6.4）
 5. 换嵌入模型时"原地改配置"会导致什么后果？安全的迁移流程是哪四步？（§6.5）
+6. 加了租户 filter 后 `topK=5` 只回来 1 条，是过滤条件写错了吗？HNSW 的 `ef_search` 与 post-filter 各自扮演什么角色？三种治理手段的取舍是什么？（§6.7）
 
 **下一篇**：[15-评估测试Evaluation](15-评估测试Evaluation.md) — 检索质量与回答质量的量化评估。
 

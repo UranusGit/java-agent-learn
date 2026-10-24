@@ -82,7 +82,39 @@ classDiagram
     ChatClientRequestSpec --> Advisor
 ```
 
-**真实接口规格**：上方类图是讲解用的简化示意模型；`ChatClient` 的工厂方法（`create`/`builder` 全部重载）、`ChatClientRequestSpec` 链式方法全家族、`CallResponseSpec` 的 `entity` 六重载、`StreamResponseSpec` 三出口——真实签名以 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §2/§3] 为准（javap 实证表齐全）。三个易漏点提前圈出：① `.tools(Object...)` 挂 **`@Tool` 注解对象**、`.toolCallbacks(...)` 挂已构建回调，两条道最终都汇入 `ToolCallingChatOptions`（[教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §2.1]）；② `system`/`user` 在链上多次调用时**后者覆盖前者**，不是追加；③ `entity` 六重载仅存在于 `CallResponseSpec`——`StreamResponseSpec` 只有三个出口（`content`/`chatResponse`/`chatClientResponse`），且结构化解析失败抛异常而非返回 `null`。
+**真实接口规格**：上方类图是讲解用的简化示意模型；`ChatClient` 的工厂方法（`create`/`builder` 全部重载）、`ChatClientRequestSpec` 链式方法全家族、`CallResponseSpec` 的 `entity` 六重载、`StreamResponseSpec` 三出口——真实签名以 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §2/§3] 为准（javap 实证表齐全）。三个易漏点提前圈出：① `.tools(Object...)` 挂 **`@Tool` 注解对象**、`.toolCallbacks(...)` 挂已构建回调，两条道最终都汇入 `ToolCallingChatOptions`（[教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §2.1]）；② `system`/`user` 在链上多次调用时**文本后者覆盖前者**，不是追加（但 `media` 是累加，见 §2.3）；③ `entity` 六重载仅存在于 `CallResponseSpec`——`StreamResponseSpec` 只有三个出口（`content`/`chatResponse`/`chatClientResponse`），且结构化解析失败抛异常而非返回 `null`。
+
+### 1.3 执行时机：call() 只装链，终端方法才发请求
+
+这是读执行链时最容易被一行流畅 API 掩盖的事实。`chatClient.prompt().user("hi").call()` **并不会发请求**——`call()` 做两件事：① `buildAdvisorChain()` 把 Advisor 列表 + 链末端的 `ChatModelCallAdvisor`/`ChatModelStreamAdvisor` 装进 `DefaultAroundAdvisorChain`；② 把当前 spec 转成 `ChatClientRequest`，包成 `DefaultCallResponseSpec` 返回（源码 `DefaultChatClient.java` 的 `call()`/`stream()`，L1176-L1187）。真正的模型调用发生在 `content()`/`chatResponse()`/`chatClientResponse()`/`entity(...)`/`responseEntity(...)` 这些**终端方法**里。
+
+更关键的一层：**响应规格对象是一次性的**。链里是一个 `ConcurrentLinkedDeque`，每调用一次终端方法就 `pop()` 一个 Advisor（`DefaultAroundAdvisorChain.nextCall`/`nextStream`，源码实证）；第二次调用终端方法时队列已空，直接抛 `IllegalStateException: No CallAdvisors available to execute`（流式侧是 `No StreamAdvisors available to execute`），**不会重发一次模型请求**。本地探针（/tmp 副本，Fake ChatModel 计数）实测：
+
+| 操作序列 | 模型调用次数 | 结果 |
+|---------|-------------|------|
+| `var spec = ...call();` | 0 | 只装链 |
+| 接着 `spec.content()` | 1 | 正常返回 |
+| 接着 `spec.chatResponse()` | 仍是 1 | 抛 `No CallAdvisors available to execute` |
+| `stream()` 返回的 Flux 订阅两次 | 1 | 第二次抛 `No StreamAdvisors available to execute` |
+
+```java
+// Spring AI 2.0.0 —— 错误：把响应规格当可复用对象
+var spec = chatClient.prompt().user("hi").call();
+String text = spec.content();
+ChatResponse raw = spec.chatResponse();   // ← 抛 IllegalStateException，不是第二次调用模型
+
+// 正确一：只要一个出口，调一次即可
+ChatResponse raw2 = chatClient.prompt().user("hi").call().chatResponse();
+
+// 正确二：既要响应元数据又要实体，用 responseEntity 一次取齐（内部只调一次模型）
+// import 略：org.springframework.ai.chat.client.ResponseEntity（注意不是 Spring MVC 的同名类）
+ResponseEntity<ChatResponse, Answer> pair = chatClient.prompt()
+        .user("hi")
+        .call()
+        .responseEntity(Answer.class);
+```
+
+工程推论：**封装工具方法时不要返回 `CallResponseSpec`**——调用方拿到的是一次性游标，谁先消费谁用掉；要么在方法内部消费完再返回业务值，要么明确返回 `ResponseEntity`/自定义 record。这也是"看起来只是取个字段，线上却偶发 `No CallAdvisors available`"的根因：多半是某处对同一个 spec 取了两次。
 
 
 ## 2. 第一阶段：Prompt 装配
@@ -169,9 +201,61 @@ private String renderTemplate(String template, Map<String, Object> variables) {
 | Builder.`build` | `()` | 构建（不可变对象） |
 
 
+### 2.3 ChatClient.Builder 配置面与合并语义
+
+`ChatClient.Builder` 是"每个客户端一份默认装配"的入口。接口方法（javap `spring-ai-client-chat-2.0.0.jar`，`ChatClient.Builder`）与配置语义：
+
+| 方法 | 作用 | 与请求级写法的关系 |
+|------|------|-------------------|
+| `defaultSystem(String/Resource/Consumer<PromptSystemSpec>)` | 默认 system 文本/参数/元数据 | 请求级 `.system(String/Resource)` **整段覆盖**默认文本；`system(Consumer)` 仅在新文本非空时覆盖；参数与元数据 `putAll` 合并 |
+| `defaultUser(String/Resource/Consumer<PromptUserSpec>)` | 默认 user 文本/参数/媒体 | 请求级 `.user(String/Resource)` 覆盖文本；`user(Consumer)` 仅在新文本非空时覆盖；media **追加**；参数/元数据合并 |
+| `defaultOptions(ChatOptions.Builder)` | 默认生成参数（温度、模型…） | 请求级 `.options(ChatOptions.Builder)` 会**覆盖**这份 customizer，而不是叠加 |
+| `defaultAdvisors(Advisor.../List/Consumer<AdvisorSpec>)` | 默认 Advisor 链 | 请求级 `.advisors(...)` **追加**到默认链（同一份 spec 的 `advisors` 列表） |
+| `defaultTools(Object...)` | 默认工具（回调/Provider/`@Tool` POJO 自动分派） | 请求级 `.tools(...)` **完全覆盖**默认工具（javadoc 原文 completely override） |
+| `defaultToolContext(Map)` | 默认工具上下文 | 请求级 `.toolContext(Map)` `putAll` 合并 |
+| `defaultTemplateRenderer(TemplateRenderer)` | 默认模板渲染器 | 请求级 `.templateRenderer(...)` 覆盖 |
+| `clone()` | 复制当前 Builder 状态 | 用于派生多套客户端而不互相污染 |
+| `build()` | 产出 `ChatClient` | **不冻结默认规格**（见下） |
+
+> `defaultToolCallbacks(...)` 三个重载在 2.0.0 已 `@Deprecated(forRemoval = true)`，统一改用 `defaultTools(...)`（javap 实证）。
+
+两个容易踩的时序事实（2.0.0 sources 实证）：
+
+1. **`build()` 不复制默认规格**：`DefaultChatClientBuilder.build()` 直接 `new DefaultChatClient(this.defaultRequest)`，而 `DefaultChatClient` 持有的是**同一个**可变 spec 引用。构建之后再调 `builder.defaultSystem("SYS-2")`，已构建客户端的默认 system 会跟着变（本地探针实测：客户端看到的是构建后才写入的 `SYS-AFTER-BUILD`）。要冻结一份基线，用 `builder.clone().build()` 或构建后不再改 Builder。
+2. **请求拼装顺序固定为 system → messages → user**：`DefaultChatClientUtils.toChatClientRequest` 先放 system（有参数时先渲染模板），再放 `.messages(...)` 中间消息，最后放 user（media 挂在 user 上）。options 的合并顺序是**模型自带默认 options → spec 的 customizer**（`getOptions().mutate().combineWith(...)`），后者优先。
+
+### 2.4 多 ChatClient 共存：三个 mutate/clone 别混
+
+生产里常见"同一个模型、不同租户/不同用途各一套默认配置"。三个入口的复制对象不同：
+
+| 入口 | 复制的是什么 | 典型用途 |
+|------|-------------|---------|
+| `ChatClient.mutate()` | 当前**客户端**的默认规格 → 新 Builder | 在已有客户端基线上派生一个变体（换默认温度/系统提示） |
+| `ChatClient.Builder.clone()` | 当前**Builder**的状态 → 新 Builder | 同一装配代码分叉出多个客户端，互不影响 |
+| `ChatClientRequestSpec.mutate()` | 当前**请求 spec**（含本次的 system/user/options/advisors） → 新 Builder | 把"这一次请求的完整配置"固化成新客户端基线 |
+
+```java
+// Spring AI 2.0.0 —— 两个客户端共享模型、不同默认配置，互不污染
+ChatClient strict = ChatClient.builder(chatModel)
+        .defaultSystem("你是合规审查员，只回答有依据的内容")
+        .defaultOptions(ChatOptions.builder().temperature(0.0))
+        .build();
+
+ChatClient creative = strict.mutate()                    // 以 strict 为基线快照
+        .defaultSystem("你是创意文案助手")
+        .defaultOptions(ChatOptions.builder().temperature(0.9))
+        .build();
+
+// 注意：strict.mutate() 之后再改原 Builder，creative 不受影响；但改 strict 的 Builder
+// 如果 strict 和某个客户端来自同一个 Builder，则那些客户端会一起变（见 §2.3）。
+```
+
+**默认工具是共享面**：javadoc 明确 "Default tools are shared across all requests produced by ChatClient instances built from this builder"——同一 Builder 产出的所有客户端共享默认工具集合；需要按客户端裁剪工具时，用请求级 `.tools(...)` 覆盖，或为不同用途分别 `clone()` 后再配置。
+
+
 ## 3. 第二阶段：Advisor 链
 
-Advisor 链是 ChatClient 执行链的核心扩展点——安全、日志、缓存、RAG 都在这一环注入。其执行模型本文不再展开，**机制讲解与接口规格统一以 [教程 05-SpringAI核心机制/03-Advisor执行链源码] 为准**：§1 设计哲学（Advisor 与 AOP/Filter 的边界）、§2 接口体系（`Advisor`/`CallAdvisor`/`StreamAdvisor`/`BaseAdvisor` 真实签名）、§3 `DefaultCallAdvisorChain` 责任链实现（构造时排序、游标推进、链末端接 ChatModel）、§4 `ChatClientRequest`/`ChatClientResponse` 的 context 传递；链的编排写法与 Order 规则见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2-§3]。
+Advisor 链是 ChatClient 执行链的核心扩展点——安全、日志、缓存、RAG 都在这一环注入。其执行模型本文不再展开，**机制讲解与接口规格统一以 [教程 05-SpringAI核心机制/03-Advisor执行链源码] 为准**：§1 设计哲学（Advisor 与 AOP/Filter 的边界）、§2 接口体系（`Advisor`/`CallAdvisor`/`StreamAdvisor`/`BaseAdvisor` 真实签名）、§3 `DefaultAroundAdvisorChain` 责任链实现（构造时排序、游标推进、链末端接 ChatModel）、§4 `ChatClientRequest`/`ChatClientResponse` 的 context 传递；链的编排写法与 Order 规则见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2-§3]。
 
 放进取电包前只带一句话上路：`chain.nextCall(request)` 是责任链的"放行动作"——所有 Advisor 都放行后，链末端调用 ChatModel；**不调用它就是短路**（缓存命中、限流拒绝的正式实现手段）。
 
@@ -290,7 +374,24 @@ public class OpenAiChatApi {
 
 - **连接池按并发上限定**：空闲连接默认 5（OkHttp `ConnectionPool` 默认值），但真正卡并发的还有 `Dispatcher.maxRequests`（默认 64，`SpringAiOpenAiHttpClient` build 时把每主机上限抬到与总上限一致）——Agent 高并发场景两者都要上调，只加空闲连接没用。
 - **read-timeout ≠ 整流时长（SDK 语义实证）**：`com.openai.core.Timeout.read()` 的 javadoc 明文是「两个数据包之间的最大允许间隔」——流式场景即**两帧间最大间隔**，防的是帧流卡死；**整流时长上限**由 `callTimeout(Timeout.request())` 承担（javadoc：完整 HTTP 调用的最大允许时长，默认 10 分钟）——长流式响应必须显式调大 request 超时，否则流到一半被掐。
+- **Spring AI 的 `timeout` 默认 60s，且打到 request 超时上（2.0.0 字节码实证）**：`OpenAiChatOptions` 的 `timeout` 默认值来自 `AbstractOpenAiOptions.DEFAULT_TIMEOUT = Duration.ofSeconds(60)`；`OpenAiSetup` 把它传给 openai-java 的 `ClientOptions.Builder.timeout(Duration)`，而后者字节码只做一件事——`Timeout.builder().request(timeout)`（javap -c 实证）。也就是说**默认 60 秒是整次 HTTP 调用（含整条流）的上限**，不是两帧间隔；超过 60 秒的流式回答会被整流超时中止。长回答/慢模型必须显式调大 `OpenAiChatOptions.builder().timeout(Duration.ofMinutes(...))`，或经 `httpClientBuilderCustomizer` 单独设置 OkHttp 的 read timeout（两笔账分开算：request 管总时长、read 管帧间隔）。
 - 动态凭证与连接三要素固化口径见 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §6.5]；多渠道接入的超时分级思路见 [教程 11-企业级架构主干/18-IM渠道接入工程]。
+
+### 4.4 错误类型全景：按执行阶段分诊
+
+同步调用的异常不是"一种 LLM 错误"，而是按阶段分属不同家族。排障第一步不是看 message，而是看**它从哪个阶段抛出**：
+
+| 阶段 | 典型异常 | 触发条件 | 处理姿势 |
+|------|---------|---------|---------|
+| 装配期 | `IllegalArgumentException` | `Assert` 校验失败：空文本、空工具数组、POJO 无 `@Tool` 方法、`system`/`user` 传空串 | 编程错误，启动/单测期暴露，不重试 |
+| 响应规格误用 | `IllegalStateException: No CallAdvisors available to execute` / `No StreamAdvisors available to execute` | 同一个 `CallResponseSpec`/`Flux` 被消费第二次（§1.3） | 编程错误；每个 spec 只消费一次 |
+| 传输/供应商 | `com.openai.errors.OpenAIException` 家族 | SDK 调用失败：`OpenAIServiceException`（抽象基类）下的 `RateLimitException`/`UnauthorizedException`/`BadRequestException`/`InternalServerException`/`SseException`；同级的 `OpenAIIoException`、`OpenAIInvalidDataException`（`OpenAIRetryableException` 用于 SDK 内部重试判定）（javap 实证） | 按类型分流：限流/5xx 退避重试，鉴权/参数错直接失败；SDK 默认 `maxRetries=3`、`timeout=60s` |
+| 结构化转换 | `tools.jackson.core.JacksonException`（RuntimeException） | `BeanOutputConverter.convert` 对模型输出做 `readValue` 失败（多余解释、截断 JSON、markdown 围栏） | 视为"模型未遵守格式"；用重试/修复提示，不要吞成 null |
+| 工具执行 | `org.springframework.ai.tool.execution.ToolExecutionException` | 工具参数解析失败或工具方法抛异常（具体是否回填给模型由 `ToolExecutionExceptionProcessor` 决定，见 07 篇） | 交给工具循环策略处理；记录工具名与参数 |
+| 流式不支持 | `UnsupportedOperationException("streaming is not supported")` | 模型实现未覆写 `stream(Prompt)`（`ChatModel` 的 default 方法，见 §4.1） | 换支持流式的模型或走同步 |
+| 流式 Advisor | `IllegalStateException("Stream processing failed", cause)` | 继承 `BaseAdvisor` 的流式 Advisor 下游出错时**包装**抛出（源码实证，见 03 篇 §7） | 取 `getCause()` 看原始错误；不要只按外层类型分诊 |
+
+一张表背后的工程结论：**重试策略必须按阶段设计**——SDK 层已经对可重试错误做了 3 次退避，业务层再套一层"全异常重试"会把 400/401 也重放三遍；而结构化转换失败与 `No CallAdvisors` 属于不可重试的编程/协议错误，重试只会放大成本。完整重试与降级模式见 [教程 15-架构师进阶/16-响应式错误处理]。
 
 
 ## 5. 第四阶段：Tool Calling 循环
@@ -536,7 +637,7 @@ ChatClient 的源码揭示了 Spring AI 的设计哲学——**分层、管道�
 1. **Builder 模式装配 Prompt**——流畅 API 背后是 Prompt 对象的逐步构建。
 2. **Advisor 链是核心扩展点**——安全、日志、缓存、RAG 都通过 Advisor 注入。
 3. **ChatModel 是可替换的**——OpenAI/Claude/Ollama/自定义实现同一接口。
-4. **Tool Calling 是自动循环**——模型返回 `tool_calls` 时自动执行并重新调用。
+4. **Tool Calling 是自动循环，但循环不在 ChatModel 里**——2.0.0 由链末端的 `ToolCallingAdvisor` 负责"调模型 → 执行工具 → 带着结果再调模型"，ChatModel 只做单程调用（§5 的归属修正）。
 5. **流式模式有额外的聚合逻辑**——分散在多个 chunk 中的 `tool_call` 需要先聚合。
 
 理解这些内部机制，才能在需要时正确扩展 ChatClient——例如添加自定义缓存、多模型路由、或特殊的工具调用策略。
@@ -548,5 +649,8 @@ ChatClient 的源码揭示了 Spring AI 的设计哲学——**分层、管道�
 3. `entity(Class)` 六重载在 `StreamResponseSpec` 上找得到吗？`stream()` 侧一共有几个出口方法？
 4. 真实 `ChatModel` 接口的 `stream(Prompt)` 是 abstract 还是 default？不覆写它会发生什么？
 5. `StTemplateRenderer.Builder` 配置模板定界符的两个真实方法名是什么？默认定界符是哪一对字符？
+6. `call()` 返回时模型请求发出去了吗？对同一个 `CallResponseSpec` 连续调 `content()` 与 `chatResponse()` 会发生什么——第二次是重发请求还是抛异常？（§1.3）
+7. `ChatClient.Builder.build()` 会冻结默认配置吗？构建后继续改 Builder，已构建的客户端会怎样？要一份不受影响的基线该用哪个方法？（§2.3、§2.4）
+8. Spring AI 的 `timeout` 默认值是多少、映射到 SDK 的哪个超时字段？60 秒的超时对一条超过 60 秒的流式回答意味着什么？（§4.3）
 
 下一篇我们将更深入地分析 Advisor 执行链的拦截原理。

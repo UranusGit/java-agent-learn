@@ -65,15 +65,17 @@ classDiagram
         +adviseStream(ChatClientRequest, StreamAdvisorChain) Flux~ChatClientResponse~
     }
 
-    class BaseAdvisor {  %% 简化示意模型
-        <<abstract>>
+    class BaseAdvisor {
+        <<interface>>
+        +before(ChatClientRequest, AdvisorChain) ChatClientRequest
+        +after(ChatClientResponse, AdvisorChain) ChatClientResponse
     }
 
     Advisor <|-- CallAdvisor
     Advisor <|-- StreamAdvisor
-    CallAdvisor <|-- BaseAdvisor   %% 简化示意: 真实 2.0 中 BaseAdvisor 同时 extends CallAdvisor+StreamAdvisor
+    CallAdvisor <|-- BaseAdvisor
     StreamAdvisor <|-- BaseAdvisor
-    %% 注意: BaseAdvisor 在 2.0.0 真实存在（before/after 带 AdvisorChain 参数，javap 实证；真实签名见教程 23-SpringAI2-API基准 §3）
+    %% 注意: BaseAdvisor 在 2.0.0 是真实 interface（不是抽象类），before/after 双参（javap 实证；真实签名见教程 23-SpringAI2-API基准 §3）
 ```
 
 ### 2.2 关键接口定义
@@ -162,7 +164,9 @@ graph TB
     style MODEL fill:#ffcdd2
 ```
 
-### 3.2 CallAdvisorChain 实现
+### 3.2 责任链模型（简化示意）
+
+> 下方类名与字段是**讲解用简化模型**；2.0.0 的真实实现类叫 `DefaultAroundAdvisorChain`（一个类同时实现 `CallAdvisorChain` 与 `StreamAdvisorChain`，源码实证——不存在 `DefaultCallAdvisorChain`/`DefaultStreamAdvisorChain` 这两个类）。真实语义见 §3.3。
 
 ```java
 public class DefaultCallAdvisorChain implements CallAdvisorChain {
@@ -202,11 +206,27 @@ public class DefaultCallAdvisorChain implements CallAdvisorChain {
 ```
 
 **关键设计点**：
-- **链不可重用**——每次请求创建新的 Chain 实例（`currentIndex` 是有状态的）。
-- **排序在构造时完成**——按 `getOrder()` 升序排列。
-- **链末端是 ChatModel**——当所有 Advisor 都调用 `nextCall` 后，实际调用 Model（真实形态：链末端是两个 final 类 `ChatModelCallAdvisor`/`ChatModelStreamAdvisor`，由它们发起模型调用——javap 实证，全表见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §4.1]）。
+- **链不可重用**——链在每次 `call()`/`stream()` 时构建（`DefaultChatClient.buildAdvisorChain`），内部用 `ConcurrentLinkedDeque` 逐次 `pop()`；同一个响应规格对象只能消费一次（详见 01 篇 §1.3）。
+- **排序在构造时完成**——`OrderComparator.sort` 按 `getOrder()` 升序排列；该排序是稳定的，同 Order 的 Advisor 保持注册顺序（显式依赖这一点的代码很脆，见 §8.3）。
+- **链末端是 ChatModel**——`buildAdvisorChain()` 在业务 Advisor 之后追加两个 final 类 `ChatModelCallAdvisor`/`ChatModelStreamAdvisor`（两者 `getOrder()` 都是 `LOWEST_PRECEDENCE`），由它们发起模型调用（javap 实证）。
 
-### 3.3 StreamAdvisorChain 实现
+### 3.3 真实实现：DefaultAroundAdvisorChain 的五个事实
+
+`DefaultAroundAdvisorChain`（`org.springframework.ai.chat.client.advisor`）同时实现 `CallAdvisorChain` 与 `StreamAdvisorChain`，2.0.0 源码给出的可依赖事实：
+
+| # | 事实 | 工程含义 |
+|---|------|---------|
+| 1 | 构造器把 Advisor 列表拆成 **call 队列**与 **stream 队列**（只实现 `CallAdvisor` 的进前者，只实现 `StreamAdvisor` 的进后者，两栖的进两个队列） | 一个 Advisor 只实现 `adviseCall`，在 `stream()` 路径上根本不在队列里——静默绕过 |
+| 2 | `nextCall`/`nextStream` 每次 `pop()` 队首；队列空时抛 `IllegalStateException` | 链是**一次性游标**，不是可重放管道；响应规格不能二次消费 |
+| 3 | `copy(CallAdvisor after)` / `copy(StreamAdvisor after)` 取 `getCallAdvisors()` 原始列表中 **after 之后**的 `subList`，重建一条新链 | 供 `ToolCallingAdvisor` 在工具循环里"跳过自己、从下一环重新走"；`after` 不在链里则抛 `IllegalArgumentException` |
+| 4 | `mutate()` 用 `LinkedHashSet` 合并 call + stream 两份原始列表后重建 | 运行时增删 Advisor 的入口（如结构化输出校验临时插入 `StructuredOutputValidationAdvisor`） |
+| 5 | 每个 Advisor 的执行都被 `AdvisorObservationDocumentation.AI_ADVISOR` 包成 span（`advisorName`/`order` 进上下文） | 链上每环的耗时与顺序在观测里逐环可见；排查"谁拖慢了"按 span 看 |
+
+`copy(after)` 的一个细节：它按 **identity** 在原始列表中找 `after`（Advisor 没重写 `equals`），所以传一个"内容相同的新实例"会找不到而抛异常——必须传链里那个对象本身。
+
+### 3.4 StreamAdvisorChain 实现
+
+> 本段类名同样是简化示意；真实形态仍是 §3.3 的 `DefaultAroundAdvisorChain`——它另有一个 stream 队列，`nextStream` 从该队列 `pop()`，队列空时抛 `No StreamAdvisors available to execute`。
 
 ```java
 public class DefaultStreamAdvisorChain implements StreamAdvisorChain {
@@ -300,6 +320,48 @@ public class LoggingAdvisor implements CallAdvisor {
     }
 }
 ```
+
+
+### 4.3 请求 context 与响应 context 是两份东西
+
+上面两个示例代码把"向 context 写入"写得像操作同一个 Map，真实语义要拆开看（2.0.0 sources + /tmp 探针实证）：
+
+| 维度 | 请求 `ChatClientRequest.context()` | 响应 `ChatClientResponse.context()` |
+|------|-----------------------------------|-------------------------------------|
+| 底层类型 | 初始为 `ConcurrentHashMap`（`toChatClientRequest` 用 `new ConcurrentHashMap<>(advisorParams)`）；经 `mutate()` 派生后是普通 `HashMap` | 每个响应新建的 `HashMap`（`ChatClientResponse.Builder` 的字段） |
+| 来源 | 请求级 `AdvisorSpec.param(...)` + 各 Advisor 的写入 | 由链末端从请求 context 复制；流式下 `ChatClientMessageAggregator` 用**同一个 HashMap** 跨 chunk 累积 |
+| 修改语义 | 同一请求对象在链内共享，直接 `put` 对下游可见；`mutate()` 则复制出新 Map/新请求 | 修改只对拿到该响应对象的**外层** Advisor 可见，**不会回写请求 context** |
+| 正确用途 | 传租户、用户身份、trace 标签等"下游都要看"的请求级数据 | 回传本次结果元数据（命中文档、缓存标记、审计结论）给调用方 |
+
+两个直接后果：
+
+1. **从响应往请求方向传数据不可行**。在 `after()` 里 `response.context().put("k", v)`，外层 Advisor 能读到（同一个响应对象往外传），但请求链已经走完，`ChatClientRequest.context()` 里没有这个键。需要让外层在**请求阶段**看到的数据，必须在 `before()`/`adviseCall` 调 `nextCall` 之前写进 `request.mutate().context(...)`。
+2. **响应 context 可直接改但不是不可变契约**。它是 HashMap，`put` 能成功（探针实测）；但下次框架实现换成 `Map.copyOf` 就会抛 `UnsupportedOperationException`。跨 Advisor 回传请统一走 `response.mutate().context(k, v).build()`，语义显式且不依赖实现细节。
+
+```java
+// Spring AI 2.0.0 —— 响应改写：ChatResponse 不可变，用 builder().from(...) 派生
+// import 略：ChatResponse、Generation、AssistantMessage
+@Override
+public ChatClientResponse after(ChatClientResponse response, AdvisorChain chain) {
+    ChatResponse original = response.chatResponse();
+    if (original == null || original.getResult() == null) {
+        return response;
+    }
+    // 只改文本、保留 usage/metadata/工具调用：from(original) 先全量复制
+    String masked = maskPii(original.getResult().getOutput().getText());
+    ChatResponse rewritten = ChatResponse.builder()
+            .from(original)
+            .generations(java.util.List.of(new Generation(
+                    new AssistantMessage(masked), original.getResult().getMetadata())))
+            .build();
+    return response.mutate()
+            .chatResponse(rewritten)
+            .context("audit.masked", true)
+            .build();
+}
+```
+
+**返回值重写的边界**：`ChatResponse`/`Generation`/`AssistantMessage` 都是不可变对象，任何"改一个字段"都必须构造新对象；`builder().from(original)` 是保留 metadata/usage 的安全起点。改写时容易丢的三样东西——`Generation.getMetadata()`（finishReason）、`ChatResponse.getMetadata()`（usage/模型名）、`AssistantMessage.getToolCalls()/getMedia()`——脱敏或缓存回放场景务必逐项确认。上面示例按"单 Generation"写；`n > 1` 的多候选场景要遍历 `getResults()` 逐条重建，不能只取 `getResult()`。
 
 
 ## 5. 实战：生产级 Advisor 示例
@@ -482,32 +544,52 @@ graph TB
 
 ## 7. 流式 Advisor 的特殊考量
 
-### 7.1 流式中的 before/after 不对称
+### 7.1 流式中的 before/after 不对称——而且 after 不是逐 chunk 执行
 
-在同步模式下，`before` 和 `after` 是配对的。但在流式模式下：
+同步模式下 `before` 与 `after` 一次配对；流式模式下两者**执行时机完全不同**，且真实 `BaseAdvisor` 的语义比"after 对每个 chunk 执行"更窄：
 
-> ⚠ **形态警示**：下面代码用单参 `before(request)`/`after(response)` 是**示意写法**——2.0.0 真实形态没有这对单参方法（BaseAdvisor 的 before/after 是双参且已实证存在，直接实现 StreamAdvisor 则只有 `adviseStream(request, chain)`）。看结构即可：**装配逻辑在订阅前、逐帧逻辑在 map 里**，真实签名见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]。
+| 阶段 | 同步 `adviseCall`（BaseAdvisor 默认实现） | 流式 `adviseStream`（BaseAdvisor 默认实现） |
+|------|------------------------------------------|---------------------------------------------|
+| `before` | 调 `chain.nextCall` 之前，调用线程上执行一次 | `Mono.just(request).publishOn(getScheduler())` 后执行一次——**默认在 `boundedElastic` 线程**（`DEFAULT_SCHEDULER`，javap + 源码实证） |
+| 下游 | `chain.nextCall(request)` 单值返回 | `chain.nextStream(request)` 返回 Flux（订阅才真正开始） |
+| `after` | 收到响应后执行一次 | **只在带 `finishReason` 的那个 chunk 上执行一次**——`AdvisorUtils.onFinishReason()` 判定，不是每个 chunk |
+| 异常 | 原样传播 | 下游任意错误被包装成 `IllegalStateException("Stream processing failed", cause)` 后外抛 |
+
+这一条直接决定流式审计/脱敏 Advisor 怎么写：如果按"每个 chunk 调 after"写，你的脱敏会**只对最后一个 chunk 生效**；如果按"after 一次性处理整段"，又拿不到逐帧视图。正确分工是：
 
 ```java
-// 流式（示意）：before 在订阅前执行，after 对每个 chunk 执行
-@Override
-public Flux<ChatClientResponse> adviseStream(ChatClientRequest request,
-                                               StreamAdvisorChain chain) {
-    // before 阶段：装配时执行
-    ChatClientRequest processed = before(request);
+// Spring AI 2.0.0 —— 直接实现 StreamAdvisor：逐帧逻辑放 map/doOnNext，整段逻辑放 doOnComplete
+// 注：metrics/audit 为你的依赖，此处只示意挂点
+public class StreamingAuditAdvisor implements StreamAdvisor {
 
-    // after 阶段：对每个流式 chunk 执行
-    return chain.nextStream(processed)
-        .map(this::after)
-        .doOnComplete(() -> {
-            // 流结束后的清理逻辑
-            log.info("流式完成");
-        })
-        .doOnCancel(() -> {
-            log.info("流式被取消");
-        });
+    @Override
+    public Flux<ChatClientResponse> adviseStream(ChatClientRequest request,
+                                                 StreamAdvisorChain chain) {
+        StringBuilder whole = new StringBuilder();
+        return chain.nextStream(request)
+                .doOnNext(r -> {                       // 逐帧：这里才是"每个 chunk 一次"
+                    String text = textOf(r.chatResponse());
+                    whole.append(text);
+                    metrics.countChunk(text.length());
+                })
+                .doOnComplete(() -> audit.record(request, whole.toString()))  // 整段：完成时一次
+                .doOnError(e -> audit.failed(request, e))                     // 失败：留证后原样外传
+                .doFinally(signal -> metrics.terminated(signal));              // 终止方式分桶
+    }
+
+    private String textOf(ChatResponse r) {
+        return r == null || r.getResult() == null ? "" : r.getResult().getOutput().getText();
+    }
+
+    @Override
+    public String getName() { return "StreamingAuditAdvisor"; }
+
+    @Override
+    public int getOrder() { return 600; }
 }
 ```
+
+> **为什么不用 `BaseAdvisor` 写这个**：继承 `BaseAdvisor` 会得到"`before` 在 boundedElastic、`after` 只在 finishReason chunk、异常被包一层"的三件套。只有确实需要"请求前改一次、结束时看一次"的 Advisor（如记忆注入、RAG 增强）才适合它；需要逐帧处理的 Advisor 直接实现 `StreamAdvisor`，心智负担更低（RAG Advisor 正是 `BaseAdvisor`，所以流式下它只在最后一帧回填文档元数据——[教程 05-SpringAI核心机制/12-模块化RAG与RetrievalAugmentationAdvisor §9.3] 的 `.last()` 读法不是巧合）。
 
 ### 7.2 流式聚合 Advisor
 
@@ -571,8 +653,10 @@ public ChatClientRequest before(ChatClientRequest request) {
 public class AdvisorA implements CallAdvisor {} // order = LOWEST_PRECEDENCE
 @Component
 public class AdvisorB implements CallAdvisor {} // order = LOWEST_PRECEDENCE
-// 执行顺序不确定！
+// 实际顺序 = 注册顺序（OrderComparator 稳定排序），但这不是可依赖的契约
 ```
+
+**修正一个常见说法**：同 Order 时执行顺序**并非"不确定"**——`DefaultAroundAdvisorChain` 用 `OrderComparator.sort(...)`，底层是稳定排序，同值元素保持进入列表的顺序（本地探针：两个 order=0 的 Advisor 按声明顺序 `A before → B before → B after → A after`）。真正的问题是**"进入列表的顺序"本身不可控**：来自不同 `@Configuration` 的 Bean 注入顺序、`@Order` 注解与接口方法混用、运行期 `mutate()` 插入，都可能改变相对位置。所以工程纪律仍然是：**每个 Advisor 显式 `getOrder()`，且按 §6 的数值段分配，不依赖注册顺序**。默认值 `LOWEST_PRECEDENCE` 是"你没有排序意图"的标记，不是"最后执行"的可靠保证——链末端的 `ChatModelCallAdvisor` 也用同一个值。
 
 
 ## 9. 测试 Advisor
@@ -612,7 +696,7 @@ Advisor 是 Spring AI 最强大的扩展机制，掌握它等于掌握了 Agent 
 2. **Order 决定顺序**——安全 > 缓存 > 路由 > 增强 > 日志。
 3. **context Map 是通信管道**——Advisor 间通过 `context` 传递数据。
 4. **同步与流式需要分别实现**——`adviseCall` 和 `adviseStream` 逻辑不同。
-5. 本文的 `BaseAdvisor` 是讲解用的简化示意模型——2.0 真实接口是直接实现 `CallAdvisor`/`StreamAdvisor` 并通过 `chain.nextCall()`/`nextStream()` 传递控制（权威口径见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]）。
+5. **`BaseAdvisor` 是真实接口（不是抽象类）**——`before(ChatClientRequest, AdvisorChain)`/`after(ChatClientResponse, AdvisorChain)` 双参；流式下 `before` 在 `getScheduler()`（默认 boundedElastic）执行一次、`after` 只在带 `finishReason` 的末端 chunk 执行一次，异常被包装为 `IllegalStateException("Stream processing failed", cause)`（权威口径见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]）。
 6. **生产级 Advisor 必须考虑**——短路、错误处理、流式聚合、上下文清理。
 
 ### 合上书自测
@@ -621,5 +705,9 @@ Advisor 是 Spring AI 最强大的扩展机制，掌握它等于掌握了 Agent 
 2. `Advisor` 接口继承自 Spring Framework 的哪个接口？不写 `getOrder()` 时 Advisor 的 order 值从哪来？
 3. `CallAdvisorChain` 除 `nextCall` 外还有哪两个方法？`copy(CallAdvisor)` 的用途是什么？
 4. `ChatClientRequest` 是普通类还是 record？想"基于旧请求改 Prompt 得到新请求"，`mutate()` 与 `copy()` 各返回什么、各适合什么场景？
+5. 真实的责任链实现类叫什么？它内部的 call/stream 队列用什么数据结构、为什么同一个响应规格消费第二次会抛异常？（§3.3）
+6. 请求 `context()` 与响应 `context()` 的底层类型和修改语义差在哪？在 `after()` 里 `response.context().put(...)` 能把数据回传给请求链吗？（§4.3）
+7. 继承 `BaseAdvisor` 的流式 Advisor，`after()` 对一个 100 帧的流会执行几次？判定依据是什么？异常经过它时类型会变吗？（§7.1）
+8. 两个 Advisor 的 `getOrder()` 相同，执行顺序真的"不确定"吗？工程上仍然要求显式 Order 的理由是什么？（§8.3）
 
 下一篇进入 [04-Agent状态管理]——Advisor 之上，会话状态与跨请求上下文怎么管（测试 Advisor 的正确姿势在 [教程 17-测试策略/00-单元测试]，与 TestObservationRegistry 观测测试见 [教程 13-Observation可观测/10-观测测试与跨服务传播：TestObservationRegistry与trace透传]）。

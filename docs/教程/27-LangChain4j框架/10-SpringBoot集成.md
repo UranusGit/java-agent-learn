@@ -1,10 +1,10 @@
 # Spring Boot 集成
 
-> **定位**：本篇讲 LangChain4j 怎么住进 Spring Boot——`@AiService` 怎么把一个接口变成 Bean、starter 的属性体系、AUTOMATIC 与 EXPLICIT 两种装配模式、RAG 自动装配的隐形 Bean、以及与 Spring AI 同仓共存的姿势。读者画像：Spring Boot 开发者（本体系读者天然满足）。前置阅读：[教程 27-LangChain4j框架/03-AiServices声明式智能体] 与 [教程 27-LangChain4j框架/09-模型供应商矩阵与适配层]。所有签名以本地 `langchain4j-spring-boot4-starter:1.22.0-beta32` jar javap 与源码实证为准。
+> **定位**：本篇讲 LangChain4j 怎么住进 Spring Boot——`@AiService` 怎么把一个接口变成 Bean、starter 的属性体系、AUTOMATIC 与 EXPLICIT 两种装配模式、RAG 自动装配的隐形 Bean、以及与 Spring AI 同仓共存的姿势。本篇另给自动配置的 Bean 装配链（方法级实证）、多模型/多 Bean 的命名与冲突处置、配置键分层与 profile 切换。读者画像：Spring Boot 开发者（本体系读者天然满足）。前置阅读：[教程 27-LangChain4j框架/03-AiServices声明式智能体] 与 [教程 27-LangChain4j框架/09-模型供应商矩阵与适配层]。所有签名以本地 `langchain4j-spring-boot4-starter:1.22.0-beta32` jar javap 与源码实证为准。
 
 ## 1. 地图：两代 starter 与一个命名规则
 
-LangChain4j 的 Spring 集成在独立仓库 `langchain4j/langchain4j-spring`，**Boot 3 代与 Boot 4 代双线并行、同版本号同步发布**，命名规则一条：`langchain4j-{集成名}-spring-boot-starter`（Boot 3）与 `langchain4j-{集成名}-spring-boot4-starter`（Boot 4）。
+LangChain4j 的 Spring 集成在独立仓库 `langchain4j/langchain4j-spring`（官方 Spring Boot 集成文档见 [`1`](https://docs.langchain4j.dev/tutorials/spring-boot-integration)），**Boot 3 代与 Boot 4 代双线并行、同版本号同步发布**，命名规则一条：`langchain4j-{集成名}-spring-boot-starter`（Boot 3）与 `langchain4j-{集成名}-spring-boot4-starter`（Boot 4）。
 
 | 类别 | Boot 4 代模块（本体系用） | 说明 |
 |---|---|---|
@@ -127,6 +127,23 @@ flowchart LR
 
 `@AiService` 全部 12 个属性（javap 实证）：`wiringMode` + 11 个 Bean 名引用（`chatModel`/`streamingChatModel`/`chatMemory`/`chatMemoryProvider`/`contentRetriever`/`retrievalAugmentor`/`moderationModel`/`toolProvider`/`toolExecutionErrorHandler`/`toolArgumentsErrorHandler`/`tools: String[]`），全部支持 `${placeholder}` 占位符，`tools` 占位符可解析出**逗号分隔**多个 Bean 名。
 
+### 3.1 自动配置的 Bean 装配链：谁生产 Bean、谁消费 Bean
+
+`@AiService` 只是链的末端。把两个自动配置类的 `javap` 方法逐个列出来，整条链就清楚了：
+
+| 自动配置类 | Bean 方法（= 默认 Bean 名） | 产出的类型 | 依赖/条件 |
+|---|---|---|---|
+| `OpenAiAutoConfiguration` | `openAiChatModel` | `OpenAiChatModel` | `OpenAiProperties` + `HttpClientBuilder` + `ObjectProvider<ChatModelListener>` |
+| 同上 | `openAiStreamingChatModel` | `OpenAiStreamingChatModel` | 另有专用 `AsyncTaskExecutor`（上下文传播装饰器） |
+| 同上 | `openAiEmbeddingModel` / `openAiModerationModel` / `openAiImageModel` / `openAiLanguageModel` / `openAiStreamingLanguageModel` | 对应模型 | 属性驱动 |
+| `RagAutoConfiguration` | `embeddingStore` | `EmbeddingStore<TextSegment>` | 上下文**缺**该类型 Bean 时才建（InMemory） |
+| 同上 | `contentRetriever` | `ContentRetriever` | 有 `EmbeddingModel` + `EmbeddingStore` 且缺 `ContentRetriever` |
+
+看清楚这条链的两个结论：
+
+1. **Bean 名 = 方法名**：`OpenAiAutoConfiguration` 的方法就叫 `openAiChatModel`，EXPLICIT 下 `chatModel = "openAiChatModel"` 即可；自己 `@Bean("bigModel")` 时点名 `bigModel`（§4.1）；
+2. **消费端是 `AiServiceFactory`（FactoryBean）**：11 个 `setXxx(...)` setter（javap 实证）与 11 个 Bean 名属性一一对应——`BeanFactoryPostProcessor` 清点后按名注入，`getObject()` 调 `AiServices.builder(...)` 生成代理。
+
 ## 4. OpenAI starter：属性体系与流式差异
 
 `langchain4j.open-ai.*` 前缀下八个子块（`chat-model` / `streaming-chat-model` / `language-model` / `streaming-language-model` / `embedding-model` / `moderation-model` / `image-model` / `decision-model`）。`chat-model` 子块 32 个属性把 09 篇 builder 的旋钮全部属性化（javap + 源码实证），常用的：
@@ -146,6 +163,85 @@ flowchart LR
 **streaming 子块的三条差异**（AutoConfig 源码实证）：① **不传 `maxRetries`**（流已开始无法重试）——配了 `streaming-chat-model.max-retries` 或 `supported-capabilities` 只是启动时打 WARN"配了但被忽略"，**静默降级不是报错**，配置审计要专门盯这两键；② starter 会注册流式专用线程池（`LangChain4j-OpenAI-` 前缀，`queueCapacity=0`），classpath 有 micrometer context 时自动套上下文传播装饰器；③ HTTP 层在 starter 里被替换成 **Spring RestClient 桥**（boot4 用 `langchain4j-http-client-spring-boot4-restclient`，排除 JDK 默认实现）——你给 RestClient 配的 interceptor、可观测 filter 对模型请求同样生效，这是 Spring 宿主的融合红利。
 
 返回 `Flux<String>` 的流式 AiService：另加 `langchain4j-reactor`（beta 线，3 个适配类经 SPI 发现）+ 上下文里有 `WebClient.Builder`（非阻塞模式走 WebClient，缺了报 `AsyncNotSupportedException`）——与 03 篇"真异步全链路"要求一致。
+
+### 4.1 多模型、多 Bean：命名、冲突与点名
+
+真实项目几乎不会只有一把模型：大模型做深度推理、小模型做分类、嵌入模型单独一套。多 Bean 的第一原则是**名字先起好**——Spring 的 Bean 名默认取 `@Bean` 方法名（starter 生产的就是 §3.1 表里的方法名），`@AiService` 的 EXPLICIT 属性填的是**Bean 名**，不是类名。
+
+```java
+// src/main/java/demo/l4j/boot/MultiModelConfig.java
+package demo.l4j.boot;
+
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.openai.OpenAiChatModel;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import static dev.langchain4j.service.spring.AiServiceWiringMode.EXPLICIT;
+
+@Configuration                                  // 集中装配：两个模型 Bean + 一个共用样板
+public class MultiModelConfig {
+
+    @Bean("bigModel")                          // ★ Bean 名显式声明：EXPLICIT 认的就是它
+    public ChatModel bigModel() {
+        return model("deepseek-reasoner");     // 深度推理：贵、慢、质量高
+    }
+
+    @Bean("fastModel")                         // ★ 同类型第二个 Bean：必须显式命名
+    public ChatModel fastModel() {
+        return model("deepseek-chat");         // 分类/抽取：便宜、快
+    }
+
+    private ChatModel model(String name) {     // 两个 Bean 共用装配样板，避免重复
+        return OpenAiChatModel.builder()
+                .baseUrl("https://api.deepseek.com/v1")     // 兼容端点：换供应商改这里
+                .apiKey(System.getenv("DEEPSEEK_API_KEY"))   // 密钥一律环境变量
+                .modelName(name)
+                .build();
+    }
+}
+
+// 两个 AiService 各自点名——AUTOMATIC 在“同类型 2 个 Bean”时必炸
+@dev.langchain4j.service.spring.AiService(wiringMode = EXPLICIT, chatModel = "bigModel")
+interface DeepReviewer { String review(String draft); }   // ★ 深度推理场景
+
+@dev.langchain4j.service.spring.AiService(wiringMode = EXPLICIT, chatModel = "fastModel")
+interface QuickClassifier { String classify(String text); } // ★ 分类/抽取场景
+```
+
+多 Bean 的症状与处置一张表收口：
+
+| 症状 | 根因 | 处置 |
+|---|---|---|
+| 启动抛 `IllegalConfigurationException`（multiple beans） | AUTOMATIC 模式下同类型 Bean > 1 | 切 EXPLICIT 点名；或删掉多余 Bean |
+| EXPLICIT 启动报找不到 Bean | 名字填了类名 / 方法名与 `@Bean("...")` 不一致 | 用 §3.1 表或 `@Bean` 名；别用 `OpenAiChatModel.class.getSimpleName()` |
+| 流式方法运行期报 `AsyncNotSupportedException` | 只点了 `chatModel`，没点 `streamingChatModel` | 补第二个 Bean 与属性（EXPLICIT 不回落） |
+
+### 4.2 配置键分层与 profile 切换：属性根、子块与环境
+
+LangChain4j 的配置面是**两段式前缀**：属性根由 starter 定义（`OpenAiProperties.PREFIX` 常量实证 = `langchain4j.open-ai`），第二段是模型子块：
+
+| 前缀 | 对应 Bean | 常用键 |
+|---|---|---|
+| `langchain4j.open-ai.chat-model.*` | `openAiChatModel` | `base-url`/`api-key`/`model-name`/`temperature`/`max-tokens`/`timeout`/`max-retries` |
+| `langchain4j.open-ai.streaming-chat-model.*` | `openAiStreamingChatModel` | 同上（`max-retries` 在此子块只 WARN） |
+| `langchain4j.open-ai.embedding-model.*` / `decision-model.*` | 对应模型 Bean | `model-name`/`dimensions` 等 |
+| `langchain4j.rag.retrieval.*` | `contentRetriever` | `max-results`/`min-score`（`RagProperties.PREFIX` 实证 = `langchain4j.rag`） |
+
+```yaml
+# application.yaml：公共默认值（开发环境）
+langchain4j:
+  open-ai:
+    chat-model:
+      base-url: https://api.deepseek.com/v1
+      api-key: ${DEEPSEEK_API_KEY}       # 密钥一律走环境变量，禁止硬编码
+      model-name: deepseek-chat
+      temperature: 0.7                   # 开发期允许发散，便于观察效果
+
+# application-prod.yaml：同键覆盖（未写的键继承）；差异键 = model-name→deepseek-reasoner / temperature→0.1 / timeout→60s / max-retries→2
+```
+
+三条切换纪律：**api-key 缺失是条件开关**（表现是找不到 Bean，不是 Key 无效）；`@Profile` 管智能体级开关，换模型优先覆盖属性而非复制接口；注解 Bean 名支持 `${...}`，可把“用哪个模型”外置。判据：属性管“同一模型的参数”，profile 管“不同环境的值”，Bean 名管“这个智能体用哪个模型”。
 
 ## 5. RAG 自动装配与隐形 Bean 坑
 
@@ -198,9 +294,9 @@ flowchart TB
 
 **属性键**：`langchain4j.open-ai.chat-model.*` 32 键（§4 表列常用）；`langchain4j.rag.retrieval.max-results / min-score`；boot3 独有 `langchain4j.executor.use-spring-task-executor`。
 
-**事件**：`AiServiceRegisteredEvent(Object source, Class<?轻）；需要改写请求的复杂横切编排（无 Advisor，先想清楚 `chatRequestTransformer` 够不够）；Quarkus 团队（走 Quarkiverse 扩展，功能面更全）。
+**事件**：`AiServiceRegisteredEvent(Object source, Class<?> aiServiceClass, List<ToolSpecification> toolSpecifications)`——`ApplicationListener` 监听，启动期审计钩子。
 
-## 10. 小结
+## 9. 小结
 
 金句收束：**接口标一下，装配全自动；属性管三要素，Bean 名管点名——Spring 宿主的 LangChain4j，配置面比想象小，坑都藏在"静默"里。**
 
@@ -212,9 +308,14 @@ flowchart TB
 4. streaming 子块配 `max-retries` 会发生什么？为什么是 WARN 不是报错？
 5. RAG 自动装配的隐形 Bean 坑是什么？审查口诀是什么？
 6. 与 Spring AI 共存的三条纪律是什么？哪类横切逻辑 LC4j 接不住？
+7. `OpenAiAutoConfiguration` 生产哪些 Bean？默认 Bean 名从哪来？同类型两个 `ChatModel` Bean 时 AUTOMATIC/EXPLICIT 各自如何？属性根/子块/profile 三层各管什么？
 
 下一钩子：装配好的智能体还缺外部工具生态——下一篇讲 MCP：LangChain4j 为什么自研了整套协议栈、三种传输怎么选、`McpToolProvider` 的动态加减与错误语义，以及与 Spring AI MCP 客户端的配置面对照。
+
+**本篇之后的路**：到这儿“智能体怎么住进 Spring”已经闭环——下一步 [教程 27-LangChain4j框架/11-MCP协议接入] 把外部工具接进来，模型侧的供应商选择回看 09 篇的矩阵与验收集；生产观测与守卫接 14 篇。
 
 ---
 
 **变更史**：2026-10-15 初版（实证基线 = 本地仓库 langchain4j-spring-boot4-starter / langchain4j-open-ai-spring-boot4-starter 1.22.0-beta32 jar javap + langchain4j-spring 仓库 tag 1.22.0-beta32 源码逐文件 diff；boot4 starter 编译基线 Boot 4.0.5 为 pom 实证）。
+
+2026-10-24 基础篇深化（§3.1 自动配置 Bean 装配链：OpenAiAutoConfiguration 八个 Bean 方法与默认 Bean 名、RagAutoConfiguration 两个条件 Bean、AiServiceFactory 11 个 setter，均 javap 实证；§4.1 多模型命名/冲突/EXPLICIT 点名与症状表 + 双模型代码；§4.2 属性根/子块/profile 三层配置与 YAML 示例；修复迭代24合并遗留的事件行截断与 §9 缺号（小结顺延为 §9）；自测补 7-9 + 本篇之后的路）。

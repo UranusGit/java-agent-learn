@@ -174,7 +174,37 @@ Plan Mode 涉及的标识收拢成一张规格表：
 - **副本输入 + 增量回流**：循环接收消息数组的副本，每个有意义的产出同时回流到内部状态和 yield 给消费者。消费者只看到规范化后的消息。
 - **包装模式添加横切关注点**：权限审计 = 在原始 `canUseTool` 外包一层记录拒绝事件的 wrapper。核心逻辑保持纯粹，编排逻辑通过包装叠加。Java 里这就是 AOP / 装饰器——Spring AI 的 Advisor 就是这个思想的框架化。
 
-## 1.4 本篇小结
+## 1.4 转译到 Spring AI / Java 生态
+
+01 篇的每个机制在 Java 里都有「现成的一半」和「要自己补的一半」。下表按「循环机制 → Spring AI 2.0 对应 → 缺口」对齐；凡是框架没有的，都给出自研落点，不写成「应该差不多」。
+
+| 循环机制 | Claude Code 的做法 | Spring AI 2.0 / Java 对应 | 缺口与自研落点 |
+|----------|--------------------|---------------------------|----------------|
+| Agentic Loop | AsyncGenerator 驱动「调模型→执行工具→回填」的多轮循环 | `ChatClient` + `ToolCallingAdvisor`；工具执行由 `ToolCallingManager.executeToolCalls(Prompt, ChatResponse)` 返回 `ToolExecutionResult.conversationHistory()` | 内置循环不暴露轮次/预算开关；需要控制就自研 `AgentLoop`，直接驱动 `ChatModel` 与 `ToolCallingManager` |
+| 流式 + 背压 | 逐 content block yield，消费者慢则暂停 | `StreamingChatModel.stream(Prompt)` 返回 `Flux<ChatResponse>`，Reactor 天然背压 | Spring AI 按模型分块返回，不保证「tool_use 块完成即执行」；`StreamingToolExecutor` 要自研，否则退化为收完再执行 |
+| 中断与配对 | AbortController 级联 + 合成 tool_result | Reactor `Disposable.dispose()` + `doOnCancel` 清理 | 无合成结果机制；取消后遍历 `AssistantMessage.ToolCall`，用 `ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse(id, name, "已取消")))` 补齐配对（javap 实证构造器三参 id/name/responseData） |
+| 五类终止路径 | completed / max_turns / aborted / max_budget / error | 无直接对应 | 自研 `TerminationPolicy`：每轮开始检查轮次、累计 `Usage` 成本、取消信号、错误状态 |
+| 动态并发安全 | `isConcurrencySafe(input)` 逐调用判定，默认 false | 无对应；`ToolMetadata` 只有 `returnDirect()` | 自研 `ToolPolicyRegistry`（按工具名 + 参数判定），执行器启动前查询；默认 false |
+| Plan Mode | 权限系统物理禁写，Enter/ExitPlanMode 双工具 | 无对应；Spring Security 可做认证授权，但不建模工具阶段 | 自研「阶段 + 允许工具集」模型，进入 plan 阶段只注册只读 `ToolCallback`，退出时恢复 |
+| QueryEngine 编排 | 持久化/成本/审计/中断的编排层 | 无对应 | 放在应用服务层（`AgentSessionService`），循环只发事件，不碰数据库与计费 |
+
+**关键取舍：用现成 Advisor 还是自己驱动循环？** 两条路线都成立：
+
+- **省事路线**：`ChatClient` 默认启用工具循环，适合「单 Agent、固定轮次、先跑起来」。代价是终止条件与中断语义被框架接管。
+- **可控路线**：自己调 `ChatModel.stream(Prompt)`，每轮把 `ChatResponse` 交给 `ToolCallingManager.executeToolCalls(...)`，拿回历史再拼下一轮。适合需要五类终止、预算、Plan Mode 的产品。
+
+**落地建议**：
+
+1. 循环逻辑只依赖三个端口：`ChatModel`、`ToolCallingManager`、事件发送器——对应 Claude Code 的四函数依赖注入，测试时用假实现替换。
+2. 先实现「消息配对完整性」再实现并发：取消路径不补齐 tool_result，下一次 API 调用必报错，这是最容易在联调后期爆炸的坑。
+3. `isReadOnly`/`isConcurrencySafe` 这类安全属性放注册表旁路，不塞进 `ToolCallback` 接口——Spring AI 的接口是第三方生态契约，旁路元数据升级不破坏兼容。
+4. 并发执行器用 `Flux.merge` 或 `CompletableFuture.allOf`，但输出必须按 `ToolCall.id()` 的原始顺序重排后再拼消息。
+5. Plan Mode 不要用提示词实现；把「当前阶段允许的工具集」作为工具注册表的输入，阶段切换时重建 `ChatClient` 的工具面。
+6. 每一次循环迭代都要发一条结构化事件（轮次、模型、工具、耗时、token），它是后续复盘与成本归因的唯一原料。
+
+> 主线锚点：`ChatClient`/Advisor 体系见 [教程 05-SpringAI核心机制]；Reactor 取消与背压见 [教程 04-Reactor响应式实操] 与 [教程 03-WebFlux与响应式编程]。
+
+## 1.5 本篇小结
 
 - **循环**是 Agent 的心脏：AsyncGenerator/响应式流实现"流式 + 状态保持 + 可中断"三位一体；五类终止路径一个都不能少；中断要保证消息配对完整性。
 - **流式**不是优化是架构：在 content block 粒度 yield 使工具执行与模型输出并行；扣留机制让可恢复错误静默自愈；流式失败用 tombstone 而非回滚。
@@ -184,7 +214,7 @@ Plan Mode 涉及的标识收拢成一张规格表：
 
 下一篇 [02-上下文管理与记忆] 讲循环每次迭代"喂给模型什么"——这是 Agent 最稀缺资源的 management 艺术。
 
-## 1.5 设计哲学小结与适用场景
+## 1.6 设计哲学小结与适用场景
 
 **本篇哲学一句话**：循环是骨架、流式是架构约束而非优化、可靠性靠终止路径与配对完整性这类"硬不变量"。**适用场景**：自研会话引擎、流式交互产品、需要中断/恢复能力的长任务系统。**不适用场景**：单轮无状态调用（如一次性摘要）——循环护栏全套是纯开销。**选型建议**：五类终止路径与消息配对完整性是必抄项（缺了就是生产事故预定）；并发模型建议学 [../01-codex-harness/00-总体架构与会话Actor] 的单写者 Actor（比本篇生成器+级联更不易写错），扣留自愈机制保留。
 

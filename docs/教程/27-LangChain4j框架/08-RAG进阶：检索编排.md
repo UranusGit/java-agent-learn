@@ -1,6 +1,6 @@
 # RAG 进阶：检索编排
 
-> **定位**：本篇讲 RAG 的检索侧（在线）——`DefaultRetrievalAugmentor` 五组件管线每一段怎么配、Naive RAG 与 Advanced RAG 的真实关系、查询改写与路由怎么提质量、多租户过滤的正确姿势与它的静默失败红线、以及"检索当工具"的 Agentic 演进。读者画像：已跑通 07 篇摄取管道的开发者。前置阅读：[教程 27-LangChain4j框架/07-RAG基础：摄取管道]。所有签名以本地 jar javap 实证为准。
+> **定位**：本篇讲 RAG 的检索侧（在线）——`DefaultRetrievalAugmentor` 五组件管线每一段怎么配、Naive RAG 与 Advanced RAG 的真实关系、查询改写与路由怎么提质量、多租户过滤的正确姿势与它的静默失败红线、以及"检索当工具"的 Agentic 演进。本篇另给检索器族与 `ContentRetriever` 接口规格、QueryTransformer/Router 扩展点、重排的接入点与过滤顺序。读者画像：已跑通 07 篇摄取管道的开发者。前置阅读：[教程 27-LangChain4j框架/07-RAG基础：摄取管道]。所有签名以本地 jar javap 实证为准。
 
 ## 1. 地图：五组件管线
 
@@ -112,6 +112,27 @@ public class NaiveRagDemo {
 
 **QueryRouter**（`Collection<ContentRetriever> route(Query)`）决定"这单派给谁"：`DefaultQueryRouter` 广播到全部检索器；`LanguageModelQueryRouter` 让 LLM 按检索器描述选路（解析失败走 `FallbackStrategy`：`FAIL` 或 `ROUTE_TO_ALL`）；**1.22 新增 `DecisionModelQueryRouter`**——用 02 篇的决策模型做结构化选路，带 `minProbability` 概率阈值，**没人能答就不检索**（省一次向量查询）。路由与转换器一样可组合：扩写出的 3 条查询各自路由，天然多路并行。
 
+### 3.1 两个接口的扩展契约：改写与路由都能自己写
+
+五组件里最常被定制的是第 ① 与第 ② 段。javap 给出的接口面小得出奇——正因如此，扩展成本很低：
+
+| 接口 | 抽象方法 | 异步方法（default） | 实现形态 |
+|---|---|---|---|
+| `QueryTransformer` | `Collection<Query> transform(Query)` | `CompletableFuture<Collection<Query>> transformAsync(Query)` | 一个输入 Query → 多个 Query（直通/压缩/扩写/自定义） |
+| `QueryRouter` | `Collection<ContentRetriever> route(Query)` | `CompletableFuture<Collection<ContentRetriever>> routeAsync(Query)` | 一个 Query → 本次参与检索的检索器集合 |
+
+**路由器的兜底策略有三个值，不是两个**（`FallbackStrategy` 枚举 javap 实证）：
+
+| 值 | 行为 | 适用 |
+|---|---|---|
+| `FAIL` | 选路失败直接抛异常 | 强一致场景：宁可报错也不答错 |
+| `ROUTE_TO_ALL` | 失败时广播到所有检索器 | 可用性优先：多查总比不查好 |
+| `DO_NOT_ROUTE` | 失败时不检索，按无资料回答 | 成本敏感：寒暄/闲聊不该打向量库 |
+
+> **补正**：§3 正文说 `LanguageModelQueryRouter` 的 fallback 是 `FAIL` 或 `ROUTE_TO_ALL`，那是常见两档；枚举实际有三个值（含 `DO_NOT_ROUTE`），`DecisionModelQueryRouter` 同用这三个值。选型时把“失败时要不要花钱检索”当成独立决策，而不是默认 `ROUTE_TO_ALL`。
+
+自定义改写器只需实现一个方法；唯一不能忘的是**新 Query 必须带原 `metadata()`**（`Query.from(text, query.metadata())`）——多租户参数半路丢失就是从这里开始的。**扩展判据**：改写器管“问得对不对”，路由器管“去哪里找”，先改写再路由。
+
 ## 4. 检索器全参数与聚合重排
 
 `EmbeddingStoreContentRetriever` 的 builder 全参数（javap 实证，检索行为的全部旋钮）：
@@ -129,6 +150,74 @@ public class NaiveRagDemo {
 **文档漂移红线**：官方 rag.md 写的 `EmbeddingStoreContentRetriever.from(store, model)` 双参工厂**在 jar 里不存在**（javap 实证只有 `from(EmbeddingStore)` 单参）——照抄编译不过，用 builder 或双参构造器。
 
 检索结果的多路汇聚在 **ContentAggregator**：`DefaultContentAggregator` 做**两阶段 RRF**（Reciprocal Rank Fusion，先同查询多列表融合、再跨查询融合——`ReciprocalRankFuser.fuse` 是公式本体）；要质量升级就换 `ReRankingContentAggregator`——用 `ScoringModel`（Cohere rerank / 本地 ONNX 交叉编码器，供应商模块**需引入依赖**）对候选重打分重排，命中分写进 `ContentMetadata.RERANKED_SCORE`。它的一个硬约束：`DEFAULT_QUERY_SELECTOR` 要求查询 Map **恰好一条**，配 `ExpandingQueryTransformer`（多查询）时必须自定义 querySelector——否则运行期 `IllegalStateException`。最后 **ContentInjector** 把内容拼进消息：`DefaultContentInjector` 默认模板在原文后追加 "Answer using the following information:" + 各片段；自定义模板**必须含 `{{userMessage}}` 与 `{{contents}}` 两个变量**。注入是纯内存操作（无异步版）。
+
+### 4.1 检索器族：内建只有两类，关键词/混合靠“存储侧 + 自定义”
+
+`ContentRetriever` 是第 ③ 段的唯一契约，javap 的接口面只有四个方法：
+
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| `retrieve` | `List<Content> retrieve(Query)` | 同步检索，返回 0..N 条内容 |
+| `retrieveAsync` | `CompletableFuture<List<Content>> retrieveAsync(Query)` | default 实现，异步链路用 |
+| `addListener` / `addListeners` | 返回 `ContentRetriever` | 装饰器模式挂观测钩子（14 篇） |
+
+1.22 主仓**内建的检索器只有两类**、外加一个装饰器（jar 全量扫描实证）：
+
+| 实现 | 检索方式 | 依赖 | 适用 |
+|---|---|---|---|
+| `EmbeddingStoreContentRetriever` | 向量相似度（§4 全参表） | `EmbeddingStore` + `EmbeddingModel` | 语义检索的主形态 |
+| `WebSearchContentRetriever` | 全网搜索 | `WebSearchEngine`（Tavily/SearchApi/Google CSE 等模块） | 时效性知识、站外补充 |
+| `ListeningContentRetriever` | 装饰器（包私有） | 由 `addListener` 自动包裹 | 不直接 new |
+
+**关键词检索与混合检索没有通用内建实现**。官方 RAG 文档原话：全文与混合检索“目前只由 Azure AI Search 与 Elasticsearch 集成支持”（`AzureAiSearchContentRetriever` / `ElasticsearchContentRetriever`）[`1`](https://docs.langchain4j.dev/tutorials/rag)——这两个模块本机未下载，**类名与构造器需引入依赖后 javap 复核**。想在其他存储上做混合检索，两条路：
+
+1. **存储侧**：让 `EmbeddingStore` 实现利用 `EmbeddingSearchRequest.query()`（1.22 新增的原始查询文本字段）在内部做“向量 + 关键词”融合，检索器仍用 `EmbeddingStoreContentRetriever`；
+2. **检索器侧**：自己实现 `ContentRetriever`，在 `retrieve` 里并行调“向量检索 + 关键词检索”，再用 RRF 合并——融合逻辑参考 `ReciprocalRankFuser`。
+
+```java
+// 自定义混合检索器骨架：向量 + 关键词，RRF 合并（概念代码，import 省略）
+static class HybridRetriever implements ContentRetriever {
+    private final EmbeddingModel embeddingModel;      // 向量路：语义召回
+    private final EmbeddingStore<TextSegment> store;
+    private final KeywordIndex keywordIndex;          // 关键词路：Lucene/ES/数据库均可
+
+    @Override
+    public List<Content> retrieve(Query query) {
+        var vector = store.search(EmbeddingSearchRequest.builder()
+                .queryEmbedding(embeddingModel.embed(query.text()).content().vector())
+                .query(query.text())                  // 1.22 钩子：支持混合检索的 store 会用到
+                .maxResults(20).build()).matches().stream()
+                .map(m -> Content.from(m.embedded())).toList();
+        var keyword = keywordIndex.search(query.text(), 20);   // 两路各取候选
+        return ReciprocalRankFuser.fuse(List.of(vector, keyword)); // 按名次融合，抹平分数量纲
+    }
+}
+```
+
+### 4.2 重排的接入点与过滤顺序：先粗排、再精排、最后截断
+
+重排不是第六个组件，而是第 ④ 段 `ContentAggregator` 的一个实现。`ReRankingContentAggregator` 的构造面（javap 实证）：
+
+| 构造器/Builder 方法 | 语义 |
+|---|---|
+| `(ScoringModel)` | 只重排，不额外截断 |
+| `(ScoringModel, querySelector, Double minScore)` | 重排后按**重排分**过滤 |
+| `(ScoringModel, querySelector, Double minScore, Integer maxResults)` | 再截断到 topN |
+| `builder().scoringModel(...).querySelector(...).minScore(...).maxResults(...)` | 同上，推荐形态 |
+
+`ScoringModel` 的抽象方法只有一个：`Response<List<Double>> scoreAll(List<TextSegment>, String query)`——`score(String,String)` 与 `score(TextSegment,String)` 是 default 便利方法，异步 `scoreAsync` 也是 default。**关键理解**：重排是“查询 × 候选”逐对打分，成本随候选数线性增长；所以正确的管道是**先用向量检索粗排 topK（如 20-50），再对这小批做精排**，而不是把全库丢给重排器。
+
+过滤发生的位置决定语义，三者不能混：
+
+| 过滤点 | 参数 | 作用对象 | 典型用途 |
+|---|---|---|---|
+| 存储侧 | `EmbeddingStoreContentRetriever.filter/dynamicFilter` | 向量库里的**全部数据** | 多租户、权限、文档类型（必须下推） |
+| 检索侧 | `maxResults/minScore`（检索器） | 检索返回的候选 | 控制候选规模与低质召回 |
+| 重排侧 | `ReRankingContentAggregator.minScore/maxResults` | **重排后的分数** | 精排质量门槛与最终注入条数 |
+
+**顺序铁律**：`filter`（存储侧，越早越省）→ 向量 topK → RRF 融合 → 重排 → 重排分过滤/截断 → 注入。把租户过滤放到重排后才做，等于“先把别人的资料查出来再扔掉”——既浪费算力，也可能在日志/缓存里泄露（§5 红线）。
+
+**判据一句话**：`DefaultContentAggregator` 用名次融合解决“多路怎么合”，`ReRankingContentAggregator` 用交叉编码器解决“哪条最相关”——前者便宜、后者准；候选少且质量敏感才上重排，别把重排当默认配置。
 
 ## 5. 多租户过滤：正确姿势与静默失败红线
 
@@ -204,9 +293,9 @@ static class SearchTool {
 | `ReRankingContentAggregator(ScoringModel[, querySelector, minScore, maxResults])` | 单 Query 限制 | 重排 |
 | `DefaultContentInjector([PromptTemplate][, metadataKeys])` | 模板必含 `{{userMessage}}`/`{{contents}}` | 注入 |
 | `AiServices.contentRetriever / retrievalAugmentor / storeRetrievedContentInChatMemory` | 三者互斥；布尔默认 true | 挂接三口 |
-| `Result<T>.sources伪 Advanced"（配了管线没做评测标定不如 Naive）；强一致知识更新场景（向量库最终一致 + 管线缓存会放大陈旧性，需自行设计失效）。
+| `Result<T>.sources()` / `TokenStream.onRetrieved(Consumer<List<Content>>)` | 来源回传双出口 | — |
 
-## 11. 小结
+## 10. 小结
 
 金句收束：**Naive 是默认配置单，Advanced 是全旋钮厨房——RAG 的质量不在向量库，在五组件的每一格配置里。**
 
@@ -218,9 +307,17 @@ static class SearchTool {
 4. `ReRankingContentAggregator` 配扩写查询会炸在哪？怎么解？
 5. `storeRetrievedContentInChatMemory` 默认值的两个副作用是什么？
 6. 工具级与路由级 Agentic RAG 的取舍判据是什么？
+7. 1.22 主仓内建的检索器只有哪两类？关键词/混合检索为什么没有通用实现？
+8. `FallbackStrategy` 的三个值分别代表什么？`DO_NOT_ROUTE` 适合什么场景？
+9. 重排应该接在管线的哪一段？为什么不能把全库丢给重排器？
+10. 存储侧过滤、检索侧过滤、重排侧过滤的作用对象各是什么？顺序铁律为什么重要？
 
 下一钩子：同一套统一 API 怎么落到 20+ 家供应商？下一篇拆供应商矩阵与适配层——OpenAI 双模块的故事、HTTP 客户端 SPI、以及自己写一个 `ChatModel` 实现的完整路径。
+
+**本篇之后的路**：在线检索的质量上限已经拆完——回看 [教程 27-LangChain4j框架/07-RAG基础：摄取管道] 检查“存得对”是否成立，再进入 [教程 27-LangChain4j框架/09-模型供应商矩阵与适配层] 把检索所依赖的模型与嵌入落到具体供应商；多租户红线的治理纵深在教程 12 夹。
 
 ---
 
 **变更史**：2026-10-15 初版（实证基线 = 本地仓库 langchain4j-core / 主模块 1.22.0 jar javap + 源码 DefaultRetrievalAugmentor/AiServices 921-944 行/EmbeddingStoreContentRetriever 核对；`from(store,model)` 与 `Metadata.userMessage()` 两条文档漂移为 jar 反证结论）。
+
+2026-10-24 基础篇深化（§3.1 QueryTransformer/QueryRouter 抽象方法与异步 default、FallbackStrategy 三值补正（javap 实证）+ 自定义改写器代码；§4.1 ContentRetriever 四方法与内建检索器两类（jar 全量扫描），关键词/混合仅 Azure AI Search/Elasticsearch 的口径引官方 rag 文档并标需引入复核 + 混合检索器骨架；§4.2 ReRankingContentAggregator 构造面、ScoringModel 契约与三处过滤点的顺序铁律；修复迭代24合并遗留的 §9 表格截断行；自测补 7-10 + 本篇之后的路）。

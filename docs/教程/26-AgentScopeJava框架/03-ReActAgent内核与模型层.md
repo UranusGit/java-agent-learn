@@ -1,6 +1,6 @@
 # ReActAgent 内核与模型层
 
-> **定位**：本篇拆开推理内核——ReAct 循环怎么转、模型怎么接、结构化输出怎么选路径、模型故障怎么自愈，约 30 分钟。读者画像：**初学者按序读**——§1 先把循环的图画懂（这是全夹的地基），§2-4 讲模型怎么接（三种方式按需选读），§5-6 讲两个生产话题，§7 是进阶内容（接私有模型，初学可跳过回头再看）。前置阅读：[教程 26-AgentScopeJava框架/02-消息模型与事件流]。签名以本地 `agentscope-core:2.0.3` javap 实证为准。
+> **定位**：本篇拆开推理内核——ReAct 循环怎么转、模型怎么接、结构化输出怎么选路径、模型故障怎么自愈，约 30 分钟。读者画像：**初学者按序读**——§1 先把循环的图画懂（这是全夹的地基；§1.1 给四阶段的源码落点、§1.2 给全部终止路径），§2-4 讲模型怎么接（§2.1/§2.2 给 `Model` 与 `Formatter` 规格，三种接法按需选读），§5-6 讲两个生产话题，§7 是进阶内容（接私有模型，初学可跳过回头再看）。前置阅读：[教程 26-AgentScopeJava框架/02-消息模型与事件流]。签名以本地 `agentscope-core:2.0.3` javap 实证为准。
 
 ## 1. ReAct 循环：一次 call 的骨架
 
@@ -26,6 +26,49 @@ flowchart LR
 
 拿这个循环与 Spring AI 的工具调用循环逐维对比（可见性 / 干预点 / 循环上限 / 悬置恢复 / 状态持久化——黑盒对白盒），见 [教程 26-AgentScopeJava框架/00-框架全景与选型定位 §4.2]。
 
+### 1.1 四个阶段在源码里的落点
+
+上图是概念骨架；落到 2.0.3 源码（`io.agentscope.core.ReActAgent` 内部类 `CallExecution`），一次 `call` 可以拆成下面五步。注意 **"观察（Observe）"在 AgentScope 里不是一个独立方法**——它是"工具结果写回上下文"这个动作，下一轮推理自然读到；这是理解源码时最容易找错的地方。
+
+| 阶段 | 回答什么问题 | 源码方法（2.0.3） | 产物 | 可观察/可干预点 |
+|---|---|---|---|---|
+| **载入与恢复** | 这次调用从哪份状态开始？ | `doCallInner` → 加载 `AgentState`；有待执行工具调用时先处理 `ASKING` 确认/工具结果，再走 `resumeAgent()` 直接进行动阶段 | 本会话的状态槽位 | `onAgent` / `RuntimeContext` |
+| **思考（Think）** | 下一步该做什么？ | `reasoning(iter, false)` → `reasoningStream` → `modelCallStream` | 一段助手消息（文本 / 思考块 / 工具调用） | `onReasoning` / `onModelCall` / 事件流 |
+| **行动（Act）** | 模型要调的工具能不能执行、执行结果是什么？ | `acting(iter)` → 提取待执行工具 → 权限门 `evaluatePermissions` → 执行 → 结果写回上下文 | `ToolResultBlock` 列表 | `onActing` / `PreActing` / 事件流 |
+| **观察（Observe）** | 工具结果怎么回到模型？ | **无独立方法**：结果以消息形式追加进 `state.contextMutable()`，下一轮 `reasoning` 读同一份上下文 | 更新后的上下文 | 事件流 / `AgentState` |
+| **判定（Decide）** | 继续、结束，还是暂停？ | `isFinished(msg)` + 各停止事件分支 | 最终 `Msg` 或暂停态 | `Msg.getGenerateReason()` |
+
+判定的精确规则（javap/源码实证）：
+
+- **有工具调用** → 不结束，进入行动阶段；
+- **无工具调用且有非空文本** → 结束，`GenerateReason.MODEL_STOP`；
+- **无工具调用但文本为空**（例如模型把整段回答写进了"思考通道"，正文为空）→ 不静默结束，注入一条合成提醒后回到推理，累计次数受 `maxIters` 约束；
+- **命中停止事件** → 按事件类型返回对应 `GenerateReason`（下表）。
+
+### 1.2 循环终止：框架默认与自定义
+
+"循环会不会停"是生产事故的高发区。2.0.3 的终止路径不止"模型说完了"一种，逐个列清：
+
+| 终止路径 | 触发条件 | 默认行为 | `GenerateReason` |
+|---|---|---|---|
+| **自然结束** | 无工具调用 + 有可见文本 | 返回最终消息 | `MODEL_STOP` |
+| **迭代上限** | `iter >= maxIters` | 先给未完成的工具调用补错误结果 → 发 `ExceedMaxItersEvent` → **额外调一次模型做总结** → 返回总结 | `MAX_ITERATIONS` |
+| **权限待确认** | 任一工具调用判 ASK | 把待确认调用标 `ASKING`，发 `RequireUserConfirmEvent`，暂停 | `PERMISSION_ASKING` |
+| **外部执行** | `externalTool=true` 的工具 | 挂起，等外部结果回传 | `TOOL_SUSPENDED` |
+| **中间件刹车** | 推理/行动阶段收到 `RequestStopEvent` | 保留已产生的消息/结果后返回 | `REASONING_STOP_REQUESTED` / `ACTING_STOP_REQUESTED` / `MIDDLEWARE_STOP_REQUESTED` |
+| **全部工具被拒** | 模型调用的工具全被用户拒绝 | **默认继续下一轮推理**（把拒绝结果给模型，让它换路）；要停需中间件发 `RequestStopEvent` | 默认无；停止时 `ALL_TOOLS_DENIED` |
+| **中断** | `interrupt(...)` 在检查点被感知 | 给未完成工具补错误结果 → 写恢复消息 → 保存状态 | `INTERRUPTED` |
+
+三个容易记错的默认值（2.0.3 实证）：
+
+1. **`maxIters` 默认 10**（`ReActAgent.Builder` 与 `HarnessAgent.Builder` 的字段初值都是 10）；`ReactConfig.defaults()` 的常量是 20，那是直接构造配置记录时的默认值，**走 builder 时以 10 为准**——别把两个数混用；
+2. **达到上限不是"直接报错"**：框架会多做一次总结模型调用（`summarizing()`），把当前局面收成一段可读回复；总结调用本身失败时，回一条"达到上限且总结失败"的文本消息，而不是把异常抛给调用方；
+3. **`stopOnReject(boolean)` 的 2.0.3 实况**：builder 暴露该配置、`ReactConfig` 也有 `DEFAULT_STOP_ON_REJECT=false`，但主循环源码里**未见消费点**。想让"全部工具被拒即停"，用 05 篇 §3.2 的 `onActing` + `RequestStopEvent` 做法，不要假设这个布尔开关已经生效。
+
+> **💡 提示**：自定义"什么时候停"的正确落点是**停止事件**而不是 `System.exit` 式硬中断——停止事件会让框架把已产生的消息与工具结果写回状态，下一轮还能接着跑；硬中断会留下"有 tool_use 没有 tool_result"的半截状态。类比：火车到站是拉制动阀（停止事件），不是直接拆铁轨（硬中断）。
+
+❓ 一问自查：模型连续三轮都调用同一个失败工具，`maxIters=10` 时会立刻报错吗？（答案：不会立刻报错——到第 10 轮会先给未完成工具补错误结果，再额外调一次模型做总结，返回 `MAX_ITERATIONS` 的总结消息；如果总结调用也失败，则返回一条文本错误消息。）
+
 ## 2. 模型层结构：Credential 与 ChatModel
 
 core 只保留模型**抽象**：`Model` 接口、`ChatModelBase` 抽象类、`Formatter`、`ModelRegistry` 与 `ModelProvider` SPI；六家具体实现全部在扩展模块。运行时是两层结构：
@@ -41,6 +84,40 @@ CredentialBase（凭证：apiKey/baseUrl 等，可 listModels() 列模型卡片�
 `Model` 接口暴露统一的 `stream(messages, tools, options)`，返回 `Flux<ChatResponse>`（`ChatResponse` 含内容块 + `ChatUsage`——后者是这次调用的 token 计量单：输入/输出各花了多少 token，成本核算就靠它）。实际开发不直接调它——Agent 调度它；但要直连模型做轻量调用（不进循环）时可直接用。
 
 **Formatter** 是容易被忽略的第三层：把 `Msg` 翻译成各家 API 的请求载荷。每家默认给两个实现——`XxxChatFormatter`（单 Agent 对话，消息 1:1 映射保留角色）与 `XxxMultiAgentFormatter`（多 Agent 辩论场景，聚合连续消息并标注发言人）。做辩论类多 Agent 时切换 formatter 即可，业务代码零改动。
+
+### 2.1 `Model` 接口规格：五个方法定义"一个模型能干什么"
+
+`Model` 是 core 里模型能力的唯一契约（javap 实证），实现类只需把厂商 SDK 包进 `doStream`：
+
+| 方法 | 签名与默认值 | 作用 | 工程含义 |
+|---|---|---|---|
+| `stream` | `Flux<ChatResponse> stream(List<Msg> messages, List<ToolSchema> tools, GenerateOptions options)`（抽象） | 发起一次流式对话 | **唯一的推理入口**；`tools` 可为空，`options` 为 `null` 时用模型默认值 |
+| `getModelName` | `String getModelName()`（抽象） | 日志/追踪里的模型标识 | 中间件、`ChatUsage`、Otel span 都靠它归因 |
+| `supportsNativeStructuredOutput` | `default false` | 是否支持原生 `response_format` 的 JSON Schema | 决定结构化输出走 native 还是合成工具（§5） |
+| `supportsNativeStructuredOutputWithTools` | `default = supportsNativeStructuredOutput()` | 带工具时是否仍能正确使用原生结构化 | 某些厂商会为了 `response_format` 放弃工具调用，故单独给开关 |
+| `getContextWindowSize` | `default 0`（未知） | 模型上下文窗口 token 数 | Harness 的压缩中间件用它动态算压缩阈值；返回 0 表示"别依赖自动阈值" |
+
+`ChatModelBase` 把 `stream` 声明为 `final`，在调用 `doStream` 外面套了一层追踪（`TracerRegistry.callModel`），并把三个开关（`contextWindowSize` / `nativeStructuredOutput` / `nativeStructuredOutputWithTools`）做成受保护字段。这解释了两件事：**为什么自定义模型只实现 `doStream` 就够了**（公共的追踪、上下文窗口、结构化能力声明由基类兜住），以及**为什么不要直接覆写 `stream`**（会绕过追踪）。
+
+`ChatResponse` 是一次模型响应的不可变载体，五个字段：`id`（响应 ID）、`content`（`ContentBlock` 列表——文本/思考/工具调用都在这里）、`usage`（`ChatUsage` token 计量：输入/输出各多少）、`metadata`（厂商附加信息）、`finishReason`（厂商的停止原因原文）。**注意**：`finishReason` 是厂商原文（如 `stop` / `tool_calls` / `length`），不是 AgentScope 的 `GenerateReason`——后者是循环层对"这次为什么结束"的归一化结论，两者不要混用。
+
+**流式语义**：`doStream` 返回的 `Flux<ChatResponse>` 可以是"一个响应含全部内容"，也可以是"多个增量响应各含一块"；Agent 侧用累加器（`ReasoningContext` + `TextAccumulator` / `ThinkingAccumulator` / `ToolCallsAccumulator`）把增量拼成最终 `Msg`。这就是为什么 `onModelCall` 能观察到 `TextBlockDeltaEvent` 这类细粒度事件——**流不是事后拆出来的，模型层天然就按流交付**。
+
+### 2.2 `Formatter` 规格：厂商差异的隔离墙
+
+`Formatter<TReq, TResp, TParams>` 是模型实现与厂商 SDK 之间的翻译器（javap 实证），三个泛型分别是"厂商请求消息类型 / 厂商响应类型 / 厂商参数构建器类型"：
+
+| 方法 | 签名 | 职责 |
+|---|---|---|
+| `format` | `List<TReq> format(List<Msg> msgs)` | AgentScope 消息 → 厂商请求消息（角色、内容块、工具调用/结果都要翻译） |
+| `parseResponse` | `ChatResponse parseResponse(TResp response, Instant startTime)` | 厂商响应 → AgentScope `ChatResponse`（含内容块与 usage） |
+| `applyOptions` | `void applyOptions(TParams paramsBuilder, GenerateOptions options, GenerateOptions defaultOptions)` | 把温度、maxTokens、思考预算等写进厂商参数；`options` 为 null 时用默认值 |
+| `applyTools` | `void applyTools(TParams paramsBuilder, List<ToolSchema> tools)` | 把工具 Schema 写进请求；另有带 `baseUrl/modelName` 的重载，用于按厂商做兼容降级（如去掉不支持的 `strict`） |
+| `applyToolChoice` | `default void applyToolChoice(TParams paramsBuilder, ToolChoice toolChoice)` | 工具选择策略；默认空实现，厂商支持时才覆写（另有带 `baseUrl/modelName` 的重载） |
+
+设计取舍（S28）：为什么把 formatter 独立成接口，而不是让每个 `ChatModel` 自己拼 JSON？因为**同一家的"单 Agent 对话"与"多 Agent 辩论"需要不同的消息聚合策略**——`XxxChatFormatter` 与 `XxxMultiAgentFormatter` 可以自由替换，而模型实现（`doStream`）不用改。类比：formatter 是插头转换器，模型是电器；换插座标准只换转换器，不拆电器。类比到此为止：转换器不只改形状，还会按厂商能力**丢弃/降级**不支持的字段（例如某些 OpenAI 兼容端点不接受某个工具参数）。
+
+❓ 一问自查：你想接一家私有模型，厂商的请求/响应结构都很特殊。按 2.0.3 的扩展点，应该继承哪个类、实现哪个方法、再配哪个接口？（答案：继承 `ChatModelBase` 实现 `doStream`；再实现一个 `Formatter` 处理消息翻译与响应解析；最后用 `ModelRegistry.registerFactory(...)` 让 `model("myprov:xxx")` 能解析——§7 有最小三步。）
 
 ## 3. 三种接模型方式
 
@@ -198,6 +275,8 @@ ModelRegistry.registerFactory("myprov:.*",
 
 下一钩子：循环里"行动"阶段的执行者是谁——`@Tool` 注解怎么变成 JSON Schema、参数怎么自动注入 `RuntimeContext`、长任务怎么用 `ToolEmitter` 播进度、MCP 服务器怎么三行接入？下一篇工具系统全解。
 
+**本篇之后的路**：04 篇接着讲"行动"阶段的执行者（工具系统）；05 篇讲怎么在循环的五个关节上做拦截与改写。若你只想先让 Agent 跑起来，03 篇的 §3-§4（三种接模型方式 + ModelRegistry）就够；§1.2 的终止路径建议在做生产部署前回读一遍。
+
 ---
 
-**变更史**：2026-10-14 初版（ReActAgent.builder 全方法/CallableAgent/ModelRegistry 容错三件套 javap 实证；结构化输出供应商矩阵与降级语义来自官方文档 2026-10 快照）。2026-10-15 初学者适配（定位降门槛 + 做汤/找人/备胎类比 + ChatUsage/JSON Schema/SPI 白话 + 四处一问自查；技术层零回退）。2026-10-18 锚点补强（§1 末补 00 篇 §4.2"黑盒对白盒"六维对比的回指 + 修复一问自查缺右括号笔误；技术层零回退）。
+**变更史**：2026-10-14 初版（ReActAgent.builder 全方法/CallableAgent/ModelRegistry 容错三件套 javap 实证；结构化输出供应商矩阵与降级语义来自官方文档 2026-10 快照）。2026-10-15 初学者适配（定位降门槛 + 做汤/找人/备胎类比 + ChatUsage/JSON Schema/SPI 白话 + 四处一问自查；技术层零回退）。2026-10-18 锚点补强（§1 末补 00 篇 §4.2"黑盒对白盒"六维对比的回指 + 修复一问自查缺右括号笔误；技术层零回退）。2026-10-24 知识深化（新增 §1.1 四阶段源码落点表——观察阶段无独立方法是本节关键实证；§1.2 七条终止路径 + 三处默认值纠偏（builder 10 / ReactConfig 20 两值辨析、maxIters 会额外做总结调用、stopOnReject 在 2.0.3 主循环无消费点）；§2.1 `Model` 五方法规格与流式语义；§2.2 `Formatter` 五方法规格；全部来自 2.0.3 sources jar 逐行核对，零既有技术层改动）。

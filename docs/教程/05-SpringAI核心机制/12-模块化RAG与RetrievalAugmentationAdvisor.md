@@ -688,6 +688,61 @@ public class TopNDocumentPostProcessor implements DocumentPostProcessor {
 
 装配：`.documentPostProcessors(new TopNDocumentPostProcessor(8))`——builder 同时提供 varargs 与 List 两个重载（实证），可串联多个后处理器，按声明顺序执行（源码第 141-143 行）。
 
+### 7.3 重排接入：Rerank 就是 Post-Retrieval 的一个后处理器
+
+企业 RAG 的常见升级是"向量召回候选 → 交叉编码器重排 → 取 topN"。模块化 RAG 的六个接口里没有专门的 Rerank 类型（`spring-ai-rag` 的接口面就是 §1.3 那六个），但**接缝的位置恰好就是 `DocumentPostProcessor`**：它在 Joiner 合并之后、QueryAugmenter 拼 Prompt 之前执行，拿到的正是"候选文档列表"，输出的正是"重排后的列表"。
+
+```java
+// Spring AI 2.0.0 —— 概念代码：RerankClient 是供应商/自建重排服务的端口（非 Spring AI API）
+public class RerankDocumentPostProcessor implements DocumentPostProcessor {
+
+    private final RerankClient rerankClient;
+    private final int candidateLimit;   // 送重排的候选上限（如 30）
+    private final int topN;             // 最终保留数（如 8）
+    private final Duration timeout;
+
+    @Override
+    public List<Document> process(Query query, List<Document> documents) {
+        // 1) 截候选：重排成本随候选数线性增长，别把全部召回都送进去
+        List<Document> candidates = documents.stream().limit(this.candidateLimit).toList();
+        if (candidates.isEmpty()) {
+            return candidates;
+        }
+        Map<String, Document> byId = candidates.stream()
+                .collect(java.util.stream.Collectors.toMap(Document::getId, d -> d, (a, b) -> a));
+        try {
+            // 2) 重排：输入 query + 候选文本，返回 (id, score) 按分数降序
+            List<RerankClient.Scored> scored = this.rerankClient.rerank(
+                    query.text(), candidates, this.topN, this.timeout);
+            // 3) 保留原 score（向量相似度）不动，重排分单独放 metadata——两种分数量纲不同
+            return scored.stream()
+                    .filter(s -> byId.containsKey(s.id()))
+                    .map(s -> byId.get(s.id()).mutate()
+                            .metadata("rerankScore", s.score())
+                            .build())
+                    .limit(this.topN)
+                    .toList();
+        }
+        catch (Exception e) {
+            // 4) 重排是增强不是命脉：失败降级为原顺序截断，并打指标
+            metrics.increment("rag.rerank.fallback");
+            return candidates.stream().limit(this.topN).toList();
+        }
+    }
+}
+```
+
+四个取舍点（按出问题时的代价排序）：
+
+| 决策 | 建议 | 理由 |
+|------|------|------|
+| 候选池大小 | 20–50；随召回质量调整 | 重排成本与候选数线性相关；候选太少重排无从发挥，太多延迟与费用失控 |
+| 失败策略 | **降级不阻断**（保留原顺序 + 指标） | 重排服务抖动时，RAG 仍应可用；降级率进监控，超过阈值再告警 |
+| 分数处理 | 原 `score` 保留、重排分进 metadata | 下游若还有阈值/排序逻辑，混用两种分数量纲会静默错乱；`Document.mutate().score(...)` 可改写分数，但要有意识地统一口径 |
+| 超时 | 显式短超时（如 300–800ms） | 重排在首字节之前执行，慢重排会直接拖垮 TTFT；见 §9.5 的流式延迟账 |
+
+重排之后是否还要 `TopNDocumentPostProcessor`？不需要重复截断——Rerank 处理器已经按 `topN` 返回；多个后处理器按声明顺序串联，重排应放在**粗截断之后、最终截断之前**：先 `TopN(candidateLimit=30)` 把候选池收窄，再让 Rerank 精排到 8。顺序反了（先 `TopN(8)` 再重排）会让有价值的候选在重排前就被扔掉，重排等于白做。
+
 
 ## 8. Generation：QueryAugmenter
 
@@ -1147,23 +1202,43 @@ List<Document> documents = pdfReader.get();
 
 ```java
 // Spring AI 2.0.0
+import com.knuddels.jtokkit.api.EncodingType;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import java.util.List;
 
 TokenTextSplitter splitter = TokenTextSplitter.builder()
-        .withEncodingType(/* com.knuddels.jtokkit.api.EncodingType，默认 CL100K_BASE 语义 */)
-        .withChunkSize(800)             // 每块目标 Token 数
-        .withMinChunkSizeChars(350)     // 块内最小字符数，避免过碎
-        .withMinChunkLengthToEmbed(5)   // 低于该长度的块直接丢弃
-        .withMaxNumChunks(10000)        // 单文档最大块数上限
-        .withKeepSeparator(true)        // 保留分隔符
+        .withEncodingType(EncodingType.CL100K_BASE) // 分词器；默认即 CL100K_BASE
+        .withChunkSize(800)             // 每块目标 Token 数；默认 800
+        .withMinChunkSizeChars(350)     // 按标点截断的"最小前缀"门槛；默认 350（语义见下，不是最小块长）
+        .withMinChunkLengthToEmbed(5)   // 低于该字符数的块直接丢弃；默认 5
+        .withMaxNumChunks(10000)        // 主循环最多产出多少块；默认 10000（不是硬上限，见下）
+        .withKeepSeparator(true)        // true 保留换行原貌；false 把换行替换为空格；默认 true
+        .withPunctuationMarks(List.of('。', '！', '？', '；', '\n')) // 中文语料必改，默认只认 . ? ! \n
         .build();
 
 List<Document> chunkedDocuments = splitter.apply(documents);
 ```
 
-Builder 全参数均 javap 实证（`withEncodingType/withChunkSize/withMinChunkSizeChars/withMinChunkLengthToEmbed/withMaxNumChunks/withKeepSeparator/withPunctuationMarks/build`）。**分块参数与检索效果强相关**：chunkSize 过大则单块语义稀释、召回精度下降；过小则上下文碎片化、答案组装困难。800 上下是常用平衡起点，务必用金标准问题集实测调参（见 [教程 18-调优实战与方法论/02-环节体检：五环节指标与判病阈值]）。
+Builder 八个方法全部 javap 实证，默认值来自 `TokenTextSplitter` 的私有常量（sources 实证）：`chunkSize=800`、`minChunkSizeChars=350`、`minChunkLengthToEmbed=5`、`maxNumChunks=10000`、`keepSeparator=true`、`punctuationMarks=['.', '?', '!', '\n']`、编码 `CL100K_BASE`。
+
+**四个参数的精确语义（源码 + /tmp 探针实证，三个常见误解就地纠正）**：
+
+| 参数 | 真实作用 | 常见误解 |
+|------|---------|---------|
+| `chunkSize` | 每次从剩余 token 里取的上限 | 以为等于最终块长——会按标点截短，所以实际块通常小于它 |
+| `minChunkSizeChars` | **按标点截断的前缀门槛**：只有最后一个标点的位置 > 该值才截断；否则整块保留（可能切在词中间） | 以为"小于它的块会被合并"——源码没有任何合并逻辑；探针：改成 350 后块数不变，只是不再在标点处截 |
+| `minChunkLengthToEmbed` | 产出块的最小字符数，低于它丢弃 | 以为它管 token 数——单位是字符 |
+| `maxNumChunks` | 主循环的迭代上限 | 以为"超过就丢弃剩余"——循环退出后，**剩余 token 仍会作为一个大块追加**；探针：`maxNumChunks=2` 产出 3 块，最后一块 10,715 字符 |
+
+切分算法本身（`doSplit`）是"定长窗口 + 标点回退"：① 取前 `chunkSize` 个 token 解码成文本；② 若原文还有剩余，找块内最后一个标点，位置超过 `minChunkSizeChars` 就在该标点处截断（`substring(0, idx+1)`），否则保留整块；③ 按截断后文本重新编码，**用它的 token 数推进游标**——没有重叠窗口，块与块之间不共享内容；④ 字符数不足 `minChunkLengthToEmbed` 的块丢弃；⑤ 循环达到 `maxNumChunks` 后，剩余 token 一次性作为尾块追加。
+
+两个直接影响生产质量的结论：
+
+1. **中文语料必须显式配标点**。默认标点集是英文的 `'.' '?' '!'` 与换行，不含 `。！？；`——不配的后果是中文块几乎从不在句末截断，块边界落在句中，检索语义被切碎。这是中文 RAG 最常见的"看起来用了 splitter、效果却不如预期"的根因。
+2. **`maxNumChunks` 防不了超大尾块**。它只限制循环次数，不限制尾块大小；超大文档需要在上游限制单文档长度，或对尾块再切一次（例如把 `maxNumChunks` 设为保守值后，检查最后一块 token 数，超限则二次 `apply`）。尾块过大可能直接撞 embedding 模型单请求上限，表现为"大部分文档正常、个别大文档入库失败"。
+
+**分块参数与检索效果强相关**：chunkSize 过大则单块语义稀释、召回精度下降；过小则上下文碎片化、答案组装困难。800 上下是常用平衡起点，务必用金标准问题集实测调参（见 [教程 18-调优实战与方法论/02-环节体检：五环节指标与判病阈值]）。
 
 **切块策略选型**（`TokenTextSplitter` 只是四策略之一，按文档结构选）：
 
@@ -1391,3 +1466,4 @@ Spring AI 2.0 的模块化 RAG 把"检索增强生成"从一坨胶水代码升�
 3. `ContextualQueryAugmenter` 的 `allowEmptyContext` 默认值是 true 还是 false？默认档下知识库查不到相关内容时，主模型收到的 user 消息是什么？（§8.2）
 4. 全量 Pre-Retrieval（压缩 + 翻译 + 改写 + 扩展 3 变体）配置下，一次提问共产生几次 LLM 调用、几次向量检索？高频简单问答应该砍掉哪些环节？（§12.1）
 5. `ConcatenationDocumentJoiner` 去重与排序各以什么为依据？为什么异构检索系统（向量分 + BM25 分）合并时它不够用、要自定义 Joiner？（§6.1）
+6. `TokenTextSplitter` 的 `minChunkSizeChars` 到底是"最小块长"还是"按标点截断的门槛"？`maxNumChunks` 能保证单块不超过上限吗？中文语料为什么必须显式配置 `punctuationMarks`？（§10.3）

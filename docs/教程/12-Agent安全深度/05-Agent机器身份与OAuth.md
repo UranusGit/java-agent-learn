@@ -507,7 +507,91 @@ spring:
 三个威胁共享同一条根因主线：**"Agent 的权限"脱离了"任务的授权"独立存在**。检测与缓解的公分母是把委托链做成一等公民——每一次下游调用都能回答"sub 是谁、act 是谁、scope 为什么是这么多、哪次用户同意授权的"。有了这条链，令牌泄露可以被撤销止血，混淆代理可以被 act 校验拦截，权限蔓延可以被 scope 审计发现。跨服务的 traceId 打通（[教程 13-Observation可观测/06-Trace链路：traceId贯穿HTTP、LLM、工具与日志]）再把这些信号串成可调查的证据链。
 
 
-## 7. 适用场景与不适用场景
+## 7. 协议坐标：OAuth 2.1、DPoP、SPIFFE 与委托链的权限收敛
+
+§2-§3 讲了三条授权流，但还有一层"用什么证件、证件怎么防丢、工作负载怎么证明自己"的协议选型。像进大楼：**工牌**回答"你是谁、能进哪几层"（OAuth），**防伪芯片**回答"这张工牌是不是偷来的"（DPoP / mTLS），**门禁系统认的人**回答"这台机器是不是它声称的那台"（SPIFFE）——三者解决不同问题，不能互相替代。
+
+### 7.1 OAuth 2.1 相对 2.0 的六处硬化
+
+OAuth 2.1 不是新协议，而是把 OAuth 2.0 生态里已经验证的最佳实践收进一份规范。核对口径：**draft-ietf-oauth-v2-1-16**（2026-09-02 更新，Expires 2027-03-07；截至 2026-10-24 仍是 Active Internet-Draft，WG 里程碑为 2026-12 提交 IESG，**不是 RFC**）。引用前以 [IETF Datatracker](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/) 最新状态为准。
+
+| 变化 | 规范口径 | 对 Agent 的直接影响 |
+|------|---------|-------------------|
+| 授权码流程默认带 PKCE | "the default method of using the authorization code grant ... requires the addition of the PKCE parameters" | 机密客户端（Agent 后端）也要用 PKCE；授权码被日志/浏览器历史泄露后不能单独兑换 |
+| 重定向 URI 精确匹配 | "Redirect URIs must be compared using exact string matching" | 回调地址不能通配；多环境、多域名逐一登记，禁止 `*.example.com` |
+| 移除 Implicit grant | `response_type=token` 被删除 | 不再用前端直接拿 token 的旧模式；浏览器侧只拿授权码 |
+| 移除密码 grant | Resource Owner Password Credentials 被删除 | 不能拿用户名密码换 token；用户授权一律走授权码 + 同意页 |
+| 刷新令牌重放检测 | 公共客户端必须二选一：发送方约束（DPoP/mTLS）或刷新令牌轮换（rotation） | 多实例刷新要处理"复用即撤销"：旧 refresh token 被二次使用，整条授权族被吊销 |
+| 禁止 URI 查询串携带访问令牌 | "clients MUST NOT send the access token in a URI query" | SSE/WebSocket/回调 URL 不要带 token；用 Authorization 头或安全 Cookie |
+
+对 Agent 最常踩的是最后一条：流式接口习惯把 token 放 query string，日志、代理、浏览器历史都会留下它。OAuth 2.1 把这条路明确关掉。
+
+### 7.2 发送方约束：Bearer、DPoP 与 mTLS
+
+Bearer token 像现金——**谁捡到谁能花**。发送方约束（sender-constrained）像实名支票——捡到也没用，必须配上持有人的私钥。
+
+| 机制 | 绑定方式 | 关键校验 | 适用 |
+|------|---------|---------|------|
+| Bearer | 无绑定 | 只验签名/有效期/audience | 内网短链路、低风险读接口 |
+| DPoP（RFC 9449） | 访问令牌带 `cnf.jkt`（JWK 指纹），每次请求附 DPoP proof JWT | `htm`（HTTP 方法）、`htu`（目标 URI）、`iat`、`jti`（防重放）、`ath`（访问令牌哈希）、可选 `nonce` | 公网 API、MCP 的 streamable-http 传输 |
+| mTLS（RFC 8705） | 令牌与客户端证书绑定（`cnf.x5t#S256`） | TLS 客户端证书 + 令牌确认声明 | 服务网格内、已有证书体系的环境 |
+
+DPoP 的 proof 是**每个请求一张、一次性**的：`jti` 防重放，`htm`/`htu` 防"把 proof 挪到另一个接口"，`ath` 防"proof 与 token 被拆开拼接"。它不加密内容，TLS 仍然必需。对 §4.4 的 MCP 同步定制器：**用本地私钥签 proof 是纯 CPU 操作，可以在 `customize()` 里同步做；但取 token/刷新 token 涉及网络，必须预先驻留内存**——两者别混在一起。
+
+### 7.3 SPIFFE：工作负载身份，回答"你是谁"而不是"你能做什么"
+
+SPIFFE 的核心对象只有三个：
+
+- **SPIFFE ID**：`spiffe://<trust domain>/<workload identifier>`，例如 `spiffe://acme.com/billing/payments`；
+- **信任域（trust domain）**：信任根的范围，不同环境/地域/安全等级应使用不同信任域；
+- **SVID**：工作负载证明身份的文档，由信任域内的权威签发，格式为 X.509 证书或 JWT。官方建议优先 X.509-SVID——JWT-SVID 在传输中被窃取后可能被重放。
+
+工作负载通过 **Workload API** 领取短期密钥/证书与信任包（trust bundle），不需要在应用里预置长期密钥；私钥短命、自动轮换。它回答的是"**这个进程是不是它声称的那个工作负载**"（认证），不回答"它能做什么"（授权）——所以 SPIFFE 与 OAuth 是组合关系：
+
+| 组合方式 | 做法 | 解决的问题 |
+|---------|------|-----------|
+| X.509-SVID + mTLS | 服务间用 SVID 做双向 TLS | 传输层身份，不依赖共享密钥 |
+| JWT-SVID + `private_key_jwt` | 把 JWT-SVID 作为 `client_assertion`（RFC 7523）向授权服务器换 OAuth token | 工作负载认证 + OAuth 授权 |
+| SPIFFE ID 作为策略主体 | 策略引擎按 SPIFFE ID 写 allow/deny | 细粒度服务间授权 |
+
+一句话边界：**SPIFFE 替代的是"预置 client_secret"这件事，不替代 OAuth 的 scope、audience 与委托链**。
+
+### 7.4 委托链的权限收敛：四道闸
+
+RFC 8693 区分两种语义：**委托（delegation）** 下 A 保有独立身份、明示"我代表 B"；**冒充（impersonation）** 下 A 在下游看来就是 B。Agent 场景应优先委托——否则一次注入就能让 Agent 以用户全权行事。
+
+`act` 声明是委托链的载体：最外层 `act` 是当前执行者，嵌套的 `act` 是更早的执行者。规范明确：**消费方做访问控制时只能看令牌顶层声明与当前 actor，嵌套的历史 actor 仅作信息记录**——不能因为"链上有某个高权限祖先"就放行。
+
+一个必须点破的边界：**RFC 8693 只定义交换机制，不保证签发令牌一定比输入令牌更窄**。`scope` 是"请求"，收窄与否由授权服务器策略决定；所以下游不能只信令牌上的 scope，必须自己再算一次"用户权限 ∩ Agent 权限 ∩ 任务所需"的交集。协议给的是通道，收敛要靠策略与校验。
+
+| 闸门 | 校验什么 | 失败处置 |
+|------|---------|---------|
+| ① subject token | 用户令牌有效、`aud` 指向本授权服务器、未被撤销 | 拒绝交换 |
+| ② actor token | Agent 自己的令牌有效、`aud` 正确、主体确实是本 Agent | 拒绝交换 |
+| ③ scope / audience 收窄 | 请求 scope ⊆ 用户权限 ∩ Agent 权限；`audience` 精确指向下游 | 拒绝或降级到最小 scope |
+| ④ act 链与透传 | 新令牌保留 `act`；下游不得把收到的 token 原样转发给另一个服务 | 拒绝透传，改用面向该下游的新 token |
+
+第 ④ 条对应 MCP 安全最佳实践里的 **token passthrough 反模式**：MCP Server 不得接受"不是签发给它"的 token 再原样传给下游 API，规范原文明确 "Token passthrough is explicitly forbidden"。透传会同时破坏 audience 隔离、审计归因与下游的限流/风控假设——攻击者拿到一个被窃 token，就能借 Server 当代理横向访问。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    Q1{只需要证明<br/>工作负载是谁？} -->|是| S1[SPIFFE SVID / mTLS 做认证<br/>授权仍走 OAuth]
+    Q1 -->|否| Q2{需要替用户行事？}
+    Q2 -->|是| S2[authorization_code + PKCE<br/>+ Token Exchange]
+    Q2 -->|否| S3[client_credentials]
+    S1 --> Q3{令牌会跨不可信网络？}
+    S2 --> Q3
+    S3 --> Q3
+    Q3 -->|是| S4[DPoP / mTLS / 短时效 SVID 发送方约束]
+    Q3 -->|否| S5[TLS + 短时效 + 自动轮换]
+    style S1 fill:#c8e6c9
+    style S4 fill:#fff9c4
+```
+
+> 一问自查：SPIFFE 能替代 OAuth 的 scope 吗？RFC 8693 的 `act` 链在访问控制时应该看哪一层？为什么 MCP 的 token passthrough 被规范明确禁止？
+
+## 8. 适用场景与不适用场景
 
 **适用场景**：
 
@@ -523,7 +607,7 @@ spring:
 - MCP 服务器以 stdio 运行在同一信任边界内（本机子进程），传输层注入 Authorization 头不适用，凭证管控应转为进程级沙箱与文件权限问题（[教程 12-Agent安全深度] 方向）。
 
 
-## 总结
+## 9. 总结
 
 本文补上了 Agent 安全拼图中"调用方身份"这一块，核心结论可以压成五条：
 
@@ -540,6 +624,7 @@ spring:
 3. Spring AI 2.0.0 的 MCP 客户端自动装配内置 OAuth 配置键吗（本地 jar 实证结论）？给 MCP 请求注入 Bearer 头的实证扩展点是哪两个接口、各自挂在哪里？
 4. `McpSyncHttpClientRequestCustomizer.customize(...)` 是同步 void——为什么不能在里面等 Redis 里的新 token？正确姿势是什么？
 5. `ToolContext.getContext()` 返回什么类型？为什么说 `toolContext` 旁路里的凭证"LLM 无法伪造"？`WebClient` 上存在 `bearerAuth(String)` 方法吗（实证结论）？
+6. OAuth 2.1 相对 2.0 的六处硬化中，哪两处最常被 Agent 的流式接口踩到？SPIFFE 能替代 OAuth 的 scope 吗？（§7）
 
 ## 延伸阅读
 
@@ -550,3 +635,7 @@ spring:
 - [教程 11-企业级架构主干/00-管控分离架构]——凭证签发与策略管控的 Control Plane 归属
 - [教程 08-SpringSecurity工程/04-凭证：JWT从哪来、怎么验]——本文提到但未展开的 **JWT 技术本身**（13 篇，从零讲起）：**建立直觉 00-03**（Security 是什么 / 过滤器链 / 路径授权 / 自定义鉴权）、**凭证与密钥 04-05**（JWT 三段结构与三层校验、密钥轮换与吊销）、**企业级 06-09**（多租户隔离 / 方法级安全 / 身份从哪来 / 审计与攻击面）、**收敛 10-12**（Agent 四条身份链路 / 生产部署 / 测试与排错）。其中 **10 篇的"委托链双主体"补的正是本文 §3 Token Exchange 缺的实现层参数与 `act` 校验**
 - RFC 8693（OAuth 2.0 Token Exchange）、RFC 7591（OAuth 2.0 Dynamic Client Registration）、MCP 规范 Authorization 章节（https://modelcontextprotocol.io/specification）——本文协议层内容的规范来源
+- OAuth 2.1 草案（draft-ietf-oauth-v2-1-16，2026-09）：https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/ ——§7.1 六处硬化的核对来源；引用前先看最新状态
+- RFC 9449（DPoP）：https://www.rfc-editor.org/rfc/rfc9449.html ；RFC 8705（mTLS 证书绑定令牌）：https://www.rfc-editor.org/rfc/rfc8705.html ；RFC 7523（JWT 客户端断言）：https://www.rfc-editor.org/rfc/rfc7523.html ——§7.2/§7.3 的协议依据
+- SPIFFE 概念（SPIFFE ID / trust domain / SVID / Workload API）：https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/ ——§7.3 的来源
+- MCP Security Best Practices（confused deputy、token passthrough、session hijacking）：https://modelcontextprotocol.io/specification/2025-06-18/basic/security_best_practices ——§7.4 的 token passthrough 禁令来源
