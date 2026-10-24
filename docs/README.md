@@ -41,9 +41,9 @@ docs/
 │   ├── 20-AIInfra与推理部署/             # 6 篇：vLLM 集成 → vLLM 调优与容量规划 → GPU 调度/K8s → 微调决策/Ollama 本地部署 → KVCache 分层卸载与跨实例共享
 │   ├── 21-架构决策与工程方法论/          # 3 篇：ADR、平台工程与组织采纳、工程协作流程
 │   ├── 22-前沿专题/                      # 11 篇：Agentic 架构 → ComputerUse/多模态/经济/路由 → 超长任务/协作/边缘/可解释/语音实时
-│   ├── 23-SpringAI2-API基准/             # 3 篇：Advisor/ChatMemory、MCP、Tool/Observation 真实 API 对照（全体系 ground truth）
-│   ├── 24-开源代码深度分析/              # 38 篇（4 子夹）：deepseek-harness / codex-harness / claude-code源码架构 / 三大Harness综合对比
-│   ├── 25-Agent工程工具实战/             # 10 篇：ClaudeCode 双端实操——CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent
+│   ├── 23-SpringAI2-API基准/             # 5 篇：Advisor/ChatMemory、MCP、Tool/Observation、ChatClient/消息、模型/媒体/RAG 真实 API 对照（全体系 ground truth）
+│   ├── 24-开源代码深度分析/              # 39 篇（4 子夹）：deepseek-harness / codex-harness / claude-code源码架构 / 三大Harness综合对比
+│   ├── 25-Agent工程工具实战/             # 11 篇：ClaudeCode 双端实操——CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent → 收官篇 vibe coding 真实工程工作流方法论
 │   ├── 26-AgentScopeJava框架/            # 26 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成收官/企业级工业级进阶五篇/源码深读六篇（实证基线=本地 2.0.3 jar javap + sources jar）
 │   ├── 27-LangChain4j框架/               # 21 篇：供应商中立框架从零到架构师——基础 16 篇（全景/上手/模型内核/声明式四件套/RAG两篇/接入三篇/Agentic两篇/治理收官）+ 进阶 5 篇（管控分离/多租户/安全/可观测高可用/灰度飞轮）（实证基线=本地 1.22.0+beta32 jar javap）
 │   └── 28-HttpExchange声明式客户端/      # 7 篇：声明式 HTTP 客户端从零到企业级——全景/手工装配/注解参数全解/返回类型与适配器/错误处理/Boot分组自动装配（含4.1.0按组超时覆盖陷阱实录）/企业级实战收官（实证基线=本地 spring-web/webflux 7.0.8 + Boot 4.1.0 javap + 端到端实测）
@@ -298,6 +298,7 @@ docs/
 | 25-Agent工程工具实战 | 03 | [MCP与hooks高阶自动化](教程/25-Agent工程工具实战/03-MCP与hooks高阶自动化.md) | MCP 接入、hooks 自动化、高阶玩法 |
 | 25-Agent工程工具实战 | 06 | [长任务与断点续做实操](教程/25-Agent工程工具实战/06-长任务与断点续做实操.md) | 长任务、断点续做、任务分解 |
 | 25-Agent工程工具实战 | 09 | [多Agent与AgentTeams实操](教程/25-Agent工程工具实战/09-多Agent与AgentTeams实操.md) | 子代理、Agent Teams、协作实操 |
+| 25-Agent工程工具实战 | 10 | [vibe coding实战方法论](教程/25-Agent工程工具实战/10-vibe%20coding实战方法论：真实工程场景怎么用好Agent.md) | 五拍循环、六类核心场景、11 类高频场景、长程任务、实证读法、跨工具对照 |
 | 26-AgentScopeJava框架 | 00 | [框架全景与选型定位](教程/26-AgentScopeJava框架/00-框架全景与选型定位.md) | 阿里主攻框架、双层架构、与 Spring AI 映射、选型判据 |
 | 26-AgentScopeJava框架 | 01 | [环境搭建与第一个智能体](教程/26-AgentScopeJava框架/01-环境搭建与第一个智能体.md) | HarnessAgent、call/streamEvents、共享 Builder、WebFlux |
 | 26-AgentScopeJava框架 | 02 | [消息模型与事件流](教程/26-AgentScopeJava框架/02-消息模型与事件流.md) | Msg/ContentBlock、31 事件、重建契约、SSE |
@@ -362,8 +363,10 @@ docs/
 | 23-SpringAI2-API基准 | 00 | [Advisor 与 ChatMemory 真实 API](教程/23-SpringAI2-API基准/00-Advisor与ChatMemory.md) | Advisor/ChatMemory 签名基准、javap 实证 |
 | 23-SpringAI2-API基准 | 01 | [MCP 真实 API 与坐标](教程/23-SpringAI2-API基准/01-MCP真实API与坐标.md) | MCP 坐标、McpSyncClient、配置键基准 |
 | 23-SpringAI2-API基准 | 02 | [Tool 与 Observation 真实 API](教程/23-SpringAI2-API基准/02-Tool与Observation真实API.md) | @Tool/@ToolParam、Observation 上下文基准 |
+| 23-SpringAI2-API基准 | 03 | [ChatClient 与消息 API 基准](教程/23-SpringAI2-API基准/03-ChatClient与消息API基准.md) | ChatClient/Builder、RequestSpec/ResponseSpec、Message 体系、Prompt/PromptTemplate 签名基准 |
+| 23-SpringAI2-API基准 | 04 | [模型、媒体与 RAG API 基准](教程/23-SpringAI2-API基准/04-模型媒体与RAG%20API基准.md) | ChatModel/EmbeddingModel、ChatOptions、Image/Audio/Moderation、Media、VectorStore/SearchRequest/Document、Evaluator |
 | 24-开源代码深度分析 | 00-deepseek-harness | [总览与架构解析](教程/24-开源代码深度分析/00-deepseek-harness/00-总览与架构解析.md) 等 13 篇 | Cordis 插件范式、Agent 生命周期、设计哲学、Java 工程师借鉴手册 |
-| 24-开源代码深度分析 | 01-codex-harness | [总体架构与会话Actor](教程/24-开源代码深度分析/01-codex-harness/00-总体架构与会话Actor.md) 等 5 篇 | 会话 Actor、工具审批沙箱、上下文压缩、Java 借鉴手册 |
+| 24-开源代码深度分析 | 01-codex-harness | [总体架构与会话Actor](教程/24-开源代码深度分析/01-codex-harness/00-总体架构与会话Actor.md) 等 6 篇 | 会话 Actor、工具审批沙箱、上下文压缩、Java 借鉴手册、纵向合成 |
 | 24-开源代码深度分析 | 02-claude-code源码架构 | [总览与架构全景](教程/24-开源代码深度分析/02-claude-code源码架构/00-总览与架构全景.md) 等 11 篇 | 核心循环、系统提示词全解、工具系统、设计哲学 |
 | 24-开源代码深度分析 | 03-三大Harness综合对比 | [总览与选型地图](教程/24-开源代码深度分析/03-三大Harness综合对比/00-总览与选型地图.md) 等 9 篇 | 六维度深度对比、Java 融合落地总手册 |
 
@@ -584,7 +587,7 @@ flowchart TD
 |----|----------|------|
 | 教程主线 | 教程 22-前沿专题/00-SpringAI2-Agentic架构 → 10-语音与实时多模态工程（全 11 篇按序） | 前沿专题：Agentic 架构 → ComputerUse/多模态/经济/路由 → 超长任务/协作/边缘/可解释/语音 |
 | 前沿全景 | 前沿 00-16 按编号通读 | 扩展视野，保持技术雷达 |
-| 下钻教程 | 教程 24-开源代码深度分析：00-deepseek-harness/00-总览与架构解析 → 11-设计哲学与架构模式 → 12-Java工程师借鉴手册（三篇必读）→ 01-10 各子系统篇（按需）；01-codex-harness/00-04（会话引擎取经，配项目 22）；02-claude-code源码架构/00-10（Claude Code 架构与提示词全解）；03-三大Harness综合对比/00-08（六维度深度对比 + Java 融合总手册，读完三个子系列后的必读收束）；教程 25-Agent工程工具实战（全 10 篇，ClaudeCode 双端实操，边学边用） | 站在巨人肩膀上（DeepSeek / Codex / Claude Code 三大 Harness 全量代码分析）+ AI 工程工具链实战 |
+| 下钻教程 | 教程 24-开源代码深度分析：00-deepseek-harness/00-总览与架构解析 → 11-设计哲学与架构模式 → 12-Java工程师借鉴手册（三篇必读）→ 01-10 各子系统篇（按需）；01-codex-harness/00-05（会话引擎取经，配项目 22）；02-claude-code源码架构/00-10（Claude Code 架构与提示词全解）；03-三大Harness综合对比/00-08（六维度深度对比 + Java 融合总手册，读完三个子系列后的必读收束）；教程 25-Agent工程工具实战（全 11 篇，ClaudeCode 双端实操，边学边用；收官篇 10 把工具零件装成真实工程工作流） | 站在巨人肩膀上（DeepSeek / Codex / Claude Code 三大 Harness 全量代码分析）+ AI 工程工具链实战 |
 
 
 ## 附：职业发展方向调研最终结论（2026-08）

@@ -1,5 +1,5 @@
 # 成本治理与Token计量
-> **定位**：讲透 Spring AI 2.0 的 Token 计量指标体系、按租户/用户/会话的成本归因方案、预算上限与优雅降级策略、模型路由降本，以及 Token 效率优化技巧。读完这篇，你能让 Agent 平台的成本变得可监控、可归因、可优化。
+> **定位**：讲透 Spring AI 2.0 的 Token 计量指标体系、按租户/用户/会话的成本归因方案、预算上限与硬闸/软闸边界、成本异常检测、模型路由降本，以及 Token 效率优化技巧。读完这篇，你能让 Agent 平台的成本变得可监控、可归因、可优化。
 >
 > **读者画像**：正在构建多租户或多用户的 Agent 系统，需要把 LLM 调用成本控制在可预测的范围内。
 >
@@ -433,7 +433,130 @@ public class BudgetGuardAdvisor implements CallAdvisor {
 }
 ```
 
-### 4.3 优雅降级
+### 4.3 预算硬闸：降级与拒绝的边界
+
+§4.2 的 `BudgetGuardAdvisor` 是**软闸**：预算不足时换成小模型继续服务。软闸适合"质量可以降一档"的场景，但它处理不了"额度已经用完、再花就是超支"——这时候必须有一道**硬闸**：不再降级、不再调用模型，直接拒绝。软硬两道闸不是二选一，而是同一预算链上的两道门。
+
+| 场景 | 默认动作 | 判据 | 例外 |
+|------|---------|------|------|
+| B 端 SLA 客户 | 先软闸降级，合同额度耗尽才硬闸 | 合同里写明了额度与超量计费；超量前必须通知客户成功团队 | 紧急工单可由管理员签发一次性额度 |
+| C 端免费用户 | 接近上限软闸，触顶硬闸 | 体验可以降，成本必须封顶；给出明确的额度刷新时间与升级入口 | 无 |
+| 内部批处理 | 硬闸按"批"生效，不是按"请求" | 整批有预算上限；超限应暂停/排队/续跑，而不是逐条拒绝 | 高优先级批次可抢占低优先级预算 |
+| 安全敏感场景 | 直接硬闸 fail-closed | 异常消费可能意味着密钥泄露、Prompt 注入刷量或攻击 | 安全事件处置优先于业务连续性 |
+
+硬闸有三个实现要点。第一，**fail-closed**：硬闸的定义不是"永远拒绝"，而是"**无法证明还有预算时不允许花钱**"——配额服务超时、Redis 不可达、返回值解析失败，一律按耗尽处理。这与限流器"短时 fail-open 保可用"的取舍相反，因为 LLM 调用一旦发出，Token 就真的花掉了，事后无法撤销。第二，**先预占再调用**：把"查余额"和"扣额度"合成一个原子动作，否则并发请求会同时读到"还有余额"然后一起放行；调用结束后按实际用量多退少补，调用失败则释放预占。第三，**流式请求的中途耗尽**：预占时按"输入估算 + `maxTokens` 输出上限"算最坏情况；真要中途耗尽，只能按约定收尾（发结束事件 + 截断原因），已经生成的 Token 收不回来，必须如实记入超额并告警。
+
+**与 HITL 审批预算的分工**（详见 [09-Human-in-the-Loop与审批流](09-Human-in-the-Loop与审批流.md)）：硬闸负责"自动判定、立即拒绝"；审批流负责"人不批准就不放行"的高价值例外。两者衔接的正确形态是硬闸返回 `REQUIRE_APPROVAL`（或一张一次性额度凭证），审批通过后凭证被硬闸校验并核销——审批 UI、审批人路由、审计留痕归 09 篇，硬闸只认"有没有合法凭证"。
+
+```java
+// 硬闸只回答"还有没有预算"；模型降级仍交给 §4.2 的软闸
+public class HardBudgetGateAdvisor implements CallAdvisor {
+    // 预占服务负责原子扣减与失败释放，避免并发请求同时穿透余额检查
+    private final BudgetReservationService reservations;
+    public HardBudgetGateAdvisor(BudgetReservationService reservations) {
+        this.reservations = reservations;
+    }
+    @Override
+    public String getName() { return "HardBudgetGateAdvisor"; }
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        String tenantId = (String) request.context().get("tenantId");
+        // 预占按最坏情况算：输入估算 + 输出上限，不能只估输入
+        int estimate = (int) (request.prompt().getContents().length() * 1.5);
+        // 查余额与扣额度是一个原子动作；并发下不能"都查到有余额再一起放行"
+        Optional<BudgetReservationService.Reservation> reservation = reservations.tryReserve(
+                tenantId, (String) request.context().get("requestId"), estimate);
+        if (reservation.isEmpty()) {
+            // fail-closed：无法证明还有预算时按耗尽处理——Token 花出去收不回来
+            return reject(request, "今日预算已耗尽，请明日再试或联系管理员提升额度");
+        }
+        try {
+            ChatClientResponse response = chain.nextCall(request);
+            // 按真实用量结算：多退少补；拿不到 Usage 时按预占额记满，宁保守勿超支
+            reservations.commit(reservation.get(), actualTokens(response));
+            return response;
+        } catch (RuntimeException e) {
+            reservations.release(reservation.get());   // 调用失败必须释放预占，否则预算被永久吃掉
+            throw e;
+        }
+    }
+
+    // 拒绝也走正常响应通道：SSE 才能优雅收尾，而不是抛 5xx
+    private ChatClientResponse reject(ChatClientRequest request, String message) {
+        // 与软闸一致：构造正常响应而非抛异常，让 SSE 流优雅收尾
+        ChatResponse response = ChatResponse.builder()
+                .generations(List.of(new Generation(new AssistantMessage(message)))).build();
+        return ChatClientResponse.builder().chatResponse(response).context(request.context()).build();
+    }
+
+    // 用量缺失时返回 0，由 commit 按预占额兜底，避免误退预算
+    private int actualTokens(ChatClientResponse response) {
+        if (response.chatResponse() == null || response.chatResponse().getMetadata() == null) return 0;
+        Usage usage = response.chatResponse().getMetadata().getUsage();
+        Integer total = usage == null ? null : usage.getTotalTokens(); // getTotalTokens() 可返回 null
+        return total == null ? 0 : total;                              // 拿不到按 0 记，commit 侧兜底
+    }
+}
+```
+
+### 4.4 成本异常检测：从阈值告警到基线偏离
+
+§4.1 的三级固定阈值（50%/80%/100%）回答的是"这个月还剩多少"，回答不了"**今天这个数正常吗**"。固定阈值有三种典型失灵：业务量本身有峰谷（周一上午本来就是周五凌晨的 5 倍）、新租户入驻或促销会让总量合法抬升、而真正的异常有时是**缓慢漂移**——上下文每周涨 10%，直到月底才撞上 80% 红线，此时钱已经花完。异常检测要补的正是这块：**和它自己的历史比，而不是和一条固定线比**。
+
+| 信号 | 计算方式 | 捕捉什么 | 盲区 |
+|------|---------|---------|------|
+| 同比/环比 | 今日同时段 vs 昨日/上周同刻 | 突发流量、故障后的异常恢复 | 挡不住"新常态"和缓慢漂移 |
+| 移动基线（EWMA） | 均值与方差的指数加权，算 z-score | 缓慢漂移、渐变式回归 | 需要冷启动窗口；极端突刺会污染基线 |
+| 单租户突增 | 租户成本 ÷ 自身历史基线 | 单租户滥用、密钥泄露、异常调用 | 低量租户分母太小，噪声大 |
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    A["成本异常信号：EWMA z-score / 环比 / 单租户突增"] --> B{"总量是否偏离基线？"}
+    B -->|"否"| O["记录但不告警<br/>（避免毛刺误报）"]
+    B -->|"是"| C["按租户下钻：谁贡献了增量？"]
+    C --> D{"是否单租户突增？"}
+    D -->|"否"| E["全局因素：新租户入驻 / 促销 / 调价"]
+    D -->|"是"| F["按模型 / Agent / 工具下钻"]
+    F --> G["定位到具体调用形态<br/>（长上下文 / 工具循环 / 重复调用）"]
+    G --> H["动作：限流 / 硬闸 / 通知租户 / 修复 Prompt"]
+```
+
+四维下钻的顺序有讲究：**先租户定"谁"，再模型/Agent/工具定"为什么"**。只按租户报警，运维只知道"某客户贵了"；只按模型报警，又不知道是哪个客户把模型用出了异常形态。两个维度拼起来，才能落到"某租户的某 Agent 在循环调用某工具、每轮都带 5 万 Token 上下文"这种可修复的结论。误报控制与检测本身同样重要：**季节性**用同一 weekday/时段的基线，不要拿凌晨和周一比；**批量任务**要有白名单 + 时间窗 + 工单号，并为它们单独建基线；**短期毛刺**要求"连续 2 个窗口超阈"或"3 个窗口里 2 个超阈"才升级；**新租户/促销/调价**属于已知事件，打标后抑制 24 小时并重置该租户基线；**最小金额地板**（如日成本低于 5 美元不报）避免低量噪声淹没真信号。
+
+```java
+public final class CostAnomalyDetector {
+    public enum Severity { NORMAL, WARN, CRITICAL }
+    private final double alpha;        // 平滑系数：0.2 ≈ 3 个窗口的半衰期（ln0.5 / ln0.8）
+    private final int warmupWindows;   // 冷启动窗口数：样本不足时不判定，避免开局误报
+    private double mean;               // EWMA 基线：近期成本的"正常水位"
+    private double variance;           // EWMA 方差：用于把偏差标准化成 z-score
+    private int samples;
+
+    public CostAnomalyDetector(double alpha, int warmupWindows) {
+        this.alpha = alpha; this.warmupWindows = warmupWindows;
+    }
+    /** 输入一个统计窗口的成本（如每小时/每天），返回异常等级；纯 JDK，无外部依赖 */
+    public Severity observe(double windowCost) {
+        if (samples == 0) { mean = windowCost; variance = 0; samples = 1; return Severity.NORMAL; }
+        double diff = windowCost - mean;
+        mean += alpha * diff;                                        // 基线向本次成本移动
+        variance = (1 - alpha) * (variance + alpha * diff * diff);   // 方差的 EWMA 更新
+        samples++;
+        if (samples < warmupWindows || mean <= 0) return Severity.NORMAL;
+        double std = Math.sqrt(variance);
+        double z = std < 1e-9 ? (windowCost > mean ? 99 : 0) : (windowCost - mean) / std;
+        if (z >= 5) return Severity.CRITICAL;   // 5σ：先限流/硬闸再排查，别等账单
+        if (z >= 3) return Severity.WARN;       // 3σ：通知负责人并启动四维下钻
+        return Severity.NORMAL;
+    }
+}
+```
+
+判据别只看 z-score，还要叠加绝对增量与业务事件：**z 高但增量只有几十美元**，多半是低量租户噪声；**z 不高但单位成本连续三周上涨**，往往是 Prompt 或缓存退化的早期信号。组合判定：`z ≥ 3` 且日增量 > 50 美元 → WARN，通知负责人并启动租户→模型/Agent/工具下钻；`z ≥ 5` 或连续 2 个窗口 `z ≥ 3` → CRITICAL，自动收紧限流/软闸并 page 值班；单租户成本 > 自身基线 3 倍且 > 100 美元 → 按租户隔离排查泄露与刷量；每请求成本环比 +30% 持续 3 天 → 检查 Prompt 膨胀、模型切换、Prompt Cache 命中率。
+
+### 4.5 优雅降级
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
@@ -688,7 +811,7 @@ sum by (gen_ai_request_model) (rate(gen_ai_client_token_usage_total[5m]))
 
 1. `Usage.getPromptTokens()` 的返回类型是 `long` 还是 `Integer`？这个差异在哪种供应商行为下会让计费代码抛 NPE？（§2.3 规格表）
 2. 流式响应里 Token 用量出现在哪个 chunk？聚合时用什么条件判定"这条 chunk 携带了用量"？（§2.4）
-3. 预算三级告警的阈值与动作分别是什么？对照 §4.3 的三档评估结果说明：系统在什么情况下降级到小模型、什么情况下才彻底拒绝？（§4.1 / §4.3）
+3. 预算三级告警的阈值与动作分别是什么？对照 §4.5 的三档评估结果说明：系统在什么情况下降级到小模型、什么情况下才彻底拒绝？（§4.1 / §4.5）
 4. 模型路由为什么要先用小模型做一次复杂度分类？这次分类自身怎么做到"几乎免费"？（§5.2）
 5. 想在 Grafana 里算单次调用 Token 数的 P95，yaml 里必须打开哪个配置键？不开的话损失了什么能力？（§2.2 配置键表）
 

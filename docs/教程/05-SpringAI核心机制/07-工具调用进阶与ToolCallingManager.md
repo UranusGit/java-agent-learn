@@ -1,6 +1,6 @@
 # 工具调用进阶与 ToolCallingManager
 
-> **定位**：本文讲 Spring AI 2.0.0 **工具调用的执行管线**——不是 `@Tool` 怎么声明（那是基础篇的内容），而是：一次工具调用从 ChatClient 到模型、再到工具执行的**完整数据流**由哪些组件接力完成；`ToolCallingChatOptions` 如何在运行时装配工具池；`ToolCallingAdvisor` 的执行循环与 `returnDirect` 短路；`ToolCallingManager.executeToolCalls` 的源码级执行原子操作；`FunctionToolCallback` / `MethodToolCallback` 编程式注册；`toolContext` 身份传递；`ToolCallResultConverter` 返回值工程；错误回填（错误是输出不是异常）；动态工具注册；以及企业级自定义 `ToolCallingManager` 装饰器（HITL 审批与审计的官方落点）。读完这篇，你能对工具执行管线做任何一级的接管与改造。
+> **定位**：本文讲 Spring AI 2.0.0 **工具调用的执行管线**——不是 `@Tool` 怎么声明（那是基础篇的内容），而是：一次工具调用从 ChatClient 到模型、再到工具执行的**完整数据流**由哪些组件接力完成；`ToolCallingChatOptions` 如何在运行时装配工具池；`ToolCallingAdvisor` 的执行循环与 `returnDirect` 短路；`ToolCallingManager.executeToolCalls` 的源码级执行原子操作；`FunctionToolCallback` / `MethodToolCallback` 编程式注册；`toolContext` 身份传递；`ToolCallResultConverter` 返回值工程；错误回填（错误是输出不是异常）；动态工具注册；企业级自定义 `ToolCallingManager` 装饰器（HITL 审批与审计的官方落点）；以及**工具循环的边界控制**——轮次/墙钟/Token/结果截断/递归深度各自拦在哪一层、超限后用硬失败还是优雅收口（§10）。读完这篇，你能对工具执行管线做任何一级的接管与改造。
 >
 > **读者画像**：已经会用 `@Tool` 声明工具的中高级 Java 工程师；需要落地 HITL 审批、租户级工具池、工具审计、动态上下线等企业级能力的架构师。
 >
@@ -345,7 +345,7 @@ public ChatClientResponse adviseCall(ChatClientRequest chatClientRequest, CallAd
 2. **循环在链内**：`callAdvisorChain.copy(this).nextCall(...)` 每一轮都重新走一遍链的下游。链上位于它**之后**的 Advisor 每轮都会执行（记忆注入、RAG 增强每轮重新生效），位于它**之前**的只在进入循环前执行一次。安排 Advisor 顺序时，这是决定性知识。
 3. **执行委托给 Manager，循环条件可插拔**：Advisor 自己不碰工具，只编排；循环继续条件由 `ToolExecutionEligibilityChecker`（`Function<ChatResponse, Boolean>`，默认 `chatResponse != null && chatResponse.hasToolCalls()`）判定。执行细节（查找、异常回填、Observation）全在 `ToolCallingManager`——装饰 Manager 一处，循环每轮都经过（§9 的审批落点就在这）。
 4. **returnDirect 短路**：`break` 直接跳出循环，工具结果经 `buildGenerations` 包装后原样返回给调用方，**模型不再润色**。
-5. **历史自管理、无轮次上限**：默认 `conversationHistoryEnabled = true`，每轮把 `conversationHistory()`（原消息 + 本轮 AssistantMessage + ToolResponseMessage）作为下一轮指令。源码里没有「最多 N 轮」的保护——死循环防护是**你的**责任（§3.4 与 §9.2 给方案）。
+5. **历史自管理、无轮次上限**：默认 `conversationHistoryEnabled = true`，每轮把 `conversationHistory()`（原消息 + 本轮 AssistantMessage + ToolResponseMessage）作为下一轮指令。源码里没有「最多 N 轮」的保护——死循环防护是**你的**责任（§3.4、§9.2 与 §10 给方案）。
 
 ### 3.3 ToolExecutionEligibilityChecker：定制「什么算一次工具调用」
 
@@ -371,7 +371,7 @@ ChatClient client = ChatClient.builder(
 
 注意 `ChatClient.builder` 的五参重载（javap 实证）：第四参之后是 `ToolCallingAdvisor.Builder<?>`——这是**替换默认循环组件**的官方入口。传了自定义 Builder 后，`ObservationRegistry` 不会自动透传给里面的 `ToolCallingManager`（源码 javadoc 明确说明），需要自己在 `.toolCallingManager(...)` 里配。
 
-架构提醒：checker 只看得见 `ChatResponse`，拿不到对话历史，所以**「最大轮次」这类有状态限制不适合在 checker 里做**（无状态接口 + 有状态需求 = 竞态隐患）。轮次控制请放装饰器（§9.2 有完整实现）。
+架构提醒：checker 只看得见 `ChatResponse`，拿不到对话历史，所以**「最大轮次」这类有状态限制不适合在 checker 里做**（无状态接口 + 有状态需求 = 竞态隐患）。轮次控制请放装饰器（§9.2 与 §10 有完整实现）。
 
 ### 3.4 conversationHistoryEnabled：谁管对话历史
 
@@ -1248,9 +1248,130 @@ stateDiagram-v2
 > **想深入？→ [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期]**：装饰器内的审计事件如何与 TOOL_CALL span 关联到同一条 Trace。
 
 
-## 10. 管线改造决策表与反模式
+## 10. 工具循环的边界控制
 
-### 10.1 六个企业级样例的挂点索引
+框架把循环交给 `ToolCallingAdvisor` 之后，只给了「继续条件」（`ToolExecutionEligibilityChecker`），没有给「停止条件」——一个会反复调工具的模型可以在同一条请求里无限循环下去。这一节回答四类边界分别在哪一层拦、拦下后用哪种语义收口。流式下 delta 怎么聚合、聚合残缺怎么暴露，正本在 [教程 05-SpringAI核心机制/09-流式执行链源码解析 §3.3]；本节对 `call()` 与 `stream()` 两条路径同时成立——两条路径共用同一个 `ToolCallingManager` 入口。
+
+### 10.1 框架默认：没有轮次上限（实证）
+
+先给结论再给证据：**Spring AI 2.0.0 的 `ToolCallingAdvisor` 不设最大轮次，也没有超时或预算配置位**。证据链如下：
+
+| 检查点 | 实证结论 | 出处 |
+|---|---|---|
+| 同步循环 | `do { ... } while (isToolCall)`，循环条件只有「响应里是否还有 tool_calls」 | `ToolCallingAdvisor.java` L139-L185 |
+| 流式循环 | 工具执行后用 `internalStream(...)` **递归**下一轮，无计数器、无深度参数 | 同文件 L284-L333（递归点 L327-L329） |
+| options / 接口面 | `ToolCallingChatOptions` 只有 `getToolCallbacks()` / `getToolContext()` / `mutate()`；`ToolCallingManager` 只有 `resolveToolDefinitions` / `executeToolCalls` 两个抽象方法——都没有轮次、超时、预算概念 | javap `spring-ai-model-2.0.0` 实证（§3.1） |
+
+对 `spring-ai-client-chat` / `spring-ai-model` 两个模块的 sources 做常量检索，`maxIterations` / `maxRounds` / `MAX_ROUNDS` 零命中——不存在隐藏开关。**结论：框架不设轮次上限，死循环防护是应用层的责任**；提示词里写「最多调用三次工具」不构成约束，只有代码里的计数器算数。
+
+**默认历史策略的代价**：`conversationHistoryEnabled` 默认 `true`（Builder L429），每轮把 `conversationHistory()`（原始消息 + 本轮 `AssistantMessage` + `ToolResponseMessage`）整体作为下一轮指令（L190-L202）。第 N 轮请求携带 `k + 2(N−1)` 条消息，N 轮累计 prompt ≈ `N·k + N(N−1)·m`（m = 每组工具往返的 token）——工具结果越大、轮次越多，**账单呈二次增长**，上下文窗口也会先于预算耗尽。三条对冲手段常组合使用：`conversationHistoryEnabled(false)` + 记忆 Advisor（每轮只喂 system + 最后一条，L193-L199；代价是模型看不到更早的工具细节，需记忆策略兜底，§3.4）、工具结果截断/落盘（§7.3）、轮次与预算双封顶（本节）。
+
+### 10.2 四类边界的落点表
+
+| 边界类型 | 拦在哪一层 | 不拦的默认行为（实证） | 拦下后的返回形态 |
+|---|---|---|---|
+| **最大轮次** | `ToolCallingManager` 装饰器（每轮必经，§9.1）或手工循环计数（§4.3 的 `maxRounds`） | 无上限：`do-while` / 递归都没有计数器（§10.1 证据链） | 硬失败或优雅收口，按 §10.3 判据选 |
+| **墙钟 / Token 预算** | 墙钟：Manager 装饰器，每次 `executeToolCalls` 前检查 deadline（模型生成本身靠 HTTP 客户端/流空闲超时，09 §3.2）；Token：循环内层 Advisor（order 大于 `DEFAULT_ORDER`，每轮可见本轮响应）或观测/计量层 | 框架无时间/预算概念（options javap 无相关键）；历史默认累积 → prompt token 二次增长（§10.1） | 优雅收口优先；「预算闸门不可恢复」类用硬失败；累计 Token 需与轮次同构的会话窗口状态 |
+| **单次工具结果截断** | `ToolCallResultConverter`（§7.2/§7.3） | `DefaultToolCallResultConverter` 全量 JSON 进上下文（§7.1 三分支），没有长度上限；结果直接进入下一轮 prompt | 截断 + 明确标记，或落盘换引用（§7.3 样例） |
+| **递归深度**（工具内再调 Agent） | 工具实现层；深度计数走 `toolContext`（§6，别用 ThreadLocal） | 框架完全不可见：工具就是普通方法调用，深度 = JVM 栈，`StackOverflowError` 才暴露 | 工具内拒绝并回填「嵌套过深」给模型（错误是输出，§4.4） |
+
+### 10.3 超限后的收口：硬失败 vs 优雅收口
+
+| 语义 | 实现 | 调用方看到什么 | 适用判据 |
+|---|---|---|---|
+| **硬失败** | 抛 `IllegalStateException`（或其他非受检异常） | `call()`：异常直接抛出；`stream()`：`onError` 传播，到 SSE 边界翻译成 error 帧（09 §3.1） | 安全违规、预算闸门不可恢复、无人值守批处理/CI 必须显式失败、审计要求失败可见 |
+| **优雅收口** | 构造 `ToolExecutionResult`：历史最后一条是合成的 `ToolResponseMessage`，并置 `returnDirect(true)` | 客户端收到一段最终文本（`buildGenerations` 把 `responseData` 包成 `Generation`，`FINISH_REASON=returnDirect`），循环停止，不再发起模型调用 | 面向用户的对话；需要说明「为什么停、已有信息足够回答什么」；允许用户缩小范围后重试 |
+
+优雅收口能成立的机制在 `ToolExecutionResult.buildGenerations`（L67-L84）：它检查 `conversationHistory` 的**最后一条消息**，若为 `ToolResponseMessage`，就把每条 `ToolResponse.responseData` 包成一个 `AssistantMessage` 作为最终 `Generation` 返回。所以「给用户一句收口说明」不需要额外通道——把它写进合成的工具结果即可。注意它是按 `ToolResponse` 逐条生成 Generation 的：本轮有多个工具调用时，每个 id 都要回一条（协议配对），客户端 `content()` 取第一条。
+
+> **import 清单**（与 §9.2 同源）：`org.springframework.ai.model.tool.*`、`org.springframework.ai.chat.messages.{AssistantMessage, Message, ToolResponseMessage}`、`org.springframework.ai.chat.model.ChatResponse`、`org.springframework.ai.chat.prompt.Prompt`、`org.springframework.ai.tool.definition.ToolDefinition`、`java.time.Duration`、`java.util.*`、`java.util.concurrent.*`。
+
+```java
+// Spring AI 2.0.0 —— 轮次 + 墙钟守卫：装饰 ToolCallingManager，每次工具执行前检查
+public class RoundGuardToolCallingManager implements ToolCallingManager {
+
+    private final ToolCallingManager delegate;
+    private final int maxRounds;                       // 单个工具循环允许的最大轮次
+    private final Duration maxWallClock;               // 从首次工具执行起算的墙钟上限
+
+    /** 会话窗口。正常结束的会话不会再回到这里，生产环境须按 TTL 回收（如 Caffeine expireAfterWrite） */
+    private final Map<String, Window> windows = new ConcurrentHashMap<>();
+
+    public RoundGuardToolCallingManager(ToolCallingManager delegate, int maxRounds, Duration maxWallClock) {
+        this.delegate = delegate; this.maxRounds = maxRounds; this.maxWallClock = maxWallClock;
+    }
+
+    @Override
+    public List<ToolDefinition> resolveToolDefinitions(ToolCallingChatOptions chatOptions) {
+        return delegate.resolveToolDefinitions(chatOptions);   // 与循环边界无关，原样透传
+    }
+
+    @Override
+    public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse chatResponse) {
+        AssistantMessage assistant = chatResponse.getResults().stream()
+                .filter(g -> !g.getOutput().getToolCalls().isEmpty()).findFirst()
+                .orElseThrow(() -> new IllegalStateException("No tool call requested by the chat model"))
+                .getOutput();
+
+        // 会话键只从 toolContext 取（§6.3）：模型参数可伪造，会话键不可
+        Object conversationId = prompt.getOptions() instanceof ToolCallingChatOptions o
+                ? o.getToolContext().get("conversationId") : null;
+        String key = conversationId != null ? String.valueOf(conversationId) : "anonymous";
+        Window window = windows.computeIfAbsent(key, k -> new Window(System.nanoTime()));
+
+        // 先记账再判断：失败也消耗一轮（fail-safe），否则「失败 → 重试」可无限绕过预算
+        int round = window.nextRound();
+        long elapsed = System.nanoTime() - window.startedAtNanos;
+        // 两条边界同权：轮次用尽或墙钟超时都进入收口，原因写进合成结果供模型转述
+        if (round > maxRounds || elapsed > maxWallClock.toNanos()) {
+            windows.remove(key);                           // 终止即释放，避免会话表无限增长
+            String reason = round > maxRounds ? "达到 " + maxRounds + " 轮上限"
+                    : "工具循环超过 " + maxWallClock.toSeconds() + " 秒";
+            // 硬失败变体：安全/计费闸门改为 throw new IllegalStateException(reason)
+            return gracefulStop(prompt, assistant, reason);
+        }
+        // 未超限的轮次不做任何额外动作，守卫本身不改变默认执行语义
+        return delegate.executeToolCalls(prompt, chatResponse);   // 未超限：完全继承默认语义
+    }
+
+    /** 优雅收口：把「为什么停」作为最后一条工具结果交还调用方，不再发起模型调用 */
+    private ToolExecutionResult gracefulStop(Prompt prompt, AssistantMessage assistant, String reason) {
+        // 每个 tool_call id 都回一条：协议要求一一配对；这段历史仍会被审计回放与记忆落库读取
+        List<ToolResponseMessage.ToolResponse> responses = assistant.getToolCalls().stream()
+                .map(call -> new ToolResponseMessage.ToolResponse(call.id(), call.name(),
+                        "已停止继续调用工具：" + reason + "。请基于已有信息回答；如信息不足，请提示用户缩小范围。"))
+                .toList();
+        List<Message> history = new ArrayList<>(prompt.getInstructions());
+        history.add(assistant);
+        // 历史顺序 = 原始消息 + 本轮 assistant + 工具结果；顺序错会让模型按 id 配对失败
+        history.add(ToolResponseMessage.builder().responses(responses).build());
+        // returnDirect=true：buildGenerations 把最后一条 ToolResponseMessage 包成最终 Generation，循环停住
+        return ToolExecutionResult.builder().conversationHistory(history).returnDirect(true).build();
+    }
+
+    private static final class Window {
+        private final long startedAtNanos;
+        private int rounds;
+        private Window(long startedAtNanos) { this.startedAtNanos = startedAtNanos; }
+        private synchronized int nextRound() { return ++rounds; }
+    }
+}
+```
+
+装配方式与 §9.2 相同：`ToolCallingAdvisor.builder().toolCallingManager(new RoundGuardToolCallingManager(defaultManager, 8, Duration.ofSeconds(60)))`。四个设计选择值得在评审里说清楚：**计数放在 Manager 而不是 Advisor**——只有这里覆盖全部轮次且拿得到 `toolContext` 的会话键；**先计数后执行**——失败也算一轮，堵住「失败重试」这条绕过路径；**优雅收口用 `returnDirect(true)`**——它让循环在同一轮内停住，不会因为「再问一次模型」而把刚省下的预算又花出去；**会话窗口按 TTL 回收**——正常结束的会话不会再进入 `executeToolCalls`，生产用 Caffeine `expireAfterWrite` 或定时清理，否则会话表会随会话数无限增长。
+
+### 10.4 与相邻能力的边界（只锚不重讲）
+
+| 相邻能力 | 正本 | 本文不重复的部分 |
+|---|---|---|
+| 工具异常回填（错误是输出） | §4.4 + [教程 00-Agent基础与核心/03-工具调用 §6] | 哪些异常回填、哪些进白名单硬抛 |
+| HITL 审批、跨请求挂起与恢复 | §9.2/§9.3 + [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流] | 审批状态机、异步恢复、升级机制 |
+| Token 计量、预算分摊与租户归因 | [教程 11-企业级架构主干/08-成本治理与Token计量] | 计量口径与成本归因模型 |
+| 流式取消、错误语义、半截答案 | [教程 05-SpringAI核心机制/09-流式执行链源码解析 §3.1/§3.2] | `onError`/`onCancel` 在链上的真实传播行为 |
+
+## 11. 管线改造决策表与反模式
+
+### 11.1 六个企业级样例的挂点索引
 
 | 需求 | 挂点 | 章节 | 核心机制 |
 |------|------|------|---------|
@@ -1261,7 +1382,7 @@ stateDiagram-v2
 | 动态上下线 | `ToolCallbackResolver` 兜底位 | §8.2 | 两级查找，resolver 挂注册表 |
 | 大结果不撑爆窗口 | 自定义 `ToolCallResultConverter` | §7.3 | 落盘换引用 + 可行动 hint |
 
-### 10.2 反模式清单
+### 11.2 反模式清单
 
 | 反模式 | 症状 | 正解 |
 |--------|------|------|
@@ -1271,11 +1392,11 @@ stateDiagram-v2
 | 身份走模型参数 | 提示注入可伪造租户 | 身份只走 `toolContext` |
 | 所有异常都回填 | OOM/连接耗尽被模型「消化」，故障静默 | 非 RuntimeException 框架已硬抛；业务关键异常进 `rethrowExceptions` 白名单 |
 | 工具返回大对象直出 | 一次调用烧掉上下文窗口，历史被挤掉 | Converter 落盘换引用（§7.3） |
-| 无轮次上限裸跑 | 模型反复调工具死循环，账单飙升 | 装饰器轮次熔断（§9.2）或手工循环计数（§4.3） |
+| 无轮次上限裸跑 | 模型反复调工具死循环，账单飙升 | 装饰器轮次熔断（§9.2/§10）或手工循环计数（§4.3） |
 | returnDirect 用在多工具轮 | AND 语义导致短路失效，行为难预测 | returnDirect 只给「单工具独轮」的事实型工具 |
 
 
-## 11. 适用场景与不适用场景
+## 12. 适用场景与不适用场景
 
 ### 适用场景
 
@@ -1295,7 +1416,7 @@ stateDiagram-v2
 - 流式场景下的工具结果**增量**输出——本文的循环语义以 `call()` 为准，流式下工具结果在轮末整体回填（流式管线见 [教程 05-SpringAI核心机制/08-SSE流式通信]）
 
 
-## 12. 本章总结
+## 13. 本章总结
 
 | 概念 | 一句话 |
 |------|--------|
@@ -1311,6 +1432,9 @@ stateDiagram-v2
 | **动态工具** | `ToolCallbackResolver` 挂 DefaultToolCallingManager 兜底位；先摘流量再注销 |
 | **HITL 落点** | 装饰 `ToolCallingManager`（单一执行入口），不是 Advisor；拒绝回填而非抛异常 |
 | **轮次熔断** | 框架无内建上限——装饰器或手工循环必须自带熔断 |
+| **边界控制** | 轮次/墙钟/Token 挂 `ToolCallingManager` 装饰器；结果截断挂 `ToolCallResultConverter`；递归深度挂工具层（§10.2） |
+| **收口语义** | 硬失败（异常 → SSE error）用于安全/预算闸门；优雅收口（合成 `ToolResponseMessage` + `returnDirect(true)`）用于面向用户的对话（§10.3） |
+| **历史成本** | `conversationHistoryEnabled=true`（默认）每轮全量重发 → N 轮 prompt token 二次增长；用 `false` + 记忆 Advisor、结果截断、轮次/预算双封顶对冲（§10.1） |
 
 ### 合上书自测
 
@@ -1321,6 +1445,8 @@ stateDiagram-v2
 3. `executeToolCalls(Prompt, ChatResponse)` 在什么条件下抛 `IllegalStateException`（共两种触发场景）？工具执行抛出的 `RuntimeException` 默认去了哪里？
 4. 工具方法声明了 `ToolContext` 参数但调用方没传任何 toolContext，运行时会发生什么？这算设计缺陷还是安全特性，为什么？
 5. 本轮模型并行调用了 3 个工具，其中 1 个是 `returnDirect=true`，其余为 `false`——最终结果会短路直返吗？依据是哪条语义？
+6. 框架有最大轮次或超时配置吗？请给出至少三条实证证据。`conversationHistoryEnabled=true` 时 N 轮循环的 prompt token 为什么呈二次增长？三种对冲手段各是什么？
+7. 优雅收口用 `returnDirect(true)` 为什么能停住循环？`buildGenerations` 对 `conversationHistory` 的最后一条消息有什么要求？硬失败与优雅收口分别适合什么场景？
 
 **下一篇**：[12-模块化RAG与RetrievalAugmentationAdvisor](12-模块化RAG与RetrievalAugmentationAdvisor.md) — 检索增强的模块化装配与 Advisor 化落地。
 

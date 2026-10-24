@@ -272,3 +272,50 @@ flowchart LR
 3. 为什么 `ChatMemory.get(String)` 没有 `lastN` 第二参数？窗口裁剪由谁负责、默认多少条？
 4. 自研 `ChatMemoryRepository` 时，为什么不能把 `Message` 直接用 Jackson 序列化进 Redis？"第一次成功、第二次 500"的完整机制是什么？
 5. 流式调用下 `MessageChatMemoryAdvisor` 会写入记忆吗？什么情况下不会？
+
+## 本夹知识地图（5 篇）
+
+本夹是全体系的 API 真实性基准：只收本地 jar javap 实证过的签名，不展开教学。用法：先按「查什么签名」定位篇，再按第 3 列直接进节；第 4 列标该篇最容易被照抄错的地方。遇到与教程正文冲突，一律以本夹为准。
+
+**查什么签名去第几篇**：
+
+| 要查的东西 | 去哪篇 |
+|---|---|
+| Advisor / AdvisorChain / BaseAdvisor / ChatMemory / Repository | [00] |
+| MCP starter 坐标 / McpSyncClient / 工具名前缀 / 传输 | [01] |
+| @Tool / @ToolParam / entity() / ToolContext / Observation | [02] |
+| SearchRequest / Document / 过滤表达式 | [02] §4 + [04] §7 |
+| ChatClient / ChatClientRequestSpec / 响应规格 | [03] §1-§3 |
+| Message 体系 / Prompt / PromptTemplate | [03] §4-§5 |
+| ChatClientRequest / ChatClientResponse | [03] §6（结构定义在 [00] §1） |
+| ChatModel / EmbeddingModel / ChatOptions 族 | [04] §1-§2 |
+| Image / Audio / Moderation / Media | [04] §3-§6 |
+| RAG（VectorStore/SearchRequest/ETL）/ Evaluator | [04] §7-§8 |
+
+| 篇 | 一句话学什么 | 卡住先跳 | 深水区（已深化标注） |
+|----|-------------|---------|---------------------|
+| [00] | Advisor 双接口与 ChatMemory 的真实签名 | §1.2 自定义 Advisor 模板 | §2.3 禁止 Jackson 直存 Message |
+| [01] | MCP 真实坐标、客户端类型与传输协议 | §2.1 自动配置注入什么 | §5 高级能力真实形态与版本边界 |
+| [02] | @Tool/@ToolParam、entity() 与 Observation | §1 注解体系 | §3 Observation 真实 API；§4 SearchRequest 分水岭 |
+| [03] | ChatClient、请求规格、消息与 Prompt 签名 | §1 ChatClient 接口 | §2 请求规格全方法表（本轮新篇） |
+| [04] | 模型接口、ChatOptions、媒体、RAG、评估签名 | §2 ChatOptions 族 | §7 RAG API 全链签名（本轮新篇） |
+
+**三条使用纪律**：
+1. 本夹只回答「签名长什么样」，用法与取舍回教程正文；不要拿基准篇当教程读。
+2. 官方 docs/main 分支可能描述更高版本，照抄前先在本夹确认 2.0.0 是否有该类。
+3. [03]/[04] 与 [00]/[02] 有重叠时按上表分域：Advisor/记忆 → 00，工具/观测 → 02，ChatClient/消息 → 03，模型/RAG → 04。
+
+**按症状查**：
+
+| 你遇到的现象 | 先跳 |
+|---|---|
+| 照抄官方示例，类不存在/方法编译不过 | [00] §3 或 [04] §9 |
+| `defaultOptions(...)` 传成品编译不过 | [03] §1.2 |
+| `@ToolParam(value=...)` 编译错 | [02] §1 |
+| 找不到 MCP 客户端类型 | [01] §2 |
+| `entity()` 重载选错/泛型推断失败 | [02] §2 |
+| Message 存 Redis，读回 LinkedHashMap | [00] §2.3 |
+| `ChatMemory.get(id, lastN)` 编译错 | [00] §2 |
+| SearchRequest 构造器照旧版写 | [02] §4 / [04] §7.2 |
+
+**一问自查**：`ChatMemory.get(id, lastN)` 为什么编译不过、窗口裁剪到底归谁？（判据：[00] 深水区 §2——`get(String)` 单参，裁剪由 `maxMessages` 在记忆实现里完成。）

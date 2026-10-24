@@ -1,6 +1,6 @@
 # ChatClient 企业级全量样例
 
-> **定位**：以 Spring AI 官方参考文档（Chat Client API 与 Prompts 两章，与本地锁定的 2.0.0 版本对齐）为纲，把官网每一个样例都升级为**企业级全量写法**——从零到可运行、含完整 import、一行不缺。覆盖：创建与装配（单模型/多模型/多端点）、响应解包全家桶（`call()` 六类返回值 + `stream()` 三类返回值）、System/User 全量写法与 message metadata、PromptTemplate 全量（含 List/Map 嵌套渲染与自定义分隔符）、运行时 ChatOptions 动态覆盖、多媒体 Resource 注入、多 Advisor 组合、流式+结构化组合、`mutate()` 派生多租户 client、异常谱系与降级。每一个 API 都经过本地 jar 反编译实证（javap），官网文档与本地 2.0.0 不一致的写法全部标注。读完这一篇，官网参考文档里的每一个片段你都能落成生产代码。
+> **定位**：以 Spring AI 官方参考文档（Chat Client API 与 Prompts 两章，与本地锁定的 2.0.0 版本对齐）为纲，把官网每一个样例都升级为**企业级全量写法**——从零到可运行、含完整 import、一行不缺。覆盖：创建与装配（单模型/多模型/多端点）、响应解包全家桶（`call()` 六类返回值 + `stream()` 三类返回值）、System/User 全量写法与 message metadata、PromptTemplate 全量（含 List/Map 嵌套渲染与自定义分隔符）、运行时 ChatOptions 动态覆盖、多媒体 Resource 注入、多 Advisor 组合、流式+结构化组合、`mutate()` 派生多租户 client、异常谱系与降级。每一个 API 都经过本地 jar 反编译实证（javap），官网文档与本地 2.0.0 不一致的写法全部标注。读完这一篇，官网参考文档里的每一个片段你都能落成生产代码。§6.6 另补齐 ChatOptions 全参矩阵、三种设置时机的合并真相与供应商专有字段的可移植边界。
 >
 > **读者画像**：已掌握 ChatClient 基本用法的中高级 Java 开发者；正在把 demo 级 ChatClient 代码升级为带观测、多租户、成本控制、降级的读者；需要一份"官网样例 → 生产代码"对照手册的架构师。
 >
@@ -1021,6 +1021,8 @@ String precise = chatClient.prompt()
 
 **常见误区**：在请求级 options 只设了 `temperature` 就以为其他默认项丢失——不会丢，合并语义保证基线兜底；真正要警惕的是反向操作：把全部参数都在请求级写一遍，导致 Builder 级治理形同虚设、参数漂移无人知晓。
 
+> **2.0.0 运行时实证补正（细节见 §6.6.2）**：属性级兜底来自 `ChatModel.getOptions()`；请求一旦调用 `.options(...)`，ChatClient 级 `defaultOptions` 会**整份让位**（不是按属性合并）。需要"基线 + 微调"时，把基线放到模型层，或走 `prompt(Prompt-with-options)` 路径。
+
 ### 6.3 OpenAiChatOptions 专有项：跨出可移植边界时
 
 `OpenAiChatOptions`（实证继承 `DefaultToolCallingChatOptions.Builder` 链）额外提供 `maxCompletionTokens`、`responseFormat`、`stop`、`seed`、`user`、`streamUsage`、`reasoningEffort` 等 OpenAI 专有属性。**取舍原则**：用专有类型 = 代码与供应商绑死；用通用 `ChatOptions` = 可移植但损失专有能力。企业级推荐：**请求级尽量通用 ChatOptions；确需专有项时集中在模型路由层（如下）处理**。
@@ -1105,12 +1107,114 @@ OpenAiChatOptions base = OpenAiChatOptions.builder()
 
 String answer = chatClient.prompt()
     .user(question)
-    .options(base)          // ⚠ 收 Builder 不收成品：prompt().options() 的泛型是 ⟨B extends ChatOptions.Builder⟩
-    .call()                 //    传 .build() 过的成品编译不过（javap 实证）
+    .options(base.mutate())     // ⚠ 收 Builder 不收成品：prompt().options() 的泛型是 ⟨B extends ChatOptions.Builder⟩
+    .call()                     //    传 .build() 过的成品编译不过（javap 实证）
     .content();
 ```
 
 三条配套纪律（同一轮实测的产物）：**① 每请求生效的是 body 字段**（model/user/metadata…）与 `customHeaders`（per-call merged options → SDK 的 `putAdditionalHeader`，附在每次请求的参数构建器上）——改连接三要素不走钩子就等于没改；**② 流式走 `openAiClientAsync`**（异步客户端，不占 EventLoop——WebFlux 铁律的 SDK 侧落实）；**③ chat 路径的相对段 `chat/completions` 是 SDK 硬编码**，base-url 承载全部前缀（含 `/v1`）——兼容端点配 base-url 时把版本段带全。Key 池的池化管理与降级编排见 [教程 15-架构师进阶/18-多模型协作与供应策略]（那边建池子，本节讲钥匙怎么装进锁）。
+
+### 6.6 ChatOptions 全参矩阵与供应商差异（装配面）
+
+§6.1–§6.5 回答了"在哪一层设"。本节把三件事一次讲全：**字段按层归属**（哪些可移植、哪些 OpenAI 专有）、**三种设置时机的生效边界**（谁固化、谁每请求合并、合并到底怎么算）、**不可移植字段的替代通道**。取值怎么调（温度几档、topP/topK 的取舍、症状对照）见 [教程 01-LLM基础与Prompt工程/05-推理参数与采样控制]；思考预算的编排见 [教程 11-企业级架构主干/14-推理模型与思考预算编程]；本节只讲 Spring AI 的装配面与 2.0.0 实证差异。
+
+#### 6.6.1 类型层次：八项通用，其余全是供应商层
+
+```mermaid
+classDiagram
+    class ChatOptions {
+        <<interface>>
+        八项通用参数的读写口
+    }
+    class ToolCallingChatOptions {
+        <<interface>>
+        toolCallbacks / toolContext
+    }
+    class StructuredOutputChatOptions {
+        <<interface>>
+        outputSchema
+    }
+    class OpenAiChatOptions {
+        连接组 / 采样组 / 服务组 / 内容组 / 逃生口
+    }
+    ChatOptions <|-- ToolCallingChatOptions
+    ChatOptions <|-- StructuredOutputChatOptions
+    ToolCallingChatOptions <|-- OpenAiChatOptions
+    StructuredOutputChatOptions <|-- OpenAiChatOptions
+```
+
+| 层次 | 类型（javap 实证） | 字段清单 |
+|------|------------------|---------|
+| 通用 | `ChatOptions`（接口） | `model` / `temperature` / `maxTokens` / `topP` / `topK` / `frequencyPenalty` / `presencePenalty` / `stopSequences`；Builder 另有 `clone()` / `combineWith()` / `build()` |
+| 工具 | `ToolCallingChatOptions` | 通用八项 + `toolCallbacks(List<ToolCallback>)` / `toolContext(Map<String,Object>)` |
+| 结构化 | `StructuredOutputChatOptions` | 通用八项 + `outputSchema(String)` |
+| 值对象 | `DefaultChatOptions` / `DefaultToolCallingChatOptions` | 不可变实现；`mutate()` 返回同具体类型的 Builder |
+| OpenAI | `OpenAiChatOptions`（同时实现工具+结构化两个接口） | 连接组 `baseUrl`/`apiKey`/`credential`/`timeout`/`maxRetries`/`proxy`/`organizationId`；采样组 `logitBias`/`logprobs`/`topLogprobs`/`maxCompletionTokens`/`n`/`seed`/`stop`/`toolChoice`/`parallelToolCalls`；服务组 `metadata`/`user`/`store`/`serviceTier`/`promptCacheKey`/`verbosity`/`reasoningEffort`；内容组 `responseFormat`/`outputModalities`/`outputAudio`/`streamOptions`；逃生口 `customHeaders`/`extraBody` |
+
+判据：**类型声明在哪一层，决定代码的可移植半径**——变量声明成 `ChatOptions.Builder`，只有八项可点；声明成 `OpenAiChatOptions.Builder`，整台 OpenAI 面全开，但换供应商就编译不过。架构师的做法：业务层收 `ChatOptions.Builder`，网关/路由层收 `OpenAiChatOptions.Builder`。
+
+#### 6.6.2 三种设置时机与合并语义
+
+| 入口 | 真实签名 | 接收 | 生效边界 |
+|------|---------|------|---------|
+| 模型构造 | `OpenAiChatModel.Builder.options(OpenAiChatOptions)` | **build() 后的成品** | 构造时固化：连接三要素（baseUrl/apiKey/timeout/maxRetries/proxy）在 `setupSyncClient`/`setupAsyncClient` 时消费（`OpenAiChatModel.java` L1368-1388）；同一对象成为 `ChatModel.getOptions()` 基线 |
+| Client 基线 | `ChatClient.Builder.defaultOptions(ChatOptions.Builder)` | **Builder** | 存为默认请求的 options customizer；**仅当请求没调用 `.options(...)` 时生效**；连续调两次是后者替换前者 |
+| 请求级 | `ChatClientRequestSpec.options(B)`，`B extends ChatOptions.Builder<?>` | **Builder** | 每次请求生效；**整体替换** Client 基线（不是属性级合并） |
+| Prompt 级 | `new Prompt(messages, chatOptions)` 后 `prompt(Prompt)` | ChatOptions 成品 | 与 Client 基线做 `combineWith`（属性级合并，请求非 null 覆盖） |
+
+最终合并算法（`DefaultChatClientUtils.toChatClientRequest` L101-105 实证）：
+
+```text
+finalOptions = chatModel.getOptions().mutate()        // ① 模型基线
+        .combineWith(本次请求的 options customizer)    // ② 手工合并
+        .build()
+```
+
+`combineWith` 的精确语义（`DefaultChatOptionsBuilder` L119-154、`OpenAiChatOptions$AbstractBuilder` L1034-1178）：标量（temperature/topP/maxTokens/seed/reasoningEffort…）**对方非 null 才覆盖**，null 表示"不表态"；`stopSequences` **追加**而非覆盖（`[基线A] + [请求B] = [A, B]`）；Map（`logitBias`/`metadata`/`extraBody`/`customHeaders`）`putAll` 逐键合并，同键请求赢。
+
+运行时实证（/tmp 独立探针：Spy ChatModel 基线 `model-base/temp=0.1/maxTokens=100/stop=[BASE]`，Client 基线 `model=client-default/temp=0.5/maxTokens=200/topP=0.8/stop=[CLIENT]`）：
+
+```text
+case1 请求 .options(temp=0.9)   -> model=model-base temp=0.9 maxTokens=100 topP=null
+case2 请求不设 options          -> model=client-default temp=0.5 maxTokens=200 topP=0.8
+case5 两次 defaultOptions       -> temp=0.1 maxTokens=100 topP=0.8（第二次只剩 topP，其余回落到模型基线）
+case6 请求 stop=[REQ]           -> stop=[BASE, REQ]（Client 基线被整体替换）
+case7 不设请求 options          -> stop=[BASE, CLIENT]（追加）
+```
+
+结论一句话：**"属性级兜底"来自 `ChatModel.getOptions()`，不是 `defaultOptions`**；请求一调用 `.options(...)`，Client 基线整份让位。§6.2 的表述按此校正——原文"请求级与 defaultOptions 属性级合并"只对 `prompt(Prompt-with-options)` 路径成立。这也意味着：需要"Client 基线兜底 + 请求微调"时，用 `prompt(Prompt)` 传 options，或把基线放到模型层，不要指望 `.options()` 只改一个字段。
+
+#### 6.6.3 不可移植字段：逐个定位与替代通道
+
+| 能力 | 2.0.0 暴露位置（Builder 方法） | 语义/边界 | 用不了时 |
+|------|-------------------------------|----------|---------|
+| logprobs / topLogprobs | `OpenAiChatOptions.Builder.logprobs(Boolean)` / `.topLogprobs(Integer)` | **只发不收**：`OpenAiChatModel` L706-710 把字段写进请求，但响应转换 `buildGeneration`（L355 起）的 metadata 只含 id/role/index/finishReason/refusal/annotations/reasoning-content——**Spring AI 层拿不到 token 级对数概率** | 下沉官方 openai-java SDK 或网关层自采 |
+| logitBias | `.logitBias(Map<String,Integer>)` | 逐 token 偏置；OpenAI 专有 | `extraBody` 透传；或供应商自己的 options |
+| seed | `.seed(Integer)` | 原样透传给 SDK；是否可复现由供应商决定，兼容端点未必实现 | 应用层幂等键（不能拿 seed 当幂等） |
+| responseFormat | `.responseFormat(OpenAiChatModel.ResponseFormat)`；`Type` 三值 TEXT / JSON_OBJECT / JSON_SCHEMA，`builder().type(...).jsonSchema(String)` | 供应商 JSON mode 面 | 可移植路线 `ChatClient.entity()`（[教程 05-SpringAI核心机制/06-结构化输出]）；不支持 JSON_SCHEMA 时退 JSON_OBJECT + 应用侧校验 |
+| reasoningEffort | `.reasoningEffort(String)` | 值原样 `toLowerCase()` 后交给 SDK；取值域由供应商定义，跨供应商不保证 | [教程 11-企业级架构主干/14-推理模型与思考预算编程]；`extraBody` 透传私有键 |
+| parallelToolCalls | `.parallelToolCalls(Boolean)` | 并行工具调用开关；工具侧的并发与治理另行处理 | 工具编排层限流（[教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager]） |
+| customHeaders | `.customHeaders(Map<String,String>)` | **每请求生效**：`OpenAiChatModel` L815-816 逐项 `putAdditionalHeader` | OpenAI 兼容端点通用的头注入通道 |
+| extraBody | `.extraBody(Map<String,Object>)` | **每请求生效**：L879-882 逐项写入请求体附加属性 | OpenAI 兼容端点的私有参数逃生口；无类型校验，拼错键名=静默无效，需在网关层白名单化 |
+
+一条重要的"可移植 ≠ 语义一致"：`ChatOptions` 有 `topK`，但 `OpenAiChatOptions.getTopK()` **恒返回 null**（源码 L521-524），OpenAI 路径会静默丢弃 topK。可移植的只是"Builder 有这个方法"，各供应商是否兑现要逐个核对。
+
+#### 6.6.4 常见坑
+
+1. **两个 options 入口的接收类型相反**：`ChatClient...options(...)` 收 Builder（传 `.build()` 编译不过），`OpenAiChatModel.Builder.options(...)` 收成品（传 Builder 编译不过）——§6.1 已列签名，本节补"为什么"：前者要参与每请求 `combineWith`，后者在构造时被固化。
+2. **连接三要素每请求改不动**：`baseUrl/apiKey/timeout/maxRetries/proxy` 只在 `OpenAiChatModel` 构造时消费；请求级 options 里写这些字段不报错，但**静默无效**。每请求换 Key 走 `credential(BearerTokenCredential.create(Supplier))` 钩子（§6.5）。
+3. **maxTokens 与 maxCompletionTokens 同设**：Builder 的 `maxTokens(...)` 在 `maxCompletionTokens` 已存在时只打 WARN 并丢弃前者（源码 L805-816）；但请求构建 L712-717 会把两者都发给 API——两者同时非 null 时供应商可能直接 400。二选一，新代码用 `maxCompletionTokens`。
+4. **`defaultOptions` 调两次**：第二次整体替换第一次（探针 case5：只剩第二次设的 `topP=0.8`，其余回落到模型基线），不是叠加。需要多组基线就用 `mutate()` 派生 Client 或把基线放模型层。
+5. **`OpenAiChatOptions` 构造后不可变**：没有 setter，`mutate()` 返回 Builder；对成品"改一个字段"必须 `opt.mutate().temperature(0.2).build()`。
+6. **stop 与 stopSequences 是同一字段的两个入口**：`getStopSequences()` 内部返回 `stop`（L421-423），Builder 两个方法写同一字段——不要以为设了两组。
+
+#### 6.6.5 三篇分工
+
+| 问题 | 去哪 |
+|------|------|
+| 温度/topP/topK/惩罚项该取多少、症状是什么 | [教程 01-LLM基础与Prompt工程/05-推理参数与采样控制] |
+| 推理模型的思考预算怎么编排、何时该开 | [教程 11-企业级架构主干/14-推理模型与思考预算编程] |
+| 参数设在哪一层、怎么合并、哪个字段不可移植 | 本节（§6.6） |
 
 ## 7. 多媒体与 Resource 注入
 
@@ -1840,3 +1944,54 @@ public class EnterpriseChatFacade {
 3. `stream()` 之后只有哪三个出口？流式路径为什么必须聚合终帧才能拿总 Usage？（§3.5 + §9.2——分片 Usage 是增量/空值）
 4. 租户号要让**工具执行时**拿到，应该放 message metadata 还是 toolContext？为什么？（§4.4——metadata 是消息级溯源、服务端消费，工具上下文走 `toolContext(Map)`）
 5. `NonTransientAiException` 与 `TransientAiException` 的降级策略差在哪？谁已经历过框架重试？（§11.1——4xx 语义立即切备、5xx 语义重试耗尽后再切备）
+6. `.options(...)` 没设置的字段到底从哪兜底？为什么连续调两次 `defaultOptions` 只剩最后一次？（§6.6.2——兜底来自模型层 `ChatModel.getOptions()`；Client 基线是被整体替换而非叠加）
+
+## 本夹知识地图（17 篇）
+
+**按篇查**：第 2 列回答"这篇值不值得现在读"，第 3 列回答"读这篇时具体卡在哪一节"——它指向该篇最能把问题讲透的入口，不是目录复述。
+**按行为查**：先看表后的「高频症状 → 落点」，按现象定位篇与节，再回本表确认该篇的上下文，避免只抄一节断章取义。
+**深水区怎么用**：第 4 列只登记经深水增补、可独立检索的硬知识点（编号即该篇真实小节号）；写"——（未做深水增补）"的篇不代表没价值，只代表没有额外加厚的独立小节。
+
+| 篇 | 一句话学什么 | 卡住先跳 | 深水区（已深化标注） |
+|----|-------------|---------|---------------------|
+| [00] | 官网 ChatClient 样例逐节企业级化 | §14 官网与本地 jar 差异清单 | §6.6 ChatOptions 全参矩阵与供应商差异 |
+| [01] | prompt 到 HTTP 的四阶段源码 | §5 工具调用循环 | ——（未做深水增补） |
+| [02] | Advisor 接口、Order、内置清单与自定义 | §3 Order 顺序 | ——（未做深水增补） |
+| [03] | 责任链源码：同步/流式链与短路差异 | §8 常见陷阱 | ——（未做深水增补） |
+| [04] | Agent 状态机、会话生命周期与集群一致性 | §7 并发与集群的三个一致性坑 | ——（未做深水增补） |
+| [05] | PG 真相源 + Redis 热窗口的记忆持久化 | §3 Message 直接序列化必炸 | §2.3 记忆 Advisor 三形态（回灌/语义召回/渲染） |
+| [06] | entity() 到 Native Schema 的可靠性 | §5 验证与自动重试 | ——（未做深水增补） |
+| [07] | 工具循环归属、Manager 原子层与审批装饰 | §9 自定义 Manager 的官方落点 | §10 工具循环边界（轮次/墙钟/Token/截断） |
+| [08] | SSE 原理、断点续传与网关流式转发 | §7 断点续传与事件缓冲 | ——（未做深水增补） |
+| [09] | 流式链源码：StreamAdvisor 与 delta 聚合 | §2 StreamAdvisor 的正确形态 | §3.3 delta 聚合的完整机制 |
+| [10] | MCP 客户端接入、协议工程与工具生态 | §7 协议工程细节 | §7.5 协议版本演进（2025-11-25 / 2026-07-28） |
+| [11] | MCP 服务端三条暴露路径与治理四件套 | §4 治理四件套 | ——（未做深水增补） |
+| [12] | 模块化 RAG 六大子模块与 Advisor 装配 | §9 装配 RetrievalAugmentationAdvisor | §10.3 切块与 TokenTextSplitter 策略（迭代36 增补） |
+| [13] | Embedding、VectorStore 与 pgvector 落地 | §5 元数据过滤 DSL | ——（未做深水增补） |
+| [14] | 换嵌入模型的数据迁移：回填、验证、回滚 | §2 迁移策略三选型 | §9 2026 候选模型地图（迭代60 增补） |
+| [15] | Evaluator 契约、CI 门禁与 badcase 回归 | §7 企业级四件套 | ——（未做深水增补） |
+| [16] | 图像/语音/转写/审核四类媒体 API 与成本 | §3.3 TTS stream() 伪流式陷阱 | ——（未做深水增补） |
+
+**先读哪几篇**：00 是装配底座；01-03 是执行链与 Advisor 三连；04-05 是状态与记忆；06-09 是输出、工具、流式；10-11 是 MCP；12-14 是 RAG 三连；15-16 是质量与多模态。时间紧时先走 00 → 02 → 05 → 07。
+
+**三条读法**：
+1. 先读 00 建立"单例 Client + mutate 派生"的装配基线，后面所有篇都在这套 Client 上挂能力。
+2. 源码篇（01/03/09）与用法篇（02/07/08）配对读：先看用法建立直觉，再看源码回答"为什么"。
+3. RAG 三连按 12 → 13 → 14 读：模块化管线 → 全量 API → 换模型迁移，顺序反了会在迁移篇缺上下文。
+
+**高频症状 → 落点**：
+
+| 你遇到的现象 | 先跳 |
+|---|---|
+| 流式路径下记忆/审计 Advisor 静默不生效 | [09] §2 |
+| 工具调用轮次失控、超时烧钱 | [07] §10 |
+| 多租户该用 mutate() 还是重建 ChatClient | [00] §10.1 |
+| ChatMemory 读回报 no property-based Creator | [05] §3 |
+| 结构化输出偶发解析失败/漏字段 | [06] §5 |
+| MCP 连不上、工具名冲突或超时无反馈 | [10] §7.1-7.4 |
+| 换嵌入模型后检索答非所问却无报错 | [14] §1-§2 |
+| SSE 断线重连后用户丢消息 | [08] §7 |
+| 工具返回值太大撑爆上下文 | [07] §7.3 |
+| 多模型/多端点装配时 Bean 冲突 | [00] §2.2 |
+
+**一问自查**：想确认"工具循环到底有没有轮次上限"，按本表跳哪篇哪节？（判据：[07] 深水区 §10.1——框架默认没有轮次上限的实证。）

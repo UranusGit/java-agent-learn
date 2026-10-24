@@ -1,5 +1,5 @@
 # 自我反思与 Agent 评估
-> **定位**：讲透 Agent 的自我修正与质量保障——Reflection 模式（输出自评 → 迭代修正）、评估指标体系（准确率 / 延迟 / 成本 / Token 效率 / 工具调用成功率）、在线监控 + 离线评估闭环、A/B 测试与回归测试、Spring AI Evaluator API。读完这篇，你能让 Agent 像人类一样"检查自己的作业"，并建立系统化的质量度量体系。
+> **定位**：讲透 Agent 的自我修正与质量保障——Reflection 模式（输出自评 → 迭代修正）、评估指标体系（准确率 / 延迟 / 成本 / Token 效率 / 工具调用成功率）、轨迹评估（过程指标与 outcome × process 双评组合）、在线监控 + 离线评估闭环、A/B 测试与回归测试、Spring AI Evaluator API。读完这篇，你能让 Agent 像人类一样"检查自己的作业"，并建立系统化的质量度量体系。
 >
 > **读者画像**：已经能编排多 Agent 工作流，需要让 Agent 输出更可靠、并且能量化 Agent 质量的开发者。
 >
@@ -288,6 +288,131 @@ public class AccuracyEvaluator {
     }
 }
 ```
+
+
+### 3.4 轨迹评估：过程对不对，不只结果对不对
+
+§3.1-§3.3 的指标都是 outcome（结果）指标。Agent 是多步决策系统，一次任务可能调用十几个工具、走二十步；只看结果分，会把两种完全不同的失败混成一种：**假成功**——工具选错了、路径绕远了，但模型靠常识蒙对答案，仪表盘绿灯、换个相似输入就翻车；**假失败**——路径完全正确，却因下游超时/数据缺失中断，修模型没用、该修的是外部依赖。§3.2 的工具调用指标是服务级聚合（一次调用一次计数）；本节把它们落到单条轨迹上，并补上只有轨迹才看得见的路径类指标（步数效率、循环、关键步骤召回、恢复）。
+
+结果评估回答"这次答对没有"，轨迹评估（trajectory evaluation）回答"按这个走法，下次还能答对吗"。业界把这条路线叫 process evaluation / trajectory-level judging——用完整执行轨迹而不是最后一条消息来评 Agent（[Agent-as-a-Judge, arXiv 2410.10934](https://arxiv.org/abs/2410.10934)）。
+
+**双评组合：outcome × process 四象限**。把结果分 O 与过程分 P 都归一到 0～1，四个象限对应四种完全不同的处置：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    T["一次任务"] --> O["结果分 outcome<br/>答案对不对"]
+    T --> P["过程分 process<br/>路径对不对"]
+    O --> Q{"四象限"}
+    P --> Q
+    Q -->|"高 O / 高 P"| A["真强：沉淀为 golden trajectory"]
+    Q -->|"高 O / 低 P"| B["脆弱成功：扰动复测 + 入回归集"]
+    Q -->|"低 O / 高 P"| C["外部瓶颈：先修工具/数据/超时"]
+    Q -->|"低 O / 低 P"| D["能力缺失：补工具/改 Prompt/换模型"]
+    style A fill:#c8e6c9
+    style B fill:#ffcdd2
+    style C fill:#fff9c4
+```
+
+**高 O / 低 P 是唯一会让仪表盘"看起来很好"的坏象限**——它不报错、不告警，只是下次换个输入就崩。过程分不是主 KPI（它可以被"少走几步"刷高），它是诊断工具：解释"为什么结果好/坏"，以及预测"下次会不会坏"。
+
+**轨迹指标清单**（每个都按"一次任务 × 一条轨迹"计算，再对数据集求平均）：
+
+| 指标 | 定义 | 计算口径 | 低分先查什么 |
+|------|------|---------|-------------|
+| 工具选择正确率 | 该步选的工具是否在参考路径允许集合内 | 正确工具步数 / 工具调用总步数 | 工具描述、路由、模型选择 |
+| 参数正确率 | 入参是否满足 schema + 业务约束 | 参数完全正确的调用数 / 总调用数，可按字段细分 | schema 描述、示例、必填标注 |
+| 步数效率 | 实际步数相对最优步数的接近度 | `min(1, 最优步数 / 实际工具步数)`；无标注时用同任务成功轨迹中位数作参考 | 规划能力、是否绕路/重复 |
+| 冗余调用率 | 同一工具 + 同一参数（规范化后）重复调用 | 冗余调用数 / 总调用数；**上次已成功**的重发才算冗余，错误后的重试不算 | 状态传递、循环终止条件 |
+| 无效循环率 | 连续多步没有产生新信息 | 工具+参数+结果摘要哈希连续重复的步数 / 总步数 | 终止条件、最大轮次 |
+| 关键步骤召回率 | 参考路径中"必须发生"的步骤是否出现 | 命中的关键步骤数 / 关键步骤总数（顺序可放宽） | 漏检、跳步、Prompt 漏约束 |
+| 恢复成功率 | 工具报错/空结果后是否恢复并完成任务 | 恢复成功的错误事件数 / 可恢复错误事件数 | 错误处理、重试策略 |
+
+**轨迹数据从哪来**：不必新造一套埋点，直接复用 13/14 夹的 span 树——一次任务 = 一条 trace，一次工具调用 = 一个 span，span 的父子关系就是步骤的调用树，span 的 duration 就是单步耗时（机制见 [教程 13-Observation可观测/01-读懂输出：span树与观测生命周期](../13-Observation可观测/01-读懂输出：span树与观测生命周期.md)、[教程 14-TraceId全链路追踪/01-读懂族谱：traceId、spanId与span树](../14-TraceId全链路追踪/01-读懂族谱：traceId、spanId与span树.md)，本节只锚不重讲）。导出时只保留"一步一记录"的最小 schema，完整结果留在 trace 后端，避免评测管道再读一遍海量原始载荷：
+
+| 字段 | 含义 | 来源 |
+|------|------|------|
+| `step` | 步序（按 span 开始时间排序） | trace 内排序后编号 |
+| `tool` | 工具名；非工具步（思考/收尾）记 `llm` | span 的 `gen_ai.tool.name` 或自定义标签 |
+| `args` | 规范化 + 脱敏后的入参 | span attributes |
+| `resultSummary` | 结果摘要（不存全文） | 工具返回值截断/摘要 |
+| `latencyMs` | 单步耗时 | span duration |
+| `parentSpanId` | 父子关系，用于还原嵌套/并行 | span parent |
+| `status` | `ok` / `error` / `empty` | span 状态或业务标记 |
+
+**落地管道：规则 → LLM 裁判 → 人工抽检**。第一层**规则评估**每条轨迹都跑、零 LLM 成本（schema 校验、重复调用检测、循环检测、步数统计、关键步骤是否出现、错误与恢复配对——上表大部分指标都能在这一层算出）；第二层**LLM 裁判**只对规则判不了的步骤出手（"在当前状态下这个工具选择合理吗""这一步是在恢复还是在瞎试"），必须给结构化 rubric（评分项 + 0/1/部分分）而不是开放式作文，过程级裁判的研究脉络见 [Agent-as-a-Judge, arXiv 2410.10934](https://arxiv.org/abs/2410.10934)；第三层**人工抽检**按四象限分层抽样，比较人工与裁判的一致率——一致率下降就重写 rubric 或补标注，别直接信分数。
+
+**Java 骨架：从轨迹记录算三项自动指标**（纯 JDK）：
+
+```java
+import java.util.*;
+
+final class TrajectoryScorer {
+
+    /**
+     * 一步轨迹：由 trace 的 span 导出，一条工具 span = 一步。
+     * 这里只保留算三项指标所需字段；resultSummary/latencyMs/parentSpanId 见上文完整 schema。
+     */
+    record TrajectoryStep(
+        int step,                     // 时间序，从 1 开始
+        String tool,                  // 工具名；非工具步记 "llm"
+        Map<String, String> args,     // 已规范化 + 脱敏的入参
+        String status                 // "ok" / "error" / "empty"
+    ) {}
+
+    /** 三项自动可算的过程指标（0~1；冗余率越低越好） */
+    record ProcessMetrics(
+        double toolSelectionAccuracy,
+        double stepEfficiency,
+        double redundantCallRate
+    ) {}
+
+    /**
+     * @param steps         一次任务的完整轨迹（按 step 升序）
+     * @param expectedTools 参考路径允许的工具集合（标注或专家轨迹）
+     * @param optimalSteps  参考最优工具步数；无标注时取同任务成功轨迹的中位数
+     */
+    static ProcessMetrics score(List<TrajectoryStep> steps,
+                                Set<String> expectedTools,
+                                int optimalSteps) {
+        // 只统计工具调用步；LLM 思考/收尾步不参与工具指标
+        List<TrajectoryStep> calls = steps.stream()
+            .filter(s -> !"llm".equals(s.tool()))
+            .toList();
+
+        long correct = calls.stream()
+            .filter(s -> expectedTools.contains(s.tool()))   // 命中参考工具集合的调用数
+            .count();
+        // 纯问答任务没有工具调用，直接给 1.0，避免除零把好轨迹判成 0
+        double toolAccuracy = calls.isEmpty() ? 1.0 : (double) correct / calls.size();   // 工具选择正确率
+
+        // 步数效率 = 最优 / 实际，上限 1.0；实际少于最优只记 1.0，留给人工复核"是否蒙对"
+        double efficiency = calls.isEmpty()
+            ? 1.0
+            : Math.min(1.0, (double) optimalSteps / calls.size());
+
+        // 冗余 = 工具名 + 规范化参数完全相同，且上一次调用已成功；错误后的重试不算冗余
+        Map<String, String> lastStatus = new HashMap<>();
+        long redundant = 0;
+        for (TrajectoryStep s : calls) {
+            // TreeMap 保证参数键序稳定，否则同一组参数换个顺序会被误判为不同调用
+            String key = s.tool() + "|" + new TreeMap<>(s.args());
+            String prev = lastStatus.put(key, s.status());
+            if (prev != null && "ok".equals(prev)) {
+                redundant++;
+            }
+        }
+        double redundantRate = calls.isEmpty() ? 0.0 : (double) redundant / calls.size();
+
+        // 三项指标交给上层加权成过程分 P；权重按任务类型定，不要无脑等权平均
+        return new ProcessMetrics(toolAccuracy, efficiency, redundantRate);
+    }
+}
+```
+
+**与 RAGAS、RAG 观测的分工**：三层评估各看一段——[教程 16-评估与可观测生态/00-Langfuse与Ragas集成](../16-评估与可观测生态/00-Langfuse与Ragas集成.md) 的 RAGAS（[arXiv 2309.15217](https://arxiv.org/abs/2309.15217)）看**检索与生成质量**（context precision/recall、faithfulness、answer relevancy）；[教程 13-Observation可观测/09-Advisor与RAG观测：检索质量可观测](../13-Observation可观测/09-Advisor与RAG观测：检索质量可观测.md) 提供**观测数据从哪来**；本节看**决策路径**（选了哪个工具、走了几步、怎么恢复）。RAG Agent 出问题时先分层：context recall 低 → 检索问题；工具选择率低 → Agent 决策问题；两者都高但 outcome 低 → 外部瓶颈或裁判口径问题。
+
+**边界**：单轮问答没有轨迹，不需要本节；过程指标必须与 outcome 成对出现，单独看会被"少走步数"刷高；参考路径（最优步数/关键步骤）需要标注或专家轨迹，冷启动阶段可先用 LLM 裁判 + 人工抽检替代。
 
 
 ## 4. Spring AI Evaluator API
@@ -828,6 +953,7 @@ graph TB
 3. `RelevancyEvaluator$Builder` 与 `FactCheckingEvaluator$Builder` 各自的可选方法是什么？想自定义 Judge 的评审 Prompt，两个类分别调哪个方法？
 4. 评测集为什么必须进 Git 版本化？没有版本号时，回归门禁的阈值会遭遇什么"说不清"？
 5. badcase 入集的两条铁律（只增不减 / 先修后入）各防的是哪种真实作弊或失效场景？
+6. 轨迹指标里哪些能纯规则算、哪些必须请 LLM 裁判？为什么"高 O / 低 P"比"低 O / 低 P"更危险？
 
 **下一篇**：[教程 15-架构师进阶/11-Agent性能优化](11-Agent性能优化.md) — 批量推理、并行工具调用、流式 + 缓存、虚拟线程。
 

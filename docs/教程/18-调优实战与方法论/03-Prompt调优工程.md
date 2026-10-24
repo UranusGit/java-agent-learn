@@ -1,6 +1,6 @@
 # Prompt 调优工程：从"会写"到"会调"
 
-> **定位**：本文讲 Prompt 的**工业级调优闭环**——不是"怎么写好一段 Prompt"（那是写作技巧），而是"如何像管理代码一样管理 Prompt 的每一次变更，并用数据证明这次变更没有把别的 case 改坏"。覆盖五块内容：System Prompt 的架构化分层设计与分工边界、few-shot 示例的库化工程、Prompt 版本管理与回归门禁、badcase 驱动的归因迭代法、面向 Prompt Cache 的前缀稳定性工程。
+> **定位**：本文讲 Prompt 的**工业级调优闭环**——不是"怎么写好一段 Prompt"（那是写作技巧），而是"如何像管理代码一样管理 Prompt 的每一次变更，并用数据证明这次变更没有把别的 case 改坏"。覆盖六块内容：System Prompt 的架构化分层设计与分工边界、few-shot 示例的库化工程、Prompt 版本管理与回归门禁、badcase 驱动的归因迭代法、DSPy 式声明式优化与手调工程的边界、面向 Prompt Cache 的前缀稳定性工程。
 > **读者画像**：已经会用 `ChatClient` 拼装 `SystemMessage` 与用户模板、正在维护一个真实上线 Agent 的中高级 Java 开发者；其痛点是"每次改 Prompt 都像开盲盒"——修好了 A case，B case 悄悄坏了，且没人说得清这版和上一版差在哪。
 > **前置阅读**：[教程 18-调优实战与方法论/00-Agent病理总论]（失败病理的总体分类框架）、[教程 01-LLM基础与Prompt工程/03-Prompt设计模式]（单条 Prompt 的写作技巧）、[教程 00-Agent基础与核心/02-ChatClient与对话模型]（本文代码的基础 DSL）。
 
@@ -22,7 +22,7 @@
 | 故障定位 | 日志 + 堆栈 + traceId | badcase 归因 + 观测数据回放 |
 | 性能优化 | 算法/缓存 | 前缀稳定性 + 示例预算 + Token 治理 |
 
-本文的五个小节，就沿着这张表展开。先说结构（怎么组织一段不易腐烂的 System Prompt），再说示例（few-shot 的工程化管理），然后是变更管控（版本与回归门禁），接着是故障定位（badcase 归因方法论），最后是性能（Prompt Cache 友好性）。四者环环相扣：分层设计决定了回归集怎么按层裁剪，示例库是回归集之外的第二大变量源，badcase 归因的结果又回流为分层与示例的修改。
+本文的六个小节，就沿着这张表展开。先说结构（怎么组织一段不易腐烂的 System Prompt），再说示例（few-shot 的工程化管理），然后是变更管控（版本与回归门禁），接着是故障定位（badcase 归因方法论），再往后是声明式优化（把"调参"这一段自动化），最后是性能（Prompt Cache 友好性）。六者环环相扣：分层设计决定了回归集怎么按层裁剪，示例库是回归集之外的第二大变量源，badcase 归因的结果又回流为分层与示例的修改，而声明式优化只有在评测与归因都就位后才有意义。
 
 > 想深入？→ 本文聚焦调优**流程与工程结构**；单条 Prompt 的写作范式（角色设定、思维链引导、分隔符选择等）见 [教程 01-LLM基础与Prompt工程/03-Prompt设计模式]，Prompt 模板的变量化与组织方式见 [教程 01-LLM基础与Prompt工程/04-Prompt模板管理]。
 
@@ -96,7 +96,7 @@ import java.util.StringJoiner;
  */
 public class LayeredSystemPromptComposer {
 
-    /** 四层在最终 Prompt 中的固定顺序：稳定在前、易变在后（§5 将说明这对缓存的意义） */
+    /** 四层在最终 Prompt 中的固定顺序：稳定在前、易变在后（§6 将说明这对缓存的意义） */
     private static final String[] LAYERS = {
             "prompts/system/10-role.md",        // 第1层 角色层
             "prompts/system/20-global-rules.md",// 第2层 全局规则层
@@ -326,7 +326,7 @@ public class CaseTypedFewShotInjector {
                 .apply(fewShotBlockTemplate, Map.of("userExamples", block, "negativeExample", negative));
     }
 
-    /** 注入位置：few-shot 块挂在 System Prompt 之后、本轮用户输入之前（§5 前缀稳定性的例外处理见该节） */
+    /** 注入位置：few-shot 块挂在 System Prompt 之后、本轮用户输入之前（§6 前缀稳定性的例外处理见该节） */
     public ChatClient.ChatClientRequestSpec attach(ChatClient.ChatClientRequestSpec spec,
                                                    String caseType,
                                                    String question) {
@@ -341,7 +341,7 @@ public class CaseTypedFewShotInjector {
 }
 ```
 
-动态注入的取舍要诚实：它省了 Token，但**破坏了前缀稳定性**（不同 case 类型注入不同示例 → System Prompt 尾部内容不同 → §5 的缓存命中受损）。生产上的折衷是：把示例块固定拼在 System Prompt 的**最后一个子段**，且 case 类型数量收敛到少数几类（如 3-5 类），使"前缀 miss"只发生在类型切换时，同类流量仍然命中。
+动态注入的取舍要诚实：它省了 Token，但**破坏了前缀稳定性**（不同 case 类型注入不同示例 → System Prompt 尾部内容不同 → §6 的缓存命中受损）。生产上的折衷是：把示例块固定拼在 System Prompt 的**最后一个子段**，且 case 类型数量收敛到少数几类（如 3-5 类），使"前缀 miss"只发生在类型切换时，同类流量仍然命中。
 
 ### 2.4 示例腐化检测
 
@@ -614,9 +614,122 @@ badcase 归因之后最大的纪律陷阱是"顺手多改几处"。一次 Prompt
 这条节律与 [教程 15-架构师进阶/10-自我反思与Agent评估] 的反思-评估闭环、[教程 15-架构师进阶/15-数据飞轮与持续改进] 的飞轮结构是同一件事在 Prompt 层的具体化：badcase → 归因 → 单变量修改 → 门禁 → 灰度 → 回流。
 
 
-## 5. Prompt Cache 友好性：前缀稳定性工程
+## 5. 声明式优化：DSPy 范式与手调工程的边界
 
-### 5.1 原理与拼接顺序铁律
+前四节是"人改 Prompt、机器验证"；这一节讲另一种范式——人声明"输入→输出"和评分标准，让优化器**搜索**出 Prompt 文本。
+
+### 5.1 DSPy 是什么：从"写 Prompt"到"编译 Prompt"
+
+DSPy（Declarative Self-improving Python，斯坦福 NLP 组开源；官方文档 [dspy.ai](https://dspy.ai/)，代码 [stanfordnlp/dspy](https://github.com/stanfordnlp/dspy)；2026-10 时点版本 3.4.0）把 Prompt 工程拆成三个可组合的抽象：
+
+| 抽象 | 干什么 | 对应本文的手调概念 |
+|------|--------|--------------------|
+| signature（签名） | 用类型声明任务：输入字段 → 输出字段（如 `question -> answer: float`） | "请根据问题给出答案"的指令骨架 |
+| module（模块） | 声明推理模式：`Predict`（直接答）/ `ChainOfThought`（先推理再答）/ `ReAct`（工具循环） | System Prompt 里的思维链与工具策略 |
+| optimizer（优化器） | 给 metric + 训练集，自动搜索示例与指令 | §2 的 few-shot 挑选 + §4 的 badcase 驱动改写 |
+
+一句话：**手调是"写 Prompt"，DSPy 是"编译 Prompt"**——你声明程序结构，optimizer 用带标注样本与可计算 metric 把程序编译成一组具体的 instructions + demos。注意编译产物仍然是**自然语言 Prompt**，不是新模型；变化的是"谁来写候选、谁来选"。
+
+### 5.2 与手调的关系：分工，不是替代
+
+| 条件 | 更适合手调 | 更适合声明式优化 |
+|------|-----------|-----------------|
+| 需求清晰度 | 需求模糊、边探索边改 | 输入输出与评分标准明确 |
+| 标注样本 | <50 条、标注不稳定 | ≥50-100 条带标注样本，且能持续补充 |
+| 评测方式 | 只能人工看 | metric 可自动计算、评测可重复 |
+| Prompt 可读性/审计 | 必须人能逐句读懂、过合规审查 | 样式不重要，只要效果 |
+| 变更特征 | 低频、单点修改 | 高频、组合空间大（示例选择 × 指令措辞） |
+
+判据可以压成一张决策图：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    A["想优化一段 Prompt"] --> B{"有可自动计算的<br/>metric 吗？"}
+    B -->|"没有"| H["手调 + §4 badcase 归因<br/>（先把评测建起来）"]
+    B -->|"有"| C{"有 ≥50-100 条<br/>带标注样本吗？"}
+    C -->|"没有"| H
+    C -->|"有"| D["声明式优化<br/>signature + module + optimizer"]
+    D --> E["编译产物：instructions + demos"]
+    E --> F{"过 §3.2 双版本回归门禁<br/>+ 可读性审查？"}
+    F -->|"否"| G["回退手调基线"]
+    F -->|"是"| I["灰度 → 全量"]
+    style D fill:#c8e6c9
+    style H fill:#bbdefb
+```
+
+DSPy 不替你做需求分析、不替你做 badcase 归因、也不取消回归门禁——它自动化的只是"在候选空间里搜索"这一段。没有明确 metric 和目标样本时硬上 optimizer，只会把"凭感觉写 Prompt"变成"凭感觉选 metric"。
+
+### 5.3 优化器需要什么：metric、数据、候选空间
+
+三件套缺一不可：
+
+1. **metric**：可自动计算的评分函数。可以是精确匹配/F1/测试通过率，也可以是 LLM Judge 打分（Judge 的方差问题见 [教程 16-评估与可观测生态/01-LLM-as-Judge工程化]）。metric 决定优化器"往哪爬"——metric 错了，优化越狠错得越远。
+2. **训练/验证集**：训练集给 optimizer 生成候选（挑示例、改写指令），验证集负责"选哪个候选"。两者必须分开，严格做法再留一份 test 只在最终门禁用一次。社区经验口径：Bootstrap/KNN 类约 10 条起步，MIPROv2/GEPA 类约 50-200 条（**经验值，非官方硬阈值**）。
+3. **候选空间**：示例选择（哪几条 few-shot）、指令改写（同义不同表述）、推理模式（Predict/CoT/ReAct）。候选空间必须先框定——无限生成无法审计，成本也不可控。
+
+与 §4 的接点是天然的：**badcase 集就是 metric 的测试集，也是 optimizer 验证集的来源**；没有 metric 时，badcase 只能靠人归因（§4.1）。换句话说，声明式优化是"badcase 驱动迭代"的自动化版本，不是跳过它的捷径。
+
+### 5.4 Java 生态现状（诚实标注）
+
+DSPy 是 Python 框架，**没有官方 Java 实现**；Spring AI 2.0.0 也没有对应 API——本地仓库 `org/springframework/ai/**/2.0.0/*.jar` 全量检索 `dspy|optimizer|signature` 零命中（2026-10 实证）。Java 侧不要假装有等价库，落地路径是三个已有能力的组合：**模板参数化**（§1 的分层组装 + §2 的示例库）负责候选生成，**自动评测**（[教程 16-评估与可观测生态/02-评估数据集管理与版本化] + §3.2 的 RegressionRunner）负责 metric 执行，**搜索/贪心选择**自己写一个几十行的循环。
+
+Java 版最小声明式优化循环（**概念代码**，不调用任何未实证 SDK）：
+
+```java
+// 概念代码：与 DSPy 的 compile 同构——候选枚举 → 评测 → 按 metric 选优
+// 一个候选 = 指令文本 + few-shot 示例集；候选由人先划定，搜索只在其内进行
+// 同文件的辅助类型用包私有：一个 .java 只允许一个 public 顶层类型（本仓布局铁律）
+record Candidate(String instruction, List<String> demos) {}
+record EvalCase(String input, String expected) {}
+
+@FunctionalInterface
+interface PromptEvaluator {
+    /** 返回 [0,1] 分数：精确匹配、F1 或 LLM Judge 均可（Judge 需固定温度与版本） */
+    double score(Candidate candidate, List<EvalCase> validationSet);
+}
+
+public class GreedyPromptOptimizer {
+    private final PromptEvaluator evaluator;
+    private final List<Candidate> candidates;   // 候选空间由人先划定：成本可控、结果可审计
+
+    public GreedyPromptOptimizer(PromptEvaluator evaluator, List<Candidate> candidates) {
+        this.evaluator = evaluator;
+        this.candidates = candidates;
+    }
+
+    /** 在验证集上选最优；训练集只用于产生候选，绝不用来选优（防过拟合） */
+    public Candidate bestOn(List<EvalCase> validationSet) {
+        Candidate best = null;
+        double bestScore = -1;
+        for (Candidate c : candidates) {
+            double score = evaluator.score(c, validationSet); // 每次评估都是真实 LLM 调用，成本记账
+            if (score > bestScore) {                          // 严格大于：同分保留更早/更简单的候选
+                best = c;
+                bestScore = score;
+            }
+        }
+        return best;   // 选中者仍要过 §3.2 双版本门禁，不能因为"优化器选的"就直发
+    }
+}
+```
+
+### 5.5 风险与"什么时候停止优化"
+
+| 风险 | 症状 | 对策 |
+|------|------|------|
+| 训练集过拟合 | 训练分高、验证分掉，线上崩 | train/dev/test 三分；test 只在门禁用一次 |
+| metric 与业务错位 | 指标涨、投诉不降（Goodhart 效应） | 多指标组合 + 人工抽检 + 业务指标最终裁决 |
+| Prompt 不可读/不可维护 | 指令堆满特例、把答案写进示例 | 长度上限、禁止示例泄漏答案、可读性评审 |
+| 编译成本失控 | 候选数 × 样本数 × 轮次的 LLM 账单 | 先算预算再跑；候选数压到两位数 |
+| 不可移植 | 换模型或版本后效果崩 | 把模型与版本当作编译目标的一部分，换了必须重编译重评测 |
+
+停止判据（任一触发）：验证集分数连续 M 轮提升 < ε（如 1%）；与手调基线差异在统计上不显著（口径见 [教程 16-评估与可观测生态/03-在线实验与AB统计]）；编译产物过不了可读性/合规审查；单位成本上升而业务指标不动。**停止不等于回退**——保留手调基线，选"够好且可维护"的那一版。最后别忘了：编译产物同样是 Prompt 文本，必须再过 §6 的前缀稳定性审查（自动生成的 instructions 很容易把动态内容塞到前面）。
+
+
+## 6. Prompt Cache 友好性：前缀稳定性工程
+
+### 6.1 原理与拼接顺序铁律
 
 主流推理服务的 Prompt/KV Cache 按请求前缀做缓存：**两次请求的最长公共前缀段可以复用 KV 计算结果**，命中段按缓存价计费（通常是常规价的零头）且显著降低首 Token 延迟。机制细节与 KV Cache 逐层原理见 [教程 15-架构师进阶/02-Prompt缓存与KVCache]（本节只讲工程侧如何**不破坏**它），业务级语义缓存的兜底方案见 [教程 15-架构师进阶/01-语义缓存实现]。
 
@@ -643,7 +756,7 @@ sequenceDiagram
     LLM->>KV: 稳定段命中，按缓存价计费且首 Token 提速
 ```
 
-### 5.2 用 Spring AI 落实前缀稳定性
+### 6.2 用 Spring AI 落实前缀稳定性
 
 落实为三条工程规则：
 
@@ -668,7 +781,7 @@ public class CacheFriendlyAgentService {
 
     public CacheFriendlyAgentService(ChatClient.Builder chatClientBuilder,
                                      PromptRegistry promptRegistry) {
-        // defaultSystem 固定稳定前缀：四层 System Prompt 在应用生命周期内逐字节不变（§5.2 规则2）
+        // defaultSystem 固定稳定前缀：四层 System Prompt 在应用生命周期内逐字节不变（§6.2 规则2）
         this.chatClient = chatClientBuilder
                 .defaultSystem(promptRegistry.defaultSystemMessage().getText())
                 .build();
@@ -717,23 +830,26 @@ public class CacheFriendlyAgentService {
 - System Prompt 已膨胀到数千 Token，成本与指令遵从度同时恶化，需要分层治理与前缀稳定性改造。
 - 接入了 Prompt/KV Cache 计费的服务商（或自建 vLLM 等推理栈），需要系统性提高缓存命中率。
 - badcase 积压且归因靠猜，需要把"指令冲突/示例误导/约束遗漏/格式漂移"的分类归因变成标准流程。
+- 已有稳定的自动评测与 ≥50-100 条带标注样本，想把"挑示例、改指令"这段搜索工作交给优化器（§5）。
 
 ## 不适用场景
 
 - **探索期原型**：还在验证"这个 Agent 到底该干什么"的阶段，回归集本身都不稳定，先建门禁是过度工程——先用最小人工测试集跑通价值假设。
 - **单发脚本/一次性任务**：不重复执行、无真实流量的 Prompt，版本管理与灰度没有收益。
 - ** Prompt 不是主要失败源的系统**：如果归因显示失败集中在检索质量或模型能力（§4.1 决策链的"转出"分支），优先投入应转向 RAG 与模型选型，而非继续打磨 Prompt。
-- **无法获得缓存计费反馈的封闭环境**：前缀稳定性改造的收益验证依赖服务商返回的缓存命中计量；拿不到该数据的私有化环境，本篇 §5 只能靠延迟指标间接验证。
+- **无法获得缓存计费反馈的封闭环境**：前缀稳定性改造的收益验证依赖服务商返回的缓存命中计量；拿不到该数据的私有化环境，本篇 §6 只能靠延迟指标间接验证。
+- **没有可自动计算 metric 的系统**：声明式优化（§5）的前提是 metric 可计算；只能靠人工主观判断效果的场景，优化器没有正确的"爬坡方向"，先做 §4 的 badcase 归因与人工评估。
 
 ## 总结
 
-Prompt 调优工程的本质，是把"改 Prompt"从手艺变成**受控的工程变更**。五块内容构成一个闭环：
+Prompt 调优工程的本质，是把"改 Prompt"从手艺变成**受控的工程变更**。六块内容构成一个闭环：
 
 1. **分层设计**（§1）给变更划定影响面——四层各自独立演进、独立失效、独立膨胀控制；`@Tool` description 与 System Prompt 的分工边界是"工具语义跟工具走、场景策略跟全局走"。
 2. **示例工程**（§2）管理第二大行为变量——库化、版本化、按 case 类型动态注入、腐化检测，让 few-shot 成为可审计的数据资产。
 3. **版本与门禁**（§3）让每次变更可证明——双版本对照跑分 + "无回归 case"硬闸门 + 灰度切流，把"改坏"拦在合并前与全量前。
 4. **badcase 归因**（§4）给失败 case 分类处方——四类缺陷各自有明确的判定证据与修法，单变量节律保证归因不失效。
-5. **前缀稳定性**（§5）让结构服务于性能——稳定在前易变在后，动态段下沉，命中监控反向探测 Prompt 污染。
+5. **声明式优化**（§5）把"调参"这一段自动化——signature + module + optimizer 在候选空间里搜索，但前提是 metric、标注样本与回归门禁都已就位；Java 侧没有 DSPy 等价库，落地形态是"候选枚举 + 自动评测 + 贪心选择"。
+6. **前缀稳定性**（§6）让结构服务于性能——稳定在前易变在后，动态段下沉，命中监控反向探测 Prompt 污染。
 
 四层的排列顺序同时服务三个目标：指令遵从、变更分级、缓存命中——这正是"架构"一词在 Prompt 工程上的含义：一组互相约束、共同演进的结构决策，而不是一段写得漂亮的文本。
 
@@ -743,7 +859,8 @@ Prompt 调优工程的本质，是把"改 Prompt"从手艺变成**受控的工�
 2. "参数格式、单位、取值范围"与"何时该调用工具"分别写在哪里？为什么作用域不同？（§1.3 分工边界）
 3. 示例与规则矛盾时模型通常跟谁走？三条示例腐化检测机制分别卡住哪种腐化？（§2.1、§2.4）
 4. 回归门禁的两条判定规则是什么？为什么"绝对分达标"还不够，必须有"基线通过的 case 无一转失败"这条硬闸门？（§3.2）
-5. 有人在 System Prompt 开头拼了当前时间戳，除了成本，这个习惯会连带破坏什么？动态内容正确的落点在哪？（§5.1、§5.2）
+5. 有人在 System Prompt 开头拼了当前时间戳，除了成本，这个习惯会连带破坏什么？动态内容正确的落点在哪？（§6.1、§6.2）
+6. 什么条件下才值得从手调切到 DSPy 式声明式优化？如果只有 badcase 集、没有可自动计算的 metric，应该先补哪一环？（§5.2、§5.3）
 
 
-**延伸阅读**：单条 Prompt 写作范式 [教程 01-LLM基础与Prompt工程/03-Prompt设计模式]；模板变量化 [教程 01-LLM基础与Prompt工程/04-Prompt模板管理]；注入防御 [教程 12-Agent安全深度/01-Prompt注入防御]；API 实证基线 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]、[教程 23-SpringAI2-API基准/02-Tool与Observation真实API]；评估生态全景 [教程 16-评估与可观测生态/00-Langfuse与Ragas集成]。
+**延伸阅读**：单条 Prompt 写作范式 [教程 01-LLM基础与Prompt工程/03-Prompt设计模式]；模板变量化 [教程 01-LLM基础与Prompt工程/04-Prompt模板管理]；注入防御 [教程 12-Agent安全深度/01-Prompt注入防御]；API 实证基线 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]、[教程 23-SpringAI2-API基准/02-Tool与Observation真实API]；评估生态全景 [教程 16-评估与可观测生态/00-Langfuse与Ragas集成]；DSPy 官方文档 [dspy.ai](https://dspy.ai/) 与源码 [stanfordnlp/dspy](https://github.com/stanfordnlp/dspy)。

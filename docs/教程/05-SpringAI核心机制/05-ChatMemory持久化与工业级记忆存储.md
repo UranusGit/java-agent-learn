@@ -1,6 +1,6 @@
 # ChatMemory 持久化与工业级记忆存储
 
-> **定位**：讲透 Spring AI 2.0 会话记忆的**持久化落库与治理**全量工程样例。核心事实先行：本地锁定的 2.0.0 中，官方仅提供 `InMemoryChatMemoryRepository` 一个自动装配实现（javap 实证 spring-ai-model-2.0.0.jar 中 chat.memory 包只有四个类型），官网文档里的 Jdbc/Redis/Cassandra 等仓库模块——官方 2.0.0 BOM 实际已收录这些模块（`spring-ai-model-chat-memory-repository-{jdbc,redis,mongodb,neo4j,cassandra}` + 对应 autoconfigure/starter，BOM pom 逐条实证），但本地未下载这些 jar、类签名未按铁律 0 实证，本篇**不依赖未实证 API**，主线保持自研 `ChatMemoryRepository` 落库（采用官方模块前先 `mvn dependency:get` 拉包 javap 核对再替换）：PG 全量真相表设计、Message→Map 序列化与按 MessageType builder 重建的 round-trip 范式（体系铁律：`Message` 直接 JSON 序列化读回必炸）、Redis 热窗口两级方案（写穿透 + 降级读）、窗口压缩/TTL 归档/多租户隔离、以及会话审计、GDPR 删除权、记忆成本计量三个企业级治理样例。读完这一篇，你能把 demo 级的内存记忆升级为可审计、可合规、可恢复的工业级记忆存储。
+> **定位**：讲透 Spring AI 2.0 会话记忆的**持久化落库与治理**全量工程样例。核心事实先行：本地锁定的 2.0.0 中，官方仅提供 `InMemoryChatMemoryRepository` 一个自动装配实现（javap 实证 spring-ai-model-2.0.0.jar 中 chat.memory 包只有四个类型），官网文档里的 Jdbc/Redis/Cassandra 等仓库模块——官方 2.0.0 BOM 实际已收录这些模块（`spring-ai-model-chat-memory-repository-{jdbc,redis,mongodb,neo4j,cassandra}` + 对应 autoconfigure/starter，BOM pom 逐条实证），但本地未下载这些 jar、类签名未按铁律 0 实证，本篇**不依赖未实证 API**，主线保持自研 `ChatMemoryRepository` 落库（采用官方模块前先 `mvn dependency:get` 拉包 javap 核对再替换）：PG 全量真相表设计、Message→Map 序列化与按 MessageType builder 重建的 round-trip 范式（体系铁律：`Message` 直接 JSON 序列化读回必炸）、Redis 热窗口两级方案（写穿透 + 降级读）、窗口压缩/TTL 归档/多租户隔离、以及会话审计、GDPR 删除权、记忆成本计量三个企业级治理样例。读完这一篇，你能把 demo 级的内存记忆升级为可审计、可合规、可恢复的工业级记忆存储。§2.3 另补齐「记忆 Advisor 三形态」——Message 回灌 / VectorStore 语义召回 / Prompt 渲染的机制、八维判据与混用陷阱，回答"同一份记忆该以什么形态进 prompt"。
 >
 > **读者画像**：已会挂 `MessageChatMemoryAdvisor` 的中高级 Java 开发者；正在把 Agent 会话记忆从内存搬到 PG/Redis 的工程师；需要满足审计与 GDPR 合规的架构师。
 >
@@ -70,6 +70,119 @@ chatMemory(repo)        -> MessageWindowChatMemory.builder()
 
 关键推论：`ChatMemory` 门面每轮交互后调用 `saveAll(conversationId, 窗口内全部消息)`——**入参就是当前窗口快照**。这就是 §4.4 仓库实现采用"先删后插全量快照"的契约依据；你的仓库只需要忠实反映入参，窗口逻辑完全不必操心。
 
+
+### 2.3 记忆 Advisor 三形态：消息回灌、语义召回、Prompt 渲染
+
+> **实证前置（2.0.0）**：本地全部 Spring AI 2.0.0 jar 全量检索，内置的"记忆注入型" Advisor 只有两个——`MessageChatMemoryAdvisor`（`spring-ai-client-chat`）与 `VectorStoreChatMemoryAdvisor`（`spring-ai-vector-store-advisor`）。旧版教程里的 `PromptChatMemoryAdvisor` 在本地 2.0.0 已无此类（全仓 jar 零命中），所以第三种形态按**自研 Advisor** 讲，不写任何未实证签名。三者共享同一契约：`BaseChatMemoryAdvisor`（`before`/`after` + 默认 `getConversationId(Map)` 从 `ChatMemory.CONVERSATION_ID` 取值）。
+
+同一份记忆，三种进 prompt 的方式，工程后果完全不同。
+
+#### 2.3.1 MessageChatMemoryAdvisor：消息列表原样回灌
+
+| 项 | 2.0.0 实证 |
+|----|-----------|
+| 类型 | `org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor`（final，实现 `BaseChatMemoryAdvisor`） |
+| 构造入口 | `static builder(ChatMemory)`；Builder 只有三招：`order(int)` / `scheduler(Scheduler)` / `build()` |
+| 默认 Order | `Advisor.DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER = -2147483448`（= `HIGHEST_PRECEDENCE + 200`） |
+| 默认调度器 | `BaseAdvisor.DEFAULT_SCHEDULER = Schedulers.boundedElastic()` |
+
+执行链（sources jar `MessageChatMemoryAdvisor.java` L74-106、L137-147 实证）：
+
+1. `before`：`chatMemory.get(conversationId)` 取窗口 → 若这段记忆尚未完整出现在 prompt 消息列表里（`isMemoryAlreadyInPrompt` 做连续子序列比对，L109）就整段插到 prompt 消息之前 → 把第一条 `SystemMessage` 提到最前 → **把本轮最后一条 User/ToolResponse 消息写入记忆**（L103，注意是"模型调用前"就写）；
+2. `after`：把响应里每个 `Generation.output`（AssistantMessage）写回记忆；
+3. `adviseStream`：`publishOn(scheduler)` 后在聚合出的完整响应上执行 `after`（L151-165）。
+
+两条容易忽略的语义：**① 写发生在模型调用前**——模型抛异常时用户这半轮已经落库，窗口里会出现"有问无答"的半轮；**② 去重只认消息列表**——它只能把记忆列表与 prompt 消息列表做子序列比对，看不见 system prompt 里的文本（§2.3.5 混用陷阱的根因）。
+
+#### 2.3.2 VectorStoreChatMemoryAdvisor：语义召回 + 模板渲染进 system prompt
+
+| 项 | 2.0.0 实证（字节码） |
+|----|---------------------|
+| 类型 | `org.springframework.ai.chat.client.advisor.vectorstore.VectorStoreChatMemoryAdvisor`（final，实现 `BaseChatMemoryAdvisor`，在 `spring-ai-vector-store-advisor`） |
+| 构造入口 | `static builder(VectorStore)`；Builder：`systemPromptTemplate(PromptTemplate)` / `defaultTopK(int)` / `scheduler(Scheduler)` / `order(int)` / `build()` |
+| 默认 topK | `20`（Builder 构造器 `bipush 20`）；每次请求可用上下文键覆盖：`VectorStoreChatMemoryAdvisor.TOP_K = "chat_memory_vector_store_top_k"` |
+| 文档元数据 | 每条消息写成 `Document`，metadata 固定两键 `conversationId` / `messageType`；正文包裹为 `<memory-entry type="...">...</memory-entry>` |
+| 默认模板 | `{instructions}` + LONG_TERM_MEMORY 说明段 + `{long_term_memory}`（字符串常量取自字节码常量池） |
+
+依赖：`org.springframework.ai:spring-ai-vector-store-advisor`（BOM 2.0.0 已收录；本仓 pom 未声明，使用前需自行添加，版本交给 BOM 管理）。
+
+执行链（`javap -c` 实证）：`before` 以本轮用户文本为 query、以 `conversationId == 当前会话` 为过滤条件做 `similaritySearch`（topK 默认 20）→ 命中文档正文用换行拼成 `long_term_memory` → 模板渲染（`{instructions}` 注入原 system 文本）→ `prompt.augmentSystemMessage(渲染结果)` **替换** system 文本 → 把用户消息写成文档；`after` 把响应消息同样写成文档。
+
+关键语义：**它不读 `ChatMemory`、也不经过 `ChatMemoryRepository`**——存储是向量库，检索是语义相似度，与 §4/§5 的两级存储是两套独立存储。`Prompt.augmentSystemMessage(String)` 是"替换 system 文本"语义（`Prompt.java` L255-257），所以自定义模板必须保留 `{instructions}`——漏掉它等于人格与安全指令被静默抹掉。`similaritySearch`/`write` 是同步 List API；`adviseStream` 会把 `before` 挪到 `boundedElastic`，但 `call()` 走的 `BaseAdvisor.adviseCall` 默认实现是**同步直调**（无调度包装），WebFlux 上用 `call()` 时要确认调用线程。
+
+#### 2.3.3 第三种形态：Prompt 渲染（2.0 无现成类，自研）
+
+适用语义：不希望历史以"消息"身份混进对话（避免模型把历史当成可继续的角色发言），而是把窗口记忆渲染成一段背景文本塞进 system prompt。类骨架与 §2.3.1 官方实现同构（`implements BaseChatMemoryAdvisor`，构造注入 `chatMemory`/`order`/`scheduler`），核心只有 `before`：
+
+```java
+// Spring AI 2.0.0 — 自研·概念代码（2.0.0 无官方同名类）：窗口记忆渲染进 system prompt
+@Override
+public ChatClientRequest before(ChatClientRequest request, AdvisorChain chain) {
+    String id = getConversationId(request.context());          // 默认方法：取 CONVERSATION_ID
+    List<Message> memory = this.chatMemory.get(id);
+    ChatClientRequest out = request;
+    if (!memory.isEmpty()) {
+        String transcript = memory.stream().map(m -> m.getMessageType() + ": " + m.getText())
+                .collect(Collectors.joining("\n"));
+        // augmentSystemMessage 是"替换"语义：原 system 文本必须拼回去，否则人格/安全指令丢失
+        out = request.mutate().prompt(request.prompt().augmentSystemMessage(old ->
+                old.mutate().text(old.getText() + "\n\n[历史对话·仅作背景]\n" + transcript).build())).build();
+    }
+    this.chatMemory.add(id, out.prompt().getLastUserOrToolResponseMessage());  // 与官方同序：调用前写
+    return out;
+}
+// after 同 §2.3.1：把 response.chatResponse().getResults() 的 output 写回 chatMemory
+```
+
+`ChatClientRequest.mutate()`、`Prompt.augmentSystemMessage(Function)`、`SystemMessage.mutate()`、`ChatClientResponse.context()` 均已 javap 实证。生产版还要加 `maxChars` 截断、PII 脱敏与 token 预算——这里只示形态。
+
+#### 2.3.4 三形态对照：八个维度的判据
+
+| 维度 | Message 回灌 | VectorStore 召回 | Prompt 渲染（自研） |
+|------|--------------|------------------|---------------------|
+| 注入位置 | prompt 消息列表（system 之后） | system prompt 的 LONG_TERM_MEMORY 段 | system prompt 文本段 |
+| 记忆保真度 | **高**：原文逐字、严格时序 | 中低：只召回语义相近片段，时序不可靠 | 中：取决于渲染策略（全量高、摘要低） |
+| token 预算可控性 | **强**：`maxMessages` 硬上限 | 弱：`topK` 只控条数，单条长度不受控 | 中：按字符/条数自行截断 |
+| 延迟 | 低：一次窗口读 + 两次写 | 高：每轮 embedding + 向量检索 + 同步写 | 低：一次读 + 字符串拼接 |
+| 成本 | 低：窗口 token 线性 | 高：embedding + 向量库 + 全量重复写入 | 低（无 embedding） |
+| 多租户隔离 | 靠 `conversationId` 作为 `ChatMemory` 键 | 靠检索过滤 `conversationId`（依赖元数据写对） | 同 Message |
+| 适用场景 | 指代消解、单号/金额复述、审计回放 | 长会话、跨会话偏好、知识型记忆 | 强人格/策略约束、记忆与 system 同层 |
+| 失效形态 | 窗口淘汰丢老事实；失败留半轮 | 语义不相似召不回（"那它呢"）；向量库故障阻断主链；写入膨胀 | 截断丢信息；拼错 system 覆盖原指令 |
+
+选型决策（先问"保真"再问"规模"）：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    Q1{"要逐字复述<br/>单号/金额/承诺？"} -->|"是"| M["Message 回灌"]
+    Q1 -->|"否"| Q2{"事实跨天且窗口<br/>装不下？"}
+    Q2 -->|"否"| M2["Message + 小窗口<br/>延迟最低"]
+    Q2 -->|"是"| Q3{"追问与历史<br/>语义相关？"}
+    Q3 -->|"是"| V["VectorStore 召回"]
+    Q3 -->|"否"| P["Prompt 渲染"]
+    M --> R["底层接 ChatMemoryRepository<br/>PG 全量真相（§4）"]
+    V --> R
+    P --> R
+```
+
+#### 2.3.5 混用陷阱与装配形态
+
+1. **Message + VectorStore 双挂 = 双重注入**：同一条用户消息既作为 message 回灌、又被写进向量库并召回进 system prompt。`MessageChatMemoryAdvisor` 的去重只在消息列表里找子序列，看不见 system 文本——拦不住。症状：token 约翻倍、模型重复确认同一事实、两条"事实"措辞不一致时自相矛盾。
+2. **两个 Message Advisor / 两个 ChatMemory 实例**：去重要求记忆列表是 prompt 的**连续子序列**（L109-135），窗口大小或裁剪策略不同就不成立 → 双份消息；且两边 `after` 都写 → 存储双写。
+3. **默认 order 相同**：两个内置 Advisor 默认 order 都是 `-2147483448`。`DefaultAroundAdvisorChain` 用 `OrderComparator.sort`（稳定排序），同 order 时按注册顺序，而注册顺序随 `defaultAdvisors(...)` 参数顺序变化——混用必须显式 `order(...)`。
+4. **与自研 Pg/Redis Repository 的正确组合**：`VectorStoreChatMemoryAdvisor` 完全不经过 `ChatMemoryRepository`——"两级存储（§5）"与"语义记忆"是两套存储。正确形态是**在 Client 粒度分工**，不在同一条链上叠加：
+
+```java
+// 形态 A：审计/精确复述客户端——短期窗口走自研两级门面（§5.4），只挂 Message
+ChatClient shortTermClient = builder.defaultAdvisors(
+        MessageChatMemoryAdvisor.builder(twoTierChatMemory).order(100).build()).build();
+
+// 形态 B：长期语义客户端——只挂 VectorStore，记忆不落 PG 真相表（另配向量库审计）
+ChatClient longTermClient = builder.defaultAdvisors(
+        VectorStoreChatMemoryAdvisor.builder(vectorStore).order(100).defaultTopK(5).build()).build();
+```
+
+一句话判据：**同一条 Client 链上只放一种记忆注入 Advisor**；需要两种记忆，就做成两个 Client，或自研一个"先判别再二选一"的编排 Advisor。Advisor 洋葱模型/Order 设计/自定义范式见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §3/§5]；三类记忆组件的全量签名见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]；长会话的语义记忆与演化策略见 [教程 15-架构师进阶/13-高级记忆架构]。
 
 ## 3. 铁律案例：为什么 Message 直接 JSON 序列化必炸
 
@@ -1111,4 +1224,5 @@ public class MemoryCostMeter {
 3. `ChatMemoryRepository` 有哪四个方法？为什么说它是"自研落库的唯一实现缝"？（§2——四方法全阻塞签名；自动配置 `@ConditionalOnMissingBean` 让位，自研 Bean 一注册即替换）
 4. `saveAll` 为什么必须是"全量快照（或等价 diff）"而不能增量 append？（§2.2/§9——窗口淘汰后入参里已没有出窗消息，append 会残留、读回≠窗口视图）
 5. GDPR 删除为什么先清热层再删真相层？Redis 的 TTL 过期为什么不算删除？（§8.2——反序会出"热层残影回写"脏读窗口；TTL 过期只是回源信号，数据还在真相层）
+6. 三种记忆 Advisor 形态分别把记忆注入哪里？为什么"同一条 Client 链上只放一种记忆注入 Advisor"？（§2.3——Message 消息列表 / VectorStore system prompt / Prompt 渲染 system 文本；双挂会双重注入，Message 的去重看不见 system 文本）
 
