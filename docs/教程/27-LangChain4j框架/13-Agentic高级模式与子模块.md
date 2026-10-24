@@ -1,6 +1,6 @@
 # Agentic 高级模式与子模块
 
-> **定位**：本篇下到 agentic 模块的机制层与生态层——`Planner` SPI 为什么能把确定性与自主性统一、HITL 的两种挂起语义、每步 checkpoint 的可恢复机制、跨 agent 的 Saga 补偿、可观测三件套，以及 a2a / mcp / patterns 三个子模块的能力边界。读者画像：已掌握 12 篇编排用法的架构师。前置阅读：[教程 27-LangChain4j框架/12-Agentic工作流编排]。所有签名以本地 `langchain4j-agentic(-a2a/-mcp/-patterns):1.22.0-beta32` jar javap 与源码实证为准。
+> **定位**：本篇下到 agentic 模块的机制层与生态层——`Planner` SPI 为什么能把确定性与自主性统一、HITL 的两种挂起语义、每步 checkpoint 的可恢复机制、跨 agent 的 Saga 补偿、可观测三件套，以及 a2a / mcp / patterns 三个子模块的能力边界；并把上下文隔离、checkpoint 写入量与各模式的模型调用上限算成可校准的账。读者画像：已掌握 12 篇编排用法的架构师。前置阅读：[教程 27-LangChain4j框架/12-Agentic工作流编排]。所有签名以本地 `langchain4j-agentic(-a2a/-mcp/-patterns):1.22.0-beta32` jar javap 与源码实证为准。
 
 ## 1. 地图：一个接口统一三个世界
 
@@ -29,8 +29,8 @@ flowchart LR
 | `init(InitPlanningContext)` | 空实现 | 每次调用新实例，注入 scope 与子代理清单 |
 | `firstAction(ctx)` | 转发 nextAction | 起始步 |
 | `call(agents...)` / `noOp()` / `done([result])` / `suspend()` | Action 工厂 | 四态动作（12 篇 §6） |
-| `terminated()` | **false** | 流式传播闸门（本篇 §4 红线） |
-| `executionState() / restoreExecutionState(Map)` | 空 Map | 可恢复契约（本篇 §3） |
+| `terminated()` | **false** | 流式传播闸门（本篇 §9 坑位 3） |
+| `executionState() / restoreExecutionState(Map)` | 空 Map | 可恢复契约（本篇 §4） |
 | `topology()` | `SEQUENCE` | 报告用拓扑声明（`AgenticSystemTopology` 八值：SEQUENCE/PARALLEL/LOOP/ROUTER/STAR/…） |
 | `as(Class, AgentInstance)` | — | 向 planner 专属视图转型（Loop/Conditional 用） |
 
@@ -60,6 +60,20 @@ public class ScoreGatePlanner implements Planner {
 ```
 
 这个骨架演示了全部要点：决策读 scope、返回 Action、实例字段当游标（**每次调用全新实例**，所以字段安全）。要参与可恢复就把游标写进 `executionState()` 并在 `restoreExecutionState` 读回——Loop/Sequential/Supervisor 等内置 Planner 都实现了这对方法。
+
+### 2.1 上下文隔离：共享、摘要、独立三档
+
+多 agent 最容易出的问题不是调度，是**上下文串味**：所有 agent 把同一份 scope 和全部历史当上下文，既贵又容易互相污染。LangChain4j 给了三档隔离，按"谁能看见什么"选：
+
+| 档位 | 机制（javap 实证） | 谁看见什么 | token 成本 | 典型场景 |
+|---|---|---|---|---|
+| 共享 scope | 同一根调用下所有子 agent 绑定同一个 `AgenticScope` | 所有 agent 的输入/输出都可被后续 agent 读取 | **只有显式注入提示词的部分计费**；scope 本身不自动进 prompt | 流水线中后步依赖前步结果 |
+| 摘要上下文 | `@Agent(summarizedContext="a,b")` / `AgentBuilder.summarizedContext(String...)` | 只把指定 agent 的输出摘要进上下文 | 比全量历史低一个量级 | 长链路、只关心上文结论 |
+| 独立 scope | 不同 `memoryId` 或不同根调用 | 各自一份 scope，互不可见 | 各自付各自的输入 | 租户隔离、并行子任务 |
+
+还有一个常被忽略的中间形态：`AgentBuilder.context(Function<AgenticScope,String>)`——**每步现算一段上下文**，而不是把整个 scope 倒给模型。它和 `systemMessageProvider` 同属"运行时按状态生成提示词"的思路，适合"只摘当前任务需要的三个变量"这种精细控制。
+
+三条边界：① **隔离的是 prompt 上下文，不是 Java 对象**——同一 scope 里的 agent 仍能 `readState` 任意键，想真正隔离就换 memoryId/换根调用；② 跨进程 A2A 子 agent **拿不到 Java scope**，上下文只能通过 `inputKeys` 显式传参、输出按 `outputKey` 回写（§7）；③ 摘要不是免费的——`Context.createSummarizer(ChatModel)` 要求传入 ChatModel（javap 实证，模型摘要），框架用 `CachedSummarizer` 缓存结果，但首次/失效后的摘要仍是一次 LLM 调用，链路越长越要把摘要成本算进预算。
 
 ## 3. HITL：两种挂起语义与链式恢复
 
@@ -100,6 +114,25 @@ sequenceDiagram
 
 序列化侧有一条与本仓库血泪教训同构的防线（CLAUDE.md"多态对象不可直接 JSON 序列化"+"读写两端都验证"）：**JSON 反序列化走白名单**——默认只放行框架自身的几个类型；业务自定义状态类必须先 `AgenticScopeSerializer.allowDeserializationType(Class)` 或 `allowDeserializationPackagePrefix(String)` 登记。**白名单是运行期炸弹：写时无校验、读时才炸**（第二次加载才暴露）——部署前用真实 scope 数据做一次 round-trip 验证。
 
+### 4.1 checkpoint 的写入账与恢复目标
+
+可恢复不是免费的，先算清"每一步写多少"：
+
+```text
+每会话持久化字节 ≈ 步数 × 单次快照字节（全量快照语义）
+```
+
+举例：20 步任务、每步 scope 序列化 30 KB，则单会话约 **600 KB**；1 万个活跃会话就是 **6 GB**，还不含 planner state。这不是说别用持久化，而是说**存储必须带 TTL 与压缩**，且要按"任务完成后立刻 delete"清理——`AgenticScopeStore` 只给了 `save/load/delete/getAllKeys` 四个方法（javap），**没有任何内置实现**（jar tf 无实现类），生命周期完全由你负责。
+
+两个可恢复指标可以直接写进架构文档：
+
+| 指标 | 定义 | 由什么决定 |
+|---|---|---|
+| RPO（丢多少） | 最近一次成功 checkpoint 之后的工作 | checkpoint 频率（每步 vs 每 agent） |
+| RTO（多久恢复） | 读回 scope + 重放未完成 agent 的时间 | scope 大小 + 未完成 agent 的模型调用时长 |
+
+并行块是这套机制的高光场景：崩溃后 `__completedAgents` 清单让恢复只补**未完成的 agent**，已完成的并行分支不重跑——这直接决定了"扇出 10 路、挂 1 路"时恢复成本是 1/10 而不是全量。反过来，**顺序块没有这个红利**：靠前的 agent 重跑与否取决于它是否已进完成清单，设计长链路时要把"贵且幂等"的步骤尽量前置，或拆成可标记完成的独立 agent。
+
 ## 5. 错误处理与跨 agent Saga 补偿
 
 工作流层的错误钩子：`errorHandler(Function<ErrorContext, ErrorRecoveryResult>)`（builder 或 `@ErrorHandler` static 方法，存在 scope 里）。`ErrorRecoveryResult` 三工厂：`throwException()`（默认，往上抛）/ `retry()`（可在 handler 里先 `writeState` 补参再重试）/ `result(Object)`（吞错给兜底值）。`ErrorContext` 带 agentName + scope + 异常，`MissingArgumentException.argumentName()` 可精确定位缺哪个参。
@@ -113,6 +146,21 @@ sequenceDiagram
 - **`HtmlReportGenerator`**：`generateTopology`（只画拓扑）/ `generateReport`（拓扑+执行）/ `generateExecution`（只画执行），写文件或返回 String 两态——排障与评审的好道具。
 
 观测层的定位要说清：agentic 层是**应用级回调**（Listener/Monitor），没有 Micrometer/OTel 桥接（对照 Spring AI 的 Observation 体系与 14 篇的指标模块）——生产监控建议"底层 ChatModelListener + Micrometer 指标（稳定档）打底，AgentListener 做业务语义增强"。
+
+### 6.1 AgentMonitor 的 token 口径：节点账不是整树账
+
+`AgentMonitor` 的每个节点是 `observability.AgentInvocation`，字段面（javap）：`startTime/finishTime/duration`、`tokenUsage()/totalTokenCount()`、`iterationIndex()`、`nestedInvocations()`、`toolExecutions()`、`inputs()/output()`。两个行为决定了怎么正确记账：
+
+1. **`tokenUsage()` 只返回本节点**——字节码显示它直接取 `this.agentResponse.chatResponse().tokenUsage()`，**不递归聚合子节点**；所以"整棵树的 token"必须自己遍历 `nestedInvocations()` 求和。
+2. **节点未完成时读取会抛异常**——`tokenUsage()` 先检查 `done()`，未完成抛 `IllegalStateException("Agent call is not finished yet")`；做实时面板时要用 `done()` 守卫，不能对进行中的节点直接取数。
+
+记账公式：
+
+```text
+会话总 token = Σ(根节点 + 所有 nestedInvocations 节点) 的 tokenUsage
+```
+
+最容易犯的错是"根节点 + 子节点混加"：若某层实现将来做了父节点汇总，这个公式就会翻倍——所以**先跑一个两层 agent 的最小样例，打印根节点与子节点的 token 数核对一次**，再固化仪表盘口径。另外 `setMaxRetainedSessions(int)` 默认只留 100 个会话（0 = 只回调不保存），内存开销 ≈ 会话数 × 树节点数 × 节点对象；它是排障工具，不是长期指标存储，长期账本仍应写进你的 listener/指标系统。
 
 ## 7. 三个子模块：a2a、mcp、patterns
 
@@ -142,6 +190,24 @@ flowchart LR
 | BDI 信念-愿望-意图 | 愿望优先级驱动：满意度→再审议、高优可达→抢占 | `Desire` 列表 + maxInvocations |
 | DecisionRouter | 用 02 篇决策模型路由：无阈值取最可能者；有阈值并行激活达标者 | `DecisionModel` + threshold |
 
+### 7.1 子模块与模式的调用账
+
+选子模块/模式前先问"它一次任务要发多少次模型调用"——这张表把上限按 jar 实证的默认值列出来（`C` = 单次子 agent 模型调用成本）：
+
+| 对象 | 模型调用上限 | 关键默认/约束（javap） | 成本直觉 |
+|---|---|---|---|
+| A2A 远程 agent | 远端 agent 自身的调用（本地不付模型钱） | 多轮续聊靠 contextId；无本地并发上限 | 成本在远端 + 网络 RTT；跨区延迟是主项 |
+| `McpAgent` | **0**（工具直执行） | 单个工具包成非 AI agent | 只付工具延迟；适合把 MCP 工具当确定性步骤 |
+| Voting | `k`（k 个投票 agent）+ 本地聚合 | `VotingStrategy`：majority/average/highest | 线性于投票人数，聚合不花模型钱 |
+| Debate | `≈ maxRounds × n`（n-1 辩手 + 1 裁判） | **默认 maxRounds=3、默认收敛 `unanimous()`、agent 数 <3 直接 `IllegalArgumentException`** | 最贵模式；n=3、3 轮约 9 次调用 |
+| Blackboard | 激活次数（每步一个 agent） | `ConflictResolutionStrategy` 默认声明序 | 串行写，无并行加速；成本=激活数 |
+| GOAP | 路径长度 × 每 agent 调用 | 规划本身是本地图搜索 | 规划零模型钱，执行按路径 |
+| P2P | 变量驱动的重触发次数 | 退出谓词决定终止 | 触发逻辑写不好会反复重跑 |
+| BDI | `maxInvocations` 封顶 | `Desire` 优先级 | 用上限兜底，防愿望循环 |
+| DecisionRouter | 1 次决策 + 命中分支 | `DecisionModel` + threshold | 路由本身一次调用；阈值低会多分支并行 |
+
+**判据一句话**：确定性优先选 GOAP/Blackboard/DecisionRouter（规划成本低），需要仲裁质量选 Voting/Debate（调用数换可靠性），跨进程协作选 A2A（本地零模型成本、网络与远端成本换隔离）。Debate 的 `unanimous()` 默认收敛意味着"全员同意才停"，最坏会跑满 3 轮——把它当"质量保险"，不要当默认评审器。
+
 ## 8. 三方对照与成熟度定位
 
 把 agentic 放进你已有的三方参照系（对照 00 篇）：
@@ -155,6 +221,11 @@ flowchart LR
 | 持久化恢复 | 状态+计划双 checkpoint | 仅消息持久化 | AgentState 快照级 |
 | 生产管控 | 无（权限/沙箱/配额自建） | 生态自建 | Harness 层全内置 |
 | 成熟度 | **experimental**（文档已漂移） | 稳定（但无编排层） | GA（2.0.3，生产验证） |
+| 核心构件直接编译依赖数（本机 POM 实测） | agentic **1**（仅主模块；主模块另 7） | spring-ai-model **11** | agentscope-core **19** |
+| 核心 jar 类数量级（本机 jar 实测） | agentic **199** 类（主模块 224 / core 623） | spring-ai-model **359** 类 | agentscope-core **441** 类 |
+| 升级节奏 | beta 线随主仓月更，破坏性变更无承诺 | 稳定线月更 | 2.0.x 语义化版本 |
+
+后三行只用于判断"依赖面与学习面"，不代表能力高低——类少不等于能力弱（agentic 把大量能力留给编排层之外的生态），类多也不等于好用。它们的真实用途是估算：**团队要读多少代码、升级时要回归多大面**。
 
 架构师定位判据：**学机制，agentic 的 Planner/Scope/补偿/HITL 是最好的思想参照系；上生产，要么锁版本+门面层+灰度（接受 beta 风险换轻依赖），要么对照 AgentScope 的 Harness 层补管控**。三者的编排思想互为镜像——学完本篇你已有能力做这个选型（15 篇收官给完整决策树）。
 
@@ -171,7 +242,9 @@ flowchart LR
 3. **流式传播隐性规则**：`terminated()` 默认 false——**Loop/Parallel/Supervisor 的 Planner 不覆写它，这三种系统永不透传 TokenStream**；想要端到端流式只能把流式 agent 放 sequence 末位（或自写 Planner 覆写 `terminated()=true`）；
 4. **A2A 异常双形态**：standalone 抛异常、系统内返回挂起结果——统一封装；
 5. **REGISTERED scope 无 TTL**：常驻内存只有显式 evict——生命周期钩子必备；
-6. **监听器签名漂移**：以 jar javap 为准（§6），不照文档抄。
+6. **监听器签名漂移**：以 jar javap 为准（§6），不照文档抄；
+7. **token 账只算根节点**：`totalTokenCount()` 只含本节点（§6.1），整树要遍历 `nestedInvocations` 求和，否则少算子 agent 成本；
+8. **Debate 的隐藏门槛**：辩手少于 3 个直接 `IllegalArgumentException`，默认收敛是 `unanimous()`、默认 3 轮——当"质量保险"用，别当默认评审器（§7.1）。
 
 ## 10. 规格参考：本篇用到的全部 API
 
@@ -188,6 +261,9 @@ flowchart LR
 | `ErrorRecoveryResult` | `throwException() / retry() / result(Object)` |
 | `AgentListener`（jar 实名） | 9 方法含 `before/AfterAgentToolExecution`；`inheritedBySubagents()` |
 | `AgentMonitor / HtmlReportGenerator` | `setMaxRetainedSessions(默认 100)`；`generateTopology/Report/Execution` |
+| `observability.AgentInvocation` | `duration()` / `tokenUsage()`（**仅本节点**，未完成抛 `IllegalStateException`）/ `totalTokenCount()` / `iterationIndex()` / `nestedInvocations()` / `toolExecutions()` |
+| `AgentBuilder.context(Function<AgenticScope,String>)` / `summarizedContext(String...)` | 每步现算上下文 / 只摘要指定 agent 输出（§2.1） |
+| Debate 默认值 | `maxRounds=3`、`ConvergenceStrategy.unanimous()`、辩手数 <3 抛 `IllegalArgumentException` |
 | `a2aBuilder(url[,tenant][,Class])` | `inputKeys/outputKey/async/listener/clientCustomizer/streamingClientListener/tenant` |
 | `McpAgent.builder(client[,Class])` | `toolName/inputKeys/outputKey/async/listener` |
 | patterns 七 Planner | 见 §7 表 |
@@ -205,9 +281,12 @@ flowchart LR
 5. 哪三种工作流永不透传流式？机制根因是什么？
 6. agentic-mcp 的"MCP 工具当 agent"与 11 篇的"McpToolProvider"分工差异是什么？
 7. 三方框架的编排成熟度你怎么排序？什么条件下值得吃 beta 风险？
+8. 上下文隔离三档各隔离了什么、没隔离什么？摘要上下文为什么不是免费的？
+9. checkpoint 的写入量怎么估？为什么并行块的恢复成本是"未完成分支"而不是全量？
+10. `AgentMonitor` 的 token 为什么不能只读根节点？怎么避免父子重复计数？
 
 下一钩子：框架的每个环节都该留下痕迹——下一篇讲可观测、守卫与测试：`ChatModelListener` 四层观测、gen_ai 指标、Guardrails 双向闸门，以及 langchain4j-test 的真实形态。
 
 ---
 
-**变更史**：2026-10-15 初版（实证基线 = 本地仓库 langchain4j-agentic 及三子模块 1.22.0-beta32 jar javap + 源码通读；AgentListener 签名漂移、GOAP 归属 patterns 子模块、 terminated() 默认 false 三处为源码级结论）。
+**变更史**：2026-10-15 初版（实证基线 = 本地仓库 langchain4j-agentic 及三子模块 1.22.0-beta32 jar javap + 源码通读；AgentListener 签名漂移、GOAP 归属 patterns 子模块、 terminated() 默认 false 三处为源码级结论）；2026-10-24 深化（补上下文隔离三档、checkpoint 写入/恢复指标、AgentMonitor 节点级 token 口径、子模块调用账与 Debate 默认值；三方矩阵新增依赖数/类数/节奏三行，均为本机 POM 与 jar 实测；修正本篇两处节号引用）。

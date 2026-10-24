@@ -14,7 +14,7 @@
 | `tasksContext` | `TaskContextState` | 任务清单（12 篇 Plan Mode / TaskReminder 的数据源） |
 | `planModeContext` | `PlanModeContextState` | 计划模式状态 |
 | `permissionContext` | `PermissionContextState` | 权限规则快照（06 篇"策略随会话持久化"） |
-| `summary` / `replyId` / `curIter` | `String` / `String` / `int` | 压缩摘要、回复关联、迭代游标 |
+| `summary` / `replyId` / `curIter` | `String` / `String` / `int` | 压缩摘要、回复关联、迭代字段（`curIter` 会被序列化，但主 Agent 从不写它——见 §6.1） |
 
 **设计取舍**：快照式的好处是**崩溃恢复零重放**（读一个对象即完整状态——游戏存档不用重打一遍关）、写入路径单一（整存整取）；代价是**写放大**（写放大白话：只想记一句话，却要把整本日记重抄一遍——长会话每轮全量序列化，`context` 越大 JSON 越大）——09 篇压缩配置间接降 Redis 容量的原理就在这：`context` 是快照体积的大头。
 
@@ -171,7 +171,108 @@ sequenceDiagram
 
 **v1 会话升级后权限上下文静默落回默认模式**——如果 v1 时代你依赖某个特权配置跑批，升级后它会变成 `DEFAULT` 模式，行为收紧而非报错。`loadOrCreateAgentStateForSlot`（20 篇 §2.2）支持传入 `permCtx` 参数正是为了显式补上。迁移 checklist 加一条：**v1 → 2.0 升级后逐会话核对权限模式，别信"能跑就是对的"**。
 
-## 6. 转译到 Spring AI / Java 生态
+## 6. 序列化边界与恢复一致性（补充深水）
+
+§1-§5 讲了"存什么、怎么仲裁"，这一节讲**落盘的那一刻到底发生了什么**：JSON 里有哪些字段、缺字段会怎样、原子写保证到哪一层、哪些字段其实没人维护。多副本迁移、版本升级、事后翻盘排查，全部绕不开这四条边界。
+
+### 6.1 磁盘字段全集：11 个持久化字段 + 1 个 transient
+
+`AgentState` 的 `@JsonPropertyOrder`（L46-57）就是磁盘契约的字段清单，逐字段的持久化语义如下：
+
+| JSON 键 | 类型 | 持久化 | 恢复后的语义 |
+|---|---|---|---|
+| `session_id` | String | 是 | 槽位身份之一；缺失时**重新随机生成**（L82） |
+| `user_id` | String | 是（可 null） | null = 匿名租户 |
+| `summary` | String | 是 | 压缩摘要；缺失回落 `""` |
+| `context` | List<Msg> | 是 | 对话历史；缺失回落空列表 |
+| `reply_id` | String | 是 | 回复关联 id；缺失时**重新随机生成**（L86） |
+| `cur_iter` | int | 是 | **主 Agent 从不写它**（见下） |
+| `shutdown_interrupted` | boolean | 是 | 停机中断的一次性脏标记（见下） |
+| `permission_context` | 对象 | 是 | 权限规则/模式；缺失回落默认模式 |
+| `tool_context` | 对象 | 是 | 工具组激活状态 |
+| `tasks_context` | 对象 | 是 | 任务清单 |
+| `plan_mode_context` | 对象 | 是 | 计划模式状态 |
+| （不落盘）`interruptControl` | — | **否**（`transient volatile` + `@JsonIgnore`，L79） | 恢复后惰性新建，中断信号不会跨进程"复活" |
+
+两个"有字段但别误用"的成员：
+
+- **`cur_iter` 是序列化字段，但主循环从不递增它**——全仓 `setCurIter` 的唯一调用点在 `SubAgentTool.java` L292（把载入值抄给 live 状态）。`ReActAgent` 的迭代号是方法参数 `iter`，不落盘。所以**别拿 `cur_iter` 当断点游标**；断点语义实际由"上下文里的 pending 工具调用"承担（20 篇 §4.1）。
+- **`shutdown_interrupted` 是持久化的一次性标记**：停机保存时由 `ActiveRequestContext.saveState()` 置 true（L78-85）；下次调用在 `doCallInner` 开头被 `checkAndClearShutdownInterruptedForState(state)` 读取并清零（`ReActAgent.java` L1735-1741），命中则丢弃客户端重发的重复输入。它必须持久化，否则进程重启后"去重"就失效；它必须清零，否则正常调用也会被误丢输入。
+
+### 6.2 `Msg` 的多态契约：`role` 是线格式的一部分
+
+`context` 里不是普通 POJO，而是多态 `Msg`。它的 Jackson 契约（`Msg.java` L54-67）：
+
+```java
+@JsonIgnoreProperties(ignoreUnknown = true)
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY,
+        property = "role", visible = true, defaultImpl = Msg.class)
+@JsonSubTypes({
+    @JsonSubTypes.Type(value = UserMessage.class, name = "USER"),
+    @JsonSubTypes.Type(value = AssistantMessage.class, name = "ASSISTANT"),
+    @JsonSubTypes.Type(value = SystemMessage.class, name = "SYSTEM"),
+    @JsonSubTypes.Type(value = ToolResultMessage.class, name = "TOOL"),
+})
+```
+
+三个升级含义：① **`role` 的字符串值是磁盘契约**——把 `USER` 改名/删子类型，旧状态文件读出来会退化成基类 `Msg`；② `defaultImpl = Msg.class` 意味着**未知 role 不报错**，而是静默降级成基类（又是"缺省即合法"）；③ `ignoreUnknown = true` 让新增字段对旧版本前向兼容（`JacksonJsonCodec` 也全局关闭了 `FAIL_ON_UNKNOWN_PROPERTIES`，L74），但**删除/改名字段不会报错，只会静默丢值**。跨版本 round-trip 测试必须覆盖"旧文件→新版本→再写回→旧版本读"的完整回路。
+
+### 6.3 "缺省即合法"：最危险的恢复特性
+
+`AgentState.fromJson`（L106-149）对每个入参都做了 `if (x != null)` 判断，缺什么就用 Builder 默认值补什么——包括**重新生成 `sessionId`/`replyId` 两个 UUID**、把 `context` 补成空列表、把权限上下文补成默认模式。配合全局"忽略未知字段"，后果是：**一份被人工删掉部分字段、或来自不同 schema 的 JSON，只要还能解析，就会变成一个"看起来合法"的状态**——历史静默清空、权限静默回落默认模式、身份 id 静默换新，全程没有异常。
+
+这与 §5 的 `LegacyStateLoader` 是同一类问题的两个入口：迁移缺字段落默认、损坏文件缺字段也落默认。工程对策：加载后做**一致性断言**（`context` 是否为空、`session_id` 是否等于槽位 key、权限模式是否符合预期），并在状态里加 `schema_version`/校验和——框架当前没有这两个字段，属于自研后端的必加项。
+
+对照之下，**语法坏 JSON 反而会响亮失败**：`JsonFileAgentStateStore.get` 只捕获 `IOException`（L166-180），Jackson 解析异常会一路抛到 `activateSlotForContext`，调用在模型请求前就失败。**能解析但缺字段的损坏，比不能解析的损坏更危险。**
+
+### 6.4 原子替换 ≠ 持久化
+
+`JsonFileAgentStateStore.save` 先写 `<key>.json.tmp`，再 `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)`（L318-328）。这保证**读者永远看不到半写文件**，但只到"原子可见"这一层，不等同于"已落盘"：
+
+1. **没有 `fsync`**：`ATOMIC_MOVE` 只保证目录项替换的原子性，不保证文件内容已刷到磁盘；突然断电仍可能丢最后一次写。
+2. **`.tmp` 文件名是确定的**：两个进程同时写同一会话，会竞争同一个 `.tmp` 路径，互相截断对方正在写的临时文件。
+3. **没有跨进程锁**：两个副本各自"原子替换"，最终仍是 last-writer-wins，只是每次写入本身不撕裂。
+
+所以 §3.2 的结论可以更硬：**JsonFile 是单写者后端**——同一会话同一时刻只允许一个进程写。多副本共享目录不只是"没有 CAS"，连文件级安全都不成立。
+
+### 6.5 list 存储的抽样哈希：只适合追加，不适合原地改
+
+`ListHashUtil.computeHash` 为了避开 O(n) 遍历，对超过 5 个元素的列表只采样 5 个位置：`[0, n/4, n/2, 3n/4, n-1]`（L110-121），再加列表长度。`needsFullRewrite`（L147-180）用这个哈希判断"已有前缀有没有被改过"：没改且变长 → 只追加新元素；改过/变短/无哈希 → 全量重写。
+
+推论：**如果某个元素的原地修改恰好落在未采样位置，且列表长度不变、5 个采样点也没变，哈希就不变，增量追加路径会认为"没有修改"——磁盘上的旧值永远不会被更新。** 因此 `save(..., List)` 只适合**只追加的日志型数据**；任何"会改历史元素"的列表状态必须走全量重写，或自己实现可靠变更检测。`agent_state` 是单对象 `save`（全量替换），不受此影响——这也解释了为什么框架把最重要的状态放在单对象里、把日志放在 list 里。
+
+### 6.6 `APPEND_MERGE` 的真实合并范围：只有两样
+
+§4 说压缩轮不能开 `APPEND_MERGE`，源码给出的原因比"重写历史"更具体（`ReActAgent.java` L595-621）：
+
+```java
+// ReActAgent.java L597-616（节选）
+VersionedState<AgentState> latest = stateStore.getVersioned(...);
+AgentState baseline = latest.isPresent() ? latest.value() : freshState(...);
+List<Msg> local = toSave.getContext();
+if (loadedContextSize >= 0 && loadedContextSize < local.size()) {
+    List<Msg> appended = local.subList(loadedContextSize, local.size());
+    baseline.contextMutable().addAll(appended);          // 只合并 context 增量
+}
+baseline.setPermissionContext(toSave.getPermissionContext());   // 只额外合并权限
+long merged = stateStore.saveIfVersion(..., baseline, latest.version());
+```
+
+**冲突时被保留的本地改动只有两样：`context` 的新增尾部、`permissionContext`。** `summary`（压缩摘要）、`toolContext`（工具组激活）、`tasksContext`（任务清单）、`planModeContext`（计划模式）、`replyId`、`shutdownInterrupted` 全部使用"最新基线"的旧值——本轮对它们的修改在冲突中静默丢失。所以判据要升级为：**只要本轮改过 context 之外的任何状态，`APPEND_MERGE` 就不安全**，不只是压缩轮。
+
+### 6.7 恢复一致性自检清单
+
+上线前对每个状态后端跑这五项（都能用日志/接口观察）：
+
+1. **round-trip**：`toJson()` → `fromJsonString()` → 逐字段比对（尤其 `context` 的消息 role/块类型、权限模式）；
+2. **缺字段演练**：手工删掉 `context`/`permission_context` 再加载，确认你的加载层能识别"这不是正常空状态"；
+3. **截断演练**：把 JSON 截掉后半段，确认是"响亮失败"而不是"空历史继续跑"；
+4. **并发写演练**：两个进程对同一会话交替写，确认后端要么有 CAS 拒绝、要么部署上根本不允许（JsonFile）；
+5. **版本回滚演练**：新版本写出的文件用旧版本读一遍，确认 role/字段的降级行为可接受。
+
+❓ 一问自查：状态文件能正常解析，就说明恢复是安全的吗？（答案：不。`fromJson` 对缺字段一律补默认值，`context` 缺失会得到空历史、权限缺失会回落默认模式，全程无异常；必须做加载后一致性断言和 schema 版本校验。）
+
+## 7. 转译到 Spring AI / Java 生态
 
 | AgentScope 的做法 | Spring AI 2.0 对应物 | 取经点 |
 |---|---|---|
@@ -181,13 +282,13 @@ sequenceDiagram
 | 先存后返回 / 失败尽力存且原异常优先 | 需自研 | 调用返回即落库的强保证 + `addSuppressed` 不吞业务异常，是持久化层与调用方的正确契约 |
 | Legacy 静默落默认的教训 | — | 迁移代码里"缺失字段给默认值"必须配合迁移 checklist，静默兜底是最贵的 bug |
 
-## 7. 适用与不适用
+## 8. 适用与不适用
 
 **适用**：多副本部署前评估状态后端（版本支持是硬门槛）；自研 `AgentStateStore` 实现（以 InMemory 为语义参照）；排查"会话状态被覆盖/迁移后权限变了"类问题。
 
 **不适用**：单机 JsonFile 部署不用纠结本篇的 CAS 细节（无版本、无冲突，行为就是 last-writer-wins）；压缩/摘要的内部机制在 24 篇（compaction 管线），本篇只关心它写入 `summary` 字段；Redis 扩展的配置在 07/15 篇。
 
-## 8. 小结
+## 9. 小结
 
 金句：**状态管线的全部复杂度都在"两个副本同时想写同一个会话"——框架的答案是三层递进：设计上让同会话调用排队（串行门），存储上用版本号裁决（CAS），裁决不了用策略收尾（三种 ConflictPolicy）；而所有策略都只能决定怎么记账，撤不掉已经发生的业务效果。**
 
@@ -200,9 +301,12 @@ sequenceDiagram
 5. 保存时机上"先存后返回"保证了什么？中断为什么不走普通保存？
 6. `stateCache` 是事实源吗？配置 store 后的读取行为是什么？
 7. v1 会话升级到 2.0 时哪个字段会静默降级？怎么显式补救？
+8. `AgentState` 的 11 个持久化字段里，哪个主 Agent 从不维护？为什么不能拿它做断点游标？
+9. "能解析但缺字段"的损坏为什么比"不能解析"更危险？`fromJson` 对缺失字段做了什么？
+10. `APPEND_MERGE` 冲突时到底保留了本地哪两样？哪些改动会静默丢失？
 
 下一钩子：状态里的 `context` 会越长越大——HarnessAgent 怎么把它压回去、记忆怎么策划、大工具结果怎么卸载，下一篇进 harness 层拆组装与记忆压缩管线。
 
 ---
 
-**变更史**：2026-10-15 初版（state 包 16 类精读；persistAgentStateCas 三策略完整实现为源码实证；JsonFile 后端不支持 CAS 为 grep 全文核实的反向实证）。2026-10-15 初学者适配（定位加"何时来读"指引 + 存档/写放大/文档合并类比 + 一处一问自查；技术层零回退）。
+**变更史**：2026-10-15 初版（state 包 16 类精读；persistAgentStateCas 三策略完整实现为源码实证；JsonFile 后端不支持 CAS 为 grep 全文核实的反向实证）。2026-10-15 初学者适配（定位加"何时来读"指引 + 存档/写放大/文档合并类比 + 一处一问自查；技术层零回退）。2026-10-24 知识深化（新增 §6 序列化边界：11 字段契约、Msg 多态、缺省即合法、原子写边界、抽样哈希、APPEND_MERGE 合并范围、恢复一致性清单；§7-§9 顺延）。

@@ -217,6 +217,19 @@ List 组件的比较      -> true    （List.equals：逐元素比较）
 
 同样"内容一样"，List 相等、数组不相等。**实践建议**：record 组件一律用 `List<T>` 别用 `T[]`——尤其结构化输出模型（LLM 返回的 JSON 数组经 Jackson 反序列化本来就是 List，天然逐元素比较；结构化输出正本见 [教程 05-SpringAI核心机制/06-结构化输出 §2]）。实在绕不开数组（如二进制指纹字段），就得自己重写 equals/hashCode 改用 `Arrays.equals`/`Arrays.hashCode`，并在注释里写明为什么重写。
 
+### 1.7 规范构造器：四条编译期硬规则
+
+§1.4 讲了紧凑构造器的赋值语义，这里补齐"自己写构造器"时的四条规则（JDK 21 逐条编译实测）：
+
+| 写法 | 结果 | 实测报错（原文） |
+|------|------|-----------------|
+| 显式规范构造器漏赋值某个组件 | 编译错 | `可能尚未初始化变量 y` |
+| 非规范构造器不委托 `this(...)` | 编译错 | `构造器不是规范的，因此它的第一个语句必须调用类 R2 的另一个构造器` |
+| 紧凑构造器与显式规范构造器并存 | 编译错 | `已在记录 R3 中定义了构造器 R3(int)` |
+| 规范构造器访问权限比 record 更窄 | 编译错 | `记录 R4 中的规范构造器无效（正在尝试分配更强的访问权限；以前为 package）` |
+
+正确姿势：要么只写紧凑构造器（验证/清洗），要么写显式规范构造器（必须给**每个**组件赋值）；非规范构造器（如 `V(int x)`）必须用 `this(x, "default")` 委托到规范构造器。record 仍然可以有 static 字段/方法、实例方法、嵌套类型——只是不能有额外的**实例字段**（§1.5）。
+
 
 ## 2. Pattern Matching：类型安全的解构
 
@@ -294,6 +307,37 @@ graph TB
 
     style 解构流程 fill:#e3f2fd
 ```
+
+### 2.3 嵌套解构：一层 case 拆到底
+
+Record 模式可以嵌套：外层 record 的组件如果是 record，就在同一个模式里继续拆。Agent 消息模型经常是"会话 → 轮次 → 工具调用"这种三层结构，嵌套模式能一次拆到叶子：
+
+```java
+record Point(int x, int y) {}
+record Line(Point start, Point end) {}
+record Session(String id, Line line) {}
+
+static String describe(Object o) {
+    return switch (o) {
+        case Session(String id, Line(Point(int x1, int y1), Point(int x2, int y2)))
+            when x1 == x2 && y1 == y2 -> id + ": 零长度线段";
+        case Session(String id, Line(Point(int x1, int y1), Point(int x2, int y2))) ->
+            id + ": (" + x1 + "," + y1 + ") -> (" + x2 + "," + y2 + ")";
+        default -> "不是 Session";
+    };
+}
+```
+
+实测输出（JDK 21）：
+
+```text
+s1: (1,2) -> (3,4)
+s2: 零长度线段
+not Session
+instanceof 嵌套解构: id=s3, 起点=0,0, 终点=Point[x=1, y=1]
+```
+
+三条规则：① 嵌套模式里的变量（`x1/y1/x2/y2`）作用域只到 guard 和该分支体；② `var` 可以让编译器推断组件类型（`Point(var x, var y)`），但可读性优先时写显式类型；③ record 模式匹配 **null 不匹配**——selector 为 null 时 switch 直接 NPE，要处理就写 `case null`（详见 [教程 02-Java21语言基座/01-SealedClasses §2.4]）。
 
 
 ## 3. Switch 表达式：更强大的分支控制
@@ -545,19 +589,22 @@ public class AgentController {
 
 ## 5. Record 与 JSON 序列化的注意事项
 
-### 5.1 Jackson 对 Record 的支持
+### 5.1 Jackson 对 Record 的支持：不需要 `-parameters`
 
-Jackson 2.12+ 完整支持 Record。但有一个关键点：**Jackson 默认使用构造方法参数名进行反序列化**，需要编译时保留参数名（`-parameters`）。
+Jackson 2.12+ 原生支持 Record，且**不依赖编译器的 `-parameters`**：它通过 `RecordComponent` 发现组件名，并复用 record 的**规范构造器**绑定参数（jackson-databind 2.21.4 源码：`JDK14Util.findCanonicalRecordConstructor(...)`、`AccessorNamingStrategy.forRecord(...)`）。`-parameters`（配合 `ParameterNamesModule`）是普通 POJO 构造器绑定的需求，不是 record 的。
 
-```xml
-<plugin>
-    <groupId>org.apache.maven.plugins</groupId>
-    <artifactId>maven-compiler-plugin</artifactId>
-    <configuration>
-        <parameters>true</parameters>  <!-- 保留参数名 -->
-    </configuration>
-</plugin>
+JDK 21 + Jackson 2.21.4 实测（编译时**不加** `-parameters`）：
+
+```text
+record 反序列化: RecDto[userName=alice, count=7]
+record 序列化:   {"userName":"alice","count":7}
+别名 record 反序列化: AliasRec[userInput=hi, tokensUsed=3]
+POJO 反序列化失败 -> InvalidDefinitionException   （只有全参构造器、无默认构造器）
 ```
+
+所以 §5.2 的 `@JsonProperty` 别名在 record 组件上照常生效。**版本提示**：Boot 4.1 的 WebFlux 栈默认已切到 Jackson 3（`spring-boot-starter-webflux` → `spring-boot-jackson` → `tools.jackson.core:jackson-databind:3.1.4`），Mapper 类在 `tools.jackson.databind`；注解坐标仍是 `com.fasterxml.jackson.annotation`。Jackson 3.1.4 上同样跑过上述四行，行为一致。
+
+一个容易混淆的对照：record 能直接 JSON 化，**不代表 Spring AI 的 `Message` 体系能**——后者不是 record，字段 `private final` 且没有 property-based Creator，直接持久化会在读回时失败。正确范式见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §2.3]。
 
 ### 5.2 Record 与 JSON 别名
 
@@ -589,6 +636,20 @@ public record ChatSession(
 ```
 
 这种嵌套 record 组合正是 Agent 消息契约的常见形态。真实 Spring AI 项目里它还有一道更深的坑：框架自身的 `Message` 体系（`UserMessage`/`AssistantMessage` 等）字段全是 `private final` 且没有 Jackson 需要的构造器注解，**不能直接 JSON 持久化**——教程 23 的 API 基准篇给出了"逐字段转 Map 存储、读回按类型重建"的完整基准范式，见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §2.3]。
+
+### 5.4 record 与 JPA：实体不能是 record
+
+Jakarta Persistence 3.2 规范写得很直接：实体类必须是顶层类或静态内部类，**"An enum, record, or interface may not be designated as an entity"**，并且必须有 public/protected 无参构造器、类与持久化字段都不能是 final（[Jakarta Persistence 3.2 规范](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html)）。record 三条全占：隐式 final、组件 final、没有可用的无参构造器（零组件 record 除外，但规范仍明确禁止 record 作实体）。
+
+所以边界是：
+
+| 用途 | 能不能用 record |
+|------|----------------|
+| `@Entity` 实体 | 不能——JPA 需要无参构造 + 可变字段做脏检查/代理 |
+| 查询结果 DTO / 投影 | 可以——JPQL `select new`、Spring Data 投影都能用 record 接收 |
+| 请求/响应 DTO | 可以——这正是 record 的主场 |
+
+需要"实体 + 不可变视图"时，实体用普通类，对外暴露 record 视图；不要让 record 承担持久化身份（identity）与延迟加载。
 
 
 ## 6. 与传统 POJO 的对比
@@ -628,6 +689,22 @@ graph TB
 | 灵活性 | 低（不可变） | 高（可变） |
 
 **选型建议**：Agent 系统中的 DTO、VO、领域事件、结构化输出模型——优先用 Record。需要复杂继承体系或 JPA Entity 时，用传统类。
+
+### 6.1 record 的运行时形态与相等性成本（实测）
+
+record 不是"特殊对象"，编译后就是普通 final 类：组件变成 private final 字段，没有额外隐藏字段。用 Java Instrumentation 实测（JDK 21，默认压缩指针）：
+
+```text
+Rec(1,2)  大小 = 24 字节      （两个 int 组件）
+Norm(1,2) 大小 = 24 字节      （等价的手写 final 类）
+Empty()   大小 = 16 字节      （零组件，只有对象头）
+Norm.x 偏移 = 12
+Rec.x 偏移探测失败 -> UnsupportedOperationException: can't get field offset on a record class
+```
+
+两条结论：① 内存布局与等价手写类相同，record 不会因为"语法糖"变重；② **基于 `Unsafe.objectFieldOffset` 的框架必须特判 record**（JDK 直接拒绝），选序列化/ORM/缓存库时要确认它支持 record，而不是默认所有反射库都行。Jackson 走的是 `RecordComponent` 内省，不受这条限制（§5.1）。
+
+相等性：生成的 `equals/hashCode/toString` 通过 `invokedynamic` 调到 `java.lang.runtime.ObjectMethods.bootstrap`（`javap -c` 可见），按组件声明顺序逐个比较，遇到第一处不同就短路；零组件 record 的 `hashCode()` 恒为 0、两个实例恒相等。数组组件的比较仍走引用语义（§1.6），这是生成代码的既定行为，不是 bug。
 
 
 ## 6.5 附：本体系代码常用的另外两个新语法——文本块与 formatted()
@@ -685,6 +762,8 @@ Java 21 的 Record、Pattern Matching 和 Switch 表达式三者协同，为 Age
 6. record 的组件换成 `String[]` 数组后，两个"内容相同"的 record 还相等吗？为什么？该用什么类型替代数组组件？
 7. 紧凑构造器里写 `text = text.strip()` 与普通构造器里写 `this.text = text.strip()` 各是什么效果？在紧凑构造器里写 `this.text = ...` 会发生什么？
 8. sealed 接口已被 switch 全覆盖时，补一个 `default` 分支能让编译报错吗？它真正的代价是什么？
+9. Jackson 反序列化 record 需要 `-parameters` 吗？为什么普通 POJO 需要而 record 不需要？（§5.1）
+10. 为什么 `@Entity` 不能是 record？record 在 JPA 里合适的落点是什么？（§5.4）
 
 ## 本夹知识地图（3 篇）
 
@@ -697,8 +776,8 @@ Java 21 的 Record、Pattern Matching 和 Switch 表达式三者协同，为 Age
 
 | 篇 | 一句话学什么 | 卡住先跳 | 深水区（已深化标注） |
 |----|-------------|---------|---------------------|
-| [00] | Record、解构模式与穷举 switch 三件套 | §2 Pattern Matching | §1.4 紧凑构造器赋值；§1.6 数组 equals；§3.5 default 关穷举；§6.5 文本块 |
-| [01] | sealed 受控继承：状态/事件/消息穷举安全 | §4 三位一体 | ——（未做深水增补） |
+| [00] | Record、解构模式与穷举 switch 三件套 | §2 Pattern Matching | §1.4 紧凑构造器赋值；§1.6 数组 equals；§1.7 规范构造器；§2.3 嵌套解构；§3.5 default 关穷举；§5.1 Jackson 不需 `-parameters`；§5.4 JPA 边界；§6.1 运行时形态；§6.5 文本块 |
+| [01] | sealed 受控继承：状态/事件/消息穷举安全 | §4 三位一体 | §1.4 permits 报错；§2.4 `case null` 与总模式；§4.3 包级可见性；§5.3 JSON 联动清单 |
 | [02] | 虚拟线程原理、pin 坑与 WebFlux 协作 | §5 什么操作不会 unmount | §10 结构化并发与作用域值（本轮增补；JDK 21 预览、JDK 25 状态分叉） |
 
 **与相邻夹的分工**：本夹讲 JDK 21 语言特性本身；响应式调度器与 EventLoop 纪律在 [教程 04-Reactor响应式实操/08-调度器与线程实操]，WebFlux 线程模型在 [教程 03-WebFlux与响应式编程/06-线程模型与调度器]。
@@ -708,9 +787,11 @@ Java 21 的 Record、Pattern Matching 和 Switch 表达式三者协同，为 Age
 | 你要做的事 | 先跳 |
 |---|---|
 | 写结构化输出/领域事件 DTO | [00] §1、§4 |
+| record 能不能当 JPA 实体 | [00] §5.4 |
 | switch 路由消息且要编译期穷举 | [00] §3 + [01] §4 |
 | 状态机/事件溯源建模 | [01] §2、§3 |
 | 多态 JSON 反序列化缺 type 字段 | [01] §5 |
+| `@JsonSubTypes` 漏登记子类型 | [01] §5.3 |
 | 高并发 I/O 要不要换虚拟线程 | [02] §4、§6、§8 |
 | 虚拟线程为什么被 pin 住 | [02] §5 |
 | 并发任务要「全成或全取消」 | [02] §10.1-10.2 |

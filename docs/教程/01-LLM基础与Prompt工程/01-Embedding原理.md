@@ -202,9 +202,40 @@ public class VectorDistances {
     }
 
     // 如果向量已归一化（|v|=1），点积 = 余弦相似度
-    // 大多数 Embedding 模型输出的向量已归一化
+    // 有些模型会输出单位向量；但这不是通用契约——不要假设，先算一次 L2 范数确认（§9.3）
 }
 ```
+
+### 3.3 同一组向量，三把尺子可能给出两种排序（实测）
+
+§3.2 的表只说"看什么"，没说"数值差多少、什么时候排序会变"。用 JDK 21 单文件跑一组最小向量（`/tmp` 实测）：
+
+```java
+// /tmp/EmbMath.java（节选）
+static double cosine(double[] a, double[] b) { return dot(a, b) / (norm(a) * norm(b)); }
+static double euclid(double[] a, double[] b) { /* sqrt(Σ(ai-bi)²) */ }
+
+double[] q = {1, 0}, d1 = {1, 0.1}, d2 = {10, 8};
+// d1：短、方向几乎一致；d2：长、方向偏约 38.7°
+```
+
+```text
+同方向不同长度 a=[3,4], b=[6,8]: cosine=1.0000  dot=50.0000  euclid=5.0000
+单位向量 u=[1,0], v=[0.6,0.8]: cosine=0.6000  dot=0.6000  euclid=0.8944 = sqrt(2-2cos)
+长度偏置 q=[1,0]: d1 cosine=0.9950 / dot=1.0000；d2 cosine=0.7809 / dot=10.0000
+→ 按 cosine：d1 胜；按 dot：d2 胜（长向量把点积抬起来了）
+归一化后 d2'：dot = cosine = 0.7809；euclid^2 + 2*cos = 2.0000
+```
+
+三条判据（选度量就是选"谁占便宜"）：
+
+| 度量 | 对长度敏感？ | 取值范围 | 什么时候用 |
+|------|-------------|---------|-----------|
+| 余弦 | 否 | [-1,1] | **默认**。文本语义检索、阈值可解释、跨长度公平 |
+| 点积 | 是（长向量占便宜） | (-∞,∞) | 向量已统一归一化时——此时与余弦**同序**，但更快、索引支持更广 |
+| 欧氏 | 是（短向量占便宜） | [0,∞) | 向量长度本身有业务含义（坐标、图像特征）；归一化后与余弦**同序**，只是刻度不同（`d² = 2 - 2cos`） |
+
+工程上最容易翻车的是"标定用余弦、检索用点积"：未归一化时两者排序都可能不同，阈值 0.8 的含义也随之改变（§9.5）。选度量时必须和索引算子保持一致——pgvector 的 `vector_cosine_ops` / `vector_ip_ops` / `vector_l2_ops` 必须与查询用的运算符配套，否则索引可能不被使用或结果与全表扫描不一致（[pgvector README](https://github.com/pgvector/pgvector)）。
 
 
 ## 4. Spring AI 的 EmbeddingModel
@@ -222,7 +253,7 @@ spring:
         dimensions: 1536                  # 维度（3-small 支持降维）
 ```
 
-> ★ **一致性修正（2026-10-22，sources jar 实证）**：上块原为 1.x 形态 `spring.ai.openai.embedding.options.model/dimensions`——2.0.0 的 `OpenAiEmbeddingProperties`（`CONFIG_PREFIX = "spring.ai.openai.embedding"`）把 `model`/`dimensions` **直接平铺**在该前缀下，没有 `options` 这一层；照抄旧键不会报错，但配置会被**静默忽略**（等于没配）。
+> ★ **一致性修正（2026-10-24，sources jar 复核并修订 10-22 版）**：2.0.0 的**规范键**是平铺形态 `spring.ai.openai.embedding.model/dimensions`（`OpenAiEmbeddingProperties.CONFIG_PREFIX = "spring.ai.openai.embedding"`）。旧写法 `...embedding.options.*` **仍然存在、也确实会绑定**——`options` 字段整层标了 `@DeprecatedConfigurationProperty(replacement = "spring.ai.openai.embedding")` 与 `@Deprecated(since = "2.0.0", forRemoval = true)`，其 setter 委托到平铺字段；它不会被静默忽略，但已进入删除倒计时。新代码一律写平铺键。
 
 ```java
 // 使用不同的 Embedding 模型
@@ -487,6 +518,15 @@ float[] en = embeddingModel.embed("artificial intelligence");
 // 推荐模型：text-embedding-3-large（多语言）、BAAI/bge-m3
 ```
 
+中英差异要拆成两件事看：
+
+1. **分词效率不同**：同一个意思，中文的 token 数往往更高。用 Spring AI 同款 jtokkit（cl100k_base）实测：35 个汉字 = 39 tokens（1.11 token/字），对应英文 145 字符 = 24 tokens（0.17 token/字符）——中文字符少，但 token 不一定少。这直接影响按 token 计的 `chunkSize` 和成本估算：同样"800 token 一块"，中文块承载的字数远少于英文块。
+2. **跨语言对齐是模型能力**：多语言模型会把中英文同义句映射到相近区域；纯英文模型不会。上面注释里的 `cosine(zh,en) > 0.85` 只是经验参考线，不是模型契约，必须拿自家语料按 §9.5 的方法标定。
+
+```text
+中文 35 字 → 39 tokens；英文 145 字符 → 24 tokens（jtokkit 1.1.0 / CL100K_BASE 实测）
+```
+
 ### 9.2 长文本处理
 
 ```java
@@ -512,8 +552,8 @@ float[] embedLongDocument(String longText) {
 
 ```java
 // 确保 Embedding 向量归一化（|v| = 1）
-// 大多数现代 Embedding 模型已自动归一化
-// 如果不确定，可以手动归一化
+// 有些模型（尤其托管 API）会输出单位向量，但这不是通用契约——
+// 入库前用一次范数检查确认；不确定就显式归一化，保证 §3.3 的度量口径一致
 float[] normalize(float[] vector) {
     double norm = 0;
     for (float v : vector) norm += v * v;
@@ -567,6 +607,13 @@ graph TB
 
 连带的工程规则：**换嵌入模型 = 所有阈值必须重新标定**（这也是坑一"升级迁移"成本的一部分）。标定不是拍脑袋：最小可操作方法在 [教程 05-SpringAI核心机制/13-Embeddings与向量数据库全量样例 §4.3]——拿金标准问题集看正确文档的距离分位数，取 P10 附近起步。§5.2 那个 0.75 不是魔法数字，只是"那个模型"的一次标定结果。
 
+落地时最好把"阈值"拆成两条线，而不是一个数：
+
+- **召回线**：低于它完全不进候选——控制送进 rerank/LLM 的噪音与成本。
+- **可用线**：高于它才允许模型直接据此回答；落在两线之间的结果走"资料不足/转人工"兜底。
+
+两条线都用自家金标准分数分布定：正样本分位数定召回线，负样本分位数定可用线；两线之间交给 rerank 或人工。上线后持续监控分数分布——模型没换、语料分布变了，分数也会漂移。
+
 ### 9.6 新手坑三：入库和查询的文本"长相"不一致
 
 第三个坑最隐蔽：两边用的**明明是同一个模型**，但喂进去的文本形态不一样。
@@ -576,6 +623,36 @@ graph TB
 打个比方：仓库里贴了标签的货放在 A 区、没贴标签的同样的货放在 B 区——取货时按"贴了标签"的规矩去找，自然扑空。
 
 怎么防：立一条**"查询形态 = 入库形态"**的纪律，并把预处理收敛成**一个公共函数**（清洗、加前缀、大小写规则全在里面），入库与查询两端都调用它——禁止两边各写一套"看起来差不多"的逻辑。§5.2 的查询改写（Query Rewriting）也受这条管辖：改写后的文本会拿去嵌入，它与你入库文本的形态差异，同样会吃掉召回率。
+
+### 9.7 超长输入：先问"超了会怎样"，再决定怎么切
+
+嵌入模型对**单条输入**有 token 上限，和批大小是两个独立限制。以 Azure OpenAI 托管的 text-embedding-3 系列为例：单条最大请求 8,192 tokens，单次数组最多 2,048 条输入（[Azure OpenAI 模型页](https://learn.microsoft.com/en-us/azure/ai-services/openai/concepts/models)；OpenAI 直连以官方模型页为准）。
+
+超限后有三种可能，**不能靠猜**：
+
+| 行为 | 表现 | 风险 |
+|------|------|------|
+| 直接拒绝 | HTTP 400 / 异常 | 最安全——至少你知道 |
+| 静默截断 | 请求成功，尾部被 tokenizer 砍掉 | 最危险——向量只代表前半段，检索"后半段内容"永远召回不到 |
+| 客户端预截断 | SDK/网关先切再发 | 取决于切法，通常也是静默的 |
+
+**探测法**（需真实模型）：把一段长文本记为 `A = 前缀 + 唯一尾巴`，只嵌入前缀记为 `B`；若 `cosine(embed(A), embed(B)) ≈ 1.0`，说明尾巴根本没进模型——静默截断实锤。若直接抛错，则是拒绝型。把探测结果写进接入文档，别让下一个人再猜。
+
+**对策**：入库前按 token 切块（§5.1），块大小留出安全余量（如上限的 80%）；用目标模型的分词器计数，不要用字符数估（§9.1 的中英差异就是反例）。注意：把多个 chunk 的向量取平均（§9.2）≠ 对整篇文档做嵌入，检索时应按 chunk 建索引、命中后回溯原文。
+
+### 9.8 批量与并发：`embed(List)` 不等于"自动分批"
+
+Spring AI 2.0 的三个批量入口（javap 实证 + 默认方法字节码）：
+
+| 入口 | 实际行为 | 适用 |
+|------|---------|------|
+| `embed(List<String>)` | 把整个 list 装进**一个** `EmbeddingRequest`，只调用一次 `call()` | 小批量、能确保不超供应商单次条数上限 |
+| `embed(List<Document>, EmbeddingOptions, BatchingStrategy)` | 先按策略切批，再**每批一次** `call()` | 大规模入库（`TokenCountBatchingStrategy` 按 token 数切） |
+| `embedForResponse(List<String>)` | 返回 `EmbeddingResponse`，可拿 usage 元数据 | 需要计量/调试时 |
+
+第一行是最容易踩的坑：拿 10,000 条 chunk 直接 `embed(list)`，只会发出一个巨型请求，供应商可能按"单次最多 2,048 条"直接拒绝（以 §9.7 的 Azure 口径为例）。大库入库用 Document 重载 + `TokenCountBatchingStrategy`，或自己按"条数 + token 数"双上限切。
+
+并发的账：嵌入是网络 I/O，串行跑满带宽很慢；但**无界并行**会把限流打满、把重试风暴放大。用有界并发（信号量或 Reactor `flatMap(fn, concurrency)`），并发度按供应商 RPM/TPM 与失败率调；WebFlux 里 `embed` 是阻塞调用，必须挪到 `boundedElastic`（[教程 04-Reactor响应式实操/08-调度器与线程实操]）。另外，按内容哈希缓存向量：同一 chunk 重复入库时直接复用，省的是真金白银。
 
 
 ## 适用场景与不适用场景
@@ -620,3 +697,5 @@ Embedding 是 RAG 和语义搜索的数学基础。理解它的工作原理，�
 7. 在模型 A 上标定好的 `similarityThreshold = 0.85`，迁移到模型 B 后能直接沿用吗？重标定的最小可操作方法在哪篇？（§9.5）
 8. "入库 chunk 带标题前缀、查询不带"与"两边用不同模型"，哪个是两个向量空间的问题、哪个是同一空间内分布错位？（§9.4 / §9.6）
 9. `dimensions(1024)` 对 text-embedding-3 为什么合法？对一个没有做过 MRL 训练的模型直接截断前 512 维，会发生什么？（§6.3）
+10. 嵌入模型单条输入超限有哪三种可能行为？怎么用一次 `cosine` 对比探测出"静默截断"？（§9.7）
+11. `embed(List<String>)` 传 10,000 条文本，实际发出几次供应商请求？大库入库应该用哪个重载？（§9.8）

@@ -24,7 +24,7 @@ public Builder middleware(MiddlewareBase middleware) {
 }
 ```
 
-**HarnessAgent 不是另一种 Agent，是"替你配好了 17 个中间件的 ReActAgent"**。javadoc（L147 附近）也点明：要裸核就用 `ReActAgent.builder()` 直连。这个分层给我们的启示：产品级封装的正确姿势不是继承扩展，而是**门面 + 默认装配**——用户层 API 收敛为业务语义（`workspace()`/`compaction()`/`skillRepository()`），装配复杂度全部收在门面 build 里。
+**HarnessAgent 不是另一种 Agent，是"替你按条件配好中间件（最多 17 个）的 ReActAgent"**（条件装配的真相见 §7.1）。javadoc（L147 附近）也点明：要裸核就用 `ReActAgent.builder()` 直连。这个分层给我们的启示：产品级封装的正确姿势不是继承扩展，而是**门面 + 默认装配**——用户层 API 收敛为业务语义（`workspace()`/`compaction()`/`skillRepository()`），装配复杂度全部收在门面 build 里。
 
 ## 2. 十七个中间件的装配序列
 
@@ -93,7 +93,7 @@ List<Msg> messages =
                 config.getPruneConfig());
 ```
 
-压缩管线第一步**不花一分钱 LLM 预算**：先截断超长工具入参（`truncateArgs`，L648-708 按配置规则裁 `ToolUseBlock` 的 input）、再聚合修剪旧工具结果（`pruneToolResults`）。很多对话的 token 大头是工具 I/O 而非对话文本——**先做免费的减法，再决定要不要花钱摘要**。`CompactionConfig` 的 `truncateArgsConfig`/`pruneConfig` 两个字段（L129-130）就是这两步的开关。
+压缩管线第一步**不花一分钱 LLM 预算**：先截断超长工具入参（`truncateArgs`，L648-708 按配置规则裁 `ToolUseBlock` 的 input）、再聚合修剪旧工具结果（`pruneToolResults`）。很多对话的 token 大头是工具 I/O 而非对话文本——**先做免费的减法，再决定要不要花钱摘要**。`CompactionConfig` 的 `truncateArgsConfig`/`pruneConfig` 两个字段（L129-130）就是这两步的开关——**注意默认只有 `pruneConfig` 开启，`truncateArgsConfig` 默认 null（不截断）**，§7.3 有默认值全貌。
 
 ### 4.2 切点：token 二分 + 工具对回溯（L245-336）
 
@@ -161,7 +161,106 @@ flowchart LR
 
 **三处 LLM 调用的成本结构**（09 篇"降本三件套"的依据）：flush 一次 + consolidation 一次 + compaction 摘要一次，全部可以换小模型（`CompactionConfig.model` 字段 L131——压缩模型可与主模型不同，09 篇"辅助调用用小模型"的配置点）。
 
-## 7. 转译到 Spring AI / Java 生态
+## 7. 装配的真实条件与压缩的三级降级（补充深水）
+
+§2 给的是"17 个中间件"的清单，§4 给的是"best-effort"的原则。这一节把两处补成可操作的真相：**17 是上限不是恒定值**（装配有大量条件），**"压缩失败"不是一个结果而是三级降级**（跳过 / 占位摘要 / 整个管线跳过），而且最坏的一级会把前缀从上下文里换掉。
+
+### 7.1 "17 个"是最大集：条件装配与默认值
+
+`HarnessAgent.build()` 的中间件段（L2459-2870）是一串 `if`，不是固定列表。关键开关与默认值（Builder 字段 L1221-1250）：
+
+| 中间件 | 装配条件（源码位置） | 默认 |
+|---|---|---|
+| `SandboxLifecycleMiddleware` | 配了 `sandboxFilesystemSpec`（L2427、L2465-2466） | 不装 |
+| `AgentTraceMiddleware` | `agentTracingLogEnabled`（L2468-2469） | **装**（true，L1221） |
+| `WorkspaceContextMiddleware` | `!disableWorkspaceContext`（L2473-2484） | 装 |
+| `AtPathExpansionMiddleware` | `!disableAtPathExpansion`（L2486-2487） | 装 |
+| `TranscriptMiddleware` | `!disableTranscript`（L2490-2505） | 装 |
+| `MemoryFlushMiddleware` / `MemoryMaintenanceMiddleware` | `memoryModel != null && !disableMemoryHooks`（L2509-2543） | 装（memoryModel 默认取主模型） |
+| `CompactionMiddleware` | `!disableCompaction && compactionConfig != null && compactionModel != null`（L2547-2553） | 装（`CompactionConfig.builder().build()`，L1222） |
+| `ToolResultEvictionMiddleware` | `!disableToolResultEviction && toolResultEvictionConfig != null`（L2556-2558） | 装（defaults，L1224） |
+| `InboxMiddleware` | `messageBus != null`（L2560-2561；filesystem 存在时自动建 workspace bus，L2453-2457） | 视 filesystem |
+| `TeamsMiddleware` | `teamsModeClient != null && teamsModeContext != null`（L2565-2571） | 不装 |
+| `SubagentsMiddleware` / Dynamic 版 | `!leafSubagent && !disableSubagents && model != null`（L2579-2603） | 装 |
+| `AsyncToolMiddleware` | `messageBus != null && asyncToolTimeout != null`（L2612-2614） | 视配置 |
+| `PlanModeMiddleware` | 显式启用计划模式（L2685 附近） | 不装 |
+| 技能三件套 | 配了技能仓库 / 启用了动态技能（L2781-2868） | 不装 |
+
+所以"默认 17 个"是误读：**有模型、有默认 workspace 的普通配置大约装 9-12 个；沙箱、团队、计划模式、技能都要显式能力才会出现。** 排查"某个能力没生效"时，第一步不是看中间件代码，而是看它对应的 `if` 条件是否成立。
+
+### 7.2 用户中间件在洋葱的哪一层？
+
+`HarnessAgent.Builder.middleware()` 做了一件容易被忽略的事（L1586-1592）：
+
+```java
+// HarnessAgent.java L1586-1592
+public Builder middleware(MiddlewareBase middleware) {
+    if (middleware != null) {
+        middlewares.add(middleware);
+        inner.middleware(middleware);     // 立刻写进 ReActAgent.Builder 的列表
+    }
+    return this;
+}
+```
+
+而 Harness 自己的中间件是在 `build()` 里**之后**才逐个 `inner.middleware(...)` 追加的。全仓没有任何中间件覆写 `order()`（grep 只有 `MiddlewareBase` 的默认实现），所以所有中间件都是 `order=1`，稳定排序保留注册顺序——**用户在 build 前注册的中间件，全部排在 Harness 中间件之前 = 洋葱更外层**。
+
+行为含义：你的 `onReasoning` 在压缩（#8）**之前**看到消息、在压缩**之后**拿到 `next` 的返回；要观察压缩后的输入，得把 `order` 设为 0（排到所有 order=1 的内侧）——但这也会让你排到权限、观测等所有框架中间件内侧，通常不建议。更稳的做法是：**要改压缩前输入 → 默认位置；要改压缩后输入 → 在 `onReasoning` 里调 `next` 之前自己再压一次，而不是抢层级。**
+
+### 7.3 阈值解析的三个边界
+
+`CompactionMiddleware.resolveEffectiveConfig`（L155-218）在每次推理前把配置里的动态值算成具体数字，三个边界必须知道：
+
+1. **`triggerTokens=0` 是"动态"不是"关闭"**：有效阈值 = `contextWindow - reserved`；若模型不报窗口 → `FALLBACK_TRIGGER_TOKENS = 160_000`（`CompactionConfig.java` L67）。
+2. **`reserved >= contextWindow` 会钳制到半个窗口**：`effectiveTrigger = max(1, contextWindow/2)` 并打 warn（L169-181）——否则每次调用都触发压缩、"压完还是超"。小窗口模型（如 8K）配默认 `reserved=20_000` 就会命中这条。
+3. **`keepTokens=-1` 是动态保留比例**：`clamp((contextWindow-reserved) × 0.25, 2000, 8000)`（L199-212）；模型不报窗口时 `effectiveKeep=0`，切回按条数保留 `keepMessages`（默认 20）。
+
+默认值全貌（`CompactionConfig.Builder` L273-283）：`triggerMessages=50`、`triggerTokens=0`、`reserved=20_000`、`keepMessages=20`、`keepTokens=-1`、`keepTokensMin/Max=2_000/8_000`、`keepTokensRatio=0.25`、`flushBeforeCompact=true`、`offloadBeforeCompact=true`。**注意 `truncateArgsConfig` 默认是 null**——§4.1 说的"截断超长工具入参"默认并不发生，需要显式传 `truncateArgsConfig` 才启用；默认开启的免费减法只有 `pruneConfig`。
+
+### 7.4 压缩不是"成功/失败"二值：三级降级
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    T["compactIfNeeded"] --> C{"cutoff <= 0?"}
+    C -->|是| SKIP0["跳过本轮压缩<br/>（上下文不变）"]
+    C -->|否| F["flush（默认开）"]
+    F -->|失败非中断| W1["warn 后继续"]
+    F --> O["offload 到会话 JSONL（默认开）"]
+    O -->|失败非中断| W2["warn，摘要不带存档路径"]
+    O --> S{"摘要 LLM 调用成功?"}
+    S -->|成功| OK["真摘要 + 尾部"]
+    S -->|空白| P1["占位 '(Summary unavailable)'"]
+    S -->|异常| P2["占位 '(Summarization failed: ...)'"]
+    P1 --> REPL["仍替换 context = 占位摘要 + 尾部"]
+    P2 --> REPL
+    F -->|InterruptedException| ERR["向上抛，不降级"]
+    O -->|InterruptedException| ERR
+    T -->|其他未预期异常| SKIP1["CompactionMiddleware 捕获<br/>跳过压缩继续推理"]
+```
+
+逐级拆开：
+
+- **第 0 级：切点无效就跳过**（`ConversationCompactor.java` L116-119）。`cutoff <= 0` 意味着"整个对话都该保留"，返回 `Optional.empty()`，上下文原样不动——这是真正的"没压"。
+- **第 1 级：辅助步骤失败让路**（L140-150、L171-180）。flush/offload 失败只 warn，主链继续；但 `InterruptedException` 必须穿透（停机优先）。
+- **第 2 级：摘要失败仍然替换前缀**（L344-382）。这是最容易被误读的一级：`summarizePrefix` 对空白返回 `"(Summary unavailable)"`、对异常返回 `"(Summarization failed: ...)"`（L375-382），`compactIfNeeded` 随后**照样构造摘要消息、照样把 `[占位摘要] + tail` 写回 context**（L197-201）。也就是说，**摘要 LLM 挂了不等于"压缩没做"，而是"旧前缀被一句失败说明替换掉了"**。默认 `offloadBeforeCompact=true` 时全文还在会话 JSONL 里、摘要消息里带路径，模型可以回读；如果 offload 也失败，前缀就从上下文里彻底消失（只能靠记忆层的 flush 结果）。生产建议：**offload 开关不要关**，它是摘要失败时的唯一兜底。
+- **第 3 级：未预期异常才整段跳过**（`CompactionMiddleware.java` L114-127）。`compactIfNeeded` 抛出非中断异常时，`onErrorResume` 返回 `Optional.empty()`，本轮不压缩、继续推理；而下游 `next.apply(...)` 的推理异常不会被这个 `onErrorResume` 接住（它在 `flatMapMany` 之前），会正常向上传播。
+
+还有一个静默分叉：`applyToContext` 在 `AgentState` 为 null 时只 warn、不更新状态（`CompactionMiddleware.java` L220-228），但本轮仍然用压缩后的消息去调模型——下一轮又从完整历史开始，压缩等于白做。`RuntimeContext.resolveAgentState` 正常不会返回 null，但自定义中间件/子 Agent 场景值得断言。
+
+### 7.5 压缩的 token 估算成本
+
+`TokenCounterUtil.calculateToken` 用 **2.5 字符/token** 的混合中英文近似（`TokenCounterUtil.java` L49），外加每条消息 5 token、每个工具调用 10 token、每个工具结果 8 token 的结构开销（L52-58）。`findTokenBasedCutoff` 的二分查找每次迭代都会对"后缀子列表"重新跑一遍 `calculateToken`（`ConversationCompactor.java` L257-278）——复杂度是 **O(n log n) 次字符统计**，不是 O(log n)。这只在触发压缩时发生，但长会话下仍可能吃掉几十毫秒到几百毫秒；对延迟敏感的入口，把它当成"压缩轮的首 token 额外成本"预算。
+
+### 7.6 生产参数的一句话判据
+
+- **默认值适合"普通对话、模型报窗口"**：50 条或窗口−20K 触发，保留约 25%（钳在 2K-8K）；
+- **工具输出巨大的编码 Agent**：显式启用 `truncateArgsConfig`（默认关），并调低 `protectTokens`/`maxOutputChars`，让免费减法先干活；
+- **小窗口模型**：`reserved` 必须小于窗口，否则会命中"半个窗口"钳制并每轮告警；
+- **不能接受摘要失败丢前缀**：保持 `offloadBeforeCompact=true`，并把 `CompactionConfig.model` 指到一个稳定的小模型；
+- **要观察压缩是否发生**：日志里认 `Compaction triggered: ...` / `Compaction complete: ...` / `Compaction failed, continuing without compaction` 三类行。
+
+## 8. 转译到 Spring AI / Java 生态
 
 | AgentScope 的做法 | Spring AI 2.0 对应物 | 取经点 |
 |---|---|---|
@@ -172,13 +271,13 @@ flowchart LR
 | 80K 字符卸载 + 2K 预览 | 需自研 | "正文落盘 + 预览留上下文 + 模型可取回"三件套，是长工具结果的通用治理模板（项目 05 的 toolhub 大结果治理可对照） |
 | best-effort 辅助步（中断穿透、异常 warn 继续） | Reactor `onErrorResume` 惯用法 | 辅助功能的失败不该阻断主链，但**停机中断必须穿透**（`containsInterruptedException` 检查）——18 篇优雅停机在应用代码层的同款写法 |
 
-## 8. 适用与不适用
+## 9. 适用与不适用
 
 **适用**：长会话场景调压缩参数前想理解阈值语义（`triggerTokens=0` 的动态模式默认开启）；自研上下文治理/记忆系统找参照实现；排查"摘要后模型忘了早期约定/工具结果变预览"类问题的机制根源。
 
 **不适用**：短对话场景压缩永不触发（默认阈值不命中），本篇是背景知识；记忆的双层模型与提示词配方在 09 篇（本篇讲执行管线不重讲概念）；技能/子 Agent 中间件的内部（#10-17）在 10/11 篇，本篇只给装配位置。
 
-## 9. 小结
+## 10. 小结
 
 金句：**HarnessAgent 的 2922 行可以压缩成一句话——"替你把 17 个中间件按正确顺序装进 ReActAgent"；而压缩管线的全部巧思，是让上下文在溢出前一轮被"免费的减法 + 一次摘要调用"接住，旧的对话变总结、大的结果变预览，什么都没丢，只是换了存放的层级。**
 
@@ -191,9 +290,12 @@ flowchart LR
 5. 安全切点防的是什么？"最小完整单元"是什么？
 6. 滚动摘要为什么包含旧摘要、flush 却排除旧摘要？
 7. 80K 卸载的四个默认值连出的完整策略？eviction 与 compaction 的分工？
+8. "17 个中间件"为什么是最大集？默认配置下大概装几个？你的自定义中间件默认在压缩的内侧还是外侧？
+9. `triggerTokens=0`、`reserved>=contextWindow`、`keepTokens=-1` 三个边界各解析成什么？
+10. 摘要 LLM 调用失败时，压缩是"跳过"还是"仍然替换前缀"？此时唯一的兜底是什么？
 
 收官钩子：五篇源码深读至此，AgentScope 的内核（主循环/工具/中间件/状态/记忆）全部下钻完毕——下一篇做全源码综合：可复用的架构模式清单与"如果要自研 Agent 框架"的取经手册。
 
 ---
 
-**变更史**：2026-10-15 初版（HarnessAgent 装配序列 L2427-2860 与 ConversationCompactor L92-336 全文精读；80K 阈值族/动态阈值公式/HarnessRuntimeMiddleware 无 order 为源码实证）。2026-10-15 初学者适配（定位加"何时来读"指引 + 二分/病历白话与类比 + 一处一问自查；技术层零回退）。
+**变更史**：2026-10-15 初版（HarnessAgent 装配序列 L2427-2860 与 ConversationCompactor L92-336 全文精读；80K 阈值族/动态阈值公式/HarnessRuntimeMiddleware 无 order 为源码实证）。2026-10-15 初学者适配（定位加"何时来读"指引 + 二分/病历白话与类比 + 一处一问自查；技术层零回退）。2026-10-24 知识深化（新增 §7 条件装配表/用户中间件层级/阈值三边界/压缩三级降级/估算成本/参数判据；修订 §4.1 的 truncateArgs 默认关闭；§8-§10 顺延）。

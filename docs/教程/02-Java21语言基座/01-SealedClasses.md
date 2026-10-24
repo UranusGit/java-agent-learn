@@ -126,6 +126,23 @@ final class InfoEvent extends SystemEvent {
 non-sealed class CustomEvent implements Event { }   // ⑥ 开放：任何类都可以再继承 CustomEvent（但必须显式声明 non-sealed）
 ```
 
+> 布局提示：上面为了讲语法把多个 `public` 类型放进同一个代码块；真实项目必须**一个 public 类型一个文件**（铁律 8.1）——接口一个文件，每个 record 一个文件。§5.3 给出补类型时的联动清单。
+
+### 1.4 permits 的六种真实报错（JDK 21 逐条编译）
+
+语法规则文字抽象，报错原文最能定位。以下每行都是独立文件的最小复现：
+
+| 违规写法 | 编译器报错（原文） | 规则 |
+|---------|------------------|------|
+| 子类只写 `class A implements S` | `需要密封、非密封或最终修饰符` | 直接子类必须是 final / sealed / non-sealed |
+| permits 漏列一个同文件实现类 | `类不得扩展密封类：S3（因为它未列在其 'permits' 子句中）` | permits 清单必须**恰好**等于全部直接子类 |
+| permits 列了不存在的类 | `找不到符号: 类 B2` + `无效的 permits 子句` | 清单里每个名字都必须真实存在 |
+| permits 重复同一类 | `无效的 permits 子句（不得包含重复项：A4）` | 不能重复 |
+| 密封类型没有任何子类 | `密封类必须具有子类` | 至少一个直接子类 |
+| 子类在别的包（未命名模块） | `未命名模块中的类 S2 无法扩展其他程序包中的密封类` | 未命名模块下必须同包；具名模块下必须同模块 |
+
+另外两条容易混：① `permits` 可以省略的前提是**全部直接子类与密封类在同一个编译单元**，跨文件省略会得到上面"密封类必须具有子类"+"未列在其 permits 子句中"两条错；② 嵌套类可以直接写 `permits S.A`，`record A` 嵌套在 `S` 体内也合法（实测编译通过）。版本事实：sealed 是 [JEP 409](https://openjdk.org/jeps/409)（JDK 17 正式，Closed/Delivered）；本篇用到的 record 模式是 [JEP 440](https://openjdk.org/jeps/440)、switch 模式匹配是 [JEP 441](https://openjdk.org/jeps/441)（均 JDK 21 正式）。
+
 
 ## 2. 密封类在 Agent 状态机中的应用
 
@@ -340,6 +357,19 @@ public class StateMachine {
     }
 }
 ```
+
+> ★ 穷举提示：上面 `transition` 末尾的 `default` 是为了兜住"状态合法、但事件不匹配"的组合，代价是——将来新增状态时这个 switch **不会**编译报错，新状态会静默落进 default。要保留穷举守护，把非法事件的兜底**下沉到每个 case 分支内部**（每个状态分支自己 throw），让最外层 switch 保持无 default；判据与对照见 00 篇 §3.5。
+
+### 2.4 `case null`、总模式与支配规则
+
+密封层级的 switch 还有几个常被忽略的细节（JDK 21 实测）：
+
+1. **null 不会自动兜底**：`switch (state)` 的 selector 为 null 且没有 `case null` 时，运行时直接抛 `NullPointerException`——穷举性检查管的是"类型分支"，不管 null。
+2. **`case null` 可以单独写，也可以和 default 合并**：`case null -> "null"` 或 `case null, default -> "null-or-其他"`（JDK 21 支持，实测输出正确）。只有确实把 null 当合法输入时才写；否则让 NPE 暴露调用方 bug 更诚实。
+3. **总模式（total pattern）也是"兜底"**：`case AgentState s -> ...` 能编译且覆盖全部，但它和 default 一样会让"新增子类型"失去编译提醒。它必须放在最后，放在前面会报 `此 case 标签由前一个 case 标签支配`。
+4. **父类型分支可以一次覆盖整棵子树**：`case RequestMessage req -> ...` 会覆盖 `RequestMessage` 的全部 permitted 子类型，不需要逐个列出——这是 §4.2 多层路由能写得这么短的原因。
+
+一句话：想要穷举守护，就**只写具体子类型、不写 default/总模式、显式处理 null**（若 null 合法）。
 
 
 ## 3. 密封类在事件溯源中的应用
@@ -655,6 +685,19 @@ graph TB
 
 每一层 switch 都有编译时穷举保障。新增任何消息子类型，编译器会指出所有遗漏的 switch 分支。
 
+### 4.3 包级可见性：JSON 能通，Java 侧未必能穷举
+
+"public sealed interface + 包私有 record 实现"是很常见的封闭 API 写法：外部能拿到 `Shape`，但不能 new 具体实现。它在两个边界上的表现完全不同（JDK 21 + Jackson 实测）：
+
+| 场景 | 结果 |
+|------|------|
+| 同包内 switch 穷举 `Circle/Square` | 正常编译、穷举检查生效 |
+| 跨包 switch 写 `case p.Circle c` | 编译错：`Circle 在 p 中不是公共的; 无法从外部程序包中对其进行访问` |
+| 跨包只写 `default` 或总模式 `case Shape s` | 能编译，但**失去按子类型的穷举检查** |
+| 跨包 Jackson 反序列化 `{"@type":"circle",...}` | 成功——Jackson 用反射实例化包私有 record，能拿到 `p.Circle` |
+
+结论：**JSON 边界能通 ≠ Java 侧能穷举**。如果这个契约的使用方需要"新增子类型就编译报错"，子类型就必须对使用方可见（public，且按铁律 8.1 一文件一个）；如果就是要隐藏实现，那就接受使用方只能写 default/总模式，改为在接口上提供操作（把 `area()` 这类行为放进接口，让每个实现自己实现），而不是依赖外部 switch。
+
 
 ## 5. 密封类在结构化输出中的角色
 
@@ -715,6 +758,28 @@ public sealed interface ExtractionResult
 | `@JsonSubTypes.failOnRepeatedNames` | `boolean` | 否 | `false` | 子类型名重复是否报错 |
 | `Type.value` | `Class<?>` | 是 | — | 子类型的 Class 对象 |
 | `Type.name` | `String` | 否 | `""` | 该子类型的标识名（`Id.NAME` 时即写进 `@type` 字段的值） |
+
+### 5.3 落地清单：sealed + record + JSON 的三处联动
+
+多态 JSON 不是只加两个注解就完事。新增一个子类型时，要同步改**四处**，漏一处就是线上事故：
+
+| 位置 | 要做什么 | 漏了会怎样 |
+|------|---------|-----------|
+| 文件布局 | 新建 `XxxRecord.java`，一个 public 类型一个文件 | 多个 public 类型塞一个文件直接编译错（铁律 8.1） |
+| 密封契约 | 接口 `permits` 加新类型 | 编译错：`类不得扩展密封类 ... 未列在其 'permits' 子句中`（§1.4） |
+| Jackson 注册 | `@JsonSubTypes` 加 `@Type(value=..., name=...)` | **序列化能过、反序列化失败**（实测见下） |
+| 消费方 switch | 补分支（无 default 时编译器会逼你） | 编译错（这正是我们要的） |
+
+第三行最隐蔽。实测（Jackson 2.21.4 / 3.1.4 行为一致）：`permits` 有两个子类，但 `@JsonSubTypes` 只登记了一个——
+
+```text
+序列化未登记子类型: {"@type":"Square2","side":1.0}   ← 居然成功，type 用了简单类名
+反序列化未登记子类型失败 -> InvalidTypeIdException    ← 读回来就炸
+```
+
+因为 Jackson 序列化时能按运行时类型兜底写类名，但反序列化只认 `@JsonSubTypes` 登记表。**测试必须覆盖"每个子类型各一次 round-trip"**，只测一个子类型会漏掉这种半通状态。
+
+其他落地要点：① `@JsonTypeInfo` 标在**密封接口**上，不是每个 record 上；② 优先 `Id.NAME` 而不是 `Id.CLASS`——后者把全限定类名写进 JSON，改包名/类名就破坏历史数据；③ 未知 `@type` 与缺 `@type` 都抛 `InvalidTypeIdException`（实测），需要兜底时用 `defaultImpl`，但要明确兜底类型是否真的语义安全；④ 不要指望 `entity()` 自动生成的 Schema 把多态的所有合法 `@type` 都表达清楚——Prompt 里应显式列出允许的取值，否则模型可能编一个没登记的名字。
 
 
 ## 6. 密封类的设计原则
@@ -795,3 +860,5 @@ public double area(Shape shape) {
 3. `@JsonTypeInfo` 的哪个属性必填、没有默认值？`include` 的默认值是什么？
 4. 为什么"面向用户的插件接口"和"开源库的核心 SPI"不适合 sealed？判断标准是什么？
 5. sealed interface + record 的组合对应函数式编程里的什么概念？它给 switch 带来哪项编译期保障？
+6. 直接子类漏写 final/sealed/non-sealed、permits 漏列/多列/重复，各会得到什么编译错误？（§1.4）
+7. `permits` 和 `@JsonSubTypes` 都登记了子类型，只漏了后者会怎样？为什么测试必须每个子类型各做一次 round-trip？（§5.3）

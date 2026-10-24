@@ -125,7 +125,7 @@ private Flux<AgentEvent> buildAgentStream(
                         : c.put(AgentEventEmitter.CONTEXT_KEY,
                                 (AgentEventEmitter) sink::next))            // ④ 工具侧发射器
                 .doFinally(signal -> {
-                    sink.next(new AgentEndEvent(replyId));                  // ⑤ 终事件（无论成败）
+                    sink.next(new AgentEndEvent(replyId));                  // ⑤ 终事件（成功路径可送达）
                     sink.complete();
                 })
                 .subscribe(finalMsg -> sink.next(new AgentResultEvent(finalMsg)),  // ⑥ 结果事件
@@ -142,7 +142,7 @@ private Flux<AgentEvent> buildAgentStream(
 1. **`Flux.create` + 内部 `subscribe`**：不是把 `Mono<Msg>` 直接转换，而是在一个手动泵（`FluxSink`）里订阅生命周期 Mono——这样"事件从深处的 reasoning/acting 冒出来"有了统一的物理出口；
 2. **事件出口走 Reactor Context**（③ `EVENT_SINK_KEY`）：深处代码不持有 sink 引用，而是从上下文取——这是 WebFlux 铁律"禁止 ThreadLocal、用 Reactor Context"的框架内应用（本体系 [教程 04-Reactor响应式实操] 的同一原则）；
 3. **`AgentEventEmitter.CONTEXT_KEY`**（④）：给工具代码一个 `emit(event)` 的口子（比如 `agent_spawn` 工具发 `SubagentExposedEvent`）——`@FunctionalInterface`，方法引用 `sink::next` 直接充当实现；
-4. **`AgentEndEvent` 挂在 `doFinally`**（⑤）：**取消、错误、完成三种信号都会发它**——订阅方永远能收到流结束的明确边界，这与 02 篇"事件流有始有终"的承诺对应；
+4. **`AgentEndEvent` 挂在 `doFinally`**（⑤）：完成、错误、取消三种信号都会触发 `doFinally` 这段代码——**但只有完成路径上 `AgentEndEvent` 能真正送达订阅方**：错误路径上 `sink::error` 先终止了 sink，随后 `doFinally` 里的 `sink.next` 被丢弃；取消路径上 sink 已取消，同样发不出去（2026-10-24 用 Reactor 3.8.6 最小程序实测：订阅方先收到 `onError`，再执行 `doFinally`）。所以"事件流有始有终"的准确版本是：**成功路径有 `AgentResultEvent` + `AgentEndEvent`；错误/取消路径以 Flux 的终止信号为准，别等 `AgentEndEvent`**（详见 §8.2）。
 5. **`AgentResultEvent` 紧贴 `AgentEndEvent`**（⑥）：最终 `Msg` 只在结果事件里出现一次，成功路径专属；
 6. **`sink.onCancel`**（⑦）：订阅方取消流 = 生命周期 Mono 被取消 = 下游模型 HTTP 流被取消——用户关页面即中止推理，链路零残留；
 7. **`OverflowStrategy.BUFFER`**（无界缓冲）：事件生产速率不会被订阅方背压反压死——代价是慢消费者会积压内存（生产上 SSE 出口要自己加窗口/限速，呼应 13 篇）。
@@ -151,7 +151,7 @@ private Flux<AgentEvent> buildAgentStream(
 
 ## 4. 一次调用的作用域：`CallExecution`
 
-主循环不是类字段上的方法，而是**内部类 `CallExecution` 的方法**（L1638 起）——每次 `call()` 新建一个实例，所有可变状态收在作用域里，`ReActAgent` 实例本身保持无请求态（这就是 18 篇"多副本无状态扩展"的源码根据）。作用域字段表：
+主循环不是类字段上的方法，而是**内部类 `CallExecution` 的方法**（L1638 起）——每次 `call()` 新建一个实例，绝大多数可变状态收在作用域里，`ReActAgent` 实例本身不携带会话状态（这是 18 篇"多副本无状态扩展"的源码根据；共享 Toolkit 与 `activeRc` 的例外见 §8.4）。作用域字段表：
 
 | 字段 | 类型 | 职责 |
 |---|---|---|
@@ -342,44 +342,146 @@ private Mono<Void> checkInterrupted() {
 }
 ```
 
-于是 `interrupt(userId, sessionId)` 只影响该槽位——同实例上其他用户的并发调用完全无感（实例无请求态，§4）。中断的传播路径：推理相检查点（相位边界）→ 模型流逐 chunk 检查（chunk 边界）→ `InterruptedException` 冒泡 → `onErrorResume` 按 `partialReasoningPolicy` 决定半截消息去留（§5.1 ⑨）→ `buildAgentStream` 的 `doFinally` 仍发 `AgentEndEvent`。订阅方视角：流正常结束（有终事件），错误以 `InterruptedException` 信号传递。
+于是 `interrupt(userId, sessionId)` 只影响该槽位——同实例上其他用户的并发调用不受该会话的中断影响（会话状态在作用域内，§4；共享物边界见 §8.4）。中断的传播路径：推理相检查点（相位边界）→ 模型流逐 chunk 检查（chunk 边界）→ `InterruptedException` 冒泡 → `onErrorResume` 按 `partialReasoningPolicy` 决定半截消息去留（§5.1 ⑨）→ `buildAgentStream` 的 `doFinally` 仍会执行，但错误路径上 sink 已被 `sink::error` 终止，`AgentEndEvent` 发不出去（§8.2 实测）。订阅方视角：**错误路径以 Flux 的 `onError` 为准**，`InterruptedException` 信号传递后不会再有 `AgentEndEvent`。
 
 **恢复侧**（与 07 篇呼应）：停机中断的会话重入时，`doCallInner` 开头 `checkAndClearShutdownInterruptedForState(state)` 命中则**丢弃本次重复输入**（客户端重试往往原样重发同一条 prompt），直接从已保存的上下文续跑——"shutdownInterrupted 标记"的实际消费点就在这 10 行。
 
-## 8. 转译到 Spring AI / Java 生态
+## 8. 终局、事件出口与并发边界（补充深水）
+
+§5 讲了主循环怎么转，但"什么时候停"只给了骨架。这一段把循环当状态机来读：**入口有两个、出口有七条、事件有五个物理通道、中断有四个检查点**——这四个数字对齐了，读事件日志时就不会把"正常完成"误判成"卡住"。
+
+### 8.1 两个入口与七条终局
+
+入口只有两个（`ReActAgent.java` L2268-2280）：
+
+```java
+// ReActAgent.java L2268-2280
+private Mono<Msg> coreAgent() { return executeIteration(0); }   // 新调用：从推理相第 0 轮进
+private Mono<Msg> resumeAgent() { return acting(0); }           // 有悬置工具：直接跳过推理进行动相
+```
+
+`coreAgent` 与 `resumeAgent` 的分界就是 §4.1 五路分发的落地：有 pending 工具且无需再想 → `resumeAgent`；否则 `coreAgent`。此后循环在 `reasoning(iter)` 与 `acting(iter)` 之间递归推进，**每次递归都重新走一遍 `maxIters` 判断**（L2295-2297）：
+
+```java
+// ReActAgent.java L2295-2297
+if (!ignoreMaxIters && iter >= maxIters) {
+    return summarizing();
+}
+```
+
+七条终局路径（按发生频率排序）如下，`GenerateReason` 是调用方区分"为什么回来"的唯一稳定信号：
+
+| # | 终局 | 触发条件（源码位置） | 返回消息的 GenerateReason |
+|---|---|---|---|
+| 1 | 正常完成 | `isFinished`：无工具调用且有非空白文本（L3761-3774） | 未显式设置 → `Msg.getGenerateReason()` 默认 `MODEL_STOP`（`Msg.java` L620-628） |
+| 2 | 推理中喊停 | 中间件/钩子发 `RequestStopEvent`（L2370-2389） | 事件携带的 reason（通常是 `MIDDLEWARE_STOP_REQUESTED`） |
+| 3 | 权限询问 | `actingStream` 发 `RequireUserConfirmEvent + RequestStopEvent(PERMISSION_ASKING)`（L2885-2890） | `PERMISSION_ASKING`（L2764-2771） |
+| 4 | 工具悬置 | 工具抛 `ToolSuspendException` 或 external 短路（L2778-2783） | `TOOL_SUSPENDED`（`buildSuspendedMsg` L3287-3302） |
+| 5 | 行动后喊停 | `PostActingEvent.stopAgent()`（L2795-2807） | `ACTING_STOP_REQUESTED` |
+| 6 | 全部工具被拒 | 最近一轮工具结果全 DENIED，经 `onActing` 链发 `AllToolsDeniedEvent`（L3828-3875） | `ALL_TOOLS_DENIED`（钩子未改时） |
+| 7 | 迭代预算耗尽 | `iter >= maxIters` → `summarizing()`（L3503-3595） | `MAX_ITERATIONS` |
+
+还有一条**不是终局的回环**：模型无工具调用、也没有可见文本（思考模型把答案全写进思考通道）时，框架注入一条持久化的空响应提醒并继续（L2461-2470）——它靠 `maxIters` 收口，所以在上表里看不到"空响应退出"这一行。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    R["reasoning(iter)"] --> M{"iter >= maxIters?"}
+    M -->|是| S["summarizing()<br/>MAX_ITERATIONS"]
+    M -->|否| F{"isFinished?"}
+    F -->|有工具调用| A["acting(iter)"]
+    F -->|无工具且有文本| DONE["返回结果<br/>MODEL_STOP"]
+    F -->|无工具且空文本| REM["注入空响应提醒<br/>回环"]
+    REM --> R
+    A --> P{"权限闸"}
+    P -->|ASK| ASK["RequireUserConfirmEvent<br/>PERMISSION_ASKING"]
+    P -->|DENY 全部且钩子喊停| DENY["ALL_TOOLS_DENIED"]
+    P -->|ALLOW| EXEC["执行工具"]
+    EXEC --> SUS{"有悬置结果?"}
+    SUS -->|是| SUSP["buildSuspendedMsg<br/>TOOL_SUSPENDED"]
+    SUS -->|否| STOP{"中间件或钩子喊停?"}
+    STOP -->|是| HALT["MIDDLEWARE_STOP_REQUESTED<br/>或 ACTING_STOP_REQUESTED"]
+    STOP -->|否| R
+```
+
+### 8.2 事件的五个物理出口
+
+`publishEvent` 不是唯一出口。事件从内核到订阅方共有五个通道，混起来看会以为"某些事件漏发了"：
+
+| 通道 | 事件 | 源码位置 |
+|---|---|---|
+| ① `AgentStartEvent` / `AgentEndEvent` / `AgentResultEvent` | 流边界三件套 | `buildAgentStream` 直接 `sink.next`（L1045、L1080-1092） |
+| ② 推理/行动/总结三相连线 | `ModelCall*`、`TextBlock*`、`ToolCall*`、`ToolResult*` 等 | 三处 `.doOnNext(this::publishEvent)`（L2361、L2888、L3612） |
+| ③ 工具批次内部流 | 每个工具结果的 `Start → Delta* → End` | `runToolBatch` 直接 `sink.next`（L2973、L2994、L3007、L3095、L3117） |
+| ④ 零散事件 | `UserConfirmResultEvent`（L1897）、`ExternalExecutionResultEvent`（L2246）、`ExceedMaxItersEvent`（L3532） | 直接 `publishEvent` |
+| ⑤ 外部转发 | 子 Agent 事件回父流 | `publishEvent` 的 fallback：`eventSink` 为空时走 `externalEventEmitter`（L2119-2127） |
+
+三个顺序保证值得记住：`AgentResultEvent` 在生命周期 `subscribe` 的成功回调里发，`AgentEndEvent` 在 `doFinally` 里发——**成功路径上 Result 一定先于 End**；但 `doFinally` 会在完成/错误/取消三种信号后执行，**只有完成路径上 sink 尚可用，`AgentEndEvent` 才送得出去**（错误路径 `sink::error` 先终止、取消路径 sink 已取消，2026-10-24 Reactor 3.8.6 最小程序实测确认），所以"流有终事件"不是成功判据；`publishEvent` 优先用本调用的 `eventSink`，子 Agent 没有自己的 sink 时才降级到父 emitter（L2119-2124），这就是 10 篇子 Agent 事件不串台的物理原因。
+
+### 8.3 中断的四个检查点与两条善后路径
+
+`checkInterrupted()`（L1721-1728）读的是 `state.interruptControl()`——**挂在会话状态上、不参与序列化**（`AgentState.java` L79 的 `transient volatile`）。四个检查点：
+
+1. **相位边界**：每轮 `reasoning` 开头（L2302）；
+2. **模型 chunk 边界**：`modelCallStream` 每个 chunk 前（L2541）；
+3. **总结 chunk 边界**：`summaryModelCallStream` 每个 chunk 前（L3623）；
+4. **进入行动相前**：`runPostReasoningPipeline` 末尾（L2474）。
+
+中断从检查点冒泡到 `AgentBase.createErrorHandler`（`AgentBase.java` L495-505）后分成两条善后路径，**按 `InterruptSource` 分流**（`ReActAgent.handleInterrupt` L4041-4078）：
+
+- **USER 中断**：先 `synthesizeErrorResultsForPendingToolCalls()`（L4058）给已写进上下文的 `tool_use` 补合成的错误结果——否则下一轮会带着"有调用无结果"的坏上下文重放；再追加一条 `GenerateReason.INTERRUPTED` 的恢复消息并落库（L4062-4075）。
+- **SYSTEM 停机**：`saveOnInterruptObserved(requestId)` 后抛 `AgentShuttingDownException`（L4050-4057），把保存交给停机管理器（18 篇的排水路径）。
+
+这条分流解释了两个常见疑问：为什么用户中断后历史里会多一句"I noticed that you have interrupted me"（框架替你给模型一个可续的语义锚点）；为什么停机中断不会在普通保存路径里抢跑（保存由 shutdown 路径统一做，避免半截状态先落盘）。
+
+### 8.4 并发边界的诚实声明
+
+20 篇 §4 说"实例本身保持无请求态"，这句话**只对 `CallExecution` 覆盖到的状态成立**。源码里仍有三处实例级共享可变物：
+
+- `private volatile RuntimeContext activeRc`（L283，L747 写、L821 清）——供调用外的 getter 读取"最近一次调用"的身份；
+- `toolkit.setActiveGroups(...)`（L696）——每次调用把该会话的工具组写进**共享 Toolkit**；
+- `toolkit.setInternalChunkCallback(...)`（L2983）——工具批次执行时设置**共享回调**，并发批次会互相覆盖。
+
+`AgentBase` 的类注释把边界说得更直白（L68-71）："Agent instances are NOT designed for concurrent execution... safe only under single-threaded execution per agent instance." 所以生产结论要改写为：**同会话由串行门排队；跨会话的并发安全只覆盖 `CallExecution` 里的状态，不覆盖共享 Toolkit 与 `activeRc`**。稳妥做法是**每会话/每请求一个 Agent 实例**（01 篇的 build-per-request 纪律），把"多副本扩展"放在进程级，而不是在单实例上压跨会话并发。
+
+❓ 一问自查：看到 `AgentEndEvent` 就说明调用成功了吗？（答案：不。`doFinally` 在完成/错误/取消三种信号后都会执行，但只有完成路径上 sink 尚可用、`AgentEndEvent` 才送得出去；成功要看有没有 `AgentResultEvent`，以及结果消息的 `GenerateReason`。）
+
+## 9. 转译到 Spring AI / Java 生态
 
 把这套实现映射到本体系主线技术栈，四条可移植结论：
 
 | AgentScope 的做法 | Spring AI 2.0 对应物 | 架构启示 |
 |---|---|---|
 | `Flux.create(sink)` + Reactor Context 传 `EVENT_SINK_KEY` | Advisor 链上的 `ChatClientRequest`/`stream()` + `contextWrite` | 事件/上下文出口统一走 Reactor Context，与 ThreadLocal 彻底切割——本体系 [教程 04-Reactor响应式实操/08-调度器与线程实操] 的守卫律在框架内核级的样板 |
-| `CallExecution` 每调用作用域 + 实例无请求态 | Spring AI 的 `ChatClient` 无状态 + 每请求 `prompt()` 组装 | "共享不可变、可变按调用隔离"是多副本扩展的通用前提，教程 11 的无状态扩展在两者同源 |
+| `CallExecution` 每调用作用域（共享 Toolkit 例外见 §8.4） | Spring AI 的 `ChatClient` 无状态 + 每请求 `prompt()` 组装 | "共享不可变、可变按调用隔离"是多副本扩展的通用前提，教程 11 的无状态扩展在两者同源 |
 | `ReasoningContext` 三累积器 + 块切换即收口 | 无直接对应（Spring AI 流式返回 `Flux<ChatResponse>`，聚合交给应用） | 自研流式 UI 网关时，"Start/Delta/End 严格配对 + 切换收口"是可以直接抄的事件契约（13 篇 SSE 网关的帧设计） |
 | `saveIfVersion` 乐观锁 + 冲突放弃 + 计数器 | 需自研（教程 23 的 ChatMemory 持久化无版本机制） | 多副本会话状态写冲突的裁决范式：CAS 失败 = 会话已被接管 = 放弃覆盖，宁丢写不串台 |
 
 **给自研框架的三条取经**：① 横切能力（停机/观测）框架隐式挂链头，不靠用户自觉；② 悬置状态必须有恢复决策树（§4.1 五路），且"不可恢复"要显式抛异常而不是静默；③ 中间件改写要回填权威状态（§6 末），否则事件流与上下文悄悄分叉——这是很多自研 Agent 框架的隐性 bug 源。
 
-## 9. 适用与不适用
+## 10. 适用与不适用
 
 **适用**：为 AgentScope 定制中间件/事件消费前想搞清事件时序保证的；排查"事件顺序异常/块不闭合/中断没生效"类问题的；自研 Agent 内核找参照实现的。
 
 **不适用**：日常使用框架不需要读本篇（01-13 篇的行为描述够用）；本篇行号随版本漂移，升级后以方法名为锚重新定位；`state` 持久化细节（CAS/四后端）在 23 篇展开，本篇只取与主循环相关的部分。
 
-## 10. 小结
+## 11. 小结
 
 金句：**一个 5355 行的类，内核却只有一句话——"推理到不再要工具为止"；其余全部工程量，都花在让这句话在流式、中断、权限、恢复、并发的现实下依然成立。**
 
 合上书自测：
 
 1. `call()` 与 `streamEvents()` 谁是主路径？两者怎么共享内核？
-2. `AgentEndEvent` 挂在 `doFinally` 上意味着什么？`AgentResultEvent` 为什么只在成功路径出现？
+2. `AgentEndEvent` 挂在 `doFinally` 上意味着什么？为什么错误/取消路径它可能送不到？`AgentResultEvent` 为什么只在成功路径出现？
 3. `doCallInner` 五路分发分别处理什么？"关恢复 + 无结果"为什么抛异常而不是静默？
 4. 块级事件怎么保证 Start/Delta/End 严格配对？块切换时发生什么？
 5. 中断精度为什么是会话级？`partialReasoningPolicy=DISCARD` 只在什么组合下生效？
 6. 空响应回环注入的合成消息与 `TaskReminderMiddleware` 的提醒有何本质区别？
+7. 七条终局路径各返回什么 `GenerateReason`？`AgentEndEvent` 为什么不能作为成功信号？
+8. USER 中断与 SYSTEM 停机在 `handleInterrupt` 里各走哪条善后路径？为什么前者要先给 pending 工具补错误结果？
 
 下一钩子：主循环每轮都要向 Toolkit 要工具清单、把调用分发下去——工具从注解到 schema 到执行的全链路源码，下一篇拆 `Toolkit` 的 1060 行。
 
 ---
 
-**变更史**：2026-10-15 初版（全部行号与签名引自本地 `agentscope-core-2.0.3-sources.jar` 解压源码，与 2.0.3 jar 字节码同源；未实测运行行为处已按源码语义描述并标注）。2026-10-15 初学者适配（定位加"何时来读"指引 + sources jar/作用域白话 + 一处一问自查；技术层零回退）。
+**变更史**：2026-10-15 初版（全部行号与签名引自本地 `agentscope-core-2.0.3-sources.jar` 解压源码，与 2.0.3 jar 字节码同源；未实测运行行为处已按源码语义描述并标注）。2026-10-15 初学者适配（定位加"何时来读"指引 + sources jar/作用域白话 + 一处一问自查；技术层零回退）。2026-10-24 知识深化（新增 §8 终局/事件出口/中断/并发边界：七条终局与 `GenerateReason` 对照、五个事件物理通道、`handleInterrupt` 双路径、共享 Toolkit 的并发边界；§9-§11 顺延）。

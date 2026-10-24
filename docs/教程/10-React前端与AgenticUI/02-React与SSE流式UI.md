@@ -150,6 +150,43 @@ function parseSSE(buffer: string): ParsedEvents {
 
 注释行（`: keep-alive`）就是后端的心跳（[教程 05-SpringAI核心机制/08-SSE流式通信 §10.3 心跳保活]）——前端解析时静默跳过，但它的存在维持了代理不掐断连接。
 
+### 1.4 SSE 帧解析的协议边界：上面的简化解析器会在哪坏
+
+§1.3 的 `parseSSE` 是教学简化版，够跑通"后端自己发的、格式规整的事件"；但 SSE 是有正式规范的（WHATWG HTML Living Standard 的 [Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) 一节），生产解析器要覆盖下面这些边界，否则会出现在"本地全绿、线上偶发丢帧"的幽灵 bug：
+
+| 规范点 | 简化版的写法 | 会怎么坏 | 正确做法 |
+|---|---|---|---|
+| 行结束符可以是 `\r\n`、`\r` 或 `\n` | `buffer.split('\n\n')` | 某些代理/服务端发 `\r\n\r\n` 时永远切不出帧，事件全积在 buffer 里 | 解析前统一行尾（注意跨 chunk 的半截 `\r`），或按三种分隔符切 |
+| 一个事件可有多行 `data:` | `data += line.slice(5).trim()` | 多行 data 被无分隔地拼在一起，JSON/文本粘连 | 每行 `data:` 的值用 `\n` 连接；只剥冒号后的**一个**前导空格 |
+| 字段名后有可选空格 | `line.slice(6).trim()` 去掉所有空白 | 值里有意义的首尾空格被误删（代码/缩进类内容） | 只剥一个前导空格，其余保留 |
+| `id:` 字段维护 Last-Event-ID | 完全忽略 | 断线重连拿不到游标，无法续传（§3.2） | 解析 `id:` 并写入 `lastEventIdRef`；空 `id:` 表示重置 |
+| `retry:` 字段指定重连间隔 | 忽略 | 自建重连只能用固定退避，失去服务端调控能力 | 解析 `retry:`（毫秒），作为退避下限/上限的输入 |
+| 空 `data:` 也构成事件 | `if (data)` 直接跳过 | 服务端用空 data 做"信号"时被吞 | 按"是否收到 `data:` 字段"判断，而不是按字符串非空 |
+
+生产解析器的字段处理骨架（帧切分沿用 §1.3 的 remainder 思路）：
+
+```ts
+interface SseFrame { event: string; data: string; id?: string; retry?: number; }
+
+function parseFrame(raw: string): SseFrame | null {
+  let event = 'message', data = '', hasData = false, id: string | undefined, retry: number | undefined;
+  for (const line of raw.split('\n')) {
+    if (line === '' || line.startsWith(':')) continue;       // 空行/注释（心跳）
+    const colon = line.indexOf(':');
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? '' : line.slice(colon + 1);
+    if (value.startsWith(' ')) value = value.slice(1);       // 只剥一个前导空格
+    if (field === 'event') event = value;
+    else if (field === 'data') { data += (hasData ? '\n' : '') + value; hasData = true; }
+    else if (field === 'id') id = value;
+    else if (field === 'retry' && /^\d+$/.test(value)) retry = Number(value);
+  }
+  return hasData ? { event, data, id, retry } : null;
+}
+```
+
+配套一条：**后端必须回 `Content-Type: text/event-stream` 并禁用缓冲**（`X-Accel-Buffering: no` 或等价配置）——前端解析再正确，代理把整段响应攒起来一次性下发，流式也就名存实亡（后端侧见 [教程 05-SpringAI核心机制/08-SSE流式通信 §10.1]）。
+
 
 ## 2. 封装为自定义 Hook：useChatStream
 
@@ -228,6 +265,8 @@ export function useChatStream(sessionId: string) {
 - **AbortController 放 useRef** 而非 state——它变了不需要重渲染（[教程 10-React前端与AgenticUI/00-React入门与现代前端工程 §3.3]）
 - **依赖数组只有 sessionId**——send 的重建只随会话切换，输入内容变化不会导致 send 重建（对应 [教程 10-React前端与AgenticUI/00-React入门与现代前端工程 §3.2 的 SSE 依赖坑]）
 - **主动取消与失败分流**——AbortError 是正常操作路径，不进错误态
+- **取消只停"前端消费"，不等于"服务端已停"**——abort 断开连接后，后端靠取消传播停止上游生成（[教程 05-SpringAI核心机制/08-SSE流式通信 §5.5]），但已经产生的 token 不会回滚；UI 应保留已显示内容并标记"已停止"
+- **读循环要收尾**：`read()` 因 abort reject 后，在 `finally` 里 `reader.releaseLock()`；只 abort 不释放 reader，锁会一直挂在 response body 上
 
 **规格参考：AbortController / AbortSignal**（浏览器接口，来源：[MDN AbortController](https://developer.mozilla.org/en-US/docs/Web/API/AbortController)）
 
@@ -439,6 +478,27 @@ export function useChatStream(sessionId: string) {
 | 取消 | `cancelAnimationFrame(handle)` | 取消尚未执行的回调（上文 `flushNow` 流结束时的强制收尾） |
 | 隐藏页签 | 浏览器暂停 rAF | 后台页签不重绘，回调挂起——刷新自动"免费暂停"，但连接不必断（§5.3 的纪律依据） |
 | 边界 | — | 回调要循环就必须在其中重新登记下一轮；句柄用 ref 持有才能取消（上文 `rafRef` 模式） |
+
+### 4.2.1 背压的第二层：缓冲上界与丢弃策略
+
+rAF 批量把"渲染频率"压到每帧一次，但没有回答另一个问题：**如果主线程被一次重渲染卡住 2 秒，`pendingTokensRef` 或底层流队列里积了 200 个 token，怎么办？** 缓冲区本身是内存，没有上界；而 `reader.read()` 的消费速度一旦长期落后于服务端生产速度，前端就是在用内存换时间。背压要分两层看：
+
+- **第一层（已做）**：把高频写入合并成低频渲染——rAF 批量。
+- **第二层（本节）**：给缓冲设上界，并按事件类型决定"满了丢谁"。**丢弃不是纯工程问题，是产品语义问题**——丢错类型，用户复制到的就是残缺答案。
+
+先按"丢了会不会伤害用户"把事件分三档：
+
+| 事件档 | 典型事件 | 缓冲满了怎么办 | 用户可见后果 |
+|---|---|---|---|
+| **不可丢** | 正文 `token`、`tool_result`、`done`、`error` | 不丢；改为**强制同步 flush**（把缓冲一次性 dispatch 出去）或暂停 `reader.read()` 让 TCP 窗口反压 | 无（最坏是一次长帧卡顿） |
+| **可合并** | 进度百分比、流式光标位置、重复的状态推送 | 只保留最新值（latest-wins），旧值直接覆盖 | 无（用户只关心最新状态） |
+| **可丢** | 纯装饰性动画帧、已过期的 toast、非关键埋点 | 直接丢，丢弃计数进 ref | 无；但丢弃要可观测（别静默） |
+
+**上界怎么定**：按"一次 flush 的最大可接受耗时"反推，而不是拍一个条数。举例：目标是单帧 render ≤ 16.7ms（60Hz），若你的 Profiler 实测是每 1KB 文本的 Markdown 渲染约 1ms，那么单次 flush 的正文上限约 16KB；超过就分帧 flush 或先渲染纯文本、空闲时再补格式。阈值写进配置并加指标（`stream_buffer_bytes`、`stream_dropped_events_total`），不要散落在魔法数里。
+
+**能不能靠"不读"给服务端反压？** Web Streams 的 `reader.read()` 不调用，浏览器会逐渐填满 TCP 接收窗口，服务端最终会感到写阻塞——但这条链路的每一跳（代理、SSE 框架）都可能有自己的缓冲，不能假设反压一定传得回去。因此**前端不要把"暂停读取"当唯一手段**：超过上界仍无缓解时，正确动作是 abort 连接、把已收到的内容按"不完整"呈现（§4.5），让用户决定重试还是继续。这和服务端 Reactor 的 `onBackpressureBuffer` 有界缓冲是同一个思路：**缓冲必须有界，溢出必须有明确策略**（[教程 03-WebFlux与响应式编程/02-背压与流量控制 §缓冲策略]）。
+
+多流并行时再加一条：**全页共享一个 rAF 节拍**，而不是每个流各注册一个 rAF。一个回调里遍历所有活跃流的缓冲、按优先级 flush（前台会话每帧、后台会话降频），既省调度开销，也让"哪个会话该先渲染"成为显式策略（多流形态见 §5.4）。
 
 ### 4.3 配套：状态下沉 + memo
 
@@ -663,11 +723,12 @@ async function notifyIfHidden(title: string, preview: string) {
 | 中断呈现 | 半截答案带"不完整"标记，续写 vs 重新生成把裁决权交给用户（§3.5） |
 | 错误三分类 | 连接的失败自动重连，对话的失败显式报错；停滞靠看门狗发现（§4.5） |
 | 虚拟列表判据 | 先 memo 后虚拟化：数量级 + DOM 重量 + 实测掉帧；历史区虚拟化、流式区豁免（§4.6） |
+| 背压两层 | rAF 降频 + 缓冲有界；正文不可丢、快照可合并、装饰可丢；溢出走 abort + 不完整呈现（§4.2.1） |
 | 多会话并行 | 连接是预算不是免费品：分优先级 → 聚合流两级降级；后台完成用 Notification 唤醒（§5.4） |
 
 ## 9. 合上书自测
 
-先别翻回去——下面 9 问凭记忆作答，再对照前文核查：
+先别翻回去——下面 10 问凭记忆作答，再对照前文核查：
 
 1. `EventSource` 的 `readyState` 有哪三种取值？它的默认 GET 请求能带自定义 Authorization 头吗？
 2. `TextDecoder.decode` 的 `{ stream: true }` 解决什么问题？不加它，中文流式输出会遇到什么症状？
@@ -678,5 +739,6 @@ async function notifyIfHidden(title: string, preview: string) {
 7. 断点续传请求有哪三种结局？"续写"与"重新生成"各依据什么判据选择？
 8. 哪类失败允许自动重连、哪类必须显式报错？半完成的消息要守住哪三条诚实呈现纪律？
 9. 虚拟列表的引入判据是哪三条、为什么流式实时区要豁免在外？并行会话超出连接预算时的两级降级形态是什么？
+10. rAF 批量之后还剩什么背压问题？正文 token、状态快照、装饰性事件三档各自的丢弃策略是什么？
 
 **下一篇**：[03-Agentic-UI设计.md](03-Agentic-UI设计.md) — 从"消费文本流"到"渲染 Agent 的思考与行动"：事件协议设计、工具透明化、生成式 UI 与 HITL 交互。

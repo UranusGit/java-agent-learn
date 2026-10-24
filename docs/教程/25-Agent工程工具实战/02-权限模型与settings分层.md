@@ -146,7 +146,7 @@ flowchart TD
 3. **CI/自动化环境里才考虑 bypass**，且容器化隔离优先于裸机 bypass（04 篇展开）；
 4. **定期审计三处**：`/permissions` 面板、settings.local.json 是否被误提交、CLAUDE.md 禁区是否还符合当前项目阶段。
 
-## 6. 总结
+## 7. 总结
 
 - 模式按信任度动态切：default → acceptEdits → 危险操作降档/plan mode；bypass 只给可丢弃环境；
 - settings 四层各管一段，团队共性随 git、个人私有进 local（并进 .gitignore）、全局层保持纯净；

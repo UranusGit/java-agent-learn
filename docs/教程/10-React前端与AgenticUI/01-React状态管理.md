@@ -58,6 +58,24 @@ mindmap
 
 一问自查：会话列表是②还是③？（提示：会话记录的真相存在哪？谁删了它才算真删？）
 
+### 1.2 作用域分层：本地 / 会话 / 应用全局
+
+§1.1 按"真相住在哪"分层；工程落地还要再按**作用域**分一维——同一份真相，能活多久、跨不跨会话、跨不跨页签，决定了它该放哪。两维交叉，Agent 控制台的状态才有落点：
+
+| 作用域 | 生命周期 | 典型状态 | 存放位置 | 四个测试：刷新 / 切会话 / 关页签 / 换页签 |
+|---|---|---|---|---|
+| 本地 UI | 随组件挂载/卸载 | 输入框草稿、抽屉展开、hover | `useState` / `useReducer` | 全丢——这是对的 |
+| 会话级 | 随"当前会话"切换，可跨组件 | 当前会话 ID、该会话的滚动位置、未发送草稿、连接状态 | Zustand 按 `sessionId` 分键；或 URL（会话 ID） | 会话 ID 活（在 URL）；草稿看产品选择；关页签丢 |
+| 应用全局 | 随应用生命周期 | 登录用户、租户、主题、功能开关 | Context / Zustand + 持久化 | 活（持久化时）；换页签通常共享（`localStorage` 或 BroadcastChannel） |
+
+判据一句话：**分别问"刷新后还要吗 / 切会话后还要吗 / 关页签后还要吗 / 另一个页签要不要同步"**——四个答案的组合就是作用域。最容易放错的是"会话级"：有人把它塞进应用全局（切会话后旧会话的草稿/滚动位置串台），有人把它塞进本地（切回来一切归零）。会话级状态的正解通常是**以 `sessionId` 为键的映射**，而不是一个全局单值：
+
+```tsx
+const drafts = useChatStore(s => s.draftsBySession);   // Record<sessionId, string>
+const setDraft = useChatStore(s => s.setDraft);
+<textarea value={drafts[sessionId] ?? ''} onChange={e => setDraft(sessionId, e.target.value)} />
+```
+
 
 ## 2. 本地状态：useState 与 useReducer
 
@@ -446,6 +464,63 @@ Agentic 控制台里事件源源不断（完整事件协议见 [教程 10-React�
 
 一问自查：协议里的 `ping` 保活帧、`token` 增量、`reconnect_scheduled` 通知，各该进哪种归宿？（提示：ping 什么都不用进；reconnect 要让用户看见但要自动消失。）
 
+### 5.3 增量合并：流事件是"差量"，不是"快照"
+
+§5.1 管"每次写对"，§5.2 管"写到哪"，本节管**多条事件怎么合并成一份状态**。SSE 事件大多是差量（token 增量、工具状态流转），不是完整快照；合并策略按事件类型分四档：
+
+| 事件类型 | 合并语义 | 实现要点 | 典型翻车 |
+|---|---|---|---|
+| `token` 增量 | 追加到当前消息的文本尾部 | 先进 ref 缓冲、按帧合并成一次 `text + chunk`（[教程 10-React前端与AgenticUI/02-React与SSE流式UI §4]） | 每 token 复制整个消息数组/整个字符串；1000 token = 1000 次 O(n) 拷贝 |
+| `tool_call` / `tool_result` | 按 `toolCallId` **upsert**（有则更新，无则插入） | 用 `Record<toolCallId, ToolCall>`（对象/Map）而不是每次 `array.map` 全扫 | 数组里 linear search；工具多时每个 token 事件都扫一遍 |
+| `status` / `usage` / `done` | 整体替换（latest wins） | 直接覆盖字段；不必保留历史 | 把每次状态推送都 append 成数组，UI 读到的是旧状态 |
+
+**归一化（normalization）是流式状态的默认形状**：消息按 `id` 存 map、顺序单独存 id 数组；工具调用按 `toolCallId` 存 map。这样"更新第 37 条消息的某个字段"只需 O(1) 定位；索引对象仍需浅拷贝（O(n)，但只复制引用），**不再重建每条消息对象**——这是 memo 能跳过历史消息的前提：
+
+```tsx
+interface ChatState {
+  messagesById: Record<string, Message>;
+  messageOrder: string[];           // 只存 id，顺序与内容解耦
+  toolCallsById: Record<string, ToolCall>;
+}
+
+case 'TOKEN':   // 只替换目标消息对象，其余消息引用不变 → memo 的历史消息不受牵连
+  return {
+    ...state,
+    messagesById: { ...state.messagesById,
+      [action.messageId]: { ...state.messagesById[action.messageId],
+        content: state.messagesById[action.messageId].content + action.content } },
+  };
+```
+
+注意这仍然是一次浅拷贝（`messagesById` 是新对象），但**未变化的消息对象引用保持不变**——配合 `MessageBubble = memo(...)`，只有正在流式的那条消息重渲染。若历史消息也全部是新对象，memo 会集体失效，这正是"归一化 + 稳定引用"要一起做的原因。
+
+最后一个坑：**流结束后用服务端快照对齐时，别把更新的本地状态覆盖回去**。`done` 事件之后拉一次完整消息做校准是常见做法，但要比较版本/事件 id，只接受比本地新的快照；否则"用户已经看到的新 token"会被旧快照回滚。
+
+### 5.4 不可变更新与 memo 的取舍账
+
+不可变更新是正确性要求（§5.1 纪律二），memo 是性能优化——两者不是同一件事，也不能互相替代。memo 的代价是**每次渲染都要做一次 props 浅比较**，并缓存上一棵子树；如果组件本身 render 很便宜、或者 props 每次都在变，memo 反而增加开销。判断顺序：**先测量**（用 §5.1 的 DevTools 表确认"高频重渲染且单次 render 贵"，没数据就是猜）→ **再看 props 稳定性**（父级每次传新对象/新函数，先 `useMemo`/`useCallback` 稳定引用，否则 memo 永远比较失败）→ **最后看收益**（memo 适合"重组件 + props 多数不变"，不适合轻组件）。
+
+| 场景 | 推荐 | 理由 |
+|---|---|---|
+| 历史消息列表（几百条，内容不变） | 归一化 + `memo(MessageBubble)` | 流式时只有当前消息变，历史全部跳过 |
+| 传给 memo 子组件的回调 | `useCallback`（依赖写对） | 函数每次新建会让 memo 失效 |
+
+### 5.5 状态与 URL 的同步：把"可分享的真相"放进地址栏
+
+URL 不只是导航——它是一个**天然可持久化、可分享、可回退的状态源**。浏览器刷新、复制链接、前进/后退，都是在读写 URL。Agent 控制台里最该进 URL 的是"当前会话"和"视图筛选"：
+
+| 状态 | 进 URL？ | 理由 |
+|---|---|---|
+| 当前会话 ID（`/chat/:sessionId`） | 是 | 刷新恢复、链接分享、后退回上一个会话 |
+| 历史搜索词、筛选条件（`?q=...&tool=...`） | 是 | 可分享"我看到的这一屏"；后退可撤销筛选 |
+| 输入框草稿、hover、token 缓冲、弹窗展开 | 否 | 高频/瞬态/含隐私；进 URL 会污染历史、触发多余导航 |
+
+实现纪律（路由以 react-router 8.x 为例，官方：[useSearchParams](https://reactrouter.com/api/hooks/useSearchParams)、[useNavigate](https://reactrouter.com/api/hooks/useNavigate)）：
+
+- **单一真相**：能从 URL 读出来的，就不要再在 Zustand 里存一份可写的副本——两份状态必然要同步，同步就有循环和时序 bug。需要给无路由环境复用时，把 URL 当唯一入口，store 只做派生缓存。
+- **高频写用 `replace`**：筛选词每敲一个字都 `push` 一条历史，用户按一次后退要按十次——用 `navigate(next, { replace: true })` 替换当前历史项。
+- **敏感信息不进 URL**：Token、完整 prompt、租户密钥会进浏览器历史、日志与 Referer；URL 只放不敏感的标识符。
+
 
 ## 6. 常见误区与反模式
 
@@ -488,16 +563,19 @@ Agentic 控制台里事件源源不断（完整事件协议见 [教程 10-React�
 | Zustand + selector | 轻量全局 store，精确订阅切片 |
 | TanStack Query | 服务端状态专用：缓存、失效、重验证、乐观更新 |
 | queryKey 分层 | 前端的数据寻址方案，对齐后端缓存键思维 |
+| 增量合并 | 流事件按类型合并：token 追加、工具按 id upsert、状态 latest-wins；归一化 + 稳定引用让 memo 生效 |
+| URL 同步 | 可分享/可回退的真相进 URL；高频写用 `replace`，敏感信息不进 URL |
 | 三层状态模型 | 全局层 / 服务端层 / 本地流式层——Agent 控制台的标准架构 |
 
 ## 9. 合上书自测
 
-先别翻回去——下面 5 问凭记忆作答，再对照前文核查：
+先别翻回去——下面 6 问凭记忆作答，再对照前文核查：
 
 1. `useReducer` 的 `dispatch` 引用在多次渲染之间稳定吗？这个性质让它能放心用在什么场景？
 2. reducer 里能发网络请求吗？React 开发模式为什么要故意双调用 reducer？
 3. Context 的 `value` 换新对象时哪些组件会重渲染？为什么说流式 token 进 Context 是架构事故？
 4. `staleTime: 30_000` 意味着什么行为？`queryKey` 里放 `tenantId` 是为了解决什么失效粒度问题？
 5. 四类状态各归哪里？哪一类明确不该进 TanStack Query、也不该进 Context/Zustand？
+6. 会话级状态为什么通常要以 `sessionId` 为键？哪类状态应该进 URL、哪类绝不能进？
 
 **下一篇**：[02-React与SSE流式UI.md](02-React与SSE流式UI.md) — 把状态模型接到真实的 SSE 流上：fetch + ReadableStream、事件解析、断线重连与 token 批量渲染。

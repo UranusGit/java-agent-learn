@@ -142,6 +142,25 @@ function Card({ title, collapsible = false, children }: CardProps) {
 2. **复用**：同一 UI 出现在多处（如"Token 用量徽章"）
 3. **渲染优化边界**：一块 UI 高频重渲染而父级不该跟着渲染（见 §5 memo）
 
+### 2.4 组件边界与渲染成本：拆分是"重渲染防火墙"，不是越细越好
+
+§2.3 的三个信号回答"该不该拆"；本节回答"拆在哪里、拆多细"——判据是**一次状态变化需要重跑哪些组件的 render**。把 React 的一次更新拆成四段成本看（前两段在 JS 里，后两段在浏览器渲染引擎里）：
+
+| 阶段 | 做什么 | 成本由什么决定 | Agent UI 里的典型大头 |
+|---|---|---|---|
+| render | 执行组件函数，产出新的元素树 | 组件函数体内的计算量（排序/过滤/Markdown 解析） | 每条消息都重新解析 Markdown |
+| reconciliation | 新旧元素树 Diff | 树的节点数、`key` 是否稳定 | 消息列表用数组索引当 key，插入后整段错位重建 |
+| commit | 把差异写到真实 DOM | 实际变更的 DOM 节点数 | 流式 token 每次改一个巨大的 `<pre>` |
+| layout / paint | 计算布局、绘制像素 | DOM 规模与 CSS 复杂度 | 几百条富文本消息 + 每次滚动触发布局 |
+
+关键结论：**render 本身通常不贵，贵的是"让 render 范围失控"和"单次 render 太重"**。所以组件边界的第一职责是拦住不必要的变化，而不是把文件拆小。拆之前问三句：
+
+1. 这份 state 变化时，这个组件的**输出**真的会变吗？不会 → 边界应画在它和状态之间。
+2. 这个组件的 render 里有没有昂贵计算（解析/排序/大列表 map）？有 → 先 `useMemo` 或抽成纯函数，再谈拆。
+3. 子组件的 props 能不能保持引用稳定（原始值、稳定 ID、`useCallback`）？不能 → 拆了也会被父级拖着一起渲染，memo 白做。
+
+反过来，**拆得过细也有成本**：每个组件多一层函数调用与 Diff 节点，props 要逐层穿过边界；为了"单一职责"把一行 JSX 拆成五个组件，通常只会让数据流更难追。判据落在"状态变化的影响范围"上，不落在行数上。
+
 
 ## 3. Hooks：函数组件的"超能力"
 
@@ -525,6 +544,21 @@ React 19（2024 年底发布，2026 年已是成熟主流）相对旧版的关�
 
 Agent 前端最小依赖集：`react`、`react-dom`、`typescript`、`vite`——其余按需（路由用 react-router，服务端状态用 TanStack Query，见 [教程 10-React前端与AgenticUI/01-React状态管理 §4]）。
 
+### 4.5 RSC 边界判据：什么时候值得为它引入 Node 中间层
+
+§4.3 的选型表把 Server Components（RSC，React Server Components）标为"本体系不采用"。这不是"RSC 不好"，而是一条**架构边界判据**的结果。先把 RSC 的真实形态说清楚（官方定义，React 19.3 文档：[react.dev/reference/rsc/server-components](https://react.dev/reference/rsc/server-components)）：Server Component 在**独立于客户端应用与 SSR 服务器的环境**里提前渲染——可以在构建期跑一次，也可以每个请求跑一次；它不会被打包发给浏览器，所以不能用 `useState` 等交互 API；需要交互时用 `'use client'` 指令把 Client Component 接进来。注意：**Server Component 没有专属指令**，`'use server'` 是 Server Function 的指令，不是 Server Component 的。
+
+判断要不要引入，看这四个问题（满足越多越值得）：
+
+| 判据 | 值得引入 RSC | 不值得引入（本体系 Agent 控制台） |
+|---|---|---|
+| 首屏数据时效 | 首屏就要带服务端数据（商品页/文档站/SEO） | 首屏是空壳，数据靠用户操作后的 REST/SSE 拉取 |
+| 密钥与数据访问 | 数据库/内部服务凭证必须留在服务端，不能进浏览器 | 后端是独立 WebFlux API，凭证本就在后端，前端只拿 Token |
+| 部署形态 | 团队愿意维护 Node 运行时（Next.js 一类全栈框架） | 前端是静态 SPA + CDN，后端独立部署、独立扩缩容 |
+| 交互密度 | 页面以读为主，交互点少 | 高频流式 token、工具时间线、审批交互——几乎整页都是 Client Component |
+
+边界一句话：**RSC 解决的是"首屏怎么更快拿到服务端数据"，不解决"服务端怎么持续把 token 推给前端"**。Agent 控制台的实时性来自 SSE，首屏渲染优化替代不了事件流；把 RSC 引进来，只会多一层 Node 中间层，并让"前端静态产物 + 独立 API"的部署边界变模糊。判据优先于潮流。
+
 
 ## 5. 渲染性能：流式 UI 的生命线
 
@@ -589,7 +623,28 @@ function StreamingOutput({ sessionId }: { sessionId: string }) {
 }
 ```
 
-这一原则在 [教程 10-React前端与AgenticUI/02-React与SSE流式UI §4] 会结合 token 批量缓冲（每 50ms 批量 setState 而非每 token 一次）进一步展开。
+这一原则在 [教程 10-React前端与AgenticUI/02-React与SSE流式UI §4] 会结合 token 批量缓冲（按帧批量 setState、每帧最多一次，而非每 token 一次）进一步展开。
+
+### 5.4 React 19 并发渲染：把"紧急更新"和"重活"分开
+
+React 19（文档基线 19.3 系列）沿用的并发渲染（Concurrent Rendering，自 React 18 引入）不是"多线程渲染"——JS 仍然单线程；它的能力是**把一次渲染标记为可中断、可重启**：紧急更新（输入、点击）先处理，非紧急的重渲染在后台进行，中途来了更紧急的更新就先让路。对流式 Agent UI，这正好对应两类完全不同的更新：
+
+| 更新 | 该不该阻塞用户输入 | React 19 工具 | 官方语义 |
+|---|---|---|---|
+| token 流式写入 | 不阻塞，但要**限频** | 组件本地 state + rAF 批量（[教程 10-React前端与AgenticUI/02-React与SSE流式UI §4]） | 并发渲染不是限流器；高频更新仍要自己合并（§5.3 状态下沉） |
+| 历史搜索/过滤、切换会话后的重列表 | 不该阻塞输入 | `useTransition()` 的 `startTransition` | 标记为非紧急更新；被紧急更新打断后重启；`isPending` 表示过渡进行中 |
+| 富文本/Markdown 渲染一大段已完成的回答 | 不该阻塞输入 | `useDeferredValue(value, initialValue?)` | 先用旧值渲染，再在后台用新值重渲染；后台渲染可被新的 `value` 打断重来 |
+| 输入框回显 | 必须立即 | 普通 `useState` | 文本输入不能被 Transition 控制（官方明确限制） |
+
+两个 API 的签名与关键边界（React 19，官方：[useTransition](https://react.dev/reference/react/useTransition)、[useDeferredValue](https://react.dev/reference/react/useDeferredValue)）：
+
+| API | 签名 | 关键约定 |
+|---|---|---|
+| `useTransition()` | `const [isPending, startTransition] = useTransition()` | 无参数；`startTransition` 引用稳定；Transition 内的 state 更新会被其他紧急更新打断并重启；多个进行中的 Transition 目前会被合并 |
+| `startTransition(action)` | 包住一次非紧急 state 更新 | 不是"延后执行"——函数体立即执行，只是它触发的更新被标为非紧急；`await` 之后的更新默认不在 Transition 内（需再包一层） |
+| `useDeferredValue(value, initialValue?)` | 返回"延迟版"值 | 首次渲染返回 `initialValue`（未传则等于 `value`）；更新时先用旧值渲染、再后台渲染新值；传入每轮新建的对象会让后台渲染反复触发 |
+
+**Agent UI 的落点**：把"用户正在输入"视为最高优先级，把"渲染历史消息里的 Markdown/代码高亮/工具时间线"放进 Transition 或 `useDeferredValue`，用户打字就不会被大列表的重渲染卡住。但别把 token 更新塞进 Transition——token 的问题是**频率**（每帧最多一次，靠 rAF），不是优先级；而且 Transition 不控输入框，套错地方只会让流式文本落后于实际到达。
 
 
 ## 6. React 与 Agent 后端的整体协作架构
@@ -654,16 +709,19 @@ sequenceDiagram
 | 不可变更新 | 新数组新对象，引用相等性驱动 diff |
 | Vite + TS + React 19 | 现代工程的默认起点，SPA 与 WebFlux API 解耦 |
 | memo/useMemo/useCallback | 渲染优化三层防御，但状态下沉优先 |
+| 渲染成本四段 | render / reconciliation / commit / layout·paint——先控范围，再优化单次 |
+| 并发渲染 | Transition / DeferredValue 分开紧急更新与重活；token 的频率问题仍靠 rAF |
 
 ## 10. 合上书自测
 
-先别翻回去——下面 5 问凭记忆作答，再对照前文核查：
+先别翻回去——下面 6 问凭记忆作答，再对照前文核查：
 
 1. `useState` 的初始化参数什么时候应该传函数而不是值？这个函数会被执行几次？
 2. `useEffect` 依赖数组写 `[]` 时，清理函数会在哪些时机执行？StrictMode 开发模式下 effect 为什么会"跑两次"，这暴露的是什么 bug？
 3. 为什么修改 `useRef` 返回对象的 `.current` 不触发重渲染？哪些数据必须走 state 而不能塞进 ref？
 4. `React.memo`、`useMemo`、`useCallback` 各自缓存的是什么？memo 了子组件它仍全量重渲染，最常见的原因是什么？
 5. `messages.push(msg)` 之后 UI 不更新，根因是什么？正确的更新写法是什么？
+6. `useTransition` 与 `useDeferredValue` 各适合接住哪类"重活"？为什么 token 流式更新不该塞进 Transition？
 
 ## 11. 学完本篇的下钻地图
 

@@ -321,7 +321,9 @@ public class StreamDemo {
 |---|---|---|
 | `TokenStream` | 必须 `streamingChatModel` | 不走结构化输出（06 篇） |
 | `CompletableFuture<T>` / `CompletionStage<T>` | 全链路真异步 | 不得包流式类型；`@Moderate` 互斥 |
-| `Flow.Publisher<String>` / `<AiServiceStreamingEvent>` | — | 动期反射扫描有极端性能敏感的场景（代理构建在启动期一次性完成，运行期开销极低——但极端场景自行权衡）。
+| `Flow.Publisher<String>` / `<AiServiceStreamingEvent>` | — | 须自行订阅消费；配记忆时单订阅（§6），重试包在方法调用层 |
+
+**什么时候不要用 AiServices**：运行期反射扫描有极端性能敏感的场景（代理构建在启动期一次性完成，运行期开销极低——但极端场景自行权衡）。
 
 ## 10. 小结
 
