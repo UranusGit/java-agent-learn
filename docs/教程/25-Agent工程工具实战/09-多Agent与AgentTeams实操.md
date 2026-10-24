@@ -107,7 +107,7 @@ model: inherit                 # 沿用主会话模型；简单评审可降档�
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
+flowchart LR
     H["人：定目标/拆任务/终审"] --> L["Lead 主会话<br/>拆解·派发·集成·收口"]
     L --> T1["Teammate A<br/>独立上下文/独立工作区"]
     L --> T2["Teammate B"]
