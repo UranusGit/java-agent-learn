@@ -78,18 +78,20 @@ management:
           - tenant-id
 logging:
   pattern:
-    # ★ level 列必须保留 %X{traceId:-}/%X{spanId:-} 占位——自定义 pattern 会覆盖 Boot 默认的自动关联！
-    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"
-    console: "%d{HH:mm:ss.SSS} %-40.40logger{39} ${LOG_LEVEL_PATTERN:%5p} %m%n${LOG_EXCEPTION_CONVERSION_WORD:%wEx}"
+    # ★ Boot 4.1 关联段已独立挂在 logging.pattern.correlation（默认 %correlationId）；
+    #   改 level 不再影响 traceId，但自定义 console 必须保留 ${LOG_CORRELATION_PATTERN:-} 插槽
+    level: "%5p"
+    console: "%d{HH:mm:ss.SSS} %-40.40logger{39} ${LOG_LEVEL_PATTERN:%5p} ${LOG_CORRELATION_PATTERN:-} {tenant-id=%X{tenant-id:-}} %m%n${LOG_EXCEPTION_CONVERSION_WORD:%wEx}"
 ```
 
 **pattern 配置与占位符规格**（spring-boot 4.1.0 配置元数据 + logback-classic 1.5.34 字节码实证）——这张表回答"上面 yaml 里每个键、每个占位符是什么、默认值是什么、动了 traceId 会怎样"：
 
 | 元素 | 类型/转换字 | 默认值 | 作用 |
 |------|------------|--------|------|
-| `logging.pattern.level` | 配置键 | `%5p`（仅级别） | **Boot 追加 traceId 的挂载点**：tracing 在 classpath 时自动把它扩成 `%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]`（00 关 0.3）——一旦自定义，必须手动带全两个 `%X` 占位 |
-| `logging.pattern.console` | 配置键 | Boot 默认控制台格式 | 整行骨架；`${LOG_LEVEL_PATTERN:%5p}` 引用上面的 level pattern，避免重复写 |
-| `%X{traceId:-}` / `%X{spanId:-}` | MDC 转换字 `X`（别名 `mdc`） | MDC 无值时输出空（`:-` 后可写缺省文本） | 从 MDC 取链路号——traceId 进日志的唯一出口 |
+| `logging.pattern.level` | 配置键 | `%5p`（仅级别） | **Boot 4.1 不再用它承载 traceId**（Boot 3 的旧写法才是往这里追加 `%X` 占位）；改它不会弄丢关联段（00 关 0.5 实测） |
+| `logging.pattern.correlation` | 配置键 | `%correlationId`（渲染为 `[traceId(32)-spanId(16)]`） | **Boot 4.1 关联段的真正挂载点**；自定义 `logging.pattern.console` 时必须保留 `${LOG_CORRELATION_PATTERN:-}` 插槽 |
+| `logging.pattern.console` | 配置键 | Boot 默认控制台格式（内含 `${LOG_CORRELATION_PATTERN:-}`） | 整行骨架；`${LOG_LEVEL_PATTERN:%5p}` 引用 level pattern，`${LOG_CORRELATION_PATTERN:-}` 引用关联段 |
+| `%X{traceId:-}` / `%X{spanId:-}` | MDC 转换字 `X`（别名 `mdc`） | MDC 无值时输出空（`:-` 后可写缺省文本） | 直接从 MDC 取链路号；仍可用，但绕过 `CorrelationIdFormatter` 的定宽/分隔格式，**新代码优先用 `${LOG_CORRELATION_PATTERN:-}`** |
 | `%d{HH:mm:ss.SSS}` | date 转换字 `d`（别名 `date`） | — | 时间戳，花括号内自定义格式 |
 | `%-40.40logger{39}` | logger 转换字 | — | logger 名左对齐 40 列、超长截断到 39 段 |
 | `%5p` | level 转换字 `p`（别名 `level`） | — | 5 列对齐的日志级别 |
@@ -98,10 +100,10 @@ logging:
 输出变成可解析的稳定格式（`{tenant-id=...}` 由 03 关 correlation 附加）：
 
 ```text
-14:02:11.221 INFO  d.d.tools.TimeTool [demo01,64f8...,aa11...] 开始调用工具  {tenant-id=plant-b}
+14:02:11.221 INFO  d.d.tools.TimeTool [64f8a1c2b9d04e7a3b2c1d0e9f8a7b6c-aa11bb22cc33dd44] 开始调用工具  {tenant-id=plant-b}
 ```
 
-黄金法则（后面每关通用）：**任何自定义日志 pattern，必须重读 00 关 0.3 的"覆盖即失效"边界，手动保留 traceId/spanId 占位**。
+黄金法则（后面每关通用）：**任何自定义日志 pattern，必须重读 00 关 0.5 的"关联段独立"边界，手动保留 `${LOG_CORRELATION_PATTERN:-}`（或 `%correlationId`）插槽**；直接写 `%X{traceId:-}` 仍能取到 MDC，但会绕过 `CorrelationIdFormatter` 的定宽与 `-` 分隔格式。
 
 ## 4.3 通道三：链路档案落库（审计视角）
 
@@ -267,11 +269,11 @@ graph LR
 
 ### 合上书自测
 
-1. 自定义 `logging.pattern.level` 后必须手动保留哪两个占位符？它们的值从哪来（MDC 是谁写进去的）？
+1. 自定义 `logging.pattern.console` 后必须保留哪个插槽？关联段的默认渲染器与格式是什么？只改 `logging.pattern.level` 会影响 traceId 吗？
 2. `X-Trace-Id` 回写为什么用 `transformDeferred` + `deferContextual`，而不是在 filter 开头直接读 span？
 3. 响应头、结构化日志、链路档案三条记录通道靠哪个字段串成"同一个号"？
 4. 档案里 `userMessage` 为什么存摘要不存全文？这与哪条留存红线呼应？
 5. `record()` 里读 span 拿到 `no-trace` 的可能原因是什么？两种修法分别是什么？
 
 
-**实证基线**（javap / 配置元数据）：`Tracer.getBaggage(String)` 返回 `Baggage`（可 null），`BaggageView.get()` 返回 String；`management.tracing.*` 与 `management.zipkin.tracing.export.enabled` 键真实；本关未引入任何未实证 API。
+**实证基线**（javap / 配置元数据）：`Tracer.getBaggage(String)` 返回 `Baggage`（可 null），`BaggageView.get()` 返回 String；`management.tracing.*` 与 `management.tracing.export.zipkin.*` 键真实；本关未引入任何未实证 API。**4.2 修订实证（2026-10-24）**：Boot 4.1 的关联段由 `logging.pattern.correlation`（默认 `%correlationId`）经 `CorrelationIdFormatter.DEFAULT=traceId(32),spanId(16)` 渲染，默认 console pattern 用 `${LOG_CORRELATION_PATTERN:-}` 插入；`logging.pattern.level` 不再是挂载点（`LogbackLoggingSystem.getDefaultLogCorrelationPattern()`/`CorrelationIdFormatter` javap + `/tmp` 实跑）。

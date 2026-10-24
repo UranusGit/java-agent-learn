@@ -66,7 +66,7 @@ management:
 | `management.tracing.sampling.probability` | float | `0.1` | 采样率 0.0~1.0；默认只采 10%——demo 要全链路可见，必须显式设 1.0 |
 | `management.tracing.export.zipkin.endpoint` | String | `http://localhost:9411/api/v2/spans` | span 上报地址；默认值恰好指向本地 Zipkin，不配也能上报 |
 | `management.endpoints.web.exposure.include` | Set\<String> | 仅 health | 暴露哪些 actuator 端点：`traces` 给本关、`metrics` 给 07 关 |
-| `logging.pattern.level` | String | 不含链路占位 | 在 level 段追加 MDC 占位 `%X{traceId:-}`/`%X{spanId:-}`，日志行免费带链路号（见 6.3 ④） |
+| `logging.pattern.correlation` | String | `%correlationId`（渲染为 `[traceId-spanId]`） | Boot 4.1 的关联段配置键；自定义 console/file pattern 时须保留 `${LOG_CORRELATION_PATTERN:-}`（见 6.3 ④；Boot 3 的 `logging.pattern.level` + `%X{traceId:-}` 已不是默认路径） |
 
 （Boot 4.1 起前两个属性的类在 `spring-boot-micrometer-tracing` / `spring-boot-zipkin` 模块；zipkin 四键 3.2.0 起挂 `management.tracing.export.zipkin.*`——旧前缀 `management.zipkin.tracing.*` 在 4.1.0 不再绑定，逐键辨析见 [教程 14-TraceId全链路追踪/08-存储工程：span数据落到哪怎么存怎么查]。）
 
@@ -217,13 +217,14 @@ public class AgentEventCollector implements ObservationHandler<Observation.Conte
 **④ 日志带 traceId**（零代码，application-demo01.yaml 追加；与 6.2 的 management 段同文件）：
 
 ```yaml
-# application-demo01.yaml 追加（logging 段）
+# application-demo01.yaml（logging 段）——Boot 4.1 一般无需配置：
+# 默认关联段 = [traceId-spanId]（%correlationId）；仅当你需要自定义时才写：
 logging:
   pattern:
-    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"
+    correlation: "[%correlationId]"
 ```
 
-（口径注：Boot 4 检测到 tracing 在 classpath 时，`LogCorrelationEnvironmentPostProcessor` 会**自动追加**这条 pattern——什么都不配日志也会长出 traceId，机制见正本 [教程 14-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.3]；显式写出的场景是你已有自定义 pattern 会覆盖默认——此时必须手动补 `%X{traceId:-}` 占位，否则 traceId 不出现。）
+（口径注（2026-10 按 Boot 4.1 实测修订）：Boot 4.1 的关联段挂在 `logging.pattern.correlation`（默认 `%correlationId`，由 `CorrelationIdFormatter.DEFAULT` 渲染成 `[traceId-spanId]`），`LogCorrelationEnvironmentPostProcessor` 检测到 tracing 在 classpath 后允许这个默认值生效——什么都不配日志也会长出关联号。若你自定义了 console/file pattern，必须保留 `${LOG_CORRELATION_PATTERN:-}`，否则关联段被覆盖丢失。**Boot 3 的「追加到 `logging.pattern.level` + `%X{traceId:-}`」写法在 4.1 已不是默认路径**。装配链正本见 [教程 14-TraceId全链路追踪/00-最小闭环：日志里长出traceId §0.5]。）
 
 ## 6.4 一次请求的完整链路（引入后）
 
@@ -238,14 +239,14 @@ sequenceDiagram
     S->>S: tool span(T1) getCurrentTime/getCurrentShift
     S->>L: chat-model span(T1) 第2次推理
     S-->>C: 结论 + 事件流均带 traceId=T1
-    Note over S: 全程日志行含 [T1,spanId]
+    Note over S: 全程日志行含 [T1-spanId]
 ```
 
 ## 6.5 Postman 测试
 
 | 用例 | 操作 | 现象 |
 |---|---|---|
-| traceId 生成 | `GET /demo01/chat?prompt=现在几点？当前是什么班次？` | ① `/demo01/events`（或 SSE 流）里所有事件携带**同一个** traceId；② console 日志行出现 `[app,64f...,c1a...]` 样式占位；③ 若起了 Zipkin（`docker run -p 9411:9411 openzipkin/zipkin`），打开 `http://localhost:9411` 能查到这条 trace 的 span 树 |
+| traceId 生成 | `GET /demo01/chat?prompt=现在几点？当前是什么班次？` | ① `/demo01/events`（或 SSE 流）里所有事件携带**同一个** traceId；② console 日志行出现 `[64f…-c1a…]` 样式关联段（应用名在独立方括号，Boot 4.1 形态）；③ 若起了 Zipkin（`docker run -p 9411:9411 openzipkin/zipkin`），打开 `http://localhost:9411` 能查到这条 trace 的 span 树 |
 | 跨阶段贯穿验证 | 对比同一请求内 CHAT_CLIENT/LLM/TOOL 事件 | traceId 完全一致——"一条请求的一生"被串起来了 |
 | 日志定位演练 | 在 `getCurrentShift` 打一条 `log.info("解析班次完成")` | 该行日志自动带 traceId，用它去 Zipkin/事件流反查整条链路 |
 | 采样验证 | `probability` 改 0.0 重启再调 | 事件流 traceId 变 `no-trace`（无当前 span），日志占位为空——理解采样对观测面的影响 |
@@ -260,7 +261,7 @@ sequenceDiagram
 
 - Trace 是"特殊的 Handler"，不是另一套体系；引入 bridge 后既有观测管线零改动受益；
 - WebFlux 下 `Hooks.enableAutomaticContextPropagation()` 是跨线程串联的关键开关；
-- traceId 只从 `Tracer.currentSpan().context()` 取；日志用 `%X{traceId}` 占位零代码接入；
+- traceId 只从 `Tracer.currentSpan().context()` 取；日志关联段由 Boot 4.1 的 `%correlationId` 默认提供（自定义 pattern 时保留 `${LOG_CORRELATION_PATTERN:-}`），零代码接入；
 - Agent 服务采样策略与传统微服务相反：单请求价值高 → 高采样。
 
 **下一关**：观测变指标——Token 计量、SLO 与基数熔断。→ [教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断]
@@ -269,7 +270,7 @@ sequenceDiagram
 
 **✅ 适用场景**：
 
-- 报障时"从日志一行定位全链路"——`%X{traceId}` 占位让日志自动带链路号，零代码接入；
+- 报障时"从日志一行定位全链路"——Boot 4.1 的 `%correlationId` 关联段让日志自动带链路号，零代码接入；
 - 跨阶段因果归因——CHAT_CLIENT/LLM/TOOL 事件与 Zipkin span 树用同一 traceId 串成"一条请求的一生"；
 - 审计反查——巡检记录表/审计表存 traceId，出质量问题（如 LLM 给错结论误导交接）可反查当时完整链路与 prompt；
 - 制定 Agent 服务的采样策略——单请求价值高 → 全采样/高采样（0.5+），与传统高 QPS 微服务 0.05 思路相反；
@@ -291,7 +292,7 @@ sequenceDiagram
 | micrometer-tracing-bridge-brave | Brave 桥依赖：引入即自动装配，既有 Handler/Convention/Filter 零改动受益 |
 | Hooks.enableAutomaticContextPropagation() | Reactor Context ↔ ThreadLocal 桥接，WebFlux 跨线程链路不断的关键开关 |
 | Tracer.currentSpan() | 取 traceId 的唯一正道：span.context().traceId()；无 span 时为 null → no-trace |
-| %X{traceId} 日志占位 | logging.pattern.level 一行配置，日志行免费带 [traceId,spanId] |
+| %correlationId 关联段 | Boot 4.1 默认 `logging.pattern.correlation=%correlationId`，渲染为 `[traceId-spanId]`；自定义 pattern 须保留 `${LOG_CORRELATION_PATTERN:-}` |
 | 采样率策略 | Agent 服务高采样（单请求价值高）；生产常规 0.05~0.2；0.0 → 全部 no-trace |
 | traceId 落库 | 巡检/审计记录存 traceId——质量问题时反查链路与 prompt 的钥匙（合规刚需） |
 
