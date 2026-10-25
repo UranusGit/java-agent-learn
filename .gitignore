@@ -43,3 +43,4 @@ build/
 /.playwright-mcp/
 /scripts/
 /.workspace/
+/src/main/resources/文档/
