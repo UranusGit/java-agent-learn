@@ -11,26 +11,18 @@
 
 在深入 ChatClient 之前，先搞清楚 Prompt 到底是什么。
 
-LLM 的 API 接收的不是"一段字符串"，而是一组**带角色的消息**。每条消息有一个角色（role）：
+LLM 的 API 接收的不是"一段字符串"，而是一组**带角色的消息**。每条消息有一个角色（role）。
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph Prompt结构["一个 Prompt 的结构"]
-        S["System Message<br/>角色：system<br/>设定 AI 的人格和行为规则"]
-        U["User Message<br/>角色：user<br/>用户的输入"]
-        A["Assistant Message<br/>角色：assistant<br/>AI 之前的回复"]
-        T["Tool Message<br/>角色：tool<br/>工具执行返回的结果"]
-    end
+一个 Prompt 就是按顺序排列的消息序列。拿一次带工具的对话做样例，它实际发出去的是这样一串：
 
-    S --> U1["User: 你好"]
-    U1 --> A1["Assistant: 你好！有什么可以帮你的？"]
-    A1 --> U2["User: 北京天气？"]
-    U2 --> T1["Tool: 25°C，晴"]
-    T1 --> A2["Assistant: 北京现在 25°C，晴天"]
+1. **System**：你是客服助手（定义人格与规则）
+2. **User**：你好
+3. **Assistant**：你好！有什么可以帮你的？
+4. **User**：北京天气？
+5. **Tool**：25°C，晴（工具执行结果）
+6. **Assistant**：北京现在 25°C，晴天
 
-    style Prompt结构 fill:#e8f5e9
-```
+每条消息都带角色标签，LLM 靠角色区分"谁在说话"——这也是它区别于"一段普通字符串"的地方。
 
 | 角色 | 作用 | 在 ChatClient 中设置 |
 |------|------|---------------------|
@@ -38,6 +30,55 @@ graph TB
 | **user** | 用户的提问 | `.user()` |
 | **assistant** | LLM 之前的回复（多轮对话历史） | 由 Memory Advisor 自动注入 |
 | **tool** | 工具执行结果 | 由 ToolCallingAdvisor 自动注入 |
+
+### 1.1 为什么需要 ChatClient：直接调 ChatModel 的代价
+
+Prompt 是"带角色的消息序列"——这句话本身就解释了为什么需要一层 `ChatClient`。`ChatModel` 是模型适配器，只负责"把 Prompt 发出去、把 ChatResponse 收回来"；而真实业务每次调用前要做的一堆事（拼 system、塞历史、挂工具、解析结构化输出），如果都写在调用点，会变成这样：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 业务代码
+    participant M as ChatModel
+    participant API as LLM API
+
+    C->>C: new SystemMessage(...) + 手工拼历史 List<Message>
+    C->>C: 自己裁剪窗口、自己维护会话 Map
+    C->>C: 把工具注解反射成 ToolCallback，自己解析 tool_call
+    C->>M: call(new Prompt(messages))
+    M->>API: HTTPS POST /chat/completions
+    API-->>M: 响应 JSON
+    M-->>C: ChatResponse
+    C->>C: 手动取正文 / 手动反序列化成对象
+    Note over C: 换一个调用场景，<br/>上面每一行都要再写一遍
+```
+
+换成 `ChatClient`，同样的事变成一条声明式调用链：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 业务代码
+    participant CC as ChatClient
+    participant M as ChatModel
+    participant API as LLM API
+
+    C->>CC: prompt().system(...).user(...).tools(...).advisors(...)
+    CC->>CC: 组装 Prompt、挂 Advisor、把工具转成定义
+    CC->>M: 调用链末端统一走 ChatModel
+    M->>API: HTTPS POST /chat/completions
+    API-->>M: 响应 JSON
+    M-->>CC: ChatResponse
+    CC-->>C: .content() / .entity(...) 直接拿到想要的结果
+```
+
+读图要点：
+
+- 两张图的**底部完全相同**——`ChatModel` 和 HTTP 请求没有变。变的只是"调用前的胶水"从业务代码挪进了 `ChatClient`：一处装配、所有调用复用。
+- `ChatClient` 同时是**增强能力的挂载点**——记忆、RAG、日志都是 Advisor（§6.3 与后文各篇），没有这一层，每次调用都得在调用点手动拼一遍。
+- 换句话说：`ChatModel` 管"和模型说话"，`ChatClient` 管"怎么组织这一句话"。初学者只需先记住这条分工，后文所有 API 都落在这两层之一。
+
+一问自查：`ChatClient` 和 `ChatModel` 各负责链路里的哪一段？它们的交界点在哪一行调用上？（答：ChatClient 负责调用前的组包与增强，ChatModel 负责收发；交界点是链末端那次 `chatModel.call(prompt)`。）
 
 
 ## 2. ChatClient 创建方式
@@ -429,6 +470,46 @@ sequenceDiagram
 ```
 
 > **遇到阻塞？→ [教程 05-SpringAI核心机制/08-SSE流式通信]**：WebFlux SSE 完整实现、断线重连、前端 EventSource 对接。
+
+### 5.4 一次 prompt() 调用的全流程
+
+到这一节，零件已经齐了：`prompt()` 收集参数、`.call()` 执行、`Advisor` 增强、`ChatModel` 发请求。把它们串成一条时间线，问一句很典型的"北京天气怎么样"（挂了工具、挂了记忆）：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 业务代码
+    participant SPEC as prompt() 请求规格
+    participant CC as ChatClient<br/>（Advisor 链）
+    participant CM as ChatModel
+    participant API as LLM API
+    participant T as 工具
+
+    U->>SPEC: prompt().user("北京天气怎么样？")
+    U->>SPEC: .system(...) / .tools(...) / .advisors(...)
+    U->>CC: .call()
+    CC->>CC: 按 CallAdvisor 名单建链，逐个前置处理
+    CC->>CM: 链末端：chatModel.call(prompt)
+    CM->>API: HTTPS POST /chat/completions
+    API-->>CM: tool_call：getWeather("北京")
+    CM-->>CC: ChatResponse（含工具调用请求）
+    CC->>T: ToolCallingAdvisor 执行 getWeather
+    T-->>CC: "北京 25°C 晴"
+    CC->>CM: 工具结果回填，再次调用
+    CM->>API: HTTPS POST（带工具结果）
+    API-->>CM: 最终回答
+    CM-->>CC: ChatResponse
+    CC-->>U: .content() 取出 String
+```
+
+读图四个要点：
+
+- **`.call()` 之前全是"收集参数"**：第 1-2 步只是往请求规格里挂东西，还没有任何网络请求；第 3 步的 `.call()` 才是真正的发令枪。
+- **一次提问可能打两次模型**：第 6-13 步是一个完整的工具往返——框架发现 `tool_call` 后自动执行工具、把结果回填、再请求一次。所以"问一句天气"的账单和延迟，要按两次 LLM 调用算（这正是 07 篇 ReAct 的成本来源）。
+- **同步与流式的分叉在第 4 步**：`.call()` 建的是 `CallAdvisor` 名单，`.stream()` 建的是 `StreamAdvisor` 名单——只实现 `CallAdvisor` 的自定义 Advisor 在流式路径里不会出现（§5.2 坑②）。
+- **`.content()` / `.entity(...)` 只是终点站的取货口**：链本身跑完才轮到它们，取到什么形态由第 3 步选 `call()` 还是 `stream()` 决定。
+
+一问自查：如果第 6 步 LLM 直接返回文本、不调工具，整条链会少掉哪几步？（答：第 7-13 步整个工具往返都不发生，一次 LLM 调用就结束。）
 
 
 ## 5.5 调用的失效模式与错误处理（企业级必修）

@@ -17,23 +17,7 @@ Spring AI 是 Spring 官方的 AI 应用开发框架。它的目标用一句话�
 
 ### 1.1 核心能力一览
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph SpringAI["Spring AI 2.0 核心能力"]
-        CC["ChatClient<br/>流畅 API"]
-        AD["Advisor 链<br/>拦截器模式"]
-        TC["Tool Calling<br/>工具调用"]
-        CM["ChatMemory<br/>会话记忆"]
-        RAG["RAG<br/>检索增强"]
-        SO["Structured Output<br/>结构化输出"]
-        VS["VectorStore<br/>向量存储"]
-        MCP["MCP<br/>模型上下文协议"]
-        OBS["Observability<br/>可观测性"]
-    end
-
-    style SpringAI fill:#e8f5e9
-```
+Spring AI 2.0 的能力可以归成九项，一张表看全（版本均为 2.0.0）：
 
 | 能力 | 作用 | 版本 |
 |------|------|------|
@@ -59,6 +43,85 @@ Spring AI 2.0（2026 年 6 月 GA）相比 1.x 有重大升级：
 - **增强的可观测性**：全链路 Observation，gen_ai 语义约定
 
 > **来源**：[Spring AI 2.0.0 GA Available Now](https://spring.io/blog/2026/06/12/spring-ai-2-0-0-GA-available-now)
+
+### 1.3 为什么需要框架：手写 HTTP 的长路 vs ChatClient 的一行
+
+先说清楚一句话：**LLM API 就是一个 HTTP 接口**，不用任何框架也能调通。那框架到底替你做了什么？拿最小的"问一句你好"做样例，先看不带框架的版本：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 你的 Controller
+    participant H as HTTP 客户端
+    participant API as LLM API
+
+    C->>C: 手拼请求体（model / messages / temperature…）
+    C->>H: 设置 Authorization、超时、重试
+    H->>API: POST /chat/completions
+    API-->>H: 响应 JSON 或 SSE 流
+    H-->>C: 原始字节
+    C->>C: 手动解析正文，或逐行解析 data:
+    Note over C: 换一家供应商 = 重写 URL、<br/>字段名、错误码处理
+```
+
+第一张图的结果是"每一步都得自己写"：胶水代码散在业务里，换供应商就是一次重写。
+
+同一个请求走 Spring AI：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 你的 Controller
+    participant CC as ChatClient
+    participant CM as OpenAiChatModel
+    participant API as LLM API
+
+    C->>CC: prompt().user("你好").call().content()
+    CC->>CM: 组装好的 Prompt（system / user 消息）
+    CM->>API: HTTPS POST（请求体由框架生成）
+    API-->>CM: 响应 JSON 或 SSE 流
+    CM-->>CC: ChatResponse（已解析）
+    CC-->>C: String（已取正文）
+```
+
+读图要点：
+
+- 第二张图里"少掉"的步骤没有消失——手拼请求体、鉴权、解析 SSE、错误码处理全部收编进了 `ChatClient` 与 `OpenAiChatModel` 内部。框架省下的不是一行代码，而是**每家供应商都不一样的胶水代码**。
+- 链路边界没变：最终还是同一条 HTTPS 请求打到同一个端点，所以排查问题时"看 HTTP 原始报文"依然有效（§2.4 坑③就是靠这个思路定位的）。
+- 换 DeepSeek 这类 OpenAI 兼容供应商，只改 `base-url` 与 `model` 两个配置，图的形状一步不动——这正是 §2.2 那份配置的由来。
+
+### 1.4 一次对话请求的全流程
+
+把 §1.3 第二张图的每一站展开，就是 Spring AI 一次对话请求的完整链路。后文所有 API 都长在这条链上，先建立"心里有数"：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 浏览器 / curl
+    participant CTL as ChatController
+    participant CC as ChatClient
+    participant ADV as Advisor 链
+    participant CM as OpenAiChatModel
+    participant API as LLM API
+
+    U->>CTL: GET /chat/stream?message=你好
+    CTL->>CC: prompt().user("你好").stream().content()
+    CC->>ADV: 前置处理（记忆 / RAG / 日志；未挂则直通）
+    ADV->>CM: 组装好的 Prompt
+    CM->>API: HTTPS POST /chat/completions（流式）
+    API-->>CM: 逐 token 的 SSE 数据块
+    CM-->>CC: Flux<ChatResponse>
+    CC-->>CTL: Flux<String>
+    CTL-->>U: SSE 帧（data: 你 / data: 好 …）
+```
+
+读图三个要点：
+
+- 你亲手写的只有前三站：Controller 接请求、ChatClient 组装调用、配置一个 ChatModel（§2.3 的 `ChatController` 就是第 1-2 站）；`OpenAiChatModel` 和 SDK 是 starter 自动装进来的。
+- Advisor 链（第 3-4 步）现在是"直通"，挂上记忆/RAG/日志后就变成多站中转——它是后文所有增强能力的统一挂点（§3.3）。
+- `call()` 与 `stream()` 是**同一条链的两个出口**：前面的组包完全相同，差别只在第 5-8 步的数据形态（一次性返回 vs 逐 chunk 返回）。
+
+一问自查：一次对话请求里，哪几站是框架提供的、哪几站是你必须写的？（答：你写 Controller + ChatClient 调用 + ChatModel 配置；组包、HTTP、解析、SSE 帧由框架与 WebFlux 提供。）
 
 
 ## 2. 项目搭建
@@ -280,48 +343,44 @@ curl -N "http://localhost:8080/chat/stream?message=什么是依赖注入"
 
 ### 3.1 分层架构
 
+四层各自负责什么，一张表看全：
+
+| 层 | 内容 | 关键约束 |
+|----|------|---------|
+| 应用层（你的代码） | Controller / Service | 只写业务，不碰供应商 SDK |
+| API 层（Spring AI 核心） | ChatClient + Advisor 链 | 统一入口，所有增强能力挂这里 |
+| 抽象层（接口） | ChatModel / VectorStore / EmbeddingModel / ToolCallback / ChatMemory | 上层只依赖接口 |
+| 实现层（各提供商） | OpenAiChatModel / PgVector / Redis … | 换供应商只换这一层 |
+
+四层是**单向依赖**：每次调用从上往下穿过，上层只认下一层的接口，不认具体实现。
+
+抽象层是一组接口，由 Advisor 链按能力挂载：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 应用层["应用层（你的代码）"]
-        APP["Controller / Service"]
-    end
-
-    subgraph API层["API 层（Spring AI 核心）"]
-        CC["ChatClient<br/>流畅 API 入口"]
-        ADV["Advisor 链<br/>拦截器/中间件"]
-    end
-
-    subgraph 抽象层["抽象层（接口）"]
-        CM["ChatModel<br/>模型抽象"]
-        EM["EmbeddingModel<br/>嵌入抽象"]
-        VS["VectorStore<br/>向量存储抽象"]
-        TC["ToolCallback<br/>工具抽象"]
-        MEM["ChatMemory<br/>记忆抽象"]
-    end
-
-    subgraph 实现层["实现层（各提供商）"]
-        OA["OpenAiChatModel"]
-        AN["DeepSeekChatModel"]
-        PG[("PgVector")]
-        RD[("Redis")]
-        CH[("Chroma")]
-    end
-
-    APP --> CC
-    CC --> ADV
-    ADV --> CM
-    CM --> OA
-    CM --> AN
-    ADV --> VS
-    VS --> PG
-    VS --> RD
-    VS --> CH
-
-    style API层 fill:#e8f5e9
-    style 抽象层 fill:#e3f2fd
-    style 实现层 fill:#fff3e0
+graph LR
+    ADV["Advisor 链<br/>（装配点）"] --> CM["ChatModel<br/>模型抽象"]
+    ADV --> VS["VectorStore<br/>向量存储抽象"]
+    ADV --> MEM["ChatMemory<br/>记忆抽象"]
+    ADV --> TC["ToolCallback<br/>工具抽象"]
+    VS -.-> EM["EmbeddingModel<br/>嵌入抽象"]
 ```
+
+这张图回答"抽象层里有什么、谁在用"：模型、向量库、记忆、工具各是一个接口；嵌入模型是向量库的依赖。
+
+实现层是每个接口背后的一套可替换实现：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    CM["ChatModel"] --> OA["OpenAiChatModel"]
+    CM --> AN["DeepSeekChatModel"]
+    VS["VectorStore"] --> PG[("PgVector")]
+    VS --> RD[("Redis")]
+    VS --> CH[("Chroma")]
+```
+
+这张图的关键是"一个接口、多个实现"：换供应商时改依赖与配置，业务代码面向接口不动。
 
 **关键设计**：你的业务代码只依赖 `ChatClient` 和抽象接口（`ChatModel`、`VectorStore`），不直接依赖任何具体提供商的实现。切换提供商只需改 pom 依赖和配置。
 
@@ -394,18 +453,16 @@ Flux<String> stream = chatClient.prompt()
 
 Advisor 是 Spring AI 最核心的架构模式。所有增强能力（记忆、RAG、工具调用、日志、审计）都通过 Advisor 实现。
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    REQ["用户请求"] -->|"进入链"| A1["Advisor 1<br/>（前置处理）"]
-    A1 -->|"链内传递"| A2["Advisor 2<br/>（前置处理）"]
-    A2 -->|"调用模型"| LLM["LLM 调用"]
-    LLM -->|"返回响应"| A2b["Advisor 2<br/>（后置处理）"]
-    A2b -->|"链内回传"| A1b["Advisor 1<br/>（后置处理）"]
-    A1b -->|"输出响应"| RES["最终响应"]
+Advisor 链像一条走廊：请求进去时按 `order` 依次经过每个 Advisor 的**前置处理**，到链末端调用 LLM；响应出来时倒着走回来，经过每个 Advisor 的**后置处理**。设两个 Advisor 时，顺序是：
 
-    style LLM fill:#fce4ec
-```
+1. 请求进入链 → Advisor 1 前置处理
+2. 继续传递 → Advisor 2 前置处理
+3. 链末端调用 LLM
+4. 响应返回 → Advisor 2 后置处理（逆序）
+5. 继续回传 → Advisor 1 后置处理
+6. 输出最终响应
+
+记住这条 U 形路径，后文所有"某个增强为什么没生效"的问题，都能先问一句：它挂在哪一段、`order` 排在谁前谁后。
 
 Spring AI 2.0 内置的 Advisor：
 

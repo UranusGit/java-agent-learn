@@ -15,28 +15,52 @@
 
 假设用户问："帮我查一下北京到上海的高铁票，选最便宜的一趟，然后帮我预定。"
 
+先看传统一问一答：一次调用、一个回答，中间没有"看一眼结果再决定下一步"的机会：
+
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 传统模式["传统一问一答"]
-        U1["用户：查票+选最便宜+预定"] --> L1["LLM：我需要先查票<br/>但我没有查票工具..."]
-        L1 --> E1["❌ 无法完成"]
-    end
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant A as 对话应用
+    participant L as LLM
 
-    subgraph ReAct模式["ReAct 模式"]
-        U2["用户：查票+选最便宜+预定"] --> T1["Thought: 需要先查票"]
-        T1 --> A1["Action: searchTickets(北京,上海)"]
-        A1 --> O1["Observation: G1次 553元,G3次 553元..."]
-        O1 --> T2["Thought: 最便宜的是 G1"]
-        T2 --> A2["Action: bookTicket(G1)"]
-        A2 --> O2["Observation: 预定成功"]
-        O2 --> T3["Thought: 任务完成"]
-        T3 --> R2["✅ 已为您预定 G1 次"]
-    end
-
-    style 传统模式 fill:#ffcdd2
-    style ReAct模式 fill:#c8e6c9
+    U->>A: 查北京到上海最便宜的高铁，并帮我预定
+    A->>L: 一次提问（无工具，或只执行一轮）
+    L-->>A: 我需要查实时班次，但无法访问订票系统
+    A-->>U: 只能告诉你订票步骤，无法真的完成
 ```
+
+第一张图的结局是"做不到"：没有 Observation 回填，模型只能一次把话说完。
+
+同一个任务交给 ReAct 模式：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant A as Agent<br/>（Advisor 链）
+    participant L as LLM
+    participant T as 工具集
+
+    U->>A: 查北京到上海最便宜的高铁，并帮我预定
+    A->>L: 任务 + 工具定义
+    L-->>A: Thought：先查班次 → Action：searchTickets
+    A->>T: searchTickets(北京, 上海)
+    T-->>A: G1 553 元、G3 553 元
+    A->>L: Observation 回填
+    L-->>A: Thought：选最早的 G1 → Action：bookTicket
+    A->>T: bookTicket(G1, 张三)
+    T-->>A: 预定成功，订单号 ORD-20261025-001
+    A->>L: Observation 回填
+    L-->>A: Final Answer：任务完成
+    A-->>U: 已订好 G1（553 元），订单号 ORD-20261025-001
+```
+
+读图要点：
+
+- **关键区别是 Observation 回没回到模型**（第 4、7 步）：回到模型，下一步决策才有依据；不回，就只能"一次说完"。
+- **循环次数由模型决定，不由代码写死**：查几轮、要不要再订，都是模型看着 Observation 现场决定的（终止条件见 §2.3）。
+- **Thought 是模型的内部推理，不是独立接口**：框架层看到的只有 `tool_call` 和文本，所谓"显式 Thought"是靠 Prompt 引导出来的（§3.3）。
 
 关键区别：ReAct 模式让 LLM **在生成最终答案之前，先进行多轮"推理→行动→观察"**。每一轮的行动结果（Observation）都会喂回给 LLM，影响它下一步的推理和决策。
 
@@ -59,6 +83,7 @@ ReAct 由 Yao et al. 在 2022 年提出（论文："ReAct: Synergizing Reasoning
 
 ```mermaid
 sequenceDiagram
+    autonumber
     participant U as 用户
     participant A as Agent（Advisor链）
     participant L as LLM（DeepSeek）
@@ -86,6 +111,12 @@ sequenceDiagram
 
     A-->>U: "已为您预定北京到上海的 G1 次列车（553元），订单号 ORD-20260813-001"
 ```
+
+读图三个要点（后文的成本与限制都从这三条长出来）：
+
+- **每一轮循环 = 一次完整的 LLM 调用**：第 2、7、11 步各打一次模型，且每次都携带前面全部历史——Token 随轮数累积（§5.1）。
+- **循环终止看"模型不再要求行动"**：第 12 步输出 Final Answer 即结束；框架没有"调够几次自动停"的默认开关（§3.4）。
+- **工具执行夹在两次模型调用之间**：第 4-5、8-9 步是框架干的活，模型只负责"点名要哪个工具、传什么参数"。
 
 ### 2.2 每一步在做什么
 
@@ -454,20 +485,12 @@ String reactFormatPrompt = """
 
 ReAct 循环的每一步都意味着一次完整的 LLM API 调用（包含完整的上下文历史）。这意味着：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 循环成本["ReAct 循环的成本累积"]
-        R1["第1轮<br/>1次API调用<br/>Token: ~2000"]
-        R2["第2轮<br/>1次API调用<br/>Token: ~3000（含上轮历史）"]
-        R3["第3轮<br/>1次API调用<br/>Token: ~4000（含所有历史）"]
-        R4["第4轮<br/>1次API调用<br/>Token: ~5000"]
-
-        R1 --> R2 --> R3 --> R4
-    end
-
-    style 循环成本 fill:#fff9c4
-```
+| 轮次 | LLM 调用 | 本轮输入 Token（示意） | 为什么变多 |
+|------|----------|----------------------|-----------|
+| 第 1 轮 | 1 次 | ~2000 | 初始任务 + 工具定义 |
+| 第 2 轮 | 1 次 | ~3000 | 加上第 1 轮的 Thought/Action/Observation |
+| 第 3 轮 | 1 次 | ~4000 | 加上前两轮全部历史 |
+| 第 4 轮 | 1 次 | ~5000 | 加上前三轮全部历史 |
 
 N 轮 ReAct 循环 = N 次 LLM 调用，且 Token 消耗随轮数线性增长（每轮都包含之前所有历史）。
 
@@ -489,31 +512,7 @@ ReAct 不是唯一的 Agent 推理模式。Plan-and-Execute（先规划再执行
 
 ### 6.1 两种模式的核心差异
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph ReAct["ReAct 模式——边想边做"]
-        RU["用户任务"] --> RT1["Thought: 需要什么信息？"]
-        RT1 --> RA1["Action: 调用工具1"]
-        RA1 --> RO1["Observation: 结果"]
-        RO1 --> RT2["Thought: 下一步做什么？"]
-        RT2 --> RA2["Action: 调用工具2"]
-        RA2 --> RO2["Observation: 结果"]
-        RO2 --> RT3["Thought: 信息够了"]
-        RT3 --> RF["Final Answer"]
-    end
-
-    subgraph PE["Plan-and-Execute 模式——先规划再执行"]
-        PU["用户任务"] --> PLAN["Planner: 生成完整计划<br/>1. 查票<br/>2. 选最便宜<br/>3. 预定"]
-        PLAN --> EX1["Executor: 执行步骤1"]
-        EX1 --> EX2["Executor: 执行步骤2"]
-        EX2 --> EX3["Executor: 执行步骤3"]
-        EX3 --> PF["汇总结果"]
-    end
-
-    style ReAct fill:#e3f2fd
-    style PE fill:#fff9c4
-```
+两种模式的时间线形状不同：ReAct 是"边想边做"——每一步的 Thought 都依赖上一步的 Observation，路径要到运行时才长出来；Plan-and-Execute 是"先出图纸再施工"——计划在开工前就完整列出，执行阶段只按图施工。逐项差异见 §6.2 的对比表。
 
 ### 6.2 详细对比
 

@@ -53,21 +53,18 @@ Chatbot 解决了"多轮对话"的问题——LLM 本身是无状态的，每次
 
 Agent 的核心突破是让 LLM 从"只能说话"变成"能做事"。它不再只是一个文本生成器，而是一个**能感知环境、做出决策、采取行动的自主系统**。
 
+传统应用的决策路径是一条直线：代码写死流程 → 分支判断 → 执行操作。**没有回头路**——走哪条分支在写代码时就定死了，运行期不会根据结果改变策略。
+
+Agent 的决策路径则是一个环：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 传统应用["传统应用"]
-        C1["代码写死流程"] --> C2["分支判断"] --> C3["执行操作"]
-    end
-
-    subgraph Agent["AI Agent"]
-        A1["LLM 动态决策"] --> A2["选择工具"] --> A3["执行操作"]
-        A3 -->|"观察结果"| A1
-    end
-
-    style 传统应用 fill:#e3f2fd
-    style Agent fill:#fff9c4
+graph LR
+    A1["LLM 动态决策"] --> A2["选择工具"] --> A3["执行操作"]
+    A3 -->|"观察结果"| A1
 ```
+
+这张图的关键是那条回边：执行结果会回到 LLM，下一轮决策可以据此调整——这就是"自主"的来源。
 
 关键区别在这里：
 
@@ -78,6 +75,56 @@ graph TB
 | **工具使用** | 编译时确定 | 运行时由 LLM 选择 |
 | **适应性** | 遇到未预见情况就报错 | 遇到新情况可以调整策略 |
 | **不确定性** | 确定——同样输入永远同样输出 | 不确定——同样输入可能不同输出 |
+
+#### 同一句话，两种命运
+
+上面的对比表讲的是"结构差异"，落到真实请求上是什么样？拿一句两边都会收到的话做样例——"帮我订明天北京到上海的机票"。先看没有 Agent 能力的系统：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant APP as 订票应用
+    participant CODE as 业务代码
+    participant B as 订票系统
+
+    U->>APP: 帮我订明天北京→上海的机票
+    APP->>CODE: 解析输入，匹配"订票"指令
+    CODE-->>APP: 只有"选航班→填信息→提交"的固定表单
+    Note over CODE: 流程是程序员写死的：<br/>能订，但必须先点选航班；<br/>无法直接理解一句自然语言
+    APP-->>U: 请先选择航班，再填写乘机人信息
+```
+
+同一个请求交给 Agent：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant AG as 订票 Agent
+    participant L as LLM
+    participant T as 工具集
+    participant B as 订票系统
+
+    U->>AG: 帮我订明天北京→上海的机票
+    AG->>L: 用户原话 + 可用工具清单
+    L-->>AG: 决定调用 searchFlights
+    AG->>T: searchFlights(北京, 上海, 明天)
+    T->>B: 查询班次
+    B-->>T: 8:00、12:30 两班，均有余票
+    T-->>AG: 班次列表
+    AG->>L: 工具结果回填
+    L-->>AG: 选 8:00 班次，调用 bookFlight
+    AG->>T: bookFlight(CA1501, 张三)
+    T->>B: 创建订单
+    B-->>T: 订单号 ORD-20261025-001
+    AG-->>U: 已订好 8:00 的 CA1501，订单号 ORD-20261025-001
+```
+
+读图两个要点：
+
+- **差别不在"能不能调接口"，而在"谁来决策"**——传统应用的订票顺序是程序员提前写死的分支；Agent 把"先查、再挑、最后订"这个决策交给 LLM（第 2、8 步），你的 Java 代码只负责执行被选中的那一步（第 4、10 步）。
+- **LLM 全程没有碰过订票系统**——它只输出"调用哪个工具、传什么参数"，真正的查询与下单发生在你的工具代码里。这条边界是后面所有 Agent 设计的基石。
 
 > **想深入？→ [教程 01-LLM基础与Prompt工程/00-Transformer架构]**：理解 Transformer 架构和注意力机制，搞清楚 LLM 为什么能"理解"语言。
 
@@ -203,24 +250,14 @@ LLM 自己**不执行**工具——它只是"决定"调用哪个工具、传什�
 
 LLM 是无状态的——每次调用都是独立的，它不会"记住"你上一句话说了什么。Memory 解决了这个问题。
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 无记忆["❌ 无 Memory"]
-        U1["用户: 我叫张三"] --> L1["LLM: 你好！"]
-        U2["用户: 我叫什么？"] --> L2["LLM: 抱歉，我不知道你的名字"]
-    end
+两次调用实际发给 LLM 的内容，差别一眼可见：
 
-    subgraph 有记忆["✅ 有 Memory"]
-        U3["用户: 我叫张三"] --> M["Memory: 存储"]
-        M --> L3["LLM: 你好，张三！"]
-        U4["用户: 我叫什么？"] --> M2["Memory: 检索历史"]
-        M2 --> L4["LLM: 你叫张三"]
-    end
+| 轮次 | 无 Memory 时 LLM 收到的 | 有 Memory 时 LLM 收到的 |
+|------|------------------------|------------------------|
+| 第 1 轮 | "我叫张三" | "我叫张三"（回答后写入历史） |
+| 第 2 轮 | "我叫什么？" | System + 历史[我叫张三 / 你好，张三！] + "我叫什么？" |
 
-    style 无记忆 fill:#ffcdd2
-    style 有记忆 fill:#c8e6c9
-```
+第二列只有一句问句，模型只能老实说不知道；第三列把历史重新发了过去，模型才"看起来记得"。注意 LLM 本身仍然无状态，"记住"是外部补上的。
 
 在 Spring AI 2.0 中，Memory 通过 `ChatMemory` 接口实现：
 
@@ -273,26 +310,28 @@ Memory 不只是"存聊天记录"这么简单。一个成熟的 Agent 系统有�
 
 两种核心规划模式：
 
+先看 ReAct（边想边做）：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph ReAct["ReAct 模式（边想边做）"]
-        R1["思考 Thought"] --> R2["行动 Action"]
-        R2 --> R3["观察 Observation"]
-        R3 -->|"需要继续"| R1
-        R3 -->|"任务完成"| R4["输出结果"]
-    end
-
-    subgraph PE["Plan-and-Execute 模式（先规划再执行）"]
-        P1["规划 Plan：拆解所有步骤"] --> P2["执行步骤 1"]
-        P2 --> P3["执行步骤 2"]
-        P3 --> P4["执行步骤 N"]
-        P4 --> P5["汇总结果"]
-    end
-
-    style ReAct fill:#e3f2fd
-    style PE fill:#fff9c4
+graph LR
+    R1["思考 Thought"] --> R2["行动 Action"]
+    R2 --> R3["观察 Observation"]
+    R3 -->|"需要继续"| R1
+    R3 -->|"任务完成"| R4["输出结果"]
 ```
+
+这张图的关键是环：每一步都根据观察结果决定下一步，路径在运行时才长出来。
+
+Plan-and-Execute 则是先规划再执行，顺序是固定的五段：
+
+1. 规划 Plan：拆解所有步骤
+2. 执行步骤 1
+3. 执行步骤 2
+4. ……依次执行到步骤 N
+5. 汇总结果
+
+它没有回边：步骤在开工前就全部列出，执行阶段只负责按单干活。
 
 **ReAct**（Reasoning + Acting）适合：步骤不确定、需要根据中间结果调整策略的场景。
 
@@ -310,44 +349,58 @@ Spring AI 2.0 中，规划能力通过 **Advisor 链 + 工具调用循环**实�
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 应用层["应用层"]
-        CTL["Controller<br/>WebFlux REST API"]
-    end
-
-    subgraph SpringAI["Spring AI 2.0"]
-        CC["ChatClient<br/>流畅 API 入口"]
-
-        subgraph Advisor链["Advisor 链（拦截器模式）"]
-            A1["MemoryAdvisor<br/>注入会话历史"]
-            A2["QuestionAnswerAdvisor<br/>RAG 检索增强"]
-            A3["ToolCallingAdvisor<br/>工具调用循环"]
-            A4["自定义 Advisor<br/>日志/审计/限流"]
-        end
-
-        CM["ChatModel<br/>模型抽象层"]
-        TC["ToolCallback<br/>工具注册与执行"]
-        VS["VectorStore<br/>向量存储抽象"]
-    end
-
-    subgraph 外部服务["外部服务"]
-        LLM["LLM API<br/>OpenAI / DeepSeek"]
-        DB[("向量数据库<br/>PgVector / Redis")]
-        TOOL["业务工具<br/>数据库/API/文件"]
-    end
-
-    CTL --> CC
-    CC --> A1 --> A2 --> A3 --> A4
-    A4 --> CM
-    CM --> LLM
-    A3 --> TC --> TOOL
-    A2 --> VS --> DB
-
-    style SpringAI fill:#e8f5e9
-    style 外部服务 fill:#fff3e0
+graph LR
+    CTL["Controller<br/>WebFlux REST API"] --> CC["ChatClient<br/>流畅 API 入口"]
+    CC --> AD["Advisor 链<br/>拦截器模式"]
+    AD --> CM["ChatModel<br/>模型抽象层"]
+    CM --> LLM["LLM API<br/>OpenAI / DeepSeek"]
+    AD -->|"工具调用"| TC["ToolCallback<br/>工具注册与执行"]
+    TC --> TOOL["业务工具<br/>数据库/API/文件"]
+    AD -->|"RAG 检索"| QA["QuestionAnswerAdvisor"]
+    QA --> VS["VectorStore<br/>向量存储抽象"]
+    VS --> DB[("向量数据库<br/>PgVector / Redis")]
 ```
 
-### 核心设计理念
+主干是 Controller → ChatClient → Advisor 链 → ChatModel → LLM API；Advisor 链上分叉出两条支线——工具调用在模型要求时展开（结果送回链上继续），RAG 检索在请求到达模型前展开（知识拼进 Prompt 再交给模型）。之所以画在一张图里，是因为两条支线的分叉点都在 Advisor 链上。
+
+### 3.1 一次 Agent 请求的全流程
+
+架构图看的是"零件怎么摆"，时序图看的是"一次请求怎么跑"。下面这张图把一个完整请求从进门到出门串起来——它同时是后文各篇的"地图"：图上每一站，后面都有一篇专门展开。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant CC as ChatClient<br/>（含 Advisor 链）
+    participant MEM as 会话记忆
+    participant VS as 向量库
+    participant L as LLM
+    participant T as 工具
+
+    U->>CC: "ORD-123 到哪了？顺便说说退货政策"
+    CC->>MEM: 按 conversationId 取历史
+    MEM-->>CC: 最近几轮消息
+    CC->>VS: 检索"退货政策"
+    VS-->>CC: 相关文档块（带相似度）
+    CC->>L: System + 历史 + 检索结果 + 工具定义 + 问题
+    L-->>CC: 决定调用 queryOrder("ORD-123")
+    CC->>T: 执行 queryOrder("ORD-123")
+    T-->>CC: "已签收，昨天 15:00 送达"
+    CC->>L: 工具执行结果回填
+    L-->>CC: 最终回答（物流 + 政策）
+    CC->>MEM: 写回本轮 user/assistant 消息
+    CC-->>U: SSE 逐帧推送最终回答
+```
+
+读图三个要点：
+
+- 一次请求分三段：**第 2-5 步是"请求前增强"**（记忆、RAG 把上下文备齐），**第 7-11 步是"对话中往返"**（工具调用循环），**第 12 步是"请求后收尾"**（写回记忆）。三段合起来，才是一条完整的 Agent 请求。
+- LLM 只出现在第 6、10-11 步：它负责决策和组织语言；所有真实的数据读写（读历史、查向量库、跑工具）都发生在你的 Java 代码或外部系统里。
+- 抽掉其中任意一段，就得到一个"降级版 Agent"：没有记忆是单轮问答（[04-记忆与会话管理](04-记忆与会话管理.md)），没有 RAG 只能凭训练知识说话（[05-RAG检索增强生成](05-RAG检索增强生成.md)），没有工具就只会说不会做（[03-工具调用](03-工具调用.md)）。
+
+一问自查：图里的 MEM / L / T / VS 四个参与者，分别对应 `## 2` 四大组成里的谁？（答：MEM=Memory，L=Model，T=Tool；VS 是 RAG 的外部知识来源，属于 Model 能"看到"的额外上下文。）
+
+### 3.2 核心设计理念
 
 Spring AI 2.0 的架构设计遵循三个原则：
 
@@ -426,29 +479,23 @@ ChatClient client = ChatClient.builder(chatModel)
 
 传统应用的每一步都是确定的——同样的输入永远产生同样的输出。Agent 的每一步都涉及 LLM——**同样的输入可能产生不同的输出**。
 
+传统应用是一条直线：HTTP Request → Controller → Service（确定逻辑）→ Database → HTTP Response，同样的输入走同样的代码，得到同样的输出。
+
+Agent 应用的路径会分叉：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
-    subgraph 传统["传统应用请求"]
-        T1["HTTP Request"] --> T2["Controller"]
-        T2 --> T3["Service（确定逻辑）"]
-        T3 --> T4["Database"]
-        T4 --> T5["HTTP Response<br/>确定的结果"]
-    end
-
-    subgraph Agent应用["Agent 应用请求"]
-        A1["HTTP Request"] --> A2["Controller"]
-        A2 --> A3["ChatClient"]
-        A3 --> A4["LLM（概率决策）"]
-        A4 -->|"可能路径A"| A5a["调用工具A"]
-        A4 -->|"可能路径B"| A5b["调用工具B"]
-        A5a --> A6["HTTP Response<br/>可能不同的结果"]
-        A5b --> A6
-    end
-
-    style 传统 fill:#c8e6c9
-    style Agent应用 fill:#fff9c4
+    A1["HTTP Request"] --> A2["Controller"]
+    A2 --> A3["ChatClient"]
+    A3 --> A4["LLM（概率决策）"]
+    A4 -->|"可能路径A"| A5a["调用工具A"]
+    A4 -->|"可能路径B"| A5b["调用工具B"]
+    A5a --> A6["HTTP Response<br/>可能不同的结果"]
+    A5b --> A6
 ```
+
+Agent 应用在 LLM 这一步产生分叉：同样的输入可能选不同的工具、走不同的路径，所以输出不确定。
 
 这意味着：
 - **测试方式变了**：你不能用"断言固定输出"的方式测 Agent，需要用评估框架（Evaluation）
