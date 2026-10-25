@@ -322,6 +322,25 @@ curl -N "http://localhost:8080/chat/stream?message=什么是依赖注入"
 
 **边界**：接 DeepSeek 的 OpenAI 兼容端点，用 `spring-ai-starter-model-openai` + `base-url` 改指向就是正道（§2.2 正是这么配的）。`spring-ai-bom` 2.0.0 里另有 `spring-ai-starter-model-deepseek`、`spring-ai-starter-model-ollama`、`spring-ai-starter-model-anthropic` 等 40 余个 starter（BOM pom 全名单实证），命名规律 = `spring-ai-starter-model-<供应商>`——一个工程用哪个就引哪个，不要叠加：叠加会装出多个 `ChatModel` Bean，而 `ChatClient.Builder` 的自动装配方法签名直收单个 `ChatModel`（源码实证），候选不唯一时启动即报装配歧义。老教程里 1.x 时代的 `spring-ai-openai-spring-boot-starter` 这类坐标在 2.0.0 的 BOM 中已不存在，照抄必解析失败。
 
+坑②的因果链，一条时间线看清：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as pom.xml
+    participant M as Maven
+    participant B as Spring Boot
+    participant C as 你的 Controller
+
+    P->>M: 只引入 spring-ai-openai（裸模块）
+    M-->>B: classpath 没有 AutoConfiguration.imports
+    B->>B: 条件装配不触发，无 ChatClient.Builder Bean
+    C->>B: 构造器注入 ChatClient.Builder
+    B--xC: NoSuchBeanDefinitionException
+```
+
+这张图回答"为什么启动就炸"：裸模块没有自动配置清单，Bean 根本不会创建——这也是"启动失败报缺 Bean → 查装配"这条口径的来源。
+
 **对策（Bean 没起来的三层排查，从外向里）**：
 
 1. **依赖层**：`mvn dependency:tree -Dincludes='org.springframework.ai:*'`，确认 `spring-ai-starter-model-openai` 在列、且下游挂着 `spring-ai-autoconfigure-model-openai`——只看到裸模块没有 autoconfigure，就是拿错了坐标。
@@ -381,6 +400,32 @@ graph LR
 ```
 
 这张图的关键是"一个接口、多个实现"：换供应商时改依赖与配置，业务代码面向接口不动。
+
+一次调用穿过四层长这样（以"你好"为例）：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 浏览器
+    participant C as Controller（应用层）
+    participant CC as ChatClient（API 层）
+    participant M as ChatModel 接口（抽象层）
+    participant O as OpenAiChatModel（实现层）
+    participant API as LLM API
+
+    U->>C: GET /chat?message=你好
+    C->>CC: prompt().user("你好").call()
+    CC->>M: call(prompt)
+    M->>O: 运行时多态：实际是哪个实现？
+    O->>API: HTTPS POST /chat/completions
+    API-->>O: 响应 JSON
+    O-->>M: ChatResponse
+    M-->>CC: ChatResponse
+    CC-->>C: content()
+    C-->>U: "你好！有什么可以帮你的？"
+```
+
+这张图回答"分层到底省了什么"：第 5 步是唯一知道具体供应商的地方；换 OpenAI→DeepSeek 只改这一站的 Bean 装配，前三站一行不动。
 
 **关键设计**：你的业务代码只依赖 `ChatClient` 和抽象接口（`ChatModel`、`VectorStore`），不直接依赖任何具体提供商的实现。切换提供商只需改 pom 依赖和配置。
 
@@ -453,16 +498,29 @@ Flux<String> stream = chatClient.prompt()
 
 Advisor 是 Spring AI 最核心的架构模式。所有增强能力（记忆、RAG、工具调用、日志、审计）都通过 Advisor 实现。
 
-Advisor 链像一条走廊：请求进去时按 `order` 依次经过每个 Advisor 的**前置处理**，到链末端调用 LLM；响应出来时倒着走回来，经过每个 Advisor 的**后置处理**。设两个 Advisor 时，顺序是：
+Advisor 链像一条走廊：请求进去时依次经过前置处理，到链末端调用 LLM；响应出来时倒着走回来。以"记忆 + RAG"两个 Advisor 为例：
 
-1. 请求进入链 → Advisor 1 前置处理
-2. 继续传递 → Advisor 2 前置处理
-3. 链末端调用 LLM
-4. 响应返回 → Advisor 2 后置处理（逆序）
-5. 继续回传 → Advisor 1 后置处理
-6. 输出最终响应
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant A1 as Advisor 1（记忆）
+    participant A2 as Advisor 2（RAG）
+    participant L as LLM
 
-记住这条 U 形路径，后文所有"某个增强为什么没生效"的问题，都能先问一句：它挂在哪一段、`order` 排在谁前谁后。
+    U->>A1: "我叫什么？顺便说下退货政策"
+    A1->>A1: 前置：取会话历史，注入 Prompt
+    A1->>A2: 带历史的请求
+    A2->>A2: 前置：检索退货政策文档
+    A2->>L: System + 历史 + 检索结果 + 问题
+    L-->>A2: 回答
+    A2->>A2: 后置：记录日志 / 指标
+    A2-->>A1: 响应
+    A1->>A1: 后置：写回会话记忆
+    A1-->>U: 回答
+```
+
+这张图回答"Advisor 到底改变了什么"：A1 在请求前补历史、响应后写历史；A2 在请求前补知识、响应后记日志。前置按 `order` 从小到大，后置逆序——记住这条 U 形路径，后文所有"某个增强为什么没生效"的问题，都能先问一句：它挂在哪一段、`order` 排在谁前谁后。
 
 Spring AI 2.0 内置的 Advisor：
 
@@ -533,6 +591,30 @@ spring:
 ```
 
 两个键**默认都是 `false`**（javap 实证：`ChatClientBuilderProperties.Observations`，配置前缀 `spring.ai.chat.client.observations`）——只有显式设为 `true` 才把 Prompt/回复全文记入观测数据，生产环境开启前先评估敏感信息合规风险。
+
+一次请求在观测里长这样：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as 请求
+    participant C as ChatClient
+    participant M as ChatModel
+    participant T as Tool
+    participant O as Observation
+
+    R->>C: 发起一次对话
+    C->>O: 开 span：chat-client（model / token 属性）
+    C->>M: 调用模型
+    M->>O: 子 span：chat-model（延迟 / Token）
+    M->>T: 模型要求调用工具
+    T->>O: 子 span：tool（工具名 / 参数 / 结果）
+    T-->>M: 工具结果
+    M-->>C: 最终响应
+    C->>O: 结束 span，汇总指标
+```
+
+这张图回答"可观测性为什么开箱即用"：每个核心组件在调用处自带一个 span，不需要你在业务代码里埋点；链路自动串成 ChatClient → ChatModel → Tool 的树。
 
 > **遇到阻塞？→ [教程 11-企业级架构主干/03-全链路可观测性]**：全链路 Trace、gen_ai 语义约定、OTel 集成。
 

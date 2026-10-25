@@ -9,58 +9,9 @@
 
 ## 1. 为什么需要 Plan-and-Execute
 
-### 1.1 ReAct 的短板
+### 1.1 用一个真实任务看 ReAct 的短板
 
-上一章我们学习了 ReAct——边想边做，逐步探索。但在某些场景下，ReAct 会暴露明显短板：
-
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph ReAct的痛点["ReAct 的四大痛点"]
-        P1["❌ 不可预算<br/>LLM 调用次数不确定<br/>无法预估成本"]
-        P2["❌ 不可追踪<br/>没有全局计划<br/>不知道还要走几步"]
-        P3["❌ 不可并行<br/>必须串行循环<br/>无法利用并发"]
-        P4["❌ 不可复用<br/>相似任务每次重新推理<br/>没有计划模板"]
-    end
-
-    style ReAct的痛点 fill:#ffcdd2
-```
-
-假设你需要生成一份"季度销售分析报告"，包含：查销售额、查订单量、计算同比、计算环比、画图表、写总结。如果用 ReAct，LLM 会一步步探索，每一步都是一次 API 调用，总共可能调用 10+ 次，且每次都要携带完整上下文——Token 消耗线性增长。
-
-更关键的是：**这类任务的步骤是可预知的**。你根本不需要 LLM "探索"，你只需要它先列一个清单，然后按清单逐个执行。
-
-### 1.2 Plan-and-Execute 的核心思想
-
-Plan-and-Execute 模式将 Agent 的工作分为两个明确的阶段：
-
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    INPUT["用户任务"] --> PLANNER["Planner（规划者）"]
-    PLANNER --> PLAN["结构化计划<br/>步骤列表"]
-    PLAN --> EXECUTOR["Executor（执行者）"]
-    EXECUTOR --> S1["执行步骤1"]
-    EXECUTOR --> S2["执行步骤2"]
-    EXECUTOR --> S3["执行步骤N"]
-    S1 --> RESULT["汇总结果"]
-    S2 --> RESULT
-    S3 --> RESULT
-```
-
-这张图的关键是两段交接：Planner 产出结构化计划（阶段一，一次 LLM 调用）；Executor 拿到计划后可以并行展开多个步骤，再汇总结果（阶段二）。中间那条 `计划 → Executor` 的边就是两个阶段的分界线。
-
-- **Plan（规划）**：用一次 LLM 调用，让模型输出一个结构化的步骤清单
-- **Execute（执行）**：按照清单逐个（或并行）执行每个步骤
-
-**关键优势**：计划一旦生成，执行阶段是确定性的。你可以精确控制成本、进度和并发度。
-
-<!-- ★ 一致性修正（2026-10-22 深化校订）：原锚点指向 01夹/00-Transformer架构 并称其含"Plan-and-Solve 论文完整解读"，经 grep 实证该篇无论文内容（全教程亦无此论文解读），改为直指论文源链接 -->
-> **想深入？→ Plan-and-Solve 论文**（[arxiv.org/abs/2305.04091](https://arxiv.org/abs/2305.04091)）：Plan-and-Execute 思想的论文源头，"先制定计划、再执行子任务"即出自这里——本篇 §1.2 是它的工程化转述。
-
-### 1.3 同一个报表任务，两条时间线
-
-拿本篇贯穿始终的任务做样例——"生成 Q3 销售分析报告，和 Q2 对比"，感受两种模式的时间线差异。先看 ReAct：
+假设任务是"生成 Q3 销售分析报告，和 Q2 对比"——要查 Q3 营收、Q3 订单量、Q2 营收，算同比，画图，写总结。ReAct 会这样跑：
 
 ```mermaid
 sequenceDiagram
@@ -68,23 +19,48 @@ sequenceDiagram
     actor U as 用户
     participant A as ReAct Agent
     participant L as LLM
-    participant T as 工具
+    participant T as 报表工具
 
-    U->>A: 生成 Q3 销售报告，对比 Q2
-    loop 每想一步就调一次模型（次数不确定）
-        A->>L: 任务 + 已得结果
-        L-->>A: Thought + 下一个 Action
-        A->>T: 执行该 Action
-        T-->>A: Observation
-    end
+    U->>A: 生成 Q3 销售分析报告，和 Q2 对比
+    Note over A,L: 第 1 轮：LLM 调用 #1（上下文 ~2K）
+    A->>L: 任务 + 工具定义
+    L-->>A: Thought：先查 Q3 营收 / Action：queryRevenue(Q3)
+    A->>T: 执行
+    T-->>A: 1.2 亿
+    Note over A,L: 第 2 轮：LLM 调用 #2（~3K，带上轮结果）
+    A->>L: 上轮结果回填
+    L-->>A: Thought：再查 Q3 订单量 / Action：queryOrderCount(Q3)
+    A->>T: 执行
+    T-->>A: 8.6 万单
+    Note over A,L: 第 3 轮：LLM 调用 #3（~4K）
+    A->>L: 上轮结果回填
+    L-->>A: Thought：查 Q2 营收 / Action：queryRevenue(Q2)
+    A->>T: 执行
+    T-->>A: 1.0 亿
+    Note over A,L: 第 4-6 轮：算同比、画图、写总结
+    A->>L: 每轮都携带全部历史
+    L-->>A: 下一个 Action
+    A->>T: 执行
+    T-->>A: 结果
     A->>L: 全部结果
     L-->>A: 最终报告
-    A-->>U: 报告
+    A-->>U: 报告（到这一刻才第一次看到进度）
 ```
 
-这张图的关键是那个 `loop`：**循环次数要到跑完才知道**，Token 成本与总耗时都是开区间。
+这张图上的四个现象，就是 P&E 要解决的四个短板：
 
-同一个任务走 Plan-and-Execute：
+| 图上现象 | 短板 | 后果 |
+|---------|------|------|
+| 第 1-6 轮串行，每轮都要等上一步 Observation | 不可并行 | 本来能同时查的三个数，被迫排队 |
+| 每轮上下文都比上一轮大 | 不可预算 | 调用次数和 Token 要到跑完才知道 |
+| 用户到最后一轮才看到任何东西 | 不可追踪 | 不知道还要走几步、卡在哪 |
+| 相似任务每次重新推理 | 不可复用 | 同样的报表下个月还要再探索一遍 |
+
+关键判断：**这类任务的步骤是可预知的**——你不需要 LLM 探索，只需要它先列清单，然后按清单执行。
+
+### 1.2 P&E 的核心思想：同一个任务的另一条时间线
+
+同一个任务交给 Plan-and-Execute：
 
 ```mermaid
 sequenceDiagram
@@ -92,74 +68,139 @@ sequenceDiagram
     actor U as 用户
     participant O as 编排器
     participant P as Planner（LLM）
-    participant V as 计划校验器
-    participant E as Executor（批次）
-    participant T as 工具
+    participant E as Executor
+    participant T as 报表工具
 
-    U->>O: 生成 Q3 销售报告，对比 Q2
+    U->>O: 生成 Q3 销售分析报告，和 Q2 对比
+    Note over O,P: 阶段一：规划（1 次 LLM 调用）
     O->>P: 任务 + 可用工具清单
     P-->>O: 6 步计划（含 dependsOn）
-    O->>V: 校验（序号 / 工具名 / 依赖 / 占位符）
-    V-->>O: 通过
-    par 第一批：无依赖步骤并行
+    Note over O,E: 阶段二：执行（步数与并发度已定）
+    par 无依赖步骤并行
         O->>E: 步骤1 查 Q3 营收
         O->>E: 步骤2 查 Q3 订单量
         O->>E: 步骤3 查 Q2 营收
     end
-    E->>T: 执行三个查询
+    E->>T: 三路查询并行
     T-->>E: 三个结果
-    par 第二批：依赖已满足
-        O->>E: 步骤4 算增长率
-        O->>E: 步骤5 生成图表
+    par 依赖已满足
+        O->>E: 步骤4 算同比
+        O->>E: 步骤5 画图
     end
     E-->>O: 本批结果
     O->>E: 步骤6 汇总
-    O-->>U: 最终报告
+    O-->>U: 报告 + 可回看的计划
 ```
 
-这张图的关键是"先规划、后执行"：步数、批次、并发度在规划那一刻就定死，执行阶段全是确定性调度。
+这张图是 P&E 的两段式：一次规划定下全部步骤，执行阶段按批次并行推进。
 
-读图三个要点：
+- **Plan（规划）**：用一次 LLM 调用，让模型输出一个结构化的步骤清单
+- **Execute（执行）**：按照清单逐个（或并行）执行每个步骤
 
-- **时间线的"长度"什么时候确定**：ReAct 要到跑完才知道（开区间）；P&E 在规划那一刻就把步数、批次、并发度全部定死——这就是"可预算"的真正含义。
-- **P&E 多了一次规划调用，换回了可控的执行阶段**：第一步多花一次 LLM 调用，但后面每一步都可追踪、可并行、可重跑。
-- **并行不是白给的**：`par` 能不能安全展开，取决于 `dependsOn` 声明是否如实——漏报依赖不会报错，会静默在垃圾参数上跑完全程（§4.4 坑②）。
+**关键优势**：计划一旦生成，执行阶段是确定性的。你可以精确控制成本、进度和并发度。
+
+### 1.3 两条时间线并排看
+
+| 维度 | ReAct（§1.1 图） | P&E（§1.2 图） |
+|------|------------------|----------------|
+| LLM 调用次数 | 不确定（本例 6 次以上） | 确定（规划 1 次 + 执行 N 次） |
+| 能否并行 | 不能，必须串行 | 能，无依赖步骤并行 |
+| 成本 | 跑到哪算到哪 | 规划后即可预估 |
+| 进度可见性 | 最后一轮才知道 | 每一步都有计划可对照 |
+| 适合任务 | 探索性、步骤不可预知 | 步骤可预知（报表、流水线、部署） |
+
+一句口诀：**ReAct 边走边看路，P&E 先看地图再出发。**
+
+<!-- ★ 一致性修正（2026-10-22 深化校订）：原锚点指向 01夹/00-Transformer架构 并称其含"Plan-and-Solve 论文完整解读"，经 grep 实证该篇无论文内容（全教程亦无此论文解读），改为直指论文源链接 -->
+> **想深入？→ Plan-and-Solve 论文**（[arxiv.org/abs/2305.04091](https://arxiv.org/abs/2305.04091)）：Plan-and-Execute 思想的论文源头，"先制定计划、再执行子任务"即出自这里——本篇 §1.2 是它的工程化转述。
 
 
 ## 2. 规划-执行分离架构
 
 ### 2.1 完整架构图
 
-规划阶段：一次 LLM 调用把"生成本季度销售分析报告"交给 Planner，产出结构化的 6 步计划。
+§1.2 给了两条时间线的全景；这里把 P&E 的两个阶段放大到"组件级"，看清每一步是谁在做。
 
-执行阶段按依赖分批、批内并行：
-
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    PLAN_OUTPUT["计划输出"] --> DISPATCHER["步骤分发器"]
-    DISPATCHER --> P1["步骤1+3 并行<br/>查 Q3 + 查 Q2"]
-    DISPATCHER --> P2["步骤2 并行<br/>查订单量"]
-    P1 --> MERGE["合并结果"]
-    P2 --> MERGE
-    MERGE --> P4["步骤4: 计算增长率"]
-    P4 --> P5["步骤5: 生成图表"]
-    P5 --> P6["步骤6: 撰写总结"]
-```
-
-这张图是执行阶段：按依赖分批，批内并行，最后汇总。
+**执行阶段**——分发器把计划按 `dependsOn` 分批，批内并行：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    P6["步骤6 完成"] --> VALIDATOR["Replan 检查<br/>结果是否完整？"]
-    VALIDATOR -->|"完整"| FINAL["最终输出"]
-    VALIDATOR -->|"不完整"| PLANNER["回到 Planner"]
+sequenceDiagram
+    autonumber
+    participant D as 步骤分发器
+    participant E as Executor
+    participant T as 工具
+
+    D->>D: 读 6 步计划，按 dependsOn 分批
+    par 第一批：步骤 1/2/3 无依赖
+        D->>E: 步骤1 查 Q3 营收
+        D->>E: 步骤2 查 Q3 订单量
+        D->>E: 步骤3 查 Q2 营收
+    end
+    E->>T: 三路并行查询
+    T-->>E: 三个结果
+    E-->>D: 合并结果
+    par 第二批：步骤 4/5 依赖步骤 1、3
+        D->>E: 步骤4 算同比
+        D->>E: 步骤5 画图
+    end
+    E-->>D: 本批结果
+    D->>E: 步骤6 汇总
+    E-->>D: 最终报告
 ```
 
-这张图是可选校验阶段：结果不完整就重新规划——这是框架帮不了、必须自己设计的回路。
+这张图回答"并行是怎么发生的"：批次边界由 `dependsOn` 决定；同一批里的步骤可以同时起跑，跨批必须等前一批全部回来。
+
+**校验阶段**（可选）——结果不完整就回到 Planner：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant D as 编排器
+    participant V as Validator
+    participant P as Planner
+
+    D->>V: 计划 + 各步结果
+    alt expectedOutput 全部满足
+        V-->>D: 通过，输出最终报告
+    else 有缺失 / 语义不符
+        V-->>D: 缺失项清单
+        D->>P: 带着缺失项重新规划
+    end
+```
+
+这张图回答"失败之后怎么办"：校验不是抛异常，而是把"哪里不对"变成下一轮规划的输入——这是框架帮不了、必须自己设计的回路。
 
 ### 2.2 核心组件职责
+
+四者在一次任务里的分工，一条时间线看清：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant D as Dispatcher（编排器）
+    participant P as Planner
+    participant V as Validator
+    participant E as Executor
+
+    U->>D: 报表任务
+    D->>P: ① 规划：任务 + 工具清单
+    P-->>D: 6 步计划
+    D->>V: ② 校验：序号 / 工具名 / 依赖 / 占位符
+    alt 计划不合法
+        V-->>D: 错误清单
+        D->>P: 重新规划
+    else 计划合法
+        V-->>D: 通过
+    end
+    D->>E: ③ 执行：按批分发
+    E-->>D: 各步结果
+    D->>V: ④ 结果校验（可选）
+    V-->>D: 完整 / 需重规划
+    D-->>U: 最终报告
+```
+
+这张图把"职责"落到动作上：Planner 只产出计划、Executor 只执行单步、Dispatcher 负责分批与汇总、Validator 负责两道校验。对照下表看各自的实现方式：
 
 | 组件 | 职责 | 实现方式 |
 |------|------|---------|
@@ -187,63 +228,86 @@ Plan-and-Execute 的效果取决于 Planner 的分解质量。以下是三种主
 
 ### 3.1 顺序分解
 
-最简单的策略——将任务分解为有严格先后顺序的步骤链。
+步骤之间有强依赖时，计划就是一条"接力赛"：
 
-拿"生成销售报告"分解，顺序是一个固定清单：
+```mermaid
+sequenceDiagram
+    autonumber
+    participant D as 编排器
+    participant T as 工具
 
-1. 查 Q3 数据（就绪后才能算同比）
-2. 查 Q2 数据（两期数据齐）
-3. 计算同比
-4. 生成图表
-5. 写总结
+    D->>T: 步骤1 查 Q3 数据
+    T-->>D: Q3 营收 / 订单量
+    D->>T: 步骤2 查 Q2 数据（等步骤 1 完成）
+    T-->>D: Q2 营收
+    D->>D: 步骤3 计算同比（等两期数据齐）
+    D->>T: 步骤4 生成图表
+    T-->>D: 图表 URL
+    D->>D: 步骤5 写总结
+```
+
+这张图的关键是"每一步都要等上一步的返回值"：没有 `par`，总耗时是各步之和。
 
 适用场景：步骤之间有强依赖（后一步需要前一步的结果）。
 
 ### 3.2 并行分解
 
-将无依赖的步骤并行执行，大幅缩短总执行时间。
+步骤互不依赖时，同一批可以同时起跑：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    T["任务：生成销售报告"] --> S1["步骤1: 查Q3销售额"]
-    T --> S2["步骤2: 查Q3订单量"]
-    T --> S3["步骤3: 查Q2销售额"]
-    S1 --> MERGE["合并结果"]
-    S2 --> MERGE
-    S3 --> MERGE
-    MERGE --> S4["步骤4: 计算指标"]
-    S4 --> S5["步骤5: 生成报告"]
+sequenceDiagram
+    autonumber
+    participant D as 编排器
+    participant T as 工具
 
-    style T fill:#e3f2fd
-    style MERGE fill:#fff9c4
+    par 三路同时查
+        D->>T: 查 Q3 销售额
+        D->>T: 查 Q3 订单量
+        D->>T: 查 Q2 销售额
+    end
+    T-->>D: 三个结果
+    D->>D: 合并 → 计算指标
+    D->>T: 生成报告
+    T-->>D: 报告
 ```
+
+这张图的关键是 `par`：三个查询没有依赖，总耗时从"三步之和"降到"最慢那一步"。
 
 适用场景：多个步骤互不依赖（如查不同维度的数据）。
 
 ### 3.3 树形分解
 
-将大任务分解为子任务，子任务再分解为更小的子任务。
+任务复杂到一层拆不完时，用"层层委派、逐层汇总"：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    ROOT["根任务：分析Q3业绩"] --> A["子任务A: 分析销售"]
-    ROOT --> B["子任务B: 分析库存"]
-    ROOT --> C["子任务C: 分析客户"]
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant R as Root Agent
+    participant MA as 销售 Manager
+    participant MB as 库存 Manager
+    participant MC as 客户 Manager
+    participant W as Worker Agent
 
-    A --> A1["A1: 查销售额"]
-    A --> A2["A2: 查订单量"]
-    A --> A3["A3: 计算增长率"]
-
-    B --> B1["B1: 查库存周转"]
-    B --> B2["B2: 查积压商品"]
-
-    C --> C1["C1: 查新增客户"]
-    C --> C2["C2: 查客户活跃度"]
-
-    style ROOT fill:#e3f2fd
+    U->>R: 分析 Q3 业绩
+    par 三路委派
+        R->>MA: 分析销售
+        R->>MB: 分析库存
+        R->>MC: 分析客户
+    end
+    MA->>W: 查销售额 / 订单量 / 增长率
+    W-->>MA: 三项结果
+    MB->>W: 查库存周转 / 积压商品
+    W-->>MB: 两项结果
+    MC->>W: 查新增客户 / 客户活跃度
+    W-->>MC: 两项结果
+    MA-->>R: 销售结论
+    MB-->>R: 库存结论
+    MC-->>R: 客户结论
+    R-->>U: 汇总报告
 ```
+
+这张图的关键是"两层委派 + 反向汇总"：Root 不碰具体查询，只拆任务和收结果；Manager 再把子任务拆给 Worker。
 
 适用场景：任务复杂度高，需要分层分解。常用于多 Agent 协作场景。
 
@@ -271,7 +335,32 @@ Plan-and-Execute 在 Spring AI 中没有内置的一行开关——它需要你*
 | 调度器 | Java 代码 + `CompletableFuture`（并行） |
 | 横切能力 | Advisor（日志 / 监控 / 重试） |
 
-四者不是一条流水线：Planner 与 Executor 各是一个 ChatClient，调度器与 Advisor 横切在编排层。
+四者不是一条流水线：Planner 与 Executor 各是一个 ChatClient，调度器与 Advisor 横切在编排层。一次任务里它们怎么协作：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as PlanExecuteController
+    participant P as Planner ChatClient
+    participant V as PlanValidator
+    participant E as Executor ChatClient
+    participant A as Advisor 链
+    participant T as ReportTools
+
+    C->>P: entity(ExecutionPlan) 生成计划
+    P-->>C: 结构化计划
+    C->>V: 校验四类坏计划
+    V-->>C: 通过
+    C->>E: execute(plan)
+    E->>A: 每次模型调用经过日志 / 监控 / 重试
+    A-->>E: 放行
+    E->>T: 调用工具执行步骤
+    T-->>E: 步骤结果
+    E-->>C: 各步结果 Map
+    C->>C: 汇总成最终报告
+```
+
+这张图回答"四个组成各自站在哪"：Planner 与 Executor 是两个独立的 ChatClient；调度器（Controller + Executor 的批次循环）负责谁等谁；Advisor 横切在每次模型调用上。
 
 ### 4.2 步骤一：定义计划结构
 
@@ -517,7 +606,28 @@ public class PlanExecutor {
 
 上面 `execute` 的调度逻辑只认 `dependsOn` 字段：依赖满足的进"就绪批次"，整批并行。这意味着**计划的正确性完全押在模型如实声明依赖上**——而模型最常见的错恰恰是漏报：步骤 4 明明要拼 `${step1.result}`，`dependsOn` 却写成了 `[]`。
 
-后果链条值得逐步看清，因为**它全程不报错**：
+后果链条值得逐步看清，因为**它全程不报错**。先看这个坏计划跑起来的样子：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant D as 分发器
+    participant E as Executor
+    participant T as 工具
+
+    Note over D: 计划里步骤 4 漏写 dependsOn（本应依赖步骤 1）
+    par 被误判为同一批
+        D->>E: 步骤1 查 Q3 营收
+        D->>E: 步骤4 算增长率（参数含 ${step1.result}）
+    end
+    E->>E: 替换占位符：step1 结果还没到
+    E->>T: 用未替换的 "${step1.result}" 调 calculateGrowthRate
+    T-->>E: 查空 / 报错 / 编一个数
+    E-->>D: 垃圾结果
+    D-->>D: 流水线照常完成，无任何异常
+```
+
+图上这一串没有任何一个红叉——这就是它危险的地方。逐步拆开：
 
 1. 步骤 4 被当成"无依赖"，和步骤 1 进同一批并行起跑；
 2. `executeStep` 替换占位符时，`results` 里还没有步骤 1 的结果——`${step1.result}` 替换不到值，**原样留在参数里**；
@@ -669,6 +779,30 @@ public class ReplanChecker {
 }
 ```
 
+Replan 的一次真实触发（步骤 4 硬失败）：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant O as 编排器
+    participant E as Executor
+    participant T as 工具
+    participant R as ReplanChecker
+    participant P as Planner
+
+    O->>E: 执行步骤4 算增长率
+    E->>T: 调 calculateGrowthRate
+    T--xE: 超时 / 异常（重试 2 次仍失败）
+    E-->>O: 步骤4 硬失败
+    O->>R: 对照 expectedOutput 检查
+    R-->>O: needsReplan=true（原因：数据源超时）
+    O->>P: 带着失败原因重新规划
+    P-->>O: 新计划（换数据源 / 先出摘要）
+    O->>E: 继续执行新计划
+```
+
+这张图回答"Replan 为什么不是简单重试"：重试解决的是瞬时抖动，Replan 解决的是"按原计划已经走不通"——把失败原因喂回 Planner，换一条路径。
+
 #### 新手第一坑③：计划过时——Replan 什么时候该触发
 
 §4.6 的 `ReplanChecker` 解决的是"怎么查"（拿计划和执行结果问一次 LLM）。真正决定这套机制是助力还是负资产的，是"**什么时候查、查到什么才真动计划**"。判据不清只有两个坏极端：从不触发——计划带着过时前提一路跑到底，交付全错；每步都触发——退化成 ReAct（§5.1 里"适应性高"的优势全回来了），还额外多付每步一次审查调用的钱。
@@ -801,21 +935,32 @@ Plan-and-Execute 适合这几类场景：
 在实际项目中，两种模式可以组合使用——**用 Plan-and-Execute 出全局计划，用 ReAct 执行每个步骤**：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    TASK["用户任务"] --> PLAN["Planner 生成步骤清单"]
-    PLAN --> LOOP["遍历每个步骤"]
-    LOOP --> CHECK{"步骤类型"}
-    CHECK -->|"简单工具调用"| DIRECT["直接调用工具"]
-    CHECK -->|"复杂子任务"| REACT["用 ReAct Agent 执行<br/>（内部自主探索）"]
-    DIRECT --> NEXT["下一步"]
-    REACT --> NEXT
-    NEXT --> LOOP
-    LOOP --> FINAL["汇总最终结果"]
+sequenceDiagram
+    autonumber
+    participant O as 编排器
+    participant P as Planner
+    participant E as Executor
+    participant R as ReAct Agent
+    participant T as 工具
 
-    style PLAN fill:#e3f2fd
-    style REACT fill:#fff9c4
+    O->>P: 生成全局计划
+    P-->>O: 步骤清单
+    loop 每个步骤
+        alt 简单工具调用
+            O->>E: 直接执行该步骤
+            E->>T: 调工具
+            T-->>E: 结果
+        else 复杂子任务
+            O->>R: 交给 ReAct 自主探索
+            R->>T: 多轮工具调用
+            T-->>R: Observation
+            R-->>O: 子任务结果
+        end
+    end
+    O->>O: 汇总最终报告
 ```
+
+这张图回答"什么时候用哪种执行方式"：步骤能写成一次工具调用就直接执行；需要多轮探索的子任务交给 ReAct Agent，外层计划保持不变。
 
 ```java
 // Spring AI 2.0.0 — 混合模式实现
@@ -849,6 +994,28 @@ public String planAndReActExecute(String task) {
 Plan-and-Execute 的一个核心优势是**可观测**——因为计划是结构化的，你可以清楚地追踪进度。
 
 ### 6.1 计划追踪
+
+计划追踪只做一件事：每个步骤完成时更新计数，前端随时能拉取"走到第几步"。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as Executor
+    participant TR as PlanTracker
+    participant API as 查询端点
+    actor U as 前端
+
+    loop 每个步骤完成
+        E->>TR: step(order, result)
+        TR->>TR: 更新 done / total
+    end
+    U->>API: GET /report/progress
+    API->>TR: 读当前快照
+    TR-->>API: 3/6（50%）+ 各步状态
+    API-->>U: 进度 JSON
+```
+
+这张图回答"可观测性从哪来"：追踪器不参与执行，只在旁边记账；前端随时拉取，就能看到"走到第几步、卡在哪一步"。
 
 ```java
 // Spring AI 2.0.0 — 计划执行追踪

@@ -43,6 +43,8 @@ sequenceDiagram
     UI-->>U: 展示
 ```
 
+这张图是 Chatbot 的最小闭环：界面拼历史、LLM 回一句、界面展示。
+
 Chatbot 解决了"多轮对话"的问题——LLM 本身是无状态的，每次调用都是独立的。Chatbot 通过维护消息历史，让 LLM"记住"了之前的对话。
 
 但 Chatbot 仍然只能**聊天**——它不能采取行动。你问它"帮我订一张明天去北京的机票"，它只能告诉你怎么订，不能真的帮你订。
@@ -94,6 +96,8 @@ sequenceDiagram
     Note over CODE: 流程是程序员写死的：<br/>能订，但必须先点选航班；<br/>无法直接理解一句自然语言
     APP-->>U: 请先选择航班，再填写乘机人信息
 ```
+
+这张图的关键是"自然语言进不来"：系统只认表单，用户必须先自己把需求拆成航班、乘机人这些字段。
 
 同一个请求交给 Agent：
 
@@ -149,6 +153,8 @@ sequenceDiagram
     MM-->>M: 提供历史
     M-->>U: 最终回复
 ```
+
+这张图把四大支柱的分工画成了一条链：Planner 拆目标、Model 做决策、Tool 执行、Memory 提供历史。
 
 ### 2.1 Model（LLM 大脑）——推理引擎
 
@@ -224,6 +230,8 @@ sequenceDiagram
     C-->>U: 展示最终回复
 ```
 
+这张图把"谁决策、谁执行"画成了两段：LLM 只输出工具名与参数，Java 代码负责真正调用。
+
 LLM 自己**不执行**工具——它只是"决定"调用哪个工具、传什么参数。实际执行由你的 Java 代码完成，结果再发回给 LLM 做最终总结。
 
 **规格卡 · `@Tool` / `@ToolParam`**（javap 实证，spring-ai-model-2.0.0）。这张表回答"这两个注解一共有哪几个属性、不写会怎样"——概念篇先给全貌，逐属性的设计细节在 [教程 00-Agent基础与核心/03-工具调用 §3] 展开：
@@ -257,7 +265,29 @@ LLM 是无状态的——每次调用都是独立的，它不会"记住"你上�
 | 第 1 轮 | "我叫张三" | "我叫张三"（回答后写入历史） |
 | 第 2 轮 | "我叫什么？" | System + 历史[我叫张三 / 你好，张三！] + "我叫什么？" |
 
-第二列只有一句问句，模型只能老实说不知道；第三列把历史重新发了过去，模型才"看起来记得"。注意 LLM 本身仍然无状态，"记住"是外部补上的。
+第二列只有一句问句，模型只能老实说不知道；第三列把历史重新发了过去，模型才"看起来记得"。注意 LLM 本身仍然无状态，"记住"是外部补上的。Memory 的作用就落在这一步"存"与"取"上：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant C as ChatClient
+    participant M as ChatMemory
+    participant L as LLM
+
+    U->>C: 我叫张三
+    C->>L: 只发"我叫张三"
+    L-->>C: 你好，张三！
+    C->>M: 写入本轮 user + assistant
+    U->>C: 我叫什么？
+    C->>M: 按 conversationId 取历史
+    M-->>C: [User:我叫张三, Assistant:你好，张三！]
+    C->>L: System + 历史 + "我叫什么？"
+    L-->>C: 你叫张三
+    C-->>U: 你叫张三
+```
+
+这张图把 Memory 的职责边界画清楚了：它不产生任何回答，只负责在调用前"取"、调用后"存"；真正让回答连贯的，是历史被重新塞进了 Prompt。
 
 在 Spring AI 2.0 中，Memory 通过 `ChatMemory` 接口实现：
 
@@ -332,6 +362,29 @@ Plan-and-Execute 则是先规划再执行，顺序是固定的五段：
 5. 汇总结果
 
 它没有回边：步骤在开工前就全部列出，执行阶段只负责按单干活。
+
+Planner 的作用可以用一句话概括：**把"一个目标"变成"一串可执行的步骤"**。落到一次订票任务上：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant P as Planner
+    participant L as LLM
+    participant T as 工具
+
+    U->>P: 帮我订明天北京→上海最便宜的机票
+    P->>L: 把目标拆成步骤清单
+    L-->>P: 1 查航班 → 2 选最便宜 → 3 下单
+    P->>T: 步骤1 查航班
+    T-->>P: 三个班次
+    P->>P: 步骤2 选出最便宜
+    P->>T: 步骤3 下单
+    T-->>P: 订单号
+    P-->>U: 已订好 + 订单号
+```
+
+这张图的关键是"拆解发生在执行之前"（P&E）；ReAct 则是"边做边拆"——同样的规划能力，两种模式的区别只在拆解的时机。
 
 **ReAct**（Reasoning + Acting）适合：步骤不确定、需要根据中间结果调整策略的场景。
 
@@ -483,19 +536,30 @@ ChatClient client = ChatClient.builder(chatModel)
 
 Agent 应用的路径会分叉：
 
+同一个请求两次进来，可能走两条不同的工具路径：
+
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    A1["HTTP Request"] --> A2["Controller"]
-    A2 --> A3["ChatClient"]
-    A3 --> A4["LLM（概率决策）"]
-    A4 -->|"可能路径A"| A5a["调用工具A"]
-    A4 -->|"可能路径B"| A5b["调用工具B"]
-    A5a --> A6["HTTP Response<br/>可能不同的结果"]
-    A5b --> A6
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant A as Agent 应用
+    participant L as LLM
+    participant T as 工具
+
+    U->>A: 这个订单能退吗？
+    A->>L: 问题 + 工具定义
+    alt 这次模型选了 queryOrder
+        L-->>A: 调用 queryOrder
+        A->>T: 查订单
+    else 下次模型选了 searchFaq
+        L-->>A: 调用 searchFaq
+        A->>T: 查 FAQ
+    end
+    T-->>A: 结果
+    A-->>U: 回答（结果可能不同）
 ```
 
-Agent 应用在 LLM 这一步产生分叉：同样的输入可能选不同的工具、走不同的路径，所以输出不确定。
+Agent 应用在 LLM 这一步产生分叉：同样的输入可能选不同的工具、走不同的路径，所以输出不确定。`alt` 的两个分支不是写死的——选哪条由模型现场决定，这正是"概率性"在图上的样子。
 
 这意味着：
 - **测试方式变了**：你不能用"断言固定输出"的方式测 Agent，需要用评估框架（Evaluation）
@@ -532,6 +596,8 @@ sequenceDiagram
     L-->>S: token3
     S-->>U: "！"
 ```
+
+这张图把两种体验并排放：同步方式用户干等 15 秒，流式方式第一个 token 立刻出现。
 
 Spring AI 2.0 + WebFlux 天然支持流式响应：
 

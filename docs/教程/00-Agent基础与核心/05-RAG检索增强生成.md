@@ -408,6 +408,26 @@ vectorStore.add(chunks);
 | 适合规模 | 学习、原型、几千到几万块 | 百万级以上、多租户、高可用 |
 | 维度声明 | 不需要（按向量实际长度存） | 建表 / 建集合时按模型维度声明 |
 
+学习阶段 vs 生产向量库的启动路径：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as 应用启动
+    participant M as SimpleVectorStore
+    participant P as PgVector
+
+    alt 学习阶段
+        S->>M: new SimpleVectorStore(embeddingModel)
+        M-->>S: 就绪（0 外部依赖）
+    else 生产阶段
+        S->>P: 连接 PgVector 服务
+        P-->>S: 建表 / 建索引 / 校验维度
+    end
+```
+
+这张图回答"为什么学习阶段用内存版"：省掉的不是功能，而是连接、建表、运维这一整段启动路径；RAG 的每一环仍然真实参与。
+
 **学习阶段唯一要守的纪律**：业务代码只依赖 `VectorStore` 接口，不依赖 `SimpleVectorStore` 的具体行为（唯一例外是 §4.5 的快照读写——那是学习期的加速手段，换库时一并删掉即可）。等你把整条 RAG 管线跑顺，换生产库时改的是依赖 + 一个 `@Bean`，业务代码一行不动（这点在 06 篇 §5 有完整演示）。
 
 生产向量库长什么样，这里只留一张路标表，**现在一个都不用装**：
@@ -494,32 +514,30 @@ public class VectorStoreConfig {
 
 `similaritySearch` 没有魔法，全部动作可以拆成两段看：先编码查询并召回打分，再按阈值排序截断。
 
-**第一段：查询编码 → 召回 → 打分**
+一次检索的完整动作，按时间顺序拆开：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    Q["用户问题<br/>『退款政策是什么』"] --> E["embed(query)<br/>→ float[768]"]
-    E --> S["遍历 Map 中的<br/>每个文档向量"]
-    S --> F{"元数据过滤<br/>匹配吗？"}
-    F -->|"不匹配"| X["丢弃"]
-    F -->|"匹配"| C["cosineSimilarity<br/>→ score"]
+sequenceDiagram
+    autonumber
+    participant A as 应用
+    participant E as EmbeddingModel
+    participant V as SimpleVectorStore
+    participant D as 文档 Map
 
-    style X fill:#ffcdd2
+    A->>E: embed("退款政策是什么")
+    E-->>A: 查询向量 float[768]
+    A->>V: similaritySearch(SearchRequest)
+    loop 遍历每个文档
+        V->>D: 读文档向量 + 元数据
+        V->>V: 元数据过滤不匹配 → 丢弃
+        V->>V: 匹配 → 计算余弦相似度 score
+    end
+    V->>V: 阈值过滤（score >= threshold）
+    V->>V: 按 score 降序，取 topK
+    V-->>A: List⟨Document⟩（含 score）
 ```
 
-**第二段：阈值 → 排序 → 截断**
-
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    C["上一步的 score"] --> T{"score ≥ 阈值？"}
-    T -->|"否"| X["丢弃"]
-    T -->|"是"| D["转成 Document（带 score）<br/>按 score 降序，取 topK"]
-    D --> RET["返回 List⟨Document⟩"]
-
-    style X fill:#ffcdd2
-```
+这张图回答"一次检索到底做了什么"：元数据过滤在打分**之前**、阈值在打分**之后**、排序截断在最后；三个环节任何一环参数不对，返回的条数和质量都会变（§5.3 三坑）。
 
 **行为规格**（反编译 `doSimilaritySearch` 逐行实证）：
 
@@ -699,6 +717,8 @@ sequenceDiagram
     L-->>QA: "公司支持7天无理由退款..."
     QA-->>U: "公司支持7天无理由退款..."
 ```
+
+这张图是 QuestionAnswerAdvisor 在内部替你做掉的三件事：检索、拼上下文、把问题一起交给 LLM。
 
 ### 5.3 自定义检索参数
 
@@ -956,6 +976,22 @@ List<Document> results = vectorStore.similaritySearch(
                 .build()
 );
 ```
+
+过滤发生在打分之前的顺序：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as 应用
+    participant V as VectorStore
+
+    A->>V: similaritySearch(query, filter: tenant = A)
+    V->>V: 先按 tenant 过滤候选（不匹配的直接跳过）
+    V->>V: 只对剩余候选算相似度
+    V-->>A: 属于租户 A 的 topK
+```
+
+这张图回答"过滤为什么要放进检索参数"：过滤在打分之前生效，既不浪费算力，也不会把别的租户的文档捞进来；如果先检索再用权限筛结果，就是篇末说的结构性错误。
 
 这在多租户、多产品线场景中非常重要——不同用户只检索自己有权限的文档。
 

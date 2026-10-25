@@ -201,6 +201,26 @@ String answer = chatClient.prompt()
         .content();
 ```
 
+同一句用户输入，换一条 System Message，回答方向完全不同：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant C1 as 客服 ChatClient
+    participant C2 as 审查 ChatClient
+    participant L as LLM
+
+    U->>C1: 这段代码怎么样？
+    C1->>L: System：你是客服助手，只答产品问题
+    L-->>C1: 把话题引导回产品
+    U->>C2: 这段代码怎么样？
+    C2->>L: System：你是严格的代码审查官
+    L-->>C2: 逐行指出问题
+```
+
+这张图回答"System Message 的作用是什么"：它不改变模型能力，只改变模型"以什么身份、按什么规则"回答；同一句输入，两条 System Message 得到两种完全不同的回复。
+
 **规格卡 · `system(...)` / `user(...)` 的重载**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"给一次调用设置 system/user 消息共有几种写法"——`ChatClientRequestSpec` 上的 `system`/`user` 各 4 个重载，且与 Builder 上的 `defaultSystem`/`defaultUser` 完全同构（一个设默认、一个每次覆盖）：
 
 | 重载 | 适用场景 |
@@ -469,6 +489,8 @@ sequenceDiagram
     S-->>B: [连接关闭]
 ```
 
+这张图是浏览器、服务端、LLM 三方在流式调用中的分工：服务端只做转发，token 一个一个到浏览器。
+
 > **遇到阻塞？→ [教程 05-SpringAI核心机制/08-SSE流式通信]**：WebFlux SSE 完整实现、断线重连、前端 EventSource 对接。
 
 ### 5.4 一次 prompt() 调用的全流程
@@ -559,6 +581,28 @@ Spring AI 在底层自动做了三件事：
 2. 将 Schema 作为指令追加到 Prompt 中
 3. 将 LLM 返回的 JSON 字符串反序列化为 Java 对象
 
+这三件事在一次调用里长这样：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant C as ChatClient
+    participant S as BeanOutputConverter
+    participant L as LLM
+
+    U->>C: 生成一个演员的电影作品列表
+    C->>S: 根据 Filmography.class 生成 JSON Schema
+    S-->>C: Schema（字段名 / 类型 / 约束）
+    C->>L: Prompt + Schema 指令
+    L-->>C: JSON：{"actor":"Tom Hanks","movies":[...]}
+    C->>S: 把 JSON 反序列化成对象
+    S-->>C: Filmography 实例
+    C-->>U: result.actor() / result.movies()
+```
+
+这张图回答"结构化输出到底谁在做"：Schema 生成与反序列化由 `BeanOutputConverter` 完成，LLM 只负责按格式吐 JSON——所以格式约束是"叮嘱"，不是强制（失败情形见 §8.5）。
+
 **规格卡 · `entity(...)` 全部重载**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"结构化输出共有几种写法、各自什么时候用"——`CallResponseSpec` 上共 6 个 `entity` 重载：
 
 | 重载 | 参数 | 何时用 |
@@ -607,6 +651,30 @@ ChatClient client = ChatClient.builder(chatModel)
                 .build())
         .build();
 ```
+
+校验失败自动重试的过程：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as ChatClient
+    participant A as StructuredOutputValidationAdvisor
+    participant L as LLM
+
+    C->>A: entity(Filmography.class, validateSchema)
+    A->>L: Prompt + Schema
+    L-->>A: 输出（缺字段 / 非法 JSON）
+    A->>A: Schema 校验失败
+    A->>L: 重试：指出错误 + 原 Schema（第 1 次）
+    L-->>A: 修正后的 JSON
+    A->>A: 校验通过
+    A-->>C: Filmography 实例
+    alt 达到 maxRepeatAttempts 仍失败
+        A-->>C: 抛转换异常
+    end
+```
+
+这张图回答"重试加在哪一层"：不是包在业务代码里，而是 Advisor 在每次响应返回前校验；失败就把错误喂回模型再要一次——业务代码只看到最终成功或最终异常。
 
 **规格卡 · `EntityParamSpec` 与 `StructuredOutputValidationAdvisor.Builder`**（javap 实证，spring-ai-client-chat-2.0.0）。这张表回答"两个规格对象的全部方法与默认行为"：
 
@@ -719,6 +787,25 @@ ChatClient chatClient(ChatClient.Builder builder) {
             .build();
 }
 ```
+
+外部化模板的加载与填充过程：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as ChatClient
+    participant R as ClassPathResource
+    participant T as TemplateRenderer
+    participant L as LLM
+
+    C->>R: 读取 prompts/customer-service.st
+    R-->>C: 模板文本（含 {company} / {product}）
+    C->>T: 用 param 填充变量
+    T-->>C: 渲染后的 System Message
+    C->>L: 发送 Prompt
+```
+
+这张图回答"Prompt 为什么要外置"：改文案不用改 Java、不用重新编译；模板文件与代码分离，产品/运营也能维护。
 
 `src/main/resources/prompts/customer-service.st`：
 
