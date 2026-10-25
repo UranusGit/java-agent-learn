@@ -19,4 +19,9 @@ public class ChatController {
     public Flux<String> chat(String message) {
         return service.chat(message);
     }
+
+    @GetMapping("/embedding")
+    public void embedding() {
+        service.embeddingDocument();
+    }
 }

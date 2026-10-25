@@ -8,6 +8,13 @@ spring:
       chat:
         model: deepseek-v4-flash
         timeout: 600s
+      # ---- 嵌入通道：本机 LM Studio，覆盖上面的 base-url / api-key ----
+      embedding:
+        base-url: http://localhost:1234/v1      # 带 /v1；SDK 会在后面拼 embeddings
+        model: text-embedding-nomic-embed-text-v1.5
+        api-key: ""                             # 显式空值 = no-auth；LM Studio 启用了 API Key 就填那个 key
+        dimensions: 768                         # 与模型实际维度一致
+        timeout: 60s
   autoconfigure:
     exclude:
       - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
