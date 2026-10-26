@@ -175,27 +175,29 @@ record ChatClientResponse(ChatResponse chatResponse, Map<String, Object> context
 
 ### 2.3 Advisor 链的执行流程
 
+先看前置阶段——按 Order 升序执行：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["ChatClient.prompt().user(...).call()"] --> A1_BEF["Advisor 1 前置<br/>Order=100（如：日志记录）"]
     A1_BEF --> A2_BEF["Advisor 2 前置<br/>Order=200（如：记忆注入）"]
     A2_BEF --> A3_BEF["Advisor 3 前置<br/>Order=300（如：RAG 检索）"]
-    A3_BEF --> LLM_CALL["LLM 调用<br/>（DeepSeek 推理）"]
-    LLM_CALL --> A3_AFT["Advisor 3 后置<br/>Order=300（如：结果处理）"]
+    A3_BEF --> LLM["LLM 调用<br/>（DeepSeek 推理）"]
+```
+
+再看后置阶段——按 Order 降序原路返回：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    LLM2["LLM 调用返回"] --> A3_AFT["Advisor 3 后置<br/>Order=300（如：结果处理）"]
     A3_AFT --> A2_AFT["Advisor 2 后置<br/>Order=200（如：存储记忆）"]
     A2_AFT --> A1_AFT["Advisor 1 后置<br/>Order=100（如：日志完成）"]
     A1_AFT --> RESULT["返回最终结果"]
-    style LLM_CALL fill:#fff9c4
-    style A1_BEF fill:#e3f2fd
-    style A2_BEF fill:#e3f2fd
-    style A3_BEF fill:#e3f2fd
-    style A3_AFT fill:#c8e6c9
-    style A2_AFT fill:#c8e6c9
-    style A1_AFT fill:#c8e6c9
 ```
 
-读图要点：蓝色是前置阶段（Order 升序执行），绿色是后置阶段（Order 降序执行）——一次调用像穿过洋葱：进时按 100→200→300 剥开，出时按 300→200→100 合上；LLM（黄色）永远在最里层。
+两张图合起来就是洋葱模型：进时按 100→200→300 剥开，出时按 300→200→100 合上，LLM 永远在最里层——调用顺序错了（比如记忆注入跑在 RAG 之后），注入的内容就不是最终 Prompt 用的那份。
 
 **关键规则**：
 - 前置阶段：Order **从小到大**依次执行（Order 小的先拦截请求）

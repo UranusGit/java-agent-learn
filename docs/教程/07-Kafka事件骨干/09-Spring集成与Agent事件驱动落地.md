@@ -243,46 +243,39 @@ auditFlux.subscribe(rec ->
 
 ## 6. 总装：事件驱动 Agent 平台蓝图
 
+先看数据面组件怎么挂到事件骨干上——每个组件只读写主题：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    POL["控制面（呼应教程 05-SpringAI核心机制/10-MCP协议）：<br/>策略/配额/租户配置"]
-    REG["控制面：工具与模型注册表（CDC 分发）"]
-    GW["数据面：SSE 网关<br/>会话接入"]
-    ORCH["数据面：会话编排器<br/>（消费组 agent-workers）"]
-    LLM["数据面：LLM 网关"]
-    TOOL["数据面：工具服务<br/>HITL 审批挂起"]
-    PROJ["数据面：投影/审计管道"]
-    COST["数据面：成本计量（Streams 聚合）"]
-    T1["agent.commands"]
-    T2["agent.session.events"]
-    T3["agent.llm.telemetry"]
-    T4["agent.tool.audit"]
-    T5["kb.change.events"]
-    T6["agent.session.snapshots (compact)"]
-    GW -->|"Outbox 同事务落库→CDC"| T1
-    ORCH --> T2
-    LLM --> T3
-    TOOL --> T4
-    T1 --> ORCH
-    T2 --> PROJ
-    T2 -.->|"consume-transform-produce 事务"| T6
-    T3 --> COST
-    T4 -->|"分层存储 长留存"| AUD[("审计归档 S3")]
-    T5 --> VS["向量库同步 Worker"]
-    POL -.->|"配置变更事件"| GW
-    REG -.->|"配置变更事件"| ORCH
-    style T1 fill:#ffe0b2
-    style T2 fill:#ffe0b2
-    style T3 fill:#ffe0b2
-    style T4 fill:#ffe0b2
-    style T5 fill:#ffe0b2
-    style T6 fill:#ffe0b2
-    style POL fill:#e1bee7
-    style REG fill:#e1bee7
+graph LR
+    GW["SSE 网关<br/>会话接入"] -->|"Outbox 同事务落库→CDC"| T1["agent.commands"]
+    T1 --> ORCH["会话编排器<br/>（消费组 agent-workers）"]
+    ORCH --> T2["agent.session.events"]
+    LLM["LLM 网关"] --> T3["agent.llm.telemetry"]
+    TOOL["工具服务<br/>HITL 审批挂起"] --> T4["agent.tool.audit"]
 ```
 
-读图要点：黄色六个主题是全部组件之间唯一的通信介质（事件骨干），紫色控制面经配置变更事件影响数据面（虚线），数据面七个组件两两不见面、只认主题——总装图的核心断言：**组件解耦到"只认识主题名"的程度，平台才具备独立扩缩与灰度能力**。
+再看事件骨干上长出来的衍生消费——投影、快照、计量、归档：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    T2b["agent.session.events"] --> PROJ["投影/审计管道"]
+    T2b -.->|"consume-transform-produce 事务"| T6["agent.session.snapshots (compact)"]
+    T3b["agent.llm.telemetry"] --> COST["成本计量（Streams 聚合）"]
+    T4b["agent.tool.audit"] -->|"分层存储 长留存"| AUD[("审计归档 S3")]
+    T5["kb.change.events"] --> VS["向量库同步 Worker"]
+```
+
+最后看控制面怎么影响数据面——只通过配置变更事件：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    CP["控制面：策略/配额/租户配置<br/>工具与模型注册表（CDC 分发）"] -.->|"配置变更事件"| DP["数据面各组件<br/>（呼应教程 05-SpringAI核心机制/10-MCP协议）"]
+```
+
+三图合看就是总装蓝图的核心断言：**组件之间两两不见面、只认识主题名**（前两图），控制面也只经事件影响数据面（第三图）——解耦到这个程度，平台才具备独立扩缩与灰度能力。
 
 一次任务的旅程（对照 [项目 13] 迭代结构）：
 

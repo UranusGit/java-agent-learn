@@ -23,30 +23,28 @@ Spring AI 把这个模式固化为 `Evaluator` 接口：输入 `EvaluationReques
 
 单次评估价值有限，工程价值来自闭环化：
 
+先看线上环——质量信号采集：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    L1["线上：用户反馈/人工抽检"] --> L2["线上：badcase 队列<br/>（问题+回答+上下文）"]
-    L2 --> L3["线上：定期归入回归集<br/>badcase-regression.jsonl"]
-    L3 -.->|"badcase 持续注入"| R1["离线：回归集"]
-    R1 --> R2["离线：批量评估 Runner<br/>Relevancy + FactChecking"]
+graph LR
+    L1["用户反馈/人工抽检"] --> L2["badcase 队列<br/>（问题+回答+上下文）"]
+    L2 --> L3["定期归入回归集<br/>badcase-regression.jsonl"]
+```
+
+再看离线环——评估流水线与门禁：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    R1["回归集"] --> R2["批量评估 Runner<br/>Relevancy + FactChecking"]
     R2 --> R3{"通过率 ≥ 门禁?"}
     R3 -->|"是"| R4["发布放行"]
     R3 -->|"否"| R5["阻断 + 归因报告"]
     R5 --> R6["修 Prompt/检索/模型"] --> R2
-    R4 -.->|"新版本上线"| L1
-    style L1 fill:#e3f2fd
-    style L2 fill:#e3f2fd
-    style L3 fill:#e3f2fd
-    style R1 fill:#fff3e0
-    style R2 fill:#fff3e0
-    style R3 fill:#fff3e0
-    style R4 fill:#c8e6c9
-    style R5 fill:#ffcdd2
-    style R6 fill:#fff3e0
 ```
 
-读图要点：蓝色是线上环（采集 badcase），橙色是离线环（回归评估 + 门禁），两条虚线把两个环接成一个飞轮——badcase 持续喂离线、修复后的新版本又回到线上被检验；门禁（R3）是飞轮的闸门，过闸放行、不过闸归因。
+两个环靠两条虚线接成飞轮：线上环持续把 badcase 注入回归集（喂料），离线环的修复版本发布后又回到线上被检验（收口）——门禁（R3）是飞轮的闸门，过闸放行、不过闸归因，质量在循环里单调收敛。
 
 图中的判断节点（通过率 ≥ 门禁?）是整个闭环的闸门——本文 §7.2 给出它的代码实现。闭环的两个入口：**线上 badcase 持续沉淀为回归集**（每次线上失败都变成一条永久的自动化用例），**离线评估门禁守住每次变更**（Prompt 改动、模型升级、检索参数调整都要过门禁）。本文第 7 章的四个企业样例分别实现这张图的每个节点。
 

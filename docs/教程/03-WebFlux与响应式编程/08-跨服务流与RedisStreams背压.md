@@ -7,22 +7,25 @@
 
 [13-Sinks详解 §7] 的"每会话一个 sink + `ConcurrentHashMap`"在单实例下完美工作。但上 K8s 后：
 
+先看 Pod A 侧——提问与生产循环落在这里：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    LB["负载均衡器"] -->|"提问 POST 落到 A"| L["LLM 生产循环<br/>（Pod A）"]
-    LB -->|"SSE GET 落到 B"| S["SSE 连接：u1 的页面<br/>（Pod B）"]
-    L -->|"tryEmitNext(token)：进了 A 的内存 Map"| M1["sessionSinks Map<br/>u1 的 sink 在这里（Pod A）"]
-    S -.->|"asFlux() 订阅的是 B 的 Map：空流"| M2["sessionSinks Map<br/>没有 u1（Pod B）"]
-    style L fill:#fff3e0
-    style M1 fill:#fff3e0
-    style S fill:#e3f2fd
-    style M2 fill:#e3f2fd
+    LB1["负载均衡器"] -->|"提问 POST 落到 A"| L["LLM 生产循环<br/>（Pod A）"]
+    L --> M1["sessionSinks Map<br/>u1 的 sink 在这里（Pod A）"]
 ```
 
-读图要点：橙色全是 Pod A 的东西，蓝色全是 Pod B 的——两条实/虚线路径在各自 Pod 内闭环，**彼此永远碰不上**：token 发进 A 的内存，B 上的订阅者收到的只有空流。裂缝不在代码（两边都"正确"），在"一份 Map 管不了两个进程"。
+再看 Pod B 侧——u1 的 SSE 连接落在这里，但 Map 里没有 u1：
 
-两个 Pod 各有一份 Map，**u1 的 sink 在 A、SSE 连接在 B**——token 发进 A 的内存，B 上的订阅者永远收不到。这是"从 demo 到生产"的第一道裂缝，解法只有两条路：
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    LB2["负载均衡器"] -->|"SSE GET 落到 B"| S["SSE 连接：u1 的页面<br/>（Pod B）"]
+    S -.->|"asFlux() 订阅的是 B 的 Map：空流"| M2["sessionSinks Map<br/>没有 u1（Pod B）"]
+```
+
+两张图合看：token 发进 A 的内存，B 上的订阅者收到的只有空流——两条路径在各自 Pod 内闭环、彼此永远碰不上。裂缝不在代码（两边都"正确"），在"一份 Map 管不了两个进程"。解法只有两条路：
 
 | 方案 | 原理 | 代价 | 适用 |
 |---|---|---|---|
@@ -498,20 +501,26 @@ curl -s -X POST "localhost:8081/test20/r2/produce?msg=hello-cross"
 
 #### 7.3.1 思想（先看图再写码）
 
+先看业务侧——它对连接一无所知：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    P["业务包 business：POST /produce<br/>只管投事件（生产态：独立集群）"] -->|"XADD：业务对连接一无所知"| Q[("队列：Redis Stream<br/>两包之间唯一的接口")]
-    Q -->|"XREADGROUP：连接层是唯一消费者"| C["网关包 gateway：消费者<br/>（生产态：独立连接网关集群）"]
-    C --> H["本地连接注册表"]
-    H --> SSE["SSE 连接（前端）"]
-    Q -.->|"断线重连/迟到者：按游标从日志补拉"| H
-    style P fill:#fff3e0
-    style C fill:#e3f2fd
-    style H fill:#e3f2fd
+flowchart LR
+    P["业务包 business：POST /produce<br/>（生产态：独立集群）"] -->|"XADD：只管投事件"| Q[("队列：Redis Stream<br/>两包之间唯一的接口")]
 ```
 
-这张图保留为管道图而非表格，因为它要表达的是**组织边界与唯一接口**：橙色（业务包）与蓝色（网关包）之间只有队列一根管道，双向的依赖为零；虚线支路是队列的第二个用途——补拉，它让"连接层重启、前端断线重连"都不需要业务方配合。三个不变式（业务零认知 / 队列唯一接口 / 连接层唯一消费者）逐条锚定在图的边上。
+再看连接侧——队列的唯一消费者与扇出：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    Q2[("Redis Stream")] -->|"XREADGROUP：唯一消费者"| C["网关包 gateway 消费者<br/>（生产态：独立连接网关集群）"]
+    C --> H["本地连接注册表"]
+    H --> SSE["SSE 连接（前端）"]
+    Q2 -.->|"断线重连/迟到者：按游标从日志补拉"| H
+```
+
+两张图合看：橙色（业务包）与蓝色（网关包）之间只有队列一根管道、依赖为零；补拉虚线是队列的第二个用途——连接层重启、前端断线重连都不需要业务方配合。三个不变式（业务零认知 / 队列唯一接口 / 连接层唯一消费者）逐条锚定在图上。这张图保留为管道图而非表格，因为它要表达的是**组织边界与唯一接口**。
 
 三个不变式：① **业务对连接零认知**（业务代码里没有 connection/sink 字样——它只投队列）；② **两包之间唯一的接口是队列**（包间零 Java 依赖：gateway 不 import business 的任何类，反之亦然）；③ **连接层是队列的唯一消费者**（连接的多寡、断连重连，业务完全无感）。
 

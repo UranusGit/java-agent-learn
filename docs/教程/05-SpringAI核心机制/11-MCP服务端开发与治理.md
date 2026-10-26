@@ -15,25 +15,29 @@
 
 把架构师视角拉高一层：一个 MCP Server 就是一个**能力的标准协议封装进程**。它对自己内部说"业务语言"——调 Service、查数据库、走内网 RPC；对外只说一门语言——MCP 的 JSON-RPC 2.0。任何支持 MCP 的客户端（Claude Desktop、IDE Agent、另一个 Spring AI 应用、你自研的网关）都能在零适配成本下发现并调用这些能力。
 
+先看 Server 进程内部——三层从业务到协议：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     SVC["Service 层<br/>订单/工单/风控业务"] -->|"封装"| PRIM["能力原语<br/>Tools / Resources / Prompts"]
-    PRIM -->|"注册"| PROT["协议层<br/>JSON-RPC 2.0 方法面<br/>（三者同属 MCP Server 进程）"]
-    PROT <-->|"MCP 协议"| C1["Claude Desktop"]
-    PROT <-->|"MCP 协议"| C2["IDE Agent"]
-    PROT <-->|"MCP 协议"| C3["Spring AI 应用<br/>（教程 01 §3）"]
-    PROT <-->|"MCP 协议"| C4["企业 MCP 网关<br/>（本文 §5）"]
-    style SVC fill:#c8e6c9
-    style PRIM fill:#c8e6c9
-    style PROT fill:#c8e6c9
-    style C1 fill:#e3f2fd
-    style C2 fill:#e3f2fd
-    style C3 fill:#e3f2fd
-    style C4 fill:#e3f2fd
+    PRIM -->|"注册"| PROT["协议层<br/>JSON-RPC 2.0 方法面"]
 ```
 
-读图要点：绿色是一个 Spring Boot 进程的内部三层（业务 → 能力原语 → 协议），蓝色是任意协议客户端——中间那道双向边就是全部的"跨进程接口"：对内说业务语言、对外只说 JSON-RPC 2.0，任何人持协议即可消费。
+进程对内说业务语言——调 Service、查数据库；对外的全部接口收口到协议层。
+
+再看协议层外接的消费方——任意 MCP 客户端零适配接入：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    PROT2["MCP 协议层"] <--> C1["Claude Desktop"]
+    PROT2 <--> C2["IDE Agent"]
+    PROT2 <--> C3["Spring AI 应用<br/>（教程 01 §3）"]
+    PROT2 <--> C4["企业 MCP 网关<br/>（本文 §5）"]
+```
+
+两张图合看就是角色定位：对内业务语言、对外 JSON-RPC 2.0，中间的协议层是唯一跨进程接口——任何人持协议即可消费，这就是"进程边界即安全边界"的图形依据。
 
 这个角色定位带来三个架构级后果，理解了它们才算理解服务端：
 
@@ -112,26 +116,33 @@ flowchart TD
 
 自动装配链（jar 内类清单实证）值得画成一张心智地图：
 
+先看三类"规格源头"——工具从哪来：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TD
-    S1["源头：@Tool + ToolCallbackProvider Bean"] --> A2["ToolCallbackConverterAutoConfiguration：<br/>容器内 ToolCallback / ToolCallbackProvider<br/>→ List⟨SyncToolSpecification⟩（路径 A）"]
-    S2["源头：@McpTool 注解方法<br/>（spring-ai-mcp-annotations）"] --> A4["McpServerAnnotationScannerAutoConfiguration：<br/>扫描注解（路径 B）"]
-    S3["源头：自定义 Bean<br/>List⟨SyncToolSpecification⟩（路径 C）"] -->|"直接注入"| A1["McpServerAutoConfiguration：<br/>构建 McpSyncServer / McpAsyncServer Bean"]
-    A2 -->|"聚合"| A1
-    A4 -->|"聚合"| A1
-    A3["McpServerStatelessAutoConfiguration：<br/>STATELESS 协议专用"] --> OUT["McpSyncServer / McpAsyncServer<br/>挂上 WebFlux Transport 的 RouterFunction 对外服务"]
-    A1 --> OUT
-    style S1 fill:#e8f5e9
-    style S2 fill:#e8f5e9
-    style S3 fill:#e8f5e9
-    style A1 fill:#fff3e0
-    style A2 fill:#fff3e0
-    style A4 fill:#fff3e0
-    style A3 fill:#fff3e0
+graph TB
+    S1["@Tool + ToolCallbackProvider Bean"]
+    S2["@McpTool 注解方法<br/>（spring-ai-mcp-annotations）"]
+    S3["自定义 Bean：List⟨SyncToolSpecification⟩"]
 ```
 
-读图要点：绿色是三类"规格源头"（工具从哪来），橙色是四个自动装配类（谁把它们装起来）——三条路径殊途同归到 `McpServerAutoConfiguration` 聚合，最后挂上 Transport 对外服务；接线顺序就是排查"工具没出现在 tools/list"时的检查顺序。
+三条路径殊途同归——无论哪种写法，最终都变成 `SyncToolSpecification` 规格。
+
+再看四个自动装配类——谁把它们装起来：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    S1b["源头 A：@Tool + ToolCallbackProvider"] --> A2["ToolCallbackConverterAutoConfiguration<br/>容器内 ToolCallback / ToolCallbackProvider<br/>→ List⟨SyncToolSpecification⟩（路径 A）"]
+    S2b["源头 B：@McpTool 注解"] --> A4["McpServerAnnotationScannerAutoConfiguration<br/>扫描注解（路径 B）"]
+    S3b["源头 C：自定义规格 Bean"] -->|"直接注入"| A1["McpServerAutoConfiguration<br/>构建 McpSyncServer / McpAsyncServer Bean"]
+    A2 -->|"聚合"| A1
+    A4 -->|"聚合"| A1
+    A3["McpServerStatelessAutoConfiguration<br/>STATELESS 协议专用"] --> OUT["McpSyncServer / McpAsyncServer<br/>挂上 WebFlux Transport 的 RouterFunction 对外服务"]
+    A1 --> OUT
+```
+
+（自动装配类都在 `spring-ai-autoconfigure-mcp-server-common` 模块。）接线顺序就是排查"工具没出现在 tools/list"时的检查顺序：先确认源头 Bean 存在，再确认对应装配类把它聚进了 McpServer，最后确认 Transport 挂上了 RouterFunction。
 
 javap `McpServerAutoConfiguration` 实证：`mcpSyncServer(...)` 方法注入 `List<SyncToolSpecification>`、`List<SyncResourceSpecification>`、`List<SyncResourceTemplateSpecification>`、`List<SyncPromptSpecification>`、`List<SyncCompletionSpecification>` 以及 `Optional<McpSyncServerCustomizer>`——**容器里所有"规格 Bean"会被自动装配收拢进 Server**。三条路径的本质区别只在于"规格从哪来"。
 
@@ -658,35 +669,39 @@ public class McpAuthWebFilter implements WebFilter, Ordered {
 
 单个 Server 的治理到位后，企业马上会遇到下一层问题：工具散在十几个 Server 上，客户端要配十几个连接、鉴权策略各搞一套、审计日志四处散落。**网关化**的答案是把"接入"与"供给"分离——这与本体系反复强调的管控分离（Control Plane 管"谁能用什么"，Data Plane 管"工具怎么执行"）是同一思想的工具域投影（[教程 11-企业级架构主干/00-管控分离架构]）。
 
+先看接入面——客户端只认识一个入口：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    AG1["研发 Agent"] --> G0["MCP 工具网关（统一接入面 + 管控面）：<br/>统一入口 /mcp，单次握手暴露全网工具"]
+graph LR
+    AG1["研发 Agent"] --> G0["MCP 工具网关<br/>统一入口 /mcp<br/>单次握手暴露全网工具"]
     AG2["运营 Agent"] --> G0
     AG3["外部合作方 Agent"] --> G0
-    G0 --> G1["聚合：合并 N 个后端 Server 的<br/>tools/list，前缀化命名防冲突"]
-    G1 --> G2["裁剪：按租户/Agent 白名单<br/>过滤可见工具清单"]
-    G3["审计：全量 tools/call 落审计流<br/>（谁/何时/调什么/参数摘要/结果状态）"] --> G0
-    G4["限流与配额：按 Agent/租户限流<br/>高危工具配额单列"] --> G0
-    G5["鉴权：对外一身份体系<br/>对内映射各后端凭证"] --> G0
-    G2 -->|"白名单内工具的<br/>tools/call 透传"| S1["订单域 Server<br/>order_* 工具"]
-    G2 --> S2["风控域 Server<br/>risk_* 工具"]
-    G2 --> S3["运维域 Server<br/>ops_* 工具"]
-    style AG1 fill:#e3f2fd
-    style AG2 fill:#e3f2fd
-    style AG3 fill:#e3f2fd
-    style G0 fill:#fff3e0
-    style G1 fill:#fff3e0
-    style G2 fill:#fff3e0
-    style G3 fill:#fff3e0
-    style G4 fill:#fff3e0
-    style G5 fill:#fff3e0
-    style S1 fill:#e8f5e9
-    style S2 fill:#e8f5e9
-    style S3 fill:#e8f5e9
 ```
 
-读图要点：蓝色客户端层只认识一个入口（G0），绿色后端 Server 集群不知道网关的存在——橙色五个管控件（聚合/裁剪/审计/限流/鉴权）全部长在网关上：G1→G2 是"请求进来"的纵链，G3/G4/G5 是"挂回入口"的管控横链，治理集中一处、两端零感知。
+再看网关上的五个管控件——聚合与裁剪是纵链、审计/限流/鉴权是横链：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    G0b["统一入口 /mcp"] --> G1["聚合：合并 N 个后端 Server 的<br/>tools/list，前缀化命名防冲突"]
+    G1 --> G2["裁剪：按租户/Agent 白名单<br/>过滤可见工具清单"]
+    G3["审计：全量 tools/call 落审计流<br/>（谁/何时/调什么/参数摘要/结果状态）"] --> G0b
+    G4["限流与配额：按 Agent/租户限流<br/>高危工具配额单列"] --> G0b
+    G5["鉴权：对外一身份体系<br/>对内映射各后端凭证"] --> G0b
+```
+
+最后看后端——被裁剪放行的调用透传到域 Server：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    G2b["白名单裁剪后的 tools/call"] -->|"透传"| S1["订单域 Server<br/>order_* 工具"]
+    G2b --> S2["风控域 Server<br/>risk_* 工具"]
+    G2b --> S3["运维域 Server<br/>ops_* 工具"]
+```
+
+三张图合看：客户端只认识入口（第一张），治理集中一处（第二张），后端 Server 不知道网关存在（第三张）——管控全在网关上，两端零感知。
 
 四个能力逐个说透：
 

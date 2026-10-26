@@ -35,32 +35,44 @@ Spring AI 官方参考文档将这套实现追溯到两篇论文：arXiv:2312.10
 
 ### 1.3 六大子模块总览
 
+先看检索前——查询被加工成什么样：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    Q["用户输入<br/>Query：text + history + context"] --> QT["QueryTransformer 变换链<br/>Rewrite / Compression / Translation"]
+    QT --> QE["QueryExpander 扩展器<br/>MultiQueryExpander"]
+```
+
+再看检索阶段——扩展出的查询三路并行召回：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    Q["用户输入<br/>Query：text + history + context"] --> QT["检索前：QueryTransformer 变换链<br/>Rewrite / Compression / Translation"]
-    QT --> QE["检索前：QueryExpander 扩展器<br/>MultiQueryExpander"]
-    QE -->|"并行（扩展查询）"| R1["检索：DocumentRetriever<br/>变体 1"]
-    QE -->|"并行（扩展查询）"| R2["检索：DocumentRetriever<br/>变体 2"]
-    QE -->|"并行（原始查询）"| R3["检索：DocumentRetriever<br/>变体 3"]
-    R1 --> DJ["检索后：DocumentJoiner 合并<br/>ConcatenationDocumentJoiner"]
-    R2 --> DJ
-    R3 --> DJ
-    DJ --> DP["检索后：DocumentPostProcessor 后处理链"]
-    DP --> QA["生成：QueryAugmenter 增强<br/>ContextualQueryAugmenter"]
-    QA --> LM["生成：ChatModel 生成答案"]
-    style QT fill:#e3f2fd
-    style QE fill:#e3f2fd
-    style R1 fill:#fff3e0
-    style R2 fill:#fff3e0
-    style R3 fill:#fff3e0
-    style DJ fill:#f3e5f5
-    style DP fill:#f3e5f5
-    style QA fill:#e8f5e9
-    style LM fill:#e8f5e9
+    QE2["QueryExpander 产出"] -->|"并行（扩展查询）"| R1["DocumentRetriever<br/>变体 1"]
+    QE2 -->|"并行（扩展查询）"| R2["DocumentRetriever<br/>变体 2"]
+    QE2 -->|"并行（原始查询）"| R3["DocumentRetriever<br/>变体 3"]
 ```
 
-读图要点：四色就是四个阶段——蓝（检索前：查询变成什么样）→ 橙（检索：三路并行召回）→ 紫（检索后：合并与后处理）→ 绿（生成：增强后交给模型）；菱形分叉点是模块化的核心红利——任何一路 Retriever 换实现，上下游零感知。
+再看检索后——多路结果合并与后处理：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    R12["三路召回结果"] --> DJ["DocumentJoiner 合并<br/>ConcatenationDocumentJoiner"]
+    DJ --> DP["DocumentPostProcessor 后处理链"]
+```
+
+最后看生成阶段——增强后交给模型：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    DP2["后处理完成的文档集"] --> QA["QueryAugmenter 增强<br/>ContextualQueryAugmenter"]
+    QA --> LM["ChatModel 生成答案"]
+```
+
+四张图合看就是模块化 RAG 的全部流水线：检索前（查询加工）→ 检索（并行召回）→ 检索后（合并后处理）→ 生成（增强作答）——菱形分叉点是模块化的核心红利，任何一路 Retriever 换实现，上下游零感知。
 
 六个子模块在 `spring-ai-rag` jar 中的真实坐标（均已 javap 实证）：
 
@@ -1077,27 +1089,36 @@ public class QaController {
 
 检索的前提是知识已入库。Spring AI 把入库工程抽象为 ETL（Extract-Transform-Load）管道，相关类型分布在 `spring-ai-commons`（核心抽象 + Text/Json reader + splitter + File writer）、`spring-ai-pdf-document-reader`、`spring-ai-markdown-document-reader` 与各向量库 starter 中（本机 jar 均已实证；`spring-ai-tika-document-reader` 本机无 jar，下文不展开其 API）。
 
+先看 E——四种 Reader 对四种来源：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    PDF["PagePdfDocumentReader<br/>PDF 技术手册"]
+    MD["MarkdownDocumentReader<br/>FAQ 与操作指南"]
+    TXT["TextReader<br/>纯文本知识条目"]
+    JSN["JsonReader<br/>结构化工单记录"]
+```
+
+再看 T——分块与元数据是唯一汇聚点：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    PDF["E 读取：PagePdfDocumentReader<br/>PDF 技术手册"] --> SP["T 转换：TokenTextSplitter<br/>按 Token 预算分块"]
-    MD["E 读取：MarkdownDocumentReader<br/>FAQ 与操作指南"] --> SP
-    TXT["E 读取：TextReader<br/>纯文本知识条目"] --> SP
-    JSN["E 读取：JsonReader<br/>结构化工单记录"] --> SP
-    SP --> META["T 转换：写入租户与来源元数据<br/>tenant / source / version"]
-    META --> VS["L 装载：vectorStore.add documents<br/>EmbeddingModel 批量向量化"]
-    VS --> PG[("PostgreSQL + pgvector")]
-    style PDF fill:#e3f2fd
-    style MD fill:#e3f2fd
-    style TXT fill:#e3f2fd
-    style JSN fill:#e3f2fd
-    style SP fill:#fff3e0
-    style META fill:#fff3e0
-    style VS fill:#e8f5e9
-    style PG fill:#e8f5e9
+    SRC["四种 Reader 的产出"] --> SP["TokenTextSplitter<br/>按 Token 预算分块"]
+    SP --> META["写入租户与来源元数据<br/>tenant / source / version"]
 ```
 
-读图要点：蓝（E 读取，四种 Reader 对四种来源）、橙（T 转换，分块 + 元数据）、绿（L 装载，向量化入库）——ETL 三段式在 Spring AI 里就是"Reader 家族 → Splitter/元数据 → VectorStore"三组组件；分叉汇流的形状说明 Reader 可插拔、Transform 是唯一汇聚点。
+最后看 L——向量化入库：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    META2["带元数据的分块"] --> VS["vectorStore.add documents<br/>EmbeddingModel 批量向量化"]
+    VS --> PG[("PostgreSQL + pgvector")]
+```
+
+三张图合看就是 ETL 三段式在 Spring AI 里的形态：Reader 家族（可插拔）→ Splitter/元数据（汇聚点）→ VectorStore（终点）——换一种文档来源只动第一段，后两段零改动。
 
 核心抽象（`org.springframework.ai.document`，实证签名）：
 

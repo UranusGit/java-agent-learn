@@ -479,23 +479,28 @@ public class LocalVectorStoreFactory {
 
 类型安全，适合**程序化拼装**（过滤条件来自代码逻辑而非用户输入）。两种写法最终殊途同归于 `Filter.Expression` AST，再由各 store 的 converter 翻译为原生语法：
 
+先看两种入口写法——殊途同归到同一个 AST：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    B1["写法一：Builder 链式（类型安全）<br/>FilterExpressionBuilder 的 b.eq / b.in / b.and"] --> B2["Filter.Expression AST<br/>(type, left, right)"]
-    T1["写法二：文本表达式（配置友好）<br/>tenantId == 't-1' AND docType IN [...]"] --> T2["FilterExpressionTextParser<br/>ANTLR 解析"]
-    T2 --> B2
-    B2 --> C1{"目标 Store?"}
+    B1["写法一：Builder 链式（类型安全，代码里用）<br/>FilterExpressionBuilder 的 b.eq / b.in / b.and"] --> B2["Filter.Expression AST<br/>(type, left, right)"]
+    T1["写法二：文本表达式（配置友好）<br/>tenantId == 't-1' AND docType IN [...]"] -->|"FilterExpressionTextParser<br/>ANTLR 解析"| B2
+```
+
+再看 AST 之后——按目标 Store 翻译成 native 条件：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    B2b["Filter.Expression AST"] --> C1{"目标 Store?"}
     C1 -->|"pgvector"| C2["PgVectorFilterExpressionConverter<br/>metadata->>'key' 条件"]
     C1 -->|"其他 store"| C3["各自 Converter<br/>（Redis/Milvus/...）"]
     C2 --> D1["WHERE ... AND 过滤条件<br/>ORDER BY distance LIMIT topK"]
     C3 --> D1
-    style B1 fill:#e3f2fd
-    style T1 fill:#fff9c4
-    style B2 fill:#e8f5e9
 ```
 
-读图要点：两种写法（蓝=代码里用 Builder、黄=配置里写字符串）殊途同归到同一个 AST（绿）——AST 之后再按目标 Store 转成各自的 native 条件；"表达式怎么写"是入口差异，"翻译成什么 SQL"是 Converter 的责任，两层解耦。
+两张图合看：表达式怎么写是入口差异（Builder vs 字符串），翻译成什么 SQL 是 Converter 的责任——两层解耦，换 Store 只换 Converter。
 
 ```java
 import java.util.List;

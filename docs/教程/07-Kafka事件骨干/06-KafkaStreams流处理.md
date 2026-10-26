@@ -62,22 +62,27 @@ Kafka Streams 是**嵌在你应用进程里的流处理库**——没有独立�
 
 ## 2. KStream / KTable：两种世界观
 
+先看 KStream——事实流，每条都是新事实：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    S1["KStream：事实流<br/>sessionId=1 事件A"] --> S2["sessionId=1 事件B"]
-    S2 --> S3["sessionId=2 事件C"]
-    T1["KTable：状态表<br/>sessionId=1 → 状态v1"] -->|"事件B 到达"| T2["sessionId=1 → 状态v2"]
-    S2 -->|"按 key 聚合<br/>（count/sum/aggregate）"| T2
-    T2 -->|"变更日志<br/>（toStream）"| S2
-    style S1 fill:#e3f2fd
-    style S2 fill:#e3f2fd
-    style S3 fill:#e3f2fd
-    style T1 fill:#c8e6c9
-    style T2 fill:#c8e6c9
+graph LR
+    S1["sessionId=1 事件A"] --> S2["sessionId=1 事件B"] --> S3["sessionId=2 事件C"]
 ```
 
-读图要点：蓝色 KStream 把每条记录当新事实（三条互不相干），绿色 KTable 按键覆盖（同 key 后值顶前值）——两条双向边是两者的相互转化：流聚合能长出表、表回放变更日志又能变回流；同一份数据选哪种世界观，取决于你关心"过程"还是"现状"。
+流的世界观里三条记录互不相干、逐条流过——你关心的是"发生了什么"。
+
+再看 KTable——状态表，同 key 后值覆盖前值：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    T1["sessionId=1 → 状态v1"] -->|"事件B 到达"| T2["sessionId=1 → 状态v2"]
+```
+
+表的世界观里同 key 只留最新——事件 B 到达把 v1 顶成 v2，你关心的是"现在是什么"。
+
+两者的相互转化：流按 key 聚合（count/sum/aggregate）能长出表；表回放变更日志（`toStream`）又能变回流。同一份数据选哪种世界观，取决于业务关心"过程"还是"现状"。
 
 - **KStream**：每条记录都是**追加的事实**（"发生了 X"）。会话事件、工具调用记录天然是 KStream。
 - **KTable**：记录是 **upsert**（"现在状态是 Y"）；key 相同即覆盖。压实主题读进来就是 KTable。
@@ -86,25 +91,27 @@ graph TB
 
 ## 3. 任务、状态与弹性
 
+先看任务怎么切——按输入分区数切 Task：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    IN["输入主题 agent.tool.audit (6 分区)"] --> T0["Task 0（分区0,3）"]
+    IN["输入主题 agent.tool.audit<br/>（6 分区）"] --> T0["Task 0（分区0,3）"]
     IN --> T1["Task 1（分区1,4）"]
     IN --> T2["Task 2（分区2,5）"]
-    T0 --> R0["每个 Task 自带：RocksDB 目录<br/>state.dir（本地状态）"]
-    T1 --> R0
-    T2 --> R0
-    R0 --> CL["changelog 主题（compact）<br/>崩溃后从这里重建状态"]
-    style IN fill:#e3f2fd
-    style T0 fill:#e3f2fd
-    style T1 fill:#e3f2fd
-    style T2 fill:#e3f2fd
-    style R0 fill:#fff9c4
-    style CL fill:#fff9c4
 ```
 
-读图要点：蓝色是"任务怎么切"（按输入分区数切 Task，6 分区切 3 个 Task 各管 2 个），黄色是"状态怎么活"（本地 RocksDB 快、changelog 主题保险）——实例崩溃后新实例从 changelog 回放重建 RocksDB，弹性不丢状态。
+6 个输入分区切成 3 个 Task、每个 Task 固定管 2 个分区——并行度跟着分区数走。
+
+再看状态怎么活——每个 Task 自带本地状态与保险：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    R0["RocksDB 目录<br/>state.dir（本地状态）"] --> CL["changelog 主题（compact）<br/>崩溃后从这里重建状态"]
+```
+
+本地 RocksDB 读写快但不持久，changelog 主题（压实）是它的完整镜像——实例崩溃后新实例从 changelog 回放重建 RocksDB，弹性不丢状态。两图合看：任务切分定并行度，状态机制定可靠性。
 
 三条结构性规则：
 
@@ -291,27 +298,31 @@ Streams 的状态不只为聚合服务——它可以是**查询接口背后的�
 
 中文转译：保障圈 = **消费位移提交 + 状态存储更新 + 输出主题写入**三件事原子完成。官方措辞反着读就是边界——"不把 Kafka 当成可能有副作用的外部系统"：圈内之所以精确一次，是因为这三样全在 Kafka 里；**圈外的一切（DB 写入、HTTP 调用、告警发送）都是"可能有副作用的外部系统"**，不在保障内。
 
+先看保障圈内——`exactly_once_v2` 原子绑定的三件事：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    OFFSET["保障圈内：消费位移提交"]
-    STATE["保障圈内：状态更新<br/>（changelog 主题）"]
-    OUT["保障圈内：输出主题写入"]
-    DB[("保障圈外：业务库写入<br/>重放会再来一遍")]
-    HTTP["保障圈外：外部 HTTP 调用<br/>（告警/工单/回调）"]
-    THIRD[("保障圈外：任意第三方系统")]
-    OUT -.->|"圈外出口：每条都要自己幂等"| DB
-    OUT -.->|"同上"| HTTP
-    OUT -.->|"同上"| THIRD
-    style OFFSET fill:#c8e6c9
-    style STATE fill:#c8e6c9
-    style OUT fill:#c8e6c9
-    style DB fill:#fff9c4
-    style HTTP fill:#fff9c4
-    style THIRD fill:#fff9c4
+graph TB
+    OFFSET["消费位移提交"]
+    STATE["状态更新<br/>（changelog 主题）"]
+    OUT["输出主题写入"]
 ```
 
-读图要点：`exactly_once_v2` 把三件事原子绑定（位移 + 状态 + 输出，绿色圈内的全部家当）；但一切圈外副作用（黄色）不在保障范围——Streams 重放时它们会再来一遍，所以每个圈外出口都必须自带幂等键。
+这三者在同一事务里提交——要么全成、要么全不发生，Streams 重放时它们不会再重复。
+
+再看保障圈外——副作用自担的三个出口：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    DB[("业务库写入")]
+    HTTP["外部 HTTP 调用<br/>（告警/工单/回调）"]
+    THIRD[("任意第三方系统")]
+```
+
+这三类在 Kafka 事务边界之外——重放时它们会**再来一遍**，没有任何机制替你挡。
+
+两图合看的结论：**圈内的"精确一次"是 Kafka 圈内的精确一次**——每条圈外出口（输出主题写完之后的下游动作）都必须自带幂等键，这是"精确一次"最常见的误读点。
 
 类比：这是物流的"仓库到仓库保价"条款——干线（Kafka 内部）丢了照赔；出了库门到你家门口（外部系统）那一段，要么自己买保险（幂等设计），要么自担损失。机制上这与普通消费者的 EOS 拼图完全同构（[教程 07-Kafka事件骨干/03-投递语义与事务 §4]）——Streams 只是替你把圈内那段拼好了。
 

@@ -269,21 +269,31 @@ mvn dependency:tree -Dscope=runtime | grep -iE "jdbc|jpa|hibernate|hikari|jedis|
 
 ## 5. 混合架构：最务实的选择
 
-在真实企业项目中，最常见的是**混合架构**——不是整个应用二选一，而是**按端点特征分派**：
+在真实企业项目中，最常见的是**混合架构**——不是整个应用二选一，而是**按端点特征分派**。先看流式链路（绿色岗位，归 WebFlux）：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     SSE["接入层：SSE 端点<br/>WebFlux（流式 LLM）"] --> AGENT["核心层：Agent Service<br/>WebFlux（编排多 Agent）"]
-    CRUD["接入层：CRUD 端点<br/>MVC（传统业务）"] --> DB["核心层：User Service<br/>MVC + 虚拟线程"]
-    AGENT -.->|"通过 OpenFeign 或 RestClient"| DB
-    style SSE fill:#c8e6c9
-    style AGENT fill:#c8e6c9
-    style CRUD fill:#bbdefb
-    style DB fill:#bbdefb
 ```
 
-读图要点：绿色岗位归 WebFlux（流式、长等待），蓝色岗位归 MVC + 虚拟线程（短平快 CRUD）——同一张架构图里两种栈各干擅长的事，跨栈调用走 HTTP（OpenFeign/RestClient）。
+再看传统业务链路（蓝色岗位，归 MVC + 虚拟线程）：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    CRUD["接入层：CRUD 端点<br/>MVC（传统业务）"] --> DB["核心层：User Service<br/>MVC + 虚拟线程"]
+```
+
+两条链路之间唯一的交汇是跨栈调用：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    AGENT2["Agent Service（WebFlux）"] -.->|"通过 OpenFeign 或 RestClient"| DB2["User Service（MVC + 虚拟线程）"]
+```
+
+三张图合看：同一张架构图里两种栈各干擅长的事——流式、长等待的岗位归 WebFlux，短平快 CRUD 归 MVC + 虚拟线程，跨栈调用走 HTTP。
 
 ### 5.1 配置共存
 

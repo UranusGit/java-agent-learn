@@ -521,20 +521,34 @@ C flatMap + boundedElastic → [real#2@boundedElastic-3, real#3@boundedElastic-1
 
 判据一句话：**并发只来自"把工作交给别的线程的异步源"，flatMap 本身只合并不换线程**。落到 WebFlux 生产：main 的位置站的是 reactor-http-nio 事件循环——同样的串行阻塞，代价是整条事件循环被卡住、这台实例上所有请求一起排队，这正是 03 夹"禁止在 EventLoop 上 block/Thread.sleep"铁律的实测版：阻塞在 map/flatMap 的 lambda 里一样致命，换汤不换药（[教程 03-WebFlux与响应式编程/06-线程模型与调度器] §5）。
 
+先看 A 段——阻塞体放在 map 里：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    subgraph ABC["test09 三段：阻塞体放哪，决定 1000ms 还是 200ms"]
-        A1["A 段：map 里阻塞<br/>5 个任务挤在订阅线程 main"] -->|"5 × 200ms 逐个执行"| AR["总耗时 ≈1026ms<br/>纯串行"]
-        B1["B 段：flatMap 里阻塞、无 subscribeOn<br/>flatMap 只合并子流、不换线程"] -->|"仍在 main 上逐个订阅执行"| BR["总耗时 ≈1025ms<br/>假并发"]
-        C1["C 段：flatMap + subscribeOn(boundedElastic)<br/>每条子流交给弹性池一条线程"] -->|"5 条线程各跑 200ms"| CR["总耗时 ≈206ms<br/>真并发（完成序不再按源序）"]
-    end
+flowchart LR
+    A1["5 个任务<br/>map 里阻塞"] -->|"全部挤在订阅线程 main<br/>5 × 200ms 逐个执行"| AR["总耗时 ≈1026ms<br/>纯串行"]
     style AR fill:#ffcdd2
+```
+
+再看 B 段——阻塞体塞进 flatMap、但没有 subscribeOn：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    B1["5 条子流<br/>flatMap 里阻塞"] -->|"flatMap 只合并子流、不换线程<br/>仍在 main 上逐个订阅执行"| BR["总耗时 ≈1025ms<br/>假并发"]
     style BR fill:#ffcdd2
+```
+
+最后看 C 段——flatMap + subscribeOn(boundedElastic)：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    C1["5 条子流<br/>每条交给弹性池一条线程"] -->|"5 条线程各跑 200ms<br/>完成序不再按源序"| CR["总耗时 ≈206ms<br/>真并发"]
     style CR fill:#c8e6c9
 ```
 
-读图引导：这张图回答"为什么把阻塞体塞进 flatMap 不会变快"——并发只由异步源（`subscribeOn` 换线程）提供，flatMap 自己只合并、不换线程；三段的线程归属才是 1000ms 与 200ms 的分水岭（红=串行结局，绿=真并发结局）。
+三张图对照回答"为什么把阻塞体塞进 flatMap 不会变快"：A、B 两段红色的耗时几乎一样——flatMap 自己只合并、不换线程；并发只由异步源（`subscribeOn` 换线程）提供，这就是 B 与 C 那 800ms 差距的全部来源。
 
 节末自查：把 `map(v -> 阻塞调用)` 换成 `flatMap(v -> Mono.fromCallable(阻塞调用))`，吞吐会变吗？差的那一行该写什么？（判据：test09 B/C 段——不会变，缺的是子流上的 `subscribeOn(Schedulers.boundedElastic())`，没有异步源就没有并发）
 

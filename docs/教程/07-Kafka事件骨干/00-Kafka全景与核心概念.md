@@ -25,21 +25,28 @@
 
 **Kafka 是一个分布式、分区、多副本的提交日志**——不是"消息队列"。它本质上是把"磁盘上的追加写日志"这个最廉价的写模型，通过网络暴露成流式读写服务。理解了"日志"二字，后面所有设计（顺序写、分区、位移、压实、ISR）都会变得自然。
 
+先看"提交日志"视角——每个分区是一条只追加的日志：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    W["提交日志视角：写入端<br/>Producer 只追加写活跃段"] --> P0["Partition 0: 0 1 2 3 4 5 6 7 ..."]
-    P0 --> R0["提交日志视角：读取端<br/>Consumer 按位移拉取<br/>可回退重放"]
-    C["数据库视角：cleanup.policy=compact"] --> T["sessionId-001 → 最新快照<br/>sessionId-002 → 最新快照"]
-    P0 -.->|"日志保留策略<br/>决定二者边界"| C
-    style W fill:#e3f2fd
-    style P0 fill:#e3f2fd
-    style R0 fill:#e3f2fd
-    style C fill:#e8f5e9
-    style T fill:#e8f5e9
+    W["写入端<br/>Producer 只追加写活跃段"] --> P0["Partition 0: 0 1 2 3 4 5 6 7 ..."]
+    P0 --> R0["读取端<br/>Consumer 按位移拉取<br/>可回退重放"]
 ```
 
-读图要点：蓝色链是"提交日志"身份（完整事件序列、可回放），绿色链是"数据库表"身份（每键最新值）——同一条分区日志，压实策略决定它表现为哪一种；虚线边的"保留策略"就是两种形态的分界开关。
+这条链是日志形态的全部：写永远追加、读带位移可回放——事件溯源要的"完整事件序列"就是它。
+
+再看"数据库表"视角——压实后是每键最新值：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    C["cleanup.policy=compact"] --> T["sessionId-001 → 最新快照<br/>sessionId-002 → 最新快照"]
+```
+
+同一个分区，把保留策略换成压实，日志就"折叠"成表——每键只留最新值，会话快照要的"当前状态"就是它。
+
+两种视角的分界开关就是日志保留策略：同一条日志，不压实是事件流、压实了是状态表——Agent 平台两种需求（事件溯源 + 会话快照）用不同 `cleanup.policy` 的主题各取所需（详见 [教程 07-Kafka事件骨干/04-日志存储与高可用复制 §3]）。
 
 这个双重身份对 Agent 架构极其重要：**事件溯源需要日志形态（完整事件序列），会话快照需要表形态（每会话最新状态）**——同一个 Kafka 集群用不同的 `cleanup.policy` 就能同时服务两种需求（详见 [教程 07-Kafka事件骨干/04-日志存储与高可用复制 §3]）。
 
@@ -75,30 +82,33 @@ graph TB
 
 ### 2.2 物理层：Broker / Replica / ISR / Controller
 
+先看控制面——KRaft 三控制器仲裁（无 ZooKeeper）：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    C1["KRaft 控制器 1<br/>（Leader）"] <--> C2["KRaft 控制器 2"]
-    C1 <--> C3["KRaft 控制器 3"]
+    C1["Controller 1<br/>（Leader）"] <--> C2["Controller 2"]
+    C1 <--> C3["Controller 3"]
     C2 <--> C3
-    KRAFT_OUT["KRaft 元数据仲裁（3 控制器，无 ZooKeeper）<br/>元数据日志：__cluster_metadata"]
-    KRAFT_OUT -.-> B1["Broker 1"]
-    KRAFT_OUT -.-> B2["Broker 2"]
-    KRAFT_OUT -.-> B3["Broker 3"]
-    B1 --> L0["P0-Leader @B1"]
-    B2 --> F0a["P0-Follower @B2"]
-    B3 --> F0b["P0-Follower @B3"]
-    L0 -.->|"ISR 同步"| F0a
-    L0 -.->|"ISR 同步"| F0b
-    style C1 fill:#ffe0b2
-    style C2 fill:#ffe0b2
-    style C3 fill:#ffe0b2
-    style L0 fill:#c8e6c9
-    style F0a fill:#c8e6c9
-    style F0b fill:#c8e6c9
 ```
 
-读图要点：橙色控制面（KRaft 三控制器互连仲裁）与绿色数据面（Topic 分区副本 RF=3 摊在三个 Broker 上）是两张网——控制面经元数据日志指挥 Broker，数据面靠 ISR 保持副本同步；一张图看懂"谁管元数据、谁扛数据"。
+三个控制器两两互连，通过元数据日志（`__cluster_metadata`）选举与仲裁——集群的"谁管什么"都记在这里。
+
+再看数据面——Broker 与分区副本分布（RF=3）：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    B1["Broker 1"] --> L0["P0-Leader @B1"]
+    B2["Broker 2"] --> F0a["P0-Follower @B2"]
+    B3["Broker 3"] --> F0b["P0-Follower @B3"]
+    L0 -.->|"ISR 同步"| F0a
+    L0 -.->|"ISR 同步"| F0b
+```
+
+P0 的三个副本摊在三个 Broker 上：一个 Leader 承接读写、两个 Follower 靠 ISR 保持同步——任何一台 Broker 挂掉，副本还在。
+
+两张网的关系一句话：控制面（元数据仲裁）指挥数据面（Broker 扛数据）——控制器决定"哪个副本当 Leader"，Broker 负责"日志真的读写"。看懂分层，后面所有运维话题（谁的指标、谁的重启顺序）都有了归属。
 
 - **Broker**：一台 Kafka 服务进程。分区是**分布式的最小单元**：每个分区有 1 个 Leader 副本（承担全部读写）+ N-1 个 Follower 副本（被动拉取同步）。
 - **ISR（In-Sync Replicas）**：与 Leader 保持同步的副本集合。`acks=all` 的含义是"消息进入 ISR 中所有副本才算成功"——这是 Kafka 可靠性语义的基石（[教程 07-Kafka事件骨干/03-投递语义与事务 §2]）。

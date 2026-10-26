@@ -71,25 +71,35 @@ MCP 也不替代 Spring AI 的 `@Tool` 注解——`@Tool` 是进程内的工具
 
 MCP 协议定义了三个核心角色，构成一个清晰的分层架构。
 
+三层各看一眼。Host 层——宿主应用，管"集成多少能力"：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    HOST["Host 层（宿主应用）：MCP Host<br/>例如 IDE、AI Agent 应用——管理多个 MCP Client"] --> C1["Client 层：MCP Client A<br/>连接文件系统 Server"]
-    HOST --> C2["Client 层：MCP Client B<br/>连接数据库 Server"]
-    HOST --> C3["Client 层：MCP Client C<br/>连接 GitHub Server"]
-    C1 -->|"stdio / Streamable HTTP<br/>JSON-RPC 2.0"| S1["Server 层：文件系统<br/>暴露 read_file / write_file"]
-    C2 -->|"stdio / Streamable HTTP<br/>JSON-RPC 2.0"| S2["Server 层：数据库<br/>暴露 query / execute"]
-    C3 -->|"stdio / Streamable HTTP<br/>JSON-RPC 2.0"| S3["Server 层：GitHub<br/>暴露 create_issue / merge_pr"]
-    style HOST fill:#e8f5e9
-    style C1 fill:#e3f2fd
-    style C2 fill:#e3f2fd
-    style C3 fill:#e3f2fd
-    style S1 fill:#fff9c4
-    style S2 fill:#fff9c4
-    style S3 fill:#fff9c4
+    HOST["MCP Host<br/>例如：IDE、AI Agent 应用<br/>管理多个 MCP Client"]
 ```
 
-读图要点：绿色 Host、蓝色 Client、黄色 Server——三层职责各管一件事：Host 管"集成多少能力"，Client 管"一条连接一个 Server"，Server 管"能力怎么暴露"。一个 Client 只配一个 Server，多能力 = 多 Client 并存。
+Client 层——一条连接一个 Server：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    HOST2["MCP Host"] --> C1["MCP Client A<br/>连接文件系统 Server"]
+    HOST2 --> C2["MCP Client B<br/>连接数据库 Server"]
+    HOST2 --> C3["MCP Client C<br/>连接 GitHub Server"]
+```
+
+Server 层——能力怎么暴露：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    C1b["MCP Client A"] -->|"stdio / Streamable HTTP<br/>JSON-RPC 2.0"| S1["MCP Server: 文件系统<br/>暴露 read_file / write_file"]
+    C2b["MCP Client B"] -->|"同协议"| S2["MCP Server: 数据库<br/>暴露 query / execute"]
+    C3b["MCP Client C"] -->|"同协议"| S3["MCP Server: GitHub<br/>暴露 create_issue / merge_pr"]
+```
+
+三张图合看：一个 Client 只配一个 Server，多能力 = 多 Client 并存——Host 管"集成多少能力"、Client 管"连接"、Server 管"暴露"，各管一件事。
 
 ### 2.1 三个角色的职责
 
