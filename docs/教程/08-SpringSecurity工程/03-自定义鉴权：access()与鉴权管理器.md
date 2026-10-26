@@ -345,28 +345,37 @@ public class Test04 {
 
 **"或"和"且"是两种完全不同的组合语义**——**先看清它们的差别，再选实现方式**：
 
+先看 anyOf（或）——任一条通过即放行，其余条件短路：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph OR["anyOf（或）—— 任一条通过即放行"]
+    subgraph OR["anyOf（或）"]
         O1["条件一"] --> OD{"任意一个<br/>判 true？"}
         O2["条件二"] --> OD
         OD -->|"是"| OOK["✅ 放行<br/>（其余条件不再执行）"]
         OD -->|"都 false"| ONO["❌ 拒绝"]
     end
+    style OOK fill:#c8e6c9
+    style ONO fill:#ffcdd2
+```
 
-    subgraph AND["allOf（且）—— 全部通过才放行"]
+再看 allOf（且）——全部通过才放行，一个 false 即拒绝：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    subgraph AND["allOf（且）"]
         A1["条件一"] --> AD{"全部都<br/>判 true？"}
         A2["条件二"] --> AD
         AD -->|"都是"| AOK["✅ 放行"]
         AD -->|"有一个 false"| ANO["❌ 拒绝"]
     end
-
-    style OOK fill:#c8e6c9
     style AOK fill:#c8e6c9
-    style ONO fill:#ffcdd2
     style ANO fill:#ffcdd2
 ```
+
+两图对照记忆：anyOf 图省钱（命中即短路），allOf 图安全（一票否决）——鉴权表达式里 `or`/`and` 的求值语义就是这两张图。
 
 **两者的关键差别**：
 

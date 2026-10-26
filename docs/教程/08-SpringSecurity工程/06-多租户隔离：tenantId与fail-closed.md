@@ -28,24 +28,19 @@
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph TA["租户 A 的请求"]
-        RA["token 里带 tenantId = A"] --> FA["进入你的系统"]
-    end
-    subgraph TB["租户 B 的请求"]
-        RB["token 里带 tenantId = B"] --> FB["进入你的系统"]
-    end
-
+    RA["租户 A 请求：token 里带 tenantId = A"] --> FA["进入你的系统（身份=A）"]
+    RB["租户 B 请求：token 里带 tenantId = B"] --> FB["进入你的系统（身份=B）"]
     FA --> G["数据库"]
     FB --> G
     G --> DA["租户 A 的数据<br/>（只能 A 看到）"]
     G --> DB["租户 B 的数据<br/>（只能 B 看到）"]
-
     FA -.->|"❌ 绝不能"| DB
     FB -.->|"❌ 绝不能"| DA
-
     style DA fill:#c8e6c9
     style DB fill:#c8e6c9
 ```
+
+读图要点：两条进站链路（A 身份、B 身份）共用同一个数据库，隔离的全部工作就是保证两条绿色数据边各自可达、两条红色越界边永远不通——"怎么保证"就是本篇后面 fail-closed 各道防线的任务。
 
 **那个"❌ 绝不能"的虚线，就是本篇要守住的东西。**
 
