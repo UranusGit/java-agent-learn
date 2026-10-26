@@ -383,42 +383,36 @@ queryKey: ['quota', tenantId, userId]         // 用户配额
 
 把前三节整合成一张架构图——这是项目 04（React Agent 控制台）将采用的状态架构：
 
+三层各看一眼。① 全局层——跨页面共享的"应用级"状态：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    subgraph Global["① 全局层（Zustand + Context）"]
-        STORE["useChatStore<br/>会话列表 / 活跃会话 / 布局"]
-        CTX["Context<br/>主题 / 租户标识 / 依赖注入"]
-    end
-
-    subgraph Server["② 服务端状态层（TanStack Query）"]
-        Q1["queryKey: sessions"]
-        Q2["queryKey: session-messages"]
-        Q3["queryKey: quota"]
-    end
-
-    subgraph Local["③ 本地/流式层（组件内）"]
-        R1["useReducer<br/>连接状态机"]
-        R2["useChatStream<br/>token 缓冲"]
-        R3["useState<br/>输入框/开关"]
-    end
-
-    subgraph Network["后端 WebFlux"]
-        API["REST API"]
-        SSE["SSE 事件流"]
-    end
-
-    STORE -. "切换会话" .-> Q2
-    Q1 --> STORE
-    API --> Q1 & Q2 & Q3
-    SSE --> R1 & R2
-    R2 -- "done 事件" --> Q2
-
-    style Global fill:#fff9c4
-    style Server fill:#e3f2fd
-    style Local fill:#e8f5e9
-    style Network fill:#f5f5f5
+graph TB
+    STORE["useChatStore<br/>会话列表 / 活跃会话 / 布局"]
+    CTX["Context<br/>主题 / 租户标识 / 依赖注入"]
 ```
+
+② 服务端状态层——缓存后端数据的"镜像"状态：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    API["后端 REST API"] --> Q1["queryKey: sessions"]
+    API --> Q2["queryKey: session-messages"]
+    API --> Q3["queryKey: quota"]
+```
+
+③ 本地/流式层——组件内易变的"瞬时"状态：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    SSE["后端 SSE 事件流"] --> R1["useReducer<br/>连接状态机"]
+    SSE --> R2["useChatStream<br/>token 缓冲"]
+    R3["useState<br/>输入框/开关"]
+```
+
+三层的协作关系：切换会话时全局层的 `useChatStore` 触发服务端层的 `session-messages` 重新查询；SSE 逐 token 喂给流式层缓冲，`done` 事件到达后回写服务端层让消息列表定型。判据一句话：**跨页面共享进全局层、来自后端进服务端层、组件内易变留本地层**。
 
 关键数据流：
 1. 用户切换会话 → Zustand 更新 `activeSessionId` → 触发 TanStack Query 拉取该会话历史
