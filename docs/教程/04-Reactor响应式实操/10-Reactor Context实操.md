@@ -167,22 +167,31 @@ public class Test10 {
 
 方向感记忆口诀：把链想成一条河，**数据顺流而下（源→订阅），Context 逆流而上（订阅→源）**。读取点像河边的取水口，只能接到**从下游方向（订阅端）流上来**的水——所以 contextWrite 写在读取点的"更靠订阅端一侧"才有效。多层写入时，"离读取点更近"（更靠下游）的写入最后到达读取点，把先来的覆盖——test03 里"内层写入"胜出（它写在更靠读取点的位置）。
 
+先看位置 A——contextWrite 写在读取点的订阅端一侧，读得到：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    subgraph OK["位置 A：contextWrite 在读取点的订阅端一侧——读得到"]
+flowchart LR
+    subgraph OK["✓ 位置 A：写在订阅端一侧——读得到"]
         direction LR
         OK1["源头"] --> OK2["读取点"] --> OK3["contextWrite"] --> OK4["订阅端"]
+        OK3 -.->|"Context 逆流上行，途经读取点"| OK2
     end
-    OK3 -.->|"Context 逆流上行"| OK2
-    subgraph MISS["位置 B：contextWrite 在读取点的源头一侧——白写"]
-        direction LR
-        M1["源头"] --> M2["contextWrite"] --> M3["读取点"] --> M4["订阅端"]
-    end
-    M2 -.->|"Context 继续向源头流，越过了读取点"| M1
 ```
 
-读图引导：这张图回答"contextWrite 该放在读取点的哪一侧"——数据向右流、Context 向左流，两个方向相反；写在读取点上方的写入只会继续向左走，永远到不了它下方的读取点。
+再看位置 B——contextWrite 写在读取点的源头一侧，白写：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    subgraph MISS["✗ 位置 B：写在源头一侧——白写"]
+        direction LR
+        M1["源头"] --> M2["contextWrite"] --> M3["读取点"] --> M4["订阅端"]
+        M2 -.->|"Context 继续向源头流，越过了读取点"| M1
+    end
+```
+
+读图引导：两张图回答"contextWrite 该放在读取点的哪一侧"——数据向右流、Context 向左流，两个方向相反；位置 A 的虚线恰好途经读取点（读得到），位置 B 的虚线越过读取点继续向源头走（白写）。
 
 ## 4. ThreadLocal 对照：跨线程的生死局（test04）
 
