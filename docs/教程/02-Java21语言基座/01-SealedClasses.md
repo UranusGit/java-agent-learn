@@ -11,37 +11,28 @@
 
 ### 1.1 继承的两难
 
-Java 的类继承体系一直面临两难：
+Java 的类继承体系一直面临两难：`final` 完全封闭（不允许任何继承——太极端），默认（无修饰符）完全开放（任何类都能继承——不可控，库/框架场景尤甚）。同一个"第三方想扩展你的类型"的请求，三种修饰符给出三种命运：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 两种极端["继承控制的两个极端"]
-        direction LR
-        subgraph 开放["final（过于封闭）"]
-            F1["final class State"]
-            F2["完全不能被继承"]
-            F3["无法扩展"]
-        end
-        
-        subgraph 封闭["默认（过于开放）"]
-            O1["class State"]
-            O2["任何人都可继承"]
-            O3["不可控，容易产生意外子类"]
-        end
-    end
+sequenceDiagram
+    autonumber
+    participant T as 第三方开发者
+    participant L as 你的库（State 类型）
 
-    两种极端 --> SEAL["sealed<br/>精确控制哪些类可以继承"]
-
-    style 开放 fill:#ffcdd2
-    style 封闭 fill:#ffcdd2
-    style SEAL fill:#c8e6c9
+    Note over T,L: 命运一：final——想扩展？没门
+    T->>L: class MyState extends State
+    L-->>T: ✗ 无法从 final State 继承
+    Note over T,L: 命运二：默认开放——能继承，但契约被击穿
+    T->>L: class MyState extends State（无修饰符）
+    L-->>T: ✓ 编译通过
+    Note over L: 你的穷举 switch 漏了 MyState → 运行期才炸
+    Note over T,L: 命运三：sealed——精确指路
+    T->>L: class MyState extends State（未在 permits 清单）
+    L-->>T: ✗ 类不得扩展密封类：State（未列在其 'permits' 子句中）
+    Note over T: 想加？找契约作者把 MyState 写进 permits——扩展被收口到契约层
 ```
 
-- `final`：完全封闭，不允许任何继承——太极端
-- 默认（无修饰符）：任何类都能继承——不可控，特别是在库/框架场景中
-
-密封类（Sealed Classes，Java 17 正式）给出了**第三条路**：允许继承，但只允许**指定的子类**继承。
+命运三是密封类（Sealed Classes，Java 17 正式）给出的**第三条路**：允许继承，但只允许 `permits` 清单上的子类继承——"能扩展谁"从编译器猜变成契约作者声明。
 
 ### 1.2 基本语法
 
@@ -287,6 +278,8 @@ graph TB
     style E2 fill:#c8e6c9
 ```
 
+读图要点：这张图的关键在"检查穷举性"这一步是**编译器**在做——不是测试覆盖、不是 code review 兜底。§2.2 代码注释里"新增 Aborted 状态后所有 switch 编译报错"就是它的实战效果。
+
 ### 2.3 状态转换的守卫
 
 ```java
@@ -528,6 +521,8 @@ graph TB
 
     style 事件溯源 fill:#e8f5e9
 ```
+
+读图要点：左边 7 类事件 = `permits` 清单，中间一个穷举 switch = §3.2 的处理器，右边 4 个出口 = 指标/审计/记忆/错误各归各的观测通道。新增事件类型时，编译器会逼着你在中间那层补分支——事件不会"静默没人处理"。
 
 
 ## 4. 密封类 + Record + Pattern Switch 三位一体

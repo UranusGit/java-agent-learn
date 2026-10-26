@@ -112,20 +112,21 @@ public SentimentAnalysis analyze(@RequestParam String text) {
 ```
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 流程["结构化输出 + Record 的完整流程"]
-        S1["1. 定义 Record<br/>SentimentAnalysis"]
-        S2["2. Spring AI 生成<br/>JSON Schema"]
-        S3["3. LLM 按 Schema<br/>生成 JSON"]
-        S4["4. Jackson 反序列化<br/>为 Record"]
-        S5["5. 代码中获得<br/>类型安全对象"]
-    end
+sequenceDiagram
+    autonumber
+    participant Dev as 你的代码
+    participant AI as Spring AI
+    participant LLM as LLM
 
-    S1 --> S2 --> S3 --> S4 --> S5
-
-    style 流程 fill:#e8f5e9
+    Dev->>AI: .entity(SentimentAnalysis.class)
+    AI->>AI: 按 Record 生成 JSON Schema，随请求发送
+    AI->>LLM: 请求（带 Schema 约束）
+    LLM-->>AI: 按 Schema 返回 JSON
+    AI->>AI: Jackson 反序列化为 Record 实例
+    AI-->>Dev: SentimentAnalysis（类型安全对象）
 ```
+
+读图要点：Record 在链路两端各出场一次——第 2 步它是 Schema 的"图纸"（组件名与类型决定 JSON 结构），第 5 步它是反序列化的"模具"（组件就是字段）。全程没有手写解析代码，也没有 `Map` 中转的类型丢失。
 
 ### 1.4 紧凑构造器：参数验证
 
@@ -294,19 +295,14 @@ public String describe(Object obj) {
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 解构流程["Record 解构模式的工作原理"]
-        I["输入对象<br/>AgentDecision"]
-        M["模式匹配<br/>case AgentDecision(a, p, c)"]
-        B["自动解构<br/>action=a, params=p, confidence=c"]
-        G["guard 条件<br/>when c > 0.8"]
-        R["匹配成功，执行对应分支"]
-    end
-
-    I --> M --> B --> G --> R
-
-    style 解构流程 fill:#e3f2fd
+flowchart LR
+    I["case AgentDecision(a, p, c)<br/>类型匹配成功"] --> B["自动解构绑定<br/>action=a, params=p, conf=c"]
+    B --> G{"guard：when conf > 0.8？"}
+    G -->|"是"| R1["执行本分支"]
+    G -->|"否"| NEXT["落到下一个 case<br/>重新解构、重新判断"]
 ```
+
+读图要点：解构发生在 guard 判断**之前**——所以每个 `when` 里都能直接用绑定变量；guard 不满足时不是报错，而是带着解构结果落到下一个 case 重走一遍。§2.2 代码里三条 `when` 分支就是按置信度从高到低依次"接球"。
 
 ### 2.3 嵌套解构：一层 case 拆到底
 
@@ -343,6 +339,25 @@ instanceof 嵌套解构: id=s3, 起点=0,0, 终点=Point[x=1, y=1]
 ## 3. Switch 表达式：更强大的分支控制
 
 ### 3.1 传统 switch 的问题
+
+传统 switch 的头号事故是**漏写 break**——分支会贯穿（fall-through）到下一个 case，一次请求悄悄干了几件事：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant In as 输入 "SEARCH"
+    participant SW as 传统 switch
+    participant Biz as 业务方法
+
+    In->>SW: 命中 case "SEARCH"
+    SW->>Biz: executeSearch()
+    Note over SW: 忘写 break → 贯穿到下一个 case
+    SW->>Biz: executeCalc()（不该执行的也执行了！）
+    SW->>Biz: generateReply()（一路贯穿到 default）
+    Note over Biz: 三件事全干了，编译器一声不吭
+```
+
+贯穿不报错、不抛异常，只有业务上的"诡异行为"（查一次数据库附带发了一封邮件）。箭头语法（§3.2）从语言层面消灭这个问题——每个 `->` 分支自带终止，贯穿在语法上不存在。
 
 ```java
 // 传统 switch：容易忘 break，无法返回值
@@ -436,6 +451,8 @@ graph TB
 
     style 消息路由 fill:#e8f5e9
 ```
+
+读图要点：从上到下依次判断，第一个命中的分支执行——与 §3.3 代码里 case 的书写顺序严格一致（`when um.getText().startsWith("/")` 排在普通 UserMessage 之前，命令消息才不会被普通分支截胡）。
 
 ### 3.4 穷举性检查（Exhaustiveness）
 
@@ -653,30 +670,6 @@ Jakarta Persistence 3.2 规范写得很直接：实体类必须是顶层类或�
 
 
 ## 6. 与传统 POJO 的对比
-
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 对比["Record vs 传统 POJO"]
-        direction LR
-        subgraph Record["Record"]
-            R1["1 行声明"]
-            R2["自动 equals/hashCode/toString"]
-            R3["不可变，天然线程安全"]
-            R4["与 Spring AI entity() 完美配合"]
-        end
-        
-        subgraph POJO["传统 POJO"]
-            P1["50-100 行"]
-            P2["手写或 Lombok 生成"]
-            P3["默认可变，需额外处理"]
-            P4["需要 getter/setter 约定"]
-        end
-    end
-
-    style Record fill:#c8e6c9
-    style POJO fill:#ffcdd2
-```
 
 | 维度 | Record | 传统 POJO (Lombok) |
 |------|--------|-------------------|
