@@ -84,19 +84,15 @@ public class BizToolsAutoConfiguration {
 
 ## 4. 三个生态级设计决策（对着 Spring AI 样本抄作业）
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    subgraph S1["决策1：装配粒度"]
-        A1["一个 autoconfigure 模块管一件事<br/>（模型解析/Client/工具/记忆各自独立）"] --> A2["消费者只为他用的能力付启动成本"]
-    end
-    subgraph S2["决策2：HTTP 栈点单"]
-        B1["starter 聚合 Boot4 细分 starter<br/>（webclient/restclient 按需）"] --> B2["不拖整库——连接层可换可排"]
-    end
-    subgraph S3["决策3：覆盖优先"]
-        C1["每个 Bean @ConditionalOnMissingBean<br/>每个能力一个布尔开关"] --> C2["业务线能关能换，SDK 不绑架架构"]
-    end
-```
+SDK 化的三个关键决策，逐条对照（做法 → 收益）：
+
+| 决策 | 做法 | 收益 |
+|------|------|------|
+| **① 装配粒度** | 一个 autoconfigure 模块管一件事（模型解析/Client/工具/记忆各自独立） | 消费者只为他用的能力付启动成本 |
+| **② HTTP 栈点单** | starter 聚合 Boot4 细分 starter（webclient/restclient 按需） | 不拖整库——连接层可换可排 |
+| **③ 覆盖优先** | 每个 Bean `@ConditionalOnMissingBean`、每个能力一个布尔开关 | 业务线能关能换，SDK 不绑架架构 |
+
+三条决策的共同底色：**SDK 的每个"默认"都要留一扇"关掉的门"**——粒度留、连接层留、Bean 覆盖留，消费者才敢把 SDK 接进自己的架构。
 
 1. **装配粒度**：Spring AI 把"OpenAI 模型解析""ChatClient 构造""ChatMemory"拆成独立 autoconfigure 模块。你的工具包如果既有 REST 工具又有 MCP 工具，同理拆两个装配类（甚至两个模块），开关各自独立。
 2. **HTTP 栈点单**：样本里聚合的是 `spring-boot-starter-webclient`/`restclient` 而非整个 web——工具包若只是**发起** HTTP 调用，同样只需要 restclient；别把消费者的 Web 栈绑死。
