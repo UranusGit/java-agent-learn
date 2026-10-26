@@ -22,6 +22,38 @@
 
 ## 2. 整体结构：Encoder、Decoder 与三大家族
 
+先回答"为什么需要它"。Transformer（2017）之前的霸主是 RNN/LSTM：句子一个词一个词地读，用一个**隐藏状态**当"中转站"，把前文信息带给后文。这个设计有两个致命伤，同一个长句就能演示第一个：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Cat as 词1「猫」
+    participant H as 隐藏状态 h（中转站）
+    participant It as 词50「它」
+
+    Cat->>H: 语义写入（浓度 100%）
+    Note over H: 每读一个词，旧信息就被新词混合稀释一次
+    H->>H: 稀释 ×48
+    H->>It: 传到第 50 词时，「猫」只剩零星信号
+    Note over It: 「它」指代不清 → 理解走偏
+```
+
+这张图是 RNN 的命运：**信息靠"传话"逐站接力，传得越远稀释得越狠**（长程依赖难学），而且必须逐词串行——前一个词没算完，后一个词动不了（训练无法并行）。Transformer 用注意力把"传话"换成"广播"：任意两个词**直接连线**，不再经过中转。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant It as 词50「它」
+    participant Cat as 词1「猫」
+    participant Fish as 词49「鱼」
+
+    It->>Cat: 直接算相关度 Q·K（一步到位，无中转稀释）
+    It->>Fish: 也直接算，按分数加权吸收
+    Note over It,Fish: 所有词两两直连 → 既看得见 50 词前的主语，也能并行训练
+```
+
+"广播取代传话"就是自注意力的本质，§5 拆它的内部机制；下面的谱系图先给出这块地基上长出的三大家族。
+
 Transformer 论文（Attention Is All You Need, 2017）提出的是 Encoder-Decoder 结构。今天的模型分三大谱系：
 
 ```mermaid
@@ -125,17 +157,22 @@ head_h: 长距离依赖
 
 ### 5.3 因果掩码（Causal Mask）：Decoder 的关键约束
 
-Decoder-only 模型生成文本时**只能看到左侧 token**，不能看右侧（否则训练时就泄露了答案）。通过在 attention 分数矩阵上加一个上三角掩码（未来位置 = -∞，softmax 后权重为 0）实现。
+Decoder-only 模型生成文本时**只能看到左侧 token**，不能看右侧（否则训练时就泄露了答案）。为什么非要一道"掩码"？看一次没有它会发生的事——训练目标是"每个位置用左侧预测下一个词"，而无掩码时右侧答案就摆在眼前：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    subgraph MASK["因果掩码矩阵（看右侧打叉）"]
-        direction LR
-        T1["t1 → t1 ✓"] --- T2["t1 → t2 ✗"]
-        T3["t2 → t1 ✓"] --- T4["t2 → t2 ✓"]
-    end
+sequenceDiagram
+    autonumber
+    participant T3 as 未来词 t3「满足」
+    participant T2 as 当前词 t2「很」
+    participant Pred as 预测任务
+
+    Note over T3,Pred: 训练目标：t2 只用左侧预测 t3
+    T3->>T2: ✗ 无掩码时 t2 直接看见 t3（答案本尊）
+    T2->>Pred: 拿着答案去"预测"答案 → 100% 命中
+    Note over Pred: 损失虚低，模型学到的是"抄答案"不是"做预测"
 ```
+
+因果掩码就是切断这条作弊通道的物理手段：在 attention 分数矩阵上把"看右侧"的位置强制置为 -∞，softmax 之后权重精确为 0——未来 token 不是"少看一点"，是**完全不可见**。
 
 这条约束有一个直接的工程后果：**Decoder 推理无法并行**——生成第 N 个 token 必须等前 N-1 个生成完。这是 LLM 流式逐字输出、且长文本延迟随长度增加的根本原因。
 
@@ -173,25 +210,69 @@ attention 本身是**置换不变的**（打乱 token 顺序结果不变）。�
 
 ## 7. 注意力的"远程衰减"与长上下文困境
 
-实验观察：标准 attention 对**近距离 token**的关注权重远高于远距离。这有数学根源——softmax 归一化后，分数会被"赢家"主导，远处弱信号几乎被忽略。
+实验观察：标准 attention 对**近距离 token**的关注权重远高于远距离。这有数学根源——softmax 归一化后，分数会被"赢家"主导，远处弱信号几乎被忽略。以长序列第 1000 个 token 为例，它的注意力权重分布大致是：位置 1-100 累计约 80%，位置 100-500 累计约 15%，位置 500-1000 合计只剩约 5%——窗口远端的最后一段几乎"看不见"。
+
+这条性质落到 RAG 场景，就是同一次请求的两种命运。关键片段明明检索对了，摆放位置不对也会翻车：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    subgraph 序列中第1000个token的attention分布
-        P1["位置 1-100: 累计 80% 权重"]
-        P2["位置 100-500: 累计 15% 权重"]
-        P3["位置 500-1000: 累计 5% 权重<br/>几乎'看不见'"]
-    end
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant S as Agent（RAG）
+    participant M as LLM
+
+    U->>S: 「退款手续费怎么算？」
+    S->>S: 检索 10 个片段，全部相关
+    Note over S: 关键片段恰好排在第 5 位——正中间
+    S->>M: 10 个片段全量塞入上下文
+    Note over M: 注意力集中在开头与结尾，中段被忽略
+    M-->>S: 「未找到手续费相关说明」❌
+    Note over S: 事实明明在窗口里，却没被看见
 ```
 
-这条性质解释了 RAG 中的经典现象：
+同样的片段，只改摆放位置：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant S as Agent（RAG）
+    participant M as LLM
+
+    U->>S: 同一个问题
+    S->>S: 重排：最相关片段放最前，次相关放最后
+    S->>M: 头尾摆放后的上下文
+    M-->>S: 「手续费为原价 3%，7 天内免收」✅
+```
+
+两图对比就是本节的全部工程结论——**检索决定"进没进窗口"，摆放决定"会不会被看见"**：
 
 - **"lost in the middle"**：长上下文里，中间位置的信息被忽略——把关键事实放在上下文开头或结尾时模型表现显著好于中间（Liu et al. 2023, [Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172)）。
 - **检索片段排序很重要**：把最相关的片段放在 prompt 头尾而非中间。
 - **RAG 优于无检索长 prompt**：与其塞 100K 文档让 attention 自己找，不如先检索 top-5 精准喂入。
 
 ## 8. 前向传播的完整数据流
+
+先把"一次生成请求从进到出"的全流程走一遍——前文所有机制（token、embedding、注意力、解码）在这条链上各就各位：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Prompt 文本
+    participant TK as Tokenizer
+    participant L as N 层 Decoder（32~96 层）
+    participant LM as LM Head
+    participant S as 采样器
+
+    P->>TK: 切分成 token 序列
+    TK->>L: 查 embedding 表 + 注入位置信息
+    L->>L: 每层：注意力（看见其他 token）→ FFN → 残差
+    L->>LM: 最后一层输出 → 词表 logits
+    LM->>S: 解码策略选出下一个 token
+    Note over S,P: 新 token 拼回序列，回到第 3 步——直到终止符或长度上限
+```
+
+读图要点：整条链是一个**循环**——第 3~6 步每生成一个 token 就整体跑一遍，这就是 §5.3"无法并行"与 §10 KV Cache 价值所在的位置；其中第 3 步单个 Decoder 层的内部结构如下拆解：
 
 一个 Decoder 层的内部：
 
@@ -267,24 +348,39 @@ Spring AI 通过 `ChatOptions` / `OpenAiChatOptions` / `DeepSeekChatOptions`（�
 
 ## 10. KV Cache：推理加速的关键
 
-生成第 N 个 token 时，前面 N-1 个 token 的 K、V 矩阵可以**复用**——它们在前一步已经算过且不依赖当前位置。把每层的 K、V 缓存下来，每步只算新 token 的 K、V，能大幅降低重复计算。
+生成第 N 个 token 时，前面 N-1 个 token 的 K、V 矩阵可以**复用**——它们在前一步已经算过且不依赖当前位置。先看没有缓存时每一步的真实开销：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    subgraph 无KV Cache
-        N1[生成t1: 算K1 V1]
-        N2[生成t2: 重算K1 V1 + K2 V2]
-        N3[生成t3: 重算K1-K3]
-    end
-    subgraph 有KV Cache
-        C1[生成t1: 算K1 V1 存]
-        C2[生成t2: 只算K2 V2 拼]
-        C3[生成t3: 只算K3 V3 拼]
-    end
+sequenceDiagram
+    autonumber
+    participant R as 生成第 N 步
+    participant F as 模型前向
+
+    R->>F: 生成 t1 → 算 K1 V1
+    R->>F: 生成 t2 → K1 V1 重算一遍 + 算 K2 V2
+    R->>F: 生成 t3 → K1 V1 K2 V2 再重算 + 算 K3 V3
+    Note over R,F: 没有"记住上一步"的机制，每步都把历史 K/V 全部重算
 ```
 
-KV cache 是 LLM 推理的核心优化，但也带来两个工程问题：
+图上可见：每生成一个新 token，之前所有 token 的 K、V 都要陪着重算一遍——生成越长，浪费越大。KV Cache 的思路就是给前向挂一个"记事本"：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as 生成第 N 步
+    participant F as 模型前向
+    participant KV as KV Cache
+
+    R->>F: 生成 t1 → 算 K1 V1
+    F->>KV: 存入 K1 V1
+    R->>F: 生成 t2 → 只算新的 K2 V2
+    KV-->>F: 取出 K1 V1 直接拼接
+    R->>F: 生成 t3 → 只算新的 K3 V3
+    KV-->>F: 取出 K1 V1 K2 V2 拼接
+    Note over R,KV: 历史算一次存一次，每步只付"增量"
+```
+
+两张图对比即 KV Cache 的价值：把"每步全量重算"变成"每步只算增量"。它是 LLM 推理的核心优化，但也带来两个工程问题：
 
 - **显存占用随上下文线性增长**：128K 上下文的 KV cache 可能比模型权重还大。这是长上下文推理昂贵的根本原因。
 - **批处理冲突**：不同请求的 KV cache 不能混。这就是为什么 batch 推理对长上下文收益有限。

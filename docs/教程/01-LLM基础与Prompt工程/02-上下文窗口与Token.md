@@ -11,36 +11,37 @@
 
 ### 1.1 Token 不是"词"
 
-LLM 处理文本的基本单位不是"词"（word），也不是"字符"（character），而是 **Token**。Token 是 LLM 分词器（Tokenizer）定义的文本片段：
+LLM 处理文本的基本单位不是"词"（word），也不是"字符"（character），而是 **Token**。Token 是 LLM 分词器（Tokenizer）定义的文本片段。先看英文：5 个单词被切成 7 个 token——每个标点单独占一个。
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph Token化["Token 分词示例"]
-        I["输入文本：<br/>Hello, I love Spring AI!"]
-        T1["Token 1: Hello"]
-        T2["Token 2: ,"]
-        T3["Token 3: I"]
-        T4["Token 4: love"]
-        T5["Token 5: Spring"]
-        T6["Token 6: AI"]
-        T7["Token 7: !"]
-        COUNT["总计：7 个 Token<br/>而非 5 个英文单词"]
+flowchart TB
+    subgraph En["英文：Hello, I love Spring AI!"]
+        I["输入文本（5 个单词）"] --> T1["Hello"]
+        I --> T2[","]
+        I --> T3["I"]
+        I --> T4["love"]
+        I --> T5["Spring"]
+        I --> T6["AI"]
+        I --> T7["!"]
     end
-
-    subgraph 中文["中文 Token 化"]
-        CI["输入：人工智能很有趣"]
-        CT1["Token: 人"]
-        CT2["Token: 工"]
-        CT3["Token: 智能"]
-        CT4["Token: 很"]
-        CT5["Token: 有趣"]
-        CCOUNT["总计：~5-7 个 Token<br/>（取决于分词器）"]
-    end
-
-    style Token化 fill:#e3f2fd
-    style 中文 fill:#e8f5e9
 ```
+
+再看中文：7 个汉字约切成 5~7 个 token——中文常见 **1 字 ≈ 1~2 token**，与英文"1 词 ≈ 1.3 token"的密度完全不同（这正是 §1.3 坑①的根源）。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    subgraph Zh["中文：人工智能很有趣（7 个汉字）"]
+        CI["输入文本"] --> CT1["人"]
+        CI --> CT2["工"]
+        CI --> CT3["智能"]
+        CI --> CT4["很"]
+        CI --> CT5["有趣"]
+    end
+```
+
+两图对照的结论：**token 边界既不等于词也不等于字**，计数必须靠分词器，估算口诀见 §1.2 与坑①。
 
 ### 1.2 Token 的粗略估算规则
 
@@ -109,6 +110,8 @@ graph TB
     style CW fill:#e3f2fd
 ```
 
+读图要点：窗口是**总账**——六个构成部分共享同一个额度，任何一项膨胀都挤占其他项的空间；新手最容易漏掉的是"工具定义"和"输出预留"两项（§2.4 坑②专讲）。
+
 ### 2.2 主流模型的上下文窗口大小
 
 | 模型 | 上下文窗口 | 输出上限 | 说明 |
@@ -135,29 +138,19 @@ spring:
 
 ### 2.3 上下文窗口的影响
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 影响["上下文窗口大小的影响"]
-        direction LR
-        subgraph 大["大窗口的好处"]
-            B1["更多对话历史"]
-            B2["更多 RAG 文档"]
-            B3["更长的文档处理"]
-            B4["更少的上下文管理"]
-        end
+大窗口不是免费午餐——收益与代价同步放大，选型时两边一起看：
 
-        subgraph 代价["大窗口的代价"]
-            C1["成本更高<br/>（Token 计费）"]
-            C2["延迟更高<br/>（处理更多 Token）"]
-            C3["「Lost in the Middle」问题<br/>中间内容容易被忽略"]
-            C4["精度可能下降<br/>（超长上下文中注意力分散）"]
-        end
-    end
+| 维度 | 大窗口 | 小窗口 |
+|------|--------|--------|
+| 对话历史容量 | 更多轮次可装 | 需要滑窗/摘要裁剪 |
+| RAG 文档容量 | 更多片段可放 | Top-K 收得更紧 |
+| 长文档处理 | 整篇直读 | 必须分块/摘要 |
+| 上下文管理成本 | 更少裁剪逻辑 | 截断/摘要成常态 |
+| 单次请求成本 | **更高**（token 按量计费） | 更低 |
+| 延迟 | **更高**（处理更多 token） | 更低 |
+| 注意力质量 | 中段易丢失（§5 Lost in the Middle） | 内容少、密度相对高 |
 
-    style 大 fill:#c8e6c9
-    style 代价 fill:#fff3e0
-```
+表里最后两行最容易被忽略：窗口开大不只是"贵一点"——成本、延迟、注意力质量三笔账一起涨。
 
 ### 2.4 新手第一坑②：「窗口明明没超，怎么报超限？」——看不见的窗口构成
 
@@ -169,6 +162,25 @@ graph LR
 框架佐证这不是你一个人的坑：Spring AI 2.0.0 在 spring-ai-client-chat 里自带 `LastMaxTokenSizeContentPurger`（javap 实证）——构造时传入 `TokenCountEstimator + maxTokenSize`，`purgeExcess(...)` 按 token 估算从最老的消息开始丢、保住尾部内容不超预算：框架内部都为「总账超限」准备了专用工具。
 
 **超限自查口诀——先算三笔账**：① 历史累积了多少（见坑③）；② 工具定义占了多少；③ maxTokens 预扣了多少。
+
+把这次报错走一遍，三笔账在服务端加总的时刻一目了然：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 你（以为只发了一句话）
+    participant API as 模型服务端
+
+    U->>API: 用户输入「你好」（约 10 token）
+    Note over API: 服务端算的是总账，不只算你这句话
+    API->>API: 加上 System Prompt（数百 token）
+    API->>API: 加上工具定义 × N（每个数百 token）
+    API->>API: 加上全部对话历史
+    API->>API: 再加 maxTokens 预扣（输出预留）
+    API-->>U: ✗ 总账 + maxTokens > 窗口 → 400 上下文超限
+```
+
+读图要点：你以为的"输入"只有第一行；服务端校验的是最后一条——「把 maxTokens 从 8192 降到 2048、报错随之消失」的经典剧情，改变的就是倒数第二行那个预扣数。
 
 
 ## 3. Token 计数的实现
@@ -343,27 +355,24 @@ public class SelectiveMemoryManager {
 
 ### 5.1 现象
 
-研究表明，LLM 在处理长上下文时，对**中间部分**的注意力较弱——开头和结尾的信息更容易被"记住"：
+研究表明，LLM 在处理长上下文时，对**中间部分**的注意力较弱——开头和结尾的信息更容易被"记住"，注意力呈 U 形分布：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
-    subgraph LIM["Lost in the Middle 效应"]
-        D["10 篇检索文档"]
-        D --> D1["文档1（开头）<br/>高注意力"]
-        D --> D2["文档2<br/>中等"]
-        D --> D3["文档3<br/>低"]
-        D --> D4["文档4<br/>低"]
-        D --> D5["文档5（中间）<br/>最低！"]
-        D --> D6["文档6<br/>低"]
-        D --> D7["文档7<br/>低"]
-        D --> D8["文档8<br/>中等"]
-        D --> D9["文档9（结尾）<br/>高注意力"]
+    subgraph LIM["10 篇检索文档的注意力分布（U 形）"]
+        D["10 篇文档按顺序进上下文"] --> P1["位置 1-2（开头）<br/>高注意力"]
+        D --> P2["位置 3-4<br/>中等"]
+        D --> P3["位置 5-6（正中间）<br/>最低 ⚠"]
+        D --> P4["位置 7-8<br/>中等"]
+        D --> P5["位置 9-10（结尾）<br/>高注意力"]
     end
 
     style LIM fill:#fff3e0
-    style D5 fill:#ffcdd2
+    style P3 fill:#ffcdd2
 ```
+
+读图要点：排最中间的文档（红色）恰好是被"看丢"的那篇——不是没进窗口，是进了没被看见。这个现象的机制根源（注意力的远程衰减）在 [教程 01-LLM基础与Prompt工程/00-Transformer架构 §7]，那里有"同一个 RAG 请求、两种摆放、两种命运"的完整时序图；本篇给缓解手段。
 
 ### 5.2 缓解策略
 
@@ -420,21 +429,16 @@ public class LostInMiddleMitigator {
 
 ### 6.2 降低成本的策略
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 降本["Token 成本优化策略"]
-        direction TB
-        S1["压缩对话历史<br/>（摘要/截断）"]
-        S2["减少 RAG 文档数量<br/>（Top-K + 高阈值）"]
-        S3["工具描述精简化<br/>（简洁的描述）"]
-        S4["模型路由<br/>（简单问题用小模型）"]
-        S5["Prompt 缓存<br/>（重复的 System Prompt）"]
-        S6["输出长度限制<br/>（max_tokens）"]
-    end
+六条降本杠杆按"动哪里"分类，每条给锚点：
 
-    style 降本 fill:#c8e6c9
-```
+| 策略 | 动什么 | 锚点 |
+|------|--------|------|
+| 压缩对话历史 | 历史做摘要/滑窗，别全量背着跑 | §4 策略谱系 |
+| 减少 RAG 文档数量 | Top-K 收紧 + 提高相似度阈值 | §5.2 |
+| 工具描述精简化 | 描述写短、不用的工具不挂载 | §2.4 坑②（工具定义占窗口） |
+| 模型路由 | 简单问题走小模型 | 下文 `CostAwareRouter` 代码 |
+| Prompt 缓存 | 重复的 System Prompt 走缓存计费 | [教程 15-架构师进阶/02-Prompt缓存与KVCache] |
+| 输出长度限制 | maxTokens 按任务输出分布定 | [教程 01-LLM基础与Prompt工程/05-推理参数与采样控制 §2.4] |
 
 ```java
 // 模型路由：简单问题用便宜的模型
@@ -471,9 +475,27 @@ public class CostAwareRouter {
 
 ### 6.3 新手第一坑③：多轮对话的平方账——历史不是发一次，是每轮全量重发
 
-多数人默认「10 轮对话的历史成本 = 每轮的历史 × 10」。错了，因为 LLM API **无状态**：服务端不记得你上一轮说过什么，每一轮请求都要把 System Prompt + **全部历史** + 新输入完整重发一遍。第 n 轮的单次输入 ≈ 底座 + n × 每轮新增——于是 **n 轮的累计输入按平方涨**。
+多数人默认「10 轮对话的历史成本 = 每轮的历史 × 10」。错了，因为 LLM API **无状态**：服务端不记得你上一轮说过什么，每一轮请求都要把 System Prompt + **全部历史** + 新输入完整重发一遍。三轮对话在网络上实际长这样：
 
-拿数字感受一下（底座 200 token/轮、每轮新增 500 token，示意口径）：
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 客户端
+    participant A as LLM API（无状态）
+
+    Note over C,A: 第 1 轮
+    C->>A: system + 「你好」
+    A-->>C: 回答 1
+    Note over C,A: 第 2 轮——上一轮的内容必须原样重发
+    C->>A: system + 「你好」 + 回答1 + 「继续」
+    A-->>C: 回答 2
+    Note over C,A: 第 3 轮——包袱越来越重
+    C->>A: system + 「你好」 + 回答1 + 「继续」 + 回答2 + 「再讲细一点」
+    A-->>C: 回答 3
+    Note over C,A: 每轮请求都比上一轮更长，历史全程陪跑
+```
+
+第 n 轮的单次输入 ≈ 底座 + n × 每轮新增——于是 **n 轮的累计输入按平方涨**。拿数字感受一下（底座 200 token/轮、每轮新增 500 token，示意口径）：
 
 | 轮次 n | 第 n 轮单次输入 | n 轮累计输入 |
 |--------|--------------|-------------|

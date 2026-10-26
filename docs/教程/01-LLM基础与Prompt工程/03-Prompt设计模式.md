@@ -40,6 +40,8 @@ graph TB
     style ITER fill:#ffe0b2
 ```
 
+读图要点：四族对应四类症状——输出格式不稳找基础模式、多步推理出错找推理增强、任务太大无从下手找分解、质量总是差一口气找迭代优化。后面各节按此顺序展开。
+
 
 ## 2. Zero-shot 与 Few-shot
 
@@ -86,29 +88,15 @@ String fewShotPrompt = """
 
 ### 2.3 Few-shot 示例数选择
 
-| 示例数 | Token 消耗 | 准确率提升 | 适用场景 |
-|--------|-----------|------------|----------|
-| 0 (Zero-shot) | 最低 | 基线 | 简单任务 |
-| 1 (One-shot) | +50 tokens | +5-10% | 格式示范 |
-| 3-5 (Few-shot) | +150-250 | +15-25% | 推荐范围 |
-| 10+ | +500+ | +25-30% | 复杂/边缘 case 多 |
+| 示例数 | Token 消耗 | 准确率（示意） | 适用场景 |
+|--------|-----------|---------------|----------|
+| 0 (Zero-shot) | 最低 | ~70%（基线） | 简单任务 |
+| 1 (One-shot) | +50 tokens | ~80% | 格式示范 |
+| 3-5 (Few-shot) | +150-250 | ~88-92% | **推荐区间** |
+| 10 | +500+ | ~94% | 复杂/边缘 case 多 |
+| 20 | +1000+ | ~95%（边际递减） | 极少值得 |
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    X["示例数"] --> Y["准确率"]
-    Y --> P1["0: 70%"]
-    Y --> P2["1: 80%"]
-    Y --> P3["3: 88%"]
-    Y --> P4["5: 92%"]
-    Y --> P5["10: 94%"]
-    Y --> P6["20: 95%（边际递减）"]
-
-    style P3 fill:#c8e6c9
-    style P4 fill:#c8e6c9
-```
-
-**经验法则**：3-5 个 Few-shot 示例是性价比最高的区间。表里的提升幅度是经验区间，不是论文结论——不同任务差异很大，必须用自家评测集验证（§8.4）。
+**经验法则**：3-5 个 Few-shot 示例是性价比最高的区间——从 5 加到 20，准确率只挪 2~3 个点，token 却翻四倍。表里的提升幅度是经验区间，不是论文结论——不同任务差异很大，必须用自家评测集验证（§8.4）。
 
 ### 2.4 示例选择的三个原则
 
@@ -132,7 +120,34 @@ graph LR
 
 ### 3.1 核心思想
 
-让模型"展示推理过程"，而不是直接给答案。这对多步推理任务（数学、逻辑、规划）至关重要。
+让模型"展示推理过程"，而不是直接给答案。这对多步推理任务（数学、逻辑、规划）至关重要——同一道题的两种命运摆在一起看：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant M as 模型
+
+    U->>M: 商店 23 个苹果，卖 8 又进 15，现在几个？
+    M-->>U: 「30 个」（一步给答案，中间计算不可见）
+    Note over U,M: 答错了看不出错在哪一步；数字一复杂，跳步失误率上升
+```
+
+加上一句"请一步步推理"之后：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant M as 模型
+
+    U->>M: 同一道题 + 「请一步步推理」
+    M-->>U: 初始 23 → 卖 8：23−8=15 → 进 15：15+15=30
+    M-->>U: 答案：30
+    Note over U,M: 每一步可见、可检查——即使错，也错在某一步，可定位可修
+```
+
+两图对比就是 CoT 的全部价值：**把"凭感觉一口报答案"变成"把中间结果写出来"**——写出来的每一步都会成为下一步的上下文，模型相当于"打草稿"，跳步失误自然下降；代价是输出变长（token 更贵）。
 
 ```java
 // 不加 CoT
@@ -162,6 +177,8 @@ graph TB
     style IMPLICIT fill:#bbdefb
     style EXPLICIT fill:#c8e6c9
 ```
+
+读图要点：隐式靠一句话触发，轻、零示例成本，但推理的深度与格式不可控；显式在 Few-shot 里示范完整推理，重一些，但推理的**形态**（几步、什么风格、怎么收尾）都可控——生产上的多步任务首选显式（模板见 §3.3）。
 
 ### 3.3 显式 CoT 示例
 
@@ -205,9 +222,29 @@ graph TB
     style NOCOT fill:#bbdefb
 ```
 
+怎么用这张图：按三问依次自检——任何一问答"否"都可以直接跳过 CoT；省下的 token 预算拿去喂 Few-shot 示例，通常比一句"一步步思考"更划算。
+
 ### 3.5 CoT 与推理模型：两种"思考"不是一回事
 
-上面讲的 CoT 是**把推理过程写进输出**，靠 Prompt 逼模型多算几步。推理模型（reasoning model）走的是另一条路：模型在内部生成一段**不展示**的 reasoning tokens，再给出最终答案。Azure OpenAI 的说明很直接：reasoning tokens "never appear in the message content"，但**占用上下文窗口、按输出 token 计费**（[Azure OpenAI reasoning 指南](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/reasoning)）；思考深度由 `reasoning_effort` 这类参数控制，而不是靠"请一步步思考"这句话。
+上面讲的 CoT 是**把推理过程写进输出**，靠 Prompt 逼模型多算几步。推理模型（reasoning model）走的是另一条路：模型在内部生成一段**不展示**的 reasoning tokens，再给出最终答案。两类模型处理同一道题的实际过程：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant N as 普通对话模型
+    participant R as 推理模型
+
+    U->>N: 同一道逻辑题
+    Note over N: 推理只在你要求"一步步思考"时才写进输出
+    N-->>U: 推理过程 + 答案（全部计输出 token）
+    U->>R: 同一道逻辑题
+    Note over R: 内部先生成 reasoning tokens——不展示，但占窗口、按输出计费
+    R-->>U: 只回最终答案
+    Note over U,R: 思考的账单照付，只是不给你看
+```
+
+Azure OpenAI 的说明很直接：reasoning tokens "never appear in the message content"，但**占用上下文窗口、按输出 token 计费**（[Azure OpenAI reasoning 指南](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/reasoning)）；思考深度由 `reasoning_effort` 这类参数控制，而不是靠"请一步步思考"这句话。
 
 所以两类模型的 Prompt 策略相反：
 
@@ -249,6 +286,8 @@ graph TB
     style VOTE fill:#c8e6c9
     style FINAL fill:#c8e6c9
 ```
+
+读图要点：5 次采样里有 1 次"走岔了"（采样 3 得到 B）——单次推理确实可能错；但正确答案通常被多数路径命中，投票把"单次的运气"变成"统计上的稳"。代价是成本翻倍（§4.3），所以它留给关键决策。
 
 ### 4.2 Java 实现
 
@@ -355,6 +394,8 @@ graph LR
     style Q fill:#fff9c4
     style FINAL fill:#c8e6c9
 ```
+
+读图要点：循环的刹车在"达到质量阈值？"这个判断上——生产实现里它通常是「批评意见为空」或「达到最大轮数」二选一，对应下面代码里的 `maxRounds`；没有刹车的自我精炼会无限烧 token。
 
 ```java
 public Mono<String> iterativeRefine(String task, int maxRounds) {

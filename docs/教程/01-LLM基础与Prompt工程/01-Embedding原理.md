@@ -11,30 +11,35 @@
 
 ### 1.1 从离散到连续
 
-计算机处理文本的第一步是将文字变成数字。最简单的方式是 One-Hot 编码：
+计算机处理文本的第一步是将文字变成数字。最简单的方式是 One-Hot 编码——每个词一个几乎全零的长向量：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph OneHot["One-Hot 编码（问题很大）"]
+flowchart TB
+    subgraph OneHot["One-Hot 编码：任意两词恒等距"]
         W1["猫 = [1,0,0,0,...,0]"]
         W2["狗 = [0,1,0,0,...,0]"]
         W3["汽车 = [0,0,1,0,...,0]"]
-        NOTE["维度 = 词汇表大小（~10万）<br/>所有词之间的距离相同<br/>无法表达语义相似性"]
+        W1 <-->|"距离恒为 √2"| W2
+        W2 <-->|"距离恒为 √2"| W3
     end
+```
 
-    subgraph Embedding["Embedding 编码（语义连续）"]
+问题在图上一眼可见：维度 = 词汇表大小（约 10 万，几乎全是 0），且**任意两个词距离相同**——"猫和狗很像、猫和汽车不像"这件事在向量上完全不存在。Embedding 要解决的正是它：把词映射进一个**语义进得了几何**的空间。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    subgraph Emb["Embedding 编码：距离承载语义"]
         E1["猫 = [0.2, 0.8, -0.1, ...]"]
         E2["狗 = [0.3, 0.7, -0.2, ...]"]
         E3["汽车 = [-0.5, 0.1, 0.9, ...]"]
-        NOTE2["维度：通常 768-3072<br/>猫和狗的向量很接近<br/>猫和汽车的向量很远"]
+        E1 <-->|"距离近：语义相似"| E2
+        E3 <-.->|"距离远：语义无关"| E2
     end
-
-    OneHot -->|"学习映射"| Embedding
-
-    style OneHot fill:#ffcdd2
-    style Embedding fill:#c8e6c9
 ```
+
+两图对照就是"为什么需要 Embedding"：同样是三个词，One-Hot 里彼此等距，Embedding 里距离开始说话——猫狗挨得近，猫与汽车离得远。维度降到 768-3072 的稠密向量，语义相似性变成了可计算的几何关系。
 
 ### 1.2 Embedding 的核心思想
 
@@ -59,27 +64,21 @@ float[] different = embeddingModel.embed("今天天气真好");
 
 ### 2.1 Word2Vec（2013）
 
+Word2Vec 把每个词映射成约 300 维向量。它最著名的证明是：语义关系居然能用**向量运算**表达——
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph W2V["Word2Vec：词级别的 Embedding"]
-        I["输入：单个词"]
-        C["CBOW / Skip-gram 模型"]
-        O["输出：词向量（~300维）"]
-        EQ["经典等式：<br/>king - man + woman ≈ queen<br/>证明向量编码了语义关系"]
-    end
-
-    subgraph 局限["Word2Vec 的局限"]
-        L1["一词一义：bank 只有一个向量<br/>但 bank 可以是「银行」或「河岸」"]
-        L2["没有上下文：无法区分多义词"]
-        L3["词级别，不是句子级别"]
-    end
-
-    W2V --> 局限
-
-    style W2V fill:#e3f2fd
-    style 局限 fill:#fff3e0
+flowchart LR
+    K["king"] -->|"向量运算：<br/>king − man + woman"| R["结果向量"]
+    M["man"] --> R
+    W["woman"] --> R
+    R -->|"最近邻"| Q["queen ✓"]
+    R -.->|"而不是随机的别的词"| X["词表其余 ~30 万词"]
 ```
+
+`king − man + woman` 的结果向量，最近邻正是 `queen`——这说明向量空间的**方向**确实编码了语义关系（性别、时态、单复数都能被减出来）。
+
+但它有三条硬局限：① **一词一义**——bank 只有一个向量，"银行"和"河岸"混在一起；② **没有上下文**——无法区分多义词；③ **词级别**——句子级语义没有载体。这三条正是下一节"上下文 Embedding"要解决的问题。
 
 ### 2.2 上下文 Embedding（BERT/GPT 时代）
 
@@ -95,31 +94,17 @@ float[] bankRiver = embeddingModel.embed("I sat by the river bank");
 
 ### 2.3 现代 Embedding 模型
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 模型对比["主流 Embedding 模型对比"]
-        direction LR
-        subgraph OpenAI["OpenAI"]
-            O1["text-embedding-3-small<br/>1536 维"]
-            O2["text-embedding-3-large<br/>3072 维"]
-        end
+主流模型一览（选型时维度与部署方式是先看两个指标）：
 
-        subgraph OS["开源模型"]
-            S1["BAAI/bge-large-zh<br/>1024 维<br/>中文效果好"]
-            S2["sentence-transformers<br/>多语言"]
-            S3["nomic-embed-text<br/>768 维<br/>轻量级"]
-        end
+| 模型 | 维度 | 特点 |
+|------|------|------|
+| text-embedding-3-small（OpenAI） | 1536 | 官方 API，性价比好（支持 MRL 降维，§6.3） |
+| text-embedding-3-large（OpenAI） | 3072 | 精度更高，成本约为 small 的 6 倍 |
+| BAAI/bge-large-zh | 1024 | 中文效果好，开源 |
+| sentence-transformers 系列 | 多规格 | 多语言，开源可自部署 |
+| nomic-embed-text | 768 | 轻量级，本地部署常见 |
 
-        subgraph 特征["关键特征"]
-            F1["维度越高 = 表达能力越强"]
-            F2["但存储和计算成本也越高"]
-            F3["需要平衡效果和成本"]
-        end
-    end
-
-    style 模型对比 fill:#e3f2fd
-```
+关键特征一句话：**维度越高 = 表达能力越强，但存储和计算成本也越高**——选型就是在效果与成本之间找平衡点（量化账见 §6）。
 
 
 ## 3. 向量空间与相似度
@@ -170,6 +155,8 @@ graph LR
 
     style 相似度可视化 fill:#e3f2fd
 ```
+
+读图要点：同一条查询向三篇文档发散，分数就是"该进上下文的优先级"——0.92 直接进，0.23 应被阈值拦掉。但注意**分数只有在这个模型内部才可比**，阈值怎么定见 §9.5。
 
 ### 3.2 其他距离度量
 
@@ -274,6 +261,28 @@ public EmbeddingModel embeddingModel() {
 
 ## 5. RAG 中的 Embedding 工程
 
+先把 Embedding 在 RAG 里的**全流程**摆出来——离线建库与在线查询两条链路，嵌入模型在两条链路上各出现一次：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant DOC as 文档
+    participant EM as EmbeddingModel
+    participant VS as VectorStore
+    participant U as 用户查询
+
+    Note over DOC,VS: 离线建库（一次性）
+    DOC->>DOC: 分块（§5.1）
+    DOC->>EM: 逐块嵌入
+    EM->>VS: 向量 + 原文 + 元数据入库
+    Note over U,VS: 在线查询（每次请求）
+    U->>EM: 查询文本嵌入
+    EM->>VS: 同空间 ANN 相似检索（§7）
+    VS-->>U: top-K 片段进上下文
+```
+
+读图要点：两条链路必须用**同一个**嵌入模型——§9.4 坑一的根源就在这条约束上；分块粒度（§5.1）决定每条向量承载的语义密度；查询改写（§5.2）发生在嵌入之前。下面按环节展开。
+
 ### 5.1 分块（Chunking）策略
 
 Embedding 是对"一段文本"的向量化，太长的文档需要先分块——分块粒度是检索质量的第一杠杆。`TokenTextSplitter` 的完整用法正本在 [教程 05-SpringAI核心机制/13-Embeddings与向量数据库全量样例 §3.2]（builder 五个 `with*` 参数与默认值、参数联动语义、`chunkSize=800` 起步的调参方法）。表里易漏的两个附加配置（javap 实证）：`withEncodingType(EncodingType)` 指定 jtokkit 分词编码；`withPunctuationMarks(List<Character>)` 自定义断句标点集合（默认常量 `DEFAULT_PUNCTUATION_MARKS`）。分块落地时另有一个常用模式：给每个 chunk 注入 `source`/`chunk_index`/`total_chunks` 元数据，检索命中后可溯源到原文档位置。
@@ -330,6 +339,8 @@ graph TB
     style 维度 fill:#e3f2fd
 ```
 
+读图要点：决策入口只有一个问句——**你的检索错不起到什么程度**；精度要求越高越往大维度走，代价是存储与延迟（成本账见 §6.2）。
+
 ### 6.2 成本计算
 
 ```java
@@ -377,19 +388,24 @@ public EmbeddingModel embeddingModel() {
 
 **一条红线：只截"用 MRL 训练过的"模型。** 对普通模型的输出直接砍尾巴（如 `Arrays.copyOf(vector, 512)`），得到的是语义残缺的废向量——不报错、不抛异常，检索质量静默劣化，症状与 §9.4 的"混用两个模型"同款。判断依据：模型卡里有没有 MRL / Matryoshka / "custom dimensions" 字样。
 
-MRL 最大的红利是**两段式检索**：全库用前 256 维之类的低维截断做粗筛（索引小、算得快），候选集再用全维度向量精排补回精度——
+MRL 最大的红利是**两段式检索**：全库用前 256 维之类的低维截断做粗筛（索引小、算得快），候选集再用全维度向量精排补回精度。一次查询穿过两段的完整旅程：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph MRL2P["MRL 两段式检索（原理示意）"]
-        A["全库索引：截断低维向量<br/>存储与算力大头在这里省"] --> B["粗筛：低维 ANN 取 top-50"]
-        B --> C["精排：候选集用全维度向量重算相似度"]
-        C --> D["top-5 进上下文"]
-    end
-    style A fill:#e3f2fd
-    style C fill:#e8f5e9
+sequenceDiagram
+    autonumber
+    participant Q as 查询
+    participant CS as 粗筛（前 256 维低维索引）
+    participant JP as 精排（全维向量）
+
+    Q->>CS: 低维截断向量做 ANN 检索
+    Note over CS: 全库索引都只存低维——存储与算力大头在这里省
+    CS-->>Q: top-50 候选
+    Q->>JP: 候选集用全维度重算相似度
+    JP-->>Q: top-5 进上下文
+    Note over Q,JP: 粗筛保速度，精排把截断损失的精度补回来
 ```
+
+读图要点：全库的 10 万条向量只需要存低维（省存储），但每次查询只对 50 个候选做全维计算（省算力）——两头的大头都被砍掉了，精度靠精排兜底。
 
 工程侧的账（截断维度对索引内存/延迟的量化收益、与 ANN 参数选型的联动）在检索索引篇展开：[教程 15-架构师进阶/06-索引与检索工程深度 §1]。本篇记原理与红线即可。
 
@@ -398,32 +414,33 @@ graph TB
 
 ### 7.1 精确搜索 vs 近似搜索
 
-当向量数据库中有百万级向量时，计算每个向量的余弦相似度太慢。实际系统使用**近似最近邻（ANN）搜索**：
+当向量数据库中有百万级向量时，计算每个向量的余弦相似度太慢。实际系统使用**近似最近邻（ANN）搜索**。两种方式的账先摆在一起：
+
+| 方式 | 做法 | 复杂度 | 适用规模 | 代价 |
+|------|------|--------|---------|------|
+| 精确搜索（暴力） | 与全部 N 个向量逐一算相似度再排序 | O(N·D) | N < 10 万 | 无（结果精确），但在线延迟撑不住 |
+| ANN（HNSW / IVF / PQ） | 预建索引结构，查询沿结构跳查 | O(log N · D) | N > 100 万 | 约 95% 召回率（不是 100%） |
+
+同一次查询在两条路径里的命运：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 搜索方式["向量搜索方式对比"]
-        subgraph 精确["精确搜索（暴力）"]
-            EX1["计算查询向量与所有N个向量的相似度"]
-            EX2["排序取 Top-K"]
-            EX3["时间复杂度：O(N*D)"]
-            EX4["适用：N < 10万"]
-        end
+sequenceDiagram
+    autonumber
+    participant Q as 查询向量
+    participant DB as 向量库
 
-        subgraph ANN["近似最近邻搜索"]
-            AN1["HNSW：层次化可导航小世界图"]
-            AN2["IVF：倒排文件索引"]
-            AN3["PQ：乘积量化压缩"]
-            AN4["时间复杂度：O(log(N)*D)"]
-            AN5["适用：N > 100万"]
-            AN6["代价：~95% 召回率（不是100%）"]
-        end
+    Q->>DB: 取 top-5 相似文档
+    alt 精确搜索（小库，N < 10 万）
+        DB->>DB: 与全部 N 个向量逐一算相似度
+        DB-->>Q: 精确 top-5（每次查询全库扫描，慢）
+    else ANN（大库，N > 100 万）
+        DB->>DB: 沿 HNSW 图从入口逐层导航
+        DB-->>Q: 近似 top-5（只访问对数级数量的向量，毫秒级）
     end
-
-    style 精确 fill:#e3f2fd
-    style ANN fill:#c8e6c9
+    Note over Q,DB: ANN 用约 5% 的召回损失，换百倍的查询速度
 ```
+
+读图要点：两条路径的接口完全一样（都是"给查询、回 top-K"）——所以从精确切到 ANN 不用改业务代码，改的是向量库内部的索引；这正是 §7.2 各家向量数据库都默认建 ANN 索引的原因。
 
 ### 7.2 Spring AI 向量数据库的选择
 
@@ -574,21 +591,22 @@ float[] normalize(float[] vector) {
 
 为什么？回到 §1.2 的核心思想：嵌入模型是把文本映射到**它自己的**向量空间。同样是"猫"这个词，在 bge 模型里可能是 `[0.2, 0.8, -0.1, ...]`，在 OpenAI 模型里可能是 `[-1.3, 0.05, 0.4, ...]`——两套数字根本不在同一个坐标系里。拿 A 空间的坐标去和 B 空间的坐标算余弦相似度，算出来的不是相似度，是**噪音**。
 
-打个比方：入库向量是按**北京地图**标的经纬度，查询向量是按**上海地图**标的经纬度——数字都合法，但拿去互相比对，永远找不到正确位置。
+打个比方：入库向量是按**北京地图**标的经纬度，查询向量是按**上海地图**标的经纬度——数字都合法，但拿去互相比对，永远找不到正确位置。图上两条链路（绿色建库、红色查询）各自闭环，唯一的交汇点就是那个"✗ 相似度计算"——两个空间的坐标在这里相遇，产出的只有噪音：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph IN["入库链路（建库时）"]
-        DOC["文档分块"] --> MA["模型 A 嵌入<br/>bge-large-zh"] --> SA["向量空间 A<br/>库里存了 10 万条"]
-    end
-    subgraph QUERY["查询链路（运行时）"]
-        Q["用户问题"] --> MB["模型 B 嵌入<br/>text-embedding-3-small"] --> SB["向量空间 B<br/>只有查询这一条"]
-    end
-    SA -."✗ 两个空间永不相交<br/>相似度全是噪音".-> SB
-
-    style IN fill:#c8e6c9
-    style QUERY fill:#ffcdd2
+flowchart TB
+    DOC["文档分块"] --> MA["模型 A 嵌入<br/>bge-large-zh"]
+    MA --> SA["向量空间 A<br/>库里存了 10 万条"]
+    Q["用户问题"] --> MB["模型 B 嵌入<br/>text-embedding-3-small"]
+    MB --> SB["向量空间 B<br/>只有查询这一条"]
+    SA -."✗ 跨空间相似度<br/>全是噪音".-> SB
+    style DOC fill:#c8e6c9
+    style MA fill:#c8e6c9
+    style SA fill:#c8e6c9
+    style Q fill:#ffcdd2
+    style MB fill:#ffcdd2
+    style SB fill:#ffcdd2
 ```
 
 补充一个细节：混用两个模型时，如果两者**维度不同**（如 1024 维 vs 1536 维），向量库建表时列宽固定，写入阶段就会当场报错——这反而"因祸得福"；真正危险的是**维度恰好相同**的两个模型混用，一路静默到底。所以"没报错"不代表"没踩坑"。
