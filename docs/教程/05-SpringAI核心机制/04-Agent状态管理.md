@@ -12,28 +12,41 @@
 
 ### 1.1 无状态 Agent 的问题
 
+同一个会话的两轮对话，无状态与有状态 Agent 的命运。先看无状态——第二轮的「退款」成了谜：
+
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 无状态Agent["❌ 无状态 Agent"]
-        U1["用户：帮我查一下 ORD-001"] --> A1["Agent：查询中..."]
-        A1 --> R1["Agent：订单已发货"]
-        U2["用户：那帮我退款"] --> A2["Agent：请问哪个订单？"]
-        Note1["Agent 不知道「退款」<br/>指的是 ORD-001"]
-    end
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant A as Agent（无状态）
+    participant S as 状态存储
 
-    subgraph 有状态Agent["✅ 有状态 Agent"]
-        U3["用户：帮我查一下 ORD-001"] --> S1["状态：等待用户指令"]
-        S1 --> A3["Agent：查询中..."]
-        A3 --> S2["状态：已知订单 ORD-001<br/>上下文：已发货"]
-        U4["用户：那帮我退款"] --> S2
-        S2 --> A4["Agent：为 ORD-001 发起退款流程"]
-        Note2["Agent 知道「退款」<br/>指的是 ORD-001"]
-    end
-
-    style 无状态Agent fill:#ffcdd2
-    style 有状态Agent fill:#c8e6c9
+    U->>A: 帮我查一下 ORD-001
+    A->>S: （没有记忆可依）查询订单
+    A-->>U: 订单已发货
+    U->>A: 那帮我退款
+    Note over A: 不知道「退款」指的是 ORD-001
+    A-->>U: 请问哪个订单？❌
 ```
+
+再看有状态——上一轮的查询结果被写进了状态，第二轮直接续上：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant A as Agent（有状态）
+    participant S as 状态存储
+
+    U->>A: 帮我查一下 ORD-001
+    A->>S: 写入：已知订单 ORD-001（已发货）
+    A-->>U: 订单已发货
+    U->>A: 那帮我退款
+    A->>S: 读取：退款指的就是 ORD-001
+    A-->>U: 为 ORD-001 发起退款流程 ✅
+```
+
+两图对照即"状态"的全部价值：第一轮的产出（ORD-001、已发货）成为第二轮的输入——没有这个衔接，每一轮都是陌生人对话。
 
 ### 1.2 Agent 状态的三个层次
 
@@ -396,27 +409,23 @@ class TokenBudgetAdvisor implements CallAdvisor {
 
 ### 4.3 上下文压缩策略
 
-当对话过长时，直接丢弃旧消息会丢失重要信息。更智能的策略是**压缩摘要**：
+当对话过长时，直接丢弃旧消息会丢失重要信息。更智能的策略是**压缩摘要**——压缩动作在时间线上是这样发生的：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 压缩前["压缩前：20 条消息（5000 Token）"]
-        M1["消息 1-15"]
-        M2["消息 16-20"]
-    end
+sequenceDiagram
+    autonumber
+    participant W as 旧窗口（20 条 ≈ 5000 Token）
+    participant L as LLM（摘要器）
+    participant N as 新窗口（6 条 ≈ 1500 Token）
 
-    subgraph 压缩后["压缩后：6 条消息（1500 Token）"]
-        S1["摘要（由 LLM 生成）<br/>涵盖消息 1-15 的要点"]
-        M3["消息 16-20（原文保留）"]
-    end
-
-    M1 -->|"LLM 摘要"| S1
-    M2 -->|"原样保留"| M3
-
-    style 压缩前 fill:#fff9c4
-    style 压缩后 fill:#c8e6c9
+    Note over W: 触发压缩：窗口即将超限
+    W->>L: 消息 1-15 整体交出
+    L-->>N: 回填摘要（涵盖前 15 条的要点）
+    W->>N: 消息 16-20 原样保留
+    Note over W,N: 5000 Token → 1500 Token，语义主线不断
 ```
+
+读图要点：压缩的本质是**用一次 LLM 调用换窗口空间**——旧消息没有消失而是"降维"成摘要，近期消息原文保留（越近的上下文越不能失真）；代价是每次压缩多一次 LLM 调用 + 摘要可能丢细节（所以摘要只承接"背景"，证据类内容仍走 RAG 现查）。
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;

@@ -205,28 +205,37 @@ Spring AI 的 `Message` 及其子类（`UserMessage`/`SystemMessage`/`AssistantM
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph W["写入路径（Message -> Map -> 落库）"]
-        M1["Message 对象<br/>（内存态）"] --> M2["按 getMessageType() 分发"]
-        M2 --> M3["Map.of 三元组<br/>type / content / metadata"]
-        M3 --> M4["Jackson 序列化 Map<br/>（Map 是普通 POJO，安全）"]
-        M4 --> M5["写入 PG jsonb / Redis String"]
-    end
-
-    subgraph R["读回路径（库 -> Map -> Message）"]
-        B1["读出 JSON 字符串"] --> B2["反序列化为 List⟨Map⟩"]
-        B2 --> B3{"type 分发"}
-        B3 -->|"USER"| B4["UserMessage.builder()<br/>.text().metadata().build()"]
-        B3 -->|"SYSTEM"| B5["SystemMessage.builder()<br/>.text().metadata().build()"]
-        B3 -->|"ASSISTANT"| B6["AssistantMessage.builder()<br/>.content().properties().build()"]
-        B3 -->|"TOOL"| B7["按 ToolResponseMessage 重建<br/>（低频，简化处理）"]
-        B4 --> B8["List⟨Message⟩ 交回<br/>ChatMemoryRepository 契约"]
-        B5 --> B8
-        B6 --> B8
-        B7 --> B8
-    end
-
-    M5 -.->|"时间/进程隔离"| B1
+    M1["Message 对象<br/>（内存态）"] --> M2["按 getMessageType() 分发"]
+    M2 --> M3["Map.of 三元组<br/>type / content / metadata"]
+    M3 --> M4["Jackson 序列化 Map<br/>（Map 是普通 POJO，安全）"]
+    M4 --> M5["写入 PG jsonb / Redis String"]
+    M5 -.->|"时间/进程隔离"| B1["读出 JSON 字符串"]
+    B1 --> B2["反序列化为 List⟨Map⟩"]
+    B2 --> B3{"type 分发"}
+    B3 -->|"USER"| B4["UserMessage.builder()<br/>.text().metadata().build()"]
+    B3 -->|"SYSTEM"| B5["SystemMessage.builder()<br/>.text().metadata().build()"]
+    B3 -->|"ASSISTANT"| B6["AssistantMessage.builder()<br/>.content().properties().build()"]
+    B3 -->|"TOOL"| B7["按 ToolResponseMessage 重建<br/>（低频，简化处理）"]
+    B4 --> B8["List⟨Message⟩ 交回<br/>ChatMemoryRepository 契约"]
+    B5 --> B8
+    B6 --> B8
+    B7 --> B8
+    style M1 fill:#fff3e0
+    style M2 fill:#fff3e0
+    style M3 fill:#fff3e0
+    style M4 fill:#fff3e0
+    style M5 fill:#fff3e0
+    style B1 fill:#e3f2fd
+    style B2 fill:#e3f2fd
+    style B3 fill:#e3f2fd
+    style B4 fill:#e3f2fd
+    style B5 fill:#e3f2fd
+    style B6 fill:#e3f2fd
+    style B7 fill:#e3f2fd
+    style B8 fill:#e3f2fd
 ```
+
+读图要点：橙色是写入路径（Message → Map → 落库），蓝色是读回路径（库 → Map → 按 type 重建 Message）——中间的"Map 三元组"是两段唯一共享的格式，它普通到 Jackson 闭着眼都能序列化；`B3` 的 type 分发是读回侧唯一的"智能"所在，四个 builder 各自对应一种 Message 类型。
 
 **注意 builder 的一个实证差异**：`UserMessage$Builder` 与 `SystemMessage$Builder` 的元数据方法是 `metadata(Map)`，而 `AssistantMessage$Builder` 的同名能力叫 **`properties(Map)`**（javap 实证：`content`/`properties`/`toolCalls`/`media`/`build`）——重建代码里两类 builder 不能复制粘贴，这是最容易踩的静默坑（IDE 补全会帮你选错也不会报错，直到 `getMetadata()` 返回空）。
 
@@ -555,30 +564,20 @@ PG 全量真相解决"不丢、可查、可删"，但每轮对话都 `DELETE+INS
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph CALL["调用链（WebFlux）"]
-        REQ["用户请求<br/>conversationId"] --> ADV["MessageChatMemoryAdvisor<br/>before: 读记忆注入 prompt"]
-        ADV --> LLM["模型调用与响应"]
-        LLM --> SAVE["after: 窗口消息交回"]
-    end
-
-    subgraph STORE["两级存储"]
-        subgraph REDIS["热层：Redis（活跃窗口）"]
-            RCACHE["ReactiveStringRedisTemplate<br/>key = mem:{conversationId}<br/>value = 窗口 JSON，TTL 2h"]
-        end
-        subgraph PG["真相层：PostgreSQL（全量）"]
-            PTABLE["agent_chat_message<br/>全量行 + 审计列"]
-        end
-    end
-
-    ADV -->|"1 命中：直接返回窗口"| RCACHE
+    REQ["用户请求<br/>conversationId"] --> ADV["MessageChatMemoryAdvisor<br/>before: 读记忆注入 prompt"]
+    ADV --> LLM["模型调用与响应"]
+    LLM --> SAVE["after: 窗口消息交回"]
+    ADV -->|"1 命中：直接返回窗口"| RCACHE["热层 Redis（活跃窗口）<br/>ReactiveStringRedisTemplate<br/>key = mem:{conversationId}<br/>value = 窗口 JSON，TTL 2h"]
     RCACHE -->|"2 未命中（miss）"| PGBRIDGE["降级读：PG 按会话拉全量<br/>回填 Redis 再返回"]
-    PGBRIDGE --> PTABLE
+    PGBRIDGE --> PTABLE["真相层 PostgreSQL（全量）<br/>agent_chat_message<br/>全量行 + 审计列"]
     SAVE -->|"3 写穿透：窗口快照"| RCACHE
     SAVE -->|"4 同步真相（boundedElastic）"| PTABLE
-
-    style REDIS fill:#fff9c4
-    style PG fill:#e8f5e9
+    style RCACHE fill:#fff9c4
+    style PTABLE fill:#e8f5e9
+    style PGBRIDGE fill:#e3f2fd
 ```
+
+读图要点：灰色桥节点是两级之间的"降级通道"（步骤 2），黄色热层可随时丢弃重建、绿色真相层永远不丢——四个编号步骤就是本节全部读写语义；层级归属已写进节点名（热层/真相层），调用链（REQ→ADV→LLM→SAVE）在顶部一字排开。
 
 四步语义：读命中走 Redis（亚毫秒）；miss 则从 PG 拉全量回填热层再返回（冷启动/过期场景）；每轮结束把窗口快照写 Redis（下一轮读命中）；同时把窗口**写穿透**到 PG（真相不丢）。两级的关键纪律：**PG 是唯一真相，Redis 永远可以被丢弃重建**——所以热层可以放心设 TTL，过期即回源。
 

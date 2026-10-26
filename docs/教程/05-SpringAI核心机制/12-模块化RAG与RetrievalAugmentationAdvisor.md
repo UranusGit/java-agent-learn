@@ -38,40 +38,29 @@ Spring AI 官方参考文档将这套实现追溯到两篇论文：arXiv:2312.10
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    Q["用户输入<br/>Query：text + history + context"]
-    subgraph PR["Pre-Retrieval 检索前"]
-        direction TB
-        QT["QueryTransformer 变换链<br/>Rewrite / Compression / Translation"]
-        QE["QueryExpander 扩展器<br/>MultiQueryExpander"]
-    end
-    subgraph RET["Retrieval 检索"]
-        direction LR
-        R1["DocumentRetriever<br/>变体 1"]
-        R2["DocumentRetriever<br/>变体 2"]
-        R3["DocumentRetriever<br/>原始查询"]
-    end
-    subgraph PO["Post-Retrieval 检索后"]
-        DJ["DocumentJoiner 合并<br/>ConcatenationDocumentJoiner"]
-        DP["DocumentPostProcessor 后处理链"]
-    end
-    subgraph GEN["Generation 生成"]
-        QA["QueryAugmenter 增强<br/>ContextualQueryAugmenter"]
-        LM["ChatModel 生成答案"]
-    end
-    Q --> QT --> QE
-    QE -->|"并行"| R1
-    QE -->|"并行"| R2
-    QE -->|"并行"| R3
-    R1 --> DJ
+    Q["用户输入<br/>Query：text + history + context"] --> QT["检索前：QueryTransformer 变换链<br/>Rewrite / Compression / Translation"]
+    QT --> QE["检索前：QueryExpander 扩展器<br/>MultiQueryExpander"]
+    QE -->|"并行（扩展查询）"| R1["检索：DocumentRetriever<br/>变体 1"]
+    QE -->|"并行（扩展查询）"| R2["检索：DocumentRetriever<br/>变体 2"]
+    QE -->|"并行（原始查询）"| R3["检索：DocumentRetriever<br/>变体 3"]
+    R1 --> DJ["检索后：DocumentJoiner 合并<br/>ConcatenationDocumentJoiner"]
     R2 --> DJ
     R3 --> DJ
-    DJ --> DP --> QA --> LM
-
-    style PR fill:#e3f2fd
-    style RET fill:#fff3e0
-    style PO fill:#f3e5f5
-    style GEN fill:#e8f5e9
+    DJ --> DP["检索后：DocumentPostProcessor 后处理链"]
+    DP --> QA["生成：QueryAugmenter 增强<br/>ContextualQueryAugmenter"]
+    QA --> LM["生成：ChatModel 生成答案"]
+    style QT fill:#e3f2fd
+    style QE fill:#e3f2fd
+    style R1 fill:#fff3e0
+    style R2 fill:#fff3e0
+    style R3 fill:#fff3e0
+    style DJ fill:#f3e5f5
+    style DP fill:#f3e5f5
+    style QA fill:#e8f5e9
+    style LM fill:#e8f5e9
 ```
+
+读图要点：四色就是四个阶段——蓝（检索前：查询变成什么样）→ 橙（检索：三路并行召回）→ 紫（检索后：合并与后处理）→ 绿（生成：增强后交给模型）；菱形分叉点是模块化的核心红利——任何一路 Retriever 换实现，上下游零感知。
 
 六个子模块在 `spring-ai-rag` jar 中的真实坐标（均已 javap 实证）：
 
@@ -1091,30 +1080,24 @@ public class QaController {
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    subgraph SRC["E 读取 Extract"]
-        PDF["PagePdfDocumentReader<br/>PDF 技术手册"]
-        MD["MarkdownDocumentReader<br/>FAQ 与操作指南"]
-        TXT["TextReader<br/>纯文本知识条目"]
-        JSN["JsonReader<br/>结构化工单记录"]
-    end
-    subgraph TRA["T 转换 Transform"]
-        SP["TokenTextSplitter<br/>按 Token 预算分块"]
-        META["写入租户与来源元数据<br/>tenant / source / version"]
-    end
-    subgraph LOD["L 装载 Load"]
-        VS["vectorStore.add documents<br/>EmbeddingModel 批量向量化"]
-        PG[("PostgreSQL + pgvector")]
-    end
-    PDF --> SP
-    MD --> SP
-    TXT --> SP
-    JSN --> SP
-    SP --> META --> VS --> PG
-
-    style SRC fill:#e3f2fd
-    style TRA fill:#fff3e0
-    style LOD fill:#e8f5e9
+    PDF["E 读取：PagePdfDocumentReader<br/>PDF 技术手册"] --> SP["T 转换：TokenTextSplitter<br/>按 Token 预算分块"]
+    MD["E 读取：MarkdownDocumentReader<br/>FAQ 与操作指南"] --> SP
+    TXT["E 读取：TextReader<br/>纯文本知识条目"] --> SP
+    JSN["E 读取：JsonReader<br/>结构化工单记录"] --> SP
+    SP --> META["T 转换：写入租户与来源元数据<br/>tenant / source / version"]
+    META --> VS["L 装载：vectorStore.add documents<br/>EmbeddingModel 批量向量化"]
+    VS --> PG[("PostgreSQL + pgvector")]
+    style PDF fill:#e3f2fd
+    style MD fill:#e3f2fd
+    style TXT fill:#e3f2fd
+    style JSN fill:#e3f2fd
+    style SP fill:#fff3e0
+    style META fill:#fff3e0
+    style VS fill:#e8f5e9
+    style PG fill:#e8f5e9
 ```
+
+读图要点：蓝（E 读取，四种 Reader 对四种来源）、橙（T 转换，分块 + 元数据）、绿（L 装载，向量化入库）——ETL 三段式在 Spring AI 里就是"Reader 家族 → Splitter/元数据 → VectorStore"三组组件；分叉汇流的形状说明 Reader 可插拔、Transform 是唯一汇聚点。
 
 核心抽象（`org.springframework.ai.document`，实证签名）：
 

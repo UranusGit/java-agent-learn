@@ -14,32 +14,42 @@ Model Context Protocol（MCP）是 Anthropic 于 2024 年 11 月开源的一项*
 
 一句话概括 MCP 的价值：**像 USB-C 统一了接口一样，MCP 统一了 LLM 与外部工具/数据源的连接方式**。
 
+先看没有 MCP 的世界——每个 LLM 与每个工具之间都要单独适配：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph 没有MCP["❌ 没有 MCP 的世界"]
-        L1["LLM A（OpenAI）"] -->|"专有格式"| T1["工具 1"]
-        L1 -->|"专有格式"| T2["工具 2"]
-        L2["LLM B（Anthropic）"] -->|"另一套格式"| T1
-        L2 -->|"另一套格式"| T2
-        L3["LLM C（DeepSeek）"] -->|"又一套格式"| T1
-        L3 -->|"又一套格式"| T2
-        Note1["N 个 LLM × M 个工具 = N×M 个适配器"]
-    end
-
-    subgraph 有MCP["✅ 有 MCP 的世界"]
-        LL1["LLM A"] --> MCP["MCP 协议<br/>（统一标准）"]
-        LL2["LLM B"] --> MCP
-        LL3["LLM C"] --> MCP
-        MCP --> TT1["工具 1<br/>（MCP Server）"]
-        MCP --> TT2["工具 2<br/>（MCP Server）"]
-        MCP --> TT3["工具 3<br/>（MCP Server）"]
-        Note2["N + M 个适配器<br/>每个工具只实现一次"]
-    end
-
-    style 没有MCP fill:#ffcdd2
-    style 有MCP fill:#c8e6c9
+    L1["LLM A（OpenAI）"] -->|"专有格式"| T1["工具 1"]
+    L1 -->|"另一套专有格式"| T2["工具 2"]
+    L2["LLM B（Anthropic）"] -->|"又一套格式"| T1
+    L2 -->|"再一套"| T2
+    L3["LLM C（DeepSeek）"] -->|"第四套格式"| T1
+    L3 -->|"第五套"| T2
+    style L1 fill:#ffcdd2
+    style L2 fill:#ffcdd2
+    style L3 fill:#ffcdd2
 ```
+
+N 个 LLM × M 个工具 = **N×M 个适配器**——每接入一个新工具要改 N 处，每换一个 LLM 要改 M 处，组合爆炸。
+
+再看有 MCP 的世界——协议层把 N×M 压成 N+M：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    LL1["LLM A"] --> MCP["MCP 协议<br/>（统一标准）"]
+    LL2["LLM B"] --> MCP
+    LL3["LLM C"] --> MCP
+    MCP --> TT1["工具 1<br/>（MCP Server）"]
+    MCP --> TT2["工具 2<br/>（MCP Server）"]
+    MCP --> TT3["工具 3<br/>（MCP Server）"]
+    style MCP fill:#c8e6c9
+    style TT1 fill:#e8f5e9
+    style TT2 fill:#e8f5e9
+    style TT3 fill:#e8f5e9
+```
+
+每个 LLM 只实现一次 MCP Client、每个工具只实现一次 MCP Server——**N + M 个适配器**，新增任何一侧都不碰另一侧。这就是"AI 应用的 USB-C"这个比喻的数学含义。
 
 ### 1.1 MCP 解决的核心痛点
 
@@ -64,34 +74,22 @@ MCP 协议定义了三个核心角色，构成一个清晰的分层架构。
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph Host层["Host 层（宿主应用）"]
-        HOST["MCP Host<br/>例如：IDE、AI Agent 应用<br/>管理多个 MCP Client"]
-    end
-
-    subgraph Client层["Client 层（协议客户端）"]
-        C1["MCP Client A<br/>连接文件系统 Server"]
-        C2["MCP Client B<br/>连接数据库 Server"]
-        C3["MCP Client C<br/>连接 GitHub Server"]
-    end
-
-    subgraph Server层["Server 层（能力提供方）"]
-        S1["MCP Server: 文件系统<br/>暴露 read_file / write_file"]
-        S2["MCP Server: 数据库<br/>暴露 query / execute"]
-        S3["MCP Server: GitHub<br/>暴露 create_issue / merge_pr"]
-    end
-
-    HOST --> C1
-    HOST --> C2
-    HOST --> C3
-
-    C1 -->|"stdio / Streamable HTTP<br/>JSON-RPC 2.0"| S1
-    C2 -->|"stdio / Streamable HTTP<br/>JSON-RPC 2.0"| S2
-    C3 -->|"stdio / Streamable HTTP<br/>JSON-RPC 2.0"| S3
-
-    style Host层 fill:#e8f5e9
-    style Client层 fill:#e3f2fd
-    style Server层 fill:#fff9c4
+    HOST["Host 层（宿主应用）：MCP Host<br/>例如 IDE、AI Agent 应用——管理多个 MCP Client"] --> C1["Client 层：MCP Client A<br/>连接文件系统 Server"]
+    HOST --> C2["Client 层：MCP Client B<br/>连接数据库 Server"]
+    HOST --> C3["Client 层：MCP Client C<br/>连接 GitHub Server"]
+    C1 -->|"stdio / Streamable HTTP<br/>JSON-RPC 2.0"| S1["Server 层：文件系统<br/>暴露 read_file / write_file"]
+    C2 -->|"stdio / Streamable HTTP<br/>JSON-RPC 2.0"| S2["Server 层：数据库<br/>暴露 query / execute"]
+    C3 -->|"stdio / Streamable HTTP<br/>JSON-RPC 2.0"| S3["Server 层：GitHub<br/>暴露 create_issue / merge_pr"]
+    style HOST fill:#e8f5e9
+    style C1 fill:#e3f2fd
+    style C2 fill:#e3f2fd
+    style C3 fill:#e3f2fd
+    style S1 fill:#fff9c4
+    style S2 fill:#fff9c4
+    style S3 fill:#fff9c4
 ```
+
+读图要点：绿色 Host、蓝色 Client、黄色 Server——三层职责各管一件事：Host 管"集成多少能力"，Client 管"一条连接一个 Server"，Server 管"能力怎么暴露"。一个 Client 只配一个 Server，多能力 = 多 Client 并存。
 
 ### 2.1 三个角色的职责
 
@@ -655,28 +653,16 @@ spring:
 
 ### 6.1 本质区别
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 传统Tool["传统 Tool Calling（@Tool）"]
-        direction TB
-        TC1["工具定义在 Java 代码中"]
-        TC2["工具执行在同一个 JVM 内"]
-        TC3["工具与 Agent 紧耦合"]
-        TC4["换 Agent 框架 → 重写工具"]
-    end
+传统 Tool Calling 与 MCP 的本质区别，四个维度对照：
 
-    subgraph MCP["MCP 协议"]
-        direction TB
-        MC1["工具定义在独立进程"]
-        MC2["工具通过 JSON-RPC 调用"]
-        MC3["工具与 Agent 完全解耦"]
-        MC4["换 Agent 框架 → 工具零修改"]
-    end
+| 维度 | 传统 Tool Calling（@Tool） | MCP 协议 |
+|------|--------------------------|---------|
+| 工具定义在哪 | Java 代码中 | 独立进程 |
+| 怎么执行 | 同一个 JVM 内直接调用 | 通过 JSON-RPC 远程调用 |
+| 耦合度 | 工具与 Agent 紧耦合 | 工具与 Agent 完全解耦 |
+| 换 Agent 框架 | 工具要重写 | 工具零修改 |
 
-    style 传统Tool fill:#fff9c4
-    style MCP fill:#c8e6c9
-```
+一句话：`@Tool` 是"把工具焊在应用里"，MCP 是"把工具装在插座上"——解耦的代价是多一跳进程间通信，收益是工具资产跨框架复用。
 
 ### 6.2 详细对比
 
@@ -836,33 +822,15 @@ McpServerFeatures.SyncToolSpecification refundQueryTool() {
 | 2025-11-25 | 一周年修订版 | Tasks（experimental）/ 授权增强 / Extensions 机制 | ⚠️ 版本号已收录，新能力未实现 |
 | 2026-07-28 | 无状态化重构 | 无状态协议核心 + Tasks 转正 + Apps 列为扩展 | ❌ SDK 2.0.0 完全未涉及，架构观察项 |
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph V0618["2025-06-18：本文主体口径（SDK 2.0.0 全支持）"]
-        direction TB
-        B1["Streamable HTTP 单端点传输"]
-        B2["Mcp-Session-Id 会话管理"]
-        B3["OAuth 2.1 授权"]
-    end
-    subgraph V1125["2025-11-25 一周年版（版本号已收录 · 新能力未实现）"]
-        direction TB
-        A1["Tasks 异步任务原语（experimental）"]
-        A2["授权增强：client credentials 等"]
-        A3["Extensions 机制 + 官方扩展注册表"]
-    end
-    subgraph V0728["2026-07-28 无状态重构（SDK 2.0.0 未涉及）"]
-        direction TB
-        C1["无状态协议核心<br/>移除 initialize / 会话粘滞"]
-        C2["Tasks 转正"]
-        C3["MCP Apps 列为官方扩展"]
-    end
-    V0618 -->|"一年后修订"| V1125
-    V1125 -->|"八个月后重构"| V0728
-    style V0618 fill:#c8e6c9
-    style V1125 fill:#fff9c4
-    style V0728 fill:#e3f2fd
-```
+三个协议版本的关键变化与 SDK 支持状态（版本演进用表不用图——三版之间是增量修订关系，表格逐行对照最清楚）：
+
+| 版本 | 关键变化 | SDK 2.0.0 状态 |
+|------|---------|---------------|
+| **2025-06-18（本文主体口径）** | Streamable HTTP 单端点传输；Mcp-Session-Id 会话管理；OAuth 2.1 授权 | ✅ 全支持 |
+| **2025-11-25（一周年版）** | Tasks 异步任务原语（experimental）；授权增强（client credentials 等）；Extensions 机制 + 官方扩展注册表 | ⚠️ 版本号已收录，新能力未实现 |
+| **2026-07-28（无状态重构）** | 无状态协议核心（移除 initialize / 会话粘滞）；Tasks 转正；MCP Apps 列为官方扩展 | ❌ 未涉及 |
+
+读表要点：三版是"一年一修"的增量演进而非推倒重来——SDK 2.0.0 锁定在第一版的稳定子集上；生产系统按第一版口径开发即可，新版本能力等 SDK 跟进后再评估迁移。
 
 **① Tasks：把"发起调用"和"取回结果"拆开（experimental）**（[2025-11-25 发布文](https://blog.modelcontextprotocol.io/posts/2025-11-25-first-mcp-anniversary)、[该版 changelog](https://modelcontextprotocol.io/specification/2025-11-25/changelog)）。此前 `tools/call` 是一问一答：请求发出后就挂在原地等结果——§7.1 的超时/取消/进度三件套，全是在"请求必须活着"的前提下打补丁。2025-11-25 版把这件事升格为正式的**异步任务原语**（call-now-fetch-later，"先发起、稍后取"）：客户端发起调用后，服务端立刻返回一个任务句柄（taskId），工具执行转到服务端后台继续；客户端之后凭 taskId 单独查询状态、取回结果或取消——像外卖下单后拿到取餐号，不用站在柜台干等。慢工具（爬虫、批处理、长查询）从此有了协议级的正路（呼应 [教程 15-架构师进阶/14-长任务持久化与中断恢复] 的应用层长任务设计）。注意它在这个版本是 **experimental**（实验性——语义还可能调整，别当稳定契约依赖）。
 

@@ -178,39 +178,24 @@ record ChatClientResponse(ChatResponse chatResponse, Map<String, Object> context
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    START["ChatClient.prompt().user(...).call()"]
-
-    subgraph 前置阶段["前置阶段（按 Order 升序执行）"]
-        direction TB
-        A1_BEF["Advisor 1 前置<br/>Order=100（如：日志记录）"]
-        A2_BEF["Advisor 2 前置<br/>Order=200（如：记忆注入）"]
-        A3_BEF["Advisor 3 前置<br/>Order=300（如：RAG 检索）"]
-    end
-
-    LLM_CALL["LLM 调用<br/>（DeepSeek 推理）"]
-
-    subgraph 后置阶段["后置阶段（按 Order 降序执行）"]
-        direction TB
-        A3_AFT["Advisor 3 后置<br/>Order=300（如：结果处理）"]
-        A2_AFT["Advisor 2 后置<br/>Order=200（如：存储记忆）"]
-        A1_AFT["Advisor 1 后置<br/>Order=100（如：日志完成）"]
-    end
-
-    RESULT["返回最终结果"]
-
-    START --> A1_BEF
-    A1_BEF --> A2_BEF
-    A2_BEF --> A3_BEF
-    A3_BEF --> LLM_CALL
-    LLM_CALL --> A3_AFT
-    A3_AFT --> A2_AFT
-    A2_AFT --> A1_AFT
-    A1_AFT --> RESULT
-
-    style 前置阶段 fill:#e3f2fd
-    style 后置阶段 fill:#c8e6c9
+    START["ChatClient.prompt().user(...).call()"] --> A1_BEF["Advisor 1 前置<br/>Order=100（如：日志记录）"]
+    A1_BEF --> A2_BEF["Advisor 2 前置<br/>Order=200（如：记忆注入）"]
+    A2_BEF --> A3_BEF["Advisor 3 前置<br/>Order=300（如：RAG 检索）"]
+    A3_BEF --> LLM_CALL["LLM 调用<br/>（DeepSeek 推理）"]
+    LLM_CALL --> A3_AFT["Advisor 3 后置<br/>Order=300（如：结果处理）"]
+    A3_AFT --> A2_AFT["Advisor 2 后置<br/>Order=200（如：存储记忆）"]
+    A2_AFT --> A1_AFT["Advisor 1 后置<br/>Order=100（如：日志完成）"]
+    A1_AFT --> RESULT["返回最终结果"]
     style LLM_CALL fill:#fff9c4
+    style A1_BEF fill:#e3f2fd
+    style A2_BEF fill:#e3f2fd
+    style A3_BEF fill:#e3f2fd
+    style A3_AFT fill:#c8e6c9
+    style A2_AFT fill:#c8e6c9
+    style A1_AFT fill:#c8e6c9
 ```
+
+读图要点：蓝色是前置阶段（Order 升序执行），绿色是后置阶段（Order 降序执行）——一次调用像穿过洋葱：进时按 100→200→300 剥开，出时按 300→200→100 合上；LLM（黄色）永远在最里层。
 
 **关键规则**：
 - 前置阶段：Order **从小到大**依次执行（Order 小的先拦截请求）
@@ -926,28 +911,13 @@ sequenceDiagram
 
 ### 7.1 概念映射
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph SpringMVC["Spring MVC"]
-        F["Filter<br/>Servlet 容器级别<br/>拦截 HTTP 请求"]
-        I["Interceptor<br/>Spring MVC 级别<br/>拦截 Controller 调用"]
-        C["Controller<br/>业务逻辑"]
-    end
+| Spring MVC 世界 | Spring AI 世界 | 对应关系 |
+|----------------|----------------|---------|
+| Filter（Servlet 容器级别，拦截 HTTP 请求） | Advisor（外层，拦截 LLM 调用） | 最外层的横切入口 |
+| Interceptor（Spring MVC 级别，拦截 Controller 调用） | Advisor（内层，拦截 LLM 调用） | 业务层内侧的横切 |
+| Controller（业务逻辑） | LLM 调用 | 被环绕保护的"核心" |
 
-    subgraph SpringAI["Spring AI"]
-        A1["Advisor (外层)<br/>拦截 LLM 调用"]
-        A2["Advisor (内层)<br/>拦截 LLM 调用"]
-        LLM["LLM 调用<br/>（类比 Controller）"]
-    end
-
-    F -.->|"概念对应"| A1
-    I -.->|"概念对应"| A2
-    C -.->|"概念对应"| LLM
-
-    style SpringMVC fill:#e3f2fd
-    style SpringAI fill:#c8e6c9
-```
+一句话：Advisor 之于 LLM 调用，就是 Filter/Interceptor 之于 Controller——洋葱模型从 HTTP 层搬进了 AI 调用层（逐维差异见 §7.2 的详细对比表）。
 
 ### 7.2 详细对比
 

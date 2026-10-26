@@ -13,33 +13,34 @@
 
 基础篇（[教程 00-Agent基础与核心/05-RAG检索增强生成]）已经讲过「检索-增强-生成」的流程骨架；本文下沉到工程层——每一类 API 给出实证过的全量形态，每个企业样例给出可直接抄进项目的完整代码。向量检索系统有两条独立链路：**写入链路**（文档 → 切分 → 嵌入 → 入库）与**查询链路**（问题 → 嵌入 → 过滤检索 → 喂给 LLM）。两条链路的成本结构与故障模式完全不同，分别治理：
 
+写入链路（离线/准实时）——从数据源到向量库的六站：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph 写入链路["写入链路（离线/准实时）"]
-        W1["数据源<br/>（DB/文件/结构化记录)"] --> W2["构建 Document<br/>text + metadata"]
-        W2 --> W3["TokenTextSplitter 切分<br/>按 Token 预算"]
-        W3 --> W4["BatchingStrategy 分批<br/>TokenCountBatchingStrategy"]
-        W4 --> W5["EmbeddingModel.embed(List)<br/>批量嵌入"]
-        W5 --> W6["VectorStore.add<br/>pgvector 批量入库"]
-    end
-
-    subgraph 查询链路["查询链路（在线）"]
-        Q1["用户问题"] --> Q2["EmbeddingModel.embed(query)<br/>单条嵌入（在线成本点）"]
-        Q2 --> Q3["SearchRequest<br/>query/topK/threshold"]
-        Q3 --> Q4{"filterExpression<br/>租户过滤?"}
-        Q4 -->|"是"| Q5["Filter DSL 转 native 条件<br/>AND metadata->>'tenantId'"]
-        Q4 -->|"否"| Q6["全库检索"]
-        Q5 --> Q7["相似度检索<br/>ORDER BY distance LIMIT topK"]
-        Q6 --> Q7
-        Q7 --> Q8["Document.getScore()<br/>阈值截断后喂 LLM"]
-    end
-
-    写入链路 -.->|"vector(%d) 存储"| 查询链路
-
-    style 写入链路 fill:#e3f2fd
-    style 查询链路 fill:#fff3e0
+    W1["数据源<br/>（DB/文件/结构化记录)"] --> W2["构建 Document<br/>text + metadata"]
+    W2 --> W3["TokenTextSplitter 切分<br/>按 Token 预算"]
+    W3 --> W4["BatchingStrategy 分批<br/>TokenCountBatchingStrategy"]
+    W4 --> W5["EmbeddingModel.embed(List)<br/>批量嵌入"]
+    W5 --> W6["VectorStore.add<br/>pgvector 批量入库"]
 ```
+
+查询链路（在线）——一次检索从问题到候选：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    Q1["用户问题"] --> Q2["EmbeddingModel.embed(query)<br/>单条嵌入（在线成本点）"]
+    Q2 --> Q3["SearchRequest<br/>query/topK/threshold"]
+    Q3 --> Q4{"filterExpression<br/>租户过滤?"}
+    Q4 -->|"是"| Q5["Filter DSL 转 native 条件<br/>AND metadata->>'tenantId'"]
+    Q4 -->|"否"| Q6["全库检索"]
+    Q5 --> Q7["相似度检索<br/>ORDER BY distance LIMIT topK"]
+    Q6 --> Q7
+    Q7 --> Q8["Document.getScore()<br/>阈值截断后喂 LLM"]
+```
+
+两条链路在**向量存储**处衔接：写入链路的终点（`vector(%d)` 行）正是查询链路 Q7 扫描的数据——写一次、查万次，这就是"离线贵、在线省"的成本结构。
 
 两条链路的治理重点不同：写入链路是**吞吐问题**（批量嵌入分批、JDBC 批大小、幂等去重），失败恢复靠水位重跑；查询链路是**延迟与成本问题**（单条嵌入一次 RPC、库内检索一次 SQL、缓存命中可省掉前者）。把两条链路混在一个服务里同步治理，是检索系统早期最常见的设计错误——离线批量导入挤占在线检索资源。
 
@@ -481,24 +482,20 @@ public class LocalVectorStoreFactory {
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph 写法一["写法一：Builder 链式（类型安全）"]
-        B1["FilterExpressionBuilder<br/>b.eq / b.in / b.and"] --> B2["Filter.Expression AST<br/>(type, left, right)"]
-    end
-
-    subgraph 写法二["写法二：文本表达式（配置友好）"]
-        T1["字符串<br/>tenantId == 't-1' AND docType IN [...]"] --> T2["FilterExpressionTextParser<br/>ANTLR 解析"]
-        T2 --> B2
-    end
-
+    B1["写法一：Builder 链式（类型安全）<br/>FilterExpressionBuilder 的 b.eq / b.in / b.and"] --> B2["Filter.Expression AST<br/>(type, left, right)"]
+    T1["写法二：文本表达式（配置友好）<br/>tenantId == 't-1' AND docType IN [...]"] --> T2["FilterExpressionTextParser<br/>ANTLR 解析"]
+    T2 --> B2
     B2 --> C1{"目标 Store?"}
     C1 -->|"pgvector"| C2["PgVectorFilterExpressionConverter<br/>metadata->>'key' 条件"]
     C1 -->|"其他 store"| C3["各自 Converter<br/>（Redis/Milvus/...）"]
     C2 --> D1["WHERE ... AND 过滤条件<br/>ORDER BY distance LIMIT topK"]
     C3 --> D1
-
-    style 写法一 fill:#e3f2fd
-    style 写法二 fill:#fff3e0
+    style B1 fill:#e3f2fd
+    style T1 fill:#fff9c4
+    style B2 fill:#e8f5e9
 ```
+
+读图要点：两种写法（蓝=代码里用 Builder、黄=配置里写字符串）殊途同归到同一个 AST（绿）——AST 之后再按目标 Store 转成各自的 native 条件；"表达式怎么写"是入口差异，"翻译成什么 SQL"是 Converter 的责任，两层解耦。
 
 ```java
 import java.util.List;

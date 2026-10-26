@@ -36,33 +36,26 @@ Spring AI 官方参考文档的 Chat Client API 一章质量很高，但直接�
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph INPUT["官网参考文档样例（片段级）"]
-        S1["创建与装配<br/>autoconfigured Builder / 多模型"]
-        S2["Fluent API 响应<br/>content / chatResponse / entity"]
-        S3["默认值与模板<br/>defaultSystem / PromptTemplate"]
-        S4["流式与 Advisor<br/>stream / advisors / tools"]
-    end
-
-    subgraph GAPS["三个断层（企业环境的问题）"]
-        G1{"缺 import 与<br/>异常/Bean 治理？"}
-        G2{"缺观测/成本/<br/>租户/降级？"}
-        G3{"API 与本地 2.0.0<br/>签名漂移？"}
-    end
-
-    subgraph OUTPUT["企业级全量样例（本篇产出）"]
-        O1["完整可编译类<br/>+ Bean 治理 + 异常谱系"]
-        O2["Usage 成本归因<br/>+ Observation + metadata 审计"]
-        O3["javap 实证签名<br/>+ 差异清单 §14"]
-    end
-
-    S1 --> G1
-    S2 --> G2
-    S3 --> G2
-    S4 --> G3
-    G1 --> O1
-    G2 --> O2
-    G3 --> O3
+    S1["官网样例：创建与装配<br/>autoconfigured Builder / 多模型"] --> G1{"缺 import 与<br/>异常/Bean 治理？"}
+    S2["官网样例：Fluent API 响应<br/>content / chatResponse / entity"] --> G2{"缺观测/成本/<br/>租户/降级？"}
+    S3["官网样例：默认值与模板<br/>defaultSystem / PromptTemplate"] --> G2
+    S4["官网样例：流式与 Advisor<br/>stream / advisors / tools"] --> G3{"API 与本地 2.0.0<br/>签名漂移？"}
+    G1 --> O1["企业级改造：完整可编译类<br/>+ Bean 治理 + 异常谱系"]
+    G2 --> O2["企业级改造：Usage 成本归因<br/>+ Observation + metadata 审计"]
+    G3 --> O3["企业级改造：javap 实证签名<br/>+ 差异清单 §14"]
+    style S1 fill:#fff3e0
+    style S2 fill:#fff3e0
+    style S3 fill:#fff3e0
+    style S4 fill:#fff3e0
+    style G1 fill:#ffcdd2
+    style G2 fill:#ffcdd2
+    style G3 fill:#ffcdd2
+    style O1 fill:#c8e6c9
+    style O2 fill:#c8e6c9
+    style O3 fill:#c8e6c9
 ```
+
+读图要点：橙色是官网样例（片段级）、红色是企业在环境里撞上的断层、绿色是本篇给出的改造产出——每一章都沿"样例 → 断层 → 改造"三步走，图的分叉就是各章的分工。
 
 
 ## 2. ChatClient 的创建与装配

@@ -12,23 +12,36 @@
 
 LLM 生成回复需要时间——短则 2-3 秒，长则 30 秒以上。如果用传统的同步 HTTP 请求-响应模式，用户体验是这样的：
 
+先看同步模式——用户的 8 秒是这样度过的：
+
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 同步模式["同步模式——用户等待"]
-        U1["用户发送消息"] --> WAIT["⏳ 等待 8 秒...<br/>页面空白<br/>用户以为卡了"] --> R1["一次性收到全部回复"]
-    end
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant S as 服务器
 
-    subgraph 流式模式["流式模式——逐步显示"]
-        U2["用户发送消息"] --> T0["0.5秒：显示第一句话"]
-        T0 --> T1["1秒：显示第二句话"]
-        T1 --> T2["1.5秒：继续显示..."]
-        T2 --> T3["8秒：完整回复显示完毕"]
-    end
-
-    style 同步模式 fill:#ffcdd2
-    style 流式模式 fill:#c8e6c9
+    U->>S: 发送消息
+    Note over U: ⏳ 等待 8 秒——页面空白<br/>用户以为卡了
+    S-->>U: 一次性收到全部回复
 ```
+
+再看流式模式——同样的 8 秒，用户从第 0.5 秒就开始看到内容：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant S as 服务器
+
+    U->>S: 发送消息
+    S-->>U: 0.5 秒：显示第一句话
+    S-->>U: 1 秒：显示第二句话
+    S-->>U: 1.5 秒：继续显示……
+    Note over U: 全程有内容在动，感知"活着"
+    S-->>U: 8 秒：完整回复显示完毕
+```
+
+两图对照：总耗时一样，但**首字时间**差了 16 倍——体感差距几乎全来自"多久看到第一个字"，这就是 SSE 对 Agent 产品的意义。
 
 **核心区别**：流式响应让用户在 LLM 生成的**同时**就能看到部分结果，而不是等全部生成完才收到。这种"打字机效果"将感知等待时间从"总时长"降低到"首 Token 延迟"（通常 < 1 秒）。
 
@@ -85,28 +98,39 @@ data: [DONE]
 
 ### 2.3 SSE vs HTTP 轮询
 
+轮询在时间线上是这样空转的：
+
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 轮询["HTTP 轮询（笨办法）"]
-        C1["客户端"] -->|"请求"| S1["服务器"]
-        S1 -->|"无数据"| C1
-        C1 -->|"请求"| S1
-        S1 -->|"无数据"| C1
-        C1 -->|"请求"| S1
-        S1 -->|"有数据了！"| C1
-    end
+sequenceDiagram
+    autonumber
+    participant C as 客户端
+    participant S as 服务器
 
-    subgraph SSE["SSE（高效）"]
-        C2["客户端"] -->|"建立连接"| S2["服务器"]
-        S2 -.->|"保持连接"| C2
-        S2 -->|"有数据时推送"| C2
-        S2 -->|"有数据时推送"| C2
-    end
-
-    style 轮询 fill:#ffcdd2
-    style SSE fill:#c8e6c9
+    C->>S: 请求
+    S-->>C: 无数据
+    C->>S: 又请求
+    S-->>C: 还是无数据
+    C->>S: 再请求
+    S-->>C: 有数据了！
+    Note over C,S: 三次往返才拿到数据，前两次全白费
 ```
+
+SSE 把"问三次"变成"挂一次"：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 客户端
+    participant S as 服务器
+
+    C->>S: 建立连接（一次）
+    Note over C,S: 连接保持，谁也不挂
+    S-->>C: 有数据时推送
+    S-->>C: 有数据时推送
+    Note over C,S: 数据到达即推——零空转请求
+```
+
+两图对照：轮询的成本随"等待时长 × 询问频率"线性涨，SSE 的成本是**一条常驻连接**——数据到达的延迟也从"最长一个轮询间隔"变成"网络延迟本身"。
 
 SSE 只需建立一次连接，服务器有数据时主动推送，避免了轮询的无效请求。
 
@@ -386,30 +410,18 @@ eventSource.addEventListener("tool_status", (e) => showToolIndicator(JSON.parse(
 
 `Flux<T>` 是 Reactor 中的异步序列，代表 0 到 N 个元素的流。在 WebFlux 中，`Flux` 被直接映射为 SSE 流：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph Flux流["Flux 元素流"]
-        E1["元素1<br/>0.3s"] --> E2["元素2<br/>0.6s"] --> E3["元素3<br/>0.9s"] --> E4["元素4<br/>1.2s"] --> E5["元素5<br/>1.5s"] --> END["完成"]
-    end
+`Flux` 的每个元素到达时，WebFlux 就把它写成一个 SSE 帧——元素与帧一一对应：
 
-    subgraph HTTP响应["HTTP SSE 响应"]
-        H1["data: 元素1\n\n"]
-        H2["data: 元素2\n\n"]
-        H3["data: 元素3\n\n"]
-        H4["data: 元素4\n\n"]
-        H5["data: 元素5\n\n"]
-    end
+| 时刻 | Flux 元素到达 | 写出的 SSE 帧 |
+|------|--------------|--------------|
+| 0.3s | 元素 1 | `data: 元素1\n\n` |
+| 0.6s | 元素 2 | `data: 元素2\n\n` |
+| 0.9s | 元素 3 | `data: 元素3\n\n` |
+| 1.2s | 元素 4 | `data: 元素4\n\n` |
+| 1.5s | 元素 5 | `data: 元素5\n\n` |
+| — | 完成信号 | 连接正常关闭 |
 
-    E1 -.->|"映射"| H1
-    E2 -.->|"映射"| H2
-    E3 -.->|"映射"| H3
-    E4 -.->|"映射"| H4
-    E5 -.->|"映射"| H5
-
-    style Flux流 fill:#e3f2fd
-    style HTTP响应 fill:#fff9c4
-```
+关键读法：**帧不是等全部元素到齐才发的**——每行都是"到达即写"，这正是 §1.1 首字时间的来源；`\n\n` 双换行是 SSE 协议的帧分隔符。
 
 每个 Flux 元素在发出的瞬间，就被写入 HTTP 响应体——不需要等所有元素都就绪。
 
@@ -737,26 +749,29 @@ function ChatComponent() {
 
 设计三件套：**单调递增的事件 ID、按会话的事件环形缓冲、重连时的差量回放**。
 
+断线回放（Last-Event-ID 续传）的完整时序——从正常下发到断点续传或降级：
+
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    subgraph 断线前["正常下发（连接 1）"]
-        GEN["生成流<br/>(id=1..8 已发)"] --> BUF["会话缓冲区<br/>(环形，保留最近 N 条)"]
-        BUF --> C1["浏览器<br/>Last-Event-ID=5 时断线"]
-    end
+sequenceDiagram
+    autonumber
+    participant B as 浏览器（连接 1）
+    participant BUF as 会话缓冲区（环形，最近 N 条）
+    participant B2 as 浏览器（连接 2，重连）
 
-    subgraph 重连后["断点续传（连接 2）"]
-        C1 -->|"自动重连<br/>Header: Last-Event-ID: 5"| MATCH{"缓冲区能命中<br/>id>5 ?"}
-        MATCH -->|"命中"| REPLAY["回放 6,7,8（回放期不发增量）"]
-        MATCH -->|"缓冲被覆盖/无会话"| FALLBACK["无法续传：<br/>告知前端从当前进度继续"]
-        REPLAY --> LIVE["对齐进度后继续实时下发"]
-        FALLBACK --> LIVE
+    Note over B,BUF: 正常下发阶段
+    B->>BUF: 连接建立
+    BUF-->>B: id=1..8 依次下发
+    Note over B: 第 5 条后网络断开
+    B2->>BUF: 自动重连<br/>Header: Last-Event-ID: 5
+    alt 缓冲区能命中 id>5
+        BUF-->>B2: 回放 6、7、8（回放期不发增量）
+        Note over B2: 对齐进度后转入实时下发
+    else 缓冲被覆盖 / 无会话
+        BUF-->>B2: 无法续传——告知前端从当前进度继续
     end
-
-    style BUF fill:#fff9c4
-    style REPLAY fill:#c8e6c9
-    style FALLBACK fill:#ffcdd2
 ```
+
+读图要点：续传的全部魔法在两个位置——服务端留一个环形缓冲（丢得起旧事件），重连请求自带 `Last-Event-ID` 游标（浏览器 EventSource 自动带，服务端按游标找差集）；命中就补差、不命中就降级，两种结局都有明确出路。
 
 服务端实现要点（简化示例）：
 
@@ -829,32 +844,18 @@ return chatClient.prompt()
 
 ### 8.1 技术对比
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph SSE特性["SSE 的特性"]
-        S1["✅ 基于 HTTP<br/>无需额外协议"]
-        S2["✅ 服务器→客户端单向"]
-        S3["✅ 自动重连"]
-        S4["✅ 浏览器原生支持"]
-        S5["✅ 穿透代理/防火墙"]
-        S6["❌ 只支持 GET（原生 EventSource）"]
-        S7["❌ 单向（客户端不能通过同一连接发送）"]
-    end
+SSE 与 WebSocket 的特性逐项对照（✓/✗ 就是选型的得分表）：
 
-    subgraph WS特性["WebSocket 的特性"]
-        W1["✅ 双向通信"]
-        W2["✅ 全双工"]
-        W3["✅ 支持任意消息格式"]
-        W4["❌ 需要独立的 WS 协议"]
-        W5["❌ 需要手动处理重连"]
-        W6["❌ 可能被防火墙拦截"]
-        W7["❌ 实现更复杂"]
-    end
+| 特性 | SSE | WebSocket |
+|------|-----|-----------|
+| 协议底座 | ✅ 基于 HTTP，无需额外协议 | ❌ 需要独立的 WS 协议 |
+| 通信方向 | ❌ 服务器→客户端单向 | ✅ 双向全双工 |
+| 消息格式 | 文本流（`data:` 帧） | ✅ 支持任意消息格式 |
+| 断线重连 | ✅ 浏览器原生自动重连（带 Last-Event-ID） | ❌ 需要手动处理重连 |
+| 穿透代理/防火墙 | ✅ 就是普通 HTTP 响应 | ❌ 可能被拦截 |
+| 客户端→服务端 | ❌ 原生 EventSource 只支持 GET，不能复用连接发送 | ✅ 同一连接可发 |
 
-    style SSE特性 fill:#c8e6c9
-    style WS特性 fill:#fff9c4
-```
+一句话选型：**服务器单向推（LLM token 流、进度、通知）选 SSE**——HTTP 兼容与自动重连是免费送的；真正需要双向（协作白板、聊天室互发）才付 WebSocket 的复杂度。
 
 ### 8.2 详细对比表
 
@@ -1338,22 +1339,17 @@ Flux<ServerSentEvent<String>> downstreamB = shared
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     UP["上游生成流（一次 LLM 调用）"] --> Q{"下游需要断线回放 /<br/>跨实例广播 / 事件协议？"}
-    Q -->|"否——纯在线镜像（旁路观察、大屏）"| GW["share() 单订阅复制"]
-    Q -->|"是——会话语义刚需"| APP["Sinks.Many + 会话连接注册表"]
-
-    subgraph GWL["网关层 Fan-out（无状态）"]
-        GW --> D1["下游 A（onBackpressureDrop）"]
-        GW --> D2["下游 B（onBackpressureDrop）"]
-    end
-
-    subgraph APPL["应用层 Fan-out（有状态，教程 11-企业级架构主干/05-多页面流式响应与会话管理 §5.2）"]
-        APP --> BUF["Redis Stream 缓冲（断线回放）"]
-        APP --> E1["下游连接（事件 id 与协议）"]
-    end
-
-    style GWL fill:#e3f2fd
-    style APPL fill:#c8e6c9
+    Q -->|"否——纯在线镜像（旁路观察、大屏）"| GW["网关层 Fan-out（无状态）：<br/>share() 单订阅复制"]
+    GW --> D1["下游 A<br/>（onBackpressureDrop）"]
+    GW --> D2["下游 B<br/>（onBackpressureDrop）"]
+    Q -->|"是——会话语义刚需"| APP["应用层 Fan-out（有状态）：<br/>Sinks.Many + 会话连接注册表<br/>（教程 11-企业级架构主干/05-多页面流式响应与会话管理 §5.2）"]
+    APP --> BUF["Redis Stream 缓冲<br/>（断线回放）"]
+    APP --> E1["下游连接<br/>（事件 id 与协议）"]
+    style GW fill:#e3f2fd
+    style APP fill:#c8e6c9
 ```
+
+读图要点：分叉点只有一个问句——**要不要状态**。不要状态（看一眼实时画面）走蓝色网关层：`share()` 复制、慢下游丢帧、实例挂了就没了；要状态（断线补看、跨实例、事件协议）走绿色应用层：Sink 注册表 + 落地缓冲，代价是要管会话生命周期。
 
 选型口径一句话：**要历史的去应用层，只要实时的留网关层**。生产系统的会话主通道几乎总是落在应用层（断线恢复是刚需），网关层扇出留给"迟到无损失"的旁路流——两层不是互斥，而是同一份上游流在不同层级的两种服务形态。
 
