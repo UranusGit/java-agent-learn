@@ -16,31 +16,25 @@ Connect 是 Kafka 自带的**数据搬运框架**——把"连接外部系统"�
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph SOURCES["Source 连接器（外部 → Kafka）"]
-        DB[("业务库 MySQL/PG")]
-        S3[("对象存储")]
-    end
-    subgraph CONNECT["Connect 集群（独立于 Broker，也可单机 standalone）"]
-        W1["Worker 1"] 
-        W2["Worker 2"]
-        CONF["__connect-offsets / -status / -config<br/>（连接器状态与进度本身存 Kafka）"]
-        W1 -.-> CONF
-        W2 -.-> CONF
-    end
-    subgraph SINKS["Sink 连接器（Kafka → 外部）"]
-        ES[("Elasticsearch")]
-        JVM[("向量库 / 数仓")]
-    end
-    DB -->|"Debezium 任务"| W1
-    S3 -->|"S3 Source 任务"| W2
+    DB[("Source 侧：业务库 MySQL/PG")] -->|"Debezium 任务"| W1["Connect 集群：Worker 1<br/>（独立于 Broker，也可单机 standalone）"]
+    S3[("Source 侧：对象存储")] -->|"S3 Source 任务"| W2["Connect 集群：Worker 2"]
+    W1 -.-> CONF["Worker 间共享状态：<br/>__connect-offsets / -status / -config<br/>（连接器状态与进度本身存 Kafka）"]
+    W2 -.-> CONF
     W1 --> KAFKA[("Kafka Topic")]
-    KAFKA --> W2
-    W2 --> ES
     KAFKA --> W1
-    W1 --> JVM
-
-    style CONNECT fill:#e3f2fd
+    KAFKA --> W2
+    W1 --> JVM[("Sink 侧：向量库 / 数仓")]
+    W2 --> ES[("Sink 侧：Elasticsearch")]
+    style DB fill:#e8f5e9
+    style S3 fill:#e8f5e9
+    style W1 fill:#e3f2fd
+    style W2 fill:#e3f2fd
+    style CONF fill:#e3f2fd
+    style ES fill:#fff9c4
+    style JVM fill:#fff9c4
 ```
+
+读图要点：绿（Source 侧外部源）→ 蓝（Connect Worker 集群 + Kafka 承载的共享状态）→ 黄（Sink 侧外部终点）——Connect 的全部价值是"数据进出 Kafka"变成声明式连接器配置；Worker 间协调也存 Kafka 自己，连运维状态都自带容错。
 
 核心概念四件：**Connector**（声明"怎么连"，配置 JSON）定义作业；**Task**（作业的并行分片，source 按表/分区切、sink 按 topic 分区切）执行搬运；**Converter**（key/value 的字节格式，JSON/Avro/Protobuf）决定线格式；**SMT**（Single Message Transform，管道上的轻量变换，如重命名/过滤字段）。管理走 REST API（`PUT /connectors`），运行状态与位移持久化在 Kafka 内部主题——**Connect 自己也是事件驱动的**，Worker 挂了任务自动迁移（又是消费组逻辑的复用）。
 

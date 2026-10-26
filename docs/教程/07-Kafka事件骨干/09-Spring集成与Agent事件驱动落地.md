@@ -246,26 +246,20 @@ auditFlux.subscribe(rec ->
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph CP["控制面（呼应教程 05-SpringAI核心机制/10-MCP协议）"]
-        POL["策略/配额/租户配置"]
-        REG["工具与模型注册表（CDC 分发）"]
-    end
-    subgraph DP["数据面"]
-        GW["SSE 网关<br/>会话接入"]
-        ORCH["会话编排器<br/>（消费组 agent-workers）"]
-        LLM["LLM 网关"]
-        TOOL["工具服务<br/>HITL 审批挂起"]
-        PROJ["投影/审计管道"]
-        COST["成本计量（Streams 聚合）"]
-    end
-    subgraph BUS["Kafka 事件骨干"]
-        T1["agent.commands"]
-        T2["agent.session.events"]
-        T3["agent.llm.telemetry"]
-        T4["agent.tool.audit"]
-        T5["kb.change.events"]
-        T6["agent.session.snapshots (compact)"]
-    end
+    POL["控制面（呼应教程 05-SpringAI核心机制/10-MCP协议）：<br/>策略/配额/租户配置"]
+    REG["控制面：工具与模型注册表（CDC 分发）"]
+    GW["数据面：SSE 网关<br/>会话接入"]
+    ORCH["数据面：会话编排器<br/>（消费组 agent-workers）"]
+    LLM["数据面：LLM 网关"]
+    TOOL["数据面：工具服务<br/>HITL 审批挂起"]
+    PROJ["数据面：投影/审计管道"]
+    COST["数据面：成本计量（Streams 聚合）"]
+    T1["agent.commands"]
+    T2["agent.session.events"]
+    T3["agent.llm.telemetry"]
+    T4["agent.tool.audit"]
+    T5["kb.change.events"]
+    T6["agent.session.snapshots (compact)"]
     GW -->|"Outbox 同事务落库→CDC"| T1
     ORCH --> T2
     LLM --> T3
@@ -276,11 +270,19 @@ graph TB
     T3 --> COST
     T4 -->|"分层存储 长留存"| AUD[("审计归档 S3")]
     T5 --> VS["向量库同步 Worker"]
-    CP -.->|"配置变更事件"| DP
-
-    style BUS fill:#ffe0b2
-    style CP fill:#e1bee7
+    POL -.->|"配置变更事件"| GW
+    REG -.->|"配置变更事件"| ORCH
+    style T1 fill:#ffe0b2
+    style T2 fill:#ffe0b2
+    style T3 fill:#ffe0b2
+    style T4 fill:#ffe0b2
+    style T5 fill:#ffe0b2
+    style T6 fill:#ffe0b2
+    style POL fill:#e1bee7
+    style REG fill:#e1bee7
 ```
+
+读图要点：黄色六个主题是全部组件之间唯一的通信介质（事件骨干），紫色控制面经配置变更事件影响数据面（虚线），数据面七个组件两两不见面、只认主题——总装图的核心断言：**组件解耦到"只认识主题名"的程度，平台才具备独立扩缩与灰度能力**。
 
 一次任务的旅程（对照 [项目 13] 迭代结构）：
 

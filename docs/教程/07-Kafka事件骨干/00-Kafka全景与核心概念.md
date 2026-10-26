@@ -28,18 +28,18 @@
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph LOG["提交日志视角：每个分区 = 一条只追加的日志"]
-        W["写入端<br/>Producer 只追加写活跃段"] --> P0
-        P0["Partition 0: 0 1 2 3 4 5 6 7 ..."] --> R0["读取端<br/>Consumer 按位移拉取<br/>可回退重放"]
-    end
-    subgraph TABLE["数据库视角：压实后 = 每键最新值"]
-        C["cleanup.policy=compact"] --> T["sessionId-001 → 最新快照<br/>sessionId-002 → 最新快照"]
-    end
+    W["提交日志视角：写入端<br/>Producer 只追加写活跃段"] --> P0["Partition 0: 0 1 2 3 4 5 6 7 ..."]
+    P0 --> R0["提交日志视角：读取端<br/>Consumer 按位移拉取<br/>可回退重放"]
+    C["数据库视角：cleanup.policy=compact"] --> T["sessionId-001 → 最新快照<br/>sessionId-002 → 最新快照"]
     P0 -.->|"日志保留策略<br/>决定二者边界"| C
-
-    style LOG fill:#e3f2fd
-    style TABLE fill:#e8f5e9
+    style W fill:#e3f2fd
+    style P0 fill:#e3f2fd
+    style R0 fill:#e3f2fd
+    style C fill:#e8f5e9
+    style T fill:#e8f5e9
 ```
+
+读图要点：蓝色链是"提交日志"身份（完整事件序列、可回放），绿色链是"数据库表"身份（每键最新值）——同一条分区日志，压实策略决定它表现为哪一种；虚线边的"保留策略"就是两种形态的分界开关。
 
 这个双重身份对 Agent 架构极其重要：**事件溯源需要日志形态（完整事件序列），会话快照需要表形态（每会话最新状态）**——同一个 Kafka 集群用不同的 `cleanup.policy` 就能同时服务两种需求（详见 [教程 07-Kafka事件骨干/04-日志存储与高可用复制 §3]）。
 
@@ -78,37 +78,27 @@ graph TB
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph KRAFT["KRaft 元数据仲裁（3 控制器，无 ZooKeeper）"]
-        C1["Controller 1<br/>（Leader）"]
-        C2["Controller 2"]
-        C3["Controller 3"]
-        C1 <--> C2
-        C1 <--> C3
-        C2 <--> C3
-    end
-
-    subgraph BROKERS["Broker 集群（数据面）"]
-        B1["Broker 1"]
-        B2["Broker 2"]
-        B3["Broker 3"]
-    end
-
-    subgraph P0["Topic 分区副本分布（RF=3）"]
-        L0["P0-Leader @B1"]
-        F0a["P0-Follower @B2"]
-        F0b["P0-Follower @B3"]
-        L0 -.->|"ISR 同步"| F0a
-        L0 -.->|"ISR 同步"| F0b
-    end
-
-    KRAFT -->|"元数据日志<br/>__cluster_metadata"| BROKERS
-    B1 --> L0
-    B2 --> F0a
-    B3 --> F0b
-
-    style KRAFT fill:#ffe0b2
-    style P0 fill:#c8e6c9
+    C1["KRaft 控制器 1<br/>（Leader）"] <--> C2["KRaft 控制器 2"]
+    C1 <--> C3["KRaft 控制器 3"]
+    C2 <--> C3
+    KRAFT_OUT["KRaft 元数据仲裁（3 控制器，无 ZooKeeper）<br/>元数据日志：__cluster_metadata"]
+    KRAFT_OUT -.-> B1["Broker 1"]
+    KRAFT_OUT -.-> B2["Broker 2"]
+    KRAFT_OUT -.-> B3["Broker 3"]
+    B1 --> L0["P0-Leader @B1"]
+    B2 --> F0a["P0-Follower @B2"]
+    B3 --> F0b["P0-Follower @B3"]
+    L0 -.->|"ISR 同步"| F0a
+    L0 -.->|"ISR 同步"| F0b
+    style C1 fill:#ffe0b2
+    style C2 fill:#ffe0b2
+    style C3 fill:#ffe0b2
+    style L0 fill:#c8e6c9
+    style F0a fill:#c8e6c9
+    style F0b fill:#c8e6c9
 ```
+
+读图要点：橙色控制面（KRaft 三控制器互连仲裁）与绿色数据面（Topic 分区副本 RF=3 摊在三个 Broker 上）是两张网——控制面经元数据日志指挥 Broker，数据面靠 ISR 保持副本同步；一张图看懂"谁管元数据、谁扛数据"。
 
 - **Broker**：一台 Kafka 服务进程。分区是**分布式的最小单元**：每个分区有 1 个 Leader 副本（承担全部读写）+ N-1 个 Follower 副本（被动拉取同步）。
 - **ISR（In-Sync Replicas）**：与 Leader 保持同步的副本集合。`acks=all` 的含义是"消息进入 ISR 中所有副本才算成功"——这是 Kafka 可靠性语义的基石（[教程 07-Kafka事件骨干/03-投递语义与事务 §2]）。

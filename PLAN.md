@@ -39,7 +39,7 @@
 > - [x] 04-Reactor响应式实操（14 篇；6 处多子图违规改造——00 篇目地图去 subgraph 纯依赖路径+分组说明、01 篇 just/defer 拆两时序图对照、02 篇 test09 三段并一图带结局色、08 篇引擎室图与 03/06 篇同款单图化+subscribeOn/publishOn 双泳道拆两时序图、10 篇 Context 位置 A/B 拆两图带逆流虚线；其余 9 篇审计干净；四检全绿——结构 0/审计 0/parse 31 块全过/引用 0）
 > - [x] 05-SpringAI核心机制（17 篇 102 块；13 篇 27 个多子图违规全部改造——对比类拆两命运时序图（无状态 Agent/纯文本输出/同步流式/轮询 SSE/没有MCP），三层架构图去 subgraph 分色（MCP Host-Client-Server/网关化/多模态版图/RAG 流水线/ETL/读写链路/checkpoint 回填），机制对比表格化（MVC-Advisor 映射/SSE-vs-WS/传统Tool-vs-MCP/协议版本演进/文本vs原生 Schema/Flux-SSE 帧映射），流程类时序图化（Advisor 链执行流程补洋葱说明/压缩摘要/断线回放/评估飞轮/Server 角色图）；整改中误改装配类名已当场还原（ToolCallbackConverterAutoConfiguration）；四检全绿——结构 0/审计 0/parse 102 块全过/引用 0）
 > - [x] 06-RedisReactive技术（17 篇；4 处违规改造——00 篇阅读地图去 subgraph 纯依赖路径+层说明、07 篇 Cache-Aside 两路径改一次读写的时序图（含删而不更新的悬念）、08 篇独占/共享底座拆两图（独占加资源×2 汇聚）、11 篇实体链/索引链单图分色+三入口双链说明；四检全绿——结构 0/审计 0/parse 修复篇 10 块全过/引用 0）
-> - [ ] 07-Kafka事件骨干
+> - [x] 07-Kafka事件骨干（10 篇；15 处违规改造——两命运拆时序图（Outbox 反模式 vs 正解），机制对比表格化（调优层次模型/监控三层指标），其余 12 块去 subgraph 分色+层信息入节点名（日志与表双身份/KRaft 拓扑/生产者双线程/消费组/日志物理布局/分层存储/KStream-KTable/Streams 任务与状态/保障圈内外/Connect 全景/AZ 部署/总装蓝图）；踩坑沉淀：sequenceDiagram 消息文本里的半角分号是语句分隔符会 parse 炸（改箭头）、flowchart 节点 `:::class` 带空格非法（回退 style 行）；四检全绿——结构 0/审计 0/parse 31 块全过/引用 0）
 > - [ ] 08-SpringSecurity工程
 > - [ ] 09-SpringBoot-SDK开发
 > - [ ] 10-React前端与AgenticUI
