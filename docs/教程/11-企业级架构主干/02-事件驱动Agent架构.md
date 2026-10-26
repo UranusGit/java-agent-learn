@@ -138,23 +138,29 @@ public record LLMCallCompletedEvent(
 
 不存储当前状态，而是存储**所有状态变更事件**。当前状态通过回放事件得到。
 
+先看传统状态存储——UPDATE 覆盖，历史蒸发：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph TRADITIONAL["传统状态存储"]
-        T1["UPDATE tasks SET status='completed' WHERE id=123"]
-        T2["之前的状态丢失"]
-    end
-
-    subgraph ES["Event Sourcing"]
-        E1["APPEND events: TaskCreated → Started → LLMCalled → Completed"]
-        E2["当前状态 = 回放所有事件"]
-        E3["完整审计轨迹"]
-    end
-
-    style TRADITIONAL fill:#ffcdd2
-    style ES fill:#c8e6c9
+graph LR
+    T1["UPDATE tasks SET status='completed'<br/>WHERE id=123"] --> T2["之前的状态全部丢失"]
+    style T2 fill:#ffcdd2
 ```
+
+一条 UPDATE 把"怎么走到 completed"的全程抹掉——审计、回放、调试都失去了原料。
+
+再看 Event Sourcing——追加事件，状态靠回放：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    E1["APPEND events:<br/>TaskCreated → Started → LLMCalled → Completed"] --> E2["当前状态 = 回放所有事件"]
+    E1 --> E3["完整审计轨迹"]
+    style E2 fill:#c8e6c9
+    style E3 fill:#c8e6c9
+```
+
+两图对照就是事件溯源的核心思想：不存"当前值"、存"变更序列"——当前状态随时可重算，历史天然完整。
 
 ### 3.2 任务状态重建
 
@@ -591,26 +597,27 @@ public class TaskRecoveryService {
 
 ### 8.1 读写分离
 
+先看写模型（Command 侧）——只管接收命令、追加事件：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph WRITE["写模型（Command）"]
-        CMD["用户命令"] --> HANDLER["Command Handler"]
-        HANDLER --> ES["Event Store<br/>（追加写入）"]
-        ES --> PUBLISH["发布事件"]
-    end
-
-    subgraph READ["读模型（Query）"]
-        SUBSCRIBE["订阅事件"] --> PROJ["投影到读模型"]
-        PROJ --> DB["查询数据库<br/>（优化查询的结构）"]
-        DB --> QUERY["用户查询"]
-    end
-
-    WRITE -.->|"事件"| READ
-
-    style WRITE fill:#c8e6c9
-    style READ fill:#bbdefb
+graph LR
+    CMD["用户命令"] --> HANDLER["Command Handler"]
+    HANDLER --> ES["Event Store<br/>（追加写入）"]
+    ES --> PUBLISH["发布事件"]
 ```
+
+再看读模型（Query 侧）——只管订阅事件、维护查询友好的投影：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    SUBSCRIBE["订阅事件"] --> PROJ["投影到读模型"]
+    PROJ --> DB["查询数据库<br/>（优化查询的结构）"]
+    DB --> QUERY["用户查询"]
+```
+
+两侧的唯一交汇是那条"事件"虚线：写模型发布、读模型订阅——写侧为一致性优化（追加不可变事件），读侧为查询优化（任意投影结构），各干各的、事件缝合。
 
 ```java
 // 写模型：命令处理

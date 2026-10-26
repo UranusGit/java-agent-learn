@@ -18,34 +18,35 @@
 
 三层的关系是**嵌套**的：接口契约版本是最外层的硬壳，内容版本在壳内高速迭代，代码版本在底层滚动。外层壳一旦变化，所有已经按旧壳对接的消费者都会碎裂——所以它必须是最稳定、变更最昂贵的一层。
 
+三层版本各管一段。接口契约版本——最外层硬壳，本篇治理：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph shell["接口契约版本（本篇治理：最外层硬壳）"]
-        direction TB
-        A1["/v1/agents/{id}/chat"]
-        A2["X-API-Version: 1.x"]
-        A3["SSE 事件协议<br/>delta / done / error"]
-    end
-
-    subgraph content["内容版本（教程 11-企业级架构主干/10-灰度发布与版本管理 治理：壳内高速迭代）"]
-        direction TB
-        B1["Prompt v12 → v13 灰度"]
-        B2["模型 deepseek-v3.1<br/>snapshot 锁定"]
-    end
-
-    subgraph code["代码版本（教程 11-企业级架构主干/15-部署与运维 治理：底层滚动）"]
-        direction TB
-        C1["git tag / 镜像 tag"]
-        C2["蓝绿 / 滚动发布"]
-    end
-
-    shell --> content --> code
-
-    style shell fill:#ffcdd2
-    style content fill:#fff9c4
-    style code fill:#c8e6c9
+graph LR
+    A1["/v1/agents/{id}/chat"]
+    A2["X-API-Version: 1.x"]
+    A3["SSE 事件协议<br/>delta / done / error"]
 ```
+
+内容版本——壳内高速迭代，[教程 11-企业级架构主干/10-灰度发布与版本管理] 治理：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    B1["Prompt v12 → v13 灰度"]
+    B2["模型 deepseek-v3.1<br/>snapshot 锁定"]
+```
+
+代码版本——底层滚动，[教程 11-企业级架构主干/15-部署与运维] 治理：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    C1["git tag / 镜像 tag"]
+    C2["蓝绿 / 滚动发布"]
+```
+
+三张图合看：三层的变化频率从外到内递增——接口契约最稳定（ breaking 变更才升版本），内容天灰度（Prompt/模型随时换），代码持续部署；**分三层治理的原因就是变更节奏不同、审批流程不同**，混在一套流程里要么拖死迭代、要么放跑破坏性变更。
 
 **Agent 相比传统 REST 服务，接口契约多出一块独有的部分：流式事件协议。** 一个 `GET /v1/agents/{id}/chat` 的 SSE 端点，其真实契约不只是 URL 和参数，还包括 `event:` 名称序列（如 `message.delta`、`message.done`、`error`）、每个事件的 JSON 形状、以及事件的先后顺序约束。这部分契约在传统 OpenAPI 文档里最难表达（见 §5.3），也最容易在迭代中被无意识破坏——消费方通常按事件名做 `switch` 分发，你改名一个事件，他们的解析器就静默走进 default 分支。
 
@@ -96,24 +97,25 @@ graph TD
 | 缺点 | 两份部署、两份监控、公共逻辑要抽共享库 | 同进程内新旧 handler 相互可见，容易"顺手"耦合；发布原子性绑定 |
 | 适用 | 大版本跨越（v1→v2 契约破坏性变更）、v1 即将长尾退役 | 小版本共存（1.4 与 1.5）、内部平台 |
 
+先看路线 A——网关路由式，双版本独立部署：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph planA["路线 A：网关路由式"]
-        direction TB
-        G["统一网关"] -->|"path=/v1/**"| S1["agent-service v1<br/>独立部署单元"]
-        G -->|"path=/v2/**"| S2["agent-service v2<br/>独立部署单元"]
-    end
-
-    subgraph planB["路线 B：应用内路由式"]
-        direction TB
-        APP["agent-service 单实例"] --> H1["RouterFunction v1<br/>RequestPredicates.version"]
-        APP --> H2["RouterFunction v2<br/>RequestPredicates.version"]
-    end
-
-    style planA fill:#e3f2fd
-    style planB fill:#fff9c4
+    G["统一网关"] -->|"path=/v1/**"| S1["agent-service v1<br/>独立部署单元"]
+    G -->|"path=/v2/**"| S2["agent-service v2<br/>独立部署单元"]
 ```
+
+再看路线 B——应用内路由式，单实例内共存：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    APP["agent-service 单实例"] --> H1["RouterFunction v1<br/>RequestPredicates.version"]
+    APP --> H2["RouterFunction v2<br/>RequestPredicates.version"]
+```
+
+两图对照：路线 A 隔离彻底（旧版本独立进程，故障与发布互不影响）但资源翻倍；路线 B 省资源但两版共享进程（一个版本的 bug 可能拖垮另一版）。小团队过渡期选 B，正式产品化选 A。
 
 路线 A 的流量切分能力（按百分比渐进、按用户特征定向）直接复用 [教程 11-企业级架构主干/10-灰度发布与版本管理 §4] 的切分策略，只是切分对象从"Prompt 版本"换成"API 版本"。路线 B 的实现细节见 §3.4——Spring Framework 7.0 的版本谓词就是为它准备的。
 

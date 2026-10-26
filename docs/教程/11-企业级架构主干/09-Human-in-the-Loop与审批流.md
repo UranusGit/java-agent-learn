@@ -10,27 +10,21 @@
 
 LLM 足够聪明，但还不够**可靠**——它可能产生幻觉、误解上下文、或在边界条件下做出意外决策。对于不可逆或高风险的操作，Agent 不应拥有完全自主权。这在治理规范中也有明确对应：NIST AI RMF 把"人监督、人干预、人负责"（Govern/Map/Measure/Manage 四职能中的监督控制项）列为人机协作系统的核心要求（来源：[NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)），ISO/IEC 42001 的 AI 管理体系同样要求高风险决策保留人工批准记录（来源：[ISO/IEC 42001](https://www.iso.org/standard/81230.html)）。
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 风险分级["Agent 操作风险三级模型"]
-        L1["低风险（可逆）<br/>查询数据、发送通知<br/>→ 全自动"]
-        L2["中风险（半可逆）<br/>修改配置、发送邮件<br/>→ 事后审核"]
-        L3["高风险（不可逆）<br/>资金转账、数据删除<br/>→ 事前审批"]
-    end
+Agent 操作按风险分三级，各级的处理策略不同：
 
-    subgraph 事故案例["没有 HITL 的典型事故"]
-        A1["Agent 误解用户意图<br/>执行了错误的删除操作"]
-        A2["Agent 幻觉生成了<br/>错误的金额参数"]
-        A3["Agent 被注入攻击<br/>执行了恶意工具调用"]
-    end
+| 风险级 | 典型操作 | 处理策略 |
+|--------|---------|---------|
+| 低风险（可逆） | 查询数据、发送通知 | 全自动 |
+| 中风险（半可逆） | 修改配置、发送邮件 | 事后审核 |
+| 高风险（不可逆） | 资金转账、数据删除 | **事前审批** |
 
-    风险分级 --> HITL["HITL 的作用<br/>在高风险执行前<br/>增加人工确认关卡"]
+为什么高风险级必须有 HITL？看三类没有审批时真实发生过的事故：
 
-    style L3 fill:#ffcdd2
-    style 事故案例 fill:#fff9c4
-    style HITL fill:#c8e6c9
-```
+- Agent 误解用户意图，执行了错误的删除操作
+- Agent 幻觉生成了错误的金额参数
+- Agent 被注入攻击，执行了恶意工具调用
+
+三类事故的共同点：**执行前模型"确信自己是对的"，执行后损失已不可逆**。HITL 的作用就是在高风险执行前加一道人工确认关卡——把"不可逆"变成"人点头才发生"。
 
 ### 1.1 HITL 不是不信任 Agent
 
@@ -273,32 +267,30 @@ HITL 事前审批需要在**"工具意图已定、尚未执行"**的那条缝隙
 
 关键在于工具执行循环的位置（Spring AI 2.0.0 起 `internalToolExecutionEnabled` 开关已移除，工具执行循环改由 ChatClient **自动注册的 ToolCallingAdvisor** 承载）：这个 Advisor 在内部收到 LLM 的工具调用响应后，把工具调用交给 ToolCallingManager 执行、把工具结果回喂给 LLM、循环往复，直到 LLM 产出不含工具调用的最终内容，才把最终的 ChatResponse 继续沿 Advisor 链向外返回。对链上其他 Advisor 来说，**自己的洋葱仍然包在"模型+工具执行循环"这整个更大的洋葱外面**——等 Advisor 看到 response 时，危险工具早就执行完了：
 
+先看应用侧 Advisor 能看见的范围——它包住的是"整次调用"：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 应用侧["应用侧：Advisor 链的可见范围"]
-        CC["ChatClient"] --> ADV["CallAdvisor / StreamAdvisor 链<br/>adviseCall / adviseStream 包住整次调用"]
-    end
-
-    subgraph 模型内部["ToolCallingAdvisor 内部：普通 Advisor 看不到的层"]
-        CM["ChatModel 调用 LLM"]
-        LOOP{"内部工具执行循环<br/>自动注册的 ToolCallingAdvisor（2.0.0 默认）"}
-        TCM["ToolCallingManager"]
-        CB["ToolCallback.call()<br/>★ 唯一稳定的执行缝隙"]
-        CM --> LOOP
-        LOOP -->|"LLM 返回工具调用意图"| TCM
-        TCM --> CB
-        CB -->|"挂起说明或真实结果回喂"| LOOP
-        LOOP -->|"无更多工具调用"| DONE["最终 ChatResponse<br/>（工具调用早已消化完）"]
-    end
-
-    ADV -->|"chain.nextCall 进入模型"| CM
-    DONE -->|"此时才回到 Advisor<br/>拦到的只有结果"| ADV
-
-    style ADV fill:#e3f2fd
-    style CB fill:#c8e6c9
-    style DONE fill:#ffcdd2
+graph LR
+    CC["ChatClient"] --> ADV["CallAdvisor / StreamAdvisor 链<br/>adviseCall / adviseStream 包住整次调用"]
+    ADV -->|"chain.nextCall 进入模型"| CM["ChatModel 调用 LLM"]
+    CM -->|"……工具循环在内部跑完……"| BACK["最终 ChatResponse<br/>（工具调用早已消化完）"]
+    BACK -->|"此时才回到 Advisor<br/>拦到的只有结果"| ADV
 ```
+
+再看模型内部——普通 Advisor 看不见的那一层：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    CM2["ChatModel 调用 LLM"] --> LOOP{"内部工具执行循环<br/>自动注册的 ToolCallingAdvisor（2.0.0 默认）"}
+    LOOP -->|"LLM 返回工具调用意图"| TCM["ToolCallingManager"]
+    TCM --> CB["ToolCallback.call()<br/>★ 唯一稳定的执行缝隙"]
+    CB -->|"挂起说明或真实结果回喂"| LOOP
+    LOOP -->|"无更多工具调用"| DONE["最终 ChatResponse"]
+```
+
+两张图合看：Advisor 拦不住正确的时点，因为工具执行发生在"进入模型"与"回到 Advisor"之间的黑盒循环里——只有 `ToolCallback.call()` 这条缝每次工具执行都会经过，HITL 挂起钩子就该装在这里（这也解释了为什么 CLAUDE.md 把 HITL 正确定点在 ToolCallingManager 装饰器/ToolCallback 包装层，而不是 Advisor）。
 
 由此得出本章的核心结论：**"工具意图已定、尚未执行"的唯一稳定落点，是工具子系统内部——要么包装 `ToolCallback` 本身，要么装饰 `ToolCallingManager`**。Advisor 的职责边界是"请求与响应的横切增强"（改写提示词、注入记忆、记录观测），不是管控工具执行。
 

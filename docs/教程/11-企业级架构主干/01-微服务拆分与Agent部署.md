@@ -12,29 +12,26 @@
 
 在小型项目中，一个 Spring Boot 应用包含所有逻辑——ChatClient 配置、工具定义、RAG 检索、Embedding 计算、记忆存储——看起来简单直接。但当系统进入生产环境并开始增长后，以下问题会逐步浮现：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 单体瓶颈["单体 Agent 服务的瓶颈"]
-        B1["扩展不均匀<br/>LLM 调用密集但工具调用稀疏<br/>无法单独扩展某个组件"]
-        B2["部署耦合<br/>工具定义改一行代码<br/>整个 Agent 服务要重新部署"]
-        B3["故障爆炸半径大<br/>向量检索 OOM 导致<br/>整个 Agent 服务不可用"]
-        B4["技术栈冲突<br/>向量数据库驱动和 LLM SDK<br/>版本依赖互相冲突"]
-        B5["团队边界模糊<br/>AI 团队/工具团队/RAG 团队<br/>在同一个代码库中互相干扰"]
-    end
+单体 Agent 服务的五类瓶颈（清单即拆分论证的起点）：
 
-    subgraph 根因["根因：不同组件有不同的扩展模式和生命周期"]
-        R1["LLM 推理：CPU 等待型<br/>高并发、低 CPU"]
-        R2["向量检索：IO 密集型<br/>高内存、高磁盘 IO"]
-        R3["工具执行：计算密集型<br/>高 CPU、可长耗时"]
-        R4["Embedding：GPU/网络密集<br/>需要独立扩展"]
-    end
+| 瓶颈 | 一句话表现 |
+|------|-----------|
+| 扩展不均匀 | LLM 调用密集但工具调用稀疏，无法单独扩展某个组件 |
+| 部署耦合 | 工具定义改一行代码，整个 Agent 服务要重新部署 |
+| 故障爆炸半径大 | 向量检索 OOM 导致整个 Agent 服务不可用 |
+| 技术栈冲突 | 向量数据库驱动和 LLM SDK 版本依赖互相冲突 |
+| 团队边界模糊 | AI/工具/RAG 团队在同一个代码库中互相干扰 |
 
-    根因 --> 单体瓶颈
+为什么"必然如此"？根因是**不同组件有不同的扩展模式和生命周期**：
 
-    style 单体瓶颈 fill:#ffcdd2
-    style 根因 fill:#fff9c4
-```
+| 组件 | 资源特征 | 生命周期 |
+|------|---------|---------|
+| LLM 推理 | CPU 等待型：高并发、低 CPU | 随流量波动 |
+| 向量检索 | IO 密集型：高内存、高磁盘 IO | 随知识库规模演进 |
+| 工具执行 | 计算密集型：高 CPU、可长耗时 | 随工具集迭代 |
+| Embedding | GPU/网络密集 | 需要独立扩展 |
+
+资源画像四张脸、迭代节奏四个拍——塞进一个进程，扩缩容就只能"陪跑"：这就是拆微服务的全部论证。
 
 核心矛盾在于：**Agent 系统的不同组件有完全不同的资源需求、扩展模式和变更频率**。把它们放在一个进程中，就会被迫用"最大公约数"来扩展——哪个组件最吃资源，整个服务就按那个标准来配资源。
 
@@ -54,77 +51,48 @@ graph TB
 
 ### 2.1 全景架构图
 
+全景架构按三条流向拆开。先看请求主路径——客户端到核心服务再到能力服务：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 客户端["客户端层"]
-        WEB["Web 应用"]
-        MOB["移动端"]
-        API3["第三方 API"]
-    end
-
-    subgraph 网关["API Gateway 层"]
-        AGW["AI API Gateway<br/>路由/认证/限流/SSE代理"]
-    end
-
-    subgraph 核心服务["核心 Agent 服务"]
-        AS["Agent Service<br/>推理编排/记忆管理"]
-        ORC["Orchestrator Service<br/>多 Agent 编排"]
-    end
-
-    subgraph 模型服务["模型相关服务"]
-        LGW["LLM Gateway<br/>模型代理/凭据注入/Token 记录"]
-        EMB["Embedding Service<br/>向量化计算"]
-    end
-
-    subgraph 能力服务["Agent 能力服务"]
-        TS["Tool Service<br/>工具执行引擎"]
-        RS["RAG Service<br/>向量检索/重排序"]
-    end
-
-    subgraph 治理服务["治理服务"]
-        REG["Service Registry<br/>服务注册与发现"]
-        CFG["Config Server<br/>配置中心"]
-        MON["Monitor Service<br/>监控与告警"]
-    end
-
-    subgraph 基础设施["基础设施"]
-        DB[("PostgreSQL<br/>记忆/元数据")]
-        VDB[("Vector DB<br/>向量存储")]
-        MQ["Message Queue<br/>异步通信"]
-        CACHE["Redis<br/>会话缓存"]
-    end
-
-    WEB --> AGW
-    MOB --> AGW
-    API3 --> AGW
-
-    AGW --> AS
-    AGW --> ORC
-
-    AS --> LGW
-    AS --> TS
-    AS --> RS
+flowchart TB
+    WEB["Web 应用"] --> AGW["AI API Gateway<br/>路由/认证/限流/SSE代理"]
+    MOB["移动端"] --> AGW
+    API3["第三方 API"] --> AGW
+    AGW --> AS["Agent Service<br/>推理编排/记忆管理"]
+    AGW --> ORC["Orchestrator Service<br/>多 Agent 编排"]
     ORC --> AS
-
-    LGW --> DB
-    RS --> VDB
-    EMB --> VDB
-    AS --> CACHE
-    TS --> MQ
-
-    REG -.-> AS
-    REG -.-> TS
-    REG -.-> LGW
-    CFG -.-> AS
-    MON -.-> AS
-
-    style 网关 fill:#fff9c4
-    style 核心服务 fill:#e3f2fd
-    style 模型服务 fill:#f3e5f5
-    style 能力服务 fill:#c8e6c9
-    style 治理服务 fill:#fff3e0
+    AS --> LGW["LLM Gateway<br/>模型代理/凭据注入/Token 记录"]
+    AS --> TS["Tool Service<br/>工具执行引擎"]
+    AS --> RS["RAG Service<br/>向量检索/重排序"]
+    EMB["Embedding Service<br/>向量化计算"]
 ```
+
+再看数据落点——各服务把什么写进基础设施：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    LGW2["LLM Gateway"] --> DB[("PostgreSQL<br/>记忆/元数据")]
+    RS2["RAG Service"] --> VDB[("Vector DB<br/>向量存储")]
+    EMB2["Embedding Service"] --> VDB
+    AS2["Agent Service"] --> CACHE[("Redis<br/>会话缓存")]
+    TS2["Tool Service"] --> MQ["Message Queue<br/>异步通信"]
+```
+
+最后看治理旁路——三个治理组件对各服务的虚线支撑：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    REG["Service Registry<br/>服务注册与发现"] -.-> AS3["Agent Service"]
+    REG -.-> TS3["Tool Service"]
+    REG -.-> LGW3["LLM Gateway"]
+    CFG["Config Server<br/>配置中心"] -.-> AS3
+    MON["Monitor Service<br/>监控与告警"] -.-> AS3
+```
+
+三张图合看就是全景：请求主路径六服务各司其职（第一张），四类基础设施各接其主（第二张），治理三件套旁路支撑所有服务（第三张）——拆分的粒度就是"资源画像 + 迭代节奏"（§1.1 的根因表）。
 
 ### 2.2 各服务的职责定义
 
@@ -1025,54 +993,53 @@ management:
 
 ### 7.1 Kubernetes 部署拓扑
 
+K8s 部署拓扑按 Namespace 拆开看。先看 AI 平台 Namespace——各服务的副本规划：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph K8s["Kubernetes 集群"]
-        subgraph 前端["前端网关 Namespace"]
-            ING["Ingress Controller"]
-        end
-
-        subgraph AI["AI 平台 Namespace"]
-            AGW["AI Gateway<br/>replicas: 3"]
-            AS1["Agent Service<br/>replicas: 5"]
-            AS2["Agent Service<br/>Pod 自动扩展<br/>HPA: CPU > 70% 扩展"]
-            TS["Tool Service<br/>replicas: 4"]
-            LGW["LLM Gateway<br/>replicas: 3"]
-            RS["RAG Service<br/>replicas: 3"]
-            EMB["Embedding Service<br/>replicas: 2"]
-        end
-
-        subgraph 治理["治理 Namespace"]
-            NACOS["Nacos<br/>服务注册 + 配置中心"]
-            MONI["监控服务<br/>Prometheus + Grafana"]
-        end
-
-        subgraph 数据["数据层 Namespace"]
-            PG[("PostgreSQL")]
-            VDB[("Milvus")]
-            REDIS[("Redis")]
-            MQ["RabbitMQ"]
-        end
-    end
-
-    ING --> AGW
-    AGW --> AS1
-    AGW --> AS2
-    AS1 --> LGW
-    AS1 --> TS
-    AS1 --> RS
-    RS --> VDB
-    EMB --> VDB
-    AS1 --> REDIS
-    TS --> MQ
-    LGW --> PG
-
-    style 前端 fill:#fff9c4
-    style AI fill:#e3f2fd
-    style 治理 fill:#fff3e0
-    style 数据 fill:#c8e6c9
+    AGW["AI Gateway<br/>replicas: 3"]
+    AS1["Agent Service<br/>replicas: 5"]
+    AS2["Agent Service 扩展策略<br/>HPA: CPU > 70% 自动扩展"]
+    TS["Tool Service<br/>replicas: 4"]
+    LGW["LLM Gateway<br/>replicas: 3"]
+    RS["RAG Service<br/>replicas: 3"]
+    EMB["Embedding Service<br/>replicas: 2"]
 ```
+
+副本数对应 §1.1 的资源画像：调用最密的 Agent Service 给 5 副本 + HPA，Embedding 最轻给 2。
+
+再看请求链路怎么穿过这些 Namespace：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    ING["前端网关 Namespace：<br/>Ingress Controller"] --> AGW2["AI Gateway"]
+    AGW2 --> AS3["Agent Service"]
+    AS3 --> LGW3["LLM Gateway"]
+    AS3 --> TS3["Tool Service"]
+    AS3 --> RS3["RAG Service"]
+```
+
+最后看治理与数据层 Namespace——旁路支撑与落点：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    NACOS["治理 Namespace：Nacos<br/>服务注册 + 配置中心"]
+    MONI["治理 Namespace：监控服务<br/>Prometheus + Grafana"]
+    PG[("数据层：PostgreSQL")]
+    VDB[("数据层：Milvus")]
+    REDIS[("数据层：Redis")]
+    MQ["数据层：RabbitMQ"]
+    RS4["RAG Service"] --> VDB
+    EMB2b["Embedding Service"] --> VDB
+    AS4["Agent Service"] --> REDIS
+    TS4["Tool Service"] --> MQ
+    LGW4["LLM Gateway"] --> PG
+```
+
+三张图合看：Namespace 是 K8s 上的"管控分离"——AI 平台独占扩缩自由（第一张），请求链路按依赖穿行（第二张），治理与数据各归其位（第三张）。
 
 ### 7.2 水平自动扩展（HPA）策略
 
