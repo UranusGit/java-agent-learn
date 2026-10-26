@@ -13,38 +13,41 @@ Agent 能力：TimeTool（时间 + 班次两个方法）+ RAG 知识库（09 关
 
 ## 12.2 完整架构（本系列成果全景）
 
+先看请求与 Agent 链路——WebFlux 进来、ChatClient 挂工具与 RAG：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 接入层["接入层（Data Plane）"]
-        HTTP["WebFlux<br/>/chat /observe/stream /events"]
-    end
-    subgraph Agent层["Agent 运行时"]
-        CC["ChatClient<br/>TimeTool + RAG Advisor"]
-        T0["TimeTool.getCurrentTime"]
-        T1["TimeTool.getCurrentShift"]
-        CC --> T0 & T1
-    end
-    subgraph 观测管线["Observation 管线（本系列）"]
-        R["ObservationRegistry"]
-        R --> H1["TextPublisher"]
-        R --> H2["AgentEventCollector<br/>→ SSE 前端时间线"]
-        R --> H3["TokenCostHandler<br/>→ MeterRegistry/actuator指标"]
-        R --> H4["TracingHandler<br/>→ traceId/Zipkin"]
-        R --> F["ToolAuditFilter<br/>审计标记/脱敏位"]
-        R --> CV["ShiftChatModelConvention<br/>shift 标签"]
-    end
-    subgraph 治理层["治理层（Control Plane 方向）"]
-        G["指标治理<br/>/actuator/metrics<br/>(生产再接Prometheus)"]
-        Z["Zipkin<br/>链路检索"]
-        A["审计归档<br/>(traceId+事件落存储)"]
-    end
-    HTTP --> CC
-    H2 --> FE["React 大屏<br/>EventSource"]
-    H3 --> G
-    H4 --> Z
-    H2 --> A
+flowchart TB
+    HTTP["接入层：WebFlux<br/>/chat /observe/stream /events"] --> CC["Agent 运行时：ChatClient<br/>TimeTool + RAG Advisor"]
+    CC --> T0["TimeTool.getCurrentTime"]
+    CC --> T1["TimeTool.getCurrentShift"]
 ```
+
+再看观测管线——本系列的全部成果挂在 Registry 上：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    R["ObservationRegistry"] --> H1["TextPublisher"]
+    R --> H2["AgentEventCollector<br/>→ SSE 前端时间线"]
+    R --> H3["TokenCostHandler<br/>→ MeterRegistry/actuator 指标"]
+    R --> H4["TracingHandler<br/>→ traceId/Zipkin"]
+    R --> F["ToolAuditFilter<br/>审计标记/脱敏位"]
+    R --> CV["ShiftChatModelConvention<br/>shift 标签"]
+```
+
+最后看治理去向——三类数据各归各的出口：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    H3b["TokenCostHandler"] --> G["指标治理<br/>/actuator/metrics（生产再接 Prometheus）"]
+    H4b["TracingHandler"] --> Z["Zipkin<br/>链路检索"]
+    H2b["AgentEventCollector"] --> A["审计归档<br/>(traceId+事件落存储)"]
+    A --> FE["React 大屏<br/>EventSource"]
+```
+
+三张图合看就是本系列的成果全景：请求链路（第一张）上长出观测管线（第二张的六个挂件），管线产出的三类数据各流向指标/链路/审计出口（第三张）——闭环的"闭"就闭在每一类观测数据都有消费出口。
 
 管控分离视角：左侧接入/Agent 属 Data Plane（高频执行），底部治理属 Control Plane（低频决策：采样率、脱敏规则、SLO 阈值、成本预算）——观测管线正是两者之间天然的"数据面"，这也是为什么它值得从最小 demo 就按对的架构搭（呼应 [教程 11-企业级架构主干/00-管控分离架构]）。
 

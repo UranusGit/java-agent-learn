@@ -11,28 +11,27 @@
 
 管控分离（Control/Data Plane 分离）下的典型 Agent 平台：
 
+先看请求主路径——traceId 从网关一路向数据面传递：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TD
-    subgraph 边缘
-        GW["API 网关<br/>（trace 起点/终点）"]
-    end
-    subgraph 控制面 Control Plane
-        ORCH["编排服务<br/>（会话/流程）"]
-        POL["策略服务<br/>（限流/配额/灰度）"]
-    end
-    subgraph 数据面 Data Plane
-        LLG["LLM 网关<br/>（多模型路由）"]
-        AG["Agent 执行服务<br/>（ChatClient/工具）"]
-        TOOL["工具服务<br/>（TimeTool 后端类）"]
-        RET["检索服务<br/>（VectorStore）"]
-    end
-    GW --> ORCH --> AG
-    ORCH --> POL
-    AG --> LLG
-    AG --> TOOL
-    AG --> RET
+    GW["API 网关<br/>（trace 起点/终点）"] --> ORCH["编排服务<br/>（会话/流程，控制面）"]
+    ORCH --> AG["Agent 执行服务<br/>（ChatClient/工具，数据面）"]
+    AG --> LLG["LLM 网关<br/>（多模型路由）"]
+    AG --> TOOL["工具服务<br/>（TimeTool 后端类）"]
+    AG --> RET["检索服务<br/>（VectorStore）"]
 ```
+
+再看控制面旁路——策略服务的调用不混在主链里：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    ORCH2["编排服务"] -.->|"限流/配额/灰度检查"| POL["策略服务<br/>（控制面）"]
+```
+
+两张图合看：管控分离拓扑里 traceId 的传递路径与调用路径完全重合——网关是起点、每跳一跳延续同一个 traceId，策略旁路的调用也带着同一个 traceId（否则旁路慢就查不到）；这张图就是 §7.2 逐跳埋点要复刻的蓝图。
 
 同一请求的 span 树（traceId 全程一个）：
 

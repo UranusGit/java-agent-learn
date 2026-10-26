@@ -126,30 +126,32 @@ sequenceDiagram
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
-    subgraph ENV["启动期：EnvironmentPostProcessor"]
-        E1["LogCorrelationEnvironmentPostProcessor<br/>（spring.factories 注册）"]
-        E2["看到 tracing 在 classpath<br/>写入 logging.expect-correlation-id=true<br/>来源=management.tracing.export.enabled(默认 true)<br/>→ 允许默认关联段生效"]
-    end
-    subgraph BRAVE["Bean 装配：Brave 后端"]
-        B1["BraveAutoConfiguration<br/>@ConditionalOnClass({brave.Tracer, BraveTracer})"]
-        B2["Tracing.newBuilder()<br/>.traceId128Bit(true)<br/>→ traceId 32 位 hex"]
-        B3["BraveTracer（桥接成 micrometer Tracer）"]
-    end
-    subgraph OBS["Observation 侧"]
-        O1["MicrometerTracingAutoConfiguration"]
-        O2["DefaultTracingObservationHandler<br/>+ PropagatingSender/Receiver"]
-        O3["Observation start/stop<br/>→ span start/end + MDC 写入"]
-    end
-    subgraph LOG["日志侧：Logback 默认 pattern"]
-        L1["LogbackLoggingSystem<br/>getDefaultLogCorrelationPattern() = %correlationId"]
-        L2["CorrelationIdFormatter.DEFAULT<br/>= traceId(32),spanId(16)<br/>渲染为 [traceId-spanId]"]
-    end
-    E1 --> E2
-    B1 --> B2 --> B3 --> O2
-    O1 --> O2 --> O3
-    O3 -->|"当前 span 写入 MDC"| L1 --> L2
+    E1["启动期：LogCorrelationEnvironmentPostProcessor<br/>（spring.factories 注册）"] --> E2["看到 tracing 在 classpath<br/>写入 logging.expect-correlation-id=true<br/>来源=management.tracing.export.enabled（默认 true）<br/>→ 允许默认关联段生效"]
     E2 -.->|"告诉日志系统：可以期待关联号"| L1
 ```
+
+再看 Bean 装配线——Brave 后端怎么被桥接进 Observation：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    B1["BraveAutoConfiguration<br/>@ConditionalOnClass({brave.Tracer, BraveTracer})"] --> B2["Tracing.newBuilder()<br/>.traceId128Bit(true)<br/>→ traceId 32 位 hex"]
+    B2 --> B3["BraveTracer（桥接成 micrometer Tracer）"]
+    B3 --> O2["DefaultTracingObservationHandler<br/>+ PropagatingSender/Receiver"]
+    O1["MicrometerTracingAutoConfiguration"] --> O2
+    O2 --> O3["Observation start/stop<br/>→ span start/end + MDC 写入"]
+```
+
+最后看日志渲染线——MDC 里的 span 怎么变成日志里的方括号：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    O3b["Observation 写 MDC<br/>（上一条的终点）"] -->|"当前 span 写入"| L1["LogbackLoggingSystem<br/>getDefaultLogCorrelationPattern() = %correlationId"]
+    L1 --> L2["CorrelationIdFormatter.DEFAULT<br/>= traceId(32),spanId(16)<br/>渲染为 [traceId-spanId]"]
+```
+
+三张图合看就是"零代码长出 traceId"的完整装配链：启动期探 classpath 打开日志的关联段开关（第一张），Bean 期把 Brave 桥接成 micrometer Tracer 并挂上 Observation Handler（第二张），运行期每个 Observation 的起止写 MDC、Logback 按 %correlationId 渲染成方括号（第三张）——每一环都是自动装配，所以你一行代码没写。
 
 四段各自的职责：
 

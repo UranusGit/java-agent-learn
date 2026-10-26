@@ -13,33 +13,34 @@
 
 Spring AI 与 Observation 的结合是清晰的三层——**埋点层（框架代码里的 Observation 调用）→ 装配层（Boot 自动装配把 Registry/Handler/Convention 连起来）→ 消费层（你写的 Handler/指标/trace/前端）**：
 
+先看埋点层——七个埋点全部长在 Spring AI 内部（不可改）：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 埋点层["埋点层（Spring AI 内部，不可改）"]
-        CC["ChatClient<br/>spring-ai-client-chat"]
-        CM["ChatModel<br/>spring-ai-model"]
-        AD["Advisor<br/>spring-ai-client-chat"]
-        TC["ToolCalling<br/>spring-ai-model"]
-        EM["Embedding<br/>spring-ai-model"]
-        IM["ImageModel<br/>spring-ai-model"]
-        VS["VectorStore<br/>spring-ai-vector-store"]
-    end
-    subgraph 装配层["装配层（Boot 自动装配）"]
-        REG["ObservationRegistry<br/>(Actuator 提供)"]
-        AUTO["6 个 AutoConfiguration<br/>注册内置 Handler/Convention"]
-    end
-    subgraph 消费层["消费层（你写的）"]
-        H["自定义 Handler"]
-        CV["自定义 Convention"]
-        F["自定义 Filter/Predicate"]
-        M["MeterRegistry 指标"]
-        T["Tracer 链路"]
-    end
-    CC & CM & AD & TC & EM & IM & VS --> REG
-    AUTO --> REG
-    REG --> H & CV & F & M & T
+flowchart TB
+    CC["ChatClient<br/>spring-ai-client-chat"] --> REG["ObservationRegistry"]
+    CM["ChatModel<br/>spring-ai-model"] --> REG
+    AD["Advisor<br/>spring-ai-client-chat"] --> REG
+    TC["ToolCalling<br/>spring-ai-model"] --> REG
+    EM["Embedding<br/>spring-ai-model"] --> REG
+    IM["ImageModel<br/>spring-ai-model"] --> REG
+    VS["VectorStore<br/>spring-ai-vector-store"] --> REG
+    AUTO["装配层：6 个 AutoConfiguration<br/>（Boot 自动装配，注册内置 Handler/Convention）"] --> REG
 ```
+
+再看消费层——你能写的五个扩展点：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    REG2["ObservationRegistry"] --> H["自定义 Handler"]
+    REG2 --> CV["自定义 Convention"]
+    REG2 --> F["自定义 Filter/Predicate"]
+    REG2 --> M["MeterRegistry 指标"]
+    REG2 --> T["Tracer 链路"]
+```
+
+两张图合看就是整合全景的三层结构：埋点层在框架内部只管发事件（第一张，含装配层的六个自动装配），消费层全部开放给你（第二张）——"框架埋点不可改、消费出口全开放"就是这套体系的分工边界。
 
 **核心契约**：埋点层只依赖 `ObservationRegistry` 一个接口——所以消费层加多少种消费者，框架代码零感知（00 关"收音机"比喻的架构保障）。
 
@@ -262,14 +263,15 @@ management:
 ```
 
 > **这些开关和 11.6.6 的 `ObservationContextHandler` 是什么关系？——常见误解是"不开开关 Handler 就读不到内容"，实证（字节码）恰恰相反**：
->
-> ```mermaid
-> flowchart LR
->     A["框架执行路径<br/>（无条件）"] -->|"参数/结果/响应写进<br/>Context 对象"| B["Observation.Context<br/>内存对象"]
->     B -->|"自定义 Handler 直接读字段<br/>（不需要任何开关）"| C["ObservationContextHandler<br/>（11.6.6）"]
->     B -->|"开关条件注册的 Filter/Handler<br/>把内容追加为高基数 KeyValues"| D["span 属性导出<br/>Jaeger/OTel/框架日志"]
-> ```
->
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    A["框架执行路径<br/>（无条件）"] -->|"参数/结果/响应写进<br/>Context 对象"| B["Observation.Context<br/>内存对象"]
+    B -->|"自定义 Handler 直接读字段<br/>（不需要任何开关）"| C["ObservationContextHandler<br/>（11.6.6）"]
+    B -->|"开关条件注册的 Filter/Handler<br/>把内容追加为高基数 KeyValues"| D["span 属性导出<br/>Jaeger/OTel/框架日志"]
+```
+
 > 三层实证结论（`DefaultToolCallingManager` / `ToolCallingAutoConfiguration` / `ChatObservationAutoConfiguration` 字节码核对）：
 >
 > 1. **内容进 Context 对象是无条件的**：`DefaultToolCallingManager` 无分支地 `toolCallArguments(...)` + `setToolCallResult(...)`——所以自研 Handler **不开任何开关**也能 `getToolCallArguments()/getToolCallResult()` 打出参数与结果；
