@@ -44,25 +44,22 @@ webClient.get()...bodyToFlux(String.class);   // 数据来自 I/O
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 命令式世界["命令式世界（你的代码）"]
-        P1["后台任务线程"]
-        P2["第三方回调"]
-        P3["LLM 消费循环"]
-    end
-    S["Sinks.Many⟨T⟩<br/>emitNext(t)"]
-    subgraph 响应式世界["响应式世界（订阅者）"]
-        F1["SSE 页面 A"]
-        F2["SSE 页面 B"]
-        F3["日志管道"]
-    end
-    P1 -- "emitNext(t)" --> S
-    P2 -- "emitNext(t)" --> S
-    P3 -- "emitNext(t)" --> S
-    S -- "asFlux()" --> F1
-    S -- "asFlux()" --> F2
-    S -- "asFlux()" --> F3
+flowchart LR
+    P1["后台任务线程"] -->|"emitNext(t)"| S["Sinks.Many⟨T⟩<br/>（阀门）"]
+    P2["第三方回调"] -->|"emitNext(t)"| S
+    P3["LLM 消费循环"] -->|"emitNext(t)"| S
+    S -->|"asFlux()"| F1["SSE 页面 A"]
+    S -->|"asFlux()"| F2["SSE 页面 B"]
+    S -->|"asFlux()"| F3["日志管道"]
+    style P1 fill:#fff3e0
+    style P2 fill:#fff3e0
+    style P3 fill:#fff3e0
+    style F1 fill:#e3f2fd
+    style F2 fill:#e3f2fd
+    style F3 fill:#e3f2fd
 ```
+
+读图要点：橙色节点全是**普通 Java 代码**（命令式世界），蓝色全是**订阅者**（响应式世界）——Sink 就是中间那个阀门：左边任意线程随时 `emitNext`，右边任意数量订阅者各拿一个 `asFlux()`。两边的世界互相不知道对方存在，这是"解耦"二字的图形化。
 
 `★ 核心心智模型`：Sinks 是**热源**——数据不存储、不重放（replay 系列除外），塞进来的瞬间就流向当时的订阅者；订阅之前的发射，后来者拿不到。
 
@@ -440,24 +437,16 @@ Sinks.Many<String> sinkFor(String sessionId) {
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 生产侧["LLM 网关（生产者）"]
-        L["stream() token 循环"]
-    end
-    subgraph 会话路由["会话路由层"]
-        M["sessionSinks<br/>ConcurrentHashMap"]
-    end
-    subgraph 消费侧["SSE 页面（订阅者）"]
-        S1["页面 A<br/>sessionId=u1"]
-        S2["页面 B<br/>sessionId=u1（同会话共享）"]
-        S3["页面 C<br/>sessionId=u2（隔离）"]
-    end
-    L -- "tryEmitNext(token, u1)" --> M
-    L -- "tryEmitNext(token, u2)" --> M
-    M -- "u1 的 sink.asFlux()" --> S1
-    M -- "u1 的 sink.asFlux()" --> S2
-    M -- "u2 的 sink.asFlux()" --> S3
+flowchart LR
+    L["LLM 网关<br/>stream() token 循环"] -->|"tryEmitNext(token, u1)"| M["sessionSinks<br/>ConcurrentHashMap 路由"]
+    L -->|"tryEmitNext(token, u2)"| M
+    M -->|"u1 的 sink.asFlux()"| S1["页面 A<br/>sessionId=u1"]
+    M -->|"u1 的 sink.asFlux()"| S2["页面 B<br/>u1（同会话共享）"]
+    M -->|"u2 的 sink.asFlux()"| S3["页面 C<br/>u2（隔离）"]
+    style M fill:#fff9c4
 ```
+
+读图要点：路由的全部秘密在 Map 的 key——**同 sessionId 的页面拿到同一个 sink**（A、B 共享 u1 的流），**不同 sessionId 拿到不同 sink**（C 与 u1 互不可见）。生产侧只管"按 sessionId 灌"，消费侧只管"按 sessionId 订阅"，广播与隔离都由这一个数据结构承载。
 
 这正是"多页面流式响应"企业级要求的最小内核。「跨页面/断线重连的完整方案？→ [教程 03-WebFlux与响应式编程/08-跨服务流与RedisStreams背压]（§10.3 末的分工铁律是它的引子）」
 

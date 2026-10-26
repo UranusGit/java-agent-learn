@@ -9,23 +9,34 @@
 
 ### 1.1 问题现场
 
-MVC 里你一定写过这种代码：拦截器把 traceId 塞进 `ThreadLocal`，后续任意层直接取。WebFlux 里这套**必然失效**：
+MVC 里你一定写过这种代码：拦截器把 traceId 塞进 `ThreadLocal`，后续任意层直接取。同一个请求在两种框架里的命运：
+
+先看 MVC——全流程一条线程走到底，ThreadLocal 一直有效：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TD
-    subgraph MVC["MVC：一线程一请求"]
-        M1["请求开始<br/>ThreadLocal.set(traceId)"] --> M2["业务全在同一线程"]
-        M2 --> M3["任何代码 ThreadLocal.get() ✓"]
-    end
-    subgraph WebFlux["WebFlux：请求在少量线程间迁移"]
-        W1["请求开始<br/>EventLoop-1"] -->|"flatMap 切换"| W2["boundedElastic-3"]
-        W2 -->|"继续下游"| W3["EventLoop-2"]
-        W3 --> W4["ThreadLocal.get() ✗<br/>取到 null 或别人的值"]
+flowchart TD
+    subgraph MVC["✓ MVC：一线程一请求"]
+        M1["请求开始<br/>ThreadLocal.set(traceId)"] --> M2["Service / DAO / 工具层<br/>全在同一条 Tomcat 线程"]
+        M2 --> M3{"任何位置<br/>ThreadLocal.get()"}
+        M3 -->|"线程没换过，必是自己刚 set 的值"| OK["拿到 traceId ✓"]
     end
 ```
 
-根因：**一条响应式管道的各段可能在不同线程执行，而 ThreadLocal 绑定线程**。CLAUDE.md 的 WebFlux 铁律"禁止 ThreadLocal 传递请求上下文（用 Reactor Context）"说的就是这件事。
+再看 WebFlux——一条管道的各段在不同线程间迁移，ThreadLocal 跟不上：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    subgraph WF["✗ WebFlux：请求在少量线程间迁移"]
+        W1["请求开始：EventLoop-1<br/>（框架没给你 set 的时机）"] -->|"flatMap 切换"| W2["boundedElastic-3"]
+        W2 -->|"继续下游"| W3["EventLoop-2"]
+        W3 --> W4{"ThreadLocal.get()"}
+        W4 -->|"线程换了，取到 null<br/>或别的请求塞的值"| FAIL["traceId 丢失 ✗"]
+    end
+```
+
+两图对照的根因一句话：**一条响应式管道的各段可能在不同线程执行，而 ThreadLocal 绑定线程**。CLAUDE.md 的 WebFlux 铁律"禁止 ThreadLocal 传递请求上下文（用 Reactor Context）"说的就是这件事。
 
 ### 1.2 Context 是什么：随流传播的不可变背包
 

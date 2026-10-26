@@ -11,28 +11,34 @@
 
 ### 1.1 线程模型对比
 
+同一个 LLM 场景（每个请求要等 30 秒），两种线程模型的命运。先看 MVC：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph MVC["Spring MVC（一请求一线程）"]
-        R1["Request 1"] --> T1["Tomcat Thread #1<br/>（阻塞 30s 等 LLM）"]
-        R2["Request 2"] --> T2["Tomcat Thread #2<br/>（阻塞 30s）"]
-        R3["Request 3"] --> T3["Tomcat Thread #3"]
-        T1 -.->|"占用期间无法服务他人"| BLOCKED1["资源浪费"]
-        T2 -.-> BLOCKED2["资源浪费"]
+flowchart TB
+    subgraph MVC["❌ Spring MVC：一请求一线程"]
+        R1["Request 1"] --> T1["Tomcat Thread #1<br/>阻塞 30s"]
+        R2["Request 2"] --> T2["Tomcat Thread #2<br/>阻塞 30s"]
+        R3["Request 3"] --> T3["Tomcat Thread #3<br/>阻塞 30s"]
+        T1 & T2 & T3 -.->|"全部挂起等 I/O，占着不干活"| POOL["线程池耗尽<br/>第 201 个请求开始排队"]
     end
+```
 
-    subgraph WebFlux["Spring WebFlux（事件循环）"]
-        R4["Request 1"] --> E1["Netty Event Loop<br/>（仅 4-8 线程）"]
+再看 WebFlux——同样三个请求，线程在等 I/O 时已经去服务别人了：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    subgraph WF["✅ Spring WebFlux：事件循环"]
+        R4["Request 1"] --> E1["Netty Event Loop<br/>（仅 max(4, CPU 核数) 条）"]
         R5["Request 2"] --> E1
         R6["Request N"] --> E1
-        E1 -->|"非阻塞 I/O"| LLM1["LLM 调用挂起，线程释放"]
-        LLM1 -->|"响应回来"| E1
+        E1 -->|"非阻塞 I/O：注册回调后立即离开"| LLM1["LLM 调用挂起<br/>线程已去服务其他请求"]
+        LLM1 -->|"响应回来触发回调"| E1
     end
-
-    style MVC fill:#ffcdd2
-    style WebFlux fill:#c8e6c9
 ```
+
+两图对照就是选型的物理基础：MVC 的吞吐上限 = 线程池大小（并发 10000 需要 10000 条线程 ≈ 10 GB 栈内存）；WebFlux 的吞吐上限 = 文件描述符上限（几 KB 一条连接）。LLM 的长等待把这个差距放大了 50 倍。
 
 ### 1.2 核心数据
 
@@ -101,17 +107,12 @@ public Flux<String> chat(@RequestParam String q) {
 
 ### 3.1 学习成本陡峭
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 学习曲线["学习曲线对比"]
-        MVC_L["MVC：平缓<br/>1. 写 Controller<br/>2. 注入 Service<br/>3. 返回 String"]
-        FLUX_L["WebFlux：陡峭<br/>1. 理解 Mono/Flux<br/>2. 装配时 vs 运行时<br/>3. 背压<br/>4. 调度器<br/>5. 错误传播<br/>6. 调试技巧"]
-    end
+| 技术栈 | 上手要过的坎 |
+|--------|-------------|
+| MVC | 写 Controller → 注入 Service → 返回 String——团队既有技能，零新增心智 |
+| WebFlux | ① Mono/Flux 心智模型 → ② 装配期 vs 订阅期 → ③ 背压 → ④ 调度器 → ⑤ 错误传播 → ⑥ 栈跟踪调试——每一项都是 MVC 团队没建立过的思维 |
 
-    style MVC_L fill:#c8e6c9
-    style FLUX_L fill:#ffcdd2
-```
+差距不在语法（注解几乎同构），在**思维模型的数量**：MVC 零个，WebFlux 六个——而且第六项（调试）在事故现场最烧时间（§3.2）。
 
 ### 3.2 调试困难
 
@@ -268,30 +269,21 @@ mvn dependency:tree -Dscope=runtime | grep -iE "jdbc|jpa|hibernate|hikari|jedis|
 
 ## 5. 混合架构：最务实的选择
 
-在真实企业项目中，最常见的是**混合架构**：
+在真实企业项目中，最常见的是**混合架构**——不是整个应用二选一，而是**按端点特征分派**：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph Edge["接入层"]
-        SSE["SSE 端点<br/>WebFlux（流式 LLM）"]
-        CRUD["CRUD 端点<br/>MVC（传统业务）"]
-    end
-
-    subgraph Core["核心层"]
-        AGENT["Agent Service<br/>WebFlux（编排多 Agent）"]
-        DB["User Service<br/>MVC + 虚拟线程"]
-    end
-
-    SSE --> AGENT
-    CRUD --> DB
-    AGENT -.->|"通过 OpenFeign<br/>或 RestClient"| DB
-
+flowchart TB
+    SSE["接入层：SSE 端点<br/>WebFlux（流式 LLM）"] --> AGENT["核心层：Agent Service<br/>WebFlux（编排多 Agent）"]
+    CRUD["接入层：CRUD 端点<br/>MVC（传统业务）"] --> DB["核心层：User Service<br/>MVC + 虚拟线程"]
+    AGENT -.->|"通过 OpenFeign 或 RestClient"| DB
     style SSE fill:#c8e6c9
-    style CRUD fill:#bbdefb
     style AGENT fill:#c8e6c9
+    style CRUD fill:#bbdefb
     style DB fill:#bbdefb
 ```
+
+读图要点：绿色岗位归 WebFlux（流式、长等待），蓝色岗位归 MVC + 虚拟线程（短平快 CRUD）——同一张架构图里两种栈各干擅长的事，跨栈调用走 HTTP（OpenFeign/RestClient）。
 
 ### 5.1 配置共存
 

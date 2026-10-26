@@ -10,28 +10,6 @@
 ## 1. Reactor 是什么
 
 Reactor 是 Spring 全家桶的响应式编程基础库，也是 Spring WebFlux 和 Spring AI 2.0 的流式 API 基石。它实现了 Reactive Streams 规范（四个接口都在 `org.reactivestreams` 包：`Publisher`/`Subscriber`/`Subscription`/`Processor`，本地 reactive-streams 1.0.4 jar javap 实证），提供两个核心类型：
-<!-- ★ 一致性修正（2026-10-22 javap 实证）：原句"（RP204）"的规范编号不存在，改为 Reactive Streams 规范真实接口名。 -->
-
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph Reactor["Reactor 核心类型"]
-        M["Mono⟨T⟩<br/>0 或 1 个元素的异步序列<br/>类似 CompletableFuture"]
-        F["Flux⟨T⟩<br/>0 到 N 个元素的异步序列<br/>类似异步 Stream"]
-    end
-
-    subgraph 对比["与 Java 原生对比"]
-        CF["CompletableFuture⟨T⟩"]
-        ST["Stream⟨T⟩"]
-        OL["Observable⟨T⟩<br/>（RxJava）"]
-    end
-
-    M -.类似.-> CF
-    F -.类似.-> ST
-    F -.类似.-> OL
-
-    style Reactor fill:#e3f2fd
-```
 
 | 类型 | 元素数量 | 完成信号 | 对标 |
 |------|---------|---------|------|
@@ -110,7 +88,6 @@ Mono<String> responseMono = Mono.fromCallable(() ->
 ```
 
 <!-- ★ 一致性修正（2026-10-22 javap 实证）：原两段代码 `Mono<String> ...call().content()` 与 `Mono<ChatResponse> ...call().chatResponse()` 均编译不过——CallResponseSpec.content() 返回 String、chatResponse() 返回 ChatResponse，返回 Publisher 的是 StreamResponseSpec 一侧。 -->
-`
 
 ### 2.3 Mono 变换操作符
 
@@ -141,22 +118,12 @@ Mono<String> filtered = Mono.just("test")
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 变换对比["map vs flatMap"]
-        subgraph map["map：同步变换"]
-            M1["Mono⟨String⟩<br/>「Hello」"]
-            M1 -->|"map(String::length)"| M2["Mono⟨Integer⟩<br/>5"]
-        end
-
-        subgraph flatMap["flatMap：异步变换"]
-            F1["Mono⟨String⟩<br/>「用户问题」"]
-            F1 -->|"flatMap(q -> callLLM(q))"| F2["Mono⟨String⟩<br/>「LLM回复」"]
-        end
-    end
-
-    style map fill:#e3f2fd
-    style flatMap fill:#e8f5e9
+flowchart LR
+    IN["同一个输入<br/>Mono⟨String⟩「用户问题」"] -->|"map：mapper 返回普通值"| M["Mono⟨Integer⟩<br/>同步变换，仍在原流上"]
+    IN -->|"flatMap：mapper 返回 Mono/Publisher"| F["Mono⟨String⟩<br/>异步展开子流（LLM 回复）"]
 ```
+
+读图要点：分叉点就是"`mapper` 返回什么"这一条规则——返回普通值走 map，返回 Publisher 走 flatMap；走错门（map 里返回 Mono）会得到"Mono 里套 Mono"的嵌套错误（规格见下表）。
 
 **变换三件套规格**（javap 实证，Mono/Flux 同名同签名）：
 
@@ -293,35 +260,22 @@ Flux<String> fastOrdered = Flux.just("q1", "q2", "q3")
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 三种映射["flatMap vs concatMap vs flatMapSequential"]
-        direction TB
-        subgraph FM["flatMap（并发，无序）"]
-            FM_IN["输入: A, B, C"]
-            FM_A["并发发出<br/>A→M_A, B→M_B, C→M_C"]
-            FM_OUT["输出顺序不确定<br/>可能是 B, A, C"]
-        end
-
-        subgraph CM["concatMap（串行，有序）"]
-            CM_IN["输入: A, B, C"]
-            CM_A["A → 等完成"]
-            CM_B["B → 等完成"]
-            CM_C["C → 等完成"]
-            CM_OUT["输出顺序: A, B, C（但慢）"]
-        end
-
-        subgraph FMS["flatMapSequential（并发，有序）"]
-            FMS_IN["输入: A, B, C"]
-            FMS_A["并发发出<br/>A→M_A, B→M_B, C→M_C"]
-            FMS_BUF["缓冲结果<br/>按原始顺序排列"]
-            FMS_OUT["输出顺序: A, B, C（快）"]
-        end
-    end
-
-    style FM fill:#fff3e0
-    style CM fill:#e3f2fd
-    style FMS fill:#c8e6c9
+flowchart LR
+    IN["输入 A, B, C<br/>（每个都要调 LLM）"] --> FM["flatMap<br/>3 路并发"]
+    IN --> CM["concatMap<br/>串行等待"]
+    IN --> FMS["flatMapSequential<br/>3 路并发 + 缓冲重排"]
+    FM -->|"谁先完成谁先发"| OUT1["输出：B A C（顺序不定，最快）"]
+    CM -->|"A 完成才发 B"| OUT2["输出：A B C（严格有序，最慢）"]
+    FMS -->|"完成进缓冲，按原序发"| OUT3["输出：A B C（有序且快）"]
 ```
+
+| 操作符 | 并发 | 输出顺序 | 速度 |
+|--------|------|---------|------|
+| `flatMap` | 并发（默认 256） | **无序** | 最快 |
+| `concatMap` | 串行（内部并发 1） | 有序 | 最慢（慢源阻塞后续） |
+| `flatMapSequential` | 并发 | 有序（缓冲重排） | 快 |
+
+读图要点：三者对同一输入的"分发策略"不同——要不要并发、要不要等顺序。Agent 批量调 LLM 时，`flatMap` 用于"谁快用谁"，`flatMapSequential` 用于"要快但结果必须按问题顺序回填"，`concatMap` 用于"下游扛不住并发/必须严格串行"（如限流场景）。
 
 ### 3.4 Flux 过滤操作符
 
@@ -561,19 +515,28 @@ Flux<String> pipeline = chatClient.prompt()
 ```
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 生命周期["Reactor 副作用操作符的时间线"]
-        S1["doOnSubscribe<br/>订阅时"]
-        S2["doOnNext<br/>每个元素"]
-        S3["doOnComplete / doOnError<br/>正常结束/出错"]
-        S4["doFinally<br/>最终（含取消）"]
+sequenceDiagram
+    autonumber
+    participant F as 框架（订阅者）
+    participant P as 管道（LLM 流）
 
-        S1 --> S2 --> S3 --> S4
+    F->>P: subscribe()
+    Note over P: doOnSubscribe 触发
+    loop 每个 chunk
+        P-->>F: onNext(chunk)
+        Note over P: doOnNext 触发（日志/计数）
     end
-
-    style 生命周期 fill:#e3f2fd
+    alt 正常完成
+        P-->>F: onComplete
+        Note over P: doOnComplete 触发
+    else 出错
+        P-->>F: onError(e)
+        Note over P: doOnError 触发
+    end
+    Note over P,F: doFinally 必达（含 CANCEL），记耗时/清理在这
 ```
+
+读图要点：副作用钩子挂在信号通道上，不改变数据——订阅一次、每元素一次、终止一次、`doFinally` 无论走哪条路（成功/失败/取消）都必达，所以耗时统计和资源清理只信它。
 
 **副作用操作符规格**（javap 实证，Mono/Flux 同名同签名；都返回原流、不改数据）：
 
@@ -594,23 +557,29 @@ graph LR
 
 ### 6.1 一条数据的旅程差异
 
-同一个 `Flux`，冷热之差决定"第二次订阅会发生什么"：
-
-- **冷流（Cold）**：每个订阅者触发一次完整生产。`just/fromIterable/create/WebClient 调用`都是冷的——两次订阅 = **两次真实副作用**（两次 LLM 调用、两次计费）。
-- **热流（Hot）**：数据独立于订阅者存在，订阅只是"把喇叭接到广播上"。`Sinks` 的 `asFlux()`、`Flux.share()` 之后都是热的——错过就错过（replay 系除外）。
+同一个 `Flux`，冷热之差决定"第二次订阅会发生什么"。先看冷流——每个订阅者各触发一次完整生产：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph cold["冷流：N 订阅 = N 次生产"]
-        C0["LLM 调用(副作用)"] --> C1["订阅者1 独享一份"]
-        C0a["LLM 调用(副作用)"] --> C2["订阅者2 独享另一份"]
-    end
-    subgraph hot["热流：生产与订阅解耦"]
-        H0["单次生产"] --> H1["订阅者1"]
-        H0 --> H2["订阅者2 共享同一份"]
+flowchart LR
+    subgraph cold["冷流：N 次订阅 = N 次生产"]
+        C0["chatClient.stream()<br/>冷源"] -->|"订阅 1 → 触发生产"| C1["订阅者1<br/>（LLM 调用 ①）"]
+        C0 -->|"订阅 2 → 再次生产"| C2["订阅者2<br/>（LLM 调用 ②）"]
     end
 ```
+
+热流则把生产与订阅解耦——数据独立存在，订阅只是"接喇叭"：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    subgraph hot["热流：单次生产，多方共享"]
+        H0["单次生产<br/>（LLM 调用 ①，仅一次）"] -->|"广播同一份"| H1["订阅者1"]
+        H0 -->|"广播同一份"| H2["订阅者2"]
+    end
+```
+
+两图对照：`just/fromIterable/create/WebClient 调用`都是冷的——两次订阅 = **两次真实副作用**（两次 LLM 调用、两次计费）；`Sinks` 的 `asFlux()`、`Flux.share()` 之后都是热的——错过就错过（replay 系除外）。
 
 **Agent 场景的典型翻车**：一个会话里两个组件都订阅了 `chatClient.stream()` 的返回值 → 模型被调了两次、两个组件收到**不同**的回答。副作用唯一性是冷热流问题的第一动因。
 
@@ -780,24 +749,14 @@ public class AgentStreamingService {
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 管线["Agent 流式推理管线"]
-        direction LR
-        S1["ChatClient.stream()<br/>LLM 输出流"]
-        S2["doOnSubscribe<br/>记录开始"]
-        S3["doOnNext<br/>计数 + 日志"]
-        S4["timeout(60s)<br/>超时保护"]
-        S5["onErrorResume<br/>错误降级"]
-        S6["mergeWith(heartbeat)<br/>合并心跳"]
-        S7["map → SSE<br/>格式转换"]
-        S8["concatWith(done)<br/>结束标记"]
-        S9["doFinally<br/>记录耗时"]
-    end
-
-    S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7 --> S8 --> S9
-
-    style 管线 fill:#e8f5e9
+flowchart LR
+    S1["stream() 取 content<br/>Flux<String> 原始 chunk"] -->|"逐 chunk 旁路观测，流形态不变"| S2["弹性层<br/>timeout(60s) + onErrorResume 降级"]
+    S2 -->|"Flux<String>（存活保证）"| S3["mergeWith 心跳流<br/>每 15s 一个 ❤"]
+    S3 -->|"混合流：chunk / ❤"| S4["map → SSE 格式<br/>按内容分派 data/heartbeat"]
+    S4 -->|"Flux<SSE>"| S5["concatWith done<br/>结束标记收尾"]
 ```
+
+读图要点：这张图是**数据管道**——每条边标注的是该段之后"流里装的是什么形态"，这是表格表达不了的（表格列得出操作符清单，列不出形态在哪一步变了）。§8 代码从上到下正对着这五个阶段。
 
 
 ## 9. 常见陷阱
@@ -909,24 +868,39 @@ Flux<String> chunks = tokenStream
 
 看起来"稳"，实际后果相反：下游的降级、重试、错误指标**全部失灵**，脏占位值混着真数据继续流。3.8.6 实测复现：map 里吞掉异常 → `onErrorResume` 收不到任何东西；同样代码让异常往外抛 → `onErrorResume` 立刻接住。再补一个细节：catch 里返回 `null` 也躲不掉——Reactor 会把"mapper 返回了 null"本身转成 `NullPointerException` 错误信号（消息原文 `The mapper [...] returned a null value.`）照样进 onError——null 在 Reactor 里不是合法元素。
 
+先看吞掉异常时的命运——异常死在数据通道里，弹性链全程失明：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph swallow["try-catch 吞掉：异常死在数据通道"]
-        A1["map lambda 抛出 RuntimeException"] --> A2["被 catch 捕获：打日志、返回空串"]
-        A2 --> A3["onNext 通道继续：空串当真数据流向下游"]
-        A3 -.->|"永远收不到"| A4["onErrorResume / retryWhen 全部失灵"]
-    end
-
-    subgraph correct["往外抛：异常切入 onError 通道"]
-        B1["map lambda 抛出 RuntimeException"] --> B2["Reactor 接住并转为 onError 信号"]
-        B2 --> B3["onError 通道：弹性链全线可用"]
-        B3 --> B4["onErrorResume 降级 · retryWhen 重试 · doOnError 记录"]
+flowchart TB
+    subgraph swallow["❌ try-catch 吞掉：异常死在数据通道"]
+        A1["map lambda 抛出 RuntimeException"] --> A2["被 catch 捕获"]
+        A2 --> A2a["打日志（仅此而已）"]
+        A2 --> A2b["返回空串占位"]
+        A2b --> A3["空串混进 onNext 数据通道流向下游"]
+        A3 -.->|"错误信号从未发出"| A4["onErrorResume / retryWhen 全部失灵"]
     end
 
     style swallow fill:#ffebee
+```
+
+再看让异常往外抛时——Reactor 把它转成 onError 信号，弹性链全线接得住：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    subgraph correct["✅ 往外抛：异常切入 onError 通道"]
+        B1["map lambda 抛出 RuntimeException"] --> B2["Reactor 接住并转为 onError 信号"]
+        B2 --> B3["onError 通道"]
+        B3 --> B3a["onErrorResume 降级"]
+        B3 --> B3b["retryWhen 重试"]
+        B3 --> B3c["doOnError 记录"]
+    end
+
     style correct fill:#e8f5e9
 ```
+
+两图对照就是"两条通道"心智模型：`onNext` 送数据、`onError` 送错误——§2.4 那条弹性链全部只活在 onError 通道上；try-catch 把异常截留在数据通道里，弹性链自然全体失灵。
 
 修复按意图二选一：
 
