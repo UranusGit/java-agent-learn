@@ -232,32 +232,16 @@ stateDiagram-v2
 
 AI RMF 不应该是一套独立的流程，它必须嵌入到现有的研发流程中才能持续运转。
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    subgraph SDLC
-        A1[需求] --> A2[设计]
-        A2 --> A3[开发]
-        A3 --> A4[测试]
-        A4 --> A5[部署]
-        A5 --> A6[运维]
-    end
+RMF 不是独立于开发的另一套流程，而是嵌进 SDLC 每个阶段的一组活动——逐阶段映射：
 
-    subgraph AI_RMF
-        B1[MAP 上下文]
-        B2[MEASURE 指标设计]
-        B3[MEASURE 离线评估]
-        B4[MEASURE 上线评审]
-        B5[MANAGE 在线监控]
-    end
-
-    A1 -.-> B1
-    A2 -.-> B2
-    A3 -.-> B3
-    A4 -.-> B3
-    A5 -.-> B4
-    A6 -.-> B5
-```
+| SDLC 阶段 | 对应的 AI RMF 活动 |
+|-----------|-------------------|
+| 需求 | MAP 上下文 |
+| 设计 | MEASURE 指标设计 |
+| 开发 | MEASURE 离线评估 |
+| 测试 | MEASURE 离线评估 |
+| 部署 | MEASURE 上线评审 |
+| 运维 | MANAGE 在线监控 |
 
 在 Java 项目中的具体落地点：
 
