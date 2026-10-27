@@ -6,29 +6,16 @@
 
 **先立三个第一印象事实**：① 依赖极浅——`langchain4j-agentic` 编译期只依赖 `langchain4j` 主模块（pom 实证），与 core 1.22.0 同日锁版；② **builder API 就是官方编排 API 本体**——不存在独立的"AgentWorkflow"新 DSL，`workflow/` 包只是五个 builder 的实现层（jar 反证）；③ 一切执行都经 JDK 动态代理——单 agent 是 `AgentInvocationHandler`，工作流是 `PlannerBasedInvocationHandler` 内的 PlannerLoop 循环。
 
-```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 16, "rankSpacing": 24}}}%%
-flowchart LR
-    subgraph decl["声明层"]
-        A["@Agent 注解<br/>接口方法即智能体"]
-        DN["@SequenceAgent 等<br/>声明式模式注解"]
-    end
-    subgraph build["装配层"]
-        B["AgenticServices 静态工厂<br/>agent/sequence/parallel/loop/<br/>conditional/supervisor/planner Builder"]
-    end
-    subgraph eng["执行引擎（internal）"]
-        C["AgentInvocationHandler<br/>单 agent 代理"]
-        D["PlannerBasedInvocationHandler<br/>PlannerLoop 执行循环"]
-        E["Planner<br/>Action: call/noOp/done/suspend"]
-    end
-    subgraph st["状态层"]
-        F["AgenticScope<br/>状态 + 调用史 + 对话史"]
-        G["AgenticScopeStore SPI<br/>（可选持久化）"]
-    end
-    decl --> build
-    build --> eng
-    eng --> st
-```
+Agentic 模块的四层结构：
+
+| 层 | 组成 |
+|----|------|
+| **声明层** | `@Agent` 注解（接口方法即智能体）、`@SequenceAgent` 等声明式模式注解 |
+| **装配层** | AgenticServices 静态工厂：agent / sequence / parallel / loop / conditional / supervisor / planner 七种 Builder |
+| **执行引擎**（internal） | AgentInvocationHandler（单 agent 代理）、PlannerBasedInvocationHandler（PlannerLoop 执行循环）、Planner（Action: call/noOp/done/suspend） |
+| **状态层** | AgenticScope（状态 + 调用史 + 对话史）、AgenticScopeStore SPI（可选持久化） |
+
+依赖方向自上而下：注解与 Builder 只是声明，真正干活的是 internal 包里的两个 InvocationHandler 与 Planner；所有执行的可变状态都收口在 AgenticScope——想持久化就挂 Store SPI，不想持久化就是纯内存。
 
 **先立核心转念**：直觉认为"多智能体 = 多个 LLM 互相调用"，但 agentic 的世界观是"**编排是纯 Java 决策，LLM 只是可调用的执行单元**"——五种确定性工作流的调度零 LLM 参与（游标/谓词决定下一步），supervisor 才让 LLM 进决策环。这个分层让"确定性流程"与"自主决策"在同一套 Planner 抽象下统一。口诀：**"调度用 Java，干活用 LLM，决策升级才请模型。"**
 
@@ -144,31 +131,17 @@ scope 的三种存在形态（Kind）：`EPHEMERAL`（无 memoryId，根调用�
 
 一张图看五种拓扑（同图五格，每格一种调度形状）：
 
-```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 280, "nodeSpacing": 14, "rankSpacing": 20}}}%%
-flowchart LR
-    subgraph seq["sequence 顺序"]
-        s1["A"] --> s2["B"] --> s3["C"]
-    end
-    subgraph par["parallel 并行"]
-        p0["输入"] --> p1["A"]
-        p0 --> p2["B"]
-    end
-    subgraph lp["loop 循环"]
-        l1["A"] --> l2{"exitCondition?"}
-        l2 -->|"未满足"| l1
-        l2 -->|"满足"| l3["出循环"]
-    end
-    subgraph cond["conditional 条件"]
-        c0{"谓词路由"} -->|"p1"| c1["A"]
-        c0 -->|"p2"| c2["B"]
-    end
-    subgraph sup["supervisor 监工"]
-        sp0["LLM 监工"] -.派工.-> sp1["A"]
-        sp0 -.派工.-> sp2["B"]
-        sp0 -.收工.-> sp3["done"]
-    end
-```
+五种工作流模式的执行形态：
+
+| 模式 | 执行形态 |
+|------|---------|
+| **sequence 顺序** | A → B → C 依次执行，前一智能体的输出作为后一智能体的输入 |
+| **parallel 并行** | 同一输入分发给 A、B 并发执行，结果合并后返回 |
+| **loop 循环** | A 执行后检查 exitCondition——未满足回到 A 再来一轮，满足才出循环 |
+| **conditional 条件** | 谓词路由：谓词 p1 成立走 A、p2 成立走 B，同一输入不同去向 |
+| **supervisor 监工** | LLM 监工动态决定把子任务派给 A 还是 B（虚线派工），子智能体收工后由监工判定 done |
+
+五种形态覆盖了工作流结构空间的五个基向量：顺序（串行依赖）、并行（无依赖分发）、循环（不确定轮次）、条件（不确定路径）、监工（不确定派工）——更复杂的结构都是这五种的组合嵌套。
 
 ### 4.1 五种拓扑的成本上限公式
 
