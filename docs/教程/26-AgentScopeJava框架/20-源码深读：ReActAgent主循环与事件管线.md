@@ -30,33 +30,18 @@
 
 `ReActAgent` 是一个"巨型单类"——不拆它，先给它画地图。按行号分区：
 
-```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 14, "rankSpacing": 24}}}%%
-flowchart TB
-    subgraph CTOR["构造期（一次性）L215-L475"]
-        A["字段装配 + 隐式中间件<br/>+ 停机状态保存器绑定"]
-    end
-    subgraph SLOT["状态槽位层 L397-L702"]
-        B["slotKey 槽位定位<br/>loadOrCreate 三层加载<br/>persistAgentStateCas 乐观锁"]
-    end
-    subgraph API["公共入口 L846-L1183"]
-        C["call() 6 重载<br/>stream() / streamEvents() 8 重载<br/>interrupt() 7 重载"]
-    end
-    subgraph SO["结构化输出 L1239-L1633"]
-        D["原生 JSON Schema 路<br/>工具兜底路（generate_response）"]
-    end
-    subgraph LOOP["CallExecution 与主循环 L1638-L3968"]
-        E["CallExecution 每调用作用域<br/>reasoning → acting 循环<br/>summarizing 收尾"]
-    end
-    subgraph PUB["状态管理公共 API L3969-L5355"]
-        F["getAgentState / clearContext<br/>setPermissionMode / Builder"]
-    end
-    CTOR ~~~ SLOT
-    SLOT ~~~ API
-    API ~~~ SO
-    SO ~~~ LOOP
-    LOOP ~~~ PUB
-```
+ReActAgent.java 全文 5355 行按职责切成六个区段，行号区间就是阅读顺序：
+
+| 行号区段 | 内容 |
+|---------|------|
+| **构造期** L215-L475 | 字段装配 + 隐式中间件 + 停机状态保存器绑定 |
+| **状态槽位层** L397-L702 | slotKey 槽位定位、loadOrCreate 三层加载、persistAgentStateCas 乐观锁 |
+| **公共入口** L846-L1183 | call() 6 重载、stream() / streamEvents() 8 重载、interrupt() 7 重载 |
+| **结构化输出** L1239-L1633 | 原生 JSON Schema 路、工具兜底路（generate_response） |
+| **CallExecution 与主循环** L1638-L3968 | CallExecution 每调用作用域、reasoning → acting 循环、summarizing 收尾 |
+| **状态管理公共 API** L3969-L5355 | getAgentState / clearContext / setPermissionMode / Builder |
+
+先按这张表建立"哪段在哪"的空间感，再按行号顺序精读——注意主循环区段独占约 2300 行（近半篇幅），是本篇的主战场；构造期与状态槽位层行号有交叠（L397-L475 双属），正说明槽位层的三个方法在构造期就被绑定进字段。
 
 **读这个类的正确姿势**：不要从头读到尾——先读 `CallExecution`（L1638）理解"每次调用一个作用域"（作用域 = 一次调用的全部私人行李：状态、身份、事件出口都在这个包里，调用结束整体丢弃），再读主循环三方法（`reasoning`/`acting`/`summarizing`），最后回头补入口与结构化输出。构造器里藏着两个容易漏掉的暗桩，先看它们。
 
