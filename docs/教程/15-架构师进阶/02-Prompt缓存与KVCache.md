@@ -13,33 +13,28 @@
 
 ### 1.1 问题：重复计算的开销
 
+先看无 Prompt Caching 的开销——每个请求都从头算：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
-    subgraph WITHOUT["无 Prompt Caching"]
-        REQ1["请求 1<br/>System: 你是助手（500 tokens）<br/>+ 用户问题 A"]
-        REQ1 --> KVC1["计算 KV Cache<br/>~500ms"]
-        KVC1 --> RESP1["响应 A"]
+    REQ1["请求 1<br/>System: 你是助手（500 tokens）<br/>+ 用户问题 A"] --> KVC1["计算 KV Cache<br/>~500ms"] --> RESP1["响应 A"]
+    REQ2["请求 2<br/>System: 你是助手（500 tokens）<br/>+ 用户问题 B"] --> KVC2["重新计算 KV Cache<br/>~500ms（重复！）"] --> RESP2["响应 B"]
+```
 
-        REQ2["请求 2<br/>System: 你是助手（500 tokens）<br/>+ 用户问题 B"]
-        REQ2 --> KVC2["重新计算 KV Cache<br/>~500ms（重复！）"]
-        KVC2 --> RESP2["响应 B"]
-    end
+两个请求的 System 部分一字不差，KV 却各算各的——重复的那 500ms 纯属浪费。
 
-    subgraph WITH["有 Prompt Caching"]
-        REQ3["请求 1<br/>System + 问题 A"]
-        REQ3 --> KVC3["计算 KV + 缓存"]
-        KVC3 --> CACHE_STORE["缓存 System 的 KV"]
+再看有 Prompt Caching 的命运——System 的 KV 只算一次：
 
-        REQ4["请求 2<br/>System + 问题 B"]
-        REQ4 --> REUSE["复用缓存的 KV<br/>~0ms！"]
-        REUSE --> RESP4["响应 B"]
-    end
-
-    style WITHOUT fill:#ffcdd2
-    style WITH fill:#c8e6c9
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph TB
+    REQ3["请求 1<br/>System + 问题 A"] --> KVC3["计算 KV + 缓存"] --> CACHE_STORE["缓存 System 的 KV"] --> RESP3["响应 A"]
+    REQ4["请求 2<br/>System + 问题 B"] --> REUSE["复用缓存的 KV<br/>~0ms！"] --> RESP4["响应 B"]
     style REUSE fill:#c8e6c9
 ```
+
+两图对照：省的就是"公共前缀的重复计算"——这正是下一节"固定内容放前面"（§5.1）的全部物理基础。
 
 ### 1.2 收益
 
@@ -238,25 +233,27 @@ graph TB
 
 ### 5.1 原则：固定内容放前面
 
+先看错误排布——变化内容在前：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
-    subgraph BAD["错误：变化内容在前"]
-        B1["用户输入（变化）"] --> B2["System Prompt（固定）"]
-        B2 --> B3["Few-shot（固定）"]
-        B_RESULT["缓存命中率：0%"]
-    end
-
-    subgraph GOOD["正确：固定内容在前"]
-        G1["System Prompt（固定）"] --> G2["Few-shot（固定）"]
-        G2 --> G3["RAG 文档（半固定）"]
-        G3 --> G4["用户输入（变化）"]
-        G_RESULT["缓存命中率：60-80%"]
-    end
-
-    style BAD fill:#ffcdd2
-    style GOOD fill:#c8e6c9
+    B1["用户输入（变化）"] --> B2["System Prompt（固定）"] --> B3["Few-shot（固定）"]
+    B1 -.->|"前缀每请求都变"| B_RESULT["缓存命中率：0%"]
+    style B_RESULT fill:#ffcdd2
 ```
+
+再看正确排布——固定内容在前：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+graph LR
+    G1["System Prompt（固定）"] --> G2["Few-shot（固定）"] --> G3["RAG 文档（半固定）"] --> G4["用户输入（变化）"]
+    G1 -.->|"前缀跨请求稳定"| G_RESULT["缓存命中率：60-80%"]
+    style G_RESULT fill:#c8e6c9
+```
+
+两图对照：KV 缓存按**前缀**命中——固定内容放前面，缓存从第一个 token 就开始命中；变化内容放前面，等于每个请求都从零算起。排布顺序就是命中率。
 
 ### 5.2 分层 Prompt 装配器
 

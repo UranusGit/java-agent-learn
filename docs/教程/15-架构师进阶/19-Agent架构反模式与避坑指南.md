@@ -1314,41 +1314,13 @@ public class ObservableAgent {
 
 全链路可观测的指标体系：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 可观测三支柱["Agent 可观测性三支柱"]
-        subgraph Metrics["Metrics（指标）"]
-            M1["Token 消耗量"]
-            M2["请求延迟 P50/P95/P99"]
-            M3["工具调用成功率"]
-            M4["活跃会话数"]
-            M5["模型调用费用"]
-        end
+全链路可观测的三支柱，各自记什么、落到哪个工具，一张表看全：
 
-        subgraph Traces["Traces（追踪）"]
-            T1["Thought → Action → Observation"]
-            T2["LLM 调用 span"]
-            T3["工具调用 span"]
-            T4["RAG 检索 span"]
-        end
-
-        subgraph Logs["Logs（日志）"]
-            L1["Prompt 输入/输出"]
-            L2["工具参数/结果"]
-            L3["错误堆栈"]
-            L4["审计日志"]
-        end
-    end
-
-    Metrics --> DASHBOARD["Grafana 监控面板"]
-    Traces --> JAEGER["Jaeger / Tempo"]
-    Logs --> LOKI["Loki / ELK"]
-
-    style Metrics fill:#e3f2fd
-    style Traces fill:#fff9c4
-    style Logs fill:#c8e6c9
-```
+| 支柱 | 记什么（Agent 场景） | 落到哪 |
+|------|--------------------|--------|
+| **Metrics（指标）** | Token 消耗量、请求延迟 P50/P95/P99、工具调用成功率、活跃会话数、模型调用费用 | Grafana 监控面板 |
+| **Traces（追踪）** | Thought → Action → Observation 链、LLM 调用 span、工具调用 span、RAG 检索 span | Jaeger / Tempo |
+| **Logs（日志）** | Prompt 输入/输出、工具参数/结果、错误堆栈、审计日志 | Loki / ELK |
 
 > **对应教程**：[03-全链路可观测性](../11-企业级架构主干/03-全链路可观测性.md) — Spring AI 2.0 原生可观测性体系、gen_ai 语义约定、OpenTelemetry 集成、Prometheus + Grafana 监控面板。
 > **补充参考**：[教程 11-企业级架构主干/04-工具执行可观测与审计](../11-企业级架构主干/04-工具执行可观测与审计.md) — 工具调用的可观测性与审计日志。
@@ -1527,44 +1499,16 @@ graph TB
 
 ### 15.1 架构评审检查清单
 
-在 Agent 项目启动时，将反模式检查纳入架构评审的必选环节：
+在 Agent 项目启动时，将反模式检查纳入架构评审的必选环节。四个阶段各把一道关：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 设计阶段["设计阶段"]
-        D1["架构评审"]
-        D2["反模式检查<br/>（12 项）"]
-        D3["安全评估"]
-    end
+| 阶段 | 检查动作 |
+|------|---------|
+| **设计阶段** | 架构评审、反模式检查（12 项）、安全评估 |
+| **开发阶段** | 代码审查、静态分析、安全扫描 |
+| **测试阶段** | 单元测试、集成测试、评估集回归、安全渗透测试 |
+| **上线阶段** | 治理检查清单、灰度发布、监控告警 |
 
-    subgraph 开发阶段["开发阶段"]
-        DEV1["代码审查"]
-        DEV2["静态分析"]
-        DEV3["安全扫描"]
-    end
-
-    subgraph 测试阶段["测试阶段"]
-        T1["单元测试"]
-        T2["集成测试"]
-        T3["评估集回归"]
-        T4["安全渗透测试"]
-    end
-
-    subgraph 上线阶段["上线阶段"]
-        O1["治理检查清单"]
-        O2["灰度发布"]
-        O3["监控告警"]
-    end
-
-    设计阶段 --> 开发阶段 --> 测试阶段 --> 上线阶段
-    上线阶段 -.->|"持续监控"| 设计阶段
-
-    style 设计阶段 fill:#e3f2fd
-    style 开发阶段 fill:#fff9c4
-    style 测试阶段 fill:#c8e6c9
-    style 上线阶段 fill:#ffe0b2
-```
+四阶段按序推进，上线阶段的持续监控结果又反馈回设计阶段——线上新暴露的反模式补充进设计阶段的检查清单，循环闭合、清单越用越准。
 
 ### 15.2 快速自检脚本
 
@@ -1675,51 +1619,13 @@ public class ArchitectureHealthChecker {
 
 本篇收束「架构师进阶」夹。回顾从 [00-Agent核心概念](../00-Agent基础与核心/00-Agent核心概念.md) 一路到这里的完整旅程：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 基础篇["基础篇（00-05）"]
-        B1["Agent 核心概念"]
-        B2["Spring AI 框架"]
-        B3["ChatClient"]
-        B4["工具调用"]
-        B5["记忆管理"]
-        B6["RAG"]
-    end
+| 阶段 | 覆盖内容 |
+|------|---------|
+| **基础篇（00-05）** | Agent 核心概念、Spring AI 框架、ChatClient、工具调用、记忆管理、RAG |
+| **进阶篇（06-15）** | ReAct 推理、多 Agent 协作、SSE 流式通信、MCP 协议、状态管理、结构化输出、Advisor 链、管控分离、微服务拆分 |
+| **生产篇（16-40）** | 全链路可观测、历史持久化、多租户隔离、成本治理、HITL 审批、安全与权限、上下文工程、长任务持久化、数据飞轮、治理与合规、多模型协作、反模式与避坑 |
 
-    subgraph 进阶篇["进阶篇（06-15）"]
-        A1["ReAct 推理"]
-        A2["多 Agent 协作"]
-        A3["SSE 流式通信"]
-        A4["MCP 协议"]
-        A5["状态管理"]
-        A6["结构化输出"]
-        A7["Advisor 链"]
-        A8["管控分离"]
-        A9["微服务拆分"]
-    end
-
-    subgraph 生产篇["生产篇（16-40）"]
-        P1["全链路可观测"]
-        P2["历史持久化"]
-        P3["多租户隔离"]
-        P4["成本治理"]
-        P5["HITL 审批"]
-        P6["安全与权限"]
-        P7["上下文工程"]
-        P8["长任务持久化"]
-        P9["数据飞轮"]
-        P10["治理与合规"]
-        P11["多模型协作"]
-        P12["反模式与避坑"]
-    end
-
-    基础篇 --> 进阶篇 --> 生产篇
-
-    style 基础篇 fill:#e3f2fd
-    style 进阶篇 fill:#fff9c4
-    style 生产篇 fill:#c8e6c9
-```
+三个阶段由浅入深：基础篇建立直觉，进阶篇掌握模式，生产篇扛住真实流量。
 
 **核心理念回顾**：
 
