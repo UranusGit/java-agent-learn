@@ -210,20 +210,15 @@ A2A 特有错误共九个，客户端应**按错误名分派而不是按 HTTP �
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph agents["Agent 层：A2A 管横向委托"]
-        A["协调 Agent"] -->|"A2A Task<br/>有状态 / 可取消"| B["财务 Agent"]
-        A -->|"A2A Task"| C["合规 Agent"]
-    end
-    subgraph tools["工具层：MCP 管纵向能力"]
-        M1["MCP Server<br/>数据库"]
-        M2["MCP Server<br/>文件系统"]
-        M3["MCP Server<br/>工单系统"]
-    end
-    U["用户请求"] --> A
-    B -->|"MCP Tool Call"| M1
-    C -->|"MCP Tool Call"| M2
-    C -->|"MCP Tool Call"| M3
+    U["用户请求"] --> A["协调 Agent"]
+    A -->|"A2A Task<br/>有状态 / 可取消"| B["财务 Agent"]
+    A -->|"A2A Task"| C["合规 Agent"]
+    B -->|"MCP Tool Call"| M1["MCP Server<br/>数据库"]
+    C -->|"MCP Tool Call"| M2["MCP Server<br/>文件系统"]
+    C -->|"MCP Tool Call"| M3["MCP Server<br/>工单系统"]
 ```
+
+一张图看两层边界：**横向**是 Agent 之间的委托——协调 Agent 用 A2A Task 把有状态、可取消的子任务（查账、合规审查）派给财务/合规 Agent；**纵向**是 Agent 与工具的连接——各 Agent 用 MCP Tool Call 调数据库、文件系统、工单系统这些无状态能力。A2A 管"Agent 找 Agent 干活"，MCP 管"Agent 找工具干活"——两协议各管一层，不互相取代。
 
 一句话判据：**对方要不要自己决定怎么做、并对结果负责——要，用 A2A；只是本 Agent 的一个确定性动作，用 MCP。** 落到工程信号上：需要任务状态机、跨组织身份、长任务取消与审计，是 A2A 的地盘；需要列工具、传 schema、同步拿结果，是 MCP 的地盘。
 

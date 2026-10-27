@@ -21,22 +21,14 @@ Computer Use 不是新概念——2024 年 10 月 Anthropic 发布 Claude Comput
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
-    subgraph agent["Agent 侧"]
-        M["多模态 LLM<br/>(视觉理解)"]
-        D["决策循环<br/>(截图-思考-动作)"]
-    end
-    subgraph env["执行环境（沙箱）"]
-        S["截图器"]
-        X["动作执行器<br/>鼠标/键盘"]
-        V["虚拟显示器"]
-    end
-    M --> D
-    D -->|"动作 JSON"| X
-    X --> V
-    V --> S
+    M["多模态 LLM<br/>(视觉理解)"] --> D["决策循环<br/>(截图-思考-动作)"]
+    D -->|"动作 JSON"| X["动作执行器<br/>鼠标/键盘"]
+    X --> V["虚拟显示器"]
+    V --> S["截图器"]
     S -->|"base64 截图"| M
-    style env fill:#fdd,color:#900
 ```
+
+这是一条闭合的感知-动作循环：多模态 LLM 驱动决策循环，产出的动作 JSON 交给**沙箱内**的动作执行器（鼠标/键盘）→ 作用于虚拟显示器 → 截图器抓取画面 → base64 截图回喂 LLM 视觉理解——再看、再想、再动。执行环境整块运行在沙箱里（这是它与浏览器 Agent 最大的不同：操作的不是真实桌面）。
 
 红色区是**必须隔离的沙箱**——模型输出直接驱动鼠标键盘，等于把"手"交给了概率模型。
 
@@ -65,23 +57,13 @@ flowchart LR
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph cp["Java 侧（Spring AI 2.0）"]
-        C["ChatClient + 工具调用"]
-        T["ToolCallbackProvider<br/>(MCP 客户端工具)"]
-        G["任务护栏<br/>URL 白名单 + 超时 + 预算"]
-    end
-    subgraph mcp["Playwright MCP Server"]
-        P["navigate / click / fill<br/>extract / snapshot"]
-        B["无头 Chromium"]
-    end
-    W["目标网站"]
-    C --> T
-    T <-->|"MCP 协议 (stdio/SSE)"| P
-    P --> B
-    B <--> W
-    style cp fill:#dfd,color:#060
-    style mcp fill:#dff,color:#036
+    C["ChatClient + 工具调用"] --> T["ToolCallbackProvider<br/>(MCP 客户端工具)"]
+    T <-->|"MCP 协议 (stdio/SSE)"| P["navigate / click / fill<br/>extract / snapshot"]
+    P --> B["无头 Chromium"]
+    B <--> W["目标网站"]
 ```
+
+Java 侧三件套：ChatClient 发起工具调用，ToolCallbackProvider 把 Playwright MCP Server 暴露的浏览器动作（navigate/click/fill/extract/snapshot）装配成 MCP 客户端工具；两侧以 MCP 协议（stdio/SSE）通信，Server 侧驱动无头 Chromium 去访问目标网站。对 Java 应用来说，浏览器只是一组远程工具——沙箱与浏览器生命周期都由 MCP Server 托管；而**任务护栏（URL 白名单 + 超时 + 预算）架在 Java 侧**——Agent 能去哪、玩多久、花多少，闸门在你手里不在浏览器里。
 
 「遇到阻塞？→ [教程 05-SpringAI核心机制/10-MCP协议 §客户端集成]」
 

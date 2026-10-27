@@ -11,30 +11,19 @@
 
 它与传统 Function Calling 的差异，用一个任务看最清楚——"从 100 条订单里筛出金额超 500 的、按时间排序、取前三条拼成报表"：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    subgraph fc["传统 Function Calling：每步一次模型往返"]
-        direction TB
-        F1["LLM 决策：调 queryOrders(参数)"]
-        F2["工具返回 100 条订单 JSON<br/>全部灌进上下文"]
-        F3["LLM 决策：调 filterOrders(...)"]
-        F4["工具返回过滤结果 JSON"]
-        F5["LLM 决策：调 sortAndTop3(...)"]
-        F6["工具返回最终 JSON"]
-        F1 --> F2 --> F3 --> F4 --> F5 --> F6
-    end
-    subgraph ca["CodeAct：一段代码跑完"]
-        direction TB
-        C1["LLM 生成一段代码<br/>orders = queryOrders()<br/>big = [o for o in orders if o.amount > 500]<br/>print(top3(sorted(big))]"]
-        C2["沙箱执行<br/>循环/分支/组合全在代码内"]
-        C3["只回灌一行标准输出<br/>（最终报表）"]
-        C1 --> C2 --> C3
-    end
-    style F2 fill:#ffcdd2
-    style F4 fill:#ffcdd2
-    style C3 fill:#c8e6c9
-```
+同一个"查订单取前三"的任务，两种形态的完整对账：
+
+**传统 Function Calling——每步一次模型往返**：LLM 决策调 `queryOrders(参数)` → 工具返回 100 条订单 JSON **全部灌进上下文** → LLM 决策调 `filterOrders(...)` → 工具返回过滤结果 JSON（又一次灌入）→ LLM 决策调 `sortAndTop3(...)` → 工具返回最终 JSON。三趟往返，中间结果分文不值却全占上下文。
+
+**CodeAct——一段代码跑完**：LLM 生成一段代码（`orders = queryOrders()`、列表推导过滤、排序取前三全写在代码里）→ 沙箱执行（循环/分支/组合全在代码内）→ **只回灌一行标准输出**（最终报表）。
+
+| 维度 | 传统 Function Calling | CodeAct |
+|------|----------------------|---------|
+| 模型往返次数 | 每个工具一步——本例 3 次往返 | 1 次（生成一段代码） |
+| 中间结果 | 每步 JSON 全灌进上下文 | 只回灌一行标准输出 |
+| 组合逻辑 | 靠 LLM 多步决策串联，步数随任务膨胀 | 循环/分支/组合全在代码内 |
+
+结论先行：任务的数据加工链越长，CodeAct 省下的往返与上下文越多——这就是"从递 JSON 到写代码"的跃迁值钱的地方。
 
 三个工程收益，逐条对应上面的图：
 

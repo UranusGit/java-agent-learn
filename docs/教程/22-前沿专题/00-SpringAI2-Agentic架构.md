@@ -131,28 +131,15 @@ var agent = ChatClient.builder(chatModel)                    // 已实证
 
 真实系统很少纯手写或纯框架，主流是**分层混合**：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    subgraph OWN["自研层（控制点）"]
-        E1["事件协议/Agentic UI 管道<br/>(教程 00-Agent基础与核心/03-工具调用 §19)"]
-        E2["HITL 审批装饰器<br/>(教程 10-React前端与AgenticUI/04-流式工具调用与事件协议)"]
-        E3["治理: 配额/审计/脱敏"]
-    end
-    subgraph FRAME["框架层（效率点）"]
-        F1["Agent/Workflow 编排原语"]
-        F2["ChatMemory 读写组合"]
-        F3["Observation 集成"]
-    end
-    subgraph MODEL["模型层"]
-        M1["ChatModel (DeepSeek)"]
-    end
+三层各自放什么、为什么这么放：
 
-    OWN --> FRAME --> MODEL
+| 层 | 组成 | 定位 |
+|----|------|------|
+| **自研层（控制点）** | 事件协议/Agentic UI 管道（[教程 10-React前端与AgenticUI/04-流式工具调用与事件协议]）、HITL 审批装饰器、治理（配额/审计/脱敏） | 差异化竞争力——代码长在你手里 |
+| **框架层（效率点）** | Agent/Workflow 编排原语、ChatMemory 读写组合、Observation 集成 | 通用件交给框架，不重造轮子 |
+| **模型层** | ChatModel (DeepSeek) | 可替换的推理底座 |
 
-    style OWN fill:#ffe0b2
-    style FRAME fill:#c8e6c9
-```
+三层自上而下堆叠：**控制点自研、效率点用框架、模型可替换**——判断一段代码该不该自己写，就看它落在哪一层。
 
 **原则：治理与契约自研，编排与集成用框架**——治理（审计/审批/脱敏）是企业的差异化控制点，必须握在手里；编排原语（步骤/分支）是无差异的基础设施，框架维护比你维护可靠。这与 [教程 05-SpringAI核心机制/10-MCP协议 §管控分离] 的分层思想一脉相承：控制面自建、通用执行能力采用标准化组件。
 
