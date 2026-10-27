@@ -20,24 +20,13 @@ vLLM 是当前事实标准推理引擎（SGLang、TensorRT-LLM 为替代品）�
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph j["Java 应用层（Spring AI 2.0）"]
-        R["模型路由<br/>(OpenAiChatModel)"]
-        F["降级链：自建 vLLM → 商用 API"]
-    end
-    subgraph infra["推理基础设施"]
-        LB["负载均衡 / K8s Service"]
-        subgraph pd["PD 分离部署（生产推荐）"]
-            P["Prefill 实例<br/>(计算密集：处理新 Prompt)"]
-            D["Decode 实例<br/>(显存密集：逐 Token 生成)"]
-        end
-    end
-    R --> LB
-    LB --> P
-    P -->|"KV Cache 传输"| D
+    R["模型路由<br/>(OpenAiChatModel)"] --> LB["负载均衡 / K8s Service"]
+    LB --> P["Prefill 实例<br/>(计算密集：处理新 Prompt)"]
+    P -->|"KV Cache 传输"| D["Decode 实例<br/>(显存密集：逐 Token 生成)"]
     D -->|"OpenAI 兼容流式响应"| R
-    style j fill:#dfd,color:#060
-    style pd fill:#dff,color:#036
 ```
+
+一次请求的完整环路：Spring AI 的模型路由把请求交给负载均衡，先到 **Prefill 实例**处理新 Prompt（计算密集），算好的 KV Cache 传输给 **Decode 实例**逐 Token 生成（显存密集）——这就是 PD 分离（Prefill/Decode 分开部署），生产推荐形态；生成结果以 OpenAI 兼容流式响应回到路由。应用层还挂着一条**降级链：自建 vLLM → 商用 API**——自建实例不可用时按链路溢出，保可用性。
 
 **PD 分离的架构逻辑**：Prefill（首 Token 前的计算）吃算力，Decode（逐 Token 生成）吃显存带宽——两类负载特征相反，混部署互相拖累；分离后各自独立扩缩容。这与你学过的 [教程 11-企业级架构主干/01-微服务拆分与Agent部署]「按负载特征拆分」是同一条架构原则在 GPU 领域的投影。
 
@@ -245,25 +234,16 @@ public class VllmFleetConfig {
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph app["Spring AI 应用层（多 Bean 装配）"]
-        RT["模型路由器<br/>按任务特征选择"]
-        CA["ChatClient A ← vllmBigModel Bean"]
-        CS["ChatClient B ← vllmSmallModel Bean"]
-        CF["ChatClient F ← 商用兜底 Bean"]
-    end
-    subgraph edge["边缘机房：一台 8 卡机两个 vLLM 实例"]
-        VA["vLLM 实例 A<br/>32B 主力推理"]
-        VB["vLLM 实例 B<br/>7B 轻任务"]
-    end
-    RT --> CA
-    RT --> CS
-    RT --> CF
-    CA -->|"复杂推理 / Agent 主循环"| VA
-    CS -->|"意图分类 / 摘要等轻任务"| VB
+    RT["模型路由器<br/>按任务特征选择"]
+    RT --> CA["ChatClient A ← vllmBigModel Bean"]
+    RT --> CS["ChatClient B ← vllmSmallModel Bean"]
+    RT --> CF["ChatClient F ← 商用兜底 Bean"]
+    CA -->|"复杂推理 / Agent 主循环"| VA["vLLM 实例 A<br/>32B 主力推理"]
+    CS -->|"意图分类 / 摘要等轻任务"| VB["vLLM 实例 B<br/>7B 轻任务"]
     CF -->|"自建不可用时溢出"| G["商用 API"]
-    style app fill:#dfd,color:#060
-    style edge fill:#dff,color:#036
 ```
+
+多 Bean 装配的自部署拓扑：模型路由器按任务特征把请求分给三个 ChatClient Bean——A（vllmBigModel）接边缘机房 8 卡机上的 32B 主力实例，跑复杂推理与 Agent 主循环；B（vllmSmallModel）接同机的 7B 实例，跑意图分类、摘要等轻任务；F（商用兜底）在自建实例不可用时溢出到商用 API。一套 8 卡机跑两个 vLLM 实例，大小模型各司其职。
 
 本地开发与生产服务化的分工：单机体验、开发联调用 Ollama（[教程 20-AIInfra与推理部署/04-Ollama本地模型部署与SpringAI集成]），要生产吞吐才上 vLLM——两者同为 OpenAI 兼容端点，切换只是 base-url 的事。
 

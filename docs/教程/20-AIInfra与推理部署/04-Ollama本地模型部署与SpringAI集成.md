@@ -156,29 +156,15 @@ Ollama 模型库的量化基于 GGUF 格式，命名规则 `q{位数}{变体}`�
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph app["应用层（Spring Boot 4.1 + WebFlux）"]
-        CC["ChatClient / ChatModel<br/>(spring-ai-starter-model-openai)"]
-        EM["EmbeddingModel"]
-    end
-    subgraph runtime["Ollama 运行时（127.0.0.1:11434）"]
-        GW["OpenAI 兼容层<br/>/v1/chat/completions · /v1/embeddings"]
-        ENG["llama.cpp 推理引擎<br/>排队 + 并行槽"]
-    end
-    subgraph store["模型库（~/.ollama/models）"]
-        LLM["qwen3:8b（对话）"]
-        EMB["nomic-embed-text（嵌入）"]
-        MF["Modelfile 定制 tag"]
-    end
-    CC --> GW
-    EM --> GW
-    GW --> ENG
-    ENG --> LLM
-    ENG --> EMB
-    MF -.->|"ollama create"| LLM
-    style app fill:#dfd,color:#060
-    style runtime fill:#dff,color:#036
-    style store fill:#ffe9c7,color:#640
+    CC["ChatClient / ChatModel<br/>(spring-ai-starter-model-openai)"] --> GW["OpenAI 兼容层<br/>/v1/chat/completions · /v1/embeddings"]
+    EM["EmbeddingModel"] --> GW
+    GW --> ENG["llama.cpp 推理引擎<br/>排队 + 并行槽"]
+    ENG --> LLM["qwen3:8b（对话）"]
+    ENG --> EMB["nomic-embed-text（嵌入）"]
+    MF["Modelfile 定制 tag"] -.->|"ollama create"| LLM
 ```
+
+Ollama 本地部署的三层一图看全：**应用层**的 ChatClient（走 spring-ai-starter-model-openai）与 EmbeddingModel 都指向 Ollama 的 **OpenAI 兼容层**（`127.0.0.1:11434` 的 `/v1/chat/completions` 与 `/v1/embeddings` 端点）——这正是 Spring AI 能零成本接入的原因；兼容层把请求转给 **llama.cpp 推理引擎**（排队 + 并行槽调度），引擎按请求类型分别落到对话模型 qwen3:8b 或嵌入模型 nomic-embed-text；**模型库**（`~/.ollama/models`）里的 Modelfile 可定制 tag，`ollama create` 产出定制模型。
 
 
 ## 3. Spring AI 2.0 集成

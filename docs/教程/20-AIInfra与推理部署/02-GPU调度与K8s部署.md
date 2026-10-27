@@ -20,31 +20,15 @@ Java 工程师熟悉 K8s 的 CPU/内存调度，但 GPU 调度有三个新约束
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph k8s["K8s 集群"]
-        subgraph gw["入口层"]
-            I["Ingress<br/>(SSE 长连接超时调优)"]
-            R["推理路由器<br/>(按模型/租户分片)"]
-        end
-        subgraph pool["GPU 节点池"]
-            N1["节点 A<br/>label: gpu=A100-80G"]
-            N2["节点 B<br/>label: gpu=A100-80G"]
-            subgraph pod["推理 Pod（每 Pod 独占整卡）"]
-                V1["vLLM 副本 1"]
-                V2["vLLM 副本 2"]
-            end
-        end
-        HPA["HPA + 自定义指标<br/>(queue_depth / batch_util)"]
-        SP["缩容保护<br/>(稳态窗口 + 预热池)"]
-    end
-    O["溢出路由：商用 API"]
-    I --> R
-    R --> V1
-    R --> V2
-    HPA -.-> pool
-    R -->|"队列积压且卡满"| O
-    style k8s fill:#dff,color:#036
-    style O fill:#ffd,color:#660
+    I["Ingress<br/>(SSE 长连接超时调优)"] --> R["推理路由器<br/>(按模型/租户分片)"]
+    R --> V1["vLLM 副本 1<br/>（每 Pod 独占整卡，label: gpu=A100-80G）"]
+    R --> V2["vLLM 副本 2<br/>（每 Pod 独占整卡，label: gpu=A100-80G）"]
+    HPA["HPA + 自定义指标<br/>(queue_depth / batch_util)"] -.->|"扩缩容"| V1
+    HPA -.-> V2
+    R -->|"队列积压且卡满"| O["溢出路由：商用 API"]
 ```
+
+生产部署拓扑读三段：**入口层**是 Ingress（SSE 长连接的超时要专门调优）接推理路由器（按模型/租户分片）；路由器把请求分给 **GPU 节点池**里的 vLLM 副本——每 Pod 独占整卡（节点带 `gpu=A100-80G` label，调度按 label 选池）；**控制面旁路**是 HPA 挂自定义指标（queue_depth/batch_util）驱动副本扩缩，而队列积压且卡满时路由器直接溢出到商用 API——弹性与兜底都不占用请求主路径。缩容侧还要配稳态窗口与预热池保护，防止扩出来的实例被过快回收。
 
 ## 3. 关键配置要点
 

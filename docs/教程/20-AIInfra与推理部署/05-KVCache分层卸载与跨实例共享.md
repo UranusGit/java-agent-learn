@@ -182,21 +182,26 @@ vLLM 官方提供了对接它的连接器 **MooncakeStoreConnector**：把 vLLM 
 
 进程外 KV 池把这页翻过去了：
 
+**旧形态**——prefix cache 活在进程里，滚动更新就是灾难：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    subgraph BEFORE["旧形态：prefix cache 活在进程里"]
-        V1["vLLM 旧版本实例<br/>prefix cache 在 HBM"] -->|"滚动更新 = 换进程"| DEAD["cache 归零<br/>TTFT 尖刺 + 回放预热"]
-    end
-    subgraph AFTER["新形态：集群级 KV 池（Mooncake Store）"]
-        POOL["进程外分布式 KV 池<br/>内容寻址 · 不随进程生死"]
-        V2["新版本实例"] -->|"启动即接入"| POOL
-        V3["灰度期并存的另一版本实例"] -->|"同一前缀哈希 → 直接命中"| POOL
-    end
-    BEFORE -.->|"02 篇 §4 痛点驱动"| AFTER
-    style DEAD fill:#ffcdd2
-    style POOL fill:#c8e6c9
+flowchart LR
+    V1["vLLM 旧版本实例<br/>prefix cache 在 HBM"] -->|"滚动更新 = 换进程"| DEAD["cache 归零<br/>TTFT 尖刺 + 回放预热"]
 ```
+
+02 篇 §4 的痛点在这里被放大：prefix cache 存在实例进程的 HBM 里，滚动更新换进程的瞬间缓存归零——TTFT 尖刺 + 用回放流量重新预热，一轮发布就疼一次。
+
+**新形态**——集群级 KV 池（Mooncake Store）把缓存搬出进程：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    V2["新版本实例"] -->|"启动即接入"| POOL["进程外分布式 KV 池<br/>内容寻址 · 不随进程生死"]
+    V3["灰度期并存的另一版本实例"] -->|"同一前缀哈希 → 直接命中"| POOL
+```
+
+KV 池活在进程外、内容寻址——新版本实例启动即接入即可复用历史前缀；灰度期新旧两个版本实例并存，同一前缀哈希直接命中同一份池内缓存。换版、扩容、重启都不再触发缓存归零——这正是 02 篇 §4 痛点在新形态下的解法。
 
 三个具体兑现：
 
@@ -228,11 +233,11 @@ sequenceDiagram
     participant P as Prefill 实例
     participant TE as 传输层<br/>（Mooncake Transfer Engine / NIXL）
     participant D as Decode 实例
-    App->>P：OpenAI 兼容请求（长 prompt，经调度器路由）
-    P->>P：prefill 计算 prompt 的 KV
-    P->>TE：按层推送 KV（RDMA 直传显存）
-    TE->>D：对端按层接收、就位
-    D->>App：decode 逐 Token 生成，流式响应（SSE）
+    App->>P: OpenAI 兼容请求（长 prompt，经调度器路由）
+    P->>P: prefill 计算 prompt 的 KV
+    P->>TE: 按层推送 KV（RDMA 直传显存）
+    TE->>D: 对端按层接收、就位
+    D->>App: decode 逐 Token 生成，流式响应（SSE）
 ```
 
 现行主流通路两条（本领域演进快，**以所引版本文档为准**）：
