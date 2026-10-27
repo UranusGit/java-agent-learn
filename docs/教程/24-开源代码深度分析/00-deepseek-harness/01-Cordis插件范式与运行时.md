@@ -18,26 +18,17 @@ Cordis 是 DeepSeek Harness 底下 vendored 的插件框架，其设计哲学来
 
 为什么 DeepSeek 团队选择 **vendoring（以源码拷贝）** 而非 npm 依赖？`vendor/README.md:3-5`：使 harness *fully owns its framework layer (auditable, patchable, pinned)*——完全拥有框架层（可审计、可打补丁、版本钉死）。代价是维护上游 diff 的成本，而仓库用 **18 条本地修改日志 + check-vendor-manifest.sh 门禁**把这份成本制度化（详见 [10-工程化体系与研发效能]）。
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TD
-    subgraph vendor["vendor/ (源码拷贝)"]
-        C["cordis<br/>核心框架"]
-        L["loader<br/>配置加载器"]
-        I["include<br/>entry 解析 + patch"]
-        T["timer / group / hmr / logger-console"]
-        K["cosmokit / schemastery<br/>基础库"]
-    end
-    subgraph harness["Harness 消费"]
-        H["packages/*<br/>所有插件"]
-    end
-    C --> H
-    L --> H
-    I --> H
-    K --> C
-    K --> L
-    K --> I
-```
+vendor/ 是源码拷贝的第三方依赖层，包与包的依赖关系：
+
+| vendor/ 包 | 角色 | 被谁依赖 |
+|-----------|------|---------|
+| cosmokit / schemastery | 基础库 | cordis、loader、include |
+| cordis | 核心框架 | packages/*（全部插件） |
+| loader | 配置加载器 | packages/*（全部插件） |
+| include | entry 解析 + patch | packages/*（全部插件） |
+| timer / group / hmr / logger-console | 周边件 | 按需引入 |
+
+依赖方向一句话：基础库托住三个框架件（cordis/loader/include），三个框架件再被所有插件消费——Harness 侧（`packages/*`）只 import vendor 的稳定 API，不感知其内部变化。
 
 ## 二、Cordis 五大理念
 

@@ -23,31 +23,17 @@
 
 ## 二、① 设计哲学：五条哲学（改变底层判断）
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    subgraph dsh["DeepSeek Harness 机制"]
-        direction TB
-        P1["P1 会话日志即真相<br/>模型可见输入可从日志重建"]
-        P2["P2 一切皆插件<br/>注册是可逆 effect"]
-        P3["P3 能力缝三分离<br/>定义 / 提供者 / 消费者"]
-        P4["P4 状态由数据推导<br/>不维护第二套状态机"]
-        P5["P5 fail-closed<br/>无法保证安全就拒绝"]
-    end
-    subgraph java["Java / Spring AI 落点"]
-        direction TB
-        J1["session_event 追加表<br/>+ append 唯一写入口 + deriveMessages()"]
-        J2["@Component + SmartLifecycle<br/>+ 可逆注册表"]
-        J3["抽象接口 + @ConditionalOnProperty 实现<br/>+ @Component 消费者"]
-        J4["fold(List⟨Event⟩) → State<br/>内存态只当缓存"]
-        J5["工具默认 deny<br/>审批无 answerer 默认拒绝"]
-    end
-    P1 --> J1
-    P2 --> J2
-    P3 --> J3
-    P4 --> J4
-    P5 --> J5
-```
+五条哲学逐条映射到 Java / Spring AI 的落点：
+
+| DeepSeek Harness 机制 | Java / Spring AI 落点 |
+|----------------------|----------------------|
+| **P1 会话日志即真相**（模型可见输入可从日志重建） | session_event 追加表 + append 唯一写入口 + `deriveMessages()` |
+| **P2 一切皆插件**（注册是可逆 effect） | `@Component` + `SmartLifecycle` + 可逆注册表 |
+| **P3 能力缝三分离**（定义 / 提供者 / 消费者） | 抽象接口 + `@ConditionalOnProperty` 实现 + `@Component` 消费者 |
+| **P4 状态由数据推导**（不维护第二套状态机） | `fold(List⟨Event⟩) → State`，内存态只当缓存 |
+| **P5 fail-closed**（无法保证安全就拒绝） | 工具默认 deny，审批无 answerer 默认拒绝 |
+
+五条互相咬合：P1 保证可重建（审计与回放的底座），P4 说"既然可重建就不维护第二套状态"，P2/P3 保证扩展点可插拔可回滚，P5 是所有不确定路径的兜底姿态——移植到 Java 时五条一起搬，拆开搬就丢了咬合关系。
 
 读图引导：左列是五条语言无关的哲学，右列是逐条对应的 Java 落点，五条平行线没有先后依赖——可以按当前痛点任选一条先落；注意 P2/P3 的落点都落在「注册与替换」这一层，说明插件化与能力缝在 Java 里共用同一套 Bean/接口机制。
 

@@ -16,31 +16,34 @@
 
 本领域回答：**浏览器、CLI、SDK、ACP 各以什么形态接入引擎？** 核心架构是「传输无关的宿主网关 + 多种物理载体」：
 
+接入形态与宿主的协作分两段看。
+
+**第一段：四种客户端各走各的入口**：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
-    subgraph clients["接入形态"]
-        W["React Web UI (client modules)"]
-        C["CLI (apps/cli)"]
-        S["SDK (jsonrpc)"]
-        A["ACP 客户端"]
-    end
-    subgraph host2["宿主侧"]
-        AP["ctx.apiProxy<br/>传输无关网关"]
-        WS["ctx.webServer<br/>plain node:http"]
-        CON["ctx.connection<br/>RPC carrier + trust"]
-        GW["ctx.typertGateway<br/>Typert RPC 网关"]
-    end
-    W -->|Connection RPC + 双流事件| AP
-    C -->|profile boot| BOOT["app-boot / cmdline"]
-    S -->|stdio JSON-RPC| SDKSRV["sdk server"]
-    A -->|ACP JSON-RPC| ACPBR["acp bridge"]
-    AP --> CON
-    AP --> WS
-    CON --> GW
-    GW --> TY["ctx.typert 服务"]
-    BOOT --> BUN["bundle / profile 层叠"]
+    W["React Web UI (client modules)"] -->|"Connection RPC + 双流事件"| AP["ctx.apiProxy<br/>传输无关网关"]
+    C["CLI (apps/cli)"] -->|"profile boot"| BOOT["app-boot / cmdline"]
+    S["SDK (jsonrpc)"] -->|"stdio JSON-RPC"| SDKSRV["sdk server"]
+    A["ACP 客户端"] -->|"ACP JSON-RPC"| ACPBR["acp bridge"]
 ```
+
+React Web UI 走 Connection RPC + 双流事件进 apiProxy；CLI 直接走 profile boot；SDK 走 stdio JSON-RPC 进 sdk server；ACP 客户端走 ACP JSON-RPC 进 acp bridge——传输协议各不相同，入口各自收敛。
+
+**第二段：宿主侧的收口链**：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    AP["ctx.apiProxy（第一段入口）"] --> CON["ctx.connection<br/>RPC carrier + trust"]
+    AP --> WS["ctx.webServer<br/>plain node:http"]
+    CON --> GW["ctx.typertGateway<br/>Typert RPC 网关"]
+    GW --> TY["ctx.typert 服务"]
+    BOOT["app-boot / cmdline（第一段 CLI 入口）"] --> BUN["bundle / profile 层叠"]
+```
+
+apiProxy 收口到 connection（RPC carrier + trust 语义）与 webServer；connection 再经 typertGateway 网关落到 ctx.typert 服务；CLI 那条 boot 路径则落在 bundle / profile 层叠上。传输形态五花八门，宿主内的信任与路由语义只有一套。
 
 ## 二、启动组合：profile / bundle / patch
 

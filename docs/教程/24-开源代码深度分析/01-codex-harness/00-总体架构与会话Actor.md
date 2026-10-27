@@ -22,38 +22,34 @@
 
 ## 二、crate 拓扑（分层职责）
 
+crate 拓扑分两段看：先看请求主路径，再看可复用 crate 清单。
+
+**主路径**——前端宿主汇入核心层，核心层四条支线：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph hosts["前端宿主层"]
-        TUI["tui"]
-        IDE["app-server<br/>(IDE/Web 复用)"]
-    end
-    subgraph core["核心层"]
-        CORE["core<br/>(harness 心脏)"]
-        SES["session/thread_manager"]
-        TASKS["tasks<br/>(SessionTask)"]
-        TOOLS["core/tools"]
-        CTXM["context_manager/compact"]
-        CLIENT["client/responses_retry"]
-    end
-    subgraph reusable["可复用 crate"]
-        TS["tools<br/>(spec/executor 契约)"]
-        SBX["sandboxing"]
-        PROTO["protocol/app-server-protocol"]
-        RMCP["rmcp-client / mcp-server"]
-    end
-    MODEL["模型 API"]
-    TUI --> CORE
-    IDE --> CORE
-    CORE --> SES --> TASKS
-    CORE --> TOOLS --> TS
-    CORE --> CTXM
-    CORE --> CLIENT --> MODEL
-    TOOLS --> SBX
-    IDE --- PROTO
-    style CORE fill:#fff9c4
+    TUI["tui"] --> CORE["core<br/>(harness 心脏)"]
+    IDE["app-server<br/>(IDE/Web 复用)"] --> CORE
+    CORE --> SES["session/thread_manager"] --> TASKS["tasks<br/>(SessionTask)"]
+    CORE --> TOOLS["core/tools"]
+    CORE --> CTXM["context_manager/compact"]
+    CORE --> CLIENT["client/responses_retry"] --> MODEL["模型 API"]
+    TOOLS --> SBX["sandboxing"]
 ```
+
+两个前端宿主（tui 与 app-server）都只消费 core；core 向下分四条支线——session/thread_manager 管会话与任务（托出 SessionTask）、core/tools 管工具执行（落在 sandboxing 上）、context_manager/compact 管上下文与压缩、client/responses_retry 管模型调用（直达模型 API）。
+
+**可复用 crate 清单**：
+
+| 可复用 crate | 职责 | 被谁复用 |
+|-------------|------|---------|
+| tools（spec/executor 契约） | 工具契约层 | core/tools |
+| sandboxing | 沙箱执行 | core/tools |
+| protocol / app-server-protocol | IDE/Web 复用的协议层 | app-server（IDE/Web 宿主） |
+| rmcp-client / mcp-server | MCP 客户端与服务端 | core/tools 及外部集成 |
+
+可复用 crate 与 core 的关系是"契约下沉"：core/tools 消费 tools 与 sandboxing 的契约，app-server 不经过 core 直接复用 protocol——宿主与核心的解耦就落在这条协议缝上。
 
 分层要点：**宿主（TUI/IDE/Web）只通过协议层消费事件**，核心层不依赖任何宿主——一个后端进程服务多前端，这正是"管控分离"思想在单机尺度上的体现（对照 [教程 11-企业级架构主干/00-管控分离架构]）。
 

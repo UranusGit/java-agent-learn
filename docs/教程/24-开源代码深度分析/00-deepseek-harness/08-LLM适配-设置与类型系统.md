@@ -17,32 +17,33 @@
 
 本领域回答三个问题：**模型怎么接进来？配置怎么管？类型系统如何支撑跨进程调用？**
 
+LLM 适配缝与支撑体系分两段看。
+
+**第一段：ctx.llm 适配器缝——一个注册表、三个适配器**：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
-    subgraph seam["ctx.llm 适配器缝"]
-        LLM["LlmRuntime<br/>适配器注册表 + stream 面"]
-        A1["llm-deepseek<br/>(OpenAI 兼容直接 fetch+SSE)"]
-        A2["llm-pi-ai<br/>(pi-ai 库型多 Provider)"]
-        A3["llm-replay<br/>(测试回放)"]
-    end
-    subgraph support["支撑体系"]
-        S["ctx.settings 设置缝<br/>三层解析 + 热发布"]
-        T["ctx.tokenMeter<br/>replay 感知 Token 计量"]
-        R["llm-retry<br/>持久化重试"]
-        P["ctx.agentPresets<br/>per-会话插件组合"]
-        TY["ctx.typert<br/>类型系统四件套"]
-    end
-    LLM --> A1
-    LLM --> A2
-    LLM --> A3
-    LLM --> T
-    A1 --> S
-    A2 --> S
-    A1 --> P
-    A2 --> P
-    LLM --> TY
+    LLM["LlmRuntime<br/>适配器注册表 + stream 面"] --> A1["llm-deepseek<br/>(OpenAI 兼容直接 fetch+SSE)"]
+    LLM --> A2["llm-pi-ai<br/>(pi-ai 库型多 Provider)"]
+    LLM --> A3["llm-replay<br/>(测试回放)"]
 ```
+
+LlmRuntime 是适配器注册表与统一的 stream 面：生产走 llm-deepseek（OpenAI 兼容直接 fetch+SSE），多供应商走 llm-pi-ai（库型多 Provider），测试走 llm-replay（回放）——三个后端在注册表后可替换。
+
+**第二段：支撑体系——适配器落在哪里**：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TD
+    A1b["llm-deepseek / llm-pi-ai（第一段适配器）"] --> S["ctx.settings 设置缝<br/>三层解析 + 热发布"]
+    A1b --> P["ctx.agentPresets<br/>per-会话插件组合"]
+    LLMb["LlmRuntime（第一段）"] --> T["ctx.tokenMeter<br/>replay 感知 Token 计量"]
+    LLMb --> TY["ctx.typert<br/>类型系统四件套"]
+    R["llm-retry<br/>持久化重试"] -.-> LLMb
+```
+
+生产适配器依赖 settings 缝（三层解析 + 热发布）取凭证与参数、依赖 agentPresets 做 per-会话插件组合；LlmRuntime 本体挂 tokenMeter（replay 感知的计量）与 typert（类型系统四件套），llm-retry 以持久化重试兜底。
 
 ## 二、llm：模型词汇与适配器缝
 

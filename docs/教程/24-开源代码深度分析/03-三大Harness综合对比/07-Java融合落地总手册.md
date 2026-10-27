@@ -4,51 +4,51 @@
 
 ## 一、系统全景：七个模块与三家出处
 
+七个模块的全景按四条线看，各一张图。
+
+**主执行链**——请求从网关到沙箱的一条线：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    subgraph ENTRY["接入层"]
-        GW["SSE/WS 网关<br/>协议投影"]
-    end
-    subgraph KERNEL["会话内核（主学 codex）"]
-        ACT["单写者会话 Actor<br/>有界命令 + 无界事件"]
-        TASK["SessionTask 统一生命周期"]
-        CXL["三段式取消 + Steering"]
-    end
-    subgraph GOV["治理层（主学 claude-code）"]
-        PERM["七步权限管线"]
-        APR["多路竞速审批 + 审批缓存"]
-        BUD["预算与成本台账"]
-    end
-    subgraph EXEC["执行层（三家融合）"]
-        POOL["权限感知工具池"]
-        PIPE["工具执行管线<br/>失败回填"]
-        SBX["沙箱缝（可换提供者）"]
-    end
-    subgraph CTX["上下文层（主学 claude-code + codex 独门）"]
-        PIPE5["五层压缩管道"]
-        CACHE["缓存分水岭"]
-        MEM["记忆分层"]
-    end
-    subgraph ORCH["编排层（claude-code 组织 + dsh 机制）"]
-        SUB["子代理提供者接口"]
-        TEAM["协调者 + 邮箱"]
-    end
-    subgraph STORE["真相层（渐进迁移到 dsh 模型）"]
-        LOG["追加式会话日志"]
-        PROJ["投影读取面"]
-    end
-    GW --> ACT
-    ACT --> TASK
-    ACT --> CXL
-    ACT --> PERM --> APR --> POOL --> PIPE --> SBX
-    ACT --> PIPE5 --> CACHE --> MEM
-    ACT --> SUB --> TEAM
-    PIPE --> LOG
-    PIPE5 --> LOG
-    LOG --> PROJ --> GW
-    BUD -.-> ACT
+    GW["SSE/WS 网关<br/>协议投影（接入层）"] --> ACT["单写者会话 Actor<br/>有界命令 + 无界事件<br/>（会话内核，主学 codex）"]
+    ACT --> PERM["七步权限管线<br/>（治理层，主学 claude-code）"] --> APR["多路竞速审批 + 审批缓存"]
+    APR --> POOL["权限感知工具池<br/>（执行层，三家融合）"] --> PIPE["工具执行管线<br/>失败回填"] --> SBX["沙箱缝（可换提供者）"]
 ```
+
+请求经网关投影进单写者 Actor，主执行链一路穿过权限管线、竞速审批、工具池、执行管线，最后落在可换提供者的沙箱缝上。Actor 侧还挂着两件内核设施：**SessionTask 统一生命周期**（每个会话任务的可观测单元）与**三段式取消 + Steering**（打断与转向的分级语义）——它们不占主链，但主链上每一步都活在它们划定的生命周期里。
+
+**上下文线**——Actor 侧出的另一条装配链：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    ACT["会话 Actor（主执行链入口）"] --> PIPE5["五层压缩管道<br/>（上下文层，主学 claude-code）"] --> CACHE["缓存分水岭"]
+    CACHE --> MEM["记忆分层"]
+```
+
+Actor 同时驱动上下文装配：五层压缩管道 → 缓存分水岭 → 记忆分层——治理与上下文两条线并行不互相阻塞。
+
+**编排线**——子代理组织：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    ACT["会话 Actor（主执行链入口）"] --> SUB["子代理提供者接口<br/>（编排层，claude-code 组织 + dsh 机制）"] --> TEAM["协调者 + 邮箱"]
+```
+
+**真相层与回环**——所有线的落盘出口：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart TB
+    PIPE["工具执行管线（主执行链出口）"] --> LOG["追加式会话日志<br/>（真相层，渐进迁移到 dsh 模型）"]
+    MEM["记忆分层（上下文线出口）"] --> LOG
+    LOG --> PROJ["投影读取面"] --> GW["SSE/WS 网关（回到请求入口）"]
+    BUD["预算与成本台账（治理层旁路）"] -.-> ACT
+```
+
+执行线与上下文线都落进追加式会话日志，投影读取面从日志 fold 出读取视图回流网关；预算台账以旁路方式监督 Actor。四条线在日志处汇合——这就是"渐进迁移到 dsh 模型"的含义：日志是唯一真相，其余皆投影。
 
 阅读方式：每个模块三段式——**为什么这样设计（三家的教训）→ Java 怎么做（接口草图）→ 怎么验证**。
 

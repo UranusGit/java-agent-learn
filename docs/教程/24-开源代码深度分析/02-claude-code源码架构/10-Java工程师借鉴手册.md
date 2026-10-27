@@ -6,35 +6,19 @@
 
 先看一张全系列知识如何装进 Java 系统的结构图——左边是 Claude Code 的子系统，右边是 Spring 技术栈的承接点，后面各节按优先级展开：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
-    subgraph CC["Claude Code 子系统"]
-        A1["Agent 循环 + 五类终止"]
-        A2["工具注册表"]
-        A3["系统提示 Section + 缓存分水岭"]
-        A4["五层上下文压缩"]
-        A5["权限七步管线 + Plan Mode"]
-        A6["子 Agent 隔离 + MCP 治理"]
-        A7["持久化恢复 + Flag 灰度 + 可观测"]
-    end
-    subgraph J["Java / Spring AI 2.0 承接点"]
-        B1["ChatClient + ToolCallingManager 装饰器"]
-        B2["@Tool / ToolCallback + 权限感知工具池"]
-        B3["Section 聚合器 Bean + 稳定排序"]
-        B4["自研 ChatMemoryRepository + 结果落盘"]
-        B5["规则引擎 + HITL 审批 + 容器沙箱"]
-        B6["递归 ChatClient + MCP 客户端治理"]
-        B7["事件溯源会话 + 配置中心 + Observation"]
-    end
-    A1 --> B1
-    A2 --> B2
-    A3 --> B3
-    A4 --> B4
-    A5 --> B5
-    A6 --> B6
-    A7 --> B7
-```
+七个子系统逐条映射到 Java / Spring AI 2.0 的承接点：
+
+| Claude Code 子系统 | Java / Spring AI 2.0 承接点 |
+|-------------------|---------------------------|
+| Agent 循环 + 五类终止 | ChatClient + ToolCallingManager 装饰器 |
+| 工具注册表 | `@Tool` / ToolCallback + 权限感知工具池 |
+| 系统提示 Section + 缓存分水岭 | Section 聚合器 Bean + 稳定排序 |
+| 五层上下文压缩 | 自研 ChatMemoryRepository + 结果落盘 |
+| 权限七步管线 + Plan Mode | 规则引擎 + HITL 审批 + 容器沙箱 |
+| 子 Agent 隔离 + MCP 治理 | 递归 ChatClient + MCP 客户端治理 |
+| 持久化恢复 + Flag 灰度 + 可观测 | 事件溯源会话 + 配置中心 + Observation |
+
+七行就是本系列七个篇章的索引——每一行左侧是 Claude Code 已验证的设计，右侧是它在 Spring AI 技术栈里最自然的落点；后面各节逐行展开。
 
 
 | # | Claude Code 知识点 | 详见 | Java 落地优先级 | 本篇节 |

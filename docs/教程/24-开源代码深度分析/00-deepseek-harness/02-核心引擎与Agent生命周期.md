@@ -48,27 +48,16 @@ flowchart LR
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
-    subgraph 写["写侧 (唯一入口)"]
-        A["Session.append(type, data)<br/>seq 单调 + JSON 校验 + deepFreeze"]
-    end
-    subgraph 读["读侧 (投影)"]
-        B["deriveMessages() 模型历史"]
-        C["foldRequestHeader 请求头"]
-        D["surface 层 (append/replace)"]
-    end
-    subgraph 驱["驱动侧"]
-        E["agent-loop: turn/step 状态机"]
-        F["tools: 四段执行管线"]
-        G["invariants: 运行时守护"]
-    end
-    A --> B
-    A --> C
-    A --> D
-    E --> A
-    F --> A
-    G -. "守护铁律" .-> A
-    G -. "守护铁律" .-> E
+    E["agent-loop: turn/step 状态机"] --> A["Session.append(type, data)<br/>seq 单调 + JSON 校验 + deepFreeze"]
+    F["tools: 四段执行管线"] --> A
+    A --> B["deriveMessages() 模型历史"]
+    A --> C["foldRequestHeader 请求头"]
+    A --> D["surface 层 (append/replace)"]
+    G["invariants: 运行时守护"] -.->|"守护铁律"| A
+    G -.->|"守护铁律"| E
 ```
+
+会话日志的三侧一图看全：**写侧唯一入口**是 `Session.append`（seq 单调 + JSON 校验 + deepFreeze 三重纪律）——驱动侧的 agent-loop 状态机与 tools 管线全部经它写入；**读侧是投影**——模型历史、请求头、surface 层都只是 append 流的派生视图，不产生第二写入口；**invariants 是守护**——以虚线盯住写入口与状态机两处（守护铁律），谁违反谁当场失败。
 
 ## 二、session：事件溯源日志（唯一的真相）
 
