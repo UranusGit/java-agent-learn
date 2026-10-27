@@ -337,17 +337,16 @@ Mono<String> merged = Mono.zip(summary, profile)
         .map(t -> t.getT1() + " | " + t.getT2());
 ```
 
+MVC 的写法只能串行：调下游 A（500ms）→ 调下游 B（300ms）→ 合并返回，总耗时 = 500 + 300 = 800ms。WebFlux 用 `zip` 把两个调用并行发出：
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
-    subgraph 同步聚合["MVC：串行，耗时 = 500+300"]
-        A1["调下游A 500ms"] --> A2["调下游B 300ms"] --> A3["合并返回"]
-    end
-    subgraph 响应式["WebFlux：并行，耗时 = max(500,300)"]
-        B1["调下游A 500ms"] --> B3["zip 合并"]
-        B2["调下游B 300ms"] --> B3
-    end
+    B1["调下游A 500ms"] --> B3["zip 合并"]
+    B2["调下游B 300ms"] --> B3
 ```
+
+两个下游调用同时出发，`zip` 等两者都完成后合并——总耗时 = max(500, 300) = 500ms。同样拿两份数据，响应式省下的 300ms 不是优化出来的，是"不被串行写法浪费"出来的。
 
 **WebClient 关键方法规格**（spring-webflux 7.0.8，javap 实证）：
 
