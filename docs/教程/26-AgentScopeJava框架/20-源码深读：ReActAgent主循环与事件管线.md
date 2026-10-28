@@ -149,6 +149,17 @@ private Flux<AgentEvent> buildAgentStream(
 | `rc` | `RuntimeContext` | 本次调用的身份与元数据 |
 | `soTool` / `soCompleted` / `soResultMsg` | — | 结构化输出兜底工具的私有三件套（挂在作用域而非共享 Toolkit，防并发串台） |
 
+作用域与单例的边界一张图钉住——读图引导：实线是每次调用私有的"作用域行李"，虚线指向全体调用共享的单例资产；**哪些东西天生并发安全、哪些要靠串行门与 CAS 保护**，一图分清。
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart LR
+    CE["CallExecution<br/>（每调用一个作用域）"] --> F1["state：AgentState 快照"]
+    CE --> F2["loadedVersion / loadedContextSize<br/>（CAS 基准）"]
+    CE --> F3["permissionEngine / systemMsg<br/>/ eventSink / rc"]
+    CE -.读取单例共享件.-> RA["ReActAgent 单例<br/>middlewares 洋葱 · model · toolkit<br/>· AgentStateStore"]
+```
+
 **并发语义**：两个用户同时调同一个 Agent = 两个 `CallExecution` + 两个 `AgentState` 副本，互不可见；落库时才在存储层用版本号裁决（23 篇展开 CAS 细节）。**但有一处重要补充（22 篇 §7 源码实证）**：**同一会话**的两个并发调用不会产生两个并行作用域——`AgentBase.runLifecycle` 的同会话串行门（`serializeOnKey`，以 `(userId, sessionId)` 槽位为 key 的无锁 FIFO 链）让它们排队执行；不同会话才真正并行。同会话状态竞争在设计上就不可能发生，代价是同会话并发请求感受排队延迟。
 
 ### 4.1 `doCallInner`：五路分发——恢复语义的完整决策树
@@ -177,6 +188,40 @@ flowchart TB
 - **关掉恢复又不给结果的调用直接抛异常**（L1789-1793）：`IllegalStateException` 列出全部 pending id——框架宁可不服务也不静默丢一致性。
 
 ## 5. 主循环三相位：reasoning → acting → summarizing
+
+先把三相位串成一次 call 的方法级时序——读图引导：从上往下是完整调用链，前三步在入口层，第 4 步起进入 `CallExecution` 作用域；`loop` 框就是 reasoning → acting 的迭代体，三个出口（纯文本 / 权限 ASK / 轮数耗尽见 §5.4）都在图上：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    autonumber
+    participant APP as 调用方
+    participant RA as ReActAgent 入口层
+    participant CE as CallExecution（每调用作用域）
+    participant LLM as 模型（modelCallStream）
+    participant TK as Toolkit
+
+    APP->>RA: call(msgs, ctx)
+    RA->>RA: buildAgentStream：生成 replyId + 事件 sink
+    RA->>CE: onAgent 链 → runLifecycle → doCall，新建作用域
+    CE->>CE: doCallInner 五路分发（§4.1 决策树）
+    loop 每轮迭代（maxIters 封顶）
+        CE->>LLM: reasoning：checkInterrupted → firePreReasoning → 流式推理
+        LLM-->>CE: chunk 流（文本 / 思考 / 工具调用）
+        CE->>CE: ReasoningContext 聚合 → runPostReasoningPipeline 五出口
+        alt 产出工具调用
+            CE->>CE: acting：evaluatePermissions 权限闸
+            CE->>TK: runToolBatch 执行（ALLOW 批次）
+            TK-->>CE: ToolResultBlock 写回上下文
+        else 纯文本
+            Note over CE: MODEL_STOP 收尾
+        else 权限 ASK
+            CE-->>RA: RequireUserConfirmEvent → 带 PERMISSION_ASKING 返回
+        end
+    end
+    CE-->>RA: 最终 Msg（AgentResultEvent）
+    RA-->>APP: AgentEndEvent（doFinally）→ 流终止
+```
 
 ### 5.1 `reasoning(int iter, boolean ignoreMaxIters)`（L2294-2423）
 

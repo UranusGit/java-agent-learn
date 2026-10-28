@@ -52,6 +52,18 @@ public Builder middleware(MiddlewareBase middleware) {
 
 读这张表的正确方式：**它就是 09 篇"Harness 记忆管线"的源码索引**——记忆三件套（flush/maintenance/compaction）+ 卸载件（eviction）在位置 6-9 连续排布，且都在 `TranscriptMiddleware`（审计）之后、子 Agent 件之前。22 篇的"隐式挂载 vs 用户配置"在这里的反面印证：**Harness 层的能力全部是显式中间件，你甚至可以在 builder 里插自己的中间件到它们之间**（顺序由你调 `middleware()` 的时机决定——在 build 之前注册的用户中间件按稳定排序与它们并列）。
 
+门面与 17 个内置件的组装关系一张图钉住——读图引导：门面不是继承是组装——你注册的每个中间件被**同时**塞进 Harness 自己的列表和 inner 的列表（虚线双登记），build 时 17 个内置件按上表序号进洋葱，注册顺序即运行期内外顺序：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart LR
+    U["你：builder.middleware(mw)"] --> HA["HarnessAgent.Builder<br/>（配置门面）"]
+    U -.同一调用双登记.-> IN["inner = ReActAgent.builder()<br/>（L1192 直接持有）"]
+    HA --> BUILT["build()（L2427-2860）：<br/>17 个内置中间件按代码顺序进洋葱"]
+    IN --> BUILT
+    BUILT --> PROD["产品 = 配好洋葱的 ReActAgent<br/>（要裸核走 ReActAgent.builder() 直连）"]
+```
+
 ## 3. `CompactionMiddleware`：挂在 onReasoning 上的动态阈值
 
 压缩不是后台定时任务，而是**每次推理前的前置检查**（javadoc L39："Fires on onReasoning"）——模型每次被调用前，管线先问一句"该压了吗"。

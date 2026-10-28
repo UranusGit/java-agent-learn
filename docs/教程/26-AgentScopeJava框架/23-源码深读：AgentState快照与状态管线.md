@@ -42,6 +42,18 @@
 
 ## 3. 两内置后端的源码形态
 
+存储侧的组件结构先立地图——读图引导：接口是唯一的契约面，三个后端挂同一接口，**`supportsVersioning` 的真假决定 §4 冲突策略有没有牙齿**（InMemory 真、JsonFile 假、Redis 扩展真）：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart LR
+    APP["ReActAgent<br/>persistAgentStateCas（§4）"] --> IF["AgentStateStore 接口<br/>（228 行规格书：槽位寻址 /<br/>UNVERSIONED / saveIfVersion 三态）"]
+    IF --> M1["InMemoryAgentStateStore<br/>supportsVersioning=true<br/>（参照实现，生产不用）"]
+    IF --> M2["JsonFileAgentStateStore<br/>默认后端：不支持 CAS<br/>→ last-writer-wins"]
+    IF --> EXT["Redis 扩展后端<br/>agentscope-extensions-redis<br/>（多副本必选）"]
+    IF -.legacy 数据迁移.-> LG["LegacyStateLoader（§5）"]
+```
+
 ### 3.1 `InMemoryAgentStateStore`：版本机制的参照实现
 
 结构三层（L52、L211-226）：
