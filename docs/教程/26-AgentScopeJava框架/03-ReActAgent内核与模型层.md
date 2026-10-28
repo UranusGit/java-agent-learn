@@ -6,18 +6,30 @@
 
 ReAct（Reasoning + Acting，"推理-行动"循环）不是 AgentScope 的发明，而是它把这个循环做成了内核。先用做饭类比它：**尝一口汤（推理：问模型该怎么办）→ 决定加盐（模型说：调一下查盐量的工具）→ 加盐尝味（行动：执行工具，结果交回模型）→ 再尝一口（再推理）……直到觉得味道对了（模型给出最终回复）**。权限检查、HITL、中间件、事件流全部挂在这个循环的关节上——这就是 00 篇说的"底层不变，能力分层挂载"。类比失效边界：做饭的人自己尝味道，而这里"尝味道"和"决定加什么"都是模型在做，工具只是它的手。
 
-读图引导：主链是左到右的执行序；菱形处是两个退出判断。对照点：`maxIters`（默认 10，builder 可调）是循环刹车——达到上限发 `EXCEED_MAX_ITERS` 事件并带 `MAX_ITERATIONS` 原因返回，这是防死循环的最后闸门。
+读图引导：从上往下是时间线，`loop` 框就是推理-行动的循环体——每轮推理后模型要么交回工具调用（循环继续），要么交回纯文本（循环到头）。对照点：`maxIters`（默认 10，builder 可调）是循环刹车——达到上限发 `EXCEED_MAX_ITERS` 事件并带 `MAX_ITERATIONS` 原因返回，这是防死循环的最后闸门。
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 280, "nodeSpacing": 14, "rankSpacing": 22}}}%%
-flowchart LR
-    IN["输入消息<br/>call(List⟨Msg⟩, ctx)"] --> CTX["载入会话状态<br/>AgentState 上下文"]
-    CTX --> RS{"推理 Reasoning"}
-    RS -->|"模型返回工具调用"| ACT["行动 Acting<br/>权限检查 → 执行工具"]
-    ACT -->|结果写回上下文| RS
-    RS -->|"无工具调用<br/>自然结束"| OUT["最终回复 Msg<br/>generateReason=MODEL_STOP"]
-    RS -->|"达到 maxIters"| CAP["带 MAX_ITERATIONS 返回"]
-    ACT -->|"权限 ASK / 外部工具"| SUSP["挂起等人工<br/>generateReason=PERMISSION_ASKING"]
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    autonumber
+    participant Core as ReAct 内核
+    participant LLM as 模型 API
+    participant T as 工具（经权限闸）
+
+    Core->>Core: 载入会话状态（AgentState 上下文）
+    loop 推理-行动循环（maxIters 默认 10 封顶）
+        Core->>LLM: 推理：上下文 + 激活组工具 Schema
+        alt 模型返回工具调用
+            LLM-->>Core: ToolUseBlock（name + input）
+            Core->>Core: 权限闸三态（deny / ask / allow）
+            Core->>T: 执行 callAsync
+            T-->>Core: 结果写回上下文，进入下一轮推理
+        else 模型返回纯文本
+            LLM-->>Core: 最终回复 Msg
+            Note over Core: generateReason=MODEL_STOP，循环结束
+        end
+    end
+    Note over Core: 另两个出口：MAX_ITERATIONS（轮数封顶）/ PERMISSION_ASKING（权限 ASK / 外部工具，挂起等人工）
 ```
 
 **先猜后验**：没有工具时这个循环退化成什么？（答案：一轮推理直接到 `OUT`——这就是为什么"不带工具的 AgentScope"用起来和普通对话库没区别，循环成本为零。）

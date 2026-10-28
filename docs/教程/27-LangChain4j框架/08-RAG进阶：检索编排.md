@@ -9,13 +9,15 @@
 ```mermaid
 %%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 320, "nodeSpacing": 16, "rankSpacing": 24}}}%%
 flowchart LR
-    Q["Query<br/>用户消息包装"] --> T["① QueryTransformer<br/>改写/压缩/扩写"]
-    T --> R["② QueryRouter<br/>选检索器"]
-    R --> RS["③ ContentRetriever ×N<br/>向量库/全网搜索"]
-    RS --> AG["④ ContentAggregator<br/>RRF 融合 / 重排"]
-    AG --> IN["⑤ ContentInjector<br/>拼进用户消息"]
-    IN --> LLM["增强后的请求 → ChatModel"]
+    Q["Query<br/>用户消息包装"] -->|"原始 Query"| T["① QueryTransformer<br/>改写/压缩/扩写"]
+    T -->|"改写后的 Query（可多条）"| R["② QueryRouter<br/>选检索器"]
+    R -->|"按路由分发"| RS["③ ContentRetriever ×N<br/>向量库/全网搜索"]
+    RS -->|"命中 TextSegment ×N"| AG["④ ContentAggregator<br/>RRF 融合 / 重排"]
+    AG -->|"融合排序后的片段"| IN["⑤ ContentInjector<br/>拼进用户消息"]
+    IN -->|"增强后的 UserMessage"| LLM["增强后的请求 → ChatModel"]
 ```
+
+这条管线用图不用表：**每段边上的产物形态就是下一段的输入契约**——五个组件接口的衔接关系顺着流向读，表格列得出组件清单，列不出"谁把什么交给谁"。
 
 **先立核心转念**：直觉认为"Naive RAG 和 Advanced RAG 是两套东西"，但源码事实是——`AiServices.contentRetriever(r)` 内部就是 `DefaultRetrievalAugmentor.builder().contentRetriever(r).build()`（`AiServices.java` 926-928 行）——**Naive RAG 就是五组件全用缺省值的 Advanced RAG**。没有两套系统，只有一套管线的两种配置深度。口诀：**"检索五组件，Naive 是默认配置单。"**
 

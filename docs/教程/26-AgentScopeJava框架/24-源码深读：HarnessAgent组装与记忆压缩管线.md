@@ -66,17 +66,25 @@ triggerTokens = 0（动态模式，默认）
 
 **为什么是"窗口 − 预留"而不是"窗口"**：压缩发生在**请求发出前**，摘要调用本身还要消耗输出 token、本轮回复也要空间——`reserved=20K` 就是给"压缩后的第一轮"留的工作空间。这个设计把"上下文溢出"从运行时错误变成了**预测性治理**：永远在溢出前一轮动手。09 篇"triggerMessages(50) 与 triggerTokens 二选一"的完整语义：两者任一命中即触发（`shouldCompact` L217-234 是 OR 关系）。
 
-触发了做什么？五步（javadoc L40-48 原文次序）：
+触发了做什么？五步（javadoc L40-48 原文次序）——读图引导：从上往下是触发后的动作时序，注意五步的落点各不相同：记忆、存档、摘要、上下文、下游输入各去一处。
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 14, "rankSpacing": 22}}}%%
-flowchart TB
-    T["onReasoning 触发<br/>超阈值"] --> S1["① flush 长期记忆<br/>（前缀 → memory/，best-effort）"]
-    S1 --> S2["② offload 全对话<br/>→ 会话 JSONL 存档"]
-    S2 --> S3["③ LLM 摘要<br/>（前缀 + 旧摘要 → 结构化总结）"]
-    S3 --> S4["④ 替换 AgentState.context<br/>= [summaryMsg] + 保留尾部"]
-    S4 --> S5["⑤ 重建下游 ReasoningInput<br/>= system + summary + tail"]
-    S5 --> GO["继续本轮推理"]
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    autonumber
+    participant MW as CompactionMiddleware（onReasoning 触发）
+    participant MEM as 长期记忆（memory/）
+    participant WS as 会话存档（JSONL）
+    participant LLM as 摘要 LLM
+    participant ST as AgentState.context
+
+    MW->>MEM: ① flush 长期记忆（前缀 → memory/，best-effort）
+    MW->>WS: ② offload 全对话 → 会话 JSONL 存档
+    MW->>LLM: ③ 摘要请求（前缀 + 旧摘要）
+    LLM-->>MW: 结构化总结
+    MW->>ST: ④ 替换 context = [summaryMsg] + 保留尾部
+    MW->>MW: ⑤ 重建下游 ReasoningInput = system + summary + tail
+    Note over MW: 继续本轮推理
 ```
 
 ## 4. `ConversationCompactor`：切分的安全学

@@ -108,14 +108,22 @@ curl -s -X POST localhost:8081/demo/l4j/chat -d "核心交换机出现CRC告警�
 
 ## 3. 装配机制源码级：四步流水线
 
-`@AiService` 背后是一条四步流水线（boot4 starter 源码实证，两代 starter 逻辑相同）：
+`@AiService` 背后是一条四步流水线（boot4 starter 源码实证，两代 starter 逻辑相同）。读图引导：从上往下是启动期的时间线——①②③把替身注册进容器、此时还没有任何代理实例，④才真正 build 出代理并发布注册事件：
 
 ```mermaid
-%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 320, "nodeSpacing": 16, "rankSpacing": 24}}}%%
-flowchart LR
-    A["① 扫描<br/>AiServiceScannerProcessor<br/>启动类包 + @ComponentScan 包"] --> B["② 清点<br/>BeanFactoryPostProcessor<br/>按类型清点组件 Bean"]
-    B --> C["③ 替身注册<br/>删原定义 → AiServiceFactory<br/>（FactoryBean）+ 按名引用"]
-    C --> D["④ 实例化<br/>AiServices.builder(接口)<br/>…build() + 发布注册事件"]
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    autonumber
+    participant C as Spring 容器
+    participant SC as AiServiceScannerProcessor
+    participant BF as BeanFactory
+    participant F as AiServiceFactory（FactoryBean 替身）
+
+    C->>SC: ① 扫描（启动类包 + @ComponentScan 包）
+    SC->>BF: ② 按类型清点组件 Bean
+    SC->>BF: ③ 删原定义，注册 AiServiceFactory（按名引用）
+    C->>F: ④ 实例化
+    F->>F: AiServices.builder(接口)…build() + 发布注册事件
 ```
 
 四个工程要点全部来自这条流水线：
