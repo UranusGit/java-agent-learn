@@ -97,6 +97,18 @@ CredentialBase（凭证：apiKey/baseUrl 等，可 listModels() 列模型卡片�
 
 **Formatter** 是容易被忽略的第三层：把 `Msg` 翻译成各家 API 的请求载荷。每家默认给两个实现——`XxxChatFormatter`（单 Agent 对话，消息 1:1 映射保留角色）与 `XxxMultiAgentFormatter`（多 Agent 辩论场景，聚合连续消息并标注发言人）。做辩论类多 Agent 时切换 formatter 即可，业务代码零改动。
 
+模型层四组件的关系一张图钉住——读图引导：core 只留抽象（Model 接口 / ChatModelBase / Formatter / Registry），六家具体实现全部在扩展模块；Formatter 是独立的第三层，切它不动业务代码：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "basis", "wrappingWidth": 300, "nodeSpacing": 14, "rankSpacing": 22}}}%%
+flowchart LR
+    RA["ReActAgent<br/>model(&quot;dashscope:qwen-plus&quot;)"] --> REG["ModelRegistry 三级解析<br/>命名实例 → 自定义工厂 → SPI"]
+    REG --> M["Model 接口<br/>stream(...) → Flux⟨ChatResponse⟩<br/>（含 ChatUsage token 计量）"]
+    M --> IMPL["ChatModelBase 六家实现<br/>（全部在扩展模块）"]
+    IMPL --> F["Formatter（第三层）<br/>Msg → 各家请求载荷<br/>对话版 / 多 Agent 辩论版"]
+    IMPL -.持凭证.-> CR["CredentialBase<br/>apiKey / baseUrl · listModels()"]
+```
+
 ### 2.1 `Model` 接口规格：五个方法定义"一个模型能干什么"
 
 `Model` 是 core 里模型能力的唯一契约（javap 实证），实现类只需把厂商 SDK 包进 `doStream`：

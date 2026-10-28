@@ -109,6 +109,28 @@ Msg follow  = chat.send(SendOptions.userId("user-1"), "再多说一些。").bloc
 
 Gateway 在幕后干三件事（这就是"一行接线"换来的东西）：**会话管理**（用户对话映射到稳定 session id）、**per-session 并发控制**（同会话消息公平排队，Agent 不和自己打架）、**Agent 路由**（多 Agent 时把消息送对门）。类比酒店前台：记住哪位客人住哪间房（会话管理）、同一间房的请求排队处理（并发控制）、把客人的要求转给对的服务部门（路由）。`RuntimeContext` 合并顺序：调用方 base → `ChannelRuntimeContextResolver`（可配置替换）→ Gateway 覆盖身份字段（冲突以 Gateway 为准）。
 
+一条消息从入口到回执的端到端时序——读图引导：从上往下是时间线，Gateway 的三件事（会话映射、排队、路由）发生在第 3-5 步，Agent 跑完原路返回：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    autonumber
+    participant U as 用户 / IM 平台
+    participant CH as Channel（ChatUi / IM 适配器）
+    participant GW as HarnessGateway
+    participant A as HarnessAgent
+
+    U->>CH: 发消息（userId 会话键）
+    CH->>GW: send(SendOptions, msg)
+    GW->>GW: 会话映射：userId → 稳定 sessionId
+    GW->>GW: SessionTurnGate 排队（同会话串行 · 跨会话并行）
+    GW->>GW: 路由：withAgentId 指定 / 默认 mainAgent
+    GW->>A: 调用（RuntimeContext 合并：base → Resolver → Gateway 覆盖身份）
+    A-->>GW: 回复 Msg / 事件流
+    GW-->>CH: 回执发回原入口
+    CH-->>U: 答复
+```
+
 ❓ 一问自查：`chat.send(SendOptions.userId("user-1"), "再多说一些")` 为什么记得上一句？（答案：Gateway 按 userId 映射出稳定 sessionId，同 userId 的两次 send 进同一会话——状态按会话存取，记忆自然延续。）
 
 ### 3.1 会话并发与容量：Gateway 的"排队"到底排什么
