@@ -146,9 +146,9 @@ flowchart LR
 ## 3. 三种接模型方式
 
 ```java
-// 方式一（推荐入门）：字符串 id + 环境变量，SPI 自动发现
+// 方式一：字符串快捷形式——key 自动读 DASHSCOPE_API_KEY，端点用内置官方地址（框架能力备查；本教程示例统一方式二显式形态，01 篇 §3）
 ReActAgent.builder().model("dashscope:qwen-plus") ...
-// 方式二：显式 builder——要自定义 baseUrl/超时/formatter 时用
+// 方式二：显式 builder（本教程统一形态）——baseUrl/apiKey/modelName 三要素全在代码里
 DashScopeChatModel model = DashScopeChatModel.builder()
         .apiKey(System.getenv("DASHSCOPE_API_KEY"))
         .modelName("qwen-plus").stream(true)
@@ -229,11 +229,23 @@ System.out.println(weather.temperature());           // "18°C"
 生产模型的失败不是"会不会"而是"多久一次"。builder 三个开关（javap 实证存在）：
 
 ```java
-// AgentScope Java 2.0.3 —— 容错三件套
+// AgentScope Java 2.0.3 —— 容错三件套（模型统一显式构建形态，与全教程一致）
+OpenAIChatModel chatModel = OpenAIChatModel.builder()
+        .baseUrl("https://api.deepseek.com/v1")     // 主模型：deepseek-chat
+        .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+        .modelName("deepseek-chat")
+        .stream(true)
+        .build();
+OpenAIChatModel backupModel = OpenAIChatModel.builder()
+        .baseUrl("https://api.deepseek.com/v1")     // 备用模型：同端点换推理档
+        .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+        .modelName("deepseek-reasoner")
+        .stream(true)
+        .build();
 ReActAgent.builder()
-        .model("dashscope:qwen-plus")
+        .model(chatModel)
         .maxRetries(3)                              // 失败自动重试
-        .fallbackModel("dashscope:qwen-max")        // 主模型连败 → 切备用
+        .fallbackModel(backupModel)                 // 主模型连败 → 切备用（fallbackModel(Model) 重载）
         .failoverListener((primary, error) ->       // 切换现场同步回调（唯一进程内信号）
                 metrics.record(primary.getModelName(), error))
         .build();
@@ -303,4 +315,4 @@ ModelRegistry.registerFactory("myprov:.*",
 
 ---
 
-**变更史**：2026-10-14 初版（ReActAgent.builder 全方法/CallableAgent/ModelRegistry 容错三件套 javap 实证；结构化输出供应商矩阵与降级语义来自官方文档 2026-10 快照）。2026-10-15 初学者适配（定位降门槛 + 做汤/找人/备胎类比 + ChatUsage/JSON Schema/SPI 白话 + 四处一问自查；技术层零回退）。2026-10-18 锚点补强（§1 末补 00 篇 §4.2"黑盒对白盒"六维对比的回指 + 修复一问自查缺右括号笔误；技术层零回退）。2026-10-24 知识深化（新增 §1.1 四阶段源码落点表——观察阶段无独立方法是本节关键实证；§1.2 七条终止路径 + 三处默认值纠偏（builder 10 / ReactConfig 20 两值辨析、maxIters 会额外做总结调用、stopOnReject 在 2.0.3 主循环无消费点）；§2.1 `Model` 五方法规格与流式语义；§2.2 `Formatter` 五方法规格；全部来自 2.0.3 sources jar 逐行核对，零既有技术层改动）。
+**变更史**：2026-10-14 初版（ReActAgent.builder 全方法/CallableAgent/ModelRegistry 容错三件套 javap 实证；结构化输出供应商矩阵与降级语义来自官方文档 2026-10 快照）。2026-10-15 初学者适配（定位降门槛 + 做汤/找人/备胎类比 + ChatUsage/JSON Schema/SPI 白话 + 四处一问自查；技术层零回退）。2026-10-18 锚点补强（§1 末补 00 篇 §4.2"黑盒对白盒"六维对比的回指 + 修复一问自查缺右括号笔误；技术层零回退）。2026-10-24 知识深化（新增 §1.1 四阶段源码落点表——观察阶段无独立方法是本节关键实证；§1.2 七条终止路径 + 三处默认值纠偏（builder 10 / ReactConfig 20 两值辨析、maxIters 会额外做总结调用、stopOnReject 在 2.0.3 主循环无消费点）；§2.1 `Model` 五方法规格与流式语义；§2.2 `Formatter` 五方法规格；全部来自 2.0.3 sources jar 逐行核对，零既有技术层改动）。 2026-10-28 模型配置统一显式形态（方式一/二注释口径更新——显式为全教程统一形态；容错三件套改主备双实例显式构建，`fallbackModel(Model)` 重载 javap 实证）。

@@ -45,11 +45,20 @@ tools: [read_file, grep_files]   # 可选；工具白名单
 // AgentScope Java 2.0.3
 import io.agentscope.harness.agent.subagent.SubagentDeclaration;
 
+// 子 Agent 声明的 model 只收字符串 id（javap 实证无 Model 重载），经 ModelRegistry 解析；
+// 想让它用显式 builder 所建实例：启动时命名注册——named 匹配优先于 SPI（resolve 源码实证）
+io.agentscope.core.model.ModelRegistry.register("reviewer-model",
+        OpenAIChatModel.builder()
+                .baseUrl("https://api.deepseek.com/v1")   // 审查子 Agent 用推理档
+                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .modelName("deepseek-reasoner")
+                .build());
+
 builder.subagent(SubagentDeclaration.builder()
         .name("reviewer")
         .description("代码审查专家。当用户需要 review PR、找代码问题时使用。")
         .workspaceMode(WorkspaceMode.ISOLATED)
-        .model("qwen3-max")
+        .model("reviewer-model")            // 命中上面的命名注册；未注册时才按 SPI 找 dashscope 扩展
         .steps(8)
         .tools(List.of("read_file", "grep_files"))
         .build());
@@ -266,4 +275,4 @@ parent.streamEvents(new UserMessage("派研究员调研 AI 趋势"), ctx)
 
 ---
 
-**变更史**：2026-10-14 初版（SubagentDeclaration/AgentSpawnTool/七工具/source 转发语义以官方文档 2026-10 快照为准并与 jar 类清单交叉核对；`CTX_FORCE_SYNC` 常量与 `channel()` 方法 javap 实证）。2026-10-15 初学者适配（定位降门槛 + 项目经理/外卖系统/JD类比 + spawn/轮询白话 + 两处一问自查；技术层零回退）。2026-10-24 深化（新增 §3.1 并行/嵌套/超时三条硬边界与容量公式、§6.1 失败传播表与成本放大算例；`MAX_SPAWN_DEPTH = 3`、`MAX_TIMEOUT_SECONDS = 600`、`steps = 10`、`MAX_DELIVERIES_PER_REMINDER = 10`、`WorkspaceTaskRepository` cachedThreadPool、`TaskStatus` 终态均为 2.0.3 jar/sources 实证；既有正文零回退）。
+**变更史**：2026-10-14 初版（SubagentDeclaration/AgentSpawnTool/七工具/source 转发语义以官方文档 2026-10 快照为准并与 jar 类清单交叉核对；`CTX_FORCE_SYNC` 常量与 `channel()` 方法 javap 实证）。2026-10-15 初学者适配（定位降门槛 + 项目经理/外卖系统/JD类比 + spawn/轮询白话 + 两处一问自查；技术层零回退）。2026-10-24 深化（新增 §3.1 并行/嵌套/超时三条硬边界与容量公式、§6.1 失败传播表与成本放大算例；`MAX_SPAWN_DEPTH = 3`、`MAX_TIMEOUT_SECONDS = 600`、`steps = 10`、`MAX_DELIVERIES_PER_REMINDER = 10`、`WorkspaceTaskRepository` cachedThreadPool、`TaskStatus` 终态均为 2.0.3 jar/sources 实证；既有正文零回退）。 2026-10-28 模型配置统一显式形态（子 Agent 声明 `SubagentDeclaration.model` javap 实证仅收字符串 id——改走 `ModelRegistry.register` 命名注册通道：显式 builder 建实例、按名引用，named 匹配优先于 SPI 为 resolve 源码实证）。

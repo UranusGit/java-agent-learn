@@ -93,9 +93,16 @@ starter 的配置不是"写上就生效"，按三步验证（**前提**：starte
 import io.agentscope.harness.agent.gateway.channel.chatui.ChatUiChannel;
 import io.agentscope.harness.agent.gateway.channel.chatui.SendOptions;
 
+OpenAIChatModel chatModel = OpenAIChatModel.builder()
+        .baseUrl("https://api.deepseek.com/v1")     // 模型三要素显式入码（全教程统一形态，01 篇 §3）
+        .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+        .modelName("deepseek-chat")
+        .stream(true)
+        .build();
+
 HarnessAgent agent = HarnessAgent.builder()
         .name("assistant").agentId("assistant")
-        .model("dashscope:qwen-plus")
+        .model(chatModel)
         .build();
 
 ChatUiChannel chat = agent.channel(ChatUiChannel.create());   // 懒建 Gateway + 接线
@@ -276,4 +283,4 @@ flowchart LR
 
 ---
 
-**变更史**：2026-10-14 初版（Gateway/Channel/SendOptions 全家族、StoreBackedSubagentRegistry、starter 与 customizer 清单 javap + 官方文档 2026-10 快照双证；A2A/AG-UI 端到端标注 2.0.3 未完整实证）。2026-10-15 初学者适配（定位降门槛 + 酒店前台类比 + starter/Bean/懒加载/webhook 白话 + 两处一问自查 + 修复 §5 围栏黏连缺陷；技术层零回退）。2026-10-24 深化（新增 §2.1 Bean 生命周期表、§3.1 会话串行/Little 定律容量模型与 SSE 外发队列、§5.1 灰度哈希与租户边界；`LocalSessionTurnGate` 公平信号量、`HarnessGateway.setSessionTurnGate`、`ChatUiChannel.outboundQueue` 无界均 2.0.3 sources 实证；既有正文零回退）。
+**变更史**：2026-10-14 初版（Gateway/Channel/SendOptions 全家族、StoreBackedSubagentRegistry、starter 与 customizer 清单 javap + 官方文档 2026-10 快照双证；A2A/AG-UI 端到端标注 2.0.3 未完整实证）。2026-10-15 初学者适配（定位降门槛 + 酒店前台类比 + starter/Bean/懒加载/webhook 白话 + 两处一问自查 + 修复 §5 围栏黏连缺陷；技术层零回退）。2026-10-24 深化（新增 §2.1 Bean 生命周期表、§3.1 会话串行/Little 定律容量模型与 SSE 外发队列、§5.1 灰度哈希与租户边界；`LocalSessionTurnGate` 公平信号量、`HarnessGateway.setSessionTurnGate`、`ChatUiChannel.outboundQueue` 无界均 2.0.3 sources 实证；既有正文零回退）。 2026-10-28 模型配置统一显式形态（ChatUiChannel 样例块首显式构建 chatModel，`.model(chatModel)` 挂接——全夹统一 DeepSeek 形态样板，01 篇 §3）。
