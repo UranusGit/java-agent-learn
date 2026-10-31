@@ -43,8 +43,8 @@
 | 11-指令七机制与harness组件全景 | 新建 | steering-claude-code… / auto-mode-default… / how-claude-code-works-in-large-codebases… / claude-code-mods | ✅ 2026-10-31（4df0d2d） |
 | 12-Skills完整构建指南 | 新建 | complete-guide-to-building-skills…（PDF 全文已入正文）/ how-to-create-skills… / lessons-…-how-we-use-skills / building-verification-loops-…-with-skills | ✅ 2026-10-31（92c587d） |
 | 13-评估evals实操 | 新建 | article-anthropic-engineering-demystifying-evals… / article-claude-dev-automating-eval-design-and-hillclimbing | ✅ 2026-10-31（98af3cf） |
-| 14-大型代码库与长青项目实战 | 新建 | how-claude-code-works-in-large-codebases…（配置三模式）/ onboarding-claude-code-like-a-new-developer… / seeing-like-an-agent | ⏳ |
-| 15-代码迁移与现代化 | 新建 | ai-code-migration / the-code-modernization-playbook（guide/）/ how-ai-helps-break-cost-barrier-cobol… / how-to-prepare-for-ai-driven-code-modernization… | ⏳ |
+| 14-大型代码库与长青项目实战 | 新建 | how-claude-code-works-in-large-codebases…（配置三模式）/ onboarding-claude-code-like-a-new-developer… / seeing-like-an-agent | ✅ 2026-10-31（7a12383 + d5e9203 补图） |
+| 15-代码迁移与现代化 | 新建 | ai-code-migration / the-code-modernization-playbook（guide/）/ how-ai-helps-break-cost-barrier-cobol… / how-to-prepare-for-ai-driven-code-modernization… | ✅ 2026-10-31（225b681 + 2113a47 补图；playbook guide 版内容与 prepare 篇重叠未单独细读，已标注） |
 | 16-Anthropic内部工程实践案例集 | 新建 | how-anthropic-teams-use-claude-code / how-anthropic-uses-claude-cybersecurity / how-anthropic-uses-claude-legal / how-anthropic-uses-claude-marketing / article-claude-dev-how-we-made-claude-ai-faster / agentic-coding-is-straining-ci… / article-anthropic-engineering-redesigning-source-control / 854f552e…（code review） | ⏳ |
 | 17-行业落地案例集 | 新建 | 各行业 webinar 精粹（financial-services / legal / healthcare / retail / nonprofits）+ 行业 blog | ⏳ |
 | 18-Academy课程学习路径 | 新建 | academy/courses/{claude-code-101, claude-code-in-action, introduction-to-agent-skills, introduction-to-subagents, introduction-to-model-context-protocol, model-context-protocol-advanced-topics} | ⏳ |
