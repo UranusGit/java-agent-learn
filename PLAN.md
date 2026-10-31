@@ -38,7 +38,31 @@
 
 ## 篇级清单（推进中逐项打勾；完成判据 = 双自检 0 发现 + 交叉引用同步 + git 提交）
 
-（推进中逐项填充：每项 = 篇名 + 源文清单 + 状态）
+| 篇 | 形态 | 源文（知识库 02_knowledge_corpus/claude_com/article/ 下） | 状态 |
+|---|---|---|---|
+| 11-指令七机制与harness组件全景 | 新建 | steering-claude-code… / auto-mode-default… / how-claude-code-works-in-large-codebases… / claude-code-mods | ✅ 2026-10-31（4df0d2d） |
+| 12-Skills完整构建指南 | 新建 | complete-guide-to-building-skills…（PDF 全文已入正文）/ how-to-create-skills… / lessons-…-how-we-use-skills / building-verification-loops-…-with-skills | ⏳ |
+| 13-评估evals实操 | 新建 | article-anthropic-engineering-demystifying-evals… / article-claude-dev-automating-eval-design-and-hillclimbing | ⏳ |
+| 14-大型代码库与长青项目实战 | 新建 | how-claude-code-works-in-large-codebases…（配置三模式）/ onboarding-claude-code-like-a-new-developer… / seeing-like-an-agent | ⏳ |
+| 15-代码迁移与现代化 | 新建 | ai-code-migration / the-code-modernization-playbook（guide/）/ how-ai-helps-break-cost-barrier-cobol… / how-to-prepare-for-ai-driven-code-modernization… | ⏳ |
+| 16-Anthropic内部工程实践案例集 | 新建 | how-anthropic-teams-use-claude-code / how-anthropic-uses-claude-cybersecurity / how-anthropic-uses-claude-legal / how-anthropic-uses-claude-marketing / article-claude-dev-how-we-made-claude-ai-faster / agentic-coding-is-straining-ci… / article-anthropic-engineering-redesigning-source-control / 854f552e…（code review） | ⏳ |
+| 17-行业落地案例集 | 新建 | 各行业 webinar 精粹（financial-services / legal / healthcare / retail / nonprofits）+ 行业 blog | ⏳ |
+| 18-Academy课程学习路径 | 新建 | academy/courses/{claude-code-101, claude-code-in-action, introduction-to-agent-skills, introduction-to-subagents, introduction-to-model-context-protocol, model-context-protocol-advanced-topics} | ⏳ |
+| 01 篇补强 | 修订 | the-new-rules-of-context-engineering-for-claude-5-generation-models / using-claude-code-session-management-and-1m-context / lessons-from-building-claude-code-prompt-caching-is-everything / claude-opus-5-5-built-for-coding-sessions… | ⏳ |
+| 02 篇补强 | 修订 | article-anthropic-engineering-claude-code-auto-mode / auto-mode-in-production / auto-mode-default-in-claude-code | ⏳ |
+| 03 篇补强 | 修订 | how-to-configure-hooks / skills-explained / extending-claude-capabilities-with-skills-mcp-servers / building-agents-that-reach-production-systems-with-mcp | ⏳ |
+| 04 篇补强 | 修订 | a-guide-to-cost-visibility-and-control-in-claude / article-claude-dev-what-a-task-costs-on-opus-5-5 / article-claude-dev-spending-your-effort | ⏳ |
+| 06 篇补强 | 修订 | article-anthropic-engineering-harness-design-long-running-apps / a-harness-for-every-task-dynamic-workflows-in-claude-code | ⏳ |
+| 07 篇补强 | 修订 | zero-trust-for-ai-agents / how-anthropic-secures-its-ai-native-software-development-lifecycle | ⏳ |
+| 08 篇补强 | 修订 | claude-model-and-effort-level-in-claude-code / claude-models-explained… | ⏳ |
+| 09 篇补强 | 修订 | multi-agent-coordination-patterns / subagents-in-claude-code / building-multi-agent-systems-when-and-how… / building-agents-when-to-fold-subagents… | ⏳ |
+| 10 篇补强 | 修订 | the-ai-native-sdlc-playbook / scaling-agentic-coding / 854f552e…（code review）/ running-an-ai-native-engineering-org | ⏳ |
+| 00 篇补强（总览） | 修订 | 篇目地图扩至 18 篇 + 续章说明 | ⏳ |
+| 收官同步 | 收尾 | docs/README.md 篇目表 / CLAUDE.md 夹计数 / WRITING-STYLE §5/§6.3 登记 / 全夹双检 | ⏳ |
+
+推进备注：
+- 11 篇写作中定位调整：large codebases 的「仓库级配置三模式 + 组织层」与 onboarding/seeing-like-an-agent 归入 **14 篇**（原计划并入 11，深读后按体量拆分）；11 专注「指令七机制决策框架 + harness 组件全景 + LSP/plugins/mods」。12 篇标题从「Skills 完整构建指南」保持不变，素材主源 = complete guide PDF 全文（33 页已在正文文本内）。
+- mermaid 本地校验环境已重建：`/tmp/mermaid-check/validate.mjs`（jsdom + dompurify + mermaid 11.13.0；用法 `node validate.mjs <file.md>`；**必须在 /tmp/mermaid-check 下运行**，依赖本地 node_modules）。
 
 # ★ 教程 00 夹「动机 + 全流程」时序图整改（2026-10-25 用户指令）
 
