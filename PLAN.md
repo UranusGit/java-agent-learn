@@ -4,6 +4,42 @@
 > **★ timeline 禁用（2026-10-15 用户指令，全体系生效）**：用户阅读工具解析不了 Mermaid `timeline` 图——**全部替换**为 flowchart/表格/编号列表；CLAUDE.md Mermaid 硬闸门已同步修订（原"版本演进路线一律用 timeline"废止）。**全体系存量已于 2026-10-16 清零（F6 卡），审计脚本 T1 阻断项永久闸门**。
 > **初学者适配模式（样板 = 27 夹 16 篇，git 9a65786）**：叙述层五件套——① 定位块读者画像降门槛 + 全篇路线预告；② 每节"本节做什么"开头句 + 问题/场景开场替代概念砸脸；③ 术语首次出现给白话解释 + 军事题材类比（用户偏好题材）+ **类比失效边界**必须写；④ 每大节末 ❓ 一问自查（自问自答一行）；⑤ 验证步骤场景化（写清"你做什么→看到什么"）。**技术层零回退**：代码块/签名/规格表/curl/mermaid 结构（timeline 除外）/★标注/锚点全部不动。
 
+# ★ 教程 25 夹「Claude Code 官方知识库全面萃取」扩容（2026-10-31 用户立项）
+
+> **任务**：以本地官方知识库 `/Volumes/data/software/codex/常用会话/CLAUDE_KNOWLEDGE_BASE`（2026-10-31 打包，1085 篇正文 + 226 篇 Best Practices，来源 = claude.com / academy.claude.com / 官方 PDF）为唯一萃取源，全面整理 Claude Code 工具使用方法论——**案例、方法论、使用经验**（用户三裁定：①落位由 agent 按归置判据逐主题分析；②规模 = 全面萃取；③聚焦 Claude Code 工具使用本身、**尽量忠实官方原文场景**，不做本地化代码改写）。
+> **知识库使用入口**：总索引 `04_indices/INDEX_ALL_DOCUMENTS.csv`（列 id/source/title/path/web_url/source_type/category/language）；精选总表 `BEST_PRACTICES_KNOWLEDGE_CORPUS.md`（226 篇按日期倒序）；正文 `02_knowledge_corpus/{claude_com,academy,documents}/`；分块 `03_rag/chunks.jsonl`。哈希/UUID 文件名必须经 CSV/TSV 映射标题，禁止猜文件名。
+> **口径**：中文行文 + 技术术语保英文；每篇标来源（官方 URL + 知识库本地路径）；适用 WRITING-STYLE 轻档·补课 + 教材元素律（挂接制）+ md-style；本夹讲工具使用不讲 Java API，无 javap 义务；教程 25 夹既有 11 篇与本仓 CLAUDE.md 运营经验仍为本仓口径事实源，官方新料与其冲突时显式标注差异、不静默覆盖。
+> **落位裁定（2026-10-31）**：按 PLAN.md 行 109 既有用户裁定「新建只挂已有夹尾部不打乱学习序」——**既有 00-10 篇不重排**，新篇追加 11+；收官篇 10 语义 = 前十章方法论收官，新篇在 00 篇篇目地图补「续章」说明。
+> **续做协议**：新会话冷启动 = 读本卡 → 读知识库 README/MANIFEST → 从「篇级清单」找首个未完成项 → 深读该篇映射的源文（路径在清单内）→ 成稿 → 双自检 0 发现 → git 提交（前缀 `教程25扩容：`）→ 本卡打勾。全部收官后同步 docs/README.md 篇目表 + CLAUDE.md 夹计数 + WRITING-STYLE §5/§6.3 登记。
+
+## 归置分析结论（2026-10-31 初排，随深读微调）
+
+**既有 11 篇补强映射**（有真增量才补，逐篇判定）：
+- 00 总览 ← 官方文档入口与能力演进（轻补）
+- 01 上下文工程与CLAUDE规则 ← Claude 5 代上下文工程新规则 / session management 与 1M 上下文 / prompt caching is everything / Opus 5.5 长会话
+- 02 权限模型与settings分层 ← auto mode 官方实现原理 + 生产实践
+- 03 MCP与hooks高阶自动化 ← hooks 配置官方专文 / Skills vs prompts/Projects/MCP/subagents 官方对比 / MCP 生产系统落地
+- 04 headless工程化与多端协同 ← 成本可见性官方指南 / what a task costs / spending your effort
+- 06 长任务与断点续做实操 ← harness design for long-running apps / dynamic workflows（a harness for every task）
+- 07 安全红线实操与Desktop深用 ← Zero Trust for AI agents（工具侧）/ securing AI-native SDLC
+- 08 指尖操作与诊断面板 ← model & effort level 选择 / Claude Code mods
+- 09 多Agent与AgentTeams实操 ← 官方五种多 Agent 协调模式 / subagents when & how / fold subagents into main loop
+- 10 vibe coding收官 ← AI-native SDLC playbook / scaling agentic coding / Anthropic code review
+
+**新建篇（追加 11+，逐篇深读后定稿标题）**：
+- 11 官方机制精要（steering 权威文 / large codebases / onboarding like a new developer / seeing like an agent 工具设计哲学）
+- 12 Skills 完整构建指南（complete guide 两个版本 / how to create skills / verification loops with skills / Academy skills 课）
+- 13 评估 evals 实操（demystifying evals / automating eval design and hillclimbing / evals webinar）
+- 14 代码迁移与现代化（large-scale code migrations / modernization playbook / COBOL / prepare for modernization）
+- 15 Anthropic 内部工程实践案例集（teams use claude code / cybersecurity / legal / marketing / claude.ai 3x faster / test impact analysis / source control redesign）
+- 16 行业落地案例集（金融 / 法律 / 医疗 / 零售等 webinar 与行业文精粹——全面萃取要求）
+- 17 Academy 系统课程学习路径（claude-code-101 / claude-code-in-action / subagents / MCP 两门课等课程精华）
+- 18 官方深度文档导读（PDF：Claude Code Advanced Patterns / 2026 Agentic Coding Trends Report / Startup Guide to Claude Code）
+
+## 篇级清单（推进中逐项打勾；完成判据 = 双自检 0 发现 + 交叉引用同步 + git 提交）
+
+（推进中逐项填充：每项 = 篇名 + 源文清单 + 状态）
+
 # ★ 教程 00 夹「动机 + 全流程」时序图整改（2026-10-25 用户指令）
 
 > **需求**：用户学完 `docs/教程/00-Agent基础与核心/` 全部 10 篇后要求整改两部分——①「为什么需要这个技术」②「这个技术的全流程」，两部分都要用 **Mermaid 时序图 + 具体样例** 说明，目标是让读者"心里有数"。
