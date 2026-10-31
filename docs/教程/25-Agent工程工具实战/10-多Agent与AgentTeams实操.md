@@ -160,12 +160,24 @@ wait   # 主脚本做 diff 审查 → 分支合并 → 清理 worktree
 | 成本特征 | 基准 | 每子代理重建一次上下文 | ~7 倍（官方口径：队友跑在 plan mode 下的实测倍率） |
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    A{"能拆成互不触碰同一组文件的<br/>正交单元吗？"} -->|不能| S["档位一：单会话<br/>子代理只接脏活"]
-    A -->|能| B{"过程数据大、结果小、<br/>单元间不需要互相通气吗？"}
-    B -->|是| F["档位二：子代理 fan-out<br/>派发-收口，摘要回传"]
-    B -->|否| T["档位三：agent teams<br/>worktree 隔离 + 集成权归 lead"]
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    participant You as 你（选型）
+    participant T as 手头任务
+    participant R as 档位出口
+
+    You->>T: 三输入定档位（任务规模/上下文体量/并行度）
+    You->>T: 问 1：能拆成互不触碰同一组文件的正交单元吗？
+    alt 不能
+        T->>R: 档位一：单会话——子代理只接脏活
+    else 能
+        You->>T: 问 2：过程数据大、结果小、单元间不需要互相通气吗？
+        alt 是
+            T->>R: 档位二：子代理 fan-out——派发-收口，摘要回传
+        else 否（单元间要互相质证结论）
+            T->>R: 档位三：agent teams——worktree 隔离 + 集成权归 lead
+        end
+    end
 ```
 
 **档位间的升降判据**：档位一 → 二的信号是"主会话被过程数据塞满、`/context` 历史占比超标"（09 篇 §2 的读法）；档位二 → 三的信号是"单元之间开始需要互相质证结论"（如竞争假设排查、跨层方案评审——官方 teams 文档的两个招牌场景），仅仅是"单元多"不是信号，多而互不相干的单元档位二照样装得下。反向降档随时可做：teams 跑一半发现单元其实正交，改回 fan-out 不损失任何工作（工作都在 git 与落盘文件里——06 篇真源唯一原则的跨档位保护）。
