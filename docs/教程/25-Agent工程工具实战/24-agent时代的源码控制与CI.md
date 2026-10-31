@@ -22,19 +22,18 @@
 
 官方对瓶颈转移的判断句值得记：**"coding is no longer the bottleneck to building systems or doing research. The bottleneck, now, is all of the developer infrastructure built for human scale: source control, builds, and CI."**（写码不再是瓶颈；瓶颈变成了所有为人类规模修建的开发基建。）而且这条曲线有自我加速性——官方原话："latent demand for merging code is practically infinite, and every bottleneck we remove immediately leads to a further increase in the amount of code we produce"（合并代码的潜在需求近乎无限，每移除一个瓶颈，产出立即再涨一截）。
 
-压力传导链条画出来：
+核心表（压力传导链条——数字在单元格，你该知道自己走到了哪一环）：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    A["agent 产出代码<br/>8x/季度·80% Claude 写"] --> B["PR 评审提速<br/>（agent 互评+人审 intent）"]
-    B --> C["合并量暴涨<br/>2,500 → 30,000+/天"]
-    C --> D["CI 压力<br/>job 六个月 25x"]
-    D --> E["源码控制压力<br/>checkout 2500 万次/天<br/>naive = 600PB/天"]
-    E --> F["基建重设计<br/>Scion + TIA 重写"]
-```
+| 环 | 压力数字（官方原文） | 传导含义 |
+|----|---------------------|---------|
+| ① agent 产出代码 | 8x/季度 · 80% Claude 写 | 写码不再是瓶颈 |
+| ② PR 评审提速 | agent 互评 + 人审 intent | 评审不是卡点 |
+| ③ 合并量暴涨 | 2,500 → 30,000+/天 | 下一环承压 |
+| ④ CI 压力 | job 六个月 25x | 测试成为新瓶颈 |
+| ⑤ 源码控制压力 | checkout 2500 万次/天 · naive = 600PB/天 | 版本控制成为最大瓶颈 |
+| ⑥ 基建重设计 | Scion + TIA 重写 | 为 agent 规模重建基建 |
 
-这张图要得出的结论：压力是**顺着交付流水线向后传导**的——写码提速后，下一个卡点依次是评审、合并、CI、版本控制；你不需要今天就有 30,000 合并/天，但你该知道自己沿着这条链走到了哪一环（§6 的自查表）。
+**表的结论**：压力是**顺着交付流水线向后传导**的——写码提速后，下一个卡点依次是评审、合并、CI、版本控制；你不需要今天就有 30,000 合并/天，但你该知道自己沿着这条链走到了哪一环（§6 的自查表）。
 
 > **来源**：Redesigning source control at Anthropic（2026-10-13，https://www.anthropic.com/engineering/redesigning-source-control ；知识库 `02_knowledge_corpus/claude_com/article/article-anthropic-engineering-redesigning-source-control.md`）；Agentic coding is straining CI（2026-09-14，Sachin Malhotra，https://claude.com/resources/articles/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic）。
 
