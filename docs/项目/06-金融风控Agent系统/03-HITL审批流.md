@@ -152,6 +152,7 @@ sequenceDiagram
 **图 ② 数据流转因果图** —— 图 ① 答"谁跟谁说话"，这张答"数据长什么样、在哪儿变形、闸门凭什么分流"。审批员的一句人话进来，先被模型变成"工具调用意图"，再被闸门按**审批状态**分成四条路：建新单（挂起）/ 回原单（维持挂起）/ 放行（真正执行）/ 回人工否决（封死）。右下角三条虚线是本篇**故意留下的洞**（v4 与生产态各补一个）——它们不是遗漏，是学习态划定的边界。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph ASM["装配期（启动时一次性 · 之后只读）"]
         direction TB
@@ -207,7 +208,7 @@ flowchart TB
     style P1 fill:#eef7ee
     style P2 fill:#eef7ee
     style P3 fill:#eef7ee
-```
+
 
 **这张图最该记住的一处**：`STA{statusFor}` 那个菱形——**闸门的全部分流逻辑就是对审批状态的一次判断**。同一个工具、同一句话，因为库里那张单的状态不同，走向完全不同的四条路。步骤 3 的 `switch` 与这张图一一对应，读代码时对着它看。
 
@@ -319,6 +320,7 @@ flowchart TB
 **① 为什么这么设计（当时面对什么问题）**：闸门必须恰好落在"**模型已经提议、工具还没执行**"的那个缝隙上。这个时点由框架的调用结构决定：`ChatClient.prompt().call()` 只暴露一个调用边界，而工具执行发生在 **ChatModel 内部的循环**里——模型返回"我要调工具"→（框架）执行工具→结果回填→模型继续生成。闸门要插的就是"返回意图"与"执行工具"之间那一瞬。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph CLIENT["ChatClient 调用边界"]
         A["prompt().call()"] --> B["ChatModel<br/>产出工具调用意图"]
@@ -333,7 +335,7 @@ flowchart TB
 
     style TCM fill:#c8e6c9
     style ADV fill:#ffebee
-```
+
 
 **② 这么设计有什么好处**：
 - **落在被拦截行为的真实发生层**——"执行工具"这件事就是 `ToolCallingManager` 干的，在它外面套一层装饰器，等于在唯一的执行口上装闸门，任何工具、任何入口都绕不过去（不是"某个 Controller 记得检查一下"那种约定式防护）。

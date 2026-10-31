@@ -117,6 +117,7 @@ sequenceDiagram
 **图 ② 数据流转因果图** —— 图 ① 答"谁跟谁说话"，这张答"数据长什么样、在哪儿变形"。材料进来是一段字符串，出去是一份结构化的意见单，中间经过三次变形：**拼成 Prompt → 模型吐出自由文本 → 反序列化成对象 → 逐条核验语义**。右下角三条虚线是本篇**故意留下的洞**（v2 / v3 / v4 各补一个）——它们不是遗漏，是第一版划定的边界。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph ASM["装配期（启动时一次性 · 之后只读）"]
         direction TB
@@ -165,7 +166,7 @@ flowchart TB
     style YML fill:#eef3fb
     style BOOT fill:#f0f0f0
     style CB fill:#eef3fb
-```
+
 
 **这张图最该记住的一处**：`entity(...)` 与 `validate` 之间那道**格式关 / 语义关**的分界。框架只保证格式，语义必须自己兜——全篇最容易想当然的地方就在这里，步骤 3 与步骤 4 会反复回到它。
 
