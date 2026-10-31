@@ -240,16 +240,22 @@ payload from the log call.
 写好后选"在哪跑"——四形态是一条成熟度阶梯（每级都有明确的"升级信号"）：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    S["① Standalone 独立调用<br/>跨切检查·不是每次都要<br/>信号：每次改动后你都在手动跑它"] --> E["② Embedded 内嵌<br/>追加进产出型 skill 的 body<br/>只管自己那条流水线"]
-    E --> C["③ Chained 链式<br/>skill 尾部调下一个 skill<br/>信号：独立到想单跑时才拆开"]
-    C --> P["④ On every PR<br/>同一套 gates 覆盖全团队<br/>不再依赖作者自觉"]
-    S -.首次上手从这里开始.-> S
-    C --> N["注意：链式增加 token 消耗<br/>铺开前先试跑"]
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    participant You as 你（建设者）
+    participant L as 验证回路（成熟度阶梯）
+
+    You->>L: ① Standalone 独立调用起步<br/>跨切检查 · 不是每次都要
+    Note over L: 升级信号：每次改动后你都在手动跑它
+    You->>L: ② Embedded 内嵌——追加进产出型 skill 的 body<br/>只管自己那条流水线（仅对你可编辑的 skill 可用）
+    Note over L: 升级信号：独立到想单跑时才拆开
+    You->>L: ③ Chained 链式——skill 尾部调下一个 skill<br/>（⚠ 链式增加 token 消耗，铺开前先试跑）
+    Note over L: 升级信号：链条稳定、同一套 gates 想覆盖全团队
+    You->>L: ④ On every PR——不再依赖作者自觉<br/>验证从个人基建变成团队基建
+    Note over You,L: 官方实例：/code-review 找 bug → /simplify 清 diff<br/>→ /verify 确认端到端 → 碰 UI 再加 /design 对照 DESIGN.md
 ```
 
-图上四格各有一句官方判据：standalone 的升级信号是"你每次改动后都在跑它"；embedded 只对**你可编辑**的 skill 可用（内置 skill 与插件管理的 skill 更新时会被覆盖——那种用链式包一层）；chain 的 Anthropic 实例就是 Claude Code 团队自己的日常——`/code-review` 找 bug、`/simplify` 清理 diff、`/verify` 确认端到端行为、改动碰 UI 再加一道 `/design` 对照 DESIGN.md；on-PR 的意义是验证从**个人基建**变成**团队基建**（"作者忘了调用也一样过闸"），但链条还在频繁调整时先别上——每次调整都会变成全团队可见的事件。
+图上四级各有一句官方判据：standalone 的升级信号是"你每次改动后都在跑它"；embedded 只对**你可编辑**的 skill 可用（内置 skill 与插件管理的 skill 更新时会被覆盖——那种用链式包一层）；chain 的 Anthropic 实例就是 Claude Code 团队自己的日常——`/code-review` 找 bug、`/simplify` 清理 diff、`/verify` 确认端到端行为、改动碰 UI 再加一道 `/design` 对照 DESIGN.md；on-PR 的意义是验证从**个人基建**变成**团队基建**（"作者忘了调用也一样过闸"），但链条还在频繁调整时先别上——每次调整都会变成全团队可见的事件。
 
 > **来源**：Building verification loops in Claude Code with skills（2026-07-22，https://claude.com/resources/articles/building-verification-loops-in-claude-code-with-skills ；知识库同目录 `building-verification-loops-in-claude-code-with-skills.md`）。
 
