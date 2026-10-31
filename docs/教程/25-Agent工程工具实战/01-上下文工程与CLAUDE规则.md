@@ -136,6 +136,29 @@ flowchart TD
 
 > **自查一问**：把你 CLAUDE.md 里最长的那条规则按"为什么/判据/边界"三栏拆解——缺的是哪一栏？
 
+## 4.8 官方增补（2026-10-31 萃取）：Claude 5 代模型的六条新旧对照
+
+> 本节为 2026-10-31 官方知识库萃取增补，来源：The new rules of context engineering for Claude 5 generation models（2026-07-24，Anthropic Engineering，https://claude.com/resources/articles/the-new-rules-of-context-engineering-for-claude-5-generation-models ；知识库 `02_knowledge_corpus/claude_com/article/the-new-rules-of-context-engineering-for-claude-5-generation-models.md`）。此前小节为本仓实践口径，本节为官方 2026-07 口径，两者张力见节末显式裁决。
+
+先看官方自己的动作量级：**为 Claude Opus 5 / Fable 5 等新一代模型，官方删掉了 Claude Code 系统提示的 80% 以上，编码评估零可测损失**。原因：旧约束是为旧模型"防最坏情况"设计的（例如旧系统提示里的"默认不写注释、绝不写多段 docstring"），新模型判断力足够，约束反成干扰。更普遍的病灶是**同一次请求里多条指令互相打架**——系统提示说"文档酌情保留"、skill 说"DO NOT add comments"、用户说"能用就行"——模型要额外费力调和这些冲突。官方落地工具：`/doctor` 命令可自动帮你给 skills 与 CLAUDE.md **瘦身（rightsize）**。
+
+六条"曾经的最佳实践已成迷思"的官方新旧对照（忠实原文）：
+
+| Then（旧规则） | Now（新规则） | 官方理由与例子 |
+|----------------|---------------|----------------|
+| 给 Claude 规则 | **让 Claude 用判断** | 旧："默认不写注释、绝不写多段 docstring"——对部分 prompt 是错的。新系统提示只说："Write code that reads like the surrounding code: match its comment density, naming, and idiom." |
+| 给 Claude 示例 | **设计接口** | 给用法示例会**把新模型框进特定探索空间**。反例：TodoWrite 工具描述曾约 9100 字符的何时使用清单+示例；现在只剩一句职责 + status 枚举（pending/in_progress/completed）+ 一条规则（同时只许一个 in_progress）——**枚举与参数本身就是指令** |
+| 全部前置 | **渐进披露** | 系统提示曾内置完整的代码评审与验证细节；现在拆成按需调用的 skills。工具也有"延迟加载"（deferred loading：用 ToolSearch 搜索到完整定义才占上下文）。你的 CLAUDE.md/SKILL.md 同理——**别当"所有已知实践的中央仓库"，做一棵按时加载的文件树** |
+| 重复自己（repeat yourself） | **简单的工具描述** | 旧模型对上下文末尾的指令更敏感、需要重复强调；新模型可以把工具用法只写在工具描述里，删掉系统提示里的重复 |
+| 记忆存 CLAUDE.md | **自动记忆** | 旧口径鼓励用 `#` 快捷键往 CLAUDE.md 存记忆；现在 Claude 自动保存与工作和你相关的记忆 |
+| 简单规格（simple specs） | **丰富引用（rich references）** | Claude 能处理的引用复杂度大增：spec 可以是 HTML artifact、**一套详细的测试套件、或另一个代码库里要移植的函数**（"代码是高保真的指令——HTML mockup 通常比文字描述或截图效果好"）；rubric 也是引用的一种（配合 dynamic workflows 起 verifier agent 验证"你的品味"） |
+
+CLAUDE.md 的官方新口径（与 §1 的三层体系互补）：**保持轻量、简述仓库用途，把大部分 token 花在代码库的 gotchas 上**；Claude 看文件系统就能自己得出的"显然之事"不要写（§4.5 判断树的第一问）；有多种验证指令就做成 verification skill 再从 CLAUDE.md 引用（渐进披露）。
+
+**与本仓口径的张力，显式裁决**：本仓 CLAUDE.md 6000+ tokens、§4 的立场是"常驻层放判据与禁区"——看起来与官方"轻量化"相悖，实则同构：**本仓头部的路由表就是官方"渐进披露"的落地形态**（按需检索取代平权全文，§4 的配比心得原话），而官方删的是"模型看得出来的事实"与"互相打架的重复约束"——§4.5 判断树拦下的正是这类。行动项采纳官方一条：**每逢大模型升级，按 14 篇 §3 的"3-6 个月复审"节奏用 `/doctor` 给本仓 CLAUDE.md 做一次瘦身复审**。
+
+> **自查一问**：六条对照里，你的 CLAUDE.md 现在踩了几条 Then？（用 `/doctor` 实测一次。）
+
 ## 5. 实战对照：同一任务两种给法的产出差距
 
 **差给法**："帮我把这个项目的文档整改一下，有点乱。"
