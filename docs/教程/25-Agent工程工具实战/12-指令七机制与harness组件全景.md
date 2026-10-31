@@ -1,4 +1,4 @@
-# 教程 25-Agent工程工具实战：Agent 工程工具实战 — 11-指令七机制与 harness 组件全景
+# 教程 25-Agent工程工具实战：Agent 工程工具实战 — 12-指令七机制与 harness 组件全景
 
 > **定位**：前十章讲的是"某一机制怎么配好"（01 配 CLAUDE.md、03 配 MCP/hooks、09 开子代理），本篇回答一个更高层的问题——**"我脑子里这条指令，到底该放进七个机制中的哪一个"**。CLAUDE.md、rules、skills、subagents、hooks、output styles、追加系统提示，七种机制各自控制三件事：指令**何时加载**进上下文、**压缩后还在不在**、**权威度多大**。放对位置，指令便宜又可靠；放错位置，要么天天烧 token、要么关键时刻掉链子。本篇同时给 harness（工具外围生态）七大组件全景表——含 25 夹此前未覆盖的 **LSP**（符号级代码智能）与 **plugins**（打包分发）——以及 2026-10 新特性 **mods** 与 hooks 的能力边界。
 >
@@ -110,11 +110,11 @@ All API handlers must validate input with Zod before processing.
 
 ### 3.3 Skills：流程类指令的家
 
-细则三点：① 触发双通道——斜杠命令显式调用（`/code-review`）或按 description 自动匹配任务；② 压缩时已调用 skills 共享一个注入总预算，**最老的先丢**——一场会话里连续调用很多 skill 时注意最早那个可能已不在场；③ 官方 tip："程序性指令（部署流程、发布检查单、评审流程）属于 skill，不属于 CLAUDE.md"。怎么写好 skill 本身是门手艺，25 夹有专篇：[教程 25-Agent工程工具实战/12-Skills完整构建指南]。
+细则三点：① 触发双通道——斜杠命令显式调用（`/code-review`）或按 description 自动匹配任务；② 压缩时已调用 skills 共享一个注入总预算，**最老的先丢**——一场会话里连续调用很多 skill 时注意最早那个可能已不在场；③ 官方 tip："程序性指令（部署流程、发布检查单、评审流程）属于 skill，不属于 CLAUDE.md"。怎么写好 skill 本身是门手艺，25 夹有专篇：[教程 25-Agent工程工具实战/13-Skills完整构建指南]。
 
 ### 3.4 Subagents：隔离是选它的第一理由
 
-官方给 skill 与 subagent 的分界判据（原文直译）：**"当你希望流程在主线程里演完、你能看见并干预每一步，用 skill；当旁路任务（深搜、日志分析、依赖审计）的中间产物会塞满主会话而你不会再引用它们，用 subagent。"** 补充两个规模事实：subagent 可嵌套至 **5 层**深；dynamic workflows（动态工作流）可编排**数十到上百个**后台代理而保真——因为编排计划与中间结果存在脚本变量里、不进 Claude 的上下文窗口。五层由稳到激进的实操见 [教程 25-Agent工程工具实战/09-多Agent与AgentTeams实操]。
+官方给 skill 与 subagent 的分界判据（原文直译）：**"当你希望流程在主线程里演完、你能看见并干预每一步，用 skill；当旁路任务（深搜、日志分析、依赖审计）的中间产物会塞满主会话而你不会再引用它们，用 subagent。"** 补充两个规模事实：subagent 可嵌套至 **5 层**深；dynamic workflows（动态工作流）可编排**数十到上百个**后台代理而保真——因为编排计划与中间结果存在脚本变量里、不进 Claude 的上下文窗口。五层由稳到激进的实操见 [教程 25-Agent工程工具实战/10-多Agent与AgentTeams实操]。
 
 ### 3.5 Hooks：五类型与"绕过压缩"的语义
 
@@ -178,7 +178,7 @@ flowchart LR
 | CLAUDE.md（根） | ✅ 重度使用 | 315 行——超官方 200 行建议，但头部是 10 行路由表（"按需检索"设计，01 篇 §4.8 已裁决为渐进披露的合规形态） |
 | CLAUDE.md（子目录） / Rules | ❌ 无 `.claude/rules/` | — |
 | Skills | ✅ 6 个 | curl-gen / frontend-gen / learning-scaffold / md-style / mermaid-typora / project-steering |
-| Subagents | ❌ 无 `.claude/agents/` | 会话内临时子代理在用（09 篇档位一） |
+| Subagents | ❌ 无 `.claude/agents/` | 会话内临时子代理在用（10 篇档位一） |
 | Hooks | ❌ 无 settings.json | — |
 | Output styles / 追加提示 | ❌ 无 | — |
 
@@ -190,7 +190,7 @@ flowchart LR
 
 1. **Hooks 缺口的真实信号**：本仓每篇文档交付前要跑两个校验脚本（`check-md-structure.py` + `check-mermaid-audit.py`），现在写在 PLAN.md 续做协议里——**靠模型每次自觉记得跑**。按路由表第一行，"每次都要"就该 hook 化：PreToolUse 或 Stop hook 在 git commit 时自动跑双检、不合格 exit 2 拦截。这是真缺口——历史上"忘了跑自检就提交"发生过，靠人记的确定性要求就是 hook 的领地；
 2. **Rules 缺口**：本仓有明确的路径相关约束（如项目篇的铁律六只管 `docs/项目/**`、教程篇的教材元素律只管 `docs/教程/**`），现在全部住在根 CLAUDE.md 里由路由表人工分发——若迁到 `.claude/rules/` + `paths:` 作用域，**分发电由机制自动完成**（Claude 碰到项目篇文件时规则自动在场）。这是"值得做但不紧急"：路由表当前能工作，等 CLAUDE.md 再膨胀时迁移的收益才超过迁移成本——**审计结论是"挂账"而不是"立刻做"**；
-3. **Subagents 缺口**：无自定义子代理文件。对照 09 篇档位模型——会话内临时派发（档位一）已覆盖当前任务形态，且派发任务同质性不高（每篇文档的任务书都不同），**沉淀 `.claude/agents/` 文件的复用收益不足**——审计结论是"现状合理"。反例：如果每周都要做"同类文档的结构审计"，那就是该沉淀成 agent 文件的信号；
+3. **Subagents 缺口**：无自定义子代理文件。对照 10 篇档位模型——会话内临时派发（档位一）已覆盖当前任务形态，且派发任务同质性不高（每篇文档的任务书都不同），**沉淀 `.claude/agents/` 文件的复用收益不足**——审计结论是"现状合理"。反例：如果每周都要做"同类文档的结构审计"，那就是该沉淀成 agent 文件的信号；
 4. **Output styles**：无且**不该有**——本仓需要的正是 Claude Code 默认的工程助手行为（01 篇 §3.6 讲过自定义 style 会丢默认工程指令），换人设对本仓是纯损失。**审计结论是"保持为空"**——空缺 ≠ 缺口，这是最重要的审计判断。
 
 **第三步：提炼审计方法**（比结论更可迁移的三句）：①**在用的先审"用对没有"，再看"够不够"**——用错的机制比缺的机制危害大；②**空缺逐个过路由表问"有没有对应症状"**——有症状（如"靠人记的确定性动作反复被忘"）才是缺口，无症状的空缺是合理留白；③**每个结论都带"为什么现在不做"**——审计的产出不是待办清单，是"做/挂账/合理留白"三分类，挂账项要写清触发条件（如"CLAUDE.md 再膨胀时迁 rules"）。
@@ -219,7 +219,7 @@ flowchart LR
 
 另一张官方全景图是 build 顺序：**CLAUDE.md 打底 → hooks 让配置自我改进 → skills 按需供 expertise → plugins 分发 → MCP 连外部**，LSP 与 subagents 是补全的两翼。hooks 那一步官方给了一个多数团队没想到的用法：不止"防错"，更是**持续改进回路**——stop hook 在会话结束时趁上下文还热反思本次会话、提议 CLAUDE.md 更新；start hook 按开发者动态加载其模块专属上下文。"多数团队以为 hooks 是防 Claude 做错事的脚本，但更有价值的用法是持续改进。"（03 篇的 hooks 是"防错 + 自动化"口径，本条是官方给的第三种口径：**让配置自己长**。）
 
-> **来源**：How Claude Code works in large codebases（2026-05-14，https://claude.com/resources/articles/how-claude-code-works-in-large-codebases-best-practices-and-where-to-start ；知识库同目录 `how-claude-code-works-in-large-codebases-best-practices-and-where-to-start.md`）。仓库级与组织级配置模式的全量展开在 [教程 25-Agent工程工具实战/14-大型代码库与长青项目实战]。
+> **来源**：How Claude Code works in large codebases（2026-05-14，https://claude.com/resources/articles/how-claude-code-works-in-large-codebases-best-practices-and-where-to-start ；知识库同目录 `how-claude-code-works-in-large-codebases-best-practices-and-where-to-start.md`）。仓库级与组织级配置模式的全量展开在 [教程 25-Agent工程工具实战/15-大型代码库与长青项目实战]。
 
 > **自查一问**：七组件表里，你们团队的"Claude Code 配置"现在活在谁的机器上？如果答案是"某个高手的"，你中的就是 plugins 那一行要治的病。
 
@@ -270,4 +270,4 @@ flowchart LR
 5. 一家团队的好配置只活在一位高手的机器上，官方给这个病起的什么名字？药方是哪个组件？
 6. 自定义 output style 后 Claude 不再主动跑测试了，两个修法是什么？
 
-下一步：12 篇把 §4 路由表里"一套流程→skill"的那条路走深——Skills 的完整构建指南（结构规范、description 写法、五种模式、测试与排障）。
+下一步：13 篇把 §4 路由表里"一套流程→skill"的那条路走深——Skills 的完整构建指南（结构规范、description 写法、五种模式、测试与排障）。

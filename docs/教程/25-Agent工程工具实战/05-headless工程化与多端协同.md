@@ -1,9 +1,9 @@
-# 教程 25-Agent工程工具实战：Agent 工程工具实战 — 04-headless 工程化与多端协同
+# 教程 25-Agent工程工具实战：Agent 工程工具实战 — 05-headless 工程化与多端协同
 
 > **定位**：把 Agent 从"交互式助手"升级为"工程基础设施"。三块：headless 模式让 Agent 进脚本与 CI、多会话/worktree 并行让一台机器变成一个团队、CLI 与 Desktop 及远程端的协同分工。附带成本控制与失败恢复的实战心得。
 >
 > **口径**：命令行为本机在用版本实测通用面；具体 flag 随版本演进，落地以 `claude --help` 为准。
-> **官方增补（2026-10-31 萃取）**：七机制的上下文成本定价表（headless 长跑的成本地基）见 [教程 25-Agent工程工具实战/11-指令七机制与harness组件全景 §2]；官方把 prompt 排成定时 routines 的新形态见 [教程 25-Agent工程工具实战/18-Academy课程学习路径 §3.2]；成本与评估的联动（收益在噪声内不合并）见 [教程 25-Agent工程工具实战/13-评估evals实操 §5]。
+> **官方增补（2026-10-31 萃取）**：七机制的上下文成本定价表（headless 长跑的成本地基）见 [教程 25-Agent工程工具实战/12-指令七机制与harness组件全景 §2]；官方把 prompt 排成定时 routines 的新形态见 [教程 25-Agent工程工具实战/19-Academy课程学习路径 §3.2]；成本与评估的联动（收益在噪声内不合并）见 [教程 25-Agent工程工具实战/14-评估evals实操 §5]。
 
 
 ## 1. headless 模式：Agent 变成管道命令
@@ -56,7 +56,7 @@ claude -p "统计本仓 TODO 数量" --output-format json
 
 类比：headless 是把家门钥匙交给快递员——`--allowedTools` 是"只准开这三层抽屉"的清单，`--permission-mode dontAsk` 是"开不了的抽屉放门口别硬撬"，`--dangerously-skip-permissions` 才是把整串钥匙交出去（仅限 02 篇说的可丢弃环境）。
 
-**坑三：会话续做依赖 ID，而 ID 会丢**。`--continue` 的精确边界：只接**当前目录**最近一次会话，且 v2.1.257+ 起**不会**接一个还在运行的后台会话；`--resume` 按 ID/名字/`.jsonl` 转录文件绝对路径恢复，且**按 ID 可跨目录找到本机任意项目的会话**（官方："finds the session by its ID in any project on this machine"）。工程纪律四条：①编排脚本要从 `json` 输出里**抓 `session_id` 存下来**，隔天续做报 ID，不赌"当前目录最近一次"；②给会话起名（`-n/--name`，本机 `claude --help` 在列）后可按名字 resume，比记 UUID 可读；③`--fork-session` 恢复时**分叉新 ID** 不复用原 ID——要在同一恢复点上试两条分支时用；④两个隐藏陷阱：`--no-session-persistence`（不落盘 = 永不可 resume，只给一次性任务用）、会话文件默认受 30 天保留清扫（`cleanupPeriodDays`）——隔月才想起续的任务可能已被清。与 06 篇 §3 的立场互锚不变：resume 救刚崩的会话，落盘协议管隔天续做。
+**坑三：会话续做依赖 ID，而 ID 会丢**。`--continue` 的精确边界：只接**当前目录**最近一次会话，且 v2.1.257+ 起**不会**接一个还在运行的后台会话；`--resume` 按 ID/名字/`.jsonl` 转录文件绝对路径恢复，且**按 ID 可跨目录找到本机任意项目的会话**（官方："finds the session by its ID in any project on this machine"）。工程纪律四条：①编排脚本要从 `json` 输出里**抓 `session_id` 存下来**，隔天续做报 ID，不赌"当前目录最近一次"；②给会话起名（`-n/--name`，本机 `claude --help` 在列）后可按名字 resume，比记 UUID 可读；③`--fork-session` 恢复时**分叉新 ID** 不复用原 ID——要在同一恢复点上试两条分支时用；④两个隐藏陷阱：`--no-session-persistence`（不落盘 = 永不可 resume，只给一次性任务用）、会话文件默认受 30 天保留清扫（`cleanupPeriodDays`）——隔月才想起续的任务可能已被清。与 07 篇 §3 的立场互锚不变：resume 救刚崩的会话，落盘协议管隔天续做。
 
 会话从结束到续做，有哪几条路可走、哪条是死路：
 
@@ -110,7 +110,7 @@ gh pr diff "$PR" | claude -p "按 .claude/评审清单.md 审查此 diff，按�
 # 业务判据：脚本读 structured_output 的问题数，决定是否 block 这个 PR
 ```
 
-**形态 B：批量重构编排**——每个子任务一个 git worktree（§2）+ 一份 05 篇剧本文件 + 并行 `claude -p` 进程各自留 `session_id` 可续（§1.5 坑三）+ 主脚本收口 diff 审查。与交互式多 Agent（09 篇）的分工：CI 无人值守选脚本编排（可控、零实验特性依赖），人在环上的真并行才用 teams。
+**形态 B：批量重构编排**——每个子任务一个 git worktree（§2）+ 一份 06 篇剧本文件 + 并行 `claude -p` 进程各自留 `session_id` 可续（§1.5 坑三）+ 主脚本收口 diff 审查。与交互式多 Agent（10 篇）的分工：CI 无人值守选脚本编排（可控、零实验特性依赖），人在环上的真并行才用 teams。
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
@@ -197,3 +197,5 @@ git worktree list                   # 并行前检查现存 worktree
 6. 三种输出格式各给谁消费？`--json-schema` 与退出码各判哪一层成败？
 7. headless 权限三件套（`--allowedTools`/`--permission-mode`/`--permission-prompts none`）各拦哪类事故？`Bash(git diff *)` 星号前的空格为什么不能丢？
 8. headless 编排四要素是什么？`system/init` 的 `mcp_server_errors` 让 CI 能捕获什么？
+
+下一步：06 篇讲实战剧本与 prompt 模板库——单次任务怎么交（三段式骨架与五个即用剧本）。

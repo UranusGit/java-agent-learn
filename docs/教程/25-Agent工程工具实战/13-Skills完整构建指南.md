@@ -1,9 +1,9 @@
-# 教程 25-Agent工程工具实战：Agent 工程工具实战 — 12-Skills 完整构建指南
+# 教程 25-Agent工程工具实战：Agent 工程工具实战 — 13-Skills 完整构建指南
 
-> **定位**：11 篇的决策路由表里，"一套流程→skill"是出镜率最高的一条路；03 篇给过 skills 的概念与配置位置，本篇把"怎么构建一个**生产级** skill"一次讲透——结构规范与 frontmatter 硬规则（哪些写错直接不工作）、description 写法（触发是 skill 的命门）、Anthropic 内部数百个 skill 聚出的**九分类**选型框架、写 body 的六条官方心得、五种编排模式、测试三矩阵与六症排障、以及"把你的手工检查变成 Claude 自跑的验证回路"四形态。全部内容萃取自 Anthropic 官方完整指南与 Claude Code 团队的内部实践复盘，案例忠实原文。
+> **定位**：12 篇的决策路由表里，"一套流程→skill"是出镜率最高的一条路；03 篇给过 skills 的概念与配置位置，本篇把"怎么构建一个**生产级** skill"一次讲透——结构规范与 frontmatter 硬规则（哪些写错直接不工作）、description 写法（触发是 skill 的命门）、Anthropic 内部数百个 skill 聚出的**九分类**选型框架、写 body 的六条官方心得、五种编排模式、测试三矩阵与六症排障、以及"把你的手工检查变成 Claude 自跑的验证回路"四形态。全部内容萃取自 Anthropic 官方完整指南与 Claude Code 团队的内部实践复盘，案例忠实原文。
 >
 > **口径**：来源逐节标注（官方 URL + 知识库本地路径）；机制语义以官方文章发表时点为准，落地前以 code.claude.com/skills 文档核对。
-> **读者前置**：[教程 25-Agent工程工具实战/03-MCP与hooks高阶自动化 §2]（skills 是什么、放哪）；[教程 25-Agent工程工具实战/11-指令七机制与harness组件全景 §3.3]（skills 的加载/压缩语义）。
+> **读者前置**：[教程 25-Agent工程工具实战/03-MCP与hooks高阶自动化 §2]（skills 是什么、放哪）；[教程 25-Agent工程工具实战/12-指令七机制与harness组件全景 §3.3]（skills 的加载/压缩语义）。
 > **耗时预告**：官方给的数字——如果你已明确 top 2-3 个要自动化的工作流，用 skill-creator 从零到第一个能跑的 skill 约 **15-30 分钟**。
 
 ## 1. 先纠一个最大误解：skill 是文件夹，不是 markdown 文件
@@ -12,7 +12,7 @@
 
 先回答"什么该做成 skill"。官方给的量化判据：**这件事你做过至少 5 次吗？未来还会做至少 10 次吗？**两个都 yes 才值得做。不要投机性预建——最好的 skill 都来自真实重复的任务。
 
-skill 文件夹的标准结构与三层渐进披露（progressive disclosure，11 篇 §5 出现过的概念，这里是它的完整落地形态）：
+skill 文件夹的标准结构与三层渐进披露（progressive disclosure，12 篇 §5 出现过的概念，这里是它的完整落地形态）：
 
 ```
 your-skill-name/
@@ -27,7 +27,7 @@ your-skill-name/
     └── report-template.md
 ```
 
-三层加载语义（对照 11 篇 §2 表的"Skills"行，这里给全展开）：
+三层加载语义（对照 12 篇 §2 表的"Skills"行，这里给全展开）：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
@@ -88,7 +88,7 @@ Clear explanation of what happens.
 
 ## 3. description 写法：写给模型扫，不是写给人读
 
-机制原理一句话（官方工程团队原话）：**Claude Code 会话启动时会构建"所有可用 skill 及其 description"的清单，Claude 扫这份清单来决策"这个请求有没有 skill 可用"——所以 description 不是摘要，是"何时触发我"的说明书**（11 篇 §3.3 说的"只加载 name+description"，本节讲怎么写好那几十个字）。
+机制原理一句话（官方工程团队原话）：**Claude Code 会话启动时会构建"所有可用 skill 及其 description"的清单，Claude 扫这份清单来决策"这个请求有没有 skill 可用"——所以 description 不是摘要，是"何时触发我"的说明书**（12 篇 §3.3 说的"只加载 name+description"，本节讲怎么写好那几十个字）。
 
 官方给的强/弱对照（忠实原文案例）：
 
@@ -267,7 +267,7 @@ flowchart LR
 
 **适用**：你要从零构建第一个 skill（§1-§3 顺序照走）；skill 写完不触发/乱触发/不照做（§7 排障表直接对号）；团队要规划 skill 库（§4 九分类盘点缺口 + §9 分发机制）；你想把重复手工检查自动化（§8 验证回路）。
 
-**不适用**：找"skills vs MCP vs subagents 该用哪个"的决策依据——去 [教程 25-Agent工程工具实战/11-指令七机制与harness组件全景 §4]；想了解 skills 在 Spring AI 侧的对应物（工具规范/ToolCallback）——那是 Java 教程的领地，本篇只管 Claude Code 侧；把本篇 frontmatter 规格当永久契约——字段随版本演进，发布前以官方文档复核。
+**不适用**：找"skills vs MCP vs subagents 该用哪个"的决策依据——去 [教程 25-Agent工程工具实战/12-指令七机制与harness组件全景 §4]；想了解 skills 在 Spring AI 侧的对应物（工具规范/ToolCallback）——那是 Java 教程的领地，本篇只管 Claude Code 侧；把本篇 frontmatter 规格当永久契约——字段随版本演进，发布前以官方文档复核。
 
 ## 11. 总结
 
@@ -287,4 +287,4 @@ flowchart LR
 5. 验证回路四形态的升级信号各是什么？哪个形态对"内置 skill"不可用、替代方案是什么？
 6. `${CLAUDE_PLUGIN_DATA}` 解决什么问题？举一个 skill 自带记忆的官方例子。
 
-下一步：13 篇讲 evals——当你的 skill/工作流要量化"到底变好了没有"，评估就是验证回路的下一层基建。
+下一步：14 篇讲 evals——当你的 skill/工作流要量化"到底变好了没有"，评估就是验证回路的下一层基建。

@@ -3,7 +3,7 @@
 > **定位**：扩展层四件套。MCP 接外部世界（数据库/API/浏览器），skills 沉淀可复用流程，子代理隔离上下文干脏活，hooks 把"人肉盯梢"变成自动闭环——hooks 是四件套里 ROI 最高、也最少人用足的，本篇给最大篇幅。全部从工程使用角度讲"什么场景配什么、配完得到什么"。
 >
 > **口径**：MCP 三 scope、skills/子代理目录约定、hooks 事件名均为通用稳定面；字段细节以官方文档与本机 `/mcp`、settings 面板核对。
-> **官方增补（2026-10-31 萃取）**：hooks 五类型的压缩语义与输出回写规则见 [教程 25-Agent工程工具实战/11-指令七机制与harness组件全景 §3.5]；skills 的完整构建指南见 [教程 25-Agent工程工具实战/12-Skills完整构建指南]；hooks 之后的新一代定制点 mods 见 [教程 25-Agent工程工具实战/11-指令七机制与harness组件全景 §6]。
+> **官方增补（2026-10-31 萃取）**：hooks 五类型的压缩语义与输出回写规则见 [教程 25-Agent工程工具实战/12-指令七机制与harness组件全景 §3.5]；skills 的完整构建指南见 [教程 25-Agent工程工具实战/13-Skills完整构建指南]；hooks 之后的新一代定制点 mods 见 [教程 25-Agent工程工具实战/12-指令七机制与harness组件全景 §6]。
 
 
 ## 1. MCP：给 Agent 接上外部世界的标准插座
@@ -27,7 +27,7 @@
 
 **三不该用场景**（官方 webinar 口径，2026-03-24）——MCP 是"让 Claude 对外部状态做推理"的插座，下面三类需求各有更便宜的正确落点：① **包装 Claude 本可用 Bash 直接调的 CLI**（如 `gh`）——纯浪费上下文，Bash 就够；② **确定性任务**（Prettier/lint 这类每次都要跑且无判断的）→ hooks（§4）；③ **用户手动触发的脚本** → hook 或斜杠命令。对应的正向判据也是一句官方原话：**"MCPs are for when Claude needs to reason over external state"**（Claude 需要对**外部状态做推理**时才用 MCP）；实操判据：同一份文件/上下文你已经手动拖给 Claude 超过一两次，就该给它接 MCP 了。
 
-> **来源**：Claude Code Advanced Patterns webinar（2026-03-24，知识库 `02_knowledge_corpus/claude_com/webinar/claude-code-advanced-patterns.md`；演示复盘见 20 篇）。
+> **来源**：Claude Code Advanced Patterns webinar（2026-03-24，知识库 `02_knowledge_corpus/claude_com/webinar/claude-code-advanced-patterns.md`；演示复盘见 21 篇）。
 
 ## 2. Skills：把重复流程变成一句 `/命令`
 
@@ -41,7 +41,7 @@
 
 `.claude/agents/<名称>.md` 定义专用子代理（frontmatter 声明名字、职责描述、可用工具、模型）。
 
-> **规格来源**（2026-09-30 核对）：`.claude/agents/` 与 `~/.claude/agents/` 两个位置、frontmatter 字段集 `name`/`description`/`tools`/`model` 均为官方规格（[子代理文档](https://code.claude.com/docs/en/sub-agents)；完整样例见 09 篇 §3）。
+> **规格来源**（2026-09-30 核对）：`.claude/agents/` 与 `~/.claude/agents/` 两个位置、frontmatter 字段集 `name`/`description`/`tools`/`model` 均为官方规格（[子代理文档](https://code.claude.com/docs/en/sub-agents)；完整样例见 10 篇 §3）。
 
 两条核心价值：
 
@@ -126,8 +126,8 @@ claude mcp list    # 会话外体检：每 server 一行健康状态 ✔ Connect
 # ✘ 行尾自 v2.1.219 起附带失败详情（HTTP 状态码 + server 返回的错误文本）
 ```
 
-- **会话内 `/mcp` 面板**：每个连接的 server 显示状态与**工具数**（工具数变 0 就是这条出事了），支持 Reconnect、按项目 Disable；`/mcp reconnect all` 一键重试全部失败 server（交互会话 v2.1.284+）。与 08 篇 `/doctor` 的分工：`/doctor` 查配置合法性，`/mcp` 查连接与工具存活；
-- **headless 判活**：`--output-format stream-json` 的首个 `system/init` 事件（报告本次装配清单的开局事件）带 `mcp_server_errors` 字段——CI 里 server 没起来就让它 fail，靠它（04 篇 §1.6 收进编排四要素）。
+- **会话内 `/mcp` 面板**：每个连接的 server 显示状态与**工具数**（工具数变 0 就是这条出事了），支持 Reconnect、按项目 Disable；`/mcp reconnect all` 一键重试全部失败 server（交互会话 v2.1.284+）。与 09 篇 `/doctor` 的分工：`/doctor` 查配置合法性，`/mcp` 查连接与工具存活；
+- **headless 判活**：`--output-format stream-json` 的首个 `system/init` 事件（报告本次装配清单的开局事件）带 `mcp_server_errors` 字段——CI 里 server 没起来就让它 fail，靠它（05 篇 §1.6 收进编排四要素）。
 
 **节末自查**：挂了三个 MCP 的会话里某个 server 掉线，第一条排查命令是什么？"Agent 没报错"能证明"server 活着"吗？
 
@@ -230,4 +230,4 @@ flowchart LR
 7. MCP server 掉线的三个排错入口是什么？「Agent 没报错」在 tool search 关闭的配置下意味着什么？
 8. hooks 与 02 篇权限规则的分工判据是什么？「硬 allow/deny 用权限系统」的官方依据是哪两条？
 
-下一步：04 篇讲工程层——headless、CI 集成与多会话并行。
+下一步：04 篇讲任务分解与人机分步协作——配置就绪后，先想清楚"任务怎么切、每步谁做"再进任务轨道；headless 工程化顺延至 05 篇。
