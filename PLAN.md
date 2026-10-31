@@ -4,22 +4,22 @@
 > **★ timeline 禁用（2026-10-15 用户指令，全体系生效）**：用户阅读工具解析不了 Mermaid `timeline` 图——**全部替换**为 flowchart/表格/编号列表；CLAUDE.md Mermaid 硬闸门已同步修订（原"版本演进路线一律用 timeline"废止）。**全体系存量已于 2026-10-16 清零（F6 卡），审计脚本 T1 阻断项永久闸门**。
 > **初学者适配模式（样板 = 27 夹 16 篇，git 9a65786）**：叙述层五件套——① 定位块读者画像降门槛 + 全篇路线预告；② 每节"本节做什么"开头句 + 问题/场景开场替代概念砸脸；③ 术语首次出现给白话解释 + 军事题材类比（用户偏好题材）+ **类比失效边界**必须写；④ 每大节末 ❓ 一问自查（自问自答一行）；⑤ 验证步骤场景化（写清"你做什么→看到什么"）。**技术层零回退**：代码块/签名/规格表/curl/mermaid 结构（timeline 除外）/★标注/锚点全部不动。
 
-# ✅ 两框架新项目立项批次（2026-10-31 用户指令：「补充 AgentScopeJava 和 LangChain4j 的项目，个数多来几个，达到两框架非常熟悉的地步，重点是向架构师前进」；批次一立项收官 ✅）
+# ✅ 两框架新项目立项批次（2026-10-31 用户指令：「补充 AgentScopeJava 和 LangChain4j 的项目，个数多来几个，达到两框架非常熟悉的地步，重点是向架构师前进」；全批次收官 ✅——用户追加指令"一行代码一个文档都不能少，完成所有文档"后 32-37 各补齐 02-09 全套，六项目 60 篇全绿）
 
-> **蓝图**：`docs/项目/` 扩容 6 个新项目（32-37），每项目 10 篇（00 地基 / 01-07 七个迭代 v1-v7 / 08 复盘 / 09 ADR），合计 60 篇。**主题设计 = 两框架核心能力的企业级项目化**：32 电商运营多Agent平台（AgentScope·多智能体编排+管控分离）/ 33 研发知识管家（AgentScope·状态持久化+记忆压缩+工作区）/ 34 Agent治理与运行时中台（AgentScope·中间件五阶段+钩子+权限HITL）/ 35 合同智能审阅（LangChain4j·声明式AiService+结构化输出+多模型交叉）/ 36 跨境电商内容中台（LangChain4j·多租户+ChatMemory持久化+RAG管线）/ 37 企业模型网关（LangChain4j·供应商矩阵+路由降级+可观测）。**技术基线（铁律 0）**：AgentScope 线 = `io.agentscope:agentscope-harness:2.0.3` + `agentscope-extensions-model-openai:2.0.3`，模型三要素显式 builder + 自定义配置键（starter 不在本地仓库不可用）；LangChain4j 线 = `langchain4j-bom:1.22.0`（双轨锁版），35/36 用 boot4 starter（1.22.0-beta32，属性键 jar 实证），37 用低层 ChatModel 手动装配（网关形态）。学习态纪律全数沿用（包根 demo.demoXX、8081、单 profile、/demoXX/**、步骤流+curl、 Jackson 3.x）。**提交纪律（2026-10-31 用户指令）：不频繁提交——按批次节点提交，不逐篇 commit。**项目间互不依赖（硬规则 7），既有 32 项目"已饱和"裁定由本批次用户指令解除（CLAUDE.md 同步）。
+> **蓝图**：`docs/项目/` 扩容 6 个新项目（32-37），每项目 10 篇（00 地基 / 01-07 七个迭代 v1-v7 / 08 复盘 / 09 ADR），合计 60 篇。**主题设计 = 两框架核心能力的企业级项目化**：32 电商运营多Agent平台（AgentScope·多智能体编排+管控分离）/ 33 研发知识管家（AgentScope·状态持久化+记忆压缩+工作区）/ 34 Agent治理与运行时中台（AgentScope·中间件五阶段+钩子+权限HITL）/ 35 合同智能审阅（LangChain4j·声明式AiService+结构化输出+多模型交叉）/ 36 跨境电商内容中台（LangChain4j·多租户+ChatMemory持久化+RAG管线）/ 37 企业模型网关（LangChain4j·供应商矩阵+路由降级+可观测）。**技术基线（铁律 0）**：AgentScope 线 = `io.agentscope:agentscope-harness:2.0.3` + `agentscope-extensions-model-openai:2.0.3`，模型三要素显式 builder + 自定义配置键（starter 不在本地仓库不可用）；LangChain4j 线 = `langchain4j-bom:1.22.0`（双轨锁版），35/36 用 boot4 starter（1.22.0-beta32，属性键 jar 实证），37 用低层 ChatModel 手动装配（网关形态）。学习态纪律全数沿用（包根 demo.demoXX、8081、单 profile、/demoXX/**、步骤流+curl、 Jackson 3.x）。**提交纪律（2026-10-31 用户指令）：不频繁提交——按项目节点提交，不逐篇 commit。**项目间互不依赖（硬规则 7），既有 32 项目"已饱和"裁定由本批次用户指令解除（CLAUDE.md 同步）。
 
-## 篇级清单（批次一：立项 00 篇 + 最小 Demo 01 篇，共 12 篇——当日收官 ✅）
+## 篇级清单（批次一：立项 00 篇 + 最小 Demo 01 篇；批次二：02-09 全套补齐——60 篇全部收官 ✅）
 
-| 项目 | 00 需求分析与架构设计 | 01 最小Demo搭建 |
-|---|---|---|
-| 32-电商运营多Agent平台 | ✅ 双自检+parse 全绿 | ✅ 双自检+parse 全绿 |
-| 33-研发知识管家Agent平台 | ✅ 双自检+parse 全绿 | ✅ 双自检+parse 全绿 |
-| 34-Agent治理与运行时中台 | ✅ 双自检+parse 全绿 | ✅ 双自检+parse 全绿 |
-| 35-合同智能审阅平台 | ✅ 双自检+parse 全绿 | ✅ 双自检+parse 全绿 |
-| 36-跨境电商内容生成中台 | ✅ 双自检+parse 全绿 | ✅ 双自检+parse 全绿 |
-| 37-企业模型网关与编排平台 | ✅ 双自检+parse 全绿 | ✅ 双自检+parse 全绿 |
+| 项目 | 00 | 01 | 02-07 迭代 | 08 复盘 | 09 ADR |
+|---|---|---|---|---|---|
+| 32-电商运营多Agent平台 | ✅ | ✅ | ✅ 路由/流水线/记忆/HITL闸门/计量/灰度 六篇 | ✅ 总览三图+端点表 | ✅ 3201-3220 |
+| 33-研发知识管家Agent平台 | ✅ | ✅ | ✅ 状态柜台/记忆压缩/知识文件/计划模式/隔离权限/可观测 六篇 | ✅ | ✅ 3301-3313 |
+| 34-Agent治理与运行时中台 | ✅ | ✅ | ✅ 中间件链/钩子留痕/权限闸/预算熔断/Gateway/一屏 六篇 | ✅ | ✅ 3401-3422 |
+| 35-合同智能审阅平台 | ✅ | ✅ | ✅ 工具链/会话式/流式/交叉验证/RAG/报告评估 六篇 | ✅ | ✅ 3501-3525 |
+| 36-跨境电商内容生成中台 | ✅ | ✅ | ✅ 双租户/记忆持久化/知识RAG/出处拒答/配额/AB 六篇 | ✅ | ✅ 3601-3622 |
+| 37-企业模型网关与编排平台 | ✅ | ✅ | ✅ 路由/降级熔断/流式透传/工具编排/可观测/灰度 六篇 | ✅ | ✅ 3701-3720 |
 
-**批次一收官终态**：12 篇全部 md-structure 0 发现 + mermaid audit 0 发现 + 本地 parse 通过（37/01 图② 一处裸 `end` 语法错当场修复复验绿）；同步面 = docs/README.md（目录树 32→38 + 项目索引表追加 32-37）+ CLAUDE.md（概述段登记批次 + 「明确不做」条目解除）。**01 篇差异化设计备忘**：32 统一入口+Mono.using 生命周期 / 33 跨重启快照恢复爽点 / 34 带工具示范 Agent（裸奔工具=v4 驱动力）/ 35 结构化清单+分层信任 / 36 语气闸（可量化语气锚点进代码）/ 37 出口计量挂主链+供应商零泄漏体检。
+**收官终态**：60 篇全部 md-structure 0 发现 + mermaid audit 0 发现 + 本地 parse 通过（终验命令：六项目全量扫 60 篇 0 失败）。**实证基线沉淀**：AgentScope 线 `MiddlewareBase` 五钩子（`AgentInput/ModelCallInput` 等全在 `io.agentscope.core.middleware` 包——实证纠偏修了三处 import）/`PermissionRule` 四参/`ConfirmResult`+`METADATA_CONFIRM_RESULTS`/`CompactionConfig`/`MemoryConfig`/`JsonFileAgentStateStore(Path)`/`enablePlanMode` 系/`MODEL_CALL_END.getUsage()`；LangChain4j 线 `@Tool(name,value)`/`@MemoryId`/`ChatMemoryStore` 三方法/`TokenStream` 强校验/`@AiService(EXPLICIT)` 五属性/`EmbeddingStoreIngestor`（core jar）/`BgeSmallZhV15EmbeddingModel`/`Flow.Publisher<String>` 桥。**批次二各项目 04-09 提交节点**：32（8 篇）→33（8 篇）→34（8 篇）→35（8 篇）→36（8 篇）→37（8 篇+PLAN），共 6 commits。
 | 38-客服SaaS托管平台 | ✅ 双自检+parse 全绿（2026-10-31 切换路线新增立项） | ✅ 双自检+parse 全绿 |
 
 **★ 38 项目全量收官（2026-10-31 同日，用户指令"一行代码、一个文档都不能少"）**：切换路线卡立项当日 10 篇全量交付（00 地基 + 01-07 七个迭代 v1-v7 + 08 复盘 + 09 ADR 总账，ADR 3801-3806 连续闭合）。02-07 迭代篇的框架 API 全部 javap 实证后落笔（`Toolkit.registerTool`/`@Tool`/`@ToolParam`/`PermissionContextState`/`PermissionRule`/`RequireUserConfirmEvent.getToolCalls`/`ConfirmResult`/`Msg.METADATA_CONFIRM_RESULTS`/`ModelCallEndEvent.getUsage`/`ChatUsage.getInputTokens/getOutputTokens`/`call(List, RuntimeContext)` 重载），零凭记忆 API；`Toolkit.registerTool` 对象级注册 → 类粒度裁剪（RefundTools 独立类）为实盘踩坑后修正的教学点。三重校验全绿（结构 10 篇 0 发现 / mermaid 审计 0 阻断 / parse 25 块全过）。**续做入口**：32-37 各项目的 02-09 篇（首个 ⬜ 按编号序 = 32 的 02 篇）。
