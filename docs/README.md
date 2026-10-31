@@ -43,7 +43,7 @@ docs/
 │   ├── 22-前沿专题/                      # 11 篇：Agentic 架构 → ComputerUse/多模态/经济/路由 → 超长任务/协作/边缘/可解释/语音实时
 │   ├── 23-SpringAI2-API基准/             # 5 篇：Advisor/ChatMemory、MCP、Tool/Observation、ChatClient/消息、模型/媒体/RAG 真实 API 对照（全体系 ground truth）
 │   ├── 24-开源代码深度分析/              # 39 篇（4 子夹）：deepseek-harness / codex-harness / claude-code源码架构 / 三大Harness综合对比
-│   ├── 25-Agent工程工具实战/             # 19 篇：ClaudeCode 双端实操——00-10 方法论章（CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent → vibe coding 收官）+ 11-18 官方知识库萃取续章（指令七机制/Skills 构建/evals/大型代码库/迁移现代化/内部案例/行业案例/Academy 课程路径）
+│   ├── 25-Agent工程工具实战/             # 21 篇：ClaudeCode 双端实操——00-10 方法论章（CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent → vibe coding 收官）+ 11-20 官方知识库萃取续章（指令七机制/Skills 构建/evals/大型代码库/迁移现代化/内部案例/行业案例/Academy 课程路径/高频任务实操/直播演示实录）
 │   ├── 26-AgentScopeJava框架/            # 26 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成收官/企业级工业级进阶五篇/源码深读六篇（实证基线=本地 2.0.3 jar javap + sources jar）
 │   ├── 27-LangChain4j框架/               # 21 篇：供应商中立框架从零到架构师——基础 16 篇（全景/上手/模型内核/声明式四件套/RAG两篇/接入三篇/Agentic两篇/治理收官）+ 进阶 5 篇（管控分离/多租户/安全/可观测高可用/灰度飞轮）（实证基线=本地 1.22.0+beta32 jar javap）
 │   └── 28-HttpExchange声明式客户端/      # 7 篇：声明式 HTTP 客户端从零到企业级——全景/手工装配/注解参数全解/返回类型与适配器/错误处理/Boot分组自动装配（含4.1.0按组超时覆盖陷阱实录）/企业级实战收官（实证基线=本地 spring-web/webflux 7.0.8 + Boot 4.1.0 javap + 端到端实测）
@@ -307,6 +307,8 @@ docs/
 | 25-Agent工程工具实战 | 16 | [Anthropic内部工程实践案例集](教程/25-Agent工程工具实战/16-Anthropic内部工程实践案例集.md) | 六层评审、收敛治理、incidents 即 eval、性能与 CI 变形 |
 | 25-Agent工程工具实战 | 17 | [行业落地案例集](教程/25-Agent工程工具实战/17-行业落地案例集.md) | 产品矩阵、三阶段剧本、金融/法律/医疗约束手法 |
 | 25-Agent工程工具实战 | 18 | [Academy课程学习路径](教程/25-Agent工程工具实战/18-Academy课程学习路径.md) | 课表总览、双线修读路径、课程-篇章映射 |
+| 25-Agent工程工具实战 | 19 | [高频开发任务实操集](教程/25-Agent工程工具实战/19-高频开发任务实操集.md) | 修bug/性能/会话经济学/1M上下文/布局/API 六任务包、token 经济学、五分支决策 |
+| 25-Agent工程工具实战 | 20 | [官方直播实操演示集](教程/25-Agent工程工具实战/20-官方直播实操演示集.md) | 四大心智模型、嵌套 CLAUDE.md、MCP ROI 框架、一心三用演示复盘、btw/test author |
 | 26-AgentScopeJava框架 | 00 | [框架全景与选型定位](教程/26-AgentScopeJava框架/00-框架全景与选型定位.md) | 阿里主攻框架、双层架构、与 Spring AI 映射、选型判据 |
 | 26-AgentScopeJava框架 | 01 | [环境搭建与第一个智能体](教程/26-AgentScopeJava框架/01-环境搭建与第一个智能体.md) | HarnessAgent、call/streamEvents、共享 Builder、WebFlux |
 | 26-AgentScopeJava框架 | 02 | [消息模型与事件流](教程/26-AgentScopeJava框架/02-消息模型与事件流.md) | Msg/ContentBlock、31 事件、重建契约、SSE |

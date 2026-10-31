@@ -4,7 +4,7 @@
 > **★ timeline 禁用（2026-10-15 用户指令，全体系生效）**：用户阅读工具解析不了 Mermaid `timeline` 图——**全部替换**为 flowchart/表格/编号列表；CLAUDE.md Mermaid 硬闸门已同步修订（原"版本演进路线一律用 timeline"废止）。**全体系存量已于 2026-10-16 清零（F6 卡），审计脚本 T1 阻断项永久闸门**。
 > **初学者适配模式（样板 = 27 夹 16 篇，git 9a65786）**：叙述层五件套——① 定位块读者画像降门槛 + 全篇路线预告；② 每节"本节做什么"开头句 + 问题/场景开场替代概念砸脸；③ 术语首次出现给白话解释 + 军事题材类比（用户偏好题材）+ **类比失效边界**必须写；④ 每大节末 ❓ 一问自查（自问自答一行）；⑤ 验证步骤场景化（写清"你做什么→看到什么"）。**技术层零回退**：代码块/签名/规格表/curl/mermaid 结构（timeline 除外）/★标注/锚点全部不动。
 
-# ★ 教程 25 夹扩容·第二批次「实操案例与实操方法论」（2026-10-31 用户追加：重点是使用案例和实操案例，还有实操的方法论和经验）
+# ✅ 教程 25 夹扩容·第二批次「实操案例与实操方法论」（2026-10-31 用户追加并当日收官；19 篇 → 21 篇，全 ✅）
 
 > **任务**：第一批次（11-18 篇）偏方法论与规格，本批次按用户反馈补**案例与实操密度**——萃取知识库中两块未开发的实操富矿：①`claude_com/article/` 下的**任务级实操文**（fix-software-bugs / optimize-code-performance / build-responsive-web-layouts / integrate-apis-seamlessly / maximizing-the-value-of-sessions / using-claude-code-session-management，每篇 15-24KB 官方教程）；②`claude_com/webinar/` 的**完整演示逐字稿**（claude-code-in-an-hour 180KB / claude-code-advanced-patterns 180KB，各含两段 Transcript 的现场演示记录）+ Advanced Patterns PDF（07_source_files_nonvideo/resources.anthropic.com/）。
 > **落位**：新篇追加 19-20（延续"新建只挂尾部"）；既有篇不重排。
@@ -14,9 +14,15 @@
 
 | 篇 | 形态 | 源文 | 状态 |
 |---|---|---|---|
-| 19-高频开发任务实操集 | 新建 | article/{fix-software-bugs-faster, optimize-code-performance-quickly, build-responsive-web-layouts, integrate-apis-seamlessly, maximizing-the-value-of-your-claude-code-sessions, using-claude-code-session-management-and-1m-context} | ⏳ |
-| 20-官方直播实操演示集 | 新建 | webinar/{claude-code-in-an-hour-a-developers-intro, claude-code-advanced-patterns}（180KB 逐字稿×2）+ Claude_Code_Advanced_Patterns PDF | ⏳ |
-| 收官同步 | 收尾 | 00 篇地图扩至 20 篇 / README / CLAUDE.md 概述 / PLAN 打勾 / 全夹终检 | ⏳ |
+| 19-高频开发任务实操集 | 新建 | article/{fix-software-bugs-faster, optimize-code-performance-quickly, build-responsive-web-layouts, integrate-apis-seamlessly, maximizing-the-value-of-your-claude-code-sessions, using-claude-code-session-management-and-1m-context} | ✅ 2026-10-31（f7f345b；每任务包 = 官方样例+扩展样例+知识点展开+常见错误四件套） |
+| 20-官方直播实操演示集 | 新建 | webinar/{claude-code-in-an-hour-a-developers-intro, claude-code-advanced-patterns}（180KB 逐字稿×2）+ Claude_Code_Advanced_Patterns PDF | ✅ 2026-10-31（80c4646；进阶场逐字稿深读，入门场框架概览） |
+| 收官同步 | 收尾 | 00 篇地图扩至 20 篇 / README / CLAUDE.md 概述 / PLAN 打勾 / 全夹终检 | ✅ 2026-10-31 |
+
+**批次二确立的续章教程展开度标准**（后续 25 夹写作沿用）：每个知识点四件套——官方基础样例（忠实原文标来源）→ 扩展样例（本教程分析设计，标「扩展」）→ 知识点展开（完整规格/工作原理/为什么成立）→ 常见错误。
+
+## 批次三待办（用户 2026-10-31 反馈"要分析补充而非只提炼"的全面落地；未立项，续做时按批次卡格式立卡）
+
+11-18 篇按批次二确立的展开度标准回补——现状：方法论与规格密度高、忠实原文到位，但「扩展样例」「常见错误」两元素多数篇章缺位。建议顺序：12（Skills——扩展样例最缺）→ 13（evals）→ 11 → 15 → 14 → 16/17（案例集天然不缺样例，可只补常见错误）→ 18（课程路径，映射表为主可豁免）。
 
 > **任务**：以本地官方知识库 `/Volumes/data/software/codex/常用会话/CLAUDE_KNOWLEDGE_BASE`（2026-10-31 打包，1085 篇正文 + 226 篇 Best Practices，来源 = claude.com / academy.claude.com / 官方 PDF）为唯一萃取源，全面整理 Claude Code 工具使用方法论——**案例、方法论、使用经验**（用户三裁定：①落位由 agent 按归置判据逐主题分析；②规模 = 全面萃取；③聚焦 Claude Code 工具使用本身、**尽量忠实官方原文场景**，不做本地化代码改写）。
 > **知识库使用入口**：总索引 `04_indices/INDEX_ALL_DOCUMENTS.csv`（列 id/source/title/path/web_url/source_type/category/language）；精选总表 `BEST_PRACTICES_KNOWLEDGE_CORPUS.md`（226 篇按日期倒序）；正文 `02_knowledge_corpus/{claude_com,academy,documents}/`；分块 `03_rag/chunks.jsonl`。哈希/UUID 文件名必须经 CSV/TSV 映射标题，禁止猜文件名。
