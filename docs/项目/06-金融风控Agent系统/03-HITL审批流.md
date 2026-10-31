@@ -208,7 +208,7 @@ flowchart TB
     style P1 fill:#eef7ee
     style P2 fill:#eef7ee
     style P3 fill:#eef7ee
-
+```
 
 **这张图最该记住的一处**：`STA{statusFor}` 那个菱形——**闸门的全部分流逻辑就是对审批状态的一次判断**。同一个工具、同一句话，因为库里那张单的状态不同，走向完全不同的四条路。步骤 3 的 `switch` 与这张图一一对应，读代码时对着它看。
 
@@ -335,7 +335,7 @@ flowchart TB
 
     style TCM fill:#c8e6c9
     style ADV fill:#ffebee
-
+```
 
 **② 这么设计有什么好处**：
 - **落在被拦截行为的真实发生层**——"执行工具"这件事就是 `ToolCallingManager` 干的，在它外面套一层装饰器，等于在唯一的执行口上装闸门，任何工具、任何入口都绕不过去（不是"某个 Controller 记得检查一下"那种约定式防护）。

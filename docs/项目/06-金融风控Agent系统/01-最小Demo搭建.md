@@ -166,7 +166,7 @@ flowchart TB
     style YML fill:#eef3fb
     style BOOT fill:#f0f0f0
     style CB fill:#eef3fb
-
+```
 
 **这张图最该记住的一处**：`entity(...)` 与 `validate` 之间那道**格式关 / 语义关**的分界。框架只保证格式，语义必须自己兜——全篇最容易想当然的地方就在这里，步骤 3 与步骤 4 会反复回到它。
 
