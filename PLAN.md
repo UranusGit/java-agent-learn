@@ -20,7 +20,9 @@
 | 37-企业模型网关与编排平台 | ✅ 双自检+parse 全绿 | ✅ 双自检+parse 全绿 |
 
 **批次一收官终态**：12 篇全部 md-structure 0 发现 + mermaid audit 0 发现 + 本地 parse 通过（37/01 图② 一处裸 `end` 语法错当场修复复验绿）；同步面 = docs/README.md（目录树 32→38 + 项目索引表追加 32-37）+ CLAUDE.md（概述段登记批次 + 「明确不做」条目解除）。**01 篇差异化设计备忘**：32 统一入口+Mono.using 生命周期 / 33 跨重启快照恢复爽点 / 34 带工具示范 Agent（裸奔工具=v4 驱动力）/ 35 结构化清单+分层信任 / 36 语气闸（可量化语气锚点进代码）/ 37 出口计量挂主链+供应商零泄漏体检。
-| 38-客服SaaS托管平台 | ✅ 双自检+parse 全绿（2026-10-31 切换路线新增立项，蓝图见下方切换路线卡） | ✅ 双自检+parse 全绿 |
+| 38-客服SaaS托管平台 | ✅ 双自检+parse 全绿（2026-10-31 切换路线新增立项） | ✅ 双自检+parse 全绿 |
+
+**★ 38 项目全量收官（2026-10-31 同日，用户指令"一行代码、一个文档都不能少"）**：切换路线卡立项当日 10 篇全量交付（00 地基 + 01-07 七个迭代 v1-v7 + 08 复盘 + 09 ADR 总账，ADR 3801-3806 连续闭合）。02-07 迭代篇的框架 API 全部 javap 实证后落笔（`Toolkit.registerTool`/`@Tool`/`@ToolParam`/`PermissionContextState`/`PermissionRule`/`RequireUserConfirmEvent.getToolCalls`/`ConfirmResult`/`Msg.METADATA_CONFIRM_RESULTS`/`ModelCallEndEvent.getUsage`/`ChatUsage.getInputTokens/getOutputTokens`/`call(List, RuntimeContext)` 重载），零凭记忆 API；`Toolkit.registerTool` 对象级注册 → 类粒度裁剪（RefundTools 独立类）为实盘踩坑后修正的教学点。三重校验全绿（结构 10 篇 0 发现 / mermaid 审计 0 阻断 / parse 25 块全过）。**续做入口**：32-37 各项目的 02-09 篇（首个 ⬜ 按编号序 = 32 的 02 篇）。
 
 **后续批次登记（本批次卡下续写）**：批次二起逐项目补 02-07 迭代篇与 08/09 合成篇；每项目 02+ 篇写作前先读该项目 00 §7.1 代码引入时间表对账。**续做入口**：本卡篇级清单首个 ⬜。
 
