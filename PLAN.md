@@ -4,6 +4,20 @@
 > **★ timeline 禁用（2026-10-15 用户指令，全体系生效）**：用户阅读工具解析不了 Mermaid `timeline` 图——**全部替换**为 flowchart/表格/编号列表；CLAUDE.md Mermaid 硬闸门已同步修订（原"版本演进路线一律用 timeline"废止）。**全体系存量已于 2026-10-16 清零（F6 卡），审计脚本 T1 阻断项永久闸门**。
 > **初学者适配模式（样板 = 27 夹 16 篇，git 9a65786）**：叙述层五件套——① 定位块读者画像降门槛 + 全篇路线预告；② 每节"本节做什么"开头句 + 问题/场景开场替代概念砸脸；③ 术语首次出现给白话解释 + 军事题材类比（用户偏好题材）+ **类比失效边界**必须写；④ 每大节末 ❓ 一问自查（自问自答一行）；⑤ 验证步骤场景化（写清"你做什么→看到什么"）。**技术层零回退**：代码块/签名/规格表/curl/mermaid 结构（timeline 除外）/★标注/锚点全部不动。
 
+# ✅ 教程 25 夹扩容·批次六「任务分解与人机分步协作」（2026-10-31 用户追加："最难的就是人怎么分解这个任务，让agent协助的时候，第一步先做什么，第二步再做什么"；25 篇 → 26 篇，全 ✅）
+
+> **既有覆盖分析结论（先分析后补充）**：25 夹对"任务分解"的覆盖呈**执行轨道密集、分解前置稀疏**——任务类型已定后的轨道充分（10 篇五拍循环/05 篇五剧本/19 篇六任务包/21 篇六场景时序图/10 §9 长程分解/10 §10.4+10.6 两张人机分工表），但**轨道之前**的四点稀疏：①混沌任务的第一反应（路由）；②分解方法一般原理（按什么切——只有长程任务版）；③排序原理（顺序由什么决定——散落各场景无总纲）；④分解结果承载形态（规模→载体无对应）。
+> **调研收获**：知识库五篇官方材料从未萃取且直接命中缺口——scaling-agentic-coding（TDD 切步+顺序 prompt）/ best-practices-for-prompt-engineering（prompt chaining）/ the-ai-native-sdlc-playbook（intent→spec→plan→diff→PR→incident 六 stage artifact 闸门链）/ how-coderabbit-orchestration（计划先行四问+登录页隐含假设教训）/ common-workflow-patterns（sequential/parallel/evaluator-optimizer 三模式+"先当单 agent 试试"裁剪律）。
+> **落位**：新建 25-任务分解与人机分步协作（追加尾部，延续"新建只挂尾部"）；与 10 篇分工显式声明（10 管"任务内怎么走"，25 管"任务怎么切出来、步骤怎么排、每步谁做"）；既有篇不重排。
+> **续做协议**：同前批次；提交前缀 `教程25实操：`。
+
+## 篇级清单
+
+| 篇 | 形态 | 源 | 状态 |
+|---|---|---|---|
+| 25-任务分解与人机分步协作 | 新建 | scaling-agentic-coding（2025-10-15）+ prompt-engineering chaining 节 + ai-native-sdlc-playbook（Plan/Design/Build 三 stage 精读）+ coderabbit-orchestration（2026-05-27）+ common-workflow-patterns（2026-03-05）+ introduction-to-agentic-coding（人控点）；含与 09 §6.8 的层位裁决（workflow 层 vs multi-agent 层）与 22 篇 sprint contract 的粒度回指 | ✅ 2026-10-31（3 图全过 parse；含排序三律总纲与 25 夹既有轨道路由表） |
+| 收官同步 | 收尾 | 00 篇地图扩至 26 篇 / README / CLAUDE.md 概述 / PLAN 打勾 / 全夹终检 | ✅ 2026-10-31 |
+
 # ✅ 教程 25 夹扩容·批次五「前沿方法论」（2026-10-31 用户追加："这个agent使用还没有什么前沿的方法论，你也可以给我调研继续补充"；22 篇 → 25 篇，全 ✅）
 
 > **调研范围**：知识库 2026 年新发文九篇全读/精读（dynamic workflows 2026-06-02 / harness-design-long-running-apps 2026-03-24 / redesigning-source-control 2026-10-13 / straining-ci 2026-09-14 / fold-subagents 2026-10-22 / multi-agent-systems 2026-01-23 / spending-your-effort 2026-09-25 / human-agent-teams 2026-06-24 / asana 2026-09-29）+ trends-report + advanced-patterns webinar；既有篇已覆盖者不重萃取（02 auto-mode-in-production / 12 verification-loops / 16 straining-ci 教训视角 均已萃取充分）。
