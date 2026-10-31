@@ -43,7 +43,7 @@ docs/
 │   ├── 22-前沿专题/                      # 11 篇：Agentic 架构 → ComputerUse/多模态/经济/路由 → 超长任务/协作/边缘/可解释/语音实时
 │   ├── 23-SpringAI2-API基准/             # 5 篇：Advisor/ChatMemory、MCP、Tool/Observation、ChatClient/消息、模型/媒体/RAG 真实 API 对照（全体系 ground truth）
 │   ├── 24-开源代码深度分析/              # 39 篇（4 子夹）：deepseek-harness / codex-harness / claude-code源码架构 / 三大Harness综合对比
-│   ├── 25-Agent工程工具实战/             # 11 篇：ClaudeCode 双端实操——CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent → 收官篇 vibe coding 真实工程工作流方法论
+│   ├── 25-Agent工程工具实战/             # 19 篇：ClaudeCode 双端实操——00-10 方法论章（CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent → vibe coding 收官）+ 11-18 官方知识库萃取续章（指令七机制/Skills 构建/evals/大型代码库/迁移现代化/内部案例/行业案例/Academy 课程路径）
 │   ├── 26-AgentScopeJava框架/            # 26 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成收官/企业级工业级进阶五篇/源码深读六篇（实证基线=本地 2.0.3 jar javap + sources jar）
 │   ├── 27-LangChain4j框架/               # 21 篇：供应商中立框架从零到架构师——基础 16 篇（全景/上手/模型内核/声明式四件套/RAG两篇/接入三篇/Agentic两篇/治理收官）+ 进阶 5 篇（管控分离/多租户/安全/可观测高可用/灰度飞轮）（实证基线=本地 1.22.0+beta32 jar javap）
 │   └── 28-HttpExchange声明式客户端/      # 7 篇：声明式 HTTP 客户端从零到企业级——全景/手工装配/注解参数全解/返回类型与适配器/错误处理/Boot分组自动装配（含4.1.0按组超时覆盖陷阱实录）/企业级实战收官（实证基线=本地 spring-web/webflux 7.0.8 + Boot 4.1.0 javap + 端到端实测）
@@ -299,6 +299,14 @@ docs/
 | 25-Agent工程工具实战 | 06 | [长任务与断点续做实操](教程/25-Agent工程工具实战/06-长任务与断点续做实操.md) | 长任务、断点续做、任务分解 |
 | 25-Agent工程工具实战 | 09 | [多Agent与AgentTeams实操](教程/25-Agent工程工具实战/09-多Agent与AgentTeams实操.md) | 子代理、Agent Teams、协作实操 |
 | 25-Agent工程工具实战 | 10 | [vibe coding实战方法论](教程/25-Agent工程工具实战/10-vibe%20coding实战方法论：真实工程场景怎么用好Agent.md) | 五拍循环、六类核心场景、11 类高频场景、长程任务、实证读法、跨工具对照 |
+| 25-Agent工程工具实战 | 11 | [指令七机制与harness组件全景](教程/25-Agent工程工具实战/11-指令七机制与harness组件全景.md) | 七机制加载/压缩/权威总表、指令路由口诀、LSP/plugins/mods |
+| 25-Agent工程工具实战 | 12 | [Skills完整构建指南](教程/25-Agent工程工具实战/12-Skills完整构建指南.md) | frontmatter 硬规则、九分类、五编排模式、验证回路四形态 |
+| 25-Agent工程工具实战 | 13 | [评估evals实操](教程/25-Agent工程工具实战/13-评估evals实操.md) | grader 三类型、pass@k/pass^k、八步路线图、build-eval/hillclimb |
+| 25-Agent工程工具实战 | 14 | [大型代码库与长青项目实战](教程/25-Agent工程工具实战/14-大型代码库与长青项目实战.md) | 可导航六招、CLAUDE.md 生命周期、组织层、context-as-artifact |
+| 25-Agent工程工具实战 | 15 | [代码迁移与现代化实战](教程/25-Agent工程工具实战/15-代码迁移与现代化实战.md) | 六步迁移法、certificate/promotion policy、COBOL 4R |
+| 25-Agent工程工具实战 | 16 | [Anthropic内部工程实践案例集](教程/25-Agent工程工具实战/16-Anthropic内部工程实践案例集.md) | 六层评审、收敛治理、incidents 即 eval、性能与 CI 变形 |
+| 25-Agent工程工具实战 | 17 | [行业落地案例集](教程/25-Agent工程工具实战/17-行业落地案例集.md) | 产品矩阵、三阶段剧本、金融/法律/医疗约束手法 |
+| 25-Agent工程工具实战 | 18 | [Academy课程学习路径](教程/25-Agent工程工具实战/18-Academy课程学习路径.md) | 课表总览、双线修读路径、课程-篇章映射 |
 | 26-AgentScopeJava框架 | 00 | [框架全景与选型定位](教程/26-AgentScopeJava框架/00-框架全景与选型定位.md) | 阿里主攻框架、双层架构、与 Spring AI 映射、选型判据 |
 | 26-AgentScopeJava框架 | 01 | [环境搭建与第一个智能体](教程/26-AgentScopeJava框架/01-环境搭建与第一个智能体.md) | HarnessAgent、call/streamEvents、共享 Builder、WebFlux |
 | 26-AgentScopeJava框架 | 02 | [消息模型与事件流](教程/26-AgentScopeJava框架/02-消息模型与事件流.md) | Msg/ContentBlock、31 事件、重建契约、SSE |
