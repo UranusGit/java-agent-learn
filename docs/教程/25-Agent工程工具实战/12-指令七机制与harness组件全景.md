@@ -148,20 +148,39 @@ All API handlers must validate input with Zod before processing.
 用一张图收拢七机制的决策路由（先按"触发方式"分流，再看"放在哪"）：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    A["一条新指令<br/>该放哪？"] --> B["必须 100% 发生？<br/>（确定性）"]
-    A --> C["长流程/专业流程？<br/>（调用才展开）"]
-    A --> D["只与某些路径相关？"]
-    A --> E["全团队随时该知道的事实<br/>（构建/结构/规范）"]
-    B --> B1["hook 或 permissions<br/>组织级→managed settings"]
-    C --> C1["隔离运行、只要结论→subagent<br/>主线程可见每步→skill"]
-    D --> D1["rule + paths 作用域<br/>或子目录 CLAUDE.md"]
-    E --> E1["根 CLAUDE.md<br/>（≤200 行、有 owner）"]
-    A -.角色级换人设.-> F["output style /<br/>追加系统提示<br/>（最高权威、慎用）"]
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    participant You as 你（路由）
+    participant D as 一条新指令
+    participant Out as 去处
+
+    You->>D: 这条指令该放哪？
+    You->>D: 问 1：必须 100% 发生吗？（确定性）
+    alt 是
+        D->>Out: hook 或 permissions（组织级 → managed settings）
+    else 否
+        You->>D: 问 2：长流程/专业流程？（调用才展开）
+        alt 是
+            alt 隔离运行、只要结论
+                D->>Out: subagent
+            else 主线程可见每步
+                D->>Out: skill
+            end
+        else 否
+            You->>D: 问 3：只与某些路径相关？
+            alt 是
+                D->>Out: rule + paths 作用域，或子目录 CLAUDE.md
+            else 否（全团队随时该知道的事实：构建/结构/规范）
+                D->>Out: 根 CLAUDE.md（≤200 行、有 owner）
+            end
+        end
+    end
+    opt 角色级换人设（支线，非日常去处）
+        Note over D,Out: output style / 追加系统提示——最高权威、慎用
+    end
 ```
 
-图上读出一个要点：**flow 的主干是四问分流，output style 与追加系统提示挂在支线上**——官方语境里它们是"换角色/调风格"的特殊件，不是日常指令的常规去处。
+图上读出一个要点：**分流主干是三问递进，output style 与追加系统提示挂在支线上**——官方语境里它们是"换角色/调风格"的特殊件，不是日常指令的常规去处。
 
 > **来源**：同 §1 steering 文 §When to use each method。
 
