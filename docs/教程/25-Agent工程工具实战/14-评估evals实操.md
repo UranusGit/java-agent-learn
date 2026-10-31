@@ -139,26 +139,40 @@ build-eval 的设计原则部分，官方给"什么是好评估"四条判据（�
 
 > **来源**：同 §3 automating-eval-design 全文（命令行为与两案例数字忠实原文）。
 
-把 hillclimb 的判定逻辑画成图（每轮只留"双涨"的改动，是防自欺的核心闸门）：
+把 hillclimb 的判定逻辑画成时序图（每轮只留"双涨"的改动，是防自欺的核心闸门）：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    A["读上一轮 train 失败"] --> B["提出一个 patch<br/>根修·不做润色"]
-    B --> C["跑评估<br/>train + test 双计分"]
-    C --> D{"怎么判？"}
-    D -->|"train 涨·test 平"| E["疑似过拟合<br/>回滚 patch"]
-    D -->|"任一集下跌"| F["回归<br/>回滚 patch"]
-    D -->|"train 与 test 双涨"| G["保留<br/>进入下一轮"]
-    G --> H{"分数停滞 2-3 轮？"}
-    H -->|是| I["反思模式：不改只分桶<br/>按根因归类剩余失败"]
-    I -->|发现歧义题/坏 grader| J["修评估本身"]
-    I -->|题都公平| A
-    H -->|否| A
-    G --> K["达标收工：停在 test 最优版<br/>收益在噪声内→建议不合并"]
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    participant You as 你（hillclimb 驾驶）
+    participant E as 评估器（train + test 双计分）
+    participant P as 被评对象（skill/prompt）
+
+    loop 每一轮
+        You->>You: 读上一轮 train 失败
+        You->>P: 提出一个 patch——根修·不做润色
+        You->>E: 跑评估（train + test 双计分）
+        alt train 涨 · test 平
+            You->>P: 疑似过拟合 → 回滚 patch
+        else 任一集下跌
+            You->>P: 回归 → 回滚 patch
+        else train 与 test 双涨
+            Note over P: 保留，进入下一轮
+        end
+    end
+    alt 分数停滞 2-3 轮
+        You->>You: 反思模式：不改只分桶，按根因归类剩余失败
+        alt 发现歧义题/坏 grader
+            You->>E: 修评估本身（评估也是被审计对象）
+        else 题都公平
+            You->>P: 带着新根因回到下一轮
+        end
+    else 达标
+        Note over E: 收工：停在 test 最优版——收益在噪声内 → 建议不合并
+    end
 ```
 
-图上读出的要点：这个循环里**回滚是常态而非失败**——过拟合嫌疑与回归各占一个回滚出口，"双涨"是唯一的保留通道；且评估本身也是被审计对象（I→J），坏题会被揪出来修。
+图上读出的要点：这个循环里**回滚是常态而非失败**——过拟合嫌疑与回归各占一个回滚出口，"双涨"是唯一的保留通道；且评估本身也是被审计对象，坏题会被揪出来修。
 
 ## 5.5 扩展设计：给一个真实 skill 建评估的全过程（本教程补充设计）
 
