@@ -43,7 +43,7 @@ docs/
 │   ├── 22-前沿专题/                      # 11 篇：Agentic 架构 → ComputerUse/多模态/经济/路由 → 超长任务/协作/边缘/可解释/语音实时
 │   ├── 23-SpringAI2-API基准/             # 5 篇：Advisor/ChatMemory、MCP、Tool/Observation、ChatClient/消息、模型/媒体/RAG 真实 API 对照（全体系 ground truth）
 │   ├── 24-开源代码深度分析/              # 39 篇（4 子夹）：deepseek-harness / codex-harness / claude-code源码架构 / 三大Harness综合对比
-│   ├── 25-Agent工程工具实战/             # 22 篇：ClaudeCode 双端实操——00-10 方法论章（CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent → vibe coding 收官）+ 11-21 官方知识库萃取续章（指令七机制/Skills 构建/evals/大型代码库/迁移现代化/内部案例/行业案例/Academy 课程路径/高频任务实操/直播演示实录/实操时序手册）
+│   ├── 25-Agent工程工具实战/             # 25 篇：ClaudeCode 双端实操——00-10 方法论章（CLAUDE 规则/权限/MCP hooks/headless/长任务/安全红线/多Agent → vibe coding 收官）+ 11-21 官方知识库萃取续章（指令七机制/Skills 构建/evals/大型代码库/迁移现代化/内部案例/行业案例/Academy 课程路径/高频任务实操/直播演示实录/实操时序手册）+ 22-24 前沿章（动态工作流与自写harness/agent时代源码控制与CI/多agent口径演进与人agent团队）
 │   ├── 26-AgentScopeJava框架/            # 26 篇：阿里主攻框架从零到架构师——全景/上手/内核六篇/Harness五篇/集成收官/企业级工业级进阶五篇/源码深读六篇（实证基线=本地 2.0.3 jar javap + sources jar）
 │   ├── 27-LangChain4j框架/               # 21 篇：供应商中立框架从零到架构师——基础 16 篇（全景/上手/模型内核/声明式四件套/RAG两篇/接入三篇/Agentic两篇/治理收官）+ 进阶 5 篇（管控分离/多租户/安全/可观测高可用/灰度飞轮）（实证基线=本地 1.22.0+beta32 jar javap）
 │   └── 28-HttpExchange声明式客户端/      # 7 篇：声明式 HTTP 客户端从零到企业级——全景/手工装配/注解参数全解/返回类型与适配器/错误处理/Boot分组自动装配（含4.1.0按组超时覆盖陷阱实录）/企业级实战收官（实证基线=本地 spring-web/webflux 7.0.8 + Boot 4.1.0 javap + 端到端实测）
@@ -310,6 +310,9 @@ docs/
 | 25-Agent工程工具实战 | 19 | [高频开发任务实操集](教程/25-Agent工程工具实战/19-高频开发任务实操集.md) | 修bug/性能/会话经济学/1M上下文/布局/API 六任务包、token 经济学、五分支决策 |
 | 25-Agent工程工具实战 | 20 | [官方直播实操演示集](教程/25-Agent工程工具实战/20-官方直播实操演示集.md) | 四大心智模型、嵌套 CLAUDE.md、MCP ROI 框架、一心三用演示复盘、btw/test author |
 | 25-Agent工程工具实战 | 21 | [高频场景实操时序手册](教程/25-Agent工程工具实战/21-高频场景实操时序手册.md) | 六场景交互时序图、闸门式放行、断点续做时序、会话自救、三层防线 |
+| 25-Agent工程工具实战 | 22 | [动态工作流与自写harness](教程/25-Agent工程工具实战/22-动态工作流与自写harness.md) | 三大失效模式、agent/parallel/pipeline 三原语、六模式库、quarantine、effort 四档、GAN 式设计法 |
+| 25-Agent工程工具实战 | 23 | [agent时代的源码控制与CI](教程/25-Agent工程工具实战/23-agent时代的源码控制与CI.md) | 瓶颈传导链、Scion 六原则、五条教训、merge queue 失效、TIA 架构与四条落地清单 |
+| 25-Agent工程工具实战 | 24 | [多agent口径演进与人agent团队](教程/25-Agent工程工具实战/24-多agent口径演进与人agent团队.md) | 拆/合口径裁决、三场景判据、验证子代理四对策、迁移五步、人-agent 团队四课、趋势八条 |
 | 26-AgentScopeJava框架 | 00 | [框架全景与选型定位](教程/26-AgentScopeJava框架/00-框架全景与选型定位.md) | 阿里主攻框架、双层架构、与 Spring AI 映射、选型判据 |
 | 26-AgentScopeJava框架 | 01 | [环境搭建与第一个智能体](教程/26-AgentScopeJava框架/01-环境搭建与第一个智能体.md) | HarnessAgent、call/streamEvents、共享 Builder、WebFlux |
 | 26-AgentScopeJava框架 | 02 | [消息模型与事件流](教程/26-AgentScopeJava框架/02-消息模型与事件流.md) | Msg/ContentBlock、31 事件、重建契约、SSE |

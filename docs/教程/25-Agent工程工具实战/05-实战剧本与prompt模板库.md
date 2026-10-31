@@ -22,7 +22,7 @@
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TD
+flowchart LR
     A["开场：模板化 prompt<br/>上下文指针 + 任务边界 + 验收标准 + 提交纪律"] --> B{"任务类型？"}
     B -- "日常任务（闸门可跳）" --> E["执行"]
     B -- "危险/批量任务" --> D["plan mode 审方案<br/>批量任务先出金样板"]

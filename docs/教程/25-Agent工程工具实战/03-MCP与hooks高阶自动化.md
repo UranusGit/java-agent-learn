@@ -25,6 +25,10 @@
 2. **工具数量影响行为质量**：挂 40 个工具，选错工具率明显上升。按任务启停 MCP（会话内 `/mcp` 管理），做 A 任务就别让 B 域的工具在候选里；
 3. **Desktop 同协议不同入口**：桌面端用连接器（connectors）配 MCP（含远程 OAuth 型服务），适合"读 Notion/查内部系统"的对话场景；CLI 适合"用 MCP 工具改代码"的现场场景。
 
+**三不该用场景**（官方 webinar 口径，2026-03-24）——MCP 是"让 Claude 对外部状态做推理"的插座，下面三类需求各有更便宜的正确落点：① **包装 Claude 本可用 Bash 直接调的 CLI**（如 `gh`）——纯浪费上下文，Bash 就够；② **确定性任务**（Prettier/lint 这类每次都要跑且无判断的）→ hooks（§4）；③ **用户手动触发的脚本** → hook 或斜杠命令。对应的正向判据也是一句官方原话：**"MCPs are for when Claude needs to reason over external state"**（Claude 需要对**外部状态做推理**时才用 MCP）；实操判据：同一份文件/上下文你已经手动拖给 Claude 超过一两次，就该给它接 MCP 了。
+
+> **来源**：Claude Code Advanced Patterns webinar（2026-03-24，知识库 `02_knowledge_corpus/claude_com/webinar/claude-code-advanced-patterns.md`；演示复盘见 20 篇）。
+
 ## 2. Skills：把重复流程变成一句 `/命令`
 
 `.claude/skills/<名称>/SKILL.md`（项目级，随 git 共享）或 `~/.claude/skills/`（个人级）里放"指令包"：触发词 + 步骤化的 prompt + 约束。适合沉淀：发版检查单、代码评审清单、文档生成模板。

@@ -190,6 +190,8 @@ flowchart LR
 
 与本夹三档（§6.5）的对照：档位一（会话内子代理）≈ 模式②的工具内形态；档位三（agent teams）≈ 模式③的工具内形态；模式①是**任何档位都该内嵌的验证纪律**（12 篇验证回路、13 篇 evals 的多 agent 版）；模式④⑤是自建 agent 系统（Agent SDK 路线，§6 第五层）的架构选型——工具内用不到，自建时回来查这张表。
 
+官方 webinar（Advanced Patterns，2026-03-24）给过一句② vs ③ 的口诀形态，与上表"worker 持久性"判据同构，好背好教：**"Subagents live inside your single session and report back once. Whereas team agents run alongside each other and coordinate with each other over time."**（子代理活在你的单会话里、只回传一次；team 代理与你并肩常驻、随时间互相协调。）另注意口径演进：2026-10 官方开始劝"生产 agent 能把子代理折回主循环就折"（判据与迁移路径见 [教程 25-Agent工程工具实战/24-多agent口径演进与人agent团队 §1-§3]）——本篇的探索委托口径不受影响（场景不同：交互会话 vs 生产服务），但拆子代理前的举证意识从那时起是正式口径。
+
 > **自查一问**：§6.5 的三输入决策表加上官方一问——你的任务里"worker 要维持上下文多久"？答案相同的三档任务，②与③的选择会不同吗？
 
 ## 7. 排障速查（多 Agent 特有）

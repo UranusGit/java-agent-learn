@@ -4,7 +4,7 @@
 > **★ timeline 禁用（2026-10-15 用户指令，全体系生效）**：用户阅读工具解析不了 Mermaid `timeline` 图——**全部替换**为 flowchart/表格/编号列表；CLAUDE.md Mermaid 硬闸门已同步修订（原"版本演进路线一律用 timeline"废止）。**全体系存量已于 2026-10-16 清零（F6 卡），审计脚本 T1 阻断项永久闸门**。
 > **初学者适配模式（样板 = 27 夹 16 篇，git 9a65786）**：叙述层五件套——① 定位块读者画像降门槛 + 全篇路线预告；② 每节"本节做什么"开头句 + 问题/场景开场替代概念砸脸；③ 术语首次出现给白话解释 + 军事题材类比（用户偏好题材）+ **类比失效边界**必须写；④ 每大节末 ❓ 一问自查（自问自答一行）；⑤ 验证步骤场景化（写清"你做什么→看到什么"）。**技术层零回退**：代码块/签名/规格表/curl/mermaid 结构（timeline 除外）/★标注/锚点全部不动。
 
-# ▶ 教程 25 夹扩容·批次五「前沿方法论」（2026-10-31 用户追加："这个agent使用还没有什么前沿的方法论，你也可以给我调研继续补充"；22 篇 → 25 篇）
+# ✅ 教程 25 夹扩容·批次五「前沿方法论」（2026-10-31 用户追加："这个agent使用还没有什么前沿的方法论，你也可以给我调研继续补充"；22 篇 → 25 篇，全 ✅）
 
 > **调研范围**：知识库 2026 年新发文九篇全读/精读（dynamic workflows 2026-06-02 / harness-design-long-running-apps 2026-03-24 / redesigning-source-control 2026-10-13 / straining-ci 2026-09-14 / fold-subagents 2026-10-22 / multi-agent-systems 2026-01-23 / spending-your-effort 2026-09-25 / human-agent-teams 2026-06-24 / asana 2026-09-29）+ trends-report + advanced-patterns webinar；既有篇已覆盖者不重萃取（02 auto-mode-in-production / 12 verification-loops / 16 straining-ci 教训视角 均已萃取充分）。
 > **落位**：新建 22-24 三篇前沿章（追加尾部，延续"新建只挂尾部"）；轻量补节三处（webinar 口径：01 篇 CLAUDE.md 删留判据 / 03 篇 MCP 三不该用 / 09 篇 subagent vs team 之分）。既有篇不重排。
@@ -14,11 +14,11 @@
 
 | 篇 | 形态 | 源 | 状态 |
 |---|---|---|---|
-| 22-动态工作流与自写harness | 新建 | a-harness-for-every-task（2026-06-02）+ harness-design-long-running-apps（2026-03-24）+ spending-your-effort（2026-09-25） | ⬜ |
-| 23-agent时代的源码控制与CI | 新建 | redesigning-source-control（2026-10-13）+ straining-ci（2026-09-14，与 16 篇教训视角分工：16 管教训、本篇管"你的仓库怎么落地"） | ⬜ |
-| 24-多agent口径演进与人agent团队 | 新建 | fold-subagents（2026-10-22）+ multi-agent-systems（2026-01-23）+ human-agent-teams（2026-06-24）+ asana（2026-09-29）+ trends-report（2026-01-21）；含与 09 篇 §6.8 的口径裁决 | ⬜ |
-| 轻量补节×3 | 补节 | webinar claude-code-advanced-patterns：01 篇 CLAUDE.md ≤200 行删留判据 / 03 篇 MCP 三不该用场景 / 09 篇 subagent 与 team agent 本质区别 | ⬜ |
-| 收官同步 | 收尾 | 00 篇地图扩至 25 篇 / README / CLAUDE.md 概述 / PLAN 打勾 / 全夹终检 | ⬜ |
+| 22-动态工作流与自写harness | 新建 | a-harness-for-every-task（2026-06-02）+ harness-design-long-running-apps（2026-03-24）+ spending-your-effort（2026-09-25） | ✅ 2026-10-31（5c6bdb3；4 图全过 parse，含 effort 缓存键口径裁决） |
+| 23-agent时代的源码控制与CI | 新建 | redesigning-source-control（2026-10-13）+ straining-ci（2026-09-14，与 16 篇教训视角分工：16 管教训、本篇管"你的仓库怎么落地"） | ✅ 2026-10-31（0b03c1a；4 图全过 parse） |
+| 24-多agent口径演进与人agent团队 | 新建 | fold-subagents（2026-10-22）+ multi-agent-systems（2026-01-23）+ human-agent-teams（2026-06-24）+ asana（2026-09-29）+ trends-report（2026-01-21）；含与 09 篇 §6.8 的口径裁决 | ✅ 2026-10-31（b22f951；2 图全过 parse） |
+| 轻量补节×3 | 补节 | webinar claude-code-advanced-patterns：01 篇 CLAUDE.md ≤200 行删留判据 / 03 篇 MCP 三不该用场景 / 09 篇 subagent 与 team agent 本质区别 | ✅ 2026-10-31（三处均带来源标注与锚点） |
+| 收官同步 | 收尾 | 00 篇地图扩至 25 篇 / README / CLAUDE.md 概述 / PLAN 打勾 / 全夹终检 | ✅ 2026-10-31 |
 
 # ✅ 教程 25 夹扩容·批次四「实操时序手册」（2026-10-31 用户点名时序图形式并当日收官；21 篇 → 22 篇，全 ✅）
 
