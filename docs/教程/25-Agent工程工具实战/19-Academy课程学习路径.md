@@ -66,13 +66,19 @@ flowchart LR
 这门课的定位一句话（课程页原话）：**"Run long, hands-off Claude Code sessions you can trust"（跑得起长、可托付的少监督会话）**——面向"已会用单次 prompt、想进入更长更自主会话"的开发者。四个模块不是并列关系，而是**自治程度递增的阶梯**——每上一级，验证义务同步加重：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    ST["Steer 驾驶<br/>plan mode/定向压缩/rewind<br/>自治低·人工在环"] --> CF["Configure 配置<br/>CLAUDE.md/skills/权限/hooks<br/>把判断写进配置"]
-    CF --> AU["Automate 自动化<br/>routines/headless/PR 接入<br/>人不在场也要按管道走"]
-    AU --> VF["Verify 验证<br/>按监督比例验证<br/>真实测试结果做门禁"]
-    ST -.监督越多.-> VF
-    AU -.监督越少·验证越重.-> VF
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    participant Dev as 开发者（学习者）
+    participant CC as Claude Code 会话
+
+    Note over Dev,CC: 模块① Steer 驾驶——自治低 · 人工在环
+    Dev->>CC: plan mode 圈定范围 · 定向 compaction 保重点 · rewind 纠偏<br/>人工驾驶 vs goal-and-loop 自主运行的判据
+    Note over Dev,CC: 模块② Configure 配置——把判断写进配置
+    Dev->>CC: 精简且真被遵守的 CLAUDE.md · 流程打包成 skills ·<br/>按任务选权限模式 · hooks 管 non-negotiable
+    Note over Dev,CC: 模块③ Automate 自动化——人不在场也要按管道走
+    Dev->>CC: prompt 排成定时 routines · job 要自己的管道降级 headless ·<br/>接入 PR（托管 code review + GitHub action）
+    Note over Dev,CC: 模块④ Verify 验证——自治阶梯的收口闸
+    Dev->>CC: 按监督比例验证无人值守的运行（监督越少 · 验证越重）<br/>hooks 用真实测试结果做轮次门禁 · 验证过的配置打包 plugin 全团队装
 ```
 
 四模块：
