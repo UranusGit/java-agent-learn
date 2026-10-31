@@ -41,17 +41,24 @@ Claude Code 团队的自述开篇就直面尖锐问题：**"Claude 写了 Claude
 六层防线的结构与人类注意力的落点一张图：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    A["变更产生<br/>（人指挥或 Claude 会话）"] --> L1["① 交付前验证<br/>可运行证据 + 新鲜子代理评审"]
-    L1 --> L2["② AI 评审每个 PR<br/>发现先经 agent 投票核实"]
-    L2 --> L3["③ 安全评审<br/>未清则阻断"]
-    L3 --> L4["④ 自动检查<br/>数十项 lint/类型/测试/构建"]
-    L4 --> L5["⑤ 人工分级批准<br/>低：0 人·中：1 人·高：2 人<br/>agent 批准不算人头"]
-    L5 --> L6["⑥ 合并队列 + flag<br/>⑦ 快发现快回滚兜底"]
-    L1 -.反复 flag 同类问题.-> SRC["修源头：skill / lint 规则 /<br/>CLAUDE.md / REVIEW.md"]
-    L2 -.每条发现必须被回应.-> L2
-    L6 -.事故.-> EV["incidents 即 eval<br/>评审器每天对历史事故集跑"]
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}"}}%%
+sequenceDiagram
+    participant V as 一条变更（人指挥或 Claude 会话）
+    participant R as 六层评审管线
+    participant S as 源头资产（skill/lint/CLAUDE.md/REVIEW.md）
+
+    V->>R: ① 交付前验证——可运行证据 + 新鲜子代理评审
+    R->>R: ② AI 评审每个 PR——发现先经 agent 投票核实<br/>（每条发现必须被回应；评审者也有轮次上限）
+    R->>R: ③ 安全评审——未清则阻断
+    R->>R: ④ 自动检查——数十项 lint/类型/测试/构建
+    R->>R: ⑤ 人工分级批准——低 0 人 · 中 1 人 · 高 2 人<br/>agent 批准不算人头
+    R->>R: ⑥ 合并队列 + flag；⑦ 快发现快回滚兜底
+    alt 反复 flag 同类问题
+        R->>S: 修源头不修个案（与 16 篇 promotion policy 同构）
+    end
+    opt 持续训练
+        Note over R,S: incidents 即 eval——评审器每天对历史事故集跑<br/>防线本身在被持续训练
+    end
 ```
 
 图上两条回边的含义：**反复出现的评审意见修源头不修个案**（与 16 篇 promotion policy 的"重复 flag 修源头"同构）；**每一起事故都变成评审器的训练集**——防线本身在被持续训练。
