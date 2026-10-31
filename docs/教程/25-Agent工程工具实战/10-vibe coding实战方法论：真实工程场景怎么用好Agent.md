@@ -7,6 +7,7 @@
 > **前置阅读**：[教程 25-Agent工程工具实战/00-总览与双端定位]、[教程 25-Agent工程工具实战/05-实战剧本与prompt模板库]、[教程 25-Agent工程工具实战/06-长任务与断点续做实操]。
 > **口径**：Claude Code 的行为以官方文档 code.claude.com 为准（逐项给 URL），辅以本机 CLI v2.1.306 只读内省；标注「工程经验」的部分来自真实项目，不是官方承诺。
 > **增补（2026-10-24）**：§13 给出实证数字的读法与争议，§14 给出 Claude Code / Codex / Copilot / Cursor 的能力对照；术语从严界定见 §1「术语说明」。
+> **官方增补（2026-10-31 萃取）**：Anthropic 内部"agent 大量写代码后"的评审体系全貌（六层防线/incidents 即 eval/You land it you own it）见 [教程 25-Agent工程工具实战/16-Anthropic内部工程实践案例集 §1]；把这套工作流放大到整体迁移的打法见 [教程 25-Agent工程工具实战/15-代码迁移与现代化实战]；官方课程版工作流（Explore→Plan→Code→Commit 四拍）见 [教程 25-Agent工程工具实战/18-Academy课程学习路径 §3.1]。
 
 ## 1. vibe coding 是什么、不是什么
 
