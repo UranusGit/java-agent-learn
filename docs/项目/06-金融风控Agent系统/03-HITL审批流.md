@@ -367,15 +367,30 @@ flowchart TB
 闸门的四路分流不是随便分的，它对应一个显式建模的**状态机**——这是步骤 1 `ApprovalStatus` 枚举的来处：
 
 ```mermaid
-stateDiagram-v2
-    [*] --> PENDING: 首次提交 submit_final_decision（挂起）
-    PENDING --> APPROVED: 审批员批准（decide APPROVE）
-    PENDING --> REJECTED: 审批员拒绝（decide REJECT）
-    PENDING --> EXPIRED: 超过 TTL 未处理（惰性过期）
-    APPROVED --> [*]: 放行——工具真正执行
-    REJECTED --> [*]: 封死——再提交回“人工否决”（ADR-109）
-    EXPIRED --> PENDING: 退回重发起——再提交生成新单（ADR-110）
+sequenceDiagram
+    autonumber
+    participant ADV as Advisor 层
+    participant CC as ChatClient
+    participant CM as ChatModel
+    participant G as ToolCallingManager<br/>（闸门装饰器）
+
+    Note over ADV,CM: Advisor 环绕整个调用边界——只见"进去一句 prompt、出来一段回答"，<br/>中间模型与工具的往返全在它视野外
+    ADV->>CC: prompt().call()
+    CC->>CM: 发 prompt
+    CM-->>CC: 工具调用意图（"我要调 submit_final_decision"）
+    opt 有工具调用意图（无意图则直接返回最终响应）
+        Note over CC,G: 意图返回后 · 执行前 —— 全链路唯一的拦截缝隙（ADR-102）
+        CM->>G: executeToolCalls(...)
+        G->>G: 按审批状态分流：挂起 / 放行 / 封死
+        G-->>CM: 工具结果（放行才有）
+        CM->>CM: 结果回填 → 继续生成
+        CM-->>CC: 最终响应
+        CC-->>ADV: ChatResponse
+    end
 ```
+
+**这张图怎么读**：Advisor 那条线**从头到尾只有一进一出**——它站在调用边界上，中间模型与工具的往返（产意图 → 执行 → 回填 → 续生成）全发生在它的视野外，**没有任何回调点**；审批闸门（`opt` 段里那格）钉在 `executeToolCalls` 上——"意图返回后、执行前"的全链路唯一缝隙。这就是 ADR-102 说"Advisor 拦不到"的准确含义：不是 Advisor 不够聪明，是框架没在那个时点给它回调。
+
 
 **失败安全（ADR-110）**：EXPIRED **不自动通过、不自动拒绝**——过期单退回信贷员，模型再提交时装饰器放行它重新挂起（生成**新 approvalId 的新单**，旧单留档）。注意 EXPIRED 分支**不能**回"已存在的 approvalId"——那会把过期申请永久死锁，这是本状态机与常见误写的分界点。为什么不自动通过？自动通过踩合规红线（审贷分离）；为什么不自动拒绝？自动拒绝对客户不公平，且申请人没机会补充材料。
 
@@ -1774,3 +1789,4 @@ curl -s -X POST "http://localhost:8081/demo06/final-review/chat" \
 ## 变更史
 
 - 2026-10-03：按现行规则体系整改——补 §1.2 开工推演与 §1.4 全景三图（接口时序图 / 数据流转因果图 / 单次请求全流程数据图）、补 §2.1 决策三问与 `ToolCallingManager` 完整规格、四问痛点行改场景症状句、本节核对并入"一问自查"、每步验证块前补"考考它"、补 `★ 本步` 改动点标注（50 处：43 新增 / 7 修改）与注释密度至 25.3%、篇末改"合上书之前"三件套、生产态升级顺延为 §7。步骤切分与顺序保持原样（步骤 2"裸奔"是刻意反例铺垫）；代码逻辑、curl、预期输出、失败排查、ADR、验收表逐字保留。
+- 2026-10-31：新规推开——§2.1 拦截点图由流程图时序化（工具执行时点用 opt 段承载），Advisor 视野边界入 Note。
