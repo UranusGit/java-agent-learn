@@ -24,17 +24,7 @@
 
 fold 文章自己给了折回的三个保留条件（忠实原文）：① 单代理 loop 因**上下文膨胀**出现可测量的性能退化；② 多任务需要**并行的新鲜上下文**且用完即弃；③ 单代理**选不对工具**或系统提示里指令互相冲突。对照 10 篇的五层由稳到激进：这恰好是第三层往上才需要的证据——**10 篇讲"证据出现了怎么爬层"，本篇讲"没有证据就别爬"**，两条口径在判据上完全咬合。
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart LR
-    A["2026-01 口径<br/>三场景才用多代理<br/>（污染/并行/专门化）<br/>代价 3-10x token"] -->|"模型进化<br/>Opus 4.5 起单 loop<br/>能管的远超预期"| B["2026-10 口径<br/>能折就折<br/>渐进披露替代结构"]
-    A --> C["不变的判据层<br/>上下文膨胀可测量？<br/>需要可弃的新鲜上下文？<br/>工具选不对？"]
-    B --> C
-    C -->|三个否| D["单代理 + skills<br/>+ 渐进披露"]
-    C -->|有证据| E["多代理<br/>按上下文边界拆<br/>（非按问题类型）"]
-```
-
-这张图要得出的结论：演进的不是"多 agent 好不好"，而是**举证责任的归属**——2026 年初默认单代理、多代理要举证；到 10 月连"预防性拆分"也要举证了。判据层（中间节点）全年未变，变化的是判据被触发的门槛随模型能力外推。
+**图的结论改为文字（信息已由上方裁决表与三个保留条件完整承载）**：演进的不是"多 agent 好不好"，而是**举证责任的归属**——2026 年初默认单代理、多代理要举证（三场景才用、代价 3-10x token）；到 10 月连"预防性拆分"也要举证了（能折就折）。判据层全年未变——三个保留条件（上下文膨胀可测量？需要可弃的新鲜上下文？工具选不对？）就是那道不变的闸门：**三个否 → 单代理 + skills + 渐进披露；有证据 → 多代理按上下文边界拆（非按问题类型）**。变化的是判据被触发的门槛随模型能力外推。
 
 > **来源**：Building multi-agent systems: When and how to use them（2026-01-23，Cara Phillips 等，https://claude.com/resources/articles/building-multi-agent-systems-when-and-how-to-use-them ；知识库 `02_knowledge_corpus/claude_com/article/building-multi-agent-systems-when-and-how-to-use-them.md`）；Building agents: When to fold subagents into your main agent loop（2026-10-22，Diane Sarkis，https://claude.com/resources/articles/building-agents-when-to-fold-subagents-into-your-main-agent-loop ；知识库同目录）。裁决表为本教程分析。
 
