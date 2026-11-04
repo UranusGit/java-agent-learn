@@ -1,10 +1,10 @@
 # 03-自定义 MCP 服务端
 
-> **定位**：让网关获得第二重身份——**MCP Server**。把企业内部能力（订单查询、工单创建、审批流）用 `@Tool` 暴露为标准 MCP 工具，再依次叠上三道安全防线（认证 → 注入/阈值 → 熔断降级）与多模型供应策略。**本篇组织 = 步骤流**：8 个步骤，每步一小段代码 + `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**，所有类只在被使用的步骤出现。
+> **定位**：让网关获得第二重身份——**MCP Server**（v3，主线收官）。把企业内部能力（订单查询、工单创建、审批流）用 `@Tool` 暴露为标准 MCP 工具，再依次叠上三道安全防线（认证 → 注入/阈值 → 熔断降级）与多模型供应策略。**本篇组织 = 步骤流**：8 个步骤，每步一小段代码 + `✅ 立即验证`（完整 curl + 预期输出原文 + 一行失败排查，内联本步）。**抄完一步、跑一步、看到效果，再进下一步**，所有类只在被使用的步骤出现。
 >
-> **读者画像**：已完成 [02-MCP客户端集成](02-MCP客户端集成.md)，需要让网关对外暴露自研工具并具备生产级安全与弹性的开发者。
->
-> **前置阅读**：[02-MCP客户端集成](02-MCP客户端集成.md)、[教程 11-企业级架构主干/11-容错与弹性设计](../../教程/11-企业级架构主干/11-容错与弹性设计.md)、[教程 11-企业级架构主干/12-安全与权限控制](../../教程/11-企业级架构主干/12-安全与权限控制.md)。API 真实性以 [教程 23-SpringAI2-API基准](../../教程/23-SpringAI2-API基准/01-MCP真实API与坐标.md) 为准（本篇所有 MCP API 已按本地 2.0.0 jar javap 实证）。
+> 读者画像：已完成 [02-MCP客户端集成](02-MCP客户端集成.md)（v2 多 Server 网关），准备让网关"既消费也产出"。前置阅读：02 篇、[00-需求分析与架构设计 §2/§3.1]（演进路线与两层包组织）、[教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §2]（服务端三条暴露路径——本篇走的是其中路径 A）、[教程 11-企业级架构主干/11-容错与弹性设计](../../教程/11-企业级架构主干/11-容错与弹性设计.md)、[教程 11-企业级架构主干/12-安全与权限控制](../../教程/11-企业级架构主干/12-安全与权限控制.md)（三道防线模型）。API 真实性以 [教程 23-SpringAI2-API基准](../../教程/23-SpringAI2-API基准/01-MCP真实API与坐标.md) 为准（本篇所有 MCP API 已按本地 2.0.0 jar javap 实证）。
+
+「遇到阻塞？→ [教程 05-SpringAI核心机制/11-MCP服务端开发与治理]（服务端开发与治理）、[教程 00-Agent基础与核心/03-工具调用]（@Tool 注解）」
 
 「遇到阻塞？→ [教程 05-SpringAI核心机制/10-MCP协议]（MCP 服务端与 Streamable HTTP）、[教程 00-Agent基础与核心/03-工具调用]（@Tool 注解）」
 
@@ -14,11 +14,129 @@
 | 问 | 答 |
 |----|----|
 | **新增了什么需求** | ① 把订单查询/工单创建/审批流暴露为标准 MCP Server（Streamable HTTP）② Agent 认证 + 工具白名单 + 注入检测 + 高危金额阈值 ③ 每个下游 Server 独立熔断 + 降级（学习态自研进程内熔断器）④ 多模型供应策略框架 |
-| **影响了哪些模块** | 新增 `service/tool/`、`service/auth/`、`service/resilience/`、`service/strategy/`、`config/McpServerConfig`、`controller/SecureToolGatewayController`、`controller/StrategyController`；`ToolDiscoveryService` 增量演化（自建工具入册）；`ToolGatewayController` 瘦身（`/call` 迁出） |
+| **影响了哪些模块** | 新增 `tools/`（@Tool 门面三件）、`service/` 增编排主类（Order/Ticket/Approval Service，record 内嵌类体）、`auth/`（AgentIdentity + AgentAuthenticator + SecurityValidator）、`resilience/`（自研熔断）、`strategy/`（策略接口两实现）、`router/` 增 ResilientToolRouter、`config/McpServerConfig`、`controller/` 增认证入口与策略端点；`ToolDiscoveryService` 增量演化（自建工具入册）；`ToolGatewayController` 瘦身（`/call` 迁出）；02 篇 `ToolRouter` 删除（被容错版接替，死代码不留） |
 | **架构如何演进** | 纯 Client → Client + Server 双重身份；直调 → 熔断 + 降级；匿名 → Agent 认证 + 白名单；单模型 → 策略化模型推荐 |
 | **上一版痛点是什么** | 02 篇已知痛点 1–4：① 无权限认证（`agentId` 硬编码 anonymous）② 无容错（下游慢/挂直接失败）③ 网关只消费不产出（业务能力无法被外部 Agent 复用）④ 审计无关联身份 |
 
-**一句话核对**：四问与 02 篇 §11 已知痛点 1–4 一一对应。
+**一句话核对**：四问与 02 篇 §6 已知痛点 1–4 一一对应。
+
+### 1.2 全景三图（开工前先扫一眼）
+
+v3 的接口面分两层：**协议面** `/demo03/mcp`（外部 MCP 客户端直连，步骤 1-3 建）与 **HTTP 面** `/demo03/tools/call`（认证调用入口，步骤 4-6 建，本篇的防线全在这条链上）。开工前先看三张图，后文每一步都在填这三张图。
+
+**图 ① 接口时序图** —— HTTP 面是主线；时序图的看点是**三道防线的拦截顺序**（认证 → 校验 → 容错，被拒零下游调用）与**双身份分派**（自建工具进程内直调、下游工具过熔断）：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor AG as Agent
+    participant C as SecureToolGatewayController
+    participant V as SecurityValidator（第二道）
+    participant R as ResilientToolRouter（第三道）
+    participant CB as CircuitBreaker（一服一闸）
+    participant LT as 本地 ToolCallback（自建工具）
+    participant DS as 下游 Server 连接
+
+    AG->>C: POST /demo03/tools/call（X-API-Key）
+    alt 无 Key / Key 无效
+        C-->>AG: 401（audit 记录被拒）
+    else 白名单外 / 注入串 / 超阈值
+        C->>V: validate(agent, request, tool)
+        V-->>C: SecurityException → 403（audit 记录被拒）
+    else 校验通过
+        C->>R: call(request)（boundedElastic 上执行）
+        alt 自建工具（serverName = SERVER_NAME）
+            R->>LT: cb.call(argsJson) 进程内直调（无网络域，不熔断）
+            LT-->>R: 工具返回序列化文本
+        else 下游工具
+            R->>CB: tryAcquire()
+            alt 熔断 OPEN
+                CB-->>R: 快速拒绝 → 降级（degraded:true）
+            else CLOSED / HALF_OPEN
+                R->>DS: callTool（JSON-RPC）
+                DS-->>R: CallToolResult
+                R->>CB: record 结果（驱动三态迁移）
+            end
+        end
+        R-->>C: ToolCallResult
+        C->>C: metrics + audit（身份已知处记账）
+        C-->>AG: 200 + JSON
+    end
+```
+
+**图 ② 数据流转因果图** —— 答 v3 的两个新问题："**自建工具怎么进入全网统一视图**"（装配期）与"**一次调用穿几道防线、双身份在哪分派**"（运行期）。虚线 = 装配期一次性：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "natural", "wrappingWidth": 320, "nodeSpacing": 14, "rankSpacing": 20}}}%%
+flowchart TB
+    PB["✍ McpServerConfig（装配期）<br/>businessToolProvider：MethodToolCallbackProvider<br/>装配三组 @Tool 并 registerLocal 入册"]
+    DS["✍ ToolDiscoveryService<br/>全局注册中心（globalId 命名空间）"]
+    SE["⚙ starter 服务端自动装配<br/>spring-ai-starter-mcp-server-webflux<br/>协议端点 /demo03/mcp"]
+    AU["✍ auth/ 三件<br/>AgentAuthenticator 认证 + AgentIdentity 白名单<br/>SecurityValidator 注入/阈值"]
+    RO["✍ ResilientToolRouter<br/>双身份分派 + 熔断降级"]
+    CB["🟪 CircuitBreaker × N<br/>一服一闸（50%/10 次/15s）"]
+    PO["✍ pool/（02 篇既有）<br/>下游连接池"]
+    MA["✍ GatewayMetrics + AuditService（02 篇既有）<br/>指标 + 审计行"]
+
+    E(["终点 · 可观察出口<br/>tools/list 四工具（协议面）<br/>401/403/degraded:true（HTTP 面）<br/>[熔断器] 状态迁移日志<br/>[audit] 行数 = 调用数"])
+
+    PB -.->|"装配时同步入册（统一视图）"| DS
+    PB -.->|"工具对象交给 starter 扫描暴露"| SE
+    RO -->|"查工具与归属"| DS
+    RO <-->|"本地直调自建工具"| PB
+    RO -->|"下游分支取连接"| PO
+    RO <-->|"闸门放行/拒绝 + 结果回写"| CB
+    AU -->|"校验通过才放行"| RO
+    RO -->|"每次调用记账"| MA
+    MA --> E
+    SE ~~~ AU
+```
+
+**图 ③ 单次请求全流程数据图** —— 拿**一条真实 curl** 走完三道防线 + 本地直调全程（客服 Agent 提交 3000 元审批）。标记：✍ 你要手写 / 🔌 你接线 / ⚙ 框架内部；底色：🟩 手写类 · 🟦 框架类 · 🟪 数据契约 · ⬜ 框架内部与终端：
+
+```mermaid
+%%{init: {"themeCSS": ".labelBkg{background-color:#ffffff !important;}", "flowchart": {"curve": "natural", "wrappingWidth": 320, "nodeSpacing": 14, "rankSpacing": 20}}}%%
+flowchart TB
+    CUR(["起点 · 终端<br/>curl -s -X POST localhost:8081/demo03/tools/call<br/>-H 'X-API-Key: key-customer-service-001'<br/>-d '{'toolName':'enterprise-business-tools.submitApproval',<br/>'arguments':{'applicantId':'U001','type':'报销','amount':3000,'reason':'办公用品'}}'"])
+
+    C1["① ✍ SecureToolGatewayController<br/>auth.authenticate('key-customer-service-001')"]
+    IDE["🟪 AgentIdentity<br/>agentId=agent-cs-001 · tier=STANDARD<br/>allowedTools 含 submitApproval"]
+    C2["② ✍ SecurityValidator<br/>白名单 ✓ → 注入扫描 ✓ → 金额 3000 ≤ 5000 ✓"]
+    C3["③ ✍ ResilientToolRouter<br/>serverName == SERVER_NAME → 本地直调分支"]
+    C4["④ 🔌 ToolCallback.call(argsJson)<br/>进程内执行（零网络跳数，不进熔断）"]
+    BIZ["⑤ ✍ ApprovalTools → ApprovalService<br/>金额 3000 ≤ 10000 → MANAGER 审批"]
+    RES["🟪 ApprovalResult<br/>approvalId=AP-5001 · status=PENDING<br/>approver=MANAGER · message=已提交报销审批…"]
+    REC["⑥ ✍ 双记账<br/>metrics.recordToolCall(…, true, costMs)<br/>audit.record(agentId, globalId, args, preview, true, costMs)"]
+
+    ENDD(["终点 · 终端屏幕上的样子<br/>{'toolName':'enterprise-business-tools.submitApproval','success':true,<br/>'content':'{approvalId=AP-5001, status=PENDING, approver=MANAGER,…}',<br/>'errorMessage':null,'durationMs':12}<br/>[audit] 行 +1（agent=agent-cs-001）"])
+
+    CUR -->|"去 ⟶ HTTP 报文（Key 头 + JSON 体）"| C1
+    C1 -.->|"Key → 身份"| IDE
+    C1 -->|"身份 + 请求 + ToolInfo"| C2
+    C2 -->|"三连检通过，放行"| C3
+    C3 -->|"本地分支（无熔断闸门）"| C4
+    C4 -->|"反射调 @Tool 方法"| BIZ
+    BIZ -.->|"record 由框架 Jackson 序列化"| RES
+    C4 -->|"返回序列化文本"| C3
+    C3 -->|"ToolCallResult{success=true}"| REC
+    REC -->|"Mono 回 EventLoop → JSON"| ENDD
+    IDE ~~~ C4
+
+    style CUR fill:#f5f5f5
+    style C1 fill:#e8f5e9
+    style C2 fill:#e8f5e9
+    style C3 fill:#e8f5e9
+    style C4 fill:#e3f2fd
+    style BIZ fill:#e8f5e9
+    style IDE fill:#ede7f6
+    style RES fill:#ede7f6
+    style REC fill:#e8f5e9
+    style ENDD fill:#f5f5f5
+```
+
+#### 领域 record 归置声明（先立规矩再抄代码）
+
+三组业务工具的返回值 record（`OrderDetail`/`Ticket`/`TicketStatus`/`ApprovalResult`）按 [00 篇 §3.1] 纪律三**内嵌进唯一生产者类体**（`OrderService.OrderDetail`、`TicketService.Ticket`…）——单生产者的载荷不单独建文件；`@Tool` 门面类（`OrderTools` 等）落 `tools/`，业务实现落 `service/`，两层包组织各归其位。
 
 ## 2. 目标与量化验收
 
@@ -46,20 +164,34 @@ demo.demo03
 │   ├── ToolGatewayController.java        # 01 篇既有；本篇步骤 4 瘦身（移除 /call，保留工具列表/搜索）
 │   ├── SecureToolGatewayController.java  # 步骤 4 新增：/demo03/tools/call 认证调用入口（步骤 5/6 增量演化）
 │   └── StrategyController.java           # 步骤 7 新增：模型策略推荐查询端点（策略的可观察出口）
-├── service/
-│   ├── tool/                             # 步骤 2-3：自研业务——Order/Ticket/Approval 三组 Service + @Tool 工具
-│   ├── auth/                             # 步骤 4-5：AgentIdentity（身份）+ AgentAuthService（认证）+ SecurityValidator（校验）
-│   ├── resilience/                       # 步骤 6：自研进程内熔断器 CircuitBreaker + CircuitBreakerFactory（一服一闸）
-│   ├── router/                           # 步骤 6：ResilientToolRouter（接替 02 篇 ToolRouter，双身份分派 + 熔断降级）
-│   ├── registry/                         # 步骤 4：ToolDiscoveryService 增量演化（registerLocal 让自建工具进统一视图）
-│   └── strategy/                         # 步骤 7-8：ToolSupplyStrategy 接口 + Cost/Quality 两实现 + StrategySelector
+├── tools/                                # *Tools 固定后缀：@Tool 门面三件（模型可调用的脸）
+├── service/                              # *Service 固定后缀：编排/业务主类
+│   ├── OrderService.java                   # 步骤 2：订单业务（OrderDetail record 内嵌类体）
+│   ├── TicketService.java                  # 步骤 3：工单业务（Ticket/TicketStatus 内嵌）
+│   ├── ApprovalService.java                # 步骤 3：审批业务（ApprovalResult 内嵌）
+│   ├── ToolDiscoveryService.java           # 02 篇既有；步骤 4 增 registerLocal（自建工具入册）
+│   └── AuditService.java                   # 02 篇既有，本篇只消费（审计随真实身份上移）
+├── auth/                                 # 第二层·认证域（聚合目录，禁携固定后缀词）
+│   ├── AgentIdentity.java                  # 步骤 4：身份 record（等级 + 白名单）
+│   ├── AgentAuthenticator.java             # 步骤 4：Key → 身份（原稿 AgentAuthenticator 改名归位——00 篇纪律二）
+│   └── SecurityValidator.java              # 步骤 5：白名单/注入/阈值三连检收口
+├── resilience/                           # 第二层·容错域
+│   ├── CircuitBreaker.java                 # 步骤 6：自研三态熔断器
+│   └── CircuitBreakerFactory.java          # 步骤 6：一服一闸
+├── router/                               # 第二层·路由域
+│   └── ResilientToolRouter.java            # 步骤 6 新建（02 篇 ToolRouter 本篇删除——死代码不留）
+├── strategy/                             # 第二层·策略域（多实现，接口合法）
+│   ├── ToolSupplyStrategy.java             # 步骤 7：策略接口
+│   ├── CallContext.java                    # 步骤 7：策略输入上下文
+│   ├── CostFirstStrategy.java              # 步骤 7：成本优先
+│   ├── QualityFirstStrategy.java           # 步骤 8：质量优先（零改动接入）
+│   └── StrategySelector.java               # 步骤 7：按名取策略
 ├── config/
 │   └── McpServerConfig.java              # 步骤 2 新增：ToolCallbackProvider 装配（缺它 @Tool 不暴露，步骤 3/4 增量演化）
-└── resources/
-    └── application-demo03.yaml           # 步骤 1：追加 spring.ai.mcp.server 段（与 client 段平级）
+└── pool/                                 # 02 篇既有（连接池），本篇只消费
 ```
 
-> `model/`、`service/pool/`、`service/audit/`、`config/GatewayMetrics` 均为 01/02 篇既有，本篇只消费不重建。
+> `model/`、`pool/`、`service/AuditService`、`config/GatewayMetrics` 均为 01/02 篇既有，本篇只消费不重建；两层包组织约定见 [00 篇 §3.1]。
 
 
 ## 4. 步骤流（抄一步、跑一步）
@@ -109,7 +241,7 @@ curl -s -D - -o /dev/null -X POST "http://localhost:8081/demo03/mcp" \
 
 ### 步骤 2：第一个自研工具上线（订单查询）
 
-**为什么**：Server 壳在线但 `tools/list` 是空的——MCP 的工具来自 `ToolCallbackProvider`，而 **`@Component + @Tool` 不会自动注册为 MCP 工具**（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §3 审计教训），必须显式声明 Provider Bean，这就是 `McpServerConfig` 的存在理由（装配放 config，业务放 service/tool，分层各归其位）。订单业务用内存 Map 模拟（学习态不接数据库）；工具入参/返回值全部是 record——JSON Schema 由 Spring AI 从 `@ToolParam` 生成、返回值由框架经 Jackson 序列化，业务代码**零手写 JSON**。
+**为什么**：Server 壳在线但 `tools/list` 是空的——MCP 的工具来自 `ToolCallbackProvider`，而 **`@Component + @Tool` 不会自动注册为 MCP 工具**（教程 23-SpringAI2-API基准/01-MCP真实API与坐标 §3 审计教训），必须显式声明 Provider Bean，这就是 `McpServerConfig` 的存在理由（装配放 config，@Tool 门面放 tools/、业务实现放 service/、返回值 record 内嵌生产者类体——[00 篇 §3.1] 两层包组织，分层各归其位）。订单业务用内存 Map 模拟（学习态不接数据库）；工具入参/返回值全部是 record——JSON Schema 由 Spring AI 从 `@ToolParam` 生成、返回值由框架经 Jackson 序列化，业务代码**零手写 JSON**。
 
 自研工具总览（三组，本步先上第一组）：
 
@@ -124,10 +256,10 @@ graph LR
     style 自研工具 fill:#c8e6c9
 ```
 
-`demo/demo03/service/tool/OrderService.java`（业务实现，单实现直接写类）：
+`demo/demo03/service/OrderService.java`（业务实现，单实现直接写类；返回值 record 内嵌类体——单生产者载荷不单独建文件，[00 篇 §3.1] 纪律三）：
 
 ```java
-package demo.demo03.service.tool;
+package demo.demo03.service;
 
 import org.springframework.stereotype.Service;
 
@@ -138,6 +270,14 @@ import java.util.concurrent.ConcurrentHashMap;
 /** 订单业务——学习态内存 Map 模拟，生产换数据库实现。 */
 @Service
 public class OrderService {
+
+    // ★ 内嵌契约：工具返回值 record 由框架 Jackson 序列化为 MCP text content（禁手写 JSON）
+    public record OrderDetail(
+            String orderId,
+            BigDecimal amount,
+            String status,
+            String trackingNo
+    ) {}
 
     private final Map<String, OrderDetail> store = new ConcurrentHashMap<>();
 
@@ -154,26 +294,12 @@ public class OrderService {
 }
 ```
 
-`demo/demo03/service/tool/OrderDetail.java`（领域 record——工具返回值实体化，禁手写 JSON）：
+`demo/demo03/tools/OrderTools.java`（`@Tool` 工具——模型可调用的门面，业务委托给 Service；返回值以 `OrderService.OrderDetail` 引用内嵌契约）：
 
 ```java
-package demo.demo03.service.tool;
+package demo.demo03.tools;
 
-import java.math.BigDecimal;
-
-/** 订单详情领域模型（record 由框架 Jackson 序列化为 MCP text content）。 */
-public record OrderDetail(
-        String orderId,
-        BigDecimal amount,
-        String status,
-        String trackingNo
-) {}
-```
-
-`demo/demo03/service/tool/OrderTools.java`（`@Tool` 工具——模型可调用的门面，业务委托给 Service）：
-
-```java
-package demo.demo03.service.tool;
+import demo.demo03.service.OrderService;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -191,7 +317,7 @@ public class OrderTools {
 
     // Spring AI 2.0.0 — @Tool 注解声明工具；入参 Schema 由 @ToolParam 自动生成
     @Tool(description = "根据订单号查询订单详情，包括金额、状态和物流信息。订单号格式：ORD-XXXXXX")
-    public OrderDetail queryOrder(
+    public OrderService.OrderDetail queryOrder(
             @ToolParam(description = "订单号，格式 ORD-XXXXXX") String orderId
     ) {
         return orderService.queryDetail(orderId);
@@ -204,7 +330,7 @@ public class OrderTools {
 ```java
 package demo.demo03.config;
 
-import demo.demo03.service.tool.OrderTools;
+import demo.demo03.tools.OrderTools;
 
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;   // Spring AI 2.0.0 真实包（javap 实证）
@@ -282,10 +408,10 @@ curl -s -X POST "http://localhost:8081/demo03/mcp" \
 
 **为什么**：一个工具只能证明链路，四工具齐了才能演练后面的白名单与阈值场景。工单与审批和订单完全同构（Service + Tools + Provider 装配），这一步你应该感觉到"只是填数据"——这正是 MCP 自描述的好处：新工具上线后外部客户端**零配置**即可发现（`tools/list` 自动多出两行）。`McpServerConfig` 整类替换为三工具版本（增量演化：`toolObjects` 加参数）。
 
-`demo/demo03/service/tool/TicketService.java` 与 `demo/demo03/service/tool/Ticket.java`、`TicketStatus.java`（领域 record 同包）：
+`demo/demo03/service/TicketService.java`（Ticket / TicketStatus 两个 record 内嵌类体，同 OrderService 口径）：
 
 ```java
-package demo.demo03.service.tool;
+package demo.demo03.service;
 
 import org.springframework.stereotype.Service;
 
@@ -297,6 +423,23 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** 工单业务——创建与查询，内存实现。 */
 @Service
 public class TicketService {
+
+    // ★ 内嵌契约：售后工单领域模型（框架 Jackson 序列化为 MCP text content）
+    public record Ticket(
+            String ticketId,
+            String customerId,
+            String description,
+            String type,
+            String status,
+            Instant createdAt
+    ) {}
+
+    // ★ 内嵌契约：工单状态查询结果
+    public record TicketStatus(
+            String ticketId,
+            String status,
+            String progress
+    ) {}
 
     private final Map<String, Ticket> store = new ConcurrentHashMap<>();
     private final AtomicInteger seq = new AtomicInteger(1000);
@@ -324,37 +467,12 @@ public class TicketService {
 }
 ```
 
-```java
-package demo.demo03.service.tool;
-
-import java.time.Instant;
-
-/** 售后工单领域模型。 */
-public record Ticket(
-        String ticketId,
-        String customerId,
-        String description,
-        String type,
-        String status,
-        Instant createdAt
-) {}
-```
+`demo/demo03/tools/TicketTools.java`：
 
 ```java
-package demo.demo03.service.tool;
+package demo.demo03.tools;
 
-/** 工单状态查询结果。 */
-public record TicketStatus(
-        String ticketId,
-        String status,
-        String progress
-) {}
-```
-
-`demo/demo03/service/tool/TicketTools.java`：
-
-```java
-package demo.demo03.service.tool;
+import demo.demo03.service.TicketService;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -371,7 +489,7 @@ public class TicketTools {
     }
 
     @Tool(description = "创建售后工单，需要客户ID、问题描述和工单类型")
-    public Ticket createTicket(
+    public TicketService.Ticket createTicket(
             @ToolParam(description = "客户 ID") String customerId,
             @ToolParam(description = "问题描述") String description,
             @ToolParam(description = "工单类型：退款、换货、维修、投诉") String type
@@ -380,7 +498,7 @@ public class TicketTools {
     }
 
     @Tool(description = "根据工单号查询工单当前状态和处理进度")
-    public TicketStatus queryTicket(
+    public TicketService.TicketStatus queryTicket(
             @ToolParam(description = "工单号") String ticketId
     ) {
         return ticketService.queryStatus(ticketId);
@@ -388,10 +506,10 @@ public class TicketTools {
 }
 ```
 
-`demo/demo03/service/tool/ApprovalService.java` 与 `demo/demo03/service/tool/ApprovalResult.java`：
+`demo/demo03/service/ApprovalService.java`（ApprovalResult record 内嵌类体）：
 
 ```java
-package demo.demo03.service.tool;
+package demo.demo03.service;
 
 import org.springframework.stereotype.Service;
 
@@ -401,6 +519,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** 审批业务——多级审批：金额超 10000 走总监，否则经理。 */
 @Service
 public class ApprovalService {
+
+    // ★ 内嵌契约：审批结果（框架 Jackson 序列化为 MCP text content）
+    public record ApprovalResult(
+            String approvalId,
+            String status,
+            String approver,
+            String message,
+            Instant submittedAt
+    ) {}
 
     private final AtomicInteger seq = new AtomicInteger(5000);
 
@@ -416,25 +543,12 @@ public class ApprovalService {
 }
 ```
 
-```java
-package demo.demo03.service.tool;
-
-import java.time.Instant;
-
-/** 审批结果。 */
-public record ApprovalResult(
-        String approvalId,
-        String status,
-        String approver,
-        String message,
-        Instant submittedAt
-) {}
-```
-
-`demo/demo03/service/tool/ApprovalTools.java`（高危工具——金额阈值校验在步骤 5 接上）：
+`demo/demo03/tools/ApprovalTools.java`（高危工具——金额阈值校验在步骤 5 接上）：
 
 ```java
-package demo.demo03.service.tool;
+package demo.demo03.tools;
+
+import demo.demo03.service.ApprovalService;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -451,7 +565,7 @@ public class ApprovalTools {
     }
 
     @Tool(description = "提交审批流程，支持多级审批。注意：金额超过 10000 元需要总监审批。")
-    public ApprovalResult submitApproval(
+    public ApprovalService.ApprovalResult submitApproval(
             @ToolParam(description = "申请人 ID") String applicantId,
             @ToolParam(description = "审批类型：报销、采购、合同") String type,
             @ToolParam(description = "金额（元）") Double amount,
@@ -467,9 +581,9 @@ public class ApprovalTools {
 ```java
 package demo.demo03.config;
 
-import demo.demo03.service.tool.ApprovalTools;
-import demo.demo03.service.tool.OrderTools;
-import demo.demo03.service.tool.TicketTools;
+import demo.demo03.tools.ApprovalTools;
+import demo.demo03.tools.OrderTools;
+import demo.demo03.tools.TicketTools;
 
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;   // Spring AI 2.0.0 真实包（javap 实证）
@@ -522,14 +636,14 @@ curl -s -X POST "http://localhost:8081/demo03/mcp" \
 
 ### 步骤 4：第一道防线——API Key 认证 + 白名单（自建工具入册统一视图）
 
-**为什么**：现在外部任何 MCP 客户端都能调 `submitApproval`（审批是高危能力，不能裸奔）；同时 02 篇路由里的 `agentId="anonymous"` 占位也在等一个真实身份。三问：① `AgentIdentity` 是"谁在调用"的载体（等级 + 白名单），`AgentAuthService` 是 Key → 身份的解析器（学习态内存预置，生产换数据库，见 §6）；② 此刻引入是因为自建工具已可被外部调用，暴露面从"内网只读"变成"高危写操作"，认证必须先于容错落地（先挡住不该来的流量，再谈挂了怎么办）；③ `SecureToolGatewayController` 把 `/call` 从旧 `ToolGatewayController` 迁出并加认证——**旧类必须同一步瘦身**，否则两个类映射同一个 `POST /demo03/tools/call`，启动即 ambiguous mapping 崩溃。白名单 `canCall` 做在 `AgentIdentity` 上（身份自带权限语义）；学习态简化为"精确匹配 + 单 `*` 全通"，前缀通配留给生产（§8 痛点 2）。
+**为什么**：现在外部任何 MCP 客户端都能调 `submitApproval`（审批是高危能力，不能裸奔）；同时 02 篇路由里的 `agentId="anonymous"` 占位也在等一个真实身份。三问：① `AgentIdentity` 是"谁在调用"的载体（等级 + 白名单），`AgentAuthenticator` 是 Key → 身份的解析器（学习态内存预置，生产换数据库，见 §6）；② 此刻引入是因为自建工具已可被外部调用，暴露面从"内网只读"变成"高危写操作"，认证必须先于容错落地（先挡住不该来的流量，再谈挂了怎么办）；③ `SecureToolGatewayController` 把 `/call` 从旧 `ToolGatewayController` 迁出并加认证——**旧类必须同一步瘦身**，否则两个类映射同一个 `POST /demo03/tools/call`，启动即 ambiguous mapping 崩溃。白名单 `canCall` 做在 `AgentIdentity` 上（身份自带权限语义）；学习态简化为"精确匹配 + 单 `*` 全通"，前缀通配留给生产（§8 痛点 2）。
 
 还有一个必须解决的问题：自建工具（`queryOrder` 等）**不在 stdio 连接池里**，02 篇的 `ToolDiscoveryService` 全局注册中心看不到它们——`/demo03/tools` 列表、白名单、路由都会"失明"。解法：`ToolDiscoveryService` 增量演化一个 `registerLocal(...)`，在 `McpServerConfig` 装配 Provider 时把自建工具同步入册（serverName 用 `SERVER_NAME` 常量，与 yaml 的 `spring.ai.mcp.server.name` 逐字一致）——**双身份的工具汇聚到同一个注册中心**，这就是网关统一视图的落点。
 
-`demo/demo03/service/auth/AgentIdentity.java`：
+`demo/demo03/auth/AgentIdentity.java`：
 
 ```java
-package demo.demo03.service.auth;
+package demo.demo03.auth;
 
 import java.util.Set;
 
@@ -553,10 +667,10 @@ public record AgentIdentity(
 }
 ```
 
-`demo/demo03/service/auth/AgentAuthService.java`：
+`demo/demo03/auth/AgentAuthenticator.java`：
 
 ```java
-package demo.demo03.service.auth;
+package demo.demo03.auth;
 
 import org.springframework.stereotype.Component;
 
@@ -566,12 +680,12 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Agent 认证服务——学习态内存预置三个 Agent；生产换数据库/配置中心（§6）。 */
 @Component
-public class AgentAuthService {
+public class AgentAuthenticator {
 
     // apiKey → AgentIdentity
     private final Map<String, AgentIdentity> agents = new ConcurrentHashMap<>();
 
-    public AgentAuthService() {
+    public AgentAuthenticator() {
         agents.put("key-customer-service-001", new AgentIdentity(
                 "agent-cs-001", "智能客服 Agent", "STANDARD",
                 Set.of("filesystem.read_file",
@@ -601,10 +715,10 @@ public class AgentAuthService {
 }
 ```
 
-`demo/demo03/service/registry/ToolDiscoveryService.java` **整类替换为**（02 篇既有类 + 本步新增 `registerLocal`，其余与 02 篇一致）：
+`demo/demo03/service/ToolDiscoveryService.java` **整类替换为**（02 篇既有类 + 本步新增 `registerLocal`，其余与 02 篇一致）：
 
 ```java
-package demo.demo03.service.registry;
+package demo.demo03.service;
 
 import demo.demo03.model.ToolInfo;
 import demo.demo03.service.pool.McpClientPool;
@@ -701,10 +815,10 @@ public class ToolDiscoveryService {
 ```java
 package demo.demo03.config;
 
-import demo.demo03.service.registry.ToolDiscoveryService;
-import demo.demo03.service.tool.ApprovalTools;
-import demo.demo03.service.tool.OrderTools;
-import demo.demo03.service.tool.TicketTools;
+import demo.demo03.service.ToolDiscoveryService;
+import demo.demo03.tools.ApprovalTools;
+import demo.demo03.tools.OrderTools;
+import demo.demo03.tools.TicketTools;
 
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;   // Spring AI 2.0.0 真实包（javap 实证）
@@ -746,13 +860,13 @@ public class McpServerConfig {
 ```java
 package demo.demo03.controller;
 
+import demo.demo03.auth.AgentAuthenticator;
+import demo.demo03.auth.AgentIdentity;
 import demo.demo03.model.ToolCallRequest;
 import demo.demo03.model.ToolCallResult;
 import demo.demo03.model.ToolInfo;
-import demo.demo03.service.auth.AgentAuthService;
-import demo.demo03.service.auth.AgentIdentity;
-import demo.demo03.service.registry.ToolDiscoveryService;
-import demo.demo03.service.router.ToolRouter;
+import demo.demo03.router.ToolRouter;
+import demo.demo03.service.ToolDiscoveryService;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -762,57 +876,68 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
 /**
  * 认证版调用端点：/demo03/tools/call 从 ToolGatewayController 迁来并加 API Key 认证。
  * 本步只建第一道（认证 + 白名单）；注入检测与高危阈值见步骤 5，容错见步骤 6。
+ * 返回 Mono：router.call 是阻塞方法（下游 callTool 同步等 JSON-RPC），
+ * 用 subscribeOn(boundedElastic) 挪出 EventLoop——01 篇纪律，认证/白名单本身非阻塞不切。
  */
 @RestController
 @RequestMapping("/demo03/tools")
 public class SecureToolGatewayController {
 
-    private final ToolRouter router;            // 步骤 6 整类替换为 ResilientToolRouter
+    private final ToolRouter router;            // 步骤 6 换 ResilientToolRouter（02 篇 ToolRouter 随之删除）
     private final ToolDiscoveryService discovery;
-    private final AgentAuthService auth;
+    private final AgentAuthenticator auth;
 
     public SecureToolGatewayController(ToolRouter router, ToolDiscoveryService discovery,
-                                       AgentAuthService auth) {
+                                       AgentAuthenticator auth) {
         this.router = router;
         this.discovery = discovery;
         this.auth = auth;
     }
 
     @PostMapping("/call")
-    public ResponseEntity<ToolCallResult> call(
+    public Mono<ResponseEntity<ToolCallResult>> call(
             @RequestHeader(value = "X-API-Key", required = false) String apiKey,
             @RequestBody ToolCallRequest request) {
-        // 第一道·认证：无头或无效 Key 一律 401
+        // 第一道·认证（非阻塞判断，EventLoop 上执行没问题）：无头或无效 Key 一律 401
         if (apiKey == null || apiKey.isBlank()) {
-            return unauthorized(request.toolName(), "缺少 X-API-Key 请求头");
+            return Mono.just(unauthorized(request.toolName(),
+                    "缺少 X-API-Key 请求头", "请求需携带 X-API-Key 头（学习态预置 Key 见 AgentAuthenticator）"));
         }
         AgentIdentity agent;
         try {
             agent = auth.authenticate(apiKey);
         } catch (SecurityException e) {
-            return unauthorized(request.toolName(), e.getMessage());
+            return Mono.just(unauthorized(request.toolName(), e.getMessage(),
+                    "核对 Agent 预置 Key，或联系管理员登记新 Agent"));
         }
         ToolInfo tool = discovery.find(request.toolName());
         if (tool == null) {
-            return ResponseEntity.ok(ToolCallResult.failure(
-                    request.toolName(), "Tool not found: " + request.toolName(), 0));
+            return Mono.just(ResponseEntity.ok(ToolCallResult.failure(
+                    request.toolName(), "Tool not found: " + request.toolName(),
+                    "GET /demo03/tools 查看工具清单", 0)));
         }
         // 第一道·白名单：默认拒绝、显式授权才放行（ADMIN 全通）
         if (!agent.canCall(tool.globalId())) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
+            return Mono.just(ResponseEntity.status(HttpStatus.FORBIDDEN).body(
                     ToolCallResult.failure(tool.globalId(),
                             "Agent[" + agent.agentName() + "/tier=" + agent.tier()
-                                    + "] 无权调用 " + tool.globalId(), 0));
+                                    + "] 无权调用 " + tool.globalId(),
+                            "联系管理员把 " + tool.globalId() + " 加入该 Agent 白名单", 0)));
         }
-        return ResponseEntity.ok(router.call(request));
+        // 阻塞执行挪出 EventLoop（01 篇纪律）
+        return Mono.fromCallable(() -> ResponseEntity.ok(router.call(request)))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
-    private ResponseEntity<ToolCallResult> unauthorized(String toolName, String message) {
+    private ResponseEntity<ToolCallResult> unauthorized(String toolName, String message, String fix) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
-                ToolCallResult.failure(toolName, message, 0));
+                ToolCallResult.failure(toolName, message, fix, 0));
     }
 }
 ```
@@ -822,7 +947,7 @@ public class SecureToolGatewayController {
 ```java
 package demo.demo03.controller;
 
-import demo.demo03.service.registry.ToolDiscoveryService;
+import demo.demo03.service.ToolDiscoveryService;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -869,8 +994,8 @@ public class ToolGatewayController {
 curl -s -w "\nHTTP %{http_code}\n" -X POST "http://localhost:8081/demo03/tools/call" \
   -H "Content-Type: application/json" \
   -d '{"toolName":"queryOrder","arguments":{"orderId":"ORD-001"}}'
-# 预期输出：
-# {"toolName":"queryOrder","success":false,"content":null,"errorMessage":"缺少 X-API-Key 请求头","durationMs":0}
+# 预期输出（ToolCallResult 六字段齐全，fix 给可行动提示——01 篇契约）：
+# {"toolName":"queryOrder","success":false,"content":null,"errorMessage":"缺少 X-API-Key 请求头","fix":"请求需携带 X-API-Key 头（学习态预置 Key 见 AgentAuthenticator）","durationMs":0}
 # HTTP 401
 
 # ② 错误 Key → 401
@@ -878,7 +1003,7 @@ curl -s -w "\nHTTP %{http_code}\n" -X POST "http://localhost:8081/demo03/tools/c
   -H "X-API-Key: key-nope" -H "Content-Type: application/json" \
   -d '{"toolName":"queryOrder","arguments":{"orderId":"ORD-001"}}'
 # 预期输出：
-# {"toolName":"queryOrder","success":false,"content":null,"errorMessage":"无效 API Key","durationMs":0}
+# {"toolName":"queryOrder","success":false,"content":null,"errorMessage":"无效 API Key","fix":"核对 Agent 预置 Key，或联系管理员登记新 Agent","durationMs":0}
 # HTTP 401
 
 # ③ 白名单外工具（客服调 postgres）→ 403
@@ -886,7 +1011,7 @@ curl -s -w "\nHTTP %{http_code}\n" -X POST "http://localhost:8081/demo03/tools/c
   -H "X-API-Key: key-customer-service-001" -H "Content-Type: application/json" \
   -d '{"toolName":"postgres.query","arguments":{"sql":"SELECT 1"}}'
 # 预期输出：
-# {"toolName":"postgres.query","success":false,"content":null,"errorMessage":"Agent[智能客服 Agent/tier=STANDARD] 无权调用 postgres.query","durationMs":0}
+# {"toolName":"postgres.query","success":false,"content":null,"errorMessage":"Agent[智能客服 Agent/tier=STANDARD] 无权调用 postgres.query","fix":"联系管理员把 postgres.query 加入该 Agent 白名单","durationMs":0}
 # HTTP 403
 
 # ④ 正向：客服调有权限的订单查询 → 200 走到执行
@@ -909,36 +1034,18 @@ curl -s http://localhost:8081/demo03/tools | jq -c '[.[] | select(.serverName ==
 
 安全三道防线的全景（本步建第二道，步骤 6 建第三道）：
 
-```mermaid
-graph TB
-    subgraph 安全防线["网关安全三道防线"]
-        direction TB
-        subgraph 第一道["第一道：输入安全（步骤 4-5）"]
-            IN1["API Key 认证<br/>Agent 身份验证"]
-            IN2["工具白名单<br/>默认拒绝、显式授权"]
-            IN3["注入检测<br/>SQL / 命令注入扫描"]
-        end
+三道防线是三层并列的拦截面（枚举对照，表格承载）——对应 [教程 11-企业级架构主干/12-安全与权限控制] 的三道防线模型：
 
-        subgraph 第二道["第二道：执行安全（步骤 5-6）"]
-            EX1["高危操作拦截<br/>金额阈值分级"]
-            EX2["熔断隔离<br/>故障 Server 快速失败"]
-        end
+| 防线 | 拦什么 / 记什么 | 组件（落点） | 步骤 |
+|------|---------------|-------------|------|
+| 第一道·输入安全 | 未认证身份、白名单外工具、SQL/命令注入串 | `AgentAuthenticator` + `AgentIdentity.canCall` + `SecurityValidator.checkInjection` | 步骤 4-5 |
+| 第二道·执行安全 | 高危操作（金额超等级阈值）、故障 Server 的调用 | `SecurityValidator.checkHighRiskTool` + `CircuitBreaker` 一服一闸 | 步骤 5-6 |
+| 第三道·审计追溯 | 不拦截、全量记录——成功/失败/被拒都记 | `AuditService` + `GatewayMetrics`（02 篇建，本篇接真实身份） | 步骤 6 |
 
-        subgraph 第三道["第三道：审计追溯（步骤 6 接 02 篇）"]
-            OUT1["全量调用审计<br/>成功失败都记录"]
-            OUT2["指标计数<br/>按 Server/工具/结果"]
-        end
-    end
-
-    style 第一道 fill:#ffcdd2
-    style 第二道 fill:#fff9c4
-    style 第三道 fill:#c8e6c9
-```
-
-`demo/demo03/service/auth/SecurityValidator.java`（**本步新增**）：
+`demo/demo03/auth/SecurityValidator.java`（**本步新增**）：
 
 ```java
-package demo.demo03.service.auth;
+package demo.demo03.auth;
 
 import demo.demo03.config.McpServerConfig;
 import demo.demo03.model.ToolCallRequest;
@@ -1015,14 +1122,14 @@ public class SecurityValidator {
 ```java
 package demo.demo03.controller;
 
+import demo.demo03.auth.AgentAuthenticator;
+import demo.demo03.auth.AgentIdentity;
+import demo.demo03.auth.SecurityValidator;
 import demo.demo03.model.ToolCallRequest;
 import demo.demo03.model.ToolCallResult;
 import demo.demo03.model.ToolInfo;
-import demo.demo03.service.auth.AgentAuthService;
-import demo.demo03.service.auth.AgentIdentity;
-import demo.demo03.service.auth.SecurityValidator;
-import demo.demo03.service.registry.ToolDiscoveryService;
-import demo.demo03.service.router.ToolRouter;
+import demo.demo03.router.ToolRouter;
+import demo.demo03.service.ToolDiscoveryService;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -1032,20 +1139,24 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
 /**
  * 认证版调用端点：本步新增 SecurityValidator 收口——白名单/注入检测/高危阈值三连检。
+ * 校验是纯正则/集合运算（非阻塞），只有 router.call 需要切 boundedElastic。
  */
 @RestController
 @RequestMapping("/demo03/tools")
 public class SecureToolGatewayController {
 
-    private final ToolRouter router;             // 步骤 6 整类替换为 ResilientToolRouter
+    private final ToolRouter router;             // 步骤 6 换 ResilientToolRouter
     private final ToolDiscoveryService discovery;
-    private final AgentAuthService auth;
+    private final AgentAuthenticator auth;
     private final SecurityValidator validator;   // 本步新增
 
     public SecureToolGatewayController(ToolRouter router, ToolDiscoveryService discovery,
-                                       AgentAuthService auth, SecurityValidator validator) {
+                                       AgentAuthenticator auth, SecurityValidator validator) {
         this.router = router;
         this.discovery = discovery;
         this.auth = auth;
@@ -1053,37 +1164,42 @@ public class SecureToolGatewayController {
     }
 
     @PostMapping("/call")
-    public ResponseEntity<ToolCallResult> call(
+    public Mono<ResponseEntity<ToolCallResult>> call(
             @RequestHeader(value = "X-API-Key", required = false) String apiKey,
             @RequestBody ToolCallRequest request) {
-        // 第一道·认证：无头或无效 Key 一律 401
+        // 第一道·认证（同步骤 4）
         if (apiKey == null || apiKey.isBlank()) {
-            return unauthorized(request.toolName(), "缺少 X-API-Key 请求头");
+            return Mono.just(unauthorized(request.toolName(),
+                    "缺少 X-API-Key 请求头", "请求需携带 X-API-Key 头（学习态预置 Key 见 AgentAuthenticator）"));
         }
         AgentIdentity agent;
         try {
             agent = auth.authenticate(apiKey);
         } catch (SecurityException e) {
-            return unauthorized(request.toolName(), e.getMessage());
+            return Mono.just(unauthorized(request.toolName(), e.getMessage(),
+                    "核对 Agent 预置 Key，或联系管理员登记新 Agent"));
         }
         ToolInfo tool = discovery.find(request.toolName());
         if (tool == null) {
-            return ResponseEntity.ok(ToolCallResult.failure(
-                    request.toolName(), "Tool not found: " + request.toolName(), 0));
+            return Mono.just(ResponseEntity.ok(ToolCallResult.failure(
+                    request.toolName(), "Tool not found: " + request.toolName(),
+                    "GET /demo03/tools 查看工具清单", 0)));
         }
         // 第二道·校验（白名单 + 注入 + 阈值）：任一不过 403，零下游调用
         try {
             validator.validate(agent, request, tool);
         } catch (SecurityException e) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
-                    ToolCallResult.failure(tool.globalId(), e.getMessage(), 0));
+            return Mono.just(ResponseEntity.status(HttpStatus.FORBIDDEN).body(
+                    ToolCallResult.failure(tool.globalId(), e.getMessage(),
+                            "按提示修正参数；白名单问题联系管理员", 0)));
         }
-        return ResponseEntity.ok(router.call(request));
+        return Mono.fromCallable(() -> ResponseEntity.ok(router.call(request)))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
-    private ResponseEntity<ToolCallResult> unauthorized(String toolName, String message) {
+    private ResponseEntity<ToolCallResult> unauthorized(String toolName, String message, String fix) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
-                ToolCallResult.failure(toolName, message, 0));
+                ToolCallResult.failure(toolName, message, fix, 0));
     }
 }
 ```
@@ -1096,7 +1212,7 @@ curl -s -w "\nHTTP %{http_code}\n" -X POST "http://localhost:8081/demo03/tools/c
   -H "X-API-Key: key-admin-003" -H "Content-Type: application/json" \
   -d '{"toolName":"postgres.query","arguments":{"sql":"SELECT 1; DROP TABLE orders"}}'
 # 预期输出：
-# {"toolName":"postgres.query","success":false,"content":null,"errorMessage":"检测到疑似 SQL 注入，参数：sql","durationMs":0}
+# {"toolName":"postgres.query","success":false,"content":null,"errorMessage":"检测到疑似 SQL 注入，参数：sql","fix":"按提示修正参数；白名单问题联系管理员","durationMs":0}
 # HTTP 403
 
 # ② 阈值拦截：STANDARD 单笔 10000 > 5000 → 403
@@ -1104,7 +1220,7 @@ curl -s -w "\nHTTP %{http_code}\n" -X POST "http://localhost:8081/demo03/tools/c
   -H "X-API-Key: key-customer-service-001" -H "Content-Type: application/json" \
   -d '{"toolName":"enterprise-business-tools.submitApproval","arguments":{"applicantId":"U001","type":"报销","amount":10000,"reason":"团建费"}}'
 # 预期输出：
-# {"toolName":"enterprise-business-tools.submitApproval","success":false,"content":null,"errorMessage":"金额 10000.0 超出 STANDARD 等级上限 5000.0","durationMs":0}
+# {"toolName":"enterprise-business-tools.submitApproval","success":false,"content":null,"errorMessage":"金额 10000.0 超出 STANDARD 等级上限 5000.0","fix":"按提示修正参数；白名单问题联系管理员","durationMs":0}
 # HTTP 403
 
 # ③ PREMIUM 同样金额放行（上限 50000）→ 200 走到审批业务
@@ -1124,7 +1240,7 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo03/t
 
 ### 步骤 6：第三道防线——自研熔断与降级（ResilientToolRouter 接替 ToolRouter）
 
-**为什么**：02 篇痛点 2——下游 Server 慢/挂时调用直接失败（或长时间挂起拖住虚拟线程），没有任何"快速失败"机制。三问：① `CircuitBreaker` 是进程内三态熔断器（学习态自研，**不引入 Resilience4j**——重依赖能晚则晚，生产态升级见 §6），`CircuitBreakerFactory` 按 serverName 一服一闸，保证"单 Server 故障不拖垮全部"（验收目标 4）；② 此刻引入是因为安全层已把"不该来的流量"挡住，剩下的是"该来的流量遇上故障域"——容错是最后才叠的执行保障，顺序不能反；③ `ResilientToolRouter` 整类接替 02 篇 `ToolRouter`，成为唯一调用路径，并新增**双身份分派**：自建工具（serverName = `SERVER_NAME`）进程内直调 `ToolCallback.call(...)`（本地执行无网络跳数、不熔断），下游工具走"熔断闸门 → 池路由 → 失败降级"，任何失败都返回 `degraded: true` 而非 5xx。⚠ 注意容器里现在有**两个** `ToolCallbackProvider` Bean（client starter 自动装配的下游聚合 Provider + 本网关的 `businessToolProvider`），注入自建 Provider 必须 `@Qualifier` 指名——这就是双身份在同一容器内的分界。
+**为什么**：02 篇痛点 2——下游 Server 慢/挂时调用直接失败（或长时间挂起拖住虚拟线程），没有任何"快速失败"机制。三问：① `CircuitBreaker` 是进程内三态熔断器（学习态自研，**不引入 Resilience4j**——重依赖能晚则晚，生产态升级见 §6），`CircuitBreakerFactory` 按 serverName 一服一闸，保证"单 Server 故障不拖垮全部"（验收目标 4）；② 此刻引入是因为安全层已把"不该来的流量"挡住，剩下的是"该来的流量遇上故障域"——容错是最后才叠的执行保障，顺序不能反；③ `ResilientToolRouter` 整类接替 02 篇 `ToolRouter`，成为唯一调用路径，并新增**双身份分派**：自建工具（serverName = `SERVER_NAME`）进程内直调 `ToolCallback.call(...)`（本地执行无网络跳数、不熔断），下游工具走"熔断闸门 → 池路由 → 失败降级"，任何失败都返回 `degraded: true` 而非 5xx。⚠ 注意容器里现在有**两个** `ToolCallbackProvider` Bean（client starter 自动装配的下游聚合 Provider + 本网关的 `businessToolProvider`），注入自建 Provider 必须 `@Qualifier` 指名——这就是双身份在同一容器内的分界。另有两处与 02 篇的对齐裁决：① **02 篇 `ToolRouter` 本步删除**——`ResilientToolRouter` 是 `/demo03/tools/call` 的唯一执行路径，失去消费方的类不留（死代码纪律）；② **Observation 埋点不进学习态**——02 篇 ADR 03-07a 已裁定 Observation 属生产态蓝图（无 span 后端时无处可去），学习态记账 = 指标 + 审计双口径。
 
 熔断器的三态迁移（节点是状态 → 状态机图）：
 
@@ -1137,10 +1253,10 @@ stateDiagram-v2
     HALF_OPEN --> OPEN : 探测失败（重置冷却）
 ```
 
-`demo/demo03/service/resilience/CircuitBreaker.java`（**本步新增**）：
+`demo/demo03/resilience/CircuitBreaker.java`（**本步新增**）：
 
 ```java
-package demo.demo03.service.resilience;
+package demo.demo03.resilience;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -1210,10 +1326,10 @@ public class CircuitBreaker {
 }
 ```
 
-`demo/demo03/service/resilience/CircuitBreakerFactory.java`（**本步新增**——一服一闸）：
+`demo/demo03/resilience/CircuitBreakerFactory.java`（**本步新增**——一服一闸）：
 
 ```java
-package demo.demo03.service.resilience;
+package demo.demo03.resilience;
 
 import org.springframework.stereotype.Component;
 
@@ -1235,80 +1351,77 @@ public class CircuitBreakerFactory {
 }
 ```
 
-`demo/demo03/service/router/ResilientToolRouter.java`（**本步新增**——双身份分派 + 熔断降级）：
+`demo/demo03/router/ResilientToolRouter.java`（**新建绿地类**——双身份分派 + 熔断降级；02 篇 `ToolRouter` 本步删除。绿地类免 ★，但与 02 篇上游类的签名对齐逐条核对过：`ToolCallResult` 四参工厂、`GatewayMetrics` 的 long 耗时、`AuditService` 六参 record——原稿这三处签名错位已在本版修正）：
 
 ```java
-package demo.demo03.service.router;
+package demo.demo03.router;
 
 import demo.demo03.config.McpServerConfig;
 import demo.demo03.model.ToolCallRequest;
 import demo.demo03.model.ToolCallResult;
 import demo.demo03.model.ToolInfo;
-import demo.demo03.service.pool.McpClientPool;
-import demo.demo03.service.pool.McpConnection;
-import demo.demo03.service.registry.ToolDiscoveryService;
-import demo.demo03.service.resilience.CircuitBreaker;
-import demo.demo03.service.resilience.CircuitBreakerFactory;
+import demo.demo03.pool.McpClientPool;
+import demo.demo03.pool.McpConnection;
+import demo.demo03.resilience.CircuitBreaker;
+import demo.demo03.resilience.CircuitBreakerFactory;
+import demo.demo03.service.ToolDiscoveryService;
 
-import io.micrometer.observation.Observation;
-import io.micrometer.observation.ObservationRegistry;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;   // MCP SDK 嵌套类型（教程 23-SpringAI2-API基准/01-MCP真实API与坐标）
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema.Content;
+import io.modelcontextprotocol.spec.McpSchema.TextContent;
+
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
+
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 /**
  * 容错路由（接替 02 篇 ToolRouter，成为 /demo03/tools/call 的唯一执行路径）。
  * 双身份分派：自建工具进程内直调（无网络跳数、不熔断）；下游工具走熔断闸门，失败降级不抛 5xx。
- * 观测口径与 02 篇一致：Observation 名仍为 mcp.tool.call。
+ * 本方法阻塞（下游分支 callTool 同步等 JSON-RPC）——Controller 负责 subscribeOn 挪出 EventLoop。
  */
 @Component
 public class ResilientToolRouter {
 
-    /** 降级兜底结果（record 由框架序列化，禁手写 JSON）。 */
+    /** 降级兜底载荷（record 由 ObjectMapper 序列化进 content——禁手写 JSON）。 */
     public record DegradedResult(boolean degraded, String tool, String message, String fallbackAt) {}
 
     private final ToolDiscoveryService discovery;
     private final McpClientPool pool;
     private final CircuitBreakerFactory breakers;
-    private final ObservationRegistry observations;
     // ⚠ 容器里有两个 ToolCallbackProvider Bean（client 聚合 provider + 自建 businessToolProvider），
     //   必须 @Qualifier 指名——双身份在同一容器内的分界
     private final ToolCallbackProvider businessProvider;
     private final ObjectMapper objectMapper;
 
     public ResilientToolRouter(ToolDiscoveryService discovery, McpClientPool pool,
-                               CircuitBreakerFactory breakers, ObservationRegistry observations,
+                               CircuitBreakerFactory breakers,
                                @Qualifier("businessToolProvider") ToolCallbackProvider businessProvider,
                                ObjectMapper objectMapper) {
         this.discovery = discovery;
         this.pool = pool;
         this.breakers = breakers;
-        this.observations = observations;
         this.businessProvider = businessProvider;
         this.objectMapper = objectMapper;
     }
 
-    /** agentId 来自认证——02 篇 router 里 anonymous 占位由本参数兑现。 */
-    public ToolCallResult call(ToolCallRequest request, String agentId) {
-        return Observation.createNotStarted("mcp.tool.call", observations)
-                .lowCardinalityKeyValue("tool", request.toolName())
-                .observe(() -> doCall(request));
-    }
-
-    private ToolCallResult doCall(ToolCallRequest request) {
+    /** 执行工具调用（阻塞方法——调用方负责 subscribeOn 挪出 EventLoop）。 */
+    public ToolCallResult call(ToolCallRequest request) {
         long start = System.currentTimeMillis();
         ToolInfo tool = discovery.find(request.toolName());
         if (tool == null) {
             return ToolCallResult.failure(
-                    request.toolName(), "Tool not found: " + request.toolName(), 0);
+                    request.toolName(), "Tool not found: " + request.toolName(),
+                    "GET /demo03/tools 查看工具清单", start);
         }
-        // 双身份分派一：自建工具 → 进程内直调（不进熔断统计，无网络故障域）
+        // 双身份分派一：自建工具 → 进程内直调（无网络故障域，不进熔断统计）
         if (McpServerConfig.SERVER_NAME.equals(tool.serverName())) {
             return callLocal(tool, request, start);
         }
@@ -1319,35 +1432,57 @@ public class ResilientToolRouter {
         }
         try {
             McpConnection conn = pool.get(tool.serverName());
-            Object result = conn.getClient().callTool(
+            CallToolResult rpc = conn.getClient().callTool(
                     new CallToolRequest(tool.name(), safeArguments(request)));
-            breaker.record(true);
-            return ToolCallResult.success(
-                    tool.globalId(), result, System.currentTimeMillis() - start);
+            boolean ok = !Boolean.TRUE.equals(rpc.isError());
+            breaker.record(ok);
+            String text = extractText(rpc.content());
+            // isError=true 是工具级失败（02 篇同款语义归 result），失败也回 200 由 body 表达
+            return ok
+                    ? ToolCallResult.success(tool.globalId(), text, start)
+                    : ToolCallResult.failure(tool.globalId(), "tool isError=true, preview: " + text,
+                            "对照 /demo03/tools 里该工具的 inputSchema 检查入参", start);
         } catch (Exception e) {
             breaker.record(false);
             return degraded(tool, "调用失败已降级：" + e.getMessage(), start);
         }
     }
 
-    /** 自建工具本地执行：按名找到 @Tool 方法对应的 ToolCallback 直接调用。 */
+    /** 自建工具本地执行：按名找到 @Tool 方法对应的 ToolCallback 直接调用（进程内，零网络跳数）。 */
     private ToolCallResult callLocal(ToolInfo tool, ToolCallRequest request, long start) {
         String argsJson = objectMapper.writeValueAsString(safeArguments(request));
         for (ToolCallback cb : businessProvider.getToolCallbacks()) {
             if (cb.getToolDefinition().name().equals(tool.name())) {
                 return ToolCallResult.success(
-                        tool.globalId(), cb.call(argsJson), System.currentTimeMillis() - start);
+                        tool.globalId(), cb.call(argsJson), start);
             }
         }
         return ToolCallResult.failure(
-                tool.globalId(), "本地工具表未找到：" + tool.name(), System.currentTimeMillis() - start);
+                tool.globalId(), "本地工具表未找到：" + tool.name(),
+                "核对 McpServerConfig 的 toolObjects 装配", start);
     }
 
-    /** 降级兜底：success=false + DegradedResult 实体，HTTP 仍 200（失败不是网关的错误）。 */
+    /** 降级兜底：success=false + DegradedResult 序列化进 content，HTTP 仍 200（失败不是网关的错误）。 */
     private ToolCallResult degraded(ToolInfo tool, String message, long start) {
-        return new ToolCallResult(tool.globalId(), false,
-                new DegradedResult(true, tool.globalId(), message, Instant.now().toString()),
-                "DEGRADED", System.currentTimeMillis() - start);
+        String json = objectMapper.writeValueAsString(
+                new DegradedResult(true, tool.globalId(), message, Instant.now().toString()));
+        return new ToolCallResult(tool.globalId(), false, json,
+                "DEGRADED: " + message, "稍后重试；持续降级时检查该 Server 健康状态",
+                System.currentTimeMillis() - start);
+    }
+
+    /** Content 是接口（多态 SDK 对象不整体序列化）——只提取 TextContent 文本（与 02 篇同款）。 */
+    private String extractText(List<Content> contents) {
+        if (contents == null) {
+            return "";
+        }
+        var sb = new StringBuilder();
+        for (Content c : contents) {
+            if (c instanceof TextContent t) {
+                sb.append(t.text()).append("\n");
+            }
+        }
+        return sb.toString().trim();
     }
 
     /** arguments 可能为 null，兜底为空 Map 避免 NPE。 */
@@ -1362,16 +1497,16 @@ public class ResilientToolRouter {
 ```java
 package demo.demo03.controller;
 
+import demo.demo03.auth.AgentAuthenticator;
+import demo.demo03.auth.AgentIdentity;
+import demo.demo03.auth.SecurityValidator;
 import demo.demo03.config.GatewayMetrics;
 import demo.demo03.model.ToolCallRequest;
 import demo.demo03.model.ToolCallResult;
 import demo.demo03.model.ToolInfo;
-import demo.demo03.service.audit.AuditService;
-import demo.demo03.service.auth.AgentAuthService;
-import demo.demo03.service.auth.AgentIdentity;
-import demo.demo03.service.auth.SecurityValidator;
-import demo.demo03.service.registry.ToolDiscoveryService;
-import demo.demo03.service.router.ResilientToolRouter;
+import demo.demo03.router.ResilientToolRouter;
+import demo.demo03.service.AuditService;
+import demo.demo03.service.ToolDiscoveryService;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -1381,10 +1516,13 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Duration;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * 认证版调用端点（终态）：认证 → 校验 → 容错执行，审计与指标在身份已知处记录。
+ * 签名与 02 篇上游类逐一对齐：AuditService.record 六参、GatewayMetrics.recordToolCall
+ * 的耗时是 long 毫秒、ToolCallResult 四参工厂——重印上游类逐行比对（铁律七）。
  */
 @RestController
 @RequestMapping("/demo03/tools")
@@ -1392,13 +1530,13 @@ public class SecureToolGatewayController {
 
     private final ResilientToolRouter router;    // 本步新增：由 ToolRouter 换为容错版
     private final ToolDiscoveryService discovery;
-    private final AgentAuthService auth;
+    private final AgentAuthenticator auth;
     private final SecurityValidator validator;
     private final AuditService audit;            // 本步新增：审计埋点（成功/失败/被拒都记）
     private final GatewayMetrics metrics;        // 本步新增：02 篇指标口径延续
 
     public SecureToolGatewayController(ResilientToolRouter router, ToolDiscoveryService discovery,
-                                       AgentAuthService auth, SecurityValidator validator,
+                                       AgentAuthenticator auth, SecurityValidator validator,
                                        AuditService audit, GatewayMetrics metrics) {
         this.router = router;
         this.discovery = discovery;
@@ -1409,44 +1547,52 @@ public class SecureToolGatewayController {
     }
 
     @PostMapping("/call")
-    public ResponseEntity<ToolCallResult> call(
+    public Mono<ResponseEntity<ToolCallResult>> call(
             @RequestHeader(value = "X-API-Key", required = false) String apiKey,
             @RequestBody ToolCallRequest request) {
         long start = System.currentTimeMillis();
-        // 第一道·认证
+        // 第一道·认证（非阻塞，同步骤 4/5）
         if (apiKey == null || apiKey.isBlank()) {
-            return unauthorized(request.toolName(), "缺少 X-API-Key 请求头");
+            return Mono.just(unauthorized(request.toolName(),
+                    "缺少 X-API-Key 请求头", "请求需携带 X-API-Key 头（学习态预置 Key 见 AgentAuthenticator）"));
         }
         AgentIdentity agent;
         try {
             agent = auth.authenticate(apiKey);
         } catch (SecurityException e) {
-            return unauthorized(request.toolName(), e.getMessage());
+            return Mono.just(unauthorized(request.toolName(), e.getMessage(),
+                    "核对 Agent 预置 Key，或联系管理员登记新 Agent"));
         }
         ToolInfo tool = discovery.find(request.toolName());
         if (tool == null) {
-            return ResponseEntity.ok(ToolCallResult.failure(
-                    request.toolName(), "Tool not found: " + request.toolName(), 0));
+            return Mono.just(ResponseEntity.ok(ToolCallResult.failure(
+                    request.toolName(), "Tool not found: " + request.toolName(),
+                    "GET /demo03/tools 查看工具清单", 0)));
         }
-        // 第二道·校验（白名单 + 注入 + 阈值），被拒也审计
+        // 第二道·校验，被拒也审计（拒绝原因作为结果预览入审计行）
         try {
             validator.validate(agent, request, tool);
         } catch (SecurityException e) {
             audit.record(agent.agentId(), tool.globalId(), request.arguments(),
-                    null, false, 0, e.getMessage());
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
-                    ToolCallResult.failure(tool.globalId(), e.getMessage(), 0));
+                    e.getMessage(), false, 0);
+            return Mono.just(ResponseEntity.status(HttpStatus.FORBIDDEN).body(
+                    ToolCallResult.failure(tool.globalId(), e.getMessage(),
+                            "按提示修正参数；白名单问题联系管理员", 0)));
         }
-        // 第三道·容错执行：任何失败都是 degraded 而非 5xx
-        ToolCallResult result = router.call(request, agent.agentId());
-        metrics.recordToolCall(tool.serverName(), tool.name(), result.success(),
-                Duration.ofMillis(System.currentTimeMillis() - start));
-        return ResponseEntity.ok(result);
+        // 第三道·容错执行：任何失败都是 degraded 而非 5xx；阻塞段挪出 EventLoop（01 篇纪律）
+        return Mono.fromCallable(() -> {
+                ToolCallResult result = router.call(request);
+                long cost = System.currentTimeMillis() - start;
+                metrics.recordToolCall(tool.serverName(), tool.name(), result.success(), cost);
+                audit.record(agent.agentId(), tool.globalId(), request.arguments(),
+                        result.content(), result.success(), cost);
+                return ResponseEntity.ok(result);
+            }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private ResponseEntity<ToolCallResult> unauthorized(String toolName, String message) {
+    private ResponseEntity<ToolCallResult> unauthorized(String toolName, String message, String fix) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
-                ToolCallResult.failure(toolName, message, 0));
+                ToolCallResult.failure(toolName, message, fix, 0));
     }
 }
 ```
@@ -1512,10 +1658,10 @@ flowchart TB
     EXECUTE --> AUDIT["审计记录"]
 ```
 
-`demo/demo03/service/strategy/ToolSupplyStrategy.java`（**本步新增**——多实现策略接口）：
+`demo/demo03/strategy/ToolSupplyStrategy.java`（**本步新增**——多实现策略接口）：
 
 ```java
-package demo.demo03.service.strategy;
+package demo.demo03.strategy;
 
 import demo.demo03.model.ToolInfo;
 
@@ -1532,10 +1678,10 @@ public interface ToolSupplyStrategy {
 }
 ```
 
-`demo/demo03/service/strategy/CallContext.java`（**本步新增**）：
+`demo/demo03/strategy/CallContext.java`（**本步新增**）：
 
 ```java
-package demo.demo03.service.strategy;
+package demo.demo03.strategy;
 
 import java.util.Map;
 
@@ -1555,10 +1701,10 @@ public record CallContext(
 }
 ```
 
-`demo/demo03/service/strategy/CostFirstStrategy.java`（**本步新增**）：
+`demo/demo03/strategy/CostFirstStrategy.java`（**本步新增**）：
 
 ```java
-package demo.demo03.service.strategy;
+package demo.demo03.strategy;
 
 import demo.demo03.model.ToolInfo;
 
@@ -1590,10 +1736,10 @@ public class CostFirstStrategy implements ToolSupplyStrategy {
 }
 ```
 
-`demo/demo03/service/strategy/StrategySelector.java`（**本步新增**——注入 `List<ToolSupplyStrategy>` 自动收集全部实现）：
+`demo/demo03/strategy/StrategySelector.java`（**本步新增**——注入 `List<ToolSupplyStrategy>` 自动收集全部实现）：
 
 ```java
-package demo.demo03.service.strategy;
+package demo.demo03.strategy;
 
 import demo.demo03.model.ToolInfo;
 
@@ -1629,8 +1775,8 @@ public class StrategySelector {
 package demo.demo03.controller;
 
 import demo.demo03.model.ToolInfo;
-import demo.demo03.service.strategy.CallContext;
-import demo.demo03.service.strategy.StrategySelector;
+import demo.demo03.strategy.CallContext;
+import demo.demo03.strategy.StrategySelector;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -1700,10 +1846,10 @@ curl -s -G "http://localhost:8081/demo03/strategy/model" \
 
 **为什么**：验证策略框架的扩展性——新增一种策略应该**只加一个实现类**，选择器与端点零改动（`StrategySelector` 注入 `List<ToolSupplyStrategy>` 自动收集新 Bean）。`QualityFirstStrategy`：审批类始终用最强模型（多步推理优先），中文场景用 Qwen，默认 Claude Sonnet。
 
-`demo/demo03/service/strategy/QualityFirstStrategy.java`（**本步新增**——仅此一个类）：
+`demo/demo03/strategy/QualityFirstStrategy.java`（**本步新增**——仅此一个类）：
 
 ```java
-package demo.demo03.service.strategy;
+package demo.demo03.strategy;
 
 import demo.demo03.model.ToolInfo;
 
@@ -1771,7 +1917,7 @@ curl -s -G "http://localhost:8081/demo03/strategy/model" \
 sequenceDiagram
     participant Agent as AI Agent
     participant Ctrl as SecureToolGatewayController
-    participant Auth as AgentAuthService
+    participant Auth as AgentAuthenticator
     participant Sec as SecurityValidator
     participant Router as ResilientToolRouter
     participant CB as CircuitBreaker
@@ -1788,13 +1934,13 @@ sequenceDiagram
     Note over Sec: 1. 白名单：submitApproval 已授权<br/>2. 注入检测：通过<br/>3. 金额检查：3000 ≤ 5000 通过
     Sec-->>Ctrl: 校验通过
 
-    Ctrl->>Router: call(request, agentId)
+    Ctrl->>Router: call(request)（boundedElastic 上执行）
     Router->>Router: serverName == SERVER_NAME → 本地直调分支
     Router->>Tool: cb.call(argsJson)（进程内，无网络跳数）
     Tool-->>Router: ApprovalResult 序列化文本
     Router-->>Ctrl: ToolCallResult{success: true}
 
-    Ctrl->>Audit: record(agentId, 工具, 参数, 结果, true, 耗时, null)
+    Ctrl->>Audit: record(agentId, 工具, 参数, 结果, true, 耗时)（六参，02 篇签名）
     Ctrl-->>Agent: 200 + ToolCallResult
 ```
 
@@ -1802,14 +1948,14 @@ sequenceDiagram
 
 - [ ] 图中 Auth → Sec → Router 顺序与 `SecureToolGatewayController.call` 的三段一致（先认证再校验再执行，被拒零下游调用）
 - [ ] 图中 STANDARD 金额检查（3000 ≤ 5000 通过）对应 `SecurityValidator.checkHighRiskTool` 的 tier 分支
-- [ ] 本地直调分支（`serverName == SERVER_NAME`）与 `ResilientToolRouter.doCall` 的双身份分派一致，审计发生在执行之后
+- [ ] 本地直调分支（`serverName == SERVER_NAME`）与 `ResilientToolRouter.call` 的双身份分派一致，审计发生在执行之后（身份已知处）
 
 ## 6. 生产态升级（学习态 → 生产对照）
 
 | 能力 | 学习态（本篇） | 生产态升级（需在 pom.xml 添加依赖时给出完整片段） |
 |------|---------------|--------------------------------------------------|
 | 熔断/重试 | 自研 `CircuitBreaker`（三态，无重试） | Resilience4j 2.2.0（`io.github.resilience4j:resilience4j-spring-boot3`）——`CircuitBreakerConfig` 精细参数（慢调用比例、半开探测数）+ `RetryConfig`（最多 3 次、500ms 间隔、只对瞬时故障重试）+ Micrometer 指标自动暴露；配置见 [教程 11-企业级架构主干/11-容错与弹性设计](../../教程/11-企业级架构主干/11-容错与弹性设计.md) |
-| Agent 认证 | 内存 Map 预置三个 Agent | 数据库/配置中心管理，落 00 篇 §5.3 的 `agent` 表（`agent_id`/`api_key`/`status`）；重启不丢、多实例一致 |
+| Agent 认证 | 内存 Map 预置三个 Agent | 数据库/配置中心管理，落 `agent` 表（`agent_id`/`api_key`/`status` 三字段，学习态内存 Map 的持久化投影）；重启不丢、多实例一致 |
 | 白名单通配 | 精确匹配 + 单 `*` | 前缀通配（`filesystem.*`），或落 `tool_permission` 表按 Server 授权 |
 | HITL 审批 | 未做 | `ToolCallingManager` 装饰器拦截高危工具转人工（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流](../../教程/11-企业级架构主干/09-Human-in-the-Loop与审批流.md)）；Advisor 是错误落点（教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §1） |
 | 多模型策略 | 只出"推荐模型"（查询端点） | 推荐值接入 ChatClient 的模型参数选择，真正按策略路由到不同供应商 |
@@ -1833,7 +1979,7 @@ sequenceDiagram
 
 ### ADR 03-09：认证与校验在 Controller 层收口，审计随身份上移，HITL 留给 `ToolCallingManager`
 
-- **决策**：API Key 认证 → `SecurityValidator` 三连检 → 容错执行的链路收在 `SecureToolGatewayController`；审计与指标埋点在身份已知处记录（02 篇 router 里 `agentId="anonymous"` 占位由 `router.call(request, agentId)` 兑现）；HITL 人工审批**不在本迭代实现**
+- **决策**：API Key 认证 → `SecurityValidator` 三连检 → 容错执行的链路收在 `SecureToolGatewayController`；审计与指标埋点在身份已知处记录（02 篇 router 里 `agentId="anonymous"` 占位由 Controller 层埋点兑现——审计参数携带真实 agentId）；HITL 人工审批**不在本迭代实现**
 - **备选方案**：A. 把审批放 Advisor（错误落点——教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §1 明确 Advisor 管 Prompt 上下文）；B. 审计留在 router（agentId 是认证产物，router 不该知道认证细节）
 - **取舍理由**：工具意图已定、执行未发生时的拦截点是 `ToolCallingManager` 装饰器（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流](../../教程/11-企业级架构主干/09-Human-in-the-Loop与审批流.md)），项目 06 落地；本迭代先做调用前校验与事后审计，被拒调用也 100% 落审计
 
@@ -1854,7 +2000,7 @@ sequenceDiagram
 | 3 | 重启网关重跑步骤 3 四工具清单 + 步骤 4 探针 ① | 四工具仍在、401 仍生效（Provider Bean 与认证均随启动稳定重建；内存 Agent 表重新预置） |
 | 4 | 双策略对同一工具各选一次模型 | cost-first 与 quality-first 输出符合各自分支（步骤 7/8 断言） |
 
-失败排查：①端到端断在中间某环 → 按环节回查对应步骤排查项；②重启后 401 变 500 → `AgentAuthService` 未被扫描（包是否在 `demo.demo03` 下）。
+失败排查：①端到端断在中间某环 → 按环节回查对应步骤排查项；②重启后 401 变 500 → `AgentAuthenticator` 未被扫描（包是否在 `demo.demo03` 下）。
 
 ### 8.2 验收与已知痛点
 
@@ -1869,7 +2015,7 @@ sequenceDiagram
 | 策略选择 | cost-first 与 quality-first 对同一工具各选一次，输出符合分支（步骤 7/8） | ✅ |
 
 **已知痛点（供后续决策）**：
-1. `AgentAuthService` 用内存 Map——重启即失，多实例不一致；生产换数据库/配置中心（§6）
+1. `AgentAuthenticator` 用内存 Map——重启即失，多实例不一致；生产换数据库/配置中心（§6）
 2. 白名单通配是简化版——不支持 `filesystem.*` 前缀匹配，生产需前缀匹配逻辑或 `tool_permission` 表
 3. 无 HITL——高危操作（大额审批）缺人工确认环节，落点在 `ToolCallingManager` 装饰器
 4. 多模型策略只出"推荐模型"，尚未真正路由到对应 LLM——需与 ChatClient 模型选择打通（§6）
