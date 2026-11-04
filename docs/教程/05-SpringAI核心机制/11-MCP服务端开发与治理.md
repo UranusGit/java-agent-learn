@@ -769,6 +769,9 @@ curl -s -X POST http://localhost:8081/mcp \
 
 **容量思考的三个抓手**（不给万能公式，给算法）：① **连接数**——SSE/Streamable 的会话是长连接，ASYNC 形态下连接只是挂着的读事件，天花板 ≈ EventLoop 数 × 数千；WebMvc 形态下 ≈ 线程池大小——多实例扩容先算这个；② **并发工具执行**——真正吃资源的是 tools/call 的业务段，ASYNC 下阻塞段要显式切 `boundedElastic`（[教程 03-WebFlux与响应式编程/06-线程模型与调度器]），容量按 boundedElastic 的并行度与队列算；③ **下游才是瓶颈**——MCP Server 本身是薄协议层，压测对象必须是"Server + 被调用的下游 Service"整体，单压协议层得到的是虚假容量。
 
+**部署定了之后，把镜头转向对接方**。客户端怎么接这个服务端——装配期握手的失败语义（`initialized` 开关：默认 eager 握手，服务端不在线则客户端启动直接失败；`false` 转为"启动成功、首调补握手"，服务端恢复后调用或手动 `initialize()` 即自愈）、模型可见面的工具白名单（`McpToolFilter`——过滤发生在 Provider 层，协议清单不受影响）、工具动态变更的事件链（`tools/list_changed` → `McpToolsChangedEvent` → 回调清单自动刷新）、多服务端工具名冲突消解（实测是重名才加 `alt_<N>_<名>` 的冲突消解，**不是**连接名命名空间）——四个问题的实证答案全在 [教程 05-SpringAI核心机制/10-MCP协议 §3.7]。其中与本文部署决策直接联动的一条：**生产客户端建议 `initialized: false`**——这正好把"服务端滚动发布、短暂不在线"从客户端启动失败降级为可重试的调用失败，两侧协同才构成完整的高可用故事。
+
+
 
 
 ## 4. 治理四件套
@@ -1032,13 +1035,13 @@ graph LR
 
 本文把 [教程 05-SpringAI核心机制/10-MCP协议] 的服务端侧补成全景，核心结论按"实证—开发—传输—治理—网关"五层收拢：
 
-1. **实证基线**：服务端 starter 本地真实存在（`spring-ai-starter-mcp-server` 走 STDIO、`spring-ai-starter-mcp-server-webflux` 走 HTTP 且自带 `@McpTool` 注解支持）；本地**无** `server-webmvc` 构件；`@McpTool/@McpToolParam` 属性、`McpSyncServer` 方法面、全部服务端配置键均经 javap/元数据实证；mcp-core 2.0.0 无内建观测埋点。
+1. **实证基线**：服务端 starter 本地真实存在（`spring-ai-starter-mcp-server` 走 STDIO、`spring-ai-starter-mcp-server-webflux` 走 HTTP 且自带 `@McpTool` 注解支持）；Servlet 栈另有 `server-webmvc` starter（2026-11-04 双实证真实存在，选型对照见 §3.5）；`@McpTool/@McpToolParam` 属性、`McpSyncServer` 方法面、全部服务端配置键均经 javap/元数据实证；mcp-core 2.0.0 无内建观测埋点。
 2. **开发三条路 + 裸 SDK**：`@Tool` + `ToolCallbackProvider`（自动聚合，一套实现进程内+协议双消费，SDK 层防工具回环）；`@McpTool` 注解（协议面专用，天然与进程内工具池隔离）；编程式 Specification Bean 与 `addTool/removeTool/notifyToolsListChanged` 动态治理；第四条裸 SDK 命令式构建（`McpServer.sync(transport)` 一路 `build()`，stdio/嵌入式/单测场景）。三原语之外另有第四能力 Completions（补全建议，只能建时注册）与两个服务端反向入口（Exchange 的 `createMessage`/`createElicitation`——客户端不配处理器即拒）。
 3. **传输选型**：本地进程 STDIO、远程生产 Streamable HTTP（单 `/mcp` 端点）、SSE 兼容存量、STATELESS 无状态水平扩容；WebFlux 栈铁律 `type: ASYNC`。验证闭环内建——本地验证三招（stdio 管道 / curl 三连 / 负路径速查）不起 LLM 也能验通；部署三问按形态对号：会话形态走 `Mcp-Session-Id` 亲和、STATELESS 走轮询，保活与 LB idle timeout 三方协同，WebMvc(Servlet)+SYNC 与 WebFlux+ASYNC 按工具的天然 IO 形态选栈。
 4. **治理四件套**：命名空间与三层版本化；准入（命名/Schema/安全三级卡口 + 注册清单）；鉴权（transport 层 WebFilter + Bearer + Reactor Context，规范依据 OAuth 2.1）；观测（无内建埋点 → WebFilter 链自建 span/指标，内容级审计分离落库）。
 5. **网关化**：聚合/裁剪/审计/限流的统一接入面，裁剪前移到清单层收缩攻击面；工程演进全量落地在 [项目 03-MCP工具网关/00-需求分析与架构设计.md]。
 
-下一步学习建议：动手按 §2 跑通一个 ASYNC + streamable 的最小 Server，再读 [项目 03-MCP工具网关/01-最小Demo搭建.md] 对照工程化差距；想深入鉴权体系读 [教程 12-Agent安全深度/05-Agent机器身份与OAuth]，想深入观测对齐读 [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]。
+下一步学习建议：动手按 §2 跑通一个 ASYNC + streamable 的最小 Server，再读 [项目 03-MCP工具网关/01-最小Demo搭建.md] 对照工程化差距；想深入鉴权体系读 [教程 12-Agent安全深度/05-Agent机器身份与OAuth]，想深入观测对齐读 [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]；客户端侧的对接全景（装配/生命周期/白名单/变更事件/自愈）读 [教程 05-SpringAI核心机制/10-MCP协议 §3.7]，与本文合起来构成 MCP 的完整闭环（10 篇 §10 有全链路闭环地图）。
 
 ### 合上书自测
 

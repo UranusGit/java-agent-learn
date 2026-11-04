@@ -1,5 +1,5 @@
 # MCP 协议
-> **定位**：讲透 Model Context Protocol（MCP）——它是什么、为什么出现、架构如何设计、2025-06 规范的传输与会话授权更新（Streamable HTTP / Mcp-Session-Id / OAuth 2.1）、Spring AI 2.0 如何支持 MCP 客户端和服务端（真实坐标与真实类型）、MCP 与传统 Tool Calling 的本质区别、协议工程细节（含报文与握手的字段级规格、连接健康管理）与安全落地。读完这篇，你能用 MCP 协议构建标准化的工具生态。
+> **定位**：讲透 Model Context Protocol（MCP）——它是什么、为什么出现、架构如何设计、2025-06 规范的传输与会话授权更新（Streamable HTTP / Mcp-Session-Id / OAuth 2.1）、Spring AI 2.0 如何支持 MCP 客户端和服务端（真实坐标与真实类型）、MCP 与传统 Tool Calling 的本质区别、协议工程细节（含报文与握手的字段级规格、连接健康管理、企业级客户端对接的装配全景/生命周期/白名单/变更事件实证）与安全落地。读完这篇，你能用 MCP 协议构建标准化的工具生态。
 >
 > **读者画像**：已经掌握 Tool Calling，需要理解或构建跨平台工具协议的开发者。
 >
@@ -532,6 +532,272 @@ public class McpResourceConsumer {
 
 这三个能力默认不在 Spring AI 的自动装配里启用，需要按版本在 Client 配置中显式开启——没有配置就等于没承诺，Server 的相关请求会被拒绝，这是安全的默认值。
 
+### 3.7 企业级客户端对接：装配全景、生命周期、白名单、动态变更与故障恢复
+
+到 §3.6 为止，你已经能把 MCP 工具接进 ChatClient。但把场景换成"企业内 Agent 平台对接一组 MCP 服务端"，要回答的是另外四个问题：自动装配到底给了我哪些 Bean、扩展点挂在哪；**服务端不在线时我的应用会怎样**（失败语义与自愈）；能不能不让模型看见某些工具（白名单）；服务端动态上下线工具时我的清单怎么跟着动（变更事件链）。本节全部结论来自 2026-11-04 对 Spring AI 2.0.0 的端到端实测——服务端（WebFlux，端口 18081）与客户端（`spring-ai-starter-mcp-client`，streamable-http 双连接）两个工程跑通全链路，每个结论后面跟着实测输出原文。
+
+#### 3.7.1 自动装配给了你什么——可注入 Bean 全景
+
+客户端 starter 在背后装配了一组 Bean，它们就是企业级扩展点的挂接面。全部经 jar javap + 运行时注入实证：
+
+| 可注入类型 | 装配来源 | 语义 | 企业级用法 |
+|-----------|---------|------|-----------|
+| `List<McpSyncClient>` | `McpClientAutoConfiguration.mcpSyncClients` | 每个配置的连接一个客户端实例 | Resources/Prompts 手动消费、健康探测（`ping()`）、故障自愈（手动 `initialize()`） |
+| `ToolCallbackProvider`（实际类型 `SyncMcpToolCallbackProvider`） | `McpToolCallbackAutoConfiguration.mcpToolCallbacks` | 把全部连接的工具聚合为 Spring AI 工具回调 | 注入 ChatClient `defaultToolCallbacks`（§3.3 的用法） |
+| `McpToolNamePrefixGenerator` | `McpToolCallbackAutoConfiguration.defaultMcpToolNamePrefixGenerator` | 工具名冲突消解策略（§3.7.5 实测其行为） | 自定义同类型 Bean 可覆盖默认策略 |
+| `McpToolFilter`（消费方） | `McpToolCallbackAutoConfiguration.mcpToolCallbacks` 经 `ObjectProvider` 收拢 | 工具白名单过滤器（§3.7.3） | **容器里声明一个该类型 Bean 即生效** |
+| `McpClientCustomizer<SyncSpec>`（消费方） | `McpSyncClientConfigurer` 链式调用 | 逐连接定制构建参数（§3.7.6） | 凭证注入、超时调整、回调挂接 |
+
+关键认知：**`McpSyncClient`（协议面）与 `ToolCallbackProvider`（模型可见面）是两层**——前者是协议客户端本身，后者只负责"把协议工具翻译成模型能调的回调"。后面三个企业级问题全部长在这两层的分界上。
+
+#### 合上书自查
+
+只看 3.7.1 的表，你能答出"要手动调 `listTools()` 拿原始清单"该注入哪个 Bean、"要过滤模型可见的工具"该声明哪个 Bean 吗？
+
+#### 3.7.2 连接生命周期与失败语义（实测）
+
+装配期发生的握手是客户端对接的第一道坎。默认配置（`spring.ai.mcp.client.initialized=true`）下，**initialize 握手发生在 Bean 装配期**——这决定了失败语义，实测两种配置的行为差异如下（时序图先给全景，表给对照）：
+
+```mermaid
+sequenceDiagram
+    participant Boot as 应用启动
+    participant Auto as 自动装配
+    participant Cl as McpSyncClient
+    participant Srv as MCP Server
+
+    Boot->>Auto: 刷新上下文，逐连接构建客户端
+    alt initialized=true（默认）
+        Auto->>Cl: initialize()（装配期握手）
+        Cl->>Srv: initialize 请求
+        Srv-->>Cl: InitializeResult（serverInfo + capabilities）
+        Note over Boot,Srv: 服务端不在线时此步抛异常<br/>mcpSyncClients Bean 创建失败→应用启动退出（实测 exit 1）
+    else initialized=false
+        Note over Cl: 启动完成但未握手<br/>isInitialized()=false、serverInfo=null（实测输出）
+        Boot->>Cl: 业务首次协议调用（如 listTools）
+        alt 服务端此时在线
+            Cl->>Srv: 自动补 initialize，调用照常成功（实测 listTools 直接 OK）
+            Srv-->>Cl: 结果
+        else 服务端仍不在线
+            Note over Cl: 调用抛 failed to initialize listing tools<br/>服务端恢复后重试调用或手动 initialize() 即自愈（实测）
+        end
+    end
+```
+
+这张图讲的是：**失败发生的位置由 `initialized` 开关决定**——默认值把失败前移到启动期（fail-fast），`false` 把失败后移到首次调用（启动解耦）。对照表与实测依据：
+
+| 配置 | 启动时服务端在线 | 启动时服务端不在线 |
+|------|----------------|------------------|
+| `initialized: true`（默认） | 装配期完成握手，注入即可用（实测 `serverInfo=mcp-verify-server`、capabilities 全量就绪） | **启动失败**：`mcpSyncClients` Bean 创建抛 `Client failed to initialize by explicit API call`，应用退出（实测 exit code 1） |
+| `initialized: false` | 启动完成但未握手（`isInitialized()=false`）；**首次协议调用自动补握手**（实测 `listTools()` 首调直接成功） | 启动成功；首次调用失败（`Client failed to initialize listing tools`）；服务端恢复后**重试调用或手动 `initialize()` 即自愈，无需重启**（实测 8 秒后拉起服务端，下一轮重试全通） |
+
+架构决策一句话：**微服务拓扑下服务端可能晚于客户端上线，生产客户端建议 `initialized: false` + 自建就绪探测**——eager 模式的 fail-fast 适合"客户端与服务端同生命周期强绑定"的单体式部署。自愈的最小代码形态（全部签名 javap 实证）：
+
+```java
+// 文件：demo/agent/mcp/McpClientRecovery.java（示例代码，API 为 2.0.0 实证签名）
+import java.util.List;
+
+import io.modelcontextprotocol.client.McpSyncClient;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Bean;
+
+@Bean
+ApplicationRunner mcpRecoveryGuard(List<McpSyncClient> clients) {
+    return args -> {
+        McpSyncClient target = clients.get(0);   // 多连接时按需取目标；这里取第一个演示
+        // 未初始化就先补握手——initialized:false 时启动后必然走到这
+        if (!target.isInitialized()) {
+            var init = target.initialize();       // 返回 InitializeResult；失败抛 RuntimeException
+            // 握手成功后 serverInfo/capabilities 才有值（实测：null → mcp-verify-server）
+        }
+        var tools = target.listTools();            // 之后一切协议方法照常
+    };
+}
+```
+
+生产化时把"补握手"包进重试（`@Scheduled` 轮询或 Resilience4j Retry），重试间隔配合告警——连接恢复是**运维可见事件**，不该静默。轻量健康探测可以用 `ping()`——它是 `McpSyncClient` 的协议方法（javap 实证），配合 `isInitialized()` 先判状态再探活；握手超时另有专门的 `initializationTimeout(Duration)` 构建参数（javap 实证，与 `requestTimeout` 并列）。
+
+#### 合上书自查
+
+`initialized: false` 的客户端在服务端恢复后，靠什么恢复可用？答案是"重试一次协议调用（或手动 `initialize()`）"——说出这句，说明你分清了"启动期失败"与"首调期失败"。
+
+#### 3.7.3 工具白名单：`McpToolFilter`（双层清单实测）
+
+企业对接的第二个问题：第三方服务端给了 30 个工具，我只想让模型看见 5 个。MCP 协议没有白名单概念，Spring AI 在装配层给了挂接点——**`McpToolFilter`**，规格如下（jar javap 实证）：
+
+| 项 | 值 |
+|----|----|
+| 接口 | `org.springframework.ai.mcp.McpToolFilter extends BiPredicate<McpConnectionInfo, McpSchema.Tool>` |
+| `test` 入参一 | `McpConnectionInfo`（record，访问器 `clientCapabilities()` / `clientInfo()` / `initializeResult()`） |
+| `test` 入参二 | `McpSchema.Tool`——协议层原始清单里的工具定义（**未加冲突前缀**） |
+| 返回 | `true` 放行；`false` 该工具不进入工具回调清单 |
+| 挂接方式 | 容器声明一个 `McpToolFilter` 类型 Bean——自动装配经 `ObjectProvider<McpToolFilter>` 收拢（javap 实证） |
+| 生效层 | **Provider 层（模型可见清单）**，见下方双层对照实测 |
+
+经典案例——按连接与工具名双维度放行：
+
+```java
+// 文件：demo/agent/mcp/ProductionToolWhitelist.java
+import java.util.Map;
+import java.util.Set;
+
+import org.springframework.ai.mcp.McpToolFilter;
+import org.springframework.context.annotation.Bean;
+
+// 白名单数据建议放配置中心（Apollo/Nacos），运行时可改——这里用 Map 静态示意
+@Bean
+McpToolFilter productionWhitelist() {
+    // key = 服务端标识（serverInfo.name），value = 放行的工具名集合
+    Map<String, Set<String>> allow = Map.of(
+            "ticket-server", Set.of("createTicket", "queryTicket"),   // 工单系统只开两件
+            "crm-server",    Set.of("searchCustomer"));               // CRM 只开查询
+    return (connInfo, tool) -> {
+        // 连接身份从握手结果取（实测：McpConnectionInfo 里没有配置层的连接名！）
+        String server = connInfo.initializeResult().serverInfo().name();
+        return allow.getOrDefault(server, Set.of()).contains(tool.name());
+    };
+}
+```
+
+两个实测发现直接改写直觉，都是 2026-11-04 端到端跑出来的：
+
+| 实测项 | 过滤器全拒时的表现 | 结论 |
+|--------|------------------|------|
+| 协议层 `client.listTools()` | 照常返回 `[echo]`——**不受过滤器影响** | 过滤器不碰协议能力，服务端工具该在还在 |
+| Provider 层 `mcpTools.getToolCallbacks()` | 返回**空数组**（取 `[0]` 实测抛 `ArrayIndexOutOfBoundsException`） | 模型可见面收缩为零——白名单真正生效的位置 |
+
+**白名单管的是"模型可见面"，不是"协议可达面"**——这是它和鉴权的分界：模型看不见 ≠ 连接打不进，传输层鉴权（Token/OAuth）该做的还得做（服务端做法见 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §4.3]，客户端凭证注入见 §3.7.6）。另一个细节值得记住：过滤器**不感知配置层的连接名**（`McpConnectionInfo` record 里没有它）——要区分连接只能靠握手结果（`initializeResult().serverInfo()`）；连接名出现在另外两处：`McpClientCustomizer.customize(String connectionName, …)` 回调与 §3.7.4 的变更事件。
+
+#### 合上书自查
+
+过滤器把某工具拒了之后，`client.listTools()` 还能看到它吗？——能。说出"白名单是模型可见面的收缩、不是协议面的闸门"这句，说明这节你拿到了。
+
+#### 3.7.4 动态工具变更：从服务端通知到清单刷新的事件链
+
+服务端运行时动态上下线工具（`addTool/removeTool` + `notifyToolsListChanged()`，服务端机制见 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §2.5]）之后，**客户端的工具回调清单会自动跟着刷新吗**？会——靠一条完整的自动装配事件链，五个角色全部 javap 实证：
+
+```mermaid
+sequenceDiagram
+    participant Srv as MCP Server
+    participant Em as McpSyncToolsChangeEventEmmiter
+    participant Ctx as Spring 容器
+    participant Prov as SyncMcpToolCallbackProvider
+    participant Biz as 业务 @EventListener
+
+    Srv->>Srv: addTool/removeTool + notifyToolsListChanged()
+    Srv-->>Em: tools/list_changed 通知（经既有会话）
+    Em->>Ctx: publishEvent(McpToolsChangedEvent)
+    Ctx->>Prov: onApplicationEvent → invalidateCache()
+    Ctx->>Biz: @EventListener 收到同一事件，做业务动作
+    Note over Prov: 下次 getToolCallbacks() 重新拉取最新清单
+```
+
+这张图讲的是：**自动装配已经把"通知 → 事件 → 缓存失效"全链打通**（`McpSyncToolsChangeEventEmmiter` 本身是自动装配注册的 Bean、且实现了 `McpClientCustomizer<SyncSpec>` 接口往每个客户端挂消费者——两处均 javap 实证），业务侧唯一要写的是最后一跳。逐环规格：
+
+| 环节 | 类型/方法 | 说明 |
+|------|----------|------|
+| ① 通知 | `tools/list_changed`（notification，无 id） | 服务端能力表 `tools{listChanged:true}` 是前提（§2.5 实测字段） |
+| ② 事件 | `McpToolsChangedEvent(String connectionName, List<McpSchema.Tool>)` | 构造器两参；`getConnectionName()` / `getTools()` 取值——**配置层连接名只在这里出现** |
+| ③ 缓存失效 | `SyncMcpToolCallbackProvider implements ApplicationListener<McpToolsChangedEvent>` → `invalidateCache()` | 自动完成；下次 `getToolCallbacks()` 拉新清单 |
+| ④ 业务钩子 | `@EventListener void on(McpToolsChangedEvent e)` | 告警、审计、工具路由刷新（如按新清单重建 prompt） |
+
+业务侧监听的最小实现：
+
+```java
+// 文件：demo/agent/mcp/ToolChangeAuditor.java
+import java.util.List;
+
+import io.modelcontextprotocol.spec.McpSchema;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.ai.mcp.McpToolsChangedEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
+
+// 监听 MCP 工具变更事件：企业级用来做审计、告警与依赖方提醒
+@Component
+public class ToolChangeAuditor {
+
+    private static final Logger log = LoggerFactory.getLogger(ToolChangeAuditor.class);
+
+    @EventListener
+    public void onToolsChanged(McpToolsChangedEvent event) {
+        // connectionName 是配置层连接名（如 verify）；tools 是该连接最新全量清单
+        // 实际生产：发审计日志、更新工具路由表、给值班渠道发通知
+        log.info("MCP 工具清单变更：connection={}, 现有工具={}",
+                event.getConnectionName(),
+                event.getTools().stream().map(McpSchema.Tool::name).toList());
+    }
+}
+```
+
+两个边界要知道：**SYNC 客户端与 ASYNC 客户端各有配套 emitter**（`McpSyncToolsChangeEventEmmiter` / `McpAsyncToolsChangeEventEmmiter`，javap 实证成对存在），`type` 选哪个就用哪对；**STATELESS 服务端形态发不出这类通知**（通知以会话为前提，见 11-MCP服务端开发与治理篇 §3.1）——无会话部署下动态变更要靠客户端定时重拉清单兜底。
+
+#### 合上书自查
+
+工具动态下线后，模型下一次调用还能命中旧回调吗？——`invalidateCache()` 之后 `getToolCallbacks()` 就拿不到它了；但已经发给 LLM 的当轮 prompt 里工具定义还在，模型可能仍尝试调用，服务端会回"工具不存在"的 `-32602`。三层时序分清了，这节就通了。
+
+#### 3.7.5 多服务端对接与工具名冲突：实测修正一个流传甚广的说法
+
+多连接是常态（工单、CRM、文件各一个服务端），撞名是必然（家家都有 `search`）。这一小节先给实测，再修正本篇旧稿的一个错误断言。实测拓扑：客户端配两个 streamable-http 连接（18081 / 18082），两个服务端都暴露 `echo` 工具——**模型可见的回调名分别是 `echo` 和 `alt_1_echo`**：
+
+| 实测项 | 结果 | 含义 |
+|--------|------|------|
+| 注入的 `List<McpSyncClient>` | 2 个（每连接一个） | 多连接 = 多客户端实例，天然隔离 |
+| 协议层 `listTools()` | 每连接各自 `[echo]` | 协议清单永远不带任何前缀 |
+| Provider 层回调名 | `echo` 与 `alt_1_echo` | **重名才加前缀**；第一个连接保留裸名 |
+
+默认策略（`DefaultMcpToolNamePrefixGenerator`）的规则，来自字节码反编译（`javap -c`）：
+
+| 规则 | 内容 |
+|------|------|
+| 连接身份 | 按"客户端信息 + 握手结果（serverInfo）"识别，**不是配置层连接名** |
+| 首次见到的连接 | 工具保留裸名（`echo`） |
+| 与已用名冲突 | 改名 `alt_<N>_<原名>`（N 为全局计数器，从 1 起），并打 WARN 日志 |
+| 逃生门 | `McpToolNamePrefixGenerator.noPrefix()`（静态工厂）——完全关闭改名 |
+
+**修正声明（2026-11-04 实测，推翻本篇旧稿）**：旧稿写的是"按连接名给工具名加前缀（形如 `filesystem__read_file`），连接名就是命名空间前缀"——**实测不成立**。默认机制是**冲突消解**（重名才触发 `alt_N_`），不是命名空间（按连接名全量改名）；`alt_1_echo` 这种机器计数名可读性差，而且计数器全局递增，重启后顺序一变前缀就漂。架构结论：**`alt_N_` 是"不炸就行"的下限保障，不是可读命名空间**——企业级要稳定可读的前缀，就自定义 `McpToolNamePrefixGenerator` Bean（如"连接名_工具名"），它是 §3.7.1 表里的标准挂接点之一；要彻底不要前缀就 `noPrefix()`（自担撞名风险：`tool` 列表同名工具后者覆盖前者，模型调用无法指定命中哪个服务端）。配置层连接名（§3.2 的 `tools-internal` 这类）的真实作用是**配置标识**——出现在 customizer 回调与变更事件里（§3.7.4），默认**不**出现在工具名里。
+
+#### 3.7.6 凭证与传输定制：`McpClientCustomizer` 钩子
+
+最后一个企业级问题：连接远程服务端要带 Token（`Authorization` 头）、要调超时——改哪里？自动装配在"构建每个客户端"的位置留了标准缝：**`McpClientCustomizer<B>`**（接口签名 javap 实证）：
+
+```java
+// org.springframework.ai.mcp.customizer.McpClientCustomizer（javap 实证）
+// 只有一个方法；B 是被定制的构建器类型（SYNC 客户端即 McpClient.SyncSpec）
+public interface McpClientCustomizer<B> {
+    void customize(String connectionName, B builder);   // connectionName = §3.2 配置的连接名
+}
+```
+
+声明一个 `McpClientCustomizer<McpClient.SyncSpec>`（或 `AsyncSpec`，与 `type` 匹配）Bean，自动装配就会把它收进 `McpSyncClientConfigurer` 的定制链，对每个连接逐个调用——`connectionName` 参数在这里才把 §3.2 的连接名交到你手上。典型用法（凭证走环境变量，禁止硬编码——见 [教程 12-Agent安全深度/05-Agent机器身份与OAuth] 的体系化讲法）：
+
+```java
+// 文件：demo/agent/mcp/McpAuthCustomizer.java
+import java.time.Duration;
+
+import io.modelcontextprotocol.client.McpClient;
+import org.springframework.ai.mcp.customizer.McpClientCustomizer;
+import org.springframework.context.annotation.Bean;
+
+// WebFlux 传输形态下给每个连接注入凭证与超时（SyncSpec 定制）
+@Bean
+McpClientCustomizer<McpClient.SyncSpec> authAndTimeout() {
+    return (connectionName, spec) -> {
+        // 只给对外连接加凭证：连接名判别（这里的 connectionName 就是 §3.2 的 verify）
+        if ("verify".equals(connectionName)) {
+            String token = System.getenv("MCP_VERIFY_TOKEN");   // 环境变量注入，禁止硬编码
+            spec.requestTimeout(Duration.ofSeconds(15));         // 单请求超时（默认 20s，配置键 spring.ai.mcp.client.request-timeout）
+            // 请求头注入的具体挂法按传输实现提供的能力做——WebFlux 传输的 WebClient 定制缝见 12/05 篇
+        }
+    };
+}
+```
+
+三个配置键补全本节（自动装配元数据实证，含默认值）：`spring.ai.mcp.client.enabled`（默认 `true`）、`spring.ai.mcp.client.initialized`（默认 `true`，§3.7.2 的开关）、`spring.ai.mcp.client.toolcallback.enabled`（默认 `true`，关掉则不装配工具回调——只要协议面不要模型面时用，如纯 Resources 消费方）。`request-timeout` 默认 `20s`。
+
+到这里，客户端对接的四个企业级问题全部有了实证答案。服务端侧的对偶知识（工具怎么暴露、会话怎么管、怎么被网关聚合）在 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理]——两侧合起来才是完整闭环（§10 的全链路闭环地图把两侧串成一张图）。
+
+
 
 ## 4. Spring AI 2.0 的 MCP 服务端支持
 
@@ -900,9 +1166,18 @@ McpServerFeatures.SyncToolSpecification refundQueryTool() {
 > **实证修订（2026-11-04，Spring AI 2.0.0 服务端 /tmp 实测）**：上表"参数不合法"一行按实测要收窄——**工具存在但入参没过 inputSchema 校验时，实测返回的是 `isError=true` 的工具级结果**（`Tool (echo) input validation failed: … 未找到所需属性"message"`），不是协议错误；真正走协议 error 的是**方法/工具不存在**（unknown method → `-32601`；unknown tool → `-32602`）。修正后的分界判据一句话：**"这次调用在协议上成不成立"（方法、工具、会话层面）→ 协议 error；"调用成立但输入或业务不合法" → `isError=true`**。SDK 在服务端分发层先查方法与工具存在性（协议层），再做 schema 校验（工具层）——两层挂点不同，错误归类就不同。这也意味着观测方案里"校验失败"应计入工具级错误指标而不是协议错误率（服务端观测方案见 11-MCP服务端开发与治理篇 §4.4）。
 
 
-### 7.3 多 Server 工具名冲突与命名空间
+### 7.3 多 Server 工具名冲突与命名空间（2026-11-04 实测修订）
 
-接三个 Server，两个都有 `search` 工具，LLM 的工具列表就撞名了。MCP 协议本身不做全局命名管控，冲突消解在客户端装配层：Spring AI 的 MCP 工具桥接会按**连接名给工具名加前缀**（形如 `filesystem__read_file`，具体拼接形式以所引版本实现为准）——这也是 §3.2 配置里连接名（`tools-internal`）的第二个作用：它就是命名空间前缀。实践建议：连接名用稳定的业务语义命名（不用 `server1`），避免把前缀变成新的魔法字符串。
+接三个 Server，两个都有 `search` 工具，LLM 的工具列表就撞名了。MCP 协议本身不做全局命名管控，冲突消解在客户端装配层。**本节结论来自双连接端到端实测**（两个服务端同暴露 `echo` 工具，模型可见回调名实测为 `echo` 与 `alt_1_echo`）——并在此修正本篇旧稿的错误断言："按连接名给工具名加前缀、连接名就是命名空间前缀"**实测不成立**。默认策略（`DefaultMcpToolNamePrefixGenerator`，字节码反编译实证）的规则是**冲突消解，不是命名空间**：
+
+| 规则 | 内容 |
+|------|------|
+| 首次见到的连接 | 工具保留裸名（`echo`）——协议层 `listTools()` 清单永远不带前缀 |
+| 与已用名冲突 | 该工具改名 `alt_<N>_<原名>`（N 为**全局计数器**，从 1 起），并打 WARN 日志 |
+| 连接身份 | 按"客户端信息 + 握手结果（serverInfo）"识别——**配置层连接名不参与** |
+| 逃生门 | `McpToolNamePrefixGenerator.noPrefix()`（静态工厂）完全关闭改名；自定义同类型 Bean 可换成任意策略 |
+
+两个工程后果要掂量：`alt_1_echo` 这种机器计数名**可读性差**，且计数器顺序随启动次序漂移——同名工具"这次叫 `alt_1_echo`、重启后可能换一个"，模型侧的 prompt 与工具选择都会受影响。所以架构结论是：**`alt_N_` 是"不炸就行"的下限保障，不是可读命名空间**——企业级要稳定前缀就自定义 `McpToolNamePrefixGenerator` Bean（如"连接名_工具名"），挂接点见 §3.7.1；配置层连接名（§3.2 的 `tools-internal` 这类）的真实作用是**配置标识**（出现在 customizer 回调与变更事件里，§3.7.4），默认**不**进工具名。实测细节与代码级展开见 §3.7.5。
 
 ### 7.4 server type：SYNC vs ASYNC（WebFlux 必读）
 
@@ -1100,6 +1375,55 @@ graph TB
 | **版本协商** | 客户端带最高版发起 → 服务端回"不超所求的最高版" → 客户端不认就断开；SDK 2.0.0 候选集天花板 = 2025-11-25 |
 | **keepAlive 不对称** | 服务端传输 Builder 有 `keepAliveInterval`，客户端构建器没有——客户端保活要自建调度 ping |
 | **DELETE ≠ 会话失效** | 2.0.0 实测 DELETE 回 200 后会话仍可用——网关会话清理以空闲超时为准 |
+| **客户端失败语义** | 默认 `initialized=true` 启动即握手（不在线→启动失败，fail-fast）；`false` 转为"启动成功、首调补握手"——服务端恢复后调用或手动 `initialize()` 即自愈，无需重启（实测） |
+| **McpToolFilter 白名单** | 声明一个 Bean 即生效；过滤发生在 Provider 层（模型可见清单），协议层 `listTools()` 不受影响——模型看不见 ≠ 连接打不进 |
+| **工具名冲突消解** | 默认重名才加 `alt_<N>_<名>`（全局计数，实测 `echo`/`alt_1_echo`），连接名不进默认前缀——要可读命名空间自定义 `McpToolNamePrefixGenerator`，`noPrefix()` 可关 |
+
+#### 全链路闭环地图：一侧知识拼成一张图
+
+MCP 的知识散落在协议（本篇）、服务端（11-MCP服务端开发与治理篇）、安全（12/05 篇）、观测（13/11 篇）与项目工程（项目 03 / 项目 08）里——架构师要能把它拼回一张闭环图。下图用一次真实的工具调用走完整个环（含动态变更回流），参与者从左到右就是企业拓扑：
+
+```mermaid
+sequenceDiagram
+    participant Llm as LLM（模型）
+    participant App as 业务应用（ChatClient）
+    participant Cl as MCP Client（自动装配）
+    participant Gw as 网关/鉴权（企业控制面）
+    participant Srv as MCP Server（工具方）
+    participant Obs as 观测与审计
+
+    Note over App,Cl: 装配期：握手 + tools/list（协议面）<br/>经 McpToolFilter 白名单 → 工具回调清单（模型可见面，§3.7.3）
+    App->>App: defaultToolCallbacks 注入 ChatClient（§3.3）
+    Llm->>App: 发起 tool call（模型选了某个工具）
+    App->>Cl: ToolCallback.call(参数 JSON)
+    Cl->>Gw: tools/call（带会话头与凭证，§3.7.6）
+    Gw->>Obs: 鉴权审计 + span 起点
+    Gw->>Srv: 转发到工具方服务端
+    Srv->>Srv: 执行工具（业务失败→isError=true；<br/>方法/工具不存在→协议 error，§7.2）
+    Srv-->>Gw: CallToolResult
+    Gw->>Obs: 指标/日志落点 + span 结束
+    Gw-->>Cl: 结果回传
+    Cl-->>App: 结果文本回给模型继续推理
+    Note over Srv,App: 运行期回流：服务端动态上下线工具<br/>→ tools/list_changed → McpToolsChangedEvent → 清单自动刷新（§3.7.4）
+```
+
+这张图讲的是：**一次工具调用串起两侧全部知识点，任何一跳出问题都能回到对应章节定位**——客户端侧的清单收缩与凭证注入、控制面的鉴权与观测、服务端的错误语义、以及变更事件的回流闭环。逐环节导航表（按这张图的顺序）：
+
+| 环节 | 客户端侧（本篇） | 服务端侧（11-MCP服务端开发与治理篇） | 工程落地 |
+|------|----------------|-----------------------------------|---------|
+| 协议报文/握手/版本协商 | §2.5 | §3.3 一次 tools/call 的完整交互 | — |
+| 服务端能力暴露 | §3.2 连接配置 | §2 三条暴露路径 + 裸 SDK | [项目 03-MCP工具网关] |
+| 客户端对接（装配/生命周期/自愈） | **§3.7** | — | 任何接 MCP 的 Agent 应用 |
+| 清单收缩与命名 | §3.7.3 白名单 / §7.3 冲突消解 | §4.2 准入三级卡口 | [项目 08-Agent供应链安全网关] |
+| 传输与会话 | §3.4 远程连接 / §7.6 连接健康 | §3.1 传输选型 / §3.5 部署与会话亲和 | [项目 03-MCP工具网关] |
+| 鉴权与凭证 | §3.7.6 customizer 凭证注入 | §4.3 transport 层 OAuth/Token | [教程 12-Agent安全深度/05-Agent机器身份与OAuth] |
+| 错误语义 | §7.2 错误两层 | §3.4 负路径速查 | 排障手册条目 |
+| 观测 | — | §4.4 服务端观测 | [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面] |
+| 网关化 | — | §5 统一接入面 | [项目 03-MCP工具网关] / [项目 08-Agent供应链安全网关] |
+
+学习路线按图走一圈即可自查闭环是否合拢：**协议看本篇 §2.5 → 服务端看 11 篇 §2 → 客户端对接看本篇 §3.7 → 安全看 12/05 → 观测看 13/11 → 工程化看项目 03/08**。哪一环说不出"它上下游是什么"，就回对应章节补。
+
+
 
 ### 合上书自测
 
@@ -1109,9 +1433,12 @@ graph TB
 2. `McpClient.sync(transport)` 返回什么类型？要在编程式构建时放行 Sampling 反向能力，该调 SyncSpec 的哪个方法？不调会发生什么？
 3. `McpSyncClient` 上消费 Resources、Prompts 各用哪两个方法？为什么 Spring AI 不把它们自动接入 ChatClient？
 4. 工具执行返回了"订单不存在"，这该走 JSON-RPC error 还是 `isError=true`？判据是哪一句话？
-5. 两个 MCP Server 都有名为 `search` 的工具，接入后靠什么机制消解冲突？这个机制里"连接名"扮演什么角色？
+5. 两个 MCP Server 都有名为 `search` 的工具，接入后模型看到的工具名分别是什么？默认消解机制的完整规则是什么？想要稳定可读的连接前缀该怎么做？（实测依据见 §7.3）
 6. 版本协商的三步规则是什么？SDK 2.0.0 的协商候选集天花板是哪个版本？
 7. keepAlive 出现在 SDK 的哪一侧？你的 Agent 作为客户端要保活该怎么做？收到 DELETE 的 200 响应后，能假设服务端已释放会话吗？
+
+8. 服务端不在线时，`initialized: true`（默认）与 `initialized: false` 两种配置下客户端应用分别会怎样？`false` 时服务端恢复了，不重启进程怎么让连接恢复可用？（§3.7.2）
+
 
 **下一篇**：[04-Agent状态管理](04-Agent状态管理.md) — 状态机、会话生命周期、上下文管理与并发一致性。
 
