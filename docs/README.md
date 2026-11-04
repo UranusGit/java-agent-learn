@@ -131,8 +131,8 @@ docs/
 | 05-SpringAI核心机制 | 07 | [工具调用进阶与 ToolCallingManager](教程/05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager.md) | ToolCallingManager 执行管线、toolContext、审批装饰器、ToolCallingAdvisor 循环 |
 | 05-SpringAI核心机制 | 08 | [SSE 流式通信](教程/05-SpringAI核心机制/08-SSE流式通信.md) | Server-Sent Events、流式输出、WebFlux |
 | 05-SpringAI核心机制 | 09 | [流式执行链源码解析](教程/05-SpringAI核心机制/09-流式执行链源码解析.md) | 流式源码、Flux 串联、流式 Advisor 执行（内部类名为机制推断口径，非 javap 逐字实证） |
-| 05-SpringAI核心机制 | 10 | [MCP 协议](教程/05-SpringAI核心机制/10-MCP协议.md) | Model Context Protocol、工具协议、Host/Client/Server |
-| 05-SpringAI核心机制 | 11 | [MCP 服务端开发与治理](教程/05-SpringAI核心机制/11-MCP服务端开发与治理.md) | 三原语选型、@McpTool/三条暴露路径、传输层与配置键全表、治理四件套、网关化 |
+| 05-SpringAI核心机制 | 10 | [MCP 协议](教程/05-SpringAI核心机制/10-MCP协议.md) | Model Context Protocol、工具协议、Host/Client/Server、JSON-RPC 报文与握手、版本协商、OAuth 授权流、连接健康 |
+| 05-SpringAI核心机制 | 11 | [MCP 服务端开发与治理](教程/05-SpringAI核心机制/11-MCP服务端开发与治理.md) | 三原语选型、@McpTool/三条暴露路径+裸 SDK 直用、Completions 与反向能力、传输层与配置键全表、本地验证三招、部署与会话亲和、治理四件套、网关化 |
 | 05-SpringAI核心机制 | 12 | [模块化 RAG 与 RetrievalAugmentationAdvisor](教程/05-SpringAI核心机制/12-模块化RAG与RetrievalAugmentationAdvisor.md) | Query 变换/扩展/检索/合并/增强六模块、ETL 管道、多租户 filter |
 | 05-SpringAI核心机制 | 13 | [Embeddings 与向量数据库全量样例](教程/05-SpringAI核心机制/13-Embeddings与向量数据库全量样例.md) | EmbeddingModel 全 API、Filter DSL、pgvector 批量导入与索引、检索服务 |
 | 05-SpringAI核心机制 | 14 | [嵌入模型升级与索引迁移](教程/05-SpringAI核心机制/14-嵌入模型升级与索引迁移.md) | 嵌入升级三策略、回填管线、双索引切换与回滚 |

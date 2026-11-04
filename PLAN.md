@@ -669,3 +669,4 @@
 | 2026-10-15 | **教程 27 夹「LangChain4j框架」企业级进阶批次收官**（16-20 五篇，物理序=阅读序） | 948987d … f3a74b9；全夹 21 篇口径同步；InvocationContext/BatchChatModel/RoutingChatModel 等 jar 级一手实证 |
 | 2026-10-15 | **LangChain4j 27 夹初学者适配改版**（进阶 5 篇叙述层重构 + timeline 清零 + 六篇补图） | 9a65786 … a107abc；读者画像裁定入 CLAUDE.md；类比登记 WRITING-STYLE §5 B 区 |
 | 2026-10-16 | **图表选型体检与 timeline 全体系清零**（批次 0-4：T1 脚本闸门 + 教程 17 timeline/8 图改时序 + 前沿 6 + 项目 69 + README 1 + 冲突文字 70+ 处；存量 B1 27 处与表格缺陷 6 处顺带清零） | 8678993 … 04639b6 共 11 提交；F6 卡留档 |
+| 2026-11-04 | **教程 MCP 架构师级补全**（05/10 + 05/11 两篇 11 处补节，+412 行） | 报文/握手/协商、OAuth 授权流时序、连接健康（ping/keepAlive 不对称/重连）、裸 SDK 直用（路径 D）、Completions 与 Sampling/Elicitation 反向能力、本地验证三招（/tmp 端到端实测：curl 三连/stdio 管道/负路径 8 项实测形态）、部署三问（会话亲和/保活协同/WebMvc-WebFlux 选型）；实证修订两处旧断言（webmvc starter 真实存在、参数校验失败归 isError）；三检全绿（结构 0/审计 0/parse 24 块全过）+ 引用零死链 |

@@ -1,12 +1,12 @@
 # MCP 服务端开发与治理
 
-> **定位**：本文是对 [教程 05-SpringAI核心机制/10-MCP协议] 的**服务端侧扩展**。教程 01 的主线是"协议是什么 + 客户端怎么消费"，服务端只讲到入门三件套（starter + 配置 + `ToolCallbackProvider` Bean）；本文把服务端这一半补成全景：三种能力原语（Tools/Resources/Prompts）的边界与选型、Spring AI 2.0 服务端的三条暴露路径（`@Tool` 自动聚合 / `@McpTool` 注解 / 编程式 API）、传输层选型（STDIO vs SSE vs Streamable HTTP，配置键全部经本地 jar 实证）、生产级治理四件套（命名空间与版本化、准入、鉴权、观测），以及多 MCP Server 的网关化统一接入面。读完本文，你能独立设计一个企业级 MCP 工具中台的服务端侧。
+> **定位**：本文是对 [教程 05-SpringAI核心机制/10-MCP协议] 的**服务端侧扩展**。教程 01 的主线是"协议是什么 + 客户端怎么消费"，服务端只讲到入门三件套（starter + 配置 + `ToolCallbackProvider` Bean）；本文把服务端这一半补成全景：三种能力原语（Tools/Resources/Prompts）的边界与选型、Spring AI 2.0 服务端的三条暴露路径（`@Tool` 自动聚合 / `@McpTool` 注解 / 编程式 API）、传输层选型（STDIO vs SSE vs Streamable HTTP，配置键全部经本地 jar 实证）、生产级治理四件套（命名空间与版本化、准入、鉴权、观测），以及多 MCP Server 的网关化统一接入面；另含本地验证三招（stdio 管道 / curl 三连）与生产部署形态（会话亲和、保活协同、WebMvc/WebFlux 栈选型）。读完本文，你能独立设计一个企业级 MCP 工具中台的服务端侧。
 >
 > **读者画像**：要把企业内部能力（订单、工单、风控、检索……）以标准协议暴露给任意 Agent 消费的中高级 Java 工程师与架构师；正在搭建工具中台/网关、需要回答"工具怎么管、怎么鉴权、怎么审计"的技术负责人。
 >
 > **前置阅读**：[教程 05-SpringAI核心机制/10-MCP协议]（协议架构与客户端消费）、[教程 00-Agent基础与核心/03-工具调用]（`@Tool` 基础）。
 >
-> **API 真实性基准**：本文所有 SDK 元素均经本地 Maven 仓库 jar `javap` 实证（Spring AI 2.0.0 / MCP SDK mcp-core 2.0.0）。核心实证结论：**服务端 starter 本地真实存在**——`spring-ai-starter-mcp-server`（STDIO 场景，仅依赖 `spring-boot-starter` 无 web 容器）与 `spring-ai-starter-mcp-server-webflux`（HTTP 场景，依赖 `spring-boot-starter-webflux` + `mcp-spring-webflux` + `spring-ai-mcp-annotations`）；服务端工厂与类型是 MCP SDK 的 `io.modelcontextprotocol.server.McpServer` / `McpSyncServer` / `McpAsyncServer`；`@McpTool`/`@McpToolParam` 注解在 `spring-ai-mcp-annotations-2.0.0.jar` 真实存在。本地 jar 中**不存在** `spring-ai-starter-mcp-server-webmvc` 构件。全文对照 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标]。
+> **API 真实性基准**：本文所有 SDK 元素均经本地 Maven 仓库 jar `javap` 实证（Spring AI 2.0.0 / MCP SDK mcp-core 2.0.0）。核心实证结论：**服务端 starter 本地真实存在**——`spring-ai-starter-mcp-server`（STDIO 场景，仅依赖 `spring-boot-starter` 无 web 容器）与 `spring-ai-starter-mcp-server-webflux`（HTTP 场景，依赖 `spring-boot-starter-webflux` + `mcp-spring-webflux` + `spring-ai-mcp-annotations`）；服务端工厂与类型是 MCP SDK 的 `io.modelcontextprotocol.server.McpServer` / `McpSyncServer` / `McpAsyncServer`；`@McpTool`/`@McpToolParam` 注解在 `spring-ai-mcp-annotations-2.0.0.jar` 真实存在。Servlet 栈的 `spring-ai-starter-mcp-server-webmvc` 同样真实存在（2026-11-04 Maven Central + 本地补拉 jar 双实证，自带 `spring-boot-starter-web`；本文主线仍为 WebFlux 栈，对照选型见 §3.5）。全文对照 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标]。
 
 
 ## 1. 服务端全景：MCP Server 的角色与三种能力原语
@@ -91,7 +91,7 @@ flowchart TD
 `ToolAnnotations`（`title/readOnlyHint/destructiveHint/idempotentHint/openWorldHint`，javap 实证 record）是**给客户端看的语义提示**——它不改变服务端行为，但客户端（以及背后的人类）会依据 `destructiveHint=true` 决定是否弹人工确认框。把注解标对，是工具供给侧的礼貌，也是 HITL 链路（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]）在协议层的挂钩点。
 
 
-## 2. Spring AI 2.0 服务端开发：三条暴露路径
+## 2. Spring AI 2.0 服务端开发：三条暴露路径与裸 SDK 直用
 
 ### 2.1 依赖与自动装配全景
 
@@ -308,7 +308,7 @@ public String restartInstance(
 
 ### 2.4 路径 C：编程式 API——Resources 与 Prompts 的完整写法
 
-工具走注解很顺，但 **Resources 和 Prompts 目前没有对等的"声明一个 Bean 即可"的注解速记**，最清晰的方式是直接向容器投放 `SyncResourceSpecification` / `SyncPromptSpecification` Bean，自动装配会收拢（§2.1 实证的注入列表）。下面是一个完整可编译的配置类：
+工具走注解很顺；Resources 和 Prompts 在 2.0.0 也**有了注解速记**（`@McpPrompt` / `@McpResource`，属性表见本节末尾——`spring-ai-mcp-annotations` jar javap 实证，修正本节旧稿“注解速记不存在”的断言）。但当资源内容**运行时动态生成**（查库/查对象存储的 `loadDoc` 这类）、或要按租户批量注册时，注解的静态声明力不从心——这时直接向容器投放 `SyncResourceSpecification` / `SyncPromptSpecification` Bean，自动装配会收拢（§2.1 实证的注入列表）。两条路按“静态清单用注解、动态内容用编程式”分流。下面是编程式的完整可编译配置类：
 
 ```java
 // config/McpResourcePromptConfig.java —— Spring AI 2.0.0 / MCP SDK mcp-core 2.0.0
@@ -389,6 +389,181 @@ void closeGracefully();
 
 有了 `addTool`/`removeTool`/`notifyToolsListChanged` 三件套，"工具热上下线"不再需要重启发布：灰度一个新工具、下线一个出问题的工具、按租户临时启用某能力，都变成运行时操作，且**变更会实时推送到所有已连接的客户端**——客户端的 Agent 不需要重连就能看到新工具。这是 §4 治理四件套与 §5 网关化的协议层地基。
 
+**注解速记的三张属性表**（2.0.0，javap 实证；与 §2.3 的 `@McpTool` 族同一 jar、同一扫描器）。`@McpResource` 的七属性 §2.3 已给全，回指即可，这里补 `@McpPrompt` 与补全注解 `@McpComplete`：
+
+**`@McpPrompt`**（方法级，方法即 Prompt 模板）：
+
+| 属性 | 类型 | 默认值 | 含义 |
+|------|------|--------|------|
+| `name()` | `String` | `""`（空则用方法名） | 模板名（`prompts/list` 原样下发） |
+| `title()` | `String` | `""` | 人类可读展示名 |
+| `description()` | `String` | `""` | 模板用途说明 |
+| `metaProvider()` | `Class<? extends MetaProvider>` | `DefaultMetaProvider.class` | `_meta` 数据提供者 |
+
+**`@McpComplete`**（方法级，补全建议的注解形态）——恰好两个属性且**语义互斥**：
+
+| 属性 | 类型 | 默认值 | 含义 |
+|------|------|--------|------|
+| `prompt()` | `String` | `""` | 声明"本方法为**该 Prompt 模板**的参数提供补全候选" |
+| `uri()` | `String` | `""` | 声明"本方法为**该资源 URI** 提供补全候选" |
+
+一个方法二选一：填 `prompt` 就是模板参数补全器，填 `uri` 就是资源地址补全器，两个都空等于什么都没声明。方法签名约定：入参取用户已输入的前缀（`CompleteRequest.argument().value()`），返回候选列表。
+
+**再往前一步：Completions——三原语之外的第四种服务端能力**。它不产生内容，只产生**输入建议**：用户在宿主界面填 Prompt 模板参数或资源地址打到一半，客户端调 `completion/complete` 问服务端"以这个前缀还能填什么"，服务端回候选列表。类比：HTML `<datalist>` 的服务端版——表单还是用户填，服务端只递选项卡。类比到此为止：datalist 是纯前端枚举，Completions 的候选可以来自服务注册表/配置中心，等于把"参数怎么填才对"的领域知识下放给每一个客户端。能力开关在 `spring.ai.mcp.server.capabilities.completion`（默认 `true`，§3.2 全表）——实测握手响应里它以 `completions{}` 出现在服务端能力声明中（[教程 05-SpringAI核心机制/10-MCP协议 §2.5] 的能力表）。
+
+编程式注册走与 Resources/Prompts 同一条路——向容器投放 `SyncCompletionSpecification` Bean：
+
+```java
+// config/CompletionConfig.java —— Spring AI 2.0.0 / MCP SDK mcp-core 2.0.0（javap 实证）
+package com.example.mcpserver.config;
+
+import java.util.List;
+
+import io.modelcontextprotocol.server.McpServerFeatures;
+import io.modelcontextprotocol.server.McpSyncServerExchange;
+import io.modelcontextprotocol.spec.McpSchema;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+class CompletionConfig {
+
+    // SyncCompletionSpecification 是 record 双参构造（无 Builder）——与 §1.2 说的同构性差异一致
+    @Bean
+    McpServerFeatures.SyncCompletionSpecification serviceArgCompletion() {
+        // CompleteReference 是接口，两个实现：PromptReference（模板参数补全）/ ResourceReference（资源地址补全）
+        McpSchema.PromptReference ref = new McpSchema.PromptReference("weekly-report");
+        return new McpServerFeatures.SyncCompletionSpecification(
+                ref,
+                (McpSyncServerExchange exchange, McpSchema.CompleteRequest request) -> {
+                    String typed = request.argument().value();   // 用户已敲进输入框的前缀
+                    List<String> candidates = List.of("order-service", "risk-service", "ops-service")
+                            .stream()
+                            .filter(s -> s.startsWith(typed))    // 示例按前缀过滤；生产实现查服务注册表
+                            .toList();
+                    // CompleteCompletion 可带 total/hasMore 分页语义；本例一次性给全
+                    return new McpSchema.CompleteResult(
+                            new McpSchema.CompleteResult.CompleteCompletion(candidates));
+                });
+    }
+}
+```
+
+签名速查（javap 实证，`mcp-core-2.0.0`）：
+
+| 类型 | 形态 | 关键成员 |
+|------|------|---------|
+| `SyncCompletionSpecification` | record（无 Builder） | `(CompleteReference referenceKey, BiFunction<SyncServerExchange, CompleteRequest, CompleteResult> completionHandler)` |
+| `CompleteReference` | **接口**（命名陷阱：不存在 `CompletionReference` 这个类） | `type()` / `identifier()`；实现 `PromptReference`、`ResourceReference` |
+| `CompleteRequest` | record + builder | `ref()` / `argument()`（嵌套 record `CompleteArgument(name, value)`）/ `meta()` / `context()` |
+| `CompleteResult` | record | 嵌套 `CompleteCompletion(List<String> values)`，可带 `total` / `hasMore` |
+
+两个工程注意：① completion 只能**建时注册**——`McpSyncServer` 没有 `addCompletion/removeCompletion`（javap 实证），运行时换候选逻辑要在 handler 内部做（查表路由），而不是换规格；② 候选列表是发给客户端渲染的**下拉建议**，不是鉴权边界——真正拦住越权的是工具执行层的租户校验（§4.3）；补全列表泄露一个服务名不构成攻击面，但也不该把内部敏感命名空间倾倒进去。
+
+### 2.6 反向能力的服务端发起面：Sampling 与 Elicitation
+
+[教程 05-SpringAI核心机制/10-MCP协议 §3.6] 讲过三个"反向能力"的概念与客户端开关；服务端侧它们不是配置，而是**两个方法调用**——都挂在 Exchange 上（§3.3 时序图里的那个会话上下文对象）。这一节回答"谁在什么时机调、调了会发生什么"。
+
+**Sampling：工具执行中途借宿主的模型**。`McpSyncServerExchange.createMessage(CreateMessageRequest)`（javap 实证，同步返回 `CreateMessageResult`；Async 版 Mono 化）——工具 handler 执行到一半需要一次模型补全（摘要、分类、翻译），就调它把请求转给宿主的 LLM。典型场景：`summarize_document` 工具不想自带模型依赖，让宿主出算力。写法上它就是 callHandler 里的一步：
+
+```java
+// tools/SummarizeTools.java（handler 节选）—— Spring AI 2.0.0 / mcp-core 2.0.0（签名 javap 实证）
+// exchange 由 callHandler 的第一个参数给出；longText 是本工具要摘要的输入
+McpSchema.CreateMessageResult llmResult = exchange.createMessage(
+        McpSchema.CreateMessageRequest.builder()
+                .messages(List.of(new McpSchema.SamplingMessage(
+                        McpSchema.Role.USER,
+                        new McpSchema.TextContent(longText))))
+                .systemPrompt("你是摘要助手，输出不超过 3 句话。")
+                .maxTokens(500)
+                .build());
+// llmResult.content() 即宿主模型返回的补全内容，随本工具的结果一起回传
+```
+
+**管控视角**：这行代码是第三方 Server"借你的 API Key 刷量"的入口——客户端不注册 sampling 处理器（教程 01 §3.6 的默认态）时它直接被拒；企业内放行要过模型白名单 + Token 预算两道闸（管控落点见 [项目 08-Agent供应链安全网关]）。
+
+**Elicitation：工具执行中途向用户要输入**。`McpSyncServerExchange.createElicitation(ElicitRequest)`（javap 实证，同步返回 `ElicitResult`）——handler 跑到一半发现缺一个用户决策（"退款单超过 30 天，需要用户确认走特殊通道吗？"），发一个表单式请求给宿主。2.0.0 的 `ElicitRequest` 是**接口**，两个实现对应两种模式（javap 实证）：
+
+| 模式 | 实现类 | 语义 | 回执方式 |
+|------|--------|------|---------|
+| **Form**（表单） | `ElicitFormRequest`（record；静态 `builder(message, requestedSchema)`，`requestedSchema(): Map<String,Object>`） | 宿主渲染表单、用户填完返回 | 同步——`createElicitation` 的返回值就是 `ElicitResult`（`action()` 枚举 + `content()`） |
+| **URL**（跳转） | `ElicitUrlRequest`（record；`url()` + `elicitationId()`） | 宿主引导浏览器去外部页面完成（OAuth 授权、支付确认） | 异步——宿主事后发 `elicitation/complete` 通知，服务端经 `McpSyncServer.sendElicitationComplete(elicitationId, notification)`（2.0.0 新增方法）收到回执 |
+
+Form 模式一次往返拿结果；URL 模式把"等待"拆成两段（发起 + 回执通知）——因为用户去浏览器操作的时间不可控，同步挂死请求不可行。分界判据一句话：**输入能在对话框里以结构化字段完成 → Form；需要跳出会话的外部系统交互（登录、支付）→ URL**。
+
+**默认拒绝原则在这里同样成立**：客户端没配 elicitation 处理器时，`createElicitation` 会被拒——工具作者要把"宿主可能不支持"写进 handler 的降级路径（拒绝 → `isError(true)` 提示改走人工通道），而不是假设一定有人接。
+
+**一问自查**：Sampling 与 Elicitation 都是"服务端发起、客户端配合"，它们与普通 `tools/call` 在方向上的本质不同是什么？（答：正常链路是"模型决定调工具、服务端执行"；这两个是执行到一半**反过来**向宿主要资源——模型算力或用户输入。所以客户端不配处理器即拒，是安全的默认。）
+
+### 2.7 路径 D：SDK 命令式构建——脱离 Boot 的嵌入式 Server
+
+前三条路径全部活在 Spring 自动装配里。还有一个场景它们覆盖不了：**宿主不是 Spring Boot 应用**——纯 Java 的 CLI 工具、已有 main 入口的桌面程序、或者单元测试里想内嵌一个真协议 Server——这时你直接面对 MCP SDK 的命令式 API：`McpServer.sync(transport)` 一路链下去 `build()`。写之前先看静态入口全貌（javap 实证，`mcp-core-2.0.0`——**六个静态方法按 transport 接口分三对**）：
+
+| 入口 | 参数 transport 类型 | 返回 Specification | 对应形态 |
+|------|--------------------|--------------------|---------|
+| `McpServer.sync(...)` / `async(...)` | `McpServerTransportProvider` | `SingleSessionSyncSpecification` / `AsyncSpecification` | stdio、SSE（单会话） |
+| `McpServer.sync(...)` / `async(...)` | `McpStreamableServerTransportProvider` | `StreamableSyncSpecification` / `AsyncSpecification` | Streamable HTTP |
+| `McpServer.sync(...)` / `async(...)` | `McpStatelessServerTransport` | `StatelessSyncSpecification` / `StatelessAsyncSpecification` | STATELESS（独立构建器类） |
+
+最容易写错的点：`sync(...)` 的返回类型是 **`SingleSessionSyncSpecification`** 这类具体子类型，不是抽象的 `SyncSpecification`——声明变量时照抄下例。
+
+完整可运行的 stdio Server（一个 main，无 Spring）：
+
+```java
+// SdkStdioServer.java —— 纯 Java 21 + mcp-core 2.0.0（javap 实证）
+// classpath 需要：mcp-core、mcp-json-jackson3、reactor-core、slf4j-api
+package demo.sdkserver;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+import io.modelcontextprotocol.json.McpJsonDefaults;
+import io.modelcontextprotocol.server.McpServer;
+import io.modelcontextprotocol.server.McpSyncServer;
+import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
+import io.modelcontextprotocol.spec.McpSchema;
+
+public class SdkStdioServer {
+
+    public static void main(String[] args) {
+        // JSON 序列化器经 ServiceLoader 发现 Jackson3 绑定（McpJsonDefaults.getMapper()）；
+        // 显式 new JacksonMcpJsonMapper(JsonMapper) 等价
+        var transport = new StdioServerTransportProvider(McpJsonDefaults.getMapper());
+
+        McpSyncServer server = McpServer.sync(transport)      // 返回 SingleSessionSyncSpecification
+                .serverInfo("sdk-stdio-server", "1.0.0")      // 握手时上报的 Implementation
+                .requestTimeout(Duration.ofSeconds(20))
+                .capabilities(McpSchema.ServerCapabilities.builder()
+                        .tools(true)                          // 声明 tools 能力（对应 capabilities.tool 配置键）
+                        .build())
+                .toolCall(                                    // 2.0.0 只有 CallToolRequest 新式 handler
+                        McpSchema.Tool.builder()
+                                .name("echo")
+                                .description("Echo back the given message")
+                                .inputSchema(Map.of(          // Schema 用 Map 构建，不手写 JSON 串
+                                        "type", "object",
+                                        "properties", Map.of(
+                                                "message", Map.of("type", "string"))),
+                                        "required", List.of("message"))
+                                .build(),
+                        (exchange, request) ->
+                                McpSchema.CallToolResult.builder()
+                                        .addTextContent("echo: " + request.arguments().get("message"))
+                                        .build())
+                .build();
+
+        // stdio 形态：main 线程随后交由传输层读 stdin——宿主杀掉子进程即 Server 下线
+        Runtime.getRuntime().addShutdownHook(new Thread(server::closeGracefully));
+    }
+}
+```
+
+写法说明三句：① `Tool` 与 `CallToolResult` 都有 Builder（`addTextContent` / `isError`——错误语义与 §2.4 同一套判据：该让模型知道的失败回 `isError(true)`）；② 先建规格再投喂的形态是 `McpServerFeatures.SyncToolSpecification.builder().tool(...).callHandler(...).build()`，适合配合 `McpSyncServer.addTool(...)` 做动态治理（§2.5）；`toolCall(Tool, handler)` 是"一步注册"的速记；③ 这套 Server 的**验证不需要任何宿主**——printf 几行 JSON-RPC 管道喂进去就能看到响应（§3.4 招一），这也是单测内嵌协议 Server 的标准姿势：测试里把标准流换成内存流（`StdioServerTransportProvider` 的三参构造 `(mapper, InputStream, OutputStream)`，javap 实证）。
+
+Streamable HTTP 形态的裸 SDK 用法（骨架）：`HttpServletStreamableServerTransportProvider.builder().mcpEndpoint("/mcp").jsonMapper(McpJsonDefaults.getMapper()).build()` 产出的 Provider 挂进任意 Servlet 容器，其余与 stdio 版对称——但真要独立部署 HTTP 服务，回到 §2.1 的 starter 路径更省（容器、优雅停机、观测都是现成的）。裸 SDK 的甜蜜点在 stdio/嵌入式/测试，不在自建 HTTP 容器。
+
+
 
 ## 3. 传输层选型：STDIO vs SSE vs Streamable HTTP
 
@@ -403,6 +578,9 @@ void closeGracefully();
 | starter | `spring-ai-starter-mcp-server` | webflux starter（`protocol: sse`） | webflux starter（`protocol: streamable`，默认） |
 
 选择逻辑很直接：**本地进程用 STDIO，远程生产用 Streamable HTTP**。SSE 传输在服务端 2.0.0 中仍然可用（`McpServerProperties.ServerProtocol` 枚举 `SSE/STREAMABLE/STATELESS`，javap 实证），定位是兼容存量客户端。另有一个 `STATELESS` 协议（`McpServerStatelessAutoConfiguration` + `WebFluxStatelessServerTransport`，实证存在）：无会话状态、每请求独立，适合纯函数式无状态工具的水平扩容场景，代价是放弃会话通知类能力（`notifyToolsListChanged` 等以会话为前提）。
+
+> **实证修订（2026-11-04）**：上文与定位块的"webmvc 构件不存在"是旧仓库快照下的结论，已推翻——`spring-ai-starter-mcp-server-webmvc:2.0.0` 真实存在（Maven Central + 本地补拉 jar 双实证），自带 `spring-boot-starter-web`，并带三套自动装配（`McpServerSseWebMvcAutoConfiguration` / `McpServerStreamableHttpWebMvcAutoConfiguration` / `McpServerStatelessWebMvcAutoConfiguration`，jar 内 AutoConfiguration.imports 实测）。也就是说 **Servlet 栈同样拥有完整的 SSE / Streamable / STATELESS 服务端路径**（`mcp-spring-webmvc` 的三个 transport 经 `getRouterFunction()` 挂 Spring MVC 函数式路由，与 WebFlux 形态逐字对称）。本文教学主线维持 WebFlux（与本仓技术栈一致），但"什么时候该选 Servlet 线"这个架构问题必须回答——展开见 §3.5。
+
 
 ### 3.2 服务端配置键全表（configuration-metadata 实证）
 
@@ -475,6 +653,122 @@ sequenceDiagram
 ```
 
 图上第 4、5 步是服务端治理的两个关键挂点：**输入校验**在分发层（`McpServer.SyncSpecification` 提供 `validateToolInputs(true)` 与 `strictToolNameValidation(true)`，javap 实证；自动装配路径下由 SDK 内建默认生效），**会话上下文**在 Exchange——`McpSyncServerExchange` 提供 `sessionId()`、`getClientInfo()`（调用方 Implementation）、`getClientCapabilities()`、`transportContext()`，加上反方向的 `progressNotification()`、`loggingNotification()`、`createElicitation()`（向客户端反向要输入）。§4.3 的鉴权与 §4.4 的租户归因都从 Exchange 这个对象下手。
+
+### 3.4 本地验证三招：不起 LLM 也能验通 Server
+
+本节是全篇的"落地刹车"。§2 与 §2.7 的所有代码都有一个共同的验证焦虑：MCP Server 的消费方是 LLM 宿主，难道每次验证都要起一个 Agent？**不用**。协议本身就是可手工驱动的——stdio 形态用管道、HTTP 形态用 curl，三条命令把"依赖装配、Schema 生成、工具执行"全部验完。以下命令与输出均为本仓实测原文（Spring AI 2.0.0 + Boot 4.1.0，2026-11-04；单引号内的 JSON 是测试载荷，按铁律口径不算代码）。
+
+**招一：stdio 管道手测**。stdio Server 消费 stdin 上的换行分隔 JSON-RPC——那就用 printf 喂四行（握手 → 就绪通知 → tools/list → tools/call），stdout 上收响应：
+
+```bash
+# 四行 JSON-RPC 喂进 stdio Server；sleep 让 stdin 多开几秒（坑 B 的解法）
+( printf '%s\n' \
+'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"pipe-probe","version":"0.1"}}}' \
+'{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+'{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"message":"stdio-hello"}}}' \
+; sleep 4 ) | java -jar target/mcp-server-stdio.jar
+```
+
+动手前先踩平三个坑（全部实测踩过）：
+
+- **坑 A：stdout 污染——stdio 第一大坑**。默认配置下 Spring Boot 的 banner 与全部启动日志**走 stdout**，和 JSON-RPC 报文混在同一条管道里，宿主的解析器连第一个 initialize 响应都读不出来。实测干净配方（stdout 上协议报文零污染行）：
+
+```yaml
+# application.yml —— stdio Server 的"干净 stdout"三件套（实测配方）
+spring:
+  main:
+    web-application-type: none      # 明确不启 web 容器（stdio 场景）
+    banner-mode: off                # banner 不许占 stdout
+  ai:
+    mcp:
+      server:
+        name: mcp-stdio-server
+        version: "1.0.0"
+        stdio: true
+logging:
+  file:
+    name: /var/log/mcp/server.log   # 日志全部改走文件
+  pattern:
+    console: ""                     # 控制台 pattern 置空——实测 stdout 只剩协议报文
+```
+
+- **坑 B：stdin 提前 EOF**。printf 喂完管道就关，Server 主线程还在启动、没来得及处理最后几行——实测 `tools/call` 的响应丢失。解法就是命令里的 `sleep 4` 让 stdin 多开几秒（生产形态交给宿主进程管理生命周期，不存在这个问题）。
+- **坑 C：stderr 是你唯一的安全日志出口**。stdio 形态下启动期问题全在 stderr 里（它不进协议通道），排障先看 stderr。
+
+✅ **立即验证**：跑上面的管道命令，stdout 收到三行响应——`id:1` 带 `capabilities` 与 `serverInfo`、`id:2` 的 `tools` 数组里有 `echo` 且 `inputSchema.required` 含 `message`、`id:3` 的 `text` 是 `"echo: stdio-hello"` = 依赖、Provider、传输三层全部接通；看到 `id:2` 的 `tools` 数组为空 = Provider Bean 没接上，回 §2.1 的装配链按"源头 Bean → 聚合装配类 → Transport"顺序排查。
+
+**招二：curl 三连打 Streamable HTTP**。远程形态验证更直观——三个请求走完协议生命周期（`SID` 从第 1 连的响应头里复制）：
+
+```bash
+# 第 1 连：initialize 握手——-D - 把响应头打到 stdout，抓 Mcp-Session-Id
+curl -s -D - -o /dev/null -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl-probe","version":"0.1"}}}'
+
+# 第 2 连：tools/list（带会话头）
+SID=粘贴上一步的会话ID
+curl -s -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+
+# 第 3 连：tools/call 实际执行一次
+curl -s -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"message":"hello-architect"}}}'
+```
+
+实测输出有三个细节值得盯着看：① `initialize` 回 `application/json`，而 `tools/list` / `tools/call` 回的是 **SSE 帧**（`event:message` 行 + `data:` 行内嵌 JSON-RPC）——同一端点双形态是 Streamable HTTP 的规范行为不是 bug，curl 里照读 `data:` 行即可；② `notifications/initialized` 通知回 **HTTP 202**——受理即止；③ 工具返回的 String 被 Jackson 序列化成带引号的 JSON 字符串（`"\"echo: hello-architect\""`）——工具返回类型决定报文形态，想回结构化对象就走 `tool-response-mime-type` + `outputSchema`（§4.1 的结构化输出协商）。
+
+✅ **立即验证**：第 1 连看到 `Mcp-Session-Id` 响应头且状态 200 = 端点活着、协议栈装配成功；第 2 连看到 `tools` 数组含你的工具名与完整 `inputSchema` = Provider 路径通了、Schema 生成正确；第 3 连看到 `isError:false` 与工具内容 = 执行链通了。三连各自失败时按招三的表对号入座。
+
+**招三：负路径排错速查**（全部实测形态，协议语义展开见 [教程 05-SpringAI核心机制/10-MCP协议 §2.5]）：
+
+| 现象 | 实测形态 | 根因与对策 |
+|------|---------|-----------|
+| 所有请求 400 | HTTP 400，`Session ID missing` | 没带（或被剥掉）`Mcp-Session-Id` 头——网关/代理剥自定义头是常见根因，加进透传白名单 |
+| 会话 ID 对不上 | HTTP 404，`Session not found` | 服务端重启过或会话过期——重新 initialize，别复用旧 ID |
+| `Accept` 只写了 `application/json` | HTTP 400（空响应体） | Streamable HTTP 要求双形态都声明，补 `, text/event-stream` |
+| `tools/list` 返回空数组 | HTTP 200 但 `tools` 为空 | Provider Bean 缺失或 `@Tool` 没扫到——按 §2.1 装配链三层逐层查 |
+| `tools/call` 报 Unknown tool | HTTP 200，`error.code = -32602` | 工具名不匹配——注意多 Server 场景的命名空间前缀（教程 01 §7.3） |
+| GET `/mcp` 卡住不返回 | 连接挂起、无响应 | **正常行为**：GET 是服务端下行 SSE 长连接，curl 手测加 `-m 5` 限时 |
+
+**验证完成判据**：三招全绿 = 依赖装配、注册链、执行链、Schema 四件事全部实证通过——此时再接真宿主（Claude Desktop / 你的 Agent 平台）只剩"消费方配置"一类问题，排障半径从全链路缩小到客户端配置。
+
+### 3.5 生产部署：会话、扩容与负载均衡
+
+写完、验通之后，架构师还要回答部署形态的三件事：**会话状态放在哪、多实例怎么扩、负载均衡怎么配**。三件事在 MCP 语境下都由一个变量决定——**协议形态选了带会话的还是无状态的**（§3.1 的 `protocol`）。
+
+**形态 × 部署拓扑对照**（判据先行，再谈做法）：
+
+| 部署拓扑 | 适用形态 | 负载均衡策略 | 理由 |
+|---------|---------|-------------|------|
+| 单实例 | 任意 | 无 LB | 最简部署；stdio 形态只能这样（子进程一对一） |
+| 多实例 + 会话形态 | STREAMABLE / SSE | **会话亲和**：按 `Mcp-Session-Id` 请求头哈希路由 | 会话表在各实例内存里，跨实例不共享——同一会话的请求必须回到同一实例 |
+| 多实例 + STATELESS | STATELESS | 任意轮询 | 无会话状态，任何实例可处理任何请求——水平扩容的自由态（代价见 §3.1：放弃会话通知类能力） |
+
+会话亲和的具体做法按既有基建走（按 `Mcp-Session-Id` 做一致性哈希即可，不需要发明新机制）；代价要心里有数：**粘住的实例宕机，它名下的会话全部失效**——客户端收到 404 后重新 initialize 恢复（[教程 05-SpringAI核心机制/10-MCP协议 §7.6] 的重连语义）。所以 Server 要把"会话可重建"设计进去：**会话里只放可再生的握手状态，业务状态留在你自己的存储里**——这条设计纪律让"实例挂了换一台重握手"变成无损操作。
+
+**一个必须实证说清的部署陷阱（2026-11-04 实测）**：规范描述的会话终止是"客户端发 DELETE → 服务端销毁会话、后续请求 404"，但 Spring AI 2.0.0 的 WebFlux Streamable 传输**实测 DELETE 返回 200 后会话仍然可用**（同一会话头的 tools/list 照常 200）。工程结论：**LB/网关的会话表清理不能依赖客户端 DELETE**——以空闲超时为准，DELETE 只当作客户端的礼貌性告别。顺带说明多实例的进阶方案：SDK 留有 `DefaultMcpStreamableServerSessionFactory` 扩展缝（javap 实证）可以自建会话工厂做"会话表外置（Redis/DB）"，但 SDK 没有任何现成分布式会话实现——动手前先掂量 STATELESS 是不是已经够用（无会话 = 无亲和 = 无这份复杂度）。
+
+**保活与超时的三方协同**。服务端 `keep-alive-interval` 掐半开连接（[教程 05-SpringAI核心机制/10-MCP协议 §7.6]），客户端侧 SDK 没有 keepAlive——所以网关/LB 的 idle timeout 必须与协议静默期协同，否则长会话被 LB 单方面掐掉、两端都懵。核对清单三条：① Server keep-alive 间隔 ≤ LB idle timeout；② 客户端自建 ping 周期 < LB idle timeout；③ SSE 响应经过 Nginx/CDN 时**关闭响应缓冲**（`proxy_buffering off` 一类），否则 SSE 帧被代理攒着不吐、流式变成"一次性到账"（通用坑与排障见 [教程 11-企业级架构主干/18-IM渠道接入工程]）。
+
+**WebMvc（Servlet）还是 WebFlux——同题选型**（webmvc starter 已实证存在，2026-11-04 修订，选型自此可以完整回答）：
+
+| 维度 | WebFlux + ASYNC（本文主线） | WebMvc + SYNC |
+|------|---------------------------|---------------|
+| 线程模型 | EventLoop 少线程 + Reactor 非阻塞 | Servlet 线程池，一请求一线程 |
+| 工具实现约束 | 必须**全链路非阻塞**（阻塞工具会卡死 EventLoop——WebFlux 铁律） | **普通阻塞代码直接写**（同步 JDBC/内网 RPC 都行），线程池扛并发 |
+| 团队适配 | 要求 Reactor 熟练度 | 传统 Spring MVC 团队零学习成本 |
+| 适用 | 已是 WebFlux 技术栈、工具内部本就响应式、长连接密集 | 工具大多是阻塞 IO（查库/调存量 RPC）的团队 |
+
+判据一句话：**工具的天然形态决定栈**——工具方法内部是响应式的（ReactiveMongoClient/WebClient）选 WebFlux；工具方法内部是阻塞 JDBC/legacy RPC 的选 WebMvc，别为了"技术先进"把阻塞代码硬包成响应式再补一堆 `boundedElastic` 调度补丁。两个栈的 MCP 服务端能力对等（SSE/Streamable/STATELESS 三形态齐备、配置键同在 common 包），切换成本主要在工具层代码。
+
+**容量思考的三个抓手**（不给万能公式，给算法）：① **连接数**——SSE/Streamable 的会话是长连接，ASYNC 形态下连接只是挂着的读事件，天花板 ≈ EventLoop 数 × 数千；WebMvc 形态下 ≈ 线程池大小——多实例扩容先算这个；② **并发工具执行**——真正吃资源的是 tools/call 的业务段，ASYNC 下阻塞段要显式切 `boundedElastic`（[教程 03-WebFlux与响应式编程/06-线程模型与调度器]），容量按 boundedElastic 的并行度与队列算；③ **下游才是瓶颈**——MCP Server 本身是薄协议层，压测对象必须是"Server + 被调用的下游 Service"整体，单压协议层得到的是虚假容量。
+
 
 
 ## 4. 治理四件套
@@ -712,6 +1006,9 @@ graph LR
 
 **原理在此，落地在项目**：本文讲的是"为什么与怎么做"的原理层；把网关从最小 demo 逐迭代演进为双面网关（Client+Server 双身份 → 熔断容错 → 计费市场 → 多集群联邦）的完整工程过程，在 [项目 03-MCP工具网关/00-需求分析与架构设计.md] 及其后续迭代篇中全量展开——该项目的需求分析篇把本文 §4 治理四件套落成了具体的数据模型与迭代规划，其 [项目 03-MCP工具网关/03-自定义MCP服务端.md] 正是本文 §2 路径 A（`@Tool` + Provider）的工程化实现。遇到阻塞时按篇互查。
 
+> **想深入？→ [前沿/04-MCP生态全景 §2]**：注册中心在生态里已长成独立赛道——Smithery/mcp.run 等公共注册中心与企业私有注册中心的六功能对标（发现/健康/版本/鉴权/计量/审计）在调研篇有全景对比。本文 §4.2 的准入清单 + `addTool/notifyToolsListChanged` 是它的协议侧地基，多集群联邦的生产态蓝图在 [项目 03-MCP工具网关/07-多集群联邦与路由.md]。
+
+
 
 ## 6. 适用场景与不适用场景
 
@@ -736,8 +1033,8 @@ graph LR
 本文把 [教程 05-SpringAI核心机制/10-MCP协议] 的服务端侧补成全景，核心结论按"实证—开发—传输—治理—网关"五层收拢：
 
 1. **实证基线**：服务端 starter 本地真实存在（`spring-ai-starter-mcp-server` 走 STDIO、`spring-ai-starter-mcp-server-webflux` 走 HTTP 且自带 `@McpTool` 注解支持）；本地**无** `server-webmvc` 构件；`@McpTool/@McpToolParam` 属性、`McpSyncServer` 方法面、全部服务端配置键均经 javap/元数据实证；mcp-core 2.0.0 无内建观测埋点。
-2. **开发三条路**：`@Tool` + `ToolCallbackProvider`（自动聚合，一套实现进程内+协议双消费，SDK 层防工具回环）；`@McpTool` 注解（协议面专用，天然与进程内工具池隔离）；编程式 Specification Bean 与 `addTool/removeTool/notifyToolsListChanged` 动态治理。
-3. **传输选型**：本地进程 STDIO、远程生产 Streamable HTTP（单 `/mcp` 端点）、SSE 兼容存量、STATELESS 无状态水平扩容；WebFlux 栈铁律 `type: ASYNC`。
+2. **开发三条路 + 裸 SDK**：`@Tool` + `ToolCallbackProvider`（自动聚合，一套实现进程内+协议双消费，SDK 层防工具回环）；`@McpTool` 注解（协议面专用，天然与进程内工具池隔离）；编程式 Specification Bean 与 `addTool/removeTool/notifyToolsListChanged` 动态治理；第四条裸 SDK 命令式构建（`McpServer.sync(transport)` 一路 `build()`，stdio/嵌入式/单测场景）。三原语之外另有第四能力 Completions（补全建议，只能建时注册）与两个服务端反向入口（Exchange 的 `createMessage`/`createElicitation`——客户端不配处理器即拒）。
+3. **传输选型**：本地进程 STDIO、远程生产 Streamable HTTP（单 `/mcp` 端点）、SSE 兼容存量、STATELESS 无状态水平扩容；WebFlux 栈铁律 `type: ASYNC`。验证闭环内建——本地验证三招（stdio 管道 / curl 三连 / 负路径速查）不起 LLM 也能验通；部署三问按形态对号：会话形态走 `Mcp-Session-Id` 亲和、STATELESS 走轮询，保活与 LB idle timeout 三方协同，WebMvc(Servlet)+SYNC 与 WebFlux+ASYNC 按工具的天然 IO 形态选栈。
 4. **治理四件套**：命名空间与三层版本化；准入（命名/Schema/安全三级卡口 + 注册清单）；鉴权（transport 层 WebFilter + Bearer + Reactor Context，规范依据 OAuth 2.1）；观测（无内建埋点 → WebFilter 链自建 span/指标，内容级审计分离落库）。
 5. **网关化**：聚合/裁剪/审计/限流的统一接入面，裁剪前移到清单层收缩攻击面；工程演进全量落地在 [项目 03-MCP工具网关/00-需求分析与架构设计.md]。
 
@@ -753,3 +1050,5 @@ graph LR
 4. `SyncToolSpecification` 和 `SyncResourceSpecification` 的构建方式有什么差异？哪种有 Builder、哪种只能双参构造器？
 5. mcp-core 2.0.0 自带服务端观测埋点吗？自建观测的三个挂点分别是什么、内容级审计为什么不进 span？
 6. `type: SYNC` 的 Server 跑在 WebFlux 应用里会发生什么？两个服务端 starter 各自带不带 web 容器？
+7. 裸 SDK 场景 `McpServer.sync(transport)` 返回什么类型？stdio Server 怎么保证 stdout 只剩协议报文（实测配方三件套）？
+8. 多实例部署时负载均衡策略按什么判据选？客户端 DELETE 之后能假设服务端已释放会话吗——实测依据是什么？

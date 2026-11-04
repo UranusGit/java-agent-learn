@@ -1,5 +1,5 @@
 # MCP 协议
-> **定位**：讲透 Model Context Protocol（MCP）——它是什么、为什么出现、架构如何设计、2025-06 规范的传输与会话授权更新（Streamable HTTP / Mcp-Session-Id / OAuth 2.1）、Spring AI 2.0 如何支持 MCP 客户端和服务端（真实坐标与真实类型）、MCP 与传统 Tool Calling 的本质区别、协议工程细节与安全落地。读完这篇，你能用 MCP 协议构建标准化的工具生态。
+> **定位**：讲透 Model Context Protocol（MCP）——它是什么、为什么出现、架构如何设计、2025-06 规范的传输与会话授权更新（Streamable HTTP / Mcp-Session-Id / OAuth 2.1）、Spring AI 2.0 如何支持 MCP 客户端和服务端（真实坐标与真实类型）、MCP 与传统 Tool Calling 的本质区别、协议工程细节（含报文与握手的字段级规格、连接健康管理）与安全落地。读完这篇，你能用 MCP 协议构建标准化的工具生态。
 >
 > **读者画像**：已经掌握 Tool Calling，需要理解或构建跨平台工具协议的开发者。
 >
@@ -182,6 +182,86 @@ MCP 规范在 2025 年经历了两次大版本修订（[2025-03-26](https://mode
 > **版本框注（2026-07-28 规范）**：自 2026-07-28 版规范起，无状态协议核心把 `initialize` 握手与 `Mcp-Session-Id` 会话移出了协议核心——上段"所有请求必须回带该头"的会话语义自该版起不再无条件成立。网关/负载均衡设计应按**"会话可降级"**预留：Server 有会话时走会话亲和/会话表，声明无状态时退化为普通 HTTP 轮询路由。演进全貌与 Java SDK 支持边界见 §7.5。
 
 **③ OAuth 2.1 授权**（[规范 Authorization](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)）。规范定义了 MCP 客户端访问受保护 MCP Server 的标准授权流：基于 OAuth 2.1，要求 PKCE、明确授权服务器元数据发现（RFC 8414）、支持资源指示器（RFC 8707）把 access token 绑定到特定 MCP Server。Java 侧由 HTTP 客户端层集成（如 Spring 授权客户端拦截器），把令牌注入 MCP 请求头——企业内落地见 [项目 08-Agent供应链安全网关]。
+
+**③ 的展开：授权握手怎么走**（概念层，2025-06-18 规范 [Authorization](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)）。客户端第一次连上受保护的 MCP Server 时，拿到的不是工具清单，而是一个 **401**——授权流程从这里开始，每一步都有 RFC 编号，架构评审与排障都绕不开：
+
+```mermaid
+sequenceDiagram
+    participant C as MCP Client（你的 Agent）
+    participant S as MCP Server（资源服务器）
+    participant AS as 授权服务器（IdP）
+
+    C->>S: ① POST /mcp（无凭证）
+    S-->>C: ② 401 + WWW-Authenticate 头（指向元数据地址）
+    C->>S: ③ 拉受保护资源元数据（RFC 9728：我是谁、我的授权服务器是谁）
+    C->>AS: ④ 拉授权服务器元数据（RFC 8414：支持哪些端点与流）
+    C->>AS: ⑤ 客户端注册（RFC 7591 动态注册，或预置 clientId）
+    C->>AS: ⑥ 授权流换 token（浏览器场景=授权码+PKCE；后端服务=client credentials）
+    C->>S: ⑦ POST /mcp（带 Authorization: Bearer 令牌）
+    S-->>C: ⑧ 200，协议报文正常走
+```
+
+图上要读出的三个架构含义：**MCP Server 自己不签发令牌**——它是资源服务器，授权决策全在 AS（授权服务器）一侧，Server/网关只做校验；**发现是自动的**——客户端从 401 响应头出发两级跳转拿到全部端点，不需要硬编码授权服务器地址；**令牌只绑定这一个 Server**——RFC 8707 资源指示器把 token 绑到特定资源，防"A Server 的令牌被拿去调 B Server"（confused deputy 的协议级防线）。
+
+三种客户端形态，授权流各不相同：
+
+| 客户端形态 | 授权流 | 要点 |
+|-----------|--------|------|
+| 桌面/IDE 宿主（Claude Desktop 等） | 授权码 + PKCE（有浏览器、有用户） | 用户亲自点头；本地回调端口接 redirect |
+| 后端服务对后端 Server（Agent 平台 → 内部 MCP Server） | client credentials（无用户参与，2025-11-25 版正名入规范，§7.5②） | 服务账号身份；凭证轮换与最小 scope 是管控重点 |
+| 企业网关（统一出口） | 网关持上游凭证 + 对下游发自己的身份体系 | 凭证集中托管一处，后端 Server 永不见终端用户 |
+
+**深潜导航**：Spring AI 2.0.0 的 MCP 客户端**没有内置 OAuth 配置键**（实证结论），令牌注入要落到传输层请求定制器——完整注入点、DPoP 与威胁模型见 [教程 12-Agent安全深度/05-Agent机器身份与OAuth §4]；企业内以网关形态落地的完整工程见 [项目 03-MCP工具网关/05-MCPStreamableHTTP与OAuth21深化.md]。
+
+### 2.5 把协议拆开看：报文、握手与版本协商
+
+前面两节讲完"怎么配、怎么连"，这一节回到协议本尊——MCP 线上跑的到底是什么。类比先行：JSON-RPC 2.0 之于 MCP，就像 HTTP 报文之于网页——平时框架替你写，但抓包排障、跟网关同事对线、审第三方 Server 行为时，必须认得每一个字段。类比到此为止：HTTP 是无状态的请求-响应，JSON-RPC 在其上还多一种"通知"这种发完即走的单向报文。
+
+**三类报文，一张表认全**（JSON-RPC 2.0 字段规格）：
+
+| 报文类型 | 必有字段 | 禁止出现的字段 | 谁发给谁 | 要不要等回应 |
+|---------|---------|---------------|---------|-------------|
+| **Request（请求）** | `jsonrpc`（恒为 "2.0"）、`method`、`id`；`params` 可选 | `result`、`error` | 双向（客户端↔服务端） | 要——响应按 `id` 配对 |
+| **Response（响应）** | `jsonrpc`、`id`、`result` **或** `error`（二选一） | `method`、`params` | 对请求方的回程 | —— |
+| **Notification（通知）** | `jsonrpc`、`method`；`params` 可选 | **`id`**（带了 id 就不是通知）、`result`、`error` | 双向 | **不要**——发完即走 |
+
+`id` 是请求的取餐号：响应靠它配对到自己的请求，并发多个在途请求全靠它区分；通知不带 id，因为它根本不等回应。两个高频手误：给通知带了 id（对端会当请求处理，徒等一个永远不来的响应）；响应同时写 `result` 和 `error`（协议规定二选一）。
+
+**一次完整握手，逐字段走读**。以下字段结构来自本仓实测（Spring AI 2.0.0 服务端，2026-11-04，完整命令见 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §3.4]）。initialize 请求侧：
+
+| 字段 | 实测值/结构 | 含义 |
+|------|------------|------|
+| `method` | `initialize` | 握手方法名 |
+| `params.protocolVersion` | `2025-06-18` | **客户端支持的最高协议版本**——协商的起点 |
+| `params.capabilities` | 空对象 `{}` | 客户端能力声明（要开 sampling/roots/elicitation 才在此声明） |
+| `params.clientInfo` | `{name, version}` | 客户端身份——配置键 `spring.ai.mcp.client.name/version` 最终就落到这里 |
+
+服务端响应侧：
+
+| 字段 | 实测值/结构 | 含义 |
+|------|------------|------|
+| `result.protocolVersion` | `2025-06-18` | **服务端选定的版本**——协商的终点（规则见下） |
+| `result.capabilities` | `tools{listChanged:true}`、`resources{subscribe:false, listChanged:true}`、`prompts{listChanged:true}`、`completions{}`、`logging{}` | 服务端能力开关——客户端后续请求只能在这个范围内挑方法；`listChanged:true` 表示清单变更会推送通知（工具热上下线的协议基础，见 11-MCP服务端开发与治理篇 §2.5） |
+| `result.serverInfo` | `{name, version}` | 服务端身份——配置键 `spring.ai.mcp.server.name/version` 的去向 |
+
+**版本协商规则**（[规范 Lifecycle §Version Negotiation](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle#version-negotiation)，三句话记死）：客户端带自己支持的最高版本发起 → 服务端从自己支持的版本里**挑一个不超过客户端所求的最高版本**回应 → 客户端若不支持回应的版本，**断开连接**（降级协商失败即分手，不带病运行）。所以 §7.5 见到的 `ProtocolVersions` 四常量（`MCP_2024_11_05` … `MCP_2025_11_25`）就是 SDK 的协商候选集——SDK 2.0.0 能应答到的天花板是 2025-11-25；而 Spring AI starter 的配置键 `spring.ai.mcp.client.name/version` 决定的是握手时**上报的身份**，不是协议版本——协议版本由 SDK 候选集决定，两件事别混。
+
+握手收尾是客户端补一条 `notifications/initialized` **通知**——实测返回 **HTTP 202 Accepted**（受理即止、无响应体），到这一步会话才算就绪。一个初学者常见误读：以为 202 是"出错"或"没连上"——恰恰相反，202 只对通知出现，看到它说明握手正在正常推进。
+
+**错误码速查（本仓实测形态）**——排障第一步是分清"该看 HTTP 状态码还是 JSON-RPC error"：
+
+| 场景 | 实测表现 | 你该做什么 |
+|------|---------|-----------|
+| 请求的 method 服务端不认识 | HTTP 200，响应体 `error.code = -32601`（Method not found） | 查协议方法拼写 |
+| `tools/call` 带了不存在的工具名 | HTTP 200，响应体 `error.code = -32602`（Unknown tool） | 工具名或命名空间前缀对不上（§7.3） |
+| 非 initialize 请求不带 `Mcp-Session-Id` 头 | HTTP 400，`Session ID missing` | 会话头丢了——网关/代理剥自定义头是常见根因 |
+| `Mcp-Session-Id` 服务端认不出 | HTTP 404，`Session not found` | 会话已过期或服务端重启过 → 重新 initialize |
+| `Accept` 头缺 `text/event-stream` | HTTP 400（空响应体） | 补全 Accept 头——Streamable HTTP 双形态都要声明 |
+
+这张表与 §7.2 的"错误两层"配合使用：前两行（200 + error）是**协议错误**，走重试/告警；后三行是**传输/会话层故障**——连协议分发都没进去，先修 HTTP 面。工具业务失败（`isError=true`）不在此表，那是工具层的事。
+
+**一问自查**：客户端带 `protocolVersion: "2025-11-25"` 发起握手，SDK 2.0.0 服务端会怎么回应？（答：从自己的候选集里挑不超过 2025-11-25 的最高版本——恰好就是 `MCP_2025_11_25`，协商成功；若客户端只支持 2024-11-05，服务端回 2024-11-05，同样成功。细节见本节协商规则与 §7.5 候选集。）
+
 
 
 ## 3. Spring AI 2.0 的 MCP 客户端支持
@@ -481,7 +561,7 @@ spring:
         type: SYNC              # SYNC（Servlet 栈）/ ASYNC（WebFlux 栈）二选一，见下方说明
 ```
 
-> **`type` 与技术栈必须匹配**：`SYNC` 用阻塞式实现（配 `spring-ai-starter-mcp-server`，跑在 Servlet 容器上）；**WebFlux 应用必须用 `ASYNC`**（配 `spring-ai-starter-mcp-server-webflux`）——SYNC 的阻塞实现在 EventLoop 上执行会把响应式事件循环卡死（WebFlux 铁律见 [教程 03-WebFlux与响应式编程/04-WebFlux-vs-MVC]）。本项目技术栈是 WebFlux，服务端也应选 ASYNC。另外注意 2025-06 规范后远程端点统一走 Streamable HTTP 的单一 `/mcp` 端点（旧配置里的 `sse-message-endpoint` 双端点写法属于 HTTP+SSE 时代）。
+> **`type` 与技术栈必须匹配**：`SYNC` 用阻塞式实现（stdio 子进程形态配 `spring-ai-starter-mcp-server`；Servlet 容器上的 HTTP 形态另有 `spring-ai-starter-mcp-server-webmvc` starter，2026-11-04 实证真实存在，栈选型对照见 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §3.5]）；**WebFlux 应用必须用 `ASYNC`**（配 `spring-ai-starter-mcp-server-webflux`）——SYNC 的阻塞实现在 EventLoop 上执行会把响应式事件循环卡死（WebFlux 铁律见 [教程 03-WebFlux与响应式编程/04-WebFlux-vs-MVC]）。本项目技术栈是 WebFlux，服务端也应选 ASYNC。另外注意 2025-06 规范后远程端点统一走 Streamable HTTP 的单一 `/mcp` 端点（旧配置里的 `sse-message-endpoint` 双端点写法属于 HTTP+SSE 时代）。
 
 ### 4.3 定义 MCP 工具：@Tool + 显式 ToolCallbackProvider
 
@@ -656,6 +736,9 @@ spring:
 
 别忘了 §4.3 的最后一环——为 `TicketTools` 声明 `MethodToolCallbackProvider` Bean。三者齐备（starter 依赖 + 配置 + Provider Bean），这个 Spring Boot 应用就是一个完整的 MCP Server，任何 MCP 客户端都能连接它，通过 `tools/list` 自动发现 `createTicket`、`queryTicket`、`listTickets` 三个工具。
 
+抄完想确认真的跑通了？**不用起 LLM 也能验**：stdio 形态用管道喂四行 JSON-RPC、Streamable HTTP 形态用 curl 三连（握手 → tools/list → tools/call），完整命令与预期输出原文见 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §3.4 本地验证三招]。
+
+
 
 ## 6. MCP 与传统 Tool Calling 的关系和区别
 
@@ -732,7 +815,7 @@ public class HybridAgentController {
 从 LLM 的角度看，两种工具没有区别——都是工具列表中的一项。Spring AI 在底层透明地处理：进程内工具走 Java 方法调用，MCP 工具走 JSON-RPC。
 
 
-## 7. 协议工程细节：超时、取消、进度与错误语义
+## 7. 协议工程细节：超时、取消、进度、错误语义与连接健康
 
 把 MCP 从 demo 推向生产，绕不开四个协议层细节（规范出处：[Lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle)、[Tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)）。
 
@@ -813,6 +896,9 @@ McpServerFeatures.SyncToolSpecification refundQueryTool() {
 ```
 
 判据一句话：**这个失败要不要让模型知道？要 → `isError(true)` 回填可行动描述；不要（基础设施/协议层故障）→ 抛出去走 JSON-RPC error**。把两者写反，要么模型拿着一堆 HTTP 500 文本胡乱猜测，要么"订单不存在"被重试机制放大成重试风暴。
+
+> **实证修订（2026-11-04，Spring AI 2.0.0 服务端 /tmp 实测）**：上表"参数不合法"一行按实测要收窄——**工具存在但入参没过 inputSchema 校验时，实测返回的是 `isError=true` 的工具级结果**（`Tool (echo) input validation failed: … 未找到所需属性"message"`），不是协议错误；真正走协议 error 的是**方法/工具不存在**（unknown method → `-32601`；unknown tool → `-32602`）。修正后的分界判据一句话：**"这次调用在协议上成不成立"（方法、工具、会话层面）→ 协议 error；"调用成立但输入或业务不合法" → `isError=true`**。SDK 在服务端分发层先查方法与工具存在性（协议层），再做 schema 校验（工具层）——两层挂点不同，错误归类就不同。这也意味着观测方案里"校验失败"应计入工具级错误指标而不是协议错误率（服务端观测方案见 11-MCP服务端开发与治理篇 §4.4）。
+
 
 ### 7.3 多 Server 工具名冲突与命名空间
 
@@ -895,6 +981,33 @@ sequenceDiagram
 
 那 Tasks 眼下用得上吗——Java 侧的务实答案：协议层的用不上，但需求是真的。今天就要长任务的平台，在应用层自建任务表 + 状态查询端点（把 taskId、状态、结果落在自己的存储里）就是 Tasks 的手工版；等 SDK 支持后，这套语义会原样沉到协议层，应用层代码只做替换、不做重设计。
 
+### 7.6 连接健康：ping、keepAlive 与断线恢复
+
+前五节都在讲"请求怎么走"，这一节讲"链路本身怎么保养"。生产事故里 MCP 的问题往往不是某个工具失败，而是**连接半死不活**：进程还在、会话表还在，对端却早已消失——之后每个请求都超时，超时又触发放大重试。三个手段按层排开：
+
+**① ping：协议级活性探测**。`McpSyncClient.ping()`（javap 实证，返回 `Object`）向对端发一个协议 ping，对端回一个空结果——一次纯链路往返，不触发任何业务。它是你自建健康检查的原子操作：定时调它，通就是活，超时或抛错就标记降级。注意粒度：ping 只证明"这条连接活着"，不证明"工具可用"——工具级健康（慢查询拖垮响应时间）要用带配额的真实 tools/call 探针（[教程 18-调优实战与方法论/06-架构调优] 的分级探针思想）。
+
+**② keepAlive：传输层自动保活——SDK 只给了服务端**。这里有一个必须实证说清的不对称（2026-11-04 javap 结论）：**客户端构建器（`McpClient.SyncSpec` 与客户端两个 HTTP transport 的 Builder）没有任何 keepAlive 方法**；`keepAliveInterval(Duration)` 只出现在**服务端**传输 Builder 上（SSE 与 Streamable 的 Servlet 形态、WebFlux/WebMvc 同族，底层是 mcp-core 的 `KeepAliveScheduler`）。服务端配了它就会对空闲连接定时发 ping、掐死半开连接；客户端侧没有对等物——**你的 Agent 作为客户端要保活，只能自建调度**（每 N 秒一个 ping 的调度器，失败进入 §7.1 的超时与降级通道）。配置键（configuration-metadata 实证）：
+
+| 配置键 | 类型 | 默认值 | 含义 |
+|--------|------|--------|------|
+| `spring.ai.mcp.server.keep-alive-interval` | `Duration` | 无（禁用） | SSE 协议组的服务端保活间隔 |
+| `spring.ai.mcp.server.streamable-http.keep-alive-interval` | `Duration` | 无（禁用） | Streamable HTTP 协议组的服务端保活间隔 |
+
+**③ 断线判定与恢复，按传输形态分治**：
+
+| 传输形态 | 断了怎么发现 | 恢复动作 | SDK 帮你做什么 |
+|---------|-------------|---------|---------------|
+| stdio | 子进程退出 = 输入流 EOF（立即可感知） | 重新拉起子进程 + 重新 initialize | starter 管理子进程生命周期 |
+| Streamable HTTP | 请求超时 / 连接异常 / 会话请求回 404 | **重新 initialize 换新会话**（§2.4②：会话过期服务端回 404 是规范语义，重握手即可，不用重建连接池） | starter 管理会话头与重握手；**退避重试策略要自建** |
+
+一个反直觉的实测发现要记下（2026-11-04，Spring AI 2.0.0 服务端）：**客户端发 DELETE 终止会话后，服务端实测该会话仍然可用**——DELETE 回 200，随后同一 `Mcp-Session-Id` 的 tools/list 照常 200，与规范描述的"DELETE 即终止"存在差距。工程含义：**不要把客户端 DELETE 当作服务端释放会话资源的可靠信号**，网关/负载均衡的会话表清理要以**空闲超时**为准（部署细节展开见 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §3.5]）。
+
+把三个手段串成一句运维口诀：**服务端配 keepAlive 掐半开，客户端自建 ping 探活，断了就重握手别复用旧会话**。
+
+**一问自查**：为什么 Agent 侧的自建健康探测不能只依赖服务端 keepAlive？（答：keepAlive 是服务端对入站连接的行为，客户端构建器没有对等配置；且它只保链路不保工具可用性——链路探活与工具探针各有分工。）
+
+
 
 ## 8. MCP 生态现状与安全考量
 
@@ -910,6 +1023,9 @@ sequenceDiagram
 | google-drive | 搜索和读取 Google Drive 文件 | 社区 |
 | slack | 发送消息、搜索频道 | 社区 |
 | puppeteer | 浏览器自动化 | 官方 |
+
+> **想深入？→ [前沿/04-MCP生态全景 §2]**：Smithery/mcp.run 等公共注册中心与企业私有注册中心的生态对比在调研篇有全景——本篇只讲协议与工程侧的"发现"（tools/list 与变更通知）。
+
 
 ### 8.2 安全风险：五条要点逐条落地
 
@@ -980,6 +1096,10 @@ graph TB
 | **Sampling / Roots / Elicitation** | 三个"反向能力"（Server 请求 Host 配合），默认不开——开了才叫承诺 |
 | **错误两层** | JSON-RPC error 是协议错误（走重试/熔断）；`isError=true` 是工具业务错误（交给 LLM 理解） |
 | **MCP vs @Tool** | @Tool 是进程内调用（高性能），MCP 是跨进程协议（高复用性）——混合使用是最佳实践 |
+| **JSON-RPC 三类报文** | Request 带 `id` 等回应；Response 带 `result`/`error` 二选一；Notification 无 `id` 发完即走（实测回 HTTP 202） |
+| **版本协商** | 客户端带最高版发起 → 服务端回"不超所求的最高版" → 客户端不认就断开；SDK 2.0.0 候选集天花板 = 2025-11-25 |
+| **keepAlive 不对称** | 服务端传输 Builder 有 `keepAliveInterval`，客户端构建器没有——客户端保活要自建调度 ping |
+| **DELETE ≠ 会话失效** | 2.0.0 实测 DELETE 回 200 后会话仍可用——网关会话清理以空闲超时为准 |
 
 ### 合上书自测
 
@@ -990,6 +1110,8 @@ graph TB
 3. `McpSyncClient` 上消费 Resources、Prompts 各用哪两个方法？为什么 Spring AI 不把它们自动接入 ChatClient？
 4. 工具执行返回了"订单不存在"，这该走 JSON-RPC error 还是 `isError=true`？判据是哪一句话？
 5. 两个 MCP Server 都有名为 `search` 的工具，接入后靠什么机制消解冲突？这个机制里"连接名"扮演什么角色？
+6. 版本协商的三步规则是什么？SDK 2.0.0 的协商候选集天花板是哪个版本？
+7. keepAlive 出现在 SDK 的哪一侧？你的 Agent 作为客户端要保活该怎么做？收到 DELETE 的 200 响应后，能假设服务端已释放会话吗？
 
 **下一篇**：[04-Agent状态管理](04-Agent状态管理.md) — 状态机、会话生命周期、上下文管理与并发一致性。
 
