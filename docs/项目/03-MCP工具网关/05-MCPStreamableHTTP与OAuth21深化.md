@@ -4,7 +4,7 @@
 >
 > **学习态授权口径（本篇裁定，贯穿全篇）**：完整 OAuth 2.1 需要"真授权服务器 + 签名密钥设施 + 动态客户端注册"。学习态用**进程内简化授权服务（教学替身，步骤 2 显式标注）+ 自研 Bearer 校验**承载同一套语义（client_credentials / claims / 过期 / audience）；**不引入 spring-security 全家桶**。真实授权服务器、标准 JWT 验签、mTLS 与 MCP 规范授权流全部放 §6 生产态升级。
 >
-> **读者画像**：已完成迭代二（[03-自定义MCP服务端](03-自定义MCP服务端.md) 自建 Server + 认证 + 容错），要把网关推进到"协议现行 + 授权完整"的读者。
+> **读者画像**：已完成 v3（[03-自定义MCP服务端](03-自定义MCP服务端.md) 自建 Server + 认证 + 容错），要把网关推进到"协议现行 + 授权完整"的读者。
 >
 > **前置阅读**：[03-自定义MCP服务端](03-自定义MCP服务端.md)、[教程 05-SpringAI核心机制/10-MCP协议]（Streamable HTTP 与 MCP 服务端）、[教程 11-企业级架构主干/12-安全与权限控制]（三道防线模型）。API 真实性以 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标](../../教程/23-SpringAI2-API基准/01-MCP真实API与坐标.md) 为准。
 >
@@ -16,11 +16,11 @@
 | 问 | 答 |
 |----|----|
 | **新增了什么需求** | ① client 面从 stdio 扩展到 Streamable HTTP 现行标准传输 ② Agent 机器身份的 OAuth client_credentials 领 token ③ 网关作为资源服务器的自研 Bearer 校验（签名/过期/audience/scope）④ 网关作为 OAuth 客户端调受保护下游 + 租户身份经 claim 端到端透传 |
-| **影响了哪些模块** | `application-demo03.yaml`（streamable-http 连接 + oauth 配置）、`PoolInitializer`（握手时点演化）、`GatewayProperties`（oauth 子配置）、`SecureToolGatewayController`（Bearer 优先的认证演化）、`AgentAuthService`（resolveByAgentId）；新增 `service/auth/`（TokenIssuer / BearerTokenValidator / DownstreamTokenManager）、`controller/`（OAuthTokenController / SaasProxyController / ProtectedSaasController）、`model/`（SaasOrder / OAuthErrorResponse） |
+| **影响了哪些模块** | `application-demo03.yaml`（streamable-http 连接 + oauth 配置）、`PoolInitializer`（握手时点演化）、`GatewayProperties`（oauth 子配置）、`SecureToolGatewayController`（Bearer 优先的认证演化）、`AgentAuthenticator` 增 `resolveByAgentId` 双表解析；新增 `auth/` 三件（TokenIssuer / BearerTokenValidator / DownstreamTokenManager）、`controller/`（OAuthTokenController / SaasProxyController / ProtectedSaasController）、`model/`（SaasOrder / OAuthErrorResponse） |
 | **架构如何演进** | stdio 单传输 → stdio + Streamable HTTP 混布；X-API-Key 静态密钥 → OAuth Bearer token（带租户 claim）为主、X-API-Key 迁移期兼容；无下游授权 → client_credentials + 预刷新缓存 |
 | **上一版痛点是什么** | 03 篇遗留：① API Key 是静态共享密钥，不能过期、不能携带租户身份 ② client 面只有 stdio，接不了远程 Streamable HTTP Server ③ 网关自己调下游无授权语义（内网裸奔），租户身份在跨服务链路断链 |
 
-**一句话核对**：四问与 03 篇 §8 已知痛点（认证简化、传输单一、无身份透传）衔接；ADR 03-15（OAuth 2.1 三重身份）在本篇落地，与 [08-ADR架构决策记录](08-ADR架构决策记录.md) 汇总表一致。
+**一句话核对**：四问与 03 篇 §8.2 已知痛点（认证简化、传输单一、无身份透传）衔接；ADR 03-15（OAuth 2.1 三重身份）在本篇落地，与 [08-ADR架构决策记录](08-ADR架构决策记录.md) 汇总表一致。
 
 ### 1.1 网关的三重身份（本篇全景）
 
@@ -76,14 +76,12 @@ demo.demo03
 │   ├── SecureToolGatewayController.java  # 步骤 3 整类替换：Bearer 优先 + X-API-Key 迁移期兼容
 │   ├── SaasProxyController.java          # 步骤 4：/demo03/business/saas/orders 代理链（网关 = OAuth 客户端的可观察出口）
 │   └── ProtectedSaasController.java      # 步骤 4：/demo03/saas/orders 受保护下游替身（独立资源服务器角色）
-├── service/
-│   ├── pool/
-│   │   └── PoolInitializer.java          # 步骤 1 整类替换：initialize 从 Bean 创建期移到应用就绪后（自环连接的时序前提）
-│   └── auth/
-│       ├── TokenIssuer.java              # 步骤 2：教学替身授权服务（client 注册表 + HMAC 签发与校验）
-│       ├── BearerTokenValidator.java     # 步骤 3：Authorization 头解析 + 签名/过期/aud/scope 四连检
-│       └── DownstreamTokenManager.java   # 步骤 4：下游 client token 缓存 + 过期前预刷新
-│                                          # （AgentIdentity / AgentAuthService / SecurityValidator 为 03 篇既有）
+├── pool/
+│   └── PoolInitializer.java              # 步骤 1 整类替换：initialize 从 Bean 创建期移到应用就绪后（自环连接的时序前提）
+├── auth/                                 # 认证域（03 篇 AgentIdentity / AgentAuthenticator / SecurityValidator 既有）
+│   ├── TokenIssuer.java                  # 步骤 2：教学替身授权服务（client 注册表 + HMAC 签发与校验）
+│   ├── BearerTokenValidator.java         # 步骤 3：Authorization 头解析 + 签名/过期/aud/scope 四连检
+│   └── DownstreamTokenManager.java       # 步骤 4：下游 client token 缓存 + 过期前预刷新
 ├── model/
 │   ├── SaasOrder.java                    # 步骤 4：下游订单数据（servedTenant 是租户透传的证明字段）
 │   └── OAuthErrorResponse.java           # 步骤 2：RFC 6750 风格错误响应（record 序列化，零手写 JSON）
@@ -119,14 +117,11 @@ mvn spring-boot:run > /tmp/demo03.log 2>&1 &
 
 > 协议线格式的直观演示（initialize → 取 `Mcp-Session-Id` → tools/list 三连 curl）已在 [03 篇步骤 2](03-自定义MCP服务端.md) 完整跑过——那三连就是 Streamable HTTP 的"单端点 + 会话头"实证。本步做的是把**网关自己的 client 面**接上同一条协议。
 
-`src/main/resources/application-demo03.yaml`（**整文件替换**为 v2 全量形态；`gateway.oauth` 键本步写入，消费方在步骤 2 出现——02 篇步骤 2 同款做法）：
+`src/main/resources/application-demo03.yaml`（**整文件替换**为 v4 全量形态——v3 基础上扩展 streamable-http 连接与 `gateway.oauth`；`gateway.oauth` 键本步写入，消费方在步骤 2 出现）：
 
 ```yaml
 server:
   port: 8081
-  threads:
-    virtual:
-      enabled: true    # 虚拟线程兜底阻塞型基础设施（WebFlux 主链路仍是 EventLoop）
 
 spring:
   application:
@@ -183,7 +178,7 @@ logging:
 `demo/demo03/service/pool/PoolInitializer.java`（**整类替换** 02 篇版本；本步新增：`initialize()` 显式调用 + 单连接 try/catch；注入列表与注册逻辑与 02 篇一致）：
 
 ```java
-package demo.demo03.service.pool;
+package demo.demo03.pool;
 
 import io.modelcontextprotocol.client.McpSyncClient;   // MCP SDK 2.0.0（教程 23-SpringAI2-API基准/01-MCP真实API与坐标）
 
@@ -303,10 +298,10 @@ public record GatewayProperties(Audit audit, Oauth oauth) {
 }
 ```
 
-`demo/demo03/service/auth/TokenIssuer.java`（新建——**教学替身授权服务**）：
+`demo/demo03/auth/TokenIssuer.java`（新建——**教学替身授权服务**）：
 
 ```java
-package demo.demo03.service.auth;
+package demo.demo03.auth;
 
 import demo.demo03.config.GatewayProperties;
 import lombok.extern.slf4j.Slf4j;
@@ -354,7 +349,7 @@ public class TokenIssuer {
         this.objectMapper = objectMapper;
         this.ttlSeconds = properties.oauth().tokenTtl().toSeconds();
         new SecureRandom().nextBytes(secret);
-        // 学习态注册表：acme 的 sub 对应 03 篇 AgentAuthService 里的业务身份；
+        // 学习态注册表：acme 的 sub 对应 03 篇 AgentAuthenticator 里的业务身份；
         // globex 只有机器身份——OAuth 客户端与业务 Agent 表是两个维度
         clients.put("cs-acme-client", new OAuthClient(
                 "cs-acme-client", "cs-acme-secret", "agent-cs-001", "acme", "STANDARD", "orders.read"));
@@ -440,7 +435,7 @@ public record OAuthErrorResponse(String error, String errorDescription) {}
 package demo.demo03.controller;
 
 import demo.demo03.model.OAuthErrorResponse;
-import demo.demo03.service.auth.TokenIssuer;
+import demo.demo03.auth.TokenIssuer;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -512,14 +507,14 @@ grep -c "\[oauth\] 已签发" /tmp/demo03.log
 
 ### 步骤 3：自研 Bearer 校验上到调用入口（资源服务器身份）
 
-**为什么**：①**`BearerTokenValidator` 是什么**——"资源服务器"角色的收口：解析 `Authorization: Bearer` 头，做**签名 / 过期 / audience / scope 四连检**，产出可编程身份。aud 纪律是重点：Agent 领的 token `aud=demo03-gateway`，只对网关有效——拿到别的资源上用会被拒，这是 token 被盗用时的一道闸。scope 与 03 篇白名单的分工：**scope 管跨服务能力面**（能否读订单），**白名单管网关工具面**（能调哪些工具），两层独立生效。②**为什么此刻**——步骤 2 已能签发 token，现在让"验"的一侧闭环，资源服务器身份才成立。③**为什么这么写**——`SecureToolGatewayController` 演化成 **Bearer 优先 + X-API-Key 迁移期兼容**：03 篇的 API Key 路径一夜作废会砸掉已有验收脚本，真实企业的认证迁移都是双轨过渡期（§7 痛点 2 记录收敛计划）；Bearer 的 `sub` 直接经 `AgentAuthService.resolveByAgentId` 解析回 03 篇同一套 `AgentIdentity`（白名单/校验/审计链路零改动复用）；`SecurityException` 全部转 401 + 结构化错误体（record 序列化，不抛 500）。
+**为什么**：①**`BearerTokenValidator` 是什么**——"资源服务器"角色的收口：解析 `Authorization: Bearer` 头，做**签名 / 过期 / audience / scope 四连检**，产出可编程身份。aud 纪律是重点：Agent 领的 token `aud=demo03-gateway`，只对网关有效——拿到别的资源上用会被拒，这是 token 被盗用时的一道闸。scope 与 03 篇白名单的分工：**scope 管跨服务能力面**（能否读订单），**白名单管网关工具面**（能调哪些工具），两层独立生效。②**为什么此刻**——步骤 2 已能签发 token，现在让"验"的一侧闭环，资源服务器身份才成立。③**为什么这么写**——`SecureToolGatewayController` 演化成 **Bearer 优先 + X-API-Key 迁移期兼容**：03 篇的 API Key 路径一夜作废会砸掉已有验收脚本，真实企业的认证迁移都是双轨过渡期（§7 痛点 2 记录收敛计划）；Bearer 的 `sub` 直接经 `AgentAuthenticator.resolveByAgentId` 解析回 03 篇同一套 `AgentIdentity`（白名单/校验/审计链路零改动复用）；`SecurityException` 全部转 401 + 结构化错误体（record 序列化，不抛 500）。
 
-`demo/demo03/service/auth/BearerTokenValidator.java`（新建）：
+`demo/demo03/auth/BearerTokenValidator.java`（新建）：
 
 ```java
-package demo.demo03.service.auth;
+package demo.demo03.auth;
 
-import demo.demo03.service.auth.TokenIssuer.TokenClaims;
+import demo.demo03.auth.TokenIssuer.TokenClaims;
 import org.springframework.stereotype.Component;
 
 /** Bearer 校验器：Authorization 头解析 + 签名/过期/aud/scope 四连检（资源服务器角色收口）。 */
@@ -556,10 +551,10 @@ public class BearerTokenValidator {
 }
 ```
 
-`demo/demo03/service/auth/AgentAuthService.java`（**整类替换** 03 篇版本；本步新增 `byAgentId` 索引与 `resolveByAgentId`，三个预置 Agent 与 `authenticate` 与 03 篇一致）：
+`demo/demo03/auth/AgentAuthenticator.java`（**整类替换** 03 篇版本；本步新增 `byAgentId` 索引与 `resolveByAgentId`——★ 已标在新增行；三个预置 Agent 与 `authenticate` 与 03 篇逐字一致）：
 
 ```java
-package demo.demo03.service.auth;
+package demo.demo03.auth;
 
 import org.springframework.stereotype.Component;
 
@@ -567,16 +562,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Agent 认证服务——学习态内存预置三个 Agent；生产换数据库/配置中心（03 篇 §6）。 */
+/** Agent 认证器——学习态内存预置三个 Agent；生产换数据库/配置中心（03 篇 §6）。 */
 @Component
-public class AgentAuthService {
+public class AgentAuthenticator {
 
     // apiKey → AgentIdentity（03 篇既有路径）
     private final Map<String, AgentIdentity> agents = new ConcurrentHashMap<>();
-    // 本步新增：agentId → AgentIdentity（Bearer token 的 sub 直接解析身份，无需知道 API Key）
+    // ★ 本步新增：agentId → AgentIdentity（Bearer token 的 sub 直接解析身份，无需知道 API Key）
     private final Map<String, AgentIdentity> byAgentId = new ConcurrentHashMap<>();
 
-    public AgentAuthService() {
+    public AgentAuthenticator() {
         AgentIdentity cs = new AgentIdentity(
                 "agent-cs-001", "智能客服 Agent", "STANDARD",
                 Set.of("filesystem.read_file",
@@ -591,7 +586,7 @@ public class AgentAuthService {
                        "enterprise-business-tools.submitApproval"));
         AgentIdentity admin = new AgentIdentity(
                 "agent-admin-003", "管理 Agent", "ADMIN", Set.of("*"));
-        // 双表注册：API Key 表（03 篇兼容路径，键逐字沿用 03 篇）+ agentId 表（本步新增的 Bearer 解析路径）
+        // ★ 本步新增：双表注册——API Key 表（03 篇兼容路径，键逐字沿用 03 篇）+ agentId 表（Bearer 解析路径）
         agents.put("key-customer-service-001", cs);
         agents.put("key-ops-agent-002", ops);
         agents.put("key-admin-003", admin);
@@ -609,7 +604,7 @@ public class AgentAuthService {
         return agent;
     }
 
-    /** 本步新增：Bearer token 的 sub → AgentIdentity；未知 sub 抛 SecurityException（Controller 转 401）。 */
+    /** ★ 本步新增：Bearer token 的 sub → AgentIdentity；未知 sub 抛 SecurityException（Controller 转 401）。 */
     public AgentIdentity resolveByAgentId(String agentId) {
         AgentIdentity agent = byAgentId.get(agentId);
         if (agent == null) {
@@ -627,18 +622,18 @@ public class AgentAuthService {
 ```java
 package demo.demo03.controller;
 
+import demo.demo03.auth.AgentAuthenticator;
+import demo.demo03.auth.AgentIdentity;
+import demo.demo03.auth.BearerTokenValidator;
+import demo.demo03.auth.SecurityValidator;
 import demo.demo03.config.GatewayMetrics;
 import demo.demo03.model.OAuthErrorResponse;
 import demo.demo03.model.ToolCallRequest;
 import demo.demo03.model.ToolCallResult;
 import demo.demo03.model.ToolInfo;
-import demo.demo03.service.audit.AuditService;
-import demo.demo03.service.auth.AgentAuthService;
-import demo.demo03.service.auth.AgentIdentity;
-import demo.demo03.service.auth.BearerTokenValidator;
-import demo.demo03.service.auth.SecurityValidator;
-import demo.demo03.service.registry.ToolDiscoveryService;
-import demo.demo03.service.router.ResilientToolRouter;
+import demo.demo03.service.AuditService;
+import demo.demo03.service.ToolDiscoveryService;
+import demo.demo03.router.ResilientToolRouter;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -648,7 +643,8 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Duration;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * 认证版调用端点（05 篇演化）：Bearer 优先（OAuth 资源服务器路径），
@@ -662,14 +658,14 @@ public class SecureToolGatewayController {
 
     private final ResilientToolRouter router;
     private final ToolDiscoveryService discovery;
-    private final AgentAuthService auth;
+    private final AgentAuthenticator auth;
     private final SecurityValidator validator;
     private final AuditService audit;
     private final GatewayMetrics metrics;
     private final BearerTokenValidator bearer;    // 本步新增
 
     public SecureToolGatewayController(ResilientToolRouter router, ToolDiscoveryService discovery,
-                                       AgentAuthService auth, SecurityValidator validator,
+                                       AgentAuthenticator auth, SecurityValidator validator,
                                        AuditService audit, GatewayMetrics metrics,
                                        BearerTokenValidator bearer) {
         this.router = router;
@@ -682,38 +678,43 @@ public class SecureToolGatewayController {
     }
 
     @PostMapping("/call")
-    public ResponseEntity<?> call(
+    public Mono<ResponseEntity<?>> call(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestHeader(value = "X-API-Key", required = false) String apiKey,
             @RequestBody ToolCallRequest request) {
         long start = System.currentTimeMillis();
-        // 第一道·认证（Bearer 优先，X-API-Key 兼容）：scope 不控工具面（白名单管工具面）
+        // 第一道·认证（Bearer 优先，X-API-Key 兼容；非阻塞，EventLoop 上执行没问题）：
+        // scope 不控工具面（白名单管工具面）
         AgentIdentity agent;
         try {
             agent = resolveIdentity(authorization, apiKey);
         } catch (SecurityException e) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new OAuthErrorResponse(
-                    "invalid_token", e.getMessage()));
+            return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new OAuthErrorResponse(
+                    "invalid_token", e.getMessage())));
         }
         ToolInfo tool = discovery.find(request.toolName());
         if (tool == null) {
-            return ResponseEntity.ok(ToolCallResult.failure(
-                    request.toolName(), "Tool not found: " + request.toolName(), 0));
+            return Mono.just(ResponseEntity.ok(ToolCallResult.failure(
+                    request.toolName(), "Tool not found: " + request.toolName(),
+                    "GET /demo03/tools 查看工具清单", 0)));
         }
         // 第二道·校验（白名单 + 注入 + 阈值），被拒也审计
         try {
             validator.validate(agent, request, tool);
         } catch (SecurityException e) {
             audit.record(agent.agentId(), tool.globalId(), request.arguments(),
-                    null, false, 0, e.getMessage());
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
-                    ToolCallResult.failure(tool.globalId(), e.getMessage(), 0));
+                    e.getMessage(), false, 0);
+            return Mono.just(ResponseEntity.status(HttpStatus.FORBIDDEN).body(
+                    ToolCallResult.failure(tool.globalId(), e.getMessage(),
+                            "按提示修正参数；白名单问题联系管理员", 0)));
         }
-        // 第三道·容错执行
-        ToolCallResult result = router.call(request, agent.agentId());
-        metrics.recordToolCall(tool.serverName(), tool.name(), result.success(),
-                Duration.ofMillis(System.currentTimeMillis() - start));
-        return ResponseEntity.ok(result);
+        // 第三道·容错执行：router.call 阻塞——boundedElastic 挪出 EventLoop（01 篇纪律）
+        return Mono.fromCallable(() -> {
+                ToolCallResult result = router.call(request);
+                metrics.recordToolCall(tool.serverName(), tool.name(), result.success(),
+                        System.currentTimeMillis() - start);
+                return (ResponseEntity<?>) ResponseEntity.ok(result);
+            }).subscribeOn(Schedulers.boundedElastic());
     }
 
     /** 双轨认证：Bearer 的 sub 解析回同一套 AgentIdentity；X-API-Key 走 03 篇路径。 */
@@ -768,7 +769,7 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo03/t
 # 预期输出：200
 ```
 
-失败排查：③ 401 且报过期 → 领 token 与调用间隔超过 15s（两条命令放同一块里连跑）；① 仍 200 → Controller 整类替换没落盘（旧版没有 Authorization 参数）；④ 401 → `AgentAuthService` 替换时丢了双表注册段的三行 `agents.put`（对照上方整类替换代码核对）。
+失败排查：③ 401 且报过期 → 领 token 与调用间隔超过 15s（两条命令放同一块里连跑）；① 仍 200 → Controller 整类替换没落盘（旧版没有 Authorization 参数）；④ 401 → `AgentAuthenticator` 替换时丢了双表注册段的三行 `agents.put`（对照上方整类替换代码核对）。
 
 ### 步骤 4：网关作为 OAuth 客户端——client_credentials 与租户透传
 
@@ -813,7 +814,7 @@ package demo.demo03.controller;
 
 import demo.demo03.model.OAuthErrorResponse;
 import demo.demo03.model.SaasOrder;
-import demo.demo03.service.auth.BearerTokenValidator;
+import demo.demo03.auth.BearerTokenValidator;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.http.HttpHeaders;
@@ -863,13 +864,13 @@ public class ProtectedSaasController {
 }
 ```
 
-`demo/demo03/service/auth/DownstreamTokenManager.java`（新建——缓存 + 预刷新 + 租户进 claim）：
+`demo/demo03/auth/DownstreamTokenManager.java`（新建——缓存 + 预刷新 + 租户进 claim）：
 
 ```java
-package demo.demo03.service.auth;
+package demo.demo03.auth;
 
 import demo.demo03.config.GatewayProperties;
-import demo.demo03.service.auth.TokenIssuer.IssuedToken;
+import demo.demo03.auth.TokenIssuer.IssuedToken;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -925,8 +926,8 @@ package demo.demo03.controller;
 
 import demo.demo03.model.OAuthErrorResponse;
 import demo.demo03.model.SaasOrder;
-import demo.demo03.service.auth.BearerTokenValidator;
-import demo.demo03.service.auth.DownstreamTokenManager;
+import demo.demo03.auth.BearerTokenValidator;
+import demo.demo03.auth.DownstreamTokenManager;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.http.HttpHeaders;
@@ -1070,7 +1071,7 @@ grep -c "领取新 token" /tmp/demo03.log
 - [ ] 新增 `@RestController` 类名均以 `Controller` 结尾；全部端点带 `/demo03` 前缀（`/demo03/oauth`、`/demo03/business/saas`、`/demo03/saas`）
 - [ ] 代码中零手写 JSON 字符串（token/错误体/订单全是 record + `tools.jackson` ObjectMapper 序列化）；curl 命令里的字面量不受限
 - [ ] 无 spring-security 任何 import（教学替身 + 自研校验承载；真实组件只在 §6 蓝图）；无 JUnit/Mockito/`src/test/`（验证全走接口三出口）
-- [ ] 每个代码块前有完整文件路径；4 处整类替换（PoolInitializer / GatewayProperties / AgentAuthService / SecureToolGatewayController）均为完整替换
+- [ ] 每个代码块前有完整文件路径；4 处整类替换（PoolInitializer / GatewayProperties / AgentAuthenticator / SecureToolGatewayController）均为完整替换
 - [ ] 教学替身身份在三处显式标注（TokenIssuer 类注、ProtectedSaasController 类注、§6 表格）
 - [ ] 每个新类出现的那一步即被消费（铁律五）：TokenIssuer→步骤 2 端点、BearerTokenValidator→步骤 3 控制器、DownstreamTokenManager→步骤 4 代理
 
