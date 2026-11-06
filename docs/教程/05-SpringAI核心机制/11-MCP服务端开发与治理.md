@@ -951,6 +951,34 @@ public class McpAuthWebFilter implements WebFilter, Ordered {
 
 工具执行侧就能按身份做数据权限（例如 `queryOrder` 只允许查本租户订单），配合 Exchange 的 `getClientInfo()` 双重核对。会话与鉴权的关系要注意：`Mcp-Session-Id` 是**会话标识不是身份凭证**——会话建立于 `initialize`，鉴权必须逐请求校验 Bearer Token，不能"握手时验一次、会话期内放行"。
 
+把上面骨架放进一次带鉴权的 tools/call 往返，与 §3.3 那张无鉴权时序对照着看：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant AG as Agent 客户端<br/>（每请求带 Bearer）
+    participant WF as McpAuthWebFilter<br/>（transport 层鉴权）
+    participant EP as /mcp 端点<br/>（RouterFunction）
+    participant Tool as @Tool 工具方法<br/>（业务 Service）
+
+    AG->>WF: POST /mcp（Authorization: Bearer + Mcp-Session-Id）
+    Note over WF: Mcp-Session-Id 是会话标识不是身份凭证——鉴权逐请求做
+    WF->>WF: JWKS 验签 → clientId/sub → 映射 agentId 与租户
+
+    alt 校验失败
+        WF-->>AG: 401 Unauthorized（请求不进协议层）
+    else 校验通过
+        WF->>EP: chain.filter + contextWrite（身份写入 Reactor Context）
+        EP->>Tool: tools/call 分发（CallToolRequest）
+        Tool->>Tool: currentAgentId() 从 Context 取身份（禁止 ThreadLocal）
+        Note over Tool: 数据权限：queryOrder 只查本租户订单<br/>配合 Exchange.getClientInfo() 双重核对
+        Tool-->>EP: CallToolResult
+        EP-->>AG: 200（结果经 SSE 或 HTTP 体回传）
+    end
+```
+
+鉴权的全部动作（验签、归因、401）都发生在 `/mcp` 端点**之前**的 WebFilter 一处——协议层与工具层对鉴权零感知；身份传导走 Reactor Context：`contextWrite` 放进去、`currentAgentId()` 取出来，全程不碰 ThreadLocal（WebFlux 铁律）。看完应得出：**会话标识 ≠ 身份凭证**，鉴权必须逐请求做，不能"握手验一次、会话期内放行"；工具层拿身份做数据权限，挂点就是骨架里的那一个 WebFilter。
+
 ### 4.4 观测：服务端侧 span/指标怎么暴露
 
 先给一个重要的实证结论：**mcp-core 2.0.0 jar 零 Micrometer/Observation 依赖**（`jar tf | grep -i observation` 零命中、pom 无 micrometer 坐标）——即 MCP **服务端侧没有内建观测埋点**。这与客户端侧形成对比：Spring AI 客户端的工具调用观测（`spring.ai.tools.observations.include-content` 等）覆盖的是"你作为 Agent 调别人工具"，不覆盖"你作为 MCP Server 被调"。所以服务端观测必须自建，好在挂点清晰：

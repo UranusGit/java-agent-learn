@@ -1093,6 +1093,33 @@ public class HybridAgentController {
 - **取消**：客户端可发 `notifications/cancelled`（携带被取消请求的 id），服务端"尽力而为"中止——协议不保证执行中的副作用真的停，所以**工具实现要幂等/可补偿**（呼应 [教程 15-架构师进阶/14-长任务持久化与中断恢复]）。
 - **进度**：调用 `tools/call` 时在 `_meta.progressToken` 里带上进度令牌，长任务 Server 会在执行期间回推 `notifications/progress`（进度百分比/消息）——这正是 §教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §4.5"工具执行中给前端发状态"的协议级通道。
 
+把三个控制手段放进同一次调用的生命周期，一眼看清谁在什么时候出手：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 客户端 Host<br/>（McpSyncClient）
+    participant S as MCP Server<br/>（长任务工具）
+
+    C->>S: tools/call（_meta.progressToken = "task-1"）
+    Note over C,S: requestTimeout 在 Client 构建期配置——协议本身无超时语义
+
+    loop 长任务执行期间
+        S-->>C: notifications/progress（progressToken，百分比/消息）
+    end
+
+    alt 正常完成
+        S-->>C: tools/call 响应（CallToolResult）
+    else 超时——客户端计时器先到点
+        Note over C: 迟到的响应按 JSON-RPC id 匹配后丢弃
+    else 主动取消
+        C->>S: notifications/cancelled（携带被取消请求的 id）
+        Note over S: 尽力而为中止——副作用不保证停，工具须幂等/可补偿
+    end
+```
+
+这张图把三个手段挂在同一次调用的三段时间轴上：**约定**（调用时带 `progressToken`）→ **执行中**（progress 回推是 Server 对"带令牌调用"的义务，不带令牌就没有进度）→ **收尾三分支**（正常响应 / 超时丢弃 / 主动取消）。看完应得出：超时与取消都是**客户端侧**手段，Server 永远只是"尽力而为"——所以慢工具的兜底责任在调用方的分级超时配置与被调方的幂等实现。
+
 ### 7.2 错误的两副面孔：JSON-RPC error vs isError
 
 MCP 把"错了"分成两层，处理策略完全不同：
@@ -1277,6 +1304,40 @@ sequenceDiagram
 | Streamable HTTP | 请求超时 / 连接异常 / 会话请求回 404 | **重新 initialize 换新会话**（§2.4②：会话过期服务端回 404 是规范语义，重握手即可，不用重建连接池） | starter 管理会话头与重握手；**退避重试策略要自建** |
 
 一个反直觉的实测发现要记下（2026-11-04，Spring AI 2.0.0 服务端）：**客户端发 DELETE 终止会话后，服务端实测该会话仍然可用**——DELETE 回 200，随后同一 `Mcp-Session-Id` 的 tools/list 照常 200，与规范描述的"DELETE 即终止"存在差距。工程含义：**不要把客户端 DELETE 当作服务端释放会话资源的可靠信号**，网关/负载均衡的会话表清理要以**空闲超时**为准（部署细节展开见 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §3.5]）。
+
+三幕连起来看——健康期怎么保养、半开怎么死、断掉怎么救：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 客户端 Host<br/>（McpSyncClient + 自建 ping）
+    participant S as MCP Server<br/>（keepAlive 只在服务端侧）
+
+    rect rgb(232, 245, 233)
+        Note over C,S: 第一幕 链路健康：探活与保活各司其职
+        loop 每 N 秒——客户端自建调度（SDK 无 keepAlive）
+            C->>S: ping()（协议级活性探测）
+            S-->>C: 空结果（只证链路活，不证工具可用）
+        end
+        S->>S: keepAlive 对空闲连接定时 ping（keep-alive-interval）
+    end
+
+    rect rgb(255, 243, 224)
+        Note over C,S: 第二幕 对端消失——半开连接被服务端掐死
+        Note over C,S: 网络故障 / 进程死亡：连接半开，两端都无感知
+        S->>S: keepAlive ping 无应答 → 掐死半开连接
+    end
+
+    rect rgb(255, 235, 238)
+        Note over C,S: 第三幕 恢复——断了就重握手，别复用旧会话
+        C->>S: tools/call（旧 Mcp-Session-Id）
+        S-->>C: 404 Session not found
+        C->>S: 重新 initialize（换新会话；退避重试策略自建）
+        S-->>C: 200 + 新 Mcp-Session-Id（业务状态在自有存储，会话无损）
+    end
+```
+
+三幕对应三个手段的分工：**第一幕**里客户端 ping 与服务端 keepAlive 并行各管一头（前者是探活与降级依据，后者负责收尸半开连接）；**第二幕**是半开连接的死法——对端消失后没有任何一方主动感知，直到 keepAlive 的 ping 无应答才被发现；**第三幕**是恢复的唯一正确姿势——收到 404 不重试旧会话，直接重新 initialize 换新会话，且业务状态留在自有存储（而非会话里），重握手才是无损操作。
 
 把三个手段串成一句运维口诀：**服务端配 keepAlive 掐半开，客户端自建 ping 探活，断了就重握手别复用旧会话**。
 
