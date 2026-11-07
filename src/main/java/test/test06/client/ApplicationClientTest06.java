@@ -6,6 +6,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 public class ApplicationClientTest06 {
     public static void main(String[] args) {
-        SpringApplication.run(ApplicationClientTest06.class, args);
+        SpringApplication application = new SpringApplication(ApplicationClientTest06.class);
+        application.setAdditionalProfiles("test06-client");
+        application.run(args);
     }
 }

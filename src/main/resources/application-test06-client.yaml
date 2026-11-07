@@ -9,8 +9,9 @@ spring:
         model: deepseek-flash
         timeout: 600s
     mcp:
+      server:
+        enabled: false
       client:
-        initialized: true
         streamable-http:
           connections:
             self:

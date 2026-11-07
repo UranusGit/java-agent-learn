@@ -14,9 +14,9 @@ public class ChatService {
     }
 
     public Flux<String> chat(String message) {
-        return Flux.defer(() -> chat.prompt()
-                        .user(message)
-                        .stream().content())
+        return chat.prompt()
+                .user(message)
+                .stream().content()
                 .subscribeOn(Schedulers.boundedElastic());
     }
 }

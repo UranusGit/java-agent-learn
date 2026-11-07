@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Configuration;
 public class ChatConfig {
     @Bean
     public ChatClient chatClient(ChatClient.Builder builder, @Qualifier("mcpToolCallbacks") ToolCallbackProvider mcpToolProvider) {
+        mcpToolProvider.getToolCallbacks();
         return builder
                 .defaultTools(mcpToolProvider)
                 .build();
