@@ -2,12 +2,26 @@
 
 > **定位**：本文讲 Spring AI 2.0.0 **工具调用的执行管线**——不是 `@Tool` 怎么声明（那是基础篇的内容），而是：一次工具调用从 ChatClient 到模型、再到工具执行的**完整数据流**由哪些组件接力完成；`ToolCallingChatOptions` 如何在运行时装配工具池；`ToolCallingAdvisor` 的执行循环与 `returnDirect` 短路；`ToolCallingManager.executeToolCalls` 的源码级执行原子操作；`FunctionToolCallback` / `MethodToolCallback` 编程式注册；`toolContext` 身份传递；`ToolCallResultConverter` 返回值工程；错误回填（错误是输出不是异常）；动态工具注册；企业级自定义 `ToolCallingManager` 装饰器（HITL 审批与审计的官方落点）；以及**工具循环的边界控制**——轮次/墙钟/Token/结果截断/递归深度各自拦在哪一层、超限后用硬失败还是优雅收口（§10）。读完这篇，你能对工具执行管线做任何一级的接管与改造。
 >
+> **怎么读这篇**：全篇沿一条动手主线走——五个 demo 层层加深（**注册工具看调用 → 裸管线手工循环 → 工具热上下线 → 审批审计装饰器 → 轮次墙钟守卫**），共用 §2.1 从空目录建起来的同一个工程，一路增量演化。每个 demo 先动手做、看到现象，再把现象背后的源码与规格讲透；夹在 demo 之间的 §3/§5/§6/§7 是规格与源码精读段，全部从你刚跑过的现象发问。没有环境跟跑也没关系：每个 demo 的预期现象都写在正文里（注明哪些行是确定性的、哪些随模型生成变化），读现象、学机制同样成立。
+>
 > **读者画像**：已经会用 `@Tool` 声明工具的中高级 Java 工程师；需要落地 HITL 审批、租户级工具池、工具审计、动态上下线等企业级能力的架构师。
 >
 > **前置阅读**：[教程 00-Agent基础与核心/03-工具调用]（`@Tool`/`@ToolParam` 声明式用法）、[教程 05-SpringAI核心机制/02-Advisor链与拦截器]（Advisor 链模型）。
 
 
 ## 1. 执行管线全景：2.0 的工具循环去哪了
+
+本篇的动手主线先给全景——五个 demo 层层加深，每个只做一件事，知识跟着 demo 走（表中「带出的知识」就是对应小节的正文）：
+
+| # | Demo | 在哪 | 做什么 | 你会看到什么 | 带出的知识 |
+|---|------|------|--------|-------------|-----------|
+| 1 | 注册工具看调用 | §2 | 空目录建工程，注册一个 `@Tool` 天气工具，问一句「北京今天多少度」 | 控制台打出 `[工具执行]` 日志行，回答里引用工具返回的数据 | 工程起步包、装配殊途同归于 options、执行管线四层接力 |
+| 2 | 裸管线手工循环 | §4 | 同一句话不走 ChatClient：ChatModel 直调，再接 `ToolCallingManager` 手工循环 | 现象一：模型**停在 tool_calls**、工具根本不执行；现象二：自组循环后拿到完整回答 | 循环归属（§1.1 断言的现象级证明）、`executeToolCalls` 七步、手工循环三坑 |
+| 3 | 工具热上下线 | §8 | 管理端注册/注销一个时间工具，不重启连问三次 | 无工具→模型如实说做不到；上线→工具执行日志+真实时间；下线→回到做不到 | 两级查找、resolver 兜底位、动态治理红线 |
+| 4 | 审批审计装饰器 | §9 | 给退款工具挂 `GovernedToolCallingManager`：未批准→拒绝回填，批准→放行 | `[审计]` 日志逐笔留痕；第一问回答是「需审批」转述，批准后同一句话直接执行 | 装饰器落点、`ToolExecutionResult` 手工构造、审批状态机 |
+| 5 | 轮次墙钟守卫 | §10.3 | 给循环装上轮次+墙钟双边界 | 超限后收到一句「停止调用工具」的收口文本，而不是异常栈 | 边界四落点、硬失败 vs 优雅收口 |
+
+五个 demo 共用一个工程，一路增量演化；Demo 2/3/4 会把 §1.1 的断言、「模型可见面由谁决定」这些结论一一跑成可见现象。
 
 ### 1.1 一个反直觉的事实：ChatModel 不再跑循环
 
@@ -25,6 +39,8 @@
 | 接管执行的方式 | 装饰 ChatModel，或开开关 | 装饰 `ToolCallingManager`（单一执行入口） |
 | 循环对 Advisor 链可见性 | 不可见（链上 Advisor 每轮无感知） | 循环在链内，`returnDirect` 可短路整条链 |
 | 开关 | `internalToolExecutionEnabled` | **无此开关**——`options` 不是 `ToolCallingChatOptions` 时循环自动跳过 |
+
+这条断言不用背——Demo 2（§4）会把它跑成你亲眼看到的现象：ChatModel 直调同一句话，模型停在 `tool_calls`，工具根本不会执行。
 
 > **想深入？→ [教程 05-SpringAI核心机制/02-Advisor链与拦截器]**：Advisor 链的执行顺序、`@Order` 语义与短路模型——本文的循环就嵌在那条链里。
 
@@ -54,7 +70,7 @@ sequenceDiagram
     end
 ```
 
-理解这张图，后续所有 API 都有了坐标：你在哪一层做改造，决定了你该实现哪个接口。
+理解这张图，后续所有 API 都有了坐标：你在哪一层做改造，决定了你该实现哪个接口。Demo 1 走完 ①→②→③→④ 全程（你对 `getWeather` 的提问就沿着这四层走了一圈）；Demo 2 把 ② 摘掉亲手接回；Demo 3/4/5 全部改造发生在 ③。
 
 ### 1.3 本文的实证基准
 
@@ -78,16 +94,204 @@ sequenceDiagram
 | `chat.model.ToolContext` | 构造器 `(Map<String, Object>)` + `getContext()` |
 | `support.ToolCallbacks` | `static from(Object...)` → `ToolCallback[]` |
 
-> 上表是**类级索引**；下文在各 API 首次使用处给出**完整规格**（参数表/默认值/返回值/异常）：`ToolCallingChatOptions.Builder` 见 §2.2，`DefaultToolCallingManager.Builder` 见 §3.1，`ToolExecutionResult` 见 §4.2，`@Tool`/`@ToolParam` 全属性见 §6.3。
+> 上表是**类级索引**；下文在各 API 首次使用处给出**完整规格**（参数表/默认值/返回值/异常）：`ToolCallingChatOptions.Builder` 见 §2.3，`DefaultToolCallingManager.Builder` 见 §3.1，`ToolExecutionResult` 见 §4.3，`@Tool`/`@ToolParam` 全属性见 §6.3。
 
 > **真实 API 基准**：完整对照表与常见错误形态见 [教程 23-SpringAI2-API基准/02-Tool与Observation真实API]。
 
 
-## 2. ToolCallingChatOptions：工具的运行时装配点
+## 2. Demo 1：注册一个工具，看模型真的调它（装配点：ToolCallingChatOptions）
 
-### 2.1 两条装配路径，殊途同归于 options
+### 2.1 从零建工程：空目录到一次工具调用
 
-基础篇讲过 `ChatClient` 的便捷方法 `.tools()` / `.toolCallbacks()`。进阶视角下要明白：**这些便捷方法不是独立通道，它们最终全部汇入 `ToolCallingChatOptions`**。`DefaultChatClientUtils` 的装配源码（`spring-ai-client-chat-2.0.0-sources.jar`）清晰地展示了这条汇聚链：
+Demo 1 的目标小到不能再小：**注册一个 `@Tool` 工具，问一句天气，亲眼看模型发起工具调用**。不装配 options、不碰源码——先把「声明一个工具 → 模型决定调它 → 拿到结果回答用户」这条最短链跑通，它是后面一切接管与改造的地基。
+
+**假设你手里就是一个空目录**。整个工程一共五个文件，先看全景，再逐个给全文——一行不省，照抄即用：
+
+```text
+tool-call-demo/
+├── pom.xml                                       # 工程清单：依赖与版本全在这
+└── src/main/
+    ├── java/com/example/toolcall/
+    │   ├── ToolCallDemoApplication.java          # 启动类：Spring Boot 应用的入口
+    │   ├── WeatherTools.java                     # Demo 1 主角：一个 @Tool 工具（演示桩）
+    │   └── ToolCallDemoRunner.java               # 发起提问：问一句天气，看模型调工具
+    └── resources/
+        └── application.yml                       # 配置文件：模型三要素（密钥/端点/模型名）
+```
+
+**① pom.xml 全文**（本体系基线 = Spring Boot 4.1.0 + Spring AI 2.0.0 + WebFlux + Java 21；每一行的作用见行内注释）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Boot 4.1.0 parent：统一管所有 spring-boot-* 依赖与插件的版本 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>tool-call-demo</artifactId>
+    <version>1.0.0</version>
+
+    <properties>
+        <java.version>21</java.version>
+        <!-- Spring AI 版本单独提属性：BOM 与依赖两处引用同一个值，升级只改这里 -->
+        <spring-ai.version>2.0.0</spring-ai.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Spring AI 全家桶版本对齐：所有 spring-ai-* 坐标不写版本号，由 BOM 统一管 -->
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- WebFlux 栈：§2.4/§6.3 的 REST 端点跑在响应式容器上（本体系主栈，非 MVC） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+        <!-- OpenAI 模型 starter：自动装配 ChatModel 与 ChatClient.Builder；
+             接 DeepSeek 等兼容端点不用换依赖，application.yml 里 base-url 改指向即可 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Boot Maven 插件：mvn spring-boot:run 与打可执行 jar 都靠它；版本由 parent 管 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+**② 启动类全文**（`src/main/java/com/example/toolcall/ToolCallDemoApplication.java`）：
+
+```java
+package com.example.toolcall;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class ToolCallDemoApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(ToolCallDemoApplication.class, args);
+    }
+}
+```
+
+**③ 工具全文**（`src/main/java/com/example/toolcall/WeatherTools.java`——`@Tool`/`@ToolParam` 的全部属性规格在 §6.3，这里先用最常见形态）：
+
+```java
+package com.example.toolcall;
+
+// Spring AI 2.0.0
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+
+/** Demo 1 的工具：一个 @Tool 方法。演示桩——返回固定数据，专注看「模型发起调用」这件事本身 */
+public class WeatherTools {
+
+    @Tool(description = "查询指定城市的实时天气（天气现象、气温、风力）")
+    public String getWeather(
+            @ToolParam(description = "城市名，例如：北京") String city) {
+        // 工具执行日志：这行 println 出现 = 模型真的发起了工具调用（Demo 1 的核心现象）
+        System.out.println("[工具执行] getWeather 被调用，city = " + city);
+        return "晴，气温 12°C，西北风 3 级";   // 演示桩：真实实现应在这里调用气象 API
+    }
+}
+```
+
+**④ 提问入口全文**（`src/main/java/com/example/toolcall/ToolCallDemoRunner.java`——容器就绪后自动执行一次，控制台直接看现象）：
+
+```java
+package com.example.toolcall;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** Spring AI 2.0.0 — Demo 1：注册一个 @Tool 工具，问一句，看模型发起工具调用 */
+@Configuration
+public class ToolCallDemoRunner {
+
+    @Bean
+    CommandLineRunner firstToolCall(ChatClient.Builder builder) {
+        ChatClient chatClient = builder.build();
+        return args -> {
+            System.out.println(">>> 提问：北京今天多少度？出门要加衣服吗？");
+            String answer = chatClient.prompt()
+                    .user("北京今天多少度？出门要加衣服吗？")
+                    .tools(new WeatherTools())   // 注册工具：把 @Tool 对象交给框架反射扫描
+                    .call()
+                    .content();
+            System.out.println("<<< 回答：" + answer);
+        };
+    }
+}
+```
+
+**⑤ application.yml 全文**（`src/main/resources/application.yml`——模型三要素：密钥、端点、模型名）：
+
+```yaml
+# application.yml — 模型三要素：密钥、端点、模型名
+spring:
+  application:
+    name: tool-call-demo                 # 应用名：日志与运维标识
+  ai:
+    openai:
+      api-key: ${DEEPSEEK_API_KEY}         # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误（fail-fast）
+      base-url: https://api.deepseek.com   # DeepSeek 的 OpenAI 兼容端点：SDK 在其后拼接 chat/completions
+      chat:
+        model: deepseek-chat               # 2.0.0 的键是 chat.model（1.x 的 chat.options.model 中缀已废弃——层级写错键会无声失效）
+```
+
+到这里工程已经能跑。启动它，看 Demo 1 的核心现象：
+
+```bash
+export DEEPSEEK_API_KEY=你的密钥    # 密钥从环境变量注入，不进代码
+mvn spring-boot:run                 # 看到 Started ToolCallDemoApplication 后等 Runner 输出
+```
+
+预期输出（形如下面这样——模型的措辞每次生成可能不同，**确定性的现象是中间那行 `[工具执行]` 日志：它只在工具真的被模型发起调用时出现**）：
+
+```text
+>>> 提问：北京今天多少度？出门要加衣服吗？
+[工具执行] getWeather 被调用，city = 北京
+<<< 回答：北京今天 12°C、晴，有 3 级西北风——气温偏低，建议穿厚外套或薄羽绒服。
+```
+
+一行失败排查：**没看到 `[工具执行]` 日志但回答正常**——说明模型这次没决定调工具（模型自主决策是概率行为；可在问题里加「用工具查」再试；「不调工具」的边界讨论见 §12）；**回答报 401/占位符错误**——先查 `echo $DEEPSEEK_API_KEY` 是否生效。
+
+工具生效了。但 `.tools(new WeatherTools())` 这一行在框架里去了哪？下一节拆。
+
+### 2.2 两条装配路径，殊途同归于 options
+
+Demo 1 里你只写了 `.tools(new WeatherTools())` 一行，工具就生效了——它和「显式配 options」不是两条平行世界。基础篇讲过 `ChatClient` 的便捷方法 `.tools()` / `.toolCallbacks()`。进阶视角下要明白：**这些便捷方法不是独立通道，它们最终全部汇入 `ToolCallingChatOptions`**。`DefaultChatClientUtils` 的装配源码（`spring-ai-client-chat-2.0.0-sources.jar`）清晰地展示了这条汇聚链：
 
 ```java
 // spring-ai-client-chat-2.0.0 DefaultChatClientUtils（框架源码，非业务代码）
@@ -117,9 +321,9 @@ ChatOptions processedChatOptions = builder.build();
 2. **重名校验是自动的**——`validateToolCallbacks` 在这条链里被调用，同名工具重复注册会在请求装配期直接抛异常。
 3. **工具能否生效，取决于模型默认 options 是否是 `ToolCallingChatOptions`**——`OpenAiChatOptions implements ToolCallingChatOptions`（javap 实证），所以 OpenAI 模型下一切顺理成章；若某个模型实现的默认 options 不具备工具能力，`.tools()` 收集的回调将无处安放。
 
-### 2.2 options 直接装配：显式写法
+### 2.3 options 直接装配：显式写法
 
-绕过便捷方法直接装配 options 是运行时动态决定工具集的正门。注意语法差异（传 Builder 不 build）：
+绕过便捷方法直接装配 options 是运行时动态决定工具集的正门——Demo 3（§8）按请求从注册表装配工具池，走的正是这条正门。注意语法差异（传 Builder 不 build）：
 
 ```java
 import java.util.List;
@@ -161,11 +365,11 @@ public String ask(ChatClient chatClient, List<ToolCallback> runtimeTools, String
 | `topP(Double)` / `topK(Integer)` | `Double` / `Integer` | 核采样截断参数 |
 | `frequencyPenalty(Double)` / `presencePenalty(Double)` | `Double` | 重复惩罚（频率/存在） |
 | `stopSequences(List<String>)` | `List<String>` | 命中即提前终止生成 |
-| `build()` | —— | 构建 `ToolCallingChatOptions`；注意 §2.1 的结论——`.options()` 入参要 Builder 本身，这条链上**不要**调用它 |
+| `build()` | —— | 构建 `ToolCallingChatOptions`；注意 §2.2 的结论——`.options()` 入参要 Builder 本身，这条链上**不要**调用它 |
 
 > 采样参数族（`model` 到 `stopSequences`）声明自父接口 `ChatOptions.Builder`，`ToolCallingChatOptions.Builder<B>` 以抽象方法重声明后返回自身类型——所以可以链式连续调用。
 
-### 2.3 企业级样例①：按租户装配工具池
+### 2.4 企业级样例①：按租户装配工具池
 
 多租户场景下，「每个租户能用哪些工具」是运行时才能回答的问题——订阅档位、灰度白名单、合规区域都影响工具池。正确做法是：启动时扫描注册**全量候选工具**到目录，请求期按租户身份**裁剪出本次可用的子集**，装配进 `ToolCallingChatOptions`：
 
@@ -196,7 +400,9 @@ public class TenantToolRegistry {
     /** 租户 → 可用工具名集合（生产环境来自配置中心/数据库，此处示意内存版） */
     private final Map<String, Set<String>> tenantGrants = new ConcurrentHashMap<>();
 
-    /** 启动期注册：把所有候选工具收入目录 */
+    /** 启动期注册：把所有候选工具收入目录
+     *  （OrderQueryTools/RefundTools/ReportTools 是你的业务工具类——最小形态：
+     *    每个 class 里放若干 @Tool(description="...") public 方法，此处从简不展开） */
     public TenantToolRegistry(
             OrderQueryTools orderTools,
             RefundTools refundTools,
@@ -272,6 +478,8 @@ public class TenantChatController {
 
 ## 3. ToolCallingAdvisor：执行循环的真正拥有者
 
+Demo 1 里你没有写任何 Advisor 代码，工具循环却发生了——谁在跑？本节拆解那个「你没写但它一直在跑」的组件：默认装配、循环逐段精读、循环条件与历史策略。Demo 2（§4）会把这套循环摘出来手工重放一遍。
+
 ### 3.1 默认装配：你没用它，但它一直在
 
 `ChatClient.builder(chatModel)` 内部会自动装配一个 `ToolCallingAdvisor`。`DefaultChatClientBuilder` 构造器源码：
@@ -291,7 +499,7 @@ toolCallingAdvisorBuilder = Objects.requireNonNullElse(toolCallingAdvisorBuilder
 
 | 方法 | 参数类型 | 默认行为 | 含义 |
 |------|---------|---------|------|
-| `observationRegistry(ObservationRegistry)` | Micrometer 观测注册表 | 不设则无观测 | `TOOL_CALL` Observation 的挂点（§4.2 第 6 步） |
+| `observationRegistry(ObservationRegistry)` | Micrometer 观测注册表 | 不设则无观测 | `TOOL_CALL` Observation 的挂点（§4.3 第 6 步） |
 | `toolCallbackResolver(ToolCallbackResolver)` | 工具解析器 | `DelegatingToolCallbackResolver(List.of())` 空链 | 两级查找的兜底位——动态注册就挂这（§8） |
 | `toolExecutionExceptionProcessor(ToolExecutionExceptionProcessor)` | 异常处理器 | `DefaultToolExecutionExceptionProcessor`（默认回填路径） | 「错误回填 vs 硬抛」的开关（§4.4） |
 | `build()` | —— | —— | 构建 `DefaultToolCallingManager` |
@@ -345,33 +553,46 @@ public ChatClientResponse adviseCall(ChatClientRequest chatClientRequest, CallAd
 2. **循环在链内**：`callAdvisorChain.copy(this).nextCall(...)` 每一轮都重新走一遍链的下游。链上位于它**之后**的 Advisor 每轮都会执行（记忆注入、RAG 增强每轮重新生效），位于它**之前**的只在进入循环前执行一次。安排 Advisor 顺序时，这是决定性知识。
 3. **执行委托给 Manager，循环条件可插拔**：Advisor 自己不碰工具，只编排；循环继续条件由 `ToolExecutionEligibilityChecker`（`Function<ChatResponse, Boolean>`，默认 `chatResponse != null && chatResponse.hasToolCalls()`）判定。执行细节（查找、异常回填、Observation）全在 `ToolCallingManager`——装饰 Manager 一处，循环每轮都经过（§9 的审批落点就在这）。
 4. **returnDirect 短路**：`break` 直接跳出循环，工具结果经 `buildGenerations` 包装后原样返回给调用方，**模型不再润色**。
-5. **历史自管理、无轮次上限**：默认 `conversationHistoryEnabled = true`，每轮把 `conversationHistory()`（原消息 + 本轮 AssistantMessage + ToolResponseMessage）作为下一轮指令。源码里没有「最多 N 轮」的保护——死循环防护是**你的**责任（§3.4、§9.2 与 §10 给方案）。
+5. **历史自管理、无轮次上限**：默认 `conversationHistoryEnabled = true`，每轮把 `conversationHistory()`（原消息 + 本轮 AssistantMessage + ToolResponseMessage）作为下一轮指令。源码里没有「最多 N 轮」的保护——死循环防护是**你的**责任（§3.4、§9.1 与 §10 给方案）。
 
 ### 3.3 ToolExecutionEligibilityChecker：定制「什么算一次工具调用」
 
-默认判定是「响应含 tool_calls」。把它换成自定义实现，可以改变循环语义。典型用途：**只在特定模型/特定标志下循环**：
+默认判定是「响应含 tool_calls」。把它换成自定义实现，可以改变循环语义。典型用途：**只在特定模型/特定标志下循环**（下面把 §3.2 骨架里的「关键装配」补全成可编译形态）：
 
 ```java
-// Spring AI 2.0.0 —— 关键装配（节选示意，完整 import 与上文一致）
-ToolExecutionEligibilityChecker strictChecker = chatResponse ->
-        chatResponse != null
-                && chatResponse.hasToolCalls()
-                && chatResponse.hasFinishReasons(java.util.Set.of("tool_calls"));
+import io.micrometer.observation.ObservationRegistry;
 
-ChatClient client = ChatClient.builder(
-                chatModel,
-                io.micrometer.observation.ObservationRegistry.NOOP,
-                null,
-                null,
-                ToolCallingAdvisor.builder()
-                        .toolCallingManager(ToolCallingManager.builder().build())
-                        .toolExecutionEligibilityChecker(strictChecker))
-        .build();
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
+import org.springframework.ai.chat.model.ChatModel;
+// Spring AI 2.0.0
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.model.tool.ToolExecutionEligibilityChecker;
+
+/** 定制循环条件的完整装配：只在 finish_reason 为 tool_calls 时继续循环 */
+@Bean
+ChatClient strictLoopClient(ChatModel chatModel) {
+    ToolExecutionEligibilityChecker strictChecker = chatResponse ->
+            chatResponse != null
+                    && chatResponse.hasToolCalls()
+                    && chatResponse.hasFinishReasons(java.util.Set.of("tool_calls"));
+
+    ChatClient client = ChatClient.builder(
+                    chatModel,
+                    ObservationRegistry.NOOP,
+                    null,
+                    null,
+                    ToolCallingAdvisor.builder()
+                            .toolCallingManager(ToolCallingManager.builder().build())
+                            .toolExecutionEligibilityChecker(strictChecker))
+            .build();
+    return client;
+}
 ```
 
-注意 `ChatClient.builder` 的五参重载（javap 实证）：第四参之后是 `ToolCallingAdvisor.Builder<?>`——这是**替换默认循环组件**的官方入口。传了自定义 Builder 后，`ObservationRegistry` 不会自动透传给里面的 `ToolCallingManager`（源码 javadoc 明确说明），需要自己在 `.toolCallingManager(...)` 里配。
+注意 `ChatClient.builder` 的五参重载（javap 实证：`builder(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention, ToolCallingAdvisor.Builder<?>)`）：第五参是 `ToolCallingAdvisor.Builder<?>`——这是**替换默认循环组件**的官方入口，Demo 3/4/5 的自定义装配都走它。传了自定义 Builder 后，`ObservationRegistry` 不会自动透传给里面的 `ToolCallingManager`（源码 javadoc 明确说明），需要自己在 `.toolCallingManager(...)` 里配。
 
-架构提醒：checker 只看得见 `ChatResponse`，拿不到对话历史，所以**「最大轮次」这类有状态限制不适合在 checker 里做**（无状态接口 + 有状态需求 = 竞态隐患）。轮次控制请放装饰器（§9.2 与 §10 有完整实现）。
+架构提醒：checker 只看得见 `ChatResponse`，拿不到对话历史，所以**「最大轮次」这类有状态限制不适合在 checker 里做**（无状态接口 + 有状态需求 = 竞态隐患）。轮次控制请放装饰器（§9.1 与 §10 有完整实现）。
 
 ### 3.4 conversationHistoryEnabled：谁管对话历史
 
@@ -418,50 +639,14 @@ sequenceDiagram
     end
 ```
 
-这张图建议配合 §4.2 的 `executeToolCalls` 源码精读一起看——时序图上 `ToolCallingManager` 框内的三步，就是下一节要逐段拆的执行原子操作。
+这张图建议配合 §4.3 的 `executeToolCalls` 源码精读一起看——时序图上 `ToolCallingManager` 框内的三步，就是下一节要逐段拆的执行原子操作。Demo 2 会先让你在控制台看见这张图的前半段（模型停在 `tool_calls`），再手工把后半段走完。
 
 
-## 4. ToolCallingManager 与 ToolExecutionResult：执行的原子层
+## 4. Demo 2：裸管线手工循环——ToolCallingManager 与 ToolExecutionResult 的执行原子层
 
-### 4.1 resolveToolDefinitions：把定义交给模型
+Demo 2 把 ChatClient 摘掉：**同一个问题直接调 `ChatModel`，看模型停在哪**；再接上 `ToolCallingManager` 手工把循环跑通。跑通一遍，执行原子层的每个部件你都亲手摸过了。
 
-```java
-// spring-ai-model-2.0.0 DefaultToolCallingManager（框架源码，节选）
-@Override
-public List<ToolDefinition> resolveToolDefinitions(ToolCallingChatOptions chatOptions) {
-    List<ToolCallback> toolCallbacks = new ArrayList<>(
-            !CollectionUtils.isEmpty(chatOptions.getToolCallbacks()) ? chatOptions.getToolCallbacks() : List.of());
-    return toolCallbacks.stream().map(ToolCallback::getToolDefinition).toList();
-}
-```
-
-逻辑朴素：options 里的每个 `ToolCallback` 取出 `ToolDefinition`（`name()` / `description()` / `inputSchema()` 三元组）。`OpenAiChatModel.createRequest` 调用它把定义填进请求体的 `tools` 参数（源码 847 行实证）。**模型可见的工具面 = resolveToolDefinitions 的输出**——§2.3 的租户裁剪正是作用在这条链的前端（options 装配期）。
-
-### 4.2 executeToolCalls：七步执行原子操作
-
-`executeToolCalls(Prompt, ChatResponse)` 是整个管线的核心，源码行为可以拆成七步，每一步都有明确的故障模式与治理含义：
-
-1. **定位工具调用代**：从 `chatResponse.getResults()` 里找第一个 `getOutput().getToolCalls()` 非空的 `Generation`；找不到直接抛 `IllegalStateException("No tool call requested by the chat model")`。所以这个方法只该在 `hasToolCalls()` 为真后调用。
-2. **构建 ToolContext**：`prompt.getOptions()` 若是 `ToolCallingChatOptions`，取 `getToolContext()` **防御性拷贝**进新 `HashMap`，包成 `ToolContext`。上下文从请求一路到工具，中间不经过模型——模型看不到也改不了（§6 详解）。
-3. **遍历 toolCalls**：一个 AssistantMessage 可能携带多个并行工具调用，逐一执行。
-4. **查找回调，两级**：先在 `prompt` options 的 `toolCallbacks` 里按名过滤；找不到走 `toolCallbackResolver.resolve(toolName)` 兜底；再找不到抛 `IllegalStateException("No ToolCallback found for tool name: ...")`（§8 的动态注册正是挂在第二级）。
-5. **returnDirect AND 语义**：多个工具调用时，最终 `returnDirect = 所有回调的 toolMetadata.returnDirect() 逐个 AND`（源码：`returnDirect = returnDirect && toolCallback.getToolMetadata().returnDirect()`）——只要有一个工具要交给模型润色，整轮就不短路。
-6. **执行与异常回填**：`toolCallback.call(argumentsJson, toolContext)` 包在 `TOOL_CALL` Observation 里（参数、结果都进观测上下文）；抛出 `ToolExecutionException` 时不向上传播，而是交给 `ToolExecutionExceptionProcessor.process(ex)` 把**错误文本**作为工具结果（§4.4）；结果为 null 回填空串。空参数 JSON 回填 `"{}"`（流式场景模型可能漏传）。
-7. **重建对话历史**：`conversationHistory = 原始消息 + 本轮 AssistantMessage + ToolResponseMessage`。`ToolResponseMessage.ToolResponse` 是 record `(id, name, responseData)`——id 对应模型给的 tool_call id，回传时模型靠它配对。
-
-`ToolExecutionResult` 就是第 6、7 步产物 plus 短路标志的打包：`conversationHistory()` 给循环续接用，`returnDirect()` 给 Advisor 短路判断用，静态 `buildGenerations(...)` 把工具响应包装成 `Generation`（metadata 里带 `FINISH_REASON = "returnDirect"`）供直接返回。
-
-`ToolExecutionResult` 的完整规格（javap 实证：接口 + 默认实现 Builder）——这张表回答「这个返回值有哪些成员、什么时候你会亲手构造它」：
-
-| 成员 | 签名 | 返回值 / 语义 |
-|------|------|-------------|
-| `conversationHistory()` | 无参 → `List<Message>` | 重建后的完整对话历史（原消息 + 本轮 AssistantMessage + ToolResponseMessage），循环续接的下一轮指令 |
-| `returnDirect()` | 无参 → `boolean`（default 方法） | 本轮是否短路直返（多工具 AND 语义在第 5 步已算好） |
-| `buildGenerations(result)` | `static`，入参 `ToolExecutionResult` → `List<Generation>` | 工具响应 → `Generation`（metadata 带 `FINISH_REASON`），供 returnDirect 短路时直接返回 |
-| 常量 | `FINISH_REASON` / `METADATA_TOOL_ID` / `METADATA_TOOL_NAME` | Generation metadata 的键名 |
-| `builder()` | `static` → Builder：`conversationHistory(List<Message>)` / `returnDirect(boolean)` / `build()` | 手工构造执行结果——§9.2 审批拒绝回填正是用它拼出「拒绝说明历史」 |
-
-### 4.3 手工执行循环：不经过 ChatClient 的裸管线
+### 4.1 手工循环：不走 ChatClient 的裸管线
 
 循环在 Advisor 层意味着：**直接用 ChatModel 时，工具不会自动执行**。这既是陷阱（从 1.x 迁移的人会发现「工具不跑了」）也是自由（你可以完全接管循环节奏）。手工循环的标准形态：
 
@@ -529,7 +714,107 @@ public class ManualToolLoop {
 }
 ```
 
-三个容易踩的坑，全部源自 §4.2 的源码行为：**options 必须每轮随行**（`executeToolCalls` 从 `prompt.getOptions()` 取工具池和 toolContext，漏传则第二轮找不到工具直接抛 `IllegalStateException`）；**历史要整体替换**（`conversationHistory()` 是完整历史，不是增量）；**轮次熔断必须自己写**（框架不设上限）。
+> 存放位置：`src/main/java/com/example/toolcall/ManualToolLoop.java`——顶部补一行 `package com.example.toolcall;`，其余逐字照抄（Demo 工程里与 Runner 同包，互相引用不需要 import）。
+
+跑 Demo 2（在 §2.1 的工程里加一个 Runner，`ManualToolLoop` 即上面的类）：
+
+```java
+package com.example.toolcall;
+
+import java.util.List;
+
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.chat.messages.UserMessage;
+// Spring AI 2.0.0
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.ToolCallbacks;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** Spring AI 2.0.0 — Demo 2：ChatModel 直调（现象一）→ 手工循环跑通（现象二） */
+@Configuration
+public class BarePipelineDemo {
+
+    @Bean
+    CommandLineRunner barePipeline(ChatModel chatModel) {
+        // 工具与 Demo 1 同款：@Tool 对象反射成回调数组
+        List<ToolCallback> tools = List.of(ToolCallbacks.from(new WeatherTools()));
+        return args -> {
+            // ── 现象一：ChatModel 单程——模型停在 tool_calls，工具根本不会执行 ──
+            ChatResponse raw = chatModel.call(new Prompt(
+                    List.of(new UserMessage("北京今天多少度？出门要加衣服吗？")),
+                    ToolCallingChatOptions.builder().toolCallbacks(tools).build()));
+            System.out.println("hasToolCalls = " + raw.hasToolCalls());
+            System.out.println("模型文本输出 = " + raw.getResult().getOutput().getText());
+            System.out.println("模型请求的工具 = " + raw.getResult().getOutput().getToolCalls().get(0).name()
+                    + "，参数 = " + raw.getResult().getOutput().getToolCalls().get(0).arguments());
+            // ↑ 全程没有任何 [工具执行] 日志——循环不在 ChatModel 里（§1.1 断言的现象级证明）
+
+            // ── 现象二：接上 ToolCallingManager 自组循环，同一句话拿到最终回答 ──
+            ManualToolLoop loop = new ManualToolLoop(chatModel, ToolCallingManager.builder().build(), 5);
+            System.out.println("裸管线最终回答 = " + loop.run("北京今天多少度？出门要加衣服吗？", tools));
+        };
+    }
+}
+```
+
+预期输出（形如——`arguments` 的 JSON 由模型生成、每次可能略有差异；**确定性的是「没有任何 `[工具执行]` 日志出现在现象一」这件事本身**）：
+
+```text
+hasToolCalls = true
+模型文本输出 = null
+模型请求的工具 = getWeather，参数 = {"city":"北京"}
+裸管线最终回答 = 北京今天 12°C、晴，西北风 3 级——建议加一件厚外套。
+```
+
+现象一里 `模型文本输出 = null`：模型此刻没有生成面向用户的文本——它把「回答」放在了工具调用请求里（`tool_calls`），等工具结果回来才继续。现象一与现象二之间只差一个 `ToolCallingManager`：循环的每一轮它内部做了什么，就是下一节的七步。
+
+三个容易踩的坑，全部源自 §4.3 的源码行为：**options 必须每轮随行**（`executeToolCalls` 从 `prompt.getOptions()` 取工具池和 toolContext，漏传则第二轮找不到工具直接抛 `IllegalStateException`）；**历史要整体替换**（`conversationHistory()` 是完整历史，不是增量）；**轮次熔断必须自己写**（框架不设上限——`ManualToolLoop` 的 `maxRounds` 参数就是为此存在，企业级装饰器版见 §9.1 与 §10）。
+
+### 4.2 resolveToolDefinitions：把定义交给模型
+
+Demo 2 现象一里，模型知道该调 `getWeather`、参数怎么传——谁把工具定义交给模型的？答案在 `resolveToolDefinitions`：
+
+```java
+// spring-ai-model-2.0.0 DefaultToolCallingManager（框架源码，节选）
+@Override
+public List<ToolDefinition> resolveToolDefinitions(ToolCallingChatOptions chatOptions) {
+    List<ToolCallback> toolCallbacks = new ArrayList<>(
+            !CollectionUtils.isEmpty(chatOptions.getToolCallbacks()) ? chatOptions.getToolCallbacks() : List.of());
+    return toolCallbacks.stream().map(ToolCallback::getToolDefinition).toList();
+}
+```
+
+逻辑朴素：options 里的每个 `ToolCallback` 取出 `ToolDefinition`（`name()` / `description()` / `inputSchema()` 三元组）。`OpenAiChatModel.createRequest` 调用它把定义填进请求体的 `tools` 参数（源码 847 行实证）。**模型可见的工具面 = resolveToolDefinitions 的输出**——§2.4 的租户裁剪正是作用在这条链的前端（options 装配期）。
+
+### 4.3 executeToolCalls：七步执行原子操作
+
+Demo 2 现象二里循环的每一轮，`executeToolCalls(Prompt, ChatResponse)` 内部都在做这七步——它是整个管线的核心，每一步都有明确的故障模式与治理含义：
+
+1. **定位工具调用代**：从 `chatResponse.getResults()` 里找第一个 `getOutput().getToolCalls()` 非空的 `Generation`；找不到直接抛 `IllegalStateException("No tool call requested by the chat model")`。所以这个方法只该在 `hasToolCalls()` 为真后调用。
+2. **构建 ToolContext**：`prompt.getOptions()` 若是 `ToolCallingChatOptions`，取 `getToolContext()` **防御性拷贝**进新 `HashMap`，包成 `ToolContext`。上下文从请求一路到工具，中间不经过模型——模型看不到也改不了（§6 详解）。
+3. **遍历 toolCalls**：一个 AssistantMessage 可能携带多个并行工具调用，逐一执行。
+4. **查找回调，两级**：先在 `prompt` options 的 `toolCallbacks` 里按名过滤；找不到走 `toolCallbackResolver.resolve(toolName)` 兜底；再找不到抛 `IllegalStateException("No ToolCallback found for tool name: ...")`（§8 的动态注册正是挂在第二级）。
+5. **returnDirect AND 语义**：多个工具调用时，最终 `returnDirect = 所有回调的 toolMetadata.returnDirect() 逐个 AND`（源码：`returnDirect = returnDirect && toolCallback.getToolMetadata().returnDirect()`）——只要有一个工具要交给模型润色，整轮就不短路。
+6. **执行与异常回填**：`toolCallback.call(argumentsJson, toolContext)` 包在 `TOOL_CALL` Observation 里（参数、结果都进观测上下文）；抛出 `ToolExecutionException` 时不向上传播，而是交给 `ToolExecutionExceptionProcessor.process(ex)` 把**错误文本**作为工具结果（§4.4）；结果为 null 回填空串。空参数 JSON 回填 `"{}"`（流式场景模型可能漏传）。
+7. **重建对话历史**：`conversationHistory = 原始消息 + 本轮 AssistantMessage + ToolResponseMessage`。`ToolResponseMessage.ToolResponse` 是 record `(id, name, responseData)`——id 对应模型给的 tool_call id，回传时模型靠它配对。
+
+`ToolExecutionResult` 就是第 6、7 步产物 plus 短路标志的打包：`conversationHistory()` 给循环续接用，`returnDirect()` 给 Advisor 短路判断用，静态 `buildGenerations(...)` 把工具响应包装成 `Generation`（metadata 里带 `FINISH_REASON = "returnDirect"`）供直接返回。
+
+`ToolExecutionResult` 的完整规格（javap 实证：接口 + 默认实现 Builder）——这张表回答「这个返回值有哪些成员、什么时候你会亲手构造它」：
+
+| 成员 | 签名 | 返回值 / 语义 |
+|------|------|-------------|
+| `conversationHistory()` | 无参 → `List<Message>` | 重建后的完整对话历史（原消息 + 本轮 AssistantMessage + ToolResponseMessage），循环续接的下一轮指令 |
+| `returnDirect()` | 无参 → `boolean`（default 方法） | 本轮是否短路直返（多工具 AND 语义在第 5 步已算好） |
+| `buildGenerations(result)` | `static`，入参 `ToolExecutionResult` → `List<Generation>` | 工具响应 → `Generation`（metadata 带 `FINISH_REASON`），供 returnDirect 短路时直接返回 |
+| 常量 | `FINISH_REASON` / `METADATA_TOOL_ID` / `METADATA_TOOL_NAME` | Generation metadata 的键名 |
+| `builder()` | `static` → Builder：`conversationHistory(List<Message>)` / `returnDirect(boolean)` / `build()` | 手工构造执行结果——§9.1 审批拒绝回填正是用它拼出「拒绝说明历史」 |
 
 ### 4.4 错误是输出，不是异常：ToolExecutionExceptionProcessor
 
@@ -542,11 +827,12 @@ public class ManualToolLoop {
 | `alwaysThrow = true` | **抛出** | 显式选择 1.x 式「失败即中断」 |
 | 其余（默认路径） | **回填** `exception.getMessage()`；消息为空时回填 `"Exception occurred in tool: <工具名> (<异常类SimpleName>)"` | 「错误是输出」：模型读到错误描述后可自行修正参数重试——这是 Agent 自愈能力的来源 |
 
-这个默认值是审慎的架构决策：LLM 收到 `参数 date 格式错误，应为 yyyy-MM-dd` 这样的回填后，下一轮大概率会修正参数——把一次必然失败的调用变成一次自愈。而系统级故障（连接池耗尽、OOM）回填给模型毫无意义且浪费 Token，所以源码对非 RuntimeException 选择了硬抛。企业级落地时，用 `DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(false).rethrowExceptions(List.of(业务关键异常.class)).build()` 精确控制边界，并经 `DefaultToolCallingManager.builder().toolExecutionExceptionProcessor(processor)` 装配进自定义 Manager（§8.2 有完整装配链）。
+这个默认值是审慎的架构决策：LLM 收到 `参数 date 格式错误，应为 yyyy-MM-dd` 这样的回填后，下一轮大概率会修正参数——把一次必然失败的调用变成一次自愈。而系统级故障（连接池耗尽、OOM）回填给模型毫无意义且浪费 Token，所以源码对非 RuntimeException 选择了硬抛。企业级落地时，用 `DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(false).rethrowExceptions(List.of(业务关键异常.class)).build()` 精确控制边界，并经 `DefaultToolCallingManager.builder().toolExecutionExceptionProcessor(processor)` 装配进自定义 Manager（§8.1 有完整装配链）。
 
 ### 4.5 企业级样例④：工具超时与失败回填
 
 回填机制的完整企业级用法：**工具内部自己做超时与降级，把失败转成「可行动的错误信息」**——模型读到后知道下一步该干什么：
+
 ```java
 import java.time.Duration;
 import java.util.concurrent.TimeoutException;
@@ -567,7 +853,10 @@ public class ResilientOrderTools {
 
     public record OrderResult(String orderId, String status, String amount) {}
 
-    private final OrderQueryClient orderClient;   // 你的下游客户端
+    // OrderQueryClient 是你的下游客户端——最小形态：
+    // interface OrderQueryClient { OrderResult query(String orderId, Duration timeout) throws TimeoutException; }
+    // （参数格式错误时抛 IllegalArgumentException；接口声明 throws 才能让下面的 catch 编译通过）
+    private final OrderQueryClient orderClient;
 
     public ResilientOrderTools(OrderQueryClient orderClient) {
         this.orderClient = orderClient;
@@ -613,7 +902,7 @@ public class ResilientOrderTools {
 
 ## 5. 编程式注册：FunctionToolCallback 与 MethodToolCallback
 
-`@Tool` 注解 + `ToolCallbacks.from` 是声明式路径。但工具名、描述、Schema 需要**运行时计算**时（多语言文案、按租户裁剪参数字段、从配置中心拉描述），必须走编程式路径。两个真实类：`FunctionToolCallback`（函数式）与 `MethodToolCallback`（反射式）。
+Demo 3（§8）动态上线的 `currentClock` 工具，就是编程式路径造出来的——什么时候注解不够用？工具名、描述、Schema 需要**运行时计算**时（多语言文案、按租户裁剪参数字段、从配置中心拉描述），必须走编程式路径。`@Tool` 注解 + `ToolCallbacks.from` 是声明式路径。两个真实类：`FunctionToolCallback`（函数式）与 `MethodToolCallback`（反射式）。
 
 ### 5.1 FunctionToolCallback：四种 builder 重载与 inputType 铁律
 
@@ -673,7 +962,7 @@ public class RefundToolFactory {
 
 两个细节值得记住：**工具名在 `builder()` 第一个参数传入，Builder 上没有 `.name()` 方法**；泛型容器类型（如 `List<Order>`）作输入时用 `.inputType(new ParameterizedTypeReference<List<Order>>() {})` 防 erasure——`inputType(Type)` 重载就是为它准备的。`Supplier` 与 `Consumer` 形态的工具没有输入类型，`DefaultToolCallResultConverter` 遇到 `Void.TYPE` 返回固定串 `"Done"`（源码实证）——**无返回值的工具也要给模型一个约定应答**，`"Done"` 就是那个约定。
 
-**基础案例：最小 Supplier 工具**（上面的 `RefundToolFactory` 是携带 toolContext 的经典形态，这里先看最小可运行形态——无输入、无上下文，两行核心）：
+**基础案例：最小 Supplier 工具**（上面的 `RefundToolFactory` 是携带 toolContext 的经典形态，这里先看最小可运行形态——无输入、无上下文，两行核心。Demo 3 动态上线的正是它）：
 
 ```java
 import java.time.LocalDateTime;
@@ -683,10 +972,13 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 
 /** 最小编程式工具：运行时注册的"服务器当前时间"查询 */
-ToolCallback clockTool = FunctionToolCallback
-        .builder("currentClock", () -> LocalDateTime.now().toString())  // Supplier<O>：无输入形态
-        .description("获取服务器当前时间，ISO-8601 格式")
-        .build();   // 不需要 .inputType(...)——Supplier 重载源码已自动 .inputType(Void.class)
+public class MinimalClockTool {
+
+    ToolCallback clockTool = FunctionToolCallback
+            .builder("currentClock", () -> LocalDateTime.now().toString())  // Supplier<O>：无输入形态
+            .description("获取服务器当前时间，ISO-8601 格式")
+            .build();   // 不需要 .inputType(...)——Supplier 重载源码已自动 .inputType(Void.class)
+}
 ```
 
 一个容易猜错的源码行为：四种重载里**只有 `Supplier` 重载自动设置输入类型**（`builder(String, Supplier<O>)` 源码：`return builder(name, function).inputType(Void.class)`），`Function`/`BiFunction`/`Consumer` 形态仍然必须显式 `.inputType(...)`，漏了会在 `build()` 被 `Assert.notNull` 拦下。
@@ -713,10 +1005,12 @@ ToolCallback clockTool = FunctionToolCallback
 | 适用 | 绝大多数业务工具 | 动态/多语言/按租户定制工具 | 存量方法桥接、需要精确 Schema |
 | 反模式 | —— | 把复杂业务逻辑塞进 lambda（不可测） | 手写 Schema 与实现漂移（Schema 说了方法没做） |
 
-一个务实的分工：**注解为主（80% 的常规工具），FunctionToolCallback 处理动态装配（§2.3 租户池的动态成员），MethodToolCallback 只在桥接存量代码时出场**。
+一个务实的分工：**注解为主（80% 的常规工具），FunctionToolCallback 处理动态装配（§2.4 租户池的动态成员），MethodToolCallback 只在桥接存量代码时出场**。
 
 
 ## 6. toolContext：调用方身份的正规通道
+
+Demo 4（§9）的审批装饰器要从 `toolContext` 里取 `tenantId` 判断放不放行——这个 Map 是谁放进去的、凭什么比模型传参可信？本节给答案。
 
 ### 6.1 机制：上下文从 options 到工具，不经过模型
 
@@ -746,7 +1040,7 @@ private static ToolContext buildToolContext(Prompt prompt, AssistantMessage assi
 
 同 key 冲突时用 `ToolCallingChatOptions.mergeToolContext(defaults, runtime)` 的语义：**运行时值覆盖默认值**。多租户网关的推荐分层是：Client 级放常量（服务名、环境标识），请求级放身份（租户、用户、会话）。
 
-**基础案例：传递与读取的最小闭环**（先看通道本身，§6.3 再看 WebFlux 身份贯通的经典形态）：
+**基础案例：传递与读取的最小闭环**（先看通道本身，§6.3 再看 WebFlux 身份贯通的经典形态）——把正文片段补全成可编译形态：
 
 ```java
 import java.util.Map;
@@ -757,16 +1051,22 @@ import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 
 /** 请求侧塞入 → 工具侧读取，全程不经过模型 */
-String answer = chatClient.prompt()
-        .user("查一下我的订单")
-        .toolContext(Map.of("tenantId", "t-1001"))   // 请求级塞入（Client 级 defaultToolContext 同理）
-        .call()
-        .content();
+public class ToolContextMinimalDemo {
 
-static class MinimalTools {
-    @Tool(description = "查询当前租户的订单数")
-    public String orderCount(ToolContext ctx) {      // 声明 ToolContext 参数，框架自动注入
-        return "租户 " + ctx.getContext().get("tenantId") + " 共 42 笔订单";
+    public String ask(ChatClient chatClient) {
+        String answer = chatClient.prompt()
+                .user("查一下我的订单")
+                .toolContext(Map.of("tenantId", "t-1001"))   // 请求级塞入（Client 级 defaultToolContext 同理）
+                .call()
+                .content();
+        return answer;
+    }
+
+    static class MinimalTools {
+        @Tool(description = "查询当前租户的订单数")
+        public String orderCount(ToolContext ctx) {      // 声明 ToolContext 参数，框架自动注入
+            return "租户 " + ctx.getContext().get("tenantId") + " 共 42 笔订单";
+        }
     }
 }
 ```
@@ -867,6 +1167,8 @@ public class TenantAwareChatController {
 
 ## 7. 返回值工程：ToolCallResultConverter 与 returnDirect
 
+Demo 4 第二问的回答里有「退款单号 rf-A123」——`RefundOutput` 这个 Java 对象是怎么变成模型可读文本的？本节拆返回值工程的两件事：转换器三分支与 returnDirect 短路。
+
 ### 7.1 DefaultToolCallResultConverter 的三分支
 
 工具方法的返回对象如何变成给模型看的字符串？答案在 `DefaultToolCallResultConverter.convert`（源码实证三分支）：
@@ -963,32 +1265,16 @@ public class OffloadResultConverter implements ToolCallResultConverter {
 
 ### 7.4 returnDirect：跳过模型润色的直通车
 
-`@Tool(returnDirect = true)` 或 `ToolMetadata.builder().returnDirect(true).build()` 声明的工具，其结果**不回给模型**，由 `ToolCallingAdvisor` 经 `buildGenerations` 直接作为最终 Generation 返回（§3.2 第 ⑥ 步的 `break`）。语义上的 AND 规则（§4.2 第 5 步）决定了它只适合**单工具独轮**：本轮模型只调了这一个工具、且它是 returnDirect，才短路。
+`@Tool(returnDirect = true)` 或 `ToolMetadata.builder().returnDirect(true).build()` 声明的工具，其结果**不回给模型**，由 `ToolCallingAdvisor` 经 `buildGenerations` 直接作为最终 Generation 返回（§3.2 第 ⑥ 步的 `break`）。语义上的 AND 规则（§4.3 第 5 步）决定了它只适合**单工具独轮**：本轮模型只调了这一个工具、且它是 returnDirect，才短路。
 
 适用判断：结果的「最终形态」已由工具给出、模型再加工只会引入错误或延迟的场景——查快递单号状态（结果就是结构化事实）、查询账户余额（数字不容润色）、触发一次通知后的回执。不适用：结果需要与用户语气衔接的自然语言场景（模型润色正是价值所在）。
 
 
-## 8. 动态工具：ToolCallbackResolver 与运行时注册
+## 8. Demo 3：不重启上下线一个工具——ToolCallbackResolver 与运行时注册
 
-### 8.1 两级查找：options 优先，resolver 兜底
+Demo 3 的目标：**应用不重启、ChatClient 不重建，让一个工具完成「上线 → 被模型调用 → 下线」的完整生命周期**。三次问同一句话，现象对比就是本节全部知识。
 
-§4.2 第 4 步的查找顺序值得单独成节，因为它是**插件化工具架构的挂点**。`DefaultToolCallingManager.executeToolCall` 源码：
-
-```java
-// spring-ai-model-2.0.0 DefaultToolCallingManager（框架源码，节选）
-ToolCallback toolCallback = toolCallbacks.stream()
-    .filter(tool -> toolName.equals(tool.getToolDefinition().name()))
-    .findFirst()
-    .orElseGet(() -> this.toolCallbackResolver.resolve(toolName));   // 第二级：resolver 兜底
-
-if (toolCallback == null) {
-    throw new IllegalStateException("No ToolCallback found for tool name: " + toolName);
-}
-```
-
-模型 hallucinate 出一个不存在的工具名时，走完两级查找后抛 `IllegalStateException`——注意这不是回填，是**硬失败**（名字查找失败属于模型行为错误，与工具执行失败不同类）。默认 resolver 是 `DelegatingToolCallbackResolver(List.of())`——空链，直接返回 null。所以：**不配置 resolver 时，options 里没有的工具就是真的不存在**。
-
-### 8.2 企业级样例⑤：动态注册与注销
+### 8.1 企业级样例⑤：动态注册与注销
 
 实现 `ToolCallbackResolver`，配一个并发安全的注册表，工具就能在**不重启、不重建 ChatClient** 的前提下上下线——前提是自定义 `ToolCallingManager` 并把它装配进 `ToolCallingAdvisor`：
 
@@ -1041,40 +1327,151 @@ public class DynamicToolRegistry implements ToolCallbackResolver {
 }
 ```
 
-装配位置与 §3.3 完全一致（`ChatClient.builder` 五参重载 + `ToolCallingAdvisor.builder()`），唯一差异是把注册表挂进 Manager 的 resolver 位：
+装配位置与 §3.3 完全一致（`ChatClient.builder` 五参重载 + `ToolCallingAdvisor.builder()`），唯一差异是把注册表挂进 Manager 的 resolver 位（下面把装配片段补全成可编译形态；放进任意 `@Configuration` 即可，注册表是上面的 `@Component` 单例）：
 
 ```java
-// Spring AI 2.0.0 —— 与 §3.3 的差异只在 ToolCallingManager 一处（其余装配参数同 §3.3）
-ToolCallingManager dynamicToolCallingManager = DefaultToolCallingManager.builder()
-        .observationRegistry(observationRegistry)
-        .toolCallbackResolver(registry)   // DynamicToolRegistry 挂进兜底查找位
-        .toolExecutionExceptionProcessor(DefaultToolExecutionExceptionProcessor.builder()
-                .alwaysThrow(false)
-                .build())
-        .build();
+import io.micrometer.observation.ObservationRegistry;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.context.annotation.Bean;
+// Spring AI 2.0.0
+import org.springframework.ai.model.tool.DefaultToolCallingManager;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.context.annotation.Configuration;
+
+/** Demo 3 的客户端装配：与 §3.3 的差异只在 ToolCallingManager 一处（注册表挂进兜底查找位） */
+@Configuration
+public class DynamicToolClientConfig {
+
+    @Bean
+    ChatClient dynamicToolClient(ChatModel chatModel,
+                                 ObservationRegistry observationRegistry,
+                                 DynamicToolRegistry registry) {
+        ToolCallingManager dynamicToolCallingManager = DefaultToolCallingManager.builder()
+                .observationRegistry(observationRegistry)
+                .toolCallbackResolver(registry)   // DynamicToolRegistry 挂进兜底查找位
+                .toolExecutionExceptionProcessor(DefaultToolExecutionExceptionProcessor.builder()
+                        .alwaysThrow(false)
+                        .build())
+                .build();
+
+        return ChatClient.builder(
+                        chatModel,
+                        observationRegistry,
+                        null,
+                        null,
+                        ToolCallingAdvisor.builder().toolCallingManager(dynamicToolCallingManager))
+                .build();
+    }
+}
 ```
 
 > **装配细节**：`.advisorOrder(...)` 不设置即可——Builder 默认值就是 `DEFAULT_ORDER`（`HIGHEST_PRECEDENCE + 300`）；`toolExecutionEligibilityChecker` 同理保留默认（`hasToolCalls` 判定）。传了自定义 `ToolCallingAdvisor.Builder` 后，`observationRegistry` 不会自动透传给内部的 `ToolCallingManager`（§3.3 的源码行为），所以上面必须显式 `.observationRegistry(...)`。
 
-动态上线的治理红线：**注销不是瞬间安全**——已进入 Advisor 循环的对话若在下一轮查找时工具已消失，会得到 `IllegalStateException`（§8.1），应先摘流量（从模型可见池移除，让模型不再选择它）再延迟注销；**上线要走灰度**——新工具先进灰度租户池（§2.3 的授权机制天然支持），观察 `TOOL_CALL` 观测指标后再全量。
+跑 Demo 3（`clockTool()` 即 §5.1 的最小 Supplier 工具，加一行执行日志让「工具真的跑了」可见）：
+
+```java
+package com.example.toolcall;
+
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClient;
+// Spring AI 2.0.0
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.function.FunctionToolCallback;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** Spring AI 2.0.0 — Demo 3：不重启上下线一个工具，连问三次看现象对比 */
+@Configuration
+public class DynamicToolDemoRunner {
+
+    @Bean
+    CommandLineRunner dynamicToolDemo(ChatClient dynamicToolClient, DynamicToolRegistry registry) {
+        return args -> {
+            ask(dynamicToolClient, registry, "现在几点了？");     // ① 工具未上线：模型只能如实说做不到
+
+            registry.register(clockTool());                       // ② 管理端上线（不重启、不重建客户端）
+            ask(dynamicToolClient, registry, "现在几点了？");     // ③ 工具被调用，回答带真实时间
+
+            registry.unregister("currentClock");                  // ④ 下线（生产要先摘流量，见下方红线）
+            ask(dynamicToolClient, registry, "现在几点了？");     // ⑤ 回到 ① 的形态
+        };
+    }
+
+    /** 按请求装配工具池：模型可见清单 = 注册表当前内容（§2.4 租户池的同型动作） */
+    private void ask(ChatClient client, DynamicToolRegistry registry, String question) {
+        List<ToolCallback> pool = registry.listNames().stream().map(registry::resolve).toList();
+        String answer = client.prompt()
+                .user(question)
+                .options(ToolCallingChatOptions.builder().toolCallbacks(pool))   // 传 Builder 不 build（§2.3）
+                .call()
+                .content();
+        System.out.println("回答：" + answer);
+    }
+
+    /** §5.1 的最小 Supplier 工具，加一行执行日志让现象可见 */
+    private ToolCallback clockTool() {
+        return FunctionToolCallback
+                .builder("currentClock", () -> {
+                    String now = java.time.LocalDateTime.now().toString();
+                    System.out.println("[工具执行] currentClock -> " + now);
+                    return now;
+                })
+                .description("获取服务器当前时间，ISO-8601 格式")
+                .build();   // Supplier 重载已自动 .inputType(Void.class)
+    }
+}
+```
+
+预期输出（形如——回答措辞每次生成可能不同；**确定性的是那行 `[工具执行]` 日志只在 ③ 出现**，①/⑤ 的工具池是空列表，模型根本看不到工具）：
+
+```text
+回答：抱歉，我无法获取实时时间——我没有可用的查询时间的工具。
+[工具执行] currentClock -> 2026-11-07T14:32:05.123
+回答：现在是 2026 年 11 月 7 日 14 点 32 分（服务器时间）。
+回答：抱歉，我无法获取实时时间——我没有可用的查询时间的工具。
+```
+
+两个角色别混：注册表在 Demo 3 里同时充当**模型可见清单源**（`ask()` 按请求从注册表装配池，§2.4 租户池的同型动作）和**执行期兜底查找源**（resolver 位——第二级查找什么时候被走到，见下节）。
+
+动态上线的治理红线：
+
+- **注销不是瞬间安全**——已进入 Advisor 循环的对话若在下一轮查找时工具已消失，会得到 `IllegalStateException`（§8.2），应先摘流量（从模型可见池移除，让模型不再选择它）再延迟注销；
+- **上线要走灰度**——新工具先进灰度租户池（§2.4 的授权机制天然支持），观察 `TOOL_CALL` 观测指标后再全量。
 
 > **想深入？→ [教程 11-企业级架构主干/10-灰度发布与版本管理]**：工具版本与 Prompt/模型灰度共用同一套流量切分机制。
 > **想深入？→ [教程 11-企业级架构主干/04-工具执行可观测与审计]**：`spring.ai.tools.observations.include-content` 与 TOOL_CALL 观测的完整配置。
 
+### 8.2 两级查找：options 优先，resolver 兜底
 
-## 9. 企业级自定义 ToolCallingManager：审批与审计的官方落点
+Demo 3 的 ③ 里工具被执行、① 里模型根本看不到工具——工具的「可见」与「可执行」各查一次。§4.3 第 4 步的查找顺序值得单独成节，因为它是**插件化工具架构的挂点**。`DefaultToolCallingManager.executeToolCall` 源码：
 
-### 9.1 为什么装饰 Manager，而不是写 Advisor
+```java
+// spring-ai-model-2.0.0 DefaultToolCallingManager（框架源码，节选）
+ToolCallback toolCallback = toolCallbacks.stream()
+    .filter(tool -> toolName.equals(tool.getToolDefinition().name()))
+    .findFirst()
+    .orElseGet(() -> this.toolCallbackResolver.resolve(toolName));   // 第二级：resolver 兜底
 
-HITL（危险操作人工审批）的落点选择，在 2.0.0 的架构下有唯一正解：**装饰 `ToolCallingManager`**。理由有三：
+if (toolCallback == null) {
+    throw new IllegalStateException("No ToolCallback found for tool name: " + toolName);
+}
+```
 
-1. **单一执行入口**：无论调用方用 ChatClient 还是手工循环、无论循环跑多少轮、无论静态还是动态工具——每次工具执行必经 `executeToolCalls`。装饰这里 = 覆盖 100% 的执行。
-2. **Advisor 层管不了执行细节**：`ToolCallingAdvisor` 只编排（决定何时调 executeToolCalls），拿不到单个工具的参数粒度；自己写审批 Advisor 则要重新实现整个循环逻辑（轮次、历史续接、returnDirect 短路……），重复造框架已有且仍在演进的轮子。
-3. **异常回填语义天然配合**：审批拒绝时返回一个「拒绝说明」作为工具结果回填给模型，模型会向用户转述「该操作需管理员批准」——而不是抛异常炸掉整个对话。
+模型 hallucinate 出一个不存在的工具名时，走完两级查找后抛 `IllegalStateException`——注意这不是回填，是**硬失败**（名字查找失败属于模型行为错误，与工具执行失败不同类）。默认 resolver 是 `DelegatingToolCallbackResolver(List.of())`——空链，直接返回 null。所以：**不配置 resolver 时，options 里没有的工具就是真的不存在**。
 
-本体系的架构铁律正是：「HITL 正确落点：`ToolCallingManager` 装饰器或 `ToolCallback` 包装层，不是 Advisor」。
 
-### 9.2 完整样例：审批 + 审计装饰器
+## 9. Demo 4：给工具执行装上审批与审计——企业级自定义 ToolCallingManager
+
+Demo 4 给退款工具（§5.1 的 `refundOrder`）装上审批门：**未批准的调用被「拒绝回填」挡下（模型向用户转述审批要求，对话不炸），审批中心放行后同一句话直接执行**——全程审计日志逐笔留痕。验证出口 = 审计日志行（接口验证三出口之 grep 日志）。
+
+### 9.1 完整样例：审批 + 审计装饰器
 
 ```java
 import java.util.ArrayList;
@@ -1223,7 +1620,109 @@ public class GovernedToolCallingManager implements ToolCallingManager {
 }
 ```
 
-装配方式与 §8.2 相同（`ChatClient.builder` 五参重载 + `ToolCallingAdvisor.builder().toolCallingManager(governed)`），装饰器包住 `DefaultToolCallingManager`，三层治理叠加生效。
+> 存放位置：`src/main/java/com/example/toolcall/GovernedToolCallingManager.java`——顶部补一行 `package com.example.toolcall;`，其余逐字照抄；`RefundToolFactory` 同包（§5.1）。
+
+装配方式与 §8.1 相同（`ChatClient.builder` 五参重载 + `ToolCallingAdvisor.builder().toolCallingManager(governed)`），装饰器包住 `DefaultToolCallingManager`，三层治理叠加生效。跑 Demo 4：
+
+```java
+package com.example.toolcall;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatModel;
+// Spring AI 2.0.0
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import io.micrometer.observation.ObservationRegistry;
+
+/** Spring AI 2.0.0 — Demo 4：未批准拒绝回填 → 审批放行，审计日志逐笔留痕 */
+@Configuration
+public class ApprovalDemoRunner {
+
+    @Bean
+    CommandLineRunner approvalDemo(ChatModel chatModel) {
+        // 装配 GovernedToolCallingManager：包住默认 Manager，危险名单只列退款工具
+        GovernedToolCallingManager governed = new GovernedToolCallingManager(
+                ToolCallingManager.builder().build(),
+                Set.of("refundOrder"),
+                new LoggingAuditSink());
+
+        // 五参 builder：第 5 参传入自定义 ToolCallingAdvisor.Builder（§3.3 的替换默认循环组件入口）
+        ChatClient client = ChatClient.builder(
+                        chatModel,
+                        ObservationRegistry.NOOP,
+                        null,
+                        null,
+                        ToolCallingAdvisor.builder().toolCallingManager(governed))
+                .build();
+
+        ToolCallback refundTool = new RefundToolFactory().refundTool("zh");   // §5.1 的退款工具
+
+        return args -> {
+            // 第一问：refundOrder 在危险名单且未批准 → 装饰器回填拒绝说明
+            System.out.println("第一问回答：" + ask(client, refundTool));
+
+            governed.approve("refundOrder", "t-1001");   // 审批中心放行（生产是异步工作流回调）
+
+            // 第二问：同一句话，批准后直接执行
+            System.out.println("第二问回答：" + ask(client, refundTool));
+        };
+    }
+
+    private String ask(ChatClient client, ToolCallback refundTool) {
+        return client.prompt()
+                .user("帮我退掉订单 A123 的 199 元款项")
+                // options 传 Builder 不 build（§2.3）；身份走 toolContext 不走模型参数（§6）
+                .options(ToolCallingChatOptions.builder()
+                        .toolCallbacks(List.of(refundTool))
+                        .toolContext("tenantId", "t-1001")
+                        .toolContext("userId", "u-9527"))
+                .call()
+                .content();
+    }
+
+    /** 最小审计落地：审计事件打成一行日志（TreeMap 排序让输出键序确定；生产接 Kafka/审计库） */
+    static class LoggingAuditSink implements GovernedToolCallingManager.AuditSink {
+        @Override
+        public void record(Map<String, String> event) {
+            System.out.println("[审计] " + new TreeMap<>(event));
+        }
+    }
+}
+```
+
+预期输出（形如——`arguments` 的 JSON 内容与两问的回答措辞由模型生成；**确定性的是四行 `[审计]` 日志的事件序列**：REQUEST→PENDING→REQUEST→APPROVED）：
+
+```text
+[审计] {arguments={"orderId":"A123","reason":"订单问题退款","amount":199.0}, event=TOOL_CALL_REQUEST, round=1, tenantId=t-1001, tool=refundOrder}
+[审计] {event=TOOL_CALL_PENDING, tenantId=t-1001, tool=refundOrder}
+第一问回答：您的退款请求属于高风险操作，需要管理员在审批中心批准后重试。该请求已进入审批流程，审批通过后可重新发起。
+[审计] {arguments={"orderId":"A123","reason":"订单问题退款","amount":199.0}, event=TOOL_CALL_REQUEST, round=2, tenantId=t-1001, tool=refundOrder}
+[审计] {event=TOOL_CALL_APPROVED, tenantId=t-1001, tool=refundOrder}
+第二问回答：退款已受理：退款单号 rf-A123，当前状态 PROCESSING by u-9527。
+```
+
+两问之间的差异只有一个动作（`approve`）——这就是「拒绝回填」与「放行」的分界。除了审计日志行，每次真正的工具执行还挂在 `TOOL_CALL` Observation 上（§3.1 表格第 1 行的 `observationRegistry` 挂点）；Demo 4 传了 `NOOP` 等于关观测——生产换真实 registry 后即可在 Trace 与指标出口看到（配置正本见文末 [教程 11-企业级架构主干/04-工具执行可观测与审计]）。
+
+### 9.2 为什么装饰 Manager，而不是写 Advisor
+
+HITL（危险操作人工审批）的落点选择，在 2.0.0 的架构下有唯一正解：**装饰 `ToolCallingManager`**。理由有三：
+
+1. **单一执行入口**：无论调用方用 ChatClient 还是手工循环、无论循环跑多少轮、无论静态还是动态工具——每次工具执行必经 `executeToolCalls`。装饰这里 = 覆盖 100% 的执行。
+2. **Advisor 层管不了执行细节**：`ToolCallingAdvisor` 只编排（决定何时调 executeToolCalls），拿不到单个工具的参数粒度；自己写审批 Advisor 则要重新实现整个循环逻辑（轮次、历史续接、returnDirect 短路……），重复造框架已有且仍在演进的轮子。
+3. **异常回填语义天然配合**：审批拒绝时返回一个「拒绝说明」作为工具结果回填给模型，模型会向用户转述「该操作需管理员批准」——而不是抛异常炸掉整个对话。
+
+本体系的架构铁律正是：「HITL 正确落点：`ToolCallingManager` 装饰器或 `ToolCallback` 包装层，不是 Advisor」。Demo 4 的两问现象就是这条铁律的用户视角：拒绝以「回答」出现，不是以异常出现。
 
 ### 9.3 审批状态机与异步展开
 
@@ -1262,20 +1761,28 @@ stateDiagram-v2
 | 流式循环 | 工具执行后用 `internalStream(...)` **递归**下一轮，无计数器、无深度参数 | 同文件 L284-L333（递归点 L327-L329） |
 | options / 接口面 | `ToolCallingChatOptions` 只有 `getToolCallbacks()` / `getToolContext()` / `mutate()`；`ToolCallingManager` 只有 `resolveToolDefinitions` / `executeToolCalls` 两个抽象方法——都没有轮次、超时、预算概念 | javap `spring-ai-model-2.0.0` 实证（§3.1） |
 
-对 `spring-ai-client-chat` / `spring-ai-model` 两个模块的 sources 做常量检索，`maxIterations` / `maxRounds` / `MAX_ROUNDS` 零命中——不存在隐藏开关。**结论：框架不设轮次上限，死循环防护是应用层的责任**；提示词里写「最多调用三次工具」不构成约束，只有代码里的计数器算数。
+对 `spring-ai-client-chat` / `spring-ai-model` 两个模块的 sources 做常量检索，`maxIterations` / `maxRounds` / `MAX_ROUNDS` 零命中——不存在隐藏开关。**结论：框架不设轮次上限，死循环防护是应用层的责任**；提示词里写「最多调用三次工具」不构成约束，只有代码里的计数器算数（`ManualToolLoop` 的 `maxRounds`、`GovernedToolCallingManager` 的 `MAX_ROUNDS`、Demo 5 的守卫，都是这个责任的三种落法）。
 
-**默认历史策略的代价**：`conversationHistoryEnabled` 默认 `true`（Builder L429），每轮把 `conversationHistory()`（原始消息 + 本轮 `AssistantMessage` + `ToolResponseMessage`）整体作为下一轮指令（L190-L202）。第 N 轮请求携带 `k + 2(N−1)` 条消息，N 轮累计 prompt ≈ `N·k + N(N−1)·m`（m = 每组工具往返的 token）——工具结果越大、轮次越多，**账单呈二次增长**，上下文窗口也会先于预算耗尽。三条对冲手段常组合使用：`conversationHistoryEnabled(false)` + 记忆 Advisor（每轮只喂 system + 最后一条，L193-L199；代价是模型看不到更早的工具细节，需记忆策略兜底，§3.4）、工具结果截断/落盘（§7.3）、轮次与预算双封顶（本节）。
+**默认历史策略的代价**：`conversationHistoryEnabled` 默认 `true`（Builder L429），每轮把 `conversationHistory()`（原始消息 + 本轮 `AssistantMessage` + `ToolResponseMessage`）整体作为下一轮指令（L190-L202）。第 N 轮请求携带 `k + 2(N−1)` 条消息，N 轮累计 prompt ≈ `N·k + N(N−1)·m`（m = 每组工具往返的 token）——工具结果越大、轮次越多，**账单呈二次增长**，上下文窗口也会先于预算耗尽。
+
+三条对冲手段常组合使用：
+
+- `conversationHistoryEnabled(false)` + 记忆 Advisor——每轮只喂 system + 最后一条（L193-L199）；代价是模型看不到更早的工具细节，需记忆策略兜底（§3.4）；
+- 工具结果截断/落盘（§7.3）；
+- 轮次与预算双封顶（本节，Demo 5 给完整实现）。
 
 ### 10.2 四类边界的落点表
 
 | 边界类型 | 拦在哪一层 | 不拦的默认行为（实证） | 拦下后的返回形态 |
 |---|---|---|---|
-| **最大轮次** | `ToolCallingManager` 装饰器（每轮必经，§9.1）或手工循环计数（§4.3 的 `maxRounds`） | 无上限：`do-while` / 递归都没有计数器（§10.1 证据链） | 硬失败或优雅收口，按 §10.3 判据选 |
+| **最大轮次** | `ToolCallingManager` 装饰器（每轮必经，§9.2）或手工循环计数（§4.1 的 `maxRounds`） | 无上限：`do-while` / 递归都没有计数器（§10.1 证据链） | 硬失败或优雅收口，按 §10.3 判据选 |
 | **墙钟 / Token 预算** | 墙钟：Manager 装饰器，每次 `executeToolCalls` 前检查 deadline（模型生成本身靠 HTTP 客户端/流空闲超时，09 §3.2）；Token：循环内层 Advisor（order 大于 `DEFAULT_ORDER`，每轮可见本轮响应）或观测/计量层 | 框架无时间/预算概念（options javap 无相关键）；历史默认累积 → prompt token 二次增长（§10.1） | 优雅收口优先；「预算闸门不可恢复」类用硬失败；累计 Token 需与轮次同构的会话窗口状态 |
 | **单次工具结果截断** | `ToolCallResultConverter`（§7.2/§7.3） | `DefaultToolCallResultConverter` 全量 JSON 进上下文（§7.1 三分支），没有长度上限；结果直接进入下一轮 prompt | 截断 + 明确标记，或落盘换引用（§7.3 样例） |
 | **递归深度**（工具内再调 Agent） | 工具实现层；深度计数走 `toolContext`（§6，别用 ThreadLocal） | 框架完全不可见：工具就是普通方法调用，深度 = JVM 栈，`StackOverflowError` 才暴露 | 工具内拒绝并回填「嵌套过深」给模型（错误是输出，§4.4） |
 
-### 10.3 超限后的收口：硬失败 vs 优雅收口
+### 10.3 Demo 5：轮次 + 墙钟守卫——硬失败 vs 优雅收口
+
+超限后的两种收口语义先对照清楚：
 
 | 语义 | 实现 | 调用方看到什么 | 适用判据 |
 |---|---|---|---|
@@ -1284,9 +1791,25 @@ stateDiagram-v2
 
 优雅收口能成立的机制在 `ToolExecutionResult.buildGenerations`（L67-L84）：它检查 `conversationHistory` 的**最后一条消息**，若为 `ToolResponseMessage`，就把每条 `ToolResponse.responseData` 包成一个 `AssistantMessage` 作为最终 `Generation` 返回。所以「给用户一句收口说明」不需要额外通道——把它写进合成的工具结果即可。注意它是按 `ToolResponse` 逐条生成 Generation 的：本轮有多个工具调用时，每个 id 都要回一条（协议配对），客户端 `content()` 取第一条。
 
-> **import 清单**（与 §9.2 同源）：`org.springframework.ai.model.tool.*`、`org.springframework.ai.chat.messages.{AssistantMessage, Message, ToolResponseMessage}`、`org.springframework.ai.chat.model.ChatResponse`、`org.springframework.ai.chat.prompt.Prompt`、`org.springframework.ai.tool.definition.ToolDefinition`、`java.time.Duration`、`java.util.*`、`java.util.concurrent.*`。
+下面的守卫把两种语义都装好（默认走优雅收口，硬失败是注释掉的一行变体；import 清单与 §9.1 的 `GovernedToolCallingManager` 同源，已并入代码块）：
 
 ```java
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+// Spring AI 2.0.0
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.model.tool.ToolExecutionResult;
+import org.springframework.ai.tool.definition.ToolDefinition;
+
 // Spring AI 2.0.0 —— 轮次 + 墙钟守卫：装饰 ToolCallingManager，每次工具执行前检查
 public class RoundGuardToolCallingManager implements ToolCallingManager {
 
@@ -1358,16 +1881,24 @@ public class RoundGuardToolCallingManager implements ToolCallingManager {
 }
 ```
 
-装配方式与 §9.2 相同：`ToolCallingAdvisor.builder().toolCallingManager(new RoundGuardToolCallingManager(defaultManager, 8, Duration.ofSeconds(60)))`。四个设计选择值得在评审里说清楚：**计数放在 Manager 而不是 Advisor**——只有这里覆盖全部轮次且拿得到 `toolContext` 的会话键；**先计数后执行**——失败也算一轮，堵住「失败重试」这条绕过路径；**优雅收口用 `returnDirect(true)`**——它让循环在同一轮内停住，不会因为「再问一次模型」而把刚省下的预算又花出去；**会话窗口按 TTL 回收**——正常结束的会话不会再进入 `executeToolCalls`，生产用 Caffeine `expireAfterWrite` 或定时清理，否则会话表会随会话数无限增长。
+装配方式与 §9.1 相同：`ToolCallingAdvisor.builder().toolCallingManager(new RoundGuardToolCallingManager(defaultManager, 8, Duration.ofSeconds(60)))`。装饰可以叠层——Demo 5 把守卫套在 Demo 4 的审批装饰器外面（`new RoundGuardToolCallingManager(governed, 8, Duration.ofSeconds(60))`），审批在内、边界在外。四个设计选择值得在评审里说清楚：
+
+- **计数放在 Manager 而不是 Advisor**——只有这里覆盖全部轮次且拿得到 `toolContext` 的会话键；
+- **先计数后执行**——失败也算一轮，堵住「失败 → 重试」这条绕过路径；
+- **优雅收口用 `returnDirect(true)`**——它让循环在同一轮内停住，不会因为「再问一次模型」而把刚省下的预算又花出去；
+- **会话窗口按 TTL 回收**——正常结束的会话不会再进入 `executeToolCalls`，生产用 Caffeine `expireAfterWrite` 或定时清理，否则会话表会随会话数无限增长。
+
+跑 Demo 5 的现象：把 `maxRounds` 给一个小值（如 2）、问一个模型倾向连环调工具的问题，超限的那一次 `executeToolCalls` 不再委托 delegate——调用方收到的是一句收口文本，**字符串逐字来自 `gracefulStop` 的拼装**：`已停止继续调用工具：达到 2 轮上限。请基于已有信息回答；如信息不足，请提示用户缩小范围。` 循环停住、不再发起模型调用；若启用硬失败变体，调用方拿到的则是 `IllegalStateException: 达到 2 轮上限`。两种形态怎么选，回看上表的适用判据。
 
 ### 10.4 与相邻能力的边界（只锚不重讲）
 
 | 相邻能力 | 正本 | 本文不重复的部分 |
 |---|---|---|
 | 工具异常回填（错误是输出） | §4.4 + [教程 00-Agent基础与核心/03-工具调用 §6] | 哪些异常回填、哪些进白名单硬抛 |
-| HITL 审批、跨请求挂起与恢复 | §9.2/§9.3 + [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流] | 审批状态机、异步恢复、升级机制 |
+| HITL 审批、跨请求挂起与恢复 | §9.1/§9.3 + [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流] | 审批状态机、异步恢复、升级机制 |
 | Token 计量、预算分摊与租户归因 | [教程 11-企业级架构主干/08-成本治理与Token计量] | 计量口径与成本归因模型 |
 | 流式取消、错误语义、半截答案 | [教程 05-SpringAI核心机制/09-流式执行链源码解析 §3.1/§3.2] | `onError`/`onCancel` 在链上的真实传播行为 |
+
 
 ## 11. 管线改造决策表与反模式
 
@@ -1375,11 +1906,11 @@ public class RoundGuardToolCallingManager implements ToolCallingManager {
 
 | 需求 | 挂点 | 章节 | 核心机制 |
 |------|------|------|---------|
-| 按租户裁剪工具池 | options 装配期 | §2.3 | 未授权工具不进 `ToolDefinition`，模型不可见 |
+| 按租户裁剪工具池 | options 装配期 | §2.4 | 未授权工具不进 `ToolDefinition`，模型不可见 |
 | 身份贯通到工具 | `toolContext` | §6.3 | 上下文不经模型，调用方可信 |
-| HITL 审批 + 审计 | `ToolCallingManager` 装饰器 | §9.2 | 单一执行入口，拒绝回填不炸对话 |
+| HITL 审批 + 审计 | `ToolCallingManager` 装饰器 | §9.1 | 单一执行入口，拒绝回填不炸对话 |
 | 超时与失败自愈 | 工具内回填 + processor 白名单 | §4.5 | 错误是输出；关键异常硬抛 |
-| 动态上下线 | `ToolCallbackResolver` 兜底位 | §8.2 | 两级查找，resolver 挂注册表 |
+| 动态上下线 | `ToolCallbackResolver` 兜底位 | §8.1 | 两级查找，resolver 挂注册表 |
 | 大结果不撑爆窗口 | 自定义 `ToolCallResultConverter` | §7.3 | 落盘换引用 + 可行动 hint |
 
 ### 11.2 反模式清单
@@ -1392,7 +1923,7 @@ public class RoundGuardToolCallingManager implements ToolCallingManager {
 | 身份走模型参数 | 提示注入可伪造租户 | 身份只走 `toolContext` |
 | 所有异常都回填 | OOM/连接耗尽被模型「消化」，故障静默 | 非 RuntimeException 框架已硬抛；业务关键异常进 `rethrowExceptions` 白名单 |
 | 工具返回大对象直出 | 一次调用烧掉上下文窗口，历史被挤掉 | Converter 落盘换引用（§7.3） |
-| 无轮次上限裸跑 | 模型反复调工具死循环，账单飙升 | 装饰器轮次熔断（§9.2/§10）或手工循环计数（§4.3） |
+| 无轮次上限裸跑 | 模型反复调工具死循环，账单飙升 | 装饰器轮次熔断（§9.1/§10）或手工循环计数（§4.1） |
 | returnDirect 用在多工具轮 | AND 语义导致短路失效，行为难预测 | returnDirect 只给「单工具独轮」的事实型工具 |
 
 
@@ -1403,7 +1934,7 @@ public class RoundGuardToolCallingManager implements ToolCallingManager {
 - 需要 **HITL 审批、工具审计、租户级工具治理** 的企业级 Agent——装饰 `ToolCallingManager` 是 2.0.0 的官方落点
 - 工具集需要**运行时动态决定**：多租户订阅差异、灰度放量、插件化上下线
 - 工具执行需要**调用方可信上下文**（身份、会话、追踪 ID），且不允许模型伪造
-- 直接使用 `ChatModel` 的批处理/编排场景——必须自组循环（§4.3）或改走 ChatClient
+- 直接使用 `ChatModel` 的批处理/编排场景——必须自组循环（§4.1）或改走 ChatClient
 - 工具返回**大体积结果**需要落盘引用、或有敏感字段需要脱敏裁剪
 - 需要**精确控制工具 Schema**（多态参数、条件字段、多语言描述）的编程式注册
 
@@ -1414,6 +1945,7 @@ public class RoundGuardToolCallingManager implements ToolCallingManager {
 - 需要模型深度加工的**对话型**结果——`returnDirect` 会跳过润色，反而降低体验
 - 高频低延迟的轻量查询——装饰器层的审批缓存若走远程调用，延迟代价大于收益（应审批前置到工作台而非在线拦截）
 - 流式场景下的工具结果**增量**输出——本文的循环语义以 `call()` 为准，流式下工具结果在轮末整体回填（流式管线见 [教程 05-SpringAI核心机制/08-SSE流式通信]）
+- 依赖「模型必然每次都调工具」的强一致流程——模型自主决策是概率行为（Demo 1 的失败排查已见过「没调工具」的分支），关键路径要有工具外的兜底
 
 
 ## 13. 本章总结
@@ -1455,3 +1987,7 @@ public class RoundGuardToolCallingManager implements ToolCallingManager {
 > **遇到阻塞？→ [教程 05-SpringAI核心机制/02-Advisor链与拦截器]**：理解 `ToolCallingAdvisor` 在链中的位置、order 语义与短路模型。
 > **想深入？→ [教程 23-SpringAI2-API基准/02-Tool与Observation真实API]**：本文全部 API 的 javap 实证对照表与常见虚构 API 排雷。
 > **想深入？→ [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]**：异步审批工作流、会话挂起与恢复的完整企业设计；工具执行观测配置见 [教程 11-企业级架构主干/04-工具执行可观测与审计]。
+
+### 本篇补全与待裁说明
+
+本篇按「样例先行律 + demo 代码零省略」整改：新增 Demo 1 起步包（§2.1：pom/启动类/工具/Runner/application.yml 全文）与 `ToolCallDemoRunner`、`BarePipelineDemo`、`DynamicToolDemoRunner`、`ApprovalDemoRunner`（含 `LoggingAuditSink`）四个 Runner（全部 API 经本地 jar javap 实证：Spring Boot 4.1.0 + Spring AI 2.0.0 + WebFlux + Java 21；`ChatClient.builder` 五参重载与 `tools(Object...)`/`DefaultToolExecutionExceptionProcessor` 包路径等签名逐一核验）；§1 顶部新增五 demo 旅程表。各既有示例代码块补齐支撑类型最小形态与缺行（原代码行逐字保留）：§3.3 关键装配片段补全为 `@Bean` 方法（五参 builder 实证签名 `builder(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention, ToolCallingAdvisor.Builder<?>)`）、§5.1 最小 Supplier 工具补全类壳、§6.2 最小闭环补全类壳、§8.1 装配片段补全为 `@Configuration` + `@Bean`（`DefaultToolExecutionExceptionProcessor` 实证包路径 `org.springframework.ai.tool.execution`）、§10.3 守卫类 import 清单并入代码块。**节内重排三处（节号引用已全量同步）**：§4 置换——手工循环（原 §4.3）提前为 §4.1 作 Demo 2，`resolveToolDefinitions`（原 §4.1）与七步精读（原 §4.2）顺移为 §4.2/§4.3，§4.4/§4.5 不动；§8 置换——动态注册样例（原 §8.2）提前为 §8.1 作 Demo 3，两级查找（原 §8.1）顺移为 §8.2；§9 置换——审批审计样例（原 §9.2）提前为 §9.1 作 Demo 4，「为什么装饰 Manager」（原 §9.1）顺移为 §9.2，§9.3 不动。**§6.3（`@Tool`/`@ToolParam` 属性级规格表真源）整节零改动**；各节大节编号 §1-§13 全部保持。预期现象口径：模型生成的回答/参数 JSON 标注「形如」，确定性现象（工具执行日志行、审计事件序列、守卫收口字符串）均逐字对应正文代码。
