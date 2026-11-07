@@ -296,7 +296,7 @@ public class ConversationTokenEstimator {
 
 - 自研记忆的接口地基（`ChatMemory` 四成员签名、`MessageWindowChatMemory` 的 `maxMessages` 默认 20 与 USER 消息边界对齐、Repository 挂载）→ [教程 05-SpringAI核心机制/04-Agent状态管理 §3.3]（全量签名另见 [教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储 §2]）
 - Token 预算的分配与动态裁剪 → [教程 15-架构师进阶/00-上下文工程 §3]
-- LLM 摘要压缩的 Advisor 完整实现（压缩触发、摘要 Prompt、渐进式三级压缩）→ [教程 05-SpringAI核心机制/04-Agent状态管理 §4.3] 与 [教程 15-架构师进阶/00-上下文工程 §4]
+- LLM 摘要压缩的 Advisor 完整实现（压缩触发、摘要 Prompt、渐进式三级压缩）→ [教程 05-SpringAI核心机制/04-Agent状态管理 §5.4] 与 [教程 15-架构师进阶/00-上下文工程 §4]
 
 一句话对比三策略的取舍：滑动窗口最简单但机械丢旧信息；Token 级裁剪预算精确但仍按时间丢弃；摘要压缩保信息但有 LLM 调用成本与摘要失真风险。第四策略换了一个维度——**不按时间按重要性**保留：
 

@@ -133,7 +133,7 @@ function streamReducer(state: StreamState, action: StreamAction): StreamState {
 }
 ```
 
-注意这个模式与后端的状态机设计**完全同构**——[教程 05-SpringAI核心机制/04-Agent状态管理 §状态机]、[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §审批状态机] 中的 Mermaid 状态图，可以直接映射为前端 reducer。前后端用同一张状态图对齐，是事件协议设计（[教程 10-React前端与AgenticUI/03-Agentic-UI设计 §2]）的沟通基础。
+注意这个模式与后端的状态机设计**完全同构**——[教程 05-SpringAI核心机制/04-Agent状态管理 §1.3]、[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §审批状态机] 中的 Mermaid 状态图，可以直接映射为前端 reducer。前后端用同一张状态图对齐，是事件协议设计（[教程 10-React前端与AgenticUI/03-Agentic-UI设计 §2]）的沟通基础。
 
 **判断标准**：状态转换图能画出来 → useReducer；只是几个独立开关 → useState。
 
