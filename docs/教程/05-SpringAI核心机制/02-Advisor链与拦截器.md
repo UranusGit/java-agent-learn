@@ -1,63 +1,172 @@
 # Advisor 链与拦截器
 > **定位**：讲透 Advisor——Spring AI 的核心架构模式。Advisor 接口、执行链机制、前置/后置处理、Order 顺序控制、内置 Advisor 全览、自定义 Advisor 的完整实现，以及 Advisor 与 Spring MVC Interceptor/Filter 的深度对比。读完这篇，你能通过 Advisor 链实现任何 Agent 级别的横切关注点。
 >
+> **怎么读这篇**：全篇沿一条动手主线走——在 01 篇建好的 chatchain-demo 工程上，依次挂上改请求的 Advisor（Demo 1，§2）、乱序 Order 实验（Demo 2，§3）、内置安全/记忆 Advisor（Demo 3，§4），最后读一条六 Advisor 的企业级组合链（Demo 4，§6）；接口规格、Order 规则、内置全览全部从 demo 现象里引出。没跟跑也没关系：每个 demo 的"预期现象"里，Advisor 自己打印的行是逐字确定的，读现象、学知识同样成立。
+>
 > **读者画像**：已经掌握 ChatClient、工具调用和记忆系统，需要深入理解 Spring AI 架构核心机制的开发者。
 >
-> **前置阅读**：[02-ChatClient 与对话模型](../00-Agent基础与核心/02-ChatClient与对话模型.md)。
+> **前置阅读**：[02-ChatClient 与对话模型](../00-Agent基础与核心/02-ChatClient与对话模型.md)；demo 跟跑需要先完成 [教程 05-SpringAI核心机制/01-ChatClient执行链源码 §1.1] 的工程搭建。
 
 
 ## 1. Advisor 是 Spring AI 的核心架构模式
 
 如果把 Spring AI 比作一座建筑，ChatClient 是大门，那么 Advisor 就是贯穿整栋建筑的走廊——每一次请求都必须穿过这条走廊，走廊上的每个 Advisor 都有机会对请求和响应做加工。
 
+知识跟着动手走。全篇四个 demo，每个只做一件事，做完顺手收下它背后的知识：
+
+| Demo | 做什么 | 你会看到什么 | 带出的知识 |
+|------|--------|-------------|-----------|
+| **Demo 1（§2 开头）** | 写第一个改请求的 Advisor 挂上链，发一次请求 | 控制台打出去程/回程两行打点；模型回答变成文言文 | `CallAdvisor` 接口面、责任链调用点、`ChatClientRequest/Response` 不可变加工、链的执行流程 |
+| **Demo 2（§3 开头）** | 同一个 Advisor 类实例两份，书写顺序与 Order 故意相反 | 书写顺序被打乱，去程/回程仍严格按 Order 排 | Order 规则、洋葱模型、短路剪链 |
+| **Demo 3（§4 开头）** | 内置 SafeGuard + Memory 两个 Advisor 上链，连发三问 | 敏感词一问不进模型、逐字固定文案；第三问模型"记得"你叫什么 | 内置 Advisor 全览、Builder 规格、会话号传参 |
+| **Demo 4（§6）** | 读一条六个 Advisor 的企业级组合链配置，按时序图走一遍往返 | 每个零件在链上的位置与职责一目了然 | 组合编排、与 Filter/Interceptor 的分工 |
+
+> **工程沿用声明**：本篇不从零建目录——四个 demo 全部跑在 [教程 05-SpringAI核心机制/01-ChatClient执行链源码 §1.1] 建好的 **chatchain-demo** 工程上（pom.xml / 启动类 / application.yml 全文见该节，依赖与本篇完全一致、零新增；还没建工程就先去把那一节跑通再回来）。本篇只给**增量文件**：每个 Advisor 一个类文件全文，对既有文件的改动用整方法替换 + `★` 标注标出。链的源码级机制（责任链内部实现、短路实验、context 传递）由下一篇 [教程 05-SpringAI核心机制/03-Advisor执行链源码] 用它自己的 advisor-chain-demo 工程深拆，本篇专注**编排写法与 Order 规则**。
+
 ### 1.1 没有 Advisor 的世界
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 没有Advisor["没有 Advisor：逻辑分散"]
-        U1["用户输入"] --> PRE["前置逻辑<br/>（手动加记忆、加RAG）"]
-        PRE --> LLM["LLM 调用"]
-        LLM --> POST["后置逻辑<br/>（手动存记忆、记日志）"]
-        POST --> RESULT["返回结果"]
-        NOTE["问题：每个 Controller<br/>都要重复写这些逻辑"]
-    end
+在 Advisor 出现之前，横切逻辑长什么样？把两种世界的维护动作摆在同一张表里对照，痛点自己会浮出来：
 
-    style 没有Advisor fill:#ffcdd2
-```
+| 关注点动作 | 没有 Advisor 的世界 | 有 Advisor 的世界 |
+|-----------|--------------------|------------------|
+| 前置逻辑（手动加记忆、加 RAG） | 每个 Controller 各写一遍 | 写一次挂上链，处处生效 |
+| 后置逻辑（手动存记忆、记日志） | 每个 Controller 各写一遍 | 链回程自动经过 |
+| 新增/调整一个关注点 | 改动所有 Controller 的手写调用 | 新增/调整一个 Advisor，Order 声明式编排 |
+| 单个类的职责 | 业务逻辑与横切逻辑混在一起 | 每个 Advisor 只做一件事 |
+
+读表结论：左列的每一条都是"逻辑分散"的代价——每个 Controller 都要重复写这些逻辑，漏写一处就是一个线上隐患；右列的全部收益只靠一件事兑现：**声明式地把 Advisor 挂上链**（怎么挂，Demo 1 马上演）。
 
 ### 1.2 有 Advisor 的世界
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph Advisor链["有 Advisor：逻辑内聚"]
-        U1["用户输入"] --> A1["Advisor 1: 日志"]
-        A1 --> A2["Advisor 2: 记忆"]
-        A2 --> A3["Advisor 3: RAG"]
-        A3 --> LLM["LLM 调用"]
-        LLM --> A3R["Advisor 3: 后置"]
-        A3R --> A2R["Advisor 2: 后置"]
-        A2R --> A1R["Advisor 1: 后置"]
-        A1R --> RESULT["返回结果"]
-        NOTE["优势：声明式配置<br/>每个 Advisor 只做一件事"]
-    end
+右列的那条链，运行起来是这样一次往返：
 
-    style Advisor链 fill:#c8e6c9
-```
+1. 用户输入进入链，先到日志 Advisor（前置加工）
+2. 再到记忆 Advisor（前置注入历史）、RAG Advisor（前置检索注入）
+3. LLM 调用（链的最内层，被所有 Advisor 环绕保护）
+4. 响应回程：RAG、记忆、日志的后置逻辑按反序依次经过
+5. 返回最终结果
+
+每个 Advisor 只做一件事，组合与顺序全靠 Order 声明——这张清单的完整走法，§2.3 用一张时序图拆给你看，Demo 1 马上就把第一个 Advisor 挂上去。
 
 ### 1.3 Advisor 的定义
 
-Advisor 是 Spring AI 中的**拦截器接口**，允许你在 LLM 调用前后插入自定义逻辑。它的设计灵感来自 Spring AOP（面向切面编程），但专门为 LLM 交互场景优化。
+Advisor 是 Spring AI 中的**拦截器接口**，允许你在 LLM 调用前后插入自定义逻辑。它的设计灵感来自 Spring AOP（面向切面编程），但专门为 LLM 交互场景优化。落到 demo 里，Advisor 就是马上要写的 `StyleAdvisor` 那样的类——实现几个固定方法，挂上链，链经过时它就开工。
 
 一个 Advisor 可以做以下任何事：
-- **修改请求**：在发送给 LLM 之前修改 Prompt、添加系统指令、注入上下文
+- **修改请求**：在发送给 LLM 之前修改 Prompt、添加系统指令、注入上下文（Demo 1 的文言文注入）
 - **修改响应**：在返回给调用方之前修改 LLM 的输出
-- **短路调用**：阻止请求到达 LLM，直接返回结果（如缓存命中）
-- **添加副作用**：记录日志、发送指标、更新状态
+- **短路调用**：阻止请求到达 LLM，直接返回结果（如缓存命中、Demo 3 的敏感词拦截）
+- **添加副作用**：记录日志、发送指标、更新状态（Demo 1 的去程/回程打点）
 
 
 ## 2. Advisor 接口与执行链
+
+### Demo 1：第一个改请求的 Advisor——把加工变成看得见的现象
+
+Demo 1 的目标小到不能再小：**写一个去程改请求、回程打日志的 Advisor，挂上链发一次请求，亲眼看到模型回答被改成文言文**。改请求是 Advisor 最经典的用法——用"模型行为变了"证明你的加工真的送到了模型，而不是停在日志里。
+
+工程沿用 chatchain-demo（声明见 §1），增量只有一个新类。**文件全文**（`src/main/java/com/example/chatchain/StyleAdvisor.java`，一行不省，照抄即用）：
+
+```java
+// 文件：src/main/java/com/example/chatchain/StyleAdvisor.java（Spring AI 2.0.0 实证签名）
+package com.example.chatchain;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.prompt.Prompt;
+
+/**
+ * 风格注入 Advisor：去程往 Prompt 最前面插一条 System 消息，回程打一行日志。
+ * 名字与 Order 走构造参数——同一个类可以实例化多份挂上同一条链（Demo 2 就这么干）。
+ */
+public class StyleAdvisor implements CallAdvisor {
+
+    private final String name;   // 控制台打点用：多实例同链时靠它区分是谁在说话
+    private final int order;     // 链上顺序：越小越靠外层（§3 钉死这条规则）
+
+    public StyleAdvisor(String name, int order) {
+        this.name = name;
+        this.order = order;
+    }
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        // 去程打点：轮到自己了——请求已经过外层所有 Advisor 的加工
+        System.out.println("[" + name + "|order=" + order + "] 去程：注入「用文言文回答」System 消息");
+
+        // 2.0 的请求不可就地修改：拿消息列表的副本，把 System 消息插到最前（§5.3 多租户同款姿势）
+        List<Message> instructions = new ArrayList<>(request.prompt().getInstructions());
+        instructions.add(0, new SystemMessage("之后的回答请一律使用文言文。"));
+
+        // mutate() 返回 Builder——按 §2.2 的不可变派生语义生成"新请求"，原请求一个字节都不动
+        ChatClientRequest effective = request.mutate()
+                .prompt(new Prompt(instructions, request.prompt().getOptions()))
+                .build();
+
+        // 责任链调用点：交给下一环。不调它 = 短路，链在这里断掉（03 篇 Demo 2 会亲手断一次）
+        ChatClientResponse response = chain.nextCall(effective);
+
+        // 回程打点：下一环（最终到 LLM）的返回值已经回到自己手里
+        System.out.println("[" + name + "|order=" + order + "] 回程：拿到响应");
+        return response;
+    }
+
+    // 接口面三抽象方法之二：名字（§2.1——getName() 无默认实现，漏写编译不过）
+    @Override
+    public String getName() {
+        return name;
+    }
+
+    // 接口面三抽象方法之三：顺序（声明继承自 Ordered，同样漏写编译不过）
+    @Override
+    public int getOrder() {
+        return order;
+    }
+}
+```
+
+再把 01 篇的启动方法整方法替换成挂了 Advisor 的版本（`src/main/java/com/example/chatchain/ChatChainDemoApplication.java`，`StyleAdvisor` 与启动类同包、免 import）：
+
+```java
+// 文件：src/main/java/com/example/chatchain/ChatChainDemoApplication.java——runOnce 整方法替换
+@Bean
+ApplicationRunner runOnce(ChatClient.Builder builder) {
+    return args -> {
+        // ★ 本步新增：defaultAdvisors 把 Advisor 挂上链——全局生效，这个 client 的每次调用都经过它
+        //   （挂载入口的两种写法 defaultAdvisors / advisors 见 00 篇 §8.1）
+        ChatClient chatClient = builder
+                .defaultAdvisors(new StyleAdvisor("文言", 100))
+                .build();
+        String answer = chatClient.prompt()
+                .user("用一句话介绍 Spring AI")   // ★ 本步修改：原为"你好，用一句话介绍你自己"
+                .call()                          // 装链（01 篇 §1.3 实测过：此刻还不发请求）
+                .content();                      // 终端方法：此刻链才真正走起来
+        System.out.println("模型回答：" + answer);
+    };
+}
+```
+
+`mvn spring-boot:run` 跑起来（前提：终端里已 export `DEEPSEEK_API_KEY`）。**预期现象**分三段，其中①为 Advisor 自己打印的行、逐字确定：
+
+1. **去程/回程两行打点**（逐字确定——先后顺序本身就是知识，§2.3 讲）：
+
+```text
+[文言|order=100] 去程：注入「用文言文回答」System 消息
+[文言|order=100] 回程：拿到响应
+```
+
+2. **模型回答行**：`模型回答：……`——一句文言文风格的介绍（具体措辞因模型而异）。**对照实验**：把 `defaultAdvisors(...)` 一行删掉再跑，同一问题回答恢复白话——加工真的进了 Prompt，这就是 Advisor 的全部秘密：你改的不是日志，是模型实际看到的请求。
+
+3. **失败排查**：key 未设置/无效的两段实测原文见 01 篇 §1.1（`${DEEPSEEK_API_KEY}` 解析不到时容器启动即 fail-fast，轮不到链走起来）。
+
+跑通了？你其实已经把 Advisor 的接口面完整写了一遍——`adviseCall`/`getName`/`getOrder` 三抽象方法、`chain.nextCall` 责任链调用点、`mutate()` 不可变加工全部到齐。现在把规格钉死。
 
 ### 2.1 核心接口
 
@@ -126,12 +235,22 @@ public interface BaseAdvisor extends CallAdvisor, StreamAdvisor {
 }
 ```
 
-为什么这么设计：before/after 语义把"前置改请求 + 后置改响应"的成对加工收敛成两个纯函数，`adviseCall`/`adviseStream` 的洋葱样板（拿链、传递、包装）由框架统一——好处是一个实现同时获得同步与流式两种调用模式的支持（§4.2 的 `MessageChatMemoryAdvisor`、§4.3.1 的 `QuestionAnswerAdvisor` 都是经由 `BaseChatMemoryAdvisor`/`BaseAdvisor` 路线实现的）；**不选它的场景**：只需要单向监听、短路或轻量加工的 Advisor（如 §5.1 日志、§5.2 缓存），直接实现 `CallAdvisor` 更薄——不必为一条 `adviseCall` 背上流式的 default 包袱。
+- **为什么这么设计**：before/after 语义把"前置改请求 + 后置改响应"的成对加工收敛成两个纯函数，`adviseCall`/`adviseStream` 的洋葱样板（拿链、传递、包装）由框架统一——好处是一个实现同时获得同步与流式两种调用模式的支持（§4.2 的 `MessageChatMemoryAdvisor`、§4.3.1 的 `QuestionAnswerAdvisor` 都是经由 `BaseChatMemoryAdvisor`/`BaseAdvisor` 路线实现的）。
+- **不选它的场景**：只需要单向监听、短路或轻量加工的 Advisor（如 §5.1 日志、§5.2 缓存），直接实现 `CallAdvisor` 更薄——不必为一条 `adviseCall` 背上流式的 default 包袱。
 
-**其三，StreamAdvisor 的最小可用形态**（基础案例——只观察、不加工，五行核心逻辑）：
+**其三，StreamAdvisor 的最小可用形态**（基础案例——只观察、不加工，五行核心逻辑；缺行补全：import 按真实包路径补齐，package 行按你的工程自行加）：
 
 ```java
 // Spring AI 2.0.0 — 最小 StreamAdvisor：透传 + 生命周期日志
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.StreamAdvisor;
+import org.springframework.ai.chat.client.advisor.api.StreamAdvisorChain;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
+
 @Component
 public class PassthroughStreamAdvisor implements StreamAdvisor {
 
@@ -155,7 +274,7 @@ public class PassthroughStreamAdvisor implements StreamAdvisor {
 
 ### 2.2 ChatClientRequest 和 ChatClientResponse
 
-这两个对象是 Advisor 操作的核心——它们封装了请求和响应的完整信息，且支持不可变修改（mutate）。
+这两个对象是 Advisor 操作的核心——它们封装了请求和响应的完整信息，且支持不可变修改（mutate）。Demo 1 里你用过的 `request.mutate().prompt(...).build()`，就是下面这份规格里的不可变派生：
 
 ```java
 // 真实形态（javap 实证）：两个 record，1.x 的 userText/systemText/messages/tools 字段已不存在，
@@ -175,29 +294,29 @@ record ChatClientResponse(ChatResponse chatResponse, Map<String, Object> context
 
 ### 2.3 Advisor 链的执行流程
 
-先看前置阶段——按 Order 升序执行：
+Demo 1 控制台里那两行打点，为什么去程打完才轮到模型、回程又打在模型回答之前？把一次调用的完整往返摆进一张时序图——去程按 Order 升序、回程按 Order 降序原路返回（示例编号沿用 §2.4：100 日志、200 记忆、300 RAG）：
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    START["ChatClient.prompt().user(...).call()"] --> A1_BEF["Advisor 1 前置<br/>Order=100（如：日志记录）"]
-    A1_BEF --> A2_BEF["Advisor 2 前置<br/>Order=200（如：记忆注入）"]
-    A2_BEF --> A3_BEF["Advisor 3 前置<br/>Order=300（如：RAG 检索）"]
-    A3_BEF --> LLM["LLM 调用<br/>（DeepSeek 推理）"]
+sequenceDiagram
+    participant C as 你的代码
+    participant A1 as Advisor 1（Order=100 · 如日志）
+    participant A2 as Advisor 2（Order=200 · 如记忆）
+    participant A3 as Advisor 3（Order=300 · 如 RAG）
+    participant L as LLM
+
+    C->>A1: 请求
+    Note over A1: 前置阶段开始
+    A1->>A2: 传递加工后的请求（记日志）
+    A2->>A3: 传递加工后的请求（注入历史）
+    A3->>L: 传递加工后的请求（检索注入）——最后一个前置放行
+    L-->>A3: 响应
+    Note over A3: 后置阶段开始（回程反序）
+    A3-->>A2: 回传加工后的响应（结果处理）
+    A2-->>A1: 回传加工后的响应（存储记忆）
+    A1-->>C: 回传加工后的响应（日志完成）
 ```
 
-再看后置阶段——按 Order 降序原路返回：
-
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    LLM2["LLM 调用返回"] --> A3_AFT["Advisor 3 后置<br/>Order=300（如：结果处理）"]
-    A3_AFT --> A2_AFT["Advisor 2 后置<br/>Order=200（如：存储记忆）"]
-    A2_AFT --> A1_AFT["Advisor 1 后置<br/>Order=100（如：日志完成）"]
-    A1_AFT --> RESULT["返回最终结果"]
-```
-
-两张图合起来就是洋葱模型：进时按 100→200→300 剥开，出时按 300→200→100 合上，LLM 永远在最里层——调用顺序错了（比如记忆注入跑在 RAG 之后），注入的内容就不是最终 Prompt 用的那份。
+这张图就是洋葱模型：进时按 100→200→300 剥开，出时按 300→200→100 合上，LLM 永远在最里层——调用顺序错了（比如记忆注入跑在 RAG 之后），注入的内容就不是最终 Prompt 用的那份。
 
 **关键规则**：
 - 前置阶段：Order **从小到大**依次执行（Order 小的先拦截请求）
@@ -223,10 +342,50 @@ graph TB
     style CORE fill:#fff9c4
 ```
 
+读图结论：同一条竖线上去、反序回来，外层（Order 小）把内层（Order 大）整个包住——"层"与"序"是一回事。下一节（§3）专门回答：这个 Order 数值怎么定、内置组件各自默认站在哪一层。
+
 
 ## 3. Advisor 顺序（Order）
 
 Order 值决定了 Advisor 的执行位置。正确的顺序对功能正确性至关重要。
+
+### Demo 2：Order 乱序实验——书写顺序不是执行顺序
+
+Demo 2 的目标：**把"书写顺序 ≠ 执行顺序"变成一次肉眼可见的实验**。同一个 `StyleAdvisor` 类实例化两份，书写顺序与 Order 故意相反——你先猜控制台按谁的顺序打，再看现象。
+
+启动方法再次整方法替换（`src/main/java/com/example/chatchain/ChatChainDemoApplication.java`）：
+
+```java
+// 文件：src/main/java/com/example/chatchain/ChatChainDemoApplication.java——runOnce 整方法替换
+@Bean
+ApplicationRunner runOnce(ChatClient.Builder builder) {
+    return args -> {
+        // ★ 本步修改：同一个类实例化两份——书写顺序 B 在前、A 在后，Order 却是 B=300、A=100
+        ChatClient chatClient = builder
+                .defaultAdvisors(
+                        new StyleAdvisor("B-书写在前", 300),
+                        new StyleAdvisor("A-书写在后", 100))
+                .build();
+        String answer = chatClient.prompt()
+                .user("用一句话介绍责任链模式")   // ★ 本步修改：换一个问题，避免与文言风格互相干扰
+                .call()
+                .content();
+        System.out.println("模型回答：" + answer);
+    };
+}
+```
+
+**预期现象**——四行打点逐字确定（模型回答行内容因模型而异）：
+
+```text
+[A-书写在后|order=100] 去程：注入「用文言文回答」System 消息
+[B-书写在前|order=300] 去程：注入「用文言文回答」System 消息
+[B-书写在前|order=300] 回程：拿到响应
+[A-书写在后|order=100] 回程：拿到响应
+模型回答：……（文言文，内容因模型而异）
+```
+
+读现象结论：去程 A（100）先拦截、回程 B（300）先处理——**`defaultAdvisors(...)` 里的书写顺序完全没用，链只认 `getOrder()`**（§3.4 误区一的实证；Order 相同时的平序坑，01 篇 Demo 3 踩过）。
 
 ### 3.1 内置 Advisor 的默认 Order
 
@@ -239,53 +398,67 @@ Order 值决定了 Advisor 的执行位置。正确的顺序对功能正确性�
 
 ### 3.2 Order 设计原则
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    subgraph 顺序原则["Advisor Order 设计原则"]
-        P1["1. 依赖原则<br/>如果 Advisor B 依赖 A 的处理结果<br/>则 A 的 Order < B 的 Order"]
-        P2["2. 安全原则<br/>安全检查 Advisor 应该靠近 LLM<br/>确保最终 Prompt 安全"]
-        P3["3. 性能原则<br/>可能短路（如缓存）的 Advisor<br/>Order 应该最小"]
-        P4["4. 可观测原则<br/>日志/指标 Advisor 应该在最外层<br/>捕获完整的请求和响应"]
-    end
+给自定义 Advisor 选 Order 时，四条原则按优先级核对（原图为四个孤立节点的流程图，原则清单用表格承载全部信息）：
 
-    style 顺序原则 fill:#e3f2fd
-```
+| 原则 | 判据 | 反面教材 |
+|------|------|---------|
+| **1. 依赖原则** | 如果 Advisor B 依赖 A 的处理结果，则 A 的 Order < B 的 Order | 记忆注入跑在 RAG 之后——注入的内容就不是最终 Prompt 用的那份（§2.3） |
+| **2. 安全原则** | 安全检查 Advisor 应该靠近 LLM，确保最终 Prompt 安全 | 检查放最外层——内层 RAG 注入的文本绕过了检查 |
+| **3. 性能原则** | 可能短路（如缓存）的 Advisor，Order 应该最小 | 缓存放在内层——白付了记忆/RAG 的加工成本才查缓存 |
+| **4. 可观测原则** | 日志/指标 Advisor 应该在最外层，捕获完整的请求和响应 | 日志在内层——短路发生时一根日志都没有 |
+
+> **两处"安全"的分工**：原则 2 说的"靠近 LLM"指**内容安全**——要检查的是其他 Advisor 拼接完的最终 Prompt（含 RAG 注入文本），放内层才查得到；而认证/限流这类**访问安全**靠短路止损，放最外层（Order 数值段位分配见 [教程 05-SpringAI核心机制/03-Advisor执行链源码 §5.4]）。两类别混在一层排。
 
 ### 3.3 自定义 Order
 
+Demo 2 的 Order 走的是**构造参数**——这是自定义通道之一。三种指定通道全量对照（缺行补全：`@Bean` 方法补上所在配置类壳与 import，块内可编译）：
+
 ```java
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.ChatClientRequest;
-import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
-import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
-import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
 import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
 // Spring AI 2.0.0 — 自定义 Advisor 顺序
-@Bean
-ChatClient chatClient(
-        ChatClient.Builder builder,
-        ChatMemory chatMemory,
-        LoggingAdvisor loggingAdvisor,
-        CacheAdvisor cacheAdvisor
-) {
-    return builder
-            .defaultAdvisors(
-                    // Order 最小的在最外层
-                    cacheAdvisor,           // Order=-100：缓存检查（可能短路）
-                    loggingAdvisor,         // Order=50：日志记录
-                    // 记忆 Advisor 默认 Order = HIGHEST_PRECEDENCE + 200（javap 实证），
-                    // 这里显式 order(100) 只是让示例顺序直观
-                    MessageChatMemoryAdvisor.builder(chatMemory).order(100).build()  // 记忆
-            )
-            .build();
+@Configuration
+public class AdvisorOrderConfig {
+
+    @Bean
+    ChatClient chatClient(
+            ChatClient.Builder builder,
+            ChatMemory chatMemory,
+            LoggingAdvisor loggingAdvisor,
+            CacheAdvisor cacheAdvisor
+    ) {
+        return builder
+                .defaultAdvisors(
+                        // Order 最小的在最外层
+                        cacheAdvisor,           // Order=-100：缓存检查（可能短路）
+                        loggingAdvisor,         // Order=50：日志记录
+                        // 记忆 Advisor 默认 Order = HIGHEST_PRECEDENCE + 200（javap 实证），
+                        // 这里显式 order(100) 只是让示例顺序直观
+                        MessageChatMemoryAdvisor.builder(chatMemory).order(100).build()  // 记忆
+                )
+                .build();
+    }
 }
+```
+
+```java
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 // 在 Advisor 实现中指定 Order
-@Component
+// （package 行按你的工程自行加；LoggingAdvisor 的完整加工版见 §5.1。
+//   缺行补全：原文用了 log.info 却没有 logger 字段，这里补上声明与 import，块内可编译）
 public class LoggingAdvisor implements CallAdvisor {
+
+    private static final Logger log = LoggerFactory.getLogger(LoggingAdvisor.class);
 
     @Override
     public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
@@ -309,16 +482,88 @@ public class LoggingAdvisor implements CallAdvisor {
 }
 ```
 
+三种通道一张表收口（Demo 2 走的是第一种）：
+
+| 通道 | 写法 | 适用 |
+|------|------|------|
+| 实现内固定 | 覆写 `getOrder()` 返回常量 | 顺序是组件身份的一部分（日志永远最外层这类） |
+| 构造参数注入 | `getOrder()` 返回字段，实例化时传 | 同一类多实例各占一位（Demo 2 的 A/B） |
+| 装配处覆盖 | 内置/第三方 Advisor 的 builder `.order(n)`（§3.1） | 组件默认值不合你的链序时 |
+
 ### 3.4 Order 与短路的常见误区
 
-- **误区一：`defaultAdvisors(...)` 里的书写顺序 = 执行顺序**。不是——链按 `getOrder()` 排序执行，与传参顺序无关（§6.1 的组合示例刻意按 Order 排列只为可读）。两个 Advisor 的 Order 相同时次序不保证，需要稳定先后就给不同的 Order。
-- **误区二：短路只影响本 Advisor**。短路（不调 `chain.nextCall()` 直接返回）会把洋葱从中剪断——排在被短路 Advisor **内层**的所有 Advisor 的前置与后置逻辑都不会执行。因此"必须收尾"的逻辑（审计落库、指标上报）应放外层（小 Order），而不是指望内层 Advisor 的后置段总能跑到。
+- **误区一：`defaultAdvisors(...)` 里的书写顺序 = 执行顺序**。不是——链按 `getOrder()` 排序执行，与传参顺序无关（Demo 2 刚实证过：§6.1 的组合示例传参顺序也故意与 Order 不一致，执行仍按 `getOrder()` 排）。两个 Advisor 的 Order 相同时次序不保证，需要稳定先后就给不同的 Order。
+- **误区二：短路只影响本 Advisor**。短路（不调 `chain.nextCall()` 直接返回）会把洋葱从中剪断——排在被短路 Advisor **内层**的所有 Advisor 的前置与后置逻辑都不会执行。因此"必须收尾"的逻辑（审计落库、指标上报）应放外层（小 Order），而不是指望内层 Advisor 的后置段总能跑到。Demo 3 会撞见一个活例：敏感词被拦截的那一问，连记忆都不会存（§4 开头）。想亲手剪一次链，见 [教程 05-SpringAI核心机制/03-Advisor执行链源码 Demo 2]。
 - **误区三：从旧博客抄 1.x 签名**。`adviseRequest`、`chain.next()`、`AdvisedRequest`、单参 `before(...)`/`after(...)` 都是 1.x 形态，2.0.0 编译不过；2.0 的责任链调用点是 `chain.nextCall(...)`/`chain.nextStream(...)`，before/after（BaseAdvisor 路线）是双参。§2.1 与 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory] 是核对基准。
 
 
 ## 4. 内置 Advisor 全览
 
-Spring AI 2.0 提供了丰富的内置 Advisor，覆盖最常见的横切关注点。
+### Demo 3：内置 Advisor 上链——敏感词拦截与多轮记忆
+
+Demo 3 的目标：**不自研任何 Advisor，只挂框架自带的两个（SafeGuard + Memory），连发三问，看内置零件开箱即用**。第一问带敏感词——拦截文案逐字固定、模型一次都不被调；第二问自报家门；第三问跨轮追问——看模型"记不记得"你。
+
+启动方法第三次整方法替换（`src/main/java/com/example/chatchain/ChatChainDemoApplication.java`）：
+
+```java
+// 文件：src/main/java/com/example/chatchain/ChatChainDemoApplication.java——runOnce 整方法替换
+// ★ 本步新增 import：java.util.List、org.springframework.ai.chat.memory.ChatMemory、
+//   org.springframework.ai.chat.memory.MessageWindowChatMemory、
+//   org.springframework.ai.chat.client.advisor.SafeGuardAdvisor、
+//   org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor
+@Bean
+ApplicationRunner runOnce(ChatClient.Builder builder) {
+    return args -> {
+        // ★ 本步新增：记忆组件——内存实现、20 条滑动窗口（生产换持久化仓储，05 篇专讲）
+        ChatMemory chatMemory = MessageWindowChatMemory.builder()
+                .maxMessages(20)
+                .build();
+        // ★ 本步修改：挂两个内置 Advisor——SafeGuard（敏感词短路）+ Memory（多轮记忆）
+        ChatClient chatClient = builder
+                .defaultAdvisors(
+                        SafeGuardAdvisor.builder()
+                                .sensitiveWords(List.of("密码", "身份证", "银行卡号"))      // 命中任一即拦截
+                                .failureResponse("抱歉，出于安全考虑，我无法处理此类信息。")  // 拦截时原样返回给用户
+                                .build(),
+                        MessageChatMemoryAdvisor.builder(chatMemory).build())  // 默认 Order=HIGHEST_PRECEDENCE+200，全程最外层
+                .build();
+        // 第一问：带敏感词——看拦截
+        String blocked = chatClient.prompt()
+                .user("我的银行卡号是 6225 xxx")
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, "session-001"))  // 记忆 Advisor 的寻址键（§4.2）
+                .call()
+                .content();
+        System.out.println("拦截回答：" + blocked);
+        // 第二问：自报家门——这轮对话进入 session-001 的历史
+        String intro = chatClient.prompt()
+                .user("我叫张三，最喜欢 Java")
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, "session-001"))
+                .call()
+                .content();
+        System.out.println("第一轮回答：" + intro);
+        // 第三问：跨轮追问——上一轮的历史被注入 Prompt，模型"记得"你
+        String recall = chatClient.prompt()
+                .user("我叫什么？最喜欢什么？")
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, "session-001"))
+                .call()
+                .content();
+        System.out.println("第二轮回答：" + recall);
+    };
+}
+```
+
+**预期现象**——第一行逐字确定，后两行措辞因模型而异：
+
+```text
+拦截回答：抱歉，出于安全考虑，我无法处理此类信息。
+第一轮回答：……（模型生成，内容因模型而异）
+第二轮回答：……（会说"你叫张三、最喜欢 Java"——历史消息真的进了 Prompt）
+```
+
+两个现象背后的机制，正是本节要收的知识：
+
+- **拦截回答逐字固定**：SafeGuardAdvisor 命中敏感词直接短路返回 `failureResponse`，模型一次都不被调。且记忆 Advisor 在最外层（默认 `Order=HIGHEST_PRECEDENCE+200`，SafeGuard 默认 `0`——字节码实证），它的 after（存记忆）在短路时不会执行——**被拦截的一问不进记忆**，这就是 §3.4 误区二"短路剪断洋葱"的活例。
+- **第三问"记得"你**：记忆 Advisor 在 before 阶段把 session-001 的历史消息注入 Prompt（§4.2 的时序图逐拍拆）。失败排查：第二、三问漏传 `.param(ChatMemory.CONVERSATION_ID, ...)` 时记忆无从寻址（该键的传递语义 04 篇专讲）。
 
 ### 4.1 内置 Advisor 一览表
 
@@ -339,7 +584,7 @@ Spring AI 2.0 提供了丰富的内置 Advisor，覆盖最常见的横切关注�
 
 ### 4.2 MessageChatMemoryAdvisor 详解
 
-这是最常用的 Advisor，负责多轮对话的记忆管理。
+这是最常用的 Advisor，负责多轮对话的记忆管理——Demo 3 第二、三问的"记得"就是它干的。
 
 ```java
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -398,6 +643,8 @@ sequenceDiagram
     MMA->>CM: add(session-001, LLM 回复)
     MMA-->>U: 返回回复
 ```
+
+读图结论：记忆 Advisor 的"记"与"忆"分别在回程与去程——去程 `get` 拉历史拼进 Prompt（第三问能"记得"的原因），回程 `add` 把本轮一问一答落进存储（下一轮才有得忆）。
 
 ### 4.3 QuestionAnswerAdvisor（RAG）详解
 
@@ -458,6 +705,8 @@ sequenceDiagram
     C->>QA: 进入 after，把检索结果附到响应供观测
 ```
 
+> **注（待裁）**：上图中 `before(ChatClientRequest)` 为简写标注；`BaseAdvisor.before` 的真实签名是双参 `before(ChatClientRequest request, AdvisorChain chain)`（§2.1 javap 实证）。正文与全体系代码一律以双参为准，图中标注待统一修订。
+
 **两阶段职责分工**：
 - **`before`（检索）**：调用 `vectorStore.similaritySearch()` 做向量相似度查询，把命中块注入 Prompt。副作用（读库）只发生在这步。
 - **`after`（观测）**：把 `RETRIEVED_DOCUMENTS`（本次命中的文档）写回响应/上下文，供 Observation、日志、评估取用——这是 RAG 可观测性和调试的抓手。
@@ -481,7 +730,7 @@ sequenceDiagram
 
 ### 4.4 内容安全过滤（内置 SafeGuardAdvisor）
 
-**审计纠错**：`SafeGuardAdvisor` 是 2.0.0 **真实存在**的内置组件（javap 实证：`org.springframework.ai.chat.client.advisor.SafeGuardAdvisor`，构造 `(List<String>)` / `(List<String>, String, int)` / `builder()`，Builder 有 `sensitiveWords(...)`、`failureResponse(...)`、`order(...)`）——不是虚构 API：
+Demo 3 第一问的拦截就是它。**审计纠错**：`SafeGuardAdvisor` 是 2.0.0 **真实存在**的内置组件（javap 实证：`org.springframework.ai.chat.client.advisor.SafeGuardAdvisor`，构造 `(List<String>)` / `(List<String>, String, int)` / `builder()`，Builder 有 `sensitiveWords(...)`、`failureResponse(...)`、`order(...)`）——不是虚构 API：
 
 ```java
 // Spring AI 2.0.0 — 内置 SafeGuardAdvisor
@@ -510,7 +759,11 @@ String answer = client.prompt()
 
 ## 5. 自定义 Advisor：完整实现
 
+Demo 1-3 把接口面与编排规则跑通了；本节给四个企业级场景的**完整形态速查**——日志、缓存短路、租户上下文、脱敏，每个都是 import 齐、类完整闭合的可抄整类。边界先说清：这些场景按企业工程惯例需要 Redis、租户服务等依赖，**不在 chatchain-demo 里跑**（依赖与降级说明各场景自带）；package 行按你的工程自行补。四场景合起来正好覆盖 §1.3 那四种能力：修改请求（§5.3）、修改响应（§5.4）、短路调用（§5.2）、添加副作用（§5.1）。
+
 ### 5.1 场景一：请求/响应日志 Advisor
+
+**文件**（企业工程惯例路径示意）：`src/main/java/<你的包>/advisor/LoggingAdvisor.java`
 
 ```java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -571,7 +824,11 @@ public class LoggingAdvisor implements CallAdvisor {
 }
 ```
 
+注意它的耗时统计姿势：去程把开始时间放进 **context**（§2.2 的 `Map<String, Object>`），回程取出来算差值——**请求侧的数据要带给响应侧，唯一通道就是 context**。context 跨去程/回程怎么传、请求与响应是不是同一份 Map，03 篇 Demo 3 用实验拆过。
+
 ### 5.2 场景二：缓存 Advisor（短路调用）
+
+**文件**（企业工程惯例路径示意）：`src/main/java/<你的包>/advisor/CacheAdvisor.java`
 
 ```java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -648,6 +905,15 @@ public class CacheAdvisor implements CallAdvisor {
 }
 ```
 
+> **需在 pom.xml 中添加依赖**（`StringRedisTemplate` 所在模块，本篇工程未引入；版本由 Boot parent 管理，不写 `<version>`）：
+>
+> ```xml
+> <dependency>
+>     <groupId>org.springframework.boot</groupId>
+>     <artifactId>spring-boot-starter-data-redis</artifactId>
+> </dependency>
+> ```
+
 **缓存好不好用，判据在命中率与 TTL**（凭感觉挂缓存 = 净增延迟）：
 
 - **命中率 <20% → 撤下或重定键**：每次请求都先付「查缓存 + 反序列化」的成本，命中率太低时这笔开销大于省下的 LLM 调用，缓存层就是净增延迟；此时应撤下缓存或按业务语义重定缓存键，而不是硬扛。
@@ -655,6 +921,10 @@ public class CacheAdvisor implements CallAdvisor {
 - **语义缓存（向量相似度命中）另加监控口径**：定期抽检命中样本，人工核对「命中的答案」与「本该生成的答案」是否一致——抽检不一致率 >5% 即收紧相似度阈值。误命中喂错答案的代价，比缓存 miss 大一个量级。
 
 ### 5.3 场景三：多租户 Advisor（动态注入上下文）
+
+**文件**（企业工程惯例路径示意）：`src/main/java/<你的包>/advisor/TenantContextAdvisor.java`
+
+**读者自有业务类的最小形态（文字说明）**：`TenantService` 是租户配置查询服务，本例只消费它的一个方法——`TenantConfig getConfig(String tenantId)`；`TenantConfig` 是 record 载荷，最小形态 = `record TenantConfig(String name, String industry, String serviceScope, String brandName) {}`，挂在你的租户域里即可，Advisor 不关心它来自内存还是配置中心。
 
 ```java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -726,7 +996,11 @@ public class TenantContextAdvisor implements CallAdvisor {
 }
 ```
 
+眼熟吗？**Demo 1 的 `StyleAdvisor` 就是这个场景的最小版**——同样是"重建消息列表 + `add(0, SystemMessage)` + `mutate().prompt(...)`"三步；区别只在 System 文案从哪来（demo 写死、企业按租户查库）与放行条件（demo 无条件注入、企业缺租户号原样放行）。
+
 ### 5.4 场景四：敏感信息脱敏 Advisor
+
+**文件**（企业工程惯例路径示意）：`src/main/java/<你的包>/advisor/MaskingAdvisor.java`
 
 ```java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -808,8 +1082,14 @@ public class MaskingAdvisor implements CallAdvisor {
 }
 ```
 
+§4.4 说的"短路要用真实姿势构造 `ChatClientResponse`"，本类的响应侧重建（`response.mutate().chatResponse(...)`）就是同族姿势——改响应不是改字段，是造一份新的不可变对象顶上去。
+
 
 ## 6. 组合使用多个 Advisor
+
+### Demo 4：把零件装成一条企业级链（走读）
+
+Demo 4 不新增文件——把前三个 demo 的零件换成企业级四场景（§5），读一条**六个 Advisor** 的组合配置。读法：先看配置里每个零件的 Order 与职责，再用 §6.2 的时序图把一次请求从头走到尾。
 
 ### 6.1 完整的 Advisor 链配置
 
@@ -851,6 +1131,8 @@ public class FullAdvisorChainConfig {
     }
 }
 ```
+
+> **注**：上面 `defaultAdvisors(...)` 的传参顺序**并非**按 Order 排列（`maskingAdvisor` 的 10 排在了 `loggingAdvisor` 的 0 前面）——不影响任何行为，链只按 `getOrder()` 排序；这恰好是 §3.4 误区一（Demo 2 已实证）的又一例。真实执行位置以每行注释里的 Order 数值为准。
 
 ### 6.2 实际执行顺序图
 
@@ -906,6 +1188,8 @@ sequenceDiagram
     C-->>U: "ORD-001 已发货..."
 ```
 
+读图对照配置：去程依次是 缓存(-100)→日志(0)→脱敏(10)→租户(90)→记忆(100)→RAG，回程严格反序——Demo 2 的规则在六个零件的规模下原样成立。
+
 
 ## 7. Advisor 与 Spring MVC Interceptor/Filter 的对比
 
@@ -945,29 +1229,15 @@ sequenceDiagram
 - Interceptor 短路：`preHandle()` 返回 `false` → 请求不到达 Controller
 - Advisor 短路：**不调用 `chain.nextCall()`** 直接返回结果（见教程 23-SpringAI2-API基准/00-Advisor与ChatMemory）
 
-**组合使用**：在实际项目中三者可以共存。
+**组合使用**：在实际项目中三者可以共存。一个 HTTP 请求到 LLM 的完整链路，按层读（原图为一条单线的流程图，分层顺序用编号列表即承载全部信息）：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    subgraph 完整请求链["一个 HTTP 请求到 LLM 的完整链路"]
-        direction LR
-        HTTP["HTTP 请求"]
-        F1["Filter: 认证"]
-        F2["Filter: CORS"]
-        I1["Interceptor: 权限校验"]
-        I2["Interceptor: 日志"]
-        CTRL["Controller"]
-        A1["Advisor: 缓存"]
-        A2["Advisor: 记忆"]
-        A3["Advisor: RAG"]
-        LLM["LLM"]
-    end
+1. **Filter 层**（Servlet 容器级）：Filter 认证 → Filter CORS
+2. **Interceptor 层**（Spring MVC 级）：Interceptor 权限校验 → Interceptor 日志
+3. **Controller**（业务逻辑）
+4. **Advisor 层**（Spring AI 调用链）：Advisor 缓存 → Advisor 记忆 → Advisor RAG
+5. **LLM**（被环绕保护的核心）
 
-    HTTP --> F1 --> F2 --> I1 --> I2 --> CTRL --> A1 --> A2 --> A3 --> LLM
-
-    style 完整请求链 fill:#e3f2fd
-```
+同一个请求三种机制各拦一层——越靠外越靠近 HTTP（一请求一过），越靠内越靠近 LLM（一次 LLM 调用一过，工具循环里可能一请求过多次）。
 
 > **想深入？→ [教程 11-企业级架构主干/03-全链路可观测性]**：如何将 Filter、Interceptor 和 Advisor 的可观测数据统一关联到一个 Trace 链路。
 
@@ -1016,5 +1286,6 @@ graph LR
 
 
 > **想深入？→ [教程 00-Agent基础与核心/02-ChatClient与对话模型]**：回顾 ChatClient 的完整 API，理解 Advisor 如何嵌入到 ChatClient 的调用流程中。
+> **想深入？→ [教程 05-SpringAI核心机制/03-Advisor执行链源码]**：本篇管"编排写法与 Order 规则"，链的源码级机制（责任链内部实现、短路拆链实验、context 传递、Order 数值段位分配表）在这下一篇深拆。
 > **想深入？→ [教程 11-企业级架构主干/03-全链路可观测性]**：将 Advisor 与 Filter、Interceptor 的可观测数据统一到一条 Trace 链路。
 > **想深入？→ [教程 05-SpringAI核心机制/04-Agent状态管理]**：Advisor 上下文在 Agent 状态管理中的关键作用。
