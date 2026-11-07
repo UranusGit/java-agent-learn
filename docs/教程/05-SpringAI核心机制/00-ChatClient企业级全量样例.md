@@ -13,6 +13,11 @@
 
 ### 1.1 官网样例与生产代码之间的三个断层
 
+先看一个翻车现场：官网"两个 ChatClient Bean"样例（§2.2 有全量代码）原样抄进工程，注入点写 `@Autowired ChatClient`，应用启动直接失败——容器启动期抛（预期异常文本）：
+
+> `NoUniqueBeanDefinitionException: expected a single bean but found 2: defaultChatClient, customChatClient`
+
+官网页面能跑、进工程就炸。为什么会炸、怎么治理，正是本篇的内容——先把三个断层点名。
 Spring AI 官方参考文档的 Chat Client API 一章质量很高，但直接照抄到企业项目会踩三个断层：
 
 1. **片段化**：官网样例多为三五行片段，没有 import、没有异常处理、没有资源管理，甚至没有 `@Primary`/`@Qualifier` 这类多 Bean 场景的必需注解——比如官网的"两个 ChatClient Bean"样例直接注入会启动失败。
@@ -29,51 +34,202 @@ Spring AI 官方参考文档的 Chat Client API 一章质量很高，但直接�
 | SSE 断线重连、前端对接 | [教程 05-SpringAI核心机制/08-SSE流式通信 §4] | 不展开 |
 | 工具 `@Tool` 定义与 ToolCallingManager | [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager] | 只讲 ChatClient 侧的注册与自动装配治理 |
 
-### 1.3 改造全景图
+### 1.3 本篇的动手地图：从哪个 Demo 开始
 
 本篇的推进路线：每一章拿官网的一段样例，先指出它在企业环境的问题，再给出全量改造版。
 
-先看官网参考文档给的是什么——四个片段级样例：
+先说本篇的预期现象口径，全书统一：**凡标注「本机实测」的输出为 2026-11-07 在 Spring Boot 4.1.0 + Spring AI 2.0.0 上跑出的原文；凡标注「格式预期」的输出是形态示意**——键名/格式由代码定死，文本内容因模型与参数而异。动手入口集中在下面这张地图，每个 Demo 只做一件事，看完现象再收知识：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    S1["创建与装配<br/>autoconfigured Builder / 多模型"]
-    S2["Fluent API 响应<br/>content / chatResponse / entity"]
-    S3["默认值与模板<br/>defaultSystem / PromptTemplate"]
-    S4["流式与 Advisor<br/>stream / advisors / tools"]
-```
+| 动手入口 | 做什么 | 你会看到什么 | 带出的知识 |
+|---------|--------|-------------|-----------|
+| **Demo 1（§2）** | 空目录建工程，跑通第一次对话 | 应用启动行、`curl /ai` 拿到模型回答；无 key 时的真实失败形态（本机实测） | 装配三件套（pom/启动类/yml）、自动配置 Builder、密钥环境变量 |
+| **Demo 2（§3）** | 一个端点把 `call()` 六类返回值各调一遍 | 一份 JSON 报告并排看到文本、Usage、Advisor 上下文、record 实体 | 响应解包全家桶、成本计量的数据来源 |
+| §4–§5 各样例 | System/User 全量写法、模板体系 | Resource 化 System Prompt、JSON 撞花括号的真实异常（本机实测） | 消息与模板全家族 |
+| §6–§8 各样例 | 运行时调参、多媒体、Advisor 组合 | 同一 Client 两种温度、工单截图审核、敏感词拦截固定文案 | Options 合并真相（§6.6）、媒体注入、Advisor 治理 |
+| §9–§12 各样例 | 流式组合、租户派生、降级、总装 | 流式帧与聚合审计、租户 Client 工厂、主备切换日志 | 流式出口、mutate 派生、异常谱系 |
+| §14 差异清单 | 查表（无动手环节） | —— | 官网 vs 本地 2.0.0 jar 的实证差异 |
 
-再看企业环境里撞上的三个断层：
-
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    G1{"缺 import 与<br/>异常/Bean 治理？"}
-    G2{"缺观测/成本/<br/>租户/降级？"}
-    G3{"API 与本地 2.0.0<br/>签名漂移？"}
-```
-
-最后是本篇对各断层的改造产出：
-
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    O1["完整可编译类<br/>+ Bean 治理 + 异常谱系"]
-    O2["Usage 成本归因<br/>+ Observation + metadata 审计"]
-    O3["javap 实证签名<br/>+ 差异清单 §14"]
-```
-
-三张图合看就是本篇的推进路线：每一章拿一段官网样例（第一张图），先指出它在企业环境的断层（第二张图），再给出全量改造版（第三张图）——装配断层出 O1、观测断层出 O2、签名漂移出 O3。
+原「改造全景图」的信息并入本表：官网样例的四个板块（创建装配 / 响应解包 / 默认值与模板 / 流式与 Advisor）散布在上表各行；企业环境的三个断层——缺工程完整性与 Bean 治理由 Demo 1 补、缺观测/成本/租户/降级由 §3.2/§8/§9/§11 补、API 签名漂移由 §14 收口。
 
 
 ## 2. ChatClient 的创建与装配
 
 对应官网 *Creating a ChatClient* 一节。官网给了四种姿势：自动配置 Builder、单模型多 ChatClient、多模型类型、多 OpenAI 兼容端点。逐一升级。
 
+动手之前先把工程立起来——Demo 1 从空目录建出**全篇共用的 chatclient-demo 工程**，官网第一个样例（Controller 直接持有 ChatClient）就是起步包里能跑的形态，后面四种姿势的治理改造全部落在这个工程上。
+
+### Demo 1：从零建工程——空目录到第一次对话
+
+Demo 1 的目标小到不能再小：**空目录起步，把 Spring 应用连上 DeepSeek 兼容端点，curl 一次拿到模型回答**。先不谈装配治理——先把"能跑"做实，后面每章的企业级类都往这个工程里加。
+
+**假设你手里就是一个空目录**。工程一共四个文件，先看全景，再逐个给全文——一行不省，照抄即用：
+
+```text
+chatclient-demo/
+├── pom.xml                                # 工程清单：依赖与版本全在这
+└── src/main/
+    ├── java/com/example/agent/
+    │   ├── ChatClientDemoApplication.java # 启动类：Spring Boot 应用的入口
+    │   └── AiController.java              # 第一个对话端点：官网样例的完整可编译版
+    └── resources/
+        └── application.yml                # 配置文件：模型连接三要素
+```
+
+**① pom.xml 全文**（本体系基线 = Spring Boot 4.1.0 + Spring AI 2.0.0 + WebFlux + Java 21；每一行的作用见行内注释）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Boot 4.1.0 parent：统一管所有 spring-boot-* 依赖与插件的版本 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>chatclient-demo</artifactId>
+    <version>1.0.0</version>
+
+    <properties>
+        <java.version>21</java.version>
+        <!-- Spring AI 版本单独提属性：BOM 与依赖两处引用同一个值，升级只改这里 -->
+        <spring-ai.version>2.0.0</spring-ai.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Spring AI 全家桶版本对齐：所有 spring-ai-* 坐标不写版本号，由 BOM 统一管 -->
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- WebFlux 栈：响应式容器与 Netty 服务器（本体系基线是非 MVC 栈） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+        <!-- OpenAI 模块 starter：自动装配 OpenAiChatModel 与 ChatClient.Builder（兼容 DeepSeek 等端点） -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Boot Maven 插件：mvn spring-boot:run 与打可执行 jar 都靠它；版本由 parent 管 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+**② 启动类全文**（`src/main/java/com/example/agent/ChatClientDemoApplication.java`）：
+
+```java
+package com.example.agent;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class ChatClientDemoApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(ChatClientDemoApplication.class, args);
+    }
+}
+```
+
+**③ 第一个对话端点全文**（`src/main/java/com/example/agent/AiController.java`）——这就是官网 *Creating a ChatClient* 第一节 `MyController` 样例的完整可编译版，官网片段缺的 import、构造器、默认参数这里全补齐：
+
+```java
+package com.example.agent;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class AiController {
+
+    private final ChatClient chatClient;
+
+    // 注入自动配置的 Builder，构造时 build() 出本工程唯一的 ChatClient（§2.1 会把这个装配挪进配置类）
+    public AiController(ChatClient.Builder builder) {
+        this.chatClient = builder.build();
+    }
+
+    @GetMapping("/ai")
+    public String generation(@RequestParam(defaultValue = "用一句话介绍你自己") String userInput) {
+        return this.chatClient.prompt().user(userInput).call().content();
+    }
+}
+```
+
+**④ application.yml 全文**（`src/main/resources/application.yml`）——连接三要素；密钥一律环境变量占位，禁止硬编码：
+
+```yaml
+spring:
+  application:
+    name: chatclient-demo               # 应用名：日志与运维标识
+  ai:
+    openai:
+      api-key: ${DEEPSEEK_API_KEY}      # 密钥走环境变量，禁止硬编码
+      base-url: https://api.deepseek.com # DeepSeek 兼容端点（OpenAI 兼容协议）
+      chat:
+        model: deepseek-chat            # 2.0.0 配置键直接是 chat.model（javap 实证）
+```
+
+**跑起来**：`mvn spring-boot:run`。预期现象分三段，启动与失败两段为本机实测原文（2026-11-07，Spring Boot 4.1.0 + Spring AI 2.0.0）：
+
+1. **启动成功行**（时间戳与 PID 因环境而异）：
+
+```text
+2026-11-07T19:15:59.370+08:00  INFO 36173 --- [chatclient-demo] [           main] c.e.agent.ChatClientDemoApplication      : Started ChatClientDemoApplication in 0.766 seconds (process running for 0.893)
+```
+
+2. **curl 一次对话**（另开终端；key 有效时回答内容因模型而异——格式预期）：
+
+```bash
+curl "http://localhost:8080/ai"
+```
+
+```text
+你好！我是一个 AI 助手，很高兴为你服务，有什么可以帮你的吗？
+```
+
+3. **失败排查**：`${DEEPSEEK_API_KEY}` 未设置时——**应用照常启动，不会提前报错**（本机实测，很多人被"启动没报错"骗过）；等到第一次 curl 才拿到 500，应用日志里的真实异常：
+
+```text
+com.openai.errors.UnauthorizedException: 401: Authentication Fails, Your api key: ****KEY} is invalid (request_id: d35a4b43-4d57-44c0-9b0a-f713c50a514e)
+```
+
+注意打码串 `****KEY}`：占位符字符串 `${DEEPSEEK_API_KEY}` 被原样当成 key 发了出去（DeepSeek 端脱敏只留了尾巴）——所以"没配 key"的症状不在启动期、在调用期。把真实 key `export DEEPSEEK_API_KEY=...` 后重启即可。
+
+跑通之后，官网片段到工程之间的"完整性缺口"（pom/启动类/配置）你已经亲手补过一遍了。下面进入装配治理的正题。
+
 ### 2.1 自动配置注入（官网样例 → 企业级）
 
-官网原样例（片段）：
+官网原样例（片段；它的完整可编译版就是 Demo 1 刚抄过的 AiController）：
 
 ```java
 @RestController
@@ -117,6 +273,8 @@ public class ChatClientConfig {
     }
 }
 ```
+
+装配行为与 Demo 1 完全同构：启动行不变、`curl /ai` 照常回答——变的是 ChatClient 从"Controller 私自 build"变成"配置类统一装配、Advisor 统一挂载"，§8 起的治理能力全部挂在这一个 Bean 上。
 
 `ChatCompletionService` 的完整实现在 §12。**为什么 Controller 不直接注入 ChatClient**：观测埋点、租户上下文、成本归因这些横切逻辑都发生在 Service 层，Controller 直接持有 ChatClient 会把 Advisor/参数拼接散落到端点里，无法统一治理；Web 层只剩一行 `chatCompletionService.complete(message)`（完整流式端点形态见 [教程 05-SpringAI核心机制/08-SSE流式通信 §9]）。
 
@@ -189,6 +347,8 @@ public class MultiChatClientConfig {
 // 注入侧（任何类中）：
 // public RouterService(@Qualifier("defaultChatClient") ChatClient chatClient) { ... }
 ```
+
+改造前后一对照就见效：不加 `@Primary` 时启动期抛 `NoUniqueBeanDefinitionException: expected a single bean but found 2`（预期异常文本，容器启动期）；补上之后应用照常启动，注入点按 `@Qualifier` 各取所需。
 
 > **实证差异**：官网正文描述 `defaultOptions(ChatOptions chatOptions)` 接收 ChatOptions 对象，但本地 2.0.0 jar 的真实签名是 `defaultOptions(ChatOptions.Builder)`——**接收 Builder，不要调用 `build()`**。照官网写 `build()` 会在编译期报参数类型不匹配。差异全表见 §14。
 
@@ -297,6 +457,8 @@ public class MultiEndpointConfig {
 
 **为什么是 `${DEEPSEEK_API_KEY}` 字符串而不是 `System.getenv`**：Spring 会把 `${...}` 占位符交给 `Environment` 解析，同一个配置在本地/容器/K8s Secret 里可以有不同的来源，比 `System.getenv` 硬编码取值更可移植；若该值未被设置，容器启动即报解析错误（fail-fast），而不是等到第一次调用才炸。
 
+> **⚠ 实测补正（2026-11-07，Spring Boot 4.1.0 + Spring AI 2.0.0）**：上段末句"该值未被设置，容器启动即报解析错误"与本机实测不符——`${DEEPSEEK_API_KEY}` 未设置时应用**照常启动成功**（Demo 1 失败排查有实测原文），占位符字符串被原样当 key 发出去，**炸点在第一次调用**（401）。"启动即 fail-fast"的预期没有兑现，生产上请把"密钥缺失"当作调用期故障设计监控与告警，不要指望启动报错兜底。
+
 ### 2.5 本节常见误区
 
 - **误区一**：注入 `ChatClient.Builder` 后到处 `.build()` 出多个 ChatClient。Builder 是共享原型，`.build()` 每次都会复制默认值；企业级应该**一处装配、处处注入 ChatClient**，派生场景用 `mutate()`（§10）。
@@ -307,6 +469,104 @@ public class MultiEndpointConfig {
 ## 3. 响应解包全家桶
 
 对应官网 *ChatClient Responses*、*call() return values*、*stream() return values* 三节。这是 ChatClient 的"出口"知识：`call()` 与 `stream()` 之后能拿到什么、各自服务于什么企业场景。
+
+先动手再看表——Demo 2 把六类出口一次跑给你看，下面 §3.1 的规格表就全成了"见过面的老熟人"。
+
+### Demo 2：一个端点把六类出口各调一遍
+
+工程沿用 chatclient-demo（声明见 Demo 1），增量只有一个新类。**文件全文**（`src/main/java/com/example/agent/exit/ResponseExitDemoController.java`，一行不省，照抄即用；第六类出口 `entity` 带 `EntityParamSpec` 可靠性开关的写法不在这个 Demo 混战，单独立在 §3.4）：
+
+```java
+package com.example.agent.exit;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.ResponseEntity;
+import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class ResponseExitDemoController {
+
+    /** 结构化输出的目标类型：模型按它的字段生成 JSON，转换器再反序列化回 record */
+    public record ActorFilms(String actor, List<String> movies) {}
+
+    private final ChatClient chatClient;
+
+    public ResponseExitDemoController(ChatClient chatClient) {
+        this.chatClient = chatClient;
+    }
+
+    @GetMapping("/demo/exits")
+    public Map<String, Object> exits(@RequestParam(defaultValue = "用一句话介绍 DeepSeek") String q) {
+        Map<String, Object> report = new LinkedHashMap<>();
+
+        // 出口 1：content() —— 只要文本，元数据全部丢弃
+        String content = chatClient.prompt().user(q).call().content();
+        report.put("1_content", content);
+
+        // 出口 2：chatResponse() —— 整包响应，元数据里有 Usage（成本计量的数据来源）
+        ChatResponse chatResponse = chatClient.prompt().user(q).call().chatResponse();
+        report.put("2_chatResponse_text", chatResponse.getResult().getOutput().getText());
+        Usage usage = chatResponse.getMetadata().getUsage();
+        report.put("2_chatResponse_usage", "prompt=" + usage.getPromptTokens()
+                + " completion=" + usage.getCompletionTokens()
+                + " total=" + usage.getTotalTokens());
+
+        // 出口 3：chatClientResponse() —— Advisor 执行上下文也拿得到
+        ChatClientResponse clientResponse = chatClient.prompt().user(q).call().chatClientResponse();
+        report.put("3_chatClientResponse_context", clientResponse.context());
+
+        // 出口 4：entity(Class) —— 文本被转换器直接变成 record
+        ActorFilms films = chatClient.prompt()
+                .user("Generate the filmography of 3 movies for Tom Hanks.")
+                .call()
+                .entity(ActorFilms.class);
+        report.put("4_entity", films);
+
+        // 出口 5：responseEntity(Class) —— 结构化结果 + Usage/元数据一次拿全
+        ResponseEntity<ChatResponse, ActorFilms> both = chatClient.prompt()
+                .user("Generate the filmography of 3 movies for Bill Murray.")
+                .call()
+                .responseEntity(ActorFilms.class);
+        Usage usage5 = both.getResponse().getMetadata().getUsage();
+        report.put("5_responseEntity_usage", "prompt=" + usage5.getPromptTokens()
+                + " completion=" + usage5.getCompletionTokens()
+                + " total=" + usage5.getTotalTokens());
+        report.put("5_responseEntity_entity", both.getEntity());
+
+        return report;
+    }
+}
+```
+
+curl 一次（五个出口 = 五次模型调用，响应约需十几秒）：
+
+```bash
+curl "http://localhost:8080/demo/exits"
+```
+
+预期响应（JSON 键名由代码定死；文本与 token 数因模型而异——格式预期）：
+
+```json
+{
+  "1_content": "DeepSeek 是一家专注大模型研发的中国公司……",
+  "2_chatResponse_text": "……",
+  "2_chatResponse_usage": "prompt=13 completion=45 total=58",
+  "3_chatClientResponse_context": "{}",
+  "4_entity": {"actor": "Tom Hanks", "movies": ["Forrest Gump", "Apollo 13", "Cast Away"]},
+  "5_responseEntity_usage": "prompt=16 completion=38 total=54",
+  "5_responseEntity_entity": {"actor": "Bill Murray", "movies": ["Ghostbusters", "Lost in Translation", "Groundhog Day"]}
+}
+```
+
+一眼看懂的四个信息点：**出口 1** 只有文本没有数字，成本计量无从谈起；**出口 2/5** 拿到 `prompt/completion/total` 三数——§3.2 的成本台账吃的就是这组数；**出口 3** 的 `context` 现在是空对象，等 §8 挂上 Advisor 后里面才会有东西；**出口 4/5** 的文本已经被转换器变成了 record 实体。
 
 ### 3.1 call() 的六类返回值（已实证全部签名）
 
@@ -399,6 +659,12 @@ public class ChatCompletionService {
 }
 ```
 
+调用一次 `complete("介绍一下 Spring AI")`，成本台账在控制台留下这样一行（格式由代码里 `printf` 定死；token 数与金额因请求而异——格式预期）：
+
+```text
+[cost] tenant=tenant-demo model=deepseek-chat prompt=14 completion=52 total=66 cost=0.000165
+```
+
 **为什么不用 `content()` 图省事**：`content()` 把 `ChatResponse` 里的文本抽走就丢弃了元数据，等于放弃了成本计量与审计能力。生产代码的默认返回通道应该是 `chatResponse()`，`content()` 只用于脚本与测试。
 
 ### 3.3 chatClientResponse()：Advisor 执行上下文的出口
@@ -449,6 +715,12 @@ public class FilmographyService {
 }
 ```
 
+调用一次 `randomActorFilms()`，返回的直接是装配好的 record（字段值因模型而异——格式预期）：
+
+```text
+ActorFilms[actor=Denzel Washington, movies=[Glory, Training Day, Fences]]
+```
+
 两个开关的取舍与 DeepSeek 等兼容端点的实际支持度，见 [教程 05-SpringAI核心机制/06-结构化输出 §4]。另有一个实证存在的等价开关：`AdvisorParams.ENABLE_NATIVE_STRUCTURED_OUTPUT`（`Consumer<AdvisorSpec>` 静态常量），可通过 `.advisors(AdvisorParams.ENABLE_NATIVE_STRUCTURED_OUTPUT)` 在 Advisor 维度启用，效果与 `useProviderStructuredOutput()` 一致，适合挂在统一入口批量生效。
 
 ### 3.5 stream() 的三类返回值与解包决策
@@ -457,7 +729,7 @@ public class FilmographyService {
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TB
+flowchart LR
     Q{"流式出口要什么数据？"} -->|"只要文本增量"| A["Flux⟨String⟩ content()<br/>SSE 直推前端"]
     Q -->|"每个分片都要 Usage/finishReason"| B["Flux⟨ChatResponse⟩ chatResponse()<br/>分片级元数据"]
     Q -->|"要 Advisor 上下文或聚合后整体 Usage"| C["Flux⟨ChatClientResponse⟩<br/>chatClientResponse() + §9 聚合"]
@@ -466,6 +738,8 @@ flowchart TB
     A2 -->|"WebFlux"| A3["直接返回 Flux⟨String⟩<br/>禁止 block"]
     A2 -->|"Servlet"| A4["可 block 聚合<br/>但占用容器线程"]
 ```
+
+读图结论：默认选 `content()` 直推 SSE；只有在分片级就要元数据、或要 Advisor 上下文/聚合 Usage 时才升级到后两个出口——升级的代价（聚合复杂度）在 §9 展开。
 
 
 ## 4. System 与 User 的全量写法
@@ -515,6 +789,8 @@ public class SystemPromptConfig {
 }
 ```
 
+装配后的运行表现与 Demo 1 无异，但模型的回答会带上「契约助手」的角色纪律——System Prompt 是否真的生效，最直接的验证是拿一个合同问题和一个无关问题各 curl 一次，看回答是否都收敛在契约域内。
+
 `defaultSystem` 有四个重载（实证）：`(String)`、`(Resource)`、`(Resource, Charset)`、`(Consumer<PromptSystemSpec>)`。中文内容务必注意字符集——`Resource` 重载默认 UTF-8 通常够用，若模板文件是 GBK 则用 `(Resource, Charset)` 显式指定。
 
 ### 4.2 defaultSystem 带参数（官网 voice 样例 → 灰度变量）
@@ -550,6 +826,18 @@ public class VoiceController {
                 .content());
     }
 }
+```
+
+工程沿用 Demo 1，本类落进 `web/` 子包。跑起来 curl 一次（`-G` + `--data-urlencode` 把中文参数安全编进 query；预期响应键名由代码定死，回答文本因模型与 voice 而异——格式预期）：
+
+```bash
+curl -G "http://localhost:8080/ai/voice" \
+     --data-urlencode "message=用一句话介绍 Spring AI" \
+     --data-urlencode "voice=pirate"
+```
+
+```json
+{"completion": "Arrr……（pirate 人格口吻的回答，因模型而异）"}
 ```
 
 **规则**：`defaultSystem` 中未被填参的 `{placeholder}` 在默认模板校验下会直接抛异常（模板校验默认开启，见 §5.6 的 ValidationMode）——因此灰度参数必须有默认值兜底，`@RequestParam(defaultValue=...)` 或配置中心的降级值二选一，不要让参数悬空。
@@ -600,6 +888,8 @@ public class MultimodalReviewService {
 }
 ```
 
+跑一次 `review("首页", "https://example.com/home.png")`，回答被 system 钉在"不超过 5 条改进建议"内（建议内容因截图与模型而异——格式预期）；消息里的 `traceScene`/`requestedAt` metadata 则随 UserMessage 进入消息结构，等审计 Advisor 来读。
+
 `media(MimeType, URL)` 接收的是 `java.net.URL`，所以用 `URI.toURL()` 转换；若图片在 classpath 或本地磁盘，用 `media(MimeType, Resource)` 更直接（§7 给全量场景）。
 
 ### 4.4 message metadata：官网四段样例的企业级读法
@@ -643,6 +933,8 @@ public class AuditedClientConfig {
 }
 ```
 
+审计基线是否真的挂上了，用一个读回验证最直接：链上任意 Advisor（或日志 Advisor 的请求打印）里看 `Message.getMetadata()`——`assistantType=knowledge-qa`、`promptVersion=v1.3.0`、`channel=web` 三条 default metadata 出现在每个请求上（日志形态随 Advisor 实现而异——格式预期）。
+
 **与 toolContext 的边界**：metadata 随消息进模型请求体之外的消息结构（部分 Provider 会忽略），用于**服务端消费**；需要传递给工具执行的运行时数据用 `toolContext(Map)`（§8.3）。把租户号放进 metadata 又期望工具拿到，是最常见的混用错误。
 
 ### 4.5 other defaults 全家族（已实证签名）
@@ -666,6 +958,39 @@ public class AuditedClientConfig {
 对应官网 *Prompt Templates* 一节与 *Prompts* 参考页。概念在 [教程 00-Agent基础与核心/02-ChatClient与对话模型 §4] 已有，本篇把模板体系一次讲全：模板引擎语义、嵌套结构、自定义分隔符、Resource 化、以及与 ChatClient 的两条接入路径。
 
 ### 5.1 模板引擎的真实语义：StringTemplate 4，不是字符串替换
+
+先看现象，再讲语义。把一段带 JSON 示例的 Prompt 直接交给**默认渲染器**（可独立运行，无需 Spring 容器与模型 key）：
+
+```java
+// Spring AI 2.0.0 — 默认渲染器下的 JSON 模板
+package com.example.agent.template;
+
+import java.util.Map;
+import org.springframework.ai.template.st.StTemplateRenderer;
+
+public class StJsonCrashDemo {
+
+    public static void main(String[] args) {
+        String template = """
+                从下面的文本中抽取信息，严格按此 JSON 结构返回（不要输出其他内容）：
+                {"city": "", "population": 0}
+                文本：北京市人口约 2189 万
+                """;
+        // 默认分隔符 { }：JSON 的花括号被当成模板语法解析
+        String out = StTemplateRenderer.builder().build().apply(template, Map.of("city", "北京"));
+        System.out.println(out);
+    }
+}
+```
+
+运行 `main`，本机实测输出（2026-11-07，spring-ai-template-st 2.0.0 + ST4 4.3.4）：
+
+```text
+ERROR org.springframework.ai.template.st.StTemplateRenderer -- 2:9: '""' came as a complete surprise to me
+Exception in thread "main" java.lang.IllegalArgumentException: The template string is not valid.
+```
+
+一段人畜无害的 Prompt，`""` 两个字符就把渲染炸了——ST4 的报错文案（`came as a complete surprise to me`）甚至带着一点冷幽默。注意我们明明传了 `city` 参数，炸的却是 JSON 花括号本身。为什么 JSON 会撞模板语法、怎么不炸，就是本节与 §5.4 的全部内容。
 
 Spring AI 默认模板引擎是 **StringTemplate 4**（ST4，本地 `spring-ai-template-st-2.0.0.jar` 依赖 `org.antlr:ST4:4.3.4`，实证自其 pom）。这意味着 `{var}` 不是简单的 `String.replace`：
 
@@ -724,6 +1049,8 @@ public class TemplatePathService {
 
 **两条路径的分工**：路径一走 ChatClient 全链（Advisor、观测、结构化都生效），生产 Agent 一律走它；路径二**绕过 ChatClient**，Advisor 与观测全部失效，只适合离线批处理脚本。
 
+两个方法各跑一次（回答文本因模型而异——格式预期）：`moviesBy("Hans Zimmer")` 返回五部配乐电影片名；`joke("boundary", "microservices")` 返回一个微服务边界的笑话。答案形态看不出差别——**差别在日志**：挂了 SimpleLoggerAdvisor（§2.1）后路径一每次请求都有 request/response 日志行，路径二一条都没有，这就是"绕过 ChatClient"的直观证据。
+
 顺带把 `PromptTemplate` 的出口方法一次录全（javap 实证）：`create` 四个重载——`create()` / `create(ChatOptions)` / `create(Map)` / `create(Map, ChatOptions)`，后两个先渲染模板变量再包成 `Prompt`，带 `ChatOptions` 的版本同时携带运行时参数；另有 `createMessage()` / `createMessage(List<Media>)` / `createMessage(Map)` 三个消息级出口（渲染出单条 `Message`，§5.5 的 `SystemPromptTemplate` 走的正是这类）。全部返回值：`create*` 出 `Prompt`，`createMessage*` 出 `Message`。
 
 ### 5.3 List/Map 嵌套渲染（官网未展开，本篇补全）
@@ -773,6 +1100,15 @@ public class OrderDigestService {
                 .content();
     }
 }
+```
+
+跑一次 `digest(Map.of("name","华东仓","level","VIP"), List.of("机械键盘","无线鼠标"))`，渲染后发给模型的 user 文本（模板与参数定死，可自行验证；模型回执因模型而异——格式预期）：
+
+```text
+客户 华东仓（等级 VIP）共下单 2 件：
+- 机械键盘
+- 无线鼠标
+请用中文生成一段不超过 80 字的发货通知。
 ```
 
 **企业级建议：复杂结构优先在 Java 侧拼好再传入**。ST4 的迭代/条件语法对小团队可读性差、且没有 IDE 校验；实践中更稳的分层是——**结构性内容（列表、表格、嵌套对象）在 Java 里拼成 Markdown 文本作为单一参数传入，模板只保留骨架与少量标量变量**。投影语法只用于无法回避的场景。
@@ -829,6 +1165,8 @@ public class RendererChoiceService {
     }
 }
 ```
+
+`extract` 跑一次的典型回执（模型输出，格式由 prompt 约束——格式预期）：`{"city": "北京", "population": 21890000}`——JSON 原样通过 `<>` 分隔符模板，没有被 ST4 吃掉；`classify` 则原样透传，一行渲染痕迹都不会有。
 
 `StTemplateRenderer.builder()` 实证可用方法：`startDelimiterToken(char)`、`endDelimiterToken(char)`、`validationMode(ValidationMode)`、`validateStFunctions()`；`NoOpTemplateRenderer` 实证存在于 `org.springframework.ai.template`。**注意边界**：`templateRenderer` 只影响**当前请求**的 system/user 文本渲染，全局生效用 `Builder.defaultTemplateRenderer(...)`；官网 prompt.html 的独立对象写法（`PromptTemplate.builder().renderer(...).template(...).build()`）两个入口签名均已实证。
 
@@ -892,6 +1230,8 @@ public class QaService {
 }
 ```
 
+跑一次 `qa("什么是管控分离", "管控分离是指管控面与数据面的架构分离……")`，回答收敛在给定资料内；资料没提的问题会得到"资料中未提及"——System 模板的约束在起作用（回答文本因模型而异——格式预期）。
+
 > **构造期铁律**：`prompt()` 返回的是请求规格（`ChatClientRequestSpec`），**不要把一次性请求链混进 Bean 构造器**——构造器只应保存不可变字段；请求链全部留在业务方法里。另外 `user(Resource)` 载入的 Resource 内容同样会参与模板渲染，qa-user.st 里的 `{question}`/`{context}` 会被上面的 `param` 正常填充——两条 Resource 注入路径（system 与 user）语义一致。
 
 官网 Resource 路径（`SystemPromptTemplate` + 整装 `Prompt`）作为同文件的第二个服务，适合消息列表整体编排（如手工拼装历史消息）：
@@ -943,15 +1283,31 @@ public class QaServiceV2 {
 `org.springframework.ai.template.ValidationMode`（实证枚举）：`THROW` / `WARN` / `NONE`。默认档位下，占位符与参数不匹配会直接抛异常（这就是 §4.2 说"灰度参数不能悬空"的机制来源）。配置入口：
 
 ```java
-// Spring AI 2.0.0 — 独立 PromptTemplate 的校验档位
-org.springframework.ai.chat.prompt.PromptTemplate template =
-        org.springframework.ai.chat.prompt.PromptTemplate.builder()
-                .template("摘要主题：{topic}")
-                .renderer(org.springframework.ai.template.st.StTemplateRenderer.builder()
-                        .validationMode(org.springframework.ai.template.ValidationMode.WARN)
-                        .build())
-                .build();
-String rendered = template.render(java.util.Map.of("topic", "管控分离"));
+// Spring AI 2.0.0 — 独立 PromptTemplate 的校验档位（完整可编译，main 可直接运行，无需 Spring 容器）
+package com.example.agent.template;
+
+import java.util.Map;
+
+public class ValidationModeDemo {
+
+    public static void main(String[] args) {
+        org.springframework.ai.chat.prompt.PromptTemplate template =
+                org.springframework.ai.chat.prompt.PromptTemplate.builder()
+                        .template("摘要主题：{topic}")
+                        .renderer(org.springframework.ai.template.st.StTemplateRenderer.builder()
+                                .validationMode(org.springframework.ai.template.ValidationMode.WARN)
+                                .build())
+                        .build();
+        String rendered = template.render(java.util.Map.of("topic", "管控分离"));
+        System.out.println(rendered);
+    }
+}
+```
+
+运行 `main`，本机实测输出（2026-11-07，WARN 档下参数齐全照常渲染）：
+
+```text
+摘要主题：管控分离
 ```
 
 企业级口径：**开发/测试环境 THROW（fail-fast），生产灰度期 WARN（放行但留痕），稳定后回到 THROW**；NONE 只在确实允许动态残缺模板时使用。
@@ -972,6 +1328,8 @@ flowchart LR
     G --> H["Prompt -> ChatClient 链<br/>Advisor / 观测 / 结构化"]
 ```
 
+读图结论：模板体系的三次分叉（选渲染器 → 校验档位 → 渲染产物进消息）全部发生在**请求装配期**，对模型透明——模型永远只见到渲染完成的纯文本。
+
 
 ## 6. 运行时 ChatOptions：温度与 maxTokens 的动态覆盖
 
@@ -979,7 +1337,25 @@ flowchart LR
 
 ### 6.1 关键签名差异：ChatClient 的 options() 接收 Builder
 
-这是本篇最重要的一处实证修正。两个 `options` 方法签名**语义相反**：
+先看现象：照官网正文把 `.options()` 写成传 `build()` 之后的成品——
+
+```java
+// 照官网写：传成品对象（编译不过）
+.options(ChatOptions.builder().temperature(0.9).build())
+```
+
+编译器当场拒绝（javac 本机实测原文，2026-11-07）：
+
+```text
+无法将接口 org.springframework.ai.chat.client.ChatClient.ChatClientRequestSpec中的方法 options应用到给定类型;
+  需要: B
+  找到:    org.springframework.ai.chat.prompt.ChatOptions
+  原因: 推论变量 B 具有不兼容的上限
+    上限：org.springframework.ai.chat.prompt.ChatOptions.Builder<?>
+    下限：org.springframework.ai.chat.prompt.ChatOptions
+```
+
+"需要 B、上限 Builder"——它要的是 **Builder 本身**。这就是本篇最重要的一处实证修正。两个 `options` 方法签名**语义相反**：
 
 | 入口 | 本地 2.0.0 真实签名 | 接收什么 |
 |------|--------------------|---------|
@@ -990,27 +1366,51 @@ flowchart LR
 官网正文文字描述 `defaultOptions(ChatOptions chatOptions)`，与本地 2.0.0 jar 不符（详 §14）。正确写法：
 
 ```java
-// Spring AI 2.0.0 — 运行时覆盖：传 Builder，不调 build()
+// Spring AI 2.0.0 — 运行时覆盖：传 Builder，不调 build()（完整可编译类）
+package com.example.agent.options;
+
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.stereotype.Service;
 
-String creative = chatClient.prompt()
-        .user("写一首关于微服务的俳句")
-        .options(ChatOptions.builder()
-                .temperature(0.9)
-                .maxTokens(200))
-        .call()
-        .content();
+@Service
+public class OptionsOverrideService {
 
-String precise = chatClient.prompt()
-        .user("从文本中抽取人名，只输出 JSON")
-        .options(ChatOptions.builder()
-                .temperature(0.1)
-                .maxTokens(500))
-        .call()
-        .content();
+    private final ChatClient chatClient;
+
+    public OptionsOverrideService(ChatClient chatClient) {
+        this.chatClient = chatClient;
+    }
+
+    /** 创意场景：高温度 + 小预算。options() 收 Builder，链上见不到 build() */
+    public String creative() {
+        String creative = chatClient.prompt()
+                .user("写一首关于微服务的俳句")
+                .options(ChatOptions.builder()
+                        .temperature(0.9)
+                        .maxTokens(200))
+                .call()
+                .content();
+        return creative;
+    }
+
+    /** 抽取场景：低温度 + 大预算。同一个 Client，不同请求不同参数 */
+    public String precise() {
+        String precise = chatClient.prompt()
+                .user("从文本中抽取人名，只输出 JSON")
+                .options(ChatOptions.builder()
+                        .temperature(0.1)
+                        .maxTokens(500))
+                .call()
+                .content();
+        return precise;
+    }
+}
 ```
 
 `ChatOptions.Builder`（实证为泛型接口 `ChatOptions$Builder<B extends ChatOptions.Builder<B>>`）可用方法：`model` / `temperature` / `maxTokens` / `topP` / `topK` / `frequencyPenalty` / `presencePenalty` / `stopSequences` / `combineWith` / `build`。这八个属性是**跨供应商可移植**的通用项（官网称 portable options）。
+
+两个方法跑起来，同一份数据两种味道（回答文本因模型而异——格式预期）：`creative()` 出自由发挥的小诗，`precise()` 出形如 `{"names": ["张三", "李四"]}` 的严格 JSON——0.9 与 0.1 的温度差，正是 §6.2 分层治理的素材。
 
 ### 6.2 合并语义：defaultOptions 是基线，options() 是覆盖
 
@@ -1075,6 +1475,8 @@ public class RoutedCompletionService {
 }
 ```
 
+同一个 Client，两种租户两种意图（模型档位与回答因请求而异——格式预期）：`FREE + EXTRACT` 走 `deepseek-chat`、`maxTokens=1024`、温度 0.3；`PRO + CREATE` 走 `deepseek-reasoner`、`maxTokens=8192`、温度 0.9——路由决策全部落在这十几行 switch 上。
+
 配套的 Builder 级基线（挂在 §2.1 的配置类里）：
 
 ```java
@@ -1090,7 +1492,7 @@ ChatClient routedChatClient(ChatClient.Builder builder) {
 ```
 
 
-## 6.5 下沉一层：ChatModel 直用与 OpenAI 模块的真实形态（多租户 Key 池的地基）
+### 6.5 下沉一层：ChatModel 直用与 OpenAI 模块的真实形态（多租户 Key 池的地基）
 
 §2-§6 都在 ChatClient 层——模型怎么连、Key 怎么换被自动配置包住了。**多租户动态 apiKey、API Key 池、自定义请求头**这些架构师任务必须下沉到 ChatModel/OpenAI 模块层。先立两条铁律（端到端实测沉淀，全量见 §14 差异表）：
 
@@ -1101,6 +1503,8 @@ ChatClient routedChatClient(ChatClient.Builder builder) {
 
 ```java
 // Spring AI 2.0.0 — 租户 Key 池：凭证钩子每请求求值，模型单例复用
+// 最小形态说明：keyPool 是 Key 池组件，borrow(tenantId) 按租户返回当前可用 key（String）；
+// tenantCtx 是当前请求上下文持有者，getTenantId() 返回本次请求的租户号——验证时可先用固定值替身
 OpenAiChatOptions base = OpenAiChatOptions.builder()
     .model("deepseek-chat")
     .credential(BearerTokenCredential.create(() ->
@@ -1144,6 +1548,8 @@ classDiagram
     ToolCallingChatOptions <|-- OpenAiChatOptions
     StructuredOutputChatOptions <|-- OpenAiChatOptions
 ```
+
+读图结论：`OpenAiChatOptions` 同时实现工具与结构化两个接口，是唯一"全都有"的值对象——但它每多实现一个接口，你的代码就与 OpenAI 绑死一分。下面按层给字段清单。
 
 | 层次 | 类型（javap 实证） | 字段清单 |
 |------|------------------|---------|
@@ -1280,6 +1686,12 @@ public class TicketScreeningService {
 }
 ```
 
+跑一次 `screenByBytes("登录页面点提交无响应", bytes)`，输出被 system prompt 钉成三段式（判断结果因截图内容而异——格式预期）：
+
+```text
+前端交互故障|0.85|提交按钮事件未触发，截图无报错弹窗
+```
+
 **三个坑**：其一，`ByteArrayResource` 必须重写 `getFilename()`，部分供应商按文件名后缀核对媒体类型；其二，媒体走请求体，大图直接推模型既慢又贵——企业级先做缩略/压缩前置处理；其三，`Media` 的 `getData()` 返回 `Object`（URL/Resource/字节的_union_），别假设它一定是某一种类型，日志打印前先判型。
 
 
@@ -1326,6 +1738,8 @@ public class ConversationalService {
 }
 ```
 
+记忆是否真挂上了，两轮对话立见（回答文本因模型而异——格式预期）：第一轮 `chat("c1", "我最喜欢的语言是 Java")`，第二轮 `chat("c1", "我刚才说我喜欢什么？")`——回答能复述 "Java"，说明历史消息已进上下文；换一个 conversationId 再问，回答就变成"你还没说过"。
+
 `ChatMemory.CONVERSATION_ID` 常量（实证存在于 `ChatMemory` 接口）是所有 memory Advisor 的必传参数；`MessageWindowChatMemory` 是本地 2.0.0 唯一内置实现，窗口上限用 `MessageWindowChatMemory.builder().maxMessages(20)` 显式配置。记忆持久化与多窗口策略见 [教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储]。
 
 ### 8.2 企业级组合链：一次配齐
@@ -1370,6 +1784,8 @@ public class FullStackClientConfig {
     }
 }
 ```
+
+链上三个 Advisor 各司其职，验证各只要一次调用：命中敏感词的请求**不进模型**、直接拿到固定文案"该问题超出服务范围。"（SafeGuardAdvisor 短路，输出确定）；正常请求的回答能接上历史（记忆 Advisor）；每个请求的日志尾部有完整 request/response 打印（日志 Advisor，order 最大、最后执行）。
 
 请求级的动态叠加与参数传递，与 §8.1 的 `advisors(Consumer<AdvisorSpec>)` 形态相同——在业务方法里 `.advisors(a -> a.advisors(tenantAdvisor).param(ChatMemory.CONVERSATION_ID, conversationId))`，再用 `.toolContext(Map.of("tenantId", tenantId))` 把租户号送进执行上下文（§12 总装会用到）。配套一个自定义租户 Advisor 的完整实现（`CallAdvisor` 的方法签名已实证：`adviseCall(ChatClientRequest, CallAdvisorChain)` 来自接口本身，`getName()` 来自 `Advisor`，`getOrder()` 来自父接口 `org.springframework.core.Ordered`）：
 
@@ -1435,6 +1851,8 @@ spring:
           advisor-order: 0                             # 自动注册的 ToolCallingAdvisor 的 order
 ```
 
+开关是否生效，看一次带 `.tools(new DateTimeTools())` 的请求即可：`enabled=false` 时 DateTimeTools 的方法一行都不会执行——工具调用不进自动执行循环，是否执行、何时执行由你的代码决定（HITL 的完整接法见 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager]）。
+
 **顺序与记忆**：工具执行要在记忆注入**之后**（工具结果也要进上下文），默认 order 0 会让它跑在记忆前面——需要时把 `advisor-order` 调大，或用 `ChatClient.builder(...)` 五参版本注入自定义 `ToolCallingAdvisor.Builder`。这条顺序问题在官网 *Implementation Notes* 里也被点名为观测断链的根源之一（工具调用是阻塞执行，ChatClient span 与 tool span 可能不连通）。
 
 
@@ -1491,6 +1909,16 @@ public class StreamedEntityController {
                 .map(list -> converter.convert(String.join("", list)));
     }
 }
+```
+
+跑起来 curl 一次（聚合完整 JSON 才反序列化，端点响应约需数秒；`actor` 参数与字段值因模型而异——格式预期）：
+
+```bash
+curl "http://localhost:8080/entity?actor=Gerald%20Butler"
+```
+
+```json
+{"actor":"Gerald Butler","movies":["300","Olympus Has Fallen","Geostorm"]}
 ```
 
 **取舍说明**：流式与结构化天然存在张力——token 级流无法保证中途片段是合法 JSON。三种企业级形态：① 用户体验优先：文本流直推前端，放弃结构化（`/stream/raw`）；② 系统集成优先：等完整 JSON 再反序列化（`/entity`）；③ 双通道：文本流给前端渲染，同时服务端聚合做下游处理。深层原理见 [教程 05-SpringAI核心机制/06-结构化输出 §5]。
@@ -1575,6 +2003,8 @@ sequenceDiagram
     S-->>C: onComplete
 ```
 
+读图结论：调用方全程只消费文本增量（token 级体验不变），成本台账延后到流完结时一次性入账——聚合发生在 Service 内部，对前端完全透明。
+
 
 ## 10. mutate()：派生多租户 Client
 
@@ -1651,6 +2081,8 @@ record TenantProfile(
 ) {}
 ```
 
+派生是否生效，两个租户各调一次即可分辨：tenantA 的回答带 tenantA 的 System 人格、走 tenantA 的模型与预算，tenantB 同理——两份回答背后是两个从同一基线 mutate 出来的 Client，基线 Advisor 链原样继承（回答内容因模型而异——格式预期）。
+
 使用侧只有一行：`tenantFactory.forTenant(profile).prompt().user(userText).call().content()`——调用方感知不到派生过程，租户差异全部封在工厂内（§12 总装将把它作为主通道传入弹性服务）。
 
 **派生治理三条军规**：① 派生只改差异项，禁止在派生链上重写基线已治理的 Advisor（会静默覆盖治理逻辑）；② 缓存失效要接配置中心事件（租户改模型/改 Prompt 后 `evict`）；③ 派生出的 Client 依然不可变且线程安全，缓存共享没有并发问题。
@@ -1663,6 +2095,14 @@ record TenantProfile(
 官网参考文档对异常几乎不着一墨——这是"官网样例 → 生产代码"最大的空档，也是本篇必须补齐的章节。以下类名全部经本地 jar 实证。
 
 ### 11.1 调用链异常谱系（实证清单）
+
+先看现象再背谱系。把 Demo 1 的工程跑在"密钥无效"的环境里 curl 一次（本机实测，2026-11-07），异常直接冒到 Web 层：
+
+```text
+com.openai.errors.UnauthorizedException: 401: Authentication Fails, Your api key: ****KEY} is invalid (request_id: d35a4b43-4d57-44c0-9b0a-f713c50a514e)
+```
+
+这是 4xx 语义（鉴权失败）——谱系表第一行 `NonTransientAiException` 管的正是这类错误：**不该重试，要么立刻降级、要么立刻报错**。生产代码要在它冒到用户面前之前接住，怎么接看 §11.2 的分层降级。先记谱系（本地 jar 实证清单）：
 
 | 异常类 | 全限定名（jar） | 语义 | 处置 |
 |--------|----------------|------|------|
@@ -1759,6 +2199,12 @@ public class ResilientCompletionService {
 }
 ```
 
+主模型限流、备用接管时，控制台看到的日志行（`log.warn` 格式由代码定死；异常栈随真实错误而异——格式预期）：
+
+```text
+WARN  [fallback] primary transient exhausted, switch backup. tenant=tenant-demo
+```
+
 **设计要点**：① `NonTransient` 与 `Transient` 分开捕获——前者连重试都不该发生，切备用要快；后者已经历框架重试，再给备用通道是最后机会；② 兜底文案是产品决策不是技术决策，必须可配置且带工单闭环；③ `Mono.fromCallable` 把阻塞调用包进响应式世界，WebFlux 栈下若担心 EventLoop 占用，用 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`（底层 `ChatModel.call` 是阻塞 HTTP）。
 
 ### 11.3 流式路径的异常与部分结果
@@ -1766,23 +2212,44 @@ public class ResilientCompletionService {
 流式的失败发生在**已输出若干 token 之后**——前端已经渲染了半截答案。处置原则：`onErrorResume` 回退成一条 SSE 错误事件（前端能识别的错误帧），而不是让连接异常断开；已输出的部分结果按业务决定"保留 + 标注不完整"或"作废"。完整的流式降级模式在 [教程 05-SpringAI核心机制/08-SSE流式通信 §10]，此处给最小骨架：
 
 ```java
-// Spring AI 2.0.0 — 流式降级骨架
+// Spring AI 2.0.0 — 流式降级骨架（完整可编译类）
+package com.example.agent.fallback;
+
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
-public Flux<String> streamWithFallback(ChatClient chatClient, String userText) {
-    return chatClient.prompt()
-            .user(userText)
-            .stream()
-            .content()
-            .onErrorResume(e -> Flux.just("[ERROR] 生成中断，请重试"));
+@Service
+public class StreamFallbackService {
+
+    public Flux<String> streamWithFallback(ChatClient chatClient, String userText) {
+        return chatClient.prompt()
+                .user(userText)
+                .stream()
+                .content()
+                .onErrorResume(e -> Flux.just("[ERROR] 生成中断，请重试"));
+    }
 }
 ```
 
 
 ### 11.4 框架内置重试：spring.ai.retry.*（开箱就有，先知道再谈覆盖）
 
-很多团队默认"重试是 Resilience4j 的事"——**2.0.0 自动配置自带一层重试**（`spring-ai-autoconfigure-retry` 模块，配置元数据实证 7 键）：`spring.ai.retry.max-attempts` 默认 **10** 次、`backoff.initial-interval` 默认 2s、`backoff.multiplier` 默认 5、`backoff.max-interval` 封顶、`on-client-errors` 默认 false（4xx 不重试，5xx/网络错误重试）、`on-http-codes`/`exclude-on-http-codes` 精确圈定。含义：**什么都没配的 demo 也在默默重试到 10 次**——演示超时行为时先把 `max-attempts` 调成 1，否则"一次调用卡 20 秒"的现像是这层重试在作怪；生产上要不要这层、与 Resilience4j 怎么分层（框架层管瞬时错误、业务层管熔断降级），判据与完整容错体系见 [教程 11-企业级架构主干/11-容错与弹性设计]。
+很多团队默认"重试是 Resilience4j 的事"——**2.0.0 自动配置自带一层重试**（`spring-ai-autoconfigure-retry` 模块，配置元数据实证 7 键）：
+
+| 配置键 | 默认值 |
+|--------|--------|
+| `spring.ai.retry.max-attempts` | **10** 次 |
+| `spring.ai.retry.backoff.initial-interval` | 2s |
+| `spring.ai.retry.backoff.multiplier` | 5 |
+| `spring.ai.retry.backoff.max-interval` | 封顶值 |
+| `spring.ai.retry.on-client-errors` | false（4xx 不重试，5xx/网络错误重试） |
+| `spring.ai.retry.on-http-codes` / `exclude-on-http-codes` | 精确圈定重试的 HTTP 状态码 |
+
+两个直接后果：
+
+- **什么都没配的 demo 也在默默重试到 10 次**——演示超时行为时先把 `max-attempts` 调成 1，否则"一次调用卡 20 秒"的现象是这层重试在作怪；
+- 生产上要不要这层、与 Resilience4j 怎么分层（框架层管瞬时错误、业务层管熔断降级），判据与完整容错体系见 [教程 11-企业级架构主干/11-容错与弹性设计]。
 
 ## 12. 企业级整合：一个完整的 ChatCompletionService
 
@@ -1848,6 +2315,8 @@ public class EnterpriseChatFacade {
     }
 }
 ```
+
+总装的运行形态（日志与回答随请求而异——格式预期）：`complete(proProfile, CREATE, "写一段产品文案")` 一条链上依次经过租户派生 → 意图温度 → 主模型调用；主模型不可用时日志出现 `[fallback]` 行、回答来自 vLLM 备通道；`stream(profile, text)` 则是 token 级文本流，流完结时 `[cost]` 台账行照记。
 
 > 总装要领：`complete()` 一条链上同时落位四层能力——租户派生（§10 的工厂）、运行时调参（§6 的意图 options）、成本与审计（§3/§9 的台账与聚合）、弹性降级（§11 的主备切换）。每层各是一个稳定签名的组件，调优只动映射表，扩容只加通道。
 
@@ -1928,7 +2397,18 @@ public class EnterpriseChatFacade {
 
 ## 17. 总结
 
-这一篇把官网 Chat Client API 与 Prompts 两章的每一个样例都过了一遍"企业级手术"：**装配层**（单例不可变 Client、`@Primary`/`@Qualifier` 治理、OpenAI 兼容多端点）、**出口层**（六类 `call()` 返回值与三类 `stream()` 返回值的选型，Usage 成本台账）、**输入层**（Resource 化 System Prompt、灰度参数、message metadata 审计、ST4 模板全量含嵌套与分隔符）、**运行时层**（options Builder 语义、租户路由）、**横切层**（Advisor 组合、工具自动注册治理、聚合审计）、**韧性层**（异常谱系与主备降级）。三件事值得带走：
+这一篇把官网 Chat Client API 与 Prompts 两章的每一个样例都过了一遍"企业级手术"，手术刀落在六层：
+
+| 层 | 落了什么 |
+|----|---------|
+| **装配层** | 单例不可变 Client、`@Primary`/`@Qualifier` 治理、OpenAI 兼容多端点 |
+| **出口层** | 六类 `call()` 返回值与三类 `stream()` 返回值的选型，Usage 成本台账 |
+| **输入层** | Resource 化 System Prompt、灰度参数、message metadata 审计、ST4 模板全量含嵌套与分隔符 |
+| **运行时层** | options Builder 语义、租户路由 |
+| **横切层** | Advisor 组合、工具自动注册治理、聚合审计 |
+| **韧性层** | 异常谱系与主备降级 |
+
+三件事值得带走：
 
 1. **签名以本地 jar 为准**：`defaultOptions(ChatOptions.Builder)`、`options(B)` 传 Builder 不传对象、`Media` 包名——官网当前页面与 2.0.0 有三处漂移，§14 是你的核对表；
 2. **不可变 + 派生**：ChatClient 单例共享、差异场景 `mutate()`，是治理多租户复杂度的钥匙；
