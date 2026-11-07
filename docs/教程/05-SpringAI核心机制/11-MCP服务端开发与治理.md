@@ -409,7 +409,7 @@ void closeGracefully();
 
 一个方法二选一：填 `prompt` 就是模板参数补全器，填 `uri` 就是资源地址补全器，两个都空等于什么都没声明。方法签名约定：入参取用户已输入的前缀（`CompleteRequest.argument().value()`），返回候选列表。
 
-**再往前一步：Completions——三原语之外的第四种服务端能力**。它不产生内容，只产生**输入建议**：用户在宿主界面填 Prompt 模板参数或资源地址打到一半，客户端调 `completion/complete` 问服务端"以这个前缀还能填什么"，服务端回候选列表。类比：HTML `<datalist>` 的服务端版——表单还是用户填，服务端只递选项卡。类比到此为止：datalist 是纯前端枚举，Completions 的候选可以来自服务注册表/配置中心，等于把"参数怎么填才对"的领域知识下放给每一个客户端。能力开关在 `spring.ai.mcp.server.capabilities.completion`（默认 `true`，§3.2 全表）——实测握手响应里它以 `completions{}` 出现在服务端能力声明中（[教程 05-SpringAI核心机制/10-MCP协议 §2.5] 的能力表）。
+**再往前一步：Completions——三原语之外的第四种服务端能力**。它不产生内容，只产生**输入建议**：用户在宿主界面填 Prompt 模板参数或资源地址打到一半，客户端调 `completion/complete` 问服务端"以这个前缀还能填什么"，服务端回候选列表。类比：HTML `<datalist>` 的服务端版——表单还是用户填，服务端只递选项卡。类比到此为止：datalist 是纯前端枚举，Completions 的候选可以来自服务注册表/配置中心，等于把"参数怎么填才对"的领域知识下放给每一个客户端。能力开关在 `spring.ai.mcp.server.capabilities.completion`（默认 `true`，§3.2 全表）——实测握手响应里它以 `completions{}` 出现在服务端能力声明中（[教程 05-SpringAI核心机制/10-MCP协议 §2.3] 的能力表）。
 
 编程式注册走与 Resources/Prompts 同一条路——向容器投放 `SyncCompletionSpecification` Bean：
 
@@ -462,7 +462,7 @@ class CompletionConfig {
 
 ### 2.6 反向能力的服务端发起面：Sampling 与 Elicitation
 
-[教程 05-SpringAI核心机制/10-MCP协议 §3.6] 讲过三个"反向能力"的概念与客户端开关；服务端侧它们不是配置，而是**两个方法调用**——都挂在 Exchange 上（§3.3 时序图里的那个会话上下文对象）。这一节回答"谁在什么时机调、调了会发生什么"。
+[教程 05-SpringAI核心机制/10-MCP协议 §3.7] 讲过三个"反向能力"的概念与客户端开关；服务端侧它们不是配置，而是**两个方法调用**——都挂在 Exchange 上（§3.3 时序图里的那个会话上下文对象）。这一节回答"谁在什么时机调、调了会发生什么"。
 
 **Sampling：工具执行中途借宿主的模型**。`McpSyncServerExchange.createMessage(CreateMessageRequest)`（javap 实证，同步返回 `CreateMessageResult`；Async 版 Mono 化）——工具 handler 执行到一半需要一次模型补全（摘要、分类、翻译），就调它把请求转给宿主的 LLM。典型场景：`summarize_document` 工具不想自带模型依赖，让宿主出算力。写法上它就是 callHandler 里的一步：
 
@@ -725,7 +725,7 @@ curl -s -X POST http://localhost:8081/mcp \
 
 ✅ **立即验证**：第 1 连看到 `Mcp-Session-Id` 响应头且状态 200 = 端点活着、协议栈装配成功；第 2 连看到 `tools` 数组含你的工具名与完整 `inputSchema` = Provider 路径通了、Schema 生成正确；第 3 连看到 `isError:false` 与工具内容 = 执行链通了。三连各自失败时按招三的表对号入座。
 
-**招三：负路径排错速查**（全部实测形态，协议语义展开见 [教程 05-SpringAI核心机制/10-MCP协议 §2.5]）：
+**招三：负路径排错速查**（全部实测形态，协议语义展开见 [教程 05-SpringAI核心机制/10-MCP协议 §2.3]）：
 
 | 现象 | 实测形态 | 根因与对策 |
 |------|---------|-----------|
@@ -750,11 +750,11 @@ curl -s -X POST http://localhost:8081/mcp \
 | 多实例 + 会话形态 | STREAMABLE / SSE | **会话亲和**：按 `Mcp-Session-Id` 请求头哈希路由 | 会话表在各实例内存里，跨实例不共享——同一会话的请求必须回到同一实例 |
 | 多实例 + STATELESS | STATELESS | 任意轮询 | 无会话状态，任何实例可处理任何请求——水平扩容的自由态（代价见 §3.1：放弃会话通知类能力） |
 
-会话亲和的具体做法按既有基建走（按 `Mcp-Session-Id` 做一致性哈希即可，不需要发明新机制）；代价要心里有数：**粘住的实例宕机，它名下的会话全部失效**——客户端收到 404 后重新 initialize 恢复（[教程 05-SpringAI核心机制/10-MCP协议 §7.6] 的重连语义）。所以 Server 要把"会话可重建"设计进去：**会话里只放可再生的握手状态，业务状态留在你自己的存储里**——这条设计纪律让"实例挂了换一台重握手"变成无损操作。
+会话亲和的具体做法按既有基建走（按 `Mcp-Session-Id` 做一致性哈希即可，不需要发明新机制）；代价要心里有数：**粘住的实例宕机，它名下的会话全部失效**——客户端收到 404 后重新 initialize 恢复（[教程 05-SpringAI核心机制/10-MCP协议 §5.7] 的重连语义）。所以 Server 要把"会话可重建"设计进去：**会话里只放可再生的握手状态，业务状态留在你自己的存储里**——这条设计纪律让"实例挂了换一台重握手"变成无损操作。
 
 **一个必须实证说清的部署陷阱（2026-11-04 实测）**：规范描述的会话终止是"客户端发 DELETE → 服务端销毁会话、后续请求 404"，但 Spring AI 2.0.0 的 WebFlux Streamable 传输**实测 DELETE 返回 200 后会话仍然可用**（同一会话头的 tools/list 照常 200）。工程结论：**LB/网关的会话表清理不能依赖客户端 DELETE**——以空闲超时为准，DELETE 只当作客户端的礼貌性告别。顺带说明多实例的进阶方案：SDK 留有 `DefaultMcpStreamableServerSessionFactory` 扩展缝（javap 实证）可以自建会话工厂做"会话表外置（Redis/DB）"，但 SDK 没有任何现成分布式会话实现——动手前先掂量 STATELESS 是不是已经够用（无会话 = 无亲和 = 无这份复杂度）。
 
-**保活与超时的三方协同**。服务端 `keep-alive-interval` 掐半开连接（[教程 05-SpringAI核心机制/10-MCP协议 §7.6]），客户端侧 SDK 没有 keepAlive——所以网关/LB 的 idle timeout 必须与协议静默期协同，否则长会话被 LB 单方面掐掉、两端都懵。核对清单三条：① Server keep-alive 间隔 ≤ LB idle timeout；② 客户端自建 ping 周期 < LB idle timeout；③ SSE 响应经过 Nginx/CDN 时**关闭响应缓冲**（`proxy_buffering off` 一类），否则 SSE 帧被代理攒着不吐、流式变成"一次性到账"（通用坑与排障见 [教程 11-企业级架构主干/18-IM渠道接入工程]）。
+**保活与超时的三方协同**。服务端 `keep-alive-interval` 掐半开连接（[教程 05-SpringAI核心机制/10-MCP协议 §5.7]），客户端侧 SDK 没有 keepAlive——所以网关/LB 的 idle timeout 必须与协议静默期协同，否则长会话被 LB 单方面掐掉、两端都懵。核对清单三条：① Server keep-alive 间隔 ≤ LB idle timeout；② 客户端自建 ping 周期 < LB idle timeout；③ SSE 响应经过 Nginx/CDN 时**关闭响应缓冲**（`proxy_buffering off` 一类），否则 SSE 帧被代理攒着不吐、流式变成"一次性到账"（通用坑与排障见 [教程 11-企业级架构主干/18-IM渠道接入工程]）。
 
 **WebMvc（Servlet）还是 WebFlux——同题选型**（webmvc starter 已实证存在，2026-11-04 修订，选型自此可以完整回答）：
 
@@ -769,7 +769,7 @@ curl -s -X POST http://localhost:8081/mcp \
 
 **容量思考的三个抓手**（不给万能公式，给算法）：① **连接数**——SSE/Streamable 的会话是长连接，ASYNC 形态下连接只是挂着的读事件，天花板 ≈ EventLoop 数 × 数千；WebMvc 形态下 ≈ 线程池大小——多实例扩容先算这个；② **并发工具执行**——真正吃资源的是 tools/call 的业务段，ASYNC 下阻塞段要显式切 `boundedElastic`（[教程 03-WebFlux与响应式编程/06-线程模型与调度器]），容量按 boundedElastic 的并行度与队列算；③ **下游才是瓶颈**——MCP Server 本身是薄协议层，压测对象必须是"Server + 被调用的下游 Service"整体，单压协议层得到的是虚假容量。
 
-**部署定了之后，把镜头转向对接方**。客户端怎么接这个服务端——装配期握手的失败语义（`initialized` 开关：默认 eager 握手，服务端不在线则客户端启动直接失败；`false` 转为"启动成功、首调补握手"，服务端恢复后调用或手动 `initialize()` 即自愈）、模型可见面的工具白名单（`McpToolFilter`——过滤发生在 Provider 层，协议清单不受影响）、工具动态变更的事件链（`tools/list_changed` → `McpToolsChangedEvent` → 回调清单自动刷新）、多服务端工具名冲突消解（实测是重名才加 `alt_<N>_<名>` 的冲突消解，**不是**连接名命名空间）——四个问题的实证答案全在 [教程 05-SpringAI核心机制/10-MCP协议 §3.7]。其中与本文部署决策直接联动的一条：**生产客户端建议 `initialized: false`**——这正好把"服务端滚动发布、短暂不在线"从客户端启动失败降级为可重试的调用失败，两侧协同才构成完整的高可用故事。
+**部署定了之后，把镜头转向对接方**。客户端怎么接这个服务端——装配期握手的失败语义（`initialized` 开关：默认 eager 握手，服务端不在线则客户端启动直接失败；`false` 转为"启动成功、首调补握手"，服务端恢复后调用或手动 `initialize()` 即自愈）、模型可见面的工具白名单（`McpToolFilter`——过滤发生在 Provider 层，协议清单不受影响）、工具动态变更的事件链（`tools/list_changed` → `McpToolsChangedEvent` → 回调清单自动刷新）、多服务端工具名冲突消解（实测是重名才加 `alt_<N>_<名>` 的冲突消解，**不是**连接名命名空间）——四个问题的实证答案全在 [教程 05-SpringAI核心机制/10-MCP协议 §2.4、§5]。其中与本文部署决策直接联动的一条：**生产客户端建议 `initialized: false`**——这正好把"服务端滚动发布、短暂不在线"从客户端启动失败降级为可重试的调用失败，两侧协同才构成完整的高可用故事。
 
 
 
@@ -1069,7 +1069,7 @@ graph LR
 4. **治理四件套**：命名空间与三层版本化；准入（命名/Schema/安全三级卡口 + 注册清单）；鉴权（transport 层 WebFilter + Bearer + Reactor Context，规范依据 OAuth 2.1）；观测（无内建埋点 → WebFilter 链自建 span/指标，内容级审计分离落库）。
 5. **网关化**：聚合/裁剪/审计/限流的统一接入面，裁剪前移到清单层收缩攻击面；工程演进全量落地在 [项目 03-MCP工具网关/00-需求分析与架构设计.md]。
 
-下一步学习建议：动手按 §2 跑通一个 ASYNC + streamable 的最小 Server，再读 [项目 03-MCP工具网关/01-最小Demo搭建.md] 对照工程化差距；想深入鉴权体系读 [教程 12-Agent安全深度/05-Agent机器身份与OAuth]，想深入观测对齐读 [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]；客户端侧的对接全景（装配/生命周期/白名单/变更事件/自愈）读 [教程 05-SpringAI核心机制/10-MCP协议 §3.7]，与本文合起来构成 MCP 的完整闭环（10 篇 §10 有全链路闭环地图）。
+下一步学习建议：动手按 §2 跑通一个 ASYNC + streamable 的最小 Server，再读 [项目 03-MCP工具网关/01-最小Demo搭建.md] 对照工程化差距；想深入鉴权体系读 [教程 12-Agent安全深度/05-Agent机器身份与OAuth]，想深入观测对齐读 [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]；客户端侧的对接全景（装配/生命周期/白名单/变更事件/自愈）读 [教程 05-SpringAI核心机制/10-MCP协议 §2.4、§5]，与本文合起来构成 MCP 的完整闭环（10 篇 §10 有全链路闭环地图）。
 
 ### 合上书自测
 

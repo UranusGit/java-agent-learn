@@ -2,7 +2,7 @@
 
 > **定位**：把 v1 的"单 Server 玩具"升级为**多 Server 生产级网关**（v2）——MCP Client 连接池、定时健康检查与故障隔离、工具动态发现、调用指标与审计日志。**本篇组织 = 步骤流**：7 个步骤，每步一小段代码 + `✅ 立即验证`（完整命令 + 预期输出原文 + 一行失败排查，内联本步）。抄完一步、跑一步、看到效果，再进下一步。所有类只在被使用的步骤出现；**学习态全程零新增 Maven 依赖**（审计/元数据内存实现，生产态升级见 §4.3）。
 >
-> 读者画像：已完成 01 篇最小 Demo，准备让网关同时管住多个 MCP Server。前置阅读：[01-最小Demo搭建](01-最小Demo搭建.md)、[00-需求分析与架构设计 §2/§3.1](00-需求分析与架构设计.md)（演进路线与两层包组织）、[教程 05-SpringAI核心机制/10-MCP协议 §3.7]（客户端装配全景/失败语义/变更事件链——本篇的池化与发现决策全部锚定它）。
+> 读者画像：已完成 01 篇最小 Demo，准备让网关同时管住多个 MCP Server。前置阅读：[01-最小Demo搭建](01-最小Demo搭建.md)、[00-需求分析与架构设计 §2/§3.1](00-需求分析与架构设计.md)（演进路线与两层包组织）、[教程 05-SpringAI核心机制/10-MCP协议 §2.4、§5]（客户端装配全景/失败语义/变更事件链——本篇的池化与发现决策全部锚定它）。
 >
 > 「遇到阻塞？→ [教程 11-企业级架构主干/03-全链路可观测性]（观测三层）、[教程 11-企业级架构主干/04-工具执行可观测与审计]（审计设计）。API 真实性以 [教程 23-SpringAI2-API基准/01-MCP真实API与坐标](../../教程/23-SpringAI2-API基准/01-MCP真实API与坐标.md) 为准（客户端类型 `io.modelcontextprotocol.client.McpSyncClient`、`listTools()` 返回 `ListToolsResult` 解包、`callTool(new CallToolRequest(...))`，全部 javap 实证）。
 
@@ -222,7 +222,7 @@ mvn spring-boot:run > /tmp/demo03.log 2>&1 &
 
 > 没有本地 PG？把 `postgres` 条目先注释掉即可——故障隔离演练（步骤 7）用 github 失联演示同样成立。
 
-> **多 Server 池的启动韧性语义（2026-11-04 端到端实测，比单连接结论更重要）**：三个（未来 N 个）下游 Server 里只要有一个在启动握手时就起不来，会发生什么？实测两态——默认 `initialized: true` 时 **`mcpSyncClients` Bean 创建直接抛异常、网关启动失败 exit 1**（坏进程的 `IOException: Cannot run program` 向上炸穿装配）；`initialized: false` 时**应用正常启动**（实测 Started in 0.605s），坏连接降级为后台 WARN（`Client failed during connect`，进程照常注入 `List<McpSyncClient>`），随后被本篇的健康巡检判死、调用被隔离——**这正是多 Server 网关想要的语义**。所以本篇从步骤 2 起给业务配置显式加 `initialized: false`：一个下游的生死不应该连累网关的生死，隔离交给连接池（单连接视角的失败语义对照见 [教程 05-SpringAI核心机制/10-MCP协议 §3.7.2]）。github 那行"token 失效报错"与此是两回事——token 在**调用期**才被消费，握手不受它影响。
+> **多 Server 池的启动韧性语义（2026-11-04 端到端实测，比单连接结论更重要）**：三个（未来 N 个）下游 Server 里只要有一个在启动握手时就起不来，会发生什么？实测两态——默认 `initialized: true` 时 **`mcpSyncClients` Bean 创建直接抛异常、网关启动失败 exit 1**（坏进程的 `IOException: Cannot run program` 向上炸穿装配）；`initialized: false` 时**应用正常启动**（实测 Started in 0.605s），坏连接降级为后台 WARN（`Client failed during connect`，进程照常注入 `List<McpSyncClient>`），随后被本篇的健康巡检判死、调用被隔离——**这正是多 Server 网关想要的语义**。所以本篇从步骤 2 起给业务配置显式加 `initialized: false`：一个下游的生死不应该连累网关的生死，隔离交给连接池（单连接视角的失败语义对照见 [教程 05-SpringAI核心机制/10-MCP协议 §2.4]）。github 那行"token 失效报错"与此是两回事——token 在**调用期**才被消费，握手不受它影响。
 
 | 配置 | 启动时某下游进程起不来 | 后续行为 |
 |------|----------------------|---------|
@@ -350,7 +350,7 @@ curl -s http://localhost:8081/actuator/health | head -c 200
 
 ### 步骤 3：连接池注册闭环（三个类一个主题）
 
-**为什么**：①连接池是什么——`serverName → 连接` 的进程内映射，外加每条连接的状态机；它是"多 Server 统一路由"的地基（路由引擎按 ToolInfo 里的 serverName 来这里取连接）。②为什么此刻需要——步骤 1 已有三个客户端实例，但它们是散落的 Bean，还没有"按名字取连接"的入口。③为什么这么写——三个类一个主题：`McpConnection` 是状态机（**初始即 CONNECTED**：starter 注入的客户端已完成 initialize 握手，不存在"正在握手"态，枚举里放 `CONNECTING` 是与真实时序不符的常见误区）；`McpClientPool` 用 `ConcurrentHashMap`（读多写少：每次调用都 `get`，注册只在启动时发生，无锁读正合适，ADR 03-05）；`PoolInitializer` 负责把 starter 创建的客户端按**权威名字**注册进池——名字不解析 `mcp-servers.json`，而是直接注入自动配置的 `NamedClientMcpTransport`（javap 实证：它正是 starter 创建客户端的同一份输入，`StdioTransportAutoConfiguration.stdioTransports` 产出、`mcpSyncClients` 按序消费，两个注入列表天然同序，ADR 03-06）。这一段“自动装配给了什么”的全景对照表见 [教程 05-SpringAI核心机制/10-MCP协议 §3.7.1]。
+**为什么**：①连接池是什么——`serverName → 连接` 的进程内映射，外加每条连接的状态机；它是"多 Server 统一路由"的地基（路由引擎按 ToolInfo 里的 serverName 来这里取连接）。②为什么此刻需要——步骤 1 已有三个客户端实例，但它们是散落的 Bean，还没有"按名字取连接"的入口。③为什么这么写——三个类一个主题：`McpConnection` 是状态机（**初始即 CONNECTED**：starter 注入的客户端已完成 initialize 握手，不存在"正在握手"态，枚举里放 `CONNECTING` 是与真实时序不符的常见误区）；`McpClientPool` 用 `ConcurrentHashMap`（读多写少：每次调用都 `get`，注册只在启动时发生，无锁读正合适，ADR 03-05）；`PoolInitializer` 负责把 starter 创建的客户端按**权威名字**注册进池——名字不解析 `mcp-servers.json`，而是直接注入自动配置的 `NamedClientMcpTransport`（javap 实证：它正是 starter 创建客户端的同一份输入，`StdioTransportAutoConfiguration.stdioTransports` 产出、`mcpSyncClients` 按序消费，两个注入列表天然同序，ADR 03-06）。这一段“自动装配给了什么”的全景对照表见 [教程 05-SpringAI核心机制/10-MCP协议 §5.2]。
 
 `demo/demo03/pool/McpConnection.java`（新建）：
 
@@ -592,7 +592,7 @@ curl -s http://localhost:8081/actuator/health
 
 **为什么**：①它是什么——`ToolDiscoveryService` 定时对池内可用连接调 `tools/list`，把工具写入全局注册中心（`serverName.toolName` 命名空间隔离，ADR 03-02），同时把工具缓存到连接上。②为什么此刻需要——01 篇的 `ToolRegistry` 只在启动时拉一次，Server 侧工具变化永远感知不到；动态发现是"配置即接入"目标（NFR4）的主体。
 
-**选型对照：轮询 vs 事件推送（协议原生有第二条路，为什么 v2 先选轮询）**。MCP 协议本身就给"工具清单变更"留了推送通道：Server 侧 `notifyToolsListChanged()` → 客户端 SDK 自动接住 → 发 Spring 事件 `McpToolsChangedEvent(connectionName, List<Tool>)` → 监听方收到即可刷新（整条事件链的装配机制与规格见 [教程 05-SpringAI核心机制/10-MCP协议 §3.7.4]，`McpSyncToolsChangeEventEmmiter` 是自动装配的现成 Bean，网关零代码即可收到事件）。推送比轮询实时得多，但 v2 仍然先轮询，三个理由：
+**选型对照：轮询 vs 事件推送（协议原生有第二条路，为什么 v2 先选轮询）**。MCP 协议本身就给"工具清单变更"留了推送通道：Server 侧 `notifyToolsListChanged()` → 客户端 SDK 自动接住 → 发 Spring 事件 `McpToolsChangedEvent(connectionName, List<Tool>)` → 监听方收到即可刷新（整条事件链的装配机制与规格见 [教程 05-SpringAI核心机制/10-MCP协议 §5.5]，`McpSyncToolsChangeEventEmmiter` 是自动装配的现成 Bean，网关零代码即可收到事件）。推送比轮询实时得多，但 v2 仍然先轮询，三个理由：
 
 | 维度 | 轮询（本篇 v2） | 事件推送（协议原生） |
 |------|----------------|---------------------|
@@ -1388,7 +1388,7 @@ graph TB
 
 2. **状态机与故障隔离**：`McpConnection` 承载 CONNECTED/DEGRADED/DISCONNECTED 三态，`HealthChecker` 每 30s 用 SDK 原生 `ping()` 巡检，连续 3 次失败隔离、一次成功自愈（ADR 03-05）；`McpPoolHealthIndicator` 把状态暴露到 `/actuator/health`（Boot 4.1 的 spring-boot-health 模块）。
 
-3. **动态发现**：`ToolDiscoveryService` 定期拉 `tools/list`（`ListToolsResult` 解包），以 `serverName.toolName` 命名空间维护全局注册中心；01 篇的 `ToolRegistry`/`GatewayInitializer` 退役。发现通道选了轮询先行、事件推送留作 03 篇合流（选型对照见步骤 5；事件链机制见 [教程 05-SpringAI核心机制/10-MCP协议 §3.7.4]）。
+3. **动态发现**：`ToolDiscoveryService` 定期拉 `tools/list`（`ListToolsResult` 解包），以 `serverName.toolName` 命名空间维护全局注册中心；01 篇的 `ToolRegistry`/`GatewayInitializer` 退役。发现通道选了轮询先行、事件推送留作 03 篇合流（选型对照见步骤 5；事件链机制见 [教程 05-SpringAI核心机制/10-MCP协议 §5.5]）。
 
 4. **路由 v1 + 可观测 + 审计**：`ToolRouter` 按 ToolInfo.serverName 从池取连接执行 `callTool(new CallToolRequest(...))`，四条路径全部记账——`GatewayMetrics` 的计数/计时进 `/actuator/metrics`，`AuditService` 每调用一条 `[audit]` 结构化日志行（学习态内存 + 日志，ADR 03-07a；生产态 JPA/Prometheus/Observation 蓝图在 §4.3）。
 

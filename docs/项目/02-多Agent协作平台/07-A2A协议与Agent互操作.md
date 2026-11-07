@@ -1599,7 +1599,7 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:8081/demo02/a2
 | 对端内部 | 必须暴露实现语义（schema 即接口） | 黑箱（Prompt / 记忆 / 内部状态不外泄） |
 | 本项目落点 | 平台内 Agent 挂工具（[教程 05-SpringAI核心机制/10-MCP协议](../../教程/05-SpringAI核心机制/10-MCP协议.md)） | 跨组织接入远端 Agent（本篇） |
 
-> 「遇到阻塞？→ [教程 05-SpringAI核心机制/10-MCP协议 §1](../../教程/05-SpringAI核心机制/10-MCP协议.md)」——MCP 的三层架构（Host/Client/Server）与工具桥接机制。
+> 「遇到阻塞？→ [教程 05-SpringAI核心机制/10-MCP协议 §1.2](../../教程/05-SpringAI核心机制/10-MCP协议.md)」——MCP 的三层架构（Host/Client/Server）与工具桥接机制。
 
 ### 5.2 组合矩阵：什么时候用哪座桥
 

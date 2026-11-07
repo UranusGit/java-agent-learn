@@ -4,7 +4,7 @@
 >
 > 读者画像：已按 [00-需求分析与架构设计] 看懂蓝图，准备动手写代码。前置阅读：00 篇 §3.1（学习态映射规则 + 五条代码规则 + 目录树）。
 >
-> 「遇到阻塞？→ [教程 05-SpringAI核心机制/10-MCP协议 §3]（客户端配置与消费）、[教程 23-SpringAI2-API基准/01-MCP真实API与坐标]（API 真值基准）」
+> 「遇到阻塞？→ [教程 05-SpringAI核心机制/10-MCP协议 §2-§3]（客户端配置与消费）、[教程 23-SpringAI2-API基准/01-MCP真实API与坐标]（API 真值基准）」
 
 ## 1. 为什么最小 Demo 从"一个 Server"开始，而不是直接搭多 Server 网关
 
@@ -356,7 +356,7 @@ sequenceDiagram
     Note over SDK: McpSyncClient Bean 就绪（此时尚未拉取工具清单）
 ```
 
-> **MCP 客户端配置详解** → [教程 05-SpringAI核心机制/10-MCP协议 §3.2]：stdio 与 Streamable HTTP 两种传输的选择策略、`mcp-servers.json` 完整格式、连接失败语义与 `initialized` 开关。
+> **MCP 客户端配置详解** → [教程 05-SpringAI核心机制/10-MCP协议 §2.2]：stdio 与 Streamable HTTP 两种传输的选择策略、`mcp-servers.json` 完整格式、连接失败语义与 `initialized` 开关。
 
 ### 步骤 2：工具发现（注册中心 + 就绪触发）
 

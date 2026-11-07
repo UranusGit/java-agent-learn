@@ -149,7 +149,7 @@ classDiagram
 | HTTP+SSE（旧） | **2025-03 规范后废弃** | 旧稿大量示例停留在它——需更新 |
 | Streamable HTTP | **现行标准**（2025-03+） | 单端点 POST+mixin 流式响应，取代 HTTP+SSE |
 
-> **版本边界框注（2026-07）**：本表"现行标准"的口径止步于 2026-07-28 版规范——该版起无状态协议核心移除 `initialize`/会话粘滞，传输与会话语义再度演进。本教程与 Spring AI 2.0.0（MCP Java SDK 2.0.0，`ProtocolVersions` 最高收录 2025-11-25）的写法仍以 2025-06-18 语义为准。演进全貌见 [教程 05-SpringAI核心机制/10-MCP协议 §7.5]。
+> **版本边界框注（2026-07）**：本表"现行标准"的口径止步于 2026-07-28 版规范——该版起无状态协议核心移除 `initialize`/会话粘滞，传输与会话语义再度演进。本教程与 Spring AI 2.0.0（MCP Java SDK 2.0.0，`ProtocolVersions` 最高收录 2025-11-25）的写法仍以 2025-06-18 语义为准。演进全貌见 [教程 05-SpringAI核心机制/10-MCP协议 §6.2]。
 
 ```yaml
 # 客户端连接配置（javap 实证 McpStreamableHttpClientProperties）
@@ -176,7 +176,7 @@ spring:
 | Sampling | 服务端发起的补全请求，客户端授权代理 | [教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §Sampling]、[项目 08 v3 管控] |
 | Elicitation | 服务端向用户请求输入的表单机制 | [项目 08 v3 管控] |
 | Roots | 客户端暴露文件系统根给服务端 | [教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §Roots] |
-| Tasks（异步任务原语，call-now-fetch-later） | 2025-11-25 规范引入（experimental）→ 2026-07-28 转正；**SDK 2.0.0 未支持，前瞻**——勿据此写实现代码 | [教程 05-SpringAI核心机制/10-MCP协议 §7.5] |
+| Tasks（异步任务原语，call-now-fetch-later） | 2025-11-25 规范引入（experimental）→ 2026-07-28 转正；**SDK 2.0.0 未支持，前瞻**——勿据此写实现代码 | [教程 05-SpringAI核心机制/10-MCP协议 §6.2] |
 
 ## 6. 全局替换规则
 
