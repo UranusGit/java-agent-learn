@@ -10,6 +10,7 @@ spring:
         timeout: 600s
     mcp:
       client:
+        initialized: false
         streamable-http:
           connections:
             self:
