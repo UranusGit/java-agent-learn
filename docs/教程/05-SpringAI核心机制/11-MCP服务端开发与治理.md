@@ -71,7 +71,7 @@ MCP 规范给服务端定义了三种能力原语，它们的**调用发起者**
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TD
+flowchart LR
     START["要暴露一项能力"] --> Q1{"能力的消费时机<br/>由谁决定？"}
     Q1 -->|"模型在推理中<br/>自主决定"| Q2{"有副作用吗？<br/>（写库/外呼/删除）"}
     Q1 -->|"应用代码<br/>构建上下文时"| R_RES["Resources<br/>URI 寻址只读数据<br/>文档/配置/数据集"]
@@ -802,7 +802,7 @@ curl -s -X POST http://localhost:8081/mcp \
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-flowchart TD
+flowchart LR
     IN["工具注册请求<br/>（代码评审 MR / 动态注册 API）"] --> C1{"命名规范校验<br/>域_能力_动作 + 前缀白名单"}
     C1 -->|"不合规"| X1["拒绝注册<br/>回规范修订"]
     C1 -->|"通过"| C2{"Schema 质量校验<br/>inputSchema 完整、required 齐全、<br/>description 无敏感词、注解语义正确"}

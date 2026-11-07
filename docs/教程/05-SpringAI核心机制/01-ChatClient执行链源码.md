@@ -4,10 +4,20 @@
 
 > **定位**：逐层拆解 Spring AI 2.0 `ChatClient` 的内部架构——从 `.prompt().user().call()` 到最终 HTTP 请求的全过程，覆盖 Prompt 装配、Advisor 链、Model 调用、响应处理四个阶段。
 >
+> **怎么读这篇**：全篇沿一条动手主线走——先把一行 `chatClient.prompt().user("hi").call().content()` 在最小工程里跑通（Demo 1，§1.1），再用探针亲手触发 `No CallAdvisors` 异常、看见"响应规格是一次性的"（Demo 2，§1.3）；之后沿执行链四阶段（Prompt 装配 → Advisor 链 → ChatModel 调用 → 响应处理）逐层拆内部机制，最后把自定义 ChatModel、缓存/日志 Advisor 装上同一条链实测（§8-§9）。没有环境跟跑也没关系：每个实验的"预期现象"都有本机实测依据，读现象、学知识同样成立。
+>
 > **读者画像**：想知道 `chatClient.prompt().user("hi").call().content()` 到底发生了什么的开发者，以及需要扩展 ChatClient 行为的高级用户。
 
 
 ## 1. ChatClient 的顶层架构
+
+先给全篇的动手地图——三个 demo 层层加深，知识点跟着 demo 上升：
+
+| Demo | 位置 | 你会看到什么 | 带出的知识 |
+|------|------|-------------|-----------|
+| **Demo 1（§1.1）** | 空目录起步，把一行调用跑通 | 启动成功行、模型回答出现在控制台；key 无效时的真实失败形态 | ChatClient 装配入口、执行链八站全景、核心类关系 |
+| **Demo 2（§1.3）** | 同一个响应规格对象消费两次 | 第二次消费抛 `No CallAdvisors available to execute`，模型不会被再调一次 | `call()` 只装链不发请求、响应规格一次性语义 |
+| **Demo 3（§8-§9）** | 自定义缓存/日志 Advisor 挂上同一条链 | 两次相同提问模型只被调一次（缓存短路）；链上出现计时日志 | 自定义扩展点、Advisor 排序的平序坑 |
 
 ### 1.1 从一行代码说起
 
@@ -23,23 +33,175 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-这行代码背后是一个**多层管道**：
+这行代码要在哪跑？**假设你手里就是一个空目录**——Demo 1 把它跑起来。整个工程一共三个文件，先看全景，再逐个给全文，一行不省：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    ENTRY["chatClient.prompt()"] -->|"装配请求规格"| BUILDER["ChatClientRequest<br/>Builder 模式装配"]
-    BUILDER -->|"call() 触发"| ADVISOR_CHAIN["Advisor Chain<br/>前置拦截"]
-    ADVISOR_CHAIN -->|"链末端放行"| MODEL["ChatModel<br/>（OpenAI/Claude/Ollama）"]
-    MODEL -->|"SDK 发 HTTP"| HTTP["HTTP 请求<br/>（WebClient）"]
-    HTTP -->|"解析响应"| RESPONSE["ChatResponse"]
-    RESPONSE -->|"回程后置处理"| ADVISOR_BACK["Advisor Chain<br/>后置处理"]
-    ADVISOR_BACK -->|"解包"| RESULT["CallResult / Flux"]
-
-    style ENTRY fill:#e1bee7
-    style MODEL fill:#c8e6c9
-    style HTTP fill:#fff9c4
+```text
+chatchain-demo/
+├── pom.xml                                # 工程清单：依赖与版本全在这
+└── src/main/
+    ├── java/com/example/chatchain/
+    │   └── ChatChainDemoApplication.java  # 启动类：装配 ChatClient 并发起一次调用
+    └── resources/
+        └── application.yml                # 配置文件：模型连接三要素 + 执行链观察日志
 ```
+
+**① pom.xml 全文**（本体系基线 = Spring Boot 4.1.0 + Spring AI 2.0.0 + WebFlux + Java 21；每一行的作用见行内注释）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Boot 4.1.0 parent：统一管所有 spring-boot-* 依赖与插件的版本 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>chatchain-demo</artifactId>
+    <version>1.0.0</version>
+
+    <properties>
+        <java.version>21</java.version>
+        <!-- Spring AI 版本单独提属性：BOM 与依赖两处引用同一个值，升级只改这里 -->
+        <spring-ai.version>2.0.0</spring-ai.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Spring AI 全家桶版本对齐：所有 spring-ai-* 坐标不写版本号，由 BOM 统一管 -->
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- WebFlux 栈：响应式容器与 Netty 服务器（本体系基线是非 MVC 栈） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+        <!-- OpenAI 模块 starter：自动装配 OpenAiChatModel 与 ChatClient.Builder（兼容 DeepSeek 等端点） -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Boot Maven 插件：mvn spring-boot:run 与打可执行 jar 都靠它；版本由 parent 管 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+**② 启动类全文**（`src/main/java/com/example/chatchain/ChatChainDemoApplication.java`）：
+
+```java
+package com.example.chatchain;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
+
+@SpringBootApplication
+public class ChatChainDemoApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(ChatChainDemoApplication.class, args);
+    }
+
+    /**
+     * 启动即发起一次同步调用。
+     * ChatClient.Builder 由自动配置提供（单模型场景），
+     * build() 出的 ChatClient 实例就是全篇各节拆解的那条执行链的入口。
+     */
+    @Bean
+    ApplicationRunner runOnce(ChatClient.Builder builder) {
+        return args -> {
+            ChatClient chatClient = builder.build();
+            String answer = chatClient.prompt()
+                .system("你是一个简洁的助手")   // 系统提示：设定角色
+                .user("你好，用一句话介绍你自己") // 用户输入
+                .call()                          // 装链（此刻还不发请求，§1.3 实测）
+                .content();                      // 终端方法：发请求并解包出文本
+            System.out.println("模型回答：" + answer);
+        };
+    }
+}
+```
+
+**③ application.yml 全文**（`src/main/resources/application.yml`——连接三要素 + 观察执行链用的日志级别，§9.1 有这组键的完整参考）：
+
+```yaml
+# application.yml — Demo 1 全部配置：模型连接三要素 + 执行链观察用的日志级别
+spring:
+  application:
+    name: chatchain-demo                 # 应用名：日志与运维标识，与调用链无关
+  ai:
+    openai:
+      api-key: ${DEEPSEEK_API_KEY}       # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误
+      base-url: https://api.deepseek.com # DeepSeek 兼容端点（OpenAI 兼容协议）
+      chat:
+        model: deepseek-chat             # 2.0.0 配置键直接是 chat.model（javap 实证 OpenAiChatProperties.CONFIG_PREFIX）
+
+logging:
+  level:
+    org.springframework.ai: DEBUG               # Spring AI 全部组件（§9.1 配置表）
+    org.springframework.ai.chat.client: TRACE   # ChatClient 装配与 Advisor 链
+    org.springframework.ai.openai: TRACE        # OpenAI 模块 HTTP 交互
+```
+
+**跑起来**：`mvn spring-boot:run`（环境变量里先 export `DEEPSEEK_API_KEY`）。预期现象分三段，其中①③为本机实测原文（2026-11-07，Spring Boot 4.1.0 + Spring AI 2.0.0）：
+
+1. **启动成功行**（时间戳与 PID 因环境而异）：
+
+```text
+2026-11-07T12:51:28.101+08:00  INFO 8702 --- [chatchain-demo] [           main] c.e.chatchain.ChatChainDemoApplication   : Started ChatChainDemoApplication in 1.39 seconds (process running for 1.6)
+```
+
+2. **模型回答行**：key 有效时，控制台随后出现 `模型回答：……`——一句话自我介绍，内容因模型而异。这一行出现，说明执行链八个站全部走通了一遍。
+
+3. **失败排查**：key 无效时得到的是 SDK 家族异常（本机实测原文，401 归属见 §4.4 异常分诊表）：
+
+```text
+com.openai.errors.UnauthorizedException: 401: Authentication Fails, Your api key: ****test is invalid (request_id: 3bf27cfb-bbfb-4cfc-8049-c72fa8de171c)
+```
+
+`${DEEPSEEK_API_KEY}` 未设置则更早失败——Spring 解析不到占位符，**容器启动即报错**（fail-fast），轮不到发请求。
+
+跑通之后再回头看那行链式调用——它背后是一个**多层管道**，从你的调用到 HTTP 再回到解包，共八站，顺序固定（原图为一条单链的流程图，八站顺序用表格即承载全部信息）：
+
+| 站 | 组件 | 这一跳传什么 | 归属 |
+|----|------|-------------|------|
+| 1 | `chatClient.prompt()` | 装配请求规格 → ChatClientRequest（Builder 模式装配） | 你写的入口 |
+| 2 | ChatClientRequest Builder | `call()` 触发 | 框架装配层 |
+| 3 | Advisor Chain（前置拦截） | 链末端放行 | 框架拦截层 |
+| 4 | ChatModel（OpenAI/Claude/Ollama） | SDK 发 HTTP | 框架模型层 |
+| 5 | HTTP 请求（WebClient） | 解析响应 → ChatResponse | 框架传输层 |
+| 6 | ChatResponse | 回程后置处理 | 框架 |
+| 7 | Advisor Chain（后置处理） | 解包 | 框架拦截层 |
+| 8 | CallResult / Flux | 你拿到最终结果 | 你的代码 |
+
+读表结论：§1.1 的四阶段各占哪几站——**装配**（1-2 站）→ **前置拦截**（3 站）→ **模型与 HTTP**（4-5 站）→ **响应回程**（6-7 站）→ **解包**（8 站）；这张站表就是 §2-§7 的拆解路线图。
 
 ### 1.2 核心类关系
 
@@ -82,11 +244,104 @@ classDiagram
     ChatClientRequestSpec --> Advisor
 ```
 
-**真实接口规格**：上方类图是讲解用的简化示意模型；`ChatClient` 的工厂方法（`create`/`builder` 全部重载）、`ChatClientRequestSpec` 链式方法全家族、`CallResponseSpec` 的 `entity` 六重载、`StreamResponseSpec` 三出口——真实签名以 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §2/§3] 为准（javap 实证表齐全）。三个易漏点提前圈出：① `.tools(Object...)` 挂 **`@Tool` 注解对象**、`.toolCallbacks(...)` 挂已构建回调，两条道最终都汇入 `ToolCallingChatOptions`（[教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §2.1]）；② `system`/`user` 在链上多次调用时**文本后者覆盖前者**，不是追加（但 `media` 是累加，见 §2.3）；③ `entity` 六重载仅存在于 `CallResponseSpec`——`StreamResponseSpec` 只有三个出口（`content`/`chatResponse`/`chatClientResponse`），且结构化解析失败抛异常而非返回 `null`。
+**真实接口规格**：上方类图是讲解用的简化示意模型；`ChatClient` 的工厂方法（`create`/`builder` 全部重载）、`ChatClientRequestSpec` 链式方法全家族、`CallResponseSpec` 的 `entity` 六重载、`StreamResponseSpec` 三出口——真实签名以 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §2/§3] 为准（javap 实证表齐全）。三个易漏点提前圈出：
+
+- **两条工具挂载道**：`.tools(Object...)` 挂 **`@Tool` 注解对象**、`.toolCallbacks(...)` 挂已构建回调，两条道最终都汇入 `ToolCallingChatOptions`（[教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §2.1]）；
+- **文本覆盖不追加**：`system`/`user` 在链上多次调用时**文本后者覆盖前者**，不是追加（但 `media` 是累加，见 §2.3）；
+- **`entity` 六重载仅在 call 侧**：`StreamResponseSpec` 只有三个出口（`content`/`chatResponse`/`chatClientResponse`），且结构化解析失败抛异常而非返回 `null`。
 
 ### 1.3 执行时机：call() 只装链，终端方法才发请求
 
 这是读执行链时最容易被一行流畅 API 掩盖的事实。`chatClient.prompt().user("hi").call()` **并不会发请求**——`call()` 做两件事：① `buildAdvisorChain()` 把 Advisor 列表 + 链末端的 `ChatModelCallAdvisor`/`ChatModelStreamAdvisor` 装进 `DefaultAroundAdvisorChain`；② 把当前 spec 转成 `ChatClientRequest`，包成 `DefaultCallResponseSpec` 返回（源码 `DefaultChatClient.java` 的 `call()`/`stream()`，L1176-L1187）。真正的模型调用发生在 `content()`/`chatResponse()`/`chatClientResponse()`/`entity(...)`/`responseEntity(...)` 这些**终端方法**里。
+
+#### Demo 2：把响应规格用两次——亲手触发 No CallAdvisors
+
+光读结论记不住，动手踩一遍。往 Demo 1 的 chatchain-demo 工程里加一个探针类（Demo 2 与 Demo 1 共用同一工程，增量演化），把同一个响应规格对象消费两次——第二次会发生什么？探针用不联网的 Fake 模型顶替真模型（零 token、不用 key），顺便亲眼确认 `ChatModel` 只是一个接口（§4.1 的结论提前摸到）：
+
+**探针类全文**（`src/main/java/com/example/chatchain/SpecProbeMain.java`；直接运行 main 即可，不走 Spring 上下文）：
+
+```java
+package com.example.chatchain;
+
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.ResponseEntity;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+
+/**
+ * Demo 2 探针：验证"call() 只装链、响应规格对象是一次性的"。
+ * 不联网、不耗 token：模型用 Fake 实现顶替——顺便亲眼确认 ChatModel 只是一个接口（§4.1）。
+ * 直接运行 main 即可，不走 Spring 上下文。
+ */
+public class SpecProbeMain {
+
+    /** 假模型：返回固定 JSON 并计数，专测链装配层行为 */
+    static class FakeChatModel implements ChatModel {
+
+        int callCount = 0;   // 计数：验证第二次消费是否重发请求
+
+        @Override
+        public ChatResponse call(Prompt prompt) {
+            callCount++;
+            return ChatResponse.builder()
+                .generations(List.of(new Generation(new AssistantMessage("{\"subject\":\"fake\",\"score\":42}"))))
+                .build();
+        }
+    }
+
+    /** 结构化输出的目标类型：一条 record 即可，按字段名对 JSON */
+    record Answer(String subject, int score) {}
+
+    public static void main(String[] args) {
+        FakeChatModel fake = new FakeChatModel();
+        ChatClient chatClient = ChatClient.create(fake);
+
+        // ① 错误：把响应规格当可复用对象
+        var spec = chatClient.prompt().user("hi").call();
+        System.out.println("第一次消费 content() → " + spec.content());
+        System.out.println("模型调用计数（第一次消费后）= " + fake.callCount);
+        try {
+            ChatResponse raw = spec.chatResponse();   // ← 这里抛 IllegalStateException
+            System.out.println("!! 没抛异常（不符合预期）");
+        } catch (IllegalStateException e) {
+            System.out.println("第二次消费抛异常 → " + e);
+        }
+        System.out.println("模型调用计数（第二次消费后）= " + fake.callCount);
+
+        // ② 正确一：只要一个出口，调一次即可
+        ChatResponse raw2 = chatClient.prompt().user("hi").call().chatResponse();
+        System.out.println("正确一 chatResponse() → " + raw2.getResult().getOutput().getText());
+
+        // ③ 正确二：既要响应元数据又要实体，用 responseEntity 一次取齐（内部只调一次模型）
+        //    注意 import 的是 Spring AI 自己的 ResponseEntity（record），不是 Spring MVC 的同名类
+        ResponseEntity<ChatResponse, Answer> pair = chatClient.prompt()
+                .user("hi")
+                .call()
+                .responseEntity(Answer.class);
+        System.out.println("entity = " + pair.entity());
+        System.out.println("结束时模型调用计数 = " + fake.callCount + "（三次取值只调了模型三次）");
+    }
+}
+```
+
+**预期现象**（本机实测原文，2026-11-07，Spring AI 2.0.0；Fake 模型返回的 JSON 内容是固定值，换真实模型时首行文案不同，其余逐字一致）：
+
+```text
+第一次消费 content() → {"subject":"fake","score":42}
+模型调用计数（第一次消费后）= 1
+第二次消费抛异常 → java.lang.IllegalStateException: No CallAdvisors available to execute
+模型调用计数（第二次消费后）= 1
+正确一 chatResponse() → {"subject":"fake","score":42}
+entity = Answer[subject=fake, score=42]
+结束时模型调用计数 = 3（三次取值只调了模型三次）
+```
+
+读输出：第二次消费后计数**停在 1**——第二次没有重发请求；三次合法取值（content、chatResponse、responseEntity 各一次）计数正好 3——每个响应规格只准消费一次，消费一次发一次请求。
 
 更关键的一层：**响应规格对象是一次性的**。链里是一个 `ConcurrentLinkedDeque`，每调用一次终端方法就 `pop()` 一个 Advisor（`DefaultAroundAdvisorChain.nextCall`/`nextStream`，源码实证）；第二次调用终端方法时队列已空，直接抛 `IllegalStateException: No CallAdvisors available to execute`（流式侧是 `No StreamAdvisors available to execute`），**不会重发一次模型请求**。本地探针（/tmp 副本，Fake ChatModel 计数）实测：
 
@@ -97,22 +352,7 @@ classDiagram
 | 接着 `spec.chatResponse()` | 仍是 1 | 抛 `No CallAdvisors available to execute` |
 | `stream()` 返回的 Flux 订阅两次 | 1 | 第二次抛 `No StreamAdvisors available to execute` |
 
-```java
-// Spring AI 2.0.0 —— 错误：把响应规格当可复用对象
-var spec = chatClient.prompt().user("hi").call();
-String text = spec.content();
-ChatResponse raw = spec.chatResponse();   // ← 抛 IllegalStateException，不是第二次调用模型
-
-// 正确一：只要一个出口，调一次即可
-ChatResponse raw2 = chatClient.prompt().user("hi").call().chatResponse();
-
-// 正确二：既要响应元数据又要实体，用 responseEntity 一次取齐（内部只调一次模型）
-// import 略：org.springframework.ai.chat.client.ResponseEntity（注意不是 Spring MVC 的同名类）
-ResponseEntity<ChatResponse, Answer> pair = chatClient.prompt()
-        .user("hi")
-        .call()
-        .responseEntity(Answer.class);
-```
+表里第三行的两条出路就是探针 main 的 ②③（正确一 `chatResponse()`、正确二 `responseEntity(Answer.class)`——`ResponseEntity` 要 import Spring AI 自己的 `org.springframework.ai.chat.client.ResponseEntity`，别导成 Spring MVC 的同名类，这是高频事故点）。
 
 工程推论：**封装工具方法时不要返回 `CallResponseSpec`**——调用方拿到的是一次性游标，谁先消费谁用掉；要么在方法内部消费完再返回业务值，要么明确返回 `ResponseEntity`/自定义 record。这也是"看起来只是取个字段，线上却偶发 `No CallAdvisors available`"的根因：多半是某处对同一个 spec 取了两次。
 
@@ -120,6 +360,8 @@ ResponseEntity<ChatResponse, Answer> pair = chatClient.prompt()
 ## 2. 第一阶段：Prompt 装配
 
 ### 2.1 Builder 链的实现
+
+Demo 1 启动类里那四行链式调用（`.system(...).user(...).call()`），落到框架内部就是一个 Builder。先看它的实现骨架（简化示意模型）：
 
 ```java
 // 简化的 ChatClientRequest.Builder 内部逻辑
@@ -236,6 +478,7 @@ private String renderTemplate(String template, Map<String, Object> variables) {
 
 ```java
 // Spring AI 2.0.0 —— 两个客户端共享模型、不同默认配置，互不污染
+// （import：org.springframework.ai.chat.client.ChatClient、org.springframework.ai.chat.prompt.ChatOptions——包路径见 00 篇 §2.2）
 ChatClient strict = ChatClient.builder(chatModel)
         .defaultSystem("你是合规审查员，只回答有依据的内容")
         .defaultOptions(ChatOptions.builder().temperature(0.0))
@@ -255,7 +498,7 @@ ChatClient creative = strict.mutate()                    // 以 strict 为基线
 
 ## 3. 第二阶段：Advisor 链
 
-Advisor 链是 ChatClient 执行链的核心扩展点——安全、日志、缓存、RAG 都在这一环注入。其执行模型本文不再展开，**机制讲解与接口规格统一以 [教程 05-SpringAI核心机制/03-Advisor执行链源码] 为准**：§1 设计哲学（Advisor 与 AOP/Filter 的边界）、§2 接口体系（`Advisor`/`CallAdvisor`/`StreamAdvisor`/`BaseAdvisor` 真实签名）、§3 `DefaultAroundAdvisorChain` 责任链实现（构造时排序、游标推进、链末端接 ChatModel）、§4 `ChatClientRequest`/`ChatClientResponse` 的 context 传递；链的编排写法与 Order 规则见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2-§3]。
+Advisor 链是 ChatClient 执行链的核心扩展点——安全、日志、缓存、RAG 都在这一环注入（§8-§9 的 Demo 3 会把两个自定义 Advisor 真的挂上这条链）。其执行模型本文不再展开，**机制讲解与接口规格统一以 [教程 05-SpringAI核心机制/03-Advisor执行链源码] 为准**：§1 开篇与设计哲学（Advisor 与 AOP/Filter 的边界）、§2.3 接口体系（`Advisor`/`CallAdvisor`/`StreamAdvisor`/`BaseAdvisor` 真实签名）、§3.2-§3.3 `DefaultAroundAdvisorChain` 责任链实现（构造时排序、游标推进、链末端接 ChatModel）、§4 `ChatClientRequest`/`ChatClientResponse` 的 context 传递；链的编排写法与 Order 规则见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §2-§3]。
 
 放进取电包前只带一句话上路：`chain.nextCall(request)` 是责任链的"放行动作"——所有 Advisor 都放行后，链末端调用 ChatModel；**不调用它就是短路**（缓存命中、限流拒绝的正式实现手段）。
 
@@ -379,7 +622,7 @@ public class OpenAiChatApi {
 
 ### 4.4 错误类型全景：按执行阶段分诊
 
-同步调用的异常不是"一种 LLM 错误"，而是按阶段分属不同家族。排障第一步不是看 message，而是看**它从哪个阶段抛出**：
+同步调用的异常不是"一种 LLM 错误"，而是按阶段分属不同家族。排障第一步不是看 message，而是看**它从哪个阶段抛出**。Demo 1 失败排查里的 401 就属于下表"传输/供应商"家族——对照着看：
 
 | 阶段 | 典型异常 | 触发条件 | 处理姿势 |
 |------|---------|---------|---------|
@@ -417,6 +660,8 @@ sequenceDiagram
     LLM-->>M: "北京今天 28°C，晴天"
     M-->>U: ChatResponse
 ```
+
+这张时序图讲的是：一次带工具的调用 = **两轮模型往返**——第一轮模型不直接回答，而是回一个"我要调 `getWeather('北京')`"的工具请求；框架执行工具、把结果附回请求再发第二轮，模型才给出最终回答。`U→M` 的入口就是 §4.1 的 `ChatModel.call(Prompt)`，`M→TC` 的执行在 §5.2 展开。
 
 ### 5.2 工具调用循环的实现
 
@@ -459,22 +704,32 @@ private List<ToolResult> executeToolCalls(ChatResponse response) {
 
 ### 6.1 stream() 的完整链路
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    STREAM["chatClient.prompt().stream()"] --> ADVISOR_S["StreamAdvisorChain"]
-    ADVISOR_S --> MODEL_S["chatModel.stream(prompt)"]
-    MODEL_S --> WEBCLIENT_S["WebClient SSE"]
-    WEBCLIENT_S --> FLUX_CHUNK["Flux<OpenAiResponse>"]
-    FLUX_CHUNK --> MERGE["Flux<ChatResponse>"]
-    MERGE --> TOOL_DETECTION{"包含 tool_calls?"}
-    TOOL_DETECTION -->|"否"| OUTPUT["Flux<ChatResponse>"]
-    TOOL_DETECTION -->|"是"| TOOL_EXEC["收集完整 tool_call<br/>执行工具<br/>重新 stream()"]
-    TOOL_EXEC --> MERGE
+流式侧是同一条链的另一个出口：`stream()` 返回的 `Flux` 把 §1.1 站表中的 4-7 站全部换成了逐帧形态，并且多出一道"工具检测"的岔路（一次调用怎么走，用时序图承载）：
 
-    style STREAM fill:#e1bee7
-    style TOOL_EXEC fill:#fff9c4
+```mermaid
+sequenceDiagram
+    participant SPEC as chatClient.prompt().stream()
+    participant CHAIN as StreamAdvisorChain
+    participant MODEL as ChatModel
+    participant HTTP as HTTP SSE
+    participant FLUX as Flux 流水线
+
+    SPEC->>CHAIN: stream() 装链放行
+    CHAIN->>MODEL: chatModel.stream(prompt)
+    MODEL->>HTTP: 发起 SSE 请求
+    HTTP-->>FLUX: 逐帧返回 Flux⟨OpenAiResponse⟩
+    FLUX->>FLUX: 帧流合并为 Flux⟨ChatResponse⟩
+    alt 不含 tool_calls
+        FLUX-->>SPEC: 直接输出 Flux⟨ChatResponse⟩
+    else 含 tool_calls
+        FLUX->>FLUX: 收集完整 tool_call（分散在多个 chunk）
+        FLUX->>FLUX: 执行工具
+        FLUX->>CHAIN: 重新 stream()（带工具结果再走一轮）
+        CHAIN-->>SPEC: 新一轮 Flux⟨ChatResponse⟩
+    end
 ```
+
+这张时序图讲的是：流式调用 = **链放行 → SSE 帧流 → 合并 → 岔路分诊**。绝大多数帧不含工具调用，直接透传给订阅者；一旦模型在流中要求调工具，框架必须先把分散在多个 chunk 的 `tool_call` 收完整、执行工具，再带着结果重新发起一轮 `stream()`——"重新走一轮"就是图里回到 `StreamAdvisorChain` 的那条回边。
 
 ### 6.2 流式工具调用的挑战
 
@@ -514,25 +769,34 @@ public <T> T entity(Class<T> type) {
 }
 ```
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph LR
-    T["目标类型<br/>MyClass.class"] -->|"反射生成"| SCHEMA["JSON Schema<br/>生成"]
-    SCHEMA -->|"注入格式指令"| PROMPT["注入 Prompt"]
-    PROMPT -->|"要求 JSON 输出"| LLM["LLM 输出 JSON"]
-    LLM -->|"原始文本"| PARSE["ObjectMapper<br/>解析"]
-    PARSE -->|"反序列化"| OBJ["MyClass 实例"]
+代码里三步注释对应的数据变形（原图为一条单链流程图，三步顺序用表格承载全部信息）：
 
-    style SCHEMA fill:#bbdefb
-    style PARSE fill:#c8e6c9
-```
+| 步骤 | 发生什么 | 数据形态变化 |
+|------|---------|-------------|
+| 1 | 反射读取目标类型的属性，生成 JSON Schema | `MyClass.class` → JSON Schema |
+| 2 | 把 Schema 作为格式指令注入 Prompt，要求模型输出 JSON | Prompt（带格式指令）→ LLM 输出 JSON 文本 |
+| 3 | 用 ObjectMapper 把 JSON 文本反序列化成目标类型 | JSON 文本 → `MyClass` 实例 |
+
+Demo 2 探针里 `responseEntity(Answer.class)` 返回的 `Answer[subject=fake, score=42]`，走的就是这三步。`entity()` 的六重载签名、`EntityParamSpec` 可靠性开关（`useProviderStructuredOutput()`/`validateSchema()`）与失败时抛什么——想深入？→ [教程 05-SpringAI核心机制/06-结构化输出]。
 
 
-## 8. 自定义扩展点
+## 8. 自定义扩展点（Demo 3：把零件装上 Demo 1 的链）
 
 ### 8.1 自定义 ChatModel
 
 ```java
+// 文件：src/main/java/com/example/chatchain/MyCustomChatModel.java（Spring AI 2.0.0 实证签名）
+package com.example.chatchain;
+
+import java.util.List;
+
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.stereotype.Component;
+
 @Component
 public class MyCustomChatModel implements ChatModel {
 
@@ -547,14 +811,43 @@ public class MyCustomChatModel implements ChatModel {
             ))
             .build();
     }
+
+    /** 自定义调用逻辑的示例桩：接本地模型/自定义协议时在这里换成真实实现 */
+    private String myCustomCallLogic(Prompt prompt) {
+        return "（自定义模型返回，示意）";
+    }
 }
 ```
 
+只实现 `call(Prompt)` 就能编译——因为 §4.1 的规格表里其余方法全是 default。**装配警示（本机实测）**：`@Component` 把它注册成 Bean 后，容器里就有了两个 `ChatModel`（它 + 自动配置的 OpenAI 模型），自动配置的 `ChatClient.Builder` 会因无法决断而**启动失败**（`No qualifying bean of type 'ChatModel' ... expected single matching bean but found 2`）。三条出路：去掉 `@Component` 改手动构建 `ChatClient.create(new MyCustomChatModel())`；或按 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §2.2] 加 `@Primary`/注入处 `@Qualifier`；或参考 §2.3 的五参 builder 手工装配。
+
 ### 8.2 自定义 Advisor
 
+Advisor 是更常用的扩展点——缓存就是经典场景。完整可抄版（原示例补齐了缓存载体与两个私有方法；`CallAdvisor` 接口就三个方法：`getName`/`getOrder`/`adviseCall`，缺一编译不过）：
+
 ```java
+// 文件：src/main/java/com/example/chatchain/CachingAdvisor.java（Spring AI 2.0.0 实证签名）
+package com.example.chatchain;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.core.Ordered;
+import org.springframework.stereotype.Component;
+
 @Component
 public class CachingAdvisor implements CallAdvisor {
+
+    // 缓存载体：demo 用内存 Map，生产换 Caffeine/Redis
+    private final Map<String, String> cache = new ConcurrentHashMap<>();
 
     @Override
     public String getName() {
@@ -576,7 +869,7 @@ public class CachingAdvisor implements CallAdvisor {
             // 缓存命中：短路——不调 chain.nextCall，后续链（含模型调用）整体跳过
             return ChatClientResponse.builder()
                 .chatResponse(buildCachedResponse(cached))
-                .context(request.context().put("cache.hit", "true"))
+                .context("cache.hit", "true")
                 .build();
         }
         // 未命中：放行到链上下一环，拿到响应后回填缓存
@@ -584,13 +877,39 @@ public class CachingAdvisor implements CallAdvisor {
         cache.put(cacheKey, response.chatResponse().getResult().getOutput().getText());
         return response;
     }
+
+    /** 缓存键：请求文本（示意；生产应加模型名与参数摘要，避免不同配置互串缓存） */
+    private String generateKey(ChatClientRequest request) {
+        return request.prompt().getInstructions().toString();
+    }
+
+    /** 用缓存文本重建最小 ChatResponse（不携带 Usage 等元数据） */
+    private ChatResponse buildCachedResponse(String cached) {
+        return ChatResponse.builder()
+            .generations(List.of(new Generation(new AssistantMessage(cached))))
+            .build();
+    }
 }
 ```
+
+原示例里缓存命中分支的 `.context(request.context().put("cache.hit", "true"))` 是编不过的（`request.context()` 是 `Map<String,Object>`，`Map.put` 返回的是**旧值**不是 Map）——已改为 `Builder` 的双参重载 `.context("cache.hit", "true")`（javap 实证存在，[教程 05-SpringAI核心机制/03-Advisor执行链源码 §4] 有同一形态先例）。
+
+**Demo 3 实测：缓存短路真的跳过了模型**。把 Advisor 挂上链（`ChatClient.builder(chatModel).defaultAdvisors(new CachingAdvisor()).build()`——`defaultAdvisors` 见 §2.3），对同一个问题连问两次，本地探针（Fake 模型计数）实测：
+
+```text
+两次相同提问 → 模型实际调用次数 = 1（应为 1）
+第一次回答 = {"subject":"fake","score":42}
+第二次回答（走缓存）= {"subject":"fake","score":42}
+```
+
+第二次提问模型调用计数没有增长——`adviseCall` 里的短路路径（不调 `chain.nextCall`）生效，§3 那句"不调用它就是短路"兑现成了可观测现象。
 
 
 ## 9. 调试技巧
 
 ### 9.1 开启调试日志
+
+Demo 1 的 application.yml 已经用过这组键。完整参考：
 
 ```yaml
 # application.yml
@@ -611,9 +930,38 @@ logging:
 
 ### 9.2 请求/响应拦截
 
+在链上挂一个计时 Advisor，比翻日志更快定位"慢在哪一站"（`CallAdvisor` 全接口见 §8.2，这里补齐 `getName`/`getOrder` 与 Logger——缺了编译不过）：
+
 ```java
+// 文件：src/main/java/com/example/chatchain/ChatModelLoggingAdvisor.java（Spring AI 2.0.0 实证签名）
+package com.example.chatchain;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.core.Ordered;
+import org.springframework.stereotype.Component;
+
 @Component
 public class ChatModelLoggingAdvisor implements CallAdvisor {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatModelLoggingAdvisor.class);
+
+    @Override
+    public String getName() {
+        return getClass().getSimpleName();
+    }
+
+    @Override
+    public int getOrder() {
+        // 紧贴链尾，但必须"小于"链末端 ChatModelCallAdvisor 的 LOWEST_PRECEDENCE——
+        // 平序会排到模型调用之后，永远轮不到执行（原因见本节末的排序坑）
+        return Ordered.LOWEST_PRECEDENCE - 10;
+    }
 
     @Override
     public ChatClientResponse adviseCall(ChatClientRequest request,
@@ -629,6 +977,17 @@ public class ChatModelLoggingAdvisor implements CallAdvisor {
 }
 ```
 
+挂链方式同 §8.2（`builder.defaultAdvisors(new ChatModelLoggingAdvisor()).build()`），发一次请求，控制台实测原文（本地探针，时间戳因环境而异）：
+
+```text
+12:49:57.124 [main] INFO com.example.chatchain.ChatModelLoggingAdvisor -- → 请求：Prompt{messages=[SystemMessage{textContent='你是一个简洁的助手', messageType=SYSTEM, metadata={messageType=SYSTEM}}, UserMessage{content='你好', metadata={messageType=USER}, messageType=USER}], modelOptions=org.springframework.ai.chat.prompt.DefaultChatOptions@94446f01}
+12:49:57.128 [main] INFO com.example.chatchain.ChatModelLoggingAdvisor -- ← 响应（0ms）：ChatResponse [metadata={ id: , usage: org.springframework.ai.chat.metadata.EmptyUsage@f4168b8, rateLimit: org.springframework.ai.chat.metadata.EmptyRateLimit@3bd94634 }, generations=[Generation[assistantMessage=AssistantMessage [messageType=ASSISTANT, toolCalls=[], textContent={"subject":"fake","score":42}, metadata={messageType=ASSISTANT}], chatGenerationMetadata=DefaultChatGenerationMetadata[finishReason='null', filters=0, metadata=0]]]]
+```
+
+两行日志把 §1.1 站表里"3 站进、6 站出"的形态打在了控制台上：进站时整个 `Prompt`（system/user 已拼好）、出站时完整 `ChatResponse`（含 Usage/finishReason，够 §4.4 分诊）。
+
+**一个刚踩出来的排序坑（本地探针实测）**：`getOrder()` 若返回 `Ordered.LOWEST_PRECEDENCE`（`Integer.MAX_VALUE`），日志**一条都不会出现**——链末端 `ChatModelCallAdvisor` 的 order 也是 `LOWEST_PRECEDENCE`（sources 实证），链装配是"压栈后稳定排序"，平序时模型调用 Advisor 排在前面，你的 Advisor 被排到模型调用**之后**，而模型 Advisor 返回后不再调 `chain.nextCall()`，排它后面的 Advisor 永远轮不到执行。改成 `LOWEST_PRECEDENCE - 10` 这类"紧贴但不平序"的值立即恢复。这也解释了 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §2.1] 里 `SimpleLoggerAdvisor` 用 `Integer.MAX_VALUE - 10` 的原因——就是为了避开这个平序。
+
 
 ## 10. 总结
 
@@ -639,8 +998,9 @@ ChatClient 的源码揭示了 Spring AI 的设计哲学——**分层、管道�
 3. **ChatModel 是可替换的**——OpenAI/Claude/Ollama/自定义实现同一接口。
 4. **Tool Calling 是自动循环，但循环不在 ChatModel 里**——2.0.0 由链末端的 `ToolCallingAdvisor` 负责"调模型 → 执行工具 → 带着结果再调模型"，ChatModel 只做单程调用（§5 的归属修正）。
 5. **流式模式有额外的聚合逻辑**——分散在多个 chunk 中的 `tool_call` 需要先聚合。
+6. **响应规格是一次性的**——Demo 2 亲手触发过：第二次消费抛 `No CallAdvisors available to execute`，不重发请求（§1.3）。
 
-理解这些内部机制，才能在需要时正确扩展 ChatClient——例如添加自定义缓存、多模型路由、或特殊的工具调用策略。
+理解这些内部机制，才能在需要时正确扩展 ChatClient——例如添加自定义缓存、多模型路由、或特殊的工具调用策略（§8-§9 的 Demo 3 已把缓存与日志两个扩展跑通）。
 
 ### 合上书自测
 
@@ -652,5 +1012,6 @@ ChatClient 的源码揭示了 Spring AI 的设计哲学——**分层、管道�
 6. `call()` 返回时模型请求发出去了吗？对同一个 `CallResponseSpec` 连续调 `content()` 与 `chatResponse()` 会发生什么——第二次是重发请求还是抛异常？（§1.3）
 7. `ChatClient.Builder.build()` 会冻结默认配置吗？构建后继续改 Builder，已构建的客户端会怎样？要一份不受影响的基线该用哪个方法？（§2.3、§2.4）
 8. Spring AI 的 `timeout` 默认值是多少、映射到 SDK 的哪个超时字段？60 秒的超时对一条超过 60 秒的流式回答意味着什么？（§4.3）
+9. 自定义 Advisor 的 `getOrder()` 返回 `Ordered.LOWEST_PRECEDENCE` 会发生什么？00 篇的 `SimpleLoggerAdvisor` 为什么用 `Integer.MAX_VALUE - 10`？（§9.2）
 
 下一篇我们将更深入地分析 Advisor 执行链的拦截原理。
