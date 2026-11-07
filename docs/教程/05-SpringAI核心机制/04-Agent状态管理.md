@@ -655,7 +655,7 @@ public class SessionController {
 | `clear` | `void clear(String conversationId)` | 清空会话（§3.5 过期清理用） |
 | 常量 | `String CONVERSATION_ID` | Advisor 参数键，会话号的标准传入通道 |
 
-窗口门面 `MessageWindowChatMemory` 的 Builder 只有三个方法（`chatMemoryRepository(ChatMemoryRepository)` / `maxMessages(int)` / `build()`），全量签名与窗口行为详见 [教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储 §2]。
+窗口门面 `MessageWindowChatMemory` 的 Builder 只有三个方法（`chatMemoryRepository(ChatMemoryRepository)` / `maxMessages(int)` / `build()`），全量签名与窗口行为详见 [教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储 §2.4/§2.6]。
 
 ### 3.4 会话恢复：老用户回来接着聊
 

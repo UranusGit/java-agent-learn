@@ -294,7 +294,7 @@ public class ConversationTokenEstimator {
 
 对话历史线性增长、最终撑爆窗口，是每个长会话应用的必经之路。工程上的应对已形成四策略谱系，**策略一（滑动窗口）、策略二（Token 级裁剪）、策略三（摘要压缩）的实现正本**不在本篇：
 
-- 自研记忆的接口地基（`ChatMemory` 四成员签名、`MessageWindowChatMemory` 的 `maxMessages` 默认 20 与 USER 消息边界对齐、Repository 挂载）→ [教程 05-SpringAI核心机制/04-Agent状态管理 §3.3]（全量签名另见 [教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储 §2]）
+- 自研记忆的接口地基（`ChatMemory` 四成员签名、`MessageWindowChatMemory` 的 `maxMessages` 默认 20 与 USER 消息边界对齐、Repository 挂载）→ [教程 05-SpringAI核心机制/04-Agent状态管理 §3.3]（全量签名另见 [教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储 §2.4]）
 - Token 预算的分配与动态裁剪 → [教程 15-架构师进阶/00-上下文工程 §3]
 - LLM 摘要压缩的 Advisor 完整实现（压缩触发、摘要 Prompt、渐进式三级压缩）→ [教程 05-SpringAI核心机制/04-Agent状态管理 §5.4] 与 [教程 15-架构师进阶/00-上下文工程 §4]
 
