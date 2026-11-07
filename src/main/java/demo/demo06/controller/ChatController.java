@@ -1,12 +1,11 @@
 package demo.demo06.controller;
 
 import demo.demo06.common.req.ChatReq;
+import demo.demo06.common.resp.ChatResp;
 import demo.demo06.service.ChatService;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 @RestController
 @RequestMapping("/demo06")
@@ -18,8 +17,13 @@ public class ChatController {
     }
 
     @PostMapping
-    public Flux<String> chat(@RequestBody ChatReq req) {
-        return service.chat(req.message(), req.sessionId(), req.runId());
+    public Mono<ChatResp> chat(@RequestBody ChatReq req) {
+        return service.chat(req.message(), req.sessionId());
     }
 
+
+    @GetMapping
+    public Flux<String> stream(@RequestParam String sessionId, @RequestParam String runId) {
+        return service.stream(sessionId, runId);
+    }
 }
