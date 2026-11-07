@@ -455,8 +455,7 @@ String highQualityPrompt = """
     {requirement}
 
     ## 输出格式
-    请严格按照以下结构输出：
-    ```json
+    请严格按照以下 JSON 结构输出（只输出这一个 JSON 对象，不要附加任何解释文字）：
     {
       "summary": "一句话方案概述",
       "components": [
@@ -466,7 +465,6 @@ String highQualityPrompt = """
       "risks": ["风险1", "风险2"],
       "alternatives": "其他可选方案"
     }
-    ```
 
     ## 约束
     - 技术栈限定：Spring Boot 4.1 + Java 21
@@ -476,7 +474,6 @@ String highQualityPrompt = """
 
     ## 示例
     需求：实现一个简单的用户注册接口
-    ```json
     {
       "summary": "基于 Spring MVC 的 RESTful 注册 API",
       "components": [
@@ -486,7 +483,6 @@ String highQualityPrompt = """
       ],
       ...
     }
-    ```
 
     ## 开始
     """;

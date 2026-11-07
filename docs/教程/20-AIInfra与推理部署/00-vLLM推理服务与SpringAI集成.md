@@ -41,19 +41,18 @@ spring:
       api-key: ${VLLM_API_KEY}           # vLLM 启动时设置的鉴权 Key
       base-url: ${VLLM_BASE_URL}         # 如 http://vllm-gateway.internal:8000
       chat:
-        options:
-          model: deepseek-r1-distill-qwen-32b   # vLLM 加载的模型名
-          temperature: 0.7
+        model: deepseek-r1-distill-qwen-32b   # vLLM 加载的模型名（2.0.0 扁平键；1.x 的 .options 中缀已废弃）
+        temperature: 0.7
 ```
 
-上面四个配置键的完整规格如下（铁律 0 实证：`OpenAiCommonProperties.CONFIG_PREFIX` 实测为 `"spring.ai.openai"`，`base-url`/`api-key` 挂在 `AbstractOpenAiProperties` 的 `getBaseUrl()/getApiKey()` 上；`chat.options.*` 由 `OpenAiChatProperties`（`CONFIG_PREFIX = "spring.ai.openai.chat"`）的嵌套 `Options` 类绑定，`getModel()/getTemperature()` 均 javap 实测，来源 spring-ai-autoconfigure-model-openai 2.0.0）：
+上面四个配置键的完整规格如下（铁律 0 实证：`OpenAiCommonProperties.CONFIG_PREFIX` 实测为 `"spring.ai.openai"`，`base-url`/`api-key` 挂在 `AbstractOpenAiProperties` 的 `getBaseUrl()/getApiKey()` 上；`chat.model`/`chat.temperature` 由 `OpenAiChatProperties`（`CONFIG_PREFIX = "spring.ai.openai.chat"`）的**直接字段**绑定，`getModel()/getTemperature()` 均 javap 实测——1.x 的 `chat.options.*` 嵌套老键只剩 `@Deprecated(forRemoval=true)` 兼容层，绑定后不被运行时消费，来源 spring-ai-autoconfigure-model-openai 2.0.0）：
 
 | 配置键 | 类型 | 默认值 | 作用与约束 |
 |--------|------|--------|-----------|
 | `spring.ai.openai.base-url` | String | null（未配置即无端点，必填） | 推理服务根地址——接入自建 vLLM 只需把商用 API 地址换成本行 |
 | `spring.ai.openai.api-key` | String | null（必填） | 鉴权 Key；vLLM 启动时设置的鉴权 Key，本地无鉴权时占位非空串即可 |
-| `spring.ai.openai.chat.options.model` | String | null（不设则请求不带 model 字段） | 必须与 vLLM 已加载的模型名一致，写商用模型名会直接找不到模型 |
-| `spring.ai.openai.chat.options.temperature` | Double | null（不设则用服务端默认采样温度） | 采样温度，请求级可被 `OpenAiChatOptions` 覆盖 |
+| `spring.ai.openai.chat.model` | String | `gpt-5-mini`（`OpenAiChatOptions` 构造器兜底 `DEFAULT_CHAT_MODEL`，源码实证） | 必须与 vLLM 已加载的模型名一致——不配即拿默认 `gpt-5-mini` 去请求，vLLM 直接报模型不存在 |
+| `spring.ai.openai.chat.temperature` | Double | null（不发送该参数，用服务端默认采样温度） | 采样温度，请求级可被 `OpenAiChatOptions` 覆盖 |
 
 ```java
 // Spring AI 2.0.0 —— 与调商用 API 完全同构

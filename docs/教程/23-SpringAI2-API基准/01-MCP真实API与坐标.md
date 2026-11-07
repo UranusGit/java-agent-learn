@@ -187,7 +187,7 @@ spring:
 | `callTool(name, argsMap)` | `callTool(new CallToolRequest(name, argsMap))` |
 | `mcpClient.listTools()` 直返工具列表 | 返回 `ListToolsResult` 解包 |
 | `spring-ai-mcp-*-spring-boot-starter` | `spring-ai-starter-mcp-*` |
-| `defaultTools(toolProvider)` | `toolCallbacks(provider)` / 版本对应入口 |
+| `.toolCallbacks(provider)`（三个重载 @Deprecated 2.0.0） | `.tools(provider)` / `defaultTools(Object...)` |
 | HTTP+SSE 传输表 | Streamable HTTP 为现行标准 |
 | `@Tool` "自动注册" | 显式 `MethodToolCallbackProvider` Bean |
 

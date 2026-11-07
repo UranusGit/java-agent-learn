@@ -94,12 +94,12 @@ public class PermissionAwareToolPool {
     public List<ToolCallback> assemble(ToolPermissionContext ctx) {
         // 1. deny 预过滤：被禁工具不进池
         List<ToolCallback> builtin = builtinTools.stream()
-                .filter(t -> !ruleEngine.denied(t.getName(), ctx))
-                .sorted(Comparator.comparing(ToolCallback::getName))   // 2. 稳定排序
+                .filter(t -> !ruleEngine.denied(t.getToolDefinition().name(), ctx))
+                .sorted(Comparator.comparing(t -> t.getToolDefinition().name()))   // 2. 稳定排序
                 .toList();
         List<ToolCallback> mcp = Stream.of(mcpTools.getToolCallbacks())
-                .filter(t -> !ruleEngine.denied(t.getName(), ctx))
-                .sorted(Comparator.comparing(ToolCallback::getName))
+                .filter(t -> !ruleEngine.denied(t.getToolDefinition().name(), ctx))
+                .sorted(Comparator.comparing(t -> t.getToolDefinition().name()))
                 .toList();
         // 3. 内置连续前缀 + MCP 追加；重名内置优先
         return Stream.concat(builtin, mcp).collect(Collectors.toList());
@@ -225,7 +225,7 @@ private Retry retrySpec(QuerySource source) {
 
 **子 Agent**：递归 `ChatClient` 调用 + **独立会话 ID/记忆空间/工具池**。隔离清单（默认隔离、显式共享）：克隆文件缓存不回传、空消息历史、子取消控制器挂父、全局状态 no-op 但任务注册穿透。异步委派条件由**系统参与决定**（长任务/协调器模式强制异步），不完全信任模型选择。缓存优化（Fork 等价物）：子 Agent 复用父的系统提示与历史前缀，只追加任务后缀——Prompt Cache 命中摊薄委派成本。
 
-**MCP**：坐标 `spring-ai-starter-mcp-client`（无 webflux 变体；WebFlux 走 `mcp-spring-webflux`——已实证）；客户端 `io.modelcontextprotocol.client.McpSyncClient`，工厂 `McpClient.sync(transport)`；`@Tool` 暴露为 MCP 工具需显式 `SyncMcpToolCallbackProvider` Bean。治理三件套直接抄：**工具名命名空间**（`mcp__server__tool`）支持前缀 deny；**项目级配置需用户审批**（`.mcp.json` 类配置是注入攻击面）；连接失败不阻断启动（标记不可用 + 继续服务）。Elicitation（执行中确认）在 Java 侧映射为工具执行中间态的 HITL 回调。
+**MCP**：坐标 `spring-ai-starter-mcp-client`（WebFlux 传输用变体 `spring-ai-starter-mcp-client-webflux`，BOM 2.0.0 收录、本地 jar 实证——已实证）；客户端 `io.modelcontextprotocol.client.McpSyncClient`，工厂 `McpClient.sync(transport)`；`@Tool` 暴露为 MCP 工具需显式 `MethodToolCallbackProvider` Bean（`SyncMcpToolCallbackProvider` 是客户端侧聚合远端 MCP 工具的 Provider，别混用）。治理三件套直接抄：**工具名命名空间**（`mcp__server__tool`）支持前缀 deny；**项目级配置需用户审批**（`.mcp.json` 类配置是注入攻击面）；连接失败不阻断启动（标记不可用 + 继续服务）。Elicitation（执行中确认）在 Java 侧映射为工具执行中间态的 HITL 回调。
 
 ## 10.9 会话持久化与恢复
 
@@ -237,7 +237,7 @@ private Retry retrySpec(QuerySource source) {
 
 ## 10.11 可观测性
 
-Observation 体系对号入座：领域上下文 `ToolCallingObservationContext`（非 ToolObservationContext——已实证）；时长用 `ctx.put/get(Object)` 计时、TraceId 用 `Tracer.getCurrentSpan()`（`Observation.Context` 无 getDuration/getTraceId——已实证）。四个可直接抄的点：
+Observation 体系对号入座：领域上下文 `ToolCallingObservationContext`（非 ToolObservationContext——已实证）；时长用 `ctx.put/get(Object)` 计时、TraceId 用 `Tracer.currentSpan()`（`Observation.Context` 无 getDuration/getTraceId——已实证）。四个可直接抄的点：
 
 1. **队列-Sink**：Sink 未就绪时事件入内存队列，挂载后排空——启动期不丢观测数据。
 2. **丰富事件字段**：每次 LLM 调用记录 token 分布（含缓存命中）、TTFT、重试次数、按工具名分组的调用长度、压缩标记、查询链 ID 与深度。

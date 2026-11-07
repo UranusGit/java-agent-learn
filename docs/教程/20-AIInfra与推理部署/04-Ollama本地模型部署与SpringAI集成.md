@@ -203,7 +203,7 @@ curl http://localhost:11434/v1/chat/completions -H "Content-Type: application/js
 </dependency>
 ```
 
-配置指向本地 Ollama。以下配置键全部经 javap 实证：`spring.ai.openai` 前缀（`OpenAiCommonProperties` 的 `CONFIG_PREFIX` 常量实测值为 `"spring.ai.openai"`）、`base-url`/`api-key`（继承自 `AbstractOpenAiProperties` 的 `getBaseUrl()/getApiKey()`）、`chat.options.model`（`OpenAiChatProperties$Options.getModel()`）：
+配置指向本地 Ollama。以下配置键全部经 javap 实证：`spring.ai.openai` 前缀（`OpenAiCommonProperties` 的 `CONFIG_PREFIX` 常量实测值为 `"spring.ai.openai"`）、`base-url`/`api-key`（继承自 `AbstractOpenAiProperties` 的 `getBaseUrl()/getApiKey()`）、`chat.model`（`OpenAiChatProperties.getModel()`，前缀 `spring.ai.openai.chat` 的直接字段——1.x 的 `chat.options.*` 嵌套老键只剩 `@Deprecated(forRemoval=true)` 兼容层、绑定后不被运行时消费）：
 
 ```yaml
 spring:
@@ -215,19 +215,18 @@ spring:
       # starter 要求非空 key；Ollama 本地无鉴权，占位即可（禁止在配置里提交真实密钥）
       api-key: ${OLLAMA_API_KEY:ollama}
       chat:
-        options:
-          model: ${OLLAMA_CHAT_MODEL:agent-qwen3:8b}   # 注意：值是 Ollama 的 tag，不是 OpenAI 模型名
-          temperature: 0.3
+        model: ${OLLAMA_CHAT_MODEL:agent-qwen3:8b}   # 注意：值是 Ollama 的 tag，不是 OpenAI 模型名（2.0.0 扁平键；1.x 的 .options 中缀已废弃）
+        temperature: 0.3
 ```
 
-这四个键的完整规格如下（铁律 0 实测，来源 spring-ai-autoconfigure-model-openai 2.0.0：`OpenAiCommonProperties.CONFIG_PREFIX = "spring.ai.openai"`、`OpenAiChatProperties.CONFIG_PREFIX = "spring.ai.openai.chat"`；`base-url`/`api-key` 的 getter/setter 挂在 `AbstractOpenAiProperties`，`chat.options.*` 由其嵌套 `Options` 类的 `getModel()/getTemperature()` 绑定）：
+这四个键的完整规格如下（铁律 0 实测，来源 spring-ai-autoconfigure-model-openai 2.0.0：`OpenAiCommonProperties.CONFIG_PREFIX = "spring.ai.openai"`、`OpenAiChatProperties.CONFIG_PREFIX = "spring.ai.openai.chat"`；`base-url`/`api-key` 的 getter/setter 挂在 `AbstractOpenAiProperties`，`chat.model`/`chat.temperature` 由 `OpenAiChatProperties` 的**直接字段** `getModel()/getTemperature()` 绑定）：
 
 | 配置键 | 类型 | 默认值 | 作用与约束 |
 |--------|------|--------|-----------|
 | `spring.ai.openai.base-url` | String | null（未配置即无端点，必填） | 推理服务根地址；指向本地 Ollama 即 `http://localhost:11434` |
 | `spring.ai.openai.api-key` | String | null（必填） | Ollama 本地无鉴权，任意非空占位串即可；`AbstractOpenAiProperties` 底层持有 OpenAI 官方 SDK 的 `Credential` 凭证类型 |
-| `spring.ai.openai.chat.options.model` | String | null（不设则请求不带 model 字段） | 值必须是 Ollama 的完整 tag（如 `agent-qwen3:8b`），写商用模型名会找不到模型 |
-| `spring.ai.openai.chat.options.temperature` | Double | null（不设则用服务端默认采样温度） | 采样温度；Modelfile `PARAMETER temperature` 是模型级默认，本键是请求级覆盖 |
+| `spring.ai.openai.chat.model` | String | `gpt-5-mini`（`OpenAiChatOptions` 构造器兜底 `DEFAULT_CHAT_MODEL`，源码实证） | 值必须是 Ollama 的完整 tag（如 `agent-qwen3:8b`）——不配即拿默认 `gpt-5-mini` 去请求，Ollama 直接报找不到模型 |
+| `spring.ai.openai.chat.temperature` | Double | null（不发送该参数，用服务端默认采样温度） | 采样温度；Modelfile `PARAMETER temperature` 是模型级默认，本键是请求级覆盖 |
 
 两个坑位提前指出：
 
@@ -306,7 +305,7 @@ this.chatClient.prompt()
 
 Spring AI 官方提供 Ollama 原生集成（直接对话 Ollama 原生 API，可透传 `keep_alive`、`num_ctx` 等原生参数）。但按铁律 0，**以下内容未经本地 jar 实证，仅作路线示意，禁止照抄进生产代码**：
 
-> **概念代码**（需引入依赖后 javap 实证）：依赖坐标惯例上与 openai starter 平行（`spring-ai-starter-model-ollama`），配置键惯例上为 `spring.ai.ollama.base-url` 与 `spring.ai.ollama.chat.options.*`，核心类型惯例上叫 `OllamaChatModel`/`OllamaOptions`——**这些名称均以引入依赖后 `jar tf` + `javap` 实证为准**；1.x 与 2.0.0 的签名可能完全不同（前车之鉴：`ChatClientRequest`、`ChatMemory.get` 在两代间均不兼容）。
+> **概念代码**（需引入依赖后 javap 实证）：依赖坐标惯例上与 openai starter 平行（`spring-ai-starter-model-ollama`），配置键惯例上为 `spring.ai.ollama.base-url` 与 `spring.ai.ollama.chat.*` 下的选项键（1.x 是 `spring.ai.ollama.chat.options.*` 嵌套形态；2.0 是否随 openai 模块一起扁平化，本地无 jar 未实证——openai 模块 2.0.0 已实证扁平化，ollama 大概率同向但不能照抄），核心类型惯例上叫 `OllamaChatModel`/`OllamaOptions`——**这些名称均以引入依赖后 `jar tf` + `javap` 实证为准**；1.x 与 2.0.0 的签名可能完全不同（前车之鉴：`ChatClientRequest`、`ChatMemory.get` 在两代间均不兼容）。
 
 实证流程（引入依赖后执行）：
 
@@ -477,5 +476,5 @@ Ollama 在架构师工具箱里的位置是「**模型供应的开发与边缘�
 1. 「Ollama 之于大模型 ≈ Docker 之于应用」这个类比的三层对应是什么？它的能力边界（为哪两种诉求优化、不为哪三种优化）由此怎么推？
 2. 为什么 `num_ctx` 不显式调大时 Agent 会出现「模型突然失忆」？调大它的内存代价由什么决定？
 3. 模型级人设与请求级指令的分层原则是什么？全部烧进 Modelfile 或全部放请求侧各有什么代价？
-4. 接入本地 Ollama 为什么推荐走 OpenAI 兼容层而不是原生 starter？`chat.options.model` 的值应该写什么？
+4. 接入本地 Ollama 为什么推荐走 OpenAI 兼容层而不是原生 starter？`spring.ai.openai.chat.model` 的值应该写什么？
 5. 本地小模型工具调用的三个典型失败模式是什么？各自的第一道工程对策是什么？

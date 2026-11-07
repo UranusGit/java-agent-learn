@@ -209,8 +209,7 @@ spring:
       api-key: ${DEEPSEEK_API_KEY}        # 连接密钥（配置键前缀 spring.ai.openai，javap 实证 AbstractOpenAiProperties）
       base-url: https://api.deepseek.com  # DeepSeek 兼容端点：chat 路径相对段由 SDK 硬编码，版本段由 base-url 承载
       chat:
-        options:
-          model: deepseek-chat            # 模型名（配置键 spring.ai.openai.chat.options.model，javap 实证 OpenAiChatProperties）
+        model: deepseek-chat              # 模型名（配置键 spring.ai.openai.chat.model，javap 实证 OpenAiChatProperties——2.0 起配置键扁平化，旧的 chat.options.model 层级已整体弃用）
 ```
 
 到这里工程已经能启动（前提：终端里先 `export DEEPSEEK_API_KEY=...`，占位符取不到值 Spring 会 fail-fast）。下一步写 Advisor，把链挂起来。
@@ -1376,6 +1375,6 @@ Advisor 是 Spring AI 最强大的扩展机制，掌握它等于掌握了 Agent 
 
 ### 本篇补全与待裁说明
 
-本篇按「demo 代码零省略」规则整改：§2-§4 的三个 demo 为本次新增（全部 API 经本地 jar javap 实证，配置键前缀 `spring.ai.openai`/`spring.ai.openai.chat.options` 实证自 `OpenAiChatProperties`）；§4.3/§5/§6/§8 各示例代码块补齐 import 与未定义成员的最小形态（原代码行逐字保留）。**遗留待裁两处**（技术层按原文保留）：① §4.1 末尾示意代码块 `implements CallAdvisor` 却覆写单参 `before()`——真实接口无此方法，照抄编译不过（已加概念代码声明）；② §5.1 `List<CacheEntry> similar = vectorStore.similaritySearch(...)` 与真实返回类型 `List<Document>` 不匹配（已在块后给出照抄须知）。
+本篇按「demo 代码零省略」规则整改：§2-§4 的三个 demo 为本次新增（全部 API 经本地 jar javap 实证，配置键前缀 `spring.ai.openai`/`spring.ai.openai.chat` 实证自 `OpenAiChatProperties`——2.0 起配置键扁平化，旧 `spring.ai.openai.chat.options.*` 层级已整体弃用）；§4.3/§5/§6/§8 各示例代码块补齐 import 与未定义成员的最小形态（原代码行逐字保留）。**遗留待裁两处**（技术层按原文保留）：① §4.1 末尾示意代码块 `implements CallAdvisor` 却覆写单参 `before()`——真实接口无此方法，照抄编译不过（已加概念代码声明）；② §5.1 `List<CacheEntry> similar = vectorStore.similaritySearch(...)` 与真实返回类型 `List<Document>` 不匹配（已在块后给出照抄须知）。
 
 下一篇进入 [04-Agent状态管理]——Advisor 之上，会话状态与跨请求上下文怎么管（测试 Advisor 的正确姿势在 [教程 17-测试策略/00-单元测试]，与 TestObservationRegistry 观测测试见 [教程 13-Observation可观测/10-观测测试与跨服务传播：TestObservationRegistry与trace透传]）。

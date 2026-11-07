@@ -529,8 +529,16 @@ public ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
         .build();
 }
 
-// Memory Advisor 自动在每次对话时注入历史消息
-// 并在超过窗口时自动裁剪
+// 调用时必须显式传会话号——2.0.0 的内存 Advisor 不再接受构造期默认会话号
+// （.conversationId(...) builder 方法已删除），漏传直接抛 IllegalArgumentException：
+String answer = chatClient.prompt()
+    .user(userInput)
+    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId)) // 每次调用必传
+    .call()
+    .content();
+
+// Memory Advisor 自动按会话号注入历史消息
+// 并在超过窗口时自动裁剪（MessageWindowChatMemory 默认窗口 20 条）
 ```
 
 

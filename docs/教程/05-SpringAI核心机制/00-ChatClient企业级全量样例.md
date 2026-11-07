@@ -364,7 +364,7 @@ public class MultiChatClientConfig {
 | 4 | `AdvisorObservationConvention` | Advisor 观测键名 | 用默认约定 |
 | 5 | `ToolCallingAdvisor.Builder<?>` | 定制工具执行 Advisor | 自动注册默认版 |
 
-企业级简化版（自动配置的 `ChatClientBuilderConfigurer` 已实证存在，其 `configure(builder)` 方法会把你的 `ChatClientCustomizer`/`ChatClientBuilderCustomizer` Bean 应用到 Builder 上——本例用 `ObjectProvider<ObservationRegistry>` 把观测注册表带进来，其余槽位走默认）：
+企业级简化版（自动配置的 `ChatClientBuilderConfigurer` 已实证存在，其 `configure(builder)` 方法会把你的 `ChatClientBuilderCustomizer` Bean 应用到 Builder 上——旧名 `ChatClientCustomizer` 同签名但在 2.0.0 已 `@Deprecated(forRemoval=true)`，新代码一律写 `ChatClientBuilderCustomizer`；本例用 `ObjectProvider<ObservationRegistry>` 把观测注册表带进来，其余槽位走默认）：
 
 ```java
 // Spring AI 2.0.0

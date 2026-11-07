@@ -287,7 +287,7 @@ List<Document> docs = reader.get();   // DocumentReader 是 Supplier<List<Docume
 | 注解 | `@Tool` + `@ToolParam`，无 `@ToolMethod` |
 | 拦截 | ToolCallingManager 是工具执行层的唯一稳定拦截点 |
 | entity | 真实重载：Class / TypeReference / StructuredOutputConverter ×（可选 Consumer<EntityParamSpec>），spec 方法仅 useProviderStructuredOutput()+validateSchema() |
-| Observation | ObservationHandler<ToolObservationContext> + Tracer 真实链路 |
+| Observation | ObservationHandler<ToolCallingObservationContext> + Tracer 真实链路 |
 | 检索/分块 | SearchRequest.builder() / TokenTextSplitter.builder() 新式统一 |
 | Reader | `DocumentReader` 是 `Supplier<List<Document>>`，读取用 `get()`；资源在构造器传入，无 `read(Resource)` |
 | 纪律 | 存疑必标注「概念代码」，javaagent 与手写 SDK 二选一 |

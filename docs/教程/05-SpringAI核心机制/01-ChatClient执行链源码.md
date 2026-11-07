@@ -540,8 +540,8 @@ public interface ChatModel extends Model {
 | `call` | default | `String call(String message)` | 文本快捷重载 |
 | `call` | default | `String call(Message... messages)` | 消息变参快捷重载 |
 | `stream` | default | `Flux<ChatResponse> stream(Prompt prompt)` | **默认抛 `UnsupportedOperationException("streaming is not supported")`**（javap -c 字节码实证）——支持流式的模型必须覆写 |
-| `getOptions` | default | `ChatOptions getOptions()` | 运行时合并后的选项 |
-| `getDefaultOptions` | default | `ChatOptions getDefaultOptions()` | 模型默认选项 |
+| `getOptions` | default | `ChatOptions getOptions()` | 模型选项（2.0.0 起的统一入口，新代码一律用这个） |
+| `getDefaultOptions` | default | `ChatOptions getDefaultOptions()` | **已弃用**（`@Deprecated(forRemoval = true)`，javadoc：改用 `getOptions()`）——仅兼容旧代码保留，勿在新代码用 |
 
 另注意包路径：2.0.0 中 `ChatResponse`/`Generation` 在 `org.springframework.ai.chat.model` 包（1.x 的 `chat.response` 包已不存在）。
 

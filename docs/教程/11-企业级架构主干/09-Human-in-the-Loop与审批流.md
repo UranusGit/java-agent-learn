@@ -1,5 +1,5 @@
 # Human-in-the-Loop与审批流
-> **定位**：讲透 Agent 系统中人工介入（Human-in-the-Loop, HITL）的完整设计——哪些操作需要审批、触发条件如何设计、审批状态机、**以 ToolCallback 包装层实现的「挂起-审批-执行」正解**（为什么 Advisor 拦不住正确时点）、审批通过后的恢复执行回路、幂等与职责分离（maker-checker）、挂起期间世界变化的处理、SSE 断开后的回路闭合，以及 stream 模式下的行为。读完这篇，你的 Agent 能在关键时刻"停下来等人拍板"，并且审批通过后能把整条对话续上。
+> **定位**：讲透 Agent 系统中人工介入（Human-in-the-Loop, HITL）的完整设计——哪些操作需要审批、触发条件如何设计、审批状态机、**以 ToolCallback 包装层实现的「挂起-审批-执行」正解**（为什么 Advisor 拦不住正确时点）、官方 2.0 的第三落点——自定义 ToolAdvisor 循环内审批缝（§4.4）、审批通过后的恢复执行回路、幂等与职责分离（maker-checker）、挂起期间世界变化的处理、SSE 断开后的回路闭合，以及 stream 模式下的行为。读完这篇，你的 Agent 能在关键时刻"停下来等人拍板"，并且审批通过后能把整条对话续上。
 >
 > **读者画像**：已经构建了具备工具调用能力的 Agent（读过 [03-工具调用](../00-Agent基础与核心/03-工具调用.md)），理解 [02-Advisor链与拦截器](../05-SpringAI核心机制/02-Advisor链与拦截器.md) 的洋葱模型，现在需要为高风险操作增加人工审批环节，并且关心并发、恢复、审计这些生产级细节。
 >
@@ -292,7 +292,7 @@ flowchart TB
 
 两张图合看：Advisor 拦不住正确的时点，因为工具执行发生在"进入模型"与"回到 Advisor"之间的黑盒循环里——只有 `ToolCallback.call()` 这条缝每次工具执行都会经过，HITL 挂起钩子就该装在这里（这也解释了为什么 CLAUDE.md 把 HITL 正确定点在 ToolCallingManager 装饰器/ToolCallback 包装层，而不是 Advisor）。
 
-由此得出本章的核心结论：**"工具意图已定、尚未执行"的唯一稳定落点，是工具子系统内部——要么包装 `ToolCallback` 本身，要么装饰 `ToolCallingManager`**。Advisor 的职责边界是"请求与响应的横切增强"（改写提示词、注入记忆、记录观测），不是管控工具执行。
+由此得出本章的核心结论：**"工具意图已定、尚未执行"的稳定落点，都在工具子系统内部——要么包装 `ToolCallback` 本身，要么装饰 `ToolCallingManager`，要么继承 `ToolCallingAdvisor` 把钩子装进循环本体（§4.4，官方 2.0 形态）**。Advisor 的职责边界是"请求与响应的横切增强"（改写提示词、注入记忆、记录观测），不是管控工具执行。
 
 对比一个容易想到的备选：关闭自动注册——`AdvisorParams.toolCallingAdvisorAutoRegister(false)`（Spring AI 2.0.0 起用它替代了旧的 `internalToolExecutionEnabled=false` 开关）——工具执行就会回到应用侧：ChatModel 返回未消化的工具调用响应，由你自己循环：检查审批 → 执行 → 回喂 → 再调模型。这确实拿到了缝隙，但代价是你**亲手重造框架内建的工具执行循环**（多轮编排、ToolContext 传递、错误映射、流式缓冲），而且每个调用点都必须记得走这套自研循环，漏一处就是安全事故。除非有特殊需求，一般不如包装 ToolCallback / 装饰 ToolCallingManager——后两者让框架循环原样运转，只在缝隙处挂钩。
 
@@ -516,6 +516,160 @@ chatClient.prompt()
 
 推荐默认用包装层：它离业务最近、最可测试（对包装层写单测不需要起 ChatModel）；当系统接入 MCP 且远端工具也需要审批时，再补 ToolCallingManager 装饰器做兜底咽喉点，两者并不互斥。MCP 坐标与真实客户端类型见「[教程 23-SpringAI2-API基准/01-MCP真实API与坐标]」。
 
+### 4.4 第三落点：自定义 ToolAdvisor——官方的「循环内审批缝」
+
+Spring AI 2.0 官方文档把工具循环明确称为"不是黑盒"（tools.adoc「Extending the Loop: Custom ToolAdvisor」）：`ToolCallingAdvisor` 在循环的每个关键点暴露 protected 钩子方法，官方点名的第一个用例就是 **Approval gate——在破坏性工具执行前暂停，等人工确认**。它与前两个落点的本质区别：**审批缝长在循环本体内部**，每轮模型调用前后都有一对钩子，观察粒度是"一轮模型交互"，且 call/stream 成对、天然覆盖流式。
+
+**钩子方法四对规格**（javap 实证 spring-ai-client-chat 2.0.0，`org.springframework.ai.chat.client.advisor.ToolCallingAdvisor`，2.0.0 **全部真实存在**，全部 `protected`；扩展方式 = 继承 `ToolCallingAdvisor` 覆写钩子——父类实现了 `ToolAdvisor` 标记接口，循环的多轮编排/回喂/流式缓冲全部照旧复用）：
+
+| 钩子对（同步 / 流式） | 触发时机 | 同步侧签名 |
+|------|------|------|
+| `doInitializeLoop` / `doInitializeLoopStream` | 整个工具循环开始前，仅一次 | `ChatClientRequest doInitializeLoop(ChatClientRequest, CallAdvisorChain)` |
+| `doBeforeCall` / `doBeforeStream` | **每轮**模型调用前 | `ChatClientRequest doBeforeCall(ChatClientRequest, CallAdvisorChain)` |
+| `doAfterCall` / `doAfterStream` | **每轮**模型调用后、工具执行前——**审批缝** | `ChatClientResponse doAfterCall(ChatClientResponse, CallAdvisorChain)` |
+| `doFinalizeLoop` / `doFinalizeLoopStream` | 循环结束后，仅一次 | `ChatClientResponse doFinalizeLoop(ChatClientResponse, CallAdvisorChain)` |
+
+> 流式侧签名对应 `StreamAdvisorChain` 与 `Flux<ChatClientResponse>`；另有一对 `doGetNextInstructionsForToolCall(±Stream)` 负责每轮历史裁剪，审批场景用不到。
+
+为什么 `doAfterCall` 恰好是审批缝？看循环源码的时机（`ToolCallingAdvisor.adviseCall`）：每轮依次是 `doBeforeCall` → 模型调用 → **`doAfterCall`** → 用返回的响应判断"是否还有工具调用" → 是则 `executeToolCalls`。**`doAfterCall` 的返回值就是"是否执行工具"的判据输入**——把它替换成不含工具调用的响应，循环直接收尾，危险工具根本走不到执行：
+
+```java
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.springframework.ai.chat.client.ChatClientRequest;          // Spring AI 2.0.0
+import org.springframework.ai.chat.client.ChatClientResponse;         // Spring AI 2.0.0
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor; // Spring AI 2.0.0
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain; // Spring AI 2.0.0
+import org.springframework.ai.chat.messages.AssistantMessage;         // Spring AI 2.0.0
+import org.springframework.ai.chat.model.ChatResponse;                // Spring AI 2.0.0
+import org.springframework.ai.chat.model.Generation;                  // Spring AI 2.0.0
+import org.springframework.ai.model.tool.ToolCallingManager;          // Spring AI 2.0.0
+import org.springframework.core.Ordered;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 第三落点：继承 ToolCallingAdvisor，把审批缝装进工具循环内部。
+ * doAfterCall 在"每轮响应已含工具意图、真实工具尚未执行"的缝隙触发，
+ * 是官方 tools.adoc 点名的 Approval gate 扩展位。
+ */
+public class ApprovalGateToolAdvisor extends ToolCallingAdvisor {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    // order 下界是 HIGHEST_PRECEDENCE（父类构造器 Assert 校验）；
+    // 2.0.0 自定义 order 一律写 Ordered.HIGHEST_PRECEDENCE + N（见下方版本边界）
+    public static final int ORDER = Ordered.HIGHEST_PRECEDENCE + 300;
+
+    private final ApprovalTriggerEngine triggerEngine;
+    private final ApprovalTicketWriter ticketWriter;
+    private final ApprovalNotifier notifier;
+
+    public ApprovalGateToolAdvisor(ApprovalTriggerEngine triggerEngine,
+            ApprovalTicketWriter ticketWriter, ApprovalNotifier notifier) {
+        // 父类 protected 构造器：循环本体照旧复用，只把钩子换成带审批缝的版本
+        super(ToolCallingManager.builder().build(),
+                DEFAULT_TOOL_EXECUTION_ELIGIBILITY_CHECKER, ORDER, true);
+        this.triggerEngine = triggerEngine;
+        this.ticketWriter = ticketWriter;
+        this.notifier = notifier;
+    }
+
+    @Override
+    protected ChatClientResponse doAfterCall(ChatClientResponse response, CallAdvisorChain chain) {
+        ChatResponse chatResponse = response.chatResponse();
+        if (chatResponse == null || !chatResponse.hasToolCalls()) {
+            return super.doAfterCall(response, chain);   // 无工具意图：原样放行
+        }
+        for (Generation gen : chatResponse.getResults()) {
+            for (AssistantMessage.ToolCall tc : gen.getOutput().getToolCalls()) {
+                var decision = triggerEngine.check(tc.name(), parseArgs(tc.arguments()));
+                if (decision.isEmpty()) {
+                    continue;                             // 安全工具：不拦
+                }
+                // 落库工单 + 异步通知——与 §4.2 包装层同一套骨架
+                ApprovalTicket ticket = ApprovalTicket.pending(
+                        (String) response.context().getOrDefault("sessionId", ""),
+                        (String) response.context().getOrDefault("tenantId", ""),
+                        (String) response.context().getOrDefault("userId", ""),
+                        tc.name(), tc.arguments(), "", decision.get().requiredLevel());
+                ticketWriter.write(ticket);
+                notifier.notifyApproversAsync(ticket);
+
+                // 关键一步：返回"不含工具调用"的响应 → 循环判定本轮无需执行，
+                // 危险工具停在闸门内。替换文案是事实（工单真的建了），不是篡改结果
+                String notice = ("APPROVAL_REQUIRED: 工具 %s 未执行，已挂起等待人工审批，approvalId=%s。"
+                        + "请向用户说明后结束本轮，不要重复调用。")
+                        .formatted(tc.name(), ticket.id());
+                ChatResponse suspended = ChatResponse.builder()
+                        .from(chatResponse)
+                        .generations(List.of(new Generation(new AssistantMessage(notice))))
+                        .build();
+                return response.mutate().chatResponse(suspended).build();
+            }
+        }
+        return super.doAfterCall(response, chain);
+    }
+
+    private Map<String, Object> parseArgs(String json) {
+        try {
+            return MAPPER.readValue(json, new TypeReference<>() { });
+        } catch (Exception e) {
+            throw new IllegalStateException("工具参数解析失败: " + json, e);
+        }
+    }
+}
+```
+
+**单 ToolAdvisor 不变量（DefaultChatClient 源码实证）**：构建链时 `autoRegisterToolCallingAdvisor()` 先查链上有没有实现 `ToolAdvisor` 标记接口的 advisor——**有就跳过默认注册，不会双份**；`validateSingleToolAdvisor()` 再兜底，发现第二个直接抛 `IllegalStateException("At most one ToolAdvisor is allowed in the advisor chain...")`。所以装配方式就是把 §4.2 `HitlToolConfig` 里的 `defaultTools(wrapped)` 换成 `.defaultAdvisors(new ApprovalGateToolAdvisor(...))` + `.defaultTools(fundTools, dataTools)`——自定义 advisor 替代默认循环，工具注册入口照旧；会话身份取自 advisor context（调用侧 `.advisors(a -> a.param("sessionId", id))` 下发，与 §4.2 的 ToolContext 路径并存）。上例已对本地 2.0.0 jar 编译验证。
+
+**版本边界（落笔前逐条 javap 复核过）**：
+
+- **`BaseAdvisor.HIGHEST_PRECEDENCE` 常量 2.0.0 未声明**——javap 只见 `DEFAULT_SCHEDULER`；代码里能写是因为它沿继承链（`Advisor extends Ordered`）解析到 `Ordered` 的常量。写法能编译但依赖继承细节，**自定义 order 一律写 `Ordered.HIGHEST_PRECEDENCE + N` 或复用 `ToolCallingAdvisor.DEFAULT_ORDER` 常量**（= HP+300）。
+- **层次与 order**：链按 order 升序排列（`DefaultAroundAdvisorChain` 源码 `OrderComparator.sort`）——memory advisor 默认 HP+200 在外层、工具循环默认 HP+300 在内层；钩子在循环内部，天然处于 memory 内层，**每轮模型调用都被看到**。
+- **`AdvisorParams.toolCallingAdvisorAutoRegister(false)` 2.0.0 存在**（javap 实证；旧名 `toolCallAdvisorAutoRegister` 与 `ToolCallAdvisor` 类同存但 `@Deprecated(since="2.0.0")`，新代码一律 `ToolCallingAdvisor`）。注意分工：**关掉**自动注册走 §4.1 的自循环备选；**替代**默认循环用本节的 marker 接口路径——两条路不要混用。
+- 接入自动装配：声明 `ToolCallingAdvisor.Builder<?>` Bean（`@ConditionalOnMissingBean` 守卫、自动配置先于 `ChatClientAutoConfiguration`）可让容器内所有 ChatClient 用上你的循环 advisor——适合平台级统一审批网关；单应用手动装配用上面的 builder 路径即可。
+
+三个落点合起来对照（维度：拦截时机粒度 / 能看到的上下文 / 流式适配 / 改动成本 / 官方推荐场景）：
+
+| 维度 | ① ToolCallback 包装层（§4.2） | ② ToolCallingManager 装饰器（§4.3） | ③ 自定义 ToolAdvisor 钩子（本节） |
+|------|------|------|------|
+| 拦截时机粒度 | 单次工具调用执行前 | 单次 `executeToolCalls` 批次入口 | **每轮**模型调用前后（循环内） |
+| 能看到的上下文 | toolInput + ToolContext（会话/租户/用户） | Prompt + ChatResponse（意图在响应里，需自行解析） | 完整 ChatClientRequest/Response + advisor context，每轮可见 |
+| 对流式 SSE 的适配 | 框架流式缓冲后照走包装层，零额外处理（§5.5） | 阻塞/响应式两条路径都要装饰 | 钩子 call/stream 成对；`doAfterStream` 需按流式语义单独实现 |
+| 改动成本 | 装配处一次 map 包装全部回调 | 替换框架 Bean，阻塞/响应式两套 | 一个子类 + 一处装配，循环本体复用父类 |
+| 官方推荐场景 | 自研工具、装配可控（本仓默认主方案） | 工具来源异构（MCP+本地+动态）的兜底咽喉 | tools.adoc 点名 Approval gate；兼做循环级观测/预算/动态工具解析 |
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+sequenceDiagram
+    autonumber
+    participant App as 业务调用方
+    participant Cyc as 工具循环<br/>ToolCallingAdvisor
+    participant Hk as ③ 钩子层<br/>doAfterCall
+    participant Mgr as ② 装饰层<br/>ToolCallingManager
+    participant CB as ① 包装层<br/>ToolCallback
+    participant LLM as LLM
+
+    App->>Cyc: prompt(带工具)
+    Cyc->>LLM: 第 1 轮模型调用<br/>（doBeforeCall 之后）
+    LLM-->>Cyc: toolCall: fund_transfer(50000)
+    Cyc->>Hk: doAfterCall（意图已定，工具未执行）
+    Note over Hk: ★ 缝③：循环内最近距离<br/>整轮挂起或原样放行
+    Hk-->>Cyc: 放行（响应原样）
+    Cyc->>Mgr: executeToolCalls(prompt, response)
+    Note over Mgr: ★ 缝②：批次入口咽喉<br/>覆盖所有工具来源
+    Mgr->>CB: call(toolInput, ToolContext)
+    Note over CB: ★ 缝①：单工具粒度<br/>挂起说明作为工具结果
+    CB-->>Mgr: 工具结果或 APPROVAL_REQUIRED
+    Mgr-->>Cyc: 回喂
+    Cyc->>LLM: 第 2 轮（带工具结果）
+    LLM-->>App: "已提交审批，单号 APP-123"
+```
+
+读图引导：三个缝在同一轮工具调用上的先后位置——**③ 离模型最近、粒度整轮**（一次替换结束本轮，同轮的其余工具也不执行）；**② 管批次入口**；**① 离真实执行最近、粒度单工具**（混合轮次里安全工具照常执行，§5.4 的能力来自这里）。所以"多工具部分挂起"仍以 ① 为主方案，③ 适合"全部工具都过闸"或循环级观测；三落点不互斥，可叠加。
 
 ## 5. 审批通过后的执行回路
 
@@ -890,7 +1044,7 @@ public class HumanInTheLoopAdvisor implements CallAdvisor {
 
 **错误二：替换响应 = 篡改已发生的事实。** `suspendForApproval` 构造一条新消息替换掉模型的响应，等于把"工具已执行、模型已汇报"硬改成"正在等审批"——用户看到的和系统里发生的完全对不上，审计链断裂。正解（4.2 节）根本不需要篡改任何东西：模型在工具循环**内部**就收到了真实的挂起说明，它自己会向用户解释等待状态。
 
-**附带教训**：这段代码里 `extractToolCalls` / `suspendForApproval` / 从 `request.context()` 取会话等细节都是编造的签名——**围绕一个不成立的时点编出来的代码，API 也必然是虚构的**。判断一个 HITL 方案对不对，先看它的拦截点在 4.1 节那张图里的位置：在 `ToolCallback.call()` 或 `ToolCallingManager` 上，对；在 Advisor 链上，错。
+**附带教训**：这段代码里 `extractToolCalls` / `suspendForApproval` / 从 `request.context()` 取会话等细节都是编造的签名——**围绕一个不成立的时点编出来的代码，API 也必然是虚构的**。判断一个 HITL 方案对不对，先看它的拦截点在 4.1 节那张图里的位置：在 `ToolCallback.call()`、`ToolCallingManager` 或工具循环本体（`ToolCallingAdvisor` 子类钩子，§4.4）上，对；在普通应用 Advisor 链上，错。
 
 
 ## 9. 适用场景与不适用场景
@@ -920,7 +1074,7 @@ public class HumanInTheLoopAdvisor implements CallAdvisor {
 | **HITL 三层** | 事后审核（低风险）→ 事前审批（高风险）→ 人工接管（安全熔断） |
 | **触发条件** | 按工具类型（自动触发）+ 按参数阈值（条件触发）双重判定，规则可配置、防审批疲劳 |
 | **审批状态机** | PENDING→APPROVED→EXECUTED / PENDING→REJECTED / PENDING→EXPIRED（+FAILED/STALE），全部条件 UPDATE 原子迁移 |
-| **正解落点** | ToolCallback 包装层（主）或 ToolCallingManager 装饰器；Advisor 拦不到"意图已定、尚未执行"的缝隙 |
+| **正解落点** | ToolCallback 包装层（主）、ToolCallingManager 装饰器、ToolCallingAdvisor 子类钩子（§4.4）三落点；普通 Advisor 拦不到"意图已定、尚未执行"的缝隙 |
 | **挂起机制** | 不执行工具，落库工单，把 APPROVAL_REQUIRED 作为工具结果返回——模型在既有循环里自然收尾 |
 | **恢复回路** | 审批结果以系统通知回填 ChatMemory，新开一轮模型调用，输出经会话流推回用户 |
 | **幂等与职责分离** | 条件 UPDATE 只有第一笔生效；审批人从 Reactor Context 认证上下文取；发起人不得自批 |
@@ -932,7 +1086,7 @@ public class HumanInTheLoopAdvisor implements CallAdvisor {
 
 不看正文，口头回答（答不上来就翻回对应小节）：
 
-1. 为什么 Advisor 拦不到"工具意图已定、尚未执行"的时点？这个时点在框架里的唯一稳定落点是哪两处？（§4.1）
+1. 为什么 Advisor 拦不到"工具意图已定、尚未执行"的时点？这个时点在框架里的稳定落点是哪三处？（§4.1 / §4.4）
 2. `ToolCallback.call(String)` 与 `call(String, ToolContext)` 哪个是 abstract、哪个是 default？包装层为什么 override 双参版？（§4.2 规格表）
 3. 挂起时为什么不"挂死"这次调用等审批，而是把 APPROVAL_REQUIRED 当作工具结果返回？流和模型各自如何收尾？（§4.2 / §5.5）
 4. 防重与 maker-checker 为什么必须写进 SQL 的 WHERE 条件，而不能只做应用层判断？approve 被第二个人重复调用时返回什么？（§5.2）

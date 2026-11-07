@@ -30,7 +30,9 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.util.MimeTypeUtils;
 
 // Media(MimeType, Resource)：图片/音频/文档均可；
-// URI 用 Media(MimeType, URI)，byte[] 用 Media.builder().mimeType(...).data(byte[]).build()
+// URI 用 Media(MimeType, URI)；byte[] 用 Media.builder().mimeType(...).data(bytes).build()
+// （2.0.0 的 Builder 只有 data(Object|Resource|URI) 三个重载，byte[] 走 Object 重载；
+//   data(byte[]/String/URL) 独立类型化重载是 2.0.1+ 才引入的）
 var image = new Media(MimeTypeUtils.IMAGE_PNG,
         new ClassPathResource("receipt.png"));
 var userMessage = UserMessage.builder()
@@ -81,7 +83,7 @@ String json = chatClient.prompt(new Prompt(userMessage))
 
 | 形态 | 机制 | 单请求内存驻留 | 适用边界 |
 |------|------|--------------|---------|
-| **base64 直塞** | `Media.builder().data(byte[])` 或 `Media(MimeType, Resource)`，数据编码进请求体 | 原件的 3 倍上下：原件 `byte[]`、4/3 膨胀的 base64 串、序列化副本各压一份 | 单图 ≤ 1~2 MB、低并发的原型与本地文件 |
+| **base64 直塞** | `Media.builder().data(bytes)`（2.0.0 走 `data(Object)` 重载，2.0.1+ 才有 `data(byte[])` 类型化重载）或 `Media(MimeType, Resource)`，数据编码进请求体 | 原件的 3 倍上下：原件 `byte[]`、4/3 膨胀的 base64 串、序列化副本各压一份 | 单图 ≤ 1~2 MB、低并发的原型与本地文件 |
 | **URL 直引** | `Media(MimeType, URI)`，模型服务端自行拉取 | 近乎零（线上只传 URL 字符串） | 文件已存放在**模型侧可达**的位置 |
 | **对象存储 + 短时效签名 URL** | 先上传 OSS/S3/MinIO → 生成分钟级过期签名 URL → `Media(MimeType, URI)` | 近乎零 | **生产默认形态**：私有文件不出内网、时效与权限可控 |
 

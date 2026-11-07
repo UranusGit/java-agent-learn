@@ -191,13 +191,13 @@ ChatMemory memory = MessageWindowChatMemory.builder()
 | `maxMessages` | `Builder maxMessages(int)` | 否 | 20（窗口默认保留最近 20 条） |
 | `build` | `MessageWindowChatMemory build()` | — | — |
 
-### 2.2 官方仓库实现（本地 2.0.0 只有 InMemory）
+### 2.2 官方仓库实现（默认自动装配只有 InMemory；JDBC 官方模块已实证，见下）
 
 | 实现 | 依赖 | 说明 |
 |------|------|------|
-| `InMemoryChatMemoryRepository` | 无（spring-ai-model 核心包） | 唯一官方实现；`ChatMemoryAutoConfiguration` 自动装配为 `ChatMemoryRepository` Bean（反编译实证：默认 `new InMemoryChatMemoryRepository()`） |
+| `InMemoryChatMemoryRepository` | 无（spring-ai-model 核心包） | 默认自动装配的唯一实现；`ChatMemoryAutoConfiguration` 自动装配为 `ChatMemoryRepository` Bean（反编译实证：默认 `new InMemoryChatMemoryRepository()`） |
 
-**本地 jar 未下载，类签名未实证**：`JdbcChatMemoryRepository` / `RedisChatMemoryRepository` 等类所在的模块（`spring-ai-model-chat-memory-repository-{jdbc,redis,mongodb,neo4j,cassandra}`——注意构件名带 `-repository-`）在 2.0.0 BOM 中已收录（BOM pom 逐条实证），但这些 jar 未拉取到本地仓库，类是否存在与签名如何**未经 javap 实证**。持久化（JDBC/Redis/对象存储）的已实证教学口径：自行实现 `ChatMemoryRepository` 接口（`findConversationIds` / `findByConversationId` / `saveAll` / `deleteByConversationId`）。`InMemoryChatMemory`（教程 00-Agent基础与核心/09-多Agent协作 旧稿）也不是类名——正确组合是 `InMemoryChatMemoryRepository` + `MessageWindowChatMemory`。
+**JDBC 官方模块已实证（2026-11-08 拉 jar javap + sources；完整签名见 `scripts/api-baseline-spring-ai-2.0.0.md` §8）**：`JdbcChatMemoryRepository` / `RedisChatMemoryRepository` 等类所在的模块（`spring-ai-model-chat-memory-repository-{jdbc,redis,mongodb,neo4j,cassandra}`——注意构件名带 `-repository-`）在 2.0.0 BOM 中已收录（BOM pom 逐条实证）；其中 **jdbc 构件 jar 已入库并实证**——`JdbcChatMemoryRepository`（`org.springframework.ai.chat.memory.repository.jdbc`，`final class implements ChatMemoryRepository`）四方法签名与自研接口逐字一致，官方形态可用（starter = `spring-ai-starter-model-chat-memory-repository-jdbc`，方言类 7 个、MariaDB 由 Mysql 方言承接）。Redis/Cassandra/MongoDB/Neo4j 仍 jar 未拉取、类签名**未经 javap 实证**——这些持久化的教学口径：自行实现 `ChatMemoryRepository` 接口（`findConversationIds` / `findByConversationId` / `saveAll` / `deleteByConversationId`）。`InMemoryChatMemory`（教程 00-Agent基础与核心/09-多Agent协作 旧稿）也不是类名——正确组合是 `InMemoryChatMemoryRepository` + `MessageWindowChatMemory`。官方模块的完整生产态形态对照（自动装配行为 / 手工 Builder 装配 / 方言探测 / 配置键 / CONVERSATION_TS / 工具消息静默过滤红线 / 自研线对比）见 [教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储 §4.5]。
 
 ### 2.3 自研持久化仓库的正确序列化范式（实锤：`Message` 不能 Jackson 直存）
 
@@ -285,7 +285,7 @@ flowchart LR
 | 请求类型 | `AdvisedRequest` | `ChatClientRequest`（record: prompt + context） |
 | 响应类型 | `AdvisedResponse` | `ChatClientResponse`（record: chatResponse + context） |
 | 会话参数 | 字面量字符串 | `ChatMemory.CONVERSATION_ID` 常量 |
-| 持久化记忆 | `RedisChatMemoryRepository` / `JdbcChatMemoryRepository` | 模块在 2.0.0 BOM 已收录但 jar 未下载、类未实证——已实证口径：自研 `implements ChatMemoryRepository`（标注示例实现） |
+| 持久化记忆 | `RedisChatMemoryRepository` / `JdbcChatMemoryRepository` | jdbc 构件 jar 已入库并 javap 实证、官方形态可用（见 §2.2 与基线 §8）；Redis 等仍 jar 未实证——口径：自研 `implements ChatMemoryRepository`（标注示例实现） |
 | 序列化消息对象 | `GenericJacksonJsonRedisSerializer` 直存 `Message` | 禁止！读回 `LinkedHashMap`/`no property-based Creator`；正确=存 `Map` + 按 `type` 用 `builder()` 重建（见 §2.3） |
 | ChatMemory.get | `get(id, lastN)` 两参 | `get(id)` 单参（窗口裁剪靠 `maxMessages`） |
 
@@ -295,7 +295,7 @@ flowchart LR
 |------|--------|
 | Advisor 2.0 | CallAdvisor/StreamAdvisor 双接口 + ChatClientRequest/ChatClientResponse + chain.nextCall/nextStream；before/after 语义用 BaseAdvisor（真实存在） |
 | 短路 | 不调用 chain 直接返回 |
-| 记忆组合 | MessageWindowChatMemory + Repository（本地 2.0.0 官方仅 InMemory；持久化需自研 ChatMemoryRepository） |
+| 记忆组合 | MessageWindowChatMemory + Repository（默认自动装配仅 InMemory；JDBC 官方模块已实证可用，Redis 等自研 ChatMemoryRepository） |
 | 会话 ID | `ChatMemory.CONVERSATION_ID` 常量 |
 | 流式+记忆 | MessageChatMemoryAdvisor 自动写入；手写 Flux 消费不写入 |
 | Message 持久化 | 禁止 Jackson 直存 Message（无 property-based Creator）；存 Map + 按 type 用 builder 重建（§2.3） |

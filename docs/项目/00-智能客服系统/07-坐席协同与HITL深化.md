@@ -674,7 +674,7 @@ curl -X POST "http://localhost:8081/demo00/hitl/approvals/AP-xxx/decision" \
 - ② **为什么此刻需要**：06 起槽位填齐即可执行换货——错单成本直落业务。审批闸门必须在「槽位齐全」与「真正执行」之间。
 - ③ **为什么这么写**：包装层 `call(String)` 是**同步契约**（返回 String），人工审批要几分钟到几小时——绝不能阻塞等（WebFlux 铁律：EventLoop 禁 block），所以**挂起=返回占位文本**（LLM 据此告知用户「已提交审批」），**恢复=带凭证的新请求**（坐席批准后用户再说一句，`ChatService` 查到待决单就经 `.toolContext(Map.of("approvalId", id))` 挂上凭证，包装层校验放行）——审批前后是两次独立请求，中间零线程占用。恢复入口挂在 `call(String, ToolContext)`：`ToolContext` 是 2.0.0 工具执行时的上下文传递缝（`ToolContext(Map)/getContext()` javap 实证）。
 
-**挂载的字节码实证**（为什么这样写，照抄前先懂）：`MethodToolCallbackProvider.toolObjects(Object...)` 只接受**带 @Tool 方法的对象**（对其他对象抛 `IllegalArgumentException`，`assertToolAnnotatedMethodsPresent` 字节码实证），不能传包装回调；而 `ChatClient.Builder.defaultTools(Object...)` 底层委托请求级 `tools(Object...)`，后者按 `instanceof` 分派——`ToolCallback` 实例、`ToolCallback[]` 数组、`@Tool` 对象**混传全部直收**（字节码实证）。所以：@Tool 方法转回调用 `MethodToolCallbackProvider`，挂载混传走 `defaultTools(...)`（`defaultToolCallbacks(...)` 三重载虽在 2.0.0 标注 `@Deprecated`，亦真实存在，二者取一即可）。
+**挂载的字节码实证**（为什么这样写，照抄前先懂）：`MethodToolCallbackProvider.toolObjects(Object...)` 只接受**带 @Tool 方法的对象**（对其他对象抛 `IllegalArgumentException`，`assertToolAnnotatedMethodsPresent` 字节码实证），不能传包装回调；而 `ChatClient.Builder.defaultTools(Object...)` 底层委托请求级 `tools(Object...)`，后者按 `instanceof` 分派——`ToolCallback` 实例、`ToolCallback[]` 数组、`@Tool` 对象**混传全部直收**（字节码实证）。所以：@Tool 方法转回调用 `MethodToolCallbackProvider`，挂载混传走 `defaultTools(...)`（`defaultToolCallbacks(...)` 三重载在 2.0.0 仍真实存在但已标 `@Deprecated(forRemoval=true)`——一律取 `defaultTools`，勿用废弃重载）。
 
 `demo/demo00/tool/CreateExchangeTool.java`（工具返回 record，由框架序列化，零手写 JSON）：
 

@@ -2,7 +2,7 @@
 
 > **定位**：本篇是全体系的 **模型接口 / ChatOptions / 图像 / 音频 / 审核 / Media / RAG / 评估 API 真实性基准**。只列本地 jar javap 实证过的签名与语义，长教学不在这里展开——ChatOptions 的选型与装配说明见 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §6.6]，RAG 工程教学见 [教程 00-Agent基础与核心/05-RAG检索增强生成]。
 >
-> **版本锚**：Spring AI 2.0.0（本地 `spring-ai-model` / `spring-ai-commons` / `spring-ai-vector-store` / `spring-ai-openai` 四个 jar，javap 复核于 2026-10-24）。**前置**：[教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]、[教程 23-SpringAI2-API基准/02-Tool与Observation真实API]。
+> **版本锚**：Spring AI 2.0.0（本地 `spring-ai-model` / `spring-ai-commons` / `spring-ai-vector-store` / `spring-ai-openai` 四个 jar，javap 复核于 2026-10-24；2026-11-08 增补复核 `Usage` 缓存方法与 `Media.Builder` 重载）。**前置**：[教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]、[教程 23-SpringAI2-API基准/02-Tool与Observation真实API]。
 
 ## 1. 模型接口
 
@@ -63,6 +63,31 @@ classDiagram
 | `getEmbeddingContent` | `default String getEmbeddingContent(Document)` | 取参与嵌入的文本 |
 
 **常见误用**：把 `embed(String)` 当异步返回 `Mono`——它是同步 `float[]`；批量文档嵌入方法**必须显式传** `BatchingStrategy`，VectorStore Builder 的默认实现是 `TokenCountBatchingStrategy`（字节码实证）。
+
+### 1.3 Usage 接口（含缓存命中计量）
+
+`Usage`（`org.springframework.ai.chat.metadata`，spring-ai-model 构件）从 `ChatResponse.getMetadata().getUsage()` 取得，全方法规格（javap 实证 2.0.0）：
+
+| 方法 | 签名 | 说明 |
+|------|------|------|
+| `getPromptTokens` | `Integer getPromptTokens()`（abstract） | 输入 token 数 |
+| `getCompletionTokens` | `Integer getCompletionTokens()`（abstract） | 输出 token 数 |
+| `getTotalTokens` | `default Integer getTotalTokens()` | 默认 = prompt + completion |
+| `getNativeUsage` | `Object getNativeUsage()`（abstract） | 供应商原生用量对象；**多轮累计后为 `null`**（见下） |
+| `getCacheReadInputTokens` | `default Long getCacheReadInputTokens()` | 缓存命中的输入 token 数；**供应商不报时返回 `null`**（2.0 新增） |
+| `getCacheWriteInputTokens` | `default Long getCacheWriteInputTokens()` | 写入缓存的输入 token 数；**供应商不报时返回 `null`**（2.0 新增） |
+
+缓存计量的供应商支持面（官方 usage-handling 文档实证；详细明细走 `getNativeUsage()`）：
+
+| 供应商 | Cache Read | Cache Write |
+|--------|-----------|-------------|
+| Anthropic | 有 | 有（`cacheCreationInputTokens`） |
+| AWS Bedrock | 有 | 有 |
+| OpenAI | 有（`cachedTokens`） | 无 |
+| Google Gemini | 有（`cachedContentTokenCount`） | 无 |
+| DeepSeek / Mistral / Ollama | 无 | 无 |
+
+**常见误用**：对返回值不做 null 判断直接拆箱——不支持缓存（如本仓 DeepSeek 兼容端点）时两个缓存方法返回 `null` 而不是 0，`long t = usage.getCacheReadInputTokens()` 会抛 NPE；以及从多步 `ChatClient` 交换的响应里读 `getNativeUsage()`——工具循环累计后它就是 `null`，原生明细只能从单次 `ChatModel.call()` 读（累计语义与 `UsageCalculator` 见 [教程 23-SpringAI2-API基准/03-ChatClient与消息API基准 §3.3]）。
 
 ## 2. ChatOptions 族
 
@@ -170,6 +195,8 @@ Provider 实现：`OpenAiAudioSpeechOptions implements TextToSpeechOptions`（�
 | `Media.Format` | 静态 MIME 常量：`DOC_PDF/DOC_CSV/DOC_DOC/DOC_DOCX/DOC_XLS/DOC_XLSX/DOC_HTML/DOC_TXT/DOC_MD`、`VIDEO_MKV/VIDEO_MOV/VIDEO_MP4/VIDEO_WEBM/VIDEO_FLV/VIDEO_MPEG/VIDEO_MPG/VIDEO_WMV/VIDEO_THREE_GP`、`IMAGE_PNG/IMAGE_JPEG/IMAGE_GIF/IMAGE_WEBP` |
 
 **语义细节**（源码实证）：`Media(MimeType, URI)` 把 URI 存成字符串，`getDataAsByteArray()` 对 URI 数据会抛 `IllegalStateException("Media data is not a byte[]")`；未给 `name` 时自动生成 `media-{mimeSubtype}-{UUID}`。
+
+**版本边界（`data(...)` 重载面，javap 实证）**：2.0.0 恰好三个重载——`data(Object)` / `data(Resource)` / `data(URI)`，**`data(Object)` 是兜底形态，byte[]/String/URL 都从它走**。类型化重载 `data(byte[])` / `data(String)` / `data(URL)` 是 **⚠2.0.1+ 形态**（官方 upgrade-notes「Typed data() Overloads Replace data(Object)」；该版本同时把 `data(Object)` 删除——静态类型为 `Object` 的实参将编译不过，需先窄化到具体类型）。2.0.0 代码写 `data(Object)` 合法且必要，不要预写 2.0.1 的窄化重载。
 
 **常见误用**：类名是 `Media.Format`，不是 `MediaFormat`；`Media.Format` 里**没有音频 MIME 常量**，音频要自己 `MimeType.valueOf("audio/mpeg")`。
 
@@ -314,7 +341,8 @@ classDiagram
 |------|--------|
 | 模型接口 | `Model<TReq,TRes>.call()` + `StreamingModel.stream()`；各模态以 `XxxModel` 独立接口收口 |
 | ChatOptions | 通用 8 字段；Provider 专有字段必须用 Provider Builder |
-| Media | MIME + URI/Resource/byte[]；媒体常量在 `Media.Format` |
+| Usage | 六方法接口；缓存读/写是 default Long、供应商不报返回 `null`；多轮累计后 `getNativeUsage()` 为 null |
+| Media | MIME + URI/Resource/byte[]；媒体常量在 `Media.Format`；`data(...)` 2.0.0 仅 Object/Resource/URI 三重载 |
 | RAG | `VectorStore` + `SearchRequest` + `Document` + `Filter.Expression` 四件套 |
 | 评估 | `Evaluator.evaluate(EvaluationRequest)` → `EvaluationResponse`，无 `EvaluationResult` |
 

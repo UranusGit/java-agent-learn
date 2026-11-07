@@ -570,8 +570,8 @@ ApplicationRunner runOnce(ChatClient.Builder builder) {
 | Advisor | 功能 | 典型用法 |
 |---------|------|---------|
 | `MessageChatMemoryAdvisor` | 自动管理对话历史 | 多轮对话的记忆注入和存储 |
-| `ToolCallingAdvisor` | 工具调用循环驱动（链末端挂 ToolCallAdvisor） | 注册工具后自动插入 |
-| `ToolCallAdvisor` | 工具循环的执行体（extends ToolCallingAdvisor，javap 实证） | 框架自动装配，不手工挂 |
+| `ToolCallingAdvisor` | 工具调用循环的驱动与执行体（工具循环就跑在它体内，javap 实证） | 注册工具后框架自动插入（可用 `AdvisorParams.toolCallingAdvisorAutoRegister(false)` 关闭） |
+| `ToolCallAdvisor` | ~~工具循环的执行体~~ **2.0 弃用别名**（`@Deprecated(since="2.0.0", forRemoval=true)`，extends ToolCallingAdvisor——新代码一律写上一行的 `ToolCallingAdvisor`） | 勿手工挂；框架自动装配的是 `ToolCallingAdvisor` |
 | `ChatModelCallAdvisor` / `ChatModelStreamAdvisor` | **链末端真正调模型的两个 final 类**（同步/流式各一，javap 实证） | 框架自动装配在链尾——你写的所有 Advisor 都在它们之前 |
 | `StructuredOutputValidationAdvisor` | `validateSchema()` 的执行者：结构化输出 schema 校验（CallAdvisor+StreamAdvisor 两栖，javap 实证） | `.entity()` 链自动插入（见 06 篇 §5） |
 | `SimpleLoggerAdvisor` | 请求/响应日志 | 开发期排错挂上（00 篇已用） |

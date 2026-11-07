@@ -203,8 +203,11 @@ import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.api.*;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.support.UsageCalculator;   // ★ 本步新增：2.0.0 的官方 usage 累计工具（javap 实证）
 import org.springframework.core.Ordered;
 import reactor.core.publisher.Flux;
+
+import java.util.concurrent.atomic.AtomicReference;       // ★ 本步新增：流式多帧累计的线程安全容器
 
 /**
  * Token 计量 Advisor：记录每次 LLM 调用的 Token 消耗并归因到租户/用户/会话。
@@ -246,18 +249,24 @@ public class TokenMeteringAdvisor implements CallAdvisor, StreamAdvisor {
     public Flux<ChatClientResponse> adviseStream(ChatClientRequest request,
                                                StreamAdvisorChain chain) {
         long startTime = System.nanoTime();
-        var usageAccumulator = new UsageAccumulator();
+        // 流式响应按帧到达，每帧都可能带 Usage——2.0.0 没有 UsageAccumulator 类
+        // （那是 2.0.1+ 才有的），用官方 UsageCalculator + AtomicReference 自己累计：
+        // updateAndGet 保证多帧并发到达时累计不丢（SSE 帧回调可能在不同线程触发）
+        var cumulative = new AtomicReference<Usage>();
 
         return chain.nextStream(request)
                 .doOnNext(response -> {
                     var usage = response.chatResponse().getMetadata().getUsage();
                     if (usage != null && usage.getTotalTokens() > 0) {
-                        usageAccumulator.update(usage);
+                        // getCumulativeUsage(上一帧累计, 本帧完整响应)：官方 2.0.0 累计入口
+                        cumulative.updateAndGet(prev ->
+                                prev == null ? usage
+                                             : UsageCalculator.getCumulativeUsage(prev, response.chatResponse()));
                     }
                 })
                 .doOnComplete(() -> {
                     long duration = System.nanoTime() - startTime;
-                    var record = buildRecord(request, usageAccumulator.get(),
+                    var record = buildRecord(request, cumulative.get(),
                             duration);
                     meteringService.record(record);
                 });

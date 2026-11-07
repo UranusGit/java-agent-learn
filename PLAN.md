@@ -4,6 +4,37 @@
 > **★ timeline 禁用（2026-10-15 用户指令，全体系生效）**：用户阅读工具解析不了 Mermaid `timeline` 图——**全部替换**为 flowchart/表格/编号列表；CLAUDE.md Mermaid 硬闸门已同步修订（原"版本演进路线一律用 timeline"废止）。**全体系存量已于 2026-10-16 清零（F6 卡），审计脚本 T1 阻断项永久闸门**。
 > **初学者适配模式（样板 = 27 夹 16 篇，git 9a65786）**：叙述层五件套——① 定位块读者画像降门槛 + 全篇路线预告；② 每节"本节做什么"开头句 + 问题/场景开场替代概念砸脸；③ 术语首次出现给白话解释 + 军事题材类比（用户偏好题材）+ **类比失效边界**必须写；④ 每大节末 ❓ 一问自查（自问自答一行）；⑤ 验证步骤场景化（写清"你做什么→看到什么"）。**技术层零回退**：代码块/签名/规格表/curl/mermaid 结构（timeline 除外）/★标注/锚点全部不动。
 
+# ✅ Spring AI 2.0 全量纠偏批次（2026-11-08 用户指令：「调研 springai 2.0.X 的文档及其提供的样例、结合本地源码，纠正全部的涉及到所有的 springai2.0 的所有的使用样例的文档，所有涉及到的全部重构——符合官方提供的样例的使用，并且符合企业级架构的版本，完成所有相关文档之前不要停止」；全批次当日收官 ✅）
+
+> **目标**：全库 526 篇涉及 Spring AI API 的文档做 API 纠偏 + 官方形态对齐。**裁决优先级**：本地 2.0.0 jar javap/sources（铁律 0）> 官方 2.0.x 分支文档（124 页已抓 /tmp/spring-ai-official-docs）> 官方样例仓库 main 分支（2.1-SNAPSHOT，/tmp/spring-ai-examples——只参考形态，API 以 2.0.0 为准）。**版本边界**：Tool Call Limits（40/tool/150 总量）、spring.ai.tools.resolution.fallback.enabled、@McpTool 异常语义对齐 @Tool 均为 **2.0.1+**，本地锁 2.0.0 不得写成可用。
+> **ground truth（阶段一 ✅）**：① `scripts/api-baseline-spring-ai-2.0.0.md` 全量重建（§0.1 三十项禁用表 + §0.2 七项禁误改排除表 + 全模块签名 + 配置键总表 + JDBC 官方模块当日拉 jar 实证追加）② 官方 2.0.x 文档源 124 页（/tmp/spring-ai-official-docs）③ 形态手册 `scripts/official-patterns-spring-ai-2.0.md`（官方文档+样例提炼，distiller 代理产出中）。
+> **关键官方形态结论（已实证）**：2.0.0 破坏性变更总账 = ChatModel 内部工具循环删除（ToolCallingManager/ToolCallingAdvisor 接管）+ PromptChatMemoryAdvisor 删除 + conversationId 必传（调用时 ChatMemory.CONVERSATION_ID）+ FunctionCallback 体系删除 + Options 不可变（mutate()）+ ChatClient.options() 收 Builder + 配置键扁平化 + MCP SDK 2.0（inputSchema() Map、validateToolInputs 默认开、注解包 org.springframework.ai.mcp.annotation.*）+ 观测 span execute_tool。**Memory×ToolLoop 语义**：memory advisor 默认 order +200 在 ToolCallingAdvisor(+300) 外层；Inside the Loop 需 order>+300 且禁内部会话历史（自动注册时框架探测 MemoryAdvisor 自动禁）；支持工具消息的内置仓储仅 InMemory/Redis/Neo4j（**JDBC 不支持，保存时静默过滤**）。**JdbcChatMemoryRepository 官方模块已实证**（builder 四方法/方言族八库/配置键 spring.ai.chat.memory.repository.jdbc.*）。
+
+## 阶段二：符号级整改（5 批次 47 文件 / 130 命中，清单 /tmp/audit-work/symbol-violations.json）
+
+| 批次 | 范围 | 状态 |
+|---|---|---|
+| 批次 1（fix-t05） | 教程 05 夹 8 文件（01/02/03/05/07/08/10/00） | ✅ 4 文件 6 处改（ChatClientBuilderCustomizer 收口/getDefaultOptions 弃用标注/ToolCallAdvisor 弃用别名/配置键扁平化×2）+1 处预存结构修复 +22 处合法保留 +3 项清单外实证裁决；自检 0 发现 |
+| 批次 2（fix-t11-15） | 教程 11+15 夹 8 文件 | ✅ 3 文件改动（14 篇配置键扁平化 3 处/06 篇 Redis 2.0.1 版本边界/15 篇 dockerignore 围栏标注）+15 处合法保留；自检 0 发现（脚本白名单补 dockerfile/promql） |
+| 批次 3（fix-t-base） | 教程 00/01/17/18/20 夹 7 文件 | 🔄 跑中 |
+| 批次 4（fix-projects） | 项目篇 16 文件 | ✅ 1 处真违规已修（00/07 defaultToolCallbacks 表述收紧）+25 处合法保留；★系统性发现：MCP SDK 本体三构件 group=io.modelcontextprotocol.sdk 合法（仅 mcp-spring-webflux/webmvc 归 org.springframework.ai），基准 §0.1 #31 已补；自检 9 夹 0 发现 |
+| 批次 5（fix-t23-24） | 教程 23 夹基准复核 + 24 夹甄别 9 文件 | 🔄 跑中 |
+
+## 阶段三：形态级审计（手册 Top15 差异模式全库扫描——已收敛 ✅）
+
+> 形态手册落地后按其 Top15 差异逐模式全库 grep 扫描：① 流式 entity（stream 无 entity）0 违规；② `ToolCallingAdvisor.DEFAULT_ORDER` 4 处引用均合法（javap 实证常量存在）；③ `spring.ai.mcp.server.protocol` 键合法（2.0.0 metadata 实证默认 streamable）；④ MCP provider 显式 `.defaultTools(provider)` 挂载形态正确；⑤ QAA `FILTER_EXPRESSION` advisor 参数形态正确；⑥ 3 处 `defaultToolCallbacks` 规格表均为合法弃用标注；⑦ **真违规已修 4 处**：11 夹 08 篇 `UsageAccumulator`（2.0.0 无此类 → 官方 `UsageCalculator.getCumulativeUsage` + AtomicReference 累计）、22 夹 02 篇 `data(byte[])` ×2（2.0.0 仅 Object/Resource/URI 三重载，标 2.0.1+ 边界）、01 夹 02 篇 + 22 夹 00 篇补 `ChatMemory.CONVERSATION_ID` 调用传参教学（缺省抛 IllegalArgumentException）；⑧ `BaseAdvisor.HIGHEST_PRECEDENCE` 常量 2.0.0 不存在（手册实证）——全库 0 引用，无需整改。自检：11 夹/22 夹/01 夹 0 发现。
+
+## 阶段四：官方新能力补齐（✅ 两个补强代理收官，净增 700+ 行，零新建文件）
+
+| 批次 | 范围 | 状态 |
+|---|---|---|
+| 补强 A（enhance-t05） | 05 夹 07 篇（§2.5 Tool Search ⚠2.0.1+ 全键表/§3.6 递归语义+钩子五对+审计子类全码/§6.5 参数增强样例——按官方真实语义改写：模型自愿多填增强参数→应用捕获→剥掉后传原工具，非 tenantId 注入方向）+ 05 篇（§2.7.6 Inside the Loop + §4.5 JDBC 官方对照含运行期新坑 jdbcTemplate 必须带 DataSource）+ 23/00 锚点 | ✅ +435 行，javap/编译/运行期三重实证，双自检 0 发现 |
+| 补强 B（enhance-hitl-23） | 11 夹 09 篇（§4.4 HITL 第三落点+三落点对照表+时序图）+ 23/03（mutate/§1.3 多 ChatClient ChatClientBuilderConfigurer 正解/§3.3 Usage 累计语义/§7.1 JSON 门面 JsonHelper）+ 23/04（§1.3 Usage 缓存计量六方法表+供应商支持面/Media 版本边界） | ✅ +295 行，示例对本地 2.0.0 jar 编译通过，双自检 0 发现 |
+
+## 阶段五：终验与同步（✅ 收官）
+
+> 终验：全库 §0.1 全 pattern + 手册 Top15 模式复扫 = 91 处命中**全部为合法教学句**（弃用标注/禁用警示/历史演进/错误现场教学），零真违规残留；21 个涉及夹（教程 11 + 项目 10，419 文件）结构自检全 0 发现；补强新图 mermaid parse 全过（抓到并修复 participant ID 撞保留字 1 处）。**CLAUDE.md 同步 3 处**：ChatMemory 条目（JDBC 官方模块已实证口径+CONVERSATION_ID 必传+工具消息红线）/ HITL 三落点+2.0.1+ 版本边界总条 / 官方文档裁决顺序+MCP group 边界。**ground truth 双文档封版**：`scripts/api-baseline-spring-ai-2.0.0.md`（706 行，31 项禁用+7 项禁误改+全模块签名+配置键总表）+ `scripts/official-patterns-spring-ai-2.0.md`（1376 行官方形态手册，官方文档+样例提炼，含官方样例工程形态 12 条）。
+
 # ✅ 两框架新项目立项批次（2026-10-31 用户指令：「补充 AgentScopeJava 和 LangChain4j 的项目，个数多来几个，达到两框架非常熟悉的地步，重点是向架构师前进」；全批次收官 ✅——用户追加指令"一行代码一个文档都不能少，完成所有文档"后 32-37 各补齐 02-09 全套，六项目 60 篇全绿）
 
 > **蓝图**：`docs/项目/` 扩容 6 个新项目（32-37），每项目 10 篇（00 地基 / 01-07 七个迭代 v1-v7 / 08 复盘 / 09 ADR），合计 60 篇。**主题设计 = 两框架核心能力的企业级项目化**：32 电商运营多Agent平台（AgentScope·多智能体编排+管控分离）/ 33 研发知识管家（AgentScope·状态持久化+记忆压缩+工作区）/ 34 Agent治理与运行时中台（AgentScope·中间件五阶段+钩子+权限HITL）/ 35 合同智能审阅（LangChain4j·声明式AiService+结构化输出+多模型交叉）/ 36 跨境电商内容中台（LangChain4j·多租户+ChatMemory持久化+RAG管线）/ 37 企业模型网关（LangChain4j·供应商矩阵+路由降级+可观测）。**技术基线（铁律 0）**：AgentScope 线 = `io.agentscope:agentscope-harness:2.0.3` + `agentscope-extensions-model-openai:2.0.3`，模型三要素显式 builder + 自定义配置键（starter 不在本地仓库不可用）；LangChain4j 线 = `langchain4j-bom:1.22.0`（双轨锁版），35/36 用 boot4 starter（1.22.0-beta32，属性键 jar 实证），37 用低层 ChatModel 手动装配（网关形态）。学习态纪律全数沿用（包根 demo.demoXX、8081、单 profile、/demoXX/**、步骤流+curl、 Jackson 3.x）。**提交纪律（2026-10-31 用户指令）：不频繁提交——按项目节点提交，不逐篇 commit。**项目间互不依赖（硬规则 7），既有 32 项目"已饱和"裁定由本批次用户指令解除（CLAUDE.md 同步）。

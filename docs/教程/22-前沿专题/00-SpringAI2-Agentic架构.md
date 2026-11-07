@@ -89,6 +89,13 @@ var agent = ChatClient.builder(chatModel)                    // 已实证
         auditAdvisor)                                        // 自研 CallAdvisor：治理审计
     .build();
 
+// 带记忆的调用：CONVERSATION_ID 每次必传（2.0.0 无构造期默认会话号，漏传抛 IllegalArgumentException）
+var answer = agent.prompt()
+    .user(question)
+    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
+    .call()
+    .content();
+
 // 手写循环里你要自己写的"轮次预算/死循环防护"，ChatClient 声明式循环
 // 内部已含工具调用往返；超额防护仍需自研（框架不管预算——第 4 项清单）
 ```

@@ -1,6 +1,6 @@
 # ChatMemory 持久化与工业级记忆存储
 
-> **定位**：讲透 Spring AI 2.0 会话记忆的**持久化落库与治理**全量工程样例。核心事实先行：本地锁定的 2.0.0 中，官方仅提供 `InMemoryChatMemoryRepository` 一个自动装配实现（javap 实证 spring-ai-model-2.0.0.jar 中 chat.memory 包只有四个类型），官网文档里的 Jdbc/Redis/Cassandra 等仓库模块——官方 2.0.0 BOM 实际已收录这些模块（`spring-ai-model-chat-memory-repository-{jdbc,redis,mongodb,neo4j,cassandra}` + 对应 autoconfigure/starter，BOM pom 逐条实证），但本地未下载这些 jar、类签名未按铁律 0 实证，本篇**不依赖未实证 API**，主线保持自研 `ChatMemoryRepository` 落库（采用官方模块前先 `mvn dependency:get` 拉包 javap 核对再替换）：PG 全量真相表设计、Message→Map 序列化与按 MessageType builder 重建的 round-trip 范式（体系铁律：`Message` 直接 JSON 序列化读回必炸）、Redis 热窗口两级方案（写穿透 + 降级读）、窗口压缩/TTL 归档/多租户隔离、以及会话审计、GDPR 删除权、记忆成本计量三个企业级治理样例。读完这一篇，你能把 demo 级的内存记忆升级为可审计、可合规、可恢复的工业级记忆存储。§2.7 另补齐「记忆 Advisor 三形态」——Message 回灌 / VectorStore 语义召回 / Prompt 渲染的机制、八维判据与混用陷阱，回答"同一份记忆该以什么形态进 prompt"。
+> **定位**：讲透 Spring AI 2.0 会话记忆的**持久化落库与治理**全量工程样例。核心事实先行：本地锁定的 2.0.0 中，spring-ai-model 核心包仅内置 `InMemoryChatMemoryRepository` 一个仓库实现（javap 实证 spring-ai-model-2.0.0.jar 中 chat.memory 包只有四个类型）；官方仓库模块（`spring-ai-model-chat-memory-repository-{jdbc,redis,mongodb,neo4j,cassandra}` + 对应 autoconfigure/starter，BOM pom 逐条实证收录）——其中 **JDBC 模块已于 2026-11-08 拉 jar javap + sources 实证，官方生产态形态对照见 §4.5**；Redis/Cassandra/Mongo/Neo4j 等仍 jar 未下载、类签名未按铁律 0 实证（采用前先 `mvn dependency:get` 拉包 javap 核对再替换）。主线仍保持自研 `ChatMemoryRepository` 落库——自研线 = 学习态零依赖 + 多租户/归档列扩展，这两样与工具消息留痕正是官方 JDBC 模块不提供的三件事（§4.5 对照表）：PG 全量真相表设计、Message→Map 序列化与按 MessageType builder 重建的 round-trip 范式（体系铁律：`Message` 直接 JSON 序列化读回必炸）、Redis 热窗口两级方案（写穿透 + 降级读）、窗口压缩/TTL 归档/多租户隔离、以及会话审计、GDPR 删除权、记忆成本计量三个企业级治理样例。读完这一篇，你能把 demo 级的内存记忆升级为可审计、可合规、可恢复的工业级记忆存储。§2.7 另补齐「记忆 Advisor 三形态」——Message 回灌 / VectorStore 语义召回 / Prompt 渲染的机制、八维判据与混用陷阱，回答"同一份记忆该以什么形态进 prompt"；§2.7.6 再补「记忆进工具循环」——循环外（默认）/循环内的读写时机与仓储兼容红线。
 >
 > **怎么读这篇**：全篇沿一条动手主线走——四个 demo 层层加深（默认内存记忆聊两轮、重启失忆 → 自研 PG 仓储让记忆活过重启 → Redis 热窗口两级加速 → 治理三件套收官），每个 demo 先动手做、看到现象，再把现象背后的机制讲透；§2.7（Advisor 三形态）与 §7（压缩/归档/多租户）是主线上的深化知识。Demo 1 建起的工程一直用到篇末——一个工程跑完全篇。没有 DeepSeek/PG/Redis 环境跟跑也没关系：每个 demo 都给了预期现象，读现象、学知识同样成立。
 >
@@ -34,7 +34,7 @@
 
 | Demo | 在哪节 | 做什么 | 你会看到什么 | 带出的知识 |
 |------|--------|--------|-------------|-----------|
-| **Demo 1（§2）** | §2.1–§2.7 | 空目录建工程，跟默认记忆聊两轮，重启进程再追问同一句 | 第二轮答得出"上海"；重启后同一会话失忆、记忆窗口清空 | 记忆接口全量签名、自动装配缝、窗口默认 20、Advisor 三形态 |
+| **Demo 1（§2）** | §2.1–§2.7 | 空目录建工程，跟默认记忆聊两轮，重启进程再追问同一句 | 第二轮答得出"上海"；重启后同一会话失忆、记忆窗口清空 | 记忆接口全量签名、自动装配缝、窗口默认 20、Advisor 三形态、记忆×工具循环（§2.7.6） |
 | **Demo 2（§3–§5）** | §3–§5.1 | 先过序列化铁律，再自研 PG 仓储替换内存实现 | 重启之后回答仍是"上海"，/memory 照样吐出完整窗口 | 序列化铁律、round-trip、全量快照、换存储不换调用方 |
 | **Demo 3（§6）** | §6.1–§6.4 | 加 Redis 热窗口，读路径不再每轮打 PG | redis-cli 里亲眼看窗口 JSON；删掉热层仍答对（miss 回源） | 写穿透、TTL 回源语义、阻塞接口与 WebFlux 边界 |
 | **Demo 4（§8）** | §8.1–§8.3 | 治理三件套：审计查询、GDPR 删除权、成本计量 | 管理端点拉出会话流水；删除后查无此人；SQL 聚合出租户记忆占用 | 真相表即审计源、先热层后真相层的删除顺序、成本台账 |
@@ -348,7 +348,7 @@ chatMemory(repo)        -> MessageWindowChatMemory.builder()
 
 ### 2.7 记忆 Advisor 三形态：消息回灌、语义召回、Prompt 渲染
 
-记忆 Advisor 是"记忆以什么形态进 prompt"的形态选择器——Demo 1 里你在 controller 挂的 `MessageChatMemoryAdvisor` 只是三形态之一。动手主线到这里已经够用，这一节把三形态的机制、八维判据与混用陷阱一次讲全（Demo 2/3 的装配与 §9 的排查都会回头用它）。
+记忆 Advisor 是"记忆以什么形态进 prompt"的形态选择器——Demo 1 里你在 controller 挂的 `MessageChatMemoryAdvisor` 只是三形态之一。动手主线到这里已经够用，这一节把三形态的机制、八维判据与混用陷阱一次讲全（Demo 2/3 的装配与 §9 的排查都会回头用它）；§2.7.6 再讲它们与工具循环的位置关系——记忆 Advisor 挂在循环外还是循环内，决定记忆库里存的是干净的问答对还是完整的工具轨迹。
 
 > **实证前置（2.0.0）**：本地全部 Spring AI 2.0.0 jar 全量检索，内置的"记忆注入型" Advisor 只有两个——`MessageChatMemoryAdvisor`（`spring-ai-client-chat`）与 `VectorStoreChatMemoryAdvisor`（`spring-ai-vector-store-advisor`）。旧版教程里的 `PromptChatMemoryAdvisor` 在本地 2.0.0 已无此类（全仓 jar 零命中），所以第三种形态按**自研 Advisor** 讲，不写任何未实证签名。三者共享同一契约：`BaseChatMemoryAdvisor`（`before`/`after` + 默认 `getConversationId(Map)` 从 `ChatMemory.CONVERSATION_ID` 取值）。
 
@@ -467,6 +467,69 @@ ChatClient longTermClient = builder.defaultAdvisors(
 ```
 
 一句话判据：**同一条 Client 链上只放一种记忆注入 Advisor**；需要两种记忆，就做成两个 Client，或自研一个"先判别再二选一"的编排 Advisor。Advisor 洋葱模型/Order 设计/自定义范式见 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §3/§5]；三类记忆组件的全量签名见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]；长会话的语义记忆与演化策略见 [教程 15-架构师进阶/13-高级记忆架构]。
+
+#### 2.7.6 Inside the Loop：记忆进工具循环
+
+§2.7.1–§2.7.5 讲的都是「记忆以什么形态进 prompt」；这一小节换一个维度：**记忆 Advisor 相对工具循环的位置**——它决定记忆库里存的是「干净的问答对」还是「完整的工具轨迹」。位置由 order 一根旋钮决定（默认值 javap 实证）：
+
+| 位置 | order | 记忆库里存什么 | 行为（官方口径 + 2.0.0 源码语义） |
+|------|------|------|------|
+| 循环外（默认） | `Ordered.HIGHEST_PRECEDENCE + 200`（`Advisor.DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER`，小于工具循环的 +300） | 最终 user 一条 + 最终 assistant 一条 | 循环开始前读一次历史；**工具调用请求与工具响应从不经过记忆 Advisor**——与 1.x「模型内部循环」心智一致 |
+| 循环内 | 大于 `ToolCallingAdvisor.DEFAULT_ORDER`，如 `Ordered.HIGHEST_PRECEDENCE + 400` | 每轮的 user、带工具调用的 assistant、工具响应全部入库 | 每轮 `before` 读历史注入、`after` 写响应——下一轮模型看得到「已试过什么、返回什么」 |
+
+进循环只改一行。⚠ 版本边界：官方文档写的 `BaseAdvisor.HIGHEST_PRECEDENCE + 400` 中该常量是 **2.0.1+ 形态**（2.0.0 jar javap 无此常量，只有 `DEFAULT_SCHEDULER`）——2.0.0 一律写 `Ordered.HIGHEST_PRECEDENCE`，语义相同：
+
+```java
+// Spring AI 2.0.0 — 记忆 Advisor 移进工具循环：order 大于 +300 即可
+var chatMemoryAdvisor = MessageChatMemoryAdvisor.builder(chatMemory)
+        .order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 400)   // 循环内（ToolCallingAdvisor 默认 +300 之后）
+        .build();
+```
+
+进循环后有一处**必须联动的开关**：循环自身的历史管理（`conversationHistoryEnabled`，默认 true）与记忆 Advisor 的每轮读写会**双轨重复**——同一段工具对话在上下文里出现两遍、Token 翻倍（症状与机理见 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §3.4]）。这件事 2.0.0 框架已经自动化（DefaultChatClient 源码实证）：**自动注册的 ToolCallingAdvisor 装配时探测链内是否有 order 更大的 `MemoryAdvisor`（标记接口，2.0.0 javap 实证存在），有则自动把内部会话历史关掉**——什么都不用配。只有**手工 new ToolCallingAdvisor** 时要自己调 `.disableInternalConversationHistory()`（javap 实证 2.0.0 存在，是 `conversationHistoryEnabled(false)` 的快捷方式）：
+
+```java
+// Spring AI 2.0.0 — 手工构建 ToolCallingAdvisor 时必须自己关循环内历史，否则与循环内记忆双轨重复
+var toolCallingAdvisor = org.springframework.ai.chat.client.advisor.ToolCallingAdvisor.builder()
+        .toolCallingManager(toolCallingManager)
+        .disableInternalConversationHistory()   // 记忆 Advisor 在循环内接管每轮历史
+        .build();
+```
+
+一次两轮工具调用的读写时机（循环内形态；循环外形态的差异写在图后）：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+sequenceDiagram
+    participant M as MemoryAdvisor（循环内 +400）
+    participant T as ToolCallingAdvisor（+300）
+    participant CM as ChatModel
+    participant S as ChatMemory 仓储
+
+    Note over M,S: 轮 1
+    T->>M: copy 子链重入（before）
+    M->>S: get(会话号) 读历史
+    M->>S: 写本轮 user 消息（模型调用前就写）
+    M->>T: 注入记忆后的请求
+    T->>CM: call(Prompt)
+    CM-->>T: ChatResponse(tool_calls)
+    T->>M: after（本轮响应）
+    M->>S: 写 assistant（含 toolCalls）
+    Note over M,S: 轮 2——模型带着完整工具轨迹推理
+    T->>M: copy 子链重入（before）
+    M->>S: get() 读回（已含工具消息）
+    M->>S: 写最后一条 ToolResponse（工具结果入库）
+    T->>CM: call(Prompt)
+    CM-->>T: ChatResponse(最终文本)
+    T->>M: after
+    M->>S: 写最终 assistant
+```
+
+读法：**循环外**（默认 order）这张图退化为——循环开始前一次 `get`、循环结束后写最终 user/assistant 两条，中间的仓储完全不参与（工具消息全被跳过）；**循环内**每一轮 before/after 都读写仓储，工具轨迹逐轮入库、逐轮可见。
+
+最后一道红线在**仓储侧**：循环内形态往记忆里写 `ToolResponseMessage` 与带 toolCalls 的 `AssistantMessage`，仓储必须能承载它们——2.0 官方内置支持全量消息集（含工具消息）的只有 InMemory / Redis / Neo4j（Redis/Neo4j 模块 jar 本地未实证，引入前先拉包 javap）；**JDBC 仓储（§4.5）对这两类消息静默过滤**——「循环内记忆 + 官方 JDBC」是会无声丢工具消息的组合，要用先读 §4.5 的红线与对照表。
+
+适用：多轮工具任务需要模型看到「已试过什么、结果是什么」（排障、比价、跨工具组装答案）；仓储能承载工具消息。不适用：单工具单轮的简单问答（工具消息入库纯烧 Token）；仓储不承载工具消息时（静默丢失比不存更糟——读回的历史缺了工具轨迹，模型误以为没调过）。
 
 
 ## 3. 铁律案例：为什么 Message 直接 JSON 序列化必炸
@@ -792,7 +855,8 @@ public class MessageRoundTripCheck {
 
 ```java
 // Spring AI 2.0.0 — 实现 org.springframework.ai.chat.memory.ChatMemoryRepository
-// 自研·概念代码：Spring AI 2.0.0 无官方 JDBC 仓库，此为自研实现
+// 自研·学习态实现：官方有 JDBC 仓库模块（2026-11-08 拉 jar 实证，生产态形态对照见 §4.5）；
+// 本节自研 = 学习态零依赖 + 多租户/归档列扩展（官方模块无租户列、不支持工具消息——教学价值在此）
 package com.example.agent.memory;
 
 import java.util.List;
@@ -886,6 +950,89 @@ public class PgChatMemoryRepository implements ChatMemoryRepository {
 `codec.writeJson(...)`/`codec.readMap(...)` 是 §4.2 `MessageMapCodec` 上的公开编解码方法（ObjectMapper 不外漏）。**为什么 `saveAll` 是先删后插的全量快照**：`MessageWindowChatMemory` 每轮把窗口内全部消息交回 `saveAll`（这是契约语义），窗口外消息已不在入参里；若改为增量 append，窗口淘汰后库里永远多出已被裁剪的消息，`findByConversationId` 读回就会与门面视图不一致。全量快照的代价是写放大，但换来"读回=窗口视图"的强一致——对审计场景这是必须的。写入性能优化（增量 diff）留到 §7.1 压缩治理一起讲。
 
 `tenant_id`/`user_id` 从 **消息 metadata** 取——`tenantId`/`userId` 这两个键的消息级 metadata 体系正主在 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §4.4]，业务侧组装消息时保证带上，这就是 message metadata 体系在落库场景的落地价值；demo 链路的消息没带 metadata 时，`resolveTenant`/`resolveUser` 兜底为 `unknown`（§8 的审计验证会亲眼看到这一点）。
+
+### 4.5 官方 JdbcChatMemoryRepository：生产态形态对照
+
+§4.4 的自研线有两条存在理由：学习态零依赖（不引官方模块、不建表也能读懂机制），以及官方模块至今不提供的扩展列（`tenant_id`/`user_id`/`archived`）。但**生产态不必从自研起家**——官方 `spring-ai-model-chat-memory-repository-jdbc` 模块在 2.0.0 真实可用（2026-11-08 拉 jar，javap + sources 全量实证；签名基准见 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §2.2]）。本节给官方形态全貌，并说清它与自研线的取舍。
+
+**① 依赖**（需在 pom.xml 添加，版本由 BOM 管；本仓 demo 的 pom 不实际改）：
+
+```xml
+<!-- 官方 JDBC 记忆仓库 starter：自动装配 JdbcChatMemoryRepository + 启动建表初始化器 -->
+<dependency>
+    <groupId>org.springframework.ai</groupId>
+    <artifactId>spring-ai-starter-model-chat-memory-repository-jdbc</artifactId>
+</dependency>
+```
+
+**② 自动装配行为**（autoconfigure sources 实证）：`JdbcChatMemoryRepositoryAutoConfiguration` 声明 `@AutoConfiguration(before = ChatMemoryAutoConfiguration.class)`——先于基础记忆装配运行，产出两个 Bean：`JdbcChatMemoryRepository`（`@ConditionalOnMissingBean`，方言经 `JdbcChatMemoryRepositoryDialect.from(dataSource)` 按数据源自动探测）+ `JdbcChatMemoryRepositorySchemaInitializer`（按 `initialize-schema` 键决定何时建表）。基础 `ChatMemoryAutoConfiguration` 的 `@ConditionalOnMissingBean(ChatMemoryRepository)` 随之让位——**引入 starter、配上数据源，§2.5 揭示的装配链原样生效，一行 Java 不用写**。
+
+**③ 手工装配形态**（官方文档原样；Builder 四方法 javap 实证）：
+
+```java
+// Spring AI 2.0.0（官方模块 spring-ai-model-chat-memory-repository-jdbc）
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.ChatMemoryRepository;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryRepository;
+import org.springframework.ai.chat.memory.repository.jdbc.PostgresChatMemoryRepositoryDialect;
+
+ChatMemoryRepository chatMemoryRepository = JdbcChatMemoryRepository.builder()
+        .jdbcTemplate(jdbcTemplate)                          // 执行 SQL 的通道
+        .dialect(new PostgresChatMemoryRepositoryDialect())  // 方言；不传则经 from(dataSource) 自动探测
+        .build();
+
+ChatMemory chatMemory = MessageWindowChatMemory.builder()
+        .chatMemoryRepository(chatMemoryRepository)
+        .maxMessages(10)
+        .build();
+```
+
+| Builder 方法 | 参数类型 | 说明 |
+|------|------|------|
+| `jdbcTemplate(JdbcTemplate)` | JdbcTemplate | 执行 SQL 的通道——**必须携带 DataSource**（`build()` 会从中解析，解析不到抛 `IllegalArgumentException: DataSource must be set (either via dataSource() or jdbcTemplate())`，运行期实证） |
+| `dialect(JdbcChatMemoryRepositoryDialect)` | 方言接口 | 显式指定方言；不设则按 DataSource 自动探测 |
+| `dataSource(DataSource)` | DataSource | 供方言探测与建表初始化 |
+| `transactionManager(PlatformTransactionManager)` | PlatformTransactionManager | 事务管理（saveAll 写入的原子性） |
+
+**④ 方言族**：开箱支持 **8 个数据库**——模型构件自带 8 份建表脚本（`schema-{postgresql,mysql,mariadb,h2,sqlite,oracle,sqlserver,hsqldb}.sql`，jar 类清单实证），方言类只有 **7 个**：MariaDB 无独立方言，`from(DataSource)` 按数据库产品名把 `"MySQL"` 与 `"MariaDB"` 都映射到 Mysql 方言（switch 源码逐字实证）；产品名探测失败或未知库 → **兜底 Postgres 方言**。自定义 = implements `JdbcChatMemoryRepositoryDialect`（四个 default SQL 方法：`getSelectMessagesSql` / `getInsertMessageSql` / `getSelectConversationIdsSql` / `getDeleteMessagesSql`），传给 Builder 的 `dialect(...)`。
+
+**⑤ 配置键**（configuration-metadata 实证，前缀 `spring.ai.chat.memory.repository.jdbc`）：
+
+| 键 | 类型 / 默认值 | 作用 |
+|------|------|------|
+| `initialize-schema` | DatabaseInitializationMode / `embedded` | 建表时机：embedded（仅内嵌库，默认）/ always / never（配 Flyway/Liquibase 时用 never） |
+| `schema` | String / `classpath:org/springframework/ai/chat/memory/repository/jdbc/schema-@@platform@@.sql` | 建表脚本位置，支持平台占位符 |
+| `platform` | String / 自动探测 | 覆盖脚本名里的 `@@platform@@` 占位符 |
+| `continue-on-error` | Boolean / — | 建表失败是否继续启动 |
+
+自动建的表 = `SPRING_AI_CHAT_MEMORY`，五列：`conversation_id` / `content` / `type`（CHECK 限 USER/ASSISTANT/SYSTEM/TOOL）/ `timestamp` / `sequence_id`——`sequence_id` 是 **2.0.0 新增**的会话内排序列，读回按它升序（schema-postgresql.sql 实证，另有 `(conversation_id, timestamp)` 与 `(conversation_id, sequence_id)` 双索引）。它正是 §4.1 自研表 `seq_no` 的官方对应物。
+
+**⑥ CONVERSATION_TS：消息创建时间戳**。常量值 = `"JdbcChatMemoryRepository_message_timestamp"`（源码：`getSimpleName() + "_message_timestamp"`）；写入时从消息 metadata 读该键的 `Instant` 作 timestamp 列，**读不到才取 `Instant.now()`**——重存（窗口快照每轮反复 `saveAll`）保留原创建时间，不会把老消息的时间戳刷成新时间；读回时 timestamp 列写回 metadata 同名键，UI 展示消息时间从这里取。
+
+**⑦ 红线（官方 WARNING 同口径）：JdbcChatMemoryRepository 不支持工具调用消息**。`saveAll` 源码显式过滤：
+
+```java
+// spring-ai-model-chat-memory-repository-jdbc-2.0.0 sources（saveAll 内，框架源码节选）
+.filter(m -> !(m instanceof ToolResponseMessage)
+        && !(m instanceof AssistantMessage am && am.hasToolCalls()))   // 带工具调用的 assistant 与工具响应被丢弃
+```
+
+过滤只打一行 WARN 日志（"Some messages were filtered out"），不抛异常——**工具循环的轨迹进 JDBC 仓库会无声消失**。这与 §2.7.6 的循环内外语义直接相关：官方 2.0 内置支持全量消息集（含工具消息）的仓储只有 InMemory / Redis / Neo4j（Redis/Neo4j 模块 jar 本地未实证）。工具轮要完整留痕：自研（§4.4，TOOL 类型按正文保底）或官方 Redis/Neo4j 模块。
+
+**⑧ 自研线 vs 官方模块对照**：
+
+| 维度 | 自研线（§4.4） | 官方 JdbcChatMemoryRepository |
+|------|------|------|
+| 多租户列（tenant_id/user_id） | 有（行级冗余，§4.1 预埋） | 无（只有 conversation_id 维度） |
+| 归档过滤（archived） | 有（逻辑出窗，§7.2） | 无（delete 即物理删） |
+| 工具消息留痕 | 保留正文（§4.2 codec 保底） | **静默过滤**（⑦ 红线） |
+| 编解码控制 | 自己的 Map 契约（升级解耦，§3.3） | 框架内置（升级随官方走） |
+| 排序保证 | `(conversation_id, seq_no)` 唯一约束 | `sequence_id` 列 + 双索引 |
+| 依赖成本 | 零新构件（Boot JDBC 即可） | 一个 starter + 数据源 |
+| 适用 | 学习机制 / 深度定制治理 | 常规生产持久化、快速起步 |
+
+一句话选型：**要官方没有的治理列或工具消息留痕 → 自研；要最快落地、跟随官方演进升级 → starter**。两者共用 §2.5 的装配缝，切换只是换一个 `ChatMemoryRepository` Bean，调用方零改动。
 
 
 ## 5. Demo 2 收官：装配链与端到端验证——重启不丢历史
@@ -1742,7 +1889,7 @@ docker exec -i memory-pg psql -U postgres < report.sql
 - 单实例纯 demo/原型：`InMemoryChatMemoryRepository` 足够，别为 demo 引入两级存储的复杂度；
 - 学习记忆机制本体（Advisor 如何注入历史、CONVERSATION_ID 如何传递）——[教程 05-SpringAI核心机制/04-Agent状态管理]；
 - 长期记忆/语义检索/记忆演化等"更聪明的记忆"——[教程 15-架构师进阶/13-高级记忆架构]，本篇的滚动摘要只是其工程入口；
-- 想改用官方 Jdbc/Redis 仓库的团队——模块在 2.0.0 BOM 已收录（见定位段），但引入前必须 javap 核对类签名（本地未实证）；本篇自研范式仍适用于理解其内部机制与定制治理（多租户字段、压缩归档官方实现不含）。
+- 想改用官方仓库模块的团队——JDBC 模块已实证可用（§4.5 有完整生产态形态），Redis/Neo4j 等 jar 未实证仍需先拉包 javap；本篇自研范式仍适用于需要多租户列、归档过滤与工具消息留痕的场景——这三样官方 JDBC 模块都不含（§4.5 对照表）。
 
 
 ## 11. 总结
@@ -1766,3 +1913,4 @@ docker exec -i memory-pg psql -U postgres < report.sql
 4. `saveAll` 为什么必须是"全量快照（或等价 diff）"而不能增量 append？（§2.6/§9——窗口淘汰后入参里已没有出窗消息，append 会残留、读回≠窗口视图）
 5. GDPR 删除为什么先清热层再删真相层？Redis 的 TTL 过期为什么不算删除？（§8.2——反序会出"热层残影回写"脏读窗口；TTL 过期只是回源信号，数据还在真相层）
 6. 三种记忆 Advisor 形态分别把记忆注入哪里？为什么"同一条 Client 链上只放一种记忆注入 Advisor"？（§2.7——Message 消息列表 / VectorStore system prompt / Prompt 渲染 system 文本；双挂会双重注入，Message 的去重看不见 system 文本）
+7. 默认 order 下记忆 Advisor 相对工具循环在什么位置、记忆库里最终存了什么？把记忆 Advisor 移进循环要改什么、框架自动做什么、手工 new ToolCallingAdvisor 时必须补哪个调用？为什么"循环内记忆 + 官方 JDBC 仓储"是危险组合？（§2.7.6——外层 HIGHEST_PRECEDENCE+200，只存最终 user/assistant 两条；order 改为大于 +300（如 +400，2.0.0 写 `Ordered.HIGHEST_PRECEDENCE`，`BaseAdvisor.HIGHEST_PRECEDENCE` 是 2.0.1+ 常量）；自动探测链内 MemoryAdvisor 并关循环内部历史；`.disableInternalConversationHistory()`；JDBC 仓储对工具消息静默过滤，轨迹无声丢失）

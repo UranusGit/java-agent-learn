@@ -1438,10 +1438,9 @@ public class StreamChatController {
 
 ### 10.1 代理和超时
 
-很多反向代理（Nginx、API Gateway）有默认的响应超时和缓冲设置。流式响应需要特殊配置：
+很多反向代理（Nginx、API Gateway）有默认的响应超时和缓冲设置。流式响应需要特殊配置——下面的 Nginx 样例就干两件事：禁用缓冲、延长超时：
 
 ```nginx
-# Nginx 配置——禁用缓冲，延长超时
 location /chat/stream {
     proxy_pass http://backend;
     proxy_set_header Connection '';
