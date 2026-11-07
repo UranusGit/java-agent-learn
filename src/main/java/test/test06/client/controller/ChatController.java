@@ -1,10 +1,10 @@
-package test.test06.controller;
+package test.test06.client.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
-import test.test06.service.ChatService;
+import test.test06.client.service.ChatService;
 
 @RestController
 @RequestMapping("/test06/chat")

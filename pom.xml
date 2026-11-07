@@ -63,6 +63,11 @@
             <artifactId>spring-ai-vector-store-advisor</artifactId>
         </dependency>
 
+        <!-- MCP 服务端 starter（WebFlux 栈变体）：自动装配内建 MCP Server 与 Streamable HTTP 端点 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-mcp-server-webflux</artifactId>
+        </dependency>
         <!-- MCP 客户端 starter：自动装配 McpSyncClient 与 ToolCallbackProvider -->
         <dependency>
             <groupId>org.springframework.ai</groupId>

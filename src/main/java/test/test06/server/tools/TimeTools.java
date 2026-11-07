@@ -1,4 +1,4 @@
-package test.test06.tools;
+package test.test06.server.tools;
 
 
 import org.springframework.ai.tool.annotation.Tool;

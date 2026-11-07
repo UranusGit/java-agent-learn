@@ -10,10 +10,11 @@ spring:
         timeout: 600s
     mcp:
       client:
+        initialized: true
         streamable-http:
           connections:
             self:
-              url: http://127.0.0.1:8081/mcp
+              url: http://127.0.0.1:8181/mcp
   autoconfigure:
     exclude:
       - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
