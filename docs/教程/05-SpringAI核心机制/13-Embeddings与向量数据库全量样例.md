@@ -2,6 +2,10 @@
 
 > **定位**：本文讲 Spring AI 2.0.0 的 **Embeddings 与 VectorStore 工程化全量样例**——`EmbeddingModel` 的全部调用形态与维度探测机制、`Document` 的构建与切分、`VectorStore` 抽象的全量方法、`SearchRequest` 与相似度阈值调优、元数据过滤 DSL 的两种写法、pgvector 的完整企业落地（依赖/配置键/索引/批量导入/维度容错），以及与 ChatClient 组合的检索服务。向量库**选型对比**见 [教程 00-Agent基础与核心/06-向量数据库选型]，**高级 RAG 与 Agentic 检索**见 [教程 15-架构师进阶/04-高级RAG与AgenticRAG]——本文专讲官网 Embeddings/VectorStore 的工程化落地。
 >
+> **怎么读这篇**：全篇按「样例 → 知识」组织——**每个样例先给可跑代码与预期输出，规格与边界随后从样例中引出**。四个企业级样例层层加深：① 缓存装饰器（§2.6）→ ② 多租户过滤检索（§5.5）→ ③ 批量导入与维度守卫（§6.4-6.5）→ ④ 检索服务完整 Controller（§7）；§1.3 的样例全景表是全篇地图，通读按序最顺，带着问题可按表直奔对应样例。
+>
+> **工程基线**：本篇**不新建工程**——沿用你在 [教程 00-Agent基础与核心/05-RAG检索增强生成] 跑通的基础 RAG 工程（`spring-ai-starter-model-openai` 自动装配 `EmbeddingModel`），所有样例类逐个拷进该工程即可编译运行。§2-§5 的检索样例在内存版 `SimpleVectorStore` 上就能跑（过滤表达式与阈值都是 `VectorStore` 接口语义），§6 起按 pgvector 生产落地升级（依赖与配置见 §6.1，升级时摘除内存 Bean——§6.1 有说明）。跑通 §7 的检索服务后，你手里就是 [教程 05-SpringAI核心机制/14-嵌入模型升级与索引迁移] §1.1 实验要用的那个工程。
+>
 > **读者画像**：已经跑通基础 RAG demo，需要把检索层落到生产（pgvector、多租户过滤、批量导入、缓存降本）的中高级 Java 工程师。
 >
 > **前置阅读**：[教程 00-Agent基础与核心/05-RAG检索增强生成]（RAG 基础概念）、[教程 00-Agent基础与核心/02-ChatClient与对话模型]（对话 API）。
@@ -11,19 +15,20 @@
 
 ### 1.1 写入与查询的两条链路
 
-基础篇（[教程 00-Agent基础与核心/05-RAG检索增强生成]）已经讲过「检索-增强-生成」的流程骨架；本文下沉到工程层——每一类 API 给出实证过的全量形态，每个企业样例给出可直接抄进项目的完整代码。向量检索系统有两条独立链路：**写入链路**（文档 → 切分 → 嵌入 → 入库）与**查询链路**（问题 → 嵌入 → 过滤检索 → 喂给 LLM）。两条链路的成本结构与故障模式完全不同，分别治理：
+你已经有一个能跑的 RAG 服务（工程基线见篇首）。把它落到生产之前，先看清这个系统的全貌：向量检索系统有两条独立链路——**写入链路**（文档 → 切分 → 嵌入 → 入库）与**查询链路**（问题 → 嵌入 → 过滤检索 → 喂给 LLM）。两条链路的成本结构与故障模式完全不同，分别治理。
 
-写入链路（离线/准实时）——从数据源到向量库的六站：
+写入链路（离线/准实时）——从数据源到向量库的六站，每一站的输入与产物：
 
-```mermaid
-%%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
-    W1["数据源<br/>（DB/文件/结构化记录)"] --> W2["构建 Document<br/>text + metadata"]
-    W2 --> W3["TokenTextSplitter 切分<br/>按 Token 预算"]
-    W3 --> W4["BatchingStrategy 分批<br/>TokenCountBatchingStrategy"]
-    W4 --> W5["EmbeddingModel.embed(List)<br/>批量嵌入"]
-    W5 --> W6["VectorStore.add<br/>pgvector 批量入库"]
-```
+| 站 | 做什么 | 输入 → 产物 |
+|----|--------|------------|
+| ① 数据源 | 从 DB / 文件 / 结构化记录取原始内容 | 原始记录 |
+| ② 构建 Document | 打包正文与元数据（§3.1） | `Document`（text + metadata） |
+| ③ TokenTextSplitter 切分 | 按 Token 预算切块（§3.2） | `List<Document>` 文档块 |
+| ④ BatchingStrategy 分批 | 按 Token 上限切批（§2.5） | `List<List<Document>>` 批次 |
+| ⑤ `EmbeddingModel.embed(List)` | 批量嵌入（§2.1 形态二） | 每文档一个 `float[]` 向量 |
+| ⑥ `VectorStore.add` | pgvector 批量入库（§6.4） | `vector(%d)` 行 |
+
+六站纯先后、无分支——按图规范硬闸门用表格不用图；读完应能说出"一份文档要经过哪几次加工才能变成一行向量"。
 
 查询链路（在线）——一次检索从问题到候选：
 
@@ -39,6 +44,8 @@ graph TB
     Q6 --> Q7
     Q7 --> Q8["Document.getScore()<br/>阈值截断后喂 LLM"]
 ```
+
+读图要点：与写入链路相反，查询链路有真分支——`filterExpression` 有无决定了走过滤翻译还是全库扫描，两条支路在相似度检索处汇合。后面 §5（Filter DSL）、§6.7（过滤与近似索引的召回陷阱）都长在这个分支上。
 
 两条链路在**向量存储**处衔接：写入链路的终点（`vector(%d)` 行）正是查询链路 Q7 扫描的数据——写一次、查万次，这就是"离线贵、在线省"的成本结构。
 
@@ -67,20 +74,28 @@ graph TB
 
 > **2.0.0 无 LIKE / BETWEEN**：`Filter.ExpressionType` 枚举只有 `AND/OR/EQ/NE/GT/GTE/LT/LTE/IN/NIN/NOT/ISNULL/ISNOTNULL` 十三值（javap 实证），文本 DSL 同样不支持——网上常见的 `like`/`between` 写法属其他版本或记忆混淆，本文不采用。
 
+### 1.3 本篇的样例全景：按这张表挑样例跑
+
+全篇是"样例集"而非单线故事——每个样例独立可跑、只做一件事，做完顺手收下它背后的规格与边界。按节号顺序通读最顺；带着具体问题来时，按表直奔对应样例：
+
+| 样例 | 节 | 做什么 | 你会看到什么 | 带出的知识 |
+|------|----|--------|-------------|-----------|
+| 四种调用形态 | §2.1 | 把一段文本嵌成向量 | 控制台打印 index / dims / model | `EmbeddingModel` 方法面、`EmbeddingResponse` |
+| 显式 EmbeddingRequest | §2.3 | 换模型档位、请求侧降维 | 返回向量长度 = 1024 | `EmbeddingOptions` 的两个自由度 |
+| 企业级样例① 缓存装饰器 | §2.6 | 给 `embed(String)` 加容量上限缓存 | 同一问题第二次检索零出网 | abstract/default 分界、装饰器顺序 |
+| 文档构建与切分 | §3.1-3.2 | 业务记录变 Document 块 | 块列表（chunkSize=800） | 业务 ID 幂等、切分参数分工 |
+| 内存库快照 | §4.4 | `SimpleVectorStore` save/load | 快照文件生成、二次启动零嵌入 | 单元测试与本地原型 |
+| 企业级样例② 多租户过滤 | §5.5 | 租户条件服务端强制注入 | 只回本租户的文档 | Filter DSL 两种写法、注入防御 |
+| pgvector 落地 | §6.1-6.3 | 依赖 / 配置 / 建表 / 编程式装配 | 启动后库里多出 `vector_store` 表 | 配置键全表、Builder 全参 |
+| 企业级样例③ 批量导入+维度守卫 | §6.4-6.5 | 十万级导入、维度容错 | 入库块数；维度不匹配直接报错 | 两层分批、幂等、换模型纪律 |
+| 企业级样例④ 检索服务 | §7 | 租户头 → 过滤检索 → 生成回答 | `curl /ask` 拿到回答或兜底话术 | WebFlux 阻塞包装、空结果分支 |
+
 
 ## 2. EmbeddingModel：API 全量
 
-### 2.1 接口分层：两个 abstract 与六个 default
+### 2.1 四种调用形态
 
-接口方法的分层直接回答了「供应商实现要写多少、框架替你做了多少」——也是装饰器设计的依据。
-
-`EmbeddingModel` 的设计要点在 abstract/default 的分界：**只有 `call(EmbeddingRequest)` 和 `embed(Document)` 是抽象的**——供应商实现只需实现「原始调用」和「文档内容提取」两个原语，其余全部由接口 default 方法组合出来。这决定了：任何装饰器（缓存、重试、计量）只要实现 `EmbeddingModel` 接口包一层，就能对全部调用形态生效。
-
-多个装饰器叠加时有顺序语义：缓存放最外层（命中直接返回，零下游调用），计量/观测放缓存内层（只统计真实 API 调用），重试放最内层（紧贴供应商客户端）——顺序错了，指标会把缓存命中也算进 API 调用量，观测数据失真。
-
-先立一条铁律：**写入与查询必须使用同一个嵌入模型（含相同版本与维度配置）**。嵌入空间的几何结构由模型唯一决定——两个模型的向量空间互不可比，混用的结果不是「精度下降」而是「语义错乱」：余弦相似度看起来有值，实际是随机噪音。这条例程决定了后面所有的维度守卫与迁移设计（§6.5）。
-
-### 2.2 四种调用形态
+先跑起来：`EmbeddingModel` 的四种调用形态，一个类看全。拷进基线工程，在任意能拿到 Bean 的入口（如一个 `ApplicationRunner`）里调 `shapes()`，启动应用：
 
 ```java
 import java.util.List;
@@ -116,6 +131,38 @@ public class EmbeddingShapes {
 }
 ```
 
+**预期输出**（基线配置 `text-embedding-3-small`，默认 1536 维）：
+
+```text
+index=0 dims=1536
+index=1 dims=1536
+model=text-embedding-3-small
+```
+
+四个形态一眼分工：**形态一**是查询链路的每一次在线嵌入；**形态二**是写入链路的批量嵌入；**形态三**在批量之上多给索引与用量元数据（对账与排错用）；**形态四**是 `VectorStore.add` 内部实际走的入口。看到 `dims=1536` 了吗——维度由配置的模型决定，本文 §6 的建表示例写的是 `vector(1024)`，两者不一致就是生产事故——"维度从哪来、怎么守住"正是 §2.4 与 §6.5 的主题。
+
+### 2.2 接口分层：两个 abstract 与六个 default
+
+四种形态背后是同一个接口。`EmbeddingModel` 的方法面回答一个问题：「供应商实现要写多少、框架替你做了多少」：
+
+| 分层 | 方法 | 谁提供实现 |
+|------|------|-----------|
+| **abstract** | `call(EmbeddingRequest)` | 供应商必写——「原始调用」原语：一次请求打供应商 API |
+| **abstract** | `embed(Document)` | 供应商必写——「文档内容提取」原语（默认 `getText()`） |
+| **default** | `embed(String)` / `embed(List<String>)` / `embedForResponse(List<String>)` / `embed(List<Document>, EmbeddingOptions, BatchingStrategy)` / `dimensions()` | 框架组合——接口 default 方法，用上面两个原语组合出来 |
+
+设计要点就一句：**只有 `call(EmbeddingRequest)` 和 `embed(Document)` 是抽象的**——供应商实现只需实现两个原语，其余全部由接口 default 方法组合出来。这决定了：任何装饰器（缓存、重试、计量）只要实现 `EmbeddingModel` 接口包一层，就能对全部调用形态生效——§2.6 的缓存样例正是这么做的。
+
+多个装饰器叠加时有顺序语义：
+
+| 位置 | 装饰器 | 为什么 |
+|------|--------|--------|
+| 最外层 | 缓存 | 命中直接返回，零下游调用 |
+| 缓存内层 | 计量/观测 | 只统计真实 API 调用——顺序错了，指标会把缓存命中也算进 API 调用量，观测数据失真 |
+| 最内层 | 重试 | 紧贴供应商客户端 |
+
+先立一条铁律：**写入与查询必须使用同一个嵌入模型（含相同版本与维度配置）**。嵌入空间的几何结构由模型唯一决定——两个模型的向量空间互不可比，混用的结果不是「精度下降」而是「语义错乱」：余弦相似度看起来有值，实际是随机噪音。这条例程决定了后面所有的维度守卫与迁移设计（§6.5）。
+
 ### 2.3 EmbeddingRequest/EmbeddingOptions：显式控制一次调用
 
 `embed(String)` 便捷方法背后走的是「默认 options + 单元素 request」。需要**换模型档位或降维**时，直接构造 `EmbeddingRequest`：
@@ -148,6 +195,8 @@ public class ExplicitEmbeddingRequest {
 }
 ```
 
+**预期现象**：`dimensions(1024)` 生效时，返回的每个 `Embedding.getOutput().length` 都是 1024——供应商在嵌入时就完成了降维。
+
 `EmbeddingOptions.Builder` 只有 `model(String)` 和 `dimensions(Integer)` 两个方法（javap 实证）——比 ChatOptions 朴素得多，因为嵌入调用本质上只有这两个自由度。
 
 注意 `dimensions(1024)` 的语义是**请求供应商在嵌入时就压缩到目标维度**（OpenAI text-embedding-3 系列支持 Matryoshka 式截断降维），与「嵌入后手动截断前 1024 维」不等价——供应商侧降维经过重训练对齐，精度损失远小于硬截断。不支持的模型（如 ada-002）会忽略该参数或报错，行为以供应商为准——这也是 §6.5 维度守卫必须在写入前做的原因。
@@ -176,10 +225,13 @@ import com.knuddels.jtokkit.api.EncodingType;
 import org.springframework.ai.embedding.BatchingStrategy;
 import org.springframework.ai.embedding.TokenCountBatchingStrategy;
 
-public BatchingStrategy batching() {
-    // CL100K_BASE 为 GPT 系列编码；2048 为每批目标 Token 上限；1.0 为上限占用比例
-    // 另有五参构造器可指定 ContentFormatter 与 MetadataMode（控制参与计数的文本形态）
-    return new TokenCountBatchingStrategy(EncodingType.CL100K_BASE, 2048, 1.0);
+public class EmbeddingBatchSamples {
+
+    public BatchingStrategy batching() {
+        // CL100K_BASE 为 GPT 系列编码；2048 为每批目标 Token 上限；1.0 为上限占用比例
+        // 另有五参构造器可指定 ContentFormatter 与 MetadataMode（控制参与计数的文本形态）
+        return new TokenCountBatchingStrategy(EncodingType.CL100K_BASE, 2048, 1.0);
+    }
 }
 ```
 
@@ -262,6 +314,10 @@ public class CachingEmbeddingModel implements EmbeddingModel {
 }
 ```
 
+**预期现象**：同一问题第一次检索，缓存未命中——嵌入请求真实出网（计费）；第二次检索同一问题，`cacheSize()` 增长 1，供应商侧没有任何新的嵌入请求（日志/账单口径零增量）。这就是"高频重复问题是缓存的最佳目标"的可观察形态。
+
+接线时的一个坑：装饰器 Bean 的构造参数**不能注入 `EmbeddingModel` 自己**——容器里唯一的候选就是待装配的装饰器，会自引用循环。正解是按具体供应商实现类型注入原始模型，包一层后用 `@Primary` 让检索服务拿到装饰后的实例。
+
 生产版替换为 Redis 时只需改存储层（`ReactiveStringRedisTemplate` 存 Base64 编码的向量，读回 `toFloatArray`），装饰器结构不变；Redis 键建议 `emb:{modelName}:{dimensions}:{sha256(text)}`——把模型与维度编进键，换模型迁移时旧缓存自动失效，不会出现「新模型查到旧向量」的静默错乱。
 
 装饰器实现接口后，`VectorStore` 内部持有的 `embeddingModel.embed(query)` 自动走缓存——**检索服务的改动量为零**。缓存收益随问题重复度上升：客服 FAQ、报表查询类场景命中率可观；长尾开放问答场景收益有限，别为缓存而缓存。
@@ -283,22 +339,25 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-public List<float[]> embedPreservingIndex(EmbeddingModel model, List<String> texts) {
-    EmbeddingResponse response = model.call(new EmbeddingRequest(
-            texts, EmbeddingOptions.builder().model("text-embedding-3-small").build()));
+public class OrderedEmbedding {
 
-    List<float[]> ordered = new ArrayList<>(Collections.nCopies(texts.size(), null));
-    for (Embedding e : response.getResults()) {
-        Integer idx = e.getIndex();
-        if (idx == null || idx < 0 || idx >= texts.size() || ordered.get(idx) != null) {
-            throw new IllegalStateException("嵌入响应 index 非法或重复: " + idx);
+    public List<float[]> embedPreservingIndex(EmbeddingModel model, List<String> texts) {
+        EmbeddingResponse response = model.call(new EmbeddingRequest(
+                texts, EmbeddingOptions.builder().model("text-embedding-3-small").build()));
+
+        List<float[]> ordered = new ArrayList<>(Collections.nCopies(texts.size(), null));
+        for (Embedding e : response.getResults()) {
+            Integer idx = e.getIndex();
+            if (idx == null || idx < 0 || idx >= texts.size() || ordered.get(idx) != null) {
+                throw new IllegalStateException("嵌入响应 index 非法或重复: " + idx);
+            }
+            ordered.set(idx, e.getOutput());
         }
-        ordered.set(idx, e.getOutput());
+        if (ordered.contains(null)) {
+            throw new IllegalStateException("嵌入响应缺少部分 index，计数=" + response.getResults().size());
+        }
+        return ordered;
     }
-    if (ordered.contains(null)) {
-        throw new IllegalStateException("嵌入响应缺少部分 index，计数=" + response.getResults().size());
-    }
-    return ordered;
 }
 ```
 
@@ -372,9 +431,14 @@ public class ChunkingService {
 
 ### 4.1 接口全量
 
-`VectorStore extends DocumentWriter, VectorStoreRetriever`，能力分三组（javap 实证）：**写入**（`add(List<Document>)`，另有 `accept`/`write` 同义 default）+ **删除**（`delete(List<String>)` 按 ID、`delete(Filter.Expression)` 按过滤条件、`delete(String)` 单条）+ **检索**（`similaritySearch(SearchRequest)` / `similaritySearch(String)` 便捷）。`getNativeClient()` 暴露底层客户端（pgvector 下是 `JdbcTemplate`），逃生舱口，优先不用。
+`VectorStore extends DocumentWriter, VectorStoreRetriever`，能力分三组外加一个逃生舱口（javap 实证）：
 
-三个 `delete` 重载的治理语义不同：`delete(List<String>)` 按 ID 删（精确、可批量，配业务 ID 幂等）；`delete(String)` 单条便捷；`delete(Filter.Expression)` **按过滤条件删**——数据合规场景（某租户要求删除其全部数据）的正确工具，但执行前务必先用同条件的 `similaritySearch` 预览命中集，确认无误再删——过滤删除没有「撤销」。
+| 能力组 | 方法 | 治理语义 |
+|--------|------|---------|
+| **写入** | `add(List<Document>)`（另有 `accept`/`write` 同义 default） | 接收 Document 并负责嵌入 + 存储（§6.4 的契约说明） |
+| **删除** | `delete(List<String>)` 按 ID / `delete(String)` 单条 / `delete(Filter.Expression)` 按过滤条件 | 按 ID 删精确、可批量，配业务 ID 幂等；**按条件删是数据合规场景（某租户要求删除其全部数据）的正确工具，但执行前务必先用同条件的 `similaritySearch` 预览命中集，确认无误再删——过滤删除没有「撤销」** |
+| **检索** | `similaritySearch(SearchRequest)` / `similaritySearch(String)` 便捷 | 查询的全部自由度见 §4.2 |
+| **逃生舱口** | `getNativeClient()` | 暴露底层客户端（pgvector 下是 `JdbcTemplate`），优先不用 |
 
 ### 4.2 SearchRequest：查询的全部自由度
 
@@ -446,7 +510,9 @@ public class SearchService {
 
 ```java
 import java.io.File;
+import java.util.List;
 // Spring AI 2.0.0
+import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SimpleVectorStore;
 import org.springframework.ai.embedding.EmbeddingModel;
 
@@ -458,7 +524,10 @@ public class LocalVectorStoreFactory {
             store.load(snapshot);   // 启动时加载快照，省去重新嵌入
         }
         else {
-            // ...导入测试数据后...
+            // 导入测试数据：最小两篇即可固化一批嵌入结果（首次要调嵌入 API，之后全走快照）
+            store.add(List.of(
+                    new Document("Spring AI 是用于 AI 工程的应用框架"),
+                    new Document("pgvector 为 PostgreSQL 提供向量类型与相似度检索")));
             store.save(snapshot);   // 快照落盘：测试数据固化，CI 环境零嵌入成本
         }
         return store;
@@ -468,12 +537,39 @@ public class LocalVectorStoreFactory {
 
 `save/load` 把内存向量连元数据序列化为 JSON 快照——单测里固化一批嵌入结果，CI 每次跑都从快照加载，不调供应商 API。
 
+**预期现象**：第一次运行 `snapshot.exists()` 为 false，走 else 分支嵌入两篇测试文档并生成快照文件；第二次运行直接 `load`，启动过程不再出现任何嵌入 API 调用——CI 每次跑都从快照加载，零嵌入成本。
+
 
 ## 5. 元数据过滤 DSL：两种写法
 
 ### 5.1 AST 层：Filter.Expression
 
-过滤条件的抽象语法树由 `Filter` 的嵌套类型构成：`Filter.Expression` 是 record `(ExpressionType type, Operand left, Operand right)`（一元运算如 NOT 只用 left），`Operand` 的两个实现是 `Key(String)` 与 `Value(Object)`，`Group` 表达分组。以 `tenantId == 't-1' AND score >= 0.8` 为例，AST 形态是：`Expression(AND, Expression(EQ, Key(tenantId), Value(t-1)), Expression(GTE, Key(score), Value(0.8)))`——树形组合，天然支持任意深度嵌套。`Group` 类型表达括号分组（Builder 的 `b.group(op)` 产生），在需要覆盖默认优先级（NOT > AND > OR）时使用。AST 层的价值在于「构造期校验 + 存储无关」——拼错的 key 名在 build 时就是 Java 对象错误而非线上解析故障。文本通道则相反，解析失败发生在查询期——这也是两者故障画像的本质差异：Builder 错误在发布前暴露，文本错误在生产流量里暴露。这套 AST 与具体向量库无关——各 store 用自己的 `FilterExpressionConverter` 把它翻译成原生语法（pgvector 是 JSON 路径条件，§6.6）。
+过滤条件在 Spring AI 里是一棵**抽象语法树（AST，Abstract Syntax Tree——把"键等于值"这类条件拆成树形对象）**，由 `Filter` 的嵌套类型构成（javap 实证）：
+
+| 类型 | 形态 | 角色 |
+|------|------|------|
+| `Filter.Expression` | record `(ExpressionType type, Operand left, Operand right)` | 树节点；一元运算（如 NOT）只用 left |
+| `Operand` 实现一 | `Key(String)` | 条件左侧的元数据键 |
+| `Operand` 实现二 | `Value(Object)` | 条件右侧的值 |
+| `Filter.Group` | 分组节点 | 表达括号分组（Builder 的 `b.group(op)` 产生），用于覆盖默认优先级（NOT > AND > OR） |
+
+以 `tenantId == 't-1' AND score >= 0.8` 为例，AST 形态是：
+
+```text
+Expression(
+    AND,
+    Expression(EQ,  Key(tenantId), Value(t-1)),
+    Expression(GTE, Key(score),    Value(0.8)))
+```
+
+树形组合，天然支持任意深度嵌套。AST 层的价值在于「构造期校验 + 存储无关」——拼错的 key 名在 build 时就是 Java 对象错误而非线上解析故障。这套 AST 与具体向量库无关——各 store 用自己的 `FilterExpressionConverter` 把它翻译成原生语法（pgvector 是 JSON 路径条件，§6.6）。
+
+AST 与文本两条通道的故障画像正好相反，这决定了 §5.4 的选型结论：
+
+| 通道 | 错误暴露时机 | 故障画像 |
+|------|-------------|---------|
+| Builder → AST | 编译期 / build 时 | 发布前暴露 |
+| 文本字符串 → 解析器 | 查询期解析失败 | 生产流量里暴露 |
 
 ### 5.2 写法一：FilterExpressionBuilder 链式构造
 
@@ -483,10 +579,12 @@ public class LocalVectorStoreFactory {
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
-graph TB
+graph LR
     B1["写法一：Builder 链式（类型安全，代码里用）<br/>FilterExpressionBuilder 的 b.eq / b.in / b.and"] --> B2["Filter.Expression AST<br/>(type, left, right)"]
     T1["写法二：文本表达式（配置友好）<br/>tenantId == 't-1' AND docType IN [...]"] -->|"FilterExpressionTextParser<br/>ANTLR 解析"| B2
 ```
+
+两张入口在 B2 汇合：代码里写的走左路（编译期就校验），配置里存的走右路（查询期才解析）。
 
 再看 AST 之后——按目标 Store 翻译成 native 条件：
 
@@ -546,9 +644,14 @@ public class FilterDslBuilder {
 // 支持运算符（FilterExpressionTextParser 源码实证）：
 //   ==  !=  <>  <  <=  >  >=  IN  NOT IN  AND  OR  NOT  IS NULL  IS NOT NULL
 // 优先级：NOT > AND > OR；括号显式分组
-String expr1 = "tenantId == 't-1001' AND docType IN ['order', 'invoice']";
-String expr2 = "(score >= 0.8 OR status == 'ACTIVE') AND NOT (category == 'internal')";
-String expr3 = "createdAt >= 1700000000000 AND status IS NOT NULL";
+public class TextFilterDslSamples {
+
+    public void samples() {
+        String expr1 = "tenantId == 't-1001' AND docType IN ['order', 'invoice']";
+        String expr2 = "(score >= 0.8 OR status == 'ACTIVE') AND NOT (category == 'internal')";
+        String expr3 = "createdAt >= 1700000000000 AND status IS NOT NULL";
+    }
+}
 ```
 
 ### 5.4 两种写法的选型
@@ -610,12 +713,14 @@ public class TenantScopedSearchService {
 }
 ```
 
+**预期现象**：同一个问题，租户 t-1001 的请求只回 `tenantId=t-1001` 的文档；把租户身份换成 t-2002，命中集完全切换——租户条件是服务端注入的，调用方传什么都不影响隔离边界。（基线工程的 `SimpleVectorStore` 上同样能观察到：它的过滤是内存谓词求值，语义与 pgvector 一致。）
+
 这套「服务端强制租户条件」与 §6 的 pgvector JSON 路径过滤配合，实现库级租户隔离。更完整的多租户治理（配额、数据隔离分层）见 [教程 11-企业级架构主干/07-多租户隔离与资源治理]。
 
 攻击面再明确一次：假设检索服务把调用方传入的 `docType` 直接拼进文本表达式——
 
 ```java
-// 危险示范（不要这样写）：docType 来自请求参数
+// 危险示范（不要这样写）：docType 来自请求参数——反例讲解片段，非可抄代码
 String expr = "tenantId == '" + tenantId + "' AND docType == '" + docTypeFromRequest + "'";
 // 攻击者传 docType = "x' OR tenantId == 't-other" 即可越权读他租户数据
 ```
@@ -636,6 +741,18 @@ pgvector 支持需添加依赖（pom 未声明，**需在 pom.xml 手工添加**
     <artifactId>spring-ai-starter-vector-store-pgvector</artifactId>
 </dependency>
 <!-- 版本由 spring-ai-bom 2.0.0 管理 -->
+<!-- JDBC starter：提供 DataSource 自动装配（连接池）与 JdbcTemplate——pgvector store 的读写都走它 -->
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-jdbc</artifactId>
+</dependency>
+<!-- PostgreSQL JDBC 驱动：版本显式声明（本地仓库实证 42.7.13 可用） -->
+<dependency>
+    <groupId>org.postgresql</groupId>
+    <artifactId>postgresql</artifactId>
+    <version>42.7.13</version>
+    <scope>runtime</scope>
+</dependency>
 ```
 
 ```yaml
@@ -664,6 +781,8 @@ spring:
 
 还有一个**多 store 共存**的细节：自动装配类带 `@ConditionalOnProperty(name = SpringAIVectorStoreTypes.TYPE, havingValue = "pgvector", matchIfMissing = true)`——classpath 上同时存在多个 store starter 时，`spring.ai.vectorstore.type=pgvector` 显式指定才生效（不配则缺省匹配）。自定义 `VectorStore` Bean 存在时自动装配整体让位（`@ConditionalOnMissingBean` 语义），这也是 §6.3 编程式装配能覆盖默认值的原因。
 
+从篇首基线工程升级时，上面这条正是第一个坑：你自己声明的 `SimpleVectorStore` Bean 会让 pgvector 自动装配整体让位——加了依赖与配置却"不生效"。升级动作 = 摘除内存 Bean（让自动装配接管 yaml 配置），或走 §6.3 编程式 Bean；且容器里只能有一个 `VectorStore`——两个并存时 §7 检索服务的注入会因候选歧义而启动失败。
+
 ### 6.2 建表 DDL 与索引：源码级行为
 
 `PgVectorStore` 实现 `InitializingBean`，`afterPropertiesSet` 阶段执行（源码 SQL 模板实证）：
@@ -679,11 +798,17 @@ CREATE INDEX IF NOT EXISTS spring_ai_vector_index
     ON public.vector_store USING HNSW (embedding vector_cosine_ops);
 ```
 
+**预期现象**：应用启动完成后，pgvector 库里多出 `public.vector_store` 表与 `spring_ai_vector_index` 索引（`\d vector_store` 可见 `embedding vector(1024)` 列）；第二次启动表已存在，`IF NOT EXISTS` 让建表幂等跳过。
+
 `vectorTableValidationsEnabled(true)`（配置键 `schema-validation: true`）是另一层保护：不建表，只在启动时**校验**既有表结构与预期一致（列名、维度、类型）——生产环境的推荐姿势：建表交给迁移脚本（Flyway/Liquibase），应用只校验不建（`initializeSchema(false)` + `vectorTableValidationsEnabled(true)`），把 DDL 变更纳入变更管理流程。
 
 四列结构与 `Document` 的字段一一对应：`id` ← `getId()`（业务 ID 显式设置的重要性在这里落地——主键冲突即覆盖，天然幂等）、`content` ← `getText()`、`metadata json` ← `getMetadata()`（过滤条件的落点）、`embedding vector(%d)` ← 嵌入向量。检索结果由 `DocumentRowMapper`（内部类，javap 实证）把行映射回 `Document` 并填充 `getScore()`。
 
-三个结论：维度在**建表时烧进列定义** `vector(%d)`，改维度等于重建表；索引类型二选一（`PgIndexType`：`NONE/IVFFLAT/HNSW`），**2.0.0 不暴露 HNSW 的 m/ef 与 IVFFLAT 的 lists 参数**（源码 SQL 只有 `USING %s (embedding %s)` 两占位符）——需要调索引参数就得用 `index-type: NONE` + 迁移脚本自建索引；距离类型决定索引算子（`COSINE_DISTANCE → vector_cosine_ops`，`EUCLIDEAN_DISTANCE → vector_l2_ops`，`NEGATIVE_INNER_PRODUCT → vector_ip_ops`，枚举源码实证）。
+三个结论（全部来自源码级行为）：
+
+- **维度在建表时烧进列定义** `vector(%d)`，改维度等于重建表；
+- **索引类型二选一**（`PgIndexType`：`NONE/IVFFLAT/HNSW`），**2.0.0 不暴露 HNSW 的 m/ef 与 IVFFLAT 的 lists 参数**（源码 SQL 只有 `USING %s (embedding %s)` 两占位符）——需要调索引参数就得用 `index-type: NONE` + 迁移脚本自建索引；
+- **距离类型决定索引算子**（`COSINE_DISTANCE → vector_cosine_ops`，`EUCLIDEAN_DISTANCE → vector_l2_ops`，`NEGATIVE_INNER_PRODUCT → vector_ip_ops`，枚举源码实证）。
 
 ### 6.3 Builder 编程式装配
 
@@ -726,6 +851,8 @@ Builder 全方法（javap 实证）：`schemaName/vectorTableName/idType/vectorT
 
 `batchingStrategy(...)` 在此配置的是**写入链路的嵌入分批**（§2.5）——自动装配的默认 `TokenCountBatchingStrategy` 对大多数场景够用，中文语料建议显式换构造参数（中文 Token 密度与 CL100K 默认假设有偏差，实测校准）。
 
+**预期现象**：此 Bean 生效时启动即建表（同 §6.2），且 yaml 里的 pgvector 配置段不再参与——编程式装配的每个值都以代码为准；这就是"自定义 Bean 存在时自动装配让位"的实际效果。
+
 ### 6.4 企业级样例③：批量导入性能
 
 业务背景：知识库初始化要导入十万级业务记录（订单、工单、制度文档），每条记录已含业务主键与租户归属——这是检索系统上线前最重的离线作业，跑一次的成本（嵌入 API 费用 + 时间）决定了对幂等与断点续跑的要求。
@@ -759,6 +886,8 @@ public class BulkImportService {
     }
 }
 ```
+
+**预期现象**：`importDocuments` 返回切分后的块数——十万级原始记录切分后通常是它的数倍；跑完后 `SELECT count(*) FROM vector_store;` 与该值对账，且配合业务 ID 幂等（§3.1），同一批数据重跑条数不翻倍。
 
 > **不要在 `add()` 之前手动 `embed()`**：`VectorStore.add` 的契约是「接收 Document 并负责嵌入 + 存储」（`AbstractObservationVectorStore.add` 源码内部调用 `embeddingModel.embed(List<Document>, options, batchingStrategy)`）。手动先嵌入再 add，批次会被**重复嵌入**，成本直接翻倍。需要自定义嵌入参数（如降维）时，正解是装饰 `EmbeddingModel`（§2.6）改写默认行为，而不是在调用侧绕开 store 的管线。
 
@@ -805,13 +934,33 @@ public class DimensionGuard {
 }
 ```
 
-换模型迁移的完整流程——新表（新维度）与旧表并存 → 写入链路双写（新旧模型各嵌一份）→ 查询逐步切流到新表（灰度租户先行）→ 观测指标稳定后下线旧表——四步双写灰度的**全量正本**（双集合装配、回填管线、验证闭环、回滚设计）见 [教程 05-SpringAI核心机制/14-嵌入模型升级与索引迁移 §3-§6]。`remove-existing-vector-store-table: true` 在这套流程里只属于开发环境——生产用它等于抹掉全部向量资产。
+换模型迁移的完整流程是四步双写灰度——**全量正本**（双集合装配、回填管线、验证闭环、回滚设计）见 [教程 05-SpringAI核心机制/14-嵌入模型升级与索引迁移 §3-§6]：
 
-三条纪律：**配置维度显式声明**（`spring.ai.vectorstore.pgvector.dimensions` 或 Builder `.dimensions(...)`），不要依赖探测（探测的 dummyContent 嵌入是一次隐性 API 计费）；**换模型 = 重建表**（`remove-existing-vector-store-table: true` 只该出现在开发环境，生产的正确姿势是新表双写灰度迁移）；**写入守卫前置**（`PgVectorStore.OPENAI_EMBEDDING_DIMENSION_SIZE = 1536` 只是默认值约定，换模型后它就是错的）。
+1. 新表（新维度）与旧表并存；
+2. 写入链路双写（新旧模型各嵌一份）；
+3. 查询逐步切流到新表（灰度租户先行）；
+4. 观测指标稳定后下线旧表。
+
+`remove-existing-vector-store-table: true` 在这套流程里只属于开发环境——生产用它等于抹掉全部向量资产。
+
+三条纪律收口：
+
+- **配置维度显式声明**（`spring.ai.vectorstore.pgvector.dimensions` 或 Builder `.dimensions(...)`），不要依赖探测（探测的 dummyContent 嵌入是一次隐性 API 计费）；
+- **换模型 = 重建表**（`remove-existing-vector-store-table: true` 只该出现在开发环境，生产的正确姿势是新表双写灰度迁移）；
+- **写入守卫前置**（`PgVectorStore.OPENAI_EMBEDDING_DIMENSION_SIZE = 1536` 只是默认值约定，换模型后它就是错的）。
 
 ### 6.6 FilterExpressionConverter：DSL 到原生 SQL 的翻译
 
-`similaritySearch` 时 `Filter.Expression` 由 `PgVectorFilterExpressionConverter`（继承 `AbstractFilterExpressionConverter`）翻译成 pgvector 的 JSON 路径条件——pgvector 的 metadata 存为 `json` 列，翻译产物形如 `metadata->>'tenantId' == 't-1001'`。需要自定义 key 映射（如把元数据键映射到独立列以吃索引）时，实现 `FilterExpressionConverter` 接口替换即可。什么时候值得做：默认实现生成 `metadata->>'key'` 条件，**JSON 路径条件不走 B-tree 索引**，大数据量下每行都要解析 JSON——把高频过滤键（tenantId、docType）提升为独立物理列并用 converter 改写条件，过滤代价从 O(n) 降为索引查找。代价是写入链路要多维护一列，属于数据量上规模后的优化项，早期不做。
+`similaritySearch` 时 `Filter.Expression` 由 `PgVectorFilterExpressionConverter`（继承 `AbstractFilterExpressionConverter`）翻译成 pgvector 的 JSON 路径条件——pgvector 的 metadata 存为 `json` 列，翻译产物形如 `metadata->>'tenantId' == 't-1001'`。
+
+需要自定义 key 映射（如把元数据键映射到独立列以吃索引）时，实现 `FilterExpressionConverter` 接口替换即可。什么时候值得做、代价是什么：
+
+| 问题 | 答案 |
+|------|------|
+| 默认实现的性能特征 | `metadata->>'key'` 条件**不走 B-tree 索引**，大数据量下每行都要解析 JSON |
+| 自定义的收益 | 把高频过滤键（tenantId、docType）提升为独立物理列并用 converter 改写条件，过滤代价从 O(n) 降为索引查找 |
+| 代价 | 写入链路要多维护一列 |
+| 时机 | 数据量上规模后的优化项，早期不做 |
 
 
 ### 6.7 过滤 + 近似索引的召回陷阱：为什么 topK=5 只回来 1 条
@@ -882,6 +1031,8 @@ sequenceDiagram
     end
 ```
 
+这张图讲的是一次 `/ask` 的完整分工：缓存装饰器（§2.6）挡住重复嵌入，租户过滤（§5.5）在 store 层收窄候选，pgvector 内部把阈值换算成距离上限（§4.3），命中为空走兜底话术而不是硬答——前面每个样例都在这条线上有位置。
+
 ```java
 import java.util.List;
 
@@ -949,9 +1100,30 @@ public class RetrievalChatController {
 }
 ```
 
+**✅ 立即验证**（基线工程启动后；`SimpleVectorStore` 上同样能跑——过滤与阈值都是 `VectorStore` 接口语义）：
+
+```bash
+curl -s "http://localhost:8080/ask?question=如何配置pgvector索引" -H "X-Tenant-Id: t-1001"
+```
+
+命中知识库时，返回的是拼接上下文喂给模型后的回答文本（内容随语料与模型而异）；库里没有相关知识时，返回兜底话术原文：
+
+```text
+"知识库中未找到相关内容，请换个问法或联系管理员。"
+```
+
+一行失败排查：返回 404 先查路径与端口；启动后 curl 报缺 `X-Tenant-Id` 是 `@RequestHeader` 的必填校验——命令忘带请求头了。
+
 上下文拼接的格式本身也是检索质量变量：片段编号 + 相似度分数让模型能区分强证据与弱证据；片段之间双换行分隔减少跨片段语义粘连。如果片段来自不同文档，把 `docType` 或文档标题一并拼进上下文，模型的引用准确率会明显提升（模型需要「这段话从哪来」来组织回答）。
 
-四个工程要点：**`doc.getScore()` 把相似度透传给调用方/前端**（低置信回答可触发降级话术）；**空结果有显式分支**（「未找到」是合法输出，硬编一个「我不知道」不如业务侧定义兜底）；**`Mono.fromSupplier` 是阻塞调用的标准包装**——`similaritySearch` 与 `call()` 都是同步方法，直接放在 WebFlux 端点里会占死 EventLoop。**接入层限流与超时**要在 Mono 链外做（网关层统一），检索 + 生成两段都可能慢，端到端超时预算要按「嵌入 + 检索 + 生成」三段之和规划。更复杂的编排（检索 + 重排 + 多路召回合并）在 `Mono.fromSupplier` 里会越写越长——把同步检索逻辑抽成独立 `@Service` 方法、Controller 只做响应式包装，是保持 WebFlux 层整洁的分界线；需要真正的非阻塞检索时，自研 store 实现 `ReactiveVectorStore` 语义（2.0.0 内置 store 均为同步 `JdbcTemplate` 风格，异步化需自建 `R2dbcTemplate` 版本并标注概念代码范围）。
+四个工程要点：
+
+- **`doc.getScore()` 把相似度透传给调用方/前端**（低置信回答可触发降级话术）；
+- **空结果有显式分支**（「未找到」是合法输出，硬编一个「我不知道」不如业务侧定义兜底）；
+- **`Mono.fromSupplier` 是阻塞调用的标准包装**——`similaritySearch` 与 `call()` 都是同步方法，直接放在 WebFlux 端点里会占死 EventLoop；
+- **接入层限流与超时**要在 Mono 链外做（网关层统一），检索 + 生成两段都可能慢，端到端超时预算要按「嵌入 + 检索 + 生成」三段之和规划。
+
+更复杂的编排（检索 + 重排 + 多路召回合并）在 `Mono.fromSupplier` 里会越写越长——把同步检索逻辑抽成独立 `@Service` 方法、Controller 只做响应式包装，是保持 WebFlux 层整洁的分界线；需要真正的非阻塞检索时，自研 store 实现 `ReactiveVectorStore` 语义（2.0.0 内置 store 均为同步 `JdbcTemplate` 风格，异步化需自建 `R2dbcTemplate` 版本并标注概念代码范围）。
 
 响应式错误处理的完整模式见 [教程 15-架构师进阶/16-响应式错误处理]。
 
@@ -1024,7 +1196,7 @@ Embedding 与 VectorStore 都有原生观测：`EmbeddingModelObservationContext
 
 不看正文回答，答不出的回对应小节重读：
 
-1. `EmbeddingModel` 接口只有哪两个 abstract 方法？这个分界为什么决定了"缓存装饰器实现接口即可对全部调用形态生效"？（§2.1）
+1. `EmbeddingModel` 接口只有哪两个 abstract 方法？这个分界为什么决定了"缓存装饰器实现接口即可对全部调用形态生效"？（§2.2）
 2. `similarityThreshold = 0.75` 在 pgvector 源码里被换算成什么？不设 topK 时最多返回几条——很多"检索结果太少"的困惑源于哪个默认值？（§4.2、§4.3）
 3. 2.0.0 的过滤 DSL 为什么没有 LIKE / BETWEEN？区间查询与前缀匹配分别怎么表达？（§5.2）
 4. 为什么不能在 `vectorStore.add()` 之前手动 `embed()`？需要自定义嵌入参数（如降维）时正解是什么？（§6.4）
