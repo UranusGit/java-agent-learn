@@ -186,22 +186,112 @@ sequenceDiagram
 
 ## 2. Demo 1：第一次连接——一次握手读懂协议
 
-### 2.1 场景与依赖
+### 2.1 从零建工程：空目录到可启动
 
 Demo 1 的目标小到不能再小：**让你的 Spring 应用连上一个 MCP Server，亲眼看到"握手成功"**。不调工具、不接 LLM——先把协议的第一步跑通，因为握手是后面一切的地基。
 
-给工程加 MCP 客户端依赖：
+**假设你手里就是一个空目录**。整个工程一共三个文件，先看全景，再逐个给全文——一行不省，照抄即用：
 
-```xml
-<!-- pom.xml -->
-<!-- Spring AI 2.0.0 MCP 客户端 -->
-<dependency>
-    <groupId>org.springframework.ai</groupId>
-    <artifactId>spring-ai-starter-mcp-client</artifactId>
-</dependency>
+```text
+mcp-client-demo/
+├── pom.xml                                # 工程清单：依赖与版本全在这
+└── src/main/
+    ├── java/com/example/mcpdemo/
+    │   └── McpDemoApplication.java        # 启动类：Spring Boot 应用的入口
+    └── resources/
+        └── application.yml                # 配置文件：下一节告诉 starter 连谁
 ```
 
-> WebFlux 应用走 Streamable HTTP 传输时，需另加 `mcp-spring-webflux`（提供 `WebClientStreamableHttpTransport`，坐标 `org.springframework.ai:mcp-spring-webflux`，版本走 `spring-ai-bom`）；否则 autoconfigure 找不到 WebFlux 传输实现。
+**① pom.xml 全文**（本体系基线 = Spring Boot 4.1.0 + Spring AI 2.0.0 + Java 21；每一行的作用见行内注释）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Boot 4.1.0 parent：统一管所有 spring-boot-* 依赖与插件的版本 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>mcp-client-demo</artifactId>
+    <version>1.0.0</version>
+
+    <properties>
+        <java.version>21</java.version>
+        <!-- Spring AI 版本单独提属性：BOM 与依赖两处引用同一个值，升级只改这里 -->
+        <spring-ai.version>2.0.0</spring-ai.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Spring AI 全家桶版本对齐：所有 spring-ai-* 坐标不写版本号，由 BOM 统一管 -->
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- WebFlux 栈：提供 WebClient 与响应式容器（Streamable HTTP 传输的底层 HTTP 客户端就是 WebClient） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+        <!-- MCP 客户端 starter：自动装配 McpSyncClient 与 ToolCallbackProvider -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-mcp-client</artifactId>
+        </dependency>
+        <!-- Streamable HTTP 传输的 WebFlux 实现（WebClientStreamableHttpTransport 所在包）；
+             不加它，autoconfigure 找不到 WebFlux 传输实现 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>mcp-spring-webflux</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Boot Maven 插件：mvn spring-boot:run 与打可执行 jar 都靠它；版本由 parent 管 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+**② 启动类全文**（`src/main/java/com/example/mcpdemo/McpDemoApplication.java`）：
+
+```java
+package com.example.mcpdemo;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class McpDemoApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(McpDemoApplication.class, args);
+    }
+}
+```
+
+到这里工程已经能启动（只是还没有 MCP 连接可建，客户端 starter 配置为零时不装配任何连接）。下一步告诉 starter 连谁。
 
 ### 2.2 告诉 starter 连谁
 
@@ -230,6 +320,29 @@ spring:
 ```
 
 就这么多。starter 拿到地址后自动完成握手、工具发现、`ToolCallback` 注入（§3.2 马上验证）。要连第二个 Server，就在 `connections` 下再添一个键。
+
+**Demo 1 实跑：连官方测试 Server**。上面的 `tools.internal` 是示意地址，真跑握手要有一个真实 Server——官方测试包 `server-everything` 最合适（自带一堆玩具工具，专为联调设计）。终端里起它，**保持运行**：
+
+```bash
+npx -y @modelcontextprotocol/server-everything streamable-http   # 起官方测试 Server，默认 3003 端口
+```
+
+> 这条命令同样是 `npx -y` 拉包执行——本节末尾的供应链警示对它同样适用；测试环境用没问题，生产照警示四条来。没有 Node 环境？把下面 yml 里的 url 换成你手头任何 MCP Server 的地址，效果相同。
+
+于是 `src/main/resources/application.yml` **全文**（Demo 1 的完整配置文件 = 应用名 + 一条连接，其余什么都不用配）：
+
+```yaml
+spring:
+  application:
+    name: mcp-client-demo               # 应用名：日志与运维标识，与协议无关
+  ai:
+    mcp:
+      client:
+        streamable-http:
+          connections:
+            everything:                         # 连接名（自己起，也用于工具名命名空间，见 §5.4）
+              url: http://localhost:3003/mcp    # 官方测试 Server 地址；换成任何 MCP Server 地址，其余一行不用动
+```
 
 #### 场景二（分支）：stdio 连本地子进程
 
@@ -675,12 +788,13 @@ spring:
 **审计教训（API 铁律）**：`@Component` + `@Tool` **不会**自动注册到 MCP Server——必须**显式声明 `ToolCallbackProvider` Bean**，把工具对象喂进去。缺了这一步，你的 MCP Server 能连上、能握手，但 `tools/list` 永远是空的。先看最小两件套的形态：
 
 ```java
+// src/main/java/com/example/mcp/tools/EnterpriseTools.java
+package com.example.mcp.tools;
+
+import java.util.List;
+
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.ai.tool.ToolCallbackProvider;
-import org.springframework.ai.tool.method.MethodToolCallbackProvider;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -709,6 +823,16 @@ public class EnterpriseTools {
         return productService.search(keyword);
     }
 }
+```
+
+```java
+// src/main/java/com/example/mcp/config/McpServerConfig.java
+package com.example.mcp.config;
+
+import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.ai.tool.method.MethodToolCallbackProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
 @Configuration
 public class McpServerConfig {
@@ -771,18 +895,26 @@ mcp-ticket-server/
 核心实现——启动类与工具类：
 
 ```java
-// McpServerApplication.java
+// src/main/java/com/example/mcp/McpServerApplication.java
+package com.example.mcp;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
 @SpringBootApplication
 public class McpServerApplication {
-    static void main(String[] args) {
+
+    public static void main(String[] args) {
         SpringApplication.run(McpServerApplication.class, args);
     }
 }
 ```
 
 ```java
-// TicketTools.java
+// src/main/java/com/example/mcp/tools/TicketTools.java
 package com.example.mcp.tools;
+
+import java.util.List;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -826,12 +958,14 @@ public class TicketTools {
 ```
 
 ```yaml
-# application.yml
+# src/main/resources/application.yml
 spring:
+  application:
+    name: enterprise-ticket-server      # 应用名：日志与运维标识
   ai:
     mcp:
       server:
-        name: "enterprise-ticket-server"
+        name: "enterprise-ticket-server"   # MCP 握手时上报的 Server 名（serverInfo.name）
         version: "1.0.0"
         type: ASYNC            # 本项目 WebFlux 栈 → ASYNC；Servlet 栈才用 SYNC
 ```
