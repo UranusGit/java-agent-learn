@@ -269,7 +269,7 @@ public class ChatController {
 | `defaultOptions(ChatOptions.Builder)` | 1 | 默认模型选项（2.0.0 收 Builder，如 `OpenAiChatOptions.builder()`，不带 `.build()`） |
 | `defaultAdvisors(...)` | 3：`Advisor...` / `Consumer<AdvisorSpec>` / `List<Advisor>` | 默认 Advisor 链 |
 | `defaultTools(Object...)` | 1 | 默认工具（挂 `@Tool` 的对象） |
-| `defaultToolCallbacks(...)` | 3：`ToolCallback...` / `List` / `ToolCallbackProvider...` | 默认 ToolCallback |
+| `defaultToolCallbacks(...)` | 3：`ToolCallback...` / `List` / `ToolCallbackProvider...` | **已废弃**（2.0.0 `@Deprecated(forRemoval=true)`）——统一改走 `defaultTools` |
 | `defaultToolContext(Map)` | 1 | 默认工具上下文数据 |
 | `defaultTemplateRenderer(TemplateRenderer)` | 1 | 默认模板渲染器（默认 StringTemplate） |
 | `build()` | — | 构建 `ChatClient`（之后不可再改 Builder） |

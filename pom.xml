@@ -63,7 +63,14 @@
             <artifactId>spring-ai-vector-store-advisor</artifactId>
         </dependency>
 
+        <!-- MCP 客户端 starter：自动装配 McpSyncClient 与 ToolCallbackProvider -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-mcp-client</artifactId>
+        </dependency>
 
+
+        <!-- agentscope -->
         <dependency>
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-harness</artifactId>
@@ -74,16 +81,18 @@
             <artifactId>agentscope-extensions-model-openai</artifactId>
             <version>2.0.3</version>
         </dependency>
-        <!-- pom.xml：Boot 4.1 parent 之下；声明式 HTTP 客户端（响应式侧）自动配置模块 -->
+
+
+        <!-- webclient；声明式 HTTP 客户端（响应式侧）自动配置模块 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-webclient</artifactId>
         </dependency>
 
+        <!-- caffeine -->
         <dependency>
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>
-            <!-- 版本由 Spring Boot 4.1.0 BOM 管理（3.2.4），无需显式写 version -->
         </dependency>
 
         <!-- observation -->
@@ -92,7 +101,7 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
-        <!-- pom.xml：Boot 4.1 parent 之下 -->
+        <!-- reactive redis -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
@@ -111,7 +120,7 @@
             <scope>provided</scope>
         </dependency>
 
-        <!-- 必须显式引入，Spring Boot 4 的数据源自动配置依赖它 -->
+        <!-- jdbc-->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-jdbc</artifactId>
@@ -133,13 +142,14 @@
             <version>${mapstruct.version}</version>
         </dependency>
 
+        <!-- test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
 
-        <!-- 需在 pom.xml 中添加依赖（版本由 Spring Boot 4.1.0 parent 管理，不用写 version） -->
+        <!-- oauth2-resource-server -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>

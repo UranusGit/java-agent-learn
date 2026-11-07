@@ -246,7 +246,7 @@ classDiagram
 
 **真实接口规格**：上方类图是讲解用的简化示意模型；`ChatClient` 的工厂方法（`create`/`builder` 全部重载）、`ChatClientRequestSpec` 链式方法全家族、`CallResponseSpec` 的 `entity` 六重载、`StreamResponseSpec` 三出口——真实签名以 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §2/§3] 为准（javap 实证表齐全）。三个易漏点提前圈出：
 
-- **两条工具挂载道**：`.tools(Object...)` 挂 **`@Tool` 注解对象**、`.toolCallbacks(...)` 挂已构建回调，两条道最终都汇入 `ToolCallingChatOptions`（[教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §2.2]）；
+- **工具挂载统一道**：`.tools(Object...)` 是 2.0.0 唯一入口——`@Tool` 注解对象、已构建 `ToolCallback`、`ToolCallbackProvider`、数组与 Collection 按 `instanceof` 自动分派；旧 `.toolCallbacks(...)` 三重载已 `@Deprecated(forRemoval=true)` 并入统一道（[教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §2.2]）；
 - **文本覆盖不追加**：`system`/`user` 在链上多次调用时**文本后者覆盖前者**，不是追加（但 `media` 是累加，见 §2.3）；
 - **`entity` 六重载仅在 call 侧**：`StreamResponseSpec` 只有三个出口（`content`/`chatResponse`/`chatClientResponse`），且结构化解析失败抛异常而非返回 `null`。
 
@@ -1005,7 +1005,7 @@ ChatClient 的源码揭示了 Spring AI 的设计哲学——**分层、管道�
 ### 合上书自测
 
 1. ChatClient 执行链分哪四个阶段？`.call()` 之后的响应规格对象叫什么、`stream()` 之后的叫什么？
-2. 链式 API 里 `.tools(obj)` 与 `.toolCallbacks(cb)` 的参数类型差在哪？想挂一个 `@Tool` 注解的对象该用哪个？两条道最终汇流到哪里？
+2. 链式 API 里 `.tools(obj)` 按 `instanceof` 分派哪几种参数类型？已废弃的 `.toolCallbacks(cb)` 与它是什么关系、为什么 3.0.0 要移除？两条道最终汇流到哪里？
 3. `entity(Class)` 六重载在 `StreamResponseSpec` 上找得到吗？`stream()` 侧一共有几个出口方法？
 4. 真实 `ChatModel` 接口的 `stream(Prompt)` 是 abstract 还是 default？不覆写它会发生什么？
 5. `StTemplateRenderer.Builder` 配置模板定界符的两个真实方法名是什么？默认定界符是哪一对字符？

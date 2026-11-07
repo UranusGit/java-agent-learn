@@ -1603,7 +1603,7 @@ curl -s "http://localhost:8081/demo06/audit/replay/UNKNOWN" | grep -c ARCHIVED
 
 **步骤进度 · 步骤 8/12**：案件开出来了，接下来"谁来查、从哪些角度看、看到的东西能改数据吗"要定清楚。这一步给案件配**三个各挂一件只读工具的调查 Agent**。
 
-**三问**：①它们是干什么的——三个 `@Tool` 工具类各属一个调查视角：图谱 Agent 查子图（复用步骤 4 的 `GraphQueryService`）、行为 Agent 查滑动窗口特征（**真复用 09 篇 `SlidingWindowFeatureService`**——不是演示桩，09 篇灌过的事件这里直接可查）、情报 Agent 查黑名单（本迭代没有案件库存储，演示桩标注 + record 序列化返回，生产态接库）；`InvestigationAgentConfig` 把三个工具对象各暴露成一个 `MethodToolCallbackProvider`，再各装配一个独立 `ChatClient` Bean（视角写在 System Prompt、工具面写在 defaultToolCallbacks——**工具面即权限面**）；②为什么此刻需要——步骤 7 已有案件，步骤 9 的会签编排要注入三个"成品 Agent"，装配必须先于编排；③为什么这么写——**三个独立 ChatClient Bean + @Qualifier 注入**（03 篇 `finalReviewChatClient` 先例：容器内多 ChatClient Bean 并存，注入处一律 @Qualifier 消歧）；工具挂载用 `defaultToolCallbacks(provider)`——javap 实证的 2.0.0 真实重载（`defaultTools(Object...)` 收 @Tool 标注 POJO，provider 要走 `defaultToolCallbacks(ToolCallbackProvider...)`，类型直达不靠运行时嗅探）；**调查类工具全部只读**（ADR-135：Agent 被注入利用时爆炸半径最小化，写动作统一走危险工具审批——步骤 11）；`ChatClientAutoConfiguration` 不自动收集容器内 provider（javap 实证其 `chatClientBuilder` 只注入 ChatModel/Observation 相关），所以每个 Agent 的工具面精确等于它挂载的 provider，互不越界。
+**三问**：①它们是干什么的——三个 `@Tool` 工具类各属一个调查视角：图谱 Agent 查子图（复用步骤 4 的 `GraphQueryService`）、行为 Agent 查滑动窗口特征（**真复用 09 篇 `SlidingWindowFeatureService`**——不是演示桩，09 篇灌过的事件这里直接可查）、情报 Agent 查黑名单（本迭代没有案件库存储，演示桩标注 + record 序列化返回，生产态接库）；`InvestigationAgentConfig` 把三个工具对象各暴露成一个 `MethodToolCallbackProvider`，再各装配一个独立 `ChatClient` Bean（视角写在 System Prompt、工具面写在 defaultTools——**工具面即权限面**）；②为什么此刻需要——步骤 7 已有案件，步骤 9 的会签编排要注入三个"成品 Agent"，装配必须先于编排；③为什么这么写——**三个独立 ChatClient Bean + @Qualifier 注入**（03 篇 `finalReviewChatClient` 先例：容器内多 ChatClient Bean 并存，注入处一律 @Qualifier 消歧）；工具挂载用 `defaultTools(provider)`——2.0.0 统一入口（`defaultTools(Object...)` 按 `instanceof` 分派 `@Tool` 标注 POJO / ToolCallback / Provider，源码实证；旧 `defaultToolCallbacks` 三重载已 `@Deprecated(forRemoval=true)`，勿再使用）；**调查类工具全部只读**（ADR-135：Agent 被注入利用时爆炸半径最小化，写动作统一走危险工具审批——步骤 11）；`ChatClientAutoConfiguration` 不自动收集容器内 provider（javap 实证其 `chatClientBuilder` 只注入 ChatModel/Observation 相关），所以每个 Agent 的工具面精确等于它挂载的 provider，互不越界。
 
 > **API 规格**（本地 jar javap 实证，Spring AI 2.0.0；下面三个注解/方法在这一步首次使用，规格就地给，抄代码时对照看）：
 
@@ -1612,8 +1612,8 @@ curl -s "http://localhost:8081/demo06/audit/replay/UNKNOWN" | grep -c ARCHIVED
 | `@Tool` | `name()` default `""`；`description()` default `""`；`returnDirect()` default `false`；`resultConverter()` default `ToolCallResultConverter` 实现类 | 标在方法上；`name()` 不填则用方法名（**工具名只能用字母数字下划线中划线点，禁空格**）；`returnDirect=true` 时工具结果直接返回给调用方、不再过模型 |
 | `@ToolParam` | `required()` default `true`；`description()` default `""` | 标在方法参数上；**只有这两个属性，没有 `value()`**；参数名本身取自 Java 形参名 |
 | `MethodToolCallbackProvider.builder()` | `builder()` → `Builder`；`Builder.toolObjects(Object...)` → `Builder`；`Builder.build()` → `MethodToolCallbackProvider` | 把带 `@Tool` 的 POJO 收成一个 `ToolCallbackProvider` |
-| `ChatClient.Builder.defaultToolCallbacks` | `defaultToolCallbacks(ToolCallback...)` / `(List<ToolCallback>)` / `(ToolCallbackProvider...)` | 三种重载；传 provider 走第三个（类型直达，不靠运行时嗅探） |
-| `ChatClient.Builder.defaultTools` | `defaultTools(Object...)` | 收 `@Tool` 标注的 POJO 本体——**与 provider 是两条路**，别混用 |
+| `ChatClient.Builder.defaultToolCallbacks` | `(ToolCallback...)` / `(List<ToolCallback>)` / `(ToolCallbackProvider...)` | **已废弃**（2.0.0 `@Deprecated(forRemoval=true)`，3.0.0 移除）——勿再使用 |
+| `ChatClient.Builder.defaultTools` | `defaultTools(Object...)` | **统一入口**：`@Tool` POJO / `ToolCallback` / `Provider` 混装按 `instanceof` 自动分派 |
 
 `demo/demo06/tool/GraphInvestigationTools.java`：
 
@@ -1803,7 +1803,7 @@ public class InvestigationAgentConfig {
     public ChatClient fraudGraphAgent(ChatClient.Builder builder,
             @Qualifier("graphInvestigationToolsProvider") MethodToolCallbackProvider provider) {
         return builder.defaultSystem("你的视角：关系图（设备/账号/资金关联）。" + COMMON_RULE)
-                .defaultToolCallbacks(provider)   // 2.0.0 真实重载：defaultToolCallbacks(ToolCallbackProvider...)
+                .defaultTools(provider)   // 2.0.0 统一入口：defaultTools 按 instanceof 分派 Provider
                 .build();
     }
 
@@ -1812,7 +1812,7 @@ public class InvestigationAgentConfig {
     public ChatClient fraudBehaviorAgent(ChatClient.Builder builder,
             @Qualifier("behaviorInvestigationToolsProvider") MethodToolCallbackProvider provider) {
         return builder.defaultSystem("你的视角：行为序列（频次/设备/渠道）。" + COMMON_RULE)
-                .defaultToolCallbacks(provider)
+                .defaultTools(provider)
                 .build();
     }
 
@@ -1821,7 +1821,7 @@ public class InvestigationAgentConfig {
     public ChatClient fraudIntelAgent(ChatClient.Builder builder,
             @Qualifier("intelInvestigationToolsProvider") MethodToolCallbackProvider provider) {
         return builder.defaultSystem("你的视角：历史情报（黑名单/历史案件）。" + COMMON_RULE)
-                .defaultToolCallbacks(provider)
+                .defaultTools(provider)
                 .build();
     }
 }
@@ -2290,7 +2290,7 @@ public class GangDesignationService {
                         memberSubjects 用案件成员假名清单（逗号分隔），reason 摘要定性理由。
                         该工具受人工审批闸门管控：被挂起或被否决都是正常流程结果，如实转述，不要重复提交。
                         """)
-                .defaultToolCallbacks(gangDesignationToolsProvider)
+                .defaultTools(gangDesignationToolsProvider)
                 .build();
     }
 
@@ -2459,7 +2459,7 @@ curl -s "http://localhost:8081/demo06/audit/replay/$CASE" | grep -c INVESTIGATIO
 - [ ] 全部端点带 `/demo06/fraud` 前缀；两个 Controller 都是薄壳（只参数接收与转发，零业务逻辑）
 - [ ] 代码零手写 JSON 字符串（审计负载/工具返回/案件契约全 record + Jackson；curl 命令里的 JSON 字面量不受限）
 - [ ] 三个调查工具类全部只读（无 INSERT/UPDATE 类 SQL、无 store 写方法调用；`expand_subgraph`/`query_behavior_features`/`search_intel` 均只调 service 只读方法）
-- [ ] 每个 Agent 只挂自己的 provider（`InvestigationAgentConfig` 三个 Bean 各一个 provider；`defaultToolCallbacks` 而非 `defaultTools` 传 provider）
+- [ ] 每个 Agent 只挂自己的 provider（`InvestigationAgentConfig` 三个 Bean 各一个 provider；统一走 `defaultTools` 传 provider——`defaultToolCallbacks` 已废弃）
 - [ ] 容器内 ChatClient Bean 共 4 个（03 篇终审 + 本篇三个调查），注入处一律 @Qualifier；名单标记客户端 clone() 现取现建（05 篇同款）
 - [ ] `EventType` 只新增不改名（14 值 = 11 旧 + 3 新；历史记录反序列化兼容）
 - [ ] 会签聚合无投票定罪路径（`aggregate` 只产出 allSupport/divergences，无任何状态写操作）
@@ -2580,7 +2580,7 @@ RETURN s1, s2, count(d) AS sharedDevices ORDER BY sharedDevices DESC
 
 「这几条 ADR 的正文取舍点分别在 §2.1（ADR-133）、§2.3/§2.4（ADR-134/135）、步骤 3（ADR-136），本表只留结论——完整总账见 [12-ADR架构决策记录.md](12-ADR架构决策记录.md)。」
 
-**一问自查**：ADR-135 的"工具面即权限面"在代码里的落点是哪一行？（答：`InvestigationAgentConfig` 里每个 Agent 的 `defaultToolCallbacks(provider)`——只挂自己那一个 provider。）
+**一问自查**：ADR-135 的"工具面即权限面"在代码里的落点是哪一行？（答：`InvestigationAgentConfig` 里每个 Agent 的 `defaultTools(provider)`——只挂自己那一个 provider。）
 
 
 ## 7. v10 的痛点
@@ -2607,7 +2607,7 @@ RETURN s1, s2, count(d) AS sharedDevices ORDER BY sharedDevices DESC
 1. 为什么统计预筛（快）和 LLM 归因（慢）要分两层？各自失败模式是什么？（回看 §2.2 + 步骤 5 的一问自查）
 2. "会签不投票"的理由是什么？三个视角一致为什么**不**能当成定罪依据？（回看 §2.3 + 步骤 9 的聚合逻辑）
 3. 定性（人工端点）和名单标记（过审批闸门）为什么要拆成两条路？（回看步骤 10 的一问自查）
-4. 三个调查 Agent 各自能碰到哪些数据、碰不到哪些？这个边界由代码里哪一行决定？（回看步骤 8：每个 Agent 只挂自己的 `defaultToolCallbacks(provider)`）
+4. 三个调查 Agent 各自能碰到哪些数据、碰不到哪些？这个边界由代码里哪一行决定？（回看步骤 8：每个 Agent 只挂自己的 `defaultTools(provider)`）
 5. `Mono.zip` 在这里要的是"有几路算几路"还是"三份齐全"？为什么？（回看步骤 9 的一问自查）
 
 **下一钩子**：36 条 ADR 散在各篇的"本迭代 ADR"小节里——架构师复盘、新人接手、监管问询"你们为什么这么设计"时，得一本总账把它们串起来：每条决策的上下文、备选方案、取舍理由、回滚方式（[12-ADR架构决策记录.md](12-ADR架构决策记录.md)）。

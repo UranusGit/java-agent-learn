@@ -512,7 +512,7 @@ curl -s -N -X POST localhost:8081/demo05/gateway/chat/completions \
                         .param(ChatMemory.CONVERSATION_ID,
                                 req.robotId() + ":" + req.sessionId()))
                 .system(robot.prompt())
-                .toolCallbacks(callbacks.stream()
+                .tools(callbacks.stream()
                         .filter(cb -> robot.tools().contains(cb.getToolDefinition().name()))
                         .toList())
                 .user(req.message())

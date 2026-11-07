@@ -60,9 +60,10 @@ public ToolCallbackProvider tools(List<McpSyncClient> clients) {
     // ❌虚构形态: 注入 Map<String, McpClient>（不存在的注册机制）
 }
 
-// ChatClient 侧使用（真实方法名）:
-chatClient.prompt().toolCallbacks(mcpToolProvider)      // ❌虚构: defaultTools(toolProvider) 混写
-// （.tools(...) 用于 @Tool 对象；ToolCallbackProvider 有专门入口，写法以所引版本为准）
+// ChatClient 侧使用（真实方法名，2.0.0 统一入口）:
+chatClient.prompt().tools(mcpToolProvider)
+// defaultTools(...)/tools(Object...) 按 instanceof 分派 @Tool POJO / ToolCallback / ToolCallbackProvider
+// ❌已废弃: .toolCallbacks(provider)——三个重载 @Deprecated(since="2.0.0", forRemoval=true)，3.0.0 移除，勿再使用
 ```
 
 > **javap 实证**（`spring-ai-mcp-2.0.0.jar`）：`SyncMcpToolCallbackProvider` 共 4 个公开构造器——`(List<McpSyncClient>)`、`(McpSyncClient...)`、`(McpToolFilter, List<McpSyncClient>)`、`(McpToolFilter, McpToolNamePrefixGenerator, McpSyncClient...)`，另有静态 `builder()` 与静态 `syncToolCallbacks(List)`；`MethodToolCallbackProvider.builder().toolObjects(Object...)` 是 `@Tool` 工具对象装配为 Provider 的唯一入口（`spring-ai-model-2.0.0.jar`，`org.springframework.ai.tool.method` 包）。
@@ -73,7 +74,7 @@ sequenceDiagram
     participant P as SyncMcpToolCallbackProvider
     participant S as McpSyncClient
     participant R as MCP Server（远端）
-    C->>P: prompt().toolCallbacks(provider)
+    C->>P: prompt().tools(provider)
     P->>S: listTools()
     S->>R: Streamable HTTP 请求
     R-->>S: ListToolsResult（tools + nextCursor）

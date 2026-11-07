@@ -945,7 +945,7 @@ public class AuditedClientConfig {
 |-------------|---------|-----------|
 | `defaultOptions` | **接收 `ChatOptions.Builder`**（不接收对象，见 §2.2 差异） | 全局温度/maxTokens 基线 |
 | `defaultTools` | `Object...`：`@Tool` POJO、`ToolCallback`、`ToolCallbackProvider` 混装 | 全局工具底座 |
-| `defaultToolCallbacks` | `ToolCallback...` / `List` / `ToolCallbackProvider...` 三种重载 | MCP 工具集注入 |
+| `defaultToolCallbacks` | `ToolCallback...` / `List` / `ToolCallbackProvider...` 三种重载 | **已废弃**（2.0.0 `@Deprecated(forRemoval=true)`）——统一改走 `defaultTools`，勿再使用 |
 | `defaultToolContext` | `Map<String, Object>` | 全局工具上下文（如环境标识） |
 | `defaultSystem` / `defaultUser` | 各四种重载 | 人格与默认输入 |
 | `defaultTemplateRenderer` | `TemplateRenderer` | 全局换模板引擎（§5.4） |

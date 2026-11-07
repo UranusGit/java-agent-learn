@@ -248,7 +248,7 @@ curl -s http://localhost:8081/actuator/beans | grep -o 'orderTools\|orderReposit
 
 ### 步骤 3：chat 域·装配（ChatMemory + ChatClient，换接口①③留名）
 
-**为什么**（三问）：①`AgentConfig` 是干什么的？——chat 域自己的装配类（配置类跟随所属域的 `config/`，不存在根级统一 config），装配两样东西：`ChatMemory`（会话记忆仓库，**换接口①**：v1 整个换掉它的事件溯源实现）与 `ChatClient`（模型调用单例，**换接口③**：v6 拆 LLM 网关时业务侧只换 URL 不换它）。②为什么此刻需要？——步骤 4 的 ChatService 即将消费 ChatClient；记忆 Bean 也必须在 ChatClient 装配前就绪（构造参数注入）。③为什么这么写？——三个 API 细节都是 javap 实证过的真实形态：`MessageWindowChatMemory.builder().chatMemoryRepository(new InMemoryChatMemoryRepository())` 显式内存仓库（官方 2.0.0 仅内存仓库，PG/Redis 仓库是更高版本才有，本地 jar 不存在）；`MessageChatMemoryAdvisor.builder(memory).build()`（2.0.0 无 public 构造器）；`defaultToolCallbacks(toolCallbackProvider)`（`ToolCallbackProvider` 走 Builder 的 defaultToolCallbacks 方法）——**换接口②**（`@Tool` 经 Provider 收敛）在这里留名，v3 在工具与模型之间插入 `ToolCallingManager` 装饰器。
+**为什么**（三问）：①`AgentConfig` 是干什么的？——chat 域自己的装配类（配置类跟随所属域的 `config/`，不存在根级统一 config），装配两样东西：`ChatMemory`（会话记忆仓库，**换接口①**：v1 整个换掉它的事件溯源实现）与 `ChatClient`（模型调用单例，**换接口③**：v6 拆 LLM 网关时业务侧只换 URL 不换它）。②为什么此刻需要？——步骤 4 的 ChatService 即将消费 ChatClient；记忆 Bean 也必须在 ChatClient 装配前就绪（构造参数注入）。③为什么这么写？——三个 API 细节都是 javap 实证过的真实形态：`MessageWindowChatMemory.builder().chatMemoryRepository(new InMemoryChatMemoryRepository())` 显式内存仓库（官方 2.0.0 仅内存仓库，PG/Redis 仓库是更高版本才有，本地 jar 不存在）；`MessageChatMemoryAdvisor.builder(memory).build()`（2.0.0 无 public 构造器）；`defaultTools(toolCallbackProvider)`（`ToolCallbackProvider` 走 Builder 的 defaultTools 统一入口，按类型自动分派）——**换接口②**（`@Tool` 经 Provider 收敛）在这里留名，v3 在工具与模型之间插入 `ToolCallingManager` 装饰器。
 
 `demo/demo13/runtime/chat/config/AgentConfig.java`：
 
@@ -284,7 +284,7 @@ public class AgentConfig {
         return builder
                 .defaultSystem("你是订单助手，只能回答订单相关问题。")
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())   // Spring AI 2.0.0：无 public 构造器
-                .defaultToolCallbacks(toolCallbackProvider)   // ToolCallbackProvider 走 defaultToolCallbacks（javap 实证 Builder 方法）
+                .defaultTools(toolCallbackProvider)   // ToolCallbackProvider 走 defaultTools 统一入口（instanceof 分派）
                 .build();
     }
 }
@@ -379,7 +379,7 @@ curl -s -X POST "http://localhost:8081/demo13/chat" \
 # 订单 ORD-001 的金额是 199.0 元，目前状态为"已发货"。
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo13` 包根）；回答里没有金额 → 模型没触发工具（确认 `/actuator/beans` 里有 chatClient，且 `defaultToolCallbacks` 已挂；观察日志中的工具调用记录）。
+失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo13` 包根）；回答里没有金额 → 模型没触发工具（确认 `/actuator/beans` 里有 chatClient，且 `defaultTools` 已挂；观察日志中的工具调用记录）。
 
 
 ### 步骤 5：流式对话 + 会话连续（ChatService/ChatController 增量演化）

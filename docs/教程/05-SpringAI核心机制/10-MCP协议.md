@@ -572,8 +572,9 @@ public class McpAgentController {
             ChatClient.Builder builder,
             ToolCallbackProvider mcpToolProvider) {
         this.chatClient = builder
-                // ToolCallbackProvider 有专门入口，不要塞进 defaultTools(...)
-                .defaultToolCallbacks(mcpToolProvider)
+                // defaultTools(Object...) 是 2.0.0 统一入口：@Tool POJO / ToolCallback / Provider
+                // 按 instanceof 自动分派（defaultToolCallbacks 三重载已 @Deprecated(forRemoval=true)，勿再使用）
+                .defaultTools(mcpToolProvider)
                 .build();
     }
 
@@ -744,7 +745,7 @@ public class McpResourceConsumer {
 
 #### 合上书自查
 
-把 `ToolCallbackProvider` 塞进 `defaultTools(...)` 行不行？——不行，它有专门入口 `defaultToolCallbacks(...)`；说出这个区分，说明 §3.2 的铁律你拿到了。
+`defaultToolCallbacks(...)` 还能用吗？——方法仍在但三个重载已 `@Deprecated(since="2.0.0", forRemoval=true)`（javadoc：迁往 `defaultTools(Object...)`，3.0.0 移除）；`defaultTools` 按 `instanceof` 自动分派 `@Tool` POJO / `ToolCallback` / `Provider`，是唯一该写的入口。说出这个统一口径，说明 §3.2 的铁律你拿到了。
 
 
 ## 4. Demo 3：把自己变成 MCP Server
@@ -1117,7 +1118,7 @@ public class HybridAgentController {
                 // 进程内工具：订单查询（低延迟，核心业务）
                 .defaultTools(orderTools)
                 // MCP 工具：文件系统、GitHub 等（生态共享，通用能力）
-                .defaultToolCallbacks(mcpToolProvider)
+                .defaultTools(mcpToolProvider)
                 .build();
     }
 }
@@ -1151,7 +1152,7 @@ public class HybridAgentController {
 | 可注入类型 | 装配来源 | 语义 | 企业级用法 |
 |-----------|---------|------|-----------|
 | `List<McpSyncClient>` | `McpClientAutoConfiguration.mcpSyncClients` | 每个配置的连接一个客户端实例 | Resources/Prompts 手动消费、健康探测（`ping()`）、故障自愈（手动 `initialize()`） |
-| `ToolCallbackProvider`（实际类型 `SyncMcpToolCallbackProvider`） | `McpToolCallbackAutoConfiguration.mcpToolCallbacks` | 把全部连接的工具聚合为 Spring AI 工具回调 | 注入 ChatClient `defaultToolCallbacks`（§3.2 的用法） |
+| `ToolCallbackProvider`（实际类型 `SyncMcpToolCallbackProvider`） | `McpToolCallbackAutoConfiguration.mcpToolCallbacks` | 把全部连接的工具聚合为 Spring AI 工具回调 | 注入 ChatClient `defaultTools`（§3.2 的用法） |
 | `McpToolNamePrefixGenerator` | `McpToolCallbackAutoConfiguration.defaultMcpToolNamePrefixGenerator` | 工具名冲突消解策略（§5.4 实测其行为） | 自定义同类型 Bean 可覆盖默认策略 |
 | `McpToolFilter`（消费方） | `McpToolCallbackAutoConfiguration.mcpToolCallbacks` 经 `ObjectProvider` 收拢 | 工具白名单过滤器（§5.3） | **容器里声明一个该类型 Bean 即生效** |
 | `McpClientCustomizer<SyncSpec>`（消费方） | `McpSyncClientConfigurer` 链式调用 | 逐连接定制构建参数（§5.6） | 凭证注入、超时调整、回调挂接 |
@@ -1622,7 +1623,7 @@ graph TB
 | **消息格式** | JSON-RPC 2.0 |
 | **Mcp-Session-Id** | initialize 后服务端分配的会话标识，后续请求必须回带 |
 | **OAuth 2.1** | 规范定义的远程 Server 授权流：PKCE + 元数据发现 + 资源指示器 |
-| **Spring AI MCP Client** | MCP SDK 的 `McpSyncClient`（注入 List）+ starter 组装的 `ToolCallbackProvider`，接入 ChatClient 用 `defaultToolCallbacks` |
+| **Spring AI MCP Client** | MCP SDK 的 `McpSyncClient`（注入 List）+ starter 组装的 `ToolCallbackProvider`，接入 ChatClient 用 `defaultTools`（统一入口；`defaultToolCallbacks` 已废弃） |
 | **Spring AI MCP Server** | `@Tool` + **显式** `MethodToolCallbackProvider` Bean（无自动注册），type 按栈选 SYNC/ASYNC |
 | **Resources / Prompts** | Tools 之外的两类能力：经 SDK 手动消费，分别服务上下文供给与模板触发 |
 | **Sampling / Roots / Elicitation** | 三个"反向能力"（Server 请求 Host 配合），默认不开——开了才叫承诺 |
@@ -1650,7 +1651,7 @@ sequenceDiagram
     participant Obs as 观测与审计
 
     Note over App,Cl: 装配期：握手 + tools/list（协议面）<br/>经 McpToolFilter 白名单 → 工具回调清单（模型可见面，§5.3）
-    App->>App: defaultToolCallbacks 注入 ChatClient（§3.2）
+    App->>App: defaultTools 注入 ChatClient（§3.2）
     Llm->>App: 发起 tool call（模型选了某个工具）
     App->>Cl: ToolCallback.call(参数 JSON)
     Cl->>Gw: tools/call（带会话头与凭证，§5.6）

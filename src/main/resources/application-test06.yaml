@@ -8,6 +8,12 @@ spring:
       chat:
         model: deepseek-flash
         timeout: 600s
+    mcp:
+      client:
+        streamable-http:
+          connections:
+            self:
+              url: http://127.0.0.1:8081/mcp
   autoconfigure:
     exclude:
       - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration

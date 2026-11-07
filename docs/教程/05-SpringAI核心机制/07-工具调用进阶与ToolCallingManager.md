@@ -55,7 +55,7 @@ sequenceDiagram
     participant TM as ③ 执行层 ToolCallingManager
     participant CM as ④ 运输层 ChatModel
 
-    CC->>AD: ToolCallingChatOptions<br/>（.tools()/.toolCallbacks()/.toolContext()/.options() 经 DefaultChatClientUtils 统一合并）
+    CC->>AD: ToolCallingChatOptions<br/>（.tools()/.toolContext()/.options() 经 DefaultChatClientUtils 统一合并）
     loop do-while：调链后判断 hasToolCalls
         AD->>TM: resolveToolDefinitions（把工具定义交给请求侧）
         AD->>CM: 单程 Prompt（请求体填 tools 定义）
@@ -291,7 +291,7 @@ mvn spring-boot:run                 # 看到 Started ToolCallDemoApplication 后
 
 ### 2.2 两条装配路径，殊途同归于 options
 
-Demo 1 里你只写了 `.tools(new WeatherTools())` 一行，工具就生效了——它和「显式配 options」不是两条平行世界。基础篇讲过 `ChatClient` 的便捷方法 `.tools()` / `.toolCallbacks()`。进阶视角下要明白：**这些便捷方法不是独立通道，它们最终全部汇入 `ToolCallingChatOptions`**。`DefaultChatClientUtils` 的装配源码（`spring-ai-client-chat-2.0.0-sources.jar`）清晰地展示了这条汇聚链：
+Demo 1 里你只写了 `.tools(new WeatherTools())` 一行，工具就生效了——它和「显式配 options」不是两条平行世界。基础篇讲过 `ChatClient` 的便捷方法 `.tools()`（旧 `.toolCallbacks()` 三个重载已 `@Deprecated(forRemoval=true)`、统一并入 `.tools()`）。进阶视角下要明白：**这些便捷方法不是独立通道，它们最终全部汇入 `ToolCallingChatOptions`**。`DefaultChatClientUtils` 的装配源码（`spring-ai-client-chat-2.0.0-sources.jar`）清晰地展示了这条汇聚链：
 
 ```java
 // spring-ai-client-chat-2.0.0 DefaultChatClientUtils（框架源码，非业务代码）
@@ -1954,7 +1954,7 @@ public class RoundGuardToolCallingManager implements ToolCallingManager {
 |------|--------|
 | **2.0 执行栈** | 装配层（ChatClient→options）→ 循环层（ToolCallingAdvisor）→ 执行层（ToolCallingManager）→ 运输层（ChatModel 单程） |
 | **循环去哪了** | ChatModel 不再跑循环；`internalToolExecutionEnabled` 已不存在；`ToolCallingAdvisor` 的 do-while 拥有循环 |
-| **装配殊途同归** | `.tools()` / `.toolCallbacks()` / `.options(Builder)` 最终全部汇入 `ToolCallingChatOptions`；`.options()` 接受 **Builder**，经 `combineWith` 合并，不要 `.build()` 再传 |
+| **装配殊途同归** | `.tools()` / `.options(Builder)` 最终全部汇入 `ToolCallingChatOptions`（旧 `.toolCallbacks()` 便捷方法已废弃并入 `.tools()`）；`.options()` 接受 **Builder**，经 `combineWith` 合并，不要 `.build()` 再传 |
 | **executeToolCalls 七步** | 定位代 → 建 ToolContext → 遍历 → 两级查找（options→resolver）→ returnDirect AND → 执行+异常回填 → 重建历史 |
 | **错误是输出** | 默认回填错误消息给模型（自愈）；非 RuntimeException 与白名单异常硬抛 |
 | **手工循环** | ChatModel 直用时自组循环：`hasToolCalls` → `executeToolCalls` → 历史替换 + options 随行 → 再 call |

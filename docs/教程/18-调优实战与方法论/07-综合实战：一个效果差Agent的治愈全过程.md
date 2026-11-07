@@ -575,7 +575,7 @@ public class AgentConfigV1 {
                         // 病灶①：6 月"治遗忘"时从默认 20 改成 500（本地 2.0.0 jar 实证默认值为 20）
                         org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor
                                 .builder(chatMemory).build())
-                .defaultToolCallbacks(new TicketToolsV1())
+                .defaultTools(new TicketToolsV1())
                 .build();
     }
 }
@@ -624,7 +624,7 @@ public class AgentConfigV2 {
                 .defaultAdvisors(
                         QuestionAnswerAdvisor.builder(vectorStore).build(),
                         MessageChatMemoryAdvisor.builder(chatMemory).build())
-                .defaultToolCallbacks(new com.example.ithelp.tool.TicketToolsV2())
+                .defaultTools(new com.example.ithelp.tool.TicketToolsV2())
                 .build();
     }
 }

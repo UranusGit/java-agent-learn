@@ -478,7 +478,7 @@ public class HitlToolConfig {
                 .toArray(ToolCallback[]::new);
 
         return ChatClient.builder(chatModel)
-                .defaultToolCallbacks(wrapped)  // Spring AI 2.0.0
+                .defaultTools(wrapped)  // Spring AI 2.0.0 统一入口
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(chatMemory).build())  // 记忆照常工作
                 .build();

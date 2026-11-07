@@ -743,7 +743,7 @@ public class ChatService {
         UserAgentEvent echo = new UserAgentEvent(
                 IdUtils.createId(), TypeContent.user.name(), req.message());
 
-        // ★ 本步修改：prompt 链上新增 .toolCallbacks(...)——把名单内工具的回调挂给模型
+        // ★ 本步修改：prompt 链上新增 .tools(...)——把名单内工具的回调挂给模型
         List<ToolCallback> callbacks = toolProvider.getToolCallbacks();
         Flux<AgentEvent> reply = client.prompt()
                 .advisors(advisor -> advisor
@@ -752,7 +752,7 @@ public class ChatService {
                                 req.robotId() + ":" + req.sessionId()))
                 .system(ROBOT_SYSTEM)
                 // 工具按名单过滤：模型只看得见挂载的工具——"挂了什么才能用什么"是全项目的工具纪律
-                .toolCallbacks(callbacks.stream()
+                .tools(callbacks.stream()
                         .filter(cb -> ROBOT_TOOLS.contains(cb.getToolDefinition().name()))
                         .toList())
                 .user(req.message())
@@ -823,7 +823,7 @@ curl -N -X POST localhost:8081/demo05/chat \
 # data:{"id":"…","type":"assistant","data":"现在是"} … data:{"id":"…","type":"assistant","data":"2026-10-05 …"}
 ```
 
-失败排查：回答"我无法获取实时时间" → 工具没挂上，查 `.toolCallbacks(...)` 那段与 `toolCallbackProvider` Bean；启动报 `NoToolCallbackProvider` 类错误 → `TimeTools` 忘了 `@Component`（扫不进容器）。
+失败排查：回答"我无法获取实时时间" → 工具没挂上，查 `.tools(...)` 那段与 `toolCallbackProvider` Bean；启动报 `NoToolCallbackProvider` 类错误 → `TimeTools` 忘了 `@Component`（扫不进容器）。
 
 ### 步骤 5：收口自查（冒烟 + 纪律清单）
 
