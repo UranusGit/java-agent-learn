@@ -19,4 +19,14 @@ public class ChatController {
     public Flux<String> chat(String message) {
         return service.chat(message);
     }
+
+    @GetMapping("/resource")
+    public Flux<String> resource(String message) {
+        return service.resource(message);
+    }
+
+    @GetMapping("/role")
+    public Flux<String> role(String role, String message) {
+        return service.role(role, message);
+    }
 }

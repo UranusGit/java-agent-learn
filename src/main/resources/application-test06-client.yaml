@@ -9,8 +9,6 @@ spring:
         model: deepseek-flash
         timeout: 600s
     mcp:
-      server:
-        enabled: false
       client:
         streamable-http:
           connections:
@@ -28,3 +26,4 @@ spring:
       - org.springframework.boot.security.oauth2.server.resource.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
       - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
       - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      - org.springframework.ai.mcp.server.common.autoconfigure.McpServerAutoConfiguration

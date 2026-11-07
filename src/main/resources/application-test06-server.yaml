@@ -6,12 +6,10 @@ spring:
       server:
         name: test06-mcp-server
         version: 1.0.0
-        type: async
+        type: sync
         protocol: streamable
         streamable-http:
           mcp-endpoint: /mcp
-      client:
-        enabled: false
   autoconfigure:
     exclude:
       - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
@@ -30,3 +28,4 @@ spring:
       - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
       - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
       - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
