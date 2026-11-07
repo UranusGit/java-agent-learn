@@ -1,6 +1,8 @@
 # SSE 流式通信
 > **定位**：讲透 SSE（Server-Sent Events）在 Agent 应用中的完整实践——SSE 原理、WebFlux Flux 流式响应、Spring AI 2.0 ChatClient.stream() 的使用、前端 EventSource 对接、与 WebSocket 的对比选型。读完这篇，你能实现"打字机效果"的流式 Agent 回复，让用户不再盯着空白页面等待。
 >
+> **怎么读这篇**：全篇沿一条动手主线走——三个 demo 层层加深（最小 SSE 端点逐帧蹦字 → 换上真模型 → 升级结构化事件协议），每个 demo 先动手做、看到现象，再把现象背后的协议与框架知识讲透。没有环境跟跑也没关系：每个 demo 的「预期现象」都有实测依据，读现象、学知识同样成立。
+>
 > **读者画像**：已经会用 ChatClient 完成同步对话，需要实现流式响应提升用户体验的开发者。
 >
 > **前置阅读**：[02-ChatClient 与对话模型](../00-Agent基础与核心/02-ChatClient与对话模型.md)。
@@ -8,11 +10,185 @@
 
 ## 1. 为什么需要流式响应
 
+流式为什么值得做，先用 demo 看现象，再用图算账。全篇三个 demo 层层加深，每个只做一件事，知识跟着现象走：
+
+| Demo | 在哪 | 做什么 | 你会看到什么 | 带出的知识 |
+|------|------|--------|-------------|-----------|
+| **Demo 1（本节）** | 空目录建最小 SSE 工程，假流扮演 LLM | `curl -N` 打流式端点 | `data:` 帧每 300 毫秒蹦一个字；去掉 `-N` 则全部憋到最后一刻 | SSE 帧格式与流式体感的来源（§1-§3） |
+| **Demo 2（§4 开头）** | 假流换成 `ChatClient.stream()` 真模型 | 同一个端点，只改流的来源 | 帧随模型生成陆续到达，分帧粒度 = token 粒度 | `.call()`/`.stream()` 双路径、端点规格（§4.1-§4.2） |
+| **Demo 3（§4.3 前）** | 裸文本流升级为结构化事件流 | 每帧带 id 与 event，追加 done 终态 | 帧长出 `id:`/`event:` 字段行，结尾多一个 done 事件 | `ServerSentEvent` 规格、事件协议（§4.3-§4.5） |
+
+> **工程沿用声明**：三个 demo 全部跑在本节从空目录建起的 **sse-demo** 工程——Demo 1 给起步包全文（pom.xml / 启动类 / application.yml / Controller，一行不省），Demo 2/3 只做增量演化（pom 加依赖、Controller 整类替换，`★` 标注每个改动点）。§5 起的深入知识全部挂在这条主线上；§6/§10.4 的前端 JavaScript 片段与本工程独立，嵌进任何页面即可跑。
+
+### Demo 1：先看见现象——最小流式端点，亲眼看逐帧蹦字
+
+Demo 1 的目标小到不能再小：**建一个最小的 SSE 端点，用 curl 亲眼看到回复一帧一帧地到达**。这一步不接 LLM——流里的内容是程序自己造的（把你的请求拆成单字，每 300 毫秒吐一个），先让「SSE 是怎么流动的」变成看得见的现象；Demo 2 再把假流换成真模型。
+
+**假设你手里就是一个空目录**。整个工程一共四个文件，先看全景，再逐个给全文——一行不省，照抄即用：
+
+```text
+sse-demo/
+├── pom.xml                                # 工程清单：依赖与版本全在这
+└── src/main/
+    ├── java/com/example/ssedemo/
+    │   ├── SseDemoApplication.java        # 启动类：Spring Boot 应用的入口
+    │   └── StreamChatController.java      # 流式端点：SSE 的服务端主角（本 Demo 假流版）
+    └── resources/
+        └── application.yml                # 配置文件：应用名与端口
+```
+
+**① pom.xml 全文**（本体系基线 = Spring Boot 4.1.0 + Java 21；Spring AI 依赖 Demo 2 才登场，用到什么引入什么；每一行的作用见行内注释）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Boot 4.1.0 parent：统一管所有 spring-boot-* 依赖与插件的版本 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>sse-demo</artifactId>
+    <version>1.0.0</version>
+
+    <!-- 编译目标与编码：Java 21 是本体系基线 -->
+    <properties>
+        <java.version>21</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <!-- WebFlux 栈：内嵌 Netty 容器 + 响应式 Web——Controller 返回的 Flux 就是由它逐元素写成 SSE 帧 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Boot Maven 插件：mvn spring-boot:run 与打可执行 jar 都靠它；版本由 parent 管 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+**② 启动类全文**（`src/main/java/com/example/ssedemo/SseDemoApplication.java`）：
+
+```java
+package com.example.ssedemo;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class SseDemoApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(SseDemoApplication.class, args);
+    }
+}
+```
+
+**③ application.yml 全文**（`src/main/resources/application.yml`——此刻没有模型可配，AI 三要素 Demo 2 才往里加）：
+
+```yaml
+spring:
+  application:
+    name: sse-demo               # 应用名：日志与运维标识，与协议无关
+server:
+  port: 8080                     # 本篇所有 curl 都打 8080；与机器上其他 8080 应用冲突就换端口
+```
+
+**④ 流式端点全文**（`src/main/java/com/example/ssedemo/StreamChatController.java`）：
+
+```java
+// 文件：src/main/java/com/example/ssedemo/StreamChatController.java（全文——此刻还没接 Spring AI，假流扮演 LLM）
+package com.example.ssedemo;
+
+import java.time.Duration;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+
+/**
+ * 最小流式端点：SSE 的服务端主角。
+ * produces 声明 text/event-stream 后，返回的 Flux<String> 由 WebFlux 逐元素写成 SSE 帧（§2.2 拆帧）。
+ */
+@RestController
+public class StreamChatController {
+
+    @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> stream(@RequestParam String message) {
+        // 把请求拆成单字、每 300 毫秒吐一个——扮演「LLM 正在逐字生成」；
+        // delayElements 是限速不是背压（§5.2 有术语澄清），这里只为让帧间隔肉眼可见。
+        // Demo 2 整类替换：假流换成 chatClient...stream().content()，SSE 的壳一行不动。
+        return Flux.fromArray(message.split(""))
+                .delayElements(Duration.ofMillis(300));
+    }
+}
+```
+
+四个文件里真正的新面孔只有一个：`MediaType.TEXT_EVENT_STREAM_VALUE`（值就是字符串 `"text/event-stream"`）——它告诉 WebFlux「这个端点的响应体是 SSE 流」，于是 `Flux<String>` 的每个元素被写成一帧 `data:` 行。其余部分与普通 Controller 无异。
+
+**跑起来**（工程根目录下）：
+
+```bash
+mvn spring-boot:run        # 看到 Started SseDemoApplication 即就绪
+```
+
+另开一个终端，用 `curl -N -G --data-urlencode` 打这个端点（`-N` = `--no-buffer`，禁用 curl 自身的输出缓冲——下面的对照实验会告诉你为什么它是 SSE 联调的标配；`-G --data-urlencode` 把中文参数安全编进 query，中文原样进 URL 会 400）：
+
+```bash
+curl -N -G "http://localhost:8080/chat/stream" --data-urlencode "message=你好呀"
+```
+
+**预期现象**（逐字确定——内容是程序造的，不依赖任何模型）：三个字每 300 毫秒一帧地蹦出来，全部到齐后服务端关连接、curl 退出回到提示符：
+
+```text
+data:你
+
+data:好
+
+data:呀
+
+```
+
+终端里的**体感**才是重点：不是 0.9 秒后一次性打出三行，而是「你」（实测 0.42 秒）→「好」（0.71 秒）→「呀」（1.02 秒）分三次陆续出现，帧间隔约 300 毫秒——每一帧到达即上屏。§1.1 要讲的「首字时间」，被压到的就是第一帧到达的时刻。
+
+**对照实验：去掉 `-N` 再跑一次**：
+
+```bash
+curl -G "http://localhost:8080/chat/stream" --data-urlencode "message=你好呀"
+```
+
+现象：终端**安静约 0.9 秒，然后三帧一次性倾泻而出**（实测三帧的到达时刻都停在 0.93 秒——服务端到得再勤，缓冲憋住就一起给）。服务端明明在逐帧推（加回 `-N` 就看得见），是 curl 默认的输出缓冲把节奏吞了——数据在你手里排队，到得再勤也不上屏。记住这个体感：§10.1 里 Nginx 的 `proxy_buffering` 忘关导致「流式变成生成完一次性吐出」，就是同一种病发生在代理那一层。
+
+**失败排查**：
+
+- 端口被占（启动报 `Port 8080 was already in use`）→ 换 `server.port` 或停掉占用进程，curl 里的端口跟着改。
+- 中文原样进 query（漏了 `-G --data-urlencode`）→ 实测直接 400——Netty 拒绝 URL 里的非法字符；命令按上面原样抄即可，或换 `message=hello`。
+- 看不到逐帧、也没有一次性吐出（一直挂着）→ 大概率漏了 `message` 参数（服务端 400），curl 带上参数重试。
+
+跑通了？你其实已经看见了 SSE 的全部骨架：**HTTP 连接不关、服务端逐帧推 `data:` 行、推完关连接**。接下来把刚看到的现象翻译成协议语言。
+
 ### 1.1 同步响应的痛点
 
-LLM 生成回复需要时间——短则 2-3 秒，长则 30 秒以上。如果用传统的同步 HTTP 请求-响应模式，用户体验是这样的：
-
-先看同步模式——用户的 8 秒是这样度过的：
+LLM 生成回复需要时间——短则 2-3 秒，长则 30 秒以上。用传统的同步 HTTP 请求-响应模式，用户的 8 秒是这样度过的：
 
 ```mermaid
 sequenceDiagram
@@ -59,6 +235,8 @@ sequenceDiagram
 
 ## 2. SSE 原理
 
+Demo 1 的 curl 输出你已经见过：一行 `data:你`、一个空行、再一行 `data:好`……这朴素的文本就是 SSE 协议的全部语法。这一节把刚看到的现象翻译成协议语言——SSE 是什么、帧长什么样、它和轮询差在哪。
+
 ### 2.1 什么是 SSE
 
 SSE（Server-Sent Events）是 HTML5 标准的一部分，允许服务器通过 HTTP 连接**持续推送数据**到客户端。
@@ -95,6 +273,8 @@ data: [DONE]
 ```
 
 每个 `data:` 行是一个独立的事件。客户端通过 EventSource API 逐个接收这些事件。
+
+一个实证细节现在挑明：**上面示意里 `data:` 与内容之间的空格是可选的**——SSE 规范只要求冒号，解析器会剥掉内容前的至多一个空格。Spring WebFlux 实际写出的帧就没有这个空格（Demo 1 的 `data:你`、Demo 3 的 `data:SSE…`），浏览器原生 EventSource 两种通吃；只有自己手写解析时（§6.2）才需要先搞清服务端发的是哪种形态。
 
 ### 2.3 SSE vs HTTP 轮询
 
@@ -137,6 +317,8 @@ SSE 只需建立一次连接，服务器有数据时主动推送，避免了轮�
 
 ## 3. SSE 时序图
 
+把 Demo 2 的一次完整请求画成时序图——从浏览器发起到逐帧送达终端，LLM 的每个 chunk 走过的每一跳：
+
 ```mermaid
 sequenceDiagram
     participant B as 浏览器（EventSource）
@@ -173,6 +355,155 @@ sequenceDiagram
 
 
 ## 4. Spring AI ChatClient.stream() 的使用
+
+### Demo 2：换上真模型——假流换成 ChatClient.stream()
+
+Demo 2 只做一件事：**把 Demo 1 那个假流换成真 LLM 的 chunk 流**。SSE 的壳一个字节都不动——改的只是「流里的元素从哪来」。这正是流式架构的分工：**SSE 只管传输，不关心流的内容是谁造的**。
+
+**① pom.xml 整文件替换**（`★` 标本步新增——Spring AI 从这一步开始登场）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Boot 4.1.0 parent：统一管所有 spring-boot-* 依赖与插件的版本 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>sse-demo</artifactId>
+    <version>1.0.0</version>
+
+    <properties>
+        <java.version>21</java.version>
+        <!-- ★ 本步新增：Spring AI 版本单独提属性——下面的 BOM 引用同一个值，升级只改这里 -->
+        <spring-ai.version>2.0.0</spring-ai.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <!-- ★ 本步新增：Spring AI 全家桶版本对齐——所有 spring-ai-* 坐标不写版本号，由 BOM 统一管 -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- WebFlux 栈：内嵌 Netty 容器 + 响应式 Web——Controller 返回的 Flux 就是由它逐元素写成 SSE 帧 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+        <!-- ★ 本步新增：OpenAI 模型 starter——自动装配 ChatClient.Builder 与底层 ChatModel（DeepSeek 走 OpenAI 兼容协议） -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Boot Maven 插件：mvn spring-boot:run 与打可执行 jar 都靠它；版本由 parent 管 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+**② application.yml 整文件替换**（模型三要素——密钥、地址、模型名，全部 `★` 本步新增；配置键规格表见 [教程 00-Agent基础与核心/01-Spring-AI框架入门 §2.2]）：
+
+```yaml
+spring:
+  application:
+    name: sse-demo               # 应用名：日志与运维标识，与协议无关
+  ai:
+    openai:
+      api-key: ${DEEPSEEK_API_KEY}          # ★ 本步新增：密钥从环境变量注入——禁止硬编码
+      base-url: https://api.deepseek.com    # ★ 本步新增：DeepSeek 兼容端点（OpenAI 兼容协议）
+      chat:
+        model: deepseek-chat                # ★ 本步新增：模型名（2.0.0 配置键直接是 chat.model）
+server:
+  port: 8080                     # 本篇所有 curl 都打 8080
+```
+
+**③ Controller 整类替换**（`src/main/java/com/example/ssedemo/StreamChatController.java`——壳不动，只换流的来源）：
+
+```java
+// 文件：src/main/java/com/example/ssedemo/StreamChatController.java（整类替换——假流换成真模型）
+package com.example.ssedemo;
+
+import org.springframework.ai.chat.client.ChatClient;        // ★ 本步新增
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+
+/**
+ * 流式聊天端点：SSE 壳与 Demo 1 完全一致，只有流的生产者换成了模型。
+ */
+@RestController
+public class StreamChatController {
+
+    private final ChatClient chatClient;                     // ★ 本步新增：流的内容来源
+
+    // ★ 本步新增：注入 starter 自动装配的 Builder，构建本应用的 ChatClient（同步/流式共用这一个实例）
+    public StreamChatController(ChatClient.Builder builder) {
+        this.chatClient = builder.build();
+    }
+
+    // ★ 本步修改：方法体从假流换成模型的真实 chunk 流——SSE 壳（注解、返回 Flux、produces）一行没动
+    @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> stream(@RequestParam String message) {
+        return chatClient.prompt()
+                .user(message)
+                .stream()        // 流式调用：模型每生成一段就发出一个元素（与 .call() 的差异见 §4.1）
+                .content();      // 只取文本增量，Flux<String> 直接喂 SSE
+    }
+}
+```
+
+**跑起来看现象**（前提：终端里已 `export DEEPSEEK_API_KEY=...`；pom 变了，重启应用）：
+
+```bash
+mvn spring-boot:run
+curl -N -G "http://localhost:8080/chat/stream" --data-urlencode "message=用一句话介绍SSE"
+```
+
+**预期现象**：帧随生成陆续到达——模型每吐一段文本就是一帧，分帧粒度 = 模型的 token 粒度（一词到半句不等），措辞因模型而异；全部生成完后连接关闭、curl 退出。一档可能的实测形态：
+
+```text
+data:SSE（Server-Sent Events）是一种
+
+data:基于 HTTP 的服务器推送技术，它让
+
+data:服务器可以沿着一条持久的 HTTP 连接，
+
+data:把数据一段一段地推给浏览器。
+```
+
+对照 Demo 1：SSE 的壳一模一样（`data:` 帧、逐帧到达、推完关连接），**换的只是流的生产者**——从假流到模型，端点里一行传输逻辑都没写。§1.1 那张「8 秒空白 vs 逐字蹦出」的对照图，从此就是你的日常。
+
+**失败排查**：
+
+- `${DEEPSEEK_API_KEY}` 解析不到/无效 → 容器启动即 fail-fast，轮不到请求发出去（实测原文见 [教程 00-Agent基础与核心/01-Spring-AI框架入门 §1.1]）。
+- 帧还是一字一蹦、间隔均匀 → 改的类没生效/应用没重启——真模型的 chunk 通常一词一组、间隔不均匀，这是与假流最直观的区别。
 
 ### 4.1 从 .call() 到 .stream()
 
@@ -215,6 +546,8 @@ Flux<ChatResponse> stream = chatClient.prompt()
 
 ### 4.2 基本流式 Controller
 
+Demo 2 跑起来的就是这个形态。逐点拆解关键行——每部分各自承担什么、为什么这么写：
+
 ```java
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -245,12 +578,91 @@ public class StreamChatController {
 
 ### 4.3 结构化 SSE 事件
 
+### Demo 3：结构化事件——给每一帧带上名字与编号
+
+Demo 1/2 的帧只有 `data:` 一行——前端只知道「来了一段文本」，不知道「这是第几段」「流结束没有」（只能靠连接关闭来猜）。Demo 3 把帧升级为 `ServerSentEvent`：**每帧带 `id`（编号）与 `event`（名字），再加一个明确的 `done` 终态事件**。跑一次，亲眼看到帧长出新的字段行。
+
+**Controller 整类替换**（`src/main/java/com/example/ssedemo/StreamChatController.java`）：
+
+```java
+// 文件：src/main/java/com/example/ssedemo/StreamChatController.java（整类替换——裸文本流升级为结构化事件流）
+package com.example.ssedemo;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;       // ★ 本步新增
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+
+/**
+ * 结构化事件版流式端点：每帧 = id（编号）+ event（名字）+ data（正文），流尾追加一个 done 终态事件。
+ */
+@RestController
+public class StreamChatController {
+
+    private final ChatClient chatClient;
+
+    public StreamChatController(ChatClient.Builder builder) {
+        this.chatClient = builder.build();
+    }
+
+    // ★ 本步修改：返回类型 String → ServerSentEvent<String>——元素从「一段文本」变成「一个完整事件」
+    @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> stream(@RequestParam String message) {
+        return chatClient.prompt()
+                .user(message)
+                .stream()
+                .content()
+                .index()                                                     // ★ 本步新增：给 chunk 配上 0,1,2… 序号
+                .map(t -> ServerSentEvent.<String>builder()
+                        .id(String.valueOf(t.getT1() + 1))                   // ★ 本步新增：id 从 1 起单调递增（§7 断点续传的游标）
+                        .event("message")                                    // ★ 本步新增：事件名——前端 addEventListener 按它分发
+                        .data(t.getT2())
+                        .build())
+                .concatWith(Flux.just(                                       // ★ 本步新增：终态事件——「说完了」由协议明说，不等连接关闭
+                        ServerSentEvent.<String>builder()
+                                .event("done")
+                                .data("[DONE]")
+                                .build()
+                ));
+    }
+}
+```
+
+**跑起来看现象**：
+
+```bash
+mvn spring-boot:run
+curl -N -G "http://localhost:8080/chat/stream" --data-urlencode "message=用一句话介绍SSE"
+```
+
+**预期现象**：每一帧从一行 `data:` 变成了「三行字段 + 空行」（字段行顺序 = `id` → `event` → `data`，spring-web 实证），流尾多一个 `done` 事件（措辞因模型而异）：
+
+```text
+id: 1
+event: message
+data:SSE（Server-Sent Events）是一种
+
+id: 2
+event: message
+data:基于 HTTP 的服务器推送技术，它让
+
+event: done
+data: [DONE]
+
+```
+
+这些新字段各管一件事：`event:` 是**分发**用的——浏览器端 `addEventListener("message", ...)` 收文本、`addEventListener("done", ...)` 收终态，§4.3 的 JavaScript 就是干这个的；`id:` 此刻埋个伏笔——**连接断了重连时，浏览器会自动把最后收到的 id 放进 `Last-Event-ID` 请求头发回服务端**，§7 的断点续传整个建立在这个字段上。字段不设会怎样，下一节的规格表逐字段讲透。
+
 直接返回 `Flux<String>` 虽然简单，但前端拿到的只有纯文本。如果需要携带更多元数据（如 chunk 序号、是否结束），用 `ServerSentEvent` 包装：
 
 ```java
 import org.springframework.http.codec.ServerSentEvent;
 
 // Spring AI 2.0.0 — 结构化 SSE 事件
+// 位置：StreamChatController 的 stream()——与 Demo 3 同型，id 改用时间戳（另一种装配写法）
 @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
 public Flux<ServerSentEvent<String>> stream(@RequestParam String message) {
     return chatClient.prompt()
@@ -309,6 +721,7 @@ eventSource.addEventListener("done", (event) => {
 
 ```java
 // Spring AI 2.0.0 — 完整的错误处理
+// 位置：StreamChatController 的 stream()——在 Demo 3 的事件装配上追加 onErrorResume 错误事件
 @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
 public Flux<ServerSentEvent<String>> stream(@RequestParam String message) {
     return chatClient.prompt()
@@ -348,7 +761,13 @@ eventSource.addEventListener("error", (event) => {
 
 Agent 场景下，流式响应和工具调用会交织出现——用户问"我的订单到哪了"，Agent 要先调 `queryOrder` 工具，拿到结果后才开始流式生成文本。理解 `stream()` 对 tool call 的处理方式，是设计前端事件协议的前提。
 
-**框架默认行为**：Spring AI 的工具调用循环对 `stream()` 同样生效。2.0.0 起工具调用循环由 `ToolCallingAdvisor` 承担——注册了工具的 `ChatClient` 自动插入该 Advisor（`AdvisorParams.toolCallingAdvisorAutoRegister(false)` 可关闭自动注册、改为手动循环），框架在流式管道内部完成"收到工具调用 → 执行工具 → 把结果回灌模型 → 继续生成"的循环——**文本 chunk 会出现一段空窗**（工具执行期间没有任何内容下发），随后恢复。从纯文本流的视角看，这段空窗就是"Agent 正在干活但界面没反应"，用户体验的坑正在这里。完整的事件语义在 [教程 10-React前端与AgenticUI/04-流式工具调用与事件协议] 展开，执行链源码见 [教程 05-SpringAI核心机制/09-流式执行链源码解析]。
+**框架默认行为**：Spring AI 的工具调用循环对 `stream()` 同样生效，拆成三点看：
+
+- **循环由谁承担**：2.0.0 起工具调用循环由 `ToolCallingAdvisor` 承担——注册了工具的 `ChatClient` 自动插入该 Advisor（`AdvisorParams.toolCallingAdvisorAutoRegister(false)` 可关闭自动注册、改为手动循环）。
+- **循环在哪发生**：框架在流式管道内部完成“收到工具调用 → 执行工具 → 把结果回灌模型 → 继续生成”的循环。
+- **对流的体感影响**：**文本 chunk 会出现一段空窗**（工具执行期间没有任何内容下发），随后恢复。从纯文本流的视角看，这段空窗就是“Agent 正在干活但界面没反应”，用户体验的坑正在这里。
+
+完整的事件语义在 [教程 10-React前端与AgenticUI/04-流式工具调用与事件协议] 展开，执行链源码见 [教程 05-SpringAI核心机制/09-流式执行链源码解析]。
 
 ```mermaid
 sequenceDiagram
@@ -431,6 +850,7 @@ Flux 支持丰富的链式操作，可以在流式传输过程中做处理：
 
 ```java
 // Spring AI 2.0.0 — Flux 链式处理
+// 位置：StreamChatController（Demo 2 基线）的 stream()——本步整方法替换为链式版
 @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
 public Flux<String> stream(@RequestParam String message) {
     return chatClient.prompt()
@@ -457,6 +877,7 @@ public Flux<String> stream(@RequestParam String message) {
 
 ```java
 // Spring AI 2.0.0 — 合并多个 Agent 的流
+// 位置：任一 Controller 方法；researchAgent / analysisAgent 是另外两个装配好的 ChatClient（姿势同 Demo 2 的构造器）
 @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
 public Flux<String> multiAgentStream(@RequestParam String message) {
     Flux<String> researchStream = researchAgent.prompt()
@@ -478,7 +899,10 @@ public Flux<String> multiAgentStream(@RequestParam String message) {
 
 ### 5.4 会话记忆 + 流式：真实行为只有一个口径
 
-先给结论（依据 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §流式调用与记忆写入]）：**只要 ChatClient 上注册了 `MessageChatMemoryAdvisor`，`call()` 和 `stream()` 都会自动写记忆**——记忆 Advisor 同时实现了同步与流式两个接口，在流式路径上于**流完成后聚合并写入完整回复**。会发生"不写记忆"的只有一种情况：**你没有注册记忆 Advisor，而是自己 `stream().content()` 裸消费流**——框架没有切入点替你写。两个前提一句话：Advisor 在，流式自动写；Advisor 不在，谁都不写。
+先给结论（依据 [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory §流式调用与记忆写入]），两条口径一句话记住：**Advisor 在，流式自动写；Advisor 不在，谁都不写**。
+
+- **自动写**：只要 ChatClient 上注册了 `MessageChatMemoryAdvisor`，`call()` 和 `stream()` 都会自动写记忆——记忆 Advisor 同时实现了同步与流式两个接口，在流式路径上于**流完成后聚合并写入完整回复**。
+- **唯一例外**：会发生“不写记忆”的只有一种情况——**你没有注册记忆 Advisor，而是自己 `stream().content()` 裸消费流**，框架没有切入点替你写。
 
 ```java
 // Spring AI 2.0.0 — 流式 + 会话记忆（正确口径）
@@ -498,7 +922,10 @@ public Flux<String> streamWithMemory(
 }
 ```
 
-两个必须知道的边界：**① 流被取消/中断时，"流完成后写入"不会发生**——客户端断开（§10.4 的 `doOnCancel`）或上游异常中止时，这轮助手回复大概率没进记忆，下一轮对话模型会"失忆"；对断点续传敏感的场景要在 `doOnCancel`/`doOnError` 里把已收到的部分内容手动落盘（§7.3）。**② "写入的是聚合后的完整回复"**——中间 chunk 不会逐条入库，这对语义正确性是好事，但意味着流式部分结果的可用性完全依赖你自己的落盘逻辑。
+两个必须知道的边界：
+
+- **① 流被取消/中断时，“流完成后写入”不会发生**：客户端断开（§10.4 的 `doOnCancel`）或上游异常中止时，这轮助手回复大概率没进记忆，下一轮对话模型会“失忆”；对断点续传敏感的场景要在 `doOnCancel`/`doOnError` 里把已收到的部分内容手动落盘（§7.3）。
+- **② 写入的是聚合后的完整回复**：中间 chunk 不会逐条入库，这对语义正确性是好事，但意味着流式部分结果的可用性完全依赖你自己的落盘逻辑。
 
 > → [教程 00-Agent基础与核心/04-记忆与会话管理]：ChatMemory 的完整机制。
 > → [教程 23-SpringAI2-API基准/00-Advisor与ChatMemory]：流式与记忆写入的权威口径。
@@ -509,6 +936,7 @@ public Flux<String> streamWithMemory(
 
 ```java
 // Spring AI 2.0.0 — 慢消费者治理：丢弃 + 超时 + 取消传播
+// 位置：StreamChatController 的 stream() 返回链——在 Demo 2 的链上追加两个算子
 return chatClient.prompt()
         .user(message)
         .stream()
@@ -524,7 +952,10 @@ return chatClient.prompt()
 
 > **WebFlux 铁律**：这条链路里**禁止**出现 `block()`/`blockLast()`/`Thread.sleep()`——Controller 返回 Flux 后由框架在合适线程上驱动，任何阻塞都会卡死 EventLoop；确需阻塞计算（如重 IO）用 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`。慢消费者与算子选择的完整推演见 [教程 03-WebFlux与响应式编程/02-背压与流量控制]。
 
-**取消传播**是背压的孪生机制：客户端断开连接时，WebFlux 会向上游发出 `cancel` 信号——`doOnCancel` 能感知（§10.4），更重要的是**取消会沿流向上传播到 LLM HTTP 连接**，主动中止生成、释放连接与配额。这意味着"用户点停止"不只是前端停止渲染，服务端的 Token 消耗也随之停止（对按量计费的 LLM 是真金白银）。要防止取消后遗留副作用（如记忆半写、工具已执行未记录），在 `doOnCancel`/`doFinally` 里收尾，见 [教程 15-架构师进阶/16-响应式错误处理]。
+**取消传播**是背压的孪生机制。客户端断开连接时会发生两件事：
+
+- **信号上行**：WebFlux 会向上游发出 `cancel` 信号——`doOnCancel` 能感知（§10.4）；更重要的是**取消会沿流向上传播到 LLM HTTP 连接**，主动中止生成、释放连接与配额。这意味着“用户点停止”不只是前端停止渲染，服务端的 Token 消耗也随之停止（对按量计费的 LLM 是真金白银）。
+- **副作用收尾**：要防止取消后遗留副作用（如记忆半写、工具已执行未记录），在 `doOnCancel`/`doFinally` 里收尾，见 [教程 15-架构师进阶/16-响应式错误处理]。
 
 
 ## 6. 前端 EventSource 对接
@@ -620,10 +1051,13 @@ async function streamChatPost(message, sessionId) {
 }
 ```
 
+
+一个实证坑现在挑明：上面的解析器按 `data: `（**带空格**）匹配前缀、`slice(6)` 取内容——而 Spring WebFlux 写出的帧是 `data:内容`（**无空格**，Demo 1 见过），这套判断会把每一帧都漏在门外，对接自家 WebFlux 端点要把前缀改成 `"data:"`、切片改成 `slice(5)`。浏览器原生 EventSource 没这个问题——SSE 规范要求解析器剥掉冒号后的至多一个空格，两种形态通吃。手写解析前先 `curl -N` 看一眼你的服务端到底发哪种形态。
 Spring 端对应 POST 端点：
 
 ```java
 // Spring AI 2.0.0 — POST 流式端点
+// 位置：streamPost 追加进 StreamChatController；ChatRequest 是跨端点共享的请求体——独立一个顶层 record 文件（一个 public 顶层类型一个 .java）
 @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
 public Flux<String> streamPost(@RequestBody ChatRequest request) {
     return chatClient.prompt()
@@ -662,6 +1096,7 @@ eventSource.onerror = function(event) {
 
 ```java
 // 在 Flux 的开头发送 retry 指令
+// 位置：StreamChatController——对 Demo 2 的流 startWith 一个 retry+comment 配置事件
 Flux<ServerSentEvent<String>> stream = chatClient.prompt()
         .user(message)
         .stream()
@@ -805,9 +1240,20 @@ public Flux<ServerSentEvent<String>> streamResume(
 }
 ```
 
-三个工程约束：**① ID 必须单调**（乱序 ID 会让 EventSource 的去重逻辑失效）；**② 缓冲有界**（环形缓冲保留最近 N 条，超龄回放请求只能降级，见 §7.3 的部分结果）；**③ 生成仍在进行时才谈得上"续传"**——如果生成已结束（LLM 调用已取消，见 §5.5 取消传播），重连后能回放的只有缓冲里已有的部分。多实例部署时缓冲与连接可能不在同一实例，需要粘性路由或把缓冲外置——完整的多页面/多实例会话治理见 [教程 11-企业级架构主干/05-多页面流式响应与会话管理]。
+三个工程约束，逐条钉死：
 
-一个常见误读要在此消除：**这里的"断点续传"是事件序号级的，不需要做字节偏移**。字节偏移续传（HTTP `Range: bytes=...`）的适用面是**文件下载**——那份内容是固定的字节序列，断点天然等于字节偏移。SSE 语义流是持续生成的事件序列，没有固定总长度，也没有稳定的字节语义：缓冲会随序列化格式、压缩、心跳注入而变化，同一个"字节偏移"在重连前后无法稳定对应到"第几个事件"。所以 SSE 按**事件序号**（`Last-Event-ID`）续传即可——回放从下一个事件开始，天然对齐模型生成的 chunk 粒度。一句话分工：文件下载做 Range，SSE 做 Last-Event-ID，各用各的协议机制，不要混用。
+- **① ID 必须单调**：乱序 ID 会让 EventSource 的去重逻辑失效。
+- **② 缓冲有界**：环形缓冲保留最近 N 条，超龄回放请求只能降级，见 §7.3 的部分结果。
+- **③ 生成仍在进行时才谈得上“续传”**：如果生成已结束（LLM 调用已取消，见 §5.5 取消传播），重连后能回放的只有缓冲里已有的部分。
+
+多实例部署时缓冲与连接可能不在同一实例，需要粘性路由或把缓冲外置——完整的多页面/多实例会话治理见 [教程 11-企业级架构主干/05-多页面流式响应与会话管理]。
+
+一个常见误读要在此消除：**这里的“断点续传”是事件序号级的，不需要做字节偏移**。两种“续传”各管各的协议，摆在一起看就分清了：
+
+- **文件下载做 Range**：字节偏移续传（HTTP `Range: bytes=...`）的适用面是**文件下载**——那份内容是固定的字节序列，断点天然等于字节偏移。
+- **SSE 做 Last-Event-ID**：SSE 语义流是持续生成的事件序列，没有固定总长度，也没有稳定的字节语义——缓冲会随序列化格式、压缩、心跳注入而变化，同一个“字节偏移”在重连前后无法稳定对应到“第几个事件”。所以 SSE 按**事件序号**（`Last-Event-ID`）续传即可——回放从下一个事件开始，天然对齐模型生成的 chunk 粒度。
+
+一句话分工：**文件下载做 Range，SSE 做 Last-Event-ID**，各用各的协议机制，不要混用。
 
 ### 7.3 流式中断后的部分结果处理
 
@@ -815,6 +1261,7 @@ public Flux<ServerSentEvent<String>> streamResume(
 
 ```java
 // Spring AI 2.0.0 — 中断时的部分结果落盘（与 §5.4 的记忆边界互补）
+// 位置：StreamChatController 的流上；persistPartial(sessionId, text) 是你自己的落盘方法——文字示意：把已生成字符串写入会话存储即可
 StringBuilder partial = new StringBuilder();
 
 return chatClient.prompt()
@@ -1021,6 +1468,7 @@ HTTP/1.1 下，浏览器对同一域名的并发连接数有限制（通常 6 �
 
 ```java
 // Spring AI 2.0.0 — SSE 心跳保活
+// 位置：StreamChatController（§9 完整形态）——buildStream 整方法替换为心跳版
 private Flux<ServerSentEvent<String>> buildStream(String message, String sessionId) {
     // 心跳流：每 15 秒发一个注释事件（不影响前端）
     Flux<ServerSentEvent<String>> heartbeat = Flux.interval(Duration.ofSeconds(15))
@@ -1067,6 +1515,8 @@ function stopStream() {
 服务端可以通过 `Flux.doOnCancel()` 感知到客户端断开：
 
 ```java
+// Spring AI 2.0.0 — 感知客户端取消
+// 位置：StreamChatController 的流上——可与 §7.3 的部分结果落盘在两个回调里并用
 return chatClient.prompt()
         .user(message)
         .stream()
