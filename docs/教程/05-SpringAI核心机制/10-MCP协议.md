@@ -855,7 +855,9 @@ spring:
 
 ```java
 // config/ErrorSemanticsTools.java —— Spring AI 2.0.0 / MCP SDK mcp-core 2.0.0
-// （refundService 为你自己的业务 Service，注入方式与普通 Bean 相同）
+// RefundService 与 RefundNotFoundException 是你工程里已有的业务类
+//（RefundService 提供 queryStatus(id) 查退款状态；RefundNotFoundException 是 RuntimeException 子类）
+// 本文件代码逐行完整，照抄即可编译
 import java.util.List;
 import java.util.Map;
 
@@ -868,6 +870,12 @@ import org.springframework.context.annotation.Configuration;
 // builder() 提供 addTextContent/isError 等方法——错误语义的落点就在 isError 上
 @Configuration
 class ErrorSemanticsTools {
+
+    private final RefundService refundService;   // 业务 Service：构造器注入（Spring 标准做法）
+
+    ErrorSemanticsTools(RefundService refundService) {
+        this.refundService = refundService;
+    }
 
 @Bean
 McpServerFeatures.SyncToolSpecification refundQueryTool() {
@@ -905,6 +913,7 @@ McpServerFeatures.SyncToolSpecification refundQueryTool() {
                 // 由协议层转成 JSON-RPC error（协议错误），走重试/告警而不是喂给模型
             })
             .build();
+}
 }
 ```
 
