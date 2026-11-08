@@ -534,6 +534,7 @@ public class GatewayProxyTool implements ToolCallback {
         return ToolDefinition.builder()
                 .name(registration.toolId())
                 .description(registration.description())   // 审查通过版（ADR-308），非工具实时自述
+                .inputSchema(registration.parameterSchema())   // 登记时由调用方提交的线格式 Schema——Builder.build() 对 inputSchema 有非空校验（Assert.state），缺它调用即抛 IllegalStateException
                 .build();
     }
 

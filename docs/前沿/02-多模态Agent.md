@@ -12,6 +12,7 @@
 我们在 [教程 00-Agent基础与核心/00-Agent核心概念 核心概念](../教程/00-Agent基础与核心/00-Agent核心概念.md) 中定义的 Agent 是基于文本 LLM 的——输入是文本，输出也是文本。这在很多场景下足够强大，但在以下领域存在根本性瓶颈：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 瓶颈["单模态 Agent 的天花板"]
         B1["视觉理解<br/>无法分析截图、图表、UI"]
@@ -39,6 +40,7 @@ graph TB
 多模态 Agent 的基础是 **多模态大模型（LMM, Large Multimodal Model）**。与 LLM 不同，LMM 能同时处理多种模态的输入：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 输入["多模态输入"]
         I1["文本<br/>Text"]
@@ -96,6 +98,7 @@ graph LR
 视觉 Agent 的核心是让 LMM 理解图像内容。这包括多个层次的视觉能力：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 视觉能力["LMM 视觉理解的层次"]
         L1["Level 1：图像识别<br/>这是什么？（分类）"]
@@ -115,6 +118,7 @@ graph TB
 ### 2.2 视觉 Agent 架构
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 视觉Agent["视觉 Agent 架构"]
         CAPTURE["截图 / 图像采集"]
@@ -180,6 +184,7 @@ public class VisualTestAgent {
 ### 3.1 语音 Agent 的三个层级
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 语音Agent["语音 Agent 的三个层级"]
         subgraph L1["Level 1：ASR + LLM + TTS（流水线）"]
@@ -220,6 +225,7 @@ graph TB
 语音 Agent 比纯文本 Agent 多了几个维度的复杂性：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 挑战["语音 Agent 特有挑战"]
         C1["实时性<br/>延迟 > 1s 用户体验差"]
@@ -256,30 +262,34 @@ graph TB
 Spring AI 2.0 提供了音频模型（Audio Model）的抽象：
 
 ```java
-// Spring AI 音频转文字（Transcription）
+// 概念代码：骨架示意——API 名全部按 Spring AI 2.0.0 javap 实证的真实签名书写；
+// import 齐全、端到端可编译运行的真实全链路见 [教程 05-SpringAI核心机制/16-多模态与媒体能力 §8.1]
 @Service
 public class VoiceAgentService {
 
-    private final AudioTranscriptionModel transcriptionModel;
+    private final TranscriptionModel transcriptionModel;   // ASR：只有整段转写，无流式 transcribe
     private final ChatClient chatClient;
     private final TextToSpeechModel ttsModel;
 
-    public Flux<AudioStream> handleVoice(Flux<AudioData> voiceInput) {
-        // 1. 语音转文字
-        var transcription = voiceInput
-            .collectList()
-            .flatMap(audio -> transcriptionModel.transcribe(audio));
+    /** 语音问答：整段音频（Resource）→ 转写 → LLM → TTS 完整音频。 */
+    public Flux<byte[]> handleVoice(Resource voiceInput) {
+        // 1. 语音转文字：TranscriptionModel.transcribe(Resource) → String（javap 实证的真实便捷方法）
+        Mono<String> transcription = Mono.fromCallable(() ->
+                transcriptionModel.transcribe(voiceInput))
+            .subscribeOn(Schedulers.boundedElastic());     // 阻塞 IO 离开 EventLoop
 
         // 2. LLM 推理
-        var response = transcription
+        Mono<String> response = transcription
             .flatMap(text -> chatClient.prompt()
                 .user(text)
                 .call()
                 .content());
 
-        // 3. 文字转语音
-        return response
-            .flatMapMany(ttsModel::synthesize);
+        // 3. 文字转语音：TextToSpeechModel.call(String) → byte[]（javap 实证；无 synthesize 方法）
+        return response.flatMap(text ->
+                Mono.fromCallable(() -> ttsModel.call(text))
+                    .subscribeOn(Schedulers.boundedElastic()))
+            .flux();
     }
 }
 ```
@@ -289,7 +299,7 @@ public class VoiceAgentService {
 
 ### 4.1 多模态消息 API
 
-Spring AI 2.0 通过 `Media` 和 `Media.ContentType` 来支持多模态输入：
+Spring AI 2.0 通过 `Media`（`org.springframework.ai.content.Media`，javap 实证：嵌套类型只有 `Builder` 与 `Format`——`Format` 是一组静态 MIME 常量；**没有 `Media.ContentType`**）来支持多模态输入，完整规格正本见 [教程 05-SpringAI核心机制/16-多模态与媒体能力 §5.2]：
 
 ```java
 // 多模态消息构建
@@ -305,6 +315,7 @@ chatClient.prompt()
 ### 4.2 多模态架构在 Spring 中的集成
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 客户端["Spring AI 多模态客户端"]
         REQ["用户请求<br/>文本 + 图像 + 音频"]
@@ -351,14 +362,17 @@ graph TB
 
 ```java
 // 多模态感知的模型路由
+// 概念代码：Media 的真实访问器是 getMimeType()（返回 org.springframework.util.MimeType，
+// javap 实证——没有 getContentType()，MimeType 也没有 includes(String)，判前缀用 getType() 比较）；
+// Media 全规格见 [教程 05-SpringAI核心机制/16-多模态与媒体能力 §5.2]
 @Component
 public class MultimodalModelRouter {
 
     public String selectModel(List<Media> media) {
         boolean hasImage = media.stream()
-            .anyMatch(m -> m.getContentType().includes("image"));
+            .anyMatch(m -> m.getMimeType().getType().equals("image"));
         boolean hasAudio = media.stream()
-            .anyMatch(m -> m.getContentType().includes("audio"));
+            .anyMatch(m -> m.getMimeType().getType().equals("audio"));
 
         if (hasAudio) {
             return "gpt-4o";  // 唯一支持原生音频的模型
@@ -377,6 +391,7 @@ public class MultimodalModelRouter {
 ### 5.1 场景矩阵
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 多模态Agent应用["多模态 Agent 应用矩阵"]
         subgraph 企业["企业场景"]
@@ -446,6 +461,7 @@ sequenceDiagram
 ### 6.2 延迟与吞吐权衡
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 延迟权衡["多模态 Agent 的延迟来源"]
         D1["网络传输<br/>图像 / 音频上传<br/>100ms-1s"]
@@ -467,6 +483,7 @@ graph TB
 多模态模型的成本显著高于纯文本模型：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 成本对比["每百万 Token 成本对比（相对值）"]
         T["纯文本<br/>1x"] 
@@ -523,6 +540,6 @@ GPT-4o Realtime API 的出现标志着 Agent 从"轮次式交互"向"实时连�
 2. **三大应用方向**：视觉 Agent（UI 自动化、文档处理）、语音 Agent（语音助手、电话客服）、多模态 RAG（跨模态检索）各有独特的架构挑战。
 3. **成本与延迟是主要瓶颈**：图像和音频 Token 消耗远超文本，要求更精细的模型路由和成本治理。
 4. **实时交互是未来方向**：从轮次式到流式再到实时连续交互，Agent 架构需要全面演进。
-5. **Spring AI 生态准备不足**：虽然 Spring AI 2.0 支持多模态消息，但缺乏多模态模型路由、流式音频处理、图像生成等高级特性的完整抽象。
+5. **Spring AI 生态的能力面要按实证对表**：多模态消息（`Media`）与**图像生成抽象（`ImageModel`/`ImagePrompt` 全族 + OpenAI 实现，见 [教程 05-SpringAI核心机制/16-多模态与媒体能力 §2]）已经齐备**；缺的是多模态模型路由与真流式音频（TTS `stream()` 是伪流式，见 [教程 22-前沿专题/10-语音与实时多模态工程 §3.5]），视频等多模态生成面尚未有抽象。
 
 对于 Java Agent 架构师而言，建议在当前架构中预留多模态扩展点——即使今天的 Agent 只处理文本，未来添加图像和音频能力的可能性极高。

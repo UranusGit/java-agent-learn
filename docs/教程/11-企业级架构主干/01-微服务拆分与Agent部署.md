@@ -209,7 +209,7 @@ public class ToolExecutionController {
     }
 
     @PostMapping("/execute")
-    public ToolExecutionResult execute(@RequestBody ToolExecutionRequest request,
+    public ToolExecResult execute(@RequestBody ToolExecRequest request,
                                         @RequestHeader("X-Agent-Id") String agentId,
                                         @RequestHeader("X-Request-Id") String requestId) {
         // 1. 查找工具定义
@@ -237,24 +237,27 @@ public class ToolExecutionController {
             auditLogger.logResult(agentId, request.toolName(),
                     result, durationMs, requestId, true);
 
-            return new ToolExecutionResult(
+            return new ToolExecResult(
                     ToolStatus.SUCCESS, result, null, durationMs);
         } catch (Exception e) {
             long durationMs = (System.nanoTime() - startTime) / 1_000_000;
             auditLogger.logResult(agentId, request.toolName(),
                     null, durationMs, requestId, false);
-            return new ToolExecutionResult(
+            return new ToolExecResult(
                     ToolStatus.FAILED, null, e.getMessage(), durationMs);
         }
     }
 }
 
-public record ToolExecutionRequest(
+// 命名注意：这里有意用 ToolExecRequest/ToolExecResult——框架已有
+// org.springframework.ai.model.tool.ToolExecutionResult（executeToolCalls 的返回接口），
+// 1.x 的 ToolExecutionRequest 已删；同名会让读者 import 时撞类型
+public record ToolExecRequest(
         String toolName,
         Map<String, Object> arguments
 ) {}
 
-public record ToolExecutionResult(
+public record ToolExecResult(
         ToolStatus status,
         Object result,
         String error,
@@ -565,12 +568,15 @@ public class RemoteToolCallback implements ToolCallback {
     private final ToolServiceBlockingStub toolStub;
     private final String toolName;
     private final String description;
+    private final String inputSchema;   // 入参 JSON Schema——由工具服务登记端点下发（builder 必填，见下）
 
     public RemoteToolCallback(ToolServiceBlockingStub toolStub,
-                               String toolName, String description) {
+                               String toolName, String description,
+                               String inputSchema) {
         this.toolStub = toolStub;
         this.toolName = toolName;
         this.description = description;
+        this.inputSchema = inputSchema;
     }
 
     @Override
@@ -578,6 +584,8 @@ public class RemoteToolCallback implements ToolCallback {
         return ToolDefinition.builder()
                 .name(toolName)
                 .description(description)
+                .inputSchema(inputSchema)   // ★ 必填——Builder 对 inputSchema 有非空校验，
+                                            // 缺它 build() 即抛 IllegalStateException: inputSchema cannot be null or empty
                 .build();
     }
 
@@ -653,7 +661,7 @@ public class AsyncToolDispatcher {
     }
 
     // 发送异步工具调用
-    public String dispatchAsync(ToolExecutionRequest request) {
+    public String dispatchAsync(ToolExecRequest request) {
         String taskId = UUID.randomUUID().toString();
 
         // 发送到消息队列
@@ -861,7 +869,7 @@ spring:
 public interface ToolServiceClient {
 
     @PostMapping("/execute")
-    ToolExecutionResult execute(@RequestBody ToolExecutionRequest request);
+    ToolExecResult execute(@RequestBody ToolExecRequest request);
 
     @GetMapping("/list")
     List<ToolDefinition> listTools();

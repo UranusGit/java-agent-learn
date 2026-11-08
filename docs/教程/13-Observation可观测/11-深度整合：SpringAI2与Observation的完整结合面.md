@@ -62,10 +62,10 @@ flowchart LR
 
 | 配置键 | 默认 | 作用层 | 说明 |
 |---|---|---|---|
-| `spring.ai.chat.client.observations.log-prompt` | false | **ChatClient 层** | 请求 prompt 进 ChatClient 观测上下文 |
-| `spring.ai.chat.client.observations.log-completion` | false | **ChatClient 层** | 回复内容进 ChatClient 观测上下文 |
-| `spring.ai.chat.observations.log-prompt` | false | **ChatModel 层** | 发给 LLM 的完整 prompt 进 ChatModel 观测 |
-| `spring.ai.chat.observations.log-completion` | false | **ChatModel 层** | LLM 回复进 ChatModel 观测 |
+| `spring.ai.chat.client.observations.log-prompt` | false | **ChatClient 层** | 把请求 prompt 原文打进**日志**（`ChatClientPromptContentObservationHandler`，`onStop` 里 `logger.info`——内容不进 span 属性） |
+| `spring.ai.chat.client.observations.log-completion` | false | **ChatClient 层** | 把回复内容打进**日志**（`ChatClientCompletionObservationHandler`，同上） |
+| `spring.ai.chat.observations.log-prompt` | false | **ChatModel 层** | 把发给 LLM 的完整 prompt 打进**日志**（`ChatModelPromptContentObservationHandler`——内容不进 span 属性） |
+| `spring.ai.chat.observations.log-completion` | false | **ChatModel 层** | 把 LLM 回复打进**日志**（`ChatModelCompletionObservationHandler`，同上） |
 | `spring.ai.chat.observations.include-error-logging` | false | ChatModel 层 | 错误信息进观测 |
 | `spring.ai.image.observations.log-prompt` | false | ImageModel 层 | 图像 prompt 进观测 |
 | `spring.ai.tools.observations.include-content` | false | **ToolCalling 层** | 工具参数+结果进观测 |
@@ -73,8 +73,9 @@ flowchart LR
 
 **两个易踩的细节**（实证发现，多数教程讲错）：
 
-1. **`chat.client` 与 `chat` 是两层不同的观测**：`spring.ai.chat.client.observations.*` 控制 ChatClient 层 span 的内容；`spring.ai.chat.observations.*` 控制 ChatModel 层。同一次请求里两层 span 都存在（01 关 span 树），打开哪层的内容就在哪层看；
+1. **`chat.client` 与 `chat` 是两层不同的观测**：`spring.ai.chat.client.observations.*` 控制 ChatClient 层的内容出口（内容 Handler 在 `onStop` 里打日志）；`spring.ai.chat.observations.*` 控制 ChatModel 层（同款机制）。同一次请求里两层观测都存在（01 关 span 树），打开哪层就在哪层的日志看；
 2. **全部默认 false 不是偷懒，是合规设计**：内容（prompt/参数/结果）都是高基数+潜在敏感数据，默认不进观测管道；打开必须配套脱敏（04 关范式）。
+3. **内容 Handler 的 Tracer 双分支只影响日志格式，不影响开关生效**：`ChatClientAutoConfiguration` 与 `ChatObservationAutoConfiguration` 各有 `TracerPresentObservationConfiguration` / `TracerNotPresentObservationConfiguration` 两个装配分支（sources 实证）——Tracer 在场时内容 Handler 被 `TracingAwareLoggingObservationHandler` 包装（日志行带 traceId），不在场时注册裸 Handler 照常打日志。**不存在"没 Tracer 就静默不生效"**——别按那个误传去排查。
 
 ## 11.4 自动装配解剖：六个 AutoConfiguration 与 Tracer 双分支
 
@@ -89,7 +90,7 @@ jar 实证的装配类与关键行为：
 | model-image-observation | `ImageObservationAutoConfiguration` | image 内容 handler |
 | vector-store-observation | `VectorStoreObservationAutoConfiguration` | `VectorStoreQueryResponseObservationHandler`（`log-query-response` 开关） |
 
-**TracerPresent / TracerNotPresent 双分支**（javap 实证存在于 `ChatObservationAutoConfiguration` 内部类）：classpath 有 tracing bridge 时，`ErrorLoggingObservationHandler` 走带 `Tracer` 的构造（错误日志带 traceId），否则走降级构造。**这就是 06 关"引一个依赖，错误日志自动带链路号"的装配层原理**——你不用配任何东西，Boot 按依赖在场与否自动选择。
+**TracerPresent / TracerNotPresent 双分支**（javap 实证存在于 `ChatObservationAutoConfiguration` 内部类）：classpath 有 tracing bridge 时，`ErrorLoggingObservationHandler` 走带 `Tracer` 的构造（错误日志带 traceId），否则走降级构造。同一双分支结构也存在于 `ChatClientAutoConfiguration`（client 层的内容 Handler 同款处理——见 §11.3 细节 3）。**这就是 06 关"引一个依赖，错误日志自动带链路号"的装配层原理**——你不用配任何东西，Boot 按依赖在场与否自动选择。
 
 **你的替换点规则**（与 04 关实践互为印证）：
 
@@ -131,11 +132,11 @@ Spring AI 的 KeyNames 枚举不是自造词——落成标签后与 OpenTelemet
 
 | Span 类型 | gen_ai.* 标准属性（或语义） | 对应本篇观测点 |
 |---|---|---|
-| LLM 调用 | `gen_ai.system`（openai/deepseek…）、`gen_ai.request.model`、`gen_ai.usage.input_tokens`/`output_tokens`、`gen_ai.response.finish_reason` | 观测点 2 ChatModel |
+| LLM 调用 | `gen_ai.system`（openai/deepseek…）、`gen_ai.request.model`、`gen_ai.usage.input_tokens`/`output_tokens`、`gen_ai.response.finish_reasons` | 观测点 2 ChatModel |
 | 工具调用 | 工具名/入参摘要/结果状态 | 观测点 4 ToolCalling（`ToolCallingObservationContext` 所载即此信息） |
 | 检索 | 查询摘要/命中数/topk | 观测点 7 VectorStore（query/命中数/topK 同义） |
 
-对照读法：`AI_PROVIDER`→`gen_ai.system`、`REQUEST_MODEL`→`gen_ai.request.model`、`USAGE_INPUT_TOKENS/OUTPUT_TOKENS`→`gen_ai.usage.input_tokens/output_tokens`、`FINISH_REASONS`→`gen_ai.response.finish_reason`——**枚举名是 Spring AI 的写法，落出的标签 key 就是 gen_ai 词汇**。你的 Handler/Convention 只要按上面三套枚举对齐，就免费与 OTel 生态（Collector/存储后端/看板）互通。自定义扩展属性一律用自有前缀（`spring.ai.*`、公司域前缀），禁止占用 gen_ai 标准词位。
+对照读法：`AI_PROVIDER`→`gen_ai.system`、`REQUEST_MODEL`→`gen_ai.request.model`、`USAGE_INPUT_TOKENS/OUTPUT_TOKENS`→`gen_ai.usage.input_tokens/output_tokens`、`FINISH_REASONS`→`gen_ai.response.finish_reasons`（复数——枚举名 FINISH_REASONS 本身即提示可多值）——**枚举名是 Spring AI 的写法，落出的标签 key 就是 gen_ai 词汇**。你的 Handler/Convention 只要按上面三套枚举对齐，就免费与 OTel 生态（Collector/存储后端/看板）互通。自定义扩展属性一律用自有前缀（`spring.ai.*`、公司域前缀），禁止占用 gen_ai 标准词位。
 
 想在框架观测点之外手动给业务观测挂 gen_ai 词汇（如自建统一的模型调用门面），姿势是低基数 KeyName + `observe`：
 
@@ -165,23 +166,23 @@ Observation.createNotStarted("chat.completion", registry)
 
 | gen_ai 语义约定（spec 仓库） | Spring AI 2.0 实现（§11.5 实证） | 差异 / 缺失 |
 |---|---|---|
-| `gen_ai.system`、`gen_ai.operation.name`、`gen_ai.request.model`、`gen_ai.usage.input_tokens/output_tokens`、`gen_ai.response.finish_reason` 等 span 属性 | `AI_PROVIDER`、`AI_OPERATION_TYPE`、`REQUEST_MODEL`、`USAGE_INPUT_TOKENS/OUTPUT_TOKENS`、`FINISH_REASONS` 落出的标签 | **词位对齐**——同词汇同语义，主路径免改造互通 |
+| `gen_ai.system`、`gen_ai.operation.name`、`gen_ai.request.model`、`gen_ai.usage.input_tokens/output_tokens`、`gen_ai.response.finish_reasons` 等 span 属性 | `AI_PROVIDER`、`AI_OPERATION_TYPE`、`REQUEST_MODEL`、`USAGE_INPUT_TOKENS/OUTPUT_TOKENS`、`FINISH_REASONS` 落出的标签 | **词位对齐**——同词汇同语义，主路径免改造互通 |
 | `gen_ai.conversation.id`（**MAY / opt-in**：须显式开启，不默认携带） | ChatClient 层 `CHAT_CLIENT_CONVERSATION_ID`（高基数） | **半对齐**——Spring AI 观测点能带会话 id，但 spec 侧此属性是 opt-in：接 Collector 时需自定义 processor 把会话 id 显式注入为该属性，框架无内置开关 |
 | Agent 形态：`invoke_agent` 等 `gen_ai.agent.*` span / 属性 | 无对应——编排层走自研 Observation（ChatClient / ChatModel 观测，`spring.ai.*` 词汇） | **未对齐**——Spring AI 2.0 不产 `invoke_agent` 形态的 span；要出 spec 形态的 agent span，按 §11.7 的业务观测姿势自建并挂 gen_ai 词位 |
 | 工具执行 + **MCP 遥测约定**（已入 spec 仓库） | `TOOL_DEFINITION_NAME`、`TOOL_CALL_ARGUMENTS/RESULT` 等工具标签 | **部分对齐**——工具名 / 参数 / 结果语义同位；但 `gen_ai.tool.*` 与 MCP 遥测的具体词位属演进层，Spring AI 未承诺跟随 |
 | 评测结果（evaluation results）约定（已入 spec 仓库） | 无——评估信号不在框架观测点内 | **缺失**——须按 §11.7 自建业务观测补位 |
-| 指标 `gen_ai.client.token.usage`：**Histogram**，单位 `{token}`，`gen_ai.token.type=input|output` 必带 | Token 以高基数标签进 trace；[教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断 §7] 用 Micrometer **Counter** 聚合同名指标 | **同名字不同仪器**——见下方警示 |
+| 指标 `gen_ai.client.token.usage`：**Histogram**，单位 `{token}`，`gen_ai.token.type=input|output` 必带 | Token 以高基数属性进 trace；框架经 `ChatModelMeterObservationHandler`（`ModelUsageMetricsGenerator`）**自动注册同名 Counter**——13/07 §7.3 自建的 `agent.token.cost` 是另一名字，刻意让出了框架名 | **同名字不同仪器**——见下方警示 |
 
 读法示范：六行不是六种问题，是四档——第一行是"**免费**"（词位对齐，Handler 按枚举写就通）；第二行"**半对齐**"（数据两边都有，差一个显式注入动作）；第三、四、五行是"**要动手**"（自建观测补位，spec 侧还在演进，别追太紧）；第六行是"**要警惕**"（不是缺功能，是同名不同仪器——接管道时最容易踩的一档，单独展开如下）。
 
-> **⚠️ 同名字，不同仪器：`gen_ai.client.token.usage`**。spec 里它是 **Histogram**（直方图：带分布桶、可算 P95/分布，且必须按 `gen_ai.token.type=input|output` 拆序列）；[教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断 §7.3] 里自建的是同名 **Micrometer Counter**（累加总量，标签值还多了 spec 没有的 `total`）。同一名字两种仪器，接 OTel Collector 时必须想清楚：Counter 推上去是 **sum**，不带分布——下游按 spec 语义消费（P95 面板、分布看板）会对不上：
+> **⚠️ 同名字，不同仪器：`gen_ai.client.token.usage`**。spec 里它是 **Histogram**（直方图：带分布桶、可算 P95/分布，且必须按 `gen_ai.token.type=input|output` 拆序列）；框架在 ChatModel/Embedding 层**自动注册**的却是同名 **Micrometer Counter**（`ModelUsageMetricsGenerator` 用 `Counter.builder` 注册，标签值还多了 spec 没有的 `total`）。[教程 13-Observation可观测/07-指标治理：Token计量、SLO与基数熔断 §7.3] 自建的 `agent.token.cost` 是**另一个名字**——它刻意让出了框架名，两者不冲突。真正的冲突在框架名与 spec 名之间：Counter 推上去是 **sum**，不带分布——下游按 spec 语义消费（P95 面板、分布看板）会对不上：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     NAME["同一个指标名<br/>gen_ai.client.token.usage"]
     NAME -->|"spec 语义：Histogram<br/>gen_ai.token.type = input/output 拆序列"| HIST["DistributionSummary / OTel Histogram<br/>带分布桶，可算 P95"]
-    NAME -->|"教程 07 关形态：Micrometer Counter<br/>总量累加，多一个 total 标签值"| SUM["OTel sum<br/>无分布"]
+    NAME -->|"框架内置形态：Micrometer Counter<br/>总量累加，多一个 total 标签值"| SUM["OTel sum<br/>无分布"]
     HIST --> OK["后端按 spec 语义消费：P95 面板 / 分布看板直接可用"]
     SUM --> FIX["下游按 spec 消费对不上：换仪器或管道层改自有前缀"]
 ```
@@ -190,9 +191,9 @@ flowchart TB
 
 | 你的需求 | 仪器选择 | `gen_ai.client.token.usage` 名字的归属 |
 |---|---|---|
-| 只要总量台账（成本归因、账单核对） | 保留 Counter | 管道层改自有前缀（如 `demo01.token.usage`），spec 名字让出来 |
-| 要 P95 / 分布看板（跨服务聚合） | 换 `DistributionSummary`，按 input/output 拆标签 | 保留 spec 原名——形态即符合约定 |
-| 两种都要 | Counter + DistributionSummary 并存 | 各归各名：Counter 挂自有前缀，Histogram 占 spec 名 |
+| 只要总量台账（成本归因、账单核对） | 用框架内置 Counter（零代码，现成） | 框架名照用——台账消费 sum 语义无碍 |
+| 要 P95 / 分布看板（跨服务聚合） | **自建** `DistributionSummary`（自建指标挂自有前缀） | spec 原名已被框架 Counter 占着——自建分布指标别复用此名，或管道层把框架名改名让位 |
+| 两种都要 | 框架 Counter + 自建 DistributionSummary 并存 | 各归各名：sum 台账留框架名，分布看板挂自有前缀 |
 
 **边界**：本小节是上游对照，不改变本篇任何实证结论——三套 KeyNames 的落标签行为以 §11.5 为准；§11.5 末尾"自定义扩展属性一律用自有前缀、禁止占用 gen_ai 标准词位"的纪律在 spec 侧同样成立（扩展词位不得冒用 gen_ai 前缀）；spec 侧 Development 状态意味着上表任何一行都可能随版本漂移，接生产管道前按 spec 仓库当前版本再核对一遍。
 
@@ -236,19 +237,19 @@ spring:
         model: deepseek-v4-flash
         timeout: 600s
       embedding:
-        options:
-          model: text-embedding-v3   # embedding 观测点需要（RAG 教学规划依赖，按实际可用的 embedding 端填写）
+        model: text-embedding-v3     # 2.0 起配置键扁平化——旧的 embedding.options.model 层级已弃用（embedding 观测点需要，按实际可用的 embedding 端填写）
     # ↓↓↓ 内容暴露开关：默认全注释（本地观测不需要，见下方实证说明）。
-    #    只有当正文要出现在后端 span 属性 / 框架自带日志时，才按场景解开对应行，生产开前先脱敏（04 关）
+    #    注意出口分层：chat 两层开关的正文走框架日志（不进 span 属性）；tools/vectorstore 开关的正文走 span 属性。
+    #    按场景解开对应行，生产开前先脱敏（04 关）
     # chat:
     #   observations:
-    #     log-prompt: true             # 需要：后端 span 上看完整 prompt / 框架日志打 prompt
-    #     log-completion: true         # 需要：后端 span 上看回复正文 / 框架日志打回复
+    #     log-prompt: true             # 需要：框架日志打完整 prompt（内容 Handler logger.info，不进 span）
+    #     log-completion: true         # 需要：框架日志打回复正文（同上）
     #     include-error-logging: true  # 需要：排障期让错误信息进观测管道
     # chat.client:
     #   observations:
-    #     log-prompt: true             # 需要：ChatClient 层 span 上看请求侧内容（注意与 chat 层互相独立）
-    #     log-completion: true         # 需要：ChatClient 层 span 上看响应侧内容
+    #     log-prompt: true             # 需要：ChatClient 层框架日志打请求侧内容（注意与 chat 层互相独立）
+    #     log-completion: true         # 需要：ChatClient 层框架日志打响应侧内容
     # tools:
     #   observations:
     #     include-content: true        # 需要：工具参数+结果上后端 span（本地 Handler 不需要，Context 对象里本就有）

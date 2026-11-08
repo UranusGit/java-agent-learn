@@ -87,6 +87,7 @@
 - **备选**：A：等官方/引社区实现（不可控）；B：自研 `implements ChatMemoryRepository`（4 个同步方法 `findConversationIds()` / `findByConversationId(String)` / `saveAll(String, List<Message>)` / `deleteByConversationId(String)`，javap 实证签名）；C：JDBC 仓库（官方 starter 本地未实证，且客服会话 24h TTL 语义 Redis 更贴）。
 - **决策与取舍**：B。**教训沉淀**：自研的代价是边角自己踩——`saveAll` 必须是**整体替换**语义（官方 `InMemoryChatMemoryRepository` 即 `Map.put` 整体覆盖，框架每轮传入的已是完整窗口），初版若写成 RPUSH 追加会让历史越攒越多，Redis 侧对应「先删后写」；序列化必须走 `Message → Map → JSON`、读回按 `MessageType` 用 `.builder()` 重建——**禁止** `GenericJackson2JsonRedisSerializer` 直存 `Message`（其字段 `private final` 且无 property-based Creator，读回必炸，round-trip 实证教训，[04 §2.3] 序列化铁律）。
 - **后果与可回滚性**：中。换存储 = 换 repository 实现类，门面 `MessageWindowChatMemory` 不动。**落地形态**：**学习态 = 官方自动装配的 `InMemoryChatMemoryRepository` 先行**（零 Redis 跑通记忆链路，应用重启记忆丢失在学习态可接受）；**生产态 = 自研 `RedisChatMemoryRepository`**（需在 pom.xml 添加 `spring-boot-starter-data-redis`，同步 `RedisTemplate` + StringRedisTemplate）。决策逻辑（自研实现 SPI 补官方缺口、序列化纪律）不变，仅实现类与依赖随形态切换。
+- **修订记录（2026-11-08）**：决策依据更新——官方 JDBC 记忆仓储模块 2.0.0 已拉 jar 实证可用（`spring-ai-starter-model-chat-memory-repository-jdbc`，BOM 收录，[教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储 §4.5]）；上文「无官方 Redis 仓库」的绝对化表述随之失效（官方另有 redis/mongodb/neo4j/cassandra 仓储模块，但 jar 未拉取未实证）。**自研决策维持**，依据重立为：①官方 Redis 模块 jar 未实证（铁律 0，采用前先拉包 javap）；②本项目要 24h TTL 与多租户列扩展，官方 JDBC 模块均不提供且对工具消息静默过滤——只需标准 JDBC 持久化的项目可直接采用官方 starter。
 
 #### ADR-7：长会话压缩用自研完整 ChatMemory（非装饰器）
 

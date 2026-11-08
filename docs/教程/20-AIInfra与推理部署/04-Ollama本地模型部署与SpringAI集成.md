@@ -278,12 +278,12 @@ public class LocalChatController {
 import org.springframework.ai.openai.OpenAiChatOptions;
 
 // 在某次请求中切换本地模型（多模型混布场景：小模型做分类，大模型做生成）
+// 注意：ChatClientRequestSpec.options(...) 只收 Builder 本身（javap 实证单泛型重载）——不调 build()
 this.chatClient.prompt()
         .user("对这段用户反馈做情感分类：……")
         .options(OpenAiChatOptions.builder()
                 .model("qwen3:4b")
-                .temperature(0.1)
-                .build())
+                .temperature(0.1))
         .call()
         .content();
 ```
@@ -297,7 +297,7 @@ this.chatClient.prompt()
 | `OpenAiChatOptions.builder` | `public static OpenAiChatOptions.Builder builder()` | 无参静态工厂；`Builder` 继承自 `OpenAiChatOptions$AbstractBuilder`，而后者继承 `DefaultToolCallingChatOptions$Builder` |
 | `model(String)` | `B model(String model)` | **声明在 `ChatOptions.Builder` 通用契约、由 `DefaultChatOptionsBuilder` 实现**（javap 实证继承链），所以 OpenAI/DeepSeek 等所有 options 的 Builder 都能链 `.model("...")`；值在此场景是 Ollama tag |
 | `temperature(Double)` | `B temperature(Double temperature)` | 同样来自通用契约；传 null 表示清除覆盖回落默认 |
-| `build()` | `OpenAiChatOptions build()` | 出不可变选项对象，交给 `.options(...)` 做请求级覆盖 |
+| `build()` | `OpenAiChatOptions build()` | 出不可变选项成品——供 `OpenAiChatModel.builder().options(...)` 这类**收成品**的装配入口使用；**`ChatClient` 请求级 `.options(...)` 只收 Builder 本身**（javap 实证单泛型重载 `<B extends ChatOptions.Builder<?>>`），不要先 `build()` 再传 |
 
 关于 2.0.0 的一个底层变化：javap `AbstractOpenAiProperties` 时可见其持有 `com.openai.credential.Credential` 类型的字段——2.0.0 的 openai 模块底层已切换到 OpenAI 官方 Java SDK 的凭证体系。这解释了一个集成现象：鉴权相关的高级配置（自定义凭证、Azure 路径等）在 2.0 里走的是官方 SDK 的类型，而不是 1.x 的 Spring 自有类型。对 Ollama 场景无感（本地无鉴权），但在做「同一 starter 多后端」的网关层设计时要知道这层存在。
 
@@ -319,16 +319,15 @@ javap -classpath "$JAR" <全限定类名>     # 核对真实签名后再写文�
 
 ### 3.4 嵌入模型接入：配置键已实证
 
-Ollama 同样以 OpenAI 兼容格式暴露嵌入端点（`/v1/embeddings`），因此嵌入本地化也走方案 A。**嵌入专属配置键本轮已 javap 实证**：`OpenAiEmbeddingProperties` 的 `CONFIG_PREFIX` 实测为 `"spring.ai.openai.embedding"`，其嵌套 `Options` 类有 `getModel()` 与 `getDimensions()`——对应：
+Ollama 同样以 OpenAI 兼容格式暴露嵌入端点（`/v1/embeddings`），因此嵌入本地化也走方案 A。**嵌入专属配置键本轮已 javap 实证**：`OpenAiEmbeddingProperties` 的 `CONFIG_PREFIX` 实测为 `"spring.ai.openai.embedding"`，`model` / `dimensions` 直接挂在该前缀下（嵌套 `options.*` 只是 `@Deprecated(forRemoval=true)` 的兼容层——旧键经 setter 委托仍生效，但新代码一律写扁平键）：
 
 ```yaml
 spring:
   ai:
     openai:
       embedding:
-        options:
-          model: nomic-embed-text      # Ollama 的嵌入模型 tag
-          dimensions: 768              # 与向量库表维度严格对齐
+        model: nomic-embed-text      # Ollama 的嵌入模型 tag（扁平规范键，javap 实证）
+        dimensions: 768              # 与向量库表维度严格对齐
 ```
 
 Java 侧注入的仍是统一的 `EmbeddingModel` 接口（`embed(String)`、`embed(List<String>)` 等方法均为基线实证 API），向量库照常组合（pgvector 维度规划与索引选型见 [教程 15-架构师进阶/06-索引与检索工程深度]）。**`dimensions` 必须与建表时的向量维度一致**：换成不同维度的嵌入模型 = 全库重新嵌入 + 建表迁移，这是 RAG 系统里最贵的「配置改动」之一。

@@ -123,7 +123,7 @@ public class ChatConfig {
 | Builder.promptTemplate | `promptTemplate(PromptTemplate)` | 命中文档注入 prompt 的模板，默认"问题+上下文"形态 |
 | Builder.protectFromBlocking | `protectFromBlocking(boolean)` | scheduler 便捷开关（字节码实证）：`true` → 用 `BaseAdvisor.DEFAULT_SCHEDULER`（boundedElastic，检索不堵 EventLoop）；`false` → `Schedulers.immediate()`；与 `scheduler(...)` 二选一 |
 | SearchRequest.Builder.topK | `topK(int)` | 召回条数，**默认 4**（构造器字节码实证） |
-| SearchRequest.Builder.similarityThreshold | `similarityThreshold(double)` | 相似度门槛，**2.0.0 默认 0.0 即不过滤**（构造器字节码实证）——与 1.x 的 0.75 不同，跨版本务必显式配 |
+| SearchRequest.Builder.similarityThreshold | `similarityThreshold(double)` | 相似度门槛，**2.0.0 默认 0.0 即不过滤**（构造器字节码实证；1.0 GA 起默认同为 0.0，并非更早传闻的 0.75）——跨版本务必显式配，别把过滤交给默认值 |
 | SearchRequest.Builder.similarityThresholdAll | `similarityThresholdAll()` | 语义化写法：阈值设 0 全量召回 |
 | SearchRequest.Builder.filterExpression | `filterExpression(String)` | 元数据过滤表达式（如按设备类型筛文档），另有 `Filter.Expression` 形态 |
 
@@ -387,7 +387,7 @@ sequenceDiagram
 
 1. "这次回答检索了吗"看哪个事件？命中数从 `VectorStoreObservationContext` 的哪个方法取？
 2. `getQueryRequest()` 与 `getQueryResponse()` 各自什么时候为 null？哪种操作形态会踩到？
-3. `SearchRequest` 不配 `similarityThreshold` 时 2.0.0 默认是多少？与 1.x 的差异意味着什么风险？
+3. `SearchRequest` 不配 `similarityThreshold` 时 2.0.0 默认是多少？为什么"跨版本务必显式配"仍然成立？
 4. 内置 `VectorStoreQueryResponseObservationHandler` 生产慎用的两条理由是什么？自建 Handler 怎么避开？
 5. RETRIEVAL 事件"命中=1 但答案仍错"时，下一步该怀疑检索还是模型？黄金路径怎么走？
 

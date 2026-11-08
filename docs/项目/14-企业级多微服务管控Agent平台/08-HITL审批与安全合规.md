@@ -133,7 +133,7 @@ public class ApprovalService {
 
 ### 2.3 本节测试与验证（HITL 人工审批）
 
-**前置条件**：`SecurityException` 依赖就绪；admin 审批端可收到审批卡。
+**前置条件**：admin 审批端可收到审批卡；`spring.ai.tools.throw-exception-on-error` 保持默认 **false**（configuration-metadata 实证——工具异常默认转错误结果回模型，不向外抛，见步骤 2 判据）。
 
 **材料**：§二 `ApprovalToolWrapper` + `ApprovalService`。
 
@@ -142,7 +142,7 @@ public class ApprovalService {
 | # | 操作 | 预期（PASS 判据） |
 |---|------|------------------|
 | 1 | 手写两份类后编译 | `BUILD SUCCESS`；`ToolCallback`/`ToolDefinition`/`ToolContext` 真实 API（javap 实证） |
-| 2 | 高危工具（如 deleteFile）调用**未审批** | 抛 `SecurityException`（"高危操作未获审批"），工具被拒 |
+| 2 | 高危工具（如 deleteFile）调用**未审批** | 工具未执行；包装层抛的 `SecurityException` 经默认 `throw-exception-on-error=false` 转为错误结果回填模型（`DefaultToolExecutionExceptionProcessor`），模型收到"高危操作未获审批: xxx"并向用户转述（grep 工具执行日志/回填文本 PASS） |
 | 3 | 审批通过后用 `decide(id, true)` | `await` 返回 true，放行调用 delegate |
 | 4 | 审批超时（>5min 未批） | 默认拒绝，不执行 |
 | 5 | 落点核对 | 拦截发生在 `ToolCallback` 包装层 / `ToolCallingManager` 装饰器，**非 Advisor**（铁律，见 §二铁律确认） |
@@ -161,6 +161,7 @@ import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.core.Ordered;
 import org.springframework.stereotype.Component;
 import java.util.List;
 
@@ -189,6 +190,11 @@ public class InjectionGuardAdvisor implements CallAdvisor {
 
     @Override
     public String getName() { return "InjectionGuardAdvisor"; }
+
+    @Override
+    public int getOrder() {   // javap 实证：Advisor extends Ordered，getOrder() 抽象不实现即编译不过；链排序读 getOrder()（OrderComparator），@Order 注解不参与
+        return Ordered.HIGHEST_PRECEDENCE + 100;   // 注入防护最外层（外于记忆 HP+200：脏输入先拦，别让它进记忆链）
+    }
 }
 ```
 

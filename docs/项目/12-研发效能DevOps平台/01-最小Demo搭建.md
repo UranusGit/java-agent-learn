@@ -582,7 +582,7 @@ public class CodeQaService {
                     .system("你是资深 Java 工程师，只依据给定代码片段回答；引用来源必须是片段的 file_path。")
                     .user("问题：" + question + "\n\n代码片段：\n" + hitsToPrompt(hits))
                     .call()
-                    .entity(String.class);   // 真实重载（[教程 23-SpringAI2-API基准/02-Tool与Observation真实API §2]）
+                    .content();   // ★ 本步修改：原为 entity(String.class)——拿纯文本用 content()；entity() 是结构化绑定入口（会向提示词注入 JSON 格式指令并反序列化），拿 String.class 凑数既污染提示词又多绕一道转换
             return new CodeAnswer(answer,
                     hits.stream().map(CodeSearchService.CodeHit::filePath).distinct().toList());
         }).subscribeOn(Schedulers.boundedElastic());
@@ -811,6 +811,6 @@ curl -s "http://localhost:8081/demo12/qa?question=alphaBlend&repo=lab"
 
 ## 7. 总结
 
-v1 用完整可手写代码立住了代码库 RAG 地基：`JavaChunkIndexer` 做方法边界分块（胜负手；生产态换 JavaParser）、`FtsStore` 内存倒排承载词汇路（pgvector+FTS 学习态等价）、`CodeSearchService` 用 RRF 融合两路（只看排名不看量纲，换路公式不变）、`CodeQaService` 注入上下文生成带引用溯源的答案（零命中诚实拒答）。**所有 Spring AI API 均按 [教程 23-SpringAI2-API基准] 书写**（`ChatClient.Builder`、`entity(Class)`、`Mono.fromCallable + boundedElastic`）。
+v1 用完整可手写代码立住了代码库 RAG 地基：`JavaChunkIndexer` 做方法边界分块（胜负手；生产态换 JavaParser）、`FtsStore` 内存倒排承载词汇路（pgvector+FTS 学习态等价）、`CodeSearchService` 用 RRF 融合两路（只看排名不看量纲，换路公式不变）、`CodeQaService` 注入上下文生成带引用溯源的答案（零命中诚实拒答）。**所有 Spring AI API 均按 [教程 23-SpringAI2-API基准] 书写**（`ChatClient.Builder`、`.call().content()` 拿纯文本（`entity()` 是结构化绑定入口，不拿 `String.class` 凑数）、`Mono.fromCallable + boundedElastic`）。
 
 > 本节核对（一句话）：四行总结分别对应 §3 步骤 2（分块/索引）、步骤 3（RRF/问答）、步骤 4（repo 隔离），与正文口径一致即 PASS。

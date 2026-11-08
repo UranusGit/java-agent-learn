@@ -352,9 +352,9 @@ sequenceDiagram
 
 | 配置键 | 类型 | 默认值 | 作用 |
 |--------|------|--------|------|
-| `spring.ai.chat.client.enabled` | `boolean` | `false` | 顶层开关：是否自动装配 `ChatClient.Builder` |
+| `spring.ai.chat.client.enabled` | `boolean` | `true` | 顶层开关：是否自动装配 `ChatClient.Builder`（默认就开着） |
 | `spring.ai.chat.client.tool-calling.enabled` | `boolean` | `true` | 自动把 `ToolCallingAdvisor` 挂进每个 ChatClient 的 Advisor 链（ReAct 循环的来源，默认就开着） |
-| `spring.ai.chat.client.tool-calling.advisor-order` | `int` | `-2147483348`（=`Ordered.HIGHEST_PRECEDENCE + 100`，接近最优先） | 自动装配的 `ToolCallingAdvisor` 在链中的顺序 |
+| `spring.ai.chat.client.tool-calling.advisor-order` | `int` | `-2147483348`（=`Ordered.HIGHEST_PRECEDENCE + 300`，即 `ToolCallingAdvisor.DEFAULT_ORDER`） | 自动装配的 `ToolCallingAdvisor` 在链中的顺序 |
 
 ### 3.5 自定义 ReAct Advisor
 

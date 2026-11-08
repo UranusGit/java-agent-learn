@@ -507,7 +507,8 @@ Demo 3 的目标：**不自研任何 Advisor，只挂框架自带的两个（Saf
 
 ```java
 // 文件：src/main/java/com/example/chatchain/ChatChainDemoApplication.java——runOnce 整方法替换
-// ★ 本步新增 import：java.util.List、org.springframework.ai.chat.memory.ChatMemory、
+// ★ 本步新增 import：java.util.List、org.springframework.core.Ordered、
+//   org.springframework.ai.chat.memory.ChatMemory、
 //   org.springframework.ai.chat.memory.MessageWindowChatMemory、
 //   org.springframework.ai.chat.client.advisor.SafeGuardAdvisor、
 //   org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor
@@ -524,8 +525,11 @@ ApplicationRunner runOnce(ChatClient.Builder builder) {
                         SafeGuardAdvisor.builder()
                                 .sensitiveWords(List.of("密码", "身份证", "银行卡号"))      // 命中任一即拦截
                                 .failureResponse("抱歉，出于安全考虑，我无法处理此类信息。")  // 拦截时原样返回给用户
+                                // SafeGuard 显式排到记忆外层：HP+100 < 记忆默认的 HP+200（order 越小越外层），
+                                // 短路发生在记忆 Advisor 之前——被拦截的一问 before/after 都不跑，不会进记忆
+                                .order(Ordered.HIGHEST_PRECEDENCE + 100)   // ★ 本步新增：不给它默认是 0，会被记忆(HP+200)包在内层
                                 .build(),
-                        MessageChatMemoryAdvisor.builder(chatMemory).build())  // 默认 Order=HIGHEST_PRECEDENCE+200，全程最外层
+                        MessageChatMemoryAdvisor.builder(chatMemory).build())  // 默认 Order=HIGHEST_PRECEDENCE+200（实证 Advisor.DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER），在 SafeGuard 内层
                 .build();
         // 第一问：带敏感词——看拦截
         String blocked = chatClient.prompt()
@@ -562,7 +566,7 @@ ApplicationRunner runOnce(ChatClient.Builder builder) {
 
 两个现象背后的机制，正是本节要收的知识：
 
-- **拦截回答逐字固定**：SafeGuardAdvisor 命中敏感词直接短路返回 `failureResponse`，模型一次都不被调。且记忆 Advisor 在最外层（默认 `Order=HIGHEST_PRECEDENCE+200`，SafeGuard 默认 `0`——字节码实证），它的 after（存记忆）在短路时不会执行——**被拦截的一问不进记忆**，这就是 §3.4 误区二"短路剪断洋葱"的活例。
+- **拦截回答逐字固定**：SafeGuardAdvisor 命中敏感词直接短路返回 `failureResponse`，模型一次都不被调。Demo 3 给它显式配了 `.order(Ordered.HIGHEST_PRECEDENCE + 100)`——数值比记忆 Advisor 默认的 `HIGHEST_PRECEDENCE + 200`（常量 `Advisor.DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER`，实证）更小、排在记忆**外层**。短路因此发生在记忆 Advisor 之前：记忆的 before（写入用户消息）与 after（写入回复）一拍都没跑到——**被拦截的一问不进记忆**，这就是 §3.4 误区二"短路剪断洋葱"的活例。反过来注意 SafeGuardAdvisor 的默认 order 是 `0`（builder 不显式给 `.order(...)` 时，sources 实证 `DEFAULT_ORDER = 0`）：0 比记忆的 HP+200 大，它会被记忆包在内层——那时被拦下的这一问**会**进记忆（before 已写入），连固定拦截文案也会被 after 当回复存进去。"拦截不入记忆"必须靠显式 order 把拦截器排到记忆外层，同款范例见 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §8.2]。
 - **第三问"记得"你**：记忆 Advisor 在 before 阶段把 session-001 的历史消息注入 Prompt（§4.2 的时序图逐拍拆）。失败排查：第二、三问漏传 `.param(ChatMemory.CONVERSATION_ID, ...)` 时记忆无从寻址（该键的传递语义 04 篇专讲）。
 
 ### 4.1 内置 Advisor 一览表

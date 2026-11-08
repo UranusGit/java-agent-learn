@@ -176,8 +176,7 @@ spring:
       chat:
         model: deepseek-v4-flash
       embedding:
-        options:
-          model: text-embedding-v3
+        model: text-embedding-v3                # 平铺活键（embedding.options.model 为 deprecated 兼容层）
   datasource:                                     # pgvector（依赖需在 pom.xml 添加，见 §三.1 前置条件）
     url: ${PGVECTOR_URL}
     username: ${PGVECTOR_USER}

@@ -1,6 +1,8 @@
 # 模块化 RAG 与 RetrievalAugmentationAdvisor
 
-> **定位**：讲透 Spring AI 2.0 `spring-ai-rag` 模块的**模块化 RAG（Modular RAG）**工程体系——Query 数据模型、Pre-Retrieval（QueryTransformer/QueryExpander）、Retrieval（DocumentRetriever）、DocumentJoiner、Post-Retrieval（DocumentPostProcessor）、Generation（QueryAugmenter）六大子模块与 `RetrievalAugmentationAdvisor` 装配器，以及 ETL 管道（DocumentReader → DocumentTransformer → DocumentWriter）从 PDF 到 pgvector 的全量入库样例。所有官网样例补全 import、可直接编译，并升级为企业级写法（多租户隔离、多查询并联、翻译增强、空上下文兜底、幂等入库）。全部 API 均经本地 `spring-ai-rag-2.0.0.jar` 等构件 javap 实证。
+> **定位**：讲透 Spring AI 2.0 `spring-ai-rag` 模块的**模块化 RAG（Modular RAG）**工程体系——Query 数据模型、Pre-Retrieval（QueryTransformer/QueryExpander）、Retrieval（DocumentRetriever）、DocumentJoiner、Post-Retrieval（DocumentPostProcessor）、Generation（QueryAugmenter）六大子模块与 `RetrievalAugmentationAdvisor` 装配器，以及 ETL 管道（DocumentReader → DocumentTransformer → DocumentWriter）从 PDF 到 pgvector 的全量入库样例。所有官网样例补全 import、可直接编译，并升级为企业级写法（多租户隔离、多查询并联、翻译增强、空上下文兜底、幂等入库）。
+>
+> **⚠ 实证边界（铁律 0 声明，全篇生效）**：`spring-ai-rag` 与 `spring-ai-pgvector-store` 等构件**本地仓库未拉取**（BOM 2.0.0 收录但 jar 不在本机）——全篇 rag 家族与 pgvector 的签名/常量/源码行号按**官方 2.0.x 文档形态书写**（api-baseline 明标未实证区），引入依赖后需先 `mvn dependency:get` 拉包 javap 复核再用；`spring-ai-commons`/`spring-ai-pdf-document-reader` 等**本机已有 jar** 的 API（ETL 管道节、PDF 常量）仍为本地实证。正文凡引"官方文档/官方口径"者即属前者，凡标 javap/sources 实证者即属后者。
 >
 > **怎么读这篇**：全篇沿一条动手主线走——六个 demo 层层加深（跑通最小流水线 → 看变换链真实现象 → 加装租户隔离 → 触发空上下文兜底 → 点亮六模块全量装配 → 跑通 ETL 入库），每个 demo 先动手做、看到现象，再把现象背后的接口与源码知识讲透。学习态全程用内存版 `SimpleVectorStore`（零部署，重启即失）；重组件（pgvector）只给生产态升级路标。没有环境跟跑也没关系：每个 demo 的"预期现象"都有依据，读现象、学知识同样成立。
 >
@@ -139,8 +141,7 @@ spring:
         base-url: http://localhost:1234/v1   # 带 /v1；SDK 会在后面拼 embeddings
         api-key: ""                          # 显式空值 = no-auth；LM Studio 启用了 API Key 就填那个 key
         dimensions: 768                      # 与模型实际维度一致（nomic-embed-text-v1.5 = 768 维）
-        options:
-          model: text-embedding-nomic-embed-text-v1.5
+        model: text-embedding-nomic-embed-text-v1.5   # 平铺键（实证活键）；embedding.options.model 是 deprecated 兼容层（forRemoval），勿用
         timeout: 60s
 ```
 
@@ -337,7 +338,7 @@ flowchart LR
 
 四张图合看就是模块化 RAG 的全部流水线：检索前（查询加工）→ 检索（并行召回）→ 检索后（合并后处理）→ 生成（增强作答）——菱形分叉点是模块化的核心红利，任何一路 Retriever 换实现，上下游零感知。第一、四张是单向数据管道（Query 进、变换后 Query 出），管道型用图比表格更直观——每条边就是上一步的产物；中间两张有分叉与汇聚，只有图能表达"一变多、多变一"。
 
-六个子模块在 `spring-ai-rag` jar 中的真实坐标（均已 javap 实证）：
+六个子模块在 `spring-ai-rag` jar 中的真实坐标（按官方 2.0.x 文档书写——构件本地未拉取、未实证，引入后先 javap 复核）：
 
 | 阶段 | 接口（`org.springframework.ai.rag.*`） | 函数签名 | 官方默认实现 |
 |------|---------------------------------------|---------|-------------|
@@ -409,7 +410,7 @@ context = {tenant=acme}
 改写后 context = {tenant=acme}（没丢）
 ```
 
-两个输出读出两个关键行为：**`mutate()` 只换 `text`，`history` 与 `context` 原样带到新实例**——所有官方 Transformer 都这么更新查询，改写文本时绝不丢上下文。对照源码确认它的真实定义（本地 2.0.0 jar 反编译实证，它是一个 record）：
+两个输出读出两个关键行为：**`mutate()` 只换 `text`，`history` 与 `context` 原样带到新实例**——所有官方 Transformer 都这么更新查询，改写文本时绝不丢上下文。官方文档给出的真实定义如下（record；构件本地未实证，签名以官方 2.0.x 文档为准，拉包后复核）：
 
 ```java
 package org.springframework.ai.rag;
@@ -565,7 +566,7 @@ curl -s -X POST http://localhost:8081/api/debug/transform \
 ```java
 package org.springframework.ai.rag.preretrieval.query.transformation;
 
-// Spring AI 2.0.0 — 实证签名
+// Spring AI 2.0.0 — 官方文档形态签名（rag 构件本地未拉取未实证）
 public interface QueryTransformer extends Function<Query, Query> {
     Query transform(Query query);
     default Query apply(Query query) { return transform(query); }
@@ -597,9 +598,9 @@ Query transformedQuery = transformer.transform(
 // transformedQuery.text() ≈ "How do I get started with Spring AI and what are its capabilities?"
 ```
 
-Builder 的完整参数（实证签名）：`chatClientBuilder(ChatClient.Builder)`（必填）、`promptTemplate(PromptTemplate)`（可选，覆盖默认模板）、`targetSearchSystem(String)`（可选，默认 `"vector store"`）。
+Builder 的完整参数（官方文档口径）：`chatClientBuilder(ChatClient.Builder)`（必填）、`promptTemplate(PromptTemplate)`（可选，覆盖默认模板）、`targetSearchSystem(String)`（可选，默认 `"vector store"`）。
 
-默认提示词模板（源码原文，含 `{target}` 与 `{query}` 两个占位符）：
+默认提示词模板（官方文档原文，含 `{target}` 与 `{query}` 两个占位符）：
 
 ```
 Given a user query, rewrite it to provide better results when querying a {target}.
@@ -643,7 +644,7 @@ Query compressedQuery = queryTransformer.transform(
 // compressedQuery.text() ≈ "What is the second largest city in Denmark?"
 ```
 
-`CompressionQueryTransformer.Builder` 完整参数（javap 实证）——这张表回答"除了 `chatClientBuilder` 还能配什么、漏配/多配会怎样"：
+`CompressionQueryTransformer.Builder` 完整参数（官方文档口径，rag 构件未本地实证）——这张表回答"除了 `chatClientBuilder` 还能配什么、漏配/多配会怎样"：
 
 | 方法 | 参数类型 | 必填性 | 默认值 | 说明 |
 |------|---------|--------|--------|------|
@@ -653,7 +654,7 @@ Query compressedQuery = queryTransformer.transform(
 
 默认模板使用 `{history}` 与 `{query}` 两个占位符；`history` 由源码内部的 `formatConversationHistory(query.history())` 从 `Query.history` 渲染——**这就是 Query 为什么要把消息历史带在身上**。它也是三个 Transformer 中唯一消费 `history` 字段的实现。
 
-多轮会话场景的标准接入：`RetrievalAugmentationAdvisor.before()` 自动把 `chatClientRequest.prompt().getInstructions()` 填入 `Query.history`（源码第 114 行），**与 ChatMemory 组合零额外代码**。
+多轮会话场景的标准接入：`RetrievalAugmentationAdvisor.before()` 自动把 `chatClientRequest.prompt().getInstructions()` 填入 `Query.history`（官方文档口径的 before() 行为），**与 ChatMemory 组合零额外代码**。
 
 ### 3.4 TranslationQueryTransformer：中英混合知识库的统一检索语言
 
@@ -677,7 +678,7 @@ Query translatedQuery = queryTransformer.transform(new Query(" bonjour, comment 
 // translatedQuery.text() ≈ "hello, how are you?"
 ```
 
-`TranslationQueryTransformer.Builder` 完整参数（javap + sources 实证）——这张表回答"三个方法各自必不必填、漏设 `targetLanguage` 会怎样"：
+`TranslationQueryTransformer.Builder` 完整参数（官方文档口径，rag 构件未本地实证）——这张表回答"三个方法各自必不必填、漏设 `targetLanguage` 会怎样"：
 
 | 方法 | 参数类型 | 必填性 | 默认值 | 说明 |
 |------|---------|--------|--------|------|
@@ -715,7 +716,7 @@ public class QueryTranslationConfig {
 
 ### 3.5 变换链的组合与顺序
 
-`RetrievalAugmentationAdvisor.builder().queryTransformers(...)` 接受列表（或 varargs），Advisor 按列表顺序对同一个 Query 依次应用（源码第 119-122 行的 for 循环）。典型组合：
+`RetrievalAugmentationAdvisor.builder().queryTransformers(...)` 接受列表（或 varargs），Advisor 按列表顺序对同一个 Query 依次应用（官方文档口径的遍历语义）。典型组合：
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -765,7 +766,7 @@ List<Query> queries = expander.expand(new Query("How to install and configure Po
 // 常见于返回 4 个查询：原始查询 + 3 个变体（includeOriginal 默认 true，原始查询排在索引 0）
 ```
 
-Builder 完整参数（实证）：`chatClientBuilder`、`promptTemplate`、`includeOriginal(Boolean)`（默认 `true`）、`numberOfQueries(Integer)`（默认 `3`）。
+Builder 完整参数（官方文档口径）：`chatClientBuilder`、`promptTemplate`、`includeOriginal(Boolean)`（默认 `true`）、`numberOfQueries(Integer)`（默认 `3`）。
 
 ### 4.2 源码级行为：降级与插入位置
 
@@ -934,7 +935,7 @@ curl -s -X POST http://localhost:8081/api/qa \
 ```java
 package org.springframework.ai.rag.retrieval.search;
 
-// Spring AI 2.0.0 — 实证签名
+// Spring AI 2.0.0 — 官方文档形态签名（rag 构件本地未拉取未实证）
 public interface DocumentRetriever extends Function<Query, List<Document>> {
     List<Document> retrieve(Query query);
     default List<Document> apply(Query query) { return retrieve(query); }
@@ -964,7 +965,7 @@ List<org.springframework.ai.document.Document> documents =
         retriever.retrieve(new Query("The World Cup winners list"));
 ```
 
-Builder 完整参数（实证签名）与默认值：
+Builder 完整参数（官方文档口径）与默认值：
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
@@ -974,11 +975,11 @@ Builder 完整参数（实证签名）与默认值：
 | `filterExpression(Filter.Expression)` | 对象 | 无 | 静态元数据过滤，每次请求生效 |
 | `filterExpression(Supplier<Filter.Expression>)` | 供应器 | `() -> null` | 惰性求值的静态过滤（可按需构造） |
 
-`retrieve()` 内部（源码第 86-95 行）就是一次标准的 `SearchRequest.builder().query(query.text()).filterExpression(requestFilterExpression).similarityThreshold(this.similarityThreshold).topK(this.topK).build()` 后调用 `vectorStore.similaritySearch(searchRequest)`——第 5.3 节的 filter 决策图展示 `requestFilterExpression` 的完整来源逻辑。
+`retrieve()` 内部（官方文档口径）就是一次标准的 `SearchRequest.builder().query(query.text()).filterExpression(requestFilterExpression).similarityThreshold(this.similarityThreshold).topK(this.topK).build()` 后调用 `vectorStore.similaritySearch(searchRequest)`——第 5.3 节的 filter 决策图展示 `requestFilterExpression` 的完整来源逻辑。
 
 ### 5.3 多租户检索隔离：静态 filter 与动态 FILTER_EXPRESSION 通道
 
-Demo 3 里那行 `.param(VectorStoreDocumentRetriever.FILTER_EXPRESSION, tenantFilter)` 为什么能一路生效？`VectorStoreDocumentRetriever` 暴露了一个公开常量（实证）：`public static final String FILTER_EXPRESSION = "vector_store_filter_expression"`。源码 `computeRequestFilterExpression()` 的取值优先级：
+Demo 3 里那行 `.param(VectorStoreDocumentRetriever.FILTER_EXPRESSION, tenantFilter)` 为什么能一路生效？`VectorStoreDocumentRetriever` 暴露了一个公开常量（官方文档口径，rag 构件未本地实证）：`public static final String FILTER_EXPRESSION = "vector_store_filter_expression"`。其 `computeRequestFilterExpression()` 的取值优先级（官方文档口径）：
 
 1. **Query.context 里有 `FILTER_EXPRESSION` 键** → 值为 `Filter.Expression` 对象则直接用；值为字符串则用 `FilterExpressionTextParser().parse()` 解析后使用；
 2. **context 里没有** → 回落到 builder 预设的 `filterExpression(Supplier)`。
@@ -1064,11 +1065,11 @@ public class TenantAwareQaService {
 }
 ```
 
-形态二就是 Demo 3 刚跑过的那套——`TenantAwareQaService` 是它去掉了 Web 层的企业级整理版。穿透链路（全部实证），四步接力：
+形态二就是 Demo 3 刚跑过的那套——`TenantAwareQaService` 是它去掉了 Web 层的企业级整理版。穿透链路（官方文档口径的 before() 行为），四步接力：
 
 1. `AdvisorSpec.param(key, value)` 写入 advisor 上下文；
 2. `ChatClientRequest.context()` 持有；
-3. `before()` 复制进 `Query.context`（源码第 108、115 行）；
+3. `before()` 复制进 `Query.context`；
 4. `computeRequestFilterExpression()` 读取。
 
 **安全要点：`tenantId` 必须来自服务端认证态（如 JWT claims），绝不能信任请求参数透传**，否则 filter 即被伪造、隔离形同虚设（呼应 [教程 15-架构师进阶/17-Agent治理与合规框架]）。字符串形式 `"tenant == 'acme'"` 也可用，但有注入面，生产建议一律 `Filter.Expression` 对象。
@@ -1108,7 +1109,7 @@ Demo 5 会把扩展器点亮：届时一次提问会变成 4 个查询、最多 
 
 ### 6.1 ConcatenationDocumentJoiner 的合并算法
 
-扩展出 N 个查询后，每个查询各自检索出一批文档，`DocumentJoiner.join(Map<Query, List<List<Document>>>)` 负责收拢。官方唯一实现 `ConcatenationDocumentJoiner` 的源码算法（实证）：
+扩展出 N 个查询后，每个查询各自检索出一批文档，`DocumentJoiner.join(Map<Query, List<List<Document>>>)` 负责收拢。官方唯一实现 `ConcatenationDocumentJoiner` 的合并算法（官方文档口径，rag 构件未本地实证）：
 
 1. 展平所有查询的所有文档列表；
 2. **按 `Document.getId()` 去重**，重复保留先出现者（`Collectors.toMap(Document::getId, identity(), (existing, duplicate) -> existing)`）；
@@ -1168,7 +1169,7 @@ Demo 5 的装配里会出现 `TopNDocumentPostProcessor(8)`——它就是本节
 ```java
 package org.springframework.ai.rag.postretrieval.document;
 
-// Spring AI 2.0.0 — 实证签名
+// Spring AI 2.0.0 — 官方文档形态签名（rag 构件本地未拉取未实证）
 public interface DocumentPostProcessor extends BiFunction<Query, List<Document>, List<Document>> {
     List<Document> process(Query query, List<Document> documents);
     default List<org.springframework.ai.document.Document> apply(Query query, List<Document> documents) {
@@ -1177,7 +1178,7 @@ public interface DocumentPostProcessor extends BiFunction<Query, List<Document>,
 }
 ```
 
-**官方没有提供任何默认实现**：`RetrievalAugmentationAdvisor` 未配置时使用空列表（源码第 95 行）。它是"合并后、增强前"的定制插槽——典型用途：TopN 截断、按元数据二次过滤、敏感信息脱敏、上下文预算控制。
+**官方没有提供任何默认实现**：`RetrievalAugmentationAdvisor` 未配置时使用空列表（官方文档口径）。它是"合并后、增强前"的定制插槽——典型用途：TopN 截断、按元数据二次过滤、敏感信息脱敏、上下文预算控制。
 
 ### 7.2 企业级实现：预算内 TopN 截断
 
@@ -1211,7 +1212,7 @@ public class TopNDocumentPostProcessor implements DocumentPostProcessor {
 }
 ```
 
-把这个类拷进 demo 工程（Demo 5 会用到）。装配：`.documentPostProcessors(new TopNDocumentPostProcessor(8))`——builder 同时提供 varargs 与 List 两个重载（实证），可串联多个后处理器，按声明顺序执行（源码第 141-143 行）。
+把这个类拷进 demo 工程（Demo 5 会用到）。装配：`.documentPostProcessors(new TopNDocumentPostProcessor(8))`——builder 同时提供 varargs 与 List 两个重载（官方文档口径），可串联多个后处理器，按声明顺序执行。
 
 ### 7.3 重排接入：Rerank 就是 Post-Retrieval 的一个后处理器
 
@@ -1310,7 +1311,7 @@ Answer:
 
 ### 8.2 空上下文的两档处理
 
-检索结果为空时（知识库确实没有相关内容），源码行为（实证）分两档：
+检索结果为空时（知识库确实没有相关内容），官方文档口径的行为分两档：
 
 | `allowEmptyContext` | 行为 | 适用 |
 |---------------------|------|------|
@@ -1335,11 +1336,11 @@ QueryAugmenter queryAugmenter = ContextualQueryAugmenter.builder()
         .build();
 ```
 
-Builder 完整参数（实证）：`promptTemplate(PromptTemplate)`、`emptyContextPromptTemplate(PromptTemplate)`、`allowEmptyContext(Boolean)`、`documentFormatter(Function<List<Document>, String>)`。`PromptTemplate(String)` 与 `render(Map)` 签名均已实证。
+Builder 完整参数（官方文档口径）：`promptTemplate(PromptTemplate)`、`emptyContextPromptTemplate(PromptTemplate)`、`allowEmptyContext(Boolean)`、`documentFormatter(Function<List<Document>, String>)`（rag 构件未本地实证；配套的 `PromptTemplate(String)` 与 `render(Map)` 为 spring-ai-model 本地实证签名）。
 
 ### 8.3 企业级改造：带来源引用的文档格式化
 
-企业问答的硬需求是**答案可溯源**。自定义 `documentFormatter`，把文件名、页码（PDF reader 会写入 metadata，见 10.2 节实证常量 `METADATA_FILE_NAME`/`METADATA_START_PAGE_NUMBER`）注入上下文，引导模型输出引用：
+企业问答的硬需求是**答案可溯源**。自定义 `documentFormatter`，把文件名、页码（PDF reader 会写入 metadata，见 10.2 节实证常量 `METADATA_FILE_NAME`/`METADATA_START_PAGE_NUMBER`）注入上下文，引导模型输出引用。**键名按本地 sources jar 实证对齐**：起始页字面值是 `page_number`（`PagePdfDocumentReader.METADATA_START_PAGE_NUMBER = "page_number"`，sources jar L53 实证；终止页 `end_page_number`、文件名 `file_name`）：
 
 ```java
 // Spring AI 2.0.0
@@ -1372,7 +1373,7 @@ QueryAugmenter citedAugmenter = ContextualQueryAugmenter.builder()
         .documentFormatter(documents -> documents.stream()
                 .map(doc -> {
                     String source = String.valueOf(doc.getMetadata().getOrDefault("file_name", "unknown"));
-                    Object startPage = doc.getMetadata().get("page_start_number");
+                    Object startPage = doc.getMetadata().get("page_number");   // ★ 键名实证修正：原为 "page_start_number"，PagePdfDocumentReader 字面值是 page_number
                     String locator = startPage != null ? source + " p." + startPage : source;
                     return "[source: " + locator + "]\n" + doc.getText();
                 })
@@ -1380,7 +1381,7 @@ QueryAugmenter citedAugmenter = ContextualQueryAugmenter.builder()
         .build();
 ```
 
-> 注意 metadata 键名要与入库侧写入的键一致。`PagePdfDocumentReader` 的常量 `METADATA_START_PAGE_NUMBER`/`METADATA_END_PAGE_NUMBER`/`METADATA_FILE_NAME` 已 javap 实证存在，其**字面值**需在引入依赖后于运行期打印确认，自定义 formatter 时以实际 metadata 键为准。Demo 5 会把这段"引用版"封装成 `CitedContextualQueryAugmenter` 类上链——键名对齐本 demo 的 `source` 元数据。
+> 注意 metadata 键名要与入库侧写入的键一致。`PagePdfDocumentReader` 的三个常量**字面值已按本地 sources jar 实证**：`METADATA_START_PAGE_NUMBER = "page_number"`、`METADATA_END_PAGE_NUMBER = "end_page_number"`、`METADATA_FILE_NAME = "file_name"`（sources jar L53/L55/L57）——自定义 formatter 直接用这三个键，无需运行期再确认。Demo 5 会把这段"引用版"封装成 `CitedContextualQueryAugmenter` 类上链——键名对齐本 demo 的 `source` 元数据。
 
 
 ## 9. 装配：RetrievalAugmentationAdvisor
@@ -1499,6 +1500,7 @@ public class RagConfig {
 package com.example.ragdemo;
 
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
@@ -1532,18 +1534,20 @@ public class QaController {
             @RequestHeader("X-Tenant-Id") String tenantId) {
         Filter.Expression tenantFilter = new FilterExpressionBuilder().eq("tenant", tenantId).build();
 
-        ChatClient.CallResponseSpec call = this.chatClient.prompt()
+        // ★ 单次取用修正：content() 与 chatResponse() 是两个独立入口、各自重跑完整 Advisor 链与模型调用
+        //   （DefaultChatClient sources 实证，无缓存）——只调一次 chatResponse()，答案与引用列表同源
+        ChatResponse response = this.chatClient.prompt()
                 .user(request.question())
                 .advisors(a -> a
                         .advisors(this.ragAdvisor)
                         .param(VectorStoreDocumentRetriever.FILTER_EXPRESSION, tenantFilter))
-                .call();
+                .call()
+                .chatResponse();
 
-        String answer = call.content();
+        String answer = response.getResult().getOutput().getText();
         // after() 把命中文档列表挂进了响应 metadata——业务侧读出来做"引用列表"展示
         @SuppressWarnings("unchecked")
-        List<Document> hits = call.chatResponse()
-                .getMetadata()
+        List<Document> hits = response.getMetadata()
                 .get(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT);
         return new QaAnswer(answer, hits == null ? 0 : hits.size());
     }
@@ -1567,7 +1571,7 @@ curl -s -X POST http://localhost:8081/api/qa \
 
 ### 9.1 官网最小装配与企业级全量装配
 
-装配器的配置面一览（全部实证自构造器第 84-100 行）——**唯一必填项是 `documentRetriever`**，其余默认值如下表：
+装配器的配置面一览（官方文档口径，rag 构件未本地实证）——**唯一必填项是 `documentRetriever`**，其余默认值如下表：
 
 | 配置项 | 默认值 | 说明 |
 |--------|--------|------|
@@ -1645,7 +1649,7 @@ public class RagAdvisorConfig {
 
 ### 9.2 before() 七步流程源码走读
 
-`RetrievalAugmentationAdvisor implements BaseAdvisor`（实证），实现的是 `before(ChatClientRequest, AdvisorChain)` / `after(ChatClientResponse, AdvisorChain)` 双参语义。`before()` 的七步（源码注释原文编号）——对照 Demo 5 全量装配看，每一步都有对应模块在干活：
+`RetrievalAugmentationAdvisor implements BaseAdvisor`（官方文档口径），实现的是 `before(ChatClientRequest, AdvisorChain)` / `after(ChatClientResponse, AdvisorChain)` 双参语义。`before()` 的七步（官方文档口径的流程）——对照 Demo 5 全量装配看，每一步都有对应模块在干活：
 
 ```mermaid
 sequenceDiagram
@@ -1691,12 +1695,12 @@ sequenceDiagram
 
 两个容易误解的点：
 
-1. **augment 用的是原始 Query，不是变换后的**——源码第 147 行 `this.queryAugmenter.augment(originalQuery, documents)`。改写/翻译只服务于检索，**最终拼进 Prompt 的 query 文本仍是用户的原话**，保护了对话的自然性。
-2. **并行检索的是 `TaskExecutor` 而非响应式调度**——扩展出的 N 个查询通过 `CompletableFuture.supplyAsync(..., this.taskExecutor)` 并行执行后 `join` 等待收齐（源码第 129-134 行），`before()` 整体是一个阻塞段，之后交给 `getScheduler()` 返回的 `BaseAdvisor.DEFAULT_SCHEDULER` 处理流边界。
+1. **augment 用的是原始 Query，不是变换后的**——`this.queryAugmenter.augment(originalQuery, documents)`（官方文档口径的调用语义）。改写/翻译只服务于检索，**最终拼进 Prompt 的 query 文本仍是用户的原话**，保护了对话的自然性。
+2. **并行检索的是 `TaskExecutor` 而非响应式调度**——扩展出的 N 个查询通过 `CompletableFuture.supplyAsync(..., this.taskExecutor)` 并行执行后 `join` 等待收齐（官方文档口径），`before()` 整体是一个阻塞段，之后交给 `getScheduler()` 返回的 `BaseAdvisor.DEFAULT_SCHEDULER` 处理流边界。
 
 ### 9.3 DOCUMENT_CONTEXT：检索结果回传业务侧
 
-Demo 5 的 `citedDocumentCount` 就是读这个通道。公开常量 `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT = "rag_document_context"`（实证）承担双向回传：`before()` 第 144 行把文档列表放进 advisor context；`after()` 第 174-177 行再把它挂到 `ChatResponse` 的 metadata 上。业务代码就能拿到"模型到底引用了哪些文档"：
+Demo 5 的 `citedDocumentCount` 就是读这个通道。公开常量 `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT = "rag_document_context"`（官方文档口径，rag 构件未本地实证）承担双向回传：`before()` 把文档列表放进 advisor context；`after()` 再把它挂到 `ChatResponse` 的 metadata 上。业务代码就能拿到"模型到底引用了哪些文档"：
 
 ```java
 // Spring AI 2.0.0 — 非流式读取命中文档
@@ -1717,11 +1721,11 @@ List<Document> hitDocuments = chatResponse.getMetadata()
         .get(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT);
 ```
 
-读取路径实证：`ChatResponseMetadata` 继承的 `AbstractResponseMetadata` 提供 `<T> T get(String)`；流式场景对 Flux 取最后一个 ChatResponse（`.last()`）后同样读取。
+读取路径（本地实证）：`ChatResponseMetadata` 继承的 `AbstractResponseMetadata` 提供 `<T> T get(String)`；流式场景对 Flux 取最后一个 ChatResponse（`.last()`）后同样读取。
 
 ### 9.4 线程模型与 WebFlux 的相处之道
 
-本体系技术栈是 WebFlux（非 MVC），`RetrievalAugmentationAdvisor` 的线程行为必须心里有数（全部源码实证）：
+本体系技术栈是 WebFlux（非 MVC），`RetrievalAugmentationAdvisor` 的线程行为必须心里有数（官方文档口径 + 02 篇 BaseAdvisor 机制互证）：
 
 1. **`before()` 在 Advisor 链线程上执行**，N 次检索被分发到内置 `ThreadPoolTaskExecutor`（`ai-advisor-` 线程）并行执行并等待收齐——EventLoop 不会被检索阻塞，但调用线程会等最慢的那次检索；
 2. **`getScheduler()` 返回 `BaseAdvisor.DEFAULT_SCHEDULER`**——Advisor 体系用这个调度器把阻塞的 before/after 移出响应式流（BaseAdvisor 的 default `adviseCall`/`adviseStream` 负责切换，呼应 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §线程模型]）；
@@ -1772,20 +1776,21 @@ public class QaController {
             @RequestHeader("X-Tenant-Id") String tenantId) {
         Filter.Expression tenantFilter = new FilterExpressionBuilder().eq("tenant", tenantId).build();
 
-        ChatClient.CallResponseSpec call = this.chatClient.prompt()
+        // ★ 单次取用修正（同 Demo 5）：content() 与 chatResponse() 各自重跑完整链，只调一次 chatResponse()
+        org.springframework.ai.chat.model.ChatResponse response = this.chatClient.prompt()
                 .user(request.question())
                 .advisors(a -> a
                         .advisors(this.ragAdvisor)
                         .param(VectorStoreDocumentRetriever.FILTER_EXPRESSION, tenantFilter))
-                .call();
+                .call()
+                .chatResponse();
 
-        String answer = call.content();
+        String answer = response.getResult().getOutput().getText();
         @SuppressWarnings("unchecked")
-        java.util.List<org.springframework.ai.document.Document> hits = call
-                .chatResponse()
+        java.util.List<org.springframework.ai.document.Document> hits = response
                 .getMetadata()
                 .get(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT);
-        return new QaAnswer(answer, hits == null ? java.util.List.of() : hits.size());
+        return new QaAnswer(answer, hits == null ? 0 : hits.size());   // ★ 类型修正：原 null 分支误写 List.of()，QaAnswer 第二分量是 int
     }
 
     public record QaAnswer(String answer, int citedDocumentCount) {}
@@ -1997,6 +2002,13 @@ JsonReader jsonReader = new JsonReader(
 List<Document> documents = jsonReader.get();
 ```
 
+它还有第二个取值入口：`get(String pointer)`——按 **JSON Pointer**（RFC 6901，如 `"/incidents/0"`）抽取嵌套数据（javap 实证存在；官方 *Using JSON Pointers* 节口径），指针非法抛 `IllegalArgumentException`：
+
+```java
+// Spring AI 2.0.0 — JSON Pointer 抽嵌套数据
+List<Document> docs = jsonReader.get("/incidents/0");   // 只取数组第一个元素
+```
+
 **PagePdfDocumentReader**——按页读取 PDF（本机 `spring-ai-pdf-document-reader-2.0.0.jar` 实证；同 jar 内另有 `ParagraphPdfDocumentReader` 按段落/目录结构读取）。官网样例：
 
 ```java
@@ -2081,6 +2093,34 @@ Builder 八个方法全部 javap 实证，默认值来自 `TokenTextSplitter` �
 Spring AI 落地：切两遍（父子各一次 `TokenTextSplitter`），子块 metadata 写入父块 id，入库后检索命中子块、按 id 回取父块再拼 Prompt。
 
 代价与判据：存储翻倍与一次回取查询，判据是"答案经常因上下文不全而含糊"的故障率——不高就不值得翻倍。
+
+#### 检索性元数据增强：KeywordMetadataEnricher 与 SummaryMetadataEnricher（2.0.0 包位移）
+
+官方 ETL 页 Transformers 节的另外两个标准件——用 LLM 给每块文档补"检索性元数据"（关键词/摘要写进 metadata，提升过滤与召回的判别面）。**⚠ 2.0.0 包位移陷阱**：两类在 `spring-ai-model` 的 **`org.springframework.ai.model.transformer`** 包（1.x 在 spring-ai-commons 的 `org.springframework.ai.transformer`——照 1.x 记忆 import 必错；包与签名均本地 javap 实证）：
+
+| 类 | 构造器（javap 实证） | 关键成员 |
+|----|---------------------|---------|
+| `KeywordMetadataEnricher` | `(ChatModel, int keywordCount)` / `(ChatModel, PromptTemplate)` | `static Builder builder(ChatModel)`：`keywordCount(int)` / `keywordsTemplate(PromptTemplate)`；常量 `EXCERPT_KEYWORDS_METADATA_KEY`（官方口径字面值 `"excerpt_keywords"`——关键词写入的 metadata 键）、`CONTEXT_STR_PLACEHOLDER`、`KEYWORDS_TEMPLATE` |
+| `SummaryMetadataEnricher` | `(ChatModel, List<SummaryType>)` / `(ChatModel, List<SummaryType>, String, MetadataMode)` | `SummaryType` 三枚举：`PREVIOUS`（前一文档摘要）/`CURRENT`/`NEXT`——滚动摘要用相邻块当上下文；`DEFAULT_SUMMARY_EXTRACT_TEMPLATE` |
+
+```java
+// Spring AI 2.0.0 — 两个元数据增强器（org.springframework.ai.model.transformer 包，javap 实证）
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.model.transformer.KeywordMetadataEnricher;
+import org.springframework.ai.model.transformer.SummaryMetadataEnricher;
+import java.util.List;
+
+// 关键词增强：每块抽 ≤5 个关键词写进 metadata["excerpt_keywords"]（计数须 ≥1）
+KeywordMetadataEnricher keywordEnricher = new KeywordMetadataEnricher(chatModel, 5);
+// 滚动摘要增强：为每块生成"当前块摘要"，参考前一块（PREVIOUS）内容
+SummaryMetadataEnricher summaryEnricher = new SummaryMetadataEnricher(
+        chatModel, List.of(SummaryMetadataEnricher.SummaryType.PREVIOUS,
+                           SummaryMetadataEnricher.SummaryType.CURRENT));
+
+List<Document> enriched = keywordEnricher.apply(splitter.apply(documents));  // 实现为 DocumentTransformer
+```
+
+定位：两者都是"检索前给块补检索性元数据"的标准件——与 §7.3 的 Rerank 一样是 DocumentTransformer 插槽上的管线件；每个文档块都要过一次 LLM，成本与文档数线性相关，只在元数据质量显著影响召回/过滤的场景开。同族还有一个轻量件 `ContentFormatTransformer`（spring-ai-commons，javap 实证：构造器 `(ContentFormatter)` / `(ContentFormatter, boolean)`）——批量统一每块 Document 的内容格式化形态（§10.2 各 reader 产出的 Document 的 `getFormattedContent` 行为），一行带过供索引。
 
 ### 10.4 DocumentWriter：VectorStore 装载
 
@@ -2186,9 +2226,9 @@ public class KnowledgeBaseIngestionService {
 
 `VectorStore.delete(Filter.Expression)` 与 `delete(List<String>)` 均为接口实证方法；`FilterExpressionBuilder.and(Op, Op)` 亦已实证。
 
-> **升级 SimpleVectorStore 时的自装配让位坑**：你自己声明的 `SimpleVectorStore` Bean 会让 pgvector 自动装配整体让位（加了依赖与配置却"不生效"）。升级动作 = 摘除内存 Bean 让自动装配接管 yaml 配置，且容器里只能有一个 `VectorStore` Bean（详见 [教程 05-SpringAI核心机制/13-Embeddings与向量数据库全量样例 §6]）。
+> **升级 SimpleVectorStore 时的自装配坑**：升级动作 = 摘除内存 Bean 让自动装配接管 yaml 配置，且容器里只能有一个 `VectorStore` Bean（同名 Bean 并存的报错形态与让位的精确条件见 [教程 05-SpringAI核心机制/13-Embeddings与向量数据库全量样例 §6]）。
 
-pgvector 自动配置键（全部自 `META-INF/spring-configuration-metadata.json` 实证，默认值以元数据为准）：
+pgvector 自动配置键（官方 2.0.x 文档口径——pgvector 构件本地未拉取未实证，默认值以官方属性表为准）：
 
 ```yaml
 spring:
@@ -2214,7 +2254,7 @@ spring:
         max-document-batch-size: 10000
 ```
 
-> 枚举可选值 `PgIndexType`（NONE/IVFFLAT/HNSW）、`PgDistanceType`（EUCLIDEAN_DISTANCE/NEGATIVE_INNER_PRODUCT/COSINE_DISTANCE）、`PgIdType`（UUID/TEXT/INTEGER/SERIAL/BIGSERIAL）均自本地 `spring-ai-pgvector-store-2.0.0.jar` javap 实证。Embedding 模型选型与维度对照见 [教程 05-SpringAI核心机制/13-Embeddings与向量数据库全量样例]。
+> 枚举可选值 `PgIndexType`（NONE/IVFFLAT/HNSW）、`PgDistanceType`（EUCLIDEAN_DISTANCE/NEGATIVE_INNER_PRODUCT/COSINE_DISTANCE）、`PgIdType`（UUID/TEXT/INTEGER/SERIAL/BIGSERIAL）按官方 2.0.x 文档书写（pgvector 构件本地未实证，引入后 javap 复核）。Embedding 模型选型与维度对照见 [教程 05-SpringAI核心机制/13-Embeddings与向量数据库全量样例]。
 
 入库触发属于管理面操作：按第 9.5 节 Controller 的同一模式包装 `KnowledgeBaseIngestionService.ingestPdf(tenantId, location, sourceName)` 即可（返回分块数供运维核对——Demo 6 的 `EtlResult` 已示范这个形态），并务必挂在独立的管理端口/权限体系下（管控分离原则，见 [教程 11-企业级架构主干]）。
 

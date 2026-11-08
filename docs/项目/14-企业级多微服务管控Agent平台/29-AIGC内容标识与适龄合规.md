@@ -68,6 +68,7 @@ import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.core.Ordered;
 
 /** 显式标识 Advisor——AI 生成内容统一加注（javap 实证：出站经 chatResponse()）。 */
 public class AigcLabelAdvisor implements CallAdvisor {
@@ -89,6 +90,11 @@ public class AigcLabelAdvisor implements CallAdvisor {
 
     @Override
     public String getName() { return "AigcLabelAdvisor"; }
+
+    @Override
+    public int getOrder() {   // javap 实证：Advisor extends Ordered，getOrder() 抽象不实现即编译不过；链排序读 getOrder()（OrderComparator），@Order 注解不参与
+        return Ordered.LOWEST_PRECEDENCE;   // 出站标注贴模型出口：链序最内（响应回程第一站），先拿到未加工原文再加注
+    }
 }
 ```
 

@@ -2,7 +2,7 @@
 
 > **定位**：用不到百行造出意图路由的最小骨架：**① 规则路由走通一条 → ② 加一个 EmbeddingModel 语义路由（两个意图示例）→ ③ 一个统一入口 ChatClient 按路由结果分发**。验证三件事：规则命中直达、语义未命中进兜底、分发到正确的 ChatClient。前置阅读：[00-需求分析与架构设计](00-需求分析与架构设计.md)、[教程 22-前沿专题/04-意图路由与路由编排](../../教程/22-前沿专题/04-意图路由与路由编排.md)。
 >
-> **铁律 0**：路由引擎自研「概念代码」；`EmbeddingModel#embed(String)` 与 `ChatClient.builder()` 已 javap 实证（Spring AI 2.0.0）。
+> **铁律 0**：路由引擎自研「概念代码」；`EmbeddingModel#embed(String)` 与 `ChatClient.builder(ChatModel)` 静态工厂族已 javap 实证（Spring AI 2.0.0）。
 
 
 ## 一、四问
@@ -173,8 +173,7 @@ spring:
       chat:
         model: deepseek-v4-flash
       embedding:
-        options:
-          model: text-embedding-v3                # 语义路由的向量化模型
+        model: text-embedding-v3                # 语义路由的向量化模型（平铺活键，options.* 为 deprecated 兼容层）
 ```
 
 ```bash

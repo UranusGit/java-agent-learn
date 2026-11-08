@@ -1096,8 +1096,8 @@ grep -c "领取新 token" /tmp/demo03.log
 | 授权服务器 | 进程内 `TokenIssuer` 教学替身 | Spring Authorization Server 签发标准 JWT（本机未下载该模块，坐标以其官方文档为准、实证后引入）；client 注册表换数据库 + 密钥管理（KMS），密钥不落码 |
 | 资源服务器 | 自研 `BearerTokenValidator` | `spring-boot-security-oauth2-resource-server`（基准 §27 实证模块名）+ `NimbusReactiveJwtDecoder.withIssuerLocation(String)`（**无 `withIssuerUri`**，6.x 记忆写法判错）；安全上下文即 Reactor Context 特例（`ReactiveSecurityContextHolder`），禁 ThreadLocal |
 | token 形态 | HMAC 两段式替身 | 标准 JWT（RS256/ES256 非对称签名），含 `exp/nbf/iss/aud/scope` 全套注册声明 |
-| 下游 MCP 传输授权 | 授权语义在替身端点层验证，MCP 传输层未注入 | 注入点已实证：`HttpClientStreamableHttpTransport.Builder.httpRequestCustomizer(McpSyncHttpClientRequestCustomizer)`（javap 实证，可按请求注入 `Authorization` 头）；WebFlux 栈另有 `WebClientStreamableHttpTransport`（`mcp-spring-webflux`，jar tf 实证；2.0.0 无自动配置，需手动装配） |
-| MCP 规范授权流 | 未做 | RFC 9728 受保护资源元数据、RFC 7591 动态客户端注册、RFC 8693 完整 token 交换——网关作为 MCP 客户端按规范自动发现 AS 并注册 |
+| 下游 MCP 传输授权 | 授权语义在替身端点层验证，MCP 传输层未注入 | 注入点已实证：`HttpClientStreamableHttpTransport.Builder.httpRequestCustomizer(McpSyncHttpClientRequestCustomizer)`（javap 实证，可按请求注入 `Authorization` 头）；WebFlux 栈另有 `WebClientStreamableHttpTransport`（`mcp-spring-webflux`，jar tf 实证；2.0.0 无自动配置，需手动装配）。对照参考：社区模块 `mcp-security`（`org.springaicommunity`，未随 BOM 发布）的 `mcp-client-security` 提供三种现成授权流（HttpClient 栈即 customizer 形态、WebClient 栈走 ExchangeFilterFunction），见 [教程 12-Agent安全深度/05-Agent机器身份与OAuth §4.2]；限制：仅 SYNC 客户端、不支持 opaque token |
+| MCP 规范授权流 | 未做 | RFC 9728 受保护资源元数据、RFC 7591 动态客户端注册、RFC 8693 完整 token 交换——网关作为 MCP 客户端按规范自动发现 AS 并注册。社区模块 `mcp-security` 的 `mcp-authorization-server` 已有 RFC 7591 + RFC 8707 现成实现（可对照自研）；其服务端模块仅支持 WebMVC，本仓 WebFlux 主线仍走自研 WebFilter 路线 |
 | mTLS | 未做 | 高敏内部下游走 mTLS 双向证书（机器身份的证书形态），与 OAuth 并用 |
 | token 缓存 | 进程内 `ConcurrentHashMap` | 多实例共享（Redis）+ 分布式锁防并发重复签发 |
 

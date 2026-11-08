@@ -12,6 +12,7 @@
 Agent 的记忆系统正在经历从"存储"到"学习"的范式转变：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 第一代["第一代：检索式记忆"]
         G1A["对话历史<br/>（完整记录）"]
@@ -44,6 +45,7 @@ graph LR
 前沿 Agent 记忆研究大量借鉴了认知科学中的人类记忆模型：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 人类记忆["人类记忆模型（Atkinson-Shiffrin）"]
         S1["感觉记忆<br/>ms 级<br/>视觉 / 听觉暂留"]
@@ -86,6 +88,7 @@ graph TB
 当前大多数 Agent 记忆系统是 **静态** 的——写入后就一直保留，直到被显式删除。但人类记忆是 **动态演化** 的：重要的记忆被强化，不重要的被遗忘，关联的记忆被整合。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 当前记忆["当前 Agent 记忆：静态存储"]
         EVENT["事件发生"] --> STORE["写入存储"]
@@ -230,6 +233,7 @@ public record MemoryImportance(
 神经记忆（Neural Memory）的目标是构建一个 **可微分的记忆模块**——记忆不是"被查找的数据库"，而是"参与推理的网络组件"。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 向量记忆["传统向量记忆（RAG 模式）"]
         VQ["查询"] --> VDB["向量数据库"]
@@ -254,6 +258,7 @@ graph TB
 当前 Agent 记忆主要依赖 **外部记忆**——向量数据库存储，检索时注入上下文。但学术界正在探索 **参数化记忆**——将知识直接写入模型参数。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 外部记忆["外部记忆（当前主流）"]
         EXT1["向量数据库<br/>Pinecone / Milvus"]
@@ -288,6 +293,7 @@ graph TB
 一个有前景的方向是 **记忆增强神经网络（Memory-augmented Networks）**——模型同时拥有参数化记忆和可读写的外部记忆矩阵：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     INPUT["输入"] --> CONTROLLER["控制器<br/>(神经网络)"]
     CONTROLLER -->|"读"| MEM["外部记忆矩阵<br/>(可微分)"]
@@ -306,6 +312,7 @@ graph LR
 虽然完整的神经记忆架构在当前 LLM 上难以端到端训练，但其思想正在以 **简化形式** 影响实际工程：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 工程化["神经记忆的工程化简化"]
         subgraph KV缓存["Key-Value 缓存记忆"]
@@ -340,6 +347,7 @@ graph TB
 当前的 Agent 记忆大多是 **单会话** 的——对话结束后记忆就丢失了（或仅以摘要形式保留）。真正有用的 Agent 需要跨越会话边界保持记忆：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 持久化["记忆持久化三层模型"]
         subgraph L1["第一层：个人记忆"]
@@ -374,6 +382,7 @@ graph TB
 持久化记忆引发了严重的隐私问题：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 隐私挑战["记忆隐私的四大挑战"]
         C1["信息泄露<br/>Agent 可能在对话中泄露其他用户的记忆"]
@@ -405,6 +414,7 @@ GDPR 的"被遗忘权"（Right to Erasure）对 Agent 记忆系统提出了特�
 在分布式 Agent 环境中，多个 Agent 可能同时读写共享记忆，需要解决 **记忆一致性** 问题：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 一致性问题["分布式 Agent 记忆一致性"]
         subgraph 场景["并发冲突场景"]
@@ -443,6 +453,7 @@ graph TB
 人类大脑约 99% 的感官输入会被"遗忘"——这不是缺陷而是特性。没有遗忘机制的大脑会被噪音淹没，无法提取真正重要的信息。Agent 记忆同样需要主动的遗忘策略。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 不遗忘["没有遗忘机制的后果"]
         N1["记忆膨胀<br/>存储成本线性增长"]
@@ -607,6 +618,7 @@ public class EvolvingChatMemory implements ChatMemory {
 在 [教程 00-Agent基础与核心/09-多Agent协作 Agent 协作](../教程/00-Agent基础与核心/09-多Agent协作.md) 中讨论的多 Agent 场景下，Agent 之间可以共享记忆，形成集体智能：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 集体记忆["多 Agent 共享记忆架构"]
         INDIVIDUAL["个体记忆<br/>（Agent 私有）"]
@@ -644,6 +656,7 @@ graph TB
 当大量 Agent 共享记忆时，可以从集体经验中提取 **群体智慧**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 群体["群体智慧提取"]
         IND1["Agent 1 经验<br/>方案 A 成功率 80%"]
@@ -674,6 +687,7 @@ graph TB
 Agent 记忆的终极形态是 **持续学习**——Agent 在使用过程中不断将新知识内化到模型参数中。但这里有一个经典难题：**灾难性遗忘**（Catastrophic Forgetting）——学习新知识会覆盖旧知识。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph CL["持续学习的挑战与方案"]
         subgraph 问题["灾难性遗忘"]
@@ -722,6 +736,7 @@ graph TB
 ### 8.1 当前 Spring AI 的记忆能力
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 当前能力["Spring AI 2.0 记忆能力现状"]
         subgraph 已支持["已支持"]
@@ -753,6 +768,7 @@ graph TB
 ### 8.2 演进路线建议
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 路线["企业 Agent 记忆演进路线"]
         S1["Phase 1<br/>基础向量记忆<br/>（当前教程覆盖）"]
@@ -777,6 +793,7 @@ graph LR
 ### 9.1 记忆质量指标
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 评估维度["Agent 记忆评估维度"]
         M1["准确性<br/>检索到的记忆是否正确？"]

@@ -44,7 +44,7 @@
 > └── runtime/                      # 事件溯源运行时主体（v0 只长出 chat 域）
 >     └── chat/                     # 语义域·最小对话（01 v0）：单体起点，故意暴露"内存会话"痛点
 >         ├── config/
->         │   └── AgentConfig.java          # 步骤 3：ChatMemory/ChatClient 装配（三个换接口中的两个在这里留名）
+>         │   └── AgentConfig.java          # 步骤 3：ChatMemory/工具 Provider/ChatClient 装配（三个换接口在这里留名）
 >         ├── controller/
 >         │   └── ChatController.java       # 步骤 4 骨架（一次性对话）→ 步骤 5 增量流式：/demo13/chat 入口
 >         ├── service/
@@ -246,9 +246,9 @@ curl -s http://localhost:8081/actuator/beans | grep -o 'orderTools\|orderReposit
 失败排查：grep 无输出 → Bean 没被扫到（启动类是否在 `demo.demo13` 包根；`runtime/chat/tools`、`repository` 目录名与包名是否逐字一致）。
 
 
-### 步骤 3：chat 域·装配（ChatMemory + ChatClient，换接口①③留名）
+### 步骤 3：chat 域·装配（ChatMemory + 工具 Provider + ChatClient，三个换接口全部留名）
 
-**为什么**（三问）：①`AgentConfig` 是干什么的？——chat 域自己的装配类（配置类跟随所属域的 `config/`，不存在根级统一 config），装配两样东西：`ChatMemory`（会话记忆仓库，**换接口①**：v1 整个换掉它的事件溯源实现）与 `ChatClient`（模型调用单例，**换接口③**：v6 拆 LLM 网关时业务侧只换 URL 不换它）。②为什么此刻需要？——步骤 4 的 ChatService 即将消费 ChatClient；记忆 Bean 也必须在 ChatClient 装配前就绪（构造参数注入）。③为什么这么写？——三个 API 细节都是 javap 实证过的真实形态：`MessageWindowChatMemory.builder().chatMemoryRepository(new InMemoryChatMemoryRepository())` 显式内存仓库（官方 2.0.0 仅内存仓库，PG/Redis 仓库是更高版本才有，本地 jar 不存在）；`MessageChatMemoryAdvisor.builder(memory).build()`（2.0.0 无 public 构造器）；`defaultTools(toolCallbackProvider)`（`ToolCallbackProvider` 走 Builder 的 defaultTools 统一入口，按类型自动分派）——**换接口②**（`@Tool` 经 Provider 收敛）在这里留名，v3 在工具与模型之间插入 `ToolCallingManager` 装饰器。
+**为什么**（三问）：①`AgentConfig` 是干什么的？——chat 域自己的装配类（配置类跟随所属域的 `config/`，不存在根级统一 config），装配三样东西：`ChatMemory`（会话记忆仓库，**换接口①**：v1 整个换掉它的事件溯源实现）、工具 `ToolCallbackProvider`（**换接口②**：`@Tool` 经 Provider 收敛）与 `ChatClient`（模型调用单例，**换接口③**：v6 拆 LLM 网关时业务侧只换 URL 不换它）。②为什么此刻需要？——步骤 4 的 ChatService 即将消费 ChatClient；记忆 Bean 也必须在 ChatClient 装配前就绪（构造参数注入）。③为什么这么写？——这些 API 细节都是 javap 实证过的真实形态：`MessageWindowChatMemory.builder().chatMemoryRepository(new InMemoryChatMemoryRepository())` 显式内存仓库（框架自带的仓库；JDBC 官方仓储模块是 BOM 收录的独立三构件、本地 jar 已实证可用（[教程 05/05 §4.5]），本项目因事件溯源日志自管历史而不用它；Redis/Mongo 等官方仓储 jar 未拉取未实证）；`MessageChatMemoryAdvisor.builder(memory).build()`（2.0.0 无 public 构造器）；工具侧**显式**装配 `MethodToolCallbackProvider.builder().toolObjects(orderTools)`——2.0.0 的 Boot 自动配置**不会**收集 `@Tool` `@Component` Bean（全部 autoconfigure sources 检索 `MethodToolCallbackProvider` 零命中，只抄注解启动即 `NoSuchBeanDefinitionException`，[教程 00-Agent基础与核心/03-工具调用 §6.3 坑①]），`@Tool` 必须经显式 Provider 收敛；`defaultTools(toolCallbackProvider)`（`ToolCallbackProvider` 走 Builder 的 defaultTools 统一入口，按类型自动分派），v3 在工具与模型之间插入 `ToolCallingManager` 装饰器。
 
 `demo/demo13/runtime/chat/config/AgentConfig.java`：
 
@@ -263,6 +263,7 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.tool.ToolCallbackProvider;   // Spring AI 2.0.0 真实包
+import org.springframework.ai.tool.method.MethodToolCallbackProvider;   // ★ 本步新增：@Tool 方法的显式 Provider（自动配置不收集 @Tool Bean）
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -271,9 +272,18 @@ public class AgentConfig {
 
     @Bean
     public ChatMemory chatMemory() {
-        // 官方仅 InMemory 仓库（Jdbc/Redis 仓库是更高版本才有，本地 jar 不存在）；v0 用内存，v1 换事件溯源
+        // 框架自带内存仓库（JDBC 官方仓储模块另有三构件、BOM 收录已实证，教程 05/05 §4.5——本项目事件溯源自管历史不用它）；
+        // v0 用内存，v1 换事件溯源
         return MessageWindowChatMemory.builder()
                 .chatMemoryRepository(new InMemoryChatMemoryRepository())
+                .build();
+    }
+
+    /** ★ 本步新增：@Tool 门面的显式 Provider——2.0.0 无"自动收集 @Tool Bean"的自动配置，必须手动收敛（教程 00/03 §6.3 坑①）。 */
+    @Bean
+    public ToolCallbackProvider toolCallbackProvider(OrderTools orderTools) {
+        return MethodToolCallbackProvider.builder()
+                .toolObjects(orderTools)   // 扫描该 POJO 的 @Tool 方法生成回调（重名工具在此处构建期即抛异常）
                 .build();
     }
 
@@ -290,15 +300,16 @@ public class AgentConfig {
 }
 ```
 
-> `ToolCallbackProvider` 参数由 Spring 自动装配：`OrderTools` 上的 `@Tool` 方法会被自动配置收集为一个 `ToolCallbackProvider` Bean——这就是「`@Tool` 暴露需显式 Provider」纪律在 Boot 自动配置下的零代码兑现；v3 篇接管工具执行时会在它外面包一层 `ToolCallingManager`。
+> `ToolCallbackProvider` 参数由上方 `toolCallbackProvider` Bean **显式**提供：`OrderTools` 上的 `@Tool` 方法**不会**被 Boot 自动配置收集（2.0.0 全部 autoconfigure sources 检索 `MethodToolCallbackProvider` 零命中——只抄 `@Component` + `@Tool` 注解，启动注入时即报 `NoSuchBeanDefinitionException`，[教程 00-Agent基础与核心/03-工具调用 §6.3 坑①]）——「`@Tool` 暴露需显式 Provider」的纪律在这里落成三行 Bean；v3 篇接管工具执行时会在它外面包一层 `ToolCallingManager`。
 
-**✅ 立即验证**（重启应用，确认两个 Bean 就位）：
+**✅ 立即验证**（重启应用，确认三个 Bean 就位）：
 
 ```bash
-curl -s http://localhost:8081/actuator/beans | grep -o 'chatMemory\|chatClient' | sort -u
+curl -s http://localhost:8081/actuator/beans | grep -o 'chatMemory\|toolCallbackProvider\|chatClient' | sort -u
 # 预期输出：
 # chatClient
 # chatMemory
+# toolCallbackProvider
 ```
 
 失败排查：grep 无 chatClient → `ChatClient.Builder` 注入失败（spring-ai-starter-model-openai 依赖或 yaml 的 `spring.ai.openai.*` 段缺失，启动日志会有明确报错）。
@@ -508,7 +519,7 @@ curl -s -X POST "http://localhost:8081/demo13/chat" \
 
 **人工核对清单**（验收前过一遍，违反任意一条即回改）：
 
-- [ ] 三个换接口在代码里确凿可指认：`ChatMemory`（AgentConfig Bean，v1 替换）、`@Tool` + `ToolCallbackProvider`（OrderTools + AgentConfig 注入，v3 加装饰器）、`ChatClient`（AgentConfig Bean，v6 拆网关）
+- [ ] 三个换接口在代码里确凿可指认：`ChatMemory`（AgentConfig Bean，v1 替换）、`@Tool` + `ToolCallbackProvider`（OrderTools + AgentConfig 显式 Provider Bean，v3 加装饰器）、`ChatClient`（AgentConfig Bean，v6 拆网关）
 - [ ] `chat/` 域内无跨域 import（v0 只有 chat 一个域）；所有类落位与 [00 §3.1 树] chat 域行逐字一致
 - [ ] `grep -rn "@Test\|junit" src/` 零命中（验证只走 curl / grep 日志 / actuator 三出口）
 - [ ] 所有 `@RestController` 类名以 `Controller` 结尾、业务类以 `Service` 结尾、装配类以 `Config` 结尾；端点带 `/demo13` 前缀

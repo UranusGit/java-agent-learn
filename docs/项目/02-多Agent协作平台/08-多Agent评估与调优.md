@@ -14,7 +14,7 @@
 > - **Evaluator 体系两层包名**：接口层 `org.springframework.ai.evaluation.Evaluator` / `EvaluationRequest` / `EvaluationResponse` 在 **spring-ai-commons** jar；实现层 `org.springframework.ai.chat.evaluation.RelevancyEvaluator` / `FactCheckingEvaluator` 在 **spring-ai-client-chat** jar。`EvaluationRequest(String userText, String responseContent)` 构造真实；`EvaluationResponse.isPass()` / `getScore()`（float）/ `getFeedback()` 真实。
 > - **RelevancyEvaluator**：构造器 `RelevancyEvaluator(ChatClient.Builder)` 与静态 `builder()`（Builder 的 `chatClientBuilder(ChatClient.Builder)` → `build()`）双形态均真实；`FactCheckingEvaluator.forBespokeMinicheck(ChatClient.Builder)` 真实。构造基于 **`ChatClient.Builder`**，不是 `ChatModel`。
 > - **Token 采集链**：`ChatClient.StreamResponseSpec.chatResponse()` → `Flux<ChatResponse>` 真实；`ChatResponse.getMetadata().getUsage()` → `Usage` 真实；`Usage.getPromptTokens()/getCompletionTokens()` 返回 **`Integer`（包装类型，可能为 null）**、`getTotalTokens()` 为 default 方法返回 `Integer`；`Generation.getOutput()` → `AssistantMessage`、`getText()` 真实。
-> - **流式 usage 开关**：`OpenAiChatOptions.StreamOptions`（record：`includeObfuscation/includeUsage/additionalProperties`）与 `OpenAiChatOptions.Builder.streamOptions(...)` 真实存在——**OpenAI 协议流式默认不返回 usage**，不开 `includeUsage(true)` 则 `getUsage()` 恒为 null（初学者必踩坑，步骤 2 处理）。
+> - **流式 usage 开关**：`OpenAiChatOptions.StreamOptions`（record：`includeObfuscation/includeUsage/additionalProperties`）与 `OpenAiChatOptions.Builder.streamOptions(...)` 真实存在。**默认值口径（OpenAiChatModel 源码 L820-842 实证）**：2.0.0 适配层对流式请求**默认已注入 `includeUsage(true)`**；只有显式传了 `streamOptions` 才按你的值走——显式建 `StreamOptions` 却不给 `includeUsage(true)` 反而会把默认开启关掉（`getUsage()` 恒 null，步骤 2 处理）。
 > - Micrometer `Counter.increment(double)` / `MeterRegistry.counter(...)` 为真实 API。
 
 
@@ -223,7 +223,7 @@ curl -s http://localhost:8081/demo02/evaluation/golden | grep -o '"taskId":"[^"]
 
 ### 步骤 2：Token 感知执行器（评估面的数据源头）
 
-**三问**：①干什么——给 `AgentExecutor` 装"用量仪表"：流式调用的每个 chunk 里藏着 Token 元数据（`ChatResponse.getMetadata().getUsage()`），本步把它双取出来，连同"谁在为哪个任务的哪个节点干活"一起发进归因流。②为什么此刻——指标面（步骤 3）的 Token 维度只有这里产得出数据：`Usage` 元数据只在拿到 `ChatResponse` 的那一层可见，`stream().content()` 只剩纯文本。③为什么这么写——三个关键决策：(a) **双取不双跑**——`chatResponse()` 与 `content()` 是同一底层流的两种消费视图，换用前者不增加任何额外 LLM 调用；(b) **归因标签由编排链路传入**（`Attribution(taskId, nodeId)` 重载）而非在执行器里猜——执行器不该知道编排上下文，旧三参 `execute` 委托新重载传 null，对话/委派调用零改动；(c) **必须开 `streamOptions.includeUsage(true)`**——OpenAI 协议流式响应默认不带 usage（javap 实证该开关真实存在），不开则仪表永远读零，这是本步最大的坑。
+**三问**：①干什么——给 `AgentExecutor` 装"用量仪表"：流式调用的每个 chunk 里藏着 Token 元数据（`ChatResponse.getMetadata().getUsage()`），本步把它双取出来，连同"谁在为哪个任务的哪个节点干活"一起发进归因流。②为什么此刻——指标面（步骤 3）的 Token 维度只有这里产得出数据：`Usage` 元数据只在拿到 `ChatResponse` 的那一层可见，`stream().content()` 只剩纯文本。③为什么这么写——三个关键决策：(a) **双取不双跑**——`chatResponse()` 与 `content()` 是同一底层流的两种消费视图，换用前者不增加任何额外 LLM 调用；(b) **归因标签由编排链路传入**（`Attribution(taskId, nodeId)` 重载）而非在执行器里猜——执行器不该知道编排上下文，旧三参 `execute` 委托新重载传 null，对话/委派调用零改动；(c) **`streamOptions.includeUsage(true)` 显式锁死**——2.0.0 适配层对流式请求默认已注入 `includeUsage(true)`（OpenAiChatModel 源码 L840-841），但一旦显式传 `streamOptions` 就按你的值走：不带 `includeUsage(true)` 反而会把默认开启关掉，仪表读零——本步显式写出来既是教学点也是防御。
 
 `demo/demo02/service/agent/AgentExecutor.java` **整类替换为**（02 篇步骤 4 终态 + Token 感知；一个类分三段连续展示，先抄第一段——字段、归因模型与构造器）：
 
@@ -352,8 +352,9 @@ public class AgentExecutor {
                     .model(config.model())
                     .temperature(config.temperature())
                     .maxTokens(config.maxTokens())
-                    // 08 篇新增：流式返回 usage——OpenAI 协议流式默认不带（javap 实证该开关），
-                    // 不开它 chatResponse() 双取到的 Usage 恒为 null，Token 指标永远读零
+                    // 08 篇新增：显式声明 streamOptions——注意 2.0.0 适配层对流式请求默认已注入
+                    // includeUsage(true)（源码 L840-841）；显式传了 streamOptions 就按你的值走，
+                    // 此处必须带上 includeUsage(true)，否则反而把默认开启关掉、Usage 恒 null
                     .streamOptions(OpenAiChatOptions.StreamOptions.builder()
                             .includeUsage(true).build()));
         }
@@ -617,7 +618,7 @@ curl -s "http://localhost:8081/demo02/evaluation/tokens?limit=3"
 # [{"taskId":"5c7e…","promptTokens":1306,"completionTokens":1187,"usageCount":3}]
 ```
 
-失败排查：`evaluation.task.outcome` 404 → yaml 的 `metrics` 没加进 exposure；指标 404 但 health 正常 → collector 没被扫到或 `allEvents()` 没接（回查三处增量）；Token 恒 0 → 步骤 2 的 `includeUsage(true)` 没加（流式默认无 usage）；台账空但指标有值 → usage 事件里 taskId 为 null（编排引擎还在调旧三参 `execute`，回查步骤 2 的 `executeWith` 替换）。
+失败排查：`evaluation.task.outcome` 404 → yaml 的 `metrics` 没加进 exposure；指标 404 但 health 正常 → collector 没被扫到或 `allEvents()` 没接（回查三处增量）；Token 恒 0 → 供应商/网关没回 usage 尾帧（usage 只随最后一个 chunk 到达），先 curl 直连供应商核对，再查是否显式传了不含 `includeUsage(true)` 的 `streamOptions`——2.0.0 流式默认已开 usage，只有显式 `streamOptions` 能关掉它；台账空但指标有值 → usage 事件里 taskId 为 null（编排引擎还在调旧三参 `execute`，回查步骤 2 的 `executeWith` 替换）。
 
 
 ### 步骤 4：群体反思（独立评审互评 + 冲突检索）

@@ -8,6 +8,7 @@
 Computer Use 指 Agent 以"看屏幕+发指令"的方式操作图形界面（点击/输入/滚动），完成原本需要人的操作任务；Agentic Browser 是其 Web 子集——Agent 驱动浏览器完成导航、表单、抓取、交易。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph CU["Computer Use 全景"]
         B1["桌面级<br/>操作系统 UI 操作"]
@@ -93,6 +94,7 @@ OSWorld-Human（arXiv 2506.16042）给 OSWorld 标注人类参考轨迹、专门
 ## 5. 架构形态（Java/Spring AI 接入）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     SA["Spring AI Agent<br/>(ChatClient)"] --> MCP["Playwright MCP Server<br/>navigate/click/fill/snapshot"]
     MCP --> PW["Playwright(Chromium)"]

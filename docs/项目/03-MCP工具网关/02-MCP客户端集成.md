@@ -38,7 +38,7 @@ demo.demo03
 | **新增了什么需求** | 同时管理 filesystem / postgres / github 三个 MCP Server；连接池生命周期管理；定时健康检查与故障隔离；动态工具发现；调用指标 + 审计日志 |
 | **影响了哪些模块** | `ToolRegistry`（01 篇 `registry/` 启动加载版）退役，换 `ToolDiscoveryService` 定时动态发现；`ToolRouter` 整类替换（按 serverName 路由 + 指标 + 审计）；新增 `pool/` 连接池域、`router/` 路由域、`service/` 编排主类（发现/审计）、`config/GatewayProperties`、`config/GatewayMetrics` |
 | **架构如何演进** | 单 Client → Client 连接池；启动一次性加载 → 定时轮询动态发现；无监控 → `/actuator/metrics` 指标；无审计 → 内存记录 + 结构化日志行 |
-| **上一版痛点是什么** | ① 只支持单 Server（注入单个 `McpSyncClient`，多 Server 必失败）② 工具列表不刷新（Server 变更感知不到）③ 无监控无审计（调用参数/结果/耗时无从追溯）④ 无权限控制（留迭代二） |
+| **上一版痛点是什么** | ① 只支持单 Server（01 篇已按 List 注入取 `getFirst()`——自动装配只有 List 型 Bean，按单个注入连单 Server 都起不来；但 v0 恒取第一个，多 Server 无法路由）② 工具列表不刷新（Server 变更感知不到）③ 无监控无审计（调用参数/结果/耗时无从追溯）④ 无权限控制（留迭代二） |
 
 **一句话核对**：四问与 01 篇 §6 已知痛点 1–4 一一对应（痛点 4 留给 v3）。
 

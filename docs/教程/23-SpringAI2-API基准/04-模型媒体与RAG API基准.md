@@ -290,7 +290,7 @@ classDiagram
 | 类型 | 成员 |
 |------|------|
 | `Filter.Expression`（record） | `(ExpressionType, Operand left)` 一元；`(ExpressionType, Operand left, Operand right)` 二元；`type()` / `left()` / `right()` |
-| `Filter.ExpressionType` | `AND OR EQ NE GT GTE LT LTE IN NIN NOT ISNULL ISNOTNULL`（12 个） |
+| `Filter.ExpressionType` | `AND OR EQ NE GT GTE LT LTE IN NIN NOT ISNULL ISNOTNULL`（13 个，javap 计数） |
 | `Filter.Key` / `Filter.Value` | 两个 record，分别包 `String key()` 与 `Object value()` |
 | `FilterExpressionBuilder` | `eq/ne/gt/gte/lt/lte(String,Object)`、`and/or(Op,Op)`、`in/nin(String, Object...)`、`in/nin(String, List)`、`isNull/isNotNull(String)`、`group(Op)`、`not(Op)` |
 | `FilterExpressionBuilder.Op` | `build()` → `Filter.Expression`；`expression()` → `Filter.Operand` |
@@ -334,6 +334,79 @@ classDiagram
 | `FilterExpression` 类 | `Filter.Expression` + `FilterExpressionBuilder` |
 | `EvaluationResult` | `EvaluationResponse`（pass/score/feedback/metadata） |
 | `vectorStore.add(document)` | `add(List<Document>)` / `accept(List<Document>)` |
+
+## 附：官方 ETL 页能力对照——元数据富化 Transformer 与 JsonReader JSON Pointer
+
+> **定位**：官方 ETL 文档（etl-pipeline）用两整节讲的两个 `DocumentTransformer`（LLM 给文档块补关键词/摘要元数据），以及 `JsonReader` 的 JSON Pointer 定位读取，本仓此前零覆盖——本节按铁律 0 以本地 jar + sources 实证补齐（2026-11-08）。承接 §7.5 的 ETL 三件套表；两个 Transformer 正是"检索前给块补检索性元数据"的标准件。
+
+### 附.1 包位移警示（1.x → 2.0.0）
+
+| 类 | 1.x 位置（凭记忆 import 必错） | 2.0.0 真实位置（jar 实证） |
+|----|------------------------------|---------------------------|
+| `KeywordMetadataEnricher` / `KeywordMetadataEnricher.Builder` | `org.springframework.ai.transformer`（spring-ai-commons） | `org.springframework.ai.model.transformer`（**spring-ai-model** 构件） |
+| `SummaryMetadataEnricher` / `SummaryMetadataEnricher.SummaryType` | 同上 | 同上 |
+
+`JsonReader` 无包位移（`org.springframework.ai.reader`，spring-ai-commons，2.0.0 沿用 jackson 3.x `tools.jackson`）。
+
+### 附.2 KeywordMetadataEnricher（关键词富化）
+
+| 成员 | 签名（javap + sources 实证） | 说明 |
+|------|------------------------------|------|
+| metadata 键 | 常量 `EXCERPT_KEYWORDS_METADATA_KEY = "excerpt_keywords"` | 抽取结果写入文档 metadata 的键 |
+| 构造器① | `(ChatModel chatModel, int keywordCount)` | `keywordCount` 必须 ≥1（`Assert.isTrue`，违者 `IllegalArgumentException`） |
+| 构造器② | `(ChatModel chatModel, PromptTemplate keywordsTemplate)` | 自带模板时占位符须含 `context_str`（常量 `CONTEXT_STR_PLACEHOLDER`） |
+| 静态工厂 | `static Builder builder(ChatModel)` → `keywordCount(int)`（≥1）/ `keywordsTemplate(PromptTemplate)` / `build()` | 模板与 keywordCount 同给时 **keywordCount 被忽略并打 warn** |
+| 内置模板 | 常量 `KEYWORDS_TEMPLATE = "{context_str}. Give %s unique keywords for this document. Format as comma separated. Keywords: "` | `%s` 被 keywordCount 替换 |
+| 行为 | `apply(List<Document>)`：每文档取全文填 `context_str` 调一次 LLM，返回的逗号分隔关键词串写入 `excerpt_keywords` | LLM 返回 null 则该文档不写此键 |
+
+### 附.3 SummaryMetadataEnricher（摘要富化，前后相邻共享）
+
+| 成员 | 签名（javap + sources 实证） | 说明 |
+|------|------------------------------|------|
+| 构造器① | `(ChatModel chatModel, List<SummaryType> summaryTypes)` | 等价于模板取默认、`metadataMode` 取 `MetadataMode.ALL` |
+| 构造器② | `(ChatModel, List<SummaryType>, String summaryTemplate, MetadataMode metadataMode)` | `summaryTemplate` 不得为空白（`Assert.hasText`） |
+| 枚举 | `SummaryType.{ PREVIOUS, CURRENT, NEXT }` | 摘要类型三选（可组合传 List） |
+| metadata 键 | `section_summary` / `prev_section_summary` / `next_section_summary`（私有常量，非公开 API） | 对应 CURRENT / PREVIOUS / NEXT |
+| 边界 | 首块**不写** `prev_section_summary`、末块**不写** `next_section_summary`（`i>0` / `i<size-1` 才写） | 传了 PREVIOUS/NEXT 但块不够时静默缺键 |
+| 默认值 | `summaryTypes` 传空 → 只做 `CURRENT` | — |
+| 内置模板 | 常量 `DEFAULT_SUMMARY_EXTRACT_TEMPLATE`（"Here is the content of the section: … Summarize the key topics and entities…"） | 占位符 `context_str` 填 `getFormattedContent(metadataMode)` 后的文本 |
+
+### 附.4 最小用例
+
+```java
+// 用法示意（2.0.0 真实 API；文件级 imports 供照抄）：
+// import java.util.List;
+// import org.springframework.ai.document.Document;
+// import org.springframework.ai.chat.model.ChatModel;
+// import org.springframework.ai.model.transformer.KeywordMetadataEnricher;
+// import org.springframework.ai.model.transformer.SummaryMetadataEnricher;
+// import org.springframework.ai.model.transformer.SummaryMetadataEnricher.SummaryType;
+List<Document> enrich(List<Document> docs, ChatModel chatModel) {
+    // 关键词富化：Builder 形态，每文档一次 LLM 调用，结果进 metadata["excerpt_keywords"]
+    KeywordMetadataEnricher keywords = KeywordMetadataEnricher.builder(chatModel)
+            .keywordCount(5)                                   // 必须 ≥1，违者 IllegalArgumentException
+            .build();
+    List<Document> withKeywords = keywords.apply(docs);
+
+    // 摘要富化：本节 + 下一节两路；首块无 prev、末块无 next（边界静默缺键）
+    SummaryMetadataEnricher summaries = new SummaryMetadataEnricher(
+            chatModel, List.of(SummaryType.CURRENT, SummaryType.NEXT));
+    return summaries.apply(withKeywords);
+}
+```
+
+### 附.5 JsonReader 的 JSON Pointer 定位读取
+
+| 成员 | 签名（javap + sources 实证） | 说明 |
+|------|------------------------------|------|
+| 构造器① | `(Resource resource)` | 不带 keys，正文无键可拼 → Document text 退为整条记录 Map 的 toString |
+| 构造器② | `(Resource resource, String... jsonKeysToUse)` | 命中键以"键: 值"行拼为 text；**全不命中则退回整个 Map 的 toString** |
+| 构造器③ | `(Resource, JsonMetadataGenerator, String...)` | 自定义 metadata 生成器（默认 `EmptyJsonMetadataGenerator`） |
+| 全量读取 | `List<Document> get()` | 根节点是数组 → 每元素一个 Document；否则单个 Document |
+| **Pointer 读取** | `List<Document> get(String pointer)` | `pointer` 为 **RFC 6901 JSON Pointer**（如 `/customers`、`/data/items`），经 `at(pointer)` 定位子树后再按上面规则拆 Document |
+| 失败语义 | 定位落空（`isMissingNode`）→ `IllegalArgumentException("Invalid JSON Pointer: " + pointer)`；JSON 解析失败 → `RuntimeException` | 不存在静默空列表这回事，指针写错当场抛 |
+
+**与 `jsonKeysToUse` 的分工**：构造器的 keys 管"取哪些字段当正文"，`get(pointer)` 管"大 JSON 只取哪棵子树"——两者正交，可同用。
 
 ## 10. 总结与自测
 

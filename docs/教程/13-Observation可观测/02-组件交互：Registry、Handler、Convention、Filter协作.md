@@ -49,9 +49,10 @@ sequenceDiagram
     O->>R: observationFilter注册的Predicate检查是否放行
     O->>H: onStart(ctx)
     Note over O: openScope() 父子入栈
-    O->>H: onStop(ctx)（若异常先 onError）
-    O->>F: context传递给Filter链做最后加工
-    O->>H: stop后事件再次可见(已加工)
+    Note over O: stop() 阶段——顺序：Convention 重放 → Filter → onStop
+    O->>CV: stop 开头重放 KeyValues（覆盖 onStart 期标签）
+    O->>F: Filter 链做最后加工（注册正序，仅一次）
+    O->>H: onStop(ctx)（注册逆序，拿到加工后终值；若异常先 onError）
 ```
 
 设计要点（为什么这么设计）：

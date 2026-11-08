@@ -305,12 +305,20 @@ ChatMemory chatMemory = MessageWindowChatMemory.builder()
     .maxMessages(20)  // 保留最近 20 条消息
     .build();
 
-// 通过 Advisor 自动注入到每次对话
+// 挂 Advisor + 每次调用传会话号，记忆才会注入——会话号 CONVERSATION_ID 是必填参数
+// （漏传在调用时抛 IllegalArgumentException，见 [教程 00-Agent基础与核心/04-记忆与会话管理 §3.1]）
 ChatClient client = ChatClient.builder(chatModel)
     .defaultAdvisors(
         MessageChatMemoryAdvisor.builder(chatMemory).build()
     )
     .build();
+
+// 调用时传会话号（同一会话号 = 同一段记忆）
+String answer = client.prompt()
+    .user("北京今天天气如何？")
+    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, "session-001"))
+    .call()
+    .content();
 ```
 
 **规格卡 · `MessageWindowChatMemory.Builder`**（javap 实证，spring-ai-model-2.0.0）。这张表回答"上面这条 builder 链每个方法是什么、不写会怎样"：
@@ -499,6 +507,9 @@ class AgentController {
 
 ```java
 // Advisor 链让你像搭积木一样组装 Agent 能力
+// ⚠ 记忆 Advisor 挂上后，每次调用还须传会话号 CONVERSATION_ID（必填，漏传抛异常）：
+//   .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, "session-001"))
+// 完整挂载与传参教学见 [教程 00-Agent基础与核心/04-记忆与会话管理 §3.1]
 ChatClient client = ChatClient.builder(chatModel)
     .defaultSystem("你是一个专业的客服助手")
     .defaultAdvisors(

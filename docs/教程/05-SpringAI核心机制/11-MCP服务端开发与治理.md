@@ -341,7 +341,7 @@ class McpToolExposureConfig {
 }
 ```
 
-一个治理细节值得点名：`ToolCallbackUtils.isMcpToolCallback(...)`（javap 实证，包级私有）会在聚合时**排除 MCP 客户端拉来的工具**（`SyncMcpToolCallback` 类型）。防的是"工具回环"：A 服务的进程同时是 MCP Client（消费 B 的工具）和 MCP Server（对外暴露），若不排除，B 的工具会被 A 原样转发给 C，工具清单在调用链上层层复制、来源失真——供应链攻击面（[教程 12-Agent安全深度/02-ToolPoisoning攻击]）就是这样被放大的。
+一个治理细节值得点名：`ToolCallbackUtils.isMcpToolCallback(...)`（javap 实证，包级私有）会在聚合时**排除 MCP 客户端拉来的工具**（`SyncMcpToolCallback` 类型）。防的是"工具回环"：A 服务的进程同时是 MCP Client（消费 B 的工具）和 MCP Server（对外暴露），若不排除，B 的工具会被 A 原样转发给 C，工具清单在调用链上层层复制、来源失真——供应链攻击面（[教程 12-Agent安全深度/02-ToolPoisoning攻击]）就是这样被放大的。这个默认排除对应的配置键是 `spring.ai.mcp.server.expose-mcp-client-tools`（默认 `false`，configuration-metadata 实证）——官方 server 各页同表收录；**置 `true` 即一行配置实现"消费过的下游工具再对本协议面暴露"**，与 §5 手工聚合的关系 = 自动装配形态（只合并清单、无注册中心/白名单挂点）vs 编排形态（治理点在后者）。
 
 ✅ **立即验证**：把上面两个类放进工程，重启应用，然后走一遍 §3.4 招二的 curl 三连——第 2 连 `tools/list` 的 `tools` 数组里出现 `queryOrder` 与 `sumRecentAmount`（`@Tool` 未显式命名时工具名默认取方法名，`description` 文案原样进 Schema）；第 3 连把 `-d` 里的工具名换成 `queryOrder`、`arguments` 换成它的入参——响应 `isError:false`、`text` 是工具返回值（String 返回值被 Jackson 序列化成带引号 JSON 字符串的实测形态，见 §3.4 招二细节③）。`tools/list` 仍为空 = Provider Bean 没接上，按 §2.1 装配链"源头 Bean → 聚合装配类 → Transport"三层排查；三连各自失败时按招三的表对号入座。
 
@@ -467,6 +467,29 @@ public class SemanticsTools {
 
 注意 `@McpToolParam` 的属性是 `required()` / `description()`——与 `@ToolParam` 一样**没有 `value()`**，名称靠方法参数名（编译需 `-parameters`，Spring Boot 4.1 默认开启）。
 
+#### 特殊参数注入与方法过滤（官方两条能力的 2.0.0 形态）
+
+`@McpTool` 方法的参数位还能接收**五类特殊参数**（均由框架注入，**不进 inputSchema**、模型不可见——javap 实证，`spring-ai-mcp-annotations` 与 `mcp-core` jar）：
+
+| 特殊参数 | 类型位置 | 作用 | 备注 |
+|---------|---------|------|------|
+| `McpSyncRequestContext` / `McpAsyncRequestContext` | `org.springframework.ai.mcp.annotation.context` | **统一请求上下文（官方标注 Recommended）**：`info()/debug()/warn()/error(String)` 日志、`progress(int)`/`progress(Consumer<ProgressSpec>)` 进度、`ping()`、`elicitEnabled()`/`elicit(Class)`、`sampleEnabled()`/`sample(String...)`、`rootsEnabled()`/`roots()` 反向操作 + `request()/sessionId()/clientInfo()/requestMeta()` 读取器 | 替代 legacy 的 `McpSyncServerExchange`（官方文档明确标注 legacy）；§2.6 的 Exchange 用法全部有同义方法 |
+| `McpTransportContext` | `io.modelcontextprotocol.common`（mcp-core） | 无状态轻量上下文——只读传输层信息，**无**反向操作能力 | STATELESS 服务的专用形态 |
+| `McpMeta` | `org.springframework.ai.mcp.annotation`（record） | 读请求 `_meta` 键值（`get(String)` / `meta()`） | |
+| `@McpProgressToken String` | 注解参数 | 接收请求携带的进度令牌（客户端不传则拿不到通知） | |
+| `CallToolRequest` | `io.modelcontextprotocol.spec.McpSchema`（record：`name()/arguments()/meta()`） | 整请求注入——动态 Schema 工具（按请求自描述参数）用 | |
+
+**方法过滤矩阵**：注解框架按服务端类型自动过滤方法（官方 *Method Filtering by Server Type*；被过滤的方法只记一行 warning、**静默不注册**——工具少一个不报错，全靠自查）：
+
+| 服务端类型 | 接受 | 过滤掉 |
+|-----------|------|--------|
+| SYNC | 阻塞返回类型（原生/POJO/MCP 类型/集合） | `Mono<T>` / `Flux<T>` / `Publisher<T>` 返回 |
+| ASYNC | 响应式返回类型 | 阻塞返回类型 |
+| Stateful（SYNC/ASYNC） | 带双向上下文参数的方法（两类 RequestContext、legacy Exchange） | —— |
+| STATELESS | `McpTransportContext` 或无上下文参数 | 带双向上下文参数的方法（两类 RequestContext 与 legacy Exchange **全部跳过**，仅 warning） |
+
+**STATELESS 排雷**：§2.6 教的 `createMessage`/`createElicitation` 这类反向能力，在 STATELESS 部署上**没有会话可用**——把带 `McpSyncRequestContext` 的 `@McpTool` 方法搬上 STATELESS 服务，该方法根本不会注册（与下表的过滤矩阵互为回指），症状是"工具少了但启动日志只有一行 warning"。反向能力与 STATELESS 互斥的协议级原因见 §3.1。
+
 ### 2.4 路径 C：编程式 API——Resources 与 Prompts 的完整写法
 
 Demo 3 第一件：把 Tools 之外的两种原语也补齐。工具走注解很顺；Resources 和 Prompts 在 2.0.0 也**有了注解速记**（`@McpPrompt` / `@McpResource`，属性表：`@McpResource` 见 §2.3、`@McpPrompt` 见 §2.5——`spring-ai-mcp-annotations` jar javap 实证，修正本节旧稿“注解速记不存在”的断言）。但当资源内容**运行时动态生成**（查库/查对象存储的 `loadDoc` 这类）、或要按租户批量注册时，注解的静态声明力不从心——这时直接向容器投放 `SyncResourceSpecification` / `SyncPromptSpecification` Bean，自动装配会收拢（§2.1 实证的注入列表）。两条路按“静态清单用注解、动态内容用编程式”分流。下面是编程式的完整可编译配置类：
@@ -517,8 +540,11 @@ class McpResourcePromptConfig {
                         null,
                         List.of(new McpSchema.PromptMessage(
                                 McpSchema.Role.USER,
-                                "请基于服务 " + serviceName(request) + " 本周的变更与告警数据，"
-                                        + "生成一份给技术负责人的周报，包含：变更摘要、故障复盘、下周风险。"))));
+                                // ★ PromptMessage 的第二参是 McpSchema.Content（record 唯一构造器 (Role, Content)），
+                                //   不是 String——文本内容包一层 TextContent（javap 实证：无 (Role, String) 重载）
+                                new McpSchema.TextContent(
+                                        "请基于服务 " + serviceName(request) + " 本周的变更与告警数据，"
+                                                + "生成一份给技术负责人的周报，包含：变更摘要、故障复盘、下周风险。")))));
     }
 
     private String serviceName(McpSchema.GetPromptRequest request) {
@@ -533,7 +559,7 @@ class McpResourcePromptConfig {
 }
 ```
 
-`McpSchema.Resource.builder(uri, name)` 与 `McpSchema.Prompt` 的三参构造器、`GetPromptResult(description, messages)`、`PromptMessage(role, content)`、`TextContent(String)` 均为 javap 实证签名。
+`McpSchema.Resource.builder(uri, name)` 与 `McpSchema.Prompt` 的三参构造器、`GetPromptResult(description, messages)`、`PromptMessage(role, content)`（content 为 `McpSchema.Content`，文本用 `new TextContent(String)` 包）、`TextContent(String)` 均为 javap 实证签名。
 
 ### 2.5 编程式动态上下线：治理的协议抓手
 
@@ -787,7 +813,7 @@ Streamable HTTP 形态的裸 SDK 用法（骨架）：`HttpServletStreamableServ
 | 适用 | 个人桌面 Agent（Claude Desktop）、本地开发调试 | 2024-11 旧规范，兼容存量 | **2025-06 规范起的生产默认** |
 | starter | `spring-ai-starter-mcp-server` | webflux starter（`protocol: sse`） | webflux starter（`protocol: streamable`，默认） |
 
-这张表的第一行就解释了 §2.1 两个 starter 的分野，最后一行解释了 §2.1 配置里 `protocol: streamable` 的含义。选择逻辑很直接：**本地进程用 STDIO，远程生产用 Streamable HTTP**。SSE 传输在服务端 2.0.0 中仍然可用（`McpServerProperties.ServerProtocol` 枚举 `SSE/STREAMABLE/STATELESS`，javap 实证），定位是兼容存量客户端。另有一个 `STATELESS` 协议（`McpServerStatelessAutoConfiguration` + `WebFluxStatelessServerTransport`，实证存在）：无会话状态、每请求独立，适合纯函数式无状态工具的水平扩容场景，代价是放弃会话通知类能力（`notifyToolsListChanged` 等以会话为前提）。
+这张表的第一行就解释了 §2.1 两个 starter 的分野，最后一行解释了 §2.1 配置里 `protocol: streamable` 的含义。选择逻辑很直接：**本地进程用 STDIO，远程生产用 Streamable HTTP**。SSE 传输在服务端 2.0.0 中仍然可用（`McpServerProperties.ServerProtocol` 枚举 `SSE/STREAMABLE/STATELESS`，javap 实证），定位是兼容存量客户端。另有一个 `STATELESS` 协议（`McpServerStatelessAutoConfiguration` + `WebFluxStatelessServerTransport`，实证存在）：无会话状态、每请求独立，适合纯函数式无状态工具的水平扩容场景。**代价是双向边界的两半**（官方 stateless 页 NOTE 同口径）：无会话 ⇒ **下行通知**（`notifyToolsListChanged` 等以会话为前提）与**对客户端的反向请求**（sampling / elicitation / ping）**均不可用**——§2.6 刚教过的反向能力在这里整体失效，且注解框架对带双向上下文参数的方法直接过滤不注册（§2.3 特殊参数节的过滤矩阵），两层边界叠加才是完整代价。
 
 > **实证修订（2026-11-04）**：上文与定位块的"webmvc 构件不存在"是旧仓库快照下的结论，已推翻——`spring-ai-starter-mcp-server-webmvc:2.0.0` 真实存在（Maven Central + 本地补拉 jar 双实证），自带 `spring-boot-starter-web`，并带三套自动装配（`McpServerSseWebMvcAutoConfiguration` / `McpServerStreamableHttpWebMvcAutoConfiguration` / `McpServerStatelessWebMvcAutoConfiguration`，jar 内 AutoConfiguration.imports 实测）。也就是说 **Servlet 栈同样拥有完整的 SSE / Streamable / STATELESS 服务端路径**（`mcp-spring-webmvc` 的三个 transport 经 `getRouterFunction()` 挂 Spring MVC 函数式路由，与 WebFlux 形态逐字对称）。本文教学主线维持 WebFlux（与本仓技术栈一致），但"什么时候该选 Servlet 线"这个架构问题必须回答——展开见 §3.5。
 
@@ -807,7 +833,7 @@ spring:
         version: "1.0.0"                 # Implementation.version
         type: ASYNC                      # SYNC | ASYNC（默认 sync）——WebFlux 栈必须 ASYNC
         protocol: streamable             # STREAMABLE（默认）| SSE | STATELESS
-        stdio: false                     # true 时走标准输入输出（STDIO starter 专用）
+        stdio: false                     # true = 切到 stdio 并关闭三套 web 传输自动装配（webmvc/webflux starter 上的切换开关）；纯 STDIO starter 缺省即 stdio，无需配此键
         instructions: "订单域工具集，查询只读、退款高危"
         request-timeout: 20s             # 默认 20s
         annotation-scanner:
@@ -822,20 +848,24 @@ spring:
         tool-change-notification: true   # 工具清单变更通知，默认 true
         resource-change-notification: true
         prompt-change-notification: true
+        expose-mcp-client-tools: false   # 默认 false——置 true 才把本进程作为 MCP 客户端拉到的下游工具再暴露到本 Server 面（§2.2 防回环默认值的来源，§5 网关聚合的自动装配形态）
+        tool-callback-converter: true    # 关掉即停止"容器内 ToolCallback/Provider → MCP 工具"的自动聚合（唯一开关；条件键，不出现在 configuration-metadata，经 ToolCallbackConverterCondition 消费）
         streamable-http:
           mcp-endpoint: /mcp             # Streamable HTTP 单端点，默认 /mcp
           disallow-delete: false         # 是否拒绝 DELETE（会话终止语义）
+          keep-alive-interval: 30s       # 保活间隔（默认 null=不启用；官方口径：streamable-http 下仅作用于 SSE 监听连接，§3.5 回指此处）
         sse:                             # SSE 时代的兼容键（protocol: sse 时生效）
           base-url: ""                   # 键实为 spring.ai.mcp.server.base-url
           sse-endpoint: /sse             # spring.ai.mcp.server.sse-endpoint
           sse-message-endpoint: /mcp/message
 ```
 
-三个高频误配提前排雷：
+四个高频误配提前排雷：
 
 1. **`type` 与技术栈不匹配**。`sync`（默认！）的阻塞实现在 EventLoop 上执行会卡死整个响应式应用（WebFlux 铁律见 [教程 03-WebFlux与响应式编程/06-线程模型与调度器]）。本项目 WebFlux 栈必须显式 `type: ASYNC`。教程 01 §4.2 已有此警示，此处从配置键实证角度再次钉死。
 2. **`spring.ai.mcp.server.stdio=true` 误开在 HTTP 应用上**。自动装配里有 `McpServerStdioDisabledCondition`（类名实证）做条件守卫，但显式配错仍会导致奇怪的装配行为——HTTP 服务保持默认 `false`。
 3. **客户端键与服务端键混淆**。`spring.ai.mcp.client.streamable-http.connections.<name>.url` 是**客户端**连别人的键；服务端被连用的是 `spring.ai.mcp.server.*`。别把客户端连接配置粘进服务端应用。
+4. **web + webflux 双 starter 同存时 Servlet 优先**（官方 stdio-sse 页 NOTE 同口径）：classpath 同时存在 `DispatcherServlet`（`spring-boot-starter-web`）与 `DispatcherHandler`（webflux）时，Boot 默认按 Servlet 分发——给 WebFlux MCP Server 工程误加 web starter 后，RouterFunction 挂的 `/mcp` 端点**静默失效**（走 MVC 分发，无对应 handler）。症状是"启动一切正常但 `/mcp` 404"；排查第一刀 = 查依赖树里有没有混入 `spring-boot-starter-web`。
 
 ### 3.3 一次 tools/call 的完整交互
 
@@ -908,7 +938,7 @@ spring:
       server:
         name: mcp-stdio-server
         version: "1.0.0"
-        stdio: true
+        stdio: true                      # web starter 上是切换开关；纯 STDIO starter 缺省即 stdio，此键可省（写出显式无害）
 logging:
   file:
     name: /var/log/mcp/server.log   # 日志全部改走文件
@@ -983,7 +1013,7 @@ curl -s -X POST http://localhost:8081/mcp \
 
 顺带说明多实例的进阶方案：SDK 留有 `DefaultMcpStreamableServerSessionFactory` 扩展缝（javap 实证）可以自建会话工厂做"会话表外置（Redis/DB）"，但 SDK 没有任何现成分布式会话实现——动手前先掂量 STATELESS 是不是已经够用（无会话 = 无亲和 = 无这份复杂度）。
 
-**保活与超时的三方协同**。服务端 `keep-alive-interval` 掐半开连接（[教程 05-SpringAI核心机制/10-MCP协议 §5.7]），客户端侧 SDK 没有 keepAlive——所以网关/LB 的 idle timeout 必须与协议静默期协同，否则长会话被 LB 单方面掐掉、两端都懵。核对清单三条：
+**保活与超时的三方协同**。服务端 `keep-alive-interval`（配置键全表 §3.2 的 `streamable-http.keep-alive-interval`，默认 null=不启用；官方口径：streamable-http 下仅作用于 SSE 监听连接）掐半开连接（[教程 05-SpringAI核心机制/10-MCP协议 §5.7]），客户端侧 SDK 没有 keepAlive——所以网关/LB 的 idle timeout 必须与协议静默期协同，否则长会话被 LB 单方面掐掉、两端都懵。核对清单三条：
 
 1. Server keep-alive 间隔 ≤ LB idle timeout；
 2. 客户端自建 ping 周期 < LB idle timeout；
@@ -1275,7 +1305,7 @@ graph LR
 
 四个能力逐个说透：
 
-- **聚合（Aggregation）**：网关自身是一个"超级 MCP Server"，向上提供一次握手、一份清单；向下作为 **MCP 客户端**连接 N 个后端 Server（教程 01 §3 的全套客户端机制在此复用），把各自的 `tools/list` 合并。冲突治理用命名空间前缀（`order_`/`risk_`/`ops_` 已在源头规范好，网关只做核对），必要时叠加客户端侧的 `McpToolNamePrefixGenerator` 机制思想做二次兜底。注意防回环：网关聚合来的工具绝不能再被网关自己的 Server 侧转发出去（§2.2 的 `isMcpToolCallback` 排除机制在 SDK 层已挡了一道）。
+- **聚合（Aggregation）**：网关自身是一个"超级 MCP Server"，向上提供一次握手、一份清单；向下作为 **MCP 客户端**连接 N 个后端 Server（教程 01 §3 的全套客户端机制在此复用），把各自的 `tools/list` 合并。冲突治理用命名空间前缀（`order_`/`risk_`/`ops_` 已在源头规范好，网关只做核对），必要时叠加客户端侧的 `McpToolNamePrefixGenerator` 机制思想做二次兜底。注意防回环：网关聚合来的工具绝不能再被网关自己的 Server 侧转发出去（§2.2 的 `isMcpToolCallback` 排除机制在 SDK 层已挡了一道；官方另给了一条**一行配置的自动装配形态**——服务端键 `expose-mcp-client-tools=true`（§2.2）把客户端拉到的下游工具直接再暴露，但它只有清单合并、没有白名单挂点——学习态手写聚合为的正是注册中心统一视图与命名空间控制，两条路取舍见 [项目 03-MCP工具网关/03-自定义MCP服务端.md] 步骤 1 的对照）。
 - **裁剪（Trimming）**：`tools/list` 响应按调用方身份过滤——外部 Agent 只看到公开工具，运营 Agent 看到运营域全集。裁剪必须在**清单层**做而不是调用层拒绝：清单里不出现的工具，模型根本不知道、也就永远不会调，攻击面从"调用被拒"前移到"根本不可见"。
 - **审计**：网关是全企业工具调用的天然汇聚点，一条审计流覆盖所有后端。字段至少含：agentId/租户、工具名、参数摘要（DLP 脱敏后）、结果状态、耗时、traceId（与 §4.4 的 span 同源）。
 - **限流与配额**：按 Agent/租户两维限流；高危（`destructiveHint=true`）工具单独配额，并可强制升级到 HITL 审批（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流]）。成本维度可把 Token 计量与工具调用归因合并出"每次工具调用的综合成本"（[教程 11-企业级架构主干/08-成本治理与Token计量]）。

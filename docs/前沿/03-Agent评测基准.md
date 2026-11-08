@@ -12,6 +12,7 @@
 传统 LLM 评测（MMLU、HumanEval、GSM8K）面对的是"给定输入，产生一个输出"的单轮任务。而 Agent 是一个 **多步推理、多轮交互、动态决策** 的系统——评测对象从"一次回答"变成了"一段完整的行动轨迹"。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph LLM评测["传统 LLM 评测"]
         direction LR
@@ -50,6 +51,7 @@ graph LR
 ### 1.2 Agent 评测的三大流派
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 流派["Agent 评测三大流派"]
         F1["端到端任务评测<br/>给一个完整任务，看是否完成"]
@@ -73,6 +75,7 @@ graph TB
 传统软件测试有明确的"正确答案"——函数输入产生预期输出。但 Agent 的行为是 **非确定性的**——同一个 Prompt，同一个任务，Agent 可能走完全不同的推理路径，甚至给出措辞不同但语义等价的答案。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 传统测试["传统软件测试"]
         T1["输入：确定"] --> T2["程序：确定逻辑"] --> T3["输出：确定"]
@@ -98,6 +101,7 @@ graph TB
 AgentBench 由清华大学等机构于 2023-2024 年发布，是首个系统性评估 LLM 作为 Agent 在多种环境中交互能力的基准。它覆盖 8 个不同的任务环境，从代码执行到网页操作，从数据库查询到知识推理。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph AgentBench["AgentBench 八大评测环境"]
         E1["Operating System<br/>Linux 终端操作"]
@@ -146,6 +150,7 @@ AgentBench 的核心发现包括：模型规模与 Agent 能力并非线性关�
 SWE-bench 由 Princeton 等机构于 2023 年发布，是目前最有影响力的代码 Agent 评测基准。它的评测任务来自真实的 GitHub Issue——给定一个开源项目（如 Django、scikit-learn）的一个 Bug Report 或 Feature Request，Agent 需要理解代码库、定位问题、编写补丁并通过测试。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SWEbench["SWE-bench 评测流程"]
         T1["输入：GitHub Issue<br/>（Bug 描述 / 需求描述）"]
@@ -230,6 +235,7 @@ SWE-bench 虽然聚焦于代码领域，但其方法论对所有 Agent 开发者
 ### 4.1 评测基准全景
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 全景["Agent 评测基准全景"]
         subgraph 通用["通用 Agent 能力"]
@@ -378,6 +384,7 @@ flowchart LR
 综合现有评测框架，我们可以提炼出 Agent 评估的六个核心维度：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 六维["Agent 评估六维模型"]
         D1["任务完成度<br/>Success Rate"]
@@ -405,6 +412,7 @@ graph TB
 ### 5.3 三种评估范式
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 评估范式["Agent 评估的三种范式"]
         P1["1. 结果导向<br/>Outcome-based"]
@@ -432,6 +440,7 @@ graph TB
 越来越多的 Agent 评测使用强大的 LLM（如 Claude Opus、GPT-4）作为评判者，评估其他 Agent 的输出质量。这种方法的优势是成本低、可扩展，但存在已知风险：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph LLMJudge["LLM-as-Judge 的风险"]
         R1["偏好偏差<br/>倾向偏好同族模型的输出"]
@@ -468,6 +477,7 @@ LLM-as-Judge 的已知偏差及缓解策略：
 几乎所有的公开评测基准都面临 **数据污染** 问题——模型在训练过程中可能已经"见过"评测数据。这在 Agent 评测中尤其严重，因为 GitHub Issue 等数据天然是公开的。当开发者不断针对某个基准优化 Agent 时，可能产生 **对基准的过拟合**——分数提升了，但通用能力没有改善。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Goodhart陷阱["Agent 评测的 Goodhart 陷阱"]
         B1["基准发布"] --> B2["模型针对基准优化"]
@@ -485,6 +495,7 @@ SWE-bench 已经出现了这个趋势：排行榜顶部的方案往往深度利�
 ### 6.2 环境不真实
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 基准环境["基准测试环境"]
         B1["沙箱化<br/>隔离的测试环境"]
@@ -523,6 +534,7 @@ graph LR
 公开基准（SWE-bench、AgentBench）解决的是"模型能力横向比较"问题，但企业场景有三个独特需求：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 企业需求["企业级评测的独特需求"]
         N1["领域特异性<br/>你的 Agent 处理的是<br/>你公司的业务流程"]
@@ -542,6 +554,7 @@ graph TB
 一个基于 Spring AI 的自建评测框架可以参考以下架构：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 评测系统["Agent 评测系统架构"]
         subgraph 数据层["测试数据管理"]
@@ -662,6 +675,7 @@ public class AgentEvaluationRunner {
 ### 7.5 测试集构建方法论
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 构建流程["测试集构建五步法"]
         S1["1. 从生产日志采样<br/>覆盖典型场景"]
@@ -680,6 +694,7 @@ graph LR
 ### 7.6 持续评测的工程实践
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph CI/CD["评测集成到研发流程"]
         DEV["开发 Agent"] --> BENCH["运行评测套件"]
@@ -714,6 +729,7 @@ graph LR
 关键趋势包括：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 评测演进["Agent 评测范式演进"]
         S1["静态基准<br/>固定测试集"] --> S2["动态基准<br/>自动生成对抗任务"]
@@ -740,6 +756,7 @@ graph LR
 ### 8.1 选择合适基准的决策树
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["你的 Agent 类型？"] --> Q1{"编码类？"}
     Q1 -->|"是"| SWE["SWE-bench / SWE-bench Pro"]

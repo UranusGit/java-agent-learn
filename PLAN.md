@@ -31,9 +31,17 @@
 | 补强 A（enhance-t05） | 05 夹 07 篇（§2.5 Tool Search ⚠2.0.1+ 全键表/§3.6 递归语义+钩子五对+审计子类全码/§6.5 参数增强样例——按官方真实语义改写：模型自愿多填增强参数→应用捕获→剥掉后传原工具，非 tenantId 注入方向）+ 05 篇（§2.7.6 Inside the Loop + §4.5 JDBC 官方对照含运行期新坑 jdbcTemplate 必须带 DataSource）+ 23/00 锚点 | ✅ +435 行，javap/编译/运行期三重实证，双自检 0 发现 |
 | 补强 B（enhance-hitl-23） | 11 夹 09 篇（§4.4 HITL 第三落点+三落点对照表+时序图）+ 23/03（mutate/§1.3 多 ChatClient ChatClientBuilderConfigurer 正解/§3.3 Usage 累计语义/§7.1 JSON 门面 JsonHelper）+ 23/04（§1.3 Usage 缓存计量六方法表+供应商支持面/Media 版本边界） | ✅ +295 行，示例对本地 2.0.0 jar 编译通过，双自检 0 发现 |
 
-## 阶段五：终验与同步（✅ 收官）
+## 阶段五：终验与同步（✅ 收官；同日追加 MCP 重点补轮 ✅ f00fc58）
 
 > 终验：全库 §0.1 全 pattern + 手册 Top15 模式复扫 = 91 处命中**全部为合法教学句**（弃用标注/禁用警示/历史演进/错误现场教学），零真违规残留；21 个涉及夹（教程 11 + 项目 10，419 文件）结构自检全 0 发现；补强新图 mermaid parse 全过（抓到并修复 participant ID 撞保留字 1 处）。**CLAUDE.md 同步 3 处**：ChatMemory 条目（JDBC 官方模块已实证口径+CONVERSATION_ID 必传+工具消息红线）/ HITL 三落点+2.0.1+ 版本边界总条 / 官方文档裁决顺序+MCP group 边界。**ground truth 双文档封版**：`scripts/api-baseline-spring-ai-2.0.0.md`（706 行，31 项禁用+7 项禁误改+全模块签名+配置键总表）+ `scripts/official-patterns-spring-ai-2.0.md`（1376 行官方形态手册，官方文档+样例提炼，含官方样例工程形态 12 条）。
+> **MCP 重点补轮（用户裁定「MCP 是重点、案例不对」触发，全库 MCP 线重核对）**：① 修实锤——10 篇 §2.2 两处配置注释「连接名也用于工具名命名空间」与 §5.4 实测修正自相矛盾，已按实测口径改「配置标识」；② 补重点缺口——官方客户端注解处理器体系（@McpSampling/@McpElicitation/@McpProgress/@McpLogging/@Mcp*ListChanged 七注解 + annotation-scanner 键 + clients=连接名路由）全库零覆盖，补进 10 篇 §3.7（官方原样样例+七注解表+编程式/声明式二选一判据）；③ 补 23 夹 01 §2.4 McpToolUtils 全方法面基准（toSyncToolSpecification 家族/getMcpExchange 摸会话上下文样例）；④ 全库 38 个 MCP 文档代码块类名对照 jar 零假框架类；⑤ MCP SDK group 经 Maven Central 裁决无误（io.modelcontextprotocol.sdk 线含 2.0.0/2.0.1/2.1.0）；⑥ 官方 mcp-annotations 样例证实 @Tool+MethodToolCallbackProvider 与 @McpTool 双路线并存=文档口径一致。
+
+## 第二轮：案例级全库重新分析 + 整改（2026-11-08 用户裁定「类似 MCP 这样的问题数不胜数，重新分析然后再整改」触发；当日两段收官——分析段 12 代理走读 + 整改段 7 代理修复 + 主会话终验 ✅）
+
+> **方法升级**：第一轮=符号级 grep 扫描（抓禁用符号），MCP 补轮暴露其盲区——符号都对但**案例形态/自洽性/覆盖面**有问题。本轮按 **12 个主题域并行走读**（chatclient-core/advisors/tools-a/tools-b/memory/structured-output/rag-etl/vectordbs/openai-module/observability/multimodal/mcp-residual/consistency），每代理先提取官方页能力清单再逐块走读全库案例，产出 **199+ 条问题清单**（/tmp/audit-work/round2/*.json，六分类 A/B/C/D/E/F，184 条 certain；主会话亲验 5 个重磅点全部实锤后分 7 个修复代理整改）。
+> **收官账目**：**约 216 条 issue 全部处置**（修复代理逐条报告 fixed；中途 5 小时限额打断一次，恢复续跑完成），涉及 **100+ 文件**。九大系统性病灶清零：① `.options(builder()...build())` 传成品编译不过（10+ 文件）② 16 个自定义 Advisor 缺 getName()/getOrder()（@Order 注解不参与链排序）③ 「官方只有内存仓库」过时口径家族（12 文件→JDBC 官方模块实证口径）④ 观测名系统性错误（11/03 篇四名全错→真值表）⑤ `delete(String)` 误标按 ID 删（3 篇）⑥ Redis/Chroma yaml 键整段虚构 ⑦ 「javap 实证」旗号落空（spring-ai-rag 等构件本地不存在→降级标注）⑧ 嵌套 options「绑了不消费」错误论断（源码实锤委托生效）⑨ 05/02 篇「被拦截的一问不进记忆」核心论点反转（before 已写入+after 无条件）。**B 类零覆盖补强**：MapOutputConverter/ListOutputConverter、Method Tool Limitations、@Nullable 通道、mcp-security 社区模块、Client Scope 会话红线、注解统一上下文与 STATELESS 过滤矩阵、expose-mcp-client-tools、官方 ETL 页两个 MetadataEnricher（23/04 附录新节）等。
+> **终验全绿**：34 个涉及夹约 440 文件结构自检 0 发现；mermaid audit 教程涉及夹全 0 阻断（项目 03 夹 22 处经 git stash 对照确认为存量非本轮引入）；核心错误模式全库复扫清零（残留命中经甄别全部为配置键前缀/域名白名单/反例警示块等合法语境）。**主会话手修移交件 6 处**：11/21:463 builder 无参形态、12/05 MC-04（mcp-security 三模块补强）+MC-05 联动红线、12/07 VD-14（ParseException 非 checked）、12/08 SO-08（DeepSeek 限定）、前沿/06 L240 链接错位、项目 03/05 §6 表（mcp-security 对照）、15/18:347 base-url /v1。**ground truth 双文档增补**：基准 §3.4 新增二轮实证表 11 条 + TOKEN_USAGE 改 Counter；CLAUDE.md 同步 4 条（Advisor 编译最低要求与 order 语义/Observation 观测名真值/OpenAI 三条新实证/二轮补充实证汇总条 ⑪ 点）。
+> **遗留登记（非本轮范围）**：① 前沿 69 处存量「单块多 subgraph」需内容级拆图（g4 已顺手机械修复 109 处缺 curve basis init）；② 未返工老项目夹的存量 mermaid 风格违规（与上述同类）；③ 教程 05 夹 02/06 篇 StructuredOutputValidationAdvisor「两栖」表述关联点由 g1 在 06 篇修正，02 篇已随 AD-01 一并核对。
 
 # ✅ 两框架新项目立项批次（2026-10-31 用户指令：「补充 AgentScopeJava 和 LangChain4j 的项目，个数多来几个，达到两框架非常熟悉的地步，重点是向架构师前进」；全批次收官 ✅——用户追加指令"一行代码一个文档都不能少，完成所有文档"后 32-37 各补齐 02-09 全套，六项目 60 篇全绿）
 

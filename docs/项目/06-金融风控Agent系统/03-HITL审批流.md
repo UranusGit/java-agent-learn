@@ -396,7 +396,7 @@ sequenceDiagram
 
 **超时升级**（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §6 超时升级机制]）：生产态 PENDING 超 24h 升级通知审批主管、超 72h 置 EXPIRED（§7）；学习态用可配置 TTL + 惰性过期（步骤 5）。
 
-**一问自查**：为什么"拦截点选 ToolCallingManager"能一句话说服同事，而"在 Advisor 里检查 toolCalls"不能？（答不上 → 回看 §2.1：Advisor 环绕整个 ChatClient 调用边界，工具执行在 ChatModel 内部循环里，Advisor 在"意图返回后、执行前"没有回调点。）
+**一问自查**：为什么"拦截点选 ToolCallingManager"能一句话说服同事，而"在 Advisor 里检查 toolCalls"不能？（答不上 → 回看 §2.1：工具循环在 ChatClient 自动注册的 `ToolCallingAdvisor` 体内——它也是 Advisor，但不接受外部回调；链上其他 Advisor 只在循环外被调一次，"意图返回后、执行前"没有回调点。）
 
 
 ## 3. 动手前：工程基线确认（2 分钟）

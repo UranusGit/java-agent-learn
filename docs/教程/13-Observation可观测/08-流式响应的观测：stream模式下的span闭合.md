@@ -55,8 +55,8 @@ sequenceDiagram
 ```java
 // Spring AI 2.0.0 —— import org.springframework.ai.openai.OpenAiChatOptions;
 .options(OpenAiChatOptions.builder()
-        .streamUsage(true)   // 速记形态；等价 streamOptions(StreamOptions.builder().includeUsage(true).build())
-        .build())
+        .streamUsage(true))   // 速记形态；等价 streamOptions(StreamOptions.builder().includeUsage(true).build())
+                              // 链尾不调 .build()——prompt().options() 收 Builder 本身
 ```
 
 **③ 中断流的 usage 缺失，用对账口径兜底，不用代码填平。** 中断/出错的流聚合没跑完，该轮 usage 恒为缺（07 关 §7.3 的判空 return 保证 Handler 不崩、也不记零账），但账单照出——**指标 < 账单是流式成本的常态**，要管的是让缺口可估算：

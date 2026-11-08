@@ -12,6 +12,7 @@
 - 微支付场景（单次 API 调用几分钱）不适合绑卡流程
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart LR
     subgraph TODAY["当前: 人在环"]
         U["用户"] -->|"登录/绑卡/确认"| WEB["Web 服务"]
@@ -52,6 +53,7 @@ ANP（Agent Network Protocol，基于 W3C DID 的去中心化 Agent 互操作提
 ## 4. 架构与风险（企业视角）
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph ARCH["企业 Agent 交易架构"]
         P["支付策略引擎<br/>限额/白名单/审批"]

@@ -112,18 +112,20 @@ classDiagram
 
 | 扩展点 | 能拦什么 | 不能拦什么 |
 |--------|---------|-----------|
-| `ToolCallingManager`（装饰/替换 Bean） | 工具执行前后（**HITL 的正确落点**） | ChatModel 内部循环 |
-| `ToolCallback` 包装 | 单工具执行前后 | 批量语义 |
+| `ToolCallingManager`（装饰/替换 Bean） | 工具执行前后（**HITL 落点①：执行缝**） | ChatModel 内部循环 |
+| `ToolCallback` 包装 | 单工具执行前后（**HITL 落点②**） | 批量语义 |
+| `ToolCallingAdvisor` 子类钩子（覆写 `doAfterCall` 等 protected 钩子） | **循环内每轮**模型调用后、工具执行前（**HITL 落点③**，官方 Approval gate 推荐形态，call/stream 成对） | 循环外的调用边界（那是普通 Advisor 的位置） |
 | Spring AOP `@Around("@annotation(Tool)")` | **理论拦截，实际收不到**——框架反射调用绕过代理 | （审计：项目 02 旧稿的方案无效） |
 | Observation（框架原生） | Span/指标 | 业务逻辑 |
 
-> HITL 审批要拦"工具意图已定、执行未发生"——`ToolCallingManager` 是唯一稳定层（[教程 05-SpringAI核心机制/06-结构化输出 §正确落点]、[项目 06 v3] 完整落地）。
+> HITL 审批要拦"工具意图已定、执行未发生"——三个正确落点：① `ToolCallingManager` 装饰、② `ToolCallback` 包装（两个**执行缝**落点）、③ 继承 `ToolCallingAdvisor` 覆写 `doAfterCall`（**官方点名的循环内审批缝**，javap 实证五对 protected 钩子真实存在）——三落点对照见 [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §4.4]；落点①的完整落地见 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager §9.2]、[项目 06-金融风控Agent系统/03-HITL审批流 §2（ADR-102）]。
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TD
     A["要在工具执行前后插逻辑"] --> B{"要拦什么"}
-    B -- "审批 / 改写工具意图" --> C["装饰 ToolCallingManager<br/>唯一稳定落点"]
+    B -- "审批 / 改写工具意图" --> C["装饰 ToolCallingManager<br/>执行缝落点"]
+    B -- "审批（循环内每轮，call/stream 成对）" --> C2["继承 ToolCallingAdvisor<br/>覆写 doAfterCall 钩子"]
     B -- "单个工具执行前后" --> D["包装 ToolCallback"]
     B -- "只要 Span / 指标" --> E["Observation<br/>ToolCallingObservationContext"]
     B -- "用 Spring AOP @Around" --> F["收不到调用<br/>框架反射绕过代理"]
@@ -133,7 +135,7 @@ flowchart TD
     F --> J["不可用，换 C"]
 ```
 
-读图引导：从「要拦什么」分叉——审批/改写实参走 `ToolCallingManager`，单工具前后走 `ToolCallback` 包装，只要遥测走 Observation，而 Spring AOP 那条支路是死路（框架反射调用绕过代理，收不到 `@Tool` 执行）；图中把「能覆盖批量语义」与「只管单个工具」并列，正是选层的判据。
+读图引导：从「要拦什么」分叉——审批/改写实参走 `ToolCallingManager` 装饰或 `ToolCallingAdvisor` 循环内钩子（前者拦执行缝、后者拦循环内每轮且 call/stream 成对），单工具前后走 `ToolCallback` 包装，只要遥测走 Observation，而 Spring AOP 那条支路是死路（框架反射调用绕过代理，收不到 `@Tool` 执行）；图中把「能覆盖批量语义」与「只管单个工具」并列，正是选层的判据。三个 HITL 落点的完整对照表见 [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §4.4]。
 
 ## 2. 结构化输出：entity() 真实重载
 
@@ -271,7 +273,7 @@ List<Document> docs = reader.get();   // DocumentReader 是 Supplier<List<Docume
 |--------------|-----------|
 | `@ToolMethod` | `@Tool` |
 | `entity(Class)` / `entity(TypeReference)` | 真实重载含 `entity(Class, Consumer<EntityParamSpec>)`（`useProviderStructuredOutput()`/`validateSchema()`，javap 实证） |
-| AOP 拦 `@Tool` | ToolCallingManager 装饰器 / Observation |
+| AOP 拦 `@Tool` | Manager 装饰 / ToolCallback 包装 / ToolCallingAdvisor 钩子 / Observation |
 | `ObservationContextHolder` / `getKeyValue` / `getTraceId` | `Tracer.currentSpan()` 真实链路 |
 | `SearchRequest.query().withTopK()` | `SearchRequest.builder()` |
 | `new Document(text, map)` | `Document.builder()` |
@@ -285,7 +287,7 @@ List<Document> docs = reader.get();   // DocumentReader 是 Supplier<List<Docume
 | 概念 | 一句话 |
 |------|--------|
 | 注解 | `@Tool` + `@ToolParam`，无 `@ToolMethod` |
-| 拦截 | ToolCallingManager 是工具执行层的唯一稳定拦截点 |
+| 拦截 | 三落点：Manager 装饰 / ToolCallback 包装（两个执行缝）+ ToolCallingAdvisor 钩子（循环内，官方 Approval gate 形态）——对照见 [教程 11-企业级架构主干/09-Human-in-the-Loop与审批流 §4.4] |
 | entity | 真实重载：Class / TypeReference / StructuredOutputConverter ×（可选 Consumer<EntityParamSpec>），spec 方法仅 useProviderStructuredOutput()+validateSchema() |
 | Observation | ObservationHandler<ToolCallingObservationContext> + Tracer 真实链路 |
 | 检索/分块 | SearchRequest.builder() / TokenTextSplitter.builder() 新式统一 |
@@ -296,6 +298,6 @@ List<Document> docs = reader.get();   // DocumentReader 是 Supplier<List<Docume
 
 1. `@Tool` 的全部四个属性是什么？`@ToolParam` 为什么只有两个属性、没有 `value()`？
 2. `entity()` 在 2.0.0 共几种重载形态？`StreamResponseSpec` 上有 `entity()` 吗？
-3. 为什么 Spring AOP `@Around("@annotation(Tool)")` 拦不到工具执行？HITL 审批的正确落点在哪一层？
+3. 为什么 Spring AOP `@Around("@annotation(Tool)")` 拦不到工具执行？HITL 审批的三个正确落点分别在哪？各自覆盖什么粒度？
 4. `Observation.Context` 上取 TraceId 的真实链路是什么？为什么没有 `getTraceId()`？
 5. `TokenTextSplitter` 的 5 参构造器自哪个版本起处于什么状态？唯一基准写法是什么？

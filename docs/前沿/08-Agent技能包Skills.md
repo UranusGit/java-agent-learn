@@ -7,6 +7,7 @@
 Skills 是**声明式的技能包**：把"如何完成某类任务"的指令（提示词）、辅助资源（脚本/模板/参考资料）打包成可安装、可分发的单元。Agent 安装 Skill 后获得该领域的能力提升——不是新工具（那是 MCP 的职责），而是**新知识与新流程**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph SKILL["一个 Skill 包的构成"]
         S1["SKILL.md<br/>技能清单:何时用/怎么用"]
@@ -36,6 +37,7 @@ Skills 的关键设计是**分层加载**，解决"能力多了上下文爆炸"�
 ## 3. 企业架构影响
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
     subgraph GOV["企业技能治理（架构师视角）"]
         R1["技能登记/评审<br/>(内容也是供应链!)"]

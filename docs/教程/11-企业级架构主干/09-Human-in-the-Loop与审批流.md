@@ -278,19 +278,21 @@ graph LR
     BACK -->|"此时才回到 Advisor<br/>拦到的只有结果"| ADV
 ```
 
-再看模型内部——普通 Advisor 看不见的那一层：
+再看 Advisor 链内那个自动注册的 ToolCallingAdvisor——普通（循环外）Advisor 看不见的那一层。注意归属层级：**工具循环不在模型内部**——ChatModel 在 2.0.0 已退化为"单程运输"（一次 API 调用即返回），循环由链上的 ToolCallingAdvisor 承载，对链上其他 Advisor 如同黑盒：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    CM2["ChatModel 调用 LLM"] --> LOOP{"内部工具执行循环<br/>自动注册的 ToolCallingAdvisor（2.0.0 默认）"}
-    LOOP -->|"LLM 返回工具调用意图"| TCM["ToolCallingManager"]
+    LOOP{"工具执行循环 = 自动注册的 ToolCallingAdvisor<br/>（2.0.0 默认，Advisor 链内的一环）"}
+    LOOP -->|"每轮发起模型调用"| CM2["ChatModel 调用 LLM<br/>（单程：一次 API 调用即返回）"]
+    CM2 -->|"LLM 返回工具调用意图"| LOOP
+    LOOP -->|"意图交给"| TCM["ToolCallingManager"]
     TCM --> CB["ToolCallback.call()<br/>★ 唯一稳定的执行缝隙"]
     CB -->|"挂起说明或真实结果回喂"| LOOP
-    LOOP -->|"无更多工具调用"| DONE["最终 ChatResponse"]
+    LOOP -->|"无更多工具调用<br/>沿链交出"| DONE["最终 ChatResponse"]
 ```
 
-两张图合看：Advisor 拦不住正确的时点，因为工具执行发生在"进入模型"与"回到 Advisor"之间的黑盒循环里——只有 `ToolCallback.call()` 这条缝每次工具执行都会经过，HITL 挂起钩子就该装在这里（这也解释了为什么 CLAUDE.md 把 HITL 正确定点在 ToolCallingManager 装饰器/ToolCallback 包装层，而不是 Advisor）。
+两张图合看：Advisor 拦不住正确的时点，因为工具执行发生在链上自动注册的 ToolCallingAdvisor 内部循环里——对外层普通 Advisor，这个循环与其下游如同黑盒，只有 `ToolCallback.call()` 这条缝每次工具执行都会经过，HITL 挂起钩子就该装在这里（这也解释了为什么 CLAUDE.md 把 HITL 正确定点在 ToolCallingManager 装饰器/ToolCallback 包装层，而不是 Advisor）。
 
 由此得出本章的核心结论：**"工具意图已定、尚未执行"的稳定落点，都在工具子系统内部——要么包装 `ToolCallback` 本身，要么装饰 `ToolCallingManager`，要么继承 `ToolCallingAdvisor` 把钩子装进循环本体（§4.4，官方 2.0 形态）**。Advisor 的职责边界是"请求与响应的横切增强"（改写提示词、注入记忆、记录观测），不是管控工具执行。
 
@@ -480,7 +482,7 @@ public class HitlToolConfig {
         return ChatClient.builder(chatModel)
                 .defaultTools(wrapped)  // Spring AI 2.0.0 统一入口
                 .defaultAdvisors(
-                        MessageChatMemoryAdvisor.builder(chatMemory).build())  // 记忆照常工作
+                        MessageChatMemoryAdvisor.builder(chatMemory).build())  // 记忆 Advisor：会话号不由它持有，必须在调用侧传（见下）
                 .build();
     }
 }
@@ -490,17 +492,20 @@ public class HitlToolConfig {
 
 ```java
 // 调用侧片段（WebFlux Handler）：
+// import: org.springframework.ai.chat.memory.ChatMemory
 chatClient.prompt()
         .user("帮我转 5 万给供应商")
+        .advisors(a -> a.param(                     // Spring AI 2.0.0：挂了记忆 Advisor 就必须显式传会话号——
+                ChatMemory.CONVERSATION_ID, sessionId)) // 缺参时 BaseChatMemoryAdvisor 抛 IAE: conversationId cannot be null
         .toolContext(Map.of(                        // Spring AI 2.0.0
-                "sessionId", sessionId,             // SSE 连接绑定的会话 ID
+                "sessionId", sessionId,             // SSE 连接绑定的会话 ID（与 CONVERSATION_ID 同源）
                 "tenantId", tenantId,
                 "userId", currentUserId))           // 发起人 = 当前登录用户（maker-checker 基准）
         .stream()
         .chatResponse();
 ```
 
-最后是可观测性：包装层是天然的观测点——工单创建、挂起、批准、执行都应产出 Span/事件，与框架的 `spring.ai.tool` Observation 衔接成全链路（呼应 [03-全链路可观测性](03-全链路可观测性.md)）。「想深入？→ [教程 13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台 §3]」。
+最后是可观测性：包装层是天然的观测点——工单创建、挂起、批准、执行都应产出 Span/事件，与框架的 `spring.ai.tool` Observation 衔接成全链路（呼应 [03-全链路可观测性](03-全链路可观测性.md)）。「想深入？→ [教程 13-Observation可观测/00-最小闭环：Agent各阶段输出打印到控制台 §0.2]」。
 
 ### 4.3 备选对比：ToolCallingManager 装饰器
 

@@ -185,6 +185,8 @@ MCP 规范把授权建立在 OAuth 2.1 之上，其核心设定是：**MCP 服�
 
 结论：**Spring AI 2.0.0 的 MCP 客户端自动装配不内置 OAuth 流程**。给 MCP 服务器携带凭证，要走 MCP SDK 的传输层扩展点，在代码里显式挂接。
 
+> **不内置 ≠ 没有现成路径**：官方文档（MCP Security 页）收录了社区模块 **`mcp-security`**（group `org.springaicommunity`，未随 Spring AI BOM 发布、未获官方正式背书），提供三件现成方案——**`mcp-server-security`**（`McpServerOAuth2Configurer`/`McpResourceServerConfigurer` + `@PreAuthorize` 方法级授权 + API Key 仓储体系）、**`mcp-client-security`**（authorization_code / client_credentials / hybrid 三种流：HttpClient 栈走 `McpSyncHttpClientRequestCustomizer` 三定制器——即 §4.3 的自研点；WebClient 栈走 `McpOAuth2*ExchangeFilterFunction` + `AuthenticationMcpTransportContextProvider`）、**`mcp-authorization-server`**（MCP 规范的动态客户端注册 RFC 7591 与 Resource Indicators RFC 8707 现成实现）。**四条已知限制**（官方 Known Limitations）：服务端模块仅支持 WebMVC（本仓 WebFlux 主线不适用）、仅支持 `McpSyncClient`、不支持 opaque token、社区维护无官方背书。学习与本仓工程的关系：客户端侧可把它的 customizer/filter 形态当作 §4.3 自研版的对照参考；服务端授权因 WebFlux 限制仍走 §5 自研路线。生产态蓝图对照见 [项目 03-MCP工具网关/05-MCPStreamableHTTP与OAuth21深化 §6]。
+
 ### 4.3 真实注入点：传输层请求定制器与授权错误处理器
 
 MCP Java SDK 2.0.0（`io.modelcontextprotocol.sdk:mcp-core`）提供了两类经 javap 实证的扩展点：
@@ -208,7 +210,11 @@ Builder asyncHttpRequestCustomizer(McpAsyncHttpClientRequestCustomizer)
 Builder authorizationErrorHandler(McpHttpClientAuthorizationErrorHandler)
 ```
 
-`httpRequestCustomizer` 给每个 MCP 请求一个注入 `Authorization` 头的机会；`authorizationErrorHandler` 在收到 401 时被调用——返回 `true` 表示"我刷新了凭证，请重试"，配合 `maxRetries()` 实现"token 过期自动换新重发"。下面是一个组合两者的骨架（token 供给部分为概念代码，接口与挂接方法为实证 API）：
+`httpRequestCustomizer` 给每个 MCP 请求一个注入 `Authorization` 头的机会；`authorizationErrorHandler` 在收到 401 时被调用——返回 `true` 表示"我刷新了凭证，请重试"，配合 `maxRetries()` 实现"token 过期自动换新重发"。
+
+> **⚠ 红线：MCP 会话不是用户边界**（官方 Client Scope and Session Boundaries，与 [教程 05-SpringAI核心机制/10-MCP协议 §5.6] 同源）。Spring AI 自动装配的 MCP 客户端是**应用级单例**——所有请求共用一条协议会话；`httpRequestCustomizer` 按请求换 `Authorization` 头解决的是**到 MCP Server 的认证**，不等于**终端用户的隔离**：服务端若以会话为作用域保存状态（sampling 上下文、协商能力、roots），A 用户的请求可能读到 B 用户请求在同一会话里留下的状态。多租户场景要么每个租户独立 `McpSyncClient` 实例（自管生命周期），要么确认服务端完全无状态。
+
+下面是一个组合两者的骨架（token 供给部分为概念代码，接口与挂接方法为实证 API）：
 
 ```java
 // 需在 pom.xml 中添加（spring-ai-starter-mcp-client 已传递引入 mcp-core，此处显式列出仅为说明来源）：

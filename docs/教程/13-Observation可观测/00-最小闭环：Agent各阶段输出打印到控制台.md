@@ -400,14 +400,14 @@ spring:
         timeout: 600s
 ```
 
-> **为什么没有 observations 配置键也能看到全部观测内容**：本地 console 观测走的是"自研 Handler 直接读 Context 对象"这条路，内容进 Context 是框架执行的无条件动作（`DefaultToolCallingManager` 字节码实证，见 11 关 §11.6.2 的三层结论）；`spring.ai.*.observations.*` 开关门控的是**内容导出到 span 属性/观测后端**的出口。学习期全关即可；要接 Jaeger/OTel 看正文时再开（全键版见 11 关）。
+> **为什么没有 observations 配置键也能看到全部观测内容**：本地 console 观测走的是"自研 Handler 直接读 Context 对象"这条路，内容进 Context 是框架执行的无条件动作（`DefaultToolCallingManager` 字节码实证，见 11 关 §11.6.2 的三层结论）；`spring.ai.*.observations.*` 开关门控的是**框架自带内容出口**的开关——chat 两层（log-prompt/log-completion）门控的是**日志出口**（内容 Handler `logger.info`，不进 span 属性），工具内容（include-content）门控的是进 span 属性的 Filter。学习期全关即可；要接 Jaeger/OTel 看正文时再开（全键版见 11 关）。
 
 上面说的"开关"，本系列主线涉及的四个键规格如下（键名/类型/默认值经 spring-ai-autoconfigure-model-chat-observation 与 spring-ai-autoconfigure-model-tool 2.0.0 的 spring-configuration-metadata.json 实证——这张表回答"每个开关管什么内容、默认为什么是关"）：
 
 | 配置键 | 类型 | 默认值 | 作用 |
 |---|---|---|---|
-| `spring.ai.chat.observations.log-prompt` | Boolean | `false` | 把发给 LLM 的 Prompt 内容导出到观测（span 属性/日志出口） |
-| `spring.ai.chat.observations.log-completion` | Boolean | `false` | 把模型返回的 Completion 内容导出到观测 |
+| `spring.ai.chat.observations.log-prompt` | Boolean | `false` | 把发给 LLM 的 Prompt 内容打进**日志**（内容 Handler `logger.info` 出口，不进 span 属性） |
+| `spring.ai.chat.observations.log-completion` | Boolean | `false` | 把模型返回的 Completion 内容打进**日志**（同上） |
 | `spring.ai.chat.observations.include-error-logging` | Boolean | `false` | 观测链路出错时是否记录错误日志 |
 | `spring.ai.tools.observations.include-content` | Boolean | `false` | 工具调用的入参/结果内容注入观测（`ToolCallingContentObservationFilter` 的开关，即 02 关全家桶里的那个 Filter） |
 

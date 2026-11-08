@@ -1787,7 +1787,7 @@ public class FullStackClientConfig {
 
 链上三个 Advisor 各司其职，验证各只要一次调用：命中敏感词的请求**不进模型**、直接拿到固定文案"该问题超出服务范围。"（SafeGuardAdvisor 短路，输出确定）；正常请求的回答能接上历史（记忆 Advisor）；每个请求的日志尾部有完整 request/response 打印（日志 Advisor，order 最大、最后执行）。
 
-请求级的动态叠加与参数传递，与 §8.1 的 `advisors(Consumer<AdvisorSpec>)` 形态相同——在业务方法里 `.advisors(a -> a.advisors(tenantAdvisor).param(ChatMemory.CONVERSATION_ID, conversationId))`，再用 `.toolContext(Map.of("tenantId", tenantId))` 把租户号送进执行上下文（§12 总装会用到）。配套一个自定义租户 Advisor 的完整实现（`CallAdvisor` 的方法签名已实证：`adviseCall(ChatClientRequest, CallAdvisorChain)` 来自接口本身，`getName()` 来自 `Advisor`，`getOrder()` 来自父接口 `org.springframework.core.Ordered`）：
+请求级的动态叠加与参数传递，与 §8.1 的 `advisors(Consumer<AdvisorSpec>)` 形态相同——在业务方法里 `.advisors(a -> a.advisors(tenantAdvisor).param(ChatMemory.CONVERSATION_ID, conversationId).param("tenantId", tenantId))`，租户号经 `.param(...)` 进入 advisor context（TenantQuotaAdvisor 正是从 `request.context()` 读它）；如果工具执行侧也要拿到同一份数据，再另用 `.toolContext(Map.of("tenantId", tenantId))`——那是通往工具执行的另一条通道，与 advisor context 互不相通（边界见本节末尾说明，§12 总装会用到）。配套一个自定义租户 Advisor 的完整实现（`CallAdvisor` 的方法签名已实证：`adviseCall(ChatClientRequest, CallAdvisorChain)` 来自接口本身，`getName()` 来自 `Advisor`，`getOrder()` 来自父接口 `org.springframework.core.Ordered`）：
 
 ```java
 // Spring AI 2.0.0
@@ -1828,7 +1828,7 @@ public class TenantQuotaAdvisor implements CallAdvisor {
 }
 ```
 
-> `request.context()` 的内容来自 `toolContext(Map)` 与 Advisor 前置写入的合并视图——`ChatClientRequest` 是 record（实证），`context()` 返回 `Map<String, Object>`。注意本例中租户号是通过 `.toolContext(...)` 进入 context 的；若你的 Advisor 需要纯消息 metadata，则从 `request.prompt().getInstructions()` 里的 `Message.getMetadata()` 读取。
+> `request.context()` **只**来自 advisors 的 `.param(...)` 键值装配（sources 实证：`ChatClientRequest` 由 `advisorParams` 构造，`context()` 返回 `Map<String, Object>`）；`.toolContext(...)` 走的是 `ToolCallingChatOptions` 的 `toolContext`，供**工具执行**读取——两条通道互不相通：把租户号放 `.toolContext(...)`、再让 Advisor 从 `context()` 读，取到的恒为 `null`。本例的消费者是 Advisor 自己，所以租户号走 `.param(...)`；工具要用的数据才走 `.toolContext(...)`。若你的 Advisor 需要纯消息 metadata，则从 `request.prompt().getInstructions()` 里的 `Message.getMetadata()` 读取。
 
 ### 8.3 工具调用的注册与治理（官网 Tool Calling 节）
 
@@ -1848,12 +1848,12 @@ spring:
         enabled: true                                  # 是否自动装配 ChatClient.Builder 相关
         tool-calling:
           enabled: true                                # false = 工具调用不自动执行（HITL 场景）
-          advisor-order: 0                             # 自动注册的 ToolCallingAdvisor 的 order
+          advisor-order: 0                             # 自动注册的 ToolCallingAdvisor 的 order（框架默认 HIGHEST_PRECEDENCE+300，此处 0 仅为演示自定义）
 ```
 
 开关是否生效，看一次带 `.tools(new DateTimeTools())` 的请求即可：`enabled=false` 时 DateTimeTools 的方法一行都不会执行——工具调用不进自动执行循环，是否执行、何时执行由你的代码决定（HITL 的完整接法见 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager]）。
 
-**顺序与记忆**：工具执行要在记忆注入**之后**（工具结果也要进上下文），默认 order 0 会让它跑在记忆前面——需要时把 `advisor-order` 调大，或用 `ChatClient.builder(...)` 五参版本注入自定义 `ToolCallingAdvisor.Builder`。这条顺序问题在官网 *Implementation Notes* 里也被点名为观测断链的根源之一（工具调用是阻塞执行，ChatClient span 与 tool span 可能不连通）。
+**顺序与记忆**：这个顺序默认就是对的，**不需要任何调整**——记忆 Advisor 默认 `HIGHEST_PRECEDENCE + 200`，全程最外层（before 先把历史注入请求）；工具循环 `ToolCallingAdvisor` 默认 `HIGHEST_PRECEDENCE + 300`（数值更大、排记忆**内层**，默认值 javap 实证），每轮工具执行都发生在记忆注入之后——工具结果也要进上下文，这一先后由默认值天然保证。`advisor-order` 配置键只在需要把循环再向内/向外挪时才动（如让自定义 Advisor 恰好排进循环旁边一层）；或用 `ChatClient.builder(...)` 五参版本注入自定义 `ToolCallingAdvisor.Builder`。另有一条与顺序无关的官方注意事项（*Implementation Notes*）：工具调用是阻塞执行，ChatClient span 与 tool span 可能不连通——观测侧的接法见 [教程 11-企业级架构主干/04-工具执行可观测与审计]。
 
 
 ## 9. 流式 + 结构化组合
@@ -2353,7 +2353,7 @@ public class EnterpriseChatFacade {
 | # | 官网写法（docs.spring.io 当前页面） | 本地 2.0.0 实证 | 结论 |
 |---|-----------------------------------|----------------|------|
 | 1 | `defaultOptions(ChatOptions chatOptions)` 接收对象 | `ChatClient$Builder.defaultOptions(ChatOptions$Builder)` 接收 Builder | **以 jar 为准**：传 `ChatOptions.builder()...` 不调 `build()` |
-| 2 | ChatMemory 仓库列表含 Jdbc/Redis/Cassandra/Neo4j/Mongo | `spring-ai-model-2.0.0.jar` 仅有 `InMemoryChatMemoryRepository` | 官网为更高版本内容；持久化自研 `implements ChatMemoryRepository` |
+| 2 | ChatMemory 仓库列表含 Jdbc/Redis/Cassandra/Neo4j/Mongo | `spring-ai-model-2.0.0.jar` 核心包仅内置 `InMemoryChatMemoryRepository`；但五个仓储模块/ starter 均在 2.0.0 BOM（独立构件，非更高版本；JDBC 已拉 jar javap 实证可用） | **官网为 2.0.0 内容（独立仓储模块）**：JDBC 可直接引入采用；Redis/Cassandra/Neo4j/Mongo 先 `mvn dependency:get` 拉包 javap 再用，急用时自研 `implements ChatMemoryRepository` |
 | 3 | `spring.ai.chat.client.enabled` 等 | `ChatClientBuilderProperties.CONFIG_PREFIX = "spring.ai.chat.client"`，子属性 `enabled`、`tool-calling.enabled`、`tool-calling.advisor-order` 均实证存在 | 一致，可放心使用 |
 | 4 | `.options(OpenAiChatOptions.builder()....build())`（`OpenAiChatModel.builder()` 链） | `OpenAiChatModel$Builder.options(OpenAiChatOptions)` 接收 build 后对象 | 一致；但注意与 `ChatClientRequestSpec.options(B)` 语义相反 |
 | 5 | `AdvisorParams.toolCallingAdvisorAutoRegister(boolean)` | 实证存在（另有 `ENABLE_NATIVE_STRUCTURED_OUTPUT` 常量与已废弃别名的 `toolCallAdvisorAutoRegister`） | 可用 |

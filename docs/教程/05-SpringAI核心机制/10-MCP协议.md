@@ -677,7 +677,10 @@ client.initialize();
 | `roots(Root...)` / `roots(List<Root>)` | 可变参 / 列表 | 声明暴露给 Server 的文件系统根（§3.7 Roots） |
 | `sampling(Function<CreateMessageRequest, CreateMessageResult>)` | 函数 | **放行** Server 反向请求补全的处理器——不设即拒绝（§3.7 Sampling 的开关） |
 | `elicitation(Function<ElicitFormRequest, ElicitResult>)` / `urlElicitation(...)` | 函数 | Server 向用户要补充输入的处理器（§3.7 Elicitation 的开关） |
-| `toolsChangeConsumer` / `resourcesChangeConsumer` / `promptsChangeConsumer` / `loggingConsumer` / `progressConsumer`（各有 `...s(List)` 复数变体） | `Consumer<T>` | 五类服务端通知的订阅口——工具热上下线感知就挂这 |
+| `toolsChangeConsumer(Consumer<List<Tool>>)` / `resourcesChangeConsumer(Consumer<List<Resource>>)` / `resourcesUpdateConsumer(Consumer<List<ResourceContents>>)` / `promptsChangeConsumer(Consumer<List<Prompt>>)` | `Consumer<T>` | 四类内容变更通知的订阅口——**只有单数方法，没有 `...s(List)` 复数变体**（javap 实证，写复数编译不过）；工具热上下线感知就挂这 |
+| `loggingConsumer(Consumer<LoggingMessageNotification>)` / `loggingConsumers(List<...>)`、`progressConsumer(...)` / `progressConsumers(List<...>)`、`elicitationCompleteConsumer(...)` / `elicitationCompleteConsumers(List<...>)` | `Consumer<T>` / 列表 | 日志、进度、elicitation 完成通知的订阅口——这三类单数/复数成对（javap 实证） |
+| `transportContextProvider(Supplier<McpTransportContext>)` | Supplier | 每请求运输层上下文的编程式注入口（[教程 12-Agent安全深度/05-Agent机器身份与OAuth] 的 OAuth 逐请求凭证即走这里） |
+| `jsonSchemaValidator(JsonSchemaValidator)` / `enableCallToolSchemaCaching(boolean)` / `applyElicitationDefaults(boolean)` | 校验器 / boolean | 工具入参 schema 校验器与两个行为开关（schema 缓存、elicitation 默认值） |
 | `build()` | —— | 构建 `McpSyncClient`（随后手动 `initialize()`） |
 
 ### 3.6 Tools 之外：Resources 与 Prompts
@@ -1405,6 +1408,16 @@ McpClientCustomizer<McpClient.SyncSpec> authAndTimeout() {
 ```
 
 三个配置键补全本节（自动装配元数据实证，含默认值）：`spring.ai.mcp.client.enabled`（默认 `true`）、`spring.ai.mcp.client.initialized`（默认 `true`，§2.4 的开关）、`spring.ai.mcp.client.toolcallback.enabled`（默认 `true`，关掉则不装配工具回调——只要协议面不要模型面时用，如纯 Resources 消费方）。`request-timeout` 默认 `20s`。
+
+**⚠ 官方红线：MCP 会话不是用户边界（Client Scope and Session Boundaries，官方 mcp-client-boot-starter-docs 专节）**。自动装配的 `McpSyncClient`/`McpAsyncClient` 是**应用级单例**——一个客户端 Bean 对应一条 MCP 协议会话，被应用服务的**所有请求共享**。经上面 `McpClientCustomizer` / `transportContextProvider` / HTTP 请求定制器逐请求注入的用户 token，只改变 **HTTP 凭证**、不产生每用户协议会话——凭证逐请求到达 ≠ 协议会话逐用户隔离。三个具体后果：
+
+| 后果 | 机理 |
+|------|------|
+| `initialize` 与 `tools/list` 只跑一次 | 用的是**连接建立时**的身份，不是后来每个调用者的身份 |
+| 服务端按会话记的状态全应用共享 | 工作目录、订阅、游标、缓存上下文这类会话态，所有用户互相可见 |
+| sampling/elicitation 无每用户归因 | 服务端发起的反向请求走**共享下行流**，分不清是谁触发的 |
+
+官方给出的"何时需要每用户/每租户独立会话"五条判据（命中任一条就不能共享客户端 Bean）：① 服务端按身份过滤 `tools/list`/resources/prompts（发现只跑一次，后续用户看到的是第一个调用者的视图）；② 服务端在会话上保存用户态（工作目录/订阅/游标/缓存）；③ 用了 sampling 或 elicitation 且需要把服务端发起的请求归因到具体用户；④ 服务端按会话审计或限流，或部署要求租户不共享协议会话；⑤ 无法核实第三方服务端如何对待它的会话。需要隔离的应用必须**自管客户端生命周期**（每主体一条 transport + 一个 client，用完关闭）——Spring AI 不提供每用户客户端池，自动装配 Bean 不适用于此形态（编程式自建见官方 mcp-security 页 *Working Around Spring AI Autoconfiguration*；多租户与 MCP 的完整工程形态见 [项目 07-跨国多租户SaaS-Agent平台] 相关篇）。
 
 **展开一层：受保护 Server 的标准授权流（OAuth 2.1）**。customizer 解决"令牌从哪注入"，而规范层的"授权怎么走"本身自成一套（[规范 Authorization](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)）：基于 OAuth 2.1，要求 PKCE、明确授权服务器元数据发现（RFC 8414）、支持资源指示器（RFC 8707）把 access token 绑定到特定 MCP Server。客户端第一次连上受保护的 MCP Server 时，拿到的不是工具清单，而是一个 **401**——授权流程从这里开始，每一步都有 RFC 编号，架构评审与排障都绕不开：
 

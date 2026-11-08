@@ -320,6 +320,7 @@ ChatOptions processedChatOptions = builder.build();
 1. **`.options()` 接受的是 Builder，不是 options 对象**——`ChatClient.ChatClientRequestSpec` 的真实签名是 `<B extends ChatOptions.Builder<?>> ChatClientRequestSpec options(B customizer)`。传入的 Builder 通过 `combineWith` 与模型默认 options 合并。所以**不要调用 `.build()` 再传**。
 2. **重名校验是自动的**——`validateToolCallbacks` 在这条链里被调用，同名工具重复注册会在请求装配期直接抛异常。
 3. **工具能否生效，取决于模型默认 options 是否是 `ToolCallingChatOptions`**——`OpenAiChatOptions implements ToolCallingChatOptions`（javap 实证），所以 OpenAI 模型下一切顺理成章；若某个模型实现的默认 options 不具备工具能力，`.tools()` 收集的回调将无处安放。
+4. **`defaultTools` 与 per-call `.tools(...)` 是并集，不是覆盖**——官方口径（tools.adoc *Passing tools*）：per-call 的工具**追加**到 client 的默认工具后面，合并后仍走上面的 `validateToolCallbacks` 重名校验。§2.4 的租户池与 `.defaultTools(...)` 并存时，模型实际可见面 = 两层并集——做权限裁剪时别把"请求级没带 = 默认层也收走"想当然。⚠ 边界：**裸 ChatModel 路径相反**——请求级 `options.toolCallbacks` 是**整体替换**模型默认 options 里的工具（官方 chatmodel-tool-calling 页 *Override semantics* 同口径），不追加。
 
 ### 2.3 options 直接装配：显式写法
 
@@ -546,10 +547,10 @@ toolCallingAdvisorBuilder = Objects.requireNonNullElse(toolCallingAdvisorBuilder
 
 ### 3.2 adviseCall 循环逐段精读
 
-`ToolCallingAdvisor.adviseCall` 的源码骨架（`spring-ai-model-2.0.0-sources.jar`，保留关键控制流）：
+`ToolCallingAdvisor.adviseCall` 的源码骨架（`spring-ai-client-chat-2.0.0-sources.jar`——类在 `org.springframework.ai.chat.client.advisor` 包、宿主 jar 是 client-chat 而非 model，jar tf 实证；保留关键控制流）：
 
 ```java
-// spring-ai-model-2.0.0 ToolCallingAdvisor（框架源码，节选）
+// spring-ai-client-chat-2.0.0 ToolCallingAdvisor（框架源码，节选）
 public ChatClientResponse adviseCall(ChatClientRequest chatClientRequest, CallAdvisorChain callAdvisorChain) {
     ChatOptions options = chatClientRequest.prompt().getOptions();
     if (!(options instanceof ToolCallingChatOptions toolCallingChatOptions)) {
@@ -1731,7 +1732,7 @@ if (toolCallback == null) {
 }
 ```
 
-模型 hallucinate 出一个不存在的工具名时，走完两级查找后抛 `IllegalStateException`——注意这不是回填，是**硬失败**（名字查找失败属于模型行为错误，与工具执行失败不同类）。默认 resolver 是 `DelegatingToolCallbackResolver(List.of())`——空链，直接返回 null。所以：**不配置 resolver 时，options 里没有的工具就是真的不存在**。
+模型 hallucinate 出一个不存在的工具名时，走完两级查找后抛 `IllegalStateException`——注意这不是回填，是**硬失败**（名字查找失败属于模型行为错误，与工具执行失败不同类）。默认 resolver 是 `DelegatingToolCallbackResolver(List.of())`——空链，直接返回 null。所以：**不配置 resolver 时，options 里没有的工具就是真的不存在**——这条断言只对手工 `builder().build()` 装出的 Manager 成立。⚠ **Boot 应用不一样**：自动装配的 `ToolCallingManager` 注入的 resolver 收集了容器内**全部** `ToolCallback` Bean 与非 MCP `ToolCallbackProvider` Bean（`ToolCallingAutoConfiguration` sources 实证：`StaticToolCallbackResolver` 收拢后包进 `DelegatingToolCallbackResolver`）——没挂到本次请求 options 里的工具，也可能被按名兜底执行（"以为不存在其实在"的安全误判源）。想收窄 Boot 应用的执行面，自定义一个 `ToolCallbackResolver` Bean 即可整体替换自动装配版（`@ConditionalOnMissingBean` 语义）。
 
 
 ## 9. Demo 4：给工具执行装上审批与审计——企业级自定义 ToolCallingManager
@@ -2037,6 +2038,18 @@ stateDiagram-v2
 - `conversationHistoryEnabled(false)` + 记忆 Advisor——每轮只喂 system + 最后一条（L193-L199）；代价是模型看不到更早的工具细节，需记忆策略兜底（§3.4）；
 - 工具结果截断/落盘（§7.3）；
 - 轮次与预算双封顶（本节，Demo 5 给完整实现）。
+
+> **⚠ 2.0.1+ 形态：框架补上了调用上限与解析兜底（本仓锁定 2.0.0 时以下能力均不存在，升级即默认生效——提及必标版本，防升级后行为突变无预警）**。① **Tool Call Limits**：`DefaultToolCallingManager` 自带每轮调用上限（单工具默认 **40** 次、全部工具合计默认 **150** 次，常量 `DEFAULT_MAX_CALLS_PER_TOOL`/`DEFAULT_MAX_TOTAL_TOOL_CALLS`），超限抛 `ToolCallLimitExceededException`（携带工具名/上限值/已执行的部分结果，finish reason 专用常量），`ToolCallingAdvisor` 捕获后把违约作为最终响应返回；行为可用 `onLimitExceeded(ToolCallLimitBehavior.THROW / RETURN_ERROR_RESPONSE)` 二选一（后者跳过调用、回填错误 `ToolResponse`，对话继续）。五配置键（官方 tools.adoc *Tool Call Limits* 节，2.0.0 的 `DefaultToolCallingManager.Builder` javap 无对应方法）：
+>
+> | 键（2.0.1+） | 默认值 | 作用 |
+> |------|------|------|
+> | `spring.ai.tools.limits.max-calls-per-tool-default` | `40` | 单工具每轮上限，`-1` 关闭 |
+> | `spring.ai.tools.limits.max-calls-per-tool.<name>` | — | 单工具覆盖；`-1` 豁免该工具 |
+> | `spring.ai.tools.limits.excluded-tools` | — | 豁免名单 |
+> | `spring.ai.tools.limits.max-total-tool-calls` | `150` | 全部工具合计每轮上限，`-1` 关闭 |
+> | `spring.ai.tools.limits.on-limit-exceeded` | `THROW` | 超限行为：`THROW` / `RETURN_ERROR_RESPONSE` |
+>
+> 计数只统计**当前轮**（从最后一条 `UserMessage` 起的 `ToolResponseMessage`），外层记忆 Advisor 重放的历史不计入，Manager 实例可并发共享。② **Tool Resolution fallback**：`spring.ai.tools.resolution.fallback.enabled=true`（默认 `false`；builder 对应 `.resolutionFallbackEnabled(true)`）后，"resolver 可达但本次请求未挂载"的工具可被模型按名解析执行——官方 WARNING 同口径：**resolver 能摸到的每一个工具（含高危工具）都可能被按名执行**，只有完全掌控 resolver 暴露面时才允许开。§8.2 的 Boot 自动装配语境正是这条边界的前置知识。
 
 ### 10.2 四类边界的落点表
 

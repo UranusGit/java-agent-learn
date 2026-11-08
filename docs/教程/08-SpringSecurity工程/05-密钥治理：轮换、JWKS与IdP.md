@@ -1074,7 +1074,7 @@ public ReactiveJwtDecoder jwtDecoder(SecretKeySpec key,
 
 ## 延伸阅读
 
-> **想深入？→ [教程 08-SpringSecurity工程 已废止说明]**：原 26 夹的密钥轮换、IdP 集成、生产部署内容已融合进本系列 06/07/12 篇。
+> **想深入？→**：原「JWT与令牌工程」夹的密钥轮换、IdP 集成、生产部署内容已融合进本系列 [教程 08-SpringSecurity工程/06-多租户隔离：tenantId与fail-closed]、[教程 08-SpringSecurity工程/07-方法级安全：@PreAuthorize与表达式]、[教程 08-SpringSecurity工程/12-测试与排错手册]。
 >
 > **遇到阻塞？→ [教程 08-SpringSecurity工程/09-安全审计与攻击面]**：本篇讲了"怎么防"，09 篇讲"被攻破后怎么查、怎么应急"。
 

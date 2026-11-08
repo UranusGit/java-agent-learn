@@ -316,7 +316,7 @@ Spring AI 的 OpenAI 兼容模块支持**分开配**：`spring.ai.openai.embeddi
 | `spring.ai.openai.chat.model` | `String` | — | 聊天模型名 |
 | `spring.ai.openai.embedding.base-url` | `String` | 继承顶层 `base-url` | 嵌入通道的 OpenAI 兼容前缀（SDK 会在其后拼 `embeddings`，通常要带 `/v1`） |
 | `spring.ai.openai.embedding.api-key` | `String` | 继承顶层 `api-key` | 嵌入通道密钥 |
-| `spring.ai.openai.embedding.options.model` | `String` | `text-embedding-ada-002`（Spring AI 2.0.0 常量实测值） | 嵌入模型名——**必须显式配**；默认的 ada-002 在多数本地/第三方服务上并不存在 |
+| `spring.ai.openai.embedding.model` | `String` | `text-embedding-ada-002`（Spring AI 2.0.0 常量实测值） | 嵌入模型名——**必须显式配**；默认的 ada-002 在多数本地/第三方服务上并不存在 |
 | `spring.ai.openai.embedding.dimensions` | `Integer` | 不填（由模型决定） | 请求模型输出多少维；本模型填 `768`，LM Studio 会忽略该参数，实际长度仍由模型决定 |
 | `spring.ai.openai.embedding.timeout` | `Duration` | `60s` | 嵌入请求超时 |
 | `spring.ai.openai.embedding.max-retries` | `int` | `3` | 嵌入请求重试次数 |
@@ -338,19 +338,20 @@ spring:
       embedding:
         base-url: http://localhost:1234/v1      # 带 /v1；SDK 会在后面拼 embeddings
         api-key: ""                             # 显式空值 = no-auth；LM Studio 启用了 API Key 就填那个 key
+        model: text-embedding-nomic-embed-text-v1.5   # 扁平规范键（javap 实证）；options.* 前缀已废弃勿用
         dimensions: 768                         # 与模型实际维度一致
-        options:
-          model: text-embedding-nomic-embed-text-v1.5
         timeout: 60s
 ```
 
 这个模型是 **768 维**，LM Studio 当前上下文 **2048 tokens**；中文文本超过约 2000 字会被静默截断，分块用 §3.2 的 800 或降到 500。启动前用 `curl http://localhost:1234/v1/models` 核对模型 ID。
 
-> 换模型（比如同机的 `text-embedding-bge-large-zh-v1.5`，1024 维）时，同步改 `options.model` 和 `dimensions`，旧向量全部作废。
+> 换模型（比如同机的 `text-embedding-bge-large-zh-v1.5`，1024 维）时，同步改 `embedding.model` 和 `dimensions`，旧向量全部作废。
+>
+> **⚠ 弃用键勿用**：`spring.ai.openai.embedding.options.*`（如 `embedding.options.model`）是 2.0.0 标注 `@Deprecated(forRemoval=true)` 的兼容层（配置元数据 replacement 指向扁平键 `spring.ai.openai.embedding.model`）——旧键经 setter 委托今天仍生效，但进入删除倒计时，新代码一律写扁平键。
 
 **两个坑**：
 
-1. **忘配 `options.model`**：会回落到 `text-embedding-ada-002`；LM Studio 还可能忽略这个模型名、直接用已加载的模型返回 768 维——接口成功，但配置是错的。必须显式写模型名。
+1. **忘配 `embedding.model`**：会回落到 `text-embedding-ada-002`；LM Studio 还可能忽略这个模型名、直接用已加载的模型返回 768 维——接口成功，但配置是错的。必须显式写模型名。
 2. **忘配 `embedding.api-key`**：会继承聊天通道的 key；LM Studio 会忽略，云端会 401。显式写 `api-key: ""`。
 
 **一分钟自检**：
@@ -418,7 +419,7 @@ sequenceDiagram
     participant P as PgVector
 
     alt 学习阶段
-        S->>M: new SimpleVectorStore(embeddingModel)
+        S->>M: SimpleVectorStore.builder(embeddingModel).build()
         M-->>S: 就绪（0 外部依赖）
     else 生产阶段
         S->>P: 连接 PgVector 服务

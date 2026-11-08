@@ -52,6 +52,12 @@
 | 决策是否有 ≥2 个备选对比 | 有——自研" vs 隐含的官方 `InMemoryChatMemoryRepository`（背景点出官方仅内存） |
 | 可回滚路径是否说明 | 未明说回滚；保持官方接口兼容，可回滚到官方实现而不破坏调用方 |
 
+> **修订注（2026-11-08）**：上文决策与核对表按当时口径写成，原引用的"非官方无 Jdbc/Redis（CLAUDE.md 铁律）"已作废——官方 `JdbcChatMemoryRepository`（`spring-ai-starter-model-chat-memory-repository-jdbc`）2026-11-08 起本地 jar 实证可用。**决策本身维持自研，依据换轨重立**：
+>
+> - 官方 JDBC 表 `SPRING_AI_CHAT_MEMORY` 仅五列（conversation_id/content/type/timestamp/sequence_id），**无 tenant/score 等元数据列**，不支持按评分/租户查询与去重——记忆中枢的语义记忆需求（元数据+去重+评分）超出官方表；
+> - 官方 JDBC **不支持工具消息**（save 时静默过滤）；
+> - **备选重列**：场景只需"普通跨会话持久化"时，官方 JDBC starter 是更低成本的备选；本项目的语义记忆仓储仍自研（implements `ChatMemoryRepository`，javap 实证）。
+
 ## ADR-03：混合检索（语义+关键词+时间 RRF）
 
 **决策**：04 用嵌入（语义）+ BM25（关键词）+ 时间加权，RRF 融合。

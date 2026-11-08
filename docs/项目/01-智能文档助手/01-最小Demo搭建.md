@@ -118,7 +118,7 @@ spring:
   ai:
     openai:
       api-key: ${OPENAI_API_KEY}                     # 环境变量占位，禁止明文
-      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}   # 兜底带 /v1：SDK 硬编码相对段 chat/completions，版本前缀全由 base-url 承载
       chat:
         model: gpt-4o          # Spring AI 2.0.0：无 options 中缀，参数直挂
         temperature: 0.3       # 事实性问答用低温度，回答更贴检索内容
@@ -694,7 +694,7 @@ spring:
   ai:
     openai:
       api-key: ${OPENAI_API_KEY}
-      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}   # 兜底带 /v1：SDK 硬编码相对段 chat/completions，版本前缀全由 base-url 承载
       chat:
         model: gpt-4o
         temperature: 0.3

@@ -360,7 +360,7 @@ sequenceDiagram
 
 ### 步骤 2：工具发现（注册中心 + 就绪触发）
 
-**为什么**：三问先行。①**`ToolRegistry` 是干什么的**——工具清单的缓存层：把 `tools/list` 的结果缓存成 `ToolInfo`，后续所有查询（HTTP 端点、权限过滤、审计）都从它读，不再每次打 JSON-RPC；②**为什么此刻需要**——下一步的清单端点就要读它；不缓存的话每个 HTTP 请求都要等一次 Server 往返，且权限/审计（02/03 篇）没有统一的清单数据源；③**为什么这么写**——v0 单 Server，直接注入单个 `McpSyncClient`（自动配置已装配好并完成 initialize，见步骤 1 时序图）；清单拉取放在 `ApplicationReadyEvent` 而非 `@PostConstruct`——事件在全部 Bean 初始化、Web 服务器启动之后触发，此时握手必已完成（`@PostConstruct` 执行顺序不保证在其他 Bean 就绪之后）。类落 `registry/` 目录——`*Registry` 是惯例固定后缀，类名结尾与目录逐字对应（[00 篇 §3.1] 纪律）。
+**为什么**：三问先行。①**`ToolRegistry` 是干什么的**——工具清单的缓存层：把 `tools/list` 的结果缓存成 `ToolInfo`，后续所有查询（HTTP 端点、权限过滤、审计）都从它读，不再每次打 JSON-RPC；②**为什么此刻需要**——下一步的清单端点就要读它；不缓存的话每个 HTTP 请求都要等一次 Server 往返，且权限/审计（02/03 篇）没有统一的清单数据源；③**为什么这么写**——v0 单 Server，注入自动装配的 `List<McpSyncClient>` 再取第一个（自动配置只产 **List 型 Bean**——单 Server 也是 List，Spring 不做元素级解析，按单个注入启动即 `NoSuchBeanDefinitionException`；客户端已完成 initialize，见步骤 1 时序图）；清单拉取放在 `ApplicationReadyEvent` 而非 `@PostConstruct`——事件在全部 Bean 初始化、Web 服务器启动之后触发，此时握手必已完成（`@PostConstruct` 执行顺序不保证在其他 Bean 就绪之后）。类落 `registry/` 目录——`*Registry` 是惯例固定后缀，类名结尾与目录逐字对应（[00 篇 §3.1] 纪律）。
 
 `demo/demo03/model/ToolInfo.java`（record 契约：一个 MCP 工具的元数据；跨步骤消费，一类型一文件）：
 
@@ -411,21 +411,23 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class ToolRegistry {
 
-    private final McpSyncClient mcpClient;
+    // 自动装配只有 List<McpSyncClient> 型 Bean（单 Server 也是 List，Spring 不做元素级解析）
+    // ——按 List 注入，用时取第一个；02 篇连接池顺势把"取第一个"升级为按名路由
+    private final List<McpSyncClient> mcpClients;
     // v0 只有一个下游 Server，名字写死；02 篇连接池接管后此字段退役
     private final String serverName = "filesystem";
 
     // 全局工具缓存：globalId → ToolInfo（ConcurrentHashMap：refresh 与 HTTP 读并发）
     private final Map<String, ToolInfo> toolCache = new ConcurrentHashMap<>();
 
-    public ToolRegistry(McpSyncClient mcpClient) {
-        this.mcpClient = mcpClient;
+    public ToolRegistry(List<McpSyncClient> mcpClients) {
+        this.mcpClients = mcpClients;
     }
 
     /** 拉取工具清单并缓存（GatewayInitializer 在应用就绪后触发）。 */
     public void refresh() {
         // MCP SDK 2.0.0 真实签名：listTools() 返回 ListToolsResult，需 .tools() 解包
-        ListToolsResult result = mcpClient.listTools();
+        ListToolsResult result = mcpClients.getFirst().listTools();
         toolCache.clear();          // 全量重建：Server 端清单是事实源，本地不做增量合并
         for (Tool tool : result.tools()) {
             ToolInfo info = new ToolInfo(serverName, tool.name(), tool.description(), tool.inputSchema());
@@ -631,19 +633,20 @@ import java.util.stream.Collectors;                               // ★ 本步�
 @Service
 public class ToolRegistry {
 
-    private final McpSyncClient mcpClient;
+    // 自动装配只有 List<McpSyncClient> 型 Bean（单 Server 也是 List）——按 List 注入，用时取第一个
+    private final List<McpSyncClient> mcpClients;
     private final String serverName = "filesystem";
 
     // 全局工具缓存：globalId → ToolInfo
     private final Map<String, ToolInfo> toolCache = new ConcurrentHashMap<>();
 
-    public ToolRegistry(McpSyncClient mcpClient) {
-        this.mcpClient = mcpClient;
+    public ToolRegistry(List<McpSyncClient> mcpClients) {
+        this.mcpClients = mcpClients;
     }
 
     /** 拉取工具清单并缓存（GatewayInitializer 在应用就绪后触发）。 */
     public void refresh() {
-        ListToolsResult result = mcpClient.listTools();   // 与步骤 2 逐字一致
+        ListToolsResult result = mcpClients.getFirst().listTools();   // 与步骤 2 逐字一致
         toolCache.clear();
         for (Tool tool : result.tools()) {
             ToolInfo info = new ToolInfo(serverName, tool.name(), tool.description(), tool.inputSchema());
@@ -675,7 +678,7 @@ public class ToolRegistry {
             // 防御性拷贝：调用方持有的 Map 在 RPC 期间可能被改，快照后再发
             Map<String, Object> args = arguments != null ? Map.copyOf(arguments) : Map.of();
             // MCP SDK 2.0.0 真实签名：callTool(new CallToolRequest(name, args))，非 callTool(String, Map)
-            CallToolResult result = mcpClient.callTool(new CallToolRequest(tool.name(), args));
+            CallToolResult result = mcpClients.getFirst().callTool(new CallToolRequest(tool.name(), args));
             if (Boolean.TRUE.equals(result.isError())) {
                 // isError=true 是工具级失败（如路径越界）——语义归 result，不归 HTTP 层
                 return ToolCallResult.failure(tool.globalId(), extractText(result),
@@ -861,7 +864,7 @@ done
 
 跑通之后真实痛点浮现：
 
-1. **只支持单 MCP Server**——注入的是单个 `McpSyncClient`，第二个 Server 出现时注册与调用全部失效
+1. **只支持单 MCP Server**——自动装配只有 List 型 Bean，v0 按 `getFirst()` 取第一个；第二个 Server 出现时注册与调用全部失效（02 篇连接池接管）
 2. **清单静态加载**——Server 上线新工具/下线旧工具，网关重启前感知不到
 3. **无监控无审计**——每次调用的参数、结果、耗时只活在当次 HTTP 响应里，无从追溯
 4. **无权限无容错**——任何调用方能调任何工具；Server 卡死会一直占住 boundedElastic 线程（无超时无熔断）

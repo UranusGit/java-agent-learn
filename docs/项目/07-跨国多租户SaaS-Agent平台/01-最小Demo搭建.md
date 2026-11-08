@@ -808,7 +808,7 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST "http://localhost:8081/demo07/a
 
 ### 步骤 5：SSE 对话（ChatClient 显式挂记忆 + 租户前缀会话键）
 
-**为什么**：对话是平台的主业务。四个小类各司其职：`AgentEvent` 是返回给前端的事件协议（sealed interface = 编译期穷尽所有事件类型）；`ChatConfig` 装配 `ChatMemory` Bean（Spring AI 2.0.0 官方仅内存仓库，javap 实证）；`ChatService` 持有对话业务——**必须显式挂 `MessageChatMemoryAdvisor`**（2.0.0 的自动配置只装配 `ChatMemory` Bean、不会自动挂 advisor，javap 实证），并且**会话键带租户前缀**（`tenantId:sessionId`——不同租户的"会话 1"互不可见，这是 v2 租户键前缀隔离的行为级预演）；`ChatController` 是最薄壳，从 Reactor Context 读身份。
+**为什么**：对话是平台的主业务。四个小类各司其职：`AgentEvent` 是返回给前端的事件协议（sealed interface = 编译期穷尽所有事件类型）；`ChatConfig` 装配 `ChatMemory` Bean（官方 `spring-ai-model` 核心包仅内置内存仓库——builder 默认即 `InMemoryChatMemoryRepository`，javap 实证；另有官方 JDBC 仓储模块已实证可用，但本平台多租户列需求强，生产态自研或官方模块二选一，见 [教程 05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储 §4.5]）；`ChatService` 持有对话业务——**必须显式挂 `MessageChatMemoryAdvisor`**（2.0.0 的自动配置只装配 `ChatMemory` Bean、不会自动挂 advisor，javap 实证），并且**会话键带租户前缀**（`tenantId:sessionId`——不同租户的"会话 1"互不可见，这是 v2 租户键前缀隔离的行为级预演）；`ChatController` 是最薄壳，从 Reactor Context 读身份。
 
 ```mermaid
 sequenceDiagram

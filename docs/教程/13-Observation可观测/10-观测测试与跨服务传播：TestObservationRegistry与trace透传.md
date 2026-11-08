@@ -61,6 +61,7 @@ class ToolObservationTest {
         ToolCallingObservationContext ctx = ToolCallingObservationContext.builder()
                 .toolDefinition(ToolDefinition.builder()
                         .name("getCurrentTime")
+                        .inputSchema("{}")   // inputSchema 必填——builder 无默认，缺它 build() 抛 IllegalStateException
                         .build())
                 .build();
 
@@ -81,6 +82,7 @@ class ToolObservationTest {
         ToolCallingObservationContext ctx = ToolCallingObservationContext.builder()
                 .toolDefinition(ToolDefinition.builder()
                         .name("getCurrentTime")
+                        .inputSchema("{}")   // inputSchema 必填——观测测试不消费 schema，最小合法串即可
                         .build())
                 .build();   // 不 set 参数/结果 → null
         Observation.createNotStarted("spring.ai.tool", () -> ctx, reg).observe(() -> { });

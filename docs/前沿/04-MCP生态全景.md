@@ -12,6 +12,7 @@
 [教程 03-WebFlux与响应式编程/01-Reactor核心 协议](../教程/05-SpringAI核心机制/10-MCP协议.md) 中我们介绍了 MCP 的核心技术细节——它标准化了 AI Agent 与外部工具/数据源的连接方式。这里做一个简要回顾：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph MCP核心["MCP 核心三角色"]
         H["MCP Host<br/>（IDE / Agent 应用）"]
@@ -44,6 +45,7 @@ MCP 生态正在经历与早期 Web 服务 API 或 npm 包管理类似的演化�
 ### 1.3 MCP 生态的三个圈层
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 圈层["MCP 生态三层结构"]
         subgraph 内圈["核心协议层"]
@@ -83,6 +85,7 @@ graph TB
 在 MCP 早期，使用一个工具意味着手动配置 Server 的连接信息。当工具数量从十几个增长到数百个时，这种模式不可持续。注册中心解决了以下问题：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 痛点["没有注册中心的痛点"]
         P1["发现困难<br/>怎么知道有哪些 MCP Server 可用？"]
@@ -115,6 +118,7 @@ graph TB
 | **企业私有注册** | 各企业 | 内部工具管理、权限控制 | 企业内部工具市场 |
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 生态["MCP 注册中心生态"]
         subgraph 公开["公开注册中心"]
@@ -149,6 +153,7 @@ graph TB
 一个成熟的 MCP 注册中心包含以下组件：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 注册中心["MCP 注册中心架构"]
         subgraph 前端["用户界面"]
@@ -200,6 +205,7 @@ graph TB
 ### 3.1 按功能维度分类
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph MCP生态["MCP Server 分类全景"]
         subgraph 数据类["数据访问类"]
@@ -276,6 +282,7 @@ graph TB
 随着生态的爆发，并非所有 MCP Server 质量都可靠。以下是评估一个第三方 MCP Server 的关键维度：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 质量评估["MCP Server 质量评估七维"]
         Q1["安全性<br/>是否有恶意行为 / 漏洞"]
@@ -298,6 +305,7 @@ graph TB
 传统的 MCP 使用方式是 **静态配置**——在应用启动前写死要连接哪些 MCP Server。这在工具数量少时可行，但在大型系统中，我们希望 Agent 能 **动态发现** 需要的工具。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 静态["静态配置模式"]
         S_CONFIG["配置文件<br/>预先指定 MCP Server 列表"]
@@ -414,6 +422,7 @@ public class McpClientPool {
 当多个 MCP Server 提供相似能力的工具时（比如三个不同的"搜索"工具），Agent 需要 **编排策略** 来选择最优工具：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 编排策略["工具编排策略"]
         ST1["优先级策略<br/>按预设优先级选择"]
@@ -436,6 +445,7 @@ graph TB
 在企业环境中，直接让每个 Agent 连接外部 MCP Server 是不可行的——需要统一的入口来处理认证、审计、限流、缓存等横切关注点：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 无Gateway["无 Gateway：混乱"]
         A1["Agent 1"] -->|"直连"| S1["GitHub Server"]
@@ -462,6 +472,7 @@ graph TB
 ### 5.2 Gateway 核心功能
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Gateway功能["MCP Gateway 核心功能"]
         F1["统一认证<br/>SSO / OAuth2"]
@@ -480,6 +491,7 @@ graph TB
 ### 5.3 基于 Spring Cloud 的 Gateway 实现
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SpringGateway["Spring Cloud MCP Gateway"]
         subgraph 接入层["接入层"]
@@ -561,6 +573,7 @@ public class McpGatewayPolicy {
 MCP 注册中心的自然演化方向是 **工具市场（Marketplace）**——不仅是发现和连接，还包含安装、计费、质量认证等完整生命周期管理。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 演化路径["MCP 工具市场演化路径"]
         L1["Stage 1：静态目录<br/>README 列表"]
@@ -577,6 +590,7 @@ graph TB
 ### 6.2 工具市场的商业模式
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 商业模式["MCP 工具市场商业模式"]
         B1["开源免费<br/>（社区贡献 / 维护者驱动）"]
@@ -615,6 +629,7 @@ graph TB
 对于大型企业，构建 **内部 MCP 工具市场** 是治理 Agent 能力的关键：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 企业市场["企业内部 MCP 工具市场"]
         subgraph 生产者["工具生产者"]
@@ -654,6 +669,7 @@ graph TB
 ### 7.1 MCP 安全风险全景
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 风险["MCP 生态安全风险"]
         subgraph 供给侧["供给侧风险"]
@@ -695,41 +711,70 @@ graph TB
 ### 7.3 概念代码：MCP 调用审计
 
 ```java
-// MCP 工具调用审计 Advisor（概念模型）
+// MCP 工具调用审计 Advisor——Spring AI 2.0.0 真实 CallAdvisor SPI 形态（adviseCall 同步环绕，
+// 签名基准见 [教程 23-SpringAI2-API基准/02-Tool与Observation真实API]；业务件 AuditLogService/
+// AuditEntry/CostTrackingService/CostEntry 为示意省略——概念代码，框架侧 API 全部真实）
 @Component
-public class McpAuditAdvisor implements CallAdvisor {  // 形态以教程 23-SpringAI2-API基准 基准为准
+public class McpAuditAdvisor implements CallAdvisor {
 
     private final AuditLogService auditLog;
     private final CostTrackingService costTracker;
 
-    @Override
-    public Mono<ChatClientResponse> aroundChat(ChatClientRequest request,
-            CallAdvisorChain chain) {
-        var callId = UUID.randomUUID().toString();
+    public McpAuditAdvisor(AuditLogService auditLog, CostTrackingService costTracker) {
+        this.auditLog = auditLog;
+        this.costTracker = costTracker;
+    }
 
-        return chain.nextCall(request)
-            .doOnNext(response -> {
-                // 记录每个工具调用
-                response.toolCalls().forEach(toolCall -> {
+    @Override
+    public String getName() {
+        return "McpAuditAdvisor";
+    }
+
+    @Override
+    public int getOrder() {
+        return Ordered.HIGHEST_PRECEDENCE + 20;   // 审计挂外层：整轮调用结束后回看最终响应
+    }
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        var callId = UUID.randomUUID().toString();
+        ChatClientResponse response = chain.nextCall(request);   // 同步方法：调用链走完才回来
+
+        // 工具调用明细从最终响应取（javap 实证链路：chatResponse().getResults()
+        //   → Generation.getOutput() → AssistantMessage.getToolCalls() → ToolCall record）
+        var chatResponse = response.chatResponse();
+        if (chatResponse != null) {
+            chatResponse.getResults().forEach(gen -> {
+                AssistantMessage output = gen.getOutput();
+                if (output == null) {
+                    return;
+                }
+                output.getToolCalls().forEach(toolCall -> {
+                    // 租户号：request.context() 是 Map<String,Object>（没有 getTenantId() 这类方法），
+                    // 键由入口层 advisors(a -> a.param("tenantId", ...)) 写入，这里按键取出
+                    String tenantId = String.valueOf(
+                            request.context().getOrDefault("tenantId", "unknown"));
+
                     auditLog.record(AuditEntry.builder()
                         .callId(callId)
                         .timestamp(Instant.now())
-                        .mcpServer(toolCall.serverName())
-                        .toolName(toolCall.name())
+                        .toolName(toolCall.name())          // ToolCall record 访问器：id()/type()/name()/arguments()
                         .arguments(toolCall.arguments())
-                        .result(toolCall.result())
-                        .tenantId(request.context().getTenantId())
+                        .tenantId(tenantId)
                         .build());
 
-                    // 成本归因
+                    // 成本归因：ToolCall 上没有价格/费用字段，计价表由 CostTrackingService 按 toolName 维护；
+                    // MCP server 归属也不在 ToolCall 上——可按 toolName 与 MCP 连接工具清单对照
+                    // （真实 MCP 工具回调形态见 [教程 05-SpringAI核心机制/10-MCP协议]）
                     costTracker.charge(CostEntry.builder()
                         .callId(callId)
-                        .tenantId(request.context().getTenantId())
+                        .tenantId(tenantId)
                         .toolName(toolCall.name())
-                        .amount(toolCall.costEstimate())
                         .build());
                 });
             });
+        }
+        return response;
     }
 }
 ```
@@ -740,6 +785,7 @@ public class McpAuditAdvisor implements CallAdvisor {  // 形态以教程 23-Spr
 [前沿 00-A2A 协议](00-A2A协议.md) 中我们讨论了 A2A 与 MCP 的互补关系。在生态层面，两者的协同更为深远：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 双生态["MCP + A2A 双生态协同"]
         subgraph MCP层["MCP 工具市场"]
@@ -779,6 +825,7 @@ graph TB
 Spring AI 2.0 对 MCP 的支持深度体现在以下层面：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SpringMCP["Spring AI MCP 集成栈"]
         subgraph 应用层["应用层"]
@@ -865,6 +912,7 @@ public class McpConfig {
 > 同版规范还落地了无状态协议核心，Tasks 异步任务原语转正。Java 侧支持边界（Spring AI 2.0.0 携 MCP Java SDK 2.0.0，尚未支持这些能力）见 [教程 05-SpringAI核心机制/10-MCP协议 §6.2]。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 趋势["MCP 生态六大趋势"]
         T1["标准化市场<br/>统一的发现 / 分发 / 计费标准"]

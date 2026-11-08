@@ -257,7 +257,10 @@ public class TokenMeteringAdvisor implements CallAdvisor, StreamAdvisor {
         return chain.nextStream(request)
                 .doOnNext(response -> {
                     var usage = response.chatResponse().getMetadata().getUsage();
-                    if (usage != null && usage.getTotalTokens() > 0) {
+                    // getTotalTokens() 返回 Integer 可为 null——供应商未上报时直接 >0 拆箱 NPE 会打断 SSE 链，
+                    // 与 §4.3 硬闸的判空口径保持一致
+                    Integer totalTokens = usage == null ? null : usage.getTotalTokens();
+                    if (totalTokens != null && totalTokens > 0) {
                         // getCumulativeUsage(上一帧累计, 本帧完整响应)：官方 2.0.0 累计入口
                         cumulative.updateAndGet(prev ->
                                 prev == null ? usage
@@ -398,11 +401,30 @@ import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.core.Ordered;
 
 public class BudgetGuardAdvisor implements CallAdvisor {
 
     private final TokenQuotaService quotaService;
     private final ModelDowngradeService downgradeService;
+
+    // final 字段必须在构造器初始化；由 §4.3 硬闸之后、模型调用之前的 @Bean/配置类装配
+    public BudgetGuardAdvisor(TokenQuotaService quotaService,
+                              ModelDowngradeService downgradeService) {
+        this.quotaService = quotaService;
+        this.downgradeService = downgradeService;
+    }
+
+    // Advisor 接口义务（javap 实证）：getName() 抽象、getOrder() 继承自 Ordered 同为抽象
+    @Override
+    public String getName() { return "BudgetGuardAdvisor"; }
+
+    @Override
+    public int getOrder() {
+        // 软闸（降级）排在 §4.3 硬闸（HP+60）之后：先由硬闸拒绝彻底超支的请求，
+        // 软闸只处理"还有预算但走廉价通道"的降级，且都在模型调用之前
+        return Ordered.HIGHEST_PRECEDENCE + 70;
+    }
 
     @Override
     public ChatClientResponse adviseCall(ChatClientRequest request,
@@ -459,6 +481,7 @@ public class BudgetGuardAdvisor implements CallAdvisor {
 
 ```java
 // 硬闸只回答"还有没有预算"；模型降级仍交给 §4.2 的软闸
+// import: org.springframework.core.Ordered（getOrder 用）
 public class HardBudgetGateAdvisor implements CallAdvisor {
     // 预占服务负责原子扣减与失败释放，避免并发请求同时穿透余额检查
     private final BudgetReservationService reservations;
@@ -467,6 +490,13 @@ public class HardBudgetGateAdvisor implements CallAdvisor {
     }
     @Override
     public String getName() { return "HardBudgetGateAdvisor"; }
+
+    @Override
+    public int getOrder() {
+        // 硬闸是预算链第一道门：先于软闸 BudgetGuardAdvisor（HP+70）与业务 advisor，
+        // 彻底超支的请求在这里就被拒绝，根本不进降级与模型调用
+        return Ordered.HIGHEST_PRECEDENCE + 60;
+    }
 
     @Override
     public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {

@@ -200,7 +200,7 @@ spring:
 | 配置 | 说明 |
 |------|------|
 | `api-key` | **必须**从环境变量读取，禁止硬编码 |
-| `base-url` | DeepSeek 使用 `https://api.deepseek.com`；OpenAI 默认 `https://api.openai.com` |
+| `base-url` | DeepSeek 使用 `https://api.deepseek.com`；OpenAI 属性键无默认值，不配时代码兜底 `https://api.openai.com/v1`（SDK 真默认含 `/v1` 段）——自设时必须自带 `/v1` 后缀，抄成不带 `/v1` 的裸域名会 404 |
 | `model` | 模型名称，DeepSeek 用 `deepseek-chat`，OpenAI 用 `gpt-4o` 等 |
 | `temperature` | 0=最确定（适合代码生成），1=最随机（适合创意写作） |
 
@@ -351,11 +351,11 @@ sequenceDiagram
 
 #### 坑③ 配置键前缀写错——静默回落默认值，一行报错都没有
 
-**现场**：两种抄法，后果相同。抄 1.x 老配置：`spring.ai.openai.chat.options.model: deepseek-chat`（多了 `.options` 段）；或手滑少一段：`spring.ai.openai.temperature: 0.7`（少了 `.chat` 段）。两种写法应用都正常启动、日志一行报错没有——但前者实际拿着默认模型 `gpt-5-mini` 去请求 DeepSeek（对方报模型不存在），后者的温度设定压根没生效。
+**现场**：两种抄法，后果不同。抄 1.x 老配置：`spring.ai.openai.chat.options.model: deepseek-chat`（多了 `.options` 段）——**它今天仍然生效**（模型真的切到 deepseek-chat），但整个嵌套层已被标废弃，启动日志出弃用告警、下个版本就删，属于"能用但别用"；手滑少一段：`spring.ai.openai.temperature: 0.7`（少了 `.chat` 段）——这个才是真正的静默失效，应用正常启动、日志一行报错没有，温度设定压根没生效。
 
-**机制**：Spring Boot 绑定配置时默认**忽略不认识的键**——`@ConfigurationProperties` 注解声明 `boolean ignoreUnknownFields() default true`（spring-boot 4.1.0 源码实证）。键写错不报错，只是无声消失。那 `chat.options.model` 这个 1.x 老键在 2.0.0 里到底怎么处理？javap + 源码实证的真实结构分三层：第一层，模型与采样参数（`model`/`temperature`/`topP`/`maxTokens` 等）是 `OpenAiChatProperties` 的**直接字段**，前缀 `spring.ai.openai.chat`——§2.2 的 `chat.model` 才是对的；第二层，属性类里确实还留着一个嵌套 `Options` 类（1.x 兼容遗物，`model`/`temperature` 这些字段它也镜像了一份），所以老键**绑定不会报错**——但这个类的 getter 已被标 `@Deprecated(since="2.0.0", forRemoval=true)`，替换指向 `spring.ai.openai.chat`；第三层最关键，自动装配构建运行时选项只走 `toOptions()` 方法（源码实证），它读的全是**直接字段**——绑定进嵌套 `Options` 的值**绑了也不消费**，于是模型静默回落默认值 `gpt-5-mini`。一句话：老键在 2.0.0 是"能绑、没人读"。顺带一个反直觉点：大小写与连字符的"拼写变体"反而死不了（Spring Boot 的 relaxed binding，宽松绑定，会把 `max-tokens`/`maxTokens`/`MAX_TOKENS` 归一成同一个字段），真正致命的是**层级错、段名错**——绑定目标不存在（如 `spring.ai.openai.temperature` 少了 `.chat` 段）或绑了不被消费（`options.*` 老键），写了就丢。
+**机制**：Spring Boot 绑定配置时默认**忽略不认识的键**——`@ConfigurationProperties` 注解声明 `boolean ignoreUnknownFields() default true`（spring-boot 4.1.0 源码实证）。键写错不报错，只是无声消失。那 `chat.options.model` 这个 1.x 老键在 2.0.0 里到底怎么处理？javap + 源码实证的真实结构分三层：第一层，模型与采样参数（`model`/`temperature`/`topP`/`maxTokens` 等）是 `OpenAiChatProperties` 的**直接字段**，前缀 `spring.ai.openai.chat`——§2.2 的 `chat.model` 是推荐形态；第二层，属性类里确实还留着一个嵌套 `Options` 类（1.x 兼容遗物），但它的 setter 是**委托不是影子**——源码实证 `setModel`/`setTemperature` 等直接调用 `OpenAiChatProperties.this.setModel(...)` 把值写回平铺字段，自动装配构建运行时选项走的 `toOptions()`（源码实证）读的也是平铺字段——所以老键**绑了且被消费**，只是整个嵌套类标了 `@Deprecated(since="2.0.0", forRemoval=true)`（配置元数据 replacement 指向扁平键）。真正"绑了没人读"的是嵌套 `Options` 里的**连接字段**（`options.api-key`/`options.base-url`/`options.timeout` 等影子死键——私有字段、无委托、`toOptions()` 也不读）；第三层，`spring.ai.openai.temperature` 这种少段的键绑定目标根本不存在，静默消失。顺带一个反直觉点：大小写与连字符的"拼写变体"反而死不了（Spring Boot 的 relaxed binding，宽松绑定，会把 `max-tokens`/`maxTokens`/`MAX_TOKENS` 归一成同一个字段），真正致命的是**层级错、段名错**——绑定目标不存在（如 `spring.ai.openai.temperature` 少了 `.chat` 段）就写了就丢。
 
-**对策**：① 键的层级拿不准，回到属性类本身——`javap -p` 看 `OpenAiChatProperties` 的字段清单，§2.2 那张规格表就是这么核对出来的；② 配完用行为验证：把 temperature 设为 0 后同一问题问两遍，回答应高度一致，不一致说明键没绑上；③ 接本地模型/兼容端点时 `base-url` 的路径形态（要不要 `/v1`）是同一类"写错不报错"的坑，正本见 [教程 20-AIInfra与推理部署/04-Ollama本地模型部署与SpringAI集成]。
+**对策**：① 键的层级拿不准，回到属性类本身——`javap -p` 看 `OpenAiChatProperties` 的字段清单，§2.2 那张规格表就是这么核对出来的；嵌套 `options.*` 是 deprecated 兼容层，新代码一律写扁平键；② 配完用行为验证：把 temperature 设为 0 后同一问题问两遍，回答应高度一致，不一致说明键没绑上；③ 接本地模型/兼容端点时 `base-url` 的路径形态（要不要 `/v1`）是同一类"写错不报错"的坑，正本见 [教程 20-AIInfra与推理部署/04-Ollama本地模型部署与SpringAI集成]。
 
 
 ## 3. Spring AI 2.0 架构详解

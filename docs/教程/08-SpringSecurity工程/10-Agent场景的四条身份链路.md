@@ -351,7 +351,7 @@ spring:
   ai:
     openai:
       api-key: ${OPENAI_API_KEY}           # ★ 环境变量，绝不写进配置文件
-      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}   # ★ 兜底默认必须带 /v1——chat 路径硬编码相对段 chat/completions，版本前缀全由 base-url 承载
 ```
 
 **`${OPENAI_API_KEY}` 不带默认值**——**和 04 篇 §2.4 的密钥纪律一致**：**缺了就启动失败，而不是静默用空字符串**。

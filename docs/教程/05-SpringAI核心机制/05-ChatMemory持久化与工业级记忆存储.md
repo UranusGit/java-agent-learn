@@ -531,6 +531,40 @@ sequenceDiagram
 
 适用：多轮工具任务需要模型看到「已试过什么、结果是什么」（排障、比价、跨工具组装答案）；仓储能承载工具消息。不适用：单工具单轮的简单问答（工具消息入库纯烧 Token）；仓储不承载工具消息时（静默丢失比不存更糟——读回的历史缺了工具轨迹，模型误以为没调过）。
 
+#### 2.7.7 第四条路：无 Advisor 直用 ChatModel（官方第三种形态）
+
+前面三形态全走 ChatClient + Advisor 主线；官方页还有一条**完全不挂 Advisor** 的用法——非 Boot 环境、或自管调用循环（手动工具循环，见 [教程 05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager]）的场景拿不到/不想用 Advisor 链时，记忆读写全部自己写。API 全为 2.0.0 已实证形态（§2.4 的签名表）：
+
+```java
+// Spring AI 2.0.0 — 直用形态：Advisor 缺席，add/get 显式手写
+ChatMemory chatMemory = MessageWindowChatMemory.builder()
+        .maxMessages(20)
+        .build();
+ChatModel chatModel = /* 直用 ChatModel（如手工装配的 OpenAiChatModel） */;
+
+String answer(String conversationId, String userText) {
+    // 1. 先把本轮提问写进记忆——Advisor 形态里 before 替你干的就是这一步
+    chatMemory.add(conversationId, new UserMessage(userText));
+    // 2. 窗口内全部消息（含历史 + 本轮提问）直接作为 Prompt——这就是"记忆注入"的裸形态
+    Prompt prompt = new Prompt(chatMemory.get(conversationId));
+    // 3. 调模型（阻塞返回，非流式）
+    ChatResponse chatResponse = chatModel.call(prompt);
+    // 4. 把回复写回记忆——Advisor 形态里 after 替你干的就是这一步
+    AssistantMessage reply = chatResponse.getResult().getOutput();
+    chatMemory.add(conversationId, reply);
+    return reply.getText();
+}
+```
+
+两种形态的分工一张表收口：
+
+| 维度 | Advisor 形态（§2.7.1-§2.7.3） | 直用形态（本节） |
+|------|------|------|
+| 适用工程 | ChatClient/Boot 主线 | 非 Boot 环境、自管循环、不想要链上的横切层 |
+| 记忆读写时机 | Advisor 的 before/after 横切自动化 | 调用方逐轮显式 add/get |
+| 与流式/工具循环的配合 | publishOn 调度、循环内外一旋钮可调（§2.7.6） | 全部自己编排 |
+| 漏写一步的后果 | 无（框架保证读写成对） | 忘 add 提问 = 模型看不到本轮输入；忘 add 回复 = 下一轮丢半轮历史 |
+
 
 ## 3. 铁律案例：为什么 Message 直接 JSON 序列化必炸
 
@@ -1018,7 +1052,7 @@ ChatMemory chatMemory = MessageWindowChatMemory.builder()
         && !(m instanceof AssistantMessage am && am.hasToolCalls()))   // 带工具调用的 assistant 与工具响应被丢弃
 ```
 
-过滤只打一行 WARN 日志（"Some messages were filtered out"），不抛异常——**工具循环的轨迹进 JDBC 仓库会无声消失**。这与 §2.7.6 的循环内外语义直接相关：官方 2.0 内置支持全量消息集（含工具消息）的仓储只有 InMemory / Redis / Neo4j（Redis/Neo4j 模块 jar 本地未实证）。工具轮要完整留痕：自研（§4.4，TOOL 类型按正文保底）或官方 Redis/Neo4j 模块。
+过滤只打一行 WARN 日志（"Some messages were filtered out"），不抛异常——**工具循环的轨迹进 JDBC 仓库会无声消失**。这与 §2.7.6 的循环内外语义直接相关：官方 2.0 内置支持全量消息集（含工具消息）的仓储只有 InMemory / Redis / Neo4j（Redis/Neo4j 模块 jar 本地未实证）。工具轮要完整留痕：自研（§4.4，TOOL 类型按正文保底）或官方 Redis/Neo4j 模块。官方页在三条仓储 WARNING（JDBC/Cassandra/Mongo 不支持工具消息）里统一给出的第三条出路是 **Spring AI Session** 社区项目（session-jdbc，全消息类型持久化）——⚠ 版本边界：属 **2.1 生态新项目**（`spring-ai-session` 包在 2.0.0 BOM 不存在，本地全仓检索零命中），本教程列为路标、不写入正文代码，升级后按官方页接入。
 
 **⑧ 自研线 vs 官方模块对照**：
 
@@ -1190,6 +1224,8 @@ public class PersistenceEndToEndCheck {
 ## 6. Demo 3：Redis 热窗口两级方案——给读路径提速
 
 PG 全量真相解决"不丢、可查、可删"，但每轮对话都 `DELETE+INSERT` 全窗口对延迟敏感的在线链路太重。两级方案：**Redis 存活跃会话的窗口快照（读路径），PG 存全量真相（写穿透 + 兜底源）**。Demo 3 把它落地——仍然是增量演化：加一个依赖、起一个 Redis、切换一个门面 Bean。
+
+> **官方路标（未实证区，铁律 0）**：官方 `RedisChatMemoryRepository`（BOM 2.0.0 收录、jar 本地未拉取）原生提供 TTL 配置键 `spring.ai.chat.memory.repository.redis.time-to-live` 与 `AdvancedRedisChatMemoryRepository` 高级查询（按消息类型/内容/时间范围/元数据检索，依赖 Redis Stack 的 Query Engine + RedisJSON）；本篇自研两级门面按铁律 0 教学（jar 未实证的 API 不进正文）。要采用官方模块，先 `mvn dependency:get` 拉包 javap 复核签名再接入。
 
 **第一步：加依赖**（pom.xml `<dependencies>` 追加）：
 

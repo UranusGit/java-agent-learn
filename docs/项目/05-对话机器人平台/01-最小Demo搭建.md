@@ -211,9 +211,8 @@ spring:
       api-key: ${DEEPSEEK_API_KEY}     # 禁止硬编码：Key 只走环境变量
       base-url: https://api.deepseek.com
       chat:
-        options:
-          model: deepseek-chat        # v1 直连写死模型——03 篇网关接管后由机器人声明决定
-          temperature: 0.7
+        model: deepseek-chat        # v1 直连写死模型——03 篇网关接管后由机器人声明决定（2.0 起参数扁平直挂 chat 下，旧 chat.options.* 层级已弃用）
+        temperature: 0.7
 ```
 
 **✅ 立即验证**：

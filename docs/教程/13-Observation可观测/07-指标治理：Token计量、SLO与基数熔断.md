@@ -26,7 +26,7 @@ javap 实证：`org.springframework.ai.chat.observation.ChatModelMeterObservatio
 
 | 指标名 | 类型 | 标签 | 语义 |
 |--------|------|------|------|
-| `gen_ai.client.token.usage` | Counter（DistributionSummary 语义） | `gen_ai.token.type=input/output/total` | Token 用量——§7.3 成本台账的数据源 |
+| `gen_ai.client.token.usage` | Counter（框架以 Counter 注册——无分布语义，要看 P95 需自建 DistributionSummary） | `gen_ai.token.type=input/output/total` | Token 用量——§7.3 成本台账的数据源 |
 | `gen_ai.client.operation.duration` | Timer | `gen_ai.system`、`gen_ai.operation.name` 等 | 模型调用耗时——P95 延迟 SLO 的数据源 |
 
 查法与预期：`curl /actuator/metrics/gen_ai.client.token.usage` 返回 `{"name":"gen_ai.client.token.usage","measurements":[{"statistic":"COUNT","value":<累计 token 数>}],"availableTags":[{"tag":"gen_ai.token.type","values":["input","output","total"]}]}`——字段名 `gen_ai.token.type` 就是 §7.4 按维度拆分的依据。
@@ -75,8 +75,14 @@ public class TokenCostHandler implements ObservationHandler<ChatModelObservation
             return;   // 出错/流式中断时 usage 可能缺失，观测代码不许崩
         }
         var usage = ctx.getResponse().getMetadata().getUsage();
-        meters.counter("agent.token.cost", "type", "prompt").increment(usage.getPromptTokens());
-        meters.counter("agent.token.cost", "type", "completion").increment(usage.getCompletionTokens());
+        // 逐字段判空（对齐框架 ModelUsageMetricsGenerator 的写法）——getPromptTokens()/getCompletionTokens()
+        // 均可为 null，increment(null) 拆箱即 NPE；上面的三层外层判空挡不住字段级缺失
+        if (usage.getPromptTokens() != null) {
+            meters.counter("agent.token.cost", "type", "prompt").increment(usage.getPromptTokens());
+        }
+        if (usage.getCompletionTokens() != null) {
+            meters.counter("agent.token.cost", "type", "completion").increment(usage.getCompletionTokens());
+        }
     }
 }
 ```
@@ -162,7 +168,7 @@ public class ToolLatencyHandler implements ObservationHandler<ToolCallingObserva
 | serviceLevelObjectives | `serviceLevelObjectives(Duration... slos)` | 按 SLO 阈值插桶（本关 0.5s / 2s 两档），"达标线内/外"计数一眼可查 |
 | minimumExpectedValue / maximumExpectedValue | `(Duration)` | 直方图统计范围的预期两端，影响桶精度 |
 | tag | `tag(String k, String v)` | 建 Timer 时预置低基数标签（还有 `tags` 批量形态） |
-| register | `register(MeterRegistry)` | 完成注册——**同名+同标签组合重复注册会抛错**，所以放 `@PostConstruct` 只执行一回 |
+| register | `register(MeterRegistry)` | 完成注册——同名+同标签组合**幂等复用**同一 Meter（不抛错）；同名但**标签集不同**才抛错（内存 Registry 当场 IllegalArgumentException，Prometheus 等后端报 meter 冲突），所以放 `@PostConstruct` 只执行一回 |
 
 记录与读取侧（javap 实证）：`record(Duration)`（本关用法）、`record(long, TimeUnit)`、`record(Runnable)` / `record(Supplier<T>)`（包住一段代码自动计时）、`recordCallable(Callable)`（可抛异常版）；读取用 `count()` / `totalTime(TimeUnit)`。
 
@@ -239,7 +245,7 @@ graph LR
 | 用例 | 操作 | 现象 |
 |---|---|---|
 | 指标清单 | `GET http://localhost:8081/actuator/metrics` | names 列表含 `agent.token.cost`、`agent.tool.latency` 及 Spring AI 内置 chat 指标 |
-| Token 增长 | 调 2 次 `/demo01/chat`（一次带工具一次闲聊），再查 `GET /actuator/metrics/agent.token.cost` | `measurements` 里 COUNT 与 TOTAL 明显增长；`availableTags` 有 `type: prompt/completion` |
+| Token 增长 | 调 2 次 `/demo01/chat`（一次带工具一次闲聊），再查 `GET /actuator/metrics/agent.token.cost` | `measurements` 里 **COUNT 单项**明显增长（Counter 在 actuator 只回 COUNT 一项）；`availableTags` 有 `type: prompt/completion` |
 | 分维度查 | `GET /actuator/metrics/agent.token.cost?tag=type:prompt` | 只返回 prompt 侧 token 累计——成本归因成立 |
 | SLO 桶 | 多调几次后查 `GET /actuator/metrics/agent.tool.latency` | histogram 分桶计数（`getCurrentTime` 落 0.5s 桶内） |
 | 熔断演练 | 临时写 `meters.counter("test.cardinality","tool.timestamp","2026-08-24 14:03:22")` 调一次 | `/actuator/metrics` 里**没有** `test.cardinality`——deny 生效且不抛错 |

@@ -663,7 +663,7 @@ curl -s -G "http://localhost:8081/demo00/rag/search" --data-urlencode "query=支
 
 教学替身只有字面相似信号——材料 C 类问题（「支付方式」「退款之前需要客户做什么」）在真实场景大量存在，语义泛化是嵌入模型的核心价值。**需在 pom.xml 中添加依赖**（选其一）：
 
-- 走 OpenAI 兼容端点（DeepSeek/其他供应商的 embeddings，或本地推理服务的 OpenAI 兼容层）：`spring-ai-starter-model-openai` 已含，只需在 `src/main/resources/application-demo00.yaml` 配 `spring.ai.openai.embedding.options.model` 与真实维度——然后**删除 `HashEmbeddingModel`**（`@Primary` 一删，OpenAI 自动配置即接管，`RagConfig.vectorStore` 的注入点自动换真模型，其余代码零改动）。
+- 走 OpenAI 兼容端点（DeepSeek/其他供应商的 embeddings，或本地推理服务的 OpenAI 兼容层）：`spring-ai-starter-model-openai` 已含，只需在 `src/main/resources/application-demo00.yaml` 配 `spring.ai.openai.embedding.model`（旧嵌套键 `embedding.options.model` 已整体弃用，勿再照抄）与真实维度 `spring.ai.openai.embedding.dimensions`——然后**删除 `HashEmbeddingModel`**（`@Primary` 一删，OpenAI 自动配置即接管，`RagConfig.vectorStore` 的注入点自动换真模型，其余代码零改动）。
 - 本地部署嵌入服务（如 bge 系列）：用对应 starter 或自实现 `EmbeddingModel`（实现要点与本篇替身相同：`call(EmbeddingRequest)` + `embed(Document)`，注意覆写 `embed(String)` 防爆栈的坑一样存在）。
 
 **维度对齐坑（真实事故级）**：向量库列维度必须与模型真实输出一致——先实测一次（`curl -X POST <embeddings端点>` 看返回数组长度）再写配置。本机若用 bge-large-zh 实测为 1024 维，配置写成 1536 会报 `expected 1536 dimensions, not 1024`。
@@ -721,8 +721,8 @@ spring:
 </dependency>
 ```
 
-形态变化（`KnowledgeBase.ingest()` 内部替换，方法签名与统计返回不变）：`new Document(MANUAL, …)` → `MarkdownDocumentReader`（2.0.0 构造传资源与 `MarkdownDocumentReaderConfig`，`get()` 读出 `List<Document>`，均为本地 jar 实证 API）读 classpath/对象存储的手册文件；切分参数随文档重调（几百页 → `chunkSize` 800 起步试标）。入库时机改为启动自动灌（`CommandLineRunner`/`ApplicationRunner`），生产环境再接变更触发的增量同步。
+形态变化（`KnowledgeBase.ingest()` 内部替换，方法签名与统计返回不变）：`new Document(MANUAL, …)` → `MarkdownDocumentReader`（坐标 `spring-ai-markdown-document-reader` 已在 BOM 2.0.0 收录，但 jar 本地未下载、签名未 javap 实证——构造传资源与 `MarkdownDocumentReaderConfig`、`get()` 读出 `List<Document>` 系按同系列 pdf reader（已实证）同构推断，引入依赖后先 javap 核对）读 classpath/对象存储的手册文件；切分参数随文档重调（几百页 → `chunkSize` 800 起步试标）。入库时机改为启动自动灌（`CommandLineRunner`/`ApplicationRunner`），生产环境再接变更触发的增量同步。
 
-**真幂等（解决 §3 回归 2 的翻倍边界）**：入库前按 metadata 标签先删旧再写——`vectorStore.delete(Filter.expression("source == '产品手册'"))` 形态的过滤删除（Filter 表达式 API 见 [教程 00-Agent基础与核心/05-RAG检索增强生成]），保证重启/重复触发都幂等。多文档场景 `source` 换文档路径/版本号，还能做「新旧版本共存灰度」。
+**真幂等（解决 §3 回归 2 的翻倍边界）**：入库前按 metadata 标签先删旧再写——`vectorStore.delete(new FilterExpressionTextParser().parse("source == '产品手册'"))` 形态的过滤删除（`Filter` 没有 `expression(String)` 静态方法；文本表达式经 `org.springframework.ai.vectorstore.filter.FilterExpressionTextParser.parse(String)` 解析成 `Filter.Expression` 再交给 `delete(Filter.Expression)`，两条正道 = 文本解析或 `FilterExpressionBuilder().eq("source", "产品手册").build()`，见 [教程 00-Agent基础与核心/05-RAG检索增强生成]），保证重启/重复触发都幂等。多文档场景 `source` 换文档路径/版本号，还能做「新旧版本共存灰度」。
 
 > **定位回顾**：本篇让 Agent 读过手册——进程内向量库跑通 ETL→检索→Advisor 注入全链路，工具管「实时数据」、RAG 管「私有知识」。下一站 [04-记忆与会话]——接 ChatMemory 做多轮记忆，让「那工作日之外呢？」这种追问接得住。

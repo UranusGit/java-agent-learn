@@ -12,6 +12,7 @@
 当前大多数 Agent 开发还停留在"应用"层面——一个 Spring Boot 应用里跑一个或几个 Agent，共享同一个 JVM 进程。这在演示和中小规模场景下没问题，但当你需要在生产环境运行数百个 Agent 时，会遭遇以下系统性困境：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 当前模式["当前：Agent 作为应用"]
         APP["Spring Boot App"]
@@ -41,6 +42,7 @@ graph TB
 Agent OS 的核心思想是：把 Agent 类比为"进程"，用操作系统级别的抽象来管理它们。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 传统OS["传统操作系统"]
         OS1["进程 = 运行中的程序"]
@@ -78,6 +80,7 @@ graph LR
 基于现有研究和工业实践，Agent OS 的架构可以划分为五个层次：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph L5["应用层"]
         APP["Agent 应用<br/>客服 / 文档 / 编码 / 分析"]
@@ -176,6 +179,7 @@ stateDiagram-v2
 传统 OS 调度器管理的是 CPU 时间片——多个进程争抢有限的 CPU 核心。Agent OS 调度器管理的是 **LLM 推理资源**——多个 Agent 争抢有限的模型推理能力和 Token 预算。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 传统调度["传统 OS 调度"]
         CPU["CPU 核心<br/>（有限）"] 
@@ -210,6 +214,7 @@ Agent OS 调度器需要在以下维度做权衡：
 ### 3.2 调度算法设想
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 调度器["Agent OS 调度器（多级反馈队列）"]
         Q1["Q1：交互级<br/>用户正在等待<br/>延迟 < 2s"]
@@ -244,6 +249,7 @@ graph TB
 传统 OS 的内存层级是：寄存器 → L1/L2/L3 Cache → RAM → Swap → Disk。Agent OS 的记忆层级有惊人的对应关系：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 传统内存["传统 OS 内存层级"]
         T1["寄存器<br/>ns 级"]
@@ -302,6 +308,7 @@ sequenceDiagram
 在多租户 Agent OS 中，不同租户的 Agent 记忆必须严格隔离——这对应了 OS 中的进程地址空间隔离：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph AgentOS["Agent OS 记忆管理"]
         KERNEL["记忆内核<br/>（内核态：共享知识 / 模型缓存）"]
@@ -336,6 +343,7 @@ graph TB
 传统 OS 有文件系统来统一管理存储资源。在 Agent OS 中，**MCP 生态扮演了类似的角色**——它统一了 Agent 访问外部能力的方式。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 传统OS_FS["传统 OS 文件系统"]
         FS["VFS（虚拟文件系统）"]
@@ -392,6 +400,7 @@ public interface AgentOS {
 Agent OS 应该采用基于能力的安全模型（Capability-based Security），而不是传统的 ACL 模型。原因在于 Agent 的自主性——它可能在运行时动态决定调用什么工具，ACL 的静态授权太僵硬。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 能力模型["Agent OS Capability 安全模型"]
         CAP["能力令牌<br/>（不可伪造的引用）"]
@@ -418,6 +427,7 @@ graph TB
 Agent 在执行工具调用时，必须在沙箱中运行——类似浏览器的沙箱机制：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 沙箱["Agent OS 沙箱执行环境"]
         AGENT["Agent 进程"]
@@ -465,6 +475,7 @@ graph TB
 Java 生态在构建 Agent OS 方面有独特优势：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Java优势["Java 构建 Agent OS 的优势"]
         A1["JVM 隔离<br/>进程级 / 容器级 / 虚拟线程级"]
@@ -485,6 +496,7 @@ graph TB
 综合以上调研，一个企业级 Agent OS 的参考架构如下：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 最上层["Agent 应用层"]
         APP1["客服 Agent"]

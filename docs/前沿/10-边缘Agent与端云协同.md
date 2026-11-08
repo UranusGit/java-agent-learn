@@ -10,6 +10,7 @@
 ## 1. 为什么边缘：延迟/隐私/成本/断网的四角
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph WHY["端侧化的四股推力"]
         F1["延迟：往返云 100-300ms<br/>端侧推理 10-50ms<br/>（语音/视觉交互的分水岭）"]
@@ -45,6 +46,7 @@ graph TB
 ## 3. 边缘推理栈现状
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph EDGE["边缘设备"]
         APP["Agent 运行时<br/>（裁剪版 Spring Boot/轻量容器）"]

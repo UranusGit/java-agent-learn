@@ -12,6 +12,7 @@
 Spring AI 自 2024 年发布以来，已经从一个 Spring 官方的 AI 集成库发展为围绕它的 **生态圈**。多个组织和公司基于 Spring AI 构建了更高层的 Agent 框架，形成了"Spring AI 内核 + 多框架外壳"的格局。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 生态["Spring AI 生态圈"]
         subgraph 内核["Spring AI（官方内核）"]
@@ -53,6 +54,7 @@ graph TB
 Spring AI 的定位是 **基础设施层**——它提供了 ChatClient、Tool Calling、Memory、RAG 等基础能力，但刻意不包含高层的 Agent 编排模式。这就像 Spring Framework 提供了 IoC/AOP 但不包含业务逻辑。扩展框架的价值在于：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 分层["Agent 技术栈分层"]
         L1["应用层<br/>具体业务 Agent"]
@@ -74,6 +76,7 @@ graph TB
 ### 1.3 竞争格局全景
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph JavaAgent生态["Java Agent 框架生态"]
         subgraph Spring阵营["Spring 阵营"]
@@ -107,6 +110,7 @@ graph TB
 Spring AI 是 Spring 官方的 AI 集成框架，其设计理念可以用一句话概括：**"做 AI 领域的 Spring Data"**——提供统一的抽象层，屏蔽不同 AI 供应商的差异。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph SpringAI架构["Spring AI 分层架构"]
         subgraph 应用层["应用层"]
@@ -178,6 +182,7 @@ graph TB
 Spring AI Alibaba 是阿里巴巴基于 Spring AI 的扩展项目，定位为 **Spring AI 的超集**——在兼容 Spring AI API 的基础上，增加阿里云模型适配和企业级 Agent 能力。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 关系["Spring AI Alibaba 与 Spring AI 的关系"]
         BASE["Spring AI Core"]
@@ -218,6 +223,7 @@ graph TB
 Spring AI Alibaba 最大的差异化特性是 **Agent Graph**——一个声明式的多 Agent 图编排框架：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph AgentGraph["Spring AI Alibaba Agent Graph"]
         S["Start"] --> N1["Agent: 需求分析"]
@@ -231,7 +237,7 @@ graph LR
     style AgentGraph fill:#c8e6c9
 ```
 
-这种 Graph 编排模式与我们 [教程 13-Observation可观测/03-自定义Handler：收集Agent阶段事件流 工作流编排](../教程/15-架构师进阶/09-Agent工作流编排.md) 中讨论的编排需求高度对应，但提供了框架级的抽象。它填补了 Spring AI 在多 Agent 协作方面的空白，类似于 LangGraph 在 Python 生态的角色。
+这种 Graph 编排模式与我们 [教程 15-架构师进阶/09-Agent工作流编排](../教程/15-架构师进阶/09-Agent工作流编排.md) 中讨论的编排需求高度对应，但提供了框架级的抽象。它填补了 Spring AI 在多 Agent 协作方面的空白，类似于 LangGraph 在 Python 生态的角色。
 
 ### 3.4 适用场景
 
@@ -249,6 +255,7 @@ graph LR
 Koog 是 JetBrains 开源的 Agent 框架，基于 Kotlin 构建（但可被 Java 互操作使用），强调 **类型安全** 和 **结构化 Agent 设计**。它的定位是 **IDE 集成优先的、类型安全的 Agent 框架**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph Koog特点["Koog 核心设计理念"]
         K1["协程原生<br/>Kotlin Coroutines = Agent 并发模型"]
@@ -326,6 +333,7 @@ Koog 的 DSL 更 **结构化**——推理步骤、工具定义、错误处理�
 JManus 是一个受 Manus（通用 AI Agent 产品）启发的 Java 框架，目标是构建 **真正自主的通用 Agent**——不需要为每个任务定制工具和流程，Agent 自己决定做什么、怎么做。它的定位不是提供基础设施，而是提供一个 **可直接使用的通用 Agent 应用**。
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph JManus理念["JManus 的核心设计理念"]
         M1["自主规划<br/>Agent 自动分解任务"]
@@ -352,6 +360,7 @@ graph TB
 ### 5.3 JManus 架构
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph JManus["JManus 架构"]
         subgraph 核心层["Agent 核心引擎"]
@@ -396,6 +405,7 @@ graph TB
 ### 6.1 功能对比雷达
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 对比["四框架能力雷达"]
         subgraph SpringAI["Spring AI"]
@@ -456,6 +466,7 @@ graph TB
 ### 6.3 架构哲学对比
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 理念["四框架的架构哲学"]
         subgraph 哲学1["工具箱哲学"]
@@ -487,6 +498,7 @@ graph TB
 ### 7.1 跨生态对比
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 生态全景["Agent 框架生态全景"]
         subgraph Java["Java/JVM 生态"]
@@ -531,6 +543,7 @@ graph TB
 ### 7.3 Java vs Python 生态
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 对比维度["Java vs Python Agent 生态"]
         subgraph Java优势["Java/Spring 优势"]
@@ -558,6 +571,7 @@ graph TB
 ### 8.1 决策树
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     START["你的场景？"] --> Q1{"需要通用自主 Agent？<br/>（Agent 自己决定做什么）"}
     Q1 -->|"是"| JMANUS["推荐 JManus"]
@@ -597,6 +611,7 @@ graph TB
 ### 8.3 选型的常见误区
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 误区["框架选型常见误区"]
         M1["误区1：追求功能最全<br/>实际只需核心功能"]
@@ -617,6 +632,7 @@ graph TB
 在实际项目中，多个框架可以 **混合使用** 而非互斥选择：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph TB
     subgraph 组合["框架组合策略"]
         subgraph 方案A["方案 A：Spring AI 为主"]
@@ -700,6 +716,7 @@ public class AlibabaOrchestrator implements AgentOrchestrator {
 ### 10.1 融合趋势
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
 graph LR
     subgraph 融合["Java Agent 框架融合趋势"]
         T1["Spring AI 成为<br/>Java Agent 的事实标准层"]

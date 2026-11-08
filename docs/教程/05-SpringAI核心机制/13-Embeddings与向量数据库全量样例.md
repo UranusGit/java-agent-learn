@@ -53,7 +53,7 @@ graph TB
 
 ### 1.2 实证基准
 
-与全体系一致，本文所有类、方法签名均经本地 jar `javap` 实证（版本 `2.0.0`）：
+与全体系一致，本文 spring-ai-model / spring-ai-vector-store 等本机已有 jar 的类、方法签名均经 `javap` 实证（版本 `2.0.0`）；**⚠ 例外：pgvector 族（`PgVectorStore`/`PgVectorStoreAutoConfiguration`/`PgVectorStoreProperties` 及其全部配置键）本地仓库未拉取**（BOM 2.0.0 收录但 jar 不在本机）——§6 的 pgvector 签名/常量/键名按官方 2.0.x 文档与 GitHub v2.0.0 tag 源码形态书写（未实证区），引入依赖后需先拉包 javap 复核：
 
 | 类 | 关键成员（实证签名） |
 |------|------|
@@ -70,7 +70,7 @@ graph TB
 | `vectorstore.SearchRequest` | `builder()`：`query/topK/similarityThreshold/similarityThresholdAll/filterExpression(Expression或String)/build` |
 | `vectorstore.filter.Filter` | `Expression` record `(type, left[, right])`；`ExpressionType` 枚举 13 值 |
 | `vectorstore.filter.FilterExpressionBuilder` | `eq/ne/gt/gte/lt/lte/in/nin/isNull/isNotNull/group/and/or/not` |
-| `pgvector.PgVectorStore` | `builder(JdbcTemplate, EmbeddingModel)`；常量 `OPENAI_EMBEDDING_DIMENSION_SIZE=1536`、`MAX_DOCUMENT_BATCH_SIZE=10_000` 等 |
+| `pgvector.PgVectorStore` ⚠未实证区 | `builder(JdbcTemplate, EmbeddingModel)`；常量 `OPENAI_EMBEDDING_DIMENSION_SIZE=1536`、`MAX_DOCUMENT_BATCH_SIZE=10_000` 等（官方文档口径，jar 未拉取） |
 
 > **2.0.0 无 LIKE / BETWEEN**：`Filter.ExpressionType` 枚举只有 `AND/OR/EQ/NE/GT/GTE/LT/LTE/IN/NIN/NOT/ISNULL/ISNOTNULL` 十三值（javap 实证），文本 DSL 同样不支持——网上常见的 `like`/`between` 写法属其他版本或记忆混淆，本文不采用。
 
@@ -219,7 +219,7 @@ public class ExplicitEmbeddingRequest {
 `embed(List<Document>, EmbeddingOptions, BatchingStrategy)` 的分批由 `BatchingStrategy` 决定。默认可用的实现是 `TokenCountBatchingStrategy`（按 Token 数切批，防止单请求超模型上限）：
 
 ```java
-// Spring AI 2.0.0 —— Token 预算分批（构造器三参版：编码类型 + 每批 Token 上限 + 上限富余比例）
+// Spring AI 2.0.0 —— Token 预算分批（构造器三参版：编码类型 + 每批 Token 名义上限 + 预留比例）
 import com.knuddels.jtokkit.api.EncodingType;
 // Spring AI 2.0.0
 import org.springframework.ai.embedding.BatchingStrategy;
@@ -228,9 +228,11 @@ import org.springframework.ai.embedding.TokenCountBatchingStrategy;
 public class EmbeddingBatchSamples {
 
     public BatchingStrategy batching() {
-        // CL100K_BASE 为 GPT 系列编码；2048 为每批目标 Token 上限；1.0 为上限占用比例
+        // CL100K_BASE 为 GPT 系列编码；2048 为每批名义上限；0.1 为预留比例（上限的 10% 作缓冲）
+        // ★ 实证修正：原写 1.0——预留比例合法区间是 [0,1)，传 1.0 构造期直接抛 IllegalArgumentException；
+        //   实际每批预算 = 2048 × (1 − 0.1) ≈ 1847 Token（sources jar L106/L110 实证）
         // 另有五参构造器可指定 ContentFormatter 与 MetadataMode（控制参与计数的文本形态）
-        return new TokenCountBatchingStrategy(EncodingType.CL100K_BASE, 2048, 1.0);
+        return new TokenCountBatchingStrategy(EncodingType.CL100K_BASE, 2048, 0.1);
     }
 }
 ```
@@ -436,7 +438,7 @@ public class ChunkingService {
 | 能力组 | 方法 | 治理语义 |
 |--------|------|---------|
 | **写入** | `add(List<Document>)`（另有 `accept`/`write` 同义 default） | 接收 Document 并负责嵌入 + 存储（§6.4 的契约说明） |
-| **删除** | `delete(List<String>)` 按 ID / `delete(String)` 单条 / `delete(Filter.Expression)` 按过滤条件 | 按 ID 删精确、可批量，配业务 ID 幂等；**按条件删是数据合规场景（某租户要求删除其全部数据）的正确工具，但执行前务必先用同条件的 `similaritySearch` 预览命中集，确认无误再删——过滤删除没有「撤销」** |
+| **删除** | `delete(List<String>)` 按 ID / `delete(String)` 按过滤表达式字符串 / `delete(Filter.Expression)` 按过滤条件 | 按 ID 删精确、可批量，配业务 ID 幂等（接口 default 实证：`delete(String)` 的参数是**过滤表达式字符串**——内部解析后转调 `delete(Filter.Expression)`，**传文档 ID 进去不是删单条而是解析异常**，按 ID 删单条用 `delete(List.of(id))`）；**按条件删是数据合规场景（某租户要求删除其全部数据）的正确工具，但执行前务必先用同条件的 `similaritySearch` 预览命中集，确认无误再删——过滤删除没有「撤销」** |
 | **检索** | `similaritySearch(SearchRequest)` / `similaritySearch(String)` 便捷 | 查询的全部自由度见 §4.2 |
 | **逃生舱口** | `getNativeClient()` | 暴露底层客户端（pgvector 下是 `JdbcTemplate`），优先不用 |
 
@@ -498,7 +500,7 @@ public class SearchService {
 | 去重/近重复检测 | 0.95+ | 高相似才判定重复 |
 | 探索式检索（调试期） | 0.0 + 小 topK | 先看原始距离分布再定阈值 |
 
-阈值测量不需要完整评测体系，最小可操作版：对每个金标准问题，检索出 top-20 并记录正确文档的距离分位数，把 threshold 定在「90% 的问题能召回正确文档」的水平。pgvector 的 `embeddingDistance(String)` 方法（源码实证，返回全库距离列表）可以辅助观察距离分布的形状——双峰分布意味着数据里混着异质文档类型，先按 `docType` 拆库再调阈值。
+阈值测量不需要完整评测体系，最小可操作版：对每个金标准问题，检索出 top-20 并记录正确文档的距离分位数，把 threshold 定在「90% 的问题能召回正确文档」的水平。pgvector 的 `embeddingDistance(String)` 方法（官方源码形态，未本地实证；返回全库距离列表）可以辅助观察距离分布的形状——双峰分布意味着数据里混着异质文档类型，先按 `docType` 拆库再调阈值。
 
 不同距离类型下 threshold 的可读性不同：`COSINE_DISTANCE` 下 `similarity = 1 - distance` 语义最直观（1 为完全同向），推荐检索场景默认用它；`EUCLIDEAN_DISTANCE` 适合未归一化向量（Sentence-Transformers 系，源码注释明确警示）；`NEGATIVE_INNER_PRODUCT` 只对已归一化向量有几何意义（OpenAI 向量已归一化，性能最优）。
 
@@ -641,8 +643,10 @@ public class FilterDslBuilder {
 
 ```java
 // Spring AI 2.0.0 —— 文本 DSL：SQL WHERE 子集
-// 支持运算符（FilterExpressionTextParser 源码实证）：
-//   ==  !=  <>  <  <=  >  >=  IN  NOT IN  AND  OR  NOT  IS NULL  IS NOT NULL
+// 支持运算符（FilterExpressionTextParser 词法源码实证）：
+//   ==  !=  <  <=  >  >=  IN  NOT IN  AND  OR  NOT  IS NULL  IS NOT NULL
+// ★ 边界修正：NE 只认 !=，不支持 <>（jshell 实测 parse("year <> 2020") 直接解析失败——
+//   与 SQL 习惯不同，照搬 WHERE 语法会查询期报错）；词法器另支持数值 +/- 算术记号
 // 优先级：NOT > AND > OR；括号显式分组
 public class TextFilterDslSamples {
 
@@ -756,9 +760,9 @@ pgvector 支持需添加依赖（pom 未声明，**需在 pom.xml 手工添加**
 ```
 
 ```yaml
-# application.yml —— 配置键前缀 spring.ai.vectorstore.pgvector（PgVectorStoreProperties.CONFIG_PREFIX 实证）
-# 可用属性（javap 全量）：dimensions / index-type / distance-type / schema-name / table-name /
-#   id-type / schema-validation / remove-existing-vector-store-table / max-document-batch-size
+# application.yml —— 配置键前缀 spring.ai.vectorstore.pgvector（官方 2.0.x 文档口径，构件未本地实证）
+# 可用属性（官方文档全量）：dimensions / index-type / distance-type / schema-name / table-name /
+#   id-type / schema-validation / initialize-schema / remove-existing-vector-store-table / max-document-batch-size
 spring:
   ai:
     vectorstore:
@@ -768,6 +772,7 @@ spring:
         index-type: HNSW                  # NONE | IVFFLAT | HNSW
         schema-name: public
         table-name: vector_store
+        initialize-schema: true           # ★ 必须显式开：默认 false（官方明示 opt-in）——不开则 §6.2 的"启动建表"不会发生，首次检索报 relation does not exist；生产建议 false + Flyway/Liquibase 迁移建表
         schema-validation: false          # true 时启动校验表结构
         remove-existing-vector-store-table: false
         max-document-batch-size: 10000    # JDBC 批量上限
@@ -777,15 +782,15 @@ spring:
     password: ${PG_PASSWORD}
 ```
 
-自动装配条件（源码实证）：`PgVectorStoreAutoConfiguration` 在检测到 `JdbcTemplate` + `EmbeddingModel` Bean 时生效，装配链自动应用上述配置属性；`BatchingStrategy` 缺省提供 `TokenCountBatchingStrategy`。
+自动装配条件（官方 2.0.x 文档与 GitHub v2.0.0 tag 源码形态，未本地实证）：`PgVectorStoreAutoConfiguration` 在检测到 `JdbcTemplate` + `EmbeddingModel` Bean 时生效，装配链自动应用上述配置属性；`BatchingStrategy` 缺省提供 `TokenCountBatchingStrategy`。
 
-还有一个**多 store 共存**的细节：自动装配类带 `@ConditionalOnProperty(name = SpringAIVectorStoreTypes.TYPE, havingValue = "pgvector", matchIfMissing = true)`——classpath 上同时存在多个 store starter 时，`spring.ai.vectorstore.type=pgvector` 显式指定才生效（不配则缺省匹配）。自定义 `VectorStore` Bean 存在时自动装配整体让位（`@ConditionalOnMissingBean` 语义），这也是 §6.3 编程式装配能覆盖默认值的原因。
+还有一个**多 store 共存**的细节：自动装配类带 `@ConditionalOnProperty(name = SpringAIVectorStoreTypes.TYPE, havingValue = "pgvector", matchIfMissing = true)`——classpath 上同时存在多个 store starter 时，`spring.ai.vectorstore.type=pgvector` 显式指定才生效（不配则缺省匹配）。让位的精确条件（官方 v2.0.0 源码形态）：自动装配的 `@Bean @ConditionalOnMissingBean` 是**裸注解、按方法返回类型 `PgVectorStore` 匹配**——只有你自己声明的 Bean 本身是 **PgVectorStore 类型**（§6.3 编程式装配正属此）时自动装配才让位，这也是 §6.3 能覆盖默认值的原因。
 
-从篇首基线工程升级时，上面这条正是第一个坑：你自己声明的 `SimpleVectorStore` Bean 会让 pgvector 自动装配整体让位——加了依赖与配置却"不生效"。升级动作 = 摘除内存 Bean（让自动装配接管 yaml 配置），或走 §6.3 编程式 Bean；且容器里只能有一个 `VectorStore`——两个并存时 §7 检索服务的注入会因候选歧义而启动失败。
+从篇首基线工程升级时，上面这条正是第一个坑——但**病与想的不一样**：你保留的 `SimpleVectorStore` Bean（非 PgVectorStore 类型）**不会**触发让位；真实后果是**启动报错**——Bean 名都叫 `vectorStore` 时抛 `BeanDefinitionOverrideException`（同名定义冲突），把自定义 Bean 改名后则容器里出现两个 `VectorStore`，§7 检索服务按类型注入时因候选歧义启动失败。所以升级动作不变：**摘除内存 Bean**（让自动装配接管 yaml 配置），或走 §6.3 编程式 PgVectorStore Bean 并删掉自动装配的前提——结论是"升级必须摘内存 Bean"，病理论据如上。
 
 ### 6.2 建表 DDL 与索引：源码级行为
 
-`PgVectorStore` 实现 `InitializingBean`，`afterPropertiesSet` 阶段执行（源码 SQL 模板实证）：
+`PgVectorStore` 实现 `InitializingBean`，`afterPropertiesSet` 阶段执行建表与索引（官方 v2.0.0 tag 源码形态，未本地实证）：
 
 ```sql
 CREATE TABLE IF NOT EXISTS public.vector_store (
@@ -802,13 +807,13 @@ CREATE INDEX IF NOT EXISTS spring_ai_vector_index
 
 `vectorTableValidationsEnabled(true)`（配置键 `schema-validation: true`）是另一层保护：不建表，只在启动时**校验**既有表结构与预期一致（列名、维度、类型）——生产环境的推荐姿势：建表交给迁移脚本（Flyway/Liquibase），应用只校验不建（`initializeSchema(false)` + `vectorTableValidationsEnabled(true)`），把 DDL 变更纳入变更管理流程。
 
-四列结构与 `Document` 的字段一一对应：`id` ← `getId()`（业务 ID 显式设置的重要性在这里落地——主键冲突即覆盖，天然幂等）、`content` ← `getText()`、`metadata json` ← `getMetadata()`（过滤条件的落点）、`embedding vector(%d)` ← 嵌入向量。检索结果由 `DocumentRowMapper`（内部类，javap 实证）把行映射回 `Document` 并填充 `getScore()`。
+四列结构与 `Document` 的字段一一对应：`id` ← `getId()`（业务 ID 显式设置的重要性在这里落地——主键冲突即覆盖，天然幂等）、`content` ← `getText()`、`metadata json` ← `getMetadata()`（过滤条件的落点）、`embedding vector(%d)` ← 嵌入向量。检索结果由 `DocumentRowMapper`（内部类，官方源码形态，未本地实证）把行映射回 `Document` 并填充 `getScore()`。
 
 三个结论（全部来自源码级行为）：
 
 - **维度在建表时烧进列定义** `vector(%d)`，改维度等于重建表；
 - **索引类型二选一**（`PgIndexType`：`NONE/IVFFLAT/HNSW`），**2.0.0 不暴露 HNSW 的 m/ef 与 IVFFLAT 的 lists 参数**（源码 SQL 只有 `USING %s (embedding %s)` 两占位符）——需要调索引参数就得用 `index-type: NONE` + 迁移脚本自建索引；
-- **距离类型决定索引算子**（`COSINE_DISTANCE → vector_cosine_ops`，`EUCLIDEAN_DISTANCE → vector_l2_ops`，`NEGATIVE_INNER_PRODUCT → vector_ip_ops`，枚举源码实证）。
+- **距离类型决定索引算子**（`COSINE_DISTANCE → vector_cosine_ops`，`EUCLIDEAN_DISTANCE → vector_l2_ops`，`NEGATIVE_INNER_PRODUCT → vector_ip_ops`，官方源码形态，未本地实证）。
 
 ### 6.3 Builder 编程式装配
 
@@ -847,7 +852,7 @@ public class PgVectorStoreConfig {
 }
 ```
 
-Builder 全方法（javap 实证）：`schemaName/vectorTableName/idType/vectorTableValidationsEnabled/dimensions/distanceType/removeExistingVectorStoreTable/indexType/initializeSchema/maxDocumentBatchSize/build`，基类 `AbstractVectorStoreBuilder` 提供 `observationRegistry/customObservationConvention/batchingStrategy`。
+Builder 全方法（官方源码形态，未本地实证）：`schemaName/vectorTableName/idType/vectorTableValidationsEnabled/dimensions/distanceType/removeExistingVectorStoreTable/indexType/initializeSchema/maxDocumentBatchSize/build`，基类 `AbstractVectorStoreBuilder` 提供 `observationRegistry/customObservationConvention/batchingStrategy`。
 
 `batchingStrategy(...)` 在此配置的是**写入链路的嵌入分批**（§2.5）——自动装配的默认 `TokenCountBatchingStrategy` 对大多数场景够用，中文语料建议显式换构造参数（中文 Token 密度与 CL100K 默认假设有偏差，实测校准）。
 
@@ -891,7 +896,7 @@ public class BulkImportService {
 
 > **不要在 `add()` 之前手动 `embed()`**：`VectorStore.add` 的契约是「接收 Document 并负责嵌入 + 存储」（`AbstractObservationVectorStore.add` 源码内部调用 `embeddingModel.embed(List<Document>, options, batchingStrategy)`）。手动先嵌入再 add，批次会被**重复嵌入**，成本直接翻倍。需要自定义嵌入参数（如降维）时，正解是装饰 `EmbeddingModel`（§2.6）改写默认行为，而不是在调用侧绕开 store 的管线。
 
-大批量导入的失败恢复：批内任何一条失败会让整批回滚或中断，重跑的正确粒度是**批**而非全量——导入任务按批记录水位（已完成的 Document ID 区间），失败从水位续跑；配合业务 ID 幂等，重复执行天然安全。`MAX_DOCUMENT_BATCH_SIZE = 10_000` 是硬上限（源码常量），调大 `max-document-batch-size` 超过它会取两者较小值。
+大批量导入的失败恢复：批内任何一条失败会让整批回滚或中断，重跑的正确粒度是**批**而非全量——导入任务按批记录水位（已完成的 Document ID 区间），失败从水位续跑；配合业务 ID 幂等，重复执行天然安全。`MAX_DOCUMENT_BATCH_SIZE = 10_000` 是硬上限（官方源码形态常量，未本地实证），调大 `max-document-batch-size` 超过它会取两者较小值。
 
 导入性能的观测抓手：`VectorStoreObservationContext` 的 `Operation` 枚举（`ADD/DELETE/QUERY`）会为每次操作产出 span，写入吞吐与失败率直接进指标。
 
@@ -1048,6 +1053,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 @RestController
 public class RetrievalChatController {
@@ -1095,7 +1101,9 @@ public class RetrievalChatController {
                     .user(context + "\n问题：" + question)
                     .call()
                     .content();
-        });
+        // ★ subscribeOn 不可省：fromSupplier 只是把阻塞挪到订阅时刻，不换线程——
+        //   缺了它，检索与 LLM 调用照旧跑在订阅方的 EventLoop 上（Reactor 语义）
+        }).subscribeOn(Schedulers.boundedElastic());
     }
 }
 ```
@@ -1120,7 +1128,7 @@ curl -s "http://localhost:8080/ask?question=如何配置pgvector索引" -H "X-Te
 
 - **`doc.getScore()` 把相似度透传给调用方/前端**（低置信回答可触发降级话术）；
 - **空结果有显式分支**（「未找到」是合法输出，硬编一个「我不知道」不如业务侧定义兜底）；
-- **`Mono.fromSupplier` 是阻塞调用的标准包装**——`similaritySearch` 与 `call()` 都是同步方法，直接放在 WebFlux 端点里会占死 EventLoop；
+- **`Mono.fromSupplier` + `subscribeOn(boundedElastic)` 才是阻塞包装的完整形态**——`similaritySearch` 与 `call()` 都是同步方法，直接放在 WebFlux 端点里会占死 EventLoop；只写 `fromSupplier` 不换线程（阻塞挪到订阅时刻、订阅方是 EventLoop），链尾必须补 `subscribeOn(Schedulers.boundedElastic())`；
 - **接入层限流与超时**要在 Mono 链外做（网关层统一），检索 + 生成两段都可能慢，端到端超时预算要按「嵌入 + 检索 + 生成」三段之和规划。
 
 更复杂的编排（检索 + 重排 + 多路召回合并）在 `Mono.fromSupplier` 里会越写越长——把同步检索逻辑抽成独立 `@Service` 方法、Controller 只做响应式包装，是保持 WebFlux 层整洁的分界线；需要真正的非阻塞检索时，自研 store 实现 `ReactiveVectorStore` 语义（2.0.0 内置 store 均为同步 `JdbcTemplate` 风格，异步化需自建 `R2dbcTemplate` 版本并标注概念代码范围）。

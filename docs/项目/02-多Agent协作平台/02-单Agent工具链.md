@@ -8,7 +8,7 @@
 
 > **关联教程**：[教程 00-Agent基础与核心/03-工具调用](../../教程/00-Agent基础与核心/03-工具调用.md)、[教程 05-SpringAI核心机制/04-Agent状态管理](../../教程/05-SpringAI核心机制/04-Agent状态管理.md)。
 
-> **API 真实性**：`@Tool`/`@ToolParam`（无 `value()` 属性）；工具拦截用 `ToolCallingManager` 装饰器（教程 23-SpringAI2-API基准/02-Tool与Observation真实API §1.3，AOP 拦 `@Tool` 反射调用无效）；装饰器 delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean（`DefaultToolCallingManager` 构造器三参数全 `Assert.notNull`，字节码实证，自建空 Builder 会启动失败）。API 真实性以 [教程 23-SpringAI2-API基准] 为准。
+> **API 真实性**：`@Tool`/`@ToolParam`（无 `value()` 属性）；工具拦截用 `ToolCallingManager` 装饰器（教程 23-SpringAI2-API基准/02-Tool与Observation真实API §1.3，AOP 拦 `@Tool` 反射调用无效）；装饰器 delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean（`ToolCallingManager.builder().build()` 能起来——Builder 三成员自带 NOOP 观测注册表/空解析器默认值——但会丢自动装配的 `ObservationRegistry`（观测归零）与收集 `ToolCallback` Bean 的 resolver，所以不用自建）。API 真实性以 [教程 23-SpringAI2-API基准] 为准。
 
 
 ## 1. 四问
@@ -787,7 +787,7 @@ curl -s http://localhost:8081/demo02/agents/general-assistant/sessions/s-win | g
 
 ### 步骤 5：工具观测装饰器（ToolCallingManager）
 
-**为什么**（三问）：① 工具调用此刻是黑盒——调没调、传了什么参数、花了多久，全看不到；排障与审计都需要观测。② 正确落点是 `ToolCallingManager` 装饰器：它处在"LLM 已返回工具意图、工具即将执行"之间——用 Spring AOP 拦 `@Tool` 方法**收不到**（框架反射调用绕过 Spring 代理，教程 23-SpringAI2-API基准/02-Tool与Observation真实API §1.3），而 `ToolCallingManager` 是 2.0 唯一稳定的工具执行拦截层。③ 装饰器实现 `ToolCallingManager` 接口并**委托默认实现**（接口有 `resolveToolDefinitions` 与 `executeToolCalls` 两个抽象方法，都必须转发）；delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean——不能用 `ToolCallingManager.builder().build()` 自建（`DefaultToolCallingManager` 构造器三参数全 `Assert.notNull`，字节码实证，缺 `ObservationRegistry` 会启动失败），也不能在 `@Bean` 方法参数里裸注入 `ToolCallingManager`（自己的 `@Primary` 会造成自注入循环）。
+**为什么**（三问）：① 工具调用此刻是黑盒——调没调、传了什么参数、花了多久，全看不到；排障与审计都需要观测。② 正确落点是 `ToolCallingManager` 装饰器：它处在"LLM 已返回工具意图、工具即将执行"之间——用 Spring AOP 拦 `@Tool` 方法**收不到**（框架反射调用绕过 Spring 代理，教程 23-SpringAI2-API基准/02-Tool与Observation真实API §1.3），而 `ToolCallingManager` 是 2.0 唯一稳定的工具执行拦截层。③ 装饰器实现 `ToolCallingManager` 接口并**委托默认实现**（接口有 `resolveToolDefinitions` 与 `executeToolCalls` 两个抽象方法，都必须转发）；delegate 经 `@Qualifier("toolCallingManager")` 注入自动配置的默认 Bean——不要用 `ToolCallingManager.builder().build()` 自建（能起来：sources 实证 Builder 三成员自带 NOOP 观测注册表与空解析器默认值；但会丢自动装配的 `ObservationRegistry`——观测归零——与收集 `ToolCallback` Bean 的 resolver），也不能在 `@Bean` 方法参数里裸注入 `ToolCallingManager`（自己的 `@Primary` 会造成自注入循环）。
 
 `demo/demo02/config/LoggingToolCallingManager.java`（**本篇新增**。按 00 篇 §7 口径，工具观测装饰器归 `config/`）：
 
@@ -875,8 +875,8 @@ import org.springframework.context.annotation.Primary;
 /**
  * 用装饰器替换 Spring AI 默认 ToolCallingManager。
  * delegate 必须是自动配置的默认 Bean（Bean 名 toolCallingManager）——
- * 它已装配容器中的 ObservationRegistry；自建 Builder 不传 registry 会启动失败
- * （DefaultToolCallingManager 构造器 Assert.notNull，字节码实证）。
+ * 它已装配容器中的 ObservationRegistry；自建 builder().build() 能跑，但 registry
+ * 是 NOOP、resolver 不收集 ToolCallback Bean——观测归零（sources jar 实证）。
  */
 @Configuration
 public class ToolCallingConfig {
@@ -926,7 +926,7 @@ curl -s http://localhost:8081/actuator/metrics/agent.tool.call
 # 预期输出：availableTags 里 status 的 values 同时含 success 与 error
 ```
 
-失败排查：日志/指标全无 → `@Primary` 装饰器未生效（确认 `ToolCallingConfig` 在包扫描范围内）；启动报 `observationRegistry cannot be null` → delegate 写成了 `ToolCallingManager.builder().build()` 自建（改回 `@Qualifier` 注入）；只有 `[TOOL_CALL]` 无指标 → `MeterRegistry` 未注入（确认 actuator starter 在依赖里）。
+失败排查：日志/指标全无 → `@Primary` 装饰器未生效（确认 `ToolCallingConfig` 在包扫描范围内），或 delegate 写成了 `ToolCallingManager.builder().build()` 自建——自建不报错但观测归零（改回 `@Qualifier` 注入）；只有 `[TOOL_CALL]` 无指标 → `MeterRegistry` 未注入（确认 actuator starter 在依赖里）。
 
 
 ### 步骤 6：框架原生 Observation 钩子（与装饰器叠加）
@@ -1044,7 +1044,7 @@ curl -s -N -X POST "http://localhost:8081/demo02/agents/general-assistant/chat/s
 
 ### ADR 002-05：工具观测用 `ToolCallingManager` 装饰器，弃用 AOP
 - **决策**：工具日志/指标通过装饰 `ToolCallingManager` 实现；装饰器实现接口全部抽象方法（`resolveToolDefinitions` + `executeToolCalls`）并委托自动配置的默认 Bean（`@Qualifier("toolCallingManager")` + `@Primary`）
-- **取舍理由**：Spring AI 反射调用工具方法绕过 Spring 代理，AOP 拦 `@Tool` 收不到；`ToolCallingManager` 是「工具意图已定、执行前后」的唯一稳定层，也是后续迭代三 HITL 审批的同一落点；delegate 必须取自动配置 Bean——`DefaultToolCallingManager` 构造器三参数全 `Assert.notNull`（字节码实证），自建 Builder 缺 `ObservationRegistry` 会启动失败，且会丢掉已装配的观测注册表
+- **取舍理由**：Spring AI 反射调用工具方法绕过 Spring 代理，AOP 拦 `@Tool` 收不到；`ToolCallingManager` 是「工具意图已定、执行前后」的唯一稳定层，也是后续迭代三 HITL 审批的同一落点；delegate 必须取自动配置 Bean——自建 `builder().build()` 能起来（Builder 三成员有 NOOP/空链默认），但会丢自动装配的 `ObservationRegistry`（观测归零）与收集 `ToolCallback` Bean 的 resolver（sources 实证）
 
 ### ADR 002-06：会话状态学习态内存先行，生产态 Redis（蓝图见 §7）
 - **决策**：`AgentSession`/`SessionMessage` 自定义 record + 进程内 `ConcurrentHashMap`（学习态）；生产态 Redis String 存 JSON + TTL 24h + `ReactiveRedisTemplate` 全响应式（需在 pom.xml 添加依赖）

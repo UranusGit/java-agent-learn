@@ -165,9 +165,8 @@ spring:
       api-key: dummy-not-used    # ★ 本步修改：原为 ${DEEPSEEK_API_KEY}——业务侧不再拿真 Key（出不了内网的假钥匙）
       base-url: http://localhost:8081/demo05/gateway   # ★ 本步修改：原为 https://api.deepseek.com——自环！打到自己网关（步骤 5 才生效，先写上）
       chat:
-        options:
-          model: deepseek-chat        # 默认模型：机器人记录上的 model 会按请求覆盖它
-          temperature: 0.7
+        model: deepseek-chat        # ★ 本步修改：2.0 起参数扁平直挂 chat 下（旧 chat.options.* 层级已弃用）——机器人记录上的 model 会按请求覆盖它
+        temperature: 0.7            # ★ 本步修改：随扁平化上移一层
   # ★ 本步新增：actuator 暴露——计量出口
   management:
     endpoints:

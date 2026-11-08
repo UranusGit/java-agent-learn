@@ -455,7 +455,7 @@ flowchart TB
     style G fill:#ffebee
 ```
 
-让一个 Advisor 两侧都生效，两条正道：① 同时实现 `CallAdvisor` 与 `StreamAdvisor` 两个接口——§6.3 规格卡里 `StructuredOutputValidationAdvisor`"同步/流式都可挂"，就是因为它双实现（javap 实证：`implements CallAdvisor, StreamAdvisor`）；② 继承 `BaseAdvisor` 接口，只写一遍 `before(...)`/`after(...)` 逻辑（javap 实证：`BaseAdvisor extends CallAdvisor, StreamAdvisor`，两个 advise 方法是 default 实现，自动把你写的 before/after 套进两条链）。
+让一个 Advisor 两侧都生效，两条正道：① 同时实现 `CallAdvisor` 与 `StreamAdvisor` 两个接口——§6.3 规格卡里 `StructuredOutputValidationAdvisor` 就双实现了（javap 实证：`implements CallAdvisor, StreamAdvisor`），**但双实现 ≠ 两条链都能跑**：它的 `adviseStream` 直接抛 `UnsupportedOperationException`，只能挂 `call()` 链——挂进流式名单与真正支持流式是两回事；② 继承 `BaseAdvisor` 接口，只写一遍 `before(...)`/`after(...)` 逻辑（javap 实证：`BaseAdvisor extends CallAdvisor, StreamAdvisor`，两个 advise 方法是 default 实现，自动把你写的 before/after 套进两条链——这条才是两侧都真正生效）。
 
 > **想深入？→ [教程 05-SpringAI核心机制/09-流式执行链源码解析 §1]**：同步链与流式链分叉点的源码级全景。
 
@@ -694,7 +694,7 @@ sequenceDiagram
 | `maxRepeatAttempts(int)` | int | 校验失败自动重试上限 |
 | `advisorOrder(int)` | int | Advisor 链位置 |
 | `jsonMapper(JsonMapper)` | JsonMapper | 自定义 JSON 解析器 |
-| `build()` | — | 构建（该 Advisor 同时实现 CallAdvisor 与 StreamAdvisor，同步/流式都可挂） |
+| `build()` | — | 构建（该 Advisor 同时实现 CallAdvisor 与 StreamAdvisor，但流式路径**不支持**——`adviseStream` 直接抛 `UnsupportedOperationException`，官方 validation 文档同口径；只能挂 `call()` 链，`validateSchema()` 生效期间不要挂到带 `stream()` 的 client 上） |
 
 > **遇到阻塞？→ [教程 05-SpringAI核心机制/06-结构化输出]**：JSON Schema、BeanOutputConverter、Provider Native Structured Output。
 
@@ -761,7 +761,7 @@ public class ExtractionService {
 record ExtractedOrder(String orderId, java.math.BigDecimal amount, String status) {}
 ```
 
-✅ 立即验证：
+✅ 立即验证（本案例块只给了 `ExtractionService`，curl 前需自配一个薄壳 controller 暴露它——照 §2.3 的 `ChatController` 形态加一个 `@GetMapping("/extract/order")`，参数收 `text`、返回 `extractOrder(text)` 即可）：
 
 ```bash
 curl "http://localhost:8080/extract/order?text=订单ORD-88923，金额399.00元，已发货"

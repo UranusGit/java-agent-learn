@@ -124,16 +124,15 @@ graph TB
 | Gemini 1.5 Flash | 1M | 8K | |
 | DeepSeek-V3 | 64K | 8K | 开源 |
 
-```java
-// 配置模型时指定上下文相关参数
+```yaml
+# 配置模型时指定上下文相关参数（2.0.0 扁平规范键；嵌套 options.* 已废弃勿用）
 spring:
   ai:
     openai:
       chat:
-        options:
-          model: gpt-4o
-          max-tokens: 4096        # 输出最大 Token
-          temperature: 0.7
+        model: gpt-4o
+        max-tokens: 4096        # 输出最大 Token
+        temperature: 0.7
 ```
 
 ### 2.3 上下文窗口的影响
