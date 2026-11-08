@@ -315,7 +315,7 @@ spring:
       client:
         streamable-http:
           connections:
-            tools-internal:                 # 连接名（自己起，也用于工具名命名空间，见 §5.4）
+            tools-internal:                 # 连接名（自己起，作用 = 配置标识，见 §5.4）
               url: https://tools.internal/mcp
 ```
 
@@ -340,7 +340,7 @@ spring:
       client:
         streamable-http:
           connections:
-            everything:                         # 连接名（自己起，也用于工具名命名空间，见 §5.4）
+            everything:                         # 连接名（自己起，作用 = 配置标识，见 §5.4）
               url: http://localhost:3003/mcp    # 官方测试 Server 地址；换成任何 MCP Server 地址，其余一行不用动
 ```
 
@@ -742,6 +742,72 @@ public class McpResourceConsumer {
 | **[Elicitation](https://modelcontextprotocol.io/specification/2025-06-18/client/elicitation)** | Server → Client | Server 向用户请求补充输入（表单式交互） | 界定"Server 只能问、不能拿"——禁止借表单诱导用户交出凭据 |
 
 这三个能力默认不在 Spring AI 的自动装配里启用，需要按版本在 Client 配置中显式开启——没有配置就等于没承诺，Server 的相关请求会被拒绝，这是安全的默认值。编程式开启的挂点见 §3.5 的 `SyncSpec` 方法面（`sampling(...)` / `roots(...)` / `elicitation(...)`）。
+
+#### 写法二选一：编程式 `SyncSpec` vs 声明式客户端注解（官方两条路）
+
+同一个"反向能力处理器"，Spring AI 2.0.0 给两种挂法，二选一即可：
+
+| 维度 | 编程式（§3.5 `SyncSpec`） | 声明式客户端注解（本节新讲，`spring-ai-mcp-annotations`） |
+|------|--------------------------|---------------------------------------------|
+| 形态 | builder 链上挂 `Function`：`.sampling(fn)` / `.elicitation(fn)` / `.loggingConsumer(fn)` | `@Component` 类的注解方法：`@McpSampling` / `@McpElicitation` / `@McpProgress` / `@McpLogging` |
+| 适用 | 一个连接、lambda 一步到位 | 多连接按名路由、处理器有独立业务依赖（注入 Service） |
+| 生效方式 | `McpClient.sync(transport)` 手工链（绕开 starter 时） | Boot 自动扫描（`annotation-scanner.enabled` 默认 `true`），零注册代码 |
+
+声明式形态（官方文档原样形态，注解在 `org.springframework.ai.mcp.annotation` 包，`spring-ai-mcp-annotations` jar javap 实证）——**`clients` 属性填的就是 §2.2 配置里的连接名**，自动扫描按名匹配路由（这也补全了 §5.4 修正声明里"连接名的真实作用"清单：配置标识 + customizer 回调 + 变更事件 + **注解处理器路由 key**）：
+
+```java
+// src/main/java/com/example/mcpclient/handlers/McpClientHandlers.java
+package com.example.mcpclient.handlers;
+
+import io.modelcontextprotocol.spec.McpSchema.CreateMessageRequest;
+import io.modelcontextprotocol.spec.McpSchema.CreateMessageResult;
+import io.modelcontextprotocol.spec.McpSchema.Role;
+import io.modelcontextprotocol.spec.McpSchema.LoggingMessageNotification;
+import io.modelcontextprotocol.spec.McpSchema.ProgressNotification;
+import org.springframework.ai.mcp.annotation.McpSampling;
+import org.springframework.ai.mcp.annotation.McpLogging;
+import org.springframework.ai.mcp.annotation.McpProgress;
+import org.springframework.stereotype.Component;
+
+@Component
+public class McpClientHandlers {
+
+    // Server 反向请求"替我跑一次 LLM 补全"——@McpSampling 放行才收得到（安全默认是拒绝）
+    @McpSampling(clients = "everything")           // 值 = §2.2 的连接名，按名路由到对应连接
+    public CreateMessageResult handleSampling(CreateMessageRequest request) {
+        // 生产实现：按 request.systemPrompt()/messages() 调自己的模型网关，白名单校验先行（§3.7 管控要点）
+        String reply = "simulated-llm-reply";
+        // CreateMessageResult 三必填 builder（Role、文本、模型提示）——MCP SDK 2.0 起必填
+        return CreateMessageResult.builder(Role.ASSISTANT, reply, "demo-model").build();
+    }
+
+    // Server 的日志通知——观测采集口
+    @McpLogging(clients = "everything")
+    public void handleLogging(LoggingMessageNotification notification) {
+        System.out.println("[mcp-log] " + notification.level() + " - " + notification.data());
+    }
+
+    // 长任务的进度通知——前端进度条的数据源
+    @McpProgress(clients = "everything")
+    public void handleProgress(ProgressNotification notification) {
+        System.out.println("[mcp-progress] " + notification.progress() + "/" + notification.total());
+    }
+}
+```
+
+七族客户端注解全景（同一包，处理器方法签名支持"完整通知对象"或"拆参"两种，Boot 自动扫描注册、同步与 Mono 异步实现都认）：
+
+| 注解 | 处理什么 | 典型方法签名 |
+|------|---------|-------------|
+| `@McpSampling(clients)` | Server 反向请求 LLM 补全 | `CreateMessageResult f(CreateMessageRequest)` 或 `Mono<CreateMessageResult>` |
+| `@McpElicitation(clients)` | Server 向用户要表单输入 | `ElicitResult f(ElicitFormRequest)` |
+| `@McpProgress(clients)` | 长任务进度通知 | `void f(ProgressNotification)` |
+| `@McpLogging(clients)` | Server 日志通知 | `void f(LoggingMessageNotification)` 或 `(LoggingLevel, String, String)` |
+| `@McpToolListChanged(clients)` | 工具清单变更（§5.5 事件链的注解入口） | `void f(List<McpSchema.Tool>)` |
+| `@McpResourceListChanged(clients)` | 资源清单变更 | `void f(List<McpSchema.Resource>)` |
+| `@McpPromptListChanged(clients)` | 提示模板清单变更 | `void f(List<McpSchema.Prompt>)` |
+
+配套配置键只有一枚（configuration-metadata 实证）：`spring.ai.mcp.client.annotation-scanner.enabled`，默认 `true`——不想要注解扫描（比如只用编程式）才需要显式关掉。**与编程式二选一的判据**：处理器需要注入业务 Bean（模型网关/审计服务）就用声明式（`@Component` 天然享受依赖注入）；一次性 lambda、或绕开 starter 手工建 Client（§3.5）就用 `SyncSpec`。roots 没有注解形态——它声明的是"我暴露哪些目录"而非事件处理器，仍走 `SyncSpec.roots(...)` 或配置键。
 
 #### 合上书自查
 

@@ -90,6 +90,33 @@ sequenceDiagram
 
 读图引导：上半段是工具发现（`listTools()` 返回 `ListToolsResult`，工具多时靠 `nextCursor` 翻页），下半段是工具调用（`callTool(CallToolRequest)`）；中间的 `SyncMcpToolCallbackProvider` 把多个 `McpSyncClient` 聚合成模型可用的工具清单，所以注入处应是 `List<McpSyncClient>`，而不是凭空构造的 `Map<String, McpClient>`。
 
+### 2.4 `McpToolUtils`：工具回调适配工具箱（javap 实证全方法面）
+
+`org.springframework.ai.mcp.McpToolUtils`（`final` 工具类，`spring-ai-mcp-2.0.0.jar`）是"Spring AI 工具体系 ↔ MCP 协议规格"两套类型之间的官方转换缝——手工拼规格、动态挂工具、从 `ToolContext` 摸协议交换对象三个场景都落在它身上。全方法面：
+
+| 方法 | 签名（javap 实证） | 场景 |
+|------|-------------------|------|
+| 回调→同步规格 | `toSyncToolSpecification(ToolCallback)` / `(ToolCallback, MimeType)` / `toSyncToolSpecifications(ToolCallback...)` / `toSyncToolSpecification(List<ToolCallback>)` → `List<McpServerFeatures$SyncToolSpecification>` | 编程式 MCP Server（§2.5 动态挂工具）把 `ToolCallback` 转成可直接注册的规格 |
+| 回调→异步规格 | `toAsyncToolSpecification(...)` 同型四重载 → `AsyncToolSpecification`；`toStatelessAsyncToolSpecification(ToolCallback, MimeType)` 等无状态变体 | ASYNC/STATELESS 服务端同上 |
+| 回调→ToolDefinition | `createToolDefinition(String, McpSchema$Tool)` | 反向：从协议层 `Tool` 造框架侧定义 |
+| 摸协议交换对象 | `getMcpExchange(ToolContext)` → `Optional<McpSyncServerExchange>`；常量 `TOOL_CONTEXT_MCP_EXCHANGE_KEY` | `@Tool` 方法体里经 `ToolContext` 拿到 `McpSyncServerExchange`（sessionId/getClientInfo，11 篇 §3.3 的会话上下文表） |
+| 客户端→回调 | `getToolCallbacksFromSyncClients(McpSyncClient...)` / `(List<McpSyncClient>)` → `List<ToolCallback>` | 不建 Provider、直接拿回调数组的轻量形态 |
+| 命名 | `prefixedToolName(String, String)` / `(String, String, String)` / `format(String)` | 自定义前缀生成器（`McpToolNamePrefixGenerator` 实现）的工具方法 |
+
+官方文档（MCP Utilities 页）给出的两个高频形态：多 Server 过滤聚合（按 `serverInfo().name()` 选子集再建 Provider）与静态 `SyncMcpToolCallbackProvider.syncToolCallbacks(clients)`（§2.3 已列）。`@Tool` 方法体里摸会话上下文的最小样例：
+
+```java
+// @Tool 方法内：从 ToolContext 取 MCP 协议交换对象（McpToolUtils 实证形态）
+@Tool(description = "查询订单，按调用方租户过滤")
+public Order query(@ToolParam(description = "订单号") String orderId, ToolContext ctx) {
+    McpSyncServerExchange exchange = McpToolUtils.getMcpExchange(ctx).orElse(null);
+    String tenant = exchange != null
+            ? exchange.getClientInfo().name()   // 握手上报的 clientInfo 当租户线索（生产应换正式租户头）
+            : "unknown";
+    return orderService.query(orderId, tenant);
+}
+```
+
 ## 3. 服务端：@Tool 暴露为 MCP 工具
 
 > **审计教训**：`@Component + @Tool` **不会**自动注册到内建 MCP Server——必须显式声明 `ToolCallbackProvider` Bean。
