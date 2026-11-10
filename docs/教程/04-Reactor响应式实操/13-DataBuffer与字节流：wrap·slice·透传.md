@@ -151,7 +151,7 @@ public class Test13 {
             for (String frame : new String[]{"data: 你好\n\n", "data: ，世界\n\n", "data: [DONE]\n\n"}) {
                 ex.getResponseBody().write(frame.getBytes(StandardCharsets.UTF_8));
                 ex.getResponseBody().flush();
-                Thread.sleep(100);
+                try { Thread.sleep(100); } catch (InterruptedException ignored) { }   // HttpHandler 只声明 throws IOException——sleep 的受检异常必须就地接住
             }
             ex.close();
         });
@@ -372,7 +372,142 @@ public class Test13 {
 
 
 
-**适用 / 不适用**（本实验场边界）：**适用**：wrap/slice 的零拷贝窥探、join 拼帧、透传延迟对比、AWT 同名类陷阱。**不适用**：SSE 事件协议与前端消费（→ 10 夹 04 篇）；转发链路选型（→ 12 篇）。
+## 6. 企业级应用场景（test08 - test10 增补）
+
+> **读法导览**：字节世界在企业里的三大岗位——**计量窥探装饰器**（透传链上"看"每一帧记账，原帧照常给下游——项目 05 计量装饰器的 JUnit 微缩）、**真·网络流上的 join 拼帧**（跨 chunk 帧解析的整包前置）、**`split` 劈包分发**（§1.1 继任者的企业用法：把"协议头 + 正文"一包劈两半各走各路）。三个场景 demo 追加在 §2 的 `Test13` 类里（`test08`-`test10`，复用 §2 伪上游与 `factory()`，无需新增 import），IDE 绿三角或 `mvn test -Dtest=Test13` 跑，控制台对预期输出。
+
+### 6.1 场景速查总表（按行业）
+
+| 行业 | 现场 | 卡点 | 落点（本篇已讲） |
+|------|------|------|-----------------|
+| 网关计量 | 透传链上统计字节数、嗅探 usage 帧 | 窥探不能消费下游的字节 | `toString(Charset)` 窥探（本节 test08） |
+| 帧解析 | usage 帧跨 chunk 被劈开 | 碎片没法整体解析 | `DataBufferUtils.join`（本节 test09） |
+| 协议栈 | 协议头与正文分开处理 | 一包两用要"劈"不是"切" | `split(int)`（本节 test10） |
+| 网关分支 | 手工造 429/400 响应体 | 响应体的字节从哪来 | `wrap`（test07） |
+| 直通网关 | 首帧即转发不攒整包 | 攒包引入首帧延迟 | 透传延迟对比（test06） |
+| 装饰器操守 | read 一口吃掉下游要的帧 | read 是消费不是窥探 | 实验 23/24（§1 表） |
+| 版本迁移 | 旧博客的 duplicate/retain 编译不过 | Spring 7 接口已删 | 重锤（§1） |
+| 内存治理 | 压测三小时堆外内存涨 | 池化 buffer 只借不还 | 坑一（release 三道护栏） |
+| 悬空指针 | slice 在原包释放后读到脏字节 | 浅拷贝是幻觉 | 坑二（retainedSlice/合租比喻） |
+| 解析还原 | "读过的字节没了"？ | 书签走了字节还在 | 坑三（显式下标可救） |
+| 依赖排查 | import 了 awt 的同名类 | 同名类骗过一半检查 | test01 警示 |
+| 账本审计 | release 返回 false 就慌 | 有没有账本是分界 | §1.2（三类 buffer 账本） |
+
+### 6.2 场景一：计量窥探装饰器——看每一帧、记账、原帧照常给下游
+
+**业务现场**：网关的计量装饰器：透传链上对每个 chunk **窥探**内容（嗅探是不是 usage 帧——是就记账），统计字节账，然后**原帧一个字节不少地交给下游**。项目 05 的 UsageMeter 三操守（窥探不动指针/计量不断流）的 JUnit 微缩版。
+
+**痛点**：在链上顺手 `read()` 一口当"看"——下游拿到的帧缺一口（实验 23 的实伤形态）；计量逻辑一旦消费，整条透传链数据残缺。
+
+**落点**：`toString(Charset)` 窥探（不动指针）+ `readableByteCount()` 记账 + `doOnNext` 旁路装饰——三个方法各司其职（§1 表）。
+
+```java
+// src/test/java/test/test25/test/Test13.java —— 追加方法（接在 test07 之后）
+/**
+ * 计量窥探装饰器：toString 窥探嗅帧 + 字节记账，原帧照常给下游
+ * 看点：doOnNext 里只"看"不"吃"；下游照常收到全部帧、可读量纹丝不动
+ */
+@Test
+void test08() {
+    int[] totalBytes = {0};                              // 计量账本
+    Flux<DataBuffer> upstreamFlux = Flux.<DataBuffer>just(          // 显式类型见证：wrap 产物是 DefaultDataBuffer
+                    factory().wrap("data: {\"token\":\"你\"}\n\n".getBytes(StandardCharsets.UTF_8)),
+                    factory().wrap("data: {\"usage\":{\"total\":7}}\n\n".getBytes(StandardCharsets.UTF_8)))
+            .doOnNext(buf -> {
+                String peeked = buf.toString(StandardCharsets.UTF_8);   // 窥探：不动指针（实验 24 正解）
+                totalBytes[0] += buf.readableByteCount();               // 记账：只读可读量
+                System.out.println("[计量] " + buf.readableByteCount() + "B" + (peeked.contains("usage") ? "（usage 帧→记账）" : "（正文帧→透传）"));
+            });
+
+    String downstreamGot = upstreamFlux.map(b -> b.toString(StandardCharsets.UTF_8).strip())
+            .collectList().block();
+    System.out.println("下游照常收到 = " + downstreamGot);
+    System.out.println("累计记账 = " + totalBytes[0] + "B（窥探后原帧可读量纹丝不动——计量不断流）");
+}
+```
+
+**✅ 立即验证**：跑 `test08`。预期控制台输出（逐字）：
+
+```
+[计量] 23B（正文帧→透传）
+[计量] 29B（usage 帧→记账）
+下游照常收到 = [data: {"token":"你"}, data: {"usage":{"total":7}}]
+累计记账 = 52B（窥探后原帧可读量纹丝不动——计量不断流）
+```
+
+失败排查：下游收到空帧或残帧 → 窥探写成了 `read()`（实验 23：一口吃掉可读区——窥探正解是 `toString`/`slice`）；计量行不打 → `doOnNext` 挂在了消费之后（下游先消费完，装饰器轮不到跑）。
+
+### 6.3 场景二：真·网络流上的 join 拼帧——跨 chunk 帧解析的整包前置
+
+**业务现场**：usage 帧从真网络流来：`bodyToFlux(DataBuffer)` 的 chunk 边界由网络切分决定——一个 JSON 帧可能被劈在两个 chunk 里。计量装饰器要解析 usage 帧，前置动作是**把整条流拼成一包**再解析。
+
+**痛点**：test05 的 join 演示用的是手工造的两段 buffer；生产里碎片从网络来——数量、边界都不定，变参版 `join` 用不上。
+
+**落点**：`DataBufferUtils.join(Publisher<DataBuffer>)`（§3 工具类表：流式拼整包——Publisher 版吃整条流）。
+
+```java
+// src/test/java/test/test25/test/Test13.java —— 追加方法
+/**
+ * 网络流拼帧：伪上游 chunked 流 → join(Publisher) 攒整包 → 一包拿到全部帧
+ * 看点：三帧合计 45B（14+17+14）——chunk 怎么切不影响，join 后是完整字节账
+ */
+@Test
+void test09() {
+    Mono<DataBuffer> whole = DataBufferUtils.join(       // Publisher 版：吃整条流
+            WebClient.create().get()
+                    .uri("http://localhost:" + port + "/chunked")
+                    .retrieve()
+                    .bodyToFlux(DataBuffer.class));
+    DataBuffer joined = whole.block();
+    System.out.println("攒包后可读 = " + joined.readableByteCount() + "B");
+    System.out.println("整包内容 = " + joined.toString(StandardCharsets.UTF_8).strip().replace("\n", "\\n"));
+}
+```
+
+**✅ 立即验证**：跑 `test09`。预期控制台输出（逐字；45B = 14B+"data: ，世界"17B+"data: [DONE]"14B——UTF-8 中文 3 字节/字的账）：
+
+```
+攒包后可读 = 45B
+整包内容 = data: 你好\n\ndata: ，世界\n\ndata: [DONE]
+```
+
+失败排查：攒包后可读数每次不同 → 那是逐 chunk 直读（没 join——chunk 边界由网络切分决定，test06 的对照）；整包内容空 → 伪上游没起（`@BeforeAll` 忘了）或 join 挂在 `block()` 之后（join 返回 Mono，要先接住再 block）。
+
+### 6.4 场景三：`split` 劈包分发——协议头与正文各走各路
+
+**业务现场**：协议栈收到 `data: {"usage":7}` 一整帧，路由层要**把 "data:" 前缀与 JSON 正文劈开**分别处理（前缀走协议层、正文走计量层）——不是"复制两份"，是一包劈两半、原包只剩后半。
+
+**痛点**：`slice(0, 5)` 是"看"不是"劈"（与原包共享、原包指针不动——前缀字节在原包里还在）；旧版本的 `duplicate` 又已删（§1 重锤）。
+
+**落点**：`split(int)`（§1.1 继任者，javap 实证 spring-core 7.0.8：`public abstract DataBuffer split(int)`——在 index 处劈成两半，原包只留后半）。
+
+```java
+// src/test/java/test/test25/test/Test13.java —— 追加方法
+/**
+ * split 劈包：在 "data:" 末尾劈开——前半交协议层，原包只剩正文
+ * 看点：split 返回前半新包；原包可读量变成"后半"——一包变两包（共享内存、不可重叠）
+ */
+@Test
+void test10() {
+    DataBuffer frame = factory().wrap("data: {\"usage\":7}\n\n".getBytes(StandardCharsets.UTF_8));
+    int headLen = "data:".length();                      // 劈点：协议头 5 字节
+
+    DataBuffer head = frame.split(headLen);              // 劈：返回前半（新包），原包只留后半
+    System.out.println("前半包 = \"" + head.toString(StandardCharsets.UTF_8) + "\"");
+    System.out.println("后半包（原包只剩后半）= \"" + frame.toString(StandardCharsets.UTF_8).strip() + "\"");
+}
+```
+
+**✅ 立即验证**：跑 `test10`。预期控制台输出（逐字）：
+
+```
+前半包 = "data:"
+后半包（原包只剩后半）= "{"usage":7}"
+```
+
+失败排查：原包可读量没变（还是整帧） → 写成了 `slice`（slice 只看不劈——§1.1 表：split 共享但**不可重叠**、原包按新边界截齐）；编译不过 `split` → 版本低于 6.0（继任者 since 6.0——旧版本用 `slice`/`retainedSlice`，但记得它们已弃用）。
+
+**一问自查**：计量要"看"、帧解析要"拼"、路由要"劈"——三个动作各配哪个方法？与 `read` 的分界一句话是什么？（判据：看 = `toString(int,int,Charset)`/slice（不动指针）；拼 = `DataBufferUtils.join(Publisher)`；劈 = `split(int)`（原包截齐只剩后半）；分界 = read 是消费（读位右移），只属于最终消费者——透传链上只有"看、拼、劈、转发"四种合法动作。）
 
 ### 合上书自测
 

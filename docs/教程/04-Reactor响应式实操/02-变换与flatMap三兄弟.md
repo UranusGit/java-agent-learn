@@ -554,7 +554,153 @@ flowchart LR
 
 
 
-**适用 / 不适用**（本实验场边界）：**适用**：map/flatMap/concatMap 选型、flatMap 并发度（阶梯加载实验）、block 罚站体感。**不适用**：错误恢复（→ 06 篇）；多源汇合的排序语义（→ 03/04 篇）。
+## 11. 企业级应用场景（test10 - test12 增补）
+
+> **读法导览**：flatMap 三兄弟在企业里的三大岗位——**多路数据并发组装页面**（要快又要槽位序）、**用 1→0 展开做异步过滤器**（能不能留下由一次异步判断决定）、**可选增强字段**（查得到就带上、查不到安静跳过）。三个场景 demo 追加在 §2 的 `Test02` 类里（`test10`-`test12`；`test10` 复用 §10 已增补的 `Schedulers` import），IDE 绿三角或 `mvn test -Dtest=Test02` 跑，控制台对预期输出。
+
+### 11.1 场景速查总表（按行业）
+
+| 行业 | 现场 | 卡点 | 落点（本篇已讲） |
+|------|------|------|-----------------|
+| 电商 | 详情页三路数据组装 | 并发要快、分区还要按槽位序 | `flatMapSequential`（本节 test10） |
+| 风控 | 下单名单异步过滤黑名单 | "能不能过"要先问一次风控服务 | `flatMap` 1→0 展开（本节 test11） |
+| 会员 | 用户卡片挂积分增强 | 积分服务可能查无此人 | `mapNotNull`（本节 test12） |
+| 检索 | 多源召回结果融合 | 顺序无意义、求最快 | `flatMap`（§4 选型口诀） |
+| 审计 | 逐条日志按事件序落库 | 后一条依赖前一条落库完成 | `concatMap`（§4） |
+| AI 平台 | 多模型对比按 prompt 序呈现 | 并发跑但按源序出队 | `flatMapSequential`（§4） |
+| 物流 | 订单展开成 N 个包裹任务 | 1 变 N 展开 | `flatMap`/`flatMapMany`（test03） |
+| 支付 | 批量提现并发打爆渠道 | 并发度没有显式上限 | `flatMap(fn, n)`（§10 坑二） |
+| 数据迁移 | 阻塞 DAO 批量搬数 | flatMap 不换线程是假并发 | `subscribeOn`（§10 坑三） |
+| 消息 | 同内容消息重复投递 | 输出流有重复元素 | `distinct()`（test02） |
+| 采样 | 只取流的前 N 条试跑 | 全量跑太贵 | `take(n)`（test02） |
+| 网关 | 响应字段映射可能映射出 null | map 收 null 直接炸链 | `mapNotNull`（实验一） |
+
+### 11.2 场景一：商品详情页组装——并发要快，分区还要按槽位序
+
+**业务现场**：详情页由三个分区组成——推荐位、库存、评价。三路数据并发拉（各耗时不同），但前端渲染要求分区按**槽位序**出现（推荐位永远第一块），不能"谁先回来谁在前"。
+
+**痛点**：`flatMap` 并发最快但输出按完成序（§3 实验四）——库存先回来页面就"库存开头"；`concatMap` 保序但串行（耗时 = 各段之和）——慢库存拖死整页。
+
+**落点**：`flatMapSequential`——并发执行 + 按源序重放出队（§4 的选型口诀"又要快又要顺序"），收口 `collectList`。
+
+```java
+// src/test/java/test/test25/test/Test02.java —— 追加方法（接在 test09 之后）
+/**
+ * 详情页组装：三路并发拉取 + 槽位序呈现——flatMapSequential 的企业形态
+ * 看点：总耗时 ≈ 最慢者（300ms）；输出序按槽位（推荐/库存/评价），不是完成序
+ */
+@Test
+void test10() {
+    long t = System.currentTimeMillis();
+    List<String> sections = Flux.just(
+                    fetch("推荐位", 50),                 // 推荐：50ms
+                    fetch("库存", 300),                  // 库存：300ms（最慢）
+                    fetch("评价", 150))                  // 评价：150ms
+            .flatMapSequential(Mono::from)               // 并发执行；输出按源序（槽位序）重放出队
+            .collectList()
+            .block();
+    System.out.println("页面分区序 = " + sections + "，总耗时=" + (System.currentTimeMillis() - t) + "ms（≈300 最慢者）");
+}
+
+/** 模拟一次下游数据拉取：阻塞体跑在 boundedElastic（真并发的开关，§10 坑三） */
+private Mono<String> fetch(String name, long millis) {
+    return Mono.fromCallable(() -> {
+                Thread.sleep(millis);
+                return name + "数据就绪";
+            })
+            .subscribeOn(Schedulers.boundedElastic());
+}
+```
+
+**✅ 立即验证**：跑 `test10`。预期控制台输出（毫秒数以实测为准，判据是顺序 = 槽位序、耗时 ≈300 而非 500）：
+
+```
+页面分区序 = [推荐位数据就绪, 库存数据就绪, 评价数据就绪]，总耗时=378ms（≈300 最慢者）
+```
+
+失败排查：顺序变成"推荐/评价/库存" → 写成了 `flatMap`（完成序；评价 150ms 比库存 300ms 先完成）；耗时 ≈500ms → 写成了 `concatMap`（串行是加法 50+300+150）。
+
+### 11.3 场景二：下单名单异步过滤——"能不能过"先问一次风控
+
+**业务现场**：一批下单请求要过风控：每个用户先异步查一次风控服务，命中黑名单的**不发消息直接剔除**。过滤条件不是同步谓词——"能不能留下"要等一次网络调用才有答案。
+
+**痛点**：`filter` 的谓词必须是同步的；先 `flatMap` 查风控再 `filter` 结果，两步并一步的正确姿势是：**在 flatMap 的展开函数里返回空 Mono**——命中的元素展开成 0 个值，天然消失（§5 实验六的"1→0"过滤器形态，判断换成异步版）。
+
+**落点**：`flatMap` + `Mono.fromCallable` 返回 null → 空 Mono（01 篇的 null 语义在这里变成过滤语义）。
+
+```java
+// src/test/java/test/test25/test/Test02.java —— 追加方法
+/**
+ * 异步过滤：风控命中黑名单的用户展开成空 Mono——元素从输出里消失（1→0）
+ * 看点：5 个进，3 个出——过滤判断本身是一次异步服务调用
+ */
+@Test
+void test11() {
+    List<String> passed = Flux.just("u-1", "u-2(黑)", "u-3", "u-4(黑)", "u-5")
+            .flatMap(u -> riskCheck(u))                  // 每个用户异步问一次风控
+            .collectList()
+            .block();
+    System.out.println("放行名单 = " + passed);
+}
+
+/** 模拟风控服务：命中黑名单返回 null → fromCallable 变空 Mono → 该元素消失 */
+private Mono<String> riskCheck(String user) {
+    return Mono.fromCallable(() -> {
+        Thread.sleep(20);                                // 一次风控网络调用
+        return user.contains("黑") ? null : user;        // null = "此人被剔除"（合法的没有）
+    });
+}
+```
+
+**✅ 立即验证**：跑 `test11`。预期控制台输出（逐字）：
+
+```
+放行名单 = [u-1, u-3, u-5]
+```
+
+失败排查：名单里混进"(黑)"用户 → null 判断写反了（`contains("黑") ? user : null`）；测试 NPE → 你把 null 直接 return 在了 `map` 里（map 收 null 是炸链，§2 实验一——flatMap + fromCallable 的 null 语义才是"变空"）。
+
+### 11.4 场景三：用户卡片可选增强——查得到就带上，查不到安静跳过
+
+**业务现场**：用户卡片列表要挂"积分"增强字段，但不是所有用户都开通了积分体系——未开通的**不报错、不占位**，卡片列表里安静缺席，其余卡片带积分正常出。
+
+**痛点**：增强是"锦上添花"不是"必须成功"：查不到时既不能炸链（影响主列表）也不能出空占位（污染前端）。
+
+**落点**：`mapNotNull`（§1 规格表：签名与 map 全同，唯一差异是返回 null → 转成空信号）——可选增强的最小工具。
+
+```java
+// src/test/java/test/test25/test/Test02.java —— 追加方法
+/**
+ * 可选增强：积分服务查不到的安静缺席——mapNotNull 的企业形态
+ * 看点：u-2 没有积分体系 → 卡片缺席且无报错；u-1/u-3 正常带积分
+ */
+@Test
+void test12() {
+    List<String> cards = Flux.just("u-1", "u-2", "u-3")
+            .mapNotNull(u -> {
+                Integer points = pointsService(u);       // 可能返回 null（未开通积分体系）
+                return points == null ? null : u + "(积分" + points + ")";
+            })
+            .collectList()
+            .block();
+    System.out.println("增强卡片 = " + cards + "（u-2 没积分体系，安静缺席）");
+}
+
+/** 模拟积分服务：u-2 未开通 → null（其余返回固定积分便于对账） */
+private Integer pointsService(String user) {
+    return user.equals("u-2") ? null : (user.equals("u-1") ? 120 : 320);
+}
+```
+
+**✅ 立即验证**：跑 `test12`。预期控制台输出（逐字）：
+
+```
+增强卡片 = [u-1(积分120), u-3(积分320)]（u-2 没积分体系，安静缺席）
+```
+
+失败排查：列表里出现 `u-2(积分null)` → 你在 lambda 里做了字符串拼接（null 已经被拼成"null"字面量——判断要发生在拼字符串**之前**）；测试 NPE → 写成了 `map`（§2 实验一：map 收 null 炸链，可选语义必须 `mapNotNull`）。
+
+**一问自查**：详情页要"快"、审计流要"序"、卡片增强要"可选"——三个诉求各配三兄弟里的谁？（判据：快 + 槽位序 = `flatMapSequential`；严格事件序 = `concatMap`（串行是序的代价）；可选 = `mapNotNull`（1→0 的静默缺席）。）
 
 ### 合上书自测
 

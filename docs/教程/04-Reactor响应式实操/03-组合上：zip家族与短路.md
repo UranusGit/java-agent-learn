@@ -521,7 +521,157 @@ zip 完成——短流走光，配对结束
 
 
 
-**适用 / 不适用**（本实验场边界）：**适用**：多源按位配对（zip 家族）、任一完成即短路（firstWithSignal）、聚合前的组合选型。**不适用**：需要「全 A 后全 B」顺序保证（那是 concat，→ 04 篇）；背压策略深水（→ 03 夹 02 篇）。
+## 11. 企业级应用场景（test11 - test13 增补）
+
+> **读法导览**：zip 家族在企业里的三大岗位——**多路前置检查并发判门**（组合函数版免拆 Tuple）、**可选数据源的空短路事故与修复**（varargs 版 + `defaultIfEmpty` 进 zip 前）、**前值驱动的租户配额门**（`zipWhen` 双留）。三个场景 demo 追加在 §2 的 `Test03` 类里（`test11`-`test13`，无需新增 import——`Mono`/`Flux`/`Duration` 类头已有），IDE 绿三角或 `mvn test -Dtest=Test03` 跑，控制台对预期输出。
+
+### 11.1 场景速查总表（按行业）
+
+| 行业 | 现场 | 卡点 | 落点（本篇已讲） |
+|------|------|------|-----------------|
+| 运维发布 | 发布前 DB 迁移 + 缓存预热双检查 | 串行检查浪费一半时间 | `zip` 组合函数版（本节 test11） |
+| 报表 | 可选渠道今天没数据，整页报表消失 | 空源裸进 zip 整体静默变空 | varargs 版 + `defaultIfEmpty`（本节 test12） |
+| SaaS | 租户配额门要先查租户再查配额 | 前值驱动且两个值都要 | `zipWhen`（本节 test13） |
+| 网关 | 聚合页三下游并发取数 | 任一下游合法为空 → 整页丢 | 进 zip 前 `defaultIfEmpty`（§3） |
+| 金融 | 多供应商报价对齐成一单 | 以最慢者为准的耗时账 | `zip` 等最慢者（实验八） |
+| AI 平台 | 多路召回合成上下文窗口 | 每路各出一个值才能合成 | `zip` 对齐语义（§1） |
+| 缓存 | "缓存 miss 就回源"不生效 | zipWhen 前值空后路不触发 | `switchIfEmpty`（§6） |
+| 健康巡检 | 双下游并发探测聚合判定 | 一路失败拖垮整次巡检 | 单路 `onErrorResume`（坑③衔接段） |
+| 考勤 | 多天签到位按位与判定 | 任一天空 → 判定整体空 | 06 夹同款 `zip` + `defaultIfEmpty`（§3） |
+| 支付 | 三表（账户/订单/风控）齐才放行 | 一表查无此人静默丢全部 | 空即异常 `switchIfEmpty(Mono.error)`（§3） |
+| 灰度 | 多实例状态齐备才切流 | "齐"的对齐语义 | `zip` 等齐配对（§7 表） |
+| 审计 | 多源事件按位置配对成审计行 | 源数固定时 varargs 丢类型 | Tuple 版优先（§1 表） |
+
+### 11.2 场景一：发布前置检查——两路并发，组合函数直接出判定
+
+**业务现场**：发布流水线的最后闸门：DB 迁移完成 + 缓存预热完成，**两路都就绪才放行**。两路检查是独立慢操作（100ms/200ms），串行检查白花 100ms。
+
+**痛点**：先 `block()` 两个检查再 if 判断——串行；`zip` 的 Tuple 版拿完还要手动拆、手动与——样板多。
+
+**落点**：`zip(Mono, Mono, BiFunction)` 组合函数版（test02 已验形态）——两路并发（总耗时 ≈ 最慢者），判定函数直接产出最终结论，不经过 Tuple。
+
+```java
+// src/test/java/test/test25/test/Test03.java —— 追加方法（接在 test10 之后）
+/**
+ * 发布前置检查：DB 迁移 + 缓存预热两路并发，组合函数直接出"放行/阻止"判定
+ * 看点：耗时 ≈ 最慢者（200ms）；第二段"缓存未就绪"给 false 也能进判定
+ */
+@Test
+void test11() {
+    long t = System.currentTimeMillis();
+    String verdict = Mono.zip(
+            check(100),                                  // DB 迁移检查：100ms 后就绪
+            check(200),                                  // 缓存预热检查：200ms 后就绪
+            (db, cache) -> db && cache ? "放行发布" : "阻止发布")   // 组合函数：免拆 Tuple 直接判
+        .block();
+    System.out.println("结论 = " + verdict + "，耗时=" + (System.currentTimeMillis() - t) + "ms（≈200 最慢者）");
+
+    // 缓存侧未就绪：同样并发，判定函数给出阻止
+    String blocked = Mono.zip(
+            check(100),
+            Mono.just(false).delayElement(Duration.ofMillis(150)),   // 缓存侧回报未就绪
+            (db, cache) -> db && cache ? "放行发布" : "阻止发布")
+        .block();
+    System.out.println("缓存未就绪 → " + blocked);
+}
+
+/** 模拟一次前置检查：指定毫秒后回报"就绪" */
+private Mono<Boolean> check(long millis) {
+    return Mono.just(true).delayElement(Duration.ofMillis(millis));
+}
+```
+
+**✅ 立即验证**：跑 `test11`。预期控制台输出（毫秒数以实测为准，判据 ≈200 而非 300）：
+
+```
+结论 = 放行发布，耗时=212ms（≈200 最慢者）
+缓存未就绪 → 阻止发布
+```
+
+失败排查：耗时 ≈300ms → 两个检查串行了（写成了 `check(100).flatMap(v -> check(200)...)`——串行等是 flatMap 的形态，并发等是 zip 的形态）；第二段没判"阻止" → false 被你写成了 `Mono.empty()`（空进 zip 是整体空，不是 false——空与 false 是两种信号）。
+
+### 11.3 场景二：日报表的可选渠道——空短路把整页吃了，兜底要加在源上
+
+**业务现场**：日报表由三路数据拼成：国内、合作方必有值；**海外渠道是可选源**——今天没海外数据时它返回空 Mono。某天报表整页消失，无报错、无告警。
+
+**痛点**：可选源的"合法的空"裸进 zip → 三元组永远凑不齐 → **整体静默变空**（§3 实验七）。修复的关键位置：`defaultIfEmpty` 加在**进 zip 之前的源上**——加在 zip 结果上救不了已经空掉的整体。
+
+**落点**：varargs 版 `zip(Function, Mono...)`（§1 表）拼日报 + 可选源前置 `defaultIfEmpty`。
+
+```java
+// src/test/java/test/test25/test/Test03.java —— 追加方法
+/**
+ * 可选渠道空短路：海外源没数据 → 整页静默变空；修复 = 进 zip 前 defaultIfEmpty
+ * 看点：无兜底 block 得 null（整页丢失）；兜底后三路齐全
+ */
+@Test
+void test12() {
+    Mono<String> domestic = Mono.just("国内=1200");          // 国内：必有值
+    Mono<String> partner  = Mono.just("合作方=300");          // 合作方：必有值
+    Mono<String> oversea  = Mono.empty();                    // 海外：可选源——今天没有数据（合法的空）
+
+    // 事故形态：可选源裸进 zip → 三元组凑不齐 → 整体静默变空
+    String broken = Mono.zip(parts -> "日报: " + String.join(" | ", parts[0] + "", parts[1] + "", parts[2] + ""),
+            domestic, partner, oversea).block();
+    System.out.println("无兜底 → " + broken + "——整页静默丢失");
+
+    // 修复形态：兜底值加在"进 zip 之前"的源上——空源变成有值源，配对照常成立
+    String safe = Mono.zip(parts -> "日报: " + String.join(" | ", parts[0] + "", parts[1] + "", parts[2] + ""),
+            domestic, partner, oversea.defaultIfEmpty("海外=0（今日无数据）")).block();
+    System.out.println("兜底后 → " + safe);
+}
+```
+
+**✅ 立即验证**：跑 `test12`。预期控制台输出（逐字）：
+
+```
+无兜底 → null——整页静默丢失
+兜底后 → 日报: 国内=1200 | 合作方=300 | 海外=0（今日无数据）
+```
+
+失败排查：无兜底版没得 null 而是拼出了日报 → 你的 `oversea` 不是空 Mono（改成 `Mono.empty()` 再跑）；兜底版仍是 null → `defaultIfEmpty` 加在了 zip **结果**上（§3 的位置纪律：救整体没用，兜底要落在源上）；`parts[i]` 直接 `String.join` 编译不过 → varargs 版的 `Object[]` 代价（§2 排查同款），要 `parts[i] + ""`。
+
+### 11.4 场景三：租户配额门——先查租户再查配额，两个值都要
+
+**业务现场**：SaaS 网关的配额门：请求进来先解析租户 ID，**拿着租户 ID 查该租户的配额**——之后定级（高等级直通 / 普通排队限速）同时需要"租户是谁"与"配额多少"两个值。
+
+**痛点**：`flatMap` 链查完配额只剩配额值，租户 ID 得另传变量；`zip` 又不是前值驱动（配额查询依赖租户值，没法两个独立源先组好）。
+
+**落点**：`zipWhen`——前值驱动、**前后两个值都留**（返回 `Tuple2`，§5 三兄弟分工里"看到前值才能造下一个流，但两个结果都留"的那一个）。
+
+```java
+// src/test/java/test/test25/test/Test03.java —— 追加方法
+/**
+ * 租户配额门：zipWhen 前值驱动查配额——前值（租户）与后值（配额）双留，定级两样都要
+ * 看点：both.getT1() = 租户、getT2() = 配额——Tuple2 双留是 zipWhen 的形态特征
+ */
+@Test
+void test13() {
+    var both = Mono.just("tenant-a")
+            .zipWhen(tid -> quotaOf(tid))                // 前值驱动：看到租户才发起配额查询
+            .block();
+    System.out.println("租户 = " + both.getT1() + "，配额 = " + both.getT2());
+
+    boolean high = Integer.parseInt(both.getT2()) >= 500;
+    System.out.println("定级 = " + (high ? "高等级（直通）" : "普通（排队限速）") + "（前值+后值齐了才能定级——zipWhen 双留的形态）");
+}
+
+/** 模拟配额服务：拿着租户 ID 查配额（一次网络调用） */
+private Mono<String> quotaOf(String tenantId) {
+    return Mono.just("600").delayElement(Duration.ofMillis(50));
+}
+```
+
+**✅ 立即验证**：跑 `test13`。预期控制台输出（逐字）：
+
+```
+租户 = tenant-a，配额 = 600
+定级 = 高等级（直通）（前值+后值齐了才能定级——zipWhen 双留的形态）
+```
+
+失败排查：编译报错拿不到 `getT2` → 你写成了 `flatMap`（只留新流，没有 Tuple——要"两个都留"是 zipWhen 的存在理由）；配额查询没执行且结果为 null → 租户 Mono 是空的（§6 实验九：zipWhen 前值空后路永不触发——配额门的前置是"租户必须解析成功"，用 `switchIfEmpty(Mono.error)` 守门）。
+
+**一问自查**：发布检查要"并发出判定"、日报要"可选渠道兜底"、配额门要"前值驱动双留"——三个诉求各配 zip 家族的哪个形态？（判据：并发 + 直接合成 = 组合函数版 `zip(a, b, fn)`；可选源 = 进 zip 前 `defaultIfEmpty`；前值驱动两值都留 = `zipWhen`——三者都是"等齐配对"语义的不同投影。）
 
 ### 合上书自测
 

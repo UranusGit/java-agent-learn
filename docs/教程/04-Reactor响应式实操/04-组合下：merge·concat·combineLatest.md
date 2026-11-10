@@ -489,7 +489,147 @@ B 有值        -> [[1x], [2x]]，耗时 309ms
 
 
 
-**适用 / 不适用**（本实验场边界）：**适用**：merge 混流/concat 排队/combineLatest 最新值三语义的实证与选型（缓存刷新对、配置热更新场景）。**不适用**：配对式汇合（zip，→ 03 篇）；聚合收口统计（→ 05 篇）。
+## 10. 企业级应用场景（test11 - test13 增补）
+
+> **读法导览**：合流家族在企业里的三大岗位——**SSE 会话的三段帧协议**（`startWith` 前置元信息帧 + `concatWith` 尾帧）、**三供应商行情分段呈现**（`mergeSequential`：并发跑、按供应商分组出场）、**对账分页全量拉取**（`concat`：页间有真依赖，串行是账不是浪费）。三个场景 demo 追加在 §2 的 `Test04` 类里（`test11`-`test13`，无需新增 import——`Flux`/`Mono`/`Duration`/`Queues` 类头已有，`justAt`/`ms` 小工具 §2 已有），IDE 绿三角或 `mvn test -Dtest=Test04` 跑，控制台对预期输出。
+
+### 10.1 场景速查总表（按行业）
+
+| 行业 | 现场 | 卡点 | 落点（本篇已讲） |
+|------|------|------|-----------------|
+| 直播/会话 | SSE 会话元信息帧必须先发 | 元信息要插在正文流头部 | `startWith`（本节 test11） |
+| 行情 | 三供应商并发拉取按供应商分段呈现 | 并发跑但分组序不能乱 | `mergeSequential`（本节 test12） |
+| 对账 | 全量对账分页拉取 | 第 N 页没回不能问 N+1 | `concat`（本节 test13） |
+| 事件平台 | 双机房事件汇成统一流 | 到货序可接受、流内序不能乱 | `merge`（坑①） |
+| 实时大盘 | 价格 × 汇率任一更新即重算 | 最新值联动不是全组合 | `combineLatest`（实验十一） |
+| 消息补发 | 补发历史消息再接实时 | 头部插入 | `startWith(Publisher)`（§6 表） |
+| 优先级 | 头流慢尾流饿死 | concat 的订阅串行代价 | 饿死反例（实验十） |
+| 灰度 | 多实例信号到齐才开始 | 凑齐再开 | `autoConnect`（09 篇同语义） |
+| 群发 | 结束帧要追加在尾部 | Flux 无 `endWith`（§6 警示） | `concatWith`（本节 test11） |
+| 主备 | 主源慢就切备源赛跑 | 比的是第一个值 | `firstWithValue`（§6） |
+| 审计 | 事件分组下发不混流 | 分组序 vs 并发 | `mergeSequential`（§4） |
+| 物流 | 各仓批次逐仓串行处理 | 严格先后依赖 | `concat`/`concatMap`（§3） |
+
+### 10.2 场景一：SSE 会话的三段帧协议——元信息先发、尾帧收尾
+
+**业务现场**：SSE 会话协议：先下发**元信息帧**（会话 ID——前端拿到才能开始渲染），然后是正文 token 逐帧，最后**结束帧**收尾。元信息与结束帧不属于"生成流"本身，却必须与正文在同一条流上按序出现。
+
+**痛点**：把元信息帧手写进正文流的第一帧、结束帧手写进最后一帧——生成逻辑与协议骨架搅在一起；以后想换元信息（如改会话 ID 来源）要动生成代码。
+
+**落点**：`startWith`（前置——把流插到头部先发）+ `concatWith`（尾部追加——Flux 上**没有** `endWith`，§6 实证警示：尾帧接常量要先包成 `Flux.just`）。
+
+```java
+// src/test/java/test/test25/test/Test04.java —— 追加方法（接在 test10 之后）
+/**
+ * SSE 三段帧协议：startWith 前置元信息帧 + 正文 token + concatWith 尾帧
+ * 看点：元信息帧第一个出、结束帧最后一个出——协议骨架与生成逻辑解耦
+ */
+@Test
+void test11() {
+    Flux<String> session = Flux.just("你", "好", "，", "世", "界")
+            .startWith("【会话 s-42 已建立】")            // 前置帧：插在头部先发
+            .concatWith(Flux.just("【会话结束】"));       // 尾帧：尾部追加（endWith 在 3.8.6 不存在——§6 警示）
+    session.doOnNext(frame -> System.out.println("下发帧 -> " + frame)).blockLast();
+}
+```
+
+**✅ 立即验证**：跑 `test11`。预期控制台输出（逐字）：
+
+```
+下发帧 -> 【会话 s-42 已建立】
+下发帧 -> 你
+下发帧 -> 好
+下发帧 -> ，
+下发帧 -> 世
+下发帧 -> 界
+下发帧 -> 【会话结束】
+```
+
+失败排查：结束帧出现在正文前 → `concatWith` 写成了 `startWith`（一个前置一个后置，方向相反）；尾帧编译不过 `endWith` → 用了不存在的方法（§6 实证警示——尾部追加只有 `concatWith`，常量先包成流）。
+
+### 10.3 场景二：三供应商行情聚合——并发拉取，按供应商分段出场
+
+**业务现场**：行情聚合服务同时拉三家供应商的报价，前端要求**按供应商分组呈现**（A 的全部报价 → B 的 → C 的），但三家必须**并发拉**——分组序不能牺牲并发。
+
+**痛点**：`concat` 保分组序但串行（各流之和）；`merge` 并发但完全到货序混流（B 的报价插进 A 中间）。
+
+**落点**：`mergeSequential`——并发订阅 + 按源序重放出队（§4：像 concat 的序、像 merge 的耗时；与 02 篇 `flatMapSequential` 对单元素子流做的事同构）。
+
+```java
+// src/test/java/test/test25/test/Test04.java —— 追加方法
+/**
+ * 三供应商行情：mergeSequential 并发拉取 + 按供应商分段出场
+ * 看点：输出全 A 后全 B 后全 C；总耗时 ≈300ms（C 即时就绪也要排队到自己的分段）
+ */
+@Test
+void test12() {
+    long t = System.currentTimeMillis();
+    Flux<String> vendorA = Flux.concat(justAt("A-报价1", 100), justAt("A-报价2", 100));   // @100, @200
+    Flux<String> vendorB = Flux.concat(justAt("B-报价1", 150), justAt("B-报价2", 150));   // @150, @300
+    Flux<String> vendorC = Flux.just("C-报价1", "C-报价2");                               // 即时就绪
+
+    Flux.mergeSequential(vendorA, vendorB, vendorC)
+            .doOnNext(v -> System.out.println(v + " @" + (System.currentTimeMillis() - t) + "ms"))
+            .blockLast();
+    System.out.println("（输出全 A 后全 B 后全 C，总耗时 ≈300ms——C 即时就绪也要排队到自己的分段出场）");
+}
+```
+
+**✅ 立即验证**：跑 `test12`。预期控制台输出（毫秒数以实测为准，判据是分段序 + 总耗时 ≈300 而非 450）：
+
+```
+A-报价1 @123ms
+A-报价2 @235ms
+B-报价1 @235ms
+B-报价2 @327ms
+C-报价1 @327ms
+C-报价2 @327ms
+（输出全 A 后全 B 后全 C，总耗时 ≈300ms——C 即时就绪也要排队到自己的分段出场）
+```
+
+失败排查：C 的两条最先出 → 写成了 `merge`（到货序；C 即时就绪最先进场）；耗时 ≈450ms（A+B+C 各流之和）→ 写成了 `concat`（C 被订阅串行饿到 A、B 全部完成后才开始执行——mergeSequential 里 C 是并发跑完排队的）。
+
+### 10.4 场景三：对账全量分页拉取——concat 的正当场景
+
+**业务现场**：每日全量对账：按页拉取（每页 200 条）。翻页游标依赖上一页返回的 `next` 值——**第 N 页没回来，根本没法问 N+1**。这是页间有真依赖的串行场景。
+
+**痛点**：一看到"串行慢"就条件反射换 `merge`——独立数据源确实该并发，但**页间有依赖的串行是账不是浪费**：并发翻页本来就 impossible。
+
+**落点**：`concat`（§3：订阅串行——前流不 onComplete 后流不订阅）。判据一句话：**依赖关系决定串并行，不是性能直觉**。
+
+```java
+// src/test/java/test/test25/test/Test04.java —— 追加方法
+/**
+ * 对账分页：页间有真依赖（N+1 页要等 N 页的游标）——concat 串行是账不是浪费
+ * 看点：三页严格按序出现，总耗时 ≈ 各页之和
+ */
+@Test
+void test13() {
+    long t = System.currentTimeMillis();
+    Flux<String> pages = Flux.concat(pageAt(1), pageAt(2), pageAt(3));
+    pages.doOnNext(p -> System.out.println(p + " @" + (System.currentTimeMillis() - t) + "ms"))
+         .blockLast();
+    System.out.println("总耗时 ≈ " + (System.currentTimeMillis() - t) + "ms（各页之和——页间有真依赖，串行是账不是浪费）");
+}
+
+/** 模拟一页对账数据的拉取：页号越大越慢（数据量累积） */
+private Flux<String> pageAt(int n) {
+    return Mono.just("第" + n + "页(200条)").delayElement(ms(100 * n)).flux();
+}
+```
+
+**✅ 立即验证**：跑 `test13`。预期控制台输出（毫秒数以实测为准，判据是三页严格递增、总耗时 ≈600 = 100+200+300）：
+
+```
+第1页(200条) @187ms
+第2页(200条) @400ms
+第3页(200条) @708ms
+总耗时 ≈ 709ms（各页之和——页间有真依赖，串行是账不是浪费）
+```
+
+失败排查：三页同时出现 → 写成了 `merge`（页间依赖被抹掉，N+1 拿不到 N 的游标——业务直接错）；总耗时 ≈300ms → 三页延迟没拉开（`pageAt` 的 `100 * n` 改成常量了）。
+
+**一问自查**：SSE 帧、供应商分段、对账翻页——三个场景各用了哪个合流原语？判据分别是什么？（判据：协议骨架插入用 `startWith`/`concatWith`（位置语义）；并发 + 分组序用 `mergeSequential`（序像 concat、耗时像 merge）；页间真依赖用 `concat`（订阅串行，依赖使然）——合流选型先问"顺序归谁管"，再问"依赖存不存在"。）
 
 ### 合上书自测
 

@@ -26,7 +26,33 @@
 | 07-WebFlux测试与性能调优 | StepVerifier/WebTestClient/连接池/压测口径 | ✅ §9 企业级场景（速查表 12 行业 + 4 demo × test38：WebTestClient SSE 回归测试类/小连接池排队快速失败含推演修正/TTFT 口径 curl 测量/20 并发连接压测最小模拟；陷阱清单→§10 总结→§11 顺移；§1-§8 外部引用零扰动） |
 | 08-跨服务流与RedisStreams背压 | Redis Streams/消费组/三路线推送架构 | ✅ §8 企业级场景（速查表 12 行业 + 3 demo × test39：双消费组独立游标/僵尸消息 claim 认领重投/MAXLEN 裁剪保护；pending/claim/RecordId.of 已 javap 实证；本篇 yaml 保留 Redis 自动配置 + 需 redis-reactive 依赖标注；陷阱清单→§9 总结→§10 顺移） |
 
-**后续夹排队**：04-Reactor响应式实操 →（用户逐夹点名推进；每夹收官更新本表并新增对应夹清单）。
+**后续夹排队**：~~04-Reactor响应式实操~~（✅ 当日收官，见下方 04 夹卡）→ 05-SpringAI核心机制 →（用户逐夹点名推进；每夹收官更新本行并新增对应夹清单）。
+
+# ✅ 教程企业级应用场景批量补充·04 夹批次（2026-11-10 用户指令「开始04文件夹」；当日收官 ✅——14 篇全绿，双自检 0 发现：结构 0 / mermaid 审计 0）
+
+> **demo 形态适配（夹惯例优先）**：04 夹是 JUnit 实践课夹（「★实践课·可见输出铁律」管辖：代码 = `src/test/java/` JUnit 形态，非 curl 工程）——场景 demo 沿用夹内既有惯例：**14 篇共用 `test25` 统一实验工程**（`ApplicationTest25` + `application-test25.yaml`，00 篇 §3 已立），场景 demo = 各篇 `TestNN` 类**追加 `@Test` 方法**（方法号接续该篇既有编号），IDE 绿三角 / `mvn test -Dtest=TestNN` 跑、控制台预期输出原文。**不新占 test31+ 号段**（03 夹的逐篇独立工程口径只适用于教材型夹；归置判据"优先归入既有"在此 = 归入 test25 既有工程）。后续实践课夹（06/08/09）照此口径。
+> **插入点口径（比 03 夹更省）**：14 篇尾部结构统一 = 最后编号节 → 适用/不适用（无编号）→ 合上书自测（无编号）→「企业级应用场景」统一作为**新的最后一个编号节**插在「适用/不适用」前，**零节号顺移、零引用同步**（外部引用的 06§8 / 08§4 / 09§3 均在正文中部不受扰动）。
+> **预期输出实证口径（全夹升级）**：42 个场景 demo 的预期控制台输出**全部经 /tmp jshell + 仓库 classpath 实跑取证**（`mvn dependency:build-classpath` 出 /tmp/cp04.txt；jshell 逐段跑真值落文档；毫秒数标注"以实测为准"并给实测样本值）——零凭记忆输出。
+> **顺带实证修复（2 处既有编译错误）**：12/13 篇 §2 伪上游 `/chunked` handler 里裸 `Thread.sleep(100)`（`HttpHandler.handle` 只声明 `throws IOException`，lambda 内受检异常必须就地 try/catch）——jshell 实编译报错取证后修复，两篇 fixture 恢复可编译。
+
+## 篇级清单（教程 04-Reactor响应式实操，14 篇）
+
+| 篇 | 技术主题 | 状态 |
+|---|---|---|
+| 00-总览与环境搭建 | 执行模型四概念/test25 底座 | ✅ §9 企业级场景（速查表 12 行业判障现场 + 3 场景 test05-07：网关白屏判障组装vs订阅/审计埋点没执行/冷流双订阅短信轰炸） |
+| 01-创建与惰性求值 | 静态工厂全集/惰性/冷流 | ✅ §10（12 行业 + 3 场景 test11-13：老 DAO null 桥接 justOrEmpty+fromCallable/fromRunnable 启动预热/Mono.error 提现校验门） |
+| 02-变换与flatMap三兄弟 | map 族/flatMap 三兄弟/空展开 | ✅ §11（12 行业 + 3 场景 test10-12：详情页槽位序 flatMapSequential/黑名单异步过滤 1→0/积分可选增强 mapNotNull） |
+| 03-组合上：zip家族与短路 | zip 三态/zipWhen/组合函数版 | ✅ §11（12 行业 + 3 场景 test11-13：发布双检查 zip+BiFunction/可选渠道空短路 varargs+defaultIfEmpty/租户配额门 zipWhen 双留） |
+| 04-组合下：merge·concat·combineLatest | 合流三世界观/firstWithValue | ✅ §10（12 行业 + 3 场景 test11-13：SSE 三段帧 startWith+concatWith/三供应商分段 mergeSequential/分页 concat 正当场景） |
+| 05-聚合与规约 | collect/reduce/scan/buffer/window | ✅ §12（12 行业 + 3 场景 test11-13：对账拼串 collect vs reduce GC 账/buffer 批量落库尾窗/collectMap 设备状态表后写覆盖） |
+| 06-错误处理家族 | onError 家族/retryWhen/排布铁律 | ✅ §12（12 行业 + 3 场景 test12-14：两层翻译链观测→重试→翻译→降级/谓词精准降级防黑洞/fixedDelay 限流窗口重试） |
+| 07-时间与超时 | timeout 间隔语义/delay/interval | ✅ §10（12 行业 + 3 场景 test10-12：生成总预算 take(Duration)/轮询骨架 takeUntilOther/流式僵死检测 timeout 中途触发） |
+| 08-调度器与线程实操 | Schedulers/位置语义/block 守卫 | ✅ §12（12 行业 + 3 场景 test12-14：三段线程规划 subscribeOn+publishOn/single 审计串行化/fromExecutorService 老池接入） |
+| 09-冷热流与多订阅者 | share/cache/publish/refCount | ✅ §8（12 行业 + 3 场景 test11-13：开盘广播 publish+connect/快照双限 cache(2,Duration)/集群配置广播 autoConnect(2)） |
+| 10-Reactor Context实操 | contextWrite/deferContextual/隔离 | ✅ §9（12 行业 + 3 场景 test09-11：审计三键身份包/特性开关双读点+订阅级隔离/重试不丢身份 Context 随订阅） |
+| 11-综合实战：迷你工具编排 | 编排六决策/三道安检/网关终审 | ✅ §8（12 行业 + 3 场景 test09-11：询价编排三安检全挂/分级 SLA 两级预算级联/流水线账单依赖串行） |
+| 12-WebClient全谱 | retrieve vs exchangeToFlux/伪上游 | ✅ §9（12 行业 + 3 场景 test09-11：错误体解包 BadGateway+getResponseBodyAs/健康巡检 toBodilessEntity+zip/慢供应商超时切缓存快照；+§2 fixture 编译错误修复） |
+| 13-DataBuffer与字节流 | 指针模型/窥探/join/split | ✅ §6（12 行业 + 3 场景 test08-10：计量窥探装饰器/网络流 join 拼帧 45B 实证/split 劈包分发；+§2 fixture 编译错误修复） |
 
 # ✅ Spring AI 2.0 全量纠偏批次（2026-11-08 用户指令：「调研 springai 2.0.X 的文档及其提供的样例、结合本地源码，纠正全部的涉及到所有的 springai2.0 的所有的使用样例的文档，所有涉及到的全部重构——符合官方提供的样例的使用，并且符合企业级架构的版本，完成所有相关文档之前不要停止」；全批次当日收官 ✅）
 

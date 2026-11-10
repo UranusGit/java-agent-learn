@@ -429,7 +429,142 @@ test08 裸容器与链上各验一遍：
 
 **一问自查**：`flatMap` 内链里的 `contextWrite`、挂在链尾的 `contextWrite`、挂在链首（读点上游）的 `contextWrite`——三者各自能被谁读到？用"支流倒墨水"各复述一遍。（答不上 → 回看 §8.1 的覆盖范围图与 §3 位置实验。）
 
-**适用 / 不适用**（本实验场边界）：**适用**：Context 写读的订阅期语义、ThreadLocal 在响应式链里失效的实证、traceId 类元数据传递。**不适用**：跨服务业务字段透传（→ 14 夹 03 篇 Baggage）；Observation 自动传播（→ 13 夹 06 篇）。
+## 9. 企业级应用场景（test09 - test11 增补）
+
+> **读法导览**：Context 在企业里的三大岗位——**审计行的多键身份包**（入口一次写 {traceId/租户/审批人}，链深处一次读齐拼行，方法签名零污染）、**特性开关的双读点贯穿**（同一订阅里相隔再远的读点值一致；订阅级隔离 = 租户各订各的开关值）、**韧性链上的身份不丢**（retryWhen 重订阅后 Context 完好——它是订阅的一部分）。三个场景 demo 追加在 §2 的 `Test10` 类里（`test09`/`test10` 无需新增 import；`test11` 需补两条：`reactor.util.retry.Retry`、`java.time.Duration`），IDE 绿三角或 `mvn test -Dtest=Test10` 跑，控制台对预期输出。
+
+### 9.1 场景速查总表（按行业）
+
+| 行业 | 现场 | 卡点 | 落点（本篇已讲） |
+|------|------|------|-----------------|
+| 审计合规 | 审计行要带 traceId/租户/审批人三键 | 逐层传参污染每个方法签名 | 多键 `contextWrite` + `deferContextual`（本节 test09） |
+| AI 平台 | 特性开关贯穿生成链的多个环节 | 开关值在链深处拿不到 | 双读点一致（本节 test10） |
+| SaaS 多租户 | 同一条链不同租户开关值不同 | 链复用后上下文串租户 | 订阅级隔离（test05/本节 test10） |
+| 韧性链 | 重试后身份/traceId 丢失 | 重订阅是否带着 Context | retry 后 Context 完好（本节 test11） |
+| 网关 | traceId 全链路传导 | ThreadLocal 跨线程即丢 | Context 跟订阅走（§4） |
+| 检索 | 链深处要读租户做数据隔离 | 读取点的方向感 | 写在读取点订阅端一侧（§3） |
+| 工具层 | 工具执行要拿调用方身份做校验 | 工具跑在别的线程池 | Context 跨线程（§4） |
+| 框架集成 | Security/Observation 的上下文桥 | 自研链先建心智再上桥接 | §8.4 两大框架用法（互锚） |
+| 排障 | 兄弟内链读不到写入 | 写只覆盖自己那条链的上游 | 坑①（外层公共链） |
+| 整段埋点 | 每订阅一次的整段包装 | defer 只包自己那段 | `transformDeferredContextual`（坑②） |
+| 写入丢失 | put 了但没生效 | 不可变容器靠返回值交接 | 坑③（return ctx.put） |
+| 防御读取 | key 不存在直接炸 | 裸 get 抛 NoSuchElementException | `getOrDefault`/`getOrEmpty`（§1 表） |
+
+### 9.2 场景一：审计行的多键身份包——入口写一次，深处读齐
+
+**业务现场**：合规要求每条工具执行审计行带三键：`traceId`（排障）、`tenantId`（租户归属）、`approver`（审批人——HITL 放行人）。三键在入口已知，审计行在链深处的工具环节拼。
+
+**痛点**：逐层传参——三键要穿过每一层方法签名，签名全被污染；ThreadLocal——链跨线程（工具跑在 boundedElastic）就丢。
+
+**落点**：入口一次 `contextWrite` 写三键（链式 `put`：每环新 Context，最后一环交出去——坑③的正确形态），链深处 `deferContextual` 一次读齐。
+
+```java
+// src/test/java/test/test25/test/Test10.java —— 追加方法（接在 test08 之后）
+/**
+ * 多键身份包：入口一次写三键，链深处一次读齐拼审计行——方法签名零污染
+ * 看点：三个键一次写入、深处读齐——每个键都隔着跨线程环节依然完好
+ */
+@Test
+void test09() {
+    String auditLine = Mono.just("退款工具执行")
+            .flatMap(op -> Mono.deferContextual(ctx -> Mono.just(
+                    "[" + ctx.get("traceId") + "][" + ctx.get("tenantId") + "][审批人=" + ctx.get("approver") + "] "
+                            + op + " 已放行")))
+            .contextWrite(ctx -> ctx.put("traceId", "t-9001")     // 链式 put：每环新 Context
+                    .put("tenantId", "tp-7")
+                    .put("approver", "王工"))                      // 最后一环交出去——坑③的正解形态
+            .block();
+    System.out.println(auditLine);
+    System.out.println("（三个键一次写入、深处读齐——方法签名全程没有多传一个参数）");
+}
+```
+
+**✅ 立即验证**：跑 `test09`。预期控制台输出（逐字）：
+
+```
+[t-9001][tp-7][审批人=王工] 退款工具执行 已放行
+（三个键一次写入、深处读齐——方法签名全程没有多传一个参数）
+```
+
+失败排查：某键读到抛 `NoSuchElementException` → 链式 put 断了某一环（`ctx.put(a, x);` 忘了 `.put(b, y)` 接住返回值——坑③的静默丢失形态）；审计行 `[null]` → 读取点写在了写入点的源头侧（§3 位置 B——白写）。
+
+### 9.3 场景二：特性开关双读点贯穿 + 订阅级隔离
+
+**业务现场**：生成流水线两个环节都要读同一个特性开关 `smartEdit`：智能润色环节（开了才润色）与敏感词扫描环节（开了走增强模式）。两环节相隔一段链，但**同一订阅里读到的值必须一致**；不同租户订阅同一条流水线，各带各的开关值。
+
+**痛点**：把开关值当参数传——又是签名污染；把开关值存成员变量——多租户串值（§5 订阅级隔离存在的理由）。
+
+**落点**：开关写入订阅端（每订阅各写各的），两个读点都 `deferContextual` 读——订阅级隔离让"同链不同值"成立。
+
+```java
+// src/test/java/test/test25/test/Test10.java —— 追加方法
+/**
+ * 特性开关：入口写一次，链上两个读点一致；不同订阅各带各的开关值（订阅级隔离）
+ * 看点：租户A 开=两个环节都增强；租户B 关=两个环节都基础——同一条链两种行为
+ */
+@Test
+void test10() {
+    Mono<String> pipeline = Mono.just("起草")
+            .flatMap(v -> Mono.deferContextual(ctx -> Mono.just(
+                    v + " → 智能润色" + (ctx.getOrDefault("smartEdit", "off").equals("on") ? "（已开启）" : "（跳过）"))))
+            .flatMap(v -> Mono.deferContextual(ctx -> Mono.just(
+                    v + " → 敏感词扫描" + (ctx.getOrDefault("smartEdit", "off").equals("on") ? "（增强模式）" : "（基础模式）"))));
+
+    System.out.println("租户A 开关开 → " + pipeline.contextWrite(ctx -> ctx.put("smartEdit", "on")).block());
+    System.out.println("租户B 开关关 → " + pipeline.contextWrite(ctx -> ctx.put("smartEdit", "off")).block());
+}
+```
+
+**✅ 立即验证**：跑 `test10`。预期控制台输出（逐字）：
+
+```
+租户A 开关开 → 起草 → 智能润色（已开启） → 敏感词扫描（增强模式）
+租户B 开关关 → 起草 → 智能润色（跳过） → 敏感词扫描（基础模式）
+```
+
+失败排查：租户B 也显示"已开启" → B 的 `contextWrite` 写在了 A 的**上游**（离读取点更近的写入胜出——§3 test03 的覆盖规则；两次订阅各挂在链尾，各管各的订阅）；租户A 某一环节显示"跳过" → 该环节的 `deferContextual` 写进了某个兄弟内链（坑①——写要在两个读点共同的订阅端一侧）。
+
+### 9.4 场景三：韧性链上身份不丢——重试后 Context 完好
+
+**业务现场**：生成链带重试（`retryWhen`）：源第一次调用抖动失败，重试成功。排障要求：**重试后的成功响应依然能读到入口写入的 traceId**——否则重试链路的日志全成"无名尸"。
+
+**痛点**：直觉担心"重订阅 = 全新执行，Context 会不会丢？"——Context 是**订阅的一部分**（绑在订阅上不是绑在执行轮次上），重订阅发生在同一订阅链内部，Context 原样随行。
+
+**落点**：`deferContextual` 读点 + `retryWhen`（需补 import `Retry`/`Duration`）+ 链尾 `contextWrite`——重试后再读，值还在。
+
+```java
+// src/test/java/test/test25/test/Test10.java —— 追加方法
+// 需补两条 import：reactor.util.retry.Retry、java.time.Duration
+/**
+ * 重试不丢身份：源第一次失败 → retryWhen 重订阅 → 读取点照样读到同一个 traceId
+ * 看点：源执行 2 次但两次都带着同一个 Context——Context 绑在订阅上，不绑在执行轮次上
+ */
+@Test
+void test11() {
+    AtomicInteger attempts = new AtomicInteger();
+    String out = Mono.<String>deferContextual(ctx -> {
+                int n = attempts.incrementAndGet();
+                if (n == 1) {
+                    return Mono.error(new IllegalStateException("首次调用抖动"));   // 第一次必失败
+                }
+                return Mono.just("第 " + n + " 次成功，traceId=" + ctx.getOrDefault("traceId", "无"));
+            })
+            .retryWhen(Retry.backoff(1, Duration.ofMillis(10)))     // 给一次重试机会
+            .contextWrite(ctx -> ctx.put("traceId", "t-retry-77"))  // 入口写（订阅端一侧）
+            .block();
+    System.out.println(out + "，源执行 " + attempts.get() + " 次（重订阅带着同一个 Context）");
+}
+```
+
+**✅ 立即验证**：跑 `test11`。预期控制台输出（逐字）：
+
+```
+第 2 次成功，traceId=t-retry-77，源执行 2 次（重订阅带着同一个 Context）
+```
+
+失败排查：traceId=无 → `contextWrite` 写在了读取点的源头侧（§3 位置 B——retry 也救不了写错位置）；源只执行 1 次 → `retryWhen` 没生效（import 缺失编译不过，或 filter 把错误滤掉了）；重试打印了两条成功 → 失败条件没写对（判据：第一次必炸、第二次成功，attempts=2）。
+
+**一问自查**：审计三键、特性开关、重试身份——三个场景分别依赖 Context 的哪条本源性质？（判据：三键 = 一次写多处读（写入只染自己链的上游）；开关 = 订阅级隔离（同链各订各带各值）；重试身份 = Context 绑在订阅上不绑在执行轮次上——三条性质合起来就是"一切执行时状态跟着订阅走"。）
 
 ### 合上书自测
 

@@ -108,7 +108,7 @@ public class Test12 {
             for (String frame : new String[]{"data: 你好\n\n", "data: ，世界\n\n", "data: [DONE]\n\n"}) {
                 ex.getResponseBody().write(frame.getBytes(StandardCharsets.UTF_8));
                 ex.getResponseBody().flush();             // 每段冲一次——下游立刻收到
-                Thread.sleep(100);
+                try { Thread.sleep(100); } catch (InterruptedException ignored) { }   // HttpHandler 只声明 throws IOException——sleep 的受检异常必须就地接住
             }
             ex.close();
         });
@@ -492,7 +492,138 @@ Flux<DataBuffer> forwarded = client.get()
 
 
 
-**适用 / 不适用**（本实验场边界）：**适用**：retrieve 家族 vs exchangeToFlux 选型、转发全链（保上游状态）、超时挂点、错误体解包。**不适用**：连接池与 SSL 调优（→ 03 夹 07 篇）；声明式 @HttpExchange 客户端（→ 28 夹——能用声明式就不手写 WebClient）。
+## 9. 企业级应用场景（test09 - test11 增补）
+
+> **读法导览**：WebClient 在企业里的三大岗位——**供应商错误体解包成业务对象**（具名子类精准接状态 + 错误体直接解码 DTO，进熔断/重试决策）、**多下游健康巡检并发聚合**（`toBodilessEntity` 最轻探测 + `zip` 并发对齐）、**慢供应商超时切缓存快照**（timeout 的降级面挂在链尾）。三个场景 demo 追加在 §2 的 `Test12` 类里（`test09`-`test11`，复用 §2 伪上游与 `uri()`，无需新增 import），IDE 绿三角或 `mvn test -Dtest=Test12` 跑，控制台对预期输出。
+
+### 9.1 场景速查总表（按行业）
+
+| 行业 | 现场 | 卡点 | 落点（本篇已讲） |
+|------|------|------|-----------------|
+| 网关 | 供应商 502 的错误体要进熔断决策 | 错误体困在异常里当字符串 | 具名子类 + `getResponseBodyAs`（本节 test09） |
+| 健康巡检 | 双下游并发探测聚合判定 | 串行探测白花时间 | `toBodilessEntity` + `zip`（本节 test10） |
+| 行情 | 慢供应商超时切缓存快照 | 超时要"切"不是"炸" | `timeout(d, fallback)` 挂链尾（本节 test11） |
+| 网关转发 | 上游状态/头/流式 body 全保留 | 手工 `ok()` 焊死 200 | `toEntityFlux`（test05/test07） |
+| 限流 | 429 精准分支做退避 | 解析状态码数字易错 | `WebClientResponseException.TooManyRequests`（§4.1 坑一） |
+| 代理 | 按状态码/头分流透传或降级 | retrieve 错误状态必炸 | `exchangeToFlux`（test06/坑三） |
+| 接入 | 常规 JSON 接口调用 | 错误处理样板 | `retrieve` 自动抛错（test03） |
+| 翻译 | 502 读错误体造业务异常 | onStatus 挂点 | `onStatus`（test04） |
+| 连接账 | 流式 body 挂着不消费 | 连接被占、池 churn | 坑二（两种账） |
+| 请求体 | 转发完整请求体 | 已就绪值 vs 流式 | `bodyValue` vs `body`（§1 表） |
+| 池化 | 每请求 create 新池 | 单例 WebClient Bean | 生产态提示（§8） |
+| 客户端选型 | 跨服务常规调用 | 手写 WebClient 样板 | `@HttpExchange`（28 夹锚点） |
+
+### 9.2 场景一：供应商错误体解包——具名子类接状态，错误体直接解码成对象
+
+**业务现场**：熔断组件要求：供应商回 502 时，把错误体里的 `error` 字段**作为业务对象**拿到手（"upstream exploded"），按对象决策熔断计数——不是拿一坨字符串自己 split。
+
+**痛点**：`catch (WebClientResponseException e)` 后 `getResponseBodyAsString()` 拿字符串再手工解析 JSON——样板 + 类型不安全；不按状态分支，其他 4xx/5xx 也混进同一段逻辑。
+
+**落点**：§4.1 坑一条款 1 的两个武器——具名子类 `WebClientResponseException.BadGateway`（17 个具名子类之一，javap 实证存在）精准接 502；`getResponseBodyAs(Class)`（javap 实证 spring-webflux 7.0.8：`public <E> E getResponseBodyAs(Class<E>)`——错误体按注册解码器直接解成业务对象）。
+
+```java
+// src/test/java/test/test25/test/Test12.java —— 追加方法（接在 test08 之后）
+/**
+ * 错误体解包：具名子类精准接 502 + getResponseBodyAs 直接解码 DTO
+ * 看点：catch 的是 BadGateway（不是基类）；错误对象拿手即可进熔断计数
+ */
+@Test
+void test09() {
+    record UpstreamError(String error) {}               // 错误体 DTO：方法内局部 record（Java 21 合法）
+    try {
+        WebClient.create().get().uri(uri("/error/502"))
+                .retrieve()
+                .bodyToMono(String.class)
+                .block();
+    } catch (WebClientResponseException.BadGateway e) {          // 具名子类：只有 502 进这里
+        UpstreamError err = e.getResponseBodyAs(UpstreamError.class);   // 错误体直接解成业务对象
+        System.out.println("供应商错误对象 = " + err.error() + "（上游=" + e.getStatusCode() + "）");
+        System.out.println("解包后可进熔断/重试决策：该供应商 1 分钟内第 N 次故障");
+    }
+}
+```
+
+**✅ 立即验证**：跑 `test09`。预期控制台输出（逐字）：
+
+```
+供应商错误对象 = upstream exploded（上游=502 BAD_GATEWAY）
+解包后可进熔断/重试决策：该供应商 1 分钟内第 N 次故障
+```
+
+失败排查：异常没被接住直接红屏 → catch 的是 `BadGateway` 但上游回的不是 502（URI 拼错打到 /json 了）；`getResponseBodyAs` 返回 null 或解包失败 → 错误体的 JSON 结构与 record 字段对不上（`{"error":...}` 对 `record UpstreamError(String error)`——字段名要逐字一致）；连其他状态也想接 → 那是 `WebClientResponseException` 基类 + `getStatusCode()` 分支的活（具名子类只覆盖常见状态码）。
+
+### 9.3 场景二：多下游健康巡检——最轻探测 + 并发对齐
+
+**业务现场**：巡检服务每分钟探测两个下游（一个 JSON 服务、一个 SSE 流服务），**并发**探测、各自要状态码，聚合判定"全绿才告警解除"。探测只要状态码——body 一个字节都不想要。
+
+**痛点**：`bodyToMono(String.class)` 会把整个 body 攒齐——探测场景纯属浪费；串行探测两个下游，巡检周期翻倍。
+
+**落点**：`toBodilessEntity()`（§6 规格表：只要状态+头，body 自动释放——SSE 流也被完整收尾、连接正常归还）+ `Mono.zip` 并发对齐（03 篇的组合原语）。
+
+```java
+// src/test/java/test/test25/test/Test12.java —— 追加方法
+/**
+ * 健康巡检：两下游并发探测，toBodilessEntity 最轻（body 一个字节不要）
+ * 看点：zip 并发对齐；SSE 端点也被完整收尾——连接归还（坑二"及时消费"的正面示范）
+ */
+@Test
+void test10() {
+    var jsonCheck = WebClient.create().get().uri(uri("/json"))
+            .retrieve().toBodilessEntity()
+            .map(e -> "/json → " + e.getStatusCode().value());
+    var streamCheck = WebClient.create().get().uri(uri("/chunked"))
+            .retrieve().toBodilessEntity()
+            .map(e -> "/chunked → " + e.getStatusCode().value());
+
+    var both = Mono.zip(jsonCheck, streamCheck).block();
+    System.out.println("巡检1 = " + both.getT1());
+    System.out.println("巡检2 = " + both.getT2() + "（chunked 流也被 toBodilessEntity 完整收尾——连接正常归还）");
+}
+```
+
+**✅ 立即验证**：跑 `test10`。预期控制台输出（逐字）：
+
+```
+巡检1 = /json → 200
+巡检2 = /chunked → 200（chunked 流也被 toBodilessEntity 完整收尾——连接正常归还）
+```
+
+失败排查：巡检 2 挂住不结束 → 流式端点探测用了 `bodyToMono`（等全量 body 攒齐——SSE 流不结束它就不结束；`toBodilessEntity` 才是"只要状态"的探测姿势）；一路失败另一路也炸 → zip 任一源错整体错（§4.1 坑三衔接：单路先 `onErrorResume` 标红再进 zip）。
+
+### 9.4 场景三：慢供应商超时切缓存快照——timeout 的降级面挂链尾
+
+**业务现场**：行情拉取链：供应商正常 200ms 回，今天它挂起（2 秒不回）。预算 500ms——**到点不炸**，切"缓存快照"（上次成功拉取的行情）给调用方。调用方永远 500ms 内拿到可用数据。
+
+**痛点**：test08 的 timeout 单参版超时即异常——调用方直接失败；降级要求的是 `timeout(Duration, fallback)` 双参形态，且**必须挂在链尾**（等的是响应，不是发请求——test08 排查的同款挂点纪律）。
+
+**落点**：`timeout(Duration, Mono fallback)`（07 篇韧性组合的 WebClient 落地——两篇同一操作符，挂点都在链尾）。
+
+```java
+// src/test/java/test/test25/test/Test12.java —— 追加方法
+/**
+ * 慢供应商降级：预算 500ms 到点切缓存快照（timeout 双参重载，挂链尾）
+ * 看点：≈500ms 给到调用方——超时"切"不是"炸"；上游 2s 的响应被取消
+ */
+@Test
+void test11() {
+    long t = System.currentTimeMillis();
+    String payload = WebClient.create().get().uri(uri("/slow"))
+            .retrieve().bodyToMono(String.class)
+            .timeout(Duration.ofMillis(500), Mono.just("【缓存快照】上次成功拉取的行情"))
+            .block();
+    System.out.println("给到调用方 = " + payload + " @" + (System.currentTimeMillis() - t) + "ms（≈500 预算到点就切）");
+}
+```
+
+**✅ 立即验证**：跑 `test11`。预期控制台输出（毫秒数以实测为准）：
+
+```
+给到调用方 = 【缓存快照】上次成功拉取的行情 @509ms（≈500 预算到点就切）
+```
+
+失败排查：等满 2 秒拿到"终于回了" → timeout 没生效（挂在 `retrieve()` **之前**——那是"限时发请求"，等响应的预算要在链尾）；红屏 TimeoutException → fallback 忘传（单参版到点即失败）；拿到快照但耗时 ≈2s → fallback 生效了但上游响应也被等完（说明 timeout 的对象不是响应——检查挂点）。
+
+**一问自查**：错误体要对象、探测要最轻、慢上游要降级——三个场景各配本篇哪件武器？（判据：解包 = 具名子类 + `getResponseBodyAs`；探测 = `toBodilessEntity` + zip 并发；降级 = `timeout(d, fallback)` 挂链尾——三件都长在 §1 五段式骨架的对应槽位上。）
 
 ### 合上书自测
 
