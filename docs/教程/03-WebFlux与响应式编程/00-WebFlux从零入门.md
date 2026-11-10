@@ -659,7 +659,364 @@ Mono.delay(10ms).block() => 抛 IllegalStateException: block()/blockFirst()/bloc
 
 > ★ 一致性核对（实证来源）：表中"在 `map` 里调 `block()`"一行的"启动直接抛 blockHound/IllegalStateException"口径要收窄——抛不抛取决于 block() 的宿主 Mono 走哪条路径（见坑三的短路表），`Mono.just/fromCallable/fromSupplier` 的 block() **不抛**；且该错发生在**请求期**而非"启动"。BlockHound 是独立工具（字节码插桩，抓一切阻塞调用，含管道任意位置），与 Reactor 自带的 `blockingGet` 名单检查是两回事——前者能补上后者抓不到的坑一与坑三短路场景。
 
-## 9. 总结
+## 9. 企业级应用场景
+
+> **本节做什么**：前文回答了"WebFlux 是什么、怎么写"；本节回答"真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住"。§1.3 是判断题（什么业务形态适合 WebFlux），本节是看图题（每个行业的现场长什么样）——读完你应该能对任何新业务脱口说出"要不要上 WebFlux、上在哪一层"。
+
+### 9.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| AI 对话产品（智能客服/助手） | C 端用户逐字看着 AI 回答生成，一次回答 10-60 秒 | 单请求占线程数十秒，200 线程的 Tomcat 第 201 个用户就被拒（§1.1 的困境原型） | SSE 流式端点（§5）：等 LLM 的是连接，不是线程 |
+| 电商·商品详情页聚合（BFF） | 大促详情页要同时取价格、库存、评论、推荐、优惠券 5-8 路下游 | 串行调用延迟求和，最慢一路决定页尾；长尾下游还会占满线程池拖垮整站 | `WebClient` + `Mono.zip` 并行聚合（§4）：总耗时=最慢一路而非求和，非核心路挂 `onErrorResume` 降级（§6） |
+| 金融·资讯/行情聚合终端 | 交易员终端一次刷新并行拉行情、研报、持仓多路数据 | 同上——多路下游延迟串行叠加 | `zip` 并行 + 分路超时；注意 §4 的陷阱：zip 任一路空完成则整体空——聚合页每路都要兜底 |
+| 支付平台·渠道状态查询 | 对账系统轮询十几家支付渠道，渠道接口偶发 3-10 秒慢响应 | 慢渠道把查询线程占满，拖垮整个对账批次 | 非阻塞 `WebClient` + `retryWhen` 退避重试（§6.1）；慢渠道与快渠道分开设超时 |
+| 物流·运单轨迹实时页 | 收件人页面实时看包裹"运输中→派送中" | 推送连接多、单条消息小、连接存活时间长 | SSE 长连接（§5）：连接挂在 EventLoop 上几乎零成本 |
+| 车联网/IoT·设备数据接入网关 | 几十万台设备保持长连接，每台每 30 秒上报一条小报文 | 连接数巨大但每连接吞吐极小——"一连接一线程"模型线程数爆炸 | 事件循环模型（§1.2）：少量线程服务海量连接；重解析计算按 §1.3 挪出 EventLoop |
+| 云平台·部署日志实时控制台 | 用户点"部署"，页面逐行刷出构建日志 | 日志随构建进程陆续产生，普通 JSON 接口只能攒完整再回 | NDJSON 流式端点（§3.1 返回方式表第三行）逐行推 |
+| IM/协同办公·在线文档与消息 | 多人同时编辑一份文档，光标与内容实时同步 | 服务端要主动推还要收客户端事件，单向 SSE 不够 | 双向通道 WebSocket（→ [教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §2]） |
+| 开放平台/API 网关 | 平台把几百个内部服务统一暴露给外部开发者，统一鉴权、限流、转发 | 网关是全公司流量咽喉，线程模型决定吞吐天花板 | 全链路非阻塞转发（§4）——WebFlux 最经典的传统用武之地 |
+| 监控告警·值班大屏 | 告警产生即推到值班大屏与 IM 群 | 告警低频但要求秒级到达，轮询做不到 | SSE 推送（§5）；渠道接入工程化 → [教程 11-企业级架构主干/18-IM渠道接入工程] |
+| 内容平台·AI 生成流式输出 | 多租户 SaaS 给卖家提供"AI 写文案"，逐段出字 | 多租户并发生成长流式响应，还要按租户做配额 | SSE（§5）+ 每会话流管理（→ [教程 03-WebFlux与响应式编程/03-Sinks详解 §7]）；租户治理 → [教程 11-企业级架构主干/07-多租户隔离与资源治理] |
+| 教育·AI 批改与讲解 | 学生提交作文，AI 逐段给批注，讲解流式展开 | 同 AI 对话——长流式响应占连接 | SSE 流式（§5） |
+
+> 共同判据一眼看穿：上表能上 WebFlux 的行，全部满足"**大量连接在等 I/O，且每个连接都要快点收到东西**"；反例是后台管理系统——点一下查一下的 CRUD，既没有"等"也没有"海量连接"，MVC 更顺手（§1.3；选型账细算 → [教程 03-WebFlux与响应式编程/04-WebFlux-vs-MVC]）。
+
+### 9.2 重点场景 × 基础 demo：照抄就能跑
+
+四个最常见的落地形态，每个场景配一个**基础 demo**——不是项目级代码，是"一个启动类 + 几个小类 + 一条 curl"的最小实践件。每个 demo 都是**自包含小工程**：包根、启动类、路由前缀、profile 四处自洽，代码块逐行完整，不依赖文档之外任何已有工程，照抄即可运行。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.testNN`、启动类 `ApplicationTestNN`、路由前缀 `/testNN/**`、profile 名与配置文件名 `application-testNN.yaml` 逐字一致；工程号本身可以换（本篇 = **test31**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。
+
+demo 骨架目录树（四个场景共用这一个工程，骨架在场景一建好）：
+
+```text
+src/main/java/test/test31/
+├── ApplicationTest31.java          # 启动类：挂 profile test31（场景一给出全文）
+└── controller/
+    ├── BffController.java          # 场景一：zip 并行聚合 + 空完成陷阱复现（场景一全文）
+    ├── TenantChatController.java   # 场景二：流式出口 + 阻塞存储隔离（场景二全文）
+    ├── IotReportController.java    # 场景三：重活挪出 EventLoop（场景三全文）
+    └── DeployLogController.java    # 场景四：NDJSON 日志流（场景四全文）
+src/main/resources/
+└── application-test31.yaml         # profile 配置（场景一给出全文）
+```
+
+**场景一：电商详情页 BFF 聚合——`zip` 省下的时间不是优化出来的，是不浪费出来的**
+
+- **业务现场**：大促峰值，详情页一次请求并行取价格、库存、评论几路下游，P99（99% 请求耗时的上限值）要求 300ms 内出页。
+- **痛点**：评论服务偶尔长尾——串行写法把延迟求和；线程池写法下长尾还会占满线程池拖垮整站（§1.1 困境的放大版）。
+- **落点**：多路下游 `Mono.zip` 并行聚合（§4）——总耗时 = 最慢一路，非核心路挂 `onErrorResume` 降级（§6.1）。真实项目里每路换成 `WebClient` 调下游，demo 用非阻塞延迟模拟下游，结构不变。
+- **设计要点**：§4 那条"zip 任一源空完成则整体空"的陷阱在聚合页是真实事故源——demo 里专门给了复现端点。
+
+**骨架三件套（先建好，后面三个场景直接加类）**——启动类全文：
+
+```java
+// test/test31/ApplicationTest31.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test31;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 03 夹 00 篇·企业级场景基础 demo
+ * 场景一 BFF 聚合 / 场景二 流式+阻塞隔离 / 场景三 IoT 上报 / 场景四 部署日志流
+ */
+@SpringBootApplication
+public class ApplicationTest31 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest31.class);
+        application.setAdditionalProfiles("test31");   // 挂上 application-test31.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test31.yaml`（全文照抄；exclude 清单 = 把与本 demo 无关的自动配置关掉——工程若带数据库/Redis/AI 等依赖，上下文会因缺它们的配置而起不来，排除后纯 WebFlux 就能启动；不带这些依赖的极简工程排除项不生效也无害）：
+
+```yaml
+server:
+  port: 8081
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+```
+
+场景一 controller 全文：
+
+```java
+// test/test31/controller/BffController.java —— 新文件，照抄即用
+package test.test31.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import java.time.Duration;
+
+/**
+ * 场景一：BFF（Backend for Frontend，专为前端拼装数据的聚合层）
+ * 两路下游并行取数——真实项目里两个 Mono 换成 WebClient 调下游，结构不变
+ */
+@RestController
+@RequestMapping("/test31/bff")
+public class BffController {
+
+    // 模拟下游 A：价格服务，300ms 后出数（Mono.delay 是非阻塞定时器，不占线程干等）
+    private Mono<String> priceService(String id) {
+        return Mono.delay(Duration.ofMillis(300))
+                .map(i -> "价格: ¥99.90");
+    }
+
+    // 模拟下游 B：评论服务，600ms 后出数——聚合页里最容易长尾的那一路
+    private Mono<String> reviewService(String id) {
+        return Mono.delay(Duration.ofMillis(600))
+                .map(i -> "评论: 好评率 98%");
+    }
+
+    @GetMapping("/product/{id}")
+    public Mono<String> product(@PathVariable String id) {
+        // zip：两路同时出发，总耗时 = max(300, 600) = 600ms，不是求和的 900ms
+        return Mono.zip(priceService(id), reviewService(id))
+                .map(t -> t.getT1() + " | " + t.getT2())
+                // 非核心路真报错时也不能白屏：降级占位（§6.1）
+                .onErrorResume(e -> Mono.just("价格: ¥99.90 | 评论: 加载中…"));
+    }
+
+    // 事故复现端点：评论路"空完成"——下游返回空集合时的典型形态
+    @GetMapping("/trap/{id}")
+    public Mono<String> trap(@PathVariable String id) {
+        // Mono.empty()：不发任何值、直接正常结束——不报错，所以 onErrorResume 不触发
+        return Mono.zip(priceService(id), Mono.empty())
+                .map(t -> t.getT1() + " | " + t.getT2());
+    }
+}
+```
+
+✅ **跑一下**：先起 `ApplicationTest31`（控制台见 `Netty started on port 8081` 即成功），然后：
+
+```bash
+time curl http://localhost:8081/test31/bff/product/p1
+```
+
+预期输出（`time` 的 real ≈ 0.6s 而不是 0.9s——并行的证据）：
+
+```
+价格: ¥99.90 | 评论: 好评率 98%
+```
+
+再复现一次事故——评论路空完成吞掉整个聚合：
+
+```bash
+curl -v http://localhost:8081/test31/bff/trap/p1 2>&1 | tail -3
+```
+
+预期输出：HTTP 200、响应体**为空**——没报错、没降级帧，页面白屏。看到空响应 = 你亲眼确认了 §4 那条"zip 任一源空完成则整体空"的陷阱；对策 = 每一路都保证"要么有值要么报错"，空值在源头就换成占位（把 `Mono.empty()` 改成 `Mono.just("暂无评论")` 再跑一遍对照）。
+
+**场景二：多租户 AI 客服 SaaS——"流式出口 + 阻塞存储"是企业里最常见的混合形态**
+
+- **业务现场**：SaaS 厂商给几百个企业租户提供 AI 客服，回答流式输出，历史消息存 MySQL（团队只会 JDBC/MyBatis）。
+- **痛点**：最怕有人把 JDBC 查询直接写进流式管道（§8.1 坑一）——一条慢 SQL 卡死所有租户的流。
+- **落点**：阻塞段包 `fromCallable` + `subscribeOn(boundedElastic)`（§7 铁律 1）隔离到弹性池；流式出口照 §5 的 SSE 写。这不是妥协而是最常见的落地形态——存储响应式化（R2DBC，即响应式关系型数据库驱动）是可选优化不是前置条件；租户级配额与隔离 → [教程 11-企业级架构主干/07-多租户隔离与资源治理]。
+
+**基础 demo**（`Thread.sleep` 在这里只出现在被隔离的 Callable 里——这正是"旧阻塞库存量 + 新流式出口"共存的标准姿势）：
+
+```java
+// test/test31/controller/TenantChatController.java —— 新文件，照抄即用
+package test.test31.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import java.time.Duration;
+
+/**
+ * 场景二：流式出口（SSE）+ 阻塞存储隔离（JDBC 查询进弹性池）
+ */
+@RestController
+@RequestMapping("/test31/tenant")
+public class TenantChatController {
+
+    // 假装这是 MyBatis 查历史消息：真阻塞 200ms（真实项目里这行换成 mapper 查询）
+    private String loadHistoryFromDb(String tenantId) {
+        try {
+            Thread.sleep(200);   // 阻塞发生在 boundedElastic 池里，EventLoop 毫发无损
+        } catch (InterruptedException ignored) {
+        }
+        return "[租户 " + tenantId + " 历史 3 条] ";
+    }
+
+    @GetMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> chat(@RequestParam String tenantId, @RequestParam String q) {
+        // ① 阻塞段：fromCallable 延迟到订阅时执行 + subscribeOn 切到弹性池（§7 铁律 1）
+        // ② flatMapMany：Mono（一条历史前缀）接上 Flux（流式输出），Mono→Flux 的标准组合
+        return Mono.fromCallable(() -> loadHistoryFromDb(tenantId))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(history ->
+                        // ③ 流式出口：模拟 LLM 每 300ms 吐一段（§5 的 SSE 形态）
+                        Flux.interval(Duration.ofMillis(300))
+                                .take(3)
+                                .map(i -> history + "回答第 " + (i + 1) + " 段"));
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -N "http://localhost:8081/test31/tenant/chat?tenantId=acme&q=hello"
+```
+
+预期输出（先静默约 200ms——历史查询在弹性池里跑；随后每 300ms 一帧）：
+
+```
+data:[租户 acme 历史 3 条] 回答第 1 段
+
+data:[租户 acme 历史 3 条] 回答第 2 段
+
+data:[租户 acme 历史 3 条] 回答第 3 段
+```
+
+看到"先出历史前缀、再逐段流式" = 阻塞隔离与流式出口同时生效；若第一帧前卡顿远超 200ms 且全服务变慢，回 §8.1 查是不是有人把阻塞调用写在了 `subscribeOn` 之外。
+
+**场景三：IoT 设备接入网关——让 EventLoop 只做 I/O，重活挪走**
+
+- **业务现场**：共享充电宝公司，几十万台机柜长连接上报状态，报文要解密 + 校验（CPU 重活）。
+- **痛点**：重解析若跑在 EventLoop 上，几万条连接的吞吐一起塌（§1.3 反则）。
+- **落点**：I/O 留在 EventLoop，重活 `subscribeOn(Schedulers.parallel())`（§7 调度器速查：parallel 是纯计算池）；设备状态要广播给运营大屏时，就是 [教程 03-WebFlux与响应式编程/03-Sinks详解 §7] 的多订阅者推送场景。
+
+**基础 demo**（把"解密校验"换成 sleep 占位——重点看**处理线程名**回显，谁干的活一眼可见）：
+
+```java
+// test/test31/controller/IotReportController.java —— 新文件，照抄即用
+package test.test31.controller;
+
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/**
+ * 场景三：设备上报——重活挪到 parallel 池，EventLoop 只收发
+ */
+@RestController
+@RequestMapping("/test31/iot")
+public class IotReportController {
+
+    // 设备上报报文（真实项目里 payload 是加密字节，这里用字符串代替）
+    public record DeviceReport(String deviceId, String payload) {}
+
+    // 假装是"解密 + CRC 校验"的 CPU 重活：sleep 只负责"占时长"，不是真计算
+    private String heavyParse(DeviceReport r) {
+        try {
+            Thread.sleep(50);
+        } catch (InterruptedException ignored) {
+        }
+        return r.deviceId() + "@" + r.payload().toUpperCase();
+    }
+
+    @PostMapping("/report")
+    public Mono<String> report(@RequestBody DeviceReport report) {
+        // 重活挪到 parallel 池（CPU 密集专用）；EventLoop 只负责收请求、发响应
+        return Mono.fromCallable(() -> heavyParse(report))
+                .subscribeOn(Schedulers.parallel())
+                // 把处理线程名回显进响应——谁干的活，一眼可见
+                .map(parsed -> "ack: " + parsed
+                        + "（处理线程: " + Thread.currentThread().getName() + "）");
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -X POST http://localhost:8081/test31/iot/report -H "Content-Type: application/json" -d '{"deviceId":"dev01","payload":"status-ok"}'
+```
+
+预期输出：
+
+```
+ack: dev01@STATUS-OK（处理线程: parallel-1）
+```
+
+看到 `parallel-*` = 重活确实没占 EventLoop（EventLoop 线程名是 `reactor-http-nio-*`，对照 §7）；若回显的是 `reactor-http-nio-*`，说明 `subscribeOn` 没写或写错了位置。
+
+**场景四：云控制台部署日志——`produces` 一个属性决定"流式"还是"攒一坨"**
+
+- **业务现场**：内部 PaaS 平台，用户点"部署"后页面逐行刷出构建日志。
+- **痛点**：日志随构建进程陆续产生，普通 JSON 接口只能"攒完整再回"；最常见的事故就是忘改 `produces`（§3.1 返回方式表第二行）。
+- **落点**：`Flux` + `produces = application/x-ndjson`（NDJSON：一行一个 JSON 值的流式格式），日志行产生一条推一条，前端流式读。
+
+**基础 demo**：
+
+```java
+// test/test31/controller/DeployLogController.java —— 新文件，照抄即用
+package test.test31.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import java.time.Duration;
+
+/**
+ * 场景四：部署日志逐行流式（NDJSON）
+ */
+@RestController
+@RequestMapping("/test31/deploy")
+public class DeployLogController {
+
+    // 模拟构建日志：每 500ms 产生一行共 5 行（真实项目里换成订阅构建进程的输出流）
+    @GetMapping(value = "/log", produces = MediaType.APPLICATION_NDJSON_VALUE)
+    public Flux<String> deployLog() {
+        return Flux.interval(Duration.ofMillis(500))
+                .take(5)   // 不加 take 就是不停止的无限流（§2.1 API 表的提醒）
+                .map(i -> "[build] step " + (i + 1) + "/5 done");
+    }
+}
+```
+
+✅ **跑一下**（`curl -N` 禁缓冲，才能看到逐行到达）：
+
+```bash
+curl -N http://localhost:8081/test31/deploy/log
+```
+
+预期输出：每隔约半秒蹦一行，五行后结束：
+
+```
+[build] step 1/5 done
+[build] step 2/5 done
+[build] step 3/5 done
+[build] step 4/5 done
+[build] step 5/5 done
+```
+
+把 `produces` 改回 `application/json` 再跑一遍做对照——五行会攒成 JSON 数组一次到达，这就是"流式 vs 攒一坨"的体感差异；看到逐行到达 = NDJSON 生效。
+
+❓ **一问自查**：① 场景二里 `Thread.sleep(200)` 为什么合法？（它被包在 `fromCallable` 里且 `subscribeOn(boundedElastic)`——阻塞发生在弹性池线程上；去掉任何一半，阻塞就落在 EventLoop 上，即 §8.1 坑一。）② 支付对账场景里"慢渠道占满查询线程"，和 §8.1 坑一里"JDBC 卡死 EventLoop"是同一种病吗？（是——本质都是"宝贵的线程在干等 I/O"；差别只是前者等下游 HTTP、后者等数据库，WebFlux 的解法都是"别让等的人占着线程"。）
+
+## 10. 总结
 
 - WebFlux 的本质是**线程模型革命**：少量 EventLoop 线程 + 非阻塞 I/O，专治"大量连接等慢 I/O"——这正是 LLM Agent 服务的画像
 - `Mono/Flux` 是**数据配方**而非数据；返回即声明，订阅才执行
@@ -671,7 +1028,7 @@ Mono.delay(10ms).block() => 抛 IllegalStateException: block()/blockFirst()/bloc
 下一步：本文只用到 Mono/Flux 的皮毛（just/map/flatMap/interval）。操作符全解（组合、过滤、时间、调度器）见下一篇 [教程 03-WebFlux与响应式编程/01-Reactor核心]；而"如何**主动向流里塞数据**"（进度推送、多页面共享 LLM 输出）则要等 [教程 03-WebFlux与响应式编程/03-Sinks详解]。
 
 
-## 10. 合上书自测
+## 11. 合上书自测
 
 1. `Mono.just(expensiveCall())` 与 `Mono.fromSupplier(() -> expensiveCall())`，哪个在组装期就执行了昂贵调用？依据是哪条心智模型？
 2. 同一个 `Flux<T>` 返回值，`produces = application/json` 与 `text/event-stream` 下客户端分别收到什么？这个开关挂在注解的哪个属性上？
@@ -680,7 +1037,7 @@ Mono.delay(10ms).block() => 抛 IllegalStateException: block()/blockFirst()/bloc
 5. SSE 流式中途 LLM 报错，为什么 `@ExceptionHandler` 收不回已推送的内容？正确做法是什么？
 
 
-## 11. 学完本篇的下钻地图
+## 12. 学完本篇的下钻地图
 
 按你现在最疼的问题跳篇，每条一句话：
 
@@ -694,4 +1051,4 @@ Mono.delay(10ms).block() => 抛 IllegalStateException: block()/blockFirst()/bloc
 | SSE 断线重连、Last-Event-ID 续传 | [教程 05-SpringAI核心机制/08-SSE流式通信 §7]；跨页面/跨会话的连接管理是另一个量级 → [教程 11-企业级架构主干/05-多页面流式响应与会话管理 §3] |
 | 还没看"WebFlux 还是 MVC"的选型账 | [教程 03-WebFlux与响应式编程/04-WebFlux-vs-MVC]——全篇独立成章，随时可跳 |
 
-跳之前先把 §10 的五道自测过一遍——答案全在正文里，答不上来说明该回头了。
+跳之前先把 §11 的五道自测过一遍——答案全在正文里，答不上来说明该回头了。

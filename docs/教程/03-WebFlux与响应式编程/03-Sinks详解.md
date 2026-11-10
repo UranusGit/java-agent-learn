@@ -1119,7 +1119,410 @@ Sinks 相关 OOM/泄漏，按顺序检查四项：
 「Sinks 排队的元素如何被下游按需拉取？→ [教程 03-WebFlux与响应式编程/02-背压与流量控制]」
 
 
-## 12. 适用场景与不适用场景
+## 12. 企业级应用场景
+
+> **本节做什么**：前文讲透了 Sinks 的机制（四形态、emit 语义、每会话路由、直播间）；本节把阀门装进真实企业的业务现场——每个行业"什么需求打破了冷流的恰好"、用哪个形态接住、demo 跑起来什么效果。与 §13「适用/不适用」的分工：那边是选型判断题，本节是行业现场题。
+
+### 12.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：什么需求打破了"恰好" | 卡点：为什么常规管道做不到 | 落点：本篇哪个形态接住 |
+|---|---|---|---|
+| AI 会议/协作产品·多端同看 | PC 发问、手机接着看、投屏全组看同一场回答 | 冷流多订阅=多次调用（不同步+成本翻倍） | 每轮直播间 `directBestEffort`（§10.3 形态二） |
+| 客服工作台·多标签页同会话 | 用户开着多个页面看同一会话的流 | 一份 token 流要灌 N 个页面 | 每会话 sink + `ConcurrentHashMap` 路由（§7.1/§10.3 形态一） |
+| 会议投屏/移动端·半路加入 | 观众中途进来，要求"从开头看" | 直播 sink 不回放，加入前的帧收不到 | `replay().limit(n)` 历史回放+实时追加（§4.3/§10.7 选内存档） |
+| 批处理/导出平台·进度条 | 后台线程任意时机产帧，前端要看进度 | 数据不自流、时机不受链控制 | FluxSink `LATEST` 外部灌入（§10.2.3） |
+| 协同编辑/白板·全员一致 | 一人跟不上就全场丢帧，保证步调一致 | 各端独立收发会各画各的 | `directAllOrNothing`（§4.2：全场一致失败） |
+| 金融交易·关键事件不丢 | 订单/成交事件一条不能丢 | 弱消费者不能丢帧，也不能无限堆内存 | 有界 `onBackpressureBuffer(n)` + `FAIL_OVERFLOW` 处置（§4.2 选型表） |
+| 发布系统/长任务·远程指令 | 运维远程发一条"中止/确认"指令，执行方等着收 | HTTP 一问一答表达不了"等着收" | `Sinks.One` 单值等待（§3.1）；纯信号用 `Sinks.Empty`（§3.2） |
+| 第三方 SDK 接入·回调桥接 | 支付网关/MQTT SDK 只给 `onMessage` 回调 | 命令式回调要进响应式管道 | `unicast` 单订阅者桥（§4.1） |
+| 监控大屏/收银台·当前状态值 | 大屏任何时候挂上，立刻显示"现在的状态" | 空流悬挂转圈，或要等下一次更新 | `replay().latestOrDefault(v)`（§10.7） |
+| 设备定位/网约车·实时坐标 | 司机坐标恒取最新，历史无意义 | 旧坐标堆积浪费带宽 | `replay().latest()`（§10.7） |
+| 高吞吐扇出·单线程保证 | 单 EventLoop 内已有串行保证的行情扇出 | 安全版 CAS 有开销 | `unsafe()` 省串行化开销（§6；并发调用=静默违约） |
+| IM/直播·长会话防内存膨胀 | 会话存活几小时、观众随时刷新补看 | `replay().all()` 历史无上界 | `limit(n)`/`limit(n, Duration)` 滚动窗口（§10.7 双上限档） |
+
+### 12.2 重点场景 × 基础 demo：照抄就能跑
+
+四个落地形态，每个配一个**自包含**基础 demo——一个启动类 + 几个小类 + 两条 curl 的最小实践件（本篇多个场景要开两个终端对照，验证步里会写明），不依赖文档之外任何已有工程。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.testNN`、启动类 `ApplicationTestNN`、路由前缀 `/testNN/**`、profile 名与配置文件名 `application-testNN.yaml` 逐字一致；工程号本身可以换（本篇 = **test34**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。
+
+骨架目录树（四个场景共用这一个工程，骨架在场景一建好）：
+
+```text
+src/main/java/test/test34/
+├── ApplicationTest34.java          # 启动类：挂 profile test34（场景一给出全文）
+└── controller/
+    ├── ReplayRoomController.java   # 场景一：半路加入看回放（replay 对照 bestEffort）
+    ├── SdkBridgeController.java    # 场景二：第三方回调 SDK 桥接（unicast）
+    ├── CommandController.java      # 场景三：远程单值指令（Sinks.One 长轮询）
+    └── StatusScreenController.java # 场景四：大屏当前状态值（latestOrDefault）
+src/main/resources/
+└── application-test34.yaml         # profile 配置（场景一给出全文）
+```
+
+**场景一：会议投屏/移动端·半路加入看回放——replay 与 bestEffort 的体感对照**
+
+- **业务现场**：一场 AI 回答正在直播（投屏给全组），会议中途有人加入，要求"从头看"。
+- **痛点**：直播 sink（`directBestEffort`）不回放——加入前的帧永久收不到，半路加入者看到的是"半截回答"。
+- **落点**：建房时换 `replay().limit(n)`——新订阅者先回放最近 n 帧、再无缝接直播（§4.3）；内存代价按 §10.7 的档位表选。
+
+**骨架三件套（先建好，后面三个场景直接加类）**——启动类全文：
+
+```java
+// test/test34/ApplicationTest34.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test34;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 03 夹 03 篇·企业级场景基础 demo
+ * 场景一 半路加入看回放 / 场景二 SDK 回调桥接 / 场景三 远程单值指令 / 场景四 大屏状态值
+ */
+@SpringBootApplication
+public class ApplicationTest34 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest34.class);
+        application.setAdditionalProfiles("test34");   // 挂上 application-test34.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test34.yaml`（全文照抄；exclude 清单 = 把与本 demo 无关的自动配置关掉——工程若带数据库/Redis/AI 等依赖，上下文会因缺它们的配置而起不来，排除后纯 WebFlux 就能启动；不带这些依赖的极简工程排除项不生效也无害）：
+
+```yaml
+server:
+  port: 8081
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+```
+
+场景一 controller 全文（两个建房端点：回放房 vs 纯直播房，同一 watch 入口）：
+
+```java
+// test/test34/controller/ReplayRoomController.java —— 新文件，照抄即用
+package test.test34.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 场景一：投屏/移动端半路加入——replay 房补历史再接直播，bestEffort 房只看后续
+ */
+@RestController
+@RequestMapping("/test34/replay")
+public class ReplayRoomController {
+
+    // roomId -> 直播房间；ConcurrentHashMap：begin 与 watch 来自不同请求线程
+    private final Map<String, Sinks.Many<String>> rooms = new ConcurrentHashMap<>();
+
+    /** 开"回放房"：replay().limit(20)——半路加入者先补最近 20 帧再接直播 */
+    @PostMapping("/begin/{roomId}")
+    public Mono<String> beginReplay(@PathVariable String roomId) {
+        return openRoom(roomId, Sinks.many().replay().limit(20));
+    }
+
+    /** 开"纯直播房"：directBestEffort——加入前的帧收不到（对照用） */
+    @PostMapping("/begin-live/{roomId}")
+    public Mono<String> beginLive(@PathVariable String roomId) {
+        return openRoom(roomId, Sinks.many().multicast().directBestEffort());
+    }
+
+    /** 两个建房入口共用的开播逻辑：5 帧、每 300ms 一帧（真实场景 = 一次 AI 回答的 token 流） */
+    private Mono<String> openRoom(String roomId, Sinks.Many<String> sink) {
+        rooms.put(roomId, sink);
+        Flux.interval(Duration.ofMillis(300))
+                .take(5)
+                .doOnNext(i -> sink.tryEmitNext("帧 " + (i + 1)))
+                .doOnComplete(() -> {
+                    sink.tryEmitComplete();
+                    rooms.remove(roomId);   // 答完清房：Sinks 终止后不可复用（§10.3）
+                })
+                .subscribe();   // demo 级忽略返回码；生产按 §5.2 口诀处理 EmitResult
+        return Mono.just("房间 " + roomId + " 已开播");
+    }
+
+    /** 任意端看直播：拿到房间的订阅端（asFlux），房已散给明确信号而不是空流悬挂 */
+    @GetMapping(value = "/watch/{roomId}", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> watch(@PathVariable String roomId) {
+        Sinks.Many<String> room = rooms.get(roomId);
+        return room != null ? room.asFlux() : Flux.just("[room ended]");
+    }
+}
+```
+
+✅ **跑一下**（开两个终端——回放房的体感）：
+
+```bash
+# 终端 1：开播
+curl -X POST http://localhost:8081/test34/replay/begin/meeting1
+# 终端 2：约 0.8 秒后（第 2~3 帧之间）才加入
+sleep 0.8 && curl -N http://localhost:8081/test34/replay/watch/meeting1
+```
+
+终端 2 预期输出（迟到 2 帧，但**从头看完**——前 3 帧是回放补的，后 2 帧是直播）：
+
+```
+data:帧 1
+data:帧 2
+data:帧 3
+data:帧 4
+data:帧 5
+```
+
+再跑纯直播房对照（换 roomId，同样 sleep 0.8 后加入）：
+
+```bash
+curl -X POST http://localhost:8081/test34/replay/begin-live/meeting2
+sleep 0.8 && curl -N http://localhost:8081/test34/replay/watch/meeting2
+```
+
+终端 2 预期输出（只收到加入之后的帧 4、5——前 3 帧永久收不到）：
+
+```
+data:帧 4
+data:帧 5
+```
+
+看到两种收帧序列的差异 = `replay` 的"迟到者补看"语义；业务判据：**内容帧一帧几个字的对话类，"从头看"体验最好（replay 免费提供）**；纯进度/坐标类则不需要回放（bestEffort 足够且零内存代价）。
+
+**场景二：第三方 SDK 接入·回调桥接——命令式 onMessage 变响应式流**
+
+- **业务现场**：支付网关/MQTT/串口设备 SDK 只提供回调式接口 `onMessage(String)`——消息到达时机完全由外部控制。
+- **痛点**：回调是命令式的，下游却想要响应式流（SSE 推送/操作符加工/背压管理）——两个世界接不上。
+- **落点**：`unicast().onBackpressureBuffer()` 单订阅者桥（§4.1）——sink 写入端注册为 SDK 的监听器，`asFlux()` 给唯一消费者。
+
+**基础 demo**：
+
+```java
+// test/test34/controller/SdkBridgeController.java —— 新文件，照抄即用
+package test.test34.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+/**
+ * 场景二：回调式 SDK → 响应式流——unicast 桥（写入端=SDK 监听器，订阅端=这条 SSE）
+ */
+@RestController
+@RequestMapping("/test34/sdk")
+public class SdkBridgeController {
+
+    // 桥本体：unicast——明确只有一个消费者（这条 SSE）；onBackpressureBuffer 缓冲回调先于订阅到达的帧
+    private final Sinks.Many<String> bridge = Sinks.many().unicast().onBackpressureBuffer();
+
+    // 模拟 SDK 的回调监听器槽位（真实场景：sdk.setMessageListener(...) 注册的就是它）
+    private final AtomicReference<Consumer<String>> listener =
+            new AtomicReference<>(msg -> { /* SDK 未就绪时收到的消息丢弃 */ });
+
+    /** 构造期把 sink 写入端注册为"SDK 监听器"——命令式→响应式的焊点 */
+    public SdkBridgeController() {
+        listener.set(msg -> bridge.emitNext(msg, Sinks.EmitFailureHandler.FAIL_FAST));
+    }
+
+    /** 消费端：SDK 的消息以响应式流形式到达（唯一订阅者——第二个订阅者会被 unicast 拒绝） */
+    @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> events() {
+        return bridge.asFlux();
+    }
+
+    /** 触发端：模拟 SDK 收到外部消息 → 回调触发（真实场景这一步发生在 SDK 自己的线程里） */
+    @PostMapping("/fire/{msg}")
+    public Mono<String> fire(@PathVariable String msg) {
+        listener.get().accept("SDK消息[" + msg + "]@" + System.currentTimeMillis());
+        return Mono.just("已回调: " + msg);
+    }
+}
+```
+
+✅ **跑一下**（两个终端——先挂消费者、再触发回调）：
+
+```bash
+# 终端 1：挂上消费端（会一直挂着等消息）
+curl -N http://localhost:8081/test34/sdk/events
+# 终端 2：模拟 SDK 收到三条外部消息
+curl -X POST http://localhost:8081/test34/sdk/fire/order-paid
+curl -X POST http://localhost:8081/test34/sdk/fire/refund-request
+```
+
+终端 1 预期输出（每条 fire 立刻变成一帧——回调世界与响应式世界接通了）：
+
+```
+data:SDK消息[order-paid]@1762...
+data:SDK消息[refund-request]@1762...
+```
+
+看到帧到达 = 桥接成立。两个业务注意点：① unicast 只许一个订阅者——再开一个终端挂 `/events` 会直接报"Unicast Sinks allow only a single Subscriber"，需要多方订阅就换 multicast（§4.2）；② 回调先于订阅到达的帧不会丢（`onBackpressureBuffer` 缓冲住了）——订阅晚一点也收得到，这是 unicast+buffer 组合对"SDK 比消费者先启动"的天然兼容。
+
+**场景三：发布系统/长任务·远程单值指令——Sinks.One 做"等着收"的长轮询**
+
+- **业务现场**：发布系统正在灰度，运维随时可能发一条"中止"指令；执行方挂在那里等指令，收到才继续。
+- **痛点**：HTTP 一问一答表达不了"我在这等着，指令来了立刻告诉我"；轮询既慢又费请求。
+- **落点**：`Sinks.One` 单值等待（§3.1）——CompletableFuture 的响应式版；指令到达即完成，等待方立刻醒。纯信号（不带载荷）的同类需求用 `Sinks.Empty`（§3.2）。
+
+**基础 demo**：
+
+```java
+// test/test34/controller/CommandController.java —— 新文件，照抄即用
+package test.test34.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
+
+/**
+ * 场景三：远程单值指令——等待方挂 SSE 长轮询，发令方一条 POST 唤醒
+ */
+@RestController
+@RequestMapping("/test34/command")
+public class CommandController {
+
+    // "待收指令"槽位：volatile——send（写）与 wait（读）来自不同请求线程
+    private volatile Sinks.One<String> pending = Sinks.one();
+
+    /** 等待端：挂着直到指令到达（SSE 输出；真实场景 = 发布流程阻塞在"等确认"这一步） */
+    @GetMapping(value = "/wait", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> waitCommand() {
+        return pending.asMono()
+                // 单值到达（或流终止）才往下走——等待期间这条连接什么都不发
+                .flatMapMany(cmd -> Flux.just("收到指令: " + cmd));
+    }
+
+    /** 发令端：发出指令并唤醒等待方；再换一个新 Sinks.One 等下一轮（One 用完即弃） */
+    @PostMapping("/send/{cmd}")
+    public Mono<String> send(@PathVariable String cmd) {
+        Sinks.One<String> current = pending;
+        current.emitValue(cmd, Sinks.EmitFailureHandler.FAIL_FAST);
+        pending = Sinks.one();   // 一次性语义：本轮指令已消费，下一轮等待要新槽位
+        return Mono.just("已发出: " + cmd);
+    }
+}
+```
+
+✅ **跑一下**（两个终端——指令到达瞬间，等待端立刻醒）：
+
+```bash
+# 终端 1：挂上等待端（挂着不动，像在等审批）
+curl -N http://localhost:8081/test34/command/wait
+# 终端 2：几秒后发出中止指令
+curl -X POST http://localhost:8081/test34/command/send/STOP-DEPLOY
+```
+
+终端 1 预期输出（POST 发出的瞬间到达，然后流正常结束）：
+
+```
+data:收到指令: STOP-DEPLOY
+```
+
+看到等待端"挂起→瞬间唤醒→收尾" = 单值等待语义跑通。再次 `POST /send` 之前要先重挂 `/wait`（旧槽位已消费、新槽位已换）——这正是 `Sinks.One` "恰好 1 个值"的一次性语义（§3.1 的 FAIL_TERMINATED 纪律）；失败排查：等待端永远不醒 → send 打到了旧槽位（先 wait 后 send 的顺序反了）。
+
+**场景四：监控大屏·当前状态值——大屏任何时候挂上，立刻显示"现在"**
+
+- **业务现场**：运维大屏显示系统当前状态（正常/高峰/降级），值班员随时打开页面。
+- **痛点**：用空直播流，大屏挂上后要干等下一次状态更新才显示东西（一直转圈）；用 replay 全量，打开时先刷一屏过时状态。
+- **落点**：`replay().latestOrDefault(v)`（§10.7）——恒只重放最后一条；没历史时给默认值，大屏打开即有内容。
+
+**基础 demo**：
+
+```java
+// test/test34/controller/StatusScreenController.java —— 新文件，照抄即用
+package test.test34.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
+
+/**
+ * 场景四：大屏当前状态值——latestOrDefault 恒重放最后一条，打开即见"现在"
+ */
+@RestController
+@RequestMapping("/test34/screen")
+public class StatusScreenController {
+
+    // 状态阀门：latestOrDefault——没更新过给默认值，更新过永远只重放最新一条（内存恒 1 条）
+    private final Sinks.Many<String> status =
+            Sinks.many().replay().latestOrDefault("状态: 系统初始化");
+
+    /** 状态更新端：运维动作/健康检查触发（真实场景 = 定时健康检查的结果写入） */
+    @PostMapping("/update/{state}")
+    public Mono<String> update(@PathVariable String state) {
+        status.tryEmitNext("状态: " + state);
+        return Mono.just("已更新: " + state);
+    }
+
+    /** 大屏端：任何时候挂上，立刻拿到"当前状态值"，之后随更新实时刷新 */
+    @GetMapping(value = "/live", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> live() {
+        return status.asFlux();
+    }
+}
+```
+
+✅ **跑一下**（先连续更新三次状态，再"打开大屏"）：
+
+```bash
+curl -X POST http://localhost:8081/test34/screen/update/正常
+curl -X POST http://localhost:8081/test34/screen/update/高峰
+curl -X POST http://localhost:8081/test34/screen/update/降级
+# 然后新终端挂大屏（模拟值班员这时候才打开页面）
+curl -N http://localhost:8081/test34/screen/live
+```
+
+大屏端预期输出（只有一条——最新的"降级"，不是三条历史）：
+
+```
+data:状态: 降级
+```
+
+之后再 POST 一次 `/update/恢复`，大屏立刻追加 `data:状态: 恢复`——"打开即见现在 + 持续刷新"两个需求一条 API 满足。对照试验：把建房处换成 `replay().all()`，大屏会先把"正常/高峰/降级"三条旧状态全刷一遍——对大屏是误导（过时状态也是状态）。内存账：`latestOrDefault` 恒 1 条（§10.7 档位表），一万个大屏会话也不膨胀。
+
+❓ **一问自查**：场景一与场景四都用了 replay 族，为什么前者选 `limit(n)` 后者选 `latestOrDefault(v)`？（前者要"补看最近 n 帧"——滚动窗口；后者只要"当前一个值"——恒 1 条。选型依据是 §10.7 的内存档位表：补看深度决定缓冲上限，而大屏的历史状态本身没有业务价值。）
+
+## 13. 适用场景与不适用场景
 
 ### 适用场景 ✅
 

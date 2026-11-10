@@ -614,7 +614,413 @@ class GlobalErrorHandler {
 | 把 `e.getMessage()`/堆栈直接塞进错误响应体或降级帧 | 上游响应体、内部类名、端点泄露给前端 | 全量只进日志（traceId 关联）；响应体只放稳定码+脱敏文案+traceId（§5.1） |
 
 
-## 7. 适用场景与不适用场景
+## 7. 企业级应用场景
+
+> **本节做什么**：前文讲了四个硬骨头的机制与规格；本节把它们放进真实企业的业务现场——每个行业卡在哪、用哪个机制接住、demo 跑起来什么效果。与 §8「适用/不适用」的分工：那边是抽象条件清单，本节是行业现场对号入座。
+
+### 7.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个机制接住 |
+|---|---|---|---|
+| 微服务电商/金融·全链路追踪 | traceId 要贯穿网关→服务→工具层，排障时一条链串起来 | ThreadLocal 在线程迁移的管道里失灵（§1.1） | Reactor Context：WebFilter 写 + `deferContextual` 读（§1.3） |
+| 多租户 SaaS·租户上下文 | 租户 ID/权限等级要在管道每一段可用且不可串 | 线程切换后 ThreadLocal 取到别的租户 | Context 背包随流传播（§1.2） |
+| 在线协作/协同编辑 | 多人同时编辑，客户端要插话、要双向 | SSE 单向表达不了"客户端→服务端" | WebSocket + 每连接 unicast sink（§2） |
+| 互动课堂/AI 讲师 | 学生举手"停一下"，AI 讲解立刻打断 | 双向打断语义 + 连接级隔离 | WebSocket `takeUntil("stop")`（§2 示例） |
+| 车联网·司机端推送 | 弱网司机端恢复后只要"现在的进度" | 旧进度补播是浪费且滞后 | `onBackpressureLatest`（§3） |
+| 审计/合规·审计流水落库 | 一条不能丢、内存要有红线、落库不可并发乱序 | 无界 buffer 会 OOM，直接丢是合规事故 | 三参 `buffer` + `DROP_OLDEST` + `concatMap` 串行落库（§3 经典变体） |
+| 支付/第三方渠道调用 | 渠道接口偶发抖动，重试不能雪上加霜 | 无退避的重试在故障期放大流量 | `retryWhen(Retry.backoff + jitter + filter)`（§4.2） |
+| AI 客服·成本止损 | 用户关页面，按 token 计费的调用要尽快止损 | 取消传播只管流本身，注册表/计数要自己清 | `doOnCancel` 摘条目 + `doFinally` 必达审计（§4.4） |
+| 网关平台·超时治理 | 上游/服务端/客户端三层的放弃点互相打架 | 各配各的超时=用户已走服务端照算 | 三层旋钮对齐：`responseTimeout`/`take`/`idle-timeout`（§4.5） |
+| 开放平台·对外错误出口 | 上游报错不能透传给外部（泄露内部拓扑） | 流中途错误改不了状态码，响应体要脱敏 | 三出口分工 + ProblemDetail 统一错误体（§5.1） |
+| 会话平台·断连清理 | 万级长连接，断开的连接要立刻摘除 | 注册表只增不减=慢性泄漏 | `doOnCancel` 钩子 + Map.remove（§4.4） |
+| Agent 平台·流式帧语义路由 | 前端要区分"增量 token/终态/错误"三类帧 | 纯 data: 文本只能靠内容猜 | `ServerSentEvent` 的 event 维度（§2.1） |
+
+### 7.2 重点场景 × 基础 demo：照抄就能跑
+
+四个落地形态，每个配一个**自包含**基础 demo——一个启动类 + 几个小类 + 一条 curl 的最小实践件，不依赖文档之外任何已有工程。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.testNN`、启动类 `ApplicationTestNN`、路由前缀 `/testNN/**`、profile 名与配置文件名 `application-testNN.yaml` 逐字一致；工程号本身可以换（本篇 = **test36**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。
+
+骨架目录树（四个场景共用这一个工程，骨架在场景一建好）：
+
+```text
+src/main/java/test/test36/
+├── ApplicationTest36.java          # 启动类：挂 profile test36（场景一给出全文）
+├── config/
+│   └── TenantContextFilter.java    # 场景一：租户上下文 WebFilter（场景一全文）
+└── controller/
+    ├── TenantController.java       # 场景一：Context 读取端点（场景一全文）
+    ├── AuditController.java        # 场景二：审计受保护落库（场景二全文）
+    ├── CostGuardController.java    # 场景三：断连止损与取消清理（场景三全文）
+    ├── PayApiController.java        # 场景四：对外 API + 稳定错误码（场景四全文）
+    └── GlobalErrorHandler.java     # 场景四：统一错误出口（场景四全文）
+src/main/resources/
+└── application-test36.yaml         # profile 配置（场景一给出全文）
+```
+
+**场景一：多租户 SaaS·租户上下文贯穿——Context 替代 ThreadLocal 跑一遍就懂**
+
+- **业务现场**：SaaS 平台几百个企业租户，每个请求带 `X-Tenant-Id` 头，管道各段（业务、审计、错误出口）都要拿到当前租户。
+- **痛点**：MVC 的 ThreadLocal 拦截器写法在 WebFlux 里会串租户——线程切换后取到的是别的请求塞的值（§1.1 失灵现场）。
+- **落点**：WebFilter 在最靠近订阅端 `contextWrite` 写入，任意层 `deferContextual` 读取（§1.2 规格表）；键不存在用 `getOrDefault` 兜底。
+
+**骨架三件套（先建好，后面三个场景直接加类）**——启动类全文：
+
+```java
+// test/test36/ApplicationTest36.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test36;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 03 夹 05 篇·企业级场景基础 demo
+ * 场景一 租户上下文贯穿 / 场景二 审计受保护落库 / 场景三 断连止损 / 场景四 统一错误出口
+ */
+@SpringBootApplication
+public class ApplicationTest36 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest36.class);
+        application.setAdditionalProfiles("test36");   // 挂上 application-test36.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test36.yaml`（全文照抄；exclude 清单 = 把与本 demo 无关的自动配置关掉——工程若带数据库/Redis/AI 等依赖，上下文会因缺它们的配置而起不来，排除后纯 WebFlux 就能启动；不带这些依赖的极简工程排除项不生效也无害）：
+
+```yaml
+server:
+  port: 8081
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+```
+
+场景一两个类全文（过滤器写入 + 端点读取）：
+
+```java
+// test/test36/config/TenantContextFilter.java —— 新文件，照抄即用
+package test.test36.config;
+
+import org.springframework.core.annotation.Order;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.WebFilter;
+import org.springframework.web.server.WebFilterChain;
+import reactor.core.publisher.Mono;
+import reactor.util.context.Context;
+
+/**
+ * 场景一：租户上下文过滤器——在最靠近订阅端写入，全管道（含异常出口）都能读到（§1.3 形态）
+ */
+@Component
+@Order(-100)
+public class TenantContextFilter implements WebFilter {
+
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+        String tenantId = exchange.getRequest().getHeaders().getFirst("X-Tenant-Id");
+        if (tenantId == null) {
+            tenantId = "guest";   // 匿名租户：内部工具/未登录形态
+        }
+        return chain.filter(exchange)
+                // contextWrite 写在链末端：Context 搭订阅信号向上游传播（§1.2 反直觉点）
+                .contextWrite(Context.of("tenantId", tenantId));
+    }
+}
+```
+
+```java
+// test/test36/controller/TenantController.java —— 新文件，照抄即用
+package test.test36.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+
+/**
+ * 场景一：任意深层端点读租户——不传参、不 ThreadLocal，Context 随流自带
+ */
+@RestController
+@RequestMapping("/test36/tenant")
+public class TenantController {
+
+    @GetMapping("/data")
+    public Mono<String> data() {
+        // deferContextual：从随流传播的 ContextView 里读租户（§1.2 规格表）
+        return Mono.deferContextual(ctx ->
+                Mono.just("租户 " + ctx.getOrDefault("tenantId", "guest") + " 的数据"));
+    }
+}
+```
+
+✅ **跑一下**（带与不带租户头各来一次）：
+
+```bash
+curl -H "X-Tenant-Id: acme" http://localhost:8081/test36/tenant/data
+curl http://localhost:8081/test36/tenant/data
+```
+
+预期输出：
+
+```
+租户 acme 的数据
+租户 guest 的数据
+```
+
+看到两种回显 = Context 的"写入一次、全链可读"跑通；换别的租户头值再试，回显永远跟着当前请求走、绝不串——这就是替代 ThreadLocal 的验证。失败排查：永远回显 guest → `@Order(-100)` 或 `@Component` 漏了（过滤器没挂进链，Context 从未写入）。
+
+**场景二：审计/合规·审计流水受保护落库——有界缓冲 + 串行落库**
+
+- **业务现场**：合规要求每笔业务动作都留审计，审计流水落库不可并发乱序，且高峰期不能把内存吃穿。
+- **痛点**：无界缓冲在审计消费变慢时会 OOM；直接丢是合规事故；并发写库顺序乱掉对不上账。
+- **落点**：§3 经典变体——三参 `buffer(容量, 溢出回调, DROP_OLDEST)` 守内存红线（丢最老保最新：出事时最近发生了什么才关键），`concatMap` 串行落库保顺序，丢弃计数必接监控。
+
+**基础 demo**（落库用 20ms 延迟模拟，控制台可见落库顺序；统计端点看累计数）：
+
+```java
+// test/test36/controller/AuditController.java —— 新文件，照抄即用
+package test.test36.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
+import reactor.core.publisher.BufferOverflowStrategy;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 场景二：审计流水——有界缓冲(丢最老保最新) + 溢出计数 + concatMap 串行落库
+ */
+@RestController
+@RequestMapping("/test36/audit")
+public class AuditController {
+
+    private final AtomicInteger persisted = new AtomicInteger(0);   // 已落库条数
+    private final AtomicInteger dropped = new AtomicInteger(0);     // 溢出丢弃条数（必须接告警）
+
+    // 审计阀门：最多暂存 1 万条，满后丢最老保最新，被丢的过回调计数（§3 经典变体）
+    private final Sinks.Many<String> auditSink = Sinks.many().multicast().onBackpressureBuffer(
+            10_000,
+            d -> dropped.incrementAndGet(),
+            BufferOverflowStrategy.DROP_OLDEST);
+
+    /** 常驻消费：串行落库（依赖顺序、不可并发写）——demo 级自订阅，进程存活期间持续消费 */
+    public AuditController() {
+        auditSink.asFlux()
+                .concatMap(evt -> Mono.delay(Duration.ofMillis(20))
+                        .map(i -> evt))   // 模拟一次落库耗时 20ms
+                .subscribe(evt -> {
+                    persisted.incrementAndGet();
+                    System.out.println("[审计落库] " + evt);
+                });
+    }
+
+    /** 业务动作产生审计（真实场景 = 各业务 service 调它） */
+    @PostMapping("/{event}")
+    public Mono<String> record(@PathVariable String event) {
+        auditSink.tryEmitNext("event=" + event + "@" + System.currentTimeMillis());
+        return Mono.just("已受理");
+    }
+
+    /** 审计对账出口：落库数 + 丢弃数——丢弃持续非零就要扩消费能力（§7.2 水位判据，02 篇） */
+    @GetMapping("/stats")
+    public Mono<String> stats() {
+        return Mono.just("已落库 " + persisted.get() + " 条，溢出丢弃 " + dropped.get() + " 条");
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -X POST http://localhost:8081/test36/audit/order-created
+curl -X POST http://localhost:8081/test36/audit/refund-approved
+# 等 1 秒（落库是异步的），看对账
+curl http://localhost:8081/test36/audit/stats
+```
+
+预期输出（控制台按**产生顺序**落库；对账端点两个计数对得上）：
+
+```
+[审计落库] event=order-created@1762...
+[审计落库] event=refund-approved@1762...
+已落库 2 条，溢出丢弃 0 条
+```
+
+看到控制台按顺序打印 = `concatMap` 串行落库保住对账顺序；看到 stats 两个计数 = 审计链路"一条一条数得清"。高峰期丢弃计数持续非零时，正解是扩消费并行度（改 `concatMap` 为带并发度的落库），不是调大缓冲——缓冲只吸收抖动，不吸收持续的速率差（02 篇 §11 的判据）。
+
+**场景三：AI 客服·断连止损——用户关页面，注册表立刻摘除**
+
+- **业务现场**：万级长连接的会话平台，每条流在注册表登记；用户随时关页面。
+- **痛点**：断开的连接不摘条目 = 注册表只增不减（慢性泄漏）；断连后流还在白烧生产资源。
+- **落点**：§4.4——取消传播免费管流本身，流外资源（注册表条目）挂 `doOnCancel` 清理；`doFinally` 做必达审计。
+
+**基础 demo**（`--max-time 1` 故意只拉 1 秒就断开，模拟用户关页面）：
+
+```java
+// test/test36/controller/CostGuardController.java —— 新文件，照抄即用
+package test.test36.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 场景三：断连止损——doOnCancel 摘注册条目（流外资源），doFinally 必达审计
+ */
+@RestController
+@RequestMapping("/test36/guard")
+public class CostGuardController {
+
+    // 会话注册表（流外资源：取消传播不会替你清它，§4.4）
+    private final Map<String, Boolean> registry = new ConcurrentHashMap<>();
+
+    @GetMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> chat(@RequestParam String sessionId) {
+        registry.put(sessionId, true);   // 登记本条流——不挂清理就是泄漏
+        System.out.println("[注册] " + sessionId + "，当前在线 " + registry.size());
+        return Flux.interval(Duration.ofMillis(300))
+                .take(20)   // 正常形态最多 20 帧（真实场景 = LLM 回答流）
+                .map(i -> "回答片段 " + (i + 1))
+                // 只在用户中途走人时触发：摘条目 + 止损（真实场景这里同时停计费调用）
+                .doOnCancel(() -> {
+                    registry.remove(sessionId);
+                    System.out.println("[止损] " + sessionId + " 断开：注册条目已摘除，剩余在线 "
+                            + registry.size());
+                })
+                // 三种结局（完成/出错/取消）都必达：审计只信它（§4.4 钩子分工表）
+                .doFinally(sig -> System.out.println("[审计] 流结束: " + sig));
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -N --max-time 1 "http://localhost:8081/test36/guard/chat?sessionId=u1"
+```
+
+预期输出（响应体收 2-3 帧后断开；看控制台）：
+
+```
+[注册] u1，当前在线 1
+[止损] u1 断开：注册条目已摘除，剩余在线 0
+[审计] 流结束: CANCEL
+```
+
+控制台三行连起来读 = 完整的断连生命周期：登记 → 1 秒后客户端断开 → 条目摘除（`doOnCancel`，只有取消才触发）→ 审计记录 `CANCEL`（`doFinally`，三种结局必达）。对照试验：等满 20 帧（6 秒）不掐断——控制台是 `[审计] 流结束: ON_COMPLETE` 且没有"止损"行：`doOnCancel` 不触发，这就是两个钩子分工的体感版。
+
+**场景四：开放平台·统一错误出口——稳定错误码 + 脱敏 + 关联键，一个不少**
+
+- **业务现场**：开放平台对外暴露 API，上游（渠道/推理层）报错时不能把内部信息透传给调用方。
+- **痛点**：直接回 `e.getMessage()` 会泄露上游响应体、内部端点、类名堆栈——错误响应是攻击者的侦察源（§5.1 异常卫生三条）。
+- **落点**：§5.1 生产形态——`@RestControllerAdvice` + ProblemDetail（RFC 9457 标准错误体）：稳定错误码、脱敏 detail、Context 里的关联键；全量堆栈只进日志。
+
+**基础 demo**（骨架用场景一的 `TenantContextFilter`——错误出口与主链同一条订阅，Context 照常读得到）：
+
+```java
+// test/test36/controller/PayApiController.java —— 新文件，照抄即用
+package test.test36.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+
+/**
+ * 场景四：对外 API——业务校验失败抛领域异常，出口统一在 GlobalErrorHandler
+ */
+@RestController
+@RequestMapping("/test36/api")
+public class PayApiController {
+
+    /** 领域异常：包私有即可（只在本模块内抛接，不跨包共享） */
+    static class QuotaExceededException extends RuntimeException {
+        QuotaExceededException(String message) { super(message); }
+    }
+
+    @GetMapping("/pay")
+    public Mono<String> pay() {
+        // 模拟配额校验失败（真实场景 = 渠道限流/余额不足等可预期业务错误）
+        return Mono.error(new QuotaExceededException("本月调用配额已用尽"));
+    }
+}
+```
+
+```java
+// test/test36/controller/GlobalErrorHandler.java —— 新文件，照抄即用
+package test.test36.controller;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import reactor.core.publisher.Mono;
+
+/**
+ * 场景四：统一错误出口——稳定码 + 脱敏 detail + 租户关联键；原始异常只进日志
+ */
+@RestControllerAdvice
+public class GlobalErrorHandler {
+
+    @ExceptionHandler(PayApiController.QuotaExceededException.class)
+    public Mono<ResponseEntity<ProblemDetail>> handleQuota(PayApiController.QuotaExceededException e) {
+        // Context 在异常出口照样读得到（§5.1：出口与主链同一条订阅）
+        return Mono.deferContextual(ctx -> {
+            // 脱敏：响应体不回 e.getMessage() 的原始渠道报错，只给行动指引
+            ProblemDetail body = ProblemDetail.forStatusAndDetail(
+                    HttpStatus.TOO_MANY_REQUESTS, "本月配额已用尽，请升级套餐或下月再试");
+            body.setProperty("code", "QUOTA_EXCEEDED");          // 稳定错误码：调用方据此分支
+            body.setProperty("tenantId", ctx.getOrDefault("tenantId", "-"));   // 关联键：排障对账
+            return Mono.just(ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(body));
+        });
+    }
+}
+```
+
+✅ **跑一下**（带租户头打一个必错端点）：
+
+```bash
+curl -H "X-Tenant-Id: acme" http://localhost:8081/test36/api/pay
+```
+
+预期输出（HTTP 429 + 结构化错误体——三样东西各就各位）：
+
+```json
+{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"本月配额已用尽，请升级套餐或下月再试","properties":{"code":"QUOTA_EXCEEDED","tenantId":"acme"}}
+```
+
+对照看三样：`code`（调用方程序化分支靠它，不解析文案）、`detail`（脱敏行动指引——原始异常消息"本月调用配额已用尽"的渠道细节没有透传）、`tenantId`（排障时用它在日志里定位这一笔）。真正的红线试金石：把 `handleQuota` 里改成 `body.setProperty("detail", e.getMessage())` 之外的任何"透传原始异常"写法——上游报错（含内部端点）就进了对外响应，这就是 §5.1 异常卫生要拦的事。
+
+❓ **一问自查**：场景三里 `doOnCancel` 与 `doFinally` 都挂了清理，为什么不能只留 `doFinally` 一个？（注册表摘除只在"用户中途走人"才有意义——`doFinally` 虽然三种结局都触发，但正常完成时条目本来就该保留到流结束才摘；两个钩子的分工 = §4.4 表：`doOnCancel` 管中途走人的专项清理，`doFinally` 管无论如何都要做的审计。）
+
+## 8. 适用场景与不适用场景
 
 ### 适用场景 ✅
 
@@ -632,7 +1038,7 @@ class GlobalErrorHandler {
 - **对已产出 token 的流盲目 retry**：重新订阅 = LLM 重新计费，重试只允许作用于"发送前失败"（§4.2 铁律）
 
 
-## 8. 总结
+## 9. 总结
 
 - **Context 是 ThreadLocal 的响应式替代**：不可变、随订阅向上游传播；`contextWrite` 写、`deferContextual` 读；管道内禁止 block 式读取
 - **WebSocket 用于双向**（打断/协作），SSE 用于服务器单向推送——Agent 默认 SSE，需要打断才升级 WS；每连接一个 unicast sink

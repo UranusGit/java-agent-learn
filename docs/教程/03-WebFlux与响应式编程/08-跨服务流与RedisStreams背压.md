@@ -734,7 +734,386 @@ class CrossPodSseController {
 **适用场景**：无状态多实例部署、SSE 连接与生产 Pod 天然分离、事件流需多组消费（SSE 网关 + 审计 + 评估采样）。
 **不适用场景**：单实例或粘性路由已解决——多一跳 Redis 纯属增加延迟与故障面；超大流量事件（token 级 × 万级会话）应评估 Kafka（分区并行、磁盘顺序写）而非 Redis（内存成本、单节点吞吐上限）。
 
-## 8. 陷阱清单
+## 8. 企业级应用场景
+
+> **本节做什么**：前文讲透了跨进程流的机制与三路线；本节把 Streams/消费组装进真实企业的业务现场——谁在为什么问题用消费组、demo 跑起来什么效果。与 §9 陷阱清单的分工：那边是"做错了什么样"，本节是"企业里怎么把它用对"。本节三个 demo 需要一个本地 Redis（`docker run -d --name redis-lab -p 6379:6379 redis:7`）。
+
+### 8.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪一招接住 |
+|---|---|---|---|
+| 多实例 AI 客服·K8s 部署 | 提问 POST 与 SSE 连接被负载均衡落到不同 Pod | 进程内 Sinks 的 Map 跨不过 Pod 边界（§1 裂缝） | 粘性路由默认首选；扩缩容痛/多组消费才升级广播（§1 决策） |
+| Agent 平台·断线重连补帧 | 用户断网 30 秒回来，要看到错过的回答 | 内存热流对断开的连接已丢帧 | 落地日志兜底：`startWith` 补历史 + 游标续读（§7.1 不变式 ③） |
+| 审计/评估采样·多组消费 | LLM 输出流同时喂 SSE 网关、审计、评估采样器 | 三方速率不同、各自断线重连互不拖累 | 消费组独立游标：各组全量消费互不干扰（§3/§8.2 场景一） |
+| 订单/交易平台·崩溃恢复 | 处理到一半 Pod 崩溃，消息卡在 PEL 没人管 | 消息"已投递未确认"永久滞留 | `claim(minIdleTime)` 认领重投 + 成功才 ACK（§3/§8.2 场景二） |
+| IoT 遥测·Redis 内存保护 | 几十万设备高频上报，历史帧无限堆积 | 内存型 Redis 被历史撑爆 | `XAddOptions.maxlen(n)` + 滞后告警（§5 档位 2/§8.2 场景三） |
+| 高并发任务队列·慢消费者 | 任务生产快、处理慢（OCR/转码/批量推理） | 全并发消费打爆下游 | 档位 1：`COUNT + flatMap(fn, n) + ACK 驱动`（§5 档位 1） |
+| 内容审核流水·at-least-once | 审核动作一条不能丢、失败要能重试 | 失败也确认 = 消息静默丢失 | 失败不 ACK 留 PEL + 重投 + 幂等消费（§9 陷阱表第 3 行） |
+| IM/推送平台·独立发布 | 业务代码天天发版，百万长连接不能跟着断 | 业务实例兼连接职责时互相拖累 | 路线三业务连接分离：队列是唯一契约（§7.3） |
+| 微服务事件骨干·迁移路径 | 流量涨到 Redis 单节点吞吐上限 | 直接换组件是大手术 | 三路线换 Kafka 只动"队列那一层"（§7.3.4/§6 对照表） |
+| 实时协作·扇出成本控制 | 广播到全实例，多数实例没有该会话连接 | 全量扇出浪费带宽与 CPU | 常驻订阅 + 本地过滤 O(1)（§7.2 三个不变式） |
+| 弹幕/直播间·可丢数据流 | token/进度帧丢了不影响正确性 | 为可丢数据做背压是过度设计 | 决策树第一分支：不做背压，裁剪 + 只看最新（§4） |
+| 跨服务强契约·协议背压 | 不可丢且必须反压生产者（审批流/计费） | Redis 通知不到生产者停下 | 档位 3 信用计数器或评估 RSocket（§5 档位 3） |
+
+### 8.2 重点场景 × 基础 demo：照抄就能跑
+
+三个落地形态，每个配一个**自包含**基础 demo；本篇 demo 需要本地 Redis 与一个额外依赖，骨架在场景一建好。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.testNN`、启动类 `ApplicationTestNN`、路由前缀 `/testNN/**`、profile 名与配置文件名 `application-testNN.yaml` 逐字一致；工程号本身可以换（本篇 = **test39**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。前置：本地 Redis（`docker run -d --name redis-lab -p 6379:6379 redis:7`）。
+
+**需在 pom.xml 添加依赖**（Redis 响应式访问；版本由 Boot 4.1.0 parent 管理）：
+
+```xml
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
+</dependency>
+```
+
+骨架目录树（三个场景共用这一个工程，骨架在场景一建好）：
+
+```text
+src/main/java/test/test39/
+├── ApplicationTest39.java          # 启动类：挂 profile test39（场景一给出全文）
+└── controller/
+    ├── DualGroupController.java    # 场景一：双消费组独立游标（场景一全文）
+    ├── ClaimRecoverController.java # 场景二：僵尸消息 claim 认领重投（场景二全文）
+    └── TrimGuardController.java    # 场景三：MAXLEN 裁剪保护（场景三全文）
+src/main/resources/
+└── application-test39.yaml         # profile 配置（场景一给出全文——注意本篇不排除 Redis 自动配置）
+```
+
+**场景一：审计 + 网关·双消费组独立游标——同一事件流喂两方，互不拖累**
+
+- **业务现场**：AI 回答事件流同时要喂两个下游——SSE 网关（推用户）与审计服务（落合规档案），两边速率、停启时间完全不同。
+- **痛点**：单消费者共游标——审计一停，网关的游标跟着丢帧；一方断线重连扯动另一方。
+- **落点**：§3 消费组的核心性质——**每个消费组独立游标**：两组各自消费全量，`lastConsumed()` 只看自己组读到哪。
+
+**骨架三件套（先建好，后面两个场景直接加类）**——启动类全文：
+
+```java
+// test/test39/ApplicationTest39.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test39;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 03 夹 08 篇·企业级场景基础 demo（需本地 Redis：docker run -d -p 6379:6379 redis:7）
+ * 场景一 双消费组独立游标 / 场景二 僵尸消息 claim 重投 / 场景三 MAXLEN 裁剪保护
+ */
+@SpringBootApplication
+public class ApplicationTest39 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest39.class);
+        application.setAdditionalProfiles("test39");   // 挂上 application-test39.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test39.yaml`（全文照抄；**本篇与前几篇不同：Redis 自动配置必须保留**——demo 就靠它注入 ReactiveStringRedisTemplate；exclude 清单只剩 DataSource 与 OpenAI 族）：
+
+```yaml
+server:
+  port: 8081
+spring:
+  data:
+    redis:
+      host: localhost
+      port: 6379
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+```
+
+场景一 controller 全文（`createGroup` 用 `ReadOffset.from("0")`——从流头建组，已存在时吞掉 BUSYGROUP 报错重跑不炸）：
+
+```java
+// test/test39/controller/DualGroupController.java —— 新文件，照抄即用
+package test.test39.controller;
+
+import org.springframework.data.redis.connection.stream.Consumer;
+import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.ReadOffset;
+import org.springframework.data.redis.connection.stream.StreamOffset;
+import org.springframework.data.redis.connection.stream.StreamReadOptions;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import java.util.Map;
+
+/**
+ * 场景一：双消费组独立游标——gateway 组与 audit 组各自消费全量，互不拖累
+ */
+@RestController
+@RequestMapping("/test39/dual")
+public class DualGroupController {
+
+    private static final String STREAM = "test39:dual:events";
+
+    private final ReactiveStringRedisTemplate redis;
+
+    public DualGroupController(ReactiveStringRedisTemplate redis) {
+        this.redis = redis;
+        // 建两个消费组（从流头开始读）；组已存在时 Redis 报 BUSYGROUP——demo 吞掉它保证重启不炸
+        redis.opsForStream().createGroup(STREAM, ReadOffset.from("0"), "gateway")
+                .onErrorResume(e -> Mono.empty()).subscribe();
+        redis.opsForStream().createGroup(STREAM, ReadOffset.from("0"), "audit")
+                .onErrorResume(e -> Mono.empty()).subscribe();
+    }
+
+    /** 事件产生端：AI 回答的一帧事件（真实场景 = LLM token/业务事件） */
+    @PostMapping("/emit")
+    public Mono<String> emit(@org.springframework.web.bind.annotation.RequestParam String msg) {
+        return redis.opsForStream()
+                .add(STREAM, Map.of("data", msg))
+                .map(id -> "emitted: " + id.getValue());
+    }
+
+    /** 消费端：任一消费组各拉各的（lastConsumed = 本组游标），读完即确认 */
+    @GetMapping(value = "/drain/{group}", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> drain(@PathVariable String group) {
+        var ops = redis.opsForStream();
+        return ops.read(Consumer.from(group, "worker-1"),
+                        StreamReadOptions.empty().count(10),
+                        StreamOffset.create(STREAM, ReadOffset.lastConsumed()))
+                .concatMap(rec -> ops.acknowledge(STREAM, group, rec.getId())
+                        .map(ok -> "[" + group + "] " + rec.getValue().get("data")));
+    }
+}
+```
+
+✅ **跑一下**（先产生 3 条事件，两组各消费一次，再回看游标独立性）：
+
+```bash
+curl -X POST "http://localhost:8081/test39/dual/emit?msg=帧1"
+curl -X POST "http://localhost:8081/test39/dual/emit?msg=帧2"
+curl -X POST "http://localhost:8081/test39/dual/emit?msg=帧3"
+
+curl -N "http://localhost:8081/test39/dual/drain/gateway"    # 网关组消费
+curl -N "http://localhost:8081/test39/dual/drain/audit"      # 审计组消费——同一批帧它照样全量拿到
+curl -N "http://localhost:8081/test39/dual/drain/gateway"    # 网关组再消费——空（它的游标已走完）
+```
+
+预期输出：
+
+```
+emitted: 1762xxxxxxx-0
+emitted: 1762xxxxxxx-1
+emitted: 1762xxxxxxx-2
+
+[gateway] 帧1
+[gateway] 帧2
+[gateway] 帧3
+
+[audit] 帧1      # 审计组的游标独立——网关消费过不影响它，全量 3 帧照样拿到
+[audit] 帧2
+[audit] 帧3
+                  # gateway 再 drain：无输出——lastConsumed 只认本组已读位置
+```
+
+看到 audit 组在 gateway 消费后仍拿到全量 3 帧 = **独立游标**实证；看到第三次 drain 为空 = 组内游标前进语义。多组消费的价值就在这：审计停一天、网关正常跑，谁也不拖谁——补拉时各自从各自游标续读。
+
+**场景二：订单/任务平台·僵尸消息认领重投——崩溃的消息有人管**
+
+- **业务现场**：任务消费者处理到一半崩溃，消息已投递但没确认——卡在 PEL（待确认列表）里无人认领。
+- **痛点**：没有认领机制，这条任务永远停在"已投递未完成"；业务侧以为做完了，实际丢了。
+- **落点**：§3 的 `claim`——认领闲置超时的 pending 消息重投处理，成功后补 ACK。demo 用"粗心工人不确认 + 收尾工人认领"复现全程。
+
+**基础 demo**（`RecordId` 回执是认领的抓手——`RecordId.of(String)` 与 `claim(K, group, consumer, Duration, RecordId...)` 均经 javap 实证）：
+
+```java
+// test/test39/controller/ClaimRecoverController.java —— 新文件，照抄即用
+package test.test39.controller;
+
+import org.springframework.data.redis.connection.stream.Consumer;
+import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.ReadOffset;
+import org.springframework.data.redis.connection.stream.RecordId;
+import org.springframework.data.redis.connection.stream.StreamOffset;
+import org.springframework.data.redis.connection.stream.StreamReadOptions;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import java.time.Duration;
+import java.util.Map;
+
+/**
+ * 场景二：僵尸消息认领——粗心工人读了不确认（消息卡 PEL），收尾工人按闲置时长认领重投
+ */
+@RestController
+@RequestMapping("/test39/claim")
+public class ClaimRecoverController {
+
+    private static final String STREAM = "test39:claim:events";
+    private static final String GROUP = "workers";
+
+    private final ReactiveStringRedisTemplate redis;
+
+    public ClaimRecoverController(ReactiveStringRedisTemplate redis) {
+        this.redis = redis;
+        redis.opsForStream().createGroup(STREAM, ReadOffset.from("0"), GROUP)
+                .onErrorResume(e -> Mono.empty()).subscribe();
+    }
+
+    /** 投递任务：返回的 RecordId 是对账与认领的抓手（生产态要持久化这个回执） */
+    @PostMapping("/task")
+    public Mono<String> task(@org.springframework.web.bind.annotation.RequestParam String name) {
+        return redis.opsForStream()
+                .add(STREAM, Map.of("data", "任务:" + name))
+                .map(id -> "task id = " + id.getValue());
+    }
+
+    /** 粗心工人：读了、处理了，但没有 ACK——消息留在 PEL（真实场景 = 处理到一半进程崩溃） */
+    @GetMapping(value = "/sloppy", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> sloppy() {
+        return redis.opsForStream()
+                .read(Consumer.from(GROUP, "sloppy-worker"),
+                        StreamReadOptions.empty().count(5),
+                        StreamOffset.create(STREAM, ReadOffset.lastConsumed()))
+                .map(rec -> "处理过但没确认: " + rec.getValue().get("data"));
+        // 刻意不调用 acknowledge——这条消息从此躺在 PEL 里等认领
+    }
+
+    /** 收尾工人：认领闲置超 2 秒的 pending 消息 → 重投处理 → 这次补上 ACK */
+    @PostMapping("/recover")
+    public Mono<String> recover(@org.springframework.web.bind.annotation.RequestParam String recordId) {
+        var ops = redis.opsForStream();
+        return ops.claim(STREAM, GROUP, "recover-worker",
+                        Duration.ofSeconds(2),           // minIdleTime：闲置超 2 秒才认领
+                        RecordId.of(recordId))            // 认领的目标：POST /task 返回的那个回执
+                .next()                                   // 取认领到的第一条
+                .map(rec -> "已认领重投: " + rec.getValue().get("data"))
+                .defaultIfEmpty("未认领到（闲置时长不够或已确认）")
+                .flatMap(msg -> ops.acknowledge(STREAM, GROUP, RecordId.of(recordId))
+                        .map(ok -> msg + " → 已确认（XACK）"));
+    }
+}
+```
+
+✅ **跑一下**（四个动作连起来——投递、粗心消费、等闲置、认领重投）：
+
+```bash
+curl -X POST "http://localhost:8081/test39/claim/task?name=生成发票"
+# 记下返回的 task id，后面要用
+
+curl -N "http://localhost:8081/test39/claim/sloppy"    # 粗心工人读了不确认
+
+# 等 2 秒以上（claim 的 minIdleTime 条件）
+sleep 3
+curl -X POST "http://localhost:8081/test39/claim/recover?recordId=<上一步的task id>"
+```
+
+预期输出：
+
+```
+task id = 1762xxxxxxx-0
+处理过但没确认: 任务:生成发票
+已认领重投: 任务:生成发票 → 已确认（XACK）
+```
+
+看到"已认领重投 → 已确认" = PEL 里的僵尸消息被救回来了。对照试验：把 `sleep 3` 改成 `sleep 1` 再跑——认领结果是"未认领到（闲置时长不够）"：`minIdleTime` 是防误伤的闸门（正在处理中的消息不能被抢走）。生产纪律（§9 陷阱表）：定时任务周期性 `claim` + 重投次数上限（超限进死信），认领重投的消费逻辑必须**幂等**（同一条消息可能被处理多次）。
+
+**场景三：IoT 遥测·MAXLEN 裁剪保护——历史帧自动淘汰，内存恒定**
+
+- **业务现场**：设备遥测帧只关心"最近的"，历史价值随时间衰减——流要自动淘汰旧帧。
+- **痛点**：XADD 永不阻塞、Stream 无限增长——内存型 Redis 迟早被历史撑爆（§5 档位 2 的现场）。
+- **落点**：`XAddOptions.maxlen(n)`——写入时顺手裁剪，长度恒有上界；`approximateTrimming(true)` 换更快但按块修剪。
+
+**基础 demo**（裁剪上限设 5：连投 8 帧后，流里只留最新 5 帧——旧帧自动消失）：
+
+```java
+// test/test39/controller/TrimGuardController.java —— 新文件，照抄即用
+package test.test39.controller;
+
+import org.springframework.data.redis.connection.RedisStreamCommands;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import java.util.Map;
+
+/**
+ * 场景三：MAXLEN 裁剪保护——可丢数据流的内存上界，写入时顺手修剪
+ */
+@RestController
+@RequestMapping("/test39/trim")
+public class TrimGuardController {
+
+    private static final String STREAM = "test39:trim:events";
+    private static final long MAX_LEN = 5;   // 只留最近 5 帧（遥测/坐标类数据的典型需求）
+
+    private final ReactiveStringRedisTemplate redis;
+
+    public TrimGuardController(ReactiveStringRedisTemplate redis) {
+        this.redis = redis;
+    }
+
+    /** 遥测上报：每次 XADD 带 MAXLEN——写入与裁剪一条命令完成（§5 档位 2） */
+    @PostMapping("/report")
+    public Mono<String> report(@org.springframework.web.bind.annotation.RequestParam String value) {
+        return redis.opsForStream()
+                .add(STREAM, Map.of("data", value),
+                        RedisStreamCommands.XAddOptions.maxlen(MAX_LEN))   // 精确裁剪：恒留 ≤5 条
+                .map(id -> "已上报: " + id.getValue());   // 回执 = Stream ID；流长度在 size 端点看
+    }
+
+    /** 内存对账出口：流长度（XLEN）——容量告警就看它（§4 决策树 A1 分支的滞后监控） */
+    @GetMapping("/size")
+    public Mono<String> size() {
+        return redis.opsForStream().size(STREAM)
+                .map(n -> "当前流长度: " + n + "（上限 " + MAX_LEN + "）");
+    }
+}
+```
+
+✅ **跑一下**（连投 8 帧，看长度恒为 5）：
+
+```bash
+for i in 1 2 3 4 5 6 7 8; do curl -s -X POST "http://localhost:8081/test39/trim/report?value=遥测$i"; done
+echo
+curl http://localhost:8081/test39/trim/size
+```
+
+预期输出（前 8 行是各帧回执；第 9 行 size 显示长度恒为 5——前 3 帧已被自动淘汰）：
+
+```
+已上报: 1762xxxxxxx-0
+已上报: 1762xxxxxxx-1
+...
+已上报: 1762xxxxxxx-7
+当前流长度: 5（上限 5）
+```
+
+看到长度恒 5 = `MAXLEN` 裁剪生效。两个生产注意点：① `approximateTrimming(true)` 让裁剪更快（Redis 按整块修剪不逐条数），但短流上不精确——遥测类"宁多留一条"的场景选它，硬上限场景选精确版；② 裁剪是**全局**的——如果同一流还有消费组要读历史，先想清楚"裁掉的帧下游还没消费"的后果（不可丢的流不能裁，回 §4 决策树第一问）。
+
+❓ **一问自查**：场景一里如果 audit 组停了一天再回来，它能补齐这一天的帧吗？条件是什么？（能——前提是流里历史还在（没被 `MAXLEN` 裁掉）且它从自己的游标续读；这正是"多组消费"与"裁剪保护"的组合约束：**可丢数据的流才能裁，多组消费的流裁剪前要想清每组的历史需求**。）
+
+## 9. 陷阱清单
 
 | 陷阱 | 现象 | 修复 |
 |---|---|---|
@@ -747,7 +1126,7 @@ class CrossPodSseController {
 | 多实例部署仍用进程内 Sinks 且无粘性路由 | 随机丢流（token 进了 A 的内存） | 粘性路由 或 本篇广播方案，二选一必须有 |
 | Pub/Sub 被当数据通道（每请求订一条） | 订阅连接暴涨 + 断线窗口丢数据 | Pub/Sub 只当零载荷传令兵（§7.2），数据永远走 Stream |
 
-## 9. 总结
+## 10. 总结
 
 - Sinks 是 JVM 内结构；多实例下"Map 在不同 Pod"是必然裂缝——默认粘性路由，出现扩缩容痛或多组消费需求才上广播
 - 流式推送三路线：一路"直推+落地"（单实例）、二路"信号+增量"（Pub/Sub 只当传令兵）、三路"业务连接分离"（队列即契约）——升级信号：直推够不着别的实例的连接→二；业务与连接互相拖累→三

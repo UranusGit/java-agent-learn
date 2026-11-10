@@ -4,6 +4,30 @@
 > **★ timeline 禁用（2026-10-15 用户指令，全体系生效）**：用户阅读工具解析不了 Mermaid `timeline` 图——**全部替换**为 flowchart/表格/编号列表；CLAUDE.md Mermaid 硬闸门已同步修订（原"版本演进路线一律用 timeline"废止）。**全体系存量已于 2026-10-16 清零（F6 卡），审计脚本 T1 阻断项永久闸门**。
 > **初学者适配模式（样板 = 27 夹 16 篇，git 9a65786）**：叙述层五件套——① 定位块读者画像降门槛 + 全篇路线预告；② 每节"本节做什么"开头句 + 问题/场景开场替代概念砸脸；③ 术语首次出现给白话解释 + 军事题材类比（用户偏好题材）+ **类比失效边界**必须写；④ 每大节末 ❓ 一问自查（自问自答一行）；⑤ 验证步骤场景化（写清"你做什么→看到什么"）。**技术层零回退**：代码块/签名/规格表/curl/mermaid 结构（timeline 除外）/★标注/锚点全部不动。
 
+# ✅ 教程企业级应用场景批量补充·03 夹批次（2026-11-10 用户指令：「分析教程文档使用的技术，补充企业级应用该技术的场景，越多越好，先做 03 文件夹中的文档」；当日收官 ✅——9 篇全绿，双自检 0 发现）
+
+> **本轮追加指令（定版 demo 形态）**：① "企业级使用该技术点的基础 demo 就行……不要特别复杂的项目级别代码"；② "就像是 test06 这种的……按照 test 文件夹中 test 的方式组织"——demo = `test.testNN` 自包含小工程（启动类+控制器+yaml，路由 /testNN/**，curl 即验）；③ "知识点不要有损失，只能增不能减"；④ "教程中的代码和文档互相隔离，不要互相引用，不要说 xxx 文档/代码中已经有了、文档中省略之类的表述"——demo 自包含，不指向用户仓库已有文件。
+
+> **归置口径（按 CLAUDE.md「新增内容归置判据」第一步=优先归入既有）**：企业级场景是既有篇的补充 → **逐篇补进正文**，不新建文件。每篇新增「企业级应用场景」一节（统一插在「总结」节之前，后续节号顺移并同步全部节号引用——含跨篇引用；03 夹 Sinks详解 的 §10 进阶篇有外部引用，该篇插入点后移至 §12 适用场景之前）。**形态（2026-11-10 用户两次补充指令定版）**：① 场景速查总表（按行业分组，枚举→表格）+ 3-4 个重点场景展开；② **每个重点场景配一个基础 demo**——"就像是 test06 这种的"：按用户仓库 `src/main/java/test/testNN` 小工程形态组织（启动类 `ApplicationTestNN` + `setAdditionalProfiles` + `/testNN/**` 路由 + `application-testNN.yaml` 三处逐字自洽，demo 代码口径对齐用户实码习惯：构造注入 public 字段/控制器直写），**不是项目级复杂代码**，curl/控制台输出即见效果；③ **知识点只增不能减**——改写场景段时既有知识点（类比/判据/引用锚点/一问自查）逐项保留，demo 是增量不是替换。场景锚定本篇已讲过的技术点（**零新 API 主张**；确需本篇未覆盖的操作符先 javap 实证——本批已实证 reactor-core 3.8.6 的 `Mono.flatMapMany/Mono.delay/Mono.defaultIfEmpty`），下钻锚点只指向真实存在的篇目。demo 工程号分配：00 篇=test31、01=test32、02=test33、03=test34、04=test35、05=test36、06=test37、07=test38、08=test39（用户可自改，自洽不能破）。**篇幅带宽：用户点名"越多越多"的扩容批次，S12 守恒带宽由本卡裁定放开（以场景具体不注水为界）。**
+> **规则已沉淀（2026-11-10）**：本批口径与 demo 形态已升格为 CLAUDE.md 质量标准「★企业级场景补充与 testNN 基础 demo 律」+ 头部路由表行 + 项目概述批次登记——**后续夹（04 夹起）照该条续做即可，无需重推口径**；每夹开工时在本卡下方新增对应夹清单。
+> **技术分析结论（教程 03 夹 = WebFlux与响应式编程，9 篇）**：技术主线 = WebFlux 注解/函数式路由 + WebClient + SSE · Reactor Mono/Flux 操作符与冷热流 · 背压四策略与令牌桶/信号量限流 · Sinks 家族（unicast/multicast/replay）+ FluxSink 桥接 · WebFlux vs MVC vs 虚拟线程选型与混合架构 · Reactor Context/WebSocket/弹性模式（timeout/retry/取消传播） · Schedulers 调度与专用池隔离 · StepVerifier/WebTestClient 测试与 reactor-netty 调优 · Redis Streams 跨服务流与消费组背压。
+
+## 篇级清单（教程 03-WebFlux与响应式编程，9 篇）
+
+| 篇 | 技术主题 | 状态 |
+|---|---|---|
+| 00-WebFlux从零入门 | WebFlux 线程模型/路由/WebClient/SSE/错误处理 | ✅ §9 企业级场景（速查表 12 行业 + 4 场景 × test31 demo + 尾节顺移/引用同步 + 修 05 夹死锚点 §10.5） |
+| 01-Reactor核心 | Mono/Flux 操作符/冷热流/调度 | ✅ §10 企业级场景（速查表 13 行业 + 4 场景 × test32 demo：并行查数三兄弟/抖动弹性链/merge 告警汇聚/cache(ttl) 同题缓存；collectList/Mono.cache(Duration) 已 javap 实证 + 尾节顺移） |
+| 02-背压与流量控制 | onBackpressureXxx/令牌桶/并发限流 | ✅ §10 企业级场景（速查表 12 行业 + 4 场景 × test33 demo：Drop/Latest 对照/RPM 令牌桶/批量写入防积压/供需差监控；flatMap 三参预取已实证；§3.5 的 §10 引用随节号顺移同步 + Disposable 类型修正） |
+| 03-Sinks详解 | Sinks 家族/emit 语义/FluxSink/每会话 sink | ✅ §12 企业级场景（速查表 12 行业 + 4 场景 × test34 demo：半路加入回放 replay 对照 bestEffort/unicast SDK 回调桥/Sinks.One 远程指令长轮询/latestOrDefault 大屏状态值；双终端验证式；插入点 §12 前避让 §10.x 外部引用） |
+| 04-WebFlux-vs-MVC | 选型/虚拟线程/混合架构 | ✅ §8 企业级场景（速查表 12 业务形态 + 3 决策 demo × test35：阻塞债盘点命令三档判定/双 starter 共存陷阱复现与修复/混合架构最小落地含 EventLoop 对照试验；§9→§10 两处结论引用同步 + 总结节顺移） |
+| 05-WebFlux进阶实战 | Context/WebSocket/弹性模式/全局错误体 | ✅ §7 企业级场景（速查表 12 行业 + 4 场景 × test36 demo：租户上下文 Context 贯穿/审计受保护落库 DROP_OLDEST+串行/断连止损 doOnCancel+doFinally 分工/ProblemDetail 统一错误出口；尾节顺移 §8→§9） |
+| 06-线程模型与调度器 | Schedulers/subscribeOn vs publishOn/池隔离/BlockHound | ✅ §8 企业级场景（速查表 12 行业 + 4 场景 × test37 demo：供应商专用池隔离/flatMap 并发钳制耗时对照/三段线程旅程 subscribeOn+publishOn/queued 过载快速失败并发 curl；陷阱清单→§9 总结→§10 顺移） |
+| 07-WebFlux测试与性能调优 | StepVerifier/WebTestClient/连接池/压测口径 | ✅ §9 企业级场景（速查表 12 行业 + 4 demo × test38：WebTestClient SSE 回归测试类/小连接池排队快速失败含推演修正/TTFT 口径 curl 测量/20 并发连接压测最小模拟；陷阱清单→§10 总结→§11 顺移；§1-§8 外部引用零扰动） |
+| 08-跨服务流与RedisStreams背压 | Redis Streams/消费组/三路线推送架构 | ✅ §8 企业级场景（速查表 12 行业 + 3 demo × test39：双消费组独立游标/僵尸消息 claim 认领重投/MAXLEN 裁剪保护；pending/claim/RecordId.of 已 javap 实证；本篇 yaml 保留 Redis 自动配置 + 需 redis-reactive 依赖标注；陷阱清单→§9 总结→§10 顺移） |
+
+**后续夹排队**：04-Reactor响应式实操 →（用户逐夹点名推进；每夹收官更新本表并新增对应夹清单）。
+
 # ✅ Spring AI 2.0 全量纠偏批次（2026-11-08 用户指令：「调研 springai 2.0.X 的文档及其提供的样例、结合本地源码，纠正全部的涉及到所有的 springai2.0 的所有的使用样例的文档，所有涉及到的全部重构——符合官方提供的样例的使用，并且符合企业级架构的版本，完成所有相关文档之前不要停止」；全批次当日收官 ✅）
 
 > **目标**：全库 526 篇涉及 Spring AI API 的文档做 API 纠偏 + 官方形态对齐。**裁决优先级**：本地 2.0.0 jar javap/sources（铁律 0）> 官方 2.0.x 分支文档（124 页已抓 /tmp/spring-ai-official-docs）> 官方样例仓库 main 分支（2.1-SNAPSHOT，/tmp/spring-ai-examples——只参考形态，API 以 2.0.0 为准）。**版本边界**：Tool Call Limits（40/tool/150 总量）、spring.ai.tools.resolution.fallback.enabled、@McpTool 异常语义对齐 @Tool 均为 **2.0.1+**，本地锁 2.0.0 不得写成可用。

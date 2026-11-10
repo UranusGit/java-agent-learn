@@ -956,7 +956,393 @@ pending.doOnNext(s -> log.info(s));     // 依然零动静
 
 
 
-## 10. 适用场景与不适用场景
+## 10. 企业级应用场景
+
+> **本节做什么**：前文把操作符当"零件"逐个讲清了规格；本节把零件装进真实企业的"机器"里——每个行业现场卡在哪里、靠哪个操作符接住、demo 跑起来长什么样。与 §11「适用/不适用」的分工：那边是选型判断题，本节是行业现场题——读完你应该能对着任何业务流水线说出"哪一段该用哪个操作符"。
+
+### 10.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个操作符接住 |
+|---|---|---|---|
+| 金融风控·贷前审批 | 一次审批并行查征信、黑名单、限额三路外部服务，客户在页面干等 | 串行查延迟求和；报告又要求按固定顺序生成 | `flatMap` 并发查（谁快用谁）；报告按原序回填 → `flatMapSequential`（§3.3） |
+| 客服平台·批量工单 AI 摘要 | 几百条历史工单逐条调 LLM 生成摘要 | 下游限并发，全量并发会被打爆限流 | `flatMap(mapper, 并发度)` 旋钮拧小；必须严格串行 → `concatMap`（§3.3） |
+| 监控告警·值班大屏汇聚 | 主机/网络/应用三路告警实时汇入同一条值班流 | 三源节奏不同，处理要求"到一条处理一条" | `merge` 交错合并（§3.5） |
+| 行情/IoT·双传感器配对存档 | 温度与湿度两路数据要按位置配对写库 | 两路速率不同步，逐条手工对齐易错 | `zip` 按位配对——最短源耗尽整体完成（§3.5） |
+| 监控大屏·多指标联动面板 | 任一指标刷新就要重算组合视图（如"错误率×QPS"） | 手写"等两个都更新"的并发逻辑复杂 | `combineLatest`：任一源更新即用各源最新值组合（§3.5） |
+| API 网关·下游抖动治理 | 下游服务偶发超时、网络抖动，错误不能直接甩给用户 | 重试要退避不能雪上加霜，超时要兜底 | `timeout` + `retryWhen(Retry.backoff)` + `onErrorResume` 弹性链（§2.4） |
+| LLM 平台·同题短时缓存 | 热点问题（如"退货政策"）短时间被反复提问 | 每次都打模型，成本翻倍 | `cache(ttl)`：10 秒内同题回放，不打模型（§6.2） |
+| Agent 平台·一次调用多方共享 | 同一次 LLM 流要同时进 SSE、审计日志、缓存三个消费者 | 冷流语义下多方订阅=多次真实调用=多次计费 | 先做冷热判断再 `share()`（§6.1/§6.2） |
+| 支付/审计·结果必达落账 | 每笔处理的成败都必须留痕，包括中途被取消的 | try-catch 覆盖不了取消路径 | `doFinally`：成功/失败/取消三路必达（§5） |
+| 内容审核·坏段跳过 | 批量文本逐段过审，一段解析失败不能中断整批 | try-catch 吞异常会让降级重试全体失灵（§9.5） | `handle`：显式决定"跳过/占位/中止"（§2.3） |
+| 数据管道·大文件逐行处理 | 几个 G 的日志文件逐行解析入库 | Stream 只能消费一次，重跑就炸 | `Flux.fromStream(Supplier)` 工厂版（§3.1 规格表陷阱列） |
+| 车联网·指令下发限速 | 平台向设备下发指令，设备端扛不住高频 | 既要逐台下发又要压节奏 | `delayElements` 天然限速器（§4.2） |
+| 电商·下单编排分步走 | 先查活动配置、再查库存、最后下单，前一步失败后一步不许跑 | 手写回调嵌套深 | `concat` 顺序连接：等前一个完成才订下一个（§3.5） |
+
+### 10.2 重点场景 × 基础 demo：照抄就能跑
+
+四个落地形态，每个配一个**自包含**基础 demo——一个启动类 + 几个小类 + 一条 curl 的最小实践件，不依赖文档之外任何已有工程。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.testNN`、启动类 `ApplicationTestNN`、路由前缀 `/testNN/**`、profile 名与配置文件名 `application-testNN.yaml` 逐字一致；工程号本身可以换（本篇 = **test32**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。
+
+骨架目录树（四个场景共用这一个工程，骨架在场景一建好）：
+
+```text
+src/main/java/test/test32/
+├── ApplicationTest32.java          # 启动类：挂 profile test32（场景一给出全文）
+└── controller/
+    ├── RiskController.java         # 场景一：flatMap 三兄弟并行查数（场景一全文）
+    ├── ResilienceController.java   # 场景二：timeout/重试/降级弹性链（场景二全文）
+    ├── AlertStreamController.java  # 场景三：merge 多源告警汇聚（场景三全文）
+    └── CachedAskController.java    # 场景四：cache(ttl) 同题缓存（场景四全文）
+src/main/resources/
+└── application-test32.yaml         # profile 配置（场景一给出全文）
+```
+
+**场景一：金融风控·贷前审批并行查数——flatMap 三兄弟的差异跑一遍就懂**
+
+- **业务现场**：客户提交贷款申请，后端要并行查征信、黑名单、限额三路外部服务，查完出审批报告。
+- **痛点**：三路延迟不同（征信最慢）；串行查客户干等求和的 600ms；直接并发查，报告条目顺序又不稳定。
+- **落点**：`flatMap`（并发、无序）→ `concatMap`（串行、天然有序）→ `flatMapSequential`（并发、缓冲重排有序）三档按需选（§3.3 对照表）。
+
+**骨架三件套（先建好，后面三个场景直接加类）**——启动类全文：
+
+```java
+// test/test32/ApplicationTest32.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test32;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 03 夹 01 篇·企业级场景基础 demo
+ * 场景一 并行查数三兄弟 / 场景二 抖动弹性链 / 场景三 多源告警汇聚 / 场景四 同题缓存
+ */
+@SpringBootApplication
+public class ApplicationTest32 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest32.class);
+        application.setAdditionalProfiles("test32");   // 挂上 application-test32.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test32.yaml`（全文照抄；exclude 清单 = 把与本 demo 无关的自动配置关掉——工程若带数据库/Redis/AI 等依赖，上下文会因缺它们的配置而起不来，排除后纯 WebFlux 就能启动；不带这些依赖的极简工程排除项不生效也无害）：
+
+```yaml
+server:
+  port: 8081
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+```
+
+场景一 controller 全文（`collectList()` 本篇首次用到，规格先行：javap 实证 `Flux.collectList()` → `Mono<List<T>>`——全流完成后把元素攒成一份列表，对照"完成顺序"最直观）：
+
+```java
+// test/test32/controller/RiskController.java —— 新文件，照抄即用
+package test.test32.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import java.time.Duration;
+
+/**
+ * 场景一：贷前审批并行查数——flatMap 三兄弟的并发与顺序语义
+ * 三路外部服务：征信 300ms / 黑名单 100ms / 限额 200ms（Mono.delay 模拟下游延迟）
+ */
+@RestController
+@RequestMapping("/test32/risk")
+public class RiskController {
+
+    // 三路外部查询：延迟各不相同——征信最慢、黑名单最快
+    private Mono<String> credit() {
+        return Mono.delay(Duration.ofMillis(300)).map(i -> "征信");
+    }
+
+    private Mono<String> blacklist() {
+        return Mono.delay(Duration.ofMillis(100)).map(i -> "黑名单");
+    }
+
+    private Mono<String> quota() {
+        return Mono.delay(Duration.ofMillis(200)).map(i -> "限额");
+    }
+
+    /** 策略一：并发但不保序——谁先回来谁先进结果（报告顺序不稳定） */
+    @GetMapping("/flat")
+    public Mono<String> flat() {
+        return Flux.just(credit(), blacklist(), quota())
+                .flatMap(m -> m)            // 三路同时订阅并发执行
+                .collectList()              // 全部完成后按到达顺序攒表
+                .map(list -> "完成顺序: " + list);
+    }
+
+    /** 策略二：严格串行——上一个回来才发下一个（有序但总耗时=求和） */
+    @GetMapping("/concat")
+    public Mono<String> concat() {
+        return Flux.just(credit(), blacklist(), quota())
+                .concatMap(m -> m)          // 并发度=1：订阅完一个才订下一个
+                .collectList()              // 顺序=订阅顺序，天然稳定
+                .map(list -> "完成顺序: " + list);
+    }
+
+    /** 策略三：并发且保序——三路同时发，结果按发起顺序缓冲重排（快且有序） */
+    @GetMapping("/seq")
+    public Mono<String> seq() {
+        return Flux.just(credit(), blacklist(), quota())
+                .flatMapSequential(m -> m)  // 并发 + 缓冲重排
+                .collectList()
+                .map(list -> "完成顺序: " + list);
+    }
+}
+```
+
+✅ **跑一下**（先起 `ApplicationTest32`，控制台见 `Netty started on port 8081` 即成功），三个端点各来一次，用 `time` 看总耗时：
+
+```bash
+time curl http://localhost:8081/test32/risk/flat
+time curl http://localhost:8081/test32/risk/concat
+time curl http://localhost:8081/test32/risk/seq
+```
+
+预期输出（顺序与耗时同时对照——差异全部来自"分发策略"）：
+
+```
+完成顺序: [黑名单, 限额, 征信]        # flat：到达序，real ≈ 0.3s（最慢一路）
+完成顺序: [征信, 黑名单, 限额]        # concat：订阅序，real ≈ 0.6s（求和）
+完成顺序: [征信, 黑名单, 限额]        # seq：发起序重排，real ≈ 0.3s（最慢一路）
+```
+
+看到 flat 与 seq 的 real 都是 ~0.3s 而 concat 是 ~0.6s = "并发的收益"；看到 flat 顺序漂移、seq/concat 顺序稳定 = "两种有序的来源不同"——重排出来的有序 vs 串行换来的有序。要快又要报告有序，答案就是 `flatMapSequential`。
+
+**场景二：API 网关·下游抖动治理——弹性链四件套一次配齐**
+
+- **业务现场**：网关转发下游服务，下游偶发网络抖动（第一次调用失败）、偶发变慢（响应超时）。
+- **痛点**：抖动直接把 500 甩给用户是事故；无脑重试又会放大故障；审计还要求每笔的最终结局留痕。
+- **落点**：`retryWhen(Retry.backoff)` 治抖动、`timeout` + `onErrorResume` 治慢下游、`doFinally` 治审计（§2.4/§5）——四件套各管一段。
+
+**基础 demo**（抖动状态放在方法内——每次 curl 都独立复现"第一次失败、重试成功"）：
+
+```java
+// test/test32/controller/ResilienceController.java —— 新文件，照抄即用
+package test.test32.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
+import java.time.Duration;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 场景二：下游抖动治理——retryWhen 退避重试 + timeout 超时 + onErrorResume 降级 + doFinally 审计
+ */
+@RestController
+@RequestMapping("/test32/resilience")
+public class ResilienceController {
+
+    /** 端点 A：抖动下游——第一次必失败，退避后重试成功 */
+    @GetMapping("/retry")
+    public Mono<String> retry() {
+        AtomicBoolean firstAttempt = new AtomicBoolean(true);  // 每次请求独立的"抖动"状态
+        AtomicInteger attempts = new AtomicInteger(0);         // 记录真实尝试次数
+        return Mono.fromCallable(() -> {
+                    attempts.incrementAndGet();
+                    // 第一次调用抛异常（compareAndSet：只在第一次置 false 时抛）
+                    if (firstAttempt.compareAndSet(true, false)) {
+                        throw new RuntimeException("下游抖动，第一次调用失败");
+                    }
+                    return "下游数据";
+                })
+                // 指数退避：首次 200ms，最多重试 2 次——重试的是"整段上游"（§2.4 规格表）
+                .retryWhen(Retry.backoff(2, Duration.ofMillis(200)))
+                // doFinally 无论成败必达——审计落账只信它（§5）
+                .doFinally(signal -> System.out.println("[审计] 本次请求结束: " + signal
+                        + "，共尝试 " + attempts.get() + " 次"));
+    }
+
+    /** 端点 B：慢下游——500ms 内不回就超时，降级兜底，不把错误甩给用户 */
+    @GetMapping("/timeout")
+    public Mono<String> timeout() {
+        return Mono.delay(Duration.ofSeconds(2))            // 模拟 2 秒才响应的慢下游
+                .map(i -> "慢下游数据")
+                .timeout(Duration.ofMillis(500))            // 只等 500ms——间隔超限即 error
+                .onErrorResume(TimeoutException.class, e -> // 只对超时降级，其他错误继续传播
+                        Mono.just("[降级] 下游超时，请稍后重试"));
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl http://localhost:8081/test32/resilience/retry
+curl http://localhost:8081/test32/resilience/timeout
+```
+
+预期输出（响应体 + 控制台各看一半）：
+
+```
+下游数据                                   # retry 端点响应体（约 200ms 后返回）
+[审计] 本次请求结束: ON_COMPLETE，共尝试 2 次   # retry 端点控制台——重试真实发生了
+
+[降级] 下游超时，请稍后重试                    # timeout 端点响应体（约 500ms 后返回）
+```
+
+看到"共尝试 2 次" = 退避重试真实工作；看到降级文案而不是报错堆栈 = 用户侧无感。把 `Retry.backoff` 第一个参数改成 0 再跑 `/retry`——重试耗尽直接抛错，控制台的 signal 变 `ON_ERROR`，这就是"重试预算"的体感。
+
+**场景三：监控告警·值班大屏多源汇聚——merge 的交错语义看得见**
+
+- **业务现场**：值班大屏一条流里同时滚动主机、网络、应用三路告警，到一条处理一条。
+- **痛点**：三源节奏不同，手写"轮流拉取"既丢实时性又复杂；`concat` 会让慢源阻塞后面的源（§3.5 规格表）。
+- **落点**：`merge` 交错合并——三源同时订阅，谁先到谁先发。
+
+**基础 demo**：
+
+```java
+// test/test32/controller/AlertStreamController.java —— 新文件，照抄即用
+package test.test32.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import java.time.Duration;
+
+/**
+ * 场景三：值班大屏多源告警汇聚——merge 交错合并（按到达顺序，互不等待）
+ */
+@RestController
+@RequestMapping("/test32/alert")
+public class AlertStreamController {
+
+    @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> stream() {
+        // 三路告警源，节奏各不相同（真实项目里换成 Kafka/监控系统的消费流）
+        Flux<String> host = Flux.interval(Duration.ofMillis(800))
+                .map(i -> "主机告警 #" + (i + 1));
+        Flux<String> net = Flux.interval(Duration.ofMillis(1300))
+                .map(i -> "网络告警 #" + (i + 1));
+        Flux<String> app = Flux.interval(Duration.ofMillis(2100))
+                .map(i -> "应用告警 #" + (i + 1));
+
+        // merge：三源同时订阅，谁先到谁先发；take(8) 收满即向上游发取消、三源定时器一起停
+        return Flux.merge(host, net, app)
+                .take(8);
+    }
+}
+```
+
+✅ **跑一下**（`curl -N` 禁缓冲）：
+
+```bash
+curl -N http://localhost:8081/test32/alert/stream
+```
+
+预期输出（8 帧 SSE，交错顺序由三路节奏决定——主机 800ms、网络 1300ms、应用 2100ms）：
+
+```
+data:主机告警 #1
+data:主机告警 #2
+data:网络告警 #1
+data:主机告警 #3
+data:应用告警 #1
+data:主机告警 #4
+data:网络告警 #2
+data:主机告警 #5
+```
+
+看到三种告警交错到达 = `merge` 的"按到达顺序"语义；把 `merge` 换成 `concat` 再跑一遍做对照——应用告警要等前两路源 complete 才出现（而 interval 是无限流，根本等不到）——这就是规格表里"慢源阻塞后面源"的现场版。
+
+**场景四：LLM 平台·同题短时缓存——cache(ttl) 省的是真金白银**
+
+- **业务现场**：热点问题（"退货政策是什么"）短时间内被大量用户重复提问。
+- **痛点**：每问一次打一次模型——同题回答完全一样，纯烧钱。
+- **落点**：`cache(ttl)`：首次订阅触发真实调用，ttl 内的重复订阅直接回放（§6.2 三档选型表的第三档）；按 prompt 维度缓存 = `computeIfAbsent` 挂缓存池。
+
+**基础 demo**（模型调用用延迟模拟，控制台打印"真实调用发生"——缓存命中与否一眼可见）：
+
+```java
+// test/test32/controller/CachedAskController.java —— 新文件，照抄即用
+package test.test32.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import java.time.Duration;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 场景四：LLM 平台同题短时缓存——cache(ttl) 让 ttl 内的同题请求不再打模型
+ */
+@RestController
+@RequestMapping("/test32/cache")
+public class CachedAskController {
+
+    // 缓存池：key=问题原文（真实项目里做归一化/trim/小写），value=缓存的 Mono
+    private final ConcurrentHashMap<String, Mono<String>> cachePool = new ConcurrentHashMap<>();
+
+    private Mono<String> askModel(String question) {
+        // 模拟一次昂贵的模型调用：1 秒后出结果（真实项目里换成 ChatClient 调用）
+        return Mono.delay(Duration.ofSeconds(1))
+                .map(i -> "答案(" + question + ")")
+                .doOnSubscribe(s -> System.out.println("[模型] 真实调用发生: " + question));
+    }
+
+    @GetMapping("/ask")
+    public Mono<String> ask(@RequestParam String q) {
+        // computeIfAbsent：同题只在第一次组装并放入缓存池；cache(10s) 让后续订阅直接回放
+        return cachePool.computeIfAbsent(q,
+                key -> askModel(key).cache(Duration.ofSeconds(10)));
+    }
+}
+```
+
+✅ **跑一下**（前两次连续快速执行，第三次等 10 秒后再来）：
+
+```bash
+time curl "http://localhost:8081/test32/cache/ask?q=退货政策"
+time curl "http://localhost:8081/test32/cache/ask?q=退货政策"
+# 等 10 秒以上再执行一次同命令
+time curl "http://localhost:8081/test32/cache/ask?q=退货政策"
+```
+
+预期输出：
+
+```
+real 0m1.0xxs     # 第一次：真实调用（控制台同时打印 [模型] 真实调用发生: 退货政策）
+答案(退货政策)
+real 0m0.0xxs     # 第二次：ttl 内命中回放，控制台安静——模型没被打
+答案(退货政策)
+real 0m1.0xxs     # 第三次：ttl 已过，重新触发真实调用（控制台再次打印）
+答案(退货政策)
+```
+
+看到第二次的 real 掉到接近 0 且控制台无新打印 = 缓存生效；看到 10 秒后控制台再次出现"真实调用发生" = ttl 到期重新生产——`cache(ttl)` 的"短时缓存"语义完整跑通。
+
+❓ **一问自查**：场景一的三个端点返回顺序为什么不同？`flatMapSequential` 与 `concatMap` 都有序，总耗时差在哪？（前者并发执行、按发起顺序**重排**，耗时≈最慢一路 300ms；后者**串行**执行、顺序是天然副作用，耗时=求和 600ms——"有序"的来源不同，成本也不同。）
+
+## 11. 适用场景与不适用场景
 
 ### 适用场景 ✅
 
@@ -975,7 +1361,7 @@ pending.doOnNext(s -> log.info(s));     // 依然零动静
 - **团队尚无响应式经验的生产项目**：§9 的三大陷阱（忘订阅、EventLoop 内阻塞、错误被吞）在无演练的团队是事故源，先补训练再上生产
 
 
-## 11. 总结
+## 12. 总结
 
 Reactor 是 Spring WebFlux 和 Spring AI 流式 API 的基石。掌握 Mono / Flux 的操作符体系，是开发高性能 Agent 应用的前提：
 

@@ -256,7 +256,7 @@ mvn dependency:tree -Dscope=runtime | grep -iE "jdbc|jpa|hibernate|hikari|jedis|
 盘点结果分三档：
 - **零命中**（全响应式驱动）：WebFlux 红利全额兑现；
 - **零星命中**（一两个边界阻塞点）：WebFlux + `boundedElastic` 隔离可行，但"哪些调用必须包"要写进团队规范；
-- **大面积命中**（数据层 + 多个遗留 SDK）：选 MVC——半阻塞的 WebFlux 比纯 MVC 更危险（§1.3 与 §9 结论 4 的落地判据）。
+- **大面积命中**（数据层 + 多个遗留 SDK）：选 MVC——半阻塞的 WebFlux 比纯 MVC 更危险（§1.3 与 §10 结论 4 的落地判据）。
 
 ### 4.4 两个迷思的正面拆解
 
@@ -432,7 +432,250 @@ graph TB
 ```
 
 
-## 8. 适用场景与不适用场景
+## 8. 企业级应用场景
+
+> **本节做什么**：前文给了选型的账与决策树；本节把决策放到真实企业的项目现场——每类业务该落哪条栈、为什么，并用三个可跑的 demo 把"决策"变成"动手"（盘点命令、配置复现、混合架构最小落地）。与 §9「适用/不适用」的分工：那边是抽象条件清单，本节是具体行业对号入座。
+
+### 8.1 场景速查总表（按业务形态）
+
+| 业务形态 | 现场：这家公司要做什么 | 决定性特征 | 选型结论（依据） |
+|---|---|---|---|
+| C 端 AI 对话/客服平台 | 百万用户逐字看 AI 回答，单次 10-30s | 流式 SSE + 万级并发长连接 | **WebFlux 全链路**（§2.1/§2.2 数学账） |
+| 企业内部 AI 工具 | 几十到几百员工批量跑推理（写周报/审合同） | 一次性返回 + 低并发 | **MVC + 虚拟线程**（§4.1 决策树第二分支） |
+| 电商大促聚合页/BFF | 详情页并行拉 5-8 路下游，峰值 QPS 高 | 高并发短连接 + 下游聚合 | **WebFlux**（zip 并行 + 事件循环扛连接） |
+| 传统后台管理系统 | 点一下查一下的 CRUD，内部几十人用 | 无流式、无长等待、并发低 | **MVC**（§4.1——最顺手维护成本最低） |
+| 支付网关/交易核心 | 强事务、对账，数据层 JDBC 生态深耕 | 阻塞债大面积命中 | **MVC + 虚拟线程**（§4.3 盘点第三档） |
+| IoT/车联网接入网关 | 几十万设备长连接小报文 | 连接数巨大、单连接吞吐小 | **WebFlux**（§1.2 内存/连接账） |
+| 银行核心/保险存量系统 | 二十年的 JDBC+同步 SDK 遍布，要求稳 | 迁移=重写税 | **不迁：MVC 维持**，只防新增阻塞债（§5.3 STAY 分支） |
+| 数据分析/报表平台 | 跑批生成报表，任务级并发 | CPU/批处理为主、无流式 | **MVC + 虚拟线程**（任务队列 + Worker 池） |
+| Agent 平台（典型形态） | 流式接入层 + 会话/用户 CRUD 业务层 | 两类端点并存 | **混合架构**（§5：按端点分派，跨栈走 HTTP） |
+| 3 人创业团队·MVP 冲刺 | 无响应式经验、要快出活 | 团队成本是一等考量 | **虚拟线程优先**（§4.4 迷思二） |
+| 行情/弹幕高频推送 | 万级连接秒级推帧 | 流式 + 高扇出 | **WebFlux**（流式语义不可替代，§4.4 迷思一） |
+| 文档转码/音视频处理 | 大文件解析编码，CPU 密集 | 瓶颈在算力不在 I/O | 接入层 **MVC** 即可；算力交给 Worker 池（事件循环反而更糟，§1.3 反则） |
+
+### 8.2 重点场景 × 基础 demo：把选型决策跑一遍
+
+选型篇的 demo 不是业务代码，而是**把三个关键决策动作变成可执行**：盘点命令、共存陷阱复现、混合架构最小落地。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.testNN`、启动类 `ApplicationTestNN`、路由前缀 `/testNN/**`、profile 名与配置文件名 `application-testNN.yaml` 逐字一致；工程号本身可以换（本篇 = **test35**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。
+
+**场景一：阻塞依赖盘点——一条命令数出"阻塞债"，三档判定定栈**
+
+- **业务现场**：接手一个 5 年历史的 MVC 订单系统，领导问"能不能上 WebFlux"。
+- **痛点**：凭感觉回答会摔在阻塞库上——半阻塞的 WebFlux 比纯 MVC 更危险（§4.3）。
+- **落点**：§4.3 的盘点命令 + 三档判定——先数债，再选栈。
+
+**基础 demo**（在项目根目录跑，无需新工程）：
+
+```bash
+# 盘点：依赖树里数阻塞债（JDBC/ORM/同步 Redis/JDBC 驱动）
+mvn dependency:tree -Dscope=runtime | grep -iE "jdbc|jpa|hibernate|hikari|jedis|lettuce|postgres|mysql"
+```
+
+预期输出（三种典型形态——对照 §4.3 的识别清单给结论）：
+
+```text
+# 形态 A（零命中）——全响应式驱动，WebFlux 红利全额兑现：
+#   （grep 无输出）
+# 形态 B（零星命中）——WebFlux + boundedElastic 隔离可行，阻塞点写进团队规范：
+com.zaxxer:HikariCP:7.0.2
+# 形态 C（大面积命中）——选 MVC，别迁：
+org.postgresql:postgresql:42.7.13
+org.hibernate.orm:hibernate-core:7.1.1
+redis.clients:jedis:7.4.1
+```
+
+拿到输出后按 §4.3 三档判定：A→上；B→上但每处阻塞调用必须包 `fromCallable + boundedElastic`；C→维持 MVC。看到 grep 命中 `jedis` 那一行就单独记一笔——它是识别清单里唯一"换依赖即根治"的项（换 `lettuce-core` 响应式客户端），其余 JDBC 系债务都要动数据层。
+
+**场景二：双 starter 共存陷阱复现——一眼看穿"流式为什么悄悄失效"**
+
+- **业务现场**：团队想在 MVC 工程里加一个 WebFlux 的 SSE 端点，pom 里把两个 starter 都引了。
+- **痛点**：工程照常启动、Controller 照常返回 `Flux`，但客户端收到的是**整块响应**不流式——行为退化极其隐蔽（§6.2 事故三）。
+- **落点**：复现一次"Tomcat 启动"的现场，再用一个配置键切回 Netty，前后对照一次看懂。
+
+**基础 demo**（test35 工程，pom 已有 `spring-boot-starter-webflux`；演示需**临时**在 pom.xml 补一个依赖，体验完删除）：
+
+```xml
+<!-- 临时加：与 webflux 共存，触发 Boot 的模式推断（体验完删除） -->
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-web</artifactId>
+</dependency>
+```
+
+启动类（本篇骨架，后面场景三也用它）：
+
+```java
+// test/test35/ApplicationTest35.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test35;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 03 夹 04 篇·选型决策 demo
+ * 场景二 双 starter 共存复现 / 场景三 混合架构最小落地
+ */
+@SpringBootApplication
+public class ApplicationTest35 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest35.class);
+        application.setAdditionalProfiles("test35");   // 挂上 application-test35.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test35.yaml`（分两步用：先注释掉 web-application-type 复现退化，再放开修好；exclude 清单作用同前几篇——把与本 demo 无关的自动配置关掉）：
+
+```yaml
+server:
+  port: 8081
+spring:
+  main:
+    # 第一步（复现）：注释掉下面这行 → Boot 按 MVC（Servlet 容器）启动
+    # 第二步（修复）：放开这行 → 强制按响应式容器启动
+    web-application-type: reactive
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+```
+
+配一个最小流式端点（演示用文件 `test/test35/controller/StreamProbeController.java`）：
+
+```java
+package test.test35.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import java.time.Duration;
+
+/** 流式探针：5 帧、每 300ms 一帧——流式与否用 curl 一眼可判 */
+@RestController
+@RequestMapping("/test35/probe")
+public class StreamProbeController {
+
+    @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> stream() {
+        return Flux.interval(Duration.ofMillis(300))
+                .take(5)
+                .map(i -> "帧 " + (i + 1));
+    }
+}
+```
+
+✅ **跑一下**（第一步复现退化）：
+
+```bash
+# 1. yaml 里注释掉 web-application-type → 启动应用
+# 2. 看启动日志第一行 + 流式探针
+curl -N --max-time 2 http://localhost:8081/test35/probe/stream
+```
+
+第一步预期输出（退化的证据）：
+
+```text
+# 启动日志第一行：
+Tomcat started on port 8081        # ← 中招：Servlet 容器接管，Flux 走异步 Servlet 退化路径
+# curl 输出：等 2 秒超时被掐断，帧没有逐条到达（或一次性整块返回）
+```
+
+第二步预期输出（放开 yaml 里的 `web-application-type: reactive` 后重启）：
+
+```text
+Netty started on port 8081         # ← 修复：响应式容器接管
+data:帧 1
+data:帧 2                          # curl -N 下逐帧到达 = 流式恢复
+```
+
+看到启动日志第一行从 Tomcat 变 Netty、curl 从整块变逐帧 = 事故三的现场完整复现与修复。**排查纪律从此固化：任何"流式失效"的第一动作是看启动日志第一行**；体验完把临时依赖删掉。
+
+**场景三：Agent 平台混合架构最小落地——一个工程里两种端点各司其职**
+
+- **业务现场**：Agent 平台两类端点并存——AI 回答要 SSE 流式（万级并发长连接），用户/会话管理是普通 CRUD（短平快）。
+- **痛点**：全部端点硬上一种栈，要么 CRUD 团队学响应式（成本），要么流式端点占线程（吞吐）。
+- **落点**：§5.2 的按端点分派——流式端点走事件循环，阻塞型业务端点隔离到弹性池；真实混合架构里 CRUD 业务层常是独立 MVC + 虚拟线程服务，跨栈走 HTTP（§5 第三张图）。
+
+**基础 demo**（骨架用场景二的 `ApplicationTest35` 与 yaml，先恢复为"只放开 reactive"的修好状态）：
+
+```java
+// test/test35/controller/HybridController.java —— 新文件，照抄即用
+package test.test35.controller;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import java.time.Duration;
+
+/**
+ * 混合架构最小落地：流式端点（事件循环）+ 阻塞型业务端点（弹性池隔离）
+ * 真实项目里第二个端点的下游是独立 MVC 服务，本项目用延迟模拟
+ */
+@RestController
+@RequestMapping("/test35/hybrid")
+public class HybridController {
+
+    /** 流式端点：AI 回答逐帧推送——事件循环挂连接，不占线程干等 */
+    @GetMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> chat(@PathVariable String q) {
+        return Flux.interval(Duration.ofMillis(300))
+                .take(3)
+                .map(i -> "回答片段 " + (i + 1));
+    }
+
+    /** 业务端点：查用户档案——下游是阻塞型（JDBC/同步 SDK），隔离到弹性池 */
+    @GetMapping("/user/{id}")
+    public Mono<String> user(@PathVariable String id) {
+        return Mono.fromCallable(() -> {
+                    Thread.sleep(200);   // 模拟一次阻塞查询（真实项目 = JDBC/同步 SDK）
+                    return "用户档案[" + id + "]";
+                })
+                .subscribeOn(Schedulers.boundedElastic())   // 阻塞隔离（§3.3 正解）
+                .map(profile -> profile + "（处理线程: "
+                        + Thread.currentThread().getName() + "）");
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -N --max-time 1 http://localhost:8081/test35/hybrid/chat?q=hi
+curl http://localhost:8081/test35/hybrid/user/u42
+```
+
+预期输出：
+
+```
+data:回答片段 1        # 流式端点：逐帧到达
+data:回答片段 2
+
+用户档案[u42]（处理线程: boundedElastic-1）   # 业务端点：阻塞段在弹性池执行
+```
+
+看到流式端点逐帧到达 + 业务端点回显 `boundedElastic-*` = 两种端点形态各在正确的线程池上。对照试验：把业务端点的 `subscribeOn` 删掉再连续快速打两个接口——流式端点的帧间隔肉眼变卡（阻塞了 EventLoop，§3.3 的灾难现场缩小版），这就是"为什么阻塞段必须隔离"的体感版。
+
+❓ **一问自查**：场景三的对照试验里，阻塞 200ms 为什么能拖慢并行的流式端点？（EventLoop 只有 max(4, CPU 核数) 条（§1.2 表）——阻塞查询把一条 EventLoop 占住 200ms，这条线程上的**所有**连接（包括正在推帧的 SSE）一起排队。）
+
+## 9. 适用场景与不适用场景
 
 > 完整决策树见 §4 与 §7，此处收拢为两个可直接对照项目的清单。
 
@@ -447,7 +690,7 @@ graph TB
 
 - **非流式一次性调用且并发 < 500 QPS**：§4.1 决策树的 MVC 分支——阻塞 20s 也只是占一条（虚拟）线程
 - **团队无响应式经验且 JDK < 21**：学习曲线（§3.1）+ 栈跟踪调试成本（§3.2）压过收益，又没有虚拟线程这条第三路
-- **重度依赖阻塞生态**：JDBC / 阻塞 Redis 遍布时，WebFlux 的非阻塞优势被抵消还叠加复杂度（§3.3、§9 结论 4）
+- **重度依赖阻塞生态**：JDBC / 阻塞 Redis 遍布时，WebFlux 的非阻塞优势被抵消还叠加复杂度（§3.3、§10 结论 4）
 - **已有稳定 MVC 系统且无流式新需求**：整体迁移是重写税——按 §5 混合架构，只把新增 SSE 端点做成 WebFlux
 
 ### 与体系其它篇的分工互锚
@@ -464,7 +707,7 @@ graph TB
 一句话分工：本篇管**选型**，03 夹管**怎么写**，05 夹管 **Spring AI 怎么接**，11 夹管**上了生产怎么治**。
 
 
-## 9. 总结
+## 10. 总结
 
 WebFlux 与 MVC 不是"谁取代谁"的关系，而是**不同场景下的最优解**：
 
