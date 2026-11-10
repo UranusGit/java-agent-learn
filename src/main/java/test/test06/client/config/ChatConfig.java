@@ -4,7 +4,6 @@ import io.modelcontextprotocol.client.McpSyncClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.tool.ToolCallbackProvider;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,7 +14,7 @@ import java.util.List;
 @Slf4j
 public class ChatConfig {
     @Bean
-    public ChatClient chatClient(ChatClient.Builder builder, @Qualifier("mcpToolCallbacks") ToolCallbackProvider mcpToolProvider) {
+    public ChatClient chatClient(ChatClient.Builder builder, ToolCallbackProvider mcpToolProvider) {
         return builder
                 .defaultTools(mcpToolProvider)
                 .build();
