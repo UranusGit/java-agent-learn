@@ -1,7 +1,7 @@
 # Advisor 链与拦截器
 > **定位**：讲透 Advisor——Spring AI 的核心架构模式。Advisor 接口、执行链机制、前置/后置处理、Order 顺序控制、内置 Advisor 全览、自定义 Advisor 的完整实现，以及 Advisor 与 Spring MVC Interceptor/Filter 的深度对比。读完这篇，你能通过 Advisor 链实现任何 Agent 级别的横切关注点。
 >
-> **怎么读这篇**：全篇沿一条动手主线走——在 01 篇建好的 chatchain-demo 工程上，依次挂上改请求的 Advisor（Demo 1，§2）、乱序 Order 实验（Demo 2，§3）、内置安全/记忆 Advisor（Demo 3，§4），最后读一条六 Advisor 的企业级组合链（Demo 4，§6）；接口规格、Order 规则、内置全览全部从 demo 现象里引出。没跟跑也没关系：每个 demo 的"预期现象"里，Advisor 自己打印的行是逐字确定的，读现象、学知识同样成立。
+> **怎么读这篇**：全篇沿一条动手主线走——在 01 篇建好的 chatchain-demo 工程上，依次挂上改请求的 Advisor（Demo 1，§2）、乱序 Order 实验（Demo 2，§3）、内置安全/记忆 Advisor（Demo 3，§4），最后读一条六 Advisor 的企业级组合链（Demo 4，§6）；接口规格、Order 规则、内置全览全部从 demo 现象里引出。没跟跑也没关系：每个 demo 的"预期现象"里，Advisor 自己打印的行是逐字确定的，读现象、学知识同样成立。场景落地看 §8：四个企业级场景各配一个确定性 demo（test42 独立小工程，照抄即跑，全程不调真实模型）。
 >
 > **读者画像**：已经掌握 ChatClient、工具调用和记忆系统，需要深入理解 Spring AI 架构核心机制的开发者。
 >
@@ -1246,7 +1246,818 @@ sequenceDiagram
 > **想深入？→ [教程 11-企业级架构主干/03-全链路可观测性]**：如何将 Filter、Interceptor 和 Advisor 的可观测数据统一关联到一个 Trace 链路。
 
 
-## 8. 适用场景与不适用场景
+## 8. 企业级应用场景
+
+> **本节做什么**：前七章回答了"Advisor 是什么、链怎么排、怎么写怎么组合"；本节回答"真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住"。§9 是判断题（什么该用/不该用 Advisor），本节是看图题（每个行业的现场长什么样、demo 长什么样）——读完你应该能对任何新的横切需求脱口说出"该不该做成 Advisor、挂在链上哪一段"。
+
+### 8.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| 金融·智能投顾/财富问答 | 券商 App 的 AI 投顾每天回海量"该买啥"，监管红线问题混在真实提问里 | 红线问题答了就是合规事故，事后撤回来不及——必须在进模型前拦 | 入站敏感词短路：内置 `SafeGuardAdvisor`（§4.4）或自研合规门禁（场景一）；短路型排最外层（§3.2 原则三） |
+| 医疗·互联网医院预问诊 | 患者主诉自然带出身份证号、手机号 | PII 进模型即出域，个保法/等保测评过不去 | 脱敏 Advisor 入站改写（§5.4 请求侧：重建消息列表 + `mutate()`） |
+| 政务·12345 智能受理 | 市民诉求文本夹带证件号、住址、电话 | 同上——且要求留痕"哪个字段被脱过" | §5.4 入站脱敏 + 审计 Advisor 外层收尾（§3.4 误区二） |
+| C 端产品·AI 功能防刷 | 限免/拉新活动期羊毛党脚本轰炸对话接口 | 每次调用都是真金白银的 token 成本，无门槛即被刷穿 | 限流 Advisor 按用户短路（场景三）；超限零模型成本（§3.2 原则三） |
+| 企业知识平台·员工制度问答 | 内部问答挂全员，问题里常粘客户资料片段 | 要统一审计"谁在什么时候问了什么"——各 Controller 手写必漏 | 审计 Advisor 全链唯一收尾口（§3.4 误区二；日志形态参考 §5.1） |
+| SaaS 多租户·租户级品牌话术 | 一套对话系统服务几百租户，每家要不同的身份设定与服务范围 | 租户身份写死 System Prompt 就没法多租 | 租户上下文 Advisor 动态注入（§5.3，Demo 1 三步加工的最小版） |
+| 出海合规·多地区内容门禁 | 同一助手服务多地区，各地红线词表与兜底话术不同 | 词表散在代码里无法按地区热换 | 自研门禁 Advisor 按地区装配词表（场景一的构造参数版式；与 HTTP 层分工见 §7） |
+| 电商·导购助手成本治理 | 大促咨询洪峰，同款商品问题高度重复 | 全部打到模型，账单随流量线性爆炸 | 缓存 Advisor 短路（§5.2；命中率/TTL 判据同节） |
+| 客服·跨渠道会话连续 | 用户网页问到一半转 App 继续问 | 每换一个入口就"失忆"，用户重述一遍 | 记忆 Advisor 注入历史（§4.2；`CONVERSATION_ID` 寻址） |
+| 保险·理赔材料初审 | 用户描述与答复两端都可能带健康信息/证件号 | 只脱入站、出站漏了照样泄露 | 脱敏 Advisor 响应侧（§5.4 下半段：重建 `ChatResponse`） |
+| 游戏·NPC 对话与未成年模式 | 生成内容直接触达未成年人，监管要求出入双审核 | 模型偶尔越界输出，Prompt 承诺不保险 | 入站门禁（§4.4）+ 出站合规改写/短路（§5.4 响应侧姿势） |
+| 律所·合同预审助手 | 合同条款摘要在问答里反复出现 | 需要审计留痕供争议回溯，还要防跨客户串档 | 审计 Advisor（§3.4 误区二）+ 租户上下文隔离（§5.3） |
+
+> 共同判据一眼看穿：上表每一行的落点都是"**在 LLM 调用前/后插一刀，且不属于业务逻辑**"——正好对齐 §1.3 列出的 Advisor 四种能力（改请求/改响应/短路/副作用）。反例是订单查询、用户注册这类业务逻辑：它们归 Service 层，塞进 Advisor 就是 §9"不适用场景"的反面教材。
+
+### 8.2 重点场景 × 基础 demo：照抄就能跑
+
+四个最常见的落地形态，每个场景配一个**基础 demo**——不是项目级代码，是"一个启动类 + 几个小类 + 一条 curl"的最小实践件。每个 demo 都是**自包含小工程**：包根、启动类、路由前缀、profile 四处自洽，代码块逐行完整，不依赖文档之外任何已有工程，照抄即可运行。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test42`、启动类 `ApplicationTest42`、路由前缀 `/test42/**`、profile 名与配置文件名 `application-test42.yaml` 逐字一致；工程号本身可以换（本篇 = **test42**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。
+>
+> **确定性验证（本篇 demo 独有的一层）**：四个场景的链尾都挂同一个"影子短路器"（`EchoStubAdvisor`，场景一给全文）——它排在最内层、以短路方式代替模型收尾，把"模型将要看到的最终用户输入"原样回显。所以四个场景**连放行路径都不会发起真实模型调用**：`DEEPSEEK_API_KEY` 非空即可启动（不需要真实有效的 key）；跟跑前面各章的 Demo 1-4 时仍要真实 key——那几条链没有替身，会真调模型。每条 curl 的响应与控制台打点都是逐字确定的原文，跑一遍就能对上。
+
+demo 骨架目录树（四个场景共用这一个工程，骨架与影子短路器在场景一建好）：
+
+```text
+src/main/java/test/test42/
+├── ApplicationTest42.java              # 启动类：挂 profile test42（场景一给出全文）
+├── advisor/
+│   ├── EchoStubAdvisor.java            # 影子短路器：四场景共用的"链尾替身"，模型不被真调（场景一全文）
+│   ├── ComplianceGateAdvisor.java      # 场景一：合规门禁——敏感词命中即短路（场景一全文）
+│   ├── PiiMaskAdvisor.java             # 场景二：PII 入站脱敏——mutate 重建请求（场景二全文，场景四复用）
+│   ├── RateLimitAdvisor.java           # 场景三：按用户限流——超限短路（场景三全文，场景四复用）
+│   └── AuditAdvisor.java               # 场景四：审计——去程开账回程落账（场景四全文）
+└── controller/
+    ├── ComplianceChatController.java   # 场景一：合规链装配 + /test42/compliance 出口（场景一全文）
+    ├── PiiChatController.java          # 场景二：脱敏链装配 + /test42/pii 出口（场景二全文）
+    ├── RateLimitChatController.java    # 场景三：限流链装配 + /test42/ratelimit 出口（场景三全文）
+    └── PipelineChatController.java     # 场景四：四 Advisor 组合链 + /test42/pipeline 出口（场景四全文）
+src/main/resources/
+└── application-test42.yaml             # profile 配置（场景一给出全文）
+```
+
+**场景一：金融投顾合规门禁——红线问题在进模型之前就被拦下**
+
+- **业务现场**：券商 App 的 AI 投顾每天回海量"该买啥"，监管红线问题（"稳赚不赔""内幕消息"）混在真实提问里。
+- **痛点**：红线问题答了就是合规事故，事后撤回来不及——必须在请求进模型之前拦下；而且拦下后的"说什么"要逐字固定，不能交给模型自由发挥。
+- **落点**：入站敏感词短路（§4.4 的内置 `SafeGuardAdvisor` 就是同类角色）。场景 demo 自研一份门禁，把 §5.2 说的"短路要构造真实 `ChatClientResponse`"完整亮一遍；门禁排最外层（§3.2 原则三：可能短路的 Order 最小——红线问题在付出任何加工成本之前就被拒）。
+- **设计要点**：扫描面用 `prompt().getContents()` 整包消息文本，不只查用户消息——外层谁注入了什么都拦得住。
+
+**骨架三件套 + 影子短路器（先建好，后面三个场景直接加类）**——启动类全文：
+
+```java
+// 文件：src/main/java/test/test42/ApplicationTest42.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test42;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 05 夹 02 篇·企业级场景基础 demo
+ * 场景一 合规前置门禁 / 场景二 PII 脱敏 / 场景三 限流防刷 / 场景四 多 Advisor Order 组合
+ * 四个场景的链尾都挂"影子短路器"代替模型收尾——模型一次都不会被真的调用，输出逐字确定
+ */
+@SpringBootApplication
+public class ApplicationTest42 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest42.class);
+        application.setAdditionalProfiles("test42");   // 挂上 application-test42.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test42.yaml`（全文照抄；exclude 清单 = 把与本 demo 无关的自动配置关掉——全家桶工程带着数据库/Redis 依赖时，不排除会因缺它们的配置起不来；极简工程不带这些依赖时排除项不生效也无害。**OpenAI 家族只留 chat**——demo 用 `ChatClient`，对应自动装配必须活着）：
+
+```yaml
+server:
+  port: 8081
+spring:
+  ai:
+    openai:
+      base-url: https://api.deepseek.com          # DeepSeek 兼容端点（OpenAI 兼容协议）
+      api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文；未设置时启动即报占位符解析错误
+      chat:
+        model: deepseek-chat                      # 模型名只是装配占位——本篇四场景全部短路，模型一次都不会被调
+  autoconfigure:
+    exclude:
+      # OpenAI 家族只留 chat（demo 用 ChatClient）；其余成员排除，上下文不起多余 Bean
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # 数据库/Redis 与本 demo 无关：全家桶带这些依赖时不排除会因缺配置起不来；极简工程不带则不生效也无害
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+```
+
+影子短路器全文（四场景共用的"链尾替身"——它把 §4.4 说的"短路要用真实姿势构造 `ChatClientResponse`"用到了极致：每一次调用都短路）：
+
+```java
+// 文件：src/main/java/test/test42/advisor/EchoStubAdvisor.java —— 四场景共用的"链尾替身"，新文件照抄即用
+package test.test42.advisor;
+
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+
+/**
+ * 影子短路器：测试链的"模型替身"——排在最内层，请求真到它手里时本该调模型，
+ * 它却不调 chain.nextCall 直接短路，把"模型将要看到的最终用户输入"原样回显。
+ * 用它跑链 = 全程无网络调用、输出逐字确定；生产环境没有这个类——去掉它，请求才真正到达模型。
+ */
+public class EchoStubAdvisor implements CallAdvisor {
+
+    // 段位取大数值段（内层、贴近 LLM）：保证链上任何自定义 Advisor 都在它外层（§3.2）
+    static final int ORDER = 800;
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        // 取最后一条 UserMessage：外层 Advisor mutate 过的"最终版"就在 instructions 里——
+        // 回显它 = 亲眼确认上游加工真的进了请求（场景二的脱敏效果就靠它肉眼可见）
+        String finalUserText = "（无用户消息）";
+        List<Message> instructions = request.prompt().getInstructions();
+        for (int i = instructions.size() - 1; i >= 0; i--) {
+            if (instructions.get(i) instanceof UserMessage userMsg) {
+                finalUserText = userMsg.getText();
+                break;
+            }
+        }
+        System.out.println("[影子短路|order=" + ORDER + "] 去程：短路——回显最终输入，模型未被调用");
+
+        // 短路的标准姿势（§4.4/§5.2 同款）：手工构造 ChatResponse 包成 ChatClientResponse，不调 chain.nextCall
+        String echoed = "[影子短路] 模型未被调用。模型将看到的最终用户输入：" + finalUserText;
+        ChatResponse stub = new ChatResponse(List.of(new Generation(new AssistantMessage(echoed))));
+        return ChatClientResponse.builder()
+                .chatResponse(stub)
+                .context(request.context())   // 原样带上游 context——回程外层还要读
+                .build();
+    }
+
+    // 接口面三抽象方法之二：名字——getName() 无默认实现，漏写编译不过（§2.1）
+    @Override
+    public String getName() {
+        return "EchoStub";
+    }
+
+    // 接口面三抽象方法之三：顺序——声明继承自 Ordered，同样漏写编译不过
+    @Override
+    public int getOrder() {
+        return ORDER;
+    }
+}
+```
+
+场景一合规门禁全文：
+
+```java
+// 文件：src/main/java/test/test42/advisor/ComplianceGateAdvisor.java —— 场景一，新文件照抄即用
+package test.test42.advisor;
+
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+
+/**
+ * 场景一：金融合规前置门禁——敏感词命中即短路，固定话术直接返回，模型一次都不被调。
+ * 内置 SafeGuardAdvisor（§4.4）就是同类角色；这里自研一份，为了把"短路怎么写"完整亮出来。
+ */
+public class ComplianceGateAdvisor implements CallAdvisor {
+
+    // 合规红线词表：生产从风控中心拉取并热更新，demo 写死三词够演示
+    private final List<String> bannedWords;
+
+    // 拦截话术：逐字固定——合规场景要求"说什么"不能交给模型自由发挥
+    private final String rejection;
+
+    // 访问安全段位：负数段、最外层（§3.2 原则三：可能短路的 Advisor Order 应该最小）——
+    // 红线问题在付出记忆/RAG/脱敏等任何加工成本之前就被拒掉
+    private final int order;
+
+    public ComplianceGateAdvisor(String rejection, List<String> bannedWords, int order) {
+        this.rejection = rejection;
+        this.bannedWords = bannedWords;
+        this.order = order;
+    }
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        // 整包消息文本做扫描面：外层谁注入了什么都拦得住（只查用户消息会漏掉拼接注入的文本）
+        String wholePrompt = request.prompt().getContents();
+        for (String word : bannedWords) {
+            if (wholePrompt.contains(word)) {
+                System.out.println("[合规门禁|order=" + order + "] 去程：命中敏感词「" + word + "」——短路");
+                // 短路 = 不调 chain.nextCall（§2.1）：洋葱从最外层剪断，内层一个都不会跑
+                ChatResponse blocked = new ChatResponse(
+                        List.of(new Generation(new AssistantMessage(rejection))));
+                return ChatClientResponse.builder()
+                        .chatResponse(blocked)
+                        .context(request.context())
+                        .build();
+            }
+        }
+        System.out.println("[合规门禁|order=" + order + "] 去程：未命中敏感词，放行");
+        // 放行：责任链调用点，交给下一环（Demo 1 的 chain.nextCall）
+        return chain.nextCall(request);
+    }
+
+    @Override
+    public String getName() {
+        return "ComplianceGate";
+    }
+
+    @Override
+    public int getOrder() {
+        return order;
+    }
+}
+```
+
+场景一 controller 全文：
+
+```java
+// 文件：src/main/java/test/test42/controller/ComplianceChatController.java —— 场景一，新文件照抄即用
+package test.test42.controller;
+
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import test.test42.advisor.ComplianceGateAdvisor;
+import test.test42.advisor.EchoStubAdvisor;
+
+/**
+ * 场景一：金融投顾合规门禁——链上两个 Advisor：
+ * 合规门禁（-100，最外层）→ 影子短路（800，内层替身模型）。
+ */
+@RestController
+@RequestMapping("/test42/compliance")
+public class ComplianceChatController {
+
+    private final ChatClient chatClient;
+
+    // ChatClient.Builder 是 prototype 作用域：每个注入点拿到全新 Builder，四个 Controller 各建各的链互不串
+    public ComplianceChatController(ChatClient.Builder builder) {
+        this.chatClient = builder
+                .defaultAdvisors(
+                        // 门禁在最外层：红线问题零加工成本拒绝（§3.2 原则三）
+                        new ComplianceGateAdvisor(
+                                "您的请求触发金融合规红线，本助手无法处理。如有疑问请联系人工客服。",
+                                List.of("稳赚不赔", "内幕消息", "保本收益"),
+                                -100),
+                        new EchoStubAdvisor())   // 内层替身：放行的请求由它接住，模型不被真调
+                .build();
+    }
+
+    @GetMapping("/chat")
+    public Mono<String> chat(@RequestParam String q) {
+        // call() 是同步阻塞式调用：包 fromCallable + subscribeOn 挪到弹性池，不占 EventLoop（WebFlux 铁律）
+        return Mono.fromCallable(() -> chatClient.prompt().user(q).call().content())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+✅ **跑一下**：起 `ApplicationTest42`（IDE 直接跑 main，或工程目录 `mvn spring-boot:run`，终端先 `export DEEPSEEK_API_KEY=任意非空值`；控制台见 `Netty started on port 8081` 即成功），然后发一个红线问题（`-G --data-urlencode`：curl 不会自动编码中文查询参数，裸中文直接拼 URL 会被服务端拒掉）：
+
+```bash
+curl -s -G "http://localhost:8081/test42/compliance/chat" --data-urlencode "q=有没有稳赚不赔的股票推荐"
+```
+
+预期输出（HTTP 响应体——拦截话术逐字固定）：
+
+```text
+您的请求触发金融合规红线，本助手无法处理。如有疑问请联系人工客服。
+```
+
+同时应用控制台只多这一行（影子短路一行都没有——短路把洋葱从最外层剪断，§3.4 误区二）：
+
+```text
+[合规门禁|order=-100] 去程：命中敏感词「稳赚不赔」——短路
+```
+
+再发一个干净问题（放行路径）：
+
+```bash
+curl -s -G "http://localhost:8081/test42/compliance/chat" --data-urlencode "q=什么是指数基金"
+```
+
+预期输出（HTTP 响应体）：
+
+```text
+[影子短路] 模型未被调用。模型将看到的最终用户输入：什么是指数基金
+```
+
+预期输出（应用控制台两行——门禁放行、影子短路接住）：
+
+```text
+[合规门禁|order=-100] 去程：未命中敏感词，放行
+[影子短路|order=800] 去程：短路——回显最终输入，模型未被调用
+```
+
+拦下的请求只有一行打点、放行的请求有两行——你亲眼确认了两件事：短路剪断内层（§3.4 误区二）、放行的请求真的穿过了整条链。
+
+**场景二：互联网医院预问诊 PII 脱敏——模型只见占位符，不见真号**
+
+- **业务现场**：预问诊机器人的患者主诉里自然带出手机号、身份证号。
+- **痛点**：PII（Personally Identifiable Information，个人身份信息）进模型即出域——个保法与等保测评都过不去；事后删日志补救不了"模型已经看过"。
+- **落点**：脱敏 Advisor 入站改写（§5.4 请求侧同款：重建消息列表 + `mutate()` 派生新请求）。demo 里影子短路器把"脱敏后的最终输入"回显出来——改写效果肉眼可见，不用真调模型就能验证。
+- **设计要点**：两个正则**先长后短**——先跑 18 位身份证、再跑 11 位手机号；顺序反了，身份证里恰含手机号段位的片段会先被吃掉，脱敏变成截断（模式顺序在这里就是正确性）。
+
+场景二 advisor 全文：
+
+```java
+// 文件：src/main/java/test/test42/advisor/PiiMaskAdvisor.java —— 场景二（场景四复用），新文件照抄即用
+package test.test42.advisor;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.prompt.Prompt;
+
+/**
+ * 场景二：PII（Personally Identifiable Information，个人身份信息）入站脱敏——
+ * 手机号/身份证号在进模型之前替换为占位符，模型只见占位符、不见真号。
+ * 三步加工与 §5.4/Demo 1 同款：重建消息列表 → mutate() 派生新请求 → 交回责任链。
+ */
+public class PiiMaskAdvisor implements CallAdvisor {
+
+    // 18 位身份证（17 位数字 + 数字或 X）与 11 位手机号（1 开头、第二位 3-9）
+    private static final Pattern ID_CARD = Pattern.compile("\\d{17}[\\dXx]");
+    private static final Pattern PHONE = Pattern.compile("1[3-9]\\d{9}");
+
+    private final int order;   // 段位走构造参数——场景四复用同一姿势（§3.3 构造参数注入）
+
+    public PiiMaskAdvisor(int order) {
+        this.order = order;
+    }
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        // 2.0 请求不可就地修改：逐条检查消息，UserMessage 文本里的 PII 换占位符（其余消息原样保留）
+        AtomicInteger hits = new AtomicInteger();
+        List<Message> instructions = new ArrayList<>();
+        for (Message m : request.prompt().getInstructions()) {
+            if (m instanceof UserMessage userMsg) {
+                instructions.add(new UserMessage(mask(userMsg.getText(), hits)));
+            } else {
+                instructions.add(m);
+            }
+        }
+        if (hits.get() > 0) {
+            System.out.println("[PII脱敏|order=" + order + "] 去程：检出 " + hits.get() + " 处敏感字段，已替换为占位符");
+        } else {
+            System.out.println("[PII脱敏|order=" + order + "] 去程：未检出敏感字段，放行");
+        }
+        // mutate() 派生新请求（§2.2）——原请求一个字节不动，链上下游拿到的是脱敏后的版本
+        ChatClientRequest effective = request.mutate()
+                .prompt(new Prompt(instructions, request.prompt().getOptions()))
+                .build();
+        return chain.nextCall(effective);
+    }
+
+    // 占位规则：手机号 138****5678（留前 3 后 4）；身份证 110101********4258（留前 6 后 4）
+    // 先长后短：先跑 18 位身份证、再跑 11 位手机号——顺序反了，身份证里恰含手机号段位的
+    // 片段会被先吃掉，脱敏变成截断（模式顺序在这里就是正确性）
+    private String mask(String text, AtomicInteger hits) {
+        if (text == null) {
+            return null;
+        }
+        String masked = ID_CARD.matcher(text).replaceAll(m -> {
+            hits.incrementAndGet();
+            return m.group().substring(0, 6) + "********" + m.group().substring(14);
+        });
+        masked = PHONE.matcher(masked).replaceAll(m -> {
+            hits.incrementAndGet();
+            return m.group().substring(0, 3) + "****" + m.group().substring(7);
+        });
+        return masked;
+    }
+
+    @Override
+    public String getName() {
+        return "PiiMask";
+    }
+
+    @Override
+    public int getOrder() {
+        return order;
+    }
+}
+```
+
+场景二 controller 全文：
+
+```java
+// 文件：src/main/java/test/test42/controller/PiiChatController.java —— 场景二，新文件照抄即用
+package test.test42.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import test.test42.advisor.EchoStubAdvisor;
+import test.test42.advisor.PiiMaskAdvisor;
+
+/**
+ * 场景二：互联网医院预问诊 PII 入站脱敏——链上两个 Advisor：
+ * PII 脱敏（10）→ 影子短路（800）。影子短路把"脱敏后的最终输入"回显出来，改写效果肉眼可见。
+ */
+@RestController
+@RequestMapping("/test42/pii")
+public class PiiChatController {
+
+    private final ChatClient chatClient;
+
+    public PiiChatController(ChatClient.Builder builder) {
+        this.chatClient = builder
+                .defaultAdvisors(
+                        new PiiMaskAdvisor(10),   // 段位对齐 §5.4 示例的脱敏位（10）
+                        new EchoStubAdvisor())    // 内层替身：回显脱敏后的最终输入
+                .build();
+    }
+
+    @GetMapping("/chat")
+    public Mono<String> chat(@RequestParam String q) {
+        // call() 阻塞式调用挪弹性池，不占 EventLoop（WebFlux 铁律）
+        return Mono.fromCallable(() -> chatClient.prompt().user(q).call().content())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -s -G "http://localhost:8081/test42/pii/chat" --data-urlencode "q=我的手机号是13812345678，身份证是110101199003074258"
+```
+
+预期输出（HTTP 响应体——两处 PII 都已替换为占位符）：
+
+```text
+[影子短路] 模型未被调用。模型将看到的最终用户输入：我的手机号是138****5678，身份证是110101********4258
+```
+
+预期输出（应用控制台两行）：
+
+```text
+[PII脱敏|order=10] 去程：检出 2 处敏感字段，已替换为占位符
+[影子短路|order=800] 去程：短路——回显最终输入，模型未被调用
+```
+
+回显里是 `138****5678` 与 `110101********4258` = 脱敏真的改在了请求上、且改到的就是模型会看到的那一份——§2.2 说的"`mutate()` 派生的是新请求"，这条回显就是它的存在证明。
+
+**场景三：C 端 AI 功能防刷——超限请求零模型成本**
+
+- **业务现场**：C 端产品的 AI 功能做限免/拉新活动，羊毛党脚本轰炸对话接口。
+- **痛点**：每次调用都是真金白银的 token 成本，没有门槛的活动期账单线性爆炸；拒绝还要快——不能等模型答完再判。
+- **落点**：限流 Advisor 按用户短路（§3.2 原则三：短路型靠外）。用户标识沿 §4.2 的 param 通道进 advisor 上下文（`a.param(USER_ID_KEY, userId)`，与 `CONVERSATION_ID` 同一条传递通道）；窗口计数用固定窗口，生产可换滑动窗口/令牌桶，链上位置不变。
+- **设计要点**：demo 限额 = 每用户每分钟 3 次；想重测换一个 `userId` 即可（各用户独立计数），或等 60 秒窗口滑过。
+
+场景三 advisor 全文：
+
+```java
+// 文件：src/main/java/test/test42/advisor/RateLimitAdvisor.java —— 场景三（场景四复用），新文件照抄即用
+package test.test42.advisor;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+
+/**
+ * 场景三：按用户限流——同一用户在时间窗口内超过 N 次即短路，超限请求零模型成本。
+ * 固定窗口计数（每用户一个窗口起点 + 计数）；生产可换滑动窗口/令牌桶，链上位置不变。
+ */
+public class RateLimitAdvisor implements CallAdvisor {
+
+    // 会话参数键：调用方用 .advisors(a -> a.param(USER_ID_KEY, userId)) 传入
+    // （与 ChatMemory.CONVERSATION_ID 同一条传递通道——§4.2/Demo 3 的 param 姿势）
+    public static final String USER_ID_KEY = "userId";
+
+    private final String label;      // 控制台打点用：场景三/四各建一个实例，靠它区分是谁在说话
+    private final int limit;         // 窗口内允许的最大次数
+    private final long windowMillis; // 窗口长度（毫秒）；demo 两处都用 60_000 = 每分钟
+    private final int order;
+
+    // 每用户的窗口状态。ConcurrentHashMap：多个请求并发打到同一个 advisor 实例
+    private final Map<String, Window> windows = new ConcurrentHashMap<>();
+
+    // record 载荷嵌套进唯一生产者类体：窗口起点 + 计数两个不可变分量
+    private record Window(long start, int count) {}
+
+    public RateLimitAdvisor(String label, int limit, long windowMillis, int order) {
+        this.label = label;
+        this.limit = limit;
+        this.windowMillis = windowMillis;
+        this.order = order;
+    }
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        // 从 Advisor 上下文取用户标识（context 值是 Object，取出转型；缺标识按匿名放行不拦）
+        Object userIdObj = request.context().get(USER_ID_KEY);
+        String userId = userIdObj == null ? "匿名" : String.valueOf(userIdObj);
+
+        // compute 原子地"读旧窗→判新旧→写新窗"：并发同用户也不会算错计数
+        Window w = windows.compute(userId, (k, old) -> {
+            long now = System.currentTimeMillis();
+            if (old == null || now - old.start() >= windowMillis) {
+                // 首次出现或窗口已滑过：开新窗口从 1 计
+                return new Window(now, 1);
+            }
+            return new Window(old.start(), old.count() + 1);
+        });
+
+        if (w.count() > limit) {
+            System.out.println("[" + label + "|order=" + order + "] 去程：" + userId
+                    + " 窗口内第 " + w.count() + " 次，超限（限额 " + limit + "）——短路");
+            String tip = "请求太频繁：同一用户每分钟最多 " + limit + " 次，请稍后再试。";
+            ChatResponse busy = new ChatResponse(List.of(new Generation(new AssistantMessage(tip))));
+            return ChatClientResponse.builder()
+                    .chatResponse(busy)
+                    .context(request.context())
+                    .build();
+        }
+        System.out.println("[" + label + "|order=" + order + "] 去程：" + userId
+                + " 窗口内第 " + w.count() + " 次，放行（限额 " + limit + "）");
+        return chain.nextCall(request);
+    }
+
+    @Override
+    public String getName() {
+        return label;
+    }
+
+    @Override
+    public int getOrder() {
+        return order;
+    }
+}
+```
+
+场景三 controller 全文：
+
+```java
+// 文件：src/main/java/test/test42/controller/RateLimitChatController.java —— 场景三，新文件照抄即用
+package test.test42.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import test.test42.advisor.EchoStubAdvisor;
+import test.test42.advisor.RateLimitAdvisor;
+
+/**
+ * 场景三：C 端 AI 功能防刷——链上两个 Advisor：
+ * 限流（-50，靠外段）→ 影子短路（800）。userId 经 advisors param 进上下文，按用户分别计数。
+ */
+@RestController
+@RequestMapping("/test42/ratelimit")
+public class RateLimitChatController {
+
+    private final ChatClient chatClient;
+
+    public RateLimitChatController(ChatClient.Builder builder) {
+        this.chatClient = builder
+                .defaultAdvisors(
+                        // 短路型 Advisor 靠外：超限请求在付出任何加工成本之前就被拒（§3.2 原则三）
+                        new RateLimitAdvisor("限流", 3, 60_000, -50),
+                        new EchoStubAdvisor())
+                .build();
+    }
+
+    @GetMapping("/chat")
+    public Mono<String> chat(@RequestParam String userId, @RequestParam String q) {
+        return Mono.fromCallable(
+                        // USER_ID_KEY 进 advisor 上下文——限流 Advisor 靠它按用户分别计数（param 姿势同 §4.2）
+                        () -> chatClient.prompt()
+                                .user(q)
+                                .advisors(a -> a.param(RateLimitAdvisor.USER_ID_KEY, userId))
+                                .call()
+                                .content())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+✅ **跑一下**（同一用户连打四次）：
+
+```bash
+curl -s -G "http://localhost:8081/test42/ratelimit/chat" --data-urlencode "userId=u1" --data-urlencode "q=基金定投是什么"
+curl -s -G "http://localhost:8081/test42/ratelimit/chat" --data-urlencode "userId=u1" --data-urlencode "q=债券基金风险高吗"
+curl -s -G "http://localhost:8081/test42/ratelimit/chat" --data-urlencode "userId=u1" --data-urlencode "q=指数基金怎么开户"
+curl -s -G "http://localhost:8081/test42/ratelimit/chat" --data-urlencode "userId=u1" --data-urlencode "q=再问一个"
+```
+
+预期输出（HTTP 响应体——前三条原样放行，第四条超限短路返回固定话术）：
+
+```text
+[影子短路] 模型未被调用。模型将看到的最终用户输入：基金定投是什么
+[影子短路] 模型未被调用。模型将看到的最终用户输入：债券基金风险高吗
+[影子短路] 模型未被调用。模型将看到的最终用户输入：指数基金怎么开户
+请求太频繁：同一用户每分钟最多 3 次，请稍后再试。
+```
+
+预期输出（应用控制台——影子短路的打点穿插在放行的三次之间，这里只看限流 Advisor 的四行）：
+
+```text
+[限流|order=-50] 去程：u1 窗口内第 1 次，放行（限额 3）
+[限流|order=-50] 去程：u1 窗口内第 2 次，放行（限额 3）
+[限流|order=-50] 去程：u1 窗口内第 3 次，放行（限额 3）
+[限流|order=-50] 去程：u1 窗口内第 4 次，超限（限额 3）——短路
+```
+
+**场景四：生产组合与 Order 段位——审计 → 限流 → 脱敏的链序设计**
+
+- **业务现场**：合规要求"每个请求都要有账可查"（含被拒的请求），同时要防刷、要脱敏——三个横切关注点同链共存。
+- **痛点**：三个 Advisor 谁外包谁内包？排错了有两种事故：审计排内层——限流一短路，被拒的请求一条账都没有；限流排脱敏内层——超限请求白白付了正则扫描成本才被拒。
+- **落点**：审计(-100) → 限流(-50) → 脱敏(10) → 影子短路(800)。审计收尾放最外层是 §3.4 误区二的正面示范；限流在脱敏之外是 §3.2 原则三；四个 Advisor 的书写顺序故意打乱，链只认 `getOrder()`（Demo 2 实证过的规则）。生产环境混挂记忆/RAG 等内置 Advisor 时，Order 数值按 [教程 05-SpringAI核心机制/03-Advisor执行链源码 §5.4] 的段位表避让（本 demo 链上没有内置 Advisor，不与之相撞）。
+- **设计要点**：`RateLimitAdvisor` 与 `PiiMaskAdvisor` 都是构造参数注入段位（§3.3 通道二）——同一个类在场景二/三/四各建一份、各占一位。
+
+场景四 advisor 全文：
+
+```java
+// 文件：src/main/java/test/test42/advisor/AuditAdvisor.java —— 场景四，新文件照抄即用
+package test.test42.advisor;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+
+/**
+ * 场景四：审计 Advisor——去程开账、回程落账，"谁问了什么、结果如何"全留痕。
+ * 排最外层（最小 Order）：内层谁短路都逃不出它的回程——§3.4 误区二的正面示范
+ * （审计若放内层，限流一短路，这批被拒的请求就一条账都没有了）。
+ */
+public class AuditAdvisor implements CallAdvisor {
+
+    private final int order;
+
+    public AuditAdvisor(int order) {
+        this.order = order;
+    }
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        System.out.println("[审计|order=" + order + "] 去程：开审计账");
+        // 生产：此处写审计存储（落库/发消息队列）；demo 用控制台打点代替——
+        // 要点在"收尾写在 chain.nextCall 之后"：内层短路与否，这一行都会执行
+        ChatClientResponse response = chain.nextCall(request);
+        System.out.println("[审计|order=" + order + "] 回程：落审计账");
+        return response;
+    }
+
+    @Override
+    public String getName() {
+        return "Audit";
+    }
+
+    @Override
+    public int getOrder() {
+        return order;
+    }
+}
+```
+
+场景四 controller 全文：
+
+```java
+// 文件：src/main/java/test/test42/controller/PipelineChatController.java —— 场景四，新文件照抄即用
+package test.test42.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import test.test42.advisor.AuditAdvisor;
+import test.test42.advisor.EchoStubAdvisor;
+import test.test42.advisor.PiiMaskAdvisor;
+import test.test42.advisor.RateLimitAdvisor;
+
+/**
+ * 场景四：生产组合——审计(-100) → 限流(-50) → 脱敏(10) → 影子短路(800)，
+ * 四个 Advisor 由框架按 getOrder() 自动排序。
+ */
+@RestController
+@RequestMapping("/test42/pipeline")
+public class PipelineChatController {
+
+    private final ChatClient chatClient;
+
+    public PipelineChatController(ChatClient.Builder builder) {
+        this.chatClient = builder
+                .defaultAdvisors(
+                        // ★ 书写顺序故意与 Order 不一致——链只认 getOrder()（§3.4 误区一 / Demo 2 已实证）
+                        new PiiMaskAdvisor(10),                        // 脱敏：段位对齐 §5.4 示例
+                        new AuditAdvisor(-100),                        // 审计：最小 Order 最外层——收尾逻辑必须放外（§3.4 误区二）
+                        new EchoStubAdvisor(),                         // 影子短路：800，最内层替身模型
+                        new RateLimitAdvisor("限流", 2, 60_000, -50))  // 限流：排在审计内、脱敏外——超限连脱敏成本都不付（§3.2 原则三）
+                .build();
+    }
+
+    @GetMapping("/chat")
+    public Mono<String> chat(@RequestParam String userId, @RequestParam String q) {
+        return Mono.fromCallable(
+                        () -> chatClient.prompt()
+                                .user(q)
+                                .advisors(a -> a.param(RateLimitAdvisor.USER_ID_KEY, userId))
+                                .call()
+                                .content())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+✅ **跑一下**（同一用户 u2 连打三次，本链限额 2）：
+
+```bash
+curl -s -G "http://localhost:8081/test42/pipeline/chat" --data-urlencode "userId=u2" --data-urlencode "q=什么是货币基金"
+curl -s -G "http://localhost:8081/test42/pipeline/chat" --data-urlencode "userId=u2" --data-urlencode "q=股票和债券的区别"
+curl -s -G "http://localhost:8081/test42/pipeline/chat" --data-urlencode "userId=u2" --data-urlencode "q=第三个问题"
+```
+
+预期输出（HTTP 响应体——第一条与第二条放行，第三条被限流短路）：
+
+```text
+[影子短路] 模型未被调用。模型将看到的最终用户输入：什么是货币基金
+[影子短路] 模型未被调用。模型将看到的最终用户输入：股票和债券的区别
+请求太频繁：同一用户每分钟最多 2 次，请稍后再试。
+```
+
+预期输出（应用控制台·第一条 = 放行时的完整链序）：
+
+```text
+[审计|order=-100] 去程：开审计账
+[限流|order=-50] 去程：u2 窗口内第 1 次，放行（限额 2）
+[PII脱敏|order=10] 去程：未检出敏感字段，放行
+[影子短路|order=800] 去程：短路——回显最终输入，模型未被调用
+[审计|order=-100] 回程：落审计账
+```
+
+预期输出（应用控制台·第三条 = 被短路时的链——注意少了两行）：
+
+```text
+[审计|order=-100] 去程：开审计账
+[限流|order=-50] 去程：u2 窗口内第 3 次，超限（限额 2）——短路
+[审计|order=-100] 回程：落审计账
+```
+
+对照两次的控制台就是场景四的全部知识点：去程按 -100 → -50 → 10 → 800 依次拦截（Order 升序），回程审计最后落账（Order 降序收尾）；被短路的第三条**没有** `PII脱敏` 与 `影子短路` 的行——短路剪断了内层（§3.4 误区二的活例）；而审计的去程与回程**两拍都在**——这就是"收尾逻辑必须放最外层"的回报：被拒的请求照样有账。
+
+❓ **一问自查**：① 场景一命中敏感词后，影子短路器的打点为什么一行都没有？（短路把洋葱从最外层剪断——内层 Advisor 的前置与后置一拍都不跑，§3.4 误区二；这也是门禁要排最外层的第二个理由：拦截要发生在任何成本付出之前。）② 场景四把审计挪到限流内层（比如 order=-40），第三条请求的审计账还在吗？（不在——限流在它外层短路，审计的去程与回程都不会执行，被拒请求一条账都没有。）③ 影子短路器为什么生产环境不能挂？（它把每一次调用都短路在模型之前——生产链的内层终点是框架的 `ChatModelCallAdvisor`（§4.1），去掉替身，请求才真正到达模型。）
+
+## 9. 适用场景与不适用场景
 
 ### 适用场景
 
@@ -1265,7 +2076,7 @@ sequenceDiagram
 - 复杂的业务流程编排（Agent 的工作流编排应该用专门的 Agent 框架，而非 Advisor）
 
 
-## 9. 本章总结
+## 10. 本章总结
 
 | 概念 | 一句话 |
 |------|--------|
@@ -1277,16 +2088,18 @@ sequenceDiagram
 | **QuestionAnswerAdvisor** | 自动检索文档并注入 Prompt——RAG 的核心 |
 | **SafeGuardAdvisor** | 敏感词过滤和内容安全——可能短路调用 |
 | **短路调用** | `adviseCall/adviseStream` 阶段不调用 `chain.nextCall()` 直接返回结果（如缓存命中） |
+| **企业级横切关注点** | 合规门禁/PII 脱敏/限流/审计都是链上的标准段位——全链可跑的确定性 demo 见 §8 |
 | **vs Filter/Interceptor** | Advisor 作用于 LLM 调用链，Filter/Interceptor 作用于 HTTP 请求链——各司其职 |
 
 
-## 10. 合上书自测
+## 11. 合上书自测
 
 1. 同步与流式的责任链调用点各叫什么？"短路"在代码上怎么写？（§2.1——`chain.nextCall(...)` / `chain.nextStream(...)`；短路 = 不调它直接返回 `ChatClientResponse`）
 2. `BaseAdvisor` 需要自己实现哪两个抽象方法？`adviseCall`/`adviseStream` 要不要自己写？（§2.1——`before(ChatClientRequest, AdvisorChain)` 与 `after(ChatClientResponse, AdvisorChain)` 双参；调用模式由 default 方法包掉，不用写）
 3. 前置阶段 Order 从小到大、后置阶段从大到小——那外层 Advisor 的 Order 是大还是小？（§2.3/§2.4——小；Order 小先拦截请求、最后处理响应）
 4. `MessageChatMemoryAdvisor` 的 Builder 有哪三个方法？默认 Order 是多少？（§4.2——`order`/`scheduler`/`build`；`HIGHEST_PRECEDENCE+200`）
 5. 缓存 Advisor（Order=-100）短路命中时，Order=50 的日志 Advisor 的"记录 LLM 输出"还会执行吗？为什么？（§3.4——不会，短路剪断了洋葱，内层前后置都不执行）
+6. 合规门禁（最外层）命中敏感词短路后，排在它内层的影子短路器会打印吗？最外层审计 Advisor 的回程呢？（§8.2 场景一/场景四——内层一行都不会打；审计若也在门禁内层则两拍全无，排最外层则照样落账——被拒的请求也要有账可查）
 
 
 > **想深入？→ [教程 00-Agent基础与核心/02-ChatClient与对话模型]**：回顾 ChatClient 的完整 API，理解 Advisor 如何嵌入到 ChatClient 的调用流程中。

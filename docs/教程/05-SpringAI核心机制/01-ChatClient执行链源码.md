@@ -4,20 +4,21 @@
 
 > **定位**：逐层拆解 Spring AI 2.0 `ChatClient` 的内部架构——从 `.prompt().user().call()` 到最终 HTTP 请求的全过程，覆盖 Prompt 装配、Advisor 链、Model 调用、响应处理四个阶段。
 >
-> **怎么读这篇**：全篇沿一条动手主线走——先把一行 `chatClient.prompt().user("hi").call().content()` 在最小工程里跑通（Demo 1，§1.1），再用探针亲手触发 `No CallAdvisors` 异常、看见"响应规格是一次性的"（Demo 2，§1.3）；之后沿执行链四阶段（Prompt 装配 → Advisor 链 → ChatModel 调用 → 响应处理）逐层拆内部机制，最后把自定义 ChatModel、缓存/日志 Advisor 装上同一条链实测（§8-§9）。没有环境跟跑也没关系：每个实验的"预期现象"都有本机实测依据，读现象、学知识同样成立。
+> **怎么读这篇**：全篇沿一条动手主线走——先把一行 `chatClient.prompt().user("hi").call().content()` 在最小工程里跑通（Demo 1，§1.1），再用探针亲手触发 `No CallAdvisors` 异常、看见"响应规格是一次性的"（Demo 2，§1.3）；之后沿执行链四阶段（Prompt 装配 → Advisor 链 → ChatModel 调用 → 响应处理）逐层拆内部机制，最后把自定义 ChatModel、缓存/日志 Advisor 装上同一条链实测（§8-§9）；§10 是企业级场景节——分段耗时观测、观测日志留痕、链上问题定位三个现场各配一个 test41 小工程 demo（每步可见输出）。没有环境跟跑也没关系：每个实验的"预期现象"都有本机实测依据，读现象、学知识同样成立。
 >
 > **读者画像**：想知道 `chatClient.prompt().user("hi").call().content()` 到底发生了什么的开发者，以及需要扩展 ChatClient 行为的高级用户。
 
 
 ## 1. ChatClient 的顶层架构
 
-先给全篇的动手地图——三个 demo 层层加深，知识点跟着 demo 上升：
+先给全篇的动手地图——三个 demo 层层加深，最后 §10 场景节把链路知识带进企业现场，知识点跟着 demo 上升：
 
 | Demo | 位置 | 你会看到什么 | 带出的知识 |
 |------|------|-------------|-----------|
 | **Demo 1（§1.1）** | 空目录起步，把一行调用跑通 | 启动成功行、模型回答出现在控制台；key 无效时的真实失败形态 | ChatClient 装配入口、执行链八站全景、核心类关系 |
 | **Demo 2（§1.3）** | 同一个响应规格对象消费两次 | 第二次消费抛 `No CallAdvisors available to execute`，模型不会被再调一次 | `call()` 只装链不发请求、响应规格一次性语义 |
 | **Demo 3（§8-§9）** | 自定义缓存/日志 Advisor 挂上同一条链 | 两次相同提问模型只被调一次（缓存短路）；链上出现计时日志 | 自定义扩展点、Advisor 排序的平序坑 |
+| **场景 demo（§10）** | 同一条链在企业现场：分段耗时 / 观测留痕 / 问题定位 | 控制台分段耗时四行、观测 INFO 留痕、"断在哪一段"的定位报告 | 链路知识的三类变现：排障、审计、切换演练 |
 
 ### 1.1 从一行代码说起
 
@@ -989,7 +990,409 @@ public class ChatModelLoggingAdvisor implements CallAdvisor {
 **一个刚踩出来的排序坑（本地探针实测）**：`getOrder()` 若返回 `Ordered.LOWEST_PRECEDENCE`（`Integer.MAX_VALUE`），日志**一条都不会出现**——链末端 `ChatModelCallAdvisor` 的 order 也是 `LOWEST_PRECEDENCE`（sources 实证），链装配是"压栈后稳定排序"，平序时模型调用 Advisor 排在前面，你的 Advisor 被排到模型调用**之后**，而模型 Advisor 返回后不再调 `chain.nextCall()`，排它后面的 Advisor 永远轮不到执行。改成 `LOWEST_PRECEDENCE - 10` 这类"紧贴但不平序"的值立即恢复。这也解释了 [教程 05-SpringAI核心机制/00-ChatClient企业级全量样例 §2.1] 里 `SimpleLoggerAdvisor` 用 `Integer.MAX_VALUE - 10` 的原因——就是为了避开这个平序。
 
 
-## 10. 总结
+## 10. 企业级应用场景
+
+> **本节做什么**：前文回答了"一次调用在链上每一站发生了什么"；本节回答"这些链路知识在企业里谁靠它吃饭、卡在哪、靠本篇哪个技术点接住"。§1.1 的八站站表是判断题（一次调用怎么走），本节是现场题（哪段慢了、发了什么、断在哪）——读完你应该能对任何线上问题脱口说出"先看链的哪一段"。
+
+### 10.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| AI 应用平台·性能排障 | 线上偶发慢响应，工单说"机器人卡了"，值班要几分钟内答"慢在哪" | 只有一个整链总耗时——模型推理、网络往返、SDK 重试、Advisor 处理全糊在一起 | 分段计时 Advisor 一外一内挂链（§9.2）：外圈量整链、内圈量模型段，差值 = 链上其他环节（§10.2 场景一） |
+| 金融/医疗·成本归因 | 财务按业务线/租户摊模型账单，账单只对得上总额 | 分不清哪个环节多调了模型——缓存命中算不算、响应规格被消费两次会不会多发 | §1.3 一次性语义（消费一次发一次）+ §8.2 缓存短路实测：调用次数可数、可归因（细账 → [教程 11-企业级架构主干/08-成本治理与Token计量]） |
+| 平台工程·AI 网关 | 全公司业务线共用一个 AI 接入层，审计/限流/降级要统一挂 | 想统一注入横切能力，又不许改各业务线的调用代码 | Advisor 是链上唯一正式扩展点（§3）：网关侧 `defaultAdvisors` 装一次全业务生效（§2.3） |
+| 合规审计·对话留痕 | 监管要求 AI 对外服务"问了什么、答了什么"逐条可查 | 自己写拦截容易漏道（同步/流式/工具/结构化各一条出口） | 官方观测日志键 `log-prompt`/`log-completion`（§9.1）：框架在模型调用段把完整内容打进日志（§10.2 场景二） |
+| 灰度发布·新旧链路对比 | 新模型/新 Prompt 灰 5% 流量，要对比新旧版本的链路表现 | 埋点混在一起分不出新旧版本，链上行为差异不可见 | 埋点 Advisor 按版本打标（§8.2 形态）；灰度方法与指标 → [教程 11-企业级架构主干/10-灰度发布与版本管理] |
+| 供应商迁移·切换排障 | 从 OpenAI 迁 DeepSeek/私有网关，切换当晚偶发失败 | 异常文案五花八门，分不清代码错、配置错、网络错 | §4.4 按阶段分诊表：先看异常从链的哪一段抛出（§10.2 场景三演练） |
+| 流式产品·断流排查 | 逐字输出的页面偶发"打到一半停了" | 不知道是 SSE 帧问题、工具聚合还是超时掐断 | §4.3 的两笔超时账：默认 60s 是整条流上限（request timeout），长回答必须显式调大 |
+| 多模型路由 | 不同任务走不同模型（便宜模型先答、贵模型兜底） | 以为模型绑死在调用处，换模型要改业务代码 | ChatModel 是接口（§4.1 规格表）：多实现可换，§8.1 自定义模型实测挂得上 |
+| 自建推理/本地部署 | 接 vLLM/Ollama 自建端点或私有协议模型 | 自动装配只有标准 OpenAI 兼容端点 | 自定义 ChatModel 只实现 `call(Prompt)`（§8.1）：其余方法全是 default 免实现 |
+| 工具型 Agent·循环失控 | Agent 反复调工具不收敛，token 烧穿预算 | 不知道循环在哪跑、上限在哪控制 | §5 工具调用循环（2.0.0 真实归属是链末端 `ToolCallingAdvisor`，07 篇实证） |
+| 教学/团队 onboarding | 新人接手 AI 服务，读不懂那条链式调用背后发生了什么 | 没有一张"从调用到 HTTP"的地图，只能逐行猜 | 本篇就是导读地图：§1.1 八站站表 + 四阶段拆解（§2-§7） |
+| 平台组件·封装公共 SDK | 平台组把 ChatClient 包成公司公共 starter/工具类 | 返回的响应规格被下游消费两次，偶发 `No CallAdvisors` | §1.3 一次性游标语义：封装方法内部消费完再返回业务值/record |
+
+> 共同判据一眼看穿：上表每一行的第一问都是同一个——"**它在链的哪一段？**"。三件套回答它：§1.1 站表（链上一共几段）、§4.4 分诊表（异常从哪段抛出归哪类）、§9.2 分段计时（每段实际花多久）。
+
+### 10.2 重点场景 × 基础 demo：照抄就能跑
+
+三个最常见的排障/审计现场，每个配一个**基础 demo**——不是项目级代码，是"一个小工程 + 几个小类 + 一条 curl"的最小实践件。三个场景共用一个工程，骨架在场景一建好。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test41`、启动类 `ApplicationTest41`、路由前缀 `/test41/**`、profile 名与配置文件名 `application-test41.yaml` 逐字一致；工程号本身可以换（本篇 = **test41**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。本篇 demo 会**真实调用模型**（DeepSeek 兼容端点）：仓库工程由根目录 `application.yaml` 的 `spring.config.import` 自动读 `.env` 拿到 `${DEEPSEEK_API_KEY}`；独立工程则先 `export DEEPSEEK_API_KEY=...` 再启动。模型自然语言内容每次生成不同——凡涉及回答文本的预期输出，以实际返回为准。
+
+demo 骨架目录树（三个场景共用这一个工程）：
+
+```text
+src/main/java/test/test41/
+├── ApplicationTest41.java             # 启动类：挂 profile test41（下面给出全文）
+├── TimingAdvisor.java                 # 计时 Advisor：场景一/三共用（下面给出全文）
+└── controller/
+    ├── ChainTimingController.java     # 场景一：链路分段耗时观测（下面给出全文）
+    ├── LogObserveController.java      # 场景二：观测日志排障（下面给出全文）
+    └── ChainLocateController.java     # 场景三：链上问题定位演练（下面给出全文）
+src/main/resources/
+└── application-test41.yaml            # profile 配置：模型连接 + 观测开关 + exclude 清单（下面给出全文）
+```
+
+**场景一：链路分段耗时观测——"慢"必须先拆成"哪段慢"才谈得上优化**
+
+- **业务现场**：AI 应用平台 P99 抖动，工单涌进来，值班工程师要在几分钟内回答"慢在哪一段"。
+- **痛点**：整链耗时只有一个总数字——模型推理、网络往返、SDK 重试、Advisor 处理全糊在一起，优化无从下手。
+- **落点**：§9.2 的计时 Advisor 挂两个实例——外圈（`HIGHEST_PRECEDENCE`，最先执行）量整链、内圈（`LOWEST_PRECEDENCE - 10`，紧贴链尾）量模型段；两个数一减，差值就是链上其他环节的开销。链上一共几段，§1.1 站表对账。
+- **设计要点**：内圈 order 千万不能写 `LOWEST_PRECEDENCE`——平序会被排到模型调用之后永远不执行（§9.2 实测坑）；阻塞的 `call()` 调用要挪到 `boundedElastic` 池，不许占 EventLoop。
+
+启动类全文：
+
+```java
+// test/test41/ApplicationTest41.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test41;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 05-SpringAI核心机制/01-ChatClient执行链源码 · 企业级场景基础 demo
+ * 场景一 链路分段耗时观测 / 场景二 观测日志排障 / 场景三 链上问题定位演练
+ */
+@SpringBootApplication
+public class ApplicationTest41 {
+
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest41.class);
+        application.setAdditionalProfiles("test41");   // 挂上 application-test41.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test41.yaml`（全文照抄；exclude 清单 = 把本 demo 用不到的自动配置关掉——工程所在仓库若带 JDBC/Redis/Security 等依赖，缺它们的配置会卡启动、Security 还会把 curl 挡成 401；demo 用到的 OpenAI 对话自动配置保留不排）：
+
+```yaml
+# application-test41.yaml —— 01 篇场景 demo 全部配置：
+# 模型连接三要素 + 观测日志开关 + 无关自动配置排除
+server:
+  port: 8081                                  # 单机同时只跑一个 demo 工程的约定端口
+spring:
+  ai:
+    openai:
+      base-url: https://api.deepseek.com      # DeepSeek 兼容端点（OpenAI 兼容协议）
+      api-key: ${DEEPSEEK_API_KEY}            # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误
+      chat:
+        model: deepseek-chat                  # 对话模型名
+    chat:
+      observations:
+        log-prompt: true                      # 场景二：把发给模型的完整 Prompt 内容打进日志（INFO 级）
+        log-completion: true                  # 场景二：把模型返回的完整内容打进日志（INFO 级）
+  autoconfigure:
+    exclude:                                  # 关掉本 demo 用不到的自动配置——不排除时 JDBC/Redis/Security 会在缺配置时卡启动或拦截请求
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+```
+
+计时 Advisor 全文（场景一/三共用）：
+
+```java
+// test/test41/TimingAdvisor.java —— 计时 Advisor：进站/出站各打一行，量"这一环包住的段"
+package test.test41;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.core.Ordered;
+
+/**
+ * 链路计时 Advisor：进站/出站各打一行，把"这一环包住的段"的耗时打在控制台。
+ * 同一个类挂两个实例：外圈（order 最小、最先执行）量整条链，内圈（紧贴链尾）量模型调用段，
+ * 两个数一减 = 链上其他环节（Advisor 本身、请求装配）的耗时——分段观测就是这么做的。
+ */
+public class TimingAdvisor implements CallAdvisor {
+
+    private final String label;   // 进站/出站行的前缀，两个实例各一个名字，控制台按它分段
+    private final int order;      // 决定挂在链上的位置：数字越小越靠外层（越先进站、最后出站）
+
+    public TimingAdvisor(String label, int order) {
+        this.label = label;
+        this.order = order;
+    }
+
+    // 链上每个 Advisor 都要有名字（链装配与排障日志靠它辨认 Advisor）
+    @Override
+    public String getName() {
+        return "Timing-" + label;
+    }
+
+    @Override
+    public int getOrder() {
+        return order;
+    }
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        System.out.println("[" + label + "] 进站");
+        long start = System.nanoTime();   // 纳秒计时，换算成毫秒打印
+        // 放行：把请求交给链上下一环（一路走到链尾的模型调用），拿到响应再回来
+        ChatClientResponse response = chain.nextCall(request);
+        System.out.println("[" + label + "] 出站 本段耗时 = " + (System.nanoTime() - start) / 1_000_000 + " ms");
+        return response;
+    }
+}
+```
+
+场景一 controller 全文：
+
+```java
+// test/test41/controller/ChainTimingController.java —— 两个计时环一外一内挂上同一条链
+package test.test41.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.core.Ordered;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import test.test41.TimingAdvisor;
+
+/**
+ * 场景一：链路分段耗时观测——两个计时 Advisor 一外一内挂上同一条链，
+ * 控制台四行打印把"整链耗时 vs 模型段耗时"拆开看，两数相减就是链上其他环节的开销。
+ */
+@RestController
+@RequestMapping("/test41/timing")
+public class ChainTimingController {
+
+    public final ChatClient chatClient;   // 构造注入后整条链就定型：好端点模型 + 内外两个计时环
+
+    public ChainTimingController(ChatClient.Builder builder) {
+        // 自动装配的 Builder 自带 DeepSeek 模型；defaultAdvisors 追加的两个 Advisor 每次请求都生效
+        this.chatClient = builder
+                .defaultAdvisors(
+                        // 外圈：order 最小 → 最先进站最后出站，量的是整条执行链（含链上所有环节）
+                        new TimingAdvisor("外圈·整链", Ordered.HIGHEST_PRECEDENCE),
+                        // 内圈：紧贴链尾（但不与链末端平序——平序会被排到模型调用之后永不执行，见 §9.2）
+                        new TimingAdvisor("内圈·模型段", Ordered.LOWEST_PRECEDENCE - 10))
+                .build();
+    }
+
+    @GetMapping("/observe")
+    public Mono<String> observe(@RequestParam(defaultValue = "用一句话介绍你自己") String q) {
+        // call().content() 是阻塞调用——WebFlux 铁律不许占 EventLoop 线程，挪到 boundedElastic 弹性池执行
+        return Mono.fromCallable(() -> chatClient.prompt().user(q).call().content())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+✅ **跑一下**：启动 `ApplicationTest41`（控制台见 `Started ApplicationTest41` 即成功），然后：
+
+```bash
+curl "http://localhost:8081/test41/timing/observe"
+```
+
+响应体是模型回答（自然语言内容每次生成不同，以实际返回为准；本机实测一句自我介绍）。**控制台四行才是本场景的主角**（进站/出站结构确定；耗时数值因网络与模型而异——本机实测原文）：
+
+```text
+[外圈·整链] 进站
+[内圈·模型段] 进站
+[内圈·模型段] 出站 本段耗时 = 2850 ms
+[外圈·整链] 出站 本段耗时 = 2851 ms
+```
+
+读数：外圈 − 内圈 ≈ 1 ms——本次调用几乎全部耗时在模型段，链上其他环节近乎零开销。哪天外圈比内圈大出几百毫秒，差距就在链上其他环节（比如你挂的那个做 RAG 检索的 Advisor），这就把"慢"定位到了段。
+
+**场景二：观测日志排障——监管要留痕时，先知道框架把内容放在哪个出口**
+
+- **业务现场**：金融/医疗客服的 AI 回答要按监管要求留痕——用户问了什么、AI 答了什么，逐条可查。
+- **痛点**：自己写拦截代码容易漏道（同步/流式/工具/结构化各一条出口），而且未必知道框架有现成出口。
+- **落点**：§9.1 调试日志的"官方内容出口"——`spring.ai.chat.observations.log-prompt` / `log-completion` 两个键。打开后框架在**模型调用段**（§1.1 站表第 4-5 站）把完整请求与响应打进 INFO 日志；内容只进日志、不进监控 span——监控链路上看不到正文，泄露面天然收窄。
+- **设计要点**：这组键一打开，**启动时就有两条隐私告警 WARN**——功能即风险：审计合规用它是刚需，平时常开是隐私与存储负担，生产建议只在排障/审计窗口临时打开。
+
+场景二 controller 全文（裸链——不挂任何自定义 Advisor，日志里看到的全部内容都来自框架自身）：
+
+```java
+// test/test41/controller/LogObserveController.java —— 裸链一次调用，观测日志由 yaml 两个键触发
+package test.test41.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/**
+ * 场景二：观测日志排障——yaml 开 log-prompt/log-completion 两个键后，
+ * 框架在模型调用段把完整请求/响应内容打进日志，一条 curl 对照"链上到底发了什么、回了什么"。
+ */
+@RestController
+@RequestMapping("/test41/log")
+public class LogObserveController {
+
+    public final ChatClient chatClient;
+
+    public LogObserveController(ChatClient.Builder builder) {
+        // 不挂任何自定义 Advisor——裸链，日志里看到的全部内容都来自框架自身，无额外加工
+        this.chatClient = builder.build();
+    }
+
+    @GetMapping("/chat")
+    public Mono<String> chat(@RequestParam(defaultValue = "用两个字回答：你好") String q) {
+        return Mono.fromCallable(() -> chatClient.prompt().user(q).call().content())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+观测开关在骨架 yaml 里已经给出（`spring.ai.chat.observations` 两行）。✅ **跑一下**：启动工程后：
+
+```bash
+curl "http://localhost:8081/test41/log/chat"
+```
+
+响应体是模型回答（本机实测两字："你好"；以实际返回为准）。控制台两处取证：
+
+① **启动时**的两条 WARN 隐私告警（本机实测原文，时间戳与 PID 因环境而异）：
+
+```text
+2026-11-10T21:29:05.564+08:00  WARN 54951 --- [           main] m.c.o.a.ChatObservationAutoConfiguration : You have enabled logging out the prompt content with the risk of exposing sensitive or private information. Please, be careful!
+2026-11-10T21:29:05.564+08:00  WARN 54951 --- [           main] m.c.o.a.ChatObservationAutoConfiguration : You have enabled logging out the completion content with the risk of exposing sensitive or private information. Please, be careful!
+```
+
+② **调用后**的两条 INFO——完整请求与完整响应（本机实测原文；方括号里是本次实测的请求文本与回答，内容以实际为准；时间戳/线程名/logger 名缩写因环境而异）：
+
+```text
+2026-11-10T21:29:41.900+08:00  INFO 54951 --- [oundedElastic-1] .o.ChatModelCompletionObservationHandler : Chat Model Completion:
+["你好"]
+2026-11-10T21:29:41.901+08:00  INFO 54951 --- [oundedElastic-1] ChatModelPromptContentObservationHandler : Chat Model Prompt Content:
+["用两个字回答：你好"]
+```
+
+两行合起来就是模型调用段的完整留痕："发了什么、回了什么"，对账监管留痕要求正合适。观测日志只是内容出口之一——指标/trace 级观测体系 → [教程 11-企业级架构主干/03-全链路可观测性]，工具执行的专项审计 → [教程 11-企业级架构主干/04-工具执行可观测与审计]。
+
+**场景三：链上问题定位演练——异常从哪一段抛出，比异常文案本身更像证据**
+
+- **业务现场**：供应商迁移/网关切换当晚，上游端点配置错了，值班要立刻回答"断在哪一层"。
+- **痛点**：异常文案五花八门，分不清是业务代码错、配置错还是网络错；盲目重试只会更乱。
+- **落点**：§4.4 分诊表的实操化——挂上场景一同款计时 Advisor，另建一个指向**不可达端点**（`http://127.0.0.1:9`）的模型实例，看"进站行打了两条、出站行一条没出"。
+- **设计要点**：连接三要素（baseUrl/apiKey）只在模型 `build()` 时固化（§2.3、§4.3）——换端点必须**另建模型实例**，请求级 options 改 baseUrl 是静默无效的；SDK 对连接类失败默认退避重试 3 次（§4.4 表 `maxRetries=3`），所以这条错误要等约 3 秒才浮出来——这 3 秒本身就是"卡在模型段"的证据；异常要翻译成定位报告回给 curl，终端与日志同时可查。
+
+场景三 controller 全文：
+
+```java
+// test/test41/controller/ChainLocateController.java —— 不可达端点 + 计时环，把"断在哪一段"变成肉眼可见
+package test.test41.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.core.Ordered;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import test.test41.TimingAdvisor;
+
+/**
+ * 场景三：链上问题定位演练——单独建一个指向"不可达端点"的模型实例，挂上同款计时 Advisor，
+ * 看进站行打了两条、出站行一条没出，把"请求卡在哪一段"从猜变成肉眼可见。
+ */
+@RestController
+@RequestMapping("/test41/locate")
+public class ChainLocateController {
+
+    /** 定位报告：断在哪一段、什么异常、控制台证据是什么、断之前整体走了多久——直接回给 curl */
+    public record LocateReport(String brokenStage, String exceptionClass, String evidence, long costMs) {}
+
+    public final ChatClient brokenClient;
+
+    public ChainLocateController() {
+        // 连接三要素（baseUrl/apiKey）只在模型 build() 时固化——换端点必须另建模型实例，
+        // 请求级 options 里改 baseUrl 是静默无效的（§2.3/§4.3）。端口 9 无服务监听 → 连接被拒。
+        OpenAiChatModel brokenModel = OpenAiChatModel.builder()
+                .options(OpenAiChatOptions.builder()
+                        .baseUrl("http://127.0.0.1:9")
+                        .apiKey("${DEEPSEEK_API_KEY}")   // 连接发不出去，key 只用于通过装配校验
+                        .model("deepseek-chat")
+                        .build())
+                .build();
+        // ChatClient.builder 直接挂自定义模型——不经自动装配（那里只有指向好端点的模型）
+        this.brokenClient = ChatClient.builder(brokenModel)
+                .defaultAdvisors(
+                        new TimingAdvisor("外圈·整链", Ordered.HIGHEST_PRECEDENCE),
+                        new TimingAdvisor("内圈·模型段", Ordered.LOWEST_PRECEDENCE - 10))
+                .build();
+    }
+
+    @GetMapping("/broken")
+    public Mono<LocateReport> broken() {
+        return Mono.fromCallable(this::callBroken)
+                .subscribeOn(Schedulers.boundedElastic())
+                // 定位演练里"出错"就是预期结果：把异常翻译成定位报告，而不是 500 白屏
+                .onErrorResume(e -> Mono.just(toReport(e)));
+    }
+
+    private LocateReport callBroken() {
+        long start = System.nanoTime();
+        try {
+            // 正常链路上这行拿到回答；端点不可达时，异常从链尾模型段穿链而上在这里抛出
+            String answer = brokenClient.prompt().user("你好").call().content();
+            return new LocateReport("（居然调通了？端点应是不可达的）", "无", answer,
+                    (System.nanoTime() - start) / 1_000_000);
+        } catch (RuntimeException e) {
+            // 证据在控制台：进站行打了两条、出站行一条没打 → 断点在链尾模型段
+            return new LocateReport("链尾·模型调用段", e.getClass().getName(),
+                    "控制台：两条进站行已打、出站行一条未打 → 卡在链尾模型调用段",
+                    (System.nanoTime() - start) / 1_000_000);
+        }
+    }
+
+    private LocateReport toReport(Throwable e) {
+        // callBroken 已把异常翻译成报告；兜住订阅/调度层的意外错误，防止演练本身翻车
+        return new LocateReport("订阅/调度层", e.getClass().getName(), e.getMessage(), -1);
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl "http://localhost:8081/test41/locate/broken"
+```
+
+控制台（**完全确定**——两条进站行打了，出站行一条没出，每轮如此）：
+
+```text
+[外圈·整链] 进站
+[内圈·模型段] 进站
+```
+
+响应体（本机实测原文；`costMs` 因环境在 3 秒上下浮动，其余字段逐字一致）：
+
+```json
+{"brokenStage":"链尾·模型调用段","exceptionClass":"com.openai.errors.OpenAIIoException","evidence":"控制台：两条进站行已打、出站行一条未打 → 卡在链尾模型调用段","costMs":2987}
+```
+
+读数：两个 Advisor 都活着（进站 ×2）但都没走到出站 → 异常从内圈包住的**模型段**抛出；对照 §4.4 分诊表，`OpenAIIoException` 归"传输/供应商"家族——不是业务代码的错，是端点不可达。和 §1.1 站表合起来读：链走完了前 3 站，死在第 4 站门口。
+
+❓ **一问自查**：① 场景一实测外圈 2851ms、内圈 2850ms，差值 1ms 说明什么？（链上其他环节近乎零开销，耗时几乎全在模型段；若挂了 RAG 检索类 Advisor，差值会立刻显形。）② 场景三为什么另建模型实例，而不是在请求级 options 里改 baseUrl？（连接三要素只在模型 `build()` 时固化，请求级改 baseUrl 静默无效——§2.3/§4.3。）③ 场景二启动时的两条 WARN 提醒这组键的什么属性？（会把完整请求/响应写进日志——对审计是功能、对常开是隐私与存储风险，只在排障/审计窗口临时开。）
+
+## 11. 总结
 
 ChatClient 的源码揭示了 Spring AI 的设计哲学——**分层、管道、可插拔**：
 

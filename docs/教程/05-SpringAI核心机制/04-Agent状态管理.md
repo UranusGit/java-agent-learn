@@ -195,7 +195,7 @@ sequenceDiagram
 | **Demo 4（§5）** | 连发 16 轮把窗口挤爆，配 Token 预算与压缩 Advisor | 超阈值后历史被"摘要 + 最近 5 条"替换 | 上下文组成、Token 预算、压缩策略 |
 | **Demo 5（§6）** | 长任务挂检查点，任务快照注入 System Prompt | 断点从第 N 步续跑；任务表与记忆分工 | 检查点、任务状态模型、双通道记忆 |
 
-Demo 5 之后是"推向生产"：§7 并发与集群的三个一致性坑（竞态/定时器重复/多实例记忆），§8 收官总结与自测。
+Demo 5 之后是"推向生产"：§7 并发与集群的三个一致性坑（竞态/定时器重复/多实例记忆），§8 企业级应用场景（行业速查表 + 三个可照抄 demo），§9 收官总结与自测。
 
 
 ## 2. Demo 1：第一次对话——亲历"失忆"
@@ -1884,9 +1884,475 @@ flowchart TB
 粘性路由只是优化手段不是正确性手段：实例缩容/发布时路由重分配，没有共享存储照样丢记忆。**一致性靠共享存储保证，性能靠粘性路由优化**，别把两者混为一谈。
 
 
-## 8. 适用场景、总结与自测
+## 8. 企业级应用场景
 
-### 8.1 适用场景与不适用场景
+> **本节做什么**：前文五个 demo 回答了"Agent 状态管理怎么做"（失忆 → 挂记忆 → 多用户隔离 → 窗口压缩 → 检查点续跑）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§8.1 是看图题（每个行业的现场长什么样），§8.2 是照抄题（三个场景各配一个自包含小工程）。读完你应该能对任何多轮/多用户/长任务的场景，脱口说出三件事：**状态存哪、窗口怎么管、断了怎么续**。
+
+### 8.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| 智能客服·工单续聊 | 用户报完订单号挂断，第二天换设备回来接着问 | 每轮都是一次新 HTTP 请求，服务端不知道"上轮聊到哪"——§2 的失忆现场在工单里就是逼用户重复报单号 | 工单号映射 CONVERSATION_ID 三要素 + 会话恢复（§3.2/§3.4）：同号续聊，历史自动带入 |
+| 电商大促·多人同时在线咨询 | 峰值几百用户并发，小白问订单、小红问发票 | 会话串台（A 的回复里出现 B 的单号/抬头）是事故级泄露 | 会话号分格隔离 + 归属校验（§4.2）：同一个 ChatMemory 不同格子，越权 403 |
+| AI 陪伴/长对话产品 | 用户和 AI 连聊上百轮，越聊越投入 | 窗口挤爆：旧消息硬挤掉丢关键信息，全量硬塞 Token 成本一路涨 | Token 预算 + 压缩摘要（§5.3/§5.4）：摘要换空间，语义主线不断 |
+| 任务型 Agent（退款/订票/理赔） | 五步任务跑到第 3 步，进程重启 | 从头再来：用户重复提供信息，前两步全白做 | 检查点存档 + 断点续跑（§6.2）：`lastCompletedStep + 1` 继续 |
+| 银行/证券·多步业务办理 | 开户/贷款申请中途等用户补材料，一等几小时几天 | "等材料"不是失败也不能算完成，状态机分不清就乱续跑 | 任务状态机 `AWAITING_INPUT`（§6.3）：暂停 ≠ 失败，恢复即继续 |
+| 销售 CRM 跟进助手 | 商机跟进跨天跨周，销售随时回来问"上次聊到哪" | 会话放内存，进程重启或过期清理后历史蒸发 | 会话生命周期管理（§3.5/§3.7）：过期先提取归档再清理，凭会话号恢复 |
+| IT 服务台·工单机器人 | 一线客服处理完转专家，专家要接住全部上下文 | 上下文靠人肉复述，交接必丢信息 | 任务快照注入 System Prompt（§6.5）：进度摘要每轮自动带上 |
+| 教育·AI 辅导 | 学员带着画像（年级/进度/偏好）来上课，期待老师"记得我" | 千人千面要进 Prompt，又不能每轮现查用户库 | 画像注入 System Message（§3.3）：会话创建一次注入，全程可见 |
+| 同会话双端并发 | 用户在网页和 App 同时给**同一会话**发消息 | 读-改-写竞态：后写覆盖前写，一轮对话凭空消失 | 会话级串行化 / 乐观锁（§7.1）：同会话排队，或版本号校验重试 |
+| 多实例部署的在线客服 | 服务扩到 3 个实例扛流量 | `@Scheduled` 三份定时器把同一会话归档 3 次；实例间记忆不互通"间歇性失忆" | 分布式锁（§7.2）+ 共享存储仓库（§7.3）：锁治重复执行，共享存储治一致性 |
+| 医疗随访·多任务会话 | 患者一个会话里先后发起"复诊预约"和"报告解读" | "继续"指哪个任务说不清，两条任务的进度互相污染 | 会话一对多任务 + 清单消解（§6.4）：conversationId 管对话、taskId 管任务 |
+
+> 共同判据一眼看穿：上表能落地的行，全部出现"**同一份历史要被多轮、多人或多次请求反复使用**"。反例是一次性问答、翻译摘要这类无状态调用（§9.1 的不适用场景）——没有"上一轮"可继承，硬加状态只是多付一份存储与 Token 成本。
+
+### 8.2 重点场景 × 基础 demo：照抄就能跑
+
+三个最高频的落地形态——**多轮续聊、会话隔离、窗口压缩**（正是 Demo 2/3/4 的企业版）。每个场景配一个**基础 demo**：不是项目级代码，是"一个启动类 + 两三个小类 + 一条 curl"的最小实践件，自包含、照抄即可运行。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test44`、启动类 `ApplicationTest44`、路由前缀 `/test44/**`、profile 名与配置文件名 `application-test44.yaml` 逐字一致；工程号本身可以换（本篇 = **test44**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。yaml 保留 `OpenAiChatAutoConfiguration`（场景一要真调模型），其余与本 demo 无关的自动配置全部排除。
+
+demo 骨架目录树（三个场景共用这一个工程，骨架在下面"三件套"建好）：
+
+```text
+src/main/java/test/test44/
+├── ApplicationTest44.java                # 启动类：挂 profile test44（下面给出全文）
+├── config/
+│   └── StateDemoConfig.java              # ChatMemory + agentClient 装配：§3.2 三要素最小版（下面给出全文）
+└── controller/
+    ├── TicketChatController.java         # 场景一：工单多轮续聊（真实调 2 次模型）
+    ├── IsolationController.java          # 场景二：多用户并发隔离（零模型调用）
+    └── WindowCompressionController.java  # 场景三：窗口裁剪与压缩对比（零模型调用）
+src/main/resources/
+└── application-test44.yaml               # profile 配置（下面给出全文）
+```
+
+**骨架三件套（先建好，三个场景直接加类）**——启动类全文：
+
+```java
+// test/test44/ApplicationTest44.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test44;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 05 夹 04 篇·企业级场景基础 demo
+ * 场景一 工单多轮续聊 / 场景二 多用户隔离 / 场景三 窗口裁剪与压缩对比
+ */
+@SpringBootApplication
+public class ApplicationTest44 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest44.class);
+        application.setAdditionalProfiles("test44");   // 挂上 application-test44.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test44.yaml` 全文照抄（exclude 清单 = 把与本 demo 无关的自动配置关掉，否则全家桶依赖会让上下文因缺它们的配置而起不来；**`OpenAiChatAutoConfiguration` 不排除**——场景一要用 ChatModel）：
+
+```yaml
+server:
+  port: 8081                              # 同一台机器同时只跑一个 demo 工程
+spring:
+  ai:
+    openai:
+      base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（§2.1 同款：SDK 在其后拼接 chat/completions）
+      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量，禁止硬编码
+      chat:
+        model: deepseek-chat              # 2.0.0 的键是 chat.model（§2.1 同款）
+  autoconfigure:
+    exclude:
+      # ---- 数据与存储：记忆仓库是内存态，不连数据库/Redis ----
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      # ---- 安全：demo 端点不做鉴权（生产必须补，见 §4.2 归属校验）----
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      # ---- OpenAI 非 chat 能力：本 demo 只用对话模型（chat 的自动配置保留）----
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # ---- MCP：本 demo 不接 MCP 工具 ----
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpToolCallbackAutoConfiguration
+      - org.springframework.ai.mcp.server.common.autoconfigure.McpServerAutoConfiguration
+```
+
+三要素装配全文（§3.2 的最小版：仓库 + 搬运工；会话号不在装配期定死、调用时传——§3.2 装配要点）：
+
+```java
+// test/test44/config/StateDemoConfig.java —— 记忆三要素装配（对照 §3.2）
+package test.test44.config;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Spring AI 2.0.0 — 记忆三要素装配（对照教程本篇 §3.2）
+ * ChatMemory = 仓库；MessageChatMemoryAdvisor = 搬运工；会话号调用时经 CONVERSATION_ID 传入
+ */
+@Configuration
+public class StateDemoConfig {
+
+    // 滑动窗口 20 条：超出挤掉最老消息（窗口机制的细节实验在场景三）
+    @Bean
+    ChatMemory chatMemory() {
+        return MessageWindowChatMemory.builder()
+                .chatMemoryRepository(new InMemoryChatMemoryRepository())   // 官方内存仓库（§3.2 同款）
+                .maxMessages(20)
+                .build();
+    }
+
+    // agentClient：挂记忆 Advisor 的对话客户端；不设 defaultSystem——让窗口消息条数可推算（轨迹可对照）
+    @Bean
+    ChatClient agentClient(ChatClient.Builder builder, ChatMemory chatMemory) {
+        return builder
+                .defaultAdvisors(
+                        // 记忆 Advisor：调用前取历史拼进 Prompt，调用后把新消息存回仓库
+                        MessageChatMemoryAdvisor.builder(chatMemory).build()
+                )
+                .build();
+    }
+}
+```
+
+**场景一：客服工单多轮续聊——第二轮答案认识第一轮的订单号，状态管理才算生效**
+
+- **业务现场**：电商客服系统，用户报完订单号挂断，第二天从另一台设备回来接着问"给上面那个订单申请换货"。
+- **痛点**：§2 亲手跑过的失忆现场——每轮都是新请求，不挂记忆的第二问就是陌生人对话；工单场景里等于逼用户重复报订单号。
+- **落点**：工单号映射会话号（§3.2 三要素）+ `CONVERSATION_ID` 调用时传参（§3.4）——记忆 Advisor 每轮自动取历史、存新消息。
+- **设计要点**：这个 demo 故意**不设 defaultSystem、第二轮不复述订单号**——答案必须凭窗口里的历史认出 ORD-2024-8899；确定性看控制台的消息轨迹（条数与顺序照抄级），模型正文按 §3.6 同款口径"以实际返回为准"。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test44/controller/TicketChatController.java —— 场景一：工单多轮续聊（真实调 2 次模型）
+package test.test44.controller;
+
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 场景一：客服工单多轮续聊（对照本篇 §3.2 三要素 + §3.4 续聊）
+ * 同一个 CONVERSATION_ID 连打两轮：第一轮种下订单号上下文，第二轮追问"上面说的订单"。
+ * 看的不是模型文采，是控制台的消息轨迹——两轮之后窗口里凑齐 4 条、顺序确定。
+ */
+@RestController
+@RequestMapping("/test44/ticket")
+public class TicketChatController {
+
+    private final ChatClient agentClient;   // §3.2 装配的带记忆客户端
+    private final ChatMemory chatMemory;    // 演示出口：每轮之后读窗口，打印消息轨迹
+
+    // 参数名 agentClient 对应 StateDemoConfig 的 Bean 名
+    public TicketChatController(ChatClient agentClient, ChatMemory chatMemory) {
+        this.agentClient = agentClient;
+        this.chatMemory = chatMemory;
+    }
+
+    @PostMapping("/handle")
+    public String handle(@RequestParam String ticketId) {
+        // 工单号 → 会话号：同一工单的所有对话天然落在同一份历史里（§3.2 的"钥匙"）
+        String conversationId = "ticket-" + ticketId;
+
+        // 第 1 轮：把订单号种进会话（真实模型调用；first 不再消费——新消息落库由记忆 Advisor 自动完成）
+        String first = agentClient.prompt()
+                .user("我的订单号是 ORD-2024-8899，已发货但外箱破损。请记住这个订单号。")
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
+                .call()
+                .content();
+        // get 单参（§3.3 签名表）：窗口里此刻应有 USER + ASSISTANT 共 2 条
+        System.out.println("[场景一] 第 1 轮完成：窗口 " + chatMemory.get(conversationId).size() + " 条消息");
+
+        // 第 2 轮：不复述订单号，直接问"上面说的"——能不能接住全看记忆 Advisor 有没有搬历史
+        String second = agentClient.prompt()
+                .user("我要给上面说的那个订单申请换货，需要提供哪些信息？")
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
+                .call()
+                .content();
+        System.out.println("[场景一] 第 2 轮完成：窗口 " + chatMemory.get(conversationId).size() + " 条消息");
+
+        // 打印完整消息轨迹：类型与顺序确定；模型生成的正文每次不同
+        System.out.println("[场景一] 会话 " + conversationId + " 的消息轨迹：");
+        List<Message> window = chatMemory.get(conversationId);
+        for (int i = 0; i < window.size(); i++) {
+            Message m = window.get(i);
+            // getMessageType() 返回 MessageType 枚举 USER/ASSISTANT/SYSTEM/TOOL（2.0.0 javap 实证）
+            System.out.println("  #" + (i + 1) + " " + m.getMessageType() + " " + m.getText());
+        }
+
+        // 响应体只回第 2 轮答案——它必须认识 ORD-2024-8899，认识 = 状态管理生效
+        return second;
+    }
+}
+```
+
+✅ **跑一下**（先起 `ApplicationTest44`，控制台见 `Netty started on port 8081` 即成功）：
+
+```bash
+curl -s -X POST "http://localhost:8081/test44/ticket/handle?ticketId=T-1099"
+```
+
+预期响应（结构形态——模型自然语言内容每次生成不同，**以实际返回为准，但必须点名 ORD-2024-8899**，且给的是换货所需信息的清单）：
+
+```text
+针对订单 ORD-2024-8899 申请换货，需要准备：订单号与下单账号、商品信息与换货原因（外箱破损）、
+破损照片等凭证材料、物流单号……（实测返回完整列出五类材料并复述了订单号）
+```
+
+同一时刻控制台出现**确定性轨迹**（条数与顺序照此原文；ASSISTANT 正文每次生成不同）：
+
+```text
+[场景一] 第 1 轮完成：窗口 2 条消息
+[场景一] 第 2 轮完成：窗口 4 条消息
+[场景一] 会话 ticket-T-1099 的消息轨迹：
+  #1 USER 我的订单号是 ORD-2024-8899，已发货但外箱破损。请记住这个订单号。
+  #2 ASSISTANT <模型确认已记录订单号——正文每次生成不同>
+  #3 USER 我要给上面说的那个订单申请换货，需要提供哪些信息？
+  #4 ASSISTANT <模型给出的换货材料清单——正文每次生成不同，但必须点名 ORD-2024-8899>
+```
+
+看到 `4 条` + 轨迹顺序 USER→ASSISTANT→USER→ASSISTANT = 记忆 Advisor 的"取历史、存新消息"都在工作。**第二轮响应若反问"哪个订单"**：先核对两轮是不是同一个 `conversationId`（同一 ticketId 才同一份历史），再确认 yaml 没把 `OpenAiChatAutoConfiguration` 排掉。再按**同一个 ticketId** 打一次——窗口从 4 条继续涨：**记忆跨请求存活，这正是工单续聊要的效果**。
+
+**场景二：多用户并发隔离——隔离粒度是会话号，不是客户端也不是线程**
+
+- **业务现场**：大促峰值几百用户同时在线，小白问订单、小红问发票。
+- **痛点**：会话串台是事故级泄露——A 的回复里出现 B 的发票抬头；§4.2 那张图的三个格子一旦串了，客服与合规一起炸。
+- **落点**：§4.2——不引入任何新组件，**同一个** ChatMemory 按会话号分格；生产上还要配归属校验（越权 403）与来自鉴权上下文的 userId。
+- **设计要点**：本 demo 零模型调用——直接往两个格子写消息、再各读各的，两条会话的消息列表 + 交叉检查全在控制台，输出完全确定。写窗口用的 `UserMessage(String)` 构造用户消息（2.0.0 javap 实证，正文经 `getText()` 读出）。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test44/controller/IsolationController.java —— 场景二：多用户并发隔离（零模型调用）
+package test.test44.controller;
+
+import java.util.List;
+
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 场景二：多用户同时在线，会话互不串台（对照本篇 §4.2）
+ * 隔离的实现薄到意外：同一个 ChatMemory、同一个客户端，只是会话号不同——仓库按会话号分格。
+ * 两个窗口各自有什么、交叉检查读不读得到对方，控制台逐行打印，输出完全确定。
+ */
+@RestController
+@RequestMapping("/test44/isolation")
+public class IsolationController {
+
+    private final ChatMemory chatMemory;   // 场景一共用的那个仓库 Bean——隔离不靠新组件
+
+    public IsolationController(ChatMemory chatMemory) {
+        this.chatMemory = chatMemory;
+    }
+
+    @PostMapping("/demo")
+    public String demo() {
+        // 两个用户各自的会话号（真实系统里来自鉴权上下文；§4.2 的"门牌"）
+        String convA = "user-1001";
+        String convB = "user-2002";
+
+        // 各往自己的格子里写一条用户消息（add 单条重载，§3.3 签名表）
+        chatMemory.add(convA, new UserMessage("用户小白：我的订单 ORD-111 什么时候发货？"));
+        chatMemory.add(convB, new UserMessage("用户小红：帮我开发票，抬头是星辰贸易有限公司。"));
+
+        // 各读各的格子（get 单参，§3.3 签名表）
+        List<Message> windowA = chatMemory.get(convA);
+        List<Message> windowB = chatMemory.get(convB);
+
+        System.out.println("[场景二] 会话 " + convA + " 的窗口（" + windowA.size() + " 条）：");
+        windowA.forEach(m -> System.out.println("  " + m.getMessageType() + " " + m.getText()));
+        System.out.println("[场景二] 会话 " + convB + " 的窗口（" + windowB.size() + " 条）：");
+        windowB.forEach(m -> System.out.println("  " + m.getMessageType() + " " + m.getText()));
+
+        // 交叉检查：A 的内容出现在 B 的格子（或反之）就是串台事故
+        boolean leaked = windowA.stream().anyMatch(m -> m.getText().contains("发票"))
+                || windowB.stream().anyMatch(m -> m.getText().contains("ORD-111"));
+        System.out.println("[场景二] 交叉检查：对方内容出现在对方窗口外？ " + leaked + "（false = 隔离生效）");
+
+        return "两个会话各 " + windowA.size() + " 条消息，交叉检查 leaked=" + leaked;
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -s -X POST http://localhost:8081/test44/isolation/demo
+```
+
+预期响应：
+
+```text
+两个会话各 1 条消息，交叉检查 leaked=false
+```
+
+控制台预期输出（逐字对照）：
+
+```text
+[场景二] 会话 user-1001 的窗口（1 条）：
+  USER 用户小白：我的订单 ORD-111 什么时候发货？
+[场景二] 会话 user-2002 的窗口（1 条）：
+  USER 用户小红：帮我开发票，抬头是星辰贸易有限公司。
+[场景二] 交叉检查：对方内容出现在对方窗口外？ false（false = 隔离生效）
+```
+
+对照实验：把 `convB` 改成与 `convA` 同值再跑——两条消息落进同一格子，交叉检查变 `true`。这就是"忘了分格"的串台事故现场：**隔离的全部秘密就是会话号不同**。
+
+**场景三：长对话 Token 预算与窗口压缩——三种形态的条数与字符数摆在一起看**
+
+- **业务现场**：AI 陪伴/长对话产品，用户连聊几十轮。
+- **痛点**：§5.1 的窗口告急——全量带上 Token 成本一路涨；`maxMessages` 硬窗口省钱，却把"收货地址改过"这类关键信息挤丢。
+- **落点**：§5.3 预算分配 + §5.4 压缩——**摘要换空间，语义主线不断**。
+- **设计要点**：真实压缩的摘要是 LLM 生成的（§5.4 的 summarizeClient）；本 demo 用固定文本模拟摘要、**零模型调用**——把"完整历史 / 硬窗口 / 摘要版"三种形态的条数与字符数打成确定数字对比，压缩的收益与代价一目了然。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test44/controller/WindowCompressionController.java —— 场景三：窗口裁剪与压缩对比（零模型调用）
+package test.test44.controller;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 场景三：长对话的窗口裁剪与压缩对比（对照本篇 §5.3 预算 + §5.4 压缩）
+ * 一段 10 轮的客服对话，看三种形态各自的消息数与字符数：
+ * ① 完整历史（全量带——Token 成本基准）；② maxMessages(5) 硬窗口（省但丢前半段）；
+ * ③ 摘要 + 最近 5 条（§5.4 的压缩形态——空间接近窗口，语义主线保留）。
+ */
+@RestController
+@RequestMapping("/test44/compression")
+public class WindowCompressionController {
+
+    @PostMapping("/demo")
+    public String demo() {
+        // 本地建一个小窗口仓库：maxMessages(5)，只服务这次演示（§3.2 builder 三方法）
+        ChatMemory windowMemory = MessageWindowChatMemory.builder()
+                .chatMemoryRepository(new InMemoryChatMemoryRepository())
+                .maxMessages(5)
+                .build();
+        String conversationId = "long-chat-demo";
+
+        // 模拟 10 轮客服对话的用户消息（真实对话里每轮还夹一条 ASSISTANT 回复）
+        List<Message> fullHistory = new ArrayList<>();
+        String[] rounds = {
+                "第 1 轮：我想查询订单 DEL-2024-7701 的物流。",
+                "第 2 轮：收货地址改成上海市徐汇区漕溪北路 100 号。",   // 关键信息：被硬窗口挤掉就出事故
+                "第 3 轮：这个订单的包装结实吗？怕压坏。",
+                "第 4 轮：运费能不能便宜一点？",
+                "第 5 轮：你们几点下班？人工客服还在吗？",
+                "第 6 轮：算了，帮我直接申请换货吧。",
+                "第 7 轮：换货原因写外箱破损。",
+                "第 8 轮：寄回的运费谁出？",
+                "第 9 轮：大概几天能收到新的？",
+                "第 10 轮：好，就按这个方案办。"
+        };
+        for (String round : rounds) {
+            UserMessage message = new UserMessage(round);
+            fullHistory.add(message);                    // 本地留一份完整历史：充当"全量带"的成本基准
+            windowMemory.add(conversationId, message);   // 写进窗口仓库，超 5 条自动挤掉最老
+        }
+
+        // ① 完整历史：条数与字符数（每条 getText() 的长度求和——字符数不是 Token，量级够看趋势）
+        int fullChars = fullHistory.stream().mapToInt(m -> m.getText().length()).sum();
+        System.out.println("[场景三] ① 完整历史：" + fullHistory.size() + " 条 / 共 " + fullChars + " 字符");
+
+        // ② 硬窗口：get 只回最近 5 条——前 5 轮已被挤出窗口（§3.2 的窗口行为）
+        List<Message> windowed = windowMemory.get(conversationId);
+        int windowedChars = windowed.stream().mapToInt(m -> m.getText().length()).sum();
+        System.out.println("[场景三] ② maxMessages(5) 窗口裁剪后：" + windowed.size() + " 条 / 共 " + windowedChars
+                + " 字符（被挤出：第 1-" + (fullHistory.size() - windowed.size()) + " 轮）");
+        windowed.forEach(m -> System.out.println("  窗口内 " + m.getText()));
+
+        // ③ 压缩形态（§5.4）：1 条摘要 + 最近 5 条——摘要文本固定模拟，零模型调用
+        List<Message> compressed = new ArrayList<>();
+        compressed.add(new SystemMessage(
+                "【摘要】前 5 轮要点：用户查订单 DEL-2024-7701 物流；地址改为上海市徐汇区漕溪北路 100 号；关心包装抗压与运费。"));
+        compressed.addAll(windowed);
+        int compressedChars = compressed.stream().mapToInt(m -> m.getText().length()).sum();
+        System.out.println("[场景三] ③ 摘要 + 最近 5 条：" + compressed.size() + " 条 / 共 " + compressedChars + " 字符");
+
+        // 响应体给一行三形态对比，控制台给全量明细
+        return "完整历史 " + fullHistory.size() + " 条(" + fullChars + " 字符) → 窗口 " + windowed.size()
+                + " 条(" + windowedChars + " 字符) → 摘要版 " + compressed.size() + " 条(" + compressedChars + " 字符)";
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -s -X POST http://localhost:8081/test44/compression/demo
+```
+
+预期响应：
+
+```text
+完整历史 10 条(200 字符) → 窗口 5 条(82 字符) → 摘要版 6 条(148 字符)
+```
+
+控制台预期输出（逐字对照）：
+
+```text
+[场景三] ① 完整历史：10 条 / 共 200 字符
+[场景三] ② maxMessages(5) 窗口裁剪后：5 条 / 共 82 字符（被挤出：第 1-5 轮）
+  窗口内 第 6 轮：算了，帮我直接申请换货吧。
+  窗口内 第 7 轮：换货原因写外箱破损。
+  窗口内 第 8 轮：寄回的运费谁出？
+  窗口内 第 9 轮：大概几天能收到新的？
+  窗口内 第 10 轮：好，就按这个方案办。
+[场景三] ③ 摘要 + 最近 5 条：6 条 / 共 148 字符
+```
+
+数字怎么读：**硬窗口**只压掉 118 字符，却把第 2 轮"地址改成漕溪北路 100 号"挤丢了——后面寄换货件就寄错地址；**摘要版** 148 字符比全量省 52 字符，被挤出的前 5 轮语义（地址、包装诉求）由摘要承接。真实工程里摘要由 §5.4 的 `summarizeClient` 生成（多一次 LLM 调用、走便宜模型），窗口条数与预算占比按 §5.3 的分段表配。
+
+❓ **一问自查**：
+
+1. 场景一里第二轮答案认识 ORD-2024-8899，靠的是哪一行代码？（`.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))`——钥匙把两轮调用接到同一份历史，机制本体在 §3.4。）
+2. 场景二隔离生效，是因为给两个用户各建了一个 ChatMemory 吗？（不是——同一个仓库 Bean，只是会话号不同；§4.2 的图：仓库按 conversationId 分格，共享同一个客户端实例。）
+3. 场景三"摘要版"比"硬窗口"多花的成本是什么、换到的是什么？（多花一次摘要生成——真实实现是 §5.4 的 LLM 调用；换到的是被挤出窗口的前 5 轮语义主线不丢。）
+
+## 9. 适用场景、总结与自测
+
+### 9.1 适用场景与不适用场景
 
 **适用场景**：
 
@@ -1903,7 +2369,7 @@ flowchart TB
 - 对上下文窗口极度敏感的场景（历史消息会消耗 Token，可能不适合）
 - 严格无状态的微服务架构（每个请求必须完全独立）
 
-### 8.2 本章总结
+### 9.2 本章总结
 
 | 概念 | 一句话 |
 |------|--------|
@@ -1919,7 +2385,7 @@ flowchart TB
 | **长任务持久化** | 检查点机制，每步完成后保存状态，支持中断恢复 |
 | **并发与集群** | 会话级串行化/乐观锁治竞态，分布式锁治 @Scheduled 重复执行，共享存储治多实例记忆一致性 |
 
-### 8.3 合上书自测
+### 9.3 合上书自测
 
 1. Agent 状态的三个层次各是什么？分别由 Spring AI 的什么机制承载？（§1.2——会话状态 `CONVERSATION_ID`、对话状态 `ChatMemory`、任务状态 Advisor 上下文/外部存储）
 2. `ChatMemory.get` 收几个参数？`add` 有哪两个重载？（§3.3——单参；`add(String, Message)` default 与 `add(String, List<Message>)`）

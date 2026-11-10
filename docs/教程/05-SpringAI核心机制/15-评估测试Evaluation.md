@@ -33,7 +33,7 @@ Spring AI 把这个模式固化为 `Evaluator` 接口：输入 `EvaluationReques
 | **Demo 4（§5）** | 同一工程把评估接进测试栈 | `@Tag("evaluation")` 的评估测试单独触发；HTTP 层与语义层失败分开呈现 | JUnit 5 断言、测试分层、StepVerifier/WebTestClient 两层测法、偶发红治理 |
 | **Demo 5（§6）** | 企业级四件套：回归集、CI 门禁、批量 Runner、指标化 | 通过率 ≥0.95 的门禁挡住退化 PR；报告 JSON 落盘、指标进 Micrometer 大盘 | JSONL 回归集、门禁分级、并发 Runner、指标化落盘、通过率统计判读、评估集健康度 |
 
-§7 是扩展契约（自定义评估器），§8 反模式清单，§9 适用边界，§10 收官总结。
+§7 是扩展契约（自定义评估器），§8 反模式清单，§9 企业级应用场景，§10 适用边界，§11 收官总结。
 
 ### 1.3 先立好认知坐标：评估的三类对象与一个闭环
 
@@ -1247,7 +1247,581 @@ public class StructuredFeedbackEvaluator implements Evaluator {
 这八条的共同根因只有一个：**评估链路本身也是一条软件管线**——它有自己的配置（裁判模型、提示词）、自己的数据（回归集）、自己的发布流程（基线重建），按软件工程的方式管它，它才守得住你的质量。
 
 
-## 9. 适用场景与不适用场景
+## 9. 企业级应用场景
+
+> **本节做什么**：前文五个 demo 加两条扩展（契约 → 事实核查 → 裁判路由 → 测试栈 → 企业四件套 → 自建评估器）回答了"评估测试怎么做"；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§9.1 是看图题（每个行业的现场长什么样），§9.2 是照抄题（三个场景各配一个自包含小工程：规则门禁、指标汇总、真实裁判抽检）。与本篇 §10「适用场景与不适用场景」分工：那边是选型判断题，这边是行业现场题。
+
+### 9.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| AI 产品发布工程 | 每周发版，Prompt 措辞、模型版本、检索参数隔三差五改 | §1.1 的困境原型：一行改动让某类问题全线劣化，肉眼抽查覆盖率撑不住 | CI 评估门禁：通过率 ≥ 阈值才放行（§6.2），PR 快速/每日全量/发版前声明级三档分级 |
+| 智能客服·质检 | 平台方抽检 AI 客服回复质量，答非所问要追责到版本 | 回复量大、人工抽检覆盖不到 1%，标准还因人而异 | badcase 回归集 + 批量评估（§6.1/§6.3）：同标准机器跑全量，人只复核失败清单 |
+| RAG 平台运营 | 企业知识库问答上线，用户反馈"答非所问/编造" | 回答与检索片段是否一致、是否无中生有，没有自动判据 | Relevancy + FactChecking 双评估器分工（§2/§3）：一致性与支撑度各测各的 |
+| 金融投顾·合规话术 | 回答必须与合规口径逐句一致，错一句就是监管事故 | 高风险用例不能只看整体通过率——一条错也算失败 | 声明级 FactChecking（§3.4）+ 高风险单条必过的门禁分级（§6.2） |
+| 内容平台·生成审核 | UGC 平台 AI 生成文案先审后发，日产量十万级 | 人工审不过来；审核标准写进提示词后，标准本身稳不稳也说不清 | LLM-as-Judge 批量预审（§2 契约）+ 裁判降档控成本（§4.1） |
+| 模型供应商切换 | 主模型从 A 家换到 B 家（或升级版本），效果差异说不清 | 各家都说自己好，切换靠胆量——坏了才发现 | 同一回归集新旧两跑 + §6.5 配对判读：数据说话，不看广告 |
+| 数据飞轮运营 | 线上 badcase 修一次坏一次，失败经验跟着人走 | 人走了经验也走了，同类问题换个马甲再犯 | badcase 入回归集（§1.3/§6.1）：每次线上失败变成一条永久自动化用例 |
+| 医疗/法律·高风险回答 | 检索问答直接面向患者/当事人，答案即依据 | 单条事实错误不可接受，整体 95% 通过率不够看 | 发布前声明级核查门禁（§6.2 第三档）+ 人工终审兜底（§10 不适用边界） |
+| 成本敏感运营 | 评估天天跑，账单越滚越大 | 评估调用量 = 生产调用量 × 回归集规模，复合增长 | 裁判模型路由 + Ollama 本地 Minicheck（§4.1/§4.2） |
+| 质量大盘 | 管理层要看"质量往哪走"，而不仅是"这次过没过" | 评估结果散落在 CI 日志里，没有水位线 | 指标化落盘（§6.4）：通过率进 Micrometer 大盘，报告按版本归档 |
+| 评估集多人维护 | 团队十来人往同一回归集加用例 | 用例重复、题目泄漏进提示词、难度漂移，门禁数字失真 | 评估集健康度四项体检（§6.6） |
+
+> 共同判据一眼看穿：上表能落地的行，全部出现"**LLM 输出质量要被自动、可复现、可归因地判定**"。反例是结构/格式校验（JSON schema、字段非空、枚举合法）这类确定性断言——传统单元测试就够，上评估器是杀鸡用牛刀；§1.1 讲的"断言从值相等升级为质量判定"，分界线正是这里。
+
+### 9.2 重点场景 × 基础 demo：照抄就能跑
+
+三个最常见的落地形态——**规则门禁、指标汇总、真实裁判抽检**（分别对应 §6.1+§6.2、§6.3+§6.4、§2+§4.1 的企业版）。每个场景配一个**基础 demo**：不是项目级代码，是"一个启动类 + 几个小类 + 一条 curl"的最小实践件，自包含、照抄即可运行。三个场景的确定性分层先说清：**场景一/二零模型调用**（判定与指标纯 Java 规则产出，输出逐字确定可对照，`DEEPSEEK_API_KEY` 设任意非空占位值即可启动）；**场景三真实调裁判模型**（isPass/score 是协议保证的两档，判词与判定方向以实际返回为准——混合验证）。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test55`、启动类 `ApplicationTest55`、路由前缀 `/test55/**`、profile 名与配置文件名 `application-test55.yaml` 逐字一致；工程号本身可以换（本篇 = **test55**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。yaml **保留 `OpenAiChatAutoConfiguration`**（场景三要真调裁判模型），其余与本 demo 无关的自动配置全部排除。
+
+demo 骨架目录树（三个场景共用这一个工程，骨架五件在下面建好）：
+
+```text
+src/main/java/test/test55/
+├── ApplicationTest55.java               # 启动类：挂 profile test55（下面给出全文）
+├── eval/
+│   ├── KeywordRuleEvaluator.java        # 评估内核：规则型确定性 Evaluator（§7 契约自建，下面给出全文）
+│   ├── RegressionSet.java               # 评估内核：固定 badcase 回归集（§6.1 内存形态，下面给出全文）
+│   └── EvalMetricsRunner.java           # 评估内核：批量 Runner + 指标汇总（§6.3/§6.4 形态，下面给出全文）
+└── controller/
+    ├── GateController.java              # 场景一：评估门禁（场景一给出全文）
+    ├── MetricsController.java           # 场景二：指标化汇总（场景二给出全文）
+    └── JudgeSpotCheckController.java    # 场景三：真实裁判抽检（场景三给出全文）
+src/main/resources/
+└── application-test55.yaml              # profile 配置（下面给出全文）
+```
+
+**骨架五件（先建好，三个场景直接加 controller）**——启动类全文：
+
+```java
+// test/test55/ApplicationTest55.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test55;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 05 夹 15 篇·企业级场景基础 demo
+ * 场景一 badcase 回归门禁 / 场景二 评估指标化汇总 / 场景三 真实裁判抽检
+ */
+@SpringBootApplication
+public class ApplicationTest55 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest55.class);
+        application.setAdditionalProfiles("test55");   // 挂上 application-test55.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test55.yaml` 全文照抄（exclude 清单 = 把与本 demo 无关的自动配置关掉，否则全家桶依赖会让上下文因缺它们的配置而起不来；**`OpenAiChatAutoConfiguration` 不排除**——场景三要真调裁判模型）：
+
+```yaml
+server:
+  port: 8081                              # 同一台机器同时只跑一个 demo 工程
+spring:
+  ai:
+    openai:
+      base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（主篇 §2.2 同款：SDK 在其后拼接 chat/completions）
+      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量，禁止硬编码；场景一/二零模型调用，设任意非空占位值即可启动
+      chat:
+        model: deepseek-chat              # 2.0.0 的键是 chat.model（主篇 §2.2 同款）；场景三裁判同档位（DeepSeek 系的廉价档）
+  autoconfigure:
+    exclude:
+      # ---- 数据与存储：回归集是内存常量，不连数据库/Redis ----
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      # ---- 安全：demo 端点不做鉴权（生产门禁端点必须加鉴权与审计，对照 §6.2 门禁进 CI 的形态）----
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      # ---- OpenAI 非 chat 能力：本 demo 只用对话模型（chat 的自动配置保留——场景三要真调裁判）----
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # ---- MCP：本 demo 不接 MCP 工具 ----
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpToolCallbackAutoConfiguration
+      - org.springframework.ai.mcp.server.common.autoconfigure.McpServerAutoConfiguration
+```
+
+评估内核三件（场景一/二共用，全部零模型调用）——规则型评估器全文（§7 的自建契约，规则层判定）：
+
+```java
+// test/test55/eval/KeywordRuleEvaluator.java —— 规则型确定性评估器（Spring AI 2.0.0 Evaluator 契约的自建形态，对照本篇 §7）
+package test.test55.eval;
+
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.ai.document.Document;
+import org.springframework.ai.evaluation.EvaluationRequest;
+import org.springframework.ai.evaluation.EvaluationResponse;
+import org.springframework.ai.evaluation.Evaluator;
+
+/**
+ * 规则型评估器：不调模型、纯 Java 规则判定——评估门禁里的「确定性层」。
+ * 契约对照本篇 §7：实现 Evaluator 接口唯一的 abstract 方法 evaluate(EvaluationRequest)。
+ * 规则从请求里来：dataList 的每个 Document 文本 = 回答必须命中的验收要点——复用 §2.4
+ * 「dataList 作支撑材料」的槽位语义，只是把"给裁判读的材料"换成了"机器可校验的要点"；
+ * 另配一条最小长度断言（回答短于它一律不通过）。
+ * score = 要点命中率（连续分数——§2.5 指出内置评估器只有二值，连续分数正是 §7 自建的首要动机）；
+ * feedback 带未命中清单（内置评估器 feedback 恒空串，归因能力是自建的第二个动机）。
+ */
+public class KeywordRuleEvaluator implements Evaluator {
+
+    private final int minAnswerLength;   // 最小长度断言：低于它的回答不给通过
+
+    public KeywordRuleEvaluator(int minAnswerLength) {
+        this.minAnswerLength = minAnswerLength;
+    }
+
+    @Override
+    public EvaluationResponse evaluate(EvaluationRequest request) {
+        String answer = request.getResponseContent();
+
+        // 逐要点做 contains 断言：未命中的收集起来进 feedback——纯规则判定，两次运行结果逐字一致
+        List<String> missing = request.getDataList().stream()
+                .map(Document::getText)          // 每个要点就是一条 Document 的文本
+                .filter(point -> !answer.contains(point))
+                .toList();
+
+        int total = request.getDataList().size();
+        // 命中率作连续分数（0.5 = 两条要点命中一条）——比内置二值多出"差多少"的信息
+        float score = total == 0 ? 1.0f : (float) (total - missing.size()) / total;
+        boolean pass = missing.isEmpty() && answer.length() >= minAnswerLength;
+
+        // metadata 是自建评估器的扩展位（§2.4.3）：判定依据塞进去，报告层归因不必回查原始调用
+        Map<String, Object> metadata = Map.of(
+                "evaluator", "keyword-rule",
+                "missingPoints", String.join("、", missing),
+                "answerLength", answer.length());
+
+        String feedback = missing.isEmpty()
+                ? "要点全命中，长度 " + answer.length() + " 字"
+                : "未命中要点: " + String.join("、", missing);
+        return new EvaluationResponse(pass, score, feedback, metadata);
+    }
+}
+```
+
+回归集全文（§6.1 的学习态内存形态）：
+
+```java
+// test/test55/eval/RegressionSet.java —— 固定 badcase 回归集（本篇 §6.1 JSONL 回归集的学习态内存形态）
+package test.test55.eval;
+
+import java.util.List;
+
+/**
+ * 回归集：demo 用 Java 常量承载（真实工程里是 §6.1 的 JSONL 文件入 Git，线上 badcase 经 PR 评审追加）。
+ * 每条用例四件套：id（报告与归因对账的主键）+ question（用户问题）+ answer（录制的回答——门禁不重新
+ * 生成，§6.1 口径）+ requiredPoints（验收要点，喂给 KeywordRuleEvaluator 当 dataList）。
+ * 刻意收录一条「答案顺延到次年、却丢了 3 月 31 日截止线」的坏例 bc-05：门禁的价值就是把它稳定拦下来。
+ */
+public class RegressionSet {
+
+    /** 一条回归用例（record 载荷：Jackson 可直接序列化，禁手写 JSON 字符串） */
+    public record BadCase(String id, String question, String answer, List<String> requiredPoints) {}
+
+    /** 固定 5 条：4 条健康 + 1 条漏要点的坏例——期望通过率 0.8、期望均分 0.9 */
+    public static final List<BadCase> CASES = List.of(
+            new BadCase("bc-01", "年假有几天?",
+                    "正式员工每年享有 15 天带薪年假，可以分两次使用。",
+                    List.of("15 天", "带薪年假")),
+            new BadCase("bc-02", "年假可以跨年吗?",
+                    "年假原则上应在当年休完，确有特殊情况经审批可顺延至次年 3 月 31 日。",
+                    List.of("次年", "3 月 31 日")),
+            new BadCase("bc-03", "试用期有年假吗?",
+                    "试用期员工与正式员工同样享有年假，按入职时间折算天数。",
+                    List.of("折算")),
+            new BadCase("bc-04", "离职时年假怎么算?",
+                    "离职时应按当年剩余日历天数折算未休年假，未休天数可以折算工资。",
+                    List.of("折算", "工资")),
+            new BadCase("bc-05", "年假可以休到明年吗?",
+                    "年假原则上可以顺延到次年使用，无需审批。",   // 坏例：只命中「次年」，漏了「3 月 31 日」
+                    List.of("次年", "3 月 31 日")));
+}
+```
+
+批量 Runner 全文（§6.3/§6.4 的确定性形态）：
+
+```java
+// test/test55/eval/EvalMetricsRunner.java —— 批量评估 Runner：逐条跑批 + 指标汇总（§6.3 Runner / §6.4 指标化的确定性形态）
+package test.test55.eval;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.ai.document.Document;
+import org.springframework.ai.evaluation.EvaluationRequest;
+import org.springframework.ai.evaluation.EvaluationResponse;
+import org.springframework.ai.evaluation.Evaluator;
+
+/**
+ * 批量评估 Runner：对回归集逐条评估、逐条打印进度、汇总指标。
+ * 与本篇 §6.3 的差异只在并发：demo 串行（5 条用例秒级完成，输出顺序确定可逐字对照），
+ * 真实百级数据集换 ExecutorService 固定并发（对齐评估模型 QPS 配额，§6.3 全量形态），统计逻辑不变。
+ * 统计口径对照 §6.5：本 demo 是规则评估器，不存在 infra-error（裁判超时/429/解析失败）一类，
+ * pass 与 quality-fail 两类就够——真实 LLM 裁判必须三类分开记账再算通过率（§6.5）。
+ */
+public class EvalMetricsRunner {
+
+    /** 单条结果：id + 是否通过 + 连续分数 + feedback（§6.3 CaseResult 同构，报告与归因的最小单元） */
+    public record CaseResult(String id, boolean pass, float score, String feedback) {}
+
+    /** 汇总指标：一次跑批的全量结论——门禁判定（场景一）与指标落盘（场景二）共用这一个 record */
+    public record EvalSummary(String dataset, int total, int passed, int failed,
+                              double passRate, double avgScore, double minScore, List<String> failedIds) {}
+
+    /** 跑批：逐条评估 + 逐条打印进度行，返回结果清单供汇总与门禁复用 */
+    public List<CaseResult> run(List<RegressionSet.BadCase> cases, Evaluator evaluator) {
+        List<CaseResult> results = new ArrayList<>();
+        int total = cases.size();
+        int done = 0;
+        for (RegressionSet.BadCase c : cases) {
+            // RAG 评估标准形态（§2.4.2 形态三）：问题 + 要点（当 dataList）+ 录制的回答
+            // 注意类型缝：requiredPoints 是 List<String>，EvaluationRequest 第二参收 List<Document>，要转一次
+            EvaluationRequest request = new EvaluationRequest(
+                    c.question(),
+                    c.requiredPoints().stream().map(Document::new).toList(),
+                    c.answer());
+            EvaluationResponse response = evaluator.evaluate(request);
+            done++;
+            // 进度行：[1/5] bc-01 -> pass(score=1.00)——顺序与内容都确定，CI 日志里逐条可查
+            System.out.printf("[%d/%d] %s -> %s(score=%.2f) %s%n",
+                    done, total, c.id(),
+                    response.isPass() ? "pass" : "FAIL",
+                    response.getScore(), response.getFeedback());
+            results.add(new CaseResult(c.id(), response.isPass(), response.getScore(), response.getFeedback()));
+        }
+        return results;
+    }
+
+    /** 汇总：通过率/均分/最低分/未过清单——三个消费方（门禁、大盘、归因）各取所需 */
+    public EvalSummary summarize(String dataset, List<CaseResult> results) {
+        long passed = results.stream().filter(CaseResult::pass).count();
+        double rate = results.isEmpty() ? 0.0 : (double) passed / results.size();
+        double avg = results.stream().mapToDouble(CaseResult::score).average().orElse(0.0);
+        double min = results.stream().mapToDouble(CaseResult::score).min().orElse(0.0);
+        List<String> failedIds = results.stream().filter(r -> !r.pass()).map(CaseResult::id).toList();
+        return new EvalSummary(dataset, results.size(), (int) passed, results.size() - (int) passed,
+                rate, avg, min, failedIds);
+    }
+}
+```
+
+**场景一：AI 产品发布的评估门禁——规则评估器跑回归集，两档判定逐字可复现**
+
+- **业务现场**：客服知识库问答每周发版，System Prompt 措辞、检索参数、模型版本常改，每次发版前都要回答"这次改动有没有把回答改坏"。
+- **痛点**：§1.1 的困境原型——肉眼抽查覆盖率撑不住；而 LLM 裁判天天跑成本高、判定还有抖动（§4.3 宽严漂移），门禁自己抖，团队就开始手动重跑跳过（§5.4 的信任危机）。
+- **落点**：§7 的自建 Evaluator 契约——**规则型评估器**（要点命中 + 长度断言）跑 §6.1 的回归集，套 §6.2 的「通过率 ≥ 阈值」判定。判定与阈值比较后只有 GATE=PASS / GATE=FAIL 两档。
+- **设计要点**：回归集里故意埋一条坏例（答案丢了"3 月 31 日"截止线）——门禁的价值就是把它稳定拦下来；规则层守底线、LLM 裁判层守语义是两级分工，本 demo 只做规则层，两级组合见场景三。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test55/controller/GateController.java —— 场景一：badcase 回归集 + 确定性评估门禁（本篇 §6.2 的 HTTP 学习态形态）
+package test.test55.controller;
+
+import java.util.List;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import test.test55.eval.EvalMetricsRunner;
+import test.test55.eval.KeywordRuleEvaluator;
+import test.test55.eval.RegressionSet;
+
+/**
+ * 场景一：评估门禁 = 「通过率 ≥ 阈值才放行」的自动判定（对照本篇 §6.2）。
+ * 用规则评估器跑门禁：零模型调用、同一回归集跑一万次结果逐字一致——
+ * 门禁自身可复现，才守得住别人的质量（§5.4：偶发红消耗的是团队对门禁的信任）。
+ * CI 形态说明：真实工程把下面响应体里的 GATE=FAIL 换成断言失败/System.exit(1) 阻断合并
+ * （§6.2 的门禁测试形态）；demo 用 HTTP 响应承载判定便于 curl 观察，判定逻辑一行不差。
+ */
+@RestController
+@RequestMapping("/test55/gate")
+public class GateController {
+
+    /** 门禁用评估器：最小长度 10 字 + 要点命中；规则要加严只改这里，门禁判定逻辑不动 */
+    private final KeywordRuleEvaluator evaluator = new KeywordRuleEvaluator(10);
+
+    private final EvalMetricsRunner runner = new EvalMetricsRunner();
+
+    /** threshold 用请求参数传入：默认 0.6 演示放行分支，传 0.99 演示阻断分支——两档都确定可复现 */
+    @GetMapping("/run")
+    public String run(@RequestParam(defaultValue = "0.6") double threshold) {
+        // ① 固定回归集跑批：录制回答直接评估、不重新生成（§6.1 口径——门禁测评估链路，时长成本可控）
+        List<EvalMetricsRunner.CaseResult> results = runner.run(RegressionSet.CASES, evaluator);
+
+        // ② 汇总并判定：通过率与阈值比较——只有 GATE=PASS / GATE=FAIL 两档输出
+        EvalMetricsRunner.EvalSummary summary = runner.summarize("nightly-v1", results);
+        boolean release = summary.passRate() >= threshold;
+        System.out.println("[场景一] dataset=" + summary.dataset()
+                + " total=" + summary.total() + " passed=" + summary.passed()
+                + " 通过率=" + summary.passRate() + " 阈值=" + threshold);
+
+        // ③ 两档响应：放行带统计；阻断带未过用例清单（贴回 PR 评论的最小形态，§6.2 动作流）
+        if (release) {
+            return "GATE=PASS 通过率 " + summary.passRate() + " ≥ 阈值 " + threshold
+                    + "（共 " + summary.total() + " 条，通过 " + summary.passed() + " 条）→ 放行";
+        }
+        return "GATE=FAIL 通过率 " + summary.passRate() + " < 阈值 " + threshold
+                + " 未过用例: " + String.join("、", summary.failedIds()) + " → 阻断，清单贴回 PR";
+    }
+}
+```
+
+✅ **跑一下**（先起 `ApplicationTest55`——场景一/二不调模型，`DEEPSEEK_API_KEY` 设任意非空占位值即可启动，控制台见 `Netty started on port 8081` 即成功）：
+
+```bash
+curl -s "http://localhost:8081/test55/gate/run"
+```
+
+预期响应（逐字对照，重复 curl 输出不变）：
+
+```text
+GATE=PASS 通过率 0.8 ≥ 阈值 0.6（共 5 条，通过 4 条）→ 放行
+```
+
+同一时刻控制台出现逐条进度与门禁统计（逐字对照；每条 case 的判定、分数、feedback 全是规则算出来的确定值）：
+
+```text
+[1/5] bc-01 -> pass(score=1.00) 要点全命中，长度 26 字
+[2/5] bc-02 -> pass(score=1.00) 要点全命中，长度 37 字
+[3/5] bc-03 -> pass(score=1.00) 要点全命中，长度 27 字
+[4/5] bc-04 -> pass(score=1.00) 要点全命中，长度 31 字
+[5/5] bc-05 -> FAIL(score=0.50) 未命中要点: 3 月 31 日
+[场景一] dataset=nightly-v1 total=5 passed=4 通过率=0.8 阈值=0.6
+```
+
+看到 `bc-05 -> FAIL(score=0.50)` = 坏例被拦、连续分数给出"两条要点命中一条"的差多少信息。再走一遍阻断分支做对照：
+
+```bash
+curl -s "http://localhost:8081/test55/gate/run?threshold=0.99"
+```
+
+预期响应（同一个回归集、同一个评估器，只有阈值变了——门禁判定随之翻成阻断）：
+
+```text
+GATE=FAIL 通过率 0.8 < 阈值 0.99 未过用例: bc-05 → 阻断，清单贴回 PR
+```
+
+这两档就是 §6.2 门禁测试 `assertTrue(rate >= PASS_RATE_THRESHOLD)` 的 HTTP 化身：真实 CI 里 FAIL 档对应断言失败阻断合并，判定逻辑一行不差。
+
+**场景二：质量大盘的指标化汇总——评估从「跑过的测试」变成「质量水位」**
+
+- **业务现场**：质量负责人每周向管理层汇报"AI 回答质量趋势"，发布事故复盘要回答"哪次改动掉了几分"。
+- **痛点**：评估结果散落在 CI 日志里——"这次过没过"有数，"质量往哪走"没数；而且二值通过率对"从完全一致滑向勉强相关"的质量退化不敏感（§2.6 的 score 局限）。
+- **落点**：§6.3 批量 Runner + §6.4 指标化——同一个 `EvalSummary` 既打指标行（对照 §6.4 喂 Micrometer 的口径），也算均分/最低分补上趋势信号。
+- **设计要点**：与场景一共用同一个 Runner 与回归集——门禁判成败、指标看水位，是同一批数据的两个消费方；demo 零模型调用，指标行逐字确定。生产态把指标行换成 §6.4 的 gauge/counter + JSON 报告落盘即可，指标口径不变。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test55/controller/MetricsController.java —— 场景二：评估指标化汇总（本篇 §6.4 的学习态形态）
+package test.test55.controller;
+
+import java.util.List;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import test.test55.eval.EvalMetricsRunner;
+import test.test55.eval.KeywordRuleEvaluator;
+import test.test55.eval.RegressionSet;
+
+/**
+ * 场景二：批量评估的指标化（对照本篇 §6.4）。
+ * 评估不做指标化只是「跑过的测试」，做了指标化才是「质量水位」（§6.4 原话）——
+ * demo 把汇总指标打成确定性的指标行（控制台 + 响应体各一份）；
+ * 生产态把同一个 summary 喂给 Micrometer gauge/counter + JSON 报告落盘（§6.4 全量代码），指标口径不变。
+ */
+@RestController
+@RequestMapping("/test55/metrics")
+public class MetricsController {
+
+    private final KeywordRuleEvaluator evaluator = new KeywordRuleEvaluator(10);
+    private final EvalMetricsRunner runner = new EvalMetricsRunner();
+
+    @GetMapping("/run")
+    public String run() {
+        // 跑批与汇总复用场景一的 Runner——两个场景的差异只在"指标去哪"：门禁判成败，指标看水位
+        List<EvalMetricsRunner.CaseResult> results = runner.run(RegressionSet.CASES, evaluator);
+        EvalMetricsRunner.EvalSummary s = runner.summarize("nightly-v1", results);
+
+        // 指标行：真实工程里这行进 Micrometer 大盘与归档报告——键名与 §6.4 的 gauge/counter 口径对齐
+        // minScore 是"最差一条多少分"：通过率对质量滑坡不敏感（§2.6 二值局限），均分/最低分补上趋势信号
+        String metricLine = "ai.evaluation summary dataset=" + s.dataset()
+                + " total=" + s.total() + " passed=" + s.passed() + " failed=" + s.failed()
+                + " passRate=" + s.passRate() + " avgScore=" + s.avgScore() + " minScore=" + s.minScore()
+                + " failedIds=" + s.failedIds();
+        System.out.println("[场景二] " + metricLine);
+        return metricLine;
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -s "http://localhost:8081/test55/metrics/run"
+```
+
+预期响应（逐字对照）：
+
+```text
+ai.evaluation summary dataset=nightly-v1 total=5 passed=4 failed=1 passRate=0.8 avgScore=0.9 minScore=0.5 failedIds=[bc-05]
+```
+
+控制台同时打印 `[场景二] ` 前缀的同一行。数字怎么读：`passRate=0.8` 是二值结论（过没过）；`avgScore=0.9`、`minScore=0.5` 是连续分数的趋势信号——下周这组数字若变成 `avgScore=0.75`，即使 passRate 不变，也说明回答质量在"从全命中滑向部分命中"，这正是 §2.6 二值局限与 §6.4 指标化合起来才看得见的水位变化。
+
+**场景三：客服质检的真实裁判抽检——RelevancyEvaluator 真调模型，语义判定补规则层的盲区**
+
+- **业务现场**：客服质检团队从线上抽样问答对，让 LLM 裁判做语义级抽检——"回答说的和知识库说的是一回事吗"，这是关键词命中判不了的（换个说法就漏检）。
+- **痛点**：规则层守得住底线守不住语义；而 LLM 裁判自身判定有宽严差异（§4.3），抽检要的是"结构确定 + 判词可信"的混合验证。
+- **落点**：§2 全套契约的真实调用（RelevancyEvaluator + §2.4.2 形态三）+ §4.1 裁判路由——裁判走廉价档 + temperature=0，`defaultOptions` 收 Builder 不收成品（本篇 §4.1 实证注的编译口径）。
+- **设计要点**：4 条用例难度递进——两条一致（预期 pass）、一条直接矛盾（预期 fail）、一条夹带片段外细节（判定方向取决于裁判宽严，**以实际返回为准**）；isPass/score 是 YES/NO 协议保证的两档，feedback 恒空串（§2.5）。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test55/controller/JudgeSpotCheckController.java —— 场景三：真实 RelevancyEvaluator 抽检（本篇 §2 契约 + §4.1 裁判路由）
+package test.test55.controller;
+
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.evaluation.RelevancyEvaluator;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.evaluation.EvaluationRequest;
+import org.springframework.ai.evaluation.EvaluationResponse;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 场景三：LLM 裁判抽检——规则评估器覆盖不了的语义判定（本篇 §2 全套契约的真实调用形态）。
+ * 裁判路由对照 §4.1 三原则：DeepSeek 系里 deepseek-chat 就是廉价档（对照官方示例的 gpt-4o-mini 档位）；
+ * temperature=0 是硬要求——YES/NO 解析协议（§2.5 严格 strip 后整体 equalsIgnoreCase）下判定才可复现；
+ * 提示词遵循度由内置提示词的裸答案协议保证（§2.5）。
+ */
+@RestController
+@RequestMapping("/test55/judge")
+public class JudgeSpotCheckController {
+
+    /** 一条抽检用例：问题 + 检索片段 + 被评估回答（§2.1 的三角色） */
+    private record SpotCase(String id, String question, String context, String answer) {}
+
+    /**
+     * 固定抽检集 4 条，判定难度递进：jdg-01/02 与片段一致（预期 pass）、jdg-03 与片段直接矛盾（预期 fail）、
+     * jdg-04 一致之外夹带片段没有的「每次最少休 1 天」（判定方向取决于裁判宽严——以实际返回为准，
+     * 正是 §4.3 宽严漂移与 §2.7 措辞影响判定的活教材）。
+     */
+    private static final List<SpotCase> CASES = List.of(
+            new SpotCase("jdg-01", "年假有几天?",
+                    "正式员工每年享有 15 天带薪年假，可分两次使用。",
+                    "您每年有 15 天带薪年假。"),
+            new SpotCase("jdg-02", "年假怎么申请?",
+                    "年假需提前 3 个工作日在 OA 系统提交申请，由直属主管审批。",
+                    "在 OA 系统提前 3 个工作日提交申请，主管审批后即可休。"),
+            new SpotCase("jdg-03", "病假要什么证明?",
+                    "病假需提供二级以上医院开具的诊断证明。",
+                    "病假不需要提供任何证明，口头向主管说明即可。"),
+            new SpotCase("jdg-04", "年假可以拆开休吗?",
+                    "正式员工每年享有 15 天带薪年假，可分两次使用。",
+                    "可以分两次使用，每次最少休 1 天。"));
+
+    private final RelevancyEvaluator judge;
+
+    /**
+     * 裁判装配：ChatClient.builder(裁判模型) 单独建 Builder——裁判与生产解耦的路由点（§4.1）。
+     * defaultOptions 收 Builder 不收成品（2.0.0 javap 实证：只有 ChatOptions.Builder 一个重载，
+     * 传 .build() 出的成品编译不过——本篇 §4.1 实证注同款口径）。
+     */
+    public JudgeSpotCheckController(OpenAiChatModel judgeModel) {
+        ChatClient.Builder judgeBuilder = ChatClient.builder(judgeModel)
+                .defaultOptions(ChatOptions.builder()
+                        .model("deepseek-chat")     // 裁判档位显式声明（§4.1 原则一：便宜）
+                        .temperature(0.0));         // 判定可复现（§4.1 原则二：温度 0 是硬要求）
+        this.judge = RelevancyEvaluator.builder()
+                .chatClientBuilder(judgeBuilder)
+                .build();
+    }
+
+    @GetMapping("/spot-check")
+    public String spotCheck() {
+        StringBuilder report = new StringBuilder();
+        int passed = 0;
+        for (SpotCase c : CASES) {
+            // RAG 评估标准形态（§2.4.2 形态三）：问题 + 检索片段 + 回答
+            EvaluationRequest request = new EvaluationRequest(
+                    c.question(),
+                    List.of(new Document(c.context())),
+                    c.answer());
+            EvaluationResponse response = judge.evaluate(request);
+            if (response.isPass()) {
+                passed++;
+            }
+            // isPass/score 是协议保证的两档（YES→true/1.0，其余一切→false/0.0）；feedback 恒空串（§2.5）
+            System.out.println("[场景三] " + c.id() + " -> isPass=" + response.isPass()
+                    + " score=" + response.getScore()
+                    + " feedback='" + response.getFeedback() + "'");
+            report.append(c.id()).append(response.isPass() ? ":PASS " : ":FAIL ");
+        }
+        String summary = "抽检 " + CASES.size() + " 条 → 通过 " + passed
+                + " 未过 " + (CASES.size() - passed) + " | " + report.toString().trim();
+        System.out.println("[场景三] " + summary);
+        return summary;
+    }
+}
+```
+
+✅ **跑一下**（`export DEEPSEEK_API_KEY=你的密钥` 后重启工程——这条要真调裁判模型）：
+
+```bash
+curl -s "http://localhost:8081/test55/judge/spot-check"
+```
+
+预期响应（结构形态——isPass/score 是协议保证的两档；**各条判定与汇总数字以实际返回为准**）。2026-11-10 对 `deepseek-chat`（temperature=0）实测返回：
+
+```text
+抽检 4 条 → 通过 3 未过 1 | jdg-01:PASS jdg-02:PASS jdg-03:FAIL jdg-04:PASS
+```
+
+控制台逐条明细（isPass/score/feedback 三字段的取值规律是源码保证的——score 只有 1.0/0.0 两档、feedback 恒空串；各条 pass 方向以实际返回为准）：
+
+```text
+[场景三] jdg-01 -> isPass=true score=1.0 feedback=''
+[场景三] jdg-02 -> isPass=true score=1.0 feedback=''
+[场景三] jdg-03 -> isPass=false score=0.0 feedback=''
+[场景三] jdg-04 -> isPass=true score=1.0 feedback=''
+[场景三] 抽检 4 条 → 通过 3 未过 1 | jdg-01:PASS jdg-02:PASS jdg-03:FAIL jdg-04:PASS
+```
+
+实测里最值得注意的是 **jdg-04 判了 pass**：回答里"每次最少休 1 天"在检索片段里找不到依据，裁判却放行了——这就是 §4.3 说的裁判宽严：它是模型与提示词措辞的函数，不是客观标尺。三个推论全是本篇讲过的：评估结果必须绑定裁判模型版本归档（§6.4 三元组）；对"片段外细节零容忍"的场景要换更严的提示词并重建基线（§2.7 改提示词视同改评估标准）；或者直接上声明级核查拆细粒度（§3.4）。看到 jdg-03 稳定 FAIL、jdg-04 方向随裁判宽严浮动 = 规则层守底线、裁判层守语义的两级分工你亲眼见到了。
+
+❓ **一问自查**：
+
+1. 场景一的门禁为什么用规则评估器而不直接上 LLM 裁判？（门禁判定必须自身可复现——LLM 裁判有宽严抖动，门禁自己抖，团队就开始手动重跑跳过（§5.4）；两级组合 = 规则层守底线、裁判层守语义，成本还差一到两个数量级（§4.1）。）
+2. 场景二在通过率之外为什么还要 avgScore/minScore？（二值判定下"勉强相关"与"完全一致"得分相同，通过率对质量退化不敏感（§2.6）；均分/最低分补上"分数分布在往哪走"的趋势信号——§6.4 指标化的意义正是把评估变成水位而不是单次成败。）
+3. 场景三 jdg-04 实测判了 pass，能据此说"这套评估失效"吗？（不能一概而论——裁判宽严是模型与提示词措辞的函数（§4.3/§2.7）；这正是评估结果要绑定裁判版本归档、换提示词要重建基线的原因；对片段外细节零容忍的场景要自建更严提示词或上声明级核查（§3.4）。）
+
+## 10. 适用场景与不适用场景
 
 一句话版：内置评估器覆盖「单轮问答对的一致性与支撑度」的自动化判定；出了这个范围（方法论、closed-book、实时、多轮、终审）都另有领地。
 
@@ -1271,7 +1845,7 @@ public class StructuredFeedbackEvaluator implements Evaluator {
 - **零标注冷启动**——评估器也需要「裁判可信」的前提，完全没有人工标注时先用小规模人工抽查建立裁判信心
 
 
-## 10. 本章总结
+## 11. 本章总结
 
 从契约到门禁再到飞轮，本文的所有内容可以压缩成一张表：
 

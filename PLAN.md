@@ -26,7 +26,7 @@
 | 07-WebFlux测试与性能调优 | StepVerifier/WebTestClient/连接池/压测口径 | ✅ §9 企业级场景（速查表 12 行业 + 4 demo × test38：WebTestClient SSE 回归测试类/小连接池排队快速失败含推演修正/TTFT 口径 curl 测量/20 并发连接压测最小模拟；陷阱清单→§10 总结→§11 顺移；§1-§8 外部引用零扰动） |
 | 08-跨服务流与RedisStreams背压 | Redis Streams/消费组/三路线推送架构 | ✅ §8 企业级场景（速查表 12 行业 + 3 demo × test39：双消费组独立游标/僵尸消息 claim 认领重投/MAXLEN 裁剪保护；pending/claim/RecordId.of 已 javap 实证；本篇 yaml 保留 Redis 自动配置 + 需 redis-reactive 依赖标注；陷阱清单→§9 总结→§10 顺移） |
 
-**后续夹排队**：~~04-Reactor响应式实操~~（✅ 当日收官，见下方 04 夹卡）→ 05-SpringAI核心机制 →（用户逐夹点名推进；每夹收官更新本行并新增对应夹清单）。
+**后续夹排队**：~~03-WebFlux与响应式编程~~（✅ 9 篇）、~~04-Reactor响应式实操~~（✅ 14 篇）、~~05-SpringAI核心机制~~（✅ 17 篇，见上方 05 夹卡）→ 下一夹待用户逐夹点名（实践课夹 06/08/09 照 04 夹口径，教材型夹照 03 夹口径）。
 
 # ✅ 教程企业级应用场景批量补充·04 夹批次（2026-11-10 用户指令「开始04文件夹」；当日收官 ✅——14 篇全绿，双自检 0 发现：结构 0 / mermaid 审计 0）
 
@@ -53,6 +53,37 @@
 | 11-综合实战：迷你工具编排 | 编排六决策/三道安检/网关终审 | ✅ §8（12 行业 + 3 场景 test09-11：询价编排三安检全挂/分级 SLA 两级预算级联/流水线账单依赖串行） |
 | 12-WebClient全谱 | retrieve vs exchangeToFlux/伪上游 | ✅ §9（12 行业 + 3 场景 test09-11：错误体解包 BadGateway+getResponseBodyAs/健康巡检 toBodilessEntity+zip/慢供应商超时切缓存快照；+§2 fixture 编译错误修复） |
 | 13-DataBuffer与字节流 | 指针模型/窥探/join/split | ✅ §6（12 行业 + 3 场景 test08-10：计量窥探装饰器/网络流 join 拼帧 45B 实证/split 劈包分发；+§2 fixture 编译错误修复） |
+
+# ✅ 教程企业级应用场景批量补充·05 夹批次（2026-11-10 用户指令「继续整改05文件夹」；当日收官 ✅——17 篇全绿，双自检 0 发现：结构 0 / mermaid 审计 114 块 0 阻断；批次中途进程中断一次，05 篇验收补完 + 10-13 篇重发，均无损）
+
+> **demo 形态口径（教材型夹 → 03 夹逐篇独立工程口径）**：05 夹不是 JUnit 实践课夹 → 场景 demo = 各篇独立 `test.testNN` 小工程（启动类 `ApplicationTestNN` + `setAdditionalProfiles` + `/testNN/**` 路由 + `application-testNN.yaml` 四处逐字自洽，yaml 全文含全家桶 `autoconfigure.exclude` 清单；demo 本身用到 Spring AI 组件时对应自动配置**不排除**）。**工程号分配：00→test40、01→test41、02→test42、03→test43、04→test44、05→test45、06→test46、07→test47、08→test48、09→test49、10→test50、11→test51、12→test52、13→test53、14→test54、15→test55、16→test56**（用户可自改，自洽不能破）。端口统一 8081。
+> **★ LLM 类 demo 预期输出口径（05 夹新立，区别于 03/04 夹）**：05 夹 demo 大多调真实 LLM（DeepSeek 兼容端点 `${DEEPSEEK_API_KEY}`，配置形态照 test06：`base-url: https://api.deepseek.com` + `chat.model`）——模型自然语言内容**不可逐字预测**，预期输出分两档：① **确定性场景**（不调模型：Advisor 短路/控制台打印/JSON Schema 生成/记忆存取/组件直接操作）→ 预期输出**原文**，必须 /tmp 实跑取证（照 04 夹口径）；② **LLM 调用场景** → curl 命令 + 预期输出**结构形态**（JSON 字段清单/SSE 帧格式/控制台行格式，固定部分照写、变化部分用占位说明），紧跟一句「模型自然语言内容每次生成不同，以实际返回为准」——**禁止编造模型回复文本冒充预期输出**。demo 代码一律 /tmp 建工程编译验证（复用仓库 pom 依赖口径）。
+> **插入点口径（逐篇查尾部结构，被外部引用的节不得重编号）**：17 篇尾部结构不一（适用/不适用、总结、自测有编号有合并）——统一插在「适用/不适用场景」或「总结」之前；插入前先 grep 本篇内 `§N` 引用面（插入点之后的篇内引用全要顺移）+ 全库 `05-SpringAI核心机制/NN-篇名` 外部引用面（被外部引用的节保持原号，插入点移到它之后）。速查表行业数按各篇技术点定制（10-12 行），重点场景 3-4 个。
+
+## 篇级清单（教程 05-SpringAI核心机制，17 篇）
+
+| 篇 | 工程号 | 场景方向 | 状态 |
+|---|---|---|---|
+| 00-ChatClient企业级全量样例 | test40 | 统一入口：多租户 mutate 派生/模型路由 ChatOptions/模板文案生成/异常降级 | ✅ §16（12 行业 + 4 场景：多租户派生/路由网关/模板文案/降级出口确定性逐字取证；§16-18 顺移 17-19 零外部引用需改；实证 spring-ai-retry 是 optional 依赖 + curl 中文 query 须 URL 编码） |
+| 01-ChatClient执行链源码 | test41 | 排障观测：链路分段耗时/日志观测排障/计时 Advisor 进链 | ✅ §10（12 行业 + 3 场景：计时 Advisor 双圈 HIGHEST/LOWEST 段位/log-prompt 实测 TracerNotPresent 路径也生效/不可达端点异常定位 3 轮恒定；原 §10→§11 零引用需改） |
+| 02-Advisor链与拦截器 | test42 | 横切关注：合规前置短路/PII 脱敏/限流防刷/多 Advisor Order 组合 | ✅ §8（12 行业 + 4 场景全确定性——影子短路器链尾替身使连放行路径都不调模型；10 文件实跑与文档逐字节 diff 一致；§8-10 顺移 9-11 零外部引用需改） |
+| 03-Advisor执行链源码 | test43 | 生产三件套：语义缓存命中/多模型路由/缓存+限流+路由段位组合 | ✅ §9（11 行业 + 3 场景：语义缓存命中/未命中/再命中三连、路由判定行确定+双模型真实调、三件套 700 段位七行取证；原 §9→§10） |
+| 04-Agent状态管理 | test44 | 多轮会话：CONVERSATION_ID 续聊/多用户隔离/Token 预算窗口 | ✅ §8（11 行业 + 3 场景：工单续聊真实调 2 次+轨迹条数确定、隔离 leaked=false、窗口裁剪三形态字符数确定；原 §8→§9） |
+| 05-ChatMemory持久化与工业级记忆存储 | test45 | 记忆治理：持久化落库/GDPR 删除权/会话审计/成本计量 | ✅ §10（10 行业 + 4 场景全确定性零模型调用：round-trip 读回对照/GDPR 删除范围/审计计量真相表/TTL 归档三证据；§10-12 顺移 11-13，外部引用最大 §8.2 零波及；进程中断后验收补完——正文完整、/tmp 残留已清） |
+| 06-结构化输出 | test46 | 信息提取：工单分类 entity()/JSON Schema 门禁/批量抽取 | ✅ §9（11 行业 + 3 场景：工单分类真实调+字段名确定打印/Schema 门禁逐字+CI diff 叙事+破坏性实验/record-Jackson-converter round-trip 零手写 JSON；实证 Schema 天然全字段 required + additionalProperties:false；§9-11 顺移 10-12） |
+| 07-工具调用进阶与ToolCallingManager | test47 | 工具管线：toolContext 身份/HITL 审批/动态上下线工具 | ✅ §12（12 行业 + 3 场景：toolContext 双租户对照/HITL 审批四步轨迹 9 行逐字/动态上下线清单确定+模型概率行为已注；实测沉淀 2 条：工具 description 写「高危」诱导模型先确认而不发起调用——风险分级属门禁名单不进描述、自定义 ToolCallingManager Bean 触发 @ConditionalOnMissingBean 让位使门禁自动生效；原 §12-13 顺移 13-14） |
+| 08-SSE流式通信 | test48 | 流式出口：打字机客服/内容生成流/网关转发 | ✅ §12（12 行业 + 3 场景：打字机真实调 29 帧帧结构确定/断连止损 doOnCancel 3 轮恒定/伪上游网关中继 5 帧 od 逐字节核对；+顺带实证修复既有口径 2 处——§5.5「取消沿流传播到 LLM HTTP 连接」旧断言按 09 篇 §3.2 实证正本修正（三处：§5.5/§12.2 设计要点/速查表行）+ Demo 3 报文块字段冒号后空格改无空格（ServerSentEvent.format() sources 实证 append(字段名).append(':')）；§12-13 顺移 13-14） |
+| 09-流式执行链源码解析 | test49 | 流式机制：delta 聚合观测/流式记忆 Advisor | ✅ §6（12 行业 + 3 场景：delta 逐帧观测+聚合恒等式/流式记忆 Advisor 聚合后存读回比对恒 true+窗口 2→4 条/parallelToolCalls(false) 串位防线——DeepSeek 实测保留并行到达但按 id 成组恰好演示合并器正常判据；javap 实证 6 项；原 6/7/8 顺移 7/8/9） |
+| 10-MCP协议 | test50 | 工具生态：多系统工具汇聚/白名单管控（双工程形态照 test06） | ✅ §8（12 行业 + 3 场景双包 demo 照 test06 形态：统一接入真实调触发远程工具/McpToolFilter 白名单「协议层 vs 模型可见」双清单/initialized:false 离线自愈握手翻转；实证 3 条吸收进 demo：listTools()/.call() 内部 block EventLoop 必炸须 boundedElastic、任一侧 exclude McpServerAnnotationScannerAutoConfiguration 都启动失败、ASYNC+webflux 实跑通过；原 §8 顺移 §9 + 修 11 篇既有死锚 1 处） |
+| 11-MCP服务端开发与治理 | test51 | 工具中台服务端：curl 三连验证/命名空间治理 | ✅ §6（11 行业 + 3 场景全确定性零模型：curl 三连全报文逐字/命名空间与 _v2 版本并行对照/错误语义三发负路径 -32601→-32602→isError 三层对照表；实测沉淀 2 条：-32601 报文后 SSE 流不关须 curl -m 限时、-32602 error.message 含 SDK 占位残留真实工具名在 data 字段；原 §6-7 顺移 7-8） |
+| 12-模块化RAG与RetrievalAugmentationAdvisor | test52 | 知识库问答：企业文档检索/多租户隔离/ETL 入库 | ✅ §13（11 行业 + 3 场景：TokenTextSplitter 固定 1381 字符中英标点分块对照块尾 8 字符取证/RewriteQueryTransformer→MultiQueryExpander 1 变 4 结构确定/ContextualQueryAugmenter 三形态兜底对照全确定；顺带补 spring-ai-rag 2.0.0 jar 实证基线——本地原无 jar，dependency:get 拉取后全部 demo API javap+sources 复核；原 §13 总结顺移 §14） |
+| 13-Embeddings与向量数据库全量样例 | test53 | 语义检索：相似推荐/元数据过滤检索/维度探测 | ✅ §10（12 行业 + 3 场景：租户过滤检索 FixedVectorEmbeddingModel 勾股数商固定向量分数逐字（1.0/0.6/0.3846/0.0）+泄漏对照/阈值四档沙盘零 API/端到端语义搜索——LM Studio 离线时本地 mock OpenAI 兼容端点走真实代码路径取证；铁律 0 沉淀：EMBED 嵌入文本实为 `docType+docId+正文` 模板（DefaultContentFormatter 抓包双证）、SimpleVectorStore 阈值 >= 判据/按分降序/过滤在相似度计算前；原 §10-11 顺移 11-12） |
+| 14-嵌入模型升级与索引迁移 | test54 | 迁移运维：成本核算计算/回填验证流程（偏确定性） | ✅ §10（12 行业 + 3 场景全零模型离线可跑：回填成本三笔账计算器/SHA-256 幂等回填键同版本跳过换版本照回填/金标准 R@5 门禁 A/B 对照——B 组总分 +10pp 但表格类 -66.7pp 被类别门禁拦下，把 §5.1「总分不塌 ≠ 类别不塌」做成可计算演示；无号尾节保持无号零顺移） |
+| 15-评估测试Evaluation | test55 | 质量门禁：badcase 回归集/门禁批量 runner | ✅ §9（11 行业 + 3 场景：确定性关键词门禁 GATE=PASS/FAIL 双档阈值可调+badcase 清单/指标化汇总 passRate/avgScore/minScore/真实 RelevancyEvaluator 裁判抽检——jdg-04「夹带片段外细节」实测 PASS 的裁判宽严教材入正文；原 §9-10 顺移 10-11） |
+| 16-多模态与媒体能力 | test56 | 多模态内容：审核门禁/媒体输入对话（⚠ 需对应模型端点） | ✅ §9（11 行业 + 3 场景：审核门禁 stub 编排命中 403 固定话术/放行真实调 chat/媒体组装 CallAdvisor 短路打印 MIME 大小来源清单/成本台账 765 Token/帧计费；实证坑入文：中文放 HTTP 请求头被 ISO-8859-1 解码乱码致关键词审核静默失效——demo 改 query 参数三处记录；原 §9 总结顺移 §10） |
+
+**批次推进（已完成）**：批次 1 = 00-04（✅）→ 批次 2 = 05-09（✅）→ 批次 3 = 10-13（✅，其中 10-13 因进程中断重发一次）→ 批次 4 = 14-16（✅）→ 收官统一三检全绿 + 08 篇既有口径顺带实证修复 2 处。
+**遗留候选（非本批次范围，按需再立项）**：① 项目 02 夹 `02-单Agent工具链.md` 两处「01 篇 §10 局限表」预存死锚（该篇局限表实际在 §5）；② 05 夹场景 demo 的工程号 test40-56 未在用户仓库 src/ 落盘（demo 只写进文档由用户手写，属体系惯例非缺口）。
 
 # ✅ Spring AI 2.0 全量纠偏批次（2026-11-08 用户指令：「调研 springai 2.0.X 的文档及其提供的样例、结合本地源码，纠正全部的涉及到所有的 springai2.0 的所有的使用样例的文档，所有涉及到的全部重构——符合官方提供的样例的使用，并且符合企业级架构的版本，完成所有相关文档之前不要停止」；全批次当日收官 ✅）
 

@@ -248,7 +248,7 @@ graph LR
     SERVER -->|"2. 保持连接开放<br/>Content-Type: text/event-stream"| CLIENT
     SERVER -->|"3. data: 第一个chunk\n\n"| CLIENT
     SERVER -->|"4. data: 第二个chunk\n\n"| CLIENT
-    SERVER -->|"5. data: [DONE]\n\n"| CLIENT
+    SERVER -->|"5. data:[DONE]\n\n"| CLIENT
     CLIENT -->|"6. 连接关闭"| SERVER
 
     style CLIENT fill:#e3f2fd
@@ -268,7 +268,7 @@ data: {"content": "我是"}
 
 data: {"content": "AI助手"}
 
-data: [DONE]
+data:[DONE]
 
 ```
 
@@ -347,7 +347,7 @@ sequenceDiagram
 
     L-->>C: 流结束
     C-->>S: Flux 完成
-    S-->>B: data: [DONE]\n\n
+    S-->>B: data:[DONE]\n\n
     Note over B: EventSource 关闭连接
 
     B->>B: 拼接所有 chunk：你好！
@@ -638,19 +638,19 @@ mvn spring-boot:run
 curl -N -G "http://localhost:8080/chat/stream" --data-urlencode "message=用一句话介绍SSE"
 ```
 
-**预期现象**：每一帧从一行 `data:` 变成了「三行字段 + 空行」（字段行顺序 = `id` → `event` → `data`，spring-web 实证），流尾多一个 `done` 事件（措辞因模型而异）：
+**预期现象**：每一帧从一行 `data:` 变成了「三行字段 + 空行」（字段行顺序 = `id` → `event` → `data`，spring-web 实证；注意各字段行 `字段名:值` 之间**没有空格**——`ServerSentEvent.format()` 逐字 `append(字段名).append(':')`，冒号后空格只是 SSE 规范允许的手写习惯，spring-web 不这么写），流尾多一个 `done` 事件（措辞因模型而异）：
 
 ```text
-id: 1
-event: message
+id:1
+event:message
 data:SSE（Server-Sent Events）是一种
 
-id: 2
-event: message
+id:2
+event:message
 data:基于 HTTP 的服务器推送技术，它让
 
-event: done
-data: [DONE]
+event:done
+data:[DONE]
 
 ```
 
@@ -783,11 +783,11 @@ sequenceDiagram
     T-->>C: 订单数据
     Note over C: 第 2 轮：工具结果回灌，模型开始生成
     C-->>S: chunk: "您的订单"
-    S-->>B: event: message
+    S-->>B: event:message
     C-->>S: chunk: "已到杭州转运中心"
-    S-->>B: event: message
+    S-->>B: event:message
     C-->>S: 流完成
-    S-->>B: event: done
+    S-->>B: event:done
 ```
 
 **前端如何收到"正在调用工具"状态**：SSE 是单向下行流，状态信息只能与文本 chunk **多路复用**在同一条流上——用 `ServerSentEvent.event()` 的事件类型区分通道（`message` = 文本增量，`tool_status` = 工具状态，`done`/`error` = 终态）：
@@ -954,7 +954,7 @@ return chatClient.prompt()
 
 **取消传播**是背压的孪生机制。客户端断开连接时会发生两件事：
 
-- **信号上行**：WebFlux 会向上游发出 `cancel` 信号——`doOnCancel` 能感知（§10.4）；更重要的是**取消会沿流向上传播到 LLM HTTP 连接**，主动中止生成、释放连接与配额。这意味着“用户点停止”不只是前端停止渲染，服务端的 Token 消耗也随之停止（对按量计费的 LLM 是真金白银）。
+- **信号上行**：WebFlux 会向上游发出 `cancel` 信号——`doOnCancel` 能感知（§10.4）；但**取消传播有一条实证边界：cancel 在 Reactor 订阅链上完整传播，到 ChatModel 桥即止——2.0.0 的 OpenAI 桥没有取消钩子，LLM 侧继续生成、继续计费到本轮自然结束**（实测口径 → [教程 05-SpringAI核心机制/09-流式执行链源码解析 §3.2]）。这意味着“用户点停止”= 前端停止渲染 + 服务端订阅链止损（不再推帧、释放服务端资源），上游 Token 消耗不会立即停止——真正的止损要靠寿命治理（空闲超时 + 每用户并发流上限）。
 - **副作用收尾**：要防止取消后遗留副作用（如记忆半写、工具已执行未记录），在 `doOnCancel`/`doFinally` 里收尾，见 [教程 15-架构师进阶/16-响应式错误处理]。
 
 
@@ -1813,7 +1813,397 @@ flowchart TB
 选型口径一句话：**要历史的去应用层，只要实时的留网关层**。生产系统的会话主通道几乎总是落在应用层（断线恢复是刚需），网关层扇出留给"迟到无损失"的旁路流——两层不是互斥，而是同一份上游流在不同层级的两种服务形态。
 
 
-## 12. 适用场景与不适用场景
+## 12. 企业级应用场景
+
+> **本节做什么**：前文 11 节回答了"SSE 流式怎么做"——最小端点逐帧蹦字、`stream()` 换真模型、结构化事件协议、断点续传、选型与网关中继；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§12.1 是看图题（每个行业的现场长什么样），§12.2 是照抄题（三个场景各配一个自包含小工程）。读完你应该能对任何"让用户等生成"的场景，脱口说出三件事：**要不要流式、断连怎么止损、中间层怎么透传**。
+
+### 12.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| AI 客服/对话助手 | C 端用户逐字看着 AI 回复生成，一次回答 10-60 秒 | 同步接口让用户盯空白页等全程，感知等待 = 总时长 | 打字机端点（§1.1 + §4.2）：感知等待压缩到首字时间 |
+| 内容生成平台（AI 文案/研报） | 卖家点"生成"，营销文案、周报逐段出稿，动辄上千字 | 一次性返回既慢又重；长文场景用户流失在"等"上 | `stream().content()` 逐 chunk 下发（§4.1/§4.2）+ 空帧过滤、合帧限速（§5.2） |
+| IDE/编码助手 | 开发者在补全框里等代码建议：单次 1-3 秒、一天几百次 | 短回复 × 高频次，任何整段等待都打断心流 | 流式 Controller（§4.2）+ 错误转 `error` 事件不断连（§4.4） |
+| 云平台·部署日志实时控制台 | 用户点"部署"，页面逐行刷出构建日志 | 日志随构建进程陆续产生，普通 JSON 只能攒完整再回 | 元素-帧一一对应（§5.1）+ 心跳防代理掐空闲连接（§10.3） |
+| 金融·行情/资讯终端 | 交易员终端要秒级收到行情快讯与公告 | 轮询有间隔还空转，终端数量又大 | SSE 单向推送选型（§8.1）+ 断线自动重连（§6.3） |
+| 在线教育·AI 逐句讲解 | 学员听 AI 讲题，讲解逐句展开，讲完自动出下一题 | 前端不知道"讲完了没有"，翻页时机靠猜 | 事件协议的 `done` 终态事件（§4.3） |
+| 直播场控助手 | AI 给主播生成弹幕回复/摘要，大屏与手机同时看 | 高并发流 + 多端镜像，一次生成要 N 端复用 | 每用户并发流上限（§10.5）+ 网关层扇出 `share()`（§11.5） |
+| 多 Agent 协作实时展示 | 运营大屏看 Agent 干活：查订单 → 调工具 → 生成回复 | 工具执行期间无文本 chunk，界面像卡死 | 事件多路复用 `message`/`tool_status`/`done`（§4.5） |
+| 移动端弱网长对话 | 手机弱网下长回复经常断在半截 | 重连后从头重播，或断开期间的内容永久丢失 | `Last-Event-ID` 断点续传（§7）+ 部分结果落盘（§7.3） |
+| 数据分析平台·解读流式输出 | 用户跑完 SQL，AI 流式解读结果表 | 解读耗时长，用户等不起整段 | `.stream()` 三出口按需选型（§4.1） |
+| 企业统一接入面 | 公司十几个 Agent 服务，统一鉴权/审计/限流后对外 | 网关"收完再转"= 内存爆 + 首字时间退化成总时长 | 非阻塞中继（§11.2）+ 双半连接超时（§11.3） |
+| 长任务完成通知 | 批量导出、模型训练等任务完成时通知前端 | 连接要挂几分钟只为等一个"完成"信号 | SSE 通知通道 + `done`/`error` 终态事件（§4.3/§4.4） |
+
+> 共同判据一眼看穿：上表能落地的行，全部是同一幅画——**服务器手里有一份"陆续产生"的内容，要单向下发给正在等待的客户端**：LLM 在逐 token 生成（客服/文案/补全/解读）、构建在逐行出日志、任务在推进（通知）。反例是客户端也要高频上行（协同编辑、游戏）——那是 WebSocket 的领地，选型账 §8 已经算过，不重复。
+
+### 12.2 重点场景 × 基础 demo：照抄就能跑
+
+三个最高频的落地形态——**打字机客服、断连止损、网关中继**（分别是 §4.2、§10.4 + §5.5、§11.2 的企业版）。每个场景配一个**基础 demo**：不是项目级代码，是"一个启动类 + 三个小类 + 一条 curl"的最小实践件，自包含、照抄即可运行。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test48`、启动类 `ApplicationTest48`、路由前缀 `/test48/**`、profile 名与配置文件名 `application-test48.yaml` 逐字一致；工程号本身可以换（本篇 = **test48**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程；8081 被占就改 yaml 的 `server.port`（场景三从配置读端口，代码零改动）。yaml 保留 `OpenAiChatAutoConfiguration`（场景一要真调模型），其余与本 demo 无关的自动配置全部排除。
+
+demo 骨架目录树（三个场景共用这一个工程，骨架在下面建好）：
+
+```text
+src/main/java/test/test48/
+├── ApplicationTest48.java            # 启动类：挂 profile test48（下面给出全文）
+└── controller/
+    ├── TypingChatController.java     # 场景一：打字机客服端点（真实调 1 次模型）
+    ├── CancelGuardController.java    # 场景二：流式断连止损（零模型调用，输出全确定）
+    └── GatewayRelayController.java   # 场景三：自建网关层中继（零模型调用，输出全确定）
+src/main/resources/
+└── application-test48.yaml           # profile 配置（下面给出全文）
+```
+
+**骨架（先建好，三个场景直接加类）**——启动类全文：
+
+```java
+// test/test48/ApplicationTest48.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test48;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 05 夹 08 篇·企业级场景基础 demo
+ * 场景一 打字机客服端点 / 场景二 流式断连止损 / 场景三 自建网关层中继
+ */
+@SpringBootApplication
+public class ApplicationTest48 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest48.class);
+        application.setAdditionalProfiles("test48");   // 挂上 application-test48.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test48.yaml` 全文照抄（exclude 清单 = 把与本 demo 无关的自动配置关掉，否则全家桶依赖会让上下文因缺它们的配置而起不来；**chat 的自动配置不在排除之列**——场景一要用对话模型）：
+
+```yaml
+server:
+  port: 8081                              # 同一台机器同时只跑一个 demo 工程
+spring:
+  ai:
+    openai:
+      base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（本篇 Demo 2 同款）
+      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量，禁止硬编码
+      chat:
+        model: deepseek-chat              # 2.0.0 的键是 chat.model（场景一要用对话模型）
+  autoconfigure:
+    exclude:
+      # ---- 数据与存储：demo 无持久化 ----
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      # ---- 安全：demo 端点不做鉴权（生产必须补，见本篇 §10.5 容量治理）----
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      # ---- OpenAI 非 chat 能力：本 demo 只用对话模型（chat 的自动配置保留——场景一要真调模型）----
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # ---- MCP：本 demo 不接 MCP 工具 ----
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpToolCallbackAutoConfiguration
+      - org.springframework.ai.mcp.server.common.autoconfigure.McpServerAutoConfiguration
+```
+
+**场景一：打字机客服端点——把"首字时间"做成产品默认**
+
+- **业务现场**：电商/AI 客服，用户提问后盯着气泡等回复——一次生成 10-60 秒。
+- **痛点**：§1.1 的空白页困境——同步接口下"感知等待 = 总时长"，客服场景里"等"直接变流失。
+- **落点**：§4.2 基本流式 Controller——`produces = TEXT_EVENT_STREAM_VALUE` 的壳 + `stream().content()` 的芯；curl `-N` 现场验证逐帧到达。
+- **设计要点**：保持 §4.2 最小形态（无记忆、无工具、无结构化事件）；预期输出给**帧结构**（每帧 `data:` 前缀确定），正文因模型而异——「以实际返回为准」。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// 文件：test/test48/controller/TypingChatController.java（场景一：打字机客服端点——真实调 1 次模型）
+package test.test48.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+
+/**
+ * 场景一：打字机客服端点（对照本篇 §4.2 基本流式 Controller——形态一模一样）
+ * 用户问一句，回复逐帧到达：每帧 = 模型的一个文本增量，帧随生成陆续下发。
+ * 这就是 AI 客服/助手类产品的服务端主干——SSE 壳不变，只换流的生产者（§4 Demo 2 同款）。
+ */
+@RestController
+@RequestMapping("/test48/typing")
+public class TypingChatController {
+
+    private final ChatClient chatClient;   // 流的内容来源（starter 自动装配 Builder）
+
+    public TypingChatController(ChatClient.Builder builder) {
+        this.chatClient = builder.build();
+    }
+
+    @GetMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> chat(@RequestParam String message) {
+        return chatClient.prompt()
+                .user(message)
+                .stream()      // 流式调用：模型每生成一段就发出一个元素（与 .call() 的差异见 §4.1）
+                .content();    // 只取文本增量，Flux<String> 直接喂 SSE（§4.2 同款）
+    }
+}
+```
+
+✅ **跑一下**（先起 `ApplicationTest48`，控制台见 `Netty started on port 8081` 即成功）：
+
+```bash
+curl -N -G "http://localhost:8081/test48/typing/chat" --data-urlencode "message=用一句话介绍SSE"
+```
+
+预期输出（帧结构照此原文；生成内容与分帧粒度每次不同，**以实际返回为准**——一档实测形态）：
+
+```text
+data:SS
+
+data:E
+
+data:（
+
+data:Server
+
+data:-S
+
+data:ent
+
+data: Events
+
+data:）
+
+data:是一种
+
+data:基于
+
+data:HTTP
+
+data:的
+
+……（此后 17 帧同一形态，直到「。」生成完、连接关闭——本档实测共 29 帧、全程约 1.4 秒）
+```
+
+三件事读出来：① **首字时间**——同步接口要等满 1.4 秒，这里第一帧到达即上屏（§1.1 的账本兑现）；② **分帧粒度 = token 粒度**——`SS`/`E`/`（`/`Server`，不是按词也不是按句（§4 预期现象同款）；③ 一个容易看走眼的细节：第 7 帧 `data: Events` 看着像"冒号后有空格"，其实是**内容自带前导空格**（英文分词的常态）——WebFlux 实写的帧冒号后从不加空格（§2.2 的实证细节）。对照 Demo 2：同一个问题、同一个壳，这里换了个工程照跑不误——**SSE 的骨架一旦立住，业务全在换"流的生产者"**。
+
+**场景二：流式断连止损——cancel 信号让"生成"当场停**
+
+- **业务现场**：用户点了"停止"、直接关页面，或弱网断开——大量在途流失去接收方。
+- **痛点**：断开若只是"前端不渲染"，服务端还在白白生成、白白推帧——按量计费的模型下，每一帧无主的 chunk 都是成本（§5.5 的成本视角）。
+- **落点**：§10.4 客户端取消——服务端在流上挂 `doOnCancel` 感知断开；cancel 在订阅链上传播止损（停止推帧、释放服务端资源），但到 ChatModel 桥即止——上游 LLM 继续生成到自然完成（→ [教程 05-SpringAI核心机制/09-流式执行链源码解析 §3.2]）。
+- **设计要点**：生成源用 `Flux.interval` 模拟（每 500ms 一段、最多 20 段）——**取消止损的机制本体是"cancel 终止流的上游"**，模拟源让控制台输出逐字可预期；curl 用 `--max-time 1.8` 掐断，掐断点落在第 3 帧（1.5s）与第 4 帧（2.0s）的间隔正中，两侧各留 200ms 以上余量——3 帧全数到达、第 4 帧永不出现，不是碰运气。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// 文件：test/test48/controller/CancelGuardController.java（场景二：流式断连止损——零模型调用，全确定性）
+package test.test48.controller;
+
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+
+/**
+ * 场景二：流式断连止损（对照本篇 §10.4 客户端取消 + §5.5 取消传播）
+ * 生成源用 Flux.interval 模拟（每 500ms 一段、最多 20 段）——换成真实模型时，
+ * 这一行换成 chatClient.prompt().user(...).stream().content()，断连止损的骨架不变。
+ * doOnCancel 是本场景的主角：客户端断开 → cancel 信号沿流向上 → 生成源被终止、不再产出。
+ */
+@RestController
+@RequestMapping("/test48/cancel")
+public class CancelGuardController {
+
+    @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> stream() {
+        // 计数器是方法局部变量：每个请求各数各的——禁止提为字段，字段会被并发请求共享
+        AtomicInteger sent = new AtomicInteger();
+
+        return Flux.interval(Duration.ofMillis(500))          // 模拟生成：每 500ms 出一段（非阻塞定时器，不占线程干等）
+                .take(20)                                     // 有界：无人取消时也最多 20 段，防止无限流挂死连接
+                .map(i -> "生成中 第 " + (i + 1) + "/20 段")
+                .doOnNext(frame -> System.out.println("[场景二] 下发 " + frame
+                        + "（累计 " + sent.incrementAndGet() + " 帧）"))
+                // 主角在这里：客户端断开连接，WebFlux 沿流发出 cancel 信号——此回调执行，上游 interval 被终止
+                .doOnCancel(() -> System.out.println("[场景二] 客户端断开，停止生成——cancel 信号已终止上游（共下发 "
+                        + sent.get() + " 帧）"));
+    }
+}
+```
+
+✅ **跑一下**（`-s` 静音 curl 的进度条，`-S` 保留报错行——那行就是"客户端掐断"的现场证据）：
+
+```bash
+curl -sS -N --max-time 1.8 "http://localhost:8081/test48/cancel/stream"
+```
+
+预期输出（3 帧逐字确定；末行报错的毫秒数每次略有出入，87 字节 = 3 帧的字节数）：
+
+```text
+data:生成中 第 1/20 段
+
+data:生成中 第 2/20 段
+
+data:生成中 第 3/20 段
+
+curl: (28) Operation timed out after 1802 milliseconds with 87 bytes received
+```
+
+同一时刻服务端控制台（逐字对照）：
+
+```text
+[场景二] 下发 生成中 第 1/20 段（累计 1 帧）
+[场景二] 下发 生成中 第 2/20 段（累计 2 帧）
+[场景二] 下发 生成中 第 3/20 段（累计 3 帧）
+[场景二] 客户端断开，停止生成——cancel 信号已终止上游（共下发 3 帧）
+```
+
+证据链对上了：**curl 收满 3 帧被掐 → 控制台同步打出 cancel 行 → 计数停在 3**。机制本体：客户端断开 → WebFlux 沿流发出 cancel → `doOnCancel` 执行 → interval 源终止，本该在 2.0 秒出现的第 4 帧永远不会生成。
+
+**换成真实模型时，取消的传播边界要按 2.0.0 实证口径理解**：cancel 在 Reactor 订阅链上完整传播（`doOnCancel` 照常执行，§7.3 的部分结果落盘正是挂在这里），但 OpenAI 模块的 ChatModel 桥未向上游传停止信号——下游止损后，LLM 侧会继续到本轮自然生成为止。所以生产上的"省"是双保险：**订阅链止损**（本 demo 演示的机制）+ **流式寿命治理兜底**（`timeout`/每用户并发流上限，§5.5/§10.5）——边界推演见 [教程 05-SpringAI核心机制/09-流式执行链源码解析 §3.2]。
+
+**场景三：自建网关层中继——来一帧转一帧，网关不落地全文**
+
+- **业务现场**：公司十几个 Agent 服务，统一接入面做鉴权/审计/限流后再转发给前端（§11 开头的动机）。
+- **痛点**：网关若按普通 JSON 的习惯"收完再转"（§11.1 反例），三重恶果：内存堆爆、用户首字时间退化成生成总时长、心跳被聚合吞掉。
+- **落点**：§11.2 非阻塞中继——`WebClient` 请求上游拿 `ResponseEntity<Flux<ServerSentEvent<String>>>`，`body` 是流不是全文，逐帧转发。
+- **设计要点**：伪上游端点扮演"另一个 Agent 服务"——固定产 4 帧 `message` + 1 帧 `done`，帧序列逐字可预期；对照「上游产的」与「curl 收到的」**一字不差** = 中继没聚合、没改写。`flatMapMany`（javap 实证，reactor-core 3.8.6：`Mono#flatMapMany(Function)` → `Flux`）干的事是"Mono 里包着一股流，把它展开还原成流"。生产形态（头校验、`ReadTimeoutHandler`/`responseTimeout` 超时、错误事件协议）在 §11.2/§11.3，demo 保持最小。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// 文件：test/test48/controller/GatewayRelayController.java（场景三：自建网关层中继——零模型调用，全确定性）
+package test.test48.controller;
+
+import java.time.Duration;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
+
+/**
+ * 场景三：自建网关层的 SSE 中继（对照本篇 §11.2 非阻塞中继）
+ * upstream()：伪上游——固定产 4 帧 message + 1 帧 done，帧内容逐字确定，扮演"某个 Agent 服务"；
+ * relay()：网关转发端点——WebClient 逐帧接上游 SSE、逐帧发下游，全程不落地聚合（§11.1 反例的对立面）。
+ * 真实项目里把 relay 请求的 baseUrl 换成别的 Agent 服务地址即可，中继代码一字不改。
+ */
+@RestController
+@RequestMapping("/test48")
+public class GatewayRelayController {
+
+    // ParameterizedTypeReference 构造器为 protected，匿名子类是其规定用法（§11.2 同款）
+    private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
+            new ParameterizedTypeReference<>() {};
+
+    private final WebClient webClient;
+
+    // baseUrl 从配置取端口——上游地址换端口不用改代码（真实项目里整个 baseUrl 都指向别的服务）
+    public GatewayRelayController(WebClient.Builder builder, @Value("${server.port}") int port) {
+        this.webClient = builder.baseUrl("http://localhost:" + port).build();
+    }
+
+    /** 伪上游：固定 4 帧 + 终态，每 400ms 一帧——帧序列逐字可预期 */
+    @GetMapping(value = "/upstream/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> upstream() {
+        return Flux.interval(Duration.ofMillis(400))
+                .take(4)
+                .map(i -> ServerSentEvent.<String>builder()
+                        .event("message")
+                        .data("上游 chunk #" + (i + 1))
+                        .build())
+                .concatWith(Flux.just(ServerSentEvent.<String>builder()
+                        .event("done")
+                        .data("[DONE]")
+                        .build()));
+    }
+
+    /** 网关转发端点：上游来一帧、下游发一帧——中继（relay），不聚合 */
+    @GetMapping(value = "/gateway/relay", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> relay() {
+        return webClient.get()
+                .uri("/test48/upstream/stream")   // 本工程内的伪上游；真实项目换成目标 Agent 服务路径（鉴权/超时见 §11.2）
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .retrieve()
+                // toEntityFlux（§11.2 同款）：headers + 事件流一并拿到——body 仍是流，不会触发聚合
+                .toEntityFlux(SSE_TYPE)
+                // flatMapMany：Mono 里包着一股流，把它展开还原成流
+                .flatMapMany(entity -> entity.getBody())
+                .doOnNext(e -> System.out.println("[场景三] 中继一帧：event=" + e.event() + " data=" + e.data()));
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -N "http://localhost:8081/test48/gateway/relay"
+```
+
+预期输出（逐字对照，全确定）：
+
+```text
+event:message
+data:上游 chunk #1
+
+event:message
+data:上游 chunk #2
+
+event:message
+data:上游 chunk #3
+
+event:message
+data:上游 chunk #4
+
+event:done
+data:[DONE]
+
+```
+
+同一时刻服务端控制台（逐字对照）：
+
+```text
+[场景三] 中继一帧：event=message data=上游 chunk #1
+[场景三] 中继一帧：event=message data=上游 chunk #2
+[场景三] 中继一帧：event=message data=上游 chunk #3
+[场景三] 中继一帧：event=message data=上游 chunk #4
+[场景三] 中继一帧：event=done data=[DONE]
+```
+
+对照读法：**上游端点产的 5 帧（4 帧 `message` + 1 帧 `done`）与 curl 收到的 5 帧逐字一致**——中继没有聚合、没有改写，来一帧转一帧；控制台 5 行 `中继一帧` 就是网关视角的流水账，每行对应一帧路过的时刻。
+
+顺带实证一条协议细节：上面帧的字段行是 `event:message`、`data:上游 chunk #1`——**冒号后没有空格**（本档 od 逐字节核对）。§2.2 讲过 `data:` 的空格可选、WebFlux 实写不加；`event:` 字段同样如此。浏览器 EventSource 通吃两种形态，只有自己手写解析时（§6.2）才需要先看清服务端发哪种。
+
+❓ **一问自查**：
+
+1. 场景一的 curl 忘了 `-N` 会看到什么？（帧憋到最后一次性吐出——§1 对照实验的同款现象：流在服务端成立、被客户端缓冲吞掉；Nginx `proxy_buffering` 忘关是同一种病长在代理层，§10.1。）
+2. 场景二 cancel 之后，模拟源和真实模型各自停在哪？（模拟源：cancel 沿订阅链终止 interval，当场不再产出——cancel 行是证据。真实模型：订阅链内回调照常执行，但 2.0.0 OpenAI 桥不向上游传停止信号，LLM 侧到本轮自然完成为止——所以止损 = 订阅链止损 + 寿命治理双保险，见 [教程 05-SpringAI核心机制/09-流式执行链源码解析 §3.2]。）
+3. 场景三把 `toEntityFlux(SSE_TYPE)` 换成"把上游流聚合成 String 再返回"，砸了哪三件事？（§11.1 三重恶果：网关内存 = 并发数 × 回复全文；用户首字时间 = 生成总时长；上游心跳被聚合吞掉、下游代理掐空闲连接（§10.3）。）
+
+## 13. 适用场景与不适用场景
 
 ### 适用场景
 
@@ -1833,7 +2223,7 @@ flowchart TB
 - 单次响应非常短（如只需 0.5 秒——同步调用更简单）
 
 
-## 13. 本章总结
+## 14. 本章总结
 
 | 概念 | 一句话 |
 |------|--------|
@@ -1847,7 +2237,7 @@ flowchart TB
 | **心跳保活** | 定期发送注释事件，防止代理断开空闲连接 |
 | **proxy_buffering off** | Nginx 必须关闭缓冲才能正常流式传输 |
 | **限流 vs 背压** | delayElements 是限流；背压是消费者向生产者传导 request(n)，慢消费者用 onBackpressureDrop 治理 |
-| **取消传播** | 客户端断开后 cancel 信号沿流向上传播，中止 LLM 生成、停止计费 |
+| **取消传播** | 客户端断开后 cancel 在订阅链上传播止损（停止推帧），上游 LLM 继续生成计费到自然完成（09 篇 §3.2 实证）——止损靠寿命治理 |
 | **Last-Event-ID** | EventSource 重连自动携带断点 ID，服务端凭事件缓冲做差量回放续传 |
 | **部分结果处理** | 取消/异常时自己落盘已生成内容，续传/续写/截断标记三个出口 |
 | **容量治理** | 每用户并发流上限入口拦截 + 同会话串行 + 与 LLM 连接池对齐 |

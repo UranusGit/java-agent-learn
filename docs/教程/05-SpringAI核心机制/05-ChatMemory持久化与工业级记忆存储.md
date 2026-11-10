@@ -1910,7 +1910,991 @@ docker exec -i memory-pg psql -U postgres < report.sql
 10. **审计与窗口共用一张表还嫌它慢**：真相表按会话序存全量，管理端大范围扫描会与在线写竞争。重审计场景应在 `saveAll` 前由异步管线把消息摘走一份到宽表/数仓，真相表只服务记忆读写，审计查询走副本。
 
 
-## 10. 适用场景与不适用场景
+## 10. 企业级应用场景
+
+> **本节做什么**：前文四个 demo 回答了"记忆持久化与治理怎么做"（重启失忆 → 自研落库 → Redis 热窗口 → 治理三件套）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§10.1 是看图题（每个行业的现场长什么样），§10.2 是照抄题（四个场景各配一个**零模型调用、输出完全确定**的自包含小工程）。与本篇 §11「适用场景与不适用场景」分工：那边是选型判断题，这边是行业现场题。
+
+### 10.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| 智能客服·跨天续聊 | 用户今天报订单号，明天换设备回来接着问 | 默认记忆活在进程里——§2.3 亲手跑过的重启失忆，发布/实例漂移一次就逼用户重报单号 | 自研仓储落库让记忆活过重启（§4/§5）：PG 全量真相 + 换存储不换调用方 |
+| 金融投顾·对话合规留痕 | 监管要求每轮投顾对话逐字可回溯、留存数年 | 窗口淘汰即丢历史（§2.6），内存实现连一个查询接口都没有 | 全量真相表即审计源 + 审计查询端点（§4.1/§8.1） |
+| 出海 SaaS·GDPR 删除权 | 欧洲用户行使"被遗忘权"，要求数据全链路删除 | 只删真相层热层还有残影，回写就是脏读；Redis TTL 过期不等于删除（§9 误区六） | 先热层后真相层的删除顺序（§8.2），归档行同样在删除范围内 |
+| 多租户 SaaS 平台·会话隔离 | 几百家企业租户共用一套 Agent 平台 | 上游把租户 context 传错就静默串租户，A 租户读到 B 租户的会话 | 组合键 + 写入时行级租户校验（§7.3）：不一致拒绝写入是最后一道闸 |
+| 成本敏感产品·记忆计量 | 按租户计费的 AI 产品，窗口越长每轮越贵 | "记忆花了多少钱"答不上来，maxMessages 调优全靠感觉 | 窗口 token 估算做预算闸门 + 回复 Usage 做计费（§8.3），调节阀是窗口与压缩阈值（§7.1） |
+| 医疗随访·长期记忆保留 | 患者过敏史/随访计划跨月有效，随访对话跨月续聊 | 窗口硬淘汰把过敏史挤掉是医疗事故，全量硬塞 Token 成本爆炸 | 滚动摘要保语义主线（§7.1）+ 归档保留供回溯（§7.2） |
+| 高并发客服·读路径提速 | 峰值每轮对话都打 PG 拉全量窗口，连接池告急 | 全量快照写放大叠加读多写少，在线延迟上不去 | Redis 热窗口两级方案（§6）：命中亚毫秒，miss 回源并可随时丢弃重建 |
+| 律所/法务·证据级会话还原 | 会话记录要作为证据逐字逐序还原，跨 SDK 升级可读 | 存储格式与 SDK 类型耦合越深，升级日"存量读不回"风险越大（§3） | Map 自描述契约与 SDK 类型解耦（§3.2/§3.3） |
+| 电商大促·工具轨迹审计 | Agent 帮用户改地址要查库存/优惠券，多轮工具调用 | 官方 JDBC 仓储对工具消息静默过滤（§4.5 红线），工具轨迹无声丢失 | 自研仓储留痕（§4.4）+ 循环内外语义（§2.7.6） |
+| 企业知识助手·人格热切换 | 管理员切换 system 人格/策略，旧人格不能残留 | 追加新 System 时旧的被全部移除（§2.6），库内视图与窗口不一致就"精分" | 窗口行为规则（§2.6）+ saveAll 全量快照语义（§4.4） |
+| 跨国金融·留存义务与删除权冲突 | "对话留存 5 年"的监管义务撞上 GDPR 删除权 | 物理删违反留存义务，不删违反删除权 | 匿名化替代删除（§8.2 要点③）：内容置空只留统计行，ERASURE_MODE 开关 |
+
+> 共同判据一眼看穿：上表能落地的行，全部出现"**记忆要被留存、被查证、被删除或被计量**"——存储只是手段，治理才是目的。反例是一次性问答、翻译摘要这类无状态调用（§11 的不适用场景）：没有"要管的历史"，内存仓库足矣。
+
+### 10.2 重点场景 × 基础 demo：照抄就能跑
+
+四个最高频的落地形态——**落库 round-trip、GDPR 删除权、审计与成本计量、TTL 归档**（分别对应本篇 Demo 2 的存储范式、§8.2、§8.1+§8.3、§7.2）。与 04 篇的场景 demo（场景一要真调模型）不同，本篇四个 demo **全部零模型调用、输出完全确定**——直接操作 ChatMemory/Repository 组件（本篇 Demo 4 正是这个形态）；每个 demo 都是自清理幂等设计，重复 curl 同一端点，输出逐字一致。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test45`、启动类 `ApplicationTest45`、路由前缀 `/test45/**`、profile 名与配置文件名 `application-test45.yaml` 逐字一致；工程号本身可以换（本篇 = **test45**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。本篇 demo 不真调模型：`DEEPSEEK_API_KEY` 设任意非空占位值即可启动。
+
+demo 骨架目录树（四个场景共用这一个工程）：
+
+```text
+src/main/java/test/test45/
+├── ApplicationTest45.java               # 启动类：挂 profile test45（下面给出全文）
+├── config/
+│   └── PersistDemoConfig.java           # 窗口门面装配：maxMessages(20) 显式声明（下面给出全文）
+├── memory/
+│   ├── SimDbChatMemoryRepository.java   # 自研"模拟库"仓库：JSON 落库 + builder 重建（§3.2/§4.4 范式，下面给出全文）
+│   ├── MemoryAuditService.java          # 场景三：审计与成本计量（§8.1/§8.3，场景三给出全文）
+│   └── MemoryArchiveService.java        # 场景四：TTL 归档（§7.2，场景四给出全文）
+└── controller/
+    ├── PersistRoundTripController.java  # 场景一：落库与读回 round-trip（场景一给出全文）
+    ├── GdprErasureController.java       # 场景二：GDPR 删除权（场景二给出全文）
+    ├── AuditCostController.java         # 场景三：审计与成本计量（场景三给出全文）
+    └── ArchiveController.java           # 场景四：TTL 归档（场景四给出全文）
+src/main/resources/
+└── application-test45.yaml              # profile 配置（下面给出全文）
+```
+
+**骨架四件（先建好，四个场景直接加类）**——启动类全文：
+
+```java
+// test/test45/ApplicationTest45.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test45;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 05 夹 05 篇·企业级场景基础 demo
+ * 场景一 落库 round-trip / 场景二 GDPR 删除权 / 场景三 审计与成本计量 / 场景四 TTL 归档
+ */
+@SpringBootApplication
+public class ApplicationTest45 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest45.class);
+        application.setAdditionalProfiles("test45");   // 挂上 application-test45.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test45.yaml` 全文照抄（exclude 清单 = 把与本 demo 无关的自动配置关掉，否则全家桶依赖会让上下文因缺它们的配置而起不起得来全看它们；**`OpenAiChatAutoConfiguration` 不排除**——三要素与主篇 §2.1 工程同构，虽然本篇 demo 零模型调用）：
+
+```yaml
+server:
+  port: 8081                              # 同一台机器同时只跑一个 demo 工程
+spring:
+  ai:
+    openai:
+      base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（主篇 §2.1 同款：SDK 在其后拼接 chat/completions）
+      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量；本篇 demo 零真实模型调用，设任意非空占位值即可启动
+      chat:
+        model: deepseek-chat              # 2.0.0 的键是 chat.model（主篇 §2.1 同款）
+  autoconfigure:
+    exclude:
+      # ---- 数据与存储：记忆仓库是内存模拟表，不连数据库/Redis ----
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      # ---- 安全：demo 端点不做鉴权（生产必须补，§8.1 的管理端鉴权）----
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      # ---- OpenAI 非 chat 能力：本 demo 零模型调用，保留 chat 自动装配（三要素同构），其余排除 ----
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # ---- MCP：本 demo 不接 MCP 工具 ----
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpToolCallbackAutoConfiguration
+      - org.springframework.ai.mcp.server.common.autoconfigure.McpServerAutoConfiguration
+```
+
+窗口门面装配全文（仓库换装的合法缝 §2.5 + 窗口显式声明 §9 误区八）：
+
+```java
+// test/test45/config/PersistDemoConfig.java —— 场景共用的窗口门面装配
+package test.test45.config;
+
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.ChatMemoryRepository;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * 场景共用的装配只做一件事：显式声明窗口门面。
+ * 仓库换装的合法缝在自动配置侧（本篇 §2.5 字节码实证）：SimDbChatMemoryRepository 是 @Repository Bean，
+ * 它一注册，ChatMemoryAutoConfiguration 里的 InMemoryChatMemoryRepository 就让位——
+ * 自研仓库不需要实现 ChatMemory，只需要实现 ChatMemoryRepository 四个方法（§2.4 唯一实现缝）。
+ */
+@Configuration
+public class PersistDemoConfig {
+
+    /** 显式声明窗口门面：maxMessages(20) 写成可审计配置，不依赖隐式默认值（本篇 §9 误区八） */
+    @Bean
+    ChatMemory chatMemory(ChatMemoryRepository simDbRepository) {
+        return MessageWindowChatMemory.builder()
+                .chatMemoryRepository(simDbRepository)
+                .maxMessages(20)
+                .build();
+    }
+}
+```
+
+自研"模拟库"仓库全文（四个场景共用——§4.4 自研仓储的学习态替身："表"是内存 List、行内消息以 JSON 字符串落库，round-trip 链路一行不少）：
+
+```java
+// test/test45/memory/SimDbChatMemoryRepository.java
+// Spring AI 2.0.0 — 自研内存模拟库仓库：用 List 模拟"全量真相表"，行内消息以 JSON 字符串落库。
+// 范式对照本篇 §3.2/§4.4：Message 直接 JSON 序列化读回必炸（§3 铁律），落库走 Map 中间格式 + 按 MessageType builder 重建。
+package test.test45.memory;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.springframework.ai.chat.memory.ChatMemoryRepository;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.stereotype.Repository;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 内存模拟库仓库（本篇 §4.4 自研 PgChatMemoryRepository 的学习态替身）：
+ * - "表" = List&lt;MemoryRow&gt;，一行 = 一条消息，治理列（租户/用户/序号/时间戳/归档标记）预埋思路同 §4.1 表设计；
+ * - 落库态 = JSON 字符串：saveAll 时 Message→Map→JSON，findByConversationId 时 JSON→Map→builder 重建——
+ *   这条链就是 §4.3 round-trip 铁律的运行态版本；
+ * - 阻塞签名与真实 JDBC 相同，但本实现零 I/O，EventLoop 上直调安全（真换 PG 必须按 §6.3 桥接 boundedElastic）。
+ */
+@Repository
+public class SimDbChatMemoryRepository implements ChatMemoryRepository {
+
+    /** 一行 = 一条消息：msg_type/content 拆列、msg_json 为落库态——列划分对照 §4.1 的真相表设计 */
+    public record MemoryRow(String tenantId, String userId, String conversationId,
+                            int seqNo, String msgType, String content, String msgJson,
+                            Instant createdAt, boolean archived) {}
+
+    private static final String KEY_TYPE = "type";
+    private static final String KEY_CONTENT = "content";
+    private static final String KEY_METADATA = "metadata";
+
+    private final ObjectMapper objectMapper;
+    /** "全量真相表"：demo 用 List 顶替 PG 表，行数与行内容随写入变化 */
+    private final List<MemoryRow> table = new ArrayList<>();
+
+    public SimDbChatMemoryRepository(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    // ---------- ChatMemoryRepository 四方法（阻塞签名，§2.4 唯一实现缝） ----------
+
+    @Override
+    public List<String> findConversationIds() {
+        // DISTINCT + WHERE archived = FALSE：归档会话"逻辑出窗"（§7.2）
+        return table.stream()
+                .filter(r -> !r.archived())
+                .map(MemoryRow::conversationId)
+                .distinct()
+                .toList();
+    }
+
+    @Override
+    public List<Message> findByConversationId(String conversationId) {
+        // WHERE conversation_id = ? AND archived = FALSE ORDER BY seq_no——每行 JSON→Map→Message 重建
+        return table.stream()
+                .filter(r -> r.conversationId().equals(conversationId) && !r.archived())
+                .sorted(Comparator.comparingInt(MemoryRow::seqNo))
+                .map(r -> fromMap(readMap(r.msgJson())))
+                .toList();
+    }
+
+    @Override
+    public void saveAll(String conversationId, List<Message> messages) {
+        // 幂等写：先删后插（窗口语义 = 全量快照，§4.4——为什么不能增量 append 见 §9 误区四）；
+        // 只删非归档行：归档行物理留存不动——归档 ≠ 删除（§7.2 与 §8.2 的分野）
+        table.removeIf(r -> r.conversationId().equals(conversationId) && !r.archived());
+        int seq = 0;
+        for (Message message : messages) {
+            table.add(new MemoryRow(
+                    resolveMeta(message, "tenantId", "unknown"),
+                    resolveMeta(message, "userId", "unknown"),
+                    conversationId,
+                    seq++,
+                    message.getMessageType().getValue(),        // 小写枚举值，§4.4 落库口径
+                    message.getText(),
+                    objectMapper.writeValueAsString(toMap(message)),   // ★ 落库态是 JSON 字符串，不是 Message 引用
+                    Instant.now(),
+                    false));
+        }
+    }
+
+    @Override
+    public void deleteByConversationId(String conversationId) {
+        // 物理删除（含归档行）——GDPR 删除权走这里，与归档的"逻辑出窗"形成对照（§8.2 vs §7.2）
+        table.removeIf(r -> r.conversationId().equals(conversationId));
+    }
+
+    // ---------- 管理侧辅助（模拟 SQL：生产形态见 §7.2/§8.1/§8.2 的对应语句） ----------
+
+    /** 按租户 + 用户查会话号（GDPR 删除前先定位数据主体名下全部会话，§8.2） */
+    public List<String> conversationIdsOfUser(String tenantId, String userId) {
+        return table.stream()
+                .filter(r -> r.tenantId().equals(tenantId) && r.userId().equals(userId))
+                .map(MemoryRow::conversationId)
+                .distinct()
+                .toList();
+    }
+
+    /** 按租户 + 用户物理删除（含归档行），返回删除行数——删除行数本身就是审计留痕（§8.2） */
+    public int eraseUser(String tenantId, String userId) {
+        int before = table.size();
+        table.removeIf(r -> r.tenantId().equals(tenantId) && r.userId().equals(userId));
+        return before - table.size();
+    }
+
+    /** 按租户拉全部行（含归档行），按会话 + 序号排序——真相表即审计源（§8.1） */
+    public List<MemoryRow> rowsOfTenant(String tenantId) {
+        return table.stream()
+                .filter(r -> r.tenantId().equals(tenantId))
+                .sorted(Comparator.comparing(MemoryRow::conversationId)
+                        .thenComparingInt(MemoryRow::seqNo))
+                .toList();
+    }
+
+    /** 会话最后活跃时刻 = 行内最大 createdAt（归档任务的判据，§7.2 的 HAVING MAX(created_at)） */
+    public Optional<Instant> lastActiveOf(String conversationId) {
+        return table.stream()
+                .filter(r -> r.conversationId().equals(conversationId))
+                .map(MemoryRow::createdAt)
+                .max(Instant::compareTo);
+    }
+
+    /** 演示辅助：把某会话的写入时刻回拨指定时长，模拟"长期未活跃"（生产里时间自然流逝，无需此方法） */
+    public void backdateConversation(String conversationId, Duration age) {
+        Instant past = Instant.now().minus(age);
+        for (int i = 0; i < table.size(); i++) {
+            MemoryRow r = table.get(i);
+            if (r.conversationId().equals(conversationId)) {
+                table.set(i, new MemoryRow(r.tenantId(), r.userId(), r.conversationId(),
+                        r.seqNo(), r.msgType(), r.content(), r.msgJson(), past, r.archived()));
+            }
+        }
+    }
+
+    /** 置位归档标记（逻辑出窗、物理留存），返回置位行数——§7.2 归档 UPDATE 的仓库侧 */
+    public int markArchived(String conversationId) {
+        int count = 0;
+        for (int i = 0; i < table.size(); i++) {
+            MemoryRow r = table.get(i);
+            if (r.conversationId().equals(conversationId) && !r.archived()) {
+                table.set(i, new MemoryRow(r.tenantId(), r.userId(), r.conversationId(),
+                        r.seqNo(), r.msgType(), r.content(), r.msgJson(), r.createdAt(), true));
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** 某会话在库行数（含归档行）——验证"归档 ≠ 删除"的物理留存证据 */
+    public int rowCountOfConversation(String conversationId) {
+        return (int) table.stream().filter(r -> r.conversationId().equals(conversationId)).count();
+    }
+
+    // ---------- Message ↔ Map ↔ JSON 编解码（§3.2 范式；键序固定，JSON 逐字可对照） ----------
+
+    /** Message → Map：LinkedHashMap 固定 type→content→metadata 键序；metadata 键排序后落库，存储格式逐字稳定 */
+    private Map<String, Object> toMap(Message message) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put(KEY_TYPE, message.getMessageType().getValue());
+        map.put(KEY_CONTENT, message.getText());
+        // metadata 键排序落库：框架的 AbstractMessage 构造器（javap -c 实证）会把传入 metadata
+        // 复制进 HashMap 并自动 put("messageType", 类型)——HashMap 键序不稳定，排序后存储 JSON 逐字可对照
+        Map<String, Object> sortedMetadata = new LinkedHashMap<>();
+        if (message.getMetadata() != null) {
+            message.getMetadata().entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey())
+                    .forEach(e -> sortedMetadata.put(e.getKey(), e.getValue()));
+        }
+        map.put(KEY_METADATA, sortedMetadata);
+        return map;
+    }
+
+    /** JSON → Map（Jackson 3 的异常是 unchecked，无需 try/catch，§4.2 同款调用形态） */
+    private Map<String, Object> readMap(String json) {
+        return objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {});
+    }
+
+    /** Map → Message：按 MessageType 分发 builder 重建——ASSISTANT 用 properties() 不是 metadata()（§3.2 陷阱） */
+    @SuppressWarnings("unchecked")
+    private Message fromMap(Map<String, Object> map) {
+        MessageType type = MessageType.valueOf(String.valueOf(map.get(KEY_TYPE)).toUpperCase());
+        String content = String.valueOf(map.get(KEY_CONTENT));
+        Map<String, Object> metadata = map.get(KEY_METADATA) == null
+                ? Map.of()
+                : (Map<String, Object>) map.get(KEY_METADATA);
+        return switch (type) {
+            // USER/SYSTEM 的 builder 元数据方法名是 metadata(Map)（§3.2 规格表）
+            case USER -> UserMessage.builder().text(content).metadata(metadata).build();
+            case SYSTEM -> SystemMessage.builder().text(content).metadata(metadata).build();
+            // ★ 差异点：AssistantMessage 的 builder 是 properties(Map)——复制粘贴最易踩的静默坑（§3.2）
+            case ASSISTANT -> AssistantMessage.builder().content(content).properties(metadata).build();
+            // TOOL 消息由工具管线管理，demo 场景不产生；按 ASSISTANT 形态保底只保正文（§4.2 同款口径）
+            case TOOL -> AssistantMessage.builder().content(content).properties(metadata).build();
+        };
+    }
+
+    /** 从消息 metadata 取治理列值（缺省兜底落 unknown——§4.4 的 resolveTenant/resolveUser 同款） */
+    private String resolveMeta(Message message, String key, String fallback) {
+        Map<String, Object> metadata = message.getMetadata();
+        Object value = metadata == null ? null : metadata.get(key);
+        return value == null ? fallback : String.valueOf(value);
+    }
+}
+```
+
+✅ **跑一下**（先起 `ApplicationTest45`，控制台见 `Netty started on port 8081` 即成功）：四个场景的端点都是 `POST`，各自独立、互不依赖、先后顺序无关。失败排查：启动即报占位符解析错误 → `DEEPSEEK_API_KEY` 没设（任意非空值即可）；启动报找不到 Bean → 类没落在 `test.test45` 的同级或子包（组件扫描覆盖不到）；启动报 exclude 类不合法 → yaml 排除清单抄漏了行。
+
+**场景一：会话落库与读回 round-trip——"写入成功"不算数，读回来还是原样才算数**
+
+- **业务现场**：客服/助理产品把会话记忆搬进数据库——每轮问答落库，跨天、跨设备、跨重启都要读回同一份历史。
+- **痛点**：§3 的铁律现场——`Message` 直接序列化"写入成功、读回必炸"，且首次无历史不炸、第二次才炸；round-trip 必须读写两端都过，还要有一眼可验的证据。
+- **落点**：§3.2 Map 中间格式 + 按 MessageType builder 重建；§4.4 仓库四方法与 saveAll 全量快照；§2.5 装配缝——自研仓库 Bean 一注册，InMemory 自动让位。
+- **设计要点**：demo 的"数据库"是内存 List 模拟表，但**落库态是真 JSON 字符串**（saveAll 序列化、findBy 反序列化重建）——round-trip 链路一行不少；消息带 metadata，正好覆盖 USER 的 `metadata()` 与 ASSISTANT 的 `properties()` 差异。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test45/controller/PersistRoundTripController.java —— 场景一：落库与读回 round-trip（零模型调用）
+package test.test45.controller;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import test.test45.memory.SimDbChatMemoryRepository;
+
+/**
+ * 场景一：客服/助理产品把会话记忆搬进数据库——每轮问答落库，跨天、跨重启都要读回同一份历史。
+ * 看的不是模型回答，是 round-trip 证据：落库态是 JSON 字符串、读回是 builder 重建、两端逐条一致。
+ * "数据库"是内存 List 模拟表（SimDbChatMemoryRepository），但序列化/重建链一行不少。
+ */
+@RestController
+@RequestMapping("/test45/persist")
+public class PersistRoundTripController {
+
+    private final ChatMemory chatMemory;                  // 窗口门面（装配链包住下面的自研仓库）
+    private final SimDbChatMemoryRepository repository;   // 自研"模拟库"——看落库形态的窗口
+
+    public PersistRoundTripController(ChatMemory chatMemory, SimDbChatMemoryRepository repository) {
+        this.chatMemory = chatMemory;
+        this.repository = repository;
+    }
+
+    @PostMapping("/demo")
+    public String demo() {
+        String conversationId = "persist-rt-1";
+        // 自清理：先删本会话旧行再种数据——重复跑本 demo 输出稳定（幂等）
+        repository.deleteByConversationId(conversationId);
+
+        // 两条消息：USER 带 metadata、ASSISTANT 带 properties——正好覆盖 §3.2 的 builder 方法名差异。
+        // LinkedHashMap 固定键序：让存储行 JSON 的键顺序逐字确定，方便照抄对照。
+        Map<String, Object> userMeta = new LinkedHashMap<>();
+        userMeta.put("tenantId", "t-01");
+        userMeta.put("userId", "u-1001");
+
+        List<Message> turn = List.of(
+                UserMessage.builder()
+                        .text("记住：我的收货地址是上海市浦东新区。")
+                        .metadata(userMeta)
+                        .build(),
+                AssistantMessage.builder()
+                        .content("已记住您的收货地址：上海市浦东新区。")
+                        // ★ 差异点：AssistantMessage 的 builder 元数据方法叫 properties()（§3.2 陷阱）
+                        .properties(new LinkedHashMap<>(userMeta))
+                        .build());
+
+        // 窗口合并后 saveAll——落库发生在这一行：两条消息序列化成 JSON 字符串写入"表"
+        chatMemory.add(conversationId, turn);
+
+        // 看落库形态：每行一个 JSON 字符串（存储态）——这就是 §3.2 说的"自描述三元 Map"的序列化结果
+        repository.rowsOfTenant("t-01").stream()
+                .filter(r -> r.conversationId().equals(conversationId))
+                .forEach(r -> System.out.println("[场景一] 存储行 #" + r.seqNo() + " " + r.msgJson()));
+
+        // 读回：get → findByConversationId → JSON→Map→builder 重建——这条链就是 round-trip 本体
+        List<Message> restored = chatMemory.get(conversationId);
+        System.out.println("[场景一] 读回重建（JSON → Map → builder）：");
+        for (int i = 0; i < restored.size(); i++) {
+            Message m = restored.get(i);
+            System.out.println("  #" + (i + 1) + " " + m.getMessageType() + " " + m.getText()
+                    + " metadata键数=" + m.getMetadata().size());
+        }
+
+        // round-trip 校验：读写两端逐条对照（条数 / 类型 / 正文 / 元数据）——§4.3 断言的运行态版
+        boolean sizeOk = restored.size() == turn.size();
+        boolean typeOk = sizeOk, textOk = sizeOk, metaOk = sizeOk;
+        for (int i = 0; i < turn.size() && sizeOk; i++) {
+            typeOk = typeOk && restored.get(i).getMessageType() == turn.get(i).getMessageType();
+            textOk = textOk && restored.get(i).getText().equals(turn.get(i).getText());
+            metaOk = metaOk && restored.get(i).getMetadata().equals(turn.get(i).getMetadata());
+        }
+        System.out.println("[场景一] round-trip 校验：条数一致=" + sizeOk
+                + " 类型一致=" + typeOk + " 正文一致=" + textOk + " 元数据一致=" + metaOk);
+
+        return "round-trip：" + restored.size() + " 条消息落库并读回，校验 "
+                + (sizeOk && typeOk && textOk && metaOk ? "全部通过" : "失败");
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -s -X POST http://localhost:8081/test45/persist/demo
+```
+
+预期响应：
+
+```text
+round-trip：2 条消息落库并读回，校验 全部通过
+```
+
+控制台预期输出（逐字对照；metadata 里多出的 `messageType` 键是框架自动注入的，见下方解读）：
+
+```text
+[场景一] 存储行 #0 {"type":"user","content":"记住：我的收货地址是上海市浦东新区。","metadata":{"messageType":"USER","tenantId":"t-01","userId":"u-1001"}}
+[场景一] 存储行 #1 {"type":"assistant","content":"已记住您的收货地址：上海市浦东新区。","metadata":{"messageType":"ASSISTANT","tenantId":"t-01","userId":"u-1001"}}
+[场景一] 读回重建（JSON → Map → builder）：
+  #1 USER 记住：我的收货地址是上海市浦东新区。 metadata键数=3
+  #2 ASSISTANT 已记住您的收货地址：上海市浦东新区。 metadata键数=3
+[场景一] round-trip 校验：条数一致=true 类型一致=true 正文一致=true 元数据一致=true
+```
+
+两个值得盯住的细节：① **metadata 里的 `messageType` 键不是 demo 放的**——框架 `AbstractMessage` 的构造器（javap -c 实证）把传入 metadata 复制进 HashMap 并自动 `put("messageType", 消息类型)`，任何带 metadata 的消息落库都多这一个键；读回时它随 metadata 原样往返，四项校验全绿。② 存储侧把 metadata **按键排序后落库**（`toMap` 里的 sorted）——HashMap 键序不稳定，排序让存储格式逐字可对照；存储格式是自己的契约，键序固定同样是 §3.3 升级解耦原则的一部分。
+
+**场景二：GDPR 删除权——删除按"数据主体"划范围，不按单个会话号**
+
+- **业务现场**：出海 SaaS 收到用户的"被遗忘权"请求：删除该用户名下全部对话数据。
+- **痛点**：§9 误区六——把 Redis TTL 当删除、只删真相层留热层残影；删除范围按用户（tenant_id + user_id）横跨全部会话与归档行，不是 clear 一个会话号了事。
+- **落点**：§8.2——先定位数据主体名下全部会话，再物理删除（demo 无热层可清；生产必须先 evict 热层再删真相层）；删除行数本身就是审计留痕。
+- **设计要点**：两个用户各一个会话，删 u-9001 后对照 u-9002 未受牵连——"删对了范围"比"删了"更重要。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test45/controller/GdprErasureController.java —— 场景二：GDPR 删除权（零模型调用）
+package test.test45.controller;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import test.test45.memory.SimDbChatMemoryRepository;
+
+/**
+ * 场景二：出海 SaaS 收到用户的"被遗忘权"请求，要删除该用户名下全部对话数据。
+ * 删除范围按"数据主体（用户）"而不是单个会话号——这正是真相表预埋 user_id 列的回报（§8.2）。
+ */
+@RestController
+@RequestMapping("/test45/gdpr")
+public class GdprErasureController {
+
+    private final ChatMemory chatMemory;
+    private final SimDbChatMemoryRepository repository;
+
+    public GdprErasureController(ChatMemory chatMemory, SimDbChatMemoryRepository repository) {
+        this.chatMemory = chatMemory;
+        this.repository = repository;
+    }
+
+    @PostMapping("/demo")
+    public String demo() {
+        // 自清理：删掉两个演示会话旧行再种数据——重复跑本 demo 输出稳定（幂等）
+        repository.deleteByConversationId("gdpr-a");
+        repository.deleteByConversationId("gdpr-b");
+        seed("gdpr-a", "t-01", "u-9001");
+        seed("gdpr-b", "t-01", "u-9002");
+
+        System.out.println("[场景二] 删除前：u-9001 名下会话 = " + repository.conversationIdsOfUser("t-01", "u-9001")
+                + "，u-9002 名下会话 = " + repository.conversationIdsOfUser("t-01", "u-9002"));
+
+        // 行使删除权：物理删除（含归档行），返回删除行数——行数本身就是审计留痕
+        int erased = repository.eraseUser("t-01", "u-9001");
+        System.out.println("[场景二] 行使删除权：DELETE 行 WHERE tenant_id='t-01' AND user_id='u-9001' → 删除 "
+                + erased + " 行");
+
+        System.out.println("[场景二] 删除后：u-9001 名下会话 = " + repository.conversationIdsOfUser("t-01", "u-9001")
+                + "，u-9002 名下会话 = " + repository.conversationIdsOfUser("t-01", "u-9002") + "（未受牵连）");
+        System.out.println("[场景二] 合规要点：demo 无热层可清；生产必须先 evict 热层再删真相层（§8.2 顺序红线）");
+
+        return "已删除 u-9001 的 " + erased + " 行；u-9002 的会话未受影响";
+    }
+
+    /** 种一个"用户 + 两轮问答"的会话（消息带租户/用户 metadata——治理列的来源，§4.4） */
+    private void seed(String conversationId, String tenantId, String userId) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("tenantId", tenantId);
+        meta.put("userId", userId);
+        chatMemory.add(conversationId, List.of(
+                UserMessage.builder()
+                        .text("帮我查一下保单的现金价值。")
+                        .metadata(meta)
+                        .build(),
+                AssistantMessage.builder()
+                        .content("已收到您的查询，保单现金价值为 12,800 元。")
+                        .properties(new LinkedHashMap<>(meta))
+                        .build()));
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -s -X POST http://localhost:8081/test45/gdpr/demo
+```
+
+预期响应：
+
+```text
+已删除 u-9001 的 2 行；u-9002 的会话未受影响
+```
+
+控制台预期输出（逐字对照）：
+
+```text
+[场景二] 删除前：u-9001 名下会话 = [gdpr-a]，u-9002 名下会话 = [gdpr-b]
+[场景二] 行使删除权：DELETE 行 WHERE tenant_id='t-01' AND user_id='u-9001' → 删除 2 行
+[场景二] 删除后：u-9001 名下会话 = []，u-9002 名下会话 = [gdpr-b]（未受牵连）
+[场景二] 合规要点：demo 无热层可清；生产必须先 evict 热层再删真相层（§8.2 顺序红线）
+```
+
+读法：删除前两个用户各占一个会话；`eraseUser` 只动了 u-9001 的 2 行，u-9002 的会话原样在库——按用户划范围的删除，边界就是行级治理列（§4.1 预埋 `user_id` 列的回报时刻）。
+
+**场景三：会话审计与成本计量——真相表本身就是审计源与计量源**
+
+- **业务现场**：金融/医疗合规要按租户拉会话流水；按租户计费的产品要回答"这个租户的记忆花了多少钱"。
+- **痛点**：内存实现没有查询接口（§1 的合规失守）；窗口 token 成本没人计量，调优靠感觉（§8.3）。
+- **落点**：§8.1 审计查询（真相表即审计源）+ §8.3 成本计量（2 字符/token 工程估算做预算闸门，精确值以模型网关 Usage 为准）。
+- **设计要点**：审计按租户划界——只查 `t-audit` 租户的行，输出与其他场景的状态无关；字符数与估算 token 全部确定，时间列是行写入的真实时刻（每次运行不同，其余逐字对照）。
+
+审计服务全文（新文件，照抄即用）：
+
+```java
+// test/test45/memory/MemoryAuditService.java —— 场景三：会话审计与成本计量（零模型调用）
+package test.test45.memory;
+
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+
+import test.test45.memory.SimDbChatMemoryRepository.MemoryRow;
+
+/**
+ * 审计与成本计量都是"真相表上的查询"——表本身就是审计源（§8.1）与计量源（§8.3）。
+ * 服务只做行→视图的映射，不做任何写入：审计与计量的可信度来自"与真相表同源"。
+ */
+@Service
+public class MemoryAuditService {
+
+    /** §8.3 的工程估算口径：混合文本按 2 字符 ≈ 1 token（预算闸门用；精确值以模型网关 Usage 为准） */
+    private static final int CHARS_PER_TOKEN = 2;
+
+    private final SimDbChatMemoryRepository repository;
+
+    public MemoryAuditService(SimDbChatMemoryRepository repository) {
+        this.repository = repository;
+    }
+
+    /** 单条消息的审计行（真相表行 → 审计视图；时间列 = 行写入时刻） */
+    public record AuditLine(String conversationId, int seqNo, String msgType, int chars, String createdAtIso) {}
+
+    /** 会话级聚合 = 成本计量口径（§8.3：消息数 / 字符数 / 估算 token） */
+    public record ConversationStat(String conversationId, int messages, int chars, int estimatedTokens) {}
+
+    /** 租户级审计报表：逐行流水 + 会话聚合 + 租户成本结论 */
+    public record AuditReport(List<AuditLine> lines, List<ConversationStat> stats,
+                              int totalChars, int totalTokens) {}
+
+    /** 按租户出审计报表：生产形态 = §8.1 的 SQL 查询（管理端鉴权后调用） */
+    public AuditReport audit(String tenantId) {
+        List<MemoryRow> rows = repository.rowsOfTenant(tenantId);
+
+        // 逐行流水：msg_type 库里存小写 getValue() 值，展示归一为大写枚举名（§5.1 的两个口径）
+        List<AuditLine> lines = rows.stream()
+                .map(r -> new AuditLine(r.conversationId(), r.seqNo(), r.msgType().toUpperCase(),
+                        r.content().length(), r.createdAt().toString()))
+                .toList();
+
+        // 会话级聚合：按会话号分组算字符数，再按 2 字符/token 折算
+        List<String> conversationIds = rows.stream().map(MemoryRow::conversationId).distinct().toList();
+        List<ConversationStat> stats = conversationIds.stream()
+                .map(id -> {
+                    List<MemoryRow> conversationRows = rows.stream()
+                            .filter(r -> r.conversationId().equals(id))
+                            .toList();
+                    int chars = conversationRows.stream().mapToInt(r -> r.content().length()).sum();
+                    return new ConversationStat(id, conversationRows.size(), chars, chars / CHARS_PER_TOKEN);
+                })
+                .toList();
+
+        int totalChars = stats.stream().mapToInt(ConversationStat::chars).sum();
+        return new AuditReport(lines, stats, totalChars, totalChars / CHARS_PER_TOKEN);
+    }
+}
+```
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test45/controller/AuditCostController.java —— 场景三：审计与成本计量（零模型调用）
+package test.test45.controller;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import test.test45.memory.MemoryAuditService;
+import test.test45.memory.SimDbChatMemoryRepository;
+import test.test45.memory.SimDbChatMemoryRepository.MemoryRow;
+
+/**
+ * 场景三：金融/医疗合规要按租户拉会话流水；按租户计费的产品要回答"这个租户的记忆花了多少钱"。
+ * 两件事共用同一张真相表——审计是逐行流水，计量是会话/租户级聚合（§8.1 + §8.3）。
+ */
+@RestController
+@RequestMapping("/test45/audit")
+public class AuditCostController {
+
+    /** 本 demo 专用的演示租户：审计只查这个租户的行，输出与其他场景的状态无关 */
+    private static final String TENANT = "t-audit";
+
+    private final ChatMemory chatMemory;
+    private final SimDbChatMemoryRepository repository;
+    private final MemoryAuditService auditService;
+
+    public AuditCostController(ChatMemory chatMemory,
+                               SimDbChatMemoryRepository repository,
+                               MemoryAuditService auditService) {
+        this.chatMemory = chatMemory;
+        this.repository = repository;
+        this.auditService = auditService;
+    }
+
+    @PostMapping("/demo")
+    public String demo() {
+        // 自清理：把本租户历史行删掉再种数据——重复跑本 demo 输出稳定（幂等）
+        repository.rowsOfTenant(TENANT).stream()
+                .map(MemoryRow::conversationId)
+                .distinct()
+                .forEach(repository::deleteByConversationId);
+        seed("audit-1", "我的订单 DEL-2024-7701 到哪了？");
+        seed("audit-2", "发票抬头改成星辰贸易有限公司。");
+
+        MemoryAuditService.AuditReport report = auditService.audit(TENANT);
+
+        System.out.println("[场景三] 审计流水（真相表即审计源，§8.1；时间列 = 行写入时刻，每次运行不同）：");
+        report.lines().forEach(l -> System.out.println("  会话 " + l.conversationId() + " #" + l.seqNo()
+                + " " + l.msgType() + " 字符数=" + l.chars() + " 时间=" + l.createdAtIso()));
+
+        System.out.println("[场景三] 会话级聚合（成本计量口径，§8.3）：");
+        report.stats().forEach(s -> System.out.println("  会话 " + s.conversationId() + "：" + s.messages()
+                + " 条消息 / " + s.chars() + " 字符 ≈ 估算 " + s.estimatedTokens() + " token（2 字符/token）"));
+
+        System.out.println("[场景三] 租户 " + TENANT + " 记忆携带成本："
+                + report.stats().size() + " 个会话 / " + report.lines().size() + " 条消息 / "
+                + report.totalChars() + " 字符 ≈ 估算 " + report.totalTokens()
+                + " token——闸门用估算、计费用 Usage（§8.3 分工）");
+
+        return "审计 " + report.lines().size() + " 行 / " + report.stats().size() + " 个会话，估算记忆携带 "
+                + report.totalTokens() + " token";
+    }
+
+    /** 种一个"两轮问答"的会话（消息带租户 metadata——审计与计量的分组键，§4.4） */
+    private void seed(String conversationId, String question) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("tenantId", TENANT);
+        meta.put("userId", "u-audit");
+        chatMemory.add(conversationId, List.of(
+                UserMessage.builder()
+                        .text(question)
+                        .metadata(meta)
+                        .build(),
+                AssistantMessage.builder()
+                        .content("已记录，将按您的要求跟进。")
+                        .properties(new LinkedHashMap<>(meta))
+                        .build()));
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -s -X POST http://localhost:8081/test45/audit/demo
+```
+
+预期响应：
+
+```text
+审计 4 行 / 2 个会话，估算记忆携带 32 token
+```
+
+控制台预期输出（时间列每次运行不同，其余逐字对照）：
+
+```text
+[场景三] 审计流水（真相表即审计源，§8.1；时间列 = 行写入时刻，每次运行不同）：
+  会话 audit-1 #0 USER 字符数=23 时间=2026-11-10T14:05:04.783588Z
+  会话 audit-1 #1 ASSISTANT 字符数=13 时间=2026-11-10T14:05:04.783625Z
+  会话 audit-2 #0 USER 字符数=15 时间=2026-11-10T14:05:04.783683Z
+  会话 audit-2 #1 ASSISTANT 字符数=13 时间=2026-11-10T14:05:04.783707Z
+[场景三] 会话级聚合（成本计量口径，§8.3）：
+  会话 audit-1：2 条消息 / 36 字符 ≈ 估算 18 token（2 字符/token）
+  会话 audit-2：2 条消息 / 28 字符 ≈ 估算 14 token（2 字符/token）
+[场景三] 租户 t-audit 记忆携带成本：2 个会话 / 4 条消息 / 64 字符 ≈ 估算 32 token——闸门用估算、计费用 Usage（§8.3 分工）
+```
+
+数字怎么读：审计行 = 真相表行原样投影（会话号/序号/类型/字符数/时间——`msgType` 展示为大写枚举名，库里存的是小写 `getValue()` 值，§5.1 的两个口径）；聚合行 = §8.3 的"记忆携带成本"——64 字符按 2 字符/token 折算 32 token。估算没有计入消息数之外的框架开销，生产上按 §8.3 口径与 Usage 的偏差率定期回算。
+
+**场景四：TTL 归档——逻辑出窗、物理留存，与 GDPR 物理删形成对照**
+
+- **业务现场**：医疗随访/CRM——会话 30 天不活跃就不该再进窗口，但合规要求记录仍在库里可回溯。
+- **痛点**：硬删丢审计证据，不删窗口越涨越大；"归档"必须和"删除"是两条独立通道。
+- **落点**：§7.2——archived 标记置位后，`findConversationIds`/`findByConversationId` 过滤归档行（逻辑出窗），行仍在表里（物理留存）；生产形态是 @Scheduled 定时 UPDATE。
+- **设计要点**：用"回拨 40 天"的模拟时钟制造"长期未活跃"——免搭定时任务、免等时间流逝，输出完全确定；归档后三证据一次看全（会话清单消失 / 读回为空 / 行数仍在）。
+
+归档服务全文（新文件，照抄即用）：
+
+```java
+// test/test45/memory/MemoryArchiveService.java —— 场景四：TTL 归档（零模型调用）
+package test.test45.memory;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+
+import test.test45.memory.SimDbChatMemoryRepository.MemoryRow;
+
+/**
+ * TTL 归档服务（§7.2）：生产形态是 @Scheduled 定时任务跑一条 UPDATE，
+ * demo 形态是 curl 触发的同步扫描——判定逻辑（最后活跃超过 TTL 即置位 archived）完全一致。
+ * 归档的语义是"逻辑出窗、物理留存"：窗口读不到（findConversationIds/findByConversationId 过滤），
+ * 行还在表里（审计可回溯）——与 GDPR 的物理删除是两条独立通道。
+ */
+@Service
+public class MemoryArchiveService {
+
+    private final SimDbChatMemoryRepository repository;
+
+    public MemoryArchiveService(SimDbChatMemoryRepository repository) {
+        this.repository = repository;
+    }
+
+    /** 单会话归档判定结果：idleDays = 距最后活跃的天数，archived = 本次是否置位 */
+    public record ArchiveEntry(String conversationId, long idleDays, boolean archived) {}
+
+    /** 归档批次报告：逐会话判定 + 置位行数 */
+    public record ArchiveReport(List<ArchiveEntry> entries, int archivedRows) {}
+
+    /** 扫描指定租户的全部未归档会话：最后活跃超过 ttl 的置位 archived，返回逐会话判定 */
+    public ArchiveReport archiveIdle(String tenantId, Duration ttl) {
+        // 只扫未归档会话：已归档的不重复置位（等价 §7.2 SQL 里的 archived = FALSE 条件）
+        List<String> conversationIds = repository.rowsOfTenant(tenantId).stream()
+                .map(MemoryRow::conversationId)
+                .distinct()
+                .toList();
+
+        List<ArchiveEntry> entries = new ArrayList<>();
+        int archivedRows = 0;
+        for (String conversationId : conversationIds) {
+            // 闲置天数 = now - 最后活跃时刻；行被删光的会话兜底为 0（活跃中）
+            long idleDays = repository.lastActiveOf(conversationId)
+                    .map(last -> Duration.between(last, Instant.now()).toDays())
+                    .orElse(0L);
+            boolean archived = idleDays >= ttl.toDays();
+            if (archived) {
+                archivedRows += repository.markArchived(conversationId);
+            }
+            entries.add(new ArchiveEntry(conversationId, idleDays, archived));
+        }
+        return new ArchiveReport(entries, archivedRows);
+    }
+}
+```
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test45/controller/ArchiveController.java —— 场景四：TTL 归档（零模型调用）
+package test.test45.controller;
+
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import test.test45.memory.MemoryArchiveService;
+import test.test45.memory.SimDbChatMemoryRepository;
+import test.test45.memory.SimDbChatMemoryRepository.MemoryRow;
+
+/**
+ * 场景四：医疗随访/CRM——会话 30 天不活跃就不该再进窗口，但合规要求记录仍在库里可回溯。
+ * 归档 = archived 标记置位（逻辑出窗、物理留存），与 GDPR 物理删形成对照（§7.2 vs §8.2）。
+ */
+@RestController
+@RequestMapping("/test45/archive")
+public class ArchiveController {
+
+    /** 本 demo 专用的演示租户：归档只扫这个租户的会话，输出与其他场景的状态无关 */
+    private static final String TENANT = "t-arch";
+
+    private final ChatMemory chatMemory;
+    private final SimDbChatMemoryRepository repository;
+    private final MemoryArchiveService archiveService;
+
+    public ArchiveController(ChatMemory chatMemory,
+                             SimDbChatMemoryRepository repository,
+                             MemoryArchiveService archiveService) {
+        this.chatMemory = chatMemory;
+        this.repository = repository;
+        this.archiveService = archiveService;
+    }
+
+    @PostMapping("/demo")
+    public String demo() {
+        // 自清理：删掉本租户旧会话再种数据——重复跑本 demo 输出稳定（幂等）
+        repository.rowsOfTenant(TENANT).stream()
+                .map(MemoryRow::conversationId)
+                .distinct()
+                .forEach(repository::deleteByConversationId);
+        seed("archive-cold");
+        seed("archive-hot");
+        // 模拟时钟：把 archive-cold 的写入时刻回拨 40 天，制造"长期未活跃"（生产里时间自然流逝）
+        repository.backdateConversation("archive-cold", Duration.ofDays(40));
+
+        System.out.println("[场景四] 归档前：archive-cold 最后活跃 = 40 天前（模拟回拨）；archive-hot 最后活跃 = 0 天前");
+
+        MemoryArchiveService.ArchiveReport report = archiveService.archiveIdle(TENANT, Duration.ofDays(30));
+        System.out.println("[场景四] 归档任务执行（TTL = 30 天，生产 = §7.2 的 @Scheduled 定时 UPDATE）：");
+        report.entries().forEach(e -> System.out.println("  会话 " + e.conversationId() + "："
+                + e.idleDays() + " 天未活跃 " + (e.archived()
+                        ? "> 30 天 → 置位 archived（逻辑出窗、物理留存）"
+                        : "≤ 30 天 → 不动")));
+
+        // 归档的三个证据：会话清单消失（逻辑出窗）/ 读回为空 / 行数仍在（物理留存）
+        System.out.println("[场景四] 归档后三证据：findConversationIds 含 archive-cold = "
+                + repository.findConversationIds().contains("archive-cold")
+                + "；读回消息数 = " + chatMemory.get("archive-cold").size()
+                + "；库内残留行数 = " + repository.rowCountOfConversation("archive-cold")
+                + "（archived=true，未删除）");
+
+        return "归档会话 " + report.entries().stream()
+                .filter(MemoryArchiveService.ArchiveEntry::archived).count()
+                + " 个；archive-cold 已出窗但 " + repository.rowCountOfConversation("archive-cold") + " 行仍在库";
+    }
+
+    /** 种一个"两轮问答"的会话（消息带租户 metadata——归档按租户扫描的分组键，§4.4） */
+    private void seed(String conversationId) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("tenantId", TENANT);
+        meta.put("userId", "u-arch");
+        chatMemory.add(conversationId, List.of(
+                UserMessage.builder()
+                        .text("上周聊到的随访计划继续。")
+                        .metadata(meta)
+                        .build(),
+                AssistantMessage.builder()
+                        .content("好的，随访计划已继续。")
+                        .properties(new LinkedHashMap<>(meta))
+                        .build()));
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -s -X POST http://localhost:8081/test45/archive/demo
+```
+
+预期响应：
+
+```text
+归档会话 1 个；archive-cold 已出窗但 2 行仍在库
+```
+
+控制台预期输出（逐字对照）：
+
+```text
+[场景四] 归档前：archive-cold 最后活跃 = 40 天前（模拟回拨）；archive-hot 最后活跃 = 0 天前
+[场景四] 归档任务执行（TTL = 30 天，生产 = §7.2 的 @Scheduled 定时 UPDATE）：
+  会话 archive-cold：40 天未活跃 > 30 天 → 置位 archived（逻辑出窗、物理留存）
+  会话 archive-hot：0 天未活跃 ≤ 30 天 → 不动
+[场景四] 归档后三证据：findConversationIds 含 archive-cold = false；读回消息数 = 0；库内残留行数 = 2（archived=true，未删除）
+```
+
+三证据分别对应归档的三条语义：会话清单不再列出（逻辑出窗）、窗口读回为空（不再参与记忆）、2 行仍在库（物理留存、审计可回溯）。对照场景二：GDPR 删完后行数归零，归档后行数不变——**两条治理通道在这张表上的可见差别就是 archived 标记**。
+
+❓ **一问自查**：
+
+1. 场景一的 round-trip 为什么要经过 JSON 字符串，直接把 `Message` 对象存进 List 再读回不是更快？（那样没有跨进程边界，验证不到序列化链——§3.1 的炸点恰在读回侧，绕过它就测不到；真实仓库每次读写都过 JSON。）
+2. 场景二如果把删除顺序反过来（先删真相层再清热层），生产上会出什么问题？（热层残影在 TTL 内被读回甚至回写真相层——§8.2 要点① 的脏读窗口；demo 无热层所以看不到，生产必踩。）
+3. 场景三的"2 字符/token"估算能拿去计费吗？（不能——估算只做预算闸门；计费用模型网关返回的 `Usage.getPromptTokens()`，两者偏差率定期回算、±20% 内闸门可信，§8.3 的分工。）
+4. 场景四归档后的会话用户突然回来接着聊，会怎样？（`add` → `saveAll` 全量快照按非归档行先删后插，会话以新窗口"复活"；归档行不动，审计不断档——复活语义是自研仓库要显式决定的行为。）
+
+
+## 11. 适用场景与不适用场景
 
 ### 适用场景
 
@@ -1928,7 +2912,7 @@ docker exec -i memory-pg psql -U postgres < report.sql
 - 想改用官方仓库模块的团队——JDBC 模块已实证可用（§4.5 有完整生产态形态），Redis/Neo4j 等 jar 未实证仍需先拉包 javap；本篇自研范式仍适用于需要多租户列、归档过滤与工具消息留痕的场景——这三样官方 JDBC 模块都不含（§4.5 对照表）。
 
 
-## 11. 总结
+## 12. 总结
 
 本篇把"会话记忆"从 demo 级内存 Map 升级为工业级存储体系，五件事值得带走：
 
@@ -1941,7 +2925,7 @@ docker exec -i memory-pg psql -U postgres < report.sql
 下一步建议：带着本篇的全量真相表读 [教程 15-架构师进阶/13-高级记忆架构]，把滚动摘要升级为带语义检索的长期记忆层——那才是记忆架构的完全体。
 
 
-## 12. 合上书自测
+## 13. 合上书自测
 
 1. `Message` 直接 JSON 序列化，为什么"第一次请求不炸、第二次才炸"？炸出什么形态？（§3.1——读回只在有历史时发生；`LinkedHashMap` 劣化或 `no property-based Creator`）
 2. `UserMessage`/`SystemMessage` 与 `AssistantMessage` 的 builder 元数据方法名分别是什么？（§3.2——前者 `metadata(Map)`，后者 `properties(Map)`）

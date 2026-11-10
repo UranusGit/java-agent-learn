@@ -63,7 +63,7 @@ graph TB
 | **Demo 3（§4）** | 两个 Advisor 通过 context 传 trace_id | 下游读到上游写入的同一个值 | `ChatClientRequest`/`ChatClientResponse` 真实 record、请求/响应 context 两份语义、响应改写 |
 | **Demo 4（§5）** | 生产级三件套：语义缓存、限流、多模型路由 | 各 Advisor 的 Order 段位与短路/放行设计 | 生产级 Advisor 写法、Order 数值段分配表 |
 
-Demo 4 之后是"推向工程化"的三章：§6 流式 Advisor 的特殊考量（before/after 时机不对称），§7 常见陷阱（链断裂/阻塞/Order 冲突），§8 测试 Advisor。
+Demo 4 之后是"推向工程化"的三章：§6 流式 Advisor 的特殊考量（before/after 时机不对称），§7 常见陷阱（链断裂/阻塞/Order 冲突），§8 测试 Advisor；§9 把三件套推向行业现场——企业级应用场景（速查总表 + 三个可实跑的落地 demo）。
 
 
 ## 2. Demo 1：最小 Advisor 上链——亲眼看到链怎么走
@@ -932,7 +932,7 @@ public class SemanticCacheAdvisor implements CallAdvisor, StreamAdvisor {
 }
 ```
 
-> **两处照抄前须知**（补全时保留原代码行不动，编译裁决见本节末尾）：① `CacheEntry` 是你的语义缓存条目封装，最小形态 = `record CacheEntry(String answer)`；② 真实 `VectorStore.similaritySearch(SearchRequest)` 的返回类型是 `List<Document>`（javap 实证），与上面 `List<CacheEntry>` 的赋值不匹配——命中后取答案的真实写法应从 `Document.getMetadata().get("answer")` 取（与下方 `add` 时存入的 metadata 键对应）。此类型不一致按原文保留、待裁决（见 §9 后的待裁清单说明）。
+> **两处照抄前须知**（补全时保留原代码行不动，编译裁决见本节末尾）：① `CacheEntry` 是你的语义缓存条目封装，最小形态 = `record CacheEntry(String answer)`；② 真实 `VectorStore.similaritySearch(SearchRequest)` 的返回类型是 `List<Document>`（javap 实证），与上面 `List<CacheEntry>` 的赋值不匹配——命中后取答案的真实写法应从 `Document.getMetadata().get("answer")` 取（与下方 `add` 时存入的 metadata 键对应）。此类型不一致按原文保留、待裁决（见 §10 后的待裁清单说明）。
 
 `cache.hit` / `cache.miss` 埋点上来之后，命中率这样判读：
 
@@ -1351,7 +1351,668 @@ class AdvisorTest {
 ```
 
 
-## 9. 总结
+## 9. 企业级应用场景
+
+> **本节做什么**：前八个 § 回答了"Advisor 链怎么走、怎么写、怎么测"；本节回答"真实企业里谁在用这条链、卡在哪、靠本篇哪个技术点接住"。读完你应该能对任何横切治理需求脱口说出三件事：**该写成哪个段位的 Advisor（§5.4）、短路该不该发生（§3.1）、审计被剪了算不算事故（§5.4 + 02 篇 §3.4）**。
+
+### 9.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| 金融·投顾/风控问答 | 客户问持仓、产品、合规问题，监管要求每问可追溯 | 模型回复不落库 = 合规裸奔；更糟的是连"当时问的原句"都没留 | 审计 Advisor 分两种段位：内容审计贴模型（§5.4 的 500+ 段位，§6.1 的 StreamingAuditAdvisor 同款 600）、请求级合规审计放最外层（[教程 05-SpringAI核心机制/02-Advisor链与拦截器 §3.4] 误区二；两种审计的取舍场景三实跑拆解） |
+| 电商·智能客服 | "怎么预约洗涤/怎么开发票"同型问法每天上万次，答案高度重复 | 每问都真调模型，峰值账单爆炸、高峰还排队 | 语义缓存命中短路：模型零调用（§5.1 形态，场景一实跑）；命中率两阈值判读（§5.1 的 <20% 与突增警报） |
+| 多供应商接入平台 | DeepSeek/GPT/Claude 多家按任务分单，便宜模型扛量、贵模型解难 | 判据散在各业务方法里没法统一治理；在 Advisor 里换模型没有干净挂点（§5.3 机制留白） | 判据照搬 §5.3 的 selectModel，换模型落点在 ChatClient 层 per-request options（§5.3 生产正解，场景二实跑） |
+| 高并发 C 端助手 | 热点事件带来流量尖峰，模型侧吞吐与配额有限 | 上游配额打爆就全线报错，钱花光服务瘫 | 限流 Advisor 最外层短路止损（§5.2）；与缓存组合——命中不占额度（场景三外内层实跑） |
+| 出海 SaaS·多区域部署 | 欧盟用户走欧盟端点、东南亚走本地节点，数据不出区 | 区域判定与模型选择混在业务代码里，各区一改全改 | 路由判据归一（§5.3）+ 区域标签走 context 传递（§4.1 的 TenantTag 形态） |
+| 企业知识库 RAG 问答 | 员工查制度手册，答案必须带引用来源 | 检索结果要注入 Prompt，命中文档还要传给下游审计 | BaseAdvisor before 注入 + context 写 retrieved_docs（§4.1 时序图）；流式下文档元数据走 finishReason 帧（§6.1） |
+| 医疗·预问诊助手 | 患者描述症状，回复常带手机号等隐私 | 原文直达模型再原样回显患者端，泄露风险 | 响应改写脱敏：ChatResponse 不可变，`builder().from(original)` 派生（§4.3 的 PiiMaskingAdvisor） |
+| 内容平台·AI 生成 | 逐字流式输出，内容安全要求整段审查 | 逐帧处理与整段审查时机不同，写错只审到最后一帧 | 直接实现 StreamAdvisor：逐帧 `doOnNext`、整段 `doOnComplete`（§6.1/§6.2） |
+| 开放平台·API 计费 | 按 token 向开发者计费，每请求要留 usage 凭证 | usage 藏在响应 metadata 里，散取易漏、改写易丢 | 后置 Advisor 读 ChatResponse metadata 留痕；改写时保 metadata 的姿势（§4.3"容易丢的三样东西"反向用） |
+| 智能办公·会议纪要 | 一小时会议转写文本几万字，一次丢给模型 | 常规模型窗口装不下，长窗口模型又贵 | 长度分档路由（§5.3 的 length 判据：长文本走长上下文模型，其余走常规） |
+| 多租户 SaaS 平台 | 几百租户共用一条 Agent 链，配额按租户算 | "这是谁的请求"在链上传不动，限流只能全局一刀切 | 租户/用户标签上游写入 context（§4.1），限流 Advisor 从 context 取 user_id（§5.2 原文形态） |
+
+> 共同判据一眼看穿：上表每一行的落点都是同一件事——**把治理逻辑做成 Advisor 挂上链（或按 §5.3 落在 ChatClient 层），靠 Order 段位排布执行序（§5.4），而不是抄进业务方法**。判断"该写 Advisor 还是该写业务代码"的尺子：这件事是不是**每个请求都要过一遍**？过的时候要不要**看或改 Prompt/响应**？两个都答"是"，就是 Advisor。
+
+### 9.2 重点场景 × 基础 demo：照抄就能跑
+
+三个最常见的落地形态，每个场景配一个**基础 demo**——不是项目级代码，是"一个启动类 + 几个小类 + 一条 curl"的最小实践件。每个 demo 都是**自包含小工程**：包根、启动类、路由前缀、profile 四处自洽，代码块逐行完整，不依赖文档之外任何已有工程，照抄即可运行。**预期输出两档口径**：确定性现象（Advisor 打点、命中输出、限流文案）给实跑原文逐字；模型生成内容给实跑取证示例 + 「模型自然语言内容每次生成不同，以实际返回为准」。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test43`、启动类 `ApplicationTest43`、路由前缀 `/test43/**`、profile 名与配置文件名 `application-test43.yaml` 逐字一致；工程号本身可以换（本篇 = **test43**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。pom 依赖与本篇 §2.1 的 advisor-chain-demo **零差异**（WebFlux + OpenAI starter），场景一给全文。
+
+demo 骨架目录树（三个场景共用这一个工程，骨架在场景一建好）：
+
+```text
+test43/
+└── src/main/
+    ├── java/test/test43/
+    │   ├── ApplicationTest43.java                # 启动类：挂 profile test43（场景一全文）
+    │   ├── advisor/                              # 自定义 Advisor 目录：每个 Advisor 一个类文件（与 §2.2 同规）
+    │   │   ├── SemanticCacheAdvisor.java         # 场景一引入，场景三复用：语义缓存，命中短路，order=50
+    │   │   ├── AuditTrailAdvisor.java            # 场景三：审计打点，order=600（后置段位）
+    │   │   └── FixedWindowRateLimitAdvisor.java  # 场景三：固定窗口限流，order=10（安全段位）
+    │   └── controller/                           # 对外 REST 出口：三个场景各一条路由
+    │       ├── CacheChatController.java          # 场景一：/test43/cache/chat（单缓存链）
+    │       ├── RouteChatController.java          # 场景二：/test43/route/chat（ChatClient 层路由）
+    │       └── TrioChainController.java          # 场景三：/test43/trio/chat（三件套 10→50→600）
+    └── resources/
+        └── application-test43.yaml               # profile 配置（场景一全文）
+```
+
+**场景一：语义缓存命中省钱——同题只花一次模型的钱**
+
+- **业务现场**：智能客服每天上万条"怎么预约洗涤"式重复提问，答案高度收敛。
+- **痛点**：每条都真调模型——峰值时段账单与延迟双爆，而答案明明九成相同。
+- **落点**：语义缓存 Advisor 挂链（缓存段位）：**命中 → 短路零模型调用；未命中 → 放行并把新答案回填缓存**（§5.1 同步路径的最小可跑形态）。
+- **设计要点**：demo 缓存用 `ConcurrentHashMap` 按"问题全文"精确匹配，并启动时预热一条固定问答——让"命中输出"有逐字可核对的确定性原文；生产按 §5.1 换 `VectorStore` 相似度检索（同义问法也能命中），命中率的健康判读见 §5.1 的两个阈值。
+
+工程三件套全文。**① pom.xml**（与 §2.1 的依赖完全一致，照抄即用）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Boot 4.1.0 parent：统一管所有 spring-boot-* 依赖与插件的版本 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>test</groupId>
+    <artifactId>test43</artifactId>
+    <version>1.0.0</version>
+
+    <properties>
+        <java.version>21</java.version>
+        <!-- Spring AI 版本单独提属性：BOM 与依赖两处引用同一个值 -->
+        <spring-ai.version>2.0.0</spring-ai.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Spring AI 全家桶版本对齐：所有 spring-ai-* 坐标不写版本号，由 BOM 统一管 -->
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- WebFlux 栈：响应式容器（Netty），demo 的 REST 出口跑在这上面 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+        <!-- OpenAI 模块 starter：自动装配 OpenAiChatModel——DeepSeek 兼容端点也走它 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+        <!-- Lombok：按本仓全家桶习惯保留；本 demo 三个 Advisor 都是手写构造器，未用到，删除亦可编译 -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Boot Maven 插件：mvn spring-boot:run 与打可执行 jar 都靠它 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+**② 启动类**（`src/main/java/test/test43/ApplicationTest43.java`）：
+
+```java
+// test/test43/ApplicationTest43.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test43;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 05 夹 03 篇·企业级场景基础 demo
+ * 场景一 语义缓存命中省钱 / 场景二 多模型路由 / 场景三 三件套 Order 段位组合
+ */
+@SpringBootApplication
+public class ApplicationTest43 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest43.class);
+        application.setAdditionalProfiles("test43");   // 挂上 application-test43.yaml
+        application.run(args);
+    }
+}
+```
+
+**③ application-test43.yaml**（`src/main/resources/application-test43.yaml`，全文照抄；exclude 清单 = 把与本 demo 无关的自动配置关掉——`OpenAiChatAutoConfiguration` **保留**，demo 本身用 ChatClient）：
+
+```yaml
+# application-test43.yaml — 端点三要素 + 应用名；profile 名与本文件名逐字自洽
+server:
+  port: 8081
+spring:
+  application:
+    name: test43
+  ai:
+    openai:
+      api-key: ${DEEPSEEK_API_KEY}        # 环境变量，不落明文（取不到值 Spring 启动即 fail-fast）
+      base-url: https://api.deepseek.com  # DeepSeek 兼容端点：OpenAI 兼容协议，chat 相对段由 SDK 硬编码
+      chat:
+        model: deepseek-chat              # 默认模型——场景二"简单"路由的落点；复杂题被 per-request options 改写
+  autoconfigure:
+    exclude:                              # 关掉与本 demo 无关的自动配置；OpenAiChatAutoConfiguration 保留（demo 本身用 ChatClient）
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+```
+
+语义缓存 Advisor 全文（`src/main/java/test/test43/advisor/SemanticCacheAdvisor.java`）：
+
+```java
+// test/test43/advisor/SemanticCacheAdvisor.java —— 语义缓存 Advisor（场景一/场景三共用）
+package test.test43.advisor;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+
+/**
+ * 语义缓存 Advisor——本篇 §5.1 的最小可跑形态（精确键版）。
+ * 命中：短路返回缓存答案，chain.nextCall 不调——模型与内层 Advisor 全部跳过（§3.1 短路机制）；
+ * 未命中：放行走完整链，回程把新答案回填缓存，下一次同题就命中。
+ * 演示版缓存 = ConcurrentHashMap 按"问题全文"精确匹配；
+ * 生产形态按 §5.1 换 VectorStore 相似度检索（同义问法也能命中）。
+ */
+public class SemanticCacheAdvisor implements CallAdvisor {
+
+    // 缓存仓：问题全文 → 答案全文。ConcurrentHashMap：多个请求并发读写同一张表不会损坏
+    private final Map<String, String> cache = new ConcurrentHashMap<>();
+
+    public SemanticCacheAdvisor() {
+        // 预热一条固定问答：让"命中输出"有逐字可核对的确定性原文（生产无此步，靠真实请求回填）
+        cache.put("用一句话解释责任链模式",
+                "（缓存答案）处理者串成一条链，请求沿链逐环传递，每环决定处理或传给下一环。");
+    }
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        // 键 = 问题全文：getContents() 取 Prompt 全文文本，Demo 2 的 CacheStubAdvisor 同款访问器
+        String question = request.prompt().getContents();
+        String hit = cache.get(question);
+        if (hit != null) {
+            // 命中：短路——不调 chain.nextCall，模型零调用（账单里不会有这一次）
+            System.out.println("[Cache|order=50] 命中，短路返回缓存答案（模型零调用）");
+            ChatResponse stub = ChatResponse.builder()
+                    .generations(List.of(new Generation(new AssistantMessage(hit))))
+                    .build();
+            return ChatClientResponse.builder()
+                    .chatResponse(stub)
+                    .context(request.context())   // 请求 context 原样带给调用方（两份 context 的讲究见 §4.2）
+                    .build();
+        }
+        // 未命中：放行——真答案从下一环回来后回填缓存
+        System.out.println("[Cache|order=50] 未命中，放行并准备回填");
+        ChatClientResponse response = chain.nextCall(request);
+        cache.put(question, response.chatResponse().getResult().getOutput().getText());
+        return response;
+    }
+
+    @Override
+    public String getName() {
+        return "SemanticCache";
+    }
+
+    // order=50：缓存段位（§5.4 数值段表 50-100）——比审计(600)靠外，命中时整个剪掉内层
+    @Override
+    public int getOrder() {
+        return 50;
+    }
+}
+```
+
+场景一 controller 全文（`src/main/java/test/test43/controller/CacheChatController.java`）：
+
+```java
+// test/test43/controller/CacheChatController.java —— 场景一：语义缓存命中省钱
+package test.test43.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import test.test43.advisor.SemanticCacheAdvisor;
+
+/**
+ * 场景一：语义缓存命中省钱——同题只花一次模型的钱。
+ * 链上只挂语义缓存一个 Advisor：命中短路零模型调用，未命中放行调模型并回填。
+ */
+@RestController
+@RequestMapping("/test43/cache")
+public class CacheChatController {
+
+    private final ChatClient client;
+
+    public CacheChatController(ChatModel chatModel) {
+        // ChatModel 由 starter 按 yaml 自动装配（DeepSeek 兼容端点）；Advisor 从 defaultAdvisors 挂上链
+        this.client = ChatClient.builder(chatModel)
+                .defaultAdvisors(new SemanticCacheAdvisor())
+                .build();
+    }
+
+    // .call() 是阻塞调用：包 fromCallable 挪到弹性池执行——EventLoop 上不许阻塞
+    // （铁律出处见 [教程 03-WebFlux与响应式编程/00-WebFlux从零入门 §7]；Advisor 内阻塞的陷阱见本篇 §7.2）
+    @GetMapping("/chat")
+    public Mono<String> chat(@RequestParam String q) {
+        return Mono.fromCallable(() ->
+                        client.prompt().user(q).call().content())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+✅ **跑一下**：先起 `ApplicationTest43`（前提：终端里 `export DEEPSEEK_API_KEY=...`；控制台见 `Started ApplicationTest43` 即成功），按顺序打三条 curl：
+
+```bash
+# ① 预热题：必命中（缓存里启动时就预置了这条问答）
+curl -sS -G http://localhost:8081/test43/cache/chat --data-urlencode 'q=用一句话解释责任链模式'
+# ② 新问题：未命中，真实调一次模型
+curl -sS -G http://localhost:8081/test43/cache/chat --data-urlencode 'q=用一句话解释语义缓存'
+# ③ 同题再问：命中，答案与 ② 逐字相同
+curl -sS -G http://localhost:8081/test43/cache/chat --data-urlencode 'q=用一句话解释语义缓存'
+```
+
+预期输出（混合验证口径——①③命中输出固定原文，②未命中真实调模型）。
+
+① 返回（**固定原文**，逐字可核对）：
+
+```text
+（缓存答案）处理者串成一条链，请求沿链逐环传递，每环决定处理或传给下一环。
+```
+
+② 返回（模型自然语言内容每次生成不同，以实际返回为准；本次实跑取证示例）：
+
+```text
+语义缓存是一种通过存储并复用大语言模型对相似或相同请求的历史响应，从而降低计算成本、减少延迟的优化技术。
+```
+
+③ 返回：与 ② **逐字相同**——这就是"命中"的铁证（同一句话，模型零调用）。
+
+同时应用控制台三行（逐字，与三次 curl 一一对应）：
+
+```text
+[Cache|order=50] 命中，短路返回缓存答案（模型零调用）
+[Cache|order=50] 未命中，放行并准备回填
+[Cache|order=50] 命中，短路返回缓存答案（模型零调用）
+```
+
+第一行与第三行同文不同源——①吃的是启动预置、③吃的是②的回填；两条命中路径的共同点：`chain.nextCall` 都没调，模型账单里查不到这次调用。**省的钱就长这样**。
+
+**场景二：多模型路由——判定可以确定，换模型落在 ChatClient 层**
+
+- **业务现场**：平台同时接常规对话模型（deepseek-chat，便宜快）与深度思考模型（deepseek-reasoner，慢但会分步推理）；简单题走便宜的，难题才配深度推理。
+- **痛点**：把判据抄进每个业务方法就没法统一治理；而在 Advisor 里直接换模型——§5.3 已声明"机制留白"，链末端用哪个模型在请求发出时就定了。
+- **落点**：§5.3 的生产正解——**判据（selectModel 逻辑照搬）留在组件里、换模型的动作落在 ChatClient 层**：`options()` 传 Builder 改 model（javap 实证签名 `<B extends ChatOptions.Builder<?>>`，传 Builder 本身不 `.build()`；model 是每请求生效的 body 字段），同一个 client 服务两种模型，不必建两个 Bean。
+- **设计要点**：路由决策打印成控制台**确定性行**；两条路由各真实调一次，答案形态肉眼可辨——简单题一句话收工，复杂题分步展开。
+
+场景二 controller 全文（`src/main/java/test/test43/controller/RouteChatController.java`；pom/启动类/yaml 复用场景一骨架，零改动）：
+
+```java
+// test/test43/controller/RouteChatController.java —— 场景二：多模型路由
+package test.test43.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/**
+ * 场景二：多模型路由——§5.3 生产正解的落地形态。
+ * 判据在组件里（selectModel，照搬 §5.3 的逻辑），换模型的落点在 ChatClient 层：
+ * options() 收 Builder（javap 实证签名 <B extends ChatOptions.Builder<?>>），
+ * model 是每请求生效的 body 字段——同一个 client 服务两种模型，不必建两个 Bean。
+ */
+@RestController
+@RequestMapping("/test43/route")
+public class RouteChatController {
+
+    private final ChatClient client;
+
+    public RouteChatController(ChatModel chatModel) {
+        // 默认模型 deepseek-chat（yaml）；复杂题在每次请求里按需改写 model
+        this.client = ChatClient.builder(chatModel).build();
+    }
+
+    @GetMapping("/chat")
+    public Mono<String> chat(@RequestParam String q) {
+        return Mono.fromCallable(() -> {
+            // 阻塞调用链整体挪进弹性池（WebFlux 铁律：EventLoop 上不许阻塞）
+            String model = selectModel(q);   // 先判定并打印路由决策（控制台确定性行）
+            return client.prompt()
+                    .user(q)
+                    .options(OpenAiChatOptions.builder().model(model))   // per-request options：传 Builder 本身，不 .build()
+                    .call()
+                    .content();
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    // 路由判据（§5.3 selectModel 的演示版）：长问题或带推理信号词 → 深度思考模型，否则常规对话模型
+    private String selectModel(String q) {
+        boolean complex = q.length() > 200
+                || q.contains("推理") || q.contains("证明") || q.contains("为什么");
+        String model = complex ? "deepseek-reasoner" : "deepseek-chat";
+        System.out.println("[Route] 判定:" + (complex ? "复杂" : "简单") + " → 路由到 " + model);
+        return model;
+    }
+}
+```
+
+✅ **跑一下**（同一个工程不用重启）：
+
+```bash
+# ① 简单题：无推理信号词 → deepseek-chat
+curl -sS -G http://localhost:8081/test43/route/chat --data-urlencode 'q=1 加 1 等于几？一句话回答'
+# ② 复难题：带"推理"信号词 → deepseek-reasoner
+curl -sS --max-time 120 -G http://localhost:8081/test43/route/chat --data-urlencode 'q=9.11 和 9.9 谁大？请逐步推理'
+```
+
+预期输出——应用控制台两行路由决策（**确定性**，逐字）：
+
+```text
+[Route] 判定:简单 → 路由到 deepseek-chat
+[Route] 判定:复杂 → 路由到 deepseek-reasoner
+```
+
+两次返回（模型自然语言内容每次生成不同，以实际返回为准；本次实跑取证示例）。
+
+① deepseek-chat——一句话收工：
+
+```text
+1 加 1 等于 2。
+```
+
+② deepseek-reasoner——分步展开、先比十分位再下结论（深度思考模型的形态特征，与 ① 的短平快肉眼可辨；下面为实跑输出节选，完整输出还带差值说明与结论重复段）：
+
+```text
+按普通数值比较：
+
+1. 两个数的整数部分都是 9。
+2. 比较十分位：
+   - 9.11 的十分位是 1
+   - 9.9 = 9.90，十分位是 9
+3. 因为 9 > 1，所以 9.90 > 9.11。
+
+因此：9.9 比 9.11 大。
+```
+
+决策行在控制台逐字可核对，答案归模型——**判定的确定性**与**生成的随机性**分属两件事，路由治理只管前者。把 ② 的问句换成不带信号词的"9.11 和 9.9 谁大？"再跑一遍：判定行变成"简单"，答案由 deepseek-chat 给（这道经典陷阱题它经常答错）——路由器不负责答案对错，只负责把题分给对的人。
+
+**场景三：三件套 Order 段位组合——短路剪掉的是谁，一眼看清**
+
+- **业务现场**：C 端助手高峰期三件事同时要：省钱（缓存）、护额度（限流）、留痕（审计）。
+- **痛点**：三个 Advisor 挂一条链，谁先谁后？命中缓存之后审计还跑不跑？拍脑袋排 order 就是事故源。
+- **落点**：§5.4 数值段表落位——**限流(10，安全段)最外、缓存(50，缓存段)居中、审计(600，后置段)最内**；两个短路口（超限/命中）各自剪掉谁，控制台逐行可见。
+- **设计要点**：全链路控制台打点 + 命中输出固定原文，三连 curl 的控制台序列逐字可核对；"内容审计被剪是否合理"的裁决写在 Advisor 注释与下面第三条读法里。
+
+场景三两个新 Advisor 全文。审计（`src/main/java/test/test43/advisor/AuditTrailAdvisor.java`）：
+
+```java
+// test/test43/advisor/AuditTrailAdvisor.java —— 审计打点 Advisor（场景三）
+package test.test43.advisor;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+
+/**
+ * 审计打点 Advisor：去程登记请求、回程落审计留痕——Demo 1 的 AuditAdvisor 生产形态。
+ * order=600 = §5.4 数值段表的"500+ 后置处理"段位（与 §6.1 的 StreamingAuditAdvisor 同段位）：
+ * 它是最内层——回程第一个拿到"最终内容"，审计看到的就是用户真正收到的文本。
+ * 代价：它排在缓存(50)的内层——缓存命中短路时它整个被剪掉，一条审计都不会留。
+ * 对这个现象要分两种"审计"来裁决（本节下方第三条读法展开）：内容审计被剪是合理的——命中的
+ * 缓存答案在首次生成时已审过，没有新模型输出就没有新内容可审；而"每个请求都必须留合规痕"的
+ * 请求审计，要按 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §3.4] 误区二另立一个外层
+ * Advisor（order ≤ 50 段位），不是把本类挪外。
+ */
+public class AuditTrailAdvisor implements CallAdvisor {
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        // 去程：轮到自己，登记"谁在何时问了什么"（真实场景这里落审计表/发审计事件）
+        System.out.println("[Audit|order=600] 去程：请求登记审计");
+        ChatClientResponse response = chain.nextCall(request);
+        // 回程：下一环的返回值回到手里——答案落留痕（真实场景连同 trace_id/租户一起入库）
+        System.out.println("[Audit|order=600] 回程：答案落审计留痕");
+        return response;
+    }
+
+    @Override
+    public String getName() {
+        return "AuditTrail";
+    }
+
+    // order=600：最内层的后置处理段位（§5.4 数值段表 500+）——与缓存(50)、限流(10)构成场景三的外内层组合
+    @Override
+    public int getOrder() {
+        return 600;
+    }
+}
+```
+
+限流（`src/main/java/test/test43/advisor/FixedWindowRateLimitAdvisor.java`）：
+
+```java
+// test/test43/advisor/FixedWindowRateLimitAdvisor.java —— 固定窗口限流 Advisor（场景三）
+package test.test43.advisor;
+
+import java.time.Duration;
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+
+/**
+ * 固定窗口限流 Advisor——§5.2 限流形态的最小演示版。
+ * 60 秒窗口最多放行 2 个请求；超限直接回固定文案短路，检索与模型的成本都省掉。
+ * 演示版计数器 = 单机字段（顺序 curl 下行为确定，重启工程即重置）；生产按 §5.2 换
+ * Redis+令牌桶，tryAcquire(userId, permits, window) 的语义与本类一致。
+ */
+public class FixedWindowRateLimitAdvisor implements CallAdvisor {
+
+    private static final int LIMIT = 2;                 // 每窗口放行额度
+    private static final long WINDOW_MS = Duration.ofSeconds(60).toMillis();
+
+    private long windowStart = System.currentTimeMillis();
+    private int allowed = 0;                            // 本窗口已放行数
+
+    @Override
+    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+        long now = System.currentTimeMillis();
+        if (now - windowStart > WINDOW_MS) {
+            // 窗口滚动：超过 60 秒就开新窗口、额度重置（重启工程同样重置计数）
+            windowStart = now;
+            allowed = 0;
+        }
+        if (allowed >= LIMIT) {
+            // 超限：短路——不调 chain.nextCall，模型零调用，返回固定文案兜住用户体验
+            System.out.println("[RateLimit|order=10] 超限，短路返回固定文案（模型零调用）");
+            return ChatClientResponse.builder()
+                    .chatResponse(fixedResponse("请求过于频繁，请稍后再试"))
+                    .context(request.context())
+                    .build();
+        }
+        // 未超限：记一笔额度、放行
+        allowed++;
+        System.out.println("[RateLimit|order=10] 放行（本窗口已放 " + allowed + "/" + LIMIT + "）");
+        return chain.nextCall(request);
+    }
+
+    // 限流错误响应的最小构造：单 Generation 包提示文本（与 §5.2 的 buildErrorResponse 同型）
+    private ChatResponse fixedResponse(String message) {
+        return ChatResponse.builder()
+                .generations(List.of(new Generation(new AssistantMessage(message))))
+                .build();
+    }
+
+    @Override
+    public String getName() {
+        return "FixedWindowRateLimit";
+    }
+
+    // order=10：安全段位（§5.4 数值段表 1-50）——全链最外层，最先决策"这个请求配不配花模型的钱"
+    @Override
+    public int getOrder() {
+        return 10;
+    }
+}
+```
+
+场景三 controller 全文（`src/main/java/test/test43/controller/TrioChainController.java`）：
+
+```java
+// test/test43/controller/TrioChainController.java —— 场景三：三件套 Order 段位组合
+package test.test43.controller;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import test.test43.advisor.AuditTrailAdvisor;
+import test.test43.advisor.FixedWindowRateLimitAdvisor;
+import test.test43.advisor.SemanticCacheAdvisor;
+
+/**
+ * 场景三：限流(10) → 缓存(50) → 审计(600) 三件套的外内层执行序。
+ * order 越小越靠外层先执行：限流最外（先算"配不配花钱"），缓存其次（能省则省），审计最内（贴着模型看最终内容）。
+ */
+@RestController
+@RequestMapping("/test43/trio")
+public class TrioChainController {
+
+    private final ChatClient client;
+
+    public TrioChainController(ChatModel chatModel) {
+        this.client = ChatClient.builder(chatModel)
+                .defaultAdvisors(
+                        new FixedWindowRateLimitAdvisor(),   // order=10 最外层：安全/限流段位
+                        new SemanticCacheAdvisor(),          // order=50 中间层：缓存段位（可能短路）
+                        new AuditTrailAdvisor())             // order=600 最内层：贴模型的后置段位
+                .build();
+    }
+
+    @GetMapping("/chat")
+    public Mono<String> chat(@RequestParam String q) {
+        return Mono.fromCallable(() ->
+                        client.prompt().user(q).call().content())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+✅ **跑一下**（重启一次工程，重置限流计数与缓存——固定窗口 60 秒 2 个额度）：
+
+```bash
+# ① 预热题：限流放行 → 缓存命中短路
+curl -sS -G http://localhost:8081/test43/trio/chat --data-urlencode 'q=用一句话解释责任链模式'
+# ② 新问题：限流放行 → 缓存未命中 → 全链走通（真实调一次模型）
+curl -sS -G http://localhost:8081/test43/trio/chat --data-urlencode 'q=用一句话解释洋葱模型'
+# ③ 再问任何题：窗口额度(2)用完 → 限流超限短路
+curl -sS -G http://localhost:8081/test43/trio/chat --data-urlencode 'q=随便再问一句'
+```
+
+预期输出——三次返回：
+
+① （**固定原文**，命中预置答案）：
+
+```text
+（缓存答案）处理者串成一条链，请求沿链逐环传递，每环决定处理或传给下一环。
+```
+
+② （模型自然语言内容每次生成不同，以实际返回为准；本次实跑取证示例）：
+
+```text
+洋葱模型是指系统的核心被一层层可替换的外围包裹，每层只与相邻层交互，改动外层不影响内层。
+```
+
+③ （**固定原文**——限流文案不走模型）：
+
+```text
+请求过于频繁，请稍后再试
+```
+
+应用控制台逐字序列（七行，前三行对应 ①，中间四行对应 ②，最后一行对应 ③）：
+
+```text
+[RateLimit|order=10] 放行（本窗口已放 1/2）
+[Cache|order=50] 命中，短路返回缓存答案（模型零调用）
+[RateLimit|order=10] 放行（本窗口已放 2/2）
+[Cache|order=50] 未命中，放行并准备回填
+[Audit|order=600] 去程：请求登记审计
+[Audit|order=600] 回程：答案落审计留痕
+[RateLimit|order=10] 超限，短路返回固定文案（模型零调用）
+```
+
+从这七行读出三件事：
+
+1. **回程的静默**：② 的四行里 Audit 回程紧跟 Audit 去程——Cache 与 RateLimit 的回程不打点所以"看不见"，真实顺序仍是 `10去 → 50去 → 600去 → 模型 → 600回 → 50回（回填）→ 10回`，§5.4 的洋葱序没有变，打点密度 ≠ 执行密度。
+2. **命中剪掉了谁**：① 里没有 Audit 行——缓存(50)短路时，排在它**内层**的审计(600)一拍不跑（§3.1 短路机制 + Demo 2 同款现象）。这不是 bug：命中的答案在首次生成时已审过，没有新模型输出就没有新内容可审——**内容审计被缓存短路剪掉，恰好是它段位语义的一部分**。
+3. **合规审计另立门户**：若监管要求"每个请求必须留痕"（含命中请求），按 [教程 05-SpringAI核心机制/02-Advisor链与拦截器 §3.4] 误区二另写一个 order ≤ 50 的请求审计 Advisor 挂最外层——短路发生在它内层，它先于一切执行。别把内容审计(600)挪外去兼职合规：它"贴着模型看最终内容"的站位就废了。
+
+❓ **一问自查**：① 场景一的 ③ 为什么能与 ② 逐字相同而不再花一次模型的钱？（② 未命中时回程把答案回填进缓存 Map，③ 同题命中取的就是回填值——§5.1 的"未命中回填"路径。）② 场景二为什么不在 Advisor 里改 model？（§5.3 机制留白——链末端用哪个模型在请求发出时已定；生产正解 = 判据留在组件、换模型落在 ChatClient 层 per-request options。）③ 场景三的 ① 里 Audit 一行都没打，什么诉求下"审计必跑"才成立？（内容审计被缓存短路剪掉是合理的；请求级合规审计要放 order ≤ 50 的最外段位——短路发生在它内层，它先于一切执行——02 篇 §3.4 误区二。）
+
+## 10. 总结
 
 Advisor 是 Spring AI 最强大的扩展机制，掌握它等于掌握了 Agent 的横切关注点：
 

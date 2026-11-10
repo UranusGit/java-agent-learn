@@ -2299,7 +2299,461 @@ spring:
 6. **把 ETL 分块参数当一次性配置**——分块质量决定召回上限，应随评估集回归持续校准。
 
 
-## 13. 总结
+## 13. 企业级应用场景
+
+> **本节做什么**：前文六个 demo 回答了"模块化 RAG 怎么装配"（跑通最小流水线 → 看变换链现象 → 加装租户隔离 → 触发空上下文兜底 → 点亮六模块全量 → 跑通 ETL 入库）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§13.1 是看图题（每个行业的现场长什么样），§13.2 是照抄题（三个场景各配一个自包含小工程）。与本篇「适用场景与不适用场景」一节分工：那边是选型判断题，这边是行业现场题。
+
+### 13.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| 企业知识库问答（制度/IT 知识库） | 员工问"年假几天、VPN 怎么配"，机器人答完还给出处 | 手写 `similaritySearch` + 拼接的胶水代码无法演进：改写、合并、兜底逻辑散落各业务线（§1.1 的困境） | `RetrievalAugmentationAdvisor` 一行挂链，六模块各自可替换（§9.1 最小装配起步，随需求逐个点亮） |
+| 智能客服·话术与政策知识助手 | 客服机器人答"退款政策、发货时效" | 查不到时模型自由发挥编政策——对外承诺了不存在的条款就是客诉与合规事故 | `ContextualQueryAugmenter` 默认档兜底：查不到就礼貌拒答（§8.2），场景三 demo 现场看它 |
+| 法务/合同平台·条款检索 | 律师问"违约金上限、保密期限" | 审阅意见必须能溯源到具体条款文件，给不出出处的答案在法务场景等于不可用 | `DOCUMENT_CONTEXT` 回传 + 引用版 `documentFormatter`（§8.3/§9.3，Demo 5 的 `citedDocumentCount` 就是这条链） |
+| 跨国团队·中英混合知识库 | 文档是英文手册，员工用中文提问 | 向量相似度对跨语言召回并不可靠，混着查命中率忽高忽低 | `TranslationQueryTransformer` 检索前统一到知识库主导语言（§3.4，目标语言做成配置） |
+| 多租户 SaaS·知识隔离 | 几百家企业租户共用一套问答平台 | A 租户的问题命中 B 租户的文档 = 数据越权事故，code review 兜不住 | `FILTER_EXPRESSION` 请求级通道 + 入库侧 `tenant` 元数据（§5.3/§10.5），Demo 3 的"换头命中集整体切换" |
+| 研发效能·内部技术文档检索 | 工程师查"流式端点怎么配、超时在哪设" | 单一查询对宽泛问题召回不全，关键配置页漏检，答案就差半截 | `MultiQueryExpander` 一变四并联检索 + `ConcatenationDocumentJoiner` 去重合并（§4.1/§6.1），场景二 demo 现场看它 |
+| 医疗/合规·指南检索 | 医生查用药指南、审查员查披露规则 | 高风险问答既要引用来源，又不能把几十页指南全塞进 Prompt | `TopNDocumentPostProcessor` 预算截断（§7.2）+ 引用模板（§8.3）——先踩刹车、再讲出处 |
+| 电商·商品知识与售后政策 | 买家问"七天无理由、运费谁出" | 大促前 FAQ/政策文档频繁更新，库里的旧答案就是错误答案 | ETL 幂等入库：按 `tenant + source` 先删后写、全量重建（§10.5 的 `KnowledgeBaseIngestionService`） |
+| 制造/工业·设备手册检索 | 维修工查"故障代码 E12 怎么处理" | 上百页 PDF 手册，分块质量直接决定召回上限 | ETL 分块（§10.3）——中文标点必须显式配，场景一 demo 逐字看边界 |
+| 多轮业务办理·指代追问 | 用户先问 A 产品，再追问"那它支持退款吗" | "它"是谁不知道，拿残缺 query 检索必然偏差 | `CompressionQueryTransformer` 把历史压进独立化查询（§3.3，Demo 2 亲眼看过） |
+| 成本敏感产品·高频问答 | 每天几万次简单问答也全量开六模块 | 每问 5 次 LLM 调用（§12.1 的账单），成本与首字节延迟双双失控 | 轻量流水线（仅检索 + 增强）与全量两条 Advisor Bean 按流量特征路由（§12.1 架构决策指引） |
+
+> 共同判据一眼看穿：上表能落地的行，全部出现"**检索结果要先加工、要合并、还要对'查不到'负责**"——模块化 RAG 的价值在检索质量与兜底纪律，不在换更聪明的模型。反例是纯生成任务（写作、翻译、总结）——没有知识库可查，硬套流水线只会多付一条空上下文兜底的无效分支（见本篇「适用场景与不适用场景」）。
+
+### 13.2 重点场景 × 基础 demo：照抄就能跑
+
+三个最值得先动手的落地形态——**入库分块观测、查询改写与多查询扩展、空上下文兜底**（分别对应本篇 §10.3、§3+§4、§8.2 的企业版）。其中场景一、场景三**零模型调用、输出逐字确定**（分块边界由分词算法决定、兜底文案由模板渲染决定）；场景二真实调 2 次聊天模型——确定性看结构（条数与第 0 条），正文以实际返回为准。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test52`、启动类 `ApplicationTest52`、路由前缀 `/test52/**`、profile 名与配置文件名 `application-test52.yaml` 逐字一致；工程号本身可以换（本篇 = **test52**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。本篇三个 demo 都不走嵌入通道：**LM Studio 不用启动**；场景二走聊天通道，需要 `DEEPSEEK_API_KEY` 环境变量且可联网。
+
+demo 骨架目录树（三个场景共用这一个工程）：
+
+```text
+src/main/java/test/test52/
+├── ApplicationTest52.java               # 启动类：挂 profile test52（下面给出全文）
+└── controller/
+    ├── EtlChunkController.java          # 场景一：ETL 入库分块观测（零模型调用）
+    ├── QueryExpandController.java       # 场景二：查询改写与多查询扩展（真实调 2 次模型）
+    └── EmptyContextController.java      # 场景三：空上下文兜底观测（零模型调用）
+src/main/resources/
+└── application-test52.yaml              # profile 配置（下面给出全文）
+```
+
+**骨架三件（先建好，三个场景直接加类）**——启动类全文：
+
+```java
+// test/test52/ApplicationTest52.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test52;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 05 夹 12 篇·企业级场景基础 demo
+ * 场景一 ETL 分块观测 / 场景二 查询改写与多查询扩展 / 场景三 空上下文兜底
+ */
+@SpringBootApplication
+public class ApplicationTest52 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest52.class);
+        application.setAdditionalProfiles("test52");   // 挂上 application-test52.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test52.yaml` 全文照抄（exclude 清单 = 把与本 demo 无关的自动配置关掉，否则全家桶依赖会让上下文因缺它们的配置而起不来；**`OpenAiChatAutoConfiguration` 不排除**——场景二要用聊天模型；本篇三个 demo 全部不调嵌入模型，LM Studio 不用启动）：
+
+```yaml
+server:
+  port: 8081                              # 同一台机器同时只跑一个 demo 工程
+spring:
+  application:
+    name: test52-modular-rag-demo
+  ai:
+    openai:
+      base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（篇内 Demo 1 同款）
+      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量，禁止硬编码
+      chat:
+        model: deepseek-v4-flash          # 篇内 Demo 1 同款模型名
+  autoconfigure:
+    exclude:
+      # ---- 数据与存储：三个场景都不连数据库/Redis ----
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      # ---- 安全：demo 端点不做鉴权（生产必须补，租户身份见篇内 §5.3 安全要点）----
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      # ---- OpenAI 非 chat 能力：本篇三个 demo 全部不调嵌入模型（LM Studio 无需启动），只保留 chat 自动装配 ----
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # ---- MCP：本 demo 不接 MCP 工具 ----
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpToolCallbackAutoConfiguration
+      - org.springframework.ai.mcp.server.common.autoconfigure.McpServerAutoConfiguration
+```
+
+**场景一：企业知识库入库分块观测——块边界落在句末还是句中，决定检索质量的上限**
+
+- **业务现场**：制造/服务型企业把员工手册、售后政策入库做知识问答；上百页 PDF 提取出的纯文本是一整段连续文字（句界只靠标点、没有换行），要切块才能入库。
+- **痛点**：§10.3 的第一个生产结论——默认标点集只有英文 `.` `?` `!` 与换行，中文块几乎从不在句末截断；边界落在句中，一个制度条款被拦腰斩成两半，检索语义被切碎，这就是"看起来用了 splitter、效果却不如预期"的根因。
+- **落点**：`TokenTextSplitter` 显式配 `withPunctuationMarks(List.of('。', '！', '？', '；', '\n'))`（§10.3）。分块边界由 jtokkit 分词算法决定，与模型和网络无关——所以**控制台输出逐字确定**。
+- **设计要点**：同一段固定制度文本用两种配置各切一遍，两份配置只差"是否显式配中文标点"一行——对比的不是块数，是**块尾字符**：句末还是句中，一眼看清边界质量差在哪。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test52/controller/EtlChunkController.java —— 场景一：ETL 入库分块观测（零模型调用）
+package test.test52.controller;
+
+import java.util.List;
+
+import org.springframework.ai.document.Document;
+import org.springframework.ai.transformer.splitter.TokenTextSplitter;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 场景一：企业知识库入库前的分块观测（对照本篇 §10.3 TokenTextSplitter / Demo 6 的 T 段）
+ * 同一段固定中文制度文本，分别用"中文标点配置"与"默认英文标点"各切一遍——
+ * 分块边界由 jtokkit 分词算法决定，与模型/网络无关，控制台输出逐字确定。
+ */
+@RestController
+@RequestMapping("/test52/etl")
+public class EtlChunkController {
+
+    // 固定的入库文本：连续整段（模拟 PDF/Word 提取出的纯文本，无换行分隔，句界只靠中文标点）
+    // 真实管道里这一段来自 TextReader/PdfDocumentReader 的 E 段产出（篇内 Demo 6/§10.5）
+    private static final String POLICY_TEXT = "Globex 员工差旅与报销制度（2024 年修订版）。"
+            + "第一章 交通费用。员工因公出差，单程飞行时间四小时以上的航班可以申请公务舱，其余情形一律乘坐经济舱，机票由差旅平台统一预订、费用实报实销。"
+            + "高铁出行原则上乘坐二等座，行程超过六小时的夜间车次可以申请一等座。"
+            + "市内交通优先选择地铁与公交，出租车与网约车需要在报销单上注明起止地点与事由，单次超过一百元的须附行程单。"
+            + "自驾出差的油费与过路费按每公里零点八元的标准报销，停车费实报实销。"
+            + "第二章 住宿标准。一线城市每晚住宿上限四百元，二线城市每晚三百元，县域及以下地区每晚二百五十元。"
+            + "同城市同一次出差原则上入住同一酒店，连住三晚以上的可以申请协议价酒店，超出标准的部分由个人承担，确因会议酒店无法更换的，凭会议通知报销实际金额。"
+            + "第三章 餐费与补贴。出差期间餐费凭发票报销，每天上限一百五十元；招待客户的餐费单独列支，须注明客户单位与人数，标准为每人每次二百元。"
+            + "跨城市当天的早晚餐按八十元包干，午餐据实报销。"
+            + "第四章 报销流程与时限。差旅结束后十个工作日内，在报销系统提交票据原件照片，逾期未提交的视为自动放弃；"
+            + "单笔金额超过五千元的报销需要部门总监与财务负责人双重审批，审批通过后五个工作日内原路退回。"
+            + "虚报冒领差旅费用的，一经查实全额追回并按公司奖惩条例处理！"
+            + "第五章 保密与合规。差旅中接触的客户资料与报价信息属于公司商业秘密，不得向无关人员披露；离职后十二个月内不得利用差旅期间获取的商业信息从事竞争活动。"
+            + "第六章 会议与培训出差。公司统一组织的年度会议与集中培训，由行政部统一订票订房，参会人员无需单独提交报销申请；"
+            + "自行参加外部行业会议的，须经部门总监事先批准，注册费与差旅费按本制度第二章、第三章标准执行，未经批准自行报名的费用不予报销。"
+            + "第七章 特殊情形处理。出差期间因自然灾害、公共卫生事件等不可抗力滞留的，产生的额外住宿与交通费用凭现场凭证全额报销；"
+            + "航班取消或延误四小时以上的，航司赔付的补偿金归个人所有，公司不重复补偿；同事二人及以上同行出差的，住宿原则上分开入住，确需合住的按双人标准分别计算上限。"
+            + "第八章 附则。本制度自发布之日起施行，此前规定与本制度不一致的，以本制度为准；制度的解释权归人力资源部与财务部，条款修订须经营理委员会审议通过后公告全员。"
+            + "各部门可在不低于本制度标准的前提下制定实施细则，报人力资源部备案。"
+            + "第九章 票据要求。报销票据必须是增值税普通发票或电子发票，抬头为公司全称、税号无误；丢失出租车票的，凭行程记录与情况说明按票面金额百分之八十报销；"
+            + "电子发票报销前须在税务平台完成查验，重复报销同一张发票按虚报处理！"
+            + "第十章 差旅安全。员工出差期间应遵守当地法律法规与公司安全守则，前往境外或高风险地区出差须提前十个工作日向安全与合规部报备，"
+            + "紧急情况下第一时间联系差旅应急热线，公司为全员购买差旅意外保险，理赔事宜由人力资源部协助办理。"
+            + "第十一章 长期出差。连续驻外超过三十天的项目性出差不适用本制度，按驻外补贴方案执行；"
+            + "驻外期间每两周可报销一次返程探亲交通费，标准与常规出差一致，探亲假期的住宿费用公司不再承担。"
+            + "第十二章 生效与修订。本制度经公司经营管理委员会审议通过，自 2024 年 6 月 1 日起施行；"
+            + "各分支机构在不低于本制度标准的前提下可制定实施细则，报人力资源部备案后在本机构内公示执行。";
+
+    @PostMapping("/chunk")
+    public String chunk() {
+        // 两种配置只差一处：是否显式配中文标点（§10.3 的"第一个生产结论"）
+        List<Document> chinese = splitAndPrint(chinesePunctuationSplitter(), "中文标点配置");
+        List<Document> def = splitAndPrint(defaultPunctuationSplitter(), "默认英文标点");
+        return "原文 " + POLICY_TEXT.length() + " 字符 → 中文标点 " + chinese.size() + " 块 / 默认英文标点 " + def.size()
+                + " 块（明细看控制台）";
+    }
+
+    // 中文语料的生产配置：篇内 §10.3 同款——中文标点必须显式配，块边界才落在句末
+    private TokenTextSplitter chinesePunctuationSplitter() {
+        return TokenTextSplitter.builder()
+                .withChunkSize(800)             // 每块目标 Token 数（§10.3：常用平衡起点）
+                .withMinChunkSizeChars(350)     // 按标点截断的前缀门槛，不是最小块长
+                .withMinChunkLengthToEmbed(5)   // 低于该字符数的块直接丢弃
+                .withMaxNumChunks(10000)        // 主循环迭代上限
+                .withKeepSeparator(true)        // 保留换行原貌
+                .withPunctuationMarks(List.of('。', '！', '？', '；', '\n'))   // 中文标点显式配置
+                .build();
+    }
+
+    // 只去掉 withPunctuationMarks 一行：默认标点集只有英文 . ? ! 与换行（§10.3 的反例配置）
+    private TokenTextSplitter defaultPunctuationSplitter() {
+        return TokenTextSplitter.builder()
+                .withChunkSize(800)
+                .withMinChunkSizeChars(350)
+                .withMinChunkLengthToEmbed(5)
+                .withMaxNumChunks(10000)
+                .withKeepSeparator(true)
+                .build();
+    }
+
+    // 切一遍并打印每块的字符数与结尾——结尾字符是"块边界落在句末还是句中"的直接证据
+    private List<Document> splitAndPrint(TokenTextSplitter splitter, String label) {
+        List<Document> chunks = splitter.apply(List.of(new Document(POLICY_TEXT)));
+        System.out.println("[场景一] " + label + "：原文 " + POLICY_TEXT.length() + " 字符 → " + chunks.size() + " 块");
+        for (int i = 0; i < chunks.size(); i++) {
+            String text = chunks.get(i).getText();
+            // 取块尾 8 字符做边界证据；换行打成 \n 免得打印串行
+            String tail = text.substring(Math.max(0, text.length() - 8)).replace("\n", "\\n");
+            System.out.println("[场景一]   块 " + (i + 1) + "：" + text.length() + " 字符，结尾「…" + tail + "」");
+        }
+        return chunks;
+    }
+}
+```
+
+✅ **跑一下**（先起 `ApplicationTest52`，控制台见 `Netty started on port 8081` 即成功）：
+
+```bash
+curl -s -X POST http://localhost:8081/test52/etl/chunk
+```
+
+预期响应：
+
+```text
+原文 1381 字符 → 中文标点 2 块 / 默认英文标点 2 块（明细看控制台）
+```
+
+控制台预期输出（逐字对照；穿插其间的框架 INFO 日志行略）：
+
+```text
+[场景一] 中文标点配置：原文 1381 字符 → 2 块
+[场景一]   块 1：678 字符，结尾「…独提交报销申请；」
+[场景一]   块 2：703 字符，结尾「…机构内公示执行。」
+[场景一] 默认英文标点：原文 1381 字符 → 2 块
+[场景一]   块 1：697 字符，结尾「…，须经部门总监事」
+[场景一]   块 2：684 字符，结尾「…机构内公示执行。」
+```
+
+数字怎么读：**块数一样（都是 2 块），差别全在边界**——中文标点配置的块 1 结尾是"；"，边界落在句界；默认英文标点找不到任何它认识的标点（全文只有中文标点），只能按 Token 窗口硬切，"须经部门总监事先批准"被斩成"……须经部门总监事"与"先批准……"两半。被斩断的两半各自变成向量，"批准"的语义两边都不完整——这正是 §10.3"块边界落在句中，检索语义被切碎"的运行态证据。为什么默认配置的块 1 反而更长（697 > 678）？§10.3 的算法口径：配置了标点就在最后一个标点处截断（比窗口短），找不到标点就保留整窗（切在 token 边界）。想再对照一步：把两份配置的 `withChunkSize(800)` 都降到 `200` 再跑，块数变多、边界对比更密集。
+
+**场景二：客服/研发知识助手查询改写与多查询扩展——一条口语查询变四条检索查询**
+
+- **业务现场**：客服/研发知识助手每天接大量口语化提问（"那个报销的事儿是咋整的来着？"），用户期望机器人给出政策库里的准确答案。
+- **痛点**：口语原文对向量检索不友好（§3.2），单一查询对宽泛问题召回不全——关键政策页漏检，答案就不准。
+- **落点**：检索前先改写、再扩展（§3.2 `RewriteQueryTransformer` + §4.1 `MultiQueryExpander`）——1 条口语查询变 1 条检索友好表述 + 3 个视角变体，并联检索的召回面翻倍；检索后的去重合并由 `DocumentJoiner` 承担（§6.1）。
+- **设计要点**：两个组件各内嵌一次真实 LLM 调用（聊天通道，DeepSeek 兼容端点；Demo 2 的手动观察形态在企业里的最小留存版）。**确定的是结构**——扩展列表第 0 条永远是原始查询（§4.2），其后是 `numberOfQueries(3)` 个变体；措辞每次生成不同，以实际返回为准。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test52/controller/QueryExpandController.java —— 场景二：查询改写与多查询扩展观测（真实调 2 次模型）
+package test.test52.controller;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.rag.Query;
+import org.springframework.ai.rag.preretrieval.query.expansion.MultiQueryExpander;
+import org.springframework.ai.rag.preretrieval.query.transformation.QueryTransformer;
+import org.springframework.ai.rag.preretrieval.query.transformation.RewriteQueryTransformer;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 场景二：一条口语查询被加工成 N 条检索查询（对照本篇 §3.2 RewriteQueryTransformer + §4.1 MultiQueryExpander）
+ * 改写与扩展各内嵌一次真实 LLM 调用（聊天通道，DeepSeek 兼容端点，无需嵌入模型）；
+ * 确定性看结构：扩展列表第 0 条永远是"原始查询"（§4.2），其后是视角变体——正文每次生成不同。
+ */
+@RestController
+@RequestMapping("/test52/query")
+public class QueryExpandController {
+
+    private final QueryTransformer rewriter;
+    private final MultiQueryExpander expander;
+
+    public QueryExpandController(ChatClient.Builder chatClientBuilder) {
+        // 两个组件各自内嵌一次真实 LLM 调用（构造器传入 ChatClient.Builder，与篇内 Demo 2 同款形态）
+        this.rewriter = RewriteQueryTransformer.builder()
+                .chatClientBuilder(chatClientBuilder)
+                .targetSearchSystem("vector store")
+                .build();
+        this.expander = MultiQueryExpander.builder()
+                .chatClientBuilder(chatClientBuilder)
+                .numberOfQueries(3)
+                .includeOriginal(true)
+                .build();
+    }
+
+    public record ExpandRequest(String question) {}
+
+    // rewritten = 改写结果；queries = 扩展后的检索查询列表（第 0 条 = 原始查询）
+    public record ExpandResult(String rewritten, List<String> queries) {}
+
+    @PostMapping("/expand")
+    public ExpandResult expand(@RequestBody ExpandRequest request) {
+        Query input = new Query(request.question());
+
+        // 第一步：改写（一次 LLM 调用）——口语化输入变成检索友好表述（§3.2）
+        Query rewritten = this.rewriter.transform(input);
+        System.out.println("[场景二] 改写后查询：" + rewritten.text());
+
+        // 第二步：扩展（再一次 LLM 调用）——1 变 4：改写后查询 + 3 个视角变体（§4.1）
+        List<Query> queries = this.expander.expand(rewritten);
+        System.out.println("[场景二] 扩展出 " + queries.size() + " 条检索查询：");
+        List<String> texts = new ArrayList<>();
+        for (int i = 0; i < queries.size(); i++) {
+            String label = i == 0 ? "（原始）" : "（变体）";
+            System.out.println("[场景二]   #" + i + label + " " + queries.get(i).text());
+            texts.add(queries.get(i).text());
+        }
+        // 扩展失败的降级口径（§4.2）：LLM 返回异常时 expand 直接回 List.of(原查询) 并打 warn——检索不中断
+        return new ExpandResult(rewritten.text(), texts);
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -s -X POST http://localhost:8081/test52/query/expand \
+  -H "Content-Type: application/json" \
+  -d '{"question": "那个报销的事儿是咋整的来着？"}'
+```
+
+预期响应（结构形态——下面是真实模型的一次实测返回；**每次运行的措辞会不同，以实际返回为准**，结构不变：`queries` 第 0 条 = 改写后的原始查询，其后 3 个变体）：
+
+```json
+{"rewritten":"报销流程是什么？","queries":["报销流程是什么？","报销流程具体有哪些步骤？","企业费用报销怎么走审批流程？","报销需要准备哪些材料以及办理流程是什么？"]}
+```
+
+控制台同步打印（同一次实测；措辞以实际返回为准）：
+
+```text
+[场景二] 改写后查询：报销流程是什么？
+[场景二] 扩展出 4 条检索查询：
+[场景二]   #0（原始） 报销流程是什么？
+[场景二]   #1（变体） 报销流程具体有哪些步骤？
+[场景二]   #2（变体） 企业费用报销怎么走审批流程？
+[场景二]   #3（变体） 报销需要准备哪些材料以及办理流程是什么？
+```
+
+两个现象对应两条 §4.2 源码级结论：**"报销的事儿是咋整的"变成"报销流程是什么？"** = 改写器把口语表述对齐到目标检索系统的书写风格（`targetSearchSystem("vector store")`，§3.2）；**#0 排在首位且与 #1 措辞不同** = `includeOriginal(true)` 时源码 `queries.add(0, query)`——原始查询是用户真实意图的锚点，变体从第 1 位起排（§4.2）。若某次返回只有 1 条（#0 自己）——那是扩展失败降级：LLM 返回异常时 `expand` 直接回 `List.of(原查询)` 并打 warn（§4.2），检索不中断、只是退化成单查询。这 2 次辅助调用的成本账记在 §12.1 的表里——高频简单问答按 §12.1 的指引砍掉这个环节。
+
+**场景三：合规问答的空上下文兜底——查不到就别编，兜底文案逐字确定**
+
+- **业务现场**：法务/合规/医疗类问答平台，用户问了一个知识库里没有的问题（库里只有设备手册，用户却问"公司年假有几天？"——Demo 1 的第二条 curl 的企业版）。
+- **痛点**：§8.2 两档表——检索为空时若放模型自由发挥，就是"编造制度条款"级别的合规事故；反过来，兜底文案散落在业务代码里，改一个字要发一次版。
+- **落点**：`ContextualQueryAugmenter` 的空上下文两档处理（§8.2）——默认档把兜底文案**直接渲染成模型收到的 user 消息**；`allowEmptyContext(true)` 才放原查询直通。
+- **设计要点**：直接调用 `QueryAugmenter`——Advisor 在 `before()` 阶段正是用它拼 Prompt（§9.2 七步流程第 6 步）。模型还没出场、user 消息就已确定，所以三种形态的输出**逐字确定**——兜底文案的"逐字"正是合规团队要的可审计性。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test52/controller/EmptyContextController.java —— 场景三：空上下文兜底观测（零模型调用）
+package test.test52.controller;
+
+import java.util.List;
+
+import org.springframework.ai.document.Document;
+import org.springframework.ai.rag.Query;
+import org.springframework.ai.rag.generation.augmentation.ContextualQueryAugmenter;
+import org.springframework.ai.rag.generation.augmentation.QueryAugmenter;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 场景三：检索不到时的空上下文兜底（对照本篇 §8.1 默认模板 + §8.2 两档处理 / Demo 4 的幕后）
+ * 直接调用 QueryAugmenter——Advisor 在 before() 阶段正是用它把文档拼进 Prompt；
+ * 模型还没出场、收到的 user 消息就已经确定，所以输出逐字可预期。
+ */
+@RestController
+@RequestMapping("/test52/fallback")
+public class EmptyContextController {
+
+    private static final String QUESTION = "公司年假有几天？";   // 篇内 Demo 1/Demo 4 的同一问
+
+    @PostMapping("/demo")
+    public String demo() {
+        // 默认装配：allowEmptyContext 不配 = false（§8.2 两档表的默认档——查不到就别编）
+        QueryAugmenter defaultAugmenter = ContextualQueryAugmenter.builder().build();
+        // 第二档：允许空上下文——原查询直通，不带任何增强（模型凭自身知识回答）
+        QueryAugmenter allowEmptyAugmenter = ContextualQueryAugmenter.builder().allowEmptyContext(true).build();
+
+        Query query = new Query(QUESTION);
+
+        // ① 知识库命中（模拟一份命中文档）：默认模板把上下文与问题拼成 user 消息
+        List<Document> hits = List.of(new Document(
+                "Globex 年假制度：入职满一年的员工每年享有十天带薪年假，满五年十五天，未休年假可跨年结转至次年三月。"));
+        Query augmented = defaultAugmenter.augment(query, hits);
+        System.out.println("[场景三] ① 命中时模型收到的 user 消息：\n---\n" + augmented.text() + "\n---");
+
+        // ② 知识库查无内容（空向量库检索必空）：默认档走兜底文案——主模型收到的就是这两句话
+        Query fallback = defaultAugmenter.augment(query, List.of());
+        System.out.println("[场景三] ② 空上下文·默认档 → " + fallback.text());
+
+        // ③ 空上下文 + allowEmptyContext(true)：原查询直通，不掺任何上下文
+        Query passthrough = allowEmptyAugmenter.augment(query, List.of());
+        System.out.println("[场景三] ③ 空上下文·放行档 → " + passthrough.text());
+
+        return "三种形态都打印在控制台：命中模板 / 空上下文兜底文案 / 原查询直通";
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+curl -s -X POST http://localhost:8081/test52/fallback/demo
+```
+
+预期响应：
+
+```text
+三种形态都打印在控制台：命中模板 / 空上下文兜底文案 / 原查询直通
+```
+
+控制台预期输出（逐字对照——三种形态就是 §8.1 默认模板与 §8.2 两档表的运行态）：
+
+```text
+[场景三] ① 命中时模型收到的 user 消息：
+---
+Context information is below.
+
+---------------------
+Globex 年假制度：入职满一年的员工每年享有十天带薪年假，满五年十五天，未休年假可跨年结转至次年三月。
+---------------------
+
+Given the context information and no prior knowledge, answer the query.
+
+Follow these rules:
+
+1. If the answer is not in the context, just say that you don't know.
+2. Avoid statements like "Based on the context..." or "The provided information...".
+
+Query: 公司年假有几天？
+
+Answer:
+
+---
+[场景三] ② 空上下文·默认档 → The user query is outside your knowledge base.
+Politely inform the user that you can't answer it.
+
+[场景三] ③ 空上下文·放行档 → 公司年假有几天？
+```
+
+三个形态对应三行结论：**①** 是 Demo 1 正常问答的幕后——默认模板把命中文档与原问题拼成 user 消息，"查不到就说不知道 / 禁止'根据上文'废话"两条规则原文就在消息里（§8.1）；**②** 是 Demo 4"礼貌拒答"的幕后——检索为空时模型收到的就是这两句兜底文案，问题根本没送到模型面前（§8.2 默认档）；**③** 是放行档——原查询直通、模型凭自身知识回答，制度/合规问答**不要**配这个档。生产上把兜底文案做成 `emptyContextPromptTemplate(new PromptTemplate(...))` 注入（§8.2 官网样例），文案改动不再发版。
+
+❓ **一问自查**：
+
+1. 场景一里两种配置都切出 2 块，凭什么说"中文标点必须显式配"？（看块尾不看块数：默认配置的块 1 结尾"须经部门总监事"斩在句中——§10.3 的标点回退只在**配置的标点**上生效，找不到就整 Token 窗口硬切；块数一样、语义完全两样。）
+2. 场景二扩展列表为什么敢说"第 0 条永远是原始查询"？变体数量对不上时会怎样？（`includeOriginal=true` 时源码 `queries.add(0, query)`——原始查询是用户真实意图的锚点（§4.2）；变体数量与 `numberOfQueries` 不符时整体降级为 `List.of(原查询)` 并打 warn，检索不中断。）
+3. 场景三的兜底文案为什么模型还没出场就确定了？（`augment()` 在 `before()` 阶段渲染模板——空文档列表 + `allowEmptyContext=false` 时返回 `emptyContextPromptTemplate.render()`（§8.2），这句话就是 user 消息本体；要审计兜底文案，审计模板即可，不用跑模型。）
+
+
+## 14. 总结
 
 Spring AI 2.0 的模块化 RAG 把"检索增强生成"从一坨胶水代码升级为**六接口一装配器**的函数式流水线——这是本文最值得带走的设计范本：**每个接缝都是标准函数接口，每个默认实现都可替换**。
 

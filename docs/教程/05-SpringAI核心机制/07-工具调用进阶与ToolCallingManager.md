@@ -285,7 +285,7 @@ mvn spring-boot:run                 # 看到 Started ToolCallDemoApplication 后
 <<< 回答：北京今天 12°C、晴，有 3 级西北风——气温偏低，建议穿厚外套或薄羽绒服。
 ```
 
-一行失败排查：**没看到 `[工具执行]` 日志但回答正常**——说明模型这次没决定调工具（模型自主决策是概率行为；可在问题里加「用工具查」再试；「不调工具」的边界讨论见 §12）；**回答报 401/占位符错误**——先查 `echo $DEEPSEEK_API_KEY` 是否生效。
+一行失败排查：**没看到 `[工具执行]` 日志但回答正常**——说明模型这次没决定调工具（模型自主决策是概率行为；可在问题里加「用工具查」再试；「不调工具」的边界讨论见 §13）；**回答报 401/占位符错误**——先查 `echo $DEEPSEEK_API_KEY` 是否生效。
 
 工具生效了。但 `.tools(new WeatherTools())` 这一行在框架里去了哪？下一节拆。
 
@@ -2209,7 +2209,664 @@ public class RoundGuardToolCallingManager implements ToolCallingManager {
 | 把可信数据放进增强参数（AugmentedToolCallbackProvider） | 模型可编造、可被注入诱导，身份被伪造 | 可信数据只走 `toolContext`（§6.1）；增强参数只承载模型自述类信息（§6.5） |
 
 
-## 12. 适用场景与不适用场景
+## 12. 企业级应用场景
+
+> **本节做什么**：前文回答了"工具执行管线怎么接管与改造"（四层接力、审批装饰器、动态注册、边界守卫）；本节回答"真实企业里谁在用、卡在哪、靠本篇哪个技术点接住"。§12.1 是看图题（每个行业的现场长什么样），§12.2 是照抄题（三个场景各配一个自包含小工程）。读完你应该能对任何工具管线的治理需求，脱口说出三件事：**模型能看见什么、执行身份从哪来、危险动作谁把关**。
+
+### 12.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| 金融/支付·转账与退款 | 手机银行的"AI 助手帮你转账/退款项" | 模型被诱导或误解就真金白银出账——高危动作不能模型说了算 | §9.1 审批装饰器：拦截回填「待审批」不炸对话，批准后放行；§9.3 审批状态机 |
+| 电商运营·大促活动 | 活动查询工具只在活动期可用，临时上下线 | 等一次发版重启才能上线下线——重启断会话、业务中断 | §8.1 动态注册/注销 + §8.2 两级查找：不重启、不重建客户端 |
+| 多租户 SaaS | 同一套工具服务几百个租户，数据必须按租户隔离 | 租户身份不能让模型传参——可伪造、可遗忘 | §6.1–§6.3 toolContext 身份通道（不经模型）+ §2.4 按租户裁剪工具池 |
+| 运维/AIOps 平台 | 工具调下游 CMDB/监控 API，偶发超时与故障 | 工具一抛异常就炸掉整个会话，故障排查会话变事故现场 | §4.4 错误回填（错误是输出）+ §4.5 工具内超时与降级回填 |
+| 企业内部工具中台/API 网关 | 几十上百个内部工具供 Agent 使用 | 全量下发定义吃光上下文，模型选错工具率上升 | §2.4 按租户/场景裁剪 + §2.5 渐进披露（⚠ 2.0.1+ 形态） |
+| 智能客服·订单查询 | 客服 Agent 挂订单查询工具，每笔调用要留痕 | 出了纠纷没有审计证据，说不清"模型当时调了什么、传了什么参" | §9.1 审计逐笔留痕 + §4.3 第 6 步 TOOL_CALL Observation |
+| 数据/报表平台 | 报表、日志检索类工具动辄返回几万行 | 一次调用烧光上下文窗口，对话历史被挤掉 | §7.3 大结果落盘换引用 + §7.2 自定义 Converter 挂点 |
+| 研发效能/长任务 Agent | Agent 连环调工具跑长任务，偶尔死循环 | 框架无轮次上限（§10.1 实证），账单随轮次二次增长 | §10 边界控制：轮次/墙钟双守卫 + 硬失败 vs 优雅收口 |
+| 智能硬件/IoT 语音助手 | "现在几点""打开客厅灯"这类事实型工具结果 | 模型再润色一遍徒增延迟，还可能改错事实 | §7.4 returnDirect 单工具独轮直返 |
+| 医疗/政务等合规行业（多语言部署） | 工具名与参数描述要按区域、语言动态定制 | 注解是编译期静态的，运行时改不动 | §5.1 FunctionToolCallback 编程式注册：名字/描述/Schema 运行时算 |
+| 批处理/数据管道 | 编排作业直接调 ChatModel，不经 ChatClient | 1.x 记忆：以为模型会自动跑循环——工具根本不执行 | §4.1 手工循环三坑（options 随行/历史整体替换/自熔断） |
+| 安全敏感行业（反提示注入） | 外部用户自由对话，攻击者诱导模型越权调工具 | 身份参数被伪造；幻觉出一个"看不见"的工具名 | §6.1 上下文不经模型不可伪造 + §2.4「不可见即不可调」+ §8.2 收窄 resolver 执行面 |
+
+> 共同判据一眼看穿：上表能落地的行，全部出现「**工具的执行要被调用方控制**」——看见什么（裁剪/渐进披露）、身份是什么（toolContext）、能不能执行（审批/边界）。反例是纯聊天（无工具）链路：`ToolCallingAdvisor` 对无工具请求自动透明（§3.2 关键点 1），没有工具就没有治理问题，本节的全部机制都无需登场。
+
+### 12.2 重点场景 × 基础 demo：照抄就能跑
+
+三个最高频的落地形态——**租户身份贯通、高危操作审批门禁、工具动态上下线**（分别是 §6、§9、§8 三个机制的企业版）。每个场景配一个**基础 demo**：不是项目级代码，是"一个启动类 + 两三个小类 + 一条 curl"的最小实践件，自包含、照抄即可运行。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test47`、启动类 `ApplicationTest47`、路由前缀 `/test47/**`、profile 名与配置文件名 `application-test47.yaml` 逐字一致；工程号本身可以换（本篇 = **test47**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。yaml **保留 OpenAI chat 自动配置**（三个场景都要真调模型），其余与本 demo 无关的自动配置全部排除。
+
+demo 骨架目录树（骨架两件套先建好，三个场景各自往里加类）：
+
+```text
+src/main/java/test/test47/
+├── ApplicationTest47.java                  # 启动类：挂 profile test47（骨架给出全文）
+├── config/
+│   └── ToolGovernDemoConfig.java           # 场景三：注册表挂进兜底查找位的装配（场景三给出全文）
+├── govern/
+│   └── ApprovalGateToolCallingManager.java # 场景二主角：审批门禁装饰器（场景二给出全文）
+├── registry/
+│   └── DynamicToolRegistry.java            # 场景三主角：动态工具注册表（场景三给出全文）
+└── controller/
+    ├── TenantContextChatController.java    # 场景一：toolContext 租户身份（真实调模型）
+    ├── HitlChatController.java             # 场景二：拦截/批准/放行全流程（真实调模型）
+    └── DynamicToolChatController.java      # 场景三：热上下线 + 三问对比（混合验证）
+src/main/resources/
+└── application-test47.yaml                 # profile 配置（骨架给出全文）
+```
+
+**骨架两件套**——启动类全文：
+
+```java
+// test/test47/ApplicationTest47.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test47;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 05 夹 07 篇·企业级场景基础 demo
+ * 场景一 toolContext 租户身份 / 场景二 HITL 审批门禁 / 场景三 动态上下线工具
+ */
+@SpringBootApplication
+public class ApplicationTest47 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest47.class);
+        application.setAdditionalProfiles("test47");   // 挂上 application-test47.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test47.yaml` 全文照抄（exclude 清单 = 把与本 demo 无关的自动配置关掉，否则全家桶依赖会让上下文因缺它们的配置而起不来；**chat 的自动配置不在清单里**——三个场景都要真调模型）：
+
+```yaml
+server:
+  port: 8081                              # 同一台机器同时只跑一个 demo 工程
+spring:
+  ai:
+    openai:
+      base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（§2.1 同款：SDK 在其后拼接 chat/completions）
+      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量，禁止硬编码
+      chat:
+        model: deepseek-chat              # 2.0.0 的键是 chat.model（§2.1 同款）
+  autoconfigure:
+    exclude:
+      # ---- 数据与存储：demo 不连数据库/Redis ----
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      # ---- 安全：demo 端点不做鉴权（生产必须补：高危端点要有租户鉴权，见 §6.3 身份纪律）----
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      # ---- OpenAI 非 chat 能力：本 demo 只用对话模型（chat 的自动配置保留——三个场景都要真调模型）----
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # ---- MCP：本 demo 不接 MCP 工具 ----
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpToolCallbackAutoConfiguration
+      - org.springframework.ai.mcp.server.common.autoconfigure.McpServerAutoConfiguration
+```
+
+**场景一：多租户 SaaS 的工具身份——同一个问题、不同租户，工具读到不同身份**
+
+- **业务现场**：SaaS 厂商的一套客服 Agent 服务几百个租户，订单统计工具必须按租户出数——串了租户就是事故级数据泄露。
+- **痛点**：租户身份若走模型参数（`@ToolParam` 传 tenantId），模型可被提示注入诱导传别人的租户号；若靠 ThreadLocal，工具执行发生在 `executeToolCalls` 的同步栈里，流式路径下切线程即丢（§6.4）。
+- **落点**：§6.1–§6.3——身份在组装请求的时机塞进 `toolContext`，工具执行时框架注入 `ToolContext` 参数；全程不进 Prompt，模型看不见也改不了。
+- **设计要点**：问题固定写在代码里（URL 参数只有租户号，纯 ASCII 无需编码）；工具按身份返回固定演示数据，两次调用租户号不同——**控制台的工具行逐字确定，是本 demo 的判据**。
+
+controller 全文（新文件，照抄即用）：
+
+```java
+// test/test47/controller/TenantContextChatController.java —— 场景一：toolContext 租户身份传递
+package test.test47.controller;
+
+import java.util.Map;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ToolContext;
+// Spring AI 2.0.0
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 场景一：同一个问题、不同租户，工具读到不同身份（对照本篇 §6.1–§6.3）
+ * 身份走 toolContext：请求级塞入 → 工具执行时框架注入 ToolContext 参数——
+ * 全程不进 Prompt，模型看不到也改不了（§6.1 三个性质）。
+ */
+@RestController
+@RequestMapping("/test47/context")
+public class TenantContextChatController {
+
+    private final ChatClient chatClient;
+
+    public TenantContextChatController(ChatClient.Builder builder) {
+        this.chatClient = builder.build();   // 自动装配的 Builder：默认工具循环已就位（§3.1）
+    }
+
+    @PostMapping("/chat")
+    public String chat(@RequestParam String tenantId) {
+        return chatClient.prompt()
+                .user("帮我看看本月的订单情况：一共几笔、总金额多少？")
+                .tools(new TenantOrderTools())                     // 每请求注册工具池
+                .toolContext(Map.of("tenantId", tenantId))         // 身份塞 toolContext，不走模型参数
+                .call()
+                .content();
+    }
+
+    /** 工具侧：ToolContext 作为方法参数由框架注入——模型生成的参数里没有它（§6.2 最小闭环） */
+    static class TenantOrderTools {
+
+        /** 两个租户的演示数据（真实实现按可信身份查库；demo 固定值保输出确定） */
+        private static final Map<String, String> ORDER_STATS = Map.of(
+                "t-1001", "本月订单 12 笔，总金额 3456.00 元",
+                "t-2002", "本月订单 5 笔，总金额 990.00 元");
+
+        @Tool(description = "查询当前租户本月的订单统计：订单数与总金额")
+        public String tenantOrderSummary(ToolContext ctx) {
+            // 可信身份只从 toolContext 读——模型参数可伪造，上下文不可（§6.3 团队规范纪律）
+            String tenant = String.valueOf(ctx.getContext().get("tenantId"));
+            String stats = ORDER_STATS.getOrDefault(tenant, "本月暂无订单");
+            System.out.println("[工具] 租户=" + tenant + " 执行订单查询，结果=" + stats);
+            return "租户 " + tenant + " " + stats;
+        }
+    }
+}
+```
+
+✅ **跑一下**（先起 `ApplicationTest47`，控制台见 `Netty started on port 8081` 即成功），同一个问题连打两个租户：
+
+```bash
+curl -s -X POST "http://localhost:8081/test47/context/chat?tenantId=t-1001"
+curl -s -X POST "http://localhost:8081/test47/context/chat?tenantId=t-2002"
+```
+
+预期响应（结构形态——模型自然语言内容每次生成不同，**以实际返回为准，但必须各带本租户的数字**）：
+
+```text
+①（t-1001）：本月订单情况如下：订单笔数 12 笔，总金额 3,456.00 元……
+②（t-2002）：本月订单情况如下：订单笔数 5 笔，总金额 990.00 元……
+```
+
+同一时刻控制台出现**确定性轨迹**（逐字对照；两次调用的租户与数字不同 = 身份贯通生效）：
+
+```text
+[工具] 租户=t-1001 执行订单查询，结果=本月订单 12 笔，总金额 3456.00 元
+[工具] 租户=t-2002 执行订单查询，结果=本月订单 5 笔，总金额 990.00 元
+```
+
+一行失败排查：**工具行打出 `租户=null`**——说明 `.toolContext(...)` 没写或写在了 options 之外（三条设置位置见 §6.2，冲突时运行时值覆盖默认值）；**模型回答里数字对不上**——先看控制台工具行的租户号，工具返回什么模型转述什么，错的源头在身份不在模型。
+
+**场景二：金融/支付的审批门禁——高危工具「待审批」不是异常，是一句回填**
+
+- **业务现场**：手机银行的 AI 助手挂着退款工具，用户说"帮我退款"——监管与风控要求：资金类操作必须人工审批后才真实执行。
+- **痛点**：审批拦截若用异常实现，整轮对话直接炸掉；若在 Advisor 层拦，要么拿不到单工具的参数粒度、要么得重写整个循环（§9.2 三条理由）。
+- **落点**：§9.1——装饰 `ToolCallingManager`（单一执行入口）：未批准 → 手工构造「拒绝回填」的历史（§4.3 第 7 步语义），模型向用户转述"待审批"；批准 → 原样放行。**低危只读工具无需审批直接放行**，对照出名单的粒度价值。
+- **设计要点**：工具 description 只写能力、**不写「高危」之类风险评语**——风险分级是治理层（门禁名单）的事，写进描述反而诱导模型"先跟用户确认"而不发起调用（实测踩过的坑）；审批记录行只打工具名与租户，**参数 JSON 不进确定性输出**（它由模型生成、每次不同）。
+
+门禁装饰器全文（新文件，照抄即用——§9.1 `GovernedToolCallingManager` 的最小版）：
+
+```java
+// test/test47/govern/ApprovalGateToolCallingManager.java —— 场景二主角：审批门禁装饰器
+package test.test47.govern;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+// Spring AI 2.0.0
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.model.tool.ToolExecutionResult;
+import org.springframework.ai.tool.definition.ToolDefinition;
+
+/**
+ * Spring AI 2.0.0 — 审批门禁装饰器（本篇 §9.1 GovernedToolCallingManager 的最小版）
+ * implements ToolCallingManager + 内部委托 delegate：每次工具执行必经这里，覆盖 100% 执行（§9.2 落点理由）。
+ * 高危工具命中名单且未批准 → 不真实执行，把「待审批」回填成工具结果（模型据此向用户转述，对话不炸）；
+ * 已批准或非高危 → 原样放行。全程控制台打印审批记录（demo 的确定性验证出口）。
+ */
+public class ApprovalGateToolCallingManager implements ToolCallingManager {
+
+    private final ToolCallingManager delegate;
+    /** 高危名单：命中即需要审批（demo 只列退款工具；生产由治理配置下发） */
+    private final Set<String> approvalRequired;
+    /** 审批缓存：工具名:租户 → 已批准（demo 内存版；生产由审批工作流异步回写，§9.3 状态机） */
+    private final Set<String> approved = ConcurrentHashMap.newKeySet();
+
+    public ApprovalGateToolCallingManager(ToolCallingManager delegate, Set<String> approvalRequired) {
+        this.delegate = delegate;
+        this.approvalRequired = Set.copyOf(approvalRequired);
+    }
+
+    @Override
+    public List<ToolDefinition> resolveToolDefinitions(ToolCallingChatOptions chatOptions) {
+        // 定义解析与门禁无关，原样透传——模型可见面不在这一层管（§2.4 的裁剪在装配期）
+        return delegate.resolveToolDefinitions(chatOptions);
+    }
+
+    @Override
+    public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse chatResponse) {
+        // 定位工具调用代（§4.3 第 1 步的同款写法）
+        AssistantMessage assistant = chatResponse.getResults().stream()
+                .filter(g -> !g.getOutput().getToolCalls().isEmpty())
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("No tool call requested by the chat model"))
+                .getOutput();
+
+        String tenant = tenantOf(prompt);
+
+        for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+            // 审批记录：只打工具名与租户（参数 JSON 由模型生成、每次不同，不进确定性输出）
+            System.out.println("[审批] 请求 工具=" + call.name() + " 租户=" + tenant);
+            if (!approvalRequired.contains(call.name())) {
+                System.out.println("[审批] 放行 工具=" + call.name() + "（非高危工具，无需审批）");
+                continue;
+            }
+            if (approved.contains(call.name() + ":" + tenant)) {
+                System.out.println("[审批] 放行 工具=" + call.name() + "（已批准）");
+                continue;
+            }
+            // 未批准：不抛异常——「待审批」回填成工具结果（§4.4 错误是输出、§9.1 拒绝回填）
+            System.out.println("[审批] 拦截 工具=" + call.name() + " 租户=" + tenant + " → 待审批，未真实执行");
+            return rejectWithMessage(prompt, chatResponse, call,
+                    "工具 " + call.name() + " 属高危资金操作，当前处于待审批状态，尚未执行。"
+                            + "请告知用户：请求已进入审批流程，管理员批准后重新发起即可完成退款。");
+        }
+
+        // 全部放行：委托默认实现——两级查找、Observation、异常回填全部继承（§4.3 七步原样发生）
+        return delegate.executeToolCalls(prompt, chatResponse);
+    }
+
+    /** 审批中心回调：回写批准结果（生产是异步工作流，demo 用同步内存位） */
+    public void approve(String toolName, String tenantId) {
+        approved.add(toolName + ":" + tenantId);
+        System.out.println("[审批] 已批准 工具=" + toolName + " 租户=" + tenantId);
+    }
+
+    /** 构造「拒绝回填」：手工拼 ToolResponseMessage 并重建历史（语义与 §4.3 第 7 步一致） */
+    private ToolExecutionResult rejectWithMessage(Prompt prompt, ChatResponse chatResponse,
+                                                  AssistantMessage.ToolCall call, String message) {
+        AssistantMessage assistant = chatResponse.getResult().getOutput();
+        // 每个 tool_call id 都要回一条（协议按 id 配对）；demo 单工具调用，回一条即可
+        ToolResponseMessage rejection = ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse(call.id(), call.name(), message)))
+                .build();
+        List<Message> history = new ArrayList<>(prompt.getInstructions());
+        history.add(assistant);      // 本轮 assistant（含 tool_calls）必须进历史
+        history.add(rejection);      // 工具结果（这里是拒绝说明）随后
+        return ToolExecutionResult.builder()
+                .conversationHistory(history)
+                .returnDirect(false) // 不短路：历史交回循环，模型下一轮向用户转述审批状态
+                .build();
+    }
+
+    /** 租户身份只从 toolContext 取（§6.1：上下文不经模型、不可伪造） */
+    private String tenantOf(Prompt prompt) {
+        if (prompt.getOptions() instanceof ToolCallingChatOptions opts
+                && opts.getToolContext().get("tenantId") != null) {
+            return String.valueOf(opts.getToolContext().get("tenantId"));
+        }
+        return "unknown";
+    }
+}
+```
+
+controller 全文（新文件，照抄即用；门禁客户端在构造器里装配——**为什么不声明成 Bean**：任何 `ToolCallingManager` 类型的 Bean 都会让自动装配的默认 Manager 让位（`@ConditionalOnMissingBean`，§8.2 的同款替换语义），自动装配的 `ChatClient.Builder` 也会跟着改用你的门禁；demo 的门禁只服务本场景，在 Controller 内装配不给容器全局状态带来意外）：
+
+```java
+// test/test47/controller/HitlChatController.java —— 场景二：HITL 审批门禁
+package test.test47.controller;
+
+import java.util.Map;
+import java.util.Set;
+
+import io.micrometer.observation.ObservationRegistry;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
+import org.springframework.ai.chat.model.ChatModel;
+// Spring AI 2.0.0
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import test.test47.govern.ApprovalGateToolCallingManager;
+
+/**
+ * 场景二：高危工具过审批门禁（对照本篇 §9.1/§9.2）
+ * 门禁客户端在本类构造器里装配（不声明成 Bean——原因见本文件上方说明）：
+ * 门禁包住默认 Manager，高危工具未批准被拦截回填「待审批」，批准后同一句话直接执行；
+ * 低危只读工具无需审批直接放行。
+ */
+@RestController
+@RequestMapping("/test47/hitl")
+public class HitlChatController {
+
+    private final ChatClient governedClient;
+    private final ApprovalGateToolCallingManager gate;
+
+    public HitlChatController(ChatModel chatModel) {
+        // 门禁包住默认 Manager（§9.1 形态）：高危名单只列资金类工具，其余语义全部继承
+        this.gate = new ApprovalGateToolCallingManager(ToolCallingManager.builder().build(), Set.of("refund-order"));
+        // 五参 builder：第 5 参替换默认循环组件（§3.3 的替换入口）
+        this.governedClient = ChatClient.builder(chatModel, ObservationRegistry.NOOP, null, null,
+                        ToolCallingAdvisor.builder().toolCallingManager(gate))
+                .build();
+    }
+
+    /** 低危只读工具：直接放行（对照「放行（非高危工具，无需审批）」行） */
+    @PostMapping("/ask-safe")
+    public String askSafe(@RequestParam String tenantId) {
+        return governedClient.prompt()
+                .user("帮我查一下订单 A123 现在到哪了")
+                .tools(new OrderStatusTools())               // 本题只需要查询工具
+                .toolContext(Map.of("tenantId", tenantId))
+                .call()
+                .content();
+    }
+
+    /** 高危资金工具：未批准 → 拦截回填「待审批」；批准后同一句话 → 放行执行 */
+    @PostMapping("/ask")
+    public String ask(@RequestParam String tenantId) {
+        return governedClient.prompt()
+                .user("帮我退掉订单 A123 的 199 元款项")
+                .tools(new RefundTools())                    // 本题只需要退款工具
+                .toolContext(Map.of("tenantId", tenantId))
+                .call()
+                .content();
+    }
+
+    /** 审批中心回调：回写批准结果（生产是异步工作流；demo 同步回写后同一句话即可重发） */
+    @PostMapping("/approve")
+    public String approve(@RequestParam String tenantId) {
+        gate.approve("refund-order", tenantId);
+        return "refund-order@" + tenantId + " 已批准，可重新发起退款";
+    }
+
+    /** 退款工具（场景二的主角）：描述只说能力不带风险评语——风险分级是治理层的事， */
+    /** 写进描述反而诱导模型「先跟用户确认」而不发起调用（实测踩过的坑） */
+    static class RefundTools {
+
+        @Tool(name = "refund-order", description = "对指定订单发起退款，需要订单号与退款金额")
+        public String refundOrder(@ToolParam(description = "订单号") String orderId,
+                                  @ToolParam(description = "退款金额，单位元") double amount) {
+            System.out.println("[工具] refund-order 已执行：订单 " + orderId + " 退款 " + amount + " 元已受理");
+            return "订单 " + orderId + " 的退款 " + amount + " 元已受理，预计 1-3 个工作日原路退回";
+        }
+    }
+
+    /** 订单查询工具（低危对照）：只读操作，不在高危名单里 */
+    static class OrderStatusTools {
+
+        @Tool(name = "query-order-status", description = "查询订单的当前状态")
+        public String queryOrderStatus(@ToolParam(description = "订单号，例如 A123") String orderId) {
+            System.out.println("[工具] query-order-status 已执行：订单 " + orderId + " 状态=已发货");
+            return "订单 " + orderId + " 当前状态：已发货，等待签收";
+        }
+    }
+}
+```
+
+✅ **跑一下**，四步走完一个完整的审批闭环（同一句话问两次，中间只多一个 `approve` 动作）：
+
+```bash
+curl -s -X POST "http://localhost:8081/test47/hitl/ask-safe?tenantId=t-1001"   # ① 低危查询
+curl -s -X POST "http://localhost:8081/test47/hitl/ask?tenantId=t-1001"        # ② 高危退款（未批准）
+curl -s -X POST "http://localhost:8081/test47/hitl/approve?tenantId=t-1001"    # ③ 审批中心放行
+curl -s -X POST "http://localhost:8081/test47/hitl/ask?tenantId=t-1001"        # ④ 同一句话重发
+```
+
+预期响应（结构形态——**以实际返回为准**）：① 直接给出订单状态（已发货，等待签收）；② 明确转述**「待审批/尚未执行/已进入审批流程」**字样，绝口不提"已退款"；③ 一行确认；④ 转述**「已受理，预计 1-3 个工作日原路退回」**——两问之间唯一的变化是 `approve`，这就是「拒绝回填」与「放行」的分界。
+
+同一时刻控制台出现**确定性轨迹**（九行逐字对照，顺序即四步）：
+
+```text
+[审批] 请求 工具=query-order-status 租户=t-1001
+[审批] 放行 工具=query-order-status（非高危工具，无需审批）
+[工具] query-order-status 已执行：订单 A123 状态=已发货
+[审批] 请求 工具=refund-order 租户=t-1001
+[审批] 拦截 工具=refund-order 租户=t-1001 → 待审批，未真实执行
+[审批] 已批准 工具=refund-order 租户=t-1001
+[审批] 请求 工具=refund-order 租户=t-1001
+[审批] 放行 工具=refund-order（已批准）
+[工具] refund-order 已执行：订单 A123 退款 199.0 元已受理
+```
+
+读这份轨迹的三个判据：**②只有「拦截」没有工具执行行**——高危工具在未批准时根本没跑，"待审批"是回填给模型的文本不是工具输出；**④同一句话从拦截变放行**——变的只是门禁里的审批缓存；**低危工具全程无审批动作**——名单粒度 = 治理粒度。若②的响应里模型反问"是否确认退款"而没调工具——那是模型自己的谨慎（概率行为），再发一次即可；判定只看 `refund-order` 是否出现「拦截」或「放行（已批准）」行。
+
+**场景三：电商运营的活动工具——不重启、不重建客户端，上线 → 被调用 → 下线**
+
+- **业务现场**：大促运营临时上线一个"促销活动查询"工具，活动结束立刻下线；一天上下线几十次的节奏，等不起发版重启。
+- **痛点**：`@Tool` 注解是编译期静态的——类路径定了工具就在，删了工具就得重新打包部署；重启还会断掉在途会话。
+- **落点**：§8.1——`DynamicToolRegistry implements ToolCallbackResolver` 挂进 `DefaultToolCallingManager` 的兜底查找位，配「每次请求按注册表当前内容装配工具池」（§2.4 同型动作），工具的可见面与执行面都是运行时变量。
+- **设计要点**：**混合验证**——注册表清单行与工具执行行是确定性判据（逐字对照）；模型的调用行为是概率行为（③若没调工具，问题里加「用工具查」再试）。主角工具用 `FunctionToolCallback` 编程式注册（§5.1 最小 Supplier 形态）——静态注解根本表达不了"运行时才存在"。
+
+注册表全文（新文件，照抄即用）：
+
+```java
+// test/test47/registry/DynamicToolRegistry.java —— 场景三主角：动态工具注册表
+package test.test47.registry;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+// Spring AI 2.0.0
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.resolution.ToolCallbackResolver;
+import org.springframework.stereotype.Component;
+
+/**
+ * Spring AI 2.0.0 — 动态工具注册表（本篇 §8.1 形态）
+ * implements ToolCallbackResolver：挂进 DefaultToolCallingManager 的兜底查找位后，
+ * 执行期按名能找到注册表里的工具——「不重启上下线一个工具」的全部秘密就在这一层。
+ * 它同时是「模型可见清单源」：每次请求按注册表当前内容装配工具池（§2.4 同型动作）。
+ */
+@Component
+public class DynamicToolRegistry implements ToolCallbackResolver {
+
+    /** 工具名 → 回调实例（并发安全：注册/注销与请求线程并发发生） */
+    private final Map<String, ToolCallback> dynamicTools = new ConcurrentHashMap<>();
+
+    /** 上线一个工具（生产环境前置鉴权与审计；demo 直接打印清单变化） */
+    public void register(ToolCallback callback) {
+        String name = callback.getToolDefinition().name();
+        dynamicTools.put(name, callback);
+        System.out.println("[动态工具] 上线 " + name + "，当前清单 = " + listNames());
+    }
+
+    /** 下线：先从可见池消失（模型不再选它），在途对话结束后才真正注销（§8.1 红线） */
+    public void unregister(String toolName) {
+        dynamicTools.remove(toolName);
+        System.out.println("[动态工具] 下线 " + toolName + "，当前清单 = " + listNames());
+    }
+
+    @Override
+    public ToolCallback resolve(String toolName) {
+        return dynamicTools.get(toolName);   // 执行期兜底查找：options 里没有时第二级到这里
+    }
+
+    /** 当前清单（模型可见面）：每次请求照这个装配工具池 */
+    public List<String> listNames() {
+        return List.copyOf(dynamicTools.keySet());
+    }
+}
+```
+
+装配与 controller 全文（两个新文件，照抄即用；装配类注释解释了为什么门禁客户端不在这里——同一个 `@ConditionalOnMissingBean` 语义）：
+
+```java
+// test/test47/config/ToolGovernDemoConfig.java —— 场景三的客户端装配
+package test.test47.config;
+
+import io.micrometer.observation.ObservationRegistry;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
+import org.springframework.ai.chat.model.ChatModel;
+// Spring AI 2.0.0
+import org.springframework.ai.model.tool.DefaultToolCallingManager;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import test.test47.registry.DynamicToolRegistry;
+
+/**
+ * Spring AI 2.0.0 — 场景三的装配（对照本篇 §3.3 五参 builder + §8.1）
+ * 场景二的审批门禁客户端不在这里装配——任何 ToolCallingManager 类型的 Bean 都会让
+ * 自动装配的默认 Manager 让位（@ConditionalOnMissingBean 语义，§8.2 同款替换规则），
+ * 自动装配的 ChatClient.Builder 也会跟着改用你的门禁；demo 的门禁只服务场景二，
+ * 所以在 HitlChatController 内部装配，不给容器全局状态带来意外。
+ */
+@Configuration
+public class ToolGovernDemoConfig {
+
+    /** 场景三：动态注册表挂进 DefaultToolCallingManager 的兜底查找位（§8.1 的装配位置） */
+    @Bean
+    ChatClient dynamicClient(ChatModel chatModel, DynamicToolRegistry registry) {
+        ToolCallingManager dynamicManager = DefaultToolCallingManager.builder()
+                .toolCallbackResolver(registry)   // 两级查找的第二级 = 注册表
+                .build();
+        return ChatClient.builder(chatModel, ObservationRegistry.NOOP, null, null,
+                        ToolCallingAdvisor.builder().toolCallingManager(dynamicManager))
+                .build();
+    }
+}
+```
+
+```java
+// test/test47/controller/DynamicToolChatController.java —— 场景三：动态上下线工具
+package test.test47.controller;
+
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClient;
+// Spring AI 2.0.0
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.function.FunctionToolCallback;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import test.test47.registry.DynamicToolRegistry;
+
+/**
+ * 场景三：不重启上下线一个工具（对照本篇 §8.1 Demo 3）
+ * 注册表同时是「模型可见清单源」——ask 每次照注册表当前内容装配工具池，
+ * 三次问同一句话，现象对比就是动态注册的全部知识。
+ */
+@RestController
+@RequestMapping("/test47/dynamic")
+public class DynamicToolChatController {
+
+    private final ChatClient dynamicClient;
+    private final DynamicToolRegistry registry;
+
+    public DynamicToolChatController(ChatClient dynamicClient, DynamicToolRegistry registry) {
+        this.dynamicClient = dynamicClient;
+        this.registry = registry;
+    }
+
+    /** 上线活动工具（管理端动作；生产前置鉴权与审计） */
+    @PostMapping("/register")
+    public String register() {
+        registry.register(activitySalesTool());
+        return "已上线，当前清单 = " + registry.listNames();
+    }
+
+    /** 下线活动工具 */
+    @PostMapping("/unregister")
+    public String unregister() {
+        registry.unregister("activity-sales");
+        return "已下线，当前清单 = " + registry.listNames();
+    }
+
+    /** 问同一句话：清单为空时模型看不到工具；清单有货时模型可调用 */
+    @PostMapping("/ask")
+    public String ask() {
+        List<ToolCallback> pool = registry.listNames().stream().map(registry::resolve).toList();
+        return dynamicClient.prompt()
+                .user("现在平台有什么促销活动？")
+                .options(ToolCallingChatOptions.builder().toolCallbacks(pool))   // 传 Builder 不 build（§2.3）
+                .call()
+                .content();
+    }
+
+    /** 场景三主角工具：FunctionToolCallback 编程式注册（§5.1 最小 Supplier 形态 + 执行日志） */
+    static ToolCallback activitySalesTool() {
+        return FunctionToolCallback
+                .builder("activity-sales", () -> {
+                    String brief = "双 11 预售专场：跨店每满 300 减 50，前 2 小时支付再享 9 折";
+                    System.out.println("[工具] activity-sales 已执行：" + brief);
+                    return brief;
+                })
+                .description("查询当前进行中的平台促销活动信息")
+                .build();   // Supplier 重载源码已自动 .inputType(Void.class)（§5.1）
+    }
+}
+```
+
+✅ **跑一下**，五步走完一个完整的工具生命周期（①③⑤问的是同一句话）：
+
+```bash
+curl -s -X POST http://localhost:8081/test47/dynamic/ask           # ① 未上线：模型拿不到活动信息
+curl -s -X POST http://localhost:8081/test47/dynamic/register      # ② 管理端上线
+curl -s -X POST http://localhost:8081/test47/dynamic/ask           # ③ 已上线：工具被调用
+curl -s -X POST http://localhost:8081/test47/dynamic/unregister    # ④ 管理端下线
+curl -s -X POST http://localhost:8081/test47/dynamic/ask           # ⑤ 已下线：回到 ① 的形态
+```
+
+预期响应（结构形态——**以实际返回为准**）：①⑤ 模型明确表示**拿不到/没有实时活动信息**（工具池是空列表，模型连工具定义都收不到）；③ 回答里必须出现工具返回的事实——**「双 11 预售专场」「满 300 减 50」「9 折」**；②④ 响应体逐字确定：
+
+```text
+②：已上线，当前清单 = [activity-sales]
+④：已下线，当前清单 = []
+```
+
+同一时刻控制台出现**确定性轨迹**（逐字对照；①⑤的工具池为空、无工具执行行）：
+
+```text
+[动态工具] 上线 activity-sales，当前清单 = [activity-sales]
+[工具] activity-sales 已执行：双 11 预售专场：跨店每满 300 减 50，前 2 小时支付再享 9 折
+[动态工具] 下线 activity-sales，当前清单 = []
+```
+
+一行失败排查：**③模型说没有活动信息但清单里有货**——模型这次没决定调工具（概率行为，§2.1 失败排查同款），问题里加「用工具查」再试；**③报 `IllegalStateException: No ToolCallback found`**——说明请求只带了定义没带回调，检查 `ask()` 是不是漏了从注册表装配池（可见面与执行面各查一次，§8.2）。
+
+❓ **一问自查**：
+
+1. 场景一里模型想伪造别的租户，能得逞吗？身份从哪来、为什么不走模型参数？（§6.1——身份在 toolContext，不进 Prompt，模型看不见也改不了；走参数 = 模型可写 = 可被注入诱导。）
+2. 场景二里退款被拦，为什么用回填一句话而不是抛异常？（§9.2——拒绝回填让模型向用户转述审批要求、对话自然继续；抛异常炸掉整轮对话；这正是 HITL 落点选 Manager 装饰器的理由。）
+3. 场景三下线后模型为什么"如实说做不到"？模型可见面与执行面分别在谁手里？（§8.1/§8.2——可见面 = 每请求按注册表装配的池，执行面 = 两级查找；清单空 = 定义都不发，模型连调用的机会都没有。）
+
+
+## 13. 适用场景与不适用场景
 
 ### 适用场景
 
@@ -2230,7 +2887,7 @@ public class RoundGuardToolCallingManager implements ToolCallingManager {
 - 依赖「模型必然每次都调工具」的强一致流程——模型自主决策是概率行为（Demo 1 的失败排查已见过「没调工具」的分支），关键路径要有工具外的兜底
 
 
-## 13. 本章总结
+## 14. 本章总结
 
 | 概念 | 一句话 |
 |------|--------|
@@ -2276,3 +2933,5 @@ public class RoundGuardToolCallingManager implements ToolCallingManager {
 本篇按「样例先行律 + demo 代码零省略」整改：新增 Demo 1 起步包（§2.1：pom/启动类/工具/Runner/application.yml 全文）与 `ToolCallDemoRunner`、`BarePipelineDemo`、`DynamicToolDemoRunner`、`ApprovalDemoRunner`（含 `LoggingAuditSink`）四个 Runner（全部 API 经本地 jar javap 实证：Spring Boot 4.1.0 + Spring AI 2.0.0 + WebFlux + Java 21；`ChatClient.builder` 五参重载与 `tools(Object...)`/`DefaultToolExecutionExceptionProcessor` 包路径等签名逐一核验）；§1 顶部新增五 demo 旅程表。各既有示例代码块补齐支撑类型最小形态与缺行（原代码行逐字保留）：§3.3 关键装配片段补全为 `@Bean` 方法（五参 builder 实证签名 `builder(ChatModel, ObservationRegistry, ChatClientObservationConvention, AdvisorObservationConvention, ToolCallingAdvisor.Builder<?>)`）、§5.1 最小 Supplier 工具补全类壳、§6.2 最小闭环补全类壳、§8.1 装配片段补全为 `@Configuration` + `@Bean`（`DefaultToolExecutionExceptionProcessor` 实证包路径 `org.springframework.ai.tool.execution`）、§10.3 守卫类 import 清单并入代码块。**节内重排三处（节号引用已全量同步）**：§4 置换——手工循环（原 §4.3）提前为 §4.1 作 Demo 2，`resolveToolDefinitions`（原 §4.1）与七步精读（原 §4.2）顺移为 §4.2/§4.3，§4.4/§4.5 不动；§8 置换——动态注册样例（原 §8.2）提前为 §8.1 作 Demo 3，两级查找（原 §8.1）顺移为 §8.2；§9 置换——审批审计样例（原 §9.2）提前为 §9.1 作 Demo 4，「为什么装饰 Manager」（原 §9.1）顺移为 §9.2，§9.3 不动。**§6.3（`@Tool`/`@ToolParam` 属性级规格表真源）整节零改动**；各节大节编号 §1-§13 全部保持。预期现象口径：模型生成的回答/参数 JSON 标注「形如」，确定性现象（工具执行日志行、审计事件序列、守卫收口字符串）均逐字对应正文代码。
 
 **2026-11-08 官方 2.0 新能力补强（三节，零重排）**：§2.5 Tool Search 渐进披露——⚠ 2.0.1+ 形态（BOM 2.0.0 已收录 spring-ai-tool-search-* 五构件但本地 jar 未下载未实证、`spring-ai-client-chat-2.0.0.jar` 检索零命中；机制与配置键取自官方 2.0.1 文档 tool-search-tool.adoc，只讲机制不写 2.0.0 签名）；§3.6 递归 Advisor 语义与四对钩子——`copy(this)` 子链、Single-ToolAdvisor 不变量（`IllegalStateException` 消息逐字取自 2.0.0 DefaultChatClient sources）、`doInitializeLoop/doBeforeCall/doAfterCall/doFinalizeLoop`（±Stream）签名全部 javap 实证，子类样例 = 官方文档形态（自引用泛型 Builder + protected getter）；§6.5 `AugmentedToolCallbackProvider`/`AugmentedArgumentEvent` 全签名 javap 实证（2.0.0 真实存在）。§11.2 反模式表增两行、自测增第 8 问。
+
+**2026-11-10 企业级应用场景节（§12 新增；原 §12/§13 顺移为 §13/§14，行内「§12」引用随顺移改「§13」，外部引用面经全库检索零 §12/§13 引用、不受扰动）**：新增 12 行行业速查表 + 三个场景 demo（test47 自包含工程：场景一 toolContext 租户身份 / 场景二 HITL 审批门禁 / 场景三 动态上下线工具；全部 API 与正文既有章节同源、零新 API 主张；/tmp 独立工程 `mvn -q compile` 通过 + 8081 实跑取证，确定性控制台行逐字对照正文，LLM 回复按「形如/以实际返回为准」口径）。两条实测沉淀已写进正文：① 工具 description 写「高危」等风险评语会诱导模型先向用户确认而不发起调用（首次实跑 refund-order 未被调用即此因）——风险分级属治理层（门禁名单），不进模型可见的描述；② `ToolCallingManager` 类型的 Bean 会让自动装配默认 Manager 让位（`@ConditionalOnMissingBean`），自动装配的 `ChatClient.Builder` 跟着改用你的 Manager（首次实跑场景一的调用过了门禁即实证）——门禁客户端因此在 Controller 内装配，不进容器。

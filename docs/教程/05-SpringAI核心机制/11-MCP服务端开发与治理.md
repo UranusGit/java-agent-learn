@@ -24,7 +24,7 @@
 | **Demo 3（§2.4–2.6）** | 补全能力面：Resources / Prompts / Completions，工具热上下线 | `resources/read` 读到文档、`prompts/get` 取到模板、`addTool` 后新工具实时可见 | 规格 Bean 收拢、动态上下线三件套、Completions、Sampling/Elicitation |
 | **Demo 4（§2.7）** | 脱离 Boot：用裸 SDK 内嵌一个 stdio Server | printf 四行 JSON-RPC 管道喂进去，stdout 收到三行响应 | `McpServer.sync` 六入口、stdio 干净 stdout 配方、本地验证三招 |
 
-§3 是贯穿全程的验证与部署线（本地验证三招、传输选型、会话与扩容），§4–§5 把 demo 推向生产（治理四件套、网关化）。
+§3 是贯穿全程的验证与部署线（本地验证三招、传输选型、会话与扩容），§4–§5 把 demo 推向生产（治理四件套、网关化），§6 是行业现场题（企业级应用场景——三个 curl 可逐字对照的确定性 demo）。
 
 ### 1.2 MCP Server 到底是什么角色
 
@@ -1316,7 +1316,401 @@ graph LR
 
 
 
-## 6. 适用场景与不适用场景
+## 6. 企业级应用场景
+
+> **本节做什么**：前文四个 demo 回答了"MCP Server 怎么从能跑做到企业级"（三条暴露路径 → 裸 SDK 内嵌 → 传输选型 → 治理四件套 → 网关化）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§6.1 是看图题（每个行业的现场长什么样），§6.2 是照抄题（三个重点场景共用一个自包含小工程）。MCP 服务端 demo 有一个天然优势：**协议报文完全确定**——JSON-RPC 请求写在 curl 命令里，响应由框架按规范产出，三个场景全部零模型调用、输出逐字可对照（唯一的变量是每次启动重新生成的 `Mcp-Session-Id`）。与 §7「适用场景与不适用场景」分工：那边是选型判断题，这边是行业现场题。
+
+### 6.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| 企业工具中台·多业务线工具统一暴露 | 订单、工单、风控各业务线的工具要给全公司的 Agent 用 | 各搞一套内部 RPC，没有标准发现协议——每接一条业务线，客户端就要重写一轮适配 | 路径 A 自动聚合（§2.2）：进程内 `@Tool` 一套实现，进程内消费 + 协议对外双面复用 |
+| ISV/软件供应商·工具产品标准化交付 | 把产品能力（BI 查询、CRM 操作）作为工具交付给客户的 Agent 宿主 | 客户的宿主异构（Claude Desktop/自研平台/IDE Agent），逐家定制接口，交付成本失控 | MCP 协议面即标准契约（§1.2 一份实现多方消费）+ Streamable HTTP 远程形态（§3.1） |
+| 跨部门平台治理·命名空间与版本化 | 十几个部门往同一工具平台挂工具，工具升级不能砸老调用方 | 裸工具名必撞；覆盖式升级让老客户端静默出错 | `域_能力_动作` 命名 + 工具级 v2 并行暴露（§4.1）；本节场景二现场演示 |
+| 金融/支付·高危操作准入 | Agent 能调到退款、转账类工具，误调即资金事故 | 工具进了 `tools/list` 模型就敢调——高危工具与查询工具混在一起没有分级 | 准入三卡口 + 注册清单（§4.2）+ `destructiveHint` 语义注解（§1.4）+ 网关侧强制 HITL |
+| 电商·订单/库存工具服务化 | 客服 Agent、运营 Agent、大促值班机器人都要查订单查库存 | 每个系统各连一份库、各写一套查询，口径漂移；改一次工具三处同步 | 订单域独立 Server（§1.2 进程边界即安全边界）+ `addTool` 热上下线（§2.5）；本节场景一即其最小形态 |
+| 运维/SRE·内部系统操作工具化 | 值班 Agent 要重启实例、查日志、执行巡检 | 运维工具绝不能混进进程内通用工具池——模型误触重启就是生产事故 | `@McpTool` 协议面专用隔离（§2.3）：只进 MCP 清单、不进进程内工具池 |
+| 合规行业·调用全量留痕 | 监管要求每次外部调用逐字可审计：谁、何时、调了什么、参数是什么 | mcp-core 2.0.0 无内建观测埋点（§4.4 实证），协议层不送你审计 | WebFilter 链自建 span/指标（§4.3/§4.4）+ 内容级审计分离落库 |
+| 多实例 SaaS·工具服务扩容 | 工具服务要水平扩容扛峰值调用 | 会话粘住实例——宕机一台，它名下会话全失效；客户端 DELETE 还不可信（§3.5 实测） | 形态 × 拓扑对照（§3.5）：无状态工具走 STATELESS 轮询，会话形态走 `Mcp-Session-Id` 亲和 |
+| 集团型企业·多 Server 统一接入面 | 工具散在十几个 Server，客户端要配十几个连接、审计四处散落 | 接入面碎片化，鉴权与限流各 Server 一套、口径不一 | 网关化聚合/裁剪/审计/限流（§5）：裁剪前移到清单层收缩攻击面 |
+| 上线验收·不起 LLM 验通协议面 | Server 要上线，验收人要证据："依赖装配、Schema、执行链各自验过了吗" | 消费方是 LLM 宿主——难道每次验证都起一个真 Agent？ | 本地验证三招（§3.4）；本节三个场景就是它的企业现场版 |
+
+> 共同判据一眼看穿：上表能落地的行，全部出现"**一套能力要被多宿主、多业务线或多个 Agent 复用，且复用要可治理**"。反例是单体小应用自己一个 Agent 用自己的工具（§7 的不适用场景）——没有跨进程消费方，MCP 服务端是纯开销。
+
+### 6.2 重点场景 × 基础 demo：照抄就能跑
+
+三个最高频的落地形态——**工具中台上线验收、命名空间与版本化、准入与错误语义**（分别是 §3.4 curl 三连、§4.1 命名规范、§4.2 准入卡口的"报文现场版"）。三个场景**共用一个自包含小工程、零模型调用**：JSON-RPC 请求写在 curl 里，响应由框架按规范产出，输出完全确定。每个 demo 都是"一个启动类 + 两三个小类 + 几条 curl"的最小实践件，自包含、照抄即可运行。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test51`、启动类 `ApplicationTest51`、profile 名与配置文件名 `application-test51.yaml` 逐字一致；工程号本身可以换（本篇 = **test51**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。一处与教程其他篇不同：对外路由不是 `/test51/**` 前缀，而是 **MCP 协议单端点 `/mcp`**（§3.2 的 `streamable-http.mcp-endpoint`，协议端点路径优先于 demo 前缀惯例）。本篇 demo 零模型调用，OpenAI 自动配置在 yaml 全排除，不需要任何模型 key。
+
+demo 骨架目录树（三个场景共用这一个工程）：
+
+```text
+src/main/java/test/test51/
+├── ApplicationTest51.java         # 启动类：挂 profile test51（下面给出全文）
+├── config/
+│   └── McpExposureConfig.java     # Provider Bean：@Tool 进 tools/list 的唯一门票（§2.2，下面给出全文）
+└── tools/
+    ├── OrderQueryTools.java       # 场景一/三：订单域两个只读工具（域_能力_动作 命名，下面给出全文）
+    └── OrderQueryV2Tools.java     # 场景二：v2 并行暴露（工具级版本化，下面给出全文）
+src/main/resources/
+└── application-test51.yaml        # profile 配置（下面给出全文）
+```
+
+骨架四件（先建好，三个场景共用）——启动类全文：
+
+```java
+// test/test51/ApplicationTest51.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test51;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 05 夹 11 篇·企业级场景基础 demo
+ * 场景一 curl 三连验收 / 场景二 命名空间与版本化 / 场景三 准入与错误语义
+ */
+@SpringBootApplication
+public class ApplicationTest51 {
+
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest51.class);
+        application.setAdditionalProfiles("test51");   // 挂上 application-test51.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test51.yaml` 全文照抄（exclude 清单 = 把与本 demo 无关的自动配置关掉——全家桶工程里数据库/Redis/安全/OpenAI 等自动配置缺配置起不来，排除后纯 WebFlux + MCP 服务端就能启动；本工程只当 Server 不当 Client，MCP 客户端自动配置一并排除——§3.2 排雷 3 的反向面）：
+
+```yaml
+# application-test51.yaml —— MCP Server 场景 demo 配置（键的完整规格见本篇 §3.2 全表）
+server:
+  port: 8081                            # 约定端口：同一台机器同时只跑一个 demo 工程
+spring:
+  ai:
+    mcp:
+      server:
+        name: order-mcp-server          # 握手时上报的 Server 名（serverInfo.name），客户端按它认人
+        version: "1.1.0"                # 握手时上报的版本——Server 级版本化的上报位（§4.1）
+        type: ASYNC                     # WebFlux 栈铁律：SYNC 的阻塞实现会卡死 EventLoop（§3.2 排雷 1）
+        protocol: streamable            # Streamable HTTP 单端点 /mcp（§3.1 的生产默认形态）
+        streamable-http:
+          mcp-endpoint: /mcp            # 单端点路径（默认即是 /mcp，写出明示）
+  autoconfigure:
+    exclude:
+      # ---- 数据与存储：demo 不连数据库/Redis ----
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      # ---- 安全：demo 端点不做鉴权（生产必须补，挂点见 §4.3 的 WebFilter）----
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      # ---- OpenAI 全家：本 demo 是纯服务端，零模型调用 ----
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # ---- MCP 客户端：本工程只当 Server 不当 Client（§3.2 排雷 3 的键混淆反向面）----
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+```
+
+Provider 装配全文（§2.2 的"缺此 Bean，tools/list 永远为空"）：
+
+```java
+// test/test51/config/McpExposureConfig.java —— Provider Bean：§2.2 的"缺此 Bean，tools/list 永远为空"
+package test.test51.config;
+
+import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.ai.tool.method.MethodToolCallbackProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import test.test51.tools.OrderQueryTools;
+import test.test51.tools.OrderQueryV2Tools;
+
+/**
+ * 工具暴露装配：把两个工具类的 @Tool 方法收拢成 ToolCallbackProvider。
+ * 服务端自动装配（§2.1 实证的 ToolCallbackConverterAutoConfiguration）会把它
+ * 转成 MCP 工具规格聚合进 McpServer——没有这个 Bean，@Tool 方法不进 tools/list。
+ */
+@Configuration
+public class McpExposureConfig {
+
+    @Bean
+    public ToolCallbackProvider toolCallbackProvider(OrderQueryTools orderQueryTools,
+                                                     OrderQueryV2Tools orderQueryV2Tools) {
+        return MethodToolCallbackProvider.builder()
+                .toolObjects(orderQueryTools, orderQueryV2Tools)   // 两个工具类一次收拢
+                .build();
+    }
+}
+```
+
+场景一/三共用的工具类全文（`域_能力_动作` 命名即 §4.1 的落地；演示库固定两单——同样入参永远同样出文，这是报文能逐字对照的前提）：
+
+```java
+// test/test51/tools/OrderQueryTools.java —— 场景一工具：订单域两个只读查询（@Tool 路径 A，§2.2 同款写法）
+package test.test51.tools;
+
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.stereotype.Component;
+
+/**
+ * 订单域查询工具（只读）。工具命名走 §4.1 的 域_能力_动作 规范——
+ * 工具名会原样进 tools/list，多业务线共用一个 Server 时，域前缀就是命名空间。
+ */
+@Component
+public class OrderQueryTools {
+
+    // 查订单详情：演示库固定收录两单，同样入参永远同样出文——
+    // 这是本节 curl 报文能逐字对照的前提（确定性验证优先于数据丰富度）
+    @Tool(name = "order_query_detail",
+            description = "根据订单号查询订单详情，返回金额、状态与物流单号（只读查询）")
+    public String queryDetail(
+            @ToolParam(description = "订单号，格式 ORD-数字，演示库收录 ORD-1024 与 ORD-2048") String orderId) {
+        if ("ORD-1024".equals(orderId)) {
+            return "订单 ORD-1024：金额 ¥299.00，状态 已发货，物流 SF1024000001";
+        }
+        if ("ORD-2048".equals(orderId)) {
+            return "订单 ORD-2048：金额 ¥128.00，状态 已签收，物流 SF2048000002";
+        }
+        // 未收录单号不抛异常——回工具级兜底文案，报文形态仍是 isError:false 的正常结果
+        return "订单 " + orderId + "：未找到（演示库仅收录 ORD-1024 与 ORD-2048）";
+    }
+
+    // 统计客户近 N 天订单总额：入参两个，覆盖"多参数工具"的 inputSchema 形态
+    @Tool(name = "order_sum_recent",
+            description = "统计某客户近 N 天的订单总金额与订单数（只读查询）")
+    public String sumRecent(
+            @ToolParam(description = "客户 ID，形如 C-9001") String customerId,
+            @ToolParam(description = "统计天数，取值 1-90") int days) {
+        // 演示库固定值：总额与单数不随调用变化——tools/call 报文逐字可对照
+        return "客户 " + customerId + " 近 " + days + " 天订单总额：¥1580.50，共 3 单";
+    }
+}
+```
+
+**场景一：企业工具中台上线——curl 三连验收，报文逐字可对照**
+
+- **业务现场**：订单团队刚把订单查询工具挂上公司工具中台，上线验收人要证据："依赖装配、Schema 生成、工具执行，三件事各自验过了吗？"
+- **痛点**：MCP Server 的消费方是 LLM 宿主——没有 §3.4 的验证三招，每次验收都得起一个真 Agent，反馈链路又长又抖。
+- **落点**：§3.4 招二的 curl 三连（initialize → tools/list → tools/call）。MCP 报文完全确定：请求是写在 curl 里的 JSON-RPC，响应由框架按规范产出——验收证据可以逐字归档。
+- **设计要点**：第 2 连盯三处——工具名（域前缀即命名空间）、`description`（模型决策调用与否的唯一依据，§4.2 Schema 质量卡口管的就是它）、`inputSchema.required`（框架从 `@ToolParam` 自动生成）；第 3 连盯 `isError:false` 与 `text`——String 返回值被 Jackson 序列化成带引号 JSON 字符串（§3.4 招二细节③的现场复现）。
+
+✅ **立即验证**：先起工程（IDE 跑 `ApplicationTest51` 的 main，或 `mvn spring-boot:run`），看到日志 `Netty started on port 8081` 再开打。第 1 连握手——`-D -` 打响应头，`grep` 留下确定性三行（`Mcp-Session-Id` 每次启动重新生成，照抄时以实际值为准）：
+
+```bash
+# 第 1 连：initialize 握手
+curl -s -D - -o /dev/null -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl-probe","version":"0.1"}}}' \
+  | grep -iE "^HTTP|^Mcp-Session-Id|^Content-Type"
+```
+
+预期输出原文（实测）：
+
+```text
+HTTP/1.1 200 OK
+Content-Type: application/json
+Mcp-Session-Id: 60435b30-f548-4ac9-b0ef-21e171445a69
+```
+
+第 2 连看清单（`SID` 从第 1 连复制）——同一端点 `initialize` 回 JSON、`tools/list` 回 SSE 帧（§3.4 招二细节①），照读 `data:` 行：
+
+```bash
+SID=粘贴第 1 连的会话 ID
+curl -s -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+```
+
+预期输出原文（实测，SSE 帧全文）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"order_query_detail","description":"根据订单号查询订单详情，返回金额、状态与物流单号（只读查询）","inputSchema":{"additionalProperties":false,"type":"object","properties":{"orderId":{"type":"string","description":"订单号，格式 ORD-数字，演示库收录 ORD-1024 与 ORD-2048"}},"required":["orderId"]}},{"name":"order_query_detail_v2","description":"v2：查订单详情，在 v1（金额/状态/物流单号）之上追加预计送达时间与物流轨迹条数（只读查询）","inputSchema":{"additionalProperties":false,"type":"object","properties":{"orderId":{"type":"string","description":"订单号，格式 ORD-数字，演示库收录 ORD-1024 与 ORD-2048"}},"required":["orderId"]}},{"name":"order_sum_recent","description":"统计某客户近 N 天的订单总金额与订单数（只读查询）","inputSchema":{"additionalProperties":false,"type":"object","properties":{"customerId":{"type":"string","description":"客户 ID，形如 C-9001"},"days":{"type":"integer","description":"统计天数，取值 1-90"}},"required":["customerId","days"]}}]}}
+```
+
+（v2 工具来自场景二的类——骨架四件建齐后再跑，清单就是上面这样；只建场景一的 `OrderQueryTools` 时清单少 `order_query_detail_v2` 一项。）这份 `data:` 行就是"Schema 框架生成"的验收证据：`description` 原样进清单、参数类型 `string/integer` 自动推断、`required` 按 `@ToolParam` 默认必填生成、`additionalProperties:false` 兜底。第 3 连实际执行一次：
+
+```bash
+curl -s -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"order_query_detail","arguments":{"orderId":"ORD-1024"}}}'
+```
+
+预期输出原文（实测）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"\"订单 ORD-1024：金额 ¥299.00，状态 已发货，物流 SF1024000001\""}],"isError":false}}
+```
+
+三连全绿 = 依赖装配、Schema 生成、执行链三件事全部实证通过（§3.4 的验证完成判据）——验收证据可直接归档。失败按招三的表对号入座：工具不在清单 = Provider Bean 没接上，回 §2.1 装配链"源头 Bean → 聚合装配类 → Transport"逐层查。
+
+**场景二：命名空间与版本化治理——tools/list 里的治理结果**
+
+- **业务现场**：订单工具要升级——返回值新增"预计送达时间与物流轨迹条数"，但老客户端（客服 Agent）还在按 v1 的返回文案解析，直接覆盖旧名就是静默砸调用方。
+- **痛点**：裸工具名没有版本语义，升级只有"不动"和"覆盖"两个选项，灰度期两版并存没有协议面表达。
+- **落点**：§4.1 的工具级版本化——破坏性变更不覆盖旧名，v2 用新名并行暴露，客户端按名迁移；旧名下线走 §2.5 的 `removeTool` + `notifyToolsListChanged` 广播。域前缀 `order_` 同时是命名空间（§4.1 的 `域_能力_动作`）。
+- **设计要点**：治理结果在协议面直接可见——重打 `tools/list` 抽工具名，v1 与 v2 同清单并行；对同一单号各调一版，返回文本的差异就是版本演化的报文证据。
+
+场景二的工具类全文（新文件，照抄即用；建好后重启工程，沿用场景一的会话）：
+
+```java
+// test/test51/tools/OrderQueryV2Tools.java —— 场景二工具：v2 并行暴露（§4.1 的工具级版本化）
+package test.test51.tools;
+
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.stereotype.Component;
+
+/**
+ * 订单查询的 v2 版本：在 v1 之上追加预计送达时间与物流轨迹条数。
+ * §4.1 的版本化纪律：破坏性变更不覆盖旧名——新名 order_query_detail_v2 与旧名
+ * order_query_detail 并行暴露，客户端按名迁移；旧名下线走 §2.5 的 removeTool + 广播。
+ */
+@Component
+public class OrderQueryV2Tools {
+
+    // v2 与 v1 是两个独立工具：同一份清单里并行可见（本场景的 tools/list 抽名验证）
+    @Tool(name = "order_query_detail_v2",
+            description = "v2：查订单详情，在 v1（金额/状态/物流单号）之上追加预计送达时间与物流轨迹条数（只读查询）")
+    public String queryDetailV2(
+            @ToolParam(description = "订单号，格式 ORD-数字，演示库收录 ORD-1024 与 ORD-2048") String orderId) {
+        if ("ORD-1024".equals(orderId)) {
+            return "订单 ORD-1024：金额 ¥299.00，状态 已发货，物流 SF1024000001，预计 11-12 送达，轨迹 4 条";
+        }
+        if ("ORD-2048".equals(orderId)) {
+            return "订单 ORD-2048：金额 ¥128.00，状态 已签收，物流 SF2048000002，预计 已送达，轨迹 6 条";
+        }
+        // 与 v1 同一套兜底文案——版本演化只改增强字段，错误语义两版一致
+        return "订单 " + orderId + "：未找到（演示库仅收录 ORD-1024 与 ORD-2048）";
+    }
+}
+```
+
+✅ **立即验证**——重发 `tools/list`，只抽工具名（`grep -o` 提取全部 `"name":"..."`；`inputSchema` 里没有 name 键值对，抽出来的恰好就是工具清单）：
+
+```bash
+curl -s -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":5,"method":"tools/list"}' \
+  | grep -o '"name":"[^"]*"'
+```
+
+预期输出原文（实测）：
+
+```text
+"name":"order_query_detail"
+"name":"order_query_detail_v2"
+"name":"order_sum_recent"
+```
+
+v1 与 v2 出现在同一份清单里——这就是"按名迁移"的协议面形态。再对同一单号调 v2，和场景一第 3 连的 v1 报文对照：
+
+```bash
+curl -s -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"order_query_detail_v2","arguments":{"orderId":"ORD-1024"}}}'
+```
+
+预期输出原文（实测）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":"\"订单 ORD-1024：金额 ¥299.00，状态 已发货，物流 SF1024000001，预计 11-12 送达，轨迹 4 条\""}],"isError":false}}
+```
+
+同一单号，v2 的 `text` 比 v1 多出"预计 11-12 送达，轨迹 4 条"——增量字段通过新工具名表达，老客户端继续调 v1 拿旧形态，零破坏。迁移完成后的旧名下线与全员广播，机制在 §2.5。命名不规范的工具在 §4.2 的准入第一卡口就该被拦下——`域_能力_动作` 正则校验不过，根本轮不到进清单。
+
+**场景三：准入与错误语义——两种错误，两种报文**
+
+- **业务现场**：验收人继续追问："调用方传错了怎么办？"——工具名写错、参数漏传，报文长什么样、客户端该按什么语义处理？
+- **痛点**：两类失败在协议上是**两层**的，混为一谈客户端就不知道该"换工具"还是"改参数"；更危险的是把 schema 校验失败当协议错误处理，重试逻辑会写错方向。
+- **落点**：§3.4 招三的负路径实证口径——**协议级 error 只归 method/tool 不存在**（method 不存在 `-32601`、tool 不存在 `-32602`），走 JSON-RPC `error` 对象；**入参 schema 校验失败走工具级错误**（`result.isError:true`），不是协议 error。校验这层是服务端内建默认（§3.3 的 `validateToolInputs`），不用写一行校验代码。
+- **设计要点**：三发负路径请求全部打在场景一的工具清单上——错误报文与正常报文同帧对比，两层语义一目了然。
+
+✅ **立即验证**（沿用场景一会话）——第 1 发：调一个协议方法面里不存在的 `tools/history`：
+
+```bash
+# 第 1 发：method 不存在 → 协议级 error。-m 5 限时：这类报文送达后 SSE 流不关，
+# curl 会挂到超时才退（退出码 28）——与 §3.4 招三对 GET /mcp 的处理同源：手测加限时，报文照读 data: 行
+curl -s -m 5 -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":9,"method":"tools/history","params":{}}'
+```
+
+预期输出原文（实测）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":9,"error":{"code":-32601,"message":"Method not found: tools/history"}}
+```
+
+第 2 发：调一个清单里不存在的工具名：
+
+```bash
+curl -s -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"order_delete_order","arguments":{"orderId":"ORD-1024"}}}'
+```
+
+预期输出原文（实测）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":10,"error":{"code":-32602,"message":"Unknown tool: invalid_tool_name","data":"Tool not found: order_delete_order"}}
+```
+
+一个实测细节值得记住：`error.message` 里的 `invalid_tool_name` 是 SDK 消息模板的占位残留，**真正的工具名在 `data` 字段**（`Tool not found: order_delete_order`）——写客户端错误解析时按 `data` 取，别信 message。第 3 发：调真实工具但漏传必填参数 `days`：
+
+```bash
+curl -s -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"order_sum_recent","arguments":{"customerId":"C-9001"}}}'
+```
+
+预期输出原文（实测）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":11,"result":{"content":[{"type":"text","text":"Tool (order_sum_recent) input validation failed: Validation failed: JSON schema validation errors: [: 未找到所需属性“days”]"}],"isError":true}}
+```
+
+三发对比就是准入与错误语义的完整地图：
+
+| 发 | 请求 | 报文形态 | 语义层 | 客户端正确动作 |
+|---|---|---|---|---|
+| 1 | `tools/history`（method 不存在） | `error.code = -32601` | 协议级 | 方法面没这个方法——查协议版本与能力声明 |
+| 2 | `tools/call` 工具名不存在 | `error.code = -32602` | 协议级 | 清单没这个名字——刷新 `tools/list` 或改名重试 |
+| 3 | `order_sum_recent` 漏 `days` | `result.isError = true` | 工具级 | 按缺失属性修参数重试——方法与工具都没错 |
+
+同一套判据往上游再接一层：这三发是"调用方传错"的**运行时**形态；§4.2 的准入三卡口管的是"工具上线**前**"的形态——命名规范校验（场景二的 `order_` 前缀）、Schema 质量校验（场景一第 2 连盯的 `required`/`description`）、安全审查。上线前卡一层、运行时兜一层，工具治理才算闭环。
+
+❓ **一问自查**：
+
+1. 场景一第 2 连清单里的 `inputSchema.required` 是谁生成的？（框架——`@ToolParam` 的描述进 `properties`、必填性进 `required`，你写工具时没写一行 Schema 代码；§3.4 招二第 2 连验证的就是这条生成链。）
+2. 场景三第 2 发的报文里，工具名应该从哪个字段取？（`data` 字段——`error.message` 里的 `invalid_tool_name` 是 SDK 消息模板的占位残留，实测原文见上文。）
+3. 第 3 发的响应为什么是 `result` 开头而不是 `error`？（schema 校验失败走工具级错误 `isError:true`——协议级 error 只归 method/tool 不存在；客户端按"修参数重试"处理，而不是"查协议"。）
+
+## 7. 适用场景与不适用场景
 
 **适用场景**：
 
@@ -1334,7 +1728,7 @@ graph LR
 - 期望"服务端自带观测就绪"：如 §4.4 实证，mcp-core 2.0.0 无内建埋点，观测体系要自建——没有可观测团队配合的项目先掂量这条成本。
 
 
-## 7. 总结
+## 8. 总结
 
 本文把 [教程 05-SpringAI核心机制/10-MCP协议] 的服务端侧补成全景，核心结论按"实证—开发—传输—治理—网关"五层收拢：
 
@@ -1344,7 +1738,7 @@ graph LR
 4. **治理四件套**：命名空间与三层版本化；准入（命名/Schema/安全三级卡口 + 注册清单）；鉴权（transport 层 WebFilter + Bearer + Reactor Context，规范依据 OAuth 2.1）；观测（无内建埋点 → WebFilter 链自建 span/指标，内容级审计分离落库）。
 5. **网关化**：聚合/裁剪/审计/限流的统一接入面，裁剪前移到清单层收缩攻击面；工程演进全量落地在 [项目 03-MCP工具网关/00-需求分析与架构设计.md]。
 
-下一步学习建议：动手按 §2 跑通一个 ASYNC + streamable 的最小 Server，再读 [项目 03-MCP工具网关/01-最小Demo搭建.md] 对照工程化差距；想深入鉴权体系读 [教程 12-Agent安全深度/05-Agent机器身份与OAuth]，想深入观测对齐读 [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]；客户端侧的对接全景（装配/生命周期/白名单/变更事件/自愈）读 [教程 05-SpringAI核心机制/10-MCP协议 §2.4、§5]，与本文合起来构成 MCP 的完整闭环（10 篇 §10 有全链路闭环地图）。
+下一步学习建议：动手按 §2 跑通一个 ASYNC + streamable 的最小 Server，再读 [项目 03-MCP工具网关/01-最小Demo搭建.md] 对照工程化差距；想深入鉴权体系读 [教程 12-Agent安全深度/05-Agent机器身份与OAuth]，想深入观测对齐读 [教程 13-Observation可观测/11-深度整合：SpringAI2与Observation的完整结合面]；客户端侧的对接全景（装配/生命周期/白名单/变更事件/自愈）读 [教程 05-SpringAI核心机制/10-MCP协议 §2.4、§5]，与本文合起来构成 MCP 的完整闭环（10 篇 §9.2 有全链路闭环地图）。
 
 ### 合上书自测
 

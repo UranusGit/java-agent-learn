@@ -81,7 +81,7 @@ graph TB
 | **Demo 3（§4）** | 把自己的工单系统暴露为 MCP Server | 任何 MCP 客户端都能发现并调用你的工单工具 | 服务端依赖与配置、`@Tool` 显式注册铁律、错误两层语义、@Tool vs MCP 选型 |
 | **Demo 4（§5）** | 企业场景：对接多个 Server、管权限、盯健康 | 白名单生效、工具清单自动刷新、断线自愈 | Bean 全景、`McpToolFilter`、工具名冲突、变更事件链、凭证定制、连接健康 |
 
-§6 起是"把 demo 推向生产"（慢调用的超时/取消/进度、协议版本演进），§7 是安全落地，§8 收官总结。
+§6 起是"把 demo 推向生产"（慢调用的超时/取消/进度、协议版本演进），§7 是安全落地，§8 是企业级应用场景，§9 收官总结。
 
 ### 1.4 我们要搭的系统：三个角色
 
@@ -1671,9 +1671,607 @@ graph TB
 > **想深入？→ [教程 12-Agent安全深度/02-ToolPoisoning攻击]**：MCP Server 被篡改后的工具投毒攻击与防御方案。
 
 
-## 8. 适用场景、总结与闭环地图
+## 8. 企业级应用场景
 
-### 8.1 适用场景与不适用场景
+> **本节做什么**：前文四个 demo 回答了"MCP 协议怎么用"（第一次连接 → 接入 ChatClient → 自建 Server → 企业级多 Server 对接）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§8.1 是看图题（每个行业的现场长什么样），§8.2 是照抄题（三个场景各配一个**双进程自包含小工程**——MCP 的企业形态天然是 Server/Client 两个应用）。与本篇 §9「适用场景、总结与闭环地图」分工：那边是选型判断题，这边是行业现场题。
+
+### 8.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个技术点接住 |
+|---|---|---|---|
+| 企业工具中台 | 平台组把订单、库存、工单、CRM 四个系统的能力做成"AI 工具市场"，全公司 Agent 共用 | `@Tool` 进程内写法下每个 Agent 工程各复制一份工具代码，改一处要发 N 个应用 | 工具侧做 MCP Server 统一暴露（§4.3 显式 Provider）+ 消费侧多连接聚合进 ChatClient（§3.2/§5.2）——工具写一次全平台复用 |
+| ISV/开放平台 | 软件商把物流查询、支付能力标准化，提供给客户的 AI 应用接入 | 每家客户的 LLM 平台不同，N 家平台 × M 个工具各写一套适配 | MCP 的 N+M 红利（§1.2）：一个 Server + 标准协议，所有 MCP 宿主 `tools/list` 自动发现 |
+| 跨部门工具治理 | 第三方 Server 给了 30 个工具，合规部门只允许模型用其中 5 个 | MCP 协议本身没有白名单概念，模型可见面不受控 | `McpToolFilter` 一个 Bean 收缩 Provider 层（§5.3）——协议面不动、模型面收缩 |
+| 多团队平台·工具热上下线 | 工具团队运行时上下线工具，接入方的模型可见清单要跟着动 | 人肉通知 + 重启，清单永远滞后 | `tools/list_changed` → `McpToolsChangedEvent` 事件链自动失效缓存（§5.5），业务钩子做审计告警 |
+| 金融合规·调用审计 | 监管要求每笔 AI 发起的资金操作可归因（谁、调了什么、参数、结果） | 工具在独立进程，调用链路散，事后说不清 | 错误两层语义（§4.4）+ 审计日志四元组（§7.2④）+ 高危工具 HITL 审批（§7.2⑤） |
+| 电商中台 | 订单/库存/物流能力要同时供给自家 Agent、商家工具、桌面 AI 三类客户端 | 每类客户端各接一套内部 API，暴露面失控 | `@Tool` + 显式 Provider 即 MCP Server（§4.3）：任何 MCP 客户端自动发现与调用（Demo 2 全链路） |
+| 微服务拓扑·先启动的一方 | 客户端应用先发布上线，工具服务还在部署队列里排队 | 默认 `initialized: true` 启动即握手，服务端不在线 → 启动失败 exit 1 | `initialized: false` + 首调补握手自愈（§2.4）——失败位置从启动期挪到首调期 |
+| 多供应商对接·工具撞名 | 工单、CRM、文件三个 Server 家家都有 `search` 工具 | 模型工具列表撞名，调用无法指定命中谁 | 冲突消解 `alt_N_`（§5.4）：要可读命名空间自定义 `McpToolNamePrefixGenerator` |
+| AI 网关·统一出口 | 几十个 Agent 各自持上游 Server 凭证，泄露面大 | 凭证散落各应用，轮换一次要改一处 | `McpClientCustomizer` 逐连接注入凭证与超时（§5.6）+ OAuth 2.1 资源指示器绑定 |
+| 长任务工具 | AI 发起的数据导出、爬虫、批处理要跑几分钟 | 一问一答模型干等，超时误杀、取消无门 | 慢调用三件套：分级超时/取消/进度通知（§6.1）；Tasks 演进观察（§6.2） |
+| 桌面 AI 助手生态 | 让用户在 Claude Desktop 这类宿主里直接用企业内网工具 | 内网 HTTP 服务无法暴露公网 | stdio 本地子进程形态（§2.2 场景二）：宿主拉起子进程，不出网 |
+| 供应链安全·第三方 Server 接入评审 | 接入社区/第三方 MCP Server，怕 npm 包被投毒 | `npx -y` 不问就拉包执行，恶意代码以你的进程权限跑 | §7.2 五条要点：最小权限/凭证专用/沙箱隔离/审计/HITL |
+
+> 共同判据一眼看穿：上表能落地的行，全部出现"**工具/能力要跨进程、跨团队或跨平台被复用**"。反例是单应用内部、一两个简单工具的场景（§9.1 的不适用场景）——`@Tool` 一行注解解决的事，不必为它拉起一套协议。
+
+### 8.2 重点场景 × 基础 demo：照抄就能跑
+
+三个最高频的落地形态——**统一接入、白名单管控、离线自愈**（分别是 Demo 2 调用全链路、§5.3、§2.4 的企业版）。MCP 的企业形态天然是**两个进程**：工具方跑一个 Server 应用、消费方跑一个 Client 应用——所以本篇 demo 与前两篇的单工程不同，照双包形态建：client/server 两个包同目录、各一个启动类、各一份 profile 配置。
+
+> **demo 工程约定（逐字自洽）**：包根 `test.test50.client` / `test.test50.server`，启动类 `ApplicationClientTest50` / `ApplicationServerTest50`，client 路由前缀 `/test50/**`，profile 名 `test50-client` / `test50-server` 与配置文件名逐字一致；工程号本身可以换（本篇 = **test50**），自洽不能破。端口：client **8081** / server **8181**（两个进程并存，各占一个端口）。依赖零新增——全家桶 pom 已带两个 MCP starter（`spring-ai-starter-mcp-client` 与 `spring-ai-starter-mcp-server-webflux`）；两份 yaml 全文给出，exclude 清单照抄即可。跑法：**双终端**——server 一个终端、client 一个终端，curl 打 client。
+
+demo 骨架目录树（场景一建好全部骨架；场景二只加两个 client 端新文件；场景三零新代码）：
+
+```text
+src/main/java/test/test50/
+├── client/                                  # 客户端应用（消费方）：连 MCP Server、把远程工具接进 ChatClient
+│   ├── ApplicationClientTest50.java         # client 启动类：挂 profile test50-client，端口 8081
+│   ├── config/
+│   │   ├── McpClientConfig.java             # 场景一：ChatClient 装配（MCP 工具进对话）
+│   │   └── ToolWhitelistConfig.java         # 场景二新增：白名单 Bean + 启动双清单报告
+│   └── controller/
+│       ├── AgentController.java             # 场景一：/test50/agent 一句话调远程工具
+│       └── ToolInventoryController.java     # 场景二新增：双清单 HTTP 出口
+└── server/                                  # 服务端应用（工具方）：把业务工具暴露为标准 MCP 服务
+    ├── ApplicationServerTest50.java         # server 启动类：挂 profile test50-server，端口 8181
+    ├── config/
+    │   └── McpServerConfig.java             # 显式 Provider Bean：§4.3 铁律的落地
+    └── tools/
+        └── BusinessTools.java               # 三个业务工具：订单查询/库存查询/退款提交
+src/main/resources/
+├── application-test50-client.yaml           # client 配置全文（本节给出）
+└── application-test50-server.yaml           # server 配置全文（本节给出）
+```
+
+**骨架八件（先建好，三个场景共用）**——两个启动类全文（文件名与类名逐字对应，一文件一 public 类型）：
+
+```java
+// test/test50/server/ApplicationServerTest50.java —— server 启动类：profile 与配置文件名逐字自洽
+package test.test50.server;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 企业场景 demo·server 端：把业务工具暴露为标准 MCP Server（端口 8181）
+ */
+@SpringBootApplication
+public class ApplicationServerTest50 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationServerTest50.class);
+        application.setAdditionalProfiles("test50-server");   // 挂上 application-test50-server.yaml
+        application.run(args);
+    }
+}
+```
+
+```java
+// test/test50/client/ApplicationClientTest50.java —— client 启动类：profile 与配置文件名逐字自洽
+package test.test50.client;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 企业场景 demo·client 端：连 MCP Server 并把远程工具接进 ChatClient（端口 8081）
+ */
+@SpringBootApplication
+public class ApplicationClientTest50 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationClientTest50.class);
+        application.setAdditionalProfiles("test50-client");   // 挂上 application-test50-client.yaml
+        application.run(args);
+    }
+}
+```
+
+server 端工具类全文（三个工具：两个查询 + 一个高危写操作——高危工具是场景二白名单的"过滤对象"）：
+
+```java
+// test/test50/server/tools/BusinessTools.java —— 模拟"订单系统 + 库存系统"统一暴露的工具集
+package test.test50.server.tools;
+
+import java.util.Map;
+
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.stereotype.Component;
+
+/**
+ * 企业业务工具集：订单/库存查询 + 退款提交（高危）。
+ * 数据用内存 Map 固定死——保证 demo 的工具返回值逐字可复现；真实工程里这里换成 Service 查库。
+ */
+@Component
+public class BusinessTools {
+
+    // 内存订单表：三条固定数据，demo 输出的确定性锚点
+    private static final Map<String, String> ORDERS = Map.of(
+            "ORD-2024-9001", "订单 ORD-2024-9001：金额 ¥299.00，状态=已发货，物流单号 SF1234567（顺丰）",
+            "ORD-2024-9002", "订单 ORD-2024-9002：金额 ¥1,299.00，状态=已签收，物流单号 SF7654321（顺丰）",
+            "ORD-2024-9003", "订单 ORD-2024-9003：金额 ¥59.90，状态=已取消，无物流");
+
+    // 内存库存表：SKU → 数量
+    private static final Map<String, Integer> STOCK = Map.of(
+            "SKU-1001", 42,
+            "SKU-1002", 0,
+            "SKU-1003", 7);
+
+    // 查询类工具一：订单查询——场景一里模型经 MCP 协议真实调用它
+    @Tool(description = "按订单号查询订单详情，返回金额、状态与物流单号。订单号格式 ORD-XXXX-XXXX")
+    public String queryOrder(
+            @ToolParam(description = "订单号，例如 ORD-2024-9001") String orderId) {
+        // 服务端确定性打印：客户端经协议调到这里时，8181 控制台必然出现这一行
+        System.out.println("[test50-server] 工具执行 queryOrder，orderId=" + orderId);
+        // 订单不存在不算协议错误：按 §4.4 错误两层语义回可行动文本，让模型向用户解释
+        return ORDERS.getOrDefault(orderId, "订单 " + orderId + " 不存在，请核对订单号格式（ORD- 开头）");
+    }
+
+    // 查询类工具二：库存查询
+    @Tool(description = "按商品 SKU 查询当前库存数量。SKU 格式 SKU-XXXX")
+    public String queryInventory(
+            @ToolParam(description = "商品 SKU，例如 SKU-1001") String sku) {
+        System.out.println("[test50-server] 工具执行 queryInventory，sku=" + sku);
+        Integer count = STOCK.get(sku);
+        return count == null ? "SKU " + sku + " 不存在" : "SKU " + sku + " 当前库存 " + count + " 件";
+    }
+
+    // 高危写操作：白名单演示用——客户端不放行，模型看不见它（场景二的双清单对比就差它一个）
+    @Tool(description = "按订单号提交退款申请，属于资金操作，需要谨慎调用")
+    public String submitRefund(
+            @ToolParam(description = "要退款的订单号") String orderId,
+            @ToolParam(description = "退款原因") String reason) {
+        System.out.println("[test50-server] 工具执行 submitRefund，orderId=" + orderId + "，reason=" + reason);
+        return "退款申请已受理：订单 " + orderId + "，原因 " + reason + "，预计 1-3 个工作日原路退回";
+    }
+}
+```
+
+server 端显式 Provider 全文（§4.3 铁律：缺了这个 Bean，握手照常成功但 `tools/list` 永远是空）：
+
+```java
+// test/test50/server/config/McpServerConfig.java —— §4.3 铁律的落地
+package test.test50.server.config;
+
+import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.ai.tool.method.MethodToolCallbackProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import test.test50.server.tools.BusinessTools;
+
+/**
+ * @Component + @Tool 不会自动注册进 MCP Server——必须显式声明 MethodToolCallbackProvider Bean
+ */
+@Configuration
+public class McpServerConfig {
+
+    // 显式把工具对象喂给 Provider：扫描 @Tool 方法生成工具定义与 JSON Schema
+    @Bean
+    public ToolCallbackProvider businessToolProvider(BusinessTools businessTools) {
+        return MethodToolCallbackProvider.builder()
+                .toolObjects(businessTools)
+                .build();
+    }
+}
+```
+
+`src/main/resources/application-test50-server.yaml` 全文照抄（exclude 清单 = 把与"纯 MCP Server"无关的自动配置关掉；**MCP 服务端自动配置不排除**——本端就是服务端）：
+
+```yaml
+server:
+  port: 8181
+spring:
+  ai:
+    mcp:
+      server:
+        name: test50-tools-server        # MCP 握手时上报的 Server 名（serverInfo.name 的去向）
+        version: 1.0.0
+        type: ASYNC                      # WebFlux 栈必须 ASYNC——SYNC 的阻塞实现会卡死 EventLoop（§4.2）
+        protocol: streamable             # Streamable HTTP 单端点 /mcp（默认值即是，写出明示）
+        streamable-http:
+          mcp-endpoint: /mcp             # 协议端点路径，客户端 url 与它对齐
+  autoconfigure:
+    exclude:                              # 关掉与本端无关的自动配置：本端不连库、不用 AI 模型
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+```
+
+client 端装配与端点全文（场景一的完整消费侧——场景二再加两个新文件）：
+
+```java
+// test/test50/client/config/McpClientConfig.java —— 场景一：把 MCP 工具接进 ChatClient（§3.2 同款入口）
+package test.test50.client.config;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * 注入 starter 自动组装的 ToolCallbackProvider——底层是若干 McpSyncClient，每个 Client 与一个 Server 1:1
+ */
+@Configuration
+public class McpClientConfig {
+
+    @Bean
+    public ChatClient chatClient(ChatClient.Builder builder, ToolCallbackProvider mcpToolProvider) {
+        return builder
+                // defaultTools(Object...) 是 2.0.0 统一入口：按 instanceof 自动分派 Provider/ToolCallback/@Tool POJO
+                .defaultTools(mcpToolProvider)
+                .build();
+    }
+}
+```
+
+```java
+// test/test50/client/controller/AgentController.java —— 场景一：一句话让模型调远程工具
+package test.test50.client.controller;
+
+import java.util.List;
+
+import io.modelcontextprotocol.client.McpSyncClient;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/**
+ * §3 调用全链路的企业版。调用前后各打一行握手状态：场景三将用这两行
+ * 证明"首调自动补握手"的自愈（initialized=false 时调用前必为 false，服务端恢复后一次调用即翻转 true）。
+ */
+@RestController
+@RequestMapping("/test50/agent")
+public class AgentController {
+
+    private final ChatClient chatClient;
+    private final List<McpSyncClient> clients;   // 每个配置的连接一个客户端实例（§5.2 Bean 全景）
+
+    public AgentController(ChatClient chatClient, List<McpSyncClient> clients) {
+        this.chatClient = chatClient;
+        this.clients = clients;
+    }
+
+    @GetMapping
+    public Mono<String> agent(@RequestParam String question) {
+        // .call() 是阻塞调用：包进 fromCallable 并 subscribeOn 切到弹性池——EventLoop 上禁止 block（WebFlux 铁律）
+        return Mono.fromCallable(() -> {
+                    McpSyncClient client = clients.getFirst();   // 本 demo 只有一条连接 business
+                    // 调用前只打 isInitialized（未握手时 getServerInfo() 是 null，取 .name() 会空指针）
+                    System.out.println("[test50-client] 调用前：isInitialized=" + client.isInitialized());
+                    // 这一次调用内部：getToolCallbacks 拉清单（未握手则自动补握手）→ 模型选工具 → tools/call → 汇总回答
+                    String reply = chatClient.prompt()
+                            .user(question)
+                            .call()
+                            .content();
+                    // 调用后握手必已完成，取 serverInfo.name() 安全——它是 yaml 里 spring.ai.mcp.server.name 的去向
+                    System.out.println("[test50-client] 调用后：isInitialized=" + client.isInitialized()
+                            + "，serverInfo=" + client.getServerInfo().name());
+                    return reply;
+                })
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+`src/main/resources/application-test50-client.yaml` 全文照抄（exclude 清单 = 关掉与本端无关的自动配置；**MCP 客户端自动配置不排除**——本端就是客户端；`OpenAiChatAutoConfiguration` 也不排除——场景一要真调模型）：
+
+```yaml
+server:
+  port: 8081
+spring:
+  ai:
+    openai:
+      base-url: https://api.deepseek.com      # DeepSeek 的 OpenAI 兼容端点（SDK 在其后拼接 chat/completions）
+      api-key: ${DEEPSEEK_API_KEY}            # 密钥走环境变量，禁止硬编码
+      chat:
+        model: deepseek-chat                  # 对话模型：场景一要真调一次
+    mcp:
+      client:
+        initialized: false                    # 企业客户端标准姿势：服务端晚上线也能启动，首调自动补握手（§2.4）
+        streamable-http:
+          connections:
+            business:                         # 连接名：配置标识（出现在 customizer 回调与变更事件里）
+              url: http://127.0.0.1:8181/mcp  # 本机 server 包的 MCP 端点（mcp-endpoint 与它对齐）
+  autoconfigure:
+    exclude:                                # 关掉与本端无关的自动配置；两个 MCP 自动配置一个都不排
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      - org.springframework.ai.mcp.server.common.autoconfigure.McpServerAutoConfiguration
+```
+
+**场景一：企业多系统工具统一接入——工具在另一个进程，模型用起来却像本地 `@Tool`**
+
+- **业务现场**：平台组把订单、库存两个系统的查询能力做成了公司级 MCP Server（`test50-tools-server`），客服 Agent 作为第一个接入方上线。
+- **痛点**：`@Tool` 进程内写法下，客服 Agent 工程里要复制一份订单查询代码；下个月库存 Agent 上线再复制一份——工具代码越复制越多，改一处要发 N 个应用。
+- **落点**：§4.3 的显式 Provider 让服务端把工具暴露出去，§3.2 的 `defaultTools(provider)` 让客户端一行接进来——工具写一次，所有接入方复用。
+- **设计要点**：确定性证据在三处控制台/响应里——server 控制台的**工具执行行**、client 控制台的**握手状态两行**（`initialized: false` 下第一行必为 false：握手发生在这次调用的内部）、HTTP 响应里的**模型回复**（自然语言，每次生成不同）。
+
+✅ **跑一下**：终端 1 先起 server（见 `Netty started on port 8181` 即成功），终端 2 再起 client（见 `Netty started on port 8081`），然后：
+
+```bash
+curl -s -G "http://localhost:8081/test50/agent" \
+  --data-urlencode "question=帮我查一下订单 ORD-2024-9001 的物流单号"
+```
+
+> `-G` + `--data-urlencode` = 让 curl 把中文与空格正确编码进 query 参数；`-s` 只看响应体。
+
+预期响应（结构形态——模型自然语言内容每次生成不同，以实际返回为准，但必须点名物流单号 SF1234567）：
+
+```text
+订单 **ORD-2024-9001** 的信息如下：
+
+- 金额：¥299.00
+- 状态：已发货
+- 物流单号：**SF1234567**（顺丰）
+
+需要我再帮你查别的吗？
+```
+
+client 控制台预期输出（逐字对照——第一行 false 不是故障，是 §2.4 那张表的"首调补握手"在跑）：
+
+```text
+[test50-client] 调用前：isInitialized=false
+[test50-client] 调用后：isInitialized=true，serverInfo=test50-tools-server
+```
+
+server 控制台预期输出（逐字对照——工具真的在 8181 进程里执行了）：
+
+```text
+[test50-server] 工具执行 queryOrder，orderId=ORD-2024-9001
+```
+
+三处证据连起来读：模型只发了"工具名 + 参数"，跨进程的协议调用由 `McpSyncClient` 代劳——这正是 §3.3 时序图的企业版现场。
+
+**场景二：跨部门工具治理——`McpToolFilter` 只放行查询类，退款工具从模型眼前消失**
+
+- **业务现场**：合规部门评审后裁定：客服 Agent 只允许调用查询类工具；退款是资金操作，必须走人工渠道，不能让模型直接发起。
+- **痛点**：Server 一共给了 3 个工具，其中 `submitRefund` 是高危写操作；MCP 协议没有白名单概念，不治理的话模型可见面 = 协议暴露面。
+- **落点**：§5.3——声明一个 `McpToolFilter` Bean 即生效，过滤发生在 **Provider 层（模型可见面）**，协议层 `listTools()` 照常返回全量。
+- **设计要点**：启动时打印**两份清单对比**（协议层 vs 模型可见面）——治理效果不用猜，两行输出直接看；这就是"白名单管的是模型可见面，不是协议可达面"（§5.3）的可见化。
+
+场景二新增两个 client 端文件（server 端零改动）。第一个：白名单 Bean + 启动报告：
+
+```java
+// test/test50/client/config/ToolWhitelistConfig.java —— 场景二新增文件：白名单 + 启动双清单报告
+package test.test50.client.config;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.spec.McpSchema;
+import org.springframework.ai.mcp.McpToolFilter;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * §5.3 的企业版：一个 McpToolFilter Bean 即生效——过滤发生在 Provider 层（模型可见面），
+ * 协议层 listTools() 不受影响；所以启动报告打印两份清单对比，治理效果一眼可见。
+ */
+@Configuration
+public class ToolWhitelistConfig {
+
+    @Bean
+    public McpToolFilter queryOnlyWhitelist() {
+        // 跨部门放行清单：只开查询类；退款这类资金操作不进白名单，模型看不见就调不到
+        //（单连接 demo 按工具名放行；多连接应先按 connInfo.initializeResult().serverInfo() 分组，§5.3 经典案例）
+        Set<String> allow = Set.of("queryOrder", "queryInventory");
+        return (connInfo, tool) -> allow.contains(tool.name());
+    }
+
+    @Bean
+    public ApplicationRunner startupToolReport(List<McpSyncClient> clients, ToolCallbackProvider mcpTools) {
+        return args -> {
+            McpSyncClient client = clients.getFirst();
+            try {
+                // 协议层清单：直连 SDK，不经过任何过滤器——Server 的真实暴露面（白名单管不到这层）
+                List<McpSchema.Tool> protocolTools = client.listTools().tools();
+                System.out.println("[启动报告] 协议层清单（Server 真实暴露）：" + protocolTools.size() + " 个 "
+                        + protocolTools.stream().map(McpSchema.Tool::name).toList());
+                // 模型可见清单：getToolCallbacks 已经过 McpToolFilter——治理真正生效的位置
+                List<ToolCallback> visible = Arrays.asList(mcpTools.getToolCallbacks());
+                System.out.println("[启动报告] 模型可见清单（白名单过滤后）：" + visible.size() + " 个 "
+                        + visible.stream().map(cb -> cb.getToolDefinition().name()).toList());
+            } catch (Exception e) {
+                // initialized=false + 服务端不在线会走到这：启动成功但还没握手，等首次调用再自愈（场景三）
+                System.out.println("[启动报告] 服务端暂不可达（" + e.getMessage() + "）"
+                        + "——initialized=false 语义：启动成功，等待首次调用自动补握手");
+            }
+        };
+    }
+}
+```
+
+第二个：同样的对比逻辑挂到 HTTP 出口，随时可查（场景三自愈后也用它确认白名单仍在）：
+
+```java
+// test/test50/client/controller/ToolInventoryController.java —— 场景二新增文件：双清单 HTTP 出口
+package test.test50.client.controller;
+
+import java.util.Arrays;
+import java.util.List;
+
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.spec.McpSchema;
+import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/**
+ * 随时打一份"协议层 vs 模型可见面"双清单（与启动报告同一对比逻辑）
+ */
+@RestController
+@RequestMapping("/test50/whitelist")
+public class ToolInventoryController {
+
+    private final McpSyncClient client;
+    private final ToolCallbackProvider mcpTools;
+
+    public ToolInventoryController(List<McpSyncClient> clients, ToolCallbackProvider mcpTools) {
+        this.client = clients.getFirst();
+        this.mcpTools = mcpTools;
+    }
+
+    @GetMapping("/status")
+    public Mono<String> status() {
+        // listTools() 内部是 Mono.block（SDK 同步客户端）——EventLoop 上禁止，切弹性池执行（WebFlux 铁律）
+        return Mono.fromCallable(() -> {
+                    // 协议层：listTools 直连 SDK——Server 真实暴露面（未握手时这步自动补握手）
+                    List<String> protocolNames = client.listTools().tools()
+                            .stream().map(McpSchema.Tool::name).toList();
+                    // 模型可见面：getToolCallbacks 已经过白名单过滤
+                    List<String> visibleNames = Arrays.stream(mcpTools.getToolCallbacks())
+                            .map(cb -> cb.getToolDefinition().name())
+                            .toList();
+                    System.out.println("[双清单] 协议层：" + protocolNames + " / 模型可见：" + visibleNames);
+                    return "协议层（Server 真实暴露）" + protocolNames.size() + " 个：" + protocolNames
+                            + " ｜ 模型可见（白名单后）" + visibleNames.size() + " 个：" + visibleNames;
+                })
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+✅ **跑一下**：加上两个新文件后**重启 client**（server 保持运行），client 控制台启动阶段先看到两份清单对比（逐字对照）：
+
+```text
+[启动报告] 协议层清单（Server 真实暴露）：3 个 [queryOrder, queryInventory, submitRefund]
+[启动报告] 模型可见清单（白名单过滤后）：2 个 [queryOrder, queryInventory]
+```
+
+再打 HTTP 出口随时复查：
+
+```bash
+curl -s "http://localhost:8081/test50/whitelist/status"
+```
+
+预期输出（逐字对照）：
+
+```text
+协议层（Server 真实暴露）3 个：[queryOrder, queryInventory, submitRefund] ｜ 模型可见（白名单后）2 个：[queryOrder, queryInventory]
+```
+
+最后验证治理不碍事——白名单内的工具照常调（server 控制台应出现 `[test50-server] 工具执行 queryInventory，sku=SKU-1002`）：
+
+```bash
+curl -s -G "http://localhost:8081/test50/agent" \
+  --data-urlencode "question=帮我查一下商品 SKU-1002 还有没有货"
+```
+
+预期响应（结构形态——以实际返回为准，但库存数必须是 0 件）：
+
+```text
+商品 **SKU-1002** 目前库存为 **0 件**，暂时无货。
+
+如果你需要，我可以帮你查一下这个商品相关的订单情况，或者你可以考虑其他替代商品。
+```
+
+对照实验：把 `allow` 集合加上 `"submitRefund"` 再重启——模型可见清单变 3 个，双清单只差这一个名字。反着说：`submitRefund` 被过滤后**协议层 `listTools()` 仍返回它**——它没消失，只是模型看不见了；要防的是"连接打不进来"，那是传输层鉴权的事（§5.3/§5.6），别把白名单当鉴权用。
+
+**场景三：服务离线自愈——客户端先上线，工具服务晚到，无需重启即恢复**
+
+- **业务现场**：微服务拓扑下发布有先后——客户端应用先上线，`test50-tools-server` 还在部署队列里排队（滚动发布、扩容、Server 短暂重启都一样）。
+- **痛点**：默认 `initialized: true` 时，这个顺序差就是**启动失败 exit 1**（§2.4 实测表）——一个下游的部署顺序连累客户端的生死。
+- **落点**：§2.4 的架构决策——客户端 yaml 已经写了 `initialized: false`（场景一骨架里就带了），失败从启动期挪到首调期；服务端恢复后**再发一次协议调用即自愈，无需重启**。
+- **设计要点**：本场景**零新代码**——场景一的骨架就按生产姿势配好了。三个确定性证据：① 离线启动成功的启动日志与报告行；② 服务端上线后一次调用的握手翻转两行（false → true）；③ 双清单确认白名单仍在。
+
+✅ **跑一下**（三步操作序列，全部可照抄）：
+
+**第 1 步：停掉 server，重启 client**——把 server 终端 Ctrl+C 停掉，client 终端也停掉后**只重启 client**。client 照常启动成功（对照 `initialized: true` 时同样场景直接启动失败，见 §2.4），控制台预期输出（逐字对照）：
+
+```text
+Netty started on port 8081 (http)
+Started ApplicationClientTest50 in 0.8 seconds (process running for 0.9)
+[启动报告] 服务端暂不可达（Client failed to initialize listing tools）——initialized=false 语义：启动成功，等待首次调用自动补握手
+```
+
+**第 2 步：把 server 拉起来**——server 终端照常启动（见 `Netty started on port 8181`），client 这边什么都不用动。
+
+**第 3 步：对 client 发一次调用**——这就是"首调自动补握手"的自愈现场：
+
+```bash
+curl -s -G "http://localhost:8081/test50/agent" \
+  --data-urlencode "question=帮我查一下订单 ORD-2024-9002 的状态"
+```
+
+预期响应（结构形态——以实际返回为准，但必须是 ORD-2024-9002 的完整信息）：
+
+```text
+订单 **ORD-2024-9002** 的信息如下：
+
+- **金额**：¥1,299.00
+- **状态**：已签收
+- **物流单号**：SF7654321（顺丰）
+```
+
+client 控制台预期输出（逐字对照——两行翻转就是自愈的铁证，全程没有重启过 client）：
+
+```text
+[test50-client] 调用前：isInitialized=false
+[test50-client] 调用后：isInitialized=true，serverInfo=test50-tools-server
+```
+
+server 控制台预期输出（逐字对照）：
+
+```text
+[test50-server] 工具执行 queryOrder，orderId=ORD-2024-9002
+```
+
+收尾再打一次双清单，确认自愈没有把白名单"冲开"：
+
+```bash
+curl -s "http://localhost:8081/test50/whitelist/status"
+```
+
+预期输出（逐字对照——模型可见面仍是 2 个，`submitRefund` 仍不可见）：
+
+```text
+协议层（Server 真实暴露）3 个：[queryOrder, queryInventory, submitRefund] ｜ 模型可见（白名单后）2 个：[queryOrder, queryInventory]
+```
+
+工程化提醒：demo 里"自愈"靠人工再发一次调用；生产把这一步交给重试——`@Scheduled` 定时 `ping()`/`initialize()` 轮询或 Resilience4j Retry（最小代码形态见 §2.4），并把"连接恢复"做成运维可见事件，不要静默。
+
+❓ **一问自查**：
+
+1. 场景二把 `submitRefund` 过滤掉之后，协议层 `client.listTools()` 还能看到它吗？这算不算白名单失效？（能看到——白名单收缩的是 Provider 层的模型可见面，协议面照常；"模型看不见 ≠ 连接打不进"，防连接要靠传输层鉴权，§5.3。）
+2. 场景三客户端没重启就恢复可用，靠的是哪个配置项、哪个动作？（配置项 = `initialized: false`——把握手失败从启动期挪到首调期；动作 = 服务端恢复后再发一次协议调用（或手动 `initialize()`），工具回调清单的首拉失败不会缓存住空结果，下次 `getToolCallbacks()` 自动重拉，§2.4。）
+3. 场景一 client 控制台的"调用前 isInitialized=false"是故障吗？什么时候它会是 true？（不是故障——`initialized: false` 语义下启动期不握手，false 是预期状态；服务端在线且 client 启动后已有任意一次协议调用（比如场景二加了启动报告，`listTools()` 在启动阶段就补了握手）时，它才会是 true。）
+
+## 9. 适用场景、总结与闭环地图
+
+### 9.1 适用场景与不适用场景
 
 **适用场景**：
 
@@ -1690,7 +2288,7 @@ graph TB
 - 工具逻辑简单，用 `@Tool` 一行注解就能解决
 - 单体应用内部，所有工具都在同一个代码仓库
 
-### 8.2 本章总结
+### 9.2 本章总结
 
 | 概念 | 一句话 |
 |------|--------|
