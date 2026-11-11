@@ -3,7 +3,7 @@
 > **定位**：四件事——Pub/Sub 广播（`listenToChannel` 常驻订阅 / `convertAndSend` 发布）、TTL 三条纪律与"永生 key"自检、SCAN 渐进扫键（替代 `KEYS` 的正确姿势）、Lua 脚本把"判+加"两步合成原子（02 篇去重竞态的终点方案）。 **前置**：[00-总览与环境搭建]、[02-五种数据类型操作]（Set 去重的竞态现场）。
 >
 > **API 口径**：spring-data-redis 4.1.0，javap 实证处逐条标注。
-> **demo**：新建 `test`（test01-test03）。
+> **demo**：新建 `test`（test01-test03；§10 企业级场景追加 test04-test10）。
 
 
 ## 1. 从零说起：Pub/Sub 是"广播电台"，不是"队列"
@@ -122,7 +122,7 @@ Redis 官方键空间通知页对这一特性有一句一锤定音的原话：
 
 这和 04 篇 Stream 的消费者组是**本质差异**，不是程度差异——Stream 断线重连从组位移续读一条不漏（漏签收的还在 PEL 里等认领），Pub/Sub 连"账"都没有。完整对照表与"取餐叫号"类比 → [教程 06-RedisReactive技术/04-Stream事件流与消费者组] §8。复现与观察（redis-cli 口径）：
 
-```
+```bash
 # 终端 A：先订阅
 SUBSCRIBE test20:pit1
 # 终端 B：等 A 订阅生效后，把 A 关掉（Ctrl-C）→ 发布 → 再把订阅拉起来
@@ -339,7 +339,424 @@ sequenceDiagram
 
 Pub/Sub 在 Agent 系统里的岗位是**跨实例信号**：配置/策略变更的"叫醒"广播（04 篇 Stream 主通道的加速器）、缓存失效通知、多实例会话事件的信号触发（教程 03-WebFlux与响应式编程 的路线二）。Lua 原子闸门则是 Agent 限流（09 篇令牌桶）与分布式锁（06 篇）的技术底座。Agent 侧架构 → [教程 05-SpringAI核心机制]、[项目 05-对话机器人平台]。
 
-## 10. 回归验证
+## 10. 企业级应用场景
+
+本篇三件工具在企业系统里的岗位各不相同：**Pub/Sub 是跨实例广播**——配置刷新、会话踢出、缓存失效这类"喊一嗓子"（喊给所有在场的人听）；**Lua 是原子闸门**——判与加必须一口气完成的地方（§6 的竞态终点方案）；**TTL + SCAN 是键空间治理**——内存库的卫生制度（§4/§5）。本节先给 15 个行业现场速查表，再展开 7 个重点场景，每个场景配一个完整 `@Test` 方法。
+
+**demo 追加口径**：所有场景方法追加到 §3 的 `Test05` 类内，方法号接续既有 test01-test03（test04 编到 test10），**互不依赖、可单独跑**；新 import 只有两个——`java.util.Map`、`java.util.concurrent.ConcurrentHashMap`，其余复用本篇既有 import（`ReactiveSubscription`、`Disposable`、`List`、`CopyOnWriteArrayList`、`Flux`、`Duration`、`ScanOptions`、`RedisScript`）。跑法与 §3 相同：IDE 绿三角，或 `mvn test -Dtest='test.test20.test.Test05#test04'`（方法号换成对应场景）。
+
+### 10.1 场景速查总表：15 个行业现场
+
+| 行业 | 现场 | 卡点 | 落点（锚本篇） |
+|---|---|---|---|
+| 电商·大促 | 限购阈值/类目开关热更新，几十个实例即时生效 | 改配置要滚动重启，窗口期内新老配置并存 | 频道广播 + 实例订阅刷新（§1/§3/场景一） |
+| 电商·交易 | 同一订单回调重试的幂等去重 | "判+加"两步并发下双双放行（02 篇竞态） | Lua 单脚本原子（§6，与场景四同族） |
+| 金融·交易 | 交易接口每用户秒级限流 | INCR 与 EXPIRE 两步间宕机 → 永生计数 key | Lua INCR+PEXPIRE 原子（§4/§6/场景四） |
+| 金融·风控 | 规则/额度参数热切换 | 规则是各实例内存副本，改一处要全员知道 | 配置广播 + 回权威源拉新（§1/§7.1） |
+| IM/社交 | 多端登录踢出旧设备会话 | 会话注册表在各实例内存，踢出要跨实例喊话 | 踢出信号广播 + 各实例自查登记表（§2/§7/场景二） |
+| IM/社交 | 全局公告横幅（在线者即时可见） | 离线者无需补看——补看反成打扰 | Pub/Sub 纯通知档（§7.1 三问全"不会"） |
+| 在线教育 | 直播教室参数切换（教室服务多副本） | 教室状态散在各副本，参数要全员同步 | 频道广播（§1） |
+| 游戏 | 赛季开关/紧急维护公告跨服推送 | 可丢、全员要听、高频短小 | 广播甜区（§1/§8） |
+| 出行·网约车 | 价格策略热更 + 附近订单缓存失效 | 策略是多实例内存副本；缓存失效要通知所有副本 | 广播 + 失效通知读时回源（§7.1/场景三） |
+| SaaS | 租户级配置按租户广播 | 全局频道订阅面过大，扇出成本失控 | 频道粒度收敛 + 订阅面控制（§7.1 第四问） |
+| IoT/制造 | 边缘网关配置下发（设备影子更新） | 网关离线不能丢配置 | 信号广播 + 影子落地回源（§7 状态归宿铁标准） |
+| 内容/媒体 | 编辑下架文章，各实例缓存副本失效 | 副本散在各实例内存 | 失效通知 + 读时回源自愈（§7.1 白名单/场景三） |
+| 医疗·挂号 | 放号瞬间叫醒排队实例 | 号源本体在 DB，叫号丢了下轮轮询兜底 | 信号档（§7 传令兵） |
+| 物流·配送 | 骑手端接单上限/配送范围热更 | 参数副本跨实例 | 配置广播（§1/§3） |
+| 平台运维 | 永生 key 巡检台账（谁没设 TTL） | `KEYS *` 阻塞生产 Redis；shell 自检进不了调度系统 | SCAN 渐进扫 + getExpire 三态分类（§4/§5/场景七） |
+
+读表引导：落点列的"场景 N"指 §10.2-§10.8 的重点场景展开；标了两个 § 号的行 = 广播类（走 Pub/Sub 三节）与原子类（走 §6）的组合现场，分开读各自的小节即可。
+
+### 10.2 场景一：集群配置广播——发布到多订阅者同收（test04）
+
+**业务现场**：应用 3 个实例，运营把"工具调用超时 30s"改成 60s。配置的中心副本在权威源（DB/配置中心），但每个实例启动时都拉了一份进内存——改完之后要让**三个实例同时知道**，且不能滚动重启（重启窗口期内外卖订单还在进来）。
+
+**痛点**：每实例轮询权威源？秒级延迟 + 无效请求刷爆配置服务；只改一个实例？三份内存副本出现分叉，同一请求落在不同实例行为不同。
+
+**技术落点**：`listenToChannel` 常驻订阅（§2，实例启动时各订一份）+ `convertAndSend` 发布（§3，改配置的一方喊一嗓子）——§1"配置广播恰好是 Pub/Sub 的甜区"的完整落地：广播语义（每个实例都要收到）+ 丢失兜底（实例还有旧配置在跑）。
+
+**设计要点**：
+1. **订阅先于发布**——订阅挂在进程启动时（§3"真实常驻形态"），改配置的一方只管发布；demo 在方法内先 subscribe、等订阅生效、再 publish，同一个顺序
+2. **载荷是信号不是本体**——demo 用 `toolTimeout=60s` 演示；真实系统通知里只带"哪个配置变了"，各实例回权威源拉新快照（§7.1 正统三件套），频道里跑的永远是短小信号
+3. **返回值当观测出口**——`convertAndSend` 回 N = N 个实例当场收到；连续回 0 = 订阅面故障接告警（§3.1 坑三）；但集群形态下它只统计同节点订阅者，别当全量投递凭证
+4. **doOnError 必带**——常驻流静默死亡是配置广播的头号故障形态（§2 坑 3）
+5. **汇总后打印**——两条订阅的到达先后不确定，demo 把收到的消息收集到 dispose 之后统一输出，预期输出才可复现
+
+```java
+// src/test/java/test/test20/test/Test05.java —— 类体内新增
+    // ★ 场景一 集群配置广播：两个订阅者各收一份全量消息，返回值 2 = 在线订阅面全数送达
+    @Test
+    void test04() throws InterruptedException {
+        String channel = "demo.redis:scn:cfg:broadcast";       // 频道名 = 对象+用途（§3 常量收口纪律的方法内版）
+        List<String> gotA = new CopyOnWriteArrayList<>();      // 实例 A 收到的配置变更（收到即刷新本地副本）
+        List<String> gotB = new CopyOnWriteArrayList<>();      // 实例 B 同上——两个订阅模拟两个实例
+        Disposable subA = redis.listenToChannel(channel)       // 常驻订阅（坑 1：热流，活到 dispose）
+                .map(ReactiveSubscription.Message::getMessage)
+                .doOnNext(gotA::add)                           // 真实场景：此处刷新本地配置缓存
+                .doOnError(e -> System.err.println("实例 A 订阅断了：" + e))   // 坑 3：断连必须可见
+                .subscribe();
+        Disposable subB = redis.listenToChannel(channel)       // 实例 B 的独立订阅连接（坑 2：各占一条）
+                .map(ReactiveSubscription.Message::getMessage)
+                .doOnNext(gotB::add)
+                .doOnError(e -> System.err.println("实例 B 订阅断了：" + e))
+                .subscribe();
+        Thread.sleep(300);                                     // 等两条订阅都在服务端生效（§3 同款）
+        Long subs = redis.convertAndSend(channel, "toolTimeout=60s").block();   // 改配置的一方广播信号
+        Thread.sleep(300);
+        subA.dispose();
+        subB.dispose();                                        // 学习态收尾；真实常驻订阅活到进程结束
+        System.out.println("实例 A 收到 = " + gotA);           // 汇总放 dispose 之后打印——
+        System.out.println("实例 B 收到 = " + gotB);           // 到达先后不确定，不进回调抢输出位
+        System.out.println("送达订阅者数 = " + subs);           // §3 坑三：返回值 = 送达个数，广播观测出口
+    }
+```
+
+**预期控制台输出**（实测原文）：
+
+```
+实例 A 收到 = [toolTimeout=60s]
+实例 B 收到 = [toolTimeout=60s]
+送达订阅者数 = 2
+```
+
+### 10.3 场景二：多实例会话踢出广播（test05）
+
+**业务现场**：账号在手机 B 登录，手机 A 上的旧会话必须立刻失效（多端互踢）。会话注册表是**每个实例各自的内存 Map**——旧设备的连接挂在实例 A 上，登录动作发生在实例 B 上：B 必须跨实例喊话，A 才会把自己那份 user-42 的会话清掉。
+
+**痛点**：只在登录实例上删会话 → 其他实例还认旧 token，"踢出"形同虚设；把会话本体放进广播载荷？断了就丢（§7：会话事件本体走落地通道）。
+
+**技术落点**：`listenToChannel`（§2）广播"踢谁"的 userId 信号；每个实例收到后**只查自己的本地注册表**——§7 传令兵口径的标准应用：信号可丢（漏掉的旧会话下次请求回权威源校验兜底）、数据不走频道。
+
+**设计要点**：
+1. **广播的是信号（userId）不是会话数据**——"本实例挂着哪些会话"只有本实例自己知道，各实例收到信号自查登记表
+2. **踢出回调零 Redis 命令**——回调里只操作本地 Map（§2 坑 2：订阅专用连接别塞命令）
+3. **送达个数 = 在线实例数**——踢出覆盖面的现成观测口；某实例断线漏掉踢出信号的兜底 = 旧 token 下次请求时回权威源校验（§7.1 三问②的"信号 + 回源对账"混合档）
+4. **注册表天生可丢**——实例重启注册表清空，广播无需为它补发（§7 状态归宿铁标准：连接是进程资源）
+
+```java
+// src/test/java/test/test20/test/Test05.java —— 类体内新增（import：java.util.Map、java.util.concurrent.ConcurrentHashMap）
+    // ★ 场景二 多实例会话踢出：广播"踢谁"信号，各实例只清自己的本地注册表
+    @Test
+    void test05() throws InterruptedException {
+        String channel = "demo.redis:scn:session:kick";
+        Map<String, String> registryA = new ConcurrentHashMap<>();   // 实例 A 的会话注册表（内存，进程私有）
+        Map<String, String> registryB = new ConcurrentHashMap<>();   // 实例 B 同上
+        registryA.put("user-42", "手机A-session");
+        registryA.put("user-43", "平板A-session");
+        registryB.put("user-42", "手机B-session");
+        List<String> kickedA = new CopyOnWriteArrayList<>();
+        List<String> kickedB = new CopyOnWriteArrayList<>();
+        Disposable subA = redis.listenToChannel(channel)
+                .map(ReactiveSubscription.Message::getMessage)
+                .doOnNext(uid -> { registryA.remove(uid); kickedA.add(uid); })   // 只清自己副本，不回源（§7 信号档）
+                .doOnError(e -> System.err.println("实例 A 订阅断了：" + e))
+                .subscribe();
+        Disposable subB = redis.listenToChannel(channel)
+                .map(ReactiveSubscription.Message::getMessage)
+                .doOnNext(uid -> { registryB.remove(uid); kickedB.add(uid); })
+                .doOnError(e -> System.err.println("实例 B 订阅断了：" + e))
+                .subscribe();
+        Thread.sleep(300);
+        Long subs = redis.convertAndSend(channel, "user-42").block();   // 登录服务发现多端登录 → 广播踢出信号
+        Thread.sleep(300);
+        subA.dispose();
+        subB.dispose();
+        System.out.println("送达订阅者数 = " + subs);                   // 2 = 两个实例都在场收到
+        System.out.println("实例 A 踢出 " + kickedA + "（注册表剩 " + registryA.size() + " 个会话）");
+        System.out.println("实例 B 踢出 " + kickedB + "（注册表剩 " + registryB.size() + " 个会话）");
+    }
+```
+
+**预期控制台输出**（实测原文）：
+
+```
+送达订阅者数 = 2
+实例 A 踢出 [user-42]（注册表剩 1 个会话）
+实例 B 踢出 [user-42]（注册表剩 0 个会话）
+```
+
+### 10.4 场景三：本地缓存失效通知——传令兵模式（test06）
+
+**业务现场**：商品价格在 Redis 是权威源，各实例启动时拉进本地 Map 加速读。运营改价后，所有实例的本地副本必须失效——改价的实例广播失效信号，其他实例删掉本地副本。
+
+**痛点**：等 TTL 自然过期？改价要立刻生效，等不起；让实例轮询权威源？价格这种热点 key 会被轮询打爆；把新价格塞进广播？载荷丢了实例就永久停在旧价（数据本体不进频道——§7 铁律）。
+
+**技术落点**：§7.1 甜区白名单第一条"**广播热更新（缓存失效通知——丢一条，读时回源自愈）**"的完整闭环：`listenToChannel`（§2）收失效信号 → 删本地副本 → 下次读 miss 时回源权威源重建（cache-aside 的读路径）+ `set(K, V, Duration)`（§4 纪律 1）给权威源副本带 TTL 双保险。
+
+**设计要点**：
+1. **通知只做失效，回填在读路径**——miss 时回源重建；通知丢一条的代价只是多读一次权威源，自愈
+2. **失效回调只删本地副本**——不发 Redis 命令（坑 2）；demo 的回源 get 在 dispose 之后的读路径里做
+3. **本地副本自己也带 TTL**——广播万一全断，TTL 到期自然回源：双保险（§4 纪律 1）
+4. **频道按对象分类**——`demo.redis:scn:sku:invalid` 只跑商品失效，价格与库存分频道，订阅面各取所需（§7.1 第四问的降粒度）
+
+demo 末尾清理用的 `delete(K...)` 是本篇首次出现——javap 实证签名 `Mono<Long> delete(K... keys)`：按 key 删除，返回实际删除的个数；不删也行（1 小时 TTL 自然回收），显式删是为了重复跑能复现同一现场。
+
+```java
+// src/test/java/test/test20/test/Test05.java —— 类体内新增（import：java.util.Map、java.util.concurrent.ConcurrentHashMap）
+    // ★ 场景三 本地缓存失效通知：广播只做失效，回填发生在下次读 miss 时（cache-aside + 失效广播）
+    @Test
+    void test06() throws InterruptedException {
+        String channel = "demo.redis:scn:sku:invalid";         // 失效信号专用频道（按对象分类，不混跑）
+        String sourceKey = "demo.redis:scn:sku:1001";
+        redis.opsForValue().set(sourceKey, "¥79（新价）", Duration.ofHours(1)).block();   // 权威源更新（带 TTL，纪律 1）
+        Map<String, String> localCache = new ConcurrentHashMap<>();   // 实例 B 的本地缓存（进程内副本）
+        localCache.put("sku:1001", "¥99（旧价）");
+        System.out.println("失效前本地读 = " + localCache.get("sku:1001"));
+        Disposable sub = redis.listenToChannel(channel)
+                .map(ReactiveSubscription.Message::getMessage)
+                .doOnNext(key -> {
+                    localCache.remove(key);                    // 只删不回源——坑 2：订阅回调里不发 Redis 命令
+                    System.out.println("实例 B：收到失效通知 → 本地删 " + key);
+                })
+                .doOnError(e -> System.err.println("订阅断了：" + e))
+                .subscribe();
+        Thread.sleep(300);
+        redis.convertAndSend(channel, "sku:1001").block();     // 改价的实例广播失效信号
+        Thread.sleep(300);
+        sub.dispose();
+        String local = localCache.get("sku:1001");             // 下一次读：本地 miss
+        if (local == null) {
+            local = redis.opsForValue().get(sourceKey).block();   // 读路径 miss → 回源权威源（丢通知的自愈点）
+            localCache.put("sku:1001", local);                 // 回源后重建本地副本
+        }
+        System.out.println("下次读本地 miss → 回源重建 = " + local);
+        redis.delete(sourceKey).block();                       // demo 清理（delete 规格：返回删除个数）
+    }
+```
+
+**预期控制台输出**（实测原文）：
+
+```
+失效前本地读 = ¥99（旧价）
+实例 B：收到失效通知 → 本地删 sku:1001
+下次读本地 miss → 回源重建 = ¥79（新价）
+```
+
+### 10.5 场景四：Lua 原子限流——"判+加"的场景化（test07）
+
+**业务现场**：模型调用网关按"每用户每 60 秒最多 3 次"限流——供应商按调用量计费，超量既烧钱又可能触发对方限流。每个请求进来都要过这道闸：数一数该用户窗口内已经放行几次。
+
+**痛点**：Java 侧"先查次数、再决定放行、然后计数 +1"是三步，步与步之间都插得进并发请求（§6 的竞态原样重演）；即使把 INCR 和 EXPIRE 连着发，两条命令之间宕机一次，计数 key 就成了没有过期的永生 key（§4 纪律 1 违例）——第二天窗口永远关不死。
+
+**技术落点**：§6 的收口手段——**INCR 的返回值本身就是"判"**（第几次计数它自己知道，无需先 GET），**PEXPIRE 只在 hits==1 时补**（首触设窗）——判与加在同一个脚本内一口气完成，Lua 单线程执行保证无插入窗口。
+
+**设计要点**：
+1. **INCR 的返回值就是"判"**——不需要先 GET 再判：判与加天然同命令，无竞态窗口
+2. **首触才 PEXPIRE**——hits==1 时补窗口 TTL，窗口从首个请求起算自然滚动；脚本内两命令原子，宕机也留不下永生计数 key
+3. **判决一脚本轮完成**——超限回 0、放行回 1，没有第二次往返；并发到达的 5 个请求被单线程串行化，**放行 3 / 拒绝 2 与到达顺序无关**
+4. **生产形态把脚本上移类级常量**——§6 定型纪律（RedisScript 不可变、SHA1 缓存）；demo 为自包含写在方法内，真实项目按场景五的缓存链路上移
+5. **demo 前后都 DEL**——自包含、可重复跑
+
+```java
+// src/test/java/test/test20/test/Test05.java —— 类体内新增
+    // ★ 场景四 Lua 原子限流：INCR 的返回值就是"判"，PEXPIRE 只在首触补——判与加同一脚本零竞态
+    @Test
+    void test07() {
+        String key = "demo.redis:scn:ratelimit:user-9";
+        RedisScript<Long> LIMIT_SCRIPT = RedisScript.of("""
+                -- 固定窗口：INCR 计数，hits==1 时补窗口 TTL；超上限回 0（拒绝），否则回 1（放行）
+                local hits = redis.call('INCR', KEYS[1])
+                if hits == 1 then
+                  redis.call('PEXPIRE', KEYS[1], ARGV[2])
+                end
+                if hits > tonumber(ARGV[1]) then
+                  return 0
+                end
+                return 1
+                """, Long.class);
+        redis.delete(key).block();                             // 跑前清场：自包含可重跑
+        List<Long> verdicts = Flux.range(1, 5)                 // 并发 5 个请求（§6 同款 flatMap 并发）
+                .flatMap(i -> redis.execute(LIMIT_SCRIPT, List.of(key), "3", "60000").next())
+                .collectList().block();                        // 每个请求拿到 1=放行 / 0=拒绝
+        long allowed = verdicts.stream().filter(v -> v == 1L).count();
+        long rejected = verdicts.stream().filter(v -> v == 0L).count();
+        System.out.println("放行 " + allowed + " / 拒绝 " + rejected + "（限 3 次 / 窗口 60000ms）");
+        boolean ttlOk = redis.getExpire(key).map(d -> !d.isZero() && d.toSeconds() <= 60).block();
+        System.out.println("计数 key 的 TTL 在窗口内 = " + ttlOk);   // 纪律 1：窗口 key 必带 TTL，永生即泄漏
+        redis.delete(key).block();                             // 跑后清场
+    }
+```
+
+**预期控制台输出**（实测原文）：
+
+```
+放行 3 / 拒绝 2（限 3 次 / 窗口 60000ms）
+计数 key 的 TTL 在窗口内 = true
+```
+
+### 10.6 场景五：EVALSHA 脚本缓存与 NOSCRIPT 降级链（test08）
+
+**业务现场**：场景四的限流脚本在高峰期每秒被调几百次。每次调用都传整个脚本文本（EVAL 全文）？带宽和解析开销全是浪费——Redis 对脚本的优化手段就是**服务端脚本缓存**：第一次把全文缓存起来，之后只传 SHA1 摘要（EVALSHA）。
+
+**痛点**：只传摘要有一个前置问题——服务端缓存不是永远的：Redis 重启、`SCRIPT FLUSH` 都会把缓存清空，此后对空缓存发 EVALSHA 会报 NOSCRIPT 错。谁来兜底？业务代码要不要自己写"先试 EVALSHA、失败换 EVAL"？
+
+**技术落点**：§6 已讲"脚本经 SHA1 缓存，执行只传 SHA1"——本场景把这条链做成**可观测 demo**。框架侧行为源码实证（spring-data-redis 4.1.0 sources，`DefaultReactiveScriptExecutor.eval()` 行 107-115）：模板 `execute(RedisScript…)` 每次先发 `evalSha(script.getSha1(), …)`，`onErrorResume` 内检测 NOSCRIPT（`ScriptUtils.exceptionContainsNoScriptError`，行 111）命中则改发全文 `eval`——类 javadoc 原话："attempting to execute script first using EVALSHA, then falling back to EVAL if Redis has not yet cached the script"（行 39）。**业务代码只写 execute()，降级链框架已包办。**
+
+本场景新引入的 API 全部 javap 实证（spring-data-redis 4.1.0）：
+
+| API | 签名 | 语义 |
+|---|---|---|
+| `RedisScript.getSha1()` | `String getSha1()` | 脚本 SHA1 摘要；首次调用计算一次并缓存（DefaultRedisScript sources 实证），同一脚本全文恒得同一摘要 |
+| `ReactiveRedisConnection.scriptingCommands()` | `ReactiveScriptingCommands scriptingCommands()` | 连接层脚本命令入口 |
+| `ReactiveScriptingCommands.scriptFlush()` | `Mono<String> scriptFlush()` | SCRIPT FLUSH：清空服务端**全部**脚本缓存，回 OK——全库动作，生产慎用 |
+| `ReactiveScriptingCommands.scriptExists(String)` | `Mono<Boolean> scriptExists(String sha1)` | 摘要是否已在服务端缓存（预热验收口） |
+| `ReactiveRedisTemplate.execute(ReactiveRedisCallback)` | `Flux<T> execute(ReactiveRedisCallback<T> action)` | 拿到原生连接的逃生口（03 篇 §2.2 同款）——本节用它观测脚本缓存 |
+
+**设计要点**：
+1. **全文不变 → 摘要恒定**——RedisScript 定型一次后 getSha1() 永远同一个值，服务端缓存的键就是它
+2. **降级链对调用方透明**——Redis 重启或 SCRIPT FLUSH 后的前几条 execute 走一次降级（EVAL 全文顺带完成缓存），属正常自愈不是故障
+3. **scriptExists 是预热验收口**——部署时预热脚本（先 execute 一次），上线前查一次 scriptExists 即知缓存就位
+4. **SCRIPT FLUSH 是全库动作**——清掉的是整台服务器的脚本缓存，共享环境下别的脚本下一次 execute 会各自走一次降级重建；排障专用，别写进例行脚本
+5. **带宽账**——限流脚本每秒几百次调用时，EVALSHA 每次只传 40 字符摘要；全文 EVAL 只发生在缓存 miss 后的第一条
+
+```java
+// src/test/java/test/test20/test/Test05.java —— 类体内新增
+    // 脚本类级静态定型一次：全文不变 → SHA1 摘要恒定（§6 的定型纪律，本场景的缓存主体）
+    private static final RedisScript<Long> PING_ONE = RedisScript.of("""
+            return 1
+            """, Long.class);
+
+    // ★ 场景五 EVALSHA 脚本缓存与 NOSCRIPT 降级链：模板 execute 内部已实现，demo 把整条链做成可观测
+    @Test
+    void test08() {
+        String sha = PING_ONE.getSha1();                       // 脚本 SHA1 摘要（首次调用算一次并缓存）
+        System.out.println("脚本 SHA1 = " + sha);
+        System.out.println("SCRIPT FLUSH = " + redis.execute(conn -> conn.scriptingCommands().scriptFlush()).next().block());   // 制造"缓存空"现场（全库动作，生产慎用）
+        Boolean before = redis.execute(conn -> conn.scriptingCommands().scriptExists(sha)).next().block();
+        System.out.println("清缓存后缓存命中 = " + before);     // false：服务端还没有这个摘要
+        Long first = redis.execute(PING_ONE, List.of()).next().block();
+        System.out.println("首次执行（NOSCRIPT 降级 EVAL）返回 = " + first);
+        Boolean after = redis.execute(conn -> conn.scriptingCommands().scriptExists(sha)).next().block();
+        System.out.println("执行后缓存命中 = " + after);        // true：EVAL 全文顺带在服务端完成缓存
+        Long second = redis.execute(PING_ONE, List.of()).next().block();
+        System.out.println("二次执行（EVALSHA 直命中）返回 = " + second);
+    }
+```
+
+**预期控制台输出**（实测原文——SHA1 由脚本全文唯一决定，换脚本文字则摘要随之变化）：
+
+```
+脚本 SHA1 = 48df9b519ca145c867b895f740b37bd891e887af
+SCRIPT FLUSH = OK
+清缓存后缓存命中 = false
+首次执行（NOSCRIPT 降级 EVAL）返回 = 1
+执行后缓存命中 = true
+二次执行（EVALSHA 直命中）返回 = 1
+```
+
+### 10.7 场景六：Pub/Sub 不可靠边界取证与选型对照（test09）
+
+**业务现场**：评审会上两个需求撞在一起——①"用户预算扣减"任务想走 Pub/Sub 派发；②"封禁名单刷新"通知想走 Pub/Sub 广播。反对者说"Pub/Sub 会丢消息"，支持者说"配置广播不也在用"。争论停在"感觉上能不能丢"，缺一个让 fire-and-forget **看得见**的现场。
+
+**痛点**：§3.1 坑一/坑三讲了"不落地""返回 0"，但都是文字——没人亲眼见过"发出去的消息蒸发 + 返回值 0"长什么样，选型就永远凭感觉。
+
+**技术落点**：§7 传令兵不变式 + §7.1 三问定档——demo 用同一频道两阶段对照直接取证：**订阅不在场 = 消息蒸发 + 送达 0；在场 = 送达 1 且收到**。选型判据不在 demo 里，在三问表（§7.1）。
+
+**设计要点**：
+1. **先取证再选型**——阶段一让"无人订阅"可见：送达 0 + `GET 频道名` null，fire-and-forget 不再是文档概念
+2. **同一频道两阶段对照**——唯一变量是"订阅在场与否"，送达 0→1 的差异全部来自它
+3. **判据交给三问**——丢了正在进行的请求会失败吗（预算扣减答"会"→ 离开 Pub/Sub）；断线窗口要补吗（#001 要补 → 退 04 篇 Stream 或回源对账）；要逐条确认吗（§7.1）
+4. **降档不是否决**——封禁刷新这种"执法类"载荷走的是混合档：广播只做提醒刷新，**判决时回权威源查证**——广播加速感知，权威源负责正确
+
+```java
+// src/test/java/test/test20/test/Test05.java —— 类体内新增
+    // ★ 场景六 不可靠边界取证：同一频道，订阅不在场 = 消息蒸发 + 送达 0；在场 = 送达 1
+    @Test
+    void test09() throws InterruptedException {
+        String channel = "demo.redis:scn:sel:audit";
+        // 阶段一：无人在场——"预算扣减"类任务如果走广播，这就是它的下场
+        Long subs0 = redis.convertAndSend(channel, "预算扣减#001").block();
+        String landed = redis.opsForValue().get(channel).block();   // 频道不落地（§3 test01 同款印证）
+        System.out.println("无人订阅时送达 = " + subs0);
+        System.out.println("消息落地 = " + landed);
+        // 阶段二：订阅在场——"封禁名单刷新"类通知，这个形态就够用
+        List<String> got = new CopyOnWriteArrayList<>();
+        Disposable sub = redis.listenToChannel(channel)
+                .map(ReactiveSubscription.Message::getMessage)
+                .doOnNext(got::add)
+                .doOnError(e -> System.err.println("订阅断了：" + e))
+                .subscribe();
+        Thread.sleep(300);
+        Long subs1 = redis.convertAndSend(channel, "封禁刷新#002").block();
+        Thread.sleep(300);
+        sub.dispose();
+        System.out.println("订阅后送达 = " + subs1);
+        System.out.println("在线订阅者收到 = " + got);
+        System.out.println("#001 的补发入口 = " + (subs0 == 0 && landed == null
+                ? "没有（fire-and-forget：要补读退 04 篇 Stream 或回源对账）"
+                : "有"));
+    }
+```
+
+**预期控制台输出**（实测原文）：
+
+```
+无人订阅时送达 = 0
+消息落地 = null
+订阅后送达 = 1
+在线订阅者收到 = [封禁刷新#002]
+#001 的补发入口 = 没有（fire-and-forget：要补读退 04 篇 Stream 或回源对账）
+```
+
+失败排查：`无人订阅时送达` 不为 0 → 上一次运行失败残留了未 dispose 的订阅（订阅连接还活着）；重启 Redis 或换频道名再跑。
+
+### 10.8 场景七：TTL 纪律巡检台账——SCAN + getExpire 组合（test10）
+
+**业务现场**：平台组每月巡检"哪些业务 key 没设 TTL"（§4 的 shell 自检版），现在要做成**程序化台账**：自动出违例清单、接告警、进调度系统定时跑。巡检对象是全库（几十万 key），绝不能在营业时间阻塞 Redis。
+
+**痛点**：`KEYS *` 一次遍历全库，百万 key 阻塞单线程数秒（§5 禁令）；shell 自检脚本进不了调度与告警体系，跑完也没有结构化清单。
+
+**技术落点**：§5 SCAN 渐进扫（响应式 Flux 自动翻页，游标回 0 才算扫完）+ §4 `getExpire` 三态（正 TTL=有期、`Duration.ZERO`=无 TTL、空 Mono=key 不存在）——扫描负责"找到谁"，getExpire 负责"盘问它"，合成巡检台账。
+
+**设计要点**：
+1. **先收齐再逐个查**——SCAN 的流元素在 Lettuce 事件循环线程上发出，流内嵌套 `block()` 会互等死锁（本节写作时实测挂死）；`collectList()` 收口回主线程再逐 key 查，与坑 2 是同一条纪律（不在流/回调里发阻塞命令）
+2. **三态分类**——正 TTL=副本合规、`Duration.ZERO`=永生嫌疑入台账、空 Mono=巡检途中消失（SCAN 无快照语义 §5.1，属正常不告警）
+3. **MATCH 收窄输出面**——省的是网络与客户端内存，服务端照旧全库遍历（§5.1 MATCH 真相）；巡检任务 count 调小给生产让路
+4. **台账自身守纪律**——demo 结束删掉模拟件：巡检脚本不给库里添永生 key（纪律 1 自我适用）
+
+```java
+// src/test/java/test/test20/test/Test05.java —— 类体内新增
+    // ★ 场景七 TTL 纪律巡检台账：SCAN 渐进扫全前缀 + getExpire 三态分类——程序化出"永生 key 嫌疑清单"
+    @Test
+    void test10() {
+        redis.opsForValue().set("demo.redis:scn:audit:cache:hero", "英雄卡缓存副本（带 TTL 合规）", Duration.ofMinutes(30)).block();
+        redis.opsForValue().set("demo.redis:scn:audit:truth:user-7", "违规写入的永生 key 模拟件").block();
+        // 先收齐再逐个查：SCAN 流内嵌套 block() 会死锁（设计要点 1），collectList 收口后回主线程才安全
+        List<String> keys = redis.scan(ScanOptions.scanOptions()
+                        .match("demo.redis:scn:audit:*")       // 巡检范围：本应用业务前缀
+                        .count(100)                            // 巡检任务调小让路（§5.1：提示值非硬约束）
+                        .build())
+                .collectList().block();
+        List<String> violators = new CopyOnWriteArrayList<>();
+        for (String k : keys) {
+            Duration ttl = redis.getExpire(k).block();         // 主线程逐 key 盘问：§4 三态（无 TTL=ZERO、不存在=空）
+            if (ttl == null) {
+                System.out.println("巡检途中消失：" + k + "（SCAN 无快照语义，正常）");
+            } else if (ttl.isZero()) {
+                violators.add(k);                              // 无 TTL = 永生嫌疑，进台账
+                System.out.println("巡检违例：" + k + "（无 TTL，永生嫌疑）");
+            } else {
+                System.out.println("巡检 OK-TTL：" + k + "（副本合规）");
+            }
+        }
+        System.out.println("违例台账 = " + violators);
+        redis.scan(ScanOptions.scanOptions().match("demo.redis:scn:audit:*").count(100).build())
+                .flatMap(k -> redis.delete(k))                 // 台账自己不留数据（纪律 1 自我适用）
+                .blockLast();
+    }
+```
+
+**预期控制台输出**（实测原文；前两行的先后取决于 SCAN 批内顺序，以实测为准）：
+
+```
+巡检违例：demo.redis:scn:audit:truth:user-7（无 TTL，永生嫌疑）
+巡检 OK-TTL：demo.redis:scn:audit:cache:hero（副本合规）
+违例台账 = [demo.redis:scn:audit:truth:user-7]
+```
+
+> **一问自查**：场景六里"预算扣减#001"发出去的瞬间订阅端恰好重启，这条消息去了哪里？凭什么场景六的判定是"预算扣减不能走广播、封禁刷新可以走"？——消息无处可去、永久蒸发（§3.1 坑一）；分水岭是 §7.1 三问第一问："丢了，正在进行的请求会失败吗？"预算扣减答"会"→ 离开 Pub/Sub；封禁刷新答"不会"（下次登录回权威源查证兜底）→ 可留。
+
+## 11. 回归验证
 
 | # | 核对项 | 判据 |
 |---|--------|------|
@@ -353,7 +770,7 @@ Pub/Sub 在 Agent 系统里的岗位是**跨实例信号**：配置/策略变更
 
 **延伸阅读**：事件留底与断线补发 → [教程 06-RedisReactive技术/04-Stream事件流与消费者组]；Lua 脚本治理（EVALSHA 缓存/预热）→ [教程 06-RedisReactive技术/15-深化专题（选读）：连接·脚本·信号量]；三条推送路线最小 Demo → [教程 03-WebFlux与响应式编程]。
 
-## 11. 合上书自测
+## 12. 合上书自测
 
 1. Pub/Sub 的 fire-and-forget 意味着什么——订阅者断线 10 秒，这 10 秒的消息去哪了？什么场景这不可接受（→ §2）？
 2. 键空间通知默认开吗？要收到 `expired` 事件需要先做什么——为什么不推荐靠它做精确定时（→ §5）？

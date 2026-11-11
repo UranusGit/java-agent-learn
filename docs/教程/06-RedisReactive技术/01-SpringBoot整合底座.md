@@ -244,9 +244,412 @@ Lettuce 默认**全应用共享一条原生连接**跑所有普通命令（javap
 
 > **节末自查一问**：为什么"每次操作 new 一个模板/工厂"是泄漏而"全应用共享一条原生连接"不是（→ 前者无人调用生命周期回收；后者是单例长命对象的复用，命令级共享不独占）？
 
-## 12. 深水区：Lettuce vs Jedis 与连接工厂的定制点
+## 12. 企业级应用场景
 
-### 12.1 响应式栈没有"选型"：Lettuce 是唯一响应式正本（javap 实证）
+正文讲的是"底座长什么样"，这一节讲"底座在行业现场被怎么用、哪里会卡"。先按行业扫一遍速查表，再展开 7 个重点场景——每个场景配一个自包含的 `@Test` demo，全部只依赖本篇已讲过的整合层能力（自动装配、连接工厂、配置绑定、health 探活），**场景 demo 零新工程**：归属 test20 统一实验工程的本篇场景类 `Test02`，跑法照 00 篇 §2.4 同款（IDE 点方法旁绿三角，或 `mvn test -Dtest=Test02`）；每个方法可独立追加、独立运行，写出的 key 一律 `demo.redis:scn:` 前缀并在方法内清理。
+
+> **类名说明**：夹内惯例是"每篇一个 `TestNN`（篇号对齐）"——01 篇本应是 `Test01`，但 02 篇的动手基线沿用历史类名 `Test01.java`（其 test01-test05 已被五种结构 demo 占用）。17 篇共用同一个 test20 工程，类名撞车会方法号冲突，所以本篇场景类取夹内未占用的 **`Test02`**（方法号 test01-test07 从 01 起算，与 02 篇的 `Test01` 互不干扰）。
+
+| 行业域 | 行业现场 | 底座层卡点 | 本篇落点 |
+|--------|---------|-----------|---------|
+| 电商 | 大促秒杀：购物车与库存预扣压缓存实例，订单流水压台账实例 | `spring.data.redis` 只有一套——第二个实例自动装配管不了 | §6 手动 Bean；场景 12.3 |
+| 支付 | 支付对账流水禁止淘汰，热点商户缓存随时可丢 | 缓存与台账的淘汰策略互斥，必须分实例部署 | §6 判断口径；§4 database 不是隔离手段 |
+| 银行 | 渠道网关从单机 Redis 切哨兵高可用 | 换拓扑不允许改业务代码 | §5 只改 yaml；场景 12.2 核对形态 |
+| 证券 | 行情快照读多写少，想要读分离 | `read-from` 在单机拓扑配了等于没配 | §13.2 读写分离维度 |
+| 社交 Feed | 热点 timeline 缓存抖动，整页报错 | 命令超时没显式配置（默认 60s）拖死调用方 | §4 timeout；场景 12.4 |
+| 短视频 | 点赞计数与内容缓存分实例，计数不许丢 | 多实例路由 + 断连期失败语义要明确 | §6；§13.2 disconnectedBehavior；场景 12.6 |
+| 直播 | 弹幕洪峰期 Redis 连接数暴涨 | 每请求 new 工厂 = 泄漏；共享连接被误关 = 连接数≈并发数 | §11.3 工厂单例纪律；场景 12.7 |
+| 游戏 | 排行榜读回出现乱码/脏数据 | 序列化器读写不对称的静默脏读 | §11.2 坑② |
+| IoT | 百万设备心跳写 Redis，跨可用区部署 | 哨兵/集群拓扑切换与多 key 同槽约束 | §5 三形态；00 篇 §4 key 前缀分域 |
+| 网约车 | 附近车辆查询与订单状态双实例分部署 | 实例多了之后 @Qualifier 路由写错库 | §6；场景 12.3 |
+| 工业质检 | 产线状态不允许因 Redis 重启丢窗口 | 应用启动成功 ≠ 连得上（惰性建连） | §11.1 坑①；场景 12.5 启动预热 |
+| SaaS 多租户 | 租户配额与计费计数独立实例 | 配额实例必须故障隔离（独立 commandTimeout） | §6 独立 client 配置 |
+| 医疗/保险 | 合规审计要求"实际生效配置"可取证 | yaml 写的 ≠ 运行时绑定的（占位符/profile 覆盖） | §4 配置项表；场景 12.2 |
+| 政务 | 集约化平台多系统共用 Redis，巡检要细节 | health 只给 UP/DOWN，版本/模式漂移看不见 | §7 health 分项；场景 12.1 |
+| 运维 SaaS | 混沌演练验证"Redis 不可达时应用行为" | 惰性建连让故障藏在首条命令之后 | §11.1；场景 12.6 |
+
+**新增 API 一行规格**（铁律 0：本地 jar javap + 实跑取证；场景里首次出现处不再重复展开）：
+
+- `ReactiveRedisConnection.ping()` → `Mono<String>`（`ReactiveRedisConnection` 直属方法，javap 实证）——PING 命令的响应式封装，应答固定 `"PONG"`。
+- `ReactiveServerCommands.info(String section)` → `Mono<Properties>`（**4.1.0 实证返回 `Properties`**，INFO 报文已按行解析成键值对，`getProperty("redis_version")` 直接取字段）。
+- `LettuceConnectionFactory.getStandaloneConfiguration()` / `getSentinelConfiguration()` / `getClusterConfiguration()`（javap 实证三口并存）——按当前形态取回连接定位配置；单机形态下 sentinel/cluster 口返回 null。
+- `RedisStandaloneConfiguration.setPassword(RedisPassword)` + `RedisPassword.of(String)`（javap 实证：4.1.0 **没有** `setPassword(String)` 直传重载，必须经 `RedisPassword.of` 包装）。
+- `LettuceClientConfiguration.getCommandTimeout()` → `Duration`（javap 实证）；同表实证：`LettuceClientConfigurationBuilder` **没有** `connectTimeout` 方法——连接超时落在 Lettuce `ClientOptions`/`SocketOptions` 层，Spring 侧只能从属性面审计（`props.getConnectTimeout()`）。
+- `LettuceConnectionFactory.afterPropertiesSet()` / `destroy()`（`InitializingBean`/`DisposableBean` 生命周期对，javap 实证）——手工 new 的工厂必须成对调用；容器托管的 Bean 由容器替你做。
+
+### 12.1 连接健康巡检端点：比 UP/DOWN 深一层的探活
+
+**业务现场**：政务集约化平台几十个系统共用一套 Redis，运维平台的巡检机器人每天定时扫一遍各应用的依赖健康。health 端点（§7）只回答"活着吗"——但巡检报表还需要"活成什么样"：版本是不是漂移了（老版本 Redis 不支持新命令）、模式是不是变了（单机被误切成 standalone 之外的形态）。
+
+**痛点**：health 分项是一个状态位，细节全无；运维想拿到版本/模式就得另开探活通道，而自己写的探活如果走错路（读了缓存的状态位而不是真发命令），报表就是假的。
+
+**技术落点**：复刻 §11.1 实证的 health 探活路径——`factory.getReactiveConnection()` 开口、`ping()`（新增 API，规格见上）验链路、`serverCommands().info("server")` 拿服务端元数据、`closeLater()` 释放。这是**真网络往返**，不是读状态位。
+
+**设计要点**：
+
+- **探活 = 真命令**：与 §7 health 同一条路径——health 分项的 UP/DOWN 判定本身就走这条路，深探活只是把它拿到的细节打出来
+- **只读不写**：`ping` 只验链路、`info` 只取元数据——巡检代码零业务数据触碰，才敢挂进定时任务
+- **`closeLater()` 不订阅**：fire-and-forget 释放（health 源码同款），巡检线程不等关闭完成
+- **health 与深探活的分工**：health 管"活着吗"（触发告警），深探活管"活成什么样"（版本/模式漂移进巡检报表）
+
+```java
+// src/test/java/test/test20/test/Test02.java —— 本篇场景类骨架（含场景①方法；后续场景逐个"类体内追加"）
+package test.test20.test;
+
+import java.util.Properties;                                                 // 场景① INFO 读回的键值容器
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.data.redis.autoconfigure.DataRedisProperties;// spring.data.redis.* 绑定面（§4）
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.connection.ReactiveRedisConnection;    // 连接口：探活命令的发起处
+import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory; // §2 自动装配的工厂 Bean
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestConstructor;
+
+// 三个注解的分工与 00 篇 Test00 骨架同款：拉起上下文 / 绑 test20 配置 / 构造器自动注入
+@SpringBootTest
+@ActiveProfiles("test20")
+@TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
+public class Test02 {
+    private final ReactiveStringRedisTemplate redis;      // 主实例模板（application-test20.yaml 指向的 Redis）
+    private final ReactiveRedisConnectionFactory factory; // 连接工厂：场景①⑤⑦ 直接在工厂层做文章
+    private final DataRedisProperties props;              // 配置绑定面：场景②④ 读回审计用
+
+    public Test02(ReactiveStringRedisTemplate redis,
+                  ReactiveRedisConnectionFactory factory,
+                  DataRedisProperties props) {
+        this.redis = redis;
+        this.factory = factory;
+        this.props = props;
+    }
+
+    /** 场景①：连接健康巡检——比 health 的 UP/DOWN 深一层，拿到版本与模式细节 */
+    @Test
+    void test01() {
+        // 工厂开口连接：拿到的就是 health 探活用的同款连接（§11.1 实证路径）
+        ReactiveRedisConnection conn = factory.getReactiveConnection();
+        try {
+            // ping：最轻的探活命令，应答固定 PONG——只验证"链路通"，不碰任何业务数据
+            System.out.println("探活 ping 应答 = " + conn.ping().block());
+            // info("server")：4.1.0 返回 Properties，键值对直接取——版本漂移/模式变更巡检就盯这两个字段
+            Properties info = conn.serverCommands().info("server").block();
+            System.out.println("redis_version = " + info.getProperty("redis_version"));
+            System.out.println("redis_mode = " + info.getProperty("redis_mode"));
+        } finally {
+            // 异步释放不订阅：不在巡检线程上等关闭完成（health 源码同款）
+            conn.closeLater();
+        }
+    }
+}
+```
+
+预期控制台输出（`PONG`/`standalone` 协议级固定；`8.8.0` 为本机服务端实测值，版本号以你连的 Redis 为准）：
+
+```
+探活 ping 应答 = PONG
+redis_version = 8.8.0
+redis_mode = standalone
+```
+
+### 12.2 配置审计：上线前把"实际生效的连接配置"读回来核对
+
+**业务现场**：医疗/保险行业的变更管理要求：生产 yaml 改动后、发布单签发前，附一份"实际生效配置"的证据——配置中心改了 host、切了 profile、占位符 `${REDIS_HOST}` 展开成了什么值，都要能对账。审计（白话：把配置读回来逐项核对取证）在这个行业不是可选项，是合规动作。
+
+**痛点**：yaml 写的 ≠ 运行时绑定的——占位符展开、profile 覆盖、手滑改错环境文件，任何一环都能让"配置文件看着对"而"运行时连错地方"。更隐蔽的是属性面与工厂面不一致：有人用钩子/手动 Bean 改了装配，yaml 审计就漏了。
+
+**技术落点**：双口径读回——**属性面**注入 `DataRedisProperties`（§4 的配置类，getter 全家已 javap 实证）看绑定结果；**工厂面**经 `getStandaloneConfiguration()`（规格见上）看工厂实际拿到的连接定位。两面对得上，配置才算"真生效"。
+
+**设计要点**：
+
+- **双口径取证**：属性面（yaml 绑定结果）+ 工厂面（§2-§6 装配结果）——只审 yaml 会漏掉"代码里改了装配"的情况
+- **密码只核对在不在**：`getPassword() != null` 打布尔，审计日志禁止落明文
+- **host 读回的是展开后的值**：`${REDIS_HOST}` 的实际取值——审计的就是"运行时真相"而非 yaml 原文
+- **换形态换读回口**：哨兵形态用 `getSentinelConfiguration()`、集群形态用 `getClusterConfiguration()`——单机专用的读法换形态后拿不到值
+- **只读审计零副作用**：放进发布前检查单或定时巡检都安全
+
+```java
+// src/test/java/test/test20/test/Test02.java —— 类体内追加（场景②：配置审计读回核对）
+// 本方法新增 import：org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
+@Test
+void test02() {
+    // 口径一：属性绑定面——DataRedisProperties 是 spring.data.redis.* 绑定的最终结果
+    //（占位符已展开、profile 已覆盖），读它 = 验证"运行时到底拿到的什么"
+    System.out.println("[属性面] host = " + props.getHost());
+    System.out.println("[属性面] port = " + props.getPort());
+    System.out.println("[属性面] database = " + props.getDatabase());
+    // 密码只核对在不在：审计日志落明文 = 合规事故，布尔足够
+    System.out.println("[属性面] password 已配置 = " + (props.getPassword() != null));
+    System.out.println("[属性面] client-name = " + props.getClientName());
+
+    // 口径二：工厂装配面——工厂实际持有的连接定位配置（换哨兵/集群后这里改用
+    // getSentinelConfiguration()/getClusterConfiguration() 对应读回）
+    if (factory instanceof LettuceConnectionFactory lettuce) {   // §13.1：响应式工厂只有 Lettuce 一个实现
+        var standalone = lettuce.getStandaloneConfiguration();
+        System.out.println("[工厂面] host/port/database = " + standalone.getHostName()
+                + "/" + standalone.getPort() + "/" + standalone.getDatabase());
+    }
+}
+```
+
+预期控制台输出（`host` 行 = 你环境里 `REDIS_HOST` 展开后的实际值；其余是 yaml + 默认值可推算的确定结果）：
+
+```
+[属性面] host = localhost
+[属性面] port = 6379
+[属性面] database = 0
+[属性面] password 已配置 = true
+[属性面] client-name = null
+[工厂面] host/port/database = localhost/6379/0
+```
+
+### 12.3 多 Redis 实例路由：缓存与台账分实例的标准落地
+
+**业务现场**：电商平台大促前做实例分拆评审：缓存实例开 `allkeys-lru` 随时可淘汰，订单台账实例 `noeviction` 一条都不能丢——两套淘汰策略互斥，只能分实例部署（§6 的标准动机）。网约车平台的"附近车辆 GEO"与"订单状态"同理分实例。
+
+**痛点**：分实例之后每笔操作必须打对实例——路由（白话：决定这次操作打到哪个 Redis）写错一条，台账写进缓存实例就被 LRU 淘汰了，丢的是钱。而"用 database 编号当隔离"是假隔离（§4 已提醒，16 篇给分实例最小集）——审计要能拿出"路由真的分开了"的证据。
+
+**技术落点**：§6 的"一实例一对手动 Bean"手法，在测试方法里落地成"手工搭第二实例工厂（台账语义，学习态用同机 db 1 演示路由机制）→ 写入 → 双侧读回验证隔离 → `destroy()` 回收"。`setPassword(RedisPassword)`/`RedisPassword.of(String)` 与生命周期对为新增 API（规格见上）。
+
+**设计要点**：
+
+- **工厂决定去哪，模板决定怎么读**：`RedisStandaloneConfiguration` 定位（host/port/database），`ReactiveStringRedisTemplate` 定序列化——§6 的分工在演练里逐件显式给出
+- **学习态 db 0/1、生产分实例**：demo 的价值是"主模板读台账 key = null"这条隔离证据；生产把 host 换成台账实例地址即可，代码不动
+- **手工工厂生命周期成对**：`afterPropertiesSet()` 装配（惰性，只造零件）+ `destroy()` 回收——容器托管的 Bean 这两步容器替你做，手工 new 就得自己成对（§11.3 纪律）
+- **凭证从属性面取**：`props.getPassword()` 同源配置，不在代码里落明文
+- **独立 commandTimeout 故障隔离**：台账实例抖 2 秒不拖垮主实例调用方（§6 同款手法）
+
+```java
+// src/test/java/test/test20/test/Test02.java —— 类体内追加（场景③：第二实例路由——台账语义）
+// 本方法新增 import：java.time.Duration /
+//   org.springframework.data.redis.connection.RedisPassword /
+//   org.springframework.data.redis.connection.RedisStandaloneConfiguration /
+//   org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration /
+//   org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
+@Test
+void test03() {
+    // 第二实例的连接定位：同机同端口但 database=1——真实部署里 host 换成台账实例地址，
+    // 学习态用 db 0/1 演示"工厂决定去哪个库"的路由机制（生产分实例而非分库：§4 + 16 篇）
+    RedisStandaloneConfiguration ledgerCfg =
+            new RedisStandaloneConfiguration(props.getHost(), props.getPort());
+    ledgerCfg.setPassword(RedisPassword.of(props.getPassword())); // 凭证从属性面取，不落明文
+    ledgerCfg.setDatabase(1);
+    // 独立 commandTimeout：台账实例抖动不拖垮主实例调用方（§6 同款手法）
+    LettuceClientConfiguration ledgerClient = LettuceClientConfiguration.builder()
+            .commandTimeout(Duration.ofSeconds(2))
+            .build();
+    LettuceConnectionFactory ledgerFactory =
+            new LettuceConnectionFactory(ledgerCfg, ledgerClient);
+    ledgerFactory.afterPropertiesSet(); // 手工工厂要手工装配：惰性，只造零件不拨号（§11.1）
+    try {
+        // 第二实例的模板绑定第二实例的工厂——调用方注入哪个模板，就路由到哪个实例
+        ReactiveStringRedisTemplate ledger = new ReactiveStringRedisTemplate(ledgerFactory);
+        String key = "demo.redis:scn:ledger:tx-9001";
+        System.out.println("台账模板写（db 1）= " + ledger.opsForValue().set(key, "9001").block());
+        System.out.println("台账模板读回（db 1）= " + ledger.opsForValue().get(key).block());
+        // 隔离证据：主实例模板（db 0）读同一逻辑 key——读不到才证明路由真的分开了
+        System.out.println("主实例模板读同 key（db 0）= " + redis.opsForValue().get(key).block());
+        System.out.println("台账清理 delete = " + ledger.delete(key).block());
+    } finally {
+        ledgerFactory.destroy(); // 与 afterPropertiesSet 成对：不回收 = §11.3 的泄漏侧
+    }
+}
+```
+
+预期控制台输出（协议级确定，同形态实跑取证）：
+
+```
+台账模板写（db 1）= true
+台账模板读回（db 1）= 9001
+主实例模板读同 key（db 0）= null
+台账清理 delete = 1
+```
+
+### 12.4 超时与连接参数核查：把"没配"找出来
+
+**业务现场**：内容平台大促前的上线检查单里有一项"命令超时是否显式配置"，架构组按应用逐个扫。社交 Feed 的教训就在眼前：`timeout` 没配 = 命令超时落 Lettuce 默认 60s（§4 表），一条慢命令就能把调用方线程拖 60 秒，洪峰下雪崩式拖垮。
+
+**痛点**："没配"不报错、不告警，应用跑得好好的——直到第一条慢命令出现。核查要能自动回答两件事：yaml 里配没配（属性面）、手工装配的第二实例实际拿到的值是多少（工厂面）。
+
+**技术落点**：属性面 `props.getTimeout()` / `props.getConnectTimeout()` 读回判空（null = 未显式配置，检查单亮黄灯）；工厂面 `LettuceClientConfiguration.getCommandTimeout()`（规格见上）读回 `Duration`——§6 手工 builder 给的值原样可取。
+
+**设计要点**：
+
+- **null 不是故障但要进检查单**：读回 `null` 就是"没显式配置"的证据，审计代码负责把它亮出来
+- **工厂面读回 `Duration`**：`getCommandTimeout()` 返回 `PT2S` 形态（`Duration.toString`），与 builder 设置值逐字一致
+- **connect-timeout 只能审属性面**：`LettuceClientConfigurationBuilder` 没有 `connectTimeout` 方法（javap 实证，连接超时在 `ClientOptions`/`SocketOptions` 层）——别去找不存在的读回口
+- **核查只管发现问题**：阈值怎么定、超时怎么分档，治理在 08 篇韧性三件套——本场景的产出是检查单证据
+
+```java
+// src/test/java/test/test20/test/Test02.java —— 类体内追加（场景④：超时与连接参数核查）
+// 本方法新增 import：java.time.Duration /
+//   org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration
+@Test
+void test04() {
+    // 属性面核查：application-test20.yaml 没写 timeout / connect-timeout——读回应为 null
+    //（null = 未显式配置 = 检查单黄灯：命令超时落 Lettuce 默认 60s，§4 表）
+    System.out.println("spring.data.redis.timeout = " + props.getTimeout());
+    System.out.println("spring.data.redis.connect-timeout = " + props.getConnectTimeout());
+    // 工厂面读回：§6 第二实例手工 builder 给的 commandTimeout——给什么读回什么，Duration 原样可取
+    LettuceClientConfiguration client = LettuceClientConfiguration.builder()
+            .commandTimeout(Duration.ofSeconds(2))
+            .build();
+    System.out.println("手工 builder commandTimeout 读回 = " + client.getCommandTimeout());
+}
+```
+
+预期控制台输出（协议级确定：yaml 未配 → `null`；`PT2S` = 2 秒的 `Duration.toString` 形态）：
+
+```
+spring.data.redis.timeout = null
+spring.data.redis.connect-timeout = null
+手工 builder commandTimeout 读回 = PT2S
+```
+
+### 12.5 启动预热：就绪探针前把"惰性"翻译成"连通"
+
+**业务现场**：k8s 滚动发布工业质检平台的接入服务：新 Pod 就绪探针通过后立刻接产线流量。而 Lettuce 是惰性建连（§11.1 坑①：启动只造零件不拨号）——"启动成功"与"连得上"之间有一段真空期，第一笔产线请求可能就是替全应用触雷的那条命令。
+
+**痛点**：惰性让故障后移到首条业务命令；预热（白话：应用正式接流量之前，自己先跑一条命令把连接提前建好）要能证明"连接已就绪"，并且让"冷启动 vs 热复用"的差别可观测。
+
+**技术落点**：§11.1 的"第一条命令才拨号"直接当预热手段——`ping()`（新增 API，规格见上）做只读探活，前后两次计时：第 1 次含真实建连，第 2 次复用共享原生连接（§11.3）。
+
+**设计要点**：
+
+- **预热命令选 `ping`**：只读、幂等、零业务数据——预热失败最多不进流量，不会污染数据
+- **两次计时是设计好的对照**：第 1 次含建连、第 2 次复用共享连接——差值就是"惰性被预热消掉"的直接证据（耗时是环境样本，以实测为准；要判活用 ping 的成功/失败本身，别拿耗时当 SLA）
+- **与 §7 health 的分工**：health 是应用跑起来后的定时/被动观测，预热是发布路径上接流量前的主动验证
+- **k8s 落点**：预热逻辑放进就绪探针链路——预热不通过就不 Ready，重试交给探针机制，失败 Pod 不接流量
+
+```java
+// src/test/java/test/test20/test/Test02.java —— 类体内追加（场景⑤：就绪前预热探活）
+@Test
+void test05() {
+    ReactiveRedisConnection conn = factory.getReactiveConnection();
+    try {
+        // 第 1 次 ping：单方法独跑时连接是冷的——这一条含真实建连（§11.1：第一条命令才拨号）
+        long t1 = System.nanoTime();
+        String pong = conn.ping().block();
+        long coldMs = (System.nanoTime() - t1) / 1_000_000;
+        // 第 2 次 ping：复用已建好的共享原生连接（§11.3）——纯网络往返，作为对照
+        long t2 = System.nanoTime();
+        conn.ping().block();
+        long warmMs = (System.nanoTime() - t2) / 1_000_000;
+        System.out.println("预热探活应答 = " + pong);
+        System.out.println("第 1 次 ping（含建连）耗时 = " + coldMs + " ms");
+        System.out.println("第 2 次 ping（复用共享连接）耗时 = " + warmMs + " ms");
+    } finally {
+        conn.closeLater(); // fire-and-forget 释放，同场景①
+    }
+}
+```
+
+预期控制台输出（`PONG` 协议级固定；两个毫秒数是本机样本值，**以实测为准**——第 2 次 ≤ 第 1 次是共享连接复用的直接证据）：
+
+```
+预热探活应答 = PONG
+第 1 次 ping（含建连）耗时 = 13 ms
+第 2 次 ping（复用共享连接）耗时 = 0 ms
+```
+
+### 12.6 连接异常韧性观测：把坑①变成故障演练证据
+
+**业务现场**：运维 SaaS 平台每季度做混沌演练（白话：故意制造故障，验证系统的真实反应）：靶标之一是"Redis 不可达时应用的行为"。短视频平台的演练报告要求附证据——启动期到底报不报错？断连期间命令是排队还是立刻失败？不能靠"应该会"回答。
+
+**痛点**：§11.1 坑①说"启动成功不等于连得上"，但演练要的是**可复核的证据**：惰性装配在哪一步沉默、故障在哪一步爆发、异常类型是什么；以及断连窗口里命令的行为决定上游熔断能不能起作用。
+
+**技术落点**：错端口工厂做演练靶子——`afterPropertiesSet()` 静默通过（惰性实证）→ 首条命令抛 `RedisConnectionFailureException`（spring 包装层异常，根因 Lettuce `RedisConnectionException`，实跑取证）。重连语义：Lettuce 自动重连默认开，断连窗口内命令按 `disconnectedBehavior` 处理——`DEFAULT` 缓冲排队 vs `REJECT_COMMANDS` 立即失败，切换钩子是 §13.2 的 `LettuceClientOptionsBuilderCustomizer`。
+
+**设计要点**：
+
+- **两个实证点进演练报表**：装配期静默（惰性）+ 首条命令异常类型——把"应该会失败"变成可复核证据
+- **演练命令自己兜底超时**：`block(Duration.ofSeconds(3))`——演练代码不能自己先卡死
+- **断连行为是演练的第二段**：自动重连默认开没问题，但 `DEFAULT` 行为下断连期命令排队缓冲，熔断器等不到快速失败——要 `REJECT_COMMANDS` 就走 §13.2 的钩子，别整段自建工厂
+- **health 分项跟着翻 DOWN**（§7 真探活）：演练时盯 health 就是盯"探针可见的故障态"
+- **靶子端口选没人监听的**（如 6390），跑完 `destroy()` 回收——不污染真实例
+
+```java
+// src/test/java/test/test20/test/Test02.java —— 类体内追加（场景⑥：连接异常韧性观测——错端口演练）
+// 本方法新增 import 与场景③同一组：java.time.Duration /
+//   org.springframework.data.redis.connection.RedisPassword /
+//   org.springframework.data.redis.connection.RedisStandaloneConfiguration /
+//   org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration /
+//   org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
+@Test
+void test06() {
+    // 演练靶子：指向一个没人监听的端口——真实演练里对应"Redis 容器被停/网络隔离"
+    RedisStandaloneConfiguration badCfg = new RedisStandaloneConfiguration("localhost", 6390);
+    badCfg.setPassword(RedisPassword.of(props.getPassword()));
+    LettuceConnectionFactory brokenFactory = new LettuceConnectionFactory(badCfg,
+            LettuceClientConfiguration.builder().commandTimeout(Duration.ofSeconds(1)).build());
+    // 实证点一：惰性——装配只造零件不拨号，启动期不报错（§11.1 坑①的可复核证据）
+    brokenFactory.afterPropertiesSet();
+    System.out.println("工厂 afterPropertiesSet 通过（惰性：未拨号）");
+    try {
+        new ReactiveStringRedisTemplate(brokenFactory)
+                .opsForValue().get("demo.redis:scn:probe").block(Duration.ofSeconds(3));
+        System.out.println("不应到达：错端口不该有应答");
+    } catch (Exception e) {
+        // 实证点二：故障在第一条命令爆发——异常类型是演练报表的关键字段
+        System.out.println("首条命令异常 = " + e.getClass().getName());
+        System.out.println("根因 = " + (e.getCause() == null ? "无" : e.getCause().getClass().getName()));
+    } finally {
+        brokenFactory.destroy();
+    }
+}
+```
+
+预期控制台输出（异常类型协议级确定，实跑取证）：
+
+```
+工厂 afterPropertiesSet 通过（惰性：未拨号）
+首条命令异常 = org.springframework.data.redis.RedisConnectionFailureException
+根因 = io.lettuce.core.RedisConnectionException
+```
+
+### 12.7 连接复用巡检：连接数暴涨的第一排查点
+
+**业务现场**：直播平台的弹幕服务洪峰期触发告警"Redis 连接数暴涨"。排查的第一站永远是应用侧的工厂形态：是不是有人在请求里 `new LettuceConnectionFactory()`（§11.3 泄漏侧：每个工厂各持一套 client + 连接，且不走到 `destroy()` 没人回收）？共享原生连接是不是被人关了？
+
+**痛点**：共享原生连接（§11.3：默认全应用一条连接多路复用）被 `setShareNativeConnection(false)` 关掉后，连接数≈并发数——配置改一行，洪峰下连接表直接爆。这类"谁改的配置"问题，巡检要能自动化回答。
+
+**技术落点**：注入 `ReactiveRedisConnectionFactory`（§2 自动装配的唯一工厂 Bean），`getShareNativeConnection()`（§11.3 已 javap 实证）读回开关，实现类断言顺带锚 §13.1（响应式口只有 Lettuce 一个实现）。
+
+**设计要点**：
+
+- **巡检三问**：工厂是不是容器单例（每请求 new = 泄漏侧）→ 共享开关是不是默认 `true` → 订阅专用连接有没有不 dispose 的泄漏（05 篇）
+- **`getShareNativeConnection() = true` 是"多路复用还开着"的证据**——连接数暴涨排查先看它，再看池化参数（15 篇）
+- **实现类断言锚 §13.1**：响应式工厂实现只有 Lettuce——实现类名变了说明装配被人换了，巡检当场报警
+- **多实例应用逐工厂巡**：按 §6 有几个实例就巡几遍，别只巡主实例
+
+```java
+// src/test/java/test/test20/test/Test02.java —— 类体内追加（场景⑦：连接复用巡检——工厂形态审计）
+// 本方法新增 import：org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
+@Test
+void test07() {
+    // 巡检问题一：工厂实现是谁——响应式口唯一正本 = Lettuce（§13.1），实现类不对说明装配被换了
+    System.out.println("工厂实现 = " + factory.getClass().getName());
+    System.out.println("是 Lettuce 工厂 = " + (factory instanceof LettuceConnectionFactory));
+    // 巡检问题二：共享原生连接开关——默认 true（一条连接多路复用）；
+    // 被人关成 false 后连接数 ≈ 并发数，洪峰连接数暴涨先查这里
+    if (factory instanceof LettuceConnectionFactory lettuce) {
+        System.out.println("共享原生连接 = " + lettuce.getShareNativeConnection());
+    }
+}
+```
+
+预期控制台输出（协议级确定：Lettuce 在 classpath 时实现类固定，共享开关默认 `true`）：
+
+```
+工厂实现 = org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
+是 Lettuce 工厂 = true
+共享原生连接 = true
+```
+
+> **节末自查一问**：这 7 个场景 demo 全在 `Test02` 一个类里追加，为什么每条都要求"自包含 + 用完即清 + 只读优先"？（→ test20 是 17 篇共用的一个工程、连的也是同一个 Redis：巡检/演练代码写了不清或顺手写业务数据，污染的是后面十几篇的练习数据面——审计类场景零副作用是它们能挂进定时任务和检查单的前提。）
+
+## 13. 深水区：Lettuce vs Jedis 与连接工厂的定制点
+
+### 13.1 响应式栈没有"选型"：Lettuce 是唯一响应式正本（javap 实证）
 
 旧教程爱写"Lettuce vs Jedis 怎么选"——在响应式栈这句话本身就是错的，**这不是性能权衡，是通道缺失**：
 
@@ -272,7 +675,7 @@ flowchart TB
 
 > **节末自查一问**：为什么响应式栈不存在"Lettuce vs Jedis"的权衡？判据落在哪个接口的实现清单上（→ `ReactiveRedisConnectionFactory` 只有 Lettuce 实现）？
 
-### 12.2 连接工厂的定制点：三个配置维度与两个官方钩子
+### 13.2 连接工厂的定制点：三个配置维度与两个官方钩子
 
 yaml 能配的优先 yaml（`DataRedisProperties` 字段即键名，§4 查表口径）。日常要动的定制点集中在三个维度，全部有实证落点：
 
