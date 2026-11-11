@@ -124,7 +124,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
-      api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文
+      api-key: ${MODEL_API_KEY}                # 环境变量，不落明文
       chat:
         model: deepseek-chat          # Spring AI 2.0.0：无 options 中缀，参数直挂
 server:
@@ -150,7 +150,7 @@ public class ApplicationDemo13 {
 **✅ 立即验证**：
 
 ```bash
-export DEEPSEEK_API_KEY=sk-xxx
+export MODEL_API_KEY=sk-xxx
 mvn spring-boot:run
 ```
 

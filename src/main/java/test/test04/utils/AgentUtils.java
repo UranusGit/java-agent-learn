@@ -21,9 +21,9 @@ public class AgentUtils {
 
     private static OpenAIChatModel getModel() {
         return OpenAIChatModel.builder()
-                .baseUrl(envs.get("DEEPSEEK_HOST"))
-                .modelName(envs.get("DEEPSEEK_MODEL"))
-                .apiKey(envs.get("DEEPSEEK_API_KEY"))
+                .baseUrl(envs.get("MODEL_HOST"))
+                .modelName(envs.get("MODEL_MODEL"))
+                .apiKey(envs.get("MODEL_API_KEY"))
                 .stream(true)
                 .build();
     }

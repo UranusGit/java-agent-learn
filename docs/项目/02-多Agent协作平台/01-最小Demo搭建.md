@@ -113,7 +113,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
-      api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文
+      api-key: ${MODEL_API_KEY}                # 环境变量，不落明文
       chat:
         model: deepseek-chat          # Spring AI 2.0.0：无 options 中缀，参数直挂
 
@@ -146,7 +146,7 @@ public class ApplicationDemo02 {
 **✅ 立即验证**：
 
 ```bash
-export DEEPSEEK_API_KEY=sk-xxx
+export MODEL_API_KEY=sk-xxx
 mvn spring-boot:run
 ```
 
@@ -165,7 +165,7 @@ curl http://localhost:8081/actuator/health
 # {"status":"UP"}
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo02` 与文件名 `application-demo02.yaml` 是否逐字一致；启动即报 api-key 占位符解析失败 → `DEEPSEEK_API_KEY` 未 export。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo02` 与文件名 `application-demo02.yaml` 是否逐字一致；启动即报 api-key 占位符解析失败 → `MODEL_API_KEY` 未 export。
 
 
 ### 步骤 2：Agent 抽象与配置绑定（yml → record）
@@ -248,7 +248,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
-      api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文
+      api-key: ${MODEL_API_KEY}                # 环境变量，不落明文
       chat:
         model: deepseek-chat          # Spring AI 2.0.0：无 options 中缀，参数直挂
 

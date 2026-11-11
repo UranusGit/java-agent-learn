@@ -179,7 +179,7 @@ flowchart TB
 flowchart TB
     subgraph ASM["装配期（启动时一次性 · 之后只读）"]
         direction TB
-        YML["✍ application-demo06.yaml<br/>base-url: api.deepseek.com<br/>model: deepseek-chat<br/>api-key: ${DEEPSEEK_API_KEY}"]
+        YML["✍ application-demo06.yaml<br/>base-url: api.deepseek.com<br/>model: deepseek-chat<br/>api-key: ${MODEL_API_KEY}"]
         BOOT["⚙ ApplicationDemo06<br/>@SpringBootApplication<br/>扫描 demo.demo06 全包"]
         CB["⚙ ChatClient.Builder<br/>spring-ai 自动配置产出<br/>（本篇零 @Bean ChatClient）"]
         YML -.-> BOOT
@@ -235,7 +235,7 @@ flowchart TB
 
 1. `pom.xml` 基线含 `spring-boot-starter-webflux` + `spring-ai-starter-model-openai`（无新增依赖，本篇全部用基线内依赖）
 2. `application.yaml` 只有两段式骨架（`.env` 导入 + `active: demo06`）；模型/端口配置在 `application-demo06.yaml`（`base-url: https://api.deepseek.com`、`model: deepseek-chat`、`port: 8081`）
-3. `DEEPSEEK_API_KEY` 已在 `.env` 或环境中 export
+3. `MODEL_API_KEY` 已在 `.env` 或环境中 export
 
 
 ## 3. 步骤流（抄一步、跑一步）
@@ -260,7 +260,7 @@ Started ApplicationDemo06 in 2.1 seconds
 Netty started on port 8081
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo06` 与文件名 `application-demo06.yaml` 是否逐字一致；启动即报 api-key 占位解析失败 → `DEEPSEEK_API_KEY` 未 export。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo06` 与文件名 `application-demo06.yaml` 是否逐字一致；启动即报 api-key 占位解析失败 → `MODEL_API_KEY` 未 export。
 
 **一问自查**：这台机器转起来了，但它现在能用吗？（答：不能——一台没有任何接口的空壳。下一步把第一个接口挂上去。）
 

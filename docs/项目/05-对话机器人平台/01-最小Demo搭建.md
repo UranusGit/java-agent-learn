@@ -208,7 +208,7 @@ spring:
     name: demo05      # 服务名：日志与后续观测里标识本进程
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}     # 禁止硬编码：Key 只走环境变量
+      api-key: ${MODEL_API_KEY}     # 禁止硬编码：Key 只走环境变量
       base-url: https://api.deepseek.com
       chat:
         model: deepseek-chat        # v1 直连写死模型——03 篇网关接管后由机器人声明决定（2.0 起参数扁平直挂 chat 下，旧 chat.options.* 层级已弃用）
@@ -515,7 +515,7 @@ curl -N -X POST localhost:8081/demo05/chat \
 # data:{"id":"c0d2…","type":"notify","data":"##END##"}
 ```
 
-失败排查：连接挂起无输出 → 看 应用日志是否有模型调用异常（Key 未配/网络不通，`DEEPSEEK_API_KEY` 环境变量确认）；`data:` 里带 `"message":null` → 盘上对齐清单①没做（`AgentEvent` 补 `@JsonIgnore`）。
+失败排查：连接挂起无输出 → 看 应用日志是否有模型调用异常（Key 未配/网络不通，`MODEL_API_KEY` 环境变量确认）；`data:` 里带 `"message":null` → 盘上对齐清单①没做（`AgentEvent` 补 `@JsonIgnore`）。
 
 ### 步骤 3：会话记忆（连问两轮记得上一句）
 

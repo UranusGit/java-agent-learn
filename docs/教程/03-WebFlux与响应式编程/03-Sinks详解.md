@@ -530,7 +530,7 @@ flowchart LR
 
 §10.1 对比表里 `Flux.create`/`Flux.push` 两列的写入端就是本节的主角 **FluxSink**——reactor-core 的"一对一"写入端。两个场景实战：① 用户中途关页面，把还在烧钱的模型调用停掉（反向控制）；② 长任务进度推给前端（外部线程灌数据）。
 
-> **口径说明**：本节实操沿一个独立的最小工程形态（包根 `demo.test20`、端口 8081、pom = `spring-boot-starter-webflux` + `spring-ai-starter-model-openai`，yaml 配 `spring.ai.openai.base-url: https://api.deepseek.com`、`api-key: ${DEEPSEEK_API_KEY}`、`chat.model: deepseek-chat`）——与前文示例的 `demo.demo01` 包不同源，不影响照抄：读者抄的是类与逻辑，包名与路由前缀按自己工程调整。
+> **口径说明**：本节实操沿一个独立的最小工程形态（包根 `demo.test20`、端口 8081、pom = `spring-boot-starter-webflux` + `spring-ai-starter-model-openai`，yaml 配 `spring.ai.openai.base-url: https://api.deepseek.com`、`api-key: ${MODEL_API_KEY}`、`chat.model: deepseek-chat`）——与前文示例的 `demo.demo01` 包不同源，不影响照抄：读者抄的是类与逻辑，包名与路由前缀按自己工程调整。
 
 #### 10.2.1 先立标杆：推一条 AI 回答不需要 Sink
 

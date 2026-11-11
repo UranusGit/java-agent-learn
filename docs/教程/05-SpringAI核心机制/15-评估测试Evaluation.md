@@ -201,7 +201,7 @@ spring:
     name: evaluation-demo                # 应用名：日志与运维标识，与评估无关
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}       # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误
+      api-key: ${MODEL_API_KEY}       # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误
       base-url: https://api.deepseek.com # DeepSeek 兼容端点（OpenAI 兼容协议）
       chat:
         model: deepseek-chat             # 2.0.0 配置键直接是 chat.model（javap 实证 OpenAiChatProperties.CONFIG_PREFIX）
@@ -261,7 +261,7 @@ public class EvaluationDemoApplication {
 }
 ```
 
-**跑起来**：终端里先 `export DEEPSEEK_API_KEY=你的密钥`，再 `mvn spring-boot:run`。预期现象分三段：
+**跑起来**：终端里先 `export MODEL_API_KEY=你的密钥`，再 `mvn spring-boot:run`。预期现象分三段：
 
 1. **启动成功行**（时间戳与 PID 因环境而异）：
 
@@ -279,7 +279,7 @@ feedback = ''
 
 `isPass = true` 出现，说明从你的问题到裁判判定的一条完整评估链路已经走通——这就是后面所有章节的原子动作。
 
-3. **失败排查**：`${DEEPSEEK_API_KEY}` 未设置 → 启动即报占位符解析错误（fail-fast），轮不到发请求；报 401 → 密钥无效；报 model not found → `base-url`/`model` 配错端。
+3. **失败排查**：`${MODEL_API_KEY}` 未设置 → 启动即报占位符解析错误（fail-fast），轮不到发请求；报 401 → 密钥无效；报 model not found → `base-url`/`model` 配错端。
 
 ### 2.4 刚才那行代码背后的契约：三个类型
 
@@ -1271,7 +1271,7 @@ public class StructuredFeedbackEvaluator implements Evaluator {
 
 ### 9.2 重点场景 × 基础 demo：照抄就能跑
 
-三个最常见的落地形态——**规则门禁、指标汇总、真实裁判抽检**（分别对应 §6.1+§6.2、§6.3+§6.4、§2+§4.1 的企业版）。每个场景配一个**基础 demo**：不是项目级代码，是"一个启动类 + 几个小类 + 一条 curl"的最小实践件，自包含、照抄即可运行。三个场景的确定性分层先说清：**场景一/二零模型调用**（判定与指标纯 Java 规则产出，输出逐字确定可对照，`DEEPSEEK_API_KEY` 设任意非空占位值即可启动）；**场景三真实调裁判模型**（isPass/score 是协议保证的两档，判词与判定方向以实际返回为准——混合验证）。
+三个最常见的落地形态——**规则门禁、指标汇总、真实裁判抽检**（分别对应 §6.1+§6.2、§6.3+§6.4、§2+§4.1 的企业版）。每个场景配一个**基础 demo**：不是项目级代码，是"一个启动类 + 几个小类 + 一条 curl"的最小实践件，自包含、照抄即可运行。三个场景的确定性分层先说清：**场景一/二零模型调用**（判定与指标纯 Java 规则产出，输出逐字确定可对照，`MODEL_API_KEY` 设任意非空占位值即可启动）；**场景三真实调裁判模型**（isPass/score 是协议保证的两档，判词与判定方向以实际返回为准——混合验证）。
 
 > **demo 工程约定（四处逐字自洽）**：包根 `test.test55`、启动类 `ApplicationTest55`、路由前缀 `/test55/**`、profile 名与配置文件名 `application-test55.yaml` 逐字一致；工程号本身可以换（本篇 = **test55**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。yaml **保留 `OpenAiChatAutoConfiguration`**（场景三要真调裁判模型），其余与本 demo 无关的自动配置全部排除。
 
@@ -1324,7 +1324,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（主篇 §2.2 同款：SDK 在其后拼接 chat/completions）
-      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量，禁止硬编码；场景一/二零模型调用，设任意非空占位值即可启动
+      api-key: ${MODEL_API_KEY}        # 密钥走环境变量，禁止硬编码；场景一/二零模型调用，设任意非空占位值即可启动
       chat:
         model: deepseek-chat              # 2.0.0 的键是 chat.model（主篇 §2.2 同款）；场景三裁判同档位（DeepSeek 系的廉价档）
   autoconfigure:
@@ -1583,7 +1583,7 @@ public class GateController {
 }
 ```
 
-✅ **跑一下**（先起 `ApplicationTest55`——场景一/二不调模型，`DEEPSEEK_API_KEY` 设任意非空占位值即可启动，控制台见 `Netty started on port 8081` 即成功）：
+✅ **跑一下**（先起 `ApplicationTest55`——场景一/二不调模型，`MODEL_API_KEY` 设任意非空占位值即可启动，控制台见 `Netty started on port 8081` 即成功）：
 
 ```bash
 curl -s "http://localhost:8081/test55/gate/run"
@@ -1791,7 +1791,7 @@ public class JudgeSpotCheckController {
 }
 ```
 
-✅ **跑一下**（`export DEEPSEEK_API_KEY=你的密钥` 后重启工程——这条要真调裁判模型）：
+✅ **跑一下**（`export MODEL_API_KEY=你的密钥` 后重启工程——这条要真调裁判模型）：
 
 ```bash
 curl -s "http://localhost:8081/test55/judge/spot-check"

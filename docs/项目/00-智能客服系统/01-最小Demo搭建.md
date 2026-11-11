@@ -122,7 +122,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
-      api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文
+      api-key: ${MODEL_API_KEY}                # 环境变量，不落明文
       chat:
         model: deepseek-chat          # Spring AI 2.0.0：无 options 中缀，参数直挂
 server:
@@ -157,7 +157,7 @@ public class ApplicationDemo00 {
 **✅ 立即验证**：
 
 ```bash
-export DEEPSEEK_API_KEY=sk-xxx
+export MODEL_API_KEY=sk-xxx
 mvn spring-boot:run
 ```
 
@@ -294,7 +294,7 @@ curl -X POST "http://localhost:8081/demo00/chat" \
 # 你好，我是电商平台的智能客服助手小智，很高兴为你服务。
 ```
 
-失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo` 包根）；401/模型错误 → `DEEPSEEK_API_KEY` 未 export；日志报 `block()/blockFirst()/blockLast() are blocking` → `subscribeOn(Schedulers.boundedElastic())` 那行没抄。
+失败排查：404 → Controller 没被扫到（启动类是否在 `demo.demo` 包根）；401/模型错误 → `MODEL_API_KEY` 未 export；日志报 `block()/blockFirst()/blockLast() are blocking` → `subscribeOn(Schedulers.boundedElastic())` 那行没抄。
 
 
 ### 步骤 3：SSE 流式对话（AgentEvent 事件协议 + /demo00/chat/stream）
@@ -471,7 +471,7 @@ data:{}
 | 2 | 同步对话 | `/demo00/chat` 200 返回完整中文回答，内容非空 | 步骤 2 |
 | 3 | SSE 流式 | `/demo00/chat/stream` 增量 `data:` 块 ≥ 3，非一次性整段 | 步骤 3 |
 | 4 | 首字延迟（TTFT） | SSE 首帧 < 1s（00 篇 §1.2 健康线） | 步骤 3 |
-| 5 | 密钥不落明文 | `api-key` 为 `${DEEPSEEK_API_KEY}` 占位 | `grep -n "api-key" src/main/resources/application-demo00.yaml` |
+| 5 | 密钥不落明文 | `api-key` 为 `${MODEL_API_KEY}` 占位 | `grep -n "api-key" src/main/resources/application-demo00.yaml` |
 | 6 | 重启稳定性 | 重启后两种模式仍正常 | 回归命令 |
 
 回归命令（重启后连发，两条全过 = v1 闭环成立）：

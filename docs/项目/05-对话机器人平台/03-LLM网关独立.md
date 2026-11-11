@@ -162,7 +162,7 @@ spring:
     name: demo05
   ai:
     openai:
-      api-key: dummy-not-used    # ★ 本步修改：原为 ${DEEPSEEK_API_KEY}——业务侧不再拿真 Key（出不了内网的假钥匙）
+      api-key: dummy-not-used    # ★ 本步修改：原为 ${MODEL_API_KEY}——业务侧不再拿真 Key（出不了内网的假钥匙）
       base-url: http://localhost:8081/demo05/gateway   # ★ 本步修改：原为 https://api.deepseek.com——自环！打到自己网关（步骤 5 才生效，先写上）
       chat:
         model: deepseek-chat        # ★ 本步修改：2.0 起参数扁平直挂 chat 下（旧 chat.options.* 层级已弃用）——机器人记录上的 model 会按请求覆盖它
@@ -179,7 +179,7 @@ demo05:
   gateway:
     upstream:
       base-url: https://api.deepseek.com
-      api-key: ${DEEPSEEK_API_KEY}    # 真 Key 只在这里出现
+      api-key: ${MODEL_API_KEY}    # 真 Key 只在这里出现
 ```
 
 **✅ 立即验证**（重启后）：

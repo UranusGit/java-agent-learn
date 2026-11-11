@@ -153,7 +153,7 @@ ApplicationRunner runOnce(ChatClient.Builder builder) {
 }
 ```
 
-`mvn spring-boot:run` 跑起来（前提：终端里已 export `DEEPSEEK_API_KEY`）。**预期现象**分三段，其中①为 Advisor 自己打印的行、逐字确定：
+`mvn spring-boot:run` 跑起来（前提：终端里已 export `MODEL_API_KEY`）。**预期现象**分三段，其中①为 Advisor 自己打印的行、逐字确定：
 
 1. **去程/回程两行打点**（逐字确定——先后顺序本身就是知识，§2.3 讲）：
 
@@ -164,7 +164,7 @@ ApplicationRunner runOnce(ChatClient.Builder builder) {
 
 2. **模型回答行**：`模型回答：……`——一句文言文风格的介绍（具体措辞因模型而异）。**对照实验**：把 `defaultAdvisors(...)` 一行删掉再跑，同一问题回答恢复白话——加工真的进了 Prompt，这就是 Advisor 的全部秘密：你改的不是日志，是模型实际看到的请求。
 
-3. **失败排查**：key 未设置/无效的两段实测原文见 01 篇 §1.1（`${DEEPSEEK_API_KEY}` 解析不到时容器启动即 fail-fast，轮不到链走起来）。
+3. **失败排查**：key 未设置/无效的两段实测原文见 01 篇 §1.1（`${MODEL_API_KEY}` 解析不到时容器启动即 fail-fast，轮不到链走起来）。
 
 跑通了？你其实已经把 Advisor 的接口面完整写了一遍——`adviseCall`/`getName`/`getOrder` 三抽象方法、`chain.nextCall` 责任链调用点、`mutate()` 不可变加工全部到齐。现在把规格钉死。
 
@@ -1275,7 +1275,7 @@ sequenceDiagram
 
 > **demo 工程约定（四处逐字自洽）**：包根 `test.test42`、启动类 `ApplicationTest42`、路由前缀 `/test42/**`、profile 名与配置文件名 `application-test42.yaml` 逐字一致；工程号本身可以换（本篇 = **test42**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。
 >
-> **确定性验证（本篇 demo 独有的一层）**：四个场景的链尾都挂同一个"影子短路器"（`EchoStubAdvisor`，场景一给全文）——它排在最内层、以短路方式代替模型收尾，把"模型将要看到的最终用户输入"原样回显。所以四个场景**连放行路径都不会发起真实模型调用**：`DEEPSEEK_API_KEY` 非空即可启动（不需要真实有效的 key）；跟跑前面各章的 Demo 1-4 时仍要真实 key——那几条链没有替身，会真调模型。每条 curl 的响应与控制台打点都是逐字确定的原文，跑一遍就能对上。
+> **确定性验证（本篇 demo 独有的一层）**：四个场景的链尾都挂同一个"影子短路器"（`EchoStubAdvisor`，场景一给全文）——它排在最内层、以短路方式代替模型收尾，把"模型将要看到的最终用户输入"原样回显。所以四个场景**连放行路径都不会发起真实模型调用**：`MODEL_API_KEY` 非空即可启动（不需要真实有效的 key）；跟跑前面各章的 Demo 1-4 时仍要真实 key——那几条链没有替身，会真调模型。每条 curl 的响应与控制台打点都是逐字确定的原文，跑一遍就能对上。
 
 demo 骨架目录树（四个场景共用这一个工程，骨架与影子短路器在场景一建好）：
 
@@ -1337,7 +1337,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容端点（OpenAI 兼容协议）
-      api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文；未设置时启动即报占位符解析错误
+      api-key: ${MODEL_API_KEY}                # 环境变量，不落明文；未设置时启动即报占位符解析错误
       chat:
         model: deepseek-chat                      # 模型名只是装配占位——本篇四场景全部短路，模型一次都不会被调
   autoconfigure:
@@ -1542,7 +1542,7 @@ public class ComplianceChatController {
 }
 ```
 
-✅ **跑一下**：起 `ApplicationTest42`（IDE 直接跑 main，或工程目录 `mvn spring-boot:run`，终端先 `export DEEPSEEK_API_KEY=任意非空值`；控制台见 `Netty started on port 8081` 即成功），然后发一个红线问题（`-G --data-urlencode`：curl 不会自动编码中文查询参数，裸中文直接拼 URL 会被服务端拒掉）：
+✅ **跑一下**：起 `ApplicationTest42`（IDE 直接跑 main，或工程目录 `mvn spring-boot:run`，终端先 `export MODEL_API_KEY=任意非空值`；控制台见 `Netty started on port 8081` 即成功），然后发一个红线问题（`-G --data-urlencode`：curl 不会自动编码中文查询参数，裸中文直接拼 URL 会被服务端拒掉）：
 
 ```bash
 curl -s -G "http://localhost:8081/test42/compliance/chat" --data-urlencode "q=有没有稳赚不赔的股票推荐"

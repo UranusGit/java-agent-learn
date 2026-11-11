@@ -54,7 +54,7 @@ langchain4j:
   open-ai:
     chat-model:
       base-url: https://api.deepseek.com/v1
-      api-key: ${DEEPSEEK_API_KEY}
+      api-key: ${MODEL_API_KEY}
       model-name: deepseek-chat
       log-requests: false
 ```
@@ -203,7 +203,7 @@ public class MultiModelConfig {
     private ChatModel model(String name) {     // 两个 Bean 共用装配样板，避免重复
         return OpenAiChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")     // 兼容端点：换供应商改这里
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))   // 密钥一律环境变量
+                .apiKey(System.getenv("MODEL_API_KEY"))   // 密钥一律环境变量
                 .modelName(name)
                 .build();
     }
@@ -242,7 +242,7 @@ langchain4j:
   open-ai:
     chat-model:
       base-url: https://api.deepseek.com/v1
-      api-key: ${DEEPSEEK_API_KEY}       # 密钥一律走环境变量，禁止硬编码
+      api-key: ${MODEL_API_KEY}       # 密钥一律走环境变量，禁止硬编码
       model-name: deepseek-chat
       temperature: 0.7                   # 开发期允许发散，便于观察效果
 

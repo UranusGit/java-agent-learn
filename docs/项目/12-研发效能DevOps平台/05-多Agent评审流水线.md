@@ -632,7 +632,7 @@ public class MultiReviewController {
 }
 ```
 
-**✅ 立即验证**（注册 fixture（02 篇演练口）→ 跑主链。主链 LLM 路径依赖 `DEEPSEEK_API_KEY`；聚合判定已在步骤 2 零 LLM 复演，本步判据看并行日志与报告结构）：
+**✅ 立即验证**（注册 fixture（02 篇演练口）→ 跑主链。主链 LLM 路径依赖 `MODEL_API_KEY`；聚合判定已在步骤 2 零 LLM 复演，本步判据看并行日志与报告结构）：
 
 ```bash
 # ① 注册含敏感改动的 fixture（02 篇 /demo12/review/drill/pr 契约原样复用）

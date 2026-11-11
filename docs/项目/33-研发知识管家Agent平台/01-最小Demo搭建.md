@@ -197,7 +197,7 @@ flowchart TB
 
 1. `pom.xml` 基线含 `spring-boot-starter-webflux` + `agentscope-harness` + `agentscope-extensions-model-openai`（无新增依赖）
 2. `application-demo33.yaml` 含 `demo33.agent.*` 三要素 + `workspace: ./workspace`（本篇 AgentConfig 读它）
-3. `DEEPSEEK_API_KEY` 已在 `.env` 或环境中 export
+3. `MODEL_API_KEY` 已在 `.env` 或环境中 export
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -216,7 +216,7 @@ Started ApplicationDemo33 in 2.3 seconds
 Netty started on port 8081
 ```
 
-失败排查：端口 8080 → `active: demo33` 与文件名不一致；api-key 占位解析失败 → `DEEPSEEK_API_KEY` 未 export。
+失败排查：端口 8080 → `active: demo33` 与文件名不一致；api-key 占位解析失败 → `MODEL_API_KEY` 未 export。
 
 **一问自查**：为什么每篇第一版都从"空转一次"开始？（答：把装配问题挡在最便宜的时刻——现在只有三份骨架文件，出了问题排查面最小。）
 

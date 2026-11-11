@@ -309,7 +309,7 @@ spring:
     name: agent-state-demo               # 应用名：日志与运维标识
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}         # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误（fail-fast）
+      api-key: ${MODEL_API_KEY}         # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误（fail-fast）
       base-url: https://api.deepseek.com   # DeepSeek 的 OpenAI 兼容端点：SDK 在其后拼接 chat/completions
       chat:
         model: deepseek-chat               # 2.0.0 的键是 chat.model（1.x 的 chat.options.model 中缀已废弃——层级写错键会无声失效）
@@ -318,11 +318,11 @@ spring:
 到这里工程已经能启动。starter 自动装配出 `ChatClient.Builder` Bean——Demo 1 直接用它。跑一下找找感觉（此刻还没有任何业务逻辑，启动完成即算过关）：
 
 ```bash
-export DEEPSEEK_API_KEY=你的密钥    # 密钥从环境变量注入，不进代码
+export MODEL_API_KEY=你的密钥    # 密钥从环境变量注入，不进代码
 mvn spring-boot:run                 # 看到 Started AgentStateDemoApplication 即工程就绪
 ```
 
-> 看不到 Started？① 先查密钥：`echo $DEEPSEEK_API_KEY` 为空说明环境变量没生效——占位符解析失败会在启动日志里直接报错；② 再查端口：默认 8080 被占用时换 `server.port` 配置项。
+> 看不到 Started？① 先查密钥：`echo $MODEL_API_KEY` 为空说明环境变量没生效——占位符解析失败会在启动日志里直接报错；② 再查端口：默认 8080 被占用时换 `server.port` 配置项。
 
 ### 2.2 跑两轮对话：第二轮不认识 ORD-001
 
@@ -1959,7 +1959,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（§2.1 同款：SDK 在其后拼接 chat/completions）
-      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量，禁止硬编码
+      api-key: ${MODEL_API_KEY}        # 密钥走环境变量，禁止硬编码
       chat:
         model: deepseek-chat              # 2.0.0 的键是 chat.model（§2.1 同款）
   autoconfigure:

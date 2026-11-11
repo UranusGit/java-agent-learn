@@ -84,7 +84,7 @@ public class NaiveRagDemo {
 
         ChatModel chatModel = OpenAiChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-chat")
                 .build();
 

@@ -124,7 +124,7 @@ demo.demo04/
 
 - 本机已装 JDK 21，Maven 可用；Redis 已在 6379 运行（`docker ps` 查容器，或本机服务）
 - 参考后端工程已按 [00 §6.1] 建好 `pom.xml`（spring-boot-starter-parent 4.1.0 + spring-ai-bom 2.0.0 + webflux + spring-ai-starter-model-openai + **data-redis-reactive**——观看流依赖在起步即引入）
-- `DEEPSEEK_API_KEY`、`REDIS_HOST`、`REDIS_PASSWORD` 已准备（不落明文，走 `.env`）
+- `MODEL_API_KEY`、`REDIS_HOST`、`REDIS_PASSWORD` 已准备（不落明文，走 `.env`）
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -158,7 +158,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
-      api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文
+      api-key: ${MODEL_API_KEY}                # 环境变量，不落明文
       chat:
         model: deepseek-v4-flash
         # 注意：OpenAiChatProperties 没有 timeout 属性（本地 2.0.0 jar javap 实证），
@@ -902,7 +902,7 @@ curl -N "http://localhost:8081/demo04/chat/stream?sessionId=s-1&runId=<runId>"
 ```
 预期：stop 返回 `{"code":200,"message":null,"data":"<runId>"}`；最后这次订阅只吐出**已生成的半截帧**后流提前终止（启动终端同时出现 `生成被停止` 日志行）。
 
-失败排查：订阅 30 秒超时报 `30s 内没有接口响应` → 冷流没起来（`DEEPSEEK_API_KEY` 未 export 或模型名错），查启动终端错误栈；404 → 启动类不在 `demo.demo04` 包根；Redis 报 `WRONGTYPE` → 该 key 被其他类型占用（换 sessionId 重试并 `DEL` 旧 key）。
+失败排查：订阅 30 秒超时报 `30s 内没有接口响应` → 冷流没起来（`MODEL_API_KEY` 未 export 或模型名错），查启动终端错误栈；404 → 启动类不在 `demo.demo04` 包根；Redis 报 `WRONGTYPE` → 该 key 被其他类型占用（换 sessionId 重试并 `DEL` 旧 key）。
 
 **一问自查**（步骤流收官）：`subscribe()` 读到 END 收口后，为什么还要 `delete(key)`？不删会怎样？（答不上 → 回看本步骤开头 RedisUtils 讲解：最后一个观看者负责收尸——不删的话，看过的流 key 都要躺满 10 分钟 TTL 才消失，全占着内存。）
 

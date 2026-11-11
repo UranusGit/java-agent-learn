@@ -297,13 +297,13 @@ class WebClientConfig {
     WebClient llmWebClient() {
         return WebClient.builder()
                 .baseUrl("https://api.deepseek.com")
-                .defaultHeader("Authorization", "Bearer ${DEEPSEEK_API_KEY}") // 禁止硬编码密钥
+                .defaultHeader("Authorization", "Bearer ${MODEL_API_KEY}") // 禁止硬编码密钥
                 .build();
     }
 }
 ```
 
-> ★ 一致性核对（实证来源）：上面代码块里的 `"Bearer ${DEEPSEEK_API_KEY}"` **照抄会 401**——Java 字符串字面量里的 `${...}` 不会被 Spring 解析：占位符解析的唯一入口是 `PropertyResolver.resolvePlaceholders(String)`（spring-core 7.0.8 javap 实证），只作用于配置文件取值与 `@Value` 注入路径，对已经构造好的 String 对象无能为力。运行期真正发出的请求头就是字面量 `Bearer ${DEEPSEEK_API_KEY}`。落地写法：`@Value("${DEEPSEEK_API_KEY}") String apiKey` 注入字段后拼接，或 `System.getenv("DEEPSEEK_API_KEY")` 读取环境变量再拼。
+> ★ 一致性核对（实证来源）：上面代码块里的 `"Bearer ${MODEL_API_KEY}"` **照抄会 401**——Java 字符串字面量里的 `${...}` 不会被 Spring 解析：占位符解析的唯一入口是 `PropertyResolver.resolvePlaceholders(String)`（spring-core 7.0.8 javap 实证），只作用于配置文件取值与 `@Value` 注入路径，对已经构造好的 String 对象无能为力。运行期真正发出的请求头就是字面量 `Bearer ${MODEL_API_KEY}`。落地写法：`@Value("${MODEL_API_KEY}") String apiKey` 注入字段后拼接，或 `System.getenv("MODEL_API_KEY")` 读取环境变量再拼。
 
 典型调用：
 

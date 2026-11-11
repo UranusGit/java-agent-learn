@@ -754,7 +754,7 @@ curl -s -X POST http://localhost:8081/demo12/review/core/101
 # REVIEW|agent pr=101 negatives=0
 ```
 
-失败排查：comments 全 null 字段 → 提示词字段名与 `ReviewComment` 去 id 后的 camelCase 逐字核对（snake_case 是 entity 全 null 头号反模式）；`DEEPSEEK_API_KEY` 未 export → 500 且日志有 401（拒绝/隔离类判据可用步骤 1-3 出口零 LLM 验证）。
+失败排查：comments 全 null 字段 → 提示词字段名与 `ReviewComment` 去 id 后的 camelCase 逐字核对（snake_case 是 entity 全 null 头号反模式）；`MODEL_API_KEY` 未 export → 500 且日志有 401（拒绝/隔离类判据可用步骤 1-3 出口零 LLM 验证）。
 
 
 ### 步骤 5：误报学习库闭环（驳回回流负样例）

@@ -347,7 +347,7 @@ curl -s -X POST "http://localhost:8081/demo12/testgen/generate?repo=core&qualifi
 #   "provenance":"deepseek-chat@2026-09-11T…@prompt:3f2a1c","coveredMethods":["createOrder"]}]
 ```
 
-失败排查：字段全 null → 提示词字段名与 `GeneratedTest` 去 provenance 后的 camelCase 逐字核对（snake_case 是 entity 全 null 头号反模式）；500 且日志 401 → `DEEPSEEK_API_KEY` 未 export（本步起 LLM 路径需要，drill 通道全链零 LLM 可验）。
+失败排查：字段全 null → 提示词字段名与 `GeneratedTest` 去 provenance 后的 camelCase 逐字核对（snake_case 是 entity 全 null 头号反模式）；500 且日志 401 → `MODEL_API_KEY` 未 export（本步起 LLM 路径需要，drill 通道全链零 LLM 可验）。
 
 
 ### 步骤 3：编译与执行过滤（真编译 + 反射真跑 + flakiness）

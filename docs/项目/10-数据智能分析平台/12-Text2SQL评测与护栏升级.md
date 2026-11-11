@@ -976,7 +976,7 @@ public class AnswerQualityEvaluator {
 
 > 说明：需补 `demo.demo10.dataplat.eval.AnswerQualityEvaluator`、`org.springframework.ai.evaluation.EvaluationResponse`、`java.time.Duration` import（★ 新增）。`getScore()`/`getFeedback()` 若本地 2.0.0 实证为可选字段（javap 复核 `scripts/api-baseline-spring-ai-2.0.0.md` §17），视图字段按实证签名微调——**方法名以 javap 为准，不得凭记忆**。
 
-**✅ 立即验证**（需 `DEEPSEEK_API_KEY` 可用；跑题/切题正反两例）：
+**✅ 立即验证**（需 `MODEL_API_KEY` 可用；跑题/切题正反两例）：
 
 ```bash
 GW=http://localhost:8081
@@ -993,7 +993,7 @@ curl -s -X POST "$GW/demo10/eval/drill/narrative" -H "Content-Type: application/
 # 预期输出：{"pass":true,"score":1.0,"feedback":"..."}
 ```
 
-失败排查：两例都 false → `EvaluationRequest` 构造参数顺序反了（首参 userText=问题、次参 responseContent=叙事——javap 复核）；编译不过 `RelevancyEvaluator.builder()` → 确认 2.0.0 真实签名是 `.chatClientBuilder(ChatClient.Builder)`（与 1.x 不同，javap 实证）；502/超时 → API Key 未配（`DEEPSEEK_API_KEY`）。
+失败排查：两例都 false → `EvaluationRequest` 构造参数顺序反了（首参 userText=问题、次参 responseContent=叙事——javap 复核）；编译不过 `RelevancyEvaluator.builder()` → 确认 2.0.0 真实签名是 `.chatClientBuilder(ChatClient.Builder)`（与 1.x 不同，javap 实证）；502/超时 → API Key 未配（`MODEL_API_KEY`）。
 
 
 ### 步骤 7：验收矩阵与全篇回归

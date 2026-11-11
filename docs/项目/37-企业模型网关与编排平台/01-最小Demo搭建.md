@@ -198,7 +198,7 @@ flowchart TB
 
 1. `pom.xml` 基线含 `langchain4j-open-ai`（低层实现，**无 starter、无主模块**——v5 编排时才引主模块）；BOM 管版本
 2. `application-demo37.yaml` 含 `demo37.gateway.*` 四键（三要素 + timeout-seconds），端口 8081
-3. `DEEPSEEK_API_KEY` 已在 `.env` 或环境中 export
+3. `MODEL_API_KEY` 已在 `.env` 或环境中 export
 
 ## 3. 步骤流（抄一步、跑一步）
 

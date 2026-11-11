@@ -264,7 +264,7 @@ spring:
     name: tool-call-demo                 # 应用名：日志与运维标识
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}         # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误（fail-fast）
+      api-key: ${MODEL_API_KEY}         # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误（fail-fast）
       base-url: https://api.deepseek.com   # DeepSeek 的 OpenAI 兼容端点：SDK 在其后拼接 chat/completions
       chat:
         model: deepseek-chat               # 2.0.0 的键是 chat.model（1.x 的 chat.options.model 中缀已废弃——层级写错键会无声失效）
@@ -273,7 +273,7 @@ spring:
 到这里工程已经能跑。启动它，看 Demo 1 的核心现象：
 
 ```bash
-export DEEPSEEK_API_KEY=你的密钥    # 密钥从环境变量注入，不进代码
+export MODEL_API_KEY=你的密钥    # 密钥从环境变量注入，不进代码
 mvn spring-boot:run                 # 看到 Started ToolCallDemoApplication 后等 Runner 输出
 ```
 
@@ -285,7 +285,7 @@ mvn spring-boot:run                 # 看到 Started ToolCallDemoApplication 后
 <<< 回答：北京今天 12°C、晴，有 3 级西北风——气温偏低，建议穿厚外套或薄羽绒服。
 ```
 
-一行失败排查：**没看到 `[工具执行]` 日志但回答正常**——说明模型这次没决定调工具（模型自主决策是概率行为；可在问题里加「用工具查」再试；「不调工具」的边界讨论见 §13）；**回答报 401/占位符错误**——先查 `echo $DEEPSEEK_API_KEY` 是否生效。
+一行失败排查：**没看到 `[工具执行]` 日志但回答正常**——说明模型这次没决定调工具（模型自主决策是概率行为；可在问题里加「用工具查」再试；「不调工具」的边界讨论见 §13）；**回答报 401/占位符错误**——先查 `echo $MODEL_API_KEY` 是否生效。
 
 工具生效了。但 `.tools(new WeatherTools())` 这一行在框架里去了哪？下一节拆。
 
@@ -2289,7 +2289,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（§2.1 同款：SDK 在其后拼接 chat/completions）
-      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量，禁止硬编码
+      api-key: ${MODEL_API_KEY}        # 密钥走环境变量，禁止硬编码
       chat:
         model: deepseek-chat              # 2.0.0 的键是 chat.model（§2.1 同款）
   autoconfigure:

@@ -569,7 +569,7 @@ public class CatalogController {
 }
 ```
 
-**✅ 立即验证**（跨库 / 单源 / trace——LLM 依赖 `DEEPSEEK_API_KEY`）：
+**✅ 立即验证**（跨库 / 单源 / trace——LLM 依赖 `MODEL_API_KEY`）：
 
 ```bash
 # A. 跨库问题（判据：decomposition=true、joinPaths 含 orders=customers；sources 含两个库）
@@ -591,7 +591,7 @@ curl -s http://localhost:8081/demo10/catalog/drill/records | grep -c '"question"
 # 预期输出：2
 ```
 
-失败排查：A 的 joinPaths 为空 → Router 没调 `get_join_path`（System Prompt 的"疑似跨表关联时再调"规则漏抄，或工具注册清单 drill/tools 为空）；B 的 sources 含 payments 所在库且无理由 → trust 规则段漏抄；C 计数 0 → `doOnNext` 的 record 漏抄（trace 空白 = 验收 3 失败）；全程 401 → `DEEPSEEK_API_KEY` 未 export。
+失败排查：A 的 joinPaths 为空 → Router 没调 `get_join_path`（System Prompt 的"疑似跨表关联时再调"规则漏抄，或工具注册清单 drill/tools 为空）；B 的 sources 含 payments 所在库且无理由 → trust 规则段漏抄；C 计数 0 → `doOnNext` 的 record 漏抄（trace 空白 = 验收 3 失败）；全程 401 → `MODEL_API_KEY` 未 export。
 
 
 ### 步骤 4：分解融合（CrossSourceJoinService + join 端点）

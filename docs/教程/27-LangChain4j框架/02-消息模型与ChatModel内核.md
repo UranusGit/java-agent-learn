@@ -102,7 +102,7 @@ public class Step2Messages {
 
         ChatModel model = OpenAiChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-chat")
                 .build();
 
@@ -173,7 +173,7 @@ public class Step3Thinking {
         // LangChain4j 1.22.0：thinking 是 AiMessage 的一等公民字段
         var model = OpenAiChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-reasoner")   // 推理模型：响应带 reasoning_content
                 .returnThinking(true)             // 开关：把思考文本解析进 AiMessage.thinking()
                 .build();
@@ -233,7 +233,7 @@ public class Step4Stream {
         // LangChain4j 1.22.0：流式主 API = handler 回调
         var model = OpenAiStreamingChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-reasoner")
                 .build();
 

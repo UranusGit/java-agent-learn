@@ -1979,7 +1979,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com      # DeepSeek 的 OpenAI 兼容端点（SDK 在其后拼接 chat/completions）
-      api-key: ${DEEPSEEK_API_KEY}            # 密钥走环境变量，禁止硬编码
+      api-key: ${MODEL_API_KEY}            # 密钥走环境变量，禁止硬编码
       chat:
         model: deepseek-chat                  # 对话模型：场景一要真调一次
     mcp:

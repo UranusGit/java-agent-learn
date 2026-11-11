@@ -726,7 +726,455 @@ sequenceDiagram
 
 > **名词澄清（javap 复核，防误读）**：上句的 `append` 是本夹**旧版 demo 的门面方法名**（见篇末核对表"ChatEventStream 三动作 append/replayAfter/latestId"），**不是 SDK 方法**——`ReactiveStreamOperations` 上没有 append，写流入口就是 `add(...)` 全家（§2 实证的 7 个重载）。另注意 `ReactiveValueOperations.append(K, String)` 是另一回事：String 的 APPEND 尾部追加命令（02 篇规格表），与 Stream 无关、勿混。
 
-## 12. 回归验证
+## 12. 企业级应用场景
+
+> **本节做什么**：前文把 Stream 的写读裁剪三组原语、消费者组与 PEL 治理、BLOCK 挂住-唤醒、配置下发闭环逐层讲透了；本节把这些机制装进行业现场——每家公司在做什么、卡在哪里、靠本篇哪个机制接住、demo 跑起来控制台长什么样。与 §10「适用与不适用」的分工：那边是**选型判断题**（该不该用 Stream），本节是**行业现场题**（落在哪个现场、怎么用才对）——读完应该能对着任何一条业务流水线说出"哪一段该归 Stream 管"。
+>
+> **demo 口径（本节八条 `@Test` 全适用）**：方法 = 本篇文档内 `Test04` 类体追加 `test09`-`test16`（方法号接续既有 test01-test08）；Redis key 一律 `demo.redis:scn:` 前缀；每方法开头 `redis.delete(key)` 清场——javap 实证规格：`ReactiveRedisOperations.delete(K... keys) → Mono<Long>`（DEL 命令，返回实际删除的 key 数量；**流 key 一删，组与 PEL 状态一并消失**），因此每个 demo 自包含、可独立重复跑、输出一致。追加方法前补齐 import（§4/§6 既有清单之外，一次列全）：
+
+```java
+import java.time.Duration;                                                        // 认领判据的 idle 阈值（test13 起）
+import org.springframework.data.redis.connection.stream.Consumer;                // 消费者身份：Consumer.from(group, name)
+import org.springframework.data.redis.connection.stream.PendingMessage;          // PEL 明细行：idle/投递次数/归属（test13 起）
+import org.springframework.data.redis.connection.stream.PendingMessages;         // PEL 明细集合：Streamable，可 .stream()（test13 起）
+import org.springframework.data.redis.connection.stream.PendingMessagesSummary;  // PEL 概要：总量 + 每消费者分布（test12）
+import org.springframework.data.redis.connection.stream.ReadOffset;              // 读位移：from("0") / lastConsumed()（>）
+import org.springframework.data.redis.connection.stream.RecordId;                // 消息 ID 值对象：getValue() 即毫秒-序号
+import org.springframework.data.redis.connection.stream.StreamOffset;            // 读目标：key + 位移
+import reactor.core.publisher.Flux;                                              // 事件源 concatMap 与认领结果
+import reactor.core.publisher.Mono;                                              // 建组幂等 onErrorResume(e -> Mono.empty())
+```
+
+### 12.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：这家公司在做什么 | 卡点：为什么这事不好办 | 落点：本篇哪个机制接住 |
+|---|---|---|---|
+| 电商交易·订单事件留底 | 下单/支付/发货逐事件落流，库存、积分、通知按事件驱动 | 内存队列重启全丢；Pub/Sub 即发即失，断线期间事件永久丢失 | XADD 落流 + RecordId 回执编链（§2，test09） |
+| 即时配送·骑手任务分派 | 配送任务进任务池，N 台调度 worker 谁空闲谁领单 | 两台 worker 领同一单 = 重复配送；宕机后没人知道哪单悬空 | 共用组组内分摊 + XREADGROUP + ACK（§5 表分摊行，test10） |
+| 物流仓储·包裹状态订阅 | 同一包裹事件流，轨迹/客服/BI 三个系统都要全量 | 共用一个组每条只被 1 个系统消费到，"时灵时不灵" | 多消费组独立游标，组间广播（§5，test11） |
+| 金融支付·对账积压巡检 | 支付回调事件由结算组处理，夜里 worker 僵死积压悄悄涨 | 沉默故障：PEL 的账对 `>` 不可见（§5.1 坑一） | XLEN 对账 + XPENDING 概要巡检（§3/§5.2，test12） |
+| 出行网约车·死单转派 | 司机端网关假死，接了的单卡在 pending 无人管 | 死账要按判据转移；盲目全量重投会误伤"慢而活"的消费者 | XPENDING 明细 + XCLAIM 两步走（§5.2，test13） |
+| IoT 智造·设备遥测落流 | 几千台设备遥测高频落流，供故障前后十分钟回放 | Stream 无条目级过期，不裁 = 内存只增不减（§5.1 坑三） | 写入侧 TrimOptions.maxLen 滚动窗口（§2.1，test14） |
+| 营销发放·防重复发券 | 大促发券事件驱动发放，重投/认领后同一事件可能到两次 | 至少一次投递 = 投递可重复，发放副作用只能一次（重复 = 资损） | 幂等闸门：SADD 判重台账（§9 生产五条 2，test15） |
+| 电商履约·毒消息止损 | 坏地址订单怎么执行都失败，无限重投烧资源堵死正常单 | 毒消息（poison message）需要止损出口，不能永远占着 PEL | 投递次数上限 + 死信转移流（§5.2 判据，test16） |
+| SaaS 平台·策略配额下发 | 控制面改一笔路由/配额，全部网关实例毫秒级收敛 | 广播拓扑用错成"时灵时不灵"；下发要"可回源可幂等" | 每实例专属组 + 双写 + 回源收敛（§5/§6.2） |
+| 直播互动·弹幕帧留底 | 弹幕逐帧落流，观众断线重连按游标补帧 | 断线期间的帧不能丢、重连也不能重复刷屏 | XRANGE 断点补发（§4）；实时扇出无组直读（§6.1） |
+| 客服工单·坐席分摊 | 工单进流，N 个坐席端共用组分摊领取 | 没人 ACK 的工单沉底，要有人兜底接手 | 组内分摊 + 认领判据（§5/§5.2） |
+| 游戏·对局奖励结算 | 对局结束事件结算奖励，结算服务滚动发布不丢账 | 发布窗口内的任务不能丢、失败要有人接 | 组位移在服务端续读 + 处理成功才 ACK（§9 生产五条 4） |
+| 内容平台·审核任务重投 | 稿件审核任务分发，worker 崩溃后任务卡 pending | 没人接的账永远沉底；重投必须配幂等 | XCLAIM 认领 + 幂等闸门先就位（§5.2 节奏） |
+| 医疗检验·报告生成任务 | 检验完成事件驱动报告生成，多 worker 领任务 | 报告漏生成是医疗事故级丢失，必须至少一次 | 消费者组至少一次投递语义（§5 状态机） |
+
+### 12.2 重点场景 × 基础 demo（test09-test16）
+
+八个落地形态按"生产 → 消费拓扑 → PEL 治理闭环 → 容量与幂等"排布：场景一写入侧；场景二/三消费拓扑；场景四/五/八合起来是一条 PEL 治理闭环（巡检 → 认领 → 止损）；场景六容量保护；场景七幂等闸门。每条 demo 照口径块追加即可独立运行。
+
+**场景一：电商交易·订单事件留底——XADD 回执编链（test09）**
+
+- **业务现场**：电商平台的订单服务，一笔订单走"创建 → 支付 → 发货"多个事件；库存、积分、通知三个下游都按事件驱动。平台要求每个事件**先落地留底、再通知下游**——大促期间下游抖一下，事件不能凭空消失。
+- **痛点**：内存队列重启全丢（§1 一票否决）、Pub/Sub 即发即失；而且下游要等"写成功"的凭证才敢继续——没有回执，"通知"和"落库"谁先谁后就是一笔糊涂账。
+- **技术落点**：`add(key, map)` 返回 `Mono<RecordId>` 回执（§2）——靠它编链"写成功才通知下游"；事件链保序用 `concatMap`（§9 纪律 1，`flatMap` 并发订阅会乱序）；`size(key)`（XLEN）对账（§3）。
+- **设计要点**：
+  - **回执即凭证**：`Mono<RecordId>` 不是 `Mono<Void>`——`doOnNext` 拿到 ID 才算"这条事件落了地"，下游通知挂在回执链后面；
+  - **保序在调用方**：事件按业务顺序产生就用 `concatMap` 串行写，写入顺序 = 业务顺序；
+  - **对账随手做**：XLEN 是头部计数 O(1)，写入链尾部顺手打一行，与回执行数互相印证；
+  - **key 规划在建流时**：一单一流还是全局一条流，建流时就定（§2.1 工具箱③——生命周期粒度 = 流粒度）。
+
+```java
+// src/test/java/test/test20/test/Test04.java —— 类体内追加
+    // ★ 订单事件留底：事件先落流拿回执，再谈通知下游——"写成功才算数"
+    @Test
+    void test09() {
+        String key = "demo.redis:scn:order-events";
+        redis.delete(key).block();            // 清场：流 key 一删，组与 PEL 状态一并消失，demo 可重复跑
+        // 三笔订单事件按业务顺序产生——保序写流用 concatMap（§9 纪律 1），flatMap 并发会乱序
+        Flux.just(Map.of("order", "sn-1", "event", "CREATED"),
+                  Map.of("order", "sn-1", "event", "PAID"),
+                  Map.of("order", "sn-1", "event", "SHIPPED"))
+                .concatMap(e -> redis.<String, String>opsForStream()
+                        .add(key, e)          // XADD：ID 由服务端生成，返回 Mono<RecordId> 回执（§2）
+                        .doOnNext(id -> System.out.println("事件落流回执 ID = " + id.getValue()
+                                + " ← " + e.get("event"))))   // 回执在手，"写成功才通知下游"从这里编链
+                .blockLast();
+        Long len = redis.<String, String>opsForStream().size(key).block();   // XLEN 对账：头部计数 O(1)
+        System.out.println("流长度 = " + len + "（回执 3 行 ↔ 落流 3 条，一一对应）");
+    }
+```
+
+预期控制台输出（ID = 形如 `17xxxxxxxxxx-0` 的时间序 ID，三行严格递增，具体数值以实测为准）：
+
+```
+事件落流回执 ID = 17xxxxxxxxxx-0 ← CREATED
+事件落流回执 ID = 17xxxxxxxxxx-0 ← PAID
+事件落流回执 ID = 17xxxxxxxxxx-0 ← SHIPPED
+流长度 = 3（回执 3 行 ↔ 落流 3 条，一一对应）
+```
+
+**场景二：即时配送·骑手任务分派——组内分摊 + ACK（test10）**
+
+- **业务现场**：即时配送平台的调度中心，新订单进"待接单"任务池；N 台调度 worker 共用一个消费者组，谁空闲谁领单，派送完成后签收（ACK）销账。
+- **痛点**：两台 worker 各读各的就会领到同一单（重复配送）；没有签收机制，worker 崩溃后没人知道哪单悬在半空——任务分发要的是"分摊 + 确认"双语义。
+- **技术落点**：消费者组**组内分摊**拓扑（§5 表分摊行：所有 worker 共用一个组）；`createGroup`（BUSYGROUP 幂等忽略）、`read(Consumer, StreamReadOptions, StreamOffset)` 组内读（§5 API 全套）、`acknowledge` 处理成功才签收（§9 生产五条 4）。
+- **设计要点**：
+  - **拓扑选对**：任务分发 = 分摊 → 共用一个组；每 worker 一个组就成广播，同一单被 N 台重复处理（§5 表"用错的后果"列）；
+  - **组读 `>` 只投新账**：`ReadOffset.lastConsumed()`（线协议 `>`）只投"从未投递给本组"的消息——已 ACK 的天然不重放（§5.1 语义表）；
+  - **消费者名稳定**：`c1` 是组内身份，重启报同名即恢复原 PEL 视角（§5 配套细节①）；
+  - **签收位置**：先处理、成功才 ACK——先 ACK 后处理 = 崩溃后"已签收未处理"的孤儿，任何恢复机制救不回（§9 生产五条 4）。
+
+```java
+// src/test/java/test/test20/test/Test04.java —— 类体内追加
+    // ★ 任务分派：worker 共用一组（组内分摊）→ 领单 → 处理成功才 ACK——"已 ACK 不重放"活体证据
+    @Test
+    void test10() {
+        String key = "demo.redis:scn:task-dispatch";
+        String group = "g-rider";
+        redis.delete(key).block();            // 清场
+        Flux.just("order-a", "order-b", "order-c")            // 三笔配送任务入池
+                .concatMap(t -> redis.<String, String>opsForStream().add(key, Map.of("task", t)))
+                .blockLast();
+        // 建组：from("0") 从流首起（历史任务也领）；组已存在报 BUSYGROUP——幂等忽略（test04 同款）
+        redis.<String, String>opsForStream()
+                .createGroup(key, ReadOffset.from("0"), group)
+                .onErrorResume(e -> Mono.empty()).block();
+        // 组内领单：lastConsumed（>）只投"从未投递给本组"的新消息；count(10) 一次最多领 10 条
+        List<MapRecord<String, String, String>> batch = redis.<String, String>opsForStream()
+                .read(Consumer.from(group, "c1"),             // 消费者名 = 组内身份：重启报同名恢复 PEL
+                      StreamReadOptions.empty().count(10),
+                      StreamOffset.create(key, ReadOffset.lastConsumed()))
+                .collectList().block();
+        for (MapRecord<String, String, String> r : batch) {
+            System.out.println("worker 领单 " + r.getValue().get("task")
+                    + "（ID = " + r.getId().getValue() + "）处理完成 → ACK");
+            redis.<String, String>opsForStream()
+                    .acknowledge(key, group, r.getId()).block();   // 处理成功才签收（§9 生产五条 4）
+        }
+        Long again = redis.<String, String>opsForStream()
+                .read(Consumer.from(group, "c1"), StreamReadOptions.empty().count(10),
+                      StreamOffset.create(key, ReadOffset.lastConsumed()))
+                .count().block();
+        System.out.println("再领一次 = " + again + " 条——位移在组上，已 ACK 不重放");
+    }
+```
+
+预期控制台输出（ID = 形如 `17xxxxxxxxxx-0` 的时间序 ID，具体数值以实测为准）：
+
+```
+worker 领单 order-a（ID = 17xxxxxxxxxx-0）处理完成 → ACK
+worker 领单 order-b（ID = 17xxxxxxxxxx-0）处理完成 → ACK
+worker 领单 order-c（ID = 17xxxxxxxxxx-0）处理完成 → ACK
+再领一次 = 0 条——位移在组上，已 ACK 不重放
+```
+
+**场景三：物流仓储·包裹事件多系统订阅——多消费组独立游标（test11）**
+
+- **业务现场**：物流平台的包裹状态流：揽收、中转、派送每个事件落流一次；轨迹查询系统、客服工单系统、BI 报表三个下游**都要全量**消费这条流，但消费进度互不相干——BI 每小时跑批，客服要实时。
+- **痛点**：三个下游共用一个组，每条事件只会被组内某一个消费者领走——轨迹有、客服没有，"时灵时不灵"（§5 表"用错的后果"列）。
+- **技术落点**：**组间广播**语义（§5 官方口径：每条 entry 投给该流的所有消费组）：同一条流上 `createGroup` 两次，各组独立位移、各读各的。
+- **设计要点**：
+  - **一个下游一个组**：组名带下游标识（`g-audit`/`g-push`），组位移挂在组上、天然隔离；
+  - **进度互不拖累**：慢下游拖自己的组，快下游不等它——可重放窗口内随时 `from("0")` 追平；
+  - **组名禁止随机**：随机组名 = 死账 + 僵尸组 + 位移丢失三坑（§5 组名稳定性段）；
+  - **窗口要想清**：流被裁后（§2.1），落后超过窗口的组读不到已裁条目——可重放 ≠ 永远可重放。
+
+```java
+// src/test/java/test/test20/test/Test04.java —— 类体内追加
+    // ★ 组间广播：同一事件流，审计组与推送组各建各的组——组位移独立，全量各收各的
+    @Test
+    void test11() {
+        String key = "demo.redis:scn:order-fanout";
+        redis.delete(key).block();            // 清场
+        Flux.just("evt-1", "evt-2")           // 两条包裹事件
+                .concatMap(e -> redis.<String, String>opsForStream().add(key, Map.of("event", e)))
+                .blockLast();
+        for (String group : List.of("g-audit", "g-push")) {   // 一个下游一个专属组（§5 广播拓扑）
+            redis.<String, String>opsForStream()
+                    .createGroup(key, ReadOffset.from("0"), group)
+                    .onErrorResume(e -> Mono.empty()).block();
+            Long n = redis.<String, String>opsForStream()
+                    .read(Consumer.from(group, "c-main"), StreamReadOptions.empty().count(10),
+                          StreamOffset.create(key, ReadOffset.lastConsumed()))
+                    .count().block();
+            System.out.println("组 " + group + " 消费 " + n + " 条（组位移独立）");
+        }
+        System.out.println("两组各自拿到全量 2 条——组间广播；共用一组则每条只有 1 个下游收到（§5 表）");
+    }
+```
+
+预期控制台输出：
+
+```
+组 g-audit 消费 2 条（组位移独立）
+组 g-push 消费 2 条（组位移独立）
+两组各自拿到全量 2 条——组间广播；共用一组则每条只有 1 个下游收到（§5 表）
+```
+
+**场景四：金融支付·对账积压巡检——XLEN + XPENDING 概要（test12）**
+
+- **业务现场**：支付平台的回调处理：回调事件进流，结算消费组逐笔签收。夜里某台 worker 进程僵死（不崩也不干活），积压悄悄堆积——没人巡检就到早高峰用户投诉"到账慢"才发现。
+- **痛点**：积压是**沉默故障**：更糟的是 PEL 的账对 `>` 不可见（§5.1 坑一"吞消息面"），重启也看不见——必须主动查账。
+- **技术落点**：`size(key)`（XLEN，头部计数 O(1)，对账可放心高频调，§3）看流水规模；`pending(key, group)` 概要 `PendingMessagesSummary`（§5.2 实证：`getTotalPendingMessages()` 总量 / `getPendingMessagesPerConsumer()` 每消费者分布 / `minMessageId()` 最老一笔 ID）看"未签收账目"。
+- **设计要点**：
+  - **巡检是低频定时任务**（§5.2 节奏），不是每条消息的伴随动作；
+  - **概要先行**：总量与每消费者分布一屏看完，超阈值才拉明细（明细 + 认领 = 场景五）；
+  - **看"最老一笔"**：`minMessageId()` 离现在越远说明积压越老、越要告警——比只看条数更有信息量；
+  - **告警判据合订**：积压条数 + 增长速率一起看——只看绝对值，大促基线本来就高会误报。
+
+```java
+// src/test/java/test/test20/test/Test04.java —— 类体内追加
+    // ★ 积压巡检：XLEN 看流水规模 + XPENDING 概要看"未签收账目"——沉默故障的例行体检
+    @Test
+    void test12() {
+        String key = "demo.redis:scn:pay-events";
+        String group = "g-settle";
+        redis.delete(key).block();
+        // 造积压现场：三笔回调入流，消费者领走后"僵死"不 ACK（§5.1 坑一的真实形态）
+        Flux.just("pay-1", "pay-2", "pay-3")
+                .concatMap(p -> redis.<String, String>opsForStream().add(key, Map.of("callback", p)))
+                .blockLast();
+        redis.<String, String>opsForStream().createGroup(key, ReadOffset.from("0"), group)
+                .onErrorResume(e -> Mono.empty()).block();
+        redis.<String, String>opsForStream()
+                .read(Consumer.from(group, "c1"), StreamReadOptions.empty().count(10),
+                      StreamOffset.create(key, ReadOffset.lastConsumed()))
+                .blockLast();                 // 故意不 ACK——积压就此产生
+
+        // ——以下就是巡检定时任务的正文：概要先行，一屏看完总量、分布、账龄——
+        Long streamLen = redis.<String, String>opsForStream().size(key).block();   // XLEN：O(1)
+        PendingMessagesSummary sum = redis.<String, String>opsForStream()
+                .pending(key, group).block();            // XPENDING key group 概要（§5.2）
+        System.out.println("巡检 " + key + "：");
+        System.out.println("  流长度（XLEN）= " + streamLen);
+        System.out.println("  未签收积压 = " + sum.getTotalPendingMessages() + " 条");
+        System.out.println("  各消费者名下 = " + sum.getPendingMessagesPerConsumer());
+        System.out.println("  最老一笔 ID = " + sum.minMessageId() + "（离现在越远越要告警）");
+    }
+```
+
+预期控制台输出（ID = 形如 `17xxxxxxxxxx-0` 的时间序 ID，具体数值以实测为准）：
+
+```
+巡检 demo.redis:scn:pay-events：
+  流长度（XLEN）= 3
+  未签收积压 = 3 条
+  各消费者名下 = {c1=3}
+  最老一笔 ID = 17xxxxxxxxxx-0（离现在越远越要告警）
+```
+
+**场景五：出行网约车·死单转派——XPENDING 明细 + XCLAIM 认领（test13）**
+
+- **业务现场**：网约车平台的派单流：订单任务由司机端网关消费者领取。某台网关假死，接了的单卡在 PEL——调度器要按**判据**把死账点名转派给健康消费者，而不是全量重放。
+- **痛点**：死账对 `>` 不可见（场景四查出来的），盲目重投又会误伤"慢而活"的消费者手里的账；投递计数没有上限的账则会被无限重试（毒消息，场景八）。
+- **技术落点**：§5.2 两步走配方：`pending(key, group, Range, count)` 拉明细 → 按 **idle + 投递次数合订判据**过滤 → `claim(key, group, newOwner, minIdle, RecordId...)` 点名转派（XCLAIM，默认递增投递计数）。
+- **设计要点**：
+  - **两字段合订**：idle 达阈值（大概率死了）＋ 投递次数未超上限（还不是毒消息）才认领——只看 idle 会抢走慢者的账、只看次数会让真死账永远够不到上限（§5.2 判据）；
+  - **认领到的账进原处理管道**：幂等闸门先就位——原消费者可能只是慢、并未死，同一单会被处理两次（幂等闸门 = 场景七）；
+  - **学习态阈值压小**：demo 里 idle 阈值给 1ms 让认领当场发生；生产给 60s 量级（显著大于正常处理耗时，§5.2 节奏）；
+  - **转派可观测**：认领后再查一次 PEL，打"账在谁名下、投了几次"——死账转移全程有据可查。
+
+```java
+// src/test/java/test/test20/test/Test04.java —— 类体内追加
+    // ★ 死单转派：PEL 明细按判据过滤 → XCLAIM 点名转给回收消费者——投递计数递增可观测
+    @Test
+    void test13() {
+        String key = "demo.redis:scn:dispatch-tasks";
+        String group = "g-dispatch";
+        redis.delete(key).block();
+        Flux.just("ride-1", "ride-2")         // 两笔派单任务
+                .concatMap(t -> redis.<String, String>opsForStream().add(key, Map.of("task", t)))
+                .blockLast();
+        redis.<String, String>opsForStream().createGroup(key, ReadOffset.from("0"), group)
+                .onErrorResume(e -> Mono.empty()).block();
+        redis.<String, String>opsForStream()
+                .read(Consumer.from(group, "c1"), StreamReadOptions.empty().count(10),
+                      StreamOffset.create(key, ReadOffset.lastConsumed()))
+                .blockLast();                 // c1 领走后"假死"：不 ACK，账挂 PEL（对 > 不可见）
+
+        // 步骤① 查账：拉明细。学习态 idle 阈值压到 1ms 让认领当场发生；生产给 60s 量级（§5.2 节奏）
+        PendingMessages pm = redis.<String, String>opsForStream()
+                .pending(key, group, Range.unbounded(), 100).block();
+        List<RecordId> stale = pm.stream()
+                .filter(m -> m.getElapsedTimeSinceLastDelivery().compareTo(Duration.ofMillis(1)) >= 0)
+                .filter(m -> m.getTotalDeliveryCount() < 5)   // 未达毒消息上限的才重投（超限的归场景八管）
+                .map(PendingMessage::getId).toList();
+        // 步骤② 认领：XCLAIM 点名转移——默认递增投递计数；认领到的进原处理管道（幂等闸门先就位）
+        redis.<String, String>opsForStream()
+                .claim(key, group, "c-reaper", Duration.ZERO, stale.toArray(RecordId[]::new))
+                .doOnNext(r -> System.out.println("认领重投 " + r.getValue().get("task")
+                        + " → c-reaper（ID = " + r.getId().getValue() + "）"))
+                .blockLast();
+        // 复核：转派后 PEL 现状——账在谁名下、投了几次，全程有据可查
+        redis.<String, String>opsForStream().pending(key, group, Range.unbounded(), 100).block()
+                .stream().forEach(m -> System.out.println("PEL 现状：" + m.getId().getValue()
+                        + " 在 " + m.getConsumerName() + " 名下，投递次数 = " + m.getTotalDeliveryCount()));
+    }
+```
+
+预期控制台输出（ID = 形如 `17xxxxxxxxxx-0` 的时间序 ID、同一批内严格递增；具体数值与 idle 毫秒数以实测为准）：
+
+```
+认领重投 ride-1 → c-reaper（ID = 17xxxxxxxxxx-0）
+认领重投 ride-2 → c-reaper（ID = 17xxxxxxxxxx-0）
+PEL 现状：17xxxxxxxxxx-0 在 c-reaper 名下，投递次数 = 2
+PEL 现状：17xxxxxxxxxx-0 在 c-reaper 名下，投递次数 = 2
+```
+
+**场景六：IoT 智造·遥测流滚动窗口——MAXLEN 裁剪（test14）**
+
+- **业务现场**：工厂两千台设备遥测逐条落流，供工程师"故障前后十分钟回放"。遥测只关心最近窗口——三个月前的温度曲线没人看，但内存账单每天都在涨。
+- **痛点**：Redis 对条目**没有 entry 级过期**（TTL 只能整 key，§2.1），不裁 = 只增不减（§5.1 坑三）——遥测流是"全局一条长命流"的典型，必须滚动窗口。
+- **技术落点**：写入侧裁剪 `XAddOptions.trim(TrimOptions.maxLen(n).exact())`（§2.1 正路形态）——验证用 `exact()` 立刻见效；生产换 `approximate()` + 业务大值（几千几万，`~` 对小阈值失灵）；`size()` 对账。
+- **设计要点**：
+  - **窗口在写入侧定**：每个写入自带裁剪策略，读侧零配合——写入方不配合才用独立 `trim(key, maxlen)`（§3）；
+  - **exact 用于验证、approximate 用于生产**：exact 逐条精裁立刻到位；approximate 按节点懒裁近乎 O(1)，上限必须给业务级数值（§2.1 活体坑）；
+  - **窗口 = 可重放窗口**：裁掉的条目不许再被读到——回放页面"最早可回放到哪"要有兜底提示（XINFO 的 `max-deleted-entry-id`）；
+  - **内存上界先算账**：maxLen × 条目大小的乘积就是预算上界——配置类低频流 maxLen(10000) 不过几百 KB，可以安心（§2.1 收尾）。
+
+```java
+// src/test/java/test/test20/test/Test04.java —— 类体内追加
+    // ★ 遥测流滚动窗口：写入侧 maxLen 裁剪——流长有上界，内存不吃惊
+    @Test
+    void test14() {
+        String key = "demo.redis:scn:telemetry";
+        redis.delete(key).block();
+        // 5 条遥测带着"最多留 3 条"的裁剪策略写入——exact 精裁当场见效（§2.1：验证用 exact）
+        Flux.just("t1", "t2", "t3", "t4", "t5")
+                .concatMap(t -> redis.<String, String>opsForStream()
+                        .add(key, Map.of("dev", t),
+                             XAddOptions.trim(TrimOptions.maxLen(3).exact()))   // = 逐条精裁
+                        .doOnNext(id -> System.out.println("遥测落流 ID = " + id.getValue())))
+                .blockLast();
+        Long len = redis.<String, String>opsForStream().size(key).block();
+        System.out.println("写入 5 条后 XLEN = " + len + "（exact 裁剪立即到位，旧条目滚出窗口）");
+    }
+```
+
+预期控制台输出（ID = 形如 `17xxxxxxxxxx-0` 的时间序 ID，五行严格递增，具体数值以实测为准）：
+
+```
+遥测落流 ID = 17xxxxxxxxxx-0
+遥测落流 ID = 17xxxxxxxxxx-0
+遥测落流 ID = 17xxxxxxxxxx-0
+遥测落流 ID = 17xxxxxxxxxx-0
+遥测落流 ID = 17xxxxxxxxxx-0
+写入 5 条后 XLEN = 3（exact 裁剪立即到位，旧条目滚出窗口）
+```
+
+**场景七：营销发放·防重复发券——SADD 判重台账（test15）**
+
+- **业务现场**：大促发券：发券事件进流，发放消费组处理。至少一次投递（§5）意味着同一事件可能被处理两次——处理完没来得及 ACK 就崩溃、认领重投（场景五）、补漏重放，都会把同一条再送来一遍。发放是资金相邻动作，重复执行 = 资损。
+- **痛点**：投递侧注定重复，**副作用侧只能一次**——"处理前先判断来没来过"若是两步（先查后记），两台消费者并发时双双通过判断，照样重复发放。
+- **技术落点**：幂等闸门 = Redis Set 判重台账（本篇首次用到的支撑 API，javap 实证 spring-data-redis 4.1.0）：`ReactiveSetOperations<K,V>.add(K key, V... values) → Mono<Long>`——SADD 命令，返回**实际新加入的成员数**（已存在的成员不计入）：1 = 首次到达、0 = 已来过。**一次往返的原子判重**：返回 0 直接跳过，没有"查与记之间被插队"的窗口（§9 生产五条 2"幂等是入场券"的最小实现）。
+- **设计要点**：
+  - **台账 key 单独规划**：`...:seen` 与事件流 key 分开——台账是"判重账本"不是事件数据，生命周期分开管；
+  - **台账要治理**：按天分 key（`seen:20261111`）或对台账 key 设 TTL，防台账本身永续增长（TTL 用法 → [教程 06-RedisReactive技术/02-五种数据类型操作]）；
+  - **判重键选业务唯一键**：demo 用消息 ID（RecordId 值），真实发放建议业务幂等键（券码 + 用户），换消息通道也稳；
+  - **与 ACK 的位置**：判重通过 → 处理 → ACK；重复消息跳过副作用但**也要 ACK**——否则它在 PEL 永远挂着，被认领循环反复捞出（§5.1 坑一）。
+
+```java
+// src/test/java/test/test20/test/Test04.java —— 类体内追加
+    // ★ 幂等闸门：SADD 判重台账——返回 1 = 首次（执行副作用），返回 0 = 重复（跳过）。
+    //   一次往返原子判重，投递侧的重复进不了副作用侧（§9 生产五条 2）
+    @Test
+    void test15() {
+        String streamKey = "demo.redis:scn:coupon-grant";
+        String seenKey = "demo.redis:scn:coupon-grant:seen";   // 判重台账：与事件流 key 分开规划
+        redis.delete(streamKey).block();
+        redis.delete(seenKey).block();
+        redis.<String, String>opsForStream().createGroup(streamKey, ReadOffset.from("0"), "g-grant")
+                .onErrorResume(e -> Mono.empty()).block();
+        RecordId eventId = redis.<String, String>opsForStream()
+                .add(streamKey, Map.of("user", "u-1001", "prize", "coupon-50")).block();
+        // 第一次消费：SADD 返回 1 = 首次到达 → 执行发放并 ACK
+        Long first = redis.opsForSet().add(seenKey, eventId.getValue()).block();
+        if (first == 1) {
+            System.out.println("SADD = 1 → 首次到达，执行发放（u-1001 ← coupon-50）");
+            redis.<String, String>opsForStream().acknowledge(streamKey, "g-grant", eventId).block();
+        }
+        // 第二次消费：模拟认领重投把同一条又送来——SADD 返回 0 = 重复 → 跳过副作用但仍 ACK（防账挂 PEL）
+        Long again = redis.opsForSet().add(seenKey, eventId.getValue()).block();
+        if (again == 1) {
+            System.out.println("SADD = 1 → 首次到达，执行发放（u-1001 ← coupon-50）");
+        } else {
+            System.out.println("SADD = 0 → 重复投递，跳过发放（幂等闸门拦下）");
+            redis.<String, String>opsForStream().acknowledge(streamKey, "g-grant", eventId).block();
+        }
+    }
+```
+
+预期控制台输出：
+
+```
+SADD = 1 → 首次到达，执行发放（u-1001 ← coupon-50）
+SADD = 0 → 重复投递，跳过发放（幂等闸门拦下）
+```
+
+**场景八：电商履约·毒消息死信转移（test16）**
+
+- **业务现场**：履约平台按订单事件驱动出库。一条历史脏数据"收货地址为空"进了流——怎么执行都失败（毒消息，poison message）。没有止损出口的话，认领循环会把它反复捞出重试：烧资源、堵在 PEL 里、投递计数一路膨胀。
+- **痛点**：投递次数达上限的账**不能再无脑重投**（§5.2 判据的另一半）——要的是"留证 + 告警 + 让人接手"，且不能拖累正常账目的处理。
+- **技术落点**：`pending` 明细的 `getTotalDeliveryCount()`（§5.2 实证，返回 long）达上限判毒 → 原字段转移到**死信流**（`add` 到独立 key，留证可查）→ `acknowledge` 销掉原账（PEL 清空，不再被认领循环骚扰）。
+- **设计要点**：
+  - **判据走明细行不靠猜**：投递次数从 `PendingMessage` 读出；demo 上限 = 2（领 1 次 + 认领 1 次），生产按业务定（如 5，§5.2 配方同款）；
+  - **死信是流不是日志文件**：进 `:dead` 流，享受同样的留底与区间读能力，人工或补偿消费者按 ID 对账；
+  - **死信载荷原样保留**：原字段原样写入死信流（不加工），修完数据可回灌重放；
+  - **销账必须 ACK**：转完死信立刻 ACK 原账——否则它还在 PEL，下一轮巡检又被捞出来；
+  - **告警是另一条通道**：真实系统在死信转移处挂告警——"通知人"走纯通知通道即可（→ [教程 06-RedisReactive技术/05-PubSub与键空间管理] §9 岗位分工）。
+
+```java
+// src/test/java/test/test20/test/Test04.java —— 类体内追加
+    // ★ 毒消息止损：投递次数达上限 → 原字段转移死信流留证 + ACK 销原账——不再无脑重投
+    @Test
+    void test16() {
+        String key = "demo.redis:scn:fulfill";
+        String deadKey = "demo.redis:scn:fulfill:dead";       // 死信流：同形态留底，供人工对账
+        String group = "g-fulfill";
+        int DELIVERY_LIMIT = 2;               // 学习态上限 = 2（领 1 次 + 认领 1 次）；生产按业务定（如 5）
+        redis.delete(key).block();
+        redis.delete(deadKey).block();
+        redis.<String, String>opsForStream().add(key, Map.of("order", "sn-bad", "addr", "")).block();
+        redis.<String, String>opsForStream().createGroup(key, ReadOffset.from("0"), group)
+                .onErrorResume(e -> Mono.empty()).block();
+        // 第一次投递：worker 执行失败（地址为空），不 ACK——账挂 PEL，投递计数 = 1
+        redis.<String, String>opsForStream()
+                .read(Consumer.from(group, "c1"), StreamReadOptions.empty().count(10),
+                      StreamOffset.create(key, ReadOffset.lastConsumed())).blockLast();
+        // 认领重投一次（学习态 idle 阈值压 0；生产 60s 量级）——仍失败，XCLAIM 递增投递计数 1 → 2
+        List<MapRecord<String, String, String>> reclaimed = redis.<String, String>opsForStream()
+                .claim(key, group, "c-reaper", Duration.ZERO,
+                       redis.<String, String>opsForStream()
+                               .pending(key, group, Range.unbounded(), 100).block()
+                               .stream().map(PendingMessage::getId).toArray(RecordId[]::new))
+                .collectList().block();
+        // 巡检判据（§5.2 止损半边）：投递次数达上限 → 不再重投：转死信流留证 + ACK 销原账
+        PendingMessages pm = redis.<String, String>opsForStream()
+                .pending(key, group, Range.unbounded(), 100).block();
+        for (MapRecord<String, String, String> r : reclaimed) {
+            long count = pm.stream()
+                    .filter(m -> m.getIdAsString().equals(r.getId().getValue()))
+                    .findFirst().map(PendingMessage::getTotalDeliveryCount).orElse(0L);
+            if (count >= DELIVERY_LIMIT) {    // 达上限：止损，不进重投循环
+                RecordId receipt = redis.<String, String>opsForStream()
+                        .add(deadKey, r.getValue()).block();               // 原字段原样留证
+                redis.<String, String>opsForStream()
+                        .acknowledge(key, group, r.getId()).block();       // 销原账：PEL 清空
+                System.out.println("毒消息 " + r.getValue().get("order") + " 投递 " + count
+                        + " 次仍失败 → 死信流回执 ID = " + receipt.getValue() + "，原账已 ACK");
+            }
+        }
+        Long left = redis.<String, String>opsForStream().pending(key, group).block().getTotalPendingMessages();
+        System.out.println("原流 PEL 残留 = " + left + "——止损完成，正常账目不再被堵");
+    }
+```
+
+预期控制台输出（死信回执 ID = 形如 `17xxxxxxxxxx-0` 的时间序 ID，具体数值以实测为准）：
+
+```
+毒消息 sn-bad 投递 2 次仍失败 → 死信流回执 ID = 17xxxxxxxxxx-0，原账已 ACK
+原流 PEL 残留 = 0——止损完成，正常账目不再被堵
+```
+
+> **§12 一问自查**：场景五把死单认领重投给 c-reaper，处理成功后要走过哪两步才算闭环？漏了第二步会发生什么？（→ ① 执行副作用前先过幂等闸门（场景七 SADD 台账——原消费者可能只是慢、并未死，同一单会被处理两次）；② 处理成功才 `acknowledge` 销账（§9 生产五条 4）。漏了②，这笔账永远挂在 PEL：巡检（场景四）与认领循环（场景五）会一遍遍把它捞出来，直到投递计数撞上毒消息上限被送进死信流（场景八）——三场景合起来正是一条完整的 PEL 治理闭环。）
+
+## 13. 回归验证
 
 | # | 核对项 | 判据 |
 |---|--------|------|
@@ -745,7 +1193,7 @@ sequenceDiagram
 | 13 | 配置下发的组织方式与闭环三动作 | 快照 record + 单调版本（整份原子替换）；先权威后事件双写；回源 → 收增量 → 比对 → 替换（§6.2 test07/test08） |
 | 14 | 通知 vs 状态复制的判据与三件套 | 丢了请求会失败吗；Store 权威 + Stream Push + 回源 Pull，Pub/Sub 可选加速（§6.2） |
 
-## 13. 合上书自测
+## 14. 合上书自测
 
 1. Stream 与 Pub/Sub 的分界一句话：谁的消息会因消费者离线而丢失（→ §2 与 05 篇对照）？
 2. `XADD` 不裁剪会怎样？`MAXLEN ~ n` 的 `~` 为什么对小阈值失灵——精确与性能怎么换（→ §2.1 生产态提示）？

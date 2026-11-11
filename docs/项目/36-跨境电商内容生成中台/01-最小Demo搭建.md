@@ -216,7 +216,7 @@ flowchart TB
 
 1. `pom.xml` 基线含两个 starter（版本由 BOM 管，依赖区无手写版本号）
 2. `application-demo36.yaml` 含 `langchain4j.open-ai.chat-model.*` 四键（**temperature 0.8 创作档**），端口 8081
-3. `DEEPSEEK_API_KEY` 已在 `.env` 或环境中 export（模型 Bean 的条件开关）
+3. `MODEL_API_KEY` 已在 `.env` 或环境中 export（模型 Bean 的条件开关）
 
 ## 3. 步骤流（抄一步、跑一步）
 

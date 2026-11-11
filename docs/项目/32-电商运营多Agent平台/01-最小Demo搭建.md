@@ -148,7 +148,7 @@ flowchart TB
 flowchart TB
     subgraph ASM["装配期（启动时一次性 · 之后只读）"]
         direction TB
-        YML["✍ application-demo32.yaml<br/>base-url: api.deepseek.com/v1<br/>model-name: deepseek-chat<br/>api-key: ${DEEPSEEK_API_KEY}"]
+        YML["✍ application-demo32.yaml<br/>base-url: api.deepseek.com/v1<br/>model-name: deepseek-chat<br/>api-key: ${MODEL_API_KEY}"]
         M["⚙ OpenAIChatModel Bean<br/>builder 三要素 + stream(true)"]
         B["⚙ HarnessAgent.Builder Bean<br/>name/agentId/sysPrompt/model/workspace"]
         YML --> M
@@ -199,7 +199,7 @@ flowchart TB
 
 1. `pom.xml` 基线含 `spring-boot-starter-webflux` + `agentscope-harness` + `agentscope-extensions-model-openai`（无新增依赖，本篇全部用基线内依赖）
 2. `application.yaml` 只有两段式骨架（`.env` 导入 + `active: demo32`）；模型三要素在 `application-demo32.yaml`（`demo32.agent.*`，端口 8081）
-3. `DEEPSEEK_API_KEY` 已在 `.env` 或环境中 export
+3. `MODEL_API_KEY` 已在 `.env` 或环境中 export
 
 ## 3. 步骤流（抄一步、跑一步）
 
@@ -223,7 +223,7 @@ Started ApplicationDemo32 in 2.2 seconds
 Netty started on port 8081
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo32` 与文件名 `application-demo32.yaml` 是否逐字一致；启动即报 api-key 占位解析失败 → `DEEPSEEK_API_KEY` 未 export。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo32` 与文件名 `application-demo32.yaml` 是否逐字一致；启动即报 api-key 占位解析失败 → `MODEL_API_KEY` 未 export。
 
 **一问自查**：这台机器转起来了，但它现在能用吗？（答：不能——一台没有任何接口的空壳。下一步把装配台建起来。）
 

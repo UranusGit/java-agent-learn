@@ -57,7 +57,7 @@
 # ✅ 教程企业级应用场景批量补充·05 夹批次（2026-11-10 用户指令「继续整改05文件夹」；当日收官 ✅——17 篇全绿，双自检 0 发现：结构 0 / mermaid 审计 114 块 0 阻断；批次中途进程中断一次，05 篇验收补完 + 10-13 篇重发，均无损）
 
 > **demo 形态口径（教材型夹 → 03 夹逐篇独立工程口径）**：05 夹不是 JUnit 实践课夹 → 场景 demo = 各篇独立 `test.testNN` 小工程（启动类 `ApplicationTestNN` + `setAdditionalProfiles` + `/testNN/**` 路由 + `application-testNN.yaml` 四处逐字自洽，yaml 全文含全家桶 `autoconfigure.exclude` 清单；demo 本身用到 Spring AI 组件时对应自动配置**不排除**）。**工程号分配：00→test40、01→test41、02→test42、03→test43、04→test44、05→test45、06→test46、07→test47、08→test48、09→test49、10→test50、11→test51、12→test52、13→test53、14→test54、15→test55、16→test56**（用户可自改，自洽不能破）。端口统一 8081。
-> **★ LLM 类 demo 预期输出口径（05 夹新立，区别于 03/04 夹）**：05 夹 demo 大多调真实 LLM（DeepSeek 兼容端点 `${DEEPSEEK_API_KEY}`，配置形态照 test06：`base-url: https://api.deepseek.com` + `chat.model`）——模型自然语言内容**不可逐字预测**，预期输出分两档：① **确定性场景**（不调模型：Advisor 短路/控制台打印/JSON Schema 生成/记忆存取/组件直接操作）→ 预期输出**原文**，必须 /tmp 实跑取证（照 04 夹口径）；② **LLM 调用场景** → curl 命令 + 预期输出**结构形态**（JSON 字段清单/SSE 帧格式/控制台行格式，固定部分照写、变化部分用占位说明），紧跟一句「模型自然语言内容每次生成不同，以实际返回为准」——**禁止编造模型回复文本冒充预期输出**。demo 代码一律 /tmp 建工程编译验证（复用仓库 pom 依赖口径）。
+> **★ LLM 类 demo 预期输出口径（05 夹新立，区别于 03/04 夹）**：05 夹 demo 大多调真实 LLM（DeepSeek 兼容端点 `${MODEL_API_KEY}`，配置形态照 test06：`base-url: https://api.deepseek.com` + `chat.model`）——模型自然语言内容**不可逐字预测**，预期输出分两档：① **确定性场景**（不调模型：Advisor 短路/控制台打印/JSON Schema 生成/记忆存取/组件直接操作）→ 预期输出**原文**，必须 /tmp 实跑取证（照 04 夹口径）；② **LLM 调用场景** → curl 命令 + 预期输出**结构形态**（JSON 字段清单/SSE 帧格式/控制台行格式，固定部分照写、变化部分用占位说明），紧跟一句「模型自然语言内容每次生成不同，以实际返回为准」——**禁止编造模型回复文本冒充预期输出**。demo 代码一律 /tmp 建工程编译验证（复用仓库 pom 依赖口径）。
 > **插入点口径（逐篇查尾部结构，被外部引用的节不得重编号）**：17 篇尾部结构不一（适用/不适用、总结、自测有编号有合并）——统一插在「适用/不适用场景」或「总结」之前；插入前先 grep 本篇内 `§N` 引用面（插入点之后的篇内引用全要顺移）+ 全库 `05-SpringAI核心机制/NN-篇名` 外部引用面（被外部引用的节保持原号，插入点移到它之后）。速查表行业数按各篇技术点定制（10-12 行），重点场景 3-4 个。
 
 ## 篇级清单（教程 05-SpringAI核心机制，17 篇）
@@ -84,6 +84,37 @@
 
 **批次推进（已完成）**：批次 1 = 00-04（✅）→ 批次 2 = 05-09（✅）→ 批次 3 = 10-13（✅，其中 10-13 因进程中断重发一次）→ 批次 4 = 14-16（✅）→ 收官统一三检全绿 + 08 篇既有口径顺带实证修复 2 处。
 **遗留候选（非本批次范围，按需再立项）**：① 项目 02 夹 `02-单Agent工具链.md` 两处「01 篇 §10 局限表」预存死锚（该篇局限表实际在 §5）；② 05 夹场景 demo 的工程号 test40-56 未在用户仓库 src/ 落盘（demo 只写进文档由用户手写，属体系惯例非缺口）。
+
+# 🔄 教程企业级应用场景批量补充·06 夹批次（2026-11-11 用户指令「开始 06 文件夹文档的整改，不要受到 src/test/java 中代码的影响」+ 三连裁定「你只需要更改文档就行 / 通过源码分析锚定 / 场景越多越好 + 知识点只能多不能少」）
+
+> **demo 形态（JUnit 实践课夹照 04 夹口径 + 两处 06 夹特化）**：17 篇共用 test20 统一实验工程（文档内既有），场景 demo = 各篇**文档内** TestNN 类追加 `@Test` 方法——方法号接续**文档内**该篇既有最大方法号，**不看盘上 `src/test/java` 用户实码**（用户明令）；每个场景给一个完整 `@Test` 方法代码块（可整段追加到类内，新 import 在块前文字列出），零新占 test 号段。
+> **范围裁定（用户多轮追加，全批次生效）**：① **只改文档**——交付物 = 文档编辑，不动 `src/test/`、不动环境；② **场景经源码分析锚定**——demo 用到的 API 全过铁律 0（本地 spring-data-redis/lettuce jar javap 实证）；③ **场景越多越好**——每篇重点场景 **5-8 个**（技术点多的篇 7-8 个）+ 速查表 **12-15 行业**；④ **知识点只能多不能少**——纯增量：既有判据/锚点/表格/自测逐项保留，禁止借整改删旧内容；⑤ **可补知识点**——场景展开需要本篇正文未覆盖的支撑知识点时直接补入（仍走铁律 0 javap 实证 + 首次出现给一行规格），不回避绕开。
+> **预期输出口径**：Redis 命令返回值协议级确定 → 控制台预期输出写**原文**（Java 包装类型 println 形态：`true`/值/`null`/Long 计数）；毫秒数/并发时序不确定处给样本值 + 标注「以实测为准」。代理可 jshell 抽验（Redis localhost:6379 密码 root 已就绪；classpath 生成 `mvn -q dependency:build-classpath -Dmdep.outputFile=/tmp/cp06.txt`），不强制全量实跑。
+> **插入点口径**：统一插在该篇「回归验证」节之前作为**新编号节**（正文讲完 → 企业级场景 → 回归验证 → 自测 → 深水区选读）；被顺移的编号节全量同步引用——插入前先 grep 全库外部引用面，**被外部引用的节不得重编号**（则插到该被引用节之后）。15/16 篇尾部有「附：旧→新知识点落点核对表」——附表永远在最后不动。
+
+## 篇级清单（教程 06-RedisReactive技术，17 篇）
+
+| 篇 | 场景方向（5-8 个，锚定本篇 API） | 状态 |
+|---|---|---|
+| 00-总览与环境搭建 | 探活巡检/key 前缀扫描台账/TTL 元数据/多环境隔离/结构选型巡检/容量摸底/冷数据归档/降级开关 | ✅ §7（15 行业 + 8 场景 test03-10 归 Test00 类：探活 PING 往返/SCAN 前缀台账/getExpire TTL 盘点/多环境隔离/TYPE 漂移巡检/DBSIZE 摸底/冷数据补 TTL/哨兵降级开关；/tmp 单文件 Java 实跑取证全量；**铁律 0 两条实证新发现入文**——reactor-core 3.8.6 Flux 已无 block() 只剩 blockFirst/blockLast（Mono.block 仍在）、getExpire 4.1.0 从 Long 秒改返回 Mono&lt;Duration&gt;（-1→ZERO、-2→空）；原 §7/§8 顺移 §8/§9 零引用同步） |
+| 01-SpringBoot整合底座 | 连接健康端点/配置审计读回/多实例路由/超时配置核查/启动预热/韧性重连 | ⬜ |
+| 02-五种数据类型操作 | 购物车 hash/排行榜 zset/去重闸门 set/限流计数 incr/轻量队列 list/详情缓存 string+TTL | ✅ §8（15 行业 + 8 场景 test11-18 五结构全覆盖：购物车 entries·remove/积分日榜/IM 去重 SADD 原子判/网关防刷分钟窗/转码队列 rightPop(K,Duration)/课程缓存 GETEX 续期/会话档案滑动 TTL/点赞防负 INCR·DECR；jshell 对真实 Redis 全量抽验 + 新 API javap 实证沉淀隐藏约束——rightPop Duration 经 TimeoutUtils 断言毫秒级抛 IAE 须 0 或 ≥1 秒；§8/§9 顺移 9/10 零引用需改） |
+| 03-Bitmap与HyperLogLog与GEO | 签到 bitmap/活跃 UV hll/附近门店 geo/里程碑 bitcount/hll 合并漏斗/配送范围 geo 半径 | ✅ §12 尾部新节（16 篇外部引用锚 §11 → 被引用节不重编号，场景节插 §12 零顺移；15 行业 + 7 场景 test08-14：签到首签判/UV 大盘合并/门店 limit(2) 圈选/里程碑字节区间/周报 size 现场合并/配送 fromMember 圆心首示范/UV 双口径报表 vs 结算；7 场景 jshell 实跑取证；**顺带实证修复既有编译错误**——Metric.KILOMETERS 编译不过，常量宿主是枚举 Metrics 非接口 Metric，修 §4.2/§10.3 共 3 处 + 失败排查教学点） |
+| 04-Stream事件流与消费者组 | 订单事件生产/消费者组消费/pending 认领重投/积压监控/MAXLEN 裁剪/多组广播/幂等消费 | ✅ §12（14 行业 + 8 场景 test09-16：订单留底 XADD 回执编链/骑手分派组内分摊/多组独立游标/积压巡检 XLEN+XPENDING/死单 XCLAIM 两步走/遥测 TrimOptions.maxLen 裁剪/防重复发券 SADD 判重台账（追加裁定的支撑知识点）/毒消息死信转移三段；redis-cli+jshell 双路活体抽验纠出 Consumer 真实包路径 connection.stream.Consumer；PendingMessagesSummary minMessageId=String/getTotalDeliveryCount=long 按 javap 实写；§12/13 顺移 13/14 零外部引用需改，附表殿后未动） |
+| 05-PubSub与键空间管理 | 配置广播/原子限流 Lua/EVALSHA 缓存/传令兵失效通知/PubSub vs Stream 分工 | ⬜ |
+| 06-分布式锁与并发安全 | 互斥执行/超时安全释放/看门狗续期/可重入/锁粒度设计/防误释放 | ⬜ |
+| 07-缓存模式与三防 | 旁路缓存读路径/空值缓存防穿透/互斥重建防击穿/TTL 抖动防雪崩/逻辑过期/一致性双删 | ⬜ |
+| 08-线程模型与韧性 | 命令超时分档/慢命令降级/连接池耗尽预案/阻塞命令规避/熔断探活 | ⬜ |
+| 09-限流器三算法 | 固定窗口/滑动窗口 Lua/令牌桶 Lua/多维度组合限流/黑名单/降级放行 | ⬜ |
+| 10-键空间通知与过期事件 | 会话超时终结/超时关单/过期事件驱动任务/不可靠通知对账兜底 | ⬜ |
+| 11-对象映射与响应式仓储 | 实体 CRUD/二级索引查询/分页/破抽象退回 template/实体演化 | ⬜ |
+| 12-响应式批量与管道 | 批量写 pipeline/批量读/背压 window/大批量导入/批量删除 | ⬜ |
+| 13-大key与慢查询诊断 | 大 key 扫描/内存台账/慢查询定位/INFO 拉取巡检/淘汰策略核查 | ⬜ |
+| 14-综合实战：迷你状态后端 | 任务状态机/心跳续期+超时回收/多结构组合回归/幂等投递/压力开关 | ⬜ |
+| 15-深化专题（选读） | 连接定制共享/脚本版本管理/信号量租约/池参数调优 | ⬜ |
+| 16-上生产最小集 | 生产自检清单 demo/监控指标出口/持久化核查/容量预估/多实例拓扑 | ⬜ |
+
+**批次推进**：批次 1 = 00-05（🔄）→ 批次 2 = 06-11 → 批次 3 = 12-16 → 收官统一三检 + PLAN.md/CLAUDE.md 登记 + 批量提交。
 
 # ✅ Spring AI 2.0 全量纠偏批次（2026-11-08 用户指令：「调研 springai 2.0.X 的文档及其提供的样例、结合本地源码，纠正全部的涉及到所有的 springai2.0 的所有的使用样例的文档，所有涉及到的全部重构——符合官方提供的样例的使用，并且符合企业级架构的版本，完成所有相关文档之前不要停止」；全批次当日收官 ✅）
 
@@ -458,7 +489,7 @@
 > **校验**：四检全绿——结构 0（26 夹 26 文件 + 27 夹 21 文件）/ 审计 0（54 块 + 41 块）/ parse 95 块全过 / 引用 0。
 > **同日追加（用户指令「源码文档使用时序图+流程图+架构图综合说明」）**：源码深读 20-24 篇补齐三视角图 6 张——架构图 3 张（20 篇 §4 CallExecution 作用域 vs ReActAgent 单例、23 篇 §3 AgentStateStore 接口与三后端、24 篇 §2 HarnessAgent 门面组装双登记）、时序图 3 张（20 篇 §5 主循环三相位方法级、21 篇 §4 executeCore+五层装饰执行管线、22 篇 §7 串行门→runLifecycle→洋葱收束）；图内类名/方法名/行号全部取自各篇正文已实证内容。21/22 篇原有架构图、23/24 篇原有时序图与流程图均保留——五篇至此「结构（架构图）/ 判定与数据流（流程图）/ 运行时交互（时序图）」三视角齐备，25 篇收官手册篇型不强补。四检全绿（结构 0 / 审计 60 块 0 / parse 全过 / 引用 0）。
 > **同日再追加（用户指令「这个文件夹中的其它文档也按这种方式搞」）**：三视角推广到 00-19 篇——逐篇盘点后补 6 张（有真实素材才补，不硬凑）：架构图 4 张（03 §2 模型层四组件、05 §2 五挂点嵌套结构、07 §1 配置/实例/状态三层分离、15 §2 五层参照架构含控制面旁路 subgraph）、时序图 2 张（09 §2 记忆管线三处 LLM 调用触发时序、13 §3 一条消息穿 Channel→Gateway→Agent 端到端）。**豁免不补**：00/14（地图/收官篇型）、08/11/19（管道/蓝图/决策图已覆盖、运行时交互少）、06（三层组件表格已承载）——其余各篇经本轮后结构+流程+时序三视角均有着落。四检全绿（结构 0 / 审计 66 块 0 / parse 全过 / 引用 0）。
-> **同日三追加（用户裁定「`.model("dashscope:qwen-plus")` 快捷写法看不懂三要素去哪了，别缝缝补补加注释，统一替换显式形态」）**：26 夹模型配置统一显式 builder——全夹快捷字符串 `.model("provider:model")` 统一替换 `OpenAIChatModel.builder().baseUrl/apiKey/modelName` 三要素入码（统一 DeepSeek 形态样板），涉及 9 篇：01 §4 主类 CHAT_MODEL 字段 + `model(CHAT_MODEL)`（§3 导向改写「本教程统一显式」、依赖 xml 主次反转 model-openai 必选、bash 示例/失败排查联动）、03 容错块主备双实例（`fallbackModel(Model)` 重载 javap 实证）、07/11/12/13/19 各样例块首显式 chatModel、09 配方三显式小模型（Memory/CompactionConfig `model(Model)` 重载 javap 实证）、10 子 Agent 声明 `SubagentDeclaration.model` **javap 实证仅收字符串 id**——改走 `ModelRegistry.register` 命名注册通道（named 优先于 SPI 为 resolve 源码实证）。实证附带产出：快捷形式机制全链澄清（各 provider 前缀×环境变量×内置 baseUrl——DashScope/DEEPSEEK/OPENAI/GEMINI API_KEY、qwen* 无前缀短形式）、01 篇 workspace 注释实证修正（会话快照默认 `~/.agentscope/state`（HarnessAgent sources）不随 workspace、transcripts 挂 workspace）；anthropic 环境变量名本地无 jar 标注待复核。三检全绿（结构 0 / 审计 66 块 0 / 引用 0）。快捷形式速查表保留为框架能力知识（03 篇方式一对照 + 01 篇 §3 表格）。
+> **同日三追加（用户裁定「`.model("dashscope:qwen-plus")` 快捷写法看不懂三要素去哪了，别缝缝补补加注释，统一替换显式形态」）**：26 夹模型配置统一显式 builder——全夹快捷字符串 `.model("provider:model")` 统一替换 `OpenAIChatModel.builder().baseUrl/apiKey/modelName` 三要素入码（统一 DeepSeek 形态样板），涉及 9 篇：01 §4 主类 CHAT_MODEL 字段 + `model(CHAT_MODEL)`（§3 导向改写「本教程统一显式」、依赖 xml 主次反转 model-openai 必选、bash 示例/失败排查联动）、03 容错块主备双实例（`fallbackModel(Model)` 重载 javap 实证）、07/11/12/13/19 各样例块首显式 chatModel、09 配方三显式小模型（Memory/CompactionConfig `model(Model)` 重载 javap 实证）、10 子 Agent 声明 `SubagentDeclaration.model` **javap 实证仅收字符串 id**——改走 `ModelRegistry.register` 命名注册通道（named 优先于 SPI 为 resolve 源码实证）。实证附带产出：快捷形式机制全链澄清（各 provider 前缀×环境变量×内置 baseUrl——DashScope/MODEL/OPENAI/GEMINI API_KEY、qwen* 无前缀短形式）、01 篇 workspace 注释实证修正（会话快照默认 `~/.agentscope/state`（HarnessAgent sources）不随 workspace、transcripts 挂 workspace）；anthropic 环境变量名本地无 jar 标注待复核。三检全绿（结构 0 / 审计 66 块 0 / 引用 0）。快捷形式速查表保留为框架能力知识（03 篇方式一对照 + 01 篇 §3 表格）。
 
 # ★ 教程全体系学习体验优化·长程迭代（2026-10-18 用户指令「全面分析教程找补充点并完成修改，至少迭代8次」）
 

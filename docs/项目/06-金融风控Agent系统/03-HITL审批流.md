@@ -405,12 +405,12 @@ sequenceDiagram
 
 1. `pom.xml` 基线含 `spring-boot-starter-webflux` + `spring-ai-starter-model-openai` + Lombok（**本篇零新增依赖**——内存 Map 与 Jackson 都在基线内）
 2. 01/02 篇的类都在盘上且能编译（`mvn clean compile` 过）：本步要复用 01 篇的 `ChatClient.Builder` 注入习惯与 02 篇的路由终态，**不改动它们任何一个类**
-3. `DEEPSEEK_API_KEY` 已在 `.env` 或环境中 export；启动命令统一 `mvn spring-boot:run -Dspring-boot.run.profiles=demo06`（00 篇两段式配置，端口 8081）
+3. `MODEL_API_KEY` 已在 `.env` 或环境中 export；启动命令统一 `mvn spring-boot:run -Dspring-boot.run.profiles=demo06`（00 篇两段式配置，端口 8081）
 
 
 ## 4. 步骤流（抄一步、跑一步）
 
-> 启动命令统一为 `mvn spring-boot:run -Dspring-boot.run.profiles=demo06`。`DEEPSEEK_API_KEY` 需已 export。
+> 启动命令统一为 `mvn spring-boot:run -Dspring-boot.run.profiles=demo06`。`MODEL_API_KEY` 需已 export。
 
 
 ### 步骤 1：审批单与待办出口——工作台入口先立起来

@@ -73,7 +73,7 @@ public class ApplicationDemo10 {
 **✅ 立即验证**：
 
 ```bash
-export DEEPSEEK_API_KEY=sk-xxx
+export MODEL_API_KEY=sk-xxx
 mvn spring-boot:run
 curl http://localhost:8081/actuator/health
 ```
@@ -91,7 +91,7 @@ Netty started on port 8081
 {"status":"UP"}
 ```
 
-失败排查：端口还是 8080 → profile 没生效，检查 `active: demo10` 与文件名 `application-demo10.yaml` 是否逐字一致；`${DEEPSEEK_API_KEY}` 占位符解析报错 → 环境变量未 export（属 00 §5.2 注明的预期防线）。
+失败排查：端口还是 8080 → profile 没生效，检查 `active: demo10` 与文件名 `application-demo10.yaml` 是否逐字一致；`${MODEL_API_KEY}` 占位符解析报错 → 环境变量未 export（属 00 §5.2 注明的预期防线）。
 
 
 ### 步骤 2：H2 内存数仓（DDL + 种子数据）
@@ -105,7 +105,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
-      api-key: ${DEEPSEEK_API_KEY}                # .env 提供，不落明文
+      api-key: ${MODEL_API_KEY}                # .env 提供，不落明文
       chat:
         model: deepseek-chat          # Spring AI 2.0.0：无 options 中缀，参数直挂
   datasource:
@@ -505,7 +505,7 @@ curl -s -X POST "http://localhost:8081/demo10/query" \
 # 预期：sql 为 null 或 missingFields 非空（不臆造表名）；v1 已知弱点——LLM 偶尔仍会编表，v3 语义层根治
 ```
 
-失败排查：404 → 启动类不在包根；材料 A rowCount ≠ 2 → 种子数据没插入（回查步骤 2 启动日志）或 LLM 把 refund 计入 paid（口径注释在 schema.sql，v1 不强制）；抛 `block()/blockFirst()` 相关错误 → `TextToSqlService`/`SqlExecutor` 漏了 `subscribeOn(boundedElastic())`；401 → `DEEPSEEK_API_KEY` 未 export。
+失败排查：404 → 启动类不在包根；材料 A rowCount ≠ 2 → 种子数据没插入（回查步骤 2 启动日志）或 LLM 把 refund 计入 paid（口径注释在 schema.sql，v1 不强制）；抛 `block()/blockFirst()` 相关错误 → `TextToSqlService`/`SqlExecutor` 漏了 `subscribeOn(boundedElastic())`；401 → `MODEL_API_KEY` 未 export。
 
 
 ### 步骤 5：验收与全篇回归

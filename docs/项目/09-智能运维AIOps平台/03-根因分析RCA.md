@@ -999,12 +999,12 @@ curl -s "http://localhost:8081/demo09/rca/reports/$INCIDENT_ID"
 # 预期输出（rootCauses 与步骤 4 排序一致；rootCauses 之外的叙事字段因模型而异）：
 # {"incidentId":"7c3b…","rootCauses":[{"service":"order-db","confidence":0.66,"reason":"service=order-db 异常强度得分 6.62，最早异常于 1786485000000"},{"service":"order-api","confidence":0.1,"reason":"…"}],"evidenceChain":["order-db 指标异常 1 条（zScore 3.32）与 HikariPool 错误簇 47 条互相印证；trace span-2/span-3 慢 Span 均落在 order-db"],"recommendedAction":"按 [rb-001] 扩容连接池（可逆）","runbookRef":"[rb-001] 数据库连接池耗尽处置：扩容连接池→限流→重启（可逆性递增）","confidence":0.85}
 
-# 降级：把 DEEPSEEK_API_KEY 改错并重启，重跑触发 →
+# 降级：把 MODEL_API_KEY 改错并重启，重跑触发 →
 grep "RCA|summary-fallback" 应用日志
 # 预期输出：
 # RCA|summary-fallback|reason=401 …（LLM 摘要失败，回退确定性报告）
 # 且 reports 查询仍 200：confidence=0.5、rootCauses 仍在（确定性部分不依赖 LLM）
-# 验完把 DEEPSEEK_API_KEY 改回正确值再重启
+# 验完把 MODEL_API_KEY 改回正确值再重启
 ```
 
 失败排查：report 404 → run 没跑完就查（LLM 调用秒级延迟，看 `RCA|ranked` 后是否有 brief 落账）或 `doOnNext` 落账段漏抄；rootCauses 全 null → 提示词字段名没按 camelCase 逐字写；连回退都没有 → `onErrorResume` 放在了 `subscribeOn` 之前被吞。

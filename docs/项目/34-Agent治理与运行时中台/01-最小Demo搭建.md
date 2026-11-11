@@ -194,7 +194,7 @@ flowchart TB
 
 1. `pom.xml` 基线含 `spring-boot-starter-webflux` + `agentscope-harness` + `agentscope-extensions-model-openai`（无新增依赖）
 2. `application-demo34.yaml` 含 `demo34.agent.*` 三要素 + workspace，端口 8081
-3. `DEEPSEEK_API_KEY` 已在 `.env` 或环境中 export
+3. `MODEL_API_KEY` 已在 `.env` 或环境中 export
 
 ## 3. 步骤流（抄一步、跑一步）
 

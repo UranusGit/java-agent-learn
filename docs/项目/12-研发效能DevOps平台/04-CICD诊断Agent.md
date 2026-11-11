@@ -623,7 +623,7 @@ public class CiDiagnosisController {
 }
 ```
 
-**✅ 立即验证**（确定性通道全链可验，零 LLM 依赖；主链需 `DEEPSEEK_API_KEY`）：
+**✅ 立即验证**（确定性通道全链可验，零 LLM 依赖；主链需 `MODEL_API_KEY`）：
 
 ```bash
 curl -s "http://localhost:8081/demo12/ci/drill/hypothesize/9001"
@@ -635,7 +635,7 @@ curl -s -X POST "http://localhost:8081/demo12/ci/diagnose/9001"
 # {"clusterCount":1,"hypotheses":[{"step":"COMPILE","hypothesis":"OrderService 缺少 queryOrder(long) 方法或签名已变更","evidence":"cannot find symbol method queryOrder(long)","confidence":0.92}]}
 ```
 
-失败排查：①主链 5xx→`DEEPSEEK_API_KEY` 未设置（先用 drill 通道验证链路）；②drill 通道 confidence 与预期不符→三类 switch 分支没命中（对照 stepType 大小写）；③diagnose 阻塞超时→LLM 调用没包 `boundedElastic`（检查 `Mono.fromCallable`）。
+失败排查：①主链 5xx→`MODEL_API_KEY` 未设置（先用 drill 通道验证链路）；②drill 通道 confidence 与预期不符→三类 switch 分支没命中（对照 stepType 大小写）；③diagnose 阻塞超时→LLM 调用没包 `boundedElastic`（检查 `Mono.fromCallable`）。
 
 ### 步骤 5：修复 HITL 审批闸门（ApprovalRequiredException + FixApprovalStore + CiFixApprovalManager + @Tool 动作）
 
@@ -980,7 +980,7 @@ public class CiDiagnosisController {
 
 > 说明：全局异常处理未配置时，`ApprovalRequiredException` 以 Spring Boot 默认错误体返回（HTTP 500 + message "工具需要人工审批: …"）——学习态以**错误体文案 + `ACTION|` 日志零新增**作为"未执行"判据（下面验证 ②）；生产态接 `@ExceptionHandler` 映射 409（§6.2）。`ToolCall` import 为步骤 5 新增（★ 已随整类替换带入）。
 
-**✅ 立即验证**（HITL 三连：未批准挂起 → 批准 → 放行；②③ 需 `DEEPSEEK_API_KEY`）：
+**✅ 立即验证**（HITL 三连：未批准挂起 → 批准 → 放行；②③ 需 `MODEL_API_KEY`）：
 
 ```bash
 # ① 未批准修复 → 闸门拦截（错误体含"工具需要人工审批"；且 ACTION| 日志零新增——意图未执行）

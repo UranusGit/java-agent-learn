@@ -132,7 +132,7 @@ spring:
     openai:
       # ---- 聊天通道：DeepSeek 兼容端点 ----
       base-url: https://api.deepseek.com
-      api-key: ${DEEPSEEK_API_KEY}      # 密钥从环境变量注入，不落盘明文
+      api-key: ${MODEL_API_KEY}      # 密钥从环境变量注入，不落盘明文
       chat:
         model: deepseek-v4-flash
         timeout: 600s
@@ -2325,7 +2325,7 @@ spring:
 
 三个最值得先动手的落地形态——**入库分块观测、查询改写与多查询扩展、空上下文兜底**（分别对应本篇 §10.3、§3+§4、§8.2 的企业版）。其中场景一、场景三**零模型调用、输出逐字确定**（分块边界由分词算法决定、兜底文案由模板渲染决定）；场景二真实调 2 次聊天模型——确定性看结构（条数与第 0 条），正文以实际返回为准。
 
-> **demo 工程约定（四处逐字自洽）**：包根 `test.test52`、启动类 `ApplicationTest52`、路由前缀 `/test52/**`、profile 名与配置文件名 `application-test52.yaml` 逐字一致；工程号本身可以换（本篇 = **test52**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。本篇三个 demo 都不走嵌入通道：**LM Studio 不用启动**；场景二走聊天通道，需要 `DEEPSEEK_API_KEY` 环境变量且可联网。
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test52`、启动类 `ApplicationTest52`、路由前缀 `/test52/**`、profile 名与配置文件名 `application-test52.yaml` 逐字一致；工程号本身可以换（本篇 = **test52**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。本篇三个 demo 都不走嵌入通道：**LM Studio 不用启动**；场景二走聊天通道，需要 `MODEL_API_KEY` 环境变量且可联网。
 
 demo 骨架目录树（三个场景共用这一个工程）：
 
@@ -2374,7 +2374,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（篇内 Demo 1 同款）
-      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量，禁止硬编码
+      api-key: ${MODEL_API_KEY}        # 密钥走环境变量，禁止硬编码
       chat:
         model: deepseek-v4-flash          # 篇内 Demo 1 同款模型名
   autoconfigure:

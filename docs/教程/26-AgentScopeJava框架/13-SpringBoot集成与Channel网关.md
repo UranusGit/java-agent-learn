@@ -95,7 +95,7 @@ import io.agentscope.harness.agent.gateway.channel.chatui.SendOptions;
 
 OpenAIChatModel chatModel = OpenAIChatModel.builder()
         .baseUrl("https://api.deepseek.com/v1")     // 模型三要素显式入码（全教程统一形态，01 篇 §3）
-        .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+        .apiKey(System.getenv("MODEL_API_KEY"))
         .modelName("deepseek-chat")
         .stream(true)
         .build();

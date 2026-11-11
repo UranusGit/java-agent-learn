@@ -92,7 +92,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com          # DeepSeek 兼容 OpenAI 协议
-      api-key: ${DEEPSEEK_API_KEY}                # 环境变量，不落明文
+      api-key: ${MODEL_API_KEY}                # 环境变量，不落明文
       chat:
         model: deepseek-chat          # Spring AI 2.0.0：无 options 中缀，参数直挂
 server:
@@ -118,7 +118,7 @@ public class ApplicationDemo12 {
 **✅ 立即验证**：
 
 ```bash
-export DEEPSEEK_API_KEY=sk-xxx
+export MODEL_API_KEY=sk-xxx
 mvn spring-boot:run
 curl -s http://localhost:8081/actuator/health
 # 预期输出（actuator 在 00 §5.1 基线 pom 中）：
@@ -643,7 +643,7 @@ curl -s "http://localhost:8081/demo12/qa?question=quantum+entanglement&repo=core
 # {"answer":"未检索到与问题相关的代码片段，请确认 repo 与关键词。","references":[]}
 ```
 
-失败排查：`references` 为空但代码确实存在 → 分词没对上（`tokenize` 只拆 ASCII 标识符，问题里要带符号名如 `checkAuth`；中文语义检索是 pgvector 生产态的职责）；500 且日志有 `NoSuchBeanDefinitionException ChatClient` → `RagConfig` 没被扫到或 `DEEPSEEK_API_KEY` 未 export。
+失败排查：`references` 为空但代码确实存在 → 分词没对上（`tokenize` 只拆 ASCII 标识符，问题里要带符号名如 `checkAuth`；中文语义检索是 pgvector 生产态的职责）；500 且日志有 `NoSuchBeanDefinitionException ChatClient` → `RagConfig` 没被扫到或 `MODEL_API_KEY` 未 export。
 
 
 ### 步骤 4：多仓装载与 repo 隔离（跨仓不可见）

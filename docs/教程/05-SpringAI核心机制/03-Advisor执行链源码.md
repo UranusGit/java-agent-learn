@@ -206,13 +206,13 @@ spring:
     name: advisor-chain-demo              # 应用名：日志与运维标识，与链机制无关
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}        # 连接密钥（配置键前缀 spring.ai.openai，javap 实证 AbstractOpenAiProperties）
+      api-key: ${MODEL_API_KEY}        # 连接密钥（配置键前缀 spring.ai.openai，javap 实证 AbstractOpenAiProperties）
       base-url: https://api.deepseek.com  # DeepSeek 兼容端点：chat 路径相对段由 SDK 硬编码，版本段由 base-url 承载
       chat:
         model: deepseek-chat              # 模型名（配置键 spring.ai.openai.chat.model，javap 实证 OpenAiChatProperties——2.0 起配置键扁平化，旧的 chat.options.model 层级已整体弃用）
 ```
 
-到这里工程已经能启动（前提：终端里先 `export DEEPSEEK_API_KEY=...`，占位符取不到值 Spring 会 fail-fast）。下一步写 Advisor，把链挂起来。
+到这里工程已经能启动（前提：终端里先 `export MODEL_API_KEY=...`，占位符取不到值 Spring 会 fail-fast）。下一步写 Advisor，把链挂起来。
 
 ### 2.2 写两个打点 Advisor：跑出"去程/回程"
 
@@ -1511,7 +1511,7 @@ spring:
     name: test43
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}        # 环境变量，不落明文（取不到值 Spring 启动即 fail-fast）
+      api-key: ${MODEL_API_KEY}        # 环境变量，不落明文（取不到值 Spring 启动即 fail-fast）
       base-url: https://api.deepseek.com  # DeepSeek 兼容端点：OpenAI 兼容协议，chat 相对段由 SDK 硬编码
       chat:
         model: deepseek-chat              # 默认模型——场景二"简单"路由的落点；复杂题被 per-request options 改写
@@ -1646,7 +1646,7 @@ public class CacheChatController {
 }
 ```
 
-✅ **跑一下**：先起 `ApplicationTest43`（前提：终端里 `export DEEPSEEK_API_KEY=...`；控制台见 `Started ApplicationTest43` 即成功），按顺序打三条 curl：
+✅ **跑一下**：先起 `ApplicationTest43`（前提：终端里 `export MODEL_API_KEY=...`；控制台见 `Started ApplicationTest43` 即成功），按顺序打三条 curl：
 
 ```bash
 # ① 预热题：必命中（缓存里启动时就预置了这条问答）

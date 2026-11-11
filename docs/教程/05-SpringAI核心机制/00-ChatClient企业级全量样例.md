@@ -194,7 +194,7 @@ spring:
     name: chatclient-demo               # 应用名：日志与运维标识
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}      # 密钥走环境变量，禁止硬编码
+      api-key: ${MODEL_API_KEY}      # 密钥走环境变量，禁止硬编码
       base-url: https://api.deepseek.com # DeepSeek 兼容端点（OpenAI 兼容协议）
       chat:
         model: deepseek-chat            # 2.0.0 配置键直接是 chat.model（javap 实证）
@@ -218,13 +218,13 @@ curl "http://localhost:8080/ai"
 你好！我是一个 AI 助手，很高兴为你服务，有什么可以帮你的吗？
 ```
 
-3. **失败排查**：`${DEEPSEEK_API_KEY}` 未设置时——**应用照常启动，不会提前报错**（本机实测，很多人被"启动没报错"骗过）；等到第一次 curl 才拿到 500，应用日志里的真实异常：
+3. **失败排查**：`${MODEL_API_KEY}` 未设置时——**应用照常启动，不会提前报错**（本机实测，很多人被"启动没报错"骗过）；等到第一次 curl 才拿到 500，应用日志里的真实异常：
 
 ```text
 com.openai.errors.UnauthorizedException: 401: Authentication Fails, Your api key: ****KEY} is invalid (request_id: d35a4b43-4d57-44c0-9b0a-f713c50a514e)
 ```
 
-注意打码串 `****KEY}`：占位符字符串 `${DEEPSEEK_API_KEY}` 被原样当成 key 发了出去（DeepSeek 端脱敏只留了尾巴）——所以"没配 key"的症状不在启动期、在调用期。把真实 key `export DEEPSEEK_API_KEY=...` 后重启即可。
+注意打码串 `****KEY}`：占位符字符串 `${MODEL_API_KEY}` 被原样当成 key 发了出去（DeepSeek 端脱敏只留了尾巴）——所以"没配 key"的症状不在启动期、在调用期。把真实 key `export MODEL_API_KEY=...` 后重启即可。
 
 跑通之后，官网片段到工程之间的"完整性缺口"（pom/启动类/配置）你已经亲手补过一遍了。下面进入装配治理的正题。
 
@@ -433,7 +433,7 @@ public class MultiEndpointConfig {
         OpenAiChatModel deepSeekModel = OpenAiChatModel.builder()
                 .options(OpenAiChatOptions.builder()
                         .baseUrl("https://api.deepseek.com")
-                        .apiKey("${DEEPSEEK_API_KEY}")
+                        .apiKey("${MODEL_API_KEY}")
                         .model("deepseek-chat")
                         .temperature(0.7)
                         .build())
@@ -456,9 +456,9 @@ public class MultiEndpointConfig {
 }
 ```
 
-**为什么是 `${DEEPSEEK_API_KEY}` 字符串而不是 `System.getenv`**：Spring 会把 `${...}` 占位符交给 `Environment` 解析，同一个配置在本地/容器/K8s Secret 里可以有不同的来源，比 `System.getenv` 硬编码取值更可移植；若该值未被设置，容器启动即报解析错误（fail-fast），而不是等到第一次调用才炸。
+**为什么是 `${MODEL_API_KEY}` 字符串而不是 `System.getenv`**：Spring 会把 `${...}` 占位符交给 `Environment` 解析，同一个配置在本地/容器/K8s Secret 里可以有不同的来源，比 `System.getenv` 硬编码取值更可移植；若该值未被设置，容器启动即报解析错误（fail-fast），而不是等到第一次调用才炸。
 
-> **⚠ 实测补正（2026-11-07，Spring Boot 4.1.0 + Spring AI 2.0.0）**：上段末句"该值未被设置，容器启动即报解析错误"与本机实测不符——`${DEEPSEEK_API_KEY}` 未设置时应用**照常启动成功**（Demo 1 失败排查有实测原文），占位符字符串被原样当 key 发出去，**炸点在第一次调用**（401）。"启动即 fail-fast"的预期没有兑现，生产上请把"密钥缺失"当作调用期故障设计监控与告警，不要指望启动报错兜底。
+> **⚠ 实测补正（2026-11-07，Spring Boot 4.1.0 + Spring AI 2.0.0）**：上段末句"该值未被设置，容器启动即报解析错误"与本机实测不符——`${MODEL_API_KEY}` 未设置时应用**照常启动成功**（Demo 1 失败排查有实测原文），占位符字符串被原样当 key 发出去，**炸点在第一次调用**（401）。"启动即 fail-fast"的预期没有兑现，生产上请把"密钥缺失"当作调用期故障设计监控与告警，不要指望启动报错兜底。
 
 ### 2.5 本节常见误区
 
@@ -2479,7 +2479,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com        # DeepSeek 兼容 OpenAI 协议端点（base-url 决定前缀，chat 路径由 SDK 承载）
-      api-key: ${DEEPSEEK_API_KEY}              # 密钥走环境变量，不落明文
+      api-key: ${MODEL_API_KEY}              # 密钥走环境变量，不落明文
       chat:
         model: deepseek-flash                   # 基线模型：场景一租户派生会按档位覆盖，场景二/三直接用它
   autoconfigure:
@@ -2782,7 +2782,7 @@ public class FallbackChatController {
         OpenAiChatModel brokenModel = OpenAiChatModel.builder()
                 .options(OpenAiChatOptions.builder()
                         .baseUrl("http://127.0.0.1:9")       // 端口 9 = discard，本机必拒绝连接：失败是瞬时的
-                        .apiKey("${DEEPSEEK_API_KEY}")       // 密钥占位符原样发送即可——连接在鉴权前就失败
+                        .apiKey("${MODEL_API_KEY}")       // 密钥占位符原样发送即可——连接在鉴权前就失败
                         .model("deepseek-chat")
                         .build())                            // 注意：OpenAiChatModel 的 options 收 build 后对象（§6.1 对照行）
                 .build();

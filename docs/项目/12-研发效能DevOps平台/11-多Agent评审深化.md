@@ -943,7 +943,7 @@ curl -s -X POST "http://localhost:8081/demo12/debate/score?agentHits=2&sastConfi
 
 ### 步骤 5：真实辩论链（DebateOrchestrator 接 LLM 双通道）
 
-**为什么**（三问）：①真实通道是干什么的？——把步骤 2 的演练字面规则换成 LLM 调用：修订通道（互看论据坚持/让步）与仲裁通道（`ArbiterAgent`）——**编排骨架逐字节不动**，换的只是两个函数实现。②为什么此刻需要？——前四步已把骨架纪律（轮上限/分歧复检/升级）与判定契约全部零 LLM 验证完，真实通道只剩"提示词写清契约"这一件事——这是演练通道"验证的就是真纪律"的兑现时刻。③为什么这么写？——`revise` 的提示词把 DrillRules 语义逐条写入（唯反方有 [SAST] → 让步；对等 → 坚持），输出 `entity(ReviewPosition.class)` 结构化回收；仲裁经 `ArbiterAgent`（步骤 3）；LLM 修订不可控地可能连原本无冲突的立场也"改判"——所以 `reviseFn` 只作用于 `disputed` 集合（骨架已保证），无冲突立场永不进 LLM（成本闸门：LLM 调用数 = 分歧数 × 轮数，可预测）；每次修订/仲裁留 `DEBATE|` 结构化日志行（grep 出口，[教程 11-企业级架构主干/03-全链路可观测性] 的工业标签纪律）。本通道依赖 `DEEPSEEK_API_KEY`——失败排查给 drill 通道对照法。
+**为什么**（三问）：①真实通道是干什么的？——把步骤 2 的演练字面规则换成 LLM 调用：修订通道（互看论据坚持/让步）与仲裁通道（`ArbiterAgent`）——**编排骨架逐字节不动**，换的只是两个函数实现。②为什么此刻需要？——前四步已把骨架纪律（轮上限/分歧复检/升级）与判定契约全部零 LLM 验证完，真实通道只剩"提示词写清契约"这一件事——这是演练通道"验证的就是真纪律"的兑现时刻。③为什么这么写？——`revise` 的提示词把 DrillRules 语义逐条写入（唯反方有 [SAST] → 让步；对等 → 坚持），输出 `entity(ReviewPosition.class)` 结构化回收；仲裁经 `ArbiterAgent`（步骤 3）；LLM 修订不可控地可能连原本无冲突的立场也"改判"——所以 `reviseFn` 只作用于 `disputed` 集合（骨架已保证），无冲突立场永不进 LLM（成本闸门：LLM 调用数 = 分歧数 × 轮数，可预测）；每次修订/仲裁留 `DEBATE|` 结构化日志行（grep 出口，[教程 11-企业级架构主干/03-全链路可观测性] 的工业标签纪律）。本通道依赖 `MODEL_API_KEY`——失败排查给 drill 通道对照法。
 
 `demo/demo12/devops/debate/DebateOrchestrator.java` **整类替换为**（+真实 LLM 双通道）：
 
@@ -1213,7 +1213,7 @@ public class DebateReviewController {
 }
 ```
 
-**✅ 立即验证**（重启应用 → 真实链跑通 + 演练链回归零破坏。真实链依赖 `DEEPSEEK_API_KEY`；drill 通道全链零 LLM 随时可验）：
+**✅ 立即验证**（重启应用 → 真实链跑通 + 演练链回归零破坏。真实链依赖 `MODEL_API_KEY`；drill 通道全链零 LLM 随时可验）：
 
 ```bash
 # ① 真实链（LLM）：[SAST] 一方 vs 语义反方 → 提示词契约引导 1 轮内让步或仲裁裁决
@@ -1239,7 +1239,7 @@ grep -c "DEBATE|round=" <(重启后跑 ② 的应用日志)
 # 预期输出：≤ 2（maxDebateRounds 预算闸门在真实通道同样生效）
 ```
 
-失败排查：①真实链 401/超时 → `DEEPSEEK_API_KEY` 未设置或网络不可达（先跑 ② 确认骨架无恙再查模型端点）；②真实链修订把无冲突立场也改了 → `reviseFn` 被作用到全量立场（骨架只对 `disputed` 调用——对照 `runLoop` 逐字核对）；③轮数超 2 → `runLoop` 循环条件被改（`rounds < panelConfig.getMaxDebateRounds()` 逐字核对）；④仲裁总报错 → `ArbiterAgent.arbitrateOrDefault` 的 try 块吞掉了配置错误（看 `DEBATE|arbitrate-error|` 日志行的异常类名定位）。
+失败排查：①真实链 401/超时 → `MODEL_API_KEY` 未设置或网络不可达（先跑 ② 确认骨架无恙再查模型端点）；②真实链修订把无冲突立场也改了 → `reviseFn` 被作用到全量立场（骨架只对 `disputed` 调用——对照 `runLoop` 逐字核对）；③轮数超 2 → `runLoop` 循环条件被改（`rounds < panelConfig.getMaxDebateRounds()` 逐字核对）；④仲裁总报错 → `ArbiterAgent.arbitrateOrDefault` 的 try 块吞掉了配置错误（看 `DEBATE|arbitrate-error|` 日志行的异常类名定位）。
 
 ### 步骤 6：验收矩阵与全篇回归
 

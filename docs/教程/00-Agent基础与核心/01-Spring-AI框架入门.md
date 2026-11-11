@@ -188,7 +188,7 @@ Agent 应用的核心交互模式是**流式响应**——LLM 逐 token 输出�
 spring:
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}  # 从环境变量读取，不硬编码
+      api-key: ${MODEL_API_KEY}  # 从环境变量读取，不硬编码
       base-url: https://api.deepseek.com  # DeepSeek 兼容 OpenAI API
       chat:
         model: deepseek-chat  # 2.0.0 配置键直接是 chat.model（.options 中缀已废弃，javap 实证 OpenAiChatProperties.CONFIG_PREFIX = "spring.ai.openai.chat"）
@@ -280,10 +280,10 @@ public class ChatController {
 
 启动前补两件第一次跑最容易漏的事：
 
-① 把模型 Key 设为环境变量（上面 yaml 里 `${DEEPSEEK_API_KEY}` 占位符就从这里取值——Key 不进代码、不进 git）：
+① 把模型 Key 设为环境变量（上面 yaml 里 `${MODEL_API_KEY}` 占位符就从这里取值——Key 不进代码、不进 git）：
 
 ```bash
-export DEEPSEEK_API_KEY="sk-你的key"   # 还没有 Key？到 https://platform.deepseek.com 注册获取
+export MODEL_API_KEY="sk-你的key"   # 还没有 Key？到 https://platform.deepseek.com 注册获取
 ```
 
 ② 启动应用（Maven 编译并拉起 Spring Boot，控制台看到 `Started ... in ... seconds` 即就绪）：
@@ -712,7 +712,7 @@ curl -N "http://localhost:8080/agent/stream?question=一句话介绍Spring AI"
 # ...
 ```
 
-一行失败排查：连不上报 `401` → 环境变量 `DEEPSEEK_API_KEY` 没生效（`echo $DEEPSEEK_API_KEY` 检查）；报 404 → `base-url` 少了或多了 `/v1` 路径。
+一行失败排查：连不上报 `401` → 环境变量 `MODEL_API_KEY` 没生效（`echo $MODEL_API_KEY` 检查）；报 404 → `base-url` 少了或多了 `/v1` 路径。
 
 ### 3.6 进阶衔接地图
 

@@ -99,7 +99,7 @@ sequenceDiagram
 
 - 单 route：`PROVIDER='deepseek-official'`，默认目录 `deepseek-v4-flash`/`deepseek-v4-pro`。
 - **凭据每请求解析**：`resolveApiKey`（`index.ts:225`）优先 `ctx.credentials.resolve(ref)`，无 seam 时回退 `launchEnvironmentOf(ctx).get(ref)`；缺失抛 `MISSING_CREDENTIAL`。凭据轮换无需重启，下一请求即生效。
-- **baseURL 回退链**：`config.baseURL ?? $DEEPSEEK_BASE_URL(仅受信层) ?? https://api.deepseek.com`。
+- **baseURL 回退链**：`config.baseURL ?? $MODEL_BASE_URL(仅受信层) ?? https://api.deepseek.com`。
 - **错误分类**（`httpErrorCode`）：401/403→AUTH、429→RATE_LIMIT、400+context 溢出→`CONTEXT_WINDOW_EXCEEDED`、≥500→SERVER。
 - **SSE 语义**（`translate.ts`）：`mapUsage` 把 DeepSeek `prompt_tokens` 含缓存命中的计数**减回**成 disjoint 计数；`translate` 延迟到 `[DONE]` 才发 block-end/usage/finish；`stop` 且无块→`EMPTY_RESPONSE` error finish。
 - **思考模式**：`thinking:'enabled'|'disabled'` + `reasoningEffort:'off'|'high'|'max'`；`resolveThinking` 处理 `purpose==='session-title'`→disabled。
@@ -110,7 +110,7 @@ sequenceDiagram
 | 配置键 | 默认值 | 作用 |
 |---|---|---|
 | `apiKeyEnv` | —（`role('credential-ref')`） | 凭证引用（环境变量名），经 `ctx.credentials.resolve` 每请求解析 |
-| `baseURL` | `config.baseURL ?? $DEEPSEEK_BASE_URL(仅受信层) ?? https://api.deepseek.com` | API 基址回退链 |
+| `baseURL` | `config.baseURL ?? $MODEL_BASE_URL(仅受信层) ?? https://api.deepseek.com` | API 基址回退链 |
 | `thinking` | —（`'enabled'\|'disabled'`） | 思考模式开关 |
 | `reasoningEffort` | `high` | 思考力度（`'off'\|'high'\|'max'`；session-title 用途强制 disabled） |
 | `maxTokens` | `256000` | 单请求最大生成 token |

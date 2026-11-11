@@ -171,7 +171,7 @@ ReActAgent.builder().model(model) ...
 | `nativeStructuredOutput(boolean)` | `boolean` | 显式开启 native 结构化路径（§5） |
 | `enableThinking(boolean)` | `boolean` | 思考模式（DashScope 等支持） |
 
-DeepSeek 走 OpenAI 兼容端点的典型配置：`OpenAIChatModel.builder().baseUrl("https://api.deepseek.com/v1").modelName("deepseek-chat")...`，或直接 `deepseek:` 前缀 + `DEEPSEEK_API_KEY`。
+DeepSeek 走 OpenAI 兼容端点的典型配置：`OpenAIChatModel.builder().baseUrl("https://api.deepseek.com/v1").modelName("deepseek-chat")...`，或直接 `deepseek:` 前缀 + `MODEL_API_KEY`。
 
 ## 4. ModelRegistry：字符串怎么变成模型实例
 
@@ -232,13 +232,13 @@ System.out.println(weather.temperature());           // "18°C"
 // AgentScope Java 2.0.3 —— 容错三件套（模型统一显式构建形态，与全教程一致）
 OpenAIChatModel chatModel = OpenAIChatModel.builder()
         .baseUrl("https://api.deepseek.com/v1")     // 主模型：deepseek-chat
-        .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+        .apiKey(System.getenv("MODEL_API_KEY"))
         .modelName("deepseek-chat")
         .stream(true)
         .build();
 OpenAIChatModel backupModel = OpenAIChatModel.builder()
         .baseUrl("https://api.deepseek.com/v1")     // 备用模型：同端点换推理档
-        .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+        .apiKey(System.getenv("MODEL_API_KEY"))
         .modelName("deepseek-reasoner")
         .stream(true)
         .build();

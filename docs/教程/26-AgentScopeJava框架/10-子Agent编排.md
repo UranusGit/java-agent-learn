@@ -50,7 +50,7 @@ import io.agentscope.harness.agent.subagent.SubagentDeclaration;
 io.agentscope.core.model.ModelRegistry.register("reviewer-model",
         OpenAIChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")   // 审查子 Agent 用推理档
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-reasoner")
                 .build());
 

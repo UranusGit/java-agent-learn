@@ -330,7 +330,7 @@ spring:
     openai:
       # ---- 聊天通道 ----
       base-url: https://api.deepseek.com        # DeepSeek 的 OpenAI 兼容前缀
-      api-key: ${DEEPSEEK_API_KEY}
+      api-key: ${MODEL_API_KEY}
       chat:
         model: deepseek-v4-flash
         timeout: 600s

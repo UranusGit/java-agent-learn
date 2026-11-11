@@ -216,7 +216,7 @@ flowchart TB
 
 1. `pom.xml` 基线含两个 starter（`langchain4j-spring-boot4-starter` + `langchain4j-open-ai-spring-boot4-starter`，版本由 BOM 管，依赖区**无手写版本号**）
 2. `application-demo35.yaml` 含 `langchain4j.open-ai.chat-model.*` 四键（temperature 0.2 法务稳态档），端口 8081
-3. `DEEPSEEK_API_KEY` 已在 `.env` 或环境中 export（**它是模型 Bean 的条件开关**——不配则 Bean 不建，症状是启动报"找不到 Bean"）
+3. `MODEL_API_KEY` 已在 `.env` 或环境中 export（**它是模型 Bean 的条件开关**——不配则 Bean 不建，症状是启动报"找不到 Bean"）
 
 ## 3. 步骤流（抄一步、跑一步）
 

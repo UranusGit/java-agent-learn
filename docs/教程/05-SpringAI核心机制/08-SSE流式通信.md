@@ -434,7 +434,7 @@ spring:
     name: sse-demo               # 应用名：日志与运维标识，与协议无关
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}          # ★ 本步新增：密钥从环境变量注入——禁止硬编码
+      api-key: ${MODEL_API_KEY}          # ★ 本步新增：密钥从环境变量注入——禁止硬编码
       base-url: https://api.deepseek.com    # ★ 本步新增：DeepSeek 兼容端点（OpenAI 兼容协议）
       chat:
         model: deepseek-chat                # ★ 本步新增：模型名（2.0.0 配置键直接是 chat.model）
@@ -479,7 +479,7 @@ public class StreamChatController {
 }
 ```
 
-**跑起来看现象**（前提：终端里已 `export DEEPSEEK_API_KEY=...`；pom 变了，重启应用）：
+**跑起来看现象**（前提：终端里已 `export MODEL_API_KEY=...`；pom 变了，重启应用）：
 
 ```bash
 mvn spring-boot:run
@@ -502,7 +502,7 @@ data:把数据一段一段地推给浏览器。
 
 **失败排查**：
 
-- `${DEEPSEEK_API_KEY}` 解析不到/无效 → 容器启动即 fail-fast，轮不到请求发出去（实测原文见 [教程 00-Agent基础与核心/01-Spring-AI框架入门 §1.1]）。
+- `${MODEL_API_KEY}` 解析不到/无效 → 容器启动即 fail-fast，轮不到请求发出去（实测原文见 [教程 00-Agent基础与核心/01-Spring-AI框架入门 §1.1]）。
 - 帧还是一字一蹦、间隔均匀 → 改的类没生效/应用没重启——真模型的 chunk 通常一词一组、间隔不均匀，这是与假流最直观的区别。
 
 ### 4.1 从 .call() 到 .stream()
@@ -1887,7 +1887,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（本篇 Demo 2 同款）
-      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量，禁止硬编码
+      api-key: ${MODEL_API_KEY}        # 密钥走环境变量，禁止硬编码
       chat:
         model: deepseek-chat              # 2.0.0 的键是 chat.model（场景一要用对话模型）
   autoconfigure:

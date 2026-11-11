@@ -159,7 +159,7 @@ spring:
     name: chatchain-demo                 # 应用名：日志与运维标识，与调用链无关
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}       # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误
+      api-key: ${MODEL_API_KEY}       # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误
       base-url: https://api.deepseek.com # DeepSeek 兼容端点（OpenAI 兼容协议）
       chat:
         model: deepseek-chat             # 2.0.0 配置键直接是 chat.model（javap 实证 OpenAiChatProperties.CONFIG_PREFIX）
@@ -171,7 +171,7 @@ logging:
     org.springframework.ai.openai: TRACE        # OpenAI 模块 HTTP 交互
 ```
 
-**跑起来**：`mvn spring-boot:run`（环境变量里先 export `DEEPSEEK_API_KEY`）。预期现象分三段，其中①③为本机实测原文（2026-11-07，Spring Boot 4.1.0 + Spring AI 2.0.0）：
+**跑起来**：`mvn spring-boot:run`（环境变量里先 export `MODEL_API_KEY`）。预期现象分三段，其中①③为本机实测原文（2026-11-07，Spring Boot 4.1.0 + Spring AI 2.0.0）：
 
 1. **启动成功行**（时间戳与 PID 因环境而异）：
 
@@ -187,7 +187,7 @@ logging:
 com.openai.errors.UnauthorizedException: 401: Authentication Fails, Your api key: ****test is invalid (request_id: 3bf27cfb-bbfb-4cfc-8049-c72fa8de171c)
 ```
 
-`${DEEPSEEK_API_KEY}` 未设置则更早失败——Spring 解析不到占位符，**容器启动即报错**（fail-fast），轮不到发请求。
+`${MODEL_API_KEY}` 未设置则更早失败——Spring 解析不到占位符，**容器启动即报错**（fail-fast），轮不到发请求。
 
 跑通之后再回头看那行链式调用——它背后是一个**多层管道**，从你的调用到 HTTP 再回到解包，共八站，顺序固定（原图为一条单链的流程图，八站顺序用表格即承载全部信息）：
 
@@ -1017,7 +1017,7 @@ public class ChatModelLoggingAdvisor implements CallAdvisor {
 
 三个最常见的排障/审计现场，每个配一个**基础 demo**——不是项目级代码，是"一个小工程 + 几个小类 + 一条 curl"的最小实践件。三个场景共用一个工程，骨架在场景一建好。
 
-> **demo 工程约定（四处逐字自洽）**：包根 `test.test41`、启动类 `ApplicationTest41`、路由前缀 `/test41/**`、profile 名与配置文件名 `application-test41.yaml` 逐字一致；工程号本身可以换（本篇 = **test41**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。本篇 demo 会**真实调用模型**（DeepSeek 兼容端点）：仓库工程由根目录 `application.yaml` 的 `spring.config.import` 自动读 `.env` 拿到 `${DEEPSEEK_API_KEY}`；独立工程则先 `export DEEPSEEK_API_KEY=...` 再启动。模型自然语言内容每次生成不同——凡涉及回答文本的预期输出，以实际返回为准。
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test41`、启动类 `ApplicationTest41`、路由前缀 `/test41/**`、profile 名与配置文件名 `application-test41.yaml` 逐字一致；工程号本身可以换（本篇 = **test41**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。本篇 demo 会**真实调用模型**（DeepSeek 兼容端点）：仓库工程由根目录 `application.yaml` 的 `spring.config.import` 自动读 `.env` 拿到 `${MODEL_API_KEY}`；独立工程则先 `export MODEL_API_KEY=...` 再启动。模型自然语言内容每次生成不同——凡涉及回答文本的预期输出，以实际返回为准。
 
 demo 骨架目录树（三个场景共用这一个工程）：
 
@@ -1075,7 +1075,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com      # DeepSeek 兼容端点（OpenAI 兼容协议）
-      api-key: ${DEEPSEEK_API_KEY}            # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误
+      api-key: ${MODEL_API_KEY}            # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误
       chat:
         model: deepseek-chat                  # 对话模型名
     chat:
@@ -1327,7 +1327,7 @@ public class ChainLocateController {
         OpenAiChatModel brokenModel = OpenAiChatModel.builder()
                 .options(OpenAiChatOptions.builder()
                         .baseUrl("http://127.0.0.1:9")
-                        .apiKey("${DEEPSEEK_API_KEY}")   // 连接发不出去，key 只用于通过装配校验
+                        .apiKey("${MODEL_API_KEY}")   // 连接发不出去，key 只用于通过装配校验
                         .model("deepseek-chat")
                         .build())
                 .build();

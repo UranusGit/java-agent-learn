@@ -163,7 +163,7 @@ flowchart TB
 01 篇终态之上增量（`AgentConfig` 已有 Model Bean 与 opsAgentBuilder、Controller 直连 Builder）。确认两点：
 
 1. 01 篇全部验证通过（冒烟三行全中）
-2. `DEEPSEEK_API_KEY` 生效——本篇起每次请求消耗**两次**模型调用（分类 + 专职回答）
+2. `MODEL_API_KEY` 生效——本篇起每次请求消耗**两次**模型调用（分类 + 专职回答）
 
 ## 3. 步骤流（抄一步、跑一步）
 

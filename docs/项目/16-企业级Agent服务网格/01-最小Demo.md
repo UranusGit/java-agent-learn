@@ -119,7 +119,7 @@ public class LlmProxyHandler {
 ```bash
 curl -s -w '\nHTTP %{http_code}\n' -X POST http://127.0.0.1:15001/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer ${DEEPSEEK_API_KEY}" \
+  -H "Authorization: Bearer ${MODEL_API_KEY}" \
   -d '{"model":"deepseek-v4-flash","messages":[{"role":"user","content":"用一句话介绍服务网格"}]}'
 ```
 

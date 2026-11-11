@@ -76,7 +76,7 @@ public class TranslatorDemo {
     public static void main(String[] args) {
         var model = OpenAiChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-chat")
                 .build();
 
@@ -126,7 +126,7 @@ public class ResultDemo {
     public static void main(String[] args) {
         var model = OpenAiChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-chat")
                 .build();
 
@@ -177,7 +177,7 @@ public class AsyncDemo {
     public static void main(String[] args) throws Exception {
         var model = OpenAiChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-chat")
                 .build();
 
@@ -253,7 +253,7 @@ public class StreamDemo {
     public static void main(String[] args) throws InterruptedException {
         var model = OpenAiStreamingChatModel.builder()   // 注意：流式模型类，不是 OpenAiChatModel
                 .baseUrl("https://api.deepseek.com/v1")
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-chat")
                 .build();
 

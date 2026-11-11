@@ -49,7 +49,7 @@ flowchart LR
 
 - **`DeepSeekHarnessConfig`**（`api.py:13-35`）：核心字段 `provider="deepseek-official"`、`model="deepseek-v4-flash"`、`max_tokens`、`cwd`、`session_root`、`cordis`、`env`、`runtime_bin`、`request_timeout_seconds`、`shutdown_timeout_seconds=1.0`、`base_url`、`api_key` 等。
 - **`RunResult`**（`api.py:38-45`）：`session_id` / `final_response` / `finish_reason` / `events` / `notifications` / `session_root`。
-- **`DeepSeekHarness`**（`api.py:48`）：**可复用同步客户端**，运行时子进程惰性启动并跨多次 `run()` 复用。`__init__`（`api.py:56-84`）把配置注入子进程环境：`session_root→DSH_SESSION_ROOT`、`cordis→DSH_CORDIS_CONFIG`、`cwd→DSH_CWD`、`base_url→DEEPSEEK_BASE_URL`、`api_key→DEEPSEEK_API_KEY`。
+- **`DeepSeekHarness`**（`api.py:48`）：**可复用同步客户端**，运行时子进程惰性启动并跨多次 `run()` 复用。`__init__`（`api.py:56-84`）把配置注入子进程环境：`session_root→DSH_SESSION_ROOT`、`cordis→DSH_CORDIS_CONFIG`、`cwd→DSH_CWD`、`base_url→MODEL_BASE_URL`、`api_key→MODEL_API_KEY`。
 - **`Session.run()`**（`api.py:132-183`）：一次轮次的完整语义：
   1. `normalize_input()` 把字符串包装成 `[{"type":"text","text":...}]`（`api.py:199-202`）；
   2. `subscribe_session_notifications(self.id)` 订阅会话树；
@@ -120,7 +120,7 @@ sequenceDiagram
 - `bundled_runtime_path() -> Path`（`__init__.py:70-93`）：平台 exe 路径；macOS 校验 `-spawn-helper` 存在，缺失即 `FileNotFoundError`（README.md:18 称这是「硬启动错误」）。
 - `bundled_default_config_path() -> Path`（`__init__.py:55-67`）：检入的 `runtime/cordis.yml`。
 
-**默认配置** `runtime/cordis.yml` 装配 10 个插件：`sdk-jsonrpc-server`（无它 agent 无对外通道）、`agent-core`（= `dsh-agent-spine-demo`，workspaceContext 65536 字节）、`llm-deepseek`（从环境读 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`）、`sessions`（JSONL 持久化，`$DSH_SESSION_ROOT ?? './.sessions'`）、`session-checkpoints`、`subprocess`+`bash`（`$DSH_CWD`）、`fs-local`。
+**默认配置** `runtime/cordis.yml` 装配 10 个插件：`sdk-jsonrpc-server`（无它 agent 无对外通道）、`agent-core`（= `dsh-agent-spine-demo`，workspaceContext 65536 字节）、`llm-deepseek`（从环境读 `MODEL_API_KEY`/`MODEL_BASE_URL`）、`sessions`（JSONL 持久化，`$DSH_SESSION_ROOT ?? './.sessions'`）、`session-checkpoints`、`subprocess`+`bash`（`$DSH_CWD`）、`fs-local`。
 
 > **关键设计**：`README.md:29` 强调 zero-config 是**包装层显式传参**，不是运行时的隐藏回退——运行时二进制始终要求显式配置，无配置即报错退出。这呼应 [05-安全·沙箱·权限与凭证] 的 fail-closed 哲学：默认不信任、默认不隐身。
 
@@ -202,7 +202,7 @@ flowchart LR
 |---|---|---|---|
 | `initialize` / `session/prompt` / `shutdown` | wire 方法 | SDK→运行时的三个请求（payload 分别为 cwd/provider/model/maxTokens；sessionId/contentBlocks；—） | §2.3/§2.4 |
 | `session.event` / `session.status` / `subagent.started` / `subagent.finished` | wire 通知 | 运行时→SDK 的四个通知（`HarnessSdkNotificationMap`） | §2.4 |
-| `DSH_SESSION_ROOT` / `DSH_CORDIS_CONFIG` / `DSH_CWD` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_API_KEY` | 环境变量注入 | `__init__` 把 session_root/cordis/cwd/base_url/api_key 映射进子进程环境 | §2.2 |
+| `DSH_SESSION_ROOT` / `DSH_CORDIS_CONFIG` / `DSH_CWD` / `MODEL_BASE_URL` / `MODEL_API_KEY` | 环境变量注入 | `__init__` 把 session_root/cordis/cwd/base_url/api_key 映射进子进程环境 | §2.2 |
 | `DSH_RUNTIME_MODE` | 环境变量 | 运行时载体模式选择（显式参数 > 环境变量 > 自动只找 exe） | §三 |
 | `provider` / `model` 默认值 | 配置默认 | `deepseek-official` / `deepseek-v4-flash` | §2.2 |
 | `shutdown_timeout_seconds` | 配置默认 | `1.0` | §2.2 |

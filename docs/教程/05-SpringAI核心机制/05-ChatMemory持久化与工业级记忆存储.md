@@ -152,7 +152,7 @@ public class MemoryDemoApplication {
 spring:
   ai:
     openai:
-      api-key: ${DEEPSEEK_API_KEY}         # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误（fail-fast）
+      api-key: ${MODEL_API_KEY}         # 密钥走环境变量，禁止硬编码；未设置时启动即报占位符解析错误（fail-fast）
       base-url: https://api.deepseek.com   # DeepSeek 的 OpenAI 兼容端点：SDK 在其后拼接 chat/completions
       chat:
         model: deepseek-chat               # 2.0.0 的键是 chat.model（1.x 的 chat.options.model 中缀已废弃——层级写错键会无声失效）
@@ -161,7 +161,7 @@ spring:
 到这里工程已经能启动。此刻**你的应用已经带上了会话记忆**——一行记忆配置都没写，记忆是 starter 自动装配的（谁替你装的、怎么让它让位给自研实现，§2.5 装配链揭晓）。跑一下找找感觉：
 
 ```bash
-export DEEPSEEK_API_KEY=你的密钥    # 密钥从环境变量注入，不进代码
+export MODEL_API_KEY=你的密钥    # 密钥从环境变量注入，不进代码
 mvn spring-boot:run                 # 看到 Started MemoryDemoApplication 即工程就绪
 ```
 
@@ -294,7 +294,7 @@ curl -s "http://localhost:8080/memory?conversationId=c1"
 
 会话号没变、问题没变，记忆没了。现象钉死一个事实：**默认记忆活在进程里**——它的仓库是内存 Map，进程一死记忆全丢（仓库的真身见 §2.4 签名表最后一行）。从 Demo 2 起的三篇，就是把"重启就失忆"治成"重启、换实例都不丢"。
 
-失败排查：404 找不到端点 → controller 不在启动类的同级或子包（组件扫描覆盖不到）；每一轮都像失忆 → 两次 curl 的 `conversationId` 不一致，被当成了两个会话；启动即报占位符解析错误 → `DEEPSEEK_API_KEY` 没设；报 401 → 密钥无效。
+失败排查：404 找不到端点 → controller 不在启动类的同级或子包（组件扫描覆盖不到）；每一轮都像失忆 → 两次 curl 的 `conversationId` 不一致，被当成了两个会话；启动即报占位符解析错误 → `MODEL_API_KEY` 没设；报 401 → 密钥无效。
 
 > 本篇后续 demo 会往这个工程里不断加类（仓储、缓存、配置、治理服务），每加一批就多一层可验证行为；门面/Bean 的切换点都在对应 demo 开头写明。每条 `/chat` 都是一次真实 LLM 调用——重复验证时不必每次都从头聊起。
 
@@ -1936,7 +1936,7 @@ docker exec -i memory-pg psql -U postgres < report.sql
 
 四个最高频的落地形态——**落库 round-trip、GDPR 删除权、审计与成本计量、TTL 归档**（分别对应本篇 Demo 2 的存储范式、§8.2、§8.1+§8.3、§7.2）。与 04 篇的场景 demo（场景一要真调模型）不同，本篇四个 demo **全部零模型调用、输出完全确定**——直接操作 ChatMemory/Repository 组件（本篇 Demo 4 正是这个形态）；每个 demo 都是自清理幂等设计，重复 curl 同一端点，输出逐字一致。
 
-> **demo 工程约定（四处逐字自洽）**：包根 `test.test45`、启动类 `ApplicationTest45`、路由前缀 `/test45/**`、profile 名与配置文件名 `application-test45.yaml` 逐字一致；工程号本身可以换（本篇 = **test45**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。本篇 demo 不真调模型：`DEEPSEEK_API_KEY` 设任意非空占位值即可启动。
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test45`、启动类 `ApplicationTest45`、路由前缀 `/test45/**`、profile 名与配置文件名 `application-test45.yaml` 逐字一致；工程号本身可以换（本篇 = **test45**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。本篇 demo 不真调模型：`MODEL_API_KEY` 设任意非空占位值即可启动。
 
 demo 骨架目录树（四个场景共用这一个工程）：
 
@@ -1990,7 +1990,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com  # DeepSeek 的 OpenAI 兼容端点（主篇 §2.1 同款：SDK 在其后拼接 chat/completions）
-      api-key: ${DEEPSEEK_API_KEY}        # 密钥走环境变量；本篇 demo 零真实模型调用，设任意非空占位值即可启动
+      api-key: ${MODEL_API_KEY}        # 密钥走环境变量；本篇 demo 零真实模型调用，设任意非空占位值即可启动
       chat:
         model: deepseek-chat              # 2.0.0 的键是 chat.model（主篇 §2.1 同款）
   autoconfigure:
@@ -2271,7 +2271,7 @@ public class SimDbChatMemoryRepository implements ChatMemoryRepository {
 }
 ```
 
-✅ **跑一下**（先起 `ApplicationTest45`，控制台见 `Netty started on port 8081` 即成功）：四个场景的端点都是 `POST`，各自独立、互不依赖、先后顺序无关。失败排查：启动即报占位符解析错误 → `DEEPSEEK_API_KEY` 没设（任意非空值即可）；启动报找不到 Bean → 类没落在 `test.test45` 的同级或子包（组件扫描覆盖不到）；启动报 exclude 类不合法 → yaml 排除清单抄漏了行。
+✅ **跑一下**（先起 `ApplicationTest45`，控制台见 `Netty started on port 8081` 即成功）：四个场景的端点都是 `POST`，各自独立、互不依赖、先后顺序无关。失败排查：启动即报占位符解析错误 → `MODEL_API_KEY` 没设（任意非空值即可）；启动报找不到 Bean → 类没落在 `test.test45` 的同级或子包（组件扫描覆盖不到）；启动报 exclude 类不合法 → yaml 排除清单抄漏了行。
 
 **场景一：会话落库与读回 round-trip——"写入成功"不算数，读回来还是原样才算数**
 

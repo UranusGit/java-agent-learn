@@ -81,7 +81,7 @@ spring:
   ai:
     openai:
       base-url: https://api.deepseek.com          # v1 未调用 LLM；02 篇起作为默认模型通道
-      api-key: ${DEEPSEEK_API_KEY:sk-placeholder} # 环境变量，不落明文；placeholder 避免启动失败
+      api-key: ${MODEL_API_KEY:sk-placeholder} # 环境变量，不落明文；placeholder 避免启动失败
       chat:
         model: deepseek-chat          # Spring AI 2.0.0：无 options 中缀，参数直挂
 server:
@@ -109,7 +109,7 @@ public class ApplicationDemo11 {
 **✅ 立即验证**：
 
 ```bash
-export DEEPSEEK_API_KEY=sk-xxx            # v1 用不到，但避免启动时占位符告警
+export MODEL_API_KEY=sk-xxx            # v1 用不到，但避免启动时占位符告警
 mvn spring-boot:run
 ```
 

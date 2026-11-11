@@ -55,7 +55,7 @@ public class SingleAgentDemo {
     public static void main(String[] args) {
         var model = OpenAiChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-chat")
                 .build();
 
@@ -206,7 +206,7 @@ public class EditorialDemo {
     public static void main(String[] args) {
         var model = OpenAiChatModel.builder()
                 .baseUrl("https://api.deepseek.com/v1")
-                .apiKey(System.getenv("DEEPSEEK_API_KEY"))
+                .apiKey(System.getenv("MODEL_API_KEY"))
                 .modelName("deepseek-chat")
                 .build();
 
