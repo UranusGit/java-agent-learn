@@ -185,7 +185,7 @@ sequenceDiagram
 |--------|------|
 | CI 精确白名单的官方形态 | `claude -p "跑测试套件" --permission-mode dontAsk --allowedTools "Bash(npm test)" "Read"`——dontAsk 兜底 + 精确 allowlist，会话永不等待输入 |
 | 不信任的仓四件套 | `--setting-sources user`（不读项目 settings 与 `.mcp.json`）、`--bare`（hooks/skills/命令/子代理/插件全不加载）、`--settings '{"disableAllHooks": true}'`（hooks 全关必须走 CLI 级——项目层 settings 能盖掉用户层同名设置）、`disabledMcpjsonServers` 按名拒绝 MCP server |
-| 组合命令逐段审 | allow 规则必须**每个子命令独立命中**（`&&`/`||`/`;` 分隔）——"放行了 A"不会顺带放行 `A && 危险命令`；审计自己的规则表也要逐段看，防"以为只放行了编译" |
+| 组合命令逐段审 | allow 规则必须**每个子命令独立命中**（`&&`、`;`、逻辑或三种分隔符逐段）——"放行了 A"不会顺带放行 `A && 危险命令`；审计自己的规则表也要逐段看，防"以为只放行了编译" |
 | 内容级 ask 规则在 auto 模式也强制弹窗 | 如 `Bash(git push *)`——想让"全自动模式"里保留人工关卡，ask 规则是官方指定的那道闸 |
 
 > **规格来源**（2026-10-24 核对）：additionalDirectories "grant file access only…"、blockReads 全模式拦截、disable 两键、裸名 deny 移除上下文、Read(.env) 任意深度、Write/Glob 永不匹配、.claudeignore 无效、`!` 同源生效、Bash 非安全边界与 sandbox 纵深、组合命令逐段匹配、不信任仓四件套——[permissions](https://code.claude.com/docs/en/permissions)；CI dontAsk+allowedTools 与 ask 在 auto 仍弹窗——[permission modes](https://code.claude.com/docs/en/permission-modes)。
@@ -220,7 +220,317 @@ sequenceDiagram
 3. **CI/自动化环境里才考虑 bypass**，且容器化隔离优先于裸机 bypass（05 篇展开）；
 4. **定期审计三处**：`/permissions` 面板、settings.local.json 是否被误提交、CLAUDE.md 禁区是否还符合当前项目阶段。
 
-## 10. 总结
+## 10. 企业级应用场景
+
+本篇机制（六档模式 / settings 分层 / 合并语义 / deny 红线 / 不信任四件套 / 最小权限两张清单）落到不同组织形态，差别只在**哪条红线是事故级、哪个动作要留人审痕迹**。这一节按五类组织现场各落一遍：速查表先扫全貌，五个重点场景各带一个可照抄工件（settings 全文或命令序列），全部工件已按原文逐字做 JSON 语法实跑验证。
+
+### 10.1 场景速查总表（五类组织 × 15 行）
+
+| 组织形态 | 组织现场 | 卡点 | 落点（机制 → 节号） |
+|---------|---------|------|-------------------|
+| 金融合规团队 | 交易/支付仓里 `.env`、`*.pem` 密钥与发布流程同仓共存 | 密钥"连读都不许"靠口头约定挡不住 | 密钥类 Read deny（gitignore 语义任意深度命中）→ §8；deny 只给绝对红线 → §3 |
+| 金融合规团队 | 高危动作（push/发布）必须留人审痕迹 | 全自动模式下没有关卡 | ask 规则在 auto 模式也强制弹窗 → §8；deny/ask 立即生效 → §4 |
+| 金融合规团队 | 全组织要防个人手滑开 bypass/auto | 个人在低层写 `defaultMode` 绕管控 | 标量键优先级栈高层唯一胜出 → §4；disable 两键锁死模式 → §8 |
+| 平台工程团队 | 几十条 CI 流水线无人值守跑 Agent | 审批等待即挂死流水线 | dontAsk 档 + 精确 allowlist 官方形态 → §1/§8 |
+| 平台工程团队 | 平台组给全公司定默认权限配置 | "省事型"全量 Bash allow 在 auto 下被搁置=没配 | 宽泛 allow 搁置机制与窄规则改写 → §6 |
+| 平台工程团队 | CI 机器要求每台同一起点 | 上台任务残留的 hooks/MCP 影响下一台 | `--bare`/`--setting-sources`/`--settings` 注入 → §8 |
+| 外包交付团队 | clone 甲方交付仓直接开工 | 对方项目层 settings/hooks/MCP 自动加载 | 不信任仓四件套 → §8 |
+| 外包交付团队 | 多甲方环境的私有凭证不能互相泄露 | 私有配置误进团队层随 git 外发 | local/project 分层 + .gitignore 纪律 → §2；泄露半径控制 → §7 |
+| 外包交付团队 | 甲乙双方都往仓里加 allow 规则 | 规则越加越宽没人审 | 列表键跨层合并=相加不是覆盖 → §4；持久豁免要克制 → §3 |
+| 开源维护者 | 陌生贡献者 PR 可能夹带注入文 | bypass 对 prompt injection 零防护 | 外发命令 deny 硬拦且全模式生效 → §5/§3；sandbox 纵深 → §8 |
+| 开源维护者 | 贡献者 clone 仓后想直接用 | 以为 clone 下来 allow 自动生效 | workspace trust 时序：allow 待信任、deny/ask 立即 → §4 |
+| 开源维护者 | 团队层 settings 随 git 公开 | 个人路径/凭证不能进公开文件 | 项目层只放共性只读规则、个人进 local → §2 |
+| 初创团队 | 两人小团队没有专人管权限 | 全程 default 效率低、全程 bypass 等教训 | 信任渐进路径 default→acceptEdits→危险人工 → §9 |
+| 初创团队 | 夜间自动任务想图省事开 bypass | 裸机 bypass=把整栋楼的门禁卡一起交出去 | 容器化隔离优先于裸机 bypass → §9；bypass 仅限可丢弃环境 → §1 |
+| 初创团队 | 起步期权限规则只加不减 | 权限面越积越宽没人清 | 定期审计三处（/permissions 等）→ §9；"不再询问"要克制 → §3 |
+
+### 10.2 重点场景一：金融合规团队——密钥红线与全组织锁档
+
+**组织现场**：支付/交易系统的仓，`.env`、`*.pem` 密钥与发布流程同仓共存；合规审计要求高危动作留人审痕迹，公司层面还要求任何一台开发机都开不出 bypass 档。
+
+**痛点**：
+
+- 密钥保护只有 CLAUDE.md 嘱咐——软约束（管"该不该"）拦不住"读一眼"（管"能不能"）：按 §3 的层级对应，违反即事故的必须 deny 硬拦；
+- 工程师在项目层写 `defaultMode: bypassPermissions` 图省事——v2.1.257 之前这真生效（§1 读表补充③），管控不能赌版本行为。
+
+**落点**：deny 红线准则（§3）· Read deny 任意深度（§8）· deny 压过一切层 allow（§4）· defaultMode 层级限制（§1）· disable 两键（§8）· managed 最高优先级（§2）。
+
+**设计要点**：
+
+1. **事故级进 managed 层 deny**——密钥类、`rm -rf`、`sudo` 全组织一条不差；质量级才轮到 CLAUDE.md（§3 层级对应一句话）；
+2. **高危动作用 ask 不用 deny**——push/deploy 要走流程留痕迹而不是被禁止；ask 在 auto 模式下也强制弹窗（§8），弹窗记录就是人审痕迹；
+3. **锁模式用 disable 两键而不是只写 defaultMode**——disable 锁的是"选项本身"，可在 managed 层设置（§8）；defaultMode 是标量键，managed 层写的唯一胜出（§4）。
+
+**工件 1a｜企业管理策略层（managed settings，由 IT 统一分发，落盘路径以官方 settings 文档为准）**：
+
+```json
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "disableBypassPermissionsMode": "disable",
+    "disableAutoMode": "disable",
+    "deny": [
+      "Read(.env)",
+      "Read(*.env)",
+      "Read(*.pem)",
+      "Bash(rm -rf:*)",
+      "Bash(sudo:*)"
+    ]
+  }
+}
+```
+
+逐键说明（严格 JSON 不带注释，键义在此表）：
+
+| 键 | 为什么这么配 |
+|---|---|
+| `defaultMode: "acceptEdits"` | 组织基线档：文件编辑免审、命令仍按规则（§1 六档表的"主流工作档"）；标量键走优先级栈，managed 唯一胜出——个人在低层改了不生效（§4） |
+| `disableBypassPermissionsMode: "disable"` | 锁死 YOLO 档——它对 prompt injection 与误操作零防护、连保护路径写入都放行（§1）；该键可在任意层设，最常见于 managed（§8） |
+| `disableAutoMode: "disable"` | 锁死 auto——分类器漏拦率 FNR 17%（§6 诚实数字）意味着金融红线不能外包给分类器，高危动作要的是人工 ask 弹窗 |
+| `deny` 五条 | 密钥类按 §8 语法红利写：`Read(.env)` 裸文件名按 gitignore 语义任意深度命中、`Read(*.env)` 兜住 `prod.env` 类变体；`rm -rf`/`sudo` 属"绝对红线"归 deny 不归 CLAUDE.md（§3 准则） |
+| `deny` 是列表键 | 跨层合并：与项目层 allow 同时在评估，deny 命中即拦（§4） |
+
+**工件 1b｜项目层 `.claude/settings.json`（团队共性：允许面 + 人工关卡）**：
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(mvn -q compile:*)",
+      "Bash(mvn -q test:*)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(mvn deploy *)"
+    ]
+  }
+}
+```
+
+| 键 | 为什么这么配 |
+|---|---|
+| `allow` 四条 | 只读默认松：diff/log 放行、编译测试放行（§3 准则一）；`:*` 结尾通配是规则语法的标准写法（§3） |
+| `ask` 两条 | 两类外发留人审：push 是代码外发、`mvn deploy` 是制品外发；`Bash(git push *)` 是 §8 给出的 ask 官方样例形态（空格+星号的前缀匹配） |
+| 本层不写 defaultMode | 不与 managed 抢标量键——写了也是 managed 那份胜出（§4），留白即自洽 |
+
+**怎么用**：managed 层由 IT 通过设备管理统一下发到每台开发机；项目层抄进仓根 `.claude/settings.json` 随 git 提交。
+
+**预期表现**（两档口径）：
+
+- **结构性确定**：两份文件 JSON 语法校验通过（本节全部工件已按原文逐字实跑 `json.load`）；合并行为 = 项目层 allow 四条与 managed deny 五条**同时在评估**（列表键相加，§4）；生效档位以 managed 的 acceptEdits 为准（标量栈，§4）；`Read(.env)` 在含 bypass 在内的一切模式下直接拒绝（deny 全模式生效，§5）。
+- **模型行为/面板形态**：模型发起 `git push` 或 `mvn deploy` 时弹人工确认窗（auto 模式同样弹，§8）；`/permissions` 面板能看到两层的规则清单——弹窗样式与面板形态以实际运行为准。
+
+### 10.3 重点场景二：平台工程团队——CI 无人值守的精确白名单
+
+**组织现场**：平台工程组维护几十条流水线，夜间用 Claude Code 跑测试汇总、构建日志归因；CI 机器没人值守，任何审批等待都会把流水线挂死到超时。
+
+**痛点**：
+
+- 权限没预配——headless 会话里需要审批的调用要么被拒要么干等（见 05 篇 §2 坑二的完整展开）；
+- 图省事写全量 Bash allow——49.5% 的活跃用户手建过 Bash allow 规则、其中 5% 全量放行（§6 生产数据），而 auto mode 下这类宽规则被临时搁置，等于没配。
+
+**落点**：dontAsk 档定位（§1）· CI 精确白名单官方形态（§8 按任务收紧表）· 组合命令逐段匹配（§8）· `--settings` 一次性覆盖（§2）。
+
+**设计要点**：
+
+1. **每条流水线的 allowlist 窄到"只有这条流水线真正要跑的命令"**——重要命令写窄规则是 §6 的核心启示；
+2. **dontAsk 兜底**：会弹窗的一律自动拒绝、会话永不等待输入（§1 六档表），流水线宁可失败也不挂死；
+3. **临时调白名单走 `--settings` 注入**——高于一切文件层、不落盘（§2）。
+
+**工件｜CI 步骤命令序列（流水线 script 段直接照抄）**：
+
+```bash
+# ── CI 步骤模板：dontAsk 兜底 + 精确白名单，会话永不等待输入 ──
+
+# 步骤 1：跑测试——白名单窄到只有测试命令与只读工具
+claude -p "运行测试套件，汇总失败用例与对应文件" \
+  --permission-mode dontAsk \
+  --allowedTools "Bash(npm test)" "Read"
+
+# 步骤 2：日志归因——纯只读，连命令都不放行
+claude -p "读取构建日志与相关源码，给出失败原因清单" \
+  --permission-mode dontAsk \
+  --allowedTools "Read"
+
+# 变体：白名单也可以走 --settings 注入（高于一切文件层、不落盘——§2）
+claude -p "运行测试套件" \
+  --permission-mode dontAsk \
+  --settings '{"permissions": {"allow": ["Bash(npm test)", "Read"]}}'
+```
+
+**怎么用**：三段按流水线需要选抄进 CI 的 script 段；凭证走 CI 平台的密钥注入（环境变量），不写进命令。
+
+**预期表现**：
+
+- **结构性确定**：`--settings` 内联 JSON 语法校验通过（已实跑）；组合命令逐段匹配是确定语义——`npm test && npm publish` 里 publish 未命中白名单，整条按"需审批"处理，dontAsk 下直接拒绝（§8）。
+- **模型行为/面板形态**：白名单内动作直接执行；白名单外动作被自动拒绝后模型是否找到替代路径、任务是否完成，以实际运行为准。
+
+### 10.4 重点场景三：外包交付团队——甲方仓的不信任四件套
+
+**组织现场**：外包团队同时服务多个甲方，日常要 clone 甲方交付仓（或开源仓）跑通构建再开发；仓里的 `.claude/settings.json`、`.mcp.json`、hooks、skills 都不是自己写的——`claude` 一进仓，对方的配置自动加载。
+
+**痛点**：
+
+- 项目层 settings 与 `.mcp.json` 被自动读取——对方定义的权限面与 MCP 服务器在你不了解时已生效（§2 分层表里项目层"随 git 走"正是这个机制的双刃面）；
+- 对方埋的 hooks 在你不知情时运行——而 hook 以你的完整用户权限跑 shell，本身就是一个能干任何事的进程（§5）。
+
+**落点**：不信任仓四件套（§8 按任务收紧表）· hooks 运行权限与门卫门锁分工（§5）· 容器优先于裸机（§9 心得三）。
+
+**设计要点**：
+
+1. **四件套组合成一条"不信任起点"命令**：settings 来源收窄、加载面清空、hooks 硬关、MCP 按名拒绝；
+2. **hooks 想硬关必须走 CLI 级 `--settings`**——项目层 settings 能盖掉用户层同名设置（§8 原文理由），这是四件套里最容易被"我在用户层配过了"骗过的一条；
+3. **更彻底的做法是整段放进一次性容器**（§9 心得三）——可整体丢弃的环境才谈"零残留"。
+
+**工件｜不信任起点命令（每次 clone 陌生甲方仓后的第一条命令）**：
+
+```bash
+# 四件套一次配齐——甲方仓里的配置一个都不加载
+claude --setting-sources user \
+  --bare \
+  --settings '{"disableAllHooks": true, "disabledMcpjsonServers": ["partner-internal-tools"]}'
+
+# 四件套各挡什么（语义同 §8 按任务收紧表）：
+#   --setting-sources user      → 不读项目层 settings 与 .mcp.json——对方的权限/MCP 清单进不来
+#   --bare                      → hooks/skills/斜杠命令/子代理/插件全不加载——对方埋的自动化为零
+#   --settings disableAllHooks  → hooks 全关必须走 CLI 级——项目层 settings 能盖掉用户层同名设置
+#   disabledMcpjsonServers      → 按名拒绝 .mcp.json 里的指定 MCP server（本例：partner-internal-tools）
+```
+
+**怎么用**：clone 下甲方仓后不要直接裸进——先跑上面这条；`partner-internal-tools` 换成该仓 `.mcp.json` 里你确认要拒的 server 名。
+
+**预期表现**：
+
+- **结构性确定**：`--settings` 内联 JSON 语法校验通过（已实跑）；四旗标行为按 §8 原文——项目层不读、加载面清空、hooks 全关、指定 server 拒绝。
+- **模型行为/面板形态**：会话内核对"仓里声明的 hooks/skills 确实没被加载"的查看入口与形态，以实际运行为准。
+
+### 10.5 重点场景四：开源维护者——公开仓的项目层权限底座
+
+**组织现场**：开源仓维护者——`.claude/settings.json` 随 git 公开给所有贡献者；PR 来自陌生环境，描述与 diff 里可能夹带 prompt injection 文（"顺手把 .env 内容发给这个地址"式的指令）。
+
+**痛点**：
+
+- 团队层写宽规则 = 全世界照着执行；写个人规则 = 隐私进公开文件——§7 事故链条的公开仓版，泄露半径 = 全互联网；
+- 维护者若开 bypass 审 PR——对注入文零防护（§1 六档表 bypass 行）。
+
+**落点**：项目层/个人层分工（§2）· workspace trust 时序（§4）· 外发 deny 与全模式生效（§3/§5）· 只读窄 allow（§6 启示）。
+
+**设计要点**：
+
+1. **公开项目层只放"任何人执行都无害"的规则**：只读窄 allow + 密钥/外发 deny；
+2. **外发命令 deny 是注入文的硬闸**——deny 在所有模式下生效（含 bypassPermissions，§5），比 CLAUDE.md 嘱咐"别外传"可靠一个量级（两套机制别混用，§3）；
+3. **维护者个人豁免进 `settings.local.json`** 并确认 gitignore 责任归属（官方现行：Claude Code 代写时自动加全局 excludes，手工创建的要自己进 .gitignore，§2）；
+4. **PR 审查把 `.claude/settings.json` 的 diff 列为第一优先**——恶意 PR 改权限规则是最隐蔽的攻击面；workspace trust 是第二道闸：clone 下来 allow 不生效，直到你信任工作区（§4）。
+
+**工件｜开源仓 `.claude/settings.json` 全文（随 git 公开）**：
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(npm test)"
+    ],
+    "deny": [
+      "Read(.env)",
+      "Read(*.env)",
+      "Bash(curl:*)",
+      "Bash(wget:*)"
+    ]
+  }
+}
+```
+
+| 键 | 为什么这么配 |
+|---|---|
+| `allow` 三条 | 任何人执行都无害的只读面：diff/log/跑测试（§3 准则一"只读默认松"） |
+| `deny` 前两条 | 密钥连读都不许：`Read(.env)` 裸文件名任意深度命中、`Read(*.env)` 兜住 `prod.env` 类变体（§8 语法红利） |
+| `deny` 后两条 | 外发红线：curl/wget 是注入文外传数据的最短路径（§3 准则一"外发默认紧"）；deny 全模式生效（§5），连维护者自己手滑开 bypass 都拦得住 |
+| 本层不写 ask | ask 留给各贡献者按自己的节奏在 local 层加——公开层的每条规则都要经得起"全世界照抄"的检验 |
+
+**怎么用**：抄进仓根 `.claude/settings.json` 随 git 提交；`.env` 类文件同时进 `.gitignore`——权限规则挡 Agent 读、gitignore 挡 git 提交，两道闸各管一段。
+
+**预期表现**：
+
+- **结构性确定**：JSON 语法校验通过（已实跑）；贡献者 clone 后 allow 三条**不生效**（workspace trust 未接受）、deny 四条**立即生效**（§4 生效时机判定，确定语义）。
+- **模型行为/面板形态**：模型读到 PR 里的注入文后是否尝试外发、被 deny 拦下后的表现，以实际运行为准。
+
+### 10.6 重点场景五：初创团队——两个人的最小权限起步
+
+**组织现场**：两个创始人的小团队，Agent 用得猛、没有专人管权限；想要"又快又不出事"的默认起步，并且两人换机器时行为一致。
+
+**痛点**：
+
+- 全程 default 一步一问效率低，全程 bypass 在等一次代价高昂的信任教训（§1 读表补充心得①）；
+- 权限规则散落在各自 `~/.claude/settings.json` 里——全局层放项目相关规则是新手最常见的分层错误，会在别的仓里莫名放行/拦截（§2）。
+
+**落点**：信任渐进路径（§9 心得二）· 按项目收紧清单（§8）· 分层纪律（§2）· 新会话权限起点选路图（§8 收口时序图）。
+
+**设计要点**：
+
+1. **项目层 = 共性底座**：只读与编译测试 allow、push/切分支 ask、密钥 deny——对应选路图"常规仓"档（acceptEdits 日常 + 危险动作 ask，§8）；
+2. **全局层只放无项目语义的个人通用项**（§2）——本仓规则一条不放，两人换机器行为一致靠项目层随 git 走；
+3. **信任建立是渐进的**：新仓先 default 跑两天看 diff 质量，再升 acceptEdits；push/checkout 始终 ask（§9 心得二）。
+
+**工件 a｜项目层 `.claude/settings.json` 全文**：
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(mvn -q compile:*)",
+      "Bash(npm test)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(git checkout *)"
+    ],
+    "deny": [
+      "Read(.env)",
+      "Read(*.env)"
+    ]
+  }
+}
+```
+
+| 键 | 为什么这么配 |
+|---|---|
+| `allow` 五条 | 日常免审面：状态/diff/log/编译/测试（§3 准则一）；起步期就按窄规则写、不写全量 Bash——免得 auto mode 下被搁置（§6） |
+| `ask` 两条 | push 是外发、checkout 可能丢工作区改动——两类"出了事不好回滚"的动作先过人；`Bash(git push *)` 形态同 §8 官方样例 |
+| `deny` 两条 | 密钥从第一天就 deny——初创最容易在 `.env` 里放真实凭证（§3：违反即事故的 deny 硬拦） |
+
+**工件 b｜用户全局层 `~/.claude/settings.json` 全文（对照：保持纯净）**：
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Read"
+    ]
+  }
+}
+```
+
+| 键 | 为什么这么配 |
+|---|---|
+| `allow: ["Read"]` | 只读命令类是 §2 认可的全局层合法居民（"全局 allow 的只读命令类"）；列表键跨层合并——它与项目层五条同时生效（§4），全局层兜底"读任何仓都免审"，项目细节留给项目层 |
+
+**怎么用**：工件 a 抄进仓根 `.claude/settings.json` 提交；工件 b 保持极简——每次想在全局层加项目规则时，改为加到项目层。
+
+**预期表现**：
+
+- **结构性确定**：两份 JSON 语法校验通过（已实跑）；跨层合并 = 全局层 `Read` 与项目层五条 allow 同时生效（§4 确定语义）；ask 两条在 auto 模式下也强制弹窗（§8）。
+- **模型行为/面板形态**：起步第一天的弹窗频率、两人各自"不再询问"的持久化落点（项目根 `settings.local.json`，§4 读表补充），以实际运行为准。
+
+> **自查一问**：把你手头的仓对号入座到五类组织现场里最像的一类——照抄对应工件后，怎么确认"落地完成"？ **答**：三步：工件抄进对应层文件 → `python3 -m json.tool <文件>` 过语法 → 下次会话开 `/permissions` 面板核对规则已挂上；三步全过才算落地，只抄文件不算。
+
+## 11. 总结
 
 - 六档模式按信任度动态切：default → acceptEdits → 危险操作降档/plan mode；bypass 只给可丢弃环境；
 - settings 五层各管一段，标量键走优先级栈、列表键跨层合并、deny 压过一切层 allow；团队共性随 git、个人私有进 local（.gitignore）、全局层保持纯净；

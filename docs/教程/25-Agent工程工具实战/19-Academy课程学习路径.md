@@ -83,7 +83,7 @@ sequenceDiagram
 
 四模块：
 
-- **Steer（驾驶）**：plan mode 圈定工作范围；**定向 compaction**（让摘要保留你指定的重点——01 篇 §2 的课程版）；**rewind 菜单纠偏**（回退到会话早前状态换条路走——08 篇回退能力的官方课）；人工驾驶 vs **自主 goal-and-loop 运行**的选择判据；
+- **Steer（驾驶）**：plan mode 圈定工作范围；**定向 compaction**（让摘要保留你指定的重点——01 篇 §4 的课程版）；**rewind 菜单纠偏**（回退到会话早前状态换条路走——08 篇回退能力的官方课）；人工驾驶 vs **自主 goal-and-loop 运行**的选择判据；
 - **Configure（配置）**：写"精简且真被遵守"的 CLAUDE.md；重复流程打包成 skills；按任务选权限模式；**hooks 强制不可协商的规则**——注意课程用的限定词：hooks 管的是 non-negotiable（02 篇权限模型 + 03 篇 hooks 的课程浓缩）；
 - **Automate（自动化）**：把 prompt 排成 Anthropic 基础设施上的**定时 routines**（新特性，本夹此前未展开）；job 需要自己的管道时降级到 headless（05 篇）；接入 PR——托管 code review + GitHub action（17 篇六层评审的接入点）；
 - **Verify（验证）**：**"按你监督的比例验证无人值守的运行"**（监督越少、验证越重——这句是全课的风险分配总纲）；hooks 用**真实测试结果做轮次门禁**（gate turns on real test results）；把验证过的配置打包成 plugin 全团队安装（12 篇 §5 plugins + 17 篇防部落化）。
