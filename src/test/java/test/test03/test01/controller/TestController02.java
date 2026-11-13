@@ -10,6 +10,9 @@ import reactor.core.scheduler.Schedulers;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * 多租户 AI 客服 SaaS——"流式出口 + 阻塞存储"是企业里最常见的混合形态
+ */
 @RestController
 @RequestMapping("/test02")
 public class TestController02 {

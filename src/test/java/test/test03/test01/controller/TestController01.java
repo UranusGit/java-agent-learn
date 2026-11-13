@@ -8,6 +8,9 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 
+/**
+ * 电商详情页 BFF 聚合——`zip` 省下的时间不是优化出来的，是不浪费出来的
+ */
 @RestController
 @RequestMapping("/test01")
 public class TestController01 {

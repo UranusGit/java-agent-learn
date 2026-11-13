@@ -11,6 +11,9 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+/**
+ * API 网关·下游抖动治理——弹性链四件套一次配齐
+ */
 @RestController
 @RequestMapping("/test02")
 public class TestController02 {

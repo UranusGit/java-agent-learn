@@ -10,6 +10,9 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * LLM 平台·同题短时缓存——cache(ttl) 省的是真金白银
+ */
 @RestController
 @RequestMapping("/test04")
 public class TestController04 {

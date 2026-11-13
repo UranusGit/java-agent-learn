@@ -8,6 +8,9 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 
+/**
+ * 金融风控·贷前审批并行查数——flatMap 三兄弟的差异跑一遍就懂
+ */
 @RestController
 @RequestMapping("/test02")
 public class TestController01 {

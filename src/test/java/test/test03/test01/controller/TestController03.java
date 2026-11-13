@@ -8,6 +8,9 @@ import reactor.core.scheduler.Schedulers;
 
 import java.util.concurrent.TimeUnit;
 
+/**
+ * IoT 设备接入网关——让 EventLoop 只做 I/O，重活挪走
+ */
 @RestController
 @RequestMapping("/test03")
 public class TestController03 {
@@ -22,6 +25,7 @@ public class TestController03 {
 
     @GetMapping("/chat")
     public Mono<String> chat() {
+        // 重活挪到 parallel 池（CPU 密集专用）；EventLoop 只负责收请求、发响应
         return Mono.fromCallable(() -> load(new User("user01", "pass01")))
                 .subscribeOn(Schedulers.parallel())
                 .map(parsed -> "ask:" + parsed + "(处理线程 " + Thread.currentThread().getName() + " )");

@@ -7,6 +7,9 @@ import reactor.core.publisher.Flux;
 
 import java.time.Duration;
 
+/**
+ * 云控制台部署日志——`produces` 一个属性决定"流式"还是"攒一坨"
+ */
 @RestController
 @RequestMapping("/test04")
 public class TestController04 {

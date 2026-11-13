@@ -7,6 +7,9 @@ import reactor.core.publisher.Flux;
 
 import java.time.Duration;
 
+/**
+ * 监控告警·值班大屏多源汇聚——merge 的交错语义看得见
+ */
 @RestController
 @RequestMapping("/test03")
 public class TestController03 {
