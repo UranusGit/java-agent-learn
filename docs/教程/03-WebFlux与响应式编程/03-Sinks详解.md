@@ -1315,6 +1315,44 @@ data:帧 5
 - **痛点**：回调是命令式的，下游却想要响应式流（SSE 推送/操作符加工/背压管理）——两个世界接不上。
 - **落点**：`unicast().onBackpressureBuffer()` 单订阅者桥（§4.1）——sink 写入端注册为 SDK 的监听器，`asFlux()` 给唯一消费者。
 
+**流程长什么样**（先看全貌再抄代码）：一张图把三个 POST 触发、一次 SSE 连接和"晚订阅不丢帧"串起来——参与者只有四个：你（curl）、`SdkBridgeController`、桥 sink、SDK 回调线程（demo 里由 `/fire` 请求线程扮演）。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 你（curl）
+    participant C as SdkBridgeController
+    participant B as 桥 sink<br/>unicast·onBackpressureBuffer
+    participant S as SDK 回调线程<br/>（demo 中为 /fire 请求线程）
+
+    Note over C,B: 构造期：把 sink 写入端焊进监听器槽位
+    C->>S: listener.set(msg -> bridge.emitNext(msg, FAIL_FAST))
+    Note over B: 此刻还没有订阅者<br/>unicast 的 buffer 先兜着
+
+    U->>C: POST /test34/sdk/fire/order-paid
+    C->>S: listener.get().accept("SDK消息[order-paid]@…")
+    S->>B: bridge.emitNext(msg, FAIL_FAST)
+    B-->>B: 无订阅者 → 进缓冲队列（不丢、也不报错）
+    C-->>U: 200 "已回调: order-paid"
+
+    U->>C: POST /test34/sdk/fire/refund-request
+    C->>S: 回调再次触发
+    S->>B: bridge.emitNext(msg, FAIL_FAST)
+    B-->>B: 继续入缓冲
+    C-->>U: 200 "已回调: refund-request"
+
+    U->>C: GET /test34/sdk/events（SSE，唯一订阅者）
+    C->>B: bridge.asFlux() 订阅
+    B-->>U: data:SDK消息[order-paid]@…（补发缓冲里的旧帧）
+    B-->>U: data:SDK消息[refund-request]@…（补发完、切成直播）
+    Note over B: 缓冲清空，此后每帧即时直推
+
+    S->>B: bridge.emitNext("SDK消息[ship-confirmed]@…")
+    B-->>U: data:SDK消息[ship-confirmed]@…（在线后即发即达）
+```
+
+读图抓三个点：① **焊点只有构造期那一行**——`listener.set(...)` 把命令式回调的落点改成了 `bridge.emitNext`，之后 SDK 世界里每来一条消息，响应式世界里就多一帧；② **订阅前与订阅后是同一根管道**——`onBackpressureBuffer` 让"先来消息、后接消费者"成为合法顺序（图中前两次 fire 其实发生在还没有 SSE 连接时），订阅那一刻先补完缓冲再无缝切直播；③ **恢复曲线是单向的**——unicast 只认第一个订阅者，第二个 `GET /events` 会被直接拒绝，这也是为什么图里只画了一个 `U`。
+
 **基础 demo**：
 
 ```java
