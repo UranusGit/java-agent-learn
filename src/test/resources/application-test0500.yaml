@@ -1,5 +1,5 @@
 server:
-  port: 8081                                    # 单机同时只跑一个 demo 工程
+  port: 8082                                    # 单机同时只跑一个 demo 工程
 spring:
   ai:
     openai:
@@ -7,6 +7,10 @@ spring:
       api-key: ${MODEL_API_KEY}              # 密钥走环境变量，不落明文
       chat:
         model: deepseek-flash                   # 基线模型：场景一租户派生会按档位覆盖，场景二/三直接用它
+    chat:
+      observations:
+        log-prompt: true
+        log-completion: true
   autoconfigure:
     exclude:
       # —— 数据访问族：demo 不落库，关掉后上下文不因缺数据源配置而启动失败 ——
