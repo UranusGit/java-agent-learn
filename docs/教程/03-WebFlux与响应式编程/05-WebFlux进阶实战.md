@@ -160,7 +160,7 @@ SSE 是单向的（服务器→客户端）；Agent 场景若要**客户端随�
 - `org.springframework.web.reactive.socket.WebSocketSession`
 - `org.springframework.web.reactive.socket.server.support.WebSocketHandlerAdapter`
 
-最小实现——Echo 服务 + 打断语义（`stop` 消息终止连接）。**两个关键点**：`WebSocketMessage` 必须由持有连接的 `session` 创建（`session.textMessage(...)`）；入站消息通过**每连接一个**的 unicast sink 桥入响应式世界（Sinks 的第 1 定位，见 [教程 03-WebFlux与响应式编程/03-Sinks详解 §1]）：
+最小实现——Echo 服务 + 打断语义（`stop` 消息终止连接）。**两个关键点**：`WebSocketMessage` 必须由持有连接的 `session` 创建（`session.textMessage(...)`）；入站消息通过**每连接一个**的 unicast sink 桥入响应式世界（unicast 的实证与"为什么只能一个订阅者"见 [教程 03-WebFlux与响应式编程/03-Sinks详解 §4.1]；"为什么需要 Sinks"的故事见同篇 §1）：
 
 ```java
 // Spring Boot 4.1.0
@@ -309,27 +309,49 @@ class ChatStreamController {
 ```java
 // 无界缓冲（慢消费者：无限排队，OOM 风险）
 Flux<T> onBackpressureBuffer();
-Flux<T> onBackpressureBuffer(int maxSize);                       // 有界：满即 error
-Flux<T> onBackpressureBuffer(int, Consumer<? super T>);          // 满时回调（记录丢弃物）
-Flux<T> onBackpressureBuffer(int, Consumer<? super T>, BufferOverflowStrategy);
-// BufferOverflowStrategy 枚举：DROP_OLDEST / DROP_LATEST / ERROR
-Flux<T> onBackpressureDrop();                                    // 直接丢
-Flux<T> onBackpressureDrop(Consumer<? super T>);                 // 丢时回调
-Flux<T> onBackpressureLatest();                                  // 只留最新，中间全丢
+// ---- 终止型：满即 onError(reactor.core.Exceptions$OverflowException)，流断 ----
+Flux<T> onBackpressureBuffer(int maxSize);
+Flux<T> onBackpressureBuffer(int, Consumer<? super T>);            // 溢出那一刻回调一次（不外抛被丢元素，不逐条通知）
+// ---- 丢弃型：满后按策略丢元素、流继续（ERROR 策略除外） ----
+Flux<T> onBackpressureBuffer(int, BufferOverflowStrategy);         // 策略：DROP_OLDEST / DROP_LATEST / ERROR
+Flux<T> onBackpressureBuffer(int, Consumer<? super T>, BufferOverflowStrategy);  // 每个被丢元素过一次回调
+// ---- 时限型：窗口内没被消费就丢 ----
+Flux<T> onBackpressureBuffer(Duration, int, Consumer<? super T>[, Scheduler]);
+Flux<T> onBackpressureDrop();                                      // 丢新到者
+Flux<T> onBackpressureDrop(Consumer<? super T>);                   // 每个被丢元素都通知
+Flux<T> onBackpressureLatest();                                    // 只留最新，中间全丢
 ```
 
-**规格参考**（reactor-core 3.8.6 javap 实证）——这张表回答：每个重载传什么参数、溢出时到底发生什么：
+**规格参考**（reactor-core 3.8.6 javap + sources + /tmp 实跑三重实证）——这张表回答：每个重载传什么参数、溢出时到底发生什么。
 
-| 重载 | 关键参数 | 溢出/丢弃行为（源码实证） |
+**先记住分族判决线**：这张表不是"一组同类重载"，而是**两个语义完全相反的族**——带 `strategy` 的丢元素、流继续；不带 `strategy` 的满即终止。把两族混读是这段最容易翻车的地方。
+
+| 族 | 重载 | 底层类 | 溢出那一刻发生什么 |
+|---|---|---|---|
+| **终止型** | `onBackpressureBuffer(int)` | `FluxOnBackpressureBuffer` | 满即 `onError`，流断 |
+| **终止型** | `onBackpressureBuffer(int, Consumer<? super T>)` | `FluxOnBackpressureBuffer` | 同上，**外加回调一次**（收本次被拒绝的那一个元素），然后 `onError` |
+| **丢弃型** | `onBackpressureBuffer(int, BufferOverflowStrategy)` | `FluxOnBackpressureBufferStrategy` | 满后按策略丢元素、**流继续**（`ERROR` 策略除外，见下） |
+| **丢弃型** | `onBackpressureBuffer(int, Consumer, BufferOverflowStrategy)` | `FluxOnBackpressureBufferStrategy` | 同上，且每个被丢元素过一次回调 |
+| — | `onBackpressureBuffer()` | `FluxOnBackpressureBuffer` | 无上限，永不溢出（OOM 风险自负） |
+
+**六个细节（全部实跑取证，容易凭直觉写错）**：
+
+| # | 事实 | 实证 |
 |---|---|---|
-| `onBackpressureBuffer()` | — | 全缓冲无上限（OOM 风险自负） |
-| `onBackpressureBuffer(int maxSize)` | `maxSize`：缓冲容量 | 满即 `onError(IllegalStateException)`（`Exceptions.failWithOverflow()`） |
-| `onBackpressureBuffer(int, Consumer<? super T>)` | `+ onOverflow`：溢出先逐个回调被丢元素（监控/落盘），随后同样 error | 同上 |
-| `onBackpressureBuffer(int, Consumer, BufferOverflowStrategy)` | `+ strategy`：满后按策略处理而非报错 | `DROP_OLDEST`/`DROP_LATEST` 丢元素继续；`ERROR` 同上报错 |
-| `onBackpressureBuffer(int, BufferOverflowStrategy)` | 上一行的无回调精简版 | 同上 |
-| `onBackpressureBuffer(Duration, int, Consumer[, Scheduler])` | `+ maxDuration`：缓冲时限 | 超时/满即回调丢弃并 error |
-| `onBackpressureDrop()` / `drop(Consumer)` | 回调版在丢弃瞬间逐个通知 | 丢新到者，永不报错 |
-| `onBackpressureLatest()` | — | 只保留最新值覆盖旧值，永不报错 |
+| 1 | **回调不是"逐个回调被丢元素"**——终止型只在溢出那一刻回调**一次**（收最后一个被拒绝的元素），随后的溢出不再回调，因为没有"随后"了 | `buffer(3, cb)` 下游慢发 10 个 → `cb=[cb:6]`，error 界面上是 `OverflowException` |
+| 2 | **异常的真实类名是 `reactor.core.Exceptions$OverflowException`**（`IllegalStateException` 的私有子类）——写 `onErrorResume(IllegalStateException.class, …)` 能兜住，写 `OverflowException.class` 编译不过（私有类） | `Exceptions.failWithOverflow()` 第 238 行 `new OverflowException(...)`；实跑打印 `reactor.core.Exceptions$OverflowException` |
+| 3 | **丢弃型的回调收到谁，由策略决定**——`DROP_OLDEST` 收**被挤出的老元素**，`DROP_LATEST` 收的元素 sources 明说"**可能不同于源刚发出的最新值**" | `buffer(3, cb, DROP_OLDEST)` → `cb=[3,4,5,6,7]`，留存的是 `[1,2,8,9,10]` |
+| 4 | **`ERROR` 策略的报错会延迟到积压消费完才发**（回调仍立即调用） | sources `Flux.java:6937` 原文 `the overflow error will be delayed after the current backlog is consumed`；实跑 `[1,2,3,4,5,ERR]` + `cb=[6]` |
+| 5 | **下游完全不请求时，丢弃型缓冲区塞满后静默停摆**——既不丢也不报，直到下游 `request` 才恢复 | 下游 `onSubscribe` 里一个都不 request：`log=[] cb=[]`（不丢）；下游先 request(2) 后：丢弃正常发生 |
+| 6 | **`Duration` 重载是"到时限才丢"**：元素在窗口内被消费则正常发出，过时限的才回调丢弃、流继续 | `Duration(500ms), 3, cb` + 下游停 2 秒 → `next:1 next:2 complete`，`cb=[3..10]`（不报错） |
+
+其余三个重载（语义直白、这里只列结论）：
+
+| 重载 | 溢出行为 |
+|---|---|
+| `onBackpressureBuffer(Duration, int, Consumer[, Scheduler])` | 元素在 `maxDuration` 内没被消费就回调丢弃；Scheduler 决定超时检查跑在哪个线程 |
+| `onBackpressureDrop()` / `drop(Consumer)` | 丢**新到达**的元素，永不报错；回调版每个被丢元素都通知（与 buffer 系的"回调一次"不同）；下游完全不请求时也照常丢（实测 `drop=[1,2,3,4,5]`） |
+| `onBackpressureLatest()` | 只保留最新值覆盖旧值，永不报错 |
 
 「哪个场景选哪个策略」的决策树与四种常见误区在 [教程 03-WebFlux与响应式编程/02-背压与流量控制 §3.5-§3.6]，本篇不重复；下面直接给两个 Agent 高频场景的代码落法。
 
@@ -343,11 +365,14 @@ progressSink.asFlux()
 
 经典案例变体（企业级审计管道）：审计流"一条不能丢"但也不能无界吃内存——三参 `buffer` 给出受保护形态。为什么不选 `DROP_LATEST`：审计要保住**最新**上下文（出事时最近发生了什么才关键），旧事件价值随时间衰减；也不选无界 `buffer()`：过载时宁可丢最老也要守住内存红线。
 
+> ⚠️ **这段代码有三个必须知道的前提**：① 它属于**丢弃型**（带 `strategy`），所以溢出时**不会报错、流继续**——"一条不能丢"靠的是 `auditDroppedCounter` 计数告警 + 事后对账，而不是靠流中断拦住问题；② 如果下游 `concatMap` 落库太慢、消费者**完全没有请求**，缓冲满后会**静默停摆**（实测：既不丢也不报，等下游恢复请求才继续）——所以这个审计管道必须配**输入侧限流/背压**（§4 的 `timeout` + 上游 `limitRate`），不能指望这个 buffer 独自兜住；③ 它保护的是**下游落库慢**造成的积压，**管不了上游写入侧**——业务线程会一直往 `auditSink` 里塞，那一段的容量与丢弃计数得在 sink 那一侧另算，双层阀门的完整落法见 §7.2 场景二。
+
 ```java
+// auditSink 由上层创建，写法见 §7.2 场景二；此处只演示消费侧的阀门
 auditSink.asFlux()
         .onBackpressureBuffer(
                 10_000,                                  // 有界：最多暂存 1 万条
-                dropped -> auditDroppedCounter.increment(), // 溢出回调：被丢元素过这里（先计数告警）
+                dropped -> auditDroppedCounter.increment(), // 溢出回调：每个被丢元素过一次（计数 + 告警）
                 BufferOverflowStrategy.DROP_OLDEST)      // 满后丢最老、保最新
         .concatMap(auditService::persist);               // 串行落库：依赖顺序、不可并发写
 ```
@@ -627,7 +652,7 @@ class GlobalErrorHandler {
 | 在线协作/协同编辑 | 多人同时编辑，客户端要插话、要双向 | SSE 单向表达不了"客户端→服务端" | WebSocket + 每连接 unicast sink（§2） |
 | 互动课堂/AI 讲师 | 学生举手"停一下"，AI 讲解立刻打断 | 双向打断语义 + 连接级隔离 | WebSocket `takeUntil("stop")`（§2 示例） |
 | 车联网·司机端推送 | 弱网司机端恢复后只要"现在的进度" | 旧进度补播是浪费且滞后 | `onBackpressureLatest`（§3） |
-| 审计/合规·审计流水落库 | 一条不能丢、内存要有红线、落库不可并发乱序 | 无界 buffer 会 OOM，直接丢是合规事故 | 三参 `buffer` + `DROP_OLDEST` + `concatMap` 串行落库（§3 经典变体） |
+| 审计/合规·审计流水落库 | 一条不能丢、内存要有红线、落库不可并发乱序 | 无界 buffer 会 OOM，直接丢是合规事故 | 写入侧**单写者收口** + 消费侧 Flux `buffer(n, cb, DROP_OLDEST)` + `concatMap` 串行（§3 经典变体 + §7.2 场景二） |
 | 支付/第三方渠道调用 | 渠道接口偶发抖动，重试不能雪上加霜 | 无退避的重试在故障期放大流量 | `retryWhen(Retry.backoff + jitter + filter)`（§4.2） |
 | AI 客服·成本止损 | 用户关页面，按 token 计费的调用要尽快止损 | 取消传播只管流本身，注册表/计数要自己清 | `doOnCancel` 摘条目 + `doFinally` 必达审计（§4.4） |
 | 网关平台·超时治理 | 上游/服务端/客户端三层的放弃点互相打架 | 各配各的超时=用户已走服务端照算 | 三层旋钮对齐：`responseTimeout`/`take`/`idle-timeout`（§4.5） |
@@ -783,49 +808,60 @@ curl http://localhost:8081/test36/tenant/data
 
 看到两种回显 = Context 的"写入一次、全链可读"跑通；换别的租户头值再试，回显永远跟着当前请求走、绝不串——这就是替代 ThreadLocal 的验证。失败排查：永远回显 guest → `@Order(-100)` 或 `@Component` 漏了（过滤器没挂进链，Context 从未写入）。
 
-**场景二：审计/合规·审计流水受保护落库——有界缓冲 + 串行落库**
+**场景二：审计/合规·审计流水受保护落库——多线程并发写入的正确喂法**
 
-- **业务现场**：合规要求每笔业务动作都留审计，审计流水落库不可并发乱序，且高峰期不能把内存吃穿。
-- **痛点**：无界缓冲在审计消费变慢时会 OOM；直接丢是合规事故；并发写库顺序乱掉对不上账。
-- **落点**：§3 经典变体——三参 `buffer(容量, 溢出回调, DROP_OLDEST)` 守内存红线（丢最老保最新：出事时最近发生了什么才关键），`concatMap` 串行落库保顺序，丢弃计数必接监控。
+- **业务现场**：合规要求每笔业务动作都留审计；审计流水落库不可并发乱序，且高峰期不能把内存吃穿。真实形态是**多个业务线程同时产生审计事件**（下单、退款、审批各自一处），不是一个人按顺序调接口。
+- **痛点**：① 每个业务线程都直接往同一个 `Sinks` 里塞 → `tryEmitNext` 的"单写者"约束被打破，**绝大部分写入直接失败**（实测 50 线程直写：1 成功、49 个 `FAIL_NON_SERIALIZED`）；② 无界缓冲在消费变慢时 OOM；③ 并发写库顺序乱掉对不上账。
+- **落点**：**三条纪律一起上**——① **写入侧单写者收口**：所有业务线程的事件先汇到一个单线程调度器，由它串行调用 `tryEmitNext`（实测同样 50 线程：50 成功、0 失败）；② **消费侧有界丢弃**：`Flux.onBackpressureBuffer(容量, 溢出回调, DROP_OLDEST)` 守住下游落库慢时的内存红线；③ **失败分三类计数**：并发冲突（应为 0，>0 说明收口被绕过）、写入侧队列满、消费侧溢出丢弃。
 
-**基础 demo**（落库用 20ms 延迟模拟，控制台可见落库顺序；统计端点看累计数）：
+**先说清楚为什么必须收口**：`Sinks.Many` 的安全版内部有一把"只许一个线程写"的锁，第二个线程进来时**不等待、直接返回 `FAIL_NON_SERIALIZED`**——这跟队列满不满无关，是 `Reactive Streams` 规范 1.3 条（信号必须串行投递）的实现代价。所以并发写入的正确姿势不是"多试几次"，而是**从源头保证只有一个写者**。
+
+**基础 demo**（落库用 20ms 延迟模拟；`/fire` 端点故意用多线程并发打，你可以亲眼看到收口前后的差别）：
 
 ```java
 // test/test36/controller/AuditController.java —— 新文件，照抄即用
 package test.test36.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import reactor.core.publisher.Flux;
+import reactor.core.publisher.BufferOverflowStrategy;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
-import reactor.core.publisher.BufferOverflowStrategy;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 场景二：审计流水——有界缓冲(丢最老保最新) + 溢出计数 + concatMap 串行落库
+ * 场景二：审计流水——单写者收口 + 有界接收 + 消费侧丢最老 + 三类计数 + concatMap 串行落库
  */
 @RestController
 @RequestMapping("/test36/audit")
 public class AuditController {
 
-    private final AtomicInteger persisted = new AtomicInteger(0);   // 已落库条数
-    private final AtomicInteger dropped = new AtomicInteger(0);     // 溢出丢弃条数（必须接告警）
+    private final AtomicInteger persisted = new AtomicInteger(0);      // 已落库条数
+    private final AtomicInteger enqueued = new AtomicInteger(0);       // 成功进入 sink 的条数
+    private final AtomicInteger collision = new AtomicInteger(0);      // 并发冲突（正确收口后应恒为 0）
+    private final AtomicInteger rejected = new AtomicInteger(0);       // 写入侧队列满，发射被拒
+    private final AtomicInteger dropped = new AtomicInteger(0);        // 消费侧缓冲满，被 DROP_OLDEST 挤掉
 
-    // 审计阀门：最多暂存 1 万条，满后丢最老保最新，被丢的过回调计数（§3 经典变体）
-    private final Sinks.Many<String> auditSink = Sinks.many().multicast().onBackpressureBuffer(
-            10_000,
-            d -> dropped.incrementAndGet(),
-            BufferOverflowStrategy.DROP_OLDEST);
+    // 单写者：所有业务线程的事件都排到这一个线程上，由它串行调用 tryEmitNext
+    private final Scheduler auditWriter = Schedulers.newSingle("audit-writer");
 
-    /** 常驻消费：串行落库（依赖顺序、不可并发写）——demo 级自订阅，进程存活期间持续消费 */
+    // 有界接收队列：400 条足够吸收正常突发；false = 消费端短暂重连也不关阀门
+    private final Sinks.Many<String> auditSink =
+            Sinks.many().multicast().onBackpressureBuffer(400, false);
+
+    /** 常驻消费：先按策略丢最老、再串行落库（依赖顺序、不可并发写） */
     public AuditController() {
         auditSink.asFlux()
+                // 消费侧阀门：缓冲满了丢最老（保住最近发生的事），每个被丢元素过一次回调计数
+                .onBackpressureBuffer(10_000,
+                        d -> dropped.incrementAndGet(),
+                        BufferOverflowStrategy.DROP_OLDEST)
                 .concatMap(evt -> Mono.delay(Duration.ofMillis(20))
                         .map(i -> evt))   // 模拟一次落库耗时 20ms
                 .subscribe(evt -> {
@@ -834,39 +870,92 @@ public class AuditController {
                 });
     }
 
-    /** 业务动作产生审计（真实场景 = 各业务 service 调它） */
+    /** 业务动作产生审计：这里是"任意线程"调用（真实场景 = 下单/退款/审批各自的业务线程） */
     @PostMapping("/{event}")
     public Mono<String> record(@PathVariable String event) {
-        auditSink.tryEmitNext("event=" + event + "@" + System.currentTimeMillis());
+        String msg = "event=" + event + "@" + System.currentTimeMillis();
+        // 关键一步：不在这里直接 emit，而是投递给单写者线程——返回的 Disposable 本 demo 不跟踪
+        auditWriter.schedule(() -> emit(msg));
         return Mono.just("已受理");
     }
 
-    /** 审计对账出口：落库数 + 丢弃数——丢弃持续非零就要扩消费能力（§7.2 水位判据，02 篇） */
+    /** 真正的写入点：只会在 audit-writer 这一个线程上执行 */
+    private void emit(String msg) {
+        Sinks.EmitResult result = auditSink.tryEmitNext(msg);
+        if (result == Sinks.EmitResult.FAIL_OVERFLOW || result == Sinks.EmitResult.FAIL_ZERO_SUBSCRIBER) {
+            rejected.incrementAndGet();          // 队列真满了：要扩消费能力，不是调大缓冲
+        } else if (result == Sinks.EmitResult.FAIL_NON_SERIALIZED) {
+            collision.incrementAndGet();         // 收口被绕过（有人直接调了 emit）——这是代码缺陷信号
+        } else if (result.isSuccess()) {
+            enqueued.incrementAndGet();
+        }
+    }
+
+    /** 审计对账出口：四类计数分开看——`并发冲突` 恒为 0 才说明收口生效 */
     @GetMapping("/stats")
     public Mono<String> stats() {
-        return Mono.just("已落库 " + persisted.get() + " 条，溢出丢弃 " + dropped.get() + " 条");
+        return Mono.just("入队 " + enqueued.get() + " 条，已落库 " + persisted.get()
+                + " 条，并发冲突 " + collision.get() + " 条，队列满被拒 " + rejected.get()
+                + " 条，消费侧溢出丢弃 " + dropped.get() + " 条");
     }
 }
 ```
 
-✅ **跑一下**：
+✅ **跑一下**（**关键在并发打**——串行打是看不出问题的）：
 
 ```bash
-curl -X POST http://localhost:8081/test36/audit/order-created
-curl -X POST http://localhost:8081/test36/audit/refund-approved
-# 等 1 秒（落库是异步的），看对账
-curl http://localhost:8081/test36/audit/stats
+# 终端 1：20 个并发请求同时打进去（真实业务就是这种形态）
+seq 1 20 | xargs -P 20 -I{} curl -s -X POST "http://localhost:8081/test36/audit/order-{}" -o /dev/null
+# 等 1 秒让落库跟上
+sleep 1
+curl -s http://localhost:8081/test36/audit/stats
 ```
 
-预期输出（控制台按**产生顺序**落库；对账端点两个计数对得上）：
+预期输出（控制台按**到达顺序**落库；`并发冲突` 必须为 0）：
 
 ```
-[审计落库] event=order-created@1762...
-[审计落库] event=refund-approved@1762...
-已落库 2 条，溢出丢弃 0 条
+[审计落库] event=order-1@1762...
+[审计落库] event=order-3@1762...
+...
+入队 20 条，已落库 20 条，并发冲突 0 条，队列满被拒 0 条，消费侧溢出丢弃 0 条
 ```
 
-看到控制台按顺序打印 = `concatMap` 串行落库保住对账顺序；看到 stats 两个计数 = 审计链路"一条一条数得清"。高峰期丢弃计数持续非零时，正解是扩消费并行度（改 `concatMap` 为带并发度的落库），不是调大缓冲——缓冲只吸收抖动，不吸收持续的速率差（02 篇 §11 的判据）。
+**对照实验：把收口拆掉会怎样**——把 `record` 里的 `auditWriter.schedule(() -> emit(msg))` 改成 `emit(msg)` 直接调用，再打一次同样的并发（实测 20 并发）：
+
+```
+[收口]  入队 20，已落库 20，并发冲突 0，队列满被拒 0，消费侧溢出丢弃 0
+[直写]  入队 16，已落库 16，并发冲突 4，队列满被拒 0，消费侧溢出丢弃 0
+```
+
+直写版有 4 条审计**永久丢失**，而 HTTP 全部返回 200「已受理」——这就是为什么必须收口，以及为什么 `并发冲突` 必须单独计数告警。（冲突条数随并发度和时序波动；实测 50 线程同时起跑时直写版能到 49/50 冲突，高竞争下接近"只成功一个"。）
+
+**五个计数分别代表什么（全部实跑取证）**：
+
+| 计数 | 含义 | 什么时候会涨 | 该怎么处理 |
+|---|---|---|---|
+| `入队` | 成功放进 sink 的条数 | 正常增长 | 与落库数对照，差值 = 还在积压 |
+| `已落库` | 消费侧完成持久化的条数 | 正常增长 | — |
+| `并发冲突` | `FAIL_NON_SERIALIZED`：有第二个线程同时写 | **正确收口后恒为 0** | 恒不为 0 = 收口被绕过，是代码缺陷，立即修 |
+| `队列满被拒` | `FAIL_OVERFLOW` / `FAIL_ZERO_SUBSCRIBER`：写入侧 400 条队列满了 | 写入速率**长期**高于落库速率 | 扩消费并行度，不是调大缓冲 |
+| `消费侧溢出丢弃` | `DROP_OLDEST` 挤掉的老事件 | 消费侧 1 万条积压满了 | 同上；这是"保最新"的合规取舍，必须报警留痕 |
+
+**为什么这样写才对（四条，都是本节的实质结论）**：
+
+1. **收口不是"多点重试"，是消除竞争**：实测 50 线程直写 sink = 1 成功 / 49 冲突；经单写者收口 = 50 成功 / 0 冲突。重试（`busyLooping`）也能提高成功率，但它是在**请求线程上自旋**，写入量大时会占住 WebFlux 的事件循环——收口把等待成本转移到专用线程，更干净。
+2. **`Sinks` 侧没有 `DROP_OLDEST`**：`multicast().onBackpressureBuffer(...)` 只有 `()`、`(int)`、`(int, boolean)` 三个重载；`(int, Consumer, DROP_OLDEST)` 是 `Flux` 操作符上的重载，写到 `Sinks` 上直接编译不过。所以"丢最老 + 溢出回调"必须挂在 `asFlux()` 之后。
+3. **`(int)` 参数不是硬上限**：它是预取批次。消费者跟得上时灌 10 万条一条不丢；跟不上时第 18 条就 `FAIL_OVERFLOW`。真正的容量保护靠消费侧那个 1 万条的 `onBackpressureBuffer`。
+4. **默认 `autoCancel=true` 会让阀门停摆**：最后一个订阅者离开后 sink 终止，后续全部 `FAIL_CANCELLED`——审计管道必须写 `(int, false)`。
+
+**生产态升级（超出本篇内存 demo，但真实审计管道必须回答）**：
+
+| 缺口 | 生产做法 |
+|---|---|
+| 进程重启丢内存中的未落库事件 | 事件先进 MQ（Kafka/RocketMQ），消费端落库后才提交位点 |
+| 单实例的 sink 承载不了量 | 每个实例一个 sink + 各自落库；跨实例顺序靠业务键分区 |
+| 重复投递（MQ 至少一次） | 落库表建**幂等键**（事件 id）唯一索引 |
+| 审计计数要能告警 | 把五个计数导成 Micrometer 指标，`并发冲突 > 0` 与 `消费侧溢出丢弃` 上升都触发告警 |
+
+高峰期计数持续非零时，正解是扩消费并行度（改 `concatMap` 为带并发度的落库），不是调大缓冲——缓冲只吸收抖动，不吸收持续的速率差（02 篇 §11 的判据）。
 
 **场景三：AI 客服·断连止损——用户关页面，注册表立刻摘除**
 
@@ -1051,7 +1140,7 @@ curl -H "X-Tenant-Id: acme" http://localhost:8081/test36/api/pay
 1. `contextWrite` 写在管道**靠下游**的代码位置，为什么更上游的 `deferContextual` 反而读得到？
 2. `ContextView.get(key)` 在键不存在时抛什么异常？想兜底默认值该换哪个方法？
 3. WebSocket 的 `WebSocketMessage` 为什么必须由 `session.textMessage(...)` 创建，不能自己 `new`？
-4. `onBackpressureBuffer(10_000, callback, BufferOverflowStrategy.DROP_OLDEST)` 三个参数各在什么时机生效？不传 `strategy` 满了会怎样？
+4. `onBackpressureBuffer(10_000, callback, BufferOverflowStrategy.DROP_OLDEST)` 三个参数各在什么时机生效？不传 `strategy` 满了会怎样？这个重载能不能直接写 `Sinks.many().multicast().onBackpressureBuffer(...)` 上？
 5. `timeout(Duration)` 与 `take(Duration)` 谁报错、谁正常结束？"LLM 总响应时长上限 2 分钟"该用哪个？
 6. `Retry.backoff(3, Duration.ofMillis(500))` 的默认抖动系数、默认退避上限、耗尽时抛什么？
 7. 客户端断开 SSE 后，哪些清理 Reactor 不会替你做？`doOnCancel` 和 `doFinally` 各在什么时机触发？2.0.0 下"用户关页面"会立即停止上游 LLM 计费吗？

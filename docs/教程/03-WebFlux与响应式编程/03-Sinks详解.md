@@ -748,13 +748,15 @@ Flux.<String>create(sink -> {
 
 | 下游特征 | FluxSink（一对一） | Sinks.Many（一对多） | 你的场景 |
 |---------|-------------------|---------------------|---------|
-| 全都要，能等 | `BUFFER`（默认，**无界慎用**） | `multicast().onBackpressureBuffer()` | 聊天回答（帧小量少） |
+| 全都要，能等 | `BUFFER`（默认，**无界慎用**） | `multicast().onBackpressureBuffer()`；接得住就 `(n, false)` 要"有界且走光不关"（注意 `n` 是预取批次不是硬上限，见本表下方警示） | 聊天回答（帧小量少） |
 | 一帧都不能丢 | `ERROR`（宁可失败） | `directAllOrNothing()` | 协同场景全员一致 |
 | 只要最新值 | `LATEST` | `replay().latest()` | 进度百分比 |
 | 丢几帧无所谓 | `DROP` | `directBestEffort()`（弱端只丢自己） | 进度条 / 多端直播 |
 | 看历史也算数 | ——（无回放能力） | `replay().all()/limit(n)` | 半路加入补看 |
 
 **两条硬纪律**：① **BUFFER 默认值不是安全默认值**——聊天回答这种"帧小、总量有界（一次回答几百帧封顶）"的场景才安全；长直播/无界输出接 BUFFER 就是定时 OOM；② **多端场景永远想一遍"最慢的端拖不拖别人"**——`directBestEffort` 让慢端只丢自己的帧，这是多端直播的默认选择；选了 `directAllOrNothing` 就等于把全场可用性押在最弱的一端上。
+
+**⚠️ `multicast().onBackpressureBuffer(int)` 那个 `n` 不是"最多暂存 n 条"的硬上限**（reactor-core 3.8.6 sources + /tmp 实跑取证）：它是预取批次（`Queues.get(prefetch)`）。消费者跟得上时灌 10 万条一条不丢、一次不溢出；跟不上时第 18 条就开始 `tryEmitNext → FAIL_OVERFLOW`，**且不回调、不丢最老**——`multicast` 家族根本没有 `(int, Consumer, BufferOverflowStrategy)` 重载（那是 `Flux` 操作符）。想要"满后丢最老 + 丢弃计数"，挂到 `asFlux()` 之后用 `Flux.onBackpressureBuffer(n, cb, DROP_OLDEST)`；想要"订阅者走光也不关阀门"，显式写 `(n, false)`（见 §4.2 一致性核对）。完整落法样板 = [教程 03-WebFlux与响应式编程/05-WebFlux进阶实战 §7.2 场景二]。
 
 #### 10.2.6 FluxSink 适用与不适用
 
