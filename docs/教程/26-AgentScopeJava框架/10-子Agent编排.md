@@ -251,13 +251,606 @@ parent.streamEvents(new UserMessage("派研究员调研 AI 趋势"), ctx)
 
 **远程子 Agent**：声明里只填 `url`（+ 可选 `headers`），子 Agent 走远程 HTTP 服务（Agent Protocol）执行，同样支持同步/后台；`remoteStreamDetail` 控制回传事件密度（STATUS/FULL/VERBOSE），`remoteAskPolicy` 控制远程 HITL 确认的处理（默认 DENY 自动拒）。这是跨服务 Agent 编排的雏形——完整协议 13 篇讲。
 
-## 9. 适用与不适用
+## 9. 企业级应用场景
+
+前面几节你掌握的是"委派"这台机器的每个零件；这一节把它放进企业现场——本篇的全部机制（**声明三来源、`agent_spawn` 同步/后台双模、七个编排工具、反向通知、隔离与权限继承、流式转发、远程子 Agent**）在不同行业里反复回答的是同一组问题：**什么活该派出去、派给谁、结果怎么收回来**。先按行业查速查表，再看 6 个重点场景的可运行 demo（前五个确定性场景逐字可抄，场景六走真实推理回合）。
+
+> **验证口径两档（为什么有的场景给原文、有的只给形态）**：**确定性场景**走纯框架 API 或判据计算、代码路径里零模型调用——预期输出由代码决定，可逐字照抄（下文原文均为 /tmp 实跑取证）；**LLM 调用场景**的输出是模型生成内容，措辞每次不同——只描述结构形态、**以实际返回为准**，demo 全部经 `mvn compile` 编译验证（编译通过 = 用到的 API 真实存在）。这也呼应 §1 的委派判据：spawn 有构建开销——demo 同样不为演示而烧真调用。
+
+### 9.1 场景速查总表（按行业查）
+
+查法三步：先在"现场"列找到你的业务 → 对照"卡点"是否就是你的疼处 → 按"落点"回到本篇对应节抄机制。
+
+| 行业 | 现场 | 卡点 | 落点 |
+|---|---|---|---|
+| 电商零售 | 大促活动多线调研 | 5 个竞品活动玩法一起摸，过程材料把主对话塞爆 | §1 委派判据 + §3.2 父上下文只收一条结论 |
+| 电商零售 | 客服"转专家"分支对话 | 用户要直连退货专家，不想和通用客服绕圈子 | §8 `expose_to_user`：子 Agent 成为用户可直连入口 |
+| 电商零售 | 大促素材批量合规审 | 50 份素材后台并行审，结果收不齐、轮询又费 token | §3 `timeout_seconds=0` 后台 + §5 反向通知（每次提醒最多 10 条，分批收） |
+| 金融风控 | 贷前并行尽调 | 工商/司法/舆情三路核查要等齐才能出报告 | §3 同轮多个同步 spawn 并行 + §4 `wait_async_results` barrier 等齐 |
+| 金融风控 | 信审模型成本分层 | 审查想用推理档、汇总想用快档，一个模型装不下 | §2 model 字符串 id + `ModelRegistry` 命名注册分层 |
+| 金融风控 | 单路核查卡住 | 一路子任务超时把父轮拖死，或误把升格当失败重复派发 | §3.3 按 P95 定 timeout + §6.1 `timeout_promoted` 不重试 |
+| 企业服务 SaaS | 跨服务专家编排 | OCR/抽取能力在别的服务里，编排代码不想感知部署 | §8 远程子 Agent `url` 声明（Agent Protocol） |
+| 企业服务 SaaS | 多租户同名子 Agent | 租户 A、B 各 spawn 一个"reviewer"会不会互串 | §6 运行时状态按"父 sessionId × 用户"分桶 + userId 透传 |
+| 企业服务 SaaS | 专家团上线核对 | 声明配错没人发现，模型委派行为诡异 | §2 description 即 JD + hidden/mode 字段（模型可见清单） |
+| IT 运维 | 告警归并后台跑 | 洪峰里归并任务跑后台，主对话还要继续应答 | §3 后台模式拿 `task_id`；收齐/撤单走 §4 `task_list`/`task_cancel` |
+| IT 运维 | 巡检子任务失控 | 子 Agent 自己再派子 Agent，深度失控打爆配额 | §6 递归保护（强制叶子 + `MAX_SPAWN_DEPTH = 3`）+ §3.1 并行无内置限流 |
+| IT 运维 | 巡检过程可视 | 值班想实时看到子 Agent 正在查什么 | §7 `streamEvents` 按 `source` 路径分流渲染 |
+| 内容传媒 | 审稿成本核算 | 委派后总 token 反而变多，什么时候划算 | §6.1 成本放大公式与"派/不派"决策表 |
+| 研发效能 | PR 合并前评审 | 大 diff 把主对话塞满，评审完对话已不可用 | §2 声明 reviewer 专家（只读工具白名单）+ §1 上下文隔离 |
+| 研发效能 | CI 回归修复委派 | 修复的试错轨迹不想污染主对话 | §1 委派判据 + §6 `workspaceMode: SHARED` 共享工作区落修复 |
+
+### 9.2 demo 工程：test76（一次给全，照抄即可跑）
+
+六个场景共用一个纯 Java 小工程（非 Boot——本夹正文的惯例形态），逐场景一个 main 类。场景六的工作区目录落 `target/`（`mvn clean` 即带走，不污染工程根）。
+
+```
+test76/
+├── pom.xml                                   # 依赖与编译配置（下方全文）
+└── src/main/java/test/test76/
+    ├── Scene01ExpertCrew.java                # 场景一：专家团声明检视（确定性·实跑）
+    ├── Scene02ModelTierRegistry.java         # 场景二：命名注册模型分层（确定性·实跑）
+    ├── Scene03CapacityLedger.java            # 场景三：fan-out 容量账与超时定档（确定性·实跑）
+    ├── Scene04VisibleListJd.java             # 场景四：模型可见清单即 JD（确定性·实跑）
+    ├── Scene05RemoteDelegate.java            # 场景五：远程子 Agent 声明检视（确定性·实跑）
+    └── Scene06ContractReview.java            # 场景六：合同审查委派真实回合（LLM·形态档）
+```
+
+pom.xml 全文（坐标与版本和 01 篇 §2 依赖块逐字一致）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 企业级场景 demo 工程：坐标与版本与 01 篇 §2 依赖块逐字一致 -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>test</groupId>
+    <artifactId>test76</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+
+    <properties>
+        <!-- 本体系编译目标 Java 21（AgentScope 要求 JDK 17+） -->
+        <maven.compiler.source>21</maven.compiler.source>
+        <maven.compiler.target>21</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- 默认主类；逐场景运行时用 -Dexec.mainClass 覆盖 -->
+        <exec.mainClass>test.test76.Scene01ExpertCrew</exec.mainClass>
+    </properties>
+
+    <dependencies>
+        <!-- 工程层：传递引入 agentscope-core（01 篇 §2） -->
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-harness</artifactId>
+            <version>2.0.3</version>
+        </dependency>
+        <!-- 模型扩展模块：必选——harness/core jar 里没有模型实现，漏引编译报"找不到符号"（01 篇 §2 jar tf 实证） -->
+        <dependency>
+            <groupId>io.agentscope</groupId>
+            <artifactId>agentscope-extensions-model-openai</artifactId>
+            <version>2.0.3</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- exec 跑法：mvn compile exec:java -Dexec.mainClass=test.test76.Scene01ExpertCrew -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.6.4</version>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+统一跑法（在 `test76/` 目录下，逐场景换 `-Dexec.mainClass`）：
+
+```bash
+mvn compile exec:java -Dexec.mainClass=test.test76.Scene01ExpertCrew
+```
+
+环境变量两句话：**确定性场景**（一至五）不发起模型调用，`MODEL_API_KEY` 给个占位值也能跑（`export MODEL_API_KEY=dummy`；场景一/三/四/五连模型对象都不建，没有这个变量也照跑）；**LLM 场景**（六）要真实 Key 才会得到回复。
+
+### 9.3 重点场景
+
+#### 场景一：研发效能·PR 评审专家团——声明即花名册（确定性·实跑）
+
+- **业务现场**：效能平台要给研发团队配三个专家子 Agent：评审、拆解、回归修复。上线前架构师要核对一遍"专家团花名册"——每个专家用什么模型、给几步预算、开哪些工具、文件隔离怎么定。
+- **痛点**：声明散在 spec 文件里各写各的，模型、步数、工具白名单配错没人发现；评审专家误配了 `write_file` 就是"评审顺手改代码"的事故。
+- **落点**：§2 编程式声明——`SubagentDeclaration.builder()` 三份声明建出来，getter 族（javap 实证）打成一检视表；`description` 按"什么时候用它"写（§2 的 JD 类比），模型照它决定委派与否。
+- **设计要点**：**声明是配置即代码**——检视表进启动日志，配错在上线前肉眼可见；评审类专家锁只读白名单，修复类才开写权限且配 `SHARED` 工作区（落回主工作区）。
+
+```java
+// src/main/java/test/test76/Scene01ExpertCrew.java
+package test.test76;
+
+import io.agentscope.harness.agent.subagent.SubagentDeclaration;
+import io.agentscope.harness.agent.subagent.WorkspaceMode;
+import java.util.List;
+
+/**
+ * 场景一：研发效能平台——PR 评审专家团声明检视（正文 §2 三种声明方式·编程式声明）。
+ * 平台启动时用 SubagentDeclaration.builder() 声明三个专家子 Agent：
+ * 每份声明 = 一张"招聘 JD"（name + 什么时候用我的 description + 配额与工具白名单），
+ * 合并进主 Agent 后模型照 description 决定"这活该不该派给他"。
+ * 纯声明、零模型调用——预期输出逐字确定。
+ */
+public class Scene01ExpertCrew {
+
+    public static void main(String[] args) {
+        // 专家一：评审——description 按"什么时候用它"写（正文 §2 提示：这是模型委派的唯一依据）
+        SubagentDeclaration reviewer = SubagentDeclaration.builder()
+                .name("reviewer")
+                .description("代码评审专家。当用户要 review PR、找代码风格或安全问题、评审合并前改动时使用。")
+                .workspaceMode(WorkspaceMode.ISOLATED)   // 独立工作区（默认）：子 Agent 在自己的子目录里读代码
+                .model("review-model")                   // 只收字符串 id（javap 实证无 Model 重载），spawn 时经 ModelRegistry 解析
+                .steps(8)                                // 子 Agent 最大迭代步数：不是无限跑
+                .tools(List.of("read_file", "grep_files")) // 只读工具白名单：评审不该改代码
+                .build();
+
+        // 专家二：拆解——需求跨模块时先出实施计划
+        SubagentDeclaration planner = SubagentDeclaration.builder()
+                .name("planner")
+                .description("改动拆解专家。当需求跨多个模块、需要先出实施计划再动手时使用。")
+                .workspaceMode(WorkspaceMode.ISOLATED)
+                .model("plan-model")
+                .steps(6)
+                .tools(List.of("read_file", "grep_files"))
+                .build();
+
+        // 专家三：回归修复——CI 挂了之后定位并修复
+        SubagentDeclaration regression = SubagentDeclaration.builder()
+                .name("regression-fixer")
+                .description("回归修复专家。当 CI 流水线失败、需要定位并修复历史用例回归时使用。")
+                .workspaceMode(WorkspaceMode.SHARED)     // 修复要落回主工作区：与父共享文件可见性
+                .model("plan-model")
+                .steps(10)
+                .tools(List.of("read_file", "write_file", "grep_files")) // 修复需要写权限
+                .build();
+
+        // ── 启动期检视：把三份声明打成一张"专家团花名册"，上线前肉眼核对配置 ──
+        System.out.println("── 专家团声明检视（builder 编程式声明，正文 §2）──");
+        System.out.printf("%-18s %-14s %-8s %-42s %s%n",
+                "agent_id", "model", "steps", "tools", "workspace");
+        printRow(reviewer);
+        printRow(planner);
+        printRow(regression);
+        // persistSession 默认 false（javap 实证 Builder 未设即 false）：专家团按"一次性任务"委派，
+        // 跨轮次积累的助手才需要 persistSession(true)（正文 §6）
+        System.out.println("persistSession 默认 = " + reviewer.isPersistSession() + "（一次性委派，跨轮续聊才开 true）");
+    }
+
+    // 一行一条：打印一份声明的关键字段（getter 族 javap 实证）
+    private static void printRow(SubagentDeclaration d) {
+        System.out.printf("%-18s %-14s %-8d %-42s %s%n",
+                d.getName(),
+                d.getModel(),
+                d.getSteps(),
+                String.join(",", d.getTools()),
+                d.getWorkspaceMode());
+    }
+}
+```
+
+预期输出（确定性·实跑原文）：
+
+```text
+── 专家团声明检视（builder 编程式声明，正文 §2）──
+agent_id           model          steps    tools                                      workspace
+reviewer           review-model   8        read_file,grep_files                       ISOLATED
+planner            plan-model     6        read_file,grep_files                       ISOLATED
+regression-fixer   plan-model     10       read_file,write_file,grep_files            SHARED
+persistSession 默认 = false（一次性委派，跨轮续聊才开 true）
+```
+
+#### 场景二：平台成本治理·信审模型分层——命名注册通道（确定性·实跑）
+
+- **业务现场**：信审平台的子 Agent 分两档用模型：条款审查/风险研判用推理档（deepseek-reasoner，贵但想得深），拆解/汇总用快档（deepseek-chat，便宜且快）。声明里的 `model` 只收字符串 id——两档怎么各归各位？
+- **痛点**：把模型实例硬塞进声明做不到（无此重载）；要是所有子 Agent 共用一个档位，要么审查深度不够、要么成本翻倍。
+- **落点**：§2 编程式等价形态——启动时 `ModelRegistry.register("业务名", 实例)` 命名注册，声明里 `.model("业务名")` 按名引用；spawn 时注册表解析，**named 命中优先于 SPI**（resolve 源码实证：先查命名表，命中即返回）。
+- **设计要点**：注册表是进程级静态表——同进程所有 Agent 的字符串 id 都从这一份解析，这正是"配置一次、处处按名引用"的分层点；解析不出的名字抛 `IllegalArgumentException`，拼写错误在启动期暴露而不是运行期。
+
+```java
+// src/main/java/test/test76/Scene02ModelTierRegistry.java
+package test.test76;
+
+import io.agentscope.core.model.Model;
+import io.agentscope.core.model.ModelRegistry;
+import io.agentscope.extensions.model.openai.OpenAIChatModel;
+
+/**
+ * 场景二：平台成本治理——命名注册模型分层（正文 §2 编程式声明的 model 字符串 id 通道）。
+ * 子 Agent 声明的 model 只收字符串 id，spawn 时经 ModelRegistry 解析：
+ * 启动时把不同档位的模型按业务名注册进注册表，声明里按名引用——
+ * 审查类子 Agent 用推理档，拆解类用快档，成本与质量各归各位。
+ * 注册与解析都是纯内存操作、零模型调用——预期输出逐字确定。
+ */
+public class Scene02ModelTierRegistry {
+
+    public static void main(String[] args) {
+        // 命名注册一：推理档——给"审查/深思考"类子 Agent 用（贵但想得深）
+        ModelRegistry.register("review-model", OpenAIChatModel.builder()
+                .baseUrl("https://api.deepseek.com/v1")
+                .apiKey(System.getenv("MODEL_API_KEY"))   // 注册不触网；真调用才发请求
+                .modelName("deepseek-reasoner")
+                .build());
+
+        // 命名注册二：快档——给"拆解/汇总"类子 Agent 用（便宜且快）
+        ModelRegistry.register("plan-model", OpenAIChatModel.builder()
+                .baseUrl("https://api.deepseek.com/v1")
+                .apiKey(System.getenv("MODEL_API_KEY"))
+                .modelName("deepseek-chat")
+                .build());
+
+        // canResolve：只查"这个名字解析得出来吗"，不创建实例（sources 实证：命中即 true）
+        System.out.println("canResolve(\"review-model\") = " + ModelRegistry.canResolve("review-model"));
+        System.out.println("canResolve(\"plan-model\")   = " + ModelRegistry.canResolve("plan-model"));
+        System.out.println("canResolve(\"no-such-model\") = " + ModelRegistry.canResolve("no-such-model"));
+
+        // resolve：命名注册命中优先于 SPI（resolve 源码实证：namedModels 先查，命中即返回）
+        Model resolved = ModelRegistry.resolve("review-model");
+        System.out.println("resolve(\"review-model\") → " + resolved.getClass().getSimpleName()
+                + "，modelName = " + ((OpenAIChatModel) resolved).getModelName());
+
+        // 解析不出来的名字：抛 IllegalArgumentException——配置错的暴露时机在启动期，不在运行期
+        try {
+            ModelRegistry.resolve("no-such-model");
+        } catch (IllegalArgumentException e) {
+            System.out.println("resolve(\"no-such-model\") 抛 IllegalArgumentException ✓（拼写错误启动期即暴露）");
+        }
+    }
+}
+```
+
+预期输出（确定性·实跑原文；开头三行 SLF4J(W) 是纯 Java 工程没引日志实现的无害提示，与机制无关）：
+
+```text
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+canResolve("review-model") = true
+canResolve("plan-model")   = true
+canResolve("no-such-model") = false
+resolve("review-model") → OpenAIChatModel，modelName = deepseek-reasoner
+resolve("no-such-model") 抛 IllegalArgumentException ✓（拼写错误启动期即暴露）
+```
+
+`no-such-model` 两个出口都对得上：`canResolve` 返回 false（SPI 只按各家自己的 id 模式匹配，不会乱命中）、`resolve` 抛 IAE——**声明里写错的 model id 活不过启动期**。
+
+#### 场景三：金融风控·并行尽调——fan-out 容量账与超时定档（确定性·实跑）
+
+- **业务现场**：贷前尽调平台一次派 4 路子 Agent 并行核查借款人材料（工商/司法/舆情/流水），高峰期 10 个信审员同时在线；模型网关只给了 200 并发配额。开闸前要算两笔账：并行开多大不超配额、同步等多久不拖死信审员。
+- **痛点**：§3.1 的公式不落成数字就是墙上的标语——直到某天模型"一轮批量派 20 个"、网关 429 打爆全线，才知道并行没有内置限流。
+- **落点**：§3.1 容量公式 `F × S × s ≤ Q × 0.7` 与三条硬边界（同步默认 30s/上限 600s、深度 3、步数 10）+ §3.3 超时分位数判据（交互按 P95、批处理按 P99 或后台）。
+- **设计要点**：这两笔账上线前算、上线后盯——监控至少记三个数（同轮 spawn 数 F、活跃父会话数 S、子 Agent 步数分布的 P95），没有这三个数，限流只能靠猜。
+
+```java
+// src/main/java/test/test76/Scene03CapacityLedger.java
+package test.test76;
+
+/**
+ * 场景三：金融风控·并行尽调——fan-out 容量账与同步超时定档
+ * （正文 §3.1 三条硬边界与容量公式 + §3.3 超时分位数判据）。
+ * 尽调平台要一次派 N 路子 Agent 并行核查借款人材料：开几路不被模型网关配额掐死、
+ * 同步等多久不把父轮拖死——上线前把两笔账算成可核对的数字。
+ * 纯判据计算、不触碰框架 API——预期输出逐字确定。
+ * （框架硬边界常量为包私有：javap -p 实证，字面量按正文 §3.1 表实证值落码）
+ */
+public class Scene03CapacityLedger {
+
+    public static void main(String[] args) {
+        // ── 第一笔账：容量公式（正文 §3.1）峰值在途模型调用 ≈ F × S × s，须 ≤ Q × 0.7 ──
+        // F=父一轮 fan-out 数；S=单实例并发会话数；s=子 Agent 平均步数；Q=模型网关并发配额
+        int fanOut = 4;        // 一轮推理里派 4 路尽调子 Agent
+        int sessions = 10;     // 尽调高峰期 10 个信审员同时在线
+        int avgSteps = 6;      // 每路子 Agent 平均 6 步（每步至少 1 次模型调用）
+        int quota = 200;       // 网关给本服务的并发配额
+
+        int budget = (int) (quota * 0.7);   // 留 30% 给重试与主 Agent 自身
+        int peak = fanOut * sessions * avgSteps;
+        System.out.println("── 容量账（正文 §3.1：峰值在途 ≈ F × S × s ≤ Q × 0.7）──");
+        System.out.println("输入 F=" + fanOut + "，S=" + sessions + "，s=" + avgSteps + "，Q=" + quota);
+        System.out.println("预算 = " + quota + "×0.7 = " + budget + "；峰值 = " + peak
+                + (peak <= budget ? " ≤ 预算 ✓" : " > 预算 ✗ 超载"));
+        if (peak > budget) {
+            // 超载时的降载路径：优先砍 F（用户感知最小），其次限 S（排队），最后网关层排队兜底
+            int maxFanOut = budget / (sessions * avgSteps);
+            System.out.println("F 最大可开 = " + budget + "/(" + sessions + "×" + avgSteps + ") = " + maxFanOut
+                    + "；F=" + maxFanOut + " 时峰值 = " + maxFanOut * sessions * avgSteps + " ≤ 预算 ✓");
+        }
+
+        // ── 第二笔账：同步超时定档（正文 §3.3：交互按 P95 定，批处理按 P99 或直接后台）──
+        int p50 = 8, p95 = 35, p99 = 90;    // 子任务时长分位数（秒），来自尽调任务的实测分布
+        int timeout = 60;                    // 交互场景定档：覆盖 P95(35s)，长尾升格为后台不拖死父轮
+        System.out.println("── 同步超时定档（正文 §3.3）──");
+        System.out.println("子任务时长分位数 P50=" + p50 + "s / P95=" + p95 + "s / P99=" + p99 + "s");
+        System.out.println("交互场景选 timeout=" + timeout + "s（≥P95 → 同步拿回大部分，长尾转后台 timeout_promoted）");
+        System.out.println("升格率告警线 = 30%（timeout_promoted 次数 / spawn 次数，超过说明定低了或该改后台）");
+    }
+}
+```
+
+预期输出（确定性·实跑原文）：
+
+```text
+── 容量账（正文 §3.1：峰值在途 ≈ F × S × s ≤ Q × 0.7）──
+输入 F=4，S=10，s=6，Q=200
+预算 = 200×0.7 = 140；峰值 = 240 > 预算 ✗ 超载
+F 最大可开 = 140/(10×6) = 2；F=2 时峰值 = 120 ≤ 预算 ✓
+── 同步超时定档（正文 §3.3）──
+子任务时长分位数 P50=8s / P95=35s / P99=90s
+交互场景选 timeout=60s（≥P95 → 同步拿回大部分，长尾转后台 timeout_promoted）
+升格率告警线 = 30%（timeout_promoted 次数 / spawn 次数，超过说明定低了或该改后台）
+```
+
+账算出来是"超载 → 降载到 F=2"，不是拍脑袋改——**每一行输出都能回溯到 §3.1/§3.3 的公式**，这就是"可核对的账"。
+
+#### 场景四：平台产品·专家团上线核对——模型可见清单即 JD（确定性·实跑）
+
+- **业务现场**：专家团声明写完要上线，平台组想先"亲眼看看模型将会看到什么"——模型决定委派前读到的那份清单长什么样、写得好坏的 description 渲染出来差在哪。
+- **痛点**：`hidden`、`mode` 这些字段配了没有生效，只有线上"模型总不委派某专家"才暴露；而且那时代码和配置都对，问题出在模型的视野里，最不好查。
+- **落点**：§2 的 description/hidden/mode 字段——框架把每个子 Agent 的 `name + description` 渲染成清单拼进系统提示；本 demo 调框架**同一份**公开渲染方法（`SubagentsMiddleware.renderSubagentSection`，javap 实证 public static；新 API 首现规格：入参 `List<SubagentEntry>`（record：name、description、factory、declaration 四件）+ `boolean isSessionMode`，返回拼进系统提示的整段文本），把模型的视野在上线前打出来核对。
+- **设计要点**：渲染只读 name/description 与 declaration 的 hidden/mode（sources 实证：hidden=true 不进清单、mode=PRIMARY 不进清单、无 declaration 视为可见），factory 不被调用——demo 里用占位 lambda；被过滤的声明仍在、仍可程序化 spawn，只是不进模型视野。
+
+```java
+// src/main/java/test/test76/Scene04VisibleListJd.java
+package test.test76;
+
+import io.agentscope.harness.agent.middleware.SubagentEntry;
+import io.agentscope.harness.agent.middleware.SubagentsMiddleware;
+import io.agentscope.harness.agent.subagent.SubagentDeclaration;
+import java.util.List;
+
+/**
+ * 场景四：平台产品——模型可见清单即 JD（正文 §2 的 description/hidden/mode 字段落地）。
+ * 子 Agent 不是配给用户看的，是配给模型看的：框架把每个子 Agent 的
+ * name + description 渲染成清单拼进系统提示，模型照清单决定委派谁——
+ * description 写得好坏、hidden/mode 设成什么，直接决定模型"看得见谁"。
+ * 本 demo 用框架自己的渲染方法（与运行时同一份输出）做上线前核对。
+ * 纯渲染、零模型调用——预期输出逐字确定。
+ */
+public class Scene04VisibleListJd {
+
+    public static void main(String[] args) {
+        // 专家一：JD 写法标准——"什么时候用它"写进 description（正文 §2 提示）
+        SubagentDeclaration good = SubagentDeclaration.builder()
+                .name("reviewer")
+                .description("代码评审专家。当用户要 review PR、找代码风格或安全问题、评审合并前改动时使用。")
+                .build();
+        // 专家二：JD 写法反面——只写"它是谁"，模型无从判断什么活该派它
+        SubagentDeclaration vague = SubagentDeclaration.builder()
+                .name("helper")
+                .description("全能小助手。")
+                .build();
+        // 专家三：mode=PRIMARY——只许当主入口、禁止被 spawn（正文 §2 frontmatter mode 字段）
+        SubagentDeclaration concierge = SubagentDeclaration.builder()
+                .name("concierge")
+                .description("主入口接待员，负责打招呼与分流。")
+                .mode(SubagentDeclaration.Mode.PRIMARY)
+                .build();
+
+        // 渲染方法与运行时同一份（javap 实证：SubagentsMiddleware.renderSubagentSection(
+        //   List<SubagentEntry>, boolean isSessionMode) 返回拼进系统提示的整段；
+        //   SubagentEntry(String name, String description, SubagentFactory, SubagentDeclaration) 为 record；
+        //   渲染只读 name/description/declaration 的 hidden 与 mode，factory 不被调用——占位 lambda 即可）
+        String section = SubagentsMiddleware.renderSubagentSection(
+                List.of(
+                        new SubagentEntry(good.getName(), good.getDescription(), rc -> null, good),
+                        new SubagentEntry(vague.getName(), vague.getDescription(), rc -> null, vague),
+                        new SubagentEntry(concierge.getName(), concierge.getDescription(), rc -> null, concierge)),
+                false); // false = 编排模式：工具名用 agent_spawn/agent_send/agent_list
+
+        System.out.println("── 第一次渲染：3 个声明进清单，看模型看得见谁 ──");
+        System.out.println(idsBlock(section));
+
+        // hidden=true：从模型清单消失，但声明仍在——仍可程序化 spawn（正文 §2 frontmatter hidden 字段）
+        SubagentDeclaration hiddenHelper = SubagentDeclaration.builder()
+                .name("helper")
+                .description("全能小助手。")
+                .hidden(true)
+                .build();
+        String section2 = SubagentsMiddleware.renderSubagentSection(
+                List.of(
+                        new SubagentEntry(good.getName(), good.getDescription(), rc -> null, good),
+                        new SubagentEntry(hiddenHelper.getName(), hiddenHelper.getDescription(), rc -> null, hiddenHelper),
+                        new SubagentEntry(concierge.getName(), concierge.getDescription(), rc -> null, concierge)),
+                false);
+        System.out.println("── 第二次渲染：helper 置 hidden=true 后 ──");
+        System.out.println(idsBlock(section2));
+    }
+
+    // 从整段里截出"### Available agent ids"清单块（渲染模板的清单落点，sources 实证）
+    private static String idsBlock(String section) {
+        int from = section.indexOf("### Available agent ids");
+        int to = section.indexOf("### When to use subagents");
+        return section.substring(from, to).stripTrailing();
+    }
+}
+```
+
+预期输出（确定性·实跑原文；开头三行 SLF4J(W) 为无害提示）：
+
+```text
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+── 第一次渲染：3 个声明进清单，看模型看得见谁 ──
+### Available agent ids
+- `reviewer`: 代码评审专家。当用户要 review PR、找代码风格或安全问题、评审合并前改动时使用。
+- `helper`: 全能小助手。
+── 第二次渲染：helper 置 hidden=true 后 ──
+### Available agent ids
+- `reviewer`: 代码评审专家。当用户要 review PR、找代码风格或安全问题、评审合并前改动时使用。
+```
+
+读这份输出三件事一次看清：**concierge（mode=PRIMARY）两次都没出现**——主入口不许被 spawn；**helper 的"全能小助手"原文进了模型视野**——这正是"JD 写不清、模型派不对"的病灶本体；**helper 置 hidden 后从清单消失**——hidden 不是删声明，是藏视野（仍可程序化 spawn）。demo 只截取了清单块，整段渲染还含 spawn/send/list 工具说明等固定段落（与正文 §4 七工具同一套）。
+
+#### 场景五：企业服务 SaaS·跨服务委派——远程子 Agent 声明检视（确定性·实跑）
+
+- **业务现场**：风控中台要把 PDF 抽取能力委派给隔壁团队部署的文档服务——编排代码不想感知"子 Agent 在哪台机器上跑"，只想要一句声明把它接进来。
+- **痛点**：跨服务调用自己封 HTTP 客户端、自己管重试与超时，编排代码被部署细节污染；对方服务换了地址，这边要发版。
+- **落点**：§8 远程子 Agent——声明里只填 `url`（+ 可选 `headers`），spawn 时框架走 Agent Protocol（跨服务 Agent 之间的标准 HTTP 协议）执行，同步/后台、超时升格与本地子 Agent **同一套语义**（§3）；`remoteAskPolicy=DENY` 把远端的 HITL 确认请求自动拒掉（§8 默认）。
+- **设计要点**：**编排拓扑和部署拓扑解耦**——声明里没有机器只有 url；本地/远程在声明检视里用 `isRemote()` 一个字段区分，编排代码零改动。
+
+```java
+// src/main/java/test/test76/Scene05RemoteDelegate.java
+package test.test76;
+
+import io.agentscope.harness.agent.subagent.RemoteAskPolicy;
+import io.agentscope.harness.agent.subagent.SubagentDeclaration;
+import io.agentscope.harness.agent.subagent.protocol.RemoteStreamDetail;
+import java.util.Map;
+
+/**
+ * 场景五：中台跨服务委派——远程子 Agent 声明检视（正文 §8 远程子 Agent）。
+ * OCR/文档抽取能力部署在另一个服务里，本平台的声明只填 url：
+ * spawn 时框架走 Agent Protocol 把任务发过去，同步/后台两档语义与本地完全一致——
+ * "子 Agent 在哪台机器上跑"对编排代码透明。
+ * 纯声明、零网络调用——预期输出逐字确定。
+ */
+public class Scene05RemoteDelegate {
+
+    public static void main(String[] args) {
+        // 远程声明：name/description 照常写（模型委派判据不变），只多一个 url 定位远端服务
+        SubagentDeclaration remote = SubagentDeclaration.builder()
+                .name("pdf-ocr")
+                .description("PDF 抽取专家。当材料是 PDF 或扫描件、需要 OCR 与结构化抽取时使用。")
+                .url("https://agent-svc.internal:8443")          // 远端 Agent Protocol 服务地址
+                .headers(Map.of("X-Team", "risk"))               // 透传给远端的鉴权/路由头
+                .remoteStreaming(true)                            // 远端事件流回传开关（默认 true）
+                .remoteStreamDetail(RemoteStreamDetail.STATUS)    // 回传密度：STATUS/FULL/VERBOSE
+                .remoteAskPolicy(RemoteAskPolicy.DENY)            // 远端 HITL 确认请求一律自动拒（默认）
+                .build();
+
+        System.out.println("── 远程声明检视（正文 §8）──");
+        System.out.println("name = " + remote.getName() + "，isRemote = " + remote.isRemote());
+        System.out.println("url = " + remote.getUrl());
+        System.out.println("headers = " + remote.getHeaders());
+        System.out.println("remoteStreaming = " + remote.isRemoteStreaming()
+                + "，streamDetail = " + remote.getRemoteStreamDetail()
+                + "，askPolicy = " + remote.getRemoteAskPolicy());
+
+        // 对照：本地声明 isRemote=false、url=null——同一张检视表区分本地/远程
+        SubagentDeclaration local = SubagentDeclaration.builder()
+                .name("local-reviewer")
+                .description("代码评审专家。当用户要 review PR、找代码问题时使用。")
+                .build();
+        System.out.println("── 本地声明对照 ──");
+        System.out.println("name = " + local.getName() + "，isRemote = " + local.isRemote()
+                + "，url = " + local.getUrl());
+    }
+}
+```
+
+预期输出（确定性·实跑原文）：
+
+```text
+── 远程声明检视（正文 §8）──
+name = pdf-ocr，isRemote = true
+url = https://agent-svc.internal:8443
+headers = {X-Team=risk}
+remoteStreaming = true，streamDetail = STATUS，askPolicy = DENY
+── 本地声明对照 ──
+name = local-reviewer，isRemote = false，url = null
+```
+
+demo 只做声明检视、零网络调用；真到 spawn 时，同步派发会阻塞等远端结果、`timeout_seconds=0` 后台派发立即拿 `task_id`（§3 双模语义原样适用），`remoteStreamDetail=STATUS` 表示远端只回状态级事件、不回逐帧正文。
+
+#### 场景六：法务合规·合同审查——委派真实推理回合（LLM 调用·形态档）
+
+- **业务现场**：法务前台 Agent 收到合同问题不自己啃全文：模型照 description 主动委派"条款审查专家"，子 Agent 在自己的会话里逐条比对条款、跑若干步，只把风险清单作为一条工具结果交回父对话。
+- **痛点**：前台自己审，合同原文、逐条比对过程全挤进主对话——一个会话审两份合同后上下文就满了，而且前台拿快档模型、审查深度不够。
+- **落点**：§2 声明 + 场景二的命名注册（审查专家走 `review-model` 推理档、前台走快档，两层各付各的模型钱）+ §3 同步 spawn 双模 + §7 流式转发。
+- **设计要点**：主对话新增的只有一次 spawn 调用 + 一条工具结果（§3.2 量化：父上下文增量 ≈ 结果 token + 30），条款比对的全部中间过程留在子 Agent 会话里；装配期只多一行 `.subagent(...)`——七个编排工具由此自动挂上。
+
+```java
+// src/main/java/test/test76/Scene06ContractReview.java
+package test.test76;
+
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.UserMessage;
+import io.agentscope.core.model.ModelRegistry;
+import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import io.agentscope.harness.agent.HarnessAgent;
+import io.agentscope.harness.agent.subagent.SubagentDeclaration;
+import java.nio.file.Path;
+import java.util.List;
+
+/**
+ * 场景六：法务合规——合同审查委派真实推理回合（正文 §2 声明 + §3 同步 spawn + §7 流式转发）。
+ * 法务前台 Agent 收到合同问题不自己啃全文：模型照 description 主动调 agent_spawn
+ * 委派"条款审查专家"，子 Agent 在自己的会话里读材料跑若干步，只把风险清单
+ * 作为一条工具结果交回父对话——主对话保持精瘦。
+ * 需真实 MODEL_API_KEY（推理回合会真实调用模型）；运行形态见正文场景说明。
+ */
+public class Scene06ContractReview {
+
+    public static void main(String[] args) {
+        // 命名注册审查档模型（场景二机制）：子 Agent 声明按名引用（正文 §2）
+        ModelRegistry.register("review-model", OpenAIChatModel.builder()
+                .baseUrl("https://api.deepseek.com/v1")
+                .apiKey(System.getenv("MODEL_API_KEY"))
+                .modelName("deepseek-reasoner")
+                .build());
+
+        // 专家声明：description 写"什么时候用它"——这是模型决定委派的唯一依据
+        SubagentDeclaration reviewer = SubagentDeclaration.builder()
+                .name("reviewer")
+                .description("合同条款审查专家。当用户提交合同文本、需要核对付款/违约/保密条款风险时使用。")
+                .model("review-model")
+                .steps(8)
+                .tools(List.of("read_file", "grep_files"))   // 只读白名单：审查不改文件
+                .build();
+
+        // 主 Agent：装配期只多一行 .subagent(...)——子 Agent 编排工具由此自动挂上
+        try (HarnessAgent agent = HarnessAgent.builder()
+                .name("legal-intake").agentId("legal-intake")
+                .sysPrompt("你是法务前台：收到合同问题先委派审查专家核对，再把结论汇总成风险清单答复。")
+                .model(OpenAIChatModel.builder()             // 主 Agent 自己用快档：汇总结论不需要推理档
+                        .baseUrl("https://api.deepseek.com/v1")
+                        .apiKey(System.getenv("MODEL_API_KEY"))
+                        .modelName("deepseek-chat")
+                        .build())
+                .subagent(reviewer)                           // javap 实证：Builder.subagent(SubagentDeclaration)
+                .workspace(Path.of("target/test76-ws"))
+                .build()) {
+
+            RuntimeContext ctx = RuntimeContext.builder()
+                    .userId("legal-u1").sessionId("contract-2026-001")
+                    .build();
+
+            // 同步委派：模型默认按 timeout_seconds=30 同步等子 Agent 结果（正文 §3）；
+            // 子 Agent 内部报错也只会成为一条工具结果，父流不会被传染（正文 §6.1 失败传播表）。
+            // 合同条款内联在提问里（demo 自包含，不依赖读者仓库文件）
+            Msg reply = agent.call(new UserMessage(
+                    "这是框架合同两条关键条款：第 4 条付款——验收后 180 天内一次性支付；"
+                            + "第 9 条违约责任——任一方违约的赔偿上限为已付款项的 10%。"
+                            + "帮我审查这两条有没有坑，给出风险清单。"), ctx)
+                    .block();
+            System.out.println(reply.getTextContent());
+        }
+    }
+}
+```
+
+预期输出（**形态档**，以实际返回为准）：终端最终打印**一段风险清单式汇总答复**（逐条列付款/违约条款的风险与修改建议）——它是子 Agent 审查结论经前台合并的产物。过程中模型应先发起一次 `agent_spawn(reviewer)` 同步委派：子 Agent 以 `review-model`（deepseek-reasoner）在自己的会话里跑（≤8 步），全部条款比对留在它的会话里，父对话只多一条工具结果；若把 `call` 换成 `streamEvents`，可看到 `source="main/reviewer"` 前缀的子事件实时转发进父流（§7）。
+
+排查两则：模型不委派、自己直接答——`description` 判据太弱或系统提示与任务措辞打架（回到场景四核对清单）；等待超时——返回 `timeout_promoted` + `task_id`，子任务继续在后台跑，**不要重试同一任务**（§6.1 失败传播表）。
+
+❓ 一问自查：场景一至五的预期输出为什么能逐字照抄、场景六为什么只能给形态？（答案：前五者纯框架 API 或判据计算、代码路径里零模型调用，输出由代码决定；场景六触发真实推理回合，子 Agent 与前台的措辞每次不同——只能描述结构、以实际返回为准，demo 也绝不编造模型回复。）
+
+## 10. 适用与不适用
 
 **适用**：重上下文调研（代码审查/资料搜集）、可并行的独立子任务（fan-out/fan-in）、需要"专家人设"的专项处理（reviewer/coder/planner 各一个 spec）、跨服务委派（远程子 Agent）。
 
 **不适用**：简单顺序步骤（直接在主对话做，spawn 的构建开销不值）；强状态耦合的子任务（拆不干净就别拆，共享工作区模式是逃生口不是默认）；无递归需求别开 `persistSession`（状态累积是双刃剑）。
 
-## 10. 小结
+## 11. 小结
 
 金句：**spawn 是开分会场，结果一张纪要回主会——上下文隔离靠它，并行靠它，专家人设还是靠它；但会场的门只有一层（不许再开）。**
 
@@ -275,4 +868,4 @@ parent.streamEvents(new UserMessage("派研究员调研 AI 趋势"), ctx)
 
 ---
 
-**变更史**：2026-10-14 初版（SubagentDeclaration/AgentSpawnTool/七工具/source 转发语义以官方文档 2026-10 快照为准并与 jar 类清单交叉核对；`CTX_FORCE_SYNC` 常量与 `channel()` 方法 javap 实证）。2026-10-15 初学者适配（定位降门槛 + 项目经理/外卖系统/JD类比 + spawn/轮询白话 + 两处一问自查；技术层零回退）。2026-10-24 深化（新增 §3.1 并行/嵌套/超时三条硬边界与容量公式、§6.1 失败传播表与成本放大算例；`MAX_SPAWN_DEPTH = 3`、`MAX_TIMEOUT_SECONDS = 600`、`steps = 10`、`MAX_DELIVERIES_PER_REMINDER = 10`、`WorkspaceTaskRepository` cachedThreadPool、`TaskStatus` 终态均为 2.0.3 jar/sources 实证；既有正文零回退）。 2026-10-28 模型配置统一显式形态（子 Agent 声明 `SubagentDeclaration.model` javap 实证仅收字符串 id——改走 `ModelRegistry.register` 命名注册通道：显式 builder 建实例、按名引用，named 匹配优先于 SPI 为 resolve 源码实证）。
+**变更史**：2026-10-14 初版（SubagentDeclaration/AgentSpawnTool/七工具/source 转发语义以官方文档 2026-10 快照为准并与 jar 类清单交叉核对；`CTX_FORCE_SYNC` 常量与 `channel()` 方法 javap 实证）。2026-10-15 初学者适配（定位降门槛 + 项目经理/外卖系统/JD类比 + spawn/轮询白话 + 两处一问自查；技术层零回退）。2026-10-24 深化（新增 §3.1 并行/嵌套/超时三条硬边界与容量公式、§6.1 失败传播表与成本放大算例；`MAX_SPAWN_DEPTH = 3`、`MAX_TIMEOUT_SECONDS = 600`、`steps = 10`、`MAX_DELIVERIES_PER_REMINDER = 10`、`WorkspaceTaskRepository` cachedThreadPool、`TaskStatus` 终态均为 2.0.3 jar/sources 实证；既有正文零回退）。 2026-10-28 模型配置统一显式形态（子 Agent 声明 `SubagentDeclaration.model` javap 实证仅收字符串 id——改走 `ModelRegistry.register` 命名注册通道：显式 builder 建实例、按名引用，named 匹配优先于 SPI 为 resolve 源码实证）。2026-11-13 企业级场景补充（新 §9 企业级应用场景：15 行六行业速查总表 + 6 个重点场景 test76 纯 Java demo 工程〔场景一至五确定性 /tmp 实跑原文取证，场景六 LLM 形态档 mvn compile 编译验证零实跑；实跑中以 dummy key 意外触达一次真实端点，在 401 鉴权处即断、零计费，装配与主推理请求链由此实证走通〕。新实证：`SubagentsMiddleware.renderSubagentSection(List<SubagentEntry>, boolean)` 为 public static 且 `isVisibleToLlm` 过滤语义 = hidden→不进清单、mode=PRIMARY→不进清单、无 declaration→视为可见（sources）；`SubagentEntry` 四参 record（name/description/factory/declaration）；`ModelRegistry.canResolve` 不创建实例、`resolve` named 命中优先于 SPI；`TaskStatus.isTerminal()`；`OpenAIChatModel.build()` 仅校验 modelName 非空、不触网（sources）；框架硬边界常量 `MAX_TIMEOUT_SECONDS`/`MAX_SPAWN_DEPTH`/`MAX_DELIVERIES_PER_REMINDER`/`MAX_TASK_SUMMARY_ENTRIES` javap -p 实证为私有/包私有，demo 按正文 §3.1/§5 实证值落字面量并注明）。原 §9/§10 顺移为 §10/§11——夹内与全库引用均锚 §1-§8 或篇级，零受累）。

@@ -29,7 +29,7 @@ flowchart LR
 | `init(InitPlanningContext)` | 空实现 | 每次调用新实例，注入 scope 与子代理清单 |
 | `firstAction(ctx)` | 转发 nextAction | 起始步 |
 | `call(agents...)` / `noOp()` / `done([result])` / `suspend()` | Action 工厂 | 四态动作（12 篇 §6） |
-| `terminated()` | **false** | 流式传播闸门（本篇 §9 坑位 3） |
+| `terminated()` | **false** | 流式传播闸门（本篇 §10 坑位 3） |
 | `executionState() / restoreExecutionState(Map)` | 空 Map | 可恢复契约（本篇 §4） |
 | `topology()` | `SEQUENCE` | 报告用拓扑声明（`AgenticSystemTopology` 八值：SEQUENCE/PARALLEL/LOOP/ROUTER/STAR/…） |
 | `as(Class, AgentInstance)` | — | 向 planner 专属视图转型（Loop/Conditional 用） |
@@ -229,7 +229,984 @@ flowchart LR
 
 架构师定位判据：**学机制，agentic 的 Planner/Scope/补偿/HITL 是最好的思想参照系；上生产，要么锁版本+门面层+灰度（接受 beta 风险换轻依赖），要么对照 AgentScope 的 Harness 层补管控**。三者的编排思想互为镜像——学完本篇你已有能力做这个选型（15 篇收官给完整决策树）。
 
-## 9. 场景边界与架构师坑位
+## 9. 企业级应用场景
+
+前八节讲的是机制；这一节把机制接到六个行业现场——每个场景先用四句话讲清业务，再配一个**自包含 demo**（纯 Java 小工程，照抄即可跑）。六个场景共用一个工程 `test96`（§9.2 一次给全），全部锚定本篇已讲过的机制、零新 API（两个首次登场的辅助类型在首现处给了一行规格）。
+
+> **验证口径（为什么六个场景都能逐字照抄）**：六个场景代码路径里**零真实模型调用、零网络、零 API Key**——岗位要么是 `nonAiAgentBuilder` 纯 Java 函数，要么挂 **stub ChatModel**（覆写 `doChat` 返回预置文本与预置 token 数，12 篇场景五同款技法：1.22.0 的 `ChatModel` 方法全 default，覆写 `doChat` 即拦全部调用）；HITL 的挂起/恢复、Saga 补偿、检查点恢复、白名单校验都是框架纯 Java 原语。预期输出由代码与框架行为决定，可逐字照抄（下文原文均为 /tmp 实跑取证）。stub 的预置文本与 token 数是 demo 代码的一部分，不是编造的模型输出；真实接入模型后，生成文本不可预测，届时改按形态档口径（判据见 03 篇 §7 的两档说明）。
+
+### 9.1 场景速查总表（按行业查）
+
+查法三步：先在"现场"列找到你的业务 → 对照"卡点"是否就是你的疼处 → 按"落点"回到本篇对应节抄机制。
+
+| 行业 | 现场 | 卡点 | 落点 |
+|---|---|---|---|
+| 金融与保险 | 支付扣账成功后清算系统崩溃，资金必须"零净变更" | 冲正散在各服务的 catch 块里，漏一路就是资金差错 | §5 `compensateOnError` + `@CompensateFor`（场景一） |
+| 金融与保险 | 大额转账挂人工复核，调用线程不能干等审批 | 审批期间线程池被挂满；恢复还要防重做前序步骤 | §3 `SuspendedResponse` 挂起 + 同 memoryId 重调（场景二同型） |
+| 金融与保险 | 风控结论随会话状态长期归档，系统升级后要能读回 | 自定义状态类没登记白名单，恢复加载即炸 | §4 `allowDeserializationType` + round-trip 体检（场景四） |
+| 电商与零售 | 大促多渠道分发并行扇出，单渠道网关崩溃 | 全量重跑=已完成渠道重复推送，白白再烧一遍 | §4 双 checkpoint + 并行块只补未完成（场景三） |
+| 电商与零售 | 整单成功后临时重跑同一批任务对账 | 不知道"再调一次"会不会跳过已完成步骤 | §4 检查点生命周期：成功即清空，再调=全新执行（场景三阶段三） |
+| 电商与零售 | 分发任务的检查点文件越积越多 | 活跃会话无人清理，存储被吃穿 | §4.1 `AgenticScopeStore.delete` 收尾清理（场景三收尾） |
+| SaaS 与企业服务 | 多 agent 会话成本按租户归因出账 | 只读根节点 token，少算全部子 agent | §6.1 整树求和公式（场景五） |
+| SaaS 与企业服务 | 成本仪表盘上线前要核对统计口径 | 根/子节点混加会把账翻倍 | §6.1 先跑两层最小样核对再固化（场景五） |
+| SaaS 与企业服务 | 平台要把"哪些步骤过审"做成可审计轨迹 | 审批走旁路系统，编排里没痕迹 | §3 `agentInvocations` 调用史（场景二） |
+| 内容与媒体 | 发布流挂主编终审，几小时后才恢复发布 | 挂起占线程、恢复重做已完成步骤 | §3 两种挂起语义与链式恢复（场景二） |
+| 内容与媒体 | 内容复盘按分数决定是否进修复岗 | 路由规则散在 conditional 注解里，不可单测 | §2 自定义 Planner 纯 Java 决策（场景六） |
+| IT 运维 | 长任务跨进程重启续跑 | 状态在内存里，重启全丢 | §4 PERSISTENT scope + `AgenticScopeStore` SPI（场景三同型） |
+| IT 运维 | 网关抖动类故障要求"补跑未完成"而非"全部重来" | 已完成/未完成的边界算不清 | §4.1 `__completedAgents` 完成清单（场景三） |
+| 政务与企业内 | 审批留痕要精确到"哪道闸、闸门 ID、批了什么" | 挂起恢复后轨迹散在各系统日志里 | §3 `pendingResponseIds` + `agentInvocations`（场景二） |
+| 政务与企业内 | 业务规则驱动的调度，决策不许烧模型钱 | supervisor 每步一次 LLM 决策，成本与不确定性双放大 | §2 自定义 Planner vs §7.1 决策账（场景六同型） |
+
+### 9.2 demo 工程：test96（一次给全，照抄即可跑）
+
+六个场景共用一个纯 Java 小工程（本夹正文惯例形态，非 Boot），逐场景一个 main 类。全部 demo **自包含**：agent 装配、stub 模型、main 都在类内，不引用本篇正文任何类，照抄即可独立运行。
+
+```
+test96/
+├── pom.xml                                   # 依赖与编译配置（下方全文）
+└── src/main/java/test/test96/
+    ├── Scene01PaymentSaga.java               # 场景一：跨渠道扣账的 Saga 自动冲正（stub 模型·实跑）
+    ├── Scene02PublishHITL.java               # 场景二：发布流主编终审挂起与恢复（确定性·实跑）
+    ├── Scene03FanoutRecovery.java            # 场景三：多渠道分发的崩溃恢复（确定性·实跑）
+    ├── Scene04WhitelistGate.java             # 场景四：序列化白名单部署前体检台（确定性·实跑）
+    ├── Scene05TokenLedger.java               # 场景五：AgentMonitor 整树 token 账（stub 模型·实跑）
+    └── Scene06RiskGatePlanner.java           # 场景六：自定义 Planner 的可测试闸门（确定性·实跑）
+```
+
+pom.xml 全文（坐标与版本与本夹 01 篇 §2 的 BOM 锁版口径逐字一致）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 企业级场景 demo 工程：BOM 锁全家桶版本；jackson-databind 由 agentic 传递引入，无需单列 -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>test</groupId>
+    <artifactId>test96</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+
+    <properties>
+        <!-- 本体系编译目标 Java 21 -->
+        <maven.compiler.source>21</maven.compiler.source>
+        <maven.compiler.target>21</maven.compiler.target>
+        <!-- 保留反射参数实名：@V 缺省参数名依赖它（本夹 03 篇坑位 1 同款） -->
+        <maven.compiler.parameters>true</maven.compiler.parameters>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- 默认主类；逐场景运行时用 -Dexec.mainClass 覆盖 -->
+        <exec.mainClass>test.test96.Scene01PaymentSaga</exec.mainClass>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j-bom</artifactId>
+                <version>1.22.0</version> <!-- BOM 锁版本：agentic 解析到 beta 线 1.22.0-beta32 -->
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- agentic 本体：本篇主角（Planner/Scope/HITL/补偿/恢复全在这）；依赖面只有主模块一个 -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-agentic</artifactId> <!-- 版本由 BOM 管理 -->
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- exec 跑法：mvn compile exec:java -Dexec.mainClass=test.test96.Scene01PaymentSaga -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.6.4</version>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+统一跑法（在 `test96/` 目录下，逐场景换 `-Dexec.mainClass`）：
+
+```bash
+mvn compile exec:java -Dexec.mainClass=test.test96.Scene01PaymentSaga
+```
+
+环境与输出两句话：`MODEL_API_KEY` 不设也能跑（六个场景代码路径里零模型 HTTP，1.22.0 装配也不校验 Key）；预期输出里的三行 `SLF4J(W)` 是纯 Java 工程没引日志实现的 stderr 无害提示（03 篇 §7.2 同款），出现位置在"首个框架日志器诞生处"、逐场景不同，下文按实跑原文收录；场景三/四恢复加载路径会多打一行 Jackson 对 `DefaultAgenticScope` final 字段反射写入的 `WARNING`（stderr，框架恢复机制的伴生提示，第三行里的 `@哈希` 是 JVM 匿名模块的随机标识、每次运行不同，其余逐字稳定）。
+
+### 9.3 重点场景
+
+#### 场景一：金融支付——跨渠道扣账的 Saga 自动冲正（确定性·实跑）
+
+- **业务现场**：支付平台的扣账流水是两级编排——账务系统先扣账、清算系统再入网清算；清算系统半夜抖动是常态。
+- **痛点**：扣了钱清算失败 = 资金差错；冲正逻辑散在各服务的 catch 块里，漏一路就是一次人工对账。
+- **落点**：§5 跨 agent 补偿——`compensateOnError(true)` 开关 + 工具类上 `@CompensateFor("ledger_debit")` 登记补偿方法；带补偿的工具调用进 scope 的补偿账本，任一环节失败即逆序冲正。
+- **设计要点**：扣账 agent 用 stub 模型发起**真实的**工具调用（工具调用必须真实走过框架，补偿才会登记进账本）；清算 agent 是必炸的纯 Java 函数；验收判据 = 终态余额回到 50000（零净变更）。编排异常被 `AgentInvocationException` 包装，排障走根因链。
+
+```java
+// src/main/java/test/test96/Scene01PaymentSaga.java
+package test.test96;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.agent.tool.CompensateFor;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agentic.Agent;
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.UserMessage;
+import dev.langchain4j.service.V;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 场景一：金融支付——跨渠道扣账的 Saga 自动冲正。
+ * 编排两级：扣账 agent（stub 模型发起真实工具调用）→ 清算 agent（纯 Java，模拟清算系统宕机）。
+ * compensateOnError(true) + @CompensateFor 把"扣了账但清算失败"自动回滚成冲正——
+ * 任一环节失败 → 逆序执行全部已登记补偿。stub 模型零网络零额度。
+ */
+public class Scene01PaymentSaga {
+
+    /** 工具入参 record：线格式 JSON 由 Jackson 从 record 生成，不手写字符串 */
+    public record DebitArgs(String accountId, long amountCents) {}
+
+    /** 账务台账：内存 Map 模拟核心系统账户余额（单位：分） */
+    static final Map<String, Long> LEDGER = new ConcurrentHashMap<>(Map.of("acct-A", 50000L));
+
+    /** 账务工具宿主：debit 是正向操作，undoDebit 是它的补偿方法 */
+    public static class LedgerTools {
+        @Tool(name = "ledger_debit")
+        public long debit(String accountId, long amountCents) {
+            LEDGER.put(accountId, LEDGER.get(accountId) - amountCents);
+            System.out.println("[落账] 借记 " + accountId + " -" + amountCents
+                    + " 分，余额 " + LEDGER.get(accountId));
+            return LEDGER.get(accountId);
+        }
+
+        // @CompensateFor 指向正向工具名：失败时框架按登记的逆序调用它冲正
+        @CompensateFor("ledger_debit")
+        public long undoDebit(String accountId, long amountCents) {
+            LEDGER.put(accountId, LEDGER.get(accountId) + amountCents);
+            System.out.println("[补偿] 冲正 " + accountId + " +" + amountCents
+                    + " 分，余额 " + LEDGER.get(accountId));
+            return LEDGER.get(accountId);
+        }
+    }
+
+    /** stub 模型：第 1 轮发工具调用请求（扣账），第 2 轮收尾——零网络零额度 */
+    static class DebitStubModel implements ChatModel {
+        private static final ObjectMapper JSON = new ObjectMapper();
+        private int round = 0;
+
+        @Override
+        public ChatResponse doChat(ChatRequest request) {
+            round++;
+            if (round == 1) {
+                try {
+                    String args = JSON.writeValueAsString(new DebitArgs("acct-A", 50000L));
+                    return ChatResponse.builder()
+                            .aiMessage(new AiMessage("", List.of(ToolExecutionRequest.builder()
+                                    .id("call-1").name("ledger_debit").arguments(args).build())))
+                            .finishReason(FinishReason.TOOL_EXECUTION)
+                            .build();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            return ChatResponse.builder()
+                    .aiMessage(new AiMessage("扣账指令已执行"))
+                    .finishReason(FinishReason.STOP)
+                    .build();
+        }
+    }
+
+    /** 扣账 agent 契约：stub 模型 + 账务工具 */
+    public interface TellerAgent {
+        @Agent(description = "柜台扣账", outputKey = "debit_done")
+        @UserMessage("为账户 {{accountId}} 办理 {{amountCents}} 分的借记")
+        String debit(@V("accountId") String accountId, @V("amountCents") long amountCents);
+    }
+
+    /** 支付工作台：扣账 → 清算，两步串行 */
+    public interface PaymentDesk {
+        String pay(@V("accountId") String accountId, @V("amountCents") long amountCents,
+                   @MemoryId String txId);
+    }
+
+    public static void main(String[] args) {
+        var teller = AgenticServices.agentBuilder(TellerAgent.class)
+                .chatModel(new DebitStubModel())
+                .tools(new LedgerTools())
+                .build();
+
+        // 清算 agent：纯 Java 函数模拟清算系统不可用——第一步扣账成功，第二步必炸
+        var clearing = AgenticServices.nonAiAgentBuilder((AgenticScope scope) -> {
+                    throw new IllegalStateException("清算系统不可用(CLP-503)");
+                })
+                .name("clearing")
+                .outputKey("clear_result")
+                .build();
+
+        PaymentDesk desk = AgenticServices.sequenceBuilder(PaymentDesk.class)
+                .subAgents(teller, clearing)
+                .compensateOnError(true) // Saga 开关：失败即逆序冲正全部已登记补偿
+                .build();
+
+        System.out.println("== 支付 tx-1：扣账成功，清算崩溃 ==");
+        try {
+            desk.pay("acct-A", 50000L, "tx-1");
+            System.out.println("支付成功？不应走到这里！");
+        } catch (Exception e) {
+            Throwable root = e;
+            while (root.getCause() != null) {
+                root = root.getCause();
+            }
+            System.out.println("[失败] 根因 " + root.getClass().getSimpleName() + ": " + root.getMessage());
+        }
+        System.out.println("[终态] acct-A 余额 = " + LEDGER.get("acct-A") + "（冲正后回到 50000 = 零净变更）");
+    }
+}
+```
+
+预期输出（**确定性·实跑原文**）：
+
+```text
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+== 支付 tx-1：扣账成功，清算崩溃 ==
+[落账] 借记 acct-A -50000 分，余额 0
+[补偿] 冲正 acct-A +50000 分，余额 50000
+[失败] 根因 IllegalStateException: 清算系统不可用(CLP-503)
+[终态] acct-A 余额 = 50000（冲正后回到 50000 = 零净变更）
+```
+
+读法：`[落账]` 在 `[补偿]` 之前 = 补偿只冲"已执行"的；`[失败]` 打的是根因不是编排包装异常 = 排障时要拆 `AgentInvocationException` 的 cause 链；终态余额 = 初始值 = 这笔支付的净变更为零，Saga 的验收判据就这一行。这是教程 11 夹"分布式一致性"主题在编排层的最小可用形态——不需要消息中间件、不需要事务管理器，补偿账本由框架挂在 scope 上。
+
+#### 场景二：内容平台——发布流的主编终审挂起与恢复（确定性·实跑）
+
+- **业务现场**：内容发布流三步串行：预审（程序）→ 主编终审（人）→ 发布（程序）；主编不是程序，终审可能几小时后才批。
+- **痛点**：审批期间调用线程不能挂着等（线程池会被挂满）；恢复续跑不能重做已完成的预审；memoryId 错一个字就找不回检查点（§10 坑位 1）。
+- **落点**：§3 第二种挂起语义——`responseProvider` 返回 `SuspendedResponse` → checkpoint 后释放线程；恢复 = `completePendingResponse` + **同参数同 memoryId** 重新调用根方法，planner 从检查点续跑。
+- **设计要点**：根方法返回 `ResultWithAgenticScope<String>` 才拿得到挂起态与 scope；`new SuspendedResponse<>(...)` 的构造参数是 **responseId**（自选的业务闸门名，审批时按它定位）；恢复判据 = editor 执行计数仍是 1；调用史里 HITL 审稿 agent 的默认名是 `askUser`（`HumanInTheLoop` 的方法名），审批轨迹靠它认领。
+
+```java
+// src/main/java/test/test96/Scene02PublishHITL.java
+package test.test96;
+
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
+import dev.langchain4j.agentic.workflow.HumanInTheLoop;
+import dev.langchain4j.agentic.internal.SuspendedResponse;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.V;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 场景二：内容平台——发布流的主编终审挂起与恢复。
+ * 三步串行：预审（纯 Java）→ 主编终审（HITL 挂起）→ 发布。第一次调用挂起释放线程；
+ * 人工批准后 completePendingResponse + 同参数同 memoryId 重调，从检查点续跑——
+ * 预审不重做（编辑计数仍是 1）。恢复的铁律：memoryId 错一个字 = 全新临时 scope = 检查点丢失。
+ */
+public class Scene02PublishHITL {
+
+    /** 发布工作台：返回 ResultWithAgenticScope 才能拿到挂起态与链式恢复 */
+    public interface PublishDesk {
+        ResultWithAgenticScope<String> publish(@V("doc") String doc, @MemoryId String sessionId);
+    }
+
+    public static void main(String[] args) {
+        AtomicInteger editorRuns = new AtomicInteger();
+
+        // 预审 agent：纯 Java 函数，把预审结论写进 scope
+        var editor = AgenticServices.nonAiAgentBuilder((AgenticScope scope) -> {
+                    editorRuns.incrementAndGet();
+                    String doc = scope.readState("doc", "");
+                    scope.writeState("reviewed", doc + "(预审通过)");
+                    return "OK";
+                })
+                .name("editor")
+                .outputKey("edit_result")
+                .build();
+
+        // HITL 审稿：responseProvider 返回 SuspendedResponse → 挂起整个系统
+        // 构造参数是 responseId——自选的业务闸门名，审批时按它完成
+        HumanInTheLoop review = AgenticServices.humanInTheLoopBuilder()
+                .description("主编终审")
+                .responseProvider(scope -> new SuspendedResponse<>("chief-editor-gate"))
+                .outputKey("approval")
+                .build();
+
+        // 发布 agent：挂在 HITL 之后，恢复续跑时才执行
+        var publisher = AgenticServices.nonAiAgentBuilder((AgenticScope scope) -> {
+                    String approval = String.valueOf(scope.readState("approval", ""));
+                    String reviewed = String.valueOf(scope.readState("reviewed", ""));
+                    scope.writeState("published", reviewed + "(审批=" + approval + ")");
+                    return "published";
+                })
+                .name("publisher")
+                .outputKey("publish_result")
+                .build();
+
+        PublishDesk desk = AgenticServices.sequenceBuilder(PublishDesk.class)
+                .subAgents(editor, review, publisher)
+                .output(scope -> String.valueOf(scope.readState("published", "")))
+                .build();
+
+        System.out.println("== 第一次调用：预审完成，挂在主编终审 ==");
+        ResultWithAgenticScope<String> r1 = desk.publish("年报初稿", "doc-77");
+        System.out.println("suspended=" + r1.suspended());
+        System.out.println("pendingResponseIds=" + r1.agenticScope().pendingResponseIds());
+        System.out.println("editor 已执行次数 = " + editorRuns.get());
+
+        System.out.println("== 人工批准：complete + 同参数同 memoryId 重调 ==");
+        r1.agenticScope().completePendingResponse("批准发布");
+        ResultWithAgenticScope<String> r2 = desk.publish("年报初稿", "doc-77");
+        System.out.println("suspended=" + r2.suspended());
+        System.out.println("result=" + r2.result());
+        System.out.println("editor 已执行次数 = " + editorRuns.get() + "（恢复后仍为 1 = 已完成步骤没重做）");
+        System.out.println("全程步骤轨迹：");
+        r2.agenticScope().agentInvocations()
+                .forEach(i -> System.out.println("  - " + i.agentName()));
+    }
+}
+```
+
+预期输出（**确定性·实跑原文**）：
+
+```text
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+== 第一次调用：预审完成，挂在主编终审 ==
+suspended=true
+pendingResponseIds=[chief-editor-gate]
+editor 已执行次数 = 1
+== 人工批准：complete + 同参数同 memoryId 重调 ==
+suspended=false
+result=年报初稿(预审通过)(审批=批准发布)
+editor 已执行次数 = 1（恢复后仍为 1 = 已完成步骤没重做）
+全程步骤轨迹：
+  - editor
+  - askUser
+  - publisher
+```
+
+读法：`pendingResponseIds` 打的是自选的闸门名 `chief-editor-gate`——审批系统的待办列表就用它做业务键；`editor 已执行次数` 前后都是 1，是"续跑不重做"的实证（多道审批闸门串成的链式恢复见 §3，本场景是最简单闸）；轨迹里的 `askUser` 是 HITL 审稿在调用史中的默认名，审计留痕要按它过滤审批步骤。
+
+#### 场景三：电商大促——多渠道分发的崩溃恢复（确定性·实跑）
+
+- **业务现场**：大促的分发任务把商品并行扇出到 app/小程序两渠道；小程序网关抖动崩溃；运维重启进程后要接着跑，不能整批重来（app 渠道已推完，重推=重复触达）。
+- **痛点**：重启后哪些渠道已完成算不清；全量重跑既烧钱又可能重复推送；任务完成后检查点文件没人清。
+- **落点**：§4 双 checkpoint——scope 状态走 `AgenticScopeStore`（PERSISTENT scope），计划位置走 planner 的 `__completedAgents` 完成清单；并行块崩溃后只补未完成分支（§4.1）。
+- **设计要点**：`AgenticScopePersister.INSTANCE.setStore(store)` 一行接上持久化；"进程重启"在本 demo 里 = 重新 build 一套系统实例（store 是同一份）——恢复语义与真跨进程完全一致；三阶段对照把 §4 的两条恢复纪律都钉死：崩溃恢复只补未完成、**成功后检查点清空、再调 = 全新执行**（本次 /tmp 实证补强的口径：planner 检查点在整单成功后从 scope 摘除，复用 memoryId 的第二次调用是新任务不是续跑）。
+
+```java
+// src/main/java/test/test96/Scene03FanoutRecovery.java
+package test.test96;
+
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeKey;
+import dev.langchain4j.agentic.scope.AgenticScopePersister;
+import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.V;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 场景三：电商大促——多渠道分发的崩溃恢复（双 checkpoint）。
+ * 并行扇出 app/web 两渠道：web 渠道首次必崩。配 PERSISTENT scope 后，
+ * "进程重启"（新系统实例 + 同一 store）恢复时只补未完成的 web 渠道、已完成的 app 不重跑；
+ * 而整单成功后的再次调用是全新执行（planner 检查点在成功完成后清空）。
+ */
+public class Scene03FanoutRecovery {
+
+    /** 内存 store：save 时走框架序列化器落 JSON——真实检查点的最小形态 */
+    static class CheckpointStore implements AgenticScopeStore {
+        // AgenticScopeKey 是 record（agentId + memoryId），自带 equals/hashCode，可直接当 map 键
+        final Map<AgenticScopeKey, String> blob = new HashMap<>();
+        @Override public boolean save(AgenticScopeKey key, DefaultAgenticScope scope) {
+            blob.put(key, AgenticScopeSerializer.toJson(scope));
+            return true;
+        }
+        @Override public Optional<DefaultAgenticScope> load(AgenticScopeKey key) {
+            String json = blob.get(key);
+            return json == null ? Optional.empty() : Optional.of(AgenticScopeSerializer.fromJson(json));
+        }
+        @Override public boolean delete(AgenticScopeKey key) {
+            return blob.remove(key) != null;
+        }
+        @Override public Set<AgenticScopeKey> getAllKeys() {
+            return Set.copyOf(blob.keySet());
+        }
+    }
+
+    /** 分发工作台：两渠道并行扇出 */
+    public interface DispatchDesk {
+        String dispatch(@V("item") String item, @MemoryId String batchId);
+    }
+
+    public static void main(String[] args) {
+        CheckpointStore store = new CheckpointStore();
+        AgenticScopePersister.INSTANCE.setStore(store);
+
+        AtomicInteger appRuns = new AtomicInteger();
+        AtomicInteger webRuns = new AtomicInteger();
+
+        System.out.println("== 阶段一：首次分发，web 渠道崩溃 ==");
+        DispatchDesk desk1 = buildDesk(appRuns, webRuns);
+        try {
+            desk1.dispatch("iPhone 17", "batch-9");
+        } catch (Exception e) {
+            Throwable root = e;
+            while (root.getCause() != null) {
+                root = root.getCause();
+            }
+            System.out.println("[异常] " + root.getClass().getSimpleName() + ": " + root.getMessage());
+        }
+        System.out.println("[小结] appRuns=" + appRuns.get() + " webRuns=" + webRuns.get()
+                + " 检查点=" + store.blob.size() + " 份");
+
+        System.out.println("== 阶段二：进程重启（新系统实例 + 同 store），恢复 ==");
+        DispatchDesk desk2 = buildDesk(appRuns, webRuns);
+        String r2 = desk2.dispatch("iPhone 17", "batch-9");
+        System.out.println("r2=" + r2);
+        System.out.println("[小结] appRuns=" + appRuns.get() + " webRuns=" + webRuns.get()
+                + "（app 未重跑 = 只补未完成的 web 渠道）");
+
+        System.out.println("== 阶段三：整单成功后同 memoryId 再调一次 ==");
+        String r3 = desk2.dispatch("iPhone 17", "batch-9");
+        System.out.println("r3=" + r3);
+        System.out.println("[小结] appRuns=" + appRuns.get() + " webRuns=" + webRuns.get()
+                + "（双双 +1 = 全新执行：成功后检查点清空，再调不跳步）");
+
+        System.out.println("== 收尾：任务完成即 delete 清理检查点 ==");
+        store.getAllKeys().forEach(k -> {
+            store.delete(k);
+            System.out.println("已清理: " + k);
+        });
+    }
+
+    /** 每次构建都是"一个新进程里的系统"——agent 是新实例，store 是同一份 */
+    static DispatchDesk buildDesk(AtomicInteger appRuns, AtomicInteger webRuns) {
+        var appChannel = AgenticServices.nonAiAgentBuilder((AgenticScope scope) -> {
+                    appRuns.incrementAndGet();
+                    scope.writeState("app_done", "ok");
+                    return "ok";
+                })
+                .name("appChannel")
+                .outputKey("app_result")
+                .build();
+
+        var webChannel = AgenticServices.nonAiAgentBuilder((AgenticScope scope) -> {
+                    if (webRuns.incrementAndGet() == 1) {
+                        throw new IllegalStateException("小程序网关崩溃(GW-500)");
+                    }
+                    scope.writeState("web_done", "ok");
+                    return "ok";
+                })
+                .name("webChannel")
+                .outputKey("web_result")
+                .build();
+
+        return AgenticServices.parallelBuilder(DispatchDesk.class)
+                .subAgents(appChannel, webChannel)
+                .output(scope -> "done")
+                .build();
+    }
+}
+```
+
+预期输出（**确定性·实跑原文**；连跑 5 遍三阶段计数逐字一致——并行失败路径等全部支路落定后才抛，"app 完成 + web 崩"的崩溃形态是确定的）：
+
+```text
+== 阶段一：首次分发，web 渠道崩溃 ==
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[异常] IllegalStateException: 小程序网关崩溃(GW-500)
+[小结] appRuns=1 webRuns=1 检查点=1 份
+== 阶段二：进程重启（新系统实例 + 同 store），恢复 ==
+WARNING: Final field state in class dev.langchain4j.agentic.scope.DefaultAgenticScope has been mutated reflectively by class com.fasterxml.jackson.databind.deser.impl.FieldProperty in unnamed module @7e8095eb (file:/Volumes/data/software/maven/repository/com/fasterxml/jackson/core/jackson-databind/2.22.1/jackson-databind-2.22.1.jar)
+WARNING: Use --enable-final-field-mutation=ALL-UNNAMED to avoid a warning
+WARNING: Mutating final fields will be blocked in a future release unless final field mutation is enabled
+r2=done
+[小结] appRuns=1 webRuns=2（app 未重跑 = 只补未完成的 web 渠道）
+== 阶段三：整单成功后同 memoryId 再调一次 ==
+r3=done
+[小结] appRuns=2 webRuns=3（双双 +1 = 全新执行：成功后检查点清空，再调不跳步）
+== 收尾：任务完成即 delete 清理检查点 ==
+已清理: AgenticScopeKey[agentId=test.test96.Scene03FanoutRecovery$DispatchDesk, memoryId=batch-9]
+```
+
+读法三段：阶段一的 `webRuns=1` 是"进了但崩了"，检查点已有 1 份（scope 在 PERSISTENT 注册时即落一份）；阶段二 `appRuns` 不变、`webRuns` 加一 = §4.1 的"扇出 10 路、挂 1 路，恢复成本是 1/10 不是全量"的实证；阶段三双双加一 = **memoryId 复用的第二次调用是全新执行**——想要"跳过已完成"的效果，靠的是崩溃后的检查点，不是成功后的记忆。收尾的 `delete` 是 §4.1 生命周期纪律：`AgenticScopeStore` 没有任何内置实现与 TTL，清理完全由你负责。
+
+#### 场景四：合规归档——序列化白名单部署前体检台（确定性·实跑）
+
+- **业务现场**：归档服务把风控结论（自定义 record）写进会话状态长期保存；系统升级重启后按 memoryId 恢复加载。
+- **痛点**：§4 的红线——白名单是"读时才炸"的运行期炸弹：写检查点时无校验，恢复加载时才被拒；拖到上线后第一次恢复才爆，排障在凌晨。
+- **落点**：§4 `AgenticScopeSerializer.allowDeserializationType(Class)`；部署前用真实 scope 数据做一次 round-trip——本场景就是那个体检台的活体。
+- **设计要点**：①自定义状态写进 scope 的键**不要与 `outputKey` 同名**（本次 /tmp 实证：agent 跑完后框架会用返回值覆盖同名键，覆盖后自定义类型就不在检查点里了）；②用 `writeStateIfAbsent` 写一个只写一次的标记，恢复续跑时读它 = 读的是**从 JSON 还原的实例**，类型还原才算验证过；③爆炸的真实形态是 Jackson 的 `InvalidTypeIdException`（文案点名 `AllowlistTypeValidator denied resolution`），不是 jar 里的 `UnserializableAgenticScopeException`（那个类包装的是另一条分支，state 值这条路走 Jackson 校验器直接拒绝）。
+
+```java
+// src/main/java/test/test96/Scene04WhitelistGate.java
+package test.test96;
+
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticScopeKey;
+import dev.langchain4j.agentic.scope.AgenticScopePersister;
+import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.V;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 场景四：合规归档——序列化白名单的部署前 round-trip 体检台。
+ * 业务状态类（风控结论 record）写进 scope 后，JSON 反序列化默认只放行框架自身类型；
+ * 白名单是"读时才炸"的运行期炸弹：写时无校验，新实例恢复加载时才被
+ * Jackson 的 AllowlistTypeValidator 拒绝。体检台在部署前把这条路径逼出来：
+ * 未登记 → 复现爆炸 → 登记 → 恢复加载成功且类型还原（AuditTag 读回即证）。
+ */
+public class Scene04WhitelistGate {
+
+    /** 业务状态类：风控结论（每次复核都会重写） */
+    public record RiskStat(String level, int score) {}
+
+    /** 业务状态类：归档标记（writeStateIfAbsent 只在首次写入——恢复后读回它 = 读的是 JSON 还原的实例） */
+    public record AuditTag(String severity, String tag) {}
+
+    /** 内存 store：save 落 JSON（写时无校验），load 反序列化（读时才校验白名单） */
+    static class ArchiveStore implements AgenticScopeStore {
+        // AgenticScopeKey 是 record（agentId + memoryId），自带 equals/hashCode，可直接当 map 键
+        final Map<AgenticScopeKey, String> blob = new HashMap<>();
+        String lastJson = "";
+        @Override public boolean save(AgenticScopeKey key, DefaultAgenticScope scope) {
+            lastJson = AgenticScopeSerializer.toJson(scope);
+            blob.put(key, lastJson);
+            return true;
+        }
+        @Override public Optional<DefaultAgenticScope> load(AgenticScopeKey key) {
+            String json = blob.get(key);
+            return json == null ? Optional.empty() : Optional.of(AgenticScopeSerializer.fromJson(json));
+        }
+        @Override public boolean delete(AgenticScopeKey key) {
+            return blob.remove(key) != null;
+        }
+        @Override public Set<AgenticScopeKey> getAllKeys() {
+            return Set.copyOf(blob.keySet());
+        }
+    }
+
+    /** 归档工作台：写风控结论 → 归档（首次必崩，模拟归档服务宕机） */
+    public interface ArchiveDesk {
+        String archive(@V("case") String caseNo, @MemoryId String batchId);
+    }
+
+    public static void main(String[] args) {
+        ArchiveStore store = new ArchiveStore();
+        AgenticScopePersister.INSTANCE.setStore(store);
+        AtomicInteger archiverEntries = new AtomicInteger();
+
+        System.out.println("== 阶段一：写入风控结论，归档崩溃（写时无校验） ==");
+        ArchiveDesk desk1 = buildDesk(archiverEntries);
+        try {
+            desk1.archive("CASE-2026-081", "batch-4");
+            System.out.println("归档成功？不应走到这里！");
+        } catch (Exception e) {
+            Throwable root = e;
+            while (root.getCause() != null) {
+                root = root.getCause();
+            }
+            System.out.println("[异常] " + root.getClass().getSimpleName() + ": " + root.getMessage());
+        }
+        int at = store.lastJson.indexOf("audit_tag");
+        System.out.println("[检查点 JSON 片段] ..." + store.lastJson.substring(at, Math.min(at + 130, store.lastJson.length())) + "...");
+
+        System.out.println("== 阶段二：新实例恢复，白名单未登记——读时才炸 ==");
+        ArchiveDesk desk2 = buildDesk(archiverEntries);
+        try {
+            desk2.archive("CASE-2026-081", "batch-4");
+            System.out.println("恢复成功？不应走到这里！");
+        } catch (Exception e) {
+            Throwable root = e;
+            while (root.getCause() != null) {
+                root = root.getCause();
+            }
+            String msg = String.valueOf(root.getMessage()).split(" at \\[Source")[0].strip();
+            System.out.println("[爆炸] 根因 " + root.getClass().getName());
+            System.out.println("[爆炸] message = " + msg);
+        }
+
+        System.out.println("== 阶段三：登记白名单后重建实例——恢复加载成功、类型还原 ==");
+        AgenticScopeSerializer.allowDeserializationType(RiskStat.class);
+        AgenticScopeSerializer.allowDeserializationType(AuditTag.class);
+        ArchiveDesk desk3 = buildDesk(archiverEntries);
+        String r = desk3.archive("CASE-2026-081", "batch-4");
+        System.out.println("r=" + r);
+        Object tag = AgenticScopeAccess.class.cast(desk3)
+                .getAgenticScope("batch-4").readState("audit_tag");
+        System.out.println("audit_tag 类型 = " + tag.getClass().getName());
+        System.out.println("audit_tag 值 = " + tag + "（本次未被重写 = 从检查点 JSON 还原的实例）");
+    }
+
+    static ArchiveDesk buildDesk(AtomicInteger archiverEntries) {
+        var writer = AgenticServices.nonAiAgentBuilder((AgenticScope scope) -> {
+                    // 写进 scope 的键故意不用 outputKey 名——自定义类型才能真正留在检查点里
+                    scope.writeState("risk_stat", new RiskStat("high", 87));
+                    // 归档标记只写一次：恢复续跑时 readState 读到的就是 JSON 还原的实例
+                    scope.writeStateIfAbsent("audit_tag", new AuditTag("sev-H", "arc-001"));
+                    return "ok";
+                })
+                .name("riskWriter")
+                .outputKey("w")
+                .build();
+
+        var archiver = AgenticServices.nonAiAgentBuilder((AgenticScope scope) -> {
+                    if (archiverEntries.incrementAndGet() == 1) {
+                        throw new IllegalStateException("归档服务宕机(ARC-503)");
+                    }
+                    return "archived";
+                })
+                .name("archiver")
+                .outputKey("f")
+                .build();
+
+        return AgenticServices.sequenceBuilder(ArchiveDesk.class)
+                .subAgents(writer, archiver)
+                .output(scope -> String.valueOf(scope.readState("f", "")))
+                .build();
+    }
+}
+```
+
+> 首现规格两行：`AgenticScopeAccess`（agentic jar 实证）= 工作台代理实现的辅助接口，`getAgenticScope(memoryId)` 按会话号取 scope、`evictAgenticScope(memoryId)` 显式逐出（§10 坑位 5 的"REGISTERED scope 只有显式 evict"用的就是它）；`writeStateIfAbsent` 已在 12 篇规格参考收录（键存在则不写）。
+
+预期输出（**确定性·实跑原文**）：
+
+```text
+== 阶段一：写入风控结论，归档崩溃（写时无校验） ==
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[异常] IllegalStateException: 归档服务宕机(ARC-503)
+[检查点 JSON 片段] ...audit_tag":["test.test96.Scene04WhitelistGate$AuditTag",{"severity":"sev-H","tag":"arc-001"}],"w":"ok","__planner_state_Sequential...
+== 阶段二：新实例恢复，白名单未登记——读时才炸 ==
+[爆炸] 根因 com.fasterxml.jackson.databind.exc.InvalidTypeIdException
+[爆炸] message = Could not resolve type id 'test.test96.Scene04WhitelistGate$AuditTag' as a subtype of `java.lang.Object`: Configured `PolymorphicTypeValidator` (of type `dev.langchain4j.internal.JacksonStateJsonCodec$AllowlistTypeValidator`) denied resolution
+== 阶段三：登记白名单后重建实例——恢复加载成功、类型还原 ==
+WARNING: Final field state in class dev.langchain4j.agentic.scope.DefaultAgenticScope has been mutated reflectively by class com.fasterxml.jackson.databind.deser.impl.FieldProperty in unnamed module @5e091793 (file:/Volumes/data/software/maven/repository/com/fasterxml/jackson/core/jackson-databind/2.22.1/jackson-databind-2.22.1.jar)
+WARNING: Use --enable-final-field-mutation=ALL-UNNAMED to avoid a warning
+WARNING: Mutating final fields will be blocked in a future release unless final field mutation is enabled
+r=archived
+audit_tag 类型 = test.test96.Scene04WhitelistGate$AuditTag
+audit_tag 值 = AuditTag[severity=sev-H, tag=arc-001]（本次未被重写 = 从检查点 JSON 还原的实例）
+```
+
+读法三段：阶段一的 JSON 片段里 `audit_tag` 是 `["全类名", {...}]` 的带类型标签形态——写进去的就是这个形态，**写时无校验**；阶段二的报错文案点名了拒绝者（`AllowlistTypeValidator`），排障时看到它就该查白名单登记，而不是怀疑数据；阶段三读回的类型是 `Scene04WhitelistGate$AuditTag` 本尊、值是首次写入的那份（`writeStateIfAbsent` 没被重写）——"读时才炸"的三段体检台，直接进部署流水线。另注意片段尾部的 `__planner_state_Sequential`：**顺序编排同样写 planner 检查点**，"双 checkpoint"不是并行块专属。
+
+#### 场景五：成本治理——AgentMonitor 的整树 token 账（确定性·实跑）
+
+- **业务现场**：多 agent 会话的成本要按会话归因出账，成本仪表盘要的是"整棵执行树烧了多少 token"，不是某一个节点的。
+- **痛点**：§6.1 的两个口径坑——`tokenUsage()` 只返回本节点不递归聚合，只读根节点会少算全部子 agent；混加父子又可能翻倍。
+- **落点**：§6.1 记账公式：会话总 token = Σ(根节点 + 所有 `nestedInvocations` 节点) 的 `tokenUsage`；未完成节点先用 `done()` 守卫再取数。
+- **设计要点**：上线前**先跑一个两层最小样核对口径**（本场景就是这个最小样）：两个 stub agent 预置不同的 token 数（120+30 / 80+20），树求和必须等于 250；root 节点（`Sequential`）本身不调模型、token 为空——公式里的"根节点"对它恒贡献 0。
+
+```java
+// src/main/java/test/test96/Scene05TokenLedger.java
+package test.test96;
+
+import dev.langchain4j.agentic.Agent;
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.observability.AgentInvocation;
+import dev.langchain4j.agentic.observability.AgentMonitor;
+import dev.langchain4j.agentic.observability.MonitoredExecution;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.model.output.TokenUsage;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.UserMessage;
+import dev.langchain4j.service.V;
+
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * 场景五：成本治理——AgentMonitor 的整树 token 账（先核对口径，再固化仪表盘）。
+ * 两个 AI agent（stub 模型每次调用固定 120 输入 + 30 输出 token）挂进序列，
+ * 监听器接 AgentMonitor，跑完遍历执行树求和。两个口径实证：
+ * ① 节点 tokenUsage 只含本节点，整树必须自己遍历 nestedInvocations；
+ * ② 求和公式 = Σ(根节点 + 所有嵌套节点)——先跑最小样例核对，防止口径翻倍。
+ */
+public class Scene05TokenLedger {
+
+    /** stub 模型：固定回复 + 固定 token 账（120 入 + 30 出 = 150/次），零网络零额度 */
+    record FixedTokenStub(int input, int output) implements ChatModel {
+        @Override
+        public ChatResponse doChat(ChatRequest request) {
+            return ChatResponse.builder()
+                    .aiMessage(new AiMessage("（stub 固定回复）"))
+                    .tokenUsage(new TokenUsage(input, output))
+                    .finishReason(FinishReason.STOP)
+                    .build();
+        }
+    }
+
+    /** 分析 agent 契约 */
+    public interface MarketAnalyzer {
+        @Agent(description = "行情分析", outputKey = "analysis")
+        @UserMessage("分析 {{ticker}} 的近期走势")
+        String analyze(@V("ticker") String ticker);
+    }
+
+    /** 复核 agent 契约 */
+    public interface RiskReviewer {
+        @Agent(description = "风险复核", outputKey = "review")
+        @UserMessage("对结论 {{analysis}} 做风险复核")
+        String review(@V("analysis") String analysis);
+    }
+
+    /** 复盘工作台：分析 → 复核 两步串行 */
+    public interface ReviewDesk {
+        String review(@V("ticker") String ticker, @MemoryId String sessionId);
+    }
+
+    public static void main(String[] args) {
+        AgentMonitor monitor = new AgentMonitor();
+
+        var analyzer = AgenticServices.agentBuilder(MarketAnalyzer.class)
+                .chatModel(new FixedTokenStub(120, 30))
+                .build();
+        var reviewer = AgenticServices.agentBuilder(RiskReviewer.class)
+                .chatModel(new FixedTokenStub(80, 20))
+                .build();
+
+        ReviewDesk desk = AgenticServices.sequenceBuilder(ReviewDesk.class)
+                .subAgents(analyzer, reviewer)
+                .output(scope -> String.valueOf(scope.readState("review", "")))
+                .listener(monitor) // 监听器挂在工作台上，收集整棵执行树
+                .build();
+
+        String r = desk.review("600519", "ledger-1");
+        System.out.println("result=" + r);
+
+        MonitoredExecution exec = monitor.successfulExecutionsFor("ledger-1").get(0);
+        AgentInvocation root = exec.topLevelInvocations();
+        System.out.println("== 执行树（递归打印） ==");
+        printTree(root, "  ");
+        System.out.println("== 口径核对 ==");
+        long treeSum = sumTree(root);
+        System.out.println("树求和（Σ 根+嵌套）= " + treeSum);
+        System.out.println("期望值（120+30 + 80+20）= 250");
+        System.out.println("口径一致 = " + (treeSum == 250));
+    }
+
+    /** 递归打印节点：名称 / 是否完成 / 本节点 token */
+    static void printTree(AgentInvocation node, String indent) {
+        Optional<TokenUsage> usage = node.done() ? node.tokenUsage() : Optional.empty();
+        System.out.println(indent + node.agent().name()
+                + " done=" + node.done()
+                + " 本节点token=" + usage.map(u -> "in=" + u.inputTokenCount() + " out=" + u.outputTokenCount()
+                        + " total=" + u.totalTokenCount()).orElse("未完成不读数"));
+        for (AgentInvocation child : node.nestedInvocations()) {
+            printTree(child, indent + "  ");
+        }
+    }
+
+    /** 整树求和：本节点 + 全部嵌套节点（§6.1 记账公式） */
+    static long sumTree(AgentInvocation node) {
+        long sum = node.done()
+                ? node.tokenUsage().map(TokenUsage::totalTokenCount).orElse(0)
+                : 0;
+        for (AgentInvocation child : node.nestedInvocations()) {
+            sum += sumTree(child);
+        }
+        return sum;
+    }
+}
+```
+
+> 首现规格一行：`MonitoredExecution`（agentic jar 实证）= `AgentMonitor` 里一次执行的记忆单元，`successfulExecutionsFor(memoryId)` 按会话取列表、`topLevelInvocations()` 取树的根节点、`hasError()/error()` 取失败信息——`AgentMonitor` 是 §6 表里的监听器本体，本类型是它对外的查询面。
+
+预期输出（**确定性·实跑原文**；token 数是 stub 预置的 demo 代码，非真实模型计量）：
+
+```text
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+result=（stub 固定回复）
+== 执行树（递归打印） ==
+  Sequential done=true 本节点token=未完成不读数
+    analyze done=true 本节点token=in=120 out=30 total=150
+    review done=true 本节点token=in=80 out=20 total=100
+== 口径核对 ==
+树求和（Σ 根+嵌套）= 250
+期望值（120+30 + 80+20）= 250
+口径一致 = true
+```
+
+读法：执行树两层的形状就是 §6.1 说的"节点账不是整树账"——`Sequential` 根节点没有自己的 token（`done()` 为 true 但 `tokenUsage` 是空 Optional，本样例用"未完成不读数"同一守卫兜住），子节点各自只报自己那次模型调用；树求和 250 = 期望值，仪表盘的统计口径按这个最小样核对后再固化，防止将来某层实现改成父节点汇总时账目翻倍。
+
+#### 场景六：内容风控——自定义 Planner 的可测试闸门（确定性·实跑）
+
+- **业务现场**：内容复盘流程是"分析 → 按分数决定是否进修复岗 → 收工"；闸门规则（分数线、走哪条路）是业务规则，会被产品反复改。
+- **痛点**：conditional builder 的谓词散在装配注解里，闸门逻辑本身不可单测；用 supervisor 又要为每步决策烧一次 LLM（§7.1 决策账）。
+- **落点**：§2 Planner SPI——自定义 Planner 实现 `nextAction(PlanningContext)`，决策读 scope（纯 Java）、返回 `call(...)`/`done()` Action；经 `plannerBuilder(Desk.class).planner(Supplier)` 装配（缺失抛 `IllegalArgumentException`）。
+- **设计要点**：`init(InitPlanningContext)` 里拿子代理清单（`subagents()` 按装配顺序排列）；Planner **每次调用全新实例**（Supplier 供给），实例字段当步进游标是安全的；两条 memoryId 两条轨迹对照——达标文档 `[analyzer]` 即收工、问题文档 `[analyzer, fixer]` 走修复，闸门行为一眼可断言。
+
+```java
+// src/main/java/test/test96/Scene06RiskGatePlanner.java
+package test.test96;
+
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.planner.Action;
+import dev.langchain4j.agentic.planner.AgentInstance;
+import dev.langchain4j.agentic.planner.InitPlanningContext;
+import dev.langchain4j.agentic.planner.Planner;
+import dev.langchain4j.agentic.planner.PlanningContext;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.V;
+
+import java.util.List;
+
+/**
+ * 场景六：内容风控——自定义 Planner 的"分析→分数闸门→修复"可测试路由。
+ * 路由决策是纯 Java（读 scope 分数、返回 Action），不烧一次模型决策——
+ * 比 conditional builder 多的是：闸门逻辑本身可以被单元测试。
+ * Planner 每次调用全新实例（Supplier 供给），实例字段当步进游标是安全的。
+ */
+public class Scene06RiskGatePlanner {
+
+    /** 复盘工作台：planner 驱动，路由逻辑全在 ScoreGatePlanner */
+    public interface AuditDesk {
+        ResultWithAgenticScope<String> audit(@V("doc") String doc, @MemoryId String sessionId);
+    }
+
+    /** 自定义 Planner：第 0 步分析；第 1 步按分数决定收工或修复；之后收工 */
+    static class ScoreGatePlanner implements Planner {
+        private List<AgentInstance> subAgents;
+        private int step = 0;
+
+        @Override
+        public void init(InitPlanningContext ctx) {
+            this.subAgents = ctx.subagents(); // init 每次调用新实例时注入子代理清单
+        }
+
+        @Override
+        public Action nextAction(PlanningContext ctx) {
+            return switch (step++) {
+                case 0 -> call(subAgents.get(0)); // analyzer
+                case 1 -> {
+                    Integer score = (Integer) ctx.agenticScope().readState("score");
+                    yield score >= 8 ? done() : call(subAgents.get(1)); // 闸门：不达标 → 修复
+                }
+                default -> done();
+            };
+        }
+    }
+
+    public static void main(String[] args) {
+        // 分析 agent：按文档关键词打分（纯 Java，零模型调用）
+        var analyzer = AgenticServices.nonAiAgentBuilder((AgenticScope scope) -> {
+                    String doc = scope.readState("doc", "");
+                    int score = doc.contains("合规") ? 9 : 4;
+                    scope.writeState("score", score);
+                    return "analyzed";
+                })
+                .name("analyzer")
+                .outputKey("analysis_done")
+                .build();
+
+        // 修复 agent：分数拔高到达标线（模拟修订）
+        var fixer = AgenticServices.nonAiAgentBuilder((AgenticScope scope) -> {
+                    int score = Math.min(9, (Integer) scope.readState("score") + 5);
+                    scope.writeState("score", score);
+                    scope.writeState("fixed", true);
+                    return "fixed";
+                })
+                .name("fixer")
+                .outputKey("fix_done")
+                .build();
+
+        AuditDesk desk = AgenticServices.plannerBuilder(AuditDesk.class)
+                .planner(ScoreGatePlanner::new) // 必须给，缺失抛 IllegalArgumentException
+                .subAgents(analyzer, fixer)
+                .output(scope -> "score=" + scope.readState("score")
+                        + " fixed=" + scope.readState("fixed", false))
+                .build();
+
+        System.out.println("== 复盘一：达标文档（走分析即收工） ==");
+        ResultWithAgenticScope<String> r1 = desk.audit("一份合规达标报告", "gate-good");
+        System.out.println("r1=" + r1.result());
+        System.out.println("步骤轨迹：" + r1.agenticScope().agentInvocations().stream()
+                .map(i -> i.agentName()).toList());
+
+        System.out.println("== 复盘二：问题文档（闸门拦截 → 修复 → 收工） ==");
+        ResultWithAgenticScope<String> r2 = desk.audit("一份问题报告", "gate-bad");
+        System.out.println("r2=" + r2.result());
+        System.out.println("步骤轨迹：" + r2.agenticScope().agentInvocations().stream()
+                .map(i -> i.agentName()).toList());
+    }
+}
+```
+
+预期输出（**确定性·实跑原文**）：
+
+```text
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+== 复盘一：达标文档（走分析即收工） ==
+r1=score=9 fixed=false
+步骤轨迹：[analyzer]
+== 复盘二：问题文档（闸门拦截 → 修复 → 收工） ==
+r2=score=9 fixed=true
+步骤轨迹：[analyzer, fixer]
+```
+
+读法：两条轨迹就是闸门的两组断言用例——`[analyzer]` 与 `[analyzer, fixer]`，闸门规则改成"分数线 7 分"只动 `ScoreGatePlanner` 一个纯 Java 类，单测直接跑 `nextAction`；第二次调用拿到的仍是完整轨迹 = "每次调用全新实例"在真实工作台里的表现（游标没串台）。这也是 §1 "模式即预设"的落点：你这个 Planner 与内置五模式拿到的是同一套引擎能力（scope、Action 循环、调用史）。
+
+❓ 一问自查：为什么这六个场景的预期输出能逐字照抄？（答案：六个场景的代码路径里零真实模型调用——岗位是纯 Java 函数或 stub ChatModel 预置文本，挂起/恢复/补偿/检查点/白名单校验都是框架纯 Java 原语，输出由代码与框架行为决定；仅有的两个不稳定 token 都已注明——`SLF4J(W)` 的出现位置随"首个框架日志器诞生处"漂移，Jackson WARNING 第三行的 JVM 匿名模块哈希每次运行不同，其余逐字稳定。）
+
+## 10. 场景边界与架构师坑位
 
 **适用场景**：需要人审闸门的业务流（发布审批/下单确认）；长任务崩溃恢复（PERSISTENT scope）；跨 agent 补偿型事务；多智能体拓扑的快速原型（patterns 七模式开箱）。
 
@@ -246,7 +1223,7 @@ flowchart LR
 7. **token 账只算根节点**：`totalTokenCount()` 只含本节点（§6.1），整树要遍历 `nestedInvocations` 求和，否则少算子 agent 成本；
 8. **Debate 的隐藏门槛**：辩手少于 3 个直接 `IllegalArgumentException`，默认收敛是 `unanimous()`、默认 3 轮——当"质量保险"用，别当默认评审器（§7.1）。
 
-## 10. 规格参考：本篇用到的全部 API
+## 11. 规格参考：本篇用到的全部 API
 
 | API | 关键签名/要点 |
 |---|---|
@@ -268,7 +1245,7 @@ flowchart LR
 | `McpAgent.builder(client[,Class])` | `toolName/inputKeys/outputKey/async/listener` |
 | patterns 七 Planner | 见 §7 表 |
 
-## 11. 小结
+## 12. 小结
 
 金句收束：**模式即预设，计划即接口——Planner 一个抽象收编确定性、自主与计划三极；挂起即检查点，审批即重入，补偿即账本。**
 
@@ -289,4 +1266,4 @@ flowchart LR
 
 ---
 
-**变更史**：2026-10-15 初版（实证基线 = 本地仓库 langchain4j-agentic 及三子模块 1.22.0-beta32 jar javap + 源码通读；AgentListener 签名漂移、GOAP 归属 patterns 子模块、 terminated() 默认 false 三处为源码级结论）；2026-10-24 深化（补上下文隔离三档、checkpoint 写入/恢复指标、AgentMonitor 节点级 token 口径、子模块调用账与 Debate 默认值；三方矩阵新增依赖数/类数/节奏三行，均为本机 POM 与 jar 实测；修正本篇两处节号引用）。
+**变更史**：2026-10-15 初版（实证基线 = 本地仓库 langchain4j-agentic 及三子模块 1.22.0-beta32 jar javap + 源码通读；AgentListener 签名漂移、GOAP 归属 patterns 子模块、 terminated() 默认 false 三处为源码级结论）；2026-10-24 深化（补上下文隔离三档、checkpoint 写入/恢复指标、AgentMonitor 节点级 token 口径、子模块调用账与 Debate 默认值；三方矩阵新增依赖数/类数/节奏三行，均为本机 POM 与 jar 实测；修正本篇两处节号引用）；2026-11-14 企业级场景补充（新 §9 企业级应用场景：15 行六行业速查总表 + 6 个重点场景 test96 纯 Java demo 工程〔依赖面 = agentic 本体一项，jackson-databind 传递引入 dependency:tree 复证〕，六场景全部确定性实跑——岗位 nonAiAgentBuilder 纯函数、模型调用走 stub ChatModel 覆写 doChat 预置〔12 篇场景五同款〕、挂起/恢复/补偿/检查点/白名单全为框架纯 Java 原语，零真实模型调用零网络零 API Key，/tmp/test96 六 main 编译全过、stdout 原文逐字入文〔SLF4J stderr 提示 + Jackson final 字段反射 WARNING 如实收录，后者匿名模块哈希注明每次运行不同；场景三连跑 5 遍三阶段计数逐字一致〕；实跑沉淀五条：①恢复语义精确定位〔逐阶段计数器〕——并行块崩溃恢复只补未完成属实、**成功完成后 planner 检查点从 scope 摘除、同 memoryId 再调 = 全新执行**〔§4.1 口径补强，场景三阶段三〕；②白名单爆炸真实形态 = Jackson `InvalidTypeIdException`（文案点名 `AllowlistTypeValidator denied resolution`）而非 jar 内 `UnserializableAgenticScopeException`〔后者包装的是 JsonTypeNotAllowedException 分支，state 值这条路走 Jackson 校验器直接拒绝〕；③**outputKey 在 agent 跑完后用返回值覆盖同名 writeState**——自定义类型落检查点必须避开 outputKey 键名〔场景四设计要点〕；④`SuspendedResponse(String)` 构造参数即 responseId、HITL 审稿 agent 在调用史中默认名 `askUser`〔场景二〕；⑤顺序编排同样写 `__planner_state_Sequential`——双 checkpoint 非并行块专属〔场景四 JSON 片段〕；`AgenticScopeAccess`/`MonitoredExecution` 两辅助类型首现处一行规格；原 §9/§10/§11 顺移为 §10/§11/§12，篇内受累引用 1 处〔Planner 表 terminated 行 §9 坑位 3 → §10 坑位 3〕+ 夹内受累引用 1 处〔12 篇坑位清单 §9 坑位 3 → §10，逐条读语境核实〕，其余外部引用全为篇级或 §8 以前零受累；结构自检与 mermaid audit 0 发现，本节零新增 mermaid）。
