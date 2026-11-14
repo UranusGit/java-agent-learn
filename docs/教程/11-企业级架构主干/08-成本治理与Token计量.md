@@ -228,7 +228,9 @@ public class TokenMeteringAdvisor implements CallAdvisor, StreamAdvisor {
     @Override
     public int getOrder() {
         // 在 MemoryAdvisor 之后执行（先注入上下文再计量）
-        return Ordered.LOWEST_PRECEDENCE;
+        // ★ 不能返回 LOWEST_PRECEDENCE：终端 ChatModelCallAdvisor 的 order 就是它，
+        //   同序时终端先入链、排在你前面并直接返回模型响应——你的 Advisor 永远不执行且不报错
+        return Ordered.LOWEST_PRECEDENCE - 1000;
     }
 
     @Override
@@ -579,13 +581,17 @@ public final class CostAnomalyDetector {
     /** 输入一个统计窗口的成本（如每小时/每天），返回异常等级；纯 JDK，无外部依赖 */
     public Severity observe(double windowCost) {
         if (samples == 0) { mean = windowCost; variance = 0; samples = 1; return Severity.NORMAL; }
+        // 先用"更新前的基线"打分：异常检测的标准姿势是拿 t-1 的模型判 t 的样本。
+        // 若先更新再打分，本次异常会把基线和方差一起拉大、z 被自己稀释
+        //（实测：5 个窗口稳定 100、第 6 个窗口 400，先更新再打分只算出 2σ，恰好放过要抓的突刺）
+        double std = Math.sqrt(variance);
+        double z = std < 1e-9 ? (windowCost > mean ? 99 : 0) : (windowCost - mean) / std;
+        // 打分之后再更新基线：异常样本照常进模型，基线才追得上新常态
         double diff = windowCost - mean;
         mean += alpha * diff;                                        // 基线向本次成本移动
         variance = (1 - alpha) * (variance + alpha * diff * diff);   // 方差的 EWMA 更新
         samples++;
         if (samples < warmupWindows || mean <= 0) return Severity.NORMAL;
-        double std = Math.sqrt(variance);
-        double z = std < 1e-9 ? (windowCost > mean ? 99 : 0) : (windowCost - mean) / std;
         if (z >= 5) return Severity.CRITICAL;   // 5σ：先限流/硬闸再排查，别等账单
         if (z >= 3) return Severity.WARN;       // 3σ：通知负责人并启动四维下钻
         return Severity.NORMAL;
@@ -814,7 +820,1154 @@ sum by (gen_ai_request_model) (rate(gen_ai_client_token_usage_total[5m]))
 ```
 
 
-## 8. 适用场景
+## 8. 企业级应用场景
+
+> **本节做什么**：前文讲透了计量的机制（usage 读取、Advisor 归因、预算软硬闸、异常检测、路由与缓存优化）；本节把这些机制装进真实企业的业务现场——每个行业"什么需求逼出成本治理"、用本篇哪个形态接住、demo 跑起来什么读数。与 §9「适用/不适用」的分工：那边是"要不要做成本治理"的选型判断题，本节是"做的时候各行业长什么样"的行业现场题。
+>
+> **demo 口径**：六个场景共用一个 **test117 纯 Java 小工程**（不是 Boot 工程）——成本计量全是"输入 → 算账 → 出数"的确定性逻辑，没有 HTTP 面，因此用 `mvn compile exec:java` 直跑、控制台看读数。**零联网、零真实 LLM**：场景一的模型是桩、场景二的流式帧是手工构造、其余四个是纯 JDK 计算，所有预期输出都是 /tmp 实跑原文，逐字可复现。
+
+### 8.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：什么需求 | 卡点：为什么常规做不到 | 落点：本篇哪个形态接住 |
+|---|---|---|---|
+| AI SaaS·多租户计费 | 每个租户独立预算，月底按用量出账单 | 用量散在各调用方日志里，聚合口径对不齐 | §3.2 计量 Advisor + §3.4 按租户报表（场景一） |
+| AI SaaS·FinOps 月度对账 | 财务问"这些 Token 数字从哪来、怎么验" | 面板看不见原始计数，只能信人嘴 | §2.1 gen_ai 指标 + SimpleMeterRegistry 读回（场景二） |
+| 金融·预算风控 | 额度花完必须立刻停，不能"先花再说" | 先查余额再调用的方案在并发下集体穿透 | §4.3 预占式硬闸 + fail-closed（场景三） |
+| 在线教育·免费额度 | 免费用户额度将尽时降级而不是断服 | 只有"允许/拒绝"两档，没有中间态 | §4.2 / §4.5 软闸三档（场景四） |
+| 电商·大促值班 | 晚 8 点成本突增，要分清是流量还是异常 | 固定阈值挡不住峰谷，也发现不了缓慢漂移 | §4.4 基线偏离检测（场景五） |
+| 跨境电商·多模型混用 | 同一平台跑三家模型，要按模型出对账单 | 各家计价单位不同，人工折算必错 | §3.3 单价表 + §5.3 成本对照（场景六） |
+| 内容平台·长 System Prompt | 知识库上万 Token，每次调用全价重算 | 不知道缓存能省多少、命中率低在哪 | §6.2 Prompt Caching 成本核算（场景六） |
+| 研发平台·模型路由 | 简单任务也用大模型，成本下不来 | 不敢降级——没有量化对比说服业务方 | §5.1 / §5.3 路由策略与成本效益表（场景六） |
+| 企业 IT·部门预算 | 每个部门的 Agent 有独立月度额度 | 按人/按部门归因在网关层就丢了 | §3.1 归因链 + 四维台账（场景一） |
+| 游戏·单用户滥用 | 个别账号一夜刷爆预算 | 没有按用户维度的成本突增检测 | §4.4 单租户突增信号 |
+| 政务·私有化内网 | 内网没有 Prometheus/Grafana，成本照样要管 | 以为指标必须依赖外部基建 | §7 指标出口（SimpleMeterRegistry 即本地出口，场景二） |
+| 医疗·合规与计量 | 对话内容不能留，但用量必须可审计 | 把"记账"和"存内容"混成一件事 | §2.3 usage 只有数字、无内容；台账只存计量字段（场景一） |
+| 物流·批量任务 | 一批任务有整体预算，超了要暂停而不是逐条拒绝 | 按请求硬闸会把批次切成碎片 | §4.3 硬闸按"批"生效的边界 |
+| 客服 SaaS·上下文膨胀 | 每请求成本缓慢上涨，月底才发现 | 总成本没超标，单位成本早已翻倍 | §4.4 每请求成本环比信号 |
+| 律所·供应商切换 | 换模型前要算清楚省多少、质量差多少 | 没有统一的成本口径做横向比较 | §3.3 价格表 + §5.3 效益分析（场景六） |
+
+### 8.2 重点场景 × 基础 demo：照抄就能跑
+
+六个落地形态，全部是自包含的最小实践件：一个 pom + 六个落地的 main 类，不依赖文档之外任何已有工程。
+
+> **demo 工程约定**：包根 `test.test117`，纯 Java main（无 Spring Boot 启动类、无 `application.yml`、不占端口），跑法一律
+> `mvn compile exec:java -Dexec.mainClass=test.test117.<场景类名>`。
+> 工程号本身可以换（本篇 = **test117**），包名与文件路径逐字自洽这一条不能破。
+> 启动时控制台会先出现三行 `SLF4J(W): No SLF4J providers were found.` —— 这是 Spring AI 的日志门面没配实现时的提示，**与业务输出无关**，下文预期输出块不再重复这三行。
+
+`pom.xml` 全文（空目录起步包——依赖只引"计量要用到的三件"，不引 starter、不引自动装配）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 企业级场景 demo 工程：六个场景全是成本计量与预算决策逻辑，没有 HTTP 面 → 纯 Java main + exec:java 直跑 -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>test</groupId>
+    <artifactId>test117</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+
+    <properties>
+        <!-- 本体系编译目标 Java 21 -->
+        <maven.compiler.source>21</maven.compiler.source>
+        <maven.compiler.target>21</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- 默认主类；逐场景运行时用 -Dexec.mainClass 覆盖 -->
+        <exec.mainClass>test.test117.S1AttributionLedgerMain</exec.mainClass>
+    </properties>
+
+    <dependencies>
+        <!-- 场景一：ChatClient + 自定义 Advisor（计量挂在顾问链上，不引 starter、不碰自动装配） -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-client-chat</artifactId>
+            <version>2.0.0</version>
+        </dependency>
+        <!-- 场景一/二：Usage/ChatResponse/ChatResponseMetadata 等模型层类型（显式声明，不靠传递依赖） -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-model</artifactId>
+            <version>2.0.0</version>
+        </dependency>
+        <!-- 场景二：SimpleMeterRegistry 当确定性指标出口（版本随 Boot 4.1.0 的 micrometer.version=1.17.0） -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+            <version>1.17.0</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- 跑法：mvn compile exec:java -Dexec.mainClass=test.test117.S1AttributionLedgerMain -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.6.4</version>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+工程目录树（六个场景六个文件，骨架互相独立）：
+
+```text
+test117/
+├── pom.xml                                        # 依赖三件套 + exec 插件（上面已给全文）
+└── src/main/java/test/test117/
+    ├── S1AttributionLedgerMain.java               # 场景一：四维归因台账 + 月度账单（ChatClient + 计量 Advisor）
+    ├── S2MetricOutletMain.java                    # 场景二：流式用量聚合 + SimpleMeterRegistry 指标出口
+    ├── S3HardGateMain.java                        # 场景三：预算硬闸，原子预占 + 多退少补 + fail-closed
+    ├── S4SoftGateMain.java                        # 场景四：预算软闸三档，降级模型 + 输出上限收紧
+    ├── S5AnomalyMain.java                         # 场景五：成本异常检测，EWMA 基线 + z-score
+    └── S6SavingsMain.java                         # 场景六：降本核算台，模型路由分布 + Prompt 缓存折扣
+```
+
+**场景一：AI SaaS·四维归因台账与月度账单——"这笔钱到底该记在谁头上"**
+
+- **业务现场**：平台有三家租户，运营月底要出账单：谁用了多少 Token、该收多少钱。财务只认明细，不认"总量乘以均价"。
+- **痛点**：用量要么没记，要么散落在各 Controller 的日志里——同一次对话的记忆注入、工具循环、重试分支各记各的，账单永远对不齐。
+- **落点**：§3.2 的计量 Advisor 作为**唯一收口点**（所有调用都穿链）、§3.3 的单价表把 Token 翻译成钱、§3.4 的按租户聚合出账单。demo 用桩模型固定每次用量，账单数字因此逐字可核对。
+
+> **实证坑（本篇 §3.2 原代码照抄必炸的静默错误）**：计量 Advisor 的 `getOrder()` 不能返回 `Ordered.LOWEST_PRECEDENCE`。顾问链的终端是 `ChatModelCallAdvisor`，它的 order **就是** `LOWEST_PRECEDENCE`；同序时终端先被压入链、排在你的 Advisor 前面，而终端直接返回模型响应——**你的 Advisor 永远不会被调用，且不报任何错**（demo 第一版实测台账为空，正是这个原因）。正确取值是 `Ordered.LOWEST_PRECEDENCE - 1000`：既在最内层，又严格排在终端之前。§3.2 已按此修正。
+
+```java
+// test/test117/S1AttributionLedgerMain.java —— 场景一：SaaS 计费对账，三维归因台账 + 月度账单
+package test.test117;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.metadata.DefaultUsage;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.core.Ordered;
+
+/**
+ * 场景一：AI SaaS 平台月末对账——每次调用一条台账，按租户/用户/会话/模型四维归因，再汇总成月度账单。
+ * 桩模型按请求的模型档位返回固定用量（零联网、零 token 消耗），账单数字全部可复现。
+ * 归因链路的顺序是：Advisor 拦截 → 读 usage → 计价 → 入台账 → 聚合报表，本类把五步串成一个 main。
+ */
+public class S1AttributionLedgerMain {
+
+    /** 六次调用 → 台账 → 账单：跑完直接得到"谁用了多少、该收多少钱" */
+    public static void main(String[] args) {
+        // 归因台账：每次调用追加一条（生产环境 = 写时序库/数仓，见正文 §3.1 归因链的 S2 分支）
+        List<TokenUsageRecord> ledger = new ArrayList<>();   // 明细（事实表）
+        CostCalculator calculator = new CostCalculator();    // 计价器：把 token 翻译成钱
+
+        // 桩模型 + 计量 Advisor 挂默认链：Advisor 是成本的"收口点"——所有调用都要穿过它
+        // 生产环境这里换真模型 + 真 Advisor，计量代码一行不用改（差别只在 usage 的来源）
+        ChatClient client = ChatClient.builder(new FakeChatModel())
+                .defaultAdvisors(new MeteringAdvisor(ledger))
+                .build();
+
+        // 三家租户 × 六次调用：acme 混用两档模型，globex 全走便宜档，initech 单次大模型
+        chat(client, "acme", "u-1", "conv-101", "deepseek-chat", "查一下订单 8001 的物流状态");
+        chat(client, "acme", "u-1", "conv-101", "deepseek-chat", "继续：如果延迟了帮我催一下");
+        chat(client, "acme", "u-2", "conv-102", "gpt-4o", "把上季度销售数据做个归因分析");
+        chat(client, "globex", "u-9", "conv-201", "deepseek-chat", "退货政策是什么？");
+        chat(client, "globex", "u-9", "conv-201", "deepseek-chat", "那运费谁承担？");
+        chat(client, "initech", "u-7", "conv-301", "gpt-4o", "帮我审一遍这份合同条款");
+
+        // 台账是"事实表"：一次调用一行，任何维度报表都从它派生——先有明细，再有账单
+        System.out.println("== 归因台账（每次调用一条，时间列省略以保持输出可复现） ==");
+        int no = 1;
+        for (TokenUsageRecord r : ledger) {
+            System.out.printf("[%d] 租户=%-7s 用户=%-3s 会话=%-8s 模型=%-13s 输入=%4d 输出=%3d 合计=%4d 费用=$%s%n",
+                    no++, r.tenantId(), r.userId(), r.conversationId(), r.modelId(),
+                    r.inputTokens(), r.outputTokens(), r.totalTokens(),
+                    calculator.calculate(r.modelId(), r.inputTokens(), r.outputTokens()).toPlainString());
+        }
+
+        // 月度账单：按租户分组后做三维汇总（费用 / Token / 调用次数），与正文 §3.4 的聚合骨架同款。
+        // collectingAndThen 的第二参是"组内归约"：分组只负责分桶，真正的算账发生在这里
+        Map<String, TenantCostSummary> bill = ledger.stream().collect(Collectors.groupingBy(
+                TokenUsageRecord::tenantId,
+                Collectors.collectingAndThen(Collectors.toList(), list -> new TenantCostSummary(
+                        list.stream()
+                                .map(r -> calculator.calculate(r.modelId(), r.inputTokens(), r.outputTokens()))
+                                .reduce(BigDecimal.ZERO, BigDecimal::add),
+                        list.stream().mapToLong(TokenUsageRecord::totalTokens).sum(),
+                        list.size()))));
+
+        System.out.println();
+        System.out.println("== 月度账单（按租户汇总，费用降序） ==");
+        bill.entrySet().stream()
+                .sorted(Map.Entry.<String, TenantCostSummary>comparingByValue(
+                        Comparator.comparing(TenantCostSummary::totalCost).reversed()))
+                .forEach(e -> System.out.printf("%-8s 调用=%d 次 Token=%5d 费用=$%s%n",
+                        e.getKey(), e.getValue().calls(), e.getValue().totalTokens(),
+                        e.getValue().totalCost().toPlainString()));
+
+        // 总计行不是"再查一次库"，而是把已算好的租户汇总再归约一层——同一份口径算到底，报表才对得上
+        BigDecimal grandCost = bill.values().stream()
+                .map(TenantCostSummary::totalCost).reduce(BigDecimal.ZERO, BigDecimal::add);
+        long grandTokens = bill.values().stream().mapToLong(TenantCostSummary::totalTokens).sum();
+        long grandCalls = bill.values().stream().mapToLong(TenantCostSummary::calls).sum();
+        System.out.printf("%-8s 调用=%d 次 Token=%5d 费用=$%s%n", "合计", grandCalls, grandTokens,
+                grandCost.toPlainString());
+    }
+
+    /** 一次带归因参数的调用：租户/用户/会话经 Advisor 参数进 context，模型档位经 options 进 Prompt */
+    private static void chat(ChatClient client, String tenantId, String userId,
+                             String conversationId, String model, String message) {
+        // content() 只是取值语法糖，底层仍会跑完整条 Advisor 链——计量 Advisor 因此一定会被触发
+        client.prompt()
+                .user(message)
+                // options() 收 Builder 不收成品——与正文 §3.2 的请求构造口径一致
+                .options(ChatOptions.builder().model(model))
+                .advisors(a -> a.param("tenantId", tenantId)
+                        .param("userId", userId)
+                        // 会话维度直接复用 Spring AI 的会话键——与记忆 Advisor 共用同一把钥匙，不另造字段
+                        .param(ChatMemory.CONVERSATION_ID, conversationId))
+                .call()
+                .content();
+    }
+
+    /** 桩模型：按请求档位回固定用量（deepseek-chat 900/250，gpt-4o 1200/400），读数确定可对账 */
+    static class FakeChatModel implements ChatModel {
+
+        @Override
+        public ChatResponse call(Prompt prompt) {
+            // 请求里带的模型名决定这份"假账单"的档位——归因维度里的 modelId 也就有了真实来源。
+            // 真模型这里返回的是供应商真实 usage，本 demo 用固定值换来"账单逐字可核对"
+
+            String model = prompt.getOptions() != null && prompt.getOptions().getModel() != null
+                    ? prompt.getOptions().getModel() : "deepseek-chat";
+            DefaultUsage usage = switch (model) {
+                case "gpt-4o" -> new DefaultUsage(1200, 400);
+                default -> new DefaultUsage(900, 250);          // deepseek-chat 档
+            };
+            return ChatResponse.builder()
+                    .generations(List.of(new Generation(new AssistantMessage("（桩模型固定回复）"))))
+                    // 用量必须放进 metadata.usage——计费 Advisor 从这里读，换成真实供应商时同位置同类型
+                    .metadata(ChatResponseMetadata.builder().model(model).usage(usage).build())
+                    .build();
+        }
+    }
+
+    /**
+     * 计量 Advisor（正文 §3.2 TokenMeteringAdvisor 的 call 侧骨架）：拦截调用、读用量、按四维归因入账。
+     * 它是"一次调用只记一笔"的唯一位置——散落在各 Controller 里记账，迟早会漏（工具循环、重试分支都会绕过）。
+     */
+    static class MeteringAdvisor implements CallAdvisor {
+
+        private final List<TokenUsageRecord> ledger;
+
+        MeteringAdvisor(List<TokenUsageRecord> ledger) {
+            this.ledger = ledger;
+        }
+
+        @Override
+        public String getName() {
+            // 名字会进 Advisor 观测的 advisorName 属性——排障时靠它区分链上每个顾问
+            return "MeteringAdvisor";
+        }
+
+        @Override
+        public int getOrder() {
+            // 排在链最内层、但必须严格小于 LOWEST_PRECEDENCE：终端模型调用顾问（ChatModelCallAdvisor）
+            // 的 order 就是 LOWEST_PRECEDENCE，同值时它先被压栈、排在你前面——你的 advisor 永远轮不到执行
+            return Ordered.LOWEST_PRECEDENCE - 1000;
+        }
+
+        @Override
+        public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+            ChatClientResponse response = chain.nextCall(request);
+            var usage = response.chatResponse().getMetadata().getUsage();
+            var ctx = request.context();   // .advisors(a -> a.param(...)) 传入的归因参数全在这个 Map 里
+
+            ledger.add(new TokenUsageRecord(
+                    (String) ctx.get("tenantId"),
+                    (String) ctx.get("userId"),
+                    (String) ctx.get(ChatMemory.CONVERSATION_ID),
+                    // Spring AI 2.0 的 ChatClientRequest 没有 chatOptions()：模型档位从 prompt().getOptions() 取
+                    request.prompt().getOptions() != null
+                            ? request.prompt().getOptions().getModel() : "default",
+                    // 判空纪律（正文 §2.3）：接口返回包装类型，供应商不回传时可能是 null，入账前统一兜 0
+                    nvl(usage == null ? null : usage.getPromptTokens()),
+                    nvl(usage == null ? null : usage.getCompletionTokens()),
+                    nvl(usage == null ? null : usage.getTotalTokens())));
+            return response;
+        }
+
+        /** 包装类型 → 基本类型的统一兜底：三个 getter 都可能是 null，三处各写一遍判空容易漏 */
+        private static int nvl(Integer v) {
+            return v == null ? 0 : v;   // 兜 0 而不是抛异常：计量出错不能打断业务调用
+        }
+    }
+
+    /**
+     * 台账记录：正文 §3.2 TokenUsageRecord 的字段子集（时间列在 demo 里省略，保证输出逐字可复现）。
+     * 生产里这一行会落成数仓表的一行：租户/用户/会话三列是归因维度，模型与 token 三列是计价输入。
+     */
+    record TokenUsageRecord(String tenantId, String userId, String conversationId, String modelId,
+                            int inputTokens, int outputTokens, int totalTokens) {
+    }
+
+    /** 按租户的月度汇总（正文 §3.4 TenantCostSummary 同款三维）——费用、用量、调用次数缺一不可 */
+    record TenantCostSummary(BigDecimal totalCost, long totalTokens, long calls) {
+    }
+
+    /** 单价表 + 计费（正文 §3.3 CostCalculator 同款：每百万 Token 美元价，BigDecimal 6 位 HALF_UP） */
+    static class CostCalculator {
+
+        // 单价只放 demo 用到的两档；生产价格以供应商实时报价为准，且应放配置中心而非硬编码
+        private static final Map<String, ModelPricing> PRICING = Map.of(
+                "gpt-4o", new ModelPricing(2.50, 10.00),
+                "deepseek-chat", new ModelPricing(0.14, 0.28));
+
+        /** 输入/输出分开计价：输出单价普遍是输入的 2-10 倍，混算会把"输出优化"的收益算丢 */
+        BigDecimal calculate(String modelId, long inputTokens, long outputTokens) {
+            // 未知模型兜底价：宁可高估（预算闸按高估算才安全），不可低估成"看起来便宜"
+            ModelPricing pricing = PRICING.getOrDefault(modelId, new ModelPricing(1.0, 2.0));
+            // 先按整数乘、再除 100 万：全程 BigDecimal，避免 double 在"分"级别上的累计误差
+            BigDecimal inputCost = BigDecimal.valueOf(inputTokens)
+                    .multiply(BigDecimal.valueOf(pricing.inputPerMillion()))
+                    .divide(BigDecimal.valueOf(1_000_000), 6, RoundingMode.HALF_UP);
+            BigDecimal outputCost = BigDecimal.valueOf(outputTokens)
+                    .multiply(BigDecimal.valueOf(pricing.outputPerMillion()))
+                    .divide(BigDecimal.valueOf(1_000_000), 6, RoundingMode.HALF_UP);
+            return inputCost.add(outputCost);
+        }
+
+        /** 单价对：输入/输出分开存——两者差价可达数十倍，合成一个数就算不准账 */
+        private record ModelPricing(double inputPerMillion, double outputPerMillion) {
+        }
+    }
+}
+```
+
+✅ **跑一下**（编译并运行场景一）：
+
+```bash
+mvn compile exec:java -Dexec.mainClass=test.test117.S1AttributionLedgerMain
+```
+
+预期输出（六条明细 + 三行租户账单 + 一行合计，逐字复现）：
+
+```text
+== 归因台账（每次调用一条，时间列省略以保持输出可复现） ==
+[1] 租户=acme    用户=u-1 会话=conv-101 模型=deepseek-chat 输入= 900 输出=250 合计=1150 费用=$0.000196
+[2] 租户=acme    用户=u-1 会话=conv-101 模型=deepseek-chat 输入= 900 输出=250 合计=1150 费用=$0.000196
+[3] 租户=acme    用户=u-2 会话=conv-102 模型=gpt-4o        输入=1200 输出=400 合计=1600 费用=$0.007000
+[4] 租户=globex  用户=u-9 会话=conv-201 模型=deepseek-chat 输入= 900 输出=250 合计=1150 费用=$0.000196
+[5] 租户=globex  用户=u-9 会话=conv-201 模型=deepseek-chat 输入= 900 输出=250 合计=1150 费用=$0.000196
+[6] 租户=initech 用户=u-7 会话=conv-301 模型=gpt-4o        输入=1200 输出=400 合计=1600 费用=$0.007000
+
+== 月度账单（按租户汇总，费用降序） ==
+acme     调用=3 次 Token= 3900 费用=$0.007392
+initech  调用=1 次 Token= 1600 费用=$0.007000
+globex   调用=2 次 Token= 2300 费用=$0.000392
+合计       调用=6 次 Token= 7800 费用=$0.014784
+```
+
+读数三判据：① 台账按**调用序**逐条落账，一条不多一条不少——六次调用六条记录，是"收口点只有一个"的直接证据；② acme 混用两档模型，费用 0.007392 = 两次 deepseek（0.000196×2）+ 一次 gpt-4o（0.007000），**单价差异在账单上被如实放大**；③ 合计行 0.014784 = 三家租户费用之和，与明细逐条相加一致——报表口径从明细一路算到底，不存在"汇总时另算一套"的偏差。**失败排查**：台账为空 → 计量 Advisor 的 `getOrder()` 返回了 `LOWEST_PRECEDENCE`（见上面实证坑）；台账有记录但模型列是 `default` → 请求没带 `.options(...)`。
+
+**场景二：FinOps 指标出口·流式用量聚合与 Counter 读回——"面板上的数字从哪来、怎么验"**
+
+- **业务现场**：财务和运维共用一块成本面板，月底对账时双方各执一词——必须能拿出"原始计数器读数"做第三方。
+- **痛点**：流式响应的用量不是一个数，而是一串帧里"偶尔出现"的字段；更常见的是把每次调用的 `conversationId` 塞进指标标签，直接把时序库基数打爆。
+- **落点**：§2.4 的帧级聚合（`UsageCalculator.getCumulativeUsage`）+ §2.1 的指标名与标签分工（租户是低基数，可进标签；会话是高基数，只进台账/Trace）+ §7 的"指标出口"——`SimpleMeterRegistry` 与 `/actuator/metrics` 是同一份数据的两个出口。
+
+> **实证口径**：`UsageCalculator.getCumulativeUsage(Usage, ChatResponse)` 的形参名是 `(currentUsage, previousChatResponse)`，但源码语义就是"两份 usage 相加"（`promptTokens/completionTokens/totalTokens` 逐项累加，缓存读写字段也累加）；折叠调用时把"已有累计"放第一参、把"本帧完整响应"放第二参即可。无用量帧的 `metadata.usage` 是 `EmptyUsage`（总量恒 0，**不是 null**），所以判据写成 `totalTokens != null && totalTokens > 0` 就能安全跳过中间帧。
+
+```java
+// test/test117/S2MetricOutletMain.java —— 场景二：流式用量聚合 + SimpleMeterRegistry 指标出口自证
+package test.test117;
+
+import java.util.List;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.metadata.DefaultUsage;
+import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.support.UsageCalculator;
+
+/**
+ * 场景二：FinOps 的"数据面自证"——流式响应的用量怎么聚合、聚合完往哪写、写进去怎么读回来。
+ * 全程离线：帧是手工构造的 ChatResponse，指标出口是进程内的 SimpleMeterRegistry（与 /actuator/metrics 同一份数据）。
+ */
+public class S2MetricOutletMain {
+
+    // 指标名照 gen_ai 语义约定：真实框架的 Token Counter 就是这个名字（正文 §2.1）
+    private static final String TOKEN_USAGE = "gen_ai.client.token.usage";
+
+    public static void main(String[] args) {
+        // 本场景两段：先把"流式帧怎么合成一次调用的用量"跑通，再把结果写进指标出口并读回
+        // SimpleMeterRegistry 是进程内实现：与 Boot 装配的注册表同一套 API，只是导出端换成了内存读数
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+
+        // 一次流式调用的 4 帧：前两帧各带一半用量，第三帧没有用量（多数供应商只在最后一帧给），第四帧收尾
+        List<ChatResponse> frames = List.of(
+                frame(new DefaultUsage(60, 20)),
+                frame(new DefaultUsage(60, 20)),
+                frame(null),                         // 无用量帧 → 框架兜底成 EmptyUsage（总量 0）
+                frame(new DefaultUsage(36, 0)));
+
+        System.out.println("== 帧级用量聚合（UsageCalculator.getCumulativeUsage） ==");
+        Usage acc = null;                            // 累计值：从 null 开始，首帧直接落为初值
+        int i = 1;
+        for (ChatResponse f : frames) {
+            Usage frameUsage = f.getMetadata().getUsage();
+            System.out.printf("帧%d 本帧=(输入%s, 输出%s) ", i++, frameUsage.getPromptTokens(), frameUsage.getCompletionTokens());
+            // 判空 + >0 双条件：无用量帧（EmptyUsage 总量 0）不进累计，与正文 §2.4 的判据一致
+            if (frameUsage.getTotalTokens() != null && frameUsage.getTotalTokens() > 0) {
+                // 参数顺序是 (已有累计, 本帧的完整响应)：两者用量相加，多帧折叠即得整次调用的总量
+                acc = acc == null ? frameUsage : UsageCalculator.getCumulativeUsage(acc, f);
+                System.out.printf("→ 累计=(输入%d, 输出%d) 总=%d%n",
+                        acc.getPromptTokens(), acc.getCompletionTokens(), acc.getTotalTokens());
+            } else {
+                System.out.printf("→ 跳过，累计保持 (输入%d, 输出%d) 总=%d%n",
+                        acc.getPromptTokens(), acc.getCompletionTokens(), acc.getTotalTokens());
+            }
+        }
+
+        // 累计结果写进指标出口：一次流式调用记三笔（input/output/total），标签带租户与 token 类型
+        record(registry, "acme", acc);
+        // 同一租户再来一次非流式调用（一帧就给全量）——验证 Counter 是累加而不是覆盖
+        record(registry, "acme", new DefaultUsage(44, 10));
+        // 另一个租户：只走便宜档、调用量更大，账单报表靠标签区分
+        record(registry, "globex", new DefaultUsage(900, 250));
+
+        System.out.println();
+        System.out.println("== 指标出口（SimpleMeterRegistry 读回 Counter，单位=Token） ==");
+        // 按租户逐个读回：仪表盘上"租户成本排行"卡片取的就是这份按标签聚合的数据
+        for (String tenant : List.of("acme", "globex")) {
+            System.out.printf("%-7s 输入=%.1f 输出=%.1f 合计=%.1f%n", tenant,
+                    count(registry, tenant, "input"),
+                    count(registry, tenant, "output"),
+                    count(registry, tenant, "total"));
+        }
+        System.out.printf("全租户  输入=%.1f 输出=%.1f 合计=%.1f（同标签族跨租户求和）%n",
+                sum(registry, "input"), sum(registry, "output"), sum(registry, "total"));
+    }
+
+    /** 只覆写两处必需字段：文本内容与 usage——流式帧的真实形状就是"内容碎片 + 偶尔出现的用量"
+     *  （文本用固定串：本场景只关心计量，不关心模型说了什么） */
+    private static ChatResponse frame(Usage usage) {
+        var builder = ChatResponse.builder()
+                .generations(List.of(new Generation(new AssistantMessage("片段"))));
+        if (usage != null) {
+            builder.metadata(ChatResponseMetadata.builder().usage(usage).build());
+        }
+        // 不设 metadata 时框架给的是空 metadata，其 usage 是 EmptyUsage（总量恒 0）——不会返回 null
+        // 这正是"无用量帧"能安全穿过的原因：判空条件写成 totalTokens != null && > 0 就够了
+        return builder.build();
+    }
+
+    /** 写指标：一帧累计值拆成 input/output/total 三档，低基数租户标签可安全进指标 */
+    private static void record(SimpleMeterRegistry registry, String tenantId, Usage usage) {
+        increment(registry, tenantId, "input", usage.getPromptTokens());
+        increment(registry, tenantId, "output", usage.getCompletionTokens());
+        increment(registry, tenantId, "total", usage.getTotalTokens());
+    }
+
+    private static void increment(SimpleMeterRegistry registry, String tenantId, String type, Integer tokens) {
+        // Counter 名字 + 标签组合唯一确定一个计量器：同组合再次获取拿到的是同一个实例，计数自然累加
+        Counter counter = registry.counter(TOKEN_USAGE,
+                "gen_ai.token.type", type,
+                "tenant_id", tenantId);
+        counter.increment(tokens == null ? 0 : tokens);
+    }
+
+    /** 读回单个租户的某一档——等价于 /actuator/metrics/gen_ai.client.token.usage?tag=... 的读数
+     *  （生产用 PromQL 做同一件事，见正文 §7.2） */
+    private static double count(SimpleMeterRegistry registry, String tenantId, String type) {
+        Counter counter = registry.find(TOKEN_USAGE)
+                .tag("tenant_id", tenantId)
+                .tag("gen_ai.token.type", type)
+                .counter();
+        return counter == null ? 0 : counter.count();
+    }
+
+    /** 跨租户求和：同标签族的所有 Counter 相加——仪表盘"全平台总量"卡片的取数方式 */
+    private static double sum(SimpleMeterRegistry registry, String type) {
+        return registry.find(TOKEN_USAGE).tag("gen_ai.token.type", type)
+                .counters().stream().mapToDouble(Counter::count).sum();
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+mvn compile exec:java -Dexec.mainClass=test.test117.S2MetricOutletMain
+```
+
+预期输出（四帧聚合结果 + 两个租户的 Counter 读回 + 跨租户求和）：
+
+```text
+== 帧级用量聚合（UsageCalculator.getCumulativeUsage） ==
+帧1 本帧=(输入60, 输出20) → 累计=(输入60, 输出20) 总=80
+帧2 本帧=(输入60, 输出20) → 累计=(输入120, 输出40) 总=160
+帧3 本帧=(输入0, 输出0) → 跳过，累计保持 (输入120, 输出40) 总=160
+帧4 本帧=(输入36, 输出0) → 累计=(输入156, 输出40) 总=196
+
+== 指标出口（SimpleMeterRegistry 读回 Counter，单位=Token） ==
+acme    输入=200.0 输出=50.0 合计=250.0
+globex  输入=900.0 输出=250.0 合计=1150.0
+全租户  输入=1100.0 输出=300.0 合计=1400.0（同标签族跨租户求和）
+```
+
+读数三判据：① 帧 1+2+4 = (156,40)，帧 3 被跳过——**中间帧没有用量是常态，判空条件写错就会把"0"当成一次真实计量**；② acme 的读数是 250 而不是 196：流式那次（156,40）之后又追加了一次非流式调用（44,10），**同名同标签的 Counter 天然累加**，这正是仪表盘"当前小时消耗"卡片的取数方式；③ 全租户 1400 = acme 250 + globex 1150，按 `gen_ai.token.type` 标签族跨租户求和即可。**失败排查**：读回全是 0 → 计数器名字或标签键写错（标签是键值对，`tenant_id` 少一个下划线就是另一个计量器）；想加 `conversation_id` 标签 → 停手，会话是高基数，进台账或 Trace，不进指标。
+
+**场景三：金融预算风控·预占式硬闸——"20 个请求同时进来，预算只够 6 个"**
+
+- **业务现场**：租户日预算 6000 Token，晚高峰同一秒涌进 20 个请求，每个按最坏情况要 1000。风控要求：**宁可拒绝，不能超支**。
+- **痛点**：教科书式的"先查余额、再调用、后扣减"在并发下会集体穿透——20 个线程同时读到"还有 6000"，然后一起放行，花掉 20000。
+- **落点**：§4.3 的三个实现要点一次演示完：**原子预占**（查余额与扣额度合成一个 CAS 动作）、**先预占再调用**（按最坏情况算，结算时多退少补）、**fail-closed**（配额服务不可用时按耗尽处理）。demo 用 20 线程齐步走复现并发窗口，成功数稳定为 6。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant T as 请求线程（20 个并发）
+    participant G as BudgetReservationService
+    participant B as 额度存储（AtomicLong / Redis）
+    participant M as 模型调用
+
+    T->>G: tryReserve(acme, req-N, 1000)
+    G->>B: CAS 读余额并原子扣减
+    alt 扣减成功（前 6 个）
+        B-->>G: 余额 -1000
+        G-->>T: Reservation 凭证
+        T->>M: 发起模型调用（实际用量 600）
+        M-->>T: 响应 + usage=600
+        T->>G: commit(凭证, 600)
+        G->>B: 退还 400（多退少补）
+    else 余额不足（后 14 个）
+        B-->>G: 剩余 < 1000
+        G-->>T: Optional.empty（拒绝，不进模型调用）
+    end
+```
+
+读图抓两个点：① **扣减在模型调用之前**——预占失败连模型都不碰，钱一分不花；② **commit 只做"差额调整"**——预占按最坏情况、结算按真实用量，两者之差退还，额度因此是流动的而不是一次扣死。
+
+```java
+// test/test117/S3HardGateMain.java —— 场景三：多租户预算硬闸，原子预占 + 多退少补 + fail-closed
+package test.test117;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * 场景三：预算硬闸的并发正确性——20 个请求同时打进来，预算只够 6 个，
+ * 不做原子预占会"都查到有余额，然后一起放行"；做了预占则刚好放行 6 个。
+ * 结算阶段按真实用量多退少补；配额服务不可用时 fail-closed（按耗尽处理）。
+ */
+public class S3HardGateMain {
+
+    public static void main(String[] args) throws Exception {
+        // 单租户日预算 6000 token；每个请求按最坏情况预占 1000（输入估算 + 输出上限）。
+        // 预占按最坏情况算：只估输入的话，输出一超长就直接击穿预算
+        BudgetReservationService reservations = new BudgetReservationService(6_000);
+        int concurrentRequests = 20;
+
+        // 用 CountDownLatch 把 20 个线程卡在同一起跑线——并发窗口越集中，"先查后扣"的穿透越容易复现
+        // 用与请求数等量的线程池，保证 20 个请求真正同时冲进来——线程不够会把并发窗口拉长，穿透反而难复现
+        ExecutorService pool = Executors.newFixedThreadPool(concurrentRequests);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger reserved = new AtomicInteger();
+        AtomicInteger rejected = new AtomicInteger();
+        // 只有预占成功的请求才有凭证；阶段二凭这些凭证结算，失败请求不留任何额度痕迹
+        List<Reservation> granted = new ArrayList<>();
+        List<String> rejectReasons = java.util.Collections.synchronizedList(new ArrayList<>());
+
+        List<Future<?>> futures = new ArrayList<>();
+        for (int n = 0; n < concurrentRequests; n++) {
+            String requestId = "req-" + n;
+            futures.add(pool.submit(() -> {
+                start.await();                                        // 齐步走
+                Optional<Reservation> r = reservations.tryReserve("acme", requestId, 1_000);
+                if (r.isPresent()) {
+                    reserved.incrementAndGet();
+                    synchronized (granted) {
+                        granted.add(r.get());                         // 先收集，结算放到第二阶段
+                    }
+                } else {
+                    rejected.incrementAndGet();
+                    rejectReasons.add(reservations.lastRejectReason());
+                }
+                return null;
+            }));
+        }
+        // 发令后立刻等全部任务结束：结算必须等预占阶段全部完成，否则会出现"边扣边退"的时序噪声
+        start.countDown();
+        for (Future<?> f : futures) {
+            f.get(10, TimeUnit.SECONDS);
+        }
+        pool.shutdown();                                              // 线程池用完即关，避免 demo 进程挂住
+
+        System.out.println("== 阶段一：20 个请求并发预占（预算 6000，单请求预占 1000） ==");
+        System.out.printf("预占成功=%d 拒绝=%d 剩余=%d%n", reserved.get(), rejected.get(), reservations.remaining());
+        System.out.println("拒绝原因（全部同一条）=" + rejectReasons.get(0));
+
+        // 阶段二：每个成功请求按真实用量 600 结算——预占 1000 退 400，多退少补。
+        // 顺序上是"先全部预占、再统一结算"：真实系统里同样是预占先于调用、结算晚于返回
+        System.out.println();
+        System.out.println("== 阶段二：按真实用量 600 结算（多退少补） ==");
+        granted.forEach(r -> reservations.commit(r, 600));
+        System.out.printf("结算完成：6 × 600 = %d，剩余=%d%n", granted.size() * 600, reservations.remaining());
+
+        // 阶段三：结算释放出的额度可以继续放行——证明预占不是"死锁额度"。
+        // 预占-结算闭环的收益就在这里：额度是流动的，不是一次扣死后等日终清零
+        System.out.println();
+        System.out.println("== 阶段三：结算后再来一笔 1000 ==");
+        Optional<Reservation> again = reservations.tryReserve("acme", "req-after-settle", 1_000);
+        System.out.printf("预占结果=%s 剩余=%d%n", again.isPresent() ? "成功" : "拒绝", reservations.remaining());
+
+        // 阶段四：配额服务不可用——fail-closed，无法证明还有预算时一律按耗尽处理。
+        // 注意与限流器的 fail-open 相反：LLM 调用发出去 Token 就真花了，事后撤不回来
+        System.out.println();
+        System.out.println("== 阶段四：配额服务不可用（fail-closed） ==");
+        reservations.setAvailable(false);
+        Optional<Reservation> failClosed = reservations.tryReserve("acme", "req-fail-closed", 1_000);
+        System.out.printf("预占结果=%s 原因=%s%n",
+                failClosed.isPresent() ? "成功" : "拒绝", reservations.lastRejectReason());
+    }
+
+    /** 预占凭证：一份额度从"预占"到"结算/释放"全程带着它，防止重复结算 */
+    record Reservation(String tenantId, String requestId, int reservedTokens) {
+    }
+
+    /** 纯内存版配额服务：生产把 AtomicLong 换成 Redis Lua 原子扣减，语义不变 */
+    static class BudgetReservationService {
+
+        // 剩余额度（生产 = Redis 里的租户余额）；AtomicLong 的 CAS 在这里就是"原子扣减"的最简替身
+        private final AtomicLong remaining;
+        private final Map<String, Reservation> open = new ConcurrentHashMap<>();  // 在途预占：requestId → 凭证
+        private volatile boolean available = true;               // 配额存储可用性（模拟 Redis 不可达）
+        private volatile String lastRejectReason = "";
+
+        BudgetReservationService(long dailyBudget) {
+            this.remaining = new AtomicLong(dailyBudget);
+        }
+
+        /**
+         * 查余额与扣额度合成一个原子动作：CAS 循环保证并发下不会"都查到够，然后一起扣成负数"。
+         * 返回 empty 表示拒绝——调用方据此 fail-closed，不再调用模型。
+         */
+        Optional<Reservation> tryReserve(String tenantId, String requestId, int estimate) {
+            if (!available) {
+                lastRejectReason = "预算服务不可用，按耗尽处理（fail-closed）";
+                return Optional.empty();
+            }
+            while (true) {
+                long current = remaining.get();
+                if (current < estimate) {
+                    lastRejectReason = "今日预算不足（剩余额度不够本次预占）";
+                    return Optional.empty();
+                }
+                // CAS 成功才真正扣减；失败说明别的线程刚改过余额，重读再来
+                if (remaining.compareAndSet(current, current - estimate)) {
+                    Reservation reservation = new Reservation(tenantId, requestId, estimate);
+                    open.put(requestId, reservation);            // 在途台账：崩溃恢复时据此释放
+                    return Optional.of(reservation);
+                }
+            }
+        }
+
+        /** 结算：实际用量少于预占 → 退还差额；多于预占 → 补扣（这里 demo 只演示前一种） */
+        void commit(Reservation reservation, int actualTokens) {
+            if (open.remove(reservation.requestId()) == null) {
+                return;                                          // 已被结算/释放过——幂等，防重复退款
+            }
+            remaining.addAndGet(reservation.reservedTokens() - actualTokens);
+        }
+
+        /** 失败释放：调用抛异常时额度必须原样退回，否则预算被永久吃掉
+         *  （本 demo 没触发异常分支，但生产这条路径必须存在——它与 commit 的幂等语义成对） */
+        void release(Reservation reservation) {
+            if (open.remove(reservation.requestId()) != null) {
+                remaining.addAndGet(reservation.reservedTokens());
+            }
+        }
+
+        long remaining() {
+            return remaining.get();
+        }
+
+        void setAvailable(boolean available) {
+            this.available = available;
+        }
+
+        String lastRejectReason() {
+            return lastRejectReason;
+        }
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+mvn compile exec:java -Dexec.mainClass=test.test117.S3HardGateMain
+```
+
+预期输出（四个阶段：并发预占 / 结算 / 结算后放行 / fail-closed）：
+
+```text
+== 阶段一：20 个请求并发预占（预算 6000，单请求预占 1000） ==
+预占成功=6 拒绝=14 剩余=0
+拒绝原因（全部同一条）=今日预算不足（剩余额度不够本次预占）
+
+== 阶段二：按真实用量 600 结算（多退少补） ==
+结算完成：6 × 600 = 3600，剩余=2400
+
+== 阶段三：结算后再来一笔 1000 ==
+预占结果=成功 剩余=1400
+
+== 阶段四：配额服务不可用（fail-closed） ==
+预占结果=拒绝 原因=预算服务不可用，按耗尽处理（fail-closed）
+```
+
+读数四判据：① **成功数恰好 6**（6000 ÷ 1000），多一个就说明扣减不是原子的；② 结算后剩余 2400 = 6000 − 6×600，多退少补按真实用量收口；③ 结算释放的额度能被后续请求继续用（1400 = 2400 − 1000），证明预占不是"死锁额度"；④ 存储不可用时直接拒绝且原因明确——**fail-closed 是硬闸与限流器最本质的区别**（限流器 fail-open 保可用，硬闸 fail-closed 保成本）。**失败排查**：成功数大于 6 → 用了"先 get 再 set"而不是 CAS；报 `IllegalMonitorStateException` 之类 → 别在预占临界区里加锁做 I/O，真实系统把 CAS 换成 Redis Lua 或 `SETNX`。
+
+**场景四：在线教育免费额度·软闸三档——"额度将尽时降级，不是断服"**
+
+- **业务现场**：免费用户每月 10 万 Token，运营要求"用到 50% 提醒、80% 降档、100% 停止"，且降档时用户仍能正常提问。
+- **痛点**：只有"允许/拒绝"两档的闸门，要么花超、要么在 80% 时就把用户挡在门外，体验断崖。
+- **落点**：§4.2 软闸（预算不足时换便宜模型继续服务）与 §4.5 三档评估合并成一张决策表：档位决定"调不调、用哪个模型、允许生成多少"。判据里的边界一律取 **≥**——80% 正好触线就该降级。
+
+```java
+// test/test117/S4SoftGateMain.java —— 场景四：预算软闸，三档评估 + 降级模型 + 输出上限收紧
+package test.test117;
+
+import java.util.List;
+
+/**
+ * 场景四：软闸决策台——同一个预算链上，50% 提醒、80% 降级、100% 拒绝三档怎么落成一次具体决策。
+ * 判据全部来自"已用/预算"比例，纯计算、可复现；生产把这份表接到配额服务的状态查询上即可。
+ */
+public class S4SoftGateMain {
+
+    public static void main(String[] args) {
+        // 五个租户刻意覆盖四档边界：30%（正常）、60%（过 50% 提醒线）、80%（正好触降级线）、90%、100%
+        List<TenantUsage> tenants = List.of(
+                new TenantUsage("acme", 30_000, 100_000),
+                new TenantUsage("umbrella", 60_000, 100_000),
+                new TenantUsage("globex", 90_000, 100_000),
+                new TenantUsage("hooli", 80_000, 100_000),
+                new TenantUsage("initech", 100_000, 100_000));
+
+        System.out.println("== 软闸三档评估（50% 提醒 / 80% 降级 / 100% 拒绝） ==");
+        System.out.printf("%-9s %-9s %-8s %-11s %-9s %s%n",
+                "租户", "已用/预算", "使用率", "档位", "模型", "用户提示");
+        // 逐租户评估：真实系统里这份快照来自配额服务，评估本身是纯函数——同样的输入永远同样的决策
+        for (TenantUsage t : tenants) {
+            DegradationResult r = evaluate(t);
+            System.out.printf("%-9s %-9s %-8s %-11s %-9s %s%n",
+                    t.tenantId(),
+                    t.usedTokens() + "/" + t.budgetTokens(),
+                    String.format("%.1f%%", t.usedTokens() * 100.0 / t.budgetTokens()),
+                    r.tier(),
+                    r.modelId() == null ? "(不调用)" : r.modelId(),
+                    r.notice());
+        }
+
+        System.out.println();
+        System.out.println("== 决策附带参数（降级时同时收紧输出上限） ==");
+        for (TenantUsage t : tenants) {
+            DegradationResult r = evaluate(t);
+            System.out.printf("%-9s rejected=%s maxTokens=%d%n",
+                    t.tenantId(), r.rejected(), r.maxTokens());
+        }
+    }
+
+    /**
+     * 三档评估：比例决定档位，档位决定"调不调、用哪个模型、允许生成多少"。
+     * 注意边界取"≥"：80% 正好触线就该降级，只有 > 才会漏掉整整一个百分点的窗口。
+     */
+    static DegradationResult evaluate(TenantUsage usage) {
+        double ratio = usage.usedTokens() / (double) usage.budgetTokens();
+        if (ratio >= 1.0) {
+            // 彻底超支：不再调用模型——硬闸语义，花出去的钱收不回来
+            return new DegradationResult("EXCEEDED", null, 0, true,
+                    "今日 AI 额度已用完，请明天再试或升级套餐");
+        }
+        if (ratio >= 0.8) {
+            // 接近上限：换便宜模型 + 收紧输出上限（输出 Token 单价通常是输入的数倍到数十倍）
+            // 两个动作叠加才有效：只换模型不收输出，长回答照样能把额度烧穿
+            return new DegradationResult("WARNING", "gpt-4o-mini", 512, false,
+                    "响应质量可能因预算管控略有降低");
+        }
+        if (ratio >= 0.5) {
+            // 过半：不降级，只提醒——留出运营介入（提额/通知客户）的窗口
+            return new DegradationResult("NORMAL", "gpt-4o", 4096, false,
+                    String.format("预算已使用 %.1f%%，请注意", ratio * 100));
+        }
+        return new DegradationResult("NORMAL", "gpt-4o", 4096, false, "-");
+    }
+
+    /** 租户用量快照：生产里来自配额服务（Redis/DB），demo 直接给静态值 */
+    record TenantUsage(String tenantId, long usedTokens, long budgetTokens) {
+    }
+
+    /** 决策结果：档位 + 模型（null=不调用）+ 输出上限 + 是否拒绝 + 给用户看的提示
+     *  拒绝与降级都走"正常返回"而不是抛异常——调用方据此组装响应，SSE 也能优雅收尾 */
+    record DegradationResult(String tier, String modelId, int maxTokens,
+                             boolean rejected, String notice) {
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+mvn compile exec:java -Dexec.mainClass=test.test117.S4SoftGateMain
+```
+
+预期输出（五租户覆盖四档边界 + 决策附带参数）：
+
+```text
+== 软闸三档评估（50% 提醒 / 80% 降级 / 100% 拒绝） ==
+租户        已用/预算     使用率      档位          模型        用户提示
+acme      30000/100000 30.0%    NORMAL      gpt-4o    -
+umbrella  60000/100000 60.0%    NORMAL      gpt-4o    预算已使用 60.0%，请注意
+globex    90000/100000 90.0%    WARNING     gpt-4o-mini 响应质量可能因预算管控略有降低
+hooli     80000/100000 80.0%    WARNING     gpt-4o-mini 响应质量可能因预算管控略有降低
+initech   100000/100000 100.0%   EXCEEDED    (不调用)     今日 AI 额度已用完，请明天再试或升级套餐
+
+== 决策附带参数（降级时同时收紧输出上限） ==
+acme      rejected=false maxTokens=4096
+umbrella  rejected=false maxTokens=4096
+globex    rejected=false maxTokens=512
+hooli     rejected=false maxTokens=512
+initech   rejected=true maxTokens=0
+```
+
+读数三判据：① **60% 仍是 NORMAL 但带提醒**——50% 线不改变行为、只触发运营动作（提额/通知），这是"提醒"与"降级"的分工；② **80% 的 hooli 与 90% 的 globex 同为 WARNING**——边界取 ≥，正好 80% 就降档，不会漏掉一个百分点；③ 降档同时把 `maxTokens` 从 4096 收到 512，**模型与输出上限两个动作叠加**才真正省钱（输出单价是输入的数倍）。**失败排查**：80% 仍是 NORMAL → 判据写成了 `>`；降级后成本没降 → 只换了模型没收紧输出，长回答照样烧。
+
+**场景五：电商大促值班·基线偏离检测——"今天这个数正常吗"**
+
+- **业务现场**：大促期间成本每天都在动，值班同学需要的不是"还剩多少预算"，而是"此刻的曲线是不是出事了"。
+- **痛点**：固定阈值（50%/80%/100%）回答不了"今天这个数正常吗"；而单纯的同比在缓慢漂移面前完全失效——每周涨 10%，直到月底撞线才发现。
+- **落点**：§4.4 的 EWMA 基线 + z-score：拿 **t-1 时刻的基线**给 t 时刻的样本打分，3σ 通知、5σ 止损。demo 喂一条 10 个窗口的成本序列，第 6 个窗口是 4 倍突刺。
+
+> **实证修正（本篇 §4.4 原代码的判分顺序缺陷）**：原实现是"先更新基线、再算 z"。这会让**异常样本自己把基线和方差拉大**——5 个窗口稳定在 100、第 6 个窗口冲到 400 时，更新后的均值已是 160、标准差 120，z 只有 2.0，**恰好放过它要抓的那次突刺**（/tmp 实跑取证）。正确顺序是：先用旧基线算 z、再更新基线——这是异常检测的标准姿势（拿 t-1 的模型判 t 的样本），§4.4 已按此修正。
+
+```java
+// test/test117/S5AnomalyMain.java —— 场景五：成本异常检测，EWMA 基线 + z-score 偏离
+package test.test117;
+
+/**
+ * 场景五：从"固定阈值"升级到"和它自己的历史比"——同样花 400 美元，
+ * 对一条长期 100 的基线是 5σ 事故，对新租户的第一天只是正常水位。
+ * 本 demo 喂一条 10 个统计窗口的成本序列（单位：美元），逐窗口打印基线、z 值与异常等级。
+ */
+public class S5AnomalyMain {
+
+    public static void main(String[] args) {
+        // alpha=0.2 的平滑强度 ≈ 3 个窗口的半衰期；warmup=5 表示前 5 个窗口只建基线、不判定
+        CostAnomalyDetector detector = new CostAnomalyDetector(0.2, 5);
+
+        // 前五个窗口是平稳水位 100；第六个窗口突刺到 400；随后回落并缓慢抬升（模拟 Prompt 每周变长的漂移）
+        double[] windowCosts = {100, 100, 100, 100, 100, 400, 120, 130, 150, 190};
+
+        System.out.println("== 成本异常检测（EWMA 基线，单位=美元/窗口） ==");
+        System.out.printf("%-6s %-10s %-10s %-8s %s%n", "窗口", "成本", "基线", "z", "等级");
+        for (int i = 0; i < windowCosts.length; i++) {
+            CostAnomalyDetector.Severity severity = detector.observe(windowCosts[i]);
+            System.out.printf("%-6d %-10.1f %-10.2f %-8.2f %s%n",
+                    i + 1, windowCosts[i], detector.baseline(), detector.lastZ(), severity);
+        }
+
+        System.out.println();
+        System.out.println("判读：z>=3 进入 WARN（通知负责人并做租户下钻），z>=5 进入 CRITICAL（先限流/硬闸再排查）");
+    }
+
+    /**
+     * 成本异常检测器：纯 JDK 实现，无外部依赖。
+     * 基线不是"一条固定线"，而是随每窗口成本缓慢移动的指数加权均值——所以它能捕捉"缓慢漂移"。
+     */
+    static class CostAnomalyDetector {
+
+        enum Severity { NORMAL, WARN, CRITICAL }
+
+        private final double alpha;          // 平滑系数：0.2 ≈ 3 个窗口的半衰期（ln0.5 / ln0.8）
+        private final int warmupWindows;     // 冷启动窗口数：样本不足时不判定，避免开局误报
+        private double mean;                 // EWMA 基线：近期成本的"正常水位"
+        private double variance;             // EWMA 方差：把偏差标准化成 z-score
+        private int samples;
+        private double lastZ;                // 最近一次判定的 z 值：demo 打印用，生产写入告警事件
+        private double lastBaseline;         // 本次打分所用的基线（更新前的值）——打印用，保持"基线 vs z"自洽
+
+        CostAnomalyDetector(double alpha, int warmupWindows) {
+            this.alpha = alpha;
+            this.warmupWindows = warmupWindows;
+        }
+
+        /** 输入一个统计窗口的成本（如每小时/每天），返回异常等级 */
+        Severity observe(double windowCost) {
+            if (samples == 0) {
+                // 第一个样本直接定初值：没有历史时任何"偏离"都无从谈起
+                mean = windowCost;
+                variance = 0;
+                samples = 1;
+                lastZ = 0;
+                lastBaseline = mean;
+                return Severity.NORMAL;
+            }
+            // 先用"更新前的基线"打分——异常检测的标准姿势：拿 t-1 时刻的模型判 t 时刻的样本。
+            // 若先更新再打分，本次异常会把基线和方差一起拉大，z 被自己稀释（5 倍突刺也只能算出 2σ）。
+            lastBaseline = mean;
+            double std = Math.sqrt(variance);
+            // 方差为 0（成本的完全平稳期）时 z 无定义：用 99/0 两档代替，避免除零
+            double z = std < 1e-9 ? (windowCost > mean ? 99 : 0) : (windowCost - mean) / std;
+            lastZ = z;
+
+            // 打分之后再更新基线：异常样本照常进模型（否则基线永远追不上新常态）
+            double diff = windowCost - mean;
+            mean += alpha * diff;                                        // 基线向本次成本移动（缓慢跟随）
+            variance = (1 - alpha) * (variance + alpha * diff * diff);   // 方差的 EWMA 更新
+            samples++;
+            if (samples < warmupWindows || mean <= 0) {
+                lastZ = 0;
+                return Severity.NORMAL;                                  // 冷启动期只建基线、不报警
+            }
+            if (z >= 5) {
+                return Severity.CRITICAL;   // 5σ：先限流/硬闸止损，再排查
+            }
+            if (z >= 3) {
+                return Severity.WARN;       // 3σ：通知负责人并启动"租户→模型/工具"四维下钻
+            }
+            return Severity.NORMAL;
+        }
+
+        /** 本次打分所用的基线（更新前的 EWMA 均值） */
+        double baseline() {
+            return lastBaseline;
+        }
+
+        double lastZ() {
+            return lastZ;
+        }
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+mvn compile exec:java -Dexec.mainClass=test.test117.S5AnomalyMain
+```
+
+预期输出（10 个窗口逐一打分，基线列为打分时使用的旧值）：
+
+```text
+== 成本异常检测（EWMA 基线，单位=美元/窗口） ==
+窗口     成本         基线         z        等级
+1      100.0      100.00     0.00     NORMAL
+2      100.0      100.00     0.00     NORMAL
+3      100.0      100.00     0.00     NORMAL
+4      100.0      100.00     0.00     NORMAL
+5      100.0      100.00     0.00     NORMAL
+6      400.0      100.00     99.00    CRITICAL
+7      120.0      160.00     -0.33    NORMAL
+8      130.0      152.00     -0.20    NORMAL
+9      150.0      147.60     0.02     NORMAL
+10     190.0      148.08     0.48     NORMAL
+
+判读：z>=3 进入 WARN（通知负责人并做租户下钻），z>=5 进入 CRITICAL（先限流/硬闸再排查）
+```
+
+读数三判据：① 窗口 6 的 400 美元在旧基线 100 上被判 **CRITICAL**——同样的绝对金额，在平稳基线上是事故，在新租户第一天只是水位；② 窗口 7 回落 120 却算出 **负 z**，说明基线已被突刺抬高到 160（方差也被撑大）——这就是正文说的"极端突刺会污染基线"；③ 窗口 8~10 缓慢抬升未被判异常，**此时真正的风险是漂移而不是突刺**，生产上要靠"连续 2 个窗口超阈"+已知事件打标重置基线来兜。**失败排查**：突刺没报 → 先检查是不是把基线更新写在了打分前面（本篇修正的那处）；方差为 0 时 z 输出 99 → 这是"完全平稳期任何偏离都算极端"的兜底，属预期行为。
+
+**场景六：跨境电商/律所·降本核算台——"路由能省多少、缓存能省多少"**
+
+- **业务现场**：供应商要涨价，业务方问"换便宜模型能省多少、质量差多少"；知识库团队问"缓存到底值不值得做"。
+- **痛点**：没有统一口径的估算，降本要么停留在"感觉便宜了"，要么被一句"会不会影响质量"顶回来。
+- **落点**：§5.3 的成本效益分析 + §6.2 的 Prompt Caching 计价规则，合成一张可审计的对照表：同一批请求（月 100 万次、平均输入 1200 / 输出 400）在四种模型分布下的成本，以及长系统提示开启缓存前后的差额。
+
+```java
+// test/test117/S6SavingsMain.java —— 场景六：降本核算台，模型路由分布 vs Prompt 缓存折扣
+package test.test117;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
+/**
+ * 场景六：把"路由能省多少 / 缓存能省多少"算成一张可审计的账单——
+ * 财务不接受"感觉便宜了"，只接受"同样 100 万次请求，从 $7000 降到 $1036"。
+ * 纯计算场景：单价表 + 调用分布进，成本对照表出。
+ */
+public class S6SavingsMain {
+
+    private static final BigDecimal MILLION = BigDecimal.valueOf(1_000_000);
+    // 三个口径常量固定下来，换业务量只改这里——成本核算最怕"每次算法不同"
+    private static final long REQUESTS = 1_000_000L;      // 月请求量：100 万次
+    private static final long AVG_INPUT = 1_200L;         // 平均输入 Token/次
+    private static final long AVG_OUTPUT = 400L;          // 平均输出 Token/次
+
+    public static void main(String[] args) {
+        // A 段回答"路由能省多少"：同一批请求，换不同模型分布，成本差多少倍
+        System.out.println("== A. 模型路由降本（月 100 万次，平均输入 1200 / 输出 400 Token） ==");
+        System.out.println("策略 | 单次成本 | 月成本 | 相对全 gpt-4o");
+
+        // 先算三条"纯策略"的单次成本，路由策略再由它们按流量占比加权得到
+        BigDecimal perGpt4o = cost("gpt-4o", AVG_INPUT, AVG_OUTPUT);
+        BigDecimal perMini = cost("gpt-4o-mini", AVG_INPUT, AVG_OUTPUT);
+        BigDecimal perDeepseek = cost("deepseek-chat", AVG_INPUT, AVG_OUTPUT);
+
+        // 智能路由：60% 简单请求走 mini、30% 中等走 deepseek、10% 复杂请求才上 gpt-4o
+        BigDecimal perRouted = perMini.multiply(new BigDecimal("0.60"))
+                .add(perDeepseek.multiply(new BigDecimal("0.30")))
+                .add(perGpt4o.multiply(new BigDecimal("0.10")))
+                .setScale(6, RoundingMode.HALF_UP);            // 加权后统一到 6 位，和单价表的精度对齐
+
+        printRow("全部用 gpt-4o（不路由）", perGpt4o, perGpt4o);
+        printRow("全部用 gpt-4o-mini（质量兜不住）", perMini, perGpt4o);
+        printRow("全部用 deepseek-chat", perDeepseek, perGpt4o);
+        printRow("智能路由（60% mini / 30% deepseek / 10% gpt-4o）", perRouted, perGpt4o);
+
+        // 节省比例 = 1 - 路由成本 / 全大模型成本；用 4 位小数再乘 100，避免 double 舍入带来的 0.1% 抖动
+        BigDecimal saveRate = BigDecimal.ONE
+                .subtract(perRouted.divide(perGpt4o, 4, RoundingMode.HALF_UP))
+                .multiply(BigDecimal.valueOf(100));
+        System.out.printf("%n结论：路由后成本 = 全大模型的 %.1f%%，省下 %.1f%%%n",
+                perRouted.divide(perGpt4o, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).doubleValue(),
+                saveRate.doubleValue());
+
+        // B 段回答"缓存能省多少"：输入侧命中缓存的部分按 1/10 计价，输出侧不受影响
+        System.out.println();
+        System.out.println("== B. Prompt 缓存折扣（claude-sonnet-4，月 10 万次，每次输入 12000 其中 9600 命中缓存） ==");
+        long calls = 100_000L;
+        long inputTokens = 12_000L;
+        // 命中缓存的前缀（System Prompt + 知识库）：占比 80% 是长系统提示场景的典型值
+        long cachedTokens = 9_600L;
+        long freshTokens = inputTokens - cachedTokens;
+        long outputTokens = 400L;
+
+        BigDecimal sonnetIn = new BigDecimal("3.00");
+        BigDecimal sonnetOut = new BigDecimal("15.00");
+        // 缓存读取按 1/10 单价计费——这是供应商侧的定价规则，业务侧要做的是"让前缀稳定、提高命中率"
+        BigDecimal cacheReadPrice = sonnetIn.multiply(new BigDecimal("0.10"));
+
+        // 两种算法只差"输入侧怎么计价"：输出侧完全相同——这也是排查缓存收益时要盯输入的原因
+        BigDecimal noCachePerCall = tokenCost(inputTokens, sonnetIn)
+                .add(tokenCost(outputTokens, sonnetOut));
+        BigDecimal cachePerCall = tokenCost(cachedTokens, cacheReadPrice)
+                .add(tokenCost(freshTokens, sonnetIn))
+                .add(tokenCost(outputTokens, sonnetOut));
+
+        System.out.printf("无缓存：单次 $%s → 月 $%s%n",
+                noCachePerCall.toPlainString(), scale2(noCachePerCall, calls).toPlainString());
+        System.out.printf("有缓存：单次 $%s → 月 $%s%n",
+                cachePerCall.toPlainString(), scale2(cachePerCall, calls).toPlainString());
+        BigDecimal monthlySave = scale2(noCachePerCall, calls).subtract(scale2(cachePerCall, calls));
+        BigDecimal savePct = monthlySave
+                .divide(scale2(noCachePerCall, calls), 4, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(100));
+        System.out.printf("节省：$%s（%.1f%%）%n", monthlySave.toPlainString(), savePct.doubleValue());
+    }
+
+    /** 打印一行策略对照：单次成本、按月放大、占全大模型成本的百分比
+     *  月度金额保留 2 位（财务口径的分），单次成本保留 6 位（单价表的精度） */
+    private static void printRow(String name, BigDecimal perCall, BigDecimal baselinePerCall) {
+        BigDecimal monthly = perCall.multiply(BigDecimal.valueOf(REQUESTS)).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal pct = perCall.divide(baselinePerCall, 4, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(100));
+        System.out.printf("%s | $%s | $%s | %.1f%%%n",
+                name, perCall.toPlainString(), monthly.toPlainString(), pct.doubleValue());
+    }
+
+    /** 单次调用成本 = 输入成本 + 输出成本；单价单位是"每百万 Token 美元" */
+    private static BigDecimal cost(String modelId, long inputTokens, long outputTokens) {
+        Pricing p = switch (modelId) {
+            case "gpt-4o" -> new Pricing(new BigDecimal("2.50"), new BigDecimal("10.00"));
+            case "gpt-4o-mini" -> new Pricing(new BigDecimal("0.15"), new BigDecimal("0.60"));
+            case "deepseek-chat" -> new Pricing(new BigDecimal("0.14"), new BigDecimal("0.28"));
+            default -> new Pricing(BigDecimal.ONE, BigDecimal.valueOf(2));
+        };
+        return tokenCost(inputTokens, p.inputPerMillion())
+                .add(tokenCost(outputTokens, p.outputPerMillion()));
+    }
+
+    /** Token 数 × 单价 ÷ 100 万，保留 6 位小数——先除后加会放大舍入误差，这里逐项保留再相加 */
+    /** 单价表统一走这个函数：所有策略的计价口径完全相同，数字才具有可比性 */
+    private static BigDecimal tokenCost(long tokens, BigDecimal pricePerMillion) {
+        return BigDecimal.valueOf(tokens)
+                .multiply(pricePerMillion)
+                .divide(MILLION, 6, RoundingMode.HALF_UP);
+    }
+
+    /** 单次成本 × 调用次数，按月保留 2 位（财务口径的分） */
+    private static BigDecimal scale2(BigDecimal perCall, long calls) {
+        return perCall.multiply(BigDecimal.valueOf(calls)).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** 单价对：输入与输出各一档——只存一个"平均单价"会在输入输出比例变化时失真 */
+    record Pricing(BigDecimal inputPerMillion, BigDecimal outputPerMillion) {
+    }
+}
+```
+
+✅ **跑一下**：
+
+```bash
+mvn compile exec:java -Dexec.mainClass=test.test117.S6SavingsMain
+```
+
+预期输出（路由四档对照 + 缓存前后对照）：
+
+```text
+== A. 模型路由降本（月 100 万次，平均输入 1200 / 输出 400 Token） ==
+策略 | 单次成本 | 月成本 | 相对全 gpt-4o
+全部用 gpt-4o（不路由） | $0.007000 | $7000.00 | 100.0%
+全部用 gpt-4o-mini（质量兜不住） | $0.000420 | $420.00 | 6.0%
+全部用 deepseek-chat | $0.000280 | $280.00 | 4.0%
+智能路由（60% mini / 30% deepseek / 10% gpt-4o） | $0.001036 | $1036.00 | 14.8%
+
+结论：路由后成本 = 全大模型的 14.8%，省下 85.2%
+
+== B. Prompt 缓存折扣（claude-sonnet-4，月 10 万次，每次输入 12000 其中 9600 命中缓存） ==
+无缓存：单次 $0.042000 → 月 $4200.00
+有缓存：单次 $0.016080 → 月 $1608.00
+节省：$2592.00（61.7%）
+```
+
+读数三判据：① 路由成本 = 60%×mini + 30%×deepseek + 10%×gpt-4o = **全大模型的 14.8%**，但质量不是 14.8%——因为 90% 的流量本来就只需要小模型，这条要靠 §5.3 的满意度列一起评估，不能只看钱；② "全用 mini" 只要 6% 成本，**但它是错误答案**——对照表的用途正是把"便宜但不可用"和"贵一点但兜得住"摆在一起；③ 缓存把单次输入成本从 0.036 压到 0.01008（9600 Token 按 1/10 计价），**输出成本一分没省**——所以缓存的收益只跟"前缀有多长、命中率有多高"有关。**失败排查**：数字和这里不同 → 单价表被改过（生产单价放配置中心，不硬编码）；缓存收益算成 90% → 只把命中部分乘了 1/10、漏算了未命中的部分。
+
+❓ **一问自查**：场景三的硬闸为什么必须先预占再调用、而且预占要按"输入估算 + 输出上限"算最坏情况？如果先调用后扣费，并发下会发生什么？fail-open 与 fail-closed 在这里为什么不能选前者？
+
+
+## 9. 适用场景
 
 ### 适用场景
 
@@ -831,7 +1984,7 @@ sum by (gen_ai_request_model) (rate(gen_ai_client_token_usage_total[5m]))
 - **对延迟极度敏感的场景**：模型路由引入的额外分类调用可能增加延迟
 
 
-## 9. 本章总结
+## 10. 本章总结
 
 | 概念 | 一句话 |
 |------|--------|
@@ -855,7 +2008,7 @@ sum by (gen_ai_request_model) (rate(gen_ai_client_token_usage_total[5m]))
 5. 想在 Grafana 里算单次调用 Token 数的 P95，yaml 里必须打开哪个配置键？不开的话损失了什么能力？（§2.2 配置键表）
 
 
-## 10. 交叉引用
+## 11. 交叉引用
 
 **上一篇**：[07-多租户隔离与资源治理](07-多租户隔离与资源治理.md) — 多租户的资源配额（Token 限额）依赖本篇的计量体系提供数据支撑。
 
@@ -865,3 +2018,8 @@ sum by (gen_ai_request_model) (rate(gen_ai_client_token_usage_total[5m]))
 - [06-历史记录持久化与合规](06-历史记录持久化与合规.md) — 审计日志中的 Token 消耗数据是成本归因的数据源。
 - [10-灰度发布与版本管理](10-灰度发布与版本管理.md) — 灰度发布需要对比新旧模型的成本效率。
 - [04-记忆与会话管理](../00-Agent基础与核心/04-记忆与会话管理.md) — 记忆窗口大小直接影响输入 Token 消耗。
+
+
+## 变更史
+
+- **2026-11-14 企业级应用场景补充**：新增 §8 企业级应用场景（15 行行业速查总表 + 6 个重点场景 test117 纯 Java demo 工程〔六个自包含 main 类，`mvn compile exec:java` 直跑，六场景全部确定性 /tmp 实跑原文取证、零 LLM 实跑：四维归因台账与月度账单〔ChatClient + 计量 Advisor + 桩模型，221 行〕/ 流式用量聚合与 SimpleMeterRegistry 指标出口〔119 行〕/ 并发预占式硬闸 20 请求仅放行 6〔162 行〕/ 软闸三档与降级输出收紧〔79 行〕/ EWMA 基线偏离检测〔97 行〕/ 路由与 Prompt 缓存降本核算〔120 行〕，文档 7 个代码块与 /tmp 盘上文件逐字节 diff 7/7 MATCH〕；原 §8/§9/§10 顺移为 §9/§10/§11）；**顺带铁律 0 修正两处**——§3.2 `TokenMeteringAdvisor.getOrder()` 原返回 `Ordered.LOWEST_PRECEDENCE`，与终端 `ChatModelCallAdvisor` 同序、稳定排序下排在终端之后，**永远不被执行且不报错**（demo 第一版台账为空的实跑取证），改 `LOWEST_PRECEDENCE - 1000`；§4.4 `CostAnomalyDetector.observe` 原「先更新基线再算 z」会让异常样本稀释自己的 z 值（5 倍突刺只算出 2σ、被放过），改为先用旧基线打分再更新（/tmp 实跑对照取证）；全库外部引用均为篇级或落在 §6.2 及以前（§指标体系 / §Token 计量 / §计量归因），零改挂。
