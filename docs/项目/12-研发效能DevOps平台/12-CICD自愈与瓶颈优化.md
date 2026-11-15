@@ -255,6 +255,7 @@ curl -s -X POST "http://localhost:8081/demo12/healing/drill/failure" \
 done
 # 预期输出（每次）：{"recorded":true,"buildId":9001}（9001~9005 递增）
 
+# 注：%23 是 # 的 URL 编码——# 在 path 里会截断 URL 必须转义（签名原文 = flaky-test:OrderService#place，与上方 -d 里注入的一致）
 curl -s "http://localhost:8081/demo12/healing/drill/stats/flaky-test:OrderService%23place"
 # 预期输出（出现 5 次、零自愈成功、连败 3——最近 3 条流水全 FAILED）：
 # {"occurrences":5,"flakyRate":0.0,"consecutiveFailures":3}
@@ -389,6 +390,7 @@ public class HealingController {
 
 ```bash
 # ① 高频 flaky（步骤 1 已注入 5 次全 FAILED 的签名——先补 3 次 HEALED 流水让 flaky 率达标）
+# 注：path 里的 %23 是 # 的 URL 编码（# 在 path 里会截断 URL 必须转义），签名原文见步骤 1 注入的 -d
 curl -s "http://localhost:8081/demo12/healing/drill/stats/flaky-test:OrderService%23place"
 # 当前预期（全 FAILED）：{"occurrences":5,"flakyRate":0.0,"consecutiveFailures":3}
 # （HEALED 流水由步骤 3 自愈闭环回填，此处先验证"证据不足→保守"路径）
@@ -576,7 +578,7 @@ curl -s -X POST "http://localhost:8081/demo12/healing/heal" \
 # 预期输出（0 次历史 → 证据不足）：
 # {"buildId":"9022","outcome":"ESCALATED"}
 
-# ③ 策略表自动：配 SWAP_RUNNER 后触发
+# ③ 策略表自动：配 SWAP_RUNNER 后触发（path 里 %23 = # 的 URL 编码，同上）
 curl -s -X POST "http://localhost:8081/demo12/healing/drill/policy/env-flaky:OssClient%23upload" \
   -H "Content-Type: application/json" -d '{"action":"SWAP_RUNNER"}'
 for i in 1 2 3; do
@@ -763,13 +765,13 @@ public class HealingController {
 
 ```bash
 # ① 根因链：签名带变更方法提示 → 同链路簇 + 影响面一次取回
-curl -s "http://localhost:8081/demo12/healing/correlate/core/9001?signature=createOrder:OrderService%23place"
+curl -s -G "http://localhost:8081/demo12/healing/correlate/core/9001" --data-urlencode 'signature=createOrder:OrderService#place'
 # 预期输出（correlatedClusters=同 build 其他失败簇；impacted/impactedTests/riskScore 来自 10 篇 impactOf 判据数值）：
 # {"signature":"createOrder:OrderService#place","correlatedClusters":["TEST: assertion failed: expected 200"],"impactedMethods":["..."],"impactedTests":["..."],"riskScore":1}
 # （correlatedClusters/impacted* 具体值取决于 04/10 篇已注入的演练数据——判据：三字段均非结构缺失即可，riskScore 与 10 篇 impact 端点同值）
 
 # ② 图谱无锚点 → 影响面诚实为空（onErrorReturn 兜底，不假造根因）
-curl -s "http://localhost:8081/demo12/healing/correlate/no-such-repo/9001?signature=unknown:Foo%23bar"
+curl -s -G "http://localhost:8081/demo12/healing/correlate/no-such-repo/9001" --data-urlencode 'signature=unknown:Foo#bar'
 # 预期输出（impacted 空数组、riskScore=0——诚实返回，正文论证"图谱无锚点不等于无影响"由生产态补齐）：
 # {"signature":"unknown:Foo#bar","correlatedClusters":[...],"impactedMethods":[],"impactedTests":[],"riskScore":0}
 ```

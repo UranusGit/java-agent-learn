@@ -495,7 +495,7 @@ public class SupportChatController {
 **✅ 立即验证**（`-N` 关闭 curl 缓冲，才能看到逐帧效果）：
 
 ```bash
-curl -N "http://localhost:8081/demo38/support/chat/stream?userId=buyer01&sessionId=c2&message=%E6%8C%82%E8%80%B3%E5%92%96%E5%95%A1%E5%BC%80%E5%B0%81%E5%90%8E%E8%83%BD%E6%94%BE%E5%A4%9A%E4%B9%85"
+curl -N -G "http://localhost:8081/demo38/support/chat/stream?userId=buyer01&sessionId=c2" --data-urlencode 'message=挂耳咖啡开封后能放多久'
 ```
 
 预期输出（SSE 帧；`data:` 是逐段冒出的文本增量，因模型而异）：
@@ -558,7 +558,7 @@ curl -s -X POST "http://localhost:8081/demo38/support/chat?userId=buyer01&sessio
 # 链路冒烟：同步 + 流式 + 记忆三件套
 curl -s -o /dev/null -w "chat=%{http_code}\n" -X POST "http://localhost:8081/demo38/support/chat?userId=smoke&sessionId=smoke1" \
   -H "Content-Type: text/plain" -d "挂耳咖啡怎么保存"
-curl -s -N "http://localhost:8081/demo38/support/chat/stream?userId=smoke&sessionId=smoke1&message=%E4%BD%A0%E5%A5%BD" | head -2
+curl -s -N -G "http://localhost:8081/demo38/support/chat/stream?userId=smoke&sessionId=smoke1" --data-urlencode 'message=你好' | head -2
 # 预期输出（三行）：
 # chat=200
 # event:text_delta

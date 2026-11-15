@@ -1318,9 +1318,9 @@ public class AlertBranchController {
 ✅ **跑一下**：注入三级各一条，三个主题各消费一遍：
 
 ```bash
-curl -X POST "http://localhost:8081/test63/alerts?level=ERROR&msg=OOM%20detected"
-curl -X POST "http://localhost:8081/test63/alerts?level=WARN&msg=lag%20spike"
-curl -X POST "http://localhost:8081/test63/alerts?level=INFO&msg=deploy%20done"
+curl -X POST --url-query 'msg=OOM detected' "http://localhost:8081/test63/alerts?level=ERROR"
+curl -X POST --url-query 'msg=lag spike' "http://localhost:8081/test63/alerts?level=WARN"
+curl -X POST --url-query 'msg=deploy done' "http://localhost:8081/test63/alerts?level=INFO"
 sleep 4
 docker exec kafka kafka-console-consumer --bootstrap-server localhost:9092 --topic test63.alerts-critical --from-beginning --timeout-ms 6000 --property print.key=true
 docker exec kafka kafka-console-consumer --bootstrap-server localhost:9092 --topic test63.alerts-warn --from-beginning --timeout-ms 6000 --property print.key=true

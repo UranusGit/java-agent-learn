@@ -187,11 +187,16 @@ public class CiDiagnosisController {
 **✅ 立即验证**（重启应用 → 模板挖掘可观察）：
 
 ```bash
-curl -s "http://localhost:8081/demo12/ci/drill/parse/error%3A%20cannot%20find%20symbol%20method%20queryOrder(long)%20in%20OrderService%3A9001"
+# 报文原文：error: cannot find symbol method queryOrder(long) in OrderService:9001
+# （path 里 : 与空格必须 URL 编码：:→%3A、空格→%20，故用变量承载）
+SIG='error%3A%20cannot%20find%20symbol%20method%20queryOrder(long)%20in%20OrderService%3A9001'
+curl -s "http://localhost:8081/demo12/ci/drill/parse/$SIG"
 # 预期输出：
 # {"signature":"error: cannot find symbol method queryOrder(long) in OrderService:{digits}","parameters":["9001"]}
 
-curl -s "http://localhost:8081/demo12/ci/drill/parse/NPE%20at%20com.demo/order.OrderService.run(OrderService.java%3A0x1f)"
+# 报文原文：NPE at com.demo/order.OrderService.run(OrderService.java:0x1f)（同上：空格→%20、:→%3A）
+SIG='NPE%20at%20com.demo/order.OrderService.run(OrderService.java%3A0x1f)'
+curl -s "http://localhost:8081/demo12/ci/drill/parse/$SIG"
 # 预期输出（FQCN 整体掩码，0x 十六进制单独掩码——顺序决定的产物）：
 # {"signature":"NPE at {fqcn} run(OrderService.java:{hex})","parameters":["com.demo…","0x1f"]}
 ```

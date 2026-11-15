@@ -496,7 +496,7 @@ public class OpsChatController {
 **✅ 立即验证**（`-N` 关闭 curl 缓冲，才能看到逐帧效果）：
 
 ```bash
-curl -N "http://localhost:8081/demo32/ops/chat/stream?userId=xiaolin&sessionId=s2&message=%E5%86%99%E4%B8%80%E6%AE%B5%E5%AE%A2%E6%9C%8D%E8%AF%9D%E6%9C%AF%EF%BC%8C%E5%9B%9E%E5%BA%94%E7%89%A9%E6%B5%81%E5%BB%B6%E8%AF%AF"
+curl -N -G "http://localhost:8081/demo32/ops/chat/stream?userId=xiaolin&sessionId=s2" --data-urlencode 'message=写一段客服话术，回应物流延误'
 ```
 
 预期输出（SSE 帧；`data:` 是逐段冒出的文本增量，因模型而异）：
@@ -561,7 +561,7 @@ curl -s -X POST "http://localhost:8081/demo32/ops/chat?userId=xiaolin&sessionId=
 # 链路冒烟：同步 + 流式 + 记忆三件套
 curl -s -o /dev/null -w "chat=%{http_code}\n" -X POST "http://localhost:8081/demo32/ops/chat?userId=smoke&sessionId=smoke1" \
   -H "Content-Type: text/plain" -d "写一句 10 字以内的杯子文案"
-curl -s -N "http://localhost:8081/demo32/ops/chat/stream?userId=smoke&sessionId=smoke1&message=%E4%BD%A0%E5%A5%BD" | head -2
+curl -s -N -G "http://localhost:8081/demo32/ops/chat/stream?userId=smoke&sessionId=smoke1" --data-urlencode 'message=你好' | head -2
 # 预期输出（三行）：
 # chat=200
 # event:text_delta

@@ -474,7 +474,7 @@ public class KnowledgeChatController {
 **✅ 立即验证**（`-N` 关闭 curl 缓冲）：
 
 ```bash
-curl -N "http://localhost:8081/demo33/kb/chat/stream?userId=xiaozhao&sessionId=d2&message=%E4%BB%A3%E7%A0%81%E8%AF%84%E5%AE%A1%E7%9A%84%E5%9F%BA%E6%9C%AC%E7%A4%BC%E4%BB%AA"
+curl -N -G "http://localhost:8081/demo33/kb/chat/stream?userId=xiaozhao&sessionId=d2" --data-urlencode 'message=代码评审的基本礼仪'
 ```
 
 预期输出（SSE 帧，`data:` 逐段冒出）：
@@ -548,7 +548,7 @@ curl -s -X POST "http://localhost:8081/demo33/kb/chat?userId=xiaozhao&sessionId=
 # 链路冒烟：同步 + 流式 + 记忆三件套
 curl -s -o /dev/null -w "chat=%{http_code}\n" -X POST "http://localhost:8081/demo33/kb/chat?userId=smoke&sessionId=smoke1" \
   -H "Content-Type: text/plain" -d "一句话说清什么是代码评审"
-curl -s -N "http://localhost:8081/demo33/kb/chat/stream?userId=smoke&sessionId=smoke1&message=%E4%BD%A0%E5%A5%BD" | head -2
+curl -s -N -G "http://localhost:8081/demo33/kb/chat/stream?userId=smoke&sessionId=smoke1" --data-urlencode 'message=你好' | head -2
 curl -s -X POST "http://localhost:8081/demo33/kb/chat?userId=smoke&sessionId=smoke1" \
   -H "Content-Type: text/plain" -d "我们刚才聊的是什么话题？一句话回答"
 # 预期输出（三行）：

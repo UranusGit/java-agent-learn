@@ -606,7 +606,7 @@ public class OpsChatController {
 **✅ 立即验证**（`-N` 关闭 curl 缓冲；URL 编码即"查一下 CPU 和内存"，encode 后见下）：
 
 ```bash
-curl -N "http://localhost:8081/demo34/ops/chat/stream?userId=wu&sessionId=n2&message=%E6%9F%A5%E4%B8%80%E4%B8%8BCPU"
+curl -N -G "http://localhost:8081/demo34/ops/chat/stream?userId=wu&sessionId=n2" --data-urlencode 'message=查一下CPU'
 ```
 
 预期输出（SSE 帧；注意中间那帧 `TOOL_CALL_START`——工具调用第一次肉眼可见）：
@@ -642,7 +642,7 @@ data:CPU 当前为 37%……
 # 链路冒烟：同步（含工具真实值） + 流式（含工具事件帧）
 curl -s -X POST "http://localhost:8081/demo34/ops/chat?userId=smoke&sessionId=smoke1" \
   -H "Content-Type: text/plain" -d "内存现在多少？" | grep -o "62%"
-curl -s -N "http://localhost:8081/demo34/ops/chat/stream?userId=smoke&sessionId=smoke1&message=%E7%A3%81%E7%9B%98%E5%91%A2" | grep -c "tool_call_start"
+curl -s -N -G "http://localhost:8081/demo34/ops/chat/stream?userId=smoke&sessionId=smoke1" --data-urlencode 'message=磁盘呢' | grep -c "tool_call_start"
 # 预期输出（两行）：
 # 62%
 # 1

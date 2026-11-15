@@ -1279,7 +1279,7 @@ public class NarratorController {
 ✅ 验证（curl -N 逐帧读；预期帧原文）：
 
 ```bash
-curl -s -N "http://localhost:8081/test93/s6/narrate?topic=%E9%97%AD%E5%8C%85"
+curl -s -N -G "http://localhost:8081/test93/s6/narrate" --data-urlencode 'topic=闭包'
 ```
 
 ```text

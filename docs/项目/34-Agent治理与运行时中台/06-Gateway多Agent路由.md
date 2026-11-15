@@ -231,11 +231,11 @@ public class BackupTools {
 
 ```bash
 # ① 缺省路由：走 mainAgent（巡检）
-curl -N "http://localhost:8081/demo34/ops/gateway/chat?userId=wu&message=CPU%E6%80%8E%E4%B9%88%E6%A0%B7" | tail -2
+curl -N -G "http://localhost:8081/demo34/ops/gateway/chat?userId=wu" --data-urlencode 'message=CPU怎么样' | tail -2
 # 预期输出：巡检助手风格的回答（读指标）
 
 # ② 显式路由 backup：备份助手应答
-curl -N "http://localhost:8081/demo34/ops/gateway/chat?userId=wu&agent=backup&message=%E5%A4%87%E4%BB%BD%E9%85%8D%E7%BD%AE" | tail -2
+curl -N -G "http://localhost:8081/demo34/ops/gateway/chat?userId=wu&agent=backup" --data-urlencode 'message=备份配置' | tail -2
 # 预期输出：备份助手回答（可能提示需审批——DEFAULT 兜底确认了 backup_now）
 
 # ③ 治理账合流：两个 Agent 的调用在同一本审计账

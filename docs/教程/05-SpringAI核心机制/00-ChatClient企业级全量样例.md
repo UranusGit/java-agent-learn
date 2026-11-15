@@ -1915,7 +1915,7 @@ public class StreamedEntityController {
 跑起来 curl 一次（聚合完整 JSON 才反序列化，端点响应约需数秒；`actor` 参数与字段值因模型而异——格式预期）：
 
 ```bash
-curl "http://localhost:8080/entity?actor=Gerald%20Butler"
+curl -G "http://localhost:8080/entity" --data-urlencode 'actor=Gerald Butler'
 ```
 
 ```json
@@ -2584,11 +2584,11 @@ public class TenantChatController {
 }
 ```
 
-✅ **跑一下**：先起 `ApplicationTest40`（控制台见 `Netty started on port 8081` 即成功）。中文参数要 URL 编码后放进 curl（query 里写中文原文会被 Netty 以 400 拒绝——HTTP 请求行只收 ASCII），下面命令已编码好，照抄即可。两个租户各问同一句"你是谁"（`q=%E4%BD%A0%E6%98%AF%E8%B0%81`）：
+✅ **跑一下**：先起 `ApplicationTest40`（控制台见 `Netty started on port 8081` 即成功）。中文参数交给 curl 的 `--data-urlencode` 自动做 URL 编码（query 里直接拼中文原文会被 Netty 以 400 拒绝——HTTP 请求行只收 ASCII），下面命令写的就是中文原文，照抄即可。两个租户各问同一句"你是谁"：
 
 ```bash
-curl "http://localhost:8081/test40/tenant/chat?tenantId=acme&q=%E4%BD%A0%E6%98%AF%E8%B0%81"
-curl "http://localhost:8081/test40/tenant/chat?tenantId=globex&q=%E4%BD%A0%E6%98%AF%E8%B0%81"
+curl -G "http://localhost:8081/test40/tenant/chat?tenantId=acme" --data-urlencode 'q=你是谁'
+curl -G "http://localhost:8081/test40/tenant/chat?tenantId=globex" --data-urlencode 'q=你是谁'
 ```
 
 预期输出（本机实测实例，2026-11-10；**自然语言内容每次生成不同，以实际返回为准**——固定不变的形态是：acme 的回答自称"客服"、globex 的回答自称"顾问"，人格差异肉眼可辨）：
@@ -2653,11 +2653,11 @@ public class ModelRouteController {
 }
 ```
 
-✅ **跑一下**：同一句话换意图调（EXTRACT 的 q 编码后是"从下面句子抽取人名，只输出JSON：张三和李四在北京吃火锅"）：
+✅ **跑一下**：同一句话换意图调（EXTRACT 的 q = "从下面句子抽取人名，只输出JSON：张三和李四在北京吃火锅"）：
 
 ```bash
-curl "http://localhost:8081/test40/route/complete?intent=EXTRACT&q=%E4%BB%8E%E4%B8%8B%E9%9D%A2%E5%8F%A5%E5%AD%90%E6%8A%BD%E5%8F%96%E4%BA%BA%E5%90%8D%EF%BC%8C%E5%8F%AA%E8%BE%93%E5%87%BAJSON%EF%BC%9A%E5%BC%A0%E4%B8%89%E5%92%8C%E6%9D%8E%E5%9B%9B%E5%9C%A8%E5%8C%97%E4%BA%AC%E5%90%83%E7%81%AB%E9%94%85"
-curl "http://localhost:8081/test40/route/complete?intent=CREATE&q=%E7%BB%99%E4%B8%80%E6%AC%BE%E5%92%96%E5%95%A1%E5%BA%97%E5%86%99%E4%B8%80%E5%8F%A5%E5%BC%80%E4%B8%9A%E5%AE%A3%E4%BC%A0%E8%AF%AD"
+curl -G "http://localhost:8081/test40/route/complete?intent=EXTRACT" --data-urlencode 'q=从下面句子抽取人名，只输出JSON：张三和李四在北京吃火锅'
+curl -G "http://localhost:8081/test40/route/complete?intent=CREATE" --data-urlencode 'q=给一款咖啡店写一句开业宣传语'
 ```
 
 预期输出（本机实测实例；文本每次生成不同，以实际返回为准——固定形态是：EXTRACT 出严格短 JSON，CREATE 出成句的宣传语，温度 0.1 与 0.9 的风格差肉眼可辨）：
@@ -2725,10 +2725,10 @@ public class MarketingCopyController {
 }
 ```
 
-✅ **跑一下**：给"无线键盘"按热情风格、卖点"单枚五号电池用半年"出文案（三个参数都已编码）：
+✅ **跑一下**：给"无线键盘"按热情风格、卖点"单枚五号电池用半年"出文案（三个中文参数由 curl 自动编码）：
 
 ```bash
-curl "http://localhost:8081/test40/copy/generate?product=%E6%97%A0%E7%BA%BF%E9%94%AE%E7%9B%98&tone=%E7%83%AD%E6%83%85&sellingPoint=%E5%8D%95%E6%9E%9A%E4%BA%94%E5%8F%B7%E7%94%B5%E6%B1%A0%E7%94%A8%E5%8D%8A%E5%B9%B4"
+curl -G "http://localhost:8081/test40/copy/generate" --data-urlencode 'product=无线键盘' --data-urlencode 'tone=热情' --data-urlencode 'sellingPoint=单枚五号电池用半年'
 ```
 
 预期输出（本机实测实例；文案内容每次生成不同，以实际返回为准——固定形态是：卖点和风格词进了文案、长度被模板约束在 60 字上下）：
@@ -2737,7 +2737,7 @@ curl "http://localhost:8081/test40/copy/generate?product=%E6%97%A0%E7%BA%BF%E9%9
 无线键盘太省心啦！单枚五号电池硬核续航半年，打字顺手不卡顿，办公追剧随心用，赶紧入手，告别频繁换电池！
 ```
 
-换 `tone=%E7%AE%80%E7%BA%A6`（简约）再跑一遍，文案风格随参数切换——这就是"模板与参数分离"的体感证据；若模板没生效（输出不是文案形态），多半是 `{product}` 花括号撞上了别的模板引擎（§5.1 StringTemplate 4 的语义）。
+换 `--data-urlencode 'tone=简约'`（简约）再跑一遍，文案风格随参数切换——这就是"模板与参数分离"的体感证据；若模板没生效（输出不是文案形态），多半是 `{product}` 花括号撞上了别的模板引擎（§5.1 StringTemplate 4 的语义）。
 
 **场景四：模型不可用时的降级出口——异常接在冒到用户面前之前**
 

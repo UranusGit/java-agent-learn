@@ -1147,7 +1147,7 @@ public class WebhookChannelController {
 ✅ 验证（curl + 预期响应原文，text 参数 URL 编码传中文）：
 
 ```bash
-curl -s -X POST "http://localhost:8081/test79/s5/webhook?user=alice&text=%E4%BB%8A%E6%99%9A%E5%80%BC%E7%8F%AD%E8%A1%A8%E5%8F%91%E6%88%91"
+curl -s -X POST --url-query 'text=今晚值班表发我' "http://localhost:8081/test79/s5/webhook?user=alice"
 ```
 
 ```text
