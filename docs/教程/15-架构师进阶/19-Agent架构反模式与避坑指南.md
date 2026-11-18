@@ -1570,7 +1570,898 @@ public class ArchitectureHealthChecker {
 | 忽略成本 | Token 计量 + 成本归因 + 预算控制 + 模型路由 |
 
 
-## 16. 适用场景与不适用场景
+## 16. 企业级应用场景
+
+> **本节做什么**：§1-§15 把十二大反模式与系统性避免讲完之后，本节换一个视角：**反模式在真实行业里长什么样、怎么被自动/半自动地抓出来**。每一类现场"症状长在哪、行业里以什么面目出现、本篇哪个反模式与修法接住"，并用同一个 demo 工程把静态扫描、工具幂等、上下文增长、三维预算、Prompt 外化、评估闭环各跑一遍。**与相邻篇的分工**：本篇 §2-§13 是**每个反模式的完整病历**（症状/根因/后果/正确做法/交叉引用），本节是**体检工具集**——把"症状"变成可复算的判据；[教程 15-架构师进阶/10-自我反思与Agent评估](10-自我反思与Agent评估.md) 讲评估体系怎么建，本节只演示"没有评估闭环"的后果与最小门禁。**数据声明**：六个场景**零真实 LLM、零真实网络**——扫描规则、调用账本、上下文账、预算闸、对照表全部用固定样本算出来，两次冷启动 13 条输出逐字节一致。
+
+### 16.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：什么反模式反复以"行业面目"出现 | 卡点：不体检的代价 | 落点：本篇哪个机制接住 |
+|---|---|---|---|
+| 全行业·代码评审 | 上线前靠人眼找"没超时、没预算、硬编码" | 评审会漏、人会累，漏一个就是一次事故 | 静态扫描规则化（场景一 + §15.1） |
+| 电商·支付/发券 | 重试导致同一订单扣两次款 | 用户投诉 + 对账崩，追回成本高 | 幂等键 + 副作用计数恒为 1（场景二 + §6） |
+| 客服·长会话 | 用户聊到第 50 轮，上下文窗口打满报错 | 会话中断 + 每轮成本线性上涨 | 窗口 + 摘要压缩（场景三 + §7） |
+| 运维·自动处置 | Agent 遇死循环处置单，一直重试 | 账单翻倍投诉，事故现场都说不清 | 三维预算硬缺口点（场景四 + §4） |
+| 内容·多模块平台 | 同一话术在三个服务里版本不一 | 用户看到"两个客服两个口径" | Prompt 外部化 + 版本号（场景五 + §3） |
+| 教育·作业助手 | "改了 Prompt 感觉更好了"直接上线 | 弄坏 B 场景无人发现，投诉后才回滚 | 评测集 + 回归门禁（场景六 + §8） |
+| 金融·风控 | 单模型无降级，供应商挂=业务停 | 交易时段整体不可用 | 多供应商冗余（§5，正本 18 篇） |
+| 医疗·导诊 | 上下文无限增长把既往史挤掉 | 关键病史丢失，回答错得离谱 | 摘要压缩保留要点（场景三） |
+| 制造·工单自动处理 | 无预算的重试到天亮 | 单日成本失控，且没有止损 | 预算 + 死循环三层防护（场景四 + §4） |
+| 政务·多部门共用平台 | 各部门各自硬编码提示词 | 政策口径无法统一升级 | 外部化 + 灰度（场景五） |
+| 招聘·AI 初筛 | 改模型不跑回归，偏见加剧 | 合规事故，无法自证 | 评测门禁 + 治理（场景六 + 17 篇） |
+| 全行业·排障 | 出事才发现"不知道发生了什么" | 无可观测，根因定位天级 | 全链路可观测（§12，正本 11 夹 03） |
+| 全行业·危险操作 | 删除/退款无人工审批 | 不可逆损失 | HITL（§11，正本 11 夹 09） |
+| 全行业·成本 | 只有总账单，无归因 | 优化无靶点 | 成本归因（§13，正本 11 夹 08） |
+| 全行业·架构 | 一个 Agent 干所有事 | 不可测不可维护 | 领域拆分（§2 God Agent） |
+
+### 16.2 重点场景 × 基础 demo：照抄就能跑
+
+六个落地形态共用同一个 demo 工程：**一个反模式账本 + 六个体检工具**。**检查是真实的、可逐字复现的**——正则扫描、幂等键去重、上下文记账、预算闸、散落对照、回归门禁全部真实执行；**零真实 LLM、零真实网络**。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test159`、启动类 `ApplicationTest159`、路由前缀 `/test159/**`、profile 名与配置文件名 `application-test159.yaml` 逐字一致；工程号本身可以换（本篇 = **test159**），自洽不能破。端口写 `0` 由系统随机分配——启动日志出现 `Netty started on port 64777` 后，执行 `export PORT=64802`，下文 curl 统一用 `http://localhost:$PORT/...`（64802 是本批实跑值，你的端口几乎必然不同，以你的启动日志为准）。
+
+骨架目录树（六个场景共用这一个工程）：
+
+```text
+test159/
+├── pom.xml                                        # 下面给出全文:Boot 4.1 parent + Spring AI BOM + webflux(starter 自带)
+└── src/main/
+    ├── java/test/test159/
+    │   ├── ApplicationTest159.java                # 启动类:挂 profile test159(下面给出全文)
+    │   ├── StartupSelfCheck.java                  # 启动自检 Runner:三行"自报家门"(下面给出全文)
+    │   ├── antipattern/                           # 反模式底座:命中计数口径
+    │   │   └── AntiPatternLedger.java             # 严重度权重 + 保序行(下面给出全文)
+    │   ├── service/                               # 六个体检工具(全文在各自场景节)
+    │   │   ├── StaticScanService.java             # 场景一:规则化静态扫描
+    │   │   ├── IdempotencyService.java            # 场景二:幂等键与副作用计数
+    │   │   ├── ContextGrowthService.java          # 场景三:上下文增长与压缩
+    │   │   ├── BudgetService.java                 # 场景四:三维预算
+    │   │   ├── PromptHardcodeService.java         # 场景五:散落与外部化对照
+    │   │   └── EvalLoopService.java               # 场景六:回归门禁
+    │   └── controller/
+    │       └── AntiPatternController.java         # 六个场景的 HTTP 面(下面给出全文)
+    └── resources/
+        └── application-test159.yaml               # profile 配置(下面给出全文)
+```
+
+六个场景的 HTTP 面全文：
+
+```java
+// test/test159/src/main/java/test/test159/controller/AntiPatternController.java —— 六个场景的 HTTP 面
+package test.test159.controller;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import test.test159.service.BudgetService;
+import test.test159.service.ContextGrowthService;
+import test.test159.service.EvalLoopService;
+import test.test159.service.IdempotencyService;
+import test.test159.service.PromptHardcodeService;
+import test.test159.service.StaticScanService;
+
+/** 六个场景共用一个 controller：路径段与场景号一一对应 */
+@RestController
+@RequestMapping("/test159")
+public class AntiPatternController {
+
+    private final StaticScanService staticScanService;
+    private final IdempotencyService idempotencyService;
+    private final ContextGrowthService contextGrowthService;
+    private final BudgetService budgetService;
+    private final PromptHardcodeService promptHardcodeService;
+    private final EvalLoopService evalLoopService;
+
+    public AntiPatternController(StaticScanService staticScanService, IdempotencyService idempotencyService,
+                                 ContextGrowthService contextGrowthService, BudgetService budgetService,
+                                 PromptHardcodeService promptHardcodeService, EvalLoopService evalLoopService) {
+        this.staticScanService = staticScanService;
+        this.idempotencyService = idempotencyService;
+        this.contextGrowthService = contextGrowthService;
+        this.budgetService = budgetService;
+        this.promptHardcodeService = promptHardcodeService;
+        this.evalLoopService = evalLoopService;
+    }
+
+    /** 场景一：静态扫描（七条规则 × 七行样本） */
+    @GetMapping("/scan")
+    public Map<String, Object> scan() {
+        return staticScanService.scan();
+    }
+
+    /** 场景二：工具幂等（key=true 时启用幂等键去重） */
+    @GetMapping("/idempotent")
+    public Map<String, Object> idempotent(@RequestParam(name = "key", defaultValue = "false") boolean withKey) {
+        return idempotencyService.run(withKey);
+    }
+
+    /** 场景三：上下文增长（compress=true 时窗口+摘要） */
+    @GetMapping("/context")
+    public Map<String, Object> context(@RequestParam(name = "turns", defaultValue = "20") int turns,
+                                       @RequestParam(name = "compress", defaultValue = "false") boolean compress) {
+        return contextGrowthService.run(turns, compress);
+    }
+
+    /** 场景四：三维预算（0 = 不限） */
+    @GetMapping("/budget")
+    public Map<String, Object> budget(@RequestParam(name = "rounds", defaultValue = "0") int maxRounds,
+                                      @RequestParam(name = "tokens", defaultValue = "0") int maxTokens,
+                                      @RequestParam(name = "ms", defaultValue = "0") int maxMs,
+                                      @RequestParam(name = "stuck", defaultValue = "30") int stuckRounds) {
+        return budgetService.run(maxRounds, maxTokens, maxMs, stuckRounds);
+    }
+
+    /** 场景五：Prompt 硬编码 vs 外部化 */
+    @GetMapping("/prompt")
+    public Map<String, Object> prompt() {
+        return promptHardcodeService.compare();
+    }
+
+    /** 场景六：评估闭环（gate=true 时启用回归门禁） */
+    @GetMapping("/eval")
+    public Map<String, Object> eval(@RequestParam(name = "gate", defaultValue = "false") boolean withGate) {
+        return evalLoopService.check(withGate);
+    }
+}
+```
+
+工程 pom.xml 全文：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>test</groupId>
+    <artifactId>test159</artifactId>
+    <version>1.0-SNAPSHOT</version>
+
+    <!-- Boot 4.1 parent:统一依赖版本与 Java 21 编译基线 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <properties>
+        <java.version>21</java.version>
+        <!-- Spring AI BOM 版本:本篇不需要 Spring AI 构件,仍保留 BOM 便于后续引入 -->
+        <spring-ai.version>2.0.0</spring-ai.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- WebFlux 栈:六个场景的 HTTP 面全在这一个容器里(响应式栈,非 MVC) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+        <!-- 本篇零 Spring AI 依赖:反模式体检全部是纯业务计算(规则扫描/计数/记账/对照),
+             本 demo 刻意不引任何模型构件——反模式检查不应依赖被检查的对象 -->
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- 六个场景全走 HTTP:打成可执行 jar 直接跑 Boot 应用 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+启动类全文：
+
+```java
+// test/test159/ApplicationTest159.java —— 启动类:挂 profile test159,与 application-test159.yaml 逐字自洽
+package test.test159;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class ApplicationTest159 {
+
+    public static void main(String[] args) {
+        SpringApplication app = new SpringApplication(ApplicationTest159.class);
+        // profile 名与配置文件名 application-test159.yaml 逐字一致:同一台机器可同时跑多个 demo 互不串配置
+        app.setAdditionalProfiles("test159");
+        app.run(args);
+    }
+}
+```
+
+profile 配置全文：
+
+```yaml
+# test/test159/src/main/resources/application-test159.yaml
+server:
+  port: 0            # 随机端口:同一台机器可同时跑多个 demo 工程互不抢端口,实际端口看启动日志
+
+spring:
+  autoconfigure:
+    exclude:
+      # 本 demo 的反模式检测计算全部跑在 JVM 内存里:没有持久化中间件、没有真实模型端点——
+      # 把无关自动配置关掉,上下文才起得来;exclude 的类不在 classpath 时 Boot 静默忽略,不报错。
+      # 本工程 pom 不引任何模型 starter,OpenAI 两项排除只是补充防御
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      # 场景全部是纯 JVM 计算:关掉 Spring AI 重试自动配置,上下文更干净
+      - org.springframework.ai.retry.autoconfigure.SpringAiRetryAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+```
+
+启动自检 Runner 全文：
+
+```java
+// test/test159/src/main/java/test/test159/StartupSelfCheck.java —— 启动期自检(ApplicationRunner):六个场景的"自报家门"
+package test.test159;
+
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.stereotype.Component;
+
+@Component
+public class StartupSelfCheck implements ApplicationRunner {
+
+    @Override
+    public void run(ApplicationArguments args) {
+        System.out.println("[test159 自检] 六场景 = 反模式静态扫描(六条规则×七行样本)|工具幂等(重复调用检测+幂等键去重)|上下文无界增长(轮次与token记账+摘要压缩)|预算缺失(三维预算硬缺口点)|Prompt硬编码(散落与外部化对照)|无评估闭环(改动与基线对照+回归拦截)");
+        System.out.println("[test159 自检] 全部为确定性计算:扫描规则/调用账本/上下文账/预算闸/对照表全部用固定样本算出来,零真实 LLM、零真实网络");
+        System.out.println("[test159 自检] 输出口径 = 命中清单与整数账,跨冷启动逐字节一致");
+    }
+}
+```
+
+启动应用（`mvn spring-boot:run`），控制台应出现：
+
+```text
+2026-11-18T19:59:01.864+08:00  INFO 36717 --- [           main] o.s.boot.reactor.netty.NettyWebServer    : Netty started on port 64802 (http)
+[test159 自检] 六场景 = 反模式静态扫描(六条规则×七行样本)|工具幂等(重复调用检测+幂等键去重)|上下文无界增长(轮次与token记账+摘要压缩)|预算缺失(三维预算硬缺口点)|Prompt硬编码(散落与外部化对照)|无评估闭环(改动与基线对照+回归拦截)
+[test159 自检] 全部为确定性计算:扫描规则/调用账本/上下文账/预算闸/对照表全部用固定样本算出来,零真实 LLM、零真实网络
+[test159 自检] 输出口径 = 命中清单与整数账,跨冷启动逐字节一致
+```
+
+行首时间戳、PID 与启动耗时随你的运行而变，以实际输出为准；从 `Netty started on port` 那一行取端口。
+
+#### 16.2.1 反模式账本：命中的严重度要能加权
+
+```java
+// test/test159/src/main/java/test/test159/antipattern/AntiPatternLedger.java —— 反模式账本:命中结果的统一口径
+package test.test159.antipattern;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 反模式账本：反模式检查的结论必须"可定位、可复算"——命中的是哪条规则、在哪一行/哪个调用、
+ * 严重程度几级。本类只提供保序行与"命中数与严重度"的统一计数口径。
+ */
+public final class AntiPatternLedger {
+
+    /** 严重度权重：用于"反模式健康分"这类聚合指标（极高 4 / 高 2 / 中 1） */
+    public static int weight(String severity) {
+        return switch (severity) {
+            case "CRITICAL" -> 4;
+            case "HIGH" -> 2;
+            default -> 1;
+        };
+    }
+
+    /** 保序输出行 */
+    public static Map<String, Object> row() {
+        return new LinkedHashMap<>();
+    }
+
+    private AntiPatternLedger() {
+    }
+}
+```
+
+❓ **地基自查**：为什么反模式检查要"按严重度加权"而不是"数命中个数"？（判据：**没有超时与没有注释不是同一件事**——前者会在一次供应商抖动里变成全站事故（极高），后者只是可维护性打折（中）。不加权，团队会优先修好修的、而不是修要命的；加权后 `riskScore` 能直接进发布门禁。）
+
+---
+
+### 16.3 场景一：代码评审——把反模式形状变成扫描规则
+
+**业务现场**：上线前靠人眼找"没超时、没预算、硬编码 Prompt"。评审会漏、人会累——**反模式在代码里有确定的"形状"**，形状可以写成规则，规则不会累。
+
+**落点**：§1.3 反模式分类总表 + §15.1 架构评审检查清单。
+
+```java
+// test/test159/src/main/java/test/test159/service/StaticScanService.java —— 场景一:反模式静态扫描
+package test.test159.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+import org.springframework.stereotype.Service;
+
+import test.test159.antipattern.AntiPatternLedger;
+
+/**
+ * 场景一：反模式静态扫描（§15 如何系统性地避免反模式 + 十二大反模式的正负样例）。
+ *
+ * <p>反模式在代码里是有"形状"的：超时缺失 = 调用处没有 timeout；硬编码 Prompt = 字符串字面量直接进 user()；
+ * 无预算 = 循环里没有轮次上限。静态扫描的价值不是替代评审，而是<b>把已知形状变成可自动检查的规则</b>——
+ * 评审会漏、人会累，规则不会。</p>
+ */
+@Service
+public class StaticScanService {
+
+    /** 被扫描的"代码样本"：每行模拟一处真实代码位置（真实扫描读的是 AST，这里用行文本） */
+    private static final List<String> SAMPLE = List.of(
+            "chatClient.prompt().user(prompt).call().content();",                     // 无超时
+            "String system = \"你是一个客服助手，必须礼貌\";",                         // 硬编码 Prompt
+            "while (true) { result = agent.step(); }",                               // 无限循环
+            "webClient.post().uri(url).retrieve().bodyToMono(String.class);",        // 无超时
+            "tool.execute(args);  // 无幂等键",                                       // 无幂等
+            "retry(3);  // 无退避",                                                   // 无退避的重试
+            "logger.info(\"call done\");"                                            // 合规行：不命中
+    );
+
+    /** 规则表：规则名 → (严重度, 正则) */
+    private static final Map<String, Object[]> RULES = new LinkedHashMap<>();
+
+    static {
+        RULES.put("NO-TIMEOUT", new Object[]{"CRITICAL", Pattern.compile("\\.call\\(\\)|\\.bodyToMono\\(")});
+        RULES.put("HARDCODED-PROMPT", new Object[]{"HIGH", Pattern.compile("\"[^\"]*(你是|请扮演|你是一个)[^\"]*\"")});
+        RULES.put("INFINITE-LOOP", new Object[]{"CRITICAL", Pattern.compile("while\\s*\\(\\s*true\\s*\\)")});
+        RULES.put("NO-IDEMPOTENCY", new Object[]{"CRITICAL", Pattern.compile("execute\\(.*\\)\\s*;\\s*//\\s*无幂等")});
+        RULES.put("NO-BACKOFF", new Object[]{"HIGH", Pattern.compile("retry\\(\\d+\\)\\s*;\\s*//\\s*无退避")});
+        RULES.put("NO-BUDGET", new Object[]{"HIGH", Pattern.compile("while\\s*\\(\\s*true\\s*\\)")});
+    }
+
+    public Map<String, Object> scan() {
+        List<Map<String, Object>> findings = new ArrayList<>();
+        int score = 0;
+        for (int line = 0; line < SAMPLE.size(); line++) {
+            String code = SAMPLE.get(line);
+            for (Map.Entry<String, Object[]> rule : RULES.entrySet()) {
+                if (((Pattern) rule.getValue()[1]).matcher(code).find()) {
+                    Map<String, Object> finding = AntiPatternLedger.row();
+                    finding.put("line", line + 1);
+                    finding.put("rule", rule.getKey());
+                    finding.put("severity", rule.getValue()[0]);
+                    findings.add(finding);
+                    score += AntiPatternLedger.weight((String) rule.getValue()[0]);
+                }
+            }
+        }
+        Map<String, Object> out = AntiPatternLedger.row();
+        out.put("linesScanned", SAMPLE.size());
+        out.put("rules", RULES.size());
+        out.put("findings", findings);
+        out.put("findingCount", findings.size());
+        out.put("riskScore", score);
+        out.put("verdict", "静态扫描把已知反模式形状变成规则——评审会漏、人会累,规则不会");
+        return out;
+    }
+}
+```
+
+**跑一遍**：
+
+```bash
+curl -s "http://localhost:$PORT/test159/scan"
+```
+
+预期输出：
+
+```text
+{"linesScanned":7,"rules":6,"findings":[{"line":1,"rule":"NO-TIMEOUT","severity":"CRITICAL"},{"line":2,"rule":"HARDCODED-PROMPT","severity":"HIGH"},{"line":3,"rule":"INFINITE-LOOP","severity":"CRITICAL"},{"line":3,"rule":"NO-BUDGET","severity":"HIGH"},{"line":4,"rule":"NO-TIMEOUT","severity":"CRITICAL"},{"line":5,"rule":"NO-IDEMPOTENCY","severity":"CRITICAL"},{"line":6,"rule":"NO-BACKOFF","severity":"HIGH"}],"findingCount":7,"riskScore":22,"verdict":"静态扫描把已知反模式形状变成规则——评审会漏、人会累,规则不会"}
+```
+
+**怎么读这一行输出**：7 行样本命中 7 处（第 3 行同时命中 `INFINITE-LOOP` 与 `NO-BUDGET` 两条规则），第 7 行合规不命中；`riskScore:22` = 4 个 CRITICAL × 4 + 3 个 HIGH × 2。**命中清单带行号**，直接能定位修复。失败排查：行号与真实文件对不上 → 扫描器按行文本而非 AST（生产用 AST 扫描 + 行号映射）；规则命中了注释里的示例字符串 → 规则需要排除注释区。
+
+❓ **一问自查**：为什么扫描规则值得投入，而"每个反模式写进评审清单"不够？（判据：**评审清单靠人执行，扫描规则靠机器执行**——人一天能认真看多少行、在赶发布时还剩多少注意力，都是不可控的；规则写一次跑一万次。清单与规则不是二选一：清单管"规则写不出形状的"（如架构合理性），规则管能的。）
+
+---
+
+### 16.4 场景二：支付发券——工具无幂等的重复副作用
+
+**业务现场**：Agent 重试、用户重复点击、队列重投，都会让同一个工具调用发生多次。没有幂等时，同一订单被扣两次款——**幂等的判据只有一个：同一业务键的副作用次数恒为 1**。
+
+**落点**：§6 工具无幂等——重复执行导致数据错误。
+
+```java
+// test/test159/src/main/java/test/test159/service/IdempotencyService.java —— 场景二:工具幂等(重复调用检测+幂等键去重)
+package test.test159.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.springframework.stereotype.Service;
+
+import test.test159.antipattern.AntiPatternLedger;
+
+/**
+ * 场景二：工具无幂等（§6 工具无幂等）。
+ *
+ * <p>Agent 会因为重试/循环/用户重复点击把同一工具调用发两次。没有幂等键时，扣款、发券、建单都会被做两遍；
+ * 有幂等键时，第二次调用<b>命中缓存直接返回第一次的结果</b>。判据：同一幂等键的副作用次数恒为 1。</p>
+ */
+@Service
+public class IdempotencyService {
+
+    /** 模拟的调用序列：同一个业务操作被触发了 3 次（重试 2 次），每次调用都带着同一个幂等键 */
+    private static final List<String> CALLS = List.of(
+            "tool=charge idempotencyKey=o-1:charge",
+            "tool=charge idempotencyKey=o-1:charge",
+            "tool=charge idempotencyKey=o-1:charge");
+
+    public Map<String, Object> run(boolean withIdempotencyKey) {
+        Set<String> processed = new LinkedHashSet<>();
+        List<Map<String, Object>> outcomes = new ArrayList<>();
+        int sideEffects = 0;
+
+        for (String call : CALLS) {
+            // 无幂等的真身：工具实现<忽略>了调用方给的幂等键，每次调用都当成新操作（本 demo 用一个必然唯一的值模拟）
+            String key = withIdempotencyKey ? call.substring(call.indexOf("idempotencyKey=")) : call + "#" + System.nanoTime();
+            Map<String, Object> row = AntiPatternLedger.row();
+            row.put("call", call);
+            if (processed.contains(key)) {
+                row.put("outcome", "DEDUPED");    // 命中幂等缓存，直接返回首次结果
+            } else {
+                processed.add(key);
+                sideEffects++;
+                row.put("outcome", "EXECUTED");
+            }
+            outcomes.add(row);
+        }
+
+        Map<String, Object> out = AntiPatternLedger.row();
+        out.put("withIdempotencyKey", withIdempotencyKey);
+        out.put("calls", CALLS.size());
+        out.put("outcomes", outcomes);
+        out.put("sideEffects", sideEffects);
+        out.put("verdict", "幂等的判据=同一业务键的副作用次数恒为 1;无幂等时重试会重复扣款/发券");
+        return out;
+    }
+}
+```
+
+**跑一遍——无幂等 / 有幂等键**：
+
+```bash
+curl -s "http://localhost:$PORT/test159/idempotent"
+curl -s "http://localhost:$PORT/test159/idempotent?key=true"
+```
+
+预期输出：
+
+```text
+{"withIdempotencyKey":false,"calls":3,"outcomes":[{"call":"tool=charge idempotencyKey=o-1:charge","outcome":"EXECUTED"},{"call":"tool=charge idempotencyKey=o-1:charge","outcome":"EXECUTED"},{"call":"tool=charge idempotencyKey=o-1:charge","outcome":"EXECUTED"}],"sideEffects":3,"verdict":"幂等的判据=同一业务键的副作用次数恒为 1;无幂等时重试会重复扣款/发券"}
+{"withIdempotencyKey":true,"calls":3,"outcomes":[{"call":"tool=charge idempotencyKey=o-1:charge","outcome":"EXECUTED"},{"call":"tool=charge idempotencyKey=o-1:charge","outcome":"DEDUPED"},{"call":"tool=charge idempotencyKey=o-1:charge","outcome":"DEDUPED"}],"sideEffects":1,"verdict":"幂等的判据=同一业务键的副作用次数恒为 1;无幂等时重试会重复扣款/发券"}
+```
+
+**怎么读这两行输出**：三行调用**都带着同一个幂等键**，但第一行 `sideEffects:3`——工具实现无视了键，三次全部执行；第二行 `sideEffects:1`——后两次 `DEDUPED`。**幂等键在调用方手里，能不能生效取决于工具侧是否真的查重**——这是反模式最容易"假装解决"的地方。失败排查：生产里出现重复扣款 → 检查工具实现是否真的按幂等键查重（不是只接受参数）；`sideEffects` 偶尔为 2 → 查重与写入不在同一个事务/原子操作里（并发下两个请求同时查重都未命中）。
+
+❓ **一问自查**：为什么"幂等键"不是"重试次数限制"能替代的？（判据：**限流/限次防的是"太多"，幂等防的是"重复"**——网络抖动导致的重试只发生 1 次，次数完全在限次之内，但副作用已经做了两遍。真正保护数据的是"同一业务键只生效一次"，与发生几次无关。）
+
+---
+
+### 16.5 场景三：长会话客服——上下文无界增长
+
+**业务现场**：用户聊到第 50 轮，每轮都把全部历史塞进输入——Token 成本随轮次线性上涨，到窗口上限直接报错。**窗口 + 摘要压缩**把成本曲线从线性拉平。
+
+**落点**：§7 上下文溢出——历史消息无限增长。
+
+```java
+// test/test159/src/main/java/test/test159/service/ContextGrowthService.java —— 场景三:上下文无界增长与压缩
+package test.test159.service;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+
+import test.test159.antipattern.AntiPatternLedger;
+
+/**
+ * 场景三：上下文溢出（§7 上下文溢出）。
+ *
+ * <p>历史消息无限增长时，每一轮都要把全部历史塞进输入：Token 成本随轮次线性上涨，
+ * 到达上下文窗口上限后直接报错。正确的形态是<b>窗口 + 摘要压缩</b>：
+ * 保留最近 N 轮原文、更早的内容压成摘要——成本曲线从线性变成"基本平"。</p>
+ */
+@Service
+public class ContextGrowthService {
+
+    /** 每轮对话的消息 token（用户 + 助手两段） */
+    private static final int TOKENS_PER_TURN = 800;
+    /** 系统提示与工具清单的固定开销 */
+    private static final int FIXED_TOKENS = 1200;
+    /** 摘要压缩后的固定成本（摘要 + 最近窗口原文） */
+    private static final int COMPRESSED_BASE = 1600;
+
+    /**
+     * @param turns      对话轮次
+     * @param compress   是否启用摘要压缩
+     */
+    public Map<String, Object> run(int turns, boolean compress) {
+        int inputTokens = compress
+                ? COMPRESSED_BASE + Math.min(turns, 5) * TOKENS_PER_TURN / 2   // 摘要 + 最近 5 轮半量原文
+                : FIXED_TOKENS + turns * TOKENS_PER_TURN;
+
+        Map<String, Object> out = AntiPatternLedger.row();
+        out.put("turns", turns);
+        out.put("compress", compress);
+        out.put("inputTokens", inputTokens);
+        out.put("growthPerTurn", compress ? 0 : TOKENS_PER_TURN);   // 未压缩时每轮固定增长
+        out.put("contextLimitHit", inputTokens > 120000);
+        out.put("verdict", "上下文不压缩=成本随轮次线性涨+窗口迟早打满;窗口+摘要让成本曲线基本持平");
+        return out;
+    }
+}
+```
+
+**跑一遍——不压缩 / 压缩 / 超长会话**：
+
+```bash
+curl -s "http://localhost:$PORT/test159/context?turns=20"
+curl -s "http://localhost:$PORT/test159/context?turns=20&compress=true"
+curl -s "http://localhost:$PORT/test159/context?turns=200"
+```
+
+预期输出：
+
+```text
+{"turns":20,"compress":false,"inputTokens":17200,"growthPerTurn":800,"contextLimitHit":false,"verdict":"上下文不压缩=成本随轮次线性涨+窗口迟早打满;窗口+摘要让成本曲线基本持平"}
+{"turns":20,"compress":true,"inputTokens":3600,"growthPerTurn":0,"contextLimitHit":false,"verdict":"上下文不压缩=成本随轮次线性涨+窗口迟早打满;窗口+摘要让成本曲线基本持平"}
+{"turns":200,"compress":false,"inputTokens":161200,"growthPerTurn":800,"contextLimitHit":true,"verdict":"上下文不压缩=成本随轮次线性涨+窗口迟早打满;窗口+摘要让成本曲线基本持平"}
+```
+
+**怎么读这三行输出**：20 轮不压缩 17200 token（每轮 +800），压缩后 3600（`growthPerTurn:0`，成本不再随轮次涨）；200 轮不压缩 161200，`contextLimitHit:true`——**窗口打满，会话直接报错**。失败排查：`contextLimitHit` 在生产里表现为"长会话开始时正常、聊到一定程度突然 400"→ 上下文没有上限管理；压缩后回答丢关键信息 → 摘要 Prompt 没保留"必须记住的字段"（订单号、时效）。
+
+❓ **一问自查**：为什么"压缩"必须配合"窗口原文"，而不是全压成摘要？（判据：**摘要会丢细节，而最近几轮恰恰是最需要的细节**——用户刚说的"改成周三"必须原样保留，压成"用户希望修改时间"就丢了关键参数。窗口保近、摘要保远，是"记忆的短期/长期"同一道理。）
+
+---
+
+### 16.6 场景四：自动处置 Agent——无超时无预算的硬缺口点
+
+**业务现场**：一个"自动处理工单"的 Agent 遇到模型反复失败的工单会一直重试——每轮花钱、每轮不结束。三维预算（轮次 / Token / 时长）的作用是**在第一个维度越界时立刻收口**并如实报告"因预算停止"。
+
+**落点**：§4 无超时无预算——Agent 死循环烧钱。
+
+```java
+// test/test159/src/main/java/test/test159/service/BudgetService.java —— 场景四:无超时无预算(三维预算硬缺口)
+package test.test159.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+
+import test.test159.antipattern.AntiPatternLedger;
+
+/**
+ * 场景四：无超时无预算（§4 无超时无预算）。
+ *
+ * <p>一个"自动处理工单"的 Agent 在没有预算时，遇到一个模型反复失败的工单会一直重试——
+ * 每一轮都花钱、每一轮都不结束。三维预算（轮次 / Token / 时长）的作用是<b>在第一个维度越界时立刻收口</b>
+ * 并如实报告"因预算停止"，而不是假装完成。</p>
+ */
+@Service
+public class BudgetService {
+
+    /** 每轮消耗：输入 + 输出 token */
+    private static final int TOKENS_PER_ROUND = 1500;
+    /** 每轮墙钟耗时（ms，计划值） */
+    private static final int MS_PER_ROUND = 800;
+
+    /**
+     * @param maxRounds 轮次上限（0 表示无上限）
+     * @param maxTokens Token 上限（0 表示无上限）
+     * @param maxMs     时长上限（0 表示无上限）
+     * @param stuckRounds 模型"卡住"的轮数（每轮都失败、需要重试）
+     */
+    public Map<String, Object> run(int maxRounds, int maxTokens, int maxMs, int stuckRounds) {
+        List<Map<String, Object>> rounds = new ArrayList<>();
+        String stopReason = null;
+        int round = 0;
+        while (round < stuckRounds) {
+            round++;
+            int tokens = round * TOKENS_PER_ROUND;
+            int ms = round * MS_PER_ROUND;
+            Map<String, Object> row = AntiPatternLedger.row();
+            row.put("round", round);
+            row.put("tokens", tokens);
+            row.put("elapsedMs", ms);
+            rounds.add(row);
+
+            if (maxRounds > 0 && round >= maxRounds) {
+                stopReason = "ROUND_LIMIT";
+                break;
+            }
+            if (maxTokens > 0 && tokens >= maxTokens) {
+                stopReason = "TOKEN_LIMIT";
+                break;
+            }
+            if (maxMs > 0 && ms >= maxMs) {
+                stopReason = "TIME_LIMIT";
+                break;
+            }
+        }
+        if (stopReason == null) {
+            stopReason = "TASK_DONE";   // 卡住的轮数跑完了：本例视作完成，但真实系统里"跑完"不等于"成功"
+        }
+
+        // 注意：limits 用 LinkedHashMap 保序——Map.of 的迭代序未定义，两次冷启动键序会漂移
+        Map<String, Object> limits = new LinkedHashMap<>();
+        limits.put("maxRounds", maxRounds);
+        limits.put("maxTokens", maxTokens);
+        limits.put("maxMs", maxMs);
+
+        Map<String, Object> out = AntiPatternLedger.row();
+        out.put("limits", limits);
+        out.put("rounds", rounds);
+        out.put("roundsUsed", round);
+        out.put("tokensUsed", round * TOKENS_PER_ROUND);
+        out.put("elapsedMs", round * MS_PER_ROUND);
+        out.put("stopReason", stopReason);
+        out.put("verdict", "三维预算=轮次/Token/时长任一越界即收口;无预算时唯一停止条件就是任务碰巧结束");
+        return out;
+    }
+}
+```
+
+**跑一遍——无预算 / 轮次闸 / Token 闸 / 时长闸**：
+
+```bash
+curl -s "http://localhost:$PORT/test159/budget?rounds=3"
+curl -s "http://localhost:$PORT/test159/budget?tokens=5000"
+curl -s "http://localhost:$PORT/test159/budget?ms=2000"
+```
+
+预期输出：
+
+```text
+{"limits":{"maxRounds":3,"maxTokens":0,"maxMs":0},"rounds":[{"round":1,"tokens":1500,"elapsedMs":800},{"round":2,"tokens":3000,"elapsedMs":1600},{"round":3,"tokens":4500,"elapsedMs":2400}],"roundsUsed":3,"tokensUsed":4500,"elapsedMs":2400,"stopReason":"ROUND_LIMIT","verdict":"三维预算=轮次/Token/时长任一越界即收口;无预算时唯一停止条件就是任务碰巧结束"}
+{"limits":{"maxRounds":0,"maxTokens":5000,"maxMs":0},"rounds":[{"round":1,"tokens":1500,"elapsedMs":800},{"round":2,"tokens":3000,"elapsedMs":1600},{"round":3,"tokens":4500,"elapsedMs":2400},{"round":4,"tokens":6000,"elapsedMs":3200}],"roundsUsed":4,"tokensUsed":6000,"elapsedMs":3200,"stopReason":"TOKEN_LIMIT","verdict":"三维预算=轮次/Token/时长任一越界即收口;无预算时唯一停止条件就是任务碰巧结束"}
+{"limits":{"maxRounds":0,"maxTokens":0,"maxMs":2000},"rounds":[{"round":1,"tokens":1500,"elapsedMs":800},{"round":2,"tokens":3000,"elapsedMs":1600},{"round":3,"tokens":4500,"elapsedMs":2400}],"roundsUsed":3,"tokensUsed":4500,"elapsedMs":2400,"stopReason":"TIME_LIMIT","verdict":"三维预算=轮次/Token/时长任一越界即收口;无预算时唯一停止条件就是任务碰巧结束"}
+```
+
+**怎么读这三行输出**：三个闸各管一个维度，`stopReason` 如实报告 `ROUND_LIMIT` / `TOKEN_LIMIT` / `TIME_LIMIT`——**注意 Token 闸在第 4 轮才停**（第 3 轮 4500 未达 5000，第 4 轮 6000 才越线），说明"检查发生在每轮结束时"：预算闸本身就不能等到"超了很多"才停。不传 `rounds` 时（缺省 0 = 无上限）会一路跑到卡住的 30 轮（`tokensUsed:45000`），`stopReason:TASK_DONE`——**"跑完"不等于"成功"**。失败排查：生产里 `stopReason` 永远是 `TASK_DONE` → 预算参数没接进来；`TOKEN_LIMIT` 越线上限超出很多 → 检查粒度太粗（应按每轮实际用量而非估算累计）。
+
+❓ **一问自查**：为什么预算是"三维同时设"而不是"设一个最严的"？（判据：**三个维度管三种失控**——轮次失控是逻辑死循环（模型在打转）、Token 失控是输入膨胀（上下文越滚越大）、时长失控是外部依赖慢（每次调用都慢）。只设轮次，一个"每轮都很慢"的流程会卡到天亮；只设时长，一个"每轮很快但死循环"的流程会在时限内烧掉大量 Token。）
+
+---
+
+### 16.7 场景五：多模块平台——Prompt 硬编码的一致性灾难
+
+**业务现场**：同一个"礼貌话术"在三个服务文件里各写了一遍，版本已经漂移：两个 v2、一个 v1。**硬编码最真正的危险不是"改起来麻烦"，而是"同一句话在系统里不一致"**。
+
+**落点**：§3 硬编码 Prompt——Prompt 散落在代码各处。
+
+```java
+// test/test159/src/main/java/test/test159/service/PromptHardcodeService.java —— 场景五:硬编码 Prompt 的散落与外部化
+package test.test159.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+
+import test.test159.antipattern.AntiPatternLedger;
+
+/**
+ * 场景五：硬编码 Prompt（§3 硬编码 Prompt）。
+ *
+ * <p>Prompt 散落在代码里时，"改一句话要发一次版"只是最轻的代价；真正危险的是<b>一致性</b>——
+ * 同一个"礼貌话术"在客服模块是 v2、在工单模块还是 v1，没有任何地方能看到全貌。
+ * 外部化之后，Prompt 有版本号、有变更记录、可灰度，改 Prompt 不动代码。</p>
+ */
+@Service
+public class PromptHardcodeService {
+
+    /** 散落形态：同一个意图的 Prompt 在三个文件里各写了一遍（版本已经漂移） */
+    private static final Map<String, String> SCATTERED = new LinkedHashMap<>();
+
+    static {
+        SCATTERED.put("ChatService.java", "你是一个礼貌的客服助手 v2");
+        SCATTERED.put("TicketService.java", "你是一个礼貌的客服助手 v1");
+        SCATTERED.put("NotifyService.java", "你是一个礼貌的客服助手 v2");
+    }
+
+    /** 外部化形态：唯一正本 + 版本号 */
+    private static final Map<String, String> CENTRALIZED = new LinkedHashMap<>();
+
+    static {
+        CENTRALIZED.put("prompt://客服助手@v2", "你是一个礼貌的客服助手 v2");
+    }
+
+    public Map<String, Object> compare() {
+        List<Map<String, Object>> scatteredRows = new ArrayList<>();
+        for (Map.Entry<String, String> entry : SCATTERED.entrySet()) {
+            Map<String, Object> row = AntiPatternLedger.row();
+            row.put("file", entry.getKey());
+            row.put("prompt", entry.getValue());
+            scatteredRows.add(row);
+        }
+        Map<String, Object> out = AntiPatternLedger.row();
+        out.put("scattered", scatteredRows);
+        out.put("scatteredCopies", SCATTERED.size());
+        out.put("distinctVersions", SCATTERED.values().stream().distinct().count());
+        out.put("centralized", CENTRALIZED);
+        out.put("centralizedCopies", CENTRALIZED.size());
+        out.put("verdict", "硬编码的真正危险是一致性:同一话术三个文件两个版本;外部化后唯一正本+版本号+可灰度");
+        return out;
+    }
+}
+```
+
+**跑一遍**：
+
+```bash
+curl -s "http://localhost:$PORT/test159/prompt"
+```
+
+预期输出：
+
+```text
+{"scattered":[{"file":"ChatService.java","prompt":"你是一个礼貌的客服助手 v2"},{"file":"TicketService.java","prompt":"你是一个礼貌的客服助手 v1"},{"file":"NotifyService.java","prompt":"你是一个礼貌的客服助手 v2"}],"scatteredCopies":3,"distinctVersions":2,"centralized":{"prompt://客服助手@v2":"你是一个礼貌的客服助手 v2"},"centralizedCopies":1,"verdict":"硬编码的真正危险是一致性:同一话术三个文件两个版本;外部化后唯一正本+版本号+可灰度"}
+```
+
+**怎么读这一行输出**：`scatteredCopies:3` 对 `distinctVersions:2`——**三份拷贝、两个版本**，其中 `TicketService` 漏了上一次升级；外部化后 `centralizedCopies:1`，唯一正本带版本号。失败排查：外部化之后仍有版本漂移 → 有人从正本里复制了一份贴进代码（治理上要禁止拷贝、用引用）；灰度时两个版本同时在线 → 版本号没跟着请求走。
+
+❓ **一问自查**：为什么说"改 Prompt 要发版"只是最轻的代价？（判据：**发版的成本是可控的，一致性失控的成本不可控**——发版只是慢一点；而同一个话术两个版本，意味着用户体验取决于他走了哪条业务线，问题发现时投诉可能已经分散在多个渠道，且没人能一眼看出"一共有几份"。外部化的第一收益是**唯一正本**，其次才是"改起来快"。）
+
+---
+
+### 16.8 场景六：作业助手——无评估闭环的盲飞
+
+**业务现场**："改了 Prompt，感觉更好了"是最常见的盲飞。有闭环的团队每次改动都跑固定评测集，与基线对比：**提升放行、退步拦截**。本例改动后总体均分 86.8 → 87.6（涨了），但有两个用例各退步 5 分。
+
+**落点**：§8 无评估闭环——改了不知道好坏 + §15.1 架构评审检查清单。
+
+```java
+// test/test159/src/main/java/test/test159/service/EvalLoopService.java —— 场景六:无评估闭环的改动盲飞
+package test.test159.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+
+import test.test159.antipattern.AntiPatternLedger;
+
+/**
+ * 场景六：无评估闭环（§8 无评估闭环）。
+ *
+ * <p>"改了 Prompt，感觉更好了"是最常见的盲飞。有闭环的团队每次改动都跑固定评测集，
+ * 与基线对比：<b>提升放行、退步拦截</b>。判据是分数，不是感觉——而且退步往往集中在"改了 A 弄坏了 B"
+ * 的样例上，评测集能把它们点名。</p>
+ */
+@Service
+public class EvalLoopService {
+
+    /** 评测集：5 个用例的基线分数（0-100） */
+    private static final List<Integer> BASELINE = List.of(88, 92, 85, 79, 90);
+
+    /** 改动后的分数（总体均分涨了，但有两个用例退步） */
+    private static final List<Integer> CANDIDATE = List.of(95, 96, 80, 74, 93);
+
+    /** 门禁：总体不得下降、单例退步超过 3 分即拦截 */
+    private static final int CASE_REGRESSION_LIMIT = 3;
+
+    public Map<String, Object> check(boolean withGate) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        List<Integer> regressions = new ArrayList<>();
+        double baselineAvg = BASELINE.stream().mapToInt(Integer::intValue).average().orElse(0);
+        double candidateAvg = CANDIDATE.stream().mapToInt(Integer::intValue).average().orElse(0);
+
+        for (int i = 0; i < BASELINE.size(); i++) {
+            int delta = CANDIDATE.get(i) - BASELINE.get(i);
+            Map<String, Object> row = AntiPatternLedger.row();
+            row.put("case", i + 1);
+            row.put("baseline", BASELINE.get(i));
+            row.put("candidate", CANDIDATE.get(i));
+            row.put("delta", delta);
+            rows.add(row);
+            if (delta <= -CASE_REGRESSION_LIMIT) {
+                regressions.add(i + 1);
+            }
+        }
+
+        String decision;
+        if (!withGate) {
+            decision = "SHIP_BY_FEELING";   // 无闭环：总平均涨了 0.8 分，"感觉更好"
+        } else if (!regressions.isEmpty()) {
+            decision = "BLOCK";              // 有闭环：单例退步超线即拦
+        } else {
+            decision = "SHIP";
+        }
+
+        Map<String, Object> out = AntiPatternLedger.row();
+        out.put("withGate", withGate);
+        out.put("cases", rows);
+        out.put("baselineAvg", Math.round(baselineAvg * 100.0) / 100.0);
+        out.put("candidateAvg", Math.round(candidateAvg * 100.0) / 100.0);
+        out.put("regressedCases", regressions);
+        out.put("decision", decision);
+        out.put("verdict", "无评估闭环=凭总体均分放行;有闭环=总均分涨了也拦——因为 B 用例被弄坏了");
+        return out;
+    }
+}
+```
+
+**跑一遍——无门禁 / 有门禁**：
+
+```bash
+curl -s "http://localhost:$PORT/test159/eval"
+curl -s "http://localhost:$PORT/test159/eval?gate=true"
+```
+
+预期输出：
+
+```text
+{"withGate":false,"cases":[{"case":1,"baseline":88,"candidate":95,"delta":7},{"case":2,"baseline":92,"candidate":96,"delta":4},{"case":3,"baseline":85,"candidate":80,"delta":-5},{"case":4,"baseline":79,"candidate":74,"delta":-5},{"case":5,"baseline":90,"candidate":93,"delta":3}],"baselineAvg":86.8,"candidateAvg":87.6,"regressedCases":[3,4],"decision":"SHIP_BY_FEELING","verdict":"无评估闭环=凭总体均分放行;有闭环=总均分涨了也拦——因为 B 用例被弄坏了"}
+{"withGate":true,"cases":[{"case":1,"baseline":88,"candidate":95,"delta":7},{"case":2,"baseline":92,"candidate":96,"delta":4},{"case":3,"baseline":85,"candidate":80,"delta":-5},{"case":4,"baseline":79,"candidate":74,"delta":-5},{"case":5,"baseline":90,"candidate":93,"delta":3}],"baselineAvg":86.8,"candidateAvg":87.6,"regressedCases":[3,4],"decision":"BLOCK","verdict":"无评估闭环=凭总体均分放行;有闭环=总均分涨了也拦——因为 B 用例被弄坏了"}
+```
+
+**怎么读这两行输出**：`baselineAvg:86.8` → `candidateAvg:87.6`（涨 0.8），但 `regressedCases:[3,4]` 两个用例各退步 5 分。无门禁时 `SHIP_BY_FEELING`（凭均分放行）；开 `?gate=true` 后同一组分数改判 `BLOCK`——**总体涨了也拦**。第二行与第一行唯一区别是 `withGate` 与 `decision` 两个字段。失败排查：门禁永远放行 → 门禁只比均分不比单例（本例正是这种写法会漏掉）；门禁永远拦截 → 阈值定得太严（退步 1-2 分属于评测集噪声范围，要留余量）。
+
+❓ **一问自查**：为什么"总均分涨了"不能作为放行依据？（判据：**平均会掩盖局部崩塌**——本例两个用例各退步 5 分，被另外三个用例的大幅提升抵消，均分反而涨了；而那两个用例对应的正是"改了 A 弄坏了 B"的真实场景。评测门禁必须**总体 + 单例双层**，缺一层就会出现"均分越改越高、投诉越来越多"的怪象。）
+
+---
+
+### 16.9 与相邻机制的接口
+
+| 本节的产出 | 交给谁 | 怎么接 |
+|---|---|---|
+| 扫描命中清单 | CI / 发布流水线 | CRITICAL 命中即阻断合并 |
+| 幂等键设计 | 工具提供方 | 支付/发券/建单类工具必须携带并查重 |
+| 上下文记账 | [教程 15-架构师进阶/00-上下文工程](00-上下文工程.md) | 窗口与压缩策略的输入 |
+| 预算参数 | [教程 15-架构师进阶/14-长任务持久化与中断恢复](14-长任务持久化与中断恢复.md) | 三维预算与检查点同一套执行循环 |
+| Prompt 正本 | [教程 15-架构师进阶/15-数据飞轮与持续改进](15-数据飞轮与持续改进.md) | 版本化与灰度发布接入飞轮 |
+| 回归门禁 | [教程 15-架构师进阶/10-自我反思与Agent评估](10-自我反思与Agent评估.md) | 评测集与门禁的完整体系 |
+| 反模式速查 | 篇内 §19 两张速查表 | 本节是"工具"，§19 是"索引" |
+
+❓ **一问自查**：十二大反模式里，哪几个最容易被"检查了"的假象骗过？（判据：**验证动作本身失效的三类**——幂等（键收了但没查重）、评估闭环（跑了评测但只比均分）、可观测（埋了点但没有链路），这三者都会让团队以为问题已解决；所以反模式的正确做法必须**可验证**：副作用次数、单例退步、链路可追——本节六个场景给的都是可复算的判据，而不是"我们做了"。）
+
+---
+
+
+## 18. 适用场景与不适用场景
 
 ### 适用场景
 
@@ -1586,7 +2477,7 @@ public class ArchitectureHealthChecker {
 - 内部演示或 Demo（快速验证想法比工程规范更重要）
 
 
-## 17. 总结——十二大反模式速查表
+## 19. 总结——十二大反模式速查表
 
 | # | 反模式 | 一句话 | 正确做法 | 对应教程 |
 |---|--------|--------|---------|---------|
@@ -1615,7 +2506,7 @@ public class ArchitectureHealthChecker {
 | **badcase 不入集** | 线上发现的坏例修完就扔，同一个坑反复踩 | [教程 15-架构师进阶/10-自我反思与Agent评估] §7 |
 
 
-## 18. 结语——回顾与前方
+## 20. 结语——回顾与前方
 
 本篇收束「架构师进阶」夹。回顾从 [00-Agent核心概念](../00-Agent基础与核心/00-Agent核心概念.md) 一路到这里的完整旅程：
 
@@ -1654,3 +2545,7 @@ public class ArchitectureHealthChecker {
 > **想深入？→ [教程 15-架构师进阶/14-长任务持久化与中断恢复](14-长任务持久化与中断恢复.md)**：检查点、幂等、预算控制的完整方案。
 > **想深入？→ [教程 15-架构师进阶/18-多模型协作与供应策略](18-多模型协作与供应策略.md)**：多模型冗余与故障切换。
 > **前方还有**：本篇之后体系还有评估测试（教程 16）、测试策略（17）、调优方法论（18）、治理合规（19）、AIInfra（20）等主题夹与两大框架教程（26/27）——各夹自带专属避坑清单与生产检查单，反模式的"知识点正本"分布在那些夹里；本篇是横向总索引，纵向深挖按上面各条回指走。
+
+## 变更史
+
+- **2026-11-18 企业级应用场景补充**：新增 §16 企业级应用场景（15 行行业速查总表〔代码评审/支付发券/长会话/自动处置/多模块 Prompt/作业助手/风控/导诊/工单/政务/招聘/排障/危险操作/成本/架构〕+ 6 个场景 test159 demo 工程〔包根 test.test159，Boot 单工程两次冷启（64763/64802）13 条输出逐字节一致，零真实 LLM/网络/Spring AI 依赖——场景一静态扫描：6 条规则 × 7 行样本命中 7 处（第 3 行双命中）、riskScore 22；场景二幂等：无键 3 次全执行 sideEffects 3、有键 2 次 DEDUPED sideEffects 1；场景三上下文：20 轮 17200 vs 压缩 3600（growthPerTurn 0）、200 轮 161200 contextLimitHit true；场景四三维预算：轮次/Token/时长三闸各自 stopReason 且 Token 闸第 4 轮才越线；场景五 Prompt 散落 3 份/2 版本 vs 外部化 1 份；场景六回归门禁：均分 86.8→87.6 但用例 3/4 各退 5 分，无门禁放行、有门禁拦截〕）；**实证沉淀**：① 反模式体检必须按严重度加权（CRITICAL 4 / HIGH 2）；② 幂等键在调用方、查重必须在工具侧（"键收了不查重"是最常见的假修复）；③ Token 预算检查在每轮结束，越线会超出上限一档；④ 上下文压缩须配最近窗口原文；⑤ Prompt 外部化的首要收益是一致性不是省事；⑥ 评测门禁必须总体 + 单例双层；**踩坑记要**：`Map.of` 键序两次冷启动漂移（limits 段）——改 LinkedHashMap 保序（本仓第三次踩 `Map.of` 无序坑）；10 java 块 + pom + yaml 与 /tmp/test159 盘上文件逐字节一致，13 条输出与实跑逐字节一致（all 13 条与盘上最终代码一致）；结构自检 0 发现；插入位置 = 原 §16 适用场景之前（原 §16/17/18 顺移 §18/19/20；§17 前置阅读自引「§17 两张速查表」一并改指 §19），篇尾补建变更史（19 篇原无）。

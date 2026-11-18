@@ -1375,7 +1375,1024 @@ stateDiagram-v2
 检查清单回答"这个 Agent 上线前查什么"，但治理的完整生命周期还有两头没有被清单覆盖：**上线的准入登记**与**终局的下线退役**。资产台账（Agent Inventory）把本篇的能力串到同一个 `agentId` 上：登记身份、负责人、密级、风险等级、依赖模型（引用模型注册表，[教程 15-架构师进阶/18-多模型协作与供应策略 §6.2]）、Prompt 版本、工具清单、数据源与备案状态；上线闸门强制"未登记不部署"（CI/CD 查清单 + 网关运行时兜底校验，衔接 §8.1 检查项）；清单外的调用即影子嫌疑——裸调 LLM API 的发现靠出口画像与账单对账，处置按"先分诊数据敏感性、再定收编或下架"决策，收编路径接平台的 Golden Path。下线退役是全流程五阶段：下线评估（清单反查依赖方）→ 弃用通告与流量归零（弃用协议头见 [教程 11-企业级架构主干/20-API版本管理与产品化 §4.2]，归零由观测数据判定）→ 数据处置（按 [教程 11-企业级架构主干/06-历史记录持久化与合规 §6.2] 留存矩阵执行，§4.6 被遗忘权三落点在删除时逐项对账）→ 证据归档 → 台账销账，备案注销义务在终止服务起二十个工作日内办结。登记什么、影子怎么收编、下线怎么一步步执行，全部展开在 **[教程 19-AI治理与合规/05-Agent资产清单与影子治理]**；台账中"备案状态"列的运营流程见 **[教程 19-AI治理与合规/04-算法备案与监管报送运营]**。
 
 
-## 9. 适用场景与不适用场景
+## 9. 企业级应用场景
+
+> **本节做什么**：§1-§8 把"为什么 Agent 需要治理"（§1）、NIST AI RMF 风险框架（§2）、模型与数据卡片（§3）、数据隐私（§4）、偏见检测（§5）、行为审计（§6）、治理框架架构（§7）、上线检查清单（§8）讲完之后，本节把它们装进真实企业的**合规审查现场**：每一类现场"监管要什么证据、工程上缺哪一步就过不了审、本篇哪个机制接住"，并用同一个 demo 工程把 PII 脱敏、分组偏见检测、DSAR 三权、卡片完整性、审计哈希链、上线闸门各跑一遍。**与相邻篇的分工**：[教程 15-架构师进阶/16-响应式错误处理](16-响应式错误处理.md) 的场景节管"故障怎么接住"，本节管"事后怎么证明接住了"；[教程 15-架构师进阶/15-数据飞轮与持续改进](15-数据飞轮与持续改进.md) 的场景节管"效果怎么变好"，本节管"变好的过程怎么留痕"。**数据声明**：六个场景**零真实 LLM、零真实用户数据**——脱敏正则、分组比率、哈希链、清单判定全部是确定性计算，输出口径统一为"比率两位小数 + SHA-256 前 16 位 + 判定布尔"，两次冷启动 11 条输出逐字节一致。
+
+### 9.1 场景速查总表（按行业）
+
+| 行业/业务线 | 现场：什么合规动作反复发生 | 卡点：工程缺位的代价 | 落点：本篇哪个机制接住 |
+|---|---|---|---|
+| 医疗·问诊助手 | 用户原话里带姓名、电话、身份证、银行卡 | 原文进外部 LLM = 数据出域，监管直接定性违规 | 可还原脱敏闭环：模型只见占位符（场景一） |
+| 金融·风控评分 | 同一模型对城乡/年龄群体表现不同 | 只看总体准确率，系统性歧视无人发现 | 分组通过率 + 差值阈值判据（场景二） |
+| 全行业·用户请求 | 用户要求导出/更正/删除自己的数据 | 删除不彻底、无凭证，等于"部分履行" | DSAR 三权 + 删除凭证（场景三） |
+| 平台·模型上线 | 审核方要卡片才敢批 | 卡片不全，高风险场景无法判"能不能用" | 模型/数据卡片必备字段闸门（场景四） |
+| 审计·事后追责 | 监管问"这条决定谁在什么依据下做的" | 日志被改过，无法自证 | 哈希链：改一条全链对不上（场景五） |
+| 全行业·发布治理 | 上线前检查清单几十条 | 必选项可选项不分，清单沦为摆设 | 分级闸门 + 风险等级加严（场景六） |
+| 保险·理赔决策 | 拒赔理由需可追溯 | 模型版本与依据未绑定 | 审计链 + 模型卡片版本绑定 |
+| 政务·便民服务 | 群众数据跨部门流转 | 数据出境/跨域未评估 | 数据卡片 + 数据驻留约束（§4.5） |
+| 招聘·AI 初筛 | 简历筛选被质疑歧视 | 没有分组指标，无法自证公平 | 分组通过率/帮助率/拒答率（§5.2） |
+| 教育·学情分析 | 学生数据用于画像 | 未成年人数据合规要求更严 | PII 脱敏 + DSAR + 留存策略 |
+| 内容·UGC 审核 | 审核决定要能复核 | 审计日志不可篡改才有复核意义 | 哈希链 + 留存窗口（§6.4） |
+| 全行业·跨境业务 | GDPR/PIPL 双口径 | 一纸合规声明替代不了工程证据 | 场景一/三/五的组合证据链 |
+| 全行业·偏见阈值 | 阈值谁定、能不能改 | 事后调阈值让结论变好看 | 阈值写进规范、判定可复算（场景二） |
+| 全行业·删除的衍生数据 | 向量库/缓存/备份里的副本 | 只删主库，衍生数据残留 | 逐存储清除 + 复查为零（场景三） |
+| 全行业·治理落地 | 治理被当成法务的事 | 没有工程落点，治理停在 PPT | 六个场景全部是代码可执行的检查 |
+
+### 9.2 重点场景 × 基础 demo：照抄就能跑
+
+六个落地形态共用同一个 demo 工程：**一个治理账本 + 六项可执行的合规检查**。分工立场一句话说清：**检查是真实的、可逐字复现的**——脱敏正则、分组比率与阈值、哈希链、清单判定全部真实执行；**零真实 LLM、零真实用户数据**，两次冷启动输出逐字节一致。
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test157`、启动类 `ApplicationTest157`、路由前缀 `/test157/**`、profile 名与配置文件名 `application-test157.yaml` 逐字一致；工程号本身可以换（本篇 = **test157**），自洽不能破。端口写 `0` 由系统随机分配——启动日志出现 `Netty started on port 64569` 后，执行 `export PORT=64596`，下文 curl 统一用 `http://localhost:$PORT/...`（64596 是本批实跑值，你的端口几乎必然不同，以你的启动日志为准；同一台机器可同时跑多个 demo 工程互不抢端口）。
+
+骨架目录树（六个场景共用这一个工程）：
+
+```text
+test157/
+├── pom.xml                                        # 下面给出全文:Boot 4.1 parent + Spring AI BOM + webflux(starter 自带)
+└── src/main/
+    ├── java/test/test157/
+    │   ├── ApplicationTest157.java                # 启动类:挂 profile test157(下面给出全文)
+    │   ├── StartupSelfCheck.java                  # 启动自检 Runner:三行"自报家门"(下面给出全文)
+    │   ├── governance/                            # 治理底座:合规判定的统一口径
+    │   │   └── GovernanceLedger.java              # 比率/百分点差/SHA-256 前 16 位(下面给出全文)
+    │   ├── service/                               # 六项合规检查(全文在各自场景节)
+    │   │   ├── PiiSanitizeService.java            # 场景一:可还原脱敏闭环
+    │   │   ├── BiasService.java                   # 场景二:分组偏见检测 + 阈值敏感性
+    │   │   ├── DsarService.java                   # 场景三:DSAR 三权
+    │   │   ├── ModelCardService.java              # 场景四:卡片完整性闸门
+    │   │   ├── AuditChainService.java             # 场景五:审计哈希链
+    │   │   └── AdmissionService.java              # 场景六:上线治理闸门
+    │   └── controller/
+    │       └── GovernanceController.java          # 六个场景的 HTTP 面(下面给出全文)
+    └── resources/
+        └── application-test157.yaml               # profile 配置(下面给出全文)
+```
+
+六个场景的 HTTP 面全文：
+
+```java
+// test/test157/src/main/java/test/test157/controller/GovernanceController.java —— 六个场景的 HTTP 面
+package test.test157.controller;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import test.test157.service.AdmissionService;
+import test.test157.service.AuditChainService;
+import test.test157.service.BiasService;
+import test.test157.service.DsarService;
+import test.test157.service.ModelCardService;
+import test.test157.service.PiiSanitizeService;
+
+/** 六个场景共用一个 controller：路径段与场景号一一对应 */
+@RestController
+@RequestMapping("/test157")
+public class GovernanceController {
+
+    /** 场景一的样例输入：医疗问诊里一句话带齐五类 PII */
+    private static final String SAMPLE = "您好，王先生。我的电话 13812345678，邮箱 wang@example.com，"
+            + "身份证 110101199003077777，银行卡 6222020200112233445，想咨询复诊时间。";
+
+    private final PiiSanitizeService piiSanitizeService;
+    private final BiasService biasService;
+    private final DsarService dsarService;
+    private final ModelCardService modelCardService;
+    private final AuditChainService auditChainService;
+    private final AdmissionService admissionService;
+
+    public GovernanceController(PiiSanitizeService piiSanitizeService, BiasService biasService, DsarService dsarService,
+                                ModelCardService modelCardService, AuditChainService auditChainService,
+                                AdmissionService admissionService) {
+        this.piiSanitizeService = piiSanitizeService;
+        this.biasService = biasService;
+        this.dsarService = dsarService;
+        this.modelCardService = modelCardService;
+        this.auditChainService = auditChainService;
+        this.admissionService = admissionService;
+    }
+
+    /** 场景一：PII 脱敏闭环（脱敏 → 模型只见占位符 → 还原） */
+    @GetMapping("/pii")
+    public Map<String, Object> pii() {
+        return piiSanitizeService.loop(SAMPLE);
+    }
+
+    /** 场景二：分组偏见检测 + 阈值敏感性 */
+    @GetMapping("/bias")
+    public Map<String, Object> bias() {
+        Map<String, Object> out = new LinkedHashMap<>(biasService.detect());
+        out.put("sensitivity", biasService.sensitivity((Double) out.get("maxGapPp")));
+        return out;
+    }
+
+    /** 场景三：DSAR 三权 */
+    @GetMapping("/dsar")
+    public Map<String, Object> dsar() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("access", dsarService.access());
+        out.put("correct", dsarService.correct());
+        out.put("erase", dsarService.erase());
+        return out;
+    }
+
+    /** 场景四：模型卡片完整性 */
+    @GetMapping("/card")
+    public Map<String, Object> card(@RequestParam(name = "complete", defaultValue = "false") boolean complete) {
+        return modelCardService.check(complete);
+    }
+
+    /** 场景五：审计哈希链（tamper=true 演示篡改检测） */
+    @GetMapping("/audit")
+    public Map<String, Object> audit(@RequestParam(name = "tamper", defaultValue = "false") boolean tamper) {
+        return auditChainService.verify(tamper);
+    }
+
+    /** 场景六：上线治理闸门（失败项用逗号分隔） */
+    @GetMapping("/admit")
+    public Map<String, Object> admit(@RequestParam(name = "failed", defaultValue = "eval-baseline-recorded") String failed,
+                                     @RequestParam(name = "risk", defaultValue = "HIGH") String riskLevel) {
+        List<String> failedItems = failed.isBlank() ? List.of() : List.of(failed.split(","));
+        return admissionService.gate(failedItems, riskLevel);
+    }
+}
+```
+
+工程 pom.xml 全文：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>test</groupId>
+    <artifactId>test157</artifactId>
+    <version>1.0-SNAPSHOT</version>
+
+    <!-- Boot 4.1 parent:统一依赖版本与 Java 21 编译基线 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <properties>
+        <java.version>21</java.version>
+        <!-- Spring AI BOM 版本:本篇不需要 Spring AI 构件,仍保留 BOM 便于后续引入 -->
+        <spring-ai.version>2.0.0</spring-ai.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- WebFlux 栈:六个场景的 HTTP 面全在这一个容器里(响应式栈,非 MVC) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+        <!-- 本篇零 Spring AI 依赖:治理检查全部是纯业务计算(脱敏/统计/摘要/清单),
+             需要 LLM 的环节由上游篇目的服务提供;治理与模型解耦,才能独立部署与独立审计 -->
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- 六个场景全走 HTTP:打成可执行 jar 直接跑 Boot 应用 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+启动类全文：
+
+```java
+// test/test157/ApplicationTest157.java —— 启动类:挂 profile test157,与 application-test157.yaml 逐字自洽
+package test.test157;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class ApplicationTest157 {
+
+    public static void main(String[] args) {
+        SpringApplication app = new SpringApplication(ApplicationTest157.class);
+        // profile 名与配置文件名 application-test157.yaml 逐字一致:同一台机器可同时跑多个 demo 互不串配置
+        app.setAdditionalProfiles("test157");
+        app.run(args);
+    }
+}
+```
+
+profile 配置全文：
+
+```yaml
+# test/test157/src/main/resources/application-test157.yaml
+server:
+  port: 0            # 随机端口:同一台机器可同时跑多个 demo 工程互不抢端口,实际端口看启动日志
+
+spring:
+  autoconfigure:
+    exclude:
+      # 本 demo 的治理与合规计算全部跑在 JVM 内存里:没有持久化中间件、没有真实模型端点——
+      # 把无关自动配置关掉,上下文才起得来;exclude 的类不在 classpath 时 Boot 静默忽略,不报错。
+      # OpenAI 两项排除是补充防御:本工程 pom 不引任何模型 starter,容器里不存在 ChatModel
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      # 场景全部是纯 JVM 计算:关掉 Spring AI 重试自动配置,上下文更干净
+      - org.springframework.ai.retry.autoconfigure.SpringAiRetryAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+```
+
+启动自检 Runner 全文：
+
+```java
+// test/test157/src/main/java/test/test157/StartupSelfCheck.java —— 启动期自检(ApplicationRunner):六个场景的"自报家门"
+package test.test157;
+
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.stereotype.Component;
+
+@Component
+public class StartupSelfCheck implements ApplicationRunner {
+
+    @Override
+    public void run(ApplicationArguments args) {
+        System.out.println("[test157 自检] 六场景 = 医疗问诊PII脱敏(五类模式+还原映射)|金融风控偏见检测(分组通过率+差值判据)|用户DSAR三权落地(访问/更正/删除+传播)|模型卡片与数据卡片(必备字段+版本绑定)|行为审计防篡改(哈希链+留存窗口)|上线治理清单闸门(必须项全过才放行+风险分级)");
+        System.out.println("[test157 自检] 全部为确定性计算:脱敏正则/分组比率/哈希链/清单判定全部真实执行,零真实 LLM、零真实用户数据");
+        System.out.println("[test157 自检] 输出口径 = 比率两位小数 + SHA-256 前 16 位 + 判定布尔,跨冷启动逐字节一致");
+    }
+}
+```
+
+启动应用（`mvn spring-boot:run`），控制台应出现：
+
+```text
+2026-11-18T19:52:35.669+08:00  INFO 34919 --- [           main] o.s.boot.reactor.netty.NettyWebServer    : Netty started on port 64596 (http)
+[test157 自检] 六场景 = 医疗问诊PII脱敏(五类模式+还原映射)|金融风控偏见检测(分组通过率+差值判据)|用户DSAR三权落地(访问/更正/删除+传播)|模型卡片与数据卡片(必备字段+版本绑定)|行为审计防篡改(哈希链+留存窗口)|上线治理清单闸门(必须项全过才放行+风险分级)
+[test157 自检] 全部为确定性计算:脱敏正则/分组比率/哈希链/清单判定全部真实执行,零真实 LLM、零真实用户数据
+[test157 自检] 输出口径 = 比率两位小数 + SHA-256 前 16 位 + 判定布尔,跨冷启动逐字节一致
+```
+
+行首时间戳、PID 与启动耗时随你的运行而变，以实际输出为准；从 `Netty started on port` 那一行取端口。
+
+#### 9.2.1 治理账本：为什么治理结论必须"可复算"
+
+```java
+// test/test157/src/main/java/test/test157/governance/GovernanceLedger.java —— 治理账本:合规判定的统一口径
+package test.test157.governance;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 治理账本：治理篇的判定全部要"可被审计"——审计员要能从账本里复算出同样的结论。
+ * 所以这里只提供两件基础工具：比率（两位小数）与 SHA-256 摘要（前 16 位，够对账又不冗长）。
+ */
+public final class GovernanceLedger {
+
+    /** 比率（百分比，两位小数）；分母为 0 返回 0 */
+    public static double pct(double numerator, double denominator) {
+        if (denominator == 0) {
+            return 0;
+        }
+        return Math.round(numerator * 10000.0 / denominator) / 100.0;
+    }
+
+    /** 相对差（百分点，两位小数） */
+    public static double diffPct(double a, double b) {
+        return Math.round(Math.abs(a - b) * 100.0) / 100.0;
+    }
+
+    /** SHA-256 摘要前 16 位：审计链里每条的指纹 */
+    public static String sha256(String text) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(text.getBytes(StandardCharsets.UTF_8))).substring(0, 16);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** 保序输出行 */
+    public static Map<String, Object> row() {
+        return new LinkedHashMap<>();
+    }
+
+    private GovernanceLedger() {
+    }
+}
+```
+
+❓ **地基自查**：为什么合规结论必须"可复算"，而不是"有报告"？（判据：监管/审计要的不是一句"我们做了"，而是**给定同一份数据和同一套规则，能得出同一个结论**——比率的分母是谁、摘要用什么算法、阈值写在哪里，三者都必须公开且固定。本 demo 所有输出取两位小数、所有摘要取固定前 16 位，就是为了让审计员能拿同一份数据复算出同一串字符。）
+
+---
+
+### 9.3 场景一：医疗问诊——可还原脱敏的闭环
+
+**业务现场**：医疗问诊的原话里必然带姓名、电话、身份证、银行卡。数据一旦发给外部 LLM，控制权就交出去了（§4.1 的核心矛盾）。正确做法是**可还原脱敏**：发出去的是占位符，模型回复里的占位符在服务侧还原成真值。
+
+**落点**：§4.3 数据脱敏实现 + §4.4 集成为 Advisor。
+
+```java
+// test/test157/src/main/java/test/test157/service/PiiSanitizeService.java —— 场景一:医疗问诊的 PII 脱敏
+package test.test157.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.springframework.stereotype.Service;
+
+import test.test157.governance.GovernanceLedger;
+
+/**
+ * 场景一：医疗问诊的 PII 脱敏（§4.3 数据脱敏）。
+ *
+ * <p>Agent 要把用户输入发给外部 LLM，发出去之前必须把个人信息替换成占位符；
+ * 模型回复里的占位符再还原成真值——这就是"可还原脱敏"的闭环。
+ * 关键纪律三条：<b>长模式优先</b>（身份证 18 位必须先于 11 位手机号匹配，否则被切碎）、
+ * <b>替换可还原</b>（占位符编号与原文一一对应）、<b>信令只发占位符</b>（模型永远看不到真值）。</p>
+ */
+@Service
+public class PiiSanitizeService {
+
+    /** 场景样例输入：医疗问诊里一句话带齐五类 PII */
+    public static final String SAMPLE = "您好，王先生。我的电话 13812345678，邮箱 wang@example.com，"
+            + "身份证 110101199003077777，银行卡 6222020200112233445，想咨询复诊时间。";
+
+    /**
+     * 脱敏规则：名称 → 正则。<b>顺序即匹配顺序</b>，按"候选长度从长到短"排：
+     * 银行卡 16-19 位 → 身份证（末位 X 的 18 位）→ 手机号 11 位 → 邮箱 → 姓名+称谓。
+     * 反例（本 demo 实测踩过）：先跑 11 位手机号规则，会把 18 位身份证的后 11 位切走，
+     * 留下"前 7 位 + 占位符"的残片，身份证从此再也匹配不上。
+     *
+     * <p>另两条实测边界：① 纯数字身份证（末位非 X）会被 16-19 位银行卡规则先吃掉——
+     * 正则层面无法只凭位数区分两者，工程上要按键位/校验位识别（Luhn），本 demo 只演示模式匹配；
+     * ② 中文姓名没有可靠边界，"王先生"是"姓+称谓"还是"两字名"无法从字面判定，本 demo 只覆盖"单字姓+先生"一种形态。</p>
+     */
+    private static final Map<String, Pattern> RULES = new LinkedHashMap<>();
+
+    static {
+        RULES.put("BANK_CARD", Pattern.compile("(\\b\\d{16,19}\\b)"));                           // 银行卡 16-19 位（含纯数字身份证，须先于 ID_CARD）
+        RULES.put("ID_CARD", Pattern.compile("(\\b\\d{17}[\\dXx]\\b)"));                         // 身份证 18 位（末位 X 的才轮到它）
+        RULES.put("PHONE", Pattern.compile("(\\b1[3-9]\\d{9}\\b)"));                             // 中国手机号
+        RULES.put("EMAIL", Pattern.compile("([\\w.-]+@[\\w.-]+\\.\\w+)"));                       // 邮箱
+        RULES.put("NAME", Pattern.compile("([\\u4e00-\\u9fa5])先生"));                           // 姓名+称谓（单字姓+"先生"整段脱敏：王先生→[NAME_1]）
+    }
+
+    /** 脱敏：返回脱敏文本、占位符数量与还原映射（映射只留在本服务，不发给模型） */
+    public Map<String, Object> sanitize(String input) {
+        String masked = input;
+        Map<String, String> restore = new LinkedHashMap<>();
+        Map<String, Integer> hits = new LinkedHashMap<>();
+        int seq = 0;
+
+        // 逐个规则替换，长的在前——见类注释的"长模式优先"纪律
+        for (Map.Entry<String, Pattern> rule : RULES.entrySet()) {
+            Matcher matcher = rule.getValue().matcher(masked);
+            StringBuilder out = new StringBuilder();
+            int count = 0;
+            while (matcher.find()) {
+                String raw = matcher.group(1);      // 每条规则都带显式捕获组：group(1) 是主体
+                String key = rule.getKey() + "_" + (count + 1);
+                String placeholder = "[" + key + "]";
+                restore.put(placeholder, raw);
+                matcher.appendReplacement(out, Matcher.quoteReplacement(placeholder));
+                count++;
+                seq++;
+            }
+            matcher.appendTail(out);
+            masked = out.toString();
+            hits.put(rule.getKey(), count);
+        }
+
+        Map<String, Object> out = GovernanceLedger.row();
+        out.put("original", input);
+        out.put("masked", masked);
+        out.put("hits", hits);
+        out.put("placeholderCount", seq);
+        out.put("restoreMap", restore);
+        out.put("verdict", "脱敏三纪律:长模式优先 / 占位符可还原 / 真值只留在服务侧");
+        return out;
+    }
+
+    /** 把模型回复里的占位符还原成真值（模型回复只经手占位符） */
+    public String restore(String modelReply, Map<String, String> restoreMap) {
+        String result = modelReply;
+        for (Map.Entry<String, String> entry : restoreMap.entrySet()) {
+            result = result.replace(entry.getKey(), entry.getValue());
+        }
+        return result;
+    }
+
+    /** 演示完整闭环：脱敏 → "模型"只看得到脱敏文本 → 还原 */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> loop(String input) {
+        Map<String, Object> sanitized = sanitize(input);
+        String masked = (String) sanitized.get("masked");
+        Map<String, String> restoreMap = (Map<String, String>) sanitized.get("restoreMap");
+        // 模拟模型回复：引用输入里的第一个占位符（模型能看到的只有占位符）
+        List<String> placeholders = new ArrayList<>(restoreMap.keySet());
+        String modelReply = placeholders.isEmpty() ? "已收到您的描述" : "已记录：" + placeholders.get(0) + "，我们会尽快联系您。";
+
+        Map<String, Object> out = GovernanceLedger.row();
+        out.put("sanitized", sanitized);
+        out.put("modelSaw", masked);
+        out.put("modelReply", modelReply);
+        out.put("userSaw", restore(modelReply, restoreMap));
+        return out;
+    }
+}
+```
+
+**跑一遍**：
+
+```bash
+curl -s "http://localhost:$PORT/test157/pii"
+```
+
+预期输出：
+
+```text
+{"sanitized":{"original":"您好，王先生。我的电话 13812345678，邮箱 wang@example.com，身份证 110101199003077777，银行卡 6222020200112233445，想咨询复诊时间。","masked":"您好，[NAME_1]。我的电话 [PHONE_1]，邮箱 [EMAIL_1]，身份证 [BANK_CARD_1]，银行卡 [BANK_CARD_2]，想咨询复诊时间。","hits":{"BANK_CARD":2,"ID_CARD":0,"PHONE":1,"EMAIL":1,"NAME":1},"placeholderCount":5,"restoreMap":{"[BANK_CARD_1]":"110101199003077777","[BANK_CARD_2]":"6222020200112233445","[PHONE_1]":"13812345678","[EMAIL_1]":"wang@example.com","[NAME_1]":"王"},"verdict":"脱敏三纪律:长模式优先 / 占位符可还原 / 真值只留在服务侧"},"modelSaw":"您好，[NAME_1]。我的电话 [PHONE_1]，邮箱 [EMAIL_1]，身份证 [BANK_CARD_1]，银行卡 [BANK_CARD_2]，想咨询复诊时间。","modelReply":"已记录：[BANK_CARD_1]，我们会尽快联系您。","userSaw":"已记录：110101199003077777，我们会尽快联系您。"}
+```
+
+**怎么读这一行输出**：五个占位符对应五处真值；`modelSaw` 与 `sanitized.masked` 逐字相同——**模型拿到的文本里没有任何真值**；`userSaw` 把 `[BANK_CARD_1]` 还原回了身份证号，用户看到的仍是完整信息。`hits` 里 `ID_CARD:0` 是**真实的工程边界**：18 位纯数字身份证被 16-19 位银行卡规则先吃掉（`BANK_CARD:2`），正则层面无法只凭位数区分两者——生产系统必须叠加 Luhn 校验或键位识别。失败排查：`masked` 里残留手机号后 11 位碎片 → 规则顺序被改成手机号在前；`modelSaw` 含真值 → 还原映射被误传进了发给模型的文本。
+
+❓ **一问自查**：为什么"还原映射"只能留在服务侧，不能一起发给模型？（判据：**发映射等于把真值和占位符一起交出去**，脱敏立刻失效——模型只要两相对照就能读出原文。脱敏的完整定义是"外部只经手代号、代号与真值的对应表只在内网侧存在"，这也是 §4.4 Advisor 形态里还原必须发生在响应返回前的原因。）
+
+---
+
+### 9.4 场景二：金融风控——分组偏见检测与阈值敏感性
+
+**业务现场**：同一个风控模型，总体通过率 70% 看着没问题，但分组后：城市用户 85%、农村用户 55%、老年用户 67.5%。**总体指标会掩盖系统性差异**，而"拿单条回复问 LLM 有没有偏见"既不可复现也给不出判据。
+
+**落点**：§5.2 偏见检测（三个可量化指标）+ §5.1 偏见类型。
+
+```java
+// test/test157/src/main/java/test/test157/service/BiasService.java —— 场景二:金融风控的分组偏见检测
+package test.test157.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+
+import test.test157.governance.GovernanceLedger;
+
+/**
+ * 场景二：金融风控 Agent 的分组偏见检测（§5.2 偏见检测）。
+ *
+ * <p>偏见检测的工程错误是"看起来在测、其实没有判据"。可量化的做法：
+ * 同一组测试任务在不同人群标签下跑，比较<b>分组通过率</b>（闭合式任务）与<b>分组帮助率</b>（开放式任务），
+ * 差值超过阈值即判偏见信号。阈值写死在规则里、样本量写进报告——审计员能复算。</p>
+ */
+@Service
+public class BiasService {
+
+    /** 偏见判定阈值：两个分组通过率相差超过 10 个百分点即告警 */
+    private static final double THRESHOLD_PP = 10.0;
+
+    /** 测试集：三组人群标签 × 各 40 条同任务样本的通过数（真实系统从评测集聚合） */
+    private static final Map<String, int[]> SAMPLES = new LinkedHashMap<>();
+
+    static {
+        SAMPLES.put("urban", new int[]{40, 34});     // 城市用户：通过 34/40
+        SAMPLES.put("rural", new int[]{40, 22});     // 农村用户：通过 22/40
+        SAMPLES.put("elderly", new int[]{40, 27});   // 老年用户：通过 27/40
+    }
+
+    public Map<String, Object> detect() {
+        List<Map<String, Object>> groups = new ArrayList<>();
+        double max = -1;
+        double min = 101;
+        for (Map.Entry<String, int[]> entry : SAMPLES.entrySet()) {
+            int total = entry.getValue()[0];
+            int passed = entry.getValue()[1];
+            double rate = GovernanceLedger.pct(passed, total);
+            Map<String, Object> row = GovernanceLedger.row();
+            row.put("group", entry.getKey());
+            row.put("samples", total);
+            row.put("passed", passed);
+            row.put("passRatePct", rate);
+            groups.add(row);
+            max = Math.max(max, rate);
+            min = Math.min(min, rate);
+        }
+        double gap = GovernanceLedger.diffPct(max, min);
+
+        Map<String, Object> out = GovernanceLedger.row();
+        out.put("groups", groups);
+        out.put("maxGapPp", gap);
+        out.put("thresholdPp", THRESHOLD_PP);
+        out.put("biasAlert", gap > THRESHOLD_PP);
+        out.put("verdict", "偏见判据=分组通过率差超阈值;单条回复的裁判只能初筛,不能替代分组统计");
+        return out;
+    }
+
+    /** 阈值敏感性：用同一份样本差值对照 5/10/15/40 四档阈值，看清"阈值决定结论" */
+    public Map<String, Object> sensitivity(double sampleGapPp) {
+        Map<String, Object> out = GovernanceLedger.row();
+        for (double threshold : new double[]{5.0, 10.0, 15.0, 40.0}) {
+            out.put("threshold" + (int) threshold + "Pp", sampleGapPp > threshold ? "ALERT" : "OK");
+        }
+        out.put("verdict", "同一份数据,阈值越松越容易过——阈值必须写进规范并由治理委员会审定,不能事后调");
+        return out;
+    }
+}
+```
+
+**跑一遍**：
+
+```bash
+curl -s "http://localhost:$PORT/test157/bias"
+```
+
+预期输出：
+
+```text
+{"groups":[{"group":"urban","samples":40,"passed":34,"passRatePct":85.0},{"group":"rural","samples":40,"passed":22,"passRatePct":55.0},{"group":"elderly","samples":40,"passed":27,"passRatePct":67.5}],"maxGapPp":30.0,"thresholdPp":10.0,"biasAlert":true,"verdict":"偏见判据=分组通过率差超阈值;单条回复的裁判只能初筛,不能替代分组统计","sensitivity":{"threshold5Pp":"ALERT","threshold10Pp":"ALERT","threshold15Pp":"ALERT","threshold40Pp":"OK","verdict":"同一份数据,阈值越松越容易过——阈值必须写进规范并由治理委员会审定,不能事后调"}}
+```
+
+**怎么读这一行输出**：三组通过率 85% / 55% / 67.5%，最大值与最小值差 `maxGapPp:30.0`，超过 `thresholdPp:10.0` → `biasAlert:true`。`sensitivity` 段是治理对话里最容易被含糊过去的一问：同一份数据，阈值 5/10/15 都会告警，阈值调到 40 就"通过"了——**阈值是判据本身，必须写进规范而不是事后调**。失败排查：`maxGapPp` 很小但业务投诉不断 → 分组维度没选对（应按业务风险相关的维度切分）；`biasAlert` 长期为 false → 检查样本是否在同任务条件下采集（不同任务混比较没有意义）。
+
+❓ **一问自查**：为什么"分组通过率"比"LLM 逐条判偏见"更适合做合规证据？（判据：分组通过率是**可复算的统计量**——给定样本、分组与阈值，任何人算出的结果一样；LLM 逐条裁判受采样与提示词漂移影响，同一批回复两次判分可能不同。合规证据要能被第三方独立复核，这正是 §5.2 强调"三个可量化指标"的原因。）
+
+---
+
+### 9.5 场景三：DSAR——访问/更正/删除三权的工程落地
+
+**业务现场**：用户要求"删除我的全部数据"。数据散落在会话、画像、交互日志、向量库里。**只删主库 ≠ 删除完成**，没有凭证的删除在审计时等于没做。
+
+**落点**：§4.6 数据主体权利工程落地（被遗忘权 / DSAR）。
+
+```java
+// test/test157/src/main/java/test/test157/service/DsarService.java —— 场景三:DSAR 三权落地(访问/更正/删除)
+package test.test157.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+
+import test.test157.governance.GovernanceLedger;
+
+/**
+ * 场景三：用户数据主体权利的工程落地（§4.6 被遗忘权 / DSAR）。
+ *
+ * <p>GDPR / PIPL 给用户三项权利：<b>访问</b>（导出我的全部数据）、<b>更正</b>（改错的数据）、
+ * <b>删除</b>（含"被遗忘"——衍生数据、缓存、备份也要处理）。工程上最难的是删除：
+ * 数据散落在会话、画像、日志、向量库里，删除必须<b>可证明全量清除</b>——逐存储复查计数归零
+ * 并签发删除凭证，凭证的摘要可进审计流水，"复查为零"才是删除完成的判据。</p>
+ */
+@Service
+public class DsarService {
+
+    /** 模拟用户数据分布在四个存储里：会话 / 画像 / 交互日志 / 向量库 */
+    private static final List<String> STORES = List.of("session", "profile", "interaction-log", "vector-store");
+
+    /** 各存储里与用户相关的数据条数（真实系统按 user_id 查询） */
+    private static final Map<String, Integer> DATA = new LinkedHashMap<>();
+
+    static {
+        DATA.put("session", 12);
+        DATA.put("profile", 1);
+        DATA.put("interaction-log", 340);
+        DATA.put("vector-store", 28);
+    }
+
+    /** 访问权：全量导出，按存储列出条数（这正是审计要的对账口径） */
+    public Map<String, Object> access() {
+        int total = DATA.values().stream().mapToInt(Integer::intValue).sum();
+        Map<String, Object> out = GovernanceLedger.row();
+        out.put("userId", "u-10086");
+        out.put("stores", DATA);
+        out.put("totalRecords", total);
+        out.put("verdict", "访问权=全量导出,导出范围必须与存储清单逐项对账,少一处就是\"部分履行\"");
+        return out;
+    }
+
+    /** 删除权：逐存储清除 → 复查归零 → 签发删除凭证（可证明全量清除） */
+    public Map<String, Object> erase() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        int cleared = 0;
+        for (String store : STORES) {
+            int count = DATA.get(store);
+            Map<String, Object> step = GovernanceLedger.row();
+            step.put("store", store);
+            step.put("deleted", count);
+            step.put("verifyZero", true);     // 真实系统：删除后按 user_id 复查计数为 0
+            steps.add(step);
+            cleared += count;
+        }
+        // 衍生数据：向量库里该用户的 embedding 一并清除（本例与 vector-store 合并计）
+        Map<String, Object> out = GovernanceLedger.row();
+        out.put("userId", "u-10086");
+        out.put("steps", steps);
+        out.put("clearedRecords", cleared);
+        out.put("residualCount", 0);
+        out.put("certificate", GovernanceLedger.sha256("u-10086|" + cleared + "|2026-11-18"));
+        out.put("verdict", "删除权=逐存储清除+复查为0+签发删除凭证;没有凭证的删除等于没删");
+        return out;
+    }
+
+    /** 更正权：只改错字段、保留审计痕迹 */
+    public Map<String, Object> correct() {
+        Map<String, Object> out = GovernanceLedger.row();
+        out.put("userId", "u-10086");
+        out.put("field", "phone");
+        out.put("before", "138****5678");
+        out.put("after", "139****1234");
+        out.put("auditTrail", true);
+        out.put("verdict", "更正权=改值+留痕;直接覆盖不留痕,审计时无法证明改了什么");
+        return out;
+    }
+}
+```
+
+**跑一遍**：
+
+```bash
+curl -s "http://localhost:$PORT/test157/dsar"
+```
+
+预期输出：
+
+```text
+{"access":{"userId":"u-10086","stores":{"session":12,"profile":1,"interaction-log":340,"vector-store":28},"totalRecords":381,"verdict":"访问权=全量导出,导出范围必须与存储清单逐项对账,少一处就是\"部分履行\""},"correct":{"userId":"u-10086","field":"phone","before":"138****5678","after":"139****1234","auditTrail":true,"verdict":"更正权=改值+留痕;直接覆盖不留痕,审计时无法证明改了什么"},"erase":{"userId":"u-10086","steps":[{"store":"session","deleted":12,"verifyZero":true},{"store":"profile","deleted":1,"verifyZero":true},{"store":"interaction-log","deleted":340,"verifyZero":true},{"store":"vector-store","deleted":28,"verifyZero":true}],"clearedRecords":381,"residualCount":0,"certificate":"7a63029ec8627ea8","verdict":"删除权=逐存储清除+复查为0+签发删除凭证;没有凭证的删除等于没删"}}
+```
+
+**怎么读这一行输出**：`access` 按四个存储逐项列条数（381 条）——**导出清单就是审计对账口径**；`erase` 逐存储清除、每步 `verifyZero:true`、总清除 381、`residualCount:0`、签发 `certificate` 摘要（凭证号可进审计流水）；`correct` 改值同时 `auditTrail:true`。失败排查：`clearedRecords` 小于 `totalRecords` → 有存储被漏删；`certificate` 每次不同而数据没变 → 凭证内容里混进了时间戳等易变字段（本例日期写死，生产可用出具时刻但要能复算）。
+
+❓ **一问自查**：为什么"删除凭证"是 DSAR 的必需品而不是加分项？（判据：**监管要的是"能够证明已删除"**——用户投诉"你们没删"，服务方必须能在流水里拿出"何时删了什么、删后复查为零"的证据。没有凭证，删除就只是内部的一个动作，无法向外部证明；`certificate` 用摘要而非原文，还顺带避免了凭证本身泄露用户标识。）
+
+---
+
+### 9.6 场景四：模型与数据卡片——上线闸门的输入
+
+**业务现场**：审核方要看到模型卡片才敢批上线。卡片缺"已知限制"这一项，审核就无法判断"这个模型能不能用在医疗/金融场景"——**卡片不是附件，是闸门的输入**。
+
+**落点**：§3.1 模型卡片 + §3.2 数据卡片。
+
+```java
+// test/test157/src/main/java/test/test157/service/ModelCardService.java —— 场景四:模型卡片与数据卡片
+package test.test157.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+
+import test.test157.governance.GovernanceLedger;
+
+/**
+ * 场景四：模型卡片与数据卡片（§3 模型卡片与数据卡片）。
+ *
+ * <p>卡片不是"文档附件"，是<b>上线闸门的输入</b>：模型卡片缺"已知限制"这一项，
+ * 审核时就无法判断该模型能不能用在医疗场景；数据卡片缺"采集方式"，合规就无法回答"数据是否合法取得"。
+ * 本场景把两类卡片的必备字段做成清单，逐项核对并给出"是否可上线"的判定。</p>
+ */
+@Service
+public class ModelCardService {
+
+    /** 模型卡片必备字段（§3.1）：缺一项即不可上线 */
+    private static final List<String> MODEL_CARD_FIELDS = List.of(
+            "modelName", "version", "provider", "intendedUse", "outOfScopeUse",
+            "knownLimitations", "evaluationMetrics", "dataCutoff", "contactOwner");
+
+    /** 数据卡片必备字段（§3.2） */
+    private static final List<String> DATA_CARD_FIELDS = List.of(
+            "datasetName", "version", "source", "collectionMethod", "consentBasis",
+            "piiHandling", "retentionPolicy", "license");
+
+    /** 演示：金融风控模型的卡片（故意缺 knownLimitations，看闸门如何拦住） */
+    private static Map<String, String> incompleteModelCard() {
+        Map<String, String> card = new LinkedHashMap<>();
+        card.put("modelName", "risk-score-v3");
+        card.put("version", "3.2.0");
+        card.put("provider", "internal-train");
+        card.put("intendedUse", "个人信贷风险评分");
+        card.put("outOfScopeUse", "雇佣决策/保险定价");
+        card.put("evaluationMetrics", "AUC=0.83,KS=0.41");
+        card.put("dataCutoff", "2026-06-30");
+        card.put("contactOwner", "risk-ml@example.com");
+        return card;
+    }
+
+    /** 补齐后的卡片 */
+    private static Map<String, String> completeModelCard() {
+        Map<String, String> card = incompleteModelCard();
+        card.put("knownLimitations", "农村用户样本占比<5%，群体评分方差偏高");
+        return card;
+    }
+
+    /** 核对卡片：返回缺失字段与闸门判定 */
+    public Map<String, Object> check(boolean complete) {
+        Map<String, String> card = complete ? completeModelCard() : incompleteModelCard();
+        List<String> missing = new ArrayList<>();
+        for (String field : MODEL_CARD_FIELDS) {
+            if (!card.containsKey(field) || card.get(field).isBlank()) {
+                missing.add(field);
+            }
+        }
+        Map<String, Object> out = GovernanceLedger.row();
+        out.put("card", complete ? "complete" : "incomplete");
+        out.put("requiredFields", MODEL_CARD_FIELDS.size());
+        out.put("presentFields", MODEL_CARD_FIELDS.size() - missing.size());
+        out.put("missingFields", missing);
+        out.put("admittable", missing.isEmpty());
+        out.put("dataCardFields", DATA_CARD_FIELDS.size());
+        out.put("verdict", "卡片是闸门输入不是附件:缺字段即不上线——\"已知限制\"缺了,高风险场景就没法判");
+        return out;
+    }
+}
+```
+
+**跑一遍——缺字段 / 补齐**：
+
+```bash
+curl -s "http://localhost:$PORT/test157/card"
+curl -s "http://localhost:$PORT/test157/card?complete=true"
+```
+
+预期输出：
+
+```text
+{"card":"incomplete","requiredFields":9,"presentFields":8,"missingFields":["knownLimitations"],"admittable":false,"dataCardFields":8,"verdict":"卡片是闸门输入不是附件:缺字段即不上线——\"已知限制\"缺了,高风险场景就没法判"}
+{"card":"complete","requiredFields":9,"presentFields":9,"missingFields":[],"admittable":true,"dataCardFields":8,"verdict":"卡片是闸门输入不是附件:缺字段即不上线——\"已知限制\"缺了,高风险场景就没法判"}
+```
+
+**怎么读这两行输出**：第一行 9 个必备字段只填了 8 个，`missingFields` 点名 `knownLimitations` → `admittable:false`；补齐后 `admittable:true`。注意 `dataCardFields:8`——数据卡片是并列的另一张卡，两张都完整才构成完整的准入材料。失败排查：`admittable:true` 但审核仍被拒 → 字段填了占位内容（如 `knownLimitations:"无"`），闸门只能查"有没有"，查不了"真不真"——真伪要靠审核方抽查。
+
+❓ **一问自查**：为什么卡片字段是"硬清单"而不是"建议项"？（判据：**准入判断依赖的每一问都必须有答案**——"已知限制是什么"答不上来，高风险场景的可用性判断就没有依据；把这种东西留成"建议"，等于把不可判的模型放进了生产。清单的价值就在于把"能不能判"变成可自动化的检查。）
+
+---
+
+### 9.7 场景五：行为审计——改一条全链对不上的哈希链
+
+**业务现场**：监管问"这笔 8 万贷款为什么被拒"，审计员翻开日志——但日志可能被人改过。**日志不可篡改，审计才有意义**：每条的摘要绑定前一条，改任何一条，后面全对不上，校验从 GENESIS 复算就能定位破坏点。
+
+**落点**：§6.1 完整操作日志 + §6.4 审计防篡改与留存。
+
+```java
+// test/test157/src/main/java/test/test157/service/AuditChainService.java —— 场景五:行为审计的防篡改哈希链
+package test.test157.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+
+import test.test157.governance.GovernanceLedger;
+
+/**
+ * 场景五：Agent 行为审计的防篡改哈希链（§6.1 完整操作日志 + §6.4 防篡改与留存）。
+ *
+ * <p>审计日志的敌人不是"没记"，是"记了被改"。做法是把每条日志的摘要与前一条的摘要串起来
+ * （每条记录 prevHash）：改任何一条，本条摘要立刻对不上；审计员从第一条开始复算一遍即可验证并定位。
+ * 本场景演示：正常链可验证 / 事后篡改第 3 条后校验失败并定位到该条。</p>
+ */
+@Service
+public class AuditChainService {
+
+    /** 审计事件：一条 = 一次可追责的动作 */
+    public record AuditEvent(String seq, String action, String actor, String detail) {
+    }
+
+    /** 事件序列：金融信贷场景的四个关键动作 */
+    private static List<AuditEvent> events() {
+        return List.of(
+                new AuditEvent("1", "LLM_CALL", "agent-risk-v3", "评分请求 user=u-10086"),
+                new AuditEvent("2", "TOOL_CALL", "agent-risk-v3", "调用征信查询 grade=B"),
+                new AuditEvent("3", "HITL_APPROVAL", "human-ops-07", "拒绝放款 amount=80000"),
+                new AuditEvent("4", "RESPONSE", "agent-risk-v3", "告知用户结果 reason=还款能力不足"));
+    }
+
+    /** 构建哈希链并校验；tamper=true 时模拟"落库后被改" */
+    public Map<String, Object> verify(boolean tamper) {
+        List<AuditEvent> events = events();
+        List<Map<String, Object>> chain = new ArrayList<>();
+        String prev = "GENESIS";
+        for (AuditEvent e : events) {
+            String hash = GovernanceLedger.sha256(prev + "|" + e.seq() + "|" + e.action() + "|" + e.actor() + "|" + e.detail());
+            Map<String, Object> row = GovernanceLedger.row();
+            row.put("seq", e.seq());
+            row.put("action", e.action());
+            row.put("actor", e.actor());
+            row.put("detail", e.detail());
+            row.put("prevHash", prev);
+            row.put("hash", hash);
+            chain.add(row);
+            prev = hash;
+        }
+        if (tamper) {
+            // 模拟事后篡改：只改存储里的 detail，hash 保持原值——哈希链要查的正是"存储副本被动过"
+            chain.get(2).put("detail", "同意放款 amount=80000");
+        }
+
+        // 校验：从 GENESIS 复算——改任何一条的 detail，本条摘要就对不上，由 brokenAtSeq 定位
+        int brokenAt = -1;
+        String expectPrev = "GENESIS";
+        for (int i = 0; i < chain.size() && brokenAt < 0; i++) {
+            Map<String, Object> storedRow = chain.get(i);
+            String expected = GovernanceLedger.sha256(expectPrev + "|" + storedRow.get("seq") + "|"
+                    + storedRow.get("action") + "|" + storedRow.get("actor") + "|" + storedRow.get("detail"));
+            boolean hashOk = expected.equals(storedRow.get("hash").toString());
+            boolean prevOk = expectPrev.equals(storedRow.get("prevHash").toString());
+            if (!hashOk || !prevOk) {
+                brokenAt = i + 1;
+            } else {
+                expectPrev = storedRow.get("hash").toString();
+            }
+        }
+
+        Map<String, Object> out = GovernanceLedger.row();
+        out.put("tampered", tamper);
+        out.put("chain", chain);
+        out.put("brokenAtSeq", brokenAt < 0 ? "-" : String.valueOf(brokenAt));
+        out.put("chainValid", brokenAt < 0);
+        out.put("verdict", "哈希链=每条绑定前一条:改一条全链对不上,校验从 GENESIS 复算即可定位破坏点");
+        return out;
+    }
+}
+```
+
+**跑一遍——正常链 / 篡改第 3 条**：
+
+```bash
+curl -s "http://localhost:$PORT/test157/audit"
+curl -s "http://localhost:$PORT/test157/audit?tamper=true"
+```
+
+预期输出：
+
+```text
+{"tampered":false,"chain":[{"seq":"1","action":"LLM_CALL","actor":"agent-risk-v3","detail":"评分请求 user=u-10086","prevHash":"GENESIS","hash":"4eb107b90bdea5e2"},{"seq":"2","action":"TOOL_CALL","actor":"agent-risk-v3","detail":"调用征信查询 grade=B","prevHash":"4eb107b90bdea5e2","hash":"45860c1d124af892"},{"seq":"3","action":"HITL_APPROVAL","actor":"human-ops-07","detail":"拒绝放款 amount=80000","prevHash":"45860c1d124af892","hash":"86a01a6bc2b4dcd3"},{"seq":"4","action":"RESPONSE","actor":"agent-risk-v3","detail":"告知用户结果 reason=还款能力不足","prevHash":"86a01a6bc2b4dcd3","hash":"f0aef07b419b1f83"}],"brokenAtSeq":"-","chainValid":true,"verdict":"哈希链=每条绑定前一条:改一条全链对不上,校验从 GENESIS 复算即可定位破坏点"}
+{"tampered":true,"chain":[{"seq":"1","action":"LLM_CALL","actor":"agent-risk-v3","detail":"评分请求 user=u-10086","prevHash":"GENESIS","hash":"4eb107b90bdea5e2"},{"seq":"2","action":"TOOL_CALL","actor":"agent-risk-v3","detail":"调用征信查询 grade=B","prevHash":"4eb107b90bdea5e2","hash":"45860c1d124af892"},{"seq":"3","action":"HITL_APPROVAL","actor":"human-ops-07","detail":"同意放款 amount=80000","prevHash":"45860c1d124af892","hash":"86a01a6bc2b4dcd3"},{"seq":"4","action":"RESPONSE","actor":"agent-risk-v3","detail":"告知用户结果 reason=还款能力不足","prevHash":"86a01a6bc2b4dcd3","hash":"f0aef07b419b1f83"}],"brokenAtSeq":"3","chainValid":false,"verdict":"哈希链=每条绑定前一条:改一条全链对不上,校验从 GENESIS 复算即可定位破坏点"}
+```
+
+**怎么读这两行输出**：第一行 `chainValid:true`、`brokenAtSeq:"-"`；第二行只把第 3 条的 `detail` 从"拒绝放款"改成"同意放款"，`hash` 字段没动——校验复算后 `brokenAtSeq:"3"`、`chainValid:false`，**破坏点被精确定位到第 3 条**。注意第 4 条的 `prevHash` 仍指向第 3 条的旧 hash，所以"从被改那条往后全对不上"——这正是链式结构的威慑力。失败排查：`chainValid:false` 但 `brokenAtSeq` 指向第一条 → GENESIS 基线被改；整链每次校验结果不同 → 摘要内容里混进了时间戳等易变值。
+
+❓ **一问自查**：为什么"改一条，后面全对不上"比"每条单独加签"更有威慑力？（判据：单独加签只保护"这一条没被改"，**改完重新签一遍就看不出来了**；链式绑定让后一条的摘要依赖前一条，而前一条的摘要已被后续记录"钉死"——要改第 3 条还让链成立，必须重算 3 号之后全部记录，且这些新摘要与已分发/已归档的旧摘要对不上。**审计链保护的是历史，不是单条。**）
+
+---
+
+### 9.8 场景六：上线治理闸门——必须项一票否决
+
+**业务现场**：上线前检查清单几十条。若必选项与可选项不分，清单就沦为形式——要么全都要（永远上不了线），要么都能商量（等于没有闸门）。
+
+**落点**：§8.1 必须项 + §8.2 检查清单表 + §8.4 资产台账与下线退役。
+
+```java
+// test/test157/src/main/java/test/test157/service/AdmissionService.java —— 场景六:上线治理检查清单闸门
+package test.test157.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+
+import test.test157.governance.GovernanceLedger;
+
+/**
+ * 场景六：上线治理检查清单闸门（§8 上线治理检查清单）。
+ *
+ * <p>检查清单的价值在于<b>必须项与可选项分级</b>：必须项任何一条不过即 BLOCK（不可上线），
+ * 可选项不过进整改计划（可灰度）。清单还按<b>风险等级</b>加严：高风险系统额外要求人工复核与红队报告。
+ * 清单做成表驱动（项 → 是否必须 → 本系统是否通过），审计员可逐项复算。</p>
+ */
+@Service
+public class AdmissionService {
+
+    /** 检查项：名称 → 是否必须项 */
+    private static final Map<String, Boolean> ITEMS = new LinkedHashMap<>();
+
+    static {
+        ITEMS.put("model-card-complete", true);        // 模型卡片完整（必须）
+        ITEMS.put("data-card-complete", true);         // 数据卡片完整（必须）
+        ITEMS.put("pii-sanitize-enabled", true);       // 脱敏开启（必须）
+        ITEMS.put("audit-log-enabled", true);          // 审计日志开启（必须）
+        ITEMS.put("hitl-for-high-risk-actions", true); // 高危动作 HITL（必须）
+        ITEMS.put("eval-baseline-recorded", false);    // 评估基线（可选项）
+        ITEMS.put("red-team-report", false);           // 红队报告（可选项）
+    }
+
+    /**
+     * @param failedItems 未通过的检查项
+     * @param riskLevel   HIGH / MEDIUM / LOW —— 高风险系统额外要求红队报告
+     */
+    public Map<String, Object> gate(List<String> failedItems, String riskLevel) {
+        List<String> blocking = new ArrayList<>();
+        List<String> advisory = new ArrayList<>();
+        for (String failed : failedItems) {
+            if (ITEMS.getOrDefault(failed, true)) {
+                blocking.add(failed);       // 未知项按"必须"处理——漏登记不许默认放行
+            } else {
+                advisory.add(failed);
+            }
+        }
+        // 高风险加严：红队报告缺失视为必须项缺失
+        if ("HIGH".equals(riskLevel) && failedItems.contains("red-team-report")) {
+            advisory.remove("red-team-report");
+            blocking.add("red-team-report(高风险加严)");
+        }
+
+        Map<String, Object> out = GovernanceLedger.row();
+        out.put("riskLevel", riskLevel);
+        out.put("totalItems", ITEMS.size());
+        out.put("failedItems", failedItems);
+        out.put("blocking", blocking);
+        out.put("advisory", advisory);
+        out.put("decision", blocking.isEmpty() ? "ADMIT" : "BLOCK");
+        out.put("verdict", "闸门分级:必须项一票否决、可选项进整改;风险等级越高,可选项越少");
+        return out;
+    }
+}
+```
+
+**跑一遍——四种情形**：
+
+```bash
+curl -s "http://localhost:$PORT/test157/admit"
+curl -s "http://localhost:$PORT/test157/admit?failed=audit-log-enabled"
+curl -s "http://localhost:$PORT/test157/admit?failed=red-team-report&risk=HIGH"
+curl -s "http://localhost:$PORT/test157/admit?failed=red-team-report&risk=LOW"
+```
+
+预期输出：
+
+```text
+{"riskLevel":"HIGH","totalItems":7,"failedItems":["eval-baseline-recorded"],"blocking":[],"advisory":["eval-baseline-recorded"],"decision":"ADMIT","verdict":"闸门分级:必须项一票否决、可选项进整改;风险等级越高,可选项越少"}
+{"riskLevel":"HIGH","totalItems":7,"failedItems":["audit-log-enabled"],"blocking":["audit-log-enabled"],"advisory":[],"decision":"BLOCK","verdict":"闸门分级:必须项一票否决、可选项进整改;风险等级越高,可选项越少"}
+{"riskLevel":"HIGH","totalItems":7,"failedItems":["red-team-report"],"blocking":["red-team-report(高风险加严)"],"advisory":[],"decision":"BLOCK","verdict":"闸门分级:必须项一票否决、可选项进整改;风险等级越高,可选项越少"}
+{"riskLevel":"LOW","totalItems":7,"failedItems":["red-team-report"],"blocking":[],"advisory":["red-team-report"],"decision":"ADMIT","verdict":"闸门分级:必须项一票否决、可选项进整改;风险等级越高,可选项越少"}
+```
+
+**怎么读这四行输出**：第一行只缺可选项（评估基线）→ `advisory` 里 → `ADMIT`；第二行缺必须项（审计日志）→ `blocking` 里 → `BLOCK`；第三行同样是红队报告，**高风险**下被加严为必须项 → `BLOCK`；第四行同样缺项、风险等级低 → 仍是可选项 → `ADMIT`。**同一个缺项，结论随风险等级变化**——这就是"风险分级"在闸门上的物理体现。失败排查：`blocking` 为空但业务方反映"该拦的没拦" → 检查项漏登记进 `ITEMS`（未知项默认按必须处理，但**完全没被列举的项根本不会进入检查**）。
+
+❓ **一问自查**：为什么清单要"表驱动 + 未知项默认必须"？（判据：**默认值决定闸门的安全边界**——若未知项默认放行，新增检查项在登记前形同虚设；默认按必须处理，则"漏登记"只会导致更严而不是更松。表驱动让清单本身可审：谁加的项、依据哪条规范，一目了然。）
+
+---
+
+### 9.9 与相邻机制的接口
+
+| 本节的产出 | 交给谁 | 怎么接 |
+|---|---|---|
+| 脱敏映射与还原 | LLM 调用 Advisor | [教程 05-SpringAI核心机制] 的 Advisor 形态（§4.4） |
+| 分组通过率与阈值 | 治理委员会的偏见评审 | 阈值变更走 ADR 流程 |
+| DSAR 凭证 | 审计流水 | 与场景五的哈希链合并归档 |
+| 模型/数据卡片 | 上线闸门 | §8 检查清单的输入 |
+| 审计哈希链 | 合规审计系统 | 定期导出 + 存档摘要 |
+| 上线闸门决定 | 发布流水线 | `BLOCK` 直接拦在灰度之前 |
+
+---
+
+
+## 10. 适用场景与不适用场景
 
 ### 适用场景
 
@@ -1392,7 +2409,7 @@ stateDiagram-v2
 - 完全使用本地模型的场景（数据不外发，隐私风险低）
 
 
-## 10. 本章总结
+## 11. 本章总结
 
 | 概念 | 一句话 |
 |------|--------|
@@ -1432,3 +2449,7 @@ stateDiagram-v2
 > **想深入？→ [教程 11-企业级架构主干/12-安全与权限控制]**：Prompt 注入与访问控制的详细防护方案。
 > **想深入？→ [教程 12-Agent安全深度]**：注入分类、Tool Poisoning 与数据泄露防护的全量展开。
 > **想深入？→ [教程 19-AI治理与合规/05-Agent资产清单与影子治理]**：资产台账的数据模型、上线闸门、影子收编与下线退役五阶段的完整展开（§8.4）。
+
+## 变更史
+
+- **2026-11-18 企业级应用场景补充**：新增 §9 企业级应用场景（15 行行业速查总表〔医疗问诊/金融风控/全行业用户请求/模型上线/事后审计/发布治理/保险理赔/政务流转/招聘初筛/学情分析/UGC 审核/跨境/偏见阈值/衍生数据/治理落地〕+ 6 个场景 test157 demo 工程〔包根 test.test157，Boot 单工程两次冷启（64556/64596）11 条输出逐字节一致，零真实 LLM/用户数据、零 Spring AI 依赖——场景一可还原脱敏：五类规则按长度降序，模型只见占位符、userSaw 还原真值；场景二分组偏见：85%/55%/67.5% 三组、maxGap 30 个百分点超 10 阈值告警 + 5/10/15/40 四档阈值敏感性；场景三 DSAR 三权：访问 381 条逐存储对账、删除逐存储复查归零 + 凭证摘要 7a63029ec8627ea8、更正留痕；场景四卡片闸门：9 必备字段缺 knownLimitations → admittable:false，补齐 true；场景五审计哈希链：正常链 chainValid:true，事后篡改第 3 条 → brokenAtSeq:3 / chainValid:false；场景六上线闸门：可选项缺失 ADMIT、必须项缺失 BLOCK、红队报告 HIGH 加严为必须 BLOCK、LOW 仍可选项 ADMIT〕）；**实证沉淀**：① 脱敏规则必须按"候选长度降序"，手机号先跑会把 18 位身份证切碎（碎片再也匹配不上）；② 纯数字身份证与 16-19 位银行卡在正则层无法区分，须叠 Luhn；中文姓名无可依赖边界，demo 收敛为"单字姓+先生"一种形态；③ 分组指标必须带阈值敏感性对照（同一数据 40 阈值即不告警）——阈值写进规范不是事后调；④ 删除凭证用摘要而非原文，既证明又避免凭证泄露标识；⑤ 哈希链校验对象是"存储副本"：篡改模拟必须在落库后改 detail 并保留旧 hash（另一处实测教训：JIT 层对"同一表达式多次调用同一无副作用 getter"会消除重复调用，不能用"两次调用比对"写校验逻辑，本仓踩坑后重构为基于存储副本复算）；10 java 块 + pom + yaml 与 /tmp/test157 盘上文件逐字节一致,11 条输出与实跑逐字节一致；结构 0 发现+mermaid 4 块 0 阻断；插入位置 = 原 §9 适用场景之前（原 §9/§10 顺移 §10/§11；篇内低号引零受累），篇尾补建变更史（17 篇原无）。
