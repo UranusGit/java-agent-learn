@@ -12,7 +12,7 @@ import org.springframework.ai.chat.model.Generation;
 import java.util.List;
 
 /**
- *
+ * 检查敏感敏感词，如果符合敏感词就直接返回固定的报错格式
  */
 public class ComplianceGateAdvisor implements CallAdvisor {
     private final int order;
