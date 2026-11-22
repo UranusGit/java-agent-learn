@@ -126,7 +126,7 @@ docs/
 | 05-SpringAI核心机制 | 02 | [Advisor 链与拦截器](教程/05-SpringAI核心机制/02-Advisor链与拦截器.md) | CallAdvisor/StreamAdvisor、链式执行、AOP 式扩展 |
 | 05-SpringAI核心机制 | 03 | [Advisor 执行链源码](教程/05-SpringAI核心机制/03-Advisor执行链源码.md) | Advisor 链源码、顺序与短路、CallAdvisorChain |
 | 05-SpringAI核心机制 | 04 | [Agent 状态管理](教程/05-SpringAI核心机制/04-Agent状态管理.md) | 状态机、会话状态、上下文管理 |
-| 05-SpringAI核心机制 | 05 | [ChatMemory 持久化与工业级记忆存储](教程/05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储.md) | 自研 Repository、PG JSONB + Redis 两级、Map round-trip、压缩归档、GDPR |
+| 05-SpringAI核心机制 | 05 | [ChatMemory 持久化与工业级记忆存储](教程/05-SpringAI核心机制/05-ChatMemory持久化与工业级记忆存储.md) | 自研 Redis 仓储（单存储学习态+两级路标）、Map round-trip、多实例共享、TTL 生命周期、GDPR、任务检查点 |
 | 05-SpringAI核心机制 | 06 | [结构化输出](教程/05-SpringAI核心机制/06-结构化输出.md) | JSON 输出、BeanOutputConverter、entity() |
 | 05-SpringAI核心机制 | 07 | [工具调用进阶与 ToolCallingManager](教程/05-SpringAI核心机制/07-工具调用进阶与ToolCallingManager.md) | ToolCallingManager 执行管线、toolContext、审批装饰器、ToolCallingAdvisor 循环 |
 | 05-SpringAI核心机制 | 08 | [SSE 流式通信](教程/05-SpringAI核心机制/08-SSE流式通信.md) | Server-Sent Events、流式输出、WebFlux |
