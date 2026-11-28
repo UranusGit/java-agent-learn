@@ -25,7 +25,7 @@ public class ToolProvider implements ToolCallbackProvider {
         return snapshot.get();
     }
 
-    @Scheduled(fixedDelay = 1_000)
+//    @Scheduled(fixedDelay = 1_000)
     public void refresh() {
         try {
             clients.forEach(McpSyncClient::ping);

@@ -1673,7 +1673,7 @@ graph TB
 
 ## 8. 企业级应用场景
 
-> **本节做什么**：前文四个 demo 回答了"MCP 协议怎么用"（第一次连接 → 接入 ChatClient → 自建 Server → 企业级多 Server 对接）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§8.1 是看图题（每个行业的现场长什么样），§8.2 是照抄题（五个场景各配一个**双进程自包含小工程**——MCP 的企业形态天然是 Server/Client 两个应用）。与本篇 §9「适用场景、总结与闭环地图」分工：那边是选型判断题，这边是行业现场题。
+> **本节做什么**：前文四个 demo 回答了"MCP 协议怎么用"（第一次连接 → 接入 ChatClient → 自建 Server → 企业级多 Server 对接）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§8.1 是看图题（每个行业的现场长什么样），§8.2 是照抄题（六个场景各配一个**双进程自包含小工程**——MCP 的企业形态天然是 Server/Client 两个应用）。与本篇 §9「适用场景、总结与闭环地图」分工：那边是选型判断题，这边是行业现场题。
 
 ### 8.1 场景速查总表（按行业）
 
@@ -1682,6 +1682,7 @@ graph TB
 | 企业工具中台 | 平台组把订单、库存、工单、CRM 四个系统的能力做成"AI 工具市场"，全公司 Agent 共用 | `@Tool` 进程内写法下每个 Agent 工程各复制一份工具代码，改一处要发 N 个应用 | 工具侧做 MCP Server 统一暴露（§4.3 显式 Provider）+ 消费侧多连接聚合进 ChatClient（§3.2/§5.2）——工具写一次全平台复用 |
 | ISV/开放平台 | 软件商把物流查询、支付能力标准化，提供给客户的 AI 应用接入 | 每家客户的 LLM 平台不同，N 家平台 × M 个工具各写一套适配 | MCP 的 N+M 红利（§1.2）：一个 Server + 标准协议，所有 MCP 宿主 `tools/list` 自动发现 |
 | 跨部门工具治理 | 第三方 Server 给了 30 个工具，合规部门只允许模型用其中 5 个 | MCP 协议本身没有白名单概念，模型可见面不受控 | `McpToolFilter` 一个 Bean 收缩 Provider 层（§5.3）——协议面不动、模型面收缩 |
+| 用户级工具准入·对话前端 | 对话页把可用工具做成勾选清单，用户按需勾选本次能用的工具，合规白名单兜底 | `McpToolFilter` 是启动期定格的全局静态面，"本次请求能用什么"没有出口 | 请求级 `toolCallbacks` 只挂三重交集：白名单 ∩ 用户勾选 ∩ 请求时实时清单（§8.2 场景六） |
 | 多团队平台·工具热上下线 | 工具团队运行时上下线工具，接入方的模型可见清单要跟着动 | 人肉通知 + 重启，清单永远滞后 | `tools/list_changed` → `McpToolsChangedEvent` 事件链自动失效缓存（§5.5；端到端现场版见 §8.2 场景五），业务钩子做审计告警 |
 | 工具接入运营·动态接入面板 | 业务方自带的 MCP Server 由运营/用户在运行时决定接谁停谁，不发版不改配置 | `connections` 启动期定格，加连接要改配置+重启；"哪些可用、有什么工具"没有机器出口 | 编程式 `McpClient.sync` + 注册表 + 注册即探活 + per-call 现拉工具面（§3.5；端到端现场版见 §8.2 场景四） |
 | 金融合规·调用审计 | 监管要求每笔 AI 发起的资金操作可归因（谁、调了什么、参数、结果） | 工具在独立进程，调用链路散，事后说不清 | 错误两层语义（§4.4）+ 审计日志四元组（§7.2④）+ 高危工具 HITL 审批（§7.2⑤） |
@@ -1697,13 +1698,13 @@ graph TB
 
 ### 8.2 重点场景 × 基础 demo：照抄就能跑
 
-五个最高频的落地形态——**统一接入、白名单管控、离线自愈、动态接入面板、工具热上下线**（分别是 Demo 2 调用全链路、§5.3、§2.4、§3.5、§5.5 的企业版）。MCP 的企业形态天然是**两个进程**：工具方跑一个 Server 应用、消费方跑一个 Client 应用——所以本篇 demo 与前两篇的单工程不同，照双包形态建：client/server 两个包同目录、各一个启动类、各一份 profile 配置。主角工具就是前文一直陪跑的 **TimeTools**（时间服务）——把它升级成"巡检值班时间服务"，五个场景共用一个 Server，你写的每一行都朝着同一个系统生长。
+六个最高频的落地形态——**统一接入、白名单管控、离线自愈、动态接入面板、工具热上下线、每请求准入门**（分别是 Demo 2 调用全链路、§5.3、§2.4、§3.5、§5.5、§3.2 请求级形态的企业版）。MCP 的企业形态天然是**两个进程**：工具方跑一个 Server 应用、消费方跑一个 Client 应用——所以本篇 demo 与前两篇的单工程不同，照双包形态建：client/server 两个包同目录、各一个启动类、各一份 profile 配置。主角工具就是前文一直陪跑的 **TimeTools**（时间服务）——把它升级成"巡检值班时间服务"，五个场景共用一个 Server，你写的每一行都朝着同一个系统生长。
 
 > **demo 工程约定（逐字自洽）**：包根 `test.test05.test10.client` / `test.test05.test10.server`，启动类 `ApplicationClientTest10` / `ApplicationServerTest10`，client 路由前缀 `/test0510/**`，profile 名 `client-test0510` / `server-test0510` 与配置文件名逐字一致；工程号本身可以换，自洽不能破。端口：client **8082** / server **8083**（两个进程并存，各占一个端口）。**为什么这里不用 `server.port: 0` 随机端口**：client 的 `connections.url` 是写死的静态配置，server 的端口必须可预知——这是 MCP 双进程 demo 与单工程 demo 的一个本质差异。依赖零新增——全家桶 pom 已带两个 MCP starter（`spring-ai-starter-mcp-client` 与 `spring-ai-starter-mcp-server-webflux`）；两份 yaml 全文给出，照抄即可。跑法：**双终端**——server 一个终端、client 一个终端，curl 打 client。
 
 > **两个进程怎么跑（双 main 类工程）**：IDE 里分别点两个启动类的绿色三角即可；命令行用 `mvn spring-boot:run` 时必须带 `-Dspring-boot.run.main-class=test.test05.test10.server.ApplicationServerTest10`（或 client 的那个）指定入口——一个工程里有两个 main 类时，不带这个参数 Maven 会报"Unable to find a single main class"。**重启失败排查**：看到 `Port 8082 was already in use` 说明上一轮进程没死透，先 `lsof -ti:8082 | xargs kill`（server 同理 8083）再启动。
 
-demo 骨架目录树（场景一建全部骨架；场景二只加两个 client 端新文件；场景三零新代码；场景四加动态面板两件；场景五加管理端点与事件监听两件）：
+demo 骨架目录树（场景一建全部骨架；场景二只加两个 client 端新文件；场景三零新代码；场景四加动态面板两件；场景五加管理端点与事件监听两件；场景六加每请求准入门两件，均在 client 端）：
 
 ```text
 src/main/java/test/test05/test10/
@@ -1713,12 +1714,14 @@ src/main/java/test/test05/test10/
 │   │   ├── McpClientConfig.java             # 场景一：ChatClient 装配（MCP 工具进对话）
 │   │   ├── ToolWhitelistConfig.java         # 场景二新增：白名单 Bean + 启动双清单报告
 │   │   ├── DynamicMcpRegistry.java          # 场景四新增：动态连接注册表（注册即探活，§3.5 现场版）
-│   │   └── ToolsChangedListener.java        # 场景五新增：工具清单变更事件监听（§5.5 现场版）
+│   │   ├── ToolsChangedListener.java        # 场景五新增：工具清单变更事件监听（§5.5 现场版）
+│   │   └── RequestToolGate.java             # 场景六新增：每请求工具准入门（三重交集 + 审计）
 │   └── controller/
 │       ├── ToolProbeController.java         # 场景一：/test0510/tools 协议层直调出口（零 LLM）
 │       ├── AgentController.java             # 场景一：/test0510/agent 一句话调远程工具（模型层）
 │       ├── ToolInventoryController.java     # 场景二新增：双清单 HTTP 出口
-│       └── DynamicMcpController.java        # 场景四新增：注册/注销/面板/动态对话四出口
+│       ├── DynamicMcpController.java        # 场景四新增：注册/注销/面板/动态对话四出口
+│       └── ChatGateController.java          # 场景六新增：/test0510/gated-chat 每请求准入对话出口
 └── server/                                  # 服务端应用（工具方）：把业务工具暴露为标准 MCP 服务
     ├── ApplicationServerTest10.java         # server 启动类：挂 profile server-test0510，端口 8083
     ├── config/
@@ -2681,6 +2684,234 @@ curl -s -X DELETE "http://localhost:8082/test0510/servers/backup"
 
 > 对照读法：**starter 管辖的连接（time）**——变更事件推送进来、缓存自动失效、`getToolCallbacks()` 下次拉新（§5.5 五角色全自动）；**自管连接（backup）**——没有事件、没有缓存失效，但**现拉即新**：面板/对话出口每次读的都是 server 当时的真实清单。两条感知路径对应两种运维形态：平台统一接入走 starter + 事件；面板化动态运营走自管 + 现拉。还要注意事件行里 `新清单` 是**协议面全量**（含 deviceReport）而双清单出口的"模型可见"仍是 2 个——**热上线的新工具默认被白名单挡在模型面外**（`allow` 集合没有它）；治理面与动态面是两层，要让模型用上新工具，白名单也得放行。
 
+**场景六：每请求工具准入门——白名单 ∩ 用户勾选 ∩ 实时清单，本次请求只见交集**
+
+- **业务现场**：对话前端把 Server 的工具做成**可勾选清单**，用户按需勾选本次要用的工具再发问（"只给我查时间，别的别碰"）；治理层另有一张合规白名单兜底；而且 server 还可能在用户勾选之后、请求落地之前热下线某个工具（场景五的现实版）。
+- **痛点**：场景二的 `McpToolFilter` 是**启动期定格的全局静态面**——所有请求共享同一份模型可见清单，"本次请求能用什么"没有出口；场景一 `AgentController` 走的 `defaultTools(Provider)` 也是全量挂载，模型永远看得见全部。
+- **落点**：请求级挂载 `.toolCallbacks(List<ToolCallback>)`（重载 javap 实证；**方法名是 `toolCallbacks` 不是 `tools`**——`tools(Object...)` 只收 @Tool 方法，挂回调走 `toolCallbacks`）+ 场景一同款 `listTools()` 现拉实时清单——每个请求组装自己的工具面。
+- **设计要点**：三重交集，缺一不可——**第一重白名单**（合规兜底）、**第二重用户勾选**（本次请求的意愿）、**第三重请求时实时清单**（用户勾选到请求落地之间 server 可能已变，客户端传回的是快照，不可信）。空交集分两种语义：用户**没传**工具 = 主动纯聊（不挂工具直接答）；用户**传了但全被拒** = 显式 403——静默降级会让人误以为工具生效了。还有一个关键机制必须先想通：请求级挂载的回调是自己 `new SyncMcpToolCallback(client, tool)` 构造的（双参构造器 javap 实证），**不经过 Provider 层的 `McpToolFilter`**（filter 只作用在 Provider 清单上）——所以门必须自带白名单第一重，两层过滤各管一个面：Provider 层管 `defaultTools` 路径（`AgentController`），门管请求级路径。
+
+场景六新增两个 client 端文件（server 端零改动）。第一个：每请求准入门——场景六的心脏：
+
+```java
+// test/test05/test10/client/config/RequestToolGate.java —— 场景六新增：每请求工具准入门（三重交集 + 审计）
+package test.test05.test10.client.config;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.spec.McpSchema;
+import org.springframework.ai.mcp.SyncMcpToolCallback;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * 场景六的心脏：每个请求现场算三重交集，只把交集构造为回调挂进本次 prompt。
+ * 关键机制：请求级挂载的回调是我们自己 new 出来的，不经过 Provider 层的 McpToolFilter
+ * （场景二的 filter 只作用在 Provider 清单上）——所以门必须自带白名单第一重；
+ * 两层过滤各管一个面：Provider 层管 defaultTools 路径（AgentController），门管请求级路径。
+ */
+@Component
+public class RequestToolGate {
+
+    // 第一重：合规白名单（与场景二 allow 同一张清单——生产应抽成一份公共配置，两处引用同一份）
+    private static final Set<String> WHITELIST = Set.of("getCurrentTime", "getZoneTime");
+
+    private final McpSyncClient client;
+
+    public RequestToolGate(List<McpSyncClient> clients) {
+        this.client = clients.getFirst();
+    }
+
+    /**
+     * 三重交集 → 本次请求可挂的回调列表。
+     * requested 为空 = 用户主动不勾工具 → 交集为空 → 纯聊（模型只见问题不见工具）；
+     * requested 非空但交集为空 = 传错了或越权了 → 显式 403，不静默降级（静默会让人误以为工具生效了）。
+     */
+    public List<ToolCallback> resolve(Set<String> requested) {
+        Map<String, McpSchema.Tool> live = liveCatalog();        // 第三重：请求时实时清单（不信客户端快照）
+        Set<String> allowed = new TreeSet<>(live.keySet());      // TreeSet 让审计行顺序稳定可读
+        allowed.retainAll(WHITELIST);                            // 第一重：白名单
+        allowed.retainAll(requested);                            // 第二重：用户勾选。没传 → 交集空 → 纯聊
+        Set<String> denied = new TreeSet<>(requested);
+        denied.removeAll(allowed);
+        // 审计出口：每次请求的放行与拒绝明细一行看全（§7.2④ 审计四元组的工具面部分）
+        System.out.println("[test0510-client] tool-gate requested=" + requested
+                + " allowed=" + allowed + " denied=" + denied);
+        if (!requested.isEmpty() && allowed.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "请求的工具全部不在准入范围内: " + denied);
+        }
+        // 只为交集里的工具构造回调——模型本次只见交集，越权工具连"看得见"的机会都没有
+        List<ToolCallback> out = new ArrayList<>();
+        for (String name : allowed) {
+            out.add(new SyncMcpToolCallback(client, live.get(name)));
+        }
+        return out;
+    }
+
+    // 实时清单：每次请求现拉 listTools——用户勾选到请求落地之间 server 可能已下线工具，
+    // 客户端传回的清单是快照不可信；同一连接重名工具场景见 §5.4（键应升格 server:tool）
+    private Map<String, McpSchema.Tool> liveCatalog() {
+        Map<String, McpSchema.Tool> live = new LinkedHashMap<>();
+        for (McpSchema.Tool t : client.listTools().tools()) {
+            live.put(t.name(), t);
+        }
+        return live;
+    }
+}
+```
+
+第二个：对话出口。这里有个不加思考就会踩的坑——**不能直接复用 `McpClientConfig` 装好的那只 ChatClient**（注释里解释为什么）：
+
+```java
+// test/test05/test10/client/controller/ChatGateController.java —— 场景六新增：每请求准入对话出口
+package test.test05.test10.client.controller;
+
+import java.util.Set;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import test.test05.test10.client.config.RequestToolGate;
+
+/**
+ * 场景六·对话出口：body 里带用户勾选的工具集合，本次请求只挂三重交集。
+ * 不能复用 McpClientConfig 那只挂了 defaultTools 的 ChatClient——prompt() 是复制构造
+ * （default 工具全带进请求 spec），请求级 toolCallbacks 是 addAll 追加（sources 实证），
+ * 在它上面追加交集 = 全量 + 交集，"只见交集"就是假的。所以这里注入原型 Builder
+ * （@Scope("prototype")，每次注入拿到全新克隆、零默认工具），每请求 build 一只裸实例。
+ */
+@RestController
+@RequestMapping("/test0510/gated-chat")
+public class ChatGateController {
+
+    private final ChatClient.Builder builder;   // 原型 Bean：每次注入全新克隆，没挂任何 defaultTools
+    private final RequestToolGate gate;
+
+    public ChatGateController(ChatClient.Builder builder, RequestToolGate gate) {
+        this.builder = builder;
+        this.gate = gate;
+    }
+
+    // 请求体 record：question + 用户勾选的工具名集合（Jackson 自动序列化，禁止手写 JSON 字符串）
+    public record ChatGateRequest(String question, Set<String> tools) {}
+
+    @PostMapping
+    public Mono<String> chat(@RequestBody ChatGateRequest req) {
+        Set<String> requested = req.tools() == null ? Set.of() : req.tools();
+        // resolve 内部的 listTools 是阻塞协议调用——切弹性池执行（EventLoop 上禁止 block，WebFlux 铁律）；
+        // 后续 map 里的 .call() 阻塞调用延续在同一条弹性线程上，同样安全
+        return Mono.fromCallable(() -> gate.resolve(requested))
+                .subscribeOn(Schedulers.boundedElastic())
+                .map(callbacks -> builder.build().prompt()
+                        // 请求级挂载：本次请求只挂交集（回调清单为空时模型收不到任何工具定义，即纯聊）
+                        .toolCallbacks(callbacks)
+                        .user(req.question())
+                        .call()
+                        .content());
+    }
+}
+```
+
+✅ **跑一下**：加上两个新文件后**重启 client**（server 保持运行；重启前先 `lsof -ti:8082 | xargs kill`）。验证分两档：四个确定性出口**全部零 LLM 可验**（403 在调模型之前就被门拦下，不烧额度）；两条成功路径会真调模型，给形态描述。
+
+**第 1 步：勾高危工具——第一重（白名单）挡下**：
+
+```bash
+curl -s -w "\nHTTP_STATUS=%{http_code}\n" -X POST "http://localhost:8082/test0510/gated-chat" \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"把设备A时钟重置","tools":["resetDeviceClock"]}'
+```
+
+预期输出（`timestamp`/`requestId` 每次不同，以实测为准；HTTP 状态 403 是确定的）：
+
+```text
+{"timestamp":"2026-11-28T14:09:49.819Z","path":"/test0510/gated-chat","status":403,"error":"Forbidden","requestId":"2e86cb30-1"}
+HTTP_STATUS=403
+```
+
+client 控制台审计行（逐字对照——文案出口在这里，不在响应体里）：
+
+```text
+[test0510-client] tool-gate requested=[resetDeviceClock] allowed=[] denied=[resetDeviceClock]
+```
+
+> 两个实测细节：① 403 响应体是 Boot 默认错误 JSON，`error` 字段只有通用的 `"Forbidden"`——门里写的自定义文案（"请求的工具全部不在准入范围内: …"）**不进默认错误体**，排查时以 client 控制台的审计行为准；② `resetDeviceClock` 在协议面上存在（第三重过得去）、用户也勾了（第二重过得去），是第一重把它挡下的。`denied` 明细只记"谁没过"、不区分哪一重挡的——三重交集的语义本来就是**任意一重不过即出局**。
+
+**第 2 步：勾一个不存在的工具名——三重同挡**：
+
+```bash
+curl -s -w "\nHTTP_STATUS=%{http_code}\n" -X POST "http://localhost:8082/test0510/gated-chat" \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"查一下我的订单","tools":["orderQuery"]}'
+```
+
+预期输出：同样 403 + 审计行 `requested=[orderQuery] allowed=[] denied=[orderQuery]`（逐字对照）——`orderQuery` 既不在白名单（第一重）也不在实时清单（第三重），哪一重先挡都出局。
+
+**第 3 步：server 热下线一个白名单内工具——第三重的独占现场**（三重交集"不信客户端快照"的实证）：
+
+```bash
+# 1. server 侧下线 getZoneTime（Provider 注册的既有工具，removeTool 照样生效——实测）
+curl -s -X DELETE "http://localhost:8083/test0510/admin/tools/getZoneTime"
+# 2. 双清单确认下线已传导到 client（现拉）
+curl -s "http://localhost:8082/test0510/whitelist/status"
+# 3. 用户勾选 getZoneTime 发对话——白名单里有它、用户也勾了，但实时清单里已经没有
+curl -s -w "\nHTTP_STATUS=%{http_code}\n" -X POST "http://localhost:8082/test0510/gated-chat" \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"东京现在几点","tools":["getZoneTime"]}'
+```
+
+预期输出（逐字对照——协议面 3→2、模型可见面 2→1：`SyncMcpToolCallbackProvider` 收到变更事件自动失效缓存重拉，§5.5 事件链在框架层自动生效）：
+
+```text
+（第 1 步）已下线工具 getZoneTime 并通知清单变更
+（第 2 步）协议层（Server 真实暴露）2 个：[resetDeviceClock, getCurrentTime] ｜ 模型可见（白名单后）1 个：[getCurrentTime]
+（第 3 步）{"timestamp":"2026-11-28T14:10:03.521Z","path":"/test0510/gated-chat","status":403,"error":"Forbidden","requestId":"4c97a0e8-4"}
+HTTP_STATUS=403
+```
+
+client 控制台审计行（逐字对照——这一条正是第三重的独占证明：白名单拦不了它，只有现拉的实时清单能）：
+
+```text
+[test0510-client] tool-gate requested=[getZoneTime] allowed=[] denied=[getZoneTime]
+```
+
+测完把 server 重启一下恢复三个工具（`removeTool` 掉的 Provider 工具重启即回），供后面的形态档验证使用。
+
+**第 4 步（形态档）：勾白名单内工具的正常对话**：
+
+```bash
+curl -s -X POST "http://localhost:8082/test0510/gated-chat" \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"现在几点","tools":["getCurrentTime"]}'
+```
+
+预期形态：HTTP 200，回复文字包含当前时间（模型发起 `getCurrentTime` 工具调用后组织回答——回复文字以实际返回为准）；client 控制台审计行逐字为 `requested=[getCurrentTime] allowed=[getCurrentTime] denied=[]`。
+
+**第 5 步（形态档）：不带 tools 纯聊**：
+
+```bash
+curl -s -X POST "http://localhost:8082/test0510/gated-chat" \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"用一句话介绍你自己"}'
+```
+
+预期形态：HTTP 200 纯文字回答，**模型本次没有任何工具可调**（问它"现在几点"它会回答自己无法获取实时时间）；审计行逐字为 `requested=[] allowed=[] denied=[]`——空勾选 = 空交集 = 纯聊，这是三重交集语义的自觉结果，不是故障。
+
+> **场景六读法**（与已有场景的分工，两层叠加才完整）：场景二的 `McpToolFilter` 管"**这个连接**默认能看到什么"（全局静态，所有请求同一面）；场景六的门管"**这一次请求**允许挂什么"（每请求动态，交集随用户勾选变化）。只依赖任何一层，另一条路径就是裸奔——只装 filter 的应用，谁写一个请求级挂载的 Controller 就绕过去了；反过来只装门，`AgentController` 的 defaultTools 全量路径也不受门管。server 热下线时，第三重实时清单兜住竞态——这是它与场景五事件链的互补：**事件链管"自动感知与缓存失效"，第三重管"请求落地的最后一道校验"**。
+
 ❓ **一问自查**：
 
 1. 场景二把 `resetDeviceClock` 过滤掉之后，协议层 `client.listTools()` 还能看到它吗？这算不算白名单失效？（能看到——白名单收缩的是 Provider 层的模型可见面，协议面照常；"模型看不见 ≠ 连接打不进"，防连接要靠传输层鉴权，§5.3。）
@@ -2690,6 +2921,9 @@ curl -s -X DELETE "http://localhost:8082/test0510/servers/backup"
 5. 场景四注册了一个不在线的 Server 地址，为什么面板上看不到它？（注册即握手——`initialize()` 失败的连接被当场关闭、不进注册表，"带病不上线"；面板语义是"表里只有可用连接"。如果你要"注册过但暂不可达"的展示形态，得自己把失败连接也存表并标注状态——那是另一种产品决策，demo 选的是干净语义。）
 6. 场景五 client 先打一次 `/tools` 才能收到后续变更事件，说明 `tools/list_changed` 通知走的是什么通道？（Streamable HTTP 的服务端推送流——client 发起协议请求后连接上的推送通道才开启，冷连接没有回传通道，server 的通知无处可送。所以"感知自动"的前提是"通道已建立"，运维上给冷连接配保活 ping 或定期协议调用。）
 7. 热上线的 `deviceReport` 为什么在场景五的双清单出口里"模型可见"仍是 2 个？（白名单 `allow` 集合只有两个查询工具——新工具进了协议面、进了事件推送，但被治理层挡在模型面外。热上线 ≠ 自动穿过治理：要让模型用上新工具，白名单也得放行——两层各管各的，§5.3 与本场景叠加生效。）
+8. 请求级 `.toolCallbacks(交集)` 挂载的回调，会被场景二的 `McpToolFilter` 再次过滤吗？门里为什么还要自带白名单？（不会——`McpToolFilter` 只作用在 Provider 层清单上，请求级回调是自己 `new SyncMcpToolCallback` 构造的，不经过 Provider。所以门必须自带第一重白名单。两层各管一个面：Provider 层管 `defaultTools` 路径（`AgentController`），门管请求级路径（`ChatGateController`）——只依赖任何一层，另一条路径就是裸奔，场景六读法。）
+9. `ChatGateController` 为什么不直接注入 `McpClientConfig` 装好的那只 ChatClient、在它上面 `.toolCallbacks(交集)`？（`prompt()` 是复制构造——default 工具全量带进请求 spec，请求级 `toolCallbacks` 是 addAll **追加**（sources 实证），在它上面追加交集 = 全量 + 交集，"只见交集"是假的。所以注入原型 `ChatClient.Builder`（`@Scope("prototype")`，每次注入拿到全新克隆、零默认工具）每请求现 build——场景六对话出口。）
+
 ## 9. 适用场景、总结与闭环地图
 
 ### 9.1 适用场景与不适用场景
