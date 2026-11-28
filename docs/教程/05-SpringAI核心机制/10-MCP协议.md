@@ -1673,7 +1673,7 @@ graph TB
 
 ## 8. 企业级应用场景
 
-> **本节做什么**：前文四个 demo 回答了"MCP 协议怎么用"（第一次连接 → 接入 ChatClient → 自建 Server → 企业级多 Server 对接）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§8.1 是看图题（每个行业的现场长什么样），§8.2 是照抄题（三个场景各配一个**双进程自包含小工程**——MCP 的企业形态天然是 Server/Client 两个应用）。与本篇 §9「适用场景、总结与闭环地图」分工：那边是选型判断题，这边是行业现场题。
+> **本节做什么**：前文四个 demo 回答了"MCP 协议怎么用"（第一次连接 → 接入 ChatClient → 自建 Server → 企业级多 Server 对接）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§8.1 是看图题（每个行业的现场长什么样），§8.2 是照抄题（五个场景各配一个**双进程自包含小工程**——MCP 的企业形态天然是 Server/Client 两个应用）。与本篇 §9「适用场景、总结与闭环地图」分工：那边是选型判断题，这边是行业现场题。
 
 ### 8.1 场景速查总表（按行业）
 
@@ -1682,7 +1682,8 @@ graph TB
 | 企业工具中台 | 平台组把订单、库存、工单、CRM 四个系统的能力做成"AI 工具市场"，全公司 Agent 共用 | `@Tool` 进程内写法下每个 Agent 工程各复制一份工具代码，改一处要发 N 个应用 | 工具侧做 MCP Server 统一暴露（§4.3 显式 Provider）+ 消费侧多连接聚合进 ChatClient（§3.2/§5.2）——工具写一次全平台复用 |
 | ISV/开放平台 | 软件商把物流查询、支付能力标准化，提供给客户的 AI 应用接入 | 每家客户的 LLM 平台不同，N 家平台 × M 个工具各写一套适配 | MCP 的 N+M 红利（§1.2）：一个 Server + 标准协议，所有 MCP 宿主 `tools/list` 自动发现 |
 | 跨部门工具治理 | 第三方 Server 给了 30 个工具，合规部门只允许模型用其中 5 个 | MCP 协议本身没有白名单概念，模型可见面不受控 | `McpToolFilter` 一个 Bean 收缩 Provider 层（§5.3）——协议面不动、模型面收缩 |
-| 多团队平台·工具热上下线 | 工具团队运行时上下线工具，接入方的模型可见清单要跟着动 | 人肉通知 + 重启，清单永远滞后 | `tools/list_changed` → `McpToolsChangedEvent` 事件链自动失效缓存（§5.5），业务钩子做审计告警 |
+| 多团队平台·工具热上下线 | 工具团队运行时上下线工具，接入方的模型可见清单要跟着动 | 人肉通知 + 重启，清单永远滞后 | `tools/list_changed` → `McpToolsChangedEvent` 事件链自动失效缓存（§5.5；端到端现场版见 §8.2 场景五），业务钩子做审计告警 |
+| 工具接入运营·动态接入面板 | 业务方自带的 MCP Server 由运营/用户在运行时决定接谁停谁，不发版不改配置 | `connections` 启动期定格，加连接要改配置+重启；"哪些可用、有什么工具"没有机器出口 | 编程式 `McpClient.sync` + 注册表 + 注册即探活 + per-call 现拉工具面（§3.5；端到端现场版见 §8.2 场景四） |
 | 金融合规·调用审计 | 监管要求每笔 AI 发起的资金操作可归因（谁、调了什么、参数、结果） | 工具在独立进程，调用链路散，事后说不清 | 错误两层语义（§4.4）+ 审计日志四元组（§7.2④）+ 高危工具 HITL 审批（§7.2⑤） |
 | 电商中台 | 订单/库存/物流能力要同时供给自家 Agent、商家工具、桌面 AI 三类客户端 | 每类客户端各接一套内部 API，暴露面失控 | `@Tool` + 显式 Provider 即 MCP Server（§4.3）：任何 MCP 客户端自动发现与调用（Demo 2 全链路） |
 | 微服务拓扑·先启动的一方 | 客户端应用先发布上线，工具服务还在部署队列里排队 | 默认 `initialized: true` 启动即握手，服务端不在线 → 启动失败 exit 1 | `initialized: false` + 首调补握手自愈（§2.4）——失败位置从启动期挪到首调期 |
@@ -1696,13 +1697,13 @@ graph TB
 
 ### 8.2 重点场景 × 基础 demo：照抄就能跑
 
-三个最高频的落地形态——**统一接入、白名单管控、离线自愈**（分别是 Demo 2 调用全链路、§5.3、§2.4 的企业版）。MCP 的企业形态天然是**两个进程**：工具方跑一个 Server 应用、消费方跑一个 Client 应用——所以本篇 demo 与前两篇的单工程不同，照双包形态建：client/server 两个包同目录、各一个启动类、各一份 profile 配置。主角工具就是前文一直陪跑的 **TimeTools**（时间服务）——把它升级成"巡检值班时间服务"，三个场景共用一个 Server，你写的每一行都朝着同一个系统生长。
+五个最高频的落地形态——**统一接入、白名单管控、离线自愈、动态接入面板、工具热上下线**（分别是 Demo 2 调用全链路、§5.3、§2.4、§3.5、§5.5 的企业版）。MCP 的企业形态天然是**两个进程**：工具方跑一个 Server 应用、消费方跑一个 Client 应用——所以本篇 demo 与前两篇的单工程不同，照双包形态建：client/server 两个包同目录、各一个启动类、各一份 profile 配置。主角工具就是前文一直陪跑的 **TimeTools**（时间服务）——把它升级成"巡检值班时间服务"，五个场景共用一个 Server，你写的每一行都朝着同一个系统生长。
 
 > **demo 工程约定（逐字自洽）**：包根 `test.test05.test10.client` / `test.test05.test10.server`，启动类 `ApplicationClientTest10` / `ApplicationServerTest10`，client 路由前缀 `/test0510/**`，profile 名 `client-test0510` / `server-test0510` 与配置文件名逐字一致；工程号本身可以换，自洽不能破。端口：client **8082** / server **8083**（两个进程并存，各占一个端口）。**为什么这里不用 `server.port: 0` 随机端口**：client 的 `connections.url` 是写死的静态配置，server 的端口必须可预知——这是 MCP 双进程 demo 与单工程 demo 的一个本质差异。依赖零新增——全家桶 pom 已带两个 MCP starter（`spring-ai-starter-mcp-client` 与 `spring-ai-starter-mcp-server-webflux`）；两份 yaml 全文给出，照抄即可。跑法：**双终端**——server 一个终端、client 一个终端，curl 打 client。
 
 > **两个进程怎么跑（双 main 类工程）**：IDE 里分别点两个启动类的绿色三角即可；命令行用 `mvn spring-boot:run` 时必须带 `-Dspring-boot.run.main-class=test.test05.test10.server.ApplicationServerTest10`（或 client 的那个）指定入口——一个工程里有两个 main 类时，不带这个参数 Maven 会报"Unable to find a single main class"。**重启失败排查**：看到 `Port 8082 was already in use` 说明上一轮进程没死透，先 `lsof -ti:8082 | xargs kill`（server 同理 8083）再启动。
 
-demo 骨架目录树（场景一建好全部骨架；场景二只加两个 client 端新文件；场景三零新代码）：
+demo 骨架目录树（场景一建全部骨架；场景二只加两个 client 端新文件；场景三零新代码；场景四加动态面板两件；场景五加管理端点与事件监听两件）：
 
 ```text
 src/main/java/test/test05/test10/
@@ -1710,15 +1711,20 @@ src/main/java/test/test05/test10/
 │   ├── ApplicationClientTest10.java         # client 启动类：挂 profile client-test0510，端口 8082
 │   ├── config/
 │   │   ├── McpClientConfig.java             # 场景一：ChatClient 装配（MCP 工具进对话）
-│   │   └── ToolWhitelistConfig.java         # 场景二新增：白名单 Bean + 启动双清单报告
+│   │   ├── ToolWhitelistConfig.java         # 场景二新增：白名单 Bean + 启动双清单报告
+│   │   ├── DynamicMcpRegistry.java          # 场景四新增：动态连接注册表（注册即探活，§3.5 现场版）
+│   │   └── ToolsChangedListener.java        # 场景五新增：工具清单变更事件监听（§5.5 现场版）
 │   └── controller/
 │       ├── ToolProbeController.java         # 场景一：/test0510/tools 协议层直调出口（零 LLM）
 │       ├── AgentController.java             # 场景一：/test0510/agent 一句话调远程工具（模型层）
-│       └── ToolInventoryController.java     # 场景二新增：双清单 HTTP 出口
+│       ├── ToolInventoryController.java     # 场景二新增：双清单 HTTP 出口
+│       └── DynamicMcpController.java        # 场景四新增：注册/注销/面板/动态对话四出口
 └── server/                                  # 服务端应用（工具方）：把业务工具暴露为标准 MCP 服务
     ├── ApplicationServerTest10.java         # server 启动类：挂 profile server-test0510，端口 8083
     ├── config/
     │   └── McpServerConfig.java             # 显式 Provider Bean：§4.3 铁律的落地
+    ├── controller/
+    │   └── ToolAdminController.java         # 场景五新增：运行时上/下线工具的管理端点
     └── tools/
         └── TimeTools.java                   # 巡检时间工具集：两个查询 + 一个高危写操作
 src/main/resources/
@@ -1726,7 +1732,7 @@ src/main/resources/
 └── application-server-test0510.yaml         # server 配置全文（本节给出）
 ```
 
-**骨架八件（先建好，三个场景共用）**——两个启动类全文（文件名与类名逐字对应，一文件一 public 类型）：
+**骨架八件（先建好，五个场景共用）**——两个启动类全文（文件名与类名逐字对应，一文件一 public 类型）：
 
 ```java
 // test/test05/test10/server/ApplicationServerTest10.java —— server 启动类：profile 与配置文件名逐字自洽
@@ -1785,6 +1791,9 @@ import org.springframework.stereotype.Component;
 /**
  * 巡检值班时间工具集：两个查询 + 一个高危写操作。
  * 查询类给模型日常使用；resetDeviceClock 是场景二白名单的"过滤对象"（高危操作不让模型直接发起）。
+ * 返回类型一律写 String（同步）——@Tool 方法不支持 Mono/Flux 返回：框架拿到返回值直接序列化，
+ * 不会订阅响应式类型，写 Mono<String> 模型只会收到 {"scanAvailable":true}（MethodToolCallback 实测）。
+ * "不卡线程"由 server 侧 type=async 在框架层负责，不靠工具方法签名响应式化。
  */
 @Component
 public class TimeTools {
@@ -1865,6 +1874,8 @@ spring:
         name: test0510-server                   # MCP 握手时上报的 Server 名（client 侧 getServerInfo().name() 的去向）
         version: 1.0.0
         type: async                             # WebFlux 栈必须 ASYNC——SYNC 的阻塞实现会卡死 EventLoop（§4.2）
+                                                # 注意分工：ASYNC 管协议层；@Tool 工具方法写同步 String 没问题——
+                                                # 框架在 ASYNC 分支把它包成 fromCallable().subscribeOn(boundedElastic) 执行（McpToolUtils sources 实证）
         protocol: streamable                    # Streamable HTTP 单端点 /mcp（默认值即是，写出明示）
         streamable-http:
           mcp-endpoint: /mcp                    # 协议端点路径，client 的 connections.url 与它对齐
@@ -1909,8 +1920,15 @@ public class McpClientConfig {
     public ChatClient chatClient(ChatClient.Builder builder, ToolCallbackProvider mcpToolProvider) {
         return builder
                 // defaultTools(Object...) 是 2.0.0 统一入口：按 instanceof 自动分派 Provider/ToolCallback/@Tool POJO
+                //（defaultToolCallbacks 三个重载已 @Deprecated forRemoval，sources 实证）
                 .defaultTools(mcpToolProvider)
                 .build();
+        // 为什么传 Provider（惰性）而不是 mcpToolProvider.getToolCallbacks()（固化数组）：
+        // 传 Provider 时工具清单在每次请求组装时现取（SDK 侧有缓存，首次后走缓存）——server 不在线的
+        // 启动也能活（场景三自愈依赖这个）；固化数组要在启动期发起 listTools，服务端不在就 Bean 创建失败。
+        // 代价是首次请求的组装会触发一次阻塞协议调用——所以下面两个 Controller 的组装全部包
+        // Mono.fromCallable(...).subscribeOn(boundedElastic)（EventLoop 上禁止 block，WebFlux 铁律）。
+        // 若你的连接是"启动时必在线"的静态依赖，用固化数组换来请求期零协议调用，两种形态都合法。
     }
 }
 ```
@@ -2098,8 +2116,11 @@ curl -s -G "http://localhost:8082/test0510/agent" \
 | 症状 | 根因 | 修法 |
 |------|------|------|
 | `/tools` 直接 `NoSuchElementException` | client yaml 配了 `type: async`——`McpSyncClient` 整组 Bean 挂在 `type=SYNC` 条件下，async 时根本不注册 | client 侧删掉 `type` 配置（默认 SYNC）；server 侧的 `type: async` 是另一个属性，别动 |
+| 想切 async 形态、写了 `type: async` 却毫无反应（`List<McpAsyncClient>` 注入为空） | `@ConditionalOnProperty` 的值匹配**大小写敏感**：async 分支要求 `havingValue = "ASYNC"`，小写不匹配也不报错，整组 Bean 静默不注册（实测） | 确要 async 形态写大写 `type: ASYNC`；ChatClient 场景保持 SYNC（默认不写） |
+| 工具方法返回 `Mono<String>`，模型收到 `{"scanAvailable":true}` | `MethodToolCallback` 不订阅响应式类型，把 Mono 对象当普通对象序列化（实测） | 工具方法返回 `String`，慢操作写方法体里（TimeTools 类注释） |
 | `/tools` 报清单 0 个 | server 端缺 `MethodToolCallbackProvider` Bean（§4.3 铁律） | 补 `McpServerConfig` |
 | `/agent` 回答"我不知道现在几点"且 server 无工具执行行 | `McpClientConfig` 没把 Provider 挂进 ChatClient | 检查 `defaultTools(mcpToolProvider)` |
+| `/agent` 报 `block()...not supported in thread reactor-http-nio-*` | 在 controller 方法里直接做 ChatClient 组装（工具清单解析内部是同步阻塞调用）——EventLoop 拒绝 | 组装包进 `Mono.fromCallable(...).subscribeOn(boundedElastic)`（本 demo 两出口已是此形态），或启动期固化数组 |
 | client 启动失败 exit 1 | server 还没起（`initialized: false` 未配置时的默认行为） | 先起 server，或配 `initialized: false`（场景三） |
 
 **场景二：跨部门工具治理——`McpToolFilter` 只放行查询类，时钟重置从模型眼前消失**
@@ -2306,12 +2327,369 @@ curl -s "http://localhost:8082/test0510/whitelist/status"
 
 工程化提醒：demo 里"自愈"靠人工再发一次调用；生产把这一步交给重试——`@Scheduled` 定时 `ping()`/`initialize()` 轮询或 Resilience4j Retry（最小代码形态见 §2.4），并把"连接恢复"做成运维可见事件，不要静默。
 
+**场景四：动态接入面板——用户在运行时决定接哪个 Server、停哪个，不发版不改配置文件**
+
+- **业务现场**：值班 Agent 平台要接多个工具 Server——有的是兄弟团队部署的（时间服务、库存服务），有的是供应商交付的。运维/运营要求：**接谁、停谁，在管理面板上点一下就行**，不发版、不改配置文件；面板还要随时回答"现在接了哪些、哪些可用、各自有什么工具"。
+- **痛点**：场景一骨架里的 `connections` 是**启动期定格**的——加一个连接 = 改 yaml + 重启 client；而且没有一个机器出口能回答"现在有哪些 Server 可用、各有什么工具"。
+- **落点**：§3.5 的编程式构建（`McpClient.sync(transport)`）现场版——连接不再由 starter 从 yaml 装配，而是自己构建、自己持有、自己刷新；"自动感知可用"的动作本体就是**注册即握手探活**（`initialize()` 成功才进表）。
+- **设计要点**：三个点先想清楚再动手——① **自管形态没有 starter 送的事件**（§5.5 的 `McpToolsChangedEvent` 事件链只覆盖自动装配的连接），所以清单刷新自己负责：面板出口每次**现拉** `listTools()`，模型工具面每次 per-call **现取**（场景四 demo 到协议层为止）；② 注册表用 `LinkedHashMap`（保注册顺序，输出不漂）；③ 所有阻塞协议调用（握手/清单）照旧 `boundedElastic` 包裹（WebFlux 铁律）。
+
+场景四新增两个 client 端文件（server 端零改动）。第一个：连接注册表——场景四的心脏：
+
+```java
+// test/test05/test10/client/config/DynamicMcpRegistry.java —— 场景四新增：动态连接注册表
+package test.test05.test10.client.config;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
+
+import io.modelcontextprotocol.client.McpClient;
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.spec.McpSchema;
+
+/**
+ * 用户运行时"配哪个 Server 生效"的数据与操作都在这。
+ * 不写 yaml、不重启：注册即握手探活，注销即关闭；工具清单每次现拉——
+ * 自管形态没有 starter 的事件推送，刷新责任在自己（这正是它与场景一 starter 形态的本质差异）
+ */
+@Component
+public class DynamicMcpRegistry {
+
+    // 连接名 → 客户端实例。LinkedHashMap 保注册顺序（HashMap 的迭代顺序跨次注册会漂）
+    private final Map<String, McpSyncClient> registry = new LinkedHashMap<>();
+
+    private final WebClient.Builder webClientBuilder;   // Boot 自动装配的 WebClient 构建器
+
+    public DynamicMcpRegistry(WebClient.Builder webClientBuilder) {
+        this.webClientBuilder = webClientBuilder;
+    }
+
+    /** 注册一个 Server 并立即握手探活：成功返回 serverInfo.name()，失败返回原因（连接不进表） */
+    public String register(String name, String url) {
+        if (registry.containsKey(name)) {
+            return "连接名 " + name + " 已存在，先 DELETE 再注册";
+        }
+        // 编程式 Streamable HTTP 传输：endpoint 即 Server 的 /mcp 端点（§3.5 的现场版——
+        // builder(WebClient.Builder) 静态工厂签名与 endpoint() 均 javap 实证）
+        var transport = org.springframework.ai.mcp.client.webflux.transport.WebClientStreamableHttpTransport
+                .builder(webClientBuilder)
+                .endpoint(url)
+                .build();
+        McpSyncClient client = McpClient.sync(transport)
+                .requestTimeout(Duration.ofSeconds(5))
+                .build();
+        try {
+            // 注册即握手：通了才算"生效"——这就是"自动感知可用"的动作本体
+            client.initialize();
+        } catch (Exception e) {
+            // 带病不上线：握手失败的连接直接关掉，绝不进表——面板上永远只有可用连接
+            try { client.close(); } catch (Exception ignore) { }
+            return "连接失败：" + e.getMessage();
+        }
+        registry.put(name, client);
+        return "已注册 " + name + " → " + client.getServerInfo().name()
+                + "，工具 " + client.listTools().tools().size() + " 个";
+    }
+
+    /** 注销：关连接、移出表——清单立刻收缩 */
+    public String unregister(String name) {
+        McpSyncClient client = registry.remove(name);
+        if (client == null) {
+            return "连接名 " + name + " 不存在";
+        }
+        try { client.close(); } catch (Exception ignore) { }
+        return "已注销 " + name;
+    }
+
+    /** 面板出口：每个连接的状态 + 当前工具清单（"哪些可用、有什么方法"的机器读数） */
+    public List<String> snapshot() {
+        if (registry.isEmpty()) {
+            return List.of("（还没有注册任何 Server——POST /test0510/servers?name=x&url=... 试一下）");
+        }
+        List<String> lines = new ArrayList<>();
+        registry.forEach((name, client) -> {
+            boolean alive = client.isInitialized();
+            // 清单每次现拉：server 热上线下线工具，下一次打面板就是新清单（对比场景五：那边靠事件，这边靠现拉）
+            List<String> toolNames = alive ? client.listTools().tools().stream()
+                    .map(McpSchema.Tool::name).toList() : List.of("（不可达）");
+            lines.add(name + " → " + (alive ? "可用" : "不可达")
+                    + "，serverInfo=" + (alive ? client.getServerInfo().name() : "-")
+                    + "，工具 " + toolNames.size() + " 个 " + toolNames);
+        });
+        return lines;
+    }
+
+    /** 动态工具面：把当前注册表包成 Provider 现拉回调——挂进 ChatClient 的 per-call options（见 DynamicMcpController） */
+    public List<ToolCallback> currentToolCallbacks() {
+        return List.of(new SyncMcpToolCallbackProvider(new ArrayList<>(registry.values())).getToolCallbacks());
+    }
+}
+```
+
+第二个：面板四出口（注册 / 注销 / 面板 / 动态对话）：
+
+```java
+// test/test05/test10/client/controller/DynamicMcpController.java —— 场景四新增：面板四出口
+package test.test05.test10.client.controller;
+
+import java.util.List;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.model.tool.DefaultToolCallingChatOptions;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import test.test05.test10.client.config.DynamicMcpRegistry;
+
+/**
+ * 注册 / 注销 / 面板 / 动态工具面对话——全部出口对齐注册表的现拉语义
+ */
+@RestController
+@RequestMapping("/test0510/servers")
+public class DynamicMcpController {
+
+    private final DynamicMcpRegistry registry;
+    private final ChatClient.Builder chatBuilder;
+
+    public DynamicMcpController(DynamicMcpRegistry registry, ChatClient.Builder chatBuilder) {
+        this.registry = registry;
+        this.chatBuilder = chatBuilder;
+    }
+
+    /** 用户配"哪个 Server 生效"：注册即握手探活（不在线就注册失败，不会带病上线） */
+    @PostMapping
+    public Mono<String> register(String name, String url) {
+        // initialize()/listTools() 是阻塞协议调用——EventLoop 上禁止，切弹性池（WebFlux 铁律）
+        return Mono.fromCallable(() -> registry.register(name, url))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @DeleteMapping("/{name}")
+    public Mono<String> unregister(@PathVariable String name) {
+        return Mono.fromCallable(() -> registry.unregister(name))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 面板：哪些 Server 可用、各自的工具清单 */
+    @GetMapping
+    public Mono<List<String>> snapshot() {
+        return Mono.fromCallable(registry::snapshot)
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 动态工具面对话：per-call 现拉工具清单挂 options——注册表变了下一问立刻生效（零重启） */
+    @GetMapping("/agent")
+    public Mono<String> agent(@RequestParam String question) {
+        return Mono.fromCallable(() -> chatBuilder.build().prompt()
+                        // per-call：defaultTools 是 build 期固化的，动态清单必须走 options 每次现取
+                        //（options 收 Builder 不收成品——直接传 builder，链尾不 build()）
+                        .options(DefaultToolCallingChatOptions.builder()
+                                .toolCallbacks(registry.currentToolCallbacks()))
+                        .user(question)
+                        .call()
+                        .content())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+✅ **跑一下**：双进程照常起（server 8083 / client 8082），然后走这条五步序列（全部零 LLM）：
+
+```bash
+# 1. 空态面板
+curl -s "http://localhost:8082/test0510/servers"
+# 2. 注册一个真实连接（指向本机 server）——名字随意，url 指向 /mcp 端点
+curl -s -X POST "http://localhost:8082/test0510/servers?name=backup&url=http://127.0.0.1:8083/mcp"
+# 3. 再看面板
+curl -s "http://localhost:8082/test0510/servers"
+# 4. 试注册一个不在线的地址
+curl -s -X POST "http://localhost:8082/test0510/servers?name=bad&url=http://127.0.0.1:9999/mcp"
+# 5. 注销
+curl -s -X DELETE "http://localhost:8082/test0510/servers/backup"
+```
+
+预期输出（逐字对照——时间无关，五步全确定性）：
+
+```text
+（第 1 步）["（还没有注册任何 Server——POST /test0510/servers?name=x&url=... 试一下）"]
+（第 2 步）已注册 backup → test0510-server，工具 1 个
+（第 3 步）["backup → 可用，serverInfo=test0510-server，工具 1 个 [getCurrentTime]"]
+（第 4 步）连接失败：Client failed to initialize by explicit API call
+（第 5 步）已注销 backup
+```
+
+> 三处细节要读出来：① 第 4 步的 bad 注册**被拒且面板上看不到它**（第 5 步前的面板仍只有 backup）——"注册即探活"的干净语义：**表里只有可用连接**；② 第 2 步工具数是 1 个不是 3 个，取决于你 server 上 TimeTools 实现了几个 `@Tool`——面板如实反映 server 的真实暴露面；③ `/test0510/servers/agent` 是动态工具面对话出口（会真调一次模型，消耗少量额度）：注册表里有什么，它就能用**什么**——`per-call options` 让"注册表变了 → 下一问就生效"成为零重启事实。工具清单变化怎么让动态面板立刻看见，见场景五的补验。
+
+**场景五：工具热上下线——server 运行时上新/下架工具，client 清单自动跟着动**
+
+- **业务现场**：工具团队给 `test0510-server` 上新能力（如巡检报告工具 `deviceReport`），要求**不停机、不通知**——值班 Agent 的工具清单自动跟上；下架时同样自动收缩。
+- **痛点**：人肉通知 + 重启，清单永远滞后于 server 的真实能力。
+- **落点**：server 端动态治理三件套（`addTool` / `removeTool` / `notifyToolsListChanged`，机制见 [教程 05-SpringAI核心机制/11-MCP服务端开发与治理 §2.5]）+ client 端 §5.5 事件链的现场版——**这是两篇知识第一次在同一个双进程工程里端到端跑通**。
+- **设计要点**：两个实测发现先记下——① **`type=async` 的 server 装配的是 `McpAsyncServer`**（不是 `McpSyncServer`，后者只在 `type=SYNC` 分支存在；注入错类型启动直接 Bean 找不到），三件套全部返回 `Mono`；② **client 收到变更通知有前置条件**：client 至少发起过一次协议调用（Streamable HTTP 的服务端推送流随首次请求开启）——冷连接收不到通知，不是事件的锅。另外注意三层清单各管各的：新工具**先到协议面**，能不能到模型面要看白名单（场景二的 `allow` 集合没有它就照样过滤）——热上线 ≠ 自动穿过治理。
+
+场景五新增两个文件（server 端一件、client 端一件）。第一个：server 端管理端点：
+
+```java
+// test/test05/test10/server/controller/ToolAdminController.java —— 场景五新增：运行时上/下线工具
+package test.test05.test10.server.controller;
+
+import java.util.List;
+import java.util.Map;
+
+import io.modelcontextprotocol.server.McpAsyncServer;
+import io.modelcontextprotocol.server.McpServerFeatures;
+import io.modelcontextprotocol.spec.McpSchema;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+
+/**
+ * 场景五 server 端：type=async 下装配的是 McpAsyncServer（三件套返回 Mono）——
+ * McpSyncServer 只在 type=SYNC 分支存在（实测注入错类型启动失败），别混
+ */
+@RestController
+@RequestMapping("/test0510/admin")
+public class ToolAdminController {
+
+    private final McpAsyncServer mcpServer;   // async 分支的服务端门面
+
+    public ToolAdminController(McpAsyncServer mcpServer) {
+        this.mcpServer = mcpServer;
+    }
+
+    @PostMapping("/tools/{name}")
+    public Mono<String> addTool(@PathVariable String name,
+                                @RequestParam(defaultValue = "动态上线的演示工具") String description) {
+        // 工具定义：名字 + 描述 + JSON Schema（一个 deviceId 字符串参数演示带参）
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of("deviceId", Map.of("type", "string", "description", "设备编号")),
+                "required", List.of("deviceId"));
+        McpSchema.Tool tool = McpSchema.Tool.builder(name, schema).description(description).build();
+        // async 形态的执行体：返回 Mono<CallToolResult>——演示返回固定报告，真实场景这里写业务逻辑
+        return mcpServer.addTool(McpServerFeatures.AsyncToolSpecification.builder()
+                        .tool(tool)
+                        .callHandler((exchange, request) -> {
+                            String deviceId = String.valueOf(request.arguments().getOrDefault("deviceId", "-"));
+                            return Mono.just(McpSchema.CallToolResult.builder()
+                                    .addTextContent("设备 " + deviceId + " 巡检报告（" + name + "）：一切正常")
+                                    .build());
+                        })
+                        .build())
+                // 三件套的第三件：广播 tools/list_changed，推给所有已连接 client
+                .then(mcpServer.notifyToolsListChanged())
+                .thenReturn("已上线工具 " + name + " 并通知清单变更");
+    }
+
+    @DeleteMapping("/tools/{name}")
+    public Mono<String> removeTool(@PathVariable String name) {
+        return mcpServer.removeTool(name)
+                .then(mcpServer.notifyToolsListChanged())
+                .thenReturn("已下线工具 " + name + " 并通知清单变更");
+    }
+}
+```
+
+第二个：client 端事件监听（场景四的"现拉"对照面——starter 管辖的连接靠事件自动感知）：
+
+```java
+// test/test05/test10/client/config/ToolsChangedListener.java —— 场景五新增：清单变更事件监听
+package test.test05.test10.client.config;
+
+import org.springframework.ai.mcp.McpToolsChangedEvent;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.event.EventListener;
+
+/**
+ * §5.5 事件链的现场版：starter 管辖的连接（yaml 里的 time）清单变更时，
+ * SyncMcpToolCallbackProvider 自动失效缓存重拉——业务钩子（审计/告警/路由刷新）就挂这里
+ */
+@Configuration
+public class ToolsChangedListener {
+
+    @EventListener
+    public void onToolsChanged(McpToolsChangedEvent event) {
+        // 事件自带连接名与新清单——连接名只在这类事件与 customizer 回调里出现（§5.4）
+        System.out.println("[test0510-client] 工具清单变更：连接=" + event.getConnectionName()
+                + "，新清单=" + event.getTools().stream().map(t -> t.name()).toList());
+    }
+}
+```
+
+✅ **跑一下**：双进程照常起，**第一步必须先打一次场景一的协议出口**（激活推送流——这就是"前置条件"的动作）：
+
+```bash
+# 1. 激活推送流：time 连接完成握手并建立服务端推送通道
+curl -s "http://localhost:8082/test0510/tools"
+# 2. server 动态上线一个新工具
+curl -s -X POST "http://localhost:8083/test0510/admin/tools/deviceReport"
+# 3. 等 1-2 秒后看 client 控制台，再查双清单
+curl -s "http://localhost:8082/test0510/whitelist/status"
+# 4. 动态下线
+curl -s -X DELETE "http://localhost:8083/test0510/admin/tools/deviceReport"
+# 5. 再看双清单（应回到 3 个 / 2 个）
+curl -s "http://localhost:8082/test0510/whitelist/status"
+```
+
+预期输出（逐字对照——事件行的到达有 1-2 秒延迟，是通知跨进程的往返时间）：
+
+```text
+（第 1 步）协议层清单 3 个：[resetDeviceClock, getZoneTime, getCurrentTime] ｜ 直调 getZoneTime(Asia/Shanghai) 结果："Asia/Shanghai 当前时间：2026-11-28T20:51:59.112959"
+（第 2 步）已上线工具 deviceReport 并通知清单变更
+（第 3 步·client 控制台）[test0510-client] 工具清单变更：连接=time，新清单=[resetDeviceClock, getZoneTime, getCurrentTime, deviceReport]
+（第 3 步·HTTP 出口）协议层（Server 真实暴露）4 个：[resetDeviceClock, getZoneTime, getCurrentTime, deviceReport] ｜ 模型可见（白名单后）2 个：[getZoneTime, getCurrentTime]
+（第 4 步）已下线工具 deviceReport 并通知清单变更
+（第 5 步·client 控制台）[test0510-client] 工具清单变更：连接=time，新清单=[resetDeviceClock, getZoneTime, getCurrentTime]
+（第 5 步·HTTP 出口）协议层（Server 真实暴露）3 个：[resetDeviceClock, getZoneTime, getCurrentTime] ｜ 模型可见（白名单后）2 个：[getZoneTime, getCurrentTime]
+```
+
+再补一个**场景四 × 场景五对照实验**（一条 curl 序列，看清"自管现拉"与"事件推送"两条感知路径）：
+
+```bash
+# 注册一个自管连接，然后在 server 侧热上线一个工具，看两种 client 各自怎么感知
+curl -s -X POST "http://localhost:8082/test0510/servers?name=backup&url=http://127.0.0.1:8083/mcp"
+curl -s -X POST "http://localhost:8083/test0510/admin/tools/healthCheck"
+curl -s "http://localhost:8082/test0510/servers"        # 面板现拉：backup 的清单立刻是新的
+curl -s -X DELETE "http://localhost:8083/test0510/admin/tools/healthCheck"
+curl -s -X DELETE "http://localhost:8082/test0510/servers/backup"
+```
+
+预期输出（逐字对照——自管连接**没有事件行**，但面板现拉到 5 个工具：3 个 TimeTools + deviceReport（若未下线）+ healthCheck）：
+
+```text
+（注册）已注册 backup → test0510-server，工具 3 个
+（面板现拉）["backup → 可用，serverInfo=test0510-server，工具 5 个 [resetDeviceClock, getZoneTime, getCurrentTime, deviceReport, healthCheck]"]
+```
+
+> 对照读法：**starter 管辖的连接（time）**——变更事件推送进来、缓存自动失效、`getToolCallbacks()` 下次拉新（§5.5 五角色全自动）；**自管连接（backup）**——没有事件、没有缓存失效，但**现拉即新**：面板/对话出口每次读的都是 server 当时的真实清单。两条感知路径对应两种运维形态：平台统一接入走 starter + 事件；面板化动态运营走自管 + 现拉。还要注意事件行里 `新清单` 是**协议面全量**（含 deviceReport）而双清单出口的"模型可见"仍是 2 个——**热上线的新工具默认被白名单挡在模型面外**（`allow` 集合没有它）；治理面与动态面是两层，要让模型用上新工具，白名单也得放行。
+
 ❓ **一问自查**：
 
 1. 场景二把 `resetDeviceClock` 过滤掉之后，协议层 `client.listTools()` 还能看到它吗？这算不算白名单失效？（能看到——白名单收缩的是 Provider 层的模型可见面，协议面照常；"模型看不见 ≠ 连接打不进"，防连接要靠传输层鉴权，§5.3。）
 2. client yaml 里写 `type: async` 会发生什么？为什么 server 侧反而要写？（client 侧的 `McpSyncClient`/`ToolCallbackProvider` 整组 Bean 挂在 `type=SYNC` 条件下，写 `async` 它们根本不注册——注入 `List<McpSyncClient>` 直接 `NoSuchElementException`；server 侧的 `type` 是另一个属性（ServerType），WebFlux 栈必须 `async`，两处同名不同义，§4.2。）
 3. 场景三客户端没重启就恢复可用，靠的是哪个配置项、哪个动作？（配置项 = `initialized: false`——把握手失败从启动期挪到首调期；动作 = 服务端恢复后再发一次协议调用（或手动 `initialize()`），工具回调清单的首拉失败不会缓存住空结果，下次 `getToolCallbacks()` 自动重拉，§2.4。）
 4. 场景一 client 控制台的"调用前 isInitialized=false"是故障吗？什么时候它会是 true？（不是故障——`initialized: false` 语义下启动期不握手，false 是预期状态；服务端在线且 client 启动后已有任意一次协议调用（比如场景二加了启动报告，`listTools()` 在启动阶段就补了握手）时，它才会是 true。）
+5. 场景四注册了一个不在线的 Server 地址，为什么面板上看不到它？（注册即握手——`initialize()` 失败的连接被当场关闭、不进注册表，"带病不上线"；面板语义是"表里只有可用连接"。如果你要"注册过但暂不可达"的展示形态，得自己把失败连接也存表并标注状态——那是另一种产品决策，demo 选的是干净语义。）
+6. 场景五 client 先打一次 `/tools` 才能收到后续变更事件，说明 `tools/list_changed` 通知走的是什么通道？（Streamable HTTP 的服务端推送流——client 发起协议请求后连接上的推送通道才开启，冷连接没有回传通道，server 的通知无处可送。所以"感知自动"的前提是"通道已建立"，运维上给冷连接配保活 ping 或定期协议调用。）
+7. 热上线的 `deviceReport` 为什么在场景五的双清单出口里"模型可见"仍是 2 个？（白名单 `allow` 集合只有两个查询工具——新工具进了协议面、进了事件推送，但被治理层挡在模型面外。热上线 ≠ 自动穿过治理：要让模型用上新工具，白名单也得放行——两层各管各的，§5.3 与本场景叠加生效。）
 ## 9. 适用场景、总结与闭环地图
 
 ### 9.1 适用场景与不适用场景
