@@ -19,6 +19,7 @@ spring:
           connections:
             time:
               url: http://127.0.0.1:8083/mcp
+        initialized: false
   autoconfigure:
     exclude:
       # —— 数据访问族：demo 不落库，关掉后上下文不因缺数据源配置而启动失败 ——
