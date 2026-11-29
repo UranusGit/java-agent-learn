@@ -15,13 +15,15 @@ import reactor.core.publisher.Flux;
 public class ChatController01 {
     public final ChatClient chat;
     private final RetrievalAugmentationAdvisor ragAdvisor;
+    private final RetrievalAugmentationAdvisor ragAdvisorByPass;
 
-    public ChatController01(ChatClient.Builder builder, RetrievalAugmentationAdvisor ragAdvisor) {
+    public ChatController01(ChatClient.Builder builder, RetrievalAugmentationAdvisor ragAdvisor, RetrievalAugmentationAdvisor ragAdvisorByPass) {
         this.chat = builder.build();
         this.ragAdvisor = ragAdvisor;
+        this.ragAdvisorByPass = ragAdvisorByPass;
     }
 
-    @GetMapping("/chat")
+    @GetMapping("/chat01")
     public Flux<String> chat(String message, String tenantId) {
         // tenant 是每块文档 metadata 里的字段名，检索式先按照它筛选再按照相似度取 topK -- 入库没打这个键会被静默插空，不是报错
         Filter.Expression tenantFilter = new FilterExpressionBuilder().eq("tenant", tenantId).build();
@@ -30,5 +32,14 @@ public class ChatController01 {
                 .advisors(spec -> spec.advisors(ragAdvisor)
                         .param(VectorStoreDocumentRetriever.FILTER_EXPRESSION, tenantFilter))
                 .stream().content();
+    }
+
+    @GetMapping("/chat02")
+    public Flux<String> chatByPass(String message) {
+        return chat.prompt()
+                .advisors(ragAdvisorByPass)
+                .user(message)
+                .stream()
+                .content();
     }
 }
