@@ -84,4 +84,31 @@ public class RagConfig {
                 .queryAugmenter(ContextualQueryAugmenter.builder().allowEmptyContext(true).build()) // 放行档，原查询直通，模型凭借自身知识回答
                 .build();
     }
+
+    public RetrievalAugmentationAdvisor buildRagAdvisor(ChatClient.Builder builder, SimpleVectorStore store,
+                                                        double threshold, int topK) {
+        return RetrievalAugmentationAdvisor.builder()
+                // 变换链 -- 压缩在前，改写在最后
+                .queryTransformers(List.of(
+                        CompressionQueryTransformer.builder().chatClientBuilder(builder).build(),
+                        RewriteQueryTransformer.builder().chatClientBuilder(builder)
+                                .targetSearchSystem("vector store").build()
+                ))
+                // 改写后查询 + 3 个视角辩题并行检索，扩大召回面
+                .queryExpander(MultiQueryExpander.builder()
+                        .chatClientBuilder(builder)
+                        .numberOfQueries(3)
+                        .includeOriginal(true)
+                        .build())
+                .documentRetriever(VectorStoreDocumentRetriever.builder()
+                        .vectorStore(store)
+                        // 经验档：宽松，同时让不相关查询落空触发空上下文
+                        .similarityThreshold(threshold)
+                        .topK(topK)
+                        .build())
+                .documentPostProcessors(new TopNDocumentPostProcessor(6)) // 查询 x topK 4 最多 16 篇，截到 6 篇再拼接
+                .queryAugmenter(createQueryAugmenter())
+                .order(100)
+                .build();
+    }
 }
