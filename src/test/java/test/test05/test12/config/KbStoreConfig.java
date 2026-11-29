@@ -50,10 +50,15 @@ public class KbStoreConfig {
 
         // 文件名主干
         String base = path.getFileName().toString().replace(".txt", "");
-        Document document = new Document(text, Map.of("tenant", tenantOf(base)));
+        Document document = new Document(text,
+                Map.of("tenant", tenantOf(base),
+                        "source", path) // 来源标记
+
+        );
         List<Document> chunks = splitter.apply(List.of(document));
         for (Document chunk : chunks) {
             chunk.getMetadata().put("tenant", tenantOf(base));
+            chunk.getMetadata().put("source", path);
         }
         return chunks;
     }
