@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 @Configuration
@@ -47,8 +48,18 @@ public class KbStoreConfig {
             throw new IllegalStateException("语料获取失败：" + path, e);
         }
 
-        Document document = new Document(text);
-        return splitter.apply(List.of(document));
+        // 文件名主干
+        String base = path.getFileName().toString().replace(".txt", "");
+        Document document = new Document(text, Map.of("tenant", tenantOf(base)));
+        List<Document> chunks = splitter.apply(List.of(document));
+        for (Document chunk : chunks) {
+            chunk.getMetadata().put("tenant", tenantOf(base));
+        }
+        return chunks;
+    }
+
+    private String tenantOf(String base) {
+        return base.startsWith("acme-") ? "acme" : "global";
     }
 
     public TokenTextSplitter splitter() {
