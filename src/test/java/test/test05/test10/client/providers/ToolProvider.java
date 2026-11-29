@@ -3,7 +3,6 @@ package test.test05.test10.client.providers;
 import io.modelcontextprotocol.client.McpSyncClient;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -25,7 +24,7 @@ public class ToolProvider implements ToolCallbackProvider {
         return snapshot.get();
     }
 
-//    @Scheduled(fixedDelay = 1_000)
+    //    @Scheduled(fixedDelay = 1_000)
     public void refresh() {
         try {
             clients.forEach(McpSyncClient::ping);
