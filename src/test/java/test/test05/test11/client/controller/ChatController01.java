@@ -75,4 +75,16 @@ public class ChatController01 {
                         .stream()
                         .content());
     }
+
+    @GetMapping("/complations")
+    public Mono<List<String>> complete(String prefix) {
+        return Mono.fromCallable(() -> clients.getFirst().completeCompletion(
+                                McpSchema.CompleteRequest.builder(
+                                        new McpSchema.PromptReference("tone-prompt"),
+                                        new McpSchema.CompleteRequest.CompleteArgument("prefix", prefix)
+                                ).build()
+                        ).completion()
+                        .values())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
 }

@@ -1,6 +1,7 @@
 package test.test05.test11.server.tools;
 
 import org.springframework.ai.mcp.annotation.McpArg;
+import org.springframework.ai.mcp.annotation.McpComplete;
 import org.springframework.ai.mcp.annotation.McpPrompt;
 import org.springframework.ai.mcp.annotation.McpResource;
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -12,6 +13,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * 注解扫描是「类级扫到、方法级过滤」——只要类是容器 Bean（@Component）就会被扫到，
@@ -35,9 +38,20 @@ public class TimeTools {
         return Mono.just("你是一个 %s 助手，给我使用 %s 的语气回答".formatted(role, tone));
     }
 
-    @McpResource(name = "mcp-resource",uri = "test-001",
+    @McpResource(name = "mcp-resource", uri = "test-001",
             description = "背压结合 LLM 流式输出的基础 Demo 学习文档全文")
     public Mono<String> documents() throws IOException {
         return Mono.just(Files.readString(Path.of("学习文档", "背压结合LLM流式输出-基础Demo.md")));
+    }
+
+    /**
+     * Completions 原语：不产内容只产候选——用户在宿主界面填模板参数打到一半，
+     */
+    @McpComplete(prompt = "tone-prompt")
+    public Mono<List<String>> toneSuggestions(String prefix) {
+        return Mono.just(Stream.of("亲切热情", "正式专业", "幽默轻松", "简洁直接")
+                .filter(tone -> tone.startsWith(prefix))
+                .toList()
+        );
     }
 }
