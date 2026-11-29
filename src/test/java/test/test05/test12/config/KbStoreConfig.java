@@ -8,6 +8,7 @@ import org.springframework.ai.vectorstore.SimpleVectorStore;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,10 +20,18 @@ import java.util.stream.Stream;
 @Configuration
 @Slf4j
 public class KbStoreConfig {
+    private final File snapshot = new File("学习文档/rag-test-12/snapshot-test-12.json");
+
     @Bean
     public SimpleVectorStore vectorStore(EmbeddingModel embeddingModel) throws IOException {
         SimpleVectorStore store = SimpleVectorStore.builder(embeddingModel)
                 .build();
+
+        if (snapshot.exists()) {
+            store.load(snapshot);
+            System.out.println("已经有了，取消初始化！");
+            return store;
+        }
 
         TokenTextSplitter splitter = splitter();
         List<Document> all = new ArrayList<>();
@@ -36,6 +45,7 @@ public class KbStoreConfig {
         }
         // add 的契约：内部完成批量嵌入 + 存储：不要自己先 embed 再 add，否则双重嵌入成本翻倍
         store.add(all);
+        store.save(snapshot); // 首次导入之后保存固化快照
         log.info("【KbStore】启动导入 {} 个语料文件", all.size());
         return store;
     }
