@@ -1,14 +1,19 @@
 package test.test05.test12.config;
 
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
 import org.springframework.ai.rag.generation.augmentation.ContextualQueryAugmenter;
 import org.springframework.ai.rag.generation.augmentation.QueryAugmenter;
+import org.springframework.ai.rag.preretrieval.query.expansion.MultiQueryExpander;
+import org.springframework.ai.rag.preretrieval.query.transformation.CompressionQueryTransformer;
+import org.springframework.ai.rag.preretrieval.query.transformation.RewriteQueryTransformer;
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
 import org.springframework.ai.vectorstore.SimpleVectorStore;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.List;
 import java.util.stream.Collectors;
 
 @Configuration
@@ -42,15 +47,29 @@ public class RagConfig {
     }
 
     @Bean
-    public RetrievalAugmentationAdvisor ragAdvisor(SimpleVectorStore store) {
+    public RetrievalAugmentationAdvisor ragAdvisor(ChatClient.Builder builder, SimpleVectorStore store) {
         return RetrievalAugmentationAdvisor.builder()
+                // 变换链 -- 压缩在前，改写在最后
+                .queryTransformers(List.of(
+                        CompressionQueryTransformer.builder().chatClientBuilder(builder).build(),
+                        RewriteQueryTransformer.builder().chatClientBuilder(builder)
+                                .targetSearchSystem("vector store").build()
+                ))
+                // 改写后查询 + 3 个视角辩题并行检索，扩大召回面
+                .queryExpander(MultiQueryExpander.builder()
+                        .chatClientBuilder(builder)
+                        .numberOfQueries(3)
+                        .includeOriginal(true)
+                        .build())
                 .documentRetriever(VectorStoreDocumentRetriever.builder()
                         .vectorStore(store)
                         // 经验档：宽松，同时让不相关查询落空触发空上下文
                         .similarityThreshold(0.45)
                         .topK(4)
                         .build())
+                .documentPostProcessors(new TopNDocumentPostProcessor(6)) // 查询 x topK 4 最多 16 篇，截到 6 篇再拼接
                 .queryAugmenter(createQueryAugmenter())
+                .order(100)
                 .build();
     }
 
