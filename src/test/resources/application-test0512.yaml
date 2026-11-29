@@ -1,0 +1,42 @@
+server:
+  port: 8082                                    # 单机同时只跑一个 demo 工程
+spring:
+  ai:
+    openai:
+      base-url: https://api.deepseek.com        # DeepSeek 兼容 OpenAI 协议端点（base-url 决定前缀，chat 路径由 SDK 承载）
+      api-key: ${MODEL_API_KEY}              # 密钥走环境变量，不落明文
+      chat:
+        model: deepseek-flash                   # 基线模型：场景一租户派生会按档位覆盖，场景二/三直接用它
+      embedding:
+        api-key: ""
+        model: text-embedding-bge-large-zh-v1.5
+        base-url: http://127.0.0.1:1234/v1
+        timeout: 60s
+        dimensions: 1024
+    chat:
+      observations:
+        log-prompt: true
+        log-completion: true
+  autoconfigure:
+    exclude:
+      # —— 数据访问族：demo 不落库，关掉后上下文不因缺数据源配置而启动失败 ——
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      # —— 安全族：不排除则所有 /test40/** 端点被 401 拦截，curl 全部打不进来 ——
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      # —— OpenAI 模块族：只保留 Chat 自动配置（demo 要调 DeepSeek），其余媒体能力全部关闭 ——
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # —— MCP 族：本 demo 不接 MCP，客户端与服务端自动配置一并关闭 ——
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpToolCallbackAutoConfiguration
+      - org.springframework.ai.mcp.server.common.autoconfigure.McpServerAutoConfiguration
