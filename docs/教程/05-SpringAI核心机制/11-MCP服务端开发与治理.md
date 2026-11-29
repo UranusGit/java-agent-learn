@@ -239,14 +239,14 @@ spring:
         type: ASYNC                     # WebFlux 栈必须 ASYNC——SYNC 的阻塞实现会卡死 EventLoop（§3.2 排雷 1）
         protocol: streamable            # Streamable HTTP 单端点 /mcp（默认值即是，写出明示）
 server:
-  port: 8081                            # 与 §3.4 验证命令的端口保持一致
+  port: 8084                            # 与 §3.4 验证命令的端口保持一致
 ```
 
 到这里工程已经能启动。把它跑起来（`mvn spring-boot:run`），拿 curl 打一次握手——完整三连见 §3.4 招二，这里先验第 1 连（实测命令原文）：
 
 ```bash
 # 第 1 连：initialize 握手——-D - 把响应头打到 stdout，抓 Mcp-Session-Id
-curl -s -D - -o /dev/null -X POST http://localhost:8081/mcp \
+curl -s -D - -o /dev/null -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl-probe","version":"0.1"}}}'
@@ -955,20 +955,20 @@ logging:
 
 ```bash
 # 第 1 连：initialize 握手——-D - 把响应头打到 stdout，抓 Mcp-Session-Id
-curl -s -D - -o /dev/null -X POST http://localhost:8081/mcp \
+curl -s -D - -o /dev/null -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl-probe","version":"0.1"}}}'
 
 # 第 2 连：tools/list（带会话头）
 SID=粘贴上一步的会话ID
-curl -s -X POST http://localhost:8081/mcp \
+curl -s -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 
 # 第 3 连：tools/call 实际执行一次
-curl -s -X POST http://localhost:8081/mcp \
+curl -s -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"message":"hello-architect"}}}'
@@ -1318,7 +1318,7 @@ graph LR
 
 ## 6. 企业级应用场景
 
-> **本节做什么**：前文四个 demo 回答了"MCP Server 怎么从能跑做到企业级"（三条暴露路径 → 裸 SDK 内嵌 → 传输选型 → 治理四件套 → 网关化）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§6.1 是看图题（每个行业的现场长什么样），§6.2 是照抄题（三个重点场景共用一个自包含小工程）。MCP 服务端 demo 有一个天然优势：**协议报文完全确定**——JSON-RPC 请求写在 curl 命令里，响应由框架按规范产出，三个场景全部零模型调用、输出逐字可对照（唯一的变量是每次启动重新生成的 `Mcp-Session-Id`）。与 §7「适用场景与不适用场景」分工：那边是选型判断题，这边是行业现场题。
+> **本节做什么**：前文四个 demo 回答了"MCP Server 怎么从能跑做到企业级"（三条暴露路径 → 裸 SDK 内嵌 → 传输选型 → 治理四件套 → 网关化）；本节回答"**真实企业里谁在用它、卡在哪、靠本篇哪个技术点接住**"。§6.1 是看图题（每个行业的现场长什么样），§6.2 是照抄题（四个重点场景共用一个自包含小工程）。MCP 服务端 demo 有一个天然优势：**协议报文完全确定**——JSON-RPC 请求写在 curl 命令里，响应由框架按规范产出，四个场景全部零模型调用、输出逐字可对照（唯一的变量是每次启动重新生成的 `Mcp-Session-Id`）。与 §7「适用场景与不适用场景」分工：那边是选型判断题，这边是行业现场题。
 
 ### 6.1 场景速查总表（按行业）
 
@@ -1339,9 +1339,9 @@ graph LR
 
 ### 6.2 重点场景 × 基础 demo：照抄就能跑
 
-三个最高频的落地形态——**工具中台上线验收、命名空间与版本化、准入与错误语义**（分别是 §3.4 curl 三连、§4.1 命名规范、§4.2 准入卡口的"报文现场版"）。三个场景**共用一个自包含小工程、零模型调用**：JSON-RPC 请求写在 curl 里，响应由框架按规范产出，输出完全确定。每个 demo 都是"一个启动类 + 两三个小类 + 几条 curl"的最小实践件，自包含、照抄即可运行。
+四个最高频的落地形态——**工具中台上线验收、命名空间与版本化、准入与错误语义、三能力原语注解实践**（分别是 §3.4 curl 三连、§4.1 命名规范、§4.2 准入卡口、§2.3/§2.5 三注解属性表的"报文现场版"）。四个场景**共用一个自包含小工程、零模型调用**：JSON-RPC 请求写在 curl 里，响应由框架按规范产出，输出完全确定。每个 demo 都是"一个启动类 + 两三个小类 + 几条 curl"的最小实践件，自包含、照抄即可运行。
 
-> **demo 工程约定（四处逐字自洽）**：包根 `test.test51`、启动类 `ApplicationTest51`、profile 名与配置文件名 `application-test51.yaml` 逐字一致；工程号本身可以换（本篇 = **test51**），自洽不能破。端口固定 8081——同一台机器同时只跑一个 demo 工程。一处与教程其他篇不同：对外路由不是 `/test51/**` 前缀，而是 **MCP 协议单端点 `/mcp`**（§3.2 的 `streamable-http.mcp-endpoint`，协议端点路径优先于 demo 前缀惯例）。本篇 demo 零模型调用，OpenAI 自动配置在 yaml 全排除，不需要任何模型 key。
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test51`、启动类 `ApplicationTest51`、profile 名与配置文件名 `application-test51.yaml` 逐字一致；工程号本身可以换（本篇 = **test51**），自洽不能破。端口固定 **8084**——demo 工程约定不用 8081；10 篇场景四五的 server/client 占 8083/8082，本篇错开用 8084，四个 demo 工程可以同时在线。一处与教程其他篇不同：对外路由不是 `/test51/**` 前缀，而是 **MCP 协议单端点 `/mcp`**（§3.2 的 `streamable-http.mcp-endpoint`，协议端点路径优先于 demo 前缀惯例）。本篇 demo 零模型调用，OpenAI 自动配置在 yaml 全排除，不需要任何模型 key。
 
 demo 骨架目录树（三个场景共用这一个工程）：
 
@@ -1352,10 +1352,13 @@ src/main/java/test/test51/
 │   └── McpExposureConfig.java     # Provider Bean：@Tool 进 tools/list 的唯一门票（§2.2，下面给出全文）
 └── tools/
     ├── OrderQueryTools.java       # 场景一/三：订单域两个只读工具（域_能力_动作 命名，下面给出全文）
-    └── OrderQueryV2Tools.java     # 场景二：v2 并行暴露（工具级版本化，下面给出全文）
+    ├── OrderQueryV2Tools.java     # 场景二：v2 并行暴露（工具级版本化，下面给出全文）
+    └── ProtocolSurfaceTools.java  # 场景四：三能力原语注解各一（@McpTool/@McpPrompt/@McpResource，下面给出全文）
 src/main/resources/
 └── application-test51.yaml        # profile 配置（下面给出全文）
 ```
+
+场景四的类**不进** `McpExposureConfig` 的 Provider Bean——这正是它的演示点之一：`@McpTool` 注解走注解扫描器（§2.3 的 `McpServerAnnotationScannerAutoConfiguration`，默认开启）独立注册，与 @Tool 的 Provider 装配是两条互不相干的链路。
 
 骨架四件（先建好，三个场景共用）——启动类全文：
 
@@ -1386,7 +1389,7 @@ public class ApplicationTest51 {
 ```yaml
 # application-test51.yaml —— MCP Server 场景 demo 配置（键的完整规格见本篇 §3.2 全表）
 server:
-  port: 8081                            # 约定端口：同一台机器同时只跑一个 demo 工程
+  port: 8084                            # 约定端口：不用 8081；与 10 篇场景四五的 8082/8083 错开
 spring:
   ai:
     mcp:
@@ -1505,11 +1508,11 @@ public class OrderQueryTools {
 - **落点**：§3.4 招二的 curl 三连（initialize → tools/list → tools/call）。MCP 报文完全确定：请求是写在 curl 里的 JSON-RPC，响应由框架按规范产出——验收证据可以逐字归档。
 - **设计要点**：第 2 连盯三处——工具名（域前缀即命名空间）、`description`（模型决策调用与否的唯一依据，§4.2 Schema 质量卡口管的就是它）、`inputSchema.required`（框架从 `@ToolParam` 自动生成）；第 3 连盯 `isError:false` 与 `text`——String 返回值被 Jackson 序列化成带引号 JSON 字符串（§3.4 招二细节③的现场复现）。
 
-✅ **立即验证**：先起工程（IDE 跑 `ApplicationTest51` 的 main，或 `mvn spring-boot:run`），看到日志 `Netty started on port 8081` 再开打。第 1 连握手——`-D -` 打响应头，`grep` 留下确定性三行（`Mcp-Session-Id` 每次启动重新生成，照抄时以实际值为准）：
+✅ **立即验证**：先起工程（IDE 跑 `ApplicationTest51` 的 main，或 `mvn spring-boot:run`），看到日志 `Netty started on port 8084` 再开打。第 1 连握手——`-D -` 打响应头，`grep` 留下确定性三行（`Mcp-Session-Id` 每次启动重新生成，照抄时以实际值为准）：
 
 ```bash
 # 第 1 连：initialize 握手
-curl -s -D - -o /dev/null -X POST http://localhost:8081/mcp \
+curl -s -D - -o /dev/null -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl-probe","version":"0.1"}}}' \
@@ -1528,7 +1531,7 @@ Mcp-Session-Id: 60435b30-f548-4ac9-b0ef-21e171445a69
 
 ```bash
 SID=粘贴第 1 连的会话 ID
-curl -s -X POST http://localhost:8081/mcp \
+curl -s -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
@@ -1541,10 +1544,10 @@ event:message
 data:{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"order_query_detail","description":"根据订单号查询订单详情，返回金额、状态与物流单号（只读查询）","inputSchema":{"additionalProperties":false,"type":"object","properties":{"orderId":{"type":"string","description":"订单号，格式 ORD-数字，演示库收录 ORD-1024 与 ORD-2048"}},"required":["orderId"]}},{"name":"order_query_detail_v2","description":"v2：查订单详情，在 v1（金额/状态/物流单号）之上追加预计送达时间与物流轨迹条数（只读查询）","inputSchema":{"additionalProperties":false,"type":"object","properties":{"orderId":{"type":"string","description":"订单号，格式 ORD-数字，演示库收录 ORD-1024 与 ORD-2048"}},"required":["orderId"]}},{"name":"order_sum_recent","description":"统计某客户近 N 天的订单总金额与订单数（只读查询）","inputSchema":{"additionalProperties":false,"type":"object","properties":{"customerId":{"type":"string","description":"客户 ID，形如 C-9001"},"days":{"type":"integer","description":"统计天数，取值 1-90"}},"required":["customerId","days"]}}]}}
 ```
 
-（v2 工具来自场景二的类——骨架四件建齐后再跑，清单就是上面这样；只建场景一的 `OrderQueryTools` 时清单少 `order_query_detail_v2` 一项。）这份 `data:` 行就是"Schema 框架生成"的验收证据：`description` 原样进清单、参数类型 `string/integer` 自动推断、`required` 按 `@ToolParam` 默认必填生成、`additionalProperties:false` 兜底。第 3 连实际执行一次：
+（v2 工具来自场景二的类——骨架四件建齐后再跑，清单就是上面这样；只建场景一的 `OrderQueryTools` 时清单少 `order_query_detail_v2` 一项，骨架再含场景四的 `ProtocolSurfaceTools` 时清单多 `ops_clean_cache` 一项——见场景四第 1 验证。）这份 `data:` 行就是"Schema 框架生成"的验收证据：`description` 原样进清单、参数类型 `string/integer` 自动推断、`required` 按 `@ToolParam` 默认必填生成、`additionalProperties:false` 兜底。第 3 连实际执行一次：
 
 ```bash
-curl -s -X POST http://localhost:8081/mcp \
+curl -s -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"order_query_detail","arguments":{"orderId":"ORD-1024"}}}'
@@ -1604,14 +1607,14 @@ public class OrderQueryV2Tools {
 ✅ **立即验证**——重发 `tools/list`，只抽工具名（`grep -o` 提取全部 `"name":"..."`；`inputSchema` 里没有 name 键值对，抽出来的恰好就是工具清单）：
 
 ```bash
-curl -s -X POST http://localhost:8081/mcp \
+curl -s -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":5,"method":"tools/list"}' \
   | grep -o '"name":"[^"]*"'
 ```
 
-预期输出原文（实测）：
+预期输出原文（实测；骨架含场景四的 `ProtocolSurfaceTools` 时会多一行 `"name":"ops_clean_cache"`——四类全建时的完整清单见场景四第 1 验证）：
 
 ```text
 "name":"order_query_detail"
@@ -1622,7 +1625,7 @@ curl -s -X POST http://localhost:8081/mcp \
 v1 与 v2 出现在同一份清单里——这就是"按名迁移"的协议面形态。再对同一单号调 v2，和场景一第 3 连的 v1 报文对照：
 
 ```bash
-curl -s -X POST http://localhost:8081/mcp \
+curl -s -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"order_query_detail_v2","arguments":{"orderId":"ORD-1024"}}}'
@@ -1649,7 +1652,7 @@ data:{"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":"\"订�
 ```bash
 # 第 1 发：method 不存在 → 协议级 error。-m 5 限时：这类报文送达后 SSE 流不关，
 # curl 会挂到超时才退（退出码 28）——与 §3.4 招三对 GET /mcp 的处理同源：手测加限时，报文照读 data: 行
-curl -s -m 5 -X POST http://localhost:8081/mcp \
+curl -s -m 5 -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":9,"method":"tools/history","params":{}}'
@@ -1665,7 +1668,7 @@ data:{"jsonrpc":"2.0","id":9,"error":{"code":-32601,"message":"Method not found:
 第 2 发：调一个清单里不存在的工具名：
 
 ```bash
-curl -s -X POST http://localhost:8081/mcp \
+curl -s -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"order_delete_order","arguments":{"orderId":"ORD-1024"}}}'
@@ -1681,7 +1684,7 @@ data:{"jsonrpc":"2.0","id":10,"error":{"code":-32602,"message":"Unknown tool: in
 一个实测细节值得记住：`error.message` 里的 `invalid_tool_name` 是 SDK 消息模板的占位残留，**真正的工具名在 `data` 字段**（`Tool not found: order_delete_order`）——写客户端错误解析时按 `data` 取，别信 message。第 3 发：调真实工具但漏传必填参数 `days`：
 
 ```bash
-curl -s -X POST http://localhost:8081/mcp \
+curl -s -X POST http://localhost:8084/mcp \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"order_sum_recent","arguments":{"customerId":"C-9001"}}}'
@@ -1704,11 +1707,177 @@ data:{"jsonrpc":"2.0","id":11,"result":{"content":[{"type":"text","text":"Tool (
 
 同一套判据往上游再接一层：这三发是"调用方传错"的**运行时**形态；§4.2 的准入三卡口管的是"工具上线**前**"的形态——命名规范校验（场景二的 `order_` 前缀）、Schema 质量校验（场景一第 2 连盯的 `required`/`description`）、安全审查。上线前卡一层、运行时兜一层，工具治理才算闭环。
 
+**场景四：三能力原语注解实践——一个类把 Tools/Prompts/Resources 补齐**
+
+- **业务现场**：运维团队要把"清缓存"挂上工具中台，但**只给外部网关用**——不能让任何进程内 Agent 的工具循环看到它；售前团队要一份标准化的"订单分析"开场模板，客户宿主自己拉取；对接方要按 URI 读一份服务配置快照。
+- **痛点**：三件事是三种控制权（模型决策调 / 用户主动选 / 应用按需读），全塞进 `@Tool` 一种注解，既暴露过度（运维工具进了进程内工具池）又语义混乱（模板和资源根本不是给模型"调"的）。
+- **落点**：§2.3 的 `@McpTool`（协议面专用隔离）、§2.5 属性表的 `@McpPrompt`/`@McpArg`（模板 + 模板参数）与 `@McpResource`（URI 寻址资源）——三注解各写一个方法。验证出口从 `tools/list` 扩成五连：`prompts/list` → `prompts/get` → `resources/list` → `resources/read`，外加 `tools/list` 抽名确认 `@McpTool` 混编进同一份工具清单。
+- **设计要点**：本工程 `type: ASYNC`——注解扫描器对**阻塞返回类型的方法静默不注册**（Async 系 provider 的统一谓词 `filterNonReactiveReturnTypeMethod`，源码实证），所以三个方法全部返回 `Mono`；String 返回值的包装规则由框架代劳——Prompt 里转 `role=assistant` 的消息、Resource 里转 `text/plain` 内容（下方报文可见）。
+
+场景四的工具类全文（新文件，照抄即用；**不用**改 `McpExposureConfig`——`@McpTool` 走注解扫描器独立注册，这就是暴露面隔离的装配形态）：
+
+```java
+// test/test51/tools/ProtocolSurfaceTools.java —— 场景四工具：三能力原语注解各一（§2.3/§2.5 属性表现场版）
+package test.test51.tools;
+
+import org.springframework.ai.mcp.annotation.McpArg;
+import org.springframework.ai.mcp.annotation.McpPrompt;
+import org.springframework.ai.mcp.annotation.McpResource;
+import org.springframework.ai.mcp.annotation.McpTool;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+
+/**
+ * 三能力原语的注解形态各一：@McpTool（Tools）/ @McpPrompt（Prompts）/ @McpResource（Resources）。
+ * 本工程 type=ASYNC——注解扫描器按 filterNonReactiveReturnTypeMethod 过滤阻塞返回类型
+ * （源码实证）：三个方法必须返回 Mono，写成 String 会静默不注册（负路径见下方对照实验）。
+ */
+@Component
+public class ProtocolSurfaceTools {
+
+    // Tools 原语：模型决策调用。仅协议面——不在 MethodToolCallbackProvider 的收拢范围，进程内工具池看不到它
+    @McpTool(name = "ops_clean_cache", description = "清理服务器缓存（运维工具，仅协议面暴露）")
+    public Mono<String> cleanCache() {
+        return Mono.just("缓存已清理（演示）：命中 0 键，耗时 12ms");
+    }
+
+    // Prompts 原语：用户主动选模板（不是模型挑）——@McpArg 声明模板参数（默认可省，与工具参数默认必填相反）
+    @McpPrompt(name = "order-analysis", description = "生成订单数据分析的开场提示词模板")
+    public Mono<String> orderAnalysis(
+            @McpArg(name = "customerId", description = "客户 ID，形如 C-9001", required = true) String customerId) {
+        return Mono.just("请分析客户 " + customerId + " 近 30 天的订单数据，输出消费趋势与异常订单清单。");
+    }
+
+    // Resources 原语：应用控制读取——客户端按 URI 拉内容，模型不决策
+    @McpResource(name = "demo-config", uri = "file://configs/demo.yaml",
+            description = "演示服务的静态配置样例", mimeType = "text/plain")
+    public Mono<String> demoConfig() {
+        return Mono.just("order:\n  demo-mode: true\n  max-retry: 3");
+    }
+}
+```
+
+✅ **立即验证**：重启工程（新增类生效），沿用场景一的握手会话。第 1 验证——`tools/list` 抽名，`@McpTool` 的工具与 `@Tool` 的工具混在**同一份清单**里（协议面对消费者只有一份清单，暴露面隔离发生在"进程内工具池"那侧，不在协议面）：
+
+```bash
+curl -s -X POST http://localhost:8084/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":20,"method":"tools/list"}' \
+  | grep -o '"name":"[^"]*"'
+```
+
+预期输出原文（实测）：
+
+```text
+"name":"order_query_detail"
+"name":"order_query_detail_v2"
+"name":"order_sum_recent"
+"name":"ops_clean_cache"
+```
+
+第 2 验证——`prompts/list` 看模板清单：`@McpArg` 生成了 `arguments` 数组（`required:true` 来自注解属性，与工具参数默认必填同向——但模板参数默认值是 false，§2.5 属性表）：
+
+```bash
+curl -s -X POST http://localhost:8084/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":21,"method":"prompts/list"}'
+```
+
+预期输出原文（实测，SSE 帧全文）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":21,"result":{"prompts":[{"name":"order-analysis","title":"","description":"生成订单数据分析的开场提示词模板","arguments":[{"name":"customerId","description":"客户 ID，形如 C-9001","required":true}]}]}}
+```
+
+第 3 验证——`prompts/get` 取一次模板渲染：方法返回的 `Mono<String>` 被框架包装成 **`role:assistant`** 的消息（String 返回值默认按 assistant 角色包装，要 user 角色就返回 `PromptMessage` 自己指定）：
+
+```bash
+curl -s -X POST http://localhost:8084/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":22,"method":"prompts/get","params":{"name":"order-analysis","arguments":{"customerId":"C-9001"}}}'
+```
+
+预期输出原文（实测）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":22,"result":{"messages":[{"role":"assistant","content":{"type":"text","text":"请分析客户 C-9001 近 30 天的订单数据，输出消费趋势与异常订单清单。"}}]}}
+```
+
+第 4 验证——`resources/list` 与 `resources/read`：静态 URI 资源进清单，读取结果包装成 `TextResourceContents`（`uri`/`mimeType`/`text` 三字段，`\n` 原样转义——String 返回值按 `mimeType` 注解属性包装）：
+
+```bash
+curl -s -X POST http://localhost:8084/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":23,"method":"resources/list"}'
+```
+
+预期输出原文（实测）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":23,"result":{"resources":[{"uri":"file://configs/demo.yaml","name":"demo-config","description":"演示服务的静态配置样例","mimeType":"text/plain"}]}}
+```
+
+```bash
+curl -s -X POST http://localhost:8084/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":24,"method":"resources/read","params":{"uri":"file://configs/demo.yaml"}}'
+```
+
+预期输出原文（实测）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":24,"result":{"contents":[{"uri":"file://configs/demo.yaml","mimeType":"text/plain","text":"order:\n  demo-mode: true\n  max-retry: 3"}]}}
+```
+
+第 5 验证——`tools/call` 实际执行一次 `@McpTool` 工具，报文形态与 `@Tool` 工具完全一致（协议面无差别）：
+
+```bash
+curl -s -X POST http://localhost:8084/mcp \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"ops_clean_cache","arguments":{}}}'
+```
+
+预期输出原文（实测）：
+
+```text
+event:message
+data:{"jsonrpc":"2.0","id":25,"result":{"content":[{"type":"text","text":"缓存已清理（演示）：命中 0 键，耗时 12ms"}],"isError":false}}
+```
+
+**对照实验：把 `cleanCache` 的返回类型改回 `String`，重启**——工具**静默消失**，`tools/list` 少 `ops_clean_cache` 一项，唯一线索是启动日志一行 WARN（bean 哈希每次启动不同，以实际为准）：
+
+```text
+WARN ... o.s.a.m.a.p.tool.AsyncMcpToolProvider   : No tool methods found in the provided tool objects: [test.test51.tools.ProtocolSurfaceTools@60c98f25]
+```
+
+`@McpPrompt`/`@McpResource` 同理（Async 系 provider 共用同一个过滤谓词）——这就是 §2.3 过滤矩阵"**只记一行 warning、静默不注册**"的现场版。SYNC/ASYNC 的返回类型要求汇总（三个 provider 源码同构）：
+
+| 服务端 type | 注解方法必须返回 | 阻塞返回的下场 |
+|---|---|---|
+| `SYNC` | 阻塞类型（`String`/record/`PromptMessage`…） | `Mono/Flux` 返回被过滤，静默不注册 |
+| `ASYNC` | `Mono<...>` / `Flux<...>` | 阻塞返回被过滤，静默不注册（本场景实测） |
+
+另有一个无害的 WARN 别慌：`AsyncMcpResourceProvider : No resource methods found ...`——资源收集分**静态 URI**与 **URI 模板**（`file://configs/{id}` 式）两个分支，本工程只写了静态资源，模板分支为空就打这行提示；要用模板资源时再补（§2.3 属性表的 `uri()` 支持模板形态）。
+
+五连全绿 = 三原语的注解形态、控制权分工（模型调/用户选/应用读）、ASYNC 返回类型纪律全部实证通过。
+
 ❓ **一问自查**：
 
 1. 场景一第 2 连清单里的 `inputSchema.required` 是谁生成的？（框架——`@ToolParam` 的描述进 `properties`、必填性进 `required`，你写工具时没写一行 Schema 代码；§3.4 招二第 2 连验证的就是这条生成链。）
 2. 场景三第 2 发的报文里，工具名应该从哪个字段取？（`data` 字段——`error.message` 里的 `invalid_tool_name` 是 SDK 消息模板的占位残留，实测原文见上文。）
 3. 第 3 发的响应为什么是 `result` 开头而不是 `error`？（schema 校验失败走工具级错误 `isError:true`——协议级 error 只归 method/tool 不存在；客户端按"修参数重试"处理，而不是"查协议"。）
+4. 场景四的三个注解方法为什么都返回 `Mono`？（本工程 `type: ASYNC`——Async 系注解 provider 统一过滤阻塞返回类型，写成 `String` 静默不注册，只剩一行 WARN（对照实验实测）；`type: SYNC` 的工程则反过来必须阻塞返回。）
+5. `@McpTool` 工具与 `@Tool` 工具在协议面有区别吗？（`tools/list`/`tools/call` 报文完全一致——隔离发生在**进程内工具池**那侧：`@McpTool` 不进 `MethodToolCallbackProvider` 的收拢范围，进程内 Agent 的工具循环看不到它；这正是"运维工具只给网关用"的装配形态。）
 
 ## 7. 适用场景与不适用场景
 
