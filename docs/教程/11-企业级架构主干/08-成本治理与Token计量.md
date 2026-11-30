@@ -1967,6 +1967,592 @@ mvn compile exec:java -Dexec.mainClass=test.test117.S6SavingsMain
 ❓ **一问自查**：场景三的硬闸为什么必须先预占再调用、而且预占要按"输入估算 + 输出上限"算最坏情况？如果先调用后扣费，并发下会发生什么？fail-open 与 fail-closed 在这里为什么不能选前者？
 
 
+> **融合子节读法**：下面三个子节把 06 夹（RedisReactive 技术）03 篇的知识按本篇的成本治理视角融进来——一个「Redis 融合底座」是教学深度知识块（是什么/机制与 API 规格/坑与边界，规格全部照 06 夹 spring-data-redis 4.1.0 javap 实证基线转写），两个「融合重点场景」是行业现场 + 可照抄的自包含 demo（test200 / test201）。06 夹不再单独学：这里的覆盖口径是知识点一个不少；要追原始展开（更多场景、更多结构）按各处深读锚点进 06 夹对应篇。
+
+### Redis 融合底座（源：教程 06 夹 03-Bitmap与HyperLogLog与GEO）：成本账本的省内存结构——打点、独立用户、边界
+
+**是什么、解决什么**：成本治理的一切报表（§3 归因台账聚合出账单、§7 成本仪表盘的卡片）落到底层存储都要回答三个计数问题——**谁今天调用过**（逐人布尔）、**多少独立付费用户**（只要量级）、**这些数字占多少内存**（账本自身的成本）。06 夹 03 篇给的三种"省内存的极端选择"正好各接一岗：**调用打点 → Bitmap（省到 bit）、独立用户 → HyperLogLog（恒定内存换误差）、位置检索 → GEO（本篇把它当"什么时候不用"的边界教材）**。系统学全三种 → [教程 06-RedisReactive技术/03-Bitmap与HyperLogLog与GEO]。
+
+**三种省内存的极端选择**（照 06 夹 §1 转写）——三个常见需求，第一个直觉方案都不约而同地错：
+
+| 需求 | 直觉方案 | 为什么错 |
+|------|---------|---------|
+| "记录每个用户今天有没有调用过" | Set 存用户 ID 集合 | 1 亿用户 × 平均 20 字节 ID ≈ 数 GB；布尔信息 1 bit 就够——Set 用百倍内存存了冗余 |
+| "统计今天有多少独立付费用户" | Set 收集全部再 SCARD | 只要**数量**不要名单——全量收集就是浪费 |
+| "找到离用户最近的边缘节点" | 自己算经纬度距离 | 半径检索/距离排序让 Redis 用 geohash 做，自己算每次都是 O(N) 全扫 |
+
+三者分别对应 **Bitmap（省到 bit）、HyperLogLog（恒定内存换误差）、GEO（位置编码进有序集合）**。共同特点：**用精度或灵活性换内存/速度**——选它们之前先问：我到底需要多准？
+
+**Bitmap：调用打点账（bit 级的布尔阵列）**。一个 key 之下是**可按偏移量寻址的 bit 阵列**：key = 维度（某一天），offset = 对象编号（用户 ID），值 0/1——1 亿用户的一天 ≈ 12MB。**offset 必须是紧凑数字 ID**：拿 UUID 当 offset 是本结构最常见的误用（内存与最大 offset 成正比，坑②见下）；反过来"某人累计签到了多少天"就把方向反过来（key = 用户、offset = 天数），3650 天也才 456 字节/用户——选方向看问题的主语是"某天谁"还是"某人累计"。[教程 06-RedisReactive技术/03-Bitmap与HyperLogLog与GEO §2]
+
+| 方法（`ReactiveValueOperations`） | 返回类型 | 语义与边界 |
+|---|---|---|
+| `setBit(K, long offset, boolean)` | `Mono<Boolean>` | **返回"旧值"**——业务语义直接写在返回值里：旧值 false = 这个位原来是 0 = **本次是首次**（判首次要取反！）；旧值 true = 今天已打过。一次调用同时完成"写入"与"是否首次"，没有"先 get 再 set"的并发竞态 |
+| `getBit(K, long offset)` | `Mono<Boolean>` | 读指定位（逐人判定） |
+| `bitField(K, BitFieldSubCommands)` | `Mono<List<Long>>` | **例外**：BITFIELD 在模板层直用、无需逃生口（bitCount / bitPos 才不在模板层） |
+
+**bitCount 与逃生口：响应式覆盖不全时的标准姿势**。统计"今天多少人调用过"需要 `BITCOUNT`，但 javap 实证**模板层没有它**——命令在底座 `ReactiveStringCommands` 上（`bitCount(ByteBuffer)` 全键计数 / `bitCount(ByteBuffer, long, long)` 字节区间计数；`bitPos(ByteBuffer, boolean, Range<Long>)` 同在底座）。从模板到底座的桥是逃生口（javap 实证）：`execute(ReactiveRedisCallback)` → 回调接口 `doInRedis(ReactiveRedisConnection)` 拿到底座连接直编响应式链；execute 返回 `Flux<T>`，单值命令取 `.next()` 即结果。判断顺序：**先查模板 → 没有 → 查底座 commands 接口 → execute 包起来**——底座同样返回 Mono/Flux，响应式纪律一条不破。key 序列化走模板自己的口径：`redis.getSerializationContext().getKeySerializationPair().write(key)`——网上常见写法 `getStringSerializer().serialize(key)` **在响应式模板上编译不过**（那是同步版 `RedisTemplate` 的方法，响应式模板上没有）。[教程 06-RedisReactive技术/03-Bitmap与HyperLogLog与GEO §2.2]
+
+**HyperLogLog：独立付费用户账（恒定内存换一个带误差的计数）**。HLL 回答"**来过多少个不同的东西**"——只要数量，不要名单：不管 add 一万还是一亿个元素，单个 key 恒定约 12KB（官方口径的密集编码档；本仓 Redis 8.8 实测：3 人时 112 字节〔稀疏编码，小基数更省〕、2000 人起进入 14376 字节的恒定档、2 万人仍不变——"恒定"的精确含义是**进入密集编码后不再随基数增长**）；代价是结果为**估算值**（官方口径标准误差约 0.81%）且**永远取不回成员**。[教程 06-RedisReactive技术/03-Bitmap与HyperLogLog与GEO §3]
+
+| 方法（`ReactiveHyperLogLogOperations`） | 返回类型 | 语义与边界 |
+|---|---|---|
+| `add(K, V...)` | `Mono<Long>` | PFADD；可变参一次登记一批。**返回 0/1 = "本次是否改动了内部寄存器"**（协议语义），不是新增个数——新元素撞进已占寄存器时也返回 0，**不能当"是否首次"的精确判据**（那是 Bitmap/Set 的岗位） |
+| `size(K...)` | `Mono<Long>` | PFCOUNT 估算基数；**多 key = 现场合并**（on-the-fly：当场把多把 HLL 合成临时的再数，结果不落盘不缓存，官方明说别滥用——高峰期别每请求都跨大量 key 合并） |
+| `union(K destKey, K... src)` | `Mono<Boolean>` | PFMERGE 落盘：合并结果写进 destKey，**之后复读不再付合并成本**；会覆盖 destKey 旧值（同一周报 key 反复 union 只留最后一次）；值拷贝非引用（删源日 key 不影响落盘 key） |
+
+**选型分叉：HLL 还是 Set？**（照 06 夹 §3.2）——Set 拿**精确基数 + 完整名单**（SISMEMBER 精确判定），内存与成员数成正比；HLL 拿**估算基数（±0.81%）**，恒定内存，拿不到成员、判不了"某人来过吗"。一句话：**报表用 HLL，名单用 Set，防重用 Bitmap**——三种"去重"各有岗位。
+
+**GEO：位置存取与半径检索（底层是有序集合）——本篇的边界教材**。GEO 把**经纬度编码成 52 bit 分数**塞进有序集合：member 是资源标识、score 是 geohash 位置——天然继承 ZSet 的 member 唯一（重复 add = 更新位置），并解锁按距离检索。它在本篇的岗位是"什么时候不用"的边界教材：**成本账本没有位置维度**——调用打点、独立计数、预算闸门都不是空间问题，硬往里塞 GEO 就是把位置检索当锤子敲所有钉子；GEO 真正上岗的地方是 06 夹说的**边缘推理节点就近调度**（推理请求路由到最近的 GPU 节点，把"门店"换回"节点"）。三条规格先立此存照，真要用时再深读：① `Point(经度, 纬度)`——与地理习惯（纬度,经度）相反，写反了检索结果会漂到海里；② 参考点 `GeoReference.fromCoordinate(Point)` / `fromCoordinate(lon, lat)` / `fromMember(T)`——**没有 fromPoint**（javap 实证）；③ 距离与排序**都要显式要**：`search` 不带 args 的重载不发 WITHDIST，`GeoResult.getDistance()` 恒为 0、顺序不按距离（实测复现）——就近检索的标准形态 = `GeoSearchCommandArgs.newGeoSearchArgs().includeDistance().sortAscending()`（+ `limit(n)` 在 Redis 端裁剪）；半径单位常量在**枚举 `Metrics`** 上（`Metrics.KILOMETERS`——接口 `Metric` 没有常量，写 `Metric.KILOMETERS` 编不过）。[教程 06-RedisReactive技术/03-Bitmap与HyperLogLog与GEO §4]
+
+**三种结构选型速查**（照 06 夹 §5 转写，成本语境）：
+
+| 你要回答的问题 | 结构 | 为什么不是别的 |
+|---------------|------|---------------|
+| "某用户某天**做没做**调用"（逐人判定） | Bitmap | Set 能答但内存 ×100；HLL 答不了（无成员） |
+| "今天**多少人**调用过"（精确总量） | Bitmap `bitCount`（逃生口） | Set 的 SCARD 同样对但内存贵 |
+| "大概**多少不同的付费用户**来过"（只要量级） | HyperLogLog | 恒定内存对上亿量级；Set/Bitmap 做不到恒定内存 |
+| "这些天**合起来**大概多少人" | HLL `size(多 key)` | 跨 key 并集是 HLL 招牌；Set 合并要 SUNIONSTORE 落盘大 key |
+| "找**附近的**边缘节点/网点" | GEO | 位置检索是本职；自己编码 geohash 等于重造它 |
+
+**共同的边界**：三者都是"取向极端"的结构——Bitmap 只存布尔、HLL 只有量级、GEO 只有二维位置。需求往"要名单/要精确/要多维"移半步，就回 06 夹 02 篇基础结构（本夹 07 篇融合子节有五种结构全表）。
+
+**适用与不适用**（照 06 夹 §6）：**适用**——布尔打点（签到/活跃/已读/调用打点/风控标记）、量级报表（UV/独立会话数）、位置检索（就近/半径圈选）——一切"**要内存极致**且**能接受精度取向**"的计数与检索。**不适用**——要成员名单（回 Set）、要精确报表值（回 Set）、三维以上或室内定位（GEO 只有经纬度）、按位反查成员列表（Bitmap 反查要遍历位，等价全量扫——那是 Set 的活）。**生产态提示**：日 key 补 `expire`（报表要留 90 天就配 90 天，防冷 key 堆积）；用户 ID 稀疏先做号段映射；HLL 上报表前与业务约定"估算值"口径，**计费/审计禁用**。
+
+**新手第一坑 ×3（官方命令口径逐条实证）**（照 06 夹 §10 转写；Redis 语义证据 = 官方命令文档，Java 签名证据 = 本地 spring-data-redis 4.1.0 jar javap）：
+
+- **坑① 把 HLL 的 0.81% 当"精度问题"忽略——计费/对账用它就是事故**。官方 [PFCOUNT 文档](https://redis.io/docs/latest/commands/pfcount/)原话：结果 **not exact**, approximated with a standard error of **0.81%**。量化账：日活 100 万的报表，0.81% ≈ **±8100 的波动带**——UV 看板里它是"恒定内存换来的合理代价"，**计费、配额、对账、审计里它就是 8100 笔说不清的账**。判据一句话：**这个数字错 1%，会有人来找你吗？**会——就别用 HLL（回 Set 精确数，或 Bitmap + bitCount 精确总量）。这与本篇 §4.3 硬闸"按真实用量结算"直接互锁：预占/结算口径一律精确计数，估算结构只能进看板。两条更隐蔽的官方口径顺带收进认知：**PFCOUNT 技术上是写命令**（会把上次算出的基数缓存进结构尾部 8 字节——只读副本路由、审计"谁动了数据"要心里有数）；**多 key PFCOUNT 是现场合并**（结果不缓存、官方明说 should not be abused——高频复读的周报走 `union` 落盘，别在高峰期每请求都跨三天合并）。类比：HLL 像商场门口的**人流感应器**——"今天大概进来 3.2 万人"它说得很好；但你要按人头发赠品，它既数不准也认不出人。
+- **坑② SETBIT 的 offset 是"位"不是字节——内存账差 8 倍，上限 512MB**。官方 SETBIT 文档把单位与上限一次说死：offset 上限 2^32 位（**bitmap 最大 512MB**）。内存账示范：offset 10000001 位 = ⌈10000001 ÷ 8⌉ = 1250001 字节 ≈ 1.2MB——把位当字节会算成 10MB，高估 8 倍。本仓实测给了更直观的一眼账：给一个"只服务了一个用户"的日 key 在 offset 10000001 打一个位，MEMORY USAGE 立刻从 576 字节顶到 **2621504 字节**——**内存随最大 offset 走，不随打点人数走**（大 ID 直接当 offset = 变相踩这条红线，ID 稀疏先做号段映射）。官方分配警示：对空 key 一上来 SETBIT 末位，Redis 要**一次性分配全部中间内存**，可能阻塞服务器一段时间（首次分配后同 key 不再有此开销）。单位还会**翻面**：BITCOUNT 的 `start end` 区间默认是**字节**索引（Redis 7.0 起才有 `BIT` 修饰符切到位索引）——同一族命令，SETBIT 按位、BITCOUNT 默认按字节。类比：位偏移像**酒店的床位号**——offset 是"第 N 个床位"，一个房间（字节）住 8 个床位（位）；把床位号当房间号报预算，数字直接错 8 倍。
+- **坑③ GEO 半径检索默认不排序、不带距离——"就近"要自己组合出来**。官方 GEORADIUS 文档原话：默认返回 **unsorted** items（GEOSEARCH 是它的后继命令，排序语义继承）。把默认顺序当业务语义 = 在赌实现细节，"就近"必须显式组合：
+
+| 你要的语义 | Redis 命令组合 | spring-data-redis 侧 |
+|---|---|---|
+| 附近 N 家，由近到远 | `ASC` + `COUNT n`（不加 ANY）+ `WITHDIST` | `sortAscending()` + `limit(n)` + `includeDistance()` |
+| 只要最近的 1 家 | `ASC COUNT 1` | `sortAscending().limit(1)` |
+| 矩形圈选（不排序） | `BYBOX 宽 高 单位`（轴对齐矩形，与圆形半径互斥二选一） | `search(key, ref, BoundingBox[, args])` 重载 |
+
+三个细节补齐认知：`COUNT n ANY` 快但官方明说结果可能乱序——要就近排序就别加 ANY；不带任何 `WITH*` 只回**成员名**（"getDistance() 恒 0"的命令层根源就在这）；`BYBOX` 是边与经纬线平行的矩形圈选。类比：不带 ASC 的 GEOSEARCH 像把**整本通讯录复印给你**——人都在里面，谁离你最近要自己挨个看。
+
+**一句话选型速查（含不适用列）**（照 06 夹 §11 明细表转写）——深一层的选型还要答"**什么情况下它不适用、退回哪**"：红线在选型时划掉，比上线后返工便宜：
+
+| 场景一句话 | 选 | 一句话理由 | 不适用/红线 | 退回到 |
+|---|---|---|---|---|
+| 计数去重，只要量级（UV/独立付费用户/独立会话） | HLL | 恒定内存对任意量级 | **计费/对账/审计**（±0.81%，坑①） | Set（精确+名单）/ Bitmap+bitCount（精确总量） |
+| 逐人布尔判定（调用打点/签到/已读/风控标记） | Bitmap | O(1) 位读写 + setBit 返回旧值 | ID 稀疏（内存随最大 offset 走，坑②）；要反查名单 | Set |
+| 精确当日/当月总量 | Bitmap bitCount | 内存 = maxId/8 | 区间统计按字节口径算（坑②） | Set SCARD（内存贵但对） |
+| 附近的人/门店/边缘节点 | GEO | 半径检索 + 距离排序是本职 | **跨实例分片**：底层是单 key 的 ZSet，Redis Cluster 按 key 的 hash slot 整体落在一个实例 | 按地理业务边界（城市/省份）拆多 key，检索先路由再合并，跨 key"全城就近"自己在外层算 |
+| 事件留底、断线重放、消费组确认 | 06 夹 04 篇 Stream | 会流动的事件流 | 本篇三结构都是"静态计数/位置"，装不下时间序 | — |
+
+总判据一句话：**先问要什么答案（布尔/量级/名单/位置/事件流），再问能容忍什么（误差/内存/无序）**——两个答案都落定，结构只剩一个。落到成本治理的账本设计：**打点/结算要精确 → Bitmap；看板要量级 → HLL；预算扣减要原子 → String INCR（本夹 07 篇融合子节的原子预扣三步配方）；位置调度才找 GEO**。
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    Q{"成本账本要的是什么答案？"} -->|"谁今天调用过（逐人布尔）"| B["Bitmap 打点账<br/>setBit 判首次 + bitCount 精确总量"]
+    Q -->|"多少独立用户（只要量级）"| H["HLL 独立账<br/>恒定内存估算 ±0.81%"]
+    Q -->|"要名单 / 要精确 / 计费结算"| S["结算走 Bitmap 精确数<br/>名单回 Set（坑①红线）"]
+    Q -->|"边缘节点谁最近（位置检索）"| G["GEO 就近调度<br/>半径检索 + ASC 排序"]
+    Q -->|"会流动、要重放的事件"| ST["Stream → 06 夹 04 篇"]
+```
+
+读图引导：这张选型图回答"成本账本的计数需求按什么轴分叉"——第一刀是要什么答案（布尔/量级/名单/位置/事件流），第二刀是能容忍什么（误差/内存/无序）。落到本篇：打点账与结算账都要精确所以归 Bitmap，看板账只要量级所以归 HLL，GEO 只在"就近调度"成立时才进场——成本账本本身没有它的格子。
+
+深读锚点：三种省内存的极端选择 → [教程 06-RedisReactive技术/03-Bitmap与HyperLogLog与GEO §1]；Bitmap 与逃生口 → §2；HyperLogLog 与选型分叉 → §3；GEO 与检索组合 → §4；三种结构选型速查 → §5；适用与不适用 → §6；新手第一坑 ×3 → §10；一句话选型速查（含不适用列）→ §11；行业现场（签到/UV 双口径/附近门店/周报合并）→ §12。
+
+### 融合重点场景（Redis 落地）：成本报表三本账——打点账、独立账、内存账一眼对齐（test200）
+
+- **业务现场**：Agent 平台的运营大屏挂着三张卡片：今日有多少用户调用过（活跃打点）、多少独立付费用户（UV 量级）、以及工程例会常被问的一句"这些账本 key 自己吃多少内存"。三张卡片的数据源都是 §3 归因台账之外的**轻量实时计数**——逐条扫台账太重，需要一个随调用落一笔的 Redis 面。
+- **痛点**：直觉方案全错——活跃打点用 Set 存"今天调用过的用户 ID"（布尔事实用百倍内存）；独立用户也建 Set（只要数量不要名单，全量收集纯浪费）；"内存账"靠背官方数字（1 亿用户 12MB、HLL 12KB）从没亲眼见过 key 的真实字节数，ID 稀疏的坑（大 ID 当 offset）上线半年才炸出来。
+- **落点**：融合底座三岗的现场版——打点账 = Bitmap（`setBit` 返回旧值一次完成写入与判重，`bitCount` 走逃生口出精确总量）；独立账 = HLL（`add` 登记去重、`size` 出估算）；内存账 = `MEMORY USAGE`（不在任何 operations、响应式 `ReactiveServerCommands` 也没有对应方法〔javap 实证〕——Lua 脚本一个往返取回：`RedisScript.of(String, Class)` 定型 + `execute(RedisScript<T>, List<K>, List<?>>)` → `Flux<T>` 取 `.next()`，两个签名都经本地 jar javap 实证）。
+- **设计要点**：键三段 `test200:report:{bits|paid}:<日期>`（应用域前缀分域 + 日 key 滚动）；TTL = 报表保留期 35 天（留多久补多久，日 key 刷新无害）；打点账 offset = 用户数字 ID（紧凑是前提）；`lab/sparse` 端点现场演示大 ID 当 offset 的内存爆账（坑②眼见为实）；`lab/dense` 端点一次 PFADD 两千人现场看"恒定档"与估算误差。
+
+**demo 约定**（test200 与 test201 两个 demo 同口径）：包根 `test.test200`、启动类 `ApplicationTest200`、路由前缀 `/test200/**`、profile 名与配置文件名 `application-test200.yaml` 逐字一致；端口写 `0` 随机分配，启动日志找 `Netty started on port <端口>` 后替换 curl 里的数字。**零 LLM 实跑**：三本账全在 Redis，OpenAI/MCP 族自动配置已排除，不需要任何模型密钥。**前置两件**：工程需含 `spring-boot-starter-webflux` 与 `spring-boot-starter-data-redis-reactive` 两个依赖（本仓全家桶 pom 都已带）；本地 Redis 用 06 夹 00 篇 §2.1 的容器（已在跑则跳过），验活 `docker exec redis redis-cli -a root PING`。
+
+端口样本（实测那一次是 58514，你重启后会变）：
+
+```text
+2026-11-30T21:30:37.983+08:00  INFO 96902 --- [test200] [           main] o.s.boot.reactor.netty.NettyWebServer    : Netty started on port 58514 (http)
+```
+
+目录树（demo 只有两件套 + yaml，全文全给）：
+
+```text
+src/main/java/test/test200/
+├── ApplicationTest200.java              # 启动类：挂 profile test200（本节给出全文）
+└── controller/
+    └── CostReportController.java        # 三本账出口：打点账 + 独立账 + 内存账（本节给出全文）
+src/main/resources/
+└── application-test200.yaml             # profile 配置（下面给出全文）
+```
+
+```java
+// test/test200/ApplicationTest200.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test200;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 11 夹 08 篇·Redis 融合场景 demo（test200）
+ * 场景：成本报表三本账——Bitmap 调用打点账（BITCOUNT 逃生口）+ HLL 独立付费用户账 + MEMORY USAGE 内存账
+ */
+@SpringBootApplication
+public class ApplicationTest200 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest200.class);
+        application.setAdditionalProfiles("test200");   // 挂上 application-test200.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test200.yaml`（全文照抄；exclude 清单 = 把与本 demo 无关的自动配置关掉——全家桶工程里 OpenAI 八件（含 2.1.0 的 ResponsesChat / Decision）、JDBC 三件、Security/OAuth2 八件、MCP 七件都在无关族里，类不在 classpath 时 Boot 对 exclude 静默忽略；**DataRedis 两件绝不排除**——`ReactiveStringRedisTemplate` 正是它们装配的 Bean，本 demo 的主角）：
+
+```yaml
+server:
+  # 端口写 0 = 系统随机分配：启动日志里看 Netty started on port <端口>，curl 用这个端口
+  port: 0
+spring:
+  application:
+    # 应用名出现在启动日志里，便于确认起的是哪个 demo
+    name: test200
+  ai:
+    openai:
+      # 密钥一律环境变量占位，禁止落明文；本 demo 零 LLM 实跑（OpenAI 自动配置已全部排除），此键平时不会被消费——
+      # 哪天把某个 OpenAI 自动配置从 exclude 挪回 classpath，第一件事就是给这个环境变量赋真值
+      api-key: ${MODEL_API_KEY}
+  data:
+    redis:
+      # 本 demo 的主角就是 Redis：06 夹 00 篇 §2.1 的本地容器（docker 容器名 redis，端口 6379）
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      # 对齐容器 --requirepass root；真实凭证一律走环境变量，不落明文
+      password: ${REDIS_PASSWORD:root}
+  autoconfigure:
+    # 关掉与本 demo 无关的自动配置（全家桶工程里 OpenAI/JDBC/Security/MCP 依赖都在，不排除则上下文起不来或要密钥）。
+    # 注意：DataRedis 两个自动配置绝不能出现在这份清单里——ReactiveStringRedisTemplate 正是它们装配的 Bean。
+    exclude:
+      # ---- OpenAI 全家（spring-ai 2.1.0 契合本仓 pom）：本 demo 不调 LLM，真模型自动配置必须关（不关会因缺 api-key 启动失败）----
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiResponsesChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiDecisionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      # ---- JDBC：本 demo 只连 Redis，不连关系库 ----
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      # ---- 安全：demo 端点不做鉴权（全家桶带 security starter，默认链会拦业务端点）----
+      - org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      # ---- MCP：本 demo 不接 MCP 工具 ----
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpToolCallbackAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.StdioTransportAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.annotations.McpClientAnnotationScannerAutoConfiguration
+      - org.springframework.ai.mcp.server.webflux.autoconfigure.McpServerSseWebFluxAutoConfiguration
+      - org.springframework.ai.mcp.server.webflux.autoconfigure.McpServerStreamableHttpWebFluxAutoConfiguration
+      - org.springframework.ai.mcp.server.webflux.autoconfigure.McpServerStatelessWebFluxAutoConfiguration
+```
+
+```java
+// test/test200/controller/CostReportController.java —— 成本报表三本账：打点账（Bitmap）+ 独立账（HLL）+ 内存账（MEMORY USAGE）
+package test.test200.controller;
+
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * 成本报表三本账（正文 §3 成本归因台账的 Redis 承载面）：
+ * ① 打点账 = Bitmap：谁今天调用过（逐人布尔、精确到人，setBit 返回旧值一次完成写入与判重）；
+ * ② 独立账 = HyperLogLog：多少独立付费用户（只要量级，恒定内存换 ±0.81% 估算）；
+ * ③ 内存账 = MEMORY USAGE（模板层没有这条命令，Lua 脚本一个往返取回字节数）。
+ * 全链 Mono 直返——WebFlux 铁律：EventLoop 上禁 block。
+ */
+@RestController
+@RequestMapping("/test200")
+public class CostReportController {
+
+    /** 打点账与独立账都是日 key：一天一把，日期进 key 天然滚动（月报要留多久，TTL 就配多久） */
+    private static final Duration RETENTION = Duration.ofDays(35);   // 月报保留期 35 天（06 夹 §6 生产态提示：留多久补多久）
+
+    private final ReactiveStringRedisTemplate redis;
+
+    public CostReportController(ReactiveStringRedisTemplate redis) {
+        this.redis = redis;
+    }
+
+    /**
+     * MEMORY USAGE 不在任何 operations 里——但 Redis 脚本命令能到：单 key 一个往返返回字节数。
+     * RedisScript 静态定型一次（SHA1 缓存后每次只传摘要）；脚本单值响应也回 Flux，取 .next() 即结果。
+     */
+    private static final RedisScript<Long> MEMORY_USAGE =
+            RedisScript.of("return redis.call('MEMORY', 'USAGE', KEYS[1])", Long.class);
+
+    /** 打点账 key：test200:report:bits:<日期>——应用域前缀分域 + 日 key 滚动 */
+    private String bitsKey() {
+        return "test200:report:bits:" + LocalDate.now();
+    }
+
+    /** 独立账 key：test200:report:paid:<日期> */
+    private String paidKey() {
+        return "test200:report:paid:" + LocalDate.now();
+    }
+
+    /**
+     * 账一·调用打点（Bitmap）：offset = 用户数字 ID（紧凑是前提），setBit 返回"旧值"。
+     * 判首次要取反：旧值 false = 这个位原来是 0 = 本次调用是今天第一次；旧值 true = 今天已打过。
+     * 一次调用同时完成写入与判重，没有"先 get 再 set"的并发竞态（防重复赠送、防重复计提醒都靠这一个返回值）。
+     */
+    @PostMapping("/report/track")
+    public Mono<String> track(@RequestParam long userId) {
+        return redis.opsForValue().setBit(bitsKey(), userId, true)
+                .flatMap(oldBit -> redis.expire(bitsKey(), RETENTION)   // 保留期 TTL：日 key 内容只属于今天，刷新无害
+                        .map(ok -> "用户 " + userId + " → " + (!oldBit ? "今日首次调用，已打点（旧位 0 → 1）"
+                                : "今日已打过点，重复打点被返回旧值拦下")));
+    }
+
+    /**
+     * 账二·独立付费用户（HyperLogLog）：PFADD 登记访客，HLL 内部去重，同一用户刷一百次基数不动。
+     * 注意 add 的返回 0/1 = "本次是否改动了内部寄存器"——不能当"是否首次"的精确判据（那是账一 Bitmap 的岗位）。
+     */
+    @PostMapping("/report/payvisit")
+    public Mono<String> payvisit(@RequestParam String userId) {
+        return redis.opsForHyperLogLog().add(paidKey(), userId)
+                .flatMap(delta -> redis.expire(paidKey(), RETENTION)
+                        .map(ok -> "付费用户 " + userId + " 已登记，PFADD 返回 " + delta
+                                + "（返回 0/1 = 本次是否改动了内部寄存器，不是新增个数——新元素撞进已占寄存器时也返回 0，"
+                                + "所以不能当『首次』判据，那是账一 Bitmap 的岗位）"));
+    }
+
+    /**
+     * 三本账对齐读数：① 打点账 BITCOUNT = 今日调用过的用户数（精确）——模板层没有 bitCount，
+     * 走 execute(ReactiveRedisCallback) 逃生口直连底座 stringCommands()；
+     * ② 独立账 size = 独立付费用户数（≈ 估算，小量级时与精确值一致）；
+     * ③ 内存账 MEMORY USAGE 两个 key 各取字节数——眼见内存账，不靠背数。
+     */
+    @GetMapping("/report/daily")
+    public Mono<String> daily() {
+        // 逃生口三步：execute 给底座连接 → stringCommands().bitCount → key 序列化走模板自己的口径
+        //（getSerializationContext().getKeySerializationPair().write(key)——响应式模板没有 getStringSerializer()）
+        Mono<Long> callers = redis.execute(connection ->
+                        connection.stringCommands()
+                                .bitCount(redis.getSerializationContext()
+                                        .getKeySerializationPair()
+                                        .write(bitsKey())))
+                .next()                                             // execute 返回 Flux，单值命令取第一个元素即结果
+                .defaultIfEmpty(0L);
+        Mono<Long> uv = redis.opsForHyperLogLog().size(paidKey());  // size 多 key 形态 = 跨 key 并集估算（本处单 key）
+        // MEMORY USAGE：key 不存在时脚本返回空，.next() 得空 Mono——按 0 处理（不存在就不占内存）
+        Mono<Long> bitsMem = redis.execute(MEMORY_USAGE, List.of(bitsKey()), List.of()).next().defaultIfEmpty(0L);
+        Mono<Long> paidMem = redis.execute(MEMORY_USAGE, List.of(paidKey()), List.of()).next().defaultIfEmpty(0L);
+        return Mono.zip(callers, uv, bitsMem, paidMem)
+                .map(t -> "三本账对齐——"
+                        + "① 打点账：今日调用过 " + t.getT1() + " 人（BITCOUNT 精确）；"
+                        + "② 独立账：独立付费用户 ≈ " + t.getT2() + "（HLL 估算）；"
+                        + "③ 内存账：打点账 " + t.getT3() + " 字节 / 独立账 " + t.getT4() + " 字节（MEMORY USAGE，随 Redis 版本浮动）");
+    }
+
+    /**
+     * 量级实验：一次 PFADD 登记两千个合成用户——HLL 从稀疏编码转密集编码后，
+     * MEMORY USAGE 稳定在 ~14KB 一档，再加人也不动（这就是"恒定内存换估算"的内存账）；PFCOUNT 同时给出眼见的估算误差。
+     */
+    @PostMapping("/lab/dense")
+    public Mono<String> dense() {
+        String[] ids = new String[2000];                        // add 是可变参：两千人一次网络往返登记完
+        for (int i = 1; i <= 2000; i++) {
+            ids[i - 1] = "u-" + i;
+        }
+        return redis.opsForHyperLogLog().add("test200:lab:hll:dense", ids)
+                .flatMap(delta -> redis.execute(MEMORY_USAGE, List.of("test200:lab:hll:dense"), List.of()).next()
+                        .flatMap(bytes -> redis.opsForHyperLogLog().size("test200:lab:hll:dense")
+                                .map(uv -> "两千人量级实验：登记 2000 人（PFADD 返回 " + delta + "），"
+                                        + "MEMORY USAGE = " + bytes + " 字节（密集编码恒定档），"
+                                        + "PFCOUNT ≈ " + uv + " ——真值 2000，差值就是 ±0.81% 的眼见形态")))
+                .switchIfEmpty(Mono.just("dense key 不存在（PFADD 未生效？）"));
+    }
+
+    /**
+     * 坑②现场：把大 ID 直接当 offset——内存随【最大 offset】走而不是随打点人数走：
+     * offset 10000001 一个位就把日 key 从几百字节顶到 MB 级（一次性分配中间全部内存）。
+     */
+    @PostMapping("/lab/sparse")
+    public Mono<String> sparse(@RequestParam long userId) {
+        return redis.opsForValue().setBit(bitsKey(), userId, true)
+                .flatMap(oldBit -> redis.execute(MEMORY_USAGE, List.of(bitsKey()), List.of()).next()
+                        .map(bytes -> "把 " + userId + " 直接当 offset 打点后：打点账 MEMORY USAGE = " + bytes
+                                + " 字节——内存随最大 offset 走而不是随打点人数走，一个位就把日 key 顶上 MB 级"
+                                + "（大 ID 当 offset 就是这条红线，ID 稀疏先做号段映射）"));
+    }
+
+    /** 清场：删掉本 demo 全部 key，重复演示从干净账本开始（delete 返回实际删掉的个数，不存在的 key 不计数） */
+    @PostMapping("/admin/reset")
+    public Mono<String> reset() {
+        return redis.delete(bitsKey(), paidKey(), "test200:lab:hll:dense")
+                .map(n -> "已清场（删掉 " + n + " 个 key）——重复演示从干净账本开始");
+    }
+}
+```
+
+✅ **跑一下**（先清场，再按顺序打点 → 登记 → 对齐读数 → 两个实验 → 清场）：
+
+```bash
+PORT=58514   # 换成你启动日志里的端口
+curl -s -X POST "http://localhost:$PORT/test200/admin/reset"; echo
+curl -s -X POST "http://localhost:$PORT/test200/report/track?userId=1001"; echo
+curl -s -X POST "http://localhost:$PORT/test200/report/track?userId=1002"; echo
+curl -s -X POST "http://localhost:$PORT/test200/report/track?userId=2003"; echo
+curl -s -X POST "http://localhost:$PORT/test200/report/track?userId=1001"; echo
+curl -s -X POST "http://localhost:$PORT/test200/report/payvisit?userId=u-1001"; echo
+curl -s -X POST "http://localhost:$PORT/test200/report/payvisit?userId=u-1002"; echo
+curl -s -X POST "http://localhost:$PORT/test200/report/payvisit?userId=u-1003"; echo
+curl -s -X POST "http://localhost:$PORT/test200/report/payvisit?userId=u-1001"; echo
+curl -s "http://localhost:$PORT/test200/report/daily"; echo
+curl -s -X POST "http://localhost:$PORT/test200/lab/dense"; echo
+curl -s -X POST "http://localhost:$PORT/test200/lab/sparse?userId=10000001"; echo
+curl -s -X POST "http://localhost:$PORT/test200/admin/reset"; echo
+```
+
+预期输出（计数与字节量均为实测原文；MEMORY USAGE 字节量随 Redis 版本/分配器/键名长度浮动，倍数关系是稳定的）：
+
+```text
+已清场（删掉 0 个 key）——重复演示从干净账本开始
+用户 1001 → 今日首次调用，已打点（旧位 0 → 1）
+用户 1002 → 今日首次调用，已打点（旧位 0 → 1）
+用户 2003 → 今日首次调用，已打点（旧位 0 → 1）
+用户 1001 → 今日已打过点，重复打点被返回旧值拦下
+付费用户 u-1001 已登记，PFADD 返回 1（返回 0/1 = 本次是否改动了内部寄存器，不是新增个数——新元素撞进已占寄存器时也返回 0，所以不能当『首次』判据，那是账一 Bitmap 的岗位）
+付费用户 u-1002 已登记，PFADD 返回 1（返回 0/1 = 本次是否改动了内部寄存器，不是新增个数——新元素撞进已占寄存器时也返回 0，所以不能当『首次』判据，那是账一 Bitmap 的岗位）
+付费用户 u-1003 已登记，PFADD 返回 1（返回 0/1 = 本次是否改动了内部寄存器，不是新增个数——新元素撞进已占寄存器时也返回 0，所以不能当『首次』判据，那是账一 Bitmap 的岗位）
+付费用户 u-1001 已登记，PFADD 返回 0（返回 0/1 = 本次是否改动了内部寄存器，不是新增个数——新元素撞进已占寄存器时也返回 0，所以不能当『首次』判据，那是账一 Bitmap 的岗位）
+三本账对齐——① 打点账：今日调用过 3 人（BITCOUNT 精确）；② 独立账：独立付费用户 ≈ 3（HLL 估算）；③ 内存账：打点账 576 字节 / 独立账 112 字节（MEMORY USAGE，随 Redis 版本浮动）
+两千人量级实验：登记 2000 人（PFADD 返回 1），MEMORY USAGE = 14376 字节（密集编码恒定档），PFCOUNT ≈ 2001 ——真值 2000，差值就是 ±0.81% 的眼见形态
+把 10000001 直接当 offset 打点后：打点账 MEMORY USAGE = 2621504 字节——内存随最大 offset 走而不是随打点人数走，一个位就把日 key 顶上 MB 级（大 ID 当 offset 就是这条红线，ID 稀疏先做号段映射）
+已清场（删掉 3 个 key）——重复演示从干净账本开始
+```
+
+读数四判据：① 前三次 track 都是"首次"、第四次 1001 是"已打过点"——**判首次靠的是 setBit 返回的旧值取反**（demo 第一版曾把条件写反，三次打点全部报"重复"——这个返回值语义就是最容易踩的第一个坑）；② u-1001 重复登记时 PFADD 返回 0，与三个新用户的 1 对照——**它数的是"寄存器有没有被改动"，不是新增个数**；③ dense 实验里 MEMORY USAGE 停在 14376 字节（2000 人与 2 万人同一档）而 PFCOUNT ≈ 2001——**恒定内存与 ±0.81% 误差同框眼见**；④ sparse 实验里一个位把日 key 从 576 字节顶到 2621504 字节——**内存随最大 offset 走**，坑②的"位账本"不用背数字，跑一遍就记住。
+
+**redis-cli 对照出口**（三本账写进 Redis 的真相，全部实测取证；`<今日>` 换成当天日期）：
+
+```bash
+docker exec redis redis-cli -a root BITCOUNT test200:report:bits:<今日>    # → 3（与 ① 同源同数）
+docker exec redis redis-cli -a root GETBIT test200:report:bits:<今日> 1001  # → 1（该位已置；0 = 没打过点）
+docker exec redis redis-cli -a root PFCOUNT test200:report:paid:<今日>      # → 3（与 ② 同源同数）
+docker exec redis redis-cli -a root MEMORY USAGE test200:report:bits:<今日> # → 576（打点账字节量）
+docker exec redis redis-cli -a root MEMORY USAGE test200:report:paid:<今日> # → 112（独立账字节量，小基数稀疏编码）
+```
+
+失败排查：track 的首次/重复判反了 → 忘了对返回旧值取反（旧值 false 才是"本次首次"）；bitCount 编译找不到 → 在模板层找的，它在底座 `stringCommands()`；daily 内存账是 0 → 先打点再读（key 不存在不占内存，脚本返回空按 0 兜底）；PFCOUNT 与真值差几十 → 正常（±0.81% 估算承诺内，量级小时才近似精确）。
+
+### 融合重点场景（Redis 落地）：成本月报双口径——看板走 HLL、结算走 Bitmap，周报 PFMERGE 落盘（test201）
+
+- **业务现场**：营销活动月报要同时给两方交数：运营看板要"活动独立参与用户"（量级、趋势，差 0.8% 没人追究）；财务结算要"参与人数"（精确到人，错一人都有人找）。同一份访问事件、两种精度承诺。
+- **痛点**：一套结构满足不了两种承诺——全用 Set 精确数，亿级曝光的内存与写入扛不住；全用 HLL 图省事，结算差 0.81% 就是事故（坑①的判据：**这个数字错 1%，会有人来找你吗？**）。月报还要跨天合并：现场合并（size 多 key）每次都付合并成本，可高频复读的周报不能每个访问者都付一次。
+- **落点**：融合底座"一句话选型速查"里"计数去重"一行的**退回列落成代码**——看板口径 HLL `add/size`（日 key 一天一把），结算口径 Bitmap `setBit` + 逃生口 bitCount（月账 offset = 数字用户 ID，同一用户刷一百次也只占 1 位，天然防重复计数）；周报合并 = `union`（PFMERGE 语义）落盘一把可复读的 key，对照 `size` 多 key 现场合并——高频复读走落盘、临时查询走现场，一对 API 各有岗位。
+- **设计要点**：双 key 双口径各记各的（`test201:ledger:hll:<日>` 看板账 / `test201:ledger:bill` 结算账）——**不是冗余，是承诺不同**；两条链在同一端点里喂同一批事件（差在承诺而不是差在数据）；demo 用 d1/d2/d3 模拟三个日 key（生产上是日期后缀）；结算账 TTL 35 天（月报保留期，留多久补多久）；union 会覆盖 destKey（同一周报 key 反复 union 只留最后一次）、落盘是值拷贝（删日 key 不影响周报 key）。
+
+目录树与跑法（test201 与 test200 同口径：包根 `test.test201` / 启动类 `ApplicationTest201` / 路由 `/test201/**` / `application-test201.yaml`；yaml 与 test200 全文一致仅 `name` 换成 test201，Redis 自动配置同样**不能排除**。端口样本 58598，以你的启动日志为准）：
+
+```text
+src/main/java/test/test201/
+├── ApplicationTest201.java              # 启动类：挂 profile test201（本节给出全文）
+└── controller/
+    └── CostLedgerController.java        # 双口径出口：看板账 + 结算账 + 周报合并（本节给出全文）
+src/main/resources/
+└── application-test201.yaml             # profile 配置（与 test200 同款，name: test201）
+```
+
+```java
+// test/test201/ApplicationTest201.java —— 启动类：profile 与配置文件名逐字自洽
+package test.test201;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 11 夹 08 篇·Redis 融合场景 demo（test201）
+ * 场景：成本月报双口径——看板走 HLL（量级 ±0.81% 可接受）、结算走 Bitmap（精确到人），周报 PFMERGE 落盘可复读
+ */
+@SpringBootApplication
+public class ApplicationTest201 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest201.class);
+        application.setAdditionalProfiles("test201");   // 挂上 application-test201.yaml
+        application.run(args);
+    }
+}
+```
+
+```java
+// test/test201/controller/CostLedgerController.java —— 成本月报双口径：看板账（HLL）+ 结算账（Bitmap）+ 周报合并（PFMERGE）
+package test.test201.controller;
+
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+
+/**
+ * 成本月报双口径（坑① 的正面落法：同一份访问事件、两种精度承诺，各记各的账）：
+ * ① 看板账 = HyperLogLog 日 key（PV 随便刷、内存恒定，UV 是 ±0.81% 估算——看板要量级与趋势，够用）；
+ * ② 结算账 = Bitmap 月账（offset = 数字用户 ID，一人一位，BITCOUNT 是精确值——财务一分钱对不上都是事故）。
+ * 周报把三个日 key 合并成一把可复读的 key：union（PFMERGE 语义）落盘 vs size 多 key 现场合并，一对 API 各有岗位。
+ * 全链 Mono 直返——WebFlux 铁律：EventLoop 上禁 block。
+ */
+@RestController
+@RequestMapping("/test201")
+public class CostLedgerController {
+
+    /** demo 用 d1/d2/d3 模拟三个日 key（生产上是日期后缀）；结算账是月账——保留期 35 天，月报要留多久 TTL 就配多久 */
+    private static final Duration RETENTION = Duration.ofDays(35);
+
+    private final ReactiveStringRedisTemplate redis;
+
+    public CostLedgerController(ReactiveStringRedisTemplate redis) {
+        this.redis = redis;
+    }
+
+    /**
+     * 一次访问事件、两个口径各记一笔——这不是冗余，是承诺不同：
+     * 看板账 PFADD（重复访问不涨基数，量级大也只占一把 key）；结算账 SETBIT（数字 ID 当 offset，同一用户刷一百次也只占 1 位）。
+     * 两条链喂同一批事件源，两本账才"差在承诺"而不是"差在数据"。
+     */
+    @PostMapping("/ledger/visit")
+    public Mono<String> visit(@RequestParam String day, @RequestParam long userId) {
+        String hllKey = "test201:ledger:hll:" + day;
+        String billKey = "test201:ledger:bill";
+        return redis.opsForHyperLogLog().add(hllKey, String.valueOf(userId))      // 看板账：PFADD
+                .then(redis.opsForValue().setBit(billKey, userId, true))          // 结算账：SETBIT（offset = 数字 ID）
+                .then(redis.expire(hllKey, RETENTION))                            // 写完补 TTL：保留期固定收尾
+                .then(redis.expire(billKey, RETENTION))
+                .map(ok -> "用户 " + userId + "（" + day + "）已双口径记账——看板账 " + hllKey
+                        + " ＋ 结算账 " + billKey + "（offset=" + userId + "，重复访问只占同一位）");
+    }
+
+    /**
+     * 双口径对照：看板口径 = size 多 key 现场合并（on-the-fly，即用即抛）；结算口径 = BITCOUNT（逃生口，精确值）。
+     * 小量级时两本账恰好相等——差别在量级上限与承诺：UV 涨到亿级，看板账仍是恒定内存的估算，结算账仍是精确值。
+     */
+    @GetMapping("/ledger/daily")
+    public Mono<String> daily() {
+        Mono<Long> board = redis.opsForHyperLogLog()
+                .size("test201:ledger:hll:d1", "test201:ledger:hll:d2", "test201:ledger:hll:d3");   // 现场合并：不落盘
+        // 结算口径走逃生口：模板层没有 bitCount——execute 给底座连接，key 序列化走模板自己的口径
+        Mono<Long> bill = redis.execute(connection ->
+                        connection.stringCommands()
+                                .bitCount(redis.getSerializationContext()
+                                        .getKeySerializationPair()
+                                        .write("test201:ledger:bill")))
+                .next()                                           // execute 返回 Flux，单值命令取第一个元素即结果
+                .defaultIfEmpty(0L);
+        return Mono.zip(board, bill)
+                .map(t -> "双口径对照——看板口径（HLL 三日现场合并）≈ " + t.getT1()
+                        + " ／ 结算口径（Bitmap BITCOUNT）= " + t.getT2()
+                        + "。小量级恰好相等；差别在承诺：看板 ±0.81% 可接受，结算差一分钱都是事故"
+                        + "（坑①判据：这个数字错 1% 会有人来找吗？会 → 结算禁用 HLL）");
+    }
+
+    /**
+     * 周报合并：union（PFMERGE 语义）把三个日 key 落盘成一把周报 key——
+     * 高频复读的报表走落盘（复读不再付合并成本），临时查询走 size 现场合并（即用即抛）。
+     * 注意 union 会覆盖 destKey 旧值：同一周报 key 反复 union 只留最后一次；落盘是值拷贝，删日 key 不影响周报 key。
+     */
+    @PostMapping("/ledger/week")
+    public Mono<String> week() {
+        return redis.opsForHyperLogLog().union("test201:ledger:hll:week",
+                        "test201:ledger:hll:d1", "test201:ledger:hll:d2", "test201:ledger:hll:d3")
+                .flatMap(ok -> redis.opsForHyperLogLog().size("test201:ledger:hll:week")
+                        .flatMap(fromDisk -> redis.opsForHyperLogLog()
+                                .size("test201:ledger:hll:d1", "test201:ledger:hll:d2", "test201:ledger:hll:d3")
+                                .map(onTheFly -> "周报合并——union 落盘 = " + ok
+                                        + "；周报 key 复读（PFMERGE 结果，可反复读）= " + fromDisk
+                                        + "；三日现场合并（on-the-fly，即用即抛）= " + onTheFly)));
+    }
+
+    /** 清场：删掉本 demo 全部 key，重复演示从干净账本开始（delete 返回实际删掉的个数，不存在的 key 不计数） */
+    @PostMapping("/admin/reset")
+    public Mono<String> reset() {
+        return redis.delete("test201:ledger:hll:d1", "test201:ledger:hll:d2", "test201:ledger:hll:d3",
+                        "test201:ledger:hll:week", "test201:ledger:bill")
+                .map(n -> "已清场（删掉 " + n + " 个 key）——重复演示从干净账本开始");
+    }
+}
+```
+
+✅ **跑一下**（七次访问喂同一批事件源 → 双口径对照 → 周报合并 → 清场）：
+
+```bash
+PORT=58598   # 换成你启动日志里的端口
+curl -s -X POST "http://localhost:$PORT/test201/admin/reset"; echo
+curl -s -X POST "http://localhost:$PORT/test201/ledger/visit?day=d1&userId=1001"; echo
+curl -s -X POST "http://localhost:$PORT/test201/ledger/visit?day=d1&userId=1002"; echo
+curl -s -X POST "http://localhost:$PORT/test201/ledger/visit?day=d2&userId=1002"; echo
+curl -s -X POST "http://localhost:$PORT/test201/ledger/visit?day=d2&userId=1003"; echo
+curl -s -X POST "http://localhost:$PORT/test201/ledger/visit?day=d3&userId=1001"; echo
+curl -s -X POST "http://localhost:$PORT/test201/ledger/visit?day=d3&userId=1003"; echo
+curl -s -X POST "http://localhost:$PORT/test201/ledger/visit?day=d3&userId=1004"; echo
+curl -s "http://localhost:$PORT/test201/ledger/daily"; echo
+curl -s -X POST "http://localhost:$PORT/test201/ledger/week"; echo
+curl -s -X POST "http://localhost:$PORT/test201/admin/reset"; echo
+```
+
+预期输出（判定全为协议级确定，实测原文；重复运行时首个 reset 那行删掉的个数会变成 5）：
+
+```text
+已清场（删掉 0 个 key）——重复演示从干净账本开始
+用户 1001（d1）已双口径记账——看板账 test201:ledger:hll:d1 ＋ 结算账 test201:ledger:bill（offset=1001，重复访问只占同一位）
+用户 1002（d1）已双口径记账——看板账 test201:ledger:hll:d1 ＋ 结算账 test201:ledger:bill（offset=1002，重复访问只占同一位）
+用户 1002（d2）已双口径记账——看板账 test201:ledger:hll:d2 ＋ 结算账 test201:ledger:bill（offset=1002，重复访问只占同一位）
+用户 1003（d2）已双口径记账——看板账 test201:ledger:hll:d2 ＋ 结算账 test201:ledger:bill（offset=1003，重复访问只占同一位）
+用户 1001（d3）已双口径记账——看板账 test201:ledger:hll:d3 ＋ 结算账 test201:ledger:bill（offset=1001，重复访问只占同一位）
+用户 1003（d3）已双口径记账——看板账 test201:ledger:hll:d3 ＋ 结算账 test201:ledger:bill（offset=1003，重复访问只占同一位）
+用户 1004（d3）已双口径记账——看板账 test201:ledger:hll:d3 ＋ 结算账 test201:ledger:bill（offset=1004，重复访问只占同一位）
+双口径对照——看板口径（HLL 三日现场合并）≈ 4 ／ 结算口径（Bitmap BITCOUNT）= 4。小量级恰好相等；差别在承诺：看板 ±0.81% 可接受，结算差一分钱都是事故（坑①判据：这个数字错 1% 会有人来找吗？会 → 结算禁用 HLL）
+周报合并——union 落盘 = true；周报 key 复读（PFMERGE 结果，可反复读）= 4；三日现场合并（on-the-fly，即用即抛）= 4
+已清场（删掉 5 个 key）——重复演示从干净账本开始
+```
+
+读数三判据：① 七次访问、四个独立用户——双口径都读出 **4**：小量级时两本账恰好相等，**差别不在今天的数字，在量级上限**（UV 涨到亿级，看板账仍是恒定内存的估算、结算账仍是精确值）；② union 落盘 = true 且周报 key 复读 = 4——**PFMERGE 的可复读形态**，之后每访问一次周报都直接读 key，不再付"跨三天现场合并"的成本；③ 末尾 reset 删掉 5 个 key = 三个日 key + 周报 key + 结算账——demo 的全部账本一清二白。**失败排查**：双口径数字长期对不上 → 两条链没喂同一批事件（漏记一个口径——差在数据不在精度，回 visit 端点对账）；周报复读是 0 → union 的 destKey 与复读 key 拼得不一致；现场合并读出 5 → 把两个 size 相加了（那是次数和不是独立数，独立数永远 ≤ 次数和）。
+
+**redis-cli 对照出口**（双口径与合并写进 Redis 的真相，全部实测取证）：
+
+```bash
+docker exec redis redis-cli -a root PFCOUNT test201:ledger:hll:week        # → 4（PFMERGE 落盘结果，与复读同源）
+docker exec redis redis-cli -a root PFCOUNT test201:ledger:hll:d1          # → 2（落盘后源日 key 仍在——值拷贝非引用）
+docker exec redis redis-cli -a root BITCOUNT test201:ledger:bill           # → 4（结算口径精确值）
+docker exec redis redis-cli -a root MEMORY USAGE test201:ledger:hll:week   # → 96（小基数稀疏编码；涨到两千人级进 14376 恒定档）
+```
+
+❓ **融合子节一问自查**：三问一起答——① test201 的看板账与结算账为什么"小量级时数字恰好相等"还要各记一本？（差别在承诺不在今天的数字：看板 ±0.81% 可接受、结算必须精确到人——坑①判据）② test200 的 track 端点判"首次"为什么要对 setBit 的返回值**取反**？（它返回的是旧值：旧位 0 = 本次是首次）③ dense 实验里 2000 人与 2 万人的 MEMORY USAGE 为什么停在同一个 14376 字节？（"恒定"的精确含义 = 进入密集编码后不再随基数增长——小基数时是更省的稀疏编码）。三问都答得出，这一节才算合上。
+
+
 ## 9. 适用场景
 
 ### 适用场景
@@ -2023,3 +2609,5 @@ mvn compile exec:java -Dexec.mainClass=test.test117.S6SavingsMain
 ## 变更史
 
 - **2026-11-14 企业级应用场景补充**：新增 §8 企业级应用场景（15 行行业速查总表 + 6 个重点场景 test117 纯 Java demo 工程〔六个自包含 main 类，`mvn compile exec:java` 直跑，六场景全部确定性 /tmp 实跑原文取证、零 LLM 实跑：四维归因台账与月度账单〔ChatClient + 计量 Advisor + 桩模型，221 行〕/ 流式用量聚合与 SimpleMeterRegistry 指标出口〔119 行〕/ 并发预占式硬闸 20 请求仅放行 6〔162 行〕/ 软闸三档与降级输出收紧〔79 行〕/ EWMA 基线偏离检测〔97 行〕/ 路由与 Prompt 缓存降本核算〔120 行〕，文档 7 个代码块与 /tmp 盘上文件逐字节 diff 7/7 MATCH〕；原 §8/§9/§10 顺移为 §9/§10/§11）；**顺带铁律 0 修正两处**——§3.2 `TokenMeteringAdvisor.getOrder()` 原返回 `Ordered.LOWEST_PRECEDENCE`，与终端 `ChatModelCallAdvisor` 同序、稳定排序下排在终端之后，**永远不被执行且不报错**（demo 第一版台账为空的实跑取证），改 `LOWEST_PRECEDENCE - 1000`；§4.4 `CostAnomalyDetector.observe` 原「先更新基线再算 z」会让异常样本稀释自己的 z 值（5 倍突刺只算出 2σ、被放过），改为先用旧基线打分再更新（/tmp 实跑对照取证）；全库外部引用均为篇级或落在 §6.2 及以前（§指标体系 / §Token 计量 / §计量归因），零改挂。
+
+- **2026-11-30 Redis 知识融合（06 夹 03 篇 → 本篇）**：§8 末尾追加三个融合子节（既有内容零改动零重编号）——「Redis 融合底座（源：教程 06 夹 03-Bitmap与HyperLogLog与GEO）：成本账本的省内存结构——打点、独立用户、边界」（三种省内存的极端选择表 / Bitmap 打点账：setBit 返回旧值取反判首次 + bitField 模板层例外 + bitCount 逃生口 execute→stringCommands 与序列化上下文三步〔getStringSerializer 响应式编译不过〕/ HLL 独立账：add 返回 0/1 寄存器语义 + size 多 key 现场合并别滥用 + union PFMERGE 落盘可复读 + 报表/名单/防重三岗位 / GEO 边界教材：底层 ZSet·Point 经度在前·fromCoordinate/fromMember 无 fromPoint·includeDistance/sortAscending 显式要·Metrics 枚举 + 选型速查表 + 适用与不适用 + 新手第一坑 ×3〔HLL ±0.81% 计费事故·PFCOUNT 写命令·位/字节 ÷8·512MB 上限·GEO 默认乱序〕+ 一句话选型速查含不适用列与退回列 + 选型决策图）+ 两个融合重点场景 demo（test200 成本报表三本账：Bitmap 打点 + BITCOUNT 逃生口 + HLL UV + MEMORY USAGE Lua 眼见内存账 + 两千人恒定档实验 + 大 offset 2621504 字节红线实验；test201 成本月报双口径：看板 HLL vs 结算 Bitmap + union PFMERGE 周报落盘 vs size 现场合并）——两工程 /tmp 全家桶 pom 真机实跑取证（port 0、Redis 自动配置不排除、零 LLM、redis-cli 对照出口、demo 键跑后清理）。实证新沉淀：**MEMORY USAGE 无响应式 API**（ReactiveServerCommands javap 无 memoryUsage——Lua `RedisScript.of + execute(script, keys, args)` 一个往返取回）；**setBit 返回旧值判首次必须取反**（本 demo 第一版条件写反、三次打点全报"重复"的实跑对照）；**PFADD 返回 0/1 = 寄存器是否被改动**（非新增个数——新元素撞已占寄存器也返 0，u-1001 重复登记返 0 实测）；**HLL 稀疏/密集编码两档实测**（3 人 112 字节稀疏 → 2000 人起 14376 字节密集恒定档、2 万不变；PFCOUNT 2000 真值 ≈ 2001 眼见 ±0.81%）；大 ID 当 offset 一个位把 576 字节日 key 顶到 2621504 字节（坑②眼见账）。四个 java 块与 /tmp 盘上文件逐字节一致，全 classpath 整体 javac 0 错误。

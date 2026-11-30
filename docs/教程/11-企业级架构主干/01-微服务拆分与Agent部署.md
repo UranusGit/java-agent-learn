@@ -2023,6 +2023,765 @@ curl -s -H "X-User-Id: u1" "http://localhost:<端口>/test110/limited/echo?msg=h
 
 ❓ **一问自查**：六个场景在单体小项目里也跑得起来，那它们和微服务拆分到底是什么关系？（demo 只是**形态的最小件**，真正的判断在 §8.1 决策树——变更频率/资源需求/安全边界/团队归属有一条不同才值得拆。比如场景一的工具服务，价值不在"能拆"，而在"权限与审计有了独立 Owner、改工具不再连坐重发 Agent 服务"；MVP 阶段单体内同样用这些形态，§10 的不适用清单先看一眼再动手。）
 
+### Redis 融合底座（源：教程 06 夹 01-SpringBoot整合底座）：Agent 微服务拆分后，Redis 底座怎么随服务走
+
+正文把 Agent 系统拆成六个服务（§2.1），其中"会话缓存（Agent Service）""限流计数（AI API Gateway，§5.2）""审计留底（Tool Service，§3.2）"这类状态几乎都压在 Redis 上。拆分落地时第一件要回答的不是 Redis 的 API 怎么用，而是**整合层**的问题：每个拆出去的服务各自带一份 Redis 底座——starter 进来、模板注入、yaml 指向、health 兜底；部署形态从单机换哨兵/集群时，这层底座零代码改动。本块把 [教程 06-RedisReactive技术/01-SpringBoot整合底座] 的整合层知识按"随服务走"的视角转写，七个知识点全部本地 jar 实证（spring-boot-data-redis 4.1.0，javap / sources 逐条标注）；§9.2 的 test110 跑的是拆分形态本身，本块结尾用 test186 / test187 两个工程把 Redis 侧的落点跑出真实输出。
+
+#### 1. starter 背后的三层接力：每个拆出的服务各背一份
+
+往任何一个服务的 pom 加一行 `spring-boot-starter-data-redis-reactive`，应用里就能注入响应式模板——这背后是三层接力：
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    S["starter 一行依赖<br/>spring-boot-starter-data-redis-reactive<br/>拆出的每个服务 pom 各带一行"] --> M["① 模块层：spring-boot-data-redis<br/>Boot 4.x 独立模块（自动配置全在这）"]
+    M --> A["② 自动配置：DataRedisReactiveAutoConfiguration<br/>条件化装配 → 产出四个模板 Bean"]
+    M --> P["③ 属性绑定：DataRedisProperties<br/>前缀 spring.data.redis.* 全部配置项"]
+    P --> A
+    A --> APP["你的服务：构造器注入即用<br/>yaml 指向哪个 Redis，模板就连哪"]
+```
+
+这张图讲的就是"底座怎么随服务走"：拆出的六个服务，pom 里是同一行 starter，每个进程里跑的是同一套接力——装配在每个服务里**独立发生**，yaml 各自指向各自的 Redis，这就是"拆分后 Redis 不需要中心化接入"的机制原因。
+
+Boot 4.x 有一次会影响所有旧教程的模块重构（jar tf 逐个确认，写代码/查旧教程前先对照）：
+
+| | Boot 3.x（旧教程写的） | Boot 4.1（本仓实证） |
+|---|---|---|
+| 自动配置所在模块 | spring-boot-autoconfigure | **spring-boot-data-redis**（独立模块） |
+| 配置属性类 | `RedisProperties` | **`DataRedisProperties`**（包 `org.springframework.boot.data.redis.autoconfigure`） |
+| 自动配置类 | `RedisAutoConfiguration` / `RedisReactiveAutoConfiguration` | **`DataRedisAutoConfiguration` / `DataRedisReactiveAutoConfiguration`** |
+| 连接工厂配置 | `LettuceConnectionConfiguration` | 同名保留（独立模块之下） |
+
+旧教程里 `RedisProperties` 的引用在 4.1.0 的 jar 里找不到类——定位思路永远是**先 jar tf 本地仓库，再信文档**。[教程 06-RedisReactive技术/01-SpringBoot整合底座 §1]
+
+#### 2. 自动装配产出的四个 Bean：让位契约是"名字"，不是类型
+
+两个自动配置类的四个 @Bean 方法，就是 Boot 给你的全部"现成 Bean"（签名 javap 实证）：
+
+| Bean | 来源自动配置 | 序列化 | 语义 |
+|------|-------------|--------|------|
+| `ReactiveRedisTemplate<Object,Object>` | DataRedisReactiveAutoConfiguration（响应式侧） | JDK（默认） | 响应式存对象 |
+| `ReactiveStringRedisTemplate` | 同上 | String | **响应式首选**——键值皆字符串、redis-cli 直读（下文两个 demo 全用它） |
+| `RedisTemplate<Object,Object>` | DataRedisAutoConfiguration（阻塞侧，与响应式并存） | JDK | 同步栈存对象 |
+| `StringRedisTemplate` | 同上 | String | 同步栈字符串 |
+
+三条契约性结论（4.1.0 sources 实证，比"四个 Bean"本身更重要）：
+
+- **模板 Bean 的让位条件按名字**：`@ConditionalOnMissingBean(name = "reactiveStringRedisTemplate")` 这类写法——你自定义一个**同类型但语义命名**的 Bean（如 test187 的 `rateLimitRedisTemplate`），默认的照常在场；占掉自动装配的名字才会让它让位。
+- **连接工厂只配一个**：classpath 有 Lettuce 时按 `DataRedisProperties` 装配出 `ReactiveRedisConnectionFactory`，四个模板 Bean 都注入它——换连接形态（哨兵/集群）只改 yaml（第 5 点）。
+- **坑与边界**：默认的 `ReactiveRedisTemplate<Object,Object>` 是 JDK 序列化——key 一旦被 JDK 序列化，redis-cli 里就是 `\xac\xed` 乱码 key；自建模板时**一把模板里 key 与 value 的序列化器必须同家族、读写两端必须同一把模板实例**（读写不对称 = "第一次写入成功、第二次读回才炸"，因为写永远成功——翻译官只管把字节发出去，炸在读按另一边的字典往回翻）。这也是响应式栈首选 String 模板的原因之一。[教程 06-RedisReactive技术/01-SpringBoot整合底座 §2]
+
+#### 3. 底座的边界：响应式模板层没有事务——原子组合只有 Lua
+
+选型级实证（javap 逐个确认）：**响应式栈的模板层（`ReactiveRedisTemplate`）与连接底座（`ReactiveRedisConnection`）都没有 MULTI/EXEC/WATCH 的对应方法**——Redis 事务编组在响应式 API 里没有落点。需要"原子地组合多条命令"（判+写、判+删、多命令同生共死）时，唯一正路是 **Lua 脚本**——`redis.execute(RedisScript, keys, args)` 把脚本整体发到服务端单线程执行，天然原子（execute 的脚本版签名：`execute(RedisScript<T>, List<K>, List<?>)` → `Flux<T>`，4.1.0 javap 实证）。
+
+对齐正文的一个真实缺口：§5.2 的网关限流过滤器是 `increment` 再 `expire` 两步——两步之间进程挂掉，计数键就永不过期，限流窗口永不重置。下文 test187 场景把这两步换成一条 Lua 原子完成（`INCR` 与首次 `EXPIRE` 在服务端一次执行），就是这个边界知识的直接落点；06 夹后续篇的分布式锁"加锁+设过期"（[教程 06-RedisReactive技术/06-分布式锁与并发安全]）、令牌桶限流的一次扣减（[教程 06-RedisReactive技术/09-限流器三算法]），同样是 Lua。知道底座"不提供什么"和知道它"提供什么"同样重要——不会再去找不存在的 `reactiveTemplate.multi()`。[教程 06-RedisReactive技术/01-SpringBoot整合底座 §3]
+
+#### 4. 配置项常用八项：每个服务的 yaml 各带一份
+
+配置类 `DataRedisProperties`（前缀 `spring.data.redis`）的字段即配置项。拆分后每个服务的 yaml 各带一份，日常真正会动的就八项（键名与字段类型 javap + sources 实证；yaml 键名 = 字段名的中划线形式，`Duration` 型字段直接写 `2s`/`500ms` 字面量）：
+
+| 配置项（`spring.data.redis.*`） | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `host` / `port` | `String` / `int` | `localhost` / `6379` | 单机直连地址（与 `url` 二选一） |
+| `password` | `String` | — | 密码（生产走 `${ENV_VAR}` 占位符，不落明文） |
+| `database` | `int` | `0` | 逻辑库编号——**不是隔离手段**（多实例隔离见第 6 点） |
+| `timeout` | `java.time.Duration` | —（未显式配置落 Lettuce 默认 60s） | **命令超时**——韧性三件套之一，建议显式配（下文 demo yaml 写了 `2s`；一条慢命令拖死调用方 60 秒，微服务洪峰下雪崩式放大） |
+| `connect-timeout` | `java.time.Duration` | — | 建连超时 |
+| `url` | `String` | — | 一条 URL 带全连接信息（`redis://:pass@host:port/db`） |
+| `sentinel.*` / `cluster.*` | 嵌套配置类（`Sentinel` / `Cluster`） | — | 哨兵/集群拓扑（第 5 点），平时留空 |
+| `lettuce.pool.*` | `Pool` 嵌套类 | — | 连接池参数（默认**共享连接不池化**） |
+
+另有 `username` / `client-name`（均 `String`）与 `ssl.*` / `masterreplica.*` 等嵌套段，字段全集以本地实证为准：`javap -classpath spring-boot-data-redis-4.1.0.jar org.springframework.boot.data.redis.autoconfigure.DataRedisProperties`——网上教程罗列的键名，对不上的都是别的版本的东西。[教程 06-RedisReactive技术/01-SpringBoot整合底座 §4]
+
+#### 5. 连接形态：单机/哨兵/集群只改 yaml——部署形态切换零代码
+
+连接工厂按 Properties 里**哪一组字段有值**自动选形态（`DataRedisConnectionDetails` 实证含 Standalone / Sentinel / Cluster / MasterReplica 四形态）。单机就是第 4 点的 host/port；另两种形态的 yaml 差异：
+
+```yaml
+# 形态二：哨兵（高可用主从——主节点挂了自动跟随新主）
+spring:
+  data:
+    redis:
+      sentinel:
+        master: mymaster                          # 哨兵配置里的 master 名
+        nodes: sentinel-1:26379,sentinel-2:26379  # 哨兵节点列表（不是 Redis 数据节点）
+      password: ${REDIS_PASSWORD}                 # 数据节点密码
+```
+
+```yaml
+# 形态三：集群（分片——key 按 slot 分布到不同节点）
+spring:
+  data:
+    redis:
+      cluster:
+        nodes: node1:6379,node2:6379,node3:6379
+        max-redirects: 2                          # MOVED 重定向跟随上限
+```
+
+| 形态 | 触发字段（有值即生效） | 部署语义 | Java 代码动作量 |
+|------|----------------------|---------|----------------|
+| 单机 | `host` / `port` | 开发/学习环境 | 零 |
+| 哨兵 | `sentinel.master` + `sentinel.nodes` | 高可用主从，主挂自动跟随新主 | 零 |
+| 集群 | `cluster.nodes`（+ `max-redirects`） | 分片，key 按 slot 分布水平扩容 | 零 |
+
+拆分语境下这张表就是"部署形态切换预案"：会话服务开发态连单机、生产切哨兵——**同一个 jar，只换 yaml**（配置外置走 §6.2 配置中心）。对价：集群/哨兵下"多 key 命令需同槽（hash tag）"从建议变硬约束——key 设计做对了（服务名前缀分域，如 `test187:audit`），换形态就是纯配置动作。拓扑怎么选、容量怎么算 → [教程 06-RedisReactive技术/16-上生产最小集]。[教程 06-RedisReactive技术/01-SpringBoot整合底座 §5]
+
+#### 6. 一个应用接两个 Redis：手动 Bean 的标准姿势 + 让位条件实证
+
+动机：`spring.data.redis` 只有一套——**自动配置管不了第二个实例**。拆分现场的两类真实需求：缓存实例可淘汰（allkeys-lru）、台账/计数实例不可丢（noeviction；台账 = 丢了就是事故的记录类数据）——两套淘汰策略互斥，必须分实例部署；网关限流计数、工具审计链都属于后者。
+
+标准姿势：**一实例一对手动 Bean（工厂 + 模板）+ 语义名**，调用方 `@Qualifier` 指名注入；台账工厂独立 `commandTimeout` 做故障隔离（台账实例抖 2 秒，不拖垮主实例的调用方）。凭证一律 `RedisPassword.of(props.getPassword())` 从属性面取（4.1.0 **没有** `setPassword(String)` 直传重载，必须经 `RedisPassword.of` 包装），不在代码里落明文。
+
+**让位条件实证**（4.1.0 sources，这里比 06 夹原文多走一步——它决定双实例姿势的完整形态）：
+
+| 让位点 | 条件（sources 实证） | 后果 |
+|--------|---------------------|------|
+| 自动装配的两个模板 Bean | `@ConditionalOnMissingBean(name = "reactiveStringRedisTemplate")` 等，**按名字** | 语义命名的第二模板 Bean 不影响它们照常在场 |
+| 自动装配的默认连接工厂 | `@ConditionalOnMissingBean(RedisConnectionFactory.class)`，**按类型** | 手动声明任何一个工厂 Bean，默认工厂整体让位——**主工厂必须跟着显式 `@Bean` + `@Primary` 顶上** |
+| 阻塞侧两个模板 Bean | `@ConditionalOnSingleCandidate(RedisConnectionFactory.class)` | 两个工厂并存且无 @Primary 时它们也让位——@Primary 是双实例姿势的必需件，不只是习惯 |
+
+所以双实例的完整可跑形态 = **主工厂也显式 `@Bean` + `@Primary` + 第二对手动 Bean**；自动装配的两个响应式模板 Bean 仍按名字条件创建、绑 @Primary 工厂；消费端注入时同类型模板 Bean 有两个，靠 `@Qualifier` 按名字裁决——本批实跑还抓到这条契约的消费端形态：主实例模板不指名注入，启动直接失败（两个候选、无 @Primary、参数名对不上任何 Bean）。test187 场景的 `DualRedisConfig.java` 是这份姿势的完整可跑全文，全部输出实跑取证。判断口径：默认自动装配服务"主实例"；第二实例起全部走标准 Bean 定义；实例多了按分实例部署（缓存可淘汰、台账 noeviction），不要靠 database 编号硬挤一个实例——demo 用 db 0/1 只是学习态演示路由机制，生产是分实例。
+
+坑与边界：工厂是**单例长命对象**——"每请求 `new LettuceConnectionFactory`"是泄漏侧（每个工厂各持一套 client + 连接，且不走到 `destroy()` 没人回收）；全应用共享一条原生连接跑普通命令是默认且正确（Lettuce 多路复用）；订阅（Pub/Sub）必须独占专用连接，是 Lettuce 协议层的硬约束。[教程 06-RedisReactive技术/01-SpringBoot整合底座 §6]
+
+#### 7. 健康监控：health 端点里的 redis 分项——惰性建连的显式验证口
+
+`DataRedisReactiveHealthIndicator` 及其自动配置**已在 starter 内**——pom 带 actuator（全家桶已声明），health 端点自动多一个 `redis` 分项：
+
+```bash
+# 启动后第一件事（<端口> 取启动日志 Netty started on port 后的数字）
+curl -s "http://localhost:<端口>/actuator/health" | grep -o '"redis":{[^}]*}[^}]*}'
+# 预期输出（version 以你连的 Redis 为准；Redis 不可达时变 DOWN）
+# "redis":{"details":{"version":"8.8.0"},"status":"UP"}
+```
+
+它做的事是**真网络往返的探活命令**，不是读缓存的状态位（sources 实证：拿 `connectionFactory.getReactiveConnection()`、跑真命令——集群走 `clusterGetClusterInfo()`，单机走 `serverCommands().info("server")`、完事 `connection.closeLater()` 异步释放）。
+
+为什么必须有它——**Lettuce 惰性建连坑**（惰性 = 用到才做）：连接工厂在启动阶段只造零件、不拨号，真正的建连在第一条命令——`REDIS_HOST` 配错、防火墙拦了 6379，应用照常启动、日志干净，直到第一条 Redis 命令（或第一次 health 探测）才炸 `RedisConnectionFailureException`，新手能在这条报错前的"启动成功"假象里白耗半小时。所以判据一句话：**服务起后第一件事 curl /actuator/health 看 redis 分项**——它替你把"惰性"翻译成"启动即验证"；§7.1 拓扑下 k8s 的存活/就绪探针同理。**DOWN 与降级的分工**：health DOWN 是"外部探针可见的故障态"（触发告警、不接流量），降级是"故障期间的业务行为"（保可用性）——两件事别混。[教程 06-RedisReactive技术/01-SpringBoot整合底座 §7]
+
+> **节末自查**：拆出的会话服务从单机 Redis 切哨兵，要改几行 Java 代码？给台账实例自建 `rateLimitRedisTemplate` Bean 后，自动装配的 `reactiveStringRedisTemplate` 还在吗？（→ 两问判据分别是第 5 点的"只改 yaml"与第 6 点的"让位按名字"；顺带第三问：手动声明第二实例的工厂 Bean 之后，主实例的工厂怎么办——答案在"按类型让位"那一行。）
+
+### 融合重点场景（Redis 落地）：拆出的会话服务接 Redis——health 探活 + 生效形态取证（test186）
+
+- **业务现场**：Agent Service 拆出后，"每个实例无状态、会话状态存储在 Redis 中"（§3.1）——会话服务自带 Redis 底座，部署形态随环境走：开发连本地单机、生产切哨兵/集群（融合底座第 5 点，只改 yaml）；§7.1 的 k8s 拓扑下，Pod 探针要求"Redis 连不上就不接流量"。
+- **痛点**：Lettuce 惰性建连让"启动成功"≠"连得上"——第一个用户的会话写入可能就是替全服务触雷的那条命令；health 只答"活着吗"，巡检/发布单还要"当前生效的是哪个形态、连的是哪台"——yaml 写的 ≠ 运行时绑定的（占位符展开、profile 覆盖都能让"看着对"变"连错了"）。
+- **落点**：融合底座第 2 点的 `ReactiveStringRedisTemplate`（自动装配 Bean）撑会话读写 + TTL；`/actuator/health` 的 redis 分项给探针（第 7 点）；属性面（`DataRedisProperties`）+ 工厂面（`getStandaloneConfiguration()`）双口径取证当前形态——切形态前后各跑一遍，两面对得上才算"真的换了"。
+- **设计要点**：会话键带服务前缀（`test186:session:*`，服务名分域——多服务共用 Redis 不踩键，将来切集群同槽约束也靠它）；会话 TTL 30 分钟（短命状态必须带过期，这是会话缓存与台账类数据的分界）；探活走真命令（ping/info）而非状态位；密码只核对在不在（布尔），巡检/审计日志禁止落明文。
+
+`DataRedisProperties` 与 `getStandaloneConfiguration()` 一行规格（本篇首次出现，spring-boot-data-redis / spring-data-redis 4.1.0 javap 实证）：`DataRedisProperties` 是 `spring.data.redis.*` 的绑定面（`getHost()` / `getPort()` / `getDatabase()` / `getPassword()` / `getTimeout()` 等 getter 全实证——读它 = 验证"运行时到底拿到的什么"，占位符已展开、profile 已覆盖）；`LettuceConnectionFactory.getStandaloneConfiguration()` → `RedisStandaloneConfiguration`，取工厂实际持有的单机连接定位（`getHostName()` / `getPort()` / `getDatabase()`），哨兵/集群形态换 `getSentinelConfiguration()` / `getClusterConfiguration()` 对应读回。
+
+**流程长什么样**（先看全貌再抄代码）：health 分项的探活路径——一次真网络往返，惰性建连的坑由它兜底：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant K as k8s 就绪探针（kubelet）
+    participant H as /actuator/health<br/>DataRedisReactiveHealthIndicator
+    participant F as Lettuce 连接工厂
+    participant R as Redis
+
+    K->>H: GET /actuator/health
+    Note over H,F: Lettuce 惰性建连——启动期只造零件不拨号，<br/>health 是启动后的第一记真拨号
+    H->>F: getReactiveConnection()
+    F->>R: INFO server（单机路径；集群走 clusterGetClusterInfo）
+    R-->>H: redis_version / redis_mode 等真报文
+    H->>F: closeLater()（异步释放，不等关闭完成）
+    H-->>K: UP：components.redis.status = UP
+    Note over K,R: DOWN 与降级的分工——health DOWN 是探针可见的故障态<br/>（告警/不接流量），降级是故障期间的业务行为（保可用性）
+```
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test186`、启动类 `ApplicationTest186`、路由前缀 `/test186/**`、profile 名与配置文件名 `application-test186.yaml` 逐字一致；端口写 `0` 由系统随机分配——启动日志出现 `Netty started on port <端口>` 后把 curl 里的 `<端口>` 换成这个数字（本批实跑值 57517，你的几乎必然不同；同一台机器可同时跑多个 demo 工程互不抢端口）。本 demo 需要真实 Redis：与 06 夹共用同一台学习 Redis（`localhost:6379`，口令经 `REDIS_PASSWORD` 占位符、默认值与 06 夹口径一致，换环境改占位符即可）。依赖面：`spring-boot-starter-data-redis-reactive` 与 `spring-boot-starter-actuator` 全家桶 pom 已声明，无需添加；独立工程自行补这两个 starter。
+
+骨架目录树：
+
+```text
+src/main/java/test/test186/
+├── ApplicationTest186.java                     # 启动类：挂 profile test186（下文给出全文）
+└── controller/
+    ├── SessionRedisController.java             # 会话读写端点：自动装配模板的最小落地
+    └── RedisProbeController.java               # 深探活 + 生效形态取证端点（比 UP/DOWN 深一层）
+src/main/resources/
+└── application-test186.yaml                    # profile 配置（下文给出全文；Redis 两件自动配置不排除）
+```
+
+启动类全文：
+
+```java
+// test/test186/ApplicationTest186.java —— 启动类：挂 profile test186，与 application-test186.yaml 逐字自洽
+package test.test186;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 11 夹 01 篇·Redis 融合场景 demo
+ * 场景一 拆出的会话服务接 Redis：health 探活 + 生效形态取证（test186）
+ */
+@SpringBootApplication
+public class ApplicationTest186 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest186.class);
+        application.setAdditionalProfiles("test186");   // 挂上 application-test186.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test186.yaml`（全文照抄；exclude 清单 = 把与本 demo 无关的自动配置关掉——全家桶工程里 JDBC 三件、OpenAI 八件（含 2.1.0 新增的 ResponsesChat / Decision）、Security 五件（默认链会拦业务端点）都在无关族里，类不在 classpath 时 Boot 对 exclude 静默忽略；**DataRedis 两件绝不排除**——它们就是本 demo 的主角）：
+
+```yaml
+server:
+  port: 0
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      password: ${REDIS_PASSWORD:root}
+      timeout: 2s
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiResponsesChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiDecisionAutoConfiguration
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: always
+```
+
+SessionRedisController 全文：
+
+```java
+// test/test186/controller/SessionRedisController.java —— 会话读写：自动装配的 ReactiveStringRedisTemplate 撑起拆出服务的会话状态
+package test.test186.controller;
+
+import java.time.Duration;
+
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+
+/**
+ * 会话端点——Agent Service 拆出后"每个实例无状态、会话状态存 Redis"（正文 §3.1）的最小落地。
+ * 写与读全在响应式链上（WebFlux 铁律：EventLoop 禁 block），模板来自自动装配 Bean。
+ */
+@RestController
+@RequestMapping("/test186/session")
+public class SessionRedisController {
+
+    /** TTL 30 分钟：会话是短命状态，键必须带过期——这是"会话缓存"与台账类数据的分界 */
+    private static final Duration SESSION_TTL = Duration.ofMinutes(30);
+
+    /** 键前缀分域：服务名打头（test186:session:*），多服务共用 Redis 时互不踩键 */
+    private static final String KEY_PREFIX = "test186:session:";
+
+    private final ReactiveStringRedisTemplate redis;
+
+    public SessionRedisController(ReactiveStringRedisTemplate redis) {
+        this.redis = redis;
+    }
+
+    /** 写会话：set -> expire -> getExpire 三步串在同一条响应式链上，TTL 读回作为回执 */
+    @PostMapping("/{sessionId}")
+    public Mono<SessionView> save(@PathVariable String sessionId,
+                                  @RequestBody SaveRequest request) {
+        String key = KEY_PREFIX + sessionId;
+        return redis.opsForValue().set(key, request.userId())
+                .then(redis.expire(key, SESSION_TTL))
+                .then(redis.getExpire(key))
+                .map(ttl -> new SessionView(key, request.userId(), true, ttl.toSeconds()));
+    }
+
+    /** 读会话：值 + 剩余 TTL 一起读回（巡检会话寿命就盯 ttlSeconds）；miss 转 hit=false 不抛异常 */
+    @GetMapping("/{sessionId}")
+    public Mono<SessionView> load(@PathVariable String sessionId) {
+        String key = KEY_PREFIX + sessionId;
+        return redis.opsForValue().get(key)
+                .flatMap(value -> redis.getExpire(key)
+                        .map(ttl -> new SessionView(key, value, true, ttl.toSeconds())))
+                .defaultIfEmpty(new SessionView(key, null, false, null));
+    }
+
+    /** 请求体与响应体都是 record：JSON 报文由 Boot 的 Jackson 自动序列化，代码里零手写 JSON */
+    public record SaveRequest(String userId) {}
+    public record SessionView(String key, String userId, boolean hit, Long ttlSeconds) {}
+}
+```
+
+RedisProbeController 全文：
+
+```java
+// test/test186/controller/RedisProbeController.java —— 深探活 + 生效形态取证：比 health 的 UP/DOWN 深一层的巡检出口
+package test.test186.controller;
+
+import org.springframework.boot.data.redis.autoconfigure.DataRedisProperties;
+import org.springframework.data.redis.connection.ReactiveRedisConnection;
+import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+
+/**
+ * 探活与取证端点——health 分项只答"活着吗"，巡检还要"活成什么样、连的是哪"：
+ * probe = 真命令路径（ping 验链路 + info 取版本/模式，与 health 探活同一条路）；
+ * config = 属性面（yaml 绑定结果）+ 工厂面（工厂实际拿到的连接定位）双口径对账。
+ */
+@RestController
+@RequestMapping("/test186/redis")
+public class RedisProbeController {
+
+    private final ReactiveRedisConnectionFactory factory;
+    private final DataRedisProperties props;
+
+    public RedisProbeController(ReactiveRedisConnectionFactory factory, DataRedisProperties props) {
+        this.factory = factory;
+        this.props = props;
+    }
+
+    /** 深探活：真网络往返，不是读缓存的状态位——巡检报表的版本/模式漂移就盯这两个字段 */
+    @GetMapping("/probe")
+    public Mono<ProbeView> probe() {
+        ReactiveRedisConnection conn = factory.getReactiveConnection();
+        return conn.ping()
+                .flatMap(pong -> conn.serverCommands().info("server")
+                        // info("server") 已按行解析成 Properties，键值直接取（4.1.0 实证返回 Properties）
+                        .map(info -> new ProbeView(pong,
+                                info.getProperty("redis_mode"),
+                                info.getProperty("redis_version"))))
+                // fire-and-forget 释放：不在响应线程上等关闭完成（health 源码同款）
+                .doFinally(signal -> conn.closeLater());
+    }
+
+    /** 生效形态取证：两面对得上，配置才算"真生效"——换部署形态前后各跑一遍对账 */
+    @GetMapping("/config")
+    public ConfigAuditView config() {
+        String factoryHost = null;
+        int factoryPort = -1;
+        int factoryDatabase = -1;
+        if (factory instanceof LettuceConnectionFactory lettuce) {
+            var standalone = lettuce.getStandaloneConfiguration();
+            factoryHost = standalone.getHostName();
+            factoryPort = standalone.getPort();
+            factoryDatabase = standalone.getDatabase();
+        }
+        // 密码只核对在不在（布尔），审计日志禁止落明文
+        return new ConfigAuditView(
+                props.getHost(), props.getPort(), props.getDatabase(),
+                props.getPassword() != null,
+                props.getTimeout() == null ? "未配置(落 Lettuce 默认 60s)" : props.getTimeout().toString(),
+                factoryHost, factoryPort, factoryDatabase);
+    }
+
+    public record ProbeView(String ping, String mode, String version) {}
+    public record ConfigAuditView(String host, int port, int database, boolean passwordSet,
+                                  String timeout, String factoryHost, int factoryPort,
+                                  int factoryDatabase) {}
+}
+```
+
+✅ **跑一下**：
+
+```bash
+# 1) 写会话（userId 存进 Redis，TTL 30 分钟）
+curl -s -X POST http://localhost:<端口>/test186/session/s-1001 \
+  -H "Content-Type: application/json" -d '{"userId":"u1"}'
+# 2) 读会话（值 + 剩余 TTL 一起读回）
+curl -s http://localhost:<端口>/test186/session/s-1001
+# 3) 读不存在的会话（miss 不抛异常，hit=false）
+curl -s http://localhost:<端口>/test186/session/s-404
+# 4) 深探活（真命令：ping + 版本/模式）
+curl -s http://localhost:<端口>/test186/redis/probe
+# 5) 生效形态取证（属性面 + 工厂面双口径）
+curl -s http://localhost:<端口>/test186/redis/config
+# 6) health 分项（k8s 探针看的就是它）
+curl -s http://localhost:<端口>/actuator/health | grep -o '"redis":{[^}]*}[^}]*}'
+# 7) redis-cli 对照出口（另一条独立链路，验证数据真落了库）
+redis-cli -a "$REDIS_PASSWORD" KEYS 'test186:session:*'
+redis-cli -a "$REDIS_PASSWORD" TTL test186:session:s-1001
+redis-cli -a "$REDIS_PASSWORD" GET test186:session:s-1001
+```
+
+预期输出（1-3；`ttlSeconds` 是样本值——过期秒数按毫秒余数向下取整，1799/1800 都属正常，以实测为准）：
+
+```
+{"key":"test186:session:s-1001","userId":"u1","hit":true,"ttlSeconds":1799}
+{"key":"test186:session:s-1001","userId":"u1","hit":true,"ttlSeconds":1799}
+{"key":"test186:session:s-404","userId":null,"hit":false,"ttlSeconds":null}
+```
+
+预期输出（4-6；`PONG` / `standalone` 协议级固定，`8.8.0` 是本机 Redis 服务端实测值，以你连的版本为准）：
+
+```
+{"ping":"PONG","mode":"standalone","version":"8.8.0"}
+{"host":"localhost","port":6379,"database":0,"passwordSet":true,"timeout":"PT2S","factoryHost":"localhost","factoryPort":6379,"factoryDatabase":0}
+"redis":{"details":{"version":"8.8.0"},"status":"UP"}
+```
+
+预期输出（7；redis-cli 原生形态）：
+
+```
+1) "test186:session:s-1001"
+(integer) 1800
+"u1"
+```
+
+读这七步的分工：1-3 是**业务面**（会话真存真取，TTL 会衰减）；4 是**巡检面**（比 health 深——health 管"活着吗"，probe 管"活成什么样"，版本/模式漂移进巡检报表）；5 是**发布面**（切形态前后各跑一遍，属性面与工厂面对得上才算切换成功）；6 是**探针面**（k8s 存活/就绪判据）；7 是**协议面**（绕开应用直接看 Redis，证明数据真落库——巡检/排障永远要这条独立链路）。失败排查：4/6 返回 DOWN 或连接异常 → Redis 没起或口令不对——先 `redis-cli ping` 验链路（注意惰性建连：启动成功不算数，这两个出口才是显式验证口）；5 的 `passwordSet` 为 false → yaml 的 `REDIS_PASSWORD` 占位符没展开。
+
+### 融合重点场景（Redis 落地）：网关与工具服务各接各的 Redis——双实例手动 Bean（test187）
+
+- **业务现场**：拆分后的 AI API Gateway 要把限流计数落到 Redis（§5.2），Tool Service 要把审计链落账（§3.2）——两类数据都不许丢（淘汰策略 noeviction），与会话/缓存类数据（可淘汰，allkeys-lru）互斥，**必须分实例部署**（融合底座第 6 点的动机）；真部署里两个服务各自 yaml 指向各自实例、零代码，学习态把两个角色塞进一个进程演示时，"第二个实例"就落在手动 Bean 姿势上。
+- **痛点**：`spring.data.redis` 只有一套——自动配置管不了第二个实例；路由（这次操作打到哪个 Redis）写错一条，计数/审计写进可淘汰实例就被 LRU 淘汰了，丢的是账；两实例还要故障隔离——计数实例抖动不能拖垮缓存调用方。
+- **落点**：融合底座第 6 点的完整姿势——主工厂显式 `@Bean` + `@Primary`（让位条件按类型的实证要求），第二实例一对手动 Bean + 语义名 + `@Qualifier`；限流计数用第 3 点的 Lua 把 §5.2 的 `increment` + `expire` 两步原子化；隔离证据端点给出"路由真的分开了"的机器可查凭证。
+- **设计要点**：学习态同机 db 0/1 演示路由机制（生产把台账工厂的 host 换成台账实例地址即可，代码不动——分实例不靠 database 编号）；台账工厂独立 `commandTimeout = 2s`（故障隔离）；凭证从属性面取（`RedisPassword.of(props.getPassword())`），不落明文；手工装配交给容器——`@Bean` 方法返回工厂，`afterPropertiesSet()` / `destroy()` 由容器成对调用（自己 `new` 的工厂才需要手工成对）。
+
+**路由长什么样**（先看结构再抄代码）：两条模板链各绑各的工厂，调用方按名字选链——
+
+```mermaid
+%%{init: {"flowchart": {"curve": "basis"}}}%%
+flowchart LR
+    CFG["DualRedisConfig<br/>双实例装配类"] -->|"@Bean @Primary"| PF["主实例工厂<br/>db 0（yaml 指向）"]
+    CFG -->|"@Bean"| RF["台账工厂<br/>db 1 · commandTimeout 2s"]
+    AUTO["自动装配的模板 Bean<br/>reactiveStringRedisTemplate"] -->|"绑 @Primary 工厂"| PF
+    CFG -->|"@Bean"| RT["台账模板<br/>rateLimitRedisTemplate"] --> RF
+    GW["网关限流调用方"] -->|"@Qualifier"| RT
+    TS["工具审计调用方"] -->|"@Qualifier"| RT
+    PF --> RA[("Redis 实例 A")]
+    RF --> RB[("Redis 实例 B")]
+```
+
+> **demo 工程约定（四处逐字自洽）**：包根 `test.test187`、启动类 `ApplicationTest187`、路由前缀 `/test187/**`、profile 名与配置文件名 `application-test187.yaml` 逐字一致；端口写 `0` 由系统随机分配（本批实跑值 57612，你的几乎必然不同）。Redis 环境与 test186 同一台。
+
+骨架目录树：
+
+```text
+src/main/java/test/test187/
+├── ApplicationTest187.java                     # 启动类：挂 profile test187（下文给出全文）
+├── config/
+│   └── DualRedisConfig.java                    # 双实例装配：主工厂 @Primary + 台账一对手动 Bean
+└── controller/
+    └── GatewayToolRedisController.java         # 网关限流/工具审计两个角色 + 隔离证据 + 配置读回
+src/main/resources/
+└── application-test187.yaml                    # profile 配置（下文给出全文）
+```
+
+启动类全文：
+
+```java
+// test/test187/ApplicationTest187.java —— 启动类：挂 profile test187，与 application-test187.yaml 逐字自洽
+package test.test187;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 11 夹 01 篇·Redis 融合场景 demo
+ * 场景二 网关与工具服务各接各的 Redis：双实例手动 Bean + 路由隔离证据（test187）
+ */
+@SpringBootApplication
+public class ApplicationTest187 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest187.class);
+        application.setAdditionalProfiles("test187");   // 挂上 application-test187.yaml
+        application.run(args);
+    }
+}
+```
+
+`src/main/resources/application-test187.yaml`（全文照抄；exclude 家族与 test186 同一份口径，`management:` 段本场景用不到所以没带）：
+
+```yaml
+server:
+  port: 0
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      password: ${REDIS_PASSWORD:root}
+      timeout: 2s
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiResponsesChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiDecisionAutoConfiguration
+```
+
+DualRedisConfig 全文（双实例装配的完整可跑形态——让位条件实证的落地件）：
+
+```java
+// test/test187/config/DualRedisConfig.java —— 双 Redis 实例装配："一个应用接两个 Redis"的完整可跑形态
+package test.test187.config;
+
+import java.time.Duration;
+
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.data.redis.autoconfigure.DataRedisProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+import org.springframework.data.redis.connection.RedisPassword;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+
+/**
+ * 双实例装配的实证要点（spring-boot-data-redis 4.1.0 sources）：
+ * 模板 Bean 的让位条件按【名字】（@ConditionalOnMissingBean(name = "reactiveStringRedisTemplate")），
+ * 连接工厂的让位条件按【类型】（@ConditionalOnMissingBean(RedisConnectionFactory.class)）——
+ * 所以第二实例工厂一旦声明，默认工厂就整体让位；主工厂必须跟着显式 @Bean + @Primary 顶上，
+ * 自动装配的两个响应式模板 Bean 仍按名字条件继续创建、并绑到 @Primary 工厂。
+ */
+@Configuration
+public class DualRedisConfig {
+
+    /** 主实例工厂（缓存语义，db 0）：手动声明任何一个工厂 Bean 后，它必须自己顶上并标 @Primary */
+    @Bean
+    @Primary
+    public LettuceConnectionFactory redisConnectionFactory(DataRedisProperties props) {
+        RedisStandaloneConfiguration config =
+                new RedisStandaloneConfiguration(props.getHost(), props.getPort());
+        // 凭证从属性面取（与 yaml 同源），不在代码里落明文；4.1.0 无 setPassword(String) 重载，必须经 RedisPassword.of
+        config.setPassword(RedisPassword.of(props.getPassword()));
+        return new LettuceConnectionFactory(config);
+    }
+
+    /** 台账实例工厂（计数/审计语义，db 1）：生产 = host 换成台账实例地址，代码不动 */
+    @Bean
+    public LettuceConnectionFactory rateLimitRedisConnectionFactory(DataRedisProperties props) {
+        RedisStandaloneConfiguration config =
+                new RedisStandaloneConfiguration(props.getHost(), props.getPort());
+        config.setPassword(RedisPassword.of(props.getPassword()));
+        config.setDatabase(1);
+        // 独立 commandTimeout：台账实例抖 2 秒，不拖垮主实例的调用方（故障隔离）
+        LettuceClientConfiguration client = LettuceClientConfiguration.builder()
+                .commandTimeout(Duration.ofSeconds(2))
+                .build();
+        return new LettuceConnectionFactory(config, client);
+    }
+
+    /** 台账模板：名字按语义起——自动装配的两个模板 Bean（名字条件）不会让它让位 */
+    @Bean
+    public ReactiveStringRedisTemplate rateLimitRedisTemplate(
+            @Qualifier("rateLimitRedisConnectionFactory") LettuceConnectionFactory factory) {
+        return new ReactiveStringRedisTemplate(factory);
+    }
+}
+```
+
+GatewayToolRedisController 全文（两个角色 + 隔离证据 + 配置读回）：
+
+```java
+// test/test187/controller/GatewayToolRedisController.java —— 网关与工具服务两个角色，各打各的 Redis 实例
+package test.test187.controller;
+
+import java.util.List;
+
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+
+/**
+ * 两个服务角色共用一个进程（学习态单工程口径）：
+ * 网关限流计数 -> 台账实例（@Qualifier 指名，Lua 原子"计数+首次过期"）；
+ * 工具服务审计 -> 台账实例（list 链）；主实例只做对照读（隔离证据）。
+ * 学习态同机 db 0/1 演示路由机制；生产 = 两实例分部署，代码零改动。
+ */
+@RestController
+@RequestMapping("/test187")
+public class GatewayToolRedisController {
+
+    /**
+     * 原子"计数+首次过期"：INCR 与 EXPIRE 在服务端单线程一次执行——
+     * 正文 §5.2 的两步写法（increment 再 expire）在两步之间挂掉会留下永不过期的键，
+     * 这正是"响应式模板层没有事务、原子组合只有 Lua"（06 夹 01 篇 §3）的落点。
+     */
+    private static final RedisScript<Long> INCR_WITH_TTL = RedisScript.of(
+            "local c = redis.call('INCR', KEYS[1]) "
+                    + "if c == 1 then redis.call('EXPIRE', KEYS[1], 60) end "
+                    + "return c", Long.class);
+
+    /** 主实例模板：自动装配 Bean（绑 @Primary 工厂，db 0） */
+    private final ReactiveStringRedisTemplate mainRedis;
+
+    /** 台账实例模板：@Qualifier 指名注入——两个 Redis 的使用处一眼可辨 */
+    private final ReactiveStringRedisTemplate rateLimitRedis;
+
+    /** 台账实例工厂引用：配置读回端点用它取"工厂实际拿到的定位" */
+    private final LettuceConnectionFactory rateLimitFactory;
+
+    public GatewayToolRedisController(
+            // 主实例模板按自动装配 Bean 的名字指名注入：台账模板 Bean 在场时同类型 Bean 有两个，
+            // 类型解析撞车，名字是唯一裁判（这正是"名字条件"契约的消费端形态）
+            @Qualifier("reactiveStringRedisTemplate") ReactiveStringRedisTemplate mainRedis,
+            @Qualifier("rateLimitRedisTemplate") ReactiveStringRedisTemplate rateLimitRedis,
+            @Qualifier("rateLimitRedisConnectionFactory") LettuceConnectionFactory rateLimitFactory) {
+        this.mainRedis = mainRedis;
+        this.rateLimitRedis = rateLimitRedis;
+        this.rateLimitFactory = rateLimitFactory;
+    }
+
+    /** 网关限流计数：一次 Lua 完成 INCR + 首次 EXPIRE（原子），60 秒窗口 */
+    @PostMapping("/limit/{userId}")
+    public Mono<LimitView> limit(@PathVariable String userId) {
+        String key = "test187:rate:" + userId;
+        return rateLimitRedis.execute(INCR_WITH_TTL, List.of(key), List.of())
+                .next()   // Flux<Long> -> Mono<Long>：脚本返回单个整数
+                .map(count -> new LimitView(key, count, count == 1));
+    }
+
+    /** 工具服务审计：追加一条到台账实例的审计链（list），返回当前链长 */
+    @PostMapping("/audit")
+    public Mono<AuditView> audit(@RequestBody AuditRequest request) {
+        String entry = request.agentId() + "->" + request.tool();
+        return rateLimitRedis.opsForList().rightPush("test187:audit", entry)
+                .map(size -> new AuditView(size, entry));
+    }
+
+    /** 审计链读回：合规随时拉全量账本 */
+    @GetMapping("/audit")
+    public Mono<AuditListView> auditList() {
+        return rateLimitRedis.opsForList().range("test187:audit", 0, -1)
+                .collectList()
+                .map(AuditListView::new);
+    }
+
+    /** 隔离证据：台账实例写、主实例读同一逻辑 key——主实例读空才证明路由真的分开了 */
+    @GetMapping("/routing-proof")
+    public Mono<RoutingProof> routingProof() {
+        String key = "test187:proof:route";
+        return rateLimitRedis.opsForValue().set(key, "ledger-write")
+                .then(rateLimitRedis.opsForValue().get(key))
+                .flatMap(ledgerRead -> mainRedis.opsForValue().get(key)
+                        .map(mainRead -> new RoutingProof(key, ledgerRead, mainRead,
+                                mainRead == null))
+                        // 主实例读空是空 Mono：defaultIfEmpty 把"读不到"落成可见的 null
+                        .defaultIfEmpty(new RoutingProof(key, ledgerRead, null, true)));
+    }
+
+    /** 双实例配置读回：主实例属性面 + 台账实例工厂面——切部署形态前后各跑一遍对账 */
+    @GetMapping("/redis/configs")
+    public Mono<DualConfigView> configs() {
+        // 工厂面读回：工厂实际拿到的连接定位与 commandTimeout（builder 给什么读回什么）
+        var ledgerCfg = rateLimitFactory.getStandaloneConfiguration();
+        LettuceClientConfiguration ledgerClient = rateLimitFactory.getClientConfiguration();
+        return Mono.just(new DualConfigView(
+                ledgerCfg.getHostName(), ledgerCfg.getPort(), ledgerCfg.getDatabase(),
+                ledgerClient.getCommandTimeout().toString(),
+                rateLimitFactory.getShareNativeConnection()));
+    }
+
+    public record AuditRequest(String agentId, String tool) {}
+    public record LimitView(String key, long count, boolean firstInWindow) {}
+    public record AuditView(long chainLength, String entry) {}
+    public record AuditListView(java.util.List<String> chain) {}
+    public record RoutingProof(String key, String ledgerRead, String mainRead,
+                               boolean routedApart) {}
+    public record DualConfigView(String host, int port, int database, String commandTimeout,
+                                 boolean shareNativeConnection) {}
+}
+```
+
+✅ **跑一下**：
+
+```bash
+# 1) 网关限流计数：同一用户连打三次（Lua 原子"计数 + 首次过期"，60 秒窗口）
+for i in 1 2 3; do curl -s -X POST http://localhost:<端口>/test187/limit/u1; echo; done
+# 2) 工具服务审计：追加两条到台账实例的审计链
+curl -s -X POST http://localhost:<端口>/test187/audit \
+  -H "Content-Type: application/json" -d '{"agentId":"fin-analyst","tool":"sql-query"}'
+curl -s -X POST http://localhost:<端口>/test187/audit \
+  -H "Content-Type: application/json" -d '{"agentId":"auditor","tool":"db-read"}'
+# 3) 审计链读回
+curl -s http://localhost:<端口>/test187/audit
+# 4) 路由隔离证据：台账实例写、主实例读同一逻辑 key
+curl -s http://localhost:<端口>/test187/routing-proof
+# 5) 台账实例配置读回（db 1 / 独立 commandTimeout / 共享连接开关）
+curl -s http://localhost:<端口>/test187/redis/configs
+# 6) redis-cli 对照出口：db 0 与 db 1 各自的 key 清单（协议级隔离证据）
+redis-cli -a "$REDIS_PASSWORD" -n 0 KEYS 'test187:*'
+redis-cli -a "$REDIS_PASSWORD" -n 1 KEYS 'test187:*'
+redis-cli -a "$REDIS_PASSWORD" -n 1 TTL test187:rate:u1
+```
+
+预期输出（1-3；count 协议级确定，审计条目按调用序固定）：
+
+```
+{"key":"test187:rate:u1","count":1,"firstInWindow":true}
+{"key":"test187:rate:u1","count":2,"firstInWindow":false}
+{"key":"test187:rate:u1","count":3,"firstInWindow":false}
+{"chainLength":1,"entry":"fin-analyst->sql-query"}
+{"chainLength":2,"entry":"auditor->db-read"}
+{"chain":["fin-analyst->sql-query","auditor->db-read"]}
+```
+
+预期输出（4-6；`mainRead: null` 是隔离证据的核心字段）：
+
+```
+{"key":"test187:proof:route","ledgerRead":"ledger-write","mainRead":null,"routedApart":true}
+{"host":"localhost","port":6379,"database":1,"commandTimeout":"PT2S","shareNativeConnection":true}
+(empty array)
+1) "test187:audit"
+2) "test187:proof:route"
+3) "test187:rate:u1"
+(integer) 60
+```
+
+三张凭证怎么读：**routing-proof**——台账模板写 `ledger-write` 后，主实例模板（db 0）读同一逻辑 key 是 null，`routedApart: true` 就是"路由真的分开了"的机器可查凭证；**redis-cli 对照**——db 0 的 `test187:*` 是空数组、三条 key 全在 db 1、TTL = 60 证明 Lua 里的 `EXPIRE` 真的原子执行了（协议面绕开应用复核，巡检/排障的独立链路）；**configs**——`database: 1` + `commandTimeout: PT2S`（`Duration.toString` 形态，与 builder 设置值逐字一致）+ `shareNativeConnection: true`（多路复用还开着，连接数暴涨排查先看它）。对照试验（本批实跑）：把 `@Primary` 从主工厂上删掉再启动——应用**直接起不来**，报错正落在自动装配的模板方法上：`Parameter 0 of method reactiveStringRedisTemplate in DataRedisReactiveAutoConfiguration required a single bean, but 2 were found`——两个工厂候选无主，模板 Bean 不知道绑谁；`@Primary` 不是习惯用语，是双实例装配的**必需件**，而且这份错在启动期 fail-fast，不会拖到运行期才静默串库。失败排查：limit 计数不涨 → 打错了实例，`redis-cli -n 1 KEYS 'test187:*'` 看 key 真身在哪个库；启动报"required a single bean, but 2 were found" → 要么主工厂丢了 `@Primary`（对照试验那条），要么主实例模板忘了 `@Qualifier` 指名注入（同类型两个 Bean 时名字是唯一裁判）。
+
+❓ **一问自查**：test186 的形态取证与 test187 的路由隔离证据，分别替架构决策的哪一步提供"机器可查的账"？（→ 形态取证管"切部署形态前后，运行时真连的是哨兵/集群吗"——yaml 改完、发布单签发前要的证据；路由隔离管"分实例后，台账真没写进缓存实例吗"——审计要的"路由真的分开了"的证据。两个端点都是只读的，挂进发布前检查单/定时巡检都安全。）
+
 
 ## 10. 适用场景与不适用场景
 
@@ -2081,3 +2840,4 @@ curl -s -H "X-User-Id: u1" "http://localhost:<端口>/test110/limited/echo?msg=h
 ## 变更史
 
 - 2026-11-14：新增 §9「企业级应用场景」（速查总表 15 行行业场景 + 六个重点场景 × test110 自包含基础 demo，全部 /tmp Boot 工程实跑取证、零真实 LLM 调用——模型上游由桩上游扮演）；原 §9/§10 顺移为 §10/§11。顺带实证修正两处照抄必炸缺陷：§3.3 网关入参 `JsonNode` → `ObjectNode`（`JsonNode.deepCopy()` 返回 `JsonNode`，赋给 `ObjectNode` 编译不过；`ObjectNode.deepCopy()` 才返回 `ObjectNode`），§6.2 配置中心 yaml `server-addr` 的 `${NACOS_HOST:nacos}` 被断行破坏（恢复为单行）。
+- 2026-11-30：§9 末尾追加 Redis 融合子节（源：教程 06 夹 01-SpringBoot整合底座，主题"Agent 微服务拆分后，Redis 底座怎么随服务走"）：融合底座知识块（starter 三层接力 / 四 Bean 与让位契约 / 响应式无事务只有 Lua / 配置项常用八项 / 三形态只改 yaml / 双 Redis 手动 Bean 与让位条件实证 / health 分项与惰性建连）+ 两个重点场景 × test186 / test187 自包含 demo（会话服务 health 探活 + 形态取证；网关与工具服务双 Redis 手动 Bean + 路由隔离证据），全部 /tmp 全家桶 classpath 整体 javac 0 错误 + 真机 Redis 实跑取证。实证新沉淀：Boot 4.1 模板 Bean 让位按名字、连接工厂让位按类型（sources 实证）——双实例完整姿势 = 主工厂显式 @Bean + @Primary 顶上（删 @Primary 启动即 fail-fast 失败"required a single bean, but 2 were found"，本批对照试验实测），demo 附对照试验；全家桶 pom 的 spring-ai.version 已为 2.1.0，OpenAI 自动配置 exclude 家族补全 ResponsesChat / Decision 两件；全家桶带 security starter，默认链拦业务端点，Security 五件一并 exclude（本批实测）。既有内容零改动、既有锚点不动。

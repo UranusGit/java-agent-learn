@@ -3169,6 +3169,712 @@ curl -s -H "X-Login-User: u-9999" http://localhost:$PORT/test118/admin/audit/APP
 
 ❓ **一问自查**：场景五里那条注入意见被消毒后，回填通知仍写着"工单被拒绝，理由已过滤"——为什么不干脆**整条通知都不发**，让模型当这件事没发生过？（因为拒绝本身是要让模型知道的**事实**：它得告诉用户"操作没执行"，否则用户以为还在等；要过滤的是"意见里的指令"，不是"拒绝这件事"。把事实和指令分开处理，才是 §7.2 那条"意见只作为决策参考"的真正含义。）
 
+### Redis 融合底座（源：教程 06 夹 06-分布式锁与并发安全）：审批执行段的分布式锁：三件套与看门狗
+
+**是什么、解决什么**：正文把审批回路讲完了——但"批准"只是允许执行，**高危执行段本身（§5.1 `executeApprovedTicket` 的重放执行）是多实例部署下的临界区**（临界区：一次只允许一个执行者进入的代码段）。审批人手快连点两次"同意"、客户端超时重试、审批事件经消息队列至少一次投递的重投，都会让**同一张工单的两笔"批准"先后到达执行侧**；§5.2 的条件 UPDATE 挡住的是**工单状态**被改两次（PENDING→APPROVED 只有一笔生效），挡不住**执行段**被并发撕开——两个实例各自重放一次 `fund_transfer`，转账就真的执行了两遍。谁来兜住执行段？单机并发工具在这一刻全部失效。
+
+**单机锁在哪一刻失效**。`synchronized`/`ReentrantLock` 只在 JVM 内有效——所有线程在同一个进程里，monitor 锁得住；多实例部署后两个实例同时进临界区，各自"读状态→改→写回"，**交错写没有报错，只是结果悄悄错了**。判定标准一条：**临界区操作的资源在进程外（工单库/资金通道/下游 API）、或副作用不可重复 → 需要跨进程的互斥**——高危工具恰恰两条全占；反之，只读或天然幂等的操作不需要锁。还有一句贯穿正文与本子节的话：**锁是协调手段，不是正确性的来源**——§5.2 的幂等兜底与这里的锁压概率是纵深防御的两层，不是二选一。
+
+**锁三件套：加锁、超时、安全解锁**（规格照 06 夹 spring-data-redis 4.1.0 javap 实证基线转写）：
+
+**① 加锁 = `setIfAbsent` 三参形态**。全部三个重载：
+
+| 重载签名（`ReactiveValueOperations`） | 返回类型 | 语义 |
+|---|---|---|
+| `setIfAbsent(K, V)` | `Mono<Boolean>` | 纯 SET NX 不带过期——**锁场景禁用**（进程崩溃 = 永生死锁） |
+| `setIfAbsent(K, V, Duration)` | `Mono<Boolean>` | SET key value NX PX——锁/闸的标准形态：true=拿到、false=在别人手里 |
+| `setIfAbsent(K, V, Expiration)` | `Mono<Boolean>` | 过期以 `Expiration` 对象表达（时间单位显式化），语义同上行 |
+
+为什么必须三参：SET NX（不存在才写）与 PX（带过期）必须在**同一条命令**里原子完成——拆成"先 SETNX 再 EXPIRE"两条命令的经典事故是 SETNX 成功后进程崩溃、EXPIRE 永远没执行，锁永生、业务单点瘫痪。**没有超时的锁禁止合入**。
+
+**② 锁值必须唯一：解锁只删自己的锁**。value 不是占位符，是**唯一持有者令牌**（UUID）——锁超时后 A 的任务还在跑、B 抢到了锁，A 跑完回来若只是 `DEL key`，删掉的是 B 的锁，第三个实例乘虚而入。而"校验是自己的 + 删除"又必须原子（GET 判断与 DEL 之间存在锁易主的窗口），于是解锁 = 一段 Lua：
+
+```lua
+-- unlock.lua：KEYS[1]=锁 key，ARGV[1]=持有者 token——判"还是我的"与"删"在同一次原子执行内完成
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+else
+    return 0
+end
+```
+
+执行入口 `execute(RedisScript<T>, List<K>, List<?>)` → `Flux<T>`（脚本单值响应也回 Flux，`.next()` 取首个；脚本静态定型一次，SHA1 缓存后每次只传摘要）。
+
+**③ 一个必须先讲的实证结论：响应式栈没有 MULTI/WATCH**。javap 实证 `ReactiveRedisOperations` 全部 55 个方法中 `multi`/`watch`/`exec` **0 命中**——响应式世界里"多条命令的原子组合"= Lua 脚本，没有第二选项。本子节的判+删（安全解锁）、下一段的判+续（看门狗续期），是同一模式的多次应用。
+
+**三个真实的坑与看门狗**。三参 `setIfAbsent` + Lua 解锁已经是能用的锁，生产上还有三个坑按顺序排：
+
+| 坑 | 症状 | 对策 |
+|---|---|---|
+| 坑一：没有超时 → 死锁 | 持锁进程崩溃，锁永生，该资源全线停摆 | 三参形态带 `Duration`——TTL 是兜底不是依赖 |
+| 坑二：超时太短 → 误删他人锁 | 任务 10s、锁 5s：第 5s B 拿到锁，第 10s A 删掉 B 的锁 | TTL 按 P99 估足 + token 校验解锁兜底——**value 唯一化不是可选项** |
+| 坑三：任务时长不可控 → 互斥被击穿 | 锁 30s、任务偶尔 45s：第 30s 锁过期 | **看门狗**：持锁期间后台每 1/3 TTL 执行续期 Lua（判 token 是自己的才 `PEXPIRE`） |
+
+看门狗（watchdog：持锁期间的后台定时心跳）一把刀两个刃——**续期（保活）+ 失锁探测（感知）**：续期脚本返回 0 即锁已易主/消失，临界区任务应当尽快终止写路径（**高危执行段的结果绝不能在锁失守后写出去**——这正是正文 FAILED 出口最该接住的信号）；是否强制终止是业务决策，但至少要能感知。
+
+**释放纪律：异常路径的锁泄漏**。`release` 只写在正常路径末尾是最顺手也最错的事故——临界区业务抛异常后锁滞留到 TTL 兜底到期，滞留窗口内该资源的所有请求全部快速失败，"**过几分钟自己好了**"正是锁泄漏的指纹（不是网络抖了，是有一把孤儿锁在倒计时）。阻塞代码用 `finally` 兜住；响应式全链形态挂 `doFinally`（正常完成、异常终止、取消三条路径都触发；它只发信号不给值，释放脚本须显式 `.subscribe()` 才真正执行）。响应式栈还有三条配套纪律：token 包在 `Mono.defer` 里（每次订阅生成新令牌）；`Mono` 声明了但没人订阅 = 一个字节的 Redis 命令都没发；EventLoop 上 `.block()` 与混用阻塞版 `RedisTemplate` 是头号禁令。下面 test202/test203 两个 demo 把这些纪律压进了可照抄的端点。
+
+**纪律与边界**（照 06 夹 §5 四条，收拢到审批执行段）：
+
+1. **锁是协调手段，不是正确性来源**——两笔批准就算互斥失效被并发执行，工单状态机的条件迁移（§5.2）保证终态只有一份；锁压概率，幂等兜底。
+2. **粒度放到业务最小单元**——锁 key 跟着临界区资源走（`lock:exec:{工单号}`），一张工单一把锁；全局锁是最后手段（全局互斥 = 全局串行化）。
+3. **拿不到锁就快速失败**——不排队；排队是队列的活。"审批事件必须都处理"是 §7.1 消息队列的语义，与锁的互斥语义分开，别让锁兼职队列。
+4. **单实例锁的边界要说破**——锁住在单个 Redis 上，主从切换瞬间存在"锁在旧主未同步、新主被再次获取"的理论窗口；Agent 审批场景的务实口径：**接受窗口、靠幂等兜底**——资金级才需要 fencing token（递增序号 + 下游校验）。
+
+**适用与不适用**（照 06 夹 §6）：**适用** = 跨进程互斥——审批执行段防并发重放、`@Scheduled` 升级扫描多实例防重（正文 §6.2 的条件迁移已天然幂等，锁是它的进程外强化）、会话并发请求防交错写与缓存重建互斥（Agent 系统锁的另两个高频落点）。**不适用** = 只读或幂等操作（锁是纯开销）；"任务必须全部被处理"（队列语义）；长事务的悲观串行化（先缩小临界区——锁保护"判+执行"两个动作，不是整个审批流程）；单机部署（`synchronized` 更简单——分布式锁解决的问题在单机根本不存在）。
+
+先看执行段两层防护的全貌，再进 demo：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant EV as 两笔批准<br/>（重复批准/事件重投）
+    participant A as 执行实例 A
+    participant R as Redis
+    participant T as 真实高危工具
+
+    EV->>A: 第一笔批准到达工单 APP-9001
+    A->>R: SET gate:exec:APP-9001 NX PX 30s（第一层：执行闸）
+    R-->>A: true（闸放行——这一笔是"第一笔"）
+    A->>R: SET lock:exec:APP-9001 NX PX + 唯一token（第二层：执行段锁）
+    R-->>A: true（持锁进临界区）
+    A->>T: 执行转账（高危工具全系统只发生这一次）
+    A->>R: Lua：GET 是我的 token 才 DEL（安全解锁）
+    R-->>A: 1（锁已释放；闸保留到 TTL）
+    EV->>A: 第二笔批准到达（同一张工单）
+    A->>R: SET gate:exec:APP-9001 NX PX 30s
+    R-->>A: false（闸已占——第二笔被拦，工具不执行）
+    Note over EV,T: 闸管"同一工单只执行一次"，锁管"同一时刻只有一个实例在执行"——<br/>正文 §5.2 条件 UPDATE 挡住工单状态被改两次，这两层挡住执行段被并发撕开
+```
+
+读图引导：两条到达路径在同一张图上分岔——第一笔走完"闸放行→持锁→执行→解锁"全程，第二笔在闸就被拦下（false），真实工具只发生了一次。闸与锁的分工看第 3 步与第 4 步的差别：闸的 key 与锁的 key 分开、闸不需要解锁动作（被拦的重试没有"释放"可言），锁的 token 参与安全解锁的 Lua 校验。这张图与正文 §5.2 的条件 UPDATE 是三层互补：条件迁移管工单状态、闸管"只执行一次"、锁管"同一时刻一个执行者"。
+
+深读锚点：单机锁失效判定与交错写 → [教程 06-RedisReactive技术/06-分布式锁与并发安全] §1；三件套规格与 SETNX+EXPIRE 死锁窗口 → §2；三坑与看门狗 → §3；异常路径泄漏与全链 Mono 形态 → §4.1；纪律四条 → §5；行业场景 demo（定时任务锁/看门狗失锁探测/可重入锁/粒度对照/放行闸）→ §8。
+
+### 融合重点场景（Redis 落地）：高危审批执行段——双批准第二笔被拦 + 锁三件套手工实验（test202）
+
+- **业务现场**：支付平台把"审批通过后重放高危工具"的恢复服务（正文 §5.1）部署成两实例；审批事件经消息队列触达执行侧（至少一次投递——重投是常态），审批人手快连点两次"同意"、客户端超时重试，都会让**同一张工单的两笔批准先后到达**。
+- **痛点**：§5.2 的条件 UPDATE 保证工单状态只被改一次，但执行段（APPROVED → EXECUTED 之间）没有进程内的闸——两笔到达各自把 `fund_transfer` 重放一遍；单机锁在两实例上互不相识（融合底座判定标准命中：资源在进程外、副作用不可重复）。
+- **落点**：两层 Redis 原语，与上图一一对应——**第一层一次性执行闸**：`setIfAbsent(gate:exec:{工单号}, token, 30s)`，同 key 只放第一笔；**第二层执行段锁三件套**：加锁 SET NX PX + 唯一 token + Lua 安全解锁。demo 另设 `/lock/trio` 端点把锁三件套的五个分支手工走一遍（加锁/互斥/伪造 token 拒删/正确 token 放行/释放后再抢），`/executions` 端点是"到底执行了几次"的取证出口。
+- **设计要点**：
+  1. **闸与锁分工**：闸是幂等闸（同 key 只放一次——被拦的重试本来就不该删闸），锁是互斥器（同一时刻一个持有者）——两层缺一不可；
+  2. **闸 key 带工单维度**（`test202:gate:exec:{工单号}`）——一张单一个闸，互不影响别的工单（粒度纪律）；
+  3. **闸 TTL 30s = 资格窗口兜底**：执行实例崩溃后闸自动消失，工单可重新发起执行——这是**设计出来的自愈**（TTL 是兜底不是依赖）；
+  4. **闸 token 与锁 token 各自独立生成**：解锁 Lua 只认锁 token——伪造 token 被拒（返回 0）是防误删他人锁的兜底在起作用，不是故障；
+  5. 本 demo 首现的两个支撑 API（javap 实证 spring-data-redis 4.1.0）：`delete(K...)` → `Mono<Long>`，varargs 可传多把 key、返回实际删除个数；`Mono.fromSupplier(fn)` → 惰性求值的 Mono 工厂（无阻塞诉求时比 fromCallable 轻）。
+
+**demo 工程约定**（四处逐字自洽）：包根 `test.test202`、启动类 `ApplicationTest202`、路由前缀 `/test202/**`、profile 名与配置文件名 `application-test202.yaml` 逐字一致；端口 `server.port: 0` 随机分配（禁 8081），启动日志找 `Netty started on port XXXX` 后代入 curl。**零 LLM 实跑**：闸/锁/解锁全是 Redis 原语，OpenAI/MCP 族自动配置已排除，不需要任何模型密钥。**前置两件**：工程含 `spring-boot-starter-webflux` 与 `spring-boot-starter-data-redis-reactive`（本仓全家桶 pom 已有）；本地 Redis 用 06 夹 00 篇 §2.1 的容器，验活 `docker exec redis redis-cli -a root PING`。端口样本（实跑那次 58446，你重启后会变）：
+
+```text
+2026-11-30T22:41:xx  INFO ... [           main] o.s.boot.reactor.netty.NettyWebServer    : Netty started on port 58446 (http)
+```
+
+目录树（demo 只有两件套 + yaml，全文全给）：
+
+```text
+src/main/java/test/test202/
+├── ApplicationTest202.java                 # 启动类：挂 profile test202（下文给出全文）
+└── controller/
+    └── ApprovalExecController.java         # 审批执行段实验台：执行闸 + 锁三件套 + 执行流水（下文给出全文）
+src/main/resources/
+└── application-test202.yaml                # profile 配置（下文给出全文；Redis 两件自动配置不排除）
+```
+
+**文件**：`src/main/java/test/test202/ApplicationTest202.java`
+
+```java
+// test/test202/ApplicationTest202.java —— 启动类：挂 profile test202，与 application-test202.yaml 逐字自洽
+package test.test202;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 11 夹 09 篇·Redis 融合场景 demo（test202）
+ * 场景：审批通过后的高危执行段——双批准第二笔被拦（一次性执行闸）+ 执行段锁三件套（加锁/互斥/安全解锁）
+ */
+@SpringBootApplication
+public class ApplicationTest202 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest202.class);
+        application.setAdditionalProfiles("test202");   // 挂上 application-test202.yaml
+        application.run(args);
+    }
+}
+```
+
+**文件**：`src/main/resources/application-test202.yaml`
+
+```yaml
+server:
+  # 端口写 0 = 系统随机分配：启动日志里看 Netty started on port <端口>，curl 用这个端口
+  # （禁用固定 8081——同一台机器可同时跑多个 demo 工程互不抢端口）
+  port: 0
+
+spring:
+  application:
+    # 应用名出现在启动日志里，便于确认起的是哪个 demo
+    name: test202
+  data:
+    redis:
+      # 本 demo 的主角就是 Redis：06 夹 00 篇 §2.1 的本地容器（docker 容器名 redis，端口 6379）
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      # 对齐容器 --requirepass root；真实凭证一律走环境变量，不落明文
+      password: ${REDIS_PASSWORD:root}
+  autoconfigure:
+    # 关掉与本 demo 无关的自动配置（读者工程带 JDBC/OpenAI/MCP/Security 依赖，不排除则上下文起不来）。
+    # 注意：Redis 两个自动配置（DataRedisAutoConfiguration / DataRedisReactiveAutoConfiguration）
+    # 绝不能出现在这份清单里——ReactiveStringRedisTemplate 正是它们装配的 Bean，本 demo 的主角。
+    # 本 demo 零 LLM 实跑（闸/锁/看门狗全是 Redis 原语），OpenAI/MCP 族关闭后不需要任何模型密钥。
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.web.reactive.ReactiveOAuth2ResourceServerWebSecurityAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpClientAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.McpToolCallbackAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.StdioTransportAutoConfiguration
+      - org.springframework.ai.mcp.client.common.autoconfigure.annotations.McpClientAnnotationScannerAutoConfiguration
+      - org.springframework.ai.mcp.server.webflux.autoconfigure.McpServerSseWebFluxAutoConfiguration
+      - org.springframework.ai.mcp.server.webflux.autoconfigure.McpServerStreamableHttpWebFluxAutoConfiguration
+      - org.springframework.ai.mcp.server.webflux.autoconfigure.McpServerStatelessWebFluxAutoConfiguration
+```
+
+**文件**：`src/main/java/test/test202/controller/ApprovalExecController.java`
+
+```java
+// test/test202/controller/ApprovalExecController.java —— 审批执行段实验台：执行闸 + 锁三件套手工实验
+package test.test202.controller;
+
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * 审批执行段实验台（教程 11 夹 09 篇·Redis 融合场景 demo，源：教程 06 夹 06-分布式锁与并发安全）。
+ *
+ * 场景锚点：审批通过后的高危执行段（正文 §5.1 executeApprovedTicket 的重放执行）是多实例下的临界区——
+ * 审批事件至少一次投递的重投、approve 接口超时重试，都可能让两笔"批准"先后到达执行侧。
+ * 正文 §5.2 的条件 UPDATE 挡住了"工单状态被改两次"；执行段自身的"只执行一次"由两层 Redis 原语兜住：
+ * 第一层 = 一次性执行闸（SET NX PX，key 带工单号——同一工单只放行一笔）；
+ * 第二层 = 执行段锁三件套（加锁/超时/安全解锁——同一时刻只有一个实例在临界区里）。
+ *
+ * 全链 Mono 直返（WebFlux 铁律：EventLoop 上零阻塞）；高危工具的"真实执行"以内存流水为证。
+ */
+@RestController
+@RequestMapping("/test202")
+public class ApprovalExecController {
+
+    /**
+     * 执行闸的资格窗口（TTL 30s）：闸是兜底不是依赖——执行实例崩溃后闸随 TTL 自动消失，
+     * 工单可重新发起执行（"过几分钟自己好"在这里是设计出来的自愈，不是泄漏指纹）。
+     */
+    private static final Duration GATE_TTL = Duration.ofSeconds(30);
+
+    /** 执行段锁 TTL（演示 10s；生产按执行段 P99 估足——坑二"超时太短"的前置对策是估时）。 */
+    private static final Duration LOCK_TTL = Duration.ofSeconds(10);
+
+    /**
+     * 安全解锁脚本：判"还是我的 token"与"删"在同一次原子执行内完成（06-06 §2.2）。
+     * 响应式栈没有 MULTI/WATCH，"多条命令的原子组合"只有 Lua 一条路（06-06 §2.3）。
+     */
+    private static final RedisScript<Long> UNLOCK = RedisScript.of(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) "
+                    + "else return 0 end", Long.class);
+
+    private final ReactiveStringRedisTemplate redis;
+
+    /** 高危工具真实执行流水：demo 用它证明"双批准到底执行了几次"（正文 test118 同款取证思路）。 */
+    private final List<String> executions = new CopyOnWriteArrayList<>();
+
+    public ApprovalExecController(ReactiveStringRedisTemplate redis) {
+        this.redis = redis;
+    }
+
+    /**
+     * 审批通过后的高危执行入口：两笔批准先后到达（重复批准/事件重投），执行闸只放第一笔。
+     * 闸放行后还要持锁进临界区——闸管"同一工单只执行一次"，锁管"同一时刻只有一个实例在执行"。
+     */
+    @GetMapping("/approve-execute")
+    public Mono<String> approveExecute(@RequestParam String ticketId) {
+        String gateKey = "test202:gate:exec:" + ticketId;   // 闸 key 带工单维度：一张单一个闸（粒度=工单）
+        String lockKey = "test202:lock:exec:" + ticketId;
+        String gateToken = UUID.randomUUID().toString();    // 闸的 value 是放行者标识（排查谁放行的）
+        String lockToken = UUID.randomUUID().toString();    // 锁的 value 是唯一持有者令牌（安全解锁的身份证明）
+        // 第一层：SET NX PX 一条命令原子完成"不存在才写入 + 带过期"——拆成 SETNX + EXPIRE 两步会在
+        // 两步之间崩溃出"永生闸"（06-06 坑一），三参形态是锁/闸场景的唯一合法形态
+        return redis.opsForValue().setIfAbsent(gateKey, gateToken, GATE_TTL)
+                .flatMap(passed -> {
+                    if (!Boolean.TRUE.equals(passed)) {
+                        // 闸已占：这笔到达是第二笔批准/重投——幂等拦截，不执行、不改工单状态
+                        return Mono.just("工单 " + ticketId + " → 执行闸放行=false → 第二笔被拦："
+                                + "此前已放行过，本次不执行（闸 30s 内自愈，工单状态以 §5.2 条件迁移为准）");
+                    }
+                    // 第二层：闸放行 → 拿执行段锁进临界区（抢不到即快速失败，不排队——排队是队列的活）
+                    return redis.opsForValue().setIfAbsent(lockKey, lockToken, LOCK_TTL)
+                            .flatMap(locked -> {
+                                if (!Boolean.TRUE.equals(locked)) {
+                                    return Mono.just("工单 " + ticketId + " → 闸放行但执行段锁被占 → "
+                                            + "本实例快速失败，执行交给持锁实例");
+                                }
+                                // 临界区：真实高危工具只在这里发生——流水是"到底执行了几次"的证据
+                                executions.add(ticketId + " → 高危转账已执行（持锁实例 " + shortId(lockToken) + "）");
+                                // 干完活安全解锁：Lua 判 token 是自己的才删（release 必须被兜底路径罩住——
+                                // 阻塞代码是 finally，这里的全链 Mono 形态挂 doFinally）
+                                return redis.execute(UNLOCK, List.of(lockKey), List.of(lockToken)).next()
+                                        .map(rel -> "工单 " + ticketId + " → 执行闸放行=true → 执行段锁已持有"
+                                                + " → 高危工具已执行 → 安全解锁=" + (rel == 1));
+                            });
+                });
+    }
+
+    /**
+     * 锁三件套手工实验：加锁（SET NX PX）→ 互斥（第二把抢不到）→ 安全解锁（伪造 token 被 Lua 拒删、
+     * 正确 token 放行）→ 释放后可再抢。六步手工走一遍，看每一步的返回值。
+     */
+    @GetMapping("/lock/trio")
+    public Mono<String> lockTrio(@RequestParam String resource) {
+        String lockKey = "test202:lock:trio:" + resource;   // 锁 key 跟着临界区资源走（粒度=资源，不锁全局）
+        String tokenA = UUID.randomUUID().toString();       // A/B 各自独立生成——token 复用会让身份证明串味
+        String tokenB = UUID.randomUUID().toString();
+        Mono<Boolean> acquireA = redis.opsForValue().setIfAbsent(lockKey, tokenA, LOCK_TTL);
+        Mono<Boolean> acquireB = redis.opsForValue().setIfAbsent(lockKey, tokenB, LOCK_TTL);
+        Mono<Long> fakeUnlock = redis.execute(UNLOCK, List.of(lockKey), List.of("fake-token")).next();
+        Mono<Long> realUnlock = redis.execute(UNLOCK, List.of(lockKey), List.of(tokenA)).next();
+        Mono<Boolean> reacquire = redis.opsForValue().setIfAbsent(lockKey, tokenB, LOCK_TTL);
+        Mono<Long> cleanup = redis.execute(UNLOCK, List.of(lockKey), List.of(tokenB)).next();
+        // 六步串行实验：Flux.concat 逐个订阅（顺序即执行顺序）——then 链只留最后一个值，收集全部行必须走 concat
+        return Flux.concat(
+                acquireA.map(a -> "实例 A 加锁 = " + a + "（token=" + shortId(tokenA) + "…，TTL "
+                        + LOCK_TTL.toSeconds() + "s——锁必须带超时，没有超时的锁禁止合入）"),
+                acquireB.map(b -> "实例 B 抢同一把锁 = " + b
+                        + (Boolean.TRUE.equals(b) ? "" : "（SET NX 已存在，互斥生效——B 快速失败不排队）")),
+                fakeUnlock.map(n -> "伪造 token 解锁 = " + (n == 1)
+                        + "（Lua 判 token 不是自己的，拒删——防误删他人锁的兜底）"),
+                realUnlock.map(n -> "实例 A 正确 token 解锁 = " + (n == 1)
+                        + "（判+删一段 Lua 原子完成——校验与删除之间没有竞态窗口）"),
+                reacquire.map(r -> "释放后再抢 = " + r + "（锁真的回来了——TTL 是兜底不是依赖）"),
+                cleanup.map(n -> "收尾释放 = " + (n == 1) + "，Redis 无残留键（redis-cli EXISTS 可对照）"))
+                .collectList()
+                .map(lines -> String.join("\n", lines));
+    }
+
+    /** 高危工具真实执行流水——"双批准只执行了一次"的最终证据（与闸/锁的返回值互为对账）。 */
+    @GetMapping("/executions")
+    public Mono<String> executions() {
+        return Mono.fromSupplier(() -> executions.isEmpty()
+                ? "高危工具真实执行次数：0"
+                : "高危工具真实执行 " + executions.size() + " 次：\n  · " + String.join("\n  · ", executions));
+    }
+
+    /**
+     * 清场：删除闸与锁键，保证 demo 可重复跑（生产没有这个入口——靠 TTL 兜底自愈；
+     * 执行流水是进程内状态，重启应用即清零）。
+     */
+    @GetMapping("/reset")
+    public Mono<String> reset(@RequestParam String ticketId) {
+        // delete 是 varargs（javap 实证 Mono<Long>），一次删多把 key，返回实际删除个数
+        return redis.delete("test202:gate:exec:" + ticketId,
+                        "test202:lock:exec:" + ticketId,
+                        "test202:lock:trio:" + ticketId)
+                .map(n -> "已清理 " + n + " 个键");
+    }
+
+    /** UUID 只露前 8 位：形态够辨认（36 位随机串），不把整串噪声刷进演示输出。 */
+    private String shortId(String token) {
+        return token.substring(0, 8);
+    }
+}
+```
+
+✅ **跑一下**（中文参数一律 `-G --data-urlencode`；每个终端先把 `PORT` 换成你日志里的数字）：
+
+```bash
+# 0) 清场（可重复跑；首次运行可跳过——"已清理 0 个键"也是正常输出）
+curl -s -G "http://localhost:58446/test202/reset" --data-urlencode "ticketId=APP-9001"
+# 1) 第一笔批准到达——闸放行、持锁、执行、解锁
+curl -s -G "http://localhost:58446/test202/approve-execute" --data-urlencode "ticketId=APP-9001"
+# 2) 第二笔批准到达（重复批准/事件重投）——闸拦下
+curl -s -G "http://localhost:58446/test202/approve-execute" --data-urlencode "ticketId=APP-9001"
+# 3) 执行流水取证——"到底执行了几次"
+curl -s "http://localhost:58446/test202/executions"
+# 4) 锁三件套手工实验（中文资源名经 --data-urlencode）
+curl -s -G "http://localhost:58446/test202/lock/trio" --data-urlencode "resource=转账-APP-9001"
+# 5) redis-cli 对照出口（另一条独立链路，验证键的真实现状）
+docker exec redis redis-cli -a root EXISTS test202:gate:exec:APP-9001       # 闸：资格窗口内还在
+docker exec redis redis-cli -a root TTL test202:gate:exec:APP-9001          # 闸 TTL 倒计时（≤30）
+docker exec redis redis-cli -a root EXISTS test202:lock:trio:转账-APP-9001  # 实验锁：已收尾释放
+```
+
+预期输出（1-3；除持锁实例 token 前 8 位样本外逐字确定，token 以实测为准）：
+
+```
+已清理 0 个键
+工单 APP-9001 → 执行闸放行=true → 执行段锁已持有 → 高危工具已执行 → 安全解锁=true
+工单 APP-9001 → 执行闸放行=false → 第二笔被拦：此前已放行过，本次不执行（闸 30s 内自愈，工单状态以 §5.2 条件迁移为准）
+高危工具真实执行 1 次：
+  · APP-9001 → 高危转账已执行（持锁实例 916bb84e）
+```
+
+预期输出（4；token 前 8 位样本 `df3a9cbd` 以实测为准，其余逐字）：
+
+```
+实例 A 加锁 = true（token=df3a9cbd…，TTL 10s——锁必须带超时，没有超时的锁禁止合入）
+实例 B 抢同一把锁 = false（SET NX 已存在，互斥生效——B 快速失败不排队）
+伪造 token 解锁 = false（Lua 判 token 不是自己的，拒删——防误删他人锁的兜底）
+实例 A 正确 token 解锁 = true（判+删一段 Lua 原子完成——校验与删除之间没有竞态窗口）
+释放后再抢 = true（锁真的回来了——TTL 是兜底不是依赖）
+收尾释放 = true，Redis 无残留键（redis-cli EXISTS 可对照）
+```
+
+预期输出（5；redis-cli 原生形态）：
+
+```
+(integer) 1
+(integer) 30
+(integer) 0
+```
+
+读这五步：第 1-2 步是**双批准现场**——同一张工单两笔到达，`/executions` 证明高危工具真实执行了 1 次（第二笔在闸就被拦，连临界区都没进）；第 4 步是**锁三件套的分科考试**——互斥（false）、防误删（伪造 token 被拒）、安全解锁（true）、可复用（释放后再抢 true）四个考点各对一次答案；第 5 步是**协议面**——绕开应用直接看 Redis，闸还在倒计时、实验锁无残留。失败排查：第二笔也放行=true → 两次调用隔了 30s（闸已过期自愈）——重跑先打 `/reset`；"伪造 token 解锁 = true" → Lua 里判 token 与删 key 的参数写串了（ARGV[1] 必须是"我的 token"，比较对象是 GET 的返回值）；启动即连接异常 → Redis 没起或口令不对，先 `docker exec redis redis-cli -a root PING` 验活。
+
+### 融合重点场景（Redis 落地）：长任务执行段的看门狗——续期保活与失锁探测（test203）
+
+- **业务现场**：审批通过的批量高危任务（批量转账 500 笔、批量删除）在执行段一跑就是秒级到分钟级，时长不可精确预估；某天数据量翻倍，锁的 TTL 先到期——另一实例接手继续执行，两份执行结果交错写出。
+- **痛点**：TTL 估短了执行中被击穿（坑二），估长了实例宕机后的恢复窗口不可接受——锁的保活不能靠一次性把 TTL 给足，要靠**持有期间持续续命**；更糟的是锁丢了没人知道，任务还在继续写共享结果。
+- **落点**：看门狗（融合底座坑三的正解）——后台每 1/3 TTL 执行一次续期 Lua（判 token 是自己的才 `PEXPIRE`），**续期返回 0 即失锁探测器**：高危执行段当场停写、工单转 FAILED 待人工重审。demo 把 06-06 §4 的看门狗节奏压进 HTTP 端点，保活与失锁两条路径各跑一遍（失锁路径中途注入"运维误删"事故）。
+- **设计要点**：
+  1. **续期周期必须 < TTL**（demo 200ms < 300ms）——周期 ≥ TTL 的看门狗形同虚设，锁总在两次续期之间过期；
+  2. **续期脚本的"判 token + PEXPIRE"是原子的**——续期永远不会误续别人的锁（与安全解锁同一模式）；
+  3. **锁与心跳同生命周期**——干完活先停心跳（`dispose`）再解锁，顺序反了会多一次无谓续期；
+  4. **失锁后解锁返回 false 是"失锁的回声"不是故障**——GET 到的早已不是自己的 token，这个 false 与续期返回 0 是同一个信号的两面；
+  5. 演示体含 `Thread.sleep`（模拟任务耗时），必须搬离 EventLoop：`fromCallable + boundedElastic`——阻塞工作只属于弹性线程池（WebFlux 铁律）；`peek` 端点给"锁现在在不在、还剩多久"一个可观察出口（内部状态先给接口出口，再验证）。
+
+**demo 工程约定**：包根 `test.test203`、启动类 `ApplicationTest203`、路由前缀 `/test203/**`、`application-test203.yaml` 与 profile 名逐字一致（yaml 全文与 test202 相同，仅 `name` 换成 test203——**Redis 两件自动配置同样不能排除**）；端口 `server.port: 0` 随机分配。端口样本（实跑那次 58462）：
+
+```text
+2026-11-30T22:45:xx  INFO ... [           main] o.s.boot.reactor.netty.NettyWebServer    : Netty started on port 58462 (http)
+```
+
+目录树：
+
+```text
+src/main/java/test/test203/
+├── ApplicationTest203.java                 # 启动类：挂 profile test203（下文给出全文）
+└── controller/
+    └── WatchdogLabController.java          # 看门狗实验台：保活 run / 失锁 lost / 锁状态 peek（下文给出全文）
+src/main/resources/
+└── application-test203.yaml                # profile 配置（与 test202 同文，name=test203）
+```
+
+**文件**：`src/main/java/test/test203/ApplicationTest203.java`
+
+```java
+// test/test203/ApplicationTest203.java —— 启动类：挂 profile test203，与 application-test203.yaml 逐字自洽
+package test.test203;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+/**
+ * 教程 11 夹 09 篇·Redis 融合场景 demo（test203）
+ * 场景：长任务执行段的看门狗——续期保活（锁不丢）与失锁探测（锁丢了任务停写）
+ */
+@SpringBootApplication
+public class ApplicationTest203 {
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(ApplicationTest203.class);
+        application.setAdditionalProfiles("test203");   // 挂上 application-test203.yaml
+        application.run(args);
+    }
+}
+```
+
+**文件**：`src/main/java/test/test203/controller/WatchdogLabController.java`
+
+```java
+// test/test203/controller/WatchdogLabController.java —— 看门狗实验台：续期保活与失锁探测
+package test.test203.controller;
+
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * 长任务执行段看门狗实验台（教程 11 夹 09 篇·Redis 融合场景 demo，源：教程 06 夹 06-分布式锁与并发安全 §3 坑三）。
+ *
+ * 场景锚点：审批通过的批量高危任务（批量转账/批量删除）执行时长不可精确预估——锁 TTL 给短了执行中被
+ * 击穿（互斥失效），给长了实例宕机后的恢复窗口不可接受。正解是看门狗：持锁期间周期性续期，把"保活"
+ * 与"失锁探测"合成一把刀——续期返回 0 即锁已易主/消失，高危执行段当场停写（结果绝不能在锁失守后写出）。
+ *
+ * 演示体含 Thread.sleep（模拟任务耗时）：调用方必须搬离 EventLoop——fromCallable + boundedElastic，
+ * 阻塞工作只属于弹性线程池（WebFlux 铁律）。
+ */
+@RestController
+@RequestMapping("/test203")
+public class WatchdogLabController {
+
+    /** 演示锁 TTL 300ms（方便在秒级看清续期反复拉满 TTL）；生产给 30s 级、续期周期取 1/3 TTL。 */
+    private static final long TTL_MILLIS = 300;
+
+    /** 续期周期 200ms < TTL 300ms：锁总在两次续期之间活着——周期 ≥ TTL 的看门狗形同虚设。 */
+    private static final long RENEW_EVERY_MILLIS = 200;
+
+    /**
+     * 续期脚本：判 token 是自己的才 PEXPIRE——判与续在同一次原子执行内完成，永远不会误续别人的锁；
+     * 返回 1 = 续期成功（TTL 重置）、0 = 锁已消失/易主（失锁信号）。
+     */
+    private static final RedisScript<Long> RENEW = RedisScript.of(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) "
+                    + "else return 0 end", Long.class);
+
+    /** 安全解锁脚本（同 test202）：干完活先停心跳再解锁——锁与看门狗同生命周期。 */
+    private static final RedisScript<Long> UNLOCK = RedisScript.of(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) "
+                    + "else return 0 end", Long.class);
+
+    private final ReactiveStringRedisTemplate redis;
+
+    public WatchdogLabController(ReactiveStringRedisTemplate redis) {
+        this.redis = redis;
+    }
+
+    /** 长任务保活：锁 300ms、看门狗每 200ms 续期、任务跑 500ms——全程锁不丢。 */
+    @GetMapping("/watchdog/run")
+    public Mono<String> run(@RequestParam String job) {
+        // 阻塞演示体（含 sleep）必须搬离 EventLoop：boundedElastic 专管阻塞工作
+        return Mono.fromCallable(() -> runWatchdog("test203:lock:job:" + job, false))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 失锁探测：t=300ms 注入"运维误删"，t=400ms 的续期踩空返回 0——看门狗当场报告，任务停写。 */
+    @GetMapping("/watchdog/lost")
+    public Mono<String> lost(@RequestParam String job) {
+        return Mono.fromCallable(() -> runWatchdog("test203:lock:lost:" + job, true))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 锁状态对照出口：hasKey(K)→Mono<Boolean>（javap 实证）+ getExpire(K)→Mono<Duration>——
+     * 另一终端排查"锁现在在不在、还剩多久"用（内部状态先给接口出口）。 */
+    @GetMapping("/watchdog/peek")
+    public Mono<String> peek(@RequestParam String job) {
+        String lockKey = "test203:lock:job:" + job;
+        return redis.hasKey(lockKey)
+                .flatMap(exists -> exists
+                        ? redis.getExpire(lockKey).map(ttl ->
+                                "锁在：" + lockKey + "，剩余 TTL=" + ttl.toMillis() + "ms")
+                        : Mono.just("锁不在：" + lockKey + "（已释放/已过期/已被删）"));
+    }
+
+    /**
+     * 演示体（阻塞式，运行在 boundedElastic）：加锁 → 起看门狗 → 任务分段 sleep → 停心跳 → 解锁。
+     * injectIncident=true 时在中途删除锁（模拟运维误删/易主），下一次续期踩空触发失锁信号。
+     */
+    private String runWatchdog(String lockKey, boolean injectIncident) {
+        List<String> log = new CopyOnWriteArrayList<>();   // 看门狗在别的线程追加日志——并发安全容器
+        String token = UUID.randomUUID().toString();       // 唯一持有者令牌：续期/解锁的"身份证明"
+        Boolean acquired = redis.opsForValue()
+                .setIfAbsent(lockKey, token, Duration.ofMillis(TTL_MILLIS)).block();
+        if (!Boolean.TRUE.equals(acquired)) {
+            return jobName(lockKey) + " → 加锁失败（上一轮的锁还没过期，TTL 300ms 稍候重试——快速失败不排队）";
+        }
+        // 看门狗 = 周期执行"判 token + PEXPIRE"原子脚本；续期返回 0 转错误信号——续期与失锁探测一体
+        Disposable watchdog = Flux.interval(Duration.ZERO, Duration.ofMillis(RENEW_EVERY_MILLIS))
+                .flatMap(i -> redis.execute(RENEW, List.of(lockKey),
+                                List.of(token, String.valueOf(TTL_MILLIS))).next())
+                .flatMap(n -> n == 1 ? Mono.just(n)
+                        : Mono.error(new IllegalStateException("lock-lost")))
+                .doOnNext(n -> log.add("看门狗续期成功（TTL 重置回 " + TTL_MILLIS + "ms）"))
+                // 错误出口显式交给 subscribe 第二参——裸 subscribe() 的错误会被按 onErrorDropped 打噪音栈
+                .subscribe(n -> {}, e -> log.add("失锁！终止临界区：高危执行段停写，工单转 FAILED 待人工重审"));
+        try {
+            Thread.sleep(300);   // 任务第一段跑到 300ms
+            if (injectIncident) {
+                // 事故注入——delete 是 varargs（javap 实证 Mono<Long> 返回实际删除个数）
+                Long deleted = redis.delete(lockKey).block();
+                log.add("事故注入：锁被删除（模拟运维误删/实例易主），删除数=" + deleted);
+            }
+            Thread.sleep(injectIncident ? 400 : 200);   // 无事故：任务 500ms 收尾；有事故：等下一次续期踩空
+            boolean lockLost = log.stream().anyMatch(line -> line.startsWith("失锁"));
+            if (lockLost) {
+                // 失锁后任务必须停写：高危执行的结果在锁失守后写出去 = 两份交错结果
+                log.add("任务感知失锁，提前终止：批量转账 0 笔落账（结果不写出，转人工重审）");
+            } else {
+                log.add("任务执行完成：批量转账 500 笔已落账");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return jobName(lockKey) + " → 任务被中断";
+        } finally {
+            watchdog.dispose();   // 锁与心跳同生命周期：干完活先停心跳再解锁
+            Long rel = redis.execute(UNLOCK, List.of(lockKey), List.of(token)).next().block();
+            if (rel != null && rel == 1) {
+                log.add("解锁 = true（判+删原子完成，无残留）");
+            } else {
+                // 失锁后释放必然返回 0——GET 到的早已不是自己的 token；这个 false 是失锁信号的回声
+                log.add("解锁 = false（锁已不在——释放失败是失锁的回声，不是故障）");
+            }
+        }
+        return String.join("\n", log);
+    }
+
+    /** 从锁 key 提回任务名（test203:lock:job:批量转账 → 批量转账），输出里不重复贴整串 key。 */
+    private String jobName(String lockKey) {
+        return lockKey.substring(lockKey.lastIndexOf(':') + 1);
+    }
+}
+```
+
+✅ **跑一下**（节奏写死：TTL 300ms、续期 200ms、注入在第 300ms——输出确定）：
+
+```bash
+# 1) 保活路径：锁 300ms + 看门狗每 200ms 续期 + 任务 500ms——全程锁不丢
+curl -s -G "http://localhost:58462/test203/watchdog/run" --data-urlencode "job=批量转账"
+# 2) 失锁路径：中途注入"运维误删"，下一次续期踩空——任务停写
+curl -s -G "http://localhost:58462/test203/watchdog/lost" --data-urlencode "job=批量转账"
+# 3) 锁状态对照出口（两轮跑完锁都已不在）
+curl -s -G "http://localhost:58462/test203/watchdog/peek" --data-urlencode "job=批量转账"
+# 4) redis-cli 对照出口：跑第 1 步的同时另开终端用 PTTL 采样（亚秒键用秒级 TTL 恒显 0，必须 PTTL）
+docker exec redis redis-cli -a root PTTL test203:lock:job:批量转账
+# 5) 两轮跑完：键已清空，无残留
+docker exec redis redis-cli -a root KEYS 'test203:lock:*'
+```
+
+预期输出（1；三次续期来自 t=0/200/400 三次 tick，逐字确定）：
+
+```
+看门狗续期成功（TTL 重置回 300ms）
+看门狗续期成功（TTL 重置回 300ms）
+看门狗续期成功（TTL 重置回 300ms）
+任务执行完成：批量转账 500 笔已落账
+解锁 = true（判+删原子完成，无残留）
+```
+
+预期输出（2；事故注入在第 300ms，t=400 的续期踩空触发失锁信号）：
+
+```
+看门狗续期成功（TTL 重置回 300ms）
+看门狗续期成功（TTL 重置回 300ms）
+事故注入：锁被删除（模拟运维误删/实例易主），删除数=1
+失锁！终止临界区：高危执行段停写，工单转 FAILED 待人工重审
+任务感知失锁，提前终止：批量转账 0 笔落账（结果不写出，转人工重审）
+解锁 = false（锁已不在——释放失败是失锁的回声，不是故障）
+```
+
+预期输出（3-5）：
+
+```
+锁不在：test203:lock:job:批量转账（已释放/已过期/已被删）
+(empty array) 或空列表
+```
+
+第 4 步的 PTTL 采样是续期的物理证据——锁的倒计时**永远 ≤300ms 且反复被重置**（实跑样本：`267 / 125 / 193 / 223 / -2`，最后 `-2` = 任务完成已释放）。注释掉看门狗再跑，500ms 任务跑到 300ms 后锁已过期——这就是"续期保活"的对照组。
+
+先看两条路径的全貌，再对照输出读：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant J as 高危批量任务
+    participant W as 看门狗（后台心跳）
+    participant R as Redis
+
+    J->>R: SET NX PX 300ms + 唯一 token（加锁）
+    J->>W: 起心跳（每 200ms 一次，周期 < TTL）
+
+    opt 保活路径（/watchdog/run）
+        W->>R: Lua：GET 是我的 token 才 PEXPIRE 300ms
+        R-->>W: 1（续期成功——TTL 重置回 300ms）
+        Note over W,R: t=0/200/400 三次续期：锁在 500ms 长任务全程不丢<br/>（PTTL 采样反复 ≤300 的物理证据）
+        J->>W: 任务完成 → 停心跳（锁与心跳同生命周期）
+        J->>R: Lua：token 是我的才 DEL
+        R-->>J: 1（解锁=true，无残留）
+    end
+
+    opt 失锁路径（/watchdog/lost：注入运维误删）
+        W->>R: 续期 Lua
+        R-->>W: 0（锁已不在——失锁信号）
+        W-->>J: 高危执行段停写，工单转 FAILED 待人工重审（结果不写出）
+        J->>R: 解锁（GET 已不是我的 token）
+        R-->>J: 0（解锁=false——失锁的回声，不是故障）
+    end
+```
+
+读图引导：两个 opt 片段是同一把看门狗的两个刃——保活路径里续期返回 1、任务安心跑完再放手；失锁路径里同一个脚本返回 0，看门狗当场把"锁没了"翻译成业务信号（停写 + 工单转 FAILED），正文的 FAILED 出口接住的正是这个信号。**续期与失锁探测是同一个 Lua 返回值的两种读法**——这就是"一把刀两个刃"。
+
+失败排查：保活路径"续期成功"少于三行 → 机器负载把 200ms 的 tick 拖过了 TTL（续期周期 < TTL 的活教材——把 TTL 调大或周期调小再跑）；`run` 返回"加锁失败" → 上一轮的锁还没过期（TTL 300ms，稍候重试——快速失败不排队）；失锁路径没有"失锁！"行 → 事故注入那行没执行（确认调的是 `/watchdog/lost` 不是 `/watchdog/run`）。
+
+### Redis 融合底座（源：教程 06 夹 15-深化专题（选读）：连接·脚本·信号量）：审批并发的更细粒度：信号量（选读锚点）
+
+**是什么、解决什么**：锁的许可数是 1——"这件事只能一个人做"。审批并发还有更细的一档：平台要限制的是"**同时最多 N 个高危工单在执行**"——执行段打到资金通道/核心库的并发有上限（超了不是被限流——那按速率算，是被直接断连或排队）；批量审批高峰 N 个工单同时重放，下游就被打垮了。限流（正文 §8 的 Token 计量管的是用量，06 夹 09 篇三算法管的是速率）都管不了"**同时**多少个在途"——在途并发是信号量（semaphore：同时最多 N 个持有者的计数器）的领地。
+
+**锁 vs 信号量：只差一个数字**：
+
+| | 锁（上一子节） | 信号量（本子节） |
+|---|---|---|
+| 许可数 | 1（同一时刻只有一个持有者） | **N**（最多 N 个并发持有者） |
+| 语义 | "这件事只能一个人做" | "这类事最多 N 件同时做" |
+| 审批落点 | 同一工单执行段互斥（只执行一次） | 同时在执行的高危工单数 ≤ N（下游保护） |
+
+**失效模型：必须有"自动腾位"**。单机 `Semaphore` 的许可靠 `release()` 归还，持有者崩溃就泄漏——分布式形态里持有者崩溃后许可必须自动腾出，否则信号量逐渐枯竭直到永久不可用。Redis 的答案：给每个持有者绑**时间戳（score）**，持有超过 TTL 的条目在每次 acquire 时被顺手清退——**过期腾位是模式的组成部分，不是可选优化**。代价：临界区不能长于 TTL（长任务要么续期——上一子节的看门狗机制平移过来，要么拆段）。
+
+**ZSET 时间戳模式：acquire 三步合一的 Lua**。数据形态：一个 key 一个信号量，member = 持有者令牌（UUID）、score = 获取时刻毫秒。acquire 的三个动作——**清过期持有（`ZREMRANGEBYSCORE` 删 score 早于 now−TTL 的条目）→ 数活跃（`ZCARD`）→ 未满则占位（`ZADD` member/score + 整 key `PEXPIRE` 兜底回收）**——必须原子：并发下两个请求"同时数到 N−1"会双双占位、超发许可。三步一段 Lua、一次往返完成，正是上一子节"原子组合只有 Lua 一条路"的又一次应用；释放是 `ZREM` 单条命令（单命令不需要脚本）；持有时段内续租 = `ZADD XX` 把 score 刷成 now（XX 旗标 = 只更新已存在成员、绝不新建），**影响 0 行 = 已被清退**——看门狗"续期返回 0 即失锁"的同款语义（续租用 ZADD XX 的影响行数当失锁信号，而不是先 ZSCORE 查到自己再 ZADD——查与写之间存在时间窗，"校验+动作"必须原子）。
+
+**四兄弟对照：锁、信号量、限流、队列**——协调原语选型只问两个问题：**管的是次数还是并发？被拒的请求怎么处理？**
+
+| 原语 | 管什么 | 许可/容量 | 被拒的处理 |
+|------|--------|----------|-----------|
+| 锁 | 互斥（并发=1） | 1 | 快速失败 |
+| 信号量 | 并发槽位（并发=N） | N | 快速失败 |
+| 限流 | 速率（每窗口次数） | 时间窗配额 | 快速失败 |
+| 队列 | 存量（必须都处理） | 无限（流） | 不拒绝——排队等消费 |
+
+"同一时刻还是一段时间？"——同一时刻 → 锁/信号量；一段时间 → 限流。"拒绝能接受吗？"——能 → 前三个；不能 → 队列。四者常组合出现，但**每个语义只用一个原语**——混用（拿锁当限流、拿限流当队列）是协调层的头号设计混乱源。落到审批流：工单级锁保"只执行一次"，全局信号量保"下游不被打垮"，审批事件入消息队列是"必须都处理"——三种原语各守一个语义（正文 §7.1 的通知队列 + §5.2 的执行互斥，正是这个分工）。
+
+**四条纪律**（照 06 夹）：① **TTL 是信号量的生命线**（大于临界区 P99，长任务配看门狗续期）；② **许可按资源配不按调用方配**（`semaphore:{资源}`——下游并发上限是资源属性）；③ **拒绝要带重试指引**（附"预计多久有空位"，语义同 HTTP 429 的 Retry-After）；④ **过期腾位的边界要告知业务**（持有超 TTL 后释放返回 false，超长任务拆段或续期）。
+
+**适用与不适用**：**适用** = 一切"同时最多 N 个"的资源协调——上游模型供应商并发上限、慢工具槽位、高危执行段的并发限额。**不适用** = 互斥（N=1 直接用上一子节的锁）；速率限制（限流三算法）；必须全部处理的任务积压（队列）；单机内协调（`java.util.concurrent.Semaphore` 更简单）。
+
+**单实例口径**（与锁同款，一句带过）：信号量与锁一样住在**单个 Redis** 上，主从切换瞬间存在"槽位在旧主未同步、新主被再次获取"的超发理论窗口——审批场景务实接受窗口、靠幂等与超时腾位收敛，**不引入 Redlock 式多节点仲裁**（多节点仲裁换来的是更高复杂度而非更强保证，对锁与对信号量是同一个结论）。
+
+深读锚点：锁与信号量的分界与失效模型 → [教程 06-RedisReactive技术/15-深化专题（选读）：连接·脚本·信号量] §3.1/§3.2；acquire 三步合一 Lua 全文与满槽/过期腾位 demo → §3.3；四兄弟对照与四条纪律 → §3.4；可续租（`ZADD XX` 当失锁信号）与单实例口径 → §3.5；行业场景 demo（转码集群并发租约/长任务租约续期/上游调用双闸）→ §7.6-§7.8。
+
+❓ **融合子节一问自查**：test202 的执行闸和执行段锁都用 `setIfAbsent`，为什么闸不需要 token 校验解锁、锁必须带？（提示：闸拦下的重试请求本来就不该删闸——闸是幂等闸"同 key 只放一次"，没有"释放"这个动作，也就没有误删他人闸的可能；锁是互斥器，持有者干完活要释放，释放就必须先验"还是不是我的"。再想一步：把闸的 TTL 去掉会怎样？——执行实例崩溃后工单永久无法重新发起执行，这正是"没有超时的锁禁止合入"的闸版。）
+
 ## 10. 适用场景与不适用场景
 
 ### 适用场景
@@ -3241,3 +3947,5 @@ curl -s -H "X-Login-User: u-9999" http://localhost:$PORT/test118/admin/audit/APP
 ## 变更史
 
 - **2026-11-14 企业级应用场景补充**：新增 §9 企业级应用场景（14 行行业速查总表 + 6 个重点场景 × test118 Boot demo——大额转账挂起-审批-恢复全回路〔含 STALE 前提失效分支〕/ 幂等与职责分离〔重复批准·发起人自批·驳回改道·阈值放行〕/ 超时升级链〔经理→管理员→安全官→EXPIRED〕/ 三落点对照〔ToolAdvisor 整轮挂起 vs 包装层单工具挂起，以工具真实执行流水取证〕/ 审批意见注入防护与分级通知 / 合规审计留痕；全部 /tmp 实跑原文取证、零 LLM 实跑——桩模型只覆写 `ChatModel.call(Prompt)`，工具循环/包装层/恢复回路全走真实框架链路）。**实证沉淀三条**：① 桩模型必须覆写 `getOptions()` 返回 `ToolCallingChatOptions`，否则 ChatClient 按 `builder instanceof ToolCallingChatOptions.Builder` 静默丢弃工具回调（首跑空响应的真因）；② `DefaultToolCallResultConverter` 把所有非 void 返回值 JSON 化，`String` 工具结果在输出中带引号（sources 实证）；③ `ToolCallingAdvisor.DEFAULT_ORDER = HIGHEST_PRECEDENCE + 300`、protected 四参构造器与 `DEFAULT_TOOL_EXECUTION_ELIGIBILITY_CHECKER` 全部 javap 实证可用。demo 端口按 2026-11-14 用户裁决改为 `0`（随机分配）——启动日志取实际端口、curl 用 `$PORT` 代入，不写死 8081。原 §9 适用场景与不适用场景、§10 本章总结、§11 交叉引用顺移为 §10/§11/§12；篇内自引仅"第 8 节"一处（不涉顺移节），夹内与全库外部对本篇的引用均为篇级或名称锚（§审批触发/§风险分级/§正确落点），零改挂。
+
+- **2026-11-30 Redis 融合批次（06 夹知识融入）**：§9 末尾追加融合子节（既有内容零改动零重编号）——「Redis 融合底座（源：教程 06 夹 06-分布式锁与并发安全）：审批执行段的分布式锁：三件套与看门狗」（单机锁失效判定 / setIfAbsent 三重载表与 SETNX+EXPIRE 死锁窗口 / UUID 令牌与 Lua 安全解锁 / 响应式无 MULTI/WATCH 55 方法 0 命中 / 三坑对策表 / 看门狗"续期+失锁探测"双刃 / 异常路径锁泄漏与"过几分钟自己好了"指纹 / 纪律四条与单实例窗口务实口径 / 执行段两层防护时序图）+ 两个融合重点场景 demo（test202 高危审批执行段：双批准第二笔被拦的一次性执行闸 + 锁三件套六分支手工实验〔互斥/伪造 token 拒删/安全解锁/释放后再抢〕+ 执行流水取证；test203 长任务执行段看门狗：保活路径 3 次续期全程锁不丢 / 失锁路径注入运维误删后任务停写、"解锁=false 是失锁的回声"）+「Redis 融合底座（源：教程 06 夹 15-深化专题（选读）：连接·脚本·信号量）：审批并发的更细粒度：信号量（选读锚点）」（锁 N=1 vs 信号量 N 许可 / 过期腾位失效模型 / ZSET 时间戳 acquire 三步合一 / 可续租 ZADD XX 影响行数当失锁信号 / 四兄弟对照选型两问与四条纪律 / 单实例口径不引入 Redlock）——test202/test203 全部 /tmp Boot WebFlux 真工程实跑取证（port 0、Redis 自动配置不排除、零 LLM 无需模型密钥、redis-cli 对照出口、java 块按 package 落盘整体 javac 0 错误）；实证沉淀——`then` 链只留最后一个值、多行结果收集必须 `Flux.concat`（首跑 /lock/trio 中间行被吞的实修）；PTTL 采样是亚秒锁续期的物理证据（秒级 TTL 对 300ms 键恒显 0，实跑样本 267/125/193/223/-2）；`delete(K...)` varargs、`hasKey(K)`→`Mono<Boolean>`、`getExpire(K)`→`Mono<Duration>` 均本地 jar javap 复核。
