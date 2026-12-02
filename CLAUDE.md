@@ -19,7 +19,7 @@
 
 **用户目标：成为一名非常厉害的 Java Agent 架构师。文档体系的一切内容都为这个目标服务。**
 
-本项目目标是产出一套**企业级 Java Agent 架构师技术文档**，基于 Spring Boot 4.1 + Spring AI 2.0 + WebFlux + Java 21 技术栈。文档读者画像 = **初学者起步的 Java 开发者**（2026-10-15 用户裁定，见质量标准「读者画像裁定」），从基础概念逐步推进到生产级架构。**核心技术聚焦 Spring AI 2.0**。
+本项目目标是产出一套**企业级 Java Agent 架构师技术文档**，基于 Spring Boot 4.1 + Spring AI 2.1 + WebFlux + Java 21 技术栈。文档读者画像 = **初学者起步的 Java 开发者**（2026-10-15 用户裁定，见质量标准「读者画像裁定」），从基础概念逐步推进到生产级架构。**核心技术聚焦 Spring AI 2.1（2026-12-01 用户裁定自 2.0.0 统一升 2.1.0）**。
 
 **"架构师级"的定义**：不只是会用 API——能从零设计生产级 Agent 架构（管控分离/微服务拆分/多租户/高可用）；每种选型能说出为什么、不适用场景与替代方案；全链路可观测设计；成本/安全合规/灰度的架构决策；懂 LLM 底层原理但不偏离 Java 工程实践主线。
 
@@ -35,10 +35,10 @@
 ### API 真实性铁律（2026-08-14 审计后新增；2026-08-16 本地 jar javap 实证修订；2026-08-16 追加"反编译实证总纲"）
 
 - **铁律 0——一切以本地 jar 反编译实证为准（最高优先级，覆盖一切）**：文档中出现的**所有** SDK 元素——类、接口、方法、构造器、字段、参数、注解、枚举值、配置键、依赖坐标——**必须先对本地 Maven 仓库的 jar 反编译实证，确认真实存在且签名一致，才允许写入文档**。禁止凭记忆、禁止用 1.x 知识、禁止从网上文档/博客推断、禁止"感觉应该有"。具体：
-  - **唯一实证来源**：本地仓库 `/Volumes/data/software/maven/repository/org/springframework/ai/<artifact>/2.0.0/`（Spring AI/Boot/Reactor/Micrometer/MCP SDK 等同理），版本以 pom.xml 声明为准（Spring AI 2.0.0 / Boot 4.1.0）
+  - **唯一实证来源**：本地仓库 `/Volumes/data/software/maven/repository/org/springframework/ai/<artifact>/<pom声明版本>/`（Spring AI/Boot/Reactor/Micrometer/MCP SDK 等同理），**版本一律以 pom.xml 声明为准（Spring AI 2.1.0 / Boot 4.1.0；2026-12-01 用户裁定版本口径统一 2.1.0，本地仓库 2.1.0 jar 已在位）**
   - **实证工具**：`javap -classpath <jar路径> <全限定类名>` 看真实签名（含方法参数、返回类型、是否 default/abstract）；`javap -c` 可看字节码确认行为；`jar tf <jar> | grep <关键词>` 确认类所在 jar 与包路径；不确定的类先 `jar tf` 全仓搜索定位
   - **流程**：先实证 → 签名核对 → 才写入；**任何未实证/无法实证的元素禁止写入文档**，只能标注「概念代码」或「需引入依赖后 javap 实证」（如 BOM 声明但本机未下载的模块）
-  - **版本锁定**：同名的 1.x/2.0.0 签名可能完全不同（如 `ChatClientRequest`、`ChatMemory.get`），一律以本地 2.0.0 jar 实测为准；已实证的结论沉淀到 `scripts/api-baseline-spring-ai-2.0.0.md` 作为全体系 ground truth
+  - **版本锁定**：同名的 1.x/2.x 签名可能完全不同（如 `ChatClientRequest`、`ChatMemory.get`），一律以本地 pom 声明版本（Spring AI 2.1.0）jar 实测为准；`scripts/api-baseline-spring-ai-2.0.0.md` 是 2.0.0 jar 的历史实证基线（大量 API 2.1.0 未变，可作参考）——**2.1.0 起新增/变更的 API 主张，必须先 javap 2.1.0 jar 复核才落笔，禁止直接沿用 2.0.0 基线结论**
 
 - **Advisor 唯一基准**：主接口 `CallAdvisor.adviseCall(ChatClientRequest, CallAdvisorChain)` / `StreamAdvisor.adviseStream(ChatClientRequest, StreamAdvisorChain)`（2.0 式，`org.springframework.ai.chat.client.advisor.api`）。**注意：`BaseAdvisor.before(ChatClientRequest, AdvisorChain)/after(ChatClientResponse, AdvisorChain)` 在 2.0.0 真实存在**（javap 实证，双参）；需要 before/after 语义时可继承 BaseAdvisor，也可直接实现 CallAdvisor/StreamAdvisor。**禁止** `adviseRequest`、`chain.next()`、单参 before/after、`AdvisedRequest`。**自定义 Advisor 编译最低要求（2026-11-08 二轮实证，16 个案例曾集体缺漏）**：`getName()`（Advisor 抽象）与 `getOrder()`（Ordered 抽象）**必须覆写**；类上 `@Order` 注解**不参与** advisor 链排序（链用 OrderComparator 读 getOrder() 返回值）——注解与覆写并存时以覆写为准。**order 语义易反**：数字越小越靠外层先执行；SafeGuardAdvisor 默认 order=0 在记忆（HP+200）**内层**，`MessageChatMemoryAdvisor.before` 即写入用户消息、`BaseAdvisor.adviseCall` 默认三段无短路——内层拦截**不会**阻止外层已写入的记忆（教程 05/02 Demo 3 已按显式 `order(HP+100)` 修正）
 - **注解唯一基准**：`@Tool` / `@ToolParam`；禁止 `@ToolMethod`；`@ToolParam` 无 `value()` 属性（只有 `required()`/`description()`）
@@ -64,9 +64,9 @@
 | 组件 | 版本 | 用途 |
 |------|------|------|
 | Spring Boot | 4.1.0 | 主框架（parent POM） |
-| Spring AI BOM | 2.0.0 | AI 能力依赖管理 |
+| Spring AI BOM | 2.1.0 | AI 能力依赖管理 |
 | spring-boot-starter-webflux | 4.1.0 | 响应式 Web 框架（非 MVC） |
-| spring-ai-starter-model-openai | 2.0.0 | OpenAI 模型集成（含 DeepSeek 兼容） |
+| spring-ai-starter-model-openai | 2.1.0 | OpenAI 模型集成（含 DeepSeek 兼容） |
 | Lombok | 随 Boot 版本 | 简化样板代码 |
 | Java | 21 | 编译目标 |
 | React | 19 | Agent 前端（教程 03-React前端与AgenticUI + 项目 04；仅文档讲解，不生成前端源码文件） |
@@ -307,7 +307,7 @@ docs/
 7. **IMPORTANT** `docs/项目/` 下的每个子文件夹是一个**互相独立**的完整项目。项目之间严禁交叉引用、严禁互为前置条件、严禁在项目 A 中引用项目 B 的内容。一个项目子文件夹结束，该项目就彻底结束
 8. **IMPORTANT** 所有代码示例必须与 pom.xml 声明的依赖一致——Spring Boot 4.1.0、Spring AI 2.0.0、WebFlux（非 MVC）、Java 21
 9. **禁止**在文档中硬编码密钥、Token、连接字符串；使用 `${ENV_VAR}` 占位符
-10. **禁止**生成与 Spring AI 2.0 API 不兼容的代码；引用 API 时标注版本 `// Spring AI 2.0.0`
+10. **禁止**生成与 pom 声明的 Spring AI 版本（2.1.0）不兼容的代码；引用 API 时标注版本 `// Spring AI 2.1.0`
 11. 每篇教程必须包含"适用场景"和"不适用场景"两个段落
 12. **IMPORTANT** 所有图表必须使用 Mermaid 语法。禁止任何形式的文本流程图、ASCII 字符画、箭头拼图。需要可视化时一律用 Mermaid
 13. **IMPORTANT** 禁止光杆子 flowchart（纯先后顺序、版本演进路线无分支一律用表格/列表；**timeline 全禁用**）；子图标题必须用方括号 `subgraph id["标题"]`，禁止菱形 `{}`。批量生成后用 `scripts/check-mermaid-audit.py` 自检，0 发现才交付
