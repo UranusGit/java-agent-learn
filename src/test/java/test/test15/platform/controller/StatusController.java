@@ -1,4 +1,4 @@
-package test.test15.controller;
+package test.test15.platform.controller;
 
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,9 +23,9 @@ public class StatusController {
     @GetMapping("/ping")
     public Mono<String> ping() {
         return redis.opsForValue()
-                .set("test13:platform:ping", "PONG", Duration.ofSeconds(60))
-                .then(redis.opsForValue().get("test13:platform:ping"))
-                .flatMap(v -> redis.getExpire("test13:platform:ping")
+                .set("test15:platform:ping", "PONG", Duration.ofSeconds(60))
+                .then(redis.opsForValue().get("test15:platform:ping"))
+                .flatMap(v -> redis.getExpire("test15:platform:ping")
                         .map(ttl -> v + "(TTL= " + ttl.getSeconds() + " s)"));
     }
 }

@@ -1,10 +1,10 @@
-package test.test15.controller;
+package test.test15.chat.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
-import test.test15.services.ChatService;
+import test.test15.chat.service.ChatService;
 
 /**
  * 问答服务
@@ -18,7 +18,7 @@ public class ChatController {
         this.service = service;
     }
 
-    @GetMapping("/chat")
+    @GetMapping
     public Flux<String> chat(String message) {
         return service.chat(message);
     }

@@ -1,15 +1,15 @@
-package test.test15.services;
+package test.test15.chat.service;
 
-import lombok.Setter;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
-@Setter
+@Service
 public class ChatService {
     public final ChatClient chat;
 
-    public ChatService(ChatClient.Builder builder) {
-        this.chat = builder.build();
+    public ChatService(ChatClient chat) {
+        this.chat = chat;
     }
 
     public Flux<String> chat(String message) {
