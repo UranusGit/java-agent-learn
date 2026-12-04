@@ -1,0 +1,31 @@
+package test.test15.controller;
+
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+
+/**
+ * 状态后端探针
+ */
+@RestController
+@RequestMapping("/test15/status")
+public class StatusController {
+    private final ReactiveStringRedisTemplate redis;
+
+    public StatusController(ReactiveStringRedisTemplate redis) {
+        this.redis = redis;
+    }
+
+    @GetMapping("/ping")
+    public Mono<String> ping() {
+        return redis.opsForValue()
+                .set("test13:platform:ping", "PONG", Duration.ofSeconds(60))
+                .then(redis.opsForValue().get("test13:platform:ping"))
+                .flatMap(v -> redis.getExpire("test13:platform:ping")
+                        .map(ttl -> v + "(TTL= " + ttl.getSeconds() + " s)"));
+    }
+}
