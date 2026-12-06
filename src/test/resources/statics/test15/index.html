@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>客服SaaS平台 · test15</title>
+  <link rel="stylesheet" href="style.css?v=5">
+</head>
+<body>
+  <div class="layout">
+    <!-- ===== 左侧栏：品牌 + 导航（数据驱动，含灰置预告） ===== -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">客</div>
+        <div class="brand-name">客服SaaS平台</div>
+      </div>
+      <!-- 导航：由 app.js 的 NAV_GROUPS 数据渲染（工作台/平台管理两组，灰置项带里程碑） -->
+      <nav class="nav" id="nav"></nav>
+    </aside>
+
+    <!-- ===== 主区：顶栏（唯一全局件） + 视图区（每视图自带完整布局） ===== -->
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title" id="topbarTitle">对话</div>
+        <div class="topbar-health">
+          <button class="health-line" id="healthLine" title="Redis 依赖巡检">
+            <span class="dot" id="healthDot"></span>
+            <span id="healthText">检测中…</span>
+          </button>
+          <div class="health-detail" id="healthDetail" hidden></div>
+        </div>
+      </header>
+
+      <div class="views" id="views">
+
+        <!-- 对话视图（工作台）：身份条 + 对话流 + 输入区——三段都是对话页专属 -->
+        <section class="view active" id="view-chat">
+          <!-- 体验身份条：租户上下文 = 登录身份（数据隔离语义）；学习态无登录，由它模拟 -->
+          <div class="identity-bar">
+            <span class="identity-label">体验身份</span>
+            <div class="tenant-switch" id="tenantSwitch">
+              <button class="tenant-opt active" data-tenant="acme">acme</button>
+              <button class="tenant-opt" data-tenant="globex">globex</button>
+            </div>
+            <span class="identity-note">租户数据相互隔离 · 将来由登录身份决定</span>
+          </div>
+          <div class="chat-scroll" id="chatScroll">
+            <div class="chat-flow" id="chatFlow">
+              <div class="chat-empty">
+                <h1 class="empty-title">有什么可以帮您？</h1>
+                <p class="empty-sub">以 <b id="emptyTenant">acme</b> 的身份提问 · 每分钟前 3 次放行，超出发拦截条 · 上方可切换体验身份</p>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="composer-box">
+              <input id="input" type="text" autocomplete="off"
+                     placeholder="输入消息，Enter 发送" />
+              <button class="send-btn" id="sendBtn" title="发送">
+                <span class="send-icon">↑</span>
+              </button>
+            </div>
+            <div class="composer-hint" id="composerHint">当前身份 acme · 提问即联调：回答 → 建单卡 · 连打 4 次看拦截条</div>
+          </div>
+        </section>
+
+        <!-- 租户治理视图（平台管理）：页头 + 表格，无输入区（管理员看全量租户） -->
+        <section class="view" id="view-tenant">
+          <div class="view-scroll">
+            <div class="admin-flow">
+              <div class="page-head">
+                <h1 class="page-title">租户治理</h1>
+                <p class="page-sub">控制面单一事实源：档案定配额与算法，改完（重新建档覆盖）下一笔请求即刻生效，代码零改动</p>
+              </div>
+              <div class="table-wrap" id="tenantCards"><!-- 租户表格由 JS 渲染 --></div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <script src="app.js?v=5"></script>
+</body>
+</html>

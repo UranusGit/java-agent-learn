@@ -1,7 +1,7 @@
 # 16. GraphRAG 多跳推理：跨文档问题必答错【调优⑦】（§0.5 S7）
 
-> **定位**：本篇 = **迭代 16**（30 个迭代中的第 16 篇）。**动手件**：KnowledgeGraph + GraphIngest + MultiHopQuery + 消歧三层。
-> **过关判据**：build 两遍边数不变(MERGE 幂等)；三跳证据链贯通 vs 向量 1/4 篇。
+> **定位**：本篇 = **迭代 16**（30 个迭代中的第 16 篇）。**动手件**：契约 stub 三口先行（build 幂等建图 / query 多跳证据链 / disambiguate 消歧三层的静态形态）→ KnowledgeGraph + GraphIngestService + MultiHopQueryService + 消歧三层（graph 三口两拍整类替换 stub → 真）。**施工路线 = 契约 stub 先行（前端照 API 总表联调 graph 三口，先看到形态）→ 图谱引擎/抽取管线纯内部进场 + 第一拍接真（build/disambiguate 两口转实算）→ 消歧/增量删除治理两课 → 多跳查询收口第二拍接真（query，三口全真，S7 验收数字转实测）**。
+> **过关判据**：stub 阶段前端联调通（graph 三口静态形态：建图报告三行/证据链逐链两行/消歧账四行）；build 两遍边数不变(MERGE 幂等)；三跳证据链贯通 vs 向量 1/4 篇。
 > **导航**：[00 篇](00-学习路线卡与开工准备.md)（路线/环境/键域账本/包结构/症状台账）｜上一篇：[15-检索标定与混合检索-调优⑥](15-检索标定与混合检索-调优⑥.md)｜下一篇：[17-重排序工程-调优⑧](17-重排序工程-调优⑧.md)
 > **术语**：「N 篇」= 本文件夹第 N 个文件；「N 篇 §N.M」= 该篇第 N.M 节；「手册」= 31 篇总称。
 
@@ -20,7 +20,16 @@
 
 三个术语先立白话：**三元组**（知识图谱的最小单元：`主体—关系—客体`，如"高危操作—需要—人工审批"）；**MERGE**（图数据库的幂等写法：已存在就更新、不存在才新建——重放多少遍结果都一样）；**证据链**（沿着关系边逐跳走过的路径，每一跳带出处——答案不是一句话，是一条可以逐跳核查的链）。
 
-**机制框·生产五问与 Local/Global 成本结构（15 夹 05 篇 §1/§4）**：图谱不是建出来就完事，生产立项先过五问——**Schema 怎么定、抽取怎么管、实体怎么消歧、增量怎么进、质量怎么评**（本迭代五步就是这五问逐一落地）。成本结构决定选型：**Local 检索**（从问题实体出发沿关系走子图）= **查询时付费**；**Global 检索**（社区摘要答主题性问题）= **索引时付费**（Leiden 社区发现 + 逐层 LLM 摘要 + Map-Reduce 归并——认知锚：本工程不做，多跳证据链已覆盖客服域问题，社区摘要只在"全局主题型"问题占比高时立项）。混合三路的分工（05 篇 §7）：**向量找种子**（迭代 15 的合流检索）→ **图谱走关系**（本迭代）→ **社区摘要答主题**（认知锚）；路由判据次序：全局型最先分流 → 多跳 → 事实兜底——路由器归迭代 24 的 Agentic 路由。
+**机制框·生产五问与 Local/Global 成本结构（15 夹 05 篇 §1/§4）**：图谱不是建出来就完事，生产立项先过五问——**Schema 怎么定、抽取怎么管、实体怎么消歧、增量怎么进、质量怎么评**（本迭代步骤 2-6 就是这五问逐一落地——步骤 1 的契约 stub 是前端先行施工口径，不承载五问）。成本结构决定选型：**Local 检索**（从问题实体出发沿关系走子图）= **查询时付费**；**Global 检索**（社区摘要答主题性问题）= **索引时付费**（Leiden 社区发现 + 逐层 LLM 摘要 + Map-Reduce 归并——认知锚：本工程不做，多跳证据链已覆盖客服域问题，社区摘要只在"全局主题型"问题占比高时立项）。混合三路的分工（05 篇 §7）：**向量找种子**（迭代 15 的合流检索）→ **图谱走关系**（本迭代）→ **社区摘要答主题**（认知锚）；路由判据次序：全局型最先分流 → 多跳 → 事实兜底——路由器归迭代 24 的 Agentic 路由。
+
+**前端可见面速览**（本迭代两类动作对页面的影响——A/B/C 判据见 00 篇 §0.4.2）：
+
+| 类别 | 动作 | 页面上哪里可见 / 前端要不要动 |
+|---|---|---|
+| A 类·新增端点 | graph 三口（`/test15/graph` 的 build 幂等建图 / query 多跳证据链 / disambiguate 消歧三层）——stub 先行（§16.2） | 调优演示口（界面基调「端点 ≠ 页面」：迭代 16 不新增导航项），以页面内组件形态接入与否由型 A 提示词按 IA 落位裁定；无论接不接，curl 永远可验同一契约 |
+| C 类·纯内部 | KnowledgeGraph 图谱引擎 + ExtractionStubChatModel 抽取桩 + GraphIngestService 抽取管线/消歧三层 + MultiHopQueryService 多跳查询（§16.3-§16.7） | 无 HTTP 契约变化，前端零改动——验证出口 = graph 三口响应文本（建图报告/证据链/消歧账的引擎实算值） |
+
+（本迭代无 B 类——`/test15/chat` 与迭代 15 刚换好的检索链契约、行为都保持终态：图谱扩展路是检索管线的第二条路径，本迭代它只经 graph 三口这个**管理出口**露面，证据链拼进问答上下文的接线在生产态接入说明（§16.7 机制框·子图边界）——不经任何既有端点的出口，前端零改动。）
 
 ## 16.1 全景时序图
 
@@ -57,7 +66,129 @@ sequenceDiagram
 
 上半段是**离线**：抽取桩按文档回三元组 JSON，词表校验与低置信分流把"自由生长"挡在图外，MERGE 让重放幂等；下半段是**在线**：限跳 BFS 走出证据链，每一跳带条件与出处，尾部自动附上向量单跳对照——"单跳答不全"眼见为实。
 
-## 16.2 步骤 1：图谱引擎与本体（Schema 三原则）
+**本篇施工路线（前端先行流程）**：上图是**终态**。到达它分六拍——**步骤 1 只立契约形状**（graph 三口返回静态多行文本：建图报告/证据链/消歧账与终态实测逐字同形——前端照 API 总表联调；但图谱不建、抽取不跑、BFS 不走，evictDoc/entity/hops 只回显进表头槽位，行为是假的，这是 stub 阶段的预期）；**步骤 2/3 造零件 + 第一拍接真**（图谱引擎 → 抽取管线进场后，GraphAdminController 整类替换 stub → 真：build/disambiguate 两口从静态样本换引擎实算，query 仍 stub）；**步骤 4/5 治理两课**（消歧三层与增量删除三步序——验证出口就是已接真的两口）；**步骤 6 多跳查询 + 第二拍接真**（MultiHopQueryService 进场后整类替换到终态：query 接真，三口全真，S7 的验收数字从静态样本转实测）。前端在步骤 1 之后就**零改动**——契约没变，变的只是后端内部（这正是"前端该报错报错、后端跟上就正常"的流程：前端是契约的消费者，不是跟随者）。
+
+## 16.2 步骤 1：契约 stub（前端先行联调）
+
+三问先行：它是干什么的 = 把本迭代唯一的 HTTP 新面（`/test15/graph` 三口：build 幂等建图/query 多跳证据链/disambiguate 消歧三层）的**契约形状**立起来——controller 返回静态多行文本（建图报告/证据链/消歧账，与终态实测逐字同形），不建图谱、不跑抽取、不走 BFS，同时是前端联调的 API 总表事实源（契约事实源唯一，见 00 篇 §0.4.2——本迭代开工即在总表登记 `/test15/graph` 三行）；为什么此刻就有 = graph 三口是本迭代唯一的 HTTP 面，图谱引擎/抽取桩/抽取管线/多跳查询这些主角全是纯内部或后置动作（验证出口 = 三口响应文本），它们等的不是实现，是**契约**——stub 一立，三口立刻真实可调；为什么只返回静态值 = KnowledgeGraph（步骤 2）、抽取桩与抽取管线（步骤 3）、消歧三层（步骤 4）、增量删除三步序（步骤 5）与多跳查询（步骤 6）才是本迭代的学习内容，本步混进来只会让"形状"和"行为"搅在一起——骨架先行的判据就是入口先活、后续步整类替换闭环（顺带修掉"前面节 curl 打后面节才写的 controller"的时序裂缝：建图/消歧两组 curl 原本打在 controller 登场之前，stub 先行后三口从本步起全程可调）。
+
+三口的契约形态都是**多行文本不是 JSON**——按整块渲染（建图报告三行/证据链逐链两行/消歧账四行），stub 按验收样例同形回静态文本；build 的 evictDoc 与 query 的 entity/hops 只回显进表头槽位，报告恒回全量新建形态、链账恒回「退款」三链形态（MERGE 幂等计数、低置信分流、子图检索是步骤 3/6 的行为）。
+
+```java
+// test/test15/kb/controller/GraphAdminController.java
+package test.test15.kb.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+
+/**
+ * 图谱管理端点(契约 stub 版):build 幂等建图 / query 多跳证据链 / disambiguate 消歧三层。
+ * 前端先行流程:先立契约形状——三口输出与真实现验收样例逐字同形,graph 三口照 API 总表联调;
+ * 本步不建图谱、不跑抽取、不走 BFS——边数/证据链/证据值全是静态样本值,
+ * evictDoc/entity/hops 只回显进表头槽位(行为是假的,这是 stub 阶段预期,不是缺陷)。
+ * stub 无阻塞调用,Mono.just 直回;接真拍整类替换时换 fromCallable + boundedElastic
+ * (建图抽取与 BFS 是进程内同步计算,EventLoop 上不许直跑——与迭代 15 的检索口同一纪律)。
+ * 按界面基调「端点 ≠ 页面」:迭代 16 不新增导航项,graph 三口是调优演示口,curl 永远可验。
+ */
+@RestController
+@RequestMapping("/test15/graph")
+public class GraphAdminController {
+
+    /** 建图 stub:evictDoc 回显进表头槽位,报告恒回全量新建形态——图谱引擎/抽取管线是步骤 2/3 的件 */
+    @GetMapping("/build")
+    public Mono<String> build(@RequestParam(required = false) String evictDoc) {
+        return Mono.just("建图报告" + (evictDoc == null || evictDoc.isEmpty() ? "" : "(增量删除 " + evictDoc + ")") + ":\n"
+                + "  抽取语料=11 篇 | 本轮新增边=13 | 图规模: 13 边 / 22 节点\n"
+                + "  MERGE 重放命中=0(连打两遍:边数不变即幂等) | 低置信仲裁队列=1 条(0.6<0.7 不建边)");
+    }
+
+    /** 多跳证据链 stub:entity/hops 回显进表头槽位,链账恒回「退款」三链形态——图谱与 BFS 是步骤 2-6 的件 */
+    @GetMapping("/query")
+    public Mono<String> query(@RequestParam String entity,
+                              @RequestParam(defaultValue = "3") int hops,
+                              @RequestParam(required = false) String relations,
+                              @RequestParam(required = false) String q) {
+        return Mono.just("多跳查询 起点=" + entity + " 请求 hops=" + hops + "(≤3 硬闸,实际按 3 跳执行):\n"
+                + "  链1 (1 跳): 退款 —[支持·7 天内]→ 无条件退款\n"
+                + "       出处: cs-refund-5\n"
+                + "  链2 (1 跳): 退款 —[限制·超过 7 天]→ 已用量折算\n"
+                + "       出处: cs-refund-5\n"
+                + "  链3 (3 跳): 退款 —[属于·金额超一千元]→ 高危操作 —[需要]→ 人工审批 —[触发·30 分钟未处理]→ 审批作废\n"
+                + "       出处: cs-refund-9 → cs-refund-11 → cs-refund-17\n"
+                + "  向量单跳对照: 同一问法 top-5 只捞到链上出处 1/4 篇(cs-refund-5✗ cs-refund-9✓ cs-refund-11✗ cs-refund-17✗)——事实分散多篇,单跳捞不全");
+    }
+
+    /** 消歧三层 stub:四行静态账(0.9911/0.7729 与桩嵌入实算逐字同形)——嵌入实算在步骤 3 接真 */
+    @GetMapping("/disambiguate")
+    public Mono<String> disambiguate() {
+        return Mono.just("消歧三层(规则→向量→LLM,并的权力只给最后一层):\n"
+                + "  退费 → 退款 | L1 别名表 | 合并(登记别名) | 证据=1.0000\n"
+                + "  高危操作(经)人工审批 句对 | L2 嵌入圈候选 | 圈为候选,交 L3(不直接合并) | 证据=0.9911\n"
+                + "  圈候选句对 → 同一规则? | L3 上下文裁决 | 合并(同源重复抽取) | 证据=1.0000\n"
+                + "  无条件退款/无条件退货 | L2 嵌入圈候选 | 未达 0.92 线,保持两个实体 | 证据=0.7729");
+    }
+}
+```
+
+**✅ 立即验证**（stub 阶段的验收 = **前端联调 + curl 五连**；图谱不建、抽取不跑、链不走——都是 stub 阶段预期，不是缺陷）：
+
+```bash
+curl -s "http://127.0.0.1:8082/test15/graph/build"
+curl -s "http://127.0.0.1:8082/test15/graph/build?evictDoc=cs-refund-17" | head -1
+curl -s -G "http://127.0.0.1:8082/test15/graph/query" --data-urlencode "entity=退款" --data-urlencode "hops=3" --data-urlencode "q=退款超过 1000 元怎么办"
+curl -s "http://127.0.0.1:8082/test15/graph/disambiguate"
+curl -s -G "http://127.0.0.1:8082/test15/graph/query" --data-urlencode "entity=账单" | head -1
+```
+
+预期输出（第 1/3/4 发与接真后的验收样例**逐字同形**——这正是契约先行的意义；第 2 发只看表头一行：evictDoc 槽位随参数变增量删除、报告体仍是全量新建数字——这不是引擎失效，是 stub 恒回全量新建形态的预期红灯镜像，增量删除三步序在步骤 5 的两发 curl 重演；第 5 发只看表头一行：entity 槽位回显账单、正文仍是静态退款三链——真子图在步骤 6 接真，接真后同一发走账单自己的边）：
+
+```
+建图报告:
+  抽取语料=11 篇 | 本轮新增边=13 | 图规模: 13 边 / 22 节点
+  MERGE 重放命中=0(连打两遍:边数不变即幂等) | 低置信仲裁队列=1 条(0.6<0.7 不建边)
+建图报告(增量删除 cs-refund-17):
+多跳查询 起点=退款 请求 hops=3(≤3 硬闸,实际按 3 跳执行):
+  链1 (1 跳): 退款 —[支持·7 天内]→ 无条件退款
+       出处: cs-refund-5
+  链2 (1 跳): 退款 —[限制·超过 7 天]→ 已用量折算
+       出处: cs-refund-5
+  链3 (3 跳): 退款 —[属于·金额超一千元]→ 高危操作 —[需要]→ 人工审批 —[触发·30 分钟未处理]→ 审批作废
+       出处: cs-refund-9 → cs-refund-11 → cs-refund-17
+  向量单跳对照: 同一问法 top-5 只捞到链上出处 1/4 篇(cs-refund-5✗ cs-refund-9✓ cs-refund-11✗ cs-refund-17✗)——事实分散多篇,单跳捞不全
+消歧三层(规则→向量→LLM,并的权力只给最后一层):
+  退费 → 退款 | L1 别名表 | 合并(登记别名) | 证据=1.0000
+  高危操作(经)人工审批 句对 | L2 嵌入圈候选 | 圈为候选,交 L3(不直接合并) | 证据=0.9911
+  圈候选句对 → 同一规则? | L3 上下文裁决 | 合并(同源重复抽取) | 证据=1.0000
+  无条件退款/无条件退货 | L2 嵌入圈候选 | 未达 0.92 线,保持两个实体 | 证据=0.7729
+多跳查询 起点=账单 请求 hops=3(≤3 硬闸,实际按 3 跳执行):
+```
+
+**前端页面操作序列**（按界面基调「端点 ≠ 页面」：迭代 16 不新增导航项——graph 三口是调优演示口，以页面内组件形态接入与否由型 A 提示词按 IA 落位裁定；无论接不接，curl 永远可验同一契约。刷新后逐项看）：
+
+| 操作 | 看到什么 | 它验证了契约的哪一段 |
+|---|---|---|
+| 建图口（或 curl）不带参数点「建图」 | 建图报告整块（抽取语料/新增边/图规模 + MERGE 重放/仲裁队列行） | `/graph/build` 报告契约（三行结构 + 数字槽位） |
+| 建图口带 evictDoc=cs-refund-17 再打 | 表头槽位变增量删除，报告体数字不变（stub 恒回全量新建形态） | evictDoc 回显契约；增量删除未接（预期红灯的镜像：行为未实现的"绿"） |
+| 证据链口（或 curl）：entity=退款 hops=3 点「跑证据链」 | 多跳查询整块（三链 + 逐链出处行 + 向量对照行） | `/graph/query` 证据链契约（逐跳 条件·出处 + 单跳对照行） |
+| 证据链口换 entity=账单 再跑 | 表头起点=账单、正文仍是退款三链（stub 不走子图） | entity 回显契约；子图检索未接（接真后同一发走账单的边） |
+| 消歧口（或 curl） | 消歧账整块（四行，L1/L2/L3 分层判定 + 证据值） | `/graph/disambiguate` 消歧账契约（四行分层结构） |
+| 三口连打各两次对比输出 | 每口两次一字不差（全是静态文本） | 契约通、行为未接——确定性在步骤 3/6 由抽取管线与 BFS 引擎保证 |
+
+**失败排查**：
+
+| 症状 | 根因 | 处置 |
+|---|---|---|
+| graph 三口报「HTTP 404」 | GraphAdminController 没写/没启动 | 检查类在 `kb/controller/`，应用是否重启 |
+| query 报 HTTP 400 | 必填参数 entity 没带（hops 走默认 3） | curl 用 `-G --data-urlencode` 带全参数 |
+| evictDoc 报告体仍是 13 边全量新建 | stub 阶段预期——增量删除三步序随步骤 3 第一拍接真 | 不是缺陷；按 §16.6 的两发 curl 重演 13→12 边 |
+| entity=账单 正文还是退款三链 | stub 恒回「退款」样本形态——预期 | 真子图步骤 6 接真（§16.7 的两发 curl） |
+| 多行文本被压成一行 | 字符串拼行的 `\n` 丢了——按整块渲染的契约会糊成一段 | 检查每行末尾的 `\n` 是否齐全（拼行契约与迭代 15 rag 四口同规） |
+
+## 16.3 步骤 2：图谱引擎与本体（Schema 三原则）
 
 三问先行：它是干什么的 = 进程内邻接表图谱引擎（MERGE 幂等/溯源删边/限跳 BFS 防环四件事照生产语义实现）；为什么此刻就有 = 后面抽取、消歧、多跳全部长在它上面；为什么教学态不落 Redis = **状态后端边界不变式**：工程管得着的状态才进 Redis，图谱的生产形态是图数据库（Neo4j）——教学引擎把生产语义（MERGE/溯源/限跳）留在代码里，部署形态留认知锚。
 
@@ -223,7 +354,7 @@ public class KnowledgeGraph {
 
 **机制框·Schema 三原则与本体先行（15 夹 05 篇 §2/§11）**：①**实体类型受控**——类型词表 5-15 个起步（本工程客服域 5 类：业务/操作/角色/规则/渠道），**类型爆炸不可逆**（类型一旦放开，历史边没法批量重归类）；②**关系受控词表**——关系是查询的把手，词表外的边宁可丢弃也不自由生长（本工程 8 种：承诺/属于/需要/触发/支持/升级/保留/限制）；③**`source_chunk_ids` 溯源**——每条边带出处（本工程边溯源三属性 `source_doc + extracted_at + extractor_version`），错边可追责、坏边可撤（增量删除就靠它定位）。**本体先行 schema-first**：先定词表再跑抽取——无本体建图是教材反模式第一条。
 
-## 16.3 步骤 2：抽取管线——桩回 JSON、词表校验、低置信分流
+## 16.4 步骤 3：抽取管线——桩回 JSON、词表校验、低置信分流
 
 三问先行：它是干什么的 = 语料 → 三元组 JSON → 解析 → 词表校验 → MERGE 建图的完整管线；为什么此刻就有 = Schema 定稿了，图要从语料里长出来；为什么用抽取桩 = 真实抽取的 LLM 输出不可复现，桩把**协议形状**（Prompt→JSON→解析→校验）完整演示、数字逐字可对账。
 
@@ -467,7 +598,98 @@ public class GraphIngestService {
 
 **机制框·抽取管线的工程要点（15 夹 05 篇 §3.1/§3.2）**：①**成本账**：抽取成本 ≈ 文档 token×**3-10 倍**（模型要读全文再生成结构），全量抽取前**先 1% 样本验证**抽取质量再放量——教学库 11 篇全量是特权，生产库先抽 11/1100；②**entity() 六重载仅在 CallResponseSpec**——抽取的落地形态就是迭代 2 学过的结构化输出（record + JSON Schema 指令 + 反序列化），本桩的 TripleRec 与之同形；③**低置信分流线 confidence<0.7**：低置信三元组**不建边**、进人工仲裁队列——本工程 0.6 的"退款-兑换-积分兑换"被拦下（它还不在关系词表里，双重违规）；④写图幂等 = Cypher MERGE 的语义——抽取任务重跑/消息重投（at-least-once）都不会把图抽重。
 
-**✅ 立即验证**（连打两遍——第二遍是 MERGE 幂等的现场）：
+**管理出口第一拍接真**（GraphAdminController 整类替换：build/disambiguate 由引擎实算，query 仍 stub）：抽取管线就位，建图与消歧的数字有了产地——三口里依赖已齐的两口先转真，query 等 MultiHopQueryService（步骤 6）进场再接（用到才出现）：
+
+```java
+// test/test15/kb/controller/GraphAdminController.java —— 整类替换:stub → 真(第一拍:build/disambiguate 接真,query 仍 stub)
+package test.test15.kb.controller;
+
+import java.util.StringJoiner;              // ★ 本步新增:建图报告/消歧账拼行要用(stub 拍无此 import)
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;   // ★ 本步新增:引擎实算挪出事件循环(stub 拍 Mono.just 不需要)
+
+import test.test15.kb.service.GraphIngestService;   // ★ 本步新增:抽取管线服务(数字的产地)
+
+/**
+ * 图谱管理端点(第一拍:build/disambiguate 接真,query 仍 stub)。
+ * ★ 本步修改:注入 GraphIngestService 替换 stub 静态样本——建图报告与消歧账由引擎实算产出,
+ *   输出形状与 stub 逐字一致(前端零改动);query 依赖步骤 6 的 MultiHopQueryService,
+ *   按"用到才出现"的纪律本拍保持 stub。变的只是数字的来源,契约一个字节没动。
+ * 建图与消歧是进程内同步计算——fromCallable + boundedElastic 挪出 EventLoop。
+ */
+@RestController
+@RequestMapping("/test15/graph")
+public class GraphAdminController {
+
+    private final GraphIngestService ingest;   // ★ 本步新增:抽取管线服务(替换 stub 静态文本)
+
+    // ★ 本步修改:无参变一参(少注入 = 第一发 curl 就 NPE)
+    public GraphAdminController(GraphIngestService ingest) {
+        this.ingest = ingest;
+    }
+
+    /** 建图:连打两遍看 MERGE 幂等(第二遍边数不变、重放计数增长);evictDoc 演示增量删除三步序 */
+    @GetMapping("/build")
+    public Mono<String> build(@RequestParam(required = false) String evictDoc) {
+        // ★ 本步修改:静态报告 → 引擎实算(BuildReport 取数 + StringJoiner 拼行,输出与 stub 逐字同形)
+        return Mono.fromCallable(() -> {
+            GraphIngestService.BuildReport r = ingest.build(evictDoc);
+            StringJoiner out = new StringJoiner("\n");
+            out.add("建图报告" + (evictDoc == null || evictDoc.isEmpty() ? "" : "(增量删除 " + evictDoc + ")") + ":");
+            out.add("  抽取语料=" + r.docsExtracted() + " 篇 | 本轮新增边=" + r.edgesAdded()
+                    + " | 图规模: " + r.edgeCount() + " 边 / " + r.nodeCount() + " 节点");
+            out.add("  MERGE 重放命中=" + r.mergeReplays() + "(连打两遍:边数不变即幂等) | 低置信仲裁队列="
+                    + r.arbitrationSize() + " 条(0.6<0.7 不建边)");
+            if (!r.purgedOrphans().isEmpty()) {
+                out.add("  清孤儿: " + String.join(",", r.purgedOrphans()) + "(删边后无连接的节点)");
+            }
+            return out.toString();
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 多跳证据链 stub:entity/hops 回显进表头,链账恒回「退款」三链形态——第二拍(步骤 6)整类替换时接真 */
+    @GetMapping("/query")
+    public Mono<String> query(@RequestParam String entity,
+                              @RequestParam(defaultValue = "3") int hops,
+                              @RequestParam(required = false) String relations,
+                              @RequestParam(required = false) String q) {
+        // ★ 本步保持 stub:步骤 1 的静态三链原样保留——证据链引擎是步骤 6 的件,不提前注入
+        return Mono.just("多跳查询 起点=" + entity + " 请求 hops=" + hops + "(≤3 硬闸,实际按 3 跳执行):\n"
+                + "  链1 (1 跳): 退款 —[支持·7 天内]→ 无条件退款\n"
+                + "       出处: cs-refund-5\n"
+                + "  链2 (1 跳): 退款 —[限制·超过 7 天]→ 已用量折算\n"
+                + "       出处: cs-refund-5\n"
+                + "  链3 (3 跳): 退款 —[属于·金额超一千元]→ 高危操作 —[需要]→ 人工审批 —[触发·30 分钟未处理]→ 审批作废\n"
+                + "       出处: cs-refund-9 → cs-refund-11 → cs-refund-17\n"
+                + "  向量单跳对照: 同一问法 top-5 只捞到链上出处 1/4 篇(cs-refund-5✗ cs-refund-9✓ cs-refund-11✗ cs-refund-17✗)——事实分散多篇,单跳捞不全");
+    }
+
+    /** 消歧三层:L1 规则合并 / L2 向量圈候选(0.92 线) / L3 上下文裁决 */
+    @GetMapping("/disambiguate")
+    public Mono<String> disambiguate() {
+        // ★ 本步修改:静态四行 → 桩嵌入实算(0.9911/0.7729 由 VecMath.cosine 实量出来)
+        return Mono.fromCallable(() -> {
+            StringJoiner out = new StringJoiner("\n");
+            out.add("消歧三层(规则→向量→LLM,并的权力只给最后一层):");
+            for (GraphIngestService.DisambiguationRow row : ingest.disambiguate()) {
+                out.add(("  %s | %s | %s | 证据=%.4f").formatted(row.pair(), row.layer(),
+                        row.verdict(), row.evidence()));
+            }
+            return out.toString();
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+}
+```
+
+（与 stub 版对照，本拍变了三处：① 构造器无参变一参，注入 `GraphIngestService`；② `build`/`disambiguate` 从静态文本换成 `Mono.fromCallable(...).subscribeOn(boundedElastic())` 的引擎实算；③ `query` **保持 stub**——它依赖步骤 6 的 `MultiHopQueryService`，按"用到才出现"的纪律不提前注入。build/disambiguate 的输出**形状一个字没变**——这正是前端零改动的契约承诺；变的只有数字的来源：静态样本转引擎实测——stub 拍连打两遍恒回"新增边=13、重放命中=0"，本拍起第二遍翻"新增边=0、重放命中=13"。）
+
+**✅ 立即验证**（**stub 行为转真点**：步骤 1 里 build 恒回全量新建形态、重放命中恒 0——从本拍起 MERGE 幂等真跑。连打两遍——第二遍是幂等的现场）：
 
 ```bash
 curl -s "http://127.0.0.1:8082/test15/graph/build"
@@ -496,11 +718,11 @@ curl -s "http://127.0.0.1:8082/test15/graph/build"
 | 边数超过 13 | 词表校验被跳过（"兑换"这种词表外关系进了图） | 类型校验与关系校验两道闸都不能省——本体失守从第一条例外边开始 |
 | 仲裁队列空的 | 低置信分流线写在 merge 之后 | 分流必须**在建边之前**——先拦再建，不是建了再删 |
 
-## 16.4 步骤 3：消歧三层——并的权力只给最后一层
+## 16.5 步骤 4：消歧三层——并的权力只给最后一层
 
 消歧的收益判断一句话：**错并一例，污染一片**（两个不同实体的边混到一个节点上，所有经过它的查询都被带偏）——所以三层各司其职：**L1 别名表**（规则命中，置信 1.0，登记过的别名直接归一）；**L2 嵌入相似度**（阈值 0.92 **圈候选不直接合并**——相似不等于同义）；**L3 LLM 按上下文裁决**（唯一有权说"并"的一层）。教材反模式第二条就是"消歧全自动"——跳过 L3 的自动合并是污染之源。
 
-**✅ 立即验证**：
+**✅ 立即验证**（disambiguate 在 §16.4 第一拍已接真——本步第一次打它，看到的就是桩嵌入实算值）：
 
 ```bash
 curl -s "http://127.0.0.1:8082/test15/graph/disambiguate"
@@ -516,11 +738,11 @@ curl -s "http://127.0.0.1:8082/test15/graph/disambiguate"
   无条件退款/无条件退货 | L2 嵌入圈候选 | 未达 0.92 线,保持两个实体 | 证据=0.7729
 ```
 
-## 16.5 步骤 4：增量删除三步序——次序反了留悬挂边
+## 16.6 步骤 5：增量删除三步序——次序反了留悬挂边
 
 增量三策略（05 篇 §6.1/§6.2）：**CDC 按 docId**（文档删改事件驱动，本工程形态）、**影响重算**（改了图结构后受影响的社区摘要重算——社区摘要本工程不做，锚在 5 篇）、**版本化全量重建**（Schema 大改时新版本图从头建）。删除不是单步动作，是**三步序**：**先删边**（按溯源 `source_doc` 撤）→ **MERGE 新版**（其余语料重抽）→ **清孤儿**（没有任何边相连的节点）——次序反了（先删节点/先重建再删边）会留**悬挂边**（边指向已删节点）。
 
-**✅ 立即验证**（逐出 cs-refund-17 再恢复）：
+**✅ 立即验证**（build 的 evictDoc 分支在 §16.4 第一拍已接真——本步第一次演它。逐出 cs-refund-17 再恢复）：
 
 ```bash
 curl -s "http://127.0.0.1:8082/test15/graph/build?evictDoc=cs-refund-17"
@@ -542,9 +764,9 @@ curl -s "http://127.0.0.1:8082/test15/graph/build"
   MERGE 重放命中=37(连打两遍:边数不变即幂等) | 低置信仲裁队列=1 条(0.6<0.7 不建边)
 ```
 
-## 16.6 步骤 5：多跳查询——证据链输出与质量门禁
+## 16.7 步骤 6：多跳查询——证据链输出与质量门禁（含 query 收口真实化）
 
-多跳查询服务（限跳 BFS + 证据链 + 向量单跳对照）与管理出口：
+三问先行：它是干什么的 = 多跳查询服务（限跳 BFS + 证据链 + 向量单跳对照），加上本篇的**收口拍**——GraphAdminController 第二拍整类替换，query 从 stub 静态三链换成 BFS 引擎实算，graph 三口全真到终态；为什么此刻才接真 = 契约形状已在步骤 1 联调通，query 的行为还一直是假的——图没走、链没拼、对照没算，S7 的验收数字（三跳贯通 vs 单跳 1/4）全在这里出，静态样本顶不了岗；为什么 build/disambiguate 本拍不再动 = 两口已在步骤 3 第一拍接真，本拍逐字不动——整类替换只换"还没真的那口"。
 
 ```java
 // test/test15/kb/service/MultiHopQueryService.java —— 多跳查询:限跳 BFS + 证据链输出 + 向量单跳对照
@@ -617,10 +839,10 @@ public class MultiHopQueryService {
 ```
 
 ```java
-// test/test15/kb/controller/GraphAdminController.java —— 图谱三出口:建图幂等 / 多跳证据链 / 消歧三层
+// test/test15/kb/controller/GraphAdminController.java —— 整类替换:stub → 真(第二拍:query 接真,三口全真终态)
 package test.test15.kb.controller;
 
-import java.util.Set;
+import java.util.Set;                       // ★ 本步新增:query 的关系过滤参数要用(第一拍无此 import)
 import java.util.StringJoiner;
 
 import org.springframework.web.bind.annotation.GetMapping;
@@ -631,10 +853,13 @@ import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import test.test15.kb.service.GraphIngestService;
-import test.test15.kb.service.MultiHopQueryService;
+import test.test15.kb.service.MultiHopQueryService;   // ★ 本步新增:多跳查询服务(证据链的产地)
 
 /**
- * 图谱管理出口(全部确定性输出):build 建图+幂等重放对照 / query 多跳证据链 / disambiguate 消歧三层。
+ * 图谱管理端点——终态:build/query/disambiguate 三口全真。
+ * ★ 本步修改:注入 MultiHopQueryService 并把 query 从 stub 静态三链换成引擎实算——
+ *   证据链逐跳真走、向量对照真算,输出形状与 stub 逐字一致(前端零改动);
+ *   build/disambiguate 与第一拍(步骤 3)逐字相同,本拍不动。
  * 建图与 BFS 是进程内同步计算——fromCallable + boundedElastic 挪出 EventLoop。
  */
 @RestController
@@ -642,8 +867,9 @@ import test.test15.kb.service.MultiHopQueryService;
 public class GraphAdminController {
 
     private final GraphIngestService ingest;
-    private final MultiHopQueryService multiHop;
+    private final MultiHopQueryService multiHop;   // ★ 本步新增:多跳查询服务(替换 stub 静态三链)
 
+    // ★ 本步修改:一参变两参(少注入 multiHop = 第一发 query 就 NPE)
     public GraphAdminController(GraphIngestService ingest, MultiHopQueryService multiHop) {
         this.ingest = ingest;
         this.multiHop = multiHop;
@@ -673,6 +899,7 @@ public class GraphAdminController {
                               @RequestParam(defaultValue = "3") int hops,
                               @RequestParam(required = false) String relations,
                               @RequestParam(required = false) String q) {
+        // ★ 本步修改:stub 静态三链 → BFS 引擎实算(entity 真走子图/hops 真被硬闸钳制/relations 真过滤)
         return Mono.fromCallable(() -> {
             Set<String> relFilter = relations == null || relations.isEmpty()
                     ? Set.of() : Set.of(relations.split(","));
@@ -707,7 +934,9 @@ public class GraphAdminController {
 }
 ```
 
-**✅ 立即验证**（多跳证据链 + 硬闸 + 单跳对照）：
+（与第一拍对照，本拍变了三处：① 构造器一参变两参，注入 `MultiHopQueryService`；② `query` 从 stub 静态三链换成 BFS 引擎实算；③ import 区补 `Set` 与 `MultiHopQueryService` 两行。三口输出的**形状一个字没变**——这正是前端零改动的契约承诺；变的只有数字的来源：stub 拍 `entity=账单` 仍回退款三链、`hops` 只回显不钳制，本拍起同一发走账单自己的子图、hops=5 被 ≤3 硬闸钳回"实际按 3 跳执行"。）
+
+**✅ 立即验证**（**stub 行为转真点**：步骤 1 里 query 恒回「退款」三链静态形态、hops 只回显——从本拍起证据链真走、硬闸真钳。多跳证据链 + 硬闸 + 单跳对照，两次冷启动逐字节一致）：
 
 ```bash
 curl -G 'http://127.0.0.1:8082/test15/graph/query' --data-urlencode 'entity=退款' --data-urlencode 'hops=3' --data-urlencode 'q=退款超过 1000 元怎么办'
@@ -742,24 +971,24 @@ curl -G 'http://127.0.0.1:8082/test15/graph/query' --data-urlencode 'entity=退�
 
 | 反模式 | 本工程的防它之处 |
 |------|------|
-| 无本体建图 | 词表三件套前置（§16.2 机制框）：类型 5 类/关系 8 种/溯源三属性 |
-| 消歧全自动 | 并的权力只给 L3（§16.4）；L2 只圈候选 |
-| 只建图不评估 | 质量门禁 + 多跳 A/B（§16.6）：单跳 1/4 vs 图谱 4/4 |
+| 无本体建图 | 词表三件套前置（§16.3 机制框）：类型 5 类/关系 8 种/溯源三属性 |
+| 消歧全自动 | 并的权力只给 L3（§16.5）；L2 只圈候选 |
+| 只建图不评估 | 质量门禁 + 多跳 A/B（§16.7）：单跳 1/4 vs 图谱 4/4 |
 | 全局当默认 | Local 先行：溢价只来自多跳；社区摘要只是认知锚 |
 | 图谱与向量二选一 | 混合三路：向量找种子 → 图谱走关系 → 社区摘要答主题（§16 机制框） |
 
-## 16.7 迭代 16 收尾六件套
+## 16.8 迭代 16 收尾六件套
 
 **① 自检四问**：
 
 1. 图谱的溢价从哪来？什么时候**不该**建图？（→ §16 开场：只来自多跳问题；单跳事实/纯语义匹配用迭代 15 的合流检索就够——不为多跳付钱就不为图谱付钱）
-2. 0.6 置信的三元组为什么连图都没进？它去哪了？（→ §16.3：低置信分流线在建边之前，进仲裁队列等人裁——先拦再建，不是建了再删）
-3. 增量删除为什么是三步序？次序反了会发生什么？（→ §16.5：先删边→MERGE 新版→清孤儿；次序反了留悬挂边——边指向已删节点，查询时炸或带偏）
-4. 证据链和向量检索的答案有什么本质区别？（→ §16.6：证据链是**可逐跳核查的关系结构**（每跳带条件与出处），向量答案是"最像的几段文本"——链条后半截单跳永远缺席）
+2. 0.6 置信的三元组为什么连图都没进？它去哪了？（→ §16.4：低置信分流线在建边之前，进仲裁队列等人裁——先拦再建，不是建了再删）
+3. 增量删除为什么是三步序？次序反了会发生什么？（→ §16.6：先删边→MERGE 新版→清孤儿；次序反了留悬挂边——边指向已删节点，查询时炸或带偏）
+4. 证据链和向量检索的答案有什么本质区别？（→ §16.7：证据链是**可逐跳核查的关系结构**（每跳带条件与出处），向量答案是"最像的几段文本"——链条后半截单跳永远缺席）
 
 **② 键清单**：零新增键域（教学态图谱是进程内邻接表；生产形态 = 图数据库——**状态后端边界不变式**：工程管得着的才进 Redis，图谱存图库，收官对账无键可并）。
 
-**③ 工程结构盘点**：kb 微服务 +5 类：stub 2（KnowledgeGraph/ExtractionStubChatModel）+ service 2（GraphIngestService/MultiHopQueryService）+ controller 1（GraphAdminController）。共 **94 类 + 启动类**（92 + 03/08 篇两个跨服务契约类）。00 篇 §0.4 地图核对：kb/service/GraphRagService(16) 实名拆分为入库（GraphIngestService）与查询（MultiHopQueryService）两类（离线管线与在线查询的职责边界），GraphAdminController 为地图外零件——**地图偏差（拆分+零件清单），收官对账并入**。
+**③ 工程结构盘点**：kb 微服务 +5 类：stub 2（KnowledgeGraph/ExtractionStubChatModel）+ service 2（GraphIngestService/MultiHopQueryService）+ controller 1（GraphAdminController——经步骤 1 stub 立契约、步骤 3 第一拍整类替换接真 build/disambiguate、步骤 6 第二拍整类替换接真 query）。共 **94 类 + 启动类**（92 + 03/08 篇两个跨服务契约类）。00 篇 §0.4 地图核对：kb/service/GraphRagService(16) 实名拆分为入库（GraphIngestService）与查询（MultiHopQueryService）两类（离线管线与在线查询的职责边界），GraphAdminController 为地图外零件——**地图偏差（拆分+零件清单），收官对账并入**。
 
 **④ 坐标系回报**：**数据面** = kb 微服务新增"图谱扩展路"（离线抽取建图 + 在线多跳查询），与迭代 15 的合流检索并列为第二条检索路径；**控制面** = 建图管理端点 + 质量门禁（孤儿率/多跳 A/B）+ 低置信仲裁队列（HITL 的图谱形态——迭代 8 的人工审批哲学在知识治理上的复用）；**状态后端** = 零键域变更（教学态邻接表在进程内）。
 

@@ -1,7 +1,7 @@
 # 10. 上下文工程与 Token 预算：账单这个月翻了三倍【调优①】
 
-> **定位**：本篇 = **迭代 10**（30 个迭代中的第 10 篇）。**动手件**：TokenEstimator + BudgetAllocateService + ContextAssemblyService + 压缩 Advisor。
-> **过关判据**：【上下文账】分层报告；>20 条触发摘要；before 40K → after 预算内 8K + 摘要 3600。
+> **定位**：本篇 = **迭代 10**（30 个迭代中的第 10 篇）。**动手件**：契约 stub 两口先行（V2 播种 + V2 问答）→ TokenEstimator + BudgetAllocateService + HistoryCompactionService + 压缩 Advisor + ContextAssemblyService（V2 stub 整类替换 → 真）。**施工路线 = 契约 stub 先行（前端照 API 总表联调 V2 调优链两口，先看到形态）→ 三个零件（粗估/配额/压缩）纯内部进场 → 统一管线收口真实化（stub 整类替换 → 真，旧链同步挂压缩 Advisor）**。
+> **过关判据**：stub 阶段前端联调通（V2 两口：播种回执行 + 调优账形态）；【上下文账】分层报告；>20 条触发摘要；before 40K → after 预算内 8K + 摘要 3600。
 > **导航**：[00 篇](00-学习路线卡与开工准备.md)（路线/环境/键域账本/包结构/症状台账）｜上一篇：[09-成本治理与用量计量](09-成本治理与用量计量.md)｜下一篇：[11-评估基线先行-调优②](11-评估基线先行-调优②.md)
 > **术语**：「N 篇」= 本文件夹第 N 个文件；「N 篇 §N.M」= 该篇第 N.M 节；「手册」= 31 篇总称。
 
@@ -14,9 +14,17 @@
 
 | 调什么（一组调优动作） | 调后数字（before → after） |
 |---|---|
-| **五层拼接**（System→工具 Schema→记忆摘要→RAG→用户输入，稳定度递减/优先级递减/缓存友好）+ **分层预算配额器**（FLOOR 底线层永不裁 / COMPETE 竞争层按比例切同一池子，超配额按层形态裁）+ **三级压缩窗口**（最近 6 轮原样 / 7-20 轮滚动摘要 / 更老只留事实——`MessageWindowChatMemory(maxMessages=20)` 的升级）+ **分层报告账本**（【上下文账】每层裁了什么剩多少） | 同一会话同一问题：**旧装配 ≈2100 token → 新装配 1440 token（-31%）**；历史全量 **1056 → 551 token（-48%）**（老段 738 → 摘要 242，-67%）；RAG 命中 7 块 raw 997 → 配额 850 内装 745（低分两块整块让位）；三轮装配全部落在 8000 预算内，**预算命中率 100%**——数字出自步骤 4 的桩链实测，逐字可复现 |
+| **五层拼接**（System→工具 Schema→记忆摘要→RAG→用户输入，稳定度递减/优先级递减/缓存友好）+ **分层预算配额器**（FLOOR 底线层永不裁 / COMPETE 竞争层按比例切同一池子，超配额按层形态裁）+ **三级压缩窗口**（最近 6 轮原样 / 7-20 轮滚动摘要 / 更老只留事实——`MessageWindowChatMemory(maxMessages=20)` 的升级）+ **分层报告账本**（【上下文账】每层裁了什么剩多少） | 同一会话同一问题：**旧装配 ≈2100 token → 新装配 1440 token（-31%）**；历史全量 **1056 → 551 token（-48%）**（老段 738 → 摘要 242，-67%）；RAG 命中 7 块 raw 997 → 配额 850 内装 745（低分两块整块让位）；三轮装配全部落在 8000 预算内，**预算命中率 100%**——数字出自步骤 5 的桩链实测，逐字可复现 |
 
 三个术语先立白话：**五层拼接**（按"稳定→易变"的顺序把系统指令、工具清单、记忆摘要、检索结果、用户输入排进一次请求——排法就是钱：稳定层在前才有缓存命中，易变层在后才不毁前缀）；**预算分配器**（把 8000 token 的输入预算当成一张预算表分给五层——系统提示和用户输入是"保底工资"永不裁，检索和历史是"竞争经费"超了就裁）；**滚动摘要**（老对话不再硬丢，而是压成一段"≤200 字、数字与否定类事实一个不丢"的摘要——`MessageWindowChatMemory` 的窗口从此是压缩的起点而不是信息的坟场）。
+
+**前端可见面速览**（本迭代三类动作对页面的影响——A/B/C 判据见 00 篇 §0.4.2）：
+
+| 类别 | 动作 | 页面上哪里可见 / 前端要不要动 |
+|---|---|---|
+| A 类·新增端点 | `/test15/v2/seed`（播种）与 `/test15/v2/chat`（V2 问答 + 调优账）——stub 先行（§10.2） | V2 调优链是调优演示口（界面基调「端点 ≠ 页面」：迭代 10 不新增导航项），以页面内组件形态接入与否由型 A 提示词按 IA 落位裁定；无论接不接，curl 永远可验同一契约 |
+| B 类·能力升级（契约不变） | 旧链 `/test15/chat` 挂压缩 Advisor（§10.6 ChatConfig 增量）——出口仍是流式纯文本 | **帧形态/出口形态零变化**，前端解析零适配；页面可见变化 = 长会话不再"第 21 条起硬丢最老消息"（订单号/审批单号随摘要保留），token 用量在迭代 9 的计量账上走低；【压缩·旧链】行只进控制台日志、不经流 |
+| C 类·纯内部 | TokenEstimator/BudgetAllocateService/HistoryCompactionService/FakeChatModel 桩、V2 内存 Store（§10.3-§10.5） | 无 HTTP 契约变化，前端零改动——验证出口 = 控制台日志（【压缩】【预算分配】【上下文账】【计量】行）+ V2 响应体账本 |
 
 ## 10.1 全景时序图
 
@@ -56,7 +64,110 @@ sequenceDiagram
 
 **看图**：上半段的 opt 框是 before——旧链的记忆与 RAG 两个 Advisor 各干各的，没有任何人回答"这一轮该花多少 token"；下面的主干是 after——**压缩决策先行**（摘要与近 6 轮窗口是装配原料），**预算分配居中**（底线层先扣、竞争层按比例切、超配额整块淘汰），**五层组装收口**（装配用的就是分配后 kept 文本——账上多少、发给模型的就是多少），最后**回合入账**（本轮问答对进存储，下一轮它就是历史）。双链同业务：`/test15/chat`（旧链，真模型）与 `/test15/v2/chat`（新链，桩）并存对照——旧链是 before 的活标本，新链是 after 的确定性实验台。
 
-## 10.2 步骤 1：TokenEstimator——先把"多少 token"变成可计算的
+**本篇施工路线（前端先行流程）**：上图是**终态**。到达它分五拍——**步骤 1 只立契约形状**（V2 两口返回静态形态：播种回执行 + 调优账验收样例同形——前端照 API 总表联调；但历史不进存储、压缩不发生、账本数字是静态样本，行为是假的，这是 stub 阶段的预期）；**步骤 2/3/4 造零件**（粗估器/预算分配器/三级压缩窗口——纯内部动作，前端零改动）；**步骤 5 收口真实化**（统一管线装配，ChatV2Controller 整类替换 stub → 真，账本数字转真；旧链同步挂压缩 Advisor——B 类契约不变）。前端在步骤 1 之后就**零改动**——契约没变，变的只是后端内部（这正是"前端该报错报错、后端跟上就正常"的流程：前端是契约的消费者，不是跟随者）。
+
+## 10.2 步骤 1：契约 stub（前端先行联调）
+
+三问先行：它是干什么的 = 把本迭代 2 个新端点（`/test15/v2/seed` 播种、`/test15/v2/chat` V2 问答）的**契约形状**立起来——controller 返回静态形态（播种回执行 + 调优账多行文本，与真实现逐字同形），不接压缩、不跑预算分配，同时是前端联调的 API 总表事实源（契约事实源唯一，见 00 篇 §0.4.2）；为什么此刻就有 = V2 调优链是本迭代唯一的 HTTP 新面，粗估/配额/压缩这些主角全是纯内部动作（验证出口 = 控制台日志 + 响应体账本），它们等的不是实现，是**契约**——stub 一立，两口立刻真实可调；为什么只返回静态值 = TokenEstimator（步骤 2）、BudgetAllocateService（步骤 3）、HistoryCompactionService（步骤 4）与统一管线收口（步骤 5）才是本迭代的学习内容，本步混进来只会让"形状"和"行为"搅在一起——骨架先行的判据就是入口先活、后续步整类替换闭环。
+
+两口的契约形态都是**纯文本/多行文本不是 JSON**——前端按整行/整块渲染（播种回执行/调优账五行账本），stub 按验收样例同形回静态文本。
+
+```java
+// test/test15/chat/controller/ChatV2Controller.java
+package test.test15.chat.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+
+/**
+ * V2 调优链端点(契约 stub 版):播种 + 问答两口。
+ * 前端先行流程:先立契约形状——播种回执行与调优账多行文本和真实现逐字同形,
+ * V2 调优链照 API 总表联调;本步不接压缩、不跑预算分配——账本数字是静态样本值,
+ * 历史不进任何存储(行为是假的,这是 stub 阶段预期,不是缺陷)。
+ * 按界面基调「端点 ≠ 页面」:迭代 10 不新增导航项,V2 两口是调优演示口,curl 永远可验。
+ */
+@RestController
+@RequestMapping("/test15/v2")
+public class ChatV2Controller {
+
+    /** 播种脚本轮数上限:与步骤 5 接真后的脚本常量同值 12——钳制行为随契约先立起来 */
+    private static final int SCRIPT_MAX_TURNS = 12;
+
+    /** 播种 stub:回执行与真实现逐字同形——条数按 turns×2 算(播种本身是纯算术;重复播种的累计语义步骤 5 才接真) */
+    @GetMapping("/seed")
+    public Mono<String> seed(@RequestParam String tenantId,
+                             @RequestParam String sessionId,
+                             @RequestParam(defaultValue = "12") int turns) {
+        // stub 阶段:历史不落存储,回执行照真实现形状拼出——轮数钳到脚本上限,>20 条提示分支随形状立起来
+        int size = Math.min(turns, SCRIPT_MAX_TURNS) * 2;
+        return Mono.just("已播种 " + tenantId + ":" + sessionId + ":" + turns + " 轮 " + size + " 条历史"
+                + (size > 20 ? "(>20 条,下一问触发滚动摘要)" : "(未达触发线)"));
+    }
+
+    /** V2 问答 stub:回答正文 + 五行调优账整块静态(chat#1 验收样例同形)——tenantId/sessionId/question
+     *  收下立契约、本轮不消费;真链 chat#2/#3 的账本会随存储变化,stub 恒回 chat#1 形态(步骤 5 接真转真) */
+    @GetMapping("/chat")
+    public Mono<String> chat(@RequestParam String tenantId,
+                             @RequestParam String sessionId,
+                             @RequestParam String question) {
+        // stub 阶段:账本数字是静态样本值——与步骤 5 桩链实测的 chat#1 输出逐字一致(V2 链确定性)
+        return Mono.just("[桩回复] 基于预算内的上下文回答:一般咨询 15 分钟内首次响应;您的订单 A1002 未超 7 天,"
+                + "可走无条件退款(1500 元属高危,需人工审批,审批单 t-7701 处理中)。(固定文本,非真实模型)\n"
+                + "---- 迭代 10 调优账 ----\n"
+                + "历史(全量 1056 token)→ 摘要+近 6 轮(551 token),压缩态=SUMMARIZED(v1)\n"
+                + "旧装配对照(窗口20条全量+RAG全拼+工具) ≈ 2100 token → 新装配合计 1440 token(预算 8000,余 6560)\n"
+                + "【上下文账】System=99/工具=41/摘要=242/RAG=745/输入与近6轮=313/合计=1440/预算=8000\n"
+                + "预算事件: RAG 层整块淘汰 score [0.68, 0.52];近6轮历史 层配额内全量装入\n"
+                + "层序校验: 装配 17 条消息,首 SYSTEM 尾 USER;桩视角层序 17 条,双列一致");
+    }
+}
+```
+
+**✅ 立即验证**（stub 阶段的验收 = **前端联调 + curl 两连**；播种不落存储、账本恒静态——都是 stub 阶段预期，不是缺陷）：
+
+```bash
+curl -s -G "http://127.0.0.1:8082/test15/v2/seed" \
+  --data-urlencode "tenantId=acme" --data-urlencode "sessionId=s-1001" --data-urlencode "turns=12"
+curl -s -G "http://127.0.0.1:8082/test15/v2/chat" \
+  --data-urlencode "tenantId=acme" --data-urlencode "sessionId=s-1001" \
+  --data-urlencode "question=那我的发票抬头改完了吗?"
+```
+
+```
+已播种 acme:s-1001:12 轮 24 条历史(>20 条,下一问触发滚动摘要)
+[桩回复] 基于预算内的上下文回答:一般咨询 15 分钟内首次响应;您的订单 A1002 未超 7 天,可走无条件退款(1500 元属高危,需人工审批,审批单 t-7701 处理中)。(固定文本,非真实模型)
+---- 迭代 10 调优账 ----
+历史(全量 1056 token)→ 摘要+近 6 轮(551 token),压缩态=SUMMARIZED(v1)
+旧装配对照(窗口20条全量+RAG全拼+工具) ≈ 2100 token → 新装配合计 1440 token(预算 8000,余 6560)
+【上下文账】System=99/工具=41/摘要=242/RAG=745/输入与近6轮=313/合计=1440/预算=8000
+预算事件: RAG 层整块淘汰 score [0.68, 0.52];近6轮历史 层配额内全量装入
+层序校验: 装配 17 条消息,首 SYSTEM 尾 USER;桩视角层序 17 条,双列一致
+```
+
+（两段输出与步骤 5 接真后的 chat#1 验收输出**逐字一致**——这正是契约先行的意义；差别只在行为：此刻再连问两枪，账本仍是这一份静态文本，存储/压缩/预算分配都没发生。）
+
+**前端页面操作序列**（按界面基调「端点 ≠ 页面」：迭代 10 不新增导航项——V2 调优链是调优演示口，以页面内组件形态接入与否由型 A 提示词按 IA 落位裁定；无论接不接，curl 永远可验同一契约。刷新后逐项看）：
+
+| 操作 | 看到什么 | 它验证了契约的哪一段 |
+|---|---|---|
+| 播种口（或 curl）：填租户/会话、轮数 12 点「播种」 | 回执行「已播种 acme:s-1001:12 轮 24 条历史(>20 条,下一问触发滚动摘要)」 | `/v2/seed` 回执行契约（轮数钳 12 + >20 条提示分支） |
+| 播种口换轮数 5 再播一次 | 回执行变「…5 轮 10 条历史(未达触发线)」 | turns 参数契约 + 未达触发线分支文案 |
+| V2 问答口（或 curl）：任意问题提问 | 回答正文 + 「---- 迭代 10 调优账 ----」五行账本整块（压缩态/新旧对照/【上下文账】/预算事件/层序校验） | `/v2/chat` 多行调优账契约 |
+| 连问三枪再看账本 | **三枪账本一字不差**——存储/压缩/预算分配都没接（预期红灯的镜像：行为未实现的"绿"） | 契约通、行为未接 |
+
+**失败排查**：
+
+| 症状 | 根因 | 处置 |
+|---|---|---|
+| V2 两口报「HTTP 404」 | ChatV2Controller 没写/没启动 | 检查类在 `chat/controller/`，应用是否重启 |
+| seed 报 HTTP 400 | 必填参数没带全（tenantId/sessionId） | curl 用 `-G --data-urlencode` 带全参数 |
+| 回执行条数不是 2×轮数 | turns 超过 12 被钳到脚本上限（与真实现同形的行为） | turns 用 ≤12，或按钳制语义解读回执行 |
+| 播种后问答的账本没变化 | stub 阶段预期——压缩与预算分配在步骤 2-5 才接 | 不是缺陷；按 §10.6 的三枪验证重演 |
+
+## 10.3 步骤 2：TokenEstimator——先把"多少 token"变成可计算的
 
 三问先行：它是干什么的 = 一个零依赖的确定性 token 粗估器，给后面所有"裁不裁"的决策供数；为什么此刻就有 = 预算分配、压缩收益、旧链对照，每个数字都出自它——没有度量就没有调优；为什么用粗估不上真 tokenizer = 预算分配只做"哪层保留/哪层裁掉"的**区间决策**，估算偏差 20% 只影响裁多少、不影响裁谁——**决策精度要求决定度量精度投入**。
 
@@ -101,7 +212,7 @@ public final class TokenEstimator {
 }
 ```
 
-**✅ 立即验证**（本步无独立端点——它的账在步骤 4 的 curl 里逐字兑现：【上下文账】里 System=99/工具=41 每个数字都是 `estimate()` 算出来的，改一个字重跑就会变）。
+**✅ 立即验证**（本步无独立端点——它的账在步骤 5 的 curl 里逐字兑现：【上下文账】里 System=99/工具=41 每个数字都是 `estimate()` 算出来的，改一个字重跑就会变）。
 
 **失败排查**：
 
@@ -110,7 +221,7 @@ public final class TokenEstimator {
 | 粗估数与 DeepSeek 账单的 prompt_tokens 差得远 | 粗估是区间决策的度量，不是计费口径——计费以迭代 9 的 Usage 为准 | 两个口径各管各的岗位：预算器用粗估，账本用 Usage |
 | 中英混排的串估出来偏低 | 词首才计一次是近似——长英文词实际不止 1.3 token | 对英文占比高的层留更大安全余量（竞争池 20% 余量的用途之一） |
 
-## 10.3 步骤 2：BudgetAllocateService——底线层永不裁，竞争层按比例切
+## 10.4 步骤 3：BudgetAllocateService——底线层永不裁，竞争层按比例切
 
 三问先行：它是干什么的 = 把 8000 token 的输入预算按"底线层 + 竞争层"两档分给五层候选，超配额的层按自己的形态裁（块层整块淘汰、文本层尾部截断）；为什么此刻就有 = 压缩解决了"历史怎么变小"，但"这一轮每层各配多少"还没人管——没有预算表的裁剪是乱剪；为什么分两档 = 系统提示锚定身份与约束、用户输入是本轮任务的唯一权威，**谁裁谁死**；RAG 与历史是可重检索、可摘要的"可逆信息"——**压缩可逆信息优先丢弃，不可逆信息保底**（15 夹 00 篇 §8.3 纪律）。
 
@@ -244,7 +355,7 @@ public class BudgetAllocateService {
 }
 ```
 
-**✅ 立即验证**（本步无独立端点——分配报告在步骤 4 响应体的"预算事件"行与【上下文账】行逐字兑现；控制台同步出现 `【预算分配】RAG 层整块淘汰:score=0.52 腾出 94 token` 与 `score=0.68 腾出 158 token` 两行淘汰流水）。
+**✅ 立即验证**（本步无独立端点——分配报告在步骤 5 响应体的"预算事件"行与【上下文账】行逐字兑现；控制台同步出现 `【预算分配】RAG 层整块淘汰:score=0.52 腾出 94 token` 与 `score=0.68 腾出 158 token` 两行淘汰流水）。
 
 **失败排查**：
 
@@ -254,7 +365,7 @@ public class BudgetAllocateService {
 | keptTokens 之和 > 总预算 | 配额比例改成 (int) 之外的进位写法 | 保持向下取整——一格配额的误差换层间永不越池 |
 | 淘汰把高分块丢了 | 块列表不是 score 降序（淘汰从列表尾部走） | 入参前按 score 降序排（预置块/检索结果都要保序） |
 
-## 10.4 步骤 3：HistoryCompactionService——20 条不是终点，是摘要的起点
+## 10.5 步骤 4：HistoryCompactionService——20 条不是终点，是摘要的起点
 
 三问先行：它是干什么的 = 三级压缩窗口的落地——最近 6 轮原样、窗口外老段滚动成摘要、摘要按会话版本化连用；为什么此刻就有 = `MessageWindowChatMemory(maxMessages=20)` 是**硬淘汰**：第 21 条一进来，最老一条直接蒸发——订单号、审批单号、"未确认的扣费不生效"这类否定类事实随窗口滚动丢失，压缩是它的升级而非替代；为什么摘要要版本化 = 每轮重写摘要 = 每轮多一次 LLM 调用 + 前缀漂移毁缓存——**同一版摘要连用多轮**，未覆盖段新增 ≥4 条才升级 v2。
 
@@ -412,7 +523,7 @@ public class HistoryCompactionService {
 | 落地口径 | Spring AI 内可写 | Spring AI 2.x **无 token 级压缩 API**——挂独立服务（Python 推理+HTTP），Java 侧只调用与降级 | 纯规则代码 |
 | 必留原文四情形 | —— | —— | 用户要据此精确操作 / 审计合规留证 / 下游还要精确计算 / 原文本身是交付物 |
 
-> **教程 demo 实证数字（认知锚，15 夹 00 篇 §10）**：420/100 的预算分配实验（底线层 105 + 竞争池 215，实际装配 used 255）；检索结果结构化压缩 1281 → 616 token **省 52%**（schema+聚合+句柄，最高分两块原文一字不动）；缓存联算实例里方案 A（压得狠，50K→30K）净省 2000 而方案 B（压得浅）倒亏、盈亏平衡点 32000 token——本工程的数字一律以自己桩链的实测为准（§10.5 三发 curl），教程数字当作"量级感"的锚。
+> **教程 demo 实证数字（认知锚，15 夹 00 篇 §10）**：420/100 的预算分配实验（底线层 105 + 竞争池 215，实际装配 used 255）；检索结果结构化压缩 1281 → 616 token **省 52%**（schema+聚合+句柄，最高分两块原文一字不动）；缓存联算实例里方案 A（压得狠，50K→30K）净省 2000 而方案 B（压得浅）倒亏、盈亏平衡点 32000 token——本工程的数字一律以自己桩链的实测为准（§10.6 三发 curl），教程数字当作"量级感"的锚。
 
 **路线 A 的摘要质量三验证**（不能只看"读起来像不像"）：①**关键事实保留率**——数字与否定类事实 100% 保留（步骤 4 的摘要桩文本五类事实逐条可对）；②**下游任务准确率 A/B**——同一评测集分别用原始历史与摘要历史跑，差 ≤2pp 才允许上线；③**摘要忠实度**——用 `FactCheckingEvaluator` 逐句核对摘要不出现原文没有的事实（评估器就是迭代 11 的主角）。**组合顺序 C → B → A**：越靠前越便宜、越可逆，结构化信息一旦被摘要改写就回不来——本工程对话历史用路线 A 为主，路线 C 留给工具大载荷（订单列表/日志段）。
 
@@ -491,7 +602,7 @@ public class FakeChatModel implements ChatModel {
 }
 ```
 
-**✅ 立即验证**（压缩与摘要随步骤 4 的 curl 逐字兑现：chat#1 触发摘要 v1、chat#2 复用 v1、chat#3 升级 v2——三种压缩态一轮演示全见）。
+**✅ 立即验证**（压缩与摘要随步骤 5 的 curl 逐字兑现：chat#1 触发摘要 v1、chat#2 复用 v1、chat#3 升级 v2——三种压缩态一轮演示全见）。
 
 **失败排查**：
 
@@ -501,9 +612,9 @@ public class FakeChatModel implements ChatModel {
 | 摘要把订单号压没了 | 摘要指令没写"保留数字与否定类事实"，或换了不带约束的摘要器 | 指令五类事实齐全 + 迭代 11 的忠实度评估器把这道关 |
 | 重启后 V2 会话丢了 | 演示态存储在 JVM 内存 | 真实接入 = 换迭代 5 的 Redis 历史域做 Store，算法零改动 |
 
-## 10.5 步骤 4：ContextAssemblyService + ChatV2Controller——五层组装与【上下文账】
+## 10.6 步骤 5：ContextAssemblyService + ChatV2Controller——五层组装与【上下文账】
 
-三问先行：它是干什么的 = 统一上下文服务（V2 调优链）：压缩决策 → 预算分配 → 五层组装 → 桩调用 → 回合入账 → 账本回显，**一个管线、一份预算、一套优先级**；为什么此刻就有 = 前三步的零件（粗估/配额/压缩/桩）都齐了，收口才能演示"模型到底看到了什么"；为什么装配用分配后的 kept 文本 = 账实一致——【上下文账】说 RAG 只剩 745 token，发给模型的就必须是 745 token 的那 5 块，账上裁掉的块绝不偷渡进 Prompt。
+三问先行：它是干什么的 = 统一上下文服务（V2 调优链）：压缩决策 → 预算分配 → 五层组装 → 桩调用 → 回合入账 → 账本回显，**一个管线、一份预算、一套优先级**；为什么此刻就有 = 前面各步的零件（粗估/配额/压缩/桩）都齐了，收口才能演示"模型到底看到了什么"；为什么装配用分配后的 kept 文本 = 账实一致——【上下文账】说 RAG 只剩 745 token，发给模型的就必须是 745 token 的那 5 块，账上裁掉的块绝不偷渡进 Prompt。
 
 **机制框·五层拼接的排序三原则（15 夹 00 篇 §2.1/§2.2）**：层序不是品味问题，是三个可论证的原则——**稳定度递减**（从不变到每轮都变：System→工具→摘要→RAG→输入）；**优先级递减**（身份 > 能力 > 历史背景 > 本次依据 > 本次诉求）；**缓存友好**（稳定前缀在前最大化 KV Cache 命中——**层序设计 = 缓存设计**）。加上 1 篇 §1.1 的 Lost in the Middle：关键指令放首尾、参考文档居中且精简。**Advisor 分层注入正是这套层序的落地机制**：`defaultSystem`（第 1 层）/`defaultTools`（第 2 层，Schema 由框架生成）/`defaultAdvisors`（第 3/4 层——本工程迭代 4/5 挂的 `MessageChatMemoryAdvisor` 与迭代 2 挂的 `RetrievalAugmentationAdvisor`）/`.user()`（第 5 层）；真实的"MemoryAdvisor.builder().mode(SUMMARY)"是虚构 API——摘要记忆由本迭代的业务层压缩实现。
 
@@ -798,7 +909,7 @@ public class ContextAssemblyService {
 ```
 
 ```java
-// test/test15/chat/controller/ChatV2Controller.java —— V2 调优链端点(与旧链 /test15/chat 双链对照)
+// test/test15/chat/controller/ChatV2Controller.java —— 整类替换:stub → 真(注入统一上下文服务)
 package test.test15.chat.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
@@ -809,12 +920,19 @@ import reactor.core.publisher.Mono;
 
 import test.test15.chat.service.ContextAssemblyService;
 
+/**
+ * V2 调优链端点(与旧链 /test15/chat 双链对照)——终态:两口全真。
+ * ★ 本步修改:注入 ContextAssemblyService 替换 stub 静态形态——播种真进存储、
+ *   问答真跑压缩/预算/五层组装管线,调优账数字转真(响应体形状与 stub 逐字一致,前端零改动)。
+ * 按界面基调「端点 ≠ 页面」:迭代 10 不新增导航项,V2 两口是调优演示口,curl 永远可验。
+ */
 @RestController
 @RequestMapping("/test15/v2")
 public class ChatV2Controller {
 
-    private final ContextAssemblyService assembly;
+    private final ContextAssemblyService assembly;   // ★ 本步新增:统一上下文服务(替换 stub 静态形态)
 
+    // ★ 本步修改:构造器无参变一参(少写赋值 = assembly 为 null,第一枪就 NPE)
     public ChatV2Controller(ContextAssemblyService assembly) {
         this.assembly = assembly;
     }
@@ -825,6 +943,7 @@ public class ChatV2Controller {
                              @RequestParam String sessionId,
                              @RequestParam(defaultValue = "12") int turns) {
         String conversationId = tenantId + ":" + sessionId;
+        // ★ 本步修改:算术回执 → 真播种(脚本对话进存储,>20 条的触发原料从这里来)
         int size = assembly.seed(conversationId, turns);
         return Mono.just("已播种 " + conversationId + ":" + turns + " 轮 " + size + " 条历史"
                 + (size > 20 ? "(>20 条,下一问触发滚动摘要)" : "(未达触发线)"));
@@ -836,10 +955,13 @@ public class ChatV2Controller {
                            @RequestParam String sessionId,
                            @RequestParam String question) {
         String conversationId = tenantId + ":" + sessionId;
+        // ★ 本步修改:静态账本 → 真管线(压缩决策/预算分配/五层组装在 service 内,账本数字由桩链实测产出)
         return assembly.ask(conversationId, question);
     }
 }
 ```
+
+（与 stub 版对照，本拍变了三处：注入 `ContextAssemblyService`、构造器无参变一参、seed/chat 从静态形态换成真服务调用；回执行与调优账的**形状一个字没变**——这正是前端零改动的契约承诺。）
 
 旧链（真模型）也同步升级——**ChatConfig 增量**：压缩 Advisor 挂默认链、排在记忆 Advisor 之后。摘要器走真实 ChatClient（摘要文本以实际返回为准，形态档）；确定性演示走 V2 桩链，两条链共用同一套压缩算法：
 
@@ -974,7 +1096,9 @@ public class HistoryCompactionAdvisor implements CallAdvisor {
 }
 ```
 
-**✅ 立即验证**（重启 → 播种 12 轮 → 连问三枪，三种压缩态与预算事件一次看全）：
+**前端可见面（B 类·契约不变）**：旧链 `/test15/chat` 挂上压缩 Advisor 后，页面上能看到的变化只有一处——长会话的回答不再丢早期事实（第 21 条起最老消息不再硬蒸发，订单号/审批单号/否定类事实随摘要保留）。帧形态零变化：出口仍是迭代 4 立下的流式纯文本，前端解析器零适配；`【压缩·旧链】`行是控制台日志出口，不经流。前端早已按既有契约联调，后端跟上即转绿——这正是"能力升级不走 stub"的形态（A/B/C 判据见篇首速览表；V1 链压缩是兜底岗位——多数会话不达触发线，要现场看它，把 V1 会话喂胖到 token 超线再问一轮）。
+
+**✅ 立即验证**（stub 行为转真点：步骤 1 里播种只算回执、问答只回静态账本——从本拍起播种真进存储、压缩三态 v1/REUSED/v2 真实发生。重启 → 播种 12 轮 → 连问三枪，三种压缩态与预算事件一次看全）：
 
 ```bash
 curl -s -G "http://127.0.0.1:8082/test15/v2/seed" \
@@ -1057,18 +1181,18 @@ curl -s -G "http://127.0.0.1:8082/test15/v2/chat" \
 
 五条反模式逐条对号（9 篇 原文五条）：**全量塞入**（旧链 RAG 全拼——本迭代配额化）；**无压缩**（旧链窗口硬淘汰——本迭代滚动摘要）；**前缀漂移**（System 含时间戳——本工程 System 静态常量，5 篇 §5.2 前缀禁时间戳）；**信息放中间**（关键指令埋在 RAG 中间——五层序 System 首输入尾）；**缓存不分租户**（迭代 12 语义缓存的租户隔离预锚——`conversationId = tenantId:session` 从第一天就是组合键）。
 
-## 10.6 迭代 10 收尾六件套
+## 10.7 迭代 10 收尾六件套
 
 **① 自检四问**：
 
-1. 为什么 RAG 爆炸压 RAG 不砍 System？（→ §10.3 机制框：两条底线——System 锚身份与约束、用户输入是本轮唯一权威，裁了就是"模型忘了自己是谁/用户问了什么"；RAG 是本轮依据，**可重检索 = 可逆信息优先丢弃**；再叠加 Lost in the Middle——关键指令必须占首尾，中间位置本来就记不住）
-2. 近 6 轮为什么按"整条淘汰"而不是文本截断？（→ §10.4：对话原子不劈半条——半句 user 配半句 assistant 等于给模型一段断头对话；尾部截断留给摘要/描述类文本层，两种裁剪粒度按层形态分流）
-3. 摘要版本化省的是什么钱？（→ §10.4 机制框：重写 = 一次摘要 LLM 调用 + 前缀漂移引发的缓存全失效——v1 连用、增量 ≥4 才 v2，这是 4 篇 §4.4 联算判据的三对策之二，第三条"只压动态尾部"由压缩点永远落在历史层兑现）
+1. 为什么 RAG 爆炸压 RAG 不砍 System？（→ §10.4 机制框：两条底线——System 锚身份与约束、用户输入是本轮唯一权威，裁了就是"模型忘了自己是谁/用户问了什么"；RAG 是本轮依据，**可重检索 = 可逆信息优先丢弃**；再叠加 Lost in the Middle——关键指令必须占首尾，中间位置本来就记不住）
+2. 近 6 轮为什么按"整条淘汰"而不是文本截断？（→ §10.5：对话原子不劈半条——半句 user 配半句 assistant 等于给模型一段断头对话；尾部截断留给摘要/描述类文本层，两种裁剪粒度按层形态分流）
+3. 摘要版本化省的是什么钱？（→ §10.5 机制框：重写 = 一次摘要 LLM 调用 + 前缀漂移引发的缓存全失效——v1 连用、增量 ≥4 才 v2，这是 4 篇 §4.4 联算判据的三对策之二，第三条"只压动态尾部"由压缩点永远落在历史层兑现）
 4. V2 链为什么敢零真实 LLM？（→ §10.4 桩：结构保证不靠自觉——桩自建自持不进容器，确定性输出才配写"预期输出原文"；对照旧链真模型走形态档）
 
 **② 键清单**：Redis 键域**零新增**（V2 会话存储是演示态内存 Store，真实接入换迭代 5 的 Redis 历史域——键域账本不动）；Kafka 零新增。新增日志标签：`【压缩】`/`【压缩·旧链】`/`【上下文账】`/`【预算分配】`/`【计量】`（V2 桩调用行）。
 
-**③ 工程结构盘点**：chat 微服务新增上下文/缓存优化角色类（service 3 类：TokenEstimator/BudgetAllocateService/HistoryCompactionService + advisors 1 类：HistoryCompactionAdvisor + stub 1 类：FakeChatModel）；chat 微服务 +2 类（service/ContextAssemblyService、controller/ChatV2Controller）；ChatConfig 增量 1 Bean。共 **50 类 + 启动类**（48 + 03 篇 PlatformApiClient + 08 篇 ApprovalApiClient）。00 篇 §0.4 地图核对：ChatV2Controller/ContextAssemblyService/BudgetAllocateService 三个名字与地图一致；chat 微服务的调优角色新增 advisors/ 与 stub/ 两个角色目录与 TokenEstimator/HistoryCompactionService/HistoryCompactionAdvisor 三个地图外类、chat/service 的 ContextAssemblyService 与地图一致——**地图偏差一处（调优角色类名清单），收官对账并入**。
+**③ 工程结构盘点**：chat 微服务新增上下文/缓存优化角色类（service 3 类：TokenEstimator/BudgetAllocateService/HistoryCompactionService + advisors 1 类：HistoryCompactionAdvisor + stub 1 类：FakeChatModel）；chat 微服务 +2 类（service/ContextAssemblyService、controller/ChatV2Controller——controller 经步骤 1 stub 立契约、步骤 5 整类替换为真）；ChatConfig 增量 1 Bean。共 **50 类 + 启动类**（48 + 03 篇 PlatformApiClient + 08 篇 ApprovalApiClient）。00 篇 §0.4 地图核对：ChatV2Controller/ContextAssemblyService/BudgetAllocateService 三个名字与地图一致；chat 微服务的调优角色新增 advisors/ 与 stub/ 两个角色目录与 TokenEstimator/HistoryCompactionService/HistoryCompactionAdvisor 三个地图外类、chat/service 的 ContextAssemblyService 与地图一致——**地图偏差一处（调优角色类名清单），收官对账并入**。
 
 **④ 坐标系回报**：**控制面** = chat 微服务的调优角色 5 类（预算/压缩是典型控制面岗位：不推理，只决定"模型看到什么、花多少"）；**数据面** = chat 微服务长出 V2 调优链（数据面为控制面的预算决策供数——各层 raw/kept 数字全部由数据面原料产生）；**状态后端** = 键域零变更（V2 会话存储演示态在内存，Redis 历史域是它的生产态落点）。归因链新增一环：迭代 9 的账回答"花了多少"，本迭代的【上下文账】回答"**花在哪一层**"——S1 的第一张诊断表落地。
 

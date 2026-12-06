@@ -1,7 +1,7 @@
 # 8. HITL 审批流：高危退款必须人工审批后才执行一次
 
-> **定位**：本篇 = **迭代 8**（30 个迭代中的第 8 篇）。**动手件**：RefundTools + ApprovalTicketService + RefundGuardToolCallingManager + 锁三件套。
-> **过关判据**：高危拦截出审批单号；approve 后放行；双批准第二笔拦；手工占锁互斥。
+> **定位**：本篇 = **迭代 8**（30 个迭代中的第 8 篇）。**动手件**：契约 stub 九口先行（approval 七口 + toolhub 两口）→ ApprovalTicketService 状态机 + HighRiskRefundExecuteService 锁三件套 → RefundTools 判线 + RefundGuardToolCallingManager + ChatService 挂工具。**施工路线 = 契约 stub 先行（前端照 API 总表联调审批中心与直查卡，先看到形态）→ 工单状态机真实化（stub → 真）→ 执行与工具真实化 → 行为真实化（HITL 门拦截放行全链）**。
+> **过关判据**：stub 阶段前端联调通（审批中心挂起/批准/查工单 + 直查两分支）；高危拦截出审批单号；approve 后放行；双批准第二笔拦；手工占锁互斥。
 > **导航**：[00 篇](00-学习路线卡与开工准备.md)（路线/环境/键域账本/包结构/症状台账）｜上一篇：[07-事件骨干深化](07-事件骨干深化.md)｜下一篇：[09-成本治理与用量计量](09-成本治理与用量计量.md)
 > **术语**：「N 篇」= 本文件夹第 N 个文件；「N 篇 §N.M」= 该篇第 N.M 节；「手册」= 31 篇总称。
 
@@ -17,6 +17,14 @@
 | platform 微服务新增审批角色类（工单状态机 + 审批端点，控制面）；`toolhub/` +4 类（退款工具本体 + HITL 门 + 高危执行器 + 审批 HTTP 契约）；chat 微服务的 ChatService 经 `ToolCallbackProvider` 接口挂上退款工具 | 数据面的工具执行层多了一道**人工闸门**：HITL 门（装饰 `ToolCallingManager`）是所有工具执行的必经之路，危险工具先查审批凭据再放行；"只执行一次"由两道机关分守——**条件 UPDATE 状态 CAS** 守"只批准一次"，**分布式锁三件套 + 看门狗**守"并发只执行一份"（[教程 11-企业级架构主干/09-Human-in-the-Loop与审批流] 1 篇 的三级风险观：不可逆操作走事前审批） |
 
 三个术语先立白话：**HITL**（Human-in-the-Loop，人工在环——关键动作必须有人批准才执行）是本迭代的主角；**参数摘要**（把工具调用的参数规范化成一段固定形态的短串）是批准的粒度单位——"允许退款但只允许这一笔"，粗到工具级的白名单会把审批门变成橡皮章；**一次性凭据**（批准一次只授权一次执行，消费即失效）是"只执行一次"的模型路径机关。
+
+**前端可见面速览**（本迭代三类动作对页面的影响——A/B/C 判据见 00 篇 §0.4.2）：
+
+| 类别 | 动作 | 页面上哪里可见 / 前端要不要动 |
+|---|---|---|
+| A 类·新增契约 | approval 七口（`submit`/`approve`/`status` 三口对审批人 + `peek`/`ticket`/`consume`/`mark-executed` 四口内部契约）与 toolhub 两口（`/tool/refund`、`/tool/refund-execute`）——stub 先行（§8.2） | 「审批中心」页（平台管理组灰置项，本迭代解锁）在步骤 1 照 API 总表联调：挂起/批准/查工单三口直调；四口内部契约前端不调（toolhub 的门与工具体经 HTTP 消费）；直查卡两口照契约先行接入，行为在 §8.4/§8.5 转真，前端零改动 |
+| B 类·能力升级（契约不变） | `/test15/chat` REST 主链出口单值化——挂上高危工具后整条链必须跑在 boundedElastic（§8.6） | 前端零改动：对话页问答主链走 `/stream`（SSE 保持流式，帧协议零变化）；`/chat` 的 fetch 调用方用 `text()` 读全文，两种出口形态读到的都是同一段完整文本 |
+| C 类·纯内部 | HITL 门（`RefundGuardToolCallingManager` 顶替自动装配）、ToolConfig、ChatService 挂工具、锁三件套 | 无端点无契约变化，前端零改动；效果只在对话回答里（高危拦截出审批单号 → 批准后放行执行）与控制台【审批门】审计行 |
 
 ## 8.1 全景时序图
 
@@ -60,9 +68,174 @@ sequenceDiagram
 
 **看图**：一次高危退款穿过三道机关——**工单表 + `expires_at`** 守"30 分钟无人处理自动作废"（过期是"状态 + 时间谓词"的组合，读路径判 `expires_at > now()`，不写定时任务）；**状态 CAS + 一次性凭据**守"只批准一次、批准只授权一次执行"（`UPDATE … WHERE status='pending'` 影响行数 = 抢没抢到；`approval_grant` 的 `consumed` 由条件 UPDATE 翻转）；**分布式锁三件套 + 看门狗**守"同一张工单并发只有一个执行者"（锁仍是 Redis 临时态）。alt 分支在图里展开为前后两问：第一问未批准 → 拒绝**回填**（模型转告审批要求，对话不炸）；approve 后同句再问 → 放行执行。`【审批门】`两行日志 + `【执行】`一行日志是本迭代的审计出口（接口验证三出口之 grep 日志）。
 
-## 8.2 步骤 1：审批工单与一次性凭据（PG 表 + 状态 CAS）
+**本篇施工路线（前端先行流程）**：上图是**终态**。到达它分五拍——**步骤 1 只立契约形状**（approval 七口 + toolhub 两口的 controller 返回静态文本：票号恒 `t-stub0001`、批准永远成功、凭据恒命中、执行恒成功——前端照 API 总表联调审批中心页与直查卡，行为是假的，这是 stub 阶段的预期）；**步骤 2 把工单状态机做真**（两表 + ApprovalTicketService，submit/approve/status 整类替换 stub → 真：随机票号、双批准"版本已变"、30 分钟窗口、凭据铸造都在这拍出现）；**步骤 3 把执行做真**（锁三件套 + 看门狗，refund-execute 与 mark-executed 转真：重复执行被状态机拦、手工占锁互斥在这拍眼见）；**步骤 4 把工具做真**（RefundTools 判线 + consume 转真：直查高危分支凭真凭据拦下）；**步骤 5 把行为做真**（HITL 门顶替默认执行层 + peek/ticket 转真 + ChatService 挂工具：模型路径"拦截 → 批准 → 放行 → 二次新票"全链在这拍走通）。前端在步骤 1 之后就**零改动**——契约没变，变的只是后端内部（这正是"前端该报错报错、后端跟上就正常"的流程：前端是契约的消费者，不是跟随者）。
 
-三问先行：它是干什么的 = 工单的全生命周期（挂起/批准/查询）+ 一次性批准凭据的保管处；为什么此刻就有 = HITL 门（步骤 4）的第一件事就是"查有没有已批准的凭据"，凭据得先有家；为什么批准用**状态 CAS**不用锁 = 批准是**一次状态迁移**（条件 UPDATE 影响行数够了），执行才是**一段操作**（要锁，步骤 2）——粒度判据见下方机制框。
+## 8.2 步骤 1：契约 stub（前端先行联调）
+
+三问先行：它是干什么的 = 把本迭代 9 个新端点（approval 七口：`submit` 挂起 / `approve` 批准 / `status` 查询 + `peek`/`ticket`/`consume`/`mark-executed` 四口内部契约；toolhub 两口：`/tool/refund` 退款直查、`/tool/refund-execute` 凭票执行）的**契约形状**立起来——controller 返回静态文本（与真实现输出逐字同形），不建表不连 PG，同时是前端联调的 API 总表事实源（契约事实源唯一，见 00 篇 §0.4.2）；为什么此刻就有 = 「审批中心」页（平台管理组的灰置项在本迭代解锁，界面总纲见界面架构基调文档）与直查卡已经先行建好，它们等的不是实现，是**契约**——stub 一立，前端整条链路（HTTP、确认行解析、高危/低危两分支渲染）立刻真实可调；为什么只返回静态值 = 工单状态机（§8.3）、锁三件套（§8.4）、判线与凭据消费（§8.5）、HITL 门（§8.6）才是本迭代的学习内容，本步混进来只会让"形状"和"行为"搅在一起——骨架先行的判据就是入口先活、后续拍整类替换闭环。
+
+两个 controller 的分工先说清：**ApprovalController 是 platform 微服务第 3 个 controller，七口一次立满**——含 §8.4/§8.5/§8.6 才有消费方的四口内部契约（契约骨架一次建满，与 03 篇 quota 决策口在 stub 拍同理），消费方就位拍逐一转真；**OrderToolController 是迭代 6 的既有类**，本拍只追加两口 stub 方法——签名与 §8.4/§8.5 的真版逐字一致，替换时只换方法体。
+
+**先写审批端点的 stub**（stub 输出与真实现**逐字同形**，行为全是假的；ticket 一口按 §8.4 消费方契约用 POST，其余口一律 GET）：
+
+```java
+// test/test15/platform/controller/ApprovalController.java
+package test.test15.platform.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+
+/**
+ * 审批端点(控制面对审批人的唯一入口,契约 stub 版):
+ * submit 挂起 / approve 批准 / status 查询 + peek/ticket/consume/mark-executed 四口内部契约。
+ * 前端先行流程:七口先回静态形态(与真实现输出逐字同形),审批中心页照 API 总表联调;
+ * 本步不建表不连 PG——票号恒 t-stub0001、批准恒成功、双批准不拦、凭据恒命中
+ * (行为是假的,这是 stub 阶段预期,不是缺陷);三口在 §8.3 整类替换转真,
+ * 四口按消费方就位拍转真(§8.4 mark-executed / §8.5 consume / §8.6 peek+ticket)。
+ * 形态声明同全手册:学习态高危口一律 GET(为 curl 演示便利)——生产态高危动作必须 POST + 鉴权,
+ * 审批人身份要过权限校验与升级链(11 夹 09 篇 §2.3);ticket 口按消费方契约用 POST,
+ * 别把"GET 能退款"带进生产习惯。
+ */
+@RestController
+@RequestMapping("/test15/approval")
+public class ApprovalController {
+
+    // 高危工具名与 toolhub 的 RefundTools.TOOL_NAME 同值——字面量放这里,
+    // 不 import toolhub 的任何类:依赖方向铁律 = toolhub → approval 单向(收尾④),反向 import 是包间环
+    private static final String REFUND_TOOL = "execute-refund";
+
+    // stub 固定票号:submit/ticket 挂起都回它,前端拿它走 approve/status 全链——单号稳定,联调才可重复
+    private static final String STUB_TICKET = "t-stub0001";
+
+    /** 挂起 stub(手工口):收下四个参数立契约,确认行恒回固定票号——真落库在 §8.3 */
+    @GetMapping("/submit")
+    public Mono<String> submit(@RequestParam String tenantId, @RequestParam String orderId,
+                               @RequestParam int amountYuan,
+                               @RequestParam(defaultValue = "人工提交") String reason) {
+        return Mono.just("审批工单已挂起:" + STUB_TICKET + "(30 分钟内未批准自动作废)");
+    }
+
+    /** 批准 stub:恒成功——stub 不落库,双批准第二笔"版本已变"的拦截文案在 §8.3 出现 */
+    @GetMapping("/approve")
+    public Mono<String> approve(@RequestParam String ticketId, @RequestParam String approver) {
+        return Mono.just("工单 " + ticketId + " 已批准(approver=" + approver + ")");
+    }
+
+    /** 查询 stub:恒回 approved 静态形态(参数串取验收样例)——pending→approved 真流转在 §8.3 转真 */
+    @GetMapping("/status")
+    public Mono<String> status(@RequestParam String ticketId) {
+        return Mono.just("工单 " + ticketId + ":status=approved tool=" + REFUND_TOOL
+                + " params=amountYuan=1500;orderId=A1002;reason=七天无理由 approvedBy=boss");
+    }
+
+    /** peek stub(审批门查凭据,toolhub 内部契约):恒回票号 = 命中形态——真查凭据(未批准回空)在 §8.6 */
+    @GetMapping("/peek")
+    public Mono<String> peek(@RequestParam String tool, @RequestParam String tenantId,
+                             @RequestParam String arguments) {
+        return Mono.just(STUB_TICKET);
+    }
+
+    /** ticket stub(审批门建单,toolhub 内部契约):确认行与 submit 同形——真建单在 §8.6 */
+    @PostMapping("/ticket")
+    public Mono<String> ticket(@RequestParam String tenantId, @RequestParam String tool,
+                               @RequestParam String arguments) {
+        return Mono.just("审批工单已挂起:" + STUB_TICKET + "(30 分钟内未批准自动作废)");
+    }
+
+    /** consume stub(工具体消费凭据,toolhub 内部契约):恒回票号 = 消费命中——真一次性消费在 §8.5 */
+    @GetMapping("/consume")
+    public Mono<String> consume(@RequestParam String tool, @RequestParam String tenantId,
+                                @RequestParam String orderId, @RequestParam int amountYuan,
+                                @RequestParam String reason) {
+        return Mono.just(STUB_TICKET);
+    }
+
+    /** mark-executed stub(执行器回写,toolhub 内部契约):恒 OK——真回写 executed 在 §8.4 */
+    @GetMapping("/mark-executed")
+    public Mono<String> markExecuted(@RequestParam String ticketId) {
+        return Mono.just("OK");
+    }
+}
+```
+
+**再给迭代 6 的 `OrderToolController` 追加两口 stub 方法**（退款直查卡与凭票演示的契约；判线用与真版常量 `HIGH_RISK_THRESHOLD` 同值的字面 `1000`——只为了让高危/低危两支文案的形状在 stub 拍就能渲染；不引用 §8.4/§8.5 才登场的执行器与工具体，铁律五零提前）：
+
+```java
+    // test/test15/toolhub/controller/OrderToolController.java —— 追加两口 stub 方法(契约形状;§8.4/§8.5 各整方法替换接真)
+    // 前端先行流程:直查卡两支文案(低危免审/高危拦审批)与凭票执行确认行先活,行为是假的(stub 阶段预期)。
+
+    /** 退款直查 stub:金额判线只用于分出两支文案的形状——真判线/真凭据/真执行在 §8.5 */
+    @GetMapping("/refund")
+    public Mono<String> refund(@RequestParam String orderId, @RequestParam int amountYuan,
+                               @RequestParam String tenantId,
+                               @RequestParam(defaultValue = "直查演示") String reason) {
+        if (amountYuan > 1000) {
+            return Mono.just("退款 " + amountYuan + " 元超过一千元,属高危操作:需先经人工审批,凭审批工单执行");
+        }
+        return Mono.just("已执行(低危免审):订单 " + orderId + " 退款 " + amountYuan + " 元");
+    }
+
+    /** 凭票执行 stub:恒成功——工单校验/锁/状态机都是 §8.4 的行为,本步只立确认行契约 */
+    @GetMapping("/refund-execute")
+    public Mono<String> refundExecute(@RequestParam String ticketId, @RequestParam String tenantId,
+                                      @RequestParam String orderId, @RequestParam int amountYuan) {
+        return Mono.just("已执行:工单 " + ticketId + " 退款落地(订单 " + orderId + ",金额 " + amountYuan + " 元)");
+    }
+```
+
+**✅ 立即验证**（stub 阶段的验收 = **前端审批中心联调 + curl 六连**；票号恒定、批准恒成功、凭票执行恒成功——都是 stub 阶段预期，不是缺陷）：
+
+```bash
+curl -G 'http://127.0.0.1:8082/test15/approval/submit' --data-urlencode 'tenantId=acme' \
+  --data-urlencode 'orderId=A1002' --data-urlencode 'amountYuan=1500' --data-urlencode 'reason=七天无理由'
+curl -G 'http://127.0.0.1:8082/test15/approval/approve' --data-urlencode 'ticketId=t-stub0001' --data-urlencode 'approver=boss'
+curl -G 'http://127.0.0.1:8082/test15/approval/status' --data-urlencode 'ticketId=t-stub0001'
+curl -G 'http://127.0.0.1:8082/test15/tool/refund' --data-urlencode 'orderId=B2001' \
+  --data-urlencode 'amountYuan=249' --data-urlencode 'tenantId=globex'
+curl -G 'http://127.0.0.1:8082/test15/tool/refund' --data-urlencode 'orderId=A1002' \
+  --data-urlencode 'amountYuan=1500' --data-urlencode 'tenantId=acme'
+curl -G 'http://127.0.0.1:8082/test15/tool/refund-execute' --data-urlencode 'ticketId=t-stub0001' \
+  --data-urlencode 'tenantId=acme' --data-urlencode 'orderId=A1002' --data-urlencode 'amountYuan=1500'
+```
+
+```
+审批工单已挂起:t-stub0001(30 分钟内未批准自动作废)   # stub 固定票号(真票号随机,§8.3 转真)
+工单 t-stub0001 已批准(approver=boss)                # stub 恒成功——再点一次也回这条(预期)
+工单 t-stub0001:status=approved tool=execute-refund params=amountYuan=1500;orderId=A1002;reason=七天无理由 approvedBy=boss
+已执行(低危免审):订单 B2001 退款 249 元              # 低危分支(金额 ≤ 一千)
+退款 1500 元超过一千元,属高危操作:需先经人工审批,凭审批工单执行   # 高危分支(判线的形状预演)
+已执行:工单 t-stub0001 退款落地(订单 A1002,金额 1500 元)   # stub 恒成功——真校验/锁/状态机在 §8.4
+```
+
+四口内部契约（peek/ticket/consume/mark-executed）前端不直调——toolhub 的门与工具体经 `ApprovalApiClient` 消费（§8.4）；它们的形状本步已立，转真按消费方就位拍走（§8.4/§8.5/§8.6），curl 不单测。
+
+**前端页面操作序列**（前端照本节契约接入后——型 A 提示词，平台管理组「审批中心」导航项解锁（基调文档 IA 表的灰置项在本迭代转正，工单导航项同迭代解锁）；直查卡两口以页面内组件形态接入与否由型 A 按 IA 落位裁定——无论接不接，curl 永远可验同一契约。刷新后逐项看）：
+
+| 操作 | 看到什么 | 它验证了契约的哪一段 |
+|---|---|---|
+| 侧栏「平台管理」点开「审批中心」 | 页头 + 挂起表单（租户/订单号/金额/原因）+ 工单查询区 + 批准操作 | 页面落位：审批能力 = 平台管理导航项（灰置项解锁） |
+| 表单填 acme / A1002 / 1500 点「挂起」 | 确认行「审批工单已挂起:t-stub0001(30 分钟内未批准自动作废)」 | `/approval/submit` 的参数契约 + 确认行形态 |
+| 查询区输 t-stub0001 点「查工单」 | 「工单 t-stub0001:status=approved … approvedBy=boss」恒同一条（stub 静态形态；pending→approved 真流转在 §8.3） | `/approval/status` 的文本契约 |
+| 点「批准」 | 「工单 t-stub0001 已批准(approver=boss)」；**连点第二次仍回已批准**（stub 不落库——双批准拦截在 §8.3 出现） | `/approval/approve` 的确认行契约 + 契约通、行为未接（预期红灯的镜像：行为未实现的"绿"） |
+| 直查卡（或 curl）退 A1002 / 1500 元 | 「退款 1500 元超过一千元,属高危操作:需先经人工审批,凭审批工单执行」 | `/tool/refund` 高危分支文案契约（判线形状预演） |
+| 直查卡退 B2001 / 249 元 | 「已执行(低危免审):订单 B2001 退款 249 元」 | 低危免审文案契约 |
+
+**失败排查**：
+
+| 症状 | 根因 | 处置 |
+|---|---|---|
+| 审批中心页报「出错：…HTTP 404」 | ApprovalController 没写/没启动 | 检查类在 `platform/controller/`、应用是否重启 |
+| `/tool/refund` 或 `/tool/refund-execute` 报 404 | OrderToolController 的两口 stub 没追加（迭代 6 既有类上的增量） | 回本节追加块核对方法签名与路由 |
+| `/approval/ticket` 报 HTTP 405 | 用 GET 打了 POST 口 | ticket 口用 `curl -X POST`（前端 fetch 指明 `method: 'POST'`） |
+| approve 连点第二次想看"版本已变"却恒成功 | stub 阶段预期——不落库无法识别第二笔 | 状态 CAS 拦截在 §8.3 转真 |
+
+## 8.3 步骤 2：审批工单与一次性凭据——工单状态机做真（PG 表 + 状态 CAS）
+
+三问先行：它是干什么的 = 工单的全生命周期（挂起/批准/查询）+ 一次性批准凭据的保管处；为什么此刻就有 = HITL 门（步骤 5）的第一件事就是"查有没有已批准的凭据"，凭据得先有家；为什么批准用**状态 CAS**不用锁 = 批准是**一次状态迁移**（条件 UPDATE 影响行数够了），执行才是**一段操作**（要锁，步骤 3）——粒度判据见下方机制框。
 
 **机制框·审批状态机六态与粒度判据（05 夹 07 篇 §9.3 + 11 夹 09 篇 §3 + 06 夹 06 篇）**：审批工单的完整状态空间是六态——本工程实现其中四态，其余两态留有出口：
 
@@ -273,7 +446,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 审批工单服务(控制面):工单表 + 一次性凭据表的生命周期。
- * 语料 kb-refund 的工程化:超一千元高危必须审批(拦截在 HITL 门,步骤 4),
+ * 语料 kb-refund 的工程化:超一千元高危必须审批(拦截在 HITL 门,步骤 5),
  * 审批单 30 分钟无人处理自动作废(expires_at 时间谓词,不写定时任务),
  * 批准后同一组参数的凭据只能消费一次(approval_grant.consumed 条件 UPDATE 翻转)。
  * 同步 JDBC 边界:所有公开方法 fromCallable + boundedElastic。
@@ -419,13 +592,14 @@ public class ApprovalTicketService {
 }
 ```
 
-审批端点（挂起/批准/查询三口；凭票执行口在步骤 2 落）：
+审批端点整类替换：stub → 真（第一拍：submit/approve/status 三口接工单状态机；peek/ticket/consume/mark-executed 四口内部契约按消费方就位**保持 stub**——**文本输出形状与 stub 逐字一致，前端零改动的契约承诺**）：
 
 ```java
-// test/test15/platform/controller/ApprovalController.java
+// test/test15/platform/controller/ApprovalController.java —— 整类替换:stub → 真(第一拍:三口接工单状态机)
 package test.test15.platform.controller;
 
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -433,11 +607,15 @@ import reactor.core.publisher.Mono;
 import test.test15.platform.service.ApprovalTicketService;
 
 /**
- * 审批端点(控制面对审批人的唯一入口):submit 挂起 / approve 批准 / status 查询。
- * 凭票执行口本步不出现——执行器归工具域(toolhub),它的执行口在 §8.3 以
- * toolhub/OrderToolController 的 /refund-execute 追加;platform 只保留工单状态机与服务口。
+ * 审批端点(控制面对审批人的唯一入口):submit 挂起 / approve 批准 / status 查询
+ * + peek/ticket/consume/mark-executed 四口内部契约。
+ * ★ 本步修改:注入 ApprovalTicketService——三口从 stub 静态回显换成工单状态机真读写
+ *   (参数摘要 canonical + SHA-256 同源构建;随机票号/双批准拦截/30 分钟窗口从本拍起是真的);
+ *   四口保持 stub——消费方按拍就位(执行器 §8.4 / 工具体 §8.5 / HITL 门 §8.6),逐一转真。
+ * 凭票执行口不在这里——执行器归工具域(toolhub),它的执行口以 toolhub/OrderToolController
+ * 的 /refund-execute 承接(§8.4);platform 只保留工单状态机与服务口。
  * 形态声明同全手册:学习态高危口一律 GET(为 curl 演示便利)——生产态高危动作必须 POST + 鉴权,
- * 审批人身份要过权限校验与升级链(11 夹 09 篇 §2.3);这里刻意收敛教学变量,别把"GET 能退款"带进生产习惯。
+ * 审批人身份要过权限校验与升级链(11 夹 09 篇 §2.3);ticket 口按消费方契约用 POST。
  */
 @RestController
 @RequestMapping("/test15/approval")
@@ -447,17 +625,18 @@ public class ApprovalController {
     // 不 import toolhub 的任何类:依赖方向铁律 = toolhub → approval 单向(收尾④),反向 import 是包间环
     private static final String REFUND_TOOL = "execute-refund";
 
-    private final ApprovalTicketService tickets;
+    private final ApprovalTicketService tickets;   // ★ 本步新增:工单状态机服务(替换 stub 静态回显)
 
     public ApprovalController(ApprovalTicketService tickets) {
         this.tickets = tickets;
     }
 
-    // 手工挂起口(不经模型):给"先造票后验证"一条确定性路径;模型路径的票由 HITL 门自动挂起(步骤 4)
+    // 手工挂起口(不经模型):给"先造票后验证"一条确定性路径;模型路径的票由 HITL 门自动挂起(§8.6)
     @GetMapping("/submit")
     public Mono<String> submit(@RequestParam String tenantId, @RequestParam String orderId,
                                @RequestParam int amountYuan,
                                @RequestParam(defaultValue = "人工提交") String reason) {
+        // ★ 本步修改:确认行前的票是真落的——canonical 由控制面同源构建,digest 可自验(SHA-256 前 8 位)
         String canonical = ApprovalTicketService.canonicalSummary(orderId, amountYuan, reason);
         return tickets.createTicket(tenantId, REFUND_TOOL,
                         ApprovalTicketService.digest(canonical), canonical)
@@ -467,15 +646,49 @@ public class ApprovalController {
     // 批准:状态 CAS——双批准只有第一笔生效(验证见下)
     @GetMapping("/approve")
     public Mono<String> approve(@RequestParam String ticketId, @RequestParam String approver) {
+        // ★ 本步修改:stub 恒成功 → 状态 CAS 真批准——影响 1 行才铸造凭据,0 行回"版本已变"
         return tickets.approve(ticketId, approver);
     }
 
     @GetMapping("/status")
     public Mono<String> status(@RequestParam String ticketId) {
+        // ★ 本步修改:静态形态 → 真查工单(pending/approved/executed 随真状态出,过期由时间谓词判)
         return tickets.statusOf(ticketId);
+    }
+
+    // ★ 本步保持 stub:审批门的凭据查询——消费方 RefundGuardToolCallingManager 在 §8.6 才登场
+    @GetMapping("/peek")
+    public Mono<String> peek(@RequestParam String tool, @RequestParam String tenantId,
+                             @RequestParam String arguments) {
+        return Mono.just("t-stub0001");
+    }
+
+    // ★ 本步保持 stub:审批门建单——门在 §8.6 顶替默认 ToolCallingManager 后才调它
+    @PostMapping("/ticket")
+    public Mono<String> ticket(@RequestParam String tenantId, @RequestParam String tool,
+                               @RequestParam String arguments) {
+        return Mono.just("审批工单已挂起:t-stub0001(30 分钟内未批准自动作废)");
+    }
+
+    // ★ 本步保持 stub:工具体的凭据消费——RefundTools 在 §8.5 才登场
+    @GetMapping("/consume")
+    public Mono<String> consume(@RequestParam String tool, @RequestParam String tenantId,
+                                @RequestParam String orderId, @RequestParam int amountYuan,
+                                @RequestParam String reason) {
+        return Mono.just("t-stub0001");
+    }
+
+    // ★ 本步保持 stub:执行器回写——HighRiskRefundExecuteService 在 §8.4 才登场
+    @GetMapping("/mark-executed")
+    public Mono<String> markExecuted(@RequestParam String ticketId) {
+        return Mono.just("OK");
     }
 }
 ```
+
+（与 stub 版对照，本拍变了四处：注入 `ApprovalTicketService`、submit/approve/status 三口从静态值换成状态机真读写、构造器从无参变一参；peek/ticket/consume/mark-executed 四个方法体逐字未动——只把注释换成「保持 stub」。三口的输出形状与 stub 逐字一致——随机票号顶替 `t-stub0001`、恒成功换成真 CAS，**文本形状一个字都没变**，这正是前端零改动的底气。）
+
+**stub 行为转真点**：§8.2 里批准恒成功、查询恒 approved 静态形态、票号恒 `t-stub0001`——从本拍起票是真落的（随机票号 + digest 可自验）、双批准第二笔真的被状态 CAS 拦、过期真的由时间谓词判定。前端零改动：确认行/查询行的文本形状与 stub 逐字一致，变的只是值从静态换成真状态。
 
 **✅ 立即验证**（重启 → 挂起 → 双出口看工单 → 双批准对照）：
 
@@ -525,7 +738,7 @@ docker exec postgres psql -U postgres -d test15 -c \
 | 批准后 grant 表没有行 | `insertIgnore` 没执行/事务回滚 | 查 approve 分支：CAS 影响 1 行后才铸造凭据 |
 | 执行口 404/超时 | toolhub 调 platform 审批契约失败（baseUrl/端点写错，或 platform 未启动） | 先 curl `/test15/approval/status` 探活；依赖方向保持单向（执行器 → 审批契约），不引入反向 import |
 
-## 8.3 步骤 2：高危执行器——锁三件套与看门狗
+## 8.4 步骤 3：高危执行器——锁三件套与看门狗
 
 三问先行：它是干什么的 = 凭已批准工单落地退款，并保证"一张工单并发只有一个执行者"；为什么此刻就有 = 批准了不等于能随便执行——**两个运维同时点执行**会双双通过 `status=approved` 校验、双双落地、双双标记，"只执行一次"的审计语义被并发击穿；为什么退款落地是内存流水 = 学习态不接支付网关，治理骨架（锁/看门狗/状态机）与落地动作解耦，生产态换实现不动机关。
 
@@ -554,6 +767,8 @@ import reactor.core.publisher.Mono;
  * 工具域只拿"票据/状态"两样结果。摘要(canonical + SHA-256)只在控制面一处计算,
  * 工具侧只传原文参数或模型原始 arguments——契约不复制,两端口径永远不会漂。
  * 学习态单进程自调用 8082;生产态换控制面地址,调用方代码零改动。
+ * 提供方五口的契约 stub 在 §8.2 先立,status 已随 §8.3 转真;其余四口按消费方就位拍
+ * 逐一转真(本拍 mark-executed / §8.5 consume / §8.6 peek+ticket)——形状先于实现,两端各自对照总表。
  */
 @HttpExchange
 public interface ApprovalApiClient {
@@ -704,54 +919,37 @@ public class HighRiskRefundExecuteService {
 }
 ```
 
-审批契约端点增量（★ `ApprovalController` 补四口：peek/ticket/consume/mark-executed——审批门与工具体都经 HTTP 契约调用，摘要算法只在控制面一处；import 区新增 `org.springframework.web.bind.annotation.PostMapping`）：
+`ApprovalController` 的 mark-executed 整方法替换：stub → 真（★ 本步修改：stub 恒 OK → 真回写——消费方 `HighRiskRefundExecuteService` 本拍登场，**执行器的"重复执行被状态机拦"依赖它**：不回写 executed，同一张票就能反复通过前置校验）：
 
 ```java
-    // ★ 本步新增:peek —— 审批门查凭据(arguments = 模型原始 JSON;摘要只在控制面算)
-    @GetMapping("/peek")
-    public Mono<String> peek(@RequestParam String tool, @RequestParam String tenantId,
-                             @RequestParam String arguments) {
-        String canonical = ApprovalTicketService.canonicalFromJson(arguments);
-        String digest = ApprovalTicketService.digest(canonical);
-        return tickets.peekApproval(tool, tenantId, digest);
-    }
-
-    // ★ 本步新增:挂起 —— 审批门建单,参数摘要由控制面同源构建
-    @PostMapping("/ticket")
-    public Mono<String> ticket(@RequestParam String tenantId, @RequestParam String tool,
-                               @RequestParam String arguments) {
-        String canonical = ApprovalTicketService.canonicalFromJson(arguments);
-        String digest = ApprovalTicketService.digest(canonical);
-        return tickets.createTicket(tenantId, tool, digest, canonical);
-    }
-
-    // ★ 本步新增:消费一次性凭据 —— 工具体凭业务参数换票,canonical 只算这一处
-    @GetMapping("/consume")
-    public Mono<String> consume(@RequestParam String tool, @RequestParam String tenantId,
-                                @RequestParam String orderId, @RequestParam int amountYuan,
-                                @RequestParam String reason) {
-        String canonical = ApprovalTicketService.canonicalSummary(orderId, amountYuan, reason);
-        String digest = ApprovalTicketService.digest(canonical);
-        return tickets.consumeApproval(tool, tenantId, digest);
-    }
-
-    // ★ 本步新增:执行完成回写 executed(toolhub 执行器经 HTTP 调)
+    // ★ 本步修改:stub 恒 OK → 真回写 executed——执行完成后工单状态翻到终态,
+    //   第二次凭票执行的前置校验(status=approved 才放行)由此拦住
     @GetMapping("/mark-executed")
     public Mono<String> markExecuted(@RequestParam String ticketId) {
         return tickets.markExecuted(ticketId).thenReturn("OK");
     }
 ```
 
-toolhub 执行口增量（★ `OrderToolController` 追加凭票直连执行口——执行器归工具域后，这个入口从 platform 迁到这里；字段与构造器加 `HighRiskRefundExecuteService refunds`）：
+toolhub 执行口整方法替换：stub → 真（★ `OrderToolController` 的 `/refund-execute` 从 stub 恒成功换成真执行器——执行器归工具域后，这个入口在 toolhub；字段与构造器加 `HighRiskRefundExecuteService refunds`，构造器一参 → 二参）：
 
 ```java
-    // ★ 本步新增:凭票直连执行(不经模型):确定性演示锁三件套;模型路径走同一执行方法
+    // ★ 本步新增:字段与构造参数——执行器就位,凭票执行从 stub 恒成功换成真校验/真锁/真落地
+    private final HighRiskRefundExecuteService refunds;
+
+    public OrderToolController(OrderTools orderTools, HighRiskRefundExecuteService refunds) {
+        this.orderTools = orderTools;
+        this.refunds = refunds;
+    }
+
+    // ★ 本步修改:/refund-execute 整方法替换 stub → 真——工单校验(status) → 抢锁 → 落地 → 回写,全在执行器里
     @GetMapping("/refund-execute")
     public Mono<String> refundExecute(@RequestParam String ticketId, @RequestParam String tenantId,
                                       @RequestParam String orderId, @RequestParam int amountYuan) {
         return refunds.executeApproved(tenantId, orderId, amountYuan, ticketId);
     }
 ```
+
+**stub 行为转真点**：§8.2 里凭票执行恒成功（连不存在的票号也回"已执行"）——从本拍起真校验（status=approved 才放行）、真锁（SET NX PX + 看门狗）、真回写（mark-executed 同拍转真，重复执行被状态机拦）。
 
 **✅ 立即验证**（凭票执行 → 重复执行被状态机拦 → 手工占锁看互斥）：
 
@@ -781,7 +979,7 @@ curl -G 'http://127.0.0.1:8082/test15/tool/refund-execute' --data-urlencode 'tic
 【解锁】工单 t-5c22e7b0 释放锁 n=1
 ```
 
-（digest=8b19f652 与 §8.2 票上的 74e4ef1d **不同是该有的不同**：本步 submit 没带 `reason` 参数、落默认值"人工提交"，canonical 串不同 → 摘要必不同——"同一组参数才共享凭据"正是批准粒度 = 参数摘要的现场。）
+（digest=8b19f652 与 §8.3 票上的 74e4ef1d **不同是该有的不同**：本步 submit 没带 `reason` 参数、落默认值"人工提交"，canonical 串不同 → 摘要必不同——"同一组参数才共享凭据"正是批准粒度 = 参数摘要的现场。）
 
 **锁互斥的确定性演示**（redis-cli 手工占锁，让"执行互斥"分支肉眼可见）——**锁按 ticketId 分键**，手工占锁必须占"本次要执行的那张新票"的锁键，占旧票的锁罩不住新执行：
 
@@ -802,7 +1000,7 @@ docker exec redis redis-cli --no-auth-warning -a root -n 13 \
 
 预期现象：占锁期间执行返回 `执行互斥:该工单正被其他执行者处理`；DEL 后同一命令正常执行；执行结束锁键消失（TTL = -2）。**失败排查**：重复执行返回了"已执行"之外的文案 → 状态串包含判断失灵（`/approval/status` 对照看 status 值）；看门狗日志刷"失锁" → 续期周期（10s）比 TTL（30s）还长的配置错误；解锁 n=0 → token 传错（UUID 全串别截断）；占锁期间执行居然成功 → 锁键里的票号与 curl 带的不是同一张（锁按 ticketId 分键）。
 
-## 8.4 步骤 3：退款工具本体——@Tool 声明与金额判线
+## 8.5 步骤 4：退款工具本体——@Tool 声明与金额判线
 
 三问先行：它是干什么的 = 平台第二个工具居民（执行退款）的能力声明与判线逻辑；为什么此刻就有 = HITL 门拦的是"对它的调用"，被拦对象得先有身体；为什么判线写在工具体内 = 只有工具体知道参数语义（金额在哪个字段、阈值是多少），治理层只认"工具名 + 摘要"。**工具 description 只写能力，不写"高危"之类评语**——评语会诱导模型先找用户确认而不发起调用（05 夹 07 篇实测坑：写"高危"后模型自作主张直接回复用户，`tool_calls` 根本不发出来）；风险评级是治理层的事，写在危险名单里。
 
@@ -824,7 +1022,7 @@ import test.test15.toolhub.client.ApprovalApiClient;
 /**
  * 退款工具(toolhub 第二位居民,高危域)。
  * description 只写"能做什么"——不写"高危"之类评语:评语会诱导模型先找用户确认
- * 而不发起调用(05 夹 07 篇实测坑);风险判线在工具体内,拦截在 HITL 门(步骤 4)。
+ * 而不发起调用(05 夹 07 篇实测坑);风险判线在工具体内,拦截在 HITL 门(步骤 5)。
  * 语料 kb-refund 口径:单笔超一千元 = 高危,凭已批准工单执行;不超过 = 低危免审。
  */
 @Service
@@ -878,18 +1076,35 @@ public class RefundTools {
 }
 ```
 
-直查口增量（零 LLM 确定性验证工具体的两条分支——`OrderToolController` 整方法替换，★ 字段与构造加 `RefundTools`、import 区新增 `RefundTools` 一行）：
+`ApprovalController` 的 consume 整方法替换：stub → 真（★ 本步修改：stub 恒回固定票号 → 真一次性消费——消费方 `RefundTools` 本拍登场；**直查高危分支的"无凭据回填"依赖它**——stub 恒命中会让高危直查假绿）：
 
 ```java
-    // ★ 本步修改:字段与构造参数加 RefundTools
+    // ★ 本步修改:stub 恒回 t-stub0001 → 真消费——条件 UPDATE 翻转 consumed,
+    //   无凭据/已消费返回空 = 工具体回填高危文案的机关("批准一次只授权一次执行")
+    @GetMapping("/consume")
+    public Mono<String> consume(@RequestParam String tool, @RequestParam String tenantId,
+                                @RequestParam String orderId, @RequestParam int amountYuan,
+                                @RequestParam String reason) {
+        String canonical = ApprovalTicketService.canonicalSummary(orderId, amountYuan, reason);
+        String digest = ApprovalTicketService.digest(canonical);
+        return tickets.consumeApproval(tool, tenantId, digest);
+    }
+```
+
+直查口整方法替换：stub → 真（零 LLM 确定性验证工具体的两条分支——`OrderToolController` 的 `/refund` 从 stub 静态样例换成真工具调用；★ 字段与构造器加 `RefundTools`，构造器二参 → 三参——**上一拍就位的 `refunds` 参一并保留，照抄别丢**；import 区新增 `RefundTools` 一行）：
+
+```java
+    // ★ 本步修改:字段与构造参数加 RefundTools——构造器二参 → 三参(refunds 参是上一拍就位的,一并保留)
     private final RefundTools refundTools;
 
-    public OrderToolController(OrderTools orderTools, RefundTools refundTools) {
+    public OrderToolController(OrderTools orderTools, RefundTools refundTools,
+                               HighRiskRefundExecuteService refunds) {
         this.orderTools = orderTools;
         this.refundTools = refundTools;
+        this.refunds = refunds;
     }
 
-    // ★ 本步新增:退款直查口——绕过模型直接执行工具逻辑(零 LLM,确定性输出)
+    // ★ 本步修改:/refund 整方法替换 stub → 真——绕过模型直接执行工具逻辑(零 LLM,确定性输出)
     @GetMapping("/refund")
     public Mono<String> refund(@RequestParam String orderId, @RequestParam int amountYuan,
                                @RequestParam String tenantId,
@@ -900,6 +1115,8 @@ public class RefundTools {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 ```
+
+**stub 行为转真点**：§8.2 里直查两支文案是按金额判的静态样例——从本拍起判线在工具体内真跑（阈值常量 `HIGH_RISK_THRESHOLD`）、高危分支凭真凭据（consume 同拍转真，无凭据回填拦下）、低危分支真落流水。stub 与真版的两支文案逐字一致，前端零改动。
 
 **✅ 立即验证**（重启 → 直查两连——低危与高危各一发，确定性输出）：
 
@@ -915,11 +1132,11 @@ curl -G 'http://127.0.0.1:8082/test15/tool/refund' --data-urlencode 'orderId=A10
 退款 1500 元超过一千元,属高危操作:需先经人工审批,凭审批工单执行   # 高危分支:无凭据文本回填 + 【工具】高危无凭据行
 ```
 
-**失败排查**：两发都回了低危文案 → 阈值判线用错字段（金额是 `int` 不是 string 比较）；高危无凭据文案没出现、直接"已执行" → 直查口绕过了判线（高危分支没写或阈值改小了）；500 + `ToolContext is required` → 直查没传 `new ToolContext(...)`——挂工具与传 context 两行必须成对（6 篇 §6.5 同款坑）。
+**失败排查**：两发都回了低危文案 → 阈值判线用错字段（金额是 `int` 不是 string 比较）；高危无凭据文案没出现、直接"已执行" → 直查口绕过了判线（高危分支没写或阈值改小了）；500 + `ToolContext is required` → 直查没传 `new ToolContext(...)`——挂工具与传 context 两行必须成对（6 篇 §6.6 同款坑）。
 
-## 8.5 步骤 4：HITL 门——装饰 ToolCallingManager（三落点唯一正解）
+## 8.6 步骤 5：HITL 门——装饰 ToolCallingManager（三落点唯一正解）
 
-三问先行：它是干什么的 = 给工具执行层装全局咽喉：危险工具先查凭据、未批准拒绝回填、批准放行；为什么此刻就有 = 工具体会判线（步骤 3），但**拦截必须发生在执行之前**且**覆盖所有执行路径**（问答链/直查口/未来的 MCP 工具）；为什么是装饰 Manager 而不是 Advisor = 下方机制框三条理由，这是 05 夹 07 篇 §9 的唯一正解。
+三问先行：它是干什么的 = 给工具执行层装全局咽喉：危险工具先查凭据、未批准拒绝回填、批准放行；为什么此刻就有 = 工具体会判线（步骤 4），但**拦截必须发生在执行之前**且**覆盖所有执行路径**（问答链/直查口/未来的 MCP 工具）；为什么是装饰 Manager 而不是 Advisor = 下方机制框三条理由，这是 05 夹 07 篇 §9 的唯一正解。
 
 **机制框·HITL 三落点对照（05 夹 07 篇 §9 + 11 夹 09 篇 §4，2.1.0 javap 实证）**：
 
@@ -1050,6 +1267,29 @@ public class RefundGuardToolCallingManager implements ToolCallingManager {
         return "unknown";
     }
 }
+```
+
+`ApprovalController` 的 peek/ticket 两口整方法替换：stub → 真（★ 本步修改：stub 恒命中/恒成功 → 真凭据查询与真建单——消费方 `RefundGuardToolCallingManager` 本拍登场，**模型路径的"未批准拦截 → 建单"全依赖这两口的真行为**：stub 恒命中会让门永远放行、恒成功会让建单假绿）：
+
+```java
+    // ★ 本步修改:stub 恒回 t-stub0001 → 真查凭据——未批准返回空,门据此拦截建单
+    //   (arguments = 模型原始 JSON,摘要由控制面 canonicalFromJson 同源构建,门侧不算)
+    @GetMapping("/peek")
+    public Mono<String> peek(@RequestParam String tool, @RequestParam String tenantId,
+                             @RequestParam String arguments) {
+        String canonical = ApprovalTicketService.canonicalFromJson(arguments);
+        String digest = ApprovalTicketService.digest(canonical);
+        return tickets.peekApproval(tool, tenantId, digest);
+    }
+
+    // ★ 本步修改:stub 恒成功 → 真建单——30 分钟窗口/随机票号从本拍起是真的
+    @PostMapping("/ticket")
+    public Mono<String> ticket(@RequestParam String tenantId, @RequestParam String tool,
+                               @RequestParam String arguments) {
+        String canonical = ApprovalTicketService.canonicalFromJson(arguments);
+        String digest = ApprovalTicketService.digest(canonical);
+        return tickets.createTicket(tenantId, tool, digest, canonical);
+    }
 ```
 
 `ToolConfig` 整方法替换（★ 两处：Provider 加退款工具 + 新增门 Bean 顶替自动装配）：
@@ -1201,6 +1441,8 @@ REST 端点随之换出口（★ 一处修改；构造器与字段不动）。**
     }
 ```
 
+**前端可见面（B 类·契约不变，前端零改动）**：本步在页面上能看到的变化只有一处——REST 直连 `/test15/chat` 的回答**一次性到全**（出口从 chunked 逐段滚出切到单值文本）。对话页的问答主链走 `/stream`（SSE，只挂低危工具）——帧协议零变化，前端零改动；`/chat` 的 fetch 调用方用 `response.text()` 读全文，两种出口形态读到的都是同一段完整文本，解析零适配。工具调用过程不产生任何新帧类型；【审批门】【审计】行只进控制台日志、不经流（API 总表的 `/chat` 行响应形态随本拍更新：chunked 流 → 单值文本）。
+
 **机制框·工具循环边界与 2.1.0 Tool Call Limits（05 夹 07 篇 §10 版本边界段，javap 实证）**：迭代 6 立过"框架无轮次上限"的 2.0.0 口径——**2.1.0 起作废**：`DefaultToolCallingManager` 内建了工具调用限制（`DEFAULT_MAX_CALLS_PER_TOOL = 40`、`DEFAULT_MAX_TOTAL_TOOL_CALLS = 150`，常量实证），配置键族 `spring.ai.tools.limits.max-calls-per-tool-default` / `max-calls-per-tool.<工具名>` / `max-total-tool-calls` / `excluded-tools`（值 `-1` = 关上限）、超限行为 `on-limit-exceeded` = `THROW`（默认，抛异常）或 `RETURN_ERROR_RESPONSE`（错误回填，对话不炸）。**为什么本迭代不重写轮次熔断**：05 夹 07 篇 Demo 4 的 `MAX_ROUNDS` 手工计数在 2.0.0 是必备品，在 2.1.0 已被框架收编——装饰器只加审批，边界治理不重复造；自研轮次/墙钟/Token 三维预算（预算判"下一轮会不会超"）是长任务的事，完整预算治理留迭代 21。
 
 **✅ 立即验证**（重启 → 模型全链五拍：拦截 → 看票 → 批准 → 放行 → 二次新票）：
@@ -1238,16 +1480,16 @@ docker exec postgres psql -U postgres -d test15 -c \
 | 回答含审批单号但日志没有【审批门】行 | 工具没过门——门 Bean 没生效（自动装配的 ToolCallingManager 还在位） | 查 ToolConfig 的 `toolCallingManager` Bean 是否声明 |
 | approve 后同句仍回新审批单号（凭据没命中） | 摘要不同源——门侧 `canonicalFromJson` 与工具体 `canonicalSummary` 键序/格式不一致 | 两边对照同一组参数逐字 diff 摘要串；TreeMap 键序别动 |
 | 第二问 500 + `IllegalStateException: No tool call requested` | 响应里没有带 toolCalls 的消息就进了门（直查口漏传 tools 时的边角） | 门只在 `getToolCalls()` 非空时才被走到——检查请求是否真的挂了工具 |
-| 凭据命中但执行互斥 | 上一轮执行的看门狗还没释放锁（30s TTL 未到） | 等锁过期或 DEL 后再验；排查见 §8.3 |
+| 凭据命中但执行互斥 | 上一轮执行的看门狗还没释放锁（30s TTL 未到） | 等锁过期或 DEL 后再验；排查见 §8.4 |
 
-## 8.6 迭代 8 收尾六件套
+## 8.7 迭代 8 收尾六件套
 
 **① 自检四问**：
 
-1. HITL 正解为什么是装饰 ToolCallingManager，写一个拦截 Advisor 不行吗？（→ §8.5 机制框：单一执行入口覆盖 100%/Advisor 拿不到参数粒度/拒绝回填不炸对话——三条缺一条就得重写循环）
-2. 批准为什么用状态 CAS、执行为什么用锁，判据是什么？（→ §8.2 机制框：条件 UPDATE 管一次状态迁移，锁管一段操作；批准改一行状态，执行跑一段临界区）
-3. "一次性凭据"防的是什么？凭据被消费后同句再问会发生什么？（→ §8.5：批准一次只授权一次执行；消费后再问命中不了凭据 → 挂新票 → 每次执行都要一张新审批单）
-4. 看门狗续期返回 0 意味着什么？为什么 TTL 定 30s？（→ §8.3：token 不是自己的 = 锁已易主，临界区继续跑就是裸奔；TTL > 任务最长执行时间 且 < 故障恢复容忍度，周期再小于 TTL）
+1. HITL 正解为什么是装饰 ToolCallingManager，写一个拦截 Advisor 不行吗？（→ §8.6 机制框：单一执行入口覆盖 100%/Advisor 拿不到参数粒度/拒绝回填不炸对话——三条缺一条就得重写循环）
+2. 批准为什么用状态 CAS、执行为什么用锁，判据是什么？（→ §8.3 机制框：条件 UPDATE 管一次状态迁移，锁管一段操作；批准改一行状态，执行跑一段临界区）
+3. "一次性凭据"防的是什么？凭据被消费后同句再问会发生什么？（→ §8.6：批准一次只授权一次执行；消费后再问命中不了凭据 → 挂新票 → 每次执行都要一张新审批单）
+4. 看门狗续期返回 0 意味着什么？为什么 TTL 定 30s？（→ §8.4：token 不是自己的 = 锁已易主，临界区继续跑就是裸奔；TTL > 任务最长执行时间 且 < 故障恢复容忍度，周期再小于 TTL）
 
 **② 表与键清单**（本迭代新增 2 表 + 1 键）：
 
@@ -1259,7 +1501,7 @@ docker exec postgres psql -U postgres -d test15 -c \
 
 Kafka 零新增；Redis 只留执行锁（临时态），工单与凭据在 PG——多实例部署天然共享，不再有"进程内凭据是隐性单点"的旧坑。
 
-**③ 工程结构盘点**：platform 微服务 +6 类（service 1：ApprovalTicketService + controller 1：ApprovalController + entity 2：ApprovalTicketEntity/ApprovalGrantEntity + mapper 2：ApprovalTicketMapper/ApprovalGrantMapper；高危执行器已迁出）；toolhub 微服务 +4 类（service 3：RefundTools/RefundGuardToolCallingManager/HighRiskRefundExecuteService + client 1：ApprovalApiClient）；ToolConfig/OrderToolController/ChatService 增量。共 **45 类 + 启动类**。**00 篇 §0.4 地图修正**：审批状态机留 platform；**高危执行器归 toolhub（谁执行谁拥有）**；toolhub 补 `client/ApprovalApiClient(8)`——跨微服务只走 HTTP，toolhub 零 platform import。
+**③ 工程结构盘点**：platform 微服务 +6 类（service 1：ApprovalTicketService + controller 1：ApprovalController——步骤 1 stub 立契约、步骤 2 整类替换三口接真，四口内部契约按消费方就位分三拍转真（步骤 3/4/5），前端零改动 + entity 2：ApprovalTicketEntity/ApprovalGrantEntity + mapper 2：ApprovalTicketMapper/ApprovalGrantMapper；高危执行器已迁出）；toolhub 微服务 +4 类（service 3：RefundTools/RefundGuardToolCallingManager/HighRiskRefundExecuteService + client 1：ApprovalApiClient）；OrderToolController 增量两口（步骤 1 追加 stub 立契约 → 步骤 3/4 各整方法替换接真）/ToolConfig/ChatService 增量。共 **45 类 + 启动类**。**00 篇 §0.4 地图修正**：审批状态机留 platform；**高危执行器归 toolhub（谁执行谁拥有）**；toolhub 补 `client/ApprovalApiClient(8)`——跨微服务只走 HTTP，toolhub 零 platform import。
 
 **④ 坐标系回报**：**控制面** platform 微服务的审批两类上岗（工单状态机 + 审批端点）——HITL 是控制面最重的一块，人工闸门本身就是控制面权力；**数据面** toolhub 微服务的 HITL 门是"数据面执行层上的控制面插口"——治理插在执行必经之路（单一咽喉），不在业务代码里散落 if；**持久化面** +2 表（工单/凭据）；**Redis** +1 键域（执行锁，临时态）。数据面与控制面的依赖方向经得起看：toolhub → approval 单向（执行器经 `ApprovalApiClient` 问工单服务，HTTP 契约），approval 不回引 toolhub 的任何类。
 

@@ -1,7 +1,7 @@
 # 13. Prompt Cache 与前缀稳定化：每次提问都要等好久才出第一个字【调优④】
 
-> **定位**：本篇 = **迭代 13**（30 个迭代中的第 13 篇）。**动手件**：PrefixStableService + BlockLedger + HitRateMonitor。
-> **过关判据**：simulate 五档(stable 0→100%→100% vs stamped 0/142)；红线剧本 72.1→0→65.6。
+> **定位**：本篇 = **迭代 13**（30 个迭代中的第 13 篇）。**动手件**：契约 stub 三口先行（simulate 三档对照 + monitor 红线剧本 + pricing 两档计价账）→ BlockLedger + PrefixStableService + UsageStubChatModel/DiscountLedger + HitRateMonitor（prefix 三口整类替换 stub → 真）。**施工路线 = 契约 stub 先行（前端照 API 总表联调 prefix 三口，先看到形态）→ 键链引擎/前缀纪律/计价两栏账纯内部进场 → 剧本与对照收口真实化（stub 整类替换 → 真，S4 验收数字转实测）**。
+> **过关判据**：stub 阶段前端联调通（prefix 三口静态形态）；simulate 五档(stable 0→100%→100% vs stamped 0/142)；红线剧本 72.1→0→65.6。
 > **导航**：[00 篇](00-学习路线卡与开工准备.md)（路线/环境/键域账本/包结构/症状台账）｜上一篇：[12-语义缓存-调优③](12-语义缓存-调优③.md)｜下一篇：[14-多级缓存与三防韧性-调优⑤](14-多级缓存与三防韧性-调优⑤.md)
 > **术语**：「N 篇」= 本文件夹第 N 个文件；「N 篇 §N.M」= 该篇第 N.M 节；「手册」= 31 篇总称。
 
@@ -16,11 +16,20 @@
 
 | 调什么（一组调优动作） | 调后数字（before → after） |
 |---|---|
-| **前缀稳定化**（15 夹 02 篇全量）：六层装配的稳定层全部前置（System 禁时间戳 / Few-shot 按 topic 确定性选择 / 工具列表按 name 排序 / RAG 文档 sorted by id + joining）+ **命中四条件**对照（前缀完全匹配/相同模型版本/最小长度 OpenAI 1024+/未过期 5-10 分钟）+ **键链教学引擎**（行分块 + SHA-256 键链，前缀一断后面全换轨）+ **计价两栏账**（cached 半价 + cachedTokens 判空）+ **命中率红线剧本**（目标 ≥60%，<40% 告警） | simulate 五档对照：**stable 前缀命中率 0%→100%→100%**；stamped（时间行进 System）三轮只有第 1 块命中（2.8%）；broken（日期行进头部）**0.0% 全灭**；onechar（中部一字之改）前 21 块仍命中、第 3 轮旧键复活；monitor 红线剧本 **72.1% → 0.0%(告警) → 65.6%**；计价：三租户 30 次调用全价账 2,035,050μ$ → 实付 1,258,170μ$（**省 38.2%**），共享前缀再降到 1,228,620μ$（**省 41.4%**）——数字出自步骤 4 引擎实测，逐字可复现 |
+| **前缀稳定化**（15 夹 02 篇全量）：六层装配的稳定层全部前置（System 禁时间戳 / Few-shot 按 topic 确定性选择 / 工具列表按 name 排序 / RAG 文档 sorted by id + joining）+ **命中四条件**对照（前缀完全匹配/相同模型版本/最小长度 OpenAI 1024+/未过期 5-10 分钟）+ **键链教学引擎**（行分块 + SHA-256 键链，前缀一断后面全换轨）+ **计价两栏账**（cached 半价 + cachedTokens 判空）+ **命中率红线剧本**（目标 ≥60%，<40% 告警） | simulate 五档对照：**stable 前缀命中率 0%→100%→100%**；stamped（时间行进 System）三轮只有第 1 块命中（2.8%）；broken（日期行进头部）**0.0% 全灭**；onechar（中部一字之改）前 21 块仍命中、第 3 轮旧键复活；monitor 红线剧本 **72.1% → 0.0%(告警) → 65.6%**；计价：三租户 30 次调用全价账 2,035,050μ$ → 实付 1,258,170μ$（**省 38.2%**），共享前缀再降到 1,228,620μ$（**省 41.4%**）——数字出自步骤 5 引擎实测，逐字可复现 |
 
 三个术语先立白话：**KV Cache**（推理侧把已算过的 token 状态存下来，下次同样开头直接复用——像"读到一半的书签"）；**前缀命中**（复用的判定是"开头逐字节一致"，一个字节不同，从那个字节起全部作废——键链引擎会把这个"全断"演给你看）；**TTFT**（time-to-first-token，首字延迟——流式体验的第一指标，前缀命中把它从"重算整个开头"降到"只算新内容"）。
 
 **机制框·与语义缓存划界 + 收益基线（15 夹 02 篇 §1/§1.1/§1.2）**：判据一句话——**命中后还发不发请求**：语义缓存（L3，迭代 12）命中后不发请求、不计费、不调模型；Prompt Cache（L4，本迭代）**请求照发、照常计费入口 token**，省的是推理侧 KV 重算（TTFT）与入口 token 折扣。**收益基线**（15 夹 02 篇 §1.2 原表）：TTFT **500ms → 50ms（10x）**/ 输入成本最高 **8x 折扣**/ 吞吐 **+300%**。两者是互补不是互替——客服平台 L3 挡重复问题、L4 压所有真调用的开头，两层一起账单才干净。
+
+**前端可见面速览**（本迭代三类动作对页面的影响——A/B/C 判据见 00 篇 §0.4.2）：
+
+| 类别 | 动作 | 页面上哪里可见 / 前端要不要动 |
+|---|---|---|
+| A 类·新增端点 | prefix 三口（`/test15/prefix/simulate` 三档对照 + `/test15/prefix/monitor` 红线剧本 + `/test15/prefix/pricing` 两档计价账）——stub 先行（§13.2） | 调优演示口（界面基调「端点 ≠ 页面」：迭代 13 不新增导航项），以页面内组件形态接入与否由型 A 提示词按 IA 落位裁定；无论接不接，curl 永远可验同一契约 |
+| C 类·纯内部 | BlockLedger 键链引擎 / PrefixStableService 前缀纪律 / UsageStubChatModel + DiscountLedger 计价两栏账 / HitRateMonitor 剧本引擎（§13.3-§13.6） | 无 HTTP 契约变化，前端零改动——验证出口 = 三口响应文本（引擎实算的对照账/剧本/计价账） |
+
+（本迭代无 B 类——`/test15/chat` 真调用链与 V2 链的契约、行为都保持迭代 12 终态：前缀稳定化改的是"发给模型的 Prompt 怎么排布"，落点在 prefix 三口演示端点与生产态接入说明（§13.6 机制框·多会话共享），不经任何既有端点的出口。）
 
 ## 13.1 全景时序图
 
@@ -56,9 +65,117 @@ sequenceDiagram
 
 **看图**：上半段的 opt 框是 before——时间行混进 System，键链从第 2 块起全断，三轮只有第 1 块（它是唯一不变的开头）命中，这就是"每次提问都等好久"的机理；下面的主干是 after——**稳定前缀逐字节一致**，第 2 轮起 24 块全命中，Usage 桩把命中装进真实的 `Usage` 接口走计价，实付账立刻掉下来。**块与键是本迭代的确定性教学引擎**：块 = 行，键 = `sha256(父键 + 本块文本)`——第 i 块的键取决于前 i 块的**全部内容**，所以"前缀任何一处变动，它之后的所有块换轨"不是比喻，是哈希链的数学事实（引擎内部按 token 与块哈希工作，形态档；教学层用行与字符权重，每个数字可复现）。
 
-## 13.2 步骤 1：BlockLedger——前缀稳定性的确定性教学引擎
+**本篇施工路线（前端先行流程）**：上图是**终态**。到达它分五拍——**步骤 1 只立契约形状**（prefix 三口返回静态多行文本：对照账/剧本/计价账与终态实测逐字同形——前端照 API 总表联调；但键链不建、剧本不跑、计价不算，`mode` 只回显不分档，行为是假的，这是 stub 阶段的预期）；**步骤 2/3/4 造零件**（键链引擎/前缀纪律/计价桩与两栏账——纯内部动作，前端零改动）；**步骤 5 收口真实化**（三口由引擎实算产出，CacheAccountingController 整类替换 stub → 真，S4 的验收数字从静态样本转实测）。前端在步骤 1 之后就**零改动**——契约没变，变的只是后端内部（这正是"前端该报错报错、后端跟上就正常"的流程：前端是契约的消费者，不是跟随者）。
 
-三问先行：它是干什么的 = 行分块 + SHA-256 键链的模拟器，把"前缀命中/前缀漂移"变成可对账的数字；为什么此刻就有 = 五档 simulate、monitor 剧本、计价账全都出数于它——没有引擎就没有"逐字可复现"；为什么用行当块 = 推理引擎按 token 分块（形态档），行是教学粒度上最接近"自然边界"的单位，字符数当权重，账好对。
+## 13.2 步骤 1：契约 stub（前端先行联调）
+
+三问先行：它是干什么的 = 把本迭代 3 个新端点（`/test15/prefix/simulate` 三档对照、`/test15/prefix/monitor` 红线剧本、`/test15/prefix/pricing` 两档计价账）的**契约形状**立起来——controller 返回静态多行文本（对照账/剧本/计价账，与终态实测逐字同形），不建键链引擎、不跑剧本、不算计价，同时是前端联调的 API 总表事实源（契约事实源唯一，见 00 篇 §0.4.2——本迭代 prefix 三口在总表各登记一行）；为什么此刻就有 = prefix 三口是本迭代唯一的 HTTP 新面，键链引擎/前缀纪律/Usage 桩/两栏账/剧本引擎这些主角全是纯内部动作（验证出口 = 三口响应文本），它们等的不是实现，是**契约**——stub 一立，三口立刻真实可调；为什么只返回静态值 = BlockLedger（步骤 2）、PrefixStableService（步骤 3）、UsageStubChatModel + DiscountLedger（步骤 4）与剧本/对照收口（步骤 5）才是本迭代的学习内容，本步混进来只会让"形状"和"行为"搅在一起——骨架先行的判据就是入口先活、后续步整类替换闭环。
+
+三口的契约形态都是**多行文本不是 JSON**——按整块渲染（对照账五行/剧本四行/计价账五行），stub 按验收样例同形回静态文本；`mode` 只回显进表头槽位，五档分档与两档账的行为是步骤 2-5 的事。
+
+```java
+// test/test15/chat/controller/CacheAccountingController.java
+package test.test15.chat.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+
+/**
+ * 前缀缓存端点(契约 stub 版):simulate 三档对照 / monitor 红线剧本 / pricing 两栏计价账。
+ * 前端先行流程:先立契约形状——三口的输出与终态实测逐字同形(对照账五行/剧本四行/计价账五行),
+ * 照 API 总表联调;本步不建键链引擎、不跑剧本、不算计价——数字是静态样本值,
+ * mode 只回显进表头槽位(行为是假的,这是 stub 阶段预期,不是缺陷)。
+ * 按界面基调「端点 ≠ 页面」:迭代 13 不新增导航项,prefix 三口是调优演示口,curl 永远可验。
+ */
+@RestController
+@RequestMapping("/test15/prefix")
+public class CacheAccountingController {
+
+    /** 三档对照 stub:mode 回显进表头槽位,五行账本恒回 stable 形态——分档引擎是步骤 2/3 的件、收口在步骤 5 */
+    @GetMapping("/simulate")
+    public Mono<String> simulate(@RequestParam(defaultValue = "stable") String mode) {
+        return Mono.just("前缀缓存对照(块=行,键=sha256(父键+本块),前缀 24 块 2160 字) mode=" + mode + ":\n"
+                + " 第 1 轮:前缀命中 0/24 块,新写 25 块(尾部 1 行)\n"
+                + " 第 2 轮:前缀命中 24/24 块,新写 1 块(尾部 1 行)\n"
+                + " 第 3 轮:前缀命中 24/24 块,新写 1 块(尾部 1 行)\n"
+                + " 合计:前缀命中率 66.7%(48/72 块),累计新写 27 块,缓存块总数 27");
+    }
+
+    /** 红线剧本 stub:四行静态(72.1/0.0/65.6 与步骤 5 实测逐字同形)——剧本引擎随收口接真 */
+    @GetMapping("/monitor")
+    public Mono<String> monitor() {
+        return Mono.just("命中率剧本(6 会话 × 10 轮/阶段,权重=字符,目标 ≥60% 红线 <40%):\n"
+                + " 阶段一 稳态(前缀稳定): 72.1% → 达标(≥60%)\n"
+                + " 阶段二 事故(System 头部混入时间行): 0.0% → 红线告警(<40%):前缀漂移,查 System/工具顺序/文档排序\n"
+                + " 阶段三 修复(时间行挪出+文档排序稳定): 65.6% → 达标(≥60%)");
+    }
+
+    /** 计价账 stub:mode 回显进表头,五行账本恒回 solo 形态——Usage 桩与两栏账是步骤 4 的件、收口在步骤 5 */
+    @GetMapping("/pricing")
+    public Mono<String> pricing(@RequestParam(defaultValue = "solo") String mode) {
+        return Mono.just("计价两栏账 mode=" + mode + "(μ$ 整数;全价 30μ$/千token,命中读半价 15):\n"
+                + " 租户 acme:10 次 全价账 679140μ$ → 实付账 420180μ$(命中 8 次)\n"
+                + " 租户 globex:10 次 全价账 678240μ$ → 实付账 419280μ$(命中 8 次)\n"
+                + " 租户 initech:10 次 全价账 677670μ$ → 实付账 418710μ$(命中 8 次)\n"
+                + " 合计: 全价账 2035050μ$ → 实付账 1258170μ$,省 38.2%;cacheRead 命中 24/30 次,降级 null 3 次(判空按 0 计)");
+    }
+}
+```
+
+**✅ 立即验证**（stub 阶段的验收 = **前端联调 + curl 四发**；键链不建、剧本不跑、计价不算——都是 stub 阶段预期，不是缺陷）：
+
+```bash
+curl -s "http://127.0.0.1:8082/test15/prefix/simulate?mode=stable"
+curl -s "http://127.0.0.1:8082/test15/prefix/simulate?mode=stamped" | head -1
+curl -s "http://127.0.0.1:8082/test15/prefix/monitor"
+curl -s "http://127.0.0.1:8082/test15/prefix/pricing?mode=solo"
+```
+
+```
+前缀缓存对照(块=行,键=sha256(父键+本块),前缀 24 块 2160 字) mode=stable:
+ 第 1 轮:前缀命中 0/24 块,新写 25 块(尾部 1 行)
+ 第 2 轮:前缀命中 24/24 块,新写 1 块(尾部 1 行)
+ 第 3 轮:前缀命中 24/24 块,新写 1 块(尾部 1 行)
+ 合计:前缀命中率 66.7%(48/72 块),累计新写 27 块,缓存块总数 27
+前缀缓存对照(块=行,键=sha256(父键+本块),前缀 24 块 2160 字) mode=stamped
+命中率剧本(6 会话 × 10 轮/阶段,权重=字符,目标 ≥60% 红线 <40%):
+ 阶段一 稳态(前缀稳定): 72.1% → 达标(≥60%)
+ 阶段二 事故(System 头部混入时间行): 0.0% → 红线告警(<40%):前缀漂移,查 System/工具顺序/文档排序
+ 阶段三 修复(时间行挪出+文档排序稳定): 65.6% → 达标(≥60%)
+计价两栏账 mode=solo(μ$ 整数;全价 30μ$/千token,命中读半价 15):
+ 租户 acme:10 次 全价账 679140μ$ → 实付账 420180μ$(命中 8 次)
+ 租户 globex:10 次 全价账 678240μ$ → 实付账 419280μ$(命中 8 次)
+ 租户 initech:10 次 全价账 677670μ$ → 实付账 418710μ$(命中 8 次)
+ 合计: 全价账 2035050μ$ → 实付账 1258170μ$,省 38.2%;cacheRead 命中 24/30 次,降级 null 3 次(判空按 0 计)
+```
+
+（第一发的五行与步骤 5 接真后 stable 档的实测输出**逐字一致**——这正是契约先行的意义；第二发只看表头一行：`mode` 槽位随参数变 stamped，五行账本仍是 stable 数字——**这不是引擎失效，是 stub 恒回 stable 形态的预期红灯镜像**：分档对照的行为在步骤 2-5 接真，接真后同一发翻 2.8%（2/72 块）。）
+
+**前端页面操作序列**（按界面基调「端点 ≠ 页面」：迭代 13 不新增导航项——prefix 三口是调优演示口，以页面内组件形态接入与否由型 A 提示词按 IA 落位裁定；无论接不接，curl 永远可验同一契约。刷新后逐项看）：
+
+| 操作 | 看到什么 | 它验证了契约的哪一段 |
+|---|---|---|
+| simulate 口（或 curl）：mode 留默认 stable 点「跑对照」 | 五行对照账整块（三轮命中行 + 合计 66.7% 行） | `/prefix/simulate` 多行对照账契约（表头 mode 槽位 + 三轮行 + 合计行） |
+| mode 换 stamped 再跑一次 | 表头槽位变 stamped，五行数字不变（stub 恒回 stable 形态） | mode 参数回显契约；分档引擎未接（预期红灯的镜像：行为未实现的"绿"） |
+| monitor 口点「跑剧本」 | 四行剧本整块（三阶段行，0.0% 一行带红线告警文案） | `/prefix/monitor` 剧本契约（三阶段行 + verdict 文案） |
+| pricing 口 mode=solo 跑一次 | 五行计价账整块（三租户两栏账 + 合计省 38.2% + 降级 null 行） | `/prefix/pricing` 计价账契约（μ$ 整数 + 判空提示行） |
+| 三口连打各两次对比输出 | 每口两次一字不差（全是静态文本） | 契约通、行为未接——确定性在步骤 2-5 由键链引擎保证 |
+
+**失败排查**：
+
+| 症状 | 根因 | 处置 |
+|---|---|---|
+| prefix 三口报「HTTP 404」 | CacheAccountingController 没写/没启动 | 检查类在 `chat/controller/`，应用是否重启 |
+| mode=stamped 账本仍是 stable 数字 | stub 阶段预期——分档引擎在步骤 2/3 进场、步骤 5 收口接真 | 不是缺陷；按 §13.6 的四组 curl 重演分档 |
+| 三口数字与手册对不上（stub 阶段） | 静态文本手抄走样——契约形状必须与终态实测逐字同形 | 对照本节预期输出逐字修正 stub 文本 |
+| 多行文本被压成一行 | 字符串拼行的 `\n` 丢了——按整块渲染的契约会糊成一段 | 检查每行末尾的 `\n` 是否齐全 |
+
+## 13.3 步骤 2：BlockLedger——前缀稳定性的确定性教学引擎
+
+三问先行：它是干什么的 = 行分块 + SHA-256 键链的模拟器，把"前缀命中/前缀漂移"变成可对账的数字；为什么此刻就有 = 步骤 1 契约里五档对照、monitor 剧本、计价账的数字全是静态样本——它们的真实产地就是本步的键链引擎，没有引擎就没有"逐字可复现"；为什么用行当块 = 推理引擎按 token 分块（形态档），行是教学粒度上最接近"自然边界"的单位，字符数当权重，账好对。
 
 ```java
 // test/test15/chat/service/BlockLedger.java —— 行分块 + SHA-256 键链(前缀缓存教学引擎)
@@ -152,7 +269,7 @@ public class BlockLedger {
 
 **OpenAI 自动 vs Anthropic 显式**：OpenAI 自动缓存（前 1024+ token 自动尝试命中，无需标记，`prompt_tokens_details.cached_tokens` 回报）；Anthropic 显式 `cache_control` 打断点（Provider 专用能力，Spring AI 无统一 API，标注**概念代码**）——三断点打在 **System 后 / Few-shot 后 / RAG 后**，**用户输入永不打**。六层装配（System→Few-shot→工具定义→RAG→对话历史→用户输入）就是迭代 10 五层拼接加一个 Few-shot 层的运行时——**层序设计 = 缓存设计**，迭代 10 的排序三原则在本迭代兑现成钱。
 
-## 13.3 步骤 2：PrefixStableService——前缀组装纪律落地
+## 13.4 步骤 3：PrefixStableService——前缀组装纪律落地
 
 三问先行：它是干什么的 = 把"前缀纪律"写成代码：哪些行进稳定前缀、陷阱行长什么样、时间行该去哪；为什么此刻就有 = 键链引擎已就位，纪律的正反面都要有实物才能 simulate；为什么前缀有 24 行 = 每行 90 字 × 24 = 2160 字，按迭代 10 的 TokenEstimator 口径 ≈2200 token（2227 实算——标点与英文词不按整字计），**超过 OpenAI 1024 token 最小长度线**——这是"这份前缀值得被缓存"的资格线。
 
@@ -258,14 +375,14 @@ public class PrefixStableService {
 
 | 陷阱 | 毁法 | 本工程的位置 |
 |------|------|-------------|
-| 日期/时间进 System | 每轮都变 → 从那一块起全断（stamped 档 2.8%；进头部更全灭 0.0%） | 时间行去尾部（tailLines）；**联动迭代 10**：H′<H−P(1−r) 的对策之"降频"已由摘要版本化兑现（10 篇 §10.4），对策之"只压动态尾部"由本迭代把时间行钉进尾部兑现 |
+| 日期/时间进 System | 每轮都变 → 从那一块起全断（stamped 档 2.8%；进头部更全灭 0.0%） | 时间行去尾部（tailLines）；**联动迭代 10**：H′<H−P(1−r) 的对策之"降频"已由摘要版本化兑现（10 篇 §10.5），对策之"只压动态尾部"由本迭代把时间行钉进尾部兑现 |
 | 工具列表随机顺序 | 同一组工具每次顺序不同 → 工具段键链全换 | 第 13-15 行按 name 字典序 |
 | HashMap.toString 拼检索文档 | 无序 → 文档段键链全换 | 第 16-18 行 kb-* sorted by id；生产态 = 文档流 `sorted(byId).map(...).joining("\n")` |
 | Few-shot 随机抽例 | 示例段每轮不同 → 从示例块起全断 | 第 11-12 行固定两例；生产态按 topic 哈希确定性选例、**禁 shuffle** |
 
 **提升幅度四招**（7 篇 §7.2 实测口径）：System 扩容 **+15%**（稳定层多装规范与知识库条目——本前缀 24 行的由来）/ Few-shot 固定 **+10%** / 文档排序稳定 **+8%** / 会话亲和 **+5%**（同会话前缀复用）。**共享知识库前置**（6 篇 §6.2）：平台级 System 前缀 ~2200 token 跨租户只算一次——本迭代计价账的 shared 档会亲眼看到它多省 3 个百分点。
 
-## 13.4 步骤 3：UsageStubChatModel + DiscountLedger——计价两栏账与判空
+## 13.5 步骤 4：UsageStubChatModel + DiscountLedger——计价两栏账与判空
 
 三问先行：它是干什么的 = Usage 桩把"前缀命中"装进**真实的 Usage 接口**走链，DiscountLedger 按 `inputCost = (prompt − cached) × 全价 + cached × 半价` 记两栏账；为什么此刻就有 = 前缀命中省多少钱必须落在账上——迭代 9 的账本范式（μ$ 整数、两位小数纪律）在这里复用；为什么判空要单独演 = `getCacheReadInputTokens()` 返回 **Long 可空**（2.1.0 javap 实证）：首次调用、网关降级的回包都不带 cache 字段——**不判空就是 NPE 或者把 null 当 0 之外的东西算**。
 
@@ -466,15 +583,15 @@ public class DiscountLedger {
 
 | 主题 | 口径 | 本工程锚点 |
 |------|------|-----------|
-| 计费公式 | `inputCost = (prompt−cached) × 全价 + cached × 半价`；**cachedTokens 判空按 0 计**（首次/降级回包不带 cache 字段——§13.4 桩每 10 次模拟一次） | DiscountLedger.costMicro |
+| 计费公式 | `inputCost = (prompt−cached) × 全价 + cached × 半价`；**cachedTokens 判空按 0 计**（首次/降级回包不带 cache 字段——§13.5 桩每 10 次模拟一次） | DiscountLedger.costMicro |
 | Anthropic 账 | 写 **1.25x**（多付 25% 存 KV）、读 **0.1x**；3000 token 前缀约 **12.5 次**命中回本——高频会话强烈划算，低频反而亏 | 认知锚：本工程 OpenAI 风格不收写入费 |
 | 监控三指标 | hit_rate gauge / cost_saved counter / latency_saved_ms（**每命中 token 约 0.5ms** 累加） | 演示态台账 = monitor 剧本;生产态 Micrometer 三指标 |
 | 目标红线 | 命中率 **≥60% 达标**，**<40% 红线告警**（前缀漂移事故的标志性形态是 0.0%） | HitRateMonitor.verdictOf |
 | 启用三问 | 复用 **<3 次不做** / **>10 次强烈推荐** / System **>1024 token** 才值得 / 频率 **>1 次/分钟** 才吃得到过期窗 | 本工程 System ≈2200 token、客服问频高——全部满足 |
 
-## 13.5 步骤 4：HitRateMonitor + CacheAccountingController——红线剧本与三档对照
+## 13.6 步骤 5：HitRateMonitor + CacheAccountingController——红线剧本与三档对照（stub → 真）
 
-三问先行：它是干什么的 = 命中率剧本（达标 → ALERT → 修复 → 达标）+ 五档 simulate 端点 + 两档计价端点；为什么此刻就有 = 红线要有"跌破的现场"才有意义——剧本把事故演一遍再修好，S4 的验收数字全在这里出；为什么用字符当权重 = 命中率按字符权重计（前缀命中字符/总提示字符），比块数更贴近账单。
+三问先行：它是干什么的 = 命中率剧本（达标 → ALERT → 修复 → 达标）+ 五档 simulate 端点 + 两档计价端点——把步骤 1 立下的三口契约从静态样本换成引擎实算；为什么此刻才接真 = 契约形状已在步骤 1 联调通，行为还一直是假的——红线要有"跌破的现场"才有意义，剧本把事故演一遍再修好，S4 的验收数字全在这里出，静态样本顶不了岗；为什么用字符当权重 = 命中率按字符权重计（前缀命中字符/总提示字符），比块数更贴近账单。
 
 ```java
 // test/test15/chat/service/HitRateMonitor.java —— 命中率剧本(达标 → ALERT → 修复 → 达标)
@@ -582,52 +699,57 @@ public class HitRateMonitor {
 ```
 
 ```java
-// test/test15/chat/controller/CacheAccountingController.java —— 前缀缓存三端点(simulate/monitor/pricing)
+// test/test15/chat/controller/CacheAccountingController.java —— 整类替换:stub → 真(注入键链引擎与计价账)
 package test.test15.chat.controller;
 
-import java.util.List;
+import java.util.List;   // ★ 本步新增:pricing 租户清单要用(stub 拍无此 import)
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
+import reactor.core.scheduler.Schedulers;   // ★ 本步新增:引擎实算出事件循环(boundedElastic——stub 拍 Mono.just 不需要)
 
-import test.test15.chat.service.BlockLedger;
-import test.test15.chat.service.DiscountLedger;
-import test.test15.chat.service.HitRateMonitor;
-import test.test15.chat.service.PrefixStableService;
-import test.test15.chat.stub.UsageStubChatModel;
+import test.test15.chat.service.BlockLedger;          // ★ 本步新增:键链引擎(simulate 的数字产地)
+import test.test15.chat.service.DiscountLedger;       // ★ 本步新增:计价两栏账(pricing 的数字产地)
+import test.test15.chat.service.HitRateMonitor;       // ★ 本步新增:命中率剧本(monitor 的数字产地)
+import test.test15.chat.service.PrefixStableService;  // ★ 本步新增:前缀组装纪律(三口共用的原料)
+import test.test15.chat.stub.UsageStubChatModel;      // ★ 本步新增:Usage 桩(pricing 走真实 Usage 接口)
 
 /**
- * 前缀缓存端点:simulate 三档对照 / monitor 红线剧本 / pricing 两栏计价账。
- * 全确定性:块=行、键=sha256 键链、权重=字符——每个数字都可复现。
+ * 前缀缓存端点——终态:simulate/monitor/pricing 三口全真。
+ * ★ 本步修改:注入 PrefixStableService 并自建 Usage 桩与剧本引擎,替换 stub 的静态样本——
+ *   五档分档真跑、剧本三段真测、计价真算,数字由键链引擎实算产出
+ *   (三口输出形状与 stub 逐字一致,前端零改动)。
+ * 按界面基调「端点 ≠ 页面」:迭代 13 不新增导航项,prefix 三口是调优演示口,curl 永远可验。
  */
 @RestController
 @RequestMapping("/test15/prefix")
 public class CacheAccountingController {
 
-    private final PrefixStableService prefix;
-    private final UsageStubChatModel stub;
-    private final HitRateMonitor monitor;
+    private final PrefixStableService prefix;   // ★ 本步新增:前缀纪律服务(替换 stub 静态文本)
+    private final UsageStubChatModel stub;      // ★ 本步新增:Usage 桩(自建自持不进容器,与迭代 10/11 的桩同纪律)
+    private final HitRateMonitor monitor;       // ★ 本步新增:剧本引擎
 
+    // ★ 本步修改:构造器无参变一参(少写赋值 = prefix 为 null,第一发 curl 就 NPE)
     public CacheAccountingController(PrefixStableService prefix) {
         this.prefix = prefix;
-        this.stub = new UsageStubChatModel();
+        this.stub = new UsageStubChatModel();      // ★ 本步新增:桩自建自持——"零真实调用"是结构保证,不靠自觉
         this.monitor = new HitRateMonitor(prefix);
     }
 
     /**
      * 三档对照:stable(纪律) / stamped(时间行进 System) / broken(日期行进头部)
      * + 对照组 tail(时间行挪尾部) / onechar(中部一字之改)。
+     * ★ 本步修改:静态五行 → 键链引擎实算——mode 从此真正分档,每档数字由三轮 submit 产出
      */
     @GetMapping("/simulate")
     public Mono<String> simulate(@RequestParam(defaultValue = "stable") String mode) {
         return Mono.fromCallable(() -> runSimulate(mode)).subscribeOn(Schedulers.boundedElastic());
     }
 
-    /** 命中率剧本:达标 → ALERT → 修复 → 达标 */
+    /** 命中率剧本:达标 → ALERT → 修复 → 达标。★ 本步修改:静态四行 → 剧本引擎实算(6 会话 × 10 轮/阶段) */
     @GetMapping("/monitor")
     public Mono<String> monitor() {
         return Mono.fromCallable(() -> {
@@ -639,7 +761,7 @@ public class CacheAccountingController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    /** 计价两栏账:solo(各租户独立前缀) vs shared(共享平台前缀) */
+    /** 计价两栏账:solo(各租户独立前缀) vs shared(共享平台前缀)。★ 本步修改:静态五行 → 桩链实算(每次请求全新桩,首调必 MISS) */
     @GetMapping("/pricing")
     public Mono<String> pricing(@RequestParam(defaultValue = "solo") String mode) {
         return Mono.fromCallable(() -> {
@@ -663,10 +785,12 @@ public class CacheAccountingController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    // ★ 本步新增:单租户命中次数(pricing 表格行用)——stub 拍静态文本无此方法
     private static long hits(List<DiscountLedger.Entry> entries) {
         return entries.stream().filter(e -> e.cachedTokens() != null).count();
     }
 
+    // ★ 本步新增:三档对照实算——键链三轮 submit 的产地,stub 拍静态文本无此方法
     private String runSimulate(String mode) {
         BlockLedger ledger = new BlockLedger();
         boolean timeInTail = "tail".equals(mode);
@@ -704,7 +828,9 @@ public class CacheAccountingController {
 }
 ```
 
-**✅ 立即验证**（重启 → 四组 curl，输出逐字节可复现——键链、账本全确定性）：
+（与 stub 版对照，本拍变了四处：① 注入 `PrefixStableService` 并自建 Usage 桩与剧本引擎；② 构造器无参变一参；③ 三口从静态文本换成 `Mono.fromCallable(...).subscribeOn(boundedElastic())` 的引擎实算；④ 新增 `runSimulate`/`hits` 两个私有方法。三口输出的**形状一个字没变**——这正是前端零改动的契约承诺。变的只有数字的来源：静态样本转引擎实测，`mode` 参数从此真正分档——stub 拍 `mode=stamped` 仍回 stable 形态，本拍起同一发翻 2.8%（2/72 块）。）
+
+**✅ 立即验证**（stub 行为转真点：步骤 1 里三口数字全是静态样本、simulate 恒回 stable 形态——从本拍起五档分档真跑、剧本三段真测、计价真算。重启 → 四组 curl，输出逐字节可复现——键链、账本全确定性；stable/solo 档与步骤 1 stub 拍的静态输出逐字一致，契约不变的活证据）：
 
 ```bash
 # ① 三档对照:纪律 vs 两种毁法(对照组 tail/onechar 一起看)
@@ -791,18 +917,18 @@ curl -s "http://127.0.0.1:8082/test15/prefix/pricing?mode=shared"
 
 **机制框·多会话共享与排查路径（15 夹 02 篇 §6/§7.2 收尾）**：**会话亲和 +5%**——同会话多轮共享前缀是命中率的基本盘；**跨会话共享**靠共享知识库前置（shared 档演示的 41.4%）；排查顺序按"先机制后参数"：命中率 <40% → 先查前缀漂移三陷阱（simulate 逐档对照）→ 再查 TTL（会话间隔 >5-10 分钟，过期窗语义，monitor 每会话新引擎）→ 最后才谈扩前缀（+15% 那一招）。**生产态接入**：本工程 LLM 通道是 DeepSeek 兼容端点——OpenAI 风格自动缓存语义按其回包的 cached_tokens 字段计费（迭代 9 的 UsageMeteringService 已把 Usage 入账，本迭代的判空纪律在那里同样适用）。
 
-## 13.6 迭代 13 收尾六件套
+## 13.7 迭代 13 收尾六件套
 
 **① 自检四问**：
 
 1. 前缀命中与语义缓存命中的判据为什么相反？（→ §13.1 机制框：一个是"逐字节一致"（确定性），一个是"语义相似"（概率性）——判据反了就全错：拿 L4 的判据做 L3 会几乎零命中，拿 L3 的判据做 L4 不可能因为 KV 按 token 存）
-2. 为什么时间行放尾部信息不丢、缓存不伤？（→ §13.3 tailLines：缓存命中的判定只看前缀，尾部怎么变都不影响键链——时间信息还在 prompt 里，只是不在"被缓存的开头"里）
-3. 三轮 simulate 里 stamped 为什么还剩 1/24 命中？（→ §13.5 第 ① 组：时间行在第 2 行，第 1 块（身份行）仍然逐字节一致——键链从变化点之后才断；broken 档把它挪到第 1 行，0/24 全灭）
-4. 计价账里 cached=null 的 3 笔为什么按全价入账？（→ §13.4：回包不带 cache 字段时缓存命中**无从证明**——按 0 计 cached 再按全价计整段，宁可多付不可少算;判空是硬纪律，getCacheReadInputTokens() 返回 Long 可空）
+2. 为什么时间行放尾部信息不丢、缓存不伤？（→ §13.4 tailLines：缓存命中的判定只看前缀，尾部怎么变都不影响键链——时间信息还在 prompt 里，只是不在"被缓存的开头"里）
+3. 三轮 simulate 里 stamped 为什么还剩 1/24 命中？（→ §13.6 第 ① 组：时间行在第 2 行，第 1 块（身份行）仍然逐字节一致——键链从变化点之后才断；broken 档把它挪到第 1 行，0/24 全灭）
+4. 计价账里 cached=null 的 3 笔为什么按全价入账？（→ §13.5：回包不带 cache 字段时缓存命中**无从证明**——按 0 计 cached 再按全价计整段，宁可多付不可少算;判空是硬纪律，getCacheReadInputTokens() 返回 Long 可空）
 
 **② 键清单**：Redis 键域**零新增**（Prompt Cache 是推理侧机制，工程侧只有账本与监控——无状态键）；Kafka 零新增。新增日志标签：无（三端点输出即账）。
 
-**③ 工程结构盘点**：chat 微服务 +6 类：service 4 类（BlockLedger/PrefixStableService/DiscountLedger/HitRateMonitor）+ stub 1 类（UsageStubChatModel）+ controller 1 类（CacheAccountingController）。累计 **68 类 + 启动类**（迭代 14 再 +9 到 77；含 03/08 篇两个跨服务契约类）。00 篇 §0.4 地图核对：PrefixStableService 与地图一致；五类教学引擎（BlockLedger/UsageStubChatModel/DiscountLedger/HitRateMonitor/PrefixStableService）为地图外类（UsageStubChatModel 落 chat/stub）——**地图偏差（教学引擎清单），收官对账并入**。
+**③ 工程结构盘点**：chat 微服务 +6 类：service 4 类（BlockLedger/PrefixStableService/DiscountLedger/HitRateMonitor）+ stub 1 类（UsageStubChatModel）+ controller 1 类（CacheAccountingController——经步骤 1 stub 立契约、步骤 5 整类替换为真）。累计 **68 类 + 启动类**（迭代 14 再 +9 到 77；含 03/08 篇两个跨服务契约类）。00 篇 §0.4 地图核对：PrefixStableService 与地图一致；五类教学引擎（BlockLedger/UsageStubChatModel/DiscountLedger/HitRateMonitor/PrefixStableService）为地图外类（UsageStubChatModel 落 chat/stub）——**地图偏差（教学引擎清单），收官对账并入**。
 
 **④ 坐标系回报**：**控制面** = 前缀组装纪律（PrefixStableService 是控制面对"模型看到什么"的最新一层接管——迭代 10 管预算、本迭代管排布稳定性）；**数据面** = 键链引擎与计价账是数据面的确定性实验台（LLM 通道真调用照常走 DeepSeek，缓存语义按其回包字段入账）；**状态后端** = 零键域变更（KV 缓存在推理引擎侧，工程侧无状态键——这正是 L4 与 L1/L2/L3 的坐标系区别：前三层的状态在工程手里，L4 的状态在供应商手里）。归因链再添一环：迭代 9 花了多少、迭代 10 花在哪层、迭代 12 哪几次不用花、本迭代——"**剩下的每次，开头不再重算**"。
 

@@ -1,6 +1,9 @@
 server:
   port: 8082                                    # 单机同时只跑一个 demo 工程
 spring:
+  web:
+    resources:
+      static-locations: file:src/test/resources/statics/test15/, classpath:/statics/test15/
   data:
     redis:
       host: ${REDIS_HOST}
