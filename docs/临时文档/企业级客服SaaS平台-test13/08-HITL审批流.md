@@ -287,7 +287,7 @@ SQL
 // test/test15/platform/entity/ApprovalTicketEntity.java
 package test.test15.platform.entity;
 
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 
 import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Id;
@@ -316,14 +316,20 @@ public class ApprovalTicketEntity {
     private String params;          // 规范化参数串(审计可读)
     private String status;          // pending/approved/executed
     private String approver;        // 批准人
-    @Column("created_at")
-    private OffsetDateTime createdAt;
+    // 挂起时间:Flex 默认填充接管——onInsertValue 是 SQL 表达式,INSERT 语句里直接拼 now(),
+    // 实体零样板(createTicket 里不写 setCreatedAt);列型 timestamptz 是 PG 推荐列型,
+    // LocalDateTime 读写由驱动按会话时区转换,单机单时区下所见即所得
+    @Column(value = "created_at", onInsertValue = "now()")
+    private LocalDateTime createdAt;
+    // 到期时间是业务判据字段(30 分钟窗口的到期点),不是样板——createTicket 里手填 now+窗口
     @Column("expires_at")
-    private OffsetDateTime expiresAt;
+    private LocalDateTime expiresAt;
+    // 以下两个回写时间:填充走 Mapper 的条件 UPDATE SQL(approveCas/markExecuted 都显式写 now())
+    // ——本表的状态迁移不走实体 UPDATE,字段只做 SELECT 回读映射,实体零样板
     @Column("approved_at")
-    private OffsetDateTime approvedAt;
+    private LocalDateTime approvedAt;
     @Column("executed_at")
-    private OffsetDateTime executedAt;
+    private LocalDateTime executedAt;
 }
 ```
 
@@ -331,7 +337,7 @@ public class ApprovalTicketEntity {
 // test/test15/platform/entity/ApprovalGrantEntity.java
 package test.test15.platform.entity;
 
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 
 import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Table;
@@ -354,8 +360,11 @@ public class ApprovalGrantEntity {
     @Column("ticket_id")
     private String ticketId;
     private boolean consumed;
+    // 铸造时间:填充走 Mapper 的 insertIgnore SQL(VALUES 里显式写 now())——
+    // 本表写入不走实体 INSERT,字段只做回读映射,实体零样板;
+    // 列型 timestamptz,LocalDateTime 读写由驱动按会话时区转换
     @Column("created_at")
-    private OffsetDateTime createdAt;
+    private LocalDateTime createdAt;
 }
 ```
 
@@ -428,7 +437,7 @@ package test.test15.platform.service;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.TreeMap;
@@ -520,8 +529,9 @@ public class ApprovalTicketService {
             e.setDigest(digest);
             e.setParams(params);
             e.setStatus(PENDING);
-            e.setCreatedAt(OffsetDateTime.now());
-            e.setExpiresAt(OffsetDateTime.now().plus(APPROVAL_WINDOW));
+            // createdAt 不手填:实体上的 @Column(onInsertValue="now()") 在 INSERT 语句里拼 now(),
+            // 由 PG 落库——实体代码里看不到它,值在 psql 里见
+            e.setExpiresAt(LocalDateTime.now().plus(APPROVAL_WINDOW));   // 业务判据字段(30 分钟到期点),手填非样板
             tickets.insert(e);
             log.info("【审批】工单 {} 挂起 tool={} tenant={} digest={}", ticketId, tool, tenantId, digest);
             return ticketId;
@@ -536,7 +546,7 @@ public class ApprovalTicketService {
                 return "工单 " + ticketId + " 不存在";
             }
             if (PENDING.equals(t.getStatus()) && t.getExpiresAt() != null
-                    && t.getExpiresAt().isBefore(OffsetDateTime.now())) {
+                    && t.getExpiresAt().isBefore(LocalDateTime.now())) {
                 return "工单 " + ticketId + " 不存在或已过期(审批窗口已关闭)";
             }
             int updated = tickets.approveCas(ticketId, approver);
@@ -579,7 +589,7 @@ public class ApprovalTicketService {
                 return "工单 " + ticketId + " 不存在";
             }
             boolean expired = PENDING.equals(t.getStatus()) && t.getExpiresAt() != null
-                    && t.getExpiresAt().isBefore(OffsetDateTime.now());
+                    && t.getExpiresAt().isBefore(LocalDateTime.now());
             if (expired) {
                 return "工单 " + ticketId + " 不存在或已过期";
             }

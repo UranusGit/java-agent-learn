@@ -1186,3 +1186,9 @@
 - **遗留疑点续**（18 棒）：手册 §18.4「空组占位」教材修订候选（eq(false)→恒假占位 fail-open 主题，与 PLAN 遗留⑤ 15 夹 08 篇同主题的手册侧体现）——待用户裁定
 
 - **批次终检（2026-12-06）**：全夹结构自检 0 发现；mermaid 31 篇全 0 阻断；「契约 stub」节覆盖 29/29（除裁定不动的 01/02）；API 端点总表 132 行（迭代 1-30 全量登记）；跨篇锚总扫完成——本次顺移产生的锚已由各棒+master 全量修正（12 处）；扫出的 ~190 处「N 篇 §N.M」均为**手册创作期素材简写**（指教程 05/06/07/11/15 夹篇，未带夹号，非本次引入）→ **独立终扫批待办**：逐处语义裁决改全称「N 夹 N 篇 §N.M」（量大需人工裁决，含此前各棒登记的 21/22/23/24/25/27/28/10/13 篇同类项与数字口径疑点、30 篇总账五悬空、19 篇桩模型 Bean 缺口、§18.4 空组占位候选）。
+
+## 2026-12-06 用户代码口径裁定：时间字段 LocalDateTime + Flex 默认填充
+
+- **裁定**：实体时间字段用 `LocalDateTime`（不用 `OffsetDateTime`），用 MyBatis-Flex 默认填充（实证 1.11.8：`@Column(onInsertValue="now()")` SQL 表达式填充 / `InsertListener.onInsert` Java 侧填充），实体不手写 setCreatedAt。
+- **03 篇已改**（TenantProfileEntity + TenantProfileService，DDL 保留 timestamptz + DEFAULT now() 不动）。
+- **已完成**：02/05/07/08/09 五篇批量改收官（33 处全清）——走 onInsertValue 填充的 6 字段（KbDocument/approval_ticket createdAt、usage_record 等）；仅换型 7 字段（updated_at/expiresAt 等，填充在 Mapper 自定义 SQL 的 now() 里——Flex 注解对原生 @Insert/@Update 不生效，已 javap 实证）；expiresAt 业务窗口字段有意保留手填；javac 7 实体 0 错误 0 警告；终检 0 发现。psql 样例 +08 后缀为 timestamptz 列渲染非代码形态，保留。

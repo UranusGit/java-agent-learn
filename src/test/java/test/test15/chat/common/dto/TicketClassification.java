@@ -1,4 +1,4 @@
-package test.test15.chat.common;
+package test.test15.chat.common.dto;
 
 
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;

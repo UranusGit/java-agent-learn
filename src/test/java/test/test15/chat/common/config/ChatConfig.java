@@ -1,7 +1,8 @@
-package test.test15.chat.config;
+package test.test15.chat.common.config;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
+import org.springframework.ai.rag.generation.augmentation.ContextualQueryAugmenter;
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.context.annotation.Bean;
@@ -17,6 +18,7 @@ public class ChatConfig {
                         .topK(3)
                         .similarityThreshold(0.5)
                         .build())
+                .queryAugmenter(ContextualQueryAugmenter.builder().allowEmptyContext(true).build())
                 .build();
     }
 

@@ -26,6 +26,10 @@
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
+/* hidden 属性兜底：元素带 display 样式（如 .modal-mask 的 flex）会盖掉 hidden 的
+   UA 默认 display:none——此规则强制所有带 hidden 的元素隐藏（v10 实锤修复） */
+[hidden] { display: none !important; }
+
 html, body { height: 100%; }
 
 body {
@@ -321,6 +325,62 @@ body {
 
 .msg-assistant .msg-bubble { padding: 2px 4px; }
 
+/* --- Markdown 渲染（助手消息 .md：关闭 pre-wrap，由真实标签接管排版） --- */
+.msg-assistant .msg-bubble.md { white-space: normal; }
+.msg-assistant .msg-bubble.md > :first-child { margin-top: 0; }
+.msg-assistant .msg-bubble.md > :last-child { margin-bottom: 0; }
+
+.msg-bubble.md h1, .msg-bubble.md h2, .msg-bubble.md h3,
+.msg-bubble.md h4, .msg-bubble.md h5 {
+  font-family: var(--serif);
+  margin: 14px 0 6px;
+  line-height: 1.4;
+}
+
+.msg-bubble.md h1 { font-size: 20px; }
+.msg-bubble.md h2 { font-size: 18px; }
+.msg-bubble.md h3 { font-size: 16px; }
+.msg-bubble.md h4, .msg-bubble.md h5 { font-size: 15px; }
+
+.msg-bubble.md p { margin: 8px 0; }
+
+.msg-bubble.md ul, .msg-bubble.md ol { margin: 8px 0; padding-left: 22px; }
+.msg-bubble.md li { margin: 3px 0; }
+
+.msg-bubble.md code {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 13px;
+  background: var(--bg-side);
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.msg-bubble.md pre {
+  background: #F6F4EE;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  padding: 12px 14px;
+  overflow-x: auto;
+  margin: 10px 0;
+}
+
+.msg-bubble.md pre code { background: transparent; padding: 0; }
+
+.msg-bubble.md blockquote {
+  margin: 10px 0;
+  padding: 2px 14px;
+  border-left: 3px solid var(--accent);
+  color: var(--text-2);
+}
+
+.msg-bubble.md table { border-collapse: collapse; margin: 10px 0; font-size: 13px; }
+.msg-bubble.md th, .msg-bubble.md td { border: 1px solid var(--border); padding: 6px 12px; }
+.msg-bubble.md th { background: var(--bg-side); }
+
+.msg-bubble.md a { color: var(--accent); }
+
+.msg-bubble.md hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
+
 /* 限流拦截条：系统拦截不是助手回答（红条形态） */
 .msg-assistant .msg-bubble.deny {
   background: var(--danger-bg);
@@ -413,6 +473,93 @@ body {
   gap: 20px;
 }
 
+/* 页头操作区：标题块居左、主操作按钮居右 */
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+/* ----- 新增租户弹窗（管理面标准交互：按钮 → 弹窗 → 确定调接口） ----- */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(31, 30, 29, .35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal {
+  width: 420px;
+  max-width: calc(100vw - 48px);
+  background: var(--white);
+  border-radius: var(--radius-l);
+  padding: 24px 26px;
+  box-shadow: 0 12px 40px rgba(31, 30, 29, .18);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.modal-title {
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.modal-field label {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.modal-field input,
+.modal-field select {
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  font-size: 14px;
+  color: var(--text);
+  outline: none;
+  background: var(--white);
+  transition: border-color .15s ease;
+}
+
+.modal-field input:focus,
+.modal-field select:focus { border-color: var(--accent); }
+
+.add-notice { font-size: 12px; color: var(--danger); min-height: 1em; }
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* 危险操作小按钮（行内删除） */
+.btn-danger {
+  border: none;
+  background: transparent;
+  color: var(--danger);
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+
+.btn-danger:hover { background: var(--danger-bg); }
+.btn-danger:disabled { opacity: .45; cursor: not-allowed; }
+
 .page-title {
   font-family: var(--serif);
   font-size: 24px;
@@ -426,6 +573,11 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius-l);
   overflow-x: auto;
+}
+
+.add-notice {
+  font-size: 12px;
+  color: var(--text-2);
 }
 
 .tenant-table {

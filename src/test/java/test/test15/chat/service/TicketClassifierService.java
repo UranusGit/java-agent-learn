@@ -4,7 +4,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
-import test.test15.chat.common.TicketClassification;
+import test.test15.chat.common.dto.TicketClassification;
 
 @Service
 public class TicketClassifierService {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>客服SaaS平台 · test15</title>
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
   <div class="layout">
@@ -69,8 +69,11 @@
           <div class="view-scroll">
             <div class="admin-flow">
               <div class="page-head">
-                <h1 class="page-title">租户治理</h1>
-                <p class="page-sub">控制面单一事实源：档案定配额与算法，改完（重新建档覆盖）下一笔请求即刻生效，代码零改动</p>
+                <div class="page-head-text">
+                  <h1 class="page-title">租户治理</h1>
+                  <p class="page-sub">控制面单一事实源：档案定配额与算法，改完（重新建档覆盖）下一笔请求即刻生效，代码零改动</p>
+                </div>
+                <button class="btn-primary" id="openAddTenant">新增租户</button>
               </div>
               <div class="table-wrap" id="tenantCards"><!-- 租户表格由 JS 渲染 --></div>
             </div>
@@ -81,6 +84,25 @@
     </main>
   </div>
 
-  <script src="app.js?v=5"></script>
+  <!-- 新增租户弹窗（管理面标准交互：按钮 → 弹窗填信息 → 确定调接口） -->
+  <div class="modal-mask" id="tenantModal" hidden>
+    <div class="modal">
+      <h2 class="modal-title">新增租户</h2>
+      <div class="modal-field"><label>租户 ID</label><input id="newTenantId" placeholder="如 inbox-co" /></div>
+      <div class="modal-field"><label>档位</label><select id="newPlan"><option>FREE</option><option>PRO</option></select></div>
+      <div class="modal-field"><label>每分钟上限 rpm</label><input id="newRpm" type="number" value="3" min="1" max="600" /></div>
+      <div class="modal-field"><label>限流算法</label><select id="newAlgo"><option>fixed</option><option>sliding</option><option>token</option></select></div>
+      <div class="add-notice" id="addNotice"></div>
+      <div class="modal-actions">
+        <button class="btn-ghost" id="cancelAddTenant">取消</button>
+        <button class="btn-primary" id="addTenantBtn">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Markdown 渲染双库（本地托管，无 CDN 依赖）：marked 解析 + DOMPurify 消毒，必须先于 app.js 加载 -->
+  <script src="marked.min.js"></script>
+  <script src="purify.min.js"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>

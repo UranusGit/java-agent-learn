@@ -1,35 +1,32 @@
 /* ============================================================
    客服SaaS平台 · test15 前端逻辑
-   结构：契约注释块 → state → mock 层 → api 层 → 渲染 → 事件
+   结构：契约注释块 → state → 导航数据 → api 层 → 渲染 → 事件
    ============================================================ */
 
 /* ===== 后端契约（唯一锚点，后端变化先 diff 这里） =====
  * 后端：src/test/java/test/test15/（Boot 4.2.0 WebFlux，端口 8082，同源无跨域）
  *
- * 架构角色（前端镜像产品架构——端点 ≠ 页面）：
- * - [用户面]   GET /test15/chat?tenantId=<租户>&question=<文本>
- *              ★ 迭代 3 契约：参数从 message 改名 question + 新增 tenantId 必传
+ * 架构角色（前端镜像产品架构——端点 ≠ 页面）
+ * 契约以用户实码为准（2026-12-06 型 B 适配 diff）：
+ * - [用户面]   GET /test15/chat?tenantId=<租户>&message=<文本>
+ *              ★ 用户实码参数名 = message（tenantId 收下不消费——限流闸步骤 3 接上后启用）
  *              chunked 纯文本流（text/plain，非 SSE）：chunk 即正文，直接追加
- *              被拒时单帧返回哨兵文本 RATE_LIMIT_MSG（无模型调用）——前端按
- *              哨兵识别为「系统拦截」渲染红条；生产态应由后端给结构化信号，
- *              学习态按哨兵文本逐字匹配（TODO(切真): 验证哨兵与后端逐字一致）
+ *              被拒时单帧哨兵 RATE_LIMIT_MSG（半角逗号）——前端整条回复 === 哨兵
+ *              识别为「系统拦截」渲染红条（闸接真后生效）
  * - [内部管线] GET /test15/ticket/classify?message=<文本>
  *              JSON {"category","priority","summary"} ——回答完整才自动触发，
  *              被拒/中断的消息不成单；失败静默降级
- * - [管理面]   GET /test15/tenant/init?tenantId&plan&rpm&rateAlgo
- *              纯文本「租户 X 建档完成(plan=.. rpm=.. algo=..)」；upsert 覆盖
- *              ——页面「应用」= 重新建档，这就是学习态的算法热切/调配额通道
- *              GET /test15/tenant/get?tenantId → JSON {tenantId,name,plan,rpm,
- *              rateAlgo,budgetLine,status}；未建档返回空 body（前端按 null 处理）
- *              （/test15/tenant/quota/acquire 是 chat 内部 HTTP 契约，前端不直调）
- * - [运维面]   GET /test15/status/ping → "PONG(TTL= N s)"，侧栏健康灯 30s 巡检
+ * - [管理面]   POST /test15/tenant/init?tenantId&plan&rpm&rateAlgo（四参必传）
+ *              纯文本确认（String.format 全角括号版）；insert 非 upsert——
+ *              重复建档主键冲突报 500（前端如实呈现，NOTES 有记）
+ *              GET    /test15/tenant/get?tenantId → JSON 七字段（未建档空 body）
+ *              GET    /test15/tenant/list → JSON 数组（全量档案，表格/身份条的正解数据源）
+ *              DELETE /test15/tenant/delete?tenantId → 返回租户 ID 本身（前端补「已删除：」前缀）
+ *              GET    /test15/tenant/quota/acquire → {allowed:true}——当前仍是 stub（永远放行），
+ *              连发测试全 ✓ 是现状如实呈现；闸接真后第 4 次起 ⛔
+ *              状态值 = TenantProfileStatus.ACTIVATE.name()（拼写 ACTIVATE，非 ACTIVE）
+ * - [运维面]   GET /test15/status/ping → "PONG(TTL= N s)"，顶栏健康灯 30s 巡检
  *
- * 迭代 3 mock 态说明：
- * - tenant/init、tenant/get、chat 三口当前走内存 mock（本文件 mock 层），
- *   ping / classify 已是真接口
- * - mock 内置三算法行为模拟（fixed 分钟窗 / sliding 60s 窗 / token 回血），
- *   切算法能真实感到行为差异
- * - 切真（型 B）：api 层三个 TODO(切真) 处换 fetch，渲染层零改动
  * ============================================================ */
 
 const RATE_LIMIT_MSG = '当前租户请求过于频繁,请稍后再试'; // 与后端逐字一致（半角逗号）
@@ -52,13 +49,22 @@ const els = {
   chatScroll: document.getElementById('chatScroll'),
   chatFlow: document.getElementById('chatFlow'),
   tenantCards: document.getElementById('tenantCards'),
+  openAddTenant: document.getElementById('openAddTenant'),
+  tenantModal: document.getElementById('tenantModal'),
+  cancelAddTenant: document.getElementById('cancelAddTenant'),
+  newTenantId: document.getElementById('newTenantId'),   // 弹窗内字段（常驻 DOM，hidden 切换）
+  newPlan: document.getElementById('newPlan'),
+  newRpm: document.getElementById('newRpm'),
+  newAlgo: document.getElementById('newAlgo'),
+  addTenantBtn: document.getElementById('addTenantBtn'),
+  addNotice: document.getElementById('addNotice'),
   healthDot: document.getElementById('healthDot'),
   healthText: document.getElementById('healthText'),
   healthLine: document.getElementById('healthLine'),
   healthDetail: document.getElementById('healthDetail'),
 };
 
-/* ===== 导航即数据（界面架构基调 §2：docs/临时文档/企业级客服SaaS平台-test15-界面架构基调.md） =====
+/* ===== 导航即数据（界面架构三分法：端点 ≠ 页面，前端镜像产品架构不镜像后端目录） =====
  * 新迭代解锁导航项 = 这里改一行数据，渲染层零改动。
  * ready=true 才有页面；未实现的域灰置预告（带里程碑），点击无效——禁止为端点开页面。 */
 const NAV_GROUPS = [
@@ -87,7 +93,7 @@ const HINTS = {
 };
 
 /* ===== api 层：每个端点一个函数（前端永真——直接调后端接口，无 mock 层） =====
- * 契约事实源 = docs/临时文档/test15-api.md + 手册各篇「✅ 立即验证」。
+ * 契约事实源 = 后端实码（用户手写为准，文档只是参考）。
  * 后端未实现的端点在这里如实报错——红灯 = 后端未跟上，绿灯 = 完成（预期流程）。 */
 
 /**
@@ -96,7 +102,7 @@ const HINTS = {
  * 兼容分支：content-type 为 text/event-stream 时走 data: 帧解析（未来契约升级用）。
  */
 async function apiChatStream(tenantId, question, onChunk, signal) {
-  const resp = await fetch(`/test15/chat?tenantId=${encodeURIComponent(tenantId)}&question=${encodeURIComponent(question)}`, { signal });
+  const resp = await fetch(`/test15/chat?tenantId=${encodeURIComponent(tenantId)}&message=${encodeURIComponent(question)}`, { signal });
   if (!resp.ok || !resp.body) throw new Error(`对话接口 HTTP ${resp.status}`);
   const isSse = (resp.headers.get('content-type') || '').includes('text/event-stream');
   const reader = resp.body.getReader();
@@ -145,7 +151,8 @@ async function apiTicketClassify(message) {
 
 /** 租户建档（管理面；upsert 覆盖 = 学习态的热切/调配额通道）。返回确认文本 */
 async function apiTenantInit(tenantId, plan, rpm, rateAlgo) {
-  const resp = await fetch(`/test15/tenant/init?tenantId=${encodeURIComponent(tenantId)}&plan=${encodeURIComponent(plan)}&rpm=${rpm}&rateAlgo=${encodeURIComponent(rateAlgo)}`);
+  // 后端契约 @PostMapping——query 传参照常（@RequestParam 双通道），method 必须是 POST
+  const resp = await fetch(`/test15/tenant/init?tenantId=${encodeURIComponent(tenantId)}&plan=${encodeURIComponent(plan)}&rpm=${rpm}&rateAlgo=${encodeURIComponent(rateAlgo)}`, { method: 'POST' });
   if (!resp.ok) throw new Error(`建档 HTTP ${resp.status}`);
   return await resp.text();
 }
@@ -158,6 +165,21 @@ async function apiTenantGet(tenantId) {
   return text ? JSON.parse(text) : null;
 }
 
+/** 全量租户清单（管理面表格/身份条的正解数据源——数据必须以后端为准） */
+async function apiTenantList() {
+  const resp = await fetch('/test15/tenant/list');
+  if (!resp.ok) throw new Error(`清单 HTTP ${resp.status}`);
+  return await resp.json();
+}
+
+/** 删除租户（学习态硬删除）。返回后端确认文案 */
+async function apiTenantDelete(tenantId) {
+  // 后端契约 @DeleteMapping；返回文案就是租户 ID（thenReturn(tenantId)），前端补语义前缀
+  const resp = await fetch(`/test15/tenant/delete?tenantId=${encodeURIComponent(tenantId)}`, { method: 'DELETE' });
+  if (!resp.ok) throw new Error(`删除 HTTP ${resp.status}`);
+  return `已删除：${await resp.text()}`;
+}
+
 /** 健康探针（运维面）：返回纯文本 "PONG(TTL= N s)" */
 async function apiStatusPing() {
   const resp = await fetch('/test15/status/ping');
@@ -166,6 +188,15 @@ async function apiStatusPing() {
 }
 
 /* ===== 渲染层：只操作 DOM，业务判断在事件层 ===== */
+
+/* --- Markdown 渲染（助手消息专属） ---
+ * LLM 回复是 Markdown 文本，textContent 直出会把粗体/标题/代码块等显示成原始符号。
+ * marked 负责解析，DOMPurify 负责消毒——LLM 输出属于不可信输入，innerHTML 前必须消毒
+ * （防止提示注入诱导模型输出 <script>/<img onerror> 落地成 XSS）。
+ * 用户消息不进这条管线：纯 textContent，既不被当 Markdown 解释，也不构成注入面。 */
+function renderMarkdown(text) {
+  return DOMPurify.sanitize(marked.parse(text));
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -224,22 +255,54 @@ function appendErrorBar(message) {
 
 /* --- 租户治理视图渲染（管理面：表格形态，行=租户） --- */
 
-const ALGOS = ['fixed', 'sliding', 'token'];
+// 算法货架与后端档案同步（2026-12-06 用户裁定：令牌桶删档——与固定窗口行为等价的形态不留货架）
+const ALGOS = ['fixed', 'sliding'];
 // 列对齐 API 文档契约（TenantProfileView 七字段，无建档时间——契约没的字段不画）
 const TABLE_HEADS = ['租户', '档位', '状态', '每分钟上限 rpm', '限流算法', '预算线', '操作'];
-// 学习态租户清单写死为文档验收的两家（后端暂无列表端点，有了再改数据源）
-const TENANT_IDS = ['acme', 'globex'];
+/* 租户清单/身份条数据源 = 后端 /tenant/list（数据以后端为准，前端不再自维护本地清单——用户裁定）。
+ * 身份条随 list 动态生成；体验身份被删除时自动回落到第一个租户。 */
 
-/** 加载并渲染租户表格：档案来自 /tenant/get 真接口，失败如实呈现（预期红灯） */
+/** 新增租户（弹窗确认）：建档走 /tenant/init upsert，成功后关窗刷新（表格与身份条都来自 list） */
+async function addTenant() {
+  const tenantId = els.newTenantId.value.trim();
+  // 空输入不静默返回——弹窗内给提示（点击无反应的三秒排查成本比一行提示贵）
+  if (!tenantId) {
+    els.addNotice.textContent = '请先填写新租户 ID';
+    return;
+  }
+  els.addTenantBtn.disabled = true;
+  try {
+    await apiTenantInit(tenantId, els.newPlan.value, Math.max(1, parseInt(els.newRpm.value, 10) || 3), els.newAlgo.value);
+    closeTenantModal();
+    loadTenantTable();
+  } catch (err) {
+    els.addNotice.textContent = `建档失败：${err.message}`;
+    els.addTenantBtn.disabled = false;
+  }
+}
+
+function openTenantModal() {
+  els.addNotice.textContent = '';
+  els.addTenantBtn.disabled = false;
+  els.tenantModal.hidden = false;
+  els.newTenantId.focus();
+}
+
+function closeTenantModal() {
+  els.tenantModal.hidden = true;
+  els.newTenantId.value = '';
+}
+
+/** 加载并渲染租户表格：数据源 = /tenant/list（后端全量），失败如实呈现（预期红灯） */
 async function loadTenantTable() {
   els.tenantCards.textContent = '';
   els.tenantCards.appendChild(el('div', 'table-loading', '加载租户档案…'));
-  let profiles;
+  let rows;
   try {
-    profiles = await Promise.all(TENANT_IDS.map(apiTenantGet));
+    rows = await apiTenantList();
   } catch (err) {
     els.tenantCards.textContent = '';
-    const bar = el('div', 'error-bar', `租户档案加载失败：${err.message}（后端未就绪 = 预期红灯，按文档 §3.2 写好 stub 后刷新即绿）`);
+    const bar = el('div', 'error-bar', `租户清单加载失败：${err.message}（后端未就绪 = 预期红灯，补 /list 端点后刷新即绿——补丁见对话）`);
     els.tenantCards.appendChild(bar);
     return;
   }
@@ -249,46 +312,38 @@ async function loadTenantTable() {
   const thead = el('thead');
   thead.appendChild(headRow);
   const tbody = el('tbody');
-  TENANT_IDS.forEach((tenantId, i) => {
-    tbody.appendChild(buildTenantRow(profiles[i] ?? null, tenantId));
-  });
+  for (const profile of rows) tbody.appendChild(buildTenantRow(profile));
   table.appendChild(thead);
   table.appendChild(tbody);
   els.tenantCards.textContent = '';
   els.tenantCards.appendChild(table);
+  renderTenantSwitch(rows.map(p => p.tenantId));
 }
 
-function buildTenantRow(p, tenantId) {
-  const tr = el('tr');
-  if (!p) {
-    // 未建档（/get 空 body）：行内给一键建档（默认 FREE/3/fixed，建档后重载表格）
-    tr.appendChild(el('td', 'td-tenant', tenantId));
-    const tdEmpty = el('td', 'td-meta', '未建档');
-    tdEmpty.colSpan = TABLE_HEADS.length - 2;
-    tr.appendChild(tdEmpty);
-    const tdOps = el('td', 'td-ops');
-    const createBtn = el('button', 'btn-primary btn-sm', '建档');
-    createBtn.addEventListener('click', async () => {
-      createBtn.disabled = true;
-      try {
-        await apiTenantInit(tenantId, 'FREE', 3, 'fixed');
-        loadTenantTable();
-      } catch (err) {
-        showRowResult(tr, `建档失败：${err.message}`);
-      } finally {
-        createBtn.disabled = false;
-      }
-    });
-    tdOps.appendChild(createBtn);
-    tr.appendChild(tdOps);
-    return tr;
+/** 身份条动态化：随 list 生成；当前体验身份被删则自动回落到第一个租户 */
+function renderTenantSwitch(ids) {
+  if (!ids.includes(state.currentTenant)) {
+    state.currentTenant = ids[0] ?? state.currentTenant;
+    els.emptyTenant.textContent = state.currentTenant;
+    els.composerHint.textContent = HINTS.chat(state.currentTenant);
   }
+  els.tenantSwitch.textContent = '';
+  for (const id of ids) {
+    const btn = el('button', `tenant-opt ${id === state.currentTenant ? 'active' : ''}`, id);
+    btn.dataset.tenant = id;
+    els.tenantSwitch.appendChild(btn);
+  }
+}
+
+function buildTenantRow(p) {
+  const tr = el('tr');   // 行容器：一个租户档案一行
   tr.appendChild(el('td', 'td-tenant', p.tenantId));
   const tdPlan = el('td');
   tdPlan.appendChild(el('span', `plan-badge ${p.plan === 'PRO' ? 'pro' : 'free'}`, p.plan));
   tr.appendChild(tdPlan);
   const tdStatus = el('td');
-  tdStatus.appendChild(el('span', `status-chip ${p.status === 'ACTIVE' ? 'ok' : 'err'}`, p.status));
+  // 用户枚举拼写 = ACTIVATE（TenantProfileStatus），green chip 按它判定
+  tdStatus.appendChild(el('span', `status-chip ${p.status === 'ACTIVATE' ? 'ok' : 'err'}`, p.status));
   tr.appendChild(tdStatus);
   // rpm 行内编辑
   const tdRpm = el('td');
@@ -330,6 +385,18 @@ function buildTenantRow(p, tenantId) {
   const burstBtn = el('button', 'btn-ghost btn-sm', '连发 4 次');
   burstBtn.addEventListener('click', () => runBurst(p.tenantId, tr));
   tdOps.appendChild(burstBtn);
+  const deleteBtn = el('button', 'btn-danger btn-sm', '删除');
+  deleteBtn.addEventListener('click', async () => {
+    deleteBtn.disabled = true;
+    try {
+      showRowResult(tr, await apiTenantDelete(p.tenantId));
+      setTimeout(loadTenantTable, 600); // 让确认文案可见后再整表重载
+    } catch (err) {
+      showRowResult(tr, `删除失败：${err.message}`);
+      deleteBtn.disabled = false;
+    }
+  });
+  tdOps.appendChild(deleteBtn);
   tr.appendChild(tdOps);
   return tr;
 }
@@ -394,14 +461,16 @@ async function dispatchSend() {
   appendChatMessage('user', tenant, message);
   const reply = appendChatMessage('assistant', tenant, '');
   const bubble = reply.querySelector('.msg-bubble');
-  bubble.classList.add('streaming-cursor');
+  bubble.classList.add('streaming-cursor', 'md');   // md：助手消息按 Markdown 渲染（CSS 关闭 pre-wrap，由真实标签排版）
   if (state.streamAbort) state.streamAbort.abort();
   const ctrl = new AbortController();
   state.streamAbort = ctrl;
   let answered = false;
+  let acc = '';   // 流式全文累积：Markdown 是块级结构，必须全量重渲染（增量切片会撕裂标签）
   try {
     const result = await apiChatStream(tenant, message, chunk => {
-      bubble.textContent += chunk;
+      acc += chunk;
+      bubble.innerHTML = renderMarkdown(acc);   // 每帧全量 re-parse——marked 毫秒级，长回复无压力
       scrollToBottom();
     }, ctrl.signal);
     if (result.rejected) {
@@ -411,7 +480,7 @@ async function dispatchSend() {
     }
   } catch (err) {
     if (err.name === 'AbortError') {
-      bubble.textContent += '（已中断）';
+      bubble.insertAdjacentHTML('beforeend', '（已中断）');   // innerHTML 模式下 textContent += 会把已渲染的标签转义回纯文本
     } else {
       appendErrorBar(err.message);
     }
@@ -452,12 +521,15 @@ function renderNav() {
 
 /** 视图切换（每个视图自带完整布局；输入区属对话页，管理页无输入区） */
 function switchView(view) {
+  closeTenantModal();  // 弹窗是 body 级遮罩——切视图必须关闭，否则会「漂」到别的视图上
   state.view = view;
   els.topbarTitle.textContent = VIEW_TITLES[view] ?? view;
   renderNav(); // active 态随数据重渲染
   document.querySelectorAll('#views .view').forEach(v =>
     v.classList.toggle('active', v.id === `view-${view}`));
   els.composerHint.textContent = HINTS.chat(state.currentTenant);
+  // 视图数据懒加载：进入哪个视图才拉哪个视图的数据（启动时不发不相关请求）
+  if (view === 'tenant') loadTenantTable();
 }
 
 /** 租户身份切换（用户面）：影响 chat 请求与气泡标签 */
@@ -489,8 +561,18 @@ els.healthLine.addEventListener('click', () => {
   els.healthDetail.hidden = !els.healthDetail.hidden;
 });
 
+els.openAddTenant.addEventListener('click', openTenantModal);
+els.cancelAddTenant.addEventListener('click', closeTenantModal);
+els.tenantModal.addEventListener('click', e => {
+  if (e.target === els.tenantModal) closeTenantModal(); // 点遮罩关闭
+});
+els.addTenantBtn.addEventListener('click', addTenant);
+
+els.newTenantId.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing) addTenant(); // 弹窗内回车即确定
+});
+
 /* 初始化 */
 renderNav();
-loadTenantTable();
-patrolHealth();
+patrolHealth();  // 治理数据不在此处拉——switchView('tenant') 懒加载（首次点进治理页才发 list）
 setInterval(patrolHealth, 30000);

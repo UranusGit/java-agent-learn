@@ -1,9 +1,14 @@
 server:
   port: 8082                                    # 单机同时只跑一个 demo 工程
 spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/test?currentSchema=test15
+    username: postgres
+    password: ${POSTGRES_PASSWORD}
+    driver-class-name: org.postgresql.Driver
   web:
     resources:
-      static-locations: file:src/test/resources/statics/test15/, classpath:/statics/test15/
+      static-locations: classpath:/statics/test15/
   data:
     redis:
       host: ${REDIS_HOST}
@@ -29,10 +34,6 @@ spring:
         log-completion: true
   autoconfigure:
     exclude:
-      # —— 数据访问族：demo 不落库，关掉后上下文不因缺数据源配置而启动失败 ——
-      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
-      - org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration
-      - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
       # —— 安全族：不排除则所有 /test40/** 端点被 401 拦截，curl 全部打不进来 ——
       - org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration
       - org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration
