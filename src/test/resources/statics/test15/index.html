@@ -4,105 +4,81 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>客服SaaS平台 · test15</title>
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
   <div class="layout">
-    <!-- ===== 左侧栏：品牌 + 导航（数据驱动，含灰置预告） ===== -->
+    <!-- ===== 侧栏一列（DeepSeek 形态）：品牌 → 身份 → 新会话 → 会话列表 → 页面导航 → 底部（健康 + 管理后台入口） =====
+         前台/后台分离：对话平台只留用户面；管理面全部在 admin.html（侧栏底部入口） -->
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-mark">客</div>
         <div class="brand-name">客服SaaS平台</div>
       </div>
-      <!-- 导航：由 app.js 的 NAV_GROUPS 数据渲染（工作台/平台管理两组，灰置项带里程碑） -->
+
+      <!-- 体验身份：数据隔离语义——身份决定会话列表内容（进页实时拉租户清单），将来由登录身份取代 -->
+      <div class="side-identity">
+        <label class="side-label" for="tenantSelect">体验身份</label>
+        <select id="tenantSelect" title="切换租户——每个租户有自己的会话收件箱（数据隔离）"></select>
+      </div>
+
+      <button class="new-chat" id="newSessionBtn" title="新建会话（session/open 建档 · 30 分钟闲置自动终结）">＋ 新会话</button>
+
+      <!-- 会话列表（会话是一等概念：会话号 + 状态 chip；「进行中」分组为迭代 5 历史预留） -->
+      <div class="conv-list" id="convList"></div>
+
+      <!-- 页面导航（数据驱动：灰置项带里程碑、点击无效） -->
       <nav class="nav" id="nav"></nav>
+
+      <!-- 底部：健康巡检（运维观测） + 管理后台入口（前后台分离的互通门） -->
+      <div class="side-foot" id="sideFoot">
+        <button class="side-link" id="healthLine" title="Redis 依赖巡检">
+          <span class="dot" id="healthDot"></span>
+          <span id="healthText">检测中…</span>
+        </button>
+        <div class="health-detail" id="healthDetail" hidden></div>
+        <button class="side-link" id="adminEntry" title="租户治理 / 审批 / 成本等管理运营能力在管理后台">
+          <span class="side-link-icon">⚙</span>管理后台
+        </button>
+      </div>
     </aside>
 
-    <!-- ===== 主区：顶栏（唯一全局件） + 视图区（每视图自带完整布局） ===== -->
+    <!-- ===== 主区：对话窗（DeepSeek 形态：空态居中问候+居中输入框，开聊后输入框落底） ===== -->
     <main class="main">
-      <header class="topbar">
-        <div class="topbar-title" id="topbarTitle">对话</div>
-        <div class="topbar-health">
-          <button class="health-line" id="healthLine" title="Redis 依赖巡检">
-            <span class="dot" id="healthDot"></span>
-            <span id="healthText">检测中…</span>
-          </button>
-          <div class="health-detail" id="healthDetail" hidden></div>
+      <div class="chat-pane empty-mode" id="chatPane">
+        <!-- 旁听横幅：仅旁听模式显示（正常模式零占用） -->
+        <div class="listen-bar" id="listenBar" hidden>
+          <span>旁听中 · <b id="listenCtx"></b> · 只收不发</span>
+          <button class="session-exit" id="exitListenBtn">退出旁听</button>
         </div>
-      </header>
 
-      <div class="views" id="views">
+        <!-- 空态问候（empty-mode 显示；首条消息后让位于对话流） -->
+        <div class="empty-hero">
+          <h1 class="empty-title">有什么可以帮您？</h1>
+          <p class="empty-sub">会话 <b id="heroSession">s-101</b> · 连问接住上文 · 「旁听」新开标签看双端同步</p>
+        </div>
 
-        <!-- 对话视图（工作台）：身份条 + 对话流 + 输入区——三段都是对话页专属 -->
-        <section class="view active" id="view-chat">
-          <!-- 体验身份条：租户上下文 = 登录身份（数据隔离语义）；学习态无登录，由它模拟 -->
-          <div class="identity-bar">
-            <span class="identity-label">体验身份</span>
-            <div class="tenant-switch" id="tenantSwitch">
-              <button class="tenant-opt active" data-tenant="acme">acme</button>
-              <button class="tenant-opt" data-tenant="globex">globex</button>
-            </div>
-            <span class="identity-note">租户数据相互隔离 · 将来由登录身份决定</span>
-          </div>
-          <div class="chat-scroll" id="chatScroll">
-            <div class="chat-flow" id="chatFlow">
-              <div class="chat-empty">
-                <h1 class="empty-title">有什么可以帮您？</h1>
-                <p class="empty-sub">以 <b id="emptyTenant">acme</b> 的身份提问 · 每分钟前 3 次放行，超出发拦截条 · 上方可切换体验身份</p>
-              </div>
-            </div>
-          </div>
-          <div class="composer">
-            <div class="composer-box">
-              <input id="input" type="text" autocomplete="off"
-                     placeholder="输入消息，Enter 发送" />
-              <button class="send-btn" id="sendBtn" title="发送">
-                <span class="send-icon">↑</span>
-              </button>
-            </div>
-            <div class="composer-hint" id="composerHint">当前身份 acme · 提问即联调：回答 → 建单卡 · 连打 4 次看拦截条</div>
-          </div>
-        </section>
+        <div class="chat-scroll" id="chatScroll">
+          <div class="chat-flow" id="chatFlow"></div>
+        </div>
 
-        <!-- 租户治理视图（平台管理）：页头 + 表格，无输入区（管理员看全量租户） -->
-        <section class="view" id="view-tenant">
-          <div class="view-scroll">
-            <div class="admin-flow">
-              <div class="page-head">
-                <div class="page-head-text">
-                  <h1 class="page-title">租户治理</h1>
-                  <p class="page-sub">控制面单一事实源：档案定配额与算法，改完（重新建档覆盖）下一笔请求即刻生效，代码零改动</p>
-                </div>
-                <button class="btn-primary" id="openAddTenant">新增租户</button>
-              </div>
-              <div class="table-wrap" id="tenantCards"><!-- 租户表格由 JS 渲染 --></div>
-            </div>
+        <div class="composer">
+          <div class="composer-box">
+            <button class="chip-btn" id="listenBtn" title="新开标签旁听本会话——双端同步窗（PubSub 广播）">旁听</button>
+            <input id="input" type="text" autocomplete="off" placeholder="输入消息，Enter 发送" />
+            <button class="send-btn" id="sendBtn" title="发送">
+              <span class="send-icon">↑</span>
+            </button>
           </div>
-        </section>
-
+          <div class="composer-hint" id="composerHint">回答 → 建单卡 · 连打测试在管理后台</div>
+        </div>
       </div>
     </main>
-  </div>
-
-  <!-- 新增租户弹窗（管理面标准交互：按钮 → 弹窗填信息 → 确定调接口） -->
-  <div class="modal-mask" id="tenantModal" hidden>
-    <div class="modal">
-      <h2 class="modal-title">新增租户</h2>
-      <div class="modal-field"><label>租户 ID</label><input id="newTenantId" placeholder="如 inbox-co" /></div>
-      <div class="modal-field"><label>档位</label><select id="newPlan"><option>FREE</option><option>PRO</option></select></div>
-      <div class="modal-field"><label>每分钟上限 rpm</label><input id="newRpm" type="number" value="3" min="1" max="600" /></div>
-      <div class="modal-field"><label>限流算法</label><select id="newAlgo"><option>fixed</option><option>sliding</option><option>token</option></select></div>
-      <div class="add-notice" id="addNotice"></div>
-      <div class="modal-actions">
-        <button class="btn-ghost" id="cancelAddTenant">取消</button>
-        <button class="btn-primary" id="addTenantBtn">确定</button>
-      </div>
-    </div>
   </div>
 
   <!-- Markdown 渲染双库（本地托管，无 CDN 依赖）：marked 解析 + DOMPurify 消毒，必须先于 app.js 加载 -->
   <script src="marked.min.js"></script>
   <script src="purify.min.js"></script>
-  <script src="app.js?v=15"></script>
+  <script src="app.js?v=18"></script>
 </body>
 </html>
