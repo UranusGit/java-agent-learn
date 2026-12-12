@@ -57,7 +57,7 @@ sequenceDiagram
     G->>T: peekApproval → 命中(门只查不消费)
     G->>M: 放行 → delegate.executeToolCalls
     M->>T: RefundTools.executeRefund → consumeApproval
-    T->>PG: UPDATE approval_grant SET consumed=true … RETURNING ticket_id
+    T->>PG: DELETE FROM approval_grant … RETURNING ticket_id(消费即焚)
     M->>E: executeApproved(tenantId, orderId, amountYuan, ticketId)
     E->>R: SET NX PX test15:lock:approval:t-xxxx(锁) + 看门狗 10s 续期
     E->>E: 【执行】退款落地
@@ -66,7 +66,7 @@ sequenceDiagram
     E-->>U: "已执行:工单 t-xxxx 退款落地"(经模型转述,形态档)
 ```
 
-**看图**：一次高危退款穿过三道机关——**工单表 + `expires_at`** 守"30 分钟无人处理自动作废"（过期是"状态 + 时间谓词"的组合，读路径判 `expires_at > now()`，不写定时任务）；**状态 CAS + 一次性凭据**守"只批准一次、批准只授权一次执行"（`UPDATE … WHERE status='pending'` 影响行数 = 抢没抢到；`approval_grant` 的 `consumed` 由条件 UPDATE 翻转）；**分布式锁三件套 + 看门狗**守"同一张工单并发只有一个执行者"（锁仍是 Redis 临时态）。alt 分支在图里展开为前后两问：第一问未批准 → 拒绝**回填**（模型转告审批要求，对话不炸）；approve 后同句再问 → 放行执行。`【审批门】`两行日志 + `【执行】`一行日志是本迭代的审计出口（接口验证三出口之 grep 日志）。
+**看图**：一次高危退款穿过三道机关——**工单表 + `expires_at`** 守"30 分钟无人处理自动作废"（过期是"状态 + 时间谓词"的组合，读路径判 `expires_at > now()`，不写定时任务）；**状态 CAS + 一次性凭据**守"只批准一次、批准只授权一次执行"（`UPDATE … WHERE status='pending'` 影响行数 = 抢没抢到；`approval_grant` 消费即焚（DELETE RETURNING——行删了即消费，凭据表只当闸门，审批留痕在工单表））；**分布式锁三件套 + 看门狗**守"同一张工单并发只有一个执行者"（锁仍是 Redis 临时态）。alt 分支在图里展开为前后两问：第一问未批准 → 拒绝**回填**（模型转告审批要求，对话不炸）；approve 后同句再问 → 放行执行。`【审批门】`两行日志 + `【执行】`一行日志是本迭代的审计出口（接口验证三出口之 grep 日志）。
 
 **本篇施工路线（前端先行流程）**：上图是**终态**。到达它分五拍——**步骤 1 只立契约形状**（approval 七口 + toolhub 两口的 controller 返回静态文本：票号恒 `t-stub0001`、批准永远成功、凭据恒命中、执行恒成功——前端照 API 总表联调审批中心页与直查卡，行为是假的，这是 stub 阶段的预期）；**步骤 2 把工单状态机做真**（两表 + ApprovalTicketService，submit/approve/status 整类替换 stub → 真：随机票号、双批准"版本已变"、30 分钟窗口、凭据铸造都在这拍出现）；**步骤 3 把执行做真**（锁三件套 + 看门狗，refund-execute 与 mark-executed 转真：重复执行被状态机拦、手工占锁互斥在这拍眼见）；**步骤 4 把工具做真**（RefundTools 判线 + consume 转真：直查高危分支凭真凭据拦下）；**步骤 5 把行为做真**（HITL 门顶替默认执行层 + peek/ticket 转真 + ChatService 挂工具：模型路径"拦截 → 批准 → 放行 → 二次新票"全链在这拍走通）。前端在步骤 1 之后就**零改动**——契约没变，变的只是后端内部（这正是"前端该报错报错、后端跟上就正常"的流程：前端是契约的消费者，不是跟随者）。
 
@@ -125,11 +125,12 @@ public class ApprovalController {
         return Mono.just("工单 " + ticketId + " 已批准(approver=" + approver + ")");
     }
 
-    /** 查询 stub:恒回 approved 静态形态(参数串取验收样例)——pending→approved 真流转在 §8.3 转真 */
+    /** 查询 stub:恒回 approved 静态形态——params 取 §8.3 真版 canonical JSON,逐字同形
+     *  (★ 2026-12-09 架构评审:原 k=v 手拼串与真版 JSON 形态不一致,stub 同形承诺恢复) */
     @GetMapping("/status")
     public Mono<String> status(@RequestParam String ticketId) {
         return Mono.just("工单 " + ticketId + ":status=approved tool=" + REFUND_TOOL
-                + " params=amountYuan=1500;orderId=A1002;reason=七天无理由 approvedBy=boss");
+                + " params={\"amountYuan\":\"1500\",\"orderId\":\"A1002\",\"reason\":\"七天无理由\"} approvedBy=boss");
     }
 
     /** peek stub(审批门查凭据,toolhub 内部契约):恒回票号 = 命中形态——真查凭据(未批准回空)在 §8.6 */
@@ -205,7 +206,7 @@ curl -G 'http://127.0.0.1:8082/test15/tool/refund-execute' --data-urlencode 'tic
 ```
 审批工单已挂起:t-stub0001(30 分钟内未批准自动作废)   # stub 固定票号(真票号随机,§8.3 转真)
 工单 t-stub0001 已批准(approver=boss)                # stub 恒成功——再点一次也回这条(预期)
-工单 t-stub0001:status=approved tool=execute-refund params=amountYuan=1500;orderId=A1002;reason=七天无理由 approvedBy=boss
+工单 t-stub0001:status=approved tool=execute-refund params={"amountYuan":"1500","orderId":"A1002","reason":"七天无理由"} approvedBy=boss   # params 与 §8.3 真版 canonical JSON 逐字同形
 已执行(低危免审):订单 B2001 退款 249 元              # 低危分支(金额 ≤ 一千)
 退款 1500 元超过一千元,属高危操作:需先经人工审批,凭审批工单执行   # 高危分支(判线的形状预演)
 已执行:工单 t-stub0001 退款落地(订单 A1002,金额 1500 元)   # stub 恒成功——真校验/锁/状态机在 §8.4
@@ -276,10 +277,12 @@ CREATE TABLE IF NOT EXISTS approval_grant (
   tenant_id  varchar(64) NOT NULL,
   digest     varchar(16) NOT NULL,
   ticket_id  varchar(64) NOT NULL,
-  consumed   boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tool, tenant_id, digest)
 );
+-- ★ 本步修改:consumed 列删除——消费改 DELETE(消费即焚)。旧形态(翻位不删行)有一个
+-- 功能性死穴:同参数第二次批准 insertIgnore 撞主键 DO NOTHING,旧凭据行 consumed=true
+-- 永驻 → peek 恒空 → 第二次合法批准永远无法执行(approve 却照常返回成功)。
 SQL
 ```
 
@@ -346,7 +349,8 @@ import lombok.NoArgsConstructor;
 
 /**
  * 一次性批准凭据(MyBatis-Flex):表 approval_grant,主键(tool,tenant_id,digest)。
- * consumed=false = 可消费;consume 用条件 UPDATE 翻转,并发第二个执行者更新 0 行。
+ * ★ 本步修改:消费即焚——consume 用 DELETE RETURNING(行删了即消费,并发第二个执行者拿 null);
+ *   行在场 = 可消费,行不在 = 未批准或已消费。审批留痕不在这张表(工单表有 approvedBy/executed_at)。
  */
 @Table("approval_grant")
 @Data
@@ -359,7 +363,7 @@ public class ApprovalGrantEntity {
     private String digest;
     @Column("ticket_id")
     private String ticketId;
-    private boolean consumed;
+    // ★ 本步修改:consumed 字段删除(消费即焚,列已从 DDL 移除)
     // 铸造时间:填充走 Mapper 的 insertIgnore SQL(VALUES 里显式写 now())——
     // 本表写入不走实体 INSERT,字段只做回读映射,实体零样板;
     // 列型 timestamptz,LocalDateTime 读写由驱动按会话时区转换
@@ -400,6 +404,7 @@ public interface ApprovalTicketMapper extends BaseMapper<ApprovalTicketEntity> {
 // test/test15/platform/mapper/ApprovalGrantMapper.java
 package test.test15.platform.mapper;
 
+import org.apache.ibatis.annotations.Delete;   // ★ 本步新增:消费即焚的 DELETE RETURNING
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -410,21 +415,24 @@ import test.test15.platform.entity.ApprovalGrantEntity;
 @Mapper
 public interface ApprovalGrantMapper extends BaseMapper<ApprovalGrantEntity> {
 
-    // 批准成功后才铸造凭据;主键冲突(重复批准)直接忽略
-    @Insert("INSERT INTO approval_grant(tool, tenant_id, digest, ticket_id, consumed, created_at) "
-            + "VALUES(#{tool}, #{tenantId}, #{digest}, #{ticketId}, false, now()) "
+    // ★ 本步修改:消费即焚后正常重批会插入新行(旧行已删);DO NOTHING 只防并发重复批准
+    @Insert("INSERT INTO approval_grant(tool, tenant_id, digest, ticket_id, created_at) "
+            + "VALUES(#{tool}, #{tenantId}, #{digest}, #{ticketId}, now()) "
             + "ON CONFLICT (tool, tenant_id, digest) DO NOTHING")
     int insertIgnore(@Param("tool") String tool, @Param("tenantId") String tenantId,
                      @Param("digest") String digest, @Param("ticketId") String ticketId);
 
+    // ★ 本步修改:行在场即可消费(未批准/已消费 = 行不在,查询自然空)
     @Select("SELECT ticket_id FROM approval_grant WHERE tool = #{tool} AND tenant_id = #{tenantId} "
-            + "AND digest = #{digest} AND consumed = false")
+            + "AND digest = #{digest}")
     String peek(@Param("tool") String tool, @Param("tenantId") String tenantId,
                 @Param("digest") String digest);
 
-    // 消费 = 条件 UPDATE + RETURNING:影响 0 行就返回 null,并发第二个执行者拿不到票
-    @Select("UPDATE approval_grant SET consumed = true WHERE tool = #{tool} AND tenant_id = #{tenantId} "
-            + "AND digest = #{digest} AND consumed = false RETURNING ticket_id")
+    // ★ 本步修改:消费 = DELETE + RETURNING(消费即焚)——影响 0 行返回 null,并发第二个执行者拿不到票。
+    //   为什么删行不翻位:翻位(consumed=true)后行永驻,同参数第二次批准的 insertIgnore 撞主键被忽略,
+    //   旧凭据永不可用而 approve 照常报成功——审批门静默失效(改前的死穴)
+    @Delete("DELETE FROM approval_grant WHERE tool = #{tool} AND tenant_id = #{tenantId} "
+            + "AND digest = #{digest} RETURNING ticket_id")
     String consume(@Param("tool") String tool, @Param("tenantId") String tenantId,
                    @Param("digest") String digest);
 }
@@ -457,7 +465,7 @@ import tools.jackson.databind.json.JsonMapper;
  * 审批工单服务(控制面):工单表 + 一次性凭据表的生命周期。
  * 语料 kb-refund 的工程化:超一千元高危必须审批(拦截在 HITL 门,步骤 5),
  * 审批单 30 分钟无人处理自动作废(expires_at 时间谓词,不写定时任务),
- * 批准后同一组参数的凭据只能消费一次(approval_grant.consumed 条件 UPDATE 翻转)。
+ * 批准后同一组参数的凭据只能消费一次(approval_grant 消费即焚:DELETE RETURNING,行删了即消费)。
  * 同步 JDBC 边界:所有公开方法 fromCallable + boundedElastic。
  */
 @Service
@@ -483,23 +491,31 @@ public class ApprovalTicketService {
 
     // 参数摘要三件套(静态):两个组件(HITL 门/工具体)从各自手头的参数建同一摘要——"同源构建"
     // ① 规范化:方法入参 → 键序固定的摘要串(TreeMap 排序,值全转 String)
+    // ★ 本步修改:拼接改 JSON 序列化——手拼 "k=v;" 串有歧义碰撞:orderId 含 ";reason=" 时
+    //   两组不同参数产出逐字节相同的 canonical 串(摘要相同 = digest 相同 = 审批人看到的
+    //   参数与实际执行的参数可错位,审批门被穿透)。JSON 编码把分号/引号转义进值内,歧义消失
     public static String canonicalSummary(String orderId, int amountYuan, String reason) {
         Map<String, String> m = new TreeMap<>();
         m.put("amountYuan", String.valueOf(amountYuan));
         m.put("orderId", orderId);
         m.put("reason", reason);
-        // 拼接符进摘要:同一组键值对算出逐字节相同的串,顺序漂移在这里被 TreeMap 挡死
-        return "amountYuan=" + m.get("amountYuan") + ";orderId=" + m.get("orderId")
-                + ";reason=" + m.get("reason");
+        return toJson(m);
     }
 
     // ② 规范化(模型侧):arguments JSON → 同一格式——模型给的 JSON 键序不可控,解析后重排
     @SuppressWarnings("unchecked")
     public static String canonicalFromJson(String arguments) {
         Map<String, Object> m = MAPPER.readValue(arguments, Map.class);
-        Map<String, Object> sorted = new TreeMap<>(m);
-        return "amountYuan=" + sorted.get("amountYuan") + ";orderId=" + sorted.get("orderId")
-                + ";reason=" + sorted.get("reason");
+        Map<String, String> sorted = new TreeMap<>();
+        sorted.put("amountYuan", String.valueOf(m.get("amountYuan")));
+        sorted.put("orderId", String.valueOf(m.get("orderId")));
+        sorted.put("reason", String.valueOf(m.get("reason")));
+        return toJson(sorted);
+    }
+
+    // ★ 本步新增:规范化串的唯一出口——TreeMap 键序 + JSON 编码,两侧(审批门/工具体)同源构建
+    private static String toJson(Map<String, String> m) {
+        return MAPPER.writeValueAsString(m);   // Jackson 3:序列化异常是 RuntimeException(JacksonException),自然传播
     }
 
     // ③ 摘要:SHA-256 前 8 位 hex——8 位 16^8≈43 亿,工单粒度撞不上;全串太长,可读性差
@@ -554,7 +570,8 @@ public class ApprovalTicketService {
                 // 第二笔批准:状态已不是 pending——"版本已变"就是 CAS 失败的人话
                 return "工单 " + ticketId + " 已被处理(版本已变),不能重复批准";
             }
-            // 批准即铸造一次性凭据:只对这一组 (tool,tenant,参数摘要) 生效
+            // 批准即铸造一次性凭据:只对这一组 (tool,tenant,参数摘要) 生效——★ 本步修改:消费即焚后,
+            // 同参数第二次批准会插入新行(旧凭据已被 DELETE),不再撞主键静默失效
             grants.insertIgnore(t.getTool(), t.getTenantId(), t.getDigest(), ticketId);
             log.info("【审批】工单 {} 已批准 approvedBy={} 凭据在案(tool={} digest={})",
                     ticketId, approver, t.getTool(), t.getDigest());
@@ -568,7 +585,7 @@ public class ApprovalTicketService {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
-    // 凭据消费(工具体的手):条件 UPDATE 翻转 consumed——并发第二个执行者拿 null(一次性)
+    // 凭据消费(工具体的手):DELETE RETURNING 消费即焚——并发第二个执行者拿 null(一次性)
     public Mono<String> consumeApproval(String tool, String tenantId, String digest) {
         return Mono.fromCallable(() -> grants.consume(tool, tenantId, digest))
                 .subscribeOn(Schedulers.boundedElastic());
@@ -626,6 +643,8 @@ import test.test15.platform.service.ApprovalTicketService;
  * 的 /refund-execute 承接(§8.4);platform 只保留工单状态机与服务口。
  * 形态声明同全手册:学习态高危口一律 GET(为 curl 演示便利)——生产态高危动作必须 POST + 鉴权,
  * 审批人身份要过权限校验与升级链(11 夹 09 篇 §2.3);ticket 口按消费方契约用 POST。
+ * ★ 本步新增(审批人主体边界):学习态 approver 是演示壳(零校验自由文本);生产态 approve 必须
+ *   校验租户+角色,且审批人与发起人不得为同一主体——自批自执 = 审批门失效(见 §8.7 自检第五问)。
  */
 @RestController
 @RequestMapping("/test15/approval")
@@ -718,7 +737,7 @@ curl -G 'http://127.0.0.1:8082/test15/approval/approve' --data-urlencode 'ticket
 curl -G 'http://127.0.0.1:8082/test15/approval/approve' --data-urlencode 'ticketId=t-8f3a91c2' --data-urlencode 'approver=boss-2'
 curl -G 'http://127.0.0.1:8082/test15/approval/status' --data-urlencode 'ticketId=t-8f3a91c2'
 docker exec postgres psql -U postgres -d test15 -c \
-  "SELECT tool,tenant_id,digest,ticket_id,consumed FROM approval_grant WHERE tenant_id='acme';"
+  "SELECT tool,tenant_id,digest,ticket_id,created_at FROM approval_grant WHERE tenant_id='acme';"
 ```
 
 预期输出（工单行 + 批准后 approver/approved_at；**过期看 `expires_at`**——`status=pending AND expires_at < now()` 即"已超时"，不靠 TTL 消失）：
@@ -726,18 +745,18 @@ docker exec postgres psql -U postgres -d test15 -c \
 ```
  ticket_id  | status  | tenant_id |      tool      |  digest  |                 params                  | approver |          expires_at
 ------------+---------+-----------+----------------+----------+-----------------------------------------+----------+-------------------------------
- t-8f3a91c2 | pending | acme      | execute-refund | 74e4ef1d | amountYuan=1500;orderId=A1002;reason=…   |          | 2026-12-04 23:xx:xx.xxx+08
+ t-8f3a91c2 | pending | acme      | execute-refund | 3ccdfeea | {"amountYuan":"1500","orderId":"A1002","reason":"七天无理由"} |          | 2026-12-04 23:xx:xx.xxx+08
 (1 row)
 工单 t-8f3a91c2 已批准(approver=boss)
 工单 t-8f3a91c2 已被处理(版本已变),不能重复批准
-工单 t-8f3a91c2:status=approved tool=execute-refund params=amountYuan=1500;orderId=A1002;reason=七天无理由 approvedBy=boss
-      tool      | tenant_id |  digest  |  ticket_id  | consumed
-----------------+-----------+----------+-------------+----------
- execute-refund | acme      | 74e4ef1d | t-8f3a91c2  | f
+工单 t-8f3a91c2:status=approved tool=execute-refund params={"amountYuan":"1500","orderId":"A1002","reason":"七天无理由"} approvedBy=boss
+      tool      | tenant_id |  digest  |  ticket_id  |         created_at
+----------------+-----------+----------+-------------+------------------------------
+ execute-refund | acme      | 3ccdfeea | t-8f3a91c2  | 2026-12-04 23:xx:xx.xxx+08
 (1 row)
 ```
 
-（digest 是可自验的确定性值：`SHA-256("amountYuan=1500;orderId=A1002;reason=七天无理由")` 的前 8 位 hex = `74e4ef1d`——读者拿 canonical 串自己算一遍，与文档逐字对得上。批准后 `approval_grant.consumed=false` 表示这张一次性凭据还没被消费。）
+（digest 是可自验的确定性值：`SHA-256('{"amountYuan":"1500","orderId":"A1002","reason":"七天无理由"}')` 的前 8 位 hex = `3ccdfeea`——读者拿 canonical 串自己算一遍，与文档逐字对得上。★ 本步修改：canonical 改 JSON 序列化后 digest 随之变化——改前是 "k=v;" 手拼串（`amountYuan=1500;orderId=…` 形态），值里含 ";键名=" 时两组不同参数产出逐字节同串的歧义碰撞已随 JSON 编码消失（碰撞机理见 `canonicalSummary` 的 ★ 修改注释）；凭据行在 grant 表 = 可消费，消费即焚后行消失。）
 
 **失败排查**：
 
@@ -746,6 +765,8 @@ docker exec postgres psql -U postgres -d test15 -c \
 | approve 回"不存在或已过期" | `expires_at` 到了（30 分钟窗口关闭）或工单号不存在 | 重新 submit 一张；验证节奏放快 |
 | 双批准两笔都"已批准" | 条件 UPDATE 少了 `AND status='pending'` 谓词——成了普通覆盖写 | 条件 UPDATE 必须带状态谓词 + 过期谓词 |
 | 批准后 grant 表没有行 | `insertIgnore` 没执行/事务回滚 | 查 approve 分支：CAS 影响 1 行后才铸造凭据 |
+| **批准返回成功，同句再问却永远拦截** | 老形态（翻位不删行）的残留数据：旧行 `consumed=true` 永驻、新批准被主键 DO NOTHING 静默忽略 | 消费即焚形态下不应出现；若从旧版本升级上来，清一次 `approval_grant` 表（审批留痕在工单表，清凭据表不丢审计） |
+| 同参数第二次批准后执行仍拦 | 同上源——或 digest 两侧不同源（canonicalSummary/canonicalFromJson 编码不一致） | 两侧必须走同一 `toJson` 出口（同源构建） |
 | 执行口 404/超时 | toolhub 调 platform 审批契约失败（baseUrl/端点写错，或 platform 未启动） | 先 curl `/test15/approval/status` 探活；依赖方向保持单向（执行器 → 审批契约），不引入反向 import |
 
 ## 8.4 步骤 3：高危执行器——锁三件套与看门狗
@@ -983,13 +1004,13 @@ curl -G 'http://127.0.0.1:8082/test15/tool/refund-execute' --data-urlencode 'tic
 ```
 
 ```
-【审批】工单 t-5c22e7b0 已批准 approvedBy=boss 凭据在案(tool=execute-refund digest=8b19f652)
+【审批】工单 t-5c22e7b0 已批准 approvedBy=boss 凭据在案(tool=execute-refund digest=6a03d154)
 【执行】工单 t-5c22e7b0 退款落地:订单 A1002 退款 1500 元(租户 acme)@…
 【看门狗】工单 t-5c22e7b0 执行锁续期成功
 【解锁】工单 t-5c22e7b0 释放锁 n=1
 ```
 
-（digest=8b19f652 与 §8.3 票上的 74e4ef1d **不同是该有的不同**：本步 submit 没带 `reason` 参数、落默认值"人工提交"，canonical 串不同 → 摘要必不同——"同一组参数才共享凭据"正是批准粒度 = 参数摘要的现场。）
+（digest=6a03d154 与 §8.3 票上的 3ccdfeea **不同是该有的不同**：本步 submit 没带 `reason` 参数、落默认值"人工提交"，canonical 串 `{"amountYuan":"1500","orderId":"A1002","reason":"人工提交"}` 与 §8.3 那张票的 `…"reason":"七天无理由"}` 不同 → 摘要必不同（读者可照 §8.3 的自验式各算一遍 SHA-256 前 8 位 hex 对账）——"同一组参数才共享凭据"正是批准粒度 = 参数摘要的现场。）
 
 **锁互斥的确定性演示**（redis-cli 手工占锁，让"执行互斥"分支肉眼可见）——**锁按 ticketId 分键**，手工占锁必须占"本次要执行的那张新票"的锁键，占旧票的锁罩不住新执行：
 
@@ -1089,7 +1110,7 @@ public class RefundTools {
 `ApprovalController` 的 consume 整方法替换：stub → 真（★ 本步修改：stub 恒回固定票号 → 真一次性消费——消费方 `RefundTools` 本拍登场；**直查高危分支的"无凭据回填"依赖它**——stub 恒命中会让高危直查假绿）：
 
 ```java
-    // ★ 本步修改:stub 恒回 t-stub0001 → 真消费——条件 UPDATE 翻转 consumed,
+    // ★ 本步修改:stub 恒回 t-stub0001 → 真消费——DELETE RETURNING 消费即焚,
     //   无凭据/已消费返回空 = 工具体回填高危文案的机关("批准一次只授权一次执行")
     @GetMapping("/consume")
     public Mono<String> consume(@RequestParam String tool, @RequestParam String tenantId,
@@ -1399,8 +1420,10 @@ public class ChatService {
 
     // ★ 本步新增:工具版单值出口(REST 主链)——工具循环/审批门/执行器的 block
     // 全部发生在这条 boundedElastic 线程上,EventLoop 保持畅通
-    public Mono<String> answer(String question, String conversationId) {
-        String tenantId = conversationId.substring(0, conversationId.indexOf(':'));
+    // ★ 本步修改(2026-12-09 架构评审):tenantId 改显式参数——身份单向派生,04 篇立法
+    //   「禁止从组合键反解析」落地:tenantId 由调用方显式传入,conversationId.substring
+    //   反解析行删除(sessionId 带 ':' 时 indexOf 取错前缀,租户身份被静默偷换)
+    public Mono<String> answer(String question, String conversationId, String tenantId) {
         return Mono.fromCallable(() ->
                         chat.prompt()
                                 .user(question)
@@ -1414,8 +1437,9 @@ public class ChatService {
     }
 
     // 流式出口:只挂低危内存工具——高危工具内部 block,不能落在事件循环的流式链上(本迭代边界)
-    public Flux<String> chat(String question, String conversationId) {
-        String tenantId = conversationId.substring(0, conversationId.indexOf(':'));
+    // ★ 本步修改(2026-12-09 架构评审):tenantId 显式参数,同 answer——反解析行删除;
+    //   /stream 的调用点(StreamController,04/05 篇落地,请求参数已持有 tenantId)同款显式传参
+    public Flux<String> chat(String question, String conversationId, String tenantId) {
         return chat.prompt()
                 .user(question)
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
@@ -1435,7 +1459,7 @@ public class ChatService {
 }
 ```
 
-REST 端点随之换出口（★ 一处修改；构造器与字段不动）。**高危工具进链后，主链必须是单值出口**——工具循环同步执行、RefundTools 内部 `block`，整条链只有跑在 `boundedElastic` 上才合法；SSE 入口（只挂低危工具）保持流式：
+REST 端点随之换出口（★ 一处修改；构造器与字段不动）。**高危工具进链后，主链必须是单值出口**——工具循环同步执行、RefundTools 内部 `block`，整条链只有跑在 `boundedElastic` 上才合法；SSE 入口（只挂低危工具）保持流式——它的 `chatService.chat(...)` 调用点（04/05 篇落地的 StreamController）同拍显式传 tenantId（请求参数已持有，04 篇「身份单向派生」立法落地）：
 
 ```java
     // ★ 本步修改:REST 主链切到工具版单值出口 answer(...)——能力约束推着出口形态走
@@ -1446,7 +1470,7 @@ REST 端点随之换出口（★ 一处修改；构造器与字段不动）。**
         String conversationId = tenantId + ":" + sessionId;
         return rateLimitService.tryAcquire(tenantId)
                 .flatMap(allowed -> allowed
-                        ? chatService.answer(question, conversationId)
+                        ? chatService.answer(question, conversationId, tenantId)   // ★ 本步修改:tenantId 显式传参(请求参数已持有,身份不再由服务端反解析)
                         : Mono.just("当前租户请求过于频繁,请稍后再试"));
     }
 ```
@@ -1480,7 +1504,7 @@ docker exec postgres psql -U postgres -d test15 -c \
   "SELECT status, approver, executed_at FROM approval_ticket WHERE ticket_id='t-9d41c7e2';"
 ```
 
-预期现象：第二问的回答含"已执行/退款落地"（**形态档**）；日志四行连成一条审计链——`【审批门】放行 tenant=acme tool=execute-refund 凭工单 t-9d41c7e2` → `【工具】execute-refund 凭工单 t-9d41c7e2 放行` → `【执行】工单 t-9d41c7e2 退款落地…` → `【解锁】… n=1`；psql 确认 `status = executed`。**批准后同一句再问第三次**（凭据已消费）：回答里是**新的审批单号**——每次执行都要一张新票，"批准一次只授权一次执行"的口径经模型路径兑现。
+预期现象：第二问的回答含"已执行/退款落地"（**形态档**）；日志四行连成一条审计链——`【审批门】放行 tenant=acme tool=execute-refund 凭工单 t-9d41c7e2` → `【工具】execute-refund 凭工单 t-9d41c7e2 放行` → `【执行】工单 t-9d41c7e2 退款落地…` → `【解锁】… n=1`；psql 确认 `status = executed`。**批准后同一句再问第三次**（凭据已消费）：回答里是**新的审批单号**——每次执行都要一张新票，"批准一次只授权一次执行"的口径经模型路径兑现。★ **验证剧本第四步（消费即焚的闭环验证，2026-12-09 架构评审补）**：把第三次问挂出的新审批单再 approve 一次 → 同句再问第四遍——应当**放行执行**（新凭据已铸造且可消费）。这一步是本表单参数二次批准的回归哨：老形态（翻位不删行）在这里必挂（approve 返回成功但凭据永不可用），消费即焚形态必须全绿。
 
 **失败排查**：
 
@@ -1494,19 +1518,20 @@ docker exec postgres psql -U postgres -d test15 -c \
 
 ## 8.7 迭代 8 收尾六件套
 
-**① 自检四问**：
+**① 自检五问**：
 
 1. HITL 正解为什么是装饰 ToolCallingManager，写一个拦截 Advisor 不行吗？（→ §8.6 机制框：单一执行入口覆盖 100%/Advisor 拿不到参数粒度/拒绝回填不炸对话——三条缺一条就得重写循环）
 2. 批准为什么用状态 CAS、执行为什么用锁，判据是什么？（→ §8.3 机制框：条件 UPDATE 管一次状态迁移，锁管一段操作；批准改一行状态，执行跑一段临界区）
 3. "一次性凭据"防的是什么？凭据被消费后同句再问会发生什么？（→ §8.6：批准一次只授权一次执行；消费后再问命中不了凭据 → 挂新票 → 每次执行都要一张新审批单）
 4. 看门狗续期返回 0 意味着什么？为什么 TTL 定 30s？（→ §8.4：token 不是自己的 = 锁已易主，临界区继续跑就是裸奔；TTL > 任务最长执行时间 且 < 故障恢复容忍度，周期再小于 TTL）
+5. **谁能批准这张票？发起人自己 approve 会发生什么？**（→ ★ 本步新增：学习态 `approver` 是零校验的自由文本参数，approve 端点开放、票号又由模型回复给发起人——**学习态的 HITL 全链是自助的**，这是"匿名开放"裁定的豁免面之一。生产态 approve 必须带租户+角色校验，且**审批人与发起人不得为同一主体**（自批自执 = 审批门失效）——"批准粒度=参数摘要"防的是橡皮章内容，"审批人主体分离"防的是橡皮章的人，两半缺一不可）
 
 **② 表与键清单**（本迭代新增 2 表 + 1 键）：
 
 | 表 / 键 | 结构 | 保留/窗口 | 谁写的 |
 |---|---|---|---|
 | `approval_ticket` | PG 工单表（六字段 + 三时间戳） | `expires_at` 30 分钟窗口；批准/执行行永久保留作审计 | ApprovalTicketService |
-| `approval_grant` | PG 凭据表（tool+tenant+digest 主键，consumed） | 一次性；消费后行保留作审计 | ApprovalTicketService |
+| `approval_grant` | PG 凭据表（tool+tenant+digest 主键，消费即焚——★ 本步修改：consumed 列已删） | 一次性；消费即焚行消失，审批留痕在 `approval_ticket`（approvedBy/executed_at） | ApprovalTicketService |
 | `test15:lock:approval:{ticketId}` | String 锁（UUID token） | 30s + 看门狗续期 | HighRiskRefundExecuteService |
 
 Kafka 零新增；Redis 只留执行锁（临时态），工单与凭据在 PG——多实例部署天然共享，不再有"进程内凭据是隐性单点"的旧坑。
@@ -1515,7 +1540,7 @@ Kafka 零新增；Redis 只留执行锁（临时态），工单与凭据在 PG�
 
 **④ 坐标系回报**：**控制面** platform 微服务的审批两类上岗（工单状态机 + 审批端点）——HITL 是控制面最重的一块，人工闸门本身就是控制面权力；**数据面** toolhub 微服务的 HITL 门是"数据面执行层上的控制面插口"——治理插在执行必经之路（单一咽喉），不在业务代码里散落 if；**持久化面** +2 表（工单/凭据）；**Redis** +1 键域（执行锁，临时态）。数据面与控制面的依赖方向经得起看：toolhub → approval 单向（执行器经 `ApprovalApiClient` 问工单服务，HTTP 契约），approval 不回引 toolhub 的任何类。
 
-**⑤ 量化验收**（功能清单）：① 直查口两分支确定性——低危 B2001/249 元免审直退，高危 A1002/1500 元无凭据被文本回填拦下；② 工单生命周期——submit 后 psql 一行 + `expires_at` 30 分钟 → 双批准第二笔"版本已变"被状态 CAS 拦 → 批准后 grant 行 `consumed=false`；③ 凭票执行——`【执行】【看门狗】【解锁】`三行日志齐，重复执行被状态机拦；④ 手工占锁 → "执行互斥"分支眼见，DEL 后放行；⑤ 模型全链——第一问回审批单号（【审批门】拦截），approve 后同句放行执行（【执行】行），第三次同句挂新票（一次性凭据）；⑥ 审计逐笔——每个 `execute-refund` 调用请求都有【审计】行（租户/工具/参数全在案）。
+**⑤ 量化验收**（功能清单）：① 直查口两分支确定性——低危 B2001/249 元免审直退，高危 A1002/1500 元无凭据被文本回填拦下；② 工单生命周期——submit 后 psql 一行 + `expires_at` 30 分钟 → 双批准第二笔"版本已变"被状态 CAS 拦 → 批准后 grant 行在案（一次性凭据待消费）；③ 凭票执行——`【执行】【看门狗】【解锁】`三行日志齐，重复执行被状态机拦；④ 手工占锁 → "执行互斥"分支眼见，DEL 后放行；⑤ 模型全链——第一问回审批单号（【审批门】拦截），approve 后同句放行执行（【执行】行），第三次同句挂新票（一次性凭据），**第四次（新票已批准）放行执行——同参数二次批准的闭环回归哨（★ 本步新增）**；⑥ 审计逐笔——每个 `execute-refund` 调用请求都有【审计】行（租户/工具/参数全在案）。
 
 **⑥ 痛点预告**：审批链立起来了——但退款要花钱，问答也要花钱。财务找上门：平台只有一张模型总账单，**不知道 acme 烧了多少、globex 烧了多少**，谁的预算快爆了也没人知道（kb-billing 语料写着"单租户月消费超过预算线的 80% 时平台会发送预警通知"——现在连消费都算不出来）。更亏的是 ChatService 出口用的 `.content()`，模型每次返回的 Usage（这次调用花了多少 token）**白白扔掉**。三本账 + 预算线 + Usage 入账，这就是迭代 9。
 

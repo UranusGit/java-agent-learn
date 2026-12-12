@@ -983,6 +983,8 @@ public class ChatV2Controller {
                         .content());
     }
 
+**机制框·摘要调用的三件生产账（2026-12-09 架构评审立锚）**：上面这个 summarizer 是挂在问答主链内的**内联同步 LLM 调用**，学习态三件事要知道：①**无超时**——摘要挂起直接传导到主链 TTFT（触发压缩那一次问答多付一次 LLM 往返，延迟无账）；②**无降级**——摘要失败 = 整条问答失败（压缩是优化不是正确性，生产态应包 timeout + 失败降级为「不压直接发」——CompactOutcome 走 REUSED 形态）；③**摘要 token 不进计量**——summarizer 是独立 ChatClient，不经迭代 9 的 recordUsage 出口，三账对平排查时「摘要调用」要单列行目（23 篇「有调用绕过唯一出口」判据的已知例外，立此存照免假警报）。
+
     // ★ 本步修改:chatClient(...) 整方法替换——挂链区两行原样,只在末尾再挂一行 + 构造加参。
     //   改前 = 迭代 4 版:ragAdvisor/memoryAdvisor 两参两行挂链;漏改构造参数,Advisor 注入不进来,
     //   启动即 NoSuchBeanDefinitionException——"只加一行"的坑就在参数表上
